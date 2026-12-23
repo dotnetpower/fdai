@@ -311,6 +311,10 @@ fn embedded_deploy_script_hardens_private_endpoint_reruns_and_subnet_reuse() {
         "ACA migration job must idempotently ensure target PGDATABASE exists before running migrations"
     );
     assert!(
+        !script.contains(r#"--args "-c""#),
+        "az containerapp job create rejects leading-dash -c args; use ARM REST PUT JSON for migration job"
+    );
+    assert!(
         script.contains("pick_free_subnet_26_in_vnet")
             && script.contains("existing_env_subnet_id"),
         "ACA runtime_infra must reuse existing ACA/PE subnets or pick non-overlapping /26 prefixes"

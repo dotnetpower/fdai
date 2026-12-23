@@ -3827,28 +3827,61 @@ MIG_DOCKER_EOF
     echo "[deploy-console-azure] Running one-shot ACA migration job (${CAJ_MIGRATE_NAME}) against ${CA_POSTGRES_NAME}:5432..."
     MIG_ENSURE_DB_CMD='set -eu; for _ in $(seq 1 40); do pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres >/dev/null 2>&1 && break; sleep 3; done; pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres; if ! psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -v dbname="$PGDATABASE" -tAc "SELECT 1 FROM pg_database WHERE datname = :'\''dbname'\''" | grep -qx 1; then psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -c "CREATE DATABASE \"${PGDATABASE}\";"; fi; exec /usr/local/bin/fdai-run-migrations.sh'
     az containerapp job delete -g "$RG" -n "$CAJ_MIGRATE_NAME" --yes >/dev/null 2>&1 || true
-    az containerapp job create -g "$RG" -n "$CAJ_MIGRATE_NAME" \
-      --environment "$ENV_NAME" \
-      --trigger-type Manual \
-      --replica-timeout 300 \
-      --replica-retry-limit 2 \
-      --replica-completion-count 1 \
-      --parallelism 1 \
-      --cpu 0.5 --memory 1.0Gi \
-      --image "${ACR_LOGIN}/fdai-pg-migrator:${IMAGE_TAG}" \
-      --command "/bin/sh" \
-      --args "-c" "$MIG_ENSURE_DB_CMD" \
-      --mi-user-assigned "$UAMI_CONSOLE_ID" \
-      --registry-server "$ACR_LOGIN" --registry-identity "$UAMI_CONSOLE_ID" \
-      --secrets "pg-password=${PG_PW}" \
-      --env-vars \
-        PGHOST="${CA_POSTGRES_NAME}" \
-        PGPORT=5432 \
-        PGUSER="${PG_USER}" \
-        PGDATABASE="${PG_DB}" \
-        PGPASSWORD=secretref:pg-password \
-      ${AZ_TAG_CLI_ARGS[@]+"${AZ_TAG_CLI_ARGS[@]}"} \
-      -o none
+    MIG_JOB_JSON="$(mktemp /tmp/.fdai-aca-mig-job-XXXXXX.json)"
+    TEMP_FILES+=("$MIG_JOB_JSON")
+    jq -n \
+      --arg loc "$REGION" \
+      --arg envId "$ENV_ID" \
+      --arg uamiId "$UAMI_CONSOLE_ID" \
+      --arg acr "$ACR_LOGIN" \
+      --arg img "${ACR_LOGIN}/fdai-pg-migrator:${IMAGE_TAG}" \
+      --arg name "$CAJ_MIGRATE_NAME" \
+      --arg cmd "$MIG_ENSURE_DB_CMD" \
+      --arg pgHost "$CA_POSTGRES_NAME" \
+      --arg pgUser "$PG_USER" \
+      --arg pgDb "$PG_DB" \
+      --arg pgPw "$PG_PW" \
+      --argjson tags "$(az_tags_json_for_component "db-migrator")" \
+      '({
+        location: $loc,
+        identity: { type: "UserAssigned", userAssignedIdentities: { ($uamiId): {} } },
+        properties: {
+          environmentId: $envId,
+          configuration: {
+            triggerType: "Manual",
+            replicaTimeout: 300,
+            replicaRetryLimit: 2,
+            manualTriggerConfig: { replicaCompletionCount: 1, parallelism: 1 },
+            registries: [{ server: $acr, identity: $uamiId }],
+            secrets: [{ name: "pg-password", value: $pgPw }]
+          },
+          template: {
+            containers: [{
+              name: $name,
+              image: $img,
+              command: ["/bin/sh"],
+              args: ["-c", $cmd],
+              resources: { cpu: 0.5, memory: "1Gi" },
+              env: [
+                { name: "PGHOST", value: $pgHost },
+                { name: "PGPORT", value: "5432" },
+                { name: "PGUSER", value: $pgUser },
+                { name: "PGDATABASE", value: $pgDb },
+                { name: "PGPASSWORD", secretRef: "pg-password" }
+              ]
+            }]
+          }
+        }
+      } + (if ($tags | length) > 0 then { tags: $tags } else {} end))' > "$MIG_JOB_JSON"
+    az rest --method PUT \
+      --uri "https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/jobs/${CAJ_MIGRATE_NAME}?api-version=2024-03-01" \
+      --headers "Content-Type=application/json" --body "@${MIG_JOB_JSON}" -o none
+    rm -f "$MIG_JOB_JSON"
+    for _ in $(seq 1 20); do
+      _mig_prov="$(az containerapp job show -g "$RG" -n "$CAJ_MIGRATE_NAME" --query properties.provisioningState -o tsv 2>/dev/null || echo InProgress)"
+      [[ "$_mig_prov" == "Succeeded" ]] && break
+      sleep 3
+    done
     MIG_EXEC_NAME="$(az containerapp job start -g "$RG" -n "$CAJ_MIGRATE_NAME" --query name -o tsv)"
     MIG_STATUS="Running"
     for _ in $(seq 1 60); do
@@ -3905,29 +3938,62 @@ MIG_PRIV_DOCKER_EOF
     echo "[deploy-console-azure] Running VNet-internal ACA migration job (${CAJ_MIGRATE_NAME}) against private PostgreSQL (${PG_HOST}:5432)..."
     az containerapp job delete -g "$RG" -n "$CAJ_MIGRATE_NAME" --yes >/dev/null 2>&1 || true
     MIG_ENSURE_DB_CMD='set -eu; for _ in $(seq 1 40); do pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres >/dev/null 2>&1 && break; sleep 3; done; pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres; if ! psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -v dbname="$PGDATABASE" -tAc "SELECT 1 FROM pg_database WHERE datname = :'\''dbname'\''" | grep -qx 1; then psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -c "CREATE DATABASE \"${PGDATABASE}\";"; fi; exec /usr/local/bin/fdai-run-migrations.sh'
-    az containerapp job create -g "$RG" -n "$CAJ_MIGRATE_NAME" \
-      --environment "$ENV_NAME" \
-      --trigger-type Manual \
-      --replica-timeout 300 \
-      --replica-retry-limit 2 \
-      --replica-completion-count 1 \
-      --parallelism 1 \
-      --cpu 0.5 --memory 1.0Gi \
-      --image "${ACR_LOGIN}/fdai-pg-migrator:${IMAGE_TAG}" \
-      --command "/bin/sh" \
-      --args "-c" "$MIG_ENSURE_DB_CMD" \
-      --mi-user-assigned "$UAMI_CONSOLE_ID" \
-      --registry-server "$ACR_LOGIN" --registry-identity "$UAMI_CONSOLE_ID" \
-      --secrets "pg-password=${PRIVATE_PG_PW}" \
-      --env-vars \
-        PGHOST="${PG_HOST}" \
-        PGPORT=5432 \
-        PGUSER="${PG_USER}" \
-        PGDATABASE="${PG_DB}" \
-        PGSSLMODE=require \
-        PGPASSWORD=secretref:pg-password \
-      ${AZ_TAG_CLI_ARGS[@]+"${AZ_TAG_CLI_ARGS[@]}"} \
-      -o none
+    MIG_JOB_JSON="$(mktemp /tmp/.fdai-aca-mig-job-XXXXXX.json)"
+    TEMP_FILES+=("$MIG_JOB_JSON")
+    jq -n \
+      --arg loc "$REGION" \
+      --arg envId "$ENV_ID" \
+      --arg uamiId "$UAMI_CONSOLE_ID" \
+      --arg acr "$ACR_LOGIN" \
+      --arg img "${ACR_LOGIN}/fdai-pg-migrator:${IMAGE_TAG}" \
+      --arg name "$CAJ_MIGRATE_NAME" \
+      --arg cmd "$MIG_ENSURE_DB_CMD" \
+      --arg pgHost "$PG_HOST" \
+      --arg pgUser "$PG_USER" \
+      --arg pgDb "$PG_DB" \
+      --arg pgPw "$PRIVATE_PG_PW" \
+      --argjson tags "$(az_tags_json_for_component "db-migrator")" \
+      '({
+        location: $loc,
+        identity: { type: "UserAssigned", userAssignedIdentities: { ($uamiId): {} } },
+        properties: {
+          environmentId: $envId,
+          configuration: {
+            triggerType: "Manual",
+            replicaTimeout: 300,
+            replicaRetryLimit: 2,
+            manualTriggerConfig: { replicaCompletionCount: 1, parallelism: 1 },
+            registries: [{ server: $acr, identity: $uamiId }],
+            secrets: [{ name: "pg-password", value: $pgPw }]
+          },
+          template: {
+            containers: [{
+              name: $name,
+              image: $img,
+              command: ["/bin/sh"],
+              args: ["-c", $cmd],
+              resources: { cpu: 0.5, memory: "1Gi" },
+              env: [
+                { name: "PGHOST", value: $pgHost },
+                { name: "PGPORT", value: "5432" },
+                { name: "PGUSER", value: $pgUser },
+                { name: "PGDATABASE", value: $pgDb },
+                { name: "PGSSLMODE", value: "require" },
+                { name: "PGPASSWORD", secretRef: "pg-password" }
+              ]
+            }]
+          }
+        }
+      } + (if ($tags | length) > 0 then { tags: $tags } else {} end))' > "$MIG_JOB_JSON"
+    az rest --method PUT \
+      --uri "https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/jobs/${CAJ_MIGRATE_NAME}?api-version=2024-03-01" \
+      --headers "Content-Type=application/json" --body "@${MIG_JOB_JSON}" -o none
+    rm -f "$MIG_JOB_JSON"
+    for _ in $(seq 1 20); do
+      _mig_prov="$(az containerapp job show -g "$RG" -n "$CAJ_MIGRATE_NAME" --query properties.provisioningState -o tsv 2>/dev/null || echo InProgress)"
+      [[ "$_mig_prov" == "Succeeded" ]] && break
+      sleep 3
+    done
     MIG_EXEC_NAME="$(az containerapp job start -g "$RG" -n "$CAJ_MIGRATE_NAME" --query name -o tsv)"
     MIG_STATUS="Running"
     for _ in $(seq 1 60); do
