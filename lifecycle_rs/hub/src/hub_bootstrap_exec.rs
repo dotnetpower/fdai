@@ -116,7 +116,7 @@ pub fn build_deploy_console_argv_with_edition(
     Ok(argv)
 }
 
-const EMBEDDED_DEPLOY_SCRIPT: &str =
+pub(crate) const EMBEDDED_DEPLOY_SCRIPT: &str =
     include_str!("../../../scripts/deployment/azure/deploy-console-azure.sh");
 const EMBEDDED_LIFECYCLE_HUB_DEPLOY_SCRIPT: &str =
     include_str!("../../../scripts/deployment/azure/deploy-lifecycle-hub-azure.sh");
@@ -629,6 +629,16 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
             false,
             "PostgreSQL connection or migration failed. Verify firewall rules and existing credentials without deleting persistent storage.",
             "PostgreSQL 접속 또는 마이그레이션에 실패했습니다. 영구 스토리지를 삭제하지 말고 방화벽과 기존 자격증명을 점검하세요.",
+            error_detail,
+            None,
+        );
+    }
+    if lower.contains("unrecognized arguments") {
+        return simple_failure(
+            "azure_cli_argument_error",
+            false,
+            "Azure CLI rejected an unsupported command argument (see error detail below). Update the deployment script or Azure CLI version and retry.",
+            "Azure CLI가 지원하지 않는 명령 인자를 거부했습니다(아래 오류 원문 참고). 배포 스크립트 또는 Azure CLI 버전을 확인한 뒤 다시 시도하세요.",
             error_detail,
             None,
         );

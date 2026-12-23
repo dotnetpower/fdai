@@ -2108,7 +2108,7 @@ lock_acr_private_endpoint() {
   ensure_private_endpoint_and_dns \
     "privatelink.azurecr.io" "registry" "$ACR_ID" \
     "$PE_ACR_NAME" "$PE_ACR_PSC_NAME" "$DNS_LINK_ACR_NAME" "$vnet_name" "$pe_subnet"
-  az acr update -g "$ACR_RG" -n "$ACR_NAME" --public-network-access Disabled --allow-trusted-services true -o none
+  az acr update -g "$ACR_RG" -n "$ACR_NAME" --public-network-enabled false --allow-trusted-services true -o none
 }
 
 bind_postgres_private_endpoint() {
@@ -3349,7 +3349,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
         fi
       fi
       az network vnet subnet create -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_PE" \
-        --address-prefixes "$VNET_PE_PREFIX" --disable-private-endpoint-network-policies true -o none
+        --address-prefixes "$VNET_PE_PREFIX" --private-endpoint-network-policies Disabled -o none
     fi
   fi
   if [[ "$NETWORK_MODE" != "public" ]]; then
@@ -4157,7 +4157,7 @@ if ! az aks show -g "$RG" -n "$AKS_CLUSTER" >/dev/null 2>&1; then
   if [[ "$NETWORK_MODE" != "public" ]]; then
     if ! az network vnet subnet show -g "$RG" --vnet-name "$AKS_VNET_NAME" -n "$SUBNET_PE" >/dev/null 2>&1; then
       az network vnet subnet create -g "$RG" --vnet-name "$AKS_VNET_NAME" -n "$SUBNET_PE" \
-        --address-prefixes "$VNET_AKS_PE_PREFIX" --disable-private-endpoint-network-policies true -o none
+        --address-prefixes "$VNET_AKS_PE_PREFIX" --private-endpoint-network-policies Disabled -o none
     fi
     lock_acr_private_endpoint "$AKS_VNET_NAME" "$SUBNET_PE"
     bind_postgres_private_endpoint "$AKS_VNET_NAME" "$SUBNET_PE"
