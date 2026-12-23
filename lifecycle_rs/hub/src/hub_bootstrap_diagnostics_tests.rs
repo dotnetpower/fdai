@@ -186,3 +186,38 @@ fn rp_preflight_checks_report_unknown_without_misleading_zero_registered_counts(
         .contains("az provider register --namespace \"Microsoft.App\""));
     assert_eq!(rp_missing["can_auto_fix"], true);
 }
+
+#[test]
+fn classify_bootstrap_failure_prefers_cli_argument_error_over_private_networking() {
+    let cli_arg_err = classify_bootstrap_failure(
+        "[deploy-console-azure] Binding ACR Private Endpoint (pe-acr-1) and disabling public network access on acr1...\n\
+         ERROR: unrecognized arguments: --public-network-access Disabled",
+    );
+    assert_eq!(cli_arg_err.category, "azure_cli_argument_error");
+    assert!(!cli_arg_err.retryable);
+    assert!(
+        cli_arg_err
+            .error_detail
+            .as_deref()
+            .unwrap_or("")
+            .contains("unrecognized arguments: --public-network-access Disabled")
+    );
+}
+
+#[test]
+fn embedded_deploy_script_uses_supported_acr_and_subnet_private_endpoint_cli_flags() {
+    let script = crate::hub_bootstrap_exec::EMBEDDED_DEPLOY_SCRIPT;
+    assert!(script.contains(
+        "az acr update -g \"$ACR_RG\" -n \"$ACR_NAME\" --public-network-enabled false --allow-trusted-services true -o none"
+    ));
+    assert!(
+        !script.lines().any(|line| {
+            line.contains("az acr update") && line.contains("--public-network-access")
+        }),
+        "az acr update must use --public-network-enabled false, not --public-network-access"
+    );
+    assert!(
+        !script.contains("--disable-private-endpoint-network-policies"),
+        "subnet create should use --private-endpoint-network-policies Disabled"
+    );
+}

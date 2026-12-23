@@ -831,7 +831,7 @@ else
     fi
     if ! az network vnet subnet show -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_PE" >/dev/null 2>&1; then
       az network vnet subnet create -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_PE" \
-        --address-prefixes "$VNET_PE_PREFIX" --disable-private-endpoint-network-policies true -o none
+        --address-prefixes "$VNET_PE_PREFIX" --private-endpoint-network-policies Disabled -o none
     fi
     SUBNET_ACA_ID="$(az network vnet subnet show -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_ACA" --query id -o tsv)"
   fi
