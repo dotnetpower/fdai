@@ -15,6 +15,8 @@ pub use axum;
 pub use base64;
 pub use fdai_pdf_extract;
 pub use fdai_table_vision;
+pub use flate2;
+pub use futures_util;
 pub use http_body_util;
 pub use hyper;
 pub use hyper_rustls;
@@ -74,6 +76,61 @@ where
         .pool_max_idle_per_host(pool_max_idle_per_host)
         .pool_idle_timeout(pool_idle_timeout)
         .build(connector)
+}
+
+/// Returns `true` when the request's `Accept-Encoding` header allows `gzip` (q > 0).
+#[must_use]
+pub fn accepts_gzip(headers: &axum::http::HeaderMap) -> bool {
+    headers.get_all(axum::http::header::ACCEPT_ENCODING).iter().any(|hv| {
+        let Ok(raw) = hv.to_str() else { return false; };
+        raw.split(',').any(|item| {
+            let mut parts = item.split(';');
+            let coding = parts.next().unwrap_or("").trim();
+            if !coding.eq_ignore_ascii_case("gzip") && !coding.eq_ignore_ascii_case("x-gzip") {
+                return false;
+            }
+            for param in parts {
+                if let Some((k, v)) = param.split_once('=') {
+                    if k.trim().eq_ignore_ascii_case("q") {
+                        if let Ok(q) = v.trim().parse::<f32>() {
+                            return q > 0.0;
+                        }
+                    }
+                }
+            }
+            true
+        })
+    })
+}
+
+/// Compresses `raw` with fast gzip (`flate2::Compression::fast()`), returning `Some`
+/// only when the compressed payload is strictly smaller than `raw`.
+#[must_use]
+pub fn gzip_bytes(raw: &[u8]) -> Option<Vec<u8>> {
+    use std::io::Write as _;
+    let mut enc = flate2::write::GzEncoder::new(Vec::with_capacity(raw.len() / 2), flate2::Compression::fast());
+    enc.write_all(raw).ok()?;
+    let gz = enc.finish().ok()?;
+    if gz.len() < raw.len() {
+        Some(gz)
+    } else {
+        None
+    }
+}
+
+/// Decompresses a gzip payload while strictly bounding decoded output to `max_bytes`.
+pub fn gunzip_bytes_bounded(raw: &[u8], max_bytes: usize) -> Result<Vec<u8>, &'static str> {
+    use std::io::Read as _;
+    let dec = flate2::read::GzDecoder::new(raw);
+    let mut out = Vec::new();
+    let limit = u64::try_from(max_bytes).unwrap_or(u64::MAX).saturating_add(1);
+    dec.take(limit)
+        .read_to_end(&mut out)
+        .map_err(|_| "gzip_decode_failed")?;
+    if out.len() > max_bytes {
+        return Err("gzip_response_too_large");
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

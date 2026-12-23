@@ -1504,12 +1504,23 @@ else
       else
         HUB_BUILD_SHA="${FDAI_BUILD_SHA:-$(git -C "$ROOT" rev-parse --short=8 HEAD 2>/dev/null || true)}"
         HUB_BUILD_TIME="${FDAI_BUILD_TIME:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
+        HUB_BASE_BUILD_ARGS=()
+        if az acr repository show-tags -n "$ACR_NAME" --repository "docker-hub/library/node" --query "[?@=='22-bookworm-slim']" -o tsv 2>/dev/null | grep -q '^22-bookworm-slim$'; then
+          HUB_BASE_BUILD_ARGS+=(--build-arg "NODE_BASE_IMAGE=${ACR_LOGIN}/docker-hub/library/node:22-bookworm-slim")
+        fi
+        if az acr repository show-tags -n "$ACR_NAME" --repository "docker-hub/library/rust" --query "[?@=='1-slim-bookworm']" -o tsv 2>/dev/null | grep -q '^1-slim-bookworm$'; then
+          HUB_BASE_BUILD_ARGS+=(--build-arg "RUST_BASE_IMAGE=${ACR_LOGIN}/docker-hub/library/rust:1-slim-bookworm")
+        fi
+        if az acr repository show-tags -n "$ACR_NAME" --repository "gcr-io/distroless/cc-debian12" --query "[?@=='nonroot']" -o tsv 2>/dev/null | grep -q '^nonroot$'; then
+          HUB_BASE_BUILD_ARGS+=(--build-arg "DISTROLESS_BASE_IMAGE=${ACR_LOGIN}/gcr-io/distroless/cc-debian12:nonroot")
+        fi
         log_info "Building lifecycle-hub image in ACR '${ACR_NAME}' (target: lifecycle-hub, sha: ${HUB_BUILD_SHA:-none})..."
         az acr build \
           -r "$ACR_NAME" \
           -g "$RG" \
           -f "${ROOT}/deploy_rs/Dockerfile.hubs.rust" \
           --target lifecycle-hub \
+          "${HUB_BASE_BUILD_ARGS[@]}" \
           --build-arg "FDAI_BUILD_SHA=${HUB_BUILD_SHA}" \
           --build-arg "FDAI_BUILD_TIME=${HUB_BUILD_TIME}" \
           -t "fdai-lifecycle-hub:${IMAGE_TAG}" \

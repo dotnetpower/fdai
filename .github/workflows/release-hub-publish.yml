@@ -240,8 +240,8 @@ jobs:
           if [[ "${INPUT_SKIP_BUILD:-false}" == "true" ]]; then
             ARGS+=(--skip-build)
           else
-            REPO_LOWER="$(printf '%s' "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')"
-            ARGS+=(--trivy-scan --buildx-cache-ref "ghcr.io/${REPO_LOWER}/buildcache:release-console-stack")
+            ACR_LOGIN_FOR_CACHE="$(az acr show -n "$RELEASE_HUB_ACR_NAME" --query loginServer -o tsv 2>/dev/null || printf '%s.azurecr.io' "$RELEASE_HUB_ACR_NAME")"
+            ARGS+=(--trivy-scan --buildx-cache-ref "${ACR_LOGIN_FOR_CACHE}/buildcache:release-console-stack")
           fi
           if [[ -n "${RELEASE_HUB_MIRROR_ACR_NAME:-}" ]]; then
             ARGS+=(--mirror-acr "$RELEASE_HUB_MIRROR_ACR_NAME")
