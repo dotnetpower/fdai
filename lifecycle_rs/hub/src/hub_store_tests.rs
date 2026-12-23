@@ -291,6 +291,7 @@ fn retention_prunes_operational_collections_but_never_audit() -> Result<(), Stri
             engage_kill_switch: false,
             bypass_scopes: Vec::new(),
             override_count: 1,
+            request_digest: None,
         });
         LifecycleHubState::append_audit(d, "seed", "hub", "x");
         Ok(())
@@ -419,6 +420,7 @@ fn suppression_and_command_windows_compare_unix_time_and_honour_starts_at() {
         engage_kill_switch: false,
         bypass_scopes: Vec::new(),
         override_count: 1,
+        request_digest: None,
     };
     assert_eq!(command_window_state(&cmd, now), (false, false));
     assert_eq!(command_window_state(&cmd, now + 3601), (true, false));

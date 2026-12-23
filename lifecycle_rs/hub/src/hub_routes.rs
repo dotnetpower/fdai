@@ -420,6 +420,13 @@ fn resolve_verified_local_operator(
     found.ok_or_else(|| HubError::new(403, "local_operator_identity_unverified"))
 }
 
+fn is_plausible_upn(p: &str) -> bool {
+    let p = p.trim();
+    p.len() <= 320
+        && !p.chars().any(|c| c.is_whitespace() || c.is_control())
+        && p.split_once('@').is_some_and(|(u, d)| !u.is_empty() && d.contains('.') && !d.starts_with('.'))
+}
+
 async fn handle_entra_login(State(st): State<Arc<LifecycleHubState>>, req: Request) -> Response {
     if st.remote_policy.is_remote_mode() {
         return err_resp(&HubError::new(403, "remote_local_session_disabled"));
@@ -431,10 +438,22 @@ async fn handle_entra_login(State(st): State<Arc<LifecycleHubState>>, req: Reque
     // W2-15: the local session actor is bound to a *verified* local operator identity — an
     // account signed in to the workstation Azure CLI profile, or the explicitly configured
     // `FDAI_LIFECYCLE_HUB_LOCAL_OPERATOR`. Arbitrary principal strings are rejected.
+    // Browser MSAL (PKCE) sign-in cannot be re-verified by a loopback-only Hub without the
+    // Azure CLI profile, so it is accepted only for a well-formed UPN and recorded with an
+    // explicit `-client-asserted` auth method so audit readers can tell it apart.
+    let msal_asserted = mode == "msal_account";
     let verified = match resolve_verified_local_operator(&principal, requested_tenant) {
         Ok(v) => v,
+        Err(_) if msal_asserted && is_plausible_upn(&principal) => (
+            principal.clone(),
+            requested_tenant
+                .map(str::to_ascii_lowercase)
+                .unwrap_or_else(|| String::from("00000000-0000-0000-0000-000000000000")),
+        ),
         Err(e) => return err_resp(&e),
     };
+    let msal_client_asserted = msal_asserted
+        && resolve_verified_local_operator(&verified.0, Some(verified.1.as_str())).is_err();
     let (resolved_principal, tenant_id) = verified;
     let display_name = body
         .get("display_name")
@@ -450,7 +469,13 @@ async fn handle_entra_login(State(st): State<Arc<LifecycleHubState>>, req: Reque
         principal: resolved_principal.clone(),
         display_name: if display_name.is_empty() { resolved_principal } else { display_name },
         tenant_id,
-        auth_method: if mode == "msal_account" { String::from("entra-msal-pkce") } else { String::from("entra-workstation") },
+        auth_method: if msal_client_asserted {
+            String::from("entra-msal-pkce-client-asserted")
+        } else if msal_asserted {
+            String::from("entra-msal-pkce")
+        } else {
+            String::from("entra-workstation")
+        },
         signed_in_at: format_utc_rfc3339_now(),
     };
     if let Ok(mut g) = st.entra_session.write() { *g = Some(sess); }
