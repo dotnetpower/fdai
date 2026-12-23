@@ -386,6 +386,20 @@
       return "";
     }
 
+    function resolveSubDisplayLabel(rawSub) {
+      const s = String(rawSub || "").trim();
+      if (!s) return "구독 미지정 · 워크로드";
+      const sel = document.getElementById("opsSubSelect");
+      if (sel && sel.options) {
+        const match = Array.from(sel.options).find((o) => String(o.value || "").trim().toLowerCase() === s.toLowerCase());
+        if (match && match.textContent) {
+          const lbl = match.textContent.trim();
+          if (lbl && !/^전체/.test(lbl)) return lbl;
+        }
+      }
+      return hSub(s);
+    }
+
     function buildIncidentRemediationPlan(cur) {
       const ruleLow = String(cur.ruleId || "").toLowerCase();
       const rawTitleLow = String(cur.rawTitle || "").toLowerCase();
@@ -1901,11 +1915,18 @@ fi`,
       const isResolved = cur.tone === "live" || cur.status === "해결됨";
       const hypUnconfirmed = !cur.hypothesis || /대기|미확정|추정|가능성|1차|진행 중|분석 중|조사 중|추적|초기 관측|in progress|pending|investigating/i.test(String(cur.hypothesis));
       const cleanSummarySentence = String(cur.summary || cleanTitle).trim().replace(/\.$/, "");
+      const ruleBlufScope = [cur.affectedText || "영향 대상 1건", cur.ruleLabelKo || cur.vertical].filter(Boolean).join(" · ");
       const blufLine = isResolved
         ? `${cleanTitle} 건이 정상화되어 종결되었습니다. 사후 효과 검증과 기준선 유지 확인을 마쳤습니다.`
         : (liteOps
-          ? `${cleanSummarySentence}. 아래 권장 조치안(Dry-Run · az CLI · Terraform)을 검토·적용한 뒤 '상태 재검증'으로 해소를 확인하세요.`
-          : `${cleanSummarySentence}. ${cur.linkedHil ? `자동 복구 전 담당자 승인(${cur.linkedHil})이 필요합니다.` : (cur.isRuleConfirmed ? "규칙 기반 위반 원인과 권장 조치안(Dry-Run · az CLI · Terraform)이 준비되었습니다. 검토 후 승인 요청을 상정하거나 직접 조치하세요." : "정확한 원인을 확인한 뒤 필요 시 개입 메모 또는 승인 요청을 진행하세요.")}`);
+          ? (cur.isRuleConfirmed
+            ? `규칙 위반(${ruleBlufScope})이 확인되었으며 Dry-Run · az CLI · Terraform 실행 가이드가 준비되었습니다. 조치 후 '상태 재검증'으로 해소를 확인하세요.`
+            : `${cleanSummarySentence}. 권장 조치안(Dry-Run · az CLI · Terraform)을 검토·적용한 뒤 '상태 재검증'으로 해소를 확인하세요.`)
+          : (cur.linkedHil
+            ? `${cleanSummarySentence}. 자동 복구 전 담당자 승인(${cur.linkedHil})이 필요합니다.`
+            : (cur.isRuleConfirmed
+              ? `규칙 위반(${ruleBlufScope})이 확인되었으며 권장 조치안(Dry-Run · az CLI · Terraform)이 준비되었습니다. 조치안을 검토한 뒤 승인 요청을 상정하거나 직접 조치하세요.`
+              : `${cleanSummarySentence}. 정확한 원인을 확인한 뒤 필요 시 개입 메모 또는 승인 요청을 진행하세요.`)));
       const blufActionLabel = isResolved
         ? "종결 완료 · 사후 검토"
         : (liteOps
@@ -1976,7 +1997,15 @@ fi`,
             ),
             domEl("p", {
               className: "cs-wb-meta",
-              text: `${cur.sub ? hSub(cur.sub) : "구독 미지정 · 워크로드"} · ${cleanRes} · ${cur.vertical} · ${cur.origin || "자동 탐지"}${cur.owner ? ` · 담당: ${cur.owner}` : ""}${cur.exemption ? ` · 기한부 예외(${cur.exemption.ttl_days || 30}일)` : ""}`,
+              attrs: { title: `${cur.rawSub || cur.sub || ""} · ${cur.rawResource || cleanRes}`.trim() },
+              text: [
+                resolveSubDisplayLabel(cur.sub),
+                !(cur.sub && /^구독 범위\s*\(/.test(cleanRes)) ? cleanRes : "",
+                cur.vertical,
+                cur.origin || "자동 탐지",
+                cur.owner ? `담당: ${cur.owner}` : "",
+                cur.exemption ? `기한부 예외(${cur.exemption.ttl_days || 30}일)` : "",
+              ].filter(Boolean).join(" · "),
             })
           ),
           domEl(
@@ -1988,7 +2017,7 @@ fi`,
               : null,
             domEl("button", {
               type: "button",
-              className: cur.linkedHil ? "cs-btn cs-btn-sm" : "cs-btn cs-btn-sm cs-btn-accent",
+              className: `cs-btn cs-btn-sm${incInterveneOpen ? " is-active" : ""}`,
               id: "incQuickInterveneToggle",
               attrs: { "aria-expanded": String(incInterveneOpen), "data-no-float-open": "true", "data-action-surface": "menu" },
               text: incInterveneOpen ? "개입 입력 접기" : "+ 개입 메모",
@@ -2074,7 +2103,7 @@ fi`,
           { className: "ops-inc-triage-grid" },
           domEl(
             "div",
-            { className: "ops-inc-triage-group" },
+            { className: "ops-inc-triage-group is-compact" },
             domEl("label", { className: "ops-inc-triage-lbl", attrs: { for: "incTriageStatusSel" }, text: "상태 전환" }),
             domEl(
               "div",
@@ -2085,7 +2114,7 @@ fi`,
           ),
           domEl(
             "div",
-            { className: "ops-inc-triage-group" },
+            { className: "ops-inc-triage-group is-grow" },
             domEl("label", { className: "ops-inc-triage-lbl", attrs: { for: "incOwnerInput" }, text: "담당자 지정" }),
             domEl(
               "div",
@@ -2096,7 +2125,7 @@ fi`,
           ),
           domEl(
             "div",
-            { className: "ops-inc-triage-group" },
+            { className: "ops-inc-triage-group is-compact" },
             domEl("label", { className: "ops-inc-triage-lbl", attrs: { for: "incExemptDaysSel" }, text: "기한부 예외 · 오탐" }),
             domEl(
               "div",
@@ -2114,7 +2143,7 @@ fi`,
           ),
           domEl(
             "div",
-            { className: "ops-inc-triage-group" },
+            { className: "ops-inc-triage-group is-share" },
             domEl("label", { className: "ops-inc-triage-lbl", text: "채널 에스컬레이션" }),
             domEl(
               "div",
@@ -2138,7 +2167,7 @@ fi`,
             "span",
             { className: "cs-bluf-kicker" },
             domEl("span", { className: "cs-dot", style: `background:var(--sig-${safeTone(sevTone)})` }),
-            `${isResolved ? "종결 결론 · 사후 검토" : "핵심 결론 · 현재 상황"} · ${cur.sevCode || "SEV"} ${cur.severity}`
+            `${isResolved ? "종결 결론 · 사후 검토" : "핵심 결론 · 현재 상황"} · ${cur.sevCode || "SEV"} ${cur.severity}${cur.elapsed && cur.elapsed !== "종결됨" ? ` · ${cur.elapsed}` : ""}`
           ),
           domEl("p", { className: "cs-bluf-text", text: blufLine }),
           (incAdvisory.caution || incAdvisory.related.length > 0)
@@ -2181,18 +2210,17 @@ fi`,
           "div",
           { className: "cs-bluf-aside ops-inc-bluf-actions" },
           cur.linkedHil
-            ? domEl("button", { type: "button", className: "cs-btn cs-btn-sm cs-btn-accent", id: "incPrimaryCtaBtn", attrs: { "data-jump-hil": cur.linkedHil, "data-no-float-open": "true", "data-action-surface": "navigate" }, text: `승인 결정하러 가기 (${cur.linkedHil})` })
+            ? domEl("button", { type: "button", className: "cs-btn cs-btn-sm ops-inc-btn-primary", id: "incPrimaryCtaBtn", attrs: { "data-jump-hil": cur.linkedHil, "data-no-float-open": "true", "data-action-surface": "navigate" }, text: `승인 결정하러 가기 (${cur.linkedHil})` })
             : (!isResolved
-              ? domEl("button", { type: "button", className: "cs-btn cs-btn-sm cs-btn-accent", id: "incPrimaryCtaBtn", attrs: { "data-no-float-open": "true" }, text: "조치안 · Dry-Run 보기" })
-              : domEl("button", { type: "button", className: "cs-btn cs-btn-sm cs-btn-accent", id: "incPrimaryCtaBtn", attrs: { "data-no-float-open": "true" }, text: "해결 여부 재검증" })),
+              ? domEl("button", { type: "button", className: "cs-btn cs-btn-sm ops-inc-btn-primary", id: "incPrimaryCtaBtn", attrs: { "data-no-float-open": "true" }, text: "조치안 · Dry-Run 보기" })
+              : domEl("button", { type: "button", className: "cs-btn cs-btn-sm ops-inc-btn-primary", id: "incPrimaryCtaBtn", attrs: { "data-no-float-open": "true" }, text: "해결 여부 재검증" })),
           domEl(
             "div",
             { className: "ops-inc-bluf-subbtns" },
             domEl("button", { type: "button", className: "cs-btn cs-btn-sm", id: "incReprobeBtn", attrs: { "data-no-float-open": "true", title: "권위 소스에서 최신 상태를 즉시 재관측합니다 (리소스 미변경)" }, text: "상태 재검증" }),
             domEl("button", { type: "button", className: "cs-btn cs-btn-sm", id: "incReanalyzeBtn", attrs: { "data-no-float-open": "true", title: "최신 이력과 토폴로지 기준으로 원인을 재분석합니다" }, text: "원인 재분석" }),
-            domEl("button", { type: "button", className: `cs-btn cs-btn-sm${incTriageOpen ? " is-active" : ""}`, id: "incTriageToggleBtn", attrs: { "aria-expanded": String(incTriageOpen), "data-no-float-open": "true" }, text: "상태 · 예외 ▾" })
-          ),
-          domEl("span", { className: "cs-bluf-deadline", text: `${cur.time}${cur.elapsed && cur.elapsed !== "종결됨" ? ` · ${cur.elapsed}` : ""}` })
+            domEl("button", { type: "button", className: `cs-btn cs-btn-sm${incTriageOpen ? " is-active" : ""}`, id: "incTriageToggleBtn", attrs: { "aria-expanded": String(incTriageOpen), "data-no-float-open": "true", "data-action-surface": "menu" }, text: "상태 · 예외" })
+          )
         )
       );
 
@@ -2200,23 +2228,25 @@ fi`,
         "ol",
         { className: "ops-inc-stepper", attrs: { "aria-label": liteOps ? "장애 대응 3단계 수명주기" : "장애 대응 4단계 수명주기" } },
         ...(cur.phases || []).map((p) => {
+          const stClass = p.st === "done" ? "is-done" : (p.st === "current" ? "is-current" : "is-wait");
           const sym = p.st === "done" ? "✓" : p.st === "current" ? "●" : "○";
-          const symColor = p.tone === "neutral" ? "var(--cs-text-soft)" : `var(--sig-${safeTone(p.tone)})`;
+          const rawWho = String(p.who || "");
+          const cleanWho = rawWho.replace(/\s*\([A-Z][a-z]+\)/g, "").trim() || rawWho;
           return domEl(
             "li",
-            { className: `ops-inc-step${p.st === "current" ? " is-current" : ""}` },
+            { className: `ops-inc-step ${stClass}` },
             domEl(
               "div",
               { className: "ops-inc-step-top" },
-              domEl("span", { className: "ops-inc-step-sym", style: `color:${symColor}`, text: sym }),
-              domEl("span", { text: p.n }),
+              domEl("span", { className: `ops-inc-step-sym ${stClass}`, text: sym }),
+              domEl("span", { className: "ops-inc-step-name", text: p.n }),
               domEl("span", { className: "ops-inc-step-line", attrs: { "aria-hidden": "true" } })
             ),
             domEl(
               "div",
-              { className: "ops-inc-step-meta" },
+              { className: "ops-inc-step-meta", attrs: { title: rawWho } },
               domEl("span", { className: "ops-inc-step-state", text: p.badge }),
-              domEl("span", { text: `· ${p.who}` })
+              domEl("span", { className: "ops-inc-step-who", text: `· ${cleanWho}` })
             )
           );
         })
@@ -2284,7 +2314,7 @@ fi`,
             { className: "ops-inc-grid-2" },
             domEl(
               "div",
-              { className: "ops-inc-left-col" },
+              { className: "ops-inc-left-col ops-inc-evidence-col" },
               domEl(
                 "section",
                 { className: "cs-brief-section", attrs: { "aria-label": isResolved ? "발생 경위 및 실제 결과" : "검증된 사실" } },
@@ -2338,7 +2368,11 @@ fi`,
                   domEl("span", { className: `cs-brief-tag ${isResolved ? "is-ok" : ""}`.trim(), text: isResolved ? "검증 완료" : "진행 추적" })
                 ),
                 domEl("ul", { className: "ops-inc-checklist" }, ...checklistNodes)
-              ),
+              )
+            ),
+            domEl(
+              "div",
+              { className: "ops-inc-remediation-col" },
               domEl(
                 "section",
                 { className: "cs-brief-section", id: "incRemediationSection", attrs: { "aria-label": isResolved ? "기준선 유지 및 후속 조치" : "다음 단계 및 실행 가능한 조치안" } },
@@ -2416,10 +2450,10 @@ fi`,
                     "div",
                     { className: "ops-inc-action-foot" },
                     liteOps
-                      ? domEl("button", { type: "button", className: "cs-btn cs-btn-sm cs-btn-accent", id: "incCopyPlanCodeBtn", attrs: { "data-no-float-open": "true", "data-action-surface": "copy" }, text: incActionTab === "terraform" ? "Terraform 복사" : "az CLI 복사" })
+                      ? domEl("button", { type: "button", className: "cs-btn cs-btn-sm ops-inc-btn-primary", id: "incCopyPlanCodeBtn", attrs: { "data-no-float-open": "true", "data-action-surface": "copy" }, text: incActionTab === "terraform" ? "Terraform 복사" : "az CLI 복사" })
                       : (cur.linkedHil
-                        ? domEl("button", { type: "button", className: "cs-btn cs-btn-sm cs-btn-accent", attrs: { "data-jump-hil": cur.linkedHil, "data-no-float-open": "true", "data-action-surface": "navigate" }, text: `연결된 승인 요청 열기 (${cur.linkedHil})` })
-                        : domEl("button", { type: "button", className: "cs-btn cs-btn-sm cs-btn-accent", id: "incCreateHilBtn", attrs: { "data-no-float-open": "true", "data-action-risk": "write" }, text: "승인 요청 생성" })),
+                        ? domEl("button", { type: "button", className: "cs-btn cs-btn-sm ops-inc-btn-primary", attrs: { "data-jump-hil": cur.linkedHil, "data-no-float-open": "true", "data-action-surface": "navigate" }, text: `연결된 승인 요청 열기 (${cur.linkedHil})` })
+                        : domEl("button", { type: "button", className: "cs-btn cs-btn-sm ops-inc-btn-primary", id: "incCreateHilBtn", attrs: { "data-no-float-open": "true", "data-action-risk": "write" }, text: "승인 요청 생성" })),
                     liteOps
                       ? domEl("button", { type: "button", className: "cs-btn cs-btn-sm", id: "incCardReprobeBtn", attrs: { "data-no-float-open": "true" }, text: "상태 재검증" })
                       : domEl("button", { type: "button", className: "cs-btn cs-btn-sm", id: "incCopyPlanCodeBtn", attrs: { "data-no-float-open": "true", "data-action-surface": "copy" }, text: incActionTab === "terraform" ? "Terraform 복사" : "az CLI 복사" }),
