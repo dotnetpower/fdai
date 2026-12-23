@@ -1,8 +1,8 @@
 ---
 title: Hub 관리형 사용권 연속성
 translation_of: hub-managed-lifecycle-entitlement.md
-translation_source_sha: 37613fb2244dfab20dbeb8b563962352c3c1a7cf
-translation_revised: 2026-12-20
+translation_source_sha: 676404c678e8851f400a1b48a3c712dbb0126704
+translation_revised: 2026-12-23
 ---
 # Hub 관리형 사용권 연속성
 
@@ -136,7 +136,11 @@ Core는 `FDAI_ACCEPTED_INSTALLATION_ENTITLEMENT_SOURCE=postgres`를 설정해 Po
 검증할 수 있습니다. 두 출처를 동시에 선택하지 않습니다. 이 경로는 원본 발급자 서명과 두
 바인딩을 검증하며, 시리얼을 사용권으로 교환하지는 않습니다. 인증된 Operator의
 `/v1/licensing/notice`는 Core가 최근에 확인한 상태만 표시하고 사용권을 공개하지 않습니다.
-상태를 확인할 수 없거나 정보가 오래된 경우에는 활성화되지 않은 것으로 표시합니다.
+상태를 확인할 수 없거나 정보가 오래된 경우에는 활성화되지 않은 것으로 표시합니다. 단,
+Operator와 Console 양쪽 모두에서 엄격한 관찰 전용 Lite Stencil(`lite-observe-alert` 또는 정식
+Lite 패널 허용 목록의 하위 집합)이 활성 강제 중인 경우에는 Operator가 `entitlement_mode: "lite-free"`로
+표시된 `notice: "none"`을 반환하며, Console은 자체 Stencil도 엄격한 Lite일 때만 이를 수락합니다
+(비-Lite·무제한·fail-closed Console은 `lite-free`를 거부하고 `not-activated`를 표시합니다).
 Core가 다음 상태를 아직 발행하지 않았더라도 최초 720시간이 지나면 활성 Trial 알림은
 만료됩니다. Console은 그 시각을 넘어 활성 Trial 상태를 유지하지 않습니다.
 

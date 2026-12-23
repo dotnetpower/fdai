@@ -35,8 +35,9 @@ pub fn build_service_axum_routes_with_stencil(
         .with_projection_sink(base_projection.clone());
     slack_bidirectional_gateway::spawn_slack_socket_mode_worker(slack_state.clone());
     let shield_projection = base_projection.with_slack_notifier(slack_state.clone());
+    let stencil_guard = std::sync::Arc::new(stencil);
     fdai_http_runtime::build_migrated_routes_router(build_service_http_router)
-        .merge(licensing_notice::routes())
+        .merge(licensing_notice::routes(std::sync::Arc::clone(&stencil_guard)))
         .merge(
             subscription_shield_projection::build_subscription_shield_projection_routes(
                 shield_projection,
@@ -46,7 +47,7 @@ pub fn build_service_axum_routes_with_stencil(
             slack_bidirectional_gateway::build_slack_bidirectional_routes(slack_state),
         )
         .layer(fdai_http_runtime::axum::middleware::from_fn_with_state(
-            std::sync::Arc::new(stencil),
+            stencil_guard,
             stencil_guard::stencil_guard_middleware,
         ))
 }

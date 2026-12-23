@@ -87,8 +87,10 @@ desktop operating system, the Console then shows a persistent watermark on every
 - **When it shows:** whenever licensing withholds the acting capability `operations.typed-mutation`
   or the Console has no current entitlement state. That covers an ended Trial, a missing or
   misbound record, a rejected or expired token, a detected clock regression, and unreachable Trial
-  storage. Only an active Trial, the issuer workstation, or an entitlement that grants the acting
-  capability hides it.
+  storage. Only an active Trial, the issuer workstation, an entitlement that grants the acting
+  capability, or a mutually enforced strictly-Lite observation-only edition (`lite-observe-alert`,
+  or a custom stencil strictly within its canonical observation-only panel allowlist enforced on
+  both Operator and Console) hides it.
 - **What it shows:** a localized two-line notice in the lower-right corner, above all content and
   dialogs, stating that the evaluation period has expired or that FDAI is not activated, and that
   observation continues while acting work is unavailable. It is semi-transparent, passes pointer

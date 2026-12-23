@@ -1426,3 +1426,150 @@ async fn lite_to_enterprise_stencil_transition_expands_panels_and_reflects_ready
     server.abort();
     Ok(())
 }
+
+#[tokio::test]
+async fn strictly_lite_hides_watermark_only_when_both_console_and_operator_enforce_lite(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let upstream_url = format!("http://{}", listener.local_addr()?);
+    let fixture = Router::new().route(
+        "/v1/licensing/notice",
+        get(|headers: HeaderMap| async move {
+            let now = fdai_http_runtime::format_utc_rfc3339_now();
+            match headers
+                .get(header::AUTHORIZATION)
+                .and_then(|v| v.to_str().ok())
+            {
+                Some("Bearer lite-operator") => (
+                    StatusCode::OK,
+                    Json(json!({
+                        "notice": "none",
+                        "observed_at": now,
+                        "trial_expires_at": Value::Null,
+                        "entitlement_mode": "lite-free",
+                    })),
+                ),
+                Some("Bearer non-lite-operator") => (
+                    StatusCode::OK,
+                    Json(json!({
+                        "notice": "not-activated",
+                        "observed_at": Value::Null,
+                    })),
+                ),
+                Some("Bearer unknown-mode") => (
+                    StatusCode::OK,
+                    Json(json!({
+                        "notice": "none",
+                        "observed_at": now,
+                        "trial_expires_at": Value::Null,
+                        "entitlement_mode": "spoofed-mode",
+                    })),
+                ),
+                _ => (
+                    StatusCode::UNAUTHORIZED,
+                    Json(json!({"notice": "not-activated", "observed_at": Value::Null})),
+                ),
+            }
+        }),
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, fixture).await });
+
+    let mut lite_state = AppState::from_repo_root(test_state().workspace_root, upstream_url.clone());
+    lite_state.stencil = Arc::new(
+        stencil::StencilPolicy::from_layers(
+            stencil::StencilLayerInput::default(),
+            stencil::StencilLayerInput {
+                edition: Some("lite-observe-alert"),
+                stencil_id: Some("lite-observe-alert"),
+                enforce: Some("1"),
+                ..Default::default()
+            },
+        )
+        .map_err(|e| format!("lite stencil failed: {e}"))?,
+    );
+    let lite_app = build_router(lite_state);
+
+    // 1. Authenticated Lite Console + Lite Operator -> notice == "none" (watermark hidden)
+    let ok_resp = lite_app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/console/licensing/notice")
+                .header(header::AUTHORIZATION, "Bearer lite-operator")
+                .body(Body::empty())?,
+        )
+        .await?;
+    let ok_json: Value = serde_json::from_slice(&ok_resp.into_body().collect().await?.to_bytes())?;
+    assert_eq!(ok_json["notice"], "none");
+    assert!(ok_json["valid_for_ms"].as_u64().unwrap_or(0) > 0);
+
+    // 2. Unauthenticated request on Lite Console -> still fails closed to "not-activated"
+    let anon_resp = lite_app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/console/licensing/notice")
+                .body(Body::empty())?,
+        )
+        .await?;
+    let anon_json: Value =
+        serde_json::from_slice(&anon_resp.into_body().collect().await?.to_bytes())?;
+    assert_eq!(anon_json["notice"], "not-activated");
+
+    // 3. Lite Console + non-Lite Operator ("not-activated") -> fails closed to "not-activated"
+    let mismatch_op = lite_app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/console/licensing/notice")
+                .header(header::AUTHORIZATION, "Bearer non-lite-operator")
+                .body(Body::empty())?,
+        )
+        .await?;
+    let mismatch_op_json: Value =
+        serde_json::from_slice(&mismatch_op.into_body().collect().await?.to_bytes())?;
+    assert_eq!(mismatch_op_json["notice"], "not-activated");
+
+    // 4. Unknown entitlement_mode -> fails closed to "not-activated"
+    let bad_mode = lite_app
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/console/licensing/notice")
+                .header(header::AUTHORIZATION, "Bearer unknown-mode")
+                .body(Body::empty())?,
+        )
+        .await?;
+    let bad_mode_json: Value =
+        serde_json::from_slice(&bad_mode.into_body().collect().await?.to_bytes())?;
+    assert_eq!(bad_mode_json["notice"], "not-activated");
+
+    // 5. Enterprise Console MUST reject Operator's "lite-free" entitlement_mode (anti-spoofing)
+    let mut ent_state = AppState::from_repo_root(test_state().workspace_root, upstream_url);
+    ent_state.stencil = Arc::new(
+        stencil::StencilPolicy::from_layers(
+            stencil::StencilLayerInput::default(),
+            stencil::StencilLayerInput {
+                edition: Some("full-enterprise"),
+                stencil_id: Some("full-enterprise"),
+                enforce: Some("1"),
+                ..Default::default()
+            },
+        )
+        .map_err(|e| format!("enterprise stencil failed: {e}"))?,
+    );
+    let ent_app = build_router(ent_state);
+    let spoof_resp = ent_app
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/console/licensing/notice")
+                .header(header::AUTHORIZATION, "Bearer lite-operator")
+                .body(Body::empty())?,
+        )
+        .await?;
+    let spoof_json: Value =
+        serde_json::from_slice(&spoof_resp.into_body().collect().await?.to_bytes())?;
+    assert_eq!(spoof_json["notice"], "not-activated");
+
+    server.abort();
+    Ok(())
+}
