@@ -8,7 +8,7 @@
 //! - Run bounded background execution jobs without overlapping runs.
 
 use crate::hub_bootstrap::{is_valid_azure_region, validate_bootstrap_matrix};
-use crate::hub_state::{format_unix_rfc3339, now_unix_secs, ActiveEntraSession, LifecycleHubState};
+use crate::hub_state::{format_unix_rfc3339, now_unix_secs};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::fs;
@@ -469,7 +469,18 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
             None,
         );
     }
-    if lower.contains("quota") || lower.contains("skunotavailable") || lower.contains("failed to provision postgresql flexible server") {
+    let error_lower = error_detail.as_deref().unwrap_or("").to_ascii_lowercase();
+    let has_quota_error = lower.contains("skunotavailable")
+        || lower.contains("quotaexceeded")
+        || lower.contains("quota exceeded")
+        || lower.contains("operation results in exceeding quota")
+        || lower.contains("exceeding approved")
+        || lower.contains("insufficient quota")
+        || lower.contains("failed to provision postgresql flexible server")
+        || (error_lower.contains("quota")
+            && !error_lower.contains("--law-daily-quota-gb")
+            && !error_lower.contains("--quota "));
+    if has_quota_error {
         return simple_failure(
             "quota_or_sku_unavailable",
             true,
@@ -563,6 +574,8 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
         || lower.contains("imagepullbackoff")
         || lower.contains("errimagepull")
         || lower.contains("failed to pull image")
+        || lower.contains("unable to pull image")
+        || (lower.contains("invalidparametervalueincontainertemplate") && lower.contains("registry"))
         || lower.lines().any(|line| {
             let trimmed = line.trim();
             trimmed.contains("acrpull")
@@ -577,8 +590,8 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
         return simple_failure(
             "acr_pull_rbac_propagation",
             true,
-            "ACR Pull RBAC assignment may still be propagating. Wait 30-60 seconds and retry deployment.",
-            "ACR Pull RBAC 권한 전파가 진행 중일 수 있습니다. 30~60초 후 다시 시도하세요.",
+            "Container Apps could not pull the image from ACR using Managed Identity. AcrPull RBAC or Private Endpoint/DNS rules may still be propagating, or ACR network rules blocked the pull. Wait 30-60 seconds, verify ACR Private Endpoint/DNS and AcrPull RBAC, then resume.",
+            "관리 ID로 ACR 이미지를 가져오지 못했습니다. AcrPull RBAC 또는 Private Endpoint/DNS 전파가 진행 중이거나, ACR 네트워크 규칙으로 풀(Pull)이 차단되었을 수 있습니다. 30~60초 후 Private Endpoint·DNS 및 AcrPull 권한을 확인하고 작업을 재개하세요.",
             error_detail,
             None,
         );

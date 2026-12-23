@@ -692,10 +692,12 @@ fieldset#configuration-fields:disabled { opacity: 0.68; transition: opacity 0.16
 .phase-overview-item--active .phase-overview-num { border-color: color-mix(in srgb, var(--setup-accent) 28%, transparent); color: var(--setup-accent); }
 .phase-overview-item--active .phase-overview-num::after { content: ""; position: absolute; inset: -2px; border-radius: 50%; border: 2px solid transparent; border-top-color: var(--setup-accent); border-right-color: var(--setup-accent); animation: setupSpin 1s linear infinite; }
 .phase-overview-item--completed .phase-overview-num { border-color: var(--setup-success); color: var(--setup-success); }
+.phase-overview-item--failed .phase-overview-num { border-color: var(--setup-danger); color: var(--setup-danger); }
 .phase-overview-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .phase-overview-title-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-width: 0; }
 .phase-overview-body strong { font-size: 13px; color: var(--setup-text); }
 .phase-overview-current { font-size: 11.5px; color: var(--setup-accent); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.phase-overview-item--failed .phase-overview-current { color: var(--setup-danger); }
 .phase-overview-meta { font-family: var(--setup-mono); font-size: 11.5px; color: var(--setup-muted); }
 .phase-overview-item--active .provision-stage-state,
 .provision-stage--active .provision-stage-state { display: inline-flex; align-items: center; gap: 5px; }

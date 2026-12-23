@@ -1054,10 +1054,11 @@
           : Math.min(Math.max(0, total - 1), Math.max(0, lastDone + 1));
       }
       const completedCount = states.filter(s => s === "completed" || s === "skipped" || s === "repaired").length;
-      const activeCount = states.filter(s => s === "active" || s === "waiting" || s === "failed" || s === "blocked").length;
-      const queuedCount = total - completedCount - activeCount;
+      const failedCount = states.filter(s => s === "failed" || s === "blocked").length;
+      const activeCount = states.filter(s => s === "active" || s === "waiting").length;
+      const queuedCount = Math.max(0, total - completedCount - failedCount - activeCount);
       const elapsed = exec.started_at ? formatElapsedBetween(exec.started_at, exec.finished_at) : "";
-      return { catalog, timings, isDynamic: true, currentIdx, completedCount, activeCount, queuedCount, elapsed, states };
+      return { catalog, timings, isDynamic: true, currentIdx, completedCount, activeCount, failedCount, queuedCount, elapsed, states };
     }
 
     if (phase === "ready" && status?.deployment_ready) {
@@ -1068,6 +1069,7 @@
         currentIdx: Math.max(0, total - 1),
         completedCount: total,
         activeCount: 0,
+        failedCount: 0,
         queuedCount: 0,
         elapsed: "",
         states: catalog.map(() => "completed"),
@@ -1081,6 +1083,7 @@
       currentIdx: -1,
       completedCount: 0,
       activeCount: 0,
+      failedCount: 0,
       queuedCount: total,
       elapsed: "",
       states,
@@ -2854,9 +2857,14 @@
       if (entraPhaseCompleted && connectedUser) {
         const curStageObj = progNow.catalog[Math.max(0, progNow.currentIdx)] || progNow.catalog[0];
         const curStageLabel = curStageObj ? (locale === "ko" ? curStageObj.koTitle : curStageObj.enTitle) : "";
-        setText("perm-summary-text", locale === "ko"
-          ? `${connectedUser} · 권한·DB·Entra 단계가 완료되어 ${curStageLabel ? `'${curStageLabel}' 단계를` : "후속 단계를"} 진행 중입니다`
-          : `${connectedUser} · Identity, DB & Entra stages completed; running ${curStageLabel || "remaining deployment stages"}`);
+        const isStopped = ["failed", "blocked", "interrupted"].includes(status?.phase);
+        setText("perm-summary-text", isStopped
+          ? (locale === "ko"
+              ? `${connectedUser} · 권한·DB·Entra 단계는 완료됨${curStageLabel ? ` ('${curStageLabel}' 단계에서 중단)` : ""}`
+              : `${connectedUser} · Identity, DB & Entra stages completed${curStageLabel ? ` (stopped at '${curStageLabel}')` : ""}`)
+          : (locale === "ko"
+              ? `${connectedUser} · 권한·DB·Entra 단계가 완료되어 ${curStageLabel ? `'${curStageLabel}' 단계를` : "후속 단계를"} 진행 중입니다`
+              : `${connectedUser} · Identity, DB & Entra stages completed; running ${curStageLabel || "remaining deployment stages"}`));
       } else if (allPermissionsVerified && connectedUser) {
         setText("perm-summary-text", locale === "ko"
           ? `${connectedUser} · 구독 RBAC · UAMI 위임 · Entra ID 앱 · ${regRp}/${totalRp} RP 확인 완료`
@@ -2946,8 +2954,19 @@
         const cStrong = document.createElement("strong"); cStrong.textContent = String(prog.completedCount);
         $("fact-complete").append(cStrong, locale === "ko" ? " 완료" : " complete");
         $("fact-active").replaceChildren();
-        const aStrong = document.createElement("strong"); aStrong.textContent = String(prog.activeCount);
-        $("fact-active").append(aStrong, locale === "ko" ? (status?.phase === "review" ? " 승인 대기" : " 진행 중") : " active");
+        const isBlockedPhase = status?.phase === "blocked";
+        if (prog.failedCount > 0 && prog.activeCount === 0) {
+          const fStrong = document.createElement("strong"); fStrong.textContent = String(prog.failedCount);
+          $("fact-active").append(
+            fStrong,
+            locale === "ko"
+              ? (isBlockedPhase ? " 조치 필요" : " 실패")
+              : (isBlockedPhase ? " blocked" : " failed"),
+          );
+        } else {
+          const aStrong = document.createElement("strong"); aStrong.textContent = String(prog.activeCount);
+          $("fact-active").append(aStrong, locale === "ko" ? (status?.phase === "review" ? " 승인 대기" : " 진행 중") : " active");
+        }
         $("fact-queued").replaceChildren();
         const qStrong = document.createElement("strong"); qStrong.textContent = String(prog.queuedCount);
         $("fact-queued").append(qStrong, locale === "ko" ? " 남은 단계" : " remaining");
@@ -2957,13 +2976,18 @@
         setText("fact-elapsed", elapsedStr ? (locale === "ko" ? `총 소요 ${elapsedStr}` : `elapsed ${elapsedStr}`) : "");
       }
     }
-    setText("stages-summary", prog.activeCount > 0
+    const summaryText = prog.failedCount > 0
       ? (locale === "ko"
-          ? `전체 ${total}단계 중 ${prog.completedCount}단계 완료 · ${prog.activeCount}단계 진행 중 · ${prog.queuedCount}단계 남음`
-          : `${prog.completedCount} of ${total} stages completed · ${prog.activeCount} active · ${prog.queuedCount} remaining`)
-      : (locale === "ko"
-          ? `전체 ${total}단계 중 ${prog.completedCount}단계 완료 · ${prog.queuedCount}단계 남음`
-          : `${prog.completedCount} of ${total} stages completed · ${prog.queuedCount} remaining`));
+          ? `전체 ${total}단계 중 ${prog.completedCount}단계 완료 · ${prog.failedCount}단계 ${status?.phase === "blocked" ? "조치 필요" : "실패"} · ${prog.queuedCount}단계 남음`
+          : `${prog.completedCount} of ${total} stages completed · ${prog.failedCount} ${status?.phase === "blocked" ? "blocked" : "failed"} · ${prog.queuedCount} remaining`)
+      : prog.activeCount > 0
+        ? (locale === "ko"
+            ? `전체 ${total}단계 중 ${prog.completedCount}단계 완료 · ${prog.activeCount}단계 진행 중 · ${prog.queuedCount}단계 남음`
+            : `${prog.completedCount} of ${total} stages completed · ${prog.activeCount} active · ${prog.queuedCount} remaining`)
+        : (locale === "ko"
+            ? `전체 ${total}단계 중 ${prog.completedCount}단계 완료 · ${prog.queuedCount}단계 남음`
+            : `${prog.completedCount} of ${total} stages completed · ${prog.queuedCount} remaining`);
+    setText("stages-summary", summaryText);
     const detailToggle = $("detailed-stages-toggle");
     if (detailToggle && total > 0) {
       detailToggle.textContent = locale === "ko"
@@ -3010,15 +3034,21 @@
         meta.textContent = `${doneInGroup}/${slice.length}`;
         titleRow.append(title, meta);
         body.append(titleRow);
-        if (groupState === "active") {
-          const activeRelIdx = slice.findIndex(s => s === "active");
-          const activeAbsIdx = activeRelIdx >= 0 ? group.range[0] + activeRelIdx : prog.currentIdx;
-          const activeStage = catalog[activeAbsIdx];
-          if (activeStage) {
+        if (groupState === "active" || groupState === "failed") {
+          const targetRelIdx = slice.findIndex(s => groupState === "failed" ? (s === "failed" || s === "blocked") : s === "active");
+          const targetAbsIdx = targetRelIdx >= 0 ? group.range[0] + targetRelIdx : prog.currentIdx;
+          const targetStage = catalog[targetAbsIdx];
+          if (targetStage) {
             const sub = document.createElement("span");
             sub.className = "phase-overview-current";
-            const stageName = locale === "ko" ? activeStage.koTitle : activeStage.enTitle;
-            sub.textContent = locale === "ko" ? `실행 중: ${stageName}` : `Running: ${stageName}`;
+            const stageName = locale === "ko" ? targetStage.koTitle : targetStage.enTitle;
+            if (groupState === "failed") {
+              sub.textContent = locale === "ko"
+                ? `${status?.phase === "blocked" ? "조치 필요" : "실패"}: ${stageName}`
+                : `${status?.phase === "blocked" ? "Blocked" : "Failed"}: ${stageName}`;
+            } else {
+              sub.textContent = locale === "ko" ? `실행 중: ${stageName}` : `Running: ${stageName}`;
+            }
             body.append(sub);
           }
         }

@@ -419,6 +419,28 @@ cleanup_failed_containerapp() {
   return 1
 }
 
+put_aca_resource_with_acr_retry() {
+  local uri="$1" body_file="$2" label="$3"
+  local attempt err_out rc wait_s
+  for attempt in 1 2 3 4 5; do
+    set +e
+    err_out="$(az rest --method PUT --uri "$uri" --headers "Content-Type=application/json" --body "@${body_file}" -o none 2>&1)"
+    rc=$?
+    set -e
+    if [[ "$rc" -eq 0 ]]; then
+      return 0
+    fi
+    if [[ "$attempt" -lt 5 ]] && grep -Eiq 'unable to pull image|UNAUTHORIZED|AcrPull|InvalidParameterValueInContainerTemplate' <<<"$err_out"; then
+      wait_s=$((attempt * 15))
+      echo "[deploy-console-azure] Transient ACR image pull failure for ${label} (attempt ${attempt}/5; Private DNS or AcrPull RBAC may still be propagating) — retrying in ${wait_s}s..." >&2
+      sleep "$wait_s"
+      continue
+    fi
+    printf '%s\n' "$err_out" >&2
+    return "$rc"
+  done
+}
+
 compute_migrations_digest() {
   local hash_input=""
   if [[ -f "$ROOT/migrations/0000_execution_order.json" ]]; then
@@ -2696,7 +2718,13 @@ lock_acr_private_endpoint() {
   ensure_private_endpoint_and_dns \
     "privatelink.azurecr.io" "registry" "$ACR_ID" \
     "$PE_ACR_NAME" "$PE_ACR_PSC_NAME" "$DNS_LINK_ACR_NAME" "$vnet_name" "$pe_subnet"
-  az acr update -g "$ACR_RG" -n "$ACR_NAME" --public-network-enabled false --allow-trusted-services true -o none
+  local cur_pna
+  cur_pna="$(az acr show -g "$ACR_RG" -n "$ACR_NAME" --query publicNetworkAccess -o tsv 2>/dev/null || echo Enabled)"
+  if [[ "${cur_pna,,}" != "disabled" ]]; then
+    az acr update -g "$ACR_RG" -n "$ACR_NAME" --public-network-enabled false --allow-trusted-services true -o none
+    echo "[deploy-console-azure] Waiting 15s for Private ACR endpoint/DNS propagation..."
+    sleep 15
+  fi
   RESTORE_ACR_PRIVATE_ON_EXIT=0
 }
 
@@ -4581,6 +4609,17 @@ if [[ "$RUNTIME" == "aca" ]]; then
       fi
     fi
 
+    if [[ "$PG_USE_ACR" == "1" && "$NETWORK_MODE" != "public" ]]; then
+      if [[ "$PREBUILT_MIGRATOR_AVAILABLE" == "1" ]]; then
+        lock_acr_private_endpoint "$VNET_NAME" "$SUBNET_PE"
+      else
+        echo "[deploy-console-azure] Pre-binding ACR Private Endpoint (${PE_ACR_NAME}) before self-hosted PostgreSQL pull..."
+        ensure_private_endpoint_and_dns \
+          "privatelink.azurecr.io" "registry" "$ACR_ID" \
+          "$PE_ACR_NAME" "$PE_ACR_PSC_NAME" "$DNS_LINK_ACR_NAME" "$VNET_NAME" "$SUBNET_PE"
+      fi
+    fi
+
     PG_PUT_JSON="$(mktemp /tmp/.fdai-aca-pg-put-XXXXXX.json)"
     TEMP_FILES+=("$PG_PUT_JSON")
     jq -n \
@@ -4643,19 +4682,37 @@ if [[ "$RUNTIME" == "aca" ]]; then
           }
         }
       } + (if ($tags | length) > 0 then { tags: $tags } else {} end))' > "$PG_PUT_JSON"
-    az rest --method PUT \
-      --uri "https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${CA_POSTGRES_NAME}?api-version=2024-03-01" \
-      --headers "Content-Type=application/json" --body "@${PG_PUT_JSON}" -o none
-    rm -f "$PG_PUT_JSON"
-    for _ in $(seq 1 30); do
-      PG_PROV="$(az containerapp show -g "$RG" -n "$CA_POSTGRES_NAME" --query properties.provisioningState -o tsv 2>/dev/null || echo InProgress)"
-      PG_READY="$(az containerapp show -g "$RG" -n "$CA_POSTGRES_NAME" --query properties.latestReadyRevisionName -o tsv 2>/dev/null || true)"
-      PG_LATEST="$(az containerapp show -g "$RG" -n "$CA_POSTGRES_NAME" --query properties.latestRevisionName -o tsv 2>/dev/null || true)"
-      if [[ "$PG_PROV" == "Succeeded" && -n "$PG_READY" && "$PG_READY" == "$PG_LATEST" ]]; then
+    PG_PUT_URI="https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${CA_POSTGRES_NAME}?api-version=2024-03-01"
+    PG_PROV="InProgress"
+    for _pg_attempt in 1 2; do
+      put_aca_resource_with_acr_retry "$PG_PUT_URI" "$PG_PUT_JSON" "${CA_POSTGRES_NAME}"
+      PG_PROV="InProgress"
+      for _ in $(seq 1 30); do
+        PG_PROV="$(az containerapp show -g "$RG" -n "$CA_POSTGRES_NAME" --query properties.provisioningState -o tsv 2>/dev/null || echo InProgress)"
+        PG_READY="$(az containerapp show -g "$RG" -n "$CA_POSTGRES_NAME" --query properties.latestReadyRevisionName -o tsv 2>/dev/null || true)"
+        PG_LATEST="$(az containerapp show -g "$RG" -n "$CA_POSTGRES_NAME" --query properties.latestRevisionName -o tsv 2>/dev/null || true)"
+        if [[ "$PG_PROV" == "Succeeded" && -n "$PG_READY" && "$PG_READY" == "$PG_LATEST" ]]; then
+          break
+        fi
+        if [[ "$PG_PROV" == "Failed" ]]; then
+          break
+        fi
+        sleep 4
+      done
+      if [[ "$PG_PROV" == "Succeeded" ]]; then
         break
       fi
-      sleep 4
+      if [[ "$PG_PROV" == "Failed" && "$_pg_attempt" -eq 1 ]]; then
+        echo "[deploy-console-azure] Self-hosted PostgreSQL '${CA_POSTGRES_NAME}' entered Failed provisioningState (likely transient Private ACR DNS/RBAC propagation) — cleaning up and retrying in 20s..." >&2
+        cleanup_failed_containerapp "$CA_POSTGRES_NAME" || true
+        sleep 20
+      fi
     done
+    rm -f "$PG_PUT_JSON"
+    if [[ "$PG_PROV" != "Succeeded" ]]; then
+      echo "ERROR: Self-hosted PostgreSQL Container App '${CA_POSTGRES_NAME}' failed provisioning (state=${PG_PROV}) pulling '${PG_ACA_IMAGE}'. Verify ACR Private Endpoint/DNS and AcrPull RBAC for ${UAMI_CONSOLE}, then resume." >&2
+      exit 1
+    fi
     FDAI_DB_DSN="postgresql://${PG_USER}:${PG_PW}@${CA_POSTGRES_NAME}:5432/${PG_DB}?sslmode=disable"
   fi
   if [[ "$_ACA_INFRA_EXISTED_BEFORE" -eq 1 ]]; then
@@ -4809,15 +4866,21 @@ MIG_DOCKER_EOF
           }
         }
       } + (if ($tags | length) > 0 then { tags: $tags } else {} end))' > "$MIG_JOB_JSON"
-    az rest --method PUT \
-      --uri "https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/jobs/${CAJ_MIGRATE_NAME}?api-version=2024-03-01" \
-      --headers "Content-Type=application/json" --body "@${MIG_JOB_JSON}" -o none
+    put_aca_resource_with_acr_retry \
+      "https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/jobs/${CAJ_MIGRATE_NAME}?api-version=2024-03-01" \
+      "$MIG_JOB_JSON" \
+      "${CAJ_MIGRATE_NAME}"
     rm -f "$MIG_JOB_JSON"
+    _mig_prov="InProgress"
     for _ in $(seq 1 20); do
       _mig_prov="$(az containerapp job show -g "$RG" -n "$CAJ_MIGRATE_NAME" --query properties.provisioningState -o tsv 2>/dev/null || echo InProgress)"
-      [[ "$_mig_prov" == "Succeeded" ]] && break
+      [[ "$_mig_prov" == "Succeeded" || "$_mig_prov" == "Failed" ]] && break
       sleep 3
     done
+    if [[ "$_mig_prov" != "Succeeded" ]]; then
+      echo "ERROR: ACA migration job '${CAJ_MIGRATE_NAME}' failed provisioning (state=${_mig_prov})." >&2
+      exit 1
+    fi
     MIG_EXEC_NAME="$(az containerapp job start -g "$RG" -n "$CAJ_MIGRATE_NAME" --query name -o tsv)"
     MIG_STATUS="Running"
     for _ in $(seq 1 60); do
@@ -4922,15 +4985,21 @@ MIG_PRIV_DOCKER_EOF
           }
         }
       } + (if ($tags | length) > 0 then { tags: $tags } else {} end))' > "$MIG_JOB_JSON"
-    az rest --method PUT \
-      --uri "https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/jobs/${CAJ_MIGRATE_NAME}?api-version=2024-03-01" \
-      --headers "Content-Type=application/json" --body "@${MIG_JOB_JSON}" -o none
+    put_aca_resource_with_acr_retry \
+      "https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/jobs/${CAJ_MIGRATE_NAME}?api-version=2024-03-01" \
+      "$MIG_JOB_JSON" \
+      "${CAJ_MIGRATE_NAME}"
     rm -f "$MIG_JOB_JSON"
+    _mig_prov="InProgress"
     for _ in $(seq 1 20); do
       _mig_prov="$(az containerapp job show -g "$RG" -n "$CAJ_MIGRATE_NAME" --query properties.provisioningState -o tsv 2>/dev/null || echo InProgress)"
-      [[ "$_mig_prov" == "Succeeded" ]] && break
+      [[ "$_mig_prov" == "Succeeded" || "$_mig_prov" == "Failed" ]] && break
       sleep 3
     done
+    if [[ "$_mig_prov" != "Succeeded" ]]; then
+      echo "ERROR: ACA migration job '${CAJ_MIGRATE_NAME}' failed provisioning (state=${_mig_prov})." >&2
+      exit 1
+    fi
     MIG_EXEC_NAME="$(az containerapp job start -g "$RG" -n "$CAJ_MIGRATE_NAME" --query name -o tsv)"
     MIG_STATUS="Running"
     for _ in $(seq 1 60); do
