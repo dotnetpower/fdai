@@ -24,6 +24,7 @@
 #     [--min-healthy-canaries <int>] \
 #     [--canary-observations-json <json-array>] \
 #     [--trivy-scan] \
+#     [--buildx-cache-ref <oci-ref>] \
 #     [--buildx-cache-scope <scope>] \
 #     [--no-anonymous-pull] \
 #     [--skip-build] \
@@ -49,6 +50,7 @@ MIN_SOAK_SECONDS=""
 MIN_HEALTHY_CANARIES=""
 CANARY_OBSERVATIONS_JSON=""
 TRIVY_SCAN=0
+BUILDX_CACHE_REF=""
 BUILDX_CACHE_SCOPE=""
 ENABLE_ANONYMOUS_PULL=1
 SKIP_BUILD=0
@@ -72,6 +74,7 @@ while [[ $# -gt 0 ]]; do
     --min-healthy-canaries) MIN_HEALTHY_CANARIES="$2"; shift 2 ;;
     --canary-observations-json) CANARY_OBSERVATIONS_JSON="$2"; shift 2 ;;
     --trivy-scan) TRIVY_SCAN=1; shift ;;
+    --buildx-cache-ref) BUILDX_CACHE_REF="$2"; shift 2 ;;
     --buildx-cache-scope) BUILDX_CACHE_SCOPE="$2"; shift 2 ;;
     --no-anonymous-pull) ENABLE_ANONYMOUS_PULL=0; shift ;;
     --skip-build) SKIP_BUILD=1; shift ;;
@@ -260,21 +263,45 @@ if [[ "$SKIP_BUILD" -eq 0 ]]; then
   if [[ "$DRY_RUN" -eq 0 ]]; then
     az acr login -n "$ACR_NAME" >/dev/null
     console_stack_bin_args="-p fdai-console-v1 --bin fdai-console-v1 -p fdai-operator-service --bin fdai-operator-service -p fdai-core-control-plane --bin fdai-core-control-plane"
+    cache_exported=0
     for pair in "console:fdai-console-v1" "operator:fdai-operator-service" "core:fdai-core-control-plane"; do
       target="${pair%%:*}"
       repo="${pair##*:}"
       full_tag="${ACR_LOGIN}/${repo}:${IMAGE_TAG}"
-      if [[ -n "$BUILDX_CACHE_SCOPE" ]]; then
-        docker buildx build -f "$ROOT/deploy_rs/Dockerfile.distroless" \
-          --target "$target" \
-          --build-arg "FDAI_BUILD_BIN_ARGS=${console_stack_bin_args}" \
-          --cache-from "type=gha,scope=${BUILDX_CACHE_SCOPE}" \
-          --cache-to "type=gha,mode=max,scope=${BUILDX_CACHE_SCOPE}" \
-          --label "org.opencontainers.image.revision=${SOURCE_COMMIT}" \
-          --label "org.opencontainers.image.version=${VERSION}" \
-          --load \
-          -t "$full_tag" \
-          "$ROOT"
+      if [[ -n "$BUILDX_CACHE_REF" ]]; then
+        buildx_args=(
+          -f "$ROOT/deploy_rs/Dockerfile.distroless"
+          --target "$target"
+          --build-arg "FDAI_BUILD_BIN_ARGS=${console_stack_bin_args}"
+          --cache-from "type=registry,ref=${BUILDX_CACHE_REF}"
+          --label "org.opencontainers.image.revision=${SOURCE_COMMIT}"
+          --label "org.opencontainers.image.version=${VERSION}"
+          --load
+          -t "$full_tag"
+        )
+        # All 3 services share the exact same builder stage (same FDAI_BUILD_BIN_ARGS),
+        # so exporting the remote BuildKit cache once avoids 3x redundant registry uploads.
+        if [[ "$cache_exported" -eq 0 ]]; then
+          buildx_args+=(--cache-to "type=registry,ref=${BUILDX_CACHE_REF},mode=max,image-manifest=true,oci-mediatypes=true")
+          cache_exported=1
+        fi
+        docker buildx build "${buildx_args[@]}" "$ROOT"
+      elif [[ -n "$BUILDX_CACHE_SCOPE" ]]; then
+        buildx_args=(
+          -f "$ROOT/deploy_rs/Dockerfile.distroless"
+          --target "$target"
+          --build-arg "FDAI_BUILD_BIN_ARGS=${console_stack_bin_args}"
+          --cache-from "type=gha,scope=${BUILDX_CACHE_SCOPE}"
+          --label "org.opencontainers.image.revision=${SOURCE_COMMIT}"
+          --label "org.opencontainers.image.version=${VERSION}"
+          --load
+          -t "$full_tag"
+        )
+        if [[ "$cache_exported" -eq 0 ]]; then
+          buildx_args+=(--cache-to "type=gha,mode=max,scope=${BUILDX_CACHE_SCOPE}")
+          cache_exported=1
+        fi
+        docker buildx build "${buildx_args[@]}" "$ROOT"
       else
         docker build -f "$ROOT/deploy_rs/Dockerfile.distroless" \
           --target "$target" \
