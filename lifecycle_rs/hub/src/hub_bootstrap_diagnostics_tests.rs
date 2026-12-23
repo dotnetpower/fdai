@@ -202,6 +202,21 @@ fn classify_bootstrap_failure_prefers_cli_argument_error_over_private_networking
             .unwrap_or("")
             .contains("unrecognized arguments: --public-network-access Disabled")
     );
+
+    let shorthand_err = classify_bootstrap_failure(
+        "FDAI_STAGE_START=identities_rbac\n\
+         ERROR: Failed to parse '--tags' argument: Shorthand Syntax Error: Redundant tail:\n\
+         fdai:managed=true",
+    );
+    assert_eq!(shorthand_err.category, "azure_cli_argument_error");
+    assert!(!shorthand_err.retryable);
+    assert!(
+        shorthand_err
+            .error_detail
+            .as_deref()
+            .unwrap_or("")
+            .contains("Shorthand Syntax Error")
+    );
 }
 
 #[test]
@@ -220,4 +235,47 @@ fn embedded_deploy_script_uses_supported_acr_and_subnet_private_endpoint_cli_fla
         !script.contains("--disable-private-endpoint-network-policies"),
         "subnet create should use --private-endpoint-network-policies Disabled"
     );
+}
+
+#[test]
+fn embedded_deploy_scripts_use_json_tags_for_aaz_shorthand_commands() {
+    let aaz_cmds = [
+        "az identity create",
+        "az network vnet create",
+        "az network private-endpoint create",
+        "az network private-dns zone create",
+        "az network private-dns link vnet create",
+        "az monitor log-analytics workspace create",
+    ];
+    for (name, script) in [
+        ("deploy-console-azure.sh", crate::hub_bootstrap_exec::EMBEDDED_DEPLOY_SCRIPT),
+        (
+            "deploy-lifecycle-hub-azure.sh",
+            crate::hub_bootstrap_exec::EMBEDDED_LIFECYCLE_HUB_DEPLOY_SCRIPT,
+        ),
+    ] {
+        let lines: Vec<&str> = script.lines().collect();
+        for (idx, line) in lines.iter().enumerate() {
+            if let Some(cmd) = aaz_cmds.iter().find(|c| line.contains(**c)) {
+                let mut block = String::from(*line);
+                let mut cur = idx;
+                while lines[cur].trim_end().ends_with('\\') && cur + 1 < lines.len() {
+                    cur += 1;
+                    block.push('\n');
+                    block.push_str(lines[cur]);
+                }
+                assert!(
+                    !block.contains("{AZ_TAG_CLI_ARGS") && !block.contains("{AZ_COMP_TAG_CLI_ARGS"),
+                    "{name}:{} ({cmd}) must use AZ_AAZ_TAG_CLI_ARGS / AZ_COMP_AAZ_TAG_CLI_ARGS JSON tags (colon keys like fdai:managed=true break AAZ shorthand syntax)",
+                    idx + 1
+                );
+                assert!(
+                    block.contains("AZ_AAZ_TAG_CLI_ARGS")
+                        || block.contains("AZ_COMP_AAZ_TAG_CLI_ARGS"),
+                    "{name}:{} ({cmd}) should pass AAZ JSON tag args",
+                    idx + 1
+                );
+            }
+        }
+    }
 }
