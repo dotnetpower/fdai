@@ -1016,14 +1016,55 @@ verify_component_readback() {
   local app="${APP_NAMES[$comp]}"
   local expected_img="${TARGET_IMAGES[$comp]}"
   if [[ "$RUNTIME" == "aca" ]]; then
-    local obs
-    obs="$(az containerapp show -g "$RG" -n "$app" --query properties -o json 2>/dev/null || true)"
-    jq -e --arg img "$expected_img" '
-      .provisioningState == "Succeeded"
-      and (.latestReadyRevisionName | type == "string" and length > 0)
-      and (.latestRevisionName == .latestReadyRevisionName)
-      and any(.template.containers[]?; .image == $img)
-    ' <<<"$obs" >/dev/null 2>&1
+    local max_attempts="${FDAI_ACA_READBACK_MAX_ATTEMPTS:-36}"
+    local sleep_secs="${FDAI_ACA_READBACK_INTERVAL_SECS:-5}"
+    local attempt obs prov latest_rev ready_rev img_ok rev_obs rev_prov rev_run rev_err
+    prov=""
+    latest_rev=""
+    ready_rev=""
+    img_ok="no"
+    for attempt in $(seq 1 "$max_attempts"); do
+      obs="$(az containerapp show -g "$RG" -n "$app" --query properties -o json 2>/dev/null || true)"
+      if [[ -n "$obs" ]] && jq -e --arg img "$expected_img" '
+        .provisioningState == "Succeeded"
+        and (.latestReadyRevisionName | type == "string" and length > 0)
+        and (.latestRevisionName == .latestReadyRevisionName)
+        and any(.template.containers[]?; .image == $img)
+      ' <<<"$obs" >/dev/null 2>&1; then
+        return 0
+      fi
+
+      prov="$(jq -r '.provisioningState // ""' <<<"$obs" 2>/dev/null || true)"
+      latest_rev="$(jq -r '.latestRevisionName // ""' <<<"$obs" 2>/dev/null || true)"
+      ready_rev="$(jq -r '.latestReadyRevisionName // ""' <<<"$obs" 2>/dev/null || true)"
+      img_ok="$(jq -r --arg img "$expected_img" 'if any(.template.containers[]?; .image == $img) then "yes" else "no" end' <<<"$obs" 2>/dev/null || echo "no")"
+
+      if [[ "$prov" == "Failed" ]]; then
+        echo "ERROR: ACA app '${app}' entered provisioningState=Failed during rollout (latest=${latest_rev:-none}, ready=${ready_rev:-none})." >&2
+        return 1
+      fi
+
+      if [[ -n "$latest_rev" && "$latest_rev" != "$ready_rev" ]]; then
+        rev_obs="$(az containerapp revision show -g "$RG" -n "$app" --revision "$latest_rev" --query properties -o json 2>/dev/null || true)"
+        rev_prov="$(jq -r '.provisioningState // ""' <<<"$rev_obs" 2>/dev/null || true)"
+        rev_run="$(jq -r '.runningState // ""' <<<"$rev_obs" 2>/dev/null || true)"
+        rev_err="$(jq -r '.provisioningError // .runningStateDetails // ""' <<<"$rev_obs" 2>/dev/null || true)"
+        if [[ "$rev_prov" == "Failed" || "$rev_run" == "Failed" ]]; then
+          echo "ERROR: ACA revision '${latest_rev}' failed for ${comp} (${app}): provisioning=${rev_prov}, running=${rev_run}${rev_err:+, detail=${rev_err}}." >&2
+          return 1
+        fi
+      fi
+
+      if [[ "$attempt" -lt "$max_attempts" ]]; then
+        if [[ "$attempt" -eq 1 || $((attempt % 3)) -eq 0 ]]; then
+          echo "[update-console-azure] Waiting for ACA revision readiness on ${comp} (${app}): provisioning=${prov:-unknown}, latest=${latest_rev:-none}, ready=${ready_rev:-none}, image_matched=${img_ok} (${attempt}/${max_attempts})..."
+        fi
+        sleep "$sleep_secs"
+      fi
+    done
+
+    echo "ERROR: ACA readback timed out for ${comp} (${app}) after ${max_attempts} checks (provisioning=${prov:-unknown}, latest=${latest_rev:-none}, ready=${ready_rev:-none}, image_matched=${img_ok})." >&2
+    return 1
   else
     kubectl -n "$K8S_NAMESPACE" rollout status "deployment/${app}" --timeout=240s >/dev/null 2>&1 || return 1
     local obs
