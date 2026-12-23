@@ -272,8 +272,16 @@ impl AgentReconciler {
             "exact_plan_digest": input.plan.exact_plan_digest,
             "reported_at": reported_at,
         });
-        if let (Some(ed), Some(obj)) = (input.observed_edition, signed_obj.as_object_mut()) {
-            obj.insert(String::from("observed_edition"), json!(ed));
+        if let Some(obj) = signed_obj.as_object_mut() {
+            if let Some(ed) = input.observed_edition {
+                obj.insert(String::from("observed_edition"), json!(ed));
+            }
+            if let Some(sr) = input.observed_schema_revision {
+                obj.insert(String::from("observed_schema_revision"), json!(sr));
+            }
+            if let Some(h) = input.observed_health {
+                obj.insert(String::from("observed_health"), json!(h));
+            }
         }
         let signed_body = canonical_json_bytes(&signed_obj);
         let sig = B64.encode(self.keypair.sign(&signed_body).as_ref());

@@ -1124,13 +1124,28 @@ pub fn apply_catalog_trust_approval(
             return Err(HubError::unprocessable("trust_key_invalid"));
         }
         let expected_kid = sha256_hex(&pk_bytes)[..16].to_string();
-        if key_id != expected_kid {
+        let valid_key_id_chars = !key_id.is_empty()
+            && key_id.len() <= 64
+            && key_id.as_bytes()[0].is_ascii_alphanumeric()
+            && key_id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'));
+        if !valid_key_id_chars {
+            return Err(HubError::unprocessable("trust_key_invalid"));
+        }
+        if !is_pin_mode && !key_id.eq_ignore_ascii_case(&expected_kid) {
             return Err(HubError::unprocessable("trust_key_id_mismatch"));
         }
-        if reason.len() < 3
-            || (confirmation != format!("approve-key {key_id}")
-                && confirmation != format!("approve {key_id}"))
-        {
+        let looks_like_hex_fp =
+            key_id.len() == 16 && key_id.bytes().all(|b| b.is_ascii_hexdigit());
+        if looks_like_hex_fp && !key_id.eq_ignore_ascii_case(&expected_kid) {
+            return Err(HubError::unprocessable("trust_key_id_mismatch"));
+        }
+        let key_confirm_ok = is_pin_mode
+            || confirmation == format!("approve-key {key_id}")
+            || confirmation == format!("approve {key_id}")
+            || confirmation == format!("approve-key {expected_kid}");
+        if reason.len() < 3 || !key_confirm_ok {
             return Err(HubError::unprocessable("trust_key_confirmation_invalid"));
         }
         if let Some(ref existing_pk) = guard.catalog_trust.trusted_public_key_b64 {
