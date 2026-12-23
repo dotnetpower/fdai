@@ -22,7 +22,10 @@
 #     [--hub-app-name <container-app-name>] \
 #     [--env-name <cae-name>] \
 #     [--acr-name <acr-name>] \
-#     [--hub-image <registry/repo:tag-or-digest>] \
+#     [--hub-image <registry/repo@sha256:digest>] \
+#     [--build-from-source [--image-tag <immutable-tag>] [--allow-dirty]] \
+#     [--key-vault-name <kv-name>] \
+#     [--allow-pg-downgrade] \
 #     [--release-hub-url <https-url>] \
 #     [--entra-tenant-id <uuid>] \
 #     [--entra-client-id <uuid>] \
@@ -74,7 +77,18 @@ PG_SERVER=""
 PG_DB="fdai_hub"
 ACR_NAME=""
 HUB_IMAGE="${FDAI_LIFECYCLE_HUB_IMAGE:-}"
-IMAGE_TAG="${FDAI_RELEASE_VERSION:-latest}"
+# Never default to a mutable `latest` tag: an empty value resolves to the git short SHA of
+# the checkout (see resolve_hub_image_tag); dirty trees are refused unless --allow-dirty.
+IMAGE_TAG="${FDAI_RELEASE_VERSION:-}"
+IMAGE_TAG_EXPLICIT=0
+[[ -n "$IMAGE_TAG" ]] && IMAGE_TAG_EXPLICIT=1
+ALLOW_DIRTY=0
+HUB_TAG_REUSABLE=0
+ALLOW_PG_DOWNGRADE=0
+KEY_VAULT_NAME=""
+# Key Vault secret names (stable contract; see docs/roadmap/deployment/hub-managed-lifecycle.md).
+HUB_SIGNING_KEY_SECRET_NAME="fdai-hub-signing-key-pkcs8-b64"
+HUB_METRICS_BEARER_SECRET_NAME="fdai-hub-metrics-bearer"
 RELEASE_HUB_URL="${FDAI_RELEASE_HUB_URL:-https://hub.msfdai.com}"
 ENTRA_TENANT_ID=""
 ENTRA_CLIENT_ID=""
@@ -806,7 +820,7 @@ put_hub_aca_resource_with_acr_retry() {
     if [[ "$rc" -eq 0 ]]; then
       return 0
     fi
-    if [[ "$attempt" -lt 7 ]] && grep -Eiq 'unable to pull image|UNAUTHORIZED|AcrPull|InvalidParameterValueInContainerTemplate|no such host|failed to resolve registry|dial tcp: lookup|FailedIdentityOperation|pending delete operation|already exists|ProvisioningInProgress|InProgress' <<<"$err_out"; then
+    if [[ "$attempt" -lt 7 ]] && grep -Eiq 'unable to pull image|UNAUTHORIZED|AcrPull|InvalidParameterValueInContainerTemplate|no such host|failed to resolve registry|dial tcp: lookup|FailedIdentityOperation|pending delete operation|already exists|ProvisioningInProgress|InProgress|KeyVault|Key Vault|keyVaultUrl|secretRef' <<<"$err_out"; then
       wait_s=$((attempt * 15))
       [[ "$wait_s" -gt 45 ]] && wait_s=45
       log_warn "Transient ACA create/update failure for ${label} (attempt ${attempt}/7; Private ACR DNS/RBAC may still be settling) - retrying in ${wait_s}s..."
@@ -818,8 +832,225 @@ put_hub_aca_resource_with_acr_retry() {
   done
 }
 
+# ------------------------------------------------------------------------------
+# Immutable image tag + digest resolution (no mutable `latest`).
+# ------------------------------------------------------------------------------
+resolve_hub_image_tag() {
+  local head_sha="" dirty=0
+  if command -v git >/dev/null 2>&1 && git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    head_sha="$(git -C "$ROOT" rev-parse --short=8 HEAD 2>/dev/null || true)"
+    if [[ -n "$(git -C "$ROOT" status --porcelain --untracked-files=no 2>/dev/null || true)" ]]; then
+      dirty=1
+    fi
+  fi
+  if [[ "$BUILD_FROM_SOURCE" -eq 1 && "$dirty" -eq 1 && "$ALLOW_DIRTY" -ne 1 ]]; then
+    die "Refusing to build the Lifecycle Hub image from a dirty git working tree (commit/stash changes or pass --allow-dirty)."
+  fi
+  if [[ -z "$IMAGE_TAG" ]]; then
+    [[ -n "$head_sha" ]] || die "Cannot derive an immutable image tag (no git checkout); pass --hub-image <repo@sha256:...> or --image-tag <immutable-tag>."
+    IMAGE_TAG="$head_sha"
+    if [[ "$dirty" -eq 1 ]]; then
+      # Unique, never-reused tag for operator-approved dirty builds.
+      IMAGE_TAG="${head_sha}-dirty-$(date -u +%Y%m%d%H%M%S)"
+    fi
+  fi
+  [[ "${IMAGE_TAG,,}" != "latest" ]] || die "Image tag 'latest' is mutable and refused."
+  HUB_TAG_REUSABLE=0
+  if [[ -n "$head_sha" && "$dirty" -eq 0 && "$IMAGE_TAG" == "$head_sha" ]]; then
+    # Only a clean git SHA tag that matches HEAD may short-circuit the rebuild.
+    HUB_TAG_REUSABLE=1
+  fi
+}
+
+# Prints "<login>/<repo>@sha256:..." for a tag in the Hub ACR (deploy by digest).
+resolve_hub_image_digest_ref() {
+  local login="$1" repo="$2" tag="$3" dg="" attempt
+  for attempt in 1 2 3; do
+    dg="$(az acr repository show -n "$ACR_NAME" --image "${repo}:${tag}" --query digest -o tsv </dev/null 2>/dev/null || true)"
+    [[ "$dg" =~ ^sha256:[0-9a-f]{64}$ ]] && break
+    sleep 3
+  done
+  if [[ "$dg" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+    printf '%s/%s@%s' "$login" "$repo" "$dg"
+    return 0
+  fi
+  return 1
+}
+
+# ------------------------------------------------------------------------------
+# Key Vault secrets via the ARM control plane (works with KV public access
+# disabled; values only travel through 0600 temp files / stdin, never argv/logs).
+# ------------------------------------------------------------------------------
+hub_kv_secret_arm_url() {
+  printf 'https://management.azure.com/subscriptions/%s/resourceGroups/%s/providers/Microsoft.KeyVault/vaults/%s/secrets/%s?api-version=2023-07-01' \
+    "$SUBSCRIPTION_ID" "$RG" "$KEY_VAULT_NAME" "$1"
+}
+
+# Returns 0 when the secret exists, 3 when it is definitively absent, 1 on read failure.
+hub_kv_secret_state() {
+  local name="$1" attempt err rc url
+  url="$(hub_kv_secret_arm_url "$name")"
+  for attempt in 1 2 3 4; do
+    set +e
+    err="$(az rest --method get --uri "$url" -o none 2>&1 </dev/null)"
+    rc=$?
+    set -e
+    [[ "$rc" -eq 0 ]] && return 0
+    if grep -Eiq 'SecretNotFound|ResourceNotFound|\(NotFound\)|Not Found|404' <<<"$err"; then
+      return 3
+    fi
+    sleep $(( attempt * 3 ))
+  done
+  log_warn "Key Vault secret '${name}' metadata read failed: ${err%%$'\n'*}"
+  return 1
+}
+
+# Creates the secret from a 0600 file ONLY when absent (never rotates silently).
+ensure_hub_kv_secret_from_file() {
+  local name="$1" value_file="$2" content_type="$3" state=0
+  hub_kv_secret_state "$name" || state=$?
+  case "$state" in
+    0)
+      log_info "Key Vault secret '${name}' already exists in '${KEY_VAULT_NAME}'; keeping current value (no silent rotation)."
+      return 0
+      ;;
+    3) ;;
+    *) die "Could not determine whether Key Vault secret '${name}' exists (read failure); refusing to create/overwrite it." ;;
+  esac
+  [[ -s "$value_file" ]] || die "Internal error: empty value file for Key Vault secret '${name}'."
+  jq -cn --rawfile v "$value_file" --arg ct "$content_type" '{properties:{value:($v | rtrimstr("\n")), contentType:$ct}}' \
+    | az rest --method put --uri "$(hub_kv_secret_arm_url "$name")" --headers "Content-Type=application/json" --body @/dev/stdin -o none
+  log_info "Created Key Vault secret '${name}' in '${KEY_VAULT_NAME}'."
+}
+
+# Writes base64(PKCS#8 v2 Ed25519 with embedded public key) into a 0600 file.
+# ring's Ed25519KeyPair::from_pkcs8 requires the v2 (RFC 8410 OneAsymmetricKey) encoding,
+# while `openssl genpkey` emits v1, so the v2 document is assembled from the seed + public key.
+generate_hub_signing_key_b64_file() {
+  local out="$1" d
+  d="$(mktemp -d /tmp/.fdai-hub-key-XXXXXX)"
+  TEMP_FILES+=("$d")
+  chmod 700 "$d"
+  openssl genpkey -algorithm ed25519 -outform DER -out "$d/v1.der" >/dev/null 2>&1 || die "openssl failed to generate an Ed25519 key."
+  openssl pkey -inform DER -in "$d/v1.der" -pubout -outform DER -out "$d/pub.der" >/dev/null 2>&1 || die "openssl failed to derive the Ed25519 public key."
+  [[ "$(wc -c <"$d/v1.der" | tr -d ' ')" == "48" && "$(wc -c <"$d/pub.der" | tr -d ' ')" == "44" ]] || die "Unexpected Ed25519 DER sizes from openssl."
+  {
+    printf '\x30\x51\x02\x01\x01\x30\x05\x06\x03\x2b\x65\x70\x04\x22\x04\x20'
+    tail -c 32 "$d/v1.der"
+    printf '\x81\x21\x00'
+    tail -c 32 "$d/pub.der"
+  } >"$d/v2.der"
+  [[ "$(wc -c <"$d/v2.der" | tr -d ' ')" == "83" ]] || die "Failed to assemble PKCS#8 v2 Ed25519 document."
+  : >"$out"
+  chmod 600 "$out"
+  base64 <"$d/v2.der" | tr -d '\n' >"$out"
+  rm -rf "$d"
+}
+
+# ------------------------------------------------------------------------------
+# Managed PostgreSQL secret hygiene helpers.
+# ------------------------------------------------------------------------------
+# Prints the retained Hub DSN. Returns 0 found, 3 definitively missing (app or secret
+# absent), 1 on read failure (caller must NOT rotate the admin password).
+read_hub_dsn_secret() {
+  local attempt out rc app_state=0 err
+  set +e
+  err="$(az containerapp show -g "$RG" -n "$HUB_APP_NAME" --query id -o tsv 2>&1 </dev/null)"
+  rc=$?
+  set -e
+  if [[ "$rc" -ne 0 ]]; then
+    if grep -Eiq 'ResourceNotFound|was not found|could not be found|NotFound' <<<"$err"; then
+      return 3
+    fi
+    app_state=1
+  fi
+  local url="https://management.azure.com/subscriptions/${SUBSCRIPTION_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${HUB_APP_NAME}/listSecrets?api-version=2025-01-01"
+  for attempt in 1 2 3 4; do
+    set +e
+    out="$(az rest --method post --uri "$url" -o json 2>/dev/null </dev/null)"
+    rc=$?
+    set -e
+    if [[ "$rc" -eq 0 ]] && jq -e '.value | type == "array"' <<<"$out" >/dev/null 2>&1; then
+      local v
+      v="$(jq -r '.value[] | select(.name == "fdai-hub-database-url") | .value // empty' <<<"$out")"
+      if [[ -n "$v" ]]; then
+        printf '%s' "$v"
+        return 0
+      fi
+      return 3
+    fi
+    sleep $(( attempt * 3 ))
+  done
+  [[ "$app_state" -eq 0 ]] || log_warn "Container App '${HUB_APP_NAME}' lookup failed: ${err%%$'\n'*}"
+  return 1
+}
+
+# Upgrade the retained DSN TLS mode: fdai-adapter-postgres verifies chain + hostname
+# against webpki roots (DigiCert/Microsoft roots used by Azure PG) for verify-full.
+normalize_hub_dsn_tls() {
+  local dsn="$1"
+  if [[ "$dsn" == *"sslmode=require"* ]]; then
+    dsn="${dsn//sslmode=require/sslmode=verify-full}"
+  fi
+  printf '%s' "$dsn"
+}
+
+hub_pg_arm_url() {
+  printf 'https://management.azure.com/subscriptions/%s/resourceGroups/%s/providers/Microsoft.DBforPostgreSQL/flexibleServers/%s?api-version=2024-08-01' \
+    "$SUBSCRIPTION_ID" "$RG" "$PG_SERVER"
+}
+
+# Rotate the PG admin password via ARM PATCH (stdin body; never --admin-password argv).
+set_hub_pg_admin_password_arm() {
+  local pw_file="$1"
+  jq -cn --rawfile pw "$pw_file" '{properties:{administratorLoginPassword:($pw | rtrimstr("\n"))}}' \
+    | az rest --method patch --uri "$(hub_pg_arm_url)" --headers "Content-Type=application/json" --body @/dev/stdin -o none
+}
+
+wait_hub_pg_ready() {
+  local st="" i
+  for i in $(seq 1 90); do
+    st="$(az postgres flexible-server show -g "$RG" -n "$PG_SERVER" --query state -o tsv 2>/dev/null || true)"
+    case "$st" in
+      Ready) return 0 ;;
+      Failed|Dropping|Disabled) break ;;
+    esac
+    sleep 10
+  done
+  log_warn "PostgreSQL Flexible Server '${PG_SERVER}' did not reach Ready (last_state=${st:-absent})."
+  return 1
+}
+
+# Sets HUB_PG_PW_FILE to a fresh 0600 file holding a complex random admin password.
+new_hub_pg_password_file() {
+  HUB_PG_PW_FILE="$(mktemp /tmp/.fdai-hub-pgpw-XXXXXX)"
+  TEMP_FILES+=("$HUB_PG_PW_FILE")
+  chmod 600 "$HUB_PG_PW_FILE"
+  printf 'Fd%s9a' "$(openssl rand -base64 32 | tr -dc 'A-Za-z0-9' | head -c 24)" >"$HUB_PG_PW_FILE"
+}
+
+hub_dsn_from_password_file() {
+  local pw_file="$1"
+  printf 'postgresql://%s:%s@%s:5432/%s?sslmode=verify-full' "$PG_ADMIN" "$(tr -d '\r\n' <"$pw_file")" "$PG_HOST" "$PG_DB"
+}
+
+# ACA health probes for the Hub container (port 8080). /readyz gates traffic until the
+# signing key is loaded, the audit chain is intact and PG hydration succeeded; /healthz is
+# a cheap liveness check. Both are exempt from the remote Host allowlist (probe Host = pod IP).
+# ACA caps failureThreshold at 10, so the startup budget is 10s + 10 x 20s = ~210s.
+hub_probes_json() {
+  jq -cn '[
+    {type:"Startup", httpGet:{path:"/readyz", port:8080, scheme:"HTTP"},
+     initialDelaySeconds:10, periodSeconds:20, timeoutSeconds:5, failureThreshold:10},
+    {type:"Readiness", httpGet:{path:"/readyz", port:8080, scheme:"HTTP"},
+     periodSeconds:10, timeoutSeconds:5, failureThreshold:3, successThreshold:1},
+    {type:"Liveness", httpGet:{path:"/healthz", port:8080, scheme:"HTTP"},
+     periodSeconds:30, timeoutSeconds:5, failureThreshold:3}
+  ]'
+}
+
 usage() {
-  sed -n '2,32p' "${BASH_SOURCE[0]}"
+  sed -n '2,36p' "${BASH_SOURCE[0]}"
 }
 
 log_info() {
@@ -937,7 +1168,10 @@ while [[ $# -gt 0 ]]; do
     --env-name) ENV_NAME="${2:-}"; shift 2 ;;
     --acr-name) ACR_NAME="${2:-}"; shift 2 ;;
     --hub-image) HUB_IMAGE="${2:-}"; shift 2 ;;
-    --image-tag) IMAGE_TAG="${2:-}"; shift 2 ;;
+    --image-tag) IMAGE_TAG="${2:-}"; IMAGE_TAG_EXPLICIT=1; shift 2 ;;
+    --allow-dirty) ALLOW_DIRTY=1; shift ;;
+    --allow-pg-downgrade) ALLOW_PG_DOWNGRADE=1; shift ;;
+    --key-vault-name) KEY_VAULT_NAME="${2:-}"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
     --release-hub-url) RELEASE_HUB_URL="${2:-}"; shift 2 ;;
     --entra-tenant-id) ENTRA_TENANT_ID="${2:-}"; shift 2 ;;
     --entra-client-id) ENTRA_CLIENT_ID="${2:-}"; shift 2 ;;
@@ -1047,6 +1281,15 @@ fi
 [[ -z "$STORAGE_ACCOUNT" ]] && STORAGE_ACCOUNT="$(printf 'stfdaihub%s%s' "$RSHORT" "$SUB_HASH" | tr -cd 'a-z0-9' | cut -c1-24)"
 [[ -z "$PG_SERVER" ]] && PG_SERVER="psql-fdai-hub-${RSHORT}-${SUB_HASH}"
 [[ -z "$ACR_NAME" ]] && ACR_NAME="$(printf 'crfdaihub%s%s' "$RSHORT" "$SUB_HASH" | tr -cd 'a-z0-9' | cut -c1-50)"
+[[ -z "$KEY_VAULT_NAME" ]] && KEY_VAULT_NAME="kv-fdai-hub-${RSHORT}-${SUB_HASH}"
+if [[ "$BIND_ENTRA_ONLY" -ne 1 ]]; then
+  [[ "$KEY_VAULT_NAME" =~ ^[A-Za-z][A-Za-z0-9-]{1,22}[A-Za-z0-9]$ && "$KEY_VAULT_NAME" != *--* ]] || \
+    die "--key-vault-name '${KEY_VAULT_NAME}' must be 3..24 chars (letters, digits, single hyphens; start with a letter)"
+  if [[ "$IMAGE_TAG_EXPLICIT" -eq 1 ]]; then
+    [[ "$IMAGE_TAG" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]] || die "--image-tag '${IMAGE_TAG}' is not a valid OCI tag"
+    [[ "${IMAGE_TAG,,}" != "latest" ]] || die "--image-tag 'latest' is mutable and refused; use a git SHA or release version"
+  fi
+fi
 
 if [[ "$ALLOW_CUSTOM_NAMING" != "1" && "$BIND_ENTRA_ONLY" -ne 1 ]]; then
   [[ "${RG,,}" =~ ^rg- ]] || die "--resource-group '${RG}' must follow Microsoft CAF prefix 'rg-' (or pass --allow-custom-naming)"
@@ -1057,6 +1300,7 @@ if [[ "$ALLOW_CUSTOM_NAMING" != "1" && "$BIND_ENTRA_ONLY" -ne 1 ]]; then
   [[ "${STORAGE_ACCOUNT}" =~ ^st[a-z0-9]{1,22}$ ]] || die "--storage-account '${STORAGE_ACCOUNT}' must follow Microsoft CAF prefix 'st' (3..24 lowercase alnum)"
   [[ "${PG_SERVER,,}" =~ ^(psql|pgsql)- ]] || die "--pg-server-name '${PG_SERVER}' must follow Microsoft CAF prefix 'psql-' (or pass --allow-custom-naming)"
   [[ "${ACR_NAME}" =~ ^cr[a-z0-9]{3,48}$ ]] || die "--acr-name '${ACR_NAME}' must follow Microsoft CAF prefix 'cr' (5..50 lowercase alnum)"
+  [[ "${KEY_VAULT_NAME,,}" =~ ^kv- ]] || die "--key-vault-name '${KEY_VAULT_NAME}' must follow Microsoft CAF prefix 'kv-' (or pass --allow-custom-naming)"
 fi
 
 print_phase2_handoff() {
@@ -1195,7 +1439,8 @@ if [[ "$DATABASE_MODE" == "embedded-files" ]]; then
 else
   log_info "  PostgreSQL Flex : ${PG_SERVER} (database: ${PG_DB}, same region ${REGION})"
 fi
-log_info "  Container Image : ${HUB_IMAGE:-auto (build/import fdai-lifecycle-hub:${IMAGE_TAG} in ${ACR_NAME})}"
+log_info "  Container Image : ${HUB_IMAGE:-auto (build fdai-lifecycle-hub:${IMAGE_TAG:-<git-short-sha>} in ${ACR_NAME}, deployed by digest)}"
+log_info "  Key Vault       : ${KEY_VAULT_NAME} (Hub signing key + metrics bearer via UAMI secret references)"
 log_info "  Release Hub URL : ${RELEASE_HUB_URL}"
 if [[ -n "$ENTRA_TENANT_ID" && -n "$ENTRA_CLIENT_ID" ]]; then
   log_info "  Entra Auth      : inline (${ENTRA_TENANT_ID} / ${ENTRA_CLIENT_ID})"
@@ -1271,7 +1516,7 @@ if [[ "$AUTO_APPROVE" -ne 1 ]]; then
   [[ "${REPLY,,}" == "y" || "${REPLY,,}" == "yes" ]] || die "Deployment cancelled by operator."
 fi
 
-HUB_PROVIDERS=(Microsoft.App Microsoft.OperationalInsights Microsoft.ManagedIdentity)
+HUB_PROVIDERS=(Microsoft.App Microsoft.OperationalInsights Microsoft.ManagedIdentity Microsoft.KeyVault)
 if [[ "$NETWORK_MODE" != "public" ]]; then
   HUB_PROVIDERS+=(Microsoft.Network)
 fi
@@ -1399,6 +1644,13 @@ fi
 UAMI_HUB_PRINCIPAL="$(az identity show -g "$RG" -n "$UAMI_HUB_NAME" --query principalId -o tsv)"
 UAMI_HUB_CLIENT_ID="$(az identity show -g "$RG" -n "$UAMI_HUB_NAME" --query clientId -o tsv)"
 
+if [[ -z "$HUB_IMAGE" ]]; then
+  resolve_hub_image_tag
+  log_info "Lifecycle Hub image tag: ${IMAGE_TAG} (reusable_without_rebuild=${HUB_TAG_REUSABLE})"
+elif [[ "$HUB_IMAGE" != *@sha256:* ]]; then
+  log_warn "--hub-image '${HUB_IMAGE}' is not digest-pinned; prefer <registry>/fdai-lifecycle-hub@sha256:<digest> for reproducible deploys."
+fi
+
 HUB_ACR_SKU="Basic"
 if [[ "$NETWORK_MODE" != "public" || "$DEPLOYMENT_MODE" == "production" ]]; then
   HUB_ACR_SKU="Premium"
@@ -1426,7 +1678,8 @@ elif [[ "$_RG_FRESHLY_CREATED" -eq 0 ]]; then
       STAGE_DRIFT_REASON="ACR '${ACR_NAME}' is in Failed provisioningState"
     else
       temporarily_allow_acr_public_for_ops
-      if acr_has_tag "fdai-lifecycle-hub" "$IMAGE_TAG"; then
+      # Skip the rebuild only for a clean git-SHA tag matching HEAD (never for mutable tags).
+      if [[ "$HUB_TAG_REUSABLE" -eq 1 ]] && acr_has_tag "fdai-lifecycle-hub" "$IMAGE_TAG"; then
         _HUB_ACR_SKIP_READY=1
       fi
       if [[ "$_HUB_ACR_SKIP_READY" -eq 1 ]] && can_auto_skip_stage; then
@@ -1449,7 +1702,9 @@ if can_auto_skip_stage && [[ "$_HUB_ACR_HEALTHY" -eq 1 ]]; then
     ACR_ID="$(az acr show -g "$RG" -n "$ACR_NAME" --query id -o tsv)"
     ACR_LOGIN="$(az acr show -g "$RG" -n "$ACR_NAME" --query loginServer -o tsv)"
     HUB_ACR_USED=1
-    RESOLVED_IMAGE="${ACR_LOGIN}/fdai-lifecycle-hub:${IMAGE_TAG}"
+    RESOLVED_IMAGE="$(resolve_hub_image_digest_ref "$ACR_LOGIN" "fdai-lifecycle-hub" "$IMAGE_TAG")" || \
+      die "Could not resolve the sha256 digest of ${ACR_LOGIN}/fdai-lifecycle-hub:${IMAGE_TAG}; refusing tag-based deploy."
+    log_info "Deploying Lifecycle Hub by digest: ${RESOLVED_IMAGE}"
     REGISTRY_ARGS=(--registry-server "$ACR_LOGIN" --registry-identity "$UAMI_HUB_ID")
   fi
   if [[ "$NETWORK_MODE" == "public" ]]; then
@@ -1526,7 +1781,16 @@ else
           -t "fdai-lifecycle-hub:${IMAGE_TAG}" \
           "$ROOT"
       fi
-      RESOLVED_IMAGE="${ACR_LOGIN}/fdai-lifecycle-hub:${IMAGE_TAG}"
+      if RESOLVED_IMAGE="$(resolve_hub_image_digest_ref "$ACR_LOGIN" "fdai-lifecycle-hub" "$IMAGE_TAG")"; then
+        log_info "Deploying Lifecycle Hub by digest: ${RESOLVED_IMAGE}"
+      elif [[ "${ACR_DATA_PLANE_UNREACHABLE:-0}" == "1" ]]; then
+        # Strict private-only ACR: the data plane cannot be queried from this workstation.
+        # The tag is an immutable git SHA (never `latest`), so fall back to it with a warning.
+        RESOLVED_IMAGE="${ACR_LOGIN}/fdai-lifecycle-hub:${IMAGE_TAG}"
+        log_warn "ACR data plane unreachable; deploying immutable tag ${RESOLVED_IMAGE} (digest readback unavailable)."
+      else
+        die "Could not resolve the sha256 digest of ${ACR_LOGIN}/fdai-lifecycle-hub:${IMAGE_TAG}; refusing tag-based deploy."
+      fi
       REGISTRY_ARGS=(--registry-server "$ACR_LOGIN" --registry-identity "$UAMI_HUB_ID")
       if [[ "$NETWORK_MODE" == "public" ]]; then
         restore_acr_private_if_temporarily_opened
@@ -1816,6 +2080,8 @@ if [[ "$_RG_FRESHLY_CREATED" -eq 0 ]]; then
           _HDB_OK=0; STAGE_DRIFT_REASON="Azure Files share '${STORAGE_SHARE}' missing"
         elif ! az containerapp env storage show -g "$RG" -n "$ENV_NAME" --storage-name hubstate >/dev/null 2>&1; then
           _HDB_OK=0; STAGE_DRIFT_REASON="ACA environment storage 'hubstate' missing"
+        elif [[ "$(az storage account file-service-properties show -g "$RG" --account-name "$STORAGE_ACCOUNT" --query shareDeleteRetentionPolicy.enabled -o tsv 2>/dev/null || echo false)" != "true" ]]; then
+          _HDB_OK=0; STAGE_DRIFT_REASON="Azure Files share soft delete disabled on '${STORAGE_ACCOUNT}'"
         elif [[ "$NETWORK_MODE" != "public" ]]; then
           if ! verify_private_endpoint_and_dns "privatelink.file.core.windows.net" "file" "$_HSA_ID" "pep-${STORAGE_ACCOUNT}-file"; then
             _HDB_OK=0
@@ -1847,11 +2113,12 @@ if [[ "$_RG_FRESHLY_CREATED" -eq 0 ]]; then
           _HDB_OK=0
         fi
         if [[ "$_HDB_OK" -eq 1 ]]; then
-          EXISTING_HUB_DSN="$(az containerapp secret show -g "$RG" -n "$HUB_APP_NAME" --secret-name fdai-hub-database-url --query value -o tsv 2>/dev/null || true)"
-          if [[ -n "$EXISTING_HUB_DSN" ]]; then
+          EXISTING_HUB_DSN=""
+          if EXISTING_HUB_DSN="$(read_hub_dsn_secret)"; then
             _HUB_DB_SKIP_READY=1
           else
-            STAGE_DRIFT_REASON="retained Hub DB DSN secret not yet stored"
+            EXISTING_HUB_DSN=""
+            STAGE_DRIFT_REASON="retained Hub DB DSN secret not yet stored (or unreadable)"
           fi
         fi
       fi
@@ -1866,11 +2133,13 @@ if [[ "$_HUB_DB_SKIP_READY" -eq 1 ]]; then
   else
     PG_ADMIN="fdaihubadmin"
     PG_HOST="${PG_SERVER}.postgres.database.azure.com"
-    HUB_DB_DSN="$EXISTING_HUB_DSN"
+    HUB_DB_DSN="$(normalize_hub_dsn_tls "$EXISTING_HUB_DSN")"
     unset EXISTING_HUB_DSN
     APP_SECRETS+=("fdai-hub-database-url=${HUB_DB_DSN}")
     APP_ENV_VARS+=("FDAI_LIFECYCLE_HUB_DATABASE_URL=secretref:fdai-hub-database-url")
-    MAX_REPLICAS="2"
+    # Single writer until the Hub ships compare-and-swap (CAS) state persistence (plan W0-3):
+    # each replica keeps in-memory state, so >1 replica risks split-brain / lost updates.
+    MAX_REPLICAS="1"
   fi
   emit_stage_skipped database
 else
@@ -1894,12 +2163,20 @@ else
         "${AZ_COMP_TAG_CLI_ARGS[@]}" \
         -o none
     fi
-    az storage share-rm create \
-      --resource-group "$RG" \
-      --storage-account "$STORAGE_ACCOUNT" \
-      --name "$STORAGE_SHARE" \
-      --quota 5 \
-      -o none
+    if ! az storage share-rm show -g "$RG" --storage-account "$STORAGE_ACCOUNT" -n "$STORAGE_SHARE" >/dev/null 2>&1; then
+      az storage share-rm create \
+        --resource-group "$RG" \
+        --storage-account "$STORAGE_ACCOUNT" \
+        --name "$STORAGE_SHARE" \
+        --quota 5 \
+        -o none
+    fi
+    # Share soft delete: a deleted share (and the Hub signing key/state on it) stays
+    # recoverable for 14 days (restore runbook: docs/roadmap/deployment/hub-managed-lifecycle.md).
+    if ! az storage account file-service-properties update -g "$RG" --account-name "$STORAGE_ACCOUNT" \
+      --enable-delete-retention true --delete-retention-days 14 -o none; then
+      log_warn "Could not enable Azure Files share soft delete on '${STORAGE_ACCOUNT}' (check Azure Policy/RBAC); Hub state has no deletion safety net."
+    fi
     if [[ "$NETWORK_MODE" != "public" ]]; then
       SA_ID="$(az storage account show -g "$RG" -n "$STORAGE_ACCOUNT" --query id -o tsv)"
       log_info "Binding Storage File Private Endpoint for '${STORAGE_ACCOUNT}' and ensuring public network access is disabled..."
@@ -1944,68 +2221,112 @@ else
         log_info "Repair: starting stopped PostgreSQL Flexible Server '${PG_SERVER}'..."
         az postgres flexible-server start -g "$RG" -n "$PG_SERVER" -o none
       fi
-      EXISTING_HUB_DSN="$(az containerapp secret show -g "$RG" -n "$HUB_APP_NAME" --secret-name fdai-hub-database-url --query value -o tsv 2>/dev/null || true)"
-      if [[ -n "$EXISTING_HUB_DSN" ]]; then
+      _dsn_rc=0
+      EXISTING_HUB_DSN="$(read_hub_dsn_secret)" || _dsn_rc=$?
+      if [[ "$_dsn_rc" -eq 0 && -n "$EXISTING_HUB_DSN" ]]; then
         log_info "Reusing existing PostgreSQL Flexible Server '${PG_SERVER}' and retained Hub DSN secret."
-        HUB_DB_DSN="$EXISTING_HUB_DSN"
+        HUB_DB_DSN="$(normalize_hub_dsn_tls "$EXISTING_HUB_DSN")"
         unset EXISTING_HUB_DSN
+      elif [[ "$_dsn_rc" -eq 3 ]]; then
+        # Secret definitively absent (no Hub app yet or secret never stored): rotate once.
+        new_hub_pg_password_file
+        log_info "Reusing existing PostgreSQL Flexible Server '${PG_SERVER}'; retained Hub DSN secret is absent, rotating admin password (ARM PATCH via stdin)."
+        set_hub_pg_admin_password_arm "$HUB_PG_PW_FILE"
+        wait_hub_pg_ready || die "PostgreSQL Flexible Server '${PG_SERVER}' did not return to Ready after the admin password update."
+        HUB_DB_DSN="$(hub_dsn_from_password_file "$HUB_PG_PW_FILE")"
+        rm -f "$HUB_PG_PW_FILE"
       else
-        PG_PASS="$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | head -c 24)Aa1!"
-        log_info "Reusing existing PostgreSQL Flexible Server '${PG_SERVER}'; synchronizing admin password for idempotent rerun."
-        az postgres flexible-server update -g "$RG" -n "$PG_SERVER" --admin-password "$PG_PASS" -o none
-        HUB_DB_DSN="postgresql://${PG_ADMIN}:${PG_PASS}@${PG_HOST}:5432/${PG_DB}?sslmode=require"
-        unset PG_PASS
+        die "Could not read the retained Hub DSN secret from '${HUB_APP_NAME}' (read failure after retries); refusing to rotate the PostgreSQL admin password. Re-run once ARM access is healthy."
       fi
     else
-      PG_PASS="$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | head -c 24)Aa1!"
-      PG_PUB_ACCESS="0.0.0.0"
+      new_hub_pg_password_file
+      PG_PUB_ACCESS="Enabled"
+      PG_ALLOW_AZURE_FW=0
       if [[ "$NETWORK_MODE" != "public" ]]; then
         PG_PUB_ACCESS="Disabled"
-      elif [[ "${ALLOW_AZURE_SERVICES_FIREWALL:-1}" == "0" ]]; then
-        PG_PUB_ACCESS="None"
+      elif [[ "${ALLOW_AZURE_SERVICES_FIREWALL:-1}" != "0" ]]; then
+        PG_ALLOW_AZURE_FW=1
       fi
       if [[ "$DEPLOYMENT_MODE" == "production" ]]; then
-        PG_SKU_CANDIDATES=("GeneralPurpose|Standard_D2ds_v5" "GeneralPurpose|Standard_D2ads_v5" "Burstable|Standard_B1ms")
+        PG_SKU_CANDIDATES=("GeneralPurpose|Standard_D2ds_v5" "GeneralPurpose|Standard_D2ads_v5")
+        if [[ "$ALLOW_PG_DOWNGRADE" -eq 1 ]]; then
+          # Operator-approved: Burstable drops zone-redundant HA and geo-redundant backup.
+          PG_SKU_CANDIDATES+=("Burstable|Standard_B1ms")
+        fi
       else
         PG_SKU_CANDIDATES=("Burstable|Standard_B1ms" "GeneralPurpose|Standard_D2ds_v5" "GeneralPurpose|Standard_D2ads_v5")
       fi
-      az_tag_args_for_component "state-store"
+      _HUB_PG_TAGS_JSON="$(az_tags_json_for_component "state-store")"
       _HUB_PG_CREATED=0
       _HUB_PG_LAST_ERR=""
       for _spec in "${PG_SKU_CANDIDATES[@]}"; do
         PG_TIER="${_spec%%|*}"
         PG_SKU="${_spec#*|}"
-        PG_HARDENING_ARGS=()
+        _pg_ha="Disabled"; _pg_geo="Disabled"; _pg_retention=7
         if [[ "$DEPLOYMENT_MODE" == "production" ]]; then
-          PG_HARDENING_ARGS+=(--backup-retention 35)
+          _pg_retention=35
           if [[ "$PG_TIER" != "Burstable" ]]; then
-            PG_HARDENING_ARGS+=(--high-availability ZoneRedundant --geo-redundant-backup Enabled)
+            _pg_ha="ZoneRedundant"; _pg_geo="Enabled"
+          else
+            log_warn "Production PostgreSQL falling back to Burstable (--allow-pg-downgrade): no zone-redundant HA / geo-redundant backup."
           fi
         fi
-        if [[ "${PG_ENTRA_AUTH:-0}" == "1" ]]; then
-          PG_HARDENING_ARGS+=(--active-directory-auth Enabled)
-        fi
+        _pg_aad="Disabled"
+        [[ "${PG_ENTRA_AUTH:-0}" == "1" ]] && _pg_aad="Enabled"
         set +e
-        _HUB_PG_LAST_ERR="$(az postgres flexible-server create \
-          -g "$RG" -n "$PG_SERVER" -l "$REGION" \
-          --admin-user "$PG_ADMIN" --admin-password "$PG_PASS" \
-          --version 16 --tier "$PG_TIER" --sku-name "$PG_SKU" \
-          --storage-size 32 --public-access "$PG_PUB_ACCESS" \
-          "${PG_HARDENING_ARGS[@]}" \
-          "${AZ_COMP_TAG_CLI_ARGS[@]}" \
-          --yes -o none 2>&1)"
+        _HUB_PG_LAST_ERR="$(jq -cn \
+          --arg loc "$REGION" --arg tier "$PG_TIER" --arg sku "$PG_SKU" \
+          --arg admin "$PG_ADMIN" --rawfile pw "$HUB_PG_PW_FILE" \
+          --arg ha "$_pg_ha" --arg geo "$_pg_geo" --argjson ret "$_pg_retention" \
+          --arg pna "$PG_PUB_ACCESS" --arg aad "$_pg_aad" \
+          --argjson tags "$_HUB_PG_TAGS_JSON" '
+          {
+            location: $loc,
+            sku: { name: $sku, tier: $tier },
+            properties: {
+              version: "16",
+              administratorLogin: $admin,
+              administratorLoginPassword: ($pw | rtrimstr("\n")),
+              storage: { storageSizeGB: 32 },
+              backup: { backupRetentionDays: $ret, geoRedundantBackup: $geo },
+              highAvailability: { mode: $ha },
+              network: { publicNetworkAccess: $pna },
+              authConfig: { passwordAuth: "Enabled", activeDirectoryAuth: $aad }
+            }
+          } + (if ($tags | length) > 0 then { tags: $tags } else {} end)' \
+          | az rest --method put --uri "$(hub_pg_arm_url)" --headers "Content-Type=application/json" --body @/dev/stdin -o none 2>&1)"
         _hub_pg_rc=$?
         set -e
         if [[ "$_hub_pg_rc" -eq 0 ]]; then
-          _HUB_PG_CREATED=1
-          break
+          if wait_hub_pg_ready; then
+            _HUB_PG_CREATED=1
+            break
+          fi
+          _HUB_PG_LAST_ERR="server provisioning did not reach Ready for ${PG_TIER}/${PG_SKU}"
+          log_warn "Deleting failed PostgreSQL Flexible Server '${PG_SERVER}' (${PG_TIER}/${PG_SKU}) before trying the next SKU candidate..."
+          az postgres flexible-server delete -g "$RG" -n "$PG_SERVER" --yes -o none 2>/dev/null || true
+          for _ in $(seq 1 60); do
+            az postgres flexible-server show -g "$RG" -n "$PG_SERVER" >/dev/null 2>&1 || break
+            sleep 10
+          done
+          continue
         fi
         if echo "$_HUB_PG_LAST_ERR" | grep -qiE "RequestDisallowedByPolicy|DisallowedByPolicy|PolicyViolation|AuthorizationFailed"; then
           die "PostgreSQL Flexible Server creation (${PG_SERVER}, sku=${PG_SKU}) was denied by Azure Policy or RBAC: ${_HUB_PG_LAST_ERR}"
         fi
         log_warn "PostgreSQL SKU '${PG_TIER}/${PG_SKU}' unavailable in ${REGION} (${_HUB_PG_LAST_ERR%%$'\n'*}); trying next candidate..."
       done
-      [[ "$_HUB_PG_CREATED" -eq 1 ]] || die "Failed to create Managed PostgreSQL Flexible Server '${PG_SERVER}' across all SKU candidates: ${_HUB_PG_LAST_ERR}"
+      if [[ "$_HUB_PG_CREATED" -ne 1 ]]; then
+        if [[ "$DEPLOYMENT_MODE" == "production" && "$ALLOW_PG_DOWNGRADE" -ne 1 ]]; then
+          die "Failed to create a zone-redundant GeneralPurpose PostgreSQL Flexible Server '${PG_SERVER}' in ${REGION}: ${_HUB_PG_LAST_ERR}. Production refuses a silent SKU/HA downgrade; pass --allow-pg-downgrade to accept Burstable without HA."
+        fi
+        die "Failed to create Managed PostgreSQL Flexible Server '${PG_SERVER}' across all SKU candidates: ${_HUB_PG_LAST_ERR}"
+      fi
+      if [[ "$PG_ALLOW_AZURE_FW" -eq 1 ]]; then
+        az postgres flexible-server firewall-rule create -g "$RG" -n "$PG_SERVER" \
+          --rule-name AllowAllAzureServicesAndResourcesWithinAzureIps \
+          --start-ip-address 0.0.0.0 --end-ip-address 0.0.0.0 -o none 2>/dev/null || true
+      fi
       az postgres flexible-server parameter set -g "$RG" -s "$PG_SERVER" --name ssl_min_protocol_version --value "TLSv1.2" -o none 2>/dev/null || true
       az postgres flexible-server parameter set -g "$RG" -s "$PG_SERVER" --name azure.extensions --value "VECTOR,PG_TRGM,PGCRYPTO,UUID-OSSP,PGAUDIT" -o none 2>/dev/null || true
       az postgres flexible-server parameter set -g "$RG" -s "$PG_SERVER" --name pgaudit.log --value "DDL,ROLE,WRITE" -o none 2>/dev/null || true
@@ -2013,8 +2334,8 @@ else
       az postgres flexible-server parameter set -g "$RG" -s "$PG_SERVER" --name log_connections --value "on" -o none 2>/dev/null || true
       az postgres flexible-server parameter set -g "$RG" -s "$PG_SERVER" --name log_disconnections --value "on" -o none 2>/dev/null || true
       az postgres flexible-server parameter set -g "$RG" -s "$PG_SERVER" --name log_checkpoints --value "on" -o none 2>/dev/null || true
-      HUB_DB_DSN="postgresql://${PG_ADMIN}:${PG_PASS}@${PG_HOST}:5432/${PG_DB}?sslmode=require"
-      unset PG_PASS
+      HUB_DB_DSN="$(hub_dsn_from_password_file "$HUB_PG_PW_FILE")"
+      rm -f "$HUB_PG_PW_FILE"
     fi
     az postgres flexible-server db create -g "$RG" -s "$PG_SERVER" -n "$PG_DB" -o none 2>/dev/null || true
     if [[ "$NETWORK_MODE" != "public" ]]; then
@@ -2034,7 +2355,8 @@ else
     fi
     APP_SECRETS+=("fdai-hub-database-url=${HUB_DB_DSN}")
     APP_ENV_VARS+=("FDAI_LIFECYCLE_HUB_DATABASE_URL=secretref:fdai-hub-database-url")
-    MAX_REPLICAS="2"
+    # Single writer until the Hub ships compare-and-swap (CAS) state persistence (plan W0-3).
+    MAX_REPLICAS="1"
   fi
   if [[ "$_HUB_DB_EXISTED" -eq 1 ]]; then
     emit_stage_repaired database
@@ -2042,6 +2364,99 @@ else
     emit_stage_done database
   fi
 fi
+
+# ------------------------------------------------------------------------------
+# Key Vault: durable Hub signing key + metrics bearer (UAMI secret references).
+# The Hub reads FDAI_LIFECYCLE_HUB_SIGNING_KEY_PKCS8_B64 and fails closed in remote mode
+# when it is absent, so replicas/revisions/restarts always sign with the same key.
+# ------------------------------------------------------------------------------
+log_info "Ensuring Key Vault '${KEY_VAULT_NAME}' (RBAC, purge protection) for Hub secrets..."
+_HUB_KV_JSON="$(az keyvault show -g "$RG" -n "$KEY_VAULT_NAME" -o json 2>/dev/null || true)"
+if [[ -z "$_HUB_KV_JSON" ]]; then
+  az_tag_args_for_component "secrets"
+  HUB_KV_NET_ARGS=(--public-network-access Enabled)
+  if [[ "$NETWORK_MODE" != "public" ]]; then
+    HUB_KV_NET_ARGS=(--public-network-access Disabled --default-action Deny --bypass AzureServices)
+  fi
+  set +e
+  _kv_err="$(az keyvault create -g "$RG" -n "$KEY_VAULT_NAME" -l "$REGION" \
+    --enable-rbac-authorization true --enable-purge-protection true --retention-days 90 \
+    "${HUB_KV_NET_ARGS[@]}" ${AZ_COMP_TAG_CLI_ARGS[@]+"${AZ_COMP_TAG_CLI_ARGS[@]}"} -o none 2>&1)"
+  _kv_rc=$?
+  set -e
+  if [[ "$_kv_rc" -ne 0 ]]; then
+    if grep -Eiq 'soft.?delete|deleted state|VaultAlreadyExists|ConflictError' <<<"$_kv_err"; then
+      die "Key Vault '${KEY_VAULT_NAME}' name is unavailable (soft-deleted or taken). Recover it with 'az keyvault recover --name ${KEY_VAULT_NAME}' or pass --key-vault-name <unique-name>: ${_kv_err%%$'\n'*}"
+    fi
+    die "Key Vault '${KEY_VAULT_NAME}' creation failed: ${_kv_err}"
+  fi
+  _HUB_KV_JSON="$(az keyvault show -g "$RG" -n "$KEY_VAULT_NAME" -o json)"
+else
+  if [[ "$(jq -r '.properties.enableRbacAuthorization // false' <<<"$_HUB_KV_JSON")" != "true" ]]; then
+    die "Key Vault '${KEY_VAULT_NAME}' uses access policies; the Hub requires RBAC authorization (az keyvault update --enable-rbac-authorization true)."
+  fi
+  reconcile_resource_tags_best_effort "$(jq -r '.id' <<<"$_HUB_KV_JSON")" "secrets"
+fi
+HUB_KV_ID="$(jq -r '.id // empty' <<<"$_HUB_KV_JSON")"
+HUB_KV_URI="$(jq -r '.properties.vaultUri // empty' <<<"$_HUB_KV_JSON")"
+HUB_KV_URI="${HUB_KV_URI%/}"
+[[ -n "$HUB_KV_ID" && "$HUB_KV_URI" == https://* ]] || die "Could not resolve id/vaultUri for Key Vault '${KEY_VAULT_NAME}'."
+if [[ "$NETWORK_MODE" != "public" ]]; then
+  if ! verify_private_endpoint_and_dns "privatelink.vaultcore.azure.net" "vault" "$HUB_KV_ID" "pep-${KEY_VAULT_NAME}-kv"; then
+    log_info "Binding Key Vault Private Endpoint for '${KEY_VAULT_NAME}'..."
+    ensure_private_endpoint_and_dns \
+      "privatelink.vaultcore.azure.net" "vault" "$HUB_KV_ID" \
+      "pep-${KEY_VAULT_NAME}-kv" "psc-${KEY_VAULT_NAME}-kv" "link-${VNET_NAME}-kv"
+  fi
+  az keyvault update -g "$RG" -n "$KEY_VAULT_NAME" --public-network-access Disabled --default-action Deny --bypass AzureServices -o none 2>/dev/null || true
+fi
+ensure_hub_role_assignment_with_readback "$UAMI_HUB_PRINCIPAL" "Key Vault Secrets User" "$HUB_KV_ID" "$UAMI_HUB_NAME" "4633458b-17de-408a-b874-0445c86b69e6"
+
+HUB_USE_KV_SIGNING_KEY=1
+_hub_sk_state=0
+hub_kv_secret_state "$HUB_SIGNING_KEY_SECRET_NAME" || _hub_sk_state=$?
+case "$_hub_sk_state" in
+  0)
+    log_info "Hub signing key: using existing Key Vault secret '${HUB_SIGNING_KEY_SECRET_NAME}' (stable across restarts/revisions)."
+    ;;
+  3)
+    if [[ "$DATABASE_MODE" == "embedded-files" ]] && az containerapp show -g "$RG" -n "$HUB_APP_NAME" --query id -o tsv >/dev/null 2>&1; then
+      # Existing embedded-files Hub: its signing key lives on the Azure Files share and is
+      # pinned by every enrolled Agent. Never swap it implicitly; keep the file key until the
+      # operator runs the one-time migration (docs/roadmap/deployment/hub-managed-lifecycle.md).
+      HUB_USE_KV_SIGNING_KEY=0
+      log_warn "Existing embedded-files Hub detected without Key Vault secret '${HUB_SIGNING_KEY_SECRET_NAME}'; keeping /state/lifecycle-hub-ed25519.pkcs8 (see 'Signing key migration to Key Vault' in the Hub ops runbook)."
+    else
+      _hub_sk_file="$(mktemp /tmp/.fdai-hub-sk-XXXXXX)"
+      TEMP_FILES+=("$_hub_sk_file")
+      generate_hub_signing_key_b64_file "$_hub_sk_file"
+      ensure_hub_kv_secret_from_file "$HUB_SIGNING_KEY_SECRET_NAME" "$_hub_sk_file" "application/pkcs8;base64"
+      rm -f "$_hub_sk_file"
+    fi
+    ;;
+  *)
+    die "Could not read Key Vault secret '${HUB_SIGNING_KEY_SECRET_NAME}' metadata (read failure); refusing to generate a replacement Hub signing key."
+    ;;
+esac
+
+_hub_mb_file="$(mktemp /tmp/.fdai-hub-mb-XXXXXX)"
+TEMP_FILES+=("$_hub_mb_file")
+chmod 600 "$_hub_mb_file"
+openssl rand -hex 32 >"$_hub_mb_file"
+ensure_hub_kv_secret_from_file "$HUB_METRICS_BEARER_SECRET_NAME" "$_hub_mb_file" "text/plain"
+rm -f "$_hub_mb_file"
+
+HUB_KV_SECRETS_JSON="$(jq -cn \
+  --arg uami "$UAMI_HUB_ID" \
+  --arg sk "${HUB_KV_URI}/secrets/${HUB_SIGNING_KEY_SECRET_NAME}" \
+  --arg mb "${HUB_KV_URI}/secrets/${HUB_METRICS_BEARER_SECRET_NAME}" \
+  --argjson use_sk "$([[ "$HUB_USE_KV_SIGNING_KEY" -eq 1 ]] && echo true || echo false)" \
+  '(if $use_sk then [{name:"fdai-hub-signing-key", keyVaultUrl:$sk, identity:$uami}] else [] end)
+   + [{name:"fdai-hub-metrics-bearer", keyVaultUrl:$mb, identity:$uami}]')"
+if [[ "$HUB_USE_KV_SIGNING_KEY" -eq 1 ]]; then
+  APP_ENV_VARS+=("FDAI_LIFECYCLE_HUB_SIGNING_KEY_PKCS8_B64=secretref:fdai-hub-signing-key")
+fi
+APP_ENV_VARS+=("FDAI_METRICS_BEARER=secretref:fdai-hub-metrics-bearer")
 
 build_entra_env_args APP_ENV_VARS
 
@@ -2076,7 +2491,17 @@ if [[ "$_RG_FRESHLY_CREATED" -eq 0 ]]; then
             _HAPP_ENTRA_OK=0
           fi
         fi
-        if [[ "$_HAPP_VOL_OK" -eq 1 && "$_HAPP_ENTRA_OK" -eq 1 ]]; then
+        # Desired-spec drift: replicas, probes, and every desired env var name must be present.
+        _HAPP_SPEC_OK=1
+        _cur_maxrep="$(printf '%s' "$_HUB_APP_JSON" | jq -r '.properties.template.scale.maxReplicas // empty')"
+        _cur_probes="$(printf '%s' "$_HUB_APP_JSON" | jq -r '[.properties.template.containers[0].probes[]?.type] | sort | join(",")')"
+        [[ "$_cur_maxrep" == "$MAX_REPLICAS" ]] || _HAPP_SPEC_OK=0
+        [[ "$_cur_probes" == "Liveness,Readiness,Startup" ]] || _HAPP_SPEC_OK=0
+        _cur_env_names="$(printf '%s' "$_HUB_APP_JSON" | jq -r '.properties.template.containers[0].env[]?.name')"
+        for _want_env in "${APP_ENV_VARS[@]}"; do
+          grep -Fxq "${_want_env%%=*}" <<<"$_cur_env_names" || { _HAPP_SPEC_OK=0; break; }
+        done
+        if [[ "$_HAPP_VOL_OK" -eq 1 && "$_HAPP_ENTRA_OK" -eq 1 && "$_HAPP_SPEC_OK" -eq 1 ]]; then
           _H_ACTUAL_CIDRS="$(printf '%s' "$_HUB_APP_JSON" | jq -r '[.properties.configuration.ingress.ipSecurityRestrictions[]? | select((.name // "") | startswith("allow-cidr-")) | .ipAddressRange] | sort | join(",")' 2>/dev/null || true)"
           _H_DESIRED_CIDRS=""
           if [[ "$NETWORK_MODE" != "full-private" && -n "$ALLOWED_CIDRS" ]]; then
@@ -2122,6 +2547,7 @@ else
     HUB_VOLUMES_JSON='[{"name":"hubstate","storageType":"AzureFile","storageName":"hubstate"}]'
     HUB_MOUNTS_JSON='[{"volumeName":"hubstate","mountPath":"/state"}]'
   fi
+  HUB_PROBES_JSON="$(hub_probes_json)"
   HUB_PUT_JSON="$(mktemp /tmp/.fdai-hub-app-put-XXXXXX.json)"
   TEMP_FILES+=("$HUB_PUT_JSON")
   jq -n \
@@ -2133,6 +2559,8 @@ else
     --argjson maxRep "$MAX_REPLICAS" \
     --argjson regs "$HUB_REG_JSON" \
     --argjson secrets "$HUB_SECRETS_JSON" \
+    --argjson kvSecrets "${HUB_KV_SECRETS_JSON:-[]}" \
+    --argjson probes "$HUB_PROBES_JSON" \
     --argjson envVars "$HUB_ENV_JSON" \
     --argjson vols "$HUB_VOLUMES_JSON" \
     --argjson mounts "$HUB_MOUNTS_JSON" \
@@ -2146,7 +2574,7 @@ else
           activeRevisionsMode: "Single",
           ingress: { external: true, targetPort: 8080, allowInsecure: false },
           registries: $regs,
-          secrets: $secrets
+          secrets: ($secrets + $kvSecrets)
         },
         template: {
           scale: { minReplicas: 1, maxReplicas: $maxRep },
@@ -2156,6 +2584,7 @@ else
             image: $img,
             resources: { cpu: 0.5, memory: "1.0Gi" },
             env: $envVars,
+            probes: $probes,
             volumeMounts: $mounts
           }]
         }

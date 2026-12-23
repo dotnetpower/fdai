@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Generic, customer-agnostic Release Hub publisher for the Pure-Rust FDAI Console stack
-# (fdai-console-v1 + fdai-operator-service + fdai-core-control-plane + fdai-pg-migrator).
+# (fdai-console-v1 + fdai-operator-service + fdai-core-control-plane + fdai-pg-migrator
+#  + fdai-lifecycle-agent, built from deploy_rs/Dockerfile.hubs.rust target `lifecycle-agent`).
 #
 # Resolves immutable sha256 image digests from ACR (optionally building & pushing first,
 # ensuring anonymous pull on Standard/Premium ACR, and/or mirroring into a target ACR),
@@ -407,6 +408,22 @@ MIG_DOCKER_EOF
       docker push "$mig_cache_full_tag"
     fi
     rm -rf "$mig_work"
+
+    # Build and push the Lifecycle Agent so installers deploy it by signed digest
+    # (manifest component `lifecycle-agent`) instead of guessing a mutable tag.
+    agent_tag="${ACR_LOGIN}/fdai-lifecycle-agent:${IMAGE_TAG}"
+    echo "[publish-console-release] Building fdai-lifecycle-agent (Dockerfile.hubs.rust target lifecycle-agent)..."
+    docker build -f "$ROOT/deploy_rs/Dockerfile.hubs.rust" \
+      --target lifecycle-agent \
+      --build-arg "FDAI_BUILD_SHA=${SOURCE_COMMIT}" \
+      --label "org.opencontainers.image.revision=${SOURCE_COMMIT}" \
+      --label "org.opencontainers.image.version=${VERSION}" \
+      -t "$agent_tag" "$ROOT"
+    if [[ "$TRIVY_SCAN" -eq 1 ]]; then
+      trivy image --exit-code 1 --severity MEDIUM,HIGH,CRITICAL --ignore-unfixed --skip-version-check \
+        "${trivy_db_args[@]}" --ignorefile "$ROOT/.trivyignore.yaml" "$agent_tag"
+    fi
+    docker push "$agent_tag"
   fi
 fi
 
@@ -416,12 +433,13 @@ declare -A COMP_REPOS=(
   ["operator-service"]="fdai-operator-service"
   ["core-control-plane"]="fdai-core-control-plane"
   ["pg-migrator"]="fdai-pg-migrator"
+  ["lifecycle-agent"]="fdai-lifecycle-agent"
 )
 
 if [[ "$SKIP_BUILD" -eq 1 && "$ALREADY_REGISTERED" -gt 0 ]]; then
   echo "[publish-console-release] Release ${VERSION} already registered (--skip-build); reusing existing signed digests for promotion..."
   EXISTING_MANIFEST="$(printf '%s' "$CAT_PREFLIGHT" | jq -r --arg v "$VERSION" '.releases[] | select(.id == $v) | .manifest')"
-  for comp in core-control-plane operator-service console-v1 pg-migrator; do
+  for comp in core-control-plane operator-service console-v1 pg-migrator lifecycle-agent; do
     dg="$(printf '%s' "$EXISTING_MANIFEST" | jq -r --arg c "$comp" '.images[]? | select(.component == $c) | .image_digest' | head -n 1)"
     if [[ "$dg" =~ ^sha256:[0-9a-f]{64}$ ]]; then
       COMP_DIGESTS["$comp"]="$dg"
@@ -454,6 +472,17 @@ else
     echo "ERROR: failed to resolve immutable sha256 digest for ${ACR_LOGIN}/fdai-pg-migrator:${IMAGE_TAG} (got '${mig_dg}')" >&2
     exit 1
   fi
+  agent_dg="$(az acr manifest list-metadata -r "$ACR_NAME" -n "fdai-lifecycle-agent" \
+    --query "[?tags != null && contains(tags, '${IMAGE_TAG}')].digest | [0]" -o tsv 2>/dev/null || true)"
+  if [[ "$agent_dg" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+    COMP_DIGESTS["lifecycle-agent"]="$agent_dg"
+    echo "[publish-console-release] Resolved lifecycle-agent -> ${ACR_LOGIN}/fdai-lifecycle-agent@${agent_dg}"
+  elif [[ "$DRY_RUN" -eq 1 ]]; then
+    COMP_DIGESTS["lifecycle-agent"]="sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  elif [[ "$SKIP_BUILD" -eq 0 ]]; then
+    echo "ERROR: failed to resolve immutable sha256 digest for ${ACR_LOGIN}/fdai-lifecycle-agent:${IMAGE_TAG} (got '${agent_dg}')" >&2
+    exit 1
+  fi
 fi
 
 if [[ -n "$MIRROR_ACR" && "$MIRROR_ACR" != "$ACR_NAME" ]]; then
@@ -461,7 +490,7 @@ if [[ -n "$MIRROR_ACR" && "$MIRROR_ACR" != "$ACR_NAME" ]]; then
   echo "[publish-console-release] Mirroring digest-pinned images in parallel into target ACR '${MIRROR_ACR}'..."
   mirror_pids=()
   mirror_names=()
-  for comp in core-control-plane operator-service console-v1 pg-migrator; do
+  for comp in core-control-plane operator-service console-v1 pg-migrator lifecycle-agent; do
     repo="${COMP_REPOS[$comp]}"
     dg="${COMP_DIGESTS[$comp]:-}"
     if [[ -z "$dg" ]]; then continue; fi
@@ -500,6 +529,7 @@ MANIFEST_JSON="$(jq -cn \
   --arg dg_operator "${COMP_DIGESTS[operator-service]:-}" \
   --arg dg_core "${COMP_DIGESTS[core-control-plane]:-}" \
   --arg dg_migrator "${COMP_DIGESTS[pg-migrator]:-}" \
+  --arg dg_agent "${COMP_DIGESTS[lifecycle-agent]:-}" \
   --argjson anon_pull "$([[ "$ENABLE_ANONYMOUS_PULL" -eq 1 ]] && echo true || echo false)" \
   --argjson schema_rev "$SCHEMA_TARGET" \
   '{
@@ -522,6 +552,9 @@ MANIFEST_JSON="$(jq -cn \
       { component: "console-v1", repository: "fdai-console-v1", image_digest: $dg_console, image_ref: ($reg + "/fdai-console-v1@" + $dg_console) }
     ] + (if $dg_migrator != "" then [
       { component: "pg-migrator", repository: "fdai-pg-migrator", image_digest: $dg_migrator, image_ref: ($reg + "/fdai-pg-migrator@" + $dg_migrator) }
+    ] else [] end)
+    + (if $dg_agent != "" then [
+      { component: "lifecycle-agent", repository: "fdai-lifecycle-agent", image_digest: $dg_agent, image_ref: ($reg + "/fdai-lifecycle-agent@" + $dg_agent) }
     ] else [] end))
   }')"
 
@@ -533,7 +566,7 @@ fi
 
 # 1. Upload OCI manifest pointers for each component (skip when promoting an already-registered release).
 if [[ "$ALREADY_REGISTERED" -eq 0 ]]; then
-  for comp in core-control-plane operator-service console-v1 pg-migrator; do
+  for comp in core-control-plane operator-service console-v1 pg-migrator lifecycle-agent; do
     repo="${COMP_REPOS[$comp]}"
     dg="${COMP_DIGESTS[$comp]:-}"
     [[ -n "$dg" ]] || continue
