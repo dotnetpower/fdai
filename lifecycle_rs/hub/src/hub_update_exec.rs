@@ -14,7 +14,27 @@ fn validate_script_file(path: &Path) -> Result<PathBuf, &'static str> {
     fs::canonicalize(path).map_err(|_| "update_script_not_found")
 }
 
-fn materialize_embedded_update_script() -> Result<PathBuf, &'static str> {
+pub struct ResolvedUpdateScript {
+    path: PathBuf,
+    cleanup_dir: Option<PathBuf>,
+}
+
+impl ResolvedUpdateScript {
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for ResolvedUpdateScript {
+    fn drop(&mut self) {
+        if let Some(dir) = self.cleanup_dir.take() {
+            let _ = fs::remove_dir_all(dir);
+        }
+    }
+}
+
+fn materialize_embedded_update_script() -> Result<ResolvedUpdateScript, &'static str> {
     let dir = std::env::temp_dir().join(format!("fdai-hub-update-{}", std::process::id()));
     fs::create_dir_all(&dir).map_err(|_| "update_script_materialize_failed")?;
     #[cfg(unix)]
@@ -30,7 +50,11 @@ fn materialize_embedded_update_script() -> Result<PathBuf, &'static str> {
         use std::os::unix::fs::PermissionsExt as _;
         let _ = fs::set_permissions(&script_path, fs::Permissions::from_mode(0o700));
     }
-    validate_script_file(&script_path)
+    let canonical = validate_script_file(&script_path)?;
+    Ok(ResolvedUpdateScript {
+        path: canonical,
+        cleanup_dir: Some(dir),
+    })
 }
 
 fn use_local_scripts_override() -> bool {
@@ -40,11 +64,14 @@ fn use_local_scripts_override() -> bool {
         .is_some_and(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "yes" | "YES"))
 }
 
-pub fn resolve_update_script_path() -> Result<PathBuf, &'static str> {
+pub fn resolve_update_script() -> Result<ResolvedUpdateScript, &'static str> {
     if let Ok(explicit) = std::env::var("FDAI_BOOTSTRAP_UPDATE_SCRIPT") {
         let trimmed = explicit.trim();
         if !trimmed.is_empty() {
-            return validate_script_file(Path::new(trimmed));
+            return Ok(ResolvedUpdateScript {
+                path: validate_script_file(Path::new(trimmed))?,
+                cleanup_dir: None,
+            });
         }
     }
     let allow_drifted_local = use_local_scripts_override();
@@ -58,9 +85,19 @@ pub fn resolve_update_script_path() -> Result<PathBuf, &'static str> {
                 .map(|content| content == EMBEDDED_UPDATE_SCRIPT)
                 .unwrap_or(false);
             if allow_drifted_local || matches_embedded {
-                return Ok(valid);
+                return Ok(ResolvedUpdateScript {
+                    path: valid,
+                    cleanup_dir: None,
+                });
             }
         }
     }
     materialize_embedded_update_script()
+}
+
+pub fn resolve_update_script_path() -> Result<PathBuf, &'static str> {
+    let resolved = resolve_update_script()?;
+    let path = resolved.path.clone();
+    std::mem::forget(resolved);
+    Ok(path)
 }

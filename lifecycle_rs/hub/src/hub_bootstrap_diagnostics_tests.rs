@@ -582,10 +582,18 @@ fn embedded_update_script_resolves_and_enforces_safe_update_guards() -> Result<(
             && script.contains("--only")
             && script.contains("--direct-pull")
             && script.contains("rollback_updated_components")
-            && script.contains("RESTORE_ACR_PRIVATE_ON_EXIT"),
-        "update-console-azure.sh must support hub.msfdai.com latest discovery, optional key verify, --only, --direct-pull, private ACR restore, and rollback"
+            && script.contains("RESTORE_ACR_PRIVATE_ON_EXIT")
+            && script.contains("CONSOLE_INGRESS_EXTERNAL")
+            && script.contains("strict private-only ARM import")
+            && script.contains("runAsNonRoot: true")
+            && script.contains("fdai-run-migrations.sh"),
+        "update-console-azure.sh must support hub.msfdai.com latest discovery, optional key verify, --only, --direct-pull, private ACR policy fallback, full-private ACA readback, AKS securityContext, and rollback"
     );
-    let path = crate::hub_update_exec::resolve_update_script_path()?;
-    assert!(path.is_file(), "resolved update script path must exist: {}", path.display());
+    let resolved = crate::hub_update_exec::resolve_update_script()?;
+    assert!(
+        resolved.path().is_file(),
+        "resolved update script path must exist: {}",
+        resolved.path().display()
+    );
     Ok(())
 }

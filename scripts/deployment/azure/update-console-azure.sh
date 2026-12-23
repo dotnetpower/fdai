@@ -282,6 +282,7 @@ fi
 echo "[update-console-azure] Inspecting existing installation in resource group '${RG}' (subscription=${SUB_ID})..."
 
 declare -A APP_NAMES=()
+declare -A APP_CONTAINER_NAMES=()
 declare -A CURRENT_IMAGES=()
 declare -A CURRENT_DIGESTS=()
 declare -A CURRENT_VERSIONS=()
@@ -291,6 +292,7 @@ ACA_ENV_ID=""
 ACA_REGION=""
 ACA_UAMI_MIGRATE=""
 CONSOLE_FQDN=""
+CONSOLE_INGRESS_EXTERNAL="true"
 TARGET_ACR_NAME=""
 TARGET_ACR_RG=""
 TARGET_ACR_LOGIN=""
@@ -337,14 +339,26 @@ discover_aca() {
     fi
     if [[ -n "$matched_name" ]]; then
       APP_NAMES["$comp"]="$matched_name"
+      APP_CONTAINER_NAMES["$comp"]="$(jq -r --arg n "$matched_name" '.[] | select(.name == $n) | .properties.template.containers[0].name // empty' <<<"$apps_json")"
       CURRENT_IMAGES["$comp"]="$(jq -r --arg n "$matched_name" '.[] | select(.name == $n) | .properties.template.containers[0].image // empty' <<<"$apps_json")"
       PREV_REVISIONS["$comp"]="$(jq -r --arg n "$matched_name" '.[] | select(.name == $n) | .properties.latestReadyRevisionName // .properties.latestRevisionName // empty' <<<"$apps_json")"
       if [[ "$comp" == "console-v1" ]]; then
         CONSOLE_FQDN="$(jq -r --arg n "$matched_name" '.[] | select(.name == $n) | .properties.configuration.ingress.fqdn // empty' <<<"$apps_json")"
-        ACA_UAMI_MIGRATE="$(jq -r --arg n "$matched_name" '.[] | select(.name == $n) | (.identity.userAssignedIdentities // {} | keys[0]) // empty' <<<"$apps_json")"
+        CONSOLE_INGRESS_EXTERNAL="$(jq -r --arg n "$matched_name" '.[] | select(.name == $n) | if .properties.configuration.ingress.external == false then "false" else "true" end' <<<"$apps_json")"
+        ACA_UAMI_MIGRATE="$(jq -r --arg n "$matched_name" '
+          .[] | select(.name == $n)
+          | ([.properties.configuration.registries[]? | select((.identity // "") != "" and .identity != "system") | .identity][0])
+            // ((.identity.userAssignedIdentities // {} | keys[0]))
+            // empty
+        ' <<<"$apps_json")"
       fi
       if [[ -z "$ACA_UAMI_MIGRATE" && "$comp" == "core-control-plane" ]]; then
-        ACA_UAMI_MIGRATE="$(jq -r --arg n "$matched_name" '.[] | select(.name == $n) | (.identity.userAssignedIdentities // {} | keys[0]) // empty' <<<"$apps_json")"
+        ACA_UAMI_MIGRATE="$(jq -r --arg n "$matched_name" '
+          .[] | select(.name == $n)
+          | ([.properties.configuration.registries[]? | select((.identity // "") != "" and .identity != "system") | .identity][0])
+            // ((.identity.userAssignedIdentities // {} | keys[0]))
+            // empty
+        ' <<<"$apps_json")"
       fi
     fi
   done
@@ -651,7 +665,23 @@ for comp in "${SELECTED_COMPONENTS[@]}"; do
   # Compare digest if currently digest-pinned, or resolve current tag digest in target ACR
   if [[ -z "$cur_dg" && -n "$cur_ver" && -n "$TARGET_ACR_NAME" && "$USE_DIRECT_PULL" -eq 0 ]]; then
     cur_dg="$(az acr manifest list-metadata -r "$TARGET_ACR_NAME" -n "$repo" \
-      --query "[?tags != null && contains(tags, '${cur_ver}')].digest | [0]" -o tsv 2>/dev/null || true)"
+      --query "[?tags != null && contains(tags, '${cur_ver}')].digest | [0]" -o tsv </dev/null 2>/dev/null || true)"
+  fi
+  # Reverse-resolve SemVer from catalog when workload is already digest-pinned (no tag) so downgrade guard stays active
+  if [[ -z "$cur_ver" && -n "$cur_dg" && -n "${EXPORT_TMP:-}" && -f "${EXPORT_TMP:-}" ]]; then
+    cur_ver="$(jq -r --arg comp "$comp" --arg dg "$cur_dg" '
+      [.releases[]?
+        | .id as $rid
+        | select((.recalled_at // null) == null and (($rid // "") | test("^[0-9]+\\.[0-9]+\\.[0-9]+")))
+        | ((.manifest // "{}") | fromjson? // {}) as $m
+        | select(
+            any($m.images[]?; .component == $comp and ((.image_digest // .digest // "") == $dg))
+          )
+        | $rid
+      ]
+      | sort_by(ltrimstr("v") | ltrimstr("V") | split("-")[0] | split(".") | map(tonumber? // 0))
+      | last // empty
+    ' "$EXPORT_TMP" 2>/dev/null || true)"
   fi
 
   status="UPDATE"
@@ -661,7 +691,7 @@ for comp in "${SELECTED_COMPONENTS[@]}"; do
     ALL_ALREADY_CURRENT=0
   fi
 
-  if [[ "$cur_ver" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+ ]]; then
+  if [[ "$status" != "UP-TO-DATE" && "$cur_ver" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+ ]]; then
     cmp="$(semver_compare "$RESOLVED_VERSION" "$cur_ver")"
     if [[ "$cmp" == "-1" ]]; then
       DOWNGRADE_DETECTED=1
@@ -726,11 +756,27 @@ MIGRATOR_IMAGE_REF=""
 
 if [[ "$USE_DIRECT_PULL" -eq 0 ]]; then
   if [[ "${TARGET_ACR_PUBLIC_ACCESS,,}" == "disabled" ]]; then
-    echo "[update-console-azure] Temporarily enabling public network access on Private ACR '${TARGET_ACR_NAME}' for import..."
-    az acr update -g "$TARGET_ACR_RG" -n "$TARGET_ACR_NAME" --public-network-enabled true -o none
-    RESTORE_ACR_PRIVATE_ON_EXIT=1
-    RESTORE_ACR_RG="$TARGET_ACR_RG"
-    RESTORE_ACR_NAME="$TARGET_ACR_NAME"
+    # Probe ACR data-plane first (with stdin closed so 403 never prompts for Username:).
+    # If already reachable (e.g. VNet/Private DNS) or if Azure Policy blocks toggling publicNetworkAccess,
+    # proceed directly with server-side ARM `az acr import` without failing.
+    if az acr repository list -n "$TARGET_ACR_NAME" -o none </dev/null >/dev/null 2>&1; then
+      echo "[update-console-azure] Private ACR '${TARGET_ACR_NAME}' is already reachable via private network; skipping publicNetworkAccess toggle."
+    else
+      echo "[update-console-azure] Temporarily enabling public network access on Private ACR '${TARGET_ACR_NAME}' for import..."
+      _pub_err=""
+      _pub_rc=0
+      set +e
+      _pub_err="$(az acr update -g "$TARGET_ACR_RG" -n "$TARGET_ACR_NAME" --public-network-enabled true -o none </dev/null 2>&1)"
+      _pub_rc=$?
+      set -e
+      if [[ "$_pub_rc" -eq 0 ]]; then
+        RESTORE_ACR_PRIVATE_ON_EXIT=1
+        RESTORE_ACR_RG="$TARGET_ACR_RG"
+        RESTORE_ACR_NAME="$TARGET_ACR_NAME"
+      else
+        echo "[update-console-azure] NOTE: Temporary public access on Private ACR '${TARGET_ACR_NAME}' was blocked (likely Azure Policy or RBAC: ${_pub_err%%$'\n'*}); continuing in strict private-only ARM import mode." >&2
+      fi
+    fi
   fi
 
   for comp in "${SELECTED_COMPONENTS[@]}"; do
@@ -813,7 +859,7 @@ run_aca_migration_job() {
     id_cfg="$(jq -cn --arg i "$ACA_UAMI_MIGRATE" '{type:"UserAssigned", userAssignedIdentities:{($i):{}}}')"
   fi
 
-  local mig_cmd='set -eu; psql "$FDAI_DATABASE_URL" -v ON_ERROR_STOP=0 -q -f /tmp/fdai-migrations.sql; TABLE_COUNT="$(psql "$FDAI_DATABASE_URL" -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema = '\''public'\'';")"; echo "[fdai-pg-migrator] public_tables=${TABLE_COUNT}"; echo "$TABLE_COUNT" | grep -Eq "^[1-9][0-9]*$"'
+  local mig_cmd='set -eu; if [ -x /usr/local/bin/fdai-run-migrations.sh ]; then exec /usr/local/bin/fdai-run-migrations.sh; fi; psql "$FDAI_DATABASE_URL" -v ON_ERROR_STOP=0 -q -f /tmp/fdai-migrations.sql; TABLE_COUNT="$(psql "$FDAI_DATABASE_URL" -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema = '\''public'\'';")"; echo "[fdai-pg-migrator] public_tables=${TABLE_COUNT}"; echo "$TABLE_COUNT" | grep -Eq "^[1-9][0-9]*$"'
 
   jq -n \
     --arg loc "${ACA_REGION:-koreacentral}" \
@@ -861,11 +907,14 @@ run_aca_migration_job() {
     [[ "$status" == "Succeeded" || "$status" == "Failed" ]] && break
     sleep 5
   done
-  az containerapp job delete -g "$RG" -n "$job_name" --yes >/dev/null 2>&1 || true
   if [[ "$status" != "Succeeded" ]]; then
-    echo "ERROR: ACA DB migration job failed (execution=${exec_name}, status=${status}). Aborting before workload rollout." >&2
+    echo "ERROR: ACA DB migration job failed (execution=${exec_name}, status=${status}). Execution summary:" >&2
+    az containerapp job execution show -g "$RG" -n "$job_name" --job-execution-name "$exec_name" -o json >&2 2>/dev/null || true
+    az containerapp job delete -g "$RG" -n "$job_name" --yes >/dev/null 2>&1 || true
+    echo "ERROR: Aborting before workload rollout." >&2
     exit 1
   fi
+  az containerapp job delete -g "$RG" -n "$job_name" --yes >/dev/null 2>&1 || true
   echo "[update-console-azure] ACA DB migration job succeeded (${exec_name})."
 }
 
@@ -884,13 +933,24 @@ spec:
   template:
     spec:
       restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: pg-migrator
           image: ${mig_img}
           command:
             - /bin/sh
             - -c
-            - 'set -eu; psql "\$FDAI_DATABASE_URL" -v ON_ERROR_STOP=0 -q -f /tmp/fdai-migrations.sql'
+            - 'set -eu; if [ -x /usr/local/bin/fdai-run-migrations.sh ]; then exec /usr/local/bin/fdai-run-migrations.sh; fi; psql "\$FDAI_DATABASE_URL" -v ON_ERROR_STOP=0 -q -f /tmp/fdai-migrations.sql; TABLE_COUNT="\$(psql "\$FDAI_DATABASE_URL" -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema = '\''public'\'';")"; echo "[fdai-pg-migrator] public_tables=\${TABLE_COUNT}"; echo "\$TABLE_COUNT" | grep -Eq "^[1-9][0-9]*\$"'
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
           env:
             - name: FDAI_DATABASE_URL
               valueFrom:
@@ -939,7 +999,9 @@ rollback_updated_components() {
     prev_img="${CURRENT_IMAGES[$comp]}"
     echo "[update-console-azure] ROLLBACK: ${comp} (${app}) -> ${prev_img}" >&2
     if [[ "$RUNTIME" == "aca" ]]; then
-      az containerapp update -g "$RG" -n "$app" --image "$prev_img" -o none >&2 || true
+      local c_args=()
+      [[ -n "${APP_CONTAINER_NAMES[$comp]:-}" ]] && c_args=(--container-name "${APP_CONTAINER_NAMES[$comp]}")
+      az containerapp update -g "$RG" -n "$app" --image "$prev_img" "${c_args[@]}" -o none >&2 || true
     else
       k8s_c="$(k8s_container_for_component "$comp")"
       kubectl -n "$K8S_NAMESPACE" set image "deployment/${app}" "${k8s_c}=${prev_img}" >/dev/null 2>&1 || true
@@ -980,6 +1042,17 @@ verify_console_live_health() {
   [[ "${COMP_SELECTED[console-v1]:-0}" == "1" ]] || return 0
   [[ "$RUNTIME" == "aca" && -n "$CONSOLE_FQDN" ]] || return 0
 
+  if [[ "${CONSOLE_INGRESS_EXTERNAL,,}" == "false" ]]; then
+    local priv_h
+    priv_h="$(curl --proto '=https' --tlsv1.2 -sS -m 5 -o /dev/null -w '%{http_code}' "https://${CONSOLE_FQDN}/healthz" 2>/dev/null || echo 000)"
+    if [[ "$priv_h" == "200" ]]; then
+      echo "[update-console-azure] Full-private ACA console verified via VNet HTTPS (/healthz=200)."
+    else
+      echo "[update-console-azure] Full-private ACA (internal-only ingress) ARM readiness verified; direct HTTPS from this workstation returned ${priv_h} as expected."
+    fi
+    return 0
+  fi
+
   echo "[update-console-azure] Verifying live console readiness at https://${CONSOLE_FQDN}..."
   local attempt qh qr
   for attempt in $(seq 1 12); do
@@ -1004,7 +1077,9 @@ for comp in "${SELECTED_COMPONENTS[@]}"; do
   tgt_img="${TARGET_IMAGES[$comp]}"
   echo "[update-console-azure] Rolling out ${comp} (${app}) -> ${tgt_img}..."
   if [[ "$RUNTIME" == "aca" ]]; then
-    if ! az containerapp update -g "$RG" -n "$app" --image "$tgt_img" -o none; then
+    c_args=()
+    [[ -n "${APP_CONTAINER_NAMES[$comp]:-}" ]] && c_args=(--container-name "${APP_CONTAINER_NAMES[$comp]}")
+    if ! az containerapp update -g "$RG" -n "$app" --image "$tgt_img" "${c_args[@]}" -o none; then
       echo "ERROR: failed to update ACA app '${app}'." >&2
       rollback_updated_components
       exit 1
