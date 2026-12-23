@@ -344,6 +344,7 @@ async fn full_release_hub_to_lifecycle_hub_to_agent_in_place_upgrade_and_idempot
         rollout_timeout_secs: 30,
         dry_run_only: false,
         max_cycles: Some(1),
+        ..ReconcilerConfig::default()
     })?;
 
     let outcome = reconciler.reconcile_once(&executor).await?;
@@ -418,6 +419,7 @@ async fn unhealthy_rollout_triggers_tested_rollback_and_preserves_previous_relea
         rollout_timeout_secs: 30,
         dry_run_only: false,
         max_cycles: Some(1),
+        ..ReconcilerConfig::default()
     })?;
 
     let outcome = reconciler.reconcile_once(&executor).await?;
@@ -488,6 +490,7 @@ async fn dry_run_failure_never_mutates_live_workloads() -> Result<(), String> {
         rollout_timeout_secs: 30,
         dry_run_only: false,
         max_cycles: Some(1),
+        ..ReconcilerConfig::default()
     })?;
 
     let outcome = reconciler.reconcile_once(&executor).await?;
@@ -554,6 +557,8 @@ fn plan_verifier_fails_closed_on_tampered_signature_boundary_and_schema_downgrad
         current_schema_revision: 2,
         last_applied_sequence: 1,
         require_target_images: true,
+        additional_trusted_hub_keys: BTreeMap::new(),
+        clock_skew_secs: 0,
     };
 
     assert!(verify_signed_plan(&plan, &boundary, 1_700_000_000).is_ok());
@@ -653,6 +658,7 @@ async fn lite_to_enterprise_edition_upgrade_end_to_end_with_entitlement_carrier(
         poll_interval_secs: 1,
         rollout_timeout_secs: 30,
         max_cycles: Some(1),
+        ..ReconcilerConfig::default()
     })?;
 
     // Enroll as Lite installation on same release (no newer release needed)
@@ -824,6 +830,7 @@ async fn edition_upgrade_health_failure_rolls_back_stencil_while_preserving_enti
         poll_interval_secs: 1,
         rollout_timeout_secs: 30,
         max_cycles: Some(1),
+        ..ReconcilerConfig::default()
     })?;
 
     let (st, _, enroll_rb_body) = http_call(

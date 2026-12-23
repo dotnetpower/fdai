@@ -14,7 +14,6 @@ use fdai_http_runtime::hyper_rustls::HttpsConnectorBuilder;
 use fdai_http_runtime::hyper_util::client::legacy::Client;
 use fdai_http_runtime::hyper_util::rt::TokioExecutor;
 use fdai_http_runtime::ring::digest::{digest, SHA256};
-use fdai_http_runtime::ring::rand::SystemRandom;
 use fdai_http_runtime::ring::signature::{Ed25519KeyPair, KeyPair as _};
 use fdai_http_runtime::serde_json::{self, json};
 use std::path::PathBuf;
@@ -219,32 +218,8 @@ fn sha256_prefix16(bytes: &[u8]) -> String {
 }
 
 fn load_or_generate_keypair(key_file: Option<&PathBuf>) -> Result<Ed25519KeyPair, String> {
-    if let Some(path) = key_file {
-        if path.exists() {
-            let pkcs8 = std::fs::read(path)
-                .map_err(|e| format!("failed to read --key-file {}: {e}", path.display()))?;
-            return Ed25519KeyPair::from_pkcs8(&pkcs8)
-                .map_err(|_| format!("invalid Ed25519 PKCS#8 key in {}", path.display()));
-        }
-    }
-    let rng = SystemRandom::new();
-    let doc = Ed25519KeyPair::generate_pkcs8(&rng)
-        .map_err(|_| String::from("failed to generate Ed25519 keypair"))?;
-    if let Some(path) = key_file {
-        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            std::fs::create_dir_all(parent)
-                .map_err(|e| format!("failed to create key directory {}: {e}", parent.display()))?;
-        }
-        std::fs::write(path, doc.as_ref())
-            .map_err(|e| format!("failed to write --key-file {}: {e}", path.display()))?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
-        }
-    }
-    Ed25519KeyPair::from_pkcs8(doc.as_ref())
-        .map_err(|_| String::from("failed to load generated Ed25519 keypair"))
+    let env_key = std::env::var(crate::key_store::ENV_KEY_PKCS8_B64).ok();
+    crate::key_store::load_or_generate_for_enrollment(key_file.map(PathBuf::as_path), env_key.as_deref())
 }
 
 pub fn build_signed_enrollment(args: &EnrollArgs) -> Result<SignedEnrollmentEnvelope, String> {
