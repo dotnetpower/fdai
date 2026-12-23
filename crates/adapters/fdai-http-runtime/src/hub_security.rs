@@ -877,61 +877,317 @@ pub fn log_structured_hub_event(service: &str, level: &str, event: &str, correla
     eprintln!("{rec}");
 }
 
+/// Process-local storage health counters rendered on the Lifecycle Hub `/metrics` endpoint.
+#[derive(Debug, Default)]
+pub struct HubStorageMetrics {
+    pub pg_state_save_failed_total: AtomicU64,
+    pub state_cas_conflict_total: AtomicU64,
+    pub hydration_failures_total: AtomicU64,
+    pub state_file_save_failed_total: AtomicU64,
+    pub audit_archive_records_total: AtomicU64,
+}
+
+impl HubStorageMetrics {
+    /// Renders the counters in Prometheus text exposition format using `prefix` (e.g. `fdai_lifecycle_hub`).
+    #[must_use]
+    pub fn render_prometheus(&self, prefix: &str) -> String {
+        let rows = [
+            ("pg_state_save_failed_total", &self.pg_state_save_failed_total),
+            ("state_cas_conflict_total", &self.state_cas_conflict_total),
+            ("hydration_failures_total", &self.hydration_failures_total),
+            ("state_file_save_failed_total", &self.state_file_save_failed_total),
+            ("audit_archive_records_total", &self.audit_archive_records_total),
+        ];
+        let mut out = String::new();
+        for (name, counter) in rows {
+            let v = counter.load(Ordering::Relaxed);
+            out.push_str(&format!("# TYPE {prefix}_{name} counter\n{prefix}_{name} {v}\n"));
+        }
+        out
+    }
+
+    pub fn incr(counter: &AtomicU64) {
+        counter.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// Result of an optimistic compare-and-swap state write.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PgCasOutcome {
+    Saved,
+    Conflict,
+}
+
+/// One append-only audit archive row written atomically with the state CAS update.
+#[derive(Clone, Debug)]
+pub struct PgAuditArchiveRow {
+    pub sequence: u64,
+    pub record_hash: String,
+    pub installation_id: String,
+    pub action: String,
+    pub record_json: String,
+}
+
 /// Optional PostgreSQL dual-backend state ledger for multi-replica production deployments.
 #[derive(Clone, Debug)]
 pub struct HubPgLedger {
     pub cfg: PgConnectionConfig,
     pub table_name: String,
+    schema_ready: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+fn pg_i64(v: u64) -> i64 {
+    i64::try_from(v).unwrap_or(i64::MAX)
 }
 
 impl HubPgLedger {
-    #[must_use]
-    pub fn from_env(service_id: &str) -> Option<Self> {
-        let dsn = match service_id {
+    fn dsn_from_env(service_id: &str) -> Option<String> {
+        match service_id {
             "release-hub" => std::env::var("FDAI_RELEASE_HUB_DATABASE_URL").ok(),
             "hub" => std::env::var("FDAI_LIFECYCLE_HUB_DATABASE_URL").ok(),
             _ => None,
         }
+        .filter(|s| !s.trim().is_empty())
         .or_else(|| std::env::var("FDAI_HUB_DATABASE_URL").ok())
-        .filter(|s| !s.trim().is_empty())?;
-        let cfg = PgConnectionConfig::from_dsn(&dsn).ok()?;
+        .filter(|s| !s.trim().is_empty())
+    }
+
+    /// Builds a ledger from an explicit DSN; invalid DSNs are an error (never a silent fallback).
+    pub fn from_dsn(service_id: &str, dsn: &str) -> Result<Self, String> {
+        let cfg = PgConnectionConfig::from_dsn(dsn).map_err(|e| format!("invalid PostgreSQL DSN: {e}"))?;
         let table_name = match service_id {
             "release-hub" => String::from("fdai_release_hub_state_ledger"),
             "hub" => String::from("fdai_lifecycle_hub_state_ledger"),
             _ => String::from("fdai_hub_state_ledger"),
         };
-        Some(Self { cfg, table_name })
+        Ok(Self {
+            cfg,
+            table_name,
+            schema_ready: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        })
     }
 
+    /// Legacy lenient constructor: an invalid DSN yields `None`.
+    #[must_use]
+    pub fn from_env(service_id: &str) -> Option<Self> {
+        Self::try_from_env(service_id).ok().flatten()
+    }
+
+    /// Strict constructor: `Ok(None)` when no DSN is configured, `Err` when the DSN is invalid.
+    pub fn try_from_env(service_id: &str) -> Result<Option<Self>, String> {
+        match Self::dsn_from_env(service_id) {
+            None => Ok(None),
+            Some(dsn) => Self::from_dsn(service_id, &dsn).map(Some),
+        }
+    }
+
+    #[must_use]
+    pub fn audit_archive_table(&self) -> String {
+        format!("{}_audit_archive", self.table_name)
+    }
+
+    #[must_use]
+    pub fn blob_table(&self) -> String {
+        format!("{}_blobs", self.table_name)
+    }
+
+    /// Runs the idempotent DDL once per process (subsequent calls are no-ops).
     pub async fn ensure_schema(&self) -> Result<(), String> {
+        if self.schema_ready.load(Ordering::Acquire) {
+            return Ok(());
+        }
         let ddl = format!(
-            "CREATE TABLE IF NOT EXISTS {} (singleton_id SMALLINT PRIMARY KEY CHECK (singleton_id = 1), revision BIGINT NOT NULL, state_json TEXT NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW());",
-            self.table_name
+            "CREATE TABLE IF NOT EXISTS {t} (singleton_id SMALLINT PRIMARY KEY CHECK (singleton_id = 1), revision BIGINT NOT NULL, state_json TEXT NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()); \
+             CREATE TABLE IF NOT EXISTS {a} (sequence BIGINT PRIMARY KEY, record_hash TEXT NOT NULL, installation_id TEXT NOT NULL, action TEXT NOT NULL, record_json TEXT NOT NULL, archived_at TIMESTAMPTZ NOT NULL DEFAULT NOW()); \
+             CREATE TABLE IF NOT EXISTS {b} (blob_key TEXT PRIMARY KEY, sha256 TEXT NOT NULL, body TEXT NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW());",
+            t = self.table_name,
+            a = self.audit_archive_table(),
+            b = self.blob_table(),
         );
-        PgWireClient::query_once(&self.cfg, &ddl).await.map(|_| ())
+        PgWireClient::query_once(&self.cfg, &ddl).await?;
+        self.schema_ready.store(true, Ordering::Release);
+        Ok(())
     }
 
     pub async fn load_state_json(&self) -> Result<Option<String>, String> {
+        Ok(self.load_state_with_revision().await?.map(|(_, s)| s))
+    }
+
+    /// Loads the singleton state row together with its stored revision (CAS token).
+    pub async fn load_state_with_revision(&self) -> Result<Option<(u64, String)>, String> {
         self.ensure_schema().await?;
         let sql = format!(
-            "SELECT state_json FROM {} WHERE singleton_id = 1 LIMIT 1;",
+            "SELECT revision::TEXT, state_json FROM {} WHERE singleton_id = 1 LIMIT 1;",
             self.table_name
         );
         let res = PgWireClient::query_once(&self.cfg, &sql).await?;
-        Ok(res.rows.first().and_then(|r| r.first()).and_then(Clone::clone))
+        let Some(row) = res.rows.first() else {
+            return Ok(None);
+        };
+        let rev = row
+            .first()
+            .and_then(Clone::clone)
+            .and_then(|r| r.trim().parse::<u64>().ok())
+            .ok_or_else(|| String::from("pg_state_revision_invalid"))?;
+        let body = row
+            .get(1)
+            .and_then(Clone::clone)
+            .ok_or_else(|| String::from("pg_state_json_missing"))?;
+        Ok(Some((rev, body)))
     }
 
+    /// Monotonic upsert. A rejected (non-newer) revision is reported as an error, never a silent Ok.
     pub async fn save_state_json(&self, revision: u64, state_json: &str) -> Result<(), String> {
         self.ensure_schema().await?;
         let quoted = pg_quote_literal(state_json);
-        let rev_i64 = i64::try_from(revision).unwrap_or(i64::MAX);
+        let rev_i64 = pg_i64(revision);
         let sql = format!(
-            "INSERT INTO {} (singleton_id, revision, state_json, updated_at) VALUES (1, {rev_i64}, {quoted}, NOW()) ON CONFLICT (singleton_id) DO UPDATE SET revision = EXCLUDED.revision, state_json = EXCLUDED.state_json, updated_at = NOW() WHERE {}.revision < EXCLUDED.revision;",
-            self.table_name, self.table_name
+            "INSERT INTO {t} (singleton_id, revision, state_json, updated_at) VALUES (1, {rev_i64}, {quoted}, NOW()) ON CONFLICT (singleton_id) DO UPDATE SET revision = EXCLUDED.revision, state_json = EXCLUDED.state_json, updated_at = NOW() WHERE {t}.revision < EXCLUDED.revision RETURNING revision;",
+            t = self.table_name
         );
-        PgWireClient::query_once(&self.cfg, &sql).await.map(|_| ())
+        let res = PgWireClient::query_once(&self.cfg, &sql).await?;
+        if res.rows.is_empty() {
+            return Err(String::from("pg_state_save_rejected_stale_revision"));
+        }
+        Ok(())
     }
 
+    /// Builds the single-statement CAS write. Archive rows are inserted in the same statement only
+    /// when the state row update succeeds, so archive and anchor commit atomically.
+    #[must_use]
+    pub fn build_cas_sql(
+        &self,
+        expected_revision: u64,
+        new_revision: u64,
+        state_json: &str,
+        archive: &[PgAuditArchiveRow],
+    ) -> String {
+        let t = &self.table_name;
+        let quoted = pg_quote_literal(state_json);
+        let exp = pg_i64(expected_revision);
+        let new = pg_i64(new_revision);
+        let upd = format!(
+            "INSERT INTO {t} (singleton_id, revision, state_json, updated_at) VALUES (1, {new}, {quoted}, NOW()) ON CONFLICT (singleton_id) DO UPDATE SET revision = EXCLUDED.revision, state_json = EXCLUDED.state_json, updated_at = NOW() WHERE {t}.revision = {exp} RETURNING revision"
+        );
+        if archive.is_empty() {
+            return format!("WITH upd AS ({upd}) SELECT (SELECT COUNT(*) FROM upd)::TEXT AS updated, '0' AS archived;");
+        }
+        let values: Vec<String> = archive
+            .iter()
+            .map(|r| {
+                format!(
+                    "({}::BIGINT, {}, {}, {}, {})",
+                    pg_i64(r.sequence),
+                    pg_quote_literal(&r.record_hash),
+                    pg_quote_literal(&r.installation_id),
+                    pg_quote_literal(&r.action),
+                    pg_quote_literal(&r.record_json)
+                )
+            })
+            .collect();
+        format!(
+            "WITH upd AS ({upd}), arc AS (INSERT INTO {a} (sequence, record_hash, installation_id, action, record_json) SELECT v.sequence, v.record_hash, v.installation_id, v.action, v.record_json FROM (VALUES {vals}) AS v(sequence, record_hash, installation_id, action, record_json) WHERE EXISTS (SELECT 1 FROM upd) ON CONFLICT (sequence) DO NOTHING RETURNING 1) SELECT (SELECT COUNT(*) FROM upd)::TEXT AS updated, (SELECT COUNT(*) FROM arc)::TEXT AS archived;",
+            a = self.audit_archive_table(),
+            vals = values.join(", "),
+        )
+    }
+
+    /// Optimistic compare-and-swap write: succeeds only when the stored revision equals
+    /// `expected_revision` (or no row exists yet). Zero updated rows is reported as `Conflict`.
+    pub async fn save_state_json_cas(
+        &self,
+        expected_revision: u64,
+        new_revision: u64,
+        state_json: &str,
+        archive: &[PgAuditArchiveRow],
+    ) -> Result<PgCasOutcome, String> {
+        self.ensure_schema().await?;
+        let sql = self.build_cas_sql(expected_revision, new_revision, state_json, archive);
+        let res = PgWireClient::query_once(&self.cfg, &sql).await?;
+        let updated = res
+            .rows
+            .first()
+            .and_then(|r| r.first())
+            .and_then(Clone::clone)
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .ok_or_else(|| String::from("pg_state_cas_result_missing"))?;
+        Ok(if updated >= 1 { PgCasOutcome::Saved } else { PgCasOutcome::Conflict })
+    }
+
+    /// Reads archived audit rows (newest first) with optional exact-match filters.
+    pub async fn load_audit_archive_page(
+        &self,
+        installation_id: Option<&str>,
+        action: Option<&str>,
+        offset: usize,
+        limit: usize,
+    ) -> Result<Vec<String>, String> {
+        self.ensure_schema().await?;
+        let mut filters = Vec::new();
+        if let Some(i) = installation_id {
+            filters.push(format!("installation_id = {}", pg_quote_literal(i)));
+        }
+        if let Some(a) = action {
+            filters.push(format!("action = {}", pg_quote_literal(a)));
+        }
+        let where_sql = if filters.is_empty() { String::new() } else { format!("WHERE {}", filters.join(" AND ")) };
+        let sql = format!(
+            "SELECT record_json FROM {} {where_sql} ORDER BY sequence DESC OFFSET {} LIMIT {};",
+            self.audit_archive_table(),
+            offset,
+            limit.min(1000)
+        );
+        let res = PgWireClient::query_once(&self.cfg, &sql).await?;
+        Ok(res.rows.into_iter().filter_map(|r| r.into_iter().next().flatten()).collect())
+    }
+
+    /// Reads the archived audit rows in ascending sequence order within `[from_seq, to_seq]`.
+    pub async fn load_audit_archive_range(&self, from_seq: u64, to_seq: u64) -> Result<Vec<String>, String> {
+        self.ensure_schema().await?;
+        let sql = format!(
+            "SELECT record_json FROM {} WHERE sequence >= {} AND sequence <= {} ORDER BY sequence ASC;",
+            self.audit_archive_table(),
+            pg_i64(from_seq),
+            pg_i64(to_seq)
+        );
+        let res = PgWireClient::query_once(&self.cfg, &sql).await?;
+        Ok(res.rows.into_iter().filter_map(|r| r.into_iter().next().flatten()).collect())
+    }
+
+    pub async fn save_blob(&self, key: &str, sha256: &str, body: &str) -> Result<(), String> {
+        self.ensure_schema().await?;
+        let sql = format!(
+            "INSERT INTO {b} (blob_key, sha256, body, updated_at) VALUES ({k}, {s}, {v}, NOW()) ON CONFLICT (blob_key) DO UPDATE SET sha256 = EXCLUDED.sha256, body = EXCLUDED.body, updated_at = NOW() RETURNING blob_key;",
+            b = self.blob_table(),
+            k = pg_quote_literal(key),
+            s = pg_quote_literal(sha256),
+            v = pg_quote_literal(body),
+        );
+        let res = PgWireClient::query_once(&self.cfg, &sql).await?;
+        if res.rows.is_empty() {
+            return Err(String::from("pg_blob_save_no_row"));
+        }
+        Ok(())
+    }
+
+    pub async fn load_blob(&self, key: &str) -> Result<Option<(String, String)>, String> {
+        self.ensure_schema().await?;
+        let sql = format!(
+            "SELECT sha256, body FROM {} WHERE blob_key = {} LIMIT 1;",
+            self.blob_table(),
+            pg_quote_literal(key)
+        );
+        let res = PgWireClient::query_once(&self.cfg, &sql).await?;
+        Ok(res.rows.into_iter().next().and_then(|r| {
+            let mut it = r.into_iter();
+            match (it.next().flatten(), it.next().flatten()) {
+                (Some(s), Some(b)) => Some((s, b)),
+                _ => None,
+            }
+        }))
+    }
+
+    /// Readiness probe over the process-wide pooled connection (no fresh TCP/SCRAM per call).
     pub async fn check_ready(&self) -> bool {
         PgWireClient::query_once(&self.cfg, "SELECT 1;")
             .await
@@ -1266,6 +1522,39 @@ mod tests {
         )
         .is_ok());
     }
+
+    #[test]
+    fn pg_ledger_rejects_invalid_dsn_and_builds_atomic_cas_sql() -> Result<(), String> {
+        assert!(HubPgLedger::from_dsn("hub", "definitely not a dsn").is_err());
+        let ledger = HubPgLedger::from_dsn("hub", "postgres://u:p@127.0.0.1:5432/db")?;
+        let plain = ledger.build_cas_sql(4, 5, "{}", &[]);
+        assert!(plain.contains("WHERE fdai_lifecycle_hub_state_ledger.revision = 4"));
+        assert!(plain.contains("VALUES (1, 5, '{}', NOW())"));
+        assert!(plain.contains("RETURNING revision"));
+        let row = PgAuditArchiveRow {
+            sequence: 7,
+            record_hash: String::from("ab"),
+            installation_id: String::from("inst-1"),
+            action: String::from("a'b"),
+            record_json: String::from("{\"x\":1}"),
+        };
+        let with_archive = ledger.build_cas_sql(4, 5, "{}", &[row]);
+        assert!(with_archive.contains("fdai_lifecycle_hub_state_ledger_audit_archive"));
+        assert!(with_archive.contains("WHERE EXISTS (SELECT 1 FROM upd)"));
+        assert!(with_archive.contains("'a''b'"));
+        assert_eq!(ledger.audit_archive_table(), "fdai_lifecycle_hub_state_ledger_audit_archive");
+        Ok(())
+    }
+
+    #[test]
+    fn storage_metrics_render_all_counters() {
+        let m = HubStorageMetrics::default();
+        HubStorageMetrics::incr(&m.pg_state_save_failed_total);
+        HubStorageMetrics::incr(&m.state_cas_conflict_total);
+        HubStorageMetrics::incr(&m.state_cas_conflict_total);
+        let text = m.render_prometheus("fdai_lifecycle_hub");
+        assert!(text.contains("fdai_lifecycle_hub_pg_state_save_failed_total 1\n"));
+        assert!(text.contains("fdai_lifecycle_hub_state_cas_conflict_total 2\n"));
+        assert!(text.contains("fdai_lifecycle_hub_hydration_failures_total 0\n"));
+    }
 }
-
-
