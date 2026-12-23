@@ -81,7 +81,82 @@ const REASON_MESSAGES: Readonly<Record<string, { en: string; ko: string }>> = {
     en: "The Hub could not be reached.",
     ko: "Hub에 연결할 수 없습니다.",
   },
+  insufficient_operator_role: {
+    en: "This action requires the Approver role.",
+    ko: "이 작업에는 Approver 역할이 필요합니다.",
+  },
+  break_glass_window_too_long: {
+    en: "The break-glass window is longer than the Hub allows (at most 24 hours, or FDAI_LIFECYCLE_HUB_BREAK_GLASS_MAX_HOURS if lower). Shorten the duration.",
+    ko: "브레이크글래스 기간이 Hub 허용치(최대 24시간, FDAI_LIFECYCLE_HUB_BREAK_GLASS_MAX_HOURS가 더 낮으면 그 값)보다 깁니다. 기간을 줄이세요.",
+  },
+  command_window_invalid: {
+    en: "The command window is invalid: it must end in the future and after it starts.",
+    ko: "명령 기간이 올바르지 않습니다. 종료 시각은 미래이면서 시작 시각보다 뒤여야 합니다.",
+  },
+  key_rotation_reason_required: {
+    en: "Enter a key rotation reason (3-512 characters).",
+    ko: "키 교체 사유를 입력하세요 (3~512자).",
+  },
+  break_glass_reason_required: {
+    en: "Break-glass key rotation needs a reason of at least 10 characters.",
+    ko: "브레이크글래스 키 교체에는 10자 이상의 사유가 필요합니다.",
+  },
+  installation_public_key_invalid: {
+    en: "The new public key must be a base64-encoded 32-byte Ed25519 key.",
+    ko: "새 공개 키는 base64로 인코딩된 32바이트 Ed25519 키여야 합니다.",
+  },
+  installation_key_id_mismatch: {
+    en: "The key id does not match the new public key.",
+    ko: "키 ID가 새 공개 키와 일치하지 않습니다.",
+  },
+  installation_key_unchanged: {
+    en: "The new key is the same as the current installation key.",
+    ko: "새 키가 현재 설치 키와 같습니다.",
+  },
+  new_key_signature_invalid: {
+    en: "The new-key signature does not verify. Sign the rotation message with the new private key.",
+    ko: "새 키 서명이 검증되지 않습니다. 새 개인 키로 교체 메시지에 서명하세요.",
+  },
+  old_key_signature_required: {
+    en: "A valid signature from the current installation key is required (or use break-glass with a reason).",
+    ko: "현재 설치 키의 유효한 서명이 필요합니다 (또는 사유와 함께 브레이크글래스를 사용하세요).",
+  },
+  installation_decommissioned: {
+    en: "This installation is decommissioned.",
+    ko: "이 설치 환경은 해제(폐기)되었습니다.",
+  },
+  installation_already_decommissioned: {
+    en: "This installation is already decommissioned.",
+    ko: "이 설치 환경은 이미 해제(폐기)되었습니다.",
+  },
+  decommission_reason_required: {
+    en: "Enter a decommission reason (3-512 characters).",
+    ko: "해제 사유를 입력하세요 (3~512자).",
+  },
 };
+
+/**
+ * Localized message for a failed Approver-gated action: a 403 without a more specific reason code
+ * means the operator lacks the Approver role.
+ */
+const NON_ROLE_FORBIDDEN_CODES: ReadonlySet<string> = new Set([
+  "origin_not_allowed",
+  "catalog_trust_not_configured",
+  "live_execute_not_enabled",
+  "new_key_signature_invalid",
+  "old_key_signature_required",
+]);
+
+export function isApproverRequired(error: unknown): boolean {
+  return error instanceof HubApiError && error.status === 403 && !NON_ROLE_FORBIDDEN_CODES.has(error.reasonCode);
+}
+
+export function describeApproverActionError(error: unknown, locale: HubLocale): string {
+  if (isApproverRequired(error) && error instanceof HubApiError) {
+    return `${hubReasonMessage("insufficient_operator_role", locale)} (${error.reasonCode})`;
+  }
+  return describeHubError(error, locale);
+}
 
 /** Localized message for a Hub reason code, or null if the code is unknown. */
 export function hubReasonMessage(reasonCode: string, locale: HubLocale): string | null {

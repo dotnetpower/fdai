@@ -17,8 +17,17 @@ export interface CommandPhraseInput {
   bypassScopes: readonly string[];
 }
 
-export function clampCommandHours(raw: string): number {
-  return Math.max(1, Math.min(720, Number.parseInt(raw, 10) || 2));
+/** Hub cap for break-glass windows (`FDAI_LIFECYCLE_HUB_BREAK_GLASS_MAX_HOURS`, default and maximum 24). */
+export const BREAK_GLASS_MAX_HOURS = 24;
+/** Cap for suppressions and authority-lowering windows. */
+export const COMMAND_MAX_HOURS = 720;
+
+export function commandMaxHours(mode: CommandActionMode): number {
+  return mode === "break-glass" ? BREAK_GLASS_MAX_HOURS : COMMAND_MAX_HOURS;
+}
+
+export function clampCommandHours(raw: string, max: number = COMMAND_MAX_HOURS): number {
+  return Math.max(1, Math.min(max, Number.parseInt(raw, 10) || 2));
 }
 
 export function commandConfirmationPhrase(input: CommandPhraseInput): string {
@@ -79,3 +88,19 @@ export function decisionRequirement(
   return { typed: `hold ${item.installation_id} ${item.plan_id}`, allowFill: true };
 }
 
+
+/**
+ * The Hub now defaults omitted proposal safety flags to `false`, so a proposal that did not
+ * explicitly report every check must not be confirmed from the UI (hold remains available).
+ */
+export function confirmationSafetyChecksPassed(item: {
+  foundation_ownership_verified?: boolean | null;
+  within_local_envelope?: boolean | null;
+  dry_run_succeeded?: boolean | null;
+}): boolean {
+  return (
+    item.foundation_ownership_verified === true &&
+    item.within_local_envelope === true &&
+    item.dry_run_succeeded === true
+  );
+}

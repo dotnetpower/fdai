@@ -326,6 +326,31 @@ az containerapp ingress access-restriction set -g <resource-group> -n <console-a
   --rule-name allow-office --ip-address "<browser-public-ip>/32" --action Allow
 ```
 
+### Hub 재시작 후 설치 마법사에 "이전 배포가 아직 실행 중입니다"가 표시되는 경우
+
+배포 스크립트가 실행되는 동안 `fdai-hub`가 재시작되면 스크립트는 계속 실행되고, 설치 마법사는 해당 실행을 `still_running`으로 표시합니다. 같은 리소스 그룹에 배포 스크립트 두 개가 동시에 실행되지 않도록, 해당 프로세스가 끝날 때까지 **작업 재개**와 **설정 초기화**가 비활성화됩니다.
+
+1. 스크립트가 끝날 때까지 기다리거나(**새로 고침** 후 상태가 중단으로 바뀌면 재개 가능),
+2. **남은 배포 중지**를 누르고 `STOP`을 입력해 확인합니다. Hub는 `SIGTERM`을 보내고 짧은 유예 시간 후 `SIGKILL`을 보냅니다.
+3. **배포가 중지되었습니다** 요약을 확인합니다. 진행 중이던 단계, 해당 단계에서 생성 중이었을 가능성이 있는 Azure 리소스, 리소스 그룹이 표시됩니다. 약 1분 기다린 뒤 리소스 그룹의 **배포 / 활동 로그**를 확인하고 **작업 재개**를 누르세요.
+
+다른 Lifecycle Hub 프로세스가 체크포인트를 보유 중이라는 안내(`bootstrap_checkpoint_locked`)가 표시되면 해당 Hub를 사용하거나 먼저 종료하세요. 이 화면에서는 중지할 수 없습니다.
+
+### 실패 분류 `transient_in_progress`
+
+Azure가 이전 작업(`AnotherOperationInProgress`, `DeploymentActive`, `ServerBusy` 또는 요청 제한)을 아직 처리 중입니다. 계획 자체에는 문제가 없습니다. 2~5분 기다린 뒤 **작업 재개**를 누르세요. 동시에 두 번째 배포를 시작하지 마세요.
+
+### 설치 환경 키 교체 또는 해제 (Approver)
+
+**설치 현황** > 해당 설치 환경 > **관리** 탭을 엽니다. 두 작업 모두 **Approver** 역할이 필요하며(`403`이면 "Approver 역할이 필요합니다"로 표시) 감사 로그에 기록됩니다.
+
+- **설치 키 교체:** 새 Ed25519 공개 키(base64, 32바이트), 새 키 서명, 교체 메시지(도메인 `fdai.hub.installation-key-rotation.v1`)에 대한 현재 키 서명을 붙여 넣습니다. 현재 키를 분실했다면 **브레이크글래스**를 선택하고 10자 이상의 사유를 입력하세요. 확인을 위해 `rotate key <installation-id>`(또는 `rotate key <installation-id> break-glass`)를 입력합니다.
+- **설치 환경 해제:** 사유를 입력하고 `decommission <installation-id>`를 입력합니다. 열린 계획은 대체(무효화)되고 설치 환경은 더 이상 보고를 받지 않습니다. Azure 리소스는 삭제되지 않습니다.
+
+### 로컬 로그인 감사 신원
+
+로컬 Hub 운영자가 브라우저 MSAL(PKCE) 흐름으로 로그인했지만 활성 Azure CLI 프로필로 해당 계정을 검증할 수 없으면, 감사 로그에 인증 방식 `entra-msal-pkce-client-asserted`로 기록됩니다. Azure CLI로 검증된 세션으로 기록하려면 같은 계정으로 `az login`하세요.
+
 ## 배포 완료 후 `hub.msfdai.com` 최신 버전으로 콘솔 업데이트
 
 Lifecycle Hub로 FDAI 관리 콘솔(ACA 또는 AKS)을 배포한 뒤에는 단일 바이너리 `fdai-hub`,

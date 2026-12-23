@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { hubApi, type LifecycleCommandItem } from "../api";
 import {
   clampCommandHours,
+  commandMaxHours,
   commandConfirmationPhrase,
   commandSignature,
   commandWireConfirmation,
@@ -57,7 +58,8 @@ export function CommandsPage() {
 
   const targetId = installationId.trim();
   const cleanScope = scope.trim();
-  const hours = clampCommandHours(durationHours);
+  const maxHours = commandMaxHours(mode);
+  const hours = clampCommandHours(durationHours, maxHours);
   const bypassScopes = mode === "break-glass"
     ? [
         ...(bypassMaintenance ? ["maintenance-window"] : []),
@@ -306,12 +308,21 @@ export function CommandsPage() {
                   aria-label={tr(locale, "Suppression duration hours", "억제 기간(시간)")}
                   type="number"
                   min="1"
-                  max="720"
+                  max={String(maxHours)}
                   step="1"
                   required
                   value={durationHours}
                   onInput={(event) => setDurationHours(event.currentTarget.value)}
                 />
+                {mode === "break-glass" && (
+                  <span class="note">
+                    {tr(
+                      locale,
+                      `Break-glass windows are capped at ${maxHours} hours by the Hub; longer values are reduced to ${maxHours}h.`,
+                      `Hub는 브레이크글래스 기간을 최대 ${maxHours}시간으로 제한합니다. 더 긴 값은 ${maxHours}시간으로 줄어듭니다.`,
+                    )}
+                  </span>
+                )}
               </label>
             )}
             {mode === "authority-lowering" && (

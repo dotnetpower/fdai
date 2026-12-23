@@ -131,5 +131,8 @@ describe("Azure direct update gating", () => {
     expect(classifyDirectUpdateError(new HubApiError(409, "catalog_trust_not_configured"))).toBe("catalog-trust");
     expect(classifyDirectUpdateError(new HubApiError(403, "live_execute_not_enabled"))).toBe("live-disabled");
     expect(classifyDirectUpdateError(new HubApiError(500, "boom"))).toBe("other");
+    // Any other 403 (also on a dry-run preview) now means the Approver role is required.
+    expect(classifyDirectUpdateError(new HubApiError(403, "insufficient_operator_role"))).toBe("approver-required");
+    expect(classifyDirectUpdateError(new HubApiError(403, "forbidden"))).toBe("approver-required");
   });
 });

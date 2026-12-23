@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { HubApiError } from "./api";
-import { describeHubError, isAuthFailure } from "./hub-errors";
+import { describeApproverActionError, describeHubError, isApproverRequired, isAuthFailure } from "./hub-errors";
 
 describe("Hub reason code messages", () => {
   it("maps known reason codes to EN and KO messages instead of the raw error text", () => {
@@ -18,5 +18,18 @@ describe("Hub reason code messages", () => {
     expect(isAuthFailure(new HubApiError(403, "x"))).toBe(true);
     expect(isAuthFailure(new HubApiError(404, "x"))).toBe(false);
     expect(describeHubError(new DOMException("t", "TimeoutError"), "en")).toBe("The Hub did not answer in time.");
+  });
+});
+
+describe("Approver-gated action errors", () => {
+  it("maps a role 403 to a localized Approver message but keeps signature 403 reasons", () => {
+    const role = new HubApiError(403, "insufficient_operator_role");
+    expect(isApproverRequired(role)).toBe(true);
+    expect(describeApproverActionError(role, "en")).toContain("requires the Approver role");
+    expect(describeApproverActionError(new HubApiError(403, "forbidden"), "ko")).toContain("Approver 역할");
+    const sig = new HubApiError(403, "old_key_signature_required");
+    expect(isApproverRequired(sig)).toBe(false);
+    expect(describeApproverActionError(sig, "en")).toContain("current installation key");
+    expect(describeHubError(new HubApiError(422, "break_glass_window_too_long"), "ko")).toContain("24시간");
   });
 });

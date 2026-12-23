@@ -9,6 +9,10 @@ const SETUP_JS = readFileSync(
   resolve(REPO_ROOT, "lifecycle_rs/hub/assets/fdai_lifecycle_hub/setup_ui/setup.js"),
   "utf8",
 );
+const SETUP_HTML = readFileSync(
+  resolve(REPO_ROOT, "lifecycle_rs/hub/assets/fdai_lifecycle_hub/setup_ui/index.html"),
+  "utf8",
+);
 const SETUP_CSS = readFileSync(
   resolve(REPO_ROOT, "lifecycle_rs/hub/assets/fdai_lifecycle_hub/setup_ui/setup.css"),
   "utf8",
@@ -21,6 +25,14 @@ interface SetupHelpers {
   wlCsvEscape(value: unknown): string;
   wlTsvEscape(value: unknown): string;
   renderLogStream(stream: FakeStream, previousText: string, nextText: string, emptyText: string): string;
+  bootstrapErrorMessage(code: unknown, lang: string): string | null;
+  failureCategoryHint(category: unknown, lang: string): string | null;
+  describeStopSummary(summary: unknown, lang: string): {
+    stage: string; resources: string[]; resourceGroup: string; guidance: string; waitSecs: number;
+  } | null;
+  describeExecutionNotes(notes: unknown, lang: string): string[];
+  orphanDeploymentState(status: unknown): { stillRunning: boolean; locked: boolean; canKill: boolean };
+  bindExecutionView(bind: unknown, lang: string): { status: string; phase: string; label: string; meta: string; errorCode: string } | null;
 }
 
 interface FakeStream {
@@ -82,6 +94,79 @@ describe("Setup wizard behaviour (real setup.js helpers)", () => {
     rendered = helpers.renderLogStream(stream, rendered, "line 2\nline 3", "(none)");
     expect(stream.textContent).toBe("line 2\nline 3");
     expect(stream.appended).toHaveLength(1);
+  });
+
+  it("localizes new Bootstrap error codes and the transient_in_progress category (EN/KO)", () => {
+    for (const code of [
+      "deploy_assets_missing",
+      "bootstrap_checkpoint_locked",
+      "deployment_process_still_running",
+      "bind_failure_not_resumable",
+      "hub_entra_bind_failed",
+    ]) {
+      const en = helpers.bootstrapErrorMessage(code, "en");
+      const ko = helpers.bootstrapErrorMessage(code, "ko");
+      expect(en, code).toBeTruthy();
+      expect(ko, code).toBeTruthy();
+      expect(ko).not.toBe(en);
+    }
+    expect(helpers.bootstrapErrorMessage("toString", "en")).toBeNull();
+    expect(helpers.bootstrapErrorMessage("unknown_code", "en")).toBeNull();
+    expect(helpers.failureCategoryHint("transient_in_progress", "en")).toContain("wait 2-5 minutes and Resume");
+    expect(helpers.failureCategoryHint("hub_entra_bind_transient_in_progress", "ko")).toContain("2~5분");
+    expect(helpers.failureCategoryHint("rbac_denied", "en")).toBeNull();
+  });
+
+  it("renders stop_summary, completion notes, orphan and bind state", () => {
+    const view = helpers.describeStopSummary({
+      in_flight_stage: "database",
+      in_flight_stage_title: "Database",
+      in_flight_stage_title_ko: "데이터베이스",
+      likely_resources: [{ key: "pg", name: "psql-fdai", resource_type: "Microsoft.DBforPostgreSQL/flexibleServers" }],
+      resource_group: "rg-fdai",
+      guidance: "Wait 60s",
+      guidance_ko: "60초 대기",
+      wait_before_resume_secs: 60,
+    }, "ko");
+    expect(view).toEqual({
+      stage: "데이터베이스",
+      resources: ["psql-fdai (Microsoft.DBforPostgreSQL/flexibleServers)"],
+      resourceGroup: "rg-fdai",
+      guidance: "60초 대기",
+      waitSecs: 60,
+    });
+    expect(helpers.describeStopSummary(null, "en")).toBeNull();
+    const notes = helpers.describeExecutionNotes([
+      "deploy_complete_without_url: runtime=aks; Console is not exposed",
+      "arm_policy_validation: not_measured (x)",
+    ], "en");
+    expect(notes[0]).toContain("kubectl port-forward");
+    expect(notes[1]).toBe("arm_policy_validation: not_measured (x)");
+    expect(helpers.orphanDeploymentState({ execution: { status: "still_running" }, error_code: "deployment_process_still_running" }))
+      .toEqual({ stillRunning: true, locked: false, canKill: true });
+    expect(helpers.orphanDeploymentState({ execution: { status: "still_running" }, error_code: "bootstrap_checkpoint_locked" }))
+      .toEqual({ stillRunning: true, locked: true, canKill: false });
+    expect(helpers.orphanDeploymentState({ execution: { status: "failed" } }).stillRunning).toBe(false);
+    expect(helpers.bindExecutionView({ status: "failed", job_id: "bind-1", error_code: "x" }, "en"))
+      .toMatchObject({ phase: "failed", label: "Entra bind failed", meta: "bind-1", errorCode: "x" });
+    expect(helpers.bindExecutionView(null, "en")).toBeNull();
+  });
+
+  it("wires kill_orphan, policy overrides and new i18n keys in both EN and KO dictionaries", () => {
+    expect(SETUP_JS).toContain('await action("kill_orphan")');
+    expect(SETUP_JS).toContain("orphan.stillRunning");
+    expect(SETUP_JS).toContain("review.policy_argv_overrides");
+    expect(SETUP_JS).toContain("status.target_subscription_id");
+    const keys = [...SETUP_HTML.matchAll(/data-i18n="([A-Za-z0-9]+)"/g)].map(m => m[1]);
+    for (const key of [
+      "orphanRunningTitle", "orphanRunningHelp", "killOrphanBtn", "killOrphanPrompt", "killOrphanConfirmBtn",
+      "stopSummaryTitle", "stopSummaryResources", "reviewPolicyOverrides", "reviewPolicyOverridesHelp",
+      "executionNotesTitle", "targetSubscription", "bindExecTitle",
+    ]) {
+      expect(keys, key).toContain(key);
+      const defs = SETUP_JS.match(new RegExp(`\\b${key}: "`, "g")) ?? [];
+      expect(defs.length, `${key} must exist in en and ko`).toBe(2);
+    }
   });
 
   it("reads page visibility from document.hidden with an injectable override", () => {

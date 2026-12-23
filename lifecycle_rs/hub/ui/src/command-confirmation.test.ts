@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  BREAK_GLASS_MAX_HOURS,
   clampCommandHours,
+  commandMaxHours,
+  confirmationSafetyChecksPassed,
   commandConfirmationPhrase,
   commandSignature,
   commandWireConfirmation,
@@ -48,5 +51,22 @@ describe("lifecycle command confirmations", () => {
     const item = { installation_id: "prod-korea", plan_id: "plan-7" };
     expect(decisionRequirement("confirm", item)).toEqual({ typed: "prod-korea", allowFill: false });
     expect(decisionRequirement("hold", item)).toEqual({ typed: "hold prod-korea plan-7", allowFill: true });
+  });
+});
+
+describe("break-glass window cap and proposal safety checks", () => {
+  it("caps break-glass at 24 hours and other commands at 720", () => {
+    expect(BREAK_GLASS_MAX_HOURS).toBe(24);
+    expect(commandMaxHours("break-glass")).toBe(24);
+    expect(commandMaxHours("suppress")).toBe(720);
+    expect(clampCommandHours("48", commandMaxHours("break-glass"))).toBe(24);
+    expect(clampCommandHours("12", commandMaxHours("break-glass"))).toBe(12);
+  });
+
+  it("refuses confirmation unless every safety flag is explicitly true", () => {
+    const ok = { foundation_ownership_verified: true, within_local_envelope: true, dry_run_succeeded: true };
+    expect(confirmationSafetyChecksPassed(ok)).toBe(true);
+    expect(confirmationSafetyChecksPassed({ ...ok, dry_run_succeeded: false })).toBe(false);
+    expect(confirmationSafetyChecksPassed({ foundation_ownership_verified: true, within_local_envelope: true })).toBe(false);
   });
 });

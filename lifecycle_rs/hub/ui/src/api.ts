@@ -313,9 +313,11 @@ export interface ReleaseInventoryItem {
 
 export interface ConfigurationInventoryItem {
   digest: string;
-  imported_at: string;
-  schema_key_count: number;
-  override_count: number;
+  /** Null when no configuration import record exists (the Hub never fabricates a time). */
+  imported_at: string | null;
+  /** Omitted when no configuration import record exists. */
+  schema_key_count?: number;
+  override_count?: number;
   installation_ids: readonly string[];
   signature_status: "not-recorded";
 }
@@ -488,6 +490,40 @@ export interface IssueLifecycleCommandPayload {
   engage_kill_switch?: boolean;
   bypass_scopes?: readonly string[];
   confirmation: string;
+}
+
+/** `POST /v1/installations/{id}/rotate-key` (Approver). `confirmation` must equal the installation id. */
+export interface RotateInstallationKeyRequest {
+  confirmation: string;
+  reason: string;
+  new_public_key_b64: string;
+  new_key_signature: string;
+  old_key_signature?: string;
+  break_glass?: boolean;
+}
+
+export interface RotateInstallationKeyResponse {
+  installation_id: string;
+  previous_installation_key_id: string;
+  installation_key_id: string;
+  authorization: "old-key-signed" | "break-glass";
+  rotated_at: string;
+  rotated_by: string;
+}
+
+/** `POST /v1/installations/{id}/decommission` (Approver). `confirmation` = `decommission {id}`. */
+export interface DecommissionInstallationRequest {
+  confirmation: string;
+  reason: string;
+}
+
+export interface DecommissionInstallationResponse {
+  installation_id: string;
+  enrollment: "decommissioned";
+  superseded_plans: number;
+  decommissioned_at: string;
+  decommissioned_by: string;
+  reason: string;
 }
 
 export interface DestructiveConfirmationItem {
@@ -953,6 +989,16 @@ export const hubApi = {
   bindApplication: (installationId: string, body: ApplicationBindingRequest) =>
     request<{ changed: boolean; settings_digest: string }>(
       `/v1/installations/${encodeURIComponent(installationId)}/application-binding`,
+      { method: "POST", body: JSON.stringify(body), signal: AbortSignal.timeout(10_000) },
+    ),
+  rotateInstallationKey: (installationId: string, body: RotateInstallationKeyRequest) =>
+    request<RotateInstallationKeyResponse>(
+      `/v1/installations/${encodeURIComponent(installationId)}/rotate-key`,
+      { method: "POST", body: JSON.stringify(body), signal: AbortSignal.timeout(10_000) },
+    ),
+  decommissionInstallation: (installationId: string, body: DecommissionInstallationRequest) =>
+    request<DecommissionInstallationResponse>(
+      `/v1/installations/${encodeURIComponent(installationId)}/decommission`,
       { method: "POST", body: JSON.stringify(body), signal: AbortSignal.timeout(10_000) },
     ),
   getPlan: (installationId: string, planId: string) =>

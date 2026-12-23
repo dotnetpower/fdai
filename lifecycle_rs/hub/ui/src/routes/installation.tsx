@@ -10,14 +10,15 @@ import { ConstraintResults } from "../components/constraint-results";
 import { ExecutionSettingsPanel } from "../components/execution-settings";
 import { ApplicationBindingPanel } from "../components/application-binding";
 import { EditionUpgradePanel } from "../components/edition-upgrade-panel";
-import { formatDurationMinutes, formatRelative, formatTimestamp } from "../format";
+import { InstallationAdminPanel } from "../components/installation-admin-panel";
+import { formatDurationMinutes, formatOptionalCount, formatOptionalTimestamp, formatRelative, formatTimestamp } from "../format";
 import { useAsync } from "../hooks/use-async";
 import { tr, useHubLocale } from "../locale";
 import { deriveInstallationReadiness } from "../readiness-status";
 import { reportSeverity, reportSeverityClass } from "../report-status";
 import { commandsPath, configurationPackagesPath, installationsPath, planPath } from "../router";
 
-type Tab = "constraints" | "edition" | "entities" | "schedule" | "configuration" | "application";
+type Tab = "constraints" | "edition" | "entities" | "schedule" | "configuration" | "application" | "admin";
 
 function InstallationConfigurationPanel({ installation }: { installation: InstallationDetail }) {
   const [locale] = useHubLocale();
@@ -64,8 +65,8 @@ function InstallationConfigurationPanel({ installation }: { installation: Instal
               <p>
                 {tr(
                   locale,
-                  `Imported at ${formatTimestamp(matched.imported_at, undefined, locale)} · ${matched.schema_key_count} schema key(s) · ${matched.override_count} Entity override block(s). Row presence alone does not establish independent package signature verification.`,
-                  `가져온 시각 ${formatTimestamp(matched.imported_at, undefined, locale)} · 스키마 키 ${matched.schema_key_count}개 · 엔티티 재정의 블록 ${matched.override_count}개. 레코드 존재만으로 독립적인 패키지 서명 검증이 입증되지는 않습니다.`,
+                  `Imported at ${formatOptionalTimestamp(matched.imported_at, locale)} · ${formatOptionalCount(matched.schema_key_count)} schema key(s) · ${formatOptionalCount(matched.override_count)} Entity override block(s). Row presence alone does not establish independent package signature verification.`,
+                  `가져온 시각 ${formatOptionalTimestamp(matched.imported_at, locale)} · 스키마 키 ${formatOptionalCount(matched.schema_key_count)}개 · 엔티티 재정의 블록 ${formatOptionalCount(matched.override_count)}개. 레코드 존재만으로 독립적인 패키지 서명 검증이 입증되지는 않습니다.`,
                 )}
               </p>
             </div>
@@ -399,7 +400,22 @@ export function InstallationPage({ installationId }: { installationId: string })
                 aria-pressed={tab === "application"} onClick={() => setTab("application")}>
                 {tr(locale, "Application", "애플리케이션")}
               </button>
+              <button type="button" class={tab === "admin" ? "on" : ""}
+                aria-pressed={tab === "admin"} onClick={() => setTab("admin")}>
+                {tr(locale, "Administration", "관리")}
+              </button>
             </nav>
+
+            {tab === "admin" && (
+              <InstallationAdminPanel
+                installationId={installationId}
+                enrollment={installation.enrollment}
+                onChanged={(msg) => {
+                  setNotice(msg);
+                  detail.reload();
+                }}
+              />
+            )}
 
             {tab === "edition" && (
               <EditionUpgradePanel

@@ -1,6 +1,6 @@
 import { useState } from "preact/hooks";
 import { hubApi, type DestructiveConfirmationItem } from "../api";
-import { decisionRequirement } from "../command-confirmation";
+import { confirmationSafetyChecksPassed, decisionRequirement } from "../command-confirmation";
 import { describeHubError } from "../hub-errors";
 import { AsyncBoundary } from "../components/async-boundary";
 import { EmptyState } from "../components/empty-state";
@@ -28,6 +28,7 @@ export function ConfirmationsPage() {
     event.preventDefault();
     const expectedPhrase = decisionRequirement(decision, item).typed;
     if (busy || confirmationText.trim() !== expectedPhrase) return;
+    if (decision === "confirm" && !confirmationSafetyChecksPassed(item)) return;
     setBusy(true);
     setError("");
     setNotice("");
@@ -208,8 +209,8 @@ export function ConfirmationsPage() {
                     </div>
                     <ul class="list">
                       <li>
-                        <span class={`ic ${item.foundation_ownership_verified ? "ok" : "fail"}`}>
-                          {item.foundation_ownership_verified ? "✓" : "✕"}
+                        <span class={`ic ${item.foundation_ownership_verified === true ? "ok" : "fail"}`}>
+                          {item.foundation_ownership_verified === true ? "✓" : "✕"}
                         </span>
                         <span>
                           {tr(
@@ -223,8 +224,8 @@ export function ConfirmationsPage() {
                         </span>
                       </li>
                       <li>
-                        <span class={`ic ${item.within_local_envelope ? "ok" : "fail"}`}>
-                          {item.within_local_envelope ? "✓" : "✕"}
+                        <span class={`ic ${item.within_local_envelope === true ? "ok" : "fail"}`}>
+                          {item.within_local_envelope === true ? "✓" : "✕"}
                         </span>
                         <span>
                           {tr(
@@ -236,8 +237,8 @@ export function ConfirmationsPage() {
                         <span class="soft">{tr(locale, "In envelope", "범위 내")}</span>
                       </li>
                       <li>
-                        <span class={`ic ${item.dry_run_succeeded ? "ok" : "fail"}`}>
-                          {item.dry_run_succeeded ? "✓" : "✕"}
+                        <span class={`ic ${item.dry_run_succeeded === true ? "ok" : "fail"}`}>
+                          {item.dry_run_succeeded === true ? "✓" : "✕"}
                         </span>
                         <span>{tr(locale, "Dry run succeeded", "드라이런 성공")}</span>
                         <span class="soft wrap-anywhere">
@@ -342,11 +343,24 @@ export function ConfirmationsPage() {
                       onInput={(event) => setConfirmationText(event.currentTarget.value)}
                     />
                   </label>
+                  {decision === "confirm" && !confirmationSafetyChecksPassed(activeItem) && (
+                    <p class="banner fail" role="alert">
+                      {tr(
+                        locale,
+                        "This proposal did not report every safety check as passed (Foundation ownership, local envelope, dry run). The Hub treats an unreported check as failed, so it cannot be confirmed; hold the Plan or ask the Agent to re-propose after a successful dry run.",
+                        "이 제안은 모든 안전 점검(Foundation 소유권, 로컬 허용 범위, 드라이런)을 통과로 보고하지 않았습니다. Hub는 보고되지 않은 점검을 실패로 처리하므로 확인할 수 없습니다. 계획을 보류하거나 드라이런 성공 후 에이전트가 다시 제안하도록 하세요.",
+                      )}
+                    </p>
+                  )}
                   <div class="acts">
                     <button
                       type="submit"
                       class={`btn ${decision === "confirm" ? "danger" : "primary"}`}
-                      disabled={busy || confirmationText.trim() !== expectedPhrase}
+                      disabled={
+                        busy ||
+                        confirmationText.trim() !== expectedPhrase ||
+                        (decision === "confirm" && !confirmationSafetyChecksPassed(activeItem))
+                      }
                     >
                       {busy
                         ? tr(locale, "Recording decision...", "결정 기록 중...")

@@ -139,7 +139,14 @@ const e=`<!doctype html>
             <div><dt data-i18n="request">Request</dt><dd id="request-id" class="mono-id"></dd></div>
             <div><dt data-i18n="action">Action</dt><dd id="action-name" class="mono-id"></dd></div>
             <div id="error-row" hidden><dt data-i18n="errorCode">Error code</dt><dd id="error-code" class="mono-id"></dd></div>
+            <div id="target-sub-row" hidden><dt data-i18n="targetSubscription">Target subscription</dt><dd id="target-sub-id" class="mono-id"></dd></div>
           </dl>
+          <p id="error-code-message" class="warning" role="note" hidden></p>
+          <div id="bind-exec-box" class="resume-checkpoint-box bind-exec-box" hidden>
+            <strong><span data-i18n="bindExecTitle">Phase-2 Entra bind (separate job)</span> <span id="bind-exec-badge" class="badge"></span></strong>
+            <p id="bind-exec-meta" class="mono-id"></p>
+            <p id="bind-exec-detail" hidden></p>
+          </div>
         </section>
         <section id="perm-strip" class="perm-strip" aria-labelledby="perm-heading">
           <div class="perm-strip-bar">
@@ -664,6 +671,7 @@ const e=`<!doctype html>
                 <div class="rt-runtime"><dt data-i18n="reviewTargetRuntime">Runtime &amp; database</dt><dd id="review-target-runtime">-</dd></div>
                 <div class="rt-edition"><dt data-i18n="reviewTargetEdition">Edition &amp; artifacts</dt><dd id="review-target-edition">-</dd></div>
                 <div class="rt-resources"><dt data-i18n="reviewTargetResources">Azure resources</dt><dd id="review-target-resources" class="resource-chip-list">-</dd></div>
+                <div id="review-policy-overrides-row" hidden><dt data-i18n="reviewPolicyOverrides">Azure Policy-derived deploy options</dt><dd><code id="review-policy-overrides" class="mono-id"></code><span class="hint" data-i18n="reviewPolicyOverridesHelp">These options are appended to the deploy command because of your Azure Policy assignments. Approving the plan approves them.</span></dd></div>
               </dl>
               <div id="review-planned-card" class="review-planned-card" hidden>
                 <div class="review-planned-head">
@@ -773,6 +781,7 @@ const e=`<!doctype html>
                 <h2 id="failure-diag-heading" data-i18n="failureDiagTitle">Failure root-cause diagnosis</h2>
                 <span id="failure-diag-badge" class="badge"></span>
               </div>
+              <p id="failure-diag-category-hint" class="warning" role="note" hidden></p>
               <p id="failure-diag-text" class="muted"></p>
               <div id="failure-error-detail-box" class="failure-error-detail-box" hidden>
                 <strong id="failure-error-detail-title" data-i18n="failureErrorDetailTitle">Azure error detail (redacted)</strong>
@@ -821,6 +830,28 @@ const e=`<!doctype html>
             <section id="recovery-section" aria-labelledby="recovery-heading" hidden>
               <h2 id="recovery-heading" data-i18n="recovery">Inspect before resuming</h2>
               <p data-i18n="recoveryHelp">The job is not verified ready. Inspect the retained state, resolve the reported problem, then explicitly resume. Requests are never automatically replayed.</p>
+              <div id="orphan-running-banner" class="resume-checkpoint-box orphan-running-banner" role="alert" hidden>
+                <strong data-i18n="orphanRunningTitle">A previous deployment is still running</strong>
+                <p id="orphan-running-detail" data-i18n="orphanRunningHelp">A deploy script started before this Lifecycle Hub restarted is still running. Resume is disabled until it finishes or you stop it.</p>
+                <div class="button-row">
+                  <button id="kill-orphan" type="button" class="quiet danger-quiet" hidden data-i18n="killOrphanBtn">Stop orphaned deployment</button>
+                </div>
+                <div id="kill-orphan-confirm-panel" class="abort-confirm-panel" hidden>
+                  <label for="kill-orphan-confirm-input" data-i18n="killOrphanPrompt">Type STOP to terminate the orphaned deploy script (SIGTERM, then SIGKILL after a grace period):</label>
+                  <div class="abort-confirm-row">
+                    <input id="kill-orphan-confirm-input" type="text" autocomplete="off" spellcheck="false" placeholder="STOP">
+                    <button id="kill-orphan-confirm-submit" type="button" class="secondary" disabled data-i18n="killOrphanConfirmBtn">Confirm stop</button>
+                    <button id="kill-orphan-confirm-cancel" type="button" class="quiet" data-i18n="abortCancelBtn">Cancel</button>
+                  </div>
+                </div>
+              </div>
+              <div id="stop-summary-box" class="resume-checkpoint-box stop-summary-box" role="status" hidden>
+                <strong data-i18n="stopSummaryTitle">Deployment stopped</strong>
+                <p id="stop-summary-stage"></p>
+                <p id="stop-summary-resources-label" data-i18n="stopSummaryResources" hidden>Resources that stage was likely creating:</p>
+                <ul id="stop-summary-resources" class="review-details" hidden></ul>
+                <p id="stop-summary-guidance"></p>
+              </div>
               <div id="resume-checkpoint-box" class="resume-checkpoint-box" hidden>
                 <strong id="resume-checkpoint-title"></strong>
                 <p id="resume-checkpoint-detail" class="muted"></p>
@@ -917,6 +948,10 @@ const e=`<!doctype html>
               <h2 id="ready-heading" data-i18n="readyTitle">Installation verified ready</h2>
               <p data-i18n="readyHelp">The backend reports deployment readiness. Open Console only through the verified HTTPS destination below.</p>
               <p id="ready-deploy-meta" class="muted" hidden></p>
+              <div id="execution-notes-box" class="resume-checkpoint-box" role="note" hidden>
+                <strong data-i18n="executionNotesTitle">Completion notes</strong>
+                <ul id="execution-notes-list" class="review-details"></ul>
+              </div>
               <p id="console-origin-text" class="exact-value" hidden></p>
               <div class="button-row">
                 <a id="console-link" class="button-link" target="_blank" rel="noopener noreferrer" hidden data-i18n="openConsole">Open FDAI Console</a>

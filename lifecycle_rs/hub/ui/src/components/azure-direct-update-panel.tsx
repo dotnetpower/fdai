@@ -8,7 +8,7 @@ import {
   type AzureDirectUpdateRequest,
   type BootstrapStatus,
 } from "../api";
-import { describeHubError } from "../hub-errors";
+import { describeHubError, isApproverRequired } from "../hub-errors";
 import { tr } from "../locale";
 import { startSequentialPoller } from "../polling";
 import { compareSemver } from "../release-order";
@@ -293,11 +293,13 @@ export function abortAvailability(job: AzureDirectUpdateJob | null): {
   };
 }
 
-export type DirectUpdateErrorKind = "live-disabled" | "catalog-trust" | "other";
+export type DirectUpdateErrorKind = "live-disabled" | "catalog-trust" | "approver-required" | "other";
 
 export function classifyDirectUpdateError(err: unknown): DirectUpdateErrorKind {
   if (err instanceof HubApiError && err.reasonCode === "live_execute_not_enabled") return "live-disabled";
   if (err instanceof HubApiError && err.reasonCode === "catalog_trust_not_configured") return "catalog-trust";
+  // Any other 403 (including on a dry-run preview) means the operator lacks the Approver role.
+  if (isApproverRequired(err)) return "approver-required";
   return "other";
 }
 
@@ -663,6 +665,15 @@ export function AzureDirectUpdatePanel({
           locale,
           "Catalog trust is not configured on this Hub, so signed Release Hub images cannot be verified. Register the Release Hub signing public key in Release Hub connection & trust, or run the CLI below with --hub-public-key.",
           "이 Hub에 카탈로그 신뢰가 구성되지 않아 Release Hub 서명 이미지를 검증할 수 없습니다. Release Hub 연결·신뢰 설정에서 서명 공개 키를 등록하거나 아래 CLI를 --hub-public-key와 함께 실행하세요.",
+        ),
+      );
+      setCliFallback(fallback);
+    } else if (kind === "approver-required") {
+      setErrorMsg(
+        tr(
+          locale,
+          `Azure direct updates, including Dry-Run previews, require the Approver role (${err instanceof HubApiError ? err.reasonCode : "forbidden"}). Ask an Approver to run it, or run the CLI below with your own Azure permissions.`,
+          `Azure 직접 업데이트는 사전 점검(Dry-Run)을 포함해 Approver 역할이 필요합니다 (${err instanceof HubApiError ? err.reasonCode : "forbidden"}). Approver에게 실행을 요청하거나 본인 Azure 권한으로 아래 CLI를 실행하세요.`,
         ),
       );
       setCliFallback(fallback);

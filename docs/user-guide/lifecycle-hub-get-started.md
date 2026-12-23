@@ -323,6 +323,31 @@ az containerapp ingress access-restriction set -g <resource-group> -n <console-a
   --rule-name allow-office --ip-address "<browser-public-ip>/32" --action Allow
 ```
 
+### Setup shows "A previous deployment is still running" after a Hub restart
+
+If `fdai-hub` restarts while a deploy script is running, the script keeps running and the Setup Wizard marks the run `still_running`. **Resume** and **Reset setup** stay disabled until that process ends, because two deploy scripts against the same resource group would race.
+
+1. Wait for the script to finish (the status changes to interrupted and Resume becomes available after **Refresh**), or
+2. Click **Stop orphaned deployment**, type `STOP`, and confirm. The Hub sends `SIGTERM`, waits a short grace period, then sends `SIGKILL`.
+3. Read the **Deployment stopped** summary: it names the in-flight stage, the Azure resources that stage was likely creating, and the resource group. Wait about a minute, check the resource group **Deployments / Activity log**, then **Resume**.
+
+If the banner says another Lifecycle Hub process owns the checkpoint (`bootstrap_checkpoint_locked`), use that Hub or stop it first; it cannot be stopped from here.
+
+### Failure category `transient_in_progress`
+
+Azure is still processing a previous operation (`AnotherOperationInProgress`, `DeploymentActive`, `ServerBusy`, or throttling). The plan itself is fine: wait 2-5 minutes, then click **Resume**. Do not start a second deployment in parallel.
+
+### Rotate or decommission an installation (Approver)
+
+Open **Installations** > the installation > **Administration**. Both actions require the **Approver** role (a `403` shows "requires Approver role") and are written to the audit log.
+
+- **Rotate installation key:** paste the new Ed25519 public key (base64, 32 bytes), the new-key signature, and the current-key signature over the rotation message (domain `fdai.hub.installation-key-rotation.v1`). If the current key is lost, select **Break-glass** and give a reason of at least 10 characters. Type `rotate key <installation-id>` (or `rotate key <installation-id> break-glass`) to confirm.
+- **Decommission installation:** enter a reason and type `decommission <installation-id>`. Open Plans are superseded and the installation stops accepting reports. Azure resources are not deleted.
+
+### Local sign-in audit identity
+
+A local Hub operator who signs in with the browser MSAL (PKCE) flow, and whose account the active Azure CLI profile cannot verify, is recorded in the audit log with auth method `entra-msal-pkce-client-asserted`. Sign in with `az login` as the same account if you need sessions recorded as Azure CLI-verified.
+
 ## Updating an already-deployed Console from `hub.msfdai.com`
 
 Once Lifecycle Hub has deployed the FDAI Management Console (ACA or AKS), you can update it
