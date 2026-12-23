@@ -147,16 +147,20 @@ endpoint (`/api/v1/mandatory-monitoring/health`), and PostgreSQL snapshot/baseli
   with FDAI's RiskGate evaluator
   ([`cost_containment_runbook.rs`](../../../crates/core/fdai-domain-core/src/subscription_security_shield/mandatory_monitoring/cost_containment_runbook.rs)).
   The PowerShell 7.2 runbook uses built-in `Az.Accounts` `Invoke-AzRestMethod` (zero external
-  `Az.Websites`/`Az.CognitiveServices` module dependencies), validates `MinSafeCapacity >= 1`
-  for `scale_aoai_deployment_to_zero` (Azure ARM rejects `Capacity = 0`), supports opt-in
-  least-privilege Custom RBAC (`not_actions = ["*/delete"]`), and wires separate Webhook and
-  `DSCAndHybridWorker` Private Endpoints with `privatelink.azure-automation.net` Private DNS.
+  `Az.Websites`/`Az.CognitiveServices` module dependencies), preserves writable AOAI deployment
+  properties (`raiPolicyName`, `versionUpgradeOption`, `dynamicThrottlingEnabled`) while scaling
+  to `MinSafeCapacity >= 1` (Azure ARM rejects `Capacity = 0`), supports `stop_app_service`,
+  `disable_non_essential_workload`, `disable_aoai_public_access`, and
+  `scale_aoai_deployment_to_zero`, supports opt-in least-privilege Custom RBAC
+  (`not_actions = ["*/delete"]`), and wires separate Webhook and `DSCAndHybridWorker` Private
+  Endpoints with `privatelink.azure-automation.net` Private DNS.
   Alerts never execute destructive changes directly; execution requires Human approval or
   Standing A3-E authorization, distinct approver/executor identities, and all seven FDAI
   safeguards.
-- **Defender for Cloud plans (`ex-11`):** Enforces `Arm`, `StorageAccounts`, `KeyVaults`,
-  opt-in cost-reviewed `AppServices` and `AI` plans, and opt-in Continuous Export
-  (`azurerm_security_center_automation`) of High/Medium alerts into Log Analytics in
+- **Defender for Cloud plans (`ex-11`):** Enforces `Arm` (`PerSubscription`),
+  `StorageAccounts` (`DefenderForStorageV2`), `KeyVaults`, opt-in cost-reviewed `AppServices`
+  and `AI` plans, and opt-in Continuous Export (`azurerm_security_center_automation`) of
+  High/Medium alerts into Log Analytics in
   [`infra/modules/security/defender-for-cloud/main.tf`](../../../infra/modules/security/defender-for-cloud/main.tf).
 
 ## False-positive, false-negative, and over-alerting controls
@@ -189,24 +193,35 @@ report `unobserved`, and both Control Plane (`/api/v1/mandatory-monitoring/readi
 (`/api/v1/operations/mandatory-monitoring-readiness`, rendered directly in the Operations
 `detection-readiness` Console panel) expose `false_healthy_blocked = true` alongside per-control
 `operational_state` (`active`, `active_with_caveats`, `warming_up`, `needs_configuration`,
-`degraded_telemetry_silence`, `disabled_by_policy`, `unobserved`) and bilingual
-`policy_advisories`. When PostgreSQL is configured, the observer automatically syncs live active
-table counts and query errors from `azure_log_observer` (`state_kv`
-`observation-campaign:source:logs`, never fabricating 24h silence from 30-minute snapshots) and
-surfaces `collector_feed_unobserved` whenever the scheduler is active before periodic bundles
-arrive. Root Terraform output `mandatory_35_monitoring_readiness_warnings` surfaces
-deployment-time gaps directly during `terraform plan` and `terraform apply`, while
-`mandatory_monitoring_core_service_config` feeds the standalone HTTP `core-control-plane`
-service stack (`infra/services/core-control-plane`, including Key Vault-backed
-`FDAI_MANDATORY_WEBHOOK_TOKEN`). Azure Policy DINE covers all 6 targets including App Service
-deployment slots (`DineAppServiceSlotDiagnostics`) and dedicated Function App diagnostics
-(`DineFunctionAppDiagnostics`, avoiding `BadRequest` on unsupported WebApp categories).
-Scheduled Query Rules v2 set `skip_query_validation = true`, use `tostring(column_ifexists(...))`
-for sparse `AzureDiagnostics` `guid`/string columns, apply `query_time_range_override = "P2D"`
-(Azure Monitor's 48h ceiling) on baseline queries, and add `al-12-elevate-access-audit` over
-Entra `AuditLogs` for tenant-root privilege elevation. Defender Continuous Export uses separate
-`rule_set` blocks (`High` OR `Medium`), and Azure Monitor Action Group webhooks authenticate
-via HTTPS `?code=`/`?token=` or Entra `aad_auth`.
+`degraded_telemetry_silence`, `disabled_by_policy`, `unobserved`), `overall_status` (including
+`blocked_by_configuration` whenever any `Blocker` advisory is active), and bilingual
+`policy_advisories` plus bilingual Azure prerequisites on all 35 controls. When PostgreSQL is
+configured (invalid DSNs surface explicitly as `pg_persistence_error` / `degraded_persistence`),
+the observer automatically syncs live active table counts and query errors from
+`azure_log_observer` (`state_kv` `observation-campaign:source:logs`, never fabricating 24h
+silence from 30-minute snapshots) and surfaces `collector_feed_unobserved` whenever the scheduler
+is active before periodic bundles arrive. Periodic ARG queries inspect child
+`basicPublishingCredentialsPolicies` resources (`ARG_BASIC_AUTH_POLICIES_KQL`) for accurate
+SCM/FTP Basic Auth state, `/evaluate` correlates cross-cycle rolling ARM history and enriches
+`al-05` Stopped-app state, and webhooks short-circuit `Resolved` alerts while routing Defender
+(`Security` -> `ex-11`) and Budget (`Cost Management` -> `ex-06`) notifications. Root Terraform
+output `mandatory_35_monitoring_readiness_warnings` surfaces deployment-time gaps directly during
+`terraform plan` and `terraform apply`, while `mandatory_monitoring_core_service_config` feeds
+all policy allowlists into the standalone HTTP `core-control-plane` service stack
+(`infra/services/core-control-plane`, including Key Vault-backed `FDAI_MANDATORY_WEBHOOK_TOKEN`).
+Azure Policy DINE covers all 6 targets including App Service deployment slots
+(`DineAppServiceSlotDiagnostics`) and dedicated Function App diagnostics
+(`DineFunctionAppDiagnostics`, avoiding `BadRequest` on unsupported WebApp categories), and
+every DINE `existenceCondition` requires at least one enabled log category
+(`Microsoft.Insights/diagnosticSettings/logs[*].enabled == true`) so metrics-only settings do
+not bypass security log deployment. Scheduled Query Rules v2 set `skip_query_validation = true`,
+guard `mv-apply` against empty-array row drops (`ex-03`, `ex-04`), use
+`tostring(column_ifexists(...))` for sparse `AzureDiagnostics` `guid`/string columns, separate
+`azure_internal_ip_cidrs` for `ex-08`, apply `query_time_range_override = "P2D"` (Azure Monitor's
+48h ceiling) on baseline queries, and add `al-12-elevate-access-audit` over Entra `AuditLogs`
+for tenant-root privilege elevation. Defender Continuous Export uses separate `rule_set` blocks
+(`High` OR `Medium`), and Azure Monitor Action Group webhooks authenticate via HTTPS
+`?code=`/`?token=` or Entra `aad_auth`.
 
 | Policy / environment condition | Affected controls | Runtime effect if unmet | How operators recognize & resolve |
 |---|---|---|---|
@@ -223,7 +238,8 @@ via HTTPS `?code=`/`?token=` or Entra `aad_auth`.
 | Defender cost-opt-in plans (`AppServices`, `AI`) or Continuous Export disabled | `ex-11`, `al-17` | Native Defender detections and `SecurityAlert` KQL rule (`ex-11-defender-high-medium-alerts`) stay idle | Surfaced in Terraform `mandatory_35_monitoring_readiness_warnings` and `/readiness` |
 | `EX-06` Shadow/DryRun, `enable_mandatory_cost_runbook_rbac=false`, private Automation PE/DNS, or budget lag | `ex-06` | Runbook validates dry-run only until RiskGate approval + Custom RBAC + separate Webhook/`DSCAndHybridWorker` PEs (`privatelink.azure-automation.net`) or Hybrid Worker are enabled; billing lags hours | Surfaced in Terraform outputs and `/readiness`; rely on 5m usage metrics for immediate spikes |
 | `mandatory_policy_enforcement_mode = "Audit"` (vs `"Deny"`) | `al-08`, `al-10`, `al-18`, `ex-04` | Non-compliance is recorded in Azure Policy without blocking resource creation (`Deny` on `GuardWebAppVnetRouteAll` also blocks non-VNet-integrated sites) | Surfaced in Terraform outputs; promote to `"Deny"` after audit soak |
-| `FDAI_DATABASE_URL` / `FDAI_STATE_STORE_DSN` unset or both webhook auth paths unset | `al-05`, `pq-01`, `pq-02`, `al-01..20` | ARG snapshots and baselines reset on restart; if neither `FDAI_MANDATORY_WEBHOOK_TOKEN` nor Entra `OperatorAuthenticator` JWT is configured, webhooks fail with HTTP `503` | Live missing webhook auth escalates to a `Blocker` in `/readiness` and Console UI; wire `mandatory_monitoring_core_service_config` into `infra/services/core-control-plane` |
+| `FDAI_DATABASE_URL` / `FDAI_STATE_STORE_DSN` unset, invalid DSN, or both webhook auth paths unset | `al-05`, `pq-01`, `pq-02`, `al-01..20` | ARG snapshots and baselines reset on restart; invalid PG DSN degrades persistence; if neither `FDAI_MANDATORY_WEBHOOK_TOKEN` nor Entra `OperatorAuthenticator` JWT is configured, webhooks fail with HTTP `503` | Live missing webhook auth escalates to a `Blocker` (`overall_status = blocked_by_configuration`) and elevates affected controls in `/readiness` and Console UI; wire `mandatory_monitoring_core_service_config` into `infra/services/core-control-plane` |
+| Azure subscription Activity Log Alert hard quota (100 rules max) | `al-01..21` | Baseline deploys 56 rules; subscriptions with >= 45 pre-existing Activity Log Alerts fail `terraform apply` with `QuotaExceeded` (limit cannot be increased) | Surfaced via `prereq_activity_log_100_rule_quota` in `/readiness` and `mandatory_35_monitoring_readiness_warnings`; verify existing rule count `< 45` before applying |
 
 ## Multi-subscription rollout pattern
 

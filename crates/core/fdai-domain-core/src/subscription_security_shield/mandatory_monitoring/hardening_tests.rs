@@ -1008,3 +1008,121 @@ fn audit_bug04_bug05_bug06_bug08_and_policy_readiness_never_false_green() {
         "policy_load_error must elevate all 35 controls to NeedsPolicyConfiguration"
     );
 }
+
+#[test]
+fn pass5_audit_blocker_overall_status_invalid_dsn_and_full_35_control_prereqs_and_quota() {
+    // P5-04: Even with every allowlist, baseline, and observed control populated, a Blocker
+    // advisory (`webhook_auth_not_configured` -> HTTP 503) MUST prevent false-green readiness
+    // (`overall_status == "blocked_by_configuration"`) and elevate affected controls to
+    // `NeedsPolicyConfiguration`.
+    let mut full_policy = MandatoryMonitoringPolicy {
+        cicd_principals: vec![String::from("sp-cicd")],
+        allowed_key_callers: vec![String::from("sp-ops")],
+        allowed_observer_principals: vec![String::from("mi-observer")],
+        allowed_rbac_callers: vec![String::from("admin-ops")],
+        approved_ai_subscriptions: vec![String::from("sub-1")],
+        approved_ai_regions: vec![String::from("koreacentral")],
+        approved_slot_names: vec![String::from("staging")],
+        approved_webjobs: vec![String::from("nightly")],
+        allowed_egress_destinations: vec![String::from("microsoft.com")],
+        allowed_egress_cidrs: vec![String::from("10.0.0.0/8")],
+        enable_kudu_artifact_probe: true,
+        ..MandatoryMonitoringPolicy::default()
+    };
+    full_policy
+        .approved_aoai_model_max_capacity
+        .insert(String::from("gpt-4o"), 50);
+    full_policy
+        .known_ips_by_actor
+        .insert(String::from("sp-ops"), BTreeSet::from([String::from("10.0.0.5")]));
+    full_policy
+        .known_kv_callers
+        .insert(String::from("kv-1"), BTreeSet::from([String::from("oid-1")]));
+    full_policy
+        .known_aoai_ips
+        .insert(String::from("aoai-1"), BTreeSet::from([String::from("10.0.0.9")]));
+
+    let mut all_compliant = BTreeMap::new();
+    for cid in mandatory_35_control_ids() {
+        all_compliant.insert(String::from(cid), MandatoryEvaluationStatus::Compliant);
+    }
+    let clean_report = MandatoryMonitoringReport {
+        evaluated_at_ms: 1_768_440_000_000,
+        total_controls_registered: MANDATORY_CONTROL_COUNT,
+        control_statuses: all_compliant,
+        ..MandatoryMonitoringReport::default()
+    };
+
+    let blocked = evaluate_mandatory_monitoring_readiness(
+        &full_policy,
+        &MandatoryMonitoringRuntimeContext {
+            observer_enabled: true,
+            scheduler_enabled: true,
+            pg_persistence_configured: true,
+            live_observer_connected: true,
+            webhook_auth_configured: false,
+            webhook_entra_auth_available: false,
+            last_report: Some(clean_report.clone()),
+            ..MandatoryMonitoringRuntimeContext::default()
+        },
+    );
+    assert_eq!(
+        blocked.overall_status, "blocked_by_configuration",
+        "Blocker advisory must block false-green healthy_with_prerequisites_verified"
+    );
+    assert!(blocked.blocker_count >= 1);
+    let al01_state = blocked
+        .controls
+        .iter()
+        .find(|c| c.control_id == "fdai.mon.al-01")
+        .expect("al-01")
+        .operational_state;
+    assert_eq!(
+        al01_state,
+        ControlOperationalState::NeedsPolicyConfiguration,
+        "controls attached to a Blocker advisory must not report Active/ActiveWithCaveats"
+    );
+
+    // P5-05 + P5-04: Invalid PG DSN (`pg_persistence_configured = false` + `pg_persistence_error = Some`)
+    // must emit `pg_persistence_error` (not `pg_persistence_not_configured`) and `degraded_persistence`.
+    let bad_dsn = evaluate_mandatory_monitoring_readiness(
+        &full_policy,
+        &MandatoryMonitoringRuntimeContext {
+            observer_enabled: true,
+            scheduler_enabled: true,
+            pg_persistence_configured: false,
+            pg_persistence_error: Some(String::from("invalid_pg_dsn(FDAI_DATABASE_URL): bad url")),
+            live_observer_connected: true,
+            webhook_auth_configured: true,
+            last_report: Some(clean_report),
+            ..MandatoryMonitoringRuntimeContext::default()
+        },
+    );
+    assert_eq!(bad_dsn.overall_status, "degraded_persistence");
+    assert!(bad_dsn
+        .advisories
+        .iter()
+        .any(|a| a.code == "pg_persistence_error"));
+    assert!(!bad_dsn
+        .advisories
+        .iter()
+        .any(|a| a.code == "pg_persistence_not_configured"));
+
+    // P5-10: Azure 100-rule Activity Log Alert hard quota advisory + non-empty bilingual prereqs
+    // on ALL 35 controls (zero "-" gaps).
+    let quota_adv = bad_dsn
+        .advisories
+        .iter()
+        .find(|a| a.code == "prereq_activity_log_100_rule_quota")
+        .expect("Azure 100-rule Activity Log quota advisory must exist");
+    assert_eq!(quota_adv.affected_controls.len(), 21);
+    assert!(quota_adv.summary_en.contains("56"));
+    assert!(quota_adv.summary_ko.contains("100"));
+    for ctrl in &bad_dsn.controls {
+        assert!(
+            !ctrl.external_prerequisites_en.is_empty() && !ctrl.external_prerequisites_ko.is_empty(),
+            "control {} must surface bilingual Azure prerequisites",
+            ctrl.control_id
+        );
+    }
+}

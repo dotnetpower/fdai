@@ -2341,6 +2341,42 @@ variable "mandatory_cicd_caller_allowlist" {
   default     = []
 }
 
+variable "mandatory_allowed_key_callers" {
+  description = "Approved callers for publishing credentials, Function host keys, AOAI keys, and Storage keys (AL-02/03/04/19/21, P5-08)."
+  type        = list(string)
+  default     = []
+}
+
+variable "mandatory_allowed_observer_principals" {
+  description = "Approved read-only FDAI observer Managed Identity principals exempt from AL-03 appsettings/list noise (P5-08)."
+  type        = list(string)
+  default     = []
+}
+
+variable "mandatory_allowed_rbac_callers" {
+  description = "Approved human/automation callers allowed to assign privileged RBAC roles during KST business hours (AL-06, P5-08)."
+  type        = list(string)
+  default     = []
+}
+
+variable "mandatory_approved_aoai_model_max_capacity" {
+  description = "Approved Azure OpenAI model name -> max SKU capacity map for AL-20 deployment governance (P5-08)."
+  type        = map(number)
+  default     = {}
+}
+
+variable "mandatory_approved_slot_names" {
+  description = "Approved non-restore App Service deployment slot names for AL-09 and PQ-02 (P5-08)."
+  type        = list(string)
+  default     = []
+}
+
+variable "mandatory_approved_webjobs" {
+  description = "Approved App Service WebJob names exempt from PQ-03 unauthorized WebJob alerts (P5-08)."
+  type        = list(string)
+  default     = []
+}
+
 variable "mandatory_allowed_kv_caller_oids" {
   description = "Approved Key Vault service/platform caller OIDs exempt from ex-09 new-caller alerts."
   type        = list(string)
@@ -2360,7 +2396,13 @@ variable "mandatory_allowed_egress_domains" {
 }
 
 variable "mandatory_allowed_egress_cidrs" {
-  description = "Approved outbound IPv4 CIDRs for EX-04 VNet Flow Log (NTANetAnalytics) & EX-08 SP warmup filtering."
+  description = "Approved outbound IPv4 CIDRs for EX-04 VNet Flow Log (NTANetAnalytics) filtering."
+  type        = list(string)
+  default     = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
+}
+
+variable "mandatory_azure_internal_ip_cidrs" {
+  description = "Internal RFC1918 / Azure private IPv4 CIDRs excluded from EX-08 new-SP external warmup alerts (P5-02)."
   type        = list(string)
   default     = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
 }

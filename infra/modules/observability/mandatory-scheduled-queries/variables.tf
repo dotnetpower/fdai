@@ -59,6 +59,12 @@ variable "allowed_egress_cidrs" {
   default     = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
 }
 
+variable "azure_internal_ip_cidrs" {
+  description = "Internal RFC1918 / Azure private IPv4 CIDRs excluded from EX-08 new-SP external warmup alerts."
+  type        = list(string)
+  default     = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
+}
+
 variable "off_hours_spike_multiplier" {
   description = "Initial dynamic multiplier for 00:00-06:00 KST App Service BytesSent/CpuTime/AppConnections vs 14d same-hour 15m bucket average."
   type        = number

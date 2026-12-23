@@ -1017,21 +1017,13 @@ output "mandatory_35_monitoring" {
 }
 
 output "mandatory_monitoring_core_service_config" {
-  description = "Ready-to-wire mandatory_monitoring input object for the standalone infra/services/core-control-plane service stack (P4-04)."
+  description = "Ready-to-wire mandatory_monitoring input object for the standalone infra/services/core-control-plane service stack (P4-04 / P5-08)."
   value = {
     enabled                 = var.enable_mandatory_35_monitoring
     scheduler_enabled       = var.enable_mandatory_35_monitoring && var.mandatory_scheduler_enabled
     kudu_probe_enabled      = false
     webhook_token_secret_id = var.mandatory_webhook_token_secret_id
-    policy_json = var.enable_mandatory_35_monitoring ? jsonencode({
-      cicd_principals             = var.mandatory_cicd_caller_allowlist
-      approved_ai_subscriptions   = [data.azurerm_client_config.current.subscription_id]
-      approved_ai_regions         = var.mandatory_allowed_ai_regions
-      allowed_egress_destinations = var.mandatory_allowed_egress_domains
-      allowed_egress_cidrs        = var.mandatory_allowed_egress_cidrs
-      break_glass_accounts        = var.mandatory_break_glass_upns
-      allowed_kv_service_callers  = var.mandatory_allowed_kv_caller_oids
-    }) : ""
+    policy_json             = local.mandatory_monitoring_policy_json
   }
 }
 
@@ -1045,6 +1037,9 @@ output "mandatory_35_monitoring_readiness_warnings" {
     var.enable_mandatory_35_monitoring && nonsensitive(var.teams_webhook_url == "") ? "WARNING [ex-05]: teams_webhook_url is empty; Teams real-time notification channel is inactive." : "",
     var.enable_mandatory_35_monitoring && nonsensitive(length(var.security_sms_receivers) == 0) ? "WARNING [ex-05]: security_sms_receivers is empty; High-priority SMS paging is inactive." : "",
     var.enable_mandatory_35_monitoring && length(var.mandatory_cicd_caller_allowlist) == 0 ? "WARNING [al-01/pq-02/pq-03/ex-03]: mandatory_cicd_caller_allowlist is empty; routine CI/CD deployments may trigger false positives." : "",
+    var.enable_mandatory_35_monitoring && length(var.mandatory_allowed_key_callers) == 0 ? "WARNING [al-02/al-03/al-04/al-19/al-21]: mandatory_allowed_key_callers is empty; legitimate key/config reads will alert until allowlisted." : "",
+    var.enable_mandatory_35_monitoring && length(var.mandatory_allowed_rbac_callers) == 0 ? "WARNING [al-06]: mandatory_allowed_rbac_callers is empty; daytime authorized RBAC assignments will alert until allowlisted." : "",
+    var.enable_mandatory_35_monitoring && length(var.mandatory_approved_aoai_model_max_capacity) == 0 ? "WARNING [al-20]: mandatory_approved_aoai_model_max_capacity is empty; every AOAI model deployment will trigger AL-20." : "",
     var.enable_mandatory_35_monitoring && length(var.mandatory_break_glass_upns) == 0 ? "INFO [ex-02]: mandatory_break_glass_upns is empty; emergency Break-Glass login isolation is inactive." : "",
     var.enable_mandatory_35_monitoring && !var.enable_mandatory_defender_baseline ? "WARNING [ex-11]: enable_mandatory_defender_baseline=false; Defender for Cloud Standard plans are not managed by IaC." : "",
     var.enable_mandatory_35_monitoring && var.enable_mandatory_defender_baseline && !var.enable_defender_appservices_plan ? "WARNING [ex-11]: enable_defender_appservices_plan=false (pending per-instance cost review); Defender for App Service native alerts are inactive." : "",
@@ -1056,6 +1051,7 @@ output "mandatory_35_monitoring_readiness_warnings" {
     var.enable_mandatory_35_monitoring && !var.enable_mandatory_subscription_budget ? "INFO [ex-06]: enable_mandatory_subscription_budget=false; subscription budget alerts (80%/100%) are not provisioned (usage metrics still active if targets supplied)." : "",
     var.enable_mandatory_35_monitoring && !var.enable_mandatory_azure_policy_baseline ? "WARNING [al-08/al-10/al-18/pq-01/ex-09/ex-10]: enable_mandatory_azure_policy_baseline=false; DINE diagnostic policies and preventive guardrails are not assigned." : "",
     var.enable_mandatory_35_monitoring && var.enable_mandatory_azure_policy_baseline && var.mandatory_policy_enforcement_mode == "Audit" ? "INFO [al-08/al-10/al-18/ex-04]: mandatory_policy_enforcement_mode='Audit' records drift only; switch to 'Deny' after soak (note: Deny on GuardWebAppVnetRouteAll blocks non-VNet-integrated sites)." : "",
+    "EXTERNAL_PREREQ [al-01..21]: Azure enforces a hard, non-increasable quota of 100 Activity Log Alert rules per subscription; the FDAI mandatory baseline deploys 56 rules, so check `az monitor activity-log alert list --subscription <sub_id> --query \"length(@)\"` is < 45 before applying.",
     "EXTERNAL_PREREQ [al-12/ex-01/ex-02/ex-07/ex-08]: Tenant-level Entra ID Diagnostic Settings (SigninLogs, AuditLogs incl. root ElevateAccess, NonInteractive, SP/MI logs) and Entra ID P2 (AADUserRiskEvents) cannot be deployed at subscription scope and must be verified manually.",
     "EXTERNAL_PREREQ [pq-01/pq-03/ex-09/ex-10]: After terraform apply, run Azure Policy Remediation Tasks for all 6 fdai-mon-baseline DINE policies (Activity Log, App Service, App Service Slots, Function Apps, Key Vault, AOAI) to attach diagnostics to pre-existing resources.",
     "EXTERNAL_PREREQ [pq-01/ex-03/ex-08/ex-09/ex-10]: Azure Monitor Scheduled Query Rules v2 enforce a P2D (48h) max lookback; full 14-day baselines and >48h stopped-app tracking require FDAI Control Plane PostgreSQL observer (/evaluate + mandatory_monitoring_core_service_config wired into infra/services/core-control-plane) or Microsoft Sentinel (P14D).",

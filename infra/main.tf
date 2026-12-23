@@ -3023,15 +3023,7 @@ module "compute" {
   )
   mandatory_monitoring_enabled = var.enable_mandatory_35_monitoring
   mandatory_scheduler_enabled  = var.enable_mandatory_35_monitoring && var.mandatory_scheduler_enabled
-  mandatory_policy_json = var.enable_mandatory_35_monitoring ? jsonencode({
-    cicd_principals             = var.mandatory_cicd_caller_allowlist
-    approved_ai_subscriptions   = [data.azurerm_client_config.current.subscription_id]
-    approved_ai_regions         = var.mandatory_allowed_ai_regions
-    allowed_egress_destinations = var.mandatory_allowed_egress_domains
-    allowed_egress_cidrs        = var.mandatory_allowed_egress_cidrs
-    break_glass_accounts        = var.mandatory_break_glass_upns
-    allowed_kv_service_callers  = var.mandatory_allowed_kv_caller_oids
-  }) : ""
+  mandatory_policy_json        = local.mandatory_monitoring_policy_json
 
   # Persistence DSNs (KV-backed; executor MI reads at runtime).
   state_store_dsn_secret_id        = azurerm_key_vault_secret.state_store_dsn.id
@@ -3511,6 +3503,25 @@ module "monitoring" {
   tags = local.tags
 }
 
+locals {
+  mandatory_monitoring_policy_json = var.enable_mandatory_35_monitoring ? jsonencode({
+    cicd_principals                  = var.mandatory_cicd_caller_allowlist
+    allowed_key_callers              = var.mandatory_allowed_key_callers
+    allowed_observer_principals      = var.mandatory_allowed_observer_principals
+    allowed_rbac_callers             = var.mandatory_allowed_rbac_callers
+    approved_ai_subscriptions        = [data.azurerm_client_config.current.subscription_id]
+    approved_ai_regions              = var.mandatory_allowed_ai_regions
+    approved_aoai_model_max_capacity = var.mandatory_approved_aoai_model_max_capacity
+    approved_slot_names              = var.mandatory_approved_slot_names
+    approved_webjobs                 = var.mandatory_approved_webjobs
+    allowed_egress_destinations      = var.mandatory_allowed_egress_domains
+    allowed_egress_cidrs             = var.mandatory_allowed_egress_cidrs
+    azure_internal_ip_cidrs          = var.mandatory_azure_internal_ip_cidrs
+    break_glass_accounts             = var.mandatory_break_glass_upns
+    allowed_kv_service_callers       = var.mandatory_allowed_kv_caller_oids
+  }) : ""
+}
+
 # -----------------------------------------------------------------------
 # Mandatory 35-Control Security Monitoring Baseline (Opt-in, P0-5 wiring)
 # Activates subscription-wide Activity Log alerts (21 controls / 56 ops),
@@ -3549,6 +3560,7 @@ module "mandatory_scheduled_queries" {
   known_stopped_app_resource_ids = var.mandatory_known_stopped_app_resource_ids
   allowed_egress_domains         = var.mandatory_allowed_egress_domains
   allowed_egress_cidrs           = var.mandatory_allowed_egress_cidrs
+  azure_internal_ip_cidrs        = var.mandatory_azure_internal_ip_cidrs
   break_glass_upns               = var.mandatory_break_glass_upns
   aoai_resource_ids = merge(
     local.openai_enabled ? { core_llm = module.llm_azure_openai[0].resource_id } : {},

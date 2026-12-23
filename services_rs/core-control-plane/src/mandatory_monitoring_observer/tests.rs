@@ -664,3 +664,293 @@ async fn audit_bug01_bug02_bug07_webhook_auth_rolling_correlation_diag_logs_and_
         "scheduler_enabled without received /evaluate cycles must surface collector_feed_unobserved"
     );
 }
+
+#[tokio::test]
+async fn pass5_audit_arg_basic_auth_child_join_evaluate_correlation_webhook_routing_and_dsn_error()
+{
+    // 1. P5-01: ARG Basic Auth child-resource query & join (sites + slots)
+    assert!(
+        !ARG_WEB_SITES_AND_SLOTS_KQL.contains("scmBasicAuthEnabled")
+            && !ARG_WEB_SITES_AND_SLOTS_KQL.contains("ftpBasicAuthEnabled"),
+        "ARG_WEB_SITES_AND_SLOTS_KQL must not project nonexistent siteConfig basic auth fields"
+    );
+    assert!(
+        ARG_BASIC_AUTH_POLICIES_KQL.contains("microsoft.web/sites/basicpublishingcredentialspolicies")
+            && ARG_BASIC_AUTH_POLICIES_KQL
+                .contains("microsoft.web/sites/slots/basicpublishingcredentialspolicies")
+    );
+    let site_id = "/subscriptions/sub-1/resourceGroups/rg/providers/Microsoft.Web/sites/app-a";
+    let slot_id = "/subscriptions/sub-1/resourceGroups/rg/providers/Microsoft.Web/sites/app-a/slots/staging";
+    let policy_rows = vec![
+        json!({
+            "id": format!("{site_id}/basicPublishingCredentialsPolicies/scm"),
+            "name": "app-a/scm",
+            "properties": { "allow": true }
+        }),
+        json!({
+            "id": format!("{slot_id}/basicPublishingCredentialsPolicies/scm"),
+            "name": "app-a/staging/scm",
+            "channel": "scm",
+            "parentSiteId": slot_id.to_ascii_lowercase(),
+            "allow": false
+        }),
+        json!({
+            "id": format!("{slot_id}/basicPublishingCredentialsPolicies/ftp"),
+            "name": "ftp",
+            "allow": true
+        }),
+    ];
+    let (scm_map, ftp_map) = extract_basic_auth_map_from_arg_rows(&policy_rows);
+    assert_eq!(scm_map.get(&site_id.to_ascii_lowercase()), Some(&true));
+    assert_eq!(scm_map.get(&slot_id.to_ascii_lowercase()), Some(&false));
+    assert_eq!(ftp_map.get(&slot_id.to_ascii_lowercase()), Some(&true));
+
+    let arg_site_rows = vec![
+        json!({"id": site_id, "subscriptionId": "sub-1"}),
+        json!({"id": slot_id, "subscriptionId": "sub-1"}),
+    ];
+    let mut run_from_pkg = BTreeMap::new();
+    run_from_pkg.insert(site_id.to_ascii_lowercase(), String::from("1"));
+    run_from_pkg.insert(slot_id.to_ascii_lowercase(), String::from("1"));
+    let merged = merge_weekly_app_config_drift_with_basic_auth(&arg_site_rows, &run_from_pkg, &scm_map);
+    assert_eq!(merged.len(), 2);
+    assert!(merged[0].scm_basic_auth_enabled);
+    assert!(!merged[1].scm_basic_auth_enabled);
+
+    // 2. P5-05: `/evaluate` cross-cycle rolling ARM correlation (ex-03) without historical
+    //    re-emission, `al-05` ARG Stopped-app enrichment, and cached table-health fallback.
+    let state = MandatoryMonitoringObserverState::new(MandatoryMonitoringObserverConfig {
+        enabled: true,
+        scheduler_enabled: true,
+        fast_lane_interval_secs: 300,
+        baseline_lane_interval_secs: 900,
+        weekly_drift_interval_secs: 604_800,
+        policy: MandatoryMonitoringPolicy::default(),
+        policy_source: String::from("test"),
+        policy_load_error: None,
+        webhook_secret_token: Some(String::from("tok")),
+    });
+    let t0 = 1_768_450_000_000_i64; // 2026-01-15T13:13:20Z (~22:13 KST, daytime/evening not off-hours)
+
+    // Cycle 1: Seed ARG stopped app + table health + RBAC Owner assignment
+    let mut snap = ArgSecuritySnapshot {
+        subscription_id: String::from("sub-1"),
+        ..ArgSecuritySnapshot::default()
+    };
+    snap.stopped_app_ids.insert(format!("{site_id}/").to_ascii_lowercase());
+
+    let rbac_ev = MandatoryArmEvent {
+        timestamp_ms: t0,
+        subscription_id: String::from("sub-1"),
+        caller: String::from("eve@contoso.com"),
+        caller_object_id: String::from("oid-eve"),
+        caller_ip: String::from("203.0.113.9"),
+        operation: String::from("Microsoft.Authorization/roleAssignments/write"),
+        resource_id: String::from("/subscriptions/sub-1/providers/Microsoft.Authorization/roleAssignments/ra-1"),
+        status: String::from("Succeeded"),
+        role_definition: String::from("Owner"),
+        target_principal_id: String::from("oid-eve"),
+        ..MandatoryArmEvent::default()
+    };
+    let r1 = state
+        .evaluate_cycle(MandatoryEvaluationRequest {
+            now_ms: Some(t0),
+            arg_snapshot: Some(snap),
+            arm_events: vec![rbac_ev],
+            telemetry_table_health: vec![
+                TelemetryTableHealth {
+                    table_name: String::from("AppServiceHTTPLogs"),
+                    subscription_id: String::from("sub-1"),
+                    row_count_24h: 0,
+                },
+                TelemetryTableHealth {
+                    table_name: String::from("AzureActivity"),
+                    subscription_id: String::from("sub-1"),
+                    row_count_24h: 0,
+                },
+            ],
+            ..MandatoryEvaluationRequest::default()
+        })
+        .await;
+    assert!(r1.findings.iter().any(|f| f.control_id == "fdai.mon.al-06"));
+
+    // Cycle 2 (5m later): Storage listKeys + Stopped App start (no `site_state_before` and empty
+    // `telemetry_table_health`). Must correlate RBAC->listKeys (`ex-03`), enrich `al-05`, keep
+    // cached silent-table watchdog (`al-14`), and NOT re-emit Cycle 1's `al-06`.
+    let t1 = t0 + 300_000;
+    let list_keys_ev = MandatoryArmEvent {
+        timestamp_ms: t1,
+        subscription_id: String::from("sub-1"),
+        caller: String::from("eve@contoso.com"),
+        caller_object_id: String::from("oid-eve"),
+        caller_ip: String::from("203.0.113.9"),
+        operation: String::from("Microsoft.Storage/storageAccounts/listKeys/action"),
+        resource_id: String::from("/subscriptions/sub-1/resourceGroups/rg/providers/Microsoft.Storage/storageAccounts/st1/"),
+        status: String::from("Succeeded"),
+        ..MandatoryArmEvent::default()
+    };
+    let start_stopped_ev = MandatoryArmEvent {
+        timestamp_ms: t1,
+        subscription_id: String::from("sub-1"),
+        caller: String::from("bob@contoso.com"),
+        caller_ip: String::from("203.0.113.10"),
+        operation: String::from("Microsoft.Web/sites/start/action"),
+        resource_id: format!("{site_id}/"),
+        status: String::from("Succeeded"),
+        ..MandatoryArmEvent::default()
+    };
+    let r2 = state
+        .evaluate_cycle(MandatoryEvaluationRequest {
+            now_ms: Some(t1),
+            arm_events: vec![list_keys_ev, start_stopped_ev],
+            ..MandatoryEvaluationRequest::default()
+        })
+        .await;
+    assert!(
+        r2.findings.iter().any(|f| f.control_id == "fdai.mon.ex-03"),
+        "Cycle 2 /evaluate must correlate Cycle 1 RBAC into ex-03"
+    );
+    assert!(
+        !r2.findings.iter().any(|f| f.control_id == "fdai.mon.al-06"),
+        "Cycle 2 /evaluate must NOT re-emit historical Cycle 1 al-06 finding"
+    );
+    assert!(
+        r2.findings.iter().any(|f| f.control_id == "fdai.mon.al-05"),
+        "Cycle 2 /evaluate must enrich al-05 Stopped state from cached ARG snapshot"
+    );
+    assert!(
+        r2.findings
+            .iter()
+            .any(|f| f.control_id == "fdai.mon.pq-01" && f.actor == "telemetry-silence-watchdog")
+            && r2.findings.iter().any(|f| {
+                f.control_id == "fdai.mon.al-14" && f.actor == "telemetry-silence-watchdog"
+            }),
+        "Cycle 2 /evaluate must fall back to cached table health (including al-14 AzureActivity) when omitted"
+    );
+
+    // 3. P5-05: Invalid PG DSN surfaces explicitly in persistence & readiness (never silently swallowed)
+    let bad_pg = MandatoryObserverPersistence::from_dsn_str("FDAI_DATABASE_URL", "not-a-valid-dsn");
+    assert!(!bad_pg.is_pg_configured());
+    assert!(bad_pg
+        .dsn_config_error()
+        .is_some_and(|e| e.contains("invalid_pg_dsn(FDAI_DATABASE_URL)")));
+    let bad_pg_state = MandatoryMonitoringObserverState::new_with_persistence(
+        MandatoryMonitoringObserverConfig {
+            enabled: true,
+            scheduler_enabled: true,
+            fast_lane_interval_secs: 300,
+            baseline_lane_interval_secs: 900,
+            weekly_drift_interval_secs: 604_800,
+            policy: MandatoryMonitoringPolicy::default(),
+            policy_source: String::from("test"),
+            policy_load_error: None,
+            webhook_secret_token: Some(String::from("tok")),
+        },
+        bad_pg,
+    );
+    let bad_pg_readiness = bad_pg_state.build_readiness_report().await;
+    assert_eq!(bad_pg_readiness.overall_status, "degraded_persistence");
+    assert!(bad_pg_readiness
+        .advisories
+        .iter()
+        .any(|a| a.code == "pg_persistence_error"));
+
+    // 4. P5-06: Webhook Activity Log `Resolved` short-circuit, Defender/Budget routing,
+    //    `"High"`/`"Critical"` severities, and trailing `/` resource ID matching.
+    let ring_before = state.lane_metrics.read().await.rolling_arm_events_buffered;
+    let resolved_al_payload = json!({
+        "schemaId": "azureMonitorCommonAlertSchema",
+        "data": {
+            "essentials": {
+                "alertRule": "al-fdai-al-07-vm-run-command",
+                "monitoringService": "Activity Log - Administrative",
+                "severity": "Sev1",
+                "monitorCondition": "Resolved",
+                "firedDateTime": "2026-01-15T13:20:00Z"
+            },
+            "alertContext": {
+                "operationName": "Microsoft.Compute/virtualMachines/runCommand/action",
+                "resourceId": "/subscriptions/sub-1/resourceGroups/rg/providers/Microsoft.Compute/virtualMachines/vm1",
+                "caller": "attacker@contoso.com",
+                "status": "Succeeded"
+            }
+        }
+    });
+    let resolved_al = state
+        .ingest_azure_alert_webhook_at(&resolved_al_payload, t1 + 60_000)
+        .await;
+    assert_eq!(resolved_al.dispatch_action, "suppressed");
+    assert_eq!(resolved_al.reason, "azure_monitor_alert_resolved");
+    assert_eq!(
+        state.lane_metrics.read().await.rolling_arm_events_buffered,
+        ring_before,
+        "Resolved Activity Log alert must not pollute rolling_arm_events"
+    );
+
+    let defender_payload = json!({
+        "schemaId": "azureMonitorCommonAlertSchema",
+        "data": {
+            "essentials": {
+                "alertRule": "Suspicious PowerShell execution detected",
+                "monitoringService": "Security",
+                "severity": "High",
+                "monitorCondition": "Fired",
+                "firedDateTime": "2026-01-15T13:21:00Z",
+                "alertTargetIDs": ["/subscriptions/sub-1/resourceGroups/rg/providers/Microsoft.Web/sites/app-a"]
+            },
+            "alertContext": {}
+        }
+    });
+    let def_res = state
+        .ingest_azure_alert_webhook_at(&defender_payload, t1 + 120_000)
+        .await;
+    assert_eq!(def_res.violated_control_ids, vec!["fdai.mon.ex-11"]);
+    assert_eq!(def_res.dispatch_action, "dispatch_teams_sms");
+
+    let budget_payload = json!({
+        "schemaId": "azureMonitorCommonAlertSchema",
+        "data": {
+            "essentials": {
+                "alertRule": "org-monthly-spend-cap",
+                "monitoringService": "Cost Management",
+                "severity": "Critical",
+                "monitorCondition": "Fired",
+                "firedDateTime": "2026-01-15T13:22:00Z",
+                "alertTargetIDs": ["/subscriptions/sub-1"]
+            },
+            "alertContext": {}
+        }
+    });
+    let bud_res = state
+        .ingest_azure_alert_webhook_at(&budget_payload, t1 + 180_000)
+        .await;
+    assert_eq!(bud_res.violated_control_ids, vec!["fdai.mon.ex-06"]);
+    assert_eq!(bud_res.dispatch_action, "dispatch_teams_sms");
+
+    let trailing_slash_al05 = json!({
+        "schemaId": "azureMonitorCommonAlertSchema",
+        "data": {
+            "essentials": {
+                "alertRule": "al-fdai-al-05-app-start",
+                "monitoringService": "Activity Log - Administrative",
+                "severity": "Sev2",
+                "monitorCondition": "Fired",
+                "firedDateTime": "2026-01-15T13:23:00Z"
+            },
+            "alertContext": {
+                "operationName": "Microsoft.Web/sites/start/action",
+                "resourceId": format!("{site_id}/"),
+                "caller": "bob@contoso.com",
+                "status": "Succeeded"
+            }
+        }
+    });
+    let slash_res = state
+        .ingest_azure_alert_webhook_at(&trailing_slash_al05, t1 + 240_000)
+        .await;
+    assert!(slash_res.enriched_stopped_state);
+    assert!(slash_res
+        .violated_control_ids
+        .iter()
+        .any(|id| id == "fdai.mon.al-05"));
+}
