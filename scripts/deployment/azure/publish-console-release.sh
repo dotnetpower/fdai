@@ -279,6 +279,28 @@ if [[ "$SKIP_BUILD" -eq 0 ]]; then
       migrator_base_image="${ACR_LOGIN}/docker-hub/library/alpine:3.21"
     fi
     console_stack_bin_args="-p fdai-console-v1 --bin fdai-console-v1 -p fdai-operator-service --bin fdai-operator-service -p fdai-core-control-plane --bin fdai-core-control-plane"
+    # codegen-units=1 serialises LLVM codegen of the three large leaf crates onto ~3 cores
+    # (~9 of ~10.5 build minutes on an 8-vCPU runner). 16 units keep thin LTO while using all
+    # cores; override with FDAI_RELEASE_CODEGEN_UNITS=1 for a maximally optimised build.
+    release_codegen_units="${FDAI_RELEASE_CODEGEN_UNITS:-16}"
+    if [[ ! "$release_codegen_units" =~ ^[1-9][0-9]*$ ]]; then
+      echo "ERROR: FDAI_RELEASE_CODEGEN_UNITS must be a positive integer (got '${release_codegen_units}')" >&2
+      exit 1
+    fi
+    # Persistent BuildKit cache mount for the Cargo target dir: reuses unchanged workspace
+    # crates across runs on persistent (keep-state) builders. Set FDAI_TARGET_CACHE=0 to disable.
+    target_cache="${FDAI_TARGET_CACHE:-1}"
+    common_build_args=(
+      -f "$ROOT/deploy_rs/Dockerfile.distroless"
+      --build-arg "RUST_BASE_IMAGE=${rust_base_image}"
+      --build-arg "DEBIAN_BASE_IMAGE=${debian_base_image}"
+      --build-arg "FDAI_BUILD_BIN_ARGS=${console_stack_bin_args}"
+      --build-arg "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=${release_codegen_units}"
+      --build-arg "FDAI_TARGET_CACHE=${target_cache}"
+      --label "org.opencontainers.image.revision=${SOURCE_COMMIT}"
+      --label "org.opencontainers.image.version=${VERSION}"
+    )
+    trivy_db_args=()
     cache_exported=0
     for pair in "console:fdai-console-v1" "operator:fdai-operator-service" "core:fdai-core-control-plane"; do
       target="${pair%%:*}"
@@ -286,14 +308,9 @@ if [[ "$SKIP_BUILD" -eq 0 ]]; then
       full_tag="${ACR_LOGIN}/${repo}:${IMAGE_TAG}"
       if [[ -n "$BUILDX_CACHE_REF" ]]; then
         buildx_args=(
-          -f "$ROOT/deploy_rs/Dockerfile.distroless"
+          "${common_build_args[@]}"
           --target "$target"
-          --build-arg "RUST_BASE_IMAGE=${rust_base_image}"
-          --build-arg "DEBIAN_BASE_IMAGE=${debian_base_image}"
-          --build-arg "FDAI_BUILD_BIN_ARGS=${console_stack_bin_args}"
           --cache-from "type=registry,ref=${BUILDX_CACHE_REF}"
-          --label "org.opencontainers.image.revision=${SOURCE_COMMIT}"
-          --label "org.opencontainers.image.version=${VERSION}"
           --load
           -t "$full_tag"
         )
@@ -306,14 +323,9 @@ if [[ "$SKIP_BUILD" -eq 0 ]]; then
         docker buildx build "${buildx_args[@]}" "$ROOT"
       elif [[ -n "$BUILDX_CACHE_SCOPE" ]]; then
         buildx_args=(
-          -f "$ROOT/deploy_rs/Dockerfile.distroless"
+          "${common_build_args[@]}"
           --target "$target"
-          --build-arg "RUST_BASE_IMAGE=${rust_base_image}"
-          --build-arg "DEBIAN_BASE_IMAGE=${debian_base_image}"
-          --build-arg "FDAI_BUILD_BIN_ARGS=${console_stack_bin_args}"
           --cache-from "type=gha,scope=${BUILDX_CACHE_SCOPE}"
-          --label "org.opencontainers.image.revision=${SOURCE_COMMIT}"
-          --label "org.opencontainers.image.version=${VERSION}"
           --load
           -t "$full_tag"
         )
@@ -323,13 +335,8 @@ if [[ "$SKIP_BUILD" -eq 0 ]]; then
         fi
         docker buildx build "${buildx_args[@]}" "$ROOT"
       else
-        docker build -f "$ROOT/deploy_rs/Dockerfile.distroless" \
+        docker build "${common_build_args[@]}" \
           --target "$target" \
-          --build-arg "RUST_BASE_IMAGE=${rust_base_image}" \
-          --build-arg "DEBIAN_BASE_IMAGE=${debian_base_image}" \
-          --build-arg "FDAI_BUILD_BIN_ARGS=${console_stack_bin_args}" \
-          --label "org.opencontainers.image.revision=${SOURCE_COMMIT}" \
-          --label "org.opencontainers.image.version=${VERSION}" \
           -t "$full_tag" \
           "$ROOT"
       fi
@@ -339,8 +346,12 @@ if [[ "$SKIP_BUILD" -eq 0 ]]; then
         # upstream OS will_not_fix/fix_deferred entries in Debian bookworm-slim (console-runtime-base).
         trivy image --exit-code 1 --severity MEDIUM,HIGH,CRITICAL \
           --ignore-unfixed \
+          --skip-version-check \
+          "${trivy_db_args[@]}" \
           --ignorefile "$ROOT/.trivyignore.yaml" \
           "$full_tag"
+        # The first scan refreshed the vulnerability DB; later images in this run reuse it.
+        trivy_db_args=(--skip-db-update --skip-java-db-update)
       fi
       docker push "$full_tag"
     done
