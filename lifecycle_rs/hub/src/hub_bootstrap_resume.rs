@@ -500,7 +500,20 @@ pub(super) fn launch_retained_execution(
         })
     };
 
+    let policy_inspection_opt = guard
+        .permissions_probe
+        .as_ref()
+        .and_then(|p| p.policy_inspection.as_ref())
+        .cloned();
     let exec_spec_res = exec_spec_res.and_then(|mut spec| {
+        if plan.install_target != "lifecycle-hub" {
+            crate::hub_bootstrap_policy_inspector::apply_policy_inspection_argv_overrides(
+                &mut spec.argv,
+                &plan.runtime_platform,
+                &plan.database_placement,
+                policy_inspection_opt.as_ref(),
+            );
+        }
         #[cfg(test)]
         if let Some((ref override_path, force_live)) = ctx.test_script_override {
             spec.script_path = override_path.clone();

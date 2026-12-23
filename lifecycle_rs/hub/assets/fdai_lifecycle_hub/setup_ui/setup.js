@@ -3889,33 +3889,83 @@
               });
               body.append(rgRow);
             }
-            if (chk.id === "azure-readonly-policy-inspection" && Array.isArray(chk.policy_inspection?.required_tags) && chk.policy_inspection.required_tags.length > 0) {
-              detectedPolicyRequiredTags = chk.policy_inspection.required_tags.filter(t => typeof t === "string" && t.trim());
-              if ($("resource-tags-policy-hint") && $("resource-tags-policy-text")) {
-                $("resource-tags-policy-hint").hidden = detectedPolicyRequiredTags.length === 0;
-                $("resource-tags-policy-text").textContent = locale === "ko"
-                  ? `Azure Policy 필수 태그 감지: ${detectedPolicyRequiredTags.join(", ")}`
-                  : `Azure Policy required tags detected: ${detectedPolicyRequiredTags.join(", ")}`;
-              }
-              const tagRow = document.createElement("div");
-              tagRow.className = "pf-action-row";
-              const tagBtn = document.createElement("button");
-              tagBtn.type = "button";
-              tagBtn.className = "quiet pf-action-btn";
-              tagBtn.textContent = locale === "ko"
-                ? `필수 태그 입력란에 채우기 (${detectedPolicyRequiredTags.join(", ")})`
-                : `Prefill required tags (${detectedPolicyRequiredTags.join(", ")})`;
-              tagBtn.addEventListener("click", () => {
-                const inp = $("resource-tags");
-                if (inp) {
-                  tagsManuallyEdited = true;
-                  inp.value = mergeTagKeysIntoTemplate(inp.value, detectedPolicyRequiredTags);
-                  inp.focus();
+            if (chk.id === "azure-readonly-policy-inspection") {
+              const polOv = chk.recommended_overrides || {};
+              const hasNetOverride = typeof polOv.network_access_mode === "string" && polOv.network_access_mode.trim().length > 0;
+              const hasRegionOverride = typeof polOv.region === "string" && polOv.region.trim().length > 0;
+              const polReqTags = Array.isArray(chk.policy_inspection?.required_tags)
+                ? chk.policy_inspection.required_tags.filter(t => typeof t === "string" && t.trim())
+                : [];
+              if (polReqTags.length > 0) {
+                detectedPolicyRequiredTags = polReqTags;
+                if ($("resource-tags-policy-hint") && $("resource-tags-policy-text")) {
+                  $("resource-tags-policy-hint").hidden = false;
+                  $("resource-tags-policy-text").textContent = locale === "ko"
+                    ? `Azure Policy 필수 태그 감지: ${detectedPolicyRequiredTags.join(", ")}`
+                    : `Azure Policy required tags detected: ${detectedPolicyRequiredTags.join(", ")}`;
                 }
-                navigateToStep(2);
-              });
-              tagRow.append(tagBtn);
-              body.append(tagRow);
+              }
+              if (hasNetOverride || hasRegionOverride || polReqTags.length > 0) {
+                const polRow = document.createElement("div");
+                polRow.className = "pf-action-row";
+                if (hasNetOverride || hasRegionOverride) {
+                  const applyBtn = document.createElement("button");
+                  applyBtn.type = "button";
+                  applyBtn.className = "secondary pf-action-btn";
+                  const parts = [];
+                  if (hasNetOverride) parts.push(polOv.network_access_mode);
+                  if (hasRegionOverride) parts.push(polOv.region);
+                  applyBtn.textContent = locale === "ko"
+                    ? `정책 안전 설정 적용 (${parts.join(" · ")})`
+                    : `Apply policy-safe settings (${parts.join(" · ")})`;
+                  applyBtn.addEventListener("click", async () => {
+                    applyBtn.disabled = true;
+                    try {
+                      const patch = {};
+                      if (hasNetOverride) {
+                        patch.network_access_mode = polOv.network_access_mode;
+                        const radio = qs(`input[name="network-access-mode"][value="${polOv.network_access_mode}"]`);
+                        if (radio) {
+                          radio.checked = true;
+                          radio.dispatchEvent(new Event("change", { bubbles: true }));
+                        }
+                      }
+                      if (hasRegionOverride) {
+                        patch.region = polOv.region;
+                        const regSel = $("region");
+                        if (regSel) {
+                          regSel.value = polOv.region;
+                          regSel.dispatchEvent(new Event("change", { bubbles: true }));
+                        }
+                      }
+                      await action("configure", patch);
+                      await refreshPreflightAndLogs(true);
+                    } finally {
+                      applyBtn.disabled = false;
+                    }
+                  });
+                  polRow.append(applyBtn);
+                }
+                if (polReqTags.length > 0) {
+                  const tagBtn = document.createElement("button");
+                  tagBtn.type = "button";
+                  tagBtn.className = "quiet pf-action-btn";
+                  tagBtn.textContent = locale === "ko"
+                    ? `필수 태그 입력란에 채우기 (${detectedPolicyRequiredTags.join(", ")})`
+                    : `Prefill required tags (${detectedPolicyRequiredTags.join(", ")})`;
+                  tagBtn.addEventListener("click", () => {
+                    const inp = $("resource-tags");
+                    if (inp) {
+                      tagsManuallyEdited = true;
+                      inp.value = mergeTagKeysIntoTemplate(inp.value, detectedPolicyRequiredTags);
+                      inp.focus();
+                    }
+                    navigateToStep(2);
+                  });
+                  polRow.append(tagBtn);
+                }
+                body.append(polRow);
+              }
             }
             if (chk.can_auto_fix && chk.id === "azure-resource-providers") {
               const fixRow = document.createElement("div");

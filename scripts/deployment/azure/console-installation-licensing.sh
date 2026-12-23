@@ -136,7 +136,9 @@ create_profiled_core_aca() {
       if (.value | startswith("secretref:"))
       then {name, secretRef: (.value | ltrimstr("secretref:"))} else . end]')" || return 1
   local tags_json='{}'
-  if declare -F az_tags_json_object >/dev/null 2>&1; then
+  if declare -F az_tags_json_for_component >/dev/null 2>&1; then
+    tags_json="$(az_tags_json_for_component "core")"
+  elif declare -F az_tags_json_object >/dev/null 2>&1; then
     tags_json="$(az_tags_json_object)"
   fi
   # ARM receives secret values on standard input, not in CLI arguments, files, or logs.
@@ -147,7 +149,7 @@ create_profiled_core_aca() {
     --rawfile credential "$LICENSING_CREDENTIAL" --rawfile recipient "$LICENSING_RECIPIENT_KEY" '
       ({location: $location, identity: {type:"UserAssigned",userAssignedIdentities:{($identity):{}}},
        properties: {environmentId:$environment, configuration:{
-         activeRevisionsMode:"Single", ingress:{external:false,targetPort:8014,allowInsecure:true},
+         activeRevisionsMode:"Single", ingress:{external:false,targetPort:8014,allowInsecure:false},
          registries:[{server:$registry,identity:$identity}],
          secrets:[{name:"fdai-database-url",value:$database},{name:"operator-control-token",value:$control},
                   {name:"installation-credential",value:$credential},{name:"entitlement-recipient",value:$recipient}]},

@@ -21,6 +21,8 @@ pub struct PolicyConstraintHit {
     pub display_name: String,
     pub enforcement_mode: String,
     pub scope_kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effect: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,6 +32,18 @@ pub struct ReadOnlyPolicyInspection {
     pub total_assignments_scanned: usize,
     pub public_network_access_restricted: bool,
     pub shared_key_or_dataplane_restricted: bool,
+    #[serde(default)]
+    pub https_only_storage_mandated: bool,
+    #[serde(default)]
+    pub storage_default_deny_mandated: bool,
+    #[serde(default)]
+    pub local_auth_disabled_mandated: bool,
+    #[serde(default)]
+    pub subnet_nsg_mandated: bool,
+    #[serde(default)]
+    pub https_ingress_only_mandated: bool,
+    #[serde(default)]
+    pub aks_local_accounts_disabled: bool,
     pub allowed_locations_restricted: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub allowed_locations: Vec<String>,
@@ -55,6 +69,12 @@ impl ReadOnlyPolicyInspection {
             total_assignments_scanned: 0,
             public_network_access_restricted: false,
             shared_key_or_dataplane_restricted: false,
+            https_only_storage_mandated: false,
+            storage_default_deny_mandated: false,
+            local_auth_disabled_mandated: false,
+            subnet_nsg_mandated: false,
+            https_ingress_only_mandated: false,
+            aks_local_accounts_disabled: false,
             allowed_locations_restricted: false,
             allowed_locations: Vec::new(),
             private_endpoint_mandated: false,
@@ -65,6 +85,21 @@ impl ReadOnlyPolicyInspection {
             recommendations_ko: Vec::new(),
             error: Some(reason.to_string()),
         }
+    }
+
+    #[must_use]
+    pub fn has_any_constraint(&self) -> bool {
+        self.public_network_access_restricted
+            || self.private_endpoint_mandated
+            || self.shared_key_or_dataplane_restricted
+            || self.https_only_storage_mandated
+            || self.storage_default_deny_mandated
+            || self.local_auth_disabled_mandated
+            || self.subnet_nsg_mandated
+            || self.https_ingress_only_mandated
+            || self.aks_local_accounts_disabled
+            || self.allowed_locations_restricted
+            || self.tag_or_naming_restricted
     }
 }
 
@@ -90,6 +125,12 @@ pub fn inspect_policy_assignments_from_json(raw: &Value) -> ReadOnlyPolicyInspec
 
     let mut public_net_restricted = false;
     let mut shared_key_restricted = false;
+    let mut https_only_storage_mandated = false;
+    let mut storage_default_deny_mandated = false;
+    let mut local_auth_disabled_mandated = false;
+    let mut subnet_nsg_mandated = false;
+    let mut https_ingress_only_mandated = false;
+    let mut aks_local_accounts_disabled = false;
     let mut allowed_locations_restricted = false;
     let mut allowed_locations_set: BTreeSet<String> = BTreeSet::new();
     let mut private_endpoint_mandated = false;
@@ -133,6 +174,25 @@ pub fn inspect_policy_assignments_from_json(raw: &Value) -> ReadOnlyPolicyInspec
         let params = item
             .get("parameters")
             .or_else(|| item.pointer("/properties/parameters"));
+        let def_id = item
+            .get("policyDefinitionId")
+            .or_else(|| item.pointer("/properties/policyDefinitionId"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let effect_val: Option<String> = params
+            .and_then(|p| p.get("effect").or_else(|| p.get("Effect")))
+            .and_then(|v| v.get("value"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        if effect_val
+            .as_deref()
+            .is_some_and(|e| e.eq_ignore_ascii_case("disabled"))
+        {
+            continue;
+        }
 
         // Extract allowed locations if present in parameters
         if let Some(locs) = params
@@ -158,6 +218,7 @@ pub fn inspect_policy_assignments_from_json(raw: &Value) -> ReadOnlyPolicyInspec
                     display_name: display.chars().take(120).collect(),
                     enforcement_mode: enforcement.to_string(),
                     scope_kind: scope_kind.to_string(),
+                    effect: effect_val.clone(),
                 });
             }
         }
@@ -196,61 +257,119 @@ pub fn inspect_policy_assignments_from_json(raw: &Value) -> ReadOnlyPolicyInspec
             }
         }
 
-        let hay = format!("{} {} {}", name, display, desc).to_ascii_lowercase();
+        let hay = format!("{} {} {} {}", name, display, desc, def_id).to_ascii_lowercase();
         let hay_raw = format!("{} {} {}", name, display, desc);
-        let mut matched_cat: Option<&'static str> = None;
+        let mut matched_cats: Vec<&'static str> = Vec::new();
 
-        if hay.contains("public network access")
+        // Well-known Azure Built-in Policy Definition GUIDs + keyword heuristics
+        let is_builtin_pna = def_id.contains("b2982f36-99f2-4db5-8eff-283140c09693")
+            || def_id.contains("0b60c0b2-2dc2-4e1c-b5c9-abbed971de53")
+            || def_id.contains("55a5f08f-7956-483d-9830-2374a8522367")
+            || def_id.contains("037eea7a-bd0a-46c5-9a66-03aea78705d3");
+        let is_builtin_https_storage = def_id.contains("404c3081-a854-4457-ae30-26a93ef643f9");
+        let is_builtin_shared_key = def_id.contains("8c6a50c6-9ffd-4ae7-986f-5fa6111f9a54");
+        let is_builtin_storage_default_deny = def_id.contains("2a1a9cdf-e04d-429a-8416-3bfb72a1b26f")
+            || def_id.contains("34c877ad-507e-4c82-993e-3452a6e0ad3c");
+        let is_builtin_subnet_nsg = def_id.contains("e71308d3-144b-4262-b144-efdc3cc90517");
+        let is_builtin_aks_local = def_id.contains("1a5b4dca-0b6f-4cf5-907c-56316bc1bf3d");
+        let is_builtin_local_auth = def_id.contains("71ef260a-8f18-47b7-abcb-62d0673d94dc")
+            || def_id.contains("b0f33259-77d7-4c9e-aac6-3aabcfae693c")
+            || def_id.contains("1f725891-01c0-420a-9059-4fa46cb770b7");
+
+        if is_builtin_pna
+            || hay.contains("public network access")
             || hay.contains("publicnetworkaccess")
             || hay.contains("disable public")
             || hay.contains("disallow public")
             || hay.contains("no public ip")
         {
             public_net_restricted = true;
-            matched_cat = Some("public_network_access_disabled");
+            matched_cats.push("public_network_access_disabled");
         }
         if hay.contains("private endpoint") || hay.contains("private link") || hay.contains("privatelink") {
             private_endpoint_mandated = true;
-            if matched_cat.is_none() {
-                matched_cat = Some("private_endpoint_mandated");
-            }
+            matched_cats.push("private_endpoint_mandated");
         }
-        if hay.contains("shared key")
+        if is_builtin_shared_key
+            || hay.contains("shared key")
             || hay.contains("allowsharedkeyaccess")
-            || hay.contains("local authentication")
-            || hay.contains("disablelocalaccounts")
             || hay.contains("key vault") && hay.contains("firewall")
         {
             shared_key_restricted = true;
-            if matched_cat.is_none() {
-                matched_cat = Some("dataplane_auth_or_shared_key_restricted");
-            }
+            matched_cats.push("dataplane_auth_or_shared_key_restricted");
         }
-        if (found_param_tag
+        if is_builtin_https_storage
+            || hay.contains("secure transfer")
+            || hay.contains("supportshttpstrafficonly")
+            || hay.contains("https traffic only")
+        {
+            https_only_storage_mandated = true;
+            matched_cats.push("storage_https_only_mandated");
+        }
+        if is_builtin_storage_default_deny
+            || (hay.contains("storage") && (hay.contains("defaultaction") || hay.contains("network access") || hay.contains("restrict network")))
+            || hay.contains("allowblobpublicaccess")
+        {
+            storage_default_deny_mandated = true;
+            matched_cats.push("storage_network_default_deny");
+        }
+        if is_builtin_local_auth
+            || hay.contains("local authentication")
+            || hay.contains("disablelocalauth")
+            || hay.contains("password_auth")
+            || (hay.contains("admin") && hay.contains("registry") && hay.contains("disable"))
+        {
+            local_auth_disabled_mandated = true;
+            shared_key_restricted = true;
+            matched_cats.push("local_auth_disabled");
+        }
+        if is_builtin_aks_local
+            || hay.contains("disablelocalaccounts")
+            || ((hay.contains("aks") || hay.contains("kubernetes")) && hay.contains("local account"))
+        {
+            aks_local_accounts_disabled = true;
+            local_auth_disabled_mandated = true;
+            shared_key_restricted = true;
+            matched_cats.push("aks_local_accounts_disabled");
+        }
+        if is_builtin_subnet_nsg
+            || (hay.contains("subnet") && (hay.contains("network security group") || hay.contains("nsg")))
+        {
+            subnet_nsg_mandated = true;
+            matched_cats.push("subnet_nsg_mandated");
+        }
+        if hay.contains("allowinsecure")
+            || (hay.contains("container app") && hay.contains("https"))
+            || hay.contains("minimumtlsversion")
+        {
+            https_ingress_only_mandated = true;
+            matched_cats.push("https_or_tls_mandated");
+        }
+        if found_param_tag
             || hay.contains("require a tag")
             || hay.contains("required tag")
             || hay.contains("mandatory tag")
             || hay.contains("tag on resource")
             || hay_raw.contains("태그")
             || hay.contains("naming convention")
-            || hay.contains("naming policy"))
-            && matched_cat.is_none()
+            || hay.contains("naming policy")
         {
             tag_or_naming_restricted = true;
-            matched_cat = Some("tag_or_naming_policy");
+            matched_cats.push("tag_or_naming_policy");
             for k in crate::hub_bootstrap_tags::extract_tag_keys_from_text(&hay_raw) {
                 required_tags_set.insert(k);
             }
         }
 
-        if let Some(cat) = matched_cat {
+        if let Some(&primary_cat) = matched_cats.first() {
             if constraints.len() < 32 {
                 constraints.push(PolicyConstraintHit {
-                    category: cat.to_string(),
+                    category: primary_cat.to_string(),
                     assignment_name: name.chars().take(80).collect(),
                     display_name: display.chars().take(120).collect(),
                     enforcement_mode: enforcement.to_string(),
                     scope_kind: scope_kind.to_string(),
+                    effect: effect_val,
                 });
             }
         }
@@ -266,12 +385,52 @@ pub fn inspect_policy_assignments_from_json(raw: &Value) -> ReadOnlyPolicyInspec
             "Public Network Access 차단/Private Endpoint 정책이 감지되었습니다. --network-mode private-backends 또는 full-private 및 AMPLS 모드를 권장합니다.",
         ));
     }
-    if shared_key_restricted {
+    if https_only_storage_mandated {
         recommendations.push(String::from(
-            "Shared Key / local auth restriction detected; ensure Managed Identity (UAMI) auth is enabled for Storage, Key Vault, ACR, and AKS.",
+            "Storage Secure Transfer (HTTPS-only) policy detected; use --storage-type AzureFile (SMB over TLS + UAMI SMB OAuth) instead of NFSv4.1 (--https-only false).",
         ));
         recommendations_ko.push(String::from(
-            "Shared Key 또는 로컬 인증 차단 정책이 감지되었습니다. Storage·Key Vault·ACR·AKS에서 관리 ID(UAMI) 기반 인증을 사용하세요.",
+            "Storage 보안 전송(HTTPS 필수) 정책이 감지되었습니다. NFSv4.1 대신 --storage-type AzureFile(SMB over TLS + UAMI OAuth) 모드를 사용합니다(스크립트가 자동 전환도 지원).",
+        ));
+    }
+    if storage_default_deny_mandated {
+        recommendations.push(String::from(
+            "Storage network restriction (defaultAction=Deny) detected; private modes create storage accounts locked from creation time.",
+        ));
+        recommendations_ko.push(String::from(
+            "Storage 네트워크 차단(defaultAction=Deny) 정책이 감지되었습니다. Private 모드에서는 생성 시점부터 publicNetworkAccess=Disabled 및 defaultAction=Deny로 프로비저닝됩니다.",
+        ));
+    }
+    if shared_key_restricted || local_auth_disabled_mandated {
+        recommendations.push(String::from(
+            "Shared Key / local auth restriction detected; deployment uses UAMI keyless auth for ACR, Storage (SMB OAuth / ARM share-rm), OpenAI, and handles Log Analytics disableLocalAuth gracefully.",
+        ));
+        recommendations_ko.push(String::from(
+            "Shared Key 또는 로컬 인증 차단 정책이 감지되었습니다. ACR·Storage(SMB OAuth/ARM)·OpenAI는 관리 ID(UAMI) 키리스 인증을 사용하며 LAW disableLocalAuth도 자동 대응됩니다.",
+        ));
+    }
+    if aks_local_accounts_disabled {
+        recommendations.push(String::from(
+            "AKS local accounts restriction detected; enable --aks-disable-local-accounts (Entra ID + Azure RBAC) when deploying on AKS.",
+        ));
+        recommendations_ko.push(String::from(
+            "AKS 로컬 계정 비활성화 정책이 감지되었습니다. AKS 배포 시 --aks-disable-local-accounts(Entra ID + Azure RBAC) 옵션을 활성화하세요.",
+        ));
+    }
+    if subnet_nsg_mandated {
+        recommendations.push(String::from(
+            "Subnet NSG requirement detected; deployment automatically attaches a minimal tagged NSG (or pass --subnet-nsg-id for a corporate NSG).",
+        ));
+        recommendations_ko.push(String::from(
+            "서브넷 NSG 필수 정책이 감지되었습니다. 배포 시 태그가 포함된 최소 허용 NSG를 자동 연결합니다(사내 NSG 사용 시 --subnet-nsg-id 지정).",
+        ));
+    }
+    if https_ingress_only_mandated {
+        recommendations.push(String::from(
+            "HTTPS/TLS-only policy detected; Container Apps enforce allowInsecure=false and PostgreSQL pins TLS 1.2.",
+        ));
+        recommendations_ko.push(String::from(
+            "HTTPS/TLS 강제 정책이 감지되었습니다. Container Apps allowInsecure=false 및 PostgreSQL TLS 1.2가 적용됩니다.",
         ));
     }
     if allowed_locations_restricted {
@@ -297,10 +456,10 @@ pub fn inspect_policy_assignments_from_json(raw: &Value) -> ReadOnlyPolicyInspec
             let tag_list: Vec<String> = required_tags_set.iter().cloned().collect();
             let joined = tag_list.join(", ");
             recommendations.push(format!(
-                "Required Azure tag policy detected ({joined}); enter matching key=value tags in Step 2 (Resource tags) before deployment."
+                "Required Azure tag policy detected ({joined}); enter matching key=value tags in Step 2 (Resource tags) before deployment (note: AKS managed MC_* node RG may require policy exemption)."
             ));
             recommendations_ko.push(format!(
-                "필수 Azure 태그 정책이 감지되었습니다 ({joined}). 배포 전 2단계 '리소스 태그'에 key=value 형식으로 입력하세요."
+                "필수 Azure 태그 정책이 감지되었습니다 ({joined}). 배포 전 2단계 '리소스 태그'에 key=value 형식으로 입력하세요(참고: AKS 관리형 MC_* 노드 RG는 별도 정책 예외가 필요할 수 있음)."
             ));
         }
     }
@@ -310,6 +469,12 @@ pub fn inspect_policy_assignments_from_json(raw: &Value) -> ReadOnlyPolicyInspec
         total_assignments_scanned: items.len(),
         public_network_access_restricted: public_net_restricted,
         shared_key_or_dataplane_restricted: shared_key_restricted,
+        https_only_storage_mandated,
+        storage_default_deny_mandated,
+        local_auth_disabled_mandated,
+        subnet_nsg_mandated,
+        https_ingress_only_mandated,
+        aks_local_accounts_disabled,
         allowed_locations_restricted,
         allowed_locations: allowed_locations_set.into_iter().collect(),
         private_endpoint_mandated,
@@ -322,12 +487,10 @@ pub fn inspect_policy_assignments_from_json(raw: &Value) -> ReadOnlyPolicyInspec
     }
 }
 
-/// Runs a bounded, strictly read-only `az policy assignment list` probe against the target
-/// subscription (and optional resource group). Never creates or modifies any Azure resource.
-pub async fn probe_readonly_policy_assignments(
+async fn run_policy_assignment_list(
     subscription_id: &str,
     resource_group: Option<&str>,
-) -> ReadOnlyPolicyInspection {
+) -> Result<Value, String> {
     let mut args = vec![
         String::from("policy"),
         String::from("assignment"),
@@ -357,27 +520,69 @@ pub async fn probe_readonly_policy_assignments(
     .await
     {
         Ok(Ok(out)) => out,
-        Ok(Err(err)) => {
-            return ReadOnlyPolicyInspection::not_measured(&format!("az_policy_exec_error: {err}"));
-        }
-        Err(_) => {
-            return ReadOnlyPolicyInspection::not_measured("az_policy_probe_timeout");
-        }
+        Ok(Err(err)) => return Err(format!("az_policy_exec_error: {err}")),
+        Err(_) => return Err(String::from("az_policy_probe_timeout")),
     };
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        let reason = if stderr.contains("AuthorizationFailed") || stderr.contains("403") {
-            "policy_assignments_read_forbidden"
-        } else {
-            "az_policy_assignment_list_failed"
-        };
-        return ReadOnlyPolicyInspection::not_measured(reason);
+        if stderr.contains("AuthorizationFailed") || stderr.contains("403") {
+            return Err(String::from("policy_assignments_read_forbidden"));
+        }
+        return Err(String::from("az_policy_assignment_list_failed"));
     }
 
-    match serde_json::from_slice::<Value>(&output.stdout) {
+    serde_json::from_slice::<Value>(&output.stdout)
+        .map_err(|_| String::from("az_policy_json_parse_failed"))
+}
+
+/// Runs a bounded, strictly read-only `az policy assignment list` probe against the target
+/// subscription (and optional resource group). Never creates or modifies any Azure resource.
+/// If an RG-scoped query fails (e.g., target RG does not exist yet), falls back to subscription scope.
+pub async fn probe_readonly_policy_assignments(
+    subscription_id: &str,
+    resource_group: Option<&str>,
+) -> ReadOnlyPolicyInspection {
+    let clean_rg = resource_group.map(str::trim).filter(|s| !s.is_empty());
+    match run_policy_assignment_list(subscription_id, clean_rg).await {
         Ok(val) => inspect_policy_assignments_from_json(&val),
-        Err(_) => ReadOnlyPolicyInspection::not_measured("az_policy_json_parse_failed"),
+        Err(err) if clean_rg.is_some() && err != "policy_assignments_read_forbidden" => {
+            match run_policy_assignment_list(subscription_id, None).await {
+                Ok(val) => inspect_policy_assignments_from_json(&val),
+                Err(sub_err) => ReadOnlyPolicyInspection::not_measured(&sub_err),
+            }
+        }
+        Err(err) => ReadOnlyPolicyInspection::not_measured(&err),
+    }
+}
+
+/// Applies deterministic, zero-surprise Azure Policy CLI overrides derived from the
+/// read-only policy preflight scan when deploying `deploy-console-azure.sh`.
+pub fn apply_policy_inspection_argv_overrides(
+    argv: &mut Vec<String>,
+    runtime_platform: &str,
+    database_placement: &str,
+    policy: Option<&ReadOnlyPolicyInspection>,
+) {
+    let Some(pol) = policy else {
+        return;
+    };
+    if pol.status != "measured" {
+        return;
+    }
+    if pol.https_only_storage_mandated
+        && runtime_platform == "container-apps"
+        && matches!(database_placement, "postgres-aca" | "self-hosted")
+        && !argv.iter().any(|a| a == "--storage-type")
+    {
+        argv.push(String::from("--storage-type"));
+        argv.push(String::from("AzureFile"));
+    }
+    if pol.aks_local_accounts_disabled
+        && runtime_platform == "aks"
+        && !argv.iter().any(|a| a == "--aks-disable-local-accounts")
+    {
+        argv.push(String::from("--aks-disable-local-accounts"));
     }
 }
 
@@ -463,5 +668,70 @@ mod tests {
         assert_eq!(report.required_tags, vec!["env", "service"]);
         assert!(report.recommendations.iter().any(|r| r.contains("env, service")));
         assert!(report.recommendations_ko.iter().any(|r| r.contains("env, service")));
+    }
+
+    #[test]
+    fn readonly_policy_inspector_detects_builtin_guids_and_multi_category_initiatives() {
+        let raw = json!([
+            {
+                "name": "corp-lz-initiative",
+                "displayName": "Enterprise Landing Zone Public Network Access & Tag Initiative",
+                "enforcementMode": "Default",
+                "scope": "/subscriptions/00000000-0000-0000-0000-000000000001",
+                "parameters": {
+                    "tagName": { "value": "costcenter" },
+                    "effect": { "value": "Deny" }
+                }
+            },
+            {
+                "name": "guid-only-https-storage",
+                "displayName": "AZ-SEC-001",
+                "policyDefinitionId": "/providers/Microsoft.Authorization/policyDefinitions/404c3081-a854-4457-ae30-26a93ef643f9",
+                "enforcementMode": "Default",
+                "scope": "/subscriptions/00000000-0000-0000-0000-000000000001",
+                "parameters": { "effect": { "value": "Deny" } }
+            },
+            {
+                "name": "guid-only-subnet-nsg",
+                "displayName": "AZ-NET-002",
+                "policyDefinitionId": "/providers/Microsoft.Authorization/policyDefinitions/e71308d3-144b-4262-b144-efdc3cc90517",
+                "enforcementMode": "Default",
+                "scope": "/subscriptions/00000000-0000-0000-0000-000000000001"
+            },
+            {
+                "name": "guid-only-aks-local-accounts",
+                "displayName": "AZ-AKS-003",
+                "policyDefinitionId": "/providers/Microsoft.Authorization/policyDefinitions/1a5b4dca-0b6f-4cf5-907c-56316bc1bf3d",
+                "enforcementMode": "Default",
+                "scope": "/subscriptions/00000000-0000-0000-0000-000000000001"
+            },
+            {
+                "name": "disabled-effect-assignment",
+                "displayName": "Storage defaultAction Deny (disabled)",
+                "policyDefinitionId": "/providers/Microsoft.Authorization/policyDefinitions/2a1a9cdf-e04d-429a-8416-3bfb72a1b26f",
+                "enforcementMode": "Default",
+                "scope": "/subscriptions/00000000-0000-0000-0000-000000000001",
+                "parameters": { "effect": { "value": "Disabled" } }
+            }
+        ]);
+        let report = inspect_policy_assignments_from_json(&raw);
+        assert_eq!(report.status, "measured");
+        assert!(report.public_network_access_restricted);
+        assert!(report.tag_or_naming_restricted);
+        assert_eq!(report.required_tags, vec!["costcenter"]);
+        assert!(report.https_only_storage_mandated);
+        assert!(report.subnet_nsg_mandated);
+        assert!(report.aks_local_accounts_disabled);
+        assert!(report.local_auth_disabled_mandated);
+        assert!(!report.storage_default_deny_mandated, "Disabled effect assignment must be skipped");
+        assert!(report.has_any_constraint());
+        assert_eq!(
+            report
+                .constraints
+                .iter()
+                .find(|c| c.assignment_name == "guid-only-https-storage")
+                .and_then(|c| c.effect.as_deref()),
+            Some("Deny")
+        );
     }
 }

@@ -965,10 +965,15 @@ pub async fn probe_azure_bootstrap_permissions_for_target(
             Vec::new(),
         ),
     };
+    let policy_probe_rg = probed_rg_out.as_deref().or_else(|| {
+        target_resource_group
+            .map(str::trim)
+            .filter(|s| is_safe_rg_for_arm_url(s))
+    });
     let policy_inspection = Some(
         crate::hub_bootstrap_policy_inspector::probe_readonly_policy_assignments(
             subscription_id,
-            probed_rg_out.as_deref(),
+            policy_probe_rg,
         )
         .await,
     );
