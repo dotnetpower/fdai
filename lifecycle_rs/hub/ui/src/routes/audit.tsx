@@ -42,6 +42,15 @@ function formatAuditAction(action: string, locale: "en" | "ko"): string {
   return spaced.charAt(0).toUpperCase() + spaced.slice(1);
 }
 
+function isSyntheticAuditScope(installationId: string): boolean {
+  const normalized = installationId.trim().toLowerCase();
+  return (
+    normalized === "hub" ||
+    normalized === "bootstrap-local" ||
+    normalized.startsWith("bootstrap-")
+  );
+}
+
 export function AuditPage() {
   const [locale] = useHubLocale();
   const [installationFilter, setInstallationFilter] = useState("");
@@ -175,7 +184,7 @@ export function AuditPage() {
                           <span>{formatAuditAction(record.action, locale)}</span>
                         </td>
                         <td>
-                          {record.installation_id === "hub" ? (
+                          {isSyntheticAuditScope(record.installation_id) ? (
                             <span class="mono soft">{record.installation_id}</span>
                           ) : (
                             <Link href={installationPath(record.installation_id)}>
@@ -183,7 +192,7 @@ export function AuditPage() {
                             </Link>
                           )}
                         </td>
-                        <td class="mono inventory-value">{record.subject}</td>
+                        <td class="mono inventory-value" style={{ whiteSpace: "nowrap" }}>{record.subject}</td>
                         <td class="mono inventory-value" title={record.record_hash}>
                           <div class="lc-hash-cell">
                             <span>{record.record_hash.slice(0, 16)}...</span>

@@ -80,6 +80,44 @@ fn sync_hub_entra_updates_workstation_session_on_account_switch_and_preserves_ms
         None,
     );
     assert_eq!(tel_fallback["operator_user"], "msal-admin@example.com");
+
+    // VM Managed Identity must NEVER overwrite human Entra ID operator session
+    let uami_acct = json!({
+        "id": "sub-mi",
+        "name": "VM Sub",
+        "tenant_id": "22222222-2222-2222-2222-222222222222",
+        "user": "userAssignedIdentity",
+        "is_managed_identity": true,
+        "assigned_identity_info": "MSI@50342",
+        "state": "Enabled",
+    });
+    sync_hub_entra_from_account(&hub, &uami_acct);
+    assert_eq!(
+        hub.entra_session
+            .read()
+            .ok()
+            .and_then(|g| g.as_ref().map(|s| s.principal.clone()))
+            .as_deref(),
+        Some("msal-admin@example.com")
+    );
+    let tel_uami = build_bootstrap_telemetry_with_permissions(
+        Some("msal-admin@example.com"),
+        Some("entra-msal-pkce"),
+        &[uami_acct.clone()],
+        "container-apps",
+        "koreacentral",
+        None,
+    );
+    assert_eq!(tel_uami["is_managed_identity"], true);
+    assert_eq!(tel_uami["azure_account_type"], "managed_identity");
+    assert_eq!(tel_uami["operator_user"], "msal-admin@example.com");
+
+    // When no human Entra session exists, UAMI must leave hub.entra_session empty
+    if let Ok(mut g) = hub.entra_session.write() {
+        *g = None;
+    }
+    sync_hub_entra_from_account(&hub, &uami_acct);
+    assert!(hub.entra_session.read().ok().and_then(|g| g.clone()).is_none());
 }
 
 #[test]
@@ -684,4 +722,24 @@ fn enterprise_azure_policy_hardening_guards_and_classifiers() {
         Some(&pol),
     );
     assert!(aks_argv.iter().any(|a| a == "--aks-disable-local-accounts"));
+}
+
+#[test]
+fn classify_bootstrap_failure_maps_aca_unable_to_pull_image_without_quota_false_positive() {
+    let log = "\
+[deploy-console-azure] Creating Azure Files share (az storage share-rm create --quota 32 --enabled-protocols SMB)\n\
+[deploy-console-azure] Applying Log Analytics daily cap (--law-daily-quota-gb 1)\n\
+ERROR: Bad Request({\"error\":{\"code\":\"InvalidParameterValueInContainerTemplate\",\"message\":\"Field 'template.containers.hictest2-fdai-caj-mig-poc.image' is invalid with details: 'Invalid value: \\\"hictest2fdaipocacr.azurecr.io/fdai-pg-migrator:0.5.6\\\": unable to pull image using Managed identity /subscriptions/s/resourcegroups/rg/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-console for registry hictest2fdaipocacr.azurecr.io';.\"}})";
+    let diag = classify_bootstrap_failure(log);
+    assert_eq!(diag.category, "acr_pull_rbac_propagation");
+    assert!(diag.retryable);
+    assert!(diag.remediation_ko.contains("ACR"));
+
+    let real_quota = classify_bootstrap_failure(
+        "ERROR: Operation results in exceeding quota limits of Core. Maximum allowed: 4",
+    );
+    assert_eq!(real_quota.category, "quota_or_sku_unavailable");
+
+    let sku_err = classify_bootstrap_failure("ERROR: SkuNotAvailable in koreacentral");
+    assert_eq!(sku_err.category, "quota_or_sku_unavailable");
 }

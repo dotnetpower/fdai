@@ -2,12 +2,21 @@
 //! identity-key discrimination, and zero-Graph ARM JWT `oid` extraction.
 
 use crate::hub_bootstrap_exec::redact_log_secrets;
+use crate::hub_state::{format_unix_rfc3339, now_unix_secs, ActiveEntraSession, LifecycleHubState};
 use serde_json::Value;
 use std::process::Stdio;
 use std::time::Duration;
 use tokio::process::Command;
 
 const AZ_IDENTITY_PROBE_TIMEOUT_SECS: u64 = 12;
+
+#[must_use]
+pub fn is_managed_identity_principal(principal: &str) -> bool {
+    let trimmed = principal.trim();
+    trimmed.eq_ignore_ascii_case("userAssignedIdentity")
+        || trimmed.eq_ignore_ascii_case("systemAssignedIdentity")
+        || (trimmed.len() >= 4 && trimmed[..4].eq_ignore_ascii_case("msi@"))
+}
 
 #[must_use]
 pub fn is_managed_identity_account(account: &Value) -> bool {
@@ -23,15 +32,53 @@ pub fn is_managed_identity_account(account: &Value) -> bool {
         .and_then(Value::as_str)
         .unwrap_or("")
         .trim();
-    if user.eq_ignore_ascii_case("userAssignedIdentity")
-        || user.eq_ignore_ascii_case("systemAssignedIdentity")
-    {
+    if is_managed_identity_principal(user) {
         return true;
     }
     account
         .get("assigned_identity_info")
         .and_then(Value::as_str)
         .is_some_and(|s| !s.trim().is_empty())
+}
+
+pub fn sync_hub_entra_from_account(hub: &LifecycleHubState, account: &Value) {
+    let user = account.get("user").and_then(Value::as_str).unwrap_or("").trim();
+    let tid = account.get("tenant_id").and_then(Value::as_str).unwrap_or("").trim();
+    if user.is_empty() {
+        return;
+    }
+    if is_managed_identity_account(account) || is_managed_identity_principal(user) {
+        // VM Managed Identity is a machine deployment credential, never a human Entra ID
+        // operator session. Preserve any explicit human Entra ID session and clear any stale
+        // workstation session that was previously populated with a managed-identity literal.
+        if let Ok(mut guard) = hub.entra_session.write() {
+            if guard.as_ref().is_some_and(|existing| {
+                existing.auth_method == "entra-workstation"
+                    && is_managed_identity_principal(&existing.principal)
+            }) {
+                *guard = None;
+            }
+        }
+        return;
+    }
+    if let Ok(mut guard) = hub.entra_session.write() {
+        let should_sync = guard.as_ref().is_none_or(|existing| {
+            existing.auth_method == "entra-workstation"
+                && (!existing.principal.eq_ignore_ascii_case(user)
+                    || (!tid.is_empty() && !existing.tenant_id.eq_ignore_ascii_case(tid)))
+        });
+        if should_sync {
+            let sub_name = account.get("name").and_then(Value::as_str).unwrap_or("").trim();
+            let display = if sub_name.is_empty() { user.to_string() } else { format!("{user} ({sub_name})") };
+            *guard = Some(ActiveEntraSession {
+                principal: user.to_string(),
+                display_name: display,
+                tenant_id: if tid.is_empty() { String::from("00000000-0000-0000-0000-000000000000") } else { tid.to_string() },
+                auth_method: String::from("entra-workstation"),
+                signed_in_at: format_unix_rfc3339(now_unix_secs()),
+            });
+        }
+    }
 }
 
 /// Returns a distinct identity key per Azure CLI account so switching between

@@ -12,7 +12,7 @@
   let destroyed = false;
   const en = {
     skip: "Skip to setup", backToHub: "← Installations", local: "Local setup", language: "Language", eyebrow: "INSTALLATION",
-    title: "Set up FDAI in Azure",
+    title: "FDAI Setup Wizard",
     intro: "Connect Azure, choose ACA or AKS, and deploy FDAI Console with reviewed launcher defaults.",
     standalone: "This local Hub starts without an FDAI Runtime or PostgreSQL.",
     stepConnect: "Connect Azure", stepTarget: "Choose target", stepReview: "Review & apply", stepReady: "Ready",
@@ -21,6 +21,22 @@
     errorCode: "Error code", account: "Connect Azure",
     accountConnectedBadge: "Connected",
     switchAccount: "Switch account",
+    authModeLabel: "Azure sign-in method (Deployment identity)",
+    authModeAria: "Azure sign-in method",
+    authModeUserTitle: "User Entra ID sign-in",
+    authModeUserTag: "Recommended · Workstation",
+    authModeUserDesc: "Sign in via browser or SSH device code. Your user account is automatically assigned as the initial FDAI Console Owner.",
+    authModeUamiTitle: "VM Managed Identity (UAMI)",
+    authModeUamiTag: "Azure VM",
+    authModeUamiDesc: "For Azure VMs where interactive az login is blocked. Machine identity handles Azure provisioning; specify a human Console Owner in Step 2.",
+    uamiGuidanceTitle: "UAMI vs. User Entra ID checklist",
+    uamiGuidanceBody: "VM Managed Identity is a machine identity for Azure resource deployment, not a human Entra ID login. In Step 2, enter an Initial Console Owner (Entra email or Object ID), and prepare either a pre-provisioned Entra App ID or a 1-time Entra admin CLI handoff.",
+    loginUami: "Connect with VM Managed Identity",
+    workingReadonlyNotice: "Deployment is actively running. You are viewing this step in read-only mode.",
+    workingReturnProgress: "Return to live progress →",
+    navInspectConfig: "Inspect target settings (read-only)",
+    navReturnProgress: "Return to live progress",
+    permStagesPassedHeading: "✓ Identity & Entra stages completed",
     loginHelp: "Microsoft browser sign-in opens on this machine. The active Azure CLI subscription becomes the read-only deployment target.",
     loginHelpConnected: "Signed in with your active Azure CLI subscription. Proceed to Step 2 below, or switch to another account or tenant.",
     signInOptions: "Sign-in options",
@@ -250,11 +266,27 @@
     toolchainAria: "Local CLI toolchain", logLevelFilterAria: "Log level filter", wizardNavAria: "Wizard step navigation", modalSafeCloseNote: "Closing this window never cancels an active Azure deployment.",
   };
   const ko = {
-    skip: "설정으로 이동", backToHub: "← 설치 환경", local: "로컬 설치 설정", language: "언어", eyebrow: "설치",
-    title: "Azure에 FDAI 설치",
+    skip: "설정으로 이동", backToHub: "← 설치 현황", local: "로컬 설치 설정", language: "언어", eyebrow: "설치",
+    title: "FDAI 설치 마법사",
     intro: "Azure를 연결하고 ACA 또는 AKS를 선택한 다음, 검토된 시작 기본값으로 FDAI Console을 배포하세요.",
     standalone: "이 로컬 Hub는 FDAI Runtime이나 PostgreSQL 없이 시작됩니다.",
     stepConnect: "Azure 연결", stepTarget: "설치 대상 선택", stepReview: "계획 검토 및 실행", stepReady: "설치 완료",
+    authModeLabel: "Azure 연결 방식 (배포 실행 신원)",
+    authModeAria: "Azure 연결 방식",
+    authModeUserTitle: "사용자 Entra ID 로그인",
+    authModeUserTag: "권장 · PC / 대화형",
+    authModeUserDesc: "브라우저 또는 SSH 디바이스 코드로 로그인합니다. 로그인한 계정에 초기 FDAI Console 관리자(Owner) 권한이 자동 부여됩니다.",
+    authModeUamiTitle: "VM 관리 ID (UAMI)",
+    authModeUamiTag: "Azure VM 전용",
+    authModeUamiDesc: "대화형 az login이 정책으로 차단된 Azure VM 환경용입니다. VM 머신 ID로 리소스를 배포하며, 2단계에서 사람 Console 관리자를 지정합니다.",
+    uamiGuidanceTitle: "UAMI와 사용자 Entra ID 구분 안내",
+    uamiGuidanceBody: "VM 관리 ID(UAMI)는 Azure 리소스 배포용 머신 신원이며, 사람 Entra ID 로그인이 아닙니다. 2단계에서 초기 Console 관리자(Owner) 이메일 또는 Object ID를 입력하고, 권한 분리 환경이라면 사전 등록 Entra App ID 입력 또는 Entra 관리자 1회 CLI 핸드오프를 준비하세요.",
+    loginUami: "VM 관리 ID(UAMI)로 연결",
+    workingReadonlyNotice: "현재 FDAI 배포가 실시간으로 진행 중입니다. 이 단계는 읽기 전용으로 확인할 수 있습니다.",
+    workingReturnProgress: "진행 화면으로 돌아가기 →",
+    navInspectConfig: "설정 요약 보기 (읽기 전용)",
+    navReturnProgress: "진행 화면으로 돌아가기",
+    permStagesPassedHeading: "✓ 권한 · Entra 단계 완료됨",
     railEdition: "에디션",
     editionLabel: "Console 에디션",
     releaseVersionLabel: "설치 버전 (Release)",
@@ -640,7 +672,76 @@
   }
   let status = null, csrf = "", connected = false, pending = false, loading = false;
   let authenticating = false, sessionVersion = 0, statusTask = null;
-  let timer = null, observedAt = null, reviewKey = "", accountKey = "", noticeKey = "", noticeDetail = "";
+  let timer = null, liveTickerTimer = null, observedAt = null, reviewKey = "", accountKey = "", noticeKey = "", noticeDetail = "";
+  let baseElapsedSeconds = null, baseElapsedObservedMs = 0, userPickedAuthMode = false;
+  function isManagedIdentityPrincipal(principal) {
+    const p = typeof principal === "string" ? principal.trim() : "";
+    if (!p) return false;
+    return p.toLowerCase() === "userassignedidentity" ||
+      p.toLowerCase() === "systemassignedidentity" ||
+      p.toLowerCase().startsWith("msi@");
+  }
+  function isManagedIdentityAccount(account) {
+    if (!account || typeof account !== "object") return false;
+    if (account.is_managed_identity === true) return true;
+    if (isManagedIdentityPrincipal(account.user)) return true;
+    return typeof account.assigned_identity_info === "string" && account.assigned_identity_info.trim().length > 0;
+  }
+  function formatAzureIdentityLabel(account, userStr) {
+    const rawUser = typeof userStr === "string" ? userStr.trim() : "";
+    if (isManagedIdentityAccount(account) || isManagedIdentityPrincipal(rawUser)) {
+      const miInfo = typeof account?.assigned_identity_info === "string" ? account.assigned_identity_info.trim() : "";
+      const base = locale === "ko" ? "VM 관리 ID (UAMI)" : "VM Managed Identity (UAMI)";
+      return miInfo && !miInfo.toLowerCase().startsWith("msi@") ? `${base} (${miInfo})` : base;
+    }
+    return rawUser;
+  }
+  function parseDurationToSeconds(str) {
+    if (typeof str !== "string" || !str.trim()) return null;
+    const h = str.match(/(\d+)\s*h/i);
+    const m = str.match(/(\d+)\s*m(?!s)/i);
+    const s = str.match(/(\d+)\s*s/i);
+    if (!h && !m && !s) return null;
+    return (h ? Number(h[1]) * 3600 : 0) + (m ? Number(m[1]) * 60 : 0) + (s ? Number(s[1]) : 0);
+  }
+  function formatDurationSeconds(totalSecs) {
+    const secs = Math.max(0, Math.floor(totalSecs));
+    const hrs = Math.floor(secs / 3600);
+    const mins = Math.floor((secs % 3600) / 60);
+    const rem = secs % 60;
+    if (hrs > 0) return `${hrs}h ${mins}m ${rem}s`;
+    if (mins > 0) return `${mins}m ${rem}s`;
+    return `${rem}s`;
+  }
+  function updateLiveIndicators() {
+    const working = connected && status?.phase === "working";
+    const hb = $("live-heartbeat");
+    if (hb) {
+      hb.hidden = !working;
+      if (working) {
+        const agoSec = observedAt ? Math.max(0, Math.floor((Date.now() - observedAt.getTime()) / 1000)) : 0;
+        const hbText = locale === "ko"
+          ? (agoSec <= 1 ? "실시간 진행 중 · 방금 갱신" : `실시간 진행 중 · ${agoSec}초 전 갱신`)
+          : (agoSec <= 1 ? "Live · just updated" : `Live · updated ${agoSec}s ago`);
+        setText("live-heartbeat-text", hbText);
+      }
+    }
+    if (working && baseElapsedSeconds !== null && baseElapsedObservedMs > 0) {
+      const delta = Math.max(0, Math.floor((Date.now() - baseElapsedObservedMs) / 1000));
+      const liveStr = formatDurationSeconds(baseElapsedSeconds + delta);
+      setText("fact-elapsed", locale === "ko" ? `총 소요 ${liveStr}` : `elapsed ${liveStr}`);
+    }
+  }
+  function syncLiveTicker() {
+    const shouldRun = !destroyed && connected && status?.phase === "working" && !document.hidden;
+    if (shouldRun && !liveTickerTimer) {
+      liveTickerTimer = setInterval(updateLiveIndicators, 1000);
+    } else if (!shouldRun && liveTickerTimer) {
+      clearInterval(liveTickerTimer);
+      liveTickerTimer = null;
+    }
+    updateLiveIndicators();
+  }
   const text = key => (locale === "ko" && ko[key]) || en[key] || en.requestFailed;
   const koMessages = {
     "Select runtime (AKS or ACA) and same-region PostgreSQL placement (Managed or Self-hosted) to review an exact deployment plan.": "런타임(AKS 또는 ACA)과 동일 리전 PostgreSQL 배치(관리형 또는 자체 호스팅)를 선택하면 정확한 배포 계획을 검토할 수 있습니다.",
@@ -953,10 +1054,11 @@
           : Math.min(Math.max(0, total - 1), Math.max(0, lastDone + 1));
       }
       const completedCount = states.filter(s => s === "completed" || s === "skipped" || s === "repaired").length;
-      const activeCount = states.filter(s => s === "active" || s === "waiting" || s === "failed" || s === "blocked").length;
-      const queuedCount = total - completedCount - activeCount;
+      const failedCount = states.filter(s => s === "failed" || s === "blocked").length;
+      const activeCount = states.filter(s => s === "active" || s === "waiting").length;
+      const queuedCount = Math.max(0, total - completedCount - failedCount - activeCount);
       const elapsed = exec.started_at ? formatElapsedBetween(exec.started_at, exec.finished_at) : "";
-      return { catalog, timings, isDynamic: true, currentIdx, completedCount, activeCount, queuedCount, elapsed, states };
+      return { catalog, timings, isDynamic: true, currentIdx, completedCount, activeCount, failedCount, queuedCount, elapsed, states };
     }
 
     if (phase === "ready" && status?.deployment_ready) {
@@ -967,6 +1069,7 @@
         currentIdx: Math.max(0, total - 1),
         completedCount: total,
         activeCount: 0,
+        failedCount: 0,
         queuedCount: 0,
         elapsed: "",
         states: catalog.map(() => "completed"),
@@ -980,6 +1083,7 @@
       currentIdx: -1,
       completedCount: 0,
       activeCount: 0,
+      failedCount: 0,
       queuedCount: total,
       elapsed: "",
       states,
@@ -2636,18 +2740,38 @@
     }
     const opPill = $("operator-pill");
     if (opPill) {
-      const user = tel?.operator_user || status?.entra_session?.principal || account?.user || "";
-      opPill.hidden = !user;
-      if (user) {
-        setText("operator-user", user);
+      const humanEntra = status?.entra_session?.principal && !isManagedIdentityPrincipal(status.entra_session.principal)
+        ? status.entra_session.principal.trim()
+        : "";
+      const accountIsMi = isManagedIdentityAccount(account) || tel?.is_managed_identity === true;
+      const rawUser = humanEntra || tel?.operator_user || account?.user || "";
+      const pillIsMi = !humanEntra && (accountIsMi || isManagedIdentityPrincipal(rawUser));
+      const displayUser = pillIsMi ? formatAzureIdentityLabel(account, rawUser) : rawUser;
+      opPill.hidden = !displayUser;
+      opPill.dataset.identityKind = pillIsMi ? "uami" : "user";
+      if (displayUser) {
+        setText("operator-user", displayUser);
         const opUser = $("operator-user");
-        if (opUser) opUser.title = user;
-        const initials = user.slice(0, 2).toUpperCase();
+        if (opUser) {
+          opUser.title = pillIsMi
+            ? (locale === "ko"
+              ? "Azure 리소스 배포용 VM 관리 ID(UAMI)입니다. 사람 Entra ID 운영자 로그인과 별개입니다."
+              : "Azure VM Managed Identity (UAMI) used for resource provisioning, distinct from human Entra ID operator sign-in.")
+            : displayUser;
+        }
+        const initials = pillIsMi ? "MI" : displayUser.slice(0, 2).toUpperCase();
         setText("operator-avatar", initials);
       }
     }
     syncExecutionModeUi();
     const perms = tel?.permissions || null;
+    const progNow = resolveStageProgress();
+    const runActiveOrReady = progNow.currentIdx >= 0 || (status?.phase === "ready" && status?.deployment_ready);
+    const entraPhaseCompleted = Boolean(
+      runActiveOrReady &&
+      progNow.catalog.length >= 8 &&
+      [2, 3, 4].every(idx => ["completed", "skipped", "repaired"].includes(progNow.states[idx]))
+    );
     const permissionState = (id, state, customLabel = null) => {
       const node = $(id);
       if (!node) return;
@@ -2666,7 +2790,7 @@
         setText(id, text("permStateReady"));
       }
     };
-    const isSplitMode = Boolean(perms && perms.split_privilege_mode);
+    const isSplitMode = Boolean(perms && perms.split_privilege_mode) && !entraPhaseCompleted;
     const allPermissionsVerified = Boolean(
       perms && (
         perms.verified ||
@@ -2678,36 +2802,42 @@
         )
       )
     );
-    const connectedUser = account?.user || tel?.operator_user || status?.entra_session?.principal || "";
-    const accountConnected = Boolean(connectedUser || account);
+    const connectedUserRaw = account?.user || tel?.operator_user || status?.entra_session?.principal || "";
+    const connectedUser = formatAzureIdentityLabel(account, connectedUserRaw);
+    const accountConnected = Boolean(connectedUserRaw || account);
     if ($("perm-strip")) {
       $("perm-strip").dataset.connected = String(accountConnected);
-      $("perm-strip").dataset.verified = String(allPermissionsVerified);
+      $("perm-strip").dataset.verified = String(allPermissionsVerified || entraPhaseCompleted);
       $("perm-strip").dataset.split = String(isSplitMode);
     }
     if ($("perm-heading")) {
-      $("perm-heading").dataset.verified = String(allPermissionsVerified);
+      $("perm-heading").dataset.verified = String(allPermissionsVerified || entraPhaseCompleted);
       const headingKey = allPermissionsVerified
         ? "permVerified"
-        : (isSplitMode ? "permSplitBadge" : (accountConnected ? "permConnected" : "permRequired"));
+        : (entraPhaseCompleted
+          ? "permStagesPassedHeading"
+          : (isSplitMode ? "permSplitBadge" : (accountConnected ? "permConnected" : "permRequired")));
       $("perm-heading").dataset.i18n = headingKey;
       setText("perm-heading", text(headingKey));
     }
     const preEntraAppConfigured = Boolean(status?.guided_profile?.console_entra_app_id);
     permissionState(
       "perm-sub-state",
-      perms?.verified ? "verified" : (perms?.subscription_role || "ready"),
+      perms?.verified || entraPhaseCompleted ? "verified" : (perms?.subscription_role || "ready"),
     );
     permissionState(
       "perm-uami-state",
-      perms?.verified ? "verified" : (perms?.rbac_delegation === "handoff_required" ? "handoff" : (perms?.rbac_delegation || "ready")),
+      perms?.verified || entraPhaseCompleted ? "verified" : (perms?.rbac_delegation === "handoff_required" ? "handoff" : (perms?.rbac_delegation || "ready")),
+      entraPhaseCompleted ? (locale === "ko" ? "✓ 단계 완료" : "✓ Stage done") : null,
     );
     permissionState(
       "perm-entra-state",
-      preEntraAppConfigured
+      preEntraAppConfigured || entraPhaseCompleted
         ? "verified"
         : (perms?.verified ? "verified" : (perms?.entra_directory === "handoff_required" ? "handoff" : (perms?.entra_directory || "ready"))),
-      preEntraAppConfigured ? (locale === "ko" ? "✓ 사전 App ID 지정됨" : "✓ Pre-provisioned App ID") : null,
+      entraPhaseCompleted
+        ? (locale === "ko" ? "✓ 단계 완료" : "✓ Stage done")
+        : (preEntraAppConfigured ? (locale === "ko" ? "✓ 사전 App ID 지정됨" : "✓ Pre-provisioned App ID") : null),
     );
     const totalRp = perms?.total_providers || 12;
     const regRp = perms?.registered_providers || 0;
@@ -2724,7 +2854,18 @@
         : null,
     );
     if ($("perm-summary-text")) {
-      if (allPermissionsVerified && connectedUser) {
+      if (entraPhaseCompleted && connectedUser) {
+        const curStageObj = progNow.catalog[Math.max(0, progNow.currentIdx)] || progNow.catalog[0];
+        const curStageLabel = curStageObj ? (locale === "ko" ? curStageObj.koTitle : curStageObj.enTitle) : "";
+        const isStopped = ["failed", "blocked", "interrupted"].includes(status?.phase);
+        setText("perm-summary-text", isStopped
+          ? (locale === "ko"
+              ? `${connectedUser} · 권한·DB·Entra 단계는 완료됨${curStageLabel ? ` ('${curStageLabel}' 단계에서 중단)` : ""}`
+              : `${connectedUser} · Identity, DB & Entra stages completed${curStageLabel ? ` (stopped at '${curStageLabel}')` : ""}`)
+          : (locale === "ko"
+              ? `${connectedUser} · 권한·DB·Entra 단계가 완료되어 ${curStageLabel ? `'${curStageLabel}' 단계를` : "후속 단계를"} 진행 중입니다`
+              : `${connectedUser} · Identity, DB & Entra stages completed; running ${curStageLabel || "remaining deployment stages"}`));
+      } else if (allPermissionsVerified && connectedUser) {
         setText("perm-summary-text", locale === "ko"
           ? `${connectedUser} · 구독 RBAC · UAMI 위임 · Entra ID 앱 · ${regRp}/${totalRp} RP 확인 완료`
           : `${connectedUser} · Subscription RBAC · UAMI delegation · Entra ID app · ${regRp}/${totalRp} RPs verified`);
@@ -2733,8 +2874,8 @@
         setText("perm-summary-text", probeDetail ? `${connectedUser} · ${probeDetail}` : connectedUser);
       } else if (connectedUser) {
         setText("perm-summary-text", locale === "ko"
-          ? `${connectedUser} 계정으로 연결됨 · 필요한 권한(RBAC · 필수 RP)은 배포 전 사전 점검에서 자동 확인됩니다`
-          : `Signed in as ${connectedUser} · Required RBAC and Resource Providers are verified automatically during preflight`);
+          ? `${connectedUser}으로 연결됨 · 필요한 권한(RBAC · 필수 RP)은 배포 전 사전 점검에서 자동 확인됩니다`
+          : `Connected via ${connectedUser} · Required RBAC and Resource Providers are verified automatically during preflight`);
       } else {
         setText("perm-summary-text", text("permSummaryDefault"));
       }
@@ -2792,29 +2933,61 @@
           setText("deploy-sub-meta", metaParts.join(" · "));
         }
         const meter = $("provision-meter");
+        const isWorkingMeter = status?.phase === "working";
         if (meter) {
           const isHandoffMeter = Boolean(status?.last_failure_diagnosis?.is_handoff || ["rbac_role_assignment_denied", "entra_app_permission_denied", "azure_provider_registration_denied", "azure_rg_creation_denied"].includes(status?.last_failure_diagnosis?.category));
-          meter.className = `provision-meter${isHandoffMeter ? " is-handoff" : (["failed", "blocked"].includes(status?.phase) ? " is-failed" : "")}${status?.phase === "ready" && status?.deployment_ready ? " is-done" : ""}`;
+          meter.className = `provision-meter${isWorkingMeter ? " is-working" : ""}${isHandoffMeter ? " is-handoff" : (["failed", "blocked"].includes(status?.phase) ? " is-failed" : "")}${status?.phase === "ready" && status?.deployment_ready ? " is-done" : ""}`;
           meter.setAttribute("aria-valuenow", String(pct));
         }
+        if ($("stage-live-spinner")) $("stage-live-spinner").hidden = !isWorkingMeter;
         const fill = $("stage-progress-fill");
-        if (fill) fill.dataset.completed = String(total > 0 ? Math.round((prog.completedCount / total) * 15) : 0);
+        if (fill) {
+          fill.dataset.completed = String(total > 0 ? Math.round((prog.completedCount / total) * 15) : 0);
+          const visualPct = total > 0
+            ? (isWorkingMeter && prog.activeCount > 0
+                ? Math.min(97, Math.max(6, ((prog.completedCount + 0.35) / total) * 100))
+                : Math.min(100, Math.max(pct > 0 ? 4 : 0, pct)))
+            : 4;
+          fill.style.width = `${visualPct.toFixed(1)}%`;
+        }
         $("fact-complete").replaceChildren();
         const cStrong = document.createElement("strong"); cStrong.textContent = String(prog.completedCount);
         $("fact-complete").append(cStrong, locale === "ko" ? " 완료" : " complete");
         $("fact-active").replaceChildren();
-        const aStrong = document.createElement("strong"); aStrong.textContent = String(prog.activeCount);
-        $("fact-active").append(aStrong, locale === "ko" ? (status?.phase === "review" ? " 승인 대기" : " 진행 중") : " active");
+        const isBlockedPhase = status?.phase === "blocked";
+        if (prog.failedCount > 0 && prog.activeCount === 0) {
+          const fStrong = document.createElement("strong"); fStrong.textContent = String(prog.failedCount);
+          $("fact-active").append(
+            fStrong,
+            locale === "ko"
+              ? (isBlockedPhase ? " 조치 필요" : " 실패")
+              : (isBlockedPhase ? " blocked" : " failed"),
+          );
+        } else {
+          const aStrong = document.createElement("strong"); aStrong.textContent = String(prog.activeCount);
+          $("fact-active").append(aStrong, locale === "ko" ? (status?.phase === "review" ? " 승인 대기" : " 진행 중") : " active");
+        }
         $("fact-queued").replaceChildren();
         const qStrong = document.createElement("strong"); qStrong.textContent = String(prog.queuedCount);
         $("fact-queued").append(qStrong, locale === "ko" ? " 남은 단계" : " remaining");
         const elapsedStr = tel?.total_duration || prog.elapsed;
+        baseElapsedSeconds = parseDurationToSeconds(elapsedStr);
+        baseElapsedObservedMs = observedAt ? observedAt.getTime() : Date.now();
         setText("fact-elapsed", elapsedStr ? (locale === "ko" ? `총 소요 ${elapsedStr}` : `elapsed ${elapsedStr}`) : "");
       }
     }
-    setText("stages-summary", locale === "ko"
-      ? `전체 ${total}단계 중 ${prog.completedCount}단계 완료 · ${prog.queuedCount}단계 남음`
-      : `${prog.completedCount} of ${total} stages completed · ${prog.queuedCount} remaining`);
+    const summaryText = prog.failedCount > 0
+      ? (locale === "ko"
+          ? `전체 ${total}단계 중 ${prog.completedCount}단계 완료 · ${prog.failedCount}단계 ${status?.phase === "blocked" ? "조치 필요" : "실패"} · ${prog.queuedCount}단계 남음`
+          : `${prog.completedCount} of ${total} stages completed · ${prog.failedCount} ${status?.phase === "blocked" ? "blocked" : "failed"} · ${prog.queuedCount} remaining`)
+      : prog.activeCount > 0
+        ? (locale === "ko"
+            ? `전체 ${total}단계 중 ${prog.completedCount}단계 완료 · ${prog.activeCount}단계 진행 중 · ${prog.queuedCount}단계 남음`
+            : `${prog.completedCount} of ${total} stages completed · ${prog.activeCount} active · ${prog.queuedCount} remaining`)
+        : (locale === "ko"
+            ? `전체 ${total}단계 중 ${prog.completedCount}단계 완료 · ${prog.queuedCount}단계 남음`
+            : `${prog.completedCount} of ${total} stages completed · ${prog.queuedCount} remaining`);
+    setText("stages-summary", summaryText);
     const detailToggle = $("detailed-stages-toggle");
     if (detailToggle && total > 0) {
       detailToggle.textContent = locale === "ko"
@@ -2852,12 +3025,33 @@
         badge.textContent = group.num;
         const body = document.createElement("div");
         body.className = "phase-overview-body";
+        const titleRow = document.createElement("div");
+        titleRow.className = "phase-overview-title-row";
         const title = document.createElement("strong");
         title.textContent = locale === "ko" ? group.ko : group.en;
         const meta = document.createElement("span");
         meta.className = "phase-overview-meta";
         meta.textContent = `${doneInGroup}/${slice.length}`;
-        body.append(title, meta);
+        titleRow.append(title, meta);
+        body.append(titleRow);
+        if (groupState === "active" || groupState === "failed") {
+          const targetRelIdx = slice.findIndex(s => groupState === "failed" ? (s === "failed" || s === "blocked") : s === "active");
+          const targetAbsIdx = targetRelIdx >= 0 ? group.range[0] + targetRelIdx : prog.currentIdx;
+          const targetStage = catalog[targetAbsIdx];
+          if (targetStage) {
+            const sub = document.createElement("span");
+            sub.className = "phase-overview-current";
+            const stageName = locale === "ko" ? targetStage.koTitle : targetStage.enTitle;
+            if (groupState === "failed") {
+              sub.textContent = locale === "ko"
+                ? `${status?.phase === "blocked" ? "조치 필요" : "실패"}: ${stageName}`
+                : `${status?.phase === "blocked" ? "Blocked" : "Failed"}: ${stageName}`;
+            } else {
+              sub.textContent = locale === "ko" ? `실행 중: ${stageName}` : `Running: ${stageName}`;
+            }
+            body.append(sub);
+          }
+        }
         const statePill = document.createElement("span");
         statePill.className = "provision-stage-state";
         statePill.textContent = labels[groupState] || groupState;
@@ -2892,7 +3086,7 @@
         const tSpan = document.createElement("span");
         tSpan.className = "stage-timing";
         const sTime = timing.start_time || "--:--:--";
-        const eTime = timing.end_time || (st === "active" ? (locale === "ko" ? "진행중" : "running") : "--:--:--");
+        const eTime = timing.end_time || (st === "active" ? (locale === "ko" ? "진행 중" : "running") : "--:--:--");
         tSpan.textContent = `${sTime} ~ ${eTime}`;
         right.append(tSpan);
       }
@@ -2923,7 +3117,9 @@
   function localize() {
     if (!embedded) {
       document.documentElement.lang = locale;
-      document.title = `FDAI Lifecycle Hub - ${locale === "ko" ? "설치 설정" : "Setup"}`;
+      document.title = locale === "ko"
+        ? "FDAI 설치 마법사 · Lifecycle Hub"
+        : "FDAI Setup Wizard · Lifecycle Hub";
     } else if (root instanceof HTMLElement) {
       root.lang = locale;
     }
@@ -2957,7 +3153,19 @@
     const abortable = ["working", "review", "unverified", "failed", "blocked"].includes(status?.phase);
     const hasAccounts = Array.isArray(status?.accounts) && status.accounts.length > 0;
     const activeAccount = hasAccounts ? status.accounts[0] : null;
-    const activeUser = status?.entra_session?.principal || activeAccount?.user || "";
+    const activeIsMi = isManagedIdentityAccount(activeAccount);
+    if (!userPickedAuthMode && hasAccounts && $("managed-identity")) {
+      $("managed-identity").checked = activeIsMi;
+    }
+    const useMiSelected = Boolean($("managed-identity")?.checked);
+    const authUserRadio = qs('input[name="auth-mode"][value="user"]');
+    const authUamiRadio = qs('input[name="auth-mode"][value="uami"]');
+    if (authUserRadio) authUserRadio.checked = !useMiSelected;
+    if (authUamiRadio) authUamiRadio.checked = useMiSelected;
+    if ($("card-auth-user")) $("card-auth-user").classList.toggle("is-selected", !useMiSelected);
+    if ($("card-auth-uami")) $("card-auth-uami").classList.toggle("is-selected", useMiSelected);
+    if ($("uami-guidance-box")) $("uami-guidance-box").hidden = !useMiSelected;
+    const activeUserRaw = activeIsMi ? (activeAccount?.user || "") : (status?.entra_session?.principal || activeAccount?.user || "");
     if ($("account-section")) $("account-section").classList.toggle("is-connected", hasAccounts);
     if ($("account-connected-badge")) {
       $("account-connected-badge").hidden = !hasAccounts;
@@ -2967,19 +3175,23 @@
       $("account-connected-banner").hidden = !hasAccounts;
       if (hasAccounts && $("account-connected-detail")) {
         const subName = activeAccount.name || activeAccount.id || "";
-        const miInfo = typeof activeAccount.assigned_identity_info === "string" && activeAccount.assigned_identity_info.trim()
-          ? activeAccount.assigned_identity_info.trim()
+        const displayUser = formatAzureIdentityLabel(activeAccount, activeUserRaw);
+        const miRoleSuffix = activeIsMi
+          ? (locale === "ko" ? " · 머신 배포 신원" : " · Machine deploy identity")
           : "";
-        const displayUser = activeUser && miInfo ? `${activeUser} (${miInfo})` : activeUser;
-        $("account-connected-detail").textContent = displayUser ? `${displayUser} · ${subName}` : subName;
+        $("account-connected-detail").textContent = displayUser
+          ? `${displayUser} · ${subName}${miRoleSuffix}`
+          : subName;
       }
     }
     if ($("account-help")) {
       $("account-help").textContent = text(hasAccounts ? "loginHelpConnected" : "loginHelp");
     }
     $("login").classList.toggle("secondary", hasAccounts);
-    $("login").textContent = text(hasAccounts ? "switchAccount" : "login");
+    $("login").textContent = text(hasAccounts ? "switchAccount" : (useMiSelected ? "loginUami" : "login"));
     $("login").disabled = !fresh && !(available && recovery);
+    if (authUserRadio) authUserRadio.disabled = $("login").disabled;
+    if (authUamiRadio) authUamiRadio.disabled = $("login").disabled;
     $("tenant").disabled = $("login").disabled || Boolean($("managed-identity")?.checked);
     if ($("device-code")) $("device-code").disabled = $("login").disabled;
     if ($("managed-identity")) $("managed-identity").disabled = $("login").disabled;
@@ -3069,7 +3281,7 @@
     const ready = connected && phase === "ready" && status?.deployment_ready === true;
     const hasReviewOrRun = ["review", "blocked", "failed", "interrupted", "unverified"].includes(phase) ||
       (phase === "working" && ["install", "resume"].includes(status?.action)) || ready;
-    if (working) return stepNum === 3;
+    if (working) return stepNum === 1 || stepNum === 2 || stepNum === 3;
     if (stepNum === 1) return true;
     if (stepNum === 2) return hasAccounts || hasReviewOrRun;
     if (stepNum === 3) return hasReviewOrRun;
@@ -3215,17 +3427,26 @@
         prevBtn.hidden = true;
       } else {
         prevBtn.hidden = false;
-        const key = activeStep === 2 ? "navPrevConnect" : activeStep === 3 ? "navPrevEditTarget" : "navPrevInspect";
+        const key = working && activeStep === 3
+          ? "navInspectConfig"
+          : (activeStep === 2 ? "navPrevConnect" : activeStep === 3 ? "navPrevEditTarget" : "navPrevInspect");
         if (prevLbl) {
           prevLbl.dataset.i18n = key;
           prevLbl.textContent = text(key);
         }
-        prevBtn.disabled = !connected || pending || working;
-        prevBtn.title = working ? text("navLockedWorking") : "";
+        prevBtn.disabled = !connected || pending;
+        prevBtn.title = "";
       }
     }
     if (nextBtn) {
-      if (activeStep === 1) {
+      if (working && activeStep < 3) {
+        nextBtn.hidden = false;
+        if (nextLbl) {
+          nextLbl.dataset.i18n = "navReturnProgress";
+          nextLbl.textContent = text("navReturnProgress");
+        }
+        nextBtn.disabled = !connected || pending;
+      } else if (activeStep === 1) {
         nextBtn.hidden = false;
         if (nextLbl) {
           nextLbl.dataset.i18n = "navNextTarget";
@@ -3243,8 +3464,11 @@
         nextBtn.hidden = true;
       }
     }
+    if ($("working-readonly-banner")) {
+      $("working-readonly-banner").hidden = !(working && activeStep !== 3);
+    }
     if (installBtn) {
-      installBtn.hidden = activeStep !== 2;
+      installBtn.hidden = activeStep !== 2 || working;
     }
   }
   function updateStepper(phase) {
@@ -3307,7 +3531,11 @@
     const phase = status.phase;
     updateStepper(phase);
     renderProvisionStages();
-    $("skeleton").hidden = phase !== "working";
+    const progForSkeleton = resolveStageProgress();
+    const hasRunForSkeleton = progForSkeleton.currentIdx >= 0 ||
+      (status?.phase === "ready" && status?.deployment_ready) ||
+      (Array.isArray(progForSkeleton.timings) && progForSkeleton.timings.some(t => t && t.start_time));
+    $("skeleton").hidden = phase !== "working" || hasRunForSkeleton;
     $("status-live").setAttribute("aria-busy", String(phase === "working"));
     const isDryRunResult = isDryRunSuccess(status);
     const diagInfo = status?.last_failure_diagnosis;
@@ -3324,8 +3552,11 @@
       isDryRunResult ? "dryRunVerified" :
       isHandoffPause ? "handoffPhase" :
       phase === "ready" && !status.deployment_ready ? "unverified" : phase;
+    const visualPhase = connected ? (isDryRunResult ? "ready" : (isHandoffPause ? "review" : phase)) : "disconnected";
     setText("phase", text(connected ? phaseKey : "disconnected"));
-    $("phase").dataset.phase = connected ? (isDryRunResult ? "ready" : (isHandoffPause ? "review" : phase)) : "disconnected";
+    $("phase").dataset.phase = visualPhase;
+    if ($("status-section")) $("status-section").dataset.phase = visualPhase;
+    syncLiveTicker();
     setText("message", localizeMessage(status.message) || text(phase === "review" ? "reviewPhase" : phase));
     $("request-meta").hidden = !status.request_id && !status.error_code;
     $("request-id").textContent = status.request_id || "-";
@@ -4393,7 +4624,13 @@
     }, listenerOpts);
   });
   if ($("wizard-prev-btn")) $("wizard-prev-btn").addEventListener("click", () => { if (activeStep > 1) navigateToStep(activeStep - 1); }, listenerOpts);
-  if ($("wizard-next-btn")) $("wizard-next-btn").addEventListener("click", () => { if (activeStep < 4) navigateToStep(activeStep + 1); }, listenerOpts);
+  if ($("wizard-next-btn")) $("wizard-next-btn").addEventListener("click", () => {
+    if (status?.phase === "working" && activeStep < 3) {
+      navigateToStep(3);
+      return;
+    }
+    if (activeStep < 4) navigateToStep(activeStep + 1);
+  }, listenerOpts);
   if ($("resource-group")) {
     $("resource-group").addEventListener("focus", () => {
       rgInputFocused = true;
@@ -5040,15 +5277,29 @@
   }
   if ($("dryrun-edit-target")) $("dryrun-edit-target").addEventListener("click", () => navigateToStep(2));
   if ($("copy-live-cmd")) $("copy-live-cmd").addEventListener("click", () => copyWithFeedback("copy-live-cmd", $("dryrun-live-cmd")?.textContent?.trim(), "copiedCmd", "copyCmd"));
+  if ($("working-return-btn")) $("working-return-btn").addEventListener("click", () => navigateToStep(3));
+  qsa('input[name="auth-mode"]').forEach((radio) => {
+    radio.addEventListener("change", () => {
+      userPickedAuthMode = true;
+      const isUami = radio.value === "uami" && radio.checked;
+      if ($("managed-identity")) $("managed-identity").checked = isUami;
+      if (isUami && $("device-code")) $("device-code").checked = false;
+      controls();
+    });
+  });
   if ($("managed-identity")) {
     $("managed-identity").addEventListener("change", () => {
+      userPickedAuthMode = true;
       if ($("managed-identity").checked && $("device-code")) $("device-code").checked = false;
       controls();
     });
   }
   if ($("device-code")) {
     $("device-code").addEventListener("change", () => {
-      if ($("device-code").checked && $("managed-identity")) $("managed-identity").checked = false;
+      if ($("device-code").checked && $("managed-identity")) {
+        userPickedAuthMode = true;
+        $("managed-identity").checked = false;
+      }
       controls();
     });
   }
@@ -5166,7 +5417,7 @@
       localize();
     });
   }
-  document.addEventListener("visibilitychange", () => { clearTimeout(timer); if (!destroyed && !document.hidden) loadStatus(); }, listenerOpts);
+  document.addEventListener("visibilitychange", () => { clearTimeout(timer); syncLiveTicker(); if (!destroyed && !document.hidden) loadStatus(); }, listenerOpts);
   async function initialize() {
     let token = !embedded ? new URLSearchParams(location.hash.slice(1)).get("session") : null;
     if (!embedded && location.hash) history.replaceState(null, "", location.pathname + location.search);
@@ -5197,6 +5448,7 @@
     destroy() {
       destroyed = true;
       clearTimeout(timer);
+      if (liveTickerTimer) { clearInterval(liveTickerTimer); liveTickerTimer = null; }
       clearTimeout(serverPreviewTimer);
       if (abortCtrl) abortCtrl.abort();
     },

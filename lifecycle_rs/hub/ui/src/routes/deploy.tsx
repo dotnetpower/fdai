@@ -478,8 +478,8 @@ export function DeployPage() {
               <p class="note">
                 {tr(
                   locale,
-                  "Confirm your deployment style and basics below, then start the Azure Setup Wizard.",
-                  "아래에서 설치 방식과 기본 항목을 확인한 뒤 하단 버튼으로 Azure 설치 마법사를 시작하세요.",
+                  "Confirm your deployment style and basics below, then start the FDAI Setup Wizard.",
+                  "아래에서 설치 방식과 기본 항목을 확인한 뒤 하단 버튼으로 FDAI 설치 마법사를 시작하세요.",
                 )}
               </p>
             </div>
@@ -704,7 +704,7 @@ export function DeployPage() {
                     openSetupWizardModal(setupWizardLaunchOptions);
                   }}
                 >
-                  {tr(locale, "Start Azure Setup Wizard →", "Azure 설치 마법사 시작하기 →")}
+                  {tr(locale, "Start FDAI Setup Wizard →", "FDAI 설치 마법사 시작하기 →")}
                 </a>
               ) : (
                 <button

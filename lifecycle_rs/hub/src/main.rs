@@ -63,7 +63,7 @@ fn print_bootstrap_banner(host: &str, port: u16, defaults: &BootstrapDefaults) {
         println!();
         println!("FDAI Lifecycle Hub running ({})", build.build_label);
         println!("  Lifecycle Hub UI      : {ui_url}");
-        println!("  Azure Setup Wizard    : {setup_url}");
+        println!("  FDAI Setup Wizard     : {setup_url}");
         println!("  Release Hub           : {}", defaults.release_hub_url);
         if !az_installed {
             println!("  Tip: Install Azure CLI ('az') and run 'az login' to deploy into Azure.");

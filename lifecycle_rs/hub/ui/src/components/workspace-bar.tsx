@@ -33,7 +33,12 @@ export function WorkspaceBar({
   const remoteMode = Boolean(setupStatus?.remote_mode);
   const catalogConfigured = Boolean(setupStatus?.catalog_configured);
   const acceptedCount = setupStatus?.accepted_release_count ?? 0;
-  const signedIn = Boolean(entraStatus?.authenticated && entraStatus.session);
+  const rawPrincipal = entraStatus?.session?.principal?.trim() ?? "";
+  const isMiPrincipal =
+    rawPrincipal.toLowerCase() === "userassignedidentity" ||
+    rawPrincipal.toLowerCase() === "systemassignedidentity" ||
+    rawPrincipal.toLowerCase().startsWith("msi@");
+  const signedIn = Boolean(entraStatus?.authenticated && entraStatus.session && !isMiPrincipal);
   const buildLabel = formatHubBuildLabel(setupStatus);
   const buildTooltip = formatHubBuildTooltip(setupStatus);
 
@@ -41,7 +46,7 @@ export function WorkspaceBar({
     <header class="workspace-bar" aria-label={tr(locale, "Workspace header", "워크스페이스 상단 바")}>
       <div class="workspace-bar-left">
         <strong class="workspace-title">
-          {tr(locale, "FDAI Lifecycle Hub", "FDAI 라이프사이클 허브")}
+          FDAI Lifecycle Hub
         </strong>
         {buildLabel && (
           <span

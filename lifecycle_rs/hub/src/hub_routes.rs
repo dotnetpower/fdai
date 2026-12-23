@@ -328,6 +328,9 @@ async fn handle_entra_login(State(st): State<Arc<LifecycleHubState>>, req: Reque
     } else {
         return err_resp(&HubError::unprocessable("principal_required"));
     };
+    if crate::hub_bootstrap_identity::is_managed_identity_principal(&resolved_principal) {
+        return err_resp(&HubError::unprocessable("managed_identity_not_operator"));
+    }
     let sess = ActiveEntraSession {
         principal: resolved_principal.clone(),
         display_name: if display_name.is_empty() { resolved_principal } else { display_name },

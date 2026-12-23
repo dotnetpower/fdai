@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
-  <title>FDAI Lifecycle Hub - Setup</title>
+  <title>FDAI Setup Wizard · Lifecycle Hub</title>
   <link rel="icon" type="image/svg+xml" href="/brand/fdai-favicon.svg">
   <link rel="stylesheet" href="/setup/setup.css">
   <script src="/setup/setup.js" defer></script>
@@ -42,8 +42,8 @@
     <div class="wizard-header">
       <div class="page-heading">
         <p class="eyebrow" data-i18n="eyebrow">INSTALLATION</p>
-        <h1 data-i18n="title">Set up FDAI in Azure</h1>
-        <p class="lead" data-i18n="intro">Connect your Azure account, choose an installation target, and review each exact plan before applying it.</p>
+        <h1 data-i18n="title">FDAI Setup Wizard</h1>
+        <p class="lead" data-i18n="intro">Connect Azure, choose ACA or AKS, and deploy FDAI Console with reviewed launcher defaults.</p>
         <p class="muted" data-i18n="standalone">This local Hub starts without an FDAI Runtime or PostgreSQL.</p>
       </div>
       <div class="wizard-header-actions">
@@ -100,6 +100,10 @@
             <div class="status-heading-left">
               <h2 id="status-heading" data-i18n="status">Installation status</h2>
               <span id="phase" class="badge" data-i18n="connecting">Connecting</span>
+              <span id="live-heartbeat" class="live-heartbeat" hidden>
+                <span class="live-heartbeat-dot" aria-hidden="true"></span>
+                <span id="live-heartbeat-text"></span>
+              </span>
             </div>
             <span id="observed" class="muted"></span>
           </div>
@@ -111,7 +115,10 @@
           <div id="provision-progress" class="provision-progress" hidden>
             <div class="deploy-summary-strip">
               <div class="deploy-summary-left">
-                <strong id="stage-progress-label"></strong>
+                <div class="stage-progress-head">
+                  <span id="stage-live-spinner" class="live-spinner" aria-hidden="true" hidden></span>
+                  <strong id="stage-progress-label"></strong>
+                </div>
                 <span id="deploy-sub-meta" class="deploy-summary-meta"></span>
               </div>
               <div class="deploy-summary-right">
@@ -166,6 +173,11 @@
             </div>
           </div>
         </section>
+        <div id="working-readonly-banner" class="working-readonly-banner" hidden>
+          <span class="live-heartbeat-dot" aria-hidden="true"></span>
+          <span id="working-readonly-text" data-i18n="workingReadonlyNotice">Deployment is actively running. You are viewing this step in read-only mode.</span>
+          <button id="working-return-btn" type="button" class="link-btn" data-i18n="workingReturnProgress">Return to live progress →</button>
+        </div>
         <div class="workspace" id="wizard-workspace" data-step-view="1">
           <div id="step-panel-1" class="step-panel" data-panel-step="1">
             <section id="account-section" aria-labelledby="account-heading">
@@ -177,6 +189,36 @@
               <div id="account-connected-banner" class="account-connected-banner" hidden>
                 <span class="account-connected-dot" aria-hidden="true"></span>
                 <span id="account-connected-detail" class="account-connected-detail"></span>
+              </div>
+              <div class="field auth-mode-field" id="auth-mode-field">
+                <span class="field-label" data-i18n="authModeLabel">Azure sign-in method (Deployment identity)</span>
+                <div class="segmented-cards auth-mode-cards" role="radiogroup" aria-label="Azure sign-in method" data-i18n-aria-label="authModeAria">
+                  <label class="seg-card is-selected" id="card-auth-user">
+                    <input type="radio" name="auth-mode" value="user" checked>
+                    <span class="seg-card-head">
+                      <strong data-i18n="authModeUserTitle">User Entra ID sign-in</strong>
+                      <span class="seg-card-tag" data-i18n="authModeUserTag">Recommended · Workstation</span>
+                    </span>
+                    <span class="seg-card-desc" data-i18n="authModeUserDesc">Sign in via browser or SSH device code. Your user account is automatically assigned as the initial FDAI Console Owner.</span>
+                  </label>
+                  <label class="seg-card" id="card-auth-uami">
+                    <input type="radio" name="auth-mode" value="uami">
+                    <span class="seg-card-head">
+                      <strong data-i18n="authModeUamiTitle">VM Managed Identity (UAMI)</strong>
+                      <span class="seg-card-tag seg-card-tag--muted" data-i18n="authModeUamiTag">Azure VM</span>
+                    </span>
+                    <span class="seg-card-desc" data-i18n="authModeUamiDesc">For Azure VMs where interactive az login is blocked. Machine identity handles Azure provisioning; specify a human Console Owner in Step 2.</span>
+                  </label>
+                </div>
+              </div>
+              <div id="uami-guidance-box" class="uami-guidance-box" hidden>
+                <strong data-i18n="uamiGuidanceTitle">UAMI vs. User Entra ID checklist</strong>
+                <p class="hint" data-i18n="uamiGuidanceBody">VM Managed Identity is a machine identity for Azure resource deployment, not a human Entra ID login. In Step 2, enter an Initial Console Owner (Entra email or Object ID), and prepare either a pre-provisioned Entra App ID or a 1-time Entra admin CLI handoff.</p>
+                <div id="managed-identity-id-field" class="field compact-field" hidden>
+                  <label for="managed-identity-id" data-i18n="managedIdentityId">User-Assigned Managed Identity Client ID or Resource ID (optional)</label>
+                  <input id="managed-identity-id" name="managed_identity_id" maxlength="256" autocomplete="off" spellcheck="false" disabled aria-describedby="managed-identity-id-help">
+                  <p id="managed-identity-id-help" class="hint" data-i18n="managedIdentityIdHelp">Leave blank to use the VM's default Managed Identity, or paste the User-Assigned Managed Identity Client ID / Resource ID when multiple identities are attached.</p>
+                </div>
               </div>
               <p id="account-help" class="compact-help" data-i18n="loginHelp">Microsoft browser sign-in opens on this machine. The active Azure CLI subscription becomes the read-only deployment target.</p>
               <div class="connect-grid">
@@ -194,11 +236,6 @@
                 </div>
                 <label class="checkbox-option"><input id="device-code" type="checkbox" disabled><span data-i18n="deviceCode">Use device code sign-in for SSH or headless terminals.</span></label>
                 <label class="checkbox-option"><input id="managed-identity" type="checkbox" disabled><span data-i18n="managedIdentity">Sign in with VM Managed Identity (for VMs where interactive az login is blocked by policy).</span></label>
-                <div id="managed-identity-id-field" class="field compact-field" hidden>
-                  <label for="managed-identity-id" data-i18n="managedIdentityId">User-Assigned Managed Identity Client ID or Resource ID (optional)</label>
-                  <input id="managed-identity-id" name="managed_identity_id" maxlength="256" autocomplete="off" spellcheck="false" disabled aria-describedby="managed-identity-id-help">
-                  <p id="managed-identity-id-help" class="hint" data-i18n="managedIdentityIdHelp">Leave blank to use the VM's default Managed Identity, or paste the User-Assigned Managed Identity Client ID / Resource ID when multiple identities are attached.</p>
-                </div>
               </details>
             </section>
           </div>
@@ -809,7 +846,7 @@
                       </select>
                       <button id="copy-diagnostics" type="button" class="quiet" data-i18n="copyDiagnostics">Copy diagnostic JSON</button>
                       <button id="show-rollback-plan" type="button" class="quiet" data-i18n="rollbackGuide">Rollback checklist</button>
-                      <button id="abort-bootstrap" type="button" class="quiet" data-i18n="abortRun">Safe abort</button>
+                      <button id="abort-bootstrap" type="button" class="quiet danger-quiet" data-i18n="abortRun">Safe abort</button>
                     </div>
                   </div>
                   <pre id="bootstrap-log-stream" class="log-stream" role="log" aria-live="polite"></pre>

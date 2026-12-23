@@ -1870,9 +1870,17 @@ pub fn detect_workstation_accounts() -> Vec<Value> {
     let Some(subs) = doc.get("subscriptions").and_then(Value::as_array) else { return Vec::new(); };
     let mut grouped: BTreeMap<String, (bool, bool, String, String, String)> = BTreeMap::new();
     for sub in subs {
-        let name = sub.get("user").and_then(|u| u.get("name")).and_then(Value::as_str).unwrap_or("").trim();
+        let user_obj = sub.get("user");
+        let name = user_obj.and_then(|u| u.get("name")).and_then(Value::as_str).unwrap_or("").trim();
+        let user_type = user_obj.and_then(|u| u.get("type")).and_then(Value::as_str).unwrap_or("").trim();
         let tid = sub.get("tenantId").and_then(Value::as_str).unwrap_or("").trim().to_ascii_lowercase();
-        if name.is_empty() || tid.len() != 36 { continue; }
+        if name.is_empty()
+            || tid.len() != 36
+            || user_type.eq_ignore_ascii_case("servicePrincipal")
+            || crate::hub_bootstrap_identity::is_managed_identity_principal(name)
+        {
+            continue;
+        }
         let sub_id = sub.get("id").and_then(Value::as_str).unwrap_or("").trim();
         let sub_name = sub.get("name").and_then(Value::as_str).unwrap_or("").trim();
         let is_placeholder = sub_name.to_ascii_lowercase().starts_with("n/a(")

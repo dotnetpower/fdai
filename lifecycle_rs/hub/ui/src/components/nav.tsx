@@ -55,7 +55,19 @@ export function Nav({ route, setupStatus, entraStatus }: NavProps) {
   const [locale] = useHubLocale();
   const pendingCount = setupStatus?.pending_count ?? 0;
   const remoteMode = Boolean(setupStatus?.remote_mode);
-  const signedIn = Boolean(entraStatus?.authenticated && entraStatus.session);
+  const isManagedIdentityLiteral = (value?: string | null) => {
+    const normalized = (value ?? "").trim().toLowerCase();
+    return (
+      normalized === "userassignedidentity" ||
+      normalized === "systemassignedidentity" ||
+      normalized.startsWith("msi@")
+    );
+  };
+  const signedIn = Boolean(
+    entraStatus?.authenticated &&
+      entraStatus.session &&
+      !isManagedIdentityLiteral(entraStatus.session.principal),
+  );
   const buildLabel = formatHubBuildLabel(setupStatus);
   const buildTooltip = formatHubBuildTooltip(setupStatus);
   const builtShort = formatHubBuiltShort(setupStatus?.hub_built_at);
@@ -184,12 +196,30 @@ export function EntraSignInDialog({
   const [authError, setAuthError] = useState("");
   const dialogRef = useRef<HTMLDialogElement>(null);
 
+  const humanDetectedAccounts = (entraStatus?.detected_accounts ?? []).filter((acct) => {
+    const p = (acct.principal ?? "").trim().toLowerCase();
+    return (
+      p.length > 0 &&
+      p !== "userassignedidentity" &&
+      p !== "systemassignedidentity" &&
+      !p.startsWith("msi@")
+    );
+  });
+
   useLayoutEffect(() => {
     if (!open) return;
     const dialog = dialogRef.current;
     if (dialog && !dialog.open) dialog.showModal();
     void refreshEntraSession().then((latest) => {
-      const def = latest?.detected_accounts?.[0];
+      const def = latest?.detected_accounts?.find((acct) => {
+        const p = (acct.principal ?? "").trim().toLowerCase();
+        return (
+          p.length > 0 &&
+          p !== "userassignedidentity" &&
+          p !== "systemassignedidentity" &&
+          !p.startsWith("msi@")
+        );
+      });
       if (def) {
         setPrincipalInput((prev) => prev || def.principal);
         setTenantInput((prev) => prev || def.tenant_id);
@@ -256,24 +286,24 @@ export function EntraSignInDialog({
           </p>
         </div>
         <div class="lc-auth-role">
-          <strong>{tr(locale, "Azure CLI (az login in /setup)", "Azure CLI (/setup의 az login)")}</strong>
+          <strong>{tr(locale, "Azure Provisioning (az login / VM UAMI)", "Azure 배포 권한 (az login · VM UAMI)")}</strong>
           <p>
             {tr(
               locale,
-              "Authorizes actual Azure resource provisioning on your local executor. Tokens never enter the Hub.",
-              "실제 Azure 리소스 생성 권한으로 로컬 실행기에서만 사용됩니다. 토큰은 Hub로 전송되지 않습니다.",
+              "Authorizes Azure resource provisioning inside the FDAI Setup Wizard. VM UAMI is a machine identity, separate from your personal Entra ID operator login.",
+              "FDAI 설치 마법사에서 실제 Azure 리소스를 생성할 때 사용합니다. VM UAMI는 머신 배포 신원이며 개인 Entra ID 운영자 로그인과는 별개입니다.",
             )}
           </p>
         </div>
       </div>
 
       {authError && <p class="banner fail" role="alert">{authError}</p>}
-      {(entraStatus?.detected_accounts?.length ?? 0) > 0 && (
+      {humanDetectedAccounts.length > 0 && (
         <div class="entra-detected-list">
           <strong class="soft">
             {tr(locale, "Detected Workstation Accounts (az login)", "감지된 로컬 워크스테이션 계정 (az login)")}
           </strong>
-          {(entraStatus?.detected_accounts ?? []).map((acct) => (
+          {humanDetectedAccounts.map((acct) => (
             <div key={`${acct.principal}-${acct.tenant_id}`} class="entra-detected-item">
               <div>
                 <div><strong>{acct.principal}</strong></div>
@@ -291,7 +321,7 @@ export function EntraSignInDialog({
           ))}
         </div>
       )}
-      <details open={(entraStatus?.detected_accounts?.length ?? 0) === 0}>
+      <details open={humanDetectedAccounts.length === 0}>
         <summary>{tr(locale, "Sign in with custom UPN and Tenant ID", "직접 UPN 및 테넌트 ID 입력")}</summary>
         <form
           onSubmit={(event) => {

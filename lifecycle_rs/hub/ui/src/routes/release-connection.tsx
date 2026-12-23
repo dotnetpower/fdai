@@ -232,7 +232,7 @@ export function ReleaseConnectionPanel(
               disabled={busy || loading || !connection.editable}
               onInput={(event) => setReason(event.currentTarget.value)} />
           </label>
-          <button class="btn primary" type="submit" disabled={busy || loading || !connection.editable}>
+          <button class="btn primary" type="submit" disabled={busy || loading || !connection.editable || reason.trim().length < 3}>
             {tr(locale, "Save endpoint", "엔드포인트 저장")}
           </button>{" "}
           <button class="btn" type="button" disabled={busy || loading || !connection.editable || reason.trim().length < 3}
