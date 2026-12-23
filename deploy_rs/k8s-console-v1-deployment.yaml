@@ -43,9 +43,9 @@ spec:
             - name: XDG_CACHE_HOME
               value: "/tmp/.cache"
             - name: CHROME_BIN
-              value: "/usr/bin/chromium"
+              value: "/opt/chrome-headless-shell/chrome-headless-shell"
             - name: FDAI_CHROMIUM_BIN
-              value: "/usr/bin/chromium"
+              value: "/opt/chrome-headless-shell/chrome-headless-shell"
             - name: FDAI_SITE_CAPTURE_DIR
               value: "/tmp/fdai-site-login-captures"
             - name: FDAI_CONSOLE_V1_HOST

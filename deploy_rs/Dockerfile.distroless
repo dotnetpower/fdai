@@ -1,6 +1,8 @@
 # syntax=docker/dockerfile:1.7
 # Zero-Python Multi-Stage Distroless Container (fdai)
-FROM rust:1-bookworm AS deps
+ARG RUST_BASE_IMAGE=rust:1-bookworm
+ARG DEBIAN_BASE_IMAGE=debian:bookworm-slim
+FROM ${RUST_BASE_IMAGE} AS deps
 WORKDIR /src
 ARG CARGO_PROFILE_RELEASE_LTO=thin
 ARG CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
@@ -165,21 +167,51 @@ COPY --from=builder /src/migrations /app/migrations
 ENV FDAI_REPO_ROOT=/app
 USER 65532:65532
 
-FROM debian:bookworm-slim AS console-runtime-base
+FROM ${DEBIAN_BASE_IMAGE} AS chrome-headless-fetcher
+ARG CHROME_HEADLESS_SHELL_VERSION=159.0.8154.112
+ARG CHROME_HEADLESS_SHELL_SHA256=698e182d4e1144476a76e1453057a7cd8b4a5532270ff8813942df620b02a802
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl ca-certificates unzip \
+    && rm -rf /var/lib/apt/lists/* \
+    && curl -fsSL "https://storage.googleapis.com/chrome-for-testing-public/${CHROME_HEADLESS_SHELL_VERSION}/linux64/chrome-headless-shell-linux64.zip" -o /tmp/chrome-headless-shell.zip \
+    && echo "${CHROME_HEADLESS_SHELL_SHA256}  /tmp/chrome-headless-shell.zip" | sha256sum -c - \
+    && unzip -q /tmp/chrome-headless-shell.zip -d /opt \
+    && mv /opt/chrome-headless-shell-linux64 /opt/chrome-headless-shell \
+    && rm -rf /tmp/chrome-headless-shell.zip /opt/chrome-headless-shell/*.debug \
+    && chmod 0755 /opt/chrome-headless-shell/chrome-headless-shell
+
+FROM ${DEBIAN_BASE_IMAGE} AS console-runtime-base
 WORKDIR /app
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         ca-certificates \
-        chromium \
         fontconfig \
         fonts-liberation \
-        fonts-noto-cjk \
+        fonts-nanum \
+        libasound2 \
+        libatk-bridge2.0-0 \
+        libatk1.0-0 \
+        libcairo2 \
+        libcups2 \
+        libdbus-1-3 \
+        libdrm2 \
+        libexpat1 \
+        libgbm1 \
+        libnspr4 \
+        libnss3 \
+        libpango-1.0-0 \
+        libxcomposite1 \
+        libxdamage1 \
+        libxfixes3 \
+        libxkbcommon0 \
+        libxrandr2 \
     && fc-cache -f \
-    && rm -rf /var/lib/apt/lists/* \
+    && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/* /usr/share/doc/* /usr/share/man/* /usr/share/info/* \
     && groupadd -g 65532 nonroot \
     && useradd -u 65532 -g 65532 -d /tmp -s /usr/sbin/nologin nonroot \
     && install -d -m 1777 -o 65532 -g 65532 /tmp/fdai-site-login-captures /tmp/.config /tmp/.cache
+COPY --from=chrome-headless-fetcher /opt/chrome-headless-shell /opt/chrome-headless-shell
 COPY --from=builder /src/rule-catalog /app/rule-catalog
 COPY --from=builder /src/config /app/config
 COPY --from=builder /src/policies /app/policies
@@ -189,15 +221,15 @@ ENV FDAI_REPO_ROOT=/app \
     HOME=/tmp \
     XDG_CONFIG_HOME=/tmp/.config \
     XDG_CACHE_HOME=/tmp/.cache \
-    CHROME_BIN=/usr/bin/chromium \
-    FDAI_CHROMIUM_BIN=/usr/bin/chromium \
+    CHROME_BIN=/opt/chrome-headless-shell/chrome-headless-shell \
+    FDAI_CHROMIUM_BIN=/opt/chrome-headless-shell/chrome-headless-shell \
     FDAI_SITE_CAPTURE_DIR=/tmp/fdai-site-login-captures
 USER 65532:65532
 
 FROM console-runtime-base AS console
-COPY --from=builder /out/fdai-console-v1 /app/fdai-console-v1
-COPY --from=builder /src/console_rs/assets /app/console_rs/assets
 COPY --from=builder /src/tools/architecture-diagrams/assets/azure /app/tools/architecture-diagrams/assets/azure
+COPY --from=builder /src/console_rs/assets /app/console_rs/assets
+COPY --from=builder /out/fdai-console-v1 /app/fdai-console-v1
 ENV FDAI_CONSOLE_V1_HOST=0.0.0.0 FDAI_CONSOLE_V1_PORT=5290
 EXPOSE 5290
 ENTRYPOINT ["/app/fdai-console-v1", "--host", "0.0.0.0", "--port", "5290"]
@@ -208,7 +240,7 @@ ENV FDAI_OPERATOR_SERVICE_HOST=0.0.0.0 HOST=0.0.0.0 FDAI_OPERATOR_SERVICE_PORT=8
 EXPOSE 8010
 ENTRYPOINT ["/app/fdai-operator-service", "--host", "0.0.0.0", "--port", "8010"]
 
-FROM debian:bookworm-slim AS opa-fetcher
+FROM ${DEBIAN_BASE_IMAGE} AS opa-fetcher
 ARG OPA_VERSION=1.23.3
 ARG OPA_SHA256=eb9f15fa31dcef64b0becae753dbd3e27ec6fe7641748614d4ea7903af50bd1c
 RUN apt-get update \
@@ -219,8 +251,8 @@ RUN apt-get update \
     && chmod 0755 /usr/local/bin/opa
 
 FROM runtime-base AS core
-COPY --from=builder /out/fdai-core-control-plane /app/fdai-core-control-plane
 COPY --from=opa-fetcher /usr/local/bin/opa /usr/local/bin/opa
+COPY --from=builder /out/fdai-core-control-plane /app/fdai-core-control-plane
 ENV FDAI_CORE_CONTROL_PLANE_HOST=0.0.0.0 HOST=0.0.0.0 FDAI_CORE_CONTROL_PLANE_PORT=8014
 EXPOSE 8014
 ENTRYPOINT ["/app/fdai-core-control-plane", "--host", "0.0.0.0", "--port", "8014"]

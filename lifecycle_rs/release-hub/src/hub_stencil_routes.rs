@@ -1,6 +1,6 @@
 //! Release Hub deployment requests, Stencil composition/grants, customer-scoped APIs, and workflow jobs.
 
-use crate::hub_routes::{build_response, err_resp, etag_matches, json_resp, read_strict_json_body, require_str};
+use crate::hub_routes::{build_negotiated_response, build_response, err_resp, etag_matches, json_resp, read_strict_json_body, require_str};
 use crate::hub_state::{
     canonical_json_bytes, format_unix_rfc3339, is_hex_len, is_valid_channel, is_valid_semver,
     is_valid_uuid, now_unix_secs, parse_strict_json_object, sha256_hex, CatalogError, CatalogEvent,
@@ -234,8 +234,25 @@ async fn handle_stencils_compose(State(st): State<Arc<ReleaseHubState>>, req: Re
     }
 }
 
-async fn handle_stencils_decisions() -> Response {
-    json_resp(StatusCode::OK, &stencil_decisions_payload(), &[], false)
+async fn handle_stencils_decisions(headers: HeaderMap) -> Response {
+    let bytes = serde_json::to_vec(&stencil_decisions_payload()).unwrap_or_else(|_| b"{}".to_vec());
+    let etag = format!("\"{}\"", sha256_hex(&bytes));
+    let resp_hdrs = [
+        ("etag", etag.clone()),
+        ("cache-control", String::from("public, max-age=300, stale-while-revalidate=600")),
+    ];
+    if etag_matches(&headers, &etag) {
+        return build_response(StatusCode::NOT_MODIFIED, "application/json", Vec::new(), &resp_hdrs, true);
+    }
+    build_negotiated_response(
+        StatusCode::OK,
+        "application/json",
+        bytes,
+        None,
+        &headers,
+        &resp_hdrs,
+        false,
+    )
 }
 
 async fn handle_stencil_variants(
@@ -514,7 +531,7 @@ async fn handle_customer_export(
         Ok(g) => g,
         Err(e) => return err_resp(&e),
     };
-    let (raw, digest_hex, sig) = match st.build_signed_export_locked(&guard) {
+    let (raw, raw_gzip, digest_hex, sig) = match st.build_signed_export_with_gzip_locked(&guard) {
         Ok(v) => v,
         Err(e) => return err_resp(&e),
     };
@@ -525,16 +542,24 @@ async fn handle_customer_export(
             StatusCode::NOT_MODIFIED,
             "application/json",
             Vec::new(),
-            &[("etag", etag), ("x-fdai-grant-scope-digest", grant.scope_digest.clone())],
+            &[
+                ("etag", etag),
+                ("cache-control", String::from("private, no-cache")),
+                ("vary", String::from("Accept-Encoding")),
+                ("x-fdai-grant-scope-digest", grant.scope_digest.clone()),
+            ],
             true,
         );
     }
-    build_response(
+    build_negotiated_response(
         StatusCode::OK,
         "application/json",
         raw,
+        raw_gzip,
+        &headers,
         &[
             ("etag", etag),
+            ("cache-control", String::from("private, no-cache")),
             ("x-fdai-export-signature", sig),
             ("x-fdai-export-key-id", st.key_id.clone()),
             ("x-fdai-grant-scope-digest", grant.scope_digest.clone()),

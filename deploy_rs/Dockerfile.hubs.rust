@@ -1,6 +1,10 @@
 # syntax=docker/dockerfile:1.7
 # Multi-stage Pure-Rust Distroless Containerfile for Release Hub & Lifecycle Hub
-FROM node:22-bookworm-slim AS ui-builder
+ARG NODE_BASE_IMAGE=node:22-bookworm-slim
+ARG RUST_BASE_IMAGE=rust:1-slim-bookworm
+ARG DISTROLESS_BASE_IMAGE=gcr.io/distroless/cc-debian12:nonroot
+
+FROM ${NODE_BASE_IMAGE} AS ui-builder
 WORKDIR /work
 COPY ui ./ui
 COPY lifecycle_rs/release-hub/ui/package.json lifecycle_rs/release-hub/ui/package-lock.json ./lifecycle_rs/release-hub/ui/
@@ -14,7 +18,7 @@ COPY lifecycle_rs/hub/ui ./lifecycle_rs/hub/ui
 RUN npm --prefix /work/lifecycle_rs/release-hub/ui run build \
     && npm --prefix /work/lifecycle_rs/hub/ui run build
 
-FROM rust:1-slim-bookworm AS rust-builder
+FROM ${RUST_BASE_IMAGE} AS rust-builder
 WORKDIR /src
 RUN apt-get update \
     && apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 binutils \
@@ -82,13 +86,13 @@ RUN --mount=type=cache,id=fdai-cargo-registry,target=/usr/local/cargo/registry \
     && x86_64-w64-mingw32-strip /out-downloads/fdaictl-windows-x86_64.exe /out-downloads/fdai-log-windows-x86_64.exe /out-downloads/fdai-log-win-windows-x86_64.exe \
     && chmod 0644 /out-downloads/fdaictl-windows-x86_64.exe /out-downloads/fdai-log-windows-x86_64.exe /out-downloads/fdai-log-win-windows-x86_64.exe
 
-FROM gcr.io/distroless/cc-debian12:nonroot AS release-hub
+FROM ${DISTROLESS_BASE_IMAGE} AS release-hub
 WORKDIR /app
-COPY --from=rust-builder /out/fdai-release-hub /usr/local/bin/fdai-release-hub
-COPY --from=ui-builder /work/lifecycle_rs/release-hub/ui/dist /app/ui
-COPY --from=rust-builder /out-downloads /app/downloads
 COPY --from=rust-builder --chown=65532:65532 /out-state /state
 COPY --from=rust-builder --chown=65532:65532 /out-tmp /tmp
+COPY --from=ui-builder /work/lifecycle_rs/release-hub/ui/dist /app/ui
+COPY --from=rust-builder /out-downloads /app/downloads
+COPY --from=rust-builder /out/fdai-release-hub /usr/local/bin/fdai-release-hub
 ENV FDAI_RELEASE_HUB_HOST=0.0.0.0 \
     FDAI_RELEASE_HUB_PORT=8080 \
     FDAI_RELEASE_HUB_STATIC_DIR=/app/ui \
@@ -99,12 +103,12 @@ EXPOSE 8080
 USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/fdai-release-hub"]
 
-FROM gcr.io/distroless/cc-debian12:nonroot AS lifecycle-hub
+FROM ${DISTROLESS_BASE_IMAGE} AS lifecycle-hub
 WORKDIR /app
-COPY --from=rust-builder /out/fdai-hub /usr/local/bin/fdai-hub
-COPY --from=ui-builder /work/lifecycle_rs/hub/ui/dist /app/ui
 COPY --from=rust-builder --chown=65532:65532 /out-state /state
 COPY --from=rust-builder --chown=65532:65532 /out-tmp /tmp
+COPY --from=ui-builder /work/lifecycle_rs/hub/ui/dist /app/ui
+COPY --from=rust-builder /out/fdai-hub /usr/local/bin/fdai-hub
 ENV FDAI_LIFECYCLE_HUB_HOST=0.0.0.0 \
     FDAI_LIFECYCLE_HUB_PORT=8080 \
     FDAI_LIFECYCLE_HUB_STATIC_DIR=/app/ui \
@@ -114,8 +118,10 @@ EXPOSE 8080
 USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/fdai-hub"]
 
-FROM gcr.io/distroless/cc-debian12:nonroot AS lifecycle-agent
+FROM ${DISTROLESS_BASE_IMAGE} AS lifecycle-agent
 WORKDIR /app
+COPY --from=rust-builder --chown=65532:65532 /out-state /state
+COPY --from=rust-builder --chown=65532:65532 /out-tmp /tmp
 COPY --from=rust-builder /out/fdai-agent /usr/local/bin/fdai-agent
 COPY --from=rust-builder --chown=65532:65532 /out-state /state
 COPY --from=rust-builder --chown=65532:65532 /out-tmp /tmp
