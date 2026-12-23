@@ -1143,6 +1143,17 @@
         }
         return "pending";
       });
+      if (phase === "working" && !exec.failed_stage && !states.some(s => s === "active" || s === "waiting")) {
+        let promoteIdx = exec.current_stage
+          ? catalog.findIndex(s => s.id === exec.current_stage)
+          : -1;
+        if (promoteIdx < 0 || states[promoteIdx] !== "pending") {
+          promoteIdx = states.findIndex(s => s === "pending");
+        }
+        if (promoteIdx >= 0) {
+          states[promoteIdx] = "active";
+        }
+      }
       const timings = catalog.map((st, idx) => {
         const t = timingById.get(st.id);
         if (!t) return null;
@@ -3153,6 +3164,7 @@
         meta.textContent = `${doneInGroup}/${slice.length}`;
         titleRow.append(title, meta);
         body.append(titleRow);
+        const groupStages = catalog.slice(group.range[0], group.range[1] + 1);
         if (groupState === "active" || groupState === "failed") {
           const targetRelIdx = slice.findIndex(s => groupState === "failed" ? (s === "failed" || s === "blocked") : s === "active");
           const targetAbsIdx = targetRelIdx >= 0 ? group.range[0] + targetRelIdx : prog.currentIdx;
@@ -3169,12 +3181,39 @@
               sub.textContent = locale === "ko" ? `실행 중: ${stageName}` : `Running: ${stageName}`;
             }
             body.append(sub);
+            const stageDesc = locale === "ko" ? targetStage.koDesc : targetStage.enDesc;
+            if (stageDesc) {
+              const descLine = document.createElement("span");
+              descLine.className = "phase-overview-sub";
+              descLine.textContent = stageDesc;
+              body.append(descLine);
+            }
           }
+        } else if (groupStages.length > 0) {
+          const subList = document.createElement("span");
+          subList.className = "phase-overview-sub";
+          subList.textContent = groupStages.map((st, relIdx) => {
+            const stState = slice[relIdx] || "pending";
+            const stTitle = locale === "ko" ? st.koTitle : st.enTitle;
+            const mark = (stState === "completed" || stState === "skipped" || stState === "repaired")
+              ? "✓ "
+              : (stState === "waiting" ? "⋯ " : "");
+            return `${mark}${stTitle}`;
+          }).join(" · ");
+          body.append(subList);
         }
         const statePill = document.createElement("span");
         statePill.className = "provision-stage-state";
         statePill.textContent = labels[groupState] || groupState;
         li.append(badge, body, statePill);
+        li.addEventListener("click", () => {
+          const detailsEl = $("stages-details");
+          if (detailsEl && !detailsEl.open) detailsEl.open = true;
+          const targetRow = $("provision-stages")?.children?.[group.range[0]];
+          if (targetRow && typeof targetRow.scrollIntoView === "function") {
+            targetRow.scrollIntoView({ behavior: "smooth", block: "nearest" });
+          }
+        });
         return li;
       }));
     }
@@ -3204,9 +3243,15 @@
       if (timing && (timing.start_time || timing.end_time)) {
         const tSpan = document.createElement("span");
         tSpan.className = "stage-timing";
-        const sTime = timing.start_time || "--:--:--";
-        const eTime = timing.end_time || (st === "active" ? (locale === "ko" ? "진행 중" : "running") : "--:--:--");
-        tSpan.textContent = `${sTime} ~ ${eTime}`;
+        if (timing.start_time && timing.end_time) {
+          tSpan.textContent = timing.start_time === timing.end_time
+            ? timing.end_time
+            : `${timing.start_time} ~ ${timing.end_time}`;
+        } else if (timing.end_time) {
+          tSpan.textContent = timing.end_time;
+        } else {
+          tSpan.textContent = `${timing.start_time} ~ ${st === "active" ? (locale === "ko" ? "진행 중" : "running") : "--:--:--"}`;
+        }
         right.append(tSpan);
       }
       if (timing && timing.duration) {
