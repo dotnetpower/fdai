@@ -3,12 +3,12 @@
 use crate::hub_state::{canonical_json_bytes, sha256_hex, HubError, LifecycleHubState};
 use fdai_http_runtime::axum::body::Body;
 use fdai_http_runtime::axum::http::header::{self, HeaderName};
-use fdai_http_runtime::axum::http::{HeaderMap, Method, StatusCode, Uri};
+use fdai_http_runtime::axum::http::{HeaderMap, StatusCode, Uri};
 use fdai_http_runtime::axum::response::Response;
 use fdai_http_runtime::base64::engine::general_purpose::{STANDARD as B64, URL_SAFE_NO_PAD as B64URL};
 use fdai_http_runtime::base64::Engine as _;
 use fdai_http_runtime::ring::rand::{SecureRandom as _, SystemRandom};
-use fdai_http_runtime::{HubRemotePolicy, OperatorPrincipalKind, OperatorRole, VerifiedHubPrincipal};
+use fdai_http_runtime::{HubRemotePolicy, VerifiedHubPrincipal};
 use serde_json::{Map, Value};
 use std::fs::{self, OpenOptions};
 use std::io::Write as _;
@@ -41,6 +41,22 @@ pub fn create_secure_temp_dir(prefix: &str) -> Result<PathBuf, &'static str> {
     Ok(dir)
 }
 
+/// fsync the parent directory so a just-created/renamed entry survives a crash (unix only).
+fn fsync_parent_dir(target: &Path) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        let parent = match target.parent() {
+            Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
+            _ => PathBuf::from("."),
+        };
+        let dir = fs::File::open(&parent).map_err(|e| format!("parent dir open failed: {e}"))?;
+        dir.sync_all().map_err(|e| format!("parent dir fsync failed: {e}"))?;
+    }
+    #[cfg(not(unix))]
+    let _ = target;
+    Ok(())
+}
+
 pub(crate) fn write_file_atomic_0600(
     target: &Path,
     bytes: &[u8],
@@ -66,6 +82,7 @@ pub(crate) fn write_file_atomic_0600(
             .map_err(|e| format!("write failed: {e}"))?;
         file.sync_all()
             .map_err(|e| format!("sync_all failed: {e}"))?;
+        fsync_parent_dir(target)?;
         return Ok(());
     }
 
@@ -91,6 +108,8 @@ pub(crate) fn write_file_atomic_0600(
         file.sync_all()
             .map_err(|e| format!("temp sync_all failed: {e}"))?;
         fs::rename(&tmp, target).map_err(|e| format!("atomic rename failed: {e}"))?;
+        // Persist the directory entry (rename) itself, not only the file contents.
+        fsync_parent_dir(target)?;
         Ok(())
     })();
     if write_res.is_err() {
@@ -435,72 +454,6 @@ pub(crate) fn check_mutation_origin_with_policy(
     } else {
         Err(HubError::new(403, "untrusted_origin"))
     }
-}
-
-fn is_high_privilege_admin_route(path: &str) -> bool {
-    path == "/v1/catalog/trust/approve"
-        || path == "/v1/catalog/import"
-        || path == "/v1/catalog/updates/apply"
-        || path == "/v1/bundle-imports"
-        || path == "/v1/release-hub/connection"
-        || path.ends_with("/enrollment/approve")
-        || path.ends_with("/enrollment/reject")
-        || path.ends_with("/entitlement-handoff")
-        || path.ends_with("/edition-upgrade")
-        || path.ends_with("/approve-edition-upgrade")
-        || path.ends_with("/approve-upgrade")
-        || path.ends_with("/confirmations/decision")
-}
-
-pub(crate) fn enforce_route_rbac(
-    method: &Method,
-    path: &str,
-    principal: &VerifiedHubPrincipal,
-    policy: &HubRemotePolicy,
-) -> Result<(), &'static str> {
-    if principal.principal_kind != OperatorPrincipalKind::Human {
-        return Ok(());
-    }
-    if matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS) {
-        return Ok(());
-    }
-    let min_role = if is_high_privilege_admin_route(path) {
-        OperatorRole::Approver
-    } else {
-        OperatorRole::Contributor
-    };
-    if !principal.rbac_roles.is_empty() {
-        let highest = principal
-            .rbac_roles
-            .iter()
-            .map(|r| r.rank())
-            .max()
-            .unwrap_or(-1);
-        if highest < min_role.rank() {
-            return Err("insufficient_operator_role");
-        }
-        return Ok(());
-    }
-    // Reject tokens that only declare read-only custom viewer app roles (even if operator_scope matched).
-    if !principal.app_roles.is_empty()
-        && principal.app_roles.iter().all(|r| {
-            let low = r.to_ascii_lowercase();
-            low.contains("reader") || low.contains("viewer") || low.ends_with(".read")
-        })
-    {
-        return Err("insufficient_operator_role");
-    }
-    // If neither RBAC roles nor operator_ids allowlisted the principal for high-privilege admin routes,
-    // require explicit operator_scope or operator_ids (already checked by enforce_hub_remote_auth_principal).
-    let principal_low = principal.subject_id.to_ascii_lowercase();
-    let name_low = principal.username.as_deref().unwrap_or("").to_ascii_lowercase();
-    let id_allowed = !policy.operator_ids.is_empty()
-        && (policy.operator_ids.contains(&principal_low)
-            || (!name_low.is_empty() && policy.operator_ids.contains(&name_low)));
-    if is_high_privilege_admin_route(path) && !id_allowed && policy.operator_scope.is_none() {
-        return Err("insufficient_operator_role");
-    }
-    Ok(())
 }
 
 pub(crate) fn remote_setup_notice_response() -> Response {

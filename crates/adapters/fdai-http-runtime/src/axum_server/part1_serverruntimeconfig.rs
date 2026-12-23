@@ -475,9 +475,18 @@ pub(super) fn build_axum_router_with_store_infra_and_routes(
         requests_total: Arc::new(AtomicUsize::new(0)),
         causal_inferences_total: Arc::new(AtomicUsize::new(0)),
     };
-    let fallback_app = Router::new()
-        .fallback(dispatch_axum_request)
-        .with_state(state.clone());
+    // W2-6: Lifecycle Hub owns every API route itself (behind its host/RBAC/CSRF guard). Its
+    // fallback must never reach the generic console dispatcher (`/runtime/settings`,
+    // `/chat/stream`, ...), so it only serves the static SPA bundle and returns 404 otherwise.
+    let fallback_app = if state.cfg.service_id == "hub" {
+        Router::new()
+            .fallback(hub_static_only_fallback)
+            .with_state(state.clone())
+    } else {
+        Router::new()
+            .fallback(dispatch_axum_request)
+            .with_state(state.clone())
+    };
     if let Some(routes) = service_routes {
         let guarded_routes = routes.layer(axum::middleware::from_fn_with_state(
             state,
@@ -490,6 +499,25 @@ pub(super) fn build_axum_router_with_store_infra_and_routes(
     } else {
         fallback_app.layer(cors_layer)
     }
+}
+
+/// Static-only fallback for the Lifecycle Hub service: serves the embedded/static SPA assets for
+/// GET/HEAD and returns a JSON 404 for every other path or method.
+pub(super) async fn hub_static_only_fallback(State(state): State<AppState>, req: Request) -> Response {
+    let method = req.method().clone();
+    let raw_path = req.uri().path().to_string();
+    let head_only = method == Method::HEAD;
+    if matches!(method, Method::GET | Method::HEAD) {
+        if let Some(ref sdir) = state.cfg.static_dir {
+            let accept = header_str(req.headers(), header::ACCEPT).unwrap_or("");
+            let explicit_api = raw_path == "/api" || raw_path.starts_with("/api/");
+            if let Some(resp) = try_serve_static_spa(sdir, &raw_path, accept, explicit_api, head_only) {
+                return resp;
+            }
+        }
+    }
+    let err = serde_json::json!({"error": "not_found"});
+    json_api_response(StatusCode::NOT_FOUND, &err, None, &[], head_only)
 }
 
 pub async fn serve_axum_http_with_routes(
