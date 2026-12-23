@@ -13,7 +13,7 @@ const MAX_TAG_VALUE_LEN: usize = 256;
 #[must_use]
 pub fn default_resource_tags() -> BTreeMap<String, String> {
     let mut tags = BTreeMap::new();
-    tags.insert(String::from("env"), String::from("prod"));
+    tags.insert(String::from("env"), String::from("prd"));
     tags.insert(String::from("service"), String::from("fdai"));
     tags
 }
@@ -865,6 +865,7 @@ pub fn classify_policy_denial(
             handoff_commands: None,
             missing_tags,
             allowed_tag_values,
+            ..Default::default()
         };
     }
 
@@ -879,13 +880,7 @@ pub fn classify_policy_denial(
             remediation: String::from("Azure Policy mandates HTTPS-only Secure Transfer on Storage Accounts, which blocks NFSv4.1 (--https-only false). Re-run with --storage-type AzureFile (SMB over TLS + UAMI OAuth) or click Resume."),
             remediation_ko: String::from("Azure Policy에서 Storage Account 보안 전송(HTTPS 필수)을 강제하여 NFSv4.1(--https-only false)이 차단되었습니다. --storage-type AzureFile(SMB over TLS + UAMI OAuth) 모드로 전환한 뒤 다시 시도하세요."),
             error_detail,
-            handoff_role: None,
-            handoff_role_ko: None,
-            handoff_wrong_role_note: None,
-            handoff_wrong_role_note_ko: None,
-            handoff_commands: None,
-            missing_tags: Vec::new(),
-            allowed_tag_values: BTreeMap::new(),
+            ..Default::default()
         };
     }
 
@@ -898,16 +893,11 @@ pub fn classify_policy_denial(
             category: String::from("azure_policy_denied"),
             retryable: false,
             is_handoff: false,
-            remediation: String::from("Azure Policy blocked public network access on an Azure resource. Switch Network Isolation Mode in Step 2 to 'private-backends' or 'full-private' (Private Endpoints), then click Resume."),
-            remediation_ko: String::from("Azure Policy가 리소스의 공용 네트워크 액세스(publicNetworkAccess)를 차단했습니다. 2단계 네트워크 격리 모드를 'private-backends' 또는 'full-private'(Private Endpoint)로 변경한 뒤 '작업 재개'를 누르세요."),
+            remediation: String::from("Azure Policy blocked public network access on an Azure resource. Switch Network Isolation Mode to 'private-backends' or 'full-private' (Private Endpoints), then continue."),
+            remediation_ko: String::from("Azure Policy가 리소스의 공용 네트워크 액세스(publicNetworkAccess)를 차단했습니다. 네트워크 격리 모드를 'private-backends' 또는 'full-private'(Private Endpoint)로 변경한 뒤 이어서 진행하세요."),
             error_detail,
-            handoff_role: None,
-            handoff_role_ko: None,
-            handoff_wrong_role_note: None,
-            handoff_wrong_role_note_ko: None,
-            handoff_commands: None,
-            missing_tags: Vec::new(),
-            allowed_tag_values: BTreeMap::new(),
+            recommended_network_mode: Some(String::from("private-backends")),
+            ..Default::default()
         };
     }
 
@@ -925,13 +915,7 @@ pub fn classify_policy_denial(
             remediation: String::from("Azure Policy blocked Shared Key or local authentication. Ensure keyless Managed Identity (UAMI) mode is enabled (for AKS pass --aks-disable-local-accounts; for Storage use --allow-shared-key-access false with SMB OAuth)."),
             remediation_ko: String::from("Azure Policy가 Shared Key 또는 로컬 인증을 차단했습니다. 관리 ID(UAMI) 키리스 인증이 활성화되었는지 확인하세요(AKS는 --aks-disable-local-accounts, Storage는 SMB OAuth 적용)."),
             error_detail,
-            handoff_role: None,
-            handoff_role_ko: None,
-            handoff_wrong_role_note: None,
-            handoff_wrong_role_note_ko: None,
-            handoff_commands: None,
-            missing_tags: Vec::new(),
-            allowed_tag_values: BTreeMap::new(),
+            ..Default::default()
         };
     }
 
@@ -946,13 +930,7 @@ pub fn classify_policy_denial(
             remediation: String::from("Azure Policy requires every subnet to be associated with a Network Security Group (NSG). Provide a corporate --subnet-nsg-id (or keep auto-NSG enabled) and click Resume."),
             remediation_ko: String::from("Azure Policy에서 모든 서브넷에 네트워크 보안 그룹(NSG) 연결을 요구합니다. 사내 NSG ID(--subnet-nsg-id)를 지정하거나 자동 NSG 연결을 유지한 뒤 다시 시도하세요."),
             error_detail,
-            handoff_role: None,
-            handoff_role_ko: None,
-            handoff_wrong_role_note: None,
-            handoff_wrong_role_note_ko: None,
-            handoff_commands: None,
-            missing_tags: Vec::new(),
-            allowed_tag_values: BTreeMap::new(),
+            ..Default::default()
         };
     }
 
@@ -960,20 +938,28 @@ pub fn classify_policy_denial(
         || lower.contains("disallowedlocation")
         || lower.contains("allowedlocations")
     {
+        let allowed_locations = extract_allowed_locations_from_policy_text(log_text);
+        let (remediation, remediation_ko) = if allowed_locations.is_empty() {
+            (
+                String::from("Azure Policy restricts deployment to specific Azure regions. Choose an allowed region below and continue."),
+                String::from("Azure Policy가 허용 리전을 제한하고 있습니다. 아래에서 허용된 Azure 리전을 선택한 뒤 이어서 진행하세요."),
+            )
+        } else {
+            let locs = allowed_locations.join(", ");
+            (
+                format!("Azure Policy restricts deployment to specific Azure regions ({locs}). Select an allowed region below and continue."),
+                format!("Azure Policy가 허용 리전을 제한하고 있습니다 ({locs}). 아래에서 허용된 Azure 리전을 선택한 뒤 이어서 진행하세요."),
+            )
+        };
         return FailureClassification {
             category: String::from("azure_policy_denied"),
             retryable: false,
             is_handoff: false,
-            remediation: String::from("Azure Policy restricts deployment to specific Azure regions. Choose an allowed region in Step 2 and click Resume."),
-            remediation_ko: String::from("Azure Policy가 허용 리전을 제한하고 있습니다. 2단계에서 허용된 Azure 리전을 선택한 뒤 '작업 재개'를 누르세요."),
+            remediation,
+            remediation_ko,
             error_detail,
-            handoff_role: None,
-            handoff_role_ko: None,
-            handoff_wrong_role_note: None,
-            handoff_wrong_role_note_ko: None,
-            handoff_commands: None,
-            missing_tags: Vec::new(),
-            allowed_tag_values: BTreeMap::new(),
+            allowed_locations,
+            ..Default::default()
         };
     }
 
@@ -984,14 +970,70 @@ pub fn classify_policy_denial(
         remediation: String::from("An Azure Policy assignment blocked resource creation or modification. Check the blocked policy name, target scope, and action in the error detail below, and request a scoped exemption or adjust deployment settings."),
         remediation_ko: String::from("Azure Policy 할당이 리소스 생성 또는 수정을 차단했습니다. 아래 오류 원문에서 차단된 정책명, 대상 스코프, 액션을 확인하고, Azure 정책 관리자에게 예외(Exemption)를 요청하거나 배포 설정을 정책에 맞게 조정하세요."),
         error_detail,
-        handoff_role: None,
-        handoff_role_ko: None,
-        handoff_wrong_role_note: None,
-        handoff_wrong_role_note_ko: None,
-        handoff_commands: None,
-        missing_tags: Vec::new(),
-        allowed_tag_values: BTreeMap::new(),
+        ..Default::default()
     }
+}
+
+fn extract_allowed_locations_from_policy_text(text: &str) -> Vec<String> {
+    let mut locs: Vec<String> = Vec::new();
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut collect_json = |val: &Value| {
+        fn walk(v: &Value, locs: &mut Vec<String>, seen: &mut BTreeSet<String>) {
+            match v {
+                Value::Object(map) => {
+                    let expr = map
+                        .get("expression")
+                        .or_else(|| map.get("path"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim();
+                    let passed = map
+                        .get("result")
+                        .and_then(Value::as_str)
+                        .is_some_and(|r| r.eq_ignore_ascii_case("true"));
+                    if !passed && expr.eq_ignore_ascii_case("location") {
+                        if let Some(arr) = map.get("targetValue").and_then(Value::as_array) {
+                            for item in arr {
+                                if let Some(s) = item.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                                    let norm = s.to_ascii_lowercase();
+                                    if seen.insert(norm.clone()) && locs.len() < 32 {
+                                        locs.push(norm);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    for child in map.values() {
+                        walk(child, locs, seen);
+                    }
+                }
+                Value::Array(arr) => {
+                    for child in arr {
+                        walk(child, locs, seen);
+                    }
+                }
+                _ => {}
+            }
+        }
+        walk(val, &mut locs, &mut seen);
+    };
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'{' {
+            let mut stream = serde_json::Deserializer::from_str(&text[i..]).into_iter::<Value>();
+            if let Some(Ok(val)) = stream.next() {
+                let consumed = stream.byte_offset();
+                collect_json(&val);
+                if consumed > 0 {
+                    i += consumed;
+                    continue;
+                }
+            }
+        }
+        i += 1;
+    }
+    locs
 }
 
 #[cfg(test)]
@@ -1480,9 +1522,9 @@ Target: rg-fdai-prod
         assert_eq!(st, StatusCode::OK);
         let initial: Value = serde_json::from_slice(&bytes).expect("parse status json");
         let csrf = initial["csrf_token"].as_str().expect("csrf token").to_string();
-        assert_eq!(initial["guided_profile"]["resource_tags"]["env"], "prod");
+        assert_eq!(initial["guided_profile"]["resource_tags"]["env"], "prd");
         assert_eq!(initial["guided_profile"]["resource_tags"]["service"], "fdai");
-        assert_eq!(initial["guided_profile"]["resource_tags_text"], "env=prod, service=fdai");
+        assert_eq!(initial["guided_profile"]["resource_tags_text"], "env=prd, service=fdai");
 
         // Malformed tags fail closed with 422.
         let (bad_st, bad_bytes) = send(

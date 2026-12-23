@@ -255,7 +255,7 @@ pub fn prepare_exec_spec(
     )
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FailureClassification {
     pub category: String,
     pub retryable: bool,
@@ -279,6 +279,10 @@ pub struct FailureClassification {
     pub missing_tags: Vec<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub allowed_tag_values: BTreeMap<String, Vec<String>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allowed_locations: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recommended_network_mode: Option<String>,
 }
 
 const MAX_ERROR_DETAIL_BYTES: usize = 1200;
@@ -436,6 +440,7 @@ fn simple_failure(
         handoff_commands,
         missing_tags: Vec::new(),
         allowed_tag_values: BTreeMap::new(),
+        ..Default::default()
     }
 }
 
@@ -505,6 +510,7 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
             handoff_commands: handoff_cmds,
             missing_tags: Vec::new(),
             allowed_tag_values: BTreeMap::new(),
+            ..Default::default()
         };
     }
     if handoff_tag == "azure_rbac_admin"
@@ -526,6 +532,7 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
             handoff_commands: handoff_cmds,
             missing_tags: Vec::new(),
             allowed_tag_values: BTreeMap::new(),
+            ..Default::default()
         };
     }
     if handoff_tag == "entra_app_admin"
@@ -546,6 +553,7 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
             handoff_commands: handoff_cmds,
             missing_tags: Vec::new(),
             allowed_tag_values: BTreeMap::new(),
+            ..Default::default()
         };
     }
     if lower.contains("authorizationfailed") || lower.contains("forbidden") {

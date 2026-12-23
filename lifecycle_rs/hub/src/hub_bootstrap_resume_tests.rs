@@ -1,0 +1,779 @@
+use crate::hub_bootstrap::{build_bootstrap_routes_with_test_executor, BootstrapDefaults};
+use crate::hub_bootstrap_exec::{
+    parse_stage_marker, resolve_failed_stage, stages_before, validate_resume_stage,
+    StageProgressEvent,
+};
+use crate::hub_state::LifecycleHubState;
+use fdai_http_runtime::axum::http::StatusCode;
+use fdai_http_runtime::http_body_util::{BodyExt as _, Full};
+use fdai_http_runtime::hyper::body::Bytes;
+use fdai_http_runtime::hyper::Request as HyperRequest;
+use fdai_http_runtime::hyper_util::client::legacy::Client;
+use fdai_http_runtime::hyper_util::rt::TokioExecutor;
+use serde_json::{json, Value};
+use std::os::unix::fs::PermissionsExt as _;
+use std::sync::Arc;
+
+#[tokio::test]
+async fn failed_install_records_stage_checkpoint_and_resumes_from_failed_stage() {
+    assert_eq!(
+        parse_stage_marker("FDAI_STAGE_START=identities_rbac\n"),
+        Some(StageProgressEvent::Started(String::from("identities_rbac")))
+    );
+    assert_eq!(
+        parse_stage_marker("FDAI_STAGE_DONE=acr_images"),
+        Some(StageProgressEvent::Completed(String::from("acr_images")))
+    );
+    assert_eq!(
+        parse_stage_marker("FDAI_STAGE_SKIPPED=providers_rg"),
+        Some(StageProgressEvent::Skipped(String::from("providers_rg")))
+    );
+    assert_eq!(parse_stage_marker("FDAI_STAGE_START=bad;rm -rf"), None);
+    assert!(validate_resume_stage("console", "identities_rbac").is_ok());
+    assert!(validate_resume_stage("console", "nonexistent").is_err());
+    assert!(validate_resume_stage("lifecycle-hub", "verify").is_ok());
+    assert_eq!(
+        stages_before(
+            "console",
+            "identities_rbac",
+            &[
+                String::from("providers_rg"),
+                String::from("acr_images"),
+                String::from("database"),
+            ]
+        ),
+        vec![String::from("providers_rg"), String::from("acr_images")]
+    );
+    assert_eq!(
+        resolve_failed_stage(
+            "console",
+            Some("identities_rbac"),
+            &[String::from("providers_rg"), String::from("acr_images")],
+            &[],
+            None,
+            "",
+        ),
+        Some(String::from("identities_rbac"))
+    );
+
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "fdai-resume-test-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&tmp_dir).unwrap();
+    let argv_log = tmp_dir.join("argv.log");
+    let mock_script = tmp_dir.join("mock-deploy.sh");
+    let script_body = format!(
+        r#"#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$*" >> "{argv_log}"
+RESUME=""
+while [[ $# -gt 0 ]]; do
+  if [[ "$1" == "--resume-from" ]]; then
+RESUME="$2"
+shift 2
+  else
+shift
+  fi
+done
+if [[ -z "$RESUME" ]]; then
+  echo "FDAI_STAGE_START=providers_rg"
+  echo "FDAI_STAGE_DONE=providers_rg"
+  echo "FDAI_STAGE_START=acr_images"
+  echo "FDAI_STAGE_DONE=acr_images"
+  echo "FDAI_STAGE_START=identities_rbac"
+  echo "ERROR: Current Azure identity lacks Microsoft.Authorization/roleAssignments/write" >&2
+  echo "--- FDAI_PRIVILEGED_HANDOFF_BEGIN (azure_rbac_admin) ---" >&2
+  echo "az role assignment create --assignee-object-id \"3885feb9-291d-4679-ba03-7f3d396f5eff\" --assignee-principal-type ServicePrincipal --role \"AcrPull\" --scope \"/subscriptions/s/acr\"" >&2
+  echo "--- FDAI_PRIVILEGED_HANDOFF_END ---" >&2
+  exit 1
+fi
+if [[ "$RESUME" != "identities_rbac" ]]; then
+  echo "ERROR: expected --resume-from identities_rbac, got '$RESUME'" >&2
+  exit 9
+fi
+echo "FDAI_STAGE_SKIPPED=providers_rg"
+echo "FDAI_STAGE_SKIPPED=acr_images"
+for st in identities_rbac database entra_app runtime_infra db_migrations workloads_verify; do
+  echo "FDAI_STAGE_START=$st"
+  echo "FDAI_STAGE_DONE=$st"
+done
+echo "[deploy-console-azure] READY (ACA, db=self-hosted, network=public): https://console-resumed.example.invalid"
+exit 0
+"#,
+        argv_log = argv_log.display()
+    );
+    std::fs::write(&mock_script, script_body).unwrap();
+    std::fs::set_permissions(&mock_script, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    let hub = LifecycleHubState::open_ephemeral("http://127.0.0.1:8022");
+    let app = build_bootstrap_routes_with_test_executor(
+        Arc::clone(&hub),
+        BootstrapDefaults::from_env(),
+        mock_script.clone(),
+        true,
+    )
+    .with_state(hub);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let srv = tokio::spawn(async move {
+        let _ = fdai_http_runtime::axum::serve(listener, app).await;
+    });
+    let origin = format!("http://127.0.0.1:{port}");
+    let client = Client::builder(TokioExecutor::new()).build_http::<Full<Bytes>>();
+    let send = |method: &'static str, path: &'static str, extra: Vec<(&'static str, String)>, body: Option<String>| {
+        let c = client.clone();
+        async move {
+            let mut b = HyperRequest::builder()
+                .method(method)
+                .uri(format!("http://127.0.0.1:{port}{path}"));
+            if body.is_some() {
+                b = b.header("content-type", "application/json");
+            }
+            for (k, v) in extra {
+                b = b.header(k, v);
+            }
+            let req = b.body(Full::new(Bytes::from(body.unwrap_or_default()))).unwrap();
+            let resp = c.request(req).await.unwrap();
+            let status = resp.status();
+            let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+            (status, serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null))
+        }
+    };
+
+    let (_, st0) = send("GET", "/setup/api/status", vec![], None).await;
+    let csrf = st0["csrf_token"].as_str().unwrap().to_string();
+    assert_eq!(st0["telemetry"]["deploy_stages"].as_array().unwrap().len(), 8);
+
+    let (inst_code, inst_json) = send(
+        "POST",
+        "/setup/api/actions",
+        vec![("origin", origin.clone()), ("x-fdai-csrf", csrf.clone())],
+        Some(
+            json!({
+                "action": "install",
+                "payload": {
+                    "runtime_platform": "container-apps",
+                    "database_placement": "postgres-aca",
+                    "region": "koreacentral"
+                }
+            })
+            .to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(inst_code, StatusCode::OK);
+    let req_id = inst_json["request_id"].as_str().unwrap().to_string();
+    let rev_id = inst_json["review"]["id"].as_str().unwrap().to_string();
+    let digest = inst_json["review"]["digest"].as_str().unwrap().to_string();
+    let confirm = inst_json["review"]["confirmation_required"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let (dec_code, dec_json) = send(
+        "POST",
+        "/setup/api/decisions",
+        vec![("origin", origin.clone()), ("x-fdai-csrf", csrf.clone())],
+        Some(
+            json!({
+                "approved": true,
+                "request_id": req_id,
+                "review_id": rev_id,
+                "digest": digest,
+                "confirmation": confirm,
+                "execute_live": true
+            })
+            .to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(dec_code, StatusCode::OK);
+    assert_eq!(dec_json["phase"], "working");
+
+    let mut paused = Value::Null;
+    for _ in 0..40 {
+        let (_, st) = send("GET", "/setup/api/status", vec![], None).await;
+        if st["phase"] != "working" {
+            paused = st;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(paused["phase"], "blocked");
+    assert_eq!(paused["execution"]["failed_stage"], "identities_rbac");
+    assert_eq!(
+        paused["execution"]["completed_stages"],
+        json!(["providers_rg", "acr_images"])
+    );
+    assert_eq!(
+        paused["telemetry"]["resume_checkpoint"]["can_resume_in_place"],
+        true
+    );
+    assert_eq!(
+        paused["telemetry"]["resume_checkpoint"]["resume_from_stage"],
+        "identities_rbac"
+    );
+    assert_eq!(
+        paused["telemetry"]["resume_checkpoint"]["completed_count"],
+        2
+    );
+
+    let (bad_res_code, bad_res_json) = send(
+        "POST",
+        "/setup/api/actions",
+        vec![("origin", origin.clone()), ("x-fdai-csrf", csrf.clone())],
+        Some(
+            json!({
+                "action": "resume",
+                "payload": { "resume_from_stage": "not_a_real_stage" }
+            })
+            .to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(bad_res_code, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(bad_res_json["error"], "invalid_resume_stage");
+
+    let (res_code, res_json) = send(
+        "POST",
+        "/setup/api/actions",
+        vec![("origin", origin.clone()), ("x-fdai-csrf", csrf.clone())],
+        Some(json!({ "action": "resume", "payload": {} }).to_string()),
+    )
+    .await;
+    assert_eq!(res_code, StatusCode::OK);
+    assert_eq!(res_json["phase"], "working");
+    assert_eq!(res_json["action"], "resume");
+    assert_eq!(res_json["execution"]["resume_from_stage"], "identities_rbac");
+    assert_eq!(
+        res_json["execution"]["completed_stages"],
+        json!(["providers_rg", "acr_images"])
+    );
+
+    let mut done = Value::Null;
+    for _ in 0..40 {
+        let (_, st) = send("GET", "/setup/api/status", vec![], None).await;
+        if st["phase"] != "working" {
+            done = st;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(done["phase"], "ready");
+    assert_eq!(done["deployment_ready"], true);
+    assert_eq!(done["console_url"], "https://console-resumed.example.invalid");
+    assert!(done["execution"]["failed_stage"].is_null());
+    assert_eq!(
+        done["execution"]["skipped_stages"],
+        json!(["providers_rg", "acr_images"])
+    );
+
+    let logged = std::fs::read_to_string(&argv_log).unwrap();
+    let lines: Vec<&str> = logged.lines().collect();
+    assert_eq!(lines.len(), 2, "expected 2 invocations, got: {logged}");
+    assert!(!lines[0].contains("--resume-from"));
+    assert!(
+        lines[1].contains("--resume-from identities_rbac"),
+        "resumed run missing --resume-from identities_rbac: {}",
+        lines[1]
+    );
+
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    srv.abort();
+}
+
+#[tokio::test]
+async fn state_reconcile_tracks_repaired_and_skipped_stages_without_resume_flag() {
+    assert_eq!(
+        parse_stage_marker("FDAI_STAGE_REPAIRED=runtime_infra\n"),
+        Some(StageProgressEvent::Repaired(String::from("runtime_infra")))
+    );
+    assert_eq!(
+        resolve_failed_stage(
+            "console",
+            None,
+            &[],
+            &[],
+            None,
+            "FDAI_STAGE_SKIPPED=providers_rg\nFDAI_STAGE_START=acr_images\nFDAI_STAGE_REPAIRED=acr_images\nFDAI_STAGE_START=identities_rbac\nERROR: boom"
+        ),
+        Some(String::from("identities_rbac"))
+    );
+
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "fdai-reconcile-test-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&tmp_dir).unwrap();
+    let mock_script = tmp_dir.join("mock-reconcile.sh");
+    let script_body = r#"#!/usr/bin/env bash
+set -euo pipefail
+echo "FDAI_STAGE_SKIPPED=providers_rg"
+echo "FDAI_STAGE_START=acr_images"
+echo "FDAI_STAGE_REPAIRED=acr_images"
+echo "FDAI_STAGE_SKIPPED=identities_rbac"
+echo "FDAI_STAGE_SKIPPED=database"
+echo "FDAI_STAGE_SKIPPED=entra_app"
+echo "FDAI_STAGE_START=runtime_infra"
+echo "FDAI_STAGE_REPAIRED=runtime_infra"
+echo "FDAI_STAGE_SKIPPED=db_migrations"
+echo "FDAI_STAGE_START=workloads_verify"
+echo "FDAI_STAGE_DONE=workloads_verify"
+echo "[deploy-console-azure] READY (ACA, db=self-hosted, network=public): https://console-reconciled.example.invalid"
+exit 0
+"#;
+    std::fs::write(&mock_script, script_body).unwrap();
+    std::fs::set_permissions(&mock_script, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    let hub = LifecycleHubState::open_ephemeral("http://127.0.0.1:8022");
+    let app = build_bootstrap_routes_with_test_executor(
+        Arc::clone(&hub),
+        BootstrapDefaults::from_env(),
+        mock_script.clone(),
+        true,
+    )
+    .with_state(hub);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let srv = tokio::spawn(async move {
+        let _ = fdai_http_runtime::axum::serve(listener, app).await;
+    });
+    let origin = format!("http://127.0.0.1:{port}");
+    let client = Client::builder(TokioExecutor::new()).build_http::<Full<Bytes>>();
+    let send = |method: &'static str, path: &'static str, extra: Vec<(&'static str, String)>, body: Option<String>| {
+        let c = client.clone();
+        async move {
+            let mut b = HyperRequest::builder()
+                .method(method)
+                .uri(format!("http://127.0.0.1:{port}{path}"));
+            if body.is_some() {
+                b = b.header("content-type", "application/json");
+            }
+            for (k, v) in extra {
+                b = b.header(k, v);
+            }
+            let req = b.body(Full::new(Bytes::from(body.unwrap_or_default()))).unwrap();
+            let resp = c.request(req).await.unwrap();
+            let status = resp.status();
+            let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+            (status, serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null))
+        }
+    };
+
+    let (_, st0) = send("GET", "/setup/api/status", vec![], None).await;
+    let csrf = st0["csrf_token"].as_str().unwrap().to_string();
+
+    let (inst_code, inst_json) = send(
+        "POST",
+        "/setup/api/actions",
+        vec![("origin", origin.clone()), ("x-fdai-csrf", csrf.clone())],
+        Some(
+            json!({
+                "action": "install",
+                "payload": {
+                    "runtime_platform": "container-apps",
+                    "database_placement": "postgres-aca",
+                    "region": "westus3"
+                }
+            })
+            .to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(inst_code, StatusCode::OK);
+    let req_id = inst_json["request_id"].as_str().unwrap().to_string();
+    let rev_id = inst_json["review"]["id"].as_str().unwrap().to_string();
+    let digest = inst_json["review"]["digest"].as_str().unwrap().to_string();
+    let confirm = inst_json["review"]["confirmation_required"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let (dec_code, _) = send(
+        "POST",
+        "/setup/api/decisions",
+        vec![("origin", origin.clone()), ("x-fdai-csrf", csrf.clone())],
+        Some(
+            json!({
+                "approved": true,
+                "request_id": req_id,
+                "review_id": rev_id,
+                "digest": digest,
+                "confirmation": confirm,
+                "execute_live": true
+            })
+            .to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(dec_code, StatusCode::OK);
+
+    let mut done = Value::Null;
+    for _ in 0..40 {
+        let (_, st) = send("GET", "/setup/api/status", vec![], None).await;
+        if st["phase"] != "working" {
+            done = st;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(done["phase"], "ready");
+    assert_eq!(done["deployment_ready"], true);
+    assert_eq!(
+        done["execution"]["skipped_stages"],
+        json!([
+            "providers_rg",
+            "identities_rbac",
+            "database",
+            "entra_app",
+            "db_migrations"
+        ])
+    );
+    assert_eq!(
+        done["execution"]["repaired_stages"],
+        json!(["acr_images", "runtime_infra"])
+    );
+    let timings = done["execution"]["stage_timings"].as_array().unwrap();
+    assert_eq!(
+        timings.iter().find(|t| t["id"] == "acr_images").unwrap()["status"],
+        "repaired"
+    );
+    assert_eq!(
+        timings.iter().find(|t| t["id"] == "runtime_infra").unwrap()["status"],
+        "repaired"
+    );
+    assert_eq!(
+        timings.iter().find(|t| t["id"] == "providers_rg").unwrap()["status"],
+        "skipped"
+    );
+    assert_eq!(
+        timings.iter().find(|t| t["id"] == "workloads_verify").unwrap()["status"],
+        "completed"
+    );
+
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    srv.abort();
+}
+
+#[test]
+fn skipped_stage_records_start_time_and_activates_next_pending_stage() {
+    let mut s = super::new_bootstrap_session(BootstrapDefaults::from_env());
+    let started_at = String::from("2026-12-23T12:58:00Z");
+    let mut timings = super::init_stage_timings("console", &[]);
+    timings[0].status = String::from("active");
+    timings[0].started_at = Some(started_at.clone());
+    s.execution = Some(super::BootstrapExecutionRecord {
+        job_id: String::from("job-stage-advance"),
+        request_id: String::from("req-1"),
+        review_id: String::from("rev-1"),
+        status: String::from("running"),
+        dry_run: false,
+        install_target: String::from("console"),
+        runtime_platform: String::from("container-apps"),
+        database_placement: String::from("postgres-aca"),
+        region: String::from("koreacentral"),
+        resource_group: Some(String::from("rg-test")),
+        started_at,
+        finished_at: None,
+        exit_code: None,
+        command_preview: String::from("deploy-console-azure.sh"),
+        console_url: None,
+        error_code: None,
+        log_tail: String::new(),
+        current_stage: Some(String::from("providers_rg")),
+        completed_stages: Vec::new(),
+        skipped_stages: Vec::new(),
+        repaired_stages: Vec::new(),
+        failed_stage: None,
+        resume_from_stage: None,
+        stage_timings: timings,
+    });
+
+    super::apply_stage_progress_event(
+        &mut s,
+        "job-stage-advance",
+        StageProgressEvent::Skipped(String::from("providers_rg")),
+    );
+
+    let exec = s.execution.as_ref().unwrap();
+    assert_eq!(exec.current_stage.as_deref(), Some("acr_images"));
+    let st0 = exec.stage_timings.iter().find(|t| t.id == "providers_rg").unwrap();
+    assert_eq!(st0.status, "skipped");
+    assert!(st0.started_at.is_some());
+    assert!(st0.finished_at.is_some());
+
+    let st1 = exec.stage_timings.iter().find(|t| t.id == "acr_images").unwrap();
+    assert_eq!(st1.status, "active");
+    let precheck_started_at = st1.started_at.clone();
+    assert!(precheck_started_at.is_some());
+
+    // Subsequent explicit Started event keeps the original precheck start timestamp and single active stage.
+    super::apply_stage_progress_event(
+        &mut s,
+        "job-stage-advance",
+        StageProgressEvent::Started(String::from("acr_images")),
+    );
+    let exec = s.execution.as_ref().unwrap();
+    let st1_after = exec.stage_timings.iter().find(|t| t.id == "acr_images").unwrap();
+    assert_eq!(st1_after.status, "active");
+    assert_eq!(st1_after.started_at, precheck_started_at);
+    assert_eq!(
+        exec.stage_timings.iter().filter(|t| t.status == "active").count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn dry_run_policy_conflict_blocks_and_inline_resume_updates_tags_region_and_network() {
+    use super::{
+        handle_setup_api_actions, handle_setup_api_decisions, handle_setup_api_status,
+        new_bootstrap_session, BootstrapContext, Router, RwLock, get, post,
+    };
+    use std::sync::Mutex;
+
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "fdai-dryrun-policy-resume-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&tmp_dir).unwrap();
+    let argv_log = tmp_dir.join("argv.log");
+    let mock_script = tmp_dir.join("mock-dryrun.sh");
+    let script_body = format!(
+        "#!/usr/bin/env bash\nset -euo pipefail\nprintf '%s\\n' \"$*\" >> \"{}\"\necho '[deploy-console-azure] DRY-RUN plan (no Azure changes applied):'\nexit 0\n",
+        argv_log.display()
+    );
+    std::fs::write(&mock_script, script_body).unwrap();
+    std::fs::set_permissions(&mock_script, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    let hub = LifecycleHubState::open_ephemeral("http://127.0.0.1:8022");
+    let defaults = BootstrapDefaults::from_env();
+    let ctx = Arc::new(BootstrapContext {
+        hub: Arc::clone(&hub),
+        session: RwLock::new(new_bootstrap_session(defaults)),
+        active_task: Mutex::new(None),
+        checkpoint_path: None,
+        test_script_override: Some((mock_script.clone(), false)),
+    });
+
+    // Pre-populate a measured read-only policy inspection with custom allowed tag values,
+    // allowed locations, and public network access restriction.
+    {
+        let mut s = ctx.session.write().unwrap();
+        let mut allowed_tags = std::collections::BTreeMap::new();
+        allowed_tags.insert(
+            String::from("env"),
+            vec![
+                String::from("prd"),
+                String::from("dev"),
+                String::from("qas"),
+                String::from("poc"),
+                String::from("com"),
+            ],
+        );
+        let pol = crate::hub_bootstrap_policy_inspector::ReadOnlyPolicyInspection {
+            status: String::from("measured"),
+            total_assignments_scanned: 3,
+            public_network_access_restricted: true,
+            shared_key_or_dataplane_restricted: false,
+            https_only_storage_mandated: false,
+            storage_default_deny_mandated: false,
+            local_auth_disabled_mandated: false,
+            subnet_nsg_mandated: false,
+            https_ingress_only_mandated: false,
+            aks_local_accounts_disabled: false,
+            allowed_locations_restricted: true,
+            allowed_locations: vec![String::from("koreacentral")],
+            private_endpoint_mandated: false,
+            tag_or_naming_restricted: true,
+            required_tags: vec![String::from("env")],
+            allowed_tag_values: allowed_tags,
+            constraints: Vec::new(),
+            recommendations: Vec::new(),
+            recommendations_ko: Vec::new(),
+            error: None,
+        };
+        s.permissions_probe = Some(crate::hub_bootstrap_permissions::AzurePermissionsProbe {
+            checked_at: String::from("2026-12-23T00:00:00Z"),
+            subscription_id: String::from("00000000-0000-0000-0000-000000000001"),
+            account_user: Some(String::from("admin@example.com")),
+            probed_matrix_key: Some(String::from("container-apps|postgres-aca|public")),
+            probed_resource_group: None,
+            writable_resource_groups: Vec::new(),
+            can_register_providers: true,
+            permission_scope: Some(String::from("subscription")),
+            subscription_role: String::from("verified"),
+            rbac_delegation: String::from("verified"),
+            entra_directory: String::from("verified"),
+            policy_and_providers: String::from("verified"),
+            split_privilege_mode: false,
+            registered_providers: 7,
+            total_providers: 7,
+            missing_providers: Vec::new(),
+            rp_register_commands: Vec::new(),
+            runtime_discovery_registered_providers: 7,
+            runtime_discovery_total_providers: 7,
+            runtime_discovery_missing_providers: Vec::new(),
+            runtime_discovery_rp_commands: Vec::new(),
+            policy_inspection: Some(pol),
+            detail: String::new(),
+            detail_ko: String::new(),
+        });
+    }
+
+    let app: Router = Router::new()
+        .route("/setup/api/status", get(handle_setup_api_status))
+        .route("/setup/api/actions", post(handle_setup_api_actions))
+        .route("/setup/api/decisions", post(handle_setup_api_decisions))
+        .with_state(Arc::clone(&ctx));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let srv = tokio::spawn(async move {
+        let _ = fdai_http_runtime::axum::serve(listener, app).await;
+    });
+    let origin = format!("http://127.0.0.1:{port}");
+    let client = Client::builder(TokioExecutor::new()).build_http::<Full<Bytes>>();
+    let send = |method: &'static str, path: &'static str, extra: Vec<(&'static str, String)>, body: Option<String>| {
+        let c = client.clone();
+        async move {
+            let mut b = HyperRequest::builder()
+                .method(method)
+                .uri(format!("http://127.0.0.1:{port}{path}"));
+            if body.is_some() {
+                b = b.header("content-type", "application/json");
+            }
+            for (k, v) in extra {
+                b = b.header(k, v);
+            }
+            let req = b.body(Full::new(Bytes::from(body.unwrap_or_default()))).unwrap();
+            let resp = c.request(req).await.unwrap();
+            let status = resp.status();
+            let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+            (status, serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null))
+        }
+    };
+
+    let (_, st0) = send("GET", "/setup/api/status", vec![], None).await;
+    let csrf = st0["csrf_token"].as_str().unwrap().to_string();
+
+    // 1. Configure a plan that violates tag policy (env=prod), region (eastus), and network (public).
+    let (inst_code, inst_json) = send(
+        "POST",
+        "/setup/api/actions",
+        vec![("origin", origin.clone()), ("x-fdai-csrf", csrf.clone())],
+        Some(
+            json!({
+                "action": "install",
+                "payload": {
+                    "runtime_platform": "container-apps",
+                    "database_placement": "postgres-aca",
+                    "region": "eastus",
+                    "network_access_mode": "public",
+                    "resource_tags": "env=prod, service=fdai"
+                }
+            })
+            .to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(inst_code, StatusCode::OK);
+    let req_id = inst_json["request_id"].as_str().unwrap().to_string();
+    let rev_id = inst_json["review"]["id"].as_str().unwrap().to_string();
+    let digest = inst_json["review"]["digest"].as_str().unwrap().to_string();
+    let confirm = inst_json["review"]["confirmation_required"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // 2. Execute dry-run: must catch tag policy conflict BEFORE live apply!
+    let (dec_code, _) = send(
+        "POST",
+        "/setup/api/decisions",
+        vec![("origin", origin.clone()), ("x-fdai-csrf", csrf.clone())],
+        Some(
+            json!({
+                "approved": true,
+                "request_id": req_id,
+                "review_id": rev_id,
+                "digest": digest,
+                "confirmation": confirm,
+                "execute_live": false
+            })
+            .to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(dec_code, StatusCode::OK);
+
+    let mut blocked_status = Value::Null;
+    for _ in 0..40 {
+        let (_, st) = send("GET", "/setup/api/status", vec![], None).await;
+        if st["phase"] != "working" {
+            blocked_status = st;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(blocked_status["phase"], "blocked");
+    assert_eq!(blocked_status["error_code"], "dry_run_policy_conflict");
+    assert_eq!(blocked_status["execution"]["dry_run"], true);
+    assert_eq!(blocked_status["last_failure_diagnosis"]["category"], "azure_policy_denied");
+    assert_eq!(
+        blocked_status["last_failure_diagnosis"]["allowed_tag_values"]["env"],
+        json!(["prd", "dev", "qas", "poc", "com"])
+    );
+
+    // 3. Inline modify tags + region + network_access_mode via resume WITHOUT resetting!
+    let (res_code, _) = send(
+        "POST",
+        "/setup/api/actions",
+        vec![("origin", origin.clone()), ("x-fdai-csrf", csrf.clone())],
+        Some(
+            json!({
+                "action": "resume",
+                "payload": {
+                    "resource_tags": "env=prd, service=fdai",
+                    "region": "koreacentral",
+                    "network_access_mode": "private-backends"
+                }
+            })
+            .to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(res_code, StatusCode::OK);
+
+    let mut passed_status = Value::Null;
+    for _ in 0..40 {
+        let (_, st) = send("GET", "/setup/api/status", vec![], None).await;
+        if st["phase"] != "working" {
+            passed_status = st;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(passed_status["phase"], "unverified");
+    assert_eq!(passed_status["execution"]["dry_run"], true);
+    assert_eq!(passed_status["execution"]["status"], "succeeded");
+    assert_eq!(passed_status["guided_profile"]["region"], "koreacentral");
+    assert_eq!(passed_status["guided_profile"]["network_access_mode"], "private-backends");
+    assert_eq!(passed_status["guided_profile"]["resource_tags"]["env"], "prd");
+
+    let logged = std::fs::read_to_string(&argv_log).unwrap_or_default();
+    let last_line = logged.lines().last().unwrap_or("");
+    assert!(last_line.contains("--region koreacentral"), "last_line={last_line}");
+    assert!(last_line.contains("--network-mode private-backends"), "last_line={last_line}");
+    assert!(last_line.contains("env=prd"), "last_line={last_line}");
+
+    srv.abort();
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}

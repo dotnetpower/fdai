@@ -264,16 +264,133 @@ pub(super) fn handle_resume_action(
                 combined_done.push(rp.clone());
             }
         }
-        let prior_completed = match resume_stage.as_deref() {
+        let effective_resume_stage = if prev_exec.dry_run {
+            None
+        } else {
+            resume_stage
+        };
+        let prior_completed = match effective_resume_stage.as_deref() {
             Some(st) => stages_before(&plan.install_target, st, &combined_done),
             None => Vec::new(),
         };
-        let stage_desc = resume_stage.as_deref().unwrap_or("start");
+
+        let mut plan_recompute_needed = false;
+        let mut adjusted_fields: Vec<&'static str> = Vec::new();
+        if payload.get("resource_tags").is_some() {
+            adjusted_fields.push("resource_tags");
+        }
+        if let Some(raw_region) = payload
+            .get("region")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            if !prev_exec.dry_run
+                && !prior_completed.is_empty()
+                && !raw_region.eq_ignore_ascii_case(&plan.region)
+            {
+                return json_resp(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    &json!({"error": "region_immutable_after_rg_creation"}),
+                );
+            }
+            match validate_bootstrap_matrix(
+                &plan.runtime_platform,
+                &plan.database_placement,
+                &plan.deployment_mode,
+                raw_region,
+            ) {
+                Ok(sel) => {
+                    if sel.region != plan.region {
+                        guard.region = sel.region.clone();
+                        plan.region = sel.region.clone();
+                        if guard.resource_group.is_none() {
+                            let (effective_rg, _, _) = guard.effective_resource_group_for(
+                                &plan.runtime_platform,
+                                &plan.region,
+                                plan.subscription_id.as_deref(),
+                            );
+                            plan.resource_group = effective_rg;
+                        }
+                        plan_recompute_needed = true;
+                        adjusted_fields.push("region");
+                    }
+                }
+                Err(code) => {
+                    return json_resp(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        &json!({"error": code}),
+                    );
+                }
+            }
+        }
+        if let Some(raw_net) = payload
+            .get("network_access_mode")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            match validate_network_access_mode(raw_net) {
+                Ok(valid_net) => {
+                    if valid_net != plan.network_access_mode {
+                        if !prev_exec.dry_run
+                            && prior_completed.iter().any(|s| {
+                                matches!(s.as_str(), "acr_images" | "database" | "runtime_infra")
+                            })
+                        {
+                            return json_resp(
+                                StatusCode::UNPROCESSABLE_ENTITY,
+                                &json!({"error": "network_mode_immutable_after_infra"}),
+                            );
+                        }
+                        guard.network_access_mode = valid_net.clone();
+                        plan.network_access_mode = valid_net;
+                        plan_recompute_needed = true;
+                        adjusted_fields.push("network_access_mode");
+                    }
+                }
+                Err(code) => {
+                    return json_resp(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        &json!({"error": code}),
+                    );
+                }
+            }
+        }
+        if plan_recompute_needed {
+            if let Ok(sel) = validate_bootstrap_matrix(
+                &plan.runtime_platform,
+                &plan.database_placement,
+                &plan.deployment_mode,
+                &plan.region,
+            ) {
+                plan.planned_resources = resolve_planned_resources_with_network(
+                    &sel,
+                    plan.subscription_id.as_deref(),
+                    guard.resource_group.as_deref(),
+                    plan.vnet_name.as_deref(),
+                    plan.vnet_cidr.as_deref(),
+                    &plan.network_access_mode,
+                    &plan.naming,
+                );
+            }
+        }
+
+        let stage_desc = if prev_exec.dry_run {
+            "dry-run"
+        } else {
+            effective_resume_stage.as_deref().unwrap_or("start")
+        };
+        let adjusted_note = if adjusted_fields.is_empty() {
+            String::new()
+        } else {
+            format!(" [updated: {}]", adjusted_fields.join(", "))
+        };
         guard.push_log(
             "info",
             "resume",
             &format!(
-                "Operator resumed retained bootstrap plan from stage '{stage_desc}' ({} prior stage(s) completed).",
+                "Operator resumed retained bootstrap plan from stage '{stage_desc}' ({} prior stage(s) completed){adjusted_note}.",
                 prior_completed.len()
             ),
         );
@@ -283,7 +400,7 @@ pub(super) fn handle_resume_action(
             guard,
             plan,
             "resume",
-            resume_stage,
+            effective_resume_stage,
             prior_completed,
             None,
         );
@@ -704,7 +821,13 @@ pub(super) fn launch_retained_execution(
             let decision_runtime = plan.runtime_platform.clone();
             let decision_db = plan.database_placement.clone();
             let decision_region = plan.region.clone();
+            let decision_deployment_mode = plan.deployment_mode.clone();
+            let decision_network_access_mode = plan.network_access_mode.clone();
+            let decision_rg = plan.resource_group.clone();
+            let decision_sub_id = plan.subscription_id.clone();
+            let decision_resource_tags = plan.resource_tags.clone();
             let decision_hub_entra_inline = plan.hub_entra_inline;
+            let cached_policy_opt = policy_inspection_opt.clone();
             let handle = tokio::spawn(async move {
                 let skip_live_az_probe = {
                     #[cfg(test)]
@@ -778,7 +901,91 @@ pub(super) fn launch_retained_execution(
                     let _ = std::fs::remove_file(p);
                 }
                 let parsed_url = extract_verified_console_url(&log_tail);
-                let failure_diag = if code != 0 {
+                let mut dry_run_policy_conflict: Option<crate::hub_bootstrap_exec::FailureClassification> = None;
+                let mut log_tail = log_tail;
+                if spec.dry_run && code == 0 {
+                    let mut effective_pol = cached_policy_opt;
+                    if effective_pol
+                        .as_ref()
+                        .is_none_or(|p| p.status != "measured")
+                        && !skip_live_az_probe
+                    {
+                        if let Some(ref sub) = decision_sub_id {
+                            let probed =
+                                crate::hub_bootstrap_policy_inspector::probe_readonly_policy_assignments(
+                                    sub,
+                                    Some(&decision_rg),
+                                )
+                                .await;
+                            if probed.status == "measured" {
+                                if let Ok(mut s) = ctx_bg.session.write() {
+                                    if let Some(ref mut pr) = s.permissions_probe {
+                                        pr.policy_inspection = Some(probed.clone());
+                                    }
+                                }
+                                effective_pol = Some(probed);
+                            }
+                        }
+                    }
+                    if let Some(ref pol) = effective_pol {
+                        dry_run_policy_conflict =
+                            crate::hub_bootstrap_policy_inspector::evaluate_plan_against_policy(
+                                &decision_region,
+                                &decision_deployment_mode,
+                                &decision_install_target,
+                                &decision_network_access_mode,
+                                &decision_resource_tags,
+                                pol,
+                            );
+                    }
+                    if dry_run_policy_conflict.is_none() && !skip_live_az_probe {
+                        if let Some(ref sub) = decision_sub_id {
+                            let layer = if decision_install_target == "lifecycle-hub" {
+                                "ops-bootstrap"
+                            } else {
+                                "control-plane"
+                            };
+                            let base_tags = crate::hub_bootstrap_tags::fdai_base_tags(
+                                &decision_deployment_mode,
+                                &decision_region,
+                                layer,
+                            );
+                            let effective_tags = crate::hub_bootstrap_tags::merge_fdai_base_tags(
+                                &base_tags,
+                                Some(&decision_resource_tags),
+                            )
+                            .unwrap_or_else(|_| decision_resource_tags.clone());
+                            dry_run_policy_conflict =
+                                crate::hub_bootstrap_policy_inspector::validate_rg_arm_policy_readonly(
+                                    sub,
+                                    &decision_rg,
+                                    &decision_region,
+                                    &effective_tags,
+                                )
+                                .await;
+                        }
+                    }
+                    if let Some(ref diag) = dry_run_policy_conflict {
+                        if !log_tail.is_empty() && !log_tail.ends_with('\n') {
+                            log_tail.push('\n');
+                        }
+                        log_tail.push_str("[dry-run-policy-check] ");
+                        log_tail.push_str(&diag.remediation);
+                        if let Some(ref det) = diag.error_detail {
+                            log_tail.push('\n');
+                            log_tail.push_str(det);
+                        }
+                    }
+                }
+                let effective_code = if dry_run_policy_conflict.is_some() { 1 } else { code };
+                let effective_err_code = if dry_run_policy_conflict.is_some() {
+                    Some(String::from("dry_run_policy_conflict"))
+                } else {
+                    err_code
+                };
+                let failure_diag = if let Some(diag) = dry_run_policy_conflict {
+                    Some(diag)
+                } else if effective_code != 0 {
                     Some(classify_bootstrap_failure(&log_tail))
                 } else {
                     None
@@ -790,19 +997,20 @@ pub(super) fn launch_retained_execution(
                         .as_ref()
                         .is_some_and(|e| e.job_id == job_id_bg && e.status == "running");
                     if is_same_job {
+                        let is_dryrun_policy_pause = spec.dry_run && effective_code != 0;
                         let is_handoff_pause = failure_diag.as_ref().is_some_and(|d| d.is_handoff);
                         if let Some(ref mut exec) = s.execution {
                             exec.finished_at = Some(finished_at.clone());
-                            exec.exit_code = Some(code);
+                            exec.exit_code = Some(effective_code);
                             exec.log_tail = log_tail.clone();
-                            exec.error_code = err_code.clone();
+                            exec.error_code = effective_err_code.clone();
                             exec.console_url = parsed_url.clone();
-                            exec.status = if code == 0 {
+                            exec.status = if effective_code == 0 {
                                 String::from("succeeded")
                             } else {
                                 String::from("failed")
                             };
-                            if code == 0 {
+                            if effective_code == 0 {
                                 exec.failed_stage = None;
                                 exec.current_stage = None;
                                 if !spec.dry_run {
@@ -816,22 +1024,28 @@ pub(super) fn launch_retained_execution(
                                     }
                                 }
                             } else {
-                                let failed_st = resolve_failed_stage(
-                                    &decision_install_target,
-                                    exec.current_stage.as_deref(),
-                                    &exec.completed_stages,
-                                    &exec.skipped_stages,
-                                    exec.resume_from_stage.as_deref(),
-                                    &log_tail,
-                                );
+                                let failed_st = if is_dryrun_policy_pause {
+                                    Some(String::from("providers_rg"))
+                                } else {
+                                    resolve_failed_stage(
+                                        &decision_install_target,
+                                        exec.current_stage.as_deref(),
+                                        &exec.completed_stages,
+                                        &exec.skipped_stages,
+                                        exec.resume_from_stage.as_deref(),
+                                        &log_tail,
+                                    )
+                                };
                                 if let Some(ref st_id) = failed_st {
                                     for t in &mut exec.stage_timings {
                                         if t.id == *st_id {
-                                            t.status = String::from(if is_handoff_pause {
-                                                "blocked"
-                                            } else {
-                                                "failed"
-                                            });
+                                            t.status = String::from(
+                                                if is_handoff_pause || is_dryrun_policy_pause {
+                                                    "blocked"
+                                                } else {
+                                                    "failed"
+                                                },
+                                            );
                                             t.finished_at = Some(finished_at.clone());
                                         } else if t.status == "active" {
                                             t.status = String::from("pending");
@@ -843,7 +1057,7 @@ pub(super) fn launch_retained_execution(
                                 exec.failed_stage = failed_st;
                             }
                         }
-                        if code == 0 {
+                        if effective_code == 0 {
                             s.last_failure_diagnosis = None;
                             s.push_log("info", "execute", "Bootstrap execution completed cleanly.");
                             if !spec.dry_run && parsed_url.is_some() {
@@ -886,12 +1100,21 @@ pub(super) fn launch_retained_execution(
                             }
                             record_bootstrap_audit(&ctx_bg.hub, "bootstrap_exec_succeeded", &job_id_bg);
                         } else {
-                            s.phase = String::from(if is_handoff_pause { "blocked" } else { "failed" });
+                            s.phase = String::from(
+                                if is_handoff_pause || is_dryrun_policy_pause {
+                                    "blocked"
+                                } else {
+                                    "failed"
+                                },
+                            );
                             s.deployment_ready = false;
                             s.error_code = if is_handoff_pause {
-                                failure_diag.as_ref().map(|d| d.category.clone()).or(err_code)
+                                failure_diag
+                                    .as_ref()
+                                    .map(|d| d.category.clone())
+                                    .or(effective_err_code)
                             } else {
-                                err_code
+                                effective_err_code
                             };
                             let stage_label = s
                                 .execution
@@ -908,7 +1131,13 @@ pub(super) fn launch_retained_execution(
                                 s.last_failure_diagnosis = serde_json::to_value(diag).ok();
                                 let mut diag_log = format!(
                                     "{} classified as {} (retryable={}{}): {}",
-                                    if is_handoff_pause { "Admin handoff checkpoint" } else { "Failure" },
+                                    if is_dryrun_policy_pause {
+                                        "Dry-run policy preflight check"
+                                    } else if is_handoff_pause {
+                                        "Admin handoff checkpoint"
+                                    } else {
+                                        "Failure"
+                                    },
                                     diag.category,
                                     diag.retryable,
                                     stage_label,
@@ -917,27 +1146,46 @@ pub(super) fn launch_retained_execution(
                                 if let Some(ref detail) = diag.error_detail {
                                     diag_log.push_str(&format!("\nDetail: {detail}"));
                                 }
-                                s.push_log(if is_handoff_pause { "warn" } else { "error" }, "execute", &diag_log);
-                                s.message = if is_handoff_pause {
+                                s.push_log(
+                                    if is_handoff_pause || is_dryrun_policy_pause {
+                                        "warn"
+                                    } else {
+                                        "error"
+                                    },
+                                    "execute",
+                                    &diag_log,
+                                );
+                                s.message = if is_dryrun_policy_pause {
+                                    format!(
+                                        "Dry-run detected an Azure Policy conflict (0 Azure changes): {}",
+                                        diag.remediation
+                                    )
+                                } else if is_handoff_pause {
                                     format!(
                                         "Admin handoff required ({}{}): {}",
                                         diag.category, stage_label, diag.remediation
                                     )
                                 } else {
                                     format!(
-                                        "Bootstrap execution failed (exit_code={code}, category={}{}): {}",
+                                        "Bootstrap execution failed (exit_code={effective_code}, category={}{}): {}",
                                         diag.category, stage_label, diag.remediation
                                     )
                                 };
                             } else {
                                 s.message = format!(
-                                    "Bootstrap execution failed (exit_code={code}{}). Inspect execution log tail before resuming.",
+                                    "Bootstrap execution failed (exit_code={effective_code}{}). Inspect execution log tail before resuming.",
                                     stage_label
                                 );
                             }
                             record_bootstrap_audit(
                                 &ctx_bg.hub,
-                                if is_handoff_pause { "bootstrap_handoff_required" } else { "bootstrap_exec_failed" },
+                                if is_dryrun_policy_pause {
+                                    "bootstrap_dryrun_policy_blocked"
+                                } else if is_handoff_pause {
+                                    "bootstrap_handoff_required"
+                                } else {
+                                    "bootstrap_exec_failed"
+                                },
                                 &job_id_bg,
                             );
                             if !spec.dry_run {
@@ -980,536 +1228,5 @@ pub(super) fn launch_retained_execution(
 }
 
 #[cfg(test)]
-mod tests {
-    use crate::hub_bootstrap::{build_bootstrap_routes_with_test_executor, BootstrapDefaults};
-    use crate::hub_bootstrap_exec::{
-        parse_stage_marker, resolve_failed_stage, stages_before, validate_resume_stage,
-        StageProgressEvent,
-    };
-    use crate::hub_state::LifecycleHubState;
-    use fdai_http_runtime::axum::http::StatusCode;
-    use fdai_http_runtime::http_body_util::{BodyExt as _, Full};
-    use fdai_http_runtime::hyper::body::Bytes;
-    use fdai_http_runtime::hyper::Request as HyperRequest;
-    use fdai_http_runtime::hyper_util::client::legacy::Client;
-    use fdai_http_runtime::hyper_util::rt::TokioExecutor;
-    use serde_json::{json, Value};
-    use std::os::unix::fs::PermissionsExt as _;
-    use std::sync::Arc;
-
-    #[tokio::test]
-    async fn failed_install_records_stage_checkpoint_and_resumes_from_failed_stage() {
-        assert_eq!(
-            parse_stage_marker("FDAI_STAGE_START=identities_rbac\n"),
-            Some(StageProgressEvent::Started(String::from("identities_rbac")))
-        );
-        assert_eq!(
-            parse_stage_marker("FDAI_STAGE_DONE=acr_images"),
-            Some(StageProgressEvent::Completed(String::from("acr_images")))
-        );
-        assert_eq!(
-            parse_stage_marker("FDAI_STAGE_SKIPPED=providers_rg"),
-            Some(StageProgressEvent::Skipped(String::from("providers_rg")))
-        );
-        assert_eq!(parse_stage_marker("FDAI_STAGE_START=bad;rm -rf"), None);
-        assert!(validate_resume_stage("console", "identities_rbac").is_ok());
-        assert!(validate_resume_stage("console", "nonexistent").is_err());
-        assert!(validate_resume_stage("lifecycle-hub", "verify").is_ok());
-        assert_eq!(
-            stages_before(
-                "console",
-                "identities_rbac",
-                &[
-                    String::from("providers_rg"),
-                    String::from("acr_images"),
-                    String::from("database"),
-                ]
-            ),
-            vec![String::from("providers_rg"), String::from("acr_images")]
-        );
-        assert_eq!(
-            resolve_failed_stage(
-                "console",
-                Some("identities_rbac"),
-                &[String::from("providers_rg"), String::from("acr_images")],
-                &[],
-                None,
-                "",
-            ),
-            Some(String::from("identities_rbac"))
-        );
-
-        let tmp_dir = std::env::temp_dir().join(format!(
-            "fdai-resume-test-{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&tmp_dir).unwrap();
-        let argv_log = tmp_dir.join("argv.log");
-        let mock_script = tmp_dir.join("mock-deploy.sh");
-        let script_body = format!(
-            r#"#!/usr/bin/env bash
-set -euo pipefail
-printf '%s\n' "$*" >> "{argv_log}"
-RESUME=""
-while [[ $# -gt 0 ]]; do
-  if [[ "$1" == "--resume-from" ]]; then
-    RESUME="$2"
-    shift 2
-  else
-    shift
-  fi
-done
-if [[ -z "$RESUME" ]]; then
-  echo "FDAI_STAGE_START=providers_rg"
-  echo "FDAI_STAGE_DONE=providers_rg"
-  echo "FDAI_STAGE_START=acr_images"
-  echo "FDAI_STAGE_DONE=acr_images"
-  echo "FDAI_STAGE_START=identities_rbac"
-  echo "ERROR: Current Azure identity lacks Microsoft.Authorization/roleAssignments/write" >&2
-  echo "--- FDAI_PRIVILEGED_HANDOFF_BEGIN (azure_rbac_admin) ---" >&2
-  echo "az role assignment create --assignee-object-id \"3885feb9-291d-4679-ba03-7f3d396f5eff\" --assignee-principal-type ServicePrincipal --role \"AcrPull\" --scope \"/subscriptions/s/acr\"" >&2
-  echo "--- FDAI_PRIVILEGED_HANDOFF_END ---" >&2
-  exit 1
-fi
-if [[ "$RESUME" != "identities_rbac" ]]; then
-  echo "ERROR: expected --resume-from identities_rbac, got '$RESUME'" >&2
-  exit 9
-fi
-echo "FDAI_STAGE_SKIPPED=providers_rg"
-echo "FDAI_STAGE_SKIPPED=acr_images"
-for st in identities_rbac database entra_app runtime_infra db_migrations workloads_verify; do
-  echo "FDAI_STAGE_START=$st"
-  echo "FDAI_STAGE_DONE=$st"
-done
-echo "[deploy-console-azure] READY (ACA, db=self-hosted, network=public): https://console-resumed.example.invalid"
-exit 0
-"#,
-            argv_log = argv_log.display()
-        );
-        std::fs::write(&mock_script, script_body).unwrap();
-        std::fs::set_permissions(&mock_script, std::fs::Permissions::from_mode(0o700)).unwrap();
-
-        let hub = LifecycleHubState::open_ephemeral("http://127.0.0.1:8022");
-        let app = build_bootstrap_routes_with_test_executor(
-            Arc::clone(&hub),
-            BootstrapDefaults::from_env(),
-            mock_script.clone(),
-            true,
-        )
-        .with_state(hub);
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let srv = tokio::spawn(async move {
-            let _ = fdai_http_runtime::axum::serve(listener, app).await;
-        });
-        let origin = format!("http://127.0.0.1:{port}");
-        let client = Client::builder(TokioExecutor::new()).build_http::<Full<Bytes>>();
-        let send = |method: &'static str, path: &'static str, extra: Vec<(&'static str, String)>, body: Option<String>| {
-            let c = client.clone();
-            async move {
-                let mut b = HyperRequest::builder()
-                    .method(method)
-                    .uri(format!("http://127.0.0.1:{port}{path}"));
-                if body.is_some() {
-                    b = b.header("content-type", "application/json");
-                }
-                for (k, v) in extra {
-                    b = b.header(k, v);
-                }
-                let req = b.body(Full::new(Bytes::from(body.unwrap_or_default()))).unwrap();
-                let resp = c.request(req).await.unwrap();
-                let status = resp.status();
-                let bytes = resp.into_body().collect().await.unwrap().to_bytes();
-                (status, serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null))
-            }
-        };
-
-        let (_, st0) = send("GET", "/setup/api/status", vec![], None).await;
-        let csrf = st0["csrf_token"].as_str().unwrap().to_string();
-        assert_eq!(st0["telemetry"]["deploy_stages"].as_array().unwrap().len(), 8);
-
-        let (inst_code, inst_json) = send(
-            "POST",
-            "/setup/api/actions",
-            vec![("origin", origin.clone()), ("x-fdai-csrf", csrf.clone())],
-            Some(
-                json!({
-                    "action": "install",
-                    "payload": {
-                        "runtime_platform": "container-apps",
-                        "database_placement": "postgres-aca",
-                        "region": "koreacentral"
-                    }
-                })
-                .to_string(),
-            ),
-        )
-        .await;
-        assert_eq!(inst_code, StatusCode::OK);
-        let req_id = inst_json["request_id"].as_str().unwrap().to_string();
-        let rev_id = inst_json["review"]["id"].as_str().unwrap().to_string();
-        let digest = inst_json["review"]["digest"].as_str().unwrap().to_string();
-        let confirm = inst_json["review"]["confirmation_required"]
-            .as_str()
-            .unwrap()
-            .to_string();
-
-        let (dec_code, dec_json) = send(
-            "POST",
-            "/setup/api/decisions",
-            vec![("origin", origin.clone()), ("x-fdai-csrf", csrf.clone())],
-            Some(
-                json!({
-                    "approved": true,
-                    "request_id": req_id,
-                    "review_id": rev_id,
-                    "digest": digest,
-                    "confirmation": confirm,
-                    "execute_live": true
-                })
-                .to_string(),
-            ),
-        )
-        .await;
-        assert_eq!(dec_code, StatusCode::OK);
-        assert_eq!(dec_json["phase"], "working");
-
-        let mut paused = Value::Null;
-        for _ in 0..40 {
-            let (_, st) = send("GET", "/setup/api/status", vec![], None).await;
-            if st["phase"] != "working" {
-                paused = st;
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        }
-        assert_eq!(paused["phase"], "blocked");
-        assert_eq!(paused["execution"]["failed_stage"], "identities_rbac");
-        assert_eq!(
-            paused["execution"]["completed_stages"],
-            json!(["providers_rg", "acr_images"])
-        );
-        assert_eq!(
-            paused["telemetry"]["resume_checkpoint"]["can_resume_in_place"],
-            true
-        );
-        assert_eq!(
-            paused["telemetry"]["resume_checkpoint"]["resume_from_stage"],
-            "identities_rbac"
-        );
-        assert_eq!(
-            paused["telemetry"]["resume_checkpoint"]["completed_count"],
-            2
-        );
-
-        let (bad_res_code, bad_res_json) = send(
-            "POST",
-            "/setup/api/actions",
-            vec![("origin", origin.clone()), ("x-fdai-csrf", csrf.clone())],
-            Some(
-                json!({
-                    "action": "resume",
-                    "payload": { "resume_from_stage": "not_a_real_stage" }
-                })
-                .to_string(),
-            ),
-        )
-        .await;
-        assert_eq!(bad_res_code, StatusCode::UNPROCESSABLE_ENTITY);
-        assert_eq!(bad_res_json["error"], "invalid_resume_stage");
-
-        let (res_code, res_json) = send(
-            "POST",
-            "/setup/api/actions",
-            vec![("origin", origin.clone()), ("x-fdai-csrf", csrf.clone())],
-            Some(json!({ "action": "resume", "payload": {} }).to_string()),
-        )
-        .await;
-        assert_eq!(res_code, StatusCode::OK);
-        assert_eq!(res_json["phase"], "working");
-        assert_eq!(res_json["action"], "resume");
-        assert_eq!(res_json["execution"]["resume_from_stage"], "identities_rbac");
-        assert_eq!(
-            res_json["execution"]["completed_stages"],
-            json!(["providers_rg", "acr_images"])
-        );
-
-        let mut done = Value::Null;
-        for _ in 0..40 {
-            let (_, st) = send("GET", "/setup/api/status", vec![], None).await;
-            if st["phase"] != "working" {
-                done = st;
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        }
-        assert_eq!(done["phase"], "ready");
-        assert_eq!(done["deployment_ready"], true);
-        assert_eq!(done["console_url"], "https://console-resumed.example.invalid");
-        assert!(done["execution"]["failed_stage"].is_null());
-        assert_eq!(
-            done["execution"]["skipped_stages"],
-            json!(["providers_rg", "acr_images"])
-        );
-
-        let logged = std::fs::read_to_string(&argv_log).unwrap();
-        let lines: Vec<&str> = logged.lines().collect();
-        assert_eq!(lines.len(), 2, "expected 2 invocations, got: {logged}");
-        assert!(!lines[0].contains("--resume-from"));
-        assert!(
-            lines[1].contains("--resume-from identities_rbac"),
-            "resumed run missing --resume-from identities_rbac: {}",
-            lines[1]
-        );
-
-        let _ = std::fs::remove_dir_all(&tmp_dir);
-        srv.abort();
-    }
-
-    #[tokio::test]
-    async fn state_reconcile_tracks_repaired_and_skipped_stages_without_resume_flag() {
-        assert_eq!(
-            parse_stage_marker("FDAI_STAGE_REPAIRED=runtime_infra\n"),
-            Some(StageProgressEvent::Repaired(String::from("runtime_infra")))
-        );
-        assert_eq!(
-            resolve_failed_stage(
-                "console",
-                None,
-                &[],
-                &[],
-                None,
-                "FDAI_STAGE_SKIPPED=providers_rg\nFDAI_STAGE_START=acr_images\nFDAI_STAGE_REPAIRED=acr_images\nFDAI_STAGE_START=identities_rbac\nERROR: boom"
-            ),
-            Some(String::from("identities_rbac"))
-        );
-
-        let tmp_dir = std::env::temp_dir().join(format!(
-            "fdai-reconcile-test-{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&tmp_dir).unwrap();
-        let mock_script = tmp_dir.join("mock-reconcile.sh");
-        let script_body = r#"#!/usr/bin/env bash
-set -euo pipefail
-echo "FDAI_STAGE_SKIPPED=providers_rg"
-echo "FDAI_STAGE_START=acr_images"
-echo "FDAI_STAGE_REPAIRED=acr_images"
-echo "FDAI_STAGE_SKIPPED=identities_rbac"
-echo "FDAI_STAGE_SKIPPED=database"
-echo "FDAI_STAGE_SKIPPED=entra_app"
-echo "FDAI_STAGE_START=runtime_infra"
-echo "FDAI_STAGE_REPAIRED=runtime_infra"
-echo "FDAI_STAGE_SKIPPED=db_migrations"
-echo "FDAI_STAGE_START=workloads_verify"
-echo "FDAI_STAGE_DONE=workloads_verify"
-echo "[deploy-console-azure] READY (ACA, db=self-hosted, network=public): https://console-reconciled.example.invalid"
-exit 0
-"#;
-        std::fs::write(&mock_script, script_body).unwrap();
-        std::fs::set_permissions(&mock_script, std::fs::Permissions::from_mode(0o700)).unwrap();
-
-        let hub = LifecycleHubState::open_ephemeral("http://127.0.0.1:8022");
-        let app = build_bootstrap_routes_with_test_executor(
-            Arc::clone(&hub),
-            BootstrapDefaults::from_env(),
-            mock_script.clone(),
-            true,
-        )
-        .with_state(hub);
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let srv = tokio::spawn(async move {
-            let _ = fdai_http_runtime::axum::serve(listener, app).await;
-        });
-        let origin = format!("http://127.0.0.1:{port}");
-        let client = Client::builder(TokioExecutor::new()).build_http::<Full<Bytes>>();
-        let send = |method: &'static str, path: &'static str, extra: Vec<(&'static str, String)>, body: Option<String>| {
-            let c = client.clone();
-            async move {
-                let mut b = HyperRequest::builder()
-                    .method(method)
-                    .uri(format!("http://127.0.0.1:{port}{path}"));
-                if body.is_some() {
-                    b = b.header("content-type", "application/json");
-                }
-                for (k, v) in extra {
-                    b = b.header(k, v);
-                }
-                let req = b.body(Full::new(Bytes::from(body.unwrap_or_default()))).unwrap();
-                let resp = c.request(req).await.unwrap();
-                let status = resp.status();
-                let bytes = resp.into_body().collect().await.unwrap().to_bytes();
-                (status, serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null))
-            }
-        };
-
-        let (_, st0) = send("GET", "/setup/api/status", vec![], None).await;
-        let csrf = st0["csrf_token"].as_str().unwrap().to_string();
-
-        let (inst_code, inst_json) = send(
-            "POST",
-            "/setup/api/actions",
-            vec![("origin", origin.clone()), ("x-fdai-csrf", csrf.clone())],
-            Some(
-                json!({
-                    "action": "install",
-                    "payload": {
-                        "runtime_platform": "container-apps",
-                        "database_placement": "postgres-aca",
-                        "region": "westus3"
-                    }
-                })
-                .to_string(),
-            ),
-        )
-        .await;
-        assert_eq!(inst_code, StatusCode::OK);
-        let req_id = inst_json["request_id"].as_str().unwrap().to_string();
-        let rev_id = inst_json["review"]["id"].as_str().unwrap().to_string();
-        let digest = inst_json["review"]["digest"].as_str().unwrap().to_string();
-        let confirm = inst_json["review"]["confirmation_required"]
-            .as_str()
-            .unwrap()
-            .to_string();
-
-        let (dec_code, _) = send(
-            "POST",
-            "/setup/api/decisions",
-            vec![("origin", origin.clone()), ("x-fdai-csrf", csrf.clone())],
-            Some(
-                json!({
-                    "approved": true,
-                    "request_id": req_id,
-                    "review_id": rev_id,
-                    "digest": digest,
-                    "confirmation": confirm,
-                    "execute_live": true
-                })
-                .to_string(),
-            ),
-        )
-        .await;
-        assert_eq!(dec_code, StatusCode::OK);
-
-        let mut done = Value::Null;
-        for _ in 0..40 {
-            let (_, st) = send("GET", "/setup/api/status", vec![], None).await;
-            if st["phase"] != "working" {
-                done = st;
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        }
-        assert_eq!(done["phase"], "ready");
-        assert_eq!(done["deployment_ready"], true);
-        assert_eq!(
-            done["execution"]["skipped_stages"],
-            json!([
-                "providers_rg",
-                "identities_rbac",
-                "database",
-                "entra_app",
-                "db_migrations"
-            ])
-        );
-        assert_eq!(
-            done["execution"]["repaired_stages"],
-            json!(["acr_images", "runtime_infra"])
-        );
-        let timings = done["execution"]["stage_timings"].as_array().unwrap();
-        assert_eq!(
-            timings.iter().find(|t| t["id"] == "acr_images").unwrap()["status"],
-            "repaired"
-        );
-        assert_eq!(
-            timings.iter().find(|t| t["id"] == "runtime_infra").unwrap()["status"],
-            "repaired"
-        );
-        assert_eq!(
-            timings.iter().find(|t| t["id"] == "providers_rg").unwrap()["status"],
-            "skipped"
-        );
-        assert_eq!(
-            timings.iter().find(|t| t["id"] == "workloads_verify").unwrap()["status"],
-            "completed"
-        );
-
-        let _ = std::fs::remove_dir_all(&tmp_dir);
-        srv.abort();
-    }
-
-    #[test]
-    fn skipped_stage_records_start_time_and_activates_next_pending_stage() {
-        let mut s = super::new_bootstrap_session(BootstrapDefaults::from_env());
-        let started_at = String::from("2026-12-23T12:58:00Z");
-        let mut timings = super::init_stage_timings("console", &[]);
-        timings[0].status = String::from("active");
-        timings[0].started_at = Some(started_at.clone());
-        s.execution = Some(super::BootstrapExecutionRecord {
-            job_id: String::from("job-stage-advance"),
-            request_id: String::from("req-1"),
-            review_id: String::from("rev-1"),
-            status: String::from("running"),
-            dry_run: false,
-            install_target: String::from("console"),
-            runtime_platform: String::from("container-apps"),
-            database_placement: String::from("postgres-aca"),
-            region: String::from("koreacentral"),
-            resource_group: Some(String::from("rg-test")),
-            started_at,
-            finished_at: None,
-            exit_code: None,
-            command_preview: String::from("deploy-console-azure.sh"),
-            console_url: None,
-            error_code: None,
-            log_tail: String::new(),
-            current_stage: Some(String::from("providers_rg")),
-            completed_stages: Vec::new(),
-            skipped_stages: Vec::new(),
-            repaired_stages: Vec::new(),
-            failed_stage: None,
-            resume_from_stage: None,
-            stage_timings: timings,
-        });
-
-        super::apply_stage_progress_event(
-            &mut s,
-            "job-stage-advance",
-            StageProgressEvent::Skipped(String::from("providers_rg")),
-        );
-
-        let exec = s.execution.as_ref().unwrap();
-        assert_eq!(exec.current_stage.as_deref(), Some("acr_images"));
-        let st0 = exec.stage_timings.iter().find(|t| t.id == "providers_rg").unwrap();
-        assert_eq!(st0.status, "skipped");
-        assert!(st0.started_at.is_some());
-        assert!(st0.finished_at.is_some());
-
-        let st1 = exec.stage_timings.iter().find(|t| t.id == "acr_images").unwrap();
-        assert_eq!(st1.status, "active");
-        let precheck_started_at = st1.started_at.clone();
-        assert!(precheck_started_at.is_some());
-
-        // Subsequent explicit Started event keeps the original precheck start timestamp and single active stage.
-        super::apply_stage_progress_event(
-            &mut s,
-            "job-stage-advance",
-            StageProgressEvent::Started(String::from("acr_images")),
-        );
-        let exec = s.execution.as_ref().unwrap();
-        let st1_after = exec.stage_timings.iter().find(|t| t.id == "acr_images").unwrap();
-        assert_eq!(st1_after.status, "active");
-        assert_eq!(st1_after.started_at, precheck_started_at);
-        assert_eq!(
-            exec.stage_timings.iter().filter(|t| t.status == "active").count(),
-            1
-        );
-    }
-}
+#[path = "hub_bootstrap_resume_tests.rs"]
+mod tests;

@@ -579,6 +579,7 @@ pub(super) async fn handle_setup_api_preflight(
                 "aks_disable_local_accounts": pol.aks_local_accounts_disabled,
                 "aks_node_rg_tag_warning": pol.tag_or_naming_restricted && guard.runtime_platform == "aks",
                 "required_tags": pol.required_tags,
+                "allowed_tag_values": pol.allowed_tag_values,
             });
             let detail_en = if pol.status != "measured" {
                 format!(
