@@ -211,7 +211,8 @@ async fn handle_metrics(State(st): State<Arc<LifecycleHubState>>, headers: Heade
 # TYPE fdai_lifecycle_hub_audit_records_total gauge\nfdai_lifecycle_hub_audit_records_total {audits}\n\
 # TYPE fdai_lifecycle_hub_audit_chain_intact gauge\nfdai_lifecycle_hub_audit_chain_intact {intact}\n\
 # TYPE fdai_lifecycle_hub_accepted_catalog_revision gauge\nfdai_lifecycle_hub_accepted_catalog_revision {cat_rev}\n\
-# TYPE fdai_lifecycle_hub_storage_pg_enabled gauge\nfdai_lifecycle_hub_storage_pg_enabled {pg_flag}\n"
+# TYPE fdai_lifecycle_hub_storage_pg_enabled gauge\nfdai_lifecycle_hub_storage_pg_enabled {pg_flag}\n{storage}",
+        storage = st.render_storage_metrics()
     );
     Response::builder()
         .status(StatusCode::OK)
@@ -345,7 +346,12 @@ async fn lifecycle_hub_guard_middleware(
             return resp;
         }
     }
-    let mut resp = next.run(req).await;
+    let audit_ctx = crate::hub_audit::AuditContext::from_request(
+        &st,
+        req.extensions().get::<fdai_http_runtime::VerifiedHubPrincipal>(),
+        &corr_id,
+    );
+    let mut resp = crate::hub_audit::AUDIT_CONTEXT.scope(audit_ctx, next.run(req)).await;
     if let Ok(hv) = fdai_http_runtime::axum::http::HeaderValue::from_str(&corr_id) {
         resp.headers_mut().insert(HeaderName::from_static("x-correlation-id"), hv);
     }
@@ -845,6 +851,7 @@ async fn handle_post_state(
         if parse_rfc3339_to_unix(&inst.reported_at).is_some_and(|prev_u| reported_unix < prev_u) {
             return Err(HubError::conflict("stale_state"));
         }
+        let before = inst.clone();
         inst.reported_at = reported_at.to_string();
         if let Some(sr) = body.get("schema_revision").and_then(Value::as_u64) { inst.schema_revision = sr; }
         if let Some(cr) = body.get("current_release").and_then(Value::as_str) { inst.current_release = Some(cr.to_string()); }
@@ -853,7 +860,9 @@ async fn handle_post_state(
         if let Some(ents) = body.get("entities").and_then(|v| serde_json::from_value::<Vec<EntityRecord>>(v.clone()).ok()) {
             inst.entities = ents;
         }
-        LifecycleHubState::append_audit(draft, "state_recorded", &inst_id, reported_at);
+        if crate::hub_state::installation_report_changed(&before, inst) {
+            LifecycleHubState::append_audit(draft, "state_recorded", &inst_id, reported_at);
+        }
         let _ = st.evaluate_and_plan_locked(draft, &inst_id);
         Ok(())
     });
@@ -1069,6 +1078,7 @@ async fn handle_post_suppression(
     if end_u <= start_u {
         return err_resp(&HubError::unprocessable("suppression_window_invalid"));
     }
+    let (starts_at, ends_at) = (crate::hub_state::format_unix_rfc3339(start_u), crate::hub_state::format_unix_rfc3339(end_u));
     let rec = SuppressionRecord {
         scope: scope.clone(),
         starts_at,
@@ -1214,22 +1224,16 @@ async fn handle_list_audit(
     State(st): State<Arc<LifecycleHubState>>,
     Query(q): Query<BTreeMap<String, String>>,
 ) -> Response {
-    let guard = match st.data.read() { Ok(g) => g, Err(_) => return err_resp(&HubError::unavailable("storage_unavailable")) };
-    let intact = LifecycleHubState::verify_audit_chain(&guard.audit_records);
     let inst_f = q.get("installation_id").map(String::as_str);
     let action_f = q.get("action").map(String::as_str);
     let limit = q.get("limit").and_then(|s| s.parse::<usize>().ok()).unwrap_or(100).clamp(1, 500);
     let offset = q.get("offset").and_then(|s| s.parse::<usize>().ok()).unwrap_or(0);
-    let recs: Vec<&crate::hub_state::AuditRecord> = guard
-        .audit_records
-        .iter()
-        .rev()
-        .filter(|r| inst_f.is_none_or(|f| r.installation_id == f))
-        .filter(|r| action_f.is_none_or(|a| r.action == a))
-        .skip(offset)
-        .take(limit)
-        .collect();
-    json_resp(StatusCode::OK, &json!({"chain_intact": intact, "records": recs}))
+    let (recs, intact) = match st.list_audit_page(inst_f, action_f, offset, limit).await {
+        Ok(v) => v,
+        Err(e) => return err_resp(&e),
+    };
+    let anchor = st.data.read().ok().and_then(|g| g.audit_anchor.clone());
+    json_resp(StatusCode::OK, &json!({"chain_intact": intact, "records": recs, "archive_anchor": anchor}))
 }
 
 async fn handle_list_configurations(State(st): State<Arc<LifecycleHubState>>) -> Response {
@@ -1251,13 +1255,13 @@ async fn handle_list_configurations(State(st): State<Arc<LifecycleHubState>>) ->
 
 async fn handle_get_commands(State(st): State<Arc<LifecycleHubState>>) -> Response {
     let guard = match st.data.read() { Ok(g) => g, Err(_) => return err_resp(&HubError::unavailable("storage_unavailable")) };
-    let now_s = format_utc_rfc3339_now();
+    let now_u = crate::hub_state::now_unix_secs();
     let items: Vec<Value> = guard.commands.iter().rev().map(|c| {
-        let expired = c.expires_at.as_str() <= now_s.as_str();
+        let (active, expired) = crate::hub_state::command_window_state(c, now_u);
         json!({
             "command_id": c.command_id, "installation_id": c.installation_id, "kind": c.kind,
             "actor": c.actor, "reason": c.reason, "scope": c.scope, "starts_at": c.starts_at,
-            "expires_at": c.expires_at, "active": !expired, "expired": expired,
+            "expires_at": c.expires_at, "active": active, "expired": expired,
             "reconciles_to_git_on_expiry": true, "target_action_type": c.target_action_type,
             "target_mode": c.target_mode, "target_autonomy": c.target_autonomy,
             "engage_kill_switch": c.engage_kill_switch, "bypass_scopes": c.bypass_scopes,
@@ -1289,6 +1293,7 @@ async fn handle_post_command(
     if exp_u <= start_u {
         return err_resp(&HubError::unprocessable("command_window_invalid"));
     }
+    let (starts_at, expires_at) = (crate::hub_state::format_unix_rfc3339(start_u), crate::hub_state::format_unix_rfc3339(exp_u));
     let cmd_id = body.get("command_id").and_then(Value::as_str).map(String::from)
         .unwrap_or_else(|| format!("cmd-{}", &sha256_hex(format!("{inst_id}:{kind}:{}", format_utc_rfc3339_now()).as_bytes())[..12]));
     let actor = crate::hub_security_helpers::resolve_request_actor(&st, req_principal.as_ref());

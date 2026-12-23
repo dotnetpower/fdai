@@ -1,0 +1,305 @@
+use super::*;
+
+#[test]
+fn parse_aca_discovery_json_extracts_workloads_console_url_and_digest_version() {
+    let digest_console = format!("sha256:{}", "a".repeat(64));
+    let digest_op = format!("sha256:{}", "b".repeat(64));
+    let mut digest_map = BTreeMap::new();
+    digest_map.insert(digest_console.clone(), String::from("0.5.6"));
+    digest_map.insert(digest_op.clone(), String::from("0.5.6"));
+
+    let raw = json!([
+        {
+            "name": "hictest2-fdai-ca-web-poc",
+            "resourceGroup": "hictest2-fdai-rg-poc",
+            "location": "Korea Central",
+            "properties": {
+                "latestReadyRevisionName": "hictest2-fdai-ca-web-poc--0000002",
+                "configuration": {
+                    "ingress": { "fqdn": "hictest2-fdai-ca-web-poc.jollywave.koreacentral.azurecontainerapps.io" }
+                },
+                "template": {
+                    "containers": [{ "image": format!("crtest.azurecr.io/fdai-console-v1@{digest_console}") }]
+                }
+            }
+        },
+        {
+            "name": "hictest2-fdai-ca-ops-poc",
+            "resourceGroup": "hictest2-fdai-rg-poc",
+            "location": "Korea Central",
+            "properties": {
+                "latestReadyRevisionName": "hictest2-fdai-ca-ops-poc--0000002",
+                "template": {
+                    "containers": [{ "image": format!("crtest.azurecr.io/fdai-operator-service@{digest_op}") }]
+                }
+            }
+        },
+        {
+            "name": "unrelated-app",
+            "resourceGroup": "other-rg",
+            "location": "eastus",
+            "properties": {
+                "template": {
+                    "containers": [{ "image": "mcr.microsoft.com/hello-world:latest" }]
+                }
+            }
+        }
+    ])
+    .to_string();
+
+    let items = parse_aca_discovery_json(&raw, "11111111-2222-3333-4444-555555555555", &digest_map);
+    assert_eq!(items.len(), 1);
+    let rec = &items[0];
+    assert_eq!(rec.resource_group, "hictest2-fdai-rg-poc");
+    assert_eq!(rec.region, "koreacentral");
+    assert_eq!(rec.runtime, "aca");
+    assert_eq!(rec.current_release.as_deref(), Some("0.5.6"));
+    assert_eq!(
+        rec.console_url.as_deref(),
+        Some("https://hictest2-fdai-ca-web-poc.jollywave.koreacentral.azurecontainerapps.io")
+    );
+    assert_eq!(rec.workloads.len(), 2);
+    assert_eq!(rec.workloads[0].component, "operator-service");
+    assert_eq!(rec.workloads[1].component, "console-v1");
+}
+
+#[test]
+fn build_update_console_argv_validates_inputs_and_supports_dry_run_and_only() -> Result<(), String> {
+    let req = AzureDirectUpdateRequest {
+        resource_group: String::from("hictest2-fdai-rg-poc"),
+        subscription_id: Some(String::from("11111111-2222-3333-4444-555555555555")),
+        runtime: Some(String::from("aca")),
+        channel: Some(String::from("RELEASE")),
+        target_version: Some(String::from("v0.5.6")),
+        components: Some(vec![String::from("console-v1"), String::from("core")]),
+        dry_run: true,
+        skip_migrations: true,
+        allow_rollback: false,
+        override_lifecycle_agent: false,
+    };
+    let test_pk = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+    let (argv, comps, runtime, channel) =
+        build_update_console_argv(&req, "https://hub.msfdai.com", false, Some(test_pk))
+            .map_err(|e| e.code)?;
+    assert_eq!(runtime, "aca");
+    assert_eq!(channel, "RELEASE");
+    assert_eq!(comps, vec!["core-control-plane", "console-v1"]);
+    assert!(argv.contains(&String::from("--dry-run")));
+    assert!(argv.contains(&String::from("--skip-migrations")));
+    assert!(argv.contains(&String::from("core-control-plane,console-v1")));
+    assert!(argv.contains(&String::from("0.5.6")));
+    assert!(argv.contains(&String::from("--hub-public-key")));
+    assert!(argv.contains(&String::from(test_pk)));
+    assert!(!argv.contains(&String::from("--allow-dev")));
+
+    // Dev mode passes --allow-dev; missing trust fails closed when unsigned override is absent.
+    let (dev_argv, _, _, _) =
+        build_update_console_argv(&req, "https://hub.msfdai.com", true, Some(test_pk))
+            .map_err(|e| e.code)?;
+    assert!(dev_argv.contains(&String::from("--allow-dev")));
+    if std::env::var("FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64").is_err()
+        && std::env::var("FDAI_ALLOW_UNSIGNED_UPDATE_CATALOG").is_err()
+    {
+        assert!(build_update_console_argv(&req, "https://hub.msfdai.com", false, None).is_err());
+    }
+
+    let bad_rg = AzureDirectUpdateRequest {
+        resource_group: String::from("--bad-flag"),
+        ..req.clone()
+    };
+    assert!(build_update_console_argv(&bad_rg, "https://hub.msfdai.com", false, Some(test_pk)).is_err());
+
+    let dev_blocked = AzureDirectUpdateRequest {
+        channel: Some(String::from("DEV")),
+        ..req
+    };
+    assert!(build_update_console_argv(&dev_blocked, "https://hub.msfdai.com", false, Some(test_pk)).is_err());
+    Ok(())
+}
+
+#[test]
+fn apply_update_output_line_tracks_stages_plan_items_and_rollback() {
+    let mut job = AzureDirectUpdateJob {
+        job_id: String::from("azupd-1"),
+        phase: String::from("running"),
+        stage: String::from("discover"),
+        stage_index: 1,
+        stage_total: 7,
+        dry_run: true,
+        resource_group: String::from("rg-test"),
+        subscription_id: None,
+        runtime: String::from("auto"),
+        channel: String::from("RELEASE"),
+        requested_version: None,
+        resolved_version: None,
+        components: vec![String::from("console-v1")],
+        delivery_mode: None,
+        signature_verified: false,
+        already_current: false,
+        rollback_triggered: false,
+        console_url: None,
+        plan_items: Vec::new(),
+        started_at: String::from("2026-12-23T00:00:00Z"),
+        finished_at: None,
+        exit_code: None,
+        message: String::new(),
+        error_code: None,
+        cli_command: String::new(),
+        logs: Vec::new(),
+        next_log_seq: 0,
+    };
+
+    for line in [
+        " FDAI Console Update Plan",
+        "  Resource Group   : rg-test (ACA)",
+        "  Target Release   : 0.5.7 (signature_verified=true)",
+        "  Delivery Mode    : digest import -> crtest (crtest.azurecr.io)",
+        "  console-v1           [UPDATE]",
+        "    workload : ca-fdai-web",
+        "    current  : crtest.azurecr.io/fdai-console-v1@sha256:old",
+        "    target   : crtest.azurecr.io/fdai-console-v1@sha256:new",
+        "[update-console-azure] Rolling out console-v1 (ca-fdai-web) -> crtest.azurecr.io/fdai-console-v1@sha256:new...",
+        "[update-console-azure] Console URL: https://ca-fdai-web.example.azurecontainerapps.io",
+    ] {
+        apply_update_output_line(&mut job, "stdout", line);
+    }
+
+    assert_eq!(job.runtime, "aca");
+    assert_eq!(job.resolved_version.as_deref(), Some("0.5.7"));
+    assert!(job.signature_verified);
+    assert_eq!(job.stage, "rollout");
+    assert_eq!(job.stage_index, 6);
+    assert_eq!(job.plan_items.len(), 1);
+    assert_eq!(job.plan_items[0].status, "UPDATE");
+    assert_eq!(job.plan_items[0].workload, "ca-fdai-web");
+    assert_eq!(
+        job.console_url.as_deref(),
+        Some("https://ca-fdai-web.example.azurecontainerapps.io")
+    );
+}
+
+#[test]
+fn record_bootstrap_completion_persists_direct_installation_without_faking_agent_enrollment() -> Result<(), &'static str> {
+    let hub = LifecycleHubState::open_ephemeral("https://hub.msfdai.com");
+    record_bootstrap_completion(
+        &hub,
+        "hictest2-fdai-rg-poc",
+        "11111111-2222-3333-4444-555555555555",
+        "koreacentral",
+        "container-apps",
+        "self-hosted-pg",
+        "lite-observe-alert",
+        Some("v0.5.6"),
+        Some("RELEASE"),
+        Some("https://hictest2-fdai-ca-web-poc.example.azurecontainerapps.io/"),
+    );
+
+    let guard = hub.data.read().map_err(|_| "state_lock_poisoned")?;
+    assert!(
+        guard.installations.is_empty(),
+        "bootstrap must never forge an Ed25519 agent enrollment"
+    );
+    let rec = guard
+        .azure_direct_installations
+        .get("11111111-2222-3333-4444-555555555555/hictest2-fdai-rg-poc")
+        .ok_or("direct_installation_not_recorded")?;
+    assert_eq!(rec.runtime, "aca");
+    assert_eq!(rec.current_release.as_deref(), Some("0.5.6"));
+    assert_eq!(rec.edition.as_deref(), Some("lite-observe-alert"));
+    assert_eq!(
+        rec.console_url.as_deref(),
+        Some("https://hictest2-fdai-ca-web-poc.example.azurecontainerapps.io")
+    );
+    Ok(())
+}
+
+fn sample_record(sub: &str, rg: &str) -> AzureDirectInstallationRecord {
+    AzureDirectInstallationRecord {
+        resource_group: rg.to_string(),
+        subscription_id: sub.to_string(),
+        region: String::from("koreacentral"),
+        runtime: String::from("aca"),
+        edition: None,
+        database_mode: None,
+        console_url: None,
+        current_release: Some(String::from("0.5.6")),
+        channel: String::from("RELEASE"),
+        workloads: Vec::new(),
+        lifecycle_agent_detected: false,
+        source: String::from("discovered"),
+        last_seen_at: String::new(),
+        last_updated_at: None,
+    }
+}
+
+#[test]
+fn direct_installations_are_keyed_by_subscription_and_rg_and_adopt_legacy_keys() -> Result<(), String> {
+    let hub = LifecycleHubState::open_ephemeral("https://hub.msfdai.com");
+    hub.mutate_and_persist(|d| {
+        d.azure_direct_installations.insert(String::from("rg-a"), sample_record("", "rg-a"));
+        Ok(())
+    })
+    .map_err(|e| e.code)?;
+    upsert_azure_direct_installation(&hub, sample_record("SUB-1", "RG-A"), Some("azure_direct_installation_recorded"))
+        .map_err(|e| e.code)?;
+    upsert_azure_direct_installation(&hub, sample_record("sub-2", "rg-a"), None).map_err(|e| e.code)?;
+    let g = hub.data.read().map_err(|_| String::from("lock"))?;
+    let keys: Vec<&String> = g.azure_direct_installations.keys().collect();
+    assert_eq!(keys, vec!["sub-1/rg-a", "sub-2/rg-a"], "legacy RG-only key must be adopted, same RG in two subs kept apart");
+    assert_eq!(g.audit_records.last().map(|r| r.action.as_str()), Some("azure_direct_installation_recorded"));
+    assert!(upsert_azure_direct_installation(&hub, sample_record("s", "  "), None).is_err());
+    Ok(())
+}
+
+#[test]
+fn persisted_update_lock_rejects_concurrent_runs_until_released_or_expired() -> Result<(), String> {
+    let hub = LifecycleHubState::open_ephemeral("https://hub.msfdai.com");
+    let lock = |job: &str, exp: u64| AzureUpdateLockRecord {
+        job_id: job.to_string(),
+        resource_group: String::from("rg-a"),
+        subscription_id: String::from("sub-1"),
+        actor: String::from("tester"),
+        dry_run: false,
+        started_at: format_utc_rfc3339_now(),
+        expires_at_unix: exp,
+    };
+    let far = now_unix_secs() + 3600;
+    let key = acquire_update_lock(&hub, lock("job-1", far), json!({"dry_run": false})).map_err(|e| e.code)?;
+    assert_eq!(key, "sub-1/rg-a");
+    let second = acquire_update_lock(&hub, lock("job-2", far), Value::Null);
+    assert_eq!(second.err().map(|e| e.status), Some(409));
+    {
+        let g = hub.data.read().map_err(|_| String::from("lock"))?;
+        let started = g.audit_records.iter().filter(|r| r.action == "azure_direct_update_started").count();
+        assert_eq!(started, 1);
+        let rec = g.audit_records.last().ok_or("no audit")?;
+        assert_eq!(rec.detail.get("dry_run"), Some(&Value::Bool(false)));
+    }
+    finish_update_lock(&hub, &key, "job-1", "azure_direct_update_succeeded", Some(sample_record("sub-1", "rg-a")), json!({"exit_code": 0}))
+        .map_err(|e| e.code)?;
+    acquire_update_lock(&hub, lock("job-3", 1), Value::Null).map_err(|e| e.code)?;
+    // job-3's lock is already expired, so a new run reclaims it.
+    acquire_update_lock(&hub, lock("job-4", far), Value::Null).map_err(|e| e.code)?;
+    let g = hub.data.read().map_err(|_| String::from("lock"))?;
+    assert_eq!(g.azure_update_locks.get("sub-1/rg-a").map(|l| l.job_id.as_str()), Some("job-4"));
+    assert!(g.azure_direct_installations.contains_key("sub-1/rg-a"));
+    Ok(())
+}
+
+#[test]
+fn direct_update_state_write_failure_is_surfaced() -> Result<(), String> {
+    let dir = crate::hub_security_helpers::create_secure_temp_dir("fdai-azupd-fail").map_err(String::from)?;
+    let hub = LifecycleHubState::open_with_paths(
+        Some(dir.join("missing-dir").join("blocked").join("state.json")),
+        None,
+        String::from("http://127.0.0.1:8022"),
+        String::from("test"),
+    );
+    // Make the parent a file so the atomic state write fails.
+    std::fs::write(dir.join("missing-dir"), b"x").map_err(|e| e.to_string())?;
+    let res = upsert_azure_direct_installation(&hub, sample_record("sub-1", "rg-a"), None);
+    assert_eq!(res.err().map(|e| e.status), Some(503));
+    assert!(hub.data.read().map_err(|_| String::from("lock"))?.azure_direct_installations.is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}

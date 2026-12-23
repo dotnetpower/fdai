@@ -352,7 +352,13 @@ async fn main() {
     if print_launch_url {
         print_bootstrap_banner(&cfg.host, cfg.port, &defaults);
     }
-    let state = fdai_hub::hub_state::LifecycleHubState::open_from_env();
+    let state = match fdai_hub::hub_state::LifecycleHubState::try_open_from_env() {
+        Ok(st) => st,
+        Err(err) => {
+            eprintln!("fdai-hub: Lifecycle Hub failed closed during startup: {err}");
+            std::process::exit(1);
+        }
+    };
     if !defaults.release_hub_url.trim().is_empty() {
         if let Ok(mut guard) = state.data.write() {
             if guard.release_connection.source == "local-default" {
@@ -360,13 +366,11 @@ async fn main() {
             }
         }
     }
-    state.hydrate_from_pg_if_configured().await;
     let service_routes = fdai_hub::build_service_axum_routes_with_state_and_bootstrap(
         std::sync::Arc::clone(&state),
         defaults,
     );
     let serve_res = fdai_http_runtime::serve_axum_http_with_routes(cfg, router, service_routes).await;
-    state.drain_pg_writes().await;
     drop(_spa_guard);
     if let Err(err) = serve_res {
         eprintln!("axum server error ({}): {err}", desc.service_id);
