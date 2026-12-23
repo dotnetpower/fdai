@@ -368,6 +368,8 @@
                 cloud_security_posture_drift: "보안 태세 이탈",
                 metric_stress_critical: "지표 임계 초과(긴급)",
                 activity_threat_hit: "활동 로그 위협 탐지",
+                service_health_outage: "Azure 서비스 상태 장애",
+                "service health outage": "Azure 서비스 상태 장애",
                 config_drift: "구성 기준선 이탈",
                 availability_degraded: "가용성 저하",
                 cost_anomaly: "비용 이상 급증",

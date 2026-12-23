@@ -511,9 +511,20 @@
         if (/T1498/.test(s)) return tUi("T1498 · 네트워크 가용성 방어", s);
         return s;
       })(ev.mitre);
+      var drawerTsLabel = (function (ts) {
+        var s = String(ts || "").trim();
+        var isEn = document.documentElement.lang && document.documentElement.lang.toLowerCase().indexOf("en") === 0;
+        if (isEn) return s + " UTC";
+        var m = s.match(/^(\d{2}):(\d{2}):(\d{2})$/);
+        if (m) {
+          var kstH = (Number(m[1]) + 9) % 24;
+          return String(kstH).padStart(2, "0") + ":" + m[2] + ":" + m[3] + " KST";
+        }
+        return s + " KST";
+      })(ev.ts);
       openDetailInspector(
         ev.vector,
-        ev.ts + " UTC · " + mitreLabel,
+        drawerTsLabel + " · " + mitreLabel,
         [
           [tUi("데이터 출처 구분", "Data provenance"), ev.synthetic ? tUi("시뮬레이션 표본 (RFC 5737)", "Synthetic sample (RFC 5737)") : tUi("실제 운영 관측 (" + (ev.sourceTable || "postgres") + ")", "Live operational telemetry (" + (ev.sourceTable || "postgres") + ")")],
           [tUi("관측 형태", "Telemetry kind"), ev.telemetryKind === "live_trajectory" ? tUi("실시간 외부 궤적", "Live external trajectory") : tUi("클라우드 보안 노출 표면", "Cloud security exposure surface")],

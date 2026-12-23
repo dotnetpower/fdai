@@ -1166,8 +1166,26 @@
               })
             );
 
+        var humanizeHypText = function (rawText) {
+          var s = String(rawText || "");
+          if (!s) return s;
+          s = s.replace(/\(([a-z_]+)\s*(?:→|->)\s*([a-z_]+)\)/gi, function (_, a, b) {
+            return "(" + hzMode(a) + " → " + hzMode(b) + ")";
+          });
+          s = s.replace(/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})\b/g, function (iso) {
+            return hzTimestamp(iso);
+          });
+          return s;
+        };
         var competingHyps = Array.isArray(c.competing_hypotheses) && c.competing_hypotheses.length > 0
-          ? c.competing_hypotheses
+          ? c.competing_hypotheses.map(function (h) {
+              if (!h || typeof h !== "object") return h;
+              return Object.assign({}, h, {
+                title: humanizeHypText(h.title),
+                supporting: humanizeHypText(h.supporting),
+                missingOrRefuting: humanizeHypText(h.missingOrRefuting)
+              });
+            })
           : [
               {
                 verdict: isGrounded ? "adopted" : "abstained",

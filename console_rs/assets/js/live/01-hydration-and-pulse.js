@@ -1617,6 +1617,11 @@
       if (en) return min === "0" ? "Hourly (:00)" : `Hourly (:${String(min).padStart(2, "0")})`;
       return min === "0" ? "매시간 정각" : `매시간 ${min}분`;
     }
+    if (/^\d+$/.test(min) && /^\*\/(\d+)$/.test(hour) && dom === "*" && mon === "*" && dow === "*") {
+      const hStep = RegExp.$1;
+      if (en) return min === "0" ? `Every ${hStep}h (:00)` : `Every ${hStep}h (:${String(min).padStart(2, "0")})`;
+      return min === "0" ? `매 ${hStep}시간마다 (정각)` : `매 ${hStep}시간마다 (${min}분)`;
+    }
     if (/^\d+$/.test(min) && /^\d+$/.test(hour) && dom === "*" && mon === "*") {
       const hh = String(Number(hour)).padStart(2, "0");
       const mm = String(Number(min)).padStart(2, "0");

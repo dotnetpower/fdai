@@ -448,7 +448,7 @@
     };
     const COLLECTION_KO = {
       "sre-runbooks": "SRE 운영 런북",
-      "arch-guides": "아키텍처 가이드",
+      "arch-guides": "아키텍처 기준서",
       "handover": "인수인계 문서"
     };
     const ONTO_KIND_KO = {
@@ -848,6 +848,8 @@
         s.replace(/override[-_\s]+promote[-_\s]+action[-_\s]+type/gi, "승격 조치 유형 강제 조정")
           .replace(/promote[-_\s]+action[-_\s]+type/gi, "조치 유형 승격")
           .replace(/demote[-_\s]+action[-_\s]+type/gi, "조치 유형 강등")
+          .replace(/promote[-_\s]+effect[-_\s]+model/gi, "효과 모델 승격")
+          .replace(/retire[-_\s]+rule/gi, "규칙 폐기")
           .replace(/override[-_\s]+ceiling/gi, "예외 상한선 조정")
           .replace(/grant[-_\s]+exemption/gi, "거버넌스 예외 승인")
           .replace(/revoke[-_\s]+exemption/gi, "거버넌스 예외 회수")

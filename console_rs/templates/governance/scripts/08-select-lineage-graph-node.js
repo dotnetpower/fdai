@@ -690,6 +690,8 @@
               : s;
             subSel.appendChild(mkEl("option", { value: s, title: s }, label));
           });
+          subSel.setAttribute("data-ut-title", "전체 구독 ID");
+          subSel.setAttribute("data-ut-tip", uniq.join(", "));
         }
       } else if (subSel) {
         clearEl(subSel);

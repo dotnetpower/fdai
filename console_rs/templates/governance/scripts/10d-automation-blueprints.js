@@ -191,6 +191,15 @@
         ? selBuildUrl("promotion-gates", bp.id)
         : `/governance/promotion-gates?item=${encodeURIComponent(bp.id)}`;
 
+      const fmtBpScope = (rawScope) => {
+        const s = String(rawScope || "").trim();
+        if (!s) return isEn ? "Not measured" : "미측정";
+        return s.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, (uuid) =>
+          (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.shortSubscription === "function")
+            ? window.fdaiV1Humanize.shortSubscription(uuid)
+            : `${uuid.slice(0, 8)}…`
+        );
+      };
       if (typeof window.fdaiOpenFloatingDrawer === "function") {
         govPushActivity({ domain: "governance", panel: "automation-blueprints", action: "inspect_blueprint", id: bp.id, title });
         window.fdaiOpenFloatingDrawer({
@@ -199,7 +208,7 @@
           badgeText: stateLabel,
           badgeTone: bp.tone || "neutral",
           facts: [
-            [isEn ? "Target Scope" : "적용 범위", bp.scope || (isEn ? "Not measured" : "미측정")],
+            [isEn ? "Target Scope" : "적용 범위", fmtBpScope(bp.scope)],
             [isEn ? "Isolation Profile" : "격리 프로필", iso],
             [isEn ? "Allowed Tools" : "허용 도구", tools],
             [isEn ? "Estimated Cost" : "추정 비용", cost]
@@ -326,17 +335,31 @@
         card.appendChild(titleEl);
 
         const kvList = mkEl("div", { className: "gov-bp-kv-list" });
-        const mkBpKv = (label, value, isCode) => {
+        const fmtCardScope = (rawScope) => {
+          const s = String(rawScope || "").trim();
+          if (!s) return isEn ? "Not measured" : "미측정";
+          return s.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, (uuid) =>
+            (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.shortSubscription === "function")
+              ? window.fdaiV1Humanize.shortSubscription(uuid)
+              : `${uuid.slice(0, 8)}…`
+          );
+        };
+        const mkBpKv = (label, value, isCode, tipText) => {
           const row = mkEl("div", { className: "gov-bp-kv" });
           row.appendChild(mkEl("span", { className: "cell-muted" }, label));
           if (isCode) {
-            row.appendChild(mkEl("code", { className: "gov-bp-inline-code" }, String(value)));
+            const codeAttrs = { className: "gov-bp-inline-code" };
+            if (tipText && tipText !== String(value)) {
+              codeAttrs.title = tipText;
+              codeAttrs["data-ut-tip"] = tipText;
+            }
+            row.appendChild(mkEl("code", codeAttrs, String(value)));
           } else {
             row.appendChild(mkEl("strong", null, String(value)));
           }
           return row;
         };
-        kvList.appendChild(mkBpKv(isEn ? "Scope" : "적용 범위", bp.scope || (isEn ? "Not measured" : "미측정"), true));
+        kvList.appendChild(mkBpKv(isEn ? "Scope" : "적용 범위", fmtCardScope(bp.scope), true, bp.scope || ""));
         kvList.appendChild(mkBpKv(isEn ? "Isolation" : "격리 프로필", iso, false));
         kvList.appendChild(mkBpKv(isEn ? "Allowed Tools" : "허용 도구", tools, false));
         kvList.appendChild(mkBpKv(isEn ? "Est. Cost" : "추정 비용", cost, false));

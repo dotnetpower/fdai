@@ -1031,7 +1031,7 @@
 
           // Pinned right-edge clock label (always HH:MM:SS for NOW while live-sliding, honest anchor label when user pinned archive)
           const rightLbl = (st.isLiveSliding && st.followNow)
-            ? `NOW ${formatClockHms(st.viewEndMs)}`
+            ? `${ovCanvasTr("현재", "NOW")} ${formatClockHms(st.viewEndMs)}`
             : (st.userPinnedArchive
                 ? `${ovCanvasTr("마지막 기록", "Last record")} ${formatClockHms(st.viewEndMs)}`
                 : formatAxisTick(st.viewEndMs, spanMs));
