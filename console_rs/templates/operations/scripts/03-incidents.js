@@ -1823,7 +1823,7 @@ fi`,
                   ? domEl("span", { className: "ops-inc-impact-pill", text: `${Number(it.resourceCount).toLocaleString()}개 리소스` })
                   : null
               ),
-              domEl("span", { className: "ops-mono", attrs: { title: it.time }, text: it.shortTime || it.time })
+              domEl("span", { className: "ops-mono ops-wb-item-time", style: "white-space:nowrap;flex-shrink:0", attrs: { title: it.time }, text: it.shortTime || it.time })
             )
           )
         );
@@ -2198,7 +2198,7 @@ fi`,
 
       const incStepperEl = domEl(
         "ol",
-        { className: "ops-inc-stepper", attrs: { "aria-label": "장애 대응 4단계 수명주기" } },
+        { className: "ops-inc-stepper", attrs: { "aria-label": liteOps ? "장애 대응 3단계 수명주기" : "장애 대응 4단계 수명주기" } },
         ...(cur.phases || []).map((p) => {
           const sym = p.st === "done" ? "✓" : p.st === "current" ? "●" : "○";
           const symColor = p.tone === "neutral" ? "var(--cs-text-soft)" : `var(--sig-${safeTone(p.tone)})`;
@@ -2395,7 +2395,7 @@ fi`,
                               "data-action-surface": "copy",
                               "aria-label": incActionTab === "cli" ? "Azure CLI 명령어 복사" : "Terraform 코드 복사",
                             },
-                            text: incActionTab === "cli" ? "명령어 복사" : "Terraform 복사",
+                            text: incActionTab === "cli" ? "명령어 복사" : "코드 복사",
                           })
                         ),
                         domEl(
@@ -2405,9 +2405,12 @@ fi`,
                       ),
                   domEl(
                     "div",
-                    { className: "ops-inc-safeguard-chips", attrs: { "aria-label": "7대 안전장치 요약" } },
+                    { className: "ops-inc-safeguard-chips", attrs: { "aria-label": liteOps ? "실행 가이드 안전 점검" : "7대 안전장치 요약" } },
                     domEl("span", { className: "ops-inc-sg-chip", text: `중지 조건: ${incPlan.stopCondition}` }),
-                    domEl("span", { className: "ops-inc-sg-chip", text: "승인자 ≠ 실행자 · 2단계 감사 · 멱등키 고정" })
+                    domEl("span", {
+                      className: "ops-inc-sg-chip",
+                      text: liteOps ? "읽기 전용 관측 · Dry-Run 사전 검증 · 조치 후 상태 재검증" : "승인자 ≠ 실행자 · 2단계 감사 · 멱등키 고정",
+                    })
                   ),
                   domEl(
                     "div",
@@ -2416,7 +2419,7 @@ fi`,
                       ? domEl("button", { type: "button", className: "cs-btn cs-btn-sm cs-btn-accent", id: "incCopyPlanCodeBtn", attrs: { "data-no-float-open": "true", "data-action-surface": "copy" }, text: incActionTab === "terraform" ? "Terraform 복사" : "az CLI 복사" })
                       : (cur.linkedHil
                         ? domEl("button", { type: "button", className: "cs-btn cs-btn-sm cs-btn-accent", attrs: { "data-jump-hil": cur.linkedHil, "data-no-float-open": "true", "data-action-surface": "navigate" }, text: `연결된 승인 요청 열기 (${cur.linkedHil})` })
-                        : domEl("button", { type: "button", className: "cs-btn cs-btn-sm cs-btn-accent", id: "incCreateHilBtn", attrs: { "data-no-float-open": "true", "data-action-risk": "write" }, text: "승인 요청(HIL) 생성" })),
+                        : domEl("button", { type: "button", className: "cs-btn cs-btn-sm cs-btn-accent", id: "incCreateHilBtn", attrs: { "data-no-float-open": "true", "data-action-risk": "write" }, text: "승인 요청 생성" })),
                     liteOps
                       ? domEl("button", { type: "button", className: "cs-btn cs-btn-sm", id: "incCardReprobeBtn", attrs: { "data-no-float-open": "true" }, text: "상태 재검증" })
                       : domEl("button", { type: "button", className: "cs-btn cs-btn-sm", id: "incCopyPlanCodeBtn", attrs: { "data-no-float-open": "true", "data-action-surface": "copy" }, text: incActionTab === "terraform" ? "Terraform 복사" : "az CLI 복사" }),
@@ -2427,7 +2430,7 @@ fi`,
                   className: "cs-editorial-note",
                   text: liteOps
                     ? "Lite 모드 안내: 관찰 및 조치 가이드 전용 환경입니다. 제공된 az CLI·Terraform으로 직접 조치한 뒤 '상태 재검증' 또는 다음 자동 수집 주기에 해소가 반영됩니다."
-                    : "권한 경계: 이 화면은 직접 클라우드 리소스를 변경하지 않습니다. 승인 요청(HIL) 상정 후 담당자 승인을 거쳐 격리 실행기에서만 수행됩니다.",
+                    : "권한 경계: 이 화면은 직접 클라우드 리소스를 변경하지 않습니다. 승인 요청 상정 후 담당자 승인을 거쳐 격리 실행기에서만 수행됩니다.",
                 })
               )
             ),
