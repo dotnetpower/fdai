@@ -1,7 +1,7 @@
 ---
 title: 필수 35개 보안 관제 기준
 translation_of: mandatory-security-monitoring.md
-translation_source_sha: 865730fd1e61f0eb472646d9e2e50273e0e18dbb
+translation_source_sha: bd74570ca5cedc7a50c76720df965b21fb95edaf
 translation_revised: 2026-12-23
 ---
 # 필수 35개 보안 관제 기준
@@ -30,7 +30,7 @@ KST 심야 `00:00-06:00`, 10분 슬라이딩 반복, `Failed`/`Denied` 반복 �
 
 ```mermaid
 flowchart LR
-    AL["Azure Activity Log (21개 통제 / 48개 오퍼레이션)"] --> ALA["Activity Log Alerts (IaC / Policy DINE)"]
+    AL["Azure Activity Log (21개 통제 / 54개 오퍼레이션)"] --> ALA["Activity Log Alerts (IaC / Policy DINE)"]
     LA["Log Analytics + Metrics + ARG"] --> SQR["Scheduled Queries v2 + 동적 메트릭 알람"]
     ALA -->|"무예외 상"| AG_CRIT["Action Group: Teams + SMS + Webhook"]
     ALA -->|"문맥 필터 상/중"| WH["FDAI Common Alert Schema Webhook + 보강기"]
@@ -165,11 +165,16 @@ flowchart LR
 
 텔레메트리가 관측되지 않은 통제는 거짓 정상(`Compliant`)으로 표시되지 않고 `unobserved`로 기록됩니다.
 Control Plane(`/api/v1/mandatory-monitoring/readiness`, `/api/v1/mandatory-monitoring/health`)과
-Console BFF(`/api/v1/operations/mandatory-monitoring-readiness`)는 `false_healthy_blocked = true`와
-함께 35개 통제별 `operational_state`(`active`, `active_with_caveats`, `warming_up`,
-`needs_configuration`, `degraded_telemetry_silence`, `disabled_by_policy`, `unobserved`) 및
-한영 `policy_advisories`를 노출합니다. 루트 Terraform 출력 `mandatory_35_monitoring_readiness_warnings`는
-`terraform plan`/`apply` 시점에 미설정 항목을 즉시 경고합니다.
+Console BFF(`/api/v1/operations/mandatory-monitoring-readiness`, 운영 콘솔 `detection-readiness`
+패널에 직접 표시)는 `false_healthy_blocked = true`와 함께 35개 통제별 `operational_state`
+(`active`, `active_with_caveats`, `warming_up`, `needs_configuration`,
+`degraded_telemetry_silence`, `disabled_by_policy`, `unobserved`) 및 한영 `policy_advisories`를
+노출합니다. PostgreSQL 연동 시 옵저버가 `azure_log_observer`의 24시간 테이블 건수(`state_kv`
+`observation-campaign:source:logs`)를 자동 동기화하며, 스케줄러 활성화 후 주기 번들이 아직
+도착하지 않은 경우 `collector_feed_unobserved` 경고를 명시합니다. 루트 Terraform 출력
+`mandatory_35_monitoring_readiness_warnings`는 `terraform plan`/`apply` 시점에 미설정 항목을
+즉시 경고하며, Azure Policy DINE은 App Service 본체와 배포 슬롯(`DineAppServiceSlotDiagnostics`)을
+모두 포함합니다.
 
 | 정책 / 환경 조건 | 영향 통제 | 미충족 시 동작 영향 | 사용자 인지 및 조치 방법 |
 |---|---|---|---|

@@ -31,7 +31,7 @@ and is wired into root [`infra/main.tf`](../../../infra/main.tf) behind the opt-
 
 ```mermaid
 flowchart LR
-    AL["Azure Activity Log (21 controls / 48 ops)"] --> ALA["Activity Log Alerts (IaC / Policy DINE)"]
+    AL["Azure Activity Log (21 controls / 54 ops)"] --> ALA["Activity Log Alerts (IaC / Policy DINE)"]
     LA["Log Analytics + Metrics + ARG"] --> SQR["Scheduled Queries v2 + Dynamic Metric Alerts"]
     ALA -->|"Unconditional High"| AG_CRIT["Action Group: Teams + SMS + Webhook"]
     ALA -->|"Contextual High/Medium"| WH["FDAI Common Alert Schema Webhook + Enricher"]
@@ -182,11 +182,16 @@ Example: `AOAI GeneratedTokens > 250k/15m -> EX-06 Metric Alert -> FDAI RiskGate
 Zero-input controls never report false-green (`Compliant`): controls without observed telemetry
 report `unobserved`, and both Control Plane (`/api/v1/mandatory-monitoring/readiness`,
 `/api/v1/mandatory-monitoring/health`) and Console BFF
-(`/api/v1/operations/mandatory-monitoring-readiness`) expose `false_healthy_blocked = true`
-alongside per-control `operational_state` (`active`, `active_with_caveats`, `warming_up`,
-`needs_configuration`, `degraded_telemetry_silence`, `disabled_by_policy`, `unobserved`) and
-bilingual `policy_advisories`. Root Terraform output `mandatory_35_monitoring_readiness_warnings`
-surfaces deployment-time gaps directly during `terraform plan` and `terraform apply`.
+(`/api/v1/operations/mandatory-monitoring-readiness`, rendered directly in the Operations
+`detection-readiness` Console panel) expose `false_healthy_blocked = true` alongside per-control
+`operational_state` (`active`, `active_with_caveats`, `warming_up`, `needs_configuration`,
+`degraded_telemetry_silence`, `disabled_by_policy`, `unobserved`) and bilingual
+`policy_advisories`. When PostgreSQL is configured, the observer automatically syncs 24h table
+row counts from `azure_log_observer` (`state_kv` `observation-campaign:source:logs`) and
+surfaces `collector_feed_unobserved` whenever the scheduler is active before periodic bundles
+arrive. Root Terraform output `mandatory_35_monitoring_readiness_warnings` surfaces
+deployment-time gaps directly during `terraform plan` and `terraform apply`, while Azure Policy
+DINE covers both App Service sites and deployment slots (`DineAppServiceSlotDiagnostics`).
 
 | Policy / environment condition | Affected controls | Runtime effect if unmet | How operators recognize & resolve |
 |---|---|---|---|

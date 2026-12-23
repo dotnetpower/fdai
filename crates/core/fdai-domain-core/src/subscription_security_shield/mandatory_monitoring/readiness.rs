@@ -633,6 +633,19 @@ pub fn evaluate_mandatory_monitoring_readiness(
             remediation_en: s("Set FDAI_MANDATORY_SCHEDULER_ENABLED=true when live periodic lanes should run."),
             remediation_ko: s("주기적 자동 관제를 활성화하려면 FDAI_MANDATORY_SCHEDULER_ENABLED=true를 설정하세요."),
         });
+    } else if ctx.observer_enabled && ctx.scheduler_enabled && ctx.last_report.is_none() {
+        advisories.push(PolicyReadinessAdvisory {
+            code: s("collector_feed_unobserved"),
+            severity: ReadinessAdvisorySeverity::Warning,
+            category: s("runtime_policy"),
+            policy_key: s("mandatory_monitoring_collector_feed"),
+            auto_detectable: true,
+            affected_controls: all_35.clone(),
+            summary_en: s("Background 3-lane scheduler is enabled, but no periodic /evaluate telemetry bundle has arrived yet (syncs live table health from azure_log_observer when PostgreSQL is configured)."),
+            summary_ko: s("백그라운드 3-Lane 스케줄러가 활성화되었으나 아직 주기 평가(/evaluate) 텔레메트리가 수신되지 않았습니다(PostgreSQL 연동 시 azure_log_observer 테이블 상태를 자동 동기화함)."),
+            remediation_en: s("Confirm Azure Monitor webhooks, Scheduled Query Rules, or collector jobs are posting telemetry to /api/v1/mandatory-monitoring/evaluate and /webhook/azure-alert."),
+            remediation_ko: s("Azure Monitor 웹훅, Scheduled Query Rule 또는 수집기 파이프라인이 /api/v1/mandatory-monitoring/evaluate 및 /webhook/azure-alert로 데이터를 전송하는지 확인하세요."),
+        });
     }
 
     if !ctx.pg_persistence_configured {

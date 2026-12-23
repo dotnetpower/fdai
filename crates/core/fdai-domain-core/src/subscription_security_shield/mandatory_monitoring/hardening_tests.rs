@@ -98,6 +98,8 @@ fn three_way_ssot_consistency_across_json_catalog_rust_and_terraform() {
             ev.nsg_access = String::from("Allow");
             ev.sql_fw_start_ip = String::from("0.0.0.0");
             ev.sql_fw_end_ip = String::from("255.255.255.255");
+            ev.public_network_access = String::from("Enabled");
+            ev.allow_shared_key_access = Some(true);
             let input = MandatoryMonitoringInput {
                 now_ms: KST_OFF_HOURS_MS,
                 arm_events: vec![ev],
@@ -128,6 +130,9 @@ fn three_way_ssot_consistency_across_json_catalog_rust_and_terraform() {
     assert!(tf_sq.contains("ex-11-defender-high-medium-alerts"), "EX-11 Defender SecurityAlert rule must exist");
     assert!(tf_sq.contains("AzureFirewallLegacyDiag"), "EX-04 must support legacy AzureDiagnostics Firewall logs");
     assert!(tf_sq.contains("MaliciousFlow"), "EX-04 NTANetAnalytics must include MaliciousFlow");
+    assert!(tf_sq.contains("activityStartedApps"), "PQ-01a must subtract re-started apps from static ARG stopped list");
+    assert!(tf_sq.contains("FwSpan >= 16777215"), "PQ-02 must enforce exact /8 IPv4 firewall span math");
+    assert!(tf_sq.contains("identity_claim_appid_g"), "EX-09 must coalesce fallback Key Vault caller identities");
 
     let tf_pol = std::fs::read_to_string(
         root.join("infra/modules/governance/azure-policy/main.tf"),
@@ -140,6 +145,14 @@ fn three_way_ssot_consistency_across_json_catalog_rust_and_terraform() {
     assert!(
         tf_pol.contains("Microsoft.Web/sites/slots/basicPublishingCredentialsPolicies/allow"),
         "Basic Auth policy must cover deployment slot alias"
+    );
+    assert!(
+        tf_pol.contains("dine_app_service_slot_diagnostics"),
+        "DINE App Service diagnostics must cover deployment slots"
+    );
+    assert!(
+        tf_pol.contains("Microsoft.Web/sites/slots/siteConfig.vnetRouteAllEnabled"),
+        "VNet route-all policy must cover deployment slots"
     );
 
     let tf_mon = std::fs::read_to_string(

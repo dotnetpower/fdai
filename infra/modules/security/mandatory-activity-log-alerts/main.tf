@@ -160,6 +160,42 @@ locals {
       direct_sms  = false
       description = "FDAI AL-10f [High]: MySQL flexible server firewall rule written."
     }
+    "al-10g-storage-public-access-write" = {
+      operation   = "Microsoft.Storage/storageAccounts/write"
+      priority    = "high"
+      direct_sms  = false
+      description = "FDAI AL-10g/AL-21e [High]: Storage account written (FDAI webhook checks publicNetworkAccess=Enabled, networkAcls=Allow, or allowSharedKeyAccess=true)."
+    }
+    "al-10h-keyvault-public-access-write" = {
+      operation   = "Microsoft.KeyVault/vaults/write"
+      priority    = "high"
+      direct_sms  = false
+      description = "FDAI AL-10h [High]: Key Vault written (FDAI webhook checks publicNetworkAccess=Enabled or networkAcls=Allow)."
+    }
+    "al-10i-cosmos-public-access-write" = {
+      operation   = "Microsoft.DocumentDB/databaseAccounts/write"
+      priority    = "high"
+      direct_sms  = false
+      description = "FDAI AL-10i [High]: Cosmos DB account written (FDAI webhook checks publicNetworkAccess=Enabled)."
+    }
+    "al-10j-sql-server-public-access-write" = {
+      operation   = "Microsoft.Sql/servers/write"
+      priority    = "high"
+      direct_sms  = false
+      description = "FDAI AL-10j [High]: Azure SQL server written (FDAI webhook checks publicNetworkAccess=Enabled)."
+    }
+    "al-10k-pg-server-public-access-write" = {
+      operation   = "Microsoft.DBforPostgreSQL/flexibleServers/write"
+      priority    = "high"
+      direct_sms  = false
+      description = "FDAI AL-10k [High]: PostgreSQL flexible server written (FDAI webhook checks publicNetworkAccess=Enabled)."
+    }
+    "al-10l-mysql-server-public-access-write" = {
+      operation   = "Microsoft.DBforMySQL/flexibleServers/write"
+      priority    = "high"
+      direct_sms  = false
+      description = "FDAI AL-10l [High]: MySQL flexible server written (FDAI webhook checks publicNetworkAccess=Enabled)."
+    }
     "al-11-vm-runcommands-write" = {
       operation   = "Microsoft.Compute/virtualMachines/runCommands/write"
       priority    = "medium"
