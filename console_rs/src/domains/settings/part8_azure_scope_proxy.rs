@@ -30,21 +30,27 @@ pub(super) fn resolve_core_scope_proxy_base_url() -> Option<String> {
 }
 
 async fn get_core_proxy_json(url: &str) -> Result<Value, String> {
+    let internal = std::env::var("FDAI_INTERNAL_SERVICE_TOKEN").ok();
+    let operator = std::env::var("FDAI_OPERATOR_CONTROL_TOKEN").ok();
+    get_core_proxy_json_with_tokens(url, internal.as_deref(), operator.as_deref()).await
+}
+
+/// Token-explicit core proxy call. Tests pass tokens here instead of mutating the
+/// process-wide environment, which raced with parallel settings-auth tests.
+async fn get_core_proxy_json_with_tokens(
+    url: &str,
+    internal_token: Option<&str>,
+    operator_token: Option<&str>,
+) -> Result<Value, String> {
     let mut req_builder = Request::builder()
         .method(Method::GET)
         .uri(url)
         .header(header::ACCEPT, "application/json");
-    if let Ok(tok) = std::env::var("FDAI_INTERNAL_SERVICE_TOKEN") {
-        let t = tok.trim();
-        if !t.is_empty() {
-            req_builder = req_builder.header("x-fdai-internal-token", t);
-        }
+    if let Some(t) = internal_token.map(str::trim).filter(|t| !t.is_empty()) {
+        req_builder = req_builder.header("x-fdai-internal-token", t);
     }
-    if let Ok(tok) = std::env::var("FDAI_OPERATOR_CONTROL_TOKEN") {
-        let t = tok.trim();
-        if !t.is_empty() {
-            req_builder = req_builder.header("x-fdai-operator-token", t);
-        }
+    if let Some(t) = operator_token.map(str::trim).filter(|t| !t.is_empty()) {
+        req_builder = req_builder.header("x-fdai-operator-token", t);
     }
     let req = req_builder
         .body(Full::new(Bytes::new()))
@@ -203,14 +209,9 @@ mod tests {
             let _ = axum::serve(listener, app).await;
         });
 
-        let prev = std::env::var("FDAI_OPERATOR_CONTROL_TOKEN").ok();
-        std::env::set_var("FDAI_OPERATOR_CONTROL_TOKEN", "wave1-scope-proxy-test-token");
         let url = format!("http://{addr}/internal/inventory/observer/azure-scope/subscriptions");
-        let res = get_core_proxy_json(&url).await;
-        match prev {
-            Some(v) => std::env::set_var("FDAI_OPERATOR_CONTROL_TOKEN", v),
-            None => std::env::remove_var("FDAI_OPERATOR_CONTROL_TOKEN"),
-        }
+        let res =
+            get_core_proxy_json_with_tokens(&url, None, Some("wave1-scope-proxy-test-token")).await;
         srv.abort();
 
         assert!(res.is_ok(), "proxy call failed: {res:?}");
