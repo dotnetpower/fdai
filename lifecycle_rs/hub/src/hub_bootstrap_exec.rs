@@ -118,7 +118,7 @@ pub fn build_deploy_console_argv_with_edition(
 
 pub(crate) const EMBEDDED_DEPLOY_SCRIPT: &str =
     include_str!("../../../scripts/deployment/azure/deploy-console-azure.sh");
-const EMBEDDED_LIFECYCLE_HUB_DEPLOY_SCRIPT: &str =
+pub(crate) const EMBEDDED_LIFECYCLE_HUB_DEPLOY_SCRIPT: &str =
     include_str!("../../../scripts/deployment/azure/deploy-lifecycle-hub-azure.sh");
 
 fn materialize_embedded_script(
@@ -633,7 +633,10 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
             None,
         );
     }
-    if lower.contains("unrecognized arguments") {
+    if lower.contains("unrecognized arguments")
+        || lower.contains("shorthand syntax error")
+        || lower.contains("failed to parse '--")
+    {
         return simple_failure(
             "azure_cli_argument_error",
             false,

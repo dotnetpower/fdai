@@ -140,6 +140,9 @@ DEPLOY_STAGE_ORDER=(providers_rg acr_images identities_rbac database entra_app r
 ENROLLMENT_TENANT=""
 RESOURCE_TAGS=()
 AZ_TAG_CLI_ARGS=()
+AZ_AAZ_TAG_CLI_ARGS=()
+AZ_COMP_TAG_CLI_ARGS=()
+AZ_COMP_AAZ_TAG_CLI_ARGS=()
 
 append_azure_tag_pair() {
   local raw="$1"
@@ -240,10 +243,62 @@ ensure_fdai_base_tags() {
   finalize_azure_tag_args
 }
 
+az_tags_json_from_pairs() {
+  local -a keys=() vals=()
+  local pair key val i replaced
+  for pair in "$@"; do
+    [[ "$pair" == *=* ]] || continue
+    key="${pair%%=*}"
+    val="${pair#*=}"
+    replaced=0
+    for i in "${!keys[@]}"; do
+      if [[ "${keys[$i]}" == "$key" ]]; then
+        vals[$i]="$val"
+        replaced=1
+        break
+      fi
+    done
+    if [[ "$replaced" -eq 0 ]]; then
+      keys+=("$key")
+      vals+=("$val")
+    fi
+  done
+  local out="{" sep="" ek ev
+  for i in "${!keys[@]}"; do
+    ek="${keys[$i]//\\/\\\\}"
+    ek="${ek//\"/\\\"}"
+    ev="${vals[$i]//\\/\\\\}"
+    ev="${ev//\"/\\\"}"
+    out+="${sep}\"${ek}\":\"${ev}\""
+    sep=","
+  done
+  out+="}"
+  printf '%s' "$out"
+}
+
+az_tags_json_object() {
+  if (( ${#RESOURCE_TAGS[@]} == 0 )); then
+    printf '{}'
+    return 0
+  fi
+  az_tags_json_from_pairs "${RESOURCE_TAGS[@]}"
+}
+
+az_tags_json_for_component() {
+  local comp="$1" vertical="${2:-}"
+  local -a pairs=("${RESOURCE_TAGS[@]}" "fdai:component=${comp}")
+  if [[ -n "$vertical" ]]; then
+    pairs+=("fdai:vertical=${vertical}")
+  fi
+  az_tags_json_from_pairs "${pairs[@]}"
+}
+
 finalize_azure_tag_args() {
   AZ_TAG_CLI_ARGS=()
+  AZ_AAZ_TAG_CLI_ARGS=()
   if (( ${#RESOURCE_TAGS[@]} > 0 )); then
     AZ_TAG_CLI_ARGS=(--tags "${RESOURCE_TAGS[@]}")
+    AZ_AAZ_TAG_CLI_ARGS=(--tags "$(az_tags_json_object)")
   fi
 }
 
@@ -253,11 +308,7 @@ az_tag_args_for_component() {
   if [[ -n "$vertical" ]]; then
     AZ_COMP_TAG_CLI_ARGS+=("fdai:vertical=${vertical}")
   fi
-}
-
-az_tags_json_for_component() {
-  local comp="$1"
-  az_tags_json_object | jq -c --arg comp "$comp" '. + {"fdai:component": $comp}'
+  AZ_COMP_AAZ_TAG_CLI_ARGS=(--tags "$(az_tags_json_for_component "$comp" "$vertical")")
 }
 
 reconcile_resource_tags_best_effort() {
@@ -282,17 +333,6 @@ format_az_tags_cli_fragment() {
     out+=" \"${esc}\""
   done
   printf '%s' "$out"
-}
-
-az_tags_json_object() {
-  if (( ${#RESOURCE_TAGS[@]} == 0 )); then
-    printf '{}'
-    return 0
-  fi
-  printf '%s\n' "${RESOURCE_TAGS[@]}" | jq -Rsc '
-    split("\n") | map(select(length > 0)) |
-    reduce .[] as $line ({}; ($line | index("=")) as $i |
-      if $i != null then . + {($line[0:$i]): $line[$i+1:]} else . end)'
 }
 
 if [[ -n "${FDAI_AZURE_TAGS:-}" ]]; then
@@ -2077,7 +2117,7 @@ ensure_private_endpoint_and_dns() {
     fi
   else
     if ! az network private-dns zone show -g "$dns_rg" -n "$zone_name" >/dev/null 2>&1; then
-      az network private-dns zone create -g "$dns_rg" -n "$zone_name" ${AZ_TAG_CLI_ARGS[@]+"${AZ_TAG_CLI_ARGS[@]}"} -o none
+      az network private-dns zone create -g "$dns_rg" -n "$zone_name" ${AZ_AAZ_TAG_CLI_ARGS[@]+"${AZ_AAZ_TAG_CLI_ARGS[@]}"} -o none
     fi
   fi
   local vnet_id
@@ -2085,14 +2125,14 @@ ensure_private_endpoint_and_dns() {
   if ! az network private-dns link vnet show -g "$dns_rg" -z "$zone_name" -n "$dns_link_name" >/dev/null 2>&1; then
     az_tag_args_for_component "private-dns"
     az network private-dns link vnet create -g "$dns_rg" -z "$zone_name" \
-      -n "$dns_link_name" --virtual-network "$vnet_id" --registration-enabled false "${AZ_COMP_TAG_CLI_ARGS[@]}" -o none
+      -n "$dns_link_name" --virtual-network "$vnet_id" --registration-enabled false "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" -o none
   fi
   if ! az network private-endpoint show -g "$RG" -n "$pe_name" >/dev/null 2>&1; then
     az_tag_args_for_component "private-endpoint"
     az network private-endpoint create -g "$RG" -n "$pe_name" -l "$REGION" \
       --vnet-name "$vnet_name" --subnet "$pe_subnet" \
       --private-connection-resource-id "$target_id" \
-      --group-id "$group_id" --connection-name "$psc_name" "${AZ_COMP_TAG_CLI_ARGS[@]}" -o none
+      --group-id "$group_id" --connection-name "$psc_name" "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" -o none
   fi
   local zone_id
   zone_id="$(az network private-dns zone show -g "$dns_rg" -n "$zone_name" --query id -o tsv)"
@@ -2541,7 +2581,7 @@ if [[ "$_UAMI_STAGE_SKIPPED" -eq 0 ]]; then
   UAMI_CONSOLE_ID="$(az identity show -g "$RG" -n "$UAMI_CONSOLE" --query id -o tsv 2>/dev/null || true)"
   if [[ -z "$UAMI_CONSOLE_ID" ]]; then
     az_tag_args_for_component "console"
-    UAMI_CONSOLE_ID="$(az identity create -g "$RG" -n "$UAMI_CONSOLE" -l "$REGION" "${AZ_COMP_TAG_CLI_ARGS[@]}" --query id -o tsv)"
+    UAMI_CONSOLE_ID="$(az identity create -g "$RG" -n "$UAMI_CONSOLE" -l "$REGION" "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" --query id -o tsv)"
   else
     reconcile_resource_tags_best_effort "$UAMI_CONSOLE_ID" "console"
   fi
@@ -2551,7 +2591,7 @@ if [[ "$_UAMI_STAGE_SKIPPED" -eq 0 ]]; then
   UAMI_OPERATOR_ID="$(az identity show -g "$RG" -n "$UAMI_OPERATOR" --query id -o tsv 2>/dev/null || true)"
   if [[ -z "$UAMI_OPERATOR_ID" ]]; then
     az_tag_args_for_component "operator-api"
-    UAMI_OPERATOR_ID="$(az identity create -g "$RG" -n "$UAMI_OPERATOR" -l "$REGION" "${AZ_COMP_TAG_CLI_ARGS[@]}" --query id -o tsv)"
+    UAMI_OPERATOR_ID="$(az identity create -g "$RG" -n "$UAMI_OPERATOR" -l "$REGION" "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" --query id -o tsv)"
   else
     reconcile_resource_tags_best_effort "$UAMI_OPERATOR_ID" "operator-api"
   fi
@@ -2561,7 +2601,7 @@ if [[ "$_UAMI_STAGE_SKIPPED" -eq 0 ]]; then
   UAMI_CORE_ID="$(az identity show -g "$RG" -n "$UAMI_CORE" --query id -o tsv 2>/dev/null || true)"
   if [[ -z "$UAMI_CORE_ID" ]]; then
     az_tag_args_for_component "core"
-    UAMI_CORE_ID="$(az identity create -g "$RG" -n "$UAMI_CORE" -l "$REGION" "${AZ_COMP_TAG_CLI_ARGS[@]}" --query id -o tsv)"
+    UAMI_CORE_ID="$(az identity create -g "$RG" -n "$UAMI_CORE" -l "$REGION" "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" --query id -o tsv)"
   else
     reconcile_resource_tags_best_effort "$UAMI_CORE_ID" "core"
   fi
@@ -2575,7 +2615,7 @@ if [[ "$_UAMI_STAGE_SKIPPED" -eq 0 ]]; then
     UAMI_AGENT_ID="$(az identity show -g "$RG" -n "$UAMI_AGENT" --query id -o tsv 2>/dev/null || true)"
     if [[ -z "$UAMI_AGENT_ID" ]]; then
       az_tag_args_for_component "lifecycle-agent"
-      UAMI_AGENT_ID="$(az identity create -g "$RG" -n "$UAMI_AGENT" -l "$REGION" "${AZ_COMP_TAG_CLI_ARGS[@]}" --query id -o tsv)"
+      UAMI_AGENT_ID="$(az identity create -g "$RG" -n "$UAMI_AGENT" -l "$REGION" "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" --query id -o tsv)"
     else
       reconcile_resource_tags_best_effort "$UAMI_AGENT_ID" "lifecycle-agent"
     fi
@@ -2586,7 +2626,7 @@ else
   UAMI_OPERATOR_ID="$(az identity show -g "$RG" -n "$UAMI_OPERATOR" --query id -o tsv 2>/dev/null || true)"
   if [[ -z "$UAMI_OPERATOR_ID" ]]; then
     az_tag_args_for_component "operator-api"
-    UAMI_OPERATOR_ID="$(az identity create -g "$RG" -n "$UAMI_OPERATOR" -l "$REGION" "${AZ_COMP_TAG_CLI_ARGS[@]}" --query id -o tsv)"
+    UAMI_OPERATOR_ID="$(az identity create -g "$RG" -n "$UAMI_OPERATOR" -l "$REGION" "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" --query id -o tsv)"
   fi
   UAMI_OPERATOR_PRINCIPAL="$(az identity show -g "$RG" -n "$UAMI_OPERATOR" --query principalId -o tsv)"
   UAMI_OPERATOR_CLIENT_ID="$(az identity show -g "$RG" -n "$UAMI_OPERATOR" --query clientId -o tsv)"
@@ -3325,7 +3365,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
     if ! az network vnet show -g "$RG" -n "$VNET_NAME" >/dev/null 2>&1; then
       az network vnet create -g "$RG" -n "$VNET_NAME" -l "$REGION" \
         --address-prefixes "$VNET_CIDR" \
-        --subnet-name "$SUBNET_ACA" --subnet-prefixes "$VNET_ACA_PREFIX" ${AZ_TAG_CLI_ARGS[@]+"${AZ_TAG_CLI_ARGS[@]}"} -o none
+        --subnet-name "$SUBNET_ACA" --subnet-prefixes "$VNET_ACA_PREFIX" ${AZ_AAZ_TAG_CLI_ARGS[@]+"${AZ_AAZ_TAG_CLI_ARGS[@]}"} -o none
     elif ! az network vnet subnet show -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_ACA" >/dev/null 2>&1; then
       az network vnet subnet create -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_ACA" \
         --address-prefixes "$VNET_ACA_PREFIX" -o none
@@ -3385,7 +3425,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
         az_tag_args_for_component "observability"
         az monitor log-analytics workspace create -g "$RG" -n "$LAW_NAME" -l "$REGION" \
           --retention-time "$LAW_RETENTION_DAYS" --quota "$LAW_DAILY_QUOTA_GB" \
-          "${AZ_COMP_TAG_CLI_ARGS[@]}" -o none
+          "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" -o none
       fi
       LAW_ID="$(az monitor log-analytics workspace show -g "$RG" -n "$LAW_NAME" --query id -o tsv)"
       LAW_CUSTOMER_ID="$(az monitor log-analytics workspace show -g "$RG" -n "$LAW_NAME" --query customerId -o tsv)"
@@ -3429,13 +3469,13 @@ if [[ "$RUNTIME" == "aca" ]]; then
       ACA_DNS_RG="$RG"
       [[ "$PRIVATE_DNS_MODE" == "existing" ]] && ACA_DNS_RG="$PRIVATE_DNS_RG"
       if ! az network private-dns zone show -g "$ACA_DNS_RG" -n "$ENV_DEFAULT_DOMAIN" >/dev/null 2>&1; then
-        az network private-dns zone create -g "$ACA_DNS_RG" -n "$ENV_DEFAULT_DOMAIN" ${AZ_TAG_CLI_ARGS[@]+"${AZ_TAG_CLI_ARGS[@]}"} -o none
+        az network private-dns zone create -g "$ACA_DNS_RG" -n "$ENV_DEFAULT_DOMAIN" ${AZ_AAZ_TAG_CLI_ARGS[@]+"${AZ_AAZ_TAG_CLI_ARGS[@]}"} -o none
       fi
       ACA_VNET_ID="$(az network vnet show -g "$RG" -n "$VNET_NAME" --query id -o tsv)"
       if ! az network private-dns link vnet show -g "$ACA_DNS_RG" -z "$ENV_DEFAULT_DOMAIN" -n "link-${VNET_NAME}-aca" >/dev/null 2>&1; then
         az_tag_args_for_component "private-dns"
         az network private-dns link vnet create -g "$ACA_DNS_RG" -z "$ENV_DEFAULT_DOMAIN" \
-          -n "link-${VNET_NAME}-aca" --virtual-network "$ACA_VNET_ID" --registration-enabled false "${AZ_COMP_TAG_CLI_ARGS[@]}" -o none
+          -n "link-${VNET_NAME}-aca" --virtual-network "$ACA_VNET_ID" --registration-enabled false "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" -o none
       fi
       az network private-dns record-set a add-record -g "$ACA_DNS_RG" -z "$ENV_DEFAULT_DOMAIN" -n "*" -a "$ENV_STATIC_IP" -o none 2>/dev/null || true
       az network private-dns record-set a add-record -g "$ACA_DNS_RG" -z "$ENV_DEFAULT_DOMAIN" -n "@" -a "$ENV_STATIC_IP" -o none 2>/dev/null || true
@@ -4149,7 +4189,7 @@ if ! az aks show -g "$RG" -n "$AKS_CLUSTER" >/dev/null 2>&1; then
   if ! az network vnet show -g "$RG" -n "$AKS_VNET_NAME" >/dev/null 2>&1; then
     az network vnet create -g "$RG" -n "$AKS_VNET_NAME" -l "$REGION" \
       --address-prefixes "$VNET_CIDR" \
-      --subnet-name "$AKS_SUBNET_NAME" --subnet-prefixes "$AKS_SUBNET_CIDR" ${AZ_TAG_CLI_ARGS[@]+"${AZ_TAG_CLI_ARGS[@]}"} -o none
+      --subnet-name "$AKS_SUBNET_NAME" --subnet-prefixes "$AKS_SUBNET_CIDR" ${AZ_AAZ_TAG_CLI_ARGS[@]+"${AZ_AAZ_TAG_CLI_ARGS[@]}"} -o none
   elif ! az network vnet subnet show -g "$RG" --vnet-name "$AKS_VNET_NAME" -n "$AKS_SUBNET_NAME" >/dev/null 2>&1; then
     az network vnet subnet create -g "$RG" --vnet-name "$AKS_VNET_NAME" -n "$AKS_SUBNET_NAME" \
       --address-prefixes "$AKS_SUBNET_CIDR" -o none
@@ -4184,7 +4224,7 @@ if ! az aks show -g "$RG" -n "$AKS_CLUSTER" >/dev/null 2>&1; then
       az_tag_args_for_component "observability"
       az monitor log-analytics workspace create -g "$RG" -n "$LAW_NAME" -l "$REGION" \
         --retention-time "$LAW_RETENTION_DAYS" --quota "$LAW_DAILY_QUOTA_GB" \
-        "${AZ_COMP_TAG_CLI_ARGS[@]}" -o none
+        "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" -o none
     fi
     AKS_LAW_ID="$(az monitor log-analytics workspace show -g "$RG" -n "$LAW_NAME" --query id -o tsv 2>/dev/null || true)"
     if [[ -n "${APPI_NAME:-}" && -n "$AKS_LAW_ID" ]]; then

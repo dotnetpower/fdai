@@ -82,6 +82,9 @@ AUTO_APPROVE=0
 DRY_RUN=0
 RESOURCE_TAGS=()
 AZ_TAG_CLI_ARGS=()
+AZ_AAZ_TAG_CLI_ARGS=()
+AZ_COMP_TAG_CLI_ARGS=()
+AZ_COMP_AAZ_TAG_CLI_ARGS=()
 
 append_azure_tag_pair() {
   local raw="$1"
@@ -170,16 +173,72 @@ ensure_fdai_base_tags() {
   finalize_azure_tag_args
 }
 
+az_tags_json_from_pairs() {
+  local -a keys=() vals=()
+  local pair key val i replaced
+  for pair in "$@"; do
+    [[ "$pair" == *=* ]] || continue
+    key="${pair%%=*}"
+    val="${pair#*=}"
+    replaced=0
+    for i in "${!keys[@]}"; do
+      if [[ "${keys[$i]}" == "$key" ]]; then
+        vals[$i]="$val"
+        replaced=1
+        break
+      fi
+    done
+    if [[ "$replaced" -eq 0 ]]; then
+      keys+=("$key")
+      vals+=("$val")
+    fi
+  done
+  local out="{" sep="" ek ev
+  for i in "${!keys[@]}"; do
+    ek="${keys[$i]//\\/\\\\}"
+    ek="${ek//\"/\\\"}"
+    ev="${vals[$i]//\\/\\\\}"
+    ev="${ev//\"/\\\"}"
+    out+="${sep}\"${ek}\":\"${ev}\""
+    sep=","
+  done
+  out+="}"
+  printf '%s' "$out"
+}
+
+az_tags_json_object() {
+  if (( ${#RESOURCE_TAGS[@]} == 0 )); then
+    printf '{}'
+    return 0
+  fi
+  az_tags_json_from_pairs "${RESOURCE_TAGS[@]}"
+}
+
+az_tags_json_for_component() {
+  local comp="$1" vertical="${2:-}"
+  local -a pairs=("${RESOURCE_TAGS[@]}" "fdai:component=${comp}")
+  if [[ -n "$vertical" ]]; then
+    pairs+=("fdai:vertical=${vertical}")
+  fi
+  az_tags_json_from_pairs "${pairs[@]}"
+}
+
 finalize_azure_tag_args() {
   AZ_TAG_CLI_ARGS=()
+  AZ_AAZ_TAG_CLI_ARGS=()
   if (( ${#RESOURCE_TAGS[@]} > 0 )); then
     AZ_TAG_CLI_ARGS=(--tags "${RESOURCE_TAGS[@]}")
+    AZ_AAZ_TAG_CLI_ARGS=(--tags "$(az_tags_json_object)")
   fi
 }
 
 az_tag_args_for_component() {
-  local comp="$1"
+  local comp="$1" vertical="${2:-}"
   AZ_COMP_TAG_CLI_ARGS=(--tags "${RESOURCE_TAGS[@]}" "fdai:component=${comp}")
+  if [[ -n "$vertical" ]]; then
+    AZ_COMP_TAG_CLI_ARGS+=("fdai:vertical=${vertical}")
+  fi
+  AZ_COMP_AAZ_TAG_CLI_ARGS=(--tags "$(az_tags_json_for_component "$comp" "$vertical")")
 }
 
 reconcile_resource_tags_best_effort() {
@@ -727,7 +786,7 @@ fi
 UAMI_HUB_ID="$(az identity show -g "$RG" -n "$UAMI_HUB_NAME" --query id -o tsv 2>/dev/null || true)"
 if [[ -z "$UAMI_HUB_ID" ]]; then
   az_tag_args_for_component "lifecycle-hub"
-  UAMI_HUB_ID="$(az identity create -g "$RG" -n "$UAMI_HUB_NAME" -l "$REGION" "${AZ_COMP_TAG_CLI_ARGS[@]}" --query id -o tsv)"
+  UAMI_HUB_ID="$(az identity create -g "$RG" -n "$UAMI_HUB_NAME" -l "$REGION" "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" --query id -o tsv)"
 else
   reconcile_resource_tags_best_effort "$UAMI_HUB_ID" "lifecycle-hub"
 fi
@@ -810,7 +869,7 @@ else
     az_tag_args_for_component "observability"
     az monitor log-analytics workspace create -g "$RG" -n "$LAW_NAME" -l "$REGION" \
       --retention-time "$LAW_RETENTION_DAYS" --quota "$LAW_DAILY_QUOTA_GB" \
-      "${AZ_COMP_TAG_CLI_ARGS[@]}" -o none
+      "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" -o none
   fi
   LAW_CUSTOMER_ID="$(az monitor log-analytics workspace show -g "$RG" -n "$LAW_NAME" --query customerId -o tsv)"
   LAW_SHARED_KEY="$(az monitor log-analytics workspace get-shared-keys -g "$RG" -n "$LAW_NAME" --query primarySharedKey -o tsv)"
@@ -825,7 +884,7 @@ else
       az network vnet create -g "$RG" -n "$VNET_NAME" -l "$REGION" \
         --address-prefixes "$VNET_CIDR" \
         --subnet-name "$SUBNET_ACA" --subnet-prefixes "$VNET_ACA_PREFIX" \
-        "${AZ_COMP_TAG_CLI_ARGS[@]}" -o none
+        "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" -o none
       az network vnet subnet update -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_ACA" \
         --delegations Microsoft.App/environments -o none
     fi
