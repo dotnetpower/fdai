@@ -5954,6 +5954,22 @@ ENTRA_OWNER_HANDOFF_EOF
     )}}}' 3< <(printf '%s' "$ENTRA_SECRET") \
     | az rest --method PATCH --uri "$_con_app_url" --body @/dev/stdin --headers "Content-Type=application/json" --output none
   unset _con_existing_secrets ENTRA_SECRET EXISTING_ENTRA_AUTH_SECRET ASSERT_KEY OPERATOR_CONTROL_TOKEN FDAI_DB_DSN
+  # The PATCH is applied asynchronously; an authConfigs PUT that references the secret before it
+  # lands fails with AuthConfigSecretRefNotFound. Wait for provisioning and the secret name.
+  wait_containerapp_provisioned "$CA_CONSOLE_NAME"
+  _auth_secret_ready=0
+  for _auth_secret_wait in $(seq 1 24); do
+    if az rest --method POST --uri "$_con_list_secrets_url" --query 'value[].name' -o tsv 2>/dev/null \
+      | grep -qx 'microsoft-provider-authentication-secret'; then
+      _auth_secret_ready=1
+      break
+    fi
+    sleep 5
+  done
+  if [[ "$_auth_secret_ready" -ne 1 ]]; then
+    echo "ERROR: secret 'microsoft-provider-authentication-secret' did not appear on '${CA_CONSOLE_NAME}' within 120s after upsert; resume the workloads_verify stage." >&2
+    exit 1
+  fi
 
   AUTH_CFG="$(mktemp /tmp/.fdai-auth-XXXXXX.json)"
   TEMP_FILES+=("$AUTH_CFG")
