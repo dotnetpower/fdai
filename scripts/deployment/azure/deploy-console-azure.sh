@@ -411,7 +411,13 @@ temporarily_allow_acr_public_for_ops() {
     RESTORE_ACR_PRIVATE_ON_EXIT=1
     RESTORE_ACR_RG="$ACR_RG"
     RESTORE_ACR_NAME="$ACR_NAME"
-    sleep 5
+    local _acr_wait
+    for _acr_wait in $(seq 1 12); do
+      if az acr repository list -n "$ACR_NAME" -o none >/dev/null 2>&1; then
+        break
+      fi
+      sleep 3
+    done
   fi
 }
 
@@ -3278,6 +3284,9 @@ ENTRA_PATCH_HANDOFF_EOF
   fi
 
   # Step 2: pre-authorize Azure CLI first-party client against the persisted access scope.
+  # Microsoft Graph can take several seconds to replicate newly added oauth2PermissionScopes
+  # from Step 1 before preAuthorizedApplications validation sees SCOPE_ID; retry on transient
+  # InvalidValue / replication lag before surfacing an admin handoff.
   cat > "$entra_preauth" <<PREAUTH_EOF
 {
   "api": {
@@ -3288,11 +3297,25 @@ ENTRA_PATCH_HANDOFF_EOF
   }
 }
 PREAUTH_EOF
-  set +e
-  preauth_err="$(az rest --method PATCH --uri "https://graph.microsoft.com/v1.0/applications/${OBJ_ID}" \
-    --headers "Content-Type=application/json" --body "@${entra_preauth}" -o none 2>&1)"
-  preauth_rc=$?
-  set -e
+  preauth_rc=1
+  preauth_err=""
+  local _pa_attempt
+  for _pa_attempt in $(seq 1 8); do
+    set +e
+    preauth_err="$(az rest --method PATCH --uri "https://graph.microsoft.com/v1.0/applications/${OBJ_ID}" \
+      --headers "Content-Type=application/json" --body "@${entra_preauth}" -o none 2>&1)"
+    preauth_rc=$?
+    set -e
+    if [[ "$preauth_rc" -eq 0 ]]; then
+      break
+    fi
+    if [[ "$preauth_err" == *"InvalidValue"* || "$preauth_err" == *"cannot be found"* || "$preauth_err" == *"Request_ResourceNotFound"* ]]; then
+      echo "[deploy-console-azure] Waiting for Microsoft Graph scope replication before preAuthorizedApplications PATCH (attempt ${_pa_attempt}/8)..." >&2
+      sleep 4
+      continue
+    fi
+    break
+  done
   rm -f "$entra_preauth"
   if [[ "$preauth_rc" -ne 0 ]]; then
     local owner_target="${DEPLOYER_OID:-<CONTRIBUTOR_USER_OBJECT_ID>}"
