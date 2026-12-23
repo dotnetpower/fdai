@@ -1064,7 +1064,11 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     .and_then(Value::as_str)
                     .unwrap_or(&guard.runtime_platform)
             };
-            let default_db = if runtime.eq_ignore_ascii_case("aca")
+            let default_db = if runtime.eq_ignore_ascii_case(&guard.runtime_platform)
+                && !guard.database_placement.trim().is_empty()
+            {
+                guard.database_placement.as_str()
+            } else if runtime.eq_ignore_ascii_case("aca")
                 || runtime.eq_ignore_ascii_case("container-apps")
             {
                 "postgres-aca"

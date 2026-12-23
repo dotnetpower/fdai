@@ -338,6 +338,28 @@
                   </div>
                 </div>
                 <div class="field-grid">
+                  <div class="field" id="region-field">
+                    <label class="field-label" for="region" data-i18n="region">Azure region</label>
+                    <select id="region" name="region" aria-describedby="region-help">
+                      <option value="koreacentral">koreacentral — Korea Central</option>
+                      <option value="koreasouth">koreasouth — Korea South</option>
+                      <option value="japaneast">japaneast — Japan East</option>
+                      <option value="japanwest">japanwest — Japan West</option>
+                      <option value="eastasia">eastasia — East Asia</option>
+                      <option value="southeastasia">southeastasia — Southeast Asia</option>
+                      <option value="eastus">eastus — East US</option>
+                      <option value="eastus2">eastus2 — East US 2</option>
+                      <option value="westus2">westus2 — West US 2</option>
+                      <option value="westus3">westus3 — West US 3</option>
+                      <option value="centralus">centralus — Central US</option>
+                      <option value="westeurope">westeurope — West Europe</option>
+                      <option value="northeurope">northeurope — North Europe</option>
+                      <option value="swedencentral">swedencentral — Sweden Central</option>
+                      <option value="uksouth">uksouth — UK South</option>
+                      <option value="australiaeast">australiaeast — Australia East</option>
+                    </select>
+                    <p id="region-help" class="hint" data-i18n="regionSelectHelp">Azure region where compute, VNet, ACR, and PostgreSQL are co-located. Change regions if your subscription lacks SKU or networking quota.</p>
+                  </div>
                   <div class="field rg-field">
                     <div class="rg-field-head">
                       <label class="field-label" for="resource-group" data-i18n="resourceGroupLabel">Target resource group</label>

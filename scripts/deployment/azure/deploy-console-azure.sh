@@ -4423,7 +4423,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
         az_tag_args_for_component "observability"
         set +e
         _appi_out="$(az monitor app-insights component create -g "$RG" --app "$APPI_NAME" -l "$REGION" \
-          --workspace "$LAW_ID" --retention-time "$LAW_RETENTION_DAYS" \
+          --workspace "$LAW_ID" \
           "${AZ_COMP_TAG_CLI_ARGS[@]}" --query connectionString -o tsv 2>&1)"
         _appi_rc=$?
         set -e
@@ -5717,7 +5717,7 @@ if ! az aks show -g "$RG" -n "$AKS_CLUSTER" >/dev/null 2>&1; then
         az_tag_args_for_component "observability"
         set +e
         _aks_appi_out="$(az monitor app-insights component create -g "$RG" --app "$APPI_NAME" -l "$REGION" \
-          --workspace "$AKS_LAW_ID" --retention-time "$LAW_RETENTION_DAYS" \
+          --workspace "$AKS_LAW_ID" \
           "${AZ_COMP_TAG_CLI_ARGS[@]}" --query connectionString -o tsv 2>&1)"
         _aks_appi_rc=$?
         set -e

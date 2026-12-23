@@ -68,6 +68,7 @@
     activeSubscription: "Active subscription",
     region: "Azure region",
     regionHelp: "Enter the supported Azure location name for your target, using lowercase letters and digits.",
+    regionSelectHelp: "Azure region where compute, VNet, ACR, and PostgreSQL are co-located. Change regions if your subscription lacks SKU or networking quota.",
     cost: "Monthly cost ceiling (USD)", costHelp: "A planning limit, not a billing cap or a cost estimate.",
     workload: "Workload token (optional)",
     workloadHelp: "Leave blank to auto-select a non-colliding name (such as fdai or fdaiboot).",
@@ -373,6 +374,7 @@
     openLifecycleHub: "상시 Lifecycle Hub 열기", copyLifecycleHubUrl: "Hub URL 복사",
     activeSubscription: "현재 구독",
     region: "Azure 지역", regionHelp: "대상에서 지원하는 Azure 위치 이름을 영문 소문자와 숫자로 입력하세요.",
+    regionSelectHelp: "컴퓨트, VNet, ACR, PostgreSQL이 함께 배포되는 Azure 리전입니다. 구독에 SKU 또는 네트워크 쿼터가 부족하면 다른 리전을 선택하세요.",
     cost: "월 비용 상한 (USD)", costHelp: "계획 수립용 한도입니다. 청구 한도나 예상 비용이 아닙니다.",
     workload: "워크로드 토큰 (선택 사항)",
     workloadHelp: "비워 두면 충돌하지 않는 이름(fdai, fdaiboot 등)을 자동으로 선택합니다.",
@@ -626,6 +628,120 @@
   }
   const rawQueryRegion = (initialQuery.get("region") || "").trim().toLowerCase();
   const qRegion = /^[a-z0-9]{2,32}$/.test(rawQueryRegion) ? rawQueryRegion : "";
+  const POPULAR_AZURE_REGIONS = [
+    "koreacentral", "koreasouth", "japaneast", "japanwest",
+    "eastasia", "southeastasia", "eastus", "eastus2",
+    "westus2", "westus3", "centralus", "westeurope",
+    "northeurope", "swedencentral", "uksouth", "australiaeast",
+  ];
+  const AZURE_REGION_LABELS = {
+    australiaeast: ["Australia East", "호주 동부"],
+    australiacentral: ["Australia Central", "호주 중부"],
+    australiacentral2: ["Australia Central 2", "호주 중부 2"],
+    australiasoutheast: ["Australia Southeast", "호주 남동부"],
+    austriaeast: ["Austria East", "오스트리아 동부"],
+    belgiumcentral: ["Belgium Central", "벨기에 중부"],
+    brazilsouth: ["Brazil South", "브라질 남부"],
+    brazilsoutheast: ["Brazil Southeast", "브라질 남동부"],
+    canadacentral: ["Canada Central", "캐나다 중부"],
+    canadaeast: ["Canada East", "캐나다 동부"],
+    centralindia: ["Central India", "인도 중부"],
+    centralus: ["Central US", "미국 중부"],
+    chilecentral: ["Chile Central", "칠레 중부"],
+    eastasia: ["East Asia", "동아시아"],
+    eastus: ["East US", "미국 동부"],
+    eastus2: ["East US 2", "미국 동부 2"],
+    francecentral: ["France Central", "프랑스 중부"],
+    francesouth: ["France South", "프랑스 남부"],
+    germanynorth: ["Germany North", "독일 북부"],
+    germanywestcentral: ["Germany West Central", "독일 서중부"],
+    indonesiacentral: ["Indonesia Central", "인도네시아 중부"],
+    israelcentral: ["Israel Central", "이스라엘 중부"],
+    italynorth: ["Italy North", "이탈리아 북부"],
+    japaneast: ["Japan East", "일본 동부"],
+    japanwest: ["Japan West", "일본 서부"],
+    koreacentral: ["Korea Central", "한국 중부"],
+    koreasouth: ["Korea South", "한국 남부"],
+    malaysiawest: ["Malaysia West", "말레이시아 서부"],
+    mexicocentral: ["Mexico Central", "멕시코 중부"],
+    newzealandnorth: ["New Zealand North", "뉴질랜드 북부"],
+    northcentralus: ["North Central US", "미국 중북부"],
+    northeurope: ["North Europe", "북유럽"],
+    norwayeast: ["Norway East", "노르웨이 동부"],
+    norwaywest: ["Norway West", "노르웨이 서부"],
+    polandcentral: ["Poland Central", "폴란드 중부"],
+    qatarcentral: ["Qatar Central", "카타르 중부"],
+    southafricanorth: ["South Africa North", "남아프리카 북부"],
+    southafricawest: ["South Africa West", "남아프리카 서부"],
+    southcentralus: ["South Central US", "미국 중남부"],
+    southeastasia: ["Southeast Asia", "동남아시아"],
+    southindia: ["South India", "인도 남부"],
+    spaincentral: ["Spain Central", "스페인 중부"],
+    swedencentral: ["Sweden Central", "스웨덴 중부"],
+    switzerlandnorth: ["Switzerland North", "스위스 북부"],
+    switzerlandwest: ["Switzerland West", "스위스 서부"],
+    taiwannorth: ["Taiwan North", "대만 북부"],
+    uaecentral: ["UAE Central", "UAE 중부"],
+    uaenorth: ["UAE North", "UAE 북부"],
+    uksouth: ["UK South", "영국 남부"],
+    ukwest: ["UK West", "영국 서부"],
+    westcentralus: ["West Central US", "미국 중서부"],
+    westeurope: ["West Europe", "서유럽"],
+    westindia: ["West India", "인도 서부"],
+    westus: ["West US", "미국 서부"],
+    westus2: ["West US 2", "미국 서부 2"],
+    westus3: ["West US 3", "미국 서부 3"],
+  };
+  let regionManuallyEdited = false;
+  let lastRegionOptionsKey = "";
+  const formatRegionOptionLabel = slug => {
+    const entry = AZURE_REGION_LABELS[slug];
+    if (!entry) return slug;
+    return locale === "ko" ? `${slug} — ${entry[1]} (${entry[0]})` : `${slug} — ${entry[0]}`;
+  };
+  const syncRegionSelect = targetRegion => {
+    const sel = $("region");
+    if (!sel) return;
+    const rawRegions = Array.isArray(status?.supported_matrix?.regions) && status.supported_matrix.regions.length > 0
+      ? status.supported_matrix.regions.map(r => String(r || "").trim().toLowerCase()).filter(Boolean)
+      : Object.keys(AZURE_REGION_LABELS);
+    const regionSet = new Set(rawRegions);
+    const desired = String(targetRegion || "").trim().toLowerCase();
+    if (desired) regionSet.add(desired);
+    const popular = POPULAR_AZURE_REGIONS.filter(r => regionSet.has(r));
+    const popularSet = new Set(popular);
+    const others = Array.from(regionSet).filter(r => !popularSet.has(r)).sort();
+    const optionsKey = `${locale}|${popular.join(",")}|${others.join(",")}`;
+    if (optionsKey !== lastRegionOptionsKey) {
+      const prevVal = sel.value;
+      sel.replaceChildren();
+      const mkOpt = slug => {
+        const opt = document.createElement("option");
+        opt.value = slug;
+        opt.textContent = formatRegionOptionLabel(slug);
+        return opt;
+      };
+      if (popular.length > 0) {
+        const grpPop = document.createElement("optgroup");
+        grpPop.label = locale === "ko" ? "주요 리전" : "Popular regions";
+        popular.forEach(slug => grpPop.append(mkOpt(slug)));
+        sel.append(grpPop);
+      }
+      if (others.length > 0) {
+        const grpAll = document.createElement("optgroup");
+        grpAll.label = locale === "ko" ? "기타 지원 Azure 리전" : "All supported Azure regions";
+        others.forEach(slug => grpAll.append(mkOpt(slug)));
+        sel.append(grpAll);
+      }
+      lastRegionOptionsKey = optionsKey;
+      if (prevVal && regionSet.has(prevVal)) sel.value = prevVal;
+    }
+    if (desired && (!regionManuallyEdited || document.activeElement !== sel)) {
+      if (sel.value !== desired && regionSet.has(desired)) {
+        sel.value = desired;
+      }
+    }
+  };
   const resolveActiveRegion = () => {
     const phase = status?.phase || "";
     const hasActiveDeployment = phase === "working" || phase === "review" || phase === "ready";
@@ -635,8 +751,10 @@
       const telRegion = status?.telemetry?.region;
       if (telRegion) return telRegion;
     }
+    const selVal = ($("region")?.value || "").trim().toLowerCase();
+    if (regionManuallyEdited && selVal) return selVal;
     if (qRegion) return qRegion;
-    return status?.review?.target?.region || status?.telemetry?.region || status?.guided_profile?.region || "westus3";
+    return status?.review?.target?.region || status?.telemetry?.region || status?.guided_profile?.region || selVal || "westus3";
   };
   const updateThemeToggleUi = () => {
     const btn = $("theme-toggle");
@@ -2687,6 +2805,7 @@
     const checkedDbMode = qs('input[name="database-mode"]:checked')?.value || defaultDbModeForRuntime(checkedRuntime);
     const runtimeVal = formEditable ? checkedRuntime : (reviewTarget?.runtime_platform || tel?.runtime_platform || checkedRuntime);
     const regionVal = resolveActiveRegion();
+    syncRegionSelect(regionVal);
     const account = status?.accounts?.[0] || null;
     const subscriptionLabel = account?.name || text("notConnected");
     const runtimeLabel = runtimeVal === "container-apps" ? "ACA" : "AKS";
@@ -4993,7 +5112,7 @@
         default_lang: locale,
         resource_tags: tagsInputVal,
       };
-      if (qRegion) hubPayload.region = qRegion;
+      if (regionVal) hubPayload.region = regionVal;
       if (rgManuallyEdited && rgInputVal && rgInputVal !== autoDefaultRg) {
         hubPayload.resource_group = rgInputVal;
       } else if (rgResetToAuto || (!rgManuallyEdited && status?.guided_profile?.resource_group_mode === "custom")) {
@@ -5105,7 +5224,7 @@
     };
     if (relChoice.version) payload.release_version = relChoice.version;
     if (relChoice.channel) payload.release_channel = relChoice.channel;
-    if (qRegion) payload.region = qRegion;
+    if (regionVal) payload.region = regionVal;
     if (namingTouched || namingCfg.mode === "custom" || Object.keys(namingCfg.overrides).length > 0 || Object.keys(namingCfg.templates).length > 0) {
       payload.naming = namingCfg;
     }
@@ -5212,6 +5331,13 @@
       applySharedTheme(next);
       try { localStorage.setItem(HUB_THEME_KEY, next); } catch { /* ignore */ }
     });
+  }
+  if ($("region")) {
+    $("region").addEventListener("change", () => {
+      regionManuallyEdited = true;
+      renderTelemetryAndArch();
+      controls();
+    }, listenerOpts);
   }
   if ($("release-version-select")) {
     $("release-version-select").addEventListener("change", () => {
@@ -5396,7 +5522,12 @@
     });
   }
   for (const name of ["accounts", "inspect", "reset"]) {
-    if ($(name)) $(name).addEventListener("click", () => action(name));
+    if ($(name)) $(name).addEventListener("click", () => {
+      if (name === "reset") {
+        regionManuallyEdited = false;
+      }
+      action(name);
+    });
   }
   $("refresh").addEventListener("click", () => { notice(""); loadStatus(true); });
   const refreshIfStale = () => {

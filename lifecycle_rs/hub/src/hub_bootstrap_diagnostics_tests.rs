@@ -743,3 +743,133 @@ ERROR: Bad Request({\"error\":{\"code\":\"InvalidParameterValueInContainerTempla
     let sku_err = classify_bootstrap_failure("ERROR: SkuNotAvailable in koreacentral");
     assert_eq!(sku_err.category, "quota_or_sku_unavailable");
 }
+
+#[test]
+fn classify_bootstrap_failure_handles_aca_network_quota_and_spinner_noise() {
+    let spinner_prefix = "/ Running ..\r| Running ..\r\\ Running ..\r- Running ..\r".repeat(12);
+    let raw_log = format!(
+        "[deploy-console-azure] subscription=sub-1 runtime=aca database=self-hosted(postgres-aca) region=koreacentral rg=rg-demo\n\
+         {spinner_prefix}ERROR: The managed environment operation failed because the Microsoft.Network/publicIPAddresses resource returned QuotaExceeded: Cannot create more than 10 public IP addresses for this subscription in this region."
+    );
+    let diag = classify_bootstrap_failure(&raw_log);
+    assert_eq!(diag.category, "quota_or_sku_unavailable");
+    assert!(diag.retryable);
+    assert!(
+        !diag.remediation.contains("--database self-hosted"),
+        "already-self-hosted ACA network quota must not suggest --database self-hosted: {}",
+        diag.remediation
+    );
+    assert!(diag.remediation.contains("Public IP") || diag.remediation.contains("networking quota"));
+    assert!(diag.remediation_ko.contains("다른 Azure 리전"));
+    let detail = diag.error_detail.expect("error_detail must be extracted cleanly");
+    assert!(!detail.contains("/ Running .."), "spinner frames leaked into error_detail: {detail}");
+    assert!(detail.contains("Microsoft.Network/publicIPAddresses"), "error_detail truncated: {detail}");
+    assert!(detail.contains("QuotaExceeded"), "error_detail missing root error code: {detail}");
+
+    // Non-quota ACA Managed Environment Microsoft.Network error gets a dedicated actionable category.
+    let net_log = "\
+[deploy-console-azure] subscription=sub-1 runtime=aca database=self-hosted(postgres-aca) region=koreacentral rg=rg-demo\n\
+/ Running .. | Running .. \\ Running .. - Running .. / Running ..ERROR: The managed environment operation failed because the Microsoft.Network/virtualNetworks/subnets delegation validation failed for subnet snet-aca.";
+    let net_diag = classify_bootstrap_failure(net_log);
+    assert_eq!(net_diag.category, "aca_managed_environment_network_error");
+    assert!(net_diag.retryable);
+    let net_detail = net_diag.error_detail.expect("net error_detail extracted");
+    assert!(!net_detail.contains("/ Running .."));
+    assert!(net_detail.contains("delegation validation failed"));
+}
+
+#[tokio::test]
+async fn setup_status_exposes_supported_regions_and_configure_preserves_database() {
+    use fdai_http_runtime::http_body_util::{BodyExt as _, Full};
+    use fdai_http_runtime::hyper::body::Bytes;
+    use fdai_http_runtime::hyper::Request as HyperRequest;
+    use fdai_http_runtime::hyper_util::client::legacy::Client;
+    use fdai_http_runtime::hyper_util::rt::TokioExecutor;
+
+    let hub = LifecycleHubState::open_ephemeral("http://127.0.0.1:8022");
+    let app = build_bootstrap_routes_with_defaults(Arc::clone(&hub), BootstrapDefaults::from_env())
+        .with_state(hub);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let srv = tokio::spawn(async move {
+        let _ = fdai_http_runtime::axum::serve(listener, app).await;
+    });
+    let origin = format!("http://127.0.0.1:{port}");
+    let client = Client::builder(TokioExecutor::new()).build_http::<Full<Bytes>>();
+    let send = |method: &'static str, path: &'static str, extra: Vec<(&'static str, String)>, body: Option<String>| {
+        let c = client.clone();
+        async move {
+            let mut b = HyperRequest::builder()
+                .method(method)
+                .uri(format!("http://127.0.0.1:{port}{path}"));
+            if body.is_some() {
+                b = b.header("content-type", "application/json");
+            }
+            for (k, v) in extra {
+                b = b.header(k, v);
+            }
+            let req = b.body(Full::new(Bytes::from(body.unwrap_or_default()))).unwrap();
+            let resp = c.request(req).await.unwrap();
+            let status = resp.status();
+            let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+            (status, serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null))
+        }
+    };
+
+    let (st_code, st_json) = send("GET", "/setup/api/status", vec![], None).await;
+    assert_eq!(st_code, StatusCode::OK);
+    let csrf = st_json["csrf_token"].as_str().unwrap().to_string();
+    let regions = st_json["supported_matrix"]["regions"]
+        .as_array()
+        .expect("supported_matrix.regions must be an array");
+    assert!(regions.len() >= 45);
+    assert!(regions.iter().any(|r| r == "koreacentral"));
+    assert!(regions.iter().any(|r| r == "japaneast"));
+    assert!(regions.iter().any(|r| r == "westus3"));
+
+    let (cfg1_code, cfg1_json) = send(
+        "POST",
+        "/setup/api/actions",
+        vec![("origin", origin.clone()), ("x-fdai-csrf", csrf.clone())],
+        Some(
+            json!({
+                "action": "configure",
+                "payload": {
+                    "runtime_platform": "container-apps",
+                    "database_placement": "postgres-flex",
+                    "region": "koreacentral"
+                }
+            })
+            .to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(cfg1_code, StatusCode::OK);
+    assert_eq!(cfg1_json["guided_profile"]["database_placement"], "postgres-flex");
+    assert_eq!(cfg1_json["guided_profile"]["region"], "koreacentral");
+
+    let (cfg2_code, cfg2_json) = send(
+        "POST",
+        "/setup/api/actions",
+        vec![("origin", origin), ("x-fdai-csrf", csrf)],
+        Some(
+            json!({
+                "action": "configure",
+                "payload": {
+                    "region": "japaneast"
+                }
+            })
+            .to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(cfg2_code, StatusCode::OK);
+    assert_eq!(cfg2_json["guided_profile"]["region"], "japaneast");
+    assert_eq!(
+        cfg2_json["guided_profile"]["database_placement"],
+        "postgres-flex",
+        "region-only configure must preserve existing database_placement"
+    );
+
+    srv.abort();
+}
