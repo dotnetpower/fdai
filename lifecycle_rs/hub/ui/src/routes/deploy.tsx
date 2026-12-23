@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "preact/hooks";
 import {
   hubApi,
   request,
+  type AzureDirectInstallation,
   type BootstrapStatus,
   type HubSetupStatus,
   type InstallationSummary,
@@ -15,6 +16,7 @@ import {
   selectDefaultUpgradeRelease,
   sortReleasesDesc,
 } from "../release-order";
+import { AzureDirectUpdatePanel } from "../components/azure-direct-update-panel";
 import { Badge } from "../components/badge";
 import { ChannelBadges } from "../components/channel-badges";
 import { Link } from "../components/link";
@@ -82,6 +84,7 @@ function readQueryDefaults(): {
   release: string;
   channel: string;
   installation: string;
+  rg: string;
 } {
   try {
     const qs = new URLSearchParams(window.location.search);
@@ -93,9 +96,10 @@ function readQueryDefaults(): {
       release: qs.get("release") ?? "",
       channel: qs.get("channel") ?? "",
       installation: qs.get("installation") ?? "",
+      rg: qs.get("rg") ?? "",
     };
   } catch {
-    return { mode: "bootstrap", release: "", channel: "", installation: "" };
+    return { mode: "bootstrap", release: "", channel: "", installation: "", rg: "" };
   }
 }
 
@@ -107,8 +111,12 @@ export function DeployPage() {
   const [setupStatus, setSetupStatus] = useState<HubSetupStatus | null>(null);
   const [bootstrapStatus, setBootstrapStatus] = useState<BootstrapStatus | null>(null);
   const [installations, setInstallations] = useState<readonly InstallationSummary[]>([]);
+  const [azureDirect, setAzureDirect] = useState<readonly AzureDirectInstallation[]>([]);
   const [acceptedReleases, setAcceptedReleases] = useState<readonly ReleaseInventoryItem[]>([]);
   const [releasePreview, setReleasePreview] = useState<ReleaseCatalogPreview | null>(null);
+  const [upgradeMode, setUpgradeMode] = useState<"direct" | "agent">(
+    initial.installation && !initial.rg ? "agent" : "direct",
+  );
 
   // Scenario 1: Azure Bootstrap
   const [bsChannel, setBsChannel] = useState(initial.channel || "RELEASE_CANDIDATE");
@@ -139,7 +147,7 @@ export function DeployPage() {
   const [enrollInstId, setEnrollInstId] = useState(initial.installation || "inst-prod-kr-01");
   const [enrollChannel, setEnrollChannel] = useState(initial.channel || "RELEASE_CANDIDATE");
   const [enrollRegion, setEnrollRegion] = useState("koreacentral");
-  const [enrollFromSource, setEnrollFromSource] = useState(true);
+  const [enrollFromSource, setEnrollFromSource] = useState(false);
   const [enrollDryRun, setEnrollDryRun] = useState(false);
 
   useEffect(() => {
@@ -148,8 +156,29 @@ export function DeployPage() {
     void hubApi.getBootstrapStatus().then((s) => {
       if (!active) return;
       setBootstrapStatus(s);
-      if (s.guided_profile?.region) setBsRegion((prev) => prev || s.guided_profile.region);
+      if (s.guided_profile?.region) {
+        setBsRegion((prev) => prev || s.guided_profile.region);
+        setEnrollRegion(s.guided_profile.region);
+      }
       if (s.guided_profile?.edition) setBsEdition((prev) => prev || s.guided_profile.edition);
+      if (!initial.installation && s.last_decision?.resource_group) {
+        setEnrollInstId(s.last_decision.resource_group.toLowerCase().replace(/[^a-z0-9-]/g, "-"));
+      }
+    }).catch(() => undefined);
+    void hubApi.listAzureInstallations().then((res) => {
+      if (!active) return;
+      setAzureDirect(res.installations ?? []);
+      const first = res.installations?.[0];
+      if (first) {
+        if (!initial.installation) {
+          setEnrollInstId((prev) =>
+            prev === "inst-prod-kr-01"
+              ? first.resource_group.toLowerCase().replace(/[^a-z0-9-]/g, "-")
+              : prev,
+          );
+        }
+        if (first.region) setEnrollRegion(first.region);
+      }
     }).catch(() => undefined);
     void hubApi.listInstallations().then((res) => {
       if (!active) return;
@@ -382,12 +411,24 @@ export function DeployPage() {
     () => installations.filter((row) => Boolean(row.current_release)).length,
     [installations],
   );
+  const azureDirectCount =
+    azureDirect.length > 0
+      ? azureDirect.length
+      : bootstrapStatus?.deployment_ready
+        ? 1
+        : 0;
   const upgradeBadgeLabel =
-    connectedInstallationsCount > 0
-      ? tr(locale, `${connectedInstallationsCount} connected`, `연결 ${connectedInstallationsCount}곳`)
-      : installations.length > 0
-      ? tr(locale, `${installations.length} registered · awaiting agent`, `등록 ${installations.length}곳 · 연결 대기`)
-      : tr(locale, "0 connected", "연결 0곳");
+    azureDirectCount > 0 && connectedInstallationsCount > 0
+      ? tr(
+          locale,
+          `Azure ${azureDirectCount} · Agent ${connectedInstallationsCount}`,
+          `Azure ${azureDirectCount}곳 · 에이전트 ${connectedInstallationsCount}곳`,
+        )
+      : azureDirectCount > 0
+        ? tr(locale, `${azureDirectCount} Azure ready`, `Azure ${azureDirectCount}곳 바로 가능`)
+        : connectedInstallationsCount > 0
+          ? tr(locale, `${connectedInstallationsCount} connected`, `연결 ${connectedInstallationsCount}곳`)
+          : tr(locale, "ACA · AKS Direct", "ACA · AKS 직접 업데이트");
 
   return (
     <div class="lc-deploy-page">
@@ -436,17 +477,17 @@ export function DeployPage() {
             },
             {
               id: "upgrade" as const,
-              title: tr(locale, "Update connected FDAI", "등록된 FDAI 업데이트"),
+              title: tr(locale, "Update existing FDAI", "기존 FDAI 업데이트"),
               desc: devChannelEnabled
                 ? tr(
                     locale,
-                    "Upgrade an enrolled environment across DEV, RC, or RELEASE.",
-                    "연결된 환경의 버전을 DEV · RC · RELEASE 릴리스로 업그레이드합니다.",
+                    "Update an existing ACA/AKS install directly or issue a signed Agent upgrade plan across DEV, RC, or RELEASE.",
+                    "이미 설치된 ACA/AKS 환경을 바로 업데이트하거나 연결된 AKS 에이전트에 업그레이드 계획을 전송합니다.",
                   )
                 : tr(
                     locale,
-                    "Upgrade an enrolled environment across RC or RELEASE.",
-                    "연결된 환경의 버전을 RC · RELEASE 릴리스로 업그레이드합니다.",
+                    "Update an existing ACA/AKS install directly or issue a signed Agent upgrade plan across RC or RELEASE.",
+                    "이미 설치된 ACA/AKS 환경을 바로 업데이트하거나 연결된 AKS 에이전트에 업그레이드 계획을 전송합니다.",
                   ),
               badge: upgradeBadgeLabel,
             },
@@ -723,40 +764,78 @@ export function DeployPage() {
       )}
 
       {scenario === "upgrade" && (
-        <section class="lc-panel" aria-label={tr(locale, "Update connected FDAI", "등록된 FDAI 업데이트")}>
+        <section class="lc-panel" aria-label={tr(locale, "Update existing FDAI", "기존 FDAI 업데이트")}>
           <div class="lc-panel-head">
             <div>
               <h2 class="panel-title">
-                {tr(locale, "Update a connected FDAI environment", "연결된 FDAI 버전 업데이트")}
+                {tr(locale, "Update an existing FDAI environment", "기존 FDAI 버전 업데이트")}
               </h2>
               <p class="note">
                 {tr(
                   locale,
-                  "Select an environment and target release to send a signed upgrade plan.",
-                  "업데이트할 환경과 목표 버전을 선택하면 서명된 업그레이드 계획을 전송합니다.",
+                  "Update an Azure ACA/AKS resource group directly with signed Release Hub images, or send a signed Plan to an enrolled AKS Lifecycle Agent.",
+                  "이미 설치된 Azure ACA/AKS 리소스 그룹을 바로 업데이트하거나, 에이전트가 연결된 AKS 환경에 서명된 업그레이드 계획을 전송합니다.",
                 )}
               </p>
             </div>
           </div>
 
-          {installations.length === 0 ? (
+          <div class="lc-mode-switch" role="tablist" aria-label={tr(locale, "Update method", "업데이트 방식 선택")}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={upgradeMode === "direct"}
+              class={`btn ${upgradeMode === "direct" ? "is-active" : ""}`}
+              onClick={() => setUpgradeMode("direct")}
+            >
+              {tr(locale, "Azure Direct Update (ACA · AKS)", "Azure 직접 업데이트 (ACA · AKS)")}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={upgradeMode === "agent"}
+              class={`btn ${upgradeMode === "agent" ? "is-active" : ""}`}
+              onClick={() => setUpgradeMode("agent")}
+            >
+              {tr(
+                locale,
+                `Enrolled Agent Plan (${installations.length})`,
+                `에이전트 기반 업그레이드 계획 (${installations.length})`,
+              )}
+            </button>
+          </div>
+
+          {upgradeMode === "direct" ? (
+            <AzureDirectUpdatePanel
+              locale={locale}
+              initialResourceGroup={initial.rg}
+              initialRelease={initial.release}
+              initialChannel={initial.channel || "RELEASE"}
+              releases={selectableReleases}
+              allowedChannels={availableChannels}
+              bootstrapStatus={bootstrapStatus}
+              onUpdated={() => {
+                void hubApi.listAzureInstallations().then((res) => setAzureDirect(res.installations ?? [])).catch(() => {});
+              }}
+            />
+          ) : installations.length === 0 ? (
             <div class="lc-agent-wait-box">
               <div>
-                <strong>{tr(locale, "No connected FDAI environments yet.", "아직 연결된 FDAI 환경이 없습니다.")}</strong>
+                <strong>{tr(locale, "No AKS Lifecycle Agents enrolled yet.", "아직 연결된 AKS 에이전트가 없습니다.")}</strong>
                 <p class="note">
                   {tr(
                     locale,
-                    "Install a new FDAI in Azure or connect an existing cluster first.",
-                    "먼저 Azure에 새로 설치하거나 이미 설치된 FDAI를 연결하세요.",
+                    "For ACA or direct Azure updates without an agent, switch to 'Azure Direct Update (ACA · AKS)' above. For AKS fleet automation, enroll an agent first.",
+                    "ACA 또는 에이전트 없는 Azure 환경은 위의 'Azure 직접 업데이트 (ACA · AKS)' 탭에서 바로 업데이트할 수 있습니다. AKS 에이전트 중앙 관리를 원하면 먼저 에이전트를 연결하세요.",
                   )}
                 </p>
               </div>
               <div class="lc-row-actions">
-                <button type="button" class="btn primary" onClick={() => setScenario("bootstrap")}>
-                  {tr(locale, "Install new FDAI", "Azure에 새로 설치")}
+                <button type="button" class="btn primary" onClick={() => setUpgradeMode("direct")}>
+                  {tr(locale, "Use Azure Direct Update", "Azure 직접 업데이트 사용")}
                 </button>
                 <button type="button" class="btn" onClick={() => setScenario("enroll")}>
-                  {tr(locale, "Connect existing FDAI", "기존 FDAI 연결")}
+                  {tr(locale, "Connect AKS Agent", "AKS 에이전트 연결")}
                 </button>
               </div>
             </div>
@@ -973,15 +1052,44 @@ export function DeployPage() {
           <div class="lc-panel-head">
             <div>
               <h2 class="panel-title">
-                {tr(locale, "Connect an existing FDAI environment", "이미 설치된 FDAI 연결")}
+                {tr(locale, "Connect an existing FDAI environment (AKS Agent)", "이미 설치된 FDAI 연결 (AKS 에이전트)")}
               </h2>
               <p class="note">
                 {tr(
                   locale,
-                  "Follow 3 quick steps so your existing cluster reports its version and health here.",
-                  "아래 3단계만 진행하면 이미 운영 중인 FDAI가 설치 현황에 실시간으로 표시됩니다.",
+                  "Follow 3 quick steps so your existing AKS cluster reports its version and health here.",
+                  "아래 3단계만 진행하면 이미 운영 중인 AKS 클러스터가 설치 현황에 실시간으로 표시됩니다.",
                 )}
               </p>
+            </div>
+          </div>
+
+          <div class="callout stack-xs">
+            <strong>
+              {tr(
+                locale,
+                "Just want to update an existing ACA or AKS installation?",
+                "이미 설치된 ACA/AKS 환경의 버전만 바로 업데이트하고 싶으신가요?",
+              )}
+            </strong>
+            <p class="note">
+              {tr(
+                locale,
+                "You do not need to enroll an agent for ACA or direct updates. Open 'Update existing FDAI' to scan your Azure subscription and update directly.",
+                "ACA 환경이나 직접 업데이트는 에이전트 등록이 필요 없습니다. '기존 FDAI 업데이트' 탭에서 Azure 구독을 검색해 바로 업데이트할 수 있습니다.",
+              )}
+            </p>
+            <div class="acts stack-xs">
+              <button
+                type="button"
+                class="btn primary"
+                onClick={() => {
+                  setUpgradeMode("direct");
+                  setScenario("upgrade");
+                }}
+              >
+                {tr(locale, "Go to Azure Direct Update →", "Azure 직접 업데이트로 이동 →")}
+              </button>
             </div>
           </div>
 

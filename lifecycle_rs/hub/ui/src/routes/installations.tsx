@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from "preact/hooks";
-import type { BootstrapStatus, HubSetupStatus, InstallationSummary } from "../api";
+import type { AzureDirectInstallation, BootstrapStatus, HubSetupStatus, InstallationSummary } from "../api";
 import { HubApiError, hubApi, request } from "../api";
 import { AsyncBoundary } from "../components/async-boundary";
 import { Badge } from "../components/badge";
 import { ChannelBadges } from "../components/channel-badges";
 import { EmptyState } from "../components/empty-state";
-import { visibleStandardChannels } from "../channels";
+import { safeConsoleUrl } from "../components/installation-summary";
+import { releaseChannelsFor, visibleStandardChannels } from "../channels";
 import { Link } from "../components/link";
 import { useEntraSession } from "../components/nav";
 import { OnboardingLaunchpad } from "../components/onboarding-launchpad";
@@ -20,6 +21,7 @@ import {
 import { formatRelative } from "../format";
 import { useAsync } from "../hooks/use-async";
 import { tr, useHubLocale } from "../locale";
+import { compareSemver } from "../release-order";
 import { availableReleasesPath, deployPath, enrollmentsPath, installationPath } from "../router";
 import type { ReleaseCatalogPreview } from "./release-connection";
 
@@ -89,6 +91,9 @@ export function InstallationsPage({
   const entraStatus = useEntraSession();
   const [setupStatus, setSetupStatus] = useState<HubSetupStatus | null>(initialSetupStatus);
   const [bootstrapStatus, setBootstrapStatus] = useState<BootstrapStatus | null>(null);
+  const [azureDirect, setAzureDirect] = useState<readonly AzureDirectInstallation[]>([]);
+  const [azureDiscovering, setAzureDiscovering] = useState(false);
+  const [azureDiscoverNotice, setAzureDiscoverNotice] = useState("");
   const [auxEpoch, setAuxEpoch] = useState(0);
   const [guideOpen, setGuideOpen] = useState<boolean>(() => {
     try {
@@ -118,6 +123,11 @@ export function InstallationsPage({
     hubApi.getBootstrapStatus()
       .then((status) => {
         if (active) setBootstrapStatus(status);
+      })
+      .catch(() => undefined);
+    hubApi.listAzureInstallations()
+      .then((res) => {
+        if (active) setAzureDirect(res.installations ?? []);
       })
       .catch(() => undefined);
     return () => {
@@ -152,10 +162,89 @@ export function InstallationsPage({
     setAuxEpoch((epoch) => epoch + 1);
   }
 
+  async function handleDiscoverAzure() {
+    if (azureDiscovering) return;
+    setAzureDiscovering(true);
+    setAzureDiscoverNotice("");
+    try {
+      const res = await hubApi.discoverAzureInstallations({});
+      setAzureDirect(res.installations ?? []);
+      setAzureDiscoverNotice(
+        res.discovered_count > 0
+          ? tr(
+              locale,
+              `Discovered ${res.discovered_count} Azure FDAI installation(s) in subscription ${res.subscription_id}.`,
+              `Azure 구독(${res.subscription_id})에서 기존 FDAI 설치본 ${res.discovered_count}건을 찾았습니다.`,
+            )
+          : tr(
+              locale,
+              "No existing FDAI Container Apps were auto-detected in the active subscription. You can enter a resource group directly in Update.",
+              "현재 구독에서 기존 FDAI 설치본이 자동 감지되지 않았습니다. 업데이트 화면에서 리소스 그룹을 직접 입력할 수 있습니다.",
+            ),
+      );
+    } catch (err) {
+      const msg = err instanceof HubApiError ? err.message : String(err);
+      setAzureDiscoverNotice(
+        tr(
+          locale,
+          `Could not scan Azure subscription (${msg}).`,
+          `Azure 구독 검색에 실패했습니다 (${msg}).`,
+        ),
+      );
+    } finally {
+      setAzureDiscovering(false);
+    }
+  }
+
   const publishedReleases = useMemo(
     () => (releasePreview?.releases ?? []).filter((item) => item.state === "published"),
     [releasePreview],
   );
+  function latestReleaseForChannel(channelName?: string | null): string {
+    const normalized = channelName?.trim().toUpperCase() || "RELEASE";
+    const matching = publishedReleases.filter((item) => {
+      const channels = releaseChannelsFor(item.id, releasePreview);
+      return channels.length > 0 ? channels.includes(normalized) : normalized === "RELEASE";
+    });
+    const sorted = [...matching].sort((a, b) => compareSemver(b.id, a.id));
+    return sorted[0]?.id ?? "";
+  }
+  const latestReleaseChannelVersion = useMemo(
+    () => latestReleaseForChannel("RELEASE"),
+    [publishedReleases, releasePreview],
+  );
+
+  // Combine persisted direct Azure records with a currently completed `/setup` session
+  const azureDirectItems = useMemo<readonly AzureDirectInstallation[]>(() => {
+    const byRg = new Map<string, AzureDirectInstallation>();
+    for (const item of azureDirect) {
+      byRg.set(item.resource_group, item);
+    }
+    const lastRg = bootstrapStatus?.last_decision?.resource_group?.trim();
+    if (bootstrapStatus?.deployment_ready && lastRg && !byRg.has(lastRg)) {
+      const rt = bootstrapStatus.last_decision?.runtime_platform?.toLowerCase() === "aks" ? "aks" : "aca";
+      byRg.set(lastRg, {
+        resource_group: lastRg,
+        subscription_id: bootstrapStatus.last_decision?.subscription_id ?? "",
+        region: bootstrapStatus.last_decision?.region ?? bootstrapStatus.guided_profile?.region ?? "",
+        runtime: rt,
+        edition: bootstrapStatus.last_decision?.edition ?? bootstrapStatus.guided_profile?.edition ?? null,
+        database_mode:
+          bootstrapStatus.last_decision?.database_placement ??
+          bootstrapStatus.guided_profile?.database_placement ??
+          null,
+        console_url: bootstrapStatus.console_url,
+        current_release: bootstrapStatus.last_decision?.release_version?.replace(/^v/i, "") ?? null,
+        channel: bootstrapStatus.last_decision?.release_channel ?? "RELEASE",
+        workloads: [],
+        lifecycle_agent_detected: false,
+        source: "setup",
+        last_seen_at: "",
+        last_updated_at: null,
+      });
+    }
+    return Array.from(byRg.values());
+  }, [azureDirect, bootstrapStatus]);
 
   const visible = useMemo(() => {
     if (installations.status !== "ready") return [];
@@ -193,7 +282,13 @@ export function InstallationsPage({
   }, [devChannelEnabled, rowsReady]);
   const releaseHubOrigin = setupStatus?.release_hub_endpoint || releasePreview?.endpoint || "";
   const recentUnenrolledConsole =
-    bootstrapStatus?.deployment_ready && bootstrapStatus.console_url ? bootstrapStatus.console_url : null;
+    azureDirectItems.length === 0 && bootstrapStatus?.deployment_ready && bootstrapStatus.console_url
+      ? bootstrapStatus.console_url
+      : null;
+  const recentRuntimeIsAks =
+    bootstrapStatus?.last_decision?.runtime_platform?.toLowerCase() === "aks" ||
+    bootstrapStatus?.guided_profile?.runtime_platform?.toLowerCase() === "aks";
+  const recentRg = bootstrapStatus?.last_decision?.resource_group?.trim() || "";
 
   return (
     <>
@@ -210,6 +305,18 @@ export function InstallationsPage({
           </p>
         </div>
         <div class="acts">
+          {!setupStatus?.remote_mode && (
+            <button
+              type="button"
+              class="btn"
+              disabled={azureDiscovering}
+              onClick={() => void handleDiscoverAzure()}
+            >
+              {azureDiscovering
+                ? tr(locale, "Scanning Azure...", "Azure 검색 중...")
+                : tr(locale, "Scan Azure Installs", "Azure 기존 설치 검색")}
+            </button>
+          )}
           {pendingCount > 0 && (
             <Link href={enrollmentsPath()} class="btn">
               {tr(locale, `Pending (${pendingCount})`, `승인 대기 (${pendingCount})`)}
@@ -260,21 +367,158 @@ export function InstallationsPage({
         </section>
       )}
 
+      {azureDiscoverNotice && (
+        <p class="banner" role="status">
+          {azureDiscoverNotice}
+        </p>
+      )}
+
+      {azureDirectItems.length > 0 && (
+        <section class="lc-direct-section" aria-label={tr(locale, "Azure direct-managed installations", "Azure 직접 관리 FDAI 설치")}>
+          <div class="lc-direct-toolbar">
+            <div>
+              <strong>
+                {tr(
+                  locale,
+                  `Azure Direct-Managed FDAI (${azureDirectItems.length})`,
+                  `Azure 직접 관리 중인 FDAI (${azureDirectItems.length}건)`,
+                )}
+              </strong>
+              <p class="note">
+                {tr(
+                  locale,
+                  "Installed or discovered in your Azure subscription. Update directly with signed Release Hub images — no AKS agent enrollment required.",
+                  "Azure 구독에 설치·감지된 FDAI 환경입니다. 별도 에이전트 등록 없이 Release Hub 서명 검증과 함께 바로 버전을 업데이트할 수 있습니다.",
+                )}
+              </p>
+            </div>
+            <div class="acts">
+              {!setupStatus?.remote_mode && (
+                <button
+                  type="button"
+                  class="btn"
+                  disabled={azureDiscovering}
+                  onClick={() => void handleDiscoverAzure()}
+                >
+                  {azureDiscovering
+                    ? tr(locale, "Scanning...", "검색 중...")
+                    : tr(locale, "Rescan Azure", "Azure 다시 검색")}
+                </button>
+              )}
+              <Link
+                href={deployPath({
+                  mode: "upgrade",
+                  rg: azureDirectItems[0]?.resource_group,
+                  release: latestReleaseForChannel(azureDirectItems[0]?.channel || "RELEASE") || undefined,
+                  channel: azureDirectItems[0]?.channel || "RELEASE",
+                })}
+                class="btn primary"
+              >
+                {tr(locale, "Open Direct Update →", "버전 업데이트 열기 →")}
+              </Link>
+            </div>
+          </div>
+
+          <div class="lc-azure-cards">
+            {azureDirectItems.map((item) => {
+              const itemChannel = item.channel || "RELEASE";
+              const latestForItem = latestReleaseForChannel(itemChannel);
+              const hasUpdate =
+                Boolean(item.current_release && latestForItem) &&
+                compareSemver(latestForItem, item.current_release!) > 0;
+              const itemConsole = safeConsoleUrl(item.console_url);
+              return (
+                <div key={item.resource_group} class="lc-azure-card">
+                  <div class="lc-azure-card-top">
+                    <div class="lc-azure-card-title">
+                      <strong class="mono">{item.resource_group}</strong>
+                      <Badge variant="info">{item.runtime.toUpperCase()}</Badge>
+                      {item.region && <span class="soft mono">{item.region}</span>}
+                      {item.edition && <span class="soft">· {item.edition}</span>}
+                    </div>
+                    <div class="lc-azure-card-badges">
+                      {item.current_release ? (
+                        <Badge variant={hasUpdate ? "warn" : "ok"}>
+                          {hasUpdate
+                            ? tr(
+                                locale,
+                                `v${item.current_release} → v${latestForItem} available`,
+                                `v${item.current_release} → v${latestForItem} 업데이트 가능`,
+                              )
+                            : tr(locale, `v${item.current_release} (Latest)`, `v${item.current_release} (최신)`)}
+                        </Badge>
+                      ) : (
+                        <Badge variant="mute">
+                          {latestForItem
+                            ? tr(locale, `Latest v${latestForItem}`, `최신 v${latestForItem}`)
+                            : tr(locale, "Direct update ready", "직접 업데이트 가능")}
+                        </Badge>
+                      )}
+                    </div>
+                  </div>
+                  <div class="lc-azure-card-foot">
+                    <span class="soft">
+                      {item.workloads.length > 0
+                        ? item.workloads
+                            .map((w) => `${w.component}${w.current_version ? ` v${w.current_version}` : ""}`)
+                            .join(" · ")
+                        : itemConsole
+                          ? itemConsole
+                          : tr(locale, "Direct Azure deployment", "Azure 직접 배포 환경")}
+                    </span>
+                    <div class="lc-row-actions">
+                      {itemConsole && (
+                        <a href={itemConsole} target="_blank" rel="noreferrer" class="btn">
+                          {tr(locale, "Open Console ↗", "Console 열기 ↗")}
+                        </a>
+                      )}
+                      {item.runtime === "aks" && (
+                        <Link
+                          href={deployPath({
+                            mode: "enroll",
+                            installation: item.resource_group,
+                            channel: itemChannel,
+                          })}
+                          class="btn"
+                        >
+                          {tr(locale, "Connect AKS Agent", "AKS 에이전트 연결")}
+                        </Link>
+                      )}
+                      <Link
+                        href={deployPath({
+                          mode: "upgrade",
+                          rg: item.resource_group,
+                          release: latestForItem || undefined,
+                          channel: itemChannel,
+                        })}
+                        class="btn primary"
+                      >
+                        {tr(locale, "Update Version →", "버전 업데이트 →")}
+                      </Link>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       {recentUnenrolledConsole && (
         <section class="lc-bridge-banner" role="status">
           <div>
             <strong>
               {tr(
                 locale,
-                "Recent local Azure deployment ready (not yet enrolled)",
-                "최근 Azure 설치가 완료된 FDAI가 있습니다 (아직 Hub 미연결)",
+                "Recent local Azure deployment ready",
+                "최근 Azure 설치가 완료된 FDAI가 있습니다",
               )}
             </strong>
             <p class="note">
               {tr(
                 locale,
-                `Console is reachable at ${recentUnenrolledConsole}. Connect its Lifecycle Agent to track runtime version and upgrades here.`,
-                `Console 주소: ${recentUnenrolledConsole}. 실행 버전과 업그레이드를 여기서 관리하려면 에이전트를 연결하세요.`,
+                `Console is reachable at ${recentUnenrolledConsole}. You can update it directly without agent enrollment, or connect an AKS Lifecycle Agent.`,
+                `Console 주소: ${recentUnenrolledConsole}. 별도 에이전트 연결 없이 바로 버전을 업데이트하거나 AKS 에이전트를 연결할 수 있습니다.`,
               )}
             </p>
           </div>
@@ -282,9 +526,25 @@ export function InstallationsPage({
             <a href={recentUnenrolledConsole} target="_blank" rel="noreferrer" class="btn">
               {tr(locale, "Open Console ↗", "Console 열기 ↗")}
             </a>
-            <Link href={deployPath({ mode: "enroll" })} class="btn primary">
-              {tr(locale, "Connect Agent →", "에이전트 연결 →")}
+            <Link
+              href={deployPath({
+                mode: "upgrade",
+                rg: recentRg || undefined,
+                release:
+                  latestReleaseForChannel(bootstrapStatus?.last_decision?.release_channel || "RELEASE") ||
+                  latestReleaseChannelVersion ||
+                  undefined,
+                channel: bootstrapStatus?.last_decision?.release_channel || "RELEASE",
+              })}
+              class="btn primary"
+            >
+              {tr(locale, "Update Version →", "버전 업데이트 →")}
             </Link>
+            {recentRuntimeIsAks && (
+              <Link href={deployPath({ mode: "enroll" })} class="btn">
+                {tr(locale, "Connect Agent →", "에이전트 연결 →")}
+              </Link>
+            )}
           </div>
         </section>
       )}

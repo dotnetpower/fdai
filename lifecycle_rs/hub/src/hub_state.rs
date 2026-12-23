@@ -701,6 +701,8 @@ pub struct PersistedLifecycleHubData {
     pub stencil_states: BTreeMap<String, Value>,
     #[serde(default)]
     pub entitlement_handoffs: BTreeMap<String, Value>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub azure_direct_installations: BTreeMap<String, crate::hub_azure_update::AzureDirectInstallationRecord>,
 }
 
 impl PersistedLifecycleHubData {
@@ -733,6 +735,7 @@ impl PersistedLifecycleHubData {
             native_ownership: BTreeMap::new(),
             stencil_states: BTreeMap::new(),
             entitlement_handoffs: BTreeMap::new(),
+            azure_direct_installations: BTreeMap::new(),
         }
     }
 }
@@ -850,6 +853,7 @@ pub struct LifecycleHubState {
     keypair: Option<Ed25519KeyPair>,
     pub data: RwLock<PersistedLifecycleHubData>,
     pub entra_session: RwLock<Option<ActiveEntraSession>>,
+    pub azure_update_runtime: RwLock<crate::hub_azure_update::AzureDirectUpdateRuntime>,
 }
 
 impl LifecycleHubState {
@@ -1011,6 +1015,7 @@ impl LifecycleHubState {
             keypair,
             data: RwLock::new(data),
             entra_session: RwLock::new(None),
+            azure_update_runtime: RwLock::new(crate::hub_azure_update::AzureDirectUpdateRuntime::default()),
         })
     }
 

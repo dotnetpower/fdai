@@ -1,14 +1,16 @@
 import type { ComponentChildren } from "preact";
-import { useState } from "preact/hooks";
-import { hubApi, request } from "../api";
+import { useEffect, useState } from "preact/hooks";
+import { hubApi, request, type AzureDirectInstallation } from "../api";
 import { releaseChannelsFor } from "../channels";
 import { useAsync } from "../hooks/use-async";
 import { releaseStateLabel, tr, useHubLocale } from "../locale";
+import { compareSemver } from "../release-order";
 import { deployPath } from "../router";
 import {
   hasCatalogTrustSource, type ReleaseCatalogPreview, type ReleaseConnection,
 } from "../routes/release-connection";
 import { AsyncBoundary } from "./async-boundary";
+import { Badge } from "./badge";
 import { ChannelBadges, ChannelSummary } from "./channel-badges";
 import { Link } from "./link";
 
@@ -17,9 +19,39 @@ function LocalCatalogStatus({ title, connection }: {
 }) {
   const [locale] = useHubLocale();
   const [selectedChannel, setSelectedChannel] = useState<string | null>(null);
+  const [azureInstalls, setAzureInstalls] = useState<readonly AzureDirectInstallation[]>([]);
   const preview = useAsync(() => request<ReleaseCatalogPreview>(
     "/v1/release-hub/catalog", { signal: AbortSignal.timeout(10_000) },
   ), [connection.endpoint]);
+
+  const hasPreviewReleases =
+    preview.status === "ready" &&
+    Array.isArray(preview.data.releases) &&
+    preview.data.releases.length > 0;
+
+  useEffect(() => {
+    if (!hasPreviewReleases) {
+      setAzureInstalls([]);
+      return;
+    }
+    let active = true;
+    void hubApi
+      .listAzureInstallations()
+      .then((res) => {
+        if (active) setAzureInstalls(res.installations ?? []);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [hasPreviewReleases]);
+
+  const primaryRg = azureInstalls[0]?.resource_group;
+  const highestInstalledVersion = azureInstalls
+    .map((item) => item.current_release ?? "")
+    .filter(Boolean)
+    .sort((a, b) => compareSemver(b, a))[0] ?? "";
+
   return <div class="catalog-page">
     <div class="m-head">
       <h1>{title}</h1>
@@ -30,7 +62,10 @@ function LocalCatalogStatus({ title, connection }: {
       <strong>{tr(locale, "Trusted catalog is not configured", "신뢰된 카탈로그가 구성되지 않았습니다")}</strong>
       <p>{tr(locale,
         "The Release Hub connection supports read-only registration previews. Updates and available releases require an independently configured catalog trust profile; an endpoint alone does not grant trust.",
-        "Release Hub 연결로 등록 목록을 읽기 전용으로 조회할 수 있습니다. 업데이트와 사용 가능한 릴리스를 확인하려면 카탈로그 신뢰 프로필을 별도로 구성해야 합니다. 주소만 설정해도 신뢰가 부여되지는 않습니다.")}</p>
+        "Release Hub 연결로 등록 목록을 읽기 전용으로 조회할 수 있습니다. 중앙 자동 에이전트 업그레이드에는 별도 카탈로그 신뢰 프로필이 필요합니다. 주소만 설정해도 신뢰가 부여되지는 않습니다.")}</p>
+      <p class="note">{tr(locale,
+        "Local Azure Direct Update: You can still update existing ACA/AKS resource groups directly below — fdai-hub verifies the release signature during update execution.",
+        "로컬 Azure 직접 업데이트 안내: 이미 설치된 ACA/AKS 환경은 별도 신뢰 프로필 없이도 아래 'Azure 업데이트 →'에서 실행 시 서명 검증과 함께 바로 업데이트할 수 있습니다.")}</p>
       <p><Link href="/catalog">{tr(locale, "Review Release Hub connection and trust setup",
         "Release Hub 연결 및 신뢰 구성 확인")}</Link></p>
     </section>
@@ -70,11 +105,35 @@ function LocalCatalogStatus({ title, connection }: {
           return <ul class="release-preview-list">{visibleReleases.map(release => {
             const detail = data.release_details?.[release.id];
             const channels = releaseChannelsFor(release.id, data);
-            const primaryChannel = selectedChannel ?? channels[channels.length - 1] ?? "RELEASE_CANDIDATE";
+            const primaryChannel = selectedChannel ?? channels[channels.length - 1] ?? "RELEASE";
+            const matchedInstalls = azureInstalls.filter(
+              (item) => item.current_release === release.id,
+            );
+            const isUpgradeFromInstalled =
+              Boolean(highestInstalledVersion) &&
+              compareSemver(release.id, highestInstalledVersion) > 0;
             return <li key={release.id} class="release-preview-item lc-preview-row">
               <div class="lc-preview-main">
                 <code>{release.id}</code> ({releaseStateLabel(release.state, locale)})
                 <ChannelBadges channels={channels} />
+                {matchedInstalls.length > 0 && (
+                  <Badge variant="ok">
+                    {tr(
+                      locale,
+                      `Installed (${matchedInstalls.map((m) => m.resource_group).join(", ")})`,
+                      `현재 설치됨 (${matchedInstalls.map((m) => m.resource_group).join(", ")})`,
+                    )}
+                  </Badge>
+                )}
+                {matchedInstalls.length === 0 && isUpgradeFromInstalled && (
+                  <Badge variant="info">
+                    {tr(
+                      locale,
+                      `Upgrade from v${highestInstalledVersion}`,
+                      `v${highestInstalledVersion}에서 업데이트 가능`,
+                    )}
+                  </Badge>
+                )}
                 {detail?.stencil_id && <span class="soft">
                   {" · "}{detail.stencil_id} · {detail.enabled_workloads.length} {tr(locale, "workloads", "워크로드")} · {detail.enabled_panel_count} {tr(locale, "menus", "메뉴")}
                   {detail.digest_verified === false ? ` · ⚠ ${tr(locale, "OCI digests unverified", "OCI 다이제스트 미검증")}` : ""}
@@ -85,8 +144,16 @@ function LocalCatalogStatus({ title, connection }: {
                   <Link href={deployPath({ mode: "bootstrap", release: release.id, channel: primaryChannel })} class="btn">
                     {tr(locale, "Install new →", "신규 설치 →")}
                   </Link>
-                  <Link href={deployPath({ mode: "upgrade", release: release.id, channel: primaryChannel })} class="btn">
-                    {tr(locale, "Upgrade Plan", "계획 발급")}
+                  <Link
+                    href={deployPath({
+                      mode: "upgrade",
+                      release: release.id,
+                      channel: primaryChannel,
+                      rg: primaryRg,
+                    })}
+                    class="btn primary"
+                  >
+                    {tr(locale, "Update Azure →", "Azure 업데이트 →")}
                   </Link>
                 </div>
               )}

@@ -725,6 +725,115 @@ export interface BootstrapStatus {
     databases: Readonly<Record<string, readonly string[]>>;
     editions: readonly string[];
   };
+  last_decision?: {
+    resource_group?: string;
+    subscription_id?: string;
+    region?: string;
+    runtime_platform?: string;
+    database_placement?: string;
+    edition?: string;
+    release_version?: string | null;
+    release_channel?: string | null;
+  } | null;
+}
+
+export interface AzureWorkloadSnapshot {
+  component: string;
+  name: string;
+  image: string;
+  current_version?: string | null;
+  current_digest?: string | null;
+  revision?: string | null;
+}
+
+export interface AzureDirectInstallation {
+  resource_group: string;
+  subscription_id: string;
+  region: string;
+  runtime: string;
+  edition?: string | null;
+  database_mode?: string | null;
+  console_url?: string | null;
+  current_release?: string | null;
+  channel: string;
+  workloads: readonly AzureWorkloadSnapshot[];
+  lifecycle_agent_detected: boolean;
+  source: string;
+  last_seen_at: string;
+  last_updated_at?: string | null;
+}
+
+export interface AzureUpdatePlanItem {
+  component: string;
+  status: string;
+  workload: string;
+  current_image: string;
+  target_image: string;
+}
+
+export interface AzureUpdateLogLine {
+  seq: number;
+  stream: string;
+  message: string;
+}
+
+export interface AzureDirectUpdateJob {
+  job_id: string;
+  phase: "idle" | "running" | "ready" | "failed" | "aborted" | string;
+  stage: string;
+  stage_index: number;
+  stage_total: number;
+  dry_run: boolean;
+  resource_group: string;
+  subscription_id?: string | null;
+  runtime: string;
+  channel: string;
+  requested_version?: string | null;
+  resolved_version?: string | null;
+  components: readonly string[];
+  delivery_mode?: string | null;
+  signature_verified: boolean;
+  already_current: boolean;
+  rollback_triggered: boolean;
+  console_url?: string | null;
+  plan_items: readonly AzureUpdatePlanItem[];
+  started_at: string;
+  finished_at?: string | null;
+  exit_code?: number | null;
+  message: string;
+  error_code?: string | null;
+  cli_command: string;
+  logs: readonly AzureUpdateLogLine[];
+}
+
+export interface AzureDirectInstallationsResponse {
+  remote_mode: boolean;
+  local_execute_enabled: boolean;
+  release_hub_url: string;
+  dev_channel_enabled: boolean;
+  allowed_channels: readonly string[];
+  installations: readonly AzureDirectInstallation[];
+  active_job?: AzureDirectUpdateJob | null;
+}
+
+export interface AzureDiscoverResponse {
+  subscription_id: string;
+  discovered_count: number;
+  warnings: readonly string[];
+  installations: readonly AzureDirectInstallation[];
+}
+
+export interface AzureDirectUpdateRequest {
+  resource_group: string;
+  subscription_id?: string;
+  runtime?: string;
+  channel?: string;
+  target_version?: string;
+  components?: readonly string[];
+  dry_run: boolean;
+  skip_migrations?: boolean;
+  allow_rollback?: boolean;
+  override_lifecycle_agent?: boolean;
 }
 
 export const hubApi = {
@@ -912,6 +1021,36 @@ export const hubApi = {
     request<BundleImportRecord>("/v1/bundle-imports", {
       method: "POST",
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(10_000),
+    }),
+  listAzureInstallations: () =>
+    request<AzureDirectInstallationsResponse>("/v1/azure-installations", {
+      signal: AbortSignal.timeout(10_000),
+    }),
+  discoverAzureInstallations: (body?: { resource_group?: string; subscription_id?: string }) =>
+    request<AzureDiscoverResponse>("/v1/azure-installations/discover", {
+      method: "POST",
+      body: JSON.stringify(body ?? {}),
+      signal: AbortSignal.timeout(55_000),
+    }),
+  startAzureDirectUpdate: (body: AzureDirectUpdateRequest) =>
+    request<AzureDirectUpdateJob>("/v1/azure-installations/update", {
+      method: "POST",
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(15_000),
+    }),
+  getAzureDirectUpdateStatus: () =>
+    request<{
+      remote_mode: boolean;
+      local_execute_enabled: boolean;
+      job: AzureDirectUpdateJob | null;
+    }>("/v1/azure-installations/update/status", {
+      signal: AbortSignal.timeout(10_000),
+    }),
+  abortAzureDirectUpdate: () =>
+    request<{ aborted: boolean }>("/v1/azure-installations/update/abort", {
+      method: "POST",
+      body: JSON.stringify({}),
       signal: AbortSignal.timeout(10_000),
     }),
 };

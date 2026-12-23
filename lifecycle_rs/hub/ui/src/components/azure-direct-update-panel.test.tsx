@@ -1,0 +1,87 @@
+import { describe, expect, it } from "vitest";
+import {
+  buildDirectUpdateCliFallback,
+  mergeBootstrapDirectInstallations,
+  resolveDirectUpdateChannel,
+  resolveTargetVersionForChannel,
+  runtimeLabel,
+  shortImageLabel,
+} from "./azure-direct-update-panel";
+import { deployPath } from "../router";
+
+describe("AzureDirectUpdatePanel helpers", () => {
+  it("merges a completed setup session without duplicating persisted Azure records", () => {
+    const merged = mergeBootstrapDirectInstallations([], {
+      phase: "ready",
+      deployment_ready: true,
+      console_url: "https://hictest2-fdai-ca-web-poc.example.azurecontainerapps.io",
+      message: "ready",
+      guided_profile: {
+        region: "koreacentral",
+        runtime_platform: "container-apps",
+        database_placement: "self-hosted-pg",
+        deployment_mode: "public",
+        release_hub_url: "https://hub.msfdai.com",
+        edition: "lite-observe-alert",
+      },
+      last_decision: {
+        resource_group: "hictest2-fdai-rg-poc",
+        region: "koreacentral",
+        runtime_platform: "container-apps",
+        edition: "lite-observe-alert",
+        release_version: "v0.5.6",
+        release_channel: "RELEASE",
+      },
+    });
+
+    expect(merged).toHaveLength(1);
+    expect(merged[0]?.resource_group).toBe("hictest2-fdai-rg-poc");
+    expect(merged[0]?.runtime).toBe("aca");
+    expect(merged[0]?.current_release).toBe("0.5.6");
+    expect(runtimeLabel(merged[0]!.runtime)).toBe("ACA");
+  });
+
+  it("formats digest-pinned image labels and CLI fallback commands accurately", () => {
+    expect(
+      shortImageLabel(
+        "crtest.azurecr.io/fdai-console-v1@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      ),
+    ).toBe("fdai-console-v1@sha256:0123456789ab…");
+
+    const cli = buildDirectUpdateCliFallback({
+      resourceGroup: "hictest2-fdai-rg-poc",
+      runtime: "aca",
+      releaseHubUrl: "https://hub.msfdai.com",
+      channel: "RELEASE",
+      targetVersion: "0.5.7",
+      selectedComponents: ["core-control-plane", "console-v1"],
+      skipMigrations: true,
+    });
+    expect(cli).toBe(
+      "fdai-hub update-console --resource-group hictest2-fdai-rg-poc --runtime aca --hub-url https://hub.msfdai.com --channel RELEASE --version 0.5.7 --only core-control-plane,console-v1 --skip-migrations",
+    );
+  });
+
+  it("encodes rg query parameter in deployPath", () => {
+    expect(
+      deployPath({
+        mode: "upgrade",
+        rg: "hictest2-fdai-rg-poc",
+        release: "0.5.7",
+        channel: "RELEASE",
+      }),
+    ).toBe("/deploy?mode=upgrade&release=0.5.7&channel=RELEASE&rg=hictest2-fdai-rg-poc");
+  });
+
+  it("drops out-of-channel target versions so the dropdown never renders blank or leaks DEV versions into RELEASE", () => {
+    const releaseChannelItems = [
+      { id: "0.5.6", channels: ["RELEASE"], platform_tag: "", installed_count: 0, targeted_count: 0, recalled: false },
+      { id: "0.5.5", channels: ["RELEASE"], platform_tag: "", installed_count: 0, targeted_count: 0, recalled: false },
+    ];
+    expect(resolveTargetVersionForChannel("0.5.14", releaseChannelItems)).toBe("");
+    expect(resolveTargetVersionForChannel("v0.5.6", releaseChannelItems)).toBe("0.5.6");
+    expect(resolveTargetVersionForChannel("", releaseChannelItems)).toBe("");
+    expect(resolveDirectUpdateChannel("all", ["RELEASE", "RC"])).toBe("RELEASE");
+    expect(resolveDirectUpdateChannel("rc", ["RELEASE", "RC"])).toBe("RC");
+  });
+});
