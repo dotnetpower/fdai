@@ -301,6 +301,7 @@ pub fn classify_private_network_handoff(
             handoff_wrong_role_note_ko: Some(String::from("Spoke RG Contributor 계정으로는 중앙 관리 Private DNS RG에 영역/VNet 링크를 생성할 수 없는 경우가 많습니다.")),
             handoff_commands: handoff_cmds,
             missing_tags: Vec::new(),
+            allowed_tag_values: std::collections::BTreeMap::new(),
         });
     }
     if handoff_tag == "azure_network_admin" {
@@ -317,6 +318,7 @@ pub fn classify_private_network_handoff(
             handoff_wrong_role_note_ko: None,
             handoff_commands: handoff_cmds,
             missing_tags: Vec::new(),
+            allowed_tag_values: std::collections::BTreeMap::new(),
         });
     }
     None
@@ -1132,6 +1134,7 @@ pub fn classify_rg_creation_handoff(
             handoff_wrong_role_note_ko: Some(String::from("RG 범위 Contributor 계정은 이미 존재하는 리소스 그룹 내부 배포만 가능하며, 구독 범위에 새 리소스 그룹을 생성할 수 없습니다.")),
             handoff_commands: handoff_cmds,
             missing_tags: Vec::new(),
+            allowed_tag_values: std::collections::BTreeMap::new(),
         });
     }
     None

@@ -11,6 +11,7 @@ use crate::hub_bootstrap::{is_valid_azure_region, validate_bootstrap_matrix};
 use crate::hub_state::{format_unix_rfc3339, now_unix_secs};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -276,6 +277,8 @@ pub struct FailureClassification {
     pub handoff_commands: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub missing_tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub allowed_tag_values: BTreeMap<String, Vec<String>>,
 }
 
 const MAX_ERROR_DETAIL_BYTES: usize = 1200;
@@ -432,6 +435,7 @@ fn simple_failure(
         handoff_wrong_role_note_ko: None,
         handoff_commands,
         missing_tags: Vec::new(),
+        allowed_tag_values: BTreeMap::new(),
     }
 }
 
@@ -500,6 +504,7 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
             handoff_wrong_role_note_ko: Some(String::from("리소스 그룹(RG) 범위 Contributor 계정으로는 구독 리소스 공급자(RP)를 등록할 수 없습니다. 반드시 구독 범위 Contributor 또는 Owner 계정으로 실행하세요.")),
             handoff_commands: handoff_cmds,
             missing_tags: Vec::new(),
+            allowed_tag_values: BTreeMap::new(),
         };
     }
     if handoff_tag == "azure_rbac_admin"
@@ -520,6 +525,7 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
             handoff_wrong_role_note_ko: Some(String::from("Entra ID 전용 관리자(예: Cloud Application Administrator)나 Contributor 계정으로는 실행할 수 없습니다. 반드시 Azure 구독의 Owner 또는 User Access Administrator 계정으로 실행하세요.")),
             handoff_commands: handoff_cmds,
             missing_tags: Vec::new(),
+            allowed_tag_values: BTreeMap::new(),
         };
     }
     if handoff_tag == "entra_app_admin"
@@ -539,6 +545,7 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
             handoff_wrong_role_note_ko: Some(String::from("이 체크포인트는 Azure 구독 권한이 아니라 Microsoft Entra ID 디렉터리 앱 관리 권한이 필요합니다.")),
             handoff_commands: handoff_cmds,
             missing_tags: Vec::new(),
+            allowed_tag_values: BTreeMap::new(),
         };
     }
     if lower.contains("authorizationfailed") || lower.contains("forbidden") {

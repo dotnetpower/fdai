@@ -345,12 +345,22 @@ pub fn inspect_policy_assignments_from_json(raw: &Value) -> ReadOnlyPolicyInspec
             https_ingress_only_mandated = true;
             matched_cats.push("https_or_tls_mandated");
         }
+        let has_tag_word = hay
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|w| w == "tag" || w == "tags");
+        let mentions_tag_requirement = hay_raw.contains("태그")
+            || (has_tag_word
+                && (hay_raw.contains("필수")
+                    || hay_raw.contains("입력")
+                    || hay.contains("require")
+                    || hay.contains("enforce")
+                    || hay.contains("mandatory")));
         if found_param_tag
             || hay.contains("require a tag")
             || hay.contains("required tag")
             || hay.contains("mandatory tag")
             || hay.contains("tag on resource")
-            || hay_raw.contains("태그")
+            || mentions_tag_requirement
             || hay.contains("naming convention")
             || hay.contains("naming policy")
         {
@@ -660,14 +670,21 @@ mod tests {
                 "displayName": "리소스 그룹에 service 태그 필수",
                 "enforcementMode": "Default",
                 "scope": "/subscriptions/00000000-0000-0000-0000-000000000001"
+            },
+            {
+                "name": "9eb3494ab7a9459bb937e555",
+                "displayName": "Tag 입력 필수 = \"owner\", 값 입력 필수 = \"담당자 Name\" to Resourcegroups",
+                "enforcementMode": "Default",
+                "scope": "/providers/Microsoft.Management/managementGroups/mg-root",
+                "parameters": {}
             }
         ]);
         let report = inspect_policy_assignments_from_json(&raw);
         assert_eq!(report.status, "measured");
         assert!(report.tag_or_naming_restricted);
-        assert_eq!(report.required_tags, vec!["env", "service"]);
-        assert!(report.recommendations.iter().any(|r| r.contains("env, service")));
-        assert!(report.recommendations_ko.iter().any(|r| r.contains("env, service")));
+        assert_eq!(report.required_tags, vec!["env", "owner", "service"]);
+        assert!(report.recommendations.iter().any(|r| r.contains("env, owner, service")));
+        assert!(report.recommendations_ko.iter().any(|r| r.contains("env, owner, service")));
     }
 
     #[test]
