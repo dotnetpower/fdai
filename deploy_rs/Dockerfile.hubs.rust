@@ -42,6 +42,11 @@ COPY scripts/deployment/azure/deploy-console-azure.sh ./scripts/deployment/azure
 COPY scripts/deployment/azure/deploy-lifecycle-hub-azure.sh ./scripts/deployment/azure/deploy-lifecycle-hub-azure.sh
 COPY scripts/deployment/azure/console-installation-licensing.sh ./scripts/deployment/azure/console-installation-licensing.sh
 COPY scripts/deployment/azure/update-console-azure.sh ./scripts/deployment/azure/update-console-azure.sh
+# Bootstrap/update assets embedded by lifecycle_rs/hub/build.rs (BOOTSTRAP_ASSET_SPECS) and
+# hub_update_exec.rs: shared Bash lib, AKS manifests, and the SQL migration tree.
+COPY scripts/deployment/azure/lib ./scripts/deployment/azure/lib
+COPY deploy_rs/k8s-postgres-statefulset.yaml deploy_rs/k8s-core-deployment.yaml deploy_rs/k8s-operator-deployment.yaml deploy_rs/k8s-console-v1-deployment.yaml ./deploy_rs/
+COPY migrations ./migrations
 COPY --from=ui-builder /work/lifecycle_rs/hub/ui/dist ./lifecycle_rs/hub/ui/dist
 ARG FDAI_HUB_BUILD_VERSION=""
 ARG FDAI_BUILD_SHA=""

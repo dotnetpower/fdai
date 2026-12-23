@@ -6,6 +6,11 @@ use std::path::{Path, PathBuf};
 pub const EMBEDDED_UPDATE_SCRIPT: &str =
     include_str!("../../../scripts/deployment/azure/update-console-azure.sh");
 
+/// Shared helper library sourced by the update script as `lib/az-common.sh` (relative to the
+/// script directory); it is materialized next to the script so the embedded copy is runnable.
+pub const EMBEDDED_AZ_COMMON_LIB: &str =
+    include_str!("../../../scripts/deployment/azure/lib/az-common.sh");
+
 fn validate_script_file(path: &Path) -> Result<PathBuf, &'static str> {
     let meta = fs::symlink_metadata(path).map_err(|_| "update_script_not_found")?;
     if meta.file_type().is_symlink() || !meta.is_file() {
@@ -53,6 +58,32 @@ fn materialize_update_script_bytes(content: &[u8]) -> Result<ResolvedUpdateScrip
         file.write_all(content)
             .map_err(|_| "update_script_materialize_failed")?;
         file.sync_all()
+            .map_err(|_| "update_script_materialize_failed")?;
+        let lib_dir = dir.join("lib");
+        let mut dir_opts = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt as _;
+            dir_opts.mode(0o700);
+        }
+        dir_opts
+            .create(&lib_dir)
+            .map_err(|_| "update_script_materialize_failed")?;
+        let mut lib_opts = fs::OpenOptions::new();
+        lib_opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            lib_opts.mode(0o600);
+        }
+        let mut lib_file = lib_opts
+            .open(lib_dir.join("az-common.sh"))
+            .map_err(|_| "update_script_materialize_failed")?;
+        lib_file
+            .write_all(EMBEDDED_AZ_COMMON_LIB.as_bytes())
+            .map_err(|_| "update_script_materialize_failed")?;
+        lib_file
+            .sync_all()
             .map_err(|_| "update_script_materialize_failed")?;
         validate_script_file(&script_path)
     })();
@@ -215,5 +246,19 @@ mod tests {
         assert!(!resolved.path().starts_with(&dir));
         assert_eq!(fs::read(resolved.path()).ok().as_deref(), Some(&b"echo hi"[..]));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn embedded_update_script_is_materialized_with_its_shared_lib() {
+        let resolved = materialize_embedded_update_script().expect("materialize");
+        let lib = resolved.path().parent().expect("dir").join("lib/az-common.sh");
+        assert_eq!(fs::read_to_string(&lib).ok().as_deref(), Some(EMBEDDED_AZ_COMMON_LIB));
+        assert!(EMBEDDED_UPDATE_SCRIPT.contains("lib/az-common.sh"));
+        let status = std::process::Command::new("bash")
+            .arg("-n")
+            .arg(resolved.path())
+            .status()
+            .expect("bash");
+        assert!(status.success());
     }
 }

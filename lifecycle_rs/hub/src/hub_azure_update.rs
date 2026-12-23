@@ -604,6 +604,9 @@ pub fn build_update_console_argv(
     if selected_components.len() < all_components.len() {
         argv.push(String::from("--only"));
         argv.push(selected_components.join(","));
+        // A component subset is an explicit operator choice in the review UI; the script
+        // otherwise fails closed (exit 3) on the resulting version skew.
+        argv.push(String::from("--allow-skew"));
     }
     if req.skip_migrations {
         argv.push(String::from("--skip-migrations"));
