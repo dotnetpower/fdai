@@ -65,11 +65,13 @@ concurrency:
 permissions:
   contents: read
   id-token: write
+  packages: write
 
 jobs:
   publish-console-release:
     name: Build, scan, sign, and publish Console release to Release Hub
-    runs-on: ubuntu-24.04
+    runs-on: >-
+      ${{ (vars.FDAI_CI_POOLS_ENABLED == 'true' || vars.FDAI_CI_DOCKER_POOL_ENABLED == 'true') && fromJSON('["self-hosted","Linux","X64","fdai-ci-docker"]') || fromJSON('["ubuntu-24.04"]') }}
     environment: release-hub-publish
     timeout-minutes: 60
     if: >-
@@ -157,6 +159,14 @@ jobs:
         if: steps.changes.outputs.should_run == 'true' && inputs.skip_build != true
         uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0
 
+      - name: Log in to GHCR for BuildKit cache
+        if: steps.changes.outputs.should_run == 'true' && inputs.skip_build != true
+        uses: docker/login-action@abd2ef45e78c5afb21d64d4ca52ee8550d9572c7 # v4.5.1, Node 24
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Install pinned Trivy scanner
         if: steps.changes.outputs.should_run == 'true' && inputs.skip_build != true
         env:
@@ -220,7 +230,8 @@ jobs:
           if [[ "${INPUT_SKIP_BUILD:-false}" == "true" ]]; then
             ARGS+=(--skip-build)
           else
-            ARGS+=(--trivy-scan --buildx-cache-scope "fdai-console-release")
+            REPO_LOWER="$(printf '%s' "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')"
+            ARGS+=(--trivy-scan --buildx-cache-ref "ghcr.io/${REPO_LOWER}/buildcache:release-console-stack")
           fi
           if [[ -n "${RELEASE_HUB_MIRROR_ACR_NAME:-}" ]]; then
             ARGS+=(--mirror-acr "$RELEASE_HUB_MIRROR_ACR_NAME")

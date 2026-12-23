@@ -101,12 +101,27 @@ while [[ $# -gt 0 ]]; do
     *) shift ;;
   esac
 done
+if [[ "$url" == *"/auth/config" ]]; then
+  echo '{}'
+  exit 0
+fi
 if [[ "$url" == *"/v1/catalog/export" ]]; then
   if [[ -n "$out_file" ]]; then
     cp "$MOCK_CATALOG_FILE" "$out_file"
   else
     cat "$MOCK_CATALOG_FILE"
   fi
+  exit 0
+fi
+if [[ "$url" == *"/v1/catalog" ]]; then
+  echo '{"revision":1,"releases":[]}'
+  exit 0
+fi
+if [[ "$url" == *"/v1/releases/"*"/publish" && -n "${MOCK_PUBLISH_VERSION:-}" ]]; then
+  tmp_cat="${MOCK_CATALOG_FILE}.tmp"
+  jq --arg v "$MOCK_PUBLISH_VERSION" '.releases += [{id:$v, published_at:"2026-12-23T00:00:00Z", recalled_at:null, channels:["DEV"], digest:"sha256:1234", signature:"sig", manifest:"{}"}]' "$MOCK_CATALOG_FILE" > "$tmp_cat"
+  mv "$tmp_cat" "$MOCK_CATALOG_FILE"
+  echo '{}'
   exit 0
 fi
 if [[ "$url" == *"/healthz" || "$url" == *"/readyz" ]]; then
@@ -199,7 +214,7 @@ case "$*" in
     exit 0
     ;;
   "acr import "*) exit 0 ;;
-  "acr manifest list-metadata "*) echo "" ;;
+  "acr manifest list-metadata "*) echo "${MOCK_PUBLISH_DIGEST:-}" ;;
   "aks list "*)
     if [[ "${MOCK_MODE:-aca}" == "aks" ]]; then echo "aks-fdai-mock"; else echo ""; fi
     ;;
@@ -466,4 +481,27 @@ grep -q "RuntimeDefault" "$STATE_DIR/last_k8s_apply.yaml"
 grep -q "fdai-run-migrations.sh" "$STATE_DIR/last_k8s_apply.yaml"
 grep -q "public_tables=" "$STATE_DIR/last_k8s_apply.yaml"
 
-echo "[test] PASS: all 17 synthetic update-console-azure and publish-console-release checks passed."
+# --- Test 18: publish-console-release.sh --buildx-cache-ref uses registry cache and exports once ---
+echo "[test] 18. publish-console-release.sh --buildx-cache-ref reads 3x and exports cache once"
+cat > "$MOCK_BIN/docker" <<'MOCK_DOCKER'
+#!/usr/bin/env bash
+set -euo pipefail
+echo "DOCKER: $*" >> "$MOCK_LOG"
+MOCK_DOCKER
+chmod +x "$MOCK_BIN/docker"
+: > "$MOCK_LOG"
+MOCK_PUBLISH_DIGEST="$DG_CORE" MOCK_PUBLISH_VERSION="1.12.0" \
+  bash "$SCRIPTS_DIR/publish-console-release.sh" \
+    --release-hub-url https://hub.msfdai.com \
+    --acr pubfdai \
+    --version 1.12.0 \
+    --source-commit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
+    --buildx-cache-ref ghcr.io/dotnetpower/fdai/buildcache:release-console-stack >/dev/null
+buildx_calls="$(grep -c '^DOCKER: buildx build ' "$MOCK_LOG")"
+cache_from_calls="$(grep -c ' --cache-from type=registry,ref=ghcr.io/dotnetpower/fdai/buildcache:release-console-stack ' "$MOCK_LOG")"
+cache_to_calls="$(grep -c ' --cache-to type=registry,ref=ghcr.io/dotnetpower/fdai/buildcache:release-console-stack,mode=max,image-manifest=true,oci-mediatypes=true ' "$MOCK_LOG")"
+[[ "$buildx_calls" -eq 3 ]] || { echo "FAIL: expected 3 docker buildx build calls, got $buildx_calls" >&2; exit 1; }
+[[ "$cache_from_calls" -eq 3 ]] || { echo "FAIL: expected 3 registry --cache-from calls, got $cache_from_calls" >&2; exit 1; }
+[[ "$cache_to_calls" -eq 1 ]] || { echo "FAIL: expected exactly 1 registry --cache-to export, got $cache_to_calls" >&2; exit 1; }
+
+echo "[test] PASS: all 18 synthetic update-console-azure and publish-console-release checks passed."
