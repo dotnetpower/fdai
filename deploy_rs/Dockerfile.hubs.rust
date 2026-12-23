@@ -1,8 +1,13 @@
 # syntax=docker/dockerfile:1.7
 # Multi-stage Pure-Rust Distroless Containerfile for Release Hub & Lifecycle Hub
-ARG NODE_BASE_IMAGE=node:22-bookworm-slim
-ARG RUST_BASE_IMAGE=rust:1-slim-bookworm
-ARG DISTROLESS_BASE_IMAGE=gcr.io/distroless/cc-debian12:nonroot
+# Base images are pinned by multi-arch index digest (tag kept for readability);
+# bump digests deliberately (e.g. Renovate/Dependabot docker manager), never float.
+# node:22-bookworm-slim
+ARG NODE_BASE_IMAGE=node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e
+# rust:1-slim-bookworm
+ARG RUST_BASE_IMAGE=rust:1-slim-bookworm@sha256:47145dcd375f5f2a29b245a79009b5a341c6001cf42e9bff5f5e5ab9f4abf16a
+# gcr.io/distroless/cc-debian12:nonroot
+ARG DISTROLESS_BASE_IMAGE=gcr.io/distroless/cc-debian12:nonroot@sha256:9dac0a79194e45a7da0158a9c6da57b217585af0786db3845d1f0ec1a0dd182f
 
 FROM ${NODE_BASE_IMAGE} AS ui-builder
 WORKDIR /work
@@ -123,8 +128,6 @@ WORKDIR /app
 COPY --from=rust-builder --chown=65532:65532 /out-state /state
 COPY --from=rust-builder --chown=65532:65532 /out-tmp /tmp
 COPY --from=rust-builder /out/fdai-agent /usr/local/bin/fdai-agent
-COPY --from=rust-builder --chown=65532:65532 /out-state /state
-COPY --from=rust-builder --chown=65532:65532 /out-tmp /tmp
 ENV FDAI_AGENT_KEY_FILE=/state/agent-ed25519.pkcs8 \
     FDAI_AGENT_JOURNAL_FILE=/state/agent-journal.json
 USER 65532:65532

@@ -566,6 +566,61 @@ SQLite/mock/브라우저 근거, PostgreSQL/이미지 검증, 실제 Azure 배�
 부재는 별도의 권위 있는 관측으로 확인해야 합니다. 로컬 PostgreSQL 테스트는 Azure PITR이나
 Managed Identity를 검증하지 않습니다.
 
+### Azure Hub 비밀, 프로브와 상태 복구 런북
+
+`deploy-lifecycle-hub-azure.sh`는 Hub 비밀을 전용 Key Vault에 보관합니다. 이름은
+`kv-fdai-hub-<region>-<hash>` 또는 `--key-vault-name`으로 지정한 값이며, RBAC와 삭제 보호가
+켜져 있습니다. Hub의 사용자 할당 ID에는 `Key Vault Secrets User` 역할이 부여되고,
+Container Apps는 Key Vault 참조로 비밀을 읽습니다.
+
+| Key Vault 비밀 | Container Apps 비밀 | Hub 환경 변수 |
+| --- | --- | --- |
+| `fdai-hub-signing-key-pkcs8-b64` | `fdai-hub-signing-key` | `FDAI_LIFECYCLE_HUB_SIGNING_KEY_PKCS8_B64` |
+| `fdai-hub-metrics-bearer` | `fdai-hub-metrics-bearer` | `FDAI_METRICS_BEARER` |
+
+스크립트는 비밀이 없을 때만 새로 만들고, 알리지 않고 교체하지 않습니다. 비밀 메타데이터는
+Azure Resource Manager로 확인하므로 Key Vault 공용 접근이 꺼져 있어도 동작합니다. 서명 키는
+base64로 인코딩한 Ed25519 PKCS#8 v2 문서입니다. 메타데이터를 읽지 못하면 대체 키를 만들지
+않고 중단합니다. Managed PostgreSQL은 compare-and-swap 상태 저장이 도입될 때까지 복제본
+1개로 운영합니다. Hub 컨테이너에는 `/readyz`를 확인하는 시작·준비 프로브와 `/healthz`를
+확인하는 활성 프로브가 있습니다.
+
+**서명 키의 Key Vault 이전(embedded-files, 최초 1회).** 기존 embedded-files Hub는 등록된
+Agent가 키를 고정해 두었기 때문에 Azure Files 공유의
+`/state/lifecycle-hub-ed25519.pkcs8`를 계속 사용합니다. 키를 바꾸지 않고 옮기려면 공유에
+대한 `Storage File Data Privileged Reader` 권한과 Key Vault에 대한
+`Key Vault Secrets Officer` 권한이 있고, 필요하면 비공개 네트워크 경로도 있는 승인된
+호스트에서 다음을 실행하세요.
+
+```bash
+umask 077; d="$(mktemp -d)"
+az storage file download --account-name <storage-account> --share-name fdai-hub-state \
+  --path lifecycle-hub-ed25519.pkcs8 --dest "$d/key.pkcs8" --auth-mode login \
+  --enable-file-backup-request-intent
+base64 < "$d/key.pkcs8" | tr -d '\n' > "$d/key.b64"
+az keyvault secret set --vault-name <kv-name> --name fdai-hub-signing-key-pkcs8-b64 \
+  --file "$d/key.b64" --content-type 'application/pkcs8;base64' -o none
+rm -rf "$d"
+```
+
+그다음 배포 스크립트를 다시 실행하면 비밀을 찾아 참조를 연결합니다. `/v1/hub/public-key`가
+Agent에 고정된 키 ID를 그대로 반환하는지 확인하세요.
+
+**Azure Files 복원(embedded-files).** 상태 공유에는 14일 공유 일시 삭제가 켜져 있습니다.
+공유가 삭제됐다면 먼저 Hub를 중지하세요
+(`az containerapp update -n <hub-app> -g <rg> --min-replicas 0 --max-replicas 0`).
+다음으로 `az storage share-rm list -g <rg> --storage-account <sa> --include-deleted`로 삭제된 공유를
+찾고
+`az storage share-rm restore -g <rg> -n fdai-hub-state --deleted-version <version> --storage-account <sa>`로
+복원하세요. 마지막으로 복제본 수를 1로 되돌리고 `/readyz`가 `audit_chain_intact`를
+반환하는지 확인하세요. 파일 단위 이력이 필요하면 스토리지 계정에 Azure Files용 Azure Backup도
+켜세요. 이 스크립트는 Azure Backup을 구성하지 않습니다.
+
+**Managed PostgreSQL 복원.** 새 서버로 특정 시점 복원(`az postgres flexible-server restore`)을
+실행하세요. `fdai-hub-database-url` 값을 새 호스트로 옮기되 `sslmode=verify-full`은
+유지합니다. Hub의 PostgreSQL 클라이언트는 내장된 웹 PKI 루트로 인증서 체인과 호스트 이름을
+검증합니다. 그다음 쓰기를 허용하기 전에 위의 범위가 제한된 검사 절차를 따르세요.
+
 ## 핵심 개념
 
 설계 전체는 네 가지 개념으로 이루어집니다. 이 개념들을 분리해 두어야 제품 하나가 포크 없이 모든

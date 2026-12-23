@@ -81,5 +81,9 @@ __pycache__/
 **/.uv_cache/
 **/.cache/
 **/dist/
+# Host-installed dependencies must never enter the build context; images run
+# `npm ci` themselves (avoids ~100MB+ uploads and clobbering clean installs).
+node_modules/
+**/node_modules/
 .coverage
 htmlcov/
