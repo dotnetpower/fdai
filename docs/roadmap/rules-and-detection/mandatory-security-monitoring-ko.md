@@ -1,7 +1,7 @@
 ---
 title: 필수 35개 보안 관제 기준
 translation_of: mandatory-security-monitoring.md
-translation_source_sha: 33588b733501e0544176220ea689314f2ebe0d80
+translation_source_sha: 0196ceaf38b1062efdc1c05d600372bb9dd20ed9
 translation_revised: 2026-12-24
 ---
 # 필수 35개 보안 관제 기준
@@ -81,7 +81,7 @@ flowchart LR
 [`infra/modules/observability/mandatory-scheduled-queries/main.tf`](../../../infra/modules/observability/mandatory-scheduled-queries/main.tf)와
 읽기 전용(`execution_authority = false`) 옵저버
 [`services_rs/core-control-plane/src/mandatory_monitoring_observer/`](../../../services_rs/core-control-plane/src/mandatory_monitoring_observer/mod.rs)로
-구현되며, 3-Lane 스케줄러(`5분`/`15분`/`7일`), Azure Monitor Common Alert Schema Webhook 수신
+구현되며, 3-Lane 스케줄러(`5분`/`15분`/`7일`)와 선택형 1시간 Kudu 레인, Azure Monitor Common Alert Schema Webhook 수신
 (`/api/v1/mandatory-monitoring/webhook/azure-alert`), 텔레메트리 침묵 헬스 엔드포인트
 (`/api/v1/mandatory-monitoring/health`), PostgreSQL 스냅샷/기준선 영속화를 포함합니다.
 
@@ -89,12 +89,13 @@ flowchart LR
   ARG 장기 Stopped 앱 목록을 통합해 `AppServiceHTTPLogs`와 `AzureMetrics`(`Requests`, `CpuTime`)를
   함께 감시합니다. 심야 `00:00-06:00 KST` 구간은 15분 버킷(`bin(KstTime, 15m)`)으로 정규화해
   최근 14일 동시간대 15분 평균과 비교하며, 기준선 `0` 앱을 위한 절대 하한선(`10 MiB` BytesSent,
-  `30초` CpuTime, `20` AppConnections)과 미세 트래픽 오탐 방지 하한선(`1 KiB`, `1초`, `5` 연결)을
+  `30초` CpuTime, `20` AppConnections)과 미세 트래픽 오탐 방지 하한선(`1 KiB`, `off_hours_cpu_time_min_signal_ms` 기준 `500 ms` CpuTime, `5` 연결)을
   함께 적용합니다.
 - **PQ-02 (구성 및 네트워크 드리프트):** 영속화된 연속 Azure Resource Graph(ARG) 스냅샷을 비교해
   `restore-*` 또는 미승인 슬롯, `Microsoft.Web/serverFarms` 신규 위임 서브넷, SCM/FTP Basic
   Auth `false -> true` 전환, 인바운드 NSG/SQL/PostgreSQL/MySQL 인터넷 개방 규칙, 신규 Public IP,
-  PaaS `publicNetworkAccess=Enabled`를 탐지하고 비-CI 호출자는 우선순위를 상(High)으로 상향합니다.
+  PaaS `publicNetworkAccess=Enabled`를 탐지합니다. 네이티브 KQL 라우팅은 호출자 기준으로 분리되어
+  `PQ-02`(비-CI/CD 호출자)는 critical Action Group으로, `PQ-02b`(CI/CD 호출자)는 medium 그룹으로 보냅니다.
 - **PQ-03 (비-CI 배포, 주간 설정 이탈, 선택적 Kudu 프로브):** `AppServiceAuditLogs`
   (`OneDeploy`/`ZipDeploy`/`Kudu`/`FTP`/`WebDeploy`) 및 ARM 확장/소스제어 쓰기(`pq-03a`)로
   비-CI 배포를 탐지하고, ARG가 `appSettings`를 반환하지 않는 제약을 보완하기 위해 Read-Only ARM
@@ -147,6 +148,90 @@ flowchart LR
   `Arm`(`PerSubscription`), `StorageAccounts`(`DefenderForStorageV2`), `KeyVaults`와 비용 확인 토글
   (`enable_defender_appservices_plan`, `enable_defender_ai_plan`), High/Medium 경보 Continuous Export
   (`azurerm_security_center_automation`)를 관리합니다.
+
+## 규칙 평가 방식
+
+엔진은 근거가 없으면 승인하지 않는 방향(fail-closed)으로 동작하며, 조용히 `compliant`로 처리하지 않고
+명시적으로 평가를 보류(abstain)합니다. `ArmActivityRecord`는 공용 `requestbody` 보강기가 파싱한 선택적
+문맥 필드(`role_definition_id`, `allow_basic_auth`, `pricing_tier`, AOAI `deployment_model` /
+`deployment_sku` / `deployment_capacity`, `location`, `site_state_before`, `is_new_resource`, 원본
+`requestbody`를 복사하지 않는 정제된 `properties_json`)를 담습니다. 값이 없으면 비워 두므로 규칙이
+추측하지 않습니다.
+
+| 통제 | 동작 |
+|---|---|
+| `al-06` | `privileged && !(KST 업무 시간 중 허용 호출자)`이면 상(High)입니다. `allowed_rbac_callers`만 허용으로 인정하며, 파이프라인이 Owner를 부여하는 것 자체가 침해 패턴이므로 일반 CI/CD 서비스 주체는 허용 대상이 아닙니다. 업무 시간은 KST `09:00-18:00`이며 `business_hours_weekdays_only`(기본 `true`)이면 월요일부터 금요일까지만 인정합니다. 비허용 호출자의 비특권 역할 부여는 `al06_alert_non_privileged_unallowlisted`가 `true`(기본 `false`)일 때만 중(Medium)으로 알립니다. |
+| `al-04`, `al-19` | 비허용 호출자, 신규 원본 IP, 10분 내 반복의 세 신호를 가중 점수로 합산합니다. 허용 호출자의 약한 신호 하나는 중(Medium), 비허용 호출자이거나 신호가 둘 이상이면 상(High)입니다. 근거에 `signal_score`를 기록합니다. |
+| `al-09` | `restore-*`가 아니면서 비어 있지 않은 `approved_slot_names`에 없는 신규 슬롯은 비-CI/CD 호출자일 때 `restore-*` 슬롯과 동일하게 상향합니다(`is_unapproved_new_slot`). |
+| `al-20` | fail-closed: 알려진 모델, `approved_aoai_model_max_capacity` 이내의 용량 값이 있어야 하며, `approved_aoai_skus`가 비어 있지 않으면 허용된 SKU여야 승인됩니다. 용량이나 SKU가 없으면 승인하지 않습니다. |
+| `pq-01`, `ex-09`, `ex-10` | `baseline_min_days`(기본 14일) 이전에는 동적 기준선을 평가할 수 없습니다. `pq-01`의 심야 절대 하한선 초과는 그대로 알리고, 그 외에는 리소스당 하나의 `Abstained` 결과에 `abstain_reason=baseline_warmup`을 기록합니다. |
+| `pq-03` | Kudu 프로브가 꺼진 상태에서 `pq-03`을 평가하면 하위 점검 `pq-03(3)`을 `abstain_reason=kudu_probe_disabled`와 함께 `Abstained`로 보고합니다. |
+| `ex-06` | `budget_alert_percent_thresholds`(기본 `[50, 80, 100]`) 중 넘어선 가장 높은 단계를 선택합니다(`budget_tier_crossed`). `100` 단계는 상(High), 그보다 낮은 단계는 중(Medium)입니다. 통제형 런북에는 AOAI / Cognitive Services 계정 키를 재발급하는 `RotateKeys` 액션이 추가되었습니다. |
+| DET-098, DET-135 | ARM 브리지는 파싱된 `pricingTier == Free`일 때만 Defender 하향 이벤트를(DET-098), `basicPublishingCredentialsPolicies/write`의 `allow == true`일 때만 Basic Auth 이벤트를(DET-135, SCM 또는 FTP) 생성합니다. |
+
+예시: `화요일 10:00 KST에 CI/CD SP가 roleAssignments/write(Owner) 수행 -> allowed_rbac_callers에 없음 -> al-06 상(High)`.
+
+## 섀도 및 활성 단계적 적용
+
+모든 FDAI 계층 통제는 헌법의 섀도 우선 원칙에 따라 `shadow` 모드로 시작합니다. 엔진 정책은
+`default_rollout_mode`(기본 `shadow`)와 통제별 `control_rollout_modes` 재정의(예:
+`fdai.mon.al-04 -> active`)를 사용합니다. Terraform은 `mandatory_default_rollout_mode`와
+`mandatory_control_rollout_modes`로 두 값을 `FDAI_MANDATORY_POLICY_JSON`에 주입합니다. 카탈로그는
+통제별 시작 `rollout_mode`, `data_sources`, `notification_channel`을 기록합니다.
+
+- **섀도:** 위반은 평가되어 Finding과 Console 알림으로 `low` 심각도와 `[shadow]` 제목 접두어를 붙여
+  기록됩니다. 디스패처는 `high` 이상일 때만 외부 웹훅을 보내므로 페이징되지 않습니다. `/status`는
+  이를 `shadow_findings_recorded`로 집계하고, 보고서는 `shadow_violation_count`를 노출하며, 준비도는
+  상태를 낮추지 않는 정보성 권고 `fdai_layer_rollout_shadow_mode`(분류 `rollout_shadow`)를 표시합니다.
+- **활성:** 결과를 원래 우선순위와 채널로 발송합니다.
+- **네이티브 경로:** Azure 네이티브 Activity Log Alert는 두 모드 모두에서 독립 알림 경로로 유지됩니다.
+
+> **주의:** FDAI를 통해서만 라우팅되는 문맥 필터 상 항목(`al-01`, `al-02`, `al-04`, `al-06`,
+> `al-08`, `al-10`, `al-14` write, `al-19`, `al-20`, `mandatory_direct_sms_for_contextual_high =
+> false`인 경우)은 해당 통제를 `active`로 승격하기 전까지 누구에게도 페이징되지 않습니다. 섀도 기간
+> 오탐 검토 후 승격하거나, 그 사이에는 직접 SMS를 활성화하세요.
+
+## 실시간 옵저버 레인
+
+옵저버는 `MandatoryTelemetrySource` 트레이트로 실시간 입력을 수집해 `evaluate_cycle`을 호출합니다.
+`LiveAzureTelemetrySource`는 기존 키리스 클라이언트를 재사용합니다: Azure Resource Graph(쿼터 헤더 및
+제한된 429/503 재시도), Managed Identity 토큰 캐시와 호스트 허용 목록을 쓰는 Log Analytics 및 ARM,
+Azure Monitor Metrics. Activity Log 요청 본문은 KQL 단계에서 허용된 스칼라 필드로 축소되므로 시크릿과
+앱 설정 값은 프로세스에 들어오지 않습니다. `execution_authority`는 `false`로 유지됩니다.
+
+| 레인 | 기본 주기(환경 변수, 허용 범위) | 데이터 원본 및 통제 |
+|---|---|---|
+| Fast | `5m` (`FDAI_MANDATORY_FAST_INTERVAL_SECS`, `60..3600`) | Activity Log 호출자 귀속과 제한된 SQL 방화벽 ARM 폴백을 포함한 ARG 스냅샷 비교(`pq-02`, `al-*`) |
+| Baseline | `15m` (`FDAI_MANDATORY_BASELINE_INTERVAL_SECS`, `300..7200`) | 14일 기준선 대비 `pq-01` 및 `ex-*`용 Metrics와 Log Analytics |
+| Weekly | `7d` (`FDAI_MANDATORY_WEEKLY_DRIFT_SECS`, `3600..30d`) | ARM `config/appsettings/list`(`WEBSITE_RUN_FROM_PACKAGE`) 및 Basic Auth 목록(`pq-03`) |
+| Kudu (선택) | `3600` (`FDAI_MANDATORY_KUDU_INTERVAL_SECS`, `300..604800`) | 메타데이터 전용 Kudu 프로브(`pq-03(3)`); Terraform `mandatory_monitoring.kudu_interval_secs` |
+
+- **구성:** 구독은 `azure_log_observer` 해석기(`FDAI_AZURE_SUBSCRIPTION_IDS`,
+  `FDAI_AZURE_SUBSCRIPTION_ID`, `AZURE_SUBSCRIPTION_ID`, `FDAI_AZURE_READER_SUBSCRIPTION_ID`)를 사용합니다.
+  워크스페이스는 `FDAI_MANDATORY_WORKSPACE_ID`, `FDAI_MONITOR_WORKSPACE_ID`,
+  `FDAI_MONITOR_WORKSPACE_IDS`의 첫 유효 항목 순으로 결정합니다. `FDAI_MANDATORY_SCHEDULER_ENABLED`의
+  기본값은 `false`이므로 활성화해야 레인이 실행됩니다.
+- **장애 격리:** 한 데이터 원본이 실패해도 다른 원본은 계속 수집합니다. 오류는 원본별로 기록되고 해당
+  입력은 비어 있으므로 엔진은 관련 통제를 `compliant`가 아닌 `unobserved` 또는 `abstained`로
+  보고합니다. 구독 목록이나 워크스페이스가 없으면 레인에 `needs_configuration`을 기록합니다.
+- **영속성:** 14일 KST 동시간대 메트릭 기준선(이전 KST 일자만으로 계산)과 학습된 ID 기준선(`ex-08` SP
+  IP, `al-04` / `al-19` 호출자 IP, `ex-09` Key Vault 호출자, `ex-10` AOAI IP 및 호출자)은 PostgreSQL에
+  저장됩니다. 학습된 집합은 정책 시드와 병합되며 시드를 대체하지 않습니다. 65분 ARM 상관 링과 Kudu 기존
+  수집 자료 집합도 저장되며(`mandatory_monitoring_state_blobs`), 겹치는 수집 구간은 중복 제거합니다.
+- **Kudu 경계:** 요청은 Entra Bearer 토큰을 쓰는 GET 전용입니다(Basic 인증은 표현 자체가 불가능하며,
+  대상 audience는 `FDAI_MANDATORY_KUDU_TOKEN_SCOPE`로 재정의). 레인은 `site/wwwroot`, WebJobs 폴더,
+  `LogFiles/Application`, `/api/webjobs`, `/api/processes`에서 메타데이터(이름, 경로, 수정 시각, 크기)만
+  읽습니다. 첫 스냅샷이 기준이 되므로 직전 스냅샷 이후 새로 생긴 수집 자료만 알립니다. SCM 호스트에
+  연결할 수 없으면 `Abstained` 결과를 생성합니다. `FDAI_MANDATORY_KUDU_PROBE_ENABLED`는
+  `enable_kudu_artifact_probe`를 재정의합니다.
+- **웹훅 위생:** `schemaId`가 `azureMonitorCommonAlertSchema`가 아닌 페이로드는
+  `suppressed_schema_invalid`로 차단합니다.
+- **상태:** `live_observer_connected`는 어느 레인이든 주기의 두 배 이내에 성공했으면 참이며 준비도에
+  반영됩니다. `/api/v1/mandatory-monitoring/status`는 `last_collect_error`, 레인별 `lane_status`(실행 횟수,
+  마지막 성공, `source_errors`, `sources_ok`, `needs_configuration`, 위반/보류/섀도 건수), `collection`
+  블록(구독, 워크스페이스, Kudu 주기, 레인별 상한), 그리고 `shadow_findings_recorded`,
+  `duplicate_dispatch_suppressed`, `duplicate_arm_events_dropped`, `lane_collect_errors` 카운터를 추가로
+  노출합니다.
 
 ## 오탐(FP), 미탐(FN), 과탐(노이즈) 방지 통제
 
@@ -214,15 +299,44 @@ Azure Monitor Action Group 웹훅은 HTTPS `?code=`/`?token=` 또는 Entra `aad_
 | `EX-06` Shadow/DryRun, `enable_mandatory_cost_runbook_rbac=false`, 폐쇄망 Automation PE/DNS, 또는 비용 데이터 지연 | `ex-06` | RiskGate 승인, 최소 권한 RBAC, 분리된 Webhook/`DSCAndHybridWorker` PE(`privatelink.azure-automation.net`) 또는 Hybrid Worker 구성 전까지 DryRun만 수행, 비용 데이터는 수 시간 지연 | Terraform 출력 및 `/readiness`에 표시, 즉각 탐지는 5분 사용량 메트릭 활용 |
 | `mandatory_policy_enforcement_mode = "Audit"`(`"Deny"` 미전환) | `al-08`, `al-10`, `al-18`, `ex-04` | Azure Policy가 위반 기록만 남기고 리소스 생성을 차단하지 않음(`GuardWebAppVnetRouteAll`의 `"Deny"` 전환 시 VNet 미통합 사이트 생성도 차단됨) | Terraform 출력에 표시, 안정화 후 `"Deny"` 전환 |
 | `FDAI_DATABASE_URL`/`FDAI_STATE_STORE_DSN` 미설정·잘못된 DSN 또는 양쪽 웹훅 인증 경로 모두 미설정 | `al-05`, `pq-01`, `pq-02`, `al-01..20` | 재시작 시 ARG 스냅샷/기준선 초기화, 잘못된 PG DSN 시 영속성 저하, `FDAI_MANDATORY_WEBHOOK_TOKEN`과 Entra `OperatorAuthenticator` JWT가 모두 미설정이면 웹훅이 HTTP `503`으로 거부됨 | 라이브 옵저버의 웹훅 인증 부재는 `/readiness` 및 Console UI에서 `Blocker`(`overall_status = blocked_by_configuration`)로 승격 표시, `mandatory_monitoring_core_service_config`를 `infra/services/core-control-plane`에 배선 |
-| Azure 구독당 Activity Log Alert 하드 한도(최대 100개) | `al-01..21` | 기본 배포가 56개를 사용하므로 기존 Activity Log Alert가 45개 이상인 구독에서는 `terraform apply` 시 `QuotaExceeded` 오류 발생(증설 불가) | `/readiness`의 `prereq_activity_log_100_rule_quota` 및 Terraform `mandatory_35_monitoring_readiness_warnings`에 표시; 적용 전 기존 규칙 수 `< 45` 확인 |
+| Azure 구독당 Activity Log Alert 하드 한도(최대 100개) | `al-01..21` | 기본 배포가 58개(비용 런북 모듈 활성화 시 EX-06 Autoscale 확장 알람 1개 추가)를 사용하므로 기존 Activity Log Alert가 41개 이상인 구독에서는 `terraform apply` 시 `QuotaExceeded` 오류 발생(증설 불가), DINE 정책도 범위 내 다른 모든 구독에 동일한 58개를 배포 | `/readiness`의 `prereq_activity_log_100_rule_quota` 및 Terraform `mandatory_35_monitoring_readiness_warnings`에 표시; 적용 전 기존 규칙 수 `< 41` 확인 |
+
+## IaC 라우팅, 가드레일, 비용 알람
+
+| 영역 | Terraform 항목 | 동작 |
+|---|---|---|
+| Activity Log Alert DINE | `enable_mandatory_activity_log_alert_dine`(기본 `true`, `enable_monitoring` 필요), `mandatory_dine_alert_resource_group_name` | `DineMandatoryActivityLogAlerts`가 범위 내 모든 구독에 21개 통제 알람 세트를 배포합니다. 규칙, `al-NN` 이름, 라우팅은 `mandatory-activity-log-alerts` 모듈의 `dine_baseline` 출력(다이제스트 태그 포함, Terraform 관리 알람은 준수로 인정)에서만 가져옵니다. 리소스 그룹(기본값은 이 배포의 리소스 그룹 이름)은 모든 대상 구독에 미리 존재해야 합니다. |
+| NSG 인바운드 가드레일 | `mandatory_nsg_open_inbound_policy_effect`(`Audit` 기본, `Deny`, `Disabled`) | `*`, `Any`, `Internet`, `0.0.0.0/0`에서 들어오는 인바운드 Allow 규칙(하위 및 인라인 규칙)을 표시합니다. |
+| Management Group 배포 | `mandatory_policy_management_group_id`(기본 `null`) | 이니셔티브를 Management Group 범위에 할당해 모든 하위 구독에 적용합니다. `null`이면 구독 단위 할당을 유지합니다. |
+| Event Hub 내보내기 | `mandatory_activity_log_event_hub_authorization_rule_id`, `mandatory_activity_log_event_hub_name` | Log Analytics와 함께 쓰는 선택적 두 번째 Activity Log DINE 대상입니다. |
+| 강제 거부 가드레일 | `mandatory_enforce_hard_deny_guardrails`(기본 `true`) | Public IP, Storage 공유 키, `publicNetworkAccess`, Key Vault 제거 보호 Deny 할당을 강제 상태로 유지합니다. `false`는 `DoNotEnforce`로의 명시적 해제이며 `INFO [al-10]` 경고를 표시합니다. |
+| AL-17 / AL-18 라우팅 | `mandatory_native_unfiltered_al17_al18_to_critical`(기본 `true`) | 네이티브 알람은 `requestbody`를 필터링할 수 없으므로 `false`이면 medium 그룹으로 낮추고, 필터링된 KQL 규칙(`pricingTier == Free`, `allow == true`)은 계속 critical로 페이징합니다. |
+| Scheduled Query | `mandatory-scheduled-queries` | 필터링된 `al-17` / `al-18` KQL, `StatusCode` 401/429 기반 `ex-10` 동적 `AzureOpenAIRequests` 알람, `PQ-02` / `PQ-02b` CI/비-CI 분리를 제공합니다. |
+| Action Group | `security_medium_action_group_id` 출력; `mandatory_logic_app_receiver_resource_id`, `mandatory_logic_app_receiver_callback_url` | 중간 등급 알람은 범용 그룹 대신 전용 `security_medium` 그룹(Teams + FDAI 웹훅, SMS 없음)을 사용합니다. 선택적 Logic App 수신기는 critical 및 medium 그룹에 연결되며 두 값을 함께 설정해야 합니다. |
+| 예산 | `mandatory_budget_forecast_thresholds`(기본 `[50, 80, 100]`), `budget_forecasted_alert_thresholds` | EX-06 구독 예산은 임계값별 Forecasted 알림과 고정 100% Actual 알림을 보냅니다(Azure 최대 5개). 리소스 그룹 예산은 기존 90% / 100% Actual 알림에 같은 예측 단계를 추가합니다. |
+| EX-06 사용량 급증 | `mandatory_monitored_vm_ids`, `usage_spike_alert_sensitivity`, `enable_app_service_scale_out_alert` | AOAI `AzureOpenAIRequests` 동적 급증, 선택적 VM `Percentage CPU` 급증, Autoscale `Scaleup/Action` Activity Log 알람을 모두 FDAI RiskGate로 보냅니다. |
+
+`tftest` 스위트는 정책 이니셔티브, Activity Log Alert 라우팅, Scheduled Query 라우팅, 보안 Action Group,
+예산 및 사용량 알람, Defender 플랜을 검증합니다.
 
 ## 다중 구독 일괄 배포 패턴
 
-다중 구독 Landing Zone 환경에서는 `mandatory_monitoring_baseline` Azure Policy 이니셔티브를
-Management Group 범위에 할당(`mandatory_policy_enforcement_mode = "Audit"`으로 시작해 안정화 후
-`"Deny"` 전환)하고, 각 워크로드 구독에 `mandatory-activity-log-alerts`를 중앙 보안 Log Analytics
-워크스페이스 및 FDAI Action Group에 연결해 배포한 뒤, Hub Control Plane 옵저버에 대상 구독을
-등록합니다.
+다중 구독 Landing Zone 환경에서는 `mandatory_policy_management_group_id`를 설정해
+`mandatory_monitoring_baseline` Azure Policy 이니셔티브를 Management Group 범위에 할당합니다
+(`mandatory_policy_enforcement_mode = "Audit"`으로 시작해 안정화 후 `"Deny"` 전환). 그러면 Activity Log
+Alert DINE 정책이 중앙 보안 Log Analytics 워크스페이스와 FDAI Action Group을 가리키는 21개 통제 알람
+세트를 각 구독에 배포합니다. 알람 리소스 그룹을 미리 만들고 기존 구독에는 Remediation Task를 실행하세요.
+대상 구독은 Hub Control Plane 옵저버에 등록합니다.
+
+## 알려진 제약
+
+- **실시간 경로 미검증:** 실시간 KQL 및 ARM 수집 경로는 아직 실제 Azure에서 스모크 테스트를 거치지
+  않았습니다. 사용 전에 테이블 컬럼 이름을 확인하세요.
+- **EX-06 비용 급증:** 비용 단계 평가는 예산 알람 웹훅으로만 예산 비율을 받으며, 레인은 Cost
+  Management를 조회하지 않습니다.
+- **EX-04 `vnetRouteAllEnabled`:** App Service route-all 플래그는 아직 실시간 레인에서 수집하지 않습니다.
+- **Kudu 목록 깊이:** Kudu 프로브는 점검 대상 폴더마다 최상위 항목만 읽으며 하위 폴더를 재귀
+  탐색하지 않습니다.
 
 ## 관련 문서
 
