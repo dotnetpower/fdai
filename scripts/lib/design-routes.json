@@ -2277,7 +2277,7 @@
         "docs/roadmap/deployment/hub-image-deployment*.md",
         "docs/roadmap-implementation/deployment/hub-image-deployment.md",
         "scripts/deployment/azure/fdai-up.sh",
-        "lifecycle/release-hub/src/fdai_release_hub/deployment_requests*.py"
+        "lifecycle_rs/release-hub/src/migrated/deployment_requests.rs"
       ],
       "must_read": [
         ".github/instructions/app-shape.instructions.md",
@@ -2317,9 +2317,9 @@
     {
       "id": "lifecycle-hub-bootstrap",
       "paths": [
-        "lifecycle/hub/src/fdai_lifecycle_hub/setup*.py",
-        "lifecycle/hub/src/fdai_lifecycle_hub/setup_ui/**",
-        "lifecycle/hub/tests/test_setup*.py",
+        "lifecycle_rs/hub/src/hub_bootstrap*.rs",
+        "lifecycle_rs/hub/src/migrated/setup_*.rs",
+        "lifecycle_rs/hub/assets/fdai_lifecycle_hub/setup_ui/**",
         "docs/roadmap/deployment/lifecycle-hub-bootstrap*.md",
         "docs/roadmap-implementation/deployment/lifecycle-hub-bootstrap.md"
       ],
@@ -2340,16 +2340,16 @@
     {
       "id": "hub-managed-lifecycle",
       "paths": [
-        "lifecycle/agent/src/fdai_lifecycle_agent/native_*.py",
-        "lifecycle/agent/tests/test_native*.py",
-        "lifecycle/manager/**",
-        "lifecycle/Dockerfile.agent",
+        "lifecycle_rs/agent/**",
+        "lifecycle_rs/manager/**",
         "infra/lifecycle-agent/**",
         "infra/hub-stewardship-prerequisites/**",
         "infra/hub-workload-state-handoff/**",
         "lifecycle/hub/**",
         "lifecycle/release-hub/**",
-        "lifecycle/Dockerfile.hubs*",
+        "lifecycle_rs/hub/**",
+        "lifecycle_rs/release-hub/**",
+        "deploy_rs/Dockerfile.hubs.rust",
         "infra/hubs-development/**",
         "docs/roadmap/architecture/decisions/0003-*.md",
         "docs/roadmap/deployment/hub-managed-lifecycle*.md",

@@ -1,6 +1,33 @@
 "use strict";
 
 (() => {
+  // Pure helpers shared by the wizard; exposed on mountSetupWizard.helpers for behavioural tests.
+  function wlCsvEscape(v) {
+    let s = String(v ?? "");
+    // Neutralize spreadsheet formula injection: a leading = + - @ (or tab/CR) is prefixed with '.
+    if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  }
+  function wlTsvEscape(v) {
+    const s = String(v ?? "").replace(/[\t\r\n]+/g, " ").trim();
+    return /^[=+\-@]/.test(s) ? `'${s}` : s;
+  }
+  // Append only new log lines so the role="log" live region announces additions, not the
+  // whole log on every poll. A non-append change (window rotation) replaces the content once.
+  function renderLogStream(stream, previousText, nextText, emptyText) {
+    if (!nextText) {
+      if (stream.textContent !== emptyText) stream.textContent = emptyText;
+      return "";
+    }
+    if (nextText === previousText) return previousText;
+    if (previousText && nextText.startsWith(previousText + "\n")) {
+      stream.appendChild((stream.ownerDocument || document).createTextNode(nextText.slice(previousText.length)));
+    } else {
+      stream.textContent = nextText;
+    }
+    return nextText;
+  }
+
   function mountSetupWizard(options = {}) {
   const root = options.root || document;
   const embedded = Boolean(options.embedded);
@@ -8,6 +35,10 @@
   const onArchChange = typeof options.onArchChange === "function" ? options.onArchChange : null;
   const onStatusChange = typeof options.onStatusChange === "function" ? options.onStatusChange : null;
   const fetchImpl = typeof options.fetchImpl === "function" ? options.fetchImpl : fetch;
+  // Page visibility is read from the real `document.hidden`; tests may inject `options.isHidden`.
+  const isDocumentHidden = typeof options.isHidden === "function"
+    ? options.isHidden
+    : () => typeof document !== "undefined" && document.hidden === true;
   const escapeAttrValue = (val) => {
     const s = String(val ?? "");
     if (typeof CSS !== "undefined" && typeof CSS.escape === "function") return CSS.escape(s);
@@ -208,6 +239,7 @@
     supportLogCopyFailed: "Copy failed — select text manually",
     supportLogLoading: "Loading masked install logs...",
     supportLogUnavailable: "Unable to load diagnostic logs right now. Refresh status and try again.",
+    noDiagnosticLogs: "(no diagnostic logs yet)",
     supportLogMaskNote: "Secrets are redacted and customer identifiers (subscription/tenant IDs, emails, IPs, resource names) are pseudonymized per session (e.g. sub#a1b2) so you can safely review and copy this log for troubleshooting.",
     rollbackGuide: "Rollback checklist", abortRun: "Safe abort",
     rollbackPlanTitle: "Non-destructive rollback checklist", failureDiagTitle: "Failure root-cause diagnosis",
@@ -350,6 +382,7 @@
     supportLogCopyFailed: "복사 실패 — 본문을 직접 선택해 복사하세요",
     supportLogLoading: "마스킹된 설치 로그를 불러오는 중입니다...",
     supportLogUnavailable: "지금 진단 로그를 불러올 수 없습니다. 상태를 새로 고친 뒤 다시 시도해 주세요.",
+    noDiagnosticLogs: "(아직 진단 로그가 없습니다)",
     supportLogMaskNote: "시크릿은 제거되고 고객 식별자(구독·테넌트 ID, 이메일, IP, 리소스명)는 세션별 가명(예: sub#a1b2)으로 자동 치환됩니다. 내용을 직접 확인한 뒤 안심하고 복사해 전달할 수 있습니다.",
     rollbackGuide: "롤백 체크리스트", abortRun: "안전 중단",
     rollbackPlanTitle: "무파괴 롤백 · 점검 체크리스트", failureDiagTitle: "실패 원인 진단 및 복구 가이드",
@@ -926,7 +959,7 @@
     }
   }
   function syncLiveTicker() {
-    const shouldRun = !destroyed && connected && status?.phase === "working" && !document.hidden;
+    const shouldRun = !destroyed && connected && status?.phase === "working" && !isDocumentHidden();
     if (shouldRun && !liveTickerTimer) {
       liveTickerTimer = setInterval(updateLiveIndicators, 1000);
     } else if (!shouldRun && liveTickerTimer) {
@@ -1909,13 +1942,6 @@
     if (res === "observed") return isKo ? "실측 확정" : "Observed";
     if (res === "dynamic-at-deploy") return isKo ? "배포 시 확정" : "At deploy";
     return isKo ? "사전 확정" : "Pre-known";
-  }
-  function wlCsvEscape(v) {
-    const s = String(v ?? "");
-    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-  }
-  function wlTsvEscape(v) {
-    return String(v ?? "").replace(/[\t\r\n]+/g, " ").trim();
   }
   function buildWhitelistRowsForExport(wl, isKo) {
     const rules = Array.isArray(wl?.rules) ? wl.rules : [];
@@ -4530,9 +4556,9 @@
   function schedule() {
     clearTimeout(timer);
     if (destroyed) return;
-    const syntheticHidden = Object.prototype.hasOwnProperty.call(document, "hidden") && document.hidden;
+    const pageHidden = isDocumentHidden();
     const needsPoll = status?.phase === "working" || status?.phase === "review";
-    if (!syntheticHidden && needsPoll && !pending && !authenticating) {
+    if (!pageHidden && needsPoll && !pending && !authenticating) {
       timer = setTimeout(() => { if (!destroyed) loadStatus(false); }, status?.phase === "working" ? 1500 : 5000);
     }
   }
@@ -4877,11 +4903,10 @@
       lastLogs = Array.isArray(data.entries) ? data.entries : [];
       const nextText = lastLogs
         .map(e => `[${e.timestamp}] [${String(e.level || "info").toUpperCase()}] [${e.stage}] ${e.message}`)
-        .join("\n") || "(no diagnostic logs yet)";
+        .join("\n");
       const stream = $("bootstrap-log-stream");
-      if (stream && nextText !== lastLogRenderText) {
-        lastLogRenderText = nextText;
-        stream.textContent = nextText;
+      if (stream) {
+        lastLogRenderText = renderLogStream(stream, lastLogRenderText, nextText, text("noDiagnosticLogs"));
       }
     } catch { /* ignore transient log errors */ }
   }
@@ -6183,8 +6208,7 @@
   }
   $("refresh").addEventListener("click", () => { notice(""); loadStatus(true); });
   const refreshIfStale = () => {
-    const syntheticHidden = Object.prototype.hasOwnProperty.call(document, "hidden") && document.hidden;
-    if (!syntheticHidden && !pending && !loading && !authenticating && (!observedAt || Date.now() - observedAt.getTime() > 5000)) {
+    if (!isDocumentHidden() && !pending && !loading && !authenticating && (!observedAt || Date.now() - observedAt.getTime() > 5000)) {
       loadStatus(false);
     }
   };
@@ -6200,7 +6224,7 @@
       localize();
     });
   }
-  document.addEventListener("visibilitychange", () => { clearTimeout(timer); syncLiveTicker(); if (!destroyed && !document.hidden) loadStatus(); }, listenerOpts);
+  document.addEventListener("visibilitychange", () => { clearTimeout(timer); syncLiveTicker(); if (!destroyed && !isDocumentHidden()) loadStatus(); }, listenerOpts);
   async function initialize() {
     let token = !embedded ? new URLSearchParams(location.hash.slice(1)).get("session") : null;
     if (!embedded && location.hash) history.replaceState(null, "", location.pathname + location.search);
@@ -6253,6 +6277,7 @@
     },
   };
   }
+  mountSetupWizard.helpers = Object.freeze({ wlCsvEscape, wlTsvEscape, renderLogStream });
   if (typeof window !== "undefined") {
     window.__fdaiMountSetupWizard = mountSetupWizard;
   }

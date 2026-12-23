@@ -3,6 +3,7 @@ import {
   hubApi,
   request,
   type AzureDirectInstallation,
+  type AzureDirectInstallationsResponse,
   type BootstrapStatus,
   type HubSetupStatus,
   type InstallationSummary,
@@ -33,6 +34,7 @@ import {
   freshnessLabel,
   resolveReportFreshness,
 } from "../fleet-metrics";
+import { describeHubError } from "../hub-errors";
 import { tr, useHubLocale } from "../locale";
 import {
   availableReleasesPath,
@@ -115,6 +117,8 @@ export function DeployPage() {
   const [bootstrapStatus, setBootstrapStatus] = useState<BootstrapStatus | null>(null);
   const [installations, setInstallations] = useState<readonly InstallationSummary[]>([]);
   const [azureDirect, setAzureDirect] = useState<readonly AzureDirectInstallation[]>([]);
+  const [azureDirectResponse, setAzureDirectResponse] = useState<AzureDirectInstallationsResponse | null>(null);
+  const [loadFailures, setLoadFailures] = useState<readonly { source: string; detail: string }[]>([]);
   const [acceptedReleases, setAcceptedReleases] = useState<readonly ReleaseInventoryItem[]>([]);
   const [releasePreview, setReleasePreview] = useState<ReleaseCatalogPreview | null>(null);
   const [upgradeMode, setUpgradeMode] = useState<"direct" | "agent">(
@@ -149,7 +153,7 @@ export function DeployPage() {
   const [upReceipt, setUpReceipt] = useState<ReleaseProvisionReceipt | null>(null);
 
   // Scenario 3: Guided Enrollment
-  const [enrollInstId, setEnrollInstId] = useState(queryDefaults.installation || "inst-prod-kr-01");
+  const [enrollInstId, setEnrollInstId] = useState(queryDefaults.installation || "");
   const [enrollChannel, setEnrollChannel] = useState(queryDefaults.channel || "RELEASE_CANDIDATE");
   const [enrollRegion, setEnrollRegion] = useState("koreacentral");
   const enrollRegionEditedRef = useRef(false);
@@ -200,7 +204,15 @@ export function DeployPage() {
 
   useEffect(() => {
     let active = true;
-    void hubApi.getSetupStatus().then((s) => active && setSetupStatus(s)).catch(() => undefined);
+    setLoadFailures([]);
+    const failed = (source: string) => (error: unknown) => {
+      if (!active) return;
+      setLoadFailures((prev) => [
+        ...prev.filter((item) => item.source !== source),
+        { source, detail: describeHubError(error, locale) },
+      ]);
+    };
+    void hubApi.getSetupStatus().then((s) => active && setSetupStatus(s)).catch(failed("setup-status"));
     void hubApi.getBootstrapStatus().then((s) => {
       if (!active) return;
       setBootstrapStatus(s);
@@ -214,37 +226,36 @@ export function DeployPage() {
       if (!enrollInstIdEditedRef.current && s.last_decision?.resource_group) {
         setEnrollInstId(s.last_decision.resource_group.toLowerCase().replace(/[^a-z0-9-]/g, "-"));
       }
-    }).catch(() => undefined);
+    }).catch(failed("bootstrap-status"));
     void hubApi.listAzureInstallations().then((res) => {
       if (!active) return;
+      setAzureDirectResponse(res);
       setAzureDirect(res.installations ?? []);
       const first = res.installations?.[0];
       if (first) {
         if (!enrollInstIdEditedRef.current) {
           setEnrollInstId((prev) =>
-            prev === "inst-prod-kr-01"
-              ? first.resource_group.toLowerCase().replace(/[^a-z0-9-]/g, "-")
-              : prev,
+            prev === "" ? first.resource_group.toLowerCase().replace(/[^a-z0-9-]/g, "-") : prev,
           );
         }
         if (first.region && !enrollRegionEditedRef.current) setEnrollRegion(first.region);
       }
-    }).catch(() => undefined);
+    }).catch(failed("azure-installations"));
     void hubApi.listInstallations().then((res) => {
       if (!active) return;
       setInstallations(res.installations);
       if (res.installations.length > 0) {
         setUpInstallationId((prev) => prev || res.installations[0]!.installation_id);
       }
-    }).catch(() => undefined);
+    }).catch(failed("installations"));
     void hubApi.listReleases().then((res) => {
       if (!active) return;
       setAcceptedReleases(res.releases);
-    }).catch(() => undefined);
+    }).catch(failed("releases"));
     void request<ReleaseCatalogPreview>("/v1/release-hub/catalog").then((raw) => {
       if (!active) return;
       setReleasePreview(raw);
-    }).catch(() => undefined);
+    }).catch(failed("release-catalog"));
     return () => {
       active = false;
     };
@@ -268,7 +279,10 @@ export function DeployPage() {
   const handleDirectUpdated = useCallback(() => {
     void hubApi
       .listAzureInstallations()
-      .then((res) => setAzureDirect(res.installations ?? []))
+      .then((res) => {
+        setAzureDirectResponse(res);
+        setAzureDirect(res.installations ?? []);
+      })
       .catch(() => {});
   }, []);
   const hubOrigin = typeof window !== "undefined" ? window.location.origin : "http://127.0.0.1:8021";
@@ -439,20 +453,52 @@ export function DeployPage() {
     setUpBusy(true);
     setUpError("");
     setUpReceipt(null);
+    const previousChannel = selectedUpInstallation?.channel ?? "";
+    const channelChanged = Boolean(
+      effectiveUpChannel && selectedUpInstallation && effectiveUpChannel !== previousChannel,
+    );
+    let channelApplied = false;
     try {
-      if (effectiveUpChannel && selectedUpInstallation && effectiveUpChannel !== selectedUpInstallation.channel) {
+      if (channelChanged) {
         await hubApi.updateInstallationChannel(upInstallationId, effectiveUpChannel);
+        channelApplied = true;
       }
       const receipt = await provisionFromReleaseHub(upInstallationId, upReleaseId, effectiveUpChannel);
       setUpReceipt(receipt);
       const refreshed = await hubApi.listInstallations().catch(() => null);
       if (refreshed) setInstallations(refreshed.installations);
     } catch (failure) {
-      setUpError(
-        failure instanceof Error
-          ? failure.message
-          : tr(locale, "Could not issue upgrade Plan.", "업그레이드 계획 발급에 실패했습니다."),
-      );
+      const detail = describeHubError(failure, locale);
+      if (channelApplied && previousChannel) {
+        // Keep the upgrade atomic from the operator's view: undo the channel change.
+        const reverted = await hubApi
+          .updateInstallationChannel(upInstallationId, previousChannel)
+          .then(() => true)
+          .catch(() => false);
+        setUpError(
+          reverted
+            ? tr(
+                locale,
+                `Could not issue the upgrade Plan (${detail}). The channel change was reverted to ${previousChannel}.`,
+                `업그레이드 계획을 발급하지 못했습니다 (${detail}). 채널 변경은 ${previousChannel}(으)로 되돌렸습니다.`,
+              )
+            : tr(
+                locale,
+                `Could not issue the upgrade Plan (${detail}), and reverting the channel to ${previousChannel} also failed. The installation is now on ${effectiveUpChannel}; restore the channel before retrying.`,
+                `업그레이드 계획을 발급하지 못했고 (${detail}), 채널을 ${previousChannel}(으)로 되돌리는 것도 실패했습니다. 현재 설치 채널은 ${effectiveUpChannel}입니다. 재시도 전에 채널을 복원하세요.`,
+              ),
+        );
+      } else {
+        setUpError(
+          tr(
+            locale,
+            `Could not issue the upgrade Plan (${detail}).`,
+            `업그레이드 계획 발급에 실패했습니다 (${detail}).`,
+          ),
+        );
+      }
+      const refreshed = await hubApi.listInstallations().catch(() => null);
+      if (refreshed) setInstallations(refreshed.installations);
     } finally {
       setUpBusy(false);
     }
@@ -522,6 +568,21 @@ export function DeployPage() {
           </Link>
         </div>
       </div>
+
+      {loadFailures.length > 0 && (
+        <div class="banner warn" role="alert">
+          <span>
+            {tr(
+              locale,
+              `Some Hub data could not be loaded (${loadFailures.map((item) => item.source).join(", ")}); choices below may be incomplete. ${loadFailures[0]!.detail}`,
+              `일부 Hub 데이터를 불러오지 못했습니다 (${loadFailures.map((item) => item.source).join(", ")}). 아래 선택지가 불완전할 수 있습니다. ${loadFailures[0]!.detail}`,
+            )}
+          </span>
+          <button type="button" class="btn" onClick={() => setRefreshEpoch((epoch) => epoch + 1)}>
+            {tr(locale, "Retry", "다시 시도")}
+          </button>
+        </div>
+      )}
 
       <section class="lc-scenario-grid lc-scenario-grid--3" aria-label={tr(locale, "Choose a task", "작업 선택")}>
         {(
@@ -902,6 +963,7 @@ export function DeployPage() {
               releases={selectableReleases}
               allowedChannels={availableChannels}
               bootstrapStatus={bootstrapStatus}
+              sharedInstallations={azureDirectResponse}
               onUpdated={handleDirectUpdated}
             />
           ) : installations.length === 0 ? (
@@ -1194,7 +1256,7 @@ export function DeployPage() {
                       enrollInstIdEditedRef.current = true;
                       setEnrollInstId(e.currentTarget.value);
                     }}
-                    placeholder="inst-prod-kr-01"
+                    placeholder={tr(locale, "e.g. inst-prod-kr-01", "예: inst-prod-kr-01")}
                   />
                 </label>
                 <label class="lc-field">

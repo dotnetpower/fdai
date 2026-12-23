@@ -42,7 +42,7 @@ Deploying through `/setup` touches three separate permission domains. One accoun
 
 Azure deployments and live FDAI observation rely on two groups of Azure Resource Providers on the target subscription. When the signed-in account lacks subscription-level registration permission (for example, a resource-group-scoped `Contributor`), have a subscription `Contributor` or `Owner` pre-register them before setup:
 
-**1. Core deployment Resource Providers (11 providers)** — required to provision FDAI Console / Always-on Lifecycle Hub infrastructure:
+**1. Core deployment Resource Providers (11 providers)** - required to provision FDAI Console / Always-on Lifecycle Hub infrastructure:
 
 | Resource Provider | Used for |
 |-------------------|----------|
@@ -58,7 +58,7 @@ Azure deployments and live FDAI observation rely on two groups of Azure Resource
 | `Microsoft.CognitiveServices` | Azure OpenAI / AI service integration |
 | `Microsoft.Authorization` | Azure RBAC role assignments and policy inspection |
 
-**2. Runtime discovery & posture Resource Providers (7 providers)** — required for FDAI live inventory, security, cost, and compliance observation:
+**2. Runtime discovery & posture Resource Providers (7 providers)** - required for FDAI live inventory, security, cost, and compliance observation:
 
 | Resource Provider | Used for |
 |-------------------|----------|
@@ -300,10 +300,10 @@ When you manage multiple FDAI installations over time (signed channel upgrades, 
    - Choose what to deploy: **FDAI Management Console** (ACA or AKS) or **Always-on Lifecycle Hub (ACA)**.
    - Select runtime (**ACA** or **AKS**) and same-region database (**Self-hosted PostgreSQL 16** / **Azure Files durable state** or **Managed PostgreSQL Flexible Server**).
    - For Console deployments, pick **CAF Default**, **Org Standard**, or **Custom Template** in the **Organization (Prefix) & Resource Naming** card and verify every planned Azure resource name before creation. For Always-on Lifecycle Hub deployments, optionally expand **Always-on Hub options** to customize the Container App name, container image, or inline Entra ID operator auth.
-3. **Step 3 - Review & apply:** Inspect the locked resource-name manifest and plan digest. Run a **Dry-run verification** first (0 Azure changes) — if Azure Policy conflicts (required tags, allowed tag values, allowed regions, or Public Network Access restrictions) are detected, adjust them inline and re-run dry-run without resetting. Then switch to **Deploy to Azure now** when `FDAI_BOOTSTRAP_EXECUTE=1` is enabled.
+3. **Step 3 - Review & apply:** Inspect the locked resource-name manifest and plan digest. Run a **Dry-run verification** first (0 Azure changes) - if Azure Policy conflicts (required tags, allowed tag values, allowed regions, or Public Network Access restrictions) are detected, adjust them inline and re-run dry-run without resetting. Then switch to **Deploy to Azure now** when `FDAI_BOOTSTRAP_EXECUTE=1` is enabled.
 4. **Step 4 - Ready:** Copy or open the verified HTTPS destination (FDAI Console or Always-on Lifecycle Hub). For an Always-on Lifecycle Hub deployed without inline Entra auth, complete **Phase 2: Entra Operator Auth Handoff** directly from this screen.
 
-> **Important (`Private Backends` & Jumpbox VM):** In Step 2, leave **Console HTTPS allowlist CIDRs** empty unless strict IP allowlisting is required (Console is already protected by Microsoft Entra ID Easy Auth). If you enter CIDRs, supply your **operator browser / corporate NAT public IP** (e.g. `203.0.113.10/32`) — never enter the Azure Jumpbox VM IP or a private VNet CIDR (`10.x`, `172.16-31.x`, `192.168.x`), or browsers outside that allowlist will see HTTP 403 `RBAC: access denied`.
+> **Important (`Private Backends` & Jumpbox VM):** In Step 2, leave **Console HTTPS allowlist CIDRs** empty unless strict IP allowlisting is required (Console is already protected by Microsoft Entra ID Easy Auth). If you enter CIDRs, supply your **operator browser / corporate NAT public IP** (e.g. `203.0.113.10/32`) - never enter the Azure Jumpbox VM IP or a private VNet CIDR (`10.x`, `172.16-31.x`, `192.168.x`), or browsers outside that allowlist will see HTTP 403 `RBAC: access denied`.
 
 ## Troubleshooting
 
@@ -326,24 +326,217 @@ az containerapp ingress access-restriction set -g <resource-group> -n <console-a
 ## Updating an already-deployed Console from `hub.msfdai.com`
 
 Once Lifecycle Hub has deployed the FDAI Management Console (ACA or AKS), you can update it
-directly from the CLI to the latest published, non-recalled release on `https://hub.msfdai.com`
-using either the standalone `fdai-hub` binary or the repository script:
+directly to the latest published, non-recalled release on `https://hub.msfdai.com` using the
+standalone `fdai-hub` binary, the repository script, or the Lifecycle Hub web UI.
+
+### Obtain the Release Hub signing public key (required)
+
+The updater verifies the Ed25519 signature of the Release Hub catalog and is **fail-closed**: you
+must pass `--hub-public-key <path-or-base64>` or export `FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64`.
+Without a key the script prints `Release Hub Ed25519 public key is required` and exits with
+code `2` before any Azure change.
+
+The Release Hub publishes its public key at `GET /v1/catalog/public-key` as JSON with `key_id`,
+`algorithm` (`Ed25519`), `public_key_b64` (raw 32-byte key, base64), and `public_key_pem`:
+
+```bash
+# Fetch the Release Hub public key (base64 form for --hub-public-key)
+curl --proto '=https' --tlsv1.2 -fsSL https://hub.msfdai.com/v1/catalog/public-key \
+  | jq -r '.key_id, .public_key_b64'
+
+# Export it for update-console
+export FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64="$(curl --proto '=https' --tlsv1.2 -fsSL \
+  https://hub.msfdai.com/v1/catalog/public-key | jq -r '.public_key_b64')"
+
+# Or save the PEM form to a file (also accepted by --hub-public-key and by the installer --public-key)
+curl --proto '=https' --tlsv1.2 -fsSL https://hub.msfdai.com/v1/catalog/public-key \
+  | jq -r '.public_key_pem' > release-hub-ed25519.pem
+```
+
+Fetching the key from the same origin you are about to trust is trust-on-first-use. Compare the
+printed `key_id` with the value your FDAI release owner distributes out of band, and pin the key
+once instead of re-fetching it before every update.
+
+`--allow-unsigned` (or `FDAI_ALLOW_UNSIGNED_UPDATE_CATALOG=1`) skips signature verification and
+reads the unsigned `/v1/catalog/export`. Use it **only in a lab**; never for customer or
+production installations.
+
+### Update from the CLI (`fdai-hub update-console`)
 
 ```bash
 # Dry-run: inspect current vs latest hub.msfdai.com release (0 Azure changes)
-fdai-hub update-console --resource-group <resource-group> --dry-run
+fdai-hub update-console --resource-group <resource-group> \
+  --hub-public-key "$FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64" --dry-run
 
 # Apply full stack update (fdai-pg-migrator + core -> operator -> console-v1)
-fdai-hub update-console --resource-group <resource-group> --yes
+fdai-hub update-console --resource-group <resource-group> \
+  --hub-public-key "$FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64" --yes
 
 # Update only a single component (e.g., console-v1) or pull anonymously without customer ACR import
-fdai-hub update-console --resource-group <resource-group> --only console-v1 --yes
-fdai-hub update-console --resource-group <resource-group> --direct-pull --yes
+fdai-hub update-console --resource-group <resource-group> \
+  --hub-public-key ./release-hub-ed25519.pem --only console-v1 --yes
+fdai-hub update-console --resource-group <resource-group> \
+  --hub-public-key ./release-hub-ed25519.pem --direct-pull --yes
 ```
 
 In a repository checkout, `scripts/deployment/azure/update-console-azure.sh` accepts the exact
-same flags. When you later want strict Ed25519 catalog signature verification, pass
-`--hub-public-key <path-or-b64>` (or export `FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64`).
+same flags. The script verifies the signed catalog through the `fdai-hub` helper, so `fdai-hub`
+must be on `PATH` (or set `FDAI_ENROLLMENT_HELPER`) when you run the script directly; otherwise it
+refuses to fall back to the unsigned catalog. `fdai-hub update-console` sets the helper to itself.
+
+### `update-console` flags
+
+| Flag | Default | Purpose |
+|------|---------|---------|
+| `--resource-group`, `-g` | required | Existing resource group that holds the FDAI Console installation. |
+| `--hub-public-key <path-or-base64>` | `FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64` | Release Hub Ed25519 key (base64, raw-key file, or PEM file). Required unless `--allow-unsigned`. |
+| `--allow-unsigned` | off | Lab-only: skip catalog signature verification. |
+| `--subscription`, `-s` | active `az` subscription | Subscription to scope all ARM reads and writes to, without changing your global Azure CLI default. |
+| `--runtime`, `-r` | `auto` | `auto`, `aca`, or `aks`; `auto` discovers the installed runtime. |
+| `--hub-url` | `FDAI_RELEASE_HUB_URL` or `https://hub.msfdai.com` | Release Hub HTTPS origin. |
+| `--channel` | `FDAI_RELEASE_CHANNEL` or `RELEASE` | `RELEASE`, `RELEASE_CANDIDATE`, `DEV`, or `all`. `DEV` also requires `--allow-dev`. |
+| `--version` | latest eligible | Target release as canonical SemVer (for example `0.5.7`). |
+| `--only <list>` | all components | Comma-separated subset of `core-control-plane`, `operator-service`, `console-v1`; always applied in core -> operator -> console order. |
+| `--acr-name <name>` | auto-discovered | Target customer ACR (5-50 lowercase alphanumeric) to import digest-pinned images into, overriding discovery. |
+| `--direct-pull` | off | Pull images anonymously from the source registry instead of importing them into a customer ACR. |
+| `--skip-migrations` | off | Skip the `fdai-pg-migrator` DB migration step. |
+| `--no-verify-live` | off | Skip the post-rollout external HTTPS `/healthz` and `/readyz` probe of the ACA console. ARM readback verification still runs. |
+| `--allow-rollback` | off | Permit a target release older than the running one (downgrade). |
+| `--override-lifecycle-agent` | off | Proceed even when a Lifecycle Agent manages the resource group. |
+| `--dry-run` | off | Print the update plan and exit without modifying Azure. |
+| `--yes`, `-y` | off | Skip the confirmation prompt. Required in non-interactive shells (otherwise exit code `2`). |
+
+Other flags: `--allow-dev`, `--ca-console-name`, `--ca-operator-name`, `--ca-core-name`,
+`--aks-cluster`, `--k8s-namespace` (default `fdai`). Run `fdai-hub update-console --help` for the
+full usage. Exit codes: `0` success, no-op, or dry-run; `1` update failure (after automatic
+rollback); `2` invalid input, missing public key, or non-interactive run without `--yes`; `3`
+downgrade without `--allow-rollback` or Lifecycle Agent detected.
+
+### Update from the web: Direct Update panel
+
+1. Open **Deploy** > **Update existing FDAI**, then the direct Azure update panel
+   (**Existing Azure Installations (ACA · AKS Direct Update)**).
+2. Click **Scan Azure Subscription** to discover existing FDAI installations, or enter the
+   resource group name directly.
+3. Choose channel, version, and components, then click **Preview Plan (Dry-Run)**. A dry-run is
+   required before any live update.
+4. Review the plan and click **Proceed with Live Update**. The live run reuses exactly the
+   parameters of the reviewed dry-run, and you must type the resource group name to confirm.
+
+Live updates from the web UI require starting `fdai-hub` with `FDAI_BOOTSTRAP_EXECUTE=1`
+(for example `FDAI_BOOTSTRAP_EXECUTE=1 fdai-hub start`). Without it only dry-runs are allowed and
+the Hub returns `live_execute_not_enabled` together with the equivalent CLI command.
+
+- **Cancel:** Cancelling asks for confirmation and names the current stage. Cancel is unavailable
+  during the DB migration stage so a migration is never interrupted midway.
+- **Status polling:** If the Hub cannot be reached, polling backs off and the panel shows
+  "status unavailable since ..." until the connection returns.
+- **409 `catalog_trust_not_configured`:** The Hub has no trusted Release Hub public key. Configure
+  catalog trust on the **Release Hub connection** / **Release Hub & Trust** pages, or use the CLI
+  with `--hub-public-key`.
+
+### Roll back an update
+
+A failed update rolls back automatically. To restore a previous state on purpose, the updater
+records a pre-update image snapshot under `~/.fdai/update-snapshots/`; restore it with:
+
+```bash
+ls ~/.fdai/update-snapshots/
+scripts/deployment/azure/update-console-azure.sh --rollback <snapshot>
+```
+
+`--rollback` restores the workload images recorded in the pre-update snapshot. The snapshot covers
+workload images only; expand-first DB migrations are not reverted.
+
+### Downgrade to an older release
+
+The updater refuses a target release older than the running one (exit code `3`). To downgrade on
+purpose, name the version and pass `--allow-rollback`:
+
+```bash
+fdai-hub update-console --resource-group <resource-group> \
+  --hub-public-key "$FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64" \
+  --version <older-semver> --allow-rollback --dry-run
+```
+
+Review the dry-run, then re-run with `--yes` instead of `--dry-run`.
+
+### Troubleshooting updates
+
+| Symptom | Cause and fix |
+|---------|---------------|
+| Exit code `2`: `Release Hub Ed25519 public key is required` | No signing key. Pass `--hub-public-key` or export `FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64` (see [Obtain the Release Hub signing public key](#obtain-the-release-hub-signing-public-key-required)). |
+| `live_execute_not_enabled` (HTTP 403) | The web UI live update needs `fdai-hub` started with `FDAI_BOOTSTRAP_EXECUTE=1`. Restart it, or run the returned CLI command. |
+| `catalog_trust_not_configured` (HTTP 409) | Catalog trust / public key not configured in the Hub. Configure it under Release Hub connection / catalog trust, or use the CLI with `--hub-public-key`. |
+| `Lifecycle Agent detected` (exit code `3`) | A Lifecycle Agent reconciles this resource group and may overwrite manual updates. Promote the release through Lifecycle Hub, or pass `--override-lifecycle-agent` if you intend to update manually. |
+| `transient_in_progress`, `update_already_running`, or "another operation in progress" | Another update or Azure operation is still running. Wait for it to finish (watch the running job in the panel or `az containerapp revision list`), then resume or retry the update. |
+
+## Upgrading `fdai-hub` itself
+
+`fdai-hub` has no self-update command. Re-run the installer to replace the binary in place; it
+installs atomically and verifies the SHA-256 of every binary:
+
+```bash
+curl -fsSL https://hub.msfdai.com/install | sh -s -- --tool fdai-hub --dir "$HOME/.local/bin"
+command -v fdai-hub
+```
+
+Stop any running `fdai-hub start` process first and start it again after the upgrade. For a source
+checkout, `git pull` and re-run `make lifecycle-hub-up`.
+
+### Verify the installer before running it
+
+The installer (`/install`, also served as `/install.sh`) is a shell script; the Release Hub does
+not publish a separate checksum for the script itself. Prefer download, inspect, then run:
+
+```bash
+curl --proto '=https' --tlsv1.2 -fsSL https://hub.msfdai.com/install -o fdai-install.sh
+less fdai-install.sh
+
+# Optional: also verify the Ed25519 signature of the download manifest
+curl --proto '=https' --tlsv1.2 -fsSL https://hub.msfdai.com/v1/catalog/public-key \
+  | jq -r '.public_key_pem' > release-hub-ed25519.pem
+sh fdai-install.sh --tool fdai-hub --dir "$HOME/.local/bin" --public-key release-hub-ed25519.pem
+```
+
+For each binary the installer checks the `X-FDAI-SHA256` response header against
+`/v1/downloads/checksums.txt` and the downloaded file's SHA-256, and with `--public-key` it also
+verifies the signed `/v1/downloads/manifest.sig`. To verify a binary by hand:
+
+```bash
+TARGET=linux-x86_64   # or linux-aarch64, darwin-x86_64, darwin-aarch64
+curl --proto '=https' --tlsv1.2 -fsSL https://hub.msfdai.com/v1/downloads/checksums.txt -o checksums.txt
+curl --proto '=https' --tlsv1.2 -fsSL "https://hub.msfdai.com/v1/downloads/fdai-hub/${TARGET}" -o fdai-hub
+grep " fdai-hub-${TARGET}\$" checksums.txt
+sha256sum fdai-hub
+```
+
+## Uninstall and cleanup
+
+```bash
+# 1. Stop fdai-hub, then remove the binary
+rm -f "$HOME/.local/bin/fdai-hub"
+
+# 2. Remove local Hub state (bootstrap checkpoint, update snapshots)
+rm -rf "$HOME/.fdai"            # or "$XDG_STATE_HOME/fdai" when XDG_STATE_HOME is set
+
+# 3. Remove the Hub state and signing key in the directory where you ran `fdai-hub start`
+rm -rf ./.fdai                  # lifecycle-hub-state.json, lifecycle-hub-ed25519.pkcs8
+```
+
+`FDAI_LIFECYCLE_HUB_STATE_PATH` and `FDAI_LIFECYCLE_HUB_KEY_FILE` override the state and key
+locations; remove those files if you set them.
+
+To remove the deployed FDAI Console from Azure, delete its resource group:
+
+```bash
+az group delete --name <resource-group>
+```
+
+> **Warning:** `az group delete` permanently deletes **every** resource in the group, including
+> the PostgreSQL database and its data, Key Vault secrets, and ACR images. Confirm the group holds
+> only FDAI resources and that you have the backups you need. Key Vault soft-delete may keep the
+> vault name reserved until it is purged.
 
 ## Common options & environment variables
 

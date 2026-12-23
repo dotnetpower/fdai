@@ -2,8 +2,8 @@
 title: Lifecycle Hub 시작하기
 description: 로컬 PC, SSH/Bastion 터널을 통한 Azure Linux VM, 또는 Azure 상시 서비스로 FDAI Lifecycle Hub를 설치하고 실행합니다.
 translation_of: lifecycle-hub-get-started.md
-translation_source_sha: 31b563240a368e7da53443d6dac2b09e59b4b7db
-translation_revised: 2026-12-23
+translation_source_sha: 1177b662f438213dad17be4a202cffbfbc62611e
+translation_revised: 2026-12-24
 ---
 
 # Lifecycle Hub 시작하기
@@ -45,7 +45,7 @@ FDAI Lifecycle Hub(`fdai-hub`)는 Pure-Rust 기반의 FDAI 설치기이자 플�
 
 Azure 인프라 배포와 실시간 FDAI 관측을 위해 대상 구독에 아래 두 그룹의 Azure 리소스 공급자(Resource Provider)가 등록되어 있어야 합니다. 로그인한 계정에 구독 단위 공급자 등록 권한이 없는 경우(예: 리소스 그룹 범위 `Contributor`), 구독 `Contributor` 또는 `Owner` 권한 계정으로 설치 전에 미리 등록하세요:
 
-**1. 핵심 배포 리소스 공급자 (11개)** — FDAI Console 및 상시 Lifecycle Hub 인프라 프로비저닝에 필요:
+**1. 핵심 배포 리소스 공급자 (11개)** - FDAI Console 및 상시 Lifecycle Hub 인프라 프로비저닝에 필요:
 
 | 리소스 공급자 | 용도 |
 |---------------|------|
@@ -61,7 +61,7 @@ Azure 인프라 배포와 실시간 FDAI 관측을 위해 대상 구독에 아�
 | `Microsoft.CognitiveServices` | Azure OpenAI / AI 서비스 연동 |
 | `Microsoft.Authorization` | Azure RBAC 역할 할당 및 정책 점검 |
 
-**2. 실시간 탐색 및 보안/운영 현황 리소스 공급자 (7개)** — FDAI 실시간 인벤토리, 보안, 비용, 규정 준수 관측에 필요:
+**2. 실시간 탐색 및 보안/운영 현황 리소스 공급자 (7개)** - FDAI 실시간 인벤토리, 보안, 비용, 규정 준수 관측에 필요:
 
 | 리소스 공급자 | 용도 |
 |---------------|------|
@@ -328,25 +328,220 @@ az containerapp ingress access-restriction set -g <resource-group> -n <console-a
 
 ## 배포 완료 후 `hub.msfdai.com` 최신 버전으로 콘솔 업데이트
 
-Lifecycle Hub로 FDAI 관리 콘솔(ACA 또는 AKS)을 배포한 뒤에는 단일 바이너리 `fdai-hub` 또는
-저장소 스크립트를 실행해 `https://hub.msfdai.com`의 최신 게시(미회수) 릴리스로 직접
-업데이트할 수 있습니다.
+Lifecycle Hub로 FDAI 관리 콘솔(ACA 또는 AKS)을 배포한 뒤에는 단일 바이너리 `fdai-hub`,
+저장소 스크립트, 또는 Lifecycle Hub 웹 UI를 사용해 `https://hub.msfdai.com`의 최신 게시(미회수)
+릴리스로 직접 업데이트할 수 있습니다.
+
+### Release Hub 서명 공개 키 확보 (필수)
+
+업데이트 도구는 Release Hub 카탈로그의 Ed25519 서명을 검증하며 **실패 시 차단(fail-closed)**
+방식으로 동작합니다. 반드시 `--hub-public-key <path-or-base64>`를 지정하거나
+`FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64`를 export해야 합니다. 키가 없으면 스크립트는
+`Release Hub Ed25519 public key is required` 메시지를 출력하고 Azure를 변경하기 전에 종료 코드
+`2`로 종료합니다.
+
+Release Hub는 `GET /v1/catalog/public-key`에서 공개 키를 JSON으로 제공합니다. 응답에는 `key_id`,
+`algorithm`(`Ed25519`), `public_key_b64`(32바이트 원시 키의 base64), `public_key_pem`이 포함됩니다.
 
 ```bash
-# 드라이런: 현재 버전과 hub.msfdai.com 최신 릴리스 diff 확인 (Azure 변경 없음)
-fdai-hub update-console --resource-group <resource-group> --dry-run
+# Fetch the Release Hub public key (base64 form for --hub-public-key)
+curl --proto '=https' --tlsv1.2 -fsSL https://hub.msfdai.com/v1/catalog/public-key \
+  | jq -r '.key_id, .public_key_b64'
 
-# 전체 스택 업데이트 적용 (fdai-pg-migrator + core -> operator -> console-v1)
-fdai-hub update-console --resource-group <resource-group> --yes
+# Export it for update-console
+export FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64="$(curl --proto '=https' --tlsv1.2 -fsSL \
+  https://hub.msfdai.com/v1/catalog/public-key | jq -r '.public_key_b64')"
 
-# 단일 컴포넌트만 업데이트(예: console-v1) 또는 고객 ACR import 없는 직접 익명 pull
-fdai-hub update-console --resource-group <resource-group> --only console-v1 --yes
-fdai-hub update-console --resource-group <resource-group> --direct-pull --yes
+# Or save the PEM form to a file (also accepted by --hub-public-key and by the installer --public-key)
+curl --proto '=https' --tlsv1.2 -fsSL https://hub.msfdai.com/v1/catalog/public-key \
+  | jq -r '.public_key_pem' > release-hub-ed25519.pem
+```
+
+신뢰하려는 원본에서 키를 직접 받아오는 방식은 최초 사용 시 신뢰(trust-on-first-use)에 해당합니다.
+출력된 `key_id`를 FDAI 릴리스 담당자가 별도 경로로 전달한 값과 비교하고, 업데이트할 때마다 다시
+받지 말고 한 번 고정(pin)해서 사용하세요.
+
+`--allow-unsigned`(또는 `FDAI_ALLOW_UNSIGNED_UPDATE_CATALOG=1`)는 서명 검증을 건너뛰고 서명되지
+않은 `/v1/catalog/export`를 읽습니다. **실습(lab) 환경에서만** 사용하고, 고객 또는 운영 설치에는
+절대 사용하지 마세요.
+
+### CLI로 업데이트 (`fdai-hub update-console`)
+
+```bash
+# Dry-run: inspect current vs latest hub.msfdai.com release (0 Azure changes)
+fdai-hub update-console --resource-group <resource-group> \
+  --hub-public-key "$FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64" --dry-run
+
+# Apply full stack update (fdai-pg-migrator + core -> operator -> console-v1)
+fdai-hub update-console --resource-group <resource-group> \
+  --hub-public-key "$FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64" --yes
+
+# Update only a single component (e.g., console-v1) or pull anonymously without customer ACR import
+fdai-hub update-console --resource-group <resource-group> \
+  --hub-public-key ./release-hub-ed25519.pem --only console-v1 --yes
+fdai-hub update-console --resource-group <resource-group> \
+  --hub-public-key ./release-hub-ed25519.pem --direct-pull --yes
 ```
 
 저장소 체크아웃에서는 `scripts/deployment/azure/update-console-azure.sh`가 동일한 플래그를
-지원합니다. 추후 엄격한 Ed25519 카탈로그 서명 검증을 켜려면 `--hub-public-key <path-or-b64>`
-(또는 `FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64`)를 함께 지정하세요.
+지원합니다. 스크립트는 `fdai-hub` 도우미로 서명된 카탈로그를 검증하므로, 스크립트를 직접 실행할 때는
+`fdai-hub`가 `PATH`에 있어야 합니다(또는 `FDAI_ENROLLMENT_HELPER` 지정). 그렇지 않으면 서명되지 않은
+카탈로그로 대체하지 않고 실행을 거부합니다. `fdai-hub update-console`은 자기 자신을 도우미로
+지정합니다.
+
+### `update-console` 플래그
+
+| 플래그 | 기본값 | 설명 |
+|--------|--------|------|
+| `--resource-group`, `-g` | 필수 | FDAI Console 설치가 있는 기존 리소스 그룹. |
+| `--hub-public-key <path-or-base64>` | `FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64` | Release Hub Ed25519 키(base64, 원시 키 파일 또는 PEM 파일). `--allow-unsigned`가 아니면 필수. |
+| `--allow-unsigned` | 꺼짐 | 실습 전용: 카탈로그 서명 검증 건너뛰기. |
+| `--subscription`, `-s` | 현재 `az` 구독 | 모든 ARM 조회/변경을 이 구독으로 한정합니다. Azure CLI 전역 기본 구독은 바꾸지 않습니다. |
+| `--runtime`, `-r` | `auto` | `auto`, `aca`, `aks` 중 하나. `auto`는 설치된 런타임을 자동 감지합니다. |
+| `--hub-url` | `FDAI_RELEASE_HUB_URL` 또는 `https://hub.msfdai.com` | Release Hub HTTPS 원본. |
+| `--channel` | `FDAI_RELEASE_CHANNEL` 또는 `RELEASE` | `RELEASE`, `RELEASE_CANDIDATE`, `DEV`, `all`. `DEV`는 `--allow-dev`도 필요합니다. |
+| `--version` | 최신 적격 릴리스 | 대상 릴리스(정규 SemVer, 예: `0.5.7`). |
+| `--only <list>` | 전체 컴포넌트 | `core-control-plane`, `operator-service`, `console-v1` 중 쉼표로 구분한 일부. 항상 core -> operator -> console 순서로 적용됩니다. |
+| `--acr-name <name>` | 자동 감지 | digest 고정 이미지를 가져올 대상 고객 ACR(소문자 영숫자 5-50자). 자동 감지를 대신합니다. |
+| `--direct-pull` | 꺼짐 | 고객 ACR로 import하지 않고 원본 레지스트리에서 익명으로 pull합니다. |
+| `--skip-migrations` | 꺼짐 | `fdai-pg-migrator` DB 마이그레이션 단계를 건너뜁니다. |
+| `--no-verify-live` | 꺼짐 | 배포 후 ACA 콘솔의 외부 HTTPS `/healthz`, `/readyz` 확인을 건너뜁니다. ARM 재조회 검증은 계속 수행합니다. |
+| `--allow-rollback` | 꺼짐 | 현재보다 오래된 대상 릴리스(다운그레이드)를 허용합니다. |
+| `--override-lifecycle-agent` | 꺼짐 | Lifecycle Agent가 관리하는 리소스 그룹이어도 계속 진행합니다. |
+| `--dry-run` | 꺼짐 | 업데이트 계획만 출력하고 Azure를 변경하지 않은 채 종료합니다. |
+| `--yes`, `-y` | 꺼짐 | 확인 질문을 생략합니다. 비대화형 셸에서는 필수입니다(없으면 종료 코드 `2`). |
+
+기타 플래그: `--allow-dev`, `--ca-console-name`, `--ca-operator-name`, `--ca-core-name`,
+`--aks-cluster`, `--k8s-namespace`(기본값 `fdai`). 전체 사용법은 `fdai-hub update-console --help`로
+확인하세요. 종료 코드: `0` 성공, 변경 없음 또는 dry-run, `1` 업데이트 실패(자동 롤백 후), `2` 잘못된
+입력, 공개 키 누락 또는 `--yes` 없는 비대화형 실행, `3` `--allow-rollback` 없는 다운그레이드 또는
+Lifecycle Agent 감지.
+
+### 웹에서 업데이트: 직접 업데이트 패널
+
+1. **Deploy** > **기존 FDAI 업데이트**를 연 뒤 Azure 직접 업데이트 패널
+   (**기존 Azure 설치 환경 (ACA · AKS 직접 업데이트)**)로 이동합니다.
+2. **Azure 구독에서 기존 설치 검색**을 눌러 기존 FDAI 설치를 찾거나, 리소스 그룹 이름을 직접
+   입력합니다.
+3. 채널, 버전, 컴포넌트를 선택한 뒤 **사전 점검 (Dry-Run)**을 누릅니다. 실제 업데이트 전에 반드시
+   dry-run을 먼저 실행해야 합니다.
+4. 계획을 검토한 뒤 **이 계획대로 업데이트 실행**을 누릅니다. 실제 실행은 검토한 dry-run과 정확히
+   같은 매개변수를 다시 사용하며, 확인을 위해 리소스 그룹 이름을 직접 입력해야 합니다.
+
+웹 UI에서 실제 업데이트를 실행하려면 `fdai-hub`를 `FDAI_BOOTSTRAP_EXECUTE=1`로 시작해야 합니다
+(예: `FDAI_BOOTSTRAP_EXECUTE=1 fdai-hub start`). 이 설정이 없으면 dry-run만 허용되며, Hub는
+`live_execute_not_enabled`와 함께 동일한 CLI 명령을 반환합니다.
+
+- **취소:** 취소 시 현재 단계 이름을 보여 주며 확인을 요청합니다. 마이그레이션이 중간에 끊기지 않도록
+  DB 마이그레이션 단계에서는 취소할 수 없습니다.
+- **상태 조회:** Hub에 연결할 수 없으면 조회 간격을 점차 늘리고, 연결이 복구될 때까지 패널에
+  "status unavailable since ..."(상태 확인 불가 시작 시각)를 표시합니다.
+- **409 `catalog_trust_not_configured`:** Hub에 신뢰하는 Release Hub 공개 키가 없습니다.
+  **Release Hub 연결** / **Release Hub · 신뢰** 화면에서 카탈로그 신뢰를 설정하거나, CLI에서
+  `--hub-public-key`를 사용하세요.
+
+### 업데이트 롤백
+
+업데이트가 실패하면 자동으로 롤백됩니다. 의도적으로 이전 상태로 되돌리려면, 업데이트 도구가
+`~/.fdai/update-snapshots/`에 기록한 업데이트 전 이미지 스냅샷을 다음과 같이 복원합니다.
+
+```bash
+ls ~/.fdai/update-snapshots/
+scripts/deployment/azure/update-console-azure.sh --rollback <snapshot>
+```
+
+`--rollback`은 업데이트 전 스냅샷에 기록된 워크로드 이미지를 복원합니다. 스냅샷은 워크로드 이미지만
+다루며, 확장 우선(expand-first) DB 마이그레이션은 되돌리지 않습니다.
+
+### 이전 릴리스로 다운그레이드
+
+업데이트 도구는 현재보다 오래된 대상 릴리스를 거부합니다(종료 코드 `3`). 의도적으로
+다운그레이드하려면 버전을 지정하고 `--allow-rollback`을 함께 전달하세요.
+
+```bash
+fdai-hub update-console --resource-group <resource-group> \
+  --hub-public-key "$FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64" \
+  --version <older-semver> --allow-rollback --dry-run
+```
+
+dry-run 결과를 검토한 뒤 `--dry-run` 대신 `--yes`로 다시 실행합니다.
+
+### 업데이트 문제 해결
+
+| 증상 | 원인 및 해결 |
+|------|--------------|
+| 종료 코드 `2`: `Release Hub Ed25519 public key is required` | 서명 키가 없습니다. `--hub-public-key`를 지정하거나 `FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64`를 export하세요([Release Hub 서명 공개 키 확보](#release-hub-서명-공개-키-확보-필수) 참고). |
+| `live_execute_not_enabled` (HTTP 403) | 웹 UI 실제 업데이트에는 `FDAI_BOOTSTRAP_EXECUTE=1`로 시작한 `fdai-hub`가 필요합니다. 다시 시작하거나 반환된 CLI 명령을 실행하세요. |
+| `catalog_trust_not_configured` (HTTP 409) | Hub에 카탈로그 신뢰/공개 키가 설정되지 않았습니다. Release Hub 연결 / 카탈로그 신뢰에서 설정하거나 CLI에서 `--hub-public-key`를 사용하세요. |
+| `Lifecycle Agent detected` (종료 코드 `3`) | Lifecycle Agent가 이 리소스 그룹을 조정(reconcile)하고 있어 수동 업데이트를 덮어쓸 수 있습니다. Lifecycle Hub로 릴리스를 승격하거나, 수동 업데이트가 의도된 경우 `--override-lifecycle-agent`를 지정하세요. |
+| `transient_in_progress`, `update_already_running` 또는 "another operation in progress" | 다른 업데이트나 Azure 작업이 아직 실행 중입니다. 해당 작업이 끝날 때까지 기다린 뒤(패널의 실행 중 작업 또는 `az containerapp revision list`로 확인) 업데이트를 재개하거나 다시 시도하세요. |
+
+## `fdai-hub` 자체 업그레이드
+
+`fdai-hub`에는 자체 업데이트 명령이 없습니다. 설치 스크립트를 다시 실행하면 바이너리를 제자리에서
+교체합니다. 설치는 원자적으로 이루어지며 모든 바이너리의 SHA-256을 검증합니다.
+
+```bash
+curl -fsSL https://hub.msfdai.com/install | sh -s -- --tool fdai-hub --dir "$HOME/.local/bin"
+command -v fdai-hub
+```
+
+실행 중인 `fdai-hub start` 프로세스를 먼저 중지하고, 업그레이드 후 다시 시작하세요. 소스 체크아웃을
+사용하는 경우 `git pull` 후 `make lifecycle-hub-up`을 다시 실행합니다.
+
+### 실행 전 설치 스크립트 검증
+
+설치 스크립트(`/install`, `/install.sh`로도 제공)는 셸 스크립트이며, Release Hub는 스크립트 자체에
+대한 별도 체크섬을 게시하지 않습니다. 내려받아 내용을 확인한 뒤 실행하는 방식을 권장합니다.
+
+```bash
+curl --proto '=https' --tlsv1.2 -fsSL https://hub.msfdai.com/install -o fdai-install.sh
+less fdai-install.sh
+
+# Optional: also verify the Ed25519 signature of the download manifest
+curl --proto '=https' --tlsv1.2 -fsSL https://hub.msfdai.com/v1/catalog/public-key \
+  | jq -r '.public_key_pem' > release-hub-ed25519.pem
+sh fdai-install.sh --tool fdai-hub --dir "$HOME/.local/bin" --public-key release-hub-ed25519.pem
+```
+
+설치 스크립트는 바이너리마다 `X-FDAI-SHA256` 응답 헤더를 `/v1/downloads/checksums.txt` 및 내려받은
+파일의 SHA-256과 비교하고, `--public-key`를 지정하면 서명된 `/v1/downloads/manifest.sig`도
+검증합니다. 바이너리를 직접 검증하려면 다음과 같이 합니다.
+
+```bash
+TARGET=linux-x86_64   # or linux-aarch64, darwin-x86_64, darwin-aarch64
+curl --proto '=https' --tlsv1.2 -fsSL https://hub.msfdai.com/v1/downloads/checksums.txt -o checksums.txt
+curl --proto '=https' --tlsv1.2 -fsSL "https://hub.msfdai.com/v1/downloads/fdai-hub/${TARGET}" -o fdai-hub
+grep " fdai-hub-${TARGET}\$" checksums.txt
+sha256sum fdai-hub
+```
+
+## 제거 및 정리
+
+```bash
+# 1. Stop fdai-hub, then remove the binary
+rm -f "$HOME/.local/bin/fdai-hub"
+
+# 2. Remove local Hub state (bootstrap checkpoint, update snapshots)
+rm -rf "$HOME/.fdai"            # or "$XDG_STATE_HOME/fdai" when XDG_STATE_HOME is set
+
+# 3. Remove the Hub state and signing key in the directory where you ran `fdai-hub start`
+rm -rf ./.fdai                  # lifecycle-hub-state.json, lifecycle-hub-ed25519.pkcs8
+```
+
+`FDAI_LIFECYCLE_HUB_STATE_PATH`와 `FDAI_LIFECYCLE_HUB_KEY_FILE`로 상태 파일과 키 파일 위치를 바꿨다면
+해당 파일도 삭제하세요.
+
+Azure에 배포한 FDAI Console을 제거하려면 해당 리소스 그룹을 삭제합니다.
+
+```bash
+az group delete --name <resource-group>
+```
+
+> **경고:** `az group delete`는 PostgreSQL 데이터베이스와 데이터, Key Vault 비밀, ACR 이미지를 포함해
+> 그룹 안의 **모든** 리소스를 영구 삭제합니다. 그룹에 FDAI 리소스만 있는지, 필요한 백업이 있는지
+> 먼저 확인하세요. Key Vault 일시 삭제(soft-delete) 때문에 영구 삭제(purge) 전까지 볼트 이름이
+> 예약된 상태로 남을 수 있습니다.
 
 ## 주요 옵션 및 환경 변수
 

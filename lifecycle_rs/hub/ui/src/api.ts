@@ -579,11 +579,31 @@ export class HubApiError extends Error {
   }
 }
 
+/** Dispatched on `window` whenever a Hub API call is rejected with 401 or 403. */
+export const HUB_AUTH_REQUIRED_EVENT = "fdai-hub-auth-required";
+
+let defaultRequestTimeoutMs = 15_000;
+
+/** Configure the timeout applied to API calls that do not pass their own `signal`. */
+export function setDefaultRequestTimeout(ms: number): void {
+  if (Number.isFinite(ms) && ms > 0) defaultRequestTimeoutMs = ms;
+}
+
+export function getDefaultRequestTimeout(): number {
+  return defaultRequestTimeoutMs;
+}
+
+function notifyAuthRequired(status: number, reasonCode: string): void {
+  if (status !== 401 && status !== 403) return;
+  if (typeof window === "undefined" || typeof window.dispatchEvent !== "function") return;
+  window.dispatchEvent(new CustomEvent(HUB_AUTH_REQUIRED_EVENT, { detail: { status, reasonCode } }));
+}
+
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const signal = init?.signal;
-  signal?.throwIfAborted();
-  const pending = fetchJson<T>(path, init);
-  if (!signal) return pending;
+  // Every API call is bounded: callers without their own signal get the default timeout.
+  const signal = init?.signal ?? AbortSignal.timeout(defaultRequestTimeoutMs);
+  signal.throwIfAborted();
+  const pending = fetchJson<T>(path, { ...init, signal });
   return new Promise<T>((resolve, reject) => {
     const aborted = () => reject(signal.reason);
     signal.addEventListener("abort", aborted, { once: true });
@@ -601,7 +621,9 @@ async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
     const body = (await response.json().catch(() => ({ error: response.statusText }))) as {
       error?: string;
     };
-    throw new HubApiError(response.status, body.error ?? "unknown_error");
+    const reasonCode = body.error ?? "unknown_error";
+    notifyAuthRequired(response.status, reasonCode);
+    throw new HubApiError(response.status, reasonCode);
   }
   return (await response.json()) as T;
 }

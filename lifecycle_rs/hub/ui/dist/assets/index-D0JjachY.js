@@ -1,0 +1,1050 @@
+const e=`<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>FDAI Setup Wizard · Lifecycle Hub</title>
+  <link rel="icon" type="image/svg+xml" href="/brand/fdai-favicon.svg">
+  <link rel="stylesheet" href="/setup/setup.css">
+  <script src="/setup/setup.js" defer><\/script>
+</head>
+<body class="setup-wizard-root" data-setup-standalone="true">
+  <a class="skip-link" href="#main" data-i18n="skip">Skip to setup</a>
+  <header class="masthead">
+    <div class="brand-wrap">
+      <a href="/deploy" class="back-deploy-link" data-i18n="backToDeploy">← Deploy &amp; Connect</a>
+      <a href="/installations" class="back-hub-link" data-i18n="backToHub">Installations</a>
+      <img class="brand-logo" src="/brand/fdai-logo.png" alt="FDAI" width="24" height="24">
+      <div class="brand-stack">
+        <span class="brand-row">
+          <strong class="brand">FDAI</strong>
+          <span class="brand-sep" aria-hidden="true">/</span>
+          <span>Lifecycle Hub</span>
+        </span>
+        <span class="local-label" data-i18n="local">Local setup</span>
+      </div>
+      <span id="header-arch-tag" class="meta-tag">ACA · Self-hosted PG (ACA)</span>
+      <span id="header-hub-version" class="meta-tag mono-id" hidden></span>
+    </div>
+    <div class="masthead-controls">
+      <div id="operator-pill" class="account-pill" hidden>
+        <span id="operator-user"></span>
+        <span id="operator-avatar" class="account-avatar" aria-hidden="true">AZ</span>
+      </div>
+      <button id="theme-toggle" type="button" class="quiet" aria-label="Switch color theme">Dark</button>
+      <label class="locale-label" for="locale"><span class="locale-text" data-i18n="language">Language</span>
+        <select id="locale"><option value="en">English</option><option value="ko">한국어</option></select>
+      </label>
+    </div>
+  </header>
+  <main id="main" class="wizard">
+    <div class="wizard-header">
+      <div class="page-heading">
+        <p class="eyebrow" data-i18n="eyebrow">INSTALLATION</p>
+        <h1 data-i18n="title">FDAI Setup Wizard</h1>
+        <p class="lead" data-i18n="intro">Connect Azure, choose ACA or AKS, and deploy FDAI Console with reviewed launcher defaults.</p>
+        <p class="muted" data-i18n="standalone">This local Hub starts without an FDAI Runtime or PostgreSQL.</p>
+      </div>
+      <div class="wizard-header-actions">
+        <button id="open-support-log" type="button" class="quiet" data-i18n="viewLogs">View logs</button>
+        <button id="refresh" type="button" class="quiet" data-i18n="refresh">Refresh status</button>
+      </div>
+    </div>
+    <p id="notice" role="alert" hidden></p>
+    <div class="wizard-layout" id="wizard-layout" data-active-step="1" data-step-dir="forward">
+      <aside class="step-rail" aria-label="Setup steps" data-i18n-aria-label="setupStepsAria">
+        <div class="step-rail-inner">
+        <ol id="stepper" class="stepper" aria-label="Setup steps" data-i18n-aria-label="setupStepsAria">
+          <li id="step-1" class="step-item" data-state="active" data-step="1">
+            <button type="button" class="step-trigger" data-target-step="1">
+              <span class="step-badge">1</span>
+              <span class="step-label" data-i18n="stepConnect">Connect Azure</span>
+            </button>
+          </li>
+          <li id="step-2" class="step-item" data-state="pending" data-step="2">
+            <button type="button" class="step-trigger" data-target-step="2">
+              <span class="step-badge">2</span>
+              <span class="step-label" data-i18n="stepTarget">Choose target</span>
+            </button>
+          </li>
+          <li id="step-3" class="step-item" data-state="pending" data-step="3">
+            <button type="button" class="step-trigger" data-target-step="3">
+              <span class="step-badge">3</span>
+              <span class="step-label" data-i18n="stepReview">Review &amp; apply</span>
+            </button>
+          </li>
+          <li id="step-4" class="step-item" data-state="pending" data-step="4">
+            <button type="button" class="step-trigger" data-target-step="4">
+              <span class="step-badge">4</span>
+              <span class="step-label" data-i18n="stepReady">Ready</span>
+            </button>
+          </li>
+        </ol>
+        </div>
+      </aside>
+      <div class="step-pane">
+        <div class="rail-summary-strip">
+          <button id="rail-summary-toggle" type="button" class="link-btn rail-summary-toggle" aria-expanded="false" aria-controls="rail-summary" aria-label="Show summary details" data-i18n-aria-label="showRailSummary"></button>
+          <dl id="rail-summary" class="rail-summary">
+            <div><dt data-i18n="railRuntime">Runtime</dt><dd id="rail-runtime-val">ACA</dd></div>
+            <div><dt data-i18n="railSubscription">Subscription</dt><dd id="rail-subscription-val">Not connected</dd></div>
+            <div><dt data-i18n="railResourceGroup">Resource group</dt><dd id="rail-rg-val" class="mono-id">rg-fdai-aca-koreacentral</dd></div>
+            <div><dt data-i18n="railRegion">Region</dt><dd id="rail-region-val" class="mono-id">koreacentral</dd></div>
+            <div><dt data-i18n="railEdition">Edition</dt><dd id="rail-edition-val" class="mono-id">lite-observe-alert</dd></div>
+            <div><dt data-i18n="railArtifacts">Artifacts</dt><dd id="rail-artifact-val">Signed images</dd></div>
+          </dl>
+        </div>
+        <section id="status-section" class="status-section" aria-labelledby="status-heading">
+          <div class="section-heading">
+            <div class="status-heading-left">
+              <h2 id="status-heading" data-i18n="status">Installation status</h2>
+              <span id="phase" class="badge" data-i18n="connecting">Connecting</span>
+              <span id="live-heartbeat" class="live-heartbeat" hidden>
+                <span class="live-heartbeat-dot" aria-hidden="true"></span>
+                <span id="live-heartbeat-text"></span>
+              </span>
+            </div>
+            <span id="observed" class="muted"></span>
+          </div>
+          <div id="status-live" role="status" aria-live="polite" aria-atomic="true" aria-busy="true">
+            <p id="message" data-i18n="initializing">Opening your authenticated setup session...</p>
+            <p id="review-preapply-note" class="preapply-note" hidden data-i18n="reviewPreapplyNote">No Azure resources have been created or modified yet. Deployment starts only after you approve the plan below.</p>
+            <div id="skeleton" class="skeleton" aria-hidden="true"><span></span><span></span></div>
+          </div>
+          <div id="provision-progress" class="provision-progress" hidden>
+            <div class="deploy-summary-strip">
+              <div class="deploy-summary-left">
+                <div class="stage-progress-head">
+                  <span id="stage-live-spinner" class="live-spinner" aria-hidden="true" hidden></span>
+                  <strong id="stage-progress-label"></strong>
+                </div>
+                <span id="deploy-sub-meta" class="deploy-summary-meta"></span>
+              </div>
+              <div class="deploy-summary-right">
+                <strong id="stage-progress-percent">0.0%</strong>
+                <span id="fact-elapsed" class="deploy-time-sub"></span>
+              </div>
+            </div>
+            <div id="provision-meter" class="provision-meter" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+              <div id="stage-progress-fill" class="provision-meter-fill"></div>
+            </div>
+            <div class="provision-progress-facts">
+              <span id="fact-complete"></span>
+              <span id="fact-active"></span>
+              <span id="fact-queued"></span>
+            </div>
+          </div>
+          <dl id="request-meta" class="metadata" hidden>
+            <div><dt data-i18n="request">Request</dt><dd id="request-id" class="mono-id"></dd></div>
+            <div><dt data-i18n="action">Action</dt><dd id="action-name" class="mono-id"></dd></div>
+            <div id="error-row" hidden><dt data-i18n="errorCode">Error code</dt><dd id="error-code" class="mono-id"></dd></div>
+          </dl>
+        </section>
+        <section id="perm-strip" class="perm-strip" aria-labelledby="perm-heading">
+          <div class="perm-strip-bar">
+            <div class="perm-strip-summary">
+              <span id="perm-status-dot" class="perm-status-dot" aria-hidden="true"></span>
+              <strong id="perm-heading" class="check-badge" data-i18n="permRequired">Required Azure permissions</strong>
+              <span id="perm-summary-text" class="muted" data-i18n="permSummaryDefault">Subscription/RG Contributor or Owner, UAMI RBAC delegation, Entra ID Easy Auth app, and target-matrix Azure resource providers</span>
+            </div>
+            <button id="toggle-perm-btn" type="button" class="link-btn disclosure-btn" aria-expanded="false" aria-controls="perm-drawer" data-i18n="showPermDetails">Permission details</button>
+          </div>
+          <div id="perm-drawer" class="perm-drawer" hidden>
+            <div class="perm-row">
+              <span class="perm-row-title" data-i18n="permSubTitle">Subscription provisioning</span>
+              <span class="perm-row-desc" data-i18n="permSubDesc">Create/use target resource group, VNet, ACR, ACA/AKS, PostgreSQL, Storage, and Managed Identities (Subscription or RG-scoped Contributor/Owner)</span>
+              <span id="perm-sub-state" class="perm-row-status" data-i18n="permStateReady">Checked on preflight</span>
+            </div>
+            <div class="perm-row">
+              <span class="perm-row-title" data-i18n="permUamiTitle">Managed Identity RBAC delegation</span>
+              <span class="perm-row-desc" data-i18n="permUamiDesc">Assign AcrPull, Reader, and optional observability/OpenAI roles (Owner or User Access Admin; 1-time CLI handoff supported for Contributor)</span>
+              <span id="perm-uami-state" class="perm-row-status" data-i18n="permStateReady">Checked on preflight</span>
+            </div>
+            <div class="perm-row">
+              <span class="perm-row-title" data-i18n="permEntraTitle">Microsoft Entra ID Easy Auth app</span>
+              <span class="perm-row-desc" data-i18n="permEntraDesc">Create or reuse the Console Entra App Registration with Owner/Approver/Contributor/Reader App Roles (Entra handoff or pre-provisioned App ID supported)</span>
+              <span id="perm-entra-state" class="perm-row-status" data-i18n="permStateReady">Checked on preflight</span>
+            </div>
+            <div class="perm-row">
+              <span class="perm-row-title" data-i18n="permRpTitle">Azure Policy &amp; Resource Providers</span>
+              <span class="perm-row-desc" data-i18n="permRpDesc">No blocking Deny assignments; target-matrix Azure Resource Providers registered (auto-register button or 1-time Subscription Admin CLI supported)</span>
+              <span id="perm-rp-state" class="perm-row-status" data-i18n="permStateReady">Checked on preflight</span>
+            </div>
+          </div>
+        </section>
+        <div id="working-readonly-banner" class="working-readonly-banner" hidden>
+          <span class="live-heartbeat-dot" aria-hidden="true"></span>
+          <span id="working-readonly-text" data-i18n="workingReadonlyNotice">Deployment is actively running. You are viewing this step in read-only mode.</span>
+          <button id="working-return-btn" type="button" class="link-btn" data-i18n="workingReturnProgress">Return to live progress →</button>
+        </div>
+        <div class="workspace" id="wizard-workspace" data-step-view="1">
+          <div id="step-panel-1" class="step-panel" data-panel-step="1">
+            <section id="account-section" aria-labelledby="account-heading">
+              <div class="step-heading">
+                <span class="step-number" aria-hidden="true">1</span>
+                <h2 id="account-heading" data-i18n="account">Connect Azure</h2>
+                <span id="account-connected-badge" class="account-connected-badge" hidden data-i18n="accountConnectedBadge">Connected</span>
+              </div>
+              <div id="account-connected-banner" class="account-connected-banner" hidden>
+                <span class="account-connected-dot" aria-hidden="true"></span>
+                <span id="account-connected-detail" class="account-connected-detail"></span>
+              </div>
+              <div class="field auth-mode-field" id="auth-mode-field">
+                <span class="field-label" data-i18n="authModeLabel">Azure sign-in method (Deployment identity)</span>
+                <div class="segmented-cards auth-mode-cards" role="radiogroup" aria-label="Azure sign-in method" data-i18n-aria-label="authModeAria">
+                  <label class="seg-card is-selected" id="card-auth-user">
+                    <input type="radio" name="auth-mode" value="user" checked>
+                    <span class="seg-card-head">
+                      <strong data-i18n="authModeUserTitle">User Entra ID sign-in</strong>
+                      <span class="seg-card-tag" data-i18n="authModeUserTag">Recommended · Workstation</span>
+                    </span>
+                    <span class="seg-card-desc" data-i18n="authModeUserDesc">Sign in via browser or SSH device code. Your user account is automatically assigned as the initial FDAI Console Owner.</span>
+                  </label>
+                  <label class="seg-card" id="card-auth-uami">
+                    <input type="radio" name="auth-mode" value="uami">
+                    <span class="seg-card-head">
+                      <strong data-i18n="authModeUamiTitle">VM Managed Identity (UAMI)</strong>
+                      <span class="seg-card-tag seg-card-tag--muted" data-i18n="authModeUamiTag">Azure VM</span>
+                    </span>
+                    <span class="seg-card-desc" data-i18n="authModeUamiDesc">For Azure VMs where interactive az login is blocked. Machine identity handles Azure provisioning; specify a human Console Owner in Step 2.</span>
+                  </label>
+                </div>
+              </div>
+              <div id="uami-guidance-box" class="uami-guidance-box" hidden>
+                <strong data-i18n="uamiGuidanceTitle">UAMI vs. User Entra ID checklist</strong>
+                <p class="hint" data-i18n="uamiGuidanceBody">VM Managed Identity is a machine identity for Azure resource deployment, not a human Entra ID login. In Step 2, enter an Initial Console Owner (Entra email or Object ID), and prepare either a pre-provisioned Entra App ID or a 1-time Entra admin CLI handoff.</p>
+                <div id="managed-identity-id-field" class="field compact-field" hidden>
+                  <label for="managed-identity-id" data-i18n="managedIdentityId">User-Assigned Managed Identity Client ID or Resource ID (optional)</label>
+                  <input id="managed-identity-id" name="managed_identity_id" maxlength="256" autocomplete="off" spellcheck="false" disabled aria-describedby="managed-identity-id-help">
+                  <p id="managed-identity-id-help" class="hint" data-i18n="managedIdentityIdHelp">Leave blank to use the VM's default Managed Identity, or paste the User-Assigned Managed Identity Client ID / Resource ID when multiple identities are attached.</p>
+                </div>
+              </div>
+              <p id="account-help" class="compact-help" data-i18n="loginHelp">Microsoft browser sign-in opens on this machine. The active Azure CLI subscription becomes the read-only deployment target.</p>
+              <div class="connect-grid">
+                <div class="button-row connect-actions">
+                  <button id="login" type="button" disabled data-i18n="login">Sign in to Azure</button>
+                  <button id="accounts" type="button" class="secondary" disabled data-i18n="accounts">Refresh active subscription</button>
+                </div>
+              </div>
+              <details class="signin-options">
+                <summary data-i18n="signInOptions">Sign-in options</summary>
+                <div class="field compact-field">
+                  <label for="tenant" data-i18n="tenant">Azure tenant ID or domain (optional)</label>
+                  <input id="tenant" name="tenant" pattern="[A-Za-z0-9._-]{1,128}" maxlength="128" autocomplete="off" spellcheck="false" disabled aria-describedby="tenant-help">
+                  <p id="tenant-help" class="hint" data-i18n="tenantHelp">Leave blank to use your active Azure CLI tenant.</p>
+                </div>
+                <label class="checkbox-option"><input id="device-code" type="checkbox" disabled><span data-i18n="deviceCode">Use device code sign-in for SSH or headless terminals.</span></label>
+                <label class="checkbox-option"><input id="managed-identity" type="checkbox" disabled><span data-i18n="managedIdentity">Sign in with VM Managed Identity (for VMs where interactive az login is blocked by policy).</span></label>
+              </details>
+            </section>
+          </div>
+          <div id="step-panel-2" class="step-panel" data-panel-step="2" hidden>
+            <form id="install-form">
+              <fieldset id="configuration-fields" disabled>
+                <legend class="step-heading"><span class="step-number" aria-hidden="true">2</span><span data-i18n="configure">Choose deployment target</span></legend>
+                <div class="field" id="install-target-field">
+                  <span class="field-label" data-i18n="installTargetLabel">What to deploy</span>
+                  <div class="segmented-cards" role="radiogroup" aria-label="Deployment target" data-i18n-aria-label="installTargetAria">
+                    <label class="seg-card is-selected" id="card-target-console">
+                      <input type="radio" name="install-target" value="console" checked>
+                      <span class="seg-card-head">
+                        <strong data-i18n="targetConsoleTitle">FDAI Management Console</strong>
+                        <span class="seg-card-tag" data-i18n="recommendedTag">Recommended</span>
+                      </span>
+                      <span class="seg-card-desc" data-i18n="targetConsoleDesc">Deploy the 3-service FDAI Console stack (ACA or AKS) with same-region PostgreSQL.</span>
+                    </label>
+                    <label class="seg-card" id="card-target-hub">
+                      <input type="radio" name="install-target" value="lifecycle-hub">
+                      <span class="seg-card-head">
+                        <strong data-i18n="targetHubTitle">Always-on Lifecycle Hub (ACA)</strong>
+                        <span class="seg-card-tag seg-card-tag--muted" data-i18n="targetHubTag">24/7 Fleet Hub</span>
+                      </span>
+                      <span class="seg-card-desc" data-i18n="targetHubDesc">Deploy fdai-hub as a managed Container App. Supports 2-phase Contributor + Entra Admin handoff.</span>
+                    </label>
+                  </div>
+                </div>
+                <div class="field" id="console-runtime-field">
+                  <span class="field-label" data-i18n="runtimePlatformLabel">Deployment runtime platform</span>
+                  <div class="segmented-cards" role="radiogroup" aria-label="Deployment runtime platform" data-i18n-aria-label="runtimePlatformAria">
+                    <label class="seg-card is-selected" id="card-runtime-aca">
+                      <input type="radio" name="runtime-platform" value="container-apps" checked>
+                      <span class="seg-card-head">
+                        <strong data-i18n="runtimeAcaTitle">ACA (Azure Container Apps)</strong>
+                        <span class="seg-card-tag" data-i18n="recommendedTag">Recommended</span>
+                      </span>
+                      <span class="seg-card-desc" data-i18n="runtimeAcaDesc">Managed Container Apps runtime without Kubernetes cluster operations. Keyless ACA remains observation-only.</span>
+                    </label>
+                    <label class="seg-card" id="card-runtime-aks">
+                      <input type="radio" name="runtime-platform" value="aks">
+                      <span class="seg-card-head">
+                        <strong data-i18n="runtimeAksTitle">AKS (Azure Kubernetes Service)</strong>
+                        <span class="seg-card-tag seg-card-tag--muted" data-i18n="managedTag">Kubernetes</span>
+                      </span>
+                      <span class="seg-card-desc" data-i18n="runtimeAksDesc">Kubernetes runtime with the full production baseline.</span>
+                    </label>
+                  </div>
+                </div>
+                <div class="field">
+                  <span class="field-label" data-i18n="databaseModeLabel">Same-region PostgreSQL hosting</span>
+                  <div class="segmented-cards" role="radiogroup" aria-label="Same-region PostgreSQL hosting" data-i18n-aria-label="databaseModeAria">
+                    <label class="seg-card" id="card-db-managed">
+                      <input type="radio" name="database-mode" value="managed">
+                      <span class="seg-card-head">
+                        <strong data-i18n="dbManagedTitle">Managed PostgreSQL Flexible Server</strong>
+                        <span class="seg-card-tag seg-card-tag--muted" data-i18n="dbManagedTag">AKS default</span>
+                      </span>
+                      <span class="seg-card-desc" data-i18n="dbManagedDesc">Azure PostgreSQL Flexible Server co-located in the same region (SSL, automated backups, PITR).</span>
+                    </label>
+                    <label class="seg-card is-selected" id="card-db-self-hosted">
+                      <input type="radio" name="database-mode" value="self-hosted" checked>
+                      <span class="seg-card-head">
+                        <strong data-i18n="dbSelfHostedTitle">Self-hosted PostgreSQL 16 (pgvector)</strong>
+                        <span class="seg-card-tag" data-i18n="selfHostedTag">ACA default</span>
+                      </span>
+                      <span class="seg-card-desc" data-i18n="dbSelfHostedDesc">AKS StatefulSet with Managed Disk PVC or ACA internal TCP container when Managed PG SKUs are restricted.</span>
+                    </label>
+                  </div>
+                </div>
+                <div id="org-prefix-card" class="org-prefix-card">
+                  <div class="org-prefix-head">
+                    <div class="org-prefix-title-wrap">
+                      <strong class="org-prefix-title" data-i18n="orgPrefixCardTitle">Organization (Prefix) &amp; Resource Naming</strong>
+                      <span id="org-prefix-mode-badge" class="rg-mode-badge" data-mode="auto" data-i18n="namingBadgeCaf">CAF Default</span>
+                    </div>
+                    <div class="naming-preset-group" role="group" aria-label="Naming presets" data-i18n-aria-label="namingPresetsAria">
+                      <button type="button" id="preset-caf" class="naming-preset-pill is-active" data-naming-preset="caf" data-i18n="namingPresetCaf">CAF Default</button>
+                      <button type="button" id="preset-org" class="naming-preset-pill" data-naming-preset="org" data-i18n="namingPresetOrg">Org Standard</button>
+                      <button type="button" id="preset-template" class="naming-preset-pill" data-naming-preset="template" data-i18n="namingPresetTemplate">Custom Template</button>
+                    </div>
+                  </div>
+                  <div class="org-prefix-inputs">
+                    <div class="field compact-field">
+                      <label class="field-label" for="naming-org" data-i18n="namingOrgLabel">Organization / Prefix</label>
+                      <input id="naming-org" type="text" maxlength="12" placeholder="acme" autocomplete="off" spellcheck="false">
+                    </div>
+                    <div class="field compact-field">
+                      <label class="field-label" for="naming-system" data-i18n="namingSystemLabel">System code</label>
+                      <input id="naming-system" type="text" maxlength="12" value="fdai" placeholder="fdai" autocomplete="off" spellcheck="false">
+                    </div>
+                    <div class="field compact-field">
+                      <label class="field-label" for="naming-env" data-i18n="namingEnvLabel">Environment (optional)</label>
+                      <input id="naming-env" type="text" maxlength="12" placeholder="prd / stg / dev" autocomplete="off" spellcheck="false">
+                    </div>
+                  </div>
+                  <div class="org-prefix-summary">
+                    <span id="org-prefix-live-summary" class="org-prefix-live-text mono-id"></span>
+                    <button id="open-naming-details-btn" type="button" class="link-btn" data-i18n="openNamingDetails">Templates &amp; all resource names ▾</button>
+                  </div>
+                </div>
+                <div class="field-grid">
+                  <div class="field" id="region-field">
+                    <label class="field-label" for="region" data-i18n="region">Azure region</label>
+                    <select id="region" name="region" aria-describedby="region-help">
+                      <option value="koreacentral" selected>koreacentral — Korea Central</option>
+                      <option value="koreasouth">koreasouth — Korea South</option>
+                      <option value="japaneast">japaneast — Japan East</option>
+                      <option value="japanwest">japanwest — Japan West</option>
+                      <option value="eastasia">eastasia — East Asia</option>
+                      <option value="southeastasia">southeastasia — Southeast Asia</option>
+                      <option value="eastus">eastus — East US</option>
+                      <option value="eastus2">eastus2 — East US 2</option>
+                      <option value="westus2">westus2 — West US 2</option>
+                      <option value="westus3">westus3 — West US 3</option>
+                      <option value="centralus">centralus — Central US</option>
+                      <option value="westeurope">westeurope — West Europe</option>
+                      <option value="northeurope">northeurope — North Europe</option>
+                      <option value="swedencentral">swedencentral — Sweden Central</option>
+                      <option value="uksouth">uksouth — UK South</option>
+                      <option value="australiaeast">australiaeast — Australia East</option>
+                    </select>
+                    <p id="region-help" class="hint" data-i18n="regionSelectHelp">Azure region where compute, VNet, ACR, and PostgreSQL are co-located. Change regions if your subscription lacks SKU or networking quota.</p>
+                  </div>
+                  <div class="field rg-field">
+                    <div class="rg-field-head">
+                      <label class="field-label" for="resource-group" data-i18n="resourceGroupLabel">Target resource group</label>
+                      <span id="rg-mode-badge" class="rg-mode-badge" data-mode="auto" data-i18n="rgModeAuto">Auto-created if absent</span>
+                      <button id="rg-reset-btn" type="button" class="link-btn rg-reset-btn" hidden data-i18n="rgResetAuto">Reset default</button>
+                    </div>
+                    <input id="resource-group" name="resource_group" type="text" maxlength="90" autocomplete="off" spellcheck="false" aria-describedby="rg-help">
+                    <p id="rg-help" class="hint" data-i18n="resourceGroupHelp">Auto-generated by default and created automatically if absent. Edit anytime to use a custom or existing resource group name.</p>
+                    <p id="rg-error" class="field-error" role="alert" hidden></p>
+                  </div>
+                  <div class="field" id="resource-tags-field">
+                    <label class="field-label" for="resource-tags" data-i18n="resourceTagsLabel">Azure resource tags (optional)</label>
+                    <input id="resource-tags" name="resource_tags" type="text" maxlength="1024" value="env=prd, service=fdai" placeholder="env=prd, service=fdai" autocomplete="off" spellcheck="false" aria-describedby="resource-tags-help">
+                    <p id="resource-tags-help" class="hint" data-i18n="resourceTagsHelp">Comma-separated key=value tags applied to the resource group and created Azure resources (required when Azure Policy enforces tags).</p>
+                    <div id="resource-tags-policy-hint" class="pf-action-row" hidden>
+                      <span id="resource-tags-policy-text" class="hint"></span>
+                      <button id="apply-policy-tags-btn" type="button" class="quiet pf-action-btn" data-i18n="applyDetectedTags">Prefill detected tags</button>
+                    </div>
+                    <p id="resource-tags-error" class="field-error" role="alert" hidden></p>
+                  </div>
+                  <div class="field" id="release-version-field">
+                    <label class="field-label" for="release-version-select" data-i18n="releaseVersionLabel">Release version</label>
+                    <select id="release-version-select" name="release_version">
+                      <option value="" data-i18n="releaseVersionLatest">Latest published (auto)</option>
+                    </select>
+                    <p id="release-version-help" class="hint" data-i18n="releaseVersionHelp">Defaults to the highest SemVer release on Release Hub. Select another version if needed.</p>
+                  </div>
+                  <div class="field rg-field" id="vnet-name-field">
+                    <div class="rg-field-head">
+                      <label class="field-label" for="vnet-name" data-i18n="vnetNameLabel">Target Virtual Network (VNet)</label>
+                      <span id="vnet-mode-badge" class="rg-mode-badge" data-mode="auto" data-i18n="vnetModeAuto">Auto-created</span>
+                      <button id="vnet-reset-btn" type="button" class="link-btn rg-reset-btn" hidden data-i18n="rgResetAuto">Reset default</button>
+                    </div>
+                    <input id="vnet-name" name="vnet_name" type="text" maxlength="64" autocomplete="off" spellcheck="false" aria-describedby="vnet-help">
+                    <p id="vnet-help" class="hint" data-i18n="vnetHelp">Auto-named from your organization prefix or Microsoft CAF. Edit to override, or set a custom private IPv4 CIDR (/16 to /25).</p>
+                  </div>
+                  <div class="field" id="vnet-cidr-field">
+                    <label class="field-label" for="vnet-cidr" data-i18n="vnetCidrLabel">VNet CIDR (optional)</label>
+                    <input id="vnet-cidr" name="vnet_cidr" type="text" maxlength="18" placeholder="10.42.0.0/24" autocomplete="off" spellcheck="false" aria-describedby="vnet-cidr-help">
+                    <p id="vnet-cidr-help" class="hint" data-i18n="vnetCidrHelp">Leave empty to auto-select a free /24, or enter a private IPv4 CIDR (/16 to /25).</p>
+                    <p id="vnet-error" class="field-error" role="alert" hidden></p>
+                  </div>
+                  <div class="field field--full" id="network-access-field">
+                    <label class="field-label" data-i18n="networkAccessLabel">Network isolation &amp; Private Endpoints</label>
+                    <div class="net-mode-grid" role="radiogroup" aria-label="Network isolation mode" data-i18n-aria-label="networkAccessAria">
+                      <label class="seg-card net-card is-selected">
+                        <input type="radio" name="network-access-mode" value="public" checked>
+                        <span class="seg-card-head"><strong data-i18n="netModePublicTitle">Public (default)</strong></span>
+                        <span class="seg-card-desc" data-i18n="netModePublicDesc">Standard quick setup. Only ACA self-hosted NFS storage uses a Private Endpoint.</span>
+                      </label>
+                      <label class="seg-card net-card">
+                        <input type="radio" name="network-access-mode" value="private-backends">
+                        <span class="seg-card-head"><strong data-i18n="netModePrivateBackendsTitle">Private Backends (PE)</strong></span>
+                        <span class="seg-card-desc" data-i18n="netModePrivateBackendsDesc">ACR Premium, PostgreSQL &amp; Storage via Private Endpoints (public access disabled); Console HTTPS + Easy Auth.</span>
+                      </label>
+                      <label class="seg-card net-card">
+                        <input type="radio" name="network-access-mode" value="full-private">
+                        <span class="seg-card-head"><strong data-i18n="netModeFullPrivateTitle">Full Private (Closed Network)</strong></span>
+                        <span class="seg-card-desc" data-i18n="netModeFullPrivateDesc">All backend PEs + Private Console Ingress (ACA internal-only / AKS private cluster). Requires VPN/Bastion/VNet.</span>
+                      </label>
+                    </div>
+                    <div id="private-network-options" class="private-net-panel" hidden>
+                      <p id="private-network-notice" class="hint private-net-notice" data-i18n="privateNetBackendsNotice">Enables ACR Premium SKU + Private Endpoints (ACR, PostgreSQL/Storage) and runs DB migrations inside the VNet.</p>
+                      <div class="private-net-grid">
+                        <div class="field">
+                          <label class="field-label" for="private-dns-mode" data-i18n="privateDnsModeLabel">Private DNS Zones</label>
+                          <select id="private-dns-mode" name="private_dns_mode">
+                            <option value="auto" data-i18n="privateDnsAuto">Auto-create in target resource group</option>
+                            <option value="existing" data-i18n="privateDnsExisting">Reuse existing central Private DNS RG</option>
+                          </select>
+                        </div>
+                        <div class="field" id="private-dns-rg-field" hidden>
+                          <label class="field-label" for="private-dns-rg" data-i18n="privateDnsRgLabel">Existing Private DNS resource group</label>
+                          <input id="private-dns-rg" name="private_dns_resource_group" type="text" maxlength="90" placeholder="rg-hub-dns-prod" autocomplete="off" spellcheck="false">
+                        </div>
+                        <div class="field" id="console-allowed-cidrs-field">
+                          <label class="field-label" for="console-allowed-cidrs" data-i18n="consoleAllowedCidrsLabel">Console HTTPS allowlist CIDRs (optional)</label>
+                          <input id="console-allowed-cidrs" name="console_allowed_cidrs" type="text" maxlength="256" placeholder="203.0.113.0/24, 198.51.100.10/32" autocomplete="off" spellcheck="false" aria-describedby="console-allowed-cidrs-help">
+                          <p id="console-allowed-cidrs-help" class="hint" data-i18n="consoleAllowedCidrsHelp">Leave empty unless strict IP allowlisting is required (Console is already protected by Entra ID). If set, enter your browser/office public egress IP — never a Jumpbox VM IP or private VNet CIDR, or outside browsers will see HTTP 403 RBAC: access denied.</p>
+                        </div>
+                      </div>
+                      <p id="private-net-error" class="field-error" role="alert" hidden></p>
+                    </div>
+                  </div>
+                  <div class="field field--full" id="console-edition-field">
+                    <label class="field-label" for="edition-select" data-i18n="editionLabel">Console Edition</label>
+                    <select id="edition-select" name="edition">
+                      <option value="lite-observe-alert" data-i18n="editionLite">Lite · Observe &amp; Alert (Free, watermark-free)</option>
+                      <option value="standard-sre" data-i18n="editionStandard">Standard SRE (Signed entitlement or Trial watermark)</option>
+                      <option value="full-enterprise" data-i18n="editionEnterprise">Full Enterprise (All 8 domains, signed entitlement)</option>
+                      <option value="role-sre-agent" data-i18n="editionRoleSre">Role: SRE Agent</option>
+                      <option value="role-change-management" data-i18n="editionRoleChange">Role: Change Management</option>
+                      <option value="role-security-watch" data-i18n="editionRoleSecurity">Role: Security Watch</option>
+                      <option value="role-finops-cost" data-i18n="editionRoleFinops">Role: FinOps &amp; Cost</option>
+                    </select>
+                    <p id="edition-entitlement-note" class="hint" data-i18n="editionLiteHint">Lite runs freely without a trial or watermark when all enabled panels stay inside the Lite allowlist.</p>
+                    <div class="stencil-upload-row" hidden>
+                      <label for="stencil-profile-file" class="muted" data-i18n="stencilFileLabel">Optional Stencil profile JSON (&lt;= 256 KiB):</label>
+                      <input id="stencil-profile-file" type="file" accept="application/json,.json">
+                      <span id="stencil-file-status" class="muted"></span>
+                    </div>
+                  </div>
+                  <div class="field field--full" id="console-entra-app-id-field">
+                    <label class="field-label" for="console-entra-app-id" data-i18n="consoleEntraAppIdLabel">Pre-provisioned Entra App ID (optional · for split-privilege customers)</label>
+                    <input id="console-entra-app-id" name="console_entra_app_id" type="text" maxlength="36" placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off" spellcheck="false" aria-describedby="console-entra-app-id-help">
+                    <p id="console-entra-app-id-help" class="hint" data-i18n="consoleEntraAppIdHelp">Leave empty to create/reuse the Entra Easy Auth app automatically. If your Entra administrator pre-created an app and added you as owner, paste its Application (client) ID here to avoid an Entra handoff pause.</p>
+                    <p id="console-entra-app-id-error" class="field-error" role="alert" hidden></p>
+                  </div>
+                  <div class="field field--full" id="console-owner-id-field">
+                    <label class="field-label" for="console-owner-id" data-i18n="consoleOwnerIdLabel">Initial Console Owner (Object ID or email · recommended for VM Managed Identity)</label>
+                    <input id="console-owner-id" name="console_owner_id" type="text" maxlength="128" placeholder="admin@contoso.com or 00000000-0000-0000-0000-000000000000" autocomplete="off" spellcheck="false" aria-describedby="console-owner-id-help">
+                    <p id="console-owner-id-help" class="hint" data-i18n="consoleOwnerIdHelp">Leave empty when signed in as a human user (assigned automatically). When deploying from a VM Managed Identity, enter the human operator's Entra Object ID (UUID) or email so the Console Owner App Role is assigned automatically without landing on Access Required.</p>
+                    <p id="console-owner-id-error" class="field-error" role="alert" hidden></p>
+                  </div>
+                </div>
+                <details id="naming-disclosure" class="setup-disclosure setup-disclosure--card">
+                  <summary>
+                    <span data-i18n="namingSectionTitle">Resource naming convention &amp; pre-creation name preview</span>
+                    <span id="naming-preview-count" class="disclosure-pill"></span>
+                  </summary>
+                  <div class="naming-builder">
+                    <div class="naming-mode-row">
+                      <label class="naming-mode-opt"><input type="radio" name="naming-mode" value="caf" checked> <span data-i18n="namingModeCaf">Standard CAF (default)</span></label>
+                      <label class="naming-mode-opt"><input type="radio" name="naming-mode" value="custom"> <span data-i18n="namingModeCustom">Custom organization pattern</span></label>
+                      <div class="naming-toolbar">
+                        <button id="naming-export-btn" type="button" class="quiet naming-tool-btn" data-i18n="namingExportBtn">Export JSON</button>
+                        <button id="naming-import-btn" type="button" class="quiet naming-tool-btn" data-i18n="namingImportBtn">Import JSON</button>
+                        <input id="naming-import-file" type="file" accept="application/json,.json" hidden>
+                        <button id="naming-reset-overrides" type="button" class="link-btn" hidden data-i18n="namingResetOverrides">Reset manual edits</button>
+                      </div>
+                    </div>
+                    <p class="hint" data-i18n="namingPatternHint">Default enterprise pattern: [org]-[system]-[type]-[role]-[env]-[workload]-[mgmt]-[zone] (empty tokens omitted; hyphens stripped automatically for ACR, Storage Account, and AKS Node Pool).</p>
+                    <div id="naming-custom-fields" class="naming-grid" hidden>
+                      <div class="field"><label class="field-label" for="naming-system-short" data-i18n="namingSystemShortLabel">System short (optional)</label><input id="naming-system-short" type="text" maxlength="6" placeholder="f" autocomplete="off" spellcheck="false"></div>
+                      <div class="field"><label class="field-label" for="naming-workload" data-i18n="namingWorkloadLabel">Workload code</label><input id="naming-workload" type="text" maxlength="12" placeholder="web / core" autocomplete="off" spellcheck="false"></div>
+                      <div class="field"><label class="field-label" for="naming-mgmt" data-i18n="namingMgmtLabel">Management code</label><input id="naming-mgmt" type="text" maxlength="12" placeholder="01" autocomplete="off" spellcheck="false"></div>
+                      <div class="field"><label class="field-label" for="naming-zone" data-i18n="namingZoneLabel">Network zone (optional)</label><input id="naming-zone" type="text" maxlength="8" placeholder="pri / pub" autocomplete="off" spellcheck="false"></div>
+                      <div class="field"><label class="field-label" for="naming-prefix" data-i18n="namingPrefixLabel">Extra prefix (optional)</label><input id="naming-prefix" type="text" maxlength="16" autocomplete="off" spellcheck="false"></div>
+                      <div class="field"><label class="field-label" for="naming-postfix" data-i18n="namingPostfixLabel">Postfix (optional)</label><input id="naming-postfix" type="text" maxlength="16" autocomplete="off" spellcheck="false"></div>
+                      <div class="field">
+                        <label class="field-label" for="naming-delimiter" data-i18n="namingDelimiterLabel">Delimiter</label>
+                        <select id="naming-delimiter">
+                          <option value="-" data-i18n="delimHyphen">Hyphen (-)</option>
+                          <option value="_" data-i18n="delimUnderscore">Underscore (_)</option>
+                          <option value="" data-i18n="delimNone">None</option>
+                        </select>
+                      </div>
+                    </div>
+                    <details id="naming-templates-disclosure" class="setup-disclosure" hidden>
+                      <summary data-i18n="namingTemplatesTitle">Custom pattern templates (token order per resource category)</summary>
+                      <div class="naming-templates-box">
+                        <div class="naming-token-chips" aria-label="Insert naming token">
+                          <span class="naming-chips-label" data-i18n="namingTokensLabel">Insert token:</span>
+                          <button type="button" class="naming-token-chip" data-insert-token="{org}">{org}</button>
+                          <button type="button" class="naming-token-chip" data-insert-token="{system}">{system}</button>
+                          <button type="button" class="naming-token-chip" data-insert-token="{system_short}">{system_short}</button>
+                          <button type="button" class="naming-token-chip" data-insert-token="{env}">{env}</button>
+                          <button type="button" class="naming-token-chip" data-insert-token="{region}">{region}</button>
+                          <button type="button" class="naming-token-chip" data-insert-token="{type}">{type}</button>
+                          <button type="button" class="naming-token-chip" data-insert-token="{role}">{role}</button>
+                          <button type="button" class="naming-token-chip" data-insert-token="{workload}">{workload}</button>
+                          <button type="button" class="naming-token-chip" data-insert-token="{mgmt}">{mgmt}</button>
+                          <button type="button" class="naming-token-chip" data-insert-token="{zone}">{zone}</button>
+                          <button type="button" class="naming-token-chip" data-insert-token="{index}">{index}</button>
+                          <button type="button" class="naming-token-chip" data-insert-token="{uniq}">{uniq}</button>
+                        </div>
+                        <div class="naming-templates-grid">
+                          <div class="field compact-field">
+                            <label class="field-label" for="tpl-default" data-i18n="tplDefaultLabel">Default resources (RG, VNet, DB, AKS, UAMI, LAW)</label>
+                            <input id="tpl-default" data-tpl="default" type="text" maxlength="96" placeholder="{org}-{system}-{type}-{role}-{env}-{mgmt}-{zone}" autocomplete="off" spellcheck="false">
+                          </div>
+                          <div class="field compact-field">
+                            <label class="field-label" for="tpl-subnet" data-i18n="tplSubnetLabel">Subnets (ACA, PE, AKS)</label>
+                            <input id="tpl-subnet" data-tpl="subnet" type="text" maxlength="96" placeholder="{org}-{system}-{type}-{role}-{zone}" autocomplete="off" spellcheck="false">
+                          </div>
+                          <div class="field compact-field">
+                            <label class="field-label" for="tpl-container-app" data-i18n="tplContainerAppLabel">Container Apps &amp; Jobs (max 32 chars)</label>
+                            <input id="tpl-container-app" data-tpl="container_app" type="text" maxlength="96" placeholder="{org}-{system}-{type}-{role}" autocomplete="off" spellcheck="false">
+                          </div>
+                          <div class="field compact-field">
+                            <label class="field-label" for="tpl-alphanumeric" data-i18n="tplAlphanumericLabel">Alphanumeric only (ACR, Storage)</label>
+                            <input id="tpl-alphanumeric" data-tpl="alphanumeric" type="text" maxlength="96" placeholder="{org}{system}{type}" autocomplete="off" spellcheck="false">
+                          </div>
+                        </div>
+                      </div>
+                    </details>
+                    <details id="naming-typecodes-disclosure" class="setup-disclosure" hidden>
+                      <summary data-i18n="namingTypeCodesTitle">Customize resource type codes (vnet, sbn, acr, pgdb, st, cae, ca, caj, law, ...)</summary>
+                      <div class="naming-tc-grid">
+                        <label><span>RG</span><input id="tc-rg" data-tc="rg" type="text" maxlength="10" value="rg" spellcheck="false"></label>
+                        <label><span>VNet</span><input id="tc-vnet" data-tc="vnet" type="text" maxlength="10" value="vnet" spellcheck="false"></label>
+                        <label><span>Subnet</span><input id="tc-subnet" data-tc="subnet" type="text" maxlength="10" value="sbn" spellcheck="false"></label>
+                        <label><span>ACR</span><input id="tc-acr" data-tc="acr" type="text" maxlength="10" value="acr" spellcheck="false"></label>
+                        <label><span>PostgreSQL</span><input id="tc-postgres" data-tc="postgres" type="text" maxlength="10" value="pgdb" spellcheck="false"></label>
+                        <label><span>Storage</span><input id="tc-storage" data-tc="storage" type="text" maxlength="10" value="st" spellcheck="false"></label>
+                        <label><span>File Share</span><input id="tc-share" data-tc="share" type="text" maxlength="10" value="share" spellcheck="false"></label>
+                        <label><span>AKS</span><input id="tc-aks" data-tc="aks" type="text" maxlength="10" value="aks" spellcheck="false"></label>
+                        <label><span>AKS Node RG</span><input id="tc-aksnode" data-tc="aksnode" type="text" maxlength="10" value="rg" spellcheck="false"></label>
+                        <label><span>ACA Env</span><input id="tc-cae" data-tc="cae" type="text" maxlength="10" value="cae" spellcheck="false"></label>
+                        <label><span>Container App</span><input id="tc-ca" data-tc="ca" type="text" maxlength="10" value="ca" spellcheck="false"></label>
+                        <label><span>ACA Job</span><input id="tc-caj" data-tc="caj" type="text" maxlength="10" value="caj" spellcheck="false"></label>
+                        <label><span>Log Analytics</span><input id="tc-law" data-tc="law" type="text" maxlength="10" value="law" spellcheck="false"></label>
+                        <label><span>Identity</span><input id="tc-uami" data-tc="uami" type="text" maxlength="10" value="id" spellcheck="false"></label>
+                        <label><span>Entra App</span><input id="tc-entra" data-tc="entra" type="text" maxlength="10" value="app" spellcheck="false"></label>
+                        <label><span>Private EP</span><input id="tc-pe" data-tc="pe" type="text" maxlength="10" value="pep" spellcheck="false"></label>
+                        <label><span>PE Conn</span><input id="tc-psc" data-tc="psc" type="text" maxlength="10" value="psc" spellcheck="false"></label>
+                        <label><span>DNS Link</span><input id="tc-dnslink" data-tc="dnslink" type="text" maxlength="10" value="link" spellcheck="false"></label>
+                      </div>
+                    </details>
+                    <p id="naming-error" class="field-error" role="alert" hidden></p>
+                    <div class="naming-preview-wrap">
+                      <div class="naming-preview-head">
+                        <strong data-i18n="namingPreviewHeading">Planned Azure resource names (editable before creation)</strong>
+                        <span id="naming-preview-sync-note" class="muted"></span>
+                      </div>
+                      <table class="naming-table" aria-label="Planned Azure resource names">
+                        <thead>
+                          <tr>
+                            <th data-i18n="namingColResource">Resource</th>
+                            <th data-i18n="namingColName">Planned name</th>
+                            <th data-i18n="namingColLen">Len</th>
+                            <th data-i18n="namingColStatus">Check</th>
+                          </tr>
+                        </thead>
+                        <tbody id="naming-preview-body"></tbody>
+                      </table>
+                    </div>
+                    <p id="naming-fixed-note" class="naming-fixed-note" hidden></p>
+                  </div>
+                </details>
+                <details id="step2-whitelist-disclosure" class="setup-disclosure setup-disclosure--card wl-disclosure">
+                  <summary class="wl-disclosure-summary">
+                    <span class="wl-disclosure-title" data-i18n="wlDisclosureTitle">Network, Private Endpoint &amp; Firewall Whitelist Preview</span>
+                    <span id="step2-wl-summary-pills" class="wl-summary-pills"></span>
+                  </summary>
+                  <div id="step2-whitelist-card" class="wl-host"></div>
+                </details>
+                <details class="setup-disclosure">
+                  <summary data-i18n="guidedSummaryToggle">View fixed target defaults &amp; limits</summary>
+                  <dl id="guided-summary" class="guided-defaults" aria-label="Read-only deployment target" data-i18n-aria-label="readOnlyTargetAria">
+                    <div><dt data-i18n="activeSubscription">Active subscription</dt><dd id="guided-subscription">Sign in first</dd></div>
+                    <div><dt data-i18n="resourceGroupLabel">Target resource group</dt><dd id="guided-rg" class="mono-id">rg-fdai-aca-koreacentral</dd></div>
+                    <div><dt data-i18n="reviewTargetVnet">Virtual Network (VNet)</dt><dd id="guided-vnet" class="mono-id">Auto · /24</dd></div>
+                    <div><dt data-i18n="region">Azure region</dt><dd id="guided-region" class="mono-id">koreacentral</dd></div>
+                    <div><dt data-i18n="databasePlacement">Database</dt><dd id="guided-database" data-i18n="dbPostgresFlex">PostgreSQL Flexible Server</dd></div>
+                    <div><dt data-i18n="artifacts">Artifacts</dt><dd id="guided-artifacts" data-i18n="hubMode">Signed prebuilt images</dd></div>
+                    <div><dt>Release Hub</dt><dd id="guided-release-hub" class="mono-id">https://hub.msfdai.com</dd></div>
+                    <div><dt>Catalog release</dt><dd id="guided-catalog-release">Latest accepted</dd></div>
+                    <div><dt data-i18n="cost">Monthly planning ceiling</dt><dd id="guided-cost">1500 USD</dd></div>
+                    <div><dt data-i18n="approvalMode">Approval</dt><dd data-i18n="approvalContinuous">Continuous non-destructive</dd></div>
+                  </dl>
+                </details>
+                <details id="hub-entra-config-card" class="setup-disclosure setup-disclosure--card" hidden>
+                  <summary data-i18n="hubOptionsSummary">Always-on Hub options &amp; optional Entra Operator Auth (Phase 2)</summary>
+                  <p class="hint" data-i18n="hubEntraDeferHint">Leave Entra fields blank if your Azure Contributor account cannot register Entra apps. Phase 1 deploys safely in fail-closed standby, and Step 4 generates the exact Redirect URI &amp; CLI handoff for your Entra admin.</p>
+                  <div class="field-grid">
+                    <div class="field compact-field">
+                      <label class="field-label" for="hub-app-name" data-i18n="hubAppNameLabel">Container App name (optional)</label>
+                      <input id="hub-app-name" type="text" maxlength="32" placeholder="ca-fdai-hub-krc-..." autocomplete="off" spellcheck="false">
+                    </div>
+                    <div class="field compact-field">
+                      <label class="field-label" for="hub-image" data-i18n="hubImageLabel">Hub container image (optional)</label>
+                      <input id="hub-image" type="text" maxlength="256" placeholder="Auto-build in ACR from clone" autocomplete="off" spellcheck="false">
+                    </div>
+                    <div class="field compact-field">
+                      <label class="field-label" for="hub-entra-tenant-id" data-i18n="hubEntraTenantLabel">Entra Tenant ID (optional)</label>
+                      <input id="hub-entra-tenant-id" type="text" maxlength="36" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" autocomplete="off" spellcheck="false">
+                    </div>
+                    <div class="field compact-field">
+                      <label class="field-label" for="hub-entra-client-id" data-i18n="hubEntraClientLabel">Entra App Client ID (optional)</label>
+                      <input id="hub-entra-client-id" type="text" maxlength="36" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" autocomplete="off" spellcheck="false">
+                    </div>
+                    <div class="field compact-field field--full">
+                      <label class="field-label" for="hub-entra-operator-ids" data-i18n="hubEntraOperatorIdsLabel">Operator Entra Object IDs (optional, comma-separated)</label>
+                      <input id="hub-entra-operator-ids" type="text" maxlength="400" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" autocomplete="off" spellcheck="false">
+                    </div>
+                  </div>
+                </details>
+                <p id="prepare-help" data-i18n="prepareHelp">The launcher fixes these defaults outside the browser. Review the active subscription and runtime, then deploy. Destructive changes still pause for exact confirmation.</p>
+              </fieldset>
+            </form>
+          </div>
+          <div id="step-panel-3" class="step-panel decision-column" data-panel-step="3" hidden>
+            <section id="review-section" aria-labelledby="review-heading" hidden>
+              <div class="review-head-row">
+                <div>
+                  <h2 id="review-heading" tabindex="-1" data-i18n="review">Review &amp; run deployment</h2>
+                  <p id="review-title" class="review-subtitle"></p>
+                </div>
+                <span id="review-mode-pill" class="badge" data-phase="review" data-i18n="dryRunModePill">Dry-run verification</span>
+              </div>
+              <p class="review-lead" data-i18n="reviewHelp">Confirm the target subscription, resource group, and Azure resources below before running.</p>
+              <p id="review-version-mismatch" class="warning" hidden></p>
+              <dl id="review-target-grid" class="review-target-grid" aria-label="Deployment target blueprint" data-i18n-aria-label="reviewTargetBlueprintAria">
+                <div class="rt-sub"><dt data-i18n="reviewTargetSubscription">Azure subscription</dt><dd id="review-target-sub">-</dd></div>
+                <div id="review-tenant-row" hidden><dt data-i18n="reviewTargetTenant">Azure tenant</dt><dd id="review-target-tenant">-</dd></div>
+                <div class="rt-rg"><dt data-i18n="reviewTargetRg">Target resource group</dt><dd class="review-rg-cell"><span id="review-target-rg" class="mono-strong">-</span><span id="review-target-rg-badge" class="rg-mode-badge" data-mode="auto"></span></dd></div>
+                <div id="review-tags-row" hidden><dt data-i18n="reviewTargetTags">Azure resource tags</dt><dd id="review-target-tags" class="mono-id">-</dd></div>
+                <div class="rt-vnet"><dt data-i18n="reviewTargetVnet">Virtual Network (VNet)</dt><dd id="review-target-vnet" class="mono-id">-</dd></div>
+                <div class="rt-net"><dt data-i18n="reviewTargetNetwork">Network isolation</dt><dd id="review-target-network">-</dd></div>
+                <div class="rt-region"><dt data-i18n="reviewTargetRegion">Azure region</dt><dd id="review-target-region" class="mono-id">-</dd></div>
+                <div class="rt-runtime"><dt data-i18n="reviewTargetRuntime">Runtime &amp; database</dt><dd id="review-target-runtime">-</dd></div>
+                <div class="rt-edition"><dt data-i18n="reviewTargetEdition">Edition &amp; artifacts</dt><dd id="review-target-edition">-</dd></div>
+                <div class="rt-resources"><dt data-i18n="reviewTargetResources">Azure resources</dt><dd id="review-target-resources" class="resource-chip-list">-</dd></div>
+              </dl>
+              <div id="review-planned-card" class="review-planned-card" hidden>
+                <div class="review-planned-head">
+                  <strong data-i18n="reviewPlannedHeading">Pre-creation Azure resource name confirmation</strong>
+                  <span id="review-planned-count" class="badge"></span>
+                </div>
+                <p class="hint" data-i18n="reviewPlannedHelp">Verify every exact Azure resource name below before approving creation. These names are locked into the plan digest.</p>
+                <table class="naming-table naming-table--readonly" aria-label="Confirmed Azure resource names">
+                  <thead>
+                    <tr>
+                      <th data-i18n="namingColResource">Resource</th>
+                      <th data-i18n="namingColName">Exact name to create</th>
+                      <th data-i18n="namingColSource">Source</th>
+                    </tr>
+                  </thead>
+                  <tbody id="review-planned-body"></tbody>
+                </table>
+                <p id="review-fixed-note" class="naming-fixed-note" hidden></p>
+              </div>
+              <section id="review-whitelist-card" class="wl-host wl-host--review" hidden aria-label="Network & firewall whitelist"></section>
+              <form id="decision-form" class="decision-form">
+                <div id="exec-mode-picker" class="exec-mode-picker" role="radiogroup" aria-label="Execution mode" data-i18n-aria-label="execModeAria" hidden>
+                  <label id="exec-mode-live-card" class="exec-mode-card">
+                    <input id="exec-mode-live" type="radio" name="exec-mode" value="live">
+                    <span class="exec-mode-title" data-i18n="execModeLiveTitle">Deploy to Azure now</span>
+                    <span class="exec-mode-desc" data-i18n="execModeLiveDesc">Creates or updates the Azure resources shown above.</span>
+                  </label>
+                  <label id="exec-mode-dryrun-card" class="exec-mode-card is-selected">
+                    <input id="exec-mode-dryrun" type="radio" name="exec-mode" value="dry-run" checked>
+                    <span class="exec-mode-title" data-i18n="execModeDryRunTitle">Run dry-run check first</span>
+                    <span class="exec-mode-desc" data-i18n="execModeDryRunDesc">Validates the plan and preflight checks with 0 Azure changes.</span>
+                  </label>
+                </div>
+                <div id="dryrun-mode-banner" class="mode-callout" hidden>
+                  <span class="mode-callout-dot" aria-hidden="true"></span>
+                  <span id="dryrun-mode-banner-text" data-i18n="dryRunServerNote">This server is running in safe dry-run mode. Running this step validates the plan without changing any Azure resources.</span>
+                </div>
+                <label id="live-confirm-row" class="checkbox-option live-confirm-option" hidden>
+                  <input id="live-confirm-check" type="checkbox">
+                  <span id="live-confirm-text"></span>
+                </label>
+                <p id="expired" class="warning" hidden data-i18n="expired">This review has expired or its expiry cannot be verified. Refresh status and request a current plan before approving.</p>
+                <div id="installation-serial-field" hidden>
+                  <label for="installation-serial" data-i18n="installationSerial">Customer installation serial (optional)</label>
+                  <input id="installation-serial" type="password" maxlength="19" autocomplete="off" aria-describedby="installation-serial-note">
+                  <p id="installation-serial-note" data-i18n="installationSerialNote">Sends the approved tenant and subscription to the Release Hub for enrollment, not license activation.</p>
+                </div>
+                <div class="button-row">
+                  <button id="approve" type="submit" disabled data-i18n="approveDryRun">Run dry-run verification</button>
+                  <button id="decline" type="button" class="secondary" disabled data-i18n="decline">Cancel plan</button>
+                </div>
+              </form>
+              <details id="review-tech-details" class="setup-disclosure review-tech-details">
+                <summary data-i18n="reviewTechSummary">Technical details &amp; verification digest</summary>
+                <div class="review-tech-body">
+                  <dl class="metadata review-metadata">
+                    <div><dt data-i18n="reviewId">Review</dt><dd id="review-id" class="mono-id"></dd></div>
+                    <div><dt data-i18n="digest">Plan digest</dt><dd id="review-digest" class="mono-id"></dd></div>
+                    <div><dt data-i18n="expires">Expires</dt><dd id="review-expires" class="mono-id"></dd></div>
+                  </dl>
+                  <ul id="review-details" class="review-details"></ul>
+                </div>
+              </details>
+            </section>
+            <section id="dry-run-section" class="dry-run-card" aria-labelledby="dryrun-heading" hidden>
+              <div class="dry-run-head">
+                <div class="dry-run-title-group">
+                  <span class="dry-run-check" aria-hidden="true"></span>
+                  <h2 id="dryrun-heading" data-i18n="dryRunHeading">Dry-run verification passed</h2>
+                </div>
+                <span class="badge" data-phase="ready" data-i18n="dryRunZeroChanges">0 Azure changes</span>
+              </div>
+              <p id="dryrun-summary-copy" class="dry-run-copy" data-i18n="dryRunSummaryCopy">The deployment plan and preflight checks passed without creating or modifying any Azure resources.</p>
+              <dl id="dryrun-target-summary" class="dry-run-summary-grid">
+                <div><dt data-i18n="reviewTargetSubscription">Azure subscription</dt><dd id="dryrun-sub">-</dd></div>
+                <div><dt data-i18n="reviewTargetRg">Target resource group</dt><dd id="dryrun-rg" class="mono-id">-</dd></div>
+                <div><dt data-i18n="reviewTargetVnet">Virtual Network (VNet)</dt><dd id="dryrun-vnet" class="mono-id">-</dd></div>
+                <div><dt data-i18n="reviewTargetRegion">Azure region</dt><dd id="dryrun-region" class="mono-id">-</dd></div>
+                <div><dt data-i18n="reviewTargetRuntime">Runtime &amp; database</dt><dd id="dryrun-runtime">-</dd></div>
+                <div><dt data-i18n="dryRunPlannedLabel">Planned resources</dt><dd id="dryrun-planned">-</dd></div>
+              </dl>
+              <div id="dryrun-preflight-alerts" class="dry-run-preflight-alerts" hidden>
+                <div class="dry-run-preflight-head">
+                  <strong id="dryrun-preflight-title"></strong>
+                  <span id="dryrun-preflight-count" class="disclosure-pill" data-status="warn"></span>
+                </div>
+                <p id="dryrun-preflight-note" class="dry-run-copy"></p>
+                <ul id="dryrun-preflight-list" class="preflight-list"></ul>
+              </div>
+              <div id="dryrun-live-hint" class="mode-callout dry-run-live-hint" hidden>
+                <div class="dry-run-hint-body">
+                  <p data-i18n="dryRunEnableLiveHint">To deploy live Azure resources from this Hub, restart the server with live execution enabled:</p>
+                  <div class="cmd-copy-row">
+                    <code id="dryrun-live-cmd" class="mono-id">FDAI_BOOTSTRAP_EXECUTE=1 fdai-hub start</code>
+                    <button id="copy-live-cmd" type="button" class="quiet" data-i18n="copyCmd">Copy</button>
+                  </div>
+                </div>
+              </div>
+              <div class="button-row">
+                <button id="dryrun-proceed-live" type="button" hidden data-i18n="dryRunProceedLive">Proceed to live Azure deploy →</button>
+                <button id="dryrun-view-logs" type="button" class="secondary" data-i18n="dryRunViewLogs">Inspect verification logs</button>
+                <button id="dryrun-edit-target" type="button" class="secondary" data-i18n="dryRunEditTarget">Edit deployment target</button>
+              </div>
+            </section>
+            <section id="failure-diagnosis-card" class="preflight-card" aria-labelledby="failure-diag-heading" hidden>
+              <div class="section-heading">
+                <h2 id="failure-diag-heading" data-i18n="failureDiagTitle">Failure root-cause diagnosis</h2>
+                <span id="failure-diag-badge" class="badge"></span>
+              </div>
+              <p id="failure-diag-text" class="muted"></p>
+              <div id="failure-error-detail-box" class="failure-error-detail-box" hidden>
+                <strong id="failure-error-detail-title" data-i18n="failureErrorDetailTitle">Azure error detail (redacted)</strong>
+                <pre id="failure-error-detail-code" class="failure-error-detail-pre"></pre>
+              </div>
+              <div id="failure-tag-recovery-box" class="failure-tag-recovery-box" hidden>
+                <label class="field-label" for="recovery-resource-tags" data-i18n="recoveryTagsLabel">Required Azure tags (key=value, comma-separated)</label>
+                <input id="recovery-resource-tags" type="text" maxlength="1024" placeholder="env=prd, service=fdai" autocomplete="off" spellcheck="false">
+                <div id="recovery-tags-allowed" class="recovery-tags-allowed" hidden></div>
+                <p id="recovery-tags-help" class="hint" data-i18n="recoveryTagsHelp">Enter values for each required tag and click Apply changes &amp; continue to retry without resetting.</p>
+                <p id="recovery-tags-error" class="field-error" role="alert" hidden></p>
+              </div>
+              <div id="failure-region-recovery-box" class="failure-tag-recovery-box" hidden>
+                <label class="field-label" for="recovery-region" data-i18n="recoveryRegionLabel">Allowed Azure region</label>
+                <select id="recovery-region"></select>
+                <p id="recovery-region-help" class="hint" data-i18n="recoveryRegionHelp">Choose an Azure region permitted by policy, then continue without resetting your setup.</p>
+              </div>
+              <div id="failure-network-recovery-box" class="failure-tag-recovery-box" hidden>
+                <label class="field-label" for="recovery-network-mode" data-i18n="recoveryNetworkLabel">Network isolation mode</label>
+                <select id="recovery-network-mode">
+                  <option value="private-backends">private-backends (Private Endpoints)</option>
+                  <option value="full-private">full-private (Internal only + Private Endpoints)</option>
+                  <option value="public">public</option>
+                </select>
+                <p id="recovery-network-help" class="hint" data-i18n="recoveryNetworkHelp">Switch to Private Endpoints to comply with Public Network Access policy, then continue without resetting.</p>
+              </div>
+              <div id="failure-inline-actions" class="failure-inline-actions" hidden>
+                <button id="apply-recovery-continue" type="button" data-i18n="applyContinueResume">Apply changes &amp; continue</button>
+              </div>
+              <p id="failure-wrong-role-note" class="failure-wrong-role-note" hidden></p>
+              <div id="failure-handoff-box" class="failure-handoff-box" hidden>
+                <div class="failure-handoff-head">
+                  <strong id="failure-handoff-role-title" data-i18n="failureHandoffTitle">Privileged handoff commands</strong>
+                  <div class="failure-handoff-actions">
+                    <button id="verify-handoff-btn" type="button" class="secondary" data-i18n="verifyHandoff">Verify handoff</button>
+                    <button id="copy-failure-handoff" type="button" class="secondary" data-i18n="copyFailureHandoff">Copy privileged CLI commands</button>
+                  </div>
+                </div>
+                <pre id="failure-handoff-code" class="failure-handoff-pre"></pre>
+                <div id="handoff-verify-panel" class="handoff-verify-panel" hidden>
+                  <p id="handoff-verify-summary" class="handoff-verify-summary"></p>
+                  <ul id="handoff-verify-list" class="handoff-verify-list"></ul>
+                </div>
+              </div>
+            </section>
+            <section id="recovery-section" aria-labelledby="recovery-heading" hidden>
+              <h2 id="recovery-heading" data-i18n="recovery">Inspect before resuming</h2>
+              <p data-i18n="recoveryHelp">The job is not verified ready. Inspect the retained state, resolve the reported problem, then explicitly resume. Requests are never automatically replayed.</p>
+              <div id="resume-checkpoint-box" class="resume-checkpoint-box" hidden>
+                <strong id="resume-checkpoint-title"></strong>
+                <p id="resume-checkpoint-detail" class="muted"></p>
+              </div>
+              <div class="button-row">
+                <button id="inspect" type="button" class="secondary" disabled data-i18n="inspect">Inspect retained state</button>
+                <button id="resume" type="button" disabled data-i18n="resume">Resume explicitly</button>
+                <button id="reset" type="button" class="secondary" disabled data-i18n="reset">Reset setup</button>
+              </div>
+            </section>
+            <section id="stages-section" class="provision-panel" aria-labelledby="stages-heading" hidden>
+              <div class="provision-section-head">
+                <div>
+                  <h2 id="stages-heading" data-i18n="stagesTitle">Setup progress</h2>
+                  <p id="stages-summary" class="muted"></p>
+                </div>
+              </div>
+              <ol id="phase-overview" class="phase-overview" aria-label="4-phase setup overview" data-i18n-aria-label="phaseOverviewAria"></ol>
+              <details id="stages-details" class="setup-disclosure">
+                <summary id="detailed-stages-toggle" data-i18n="detailedStagesToggle">View all detailed stages</summary>
+                <div class="stages-details-body">
+                  <div class="stages-details-toolbar">
+                    <div class="stage-list-head">
+                      <span data-i18n="stageColTitle">STAGE</span>
+                      <span data-i18n="stageColTiming">START ~ END · DURATION</span>
+                    </div>
+                    <button id="toggle-completed-stages" type="button" class="quiet" aria-expanded="true" data-i18n="hideCompletedStages">Hide completed</button>
+                  </div>
+                  <ol id="provision-stages" class="provision-stages"></ol>
+                </div>
+              </details>
+            </section>
+            <details id="advanced-diag-details" class="setup-disclosure setup-disclosure--card">
+              <summary>
+                <span data-i18n="advancedDiagToggle">Preflight checks, live logs &amp; scope details</span>
+                <span id="preflight-summary-pill" class="disclosure-pill"></span>
+              </summary>
+              <div class="advanced-diag-stack">
+                <section id="next-section" aria-labelledby="next-heading">
+                  <h2 id="next-heading" data-i18n="next">Review, apply, verify</h2>
+                  <ol class="next-steps">
+                    <li data-i18n="nextReview">Review the actual plan, immutable digest, scope, and confirmation.</li>
+                    <li data-i18n="nextApply">Approve each stage separately and follow its reported progress.</li>
+                    <li data-i18n="nextVerify">Open Console only after authoritative readiness verification.</li>
+                  </ol>
+                  <p class="muted" data-i18n="disconnect">You can reconnect to observe the same job. Closing this page does not cancel it or submit another installation.</p>
+                </section>
+                <section id="preflight-section" class="preflight-card" aria-labelledby="preflight-heading">
+                  <div class="section-heading">
+                    <h2 id="preflight-heading" data-i18n="preflightTitle">Preflight checklist</h2>
+                    <button id="refresh-preflight" type="button" class="quiet" data-i18n="preflightRefresh">Re-check</button>
+                  </div>
+                  <div id="toolchain-chips" class="toolchain-chips" aria-label="Local CLI toolchain" data-i18n-aria-label="toolchainAria"></div>
+                  <ul id="preflight-list" class="preflight-list" aria-live="polite"></ul>
+                </section>
+                <section id="diagnostics-section" class="diagnostics-card" aria-labelledby="diagnostics-heading">
+                  <div class="section-heading">
+                    <h2 id="diagnostics-heading" data-i18n="diagnosticsTitle">Live diagnostics &amp; rollback guard</h2>
+                    <div class="diag-toolbar">
+                      <select id="log-level-filter" aria-label="Log level filter" data-i18n-aria-label="logLevelFilterAria">
+                        <option value="all" data-i18n="logAll">All</option>
+                        <option value="warn" data-i18n="logWarn">Warn</option>
+                        <option value="error" data-i18n="logError">Error</option>
+                      </select>
+                      <button id="copy-diagnostics" type="button" class="quiet" data-i18n="copyDiagnostics">Copy diagnostic JSON</button>
+                      <button id="show-rollback-plan" type="button" class="quiet" data-i18n="rollbackGuide">Rollback checklist</button>
+                      <button id="abort-bootstrap" type="button" class="quiet danger-quiet" data-i18n="abortRun">Safe abort</button>
+                    </div>
+                  </div>
+                  <pre id="bootstrap-log-stream" class="log-stream" role="log" aria-live="polite"></pre>
+                  <div id="abort-confirm-panel" class="rollback-drawer abort-confirm-panel" hidden>
+                    <label for="abort-confirm-input" data-i18n="abortPrompt">Type ABORT to safely interrupt the bootstrap session:</label>
+                    <div class="abort-confirm-row">
+                      <input id="abort-confirm-input" type="text" autocomplete="off" spellcheck="false" placeholder="ABORT">
+                      <button id="abort-confirm-submit" type="button" class="secondary" disabled data-i18n="abortConfirmBtn">Confirm abort</button>
+                      <button id="abort-confirm-cancel" type="button" class="quiet" data-i18n="abortCancelBtn">Cancel</button>
+                    </div>
+                  </div>
+                  <div id="rollback-plan-drawer" class="rollback-drawer" hidden>
+                    <strong data-i18n="rollbackPlanTitle">Non-destructive rollback checklist</strong>
+                    <ol id="rollback-steps" class="rollback-steps"></ol>
+                  </div>
+                </section>
+                <section class="scope-notes" aria-labelledby="scope-heading">
+                  <h3 id="scope-heading" data-i18n="scope">Installation scope</h3>
+                  <p data-i18n="enrollment">Installation does not enroll this target in managed lifecycle or prove managed-lifecycle readiness.</p>
+                  <p data-i18n="offline">Offline installation is not supported in this screen. The existing signed offline CLI workflow remains unchanged.</p>
+                </section>
+              </div>
+            </details>
+          </div>
+          <div id="step-panel-4" class="step-panel" data-panel-step="4" hidden>
+            <section id="ready-section" aria-labelledby="ready-heading" hidden>
+              <h2 id="ready-heading" data-i18n="readyTitle">Installation verified ready</h2>
+              <p data-i18n="readyHelp">The backend reports deployment readiness. Open Console only through the verified HTTPS destination below.</p>
+              <p id="ready-deploy-meta" class="muted" hidden></p>
+              <p id="console-origin-text" class="exact-value" hidden></p>
+              <div class="button-row">
+                <a id="console-link" class="button-link" target="_blank" rel="noopener noreferrer" hidden data-i18n="openConsole">Open FDAI Console</a>
+                <button id="copy-console-url" type="button" class="secondary" hidden data-i18n="copyConsoleUrl">Copy Console URL</button>
+              </div>
+              <div class="ready-handoff" id="console-ready-handoff">
+                <section id="console-owner-handoff-section" class="hub-handoff-card" hidden aria-labelledby="console-owner-handoff-heading">
+                  <div class="hub-handoff-head">
+                    <h3 id="console-owner-handoff-heading" data-i18n="consoleOwnerHandoffTitle">Grant initial Console Owner role</h3>
+                    <span class="badge" data-phase="review" data-i18n="consoleOwnerHandoffBadge">1-time role assignment</span>
+                  </div>
+                  <p class="muted" id="console-owner-handoff-desc" data-i18n="consoleOwnerHandoffDesc">Deployed via Managed Identity without an initial human Owner. Run the command below once as an Entra admin (replacing &lt;USER_OBJECT_ID&gt; if needed), then click Refresh sign-in on Console.</p>
+                  <pre id="console-owner-handoff-cli" class="failure-error-detail-pre"></pre>
+                  <div class="button-row">
+                    <button id="copy-console-owner-cli" type="button" class="secondary" data-i18n="copyConsoleOwnerCli">Copy Owner grant CLI</button>
+                  </div>
+                </section>
+                <section id="console-ip-allowlist-notice-section" class="hub-handoff-card" hidden aria-labelledby="console-ip-allowlist-heading">
+                  <div class="hub-handoff-head">
+                    <h3 id="console-ip-allowlist-heading" data-i18n="consoleIpAllowlistTitle">Console HTTPS IP allowlist active</h3>
+                    <span class="badge" data-phase="review" data-i18n="consoleIpAllowlistBadge">IP restricted</span>
+                  </div>
+                  <p class="muted" id="console-ip-allowlist-desc" data-i18n="consoleIpAllowlistDesc">Only browsers from the allowed public CIDR(s) below can open Console. Browsers from other IPs receive HTTP 403 "RBAC: access denied" from Azure Container Apps Envoy (this is an IP filter, not an Entra/Azure RBAC error). Run the CLI below to inspect, add your browser's public IP, or remove the IP restriction:</p>
+                  <pre id="console-ip-allowlist-cli" class="failure-error-detail-pre"></pre>
+                  <div class="button-row">
+                    <button id="copy-console-ip-allowlist-cli" type="button" class="secondary" data-i18n="copyConsoleIpAllowlistCli">Copy IP allowlist CLI</button>
+                  </div>
+                </section>
+                <p id="next-step-note" class="muted" data-i18n="nextStepNote">Optional next step: enroll your AKS installation in Lifecycle Hub to enable signed channel upgrades.</p>
+                <div class="button-row">
+                  <a id="next-direct-update" href="/deploy?mode=upgrade" target="_top" class="button-link secondary-link" data-i18n="nextDirectUpdate">Update This Environment (/deploy)</a>
+                  <a id="next-enroll-agent" href="/deploy?mode=enroll" target="_top" class="button-link secondary-link" data-i18n="nextEnrollAgent">Connect AKS Agent (/deploy)</a>
+                  <a href="/installations" target="_top" class="button-link secondary-link" data-i18n="nextInstallations">View Installations</a>
+                  <button id="ready-new-install" type="button" class="secondary" data-i18n="readyNewInstall">Install Another Environment</button>
+                </div>
+              </div>
+              <section id="hub-entra-handoff-section" class="hub-handoff-card" hidden aria-labelledby="hub-handoff-heading">
+                <div class="hub-handoff-head">
+                  <h3 id="hub-handoff-heading" data-i18n="hubHandoffTitle">Phase 2: Entra Operator Auth Handoff</h3>
+                  <span id="hub-handoff-status-badge" class="badge" data-phase="review" data-i18n="hubHandoffPending">Pending Entra binding</span>
+                </div>
+                <p class="muted" id="hub-handoff-desc" data-i18n="hubHandoffDesc">Your Always-on Lifecycle Hub is running safely in fail-closed standby. Share the Redirect URI or CLI snippet below with your Entra admin, then paste the returned Client ID to enable operator sign-in.</p>
+                <dl class="metadata">
+                  <div><dt data-i18n="hubHandoffRedirectLabel">SPA Redirect URI</dt><dd><code id="hub-handoff-redirect-uri">-</code></dd></div>
+                  <div><dt data-i18n="hubHandoffScopeLabel">Required scope</dt><dd><code id="hub-handoff-scope">-</code></dd></div>
+                </dl>
+                <div class="button-row">
+                  <button id="copy-hub-redirect-uri" type="button" class="secondary" data-i18n="copyHubRedirectUri">Copy Redirect URI</button>
+                  <button id="copy-hub-entra-admin-cli" type="button" class="secondary" data-i18n="copyHubEntraAdminCli">Copy Entra Admin CLI</button>
+                </div>
+                <form id="hub-bind-entra-form" class="hub-bind-form">
+                  <div class="field-grid">
+                    <div class="field compact-field">
+                      <label class="field-label" for="hub-bind-tenant-id" data-i18n="hubEntraTenantLabel">Entra Tenant ID</label>
+                      <input id="hub-bind-tenant-id" type="text" maxlength="36" required placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" autocomplete="off" spellcheck="false">
+                    </div>
+                    <div class="field compact-field">
+                      <label class="field-label" for="hub-bind-client-id" data-i18n="hubEntraClientLabel">Entra App Client ID</label>
+                      <input id="hub-bind-client-id" type="text" maxlength="36" required placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" autocomplete="off" spellcheck="false">
+                    </div>
+                    <div class="field compact-field field--full">
+                      <label class="field-label" for="hub-bind-operator-ids" data-i18n="hubEntraOperatorIdsLabel">Operator Entra Object IDs (optional, comma-separated)</label>
+                      <input id="hub-bind-operator-ids" type="text" maxlength="400" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" autocomplete="off" spellcheck="false">
+                    </div>
+                  </div>
+                  <div class="button-row">
+                    <button id="hub-bind-entra-btn" type="submit" data-i18n="hubBindEntraBtn">Bind Entra Operator Auth</button>
+                  </div>
+                </form>
+              </section>
+              <section id="ready-whitelist-card" class="wl-host wl-host--ready" hidden aria-label="Confirmed network & firewall whitelist"></section>
+              <p id="console-unavailable" class="warning" hidden data-i18n="consoleUnavailable">A safe HTTPS Console destination is unavailable. Inspect the deployment before continuing.</p>
+            </section>
+          </div>
+        </div>
+      </div>
+      <div id="wizard-nav-bar" class="wizard-nav-bar" role="navigation" aria-label="Wizard step navigation" data-i18n-aria-label="wizardNavAria">
+        <div class="wizard-nav-left">
+          <button id="wizard-prev-btn" type="button" class="secondary wizard-nav-btn" hidden>
+            <span aria-hidden="true">←</span>
+            <span id="wizard-prev-label" data-i18n="navPrev">Previous</span>
+          </button>
+        </div>
+        <div class="wizard-nav-center">
+          <span id="wizard-step-indicator" class="wizard-step-indicator"></span>
+          <span class="wizard-modal-safe-note" data-i18n="modalSafeCloseNote">Closing this window never cancels an active Azure deployment.</span>
+        </div>
+        <div class="wizard-nav-right">
+          <button id="wizard-next-btn" type="button" class="wizard-nav-btn" hidden>
+            <span id="wizard-next-label" data-i18n="navNext">Next</span>
+            <span aria-hidden="true">→</span>
+          </button>
+          <button id="install" type="submit" form="install-form" aria-describedby="prepare-help" data-i18n="prepare" hidden>Next: Review plan →</button>
+        </div>
+      </div>
+    </div>
+    <div id="support-log-drawer" class="support-log-overlay" role="dialog" aria-modal="true" aria-labelledby="support-log-title" hidden>
+      <div class="support-log-panel">
+        <header class="support-log-header">
+          <div class="support-log-title-group">
+            <h2 id="support-log-title" data-i18n="supportLogTitle">Install diagnostic logs</h2>
+            <span id="support-log-mask-pill" class="support-log-mask-pill" data-i18n="supportLogMaskDefault">Auto-masked</span>
+          </div>
+          <button id="support-log-close" type="button" class="quiet" data-i18n="supportLogClose">Close</button>
+        </header>
+        <div class="support-log-toolbar">
+          <div class="support-log-controls">
+            <select id="support-log-level" aria-label="Log level filter" data-i18n-aria-label="logLevelFilterAria">
+              <option value="all" data-i18n="logAll">All</option>
+              <option value="warn" data-i18n="logWarn">Warn</option>
+              <option value="error" data-i18n="logError">Error</option>
+            </select>
+            <select id="support-log-format" aria-label="Log format" data-i18n-aria-label="supportLogFormatAria">
+              <option value="text" data-i18n="supportLogFormatText">Summary (Text)</option>
+              <option value="json" data-i18n="supportLogFormatJson">Structured JSON</option>
+            </select>
+            <button id="support-log-refresh" type="button" class="quiet" data-i18n="supportLogRefresh">Refresh</button>
+          </div>
+          <button id="support-log-copy" type="button" class="support-log-copy-btn" data-i18n="supportLogCopy">Copy masked log</button>
+        </div>
+        <pre id="support-log-preview" class="support-log-pre" role="log" aria-live="polite" tabindex="0"></pre>
+        <footer class="support-log-footer">
+          <p class="muted" data-i18n="supportLogMaskNote">Secrets are redacted and customer identifiers (subscription/tenant IDs, emails, IPs, resource names) are pseudonymized per session (e.g. sub#a1b2) so you can safely review and copy this log for troubleshooting.</p>
+        </footer>
+      </div>
+    </div>
+  </main>
+  <footer><span>FDAI Lifecycle Hub</span><span data-i18n="footer">Local session. Explicit approvals. Verified outcomes.</span></footer>
+</body>
+</html>
+`;export{e as default};

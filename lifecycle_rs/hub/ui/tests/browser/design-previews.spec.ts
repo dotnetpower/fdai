@@ -159,6 +159,7 @@ async function exercise(page: Page, design: typeof cases[number]["design"]) {
 for (const scenario of cases) {
   test(`${scenario.hub} ${scenario.design}: isolated rendering, interaction and responsive keyboard checks`, async ({ page }, testInfo) => {
     const runtime = testInfo.project.metadata.previewRuntime === true;
+    test.skip(!runtime && scenario.hub === "lifecycle", "Lifecycle production builds exclude design previews");
     const { origin, forbidden } = await prepareSurface(page, scenario.hub, runtime);
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
@@ -335,6 +336,10 @@ test("release installation monitor: registered reports only, with an explicit un
 
 for (const hub of ["release", "lifecycle"] as const) {
   test(`${hub}: unknown preview route never enters live authentication`, async ({ page }, testInfo) => {
+    test.skip(
+      hub === "lifecycle" && testInfo.project.metadata.previewRuntime !== true,
+      "Lifecycle production builds exclude design previews",
+    );
     const { origin, forbidden } = await prepareSurface(page, hub, testInfo.project.metadata.previewRuntime === true);
     await page.goto(`${origin}/design-previews/not-a-design`);
     await expect(page.getByRole("heading", { name: "시안을 찾을 수 없습니다" })).toBeVisible();
@@ -349,6 +354,16 @@ test("retired Release Hub designs never enter operational authentication", async
   for (const design of ["control", "atelier"]) {
     await page.goto(`${origin}/design-previews/${design}`);
     await expect(page.getByRole("heading", { name: "시안을 찾을 수 없습니다" })).toBeVisible();
+  }
+  expect(forbidden).toEqual([]);
+});
+
+test("lifecycle production build excludes design previews and never enters live authentication", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.metadata.previewRuntime === true, "Applies to the built bundle only");
+  const { origin, forbidden } = await prepareSurface(page, "lifecycle", false);
+  for (const design of ["atlas", "not-a-design"]) {
+    await page.goto(`${origin}/design-previews/${design}`);
+    await expect(page.getByText("Design previews are not included in this build.")).toBeVisible();
   }
   expect(forbidden).toEqual([]);
 });

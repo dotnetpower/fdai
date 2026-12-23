@@ -6,6 +6,7 @@ import { Link } from "../components/link";
 import { ConstraintResults } from "../components/constraint-results";
 import { formatTimestamp } from "../format";
 import { useAsync } from "../hooks/use-async";
+import { nextPollDelay } from "../polling";
 import { tr, useHubLocale } from "../locale";
 import {
   derivePlanProgress,
@@ -23,6 +24,7 @@ import { installationPath, installationsPath } from "../router";
 const EVENT_CLASS: Partial<Record<string, string>> = { issued: "ok" };
 
 const AUTO_POLL_MS = 5_000;
+const MAX_POLL_BACKOFF_MS = 60_000;
 
 function stepMarker(state: StepState, index: number): string {
   if (state === "done") return "✓";
@@ -69,19 +71,38 @@ export function PlanPage({
     };
   }, [installationId, lastSyncedAt]);
 
+  // Sequential polling: the next reload is scheduled only after the previous one settled,
+  // backs off after failures (the last good Plan stays visible with a stale banner), and
+  // pauses while the tab is hidden.
+  const [pollFailures, setPollFailures] = useState(0);
+  const [pageHidden, setPageHidden] = useState(() => typeof document !== "undefined" && document.hidden);
   useEffect(() => {
-    if (!shouldPoll) return;
-    const pollId = window.setInterval(() => {
+    if (plan.status !== "ready" || plan.refreshing) return;
+    setPollFailures((count) => (plan.staleError ? count + 1 : 0));
+  }, [plan.status, plan.data, plan.staleError, plan.refreshing]);
+
+  useEffect(() => {
+    const sync = () => setPageHidden(document.hidden);
+    document.addEventListener("visibilitychange", sync);
+    return () => document.removeEventListener("visibilitychange", sync);
+  }, []);
+
+  useEffect(() => {
+    if (!shouldPoll || plan.refreshing || pageHidden) return;
+    const pollId = window.setTimeout(() => {
+      setNowMs(Date.now());
       plan.reload();
-    }, AUTO_POLL_MS);
+    }, nextPollDelay(AUTO_POLL_MS, pollFailures, MAX_POLL_BACKOFF_MS));
+    return () => window.clearTimeout(pollId);
+  }, [shouldPoll, plan.refreshing, plan.reload, plan.data, plan.staleError, pollFailures, pageHidden]);
+
+  useEffect(() => {
+    if (!shouldPoll || pageHidden) return;
     const tickId = window.setInterval(() => {
       setNowMs(Date.now());
     }, 1_000);
-    return () => {
-      window.clearInterval(pollId);
-      window.clearInterval(tickId);
-    };
-  }, [shouldPoll, plan.reload]);
+    return () => window.clearInterval(tickId);
+  }, [shouldPoll, pageHidden]);
 
   return (
     <AsyncBoundary state={plan}>
