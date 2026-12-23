@@ -12,6 +12,7 @@ pub mod observation_campaign_collectors;
 pub mod catalog_materializer;
 pub mod effect_observation_gateway;
 pub mod llm_budget_lease;
+pub mod mandatory_monitoring_observer;
 pub mod ontology_catalog_sync;
 pub mod operational_alert_dispatcher;
 pub mod pantheon_control_loop;
@@ -162,6 +163,9 @@ pub fn build_service_axum_routes_with_deliberation(
         ))
         .merge(llm_budget_lease::build_llm_guardrail_routes(
             llm_budget_lease::shared_llm_guardrail_state(),
+        ))
+        .merge(mandatory_monitoring_observer::build_mandatory_monitoring_routes(
+            mandatory_monitoring_observer::MandatoryMonitoringObserverState::from_env(),
         ))
         .merge(ontology_catalog_sync::build_ontology_catalog_routes())
         .merge(effect_observation_gateway::build_effect_observation_routes())

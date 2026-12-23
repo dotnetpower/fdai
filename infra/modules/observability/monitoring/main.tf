@@ -144,7 +144,64 @@ resource "azurerm_monitor_action_group" "primary" {
     }
   }
 
+  dynamic "webhook_receiver" {
+    for_each = var.teams_webhook_url == "" ? [] : [var.teams_webhook_url]
+    content {
+      name                    = "teams-webhook"
+      service_uri             = webhook_receiver.value
+      use_common_alert_schema = true
+    }
+  }
+
   tags = var.tags
+}
+
+# Section 3 #5: Dedicated High-priority security Action Group routing to Teams + SMS + FDAI Webhook.
+resource "azurerm_monitor_action_group" "security_critical" {
+  name                = "${var.action_group_name}-sec-crit"
+  resource_group_name = var.resource_group_name
+  short_name          = substr("${var.action_group_short_name}sec", 0, 12)
+
+  dynamic "email_receiver" {
+    for_each = var.alert_email == "" ? [] : [var.alert_email]
+    content {
+      name                    = "security-email"
+      email_address           = email_receiver.value
+      use_common_alert_schema = true
+    }
+  }
+
+  dynamic "webhook_receiver" {
+    for_each = var.alert_webhook_url == "" ? [] : [var.alert_webhook_url]
+    content {
+      name                    = "fdai-ingress-webhook"
+      service_uri             = webhook_receiver.value
+      use_common_alert_schema = true
+    }
+  }
+
+  dynamic "webhook_receiver" {
+    for_each = var.teams_webhook_url == "" ? [] : [var.teams_webhook_url]
+    content {
+      name                    = "security-teams-webhook"
+      service_uri             = webhook_receiver.value
+      use_common_alert_schema = true
+    }
+  }
+
+  dynamic "sms_receiver" {
+    for_each = var.security_sms_receivers
+    content {
+      name         = sms_receiver.value.name
+      country_code = sms_receiver.value.country_code
+      phone_number = sms_receiver.value.phone_number
+    }
+  }
+
+  tags = merge(var.tags, {
+    fdai_mandatory_monitoring = "true"
+    fdai_channel              = "teams_sms"
+  })
 }
 
 resource "azurerm_monitor_metric_alert" "this" {

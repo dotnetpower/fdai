@@ -39,9 +39,27 @@ variable "alert_email" {
 }
 
 variable "alert_webhook_url" {
-  description = "Webhook (Teams/Slack/PagerDuty ingest) for alerts. Empty = none."
+  description = "Webhook (FDAI ingress / Slack / PagerDuty) for alerts. Empty = none."
   type        = string
   default     = ""
+}
+
+variable "teams_webhook_url" {
+  description = "Microsoft Teams Workflows / Adaptive Card webhook URL for real-time security alerting (Section 3 #5). Empty = none."
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
+variable "security_sms_receivers" {
+  description = "SMS receivers for High-priority security alerts (Section 3 #5). Kept empty by default; provide externally via tfvars/Key Vault."
+  type = list(object({
+    name         = string
+    country_code = string
+    phone_number = string
+  }))
+  default   = []
+  sensitive = true
 }
 
 # Resource ids to monitor. Empty string skips that resource's alerts.
