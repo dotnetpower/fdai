@@ -127,6 +127,17 @@ fn is_failed_status(status: &str) -> bool {
     s == "failed" || s == "failure" || s == "denied" || s == "forbidden" || s == "unauthorized"
 }
 
+/// Azure Activity Log emits intermediate lifecycle records (`Started` -> `Accepted` -> `Succeeded`)
+/// for async ARM operations. Skipping non-terminal records prevents triple-counting a single call
+/// as a `count_10m >= 3` repetition burst (BUG-05).
+fn is_non_terminal_status(status: &str) -> bool {
+    let s = status.trim().to_ascii_lowercase();
+    matches!(
+        s.as_str(),
+        "started" | "accepted" | "inprogress" | "in_progress" | "running" | "submitted"
+    )
+}
+
 fn resolve_sub(ev: &MandatoryArmEvent) -> String {
     if !ev.subscription_id.trim().is_empty() {
         ev.subscription_id.trim().to_string()
@@ -205,6 +216,16 @@ pub fn ipv4_in_cidr(ip: &str, cidr: &str) -> bool {
     }
 }
 
+fn is_private_or_reserved_ipv4(ip_val: u32) -> bool {
+    let first = (ip_val >> 24) as u8;
+    let second = ((ip_val >> 16) & 0xFF) as u8;
+    first == 10
+        || first == 127
+        || (first == 100 && (64..=127).contains(&second))
+        || (first == 172 && (16..=31).contains(&second))
+        || (first == 192 && second == 168)
+}
+
 pub(crate) fn is_internet_open_nsg_prefix(prefix: &str) -> bool {
     let p = prefix.trim().to_ascii_lowercase();
     if matches!(
@@ -214,10 +235,16 @@ pub(crate) fn is_internet_open_nsg_prefix(prefix: &str) -> bool {
         return true;
     }
     if let Some((net, bits_str)) = p.split_once('/') {
-        if parse_ipv4_u32(net).is_some() {
+        if let Some(net_val) = parse_ipv4_u32(net) {
             if let Ok(bits) = bits_str.parse::<u8>() {
-                // Prefix <= /8 (e.g. 0.0.0.0/1, 128.0.0.0/1, 0.0.0.0/8) bypasses exact 0.0.0.0/0 check.
-                return bits <= 8;
+                // Exclude RFC1918/loopback/CGNAT private CIDRs (e.g. 10.0.0.0/8) while catching
+                // internet-wide bypasses like 0.0.0.0/1, 128.0.0.0/1, or public <= /8 blocks (BUG-06).
+                if bits == 0 {
+                    return true;
+                }
+                if bits <= 8 && !is_private_or_reserved_ipv4(net_val) {
+                    return true;
+                }
             }
         }
     }
@@ -432,6 +459,9 @@ pub fn evaluate_mandatory_activity_log_rules(
     for ev in events {
         let op = ev.operation.trim().to_ascii_lowercase();
         let actor_key = ev.caller.trim().to_ascii_lowercase();
+        if is_non_terminal_status(&ev.status) {
+            continue;
+        }
         if is_failed_status(&ev.status) {
             if let Some(cid) = failed_recon_control_id(&op) {
                 failed_recon_ts
@@ -496,6 +526,9 @@ pub fn evaluate_mandatory_activity_log_rules(
     for ev in events {
         let op = ev.operation.trim().to_ascii_lowercase();
         let actor_key = ev.caller.trim().to_ascii_lowercase();
+        if is_non_terminal_status(&ev.status) {
+            continue;
+        }
 
         // P1-3: Detect repeated Failed/Denied reconnaissance attempts on high-risk operations.
         if is_failed_status(&ev.status) {

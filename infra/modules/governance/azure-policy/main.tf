@@ -163,6 +163,12 @@ variable "activity_log_workspace_id" {
   default     = ""
 }
 
+variable "assign_dine_remediation_roles" {
+  description = "Grant Monitoring Contributor and Log Analytics Contributor at subscription scope to the Mandatory Monitoring Policy Assignment Managed Identity so DINE diagnostic policies can remediate (BUG-09)."
+  type        = bool
+  default     = true
+}
+
 resource "azurerm_policy_definition" "audit_webapp_basic_auth_enabled" {
   name         = "fdai-audit-webapp-basic-auth"
   policy_type  = "Custom"
@@ -179,17 +185,30 @@ resource "azurerm_policy_definition" "audit_webapp_basic_auth_enabled" {
 
   policy_rule = jsonencode({
     if = {
-      allOf = [
+      anyOf = [
         {
-          field = "type"
-          in = [
-            "Microsoft.Web/sites/basicPublishingCredentialsPolicies",
-            "Microsoft.Web/sites/slots/basicPublishingCredentialsPolicies"
+          allOf = [
+            {
+              field  = "type"
+              equals = "Microsoft.Web/sites/basicPublishingCredentialsPolicies"
+            },
+            {
+              field  = "Microsoft.Web/sites/basicPublishingCredentialsPolicies/allow"
+              equals = true
+            }
           ]
         },
         {
-          field  = "Microsoft.Web/sites/basicPublishingCredentialsPolicies/allow"
-          equals = true
+          allOf = [
+            {
+              field  = "type"
+              equals = "Microsoft.Web/sites/slots/basicPublishingCredentialsPolicies"
+            },
+            {
+              field  = "Microsoft.Web/sites/slots/basicPublishingCredentialsPolicies/allow"
+              equals = true
+            }
+          ]
         }
       ]
     }
@@ -272,7 +291,7 @@ resource "azurerm_policy_definition" "guard_sql_open_firewall" {
   name         = "fdai-guard-sql-open-firewall"
   policy_type  = "Custom"
   mode         = "Indexed"
-  display_name = "FDAI: Audit/Deny Azure SQL Internet-Wide Firewall Rule (0.0.0.0..255.255.255.255)"
+  display_name = "FDAI: Audit/Deny Azure SQL, PostgreSQL & MySQL Internet-Wide Firewall Rule (0.0.0.0..255.255.255.255)"
 
   parameters = jsonencode({
     effect = {
@@ -284,18 +303,54 @@ resource "azurerm_policy_definition" "guard_sql_open_firewall" {
 
   policy_rule = jsonencode({
     if = {
-      allOf = [
+      anyOf = [
         {
-          field  = "type"
-          equals = "Microsoft.Sql/servers/firewallRules"
+          allOf = [
+            {
+              field  = "type"
+              equals = "Microsoft.Sql/servers/firewallRules"
+            },
+            {
+              field  = "Microsoft.Sql/servers/firewallRules/startIpAddress"
+              equals = "0.0.0.0"
+            },
+            {
+              field = "Microsoft.Sql/servers/firewallRules/endIpAddress"
+              in    = ["0.0.0.0", "255.255.255.255"]
+            }
+          ]
         },
         {
-          field  = "Microsoft.Sql/servers/firewallRules/startIpAddress"
-          equals = "0.0.0.0"
+          allOf = [
+            {
+              field  = "type"
+              equals = "Microsoft.DBforPostgreSQL/flexibleServers/firewallRules"
+            },
+            {
+              field  = "Microsoft.DBforPostgreSQL/flexibleServers/firewallRules/startIpAddress"
+              equals = "0.0.0.0"
+            },
+            {
+              field = "Microsoft.DBforPostgreSQL/flexibleServers/firewallRules/endIpAddress"
+              in    = ["0.0.0.0", "255.255.255.255"]
+            }
+          ]
         },
         {
-          field = "Microsoft.Sql/servers/firewallRules/endIpAddress"
-          in    = ["0.0.0.0", "255.255.255.255"]
+          allOf = [
+            {
+              field  = "type"
+              equals = "Microsoft.DBforMySQL/flexibleServers/firewallRules"
+            },
+            {
+              field  = "Microsoft.DBforMySQL/flexibleServers/firewallRules/startIpAddress"
+              equals = "0.0.0.0"
+            },
+            {
+              field = "Microsoft.DBforMySQL/flexibleServers/firewallRules/endIpAddress"
+              in    = ["0.0.0.0", "255.255.255.255"]
+            }
+          ]
         }
       ]
     }
@@ -698,4 +753,23 @@ resource "azurerm_subscription_policy_assignment" "mandatory_monitoring_baseline
       value = var.allowed_locations
     }
   })
+}
+
+# BUG-09 fix: Grant required remediation RBAC roles to the DINE Policy Assignment SystemAssigned MI
+# so Subscription Activity Log & App Service/Key Vault/AOAI Diagnostic Settings DINE policies do not
+# fail with AuthorizationFailed.
+resource "azurerm_role_assignment" "mandatory_policy_monitoring_contributor" {
+  count                = var.enable_mandatory_monitoring_initiative && var.activity_log_workspace_id != "" && var.assign_dine_remediation_roles ? 1 : 0
+  scope                = var.subscription_id
+  role_definition_name = "Monitoring Contributor"
+  principal_id         = azurerm_subscription_policy_assignment.mandatory_monitoring_baseline[0].identity[0].principal_id
+  principal_type       = "ServicePrincipal"
+}
+
+resource "azurerm_role_assignment" "mandatory_policy_log_analytics_contributor" {
+  count                = var.enable_mandatory_monitoring_initiative && var.activity_log_workspace_id != "" && var.assign_dine_remediation_roles ? 1 : 0
+  scope                = var.subscription_id
+  role_definition_name = "Log Analytics Contributor"
+  principal_id         = azurerm_subscription_policy_assignment.mandatory_monitoring_baseline[0].identity[0].principal_id
+  principal_type       = "ServicePrincipal"
 }

@@ -423,29 +423,41 @@ pub fn evaluate_periodic_controls(
         if is_kst_off_hours(sample.timestamp_ms, policy) {
             if sample.baseline_sample_days < policy.baseline_min_days {
                 // During <14d warmup, avoid FP storms on normal busy apps by triggering only on
-                // zero-baseline apps breaching the floor or extreme (>=5x floor) runaway spikes.
+                // zero-baseline apps breaching the floor OR non-zero apps surging >= max(5x floor, 5x partial avg) (BUG-08).
                 let mut warmup_floor_hits = Vec::new();
                 if policy.off_hours_bytes_sent_zero_floor > 0
                     && ((sample.bytes_sent_14d_avg == 0
                         && sample.bytes_sent >= policy.off_hours_bytes_sent_zero_floor)
-                        || sample.bytes_sent
-                            >= policy.off_hours_bytes_sent_zero_floor.saturating_mul(5))
+                        || (sample.bytes_sent_14d_avg > 0
+                            && sample.bytes_sent
+                                >= policy
+                                    .off_hours_bytes_sent_zero_floor
+                                    .saturating_mul(5)
+                                    .max(sample.bytes_sent_14d_avg.saturating_mul(5))))
                 {
                     warmup_floor_hits.push(format!("BytesSent={} (warmup_floor)", sample.bytes_sent));
                 }
                 if policy.off_hours_cpu_time_zero_floor_ms > 0
                     && ((sample.cpu_time_14d_avg_ms == 0
                         && sample.cpu_time_ms >= policy.off_hours_cpu_time_zero_floor_ms)
-                        || sample.cpu_time_ms
-                            >= policy.off_hours_cpu_time_zero_floor_ms.saturating_mul(5))
+                        || (sample.cpu_time_14d_avg_ms > 0
+                            && sample.cpu_time_ms
+                                >= policy
+                                    .off_hours_cpu_time_zero_floor_ms
+                                    .saturating_mul(5)
+                                    .max(sample.cpu_time_14d_avg_ms.saturating_mul(5))))
                 {
                     warmup_floor_hits.push(format!("CpuTime={}ms (warmup_floor)", sample.cpu_time_ms));
                 }
                 if policy.off_hours_connections_zero_floor > 0
                     && ((sample.app_connections_14d_avg == 0
                         && sample.app_connections >= policy.off_hours_connections_zero_floor)
-                        || sample.app_connections
-                            >= policy.off_hours_connections_zero_floor.saturating_mul(5))
+                        || (sample.app_connections_14d_avg > 0
+                            && sample.app_connections
+                                >= policy
+                                    .off_hours_connections_zero_floor
+                                    .saturating_mul(5)
+                                    .max(sample.app_connections_14d_avg.saturating_mul(5))))
                 {
                     warmup_floor_hits.push(format!("AppConnections={} (warmup_floor)", sample.app_connections));
                 }

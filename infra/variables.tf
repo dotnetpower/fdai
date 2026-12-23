@@ -2435,3 +2435,33 @@ variable "mandatory_policy_enforcement_mode" {
     error_message = "mandatory_policy_enforcement_mode must be 'Audit' or 'Deny'."
   }
 }
+
+variable "mandatory_allowed_ai_regions" {
+  description = "Approved Azure regions for AOAI / Cognitive Services enforced by Azure Policy (AL-08)."
+  type        = list(string)
+  default     = ["koreacentral", "westus2", "eastus2"]
+}
+
+variable "enable_mandatory_subscription_budget" {
+  description = "Opt-in toggle to provision a subscription consumption budget alert (80% forecasted / 100% actual) feeding EX-06 RiskGate."
+  type        = bool
+  default     = false
+}
+
+variable "mandatory_monthly_budget_amount" {
+  description = "Monthly subscription budget ceiling when enable_mandatory_subscription_budget = true."
+  type        = number
+  default     = 1000
+}
+
+variable "mandatory_budget_start_date" {
+  description = "First day of the active billing month (YYYY-MM-01T00:00:00Z) for the EX-06 subscription budget."
+  type        = string
+  default     = "2026-01-01T00:00:00Z"
+}
+
+variable "mandatory_budget_contact_emails" {
+  description = "Optional contact emails notified alongside the RiskGate Action Group on EX-06 budget thresholds."
+  type        = list(string)
+  default     = []
+}

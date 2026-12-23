@@ -133,6 +133,9 @@ async fn observer_state_tracks_consecutive_arg_generations_and_evaluates_pq02() 
         baseline_lane_interval_secs: 900,
         weekly_drift_interval_secs: 604_800,
         policy,
+        policy_source: String::from("test"),
+        policy_load_error: None,
+        webhook_secret_token: Some(String::from("test-webhook-secret")),
     });
 
     // Generation 1 seeds baseline
@@ -184,6 +187,9 @@ async fn observer_evaluates_entra_signins_and_common_alert_schema_webhook_e2e() 
         baseline_lane_interval_secs: 900,
         weekly_drift_interval_secs: 604_800,
         policy,
+        policy_source: String::from("test"),
+        policy_load_error: None,
+        webhook_secret_token: Some(String::from("test-webhook-secret")),
     });
 
     // 1. Seed ARG snapshot with a Stopped App Service (for AL-05 enrichment) and evaluate entra_signins (EX-02)
@@ -319,4 +325,152 @@ fn arm_appsettings_extractor_discards_secrets_and_persistence_sql_is_safe() {
     .is_err());
     assert!(build_upsert_baseline_sql("/subscriptions/sub-1/app", "BytesSent", 2, 14, 1024.5, 1_780_279_200_000).is_ok());
     assert!(build_upsert_baseline_sql("/subscriptions/sub-1/app", "BytesSent", 25, 14, 1.0, 0).is_err());
+}
+
+#[tokio::test]
+async fn audit_bug01_bug02_bug07_webhook_auth_rolling_correlation_diag_logs_and_readiness() {
+    let mut policy = MandatoryMonitoringPolicy {
+        cicd_principals: vec![String::from("sp-ci@example.invalid")],
+        allowed_key_callers: vec![String::from("sp-ops@example.invalid")],
+        ..MandatoryMonitoringPolicy::default()
+    };
+    policy.known_ips_by_actor.insert(
+        String::from("sp-ops@example.invalid"),
+        BTreeSet::from([String::from("10.0.0.10")]),
+    );
+    let state = MandatoryMonitoringObserverState::new(MandatoryMonitoringObserverConfig {
+        enabled: true,
+        scheduler_enabled: false,
+        fast_lane_interval_secs: 300,
+        baseline_lane_interval_secs: 900,
+        weekly_drift_interval_secs: 604_800,
+        policy,
+        policy_source: String::from("test"),
+        policy_load_error: None,
+        webhook_secret_token: Some(String::from("secret-tok-123")),
+    });
+
+    // 1. BUG-01: Webhook auth rejects missing/wrong token and accepts constant-time match
+    let mut bad_headers = HeaderMap::new();
+    bad_headers.insert("x-fdai-webhook-token", "wrong".parse().unwrap());
+    assert!(require_webhook_auth(&bad_headers, Some("secret-tok-123")).await.is_err());
+    let mut ok_headers = HeaderMap::new();
+    ok_headers.insert("x-fdai-webhook-token", "secret-tok-123".parse().unwrap());
+    assert!(require_webhook_auth(&ok_headers, Some("secret-tok-123")).await.is_ok());
+
+    // 2. BUG-07: CI/CD diagnosticSettings/write with enabled=true log categories -> SUPPRESSED (no FP)
+    let diag_ci_ok = json!({
+        "schemaId": "azureMonitorCommonAlertSchema",
+        "data": {
+            "essentials": { "alertRule": "al-14b-diagnostic-settings-write", "firedDateTime": "2026-06-01T02:00:00Z" },
+            "alertContext": {
+                "operationName": "Microsoft.Insights/diagnosticSettings/write",
+                "resourceId": "/subscriptions/sub-1/providers/Microsoft.Insights/diagnosticSettings/fdai-diag",
+                "subscriptionId": "sub-1",
+                "caller": "sp-ci@example.invalid",
+                "status": "Succeeded",
+                "properties": {
+                    "requestbody": "{\"properties\":{\"logs\":[{\"category\":\"Administrative\",\"enabled\":true}]}}"
+                }
+            }
+        }
+    });
+    let base_ts = 1_780_279_200_000_i64; // 2026-06-01T02:00:00Z
+    let res_diag_ok = state.ingest_azure_alert_webhook_at(&diag_ci_ok, base_ts).await;
+    assert_eq!(res_diag_ok.dispatch_action, "suppressed");
+
+    // 3. BUG-07: diagnosticSettings/write disabling ALL log categories -> MUST alert AL-14!
+    let diag_disable = json!({
+        "schemaId": "azureMonitorCommonAlertSchema",
+        "data": {
+            "essentials": { "alertRule": "al-14b-diagnostic-settings-write", "firedDateTime": "2026-06-01T02:01:00Z" },
+            "alertContext": {
+                "operationName": "Microsoft.Insights/diagnosticSettings/write",
+                "resourceId": "/subscriptions/sub-1/providers/Microsoft.Insights/diagnosticSettings/fdai-diag",
+                "subscriptionId": "sub-1",
+                "caller": "sp-ci@example.invalid",
+                "status": "Succeeded",
+                "properties": {
+                    "requestbody": "{\"properties\":{\"logs\":[{\"category\":\"Administrative\",\"enabled\":false}]}}"
+                }
+            }
+        }
+    });
+    let res_diag_bad = state
+        .ingest_azure_alert_webhook_at(&diag_disable, base_ts + 60_000)
+        .await;
+    assert_eq!(res_diag_bad.dispatch_action, "dispatch_teams_sms");
+    assert!(res_diag_bad.violated_control_ids.iter().any(|c| c == "fdai.mon.al-14"));
+
+    // 4. BUG-02: Rolling 65m webhook correlation detects 2-hop RBAC -> listKeys across separate webhooks!
+    let rbac_hook = json!({
+        "schemaId": "azureMonitorCommonAlertSchema",
+        "data": {
+            "essentials": { "alertRule": "al-06-role-assignments-write" },
+            "alertContext": {
+                "eventTimestamp": "2026-06-01T02:05:00Z",
+                "operationName": "Microsoft.Authorization/roleAssignments/write",
+                "resourceId": "/subscriptions/sub-1/providers/Microsoft.Authorization/roleAssignments/ra-1",
+                "subscriptionId": "sub-1",
+                "caller": "admin@example.invalid",
+                "status": "Succeeded",
+                "properties": {
+                    "requestbody": "{\"properties\":{\"principalId\":\"aaaa-bbbb-cccc\",\"roleDefinitionId\":\"8e3af657-a8ff-443c-a75c-2fe8c4bcb635\"}}"
+                }
+            }
+        }
+    });
+    let _ = state
+        .ingest_azure_alert_webhook_at(&rbac_hook, base_ts + 300_000)
+        .await;
+
+    let keys_hook = json!({
+        "schemaId": "azureMonitorCommonAlertSchema",
+        "data": {
+            "essentials": { "alertRule": "al-19a-aoai-listkeys" },
+            "alertContext": {
+                "eventTimestamp": "2026-06-01T02:08:00Z",
+                "operationName": "Microsoft.CognitiveServices/accounts/listKeys/action",
+                "resourceId": "/subscriptions/sub-1/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/aoai-1",
+                "subscriptionId": "sub-1",
+                "caller": "sp-ops@example.invalid",
+                "callerIpAddress": "10.0.0.10",
+                "claims": {
+                    "http://schemas.microsoft.com/identity/claims/objectidentifier": "aaaa-bbbb-cccc"
+                },
+                "status": "Succeeded"
+            }
+        }
+    });
+    let res_keys = state
+        .ingest_azure_alert_webhook_at(&keys_hook, base_ts + 480_000)
+        .await;
+    assert_eq!(res_keys.dispatch_action, "dispatch_teams_sms");
+    assert!(
+        res_keys.violated_control_ids.iter().any(|c| c == "fdai.mon.ex-03"),
+        "rolling 65m buffer must detect 2-hop RBAC->listKeys across separate webhooks"
+    );
+
+    // 5. BUG-01: Verified operational_alert_dispatcher emission counter incremented
+    let metrics = state.lane_metrics.read().await.clone();
+    assert!(metrics.operational_alerts_emitted >= 2);
+    assert!(metrics.rolling_arm_events_buffered >= 4);
+
+    // 6. OMISSION-15: Readiness report exposes policy-dependent non-operating advisories & never false-healthy
+    let readiness = state.build_readiness_report().await;
+    assert!(readiness.false_healthy_blocked);
+    assert_eq!(readiness.total_controls_registered, 35);
+    assert_ne!(readiness.overall_status, "healthy");
+    assert!(readiness
+        .advisories
+        .iter()
+        .any(|a| a.code == "background_scheduler_disabled_by_policy"));
+    assert!(readiness
+        .advisories
+        .iter()
+        .any(|a| a.code == "kudu_artifact_probe_disabled_by_policy"));
+    assert!(readiness
+        .advisories
+        .iter()
+        .any(|a| a.code == "prereq_entra_p2_identity_protection"));
 }

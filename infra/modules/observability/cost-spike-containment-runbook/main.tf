@@ -60,7 +60,11 @@ locals {
       switch ($Action) {
         "stop_app_service" {
           $res = Get-AzResource -ResourceId $rid
-          Stop-AzWebApp -ResourceGroupName $res.ResourceGroupName -Name $res.Name | Out-Null
+          if ($rid -match '/sites/([^/]+)/slots/([^/]+)$') {
+            Stop-AzWebAppSlot -ResourceGroupName $res.ResourceGroupName -Name $Matches[1] -Slot $Matches[2] | Out-Null
+          } else {
+            Stop-AzWebApp -ResourceGroupName $res.ResourceGroupName -Name $res.Name | Out-Null
+          }
         }
         "disable_aoai_public_access" {
           $res = Get-AzResource -ResourceId $rid
@@ -179,7 +183,7 @@ resource "azurerm_private_endpoint" "automation" {
   private_service_connection {
     name                           = "${var.name_prefix}-aa-psc"
     private_connection_resource_id = azurerm_automation_account.cost_guard.id
-    subresource_names              = ["Webhook"]
+    subresource_names              = var.hybrid_worker_group_name != "" ? ["Webhook", "DSCAndHybridWorker"] : ["Webhook"]
     is_manual_connection           = false
   }
 

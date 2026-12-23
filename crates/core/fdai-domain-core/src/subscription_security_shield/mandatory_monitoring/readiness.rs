@@ -1,0 +1,854 @@
+//! Policy-Dependent Operational Readiness & Non-Operating Visibility Engine.
+//!
+//! Guarantees that NONE of the 35 mandatory security controls ever silently report false-green
+//! (`Compliant`) when disabled by policy, missing allowlists/baselines, warming up, experiencing
+//! 24-hour telemetry silence, or blocked by external Azure tenant/license/RBAC/network policies.
+#![forbid(unsafe_code)]
+#![deny(clippy::all)]
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::{Deserialize, Serialize};
+
+use super::{
+    mandatory_35_control_ids, MandatoryEvaluationStatus, MandatoryMonitoringPolicy,
+    MandatoryMonitoringReport, TelemetryTableHealth, MANDATORY_CONTROL_COUNT,
+};
+
+/// Explicit operational state for each of the 35 mandatory controls (never false-green).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ControlOperationalState {
+    Active,
+    ActiveWithCaveats,
+    WarmingUp,
+    NeedsPolicyConfiguration,
+    DegradedTelemetrySilence,
+    DisabledByPolicy,
+    Unobserved,
+}
+
+/// Severity of a policy or environment readiness advisory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReadinessAdvisorySeverity {
+    Blocker,
+    Warning,
+    Info,
+}
+
+/// Bilingual advisory explaining WHY one or more controls may not operate under current policy/env.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PolicyReadinessAdvisory {
+    pub code: String,
+    pub severity: ReadinessAdvisorySeverity,
+    /// `"runtime_policy" | "allowlist_config" | "baseline_warmup" | "telemetry_silence" | "external_azure_prerequisite" | "opt_in_feature" | "durability_security"`
+    pub category: String,
+    pub policy_key: String,
+    pub auto_detectable: bool,
+    pub affected_controls: Vec<String>,
+    pub summary_en: String,
+    pub summary_ko: String,
+    pub remediation_en: String,
+    pub remediation_ko: String,
+}
+
+/// Per-control operational readiness entry returned to operators and Console UI.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ControlReadinessEntry {
+    pub control_id: String,
+    pub operational_state: ControlOperationalState,
+    pub evaluation_status: MandatoryEvaluationStatus,
+    pub advisory_codes: Vec<String>,
+    pub external_prerequisites_en: Vec<String>,
+    pub external_prerequisites_ko: Vec<String>,
+}
+
+/// Runtime context supplied by `core-control-plane` (or offline Console catalog fallback).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MandatoryMonitoringRuntimeContext {
+    pub observer_enabled: bool,
+    pub scheduler_enabled: bool,
+    pub pg_persistence_configured: bool,
+    pub pg_persistence_error: Option<String>,
+    pub policy_source: String,
+    pub policy_load_error: Option<String>,
+    pub webhook_auth_configured: bool,
+    pub live_observer_connected: bool,
+    pub observed_tables: Vec<TelemetryTableHealth>,
+    pub last_report: Option<MandatoryMonitoringReport>,
+}
+
+/// Complete 35-control operational readiness report surfaced via `/readiness` and Console API.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MandatoryMonitoringReadinessReport {
+    pub schema_version: String,
+    pub overall_status: String,
+    pub false_healthy_blocked: bool,
+    pub execution_authority: bool,
+    pub live_observer_connected: bool,
+    pub total_controls_registered: usize,
+    pub active_count: usize,
+    pub active_with_caveats_count: usize,
+    pub warming_up_count: usize,
+    pub needs_configuration_count: usize,
+    pub degraded_silence_count: usize,
+    pub disabled_by_policy_count: usize,
+    pub unobserved_count: usize,
+    pub blocker_count: usize,
+    pub warning_count: usize,
+    pub advisories: Vec<PolicyReadinessAdvisory>,
+    pub controls: Vec<ControlReadinessEntry>,
+}
+
+fn s(val: &str) -> String {
+    val.to_string()
+}
+
+fn vec_s(items: &[&str]) -> Vec<String> {
+    items.iter().map(|i| (*i).to_string()).collect()
+}
+
+/// Computes policy-level advisories directly from `MandatoryMonitoringPolicy` (zero runtime I/O).
+#[must_use]
+pub fn collect_policy_advisories(policy: &MandatoryMonitoringPolicy) -> Vec<PolicyReadinessAdvisory> {
+    let mut advisories = Vec::new();
+
+    if !policy.enable_kudu_artifact_probe {
+        advisories.push(PolicyReadinessAdvisory {
+            code: s("kudu_artifact_probe_disabled_by_policy"),
+            severity: ReadinessAdvisorySeverity::Warning,
+            category: s("opt_in_feature"),
+            policy_key: s("enable_kudu_artifact_probe"),
+            auto_detectable: true,
+            affected_controls: vec_s(&["fdai.mon.pq-03"]),
+            summary_en: s("PQ-03 sub-check (3) Kudu artifact/WebJobs/process/stopped-trace probe is disabled by policy (Opt-in default = false)."),
+            summary_ko: s("PQ-03 (3) 선택 항목(신규 .py/.ps1/.sh, i<5자리>, 비인가 WebJobs, 실행 중 프로세스, Stopped trace)은 정책상 기본 비활성화(Opt-in) 상태입니다."),
+            remediation_en: s("Set FDAI_MANDATORY_KUDU_PROBE_ENABLED=true (or enable_kudu_artifact_probe=true) and ensure Entra Bearer SCM access without Private Endpoint blockage."),
+            remediation_ko: s("필요 시 FDAI_MANDATORY_KUDU_PROBE_ENABLED=true로 활성화하고, SCM Entra Bearer 권한 및 Private Endpoint 접근 경로를 확인하세요."),
+        });
+    }
+
+    if policy.cicd_principals.is_empty() {
+        advisories.push(PolicyReadinessAdvisory {
+            code: s("empty_cicd_principals_allowlist"),
+            severity: ReadinessAdvisorySeverity::Warning,
+            category: s("allowlist_config"),
+            policy_key: s("cicd_principals"),
+            auto_detectable: true,
+            affected_controls: vec_s(&[
+                "fdai.mon.al-01",
+                "fdai.mon.al-08",
+                "fdai.mon.al-09",
+                "fdai.mon.al-10",
+                "fdai.mon.al-14",
+                "fdai.mon.pq-02",
+                "fdai.mon.pq-03",
+            ]),
+            summary_en: s("cicd_principals allowlist is empty; routine CI/CD deployments and Terraform reconciles may trigger false positives."),
+            summary_ko: s("cicd_principals(배포 파이프라인 허용 목록)이 비어 있어 정상 CI/CD 배포 및 Terraform 적용 시 오탐이 발생할 수 있습니다."),
+            remediation_en: s("Populate cicd_principals in FDAI_MANDATORY_POLICY_PATH and mandatory_cicd_caller_allowlist in Terraform."),
+            remediation_ko: s("FDAI_MANDATORY_POLICY_PATH의 cicd_principals 및 Terraform mandatory_cicd_caller_allowlist에 CI/CD 서비스 주체를 등록하세요."),
+        });
+    }
+
+    if policy.allowed_key_callers.is_empty() {
+        advisories.push(PolicyReadinessAdvisory {
+            code: s("empty_allowed_key_callers"),
+            severity: ReadinessAdvisorySeverity::Warning,
+            category: s("allowlist_config"),
+            policy_key: s("allowed_key_callers"),
+            auto_detectable: true,
+            affected_controls: vec_s(&[
+                "fdai.mon.al-02",
+                "fdai.mon.al-03",
+                "fdai.mon.al-04",
+                "fdai.mon.al-19",
+                "fdai.mon.al-21",
+                "fdai.mon.ex-03",
+            ]),
+            summary_en: s("allowed_key_callers is empty; authorized operators or automation querying app/function/AOAI/Storage keys will alert."),
+            summary_ko: s("allowed_key_callers가 비어 있어 정상 운영자·자동화의 키/자격 증명 조회에서도 경보가 발생할 수 있습니다."),
+            remediation_en: s("Populate allowed_key_callers (and allowed_observer_principals for FDAI weekly appsettings/list scans)."),
+            remediation_ko: s("허용 호출자 목록(allowed_key_callers)과 FDAI 주간 스캔용 allowed_observer_principals를 정책 JSON에 설정하세요."),
+        });
+    }
+
+    if policy.allowed_observer_principals.is_empty() {
+        advisories.push(PolicyReadinessAdvisory {
+            code: s("empty_allowed_observer_principals"),
+            severity: ReadinessAdvisorySeverity::Info,
+            category: s("allowlist_config"),
+            policy_key: s("allowed_observer_principals"),
+            auto_detectable: true,
+            affected_controls: vec_s(&["fdai.mon.al-03", "fdai.mon.pq-03"]),
+            summary_en: s("allowed_observer_principals is empty; FDAI weekly Read-Only ARM appsettings/list scans (>=3 apps) will trigger AL-03 self-alerts."),
+            summary_ko: s("allowed_observer_principals가 비어 있어 FDAI 주간 WEBSITE_RUN_FROM_PACKAGE 점검(appsettings/list)이 AL-03 자가 경보를 유발할 수 있습니다."),
+            remediation_en: s("Add FDAI Observer Managed Identity to allowed_observer_principals and record its known IP in known_ips_by_actor."),
+            remediation_ko: s("FDAI Observer Managed Identity를 allowed_observer_principals에 등록하고 known_ips_by_actor에 고정 IP를 추가하세요."),
+        });
+    }
+
+    if policy.allowed_rbac_callers.is_empty() {
+        advisories.push(PolicyReadinessAdvisory {
+            code: s("empty_allowed_rbac_callers"),
+            severity: ReadinessAdvisorySeverity::Warning,
+            category: s("allowlist_config"),
+            policy_key: s("allowed_rbac_callers"),
+            auto_detectable: true,
+            affected_controls: vec_s(&["fdai.mon.al-06"]),
+            summary_en: s("allowed_rbac_callers is empty; all roleAssignments/write events (even non-privileged roles during KST business hours) will alert."),
+            summary_ko: s("allowed_rbac_callers가 비어 있어 주간 시간대 일반 역할 할당까지 모두 AL-06 경보로 발생합니다."),
+            remediation_en: s("Populate allowed_rbac_callers with approved daytime IAM/IaC principals (Owner/Contributor/privileged roles still alert unconditionally)."),
+            remediation_ko: s("주간 시간대 허용 IAM/IaC 호출자를 allowed_rbac_callers에 등록하세요(소유자·기여자 등 특권 역할은 항상 탐지됨)."),
+        });
+    }
+
+    if policy.approved_ai_subscriptions.is_empty() || policy.approved_ai_regions.is_empty() {
+        advisories.push(PolicyReadinessAdvisory {
+            code: s("empty_approved_ai_scope"),
+            severity: ReadinessAdvisorySeverity::Warning,
+            category: s("allowlist_config"),
+            policy_key: s("approved_ai_subscriptions,approved_ai_regions"),
+            auto_detectable: true,
+            affected_controls: vec_s(&["fdai.mon.al-08"]),
+            summary_en: s("approved_ai_subscriptions or approved_ai_regions is empty; every Cognitive Services / AOAI write will alert as unapproved."),
+            summary_ko: s("승인된 AI 구독(approved_ai_subscriptions) 또는 리전(approved_ai_regions)이 비어 있어 모든 AOAI 생성·변경이 미승인으로 탐지됩니다."),
+            remediation_en: s("Set approved_ai_subscriptions and approved_ai_regions in policy JSON and mandatory_allowed_ai_regions in Terraform."),
+            remediation_ko: s("정책 JSON의 approved_ai_subscriptions/approved_ai_regions와 Terraform mandatory_allowed_ai_regions를 지정하세요."),
+        });
+    }
+
+    if policy.approved_aoai_model_max_capacity.is_empty() {
+        advisories.push(PolicyReadinessAdvisory {
+            code: s("empty_approved_aoai_models"),
+            severity: ReadinessAdvisorySeverity::Warning,
+            category: s("allowlist_config"),
+            policy_key: s("approved_aoai_model_max_capacity"),
+            auto_detectable: true,
+            affected_controls: vec_s(&["fdai.mon.al-20"]),
+            summary_en: s("approved_aoai_model_max_capacity is empty; every AOAI model deployment will alert as unapproved."),
+            summary_ko: s("승인 AOAI 모델·용량 맵(approved_aoai_model_max_capacity)이 비어 있어 모든 모델 배포가 미승인으로 탐지됩니다."),
+            remediation_en: s("Register approved model names and max TPM/PTU caps in approved_aoai_model_max_capacity."),
+            remediation_ko: s("approved_aoai_model_max_capacity에 승인 모델명과 최대 용량(TPM/PTU)을 등록하세요."),
+        });
+    }
+
+    if policy.allowed_egress_destinations.is_empty() && policy.allowed_egress_cidrs.is_empty() {
+        advisories.push(PolicyReadinessAdvisory {
+            code: s("empty_allowed_egress_allowlist"),
+            severity: ReadinessAdvisorySeverity::Warning,
+            category: s("allowlist_config"),
+            policy_key: s("allowed_egress_destinations,allowed_egress_cidrs"),
+            auto_detectable: true,
+            affected_controls: vec_s(&["fdai.mon.ex-04"]),
+            summary_en: s("Both allowed_egress_destinations and allowed_egress_cidrs are empty; every outbound internet flow will trigger EX-04."),
+            summary_ko: s("인터넷 방향 허용 목록(allowed_egress_destinations, allowed_egress_cidrs)이 비어 있어 모든 아웃바운드 통신이 EX-04 경보를 유발합니다."),
+            remediation_en: s("Populate allowed_egress_destinations (FQDN suffixes) and allowed_egress_cidrs (IPv4 CIDRs) in policy JSON & Terraform."),
+            remediation_ko: s("정책 JSON과 Terraform에 허용 도메인(allowed_egress_destinations) 및 허용 IPv4 CIDR(allowed_egress_cidrs)을 등록하세요."),
+        });
+    }
+
+    if policy.known_ips_by_actor.is_empty() {
+        advisories.push(PolicyReadinessAdvisory {
+            code: s("empty_actor_ip_baseline"),
+            severity: ReadinessAdvisorySeverity::Warning,
+            category: s("baseline_warmup"),
+            policy_key: s("known_ips_by_actor"),
+            auto_detectable: true,
+            affected_controls: vec_s(&[
+                "fdai.mon.al-04",
+                "fdai.mon.al-19",
+                "fdai.mon.ex-03",
+                "fdai.mon.ex-08",
+            ]),
+            summary_en: s("known_ips_by_actor baseline is empty; new-IP detection is inactive in Rust evaluation until 14-day actor IP baselines are populated (KQL rules still build 14d Log Analytics baselines)."),
+            summary_ko: s("known_ips_by_actor 기준선이 비어 있어 Rust 엔진의 '새 IP' 탐지가 비활성 상태입니다(Log Analytics KQL 룰은 14일 데이터 적재 후 자동 동작)."),
+            remediation_en: s("Feed 14-day actor IP baselines into policy JSON / PostgreSQL persistence or rely on Log Analytics KQL rules once 14 days of logs exist."),
+            remediation_ko: s("14일 호출자 IP 기준선을 정책/PostgreSQL에 적재하거나 Log Analytics 14일 기준선 수집 완료 여부를 확인하세요."),
+        });
+    }
+
+    if policy.known_kv_callers.is_empty() {
+        advisories.push(PolicyReadinessAdvisory {
+            code: s("empty_kv_caller_baseline"),
+            severity: ReadinessAdvisorySeverity::Warning,
+            category: s("baseline_warmup"),
+            policy_key: s("known_kv_callers"),
+            auto_detectable: true,
+            affected_controls: vec_s(&["fdai.mon.ex-09"]),
+            summary_en: s("known_kv_callers baseline is empty; EX-09 new-caller detection is inactive in Rust evaluation (mass-read detection remains active)."),
+            summary_ko: s("known_kv_callers 기준선이 비어 있어 EX-09 '새 호출자' 탐지가 Rust 평가에서 비활성 상태입니다(대량 조회 탐지는 동작)."),
+            remediation_en: s("Populate known_kv_callers per vault ARM ID (and allowed_kv_service_callers for backup/platform services)."),
+            remediation_ko: s("Key Vault별 정상 호출자 목록(known_kv_callers)과 플랫폼 허용 목록(allowed_kv_service_callers)을 등록하세요."),
+        });
+    }
+
+    if policy.known_aoai_ips.is_empty() && policy.known_aoai_callers.is_empty() {
+        advisories.push(PolicyReadinessAdvisory {
+            code: s("empty_aoai_caller_ip_baseline"),
+            severity: ReadinessAdvisorySeverity::Warning,
+            category: s("baseline_warmup"),
+            policy_key: s("known_aoai_ips,known_aoai_callers"),
+            auto_detectable: true,
+            affected_controls: vec_s(&["fdai.mon.ex-10"]),
+            summary_en: s("known_aoai_ips and known_aoai_callers are empty; EX-10 new-IP / new-Private-Endpoint-caller detection is inactive in Rust evaluation (token/request/401/429 detection remains active)."),
+            summary_ko: s("known_aoai_ips 및 known_aoai_callers가 비어 있어 EX-10 새 IP·PE 호출자 탐지가 Rust 평가에서 비활성 상태입니다(토큰·401/429 급증 탐지는 동작)."),
+            remediation_en: s("Populate known_aoai_ips for public endpoints and known_aoai_callers (Entra OID/SP) for Private Endpoint AOAI accounts."),
+            remediation_ko: s("퍼블릭 AOAI는 known_aoai_ips, Private Endpoint AOAI는 known_aoai_callers(Entra OID/SP) 기준선을 등록하세요."),
+        });
+    }
+
+    if policy.break_glass_accounts.is_empty() {
+        advisories.push(PolicyReadinessAdvisory {
+            code: s("empty_break_glass_accounts"),
+            severity: ReadinessAdvisorySeverity::Info,
+            category: s("allowlist_config"),
+            policy_key: s("break_glass_accounts"),
+            auto_detectable: true,
+            affected_controls: vec_s(&["fdai.mon.ex-02"]),
+            summary_en: s("break_glass_accounts is empty; emergency Break-Glass logins will not be isolated into dedicated direct-SMS alerts."),
+            summary_ko: s("break_glass_accounts가 비어 있어 비상(Break-Glass) 계정 로그인의 전용 즉시 SMS 분리 경보가 비활성 상태입니다."),
+            remediation_en: s("Register emergency Break-Glass UPNs in policy.break_glass_accounts and Terraform mandatory_break_glass_upns."),
+            remediation_ko: s("정책 break_glass_accounts 및 Terraform mandatory_break_glass_upns에 비상 계정 UPN을 등록하세요."),
+        });
+    }
+
+    advisories
+}
+
+/// Static catalog of external Azure tenant, license, RBAC, and network policies that can prevent
+/// controls from firing even when FDAI code and subscription IaC are deployed.
+#[must_use]
+pub fn external_azure_policy_advisories() -> Vec<PolicyReadinessAdvisory> {
+    vec![
+        PolicyReadinessAdvisory {
+            code: s("prereq_entra_p2_identity_protection"),
+            severity: ReadinessAdvisorySeverity::Info,
+            category: s("external_azure_prerequisite"),
+            policy_key: s("entra_id_p2_license"),
+            auto_detectable: false,
+            affected_controls: vec_s(&["fdai.mon.ex-01"]),
+            summary_en: s("EX-01 Identity Protection (AADUserRiskEvents / impossible travel) requires Microsoft Entra ID P2 licensing and Tenant Diagnostic Settings export."),
+            summary_ko: s("EX-01 Identity Protection(AADUserRiskEvents·불가능한 이동)은 Entra ID P2 라이선스와 테넌트 진단 설정 연동이 없으면 동작하지 않습니다."),
+            remediation_en: s("Verify Entra ID P2 license and export RiskyUsers + UserRiskEvents from Entra ID Diagnostic Settings to the central Log Analytics workspace."),
+            remediation_ko: s("Entra ID P2 라이선스 보유 여부와 Entra ID 진단 설정(RiskyUsers, UserRiskEvents -> Log Analytics)을 확인하세요."),
+        },
+        PolicyReadinessAdvisory {
+            code: s("prereq_entra_tenant_diagnostic_settings"),
+            severity: ReadinessAdvisorySeverity::Info,
+            category: s("external_azure_prerequisite"),
+            policy_key: s("entra_tenant_diagnostics"),
+            auto_detectable: false,
+            affected_controls: vec_s(&[
+                "fdai.mon.ex-01",
+                "fdai.mon.ex-02",
+                "fdai.mon.ex-07",
+                "fdai.mon.ex-08",
+            ]),
+            summary_en: s("Entra ID logs (SigninLogs, AuditLogs, AADNonInteractiveUserSignInLogs, AADServicePrincipalSignInLogs, AADManagedIdentitySignInLogs) are tenant-scoped and cannot be enabled via subscription Azure Policy."),
+            summary_ko: s("Entra ID 로그(SigninLogs, AuditLogs, SP/MI 로그인 로그)는 테넌트 수준 설정이므로 구독 Azure Policy로 자동 배포되지 않습니다. 미연동 시 EX-01/02/07/08이 탐지되지 않습니다."),
+            remediation_en: s("Configure Entra ID -> Monitoring -> Diagnostic settings at the Tenant level to stream all Sign-In and Audit log categories to Log Analytics."),
+            remediation_ko: s("Entra ID 테넌트 진단 설정에서 SigninLogs, NonInteractive, ServicePrincipal, ManagedIdentity, AuditLogs를 중앙 Log Analytics로 전송하도록 구성하세요."),
+        },
+        PolicyReadinessAdvisory {
+            code: s("prereq_entra_conditional_access_mfa"),
+            severity: ReadinessAdvisorySeverity::Info,
+            category: s("external_azure_prerequisite"),
+            policy_key: s("entra_conditional_access_mfa"),
+            auto_detectable: false,
+            affected_controls: vec_s(&["fdai.mon.ex-02"]),
+            summary_en: s("EX-02 alerts on single-factor sign-in exceptions and CA tampering, but preventive MFA enforcement requires an enabled Entra Conditional Access policy."),
+            summary_ko: s("EX-02는 MFA 없는 예외 로그인·CA 변조를 탐지하지만, 실제 MFA 강제 차단은 테넌트 Entra 조건부 액세스(CA) 정책 활성화가 필요합니다."),
+            remediation_en: s("Enable an Entra Conditional Access policy requiring MFA for all admin and user sign-ins (excluding Break-Glass accounts with separate monitoring)."),
+            remediation_ko: s("Entra 조건부 액세스에서 전체 사용자·관리자 MFA 필수 정책을 적용하고 Break-Glass 계정만 별도 예외·즉시 경보로 관리하세요."),
+        },
+        PolicyReadinessAdvisory {
+            code: s("prereq_dine_existing_resource_remediation"),
+            severity: ReadinessAdvisorySeverity::Info,
+            category: s("external_azure_prerequisite"),
+            policy_key: s("azure_policy_dine_remediation"),
+            auto_detectable: false,
+            affected_controls: vec_s(&[
+                "fdai.mon.pq-01",
+                "fdai.mon.pq-03",
+                "fdai.mon.ex-09",
+                "fdai.mon.ex-10",
+            ]),
+            summary_en: s("Azure Policy DeployIfNotExists (DINE) only auto-configures diagnostic settings on newly created resources; pre-existing App Services, Key Vaults, and AOAI accounts require a one-time Policy Remediation Task."),
+            summary_ko: s("Azure Policy DINE 정책은 신규 리소스에만 자동 적용되며, 기존 App Service·Key Vault·AOAI 리소스는 정책 Remediation Task를 1회 실행해야 진단 로그가 수집됩니다."),
+            remediation_en: s("Run Azure Policy Remediation Tasks for fdai-mon-baseline (DineActivityLogExport, DineAppServiceDiagnostics, DineKeyVaultDiagnostics, DineAoaiDiagnostics) after terraform apply."),
+            remediation_ko: s("terraform apply 후 fdai-mon-baseline 이니셔티브의 4개 DINE 정책에 대해 기존 리소스 Remediation Task를 실행하세요."),
+        },
+        PolicyReadinessAdvisory {
+            code: s("prereq_network_egress_telemetry"),
+            severity: ReadinessAdvisorySeverity::Info,
+            category: s("external_azure_prerequisite"),
+            policy_key: s("azure_firewall_or_vnet_flow_logs"),
+            auto_detectable: false,
+            affected_controls: vec_s(&["fdai.mon.ex-04"]),
+            summary_en: s("EX-04 outbound internet detection requires Azure Firewall logs (AZFWApplicationRule/AZFWDnsQuery or AzureDiagnostics) and/or VNet Flow Logs with Traffic Analytics (NTANetAnalytics)."),
+            summary_ko: s("EX-04 인터넷 방향 통신 탐지는 Azure Firewall 진단 로그 또는 VNet Flow Logs(Traffic Analytics / NTANetAnalytics)가 활성화되어 있지 않으면 동작하지 않습니다."),
+            remediation_en: s("Enable Azure Firewall diagnostic export and VNet Flow Logs + Traffic Analytics into Log Analytics, and verify App Service vnetRouteAllEnabled=true."),
+            remediation_ko: s("Azure Firewall 진단 로그 및 VNet Flow Logs(Traffic Analytics)를 Log Analytics로 연동하고 App Service vnetRouteAllEnabled=true를 적용하세요."),
+        },
+        PolicyReadinessAdvisory {
+            code: s("prereq_app_rbac_and_private_kudu_boundary"),
+            severity: ReadinessAdvisorySeverity::Info,
+            category: s("external_azure_prerequisite"),
+            policy_key: s("app_appsettings_rbac_and_scm_network"),
+            auto_detectable: false,
+            affected_controls: vec_s(&["fdai.mon.pq-03"]),
+            summary_en: s("PQ-03 (2) WEBSITE_RUN_FROM_PACKAGE inspection requires Read-Only ARM Microsoft.Web/sites/config/list/action RBAC; PQ-03 (3) Kudu probing fails if SCM publicNetworkAccess is Disabled without VNet-integrated observer routing."),
+            summary_ko: s("PQ-03 (2) WEBSITE_RUN_FROM_PACKAGE 점검은 ARM Microsoft.Web/sites/config/list/action RBAC 권한이 필요하며, PQ-03 (3) Kudu 프로브는 SCM 퍼블릭 차단(Private Endpoint) 시 VNet 내부 경로 없이는 동작하지 않습니다."),
+            remediation_en: s("Grant a custom read-only appsettings/list role to FDAI Observer MI and deploy the observer inside the VNet if opt-in Kudu probing is required."),
+            remediation_ko: s("FDAI Observer MI에 appsettings/list 전용 최소 권한을 부여하고, Opt-in Kudu 프로브 사용 시 VNet 통합 경로를 확보하세요."),
+        },
+        PolicyReadinessAdvisory {
+            code: s("prereq_cost_runbook_shadow_and_billing_lag"),
+            severity: ReadinessAdvisorySeverity::Info,
+            category: s("external_azure_prerequisite"),
+            policy_key: s("ex06_riskgate_and_runbook_rbac"),
+            auto_detectable: false,
+            affected_controls: vec_s(&["fdai.mon.ex-06"]),
+            summary_en: s("EX-06 containment runbook defaults to Shadow/DryRun and requires RiskGate Human or Standing A3-E approval plus opt-in least-privilege Custom RBAC (enable_mandatory_cost_runbook_rbac=true). Billing budget alerts lag hours behind usage metrics."),
+            summary_ko: s("EX-06 고비용 차단 런북은 기본 Shadow/DryRun 모드이며 실제 차단에는 RiskGate 승인(Human/A3-E)과 최소권한 RBAC(enable_mandatory_cost_runbook_rbac=true) 활성화가 필요합니다. 또한 비용 데이터는 수 시간 지연 반영됩니다."),
+            remediation_en: s("Configure short-term usage metric targets (AOAI/App Plan/LA) in Terraform, review Custom RBAC before enabling, and keep DryRun tested."),
+            remediation_ko: s("Terraform에 단시간 사용량 알람 대상(AOAI·App Plan·LA)을 등록하고, Custom RBAC 검토 후 활성화하며 DryRun을 사전 검증하세요."),
+        },
+        PolicyReadinessAdvisory {
+            code: s("prereq_defender_cost_opt_in_plans"),
+            severity: ReadinessAdvisorySeverity::Info,
+            category: s("external_azure_prerequisite"),
+            policy_key: s("enable_defender_appservices_and_ai_plans"),
+            auto_detectable: false,
+            affected_controls: vec_s(&["fdai.mon.ex-11", "fdai.mon.al-17"]),
+            summary_en: s("Defender for Cloud AppServices and AI Standard plans (plus Continuous Export to Log Analytics) are opt-in in Terraform pending cost review; native Defender detections for App Service/AI will not fire until enabled."),
+            summary_ko: s("Defender for Cloud의 AppServices·AI 플랜과 Log Analytics Continuous Export는 비용 확인을 위해 Terraform 기본값이 false입니다. 미활성화 시 해당 기본 탐지가 동작하지 않습니다."),
+            remediation_en: s("Review per-instance (AppServices) and consumption (AI) pricing, then enable enable_mandatory_defender_baseline, enable_defender_appservices_plan, enable_defender_ai_plan, and enable_defender_alert_export."),
+            remediation_ko: s("인스턴스/토큰 기반 비용을 확인한 뒤 Terraform에서 Defender AppServices·AI 플랜 및 Continuous Export를 활성화하세요."),
+        },
+    ]
+}
+
+fn control_external_prereqs(control_id: &str) -> (Vec<String>, Vec<String>) {
+    match control_id {
+        "fdai.mon.pq-01" => (
+            vec_s(&[
+                "App Service Diagnostic Settings (AppServiceHTTPLogs + AllMetrics) remediated for existing apps",
+                "14-day historical baseline required for dynamic 3x nighttime spike (absolute floor active during warmup)",
+            ]),
+            vec_s(&[
+                "기존 App Service 진단 설정(AppServiceHTTPLogs + AllMetrics) Remediation 필요",
+                "심야 3배 동적 임계치는 14일 기준선 수집 필요(수집 중에는 절대 하한선만 동작)",
+            ]),
+        ),
+        "fdai.mon.pq-03" => (
+            vec_s(&[
+                "App Service Diagnostic Settings (AppServiceAuditLogs) required for non-CI/CD deploy detection",
+                "ARM config/appsettings/list RBAC required for weekly WEBSITE_RUN_FROM_PACKAGE check",
+                "Optional Kudu artifact/process probe requires Opt-in flag + Entra Bearer SCM reachability",
+            ]),
+            vec_s(&[
+                "비-CI/CD 배포 탐지를 위해 AppServiceAuditLogs 진단 설정 필요",
+                "주간 WEBSITE_RUN_FROM_PACKAGE 점검을 위해 ARM appsettings/list 읽기 권한 필요",
+                "Kudu 파일·WebJobs·프로세스·trace 점검은 Opt-in 활성화 및 SCM 네트워크 접근 필요",
+            ]),
+        ),
+        "fdai.mon.ex-01" => (
+            vec_s(&[
+                "Tenant-level Entra ID Diagnostic Settings (SigninLogs, AADNonInteractiveUserSignInLogs)",
+                "Entra ID P2 license + UserRiskEvents export required for Identity Protection / impossible travel",
+            ]),
+            vec_s(&[
+                "테넌트 수준 Entra ID 진단 설정(SigninLogs, NonInteractive) 필요",
+                "Identity Protection(불가능한 이동·위험 사용자)은 Entra ID P2 라이선스 필요",
+            ]),
+        ),
+        "fdai.mon.ex-02" => (
+            vec_s(&[
+                "Tenant-level Entra ID Diagnostic Settings (SigninLogs, AuditLogs)",
+                "Active Entra Conditional Access policy enforcing MFA for preventive blocking",
+            ]),
+            vec_s(&[
+                "테넌트 수준 Entra ID 진단 설정(SigninLogs, AuditLogs) 필요",
+                "실제 MFA 강제는 Entra 조건부 액세스(CA) 정책 활성화 필요",
+            ]),
+        ),
+        "fdai.mon.ex-04" => (
+            vec_s(&[
+                "Azure Firewall diagnostic logs and/or VNet Flow Logs + Traffic Analytics (NTANetAnalytics)",
+                "App Service vnetRouteAllEnabled=true required to prevent direct internet egress bypass",
+            ]),
+            vec_s(&[
+                "Azure Firewall 진단 로그 또는 VNet Flow Logs(NTANetAnalytics) 활성화 필요",
+                "App Service 직접 인터넷 우회 방지를 위해 vnetRouteAllEnabled=true 필요",
+            ]),
+        ),
+        "fdai.mon.ex-05" => (
+            vec_s(&[
+                "Teams Workflows webhook URL and SMS receivers must be configured on security_critical Action Group",
+            ]),
+            vec_s(&[
+                "security_critical Action Group에 Teams 웹훅 URL 및 SMS 수신자 등록 필요",
+            ]),
+        ),
+        "fdai.mon.ex-06" => (
+            vec_s(&[
+                "Governed runbook defaults to Shadow/DryRun; live containment requires RiskGate approval + Custom RBAC",
+                "Subscription budget alerts lag hours; monitor AOAI/App Plan/LA short-term usage metrics",
+            ]),
+            vec_s(&[
+                "런북은 기본 Shadow/DryRun이며 실제 차단에는 RiskGate 승인 및 최소권한 RBAC 활성화 필요",
+                "비용 데이터는 수 시간 지연되므로 AOAI·App Plan·LA 단시간 사용량 메트릭 등록 필요",
+            ]),
+        ),
+        "fdai.mon.ex-07" | "fdai.mon.ex-08" => (
+            vec_s(&[
+                "Tenant-level Entra ID Diagnostic Settings (AuditLogs, AADServicePrincipalSignInLogs, AADManagedIdentitySignInLogs)",
+            ]),
+            vec_s(&[
+                "테넌트 수준 Entra ID 진단 설정(AuditLogs, SP/MI 로그인 로그) 필요",
+            ]),
+        ),
+        "fdai.mon.ex-09" => (
+            vec_s(&[
+                "Key Vault Diagnostic Settings (AuditEvent -> Log Analytics) remediated for existing vaults",
+            ]),
+            vec_s(&[
+                "기존 Key Vault 진단 설정(AuditEvent -> Log Analytics) Remediation 필요",
+            ]),
+        ),
+        "fdai.mon.ex-10" => (
+            vec_s(&[
+                "AOAI Diagnostic Settings (Audit, RequestResponse, AllMetrics) remediated for existing accounts",
+                "Register AOAI resource IDs in Terraform for Azure Monitor Dynamic Threshold metric alerts",
+            ]),
+            vec_s(&[
+                "기존 AOAI 진단 설정(Audit, RequestResponse, AllMetrics) Remediation 필요",
+                "동적 임계치 메트릭 알람 생성을 위해 Terraform에 AOAI 리소스 ID 등록 필요",
+            ]),
+        ),
+        "fdai.mon.ex-11" => (
+            vec_s(&[
+                "Opt-in Defender Standard plans (AppServices, AI) and Continuous Export after cost review",
+            ]),
+            vec_s(&[
+                "비용 확인 후 Defender AppServices·AI 플랜 및 Continuous Export 활성화 필요",
+            ]),
+        ),
+        _ => (Vec::new(), Vec::new()),
+    }
+}
+
+fn silent_table_affected_controls(table_name: &str) -> Vec<&'static str> {
+    match table_name.trim().to_ascii_lowercase().as_str() {
+        "azureactivity" => vec![
+            "fdai.mon.al-01", "fdai.mon.al-02", "fdai.mon.al-03", "fdai.mon.al-04", "fdai.mon.al-05",
+            "fdai.mon.al-06", "fdai.mon.al-07", "fdai.mon.al-08", "fdai.mon.al-09", "fdai.mon.al-10",
+            "fdai.mon.al-11", "fdai.mon.al-12", "fdai.mon.al-13", "fdai.mon.al-14", "fdai.mon.al-15",
+            "fdai.mon.al-16", "fdai.mon.al-17", "fdai.mon.al-18", "fdai.mon.al-19", "fdai.mon.al-20",
+            "fdai.mon.al-21", "fdai.mon.pq-02", "fdai.mon.ex-03", "fdai.mon.ex-05",
+        ],
+        "appservicehttplogs" | "azuremetrics" => vec!["fdai.mon.pq-01"],
+        "appserviceauditlogs" => vec!["fdai.mon.pq-03"],
+        "signinlogs" | "aadnoninteractiveusersigninlogs" => vec!["fdai.mon.ex-01", "fdai.mon.ex-02"],
+        "aaduserriskevents" => vec!["fdai.mon.ex-01"],
+        "auditlogs" => vec!["fdai.mon.ex-02", "fdai.mon.ex-07"],
+        "aadserviceprincipalsigninlogs" | "aadmanagedidentitysigninlogs" => vec!["fdai.mon.ex-08"],
+        "azurediagnostics" => vec!["fdai.mon.ex-09", "fdai.mon.ex-10"],
+        "azfwapplicationrule" | "azfwdnsquery" | "ntanetanalytics" => vec!["fdai.mon.ex-04"],
+        "securityalert" => vec!["fdai.mon.ex-11"],
+        _ => vec!["fdai.mon.al-14"],
+    }
+}
+
+/// Evaluates end-to-end operational readiness across all 35 mandatory controls, surfacing every
+/// policy, runtime, configuration, silence, warmup, and external Azure prerequisite condition.
+#[must_use]
+pub fn evaluate_mandatory_monitoring_readiness(
+    policy: &MandatoryMonitoringPolicy,
+    ctx: &MandatoryMonitoringRuntimeContext,
+) -> MandatoryMonitoringReadinessReport {
+    let mut advisories = Vec::new();
+    let all_35: Vec<String> = mandatory_35_control_ids()
+        .into_iter()
+        .map(String::from)
+        .collect();
+
+    if !ctx.observer_enabled {
+        advisories.push(PolicyReadinessAdvisory {
+            code: s("observer_disabled_by_policy"),
+            severity: ReadinessAdvisorySeverity::Blocker,
+            category: s("runtime_policy"),
+            policy_key: s("FDAI_MANDATORY_MONITORING_ENABLED"),
+            auto_detectable: true,
+            affected_controls: all_35.clone(),
+            summary_en: s("Mandatory 35-control observer is disabled by configuration (FDAI_MANDATORY_MONITORING_ENABLED=false)."),
+            summary_ko: s("필수 35개 관제 옵저버가 설정(FDAI_MANDATORY_MONITORING_ENABLED=false)에 의해 비활성화되어 있습니다."),
+            remediation_en: s("Set FDAI_MANDATORY_MONITORING_ENABLED=true on core-control-plane."),
+            remediation_ko: s("core-control-plane 환경변수 FDAI_MANDATORY_MONITORING_ENABLED=true로 활성화하세요."),
+        });
+    }
+
+    if let Some(err) = ctx.policy_load_error.as_deref().filter(|e| !e.trim().is_empty()) {
+        advisories.push(PolicyReadinessAdvisory {
+            code: s("policy_file_load_failed"),
+            severity: ReadinessAdvisorySeverity::Blocker,
+            category: s("runtime_policy"),
+            policy_key: s("FDAI_MANDATORY_POLICY_PATH"),
+            auto_detectable: true,
+            affected_controls: all_35.clone(),
+            summary_en: format!("Failed to load FDAI_MANDATORY_POLICY_PATH ({err}); fell back to empty default policy."),
+            summary_ko: format!("정책 파일(FDAI_MANDATORY_POLICY_PATH) 로드에 실패하여({err}) 빈 기본 정책으로 동작 중입니다."),
+            remediation_en: s("Fix the file path or JSON syntax in FDAI_MANDATORY_POLICY_PATH and restart core-control-plane."),
+            remediation_ko: s("FDAI_MANDATORY_POLICY_PATH 파일 경로와 JSON 형식을 수정한 뒤 재시작하세요."),
+        });
+    }
+
+    if ctx.observer_enabled && !ctx.scheduler_enabled {
+        advisories.push(PolicyReadinessAdvisory {
+            code: s("background_scheduler_disabled_by_policy"),
+            severity: ReadinessAdvisorySeverity::Warning,
+            category: s("runtime_policy"),
+            policy_key: s("FDAI_MANDATORY_SCHEDULER_ENABLED"),
+            auto_detectable: true,
+            affected_controls: vec_s(&[
+                "fdai.mon.pq-01",
+                "fdai.mon.pq-02",
+                "fdai.mon.pq-03",
+                "fdai.mon.ex-01",
+                "fdai.mon.ex-02",
+                "fdai.mon.ex-04",
+                "fdai.mon.ex-06",
+                "fdai.mon.ex-07",
+                "fdai.mon.ex-08",
+                "fdai.mon.ex-09",
+                "fdai.mon.ex-10",
+                "fdai.mon.ex-11",
+            ]),
+            summary_en: s("Background 3-lane periodic observer scheduler is disabled (FDAI_MANDATORY_SCHEDULER_ENABLED=false); only external webhooks or manual /evaluate calls feed data."),
+            summary_ko: s("백그라운드 3-Lane 주기 관제 스케줄러가 비활성화(FDAI_MANDATORY_SCHEDULER_ENABLED=false) 상태입니다. 외부 웹훅 또는 수동 /evaluate 호출로만 데이터가 유입됩니다."),
+            remediation_en: s("Set FDAI_MANDATORY_SCHEDULER_ENABLED=true when live periodic lanes should run."),
+            remediation_ko: s("주기적 자동 관제를 활성화하려면 FDAI_MANDATORY_SCHEDULER_ENABLED=true를 설정하세요."),
+        });
+    }
+
+    if !ctx.pg_persistence_configured {
+        advisories.push(PolicyReadinessAdvisory {
+            code: s("pg_persistence_not_configured"),
+            severity: ReadinessAdvisorySeverity::Warning,
+            category: s("durability_security"),
+            policy_key: s("FDAI_DATABASE_URL"),
+            auto_detectable: true,
+            affected_controls: vec_s(&["fdai.mon.al-05", "fdai.mon.pq-01", "fdai.mon.pq-02"]),
+            summary_en: s("PostgreSQL persistence is not configured; ARG snapshots (pq-02 diff, al-05 stopped apps) and 14-day baselines live only in RAM and reset on restart."),
+            summary_ko: s("PostgreSQL 영속 저장소가 미설정 상태입니다. 컨테이너 재시작 시 ARG 스냅샷(pq-02 변경 비교, al-05 Stopped 앱 목록)과 14일 기준선이 초기화됩니다."),
+            remediation_en: s("Configure FDAI_MANDATORY_OBSERVER_PG_DSN, FDAI_STATE_STORE_DSN, or FDAI_DATABASE_URL."),
+            remediation_ko: s("FDAI_MANDATORY_OBSERVER_PG_DSN, FDAI_STATE_STORE_DSN 또는 FDAI_DATABASE_URL을 설정하세요."),
+        });
+    } else if let Some(err) = ctx.pg_persistence_error.as_deref().filter(|e| !e.trim().is_empty()) {
+        advisories.push(PolicyReadinessAdvisory {
+            code: s("pg_persistence_error"),
+            severity: ReadinessAdvisorySeverity::Warning,
+            category: s("durability_security"),
+            policy_key: s("FDAI_DATABASE_URL"),
+            auto_detectable: true,
+            affected_controls: vec_s(&["fdai.mon.al-05", "fdai.mon.pq-01", "fdai.mon.pq-02"]),
+            summary_en: format!("PostgreSQL snapshot/baseline persistence failed ({err}); operating on volatile in-memory cache."),
+            summary_ko: format!("PostgreSQL 스냅샷·기준선 저장 오류가 발생하여({err}) 메모리 캐시로만 동작 중입니다."),
+            remediation_en: s("Check PostgreSQL connectivity, credentials, and DDL permissions for mandatory_monitoring_* tables."),
+            remediation_ko: s("PostgreSQL 연결 상태 및 mandatory_monitoring_* 테이블 DDL/쓰기 권한을 확인하세요."),
+        });
+    }
+
+    if !ctx.webhook_auth_configured {
+        advisories.push(PolicyReadinessAdvisory {
+            code: s("webhook_auth_not_configured"),
+            severity: ReadinessAdvisorySeverity::Warning,
+            category: s("durability_security"),
+            policy_key: s("FDAI_MANDATORY_WEBHOOK_TOKEN"),
+            auto_detectable: true,
+            affected_controls: vec_s(&[
+                "fdai.mon.al-01",
+                "fdai.mon.al-02",
+                "fdai.mon.al-03",
+                "fdai.mon.al-04",
+                "fdai.mon.al-05",
+                "fdai.mon.al-06",
+                "fdai.mon.al-08",
+                "fdai.mon.al-10",
+                "fdai.mon.al-14",
+                "fdai.mon.al-19",
+                "fdai.mon.al-20",
+                "fdai.mon.ex-05",
+            ]),
+            summary_en: s("Dedicated FDAI_MANDATORY_WEBHOOK_TOKEN is not set; Azure Monitor webhook ingress falls back to OperatorAuthenticator Bearer JWT/control token."),
+            summary_ko: s("전용 웹훅 인증 토큰(FDAI_MANDATORY_WEBHOOK_TOKEN)이 미설정 상태입니다. Azure Monitor 웹훅 호출 시 OperatorAuthenticator Bearer 인증이 필요합니다."),
+            remediation_en: s("Set FDAI_MANDATORY_WEBHOOK_TOKEN (or configure Entra AAD auth on the Azure Monitor Action Group webhook receiver)."),
+            remediation_ko: s("FDAI_MANDATORY_WEBHOOK_TOKEN을 설정하거나 Action Group 웹훅에 Entra AAD 인증을 구성하세요."),
+        });
+    }
+
+    // Policy configuration advisories
+    advisories.extend(collect_policy_advisories(policy));
+
+    // 24h telemetry silence checks
+    let mut silent_controls: BTreeSet<String> = BTreeSet::new();
+    for th in &ctx.observed_tables {
+        if th.row_count_24h == 0 {
+            let affected: Vec<String> = silent_table_affected_controls(&th.table_name)
+                .into_iter()
+                .map(String::from)
+                .collect();
+            for cid in &affected {
+                silent_controls.insert(cid.clone());
+            }
+            advisories.push(PolicyReadinessAdvisory {
+                code: format!("telemetry_silence_{}", th.table_name.trim().to_ascii_lowercase()),
+                severity: ReadinessAdvisorySeverity::Blocker,
+                category: s("telemetry_silence"),
+                policy_key: th.table_name.clone(),
+                auto_detectable: true,
+                affected_controls: affected,
+                summary_en: format!("Required Log Analytics table `{}` had 0 rows in the last 24h.", th.table_name),
+                summary_ko: format!("필수 Log Analytics 테이블(`{}`)에 최근 24시간 적재 로그가 0건입니다(수집 단절).", th.table_name),
+                remediation_en: s("Verify Azure Diagnostic Settings, DINE Remediation Tasks, and Entra Tenant Diagnostics for this table."),
+                remediation_ko: s("해당 테이블의 Azure 진단 설정, DINE Remediation Task, Entra 테넌트 진단 설정을 점검하세요."),
+            });
+        }
+    }
+
+    // External Azure prerequisites (always visible so users recognize policy/license dependencies)
+    advisories.extend(external_azure_policy_advisories());
+
+    // Map advisories to each control
+    let mut adv_by_ctrl: BTreeMap<String, Vec<&PolicyReadinessAdvisory>> = BTreeMap::new();
+    for adv in &advisories {
+        for cid in &adv.affected_controls {
+            adv_by_ctrl.entry(cid.clone()).or_default().push(adv);
+        }
+    }
+
+    let mut controls = Vec::with_capacity(MANDATORY_CONTROL_COUNT);
+    let mut active_count = 0_usize;
+    let mut active_with_caveats_count = 0_usize;
+    let mut warming_up_count = 0_usize;
+    let mut needs_configuration_count = 0_usize;
+    let mut degraded_silence_count = 0_usize;
+    let mut disabled_by_policy_count = 0_usize;
+    let mut unobserved_count = 0_usize;
+
+    for cid in mandatory_35_control_ids() {
+        let eval_status = ctx
+            .last_report
+            .as_ref()
+            .and_then(|r| r.control_statuses.get(cid).copied())
+            .unwrap_or(MandatoryEvaluationStatus::Unobserved);
+
+        let ctrl_advs = adv_by_ctrl.get(cid).cloned().unwrap_or_default();
+        let has_config_gap = ctrl_advs.iter().any(|a| a.category == "allowlist_config");
+        let has_warmup_gap = ctrl_advs.iter().any(|a| a.category == "baseline_warmup")
+            || eval_status == MandatoryEvaluationStatus::Abstained;
+        let has_opt_in_disabled = ctrl_advs.iter().any(|a| a.category == "opt_in_feature");
+        let has_external_prereq = ctrl_advs
+            .iter()
+            .any(|a| a.category == "external_azure_prerequisite");
+
+        let operational_state = if !ctx.observer_enabled {
+            disabled_by_policy_count += 1;
+            ControlOperationalState::DisabledByPolicy
+        } else if silent_controls.contains(cid) {
+            degraded_silence_count += 1;
+            ControlOperationalState::DegradedTelemetrySilence
+        } else if eval_status == MandatoryEvaluationStatus::Unobserved {
+            if has_config_gap {
+                needs_configuration_count += 1;
+                ControlOperationalState::NeedsPolicyConfiguration
+            } else {
+                unobserved_count += 1;
+                ControlOperationalState::Unobserved
+            }
+        } else if has_config_gap {
+            needs_configuration_count += 1;
+            ControlOperationalState::NeedsPolicyConfiguration
+        } else if has_warmup_gap {
+            warming_up_count += 1;
+            ControlOperationalState::WarmingUp
+        } else if has_opt_in_disabled || has_external_prereq || !ctx.scheduler_enabled {
+            active_with_caveats_count += 1;
+            ControlOperationalState::ActiveWithCaveats
+        } else {
+            active_count += 1;
+            ControlOperationalState::Active
+        };
+
+        let (prereq_en, prereq_ko) = control_external_prereqs(cid);
+        controls.push(ControlReadinessEntry {
+            control_id: cid.to_string(),
+            operational_state,
+            evaluation_status: eval_status,
+            advisory_codes: ctrl_advs.iter().map(|a| a.code.clone()).collect(),
+            external_prerequisites_en: prereq_en,
+            external_prerequisites_ko: prereq_ko,
+        });
+    }
+
+    let blocker_count = advisories
+        .iter()
+        .filter(|a| a.severity == ReadinessAdvisorySeverity::Blocker)
+        .count();
+    let warning_count = advisories
+        .iter()
+        .filter(|a| a.severity == ReadinessAdvisorySeverity::Warning)
+        .count();
+
+    let overall_status = if !ctx.observer_enabled {
+        "disabled_by_policy"
+    } else if ctx
+        .policy_load_error
+        .as_deref()
+        .is_some_and(|e| !e.trim().is_empty())
+    {
+        "policy_load_failed"
+    } else if degraded_silence_count > 0 {
+        "degraded_telemetry_silence"
+    } else if ctx
+        .pg_persistence_error
+        .as_deref()
+        .is_some_and(|e| !e.trim().is_empty())
+    {
+        "degraded_persistence"
+    } else if !ctx.live_observer_connected {
+        "offline_catalog_only"
+    } else if needs_configuration_count > 0 || warning_count > 0 {
+        "needs_configuration"
+    } else if unobserved_count == MANDATORY_CONTROL_COUNT {
+        "unobserved"
+    } else if warming_up_count > 0 || unobserved_count > 0 {
+        "warming_up_or_partial"
+    } else {
+        "healthy_with_prerequisites_verified"
+    };
+
+    MandatoryMonitoringReadinessReport {
+        schema_version: s("fdai.mandatory_monitoring.readiness.v1"),
+        overall_status: s(overall_status),
+        false_healthy_blocked: true,
+        execution_authority: false,
+        live_observer_connected: ctx.live_observer_connected,
+        total_controls_registered: MANDATORY_CONTROL_COUNT,
+        active_count,
+        active_with_caveats_count,
+        warming_up_count,
+        needs_configuration_count,
+        degraded_silence_count,
+        disabled_by_policy_count,
+        unobserved_count,
+        blocker_count,
+        warning_count,
+        advisories,
+        controls,
+    }
+}

@@ -170,11 +170,40 @@ endpoint (`/api/v1/mandatory-monitoring/health`), and PostgreSQL snapshot/baseli
   2-hop `target_principal_id` RBAC correlation, OIDC Federated Identity Credentials, and
   24-hour telemetry-silence `abstained` watchdogs.
 - **Over-alerting (noise) prevention:** Stateful `auto_mitigation_enabled = true` on all
-  Scheduled Query Rules, webhook filtering before SMS for contextual High alerts, and
-  deterministic `(control_id, status, target_resource, actor)` deduplication within
-  `dedup_window_ms` (default 10 minutes) preserving highest priority and duplicate counts.
+  Scheduled Query Rules, dedicated webhook-only Action Group (`fdai_webhook_only`) filtering
+  contextual High alerts before Teams/SMS, non-terminal ARM lifecycle (`Started`/`Accepted`)
+  deduplication, and deterministic `(control_id, status, target_resource, actor)` consolidation
+  within `dedup_window_ms` (default 10 minutes) preserving highest priority and duplicate counts.
 
 Example: `AOAI GeneratedTokens > 250k/15m -> EX-06 Metric Alert -> FDAI RiskGate (verifies A3-E + DeploymentName + 7 safeguards + distinct executor) -> DryRun=false Automation Runbook -> independent readback & two-phase audit`.
+
+## Policy-dependent non-operating visibility and readiness
+
+Zero-input controls never report false-green (`Compliant`): controls without observed telemetry
+report `unobserved`, and both Control Plane (`/api/v1/mandatory-monitoring/readiness`,
+`/api/v1/mandatory-monitoring/health`) and Console BFF
+(`/api/v1/operations/mandatory-monitoring-readiness`) expose `false_healthy_blocked = true`
+alongside per-control `operational_state` (`active`, `active_with_caveats`, `warming_up`,
+`needs_configuration`, `degraded_telemetry_silence`, `disabled_by_policy`, `unobserved`) and
+bilingual `policy_advisories`. Root Terraform output `mandatory_35_monitoring_readiness_warnings`
+surfaces deployment-time gaps directly during `terraform plan` and `terraform apply`.
+
+| Policy / environment condition | Affected controls | Runtime effect if unmet | How operators recognize & resolve |
+|---|---|---|---|
+| `FDAI_MANDATORY_MONITORING_ENABLED=false` or `FDAI_MANDATORY_SCHEDULER_ENABLED=false` | All 35 / periodic lanes | Observer or 3-lane scheduler inactive; only manual `/evaluate` or webhooks ingest data | `/readiness` and `/health` report `disabled_by_policy` or `background_scheduler_disabled_by_policy` |
+| `FDAI_MANDATORY_POLICY_PATH` unreadable or invalid JSON | All 35 | Falls back to empty default policy | `/readiness` and `/health` report `policy_load_failed` blocker with exact error |
+| `enable_kudu_artifact_probe=false` (Opt-in default) or Private SCM | `pq-03` (3) | New `.py`/`.ps1`/`.sh`, `^i[0-9a-z]{5}\b`, WebJobs, processes, and stopped traces are not scanned | Surfaced as `kudu_artifact_probe_disabled_by_policy`; requires Entra Bearer SCM access |
+| Missing `Microsoft.Web/sites/config/list/action` RBAC | `pq-03` (2) | Weekly `WEBSITE_RUN_FROM_PACKAGE != 1` audit cannot query ARM `appsettings/list` | Surfaced in `pq-03` external prerequisites; grant read-only custom role and add MI to `allowed_observer_principals` |
+| Empty allowlists (`cicd_principals`, `allowed_key_callers`, `allowed_rbac_callers`, `approved_ai_*`, `allowed_egress_*`) | `al-01..21`, `pq-02`, `pq-03`, `ex-03`, `ex-04` | Routine CI/CD or operator calls trigger false positives | `/readiness` marks controls `needs_configuration` and Terraform output lists missing variables |
+| Empty 14-day baselines (`known_ips_by_actor`, `known_kv_callers`, `known_aoai_ips`/`callers`) or `< 14d` warmup | `al-04`, `al-19`, `pq-01`, `ex-03`, `ex-08`, `ex-09`, `ex-10` | New-IP/new-caller checks inactive in Rust; dynamic 3x nighttime rule abstains (zero-floor active) | Surfaced as `baseline_warmup` advisories and `warming_up` control state |
+| Missing Entra ID P2 license or Tenant-level Entra Diagnostic Settings | `ex-01`, `ex-02`, `ex-07`, `ex-08` | `AADUserRiskEvents`, `SigninLogs`, `AuditLogs`, and SP/MI sign-in tables stay empty (cannot be deployed by subscription Policy) | 24h table silence marks controls `degraded_telemetry_silence`; tenant prerequisites listed in `/readiness` and Terraform outputs |
+| Entra Conditional Access MFA policy disabled | `ex-02` | Single-factor logins are detected, not preventively blocked | Listed in `ex-02` external prerequisites |
+| Pre-existing resources not remediated by Azure Policy DINE | `pq-01`, `pq-03`, `ex-09`, `ex-10` | DINE attaches diagnostics only to new resources until Remediation Tasks run | DINE MI receives `Monitoring Contributor` + `Log Analytics Contributor`; run one-time Remediation Task per policy |
+| Azure Firewall diagnostics / VNet Flow Logs (`NTANetAnalytics`) not enabled | `ex-04` | Outbound egress tables empty (`AZFW*`, legacy `AzureDiagnostics`, `NTANetAnalytics`) | 24h table silence watchdog + `prereq_network_egress_telemetry` advisory |
+| Defender cost-opt-in plans (`AppServices`, `AI`) or Continuous Export disabled | `ex-11`, `al-17` | Native Defender detections and `SecurityAlert` KQL rule (`ex-11-defender-high-medium-alerts`) stay idle | Surfaced in Terraform `mandatory_35_monitoring_readiness_warnings` and `/readiness` |
+| `EX-06` Shadow/DryRun or `enable_mandatory_cost_runbook_rbac=false` or budget lag | `ex-06` | Runbook validates dry-run only until RiskGate approval + Custom RBAC are enabled; billing lags hours | Surfaced in Terraform outputs and `/readiness`; rely on 5m usage metrics for immediate spikes |
+| `mandatory_policy_enforcement_mode = "Audit"` (vs `"Deny"`) | `al-08`, `al-10`, `al-18`, `ex-04` | Non-compliance is recorded in Azure Policy without blocking resource creation | Surfaced in Terraform outputs; promote to `"Deny"` after audit soak |
+| `FDAI_DATABASE_URL` / `FDAI_STATE_STORE_DSN` unset or webhook auth unset | `al-05`, `pq-01`, `pq-02`, `al-01..20` | ARG snapshots and baselines reset on restart; webhook requires `OperatorAuthenticator` or `FDAI_MANDATORY_WEBHOOK_TOKEN` | Surfaced in `/health`, `/status`, and `/readiness` |
 
 ## Multi-subscription rollout pattern
 

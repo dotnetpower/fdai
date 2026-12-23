@@ -8,6 +8,16 @@ output "security_critical_action_group_id" {
   description = "Dedicated High-priority security Action Group (Teams + SMS + FDAI Webhook, Section 3 #5)."
 }
 
+output "fdai_webhook_action_group_id" {
+  value       = try(azurerm_monitor_action_group.fdai_webhook_only[0].id, azurerm_monitor_action_group.primary.id)
+  description = "Webhook-only Action Group for contextual High Activity Log filtering when alert_webhook_url is set; falls back to primary."
+}
+
+output "fdai_webhook_only_configured" {
+  value       = var.alert_webhook_url != ""
+  description = "True when a dedicated FDAI webhook-only filter Action Group is active."
+}
+
 output "alert_names" {
   value = sort(concat(
     [for alert in azurerm_monitor_metric_alert.this : alert.name],

@@ -1006,10 +1006,36 @@ output "mandatory_35_monitoring" {
   description = "Summary handles for the opt-in Mandatory 35-Control Security Monitoring baseline. Null when disabled."
   value = var.enable_mandatory_35_monitoring && var.enable_monitoring ? {
     security_critical_action_group_id = module.monitoring[0].security_critical_action_group_id
+    fdai_webhook_only_configured      = module.monitoring[0].fdai_webhook_only_configured
     activity_log_alert_count          = length(module.mandatory_activity_log_alerts[0].alert_ids)
     scheduled_query_rule_count        = length(module.mandatory_scheduled_queries[0].scheduled_query_ids)
     cost_containment_runbook_id       = try(module.cost_spike_containment_runbook[0].containment_runbook_id, "")
     defender_enabled_plans            = try(module.mandatory_defender_for_cloud[0].enabled_standard_plans, [])
+    defender_pending_cost_review      = try(module.mandatory_defender_for_cloud[0].pending_cost_review_mandatory_plans, ["AppServices", "AI"])
     policy_enforcement_mode           = var.enable_mandatory_azure_policy_baseline ? var.mandatory_policy_enforcement_mode : "disabled"
   } : null
+}
+
+output "mandatory_35_monitoring_readiness_warnings" {
+  description = "Explicit operator warnings listing every policy, opt-in toggle, missing allowlist, or external Azure prerequisite that may keep one or more of the 35 mandatory controls inactive or partial."
+  value = compact([
+    !var.enable_mandatory_35_monitoring ? "BLOCKER [all-35]: enable_mandatory_35_monitoring=false (mandatory monitoring IaC baseline is not provisioned)." : "",
+    var.enable_mandatory_35_monitoring && !var.enable_monitoring ? "BLOCKER [all-35]: enable_monitoring=false prevents Action Groups, Activity Log alerts, Scheduled Queries, and EX-06 Runbook from provisioning." : "",
+    var.enable_mandatory_35_monitoring && nonsensitive(var.alert_webhook_url == "") ? "WARNING [al-01..20]: alert_webhook_url is empty; contextual High alerts fall back to primary Action Group instead of dedicated FDAI webhook-only filter." : "",
+    var.enable_mandatory_35_monitoring && nonsensitive(var.teams_webhook_url == "") ? "WARNING [ex-05]: teams_webhook_url is empty; Teams real-time notification channel is inactive." : "",
+    var.enable_mandatory_35_monitoring && nonsensitive(length(var.security_sms_receivers) == 0) ? "WARNING [ex-05]: security_sms_receivers is empty; High-priority SMS paging is inactive." : "",
+    var.enable_mandatory_35_monitoring && length(var.mandatory_cicd_caller_allowlist) == 0 ? "WARNING [al-01/pq-02/pq-03/ex-03]: mandatory_cicd_caller_allowlist is empty; routine CI/CD deployments may trigger false positives." : "",
+    var.enable_mandatory_35_monitoring && length(var.mandatory_break_glass_upns) == 0 ? "INFO [ex-02]: mandatory_break_glass_upns is empty; emergency Break-Glass login isolation is inactive." : "",
+    var.enable_mandatory_35_monitoring && !var.enable_mandatory_defender_baseline ? "WARNING [ex-11]: enable_mandatory_defender_baseline=false; Defender for Cloud Standard plans are not managed by IaC." : "",
+    var.enable_mandatory_35_monitoring && var.enable_mandatory_defender_baseline && !var.enable_defender_appservices_plan ? "WARNING [ex-11]: enable_defender_appservices_plan=false (pending per-instance cost review); Defender for App Service native alerts are inactive." : "",
+    var.enable_mandatory_35_monitoring && var.enable_mandatory_defender_baseline && !var.enable_defender_ai_plan ? "WARNING [ex-11]: enable_defender_ai_plan=false (pending consumption cost review); Defender for AI Services native alerts are inactive." : "",
+    var.enable_mandatory_35_monitoring && var.enable_mandatory_defender_baseline && !var.enable_defender_alert_export ? "WARNING [ex-11]: enable_defender_alert_export=false; Defender SecurityAlert Continuous Export to Log Analytics is inactive." : "",
+    var.enable_mandatory_35_monitoring && !var.enable_mandatory_cost_runbook_rbac ? "WARNING [ex-06]: enable_mandatory_cost_runbook_rbac=false; EX-06 containment runbook stays in DryRun/unprivileged mode until Custom RBAC is enabled." : "",
+    var.enable_mandatory_35_monitoring && !var.enable_mandatory_subscription_budget ? "INFO [ex-06]: enable_mandatory_subscription_budget=false; subscription budget alerts (80%/100%) are not provisioned (usage metrics still active if targets supplied)." : "",
+    var.enable_mandatory_35_monitoring && !var.enable_mandatory_azure_policy_baseline ? "WARNING [al-08/al-10/al-18/pq-01/ex-09/ex-10]: enable_mandatory_azure_policy_baseline=false; DINE diagnostic policies and preventive guardrails are not assigned." : "",
+    var.enable_mandatory_35_monitoring && var.enable_mandatory_azure_policy_baseline && var.mandatory_policy_enforcement_mode == "Audit" ? "INFO [al-08/al-10/al-18/ex-04]: mandatory_policy_enforcement_mode='Audit' records drift only; switch to 'Deny' after soak for preventive blocking." : "",
+    "EXTERNAL_PREREQ [ex-01/ex-02/ex-07/ex-08]: Tenant-level Entra ID Diagnostic Settings (SigninLogs, AuditLogs, NonInteractive, SP/MI logs) and Entra ID P2 (AADUserRiskEvents) cannot be deployed at subscription scope and must be verified manually.",
+    "EXTERNAL_PREREQ [pq-01/pq-03/ex-09/ex-10]: After terraform apply, run Azure Policy Remediation Tasks for fdai-mon-baseline DINE policies to attach diagnostics to pre-existing resources.",
+    "EXTERNAL_PREREQ [ex-04]: Ensure Azure Firewall diagnostics and/or VNet Flow Logs (Traffic Analytics -> NTANetAnalytics) are enabled in the Log Analytics workspace.",
+  ])
 }

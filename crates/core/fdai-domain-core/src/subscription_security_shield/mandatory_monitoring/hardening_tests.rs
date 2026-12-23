@@ -125,6 +125,37 @@ fn three_way_ssot_consistency_across_json_catalog_rust_and_terraform() {
     assert!(tf_sq.contains("TargetPrincipal"), "EX-03 must correlate 2-hop TargetPrincipal");
     assert!(tf_sq.contains("GeneratedTokens"), "EX-10 must alert on GeneratedTokens");
     assert!(tf_sq.contains("AzureOpenAIRequests"), "EX-10 must alert on AzureOpenAIRequests");
+    assert!(tf_sq.contains("ex-11-defender-high-medium-alerts"), "EX-11 Defender SecurityAlert rule must exist");
+    assert!(tf_sq.contains("AzureFirewallLegacyDiag"), "EX-04 must support legacy AzureDiagnostics Firewall logs");
+    assert!(tf_sq.contains("MaliciousFlow"), "EX-04 NTANetAnalytics must include MaliciousFlow");
+
+    let tf_pol = std::fs::read_to_string(
+        root.join("infra/modules/governance/azure-policy/main.tf"),
+    )
+    .expect("read azure-policy/main.tf");
+    assert!(
+        tf_pol.contains("mandatory_policy_monitoring_contributor"),
+        "DINE Policy Assignment MI must receive Monitoring Contributor RBAC"
+    );
+    assert!(
+        tf_pol.contains("Microsoft.Web/sites/slots/basicPublishingCredentialsPolicies/allow"),
+        "Basic Auth policy must cover deployment slot alias"
+    );
+
+    let tf_mon = std::fs::read_to_string(
+        root.join("infra/modules/observability/monitoring/main.tf"),
+    )
+    .expect("read monitoring/main.tf");
+    assert!(
+        tf_mon.contains("fdai_webhook_only"),
+        "Dedicated webhook-only Action Group must exist for contextual filtering"
+    );
+
+    let tf_out = std::fs::read_to_string(root.join("infra/outputs.tf")).expect("read infra/outputs.tf");
+    assert!(
+        tf_out.contains("mandatory_35_monitoring_readiness_warnings"),
+        "Root Terraform outputs must expose mandatory_35_monitoring_readiness_warnings"
+    );
 }
 
 #[test]
@@ -630,4 +661,134 @@ fn wave3_and_fp_fn_noise_audit_dedup_kudu_ntanet_entra_kv_aoai_and_ex06() {
         evaluate_cost_containment_gate(&scale_prop, &auth, "fdai-executor-mi"),
         CostContainmentGateDecision::ApprovedForGovernedExecution { .. }
     ));
+}
+
+#[test]
+fn audit_bug04_bug05_bug06_bug08_and_policy_readiness_never_false_green() {
+    // 1. BUG-04: Empty input MUST mark all 35 controls Unobserved (NEVER Compliant false-green)
+    let default_policy = MandatoryMonitoringPolicy::default();
+    let empty_report = evaluate_mandatory_monitoring(
+        &MandatoryMonitoringInput {
+            now_ms: KST_BUSINESS_HOURS_MS,
+            ..MandatoryMonitoringInput::default()
+        },
+        &default_policy,
+    );
+    assert_eq!(empty_report.unobserved_count, MANDATORY_CONTROL_COUNT);
+    assert!(empty_report
+        .control_statuses
+        .values()
+        .all(|&st| st == MandatoryEvaluationStatus::Unobserved));
+    assert!(
+        empty_report
+            .policy_advisories
+            .iter()
+            .any(|a| a.code == "kudu_artifact_probe_disabled_by_policy"),
+        "Kudu opt-in disabled state must always surface even when no Kudu snapshots were passed"
+    );
+
+    // 2. Policy-dependent readiness report surfaces disabled observer, failed policy load,
+    //    missing allowlists/baselines, telemetry silence, and external Azure prerequisites.
+    let readiness_disabled = evaluate_mandatory_monitoring_readiness(
+        &default_policy,
+        &MandatoryMonitoringRuntimeContext {
+            observer_enabled: false,
+            scheduler_enabled: false,
+            policy_load_error: Some(String::from("invalid_json")),
+            live_observer_connected: true,
+            ..MandatoryMonitoringRuntimeContext::default()
+        },
+    );
+    assert!(readiness_disabled.false_healthy_blocked);
+    assert_eq!(readiness_disabled.overall_status, "disabled_by_policy");
+    assert_eq!(readiness_disabled.disabled_by_policy_count, MANDATORY_CONTROL_COUNT);
+    assert!(readiness_disabled
+        .advisories
+        .iter()
+        .any(|a| a.code == "policy_file_load_failed"));
+    assert!(readiness_disabled
+        .advisories
+        .iter()
+        .any(|a| a.code == "prereq_entra_p2_identity_protection"));
+
+    let readiness_silent = evaluate_mandatory_monitoring_readiness(
+        &default_policy,
+        &MandatoryMonitoringRuntimeContext {
+            observer_enabled: true,
+            scheduler_enabled: false,
+            live_observer_connected: true,
+            observed_tables: vec![TelemetryTableHealth {
+                table_name: String::from("SigninLogs"),
+                subscription_id: String::from("sub-1"),
+                row_count_24h: 0,
+            }],
+            ..MandatoryMonitoringRuntimeContext::default()
+        },
+    );
+    assert_eq!(readiness_silent.overall_status, "degraded_telemetry_silence");
+    assert!(readiness_silent.degraded_silence_count >= 2);
+    assert!(readiness_silent.controls.iter().any(|c| {
+        c.control_id == "fdai.mon.ex-01"
+            && c.operational_state == ControlOperationalState::DegradedTelemetrySilence
+    }));
+
+    // 3. BUG-05: Async ARM Started + Accepted + Succeeded for ONE allowed caller config/list
+    //    MUST NOT triple-count into count_10m >= 3 false repetition alert!
+    let mut policy = MandatoryMonitoringPolicy {
+        allowed_key_callers: vec![String::from("sp-ops@example.invalid")],
+        ..MandatoryMonitoringPolicy::default()
+    };
+    policy.known_ips_by_actor.insert(
+        String::from("sp-ops@example.invalid"),
+        BTreeSet::from([String::from("10.0.0.10")]),
+    );
+    let lifecycle_events = vec![
+        MandatoryArmEvent {
+            status: String::from("Started"),
+            caller_ip: String::from("10.0.0.10"),
+            ..arm_ev("Microsoft.Web/sites/config/list/action", "sp-ops@example.invalid", KST_BUSINESS_HOURS_MS)
+        },
+        MandatoryArmEvent {
+            status: String::from("Accepted"),
+            caller_ip: String::from("10.0.0.10"),
+            ..arm_ev("Microsoft.Web/sites/config/list/action", "sp-ops@example.invalid", KST_BUSINESS_HOURS_MS + 1_000)
+        },
+        MandatoryArmEvent {
+            status: String::from("Succeeded"),
+            caller_ip: String::from("10.0.0.10"),
+            ..arm_ev("Microsoft.Web/sites/config/list/action", "sp-ops@example.invalid", KST_BUSINESS_HOURS_MS + 2_000)
+        },
+        // 4. BUG-06: RFC1918 10.0.0.0/8 inbound NSG allow MUST NOT false-positive as internet-open!
+        MandatoryArmEvent {
+            nsg_source_prefix: String::from("10.0.0.0/8"),
+            nsg_access: String::from("Allow"),
+            nsg_direction: String::from("Inbound"),
+            resource_id: String::from("/subscriptions/s/resourceGroups/rg/providers/Microsoft.Network/networkSecurityGroups/nsg-rfc1918"),
+            ..arm_ev("Microsoft.Network/networkSecurityGroups/securityRules/write", "ops@example.invalid", KST_BUSINESS_HOURS_MS)
+        },
+    ];
+
+    // 5. BUG-08: Busy app during <14d warmup (partial avg 80 MiB, current 60 MiB) MUST abstain, NOT FP!
+    let warmup_busy_app = AppServiceTrafficSample {
+        resource_id: String::from("/subscriptions/s/resourceGroups/rg/providers/Microsoft.Web/sites/app-busy-warmup"),
+        subscription_id: String::from("s"),
+        timestamp_ms: KST_OFF_HOURS_MS,
+        bytes_sent: 60 * 1024 * 1024,
+        bytes_sent_14d_avg: 80 * 1024 * 1024,
+        baseline_sample_days: 6,
+        ..AppServiceTrafficSample::default()
+    };
+
+    let rep = evaluate_mandatory_monitoring(
+        &MandatoryMonitoringInput {
+            now_ms: KST_OFF_HOURS_MS,
+            arm_events: lifecycle_events,
+            app_traffic_samples: vec![warmup_busy_app],
+            ..MandatoryMonitoringInput::default()
+        },
+        &policy,
+    );
+    assert_eq!(rep.control_statuses.get("fdai.mon.al-03"), Some(&MandatoryEvaluationStatus::Compliant));
+    assert_eq!(rep.control_statuses.get("fdai.mon.al-10"), Some(&MandatoryEvaluationStatus::Compliant));
+    assert_eq!(rep.control_statuses.get("fdai.mon.pq-01"), Some(&MandatoryEvaluationStatus::Abstained));
 }
