@@ -793,6 +793,7 @@
               <div id="failure-tag-recovery-box" class="failure-tag-recovery-box" hidden>
                 <label class="field-label" for="recovery-resource-tags" data-i18n="recoveryTagsLabel">Required Azure tags (key=value, comma-separated)</label>
                 <input id="recovery-resource-tags" type="text" maxlength="1024" placeholder="env=prod, service=fdai" autocomplete="off" spellcheck="false">
+                <div id="recovery-tags-allowed" class="recovery-tags-allowed" hidden></div>
                 <p id="recovery-tags-help" class="hint" data-i18n="recoveryTagsHelp">Enter values for each required tag and click Resume to retry resource group and resource creation with --tags.</p>
                 <p id="recovery-tags-error" class="field-error" role="alert" hidden></p>
               </div>

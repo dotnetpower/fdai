@@ -2547,6 +2547,25 @@
     }
     return true;
   }
+  function setTagKeyValueInTemplate(existingRaw, targetKey, newValue) {
+    const map = new Map();
+    const order = [];
+    String(existingRaw || "").split(/[,;\r\n]+/).map(s => s.trim()).filter(Boolean).forEach(part => {
+      const eq = part.indexOf("=");
+      const key = (eq >= 0 ? part.slice(0, eq) : part).trim();
+      const val = eq >= 0 ? part.slice(eq + 1).trim() : "";
+      if (key) {
+        if (!map.has(key)) order.push(key);
+        map.set(key, val);
+      }
+    });
+    const k = String(targetKey || "").trim();
+    if (k) {
+      if (!map.has(k)) order.push(k);
+      map.set(k, String(newValue || "").trim());
+    }
+    return order.map(key => `${key}=${map.get(key) || ""}`).join(", ");
+  }
   function mergeTagKeysIntoTemplate(existingRaw, requiredKeys) {
     const map = new Map();
     const order = [];
@@ -3948,11 +3967,17 @@
         }
         const tagRecBox = $("failure-tag-recovery-box");
         const diagMissingTags = Array.isArray(diag.missing_tags) ? diag.missing_tags.filter(t => typeof t === "string" && t.trim()) : [];
+        const diagAllowedTagValues = (diag.allowed_tag_values && typeof diag.allowed_tag_values === "object" && !Array.isArray(diag.allowed_tag_values))
+          ? diag.allowed_tag_values
+          : {};
+        const allowedTagEntries = Object.entries(diagAllowedTagValues)
+          .filter(([k, vals]) => typeof k === "string" && k.trim() && Array.isArray(vals) && vals.length > 0);
         const showTagRecovery = diag.category === "azure_policy_denied" && diagMissingTags.length > 0;
         if (tagRecBox) {
           tagRecBox.hidden = !showTagRecovery;
           if (showTagRecovery && $("recovery-resource-tags")) {
-            const diagKey = `${status?.execution?.job_id || ""}|${diagMissingTags.join(",")}`;
+            const allowedSig = allowedTagEntries.map(([k, vals]) => `${k}:${vals.join("/")}`).join(";");
+            const diagKey = `${status?.execution?.job_id || ""}|${diagMissingTags.join(",")}|${allowedSig}`;
             if (diagKey !== lastRecoveryTagDiagKey) {
               lastRecoveryTagDiagKey = diagKey;
               recoveryTagsManuallyEdited = false;
@@ -3960,6 +3985,53 @@
             if (!recoveryTagsManuallyEdited && document.activeElement !== $("recovery-resource-tags")) {
               const baseTags = ($("resource-tags")?.value || status?.guided_profile?.resource_tags_text || "").trim();
               $("recovery-resource-tags").value = mergeTagKeysIntoTemplate(baseTags, diagMissingTags);
+            }
+            const allowedBox = $("recovery-tags-allowed");
+            if (allowedBox) {
+              allowedBox.hidden = allowedTagEntries.length === 0;
+              allowedBox.textContent = "";
+              if (allowedTagEntries.length > 0) {
+                const currentMap = new Map();
+                String($("recovery-resource-tags").value || "").split(/[,;\r\n]+/).map(s => s.trim()).filter(Boolean).forEach(part => {
+                  const eq = part.indexOf("=");
+                  if (eq > 0) currentMap.set(part.slice(0, eq).trim(), part.slice(eq + 1).trim());
+                });
+                allowedTagEntries.forEach(([tagKey, vals]) => {
+                  const group = document.createElement("div");
+                  group.className = "recovery-tag-group";
+                  const lbl = document.createElement("span");
+                  lbl.className = "recovery-tag-group-label";
+                  lbl.textContent = locale === "ko" ? `${tagKey} 허용 값:` : `${tagKey} allowed:`;
+                  group.append(lbl);
+                  vals.forEach(rawVal => {
+                    const val = String(rawVal || "").trim();
+                    if (!val) return;
+                    const chip = document.createElement("button");
+                    chip.type = "button";
+                    chip.className = "recovery-tag-chip";
+                    if (currentMap.get(tagKey) === val) chip.classList.add("is-selected");
+                    chip.textContent = val;
+                    chip.addEventListener("click", () => {
+                      const inp = $("recovery-resource-tags");
+                      if (!inp) return;
+                      recoveryTagsManuallyEdited = true;
+                      inp.value = setTagKeyValueInTemplate(inp.value, tagKey, val);
+                      group.querySelectorAll(".recovery-tag-chip").forEach(btn => {
+                        btn.classList.toggle("is-selected", btn === chip);
+                      });
+                      const errEl = $("recovery-tags-error");
+                      if (errEl) {
+                        const ok = isValidResourceTagsClient(inp.value, true);
+                        errEl.hidden = ok;
+                        errEl.textContent = ok ? "" : text("recoveryTagsIncomplete");
+                      }
+                      inp.focus();
+                    });
+                    group.append(chip);
+                  });
+                  allowedBox.append(group);
+                });
+              }
             }
           }
         }

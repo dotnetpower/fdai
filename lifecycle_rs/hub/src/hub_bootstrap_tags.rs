@@ -1,6 +1,7 @@
 //! Azure resource tag parsing, validation, CLI formatting, and tag-policy failure classification.
 
 use crate::hub_bootstrap_exec::FailureClassification;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -272,20 +273,39 @@ pub fn format_equivalent_cli_tags_suffix(tags: &BTreeMap<String, String>) -> Str
     out
 }
 
+/// Structured Azure Policy tag constraint extracted from ARM `evaluatedExpressions`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PolicyTagConstraint {
+    pub key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_value: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allowed_values: Vec<String>,
+}
+
 fn clean_candidate_tag_key(raw: &str) -> Option<String> {
     let trimmed = raw
         .trim()
-        .trim_matches(|c: char| matches!(c, '\'' | '"' | '`' | '(' | ')' | '[' | ']' | ',' | '.' | ':'));
-    if trimmed.is_empty() || trimmed.len() > 64 || trimmed.starts_with('-') {
+        .trim_matches(|c: char| {
+            matches!(
+                c,
+                '\'' | '"' | '`' | '\\' | '(' | ')' | '[' | ']' | '{' | '}' | ',' | '.' | ':' | ';'
+            )
+        });
+    if trimmed.is_empty() || trimmed.len() > 64 || !is_valid_tag_key(trimmed) {
         return None;
     }
     if !trimmed
         .chars()
-        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ':' | '/'))
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ':'))
     {
         return None;
     }
     if !trimmed.chars().any(|c| c.is_ascii_alphabetic()) {
+        return None;
+    }
+    // Reject opaque hex IDs (e.g., policy assignment names like "9eb3494ab7a9459bb937e555").
+    if trimmed.len() >= 16 && trimmed.chars().all(|c| c.is_ascii_hexdigit()) {
         return None;
     }
     let low = trimmed.to_ascii_lowercase();
@@ -295,18 +315,26 @@ fn clean_candidate_tag_key(raw: &str) -> Option<String> {
             | "the"
             | "tag"
             | "tags"
+            | "tagname"
             | "value"
             | "values"
             | "name"
             | "key"
+            | "keys"
             | "policy"
             | "resource"
             | "resources"
+            | "resourcegroup"
+            | "resourcegroups"
+            | "subscription"
+            | "subscriptions"
             | "group"
             | "groups"
             | "required"
             | "missing"
             | "mandatory"
+            | "allowed"
+            | "disallowed"
             | "azure"
             | "and"
             | "or"
@@ -314,6 +342,7 @@ fn clean_candidate_tag_key(raw: &str) -> Option<String> {
             | "in"
             | "of"
             | "for"
+            | "to"
             | "with"
             | "must"
             | "be"
@@ -322,10 +351,313 @@ fn clean_candidate_tag_key(raw: &str) -> Option<String> {
             | "was"
             | "not"
             | "set"
+            | "code"
+            | "message"
+            | "target"
+            | "type"
+            | "info"
+            | "error"
+            | "errors"
+            | "details"
+            | "field"
+            | "fields"
+            | "path"
+            | "result"
+            | "reason"
+            | "reasons"
+            | "operator"
+            | "expression"
+            | "expressionkind"
+            | "expressionvalue"
+            | "targetvalue"
+            | "additionalinfo"
+            | "evaluationdetails"
+            | "evaluatedexpressions"
+            | "policyevaluationdetails"
+            | "policydefinitionid"
+            | "policydefinitionname"
+            | "policydefinitiondisplayname"
+            | "policydefinitionversion"
+            | "policydefinitioneffect"
+            | "policyassignmentid"
+            | "policyassignmentname"
+            | "policyassignmentdisplayname"
+            | "policyassignmentscope"
+            | "policyassignmentparameters"
+            | "policysetdefinitionid"
+            | "policysetdefinitionname"
+            | "policysetdefinitiondisplayname"
+            | "policyexemptionids"
+            | "policyenrollmentids"
     ) {
         return None;
     }
     Some(trimmed.to_string())
+}
+
+fn extract_tag_key_from_expression(expr: &str) -> Option<String> {
+    let trimmed = expr.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if let Some(rest) = lower.strip_prefix("tags[") {
+        let orig_rest = &trimmed[trimmed.len() - rest.len()..];
+        let close = orig_rest.find(']')?;
+        let inner = &orig_rest[..close];
+        return clean_candidate_tag_key(inner);
+    }
+    if let Some(rest) = lower.strip_prefix("tags.") {
+        let orig_rest = &trimmed[trimmed.len() - rest.len()..];
+        return clean_candidate_tag_key(orig_rest);
+    }
+    None
+}
+
+fn extract_json_objects_from_text(text: &str) -> Vec<Value> {
+    let mut parsed = Vec::new();
+    let bytes = text.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() && parsed.len() < 32 {
+        if bytes[i] != b'{' {
+            i += 1;
+            continue;
+        }
+        // Only spend work scanning JSON objects that plausibly relate to Azure Policy details.
+        let tail = &text[i..];
+        if !(tail.contains("tags[")
+            || tail.contains("tags.")
+            || tail.contains("Tags[")
+            || tail.contains("evaluatedExpressions")
+            || tail.contains("targetValue"))
+        {
+            break;
+        }
+        let mut depth = 0usize;
+        let mut in_str = false;
+        let mut escaped = false;
+        let mut end_idx = None;
+        for (off, &b) in bytes[i..].iter().enumerate() {
+            if in_str {
+                if escaped {
+                    escaped = false;
+                } else if b == b'\\' {
+                    escaped = true;
+                } else if b == b'"' {
+                    in_str = false;
+                }
+                continue;
+            }
+            match b {
+                b'"' => in_str = true,
+                b'{' => depth += 1,
+                b'}' => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        end_idx = Some(i + off);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(end) = end_idx {
+            if let Ok(val) = serde_json::from_str::<Value>(&text[i..=end]) {
+                parsed.push(val);
+                i = end + 1;
+                continue;
+            }
+        }
+        // If outer `{` was truncated/malformed, advance so intact inner `{ ... }` objects are still parsed.
+        i += 1;
+    }
+    parsed
+}
+
+fn collect_constraints_from_json(
+    val: &Value,
+    constraints: &mut BTreeMap<String, PolicyTagConstraint>,
+    order: &mut Vec<String>,
+    passed_keys: &mut BTreeSet<String>,
+) {
+    match val {
+        Value::Object(map) => {
+            let expr_key = map
+                .get("expression")
+                .and_then(Value::as_str)
+                .and_then(extract_tag_key_from_expression)
+                .or_else(|| {
+                    map.get("path")
+                        .and_then(Value::as_str)
+                        .and_then(extract_tag_key_from_expression)
+                });
+
+            if let Some(key) = expr_key {
+                let passed = match map.get("result") {
+                    Some(Value::Bool(true)) => true,
+                    Some(Value::String(s)) => s.trim().eq_ignore_ascii_case("true"),
+                    _ => false,
+                };
+                if passed {
+                    passed_keys.insert(key.to_ascii_lowercase());
+                } else {
+                    let norm = key.to_ascii_lowercase();
+                    let current_value = map
+                        .get("expressionValue")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string);
+                    let op = map
+                        .get("operator")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim()
+                        .to_ascii_lowercase();
+                    let mut allowed: Vec<String> = Vec::new();
+                    if let Some(tv) = map.get("targetValue") {
+                        match tv {
+                            Value::Array(arr)
+                                if op.is_empty() || op == "in" || op == "equals" =>
+                            {
+                                for item in arr {
+                                    if let Some(s) = item
+                                        .as_str()
+                                        .map(str::trim)
+                                        .filter(|s| is_valid_tag_value(s))
+                                    {
+                                        if !allowed.iter().any(|x| x == s) && allowed.len() < 32 {
+                                            allowed.push(s.to_string());
+                                        }
+                                    }
+                                }
+                            }
+                            Value::String(s) if op == "equals" => {
+                                let clean = s.trim();
+                                if is_valid_tag_value(clean)
+                                    && !clean.eq_ignore_ascii_case("true")
+                                    && !clean.eq_ignore_ascii_case("false")
+                                {
+                                    allowed.push(clean.to_string());
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+
+                    let entry = constraints.entry(norm.clone()).or_insert_with(|| {
+                        order.push(norm);
+                        PolicyTagConstraint {
+                            key: key.clone(),
+                            current_value: None,
+                            allowed_values: Vec::new(),
+                        }
+                    });
+                    if entry.current_value.is_none() {
+                        entry.current_value = current_value;
+                    }
+                    for v in allowed {
+                        if !entry.allowed_values.iter().any(|x| x == &v)
+                            && entry.allowed_values.len() < 32
+                        {
+                            entry.allowed_values.push(v);
+                        }
+                    }
+                }
+            }
+
+            for child in map.values() {
+                collect_constraints_from_json(child, constraints, order, passed_keys);
+            }
+        }
+        Value::Array(arr) => {
+            for item in arr {
+                collect_constraints_from_json(item, constraints, order, passed_keys);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Extracts structured Azure Policy tag constraints (`tags['<key>']`, rejected `expressionValue`,
+/// and allowed `targetValue` list) from ARM `RequestDisallowedByPolicy` JSON output.
+#[must_use]
+pub fn extract_policy_tag_constraints(text: &str) -> Vec<PolicyTagConstraint> {
+    let mut constraints: BTreeMap<String, PolicyTagConstraint> = BTreeMap::new();
+    let mut order: Vec<String> = Vec::new();
+    let mut passed_keys: BTreeSet<String> = BTreeSet::new();
+    for obj in extract_json_objects_from_text(text) {
+        collect_constraints_from_json(&obj, &mut constraints, &mut order, &mut passed_keys);
+    }
+
+    // Fallback scan for `tags['<key>']` / `tags["<key>"]` only when JSON could not be parsed cleanly.
+    if constraints.is_empty() {
+        let lower = text.to_ascii_lowercase();
+        let mut pos = 0usize;
+        while let Some(rel) = lower[pos..].find("tags[") {
+            let start = pos + rel + 5;
+            if let Some(close_rel) = text[start..].find(']') {
+                let inner = &text[start..start + close_rel];
+                if let Some(clean) = clean_candidate_tag_key(inner) {
+                    let norm = clean.to_ascii_lowercase();
+                    if !passed_keys.contains(&norm) && !constraints.contains_key(&norm) && order.len() < 16 {
+                        order.push(norm.clone());
+                        constraints.insert(
+                            norm,
+                            PolicyTagConstraint {
+                                key: clean,
+                                current_value: None,
+                                allowed_values: Vec::new(),
+                            },
+                        );
+                    }
+                }
+                pos = start + close_rel + 1;
+            } else {
+                break;
+            }
+        }
+    }
+
+    order
+        .into_iter()
+        .filter_map(|norm| constraints.remove(&norm))
+        .collect()
+}
+
+fn token_is_quoted_literal(tok: &str) -> bool {
+    let t = tok.trim().trim_end_matches([',', '.', ';', ')']);
+    let t = t.trim_start_matches('(');
+    if t.ends_with(':') {
+        return false;
+    }
+    (t.starts_with('\'') && t.ends_with('\'') && t.len() >= 2)
+        || (t.starts_with('"') && t.ends_with('"') && t.len() >= 2)
+        || (t.starts_with("\\\"") && t.ends_with("\\\"") && t.len() >= 4)
+        || (t.starts_with('`') && t.ends_with('`') && t.len() >= 2)
+}
+
+fn suggest_allowed_value<'a>(current: Option<&str>, allowed: &'a [String]) -> Option<&'a str> {
+    if allowed.is_empty() {
+        return None;
+    }
+    if let Some(cur) = current.map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(exact) = allowed.iter().find(|v| v.eq_ignore_ascii_case(cur)) {
+            return Some(exact.as_str());
+        }
+        let cur_low = cur.to_ascii_lowercase();
+        let aliases: &[&str] = match cur_low.as_str() {
+            "prod" | "prd" | "production" => &["prod", "prd", "production"],
+            "dev" | "development" => &["dev", "development"],
+            "test" | "tst" | "qa" | "qas" | "stg" | "stage" | "staging" => {
+                &["qas", "qa", "tst", "test", "stg", "staging", "dev"]
+            }
+            _ => &[],
+        };
+        for alias in aliases {
+            if let Some(found) = allowed.iter().find(|v| v.eq_ignore_ascii_case(alias)) {
+                return Some(found.as_str());
+            }
+        }
+    }
+    Some(allowed[0].as_str())
 }
 
 /// Extracts candidate missing Azure tag key names from Korean or English Azure Policy messages.
@@ -342,6 +674,11 @@ pub fn extract_tag_keys_from_text(text: &str) -> Vec<String> {
         }
     };
 
+    // 0. Structured Azure Policy `evaluatedExpressions` (`tags['<key>']` / `tags.<key>`).
+    for c in extract_policy_tag_constraints(text) {
+        push_key(&c.key);
+    }
+
     // 1. Korean pattern: "... <tagKey> 태그..." (e.g. "리소스 그룹에 env 태그와 값을 입력하세요.")
     for (idx, _) in text.match_indices("태그") {
         let before = text[..idx].trim_end();
@@ -350,25 +687,56 @@ pub fn extract_tag_keys_from_text(text: &str) -> Vec<String> {
         }
     }
 
-    // 2. English patterns: "tag '<k>'", "'<k>' tag", "tag: <k>", "tagName: <k>"
+    // 2. English & mixed EN/KO patterns:
+    //    - "tag '<k>'", "'<k>' tag", "tag: <k>", "tagName: <k>"
+    //    - "Tag 입력 필수 = \"<k>\"" / "태그 필수 = '<k>'"
     let tokens: Vec<&str> = text.split_whitespace().collect();
     for (i, tok) in tokens.iter().enumerate() {
         let low = tok
             .trim_matches(|c: char| !c.is_ascii_alphanumeric())
             .to_ascii_lowercase();
-        if low == "tag" || low == "tagname" {
-            if let Some(next) = tokens.get(i + 1) {
-                let next_trim = next.trim();
-                let quoted = next_trim.starts_with('\'') || next_trim.starts_with('"') || next_trim.starts_with('`');
-                if quoted || low == "tagname" || tok.ends_with(':') {
-                    push_key(next);
+        let is_tag_word = low == "tag" || low == "tagname";
+        let is_ko_tag_word = tok.contains("태그");
+        if is_tag_word || is_ko_tag_word {
+            if is_tag_word {
+                if let Some(next) = tokens.get(i + 1) {
+                    if token_is_quoted_literal(next) || low == "tagname" || tok.ends_with(':') {
+                        push_key(next);
+                    }
+                }
+                // Only inspect the preceding token when `tok` itself is NOT the start of a quoted
+                // string (avoids matching `"policyDefinitionDisplayName": "Tag ..."`).
+                let tok_starts_quote = tok.starts_with('"')
+                    || tok.starts_with('\'')
+                    || tok.starts_with('`')
+                    || tok.starts_with("\\\"");
+                if i > 0 && !tok_starts_quote {
+                    let prev = tokens[i - 1].trim();
+                    if token_is_quoted_literal(prev) {
+                        push_key(prev);
+                    }
                 }
             }
-            if i > 0 {
-                let prev = tokens[i - 1].trim();
-                let quoted = prev.starts_with('\'') || prev.starts_with('"') || prev.starts_with('`');
-                if quoted {
-                    push_key(prev);
+
+            // Look ahead within the same clause for `= "<key>"` (e.g. `Tag 입력 필수 = "env"`).
+            for j in (i + 1)..tokens.len().min(i + 5) {
+                let candidate = tokens[j].trim();
+                if candidate == "=" {
+                    if let Some(rhs) = tokens.get(j + 1) {
+                        if token_is_quoted_literal(rhs) {
+                            push_key(rhs);
+                        }
+                    }
+                    break;
+                }
+                if let Some((_, rhs)) = candidate.split_once('=') {
+                    if token_is_quoted_literal(rhs) {
+                        push_key(rhs);
+                    }
+                    break;
+                }
+                if candidate.ends_with(',') || candidate.ends_with(';') || candidate.ends_with('.') {
+                    break;
                 }
             }
         }
@@ -378,15 +746,26 @@ pub fn extract_tag_keys_from_text(text: &str) -> Vec<String> {
 }
 
 /// Classifies an Azure Policy denial (`RequestDisallowedByPolicy` / `PolicyViolation`),
-/// elevating tag-requirement blocks with extracted missing tag keys and actionable guidance.
+/// elevating tag-requirement blocks with extracted missing tag keys, allowed tag values,
+/// and actionable guidance.
 #[must_use]
 pub fn classify_policy_denial(
     log_text: &str,
     error_detail: Option<String>,
 ) -> FailureClassification {
     let lower = log_text.to_ascii_lowercase();
+    let tag_constraints = extract_policy_tag_constraints(log_text);
     let missing_tags = extract_tag_keys_from_text(log_text);
+    let mut allowed_tag_values: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut constraint_by_key: BTreeMap<String, &PolicyTagConstraint> = BTreeMap::new();
+    for c in &tag_constraints {
+        constraint_by_key.insert(c.key.to_ascii_lowercase(), c);
+        if !c.allowed_values.is_empty() {
+            allowed_tag_values.insert(c.key.clone(), c.allowed_values.clone());
+        }
+    }
     let mentions_tag = !missing_tags.is_empty()
+        || !tag_constraints.is_empty()
         || log_text.contains("태그")
         || lower.contains("require a tag")
         || lower.contains("required tag")
@@ -402,24 +781,75 @@ pub fn classify_policy_denial(
             )
         } else {
             let joined = missing_tags.join(", ");
-            (
-                format!(
-                    "Azure Policy requires tag(s) ({joined}) on the resource group or resources. Enter values for {joined} in Resource tags below (e.g. {example}), then click Resume to retry.",
-                    example = missing_tags
-                        .iter()
-                        .map(|k| format!("{k}=<value>"))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ),
-                format!(
-                    "Azure Policy에서 리소스 그룹 또는 리소스에 필수 태그({joined})를 요구합니다. 아래 '리소스 태그' 입력란에 값을 입력한 뒤(예: {example}) '작업 재개'를 눌러 다시 시도하세요.",
-                    example = missing_tags
-                        .iter()
-                        .map(|k| format!("{k}=<값>"))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ),
-            )
+            let example_en = missing_tags
+                .iter()
+                .map(|k| {
+                    let suggested = constraint_by_key
+                        .get(&k.to_ascii_lowercase())
+                        .and_then(|c| suggest_allowed_value(c.current_value.as_deref(), &c.allowed_values));
+                    match suggested {
+                        Some(v) => format!("{k}={v}"),
+                        None => format!("{k}=<value>"),
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            let example_ko = missing_tags
+                .iter()
+                .map(|k| {
+                    let suggested = constraint_by_key
+                        .get(&k.to_ascii_lowercase())
+                        .and_then(|c| suggest_allowed_value(c.current_value.as_deref(), &c.allowed_values));
+                    match suggested {
+                        Some(v) => format!("{k}={v}"),
+                        None => format!("{k}=<값>"),
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+
+            let mut detail_en_parts: Vec<String> = Vec::new();
+            let mut detail_ko_parts: Vec<String> = Vec::new();
+            for k in &missing_tags {
+                if let Some(c) = constraint_by_key.get(&k.to_ascii_lowercase()) {
+                    if !c.allowed_values.is_empty() {
+                        let allowed_joined = c.allowed_values.join(", ");
+                        if let Some(cur) = c.current_value.as_deref() {
+                            detail_en_parts.push(format!(
+                                "'{k}' value '{cur}' is not allowed (allowed: {allowed_joined})"
+                            ));
+                            detail_ko_parts.push(format!(
+                                "'{k}' 값 '{cur}'은(는) 허용되지 않습니다 (허용 값: {allowed_joined})"
+                            ));
+                        } else {
+                            detail_en_parts.push(format!("'{k}' allowed values: {allowed_joined}"));
+                            detail_ko_parts.push(format!("'{k}' 허용 값: {allowed_joined}"));
+                        }
+                    }
+                }
+            }
+
+            if detail_en_parts.is_empty() {
+                (
+                    format!(
+                        "Azure Policy requires tag(s) ({joined}) on the resource group or resources. Enter values for {joined} in Resource tags below (e.g. {example_en}), then click Resume to retry."
+                    ),
+                    format!(
+                        "Azure Policy에서 리소스 그룹 또는 리소스에 필수 태그({joined})를 요구합니다. 아래 '리소스 태그' 입력란에 값을 입력한 뒤(예: {example_ko}) '작업 재개'를 눌러 다시 시도하세요."
+                    ),
+                )
+            } else {
+                (
+                    format!(
+                        "Azure Policy requires tag(s) ({joined}) on the resource group or resources: {}. Choose a policy-allowed value in Resource tags below (e.g. {example_en}) or allow the configured value in your Azure Policy, then click Resume to retry.",
+                        detail_en_parts.join("; ")
+                    ),
+                    format!(
+                        "Azure Policy에서 리소스 그룹 또는 리소스에 필수 태그({joined}) 규칙을 강제하고 있습니다: {}. 아래 '리소스 태그'에서 정책 허용 값을 선택(예: {example_ko})하거나 Azure Policy에서 해당 값을 허용하도록 변경한 뒤 '작업 재개'를 눌러 다시 시도하세요.",
+                        detail_ko_parts.join("; ")
+                    ),
+                )
+            }
         };
         return FailureClassification {
             category: String::from("azure_policy_denied"),
@@ -434,6 +864,7 @@ pub fn classify_policy_denial(
             handoff_wrong_role_note_ko: None,
             handoff_commands: None,
             missing_tags,
+            allowed_tag_values,
         };
     }
 
@@ -454,6 +885,7 @@ pub fn classify_policy_denial(
             handoff_wrong_role_note_ko: None,
             handoff_commands: None,
             missing_tags: Vec::new(),
+            allowed_tag_values: BTreeMap::new(),
         };
     }
 
@@ -475,6 +907,7 @@ pub fn classify_policy_denial(
             handoff_wrong_role_note_ko: None,
             handoff_commands: None,
             missing_tags: Vec::new(),
+            allowed_tag_values: BTreeMap::new(),
         };
     }
 
@@ -498,6 +931,7 @@ pub fn classify_policy_denial(
             handoff_wrong_role_note_ko: None,
             handoff_commands: None,
             missing_tags: Vec::new(),
+            allowed_tag_values: BTreeMap::new(),
         };
     }
 
@@ -518,6 +952,7 @@ pub fn classify_policy_denial(
             handoff_wrong_role_note_ko: None,
             handoff_commands: None,
             missing_tags: Vec::new(),
+            allowed_tag_values: BTreeMap::new(),
         };
     }
 
@@ -538,6 +973,7 @@ pub fn classify_policy_denial(
             handoff_wrong_role_note_ko: None,
             handoff_commands: None,
             missing_tags: Vec::new(),
+            allowed_tag_values: BTreeMap::new(),
         };
     }
 
@@ -554,6 +990,7 @@ pub fn classify_policy_denial(
         handoff_wrong_role_note_ko: None,
         handoff_commands: None,
         missing_tags: Vec::new(),
+        allowed_tag_values: BTreeMap::new(),
     }
 }
 
@@ -606,6 +1043,133 @@ mod tests {
         assert_eq!(diag_en.category, "azure_policy_denied");
         assert!(diag_en.retryable);
         assert_eq!(diag_en.missing_tags, vec!["cost-center", "owner"]);
+    }
+
+    #[test]
+    fn classifies_arm_policy_json_allowed_tag_values_without_metadata_false_positives() {
+        let arm_json_log = r#"ERROR: Failed to create resource group 'rg-fdai-prod': ERROR: (RequestDisallowedByPolicy) Resource 'rg-fdai-prod' was disallowed by policy. Reasons: '리소스 그룹에 env 태그와 값을 입력하세요.'. See error details for policy resource IDs.
+Code: RequestDisallowedByPolicy
+Message: Resource 'rg-fdai-prod' was disallowed by policy. Reasons: '리소스 그룹에 env 태그와 값을 입력하세요.'. See error details for policy resource IDs.
+Target: rg-fdai-prod
+{
+  "additionalInfo": [
+    {
+      "type": "PolicyViolation",
+      "info": {
+        "evaluationDetails": {
+          "evaluatedExpressions": [
+            {
+              "result": "True",
+              "expressionKind": "Field",
+              "expression": "type",
+              "path": "type",
+              "expressionValue": "Microsoft.Resources/subscriptions/resourcegroups",
+              "targetValue": "Microsoft.Resources/subscriptions/resourceGroups",
+              "operator": "Equals"
+            },
+            {
+              "result": "True",
+              "expressionKind": "Field",
+              "expression": "tags['service']",
+              "path": "tags['service']",
+              "expressionValue": "fdai",
+              "targetValue": "true",
+              "operator": "Exists"
+            },
+            {
+              "result": "False",
+              "expressionKind": "Field",
+              "expression": "tags['env']",
+              "path": "tags['env']",
+              "expressionValue": "prod",
+              "targetValue": ["prd", "dev", "qas", "poc", "com"],
+              "operator": "In"
+            }
+          ],
+          "reason": "리소스 그룹에 env 태그와 값을 입력하세요."
+        },
+        "policyDefinitionId": "/providers/Microsoft.Management/managementGroups/mg-root/providers/Microsoft.Authorization/policyDefinitions/def-1",
+        "policyDefinitionName": "def-1",
+        "policyDefinitionDisplayName": "Tag 입력 필수 = \"env\", 값 입력 필수 = \"운영환경 name\"",
+        "policyDefinitionVersion": "1.0.0",
+        "policyDefinitionEffect": "deny",
+        "policyAssignmentId": "/providers/Microsoft.Management/managementGroups/mg-root/providers/Microsoft.Authorization/policyAssignments/assign-1",
+        "policyAssignmentName": "9eb3494ab7a9459bb937e555",
+        "policyAssignmentDisplayName": "Tag 입력 필수 = \"env\", 값 입력 필수 = \"운영환경 Name\" to Resourcegroups",
+        "policyAssignmentScope": "/providers/Microsoft.Management/managementGroups/mg-root",
+        "policyAssignmentParameters": {}
+      }
+    }
+  ]
+}"#;
+        let diag = classify_bootstrap_failure(arm_json_log);
+        assert_eq!(diag.category, "azure_policy_denied");
+        assert!(diag.retryable);
+        assert_eq!(diag.missing_tags, vec!["env"]);
+        assert_eq!(
+            diag.allowed_tag_values.get("env").cloned(),
+            Some(vec![
+                String::from("prd"),
+                String::from("dev"),
+                String::from("qas"),
+                String::from("poc"),
+                String::from("com"),
+            ])
+        );
+        assert!(
+            !diag.remediation.contains("policyDefinitionDisplayName")
+                && !diag.remediation.contains("policyAssignmentDisplayName"),
+            "must not treat JSON metadata keys as tags: {}",
+            diag.remediation
+        );
+        assert!(
+            diag.remediation.contains("'env' value 'prod' is not allowed")
+                && diag.remediation.contains("prd, dev, qas, poc, com")
+                && diag.remediation.contains("env=prd"),
+            "remediation={}",
+            diag.remediation
+        );
+        assert!(
+            diag.remediation_ko.contains("'env' 값 'prod'은(는) 허용되지 않습니다")
+                && diag.remediation_ko.contains("prd, dev, qas, poc, com")
+                && diag.remediation_ko.contains("env=prd"),
+            "remediation_ko={}",
+            diag.remediation_ko
+        );
+    }
+
+    #[test]
+    fn extracts_constraints_from_truncated_excerpt_with_inner_evaluated_expression() {
+        let truncated = r#"ERROR: (RequestDisallowedByPolicy) Resource 'rg-1' was disallowed by policy.
+... (10 lines omitted)
+"expressionValue": "Microsoft.Resources/subscriptions/resourcegroups",
+"targetValue": "Microsoft.Resources/subscriptions/resourceGroups",
+"operator": "Equals"
+},
+{
+"result": "False",
+"expressionKind": "Field",
+"expression": "tags['env']",
+"path": "tags['env']",
+"expressionValue": "prod",
+"targetValue": ["prd", "dev", "qas"],
+"operator": "In"
+}
+],
+"policyDefinitionDisplayName": "Tag 입력 필수 = \"env\", 값 입력 필수 = \"운영환경 name\"",
+"policyAssignmentDisplayName": "Tag 입력 필수 = \"env\", 값 입력 필수 = \"운영환경 Name\" to Resourcegroups"
+}"#;
+        let diag = classify_bootstrap_failure(truncated);
+        assert_eq!(diag.category, "azure_policy_denied");
+        assert_eq!(diag.missing_tags, vec!["env"]);
+        assert_eq!(
+            diag.allowed_tag_values.get("env").cloned(),
+            Some(vec![
+                String::from("prd"),
+                String::from("dev"),
+                String::from("qas"),
+            ])
+        );
     }
 
     #[test]
