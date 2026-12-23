@@ -181,13 +181,14 @@ pub fn build_upsert_baseline_sql(
 #[derive(Clone, Debug, Default)]
 pub struct MandatoryObserverPersistence {
     pg_config: Option<PgConnectionConfig>,
+    dsn_config_error: Option<String>,
     schema_initialized: Arc<AtomicBool>,
 }
 
 impl MandatoryObserverPersistence {
     #[must_use]
     pub fn from_env() -> Self {
-        let dsn = [
+        let found = [
             "FDAI_MANDATORY_OBSERVER_PG_DSN",
             "FDAI_STATE_STORE_DSN",
             "FDAI_DATABASE_URL",
@@ -199,19 +200,39 @@ impl MandatoryObserverPersistence {
                 .ok()
                 .map(|v| v.trim().to_string())
                 .filter(|v| !v.is_empty())
+                .map(|v| (*key, v))
         });
-        let pg_config = dsn
-            .as_deref()
-            .and_then(|url| PgConnectionConfig::from_dsn(url).ok());
-        Self {
-            pg_config,
-            schema_initialized: Arc::new(AtomicBool::new(false)),
+        match found {
+            Some((env_key, url)) => Self::from_dsn_str(env_key, &url),
+            None => Self::default(),
+        }
+    }
+
+    /// Parses a PostgreSQL DSN string without ever echoing credentials into error messages (P5-05).
+    #[must_use]
+    pub fn from_dsn_str(source_key: &str, dsn: &str) -> Self {
+        match PgConnectionConfig::from_dsn(dsn) {
+            Ok(cfg) => Self {
+                pg_config: Some(cfg),
+                dsn_config_error: None,
+                schema_initialized: Arc::new(AtomicBool::new(false)),
+            },
+            Err(err) => Self {
+                pg_config: None,
+                dsn_config_error: Some(format!("invalid_pg_dsn({source_key}): {err}")),
+                schema_initialized: Arc::new(AtomicBool::new(false)),
+            },
         }
     }
 
     #[must_use]
     pub fn is_pg_configured(&self) -> bool {
         self.pg_config.is_some()
+    }
+
+    #[must_use]
+    pub fn dsn_config_error(&self) -> Option<&str> {
+        self.dsn_config_error.as_deref()
     }
 
     /// Checks out a pooled PostgreSQL client when configured (used by alert dispatcher & persistence).

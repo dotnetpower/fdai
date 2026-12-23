@@ -452,6 +452,40 @@ pub fn external_azure_policy_advisories() -> Vec<PolicyReadinessAdvisory> {
             remediation_ko: s("Terraform에 단시간 사용량 알람 대상(AOAI·App Plan·LA)을 등록하고, Custom RBAC 검토 후 활성화하며 DryRun을 사전 검증하세요."),
         },
         PolicyReadinessAdvisory {
+            code: s("prereq_activity_log_100_rule_quota"),
+            severity: ReadinessAdvisorySeverity::Info,
+            category: s("external_azure_prerequisite"),
+            policy_key: s("azure_activity_log_alert_quota"),
+            auto_detectable: false,
+            affected_controls: vec_s(&[
+                "fdai.mon.al-01",
+                "fdai.mon.al-02",
+                "fdai.mon.al-03",
+                "fdai.mon.al-04",
+                "fdai.mon.al-05",
+                "fdai.mon.al-06",
+                "fdai.mon.al-07",
+                "fdai.mon.al-08",
+                "fdai.mon.al-09",
+                "fdai.mon.al-10",
+                "fdai.mon.al-11",
+                "fdai.mon.al-12",
+                "fdai.mon.al-13",
+                "fdai.mon.al-14",
+                "fdai.mon.al-15",
+                "fdai.mon.al-16",
+                "fdai.mon.al-17",
+                "fdai.mon.al-18",
+                "fdai.mon.al-19",
+                "fdai.mon.al-20",
+                "fdai.mon.al-21",
+            ]),
+            summary_en: s("Azure enforces a hard, non-increasable quota of 100 Activity Log Alert rules per subscription; the FDAI mandatory baseline consumes 56 rules (al-01..al-21), so subscriptions with >= 45 pre-existing Activity Log Alerts will fail terraform apply with QuotaExceeded."),
+            summary_ko: s("Azure는 구독당 Activity Log Alert 규칙을 최대 100개(증설 불가 하드 한도)로 제한합니다. FDAI 필수 관제 기본 배포가 56개(al-01..al-21)를 사용하므로 기존 규칙이 45개 이상인 구독에서는 terraform apply 시 QuotaExceeded 오류가 발생합니다."),
+            remediation_en: s("Check existing alert count with `az monitor activity-log alert list --subscription <sub_id> --query \"length(@)\"` before applying; consolidate or retire redundant legacy Activity Log Alerts if count >= 45."),
+            remediation_ko: s("배포 전 `az monitor activity-log alert list --subscription <sub_id> --query \"length(@)\"`로 기존 규칙 수를 확인하고, 45개 이상이면 중복·노후 규칙을 정리한 뒤 적용하세요."),
+        },
+        PolicyReadinessAdvisory {
             code: s("prereq_defender_cost_opt_in_plans"),
             severity: ReadinessAdvisorySeverity::Info,
             category: s("external_azure_prerequisite"),
@@ -468,12 +502,57 @@ pub fn external_azure_policy_advisories() -> Vec<PolicyReadinessAdvisory> {
 
 fn control_external_prereqs(control_id: &str) -> (Vec<String>, Vec<String>) {
     match control_id {
+        "fdai.mon.al-05" => (
+            vec_s(&[
+                "Subscription Activity Log Alert deployed (baseline consumes 56/100 hard Azure subscription quota) and Teams Action Group webhook configured",
+                "Periodic ARG collector (with PostgreSQL persistence) required to enrich pre-start Stopped state when ARM omits it",
+            ]),
+            vec_s(&[
+                "구독별 Activity Log Alert 배포(구독당 100개 하드 한도 중 56개 사용) 및 Teams Action Group 웹훅 연동 필요",
+                "ARM 이벤트에 직전 상태가 누락되므로 Stopped 앱 보강을 위해 주기 ARG 스냅샷(PostgreSQL 영속화) 필요",
+            ]),
+        ),
         "fdai.mon.al-12" => (
             vec_s(&[
                 "Tenant-root Microsoft.Authorization/elevateAccess/action is logged in Entra Directory AuditLogs (not subscription Activity Log); ensure Tenant AuditLogs -> Log Analytics is enabled for al-12-elevate-access-audit",
+                "Subscription Activity Log Alert baseline consumes 56/100 hard Azure subscription quota",
             ]),
             vec_s(&[
                 "전역 관리자 권한 상승(elevateAccess)은 구독 Activity Log가 아닌 Entra 테넌트 AuditLogs에 기록되므로 AuditLogs -> Log Analytics 연동 필요",
+                "구독 Activity Log Alert 기본 배포는 구독당 100개 하드 한도 중 56개를 사용함",
+            ]),
+        ),
+        "fdai.mon.al-01"
+        | "fdai.mon.al-02"
+        | "fdai.mon.al-04"
+        | "fdai.mon.al-06"
+        | "fdai.mon.al-07"
+        | "fdai.mon.al-08"
+        | "fdai.mon.al-10"
+        | "fdai.mon.al-14"
+        | "fdai.mon.al-15"
+        | "fdai.mon.al-17"
+        | "fdai.mon.al-18"
+        | "fdai.mon.al-19"
+        | "fdai.mon.al-20" => (
+            vec_s(&[
+                "Subscription Activity Log Alert deployed (baseline consumes 56/100 hard Azure subscription quota) and Teams/SMS Action Group webhook configured",
+            ]),
+            vec_s(&[
+                "구독별 Activity Log Alert 배포(구독당 100개 하드 한도 중 56개 사용) 및 Teams·SMS Action Group 웹훅 연동 필요",
+            ]),
+        ),
+        "fdai.mon.al-03"
+        | "fdai.mon.al-09"
+        | "fdai.mon.al-11"
+        | "fdai.mon.al-13"
+        | "fdai.mon.al-16"
+        | "fdai.mon.al-21" => (
+            vec_s(&[
+                "Subscription Activity Log Alert deployed (baseline consumes 56/100 hard Azure subscription quota) and Teams Action Group webhook configured",
+            ]),
+            vec_s(&[
+                "구독별 Activity Log Alert 배포(구독당 100개 하드 한도 중 56개 사용) 및 Teams Action Group 웹훅 연동 필요",
             ]),
         ),
         "fdai.mon.pq-01" => (
@@ -484,6 +563,16 @@ fn control_external_prereqs(control_id: &str) -> (Vec<String>, Vec<String>) {
             vec_s(&[
                 "기존 App Service 진단 설정(AppServiceHTTPLogs + AllMetrics) Remediation 필요",
                 "심야 3배 동적 임계치는 14일 기준선 수집 필요(수집 중에는 절대 하한선만 동작)",
+            ]),
+        ),
+        "fdai.mon.pq-02" => (
+            vec_s(&[
+                "Periodic ARG collector posting arg_snapshot (including child basicPublishingCredentialsPolicies) to /api/v1/mandatory-monitoring/evaluate with PostgreSQL persistence across restarts",
+                "Subscription Activity Log export (AzureActivity) required for caller attribution and real-time fallback",
+            ]),
+            vec_s(&[
+                "주기 ARG 수집기(하위 basicPublishingCredentialsPolicies 포함)가 /evaluate로 스냅샷을 전송하고 PostgreSQL에 영속화되어야 함",
+                "변경 주체(caller) 매핑 및 실시간 보완을 위해 AzureActivity 진단 내보내기 필요",
             ]),
         ),
         "fdai.mon.pq-03" => (
@@ -516,6 +605,14 @@ fn control_external_prereqs(control_id: &str) -> (Vec<String>, Vec<String>) {
             vec_s(&[
                 "테넌트 수준 Entra ID 진단 설정(SigninLogs, AuditLogs) 필요",
                 "실제 MFA 강제는 Entra 조건부 액세스(CA) 정책 활성화 필요",
+            ]),
+        ),
+        "fdai.mon.ex-03" => (
+            vec_s(&[
+                "Subscription Activity Log export (AzureActivity -> Log Analytics) required for 48h P2D KQL correlation; rolling 65m webhook/evaluate correlation runs in FDAI observer",
+            ]),
+            vec_s(&[
+                "48시간(P2D) KQL 상관 분석을 위해 구독 Activity Log(AzureActivity -> Log Analytics) 연동 필요(실시간 65분 상관은 FDAI 옵저버에서 수행)",
             ]),
         ),
         "fdai.mon.ex-04" => (
@@ -670,10 +767,10 @@ pub fn evaluate_mandatory_monitoring_readiness(
                 "fdai.mon.ex-10",
                 "fdai.mon.ex-11",
             ]),
-            summary_en: s("Background 3-lane periodic observer scheduler is disabled (FDAI_MANDATORY_SCHEDULER_ENABLED=false); only external webhooks or manual /evaluate calls feed data."),
-            summary_ko: s("백그라운드 3-Lane 주기 관제 스케줄러가 비활성화(FDAI_MANDATORY_SCHEDULER_ENABLED=false) 상태입니다. 외부 웹훅 또는 수동 /evaluate 호출로만 데이터가 유입됩니다."),
-            remediation_en: s("Set FDAI_MANDATORY_SCHEDULER_ENABLED=true when live periodic lanes should run."),
-            remediation_ko: s("주기적 자동 관제를 활성화하려면 FDAI_MANDATORY_SCHEDULER_ENABLED=true를 설정하세요."),
+            summary_en: s("Background 3-lane observer scheduler is disabled (FDAI_MANDATORY_SCHEDULER_ENABLED=false); PG azure_log_observer table-health sync and heartbeats are paused, and only external webhooks or /evaluate posts feed data."),
+            summary_ko: s("백그라운드 3-Lane 스케줄러가 비활성화(FDAI_MANDATORY_SCHEDULER_ENABLED=false)되어 PostgreSQL azure_log_observer 테이블 상태 동기화 및 하트비트가 중지되었습니다. 외부 웹훅 또는 /evaluate 호출로만 데이터가 유입됩니다."),
+            remediation_en: s("Set FDAI_MANDATORY_SCHEDULER_ENABLED=true when live PG table-health sync and heartbeats should run, and verify collector jobs post ARG/metric/Entra telemetry to /evaluate."),
+            remediation_ko: s("PostgreSQL 테이블 상태 동기화·하트비트를 실행하려면 FDAI_MANDATORY_SCHEDULER_ENABLED=true를 설정하고, ARG·메트릭·Entra 수집기가 /evaluate로 데이터를 전송하는지 확인하세요."),
         });
     } else if ctx.observer_enabled && ctx.scheduler_enabled && ctx.last_report.is_none() {
         advisories.push(PolicyReadinessAdvisory {
@@ -683,14 +780,27 @@ pub fn evaluate_mandatory_monitoring_readiness(
             policy_key: s("mandatory_monitoring_collector_feed"),
             auto_detectable: true,
             affected_controls: all_35.clone(),
-            summary_en: s("Background 3-lane scheduler is enabled, but no periodic /evaluate telemetry bundle has arrived yet (syncs live table health from azure_log_observer when PostgreSQL is configured)."),
-            summary_ko: s("백그라운드 3-Lane 스케줄러가 활성화되었으나 아직 주기 평가(/evaluate) 텔레메트리가 수신되지 않았습니다(PostgreSQL 연동 시 azure_log_observer 테이블 상태를 자동 동기화함)."),
+            summary_en: s("In-process scheduler is active (running heartbeats and PG azure_log_observer table-health sync), but no external collector /evaluate bundle (ARG, metrics, Entra) has arrived yet."),
+            summary_ko: s("내부 3-Lane 스케줄러(하트비트 및 PostgreSQL azure_log_observer 테이블 상태 동기화)는 가동 중이나, 외부 수집기의 주기 평가(/evaluate: ARG·메트릭·Entra) 데이터가 아직 수신되지 않았습니다."),
             remediation_en: s("Confirm Azure Monitor webhooks, Scheduled Query Rules, or collector jobs are posting telemetry to /api/v1/mandatory-monitoring/evaluate and /webhook/azure-alert."),
             remediation_ko: s("Azure Monitor 웹훅, Scheduled Query Rule 또는 수집기 파이프라인이 /api/v1/mandatory-monitoring/evaluate 및 /webhook/azure-alert로 데이터를 전송하는지 확인하세요."),
         });
     }
 
-    if !ctx.pg_persistence_configured {
+    if let Some(err) = ctx.pg_persistence_error.as_deref().filter(|e| !e.trim().is_empty()) {
+        advisories.push(PolicyReadinessAdvisory {
+            code: s("pg_persistence_error"),
+            severity: ReadinessAdvisorySeverity::Warning,
+            category: s("durability_security"),
+            policy_key: s("FDAI_DATABASE_URL"),
+            auto_detectable: true,
+            affected_controls: vec_s(&["fdai.mon.al-05", "fdai.mon.pq-01", "fdai.mon.pq-02"]),
+            summary_en: format!("PostgreSQL snapshot/baseline persistence failed ({err}); operating on volatile in-memory cache."),
+            summary_ko: format!("PostgreSQL 스냅샷·기준선 저장/설정 오류가 발생하여({err}) 메모리 캐시로만 동작 중입니다."),
+            remediation_en: s("Verify PostgreSQL DSN syntax, connectivity, credentials, and DDL permissions for mandatory_monitoring_* tables."),
+            remediation_ko: s("PostgreSQL DSN 형식, 연결 상태 및 mandatory_monitoring_* 테이블 DDL/쓰기 권한을 확인하세요."),
+        });
+    } else if !ctx.pg_persistence_configured {
         advisories.push(PolicyReadinessAdvisory {
             code: s("pg_persistence_not_configured"),
             severity: ReadinessAdvisorySeverity::Warning,
@@ -702,19 +812,6 @@ pub fn evaluate_mandatory_monitoring_readiness(
             summary_ko: s("PostgreSQL 영속 저장소가 미설정 상태입니다. 컨테이너 재시작 시 ARG 스냅샷(pq-02 변경 비교, al-05 Stopped 앱 목록)과 14일 기준선이 초기화됩니다."),
             remediation_en: s("Configure FDAI_MANDATORY_OBSERVER_PG_DSN, FDAI_STATE_STORE_DSN, or FDAI_DATABASE_URL."),
             remediation_ko: s("FDAI_MANDATORY_OBSERVER_PG_DSN, FDAI_STATE_STORE_DSN 또는 FDAI_DATABASE_URL을 설정하세요."),
-        });
-    } else if let Some(err) = ctx.pg_persistence_error.as_deref().filter(|e| !e.trim().is_empty()) {
-        advisories.push(PolicyReadinessAdvisory {
-            code: s("pg_persistence_error"),
-            severity: ReadinessAdvisorySeverity::Warning,
-            category: s("durability_security"),
-            policy_key: s("FDAI_DATABASE_URL"),
-            auto_detectable: true,
-            affected_controls: vec_s(&["fdai.mon.al-05", "fdai.mon.pq-01", "fdai.mon.pq-02"]),
-            summary_en: format!("PostgreSQL snapshot/baseline persistence failed ({err}); operating on volatile in-memory cache."),
-            summary_ko: format!("PostgreSQL 스냅샷·기준선 저장 오류가 발생하여({err}) 메모리 캐시로만 동작 중입니다."),
-            remediation_en: s("Check PostgreSQL connectivity, credentials, and DDL permissions for mandatory_monitoring_* tables."),
-            remediation_ko: s("PostgreSQL 연결 상태 및 mandatory_monitoring_* 테이블 DDL/쓰기 권한을 확인하세요."),
         });
     }
 
@@ -858,6 +955,9 @@ pub fn evaluate_mandatory_monitoring_readiness(
             .unwrap_or(MandatoryEvaluationStatus::Unobserved);
 
         let ctrl_advs = adv_by_ctrl.get(cid).cloned().unwrap_or_default();
+        let has_blocker_advisory = ctrl_advs
+            .iter()
+            .any(|a| a.severity == ReadinessAdvisorySeverity::Blocker);
         let has_config_gap = ctrl_advs.iter().any(|a| a.category == "allowlist_config");
         let has_warmup_gap = ctrl_advs.iter().any(|a| a.category == "baseline_warmup")
             || eval_status == MandatoryEvaluationStatus::Abstained;
@@ -877,7 +977,7 @@ pub fn evaluate_mandatory_monitoring_readiness(
         } else if silent_controls.contains(cid) {
             degraded_silence_count += 1;
             ControlOperationalState::DegradedTelemetrySilence
-        } else if policy_load_failed {
+        } else if policy_load_failed || has_blocker_advisory {
             needs_configuration_count += 1;
             ControlOperationalState::NeedsPolicyConfiguration
         } else if eval_status == MandatoryEvaluationStatus::Unobserved {
@@ -940,6 +1040,8 @@ pub fn evaluate_mandatory_monitoring_readiness(
         "degraded_persistence"
     } else if !ctx.live_observer_connected {
         "offline_catalog_only"
+    } else if blocker_count > 0 {
+        "blocked_by_configuration"
     } else if needs_configuration_count > 0 || warning_count > 0 {
         "needs_configuration"
     } else if unobserved_count == MANDATORY_CONTROL_COUNT {

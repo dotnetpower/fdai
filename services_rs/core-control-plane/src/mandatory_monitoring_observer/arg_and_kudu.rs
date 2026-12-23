@@ -22,14 +22,30 @@ use fdai_http_runtime::serde_json::Value;
 /// ARG query for App Services & Deployment Slots (Table 2 #1, #2, #3).
 /// Note: Azure Resource Graph strips `properties.siteConfig.appSettings` for security;
 /// `WEBSITE_RUN_FROM_PACKAGE` MUST be queried separately via Read-Only ARM `config/appsettings/list`.
+/// Likewise, SCM/FTP Basic Auth policies are NOT on `properties.siteConfig.{scm,ftp}BasicAuthEnabled`;
+/// query `ARG_BASIC_AUTH_POLICIES_KQL` and join via `extract_basic_auth_map_from_arg_rows` (P5-01).
 pub const ARG_WEB_SITES_AND_SLOTS_KQL: &str = "\
 Resources \
 | where type in~ ('microsoft.web/sites', 'microsoft.web/sites/slots') \
 | project id, name, type, subscriptionId, location, \
     state = tostring(properties.state), \
-    scmBasicAuth = tobool(properties.siteConfig.scmBasicAuthEnabled), \
-    ftpBasicAuth = tobool(properties.siteConfig.ftpBasicAuthEnabled), \
     vnetRouteAll = tobool(properties.siteConfig.vnetRouteAllEnabled)";
+
+/// ARG query for App Service & Deployment Slot SCM/FTP Basic Auth policies (Table 2 #2 ③, #3 ②).
+/// In Azure ARM/ARG, Basic Auth policies live on child resources
+/// `microsoft.web/sites/basicpublishingcredentialspolicies` and
+/// `microsoft.web/sites/slots/basicpublishingcredentialspolicies` (`properties.allow`).
+pub const ARG_BASIC_AUTH_POLICIES_KQL: &str = "\
+Resources \
+| where type in~ ( \
+    'microsoft.web/sites/basicpublishingcredentialspolicies', \
+    'microsoft.web/sites/slots/basicpublishingcredentialspolicies' \
+  ) \
+| extend channel = tolower(tostring(split(id, '/')[-1])) \
+| where channel in ('scm', 'ftp') \
+| project id, name, type, subscriptionId, channel, \
+    parentSiteId = tolower(substring(id, 0, indexof(tolower(id), '/basicpublishingcredentialspolicies/'))), \
+    allow = tobool(properties.allow)";
 
 /// ARG query for VNet Subnets carrying `Microsoft.Web/serverFarms` delegation (Table 2 #2 ②).
 pub const ARG_SUBNET_DELEGATIONS_KQL: &str = "\
@@ -299,19 +315,109 @@ pub fn extract_run_from_package_flag_from_arm_appsettings(arm_response: &Value) 
     String::new()
 }
 
+/// Extracts `(scm_allow_by_parent_id_lc, ftp_allow_by_parent_id_lc)` maps from ARG rows returned by
+/// `ARG_BASIC_AUTH_POLICIES_KQL` (`basicPublishingCredentialsPolicies` child resources, P5-01).
+#[must_use]
+pub fn extract_basic_auth_map_from_arg_rows(
+    policy_rows: &[Value],
+) -> (BTreeMap<String, bool>, BTreeMap<String, bool>) {
+    const MARKER: &str = "/basicpublishingcredentialspolicies/";
+    let mut scm_map = BTreeMap::new();
+    let mut ftp_map = BTreeMap::new();
+
+    for row in policy_rows {
+        let raw_id = row
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("");
+        let id_lc = raw_id.trim_end_matches('/').to_ascii_lowercase();
+
+        let parent_id_lc = row
+            .get("parentSiteId")
+            .and_then(Value::as_str)
+            .map(|s| s.trim().trim_end_matches('/').to_ascii_lowercase())
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                id_lc
+                    .find(MARKER)
+                    .map(|idx| id_lc[..idx].trim_end_matches('/').to_string())
+                    .filter(|s| !s.is_empty())
+            });
+        let Some(parent_id) = parent_id_lc else {
+            continue;
+        };
+
+        let channel = row
+            .get("channel")
+            .and_then(Value::as_str)
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                id_lc
+                    .rsplit('/')
+                    .next()
+                    .map(str::to_string)
+                    .filter(|s| s == "scm" || s == "ftp")
+            })
+            .or_else(|| {
+                row.get("name")
+                    .and_then(Value::as_str)
+                    .and_then(|s| s.trim().rsplit('/').next())
+                    .map(str::to_ascii_lowercase)
+            })
+            .unwrap_or_default();
+
+        let allow = row
+            .get("allow")
+            .or_else(|| row.pointer("/properties/allow"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+
+        match channel.as_str() {
+            "scm" => {
+                scm_map.insert(parent_id, allow);
+            }
+            "ftp" => {
+                ftp_map.insert(parent_id, allow);
+            }
+            _ => {}
+        }
+    }
+
+    (scm_map, ftp_map)
+}
+
 /// Extracts Table 2 #3 ② weekly App Service drift samples (`WEBSITE_RUN_FROM_PACKAGE`, SCM Basic Auth).
-/// Prefer `merge_weekly_app_config_drift` when ARM `appsettings/list` responses are collected.
+/// Prefer `merge_weekly_app_config_drift_with_basic_auth` when child `basicPublishingCredentialsPolicies`
+/// and ARM `appsettings/list` responses are collected.
 #[must_use]
 pub fn extract_weekly_app_config_drift(arg_rows: &[Value]) -> Vec<AppServiceConfigDriftSample> {
     merge_weekly_app_config_drift(arg_rows, &BTreeMap::new())
 }
 
-/// Merges ARG App Service rows (`scmBasicAuth`) with Read-Only ARM `appsettings/list` boolean flags
-/// (`resource_id_lowercase -> "1" | "non_1_or_url" | ""`) for accurate weekly `pq-03 ②` drift checks.
+/// Merges ARG App Service rows with Read-Only ARM `appsettings/list` boolean flags
+/// (`resource_id_lowercase -> "1" | "non_1_or_url" | ""`) for weekly `pq-03 ②` drift checks.
+/// Prefer `merge_weekly_app_config_drift_with_basic_auth` to join child `basicPublishingCredentialsPolicies`.
 #[must_use]
 pub fn merge_weekly_app_config_drift(
     arg_rows: &[Value],
     arm_run_from_package_by_id_lc: &BTreeMap<String, String>,
+) -> Vec<AppServiceConfigDriftSample> {
+    merge_weekly_app_config_drift_with_basic_auth(
+        arg_rows,
+        arm_run_from_package_by_id_lc,
+        &BTreeMap::new(),
+    )
+}
+
+/// Merges ARG App Service/Slot rows with Read-Only ARM `appsettings/list` boolean flags AND
+/// child `basicPublishingCredentialsPolicies/scm` (`properties.allow`) results (P5-01).
+#[must_use]
+pub fn merge_weekly_app_config_drift_with_basic_auth(
+    arg_rows: &[Value],
+    arm_run_from_package_by_id_lc: &BTreeMap<String, String>,
+    scm_basic_auth_by_id_lc: &BTreeMap<String, bool>,
 ) -> Vec<AppServiceConfigDriftSample> {
     let mut out = Vec::with_capacity(arg_rows.len());
     for row in arg_rows {
@@ -330,7 +436,7 @@ pub fn merge_weekly_app_config_drift(
             .unwrap_or("")
             .trim()
             .to_string();
-        let key_lc = resource_id.to_ascii_lowercase();
+        let key_lc = resource_id.trim_end_matches('/').to_ascii_lowercase();
         let website_run_from_package = arm_run_from_package_by_id_lc
             .get(&key_lc)
             .cloned()
@@ -342,11 +448,15 @@ pub fn merge_weekly_app_config_drift(
                     .trim()
                     .to_string()
             });
-        let scm_basic_auth_enabled = row
-            .get("scmBasicAuth")
-            .or_else(|| row.pointer("/properties/scmBasicAuthEnabled"))
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
+        let scm_basic_auth_enabled = scm_basic_auth_by_id_lc
+            .get(&key_lc)
+            .copied()
+            .unwrap_or_else(|| {
+                row.get("scmBasicAuth")
+                    .or_else(|| row.pointer("/properties/scmBasicAuthEnabled"))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+            });
         out.push(AppServiceConfigDriftSample {
             resource_id,
             subscription_id,

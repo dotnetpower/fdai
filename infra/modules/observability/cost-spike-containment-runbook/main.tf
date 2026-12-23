@@ -20,7 +20,7 @@ locals {
     #>
     param(
       [Parameter(Mandatory=$true)][string]$ProposalId,
-      [Parameter(Mandatory=$true)][ValidateSet("stop_app_service","disable_aoai_public_access","scale_aoai_deployment_to_zero")][string]$Action,
+      [Parameter(Mandatory=$true)][ValidateSet("stop_app_service","disable_aoai_public_access","scale_aoai_deployment_to_zero","disable_non_essential_workload")][string]$Action,
       [Parameter(Mandatory=$true)][string[]]$TargetResourceIds,
       [Parameter(Mandatory=$true)][string]$IdempotencyKey,
       [Parameter(Mandatory=$true)][string]$TwoPhaseAuditToken,
@@ -80,6 +80,13 @@ locals {
           $resp = Invoke-AzRestMethod -Path "$cleanRid/stop?api-version=2023-12-01" -Method POST
           Assert-ArmSuccess -Response $resp -Context "stop_app_service:$cleanRid"
         }
+        "disable_non_essential_workload" {
+          if ($cleanRid -notmatch "(?i)/providers/Microsoft\.Web/sites/") {
+            throw "disable_non_essential_workload currently supports Microsoft.Web/sites (and slots) only under least-privilege RBAC (got $cleanRid)."
+          }
+          $resp = Invoke-AzRestMethod -Path "$cleanRid/stop?api-version=2023-12-01" -Method POST
+          Assert-ArmSuccess -Response $resp -Context "disable_non_essential_workload:$cleanRid"
+        }
         "disable_aoai_public_access" {
           $payload = '{"properties":{"publicNetworkAccess":"Disabled"}}'
           $resp = Invoke-AzRestMethod -Path "$($cleanRid)?api-version=2024-10-01" -Method PATCH -Payload $payload
@@ -90,14 +97,21 @@ locals {
           $getResp = Invoke-AzRestMethod -Path $depPath -Method GET
           Assert-ArmSuccess -Response $getResp -Context "get_aoai_deployment:$depPath"
           $depObj = $getResp.Content | ConvertFrom-Json -Depth 10
+          $preservedProps = @{}
+          $readOnlyPropNames = @("provisioningState", "capabilities", "callRateLimit", "rateLimits", "currentCapacity")
+          if ($null -ne $depObj.properties) {
+            foreach ($prop in $depObj.properties.PSObject.Properties) {
+              if ($readOnlyPropNames -notcontains $prop.Name) {
+                $preservedProps[$prop.Name] = $prop.Value
+              }
+            }
+          }
           $putBody = @{
             sku = @{
               name     = $depObj.sku.name
               capacity = $MinSafeCapacity
             }
-            properties = @{
-              model = $depObj.properties.model
-            }
+            properties = $preservedProps
           } | ConvertTo-Json -Depth 10 -Compress
           $putResp = Invoke-AzRestMethod -Path $depPath -Method PUT -Payload $putBody
           Assert-ArmSuccess -Response $putResp -Context "scale_aoai_deployment:$depPath"

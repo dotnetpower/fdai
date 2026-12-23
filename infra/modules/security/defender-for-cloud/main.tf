@@ -18,6 +18,15 @@ variable "plans" {
   ]
 }
 
+variable "plan_subplans" {
+  description = "Optional Defender for Cloud subplans by resource_type (e.g., StorageAccounts -> DefenderForStorageV2, Arm -> PerSubscription, P5-09)."
+  type        = map(string)
+  default = {
+    StorageAccounts = "DefenderForStorageV2"
+    Arm             = "PerSubscription"
+  }
+}
+
 variable "enable_defender_appservices_plan" {
   description = "Enable Defender for App Service (AppServices Standard plan). Verify instance-based monthly cost before enabling."
   type        = bool
@@ -78,6 +87,7 @@ resource "azurerm_security_center_subscription_pricing" "plans" {
   for_each      = local.effective_plans
   tier          = "Standard"
   resource_type = each.value
+  subplan       = lookup(var.plan_subplans, each.value, null)
 }
 
 # P2-5: Continuous Export of High/Medium Defender alerts into Log Analytics so Scheduled Queries / Logic Apps route to Teams + SMS.

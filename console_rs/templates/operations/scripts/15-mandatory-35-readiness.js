@@ -166,6 +166,8 @@
             return ["crit", tr("24h 수집 침묵", "Telemetry Silence")];
           case "degraded_persistence":
             return ["sre", tr("영속 저장소 저하", "Persistence Degraded")];
+          case "blocked_by_configuration":
+            return ["crit", tr("필수 설정 차단(Blocker)", "Blocked by Config")];
           case "needs_configuration":
             return ["sre", tr("정책·허용목록 설정 필요", "Needs Configuration")];
           case "warming_up_or_partial":
