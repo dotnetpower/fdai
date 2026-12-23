@@ -385,13 +385,18 @@ MIG_SH_EOF
     mig_content_hash="$(cat "$mig_work/migrations.sql" "$mig_work/run-migrations.sh" | sha256sum | cut -c1-12)"
     mig_cache_tag="mig-${mig_content_hash}"
     mig_tag="${ACR_LOGIN}/fdai-pg-migrator:${IMAGE_TAG}"
+    mig_reused=0
     if az acr repository show-tags -n "$ACR_NAME" --repository fdai-pg-migrator --query "contains(@, '${mig_cache_tag}')" -o tsv 2>/dev/null | grep -qx 'true'; then
-      echo "[publish-console-release] Reusing cached fdai-pg-migrator:${mig_cache_tag} -> ${IMAGE_TAG} (migrations unchanged)."
-      az acr import -n "$ACR_NAME" \
-        --source "${ACR_LOGIN}/fdai-pg-migrator:${mig_cache_tag}" \
-        -t "fdai-pg-migrator:${IMAGE_TAG}" \
-        --force -o none
-    else
+      # Retag registry-side with the push credentials already in use. `az acr import`
+      # needs the importImage RBAC action, which the CI publisher identity lacks.
+      if docker buildx imagetools create -t "$mig_tag" "${ACR_LOGIN}/fdai-pg-migrator:${mig_cache_tag}"; then
+        echo "[publish-console-release] Reused cached fdai-pg-migrator:${mig_cache_tag} -> ${IMAGE_TAG} (migrations unchanged)."
+        mig_reused=1
+      else
+        echo "[publish-console-release] WARN: could not retag cached fdai-pg-migrator:${mig_cache_tag}; rebuilding." >&2
+      fi
+    fi
+    if [[ "$mig_reused" -eq 0 ]]; then
       cat > "$mig_work/Dockerfile" <<MIG_DOCKER_EOF
 FROM ${migrator_base_image}
 RUN apk add --no-cache postgresql16-client
@@ -427,6 +432,29 @@ MIG_DOCKER_EOF
   fi
 fi
 
+# Resolve the sha256 digest of ${ACR_LOGIN}/<repo>:${IMAGE_TAG}. ARM metadata can lag
+# a fresh push (geo-replicated Premium registries), so retry, then ask the registry
+# directly with the push credentials. Prints the digest, or nothing.
+resolve_tag_digest() {
+  local repo="$1" max="${2:-6}" dg="" attempt
+  for ((attempt = 1; attempt <= max; attempt++)); do
+    dg="$(az acr manifest list-metadata -r "$ACR_NAME" -n "$repo" \
+      --query "[?tags != null && contains(tags, '${IMAGE_TAG}')].digest | [0]" -o tsv 2>/dev/null || true)"
+    [[ "$dg" =~ ^sha256:[0-9a-f]{64}$ ]] && { printf '%s' "$dg"; return 0; }
+    if [[ "$DRY_RUN" -eq 0 ]]; then
+      dg="$(docker buildx imagetools inspect "${ACR_LOGIN}/${repo}:${IMAGE_TAG}" \
+        --format '{{.Manifest.Digest}}' 2>/dev/null || true)"
+      [[ "$dg" =~ ^sha256:[0-9a-f]{64}$ ]] && { printf '%s' "$dg"; return 0; }
+    else
+      return 0
+    fi
+    [[ "$attempt" -lt "$max" ]] || break
+    echo "[publish-console-release] digest for ${repo}:${IMAGE_TAG} not visible yet (attempt ${attempt}/${max}); retrying..." >&2
+    sleep $((attempt * 5))
+  done
+  return 0
+}
+
 declare -A COMP_DIGESTS=()
 declare -A COMP_REPOS=(
   ["console-v1"]="fdai-console-v1"
@@ -448,8 +476,7 @@ if [[ "$SKIP_BUILD" -eq 1 && "$ALREADY_REGISTERED" -gt 0 ]]; then
 else
   for comp in core-control-plane operator-service console-v1; do
     repo="${COMP_REPOS[$comp]}"
-    dg="$(az acr manifest list-metadata -r "$ACR_NAME" -n "$repo" \
-      --query "[?tags != null && contains(tags, '${IMAGE_TAG}')].digest | [0]" -o tsv 2>/dev/null || true)"
+    dg="$(resolve_tag_digest "$repo")"
     if [[ ! "$dg" =~ ^sha256:[0-9a-f]{64}$ ]]; then
       if [[ "$DRY_RUN" -eq 1 ]]; then
         dg="sha256:0000000000000000000000000000000000000000000000000000000000000000"
@@ -461,8 +488,8 @@ else
     COMP_DIGESTS["$comp"]="$dg"
     echo "[publish-console-release] Resolved ${comp} -> ${ACR_LOGIN}/${repo}@${dg}"
   done
-  mig_dg="$(az acr manifest list-metadata -r "$ACR_NAME" -n "fdai-pg-migrator" \
-    --query "[?tags != null && contains(tags, '${IMAGE_TAG}')].digest | [0]" -o tsv 2>/dev/null || true)"
+  # The migrator is only guaranteed to exist when this run built or retagged it.
+  mig_dg="$(resolve_tag_digest "fdai-pg-migrator" "$([[ "$SKIP_BUILD" -eq 0 ]] && echo 6 || echo 1)")"
   if [[ "$mig_dg" =~ ^sha256:[0-9a-f]{64}$ ]]; then
     COMP_DIGESTS["pg-migrator"]="$mig_dg"
     echo "[publish-console-release] Resolved pg-migrator -> ${ACR_LOGIN}/fdai-pg-migrator@${mig_dg}"
