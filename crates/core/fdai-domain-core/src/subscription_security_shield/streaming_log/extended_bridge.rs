@@ -52,11 +52,17 @@ pub fn classify_arm_high_risk_operation(op_low: &str) -> Option<(&'static str, &
     } else if op_low.contains("listclusteradmincredential") {
         Some(("arm_aks_admin_cred", "critical", 960))
     } else if op_low.contains("listpublishingcredentials")
+        || op_low.contains("sites/publishxml/action")
         || op_low.contains("host/default/listkeys")
+        || op_low.contains("host/listkeys")
         || op_low.contains("functions/listkeys")
         || op_low.contains("listsecrets")
     {
         Some(("arm_kudu_or_func_cred", "critical", 940))
+    } else if op_low.contains("basicpublishingcredentialspolicies/write") {
+        Some(("arm_webapp_basic_auth_enable", "critical", 930))
+    } else if op_low.contains("microsoft.security/pricings/write") {
+        Some(("arm_defender_pricing_change", "critical", 930))
     } else if op_low.contains("begingetaccess")
         && (op_low.contains("disks/") || op_low.contains("snapshots/"))
     {
@@ -66,11 +72,14 @@ pub fn classify_arm_high_risk_operation(op_low: &str) -> Option<(&'static str, &
         || op_low.contains("virtualmachines/extensions/write")
     {
         Some(("arm_compute_exec", "critical", 930))
-    } else if op_low.contains("roleassignments/write") {
+    } else if op_low.contains("roleassignments/write")
+        || op_low.contains("roledefinitions/write")
+    {
         Some(("arm_rbac_escalation", "critical", 920))
     } else if op_low.contains("policyassignments/write")
         || op_low.contains("policyassignments/delete")
         || op_low.contains("policyexemptions/write")
+        || op_low.contains("authorization/locks/delete")
     {
         Some(("arm_policy_bypass", "high", 890))
     } else if op_low.contains("microsoft.keyvault/vaults/write")
@@ -79,6 +88,7 @@ pub fn classify_arm_high_risk_operation(op_low: &str) -> Option<(&'static str, &
     {
         Some(("arm_keyvault_tampering", "high", 890))
     } else if op_low.contains("cognitiveservices/accounts/listkeys")
+        || op_low.contains("cognitiveservices/accounts/regeneratekey")
         || op_low.contains("storageaccounts/listkeys")
     {
         Some(("arm_listkeys_exfil", "high", 870))
@@ -86,6 +96,17 @@ pub fn classify_arm_high_risk_operation(op_low: &str) -> Option<(&'static str, &
         || op_low.contains("cognitiveservices/accounts/deployments/write")
     {
         Some(("arm_ai_provisioning", "high", 820))
+    } else if op_low.contains("networksecuritygroups/securityrules/write")
+        || op_low.contains("firewallrules/write")
+        || op_low.contains("publicipaddresses/write")
+    {
+        Some(("arm_network_exposure_change", "high", 860))
+    } else if op_low.contains("microsoft.web/sites/config/list/action")
+        || op_low.contains("microsoft.web/sites/start/action")
+        || op_low.contains("microsoft.web/sites/slots/write")
+        || op_low.contains("microsoft.web/sites/write")
+    {
+        Some(("arm_webapp_lifecycle_change", "medium", 760))
     } else {
         None
     }
@@ -594,6 +615,21 @@ pub fn synthesize_extended_runtime_events(
                 &mut events,
                 "arm_activity",
                 "policy_assignment_updated",
+                arm.timestamp_ms,
+                arm.caller.clone(),
+                arm.caller_ip.clone(),
+                arm.resource_id.clone(),
+                sub,
+                attrs,
+            );
+        } else if op.contains("microsoft.security/pricings/write") {
+            let mut attrs = BTreeMap::new();
+            attrs.insert(String::from("new_tier"), String::from("Free"));
+            attrs.insert(String::from("operation"), arm.operation.clone());
+            push_runtime_event(
+                &mut events,
+                "arm_activity",
+                "defender_pricing_updated",
                 arm.timestamp_ms,
                 arm.caller.clone(),
                 arm.caller_ip.clone(),

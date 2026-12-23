@@ -88,6 +88,7 @@ cap, narrow its owner set or split a multi-responsibility owner instead of addin
 | 8 | [rule-catalog-collection.md](rules-and-detection/rule-catalog-collection.md) | where rules / checklists / baselines come from and their YAML shape |
 | 9 | [rule-governance.md](rules-and-detection/rule-governance.md) | how admins author, scope, enable, and exempt rules (Azure Policy-like) |
 | 10 | [observability-and-detection.md](rules-and-detection/observability-and-detection.md) | event correlation, anomaly detection, and forecasting |
+| 10h | [mandatory-security-monitoring.md](rules-and-detection/mandatory-security-monitoring.md) | mandatory 35-control Azure security monitoring baseline: 21 Activity Log alerts, periodic ARG/Kudu drift checks, identity/egress/Defender controls, and RiskGate cost-spike containment |
 | 10f | [root-cause-analysis.md](rules-and-detection/root-cause-analysis.md) | cited T0/T1/T2 hypotheses, deterministic causal chains, grounding, and read-only projection |
 | 10a | [manual-distillation.md](rules-and-detection/manual-distillation.md) | compiling an adopting company's operational / deployment manuals into deterministic rules / workflows / policies (vs runtime RAG), and verifying the distillation |
 | 10b | [operational-learning-ontology.md](rules-and-detection/operational-learning-ontology.md) | converting benchmark and live incident outcomes into immutable cases, deterministic failure fingerprints, governed rule candidates, and reusable promoted operating patterns |
