@@ -1,38 +1,61 @@
 # Mandatory Scheduled Query Rules v2 (KQL) & AOAI Dynamic Metric Alerts
-# Covers Table 2 (#1, #2) and Table 3 (#1, #2, #3, #4, #7, #8, #9, #10).
+# Hardened Waves 1-3: covers Table 1 (Failed Recon), Table 2 (#1, #2, #3a), and Table 3 (#1, #2, #3, #4, #7, #8, #9, #10).
 
 locals {
-  cicd_dynamic_list = length(var.cicd_caller_allowlist) == 0 ? "dynamic([])" : "dynamic(${jsonencode([for c in var.cicd_caller_allowlist : lower(c)])})"
-  egress_allow_list = "dynamic(${jsonencode([for d in var.allowed_egress_domains : lower(d)])})"
+  cicd_dynamic_list        = length(var.cicd_caller_allowlist) == 0 ? "dynamic([])" : "dynamic(${jsonencode([for c in var.cicd_caller_allowlist : lower(c)])})"
+  kv_allow_oid_list        = length(var.allowed_kv_caller_oids) == 0 ? "dynamic([])" : "dynamic(${jsonencode([for c in var.allowed_kv_caller_oids : lower(c)])})"
+  known_stopped_apps_list  = length(var.known_stopped_app_resource_ids) == 0 ? "dynamic([])" : "dynamic(${jsonencode([for r in var.known_stopped_app_resource_ids : lower(r)])})"
+  egress_allow_list        = "dynamic(${jsonencode([for d in var.allowed_egress_domains : lower(d)])})"
+  egress_cidr_allow_list   = "dynamic(${jsonencode(var.allowed_egress_cidrs)})"
+  break_glass_dynamic_list = length(var.break_glass_upns) == 0 ? "dynamic([])" : "dynamic(${jsonencode([for u in var.break_glass_upns : lower(u)])})"
 
   scheduled_queries = {
     "pq-01a-stopped-app-traffic" = {
-      display_name         = "FDAI PQ-01a: Stopped App Service or Slot Traffic Detected"
-      description          = "Alerts when an App Service or deployment slot stopped via AzureActivity receives >= 1 HTTP request."
+      display_name         = "FDAI PQ-01a: Stopped App Service or Slot Traffic/CPU Detected"
+      description          = "Alerts when a Stopped App Service or slot (tracked via 90d AzureActivity or ARG stopped inventory) receives >= 1 request or CPU execution."
       severity             = 1
       evaluation_frequency = "PT5M"
       window_duration      = "PT15M"
       action_group_id      = var.critical_action_group_id
       query                = <<-KQL
-        let stoppedApps = AzureActivity
-          | where TimeGenerated > ago(14d)
-          | where OperationNameValue in~ ("Microsoft.Web/sites/stop/action", "Microsoft.Web/sites/start/action")
+        let argStoppedApps = print ResourceId = ${local.known_stopped_apps_list} | mv-expand ResourceId to typeof(string) | where isnotempty(ResourceId);
+        let activityStoppedApps = AzureActivity
+          | where TimeGenerated > ago(90d)
+          | where OperationNameValue in~ (
+              "Microsoft.Web/sites/stop/action",
+              "Microsoft.Web/sites/start/action",
+              "Microsoft.Web/sites/slots/stop/action",
+              "Microsoft.Web/sites/slots/start/action"
+            )
           | where ActivityStatusValue =~ "Success"
           | summarize arg_max(TimeGenerated, OperationNameValue) by ResourceId = tolower(_ResourceId)
-          | where OperationNameValue =~ "Microsoft.Web/sites/stop/action"
+          | where OperationNameValue endswith "/stop/action"
           | project ResourceId;
-        AppServiceHTTPLogs
-        | where TimeGenerated > ago(15m)
-        | extend ResourceId = tolower(_ResourceId)
-        | join kind=inner stoppedApps on ResourceId
-        | summarize RequestCount = count() by ResourceId
-        | where RequestCount >= 1
+        let stoppedApps = union activityStoppedApps, argStoppedApps | distinct ResourceId;
+        union isfuzzy=true
+        (
+          AppServiceHTTPLogs
+          | where TimeGenerated > ago(15m)
+          | extend ResourceId = tolower(_ResourceId)
+          | join kind=inner stoppedApps on ResourceId
+          | summarize ActivityVal = count() by ResourceId, Signal = "AppServiceHTTPLogs"
+          | where ActivityVal >= 1
+        ),
+        (
+          AzureMetrics
+          | where TimeGenerated > ago(15m)
+          | where ResourceProvider =~ "MICROSOFT.WEB" and MetricName in ("Requests", "CpuTime")
+          | extend ResourceId = tolower(_ResourceId)
+          | join kind=inner stoppedApps on ResourceId
+          | summarize ActivityVal = sum(coalesce(Total, Average, 0.0)) by ResourceId, Signal = MetricName
+          | where ActivityVal >= 1
+        )
       KQL
     }
 
     "pq-01b-offhours-kst-3x-spike" = {
-      display_name         = "FDAI PQ-01b: App Service/Slot Off-Hours (00-06 KST) >=3x Spike"
-      description          = "Alerts when BytesSent, CpuTime, or AppConnections during 00:00-06:00 KST exceed 3x the trailing 14-day same-hour average (applies to production and staging/deployment slots)."
+      display_name         = "FDAI PQ-01b: App Service/Slot Off-Hours (00-06 KST) >=3x or Floor Surge"
+      description          = "Compares 15m-normalized BytesSent, CpuTime, and AppConnections during 00:00-06:00 KST against trailing 14-day same-hour 15m bucket average plus zero-baseline floor thresholds."
       severity             = 1
       evaluation_frequency = "PT15M"
       window_duration      = "PT15M"
@@ -40,26 +63,44 @@ locals {
       query                = <<-KQL
         let targetMetrics = dynamic(["BytesSent", "CpuTime", "AppConnections"]);
         let baseline = AzureMetrics
-          | where TimeGenerated between (ago(14d) .. ago(1d))
+          | where TimeGenerated between (ago(15d) .. ago(1d))
           | where ResourceProvider =~ "MICROSOFT.WEB" and MetricName in (targetMetrics)
-          | extend KstHour = hourofday(TimeGenerated + 9h)
+          | extend KstTime = TimeGenerated + 9h
+          | extend KstHour = hourofday(KstTime)
           | where KstHour between (0 .. 5)
-          | summarize BaselineAvg = avg(Total), BaselineDays = dcount(bin(TimeGenerated + 9h, 1d)) by _ResourceId, MetricName, KstHour
-          | where BaselineDays >= 14 and BaselineAvg > 0;
+          | extend MetricVal = iff(MetricName == "AppConnections", coalesce(Average, Total, 0.0), coalesce(Total, Average, 0.0))
+          | summarize BucketVal = iff(MetricName == "AppConnections", avg(MetricVal), sum(MetricVal)) by _ResourceId, MetricName, KstHour, Bucket15m = bin(KstTime, 15m)
+          | summarize BaselineAvg15m = avg(BucketVal), BaselineDays = dcount(bin(Bucket15m, 1d)) by _ResourceId, MetricName, KstHour;
         AzureMetrics
         | where TimeGenerated > ago(15m)
         | where ResourceProvider =~ "MICROSOFT.WEB" and MetricName in (targetMetrics)
-        | extend KstHour = hourofday(TimeGenerated + 9h)
+        | extend KstTime = TimeGenerated + 9h
+        | extend KstHour = hourofday(KstTime)
         | where KstHour between (0 .. 5)
-        | summarize CurrentVal = sum(Total) by _ResourceId, MetricName, KstHour
-        | join kind=inner baseline on _ResourceId, MetricName, KstHour
-        | where CurrentVal >= BaselineAvg * ${var.off_hours_spike_multiplier}
+        | extend MetricVal = iff(MetricName == "AppConnections", coalesce(Average, Total, 0.0), coalesce(Total, Average, 0.0))
+        | summarize Current15m = iff(MetricName == "AppConnections", avg(MetricVal), sum(MetricVal)) by _ResourceId, MetricName, KstHour
+        | join kind=leftouter baseline on _ResourceId, MetricName, KstHour
+        | extend ZeroFloor = case(
+            MetricName == "BytesSent", toreal(${var.off_hours_bytes_sent_floor}),
+            MetricName == "CpuTime", toreal(${var.off_hours_cpu_time_floor_secs}),
+            MetricName == "AppConnections", toreal(${var.off_hours_connections_floor}),
+            0.0
+          )
+        | extend MinSignal = case(
+            MetricName == "BytesSent", 1024.0,
+            MetricName == "CpuTime", 1.0,
+            MetricName == "AppConnections", 5.0,
+            1.0
+          )
+        | where coalesce(BaselineDays, 0) >= 14
+        | where (coalesce(BaselineAvg15m, 0.0) > 0.0 and Current15m >= MinSignal and Current15m >= BaselineAvg15m * ${var.off_hours_spike_multiplier})
+            or (coalesce(BaselineAvg15m, 0.0) == 0.0 and Current15m >= ZeroFloor)
       KQL
     }
 
     "pq-02-config-network-slot-drift" = {
-      display_name         = "FDAI PQ-02: Slot/Subnet Delegation/BasicAuth/NSG-SQL FW/PublicIP Drift"
-      description          = "Periodic check for restore-* slots, Microsoft.Web/serverFarms subnet delegation, Basic Auth true, NSG/SQL internet open rules, and new Public IPs (elevates non-CI callers)."
+      display_name         = "FDAI PQ-02: Slot/Subnet Delegation/BasicAuth/NSG-DB FW/PublicIP Drift"
+      description          = "Periodic check for restore-* slots, Microsoft.Web/serverFarms subnet delegation, Basic Auth true (sites & slots), inbound NSG/SQL/PG/MySQL internet open rules, and new Public IPs."
       severity             = 1
       evaluation_frequency = "PT5M"
       window_duration      = "PT15M"
@@ -73,90 +114,212 @@ locals {
         | where (
             (OperationNameValue =~ "Microsoft.Web/sites/slots/write" and (ResLower contains "/slots/restore-" or CallerLower !in (ciCallers)))
             or (OperationNameValue =~ "Microsoft.Network/virtualNetworks/subnets/write" and Props contains "Microsoft.Web/serverFarms")
-            or (OperationNameValue =~ "Microsoft.Web/sites/basicPublishingCredentialsPolicies/write" and Props contains "\"allow\":true")
-            or (OperationNameValue =~ "Microsoft.Network/networkSecurityGroups/securityRules/write" and Props has_any ("\"*\"", "\"Any\"", "\"Internet\"", "0.0.0.0/0"))
-            or (OperationNameValue =~ "Microsoft.Sql/servers/firewallRules/write" and Props contains "0.0.0.0")
-            or (OperationNameValue =~ "Microsoft.Network/publicIPAddresses/write")
+            or (OperationNameValue in~ ("Microsoft.Web/sites/basicPublishingCredentialsPolicies/write", "Microsoft.Web/sites/slots/basicPublishingCredentialsPolicies/write") and not(Props contains "\"allow\":false"))
+            or (OperationNameValue in~ ("Microsoft.Network/networkSecurityGroups/securityRules/write", "Microsoft.Network/networkSecurityGroups/write") and not(Props contains "\"direction\":\"Outbound\"") and Props has_any ("\"*\"", "\"Any\"", "\"Internet\"", "0.0.0.0/0"))
+            or (OperationNameValue in~ ("Microsoft.Sql/servers/firewallRules/write", "Microsoft.DBforPostgreSQL/flexibleServers/firewallRules/write", "Microsoft.DBforMySQL/flexibleServers/firewallRules/write") and (Props contains "0.0.0.0" or Props contains "255.255.255."))
+            or (OperationNameValue =~ "Microsoft.Network/publicIPAddresses/write" and (ActivitySubstatusValue =~ "Created" or CallerLower !in (ciCallers)))
           )
         | extend EffectivePriority = iff(CallerLower !in (ciCallers), "High", "Medium")
       KQL
     }
 
-    "ex-01-entra-signin-anomaly" = {
-      display_name         = "FDAI EX-01: Entra Sign-In Anomaly (Multi-Region/IP, Fail-Then-Success, Risky)"
-      description          = "Detects multi-country/multi-IP bursts, brute-force fail-then-success, and Identity Protection impossible travel / high-risk events."
-      severity             = 1
-      evaluation_frequency = "PT5M"
-      window_duration      = "PT30M"
-      action_group_id      = var.critical_action_group_id
-      query                = <<-KQL
-        SigninLogs
-        | where TimeGenerated > ago(30m)
-        | summarize
-            DistinctCountries = dcount(tostring(LocationDetails.countryOrRegion)),
-            DistinctIPs = dcount(IPAddress),
-            FailCount = countif(ResultType != "0"),
-            SuccessCount = countif(ResultType == "0"),
-            RiskHits = countif(RiskLevelDuringSignIn in~ ("high", "medium") or tostring(RiskEventTypes_V2) has "impossibleTravel")
-          by UserPrincipalName
-        | where (DistinctCountries >= 2 and SuccessCount >= 1)
-            or (DistinctIPs >= 4 and SuccessCount >= 1)
-            or (FailCount >= 5 and SuccessCount >= 1)
-            or RiskHits >= 1
-      KQL
-    }
-
-    "ex-02-no-mfa-single-factor-signin" = {
-      display_name         = "FDAI EX-02: Successful Sign-In Without MFA (Single-Factor Exception)"
-      description          = "Alerts when an interactive Entra ID sign-in succeeds with singleFactorAuthentication (bypassing or exempted from MFA)."
+    "pq-03a-non-cicd-app-deploy" = {
+      display_name         = "FDAI PQ-03a: Non-CI/CD App Service Deployment (ZipDeploy/Kudu/FTP/VFS)"
+      description          = "Alerts when a non-CI/CD caller deploys code via AppServiceAuditLogs (OneDeploy/ZipDeploy/Kudu/FTP/WebDeploy) or ARM extension/sourcecontrol writes."
       severity             = 1
       evaluation_frequency = "PT5M"
       window_duration      = "PT15M"
       action_group_id      = var.critical_action_group_id
       query                = <<-KQL
-        SigninLogs
-        | where TimeGenerated > ago(15m)
-        | where ResultType == "0"
-        | where AuthenticationRequirement =~ "singleFactorAuthentication"
-        | project TimeGenerated, UserPrincipalName, IPAddress, AppDisplayName, ConditionalAccessStatus
+        let ciCallers = ${local.cicd_dynamic_list};
+        union isfuzzy=true
+        (
+          AppServiceAuditLogs
+          | where TimeGenerated > ago(15m)
+          | where Protocol in~ ("OneDeploy", "ZipDeploy", "Kudu", "FTP", "WebDeploy")
+          | extend CallerLower = tolower(User)
+          | where CallerLower !in (ciCallers)
+          | project TimeGenerated, ResourceId = tolower(_ResourceId), Caller = CallerLower, Method = Protocol
+        ),
+        (
+          AzureActivity
+          | where TimeGenerated > ago(15m)
+          | where ActivityStatusValue =~ "Success"
+          | where OperationNameValue in~ (
+              "Microsoft.Web/sites/extensions/write",
+              "Microsoft.Web/sites/sourcecontrols/write",
+              "Microsoft.Web/sites/config/web/write",
+              "Microsoft.Web/sites/slots/config/web/write"
+            )
+          | extend CallerLower = tolower(Caller)
+          | where CallerLower !in (ciCallers)
+          | project TimeGenerated, ResourceId = tolower(_ResourceId), Caller = CallerLower, Method = OperationNameValue
+        )
+      KQL
+    }
+
+    "al-recon-failed-high-risk" = {
+      display_name         = "FDAI AL-Recon: Repeated Failed/Denied High-Risk ARM Reconnaissance"
+      description          = "Detects >=3 Failed or Denied calls within 10m to high-risk key/credential/RunCommand/elevateAccess/diagnostic operations."
+      severity             = 2
+      evaluation_frequency = "PT5M"
+      window_duration      = "PT10M"
+      action_group_id      = var.medium_action_group_id
+      query                = <<-KQL
+        AzureActivity
+        | where TimeGenerated > ago(10m)
+        | where ActivityStatusValue in~ ("Failed", "Failure", "Denied")
+        | where OperationNameValue has_any (
+            "publishxml",
+            "listpublishingcredentials",
+            "host/listkeys",
+            "host/default/listkeys",
+            "runCommand",
+            "elevateAccess",
+            "diagnosticSettings",
+            "listKeys",
+            "regenerateKey",
+            "listAccountSas",
+            "listServiceSas"
+          )
+        | summarize FailedAttempts = count(), DistinctResources = dcount(_ResourceId) by CallerLower = tolower(Caller), OperationNameValue, CallerIpAddress
+        | where FailedAttempts >= ${var.failed_recon_threshold_10m}
+      KQL
+    }
+
+    "ex-01-entra-signin-anomaly" = {
+      display_name         = "FDAI EX-01: Entra Sign-In Anomaly (Interactive/Non-Interactive & Identity Protection P2)"
+      description          = "Detects multi-country/multi-IP bursts, brute-force fail-then-success (filtering benign MFA/device prompts), and active Identity Protection risk events."
+      severity             = 1
+      evaluation_frequency = "PT5M"
+      window_duration      = "PT30M"
+      action_group_id      = var.critical_action_group_id
+      query                = <<-KQL
+        let benignCodes = dynamic(["0", "50155", "70044", "50140", "50074", "50076", "50079", "50125"]);
+        union isfuzzy=true
+        (
+          SigninLogs
+          | where TimeGenerated > ago(30m)
+          | where isnotempty(UserPrincipalName)
+          | summarize
+              DistinctCountries = dcountif(tostring(LocationDetails.countryOrRegion), isnotempty(tostring(LocationDetails.countryOrRegion))),
+              DistinctIPs = dcountif(IPAddress, isnotempty(IPAddress)),
+              FailCount = countif(ResultType !in (benignCodes)),
+              SuccessCount = countif(ResultType == "0"),
+              RiskHits = countif(RiskLevelDuringSignIn in~ ("high", "medium") or tostring(RiskEventTypes_V2) has_any ("impossibleTravel", "unfamiliarFeatures", "leakedCredentials", "anonymousIPAddress"))
+            by UserPrincipalName
+          | where (DistinctCountries >= 2 and SuccessCount >= 1)
+              or (DistinctIPs >= 4 and SuccessCount >= 1)
+              or (FailCount >= 5 and SuccessCount >= 1)
+              or RiskHits >= 1
+          | project Actor = UserPrincipalName, Signal = "InteractiveSignInAnomaly", DistinctCountries, DistinctIPs, FailCount, RiskHits
+        ),
+        (
+          AADNonInteractiveUserSignInLogs
+          | where TimeGenerated > ago(30m)
+          | where isnotempty(UserPrincipalName)
+          | summarize
+              DistinctCountries = dcountif(tostring(LocationDetails.countryOrRegion), isnotempty(tostring(LocationDetails.countryOrRegion))),
+              DistinctIPs = dcountif(IPAddress, isnotempty(IPAddress)),
+              FailCount = countif(ResultType !in (benignCodes)),
+              SuccessCount = countif(ResultType == "0"),
+              RiskHits = countif(RiskLevelDuringSignIn in~ ("high", "medium") or tostring(RiskEventTypes_V2) has_any ("impossibleTravel", "unfamiliarFeatures", "leakedCredentials", "anonymousIPAddress"))
+            by UserPrincipalName
+          | where (DistinctCountries >= 2 and SuccessCount >= 1)
+              or (DistinctIPs >= 6 and SuccessCount >= 1)
+              or RiskHits >= 1
+          | project Actor = UserPrincipalName, Signal = "NonInteractiveSignInAnomaly", DistinctCountries, DistinctIPs, FailCount, RiskHits
+        ),
+        (
+          AADUserRiskEvents
+          | where TimeGenerated > ago(30m)
+          | where RiskState !in~ ("dismissed", "remediated")
+          | where RiskLevel in~ ("high", "medium") or RiskEventType in~ ("impossibleTravel", "unfamiliarFeatures", "leakedCredentials", "anonymousIPAddress", "maliciousIPAddress")
+          | project Actor = UserPrincipalName, Signal = strcat("IdentityProtection:", RiskEventType), DistinctCountries = 0, DistinctIPs = 1, FailCount = 0, RiskHits = 1
+        )
+      KQL
+    }
+
+    "ex-02-no-mfa-single-factor-signin" = {
+      display_name         = "FDAI EX-02: Single-Factor Sign-In Without MFA, Break-Glass Login, or CA Tamper"
+      description          = "Alerts on successful interactive single-factor sign-ins, emergency Break-Glass logins, and Conditional Access policy modifications/deletions."
+      severity             = 1
+      evaluation_frequency = "PT5M"
+      window_duration      = "PT15M"
+      action_group_id      = var.critical_action_group_id
+      query                = <<-KQL
+        let breakGlass = ${local.break_glass_dynamic_list};
+        union isfuzzy=true
+        (
+          SigninLogs
+          | where TimeGenerated > ago(15m)
+          | where ResultType == "0" and isnotempty(UserPrincipalName)
+          | extend UpnLower = tolower(UserPrincipalName)
+          | where UpnLower in (breakGlass)
+              or (AuthenticationRequirement =~ "singleFactorAuthentication" and AppDisplayName !in~ ("Windows Sign In", "Microsoft Authentication Broker", "Device Registration Service"))
+          | extend AlertKind = iff(UpnLower in (breakGlass), "BreakGlassLogin", "SingleFactorWithoutMFA")
+          | project TimeGenerated, Actor = UserPrincipalName, IPAddress, Target = AppDisplayName, AlertKind
+        ),
+        (
+          AuditLogs
+          | where TimeGenerated > ago(15m)
+          | where Result =~ "success"
+          | where OperationName has_any ("Update conditional access policy", "Delete conditional access policy")
+          | project TimeGenerated, Actor = tostring(InitiatedBy.user.userPrincipalName), IPAddress = tostring(InitiatedBy.user.ipAddress), Target = tostring(TargetResources[0].displayName), AlertKind = OperationName
+        )
       KQL
     }
 
     "ex-03-listkeys-rbac-correlation" = {
-      display_name         = "FDAI EX-03: Correlated ListKeys Enumeration / Post-RBAC Key Harvest"
-      description          = "Correlates repeated listKeys/listpublishingcredentials calls within 10m, new IPs, or prior roleAssignments/write within 60m."
+      display_name         = "FDAI EX-03: Correlated ListKeys Enumeration / 1-Hop & 2-Hop Post-RBAC Key Harvest / New IP"
+      description          = "Correlates repeated listKeys/SAS calls within 10m, 14d new caller IPs, or prior roleAssignments/write (1-hop caller OR 2-hop target principal) within 60m."
       severity             = 1
       evaluation_frequency = "PT5M"
       window_duration      = "PT1H"
       action_group_id      = var.critical_action_group_id
       query                = <<-KQL
         let ciCallers = ${local.cicd_dynamic_list};
-        let recentRbac = AzureActivity
+        let baselineIps = AzureActivity
+          | where TimeGenerated between (ago(14d) .. ago(10m))
+          | where ActivityStatusValue =~ "Success" and isnotempty(CallerIpAddress)
+          | summarize KnownIPs = make_set(CallerIpAddress) by CallerLower = tolower(Caller);
+        let recentRbacRaw = AzureActivity
           | where TimeGenerated > ago(1h)
           | where OperationNameValue =~ "Microsoft.Authorization/roleAssignments/write"
           | where ActivityStatusValue =~ "Success"
-          | summarize RbacTime = max(TimeGenerated) by CallerLower = tolower(Caller);
+          | extend ReqBody = parse_json(tostring(parse_json(Properties).requestbody))
+          | extend TargetPrincipal = tolower(tostring(ReqBody.properties.principalId)), CallerLower = tolower(Caller);
+        let recentRbacPrincipals = union
+          (recentRbacRaw | project PrincipalKey = CallerLower, RbacTime = TimeGenerated, Hop = "1-hop"),
+          (recentRbacRaw | where isnotempty(TargetPrincipal) | project PrincipalKey = TargetPrincipal, RbacTime = TimeGenerated, Hop = "2-hop")
+          | summarize RbacTime = max(RbacTime), Hops = make_set(Hop) by PrincipalKey;
         AzureActivity
         | where TimeGenerated > ago(10m)
         | where ActivityStatusValue =~ "Success"
-        | where OperationNameValue has_any ("listKeys", "listpublishingcredentials", "host/listkeys", "host/default/listkeys", "regenerateKey")
-        | extend CallerLower = tolower(Caller)
+        | where OperationNameValue has_any ("listKeys", "listpublishingcredentials", "host/listkeys", "host/default/listkeys", "regenerateKey", "listAccountSas", "listServiceSas")
+        | extend CallerLower = tolower(Caller), CallerOid = tolower(tostring(parse_json(Claims)["http://schemas.microsoft.com/identity/claims/objectidentifier"]))
         | where CallerLower !in (ciCallers)
-        | summarize KeyCalls10m = count(), DistinctIPs = dcount(CallerIpAddress) by CallerLower
-        | join kind=leftouter recentRbac on CallerLower
-        | where KeyCalls10m >= 3 or isnotempty(RbacTime)
+        | summarize KeyCalls10m = count(), ObservedIPs = make_set(CallerIpAddress), AnyOid = any(CallerOid) by CallerLower
+        | join kind=leftouter recentRbacPrincipals on $left.CallerLower == $right.PrincipalKey
+        | join kind=leftouter (recentRbacPrincipals | project OidKey = PrincipalKey, RbacTimeOid = RbacTime) on $left.AnyOid == $right.OidKey
+        | join kind=leftouter baselineIps on CallerLower
+        | mv-apply ip = ObservedIPs to typeof(string) on (
+            summarize NewIpCount = countif(isnotempty(ip) and array_length(KnownIPs) > 0 and not(set_has_element(KnownIPs, ip)))
+          )
+        | where KeyCalls10m >= 3 or isnotempty(RbacTime) or isnotempty(RbacTimeOid) or NewIpCount >= 1
       KQL
     }
 
     "ex-04-egress-unapproved-or-high-volume" = {
-      display_name         = "FDAI EX-04: Outbound Internet Egress Anomaly (Firewall & VNet Flow Logs)"
-      description          = "Detects outbound Azure Firewall traffic to non-allowlisted domains or high-volume external transfers in VNet Flow Logs (Traffic Analytics)."
+      display_name         = "FDAI EX-04: Outbound Internet Egress Anomaly (Firewall, VNet Flow Logs, DNS & NAT)"
+      description          = "Detects outbound Azure Firewall/DNS traffic to non-allowlisted domains, non-allowlisted external IPs in pipe-split NTANetAnalytics, and high-volume external transfers."
       severity             = 2
       evaluation_frequency = "PT15M"
       window_duration      = "PT15M"
       action_group_id      = var.medium_action_group_id
       query                = <<-KQL
         let allowedDomains = ${local.egress_allow_list};
+        let allowedCidrs = ${local.egress_cidr_allow_list};
         union isfuzzy=true
         (
           AZFWApplicationRule
@@ -168,21 +331,44 @@ locals {
               summarize Matched = countif(FqdnLower == d or FqdnLower endswith strcat(".", d))
             )
           | where Matched == 0
-          | summarize EventCount = count() by Source = "AzureFirewall", Dest = FqdnLower, SourceIp
+          | summarize EventCount = count(), TotalBytes = tolong(0) by Source = "AzureFirewall", Dest = FqdnLower, SourceIp
+        ),
+        (
+          AZFWDnsQuery
+          | where TimeGenerated > ago(15m)
+          | extend FqdnLower = tolower(trim_end(".", QueryName))
+          | where isnotempty(FqdnLower)
+          | mv-apply d = allowedDomains to typeof(string) on (
+              summarize Matched = countif(FqdnLower == d or FqdnLower endswith strcat(".", d))
+            )
+          | where Matched == 0
+          | summarize EventCount = count(), TotalBytes = tolong(0) by Source = "AzureFirewallDNS", Dest = FqdnLower, SourceIp
+          | where EventCount >= 10
         ),
         (
           NTANetAnalytics
           | where TimeGenerated > ago(15m)
           | where FlowDirection =~ "O" and FlowType =~ "ExternalPublic"
-          | summarize TotalBytes = sum(BytesSrcToDest) by Source = "VNetFlowLog", Dest = DestPublicIps_s, SourceIp = SrcIp
+          | mv-expand RawEntry = split(DestPublicIps_s, " ") to typeof(string)
+          | extend DestIp = tostring(split(trim(" ", RawEntry), "|")[0])
+          | where isnotempty(DestIp) and isnotempty(parse_ipv4(DestIp))
+          | extend IsAllowedIp = ipv4_is_in_any_range(DestIp, allowedCidrs)
+          | summarize EventCount = count(), TotalBytes = sum(BytesSrcToDest) by Source = "VNetFlowLog", Dest = DestIp, SourceIp = SrcIp, IsAllowedIp
+          | where not(IsAllowedIp) or TotalBytes >= ${var.egress_high_volume_bytes}
+        ),
+        (
+          AzureMetrics
+          | where TimeGenerated > ago(15m)
+          | where ResourceProvider =~ "MICROSOFT.NETWORK" and MetricName =~ "ByteCount"
+          | summarize EventCount = count(), TotalBytes = tolong(sum(Total)) by Source = "NatGateway", Dest = _ResourceId, SourceIp = ""
           | where TotalBytes >= ${var.egress_high_volume_bytes}
         )
       KQL
     }
 
     "ex-07-sp-credential-owner-consent" = {
-      display_name         = "FDAI EX-07: Service Principal Credential, Owner, or App Consent Change"
-      description          = "Alerts on Entra Directory Audit events adding credentials, owners, or OAuth/app role consent to a Service Principal or Application."
+      display_name         = "FDAI EX-07: Service Principal Credential, OIDC Federation, Owner, or Consent Change"
+      description          = "Alerts on Entra Directory Audit events adding credentials, Federated Identity Credentials (OIDC), owners, delegated permission grants, or app consent."
       severity             = 1
       evaluation_frequency = "PT5M"
       window_duration      = "PT15M"
@@ -194,81 +380,99 @@ locals {
         | where OperationName has_any (
             "Add service principal credentials",
             "Update application - Certificates and secrets management",
+            "Update service principal - Certificates and secrets management",
+            "Add federated identity credential",
+            "Update federated identity credential",
             "Add owner to service principal",
             "Add owner to application",
             "Consent to application",
+            "Add delegated permission grant",
             "Add app role assignment"
           )
       KQL
     }
 
     "ex-08-sp-signin-non-baseline-ip" = {
-      display_name         = "FDAI EX-08: Service Principal Sign-In From Non-Baseline IP"
-      description          = "Detects Service Principal sign-ins originating from an IP address not observed in the trailing 14-day baseline."
+      display_name         = "FDAI EX-08: Service Principal & Managed Identity Sign-In From Non-Baseline IP"
+      description          = "Detects Service Principal or Managed Identity sign-ins from IPs absent from the trailing 14-day baseline, plus new SP sign-ins from non-allowlisted external IPs during warmup."
       severity             = 2
       evaluation_frequency = "PT15M"
       window_duration      = "PT15M"
       action_group_id      = var.medium_action_group_id
       query                = <<-KQL
-        let baseline = AADServicePrincipalSignInLogs
+        let allowedCidrs = ${local.egress_cidr_allow_list};
+        let allSpLogs = union isfuzzy=true
+          (AADServicePrincipalSignInLogs | extend IsMI = false),
+          (AADManagedIdentitySignInLogs | extend IsMI = true);
+        let baseline = allSpLogs
           | where TimeGenerated between (ago(14d) .. ago(15m))
-          | where ResultType == "0"
-          | summarize BaselineDays = dcount(bin(TimeGenerated, 1d)), KnownIPs = make_set(IPAddress) by ServicePrincipalId
-          | where BaselineDays >= 14;
-        AADServicePrincipalSignInLogs
+          | where ResultType == "0" and isnotempty(IPAddress)
+          | summarize BaselineDays = dcount(bin(TimeGenerated, 1d)), KnownIPs = make_set(IPAddress) by ServicePrincipalId;
+        allSpLogs
         | where TimeGenerated > ago(15m)
-        | where ResultType == "0"
-        | join kind=inner baseline on ServicePrincipalId
-        | where not(set_has_element(KnownIPs, IPAddress))
+        | where ResultType == "0" and isnotempty(IPAddress)
+        | join kind=leftouter baseline on ServicePrincipalId
+        | where (coalesce(BaselineDays, 0) >= 14 and not(set_has_element(KnownIPs, IPAddress)))
+            or (coalesce(BaselineDays, 0) < 14 and not(IsMI) and isnotempty(parse_ipv4(IPAddress)) and not(ipv4_is_in_any_range(IPAddress, allowedCidrs)))
       KQL
     }
 
     "ex-09-kv-secret-new-caller-or-burst" = {
-      display_name         = "FDAI EX-09: Key Vault Secret Access Anomaly (New Caller or Mass Read)"
-      description          = "Alerts when a first-seen caller accesses Key Vault secrets or a caller exceeds the mass secret read threshold."
+      display_name         = "FDAI EX-09: Key Vault Secret/Key/Cert Access Anomaly (New Caller or Mass Read)"
+      description          = "Alerts when a first-seen caller accesses Key Vault secrets/keys/certificates/backups or exceeds the mass read threshold."
       severity             = 2
       evaluation_frequency = "PT5M"
       window_duration      = "PT15M"
       action_group_id      = var.medium_action_group_id
       query                = <<-KQL
+        let allowedKvOids = ${local.kv_allow_oid_list};
+        let kvOps = dynamic(["SecretGet", "SecretList", "KeySign", "KeyDecrypt", "KeyGet", "CertificateGet", "SecretBackup", "KeyBackup"]);
         let baselineCallers = AzureDiagnostics
           | where TimeGenerated between (ago(14d) .. ago(15m))
-          | where ResourceProvider =~ "MICROSOFT.KEYVAULT" and OperationName in ("SecretGet", "SecretList")
-          | summarize KnownCallers = make_set(tolower(identity_claim_oid_g)) by _ResourceId;
+          | where ResourceProvider =~ "MICROSOFT.KEYVAULT" and OperationName in (kvOps)
+          | extend CallerOid = tolower(identity_claim_oid_g)
+          | where isnotempty(CallerOid)
+          | summarize KnownCallers = make_set(CallerOid) by _ResourceId;
         AzureDiagnostics
         | where TimeGenerated > ago(15m)
-        | where ResourceProvider =~ "MICROSOFT.KEYVAULT" and OperationName in ("SecretGet", "SecretList")
+        | where ResourceProvider =~ "MICROSOFT.KEYVAULT" and OperationName in (kvOps)
         | extend CallerOid = tolower(identity_claim_oid_g)
-        | summarize ReadCount = count() by _ResourceId, CallerOid, CallerIPAddress
+        | where isnotempty(CallerOid)
+        | summarize ReadCount = count(), Operations = make_set(OperationName) by _ResourceId, CallerOid, CallerIPAddress
         | join kind=leftouter baselineCallers on _ResourceId
         | where ReadCount >= ${var.kv_mass_secret_read_threshold}
-            or (array_length(KnownCallers) > 0 and not(set_has_element(KnownCallers, CallerOid)))
+            or (CallerOid !in (allowedKvOids) and array_length(KnownCallers) > 0 and not(set_has_element(KnownCallers, CallerOid)))
       KQL
     }
 
     "ex-10-aoai-error-burst-and-new-ip" = {
-      display_name         = "FDAI EX-10: Azure OpenAI 401/429 Burst or New Caller IP"
-      description          = "Detects Azure OpenAI diagnostic HTTP 401/429 error spikes or requests from a non-baseline caller IP."
+      display_name         = "FDAI EX-10: Azure OpenAI 401/429 Burst, New Caller IP, or New PE Identity"
+      description          = "Detects Azure OpenAI diagnostic HTTP 401/429 error spikes or requests from a non-baseline caller IP or caller OID (supporting Private Endpoint masked IPs)."
       severity             = 1
       evaluation_frequency = "PT5M"
       window_duration      = "PT15M"
       action_group_id      = var.critical_action_group_id
       query                = <<-KQL
-        let baselineIps = AzureDiagnostics
+        let baseline = AzureDiagnostics
           | where TimeGenerated between (ago(14d) .. ago(15m))
           | where ResourceProvider =~ "MICROSOFT.COGNITIVESERVICES"
-          | summarize KnownIPs = make_set(CallerIPAddress) by _ResourceId;
+          | summarize
+              KnownIPs = make_set_if(CallerIPAddress, isnotempty(CallerIPAddress)),
+              KnownOids = make_set_if(tolower(identity_claim_oid_g), isnotempty(identity_claim_oid_g))
+            by _ResourceId;
         AzureDiagnostics
         | where TimeGenerated > ago(15m)
         | where ResourceProvider =~ "MICROSOFT.COGNITIVESERVICES"
+        | extend CallerOid = tolower(identity_claim_oid_g)
         | summarize
             Err401 = countif(tostring(ResultSignature) == "401"),
             Err429 = countif(tostring(ResultSignature) == "429"),
             TotalReq = count()
-          by _ResourceId, CallerIPAddress
-        | join kind=leftouter baselineIps on _ResourceId
+          by _ResourceId, CallerIPAddress, CallerOid
+        | join kind=leftouter baseline on _ResourceId
         | where (Err401 + Err429) >= ${var.aoai_error_burst_threshold}
-            or (array_length(KnownIPs) > 0 and not(set_has_element(KnownIPs, CallerIPAddress)))
+            or (CallerIPAddress !in ("", "0.0.0.0", "::") and array_length(KnownIPs) > 0 and not(set_has_element(KnownIPs, CallerIPAddress)))
+            or (isnotempty(CallerOid) and array_length(KnownOids) > 0 and not(set_has_element(KnownOids, CallerOid)))
       KQL
     }
   }
@@ -311,14 +515,14 @@ resource "azurerm_monitor_scheduled_query_rules_alert_v2" "mandatory" {
   })
 }
 
-# Section 3 #10: Dynamic-threshold AOAI token & request spike metric alerts per configured AOAI account.
+# Section 3 #10: Dynamic-threshold AOAI ProcessedPromptTokens, GeneratedTokens, and AzureOpenAIRequests metric alerts.
 resource "azurerm_monitor_metric_alert" "aoai_dynamic_tokens" {
   for_each = var.aoai_resource_ids
 
   name                = "${var.name_prefix}-ex-10-aoai-tokens-${each.key}"
   resource_group_name = var.resource_group_name
   scopes              = [each.value]
-  description         = "FDAI EX-10 [High]: Dynamic-threshold spike in Azure OpenAI ProcessedPromptTokens or AzureOpenAIRequests."
+  description         = "FDAI EX-10 [High]: Dynamic-threshold spike in Azure OpenAI ProcessedPromptTokens."
   severity            = 1
   frequency           = "PT5M"
   window_size         = "PT15M"
@@ -327,6 +531,70 @@ resource "azurerm_monitor_metric_alert" "aoai_dynamic_tokens" {
   dynamic_criteria {
     metric_namespace         = "Microsoft.CognitiveServices/accounts"
     metric_name              = "ProcessedPromptTokens"
+    aggregation              = "Total"
+    operator                 = "GreaterThan"
+    alert_sensitivity        = "Medium"
+    evaluation_total_count   = 2
+    evaluation_failure_count = 2
+  }
+
+  action {
+    action_group_id = var.critical_action_group_id
+  }
+
+  tags = merge(var.tags, {
+    fdai_mandatory_monitoring = "true"
+    fdai_control_key          = "ex-10"
+  })
+}
+
+resource "azurerm_monitor_metric_alert" "aoai_dynamic_generated_tokens" {
+  for_each = var.aoai_resource_ids
+
+  name                = "${var.name_prefix}-ex-10-aoai-gen-tokens-${each.key}"
+  resource_group_name = var.resource_group_name
+  scopes              = [each.value]
+  description         = "FDAI EX-10 [High]: Dynamic-threshold spike in Azure OpenAI GeneratedTokens."
+  severity            = 1
+  frequency           = "PT5M"
+  window_size         = "PT15M"
+  enabled             = var.enabled
+
+  dynamic_criteria {
+    metric_namespace         = "Microsoft.CognitiveServices/accounts"
+    metric_name              = "GeneratedTokens"
+    aggregation              = "Total"
+    operator                 = "GreaterThan"
+    alert_sensitivity        = "Medium"
+    evaluation_total_count   = 2
+    evaluation_failure_count = 2
+  }
+
+  action {
+    action_group_id = var.critical_action_group_id
+  }
+
+  tags = merge(var.tags, {
+    fdai_mandatory_monitoring = "true"
+    fdai_control_key          = "ex-10"
+  })
+}
+
+resource "azurerm_monitor_metric_alert" "aoai_dynamic_requests" {
+  for_each = var.aoai_resource_ids
+
+  name                = "${var.name_prefix}-ex-10-aoai-requests-${each.key}"
+  resource_group_name = var.resource_group_name
+  scopes              = [each.value]
+  description         = "FDAI EX-10 [High]: Dynamic-threshold spike in Azure OpenAI AzureOpenAIRequests."
+  severity            = 1
+  frequency           = "PT5M"
+  window_size         = "PT15M"
+  enabled             = var.enabled
+
+  dynamic_criteria {
+    metric_namespace         = "Microsoft.CognitiveServices/accounts"
+    metric_name              = "AzureOpenAIRequests"
     aggregation              = "Total"
     operator                 = "GreaterThan"
     alert_sensitivity        = "Medium"

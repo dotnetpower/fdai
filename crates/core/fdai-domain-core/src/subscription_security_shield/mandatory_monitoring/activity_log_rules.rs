@@ -1,9 +1,9 @@
 //! Section 1 (`fdai.mon.al-01`..`al-21`) Activity Log evaluators & Section 3 #3 (`ex-03`)
-//! correlated List-Key + prior RBAC Role Assignment detector.
+//! correlated List-Key + prior RBAC Role Assignment (1-hop & 2-hop) detector.
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -11,7 +11,7 @@ use super::super::cross_plane_correlator::{
     extract_subscription_from_arm_id, ArmActivityRecord,
 };
 use super::{
-    contains_ci, is_kst_business_hours, is_kst_off_hours, is_new_ip_for_actor,
+    contains_ci, is_kst_business_hours, is_kst_off_hours, is_new_ip_for_actor, lookup_ci_u64,
     MandatoryControlFinding, MandatoryEvaluationStatus, MandatoryMonitoringPolicy,
     MandatoryPriority, ONE_HOUR_MS, TEN_MINUTES_MS,
 };
@@ -20,6 +20,21 @@ use super::{
 pub const OWNER_ROLE_DEF_GUID: &str = "8e3af657-a8ff-443c-a75c-2fe8c4bcb635";
 /// Built-in Azure Contributor role definition GUID.
 pub const CONTRIBUTOR_ROLE_DEF_GUID: &str = "b24988ac-6180-42a0-ab88-20f7382dd24c";
+/// Built-in Azure User Access Administrator role definition GUID.
+pub const USER_ACCESS_ADMIN_ROLE_DEF_GUID: &str = "18d7d88d-d35e-4fb5-a5c3-7773c20a72d9";
+/// Built-in Azure Role Based Access Control Administrator role definition GUID.
+pub const RBAC_ADMIN_ROLE_DEF_GUID: &str = "f58310d9-a9f6-439a-9e8d-f62e7b41a168";
+/// Built-in Azure Key Vault Administrator role definition GUID.
+pub const KEY_VAULT_ADMIN_ROLE_DEF_GUID: &str = "00482a5a-887f-4fb3-b363-3b7fe8e74483";
+/// Built-in Azure Cognitive Services OpenAI Contributor role definition GUID.
+pub const AOAI_CONTRIBUTOR_ROLE_DEF_GUID: &str = "a001fd3d-188f-4b5d-821b-7da978bf7442";
+/// Built-in Azure Website Contributor role definition GUID.
+pub const WEBSITE_CONTRIBUTOR_ROLE_DEF_GUID: &str = "de139f84-1756-47bf-9be6-808fbbe84772";
+/// Built-in Storage Account Key Operator Service Role GUID.
+pub const STORAGE_KEY_OPERATOR_ROLE_DEF_GUID: &str = "81a9662b-bebf-436f-a333-f67b29880f12";
+
+/// Minimum IPv4 range span (`/8` = 16,777,216 addresses) treated as overly broad internet exposure.
+const WIDE_IPV4_EXPOSURE_SPAN: u64 = 16_777_216;
 
 /// Enriched ARM Activity Log event carrying contextual attributes needed by the 21 rules.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,6 +42,9 @@ pub struct MandatoryArmEvent {
     pub timestamp_ms: i64,
     pub subscription_id: String,
     pub caller: String,
+    /// Optional Entra Object ID (GUID) of the caller for 2-hop RBAC->listKeys correlation on human UPNs.
+    #[serde(default)]
+    pub caller_object_id: String,
     pub caller_ip: String,
     pub operation: String,
     pub resource_id: String,
@@ -37,6 +55,9 @@ pub struct MandatoryArmEvent {
     /// Optional role definition GUID or role name (for `al-06`).
     #[serde(default)]
     pub role_definition: String,
+    /// Optional target principal ID receiving a role assignment (for 2-hop `ex-03` correlation).
+    #[serde(default)]
+    pub target_principal_id: String,
     /// Optional prior App Service state such as `Stopped` (for `al-05`).
     #[serde(default)]
     pub site_state_before: String,
@@ -55,16 +76,35 @@ pub struct MandatoryArmEvent {
     /// Optional AOAI deployment capacity (TPM/PTU) (for `al-20`).
     #[serde(default)]
     pub deployment_capacity: Option<u64>,
-    /// Optional NSG source address prefix (`*`, `Any`, `Internet`, `0.0.0.0/0`) and access (`Allow`).
+    /// Optional NSG singular source address prefix (`*`, `Any`, `Internet`, `0.0.0.0/0`).
     #[serde(default)]
     pub nsg_source_prefix: String,
+    /// Optional NSG plural `sourceAddressPrefixes` list (closes plural-field bypass).
+    #[serde(default)]
+    pub nsg_source_prefixes: Vec<String>,
+    /// Optional NSG access (`Allow` / `Deny`).
     #[serde(default)]
     pub nsg_access: String,
-    /// Optional SQL firewall start/end IPv4 range (`0.0.0.0` .. `255.255.255.255`).
+    /// Optional NSG direction (`Inbound` / `Outbound`; Outbound is excluded from inbound exposure).
+    #[serde(default)]
+    pub nsg_direction: String,
+    /// Optional SQL/Postgres/MySQL firewall start/end IPv4 range.
     #[serde(default)]
     pub sql_fw_start_ip: String,
     #[serde(default)]
     pub sql_fw_end_ip: String,
+    /// Optional PaaS `publicNetworkAccess` value (`Enabled` / `Disabled`) for `al-10`.
+    #[serde(default)]
+    pub public_network_access: String,
+    /// Optional PaaS `networkAcls.defaultAction` value (`Allow` / `Deny`) for `al-10`.
+    #[serde(default)]
+    pub network_acl_default_action: String,
+    /// Optional Storage `allowSharedKeyAccess` boolean for `al-21`.
+    #[serde(default)]
+    pub allow_shared_key_access: Option<bool>,
+    /// Optional `enabled` boolean after alert/diagnostic write (for `al-14` defense evasion).
+    #[serde(default)]
+    pub is_enabled_after: Option<bool>,
 }
 
 impl From<&ArmActivityRecord> for MandatoryArmEvent {
@@ -84,7 +124,7 @@ impl From<&ArmActivityRecord> for MandatoryArmEvent {
 
 fn is_failed_status(status: &str) -> bool {
     let s = status.trim().to_ascii_lowercase();
-    s == "failed" || s == "failure" || s == "denied"
+    s == "failed" || s == "failure" || s == "denied" || s == "forbidden" || s == "unauthorized"
 }
 
 fn resolve_sub(ev: &MandatoryArmEvent) -> String {
@@ -125,25 +165,107 @@ fn push_violation(
     });
 }
 
-fn is_internet_open_nsg(prefix: &str, access: &str) -> bool {
-    let p = prefix.trim().to_ascii_lowercase();
-    let acc = access.trim().to_ascii_lowercase();
-    let access_allow = acc.is_empty() || acc == "allow";
-    access_allow
-        && matches!(
-            p.as_str(),
-            "*" | "any" | "internet" | "0.0.0.0/0" | "::/0"
-        )
+/// Parses a dotted IPv4 string into its big-endian `u32` representation.
+pub(crate) fn parse_ipv4_u32(ip: &str) -> Option<u32> {
+    let mut parts = ip.trim().split('.');
+    let a = parts.next()?.parse::<u8>().ok()?;
+    let b = parts.next()?.parse::<u8>().ok()?;
+    let c = parts.next()?.parse::<u8>().ok()?;
+    let d = parts.next()?.parse::<u8>().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some(u32::from_be_bytes([a, b, c, d]))
 }
 
-pub(crate) fn is_internet_open_sql_fw(start_ip: &str, end_ip: &str) -> bool {
+/// Returns `true` when `ip` falls inside IPv4 `cidr` (e.g. `10.0.0.0/8` or exact IP `203.0.113.5`).
+#[must_use]
+pub fn ipv4_in_cidr(ip: &str, cidr: &str) -> bool {
+    let Some(ip_val) = parse_ipv4_u32(ip) else {
+        return false;
+    };
+    let c = cidr.trim();
+    if let Some((net_str, prefix_str)) = c.split_once('/') {
+        let Some(net_val) = parse_ipv4_u32(net_str) else {
+            return false;
+        };
+        let Ok(prefix) = prefix_str.trim().parse::<u32>() else {
+            return false;
+        };
+        if prefix > 32 {
+            return false;
+        }
+        if prefix == 0 {
+            return true;
+        }
+        let mask = u32::MAX << (32 - prefix);
+        (ip_val & mask) == (net_val & mask)
+    } else {
+        parse_ipv4_u32(c) == Some(ip_val)
+    }
+}
+
+pub(crate) fn is_internet_open_nsg_prefix(prefix: &str) -> bool {
+    let p = prefix.trim().to_ascii_lowercase();
+    if matches!(
+        p.as_str(),
+        "*" | "any" | "internet" | "0.0.0.0/0" | "::/0"
+    ) {
+        return true;
+    }
+    if let Some((net, bits_str)) = p.split_once('/') {
+        if parse_ipv4_u32(net).is_some() {
+            if let Ok(bits) = bits_str.parse::<u8>() {
+                // Prefix <= /8 (e.g. 0.0.0.0/1, 128.0.0.0/1, 0.0.0.0/8) bypasses exact 0.0.0.0/0 check.
+                return bits <= 8;
+            }
+        }
+    }
+    false
+}
+
+fn is_internet_open_nsg_event(ev: &MandatoryArmEvent) -> Option<String> {
+    let dir = ev.nsg_direction.trim().to_ascii_lowercase();
+    if dir == "outbound" {
+        return None;
+    }
+    let acc = ev.nsg_access.trim().to_ascii_lowercase();
+    let access_allow = acc.is_empty() || acc == "allow";
+    if !access_allow {
+        return None;
+    }
+    if is_internet_open_nsg_prefix(&ev.nsg_source_prefix) {
+        return Some(ev.nsg_source_prefix.trim().to_string());
+    }
+    for p in &ev.nsg_source_prefixes {
+        if is_internet_open_nsg_prefix(p) {
+            return Some(p.trim().to_string());
+        }
+    }
+    None
+}
+
+/// Detects internet-open SQL/PostgreSQL/MySQL firewall rules, including `0.0.0.0..0.0.0.0`
+/// (Allow Azure Services), `0.0.0.0..255.255.255.255`, and wide bypass ranges such as
+/// `0.0.0.1..255.255.255.254` (any IPv4 range covering >= `/8` = 16,777,216 addresses).
+#[must_use]
+pub fn is_internet_open_sql_fw(start_ip: &str, end_ip: &str) -> bool {
     let s = start_ip.trim();
     let e = end_ip.trim();
     if s.is_empty() && e.is_empty() {
         return false;
     }
-    // 0.0.0.0 - 0.0.0.0 (Allow Azure services) or 0.0.0.0 - 255.255.255.255 (Allow all internet)
-    s == "0.0.0.0" && (e == "255.255.255.255" || e == "0.0.0.0" || e.is_empty())
+    // 0.0.0.0 - 0.0.0.0 (Allow Azure services) or 0.0.0.0 with omitted end
+    if s == "0.0.0.0" && (e == "255.255.255.255" || e == "0.0.0.0" || e.is_empty()) {
+        return true;
+    }
+    if let (Some(start_u32), Some(end_u32)) = (parse_ipv4_u32(s), parse_ipv4_u32(e)) {
+        if end_u32 >= start_u32 {
+            let span = u64::from(end_u32) - u64::from(start_u32) + 1;
+            return span >= WIDE_IPV4_EXPOSURE_SPAN;
+        }
+    }
+    false
 }
 
 fn extract_slot_name(resource_id: &str) -> Option<&str> {
@@ -159,14 +281,43 @@ fn extract_slot_name(resource_id: &str) -> Option<&str> {
     }
 }
 
-fn is_owner_or_contributor(role_def: &str) -> bool {
+fn is_privileged_role(role_def: &str, policy: &MandatoryMonitoringPolicy) -> bool {
     let r = role_def.trim().to_ascii_lowercase();
-    r.contains(OWNER_ROLE_DEF_GUID)
-        || r.contains(CONTRIBUTOR_ROLE_DEF_GUID)
-        || r == "owner"
-        || r == "contributor"
-        || r.contains("소유자")
+    if r.is_empty() {
+        return false;
+    }
+    const PRIVILEGED_GUIDS: [&str; 8] = [
+        OWNER_ROLE_DEF_GUID,
+        CONTRIBUTOR_ROLE_DEF_GUID,
+        USER_ACCESS_ADMIN_ROLE_DEF_GUID,
+        RBAC_ADMIN_ROLE_DEF_GUID,
+        KEY_VAULT_ADMIN_ROLE_DEF_GUID,
+        AOAI_CONTRIBUTOR_ROLE_DEF_GUID,
+        WEBSITE_CONTRIBUTOR_ROLE_DEF_GUID,
+        STORAGE_KEY_OPERATOR_ROLE_DEF_GUID,
+    ];
+    if PRIVILEGED_GUIDS.iter().any(|g| r.contains(g)) {
+        return true;
+    }
+    if matches!(
+        r.as_str(),
+        "owner"
+            | "contributor"
+            | "user access administrator"
+            | "role based access control administrator"
+            | "key vault administrator"
+            | "cognitive services openai contributor"
+            | "website contributor"
+            | "storage account key operator service role"
+    ) || r.contains("소유자")
         || r.contains("기여자")
+    {
+        return true;
+    }
+    policy.extra_privileged_role_definitions.iter().any(|extra| {
+        let e = extra.trim().to_ascii_lowercase();
+        !e.is_empty() && (r == e || r.contains(&e))
+    })
 }
 
 fn count_events_in_window(timestamps: &[i64], ts: i64, window_ms: i64) -> usize {
@@ -176,112 +327,280 @@ fn count_events_in_window(timestamps: &[i64], ts: i64, window_ms: i64) -> usize 
         .count()
 }
 
+fn is_publishxml_op(op: &str) -> bool {
+    op.contains("microsoft.web/sites/publishxml/action")
+        || op.contains("microsoft.web/sites/slots/publishxml/action")
+}
+
+fn is_list_pub_creds_op(op: &str) -> bool {
+    op.contains("microsoft.web/sites/listpublishingcredentials/action")
+        || op.contains("microsoft.web/sites/slots/listpublishingcredentials/action")
+}
+
+fn is_config_list_op(op: &str) -> bool {
+    op.contains("microsoft.web/sites/config/list/action")
+        || op.contains("microsoft.web/sites/slots/config/list/action")
+        || op.contains("microsoft.web/sites/config/appsettings/list/action")
+        || op.contains("microsoft.web/sites/slots/config/appsettings/list/action")
+}
+
+fn is_func_listkeys_op(op: &str) -> bool {
+    op.contains("microsoft.web/sites/host/listkeys/action")
+        || op.contains("microsoft.web/sites/host/default/listkeys/action")
+        || op.contains("microsoft.web/sites/slots/host/listkeys/action")
+        || op.contains("microsoft.web/sites/slots/host/default/listkeys/action")
+}
+
+fn is_site_start_op(op: &str) -> bool {
+    op.contains("microsoft.web/sites/start/action")
+        || op.contains("microsoft.web/sites/slots/start/action")
+}
+
+fn is_basic_auth_policy_op(op: &str) -> bool {
+    op.contains("microsoft.web/sites/basicpublishingcredentialspolicies/write")
+        || op.contains("microsoft.web/sites/slots/basicpublishingcredentialspolicies/write")
+}
+
+fn is_storage_key_or_sas_op(op: &str) -> bool {
+    op.contains("microsoft.storage/storageaccounts/listkeys")
+        || op.contains("microsoft.storage/storageaccounts/listaccountsas")
+        || op.contains("microsoft.storage/storageaccounts/listservicesas")
+        || op.contains("microsoft.storage/storageaccounts/regeneratekey")
+}
+
+fn is_defense_evasion_monitor_op(op: &str) -> bool {
+    op.contains("microsoft.insights/diagnosticsettings/delete")
+        || op.contains("microsoft.insights/diagnosticsettings/write")
+        || op.contains("microsoft.insights/activitylogalerts/delete")
+        || op.contains("microsoft.insights/activitylogalerts/write")
+        || op.contains("microsoft.insights/scheduledqueryrules/delete")
+        || op.contains("microsoft.insights/scheduledqueryrules/write")
+        || op.contains("microsoft.insights/actiongroups/delete")
+        || op.contains("microsoft.insights/actiongroups/write")
+}
+
+fn is_paas_public_network_resource_write(op: &str) -> bool {
+    op.contains("microsoft.storage/storageaccounts/write")
+        || op.contains("microsoft.keyvault/vaults/write")
+        || op.contains("microsoft.cognitiveservices/accounts/write")
+        || op.contains("microsoft.documentdb/databaseaccounts/write")
+        || op.contains("microsoft.sql/servers/write")
+        || op.contains("microsoft.dbforpostgresql/flexibleservers/write")
+        || op.contains("microsoft.dbformysql/flexibleservers/write")
+}
+
+fn failed_recon_control_id(op: &str) -> Option<&'static str> {
+    if is_publishxml_op(op) {
+        Some("fdai.mon.al-01")
+    } else if is_list_pub_creds_op(op) {
+        Some("fdai.mon.al-02")
+    } else if is_func_listkeys_op(op) {
+        Some("fdai.mon.al-04")
+    } else if op.contains("runcommand") || op.contains("virtualmachines/extensions/write") {
+        Some("fdai.mon.al-07")
+    } else if op.contains("microsoft.authorization/elevateaccess/action") {
+        Some("fdai.mon.al-12")
+    } else if is_defense_evasion_monitor_op(op) {
+        Some("fdai.mon.al-14")
+    } else if op.contains("microsoft.cognitiveservices/accounts/listkeys")
+        || op.contains("microsoft.cognitiveservices/accounts/regeneratekey")
+    {
+        Some("fdai.mon.al-19")
+    } else if is_storage_key_or_sas_op(op) {
+        Some("fdai.mon.al-21")
+    } else {
+        None
+    }
+}
+
 /// Evaluates Section 1 (`al-01`..`al-21`) and Section 3 #3 (`ex-03`).
 pub fn evaluate_mandatory_activity_log_rules(
     events: &[MandatoryArmEvent],
     policy: &MandatoryMonitoringPolicy,
     out: &mut Vec<MandatoryControlFinding>,
 ) {
-    // Pre-index rolling timestamps for 10m repetition and 60m prior RBAC role assignment correlation.
+    // Pre-index rolling timestamps for 10m repetition, 60m prior RBAC (1-hop & 2-hop),
+    // and repeated Failed/Denied reconnaissance attempts.
     let mut config_list_ts: BTreeMap<String, Vec<i64>> = BTreeMap::new();
     let mut func_listkeys_ts: BTreeMap<String, Vec<i64>> = BTreeMap::new();
     let mut aoai_keys_ts: BTreeMap<String, Vec<i64>> = BTreeMap::new();
     let mut any_listkeys_ts: BTreeMap<String, Vec<i64>> = BTreeMap::new();
-    let mut rbac_write_ts: BTreeMap<String, Vec<i64>> = BTreeMap::new();
+    let mut rbac_write_by_actor_ts: BTreeMap<String, Vec<i64>> = BTreeMap::new();
+    let mut rbac_write_by_target_ts: BTreeMap<String, Vec<i64>> = BTreeMap::new();
+    let mut failed_recon_ts: BTreeMap<(String, &'static str), Vec<i64>> = BTreeMap::new();
 
     for ev in events {
-        if is_failed_status(&ev.status) {
-            continue;
-        }
         let op = ev.operation.trim().to_ascii_lowercase();
         let actor_key = ev.caller.trim().to_ascii_lowercase();
-        if op.contains("microsoft.web/sites/config/list/action") {
-            config_list_ts.entry(actor_key.clone()).or_default().push(ev.timestamp_ms);
+        if is_failed_status(&ev.status) {
+            if let Some(cid) = failed_recon_control_id(&op) {
+                failed_recon_ts
+                    .entry((actor_key, cid))
+                    .or_default()
+                    .push(ev.timestamp_ms);
+            }
+            continue;
         }
-        if op.contains("microsoft.web/sites/host/listkeys/action")
-            || op.contains("microsoft.web/sites/host/default/listkeys/action")
-        {
-            func_listkeys_ts.entry(actor_key.clone()).or_default().push(ev.timestamp_ms);
-            any_listkeys_ts.entry(actor_key.clone()).or_default().push(ev.timestamp_ms);
+        if is_config_list_op(&op) {
+            config_list_ts
+                .entry(actor_key.clone())
+                .or_default()
+                .push(ev.timestamp_ms);
+        }
+        if is_func_listkeys_op(&op) {
+            func_listkeys_ts
+                .entry(actor_key.clone())
+                .or_default()
+                .push(ev.timestamp_ms);
+            any_listkeys_ts
+                .entry(actor_key.clone())
+                .or_default()
+                .push(ev.timestamp_ms);
         }
         if op.contains("microsoft.cognitiveservices/accounts/listkeys")
             || op.contains("microsoft.cognitiveservices/accounts/regeneratekey")
         {
-            aoai_keys_ts.entry(actor_key.clone()).or_default().push(ev.timestamp_ms);
-            any_listkeys_ts.entry(actor_key.clone()).or_default().push(ev.timestamp_ms);
+            aoai_keys_ts
+                .entry(actor_key.clone())
+                .or_default()
+                .push(ev.timestamp_ms);
+            any_listkeys_ts
+                .entry(actor_key.clone())
+                .or_default()
+                .push(ev.timestamp_ms);
         }
-        if op.contains("microsoft.storage/storageaccounts/listkeys")
-            || op.contains("microsoft.web/sites/listpublishingcredentials/action")
-        {
-            any_listkeys_ts.entry(actor_key.clone()).or_default().push(ev.timestamp_ms);
+        if is_storage_key_or_sas_op(&op) || is_list_pub_creds_op(&op) {
+            any_listkeys_ts
+                .entry(actor_key.clone())
+                .or_default()
+                .push(ev.timestamp_ms);
         }
         if op.contains("microsoft.authorization/roleassignments/write") {
-            rbac_write_ts.entry(actor_key).or_default().push(ev.timestamp_ms);
+            rbac_write_by_actor_ts
+                .entry(actor_key)
+                .or_default()
+                .push(ev.timestamp_ms);
+            let target_key = ev.target_principal_id.trim().to_ascii_lowercase();
+            if !target_key.is_empty() {
+                rbac_write_by_target_ts
+                    .entry(target_key)
+                    .or_default()
+                    .push(ev.timestamp_ms);
+            }
         }
     }
 
+    // Track already-emitted failed-recon clusters so bursts emit one alert per (actor, control).
+    let mut emitted_failed_recon: BTreeSet<(String, &'static str)> = BTreeSet::new();
+
     for ev in events {
-        if is_failed_status(&ev.status) {
-            continue;
-        }
         let op = ev.operation.trim().to_ascii_lowercase();
         let actor_key = ev.caller.trim().to_ascii_lowercase();
+
+        // P1-3: Detect repeated Failed/Denied reconnaissance attempts on high-risk operations.
+        if is_failed_status(&ev.status) {
+            if let Some(cid) = failed_recon_control_id(&op) {
+                let cluster_key = (actor_key.clone(), cid);
+                if !emitted_failed_recon.contains(&cluster_key) {
+                    let count_10m = failed_recon_ts
+                        .get(&cluster_key)
+                        .map_or(0, |v| count_events_in_window(v, ev.timestamp_ms, TEN_MINUTES_MS));
+                    if count_10m >= policy.failed_recon_threshold_10m {
+                        emitted_failed_recon.insert(cluster_key);
+                        push_violation(
+                            out,
+                            cid,
+                            MandatoryPriority::Medium,
+                            false,
+                            ev,
+                            format!(
+                                "Repeated Failed/Denied high-risk reconnaissance on `{}` ({count_10m}x in 10m)",
+                                ev.operation
+                            ),
+                            format!(
+                                "고위험 작업(`{}`)에 대한 실패·거부(Failed/Denied) 반복 정찰 시도가 탐지되었습니다 (10분 내 {count_10m}회).",
+                                ev.operation
+                            ),
+                            vec![
+                                format!("op={}", ev.operation),
+                                format!("status={}", ev.status),
+                                format!("recon_failed_attempts_10m={count_10m}"),
+                            ],
+                        );
+                    }
+                }
+            }
+            continue;
+        }
+
         let is_ci = contains_ci(&policy.cicd_principals, &ev.caller);
-        let is_allowed_key = is_ci || contains_ci(&policy.allowed_key_callers, &ev.caller);
+        let is_observer = contains_ci(&policy.allowed_observer_principals, &ev.caller);
+        let is_allowed_key =
+            is_ci || is_observer || contains_ci(&policy.allowed_key_callers, &ev.caller);
         let new_ip = is_new_ip_for_actor(policy, &ev.caller, &ev.caller_ip);
 
-        // AL-01: Microsoft.Web/sites/publishxml/action (non-CI/CD caller)
-        if op.contains("microsoft.web/sites/publishxml/action") && !is_ci {
+        // AL-01: sites/publishxml & sites/slots/publishxml (non-CI/CD caller)
+        if is_publishxml_op(&op) && !is_ci {
             push_violation(
                 out,
                 "fdai.mon.al-01",
                 MandatoryPriority::High,
                 false,
                 ev,
-                String::from("App Service publish profile downloaded by non-CI/CD principal"),
-                String::from("배포 파이프라인 외 호출자가 App Service 게시 프로필(publishxml)을 다운로드했습니다."),
+                String::from("App Service/slot publish profile downloaded by non-CI/CD principal"),
+                String::from("배포 파이프라인 외 호출자가 App Service·슬롯 게시 프로필(publishxml)을 다운로드했습니다."),
                 vec![format!("op={}", ev.operation), format!("caller={}", ev.caller)],
             );
         }
 
-        // AL-02: Microsoft.Web/sites/listpublishingcredentials/action (non-allowed caller)
-        if op.contains("microsoft.web/sites/listpublishingcredentials/action") && !is_allowed_key {
+        // AL-02: sites/listpublishingcredentials & slots (non-allowed caller)
+        if is_list_pub_creds_op(&op) && !is_allowed_key {
             push_violation(
                 out,
                 "fdai.mon.al-02",
                 MandatoryPriority::High,
                 false,
                 ev,
-                String::from("App Service publishing credentials listed by non-allowed caller"),
+                String::from("App Service/slot publishing credentials listed by non-allowed caller"),
                 String::from("허용 호출자 외 주체가 게시 자격 증명(listpublishingcredentials)을 조회했습니다."),
                 vec![format!("op={}", ev.operation), format!("caller={}", ev.caller)],
             );
         }
 
-        // AL-03: Microsoft.Web/sites/config/list/action (non-allowed caller or repeated calls)
-        if op.contains("microsoft.web/sites/config/list/action") {
+        // AL-03: sites/config/list & slots & appsettings/list (non-allowed caller or repeated calls)
+        // Exempt allowlisted security observers (e.g. weekly PQ-03 appsettings scanner) when calling from a known IP.
+        if is_config_list_op(&op) {
             let count_10m = config_list_ts
                 .get(&actor_key)
                 .map_or(1, |v| count_events_in_window(v, ev.timestamp_ms, TEN_MINUTES_MS));
             let repeated = count_10m >= policy.repeat_call_threshold_10m;
-            if !is_allowed_key || repeated {
+            let benign_observer_scan = is_observer && !new_ip;
+            if !benign_observer_scan && (!is_allowed_key || repeated) {
                 push_violation(
                     out,
                     "fdai.mon.al-03",
                     MandatoryPriority::Medium,
                     false,
                     ev,
-                    format!("App Service config/settings listed (non_allowed={}, count_10m={count_10m})", !is_allowed_key),
-                    format!("앱 구성·설정 조회(config/list) 탐지 (비허용호출자={}, 10분내호출={count_10m}회).", !is_allowed_key),
-                    vec![format!("count_10m={count_10m}"), format!("non_allowed={}", !is_allowed_key)],
+                    format!(
+                        "App Service/slot config/settings listed (non_allowed={}, count_10m={count_10m})",
+                        !is_allowed_key
+                    ),
+                    format!(
+                        "앱·슬롯 구성·설정 조회(config/list) 탐지 (비허용호출자={}, 10분내호출={count_10m}회).",
+                        !is_allowed_key
+                    ),
+                    vec![
+                        format!("op={}", ev.operation),
+                        format!("count_10m={count_10m}"),
+                        format!("non_allowed={}", !is_allowed_key),
+                    ],
                 );
             }
         }
 
-        // AL-04: Microsoft.Web/sites/host/listkeys/action (non-allowed, new IP, 10m repeat)
-        if op.contains("microsoft.web/sites/host/listkeys/action")
-            || op.contains("microsoft.web/sites/host/default/listkeys/action")
-        {
+        // AL-04: Function host/listkeys & slots (non-allowed, new IP, 10m repeat)
+        if is_func_listkeys_op(&op) {
             let count_10m = func_listkeys_ts
                 .get(&actor_key)
                 .map_or(1, |v| count_events_in_window(v, ev.timestamp_ms, TEN_MINUTES_MS));
@@ -293,15 +612,25 @@ pub fn evaluate_mandatory_activity_log_rules(
                     MandatoryPriority::High,
                     false,
                     ev,
-                    format!("Function host keys listed (non_allowed={}, new_ip={new_ip}, count_10m={count_10m})", !is_allowed_key),
-                    format!("Function 호스트 키 조회 탐지 (비허용={}, 새IP={new_ip}, 10분내={count_10m}회).", !is_allowed_key),
-                    vec![format!("new_ip={new_ip}"), format!("count_10m={count_10m}")],
+                    format!(
+                        "Function/slot host keys listed (non_allowed={}, new_ip={new_ip}, count_10m={count_10m})",
+                        !is_allowed_key
+                    ),
+                    format!(
+                        "Function·슬롯 호스트 키 조회 탐지 (비허용={}, 새IP={new_ip}, 10분내={count_10m}회).",
+                        !is_allowed_key
+                    ),
+                    vec![
+                        format!("op={}", ev.operation),
+                        format!("new_ip={new_ip}"),
+                        format!("count_10m={count_10m}"),
+                    ],
                 );
             }
         }
 
-        // AL-05: Microsoft.Web/sites/start/action (Stopped app start or off-hours 00~06 KST)
-        if op.contains("microsoft.web/sites/start/action") {
+        // AL-05: sites/start & slots/start (Stopped app start or off-hours 00~06 KST)
+        if is_site_start_op(&op) {
             let was_stopped = ev.site_state_before.trim().eq_ignore_ascii_case("stopped");
             let off_hours = is_kst_off_hours(ev.timestamp_ms, policy);
             if was_stopped || off_hours {
@@ -311,9 +640,14 @@ pub fn evaluate_mandatory_activity_log_rules(
                     MandatoryPriority::Medium,
                     false,
                     ev,
-                    format!("App Service started (was_stopped={was_stopped}, kst_off_hours={off_hours})"),
-                    format!("앱 시작(sites/start) 탐지 (Stopped앱={was_stopped}, 심야00~06KST={off_hours})."),
+                    format!(
+                        "App Service/slot started (was_stopped={was_stopped}, kst_off_hours={off_hours})"
+                    ),
+                    format!(
+                        "앱·슬롯 시작(sites/start) 탐지 (Stopped앱={was_stopped}, 심야00~06KST={off_hours})."
+                    ),
                     vec![
+                        format!("op={}", ev.operation),
                         format!("site_state_before={}", ev.site_state_before),
                         format!("kst_off_hours={off_hours}"),
                     ],
@@ -321,9 +655,9 @@ pub fn evaluate_mandatory_activity_log_rules(
             }
         }
 
-        // AL-06: Microsoft.Authorization/roleAssignments/write (Owner/Contributor or outside allowed caller business hours)
+        // AL-06: roleAssignments/write (Privileged roles or outside allowed caller business hours)
         if op.contains("microsoft.authorization/roleassignments/write") {
-            let privileged = is_owner_or_contributor(&ev.role_definition);
+            let privileged = is_privileged_role(&ev.role_definition, policy);
             let allowed_rbac = contains_ci(&policy.allowed_rbac_callers, &ev.caller)
                 && is_kst_business_hours(ev.timestamp_ms, policy);
             if privileged || !allowed_rbac {
@@ -333,40 +667,50 @@ pub fn evaluate_mandatory_activity_log_rules(
                     MandatoryPriority::High,
                     false,
                     ev,
-                    format!("RBAC role assignment written (privileged_role={privileged}, allowed_business_caller={allowed_rbac})"),
-                    format!("역할 할당 변경 탐지 (소유자·기여자={privileged}, 주간허용호출자={allowed_rbac})."),
+                    format!(
+                        "RBAC role assignment written (privileged_role={privileged}, allowed_business_caller={allowed_rbac})"
+                    ),
+                    format!(
+                        "역할 할당 변경 탐지 (특권역할={privileged}, 주간허용호출자={allowed_rbac})."
+                    ),
                     vec![
                         format!("role={}", ev.role_definition),
+                        format!("target_principal={}", ev.target_principal_id),
                         format!("allowed_business_caller={allowed_rbac}"),
                     ],
                 );
             }
         }
 
-        // AL-07: Microsoft.Compute/virtualMachines/runCommand/action (Immediate)
-        if op.contains("microsoft.compute/virtualmachines/runcommand/action") {
+        // AL-07: VM Run Command, VM Extensions (CSE), & VMSS Run Command (Immediate High)
+        if op.contains("microsoft.compute/virtualmachines/runcommand/action")
+            || op.contains("microsoft.compute/virtualmachines/extensions/write")
+            || op.contains("microsoft.compute/virtualmachinescalesets/virtualmachines/runcommand/action")
+        {
             push_violation(
                 out,
                 "fdai.mon.al-07",
                 MandatoryPriority::High,
                 true,
                 ev,
-                String::from("VM Run Command executed (immediate high-priority alert)"),
-                String::from("VM 원격 실행(runCommand/action)이 발생 즉시 탐지되었습니다."),
+                format!("VM/VMSS remote execution or extension write (`{}`)", ev.operation),
+                format!("VM·VMSS 원격 실행 또는 확장 설치(`{}`)가 발생 즉시 탐지되었습니다.", ev.operation),
                 vec![format!("op={}", ev.operation)],
             );
         }
 
         // AL-08: Microsoft.CognitiveServices/accounts/write (Unapproved subscription or region)
-        if op.contains("microsoft.cognitiveServices/accounts/write")
-            || op.contains("microsoft.cognitiveservices/accounts/write")
-        {
+        if op.contains("microsoft.cognitiveservices/accounts/write") {
             let sub = resolve_sub(ev);
             let sub_ok = !policy.approved_ai_subscriptions.is_empty()
                 && contains_ci(&policy.approved_ai_subscriptions, &sub);
-            let region_ok = !policy.approved_ai_regions.is_empty()
-                && !ev.location.trim().is_empty()
-                && contains_ci(&policy.approved_ai_regions, &ev.location);
+            let loc_empty = ev.location.trim().is_empty();
+            // Avoid FP on routine CI/CD metadata updates to existing approved accounts where Activity Log omits location.
+            let benign_ci_update_missing_loc = loc_empty && !ev.is_new_resource && is_ci && sub_ok;
+            let region_ok = benign_ci_update_missing_loc
+                || (!policy.approved_ai_regions.is_empty()
+                    && !loc_empty
+                    && contains_ci(&policy.approved_ai_regions, &ev.location));
             if !sub_ok || !region_ok {
                 push_violation(
                     out,
@@ -374,8 +718,12 @@ pub fn evaluate_mandatory_activity_log_rules(
                     MandatoryPriority::High,
                     false,
                     ev,
-                    format!("New AOAI/Cognitive Services created in unapproved subscription/region (sub_ok={sub_ok}, region_ok={region_ok})"),
-                    format!("미승인 구독·리전에 신규 AOAI·Cognitive Services 계정이 생성되었습니다 (구독승인={sub_ok}, 리전승인={region_ok})."),
+                    format!(
+                        "New AOAI/Cognitive Services in unapproved subscription/region (sub_ok={sub_ok}, region_ok={region_ok})"
+                    ),
+                    format!(
+                        "미승인 구독·리전에 신규 AOAI·Cognitive Services 계정이 생성되었습니다 (구독승인={sub_ok}, 리전승인={region_ok})."
+                    ),
                     vec![format!("sub={sub}"), format!("location={}", ev.location)],
                 );
             }
@@ -396,27 +744,40 @@ pub fn evaluate_mandatory_activity_log_rules(
                     },
                     false,
                     ev,
-                    format!("New App Service or deployment slot created (is_new={}, slot={slot_name})", ev.is_new_resource),
-                    format!("신규 App Service 또는 배포 슬롯 생성 탐지 (신규={}, 슬롯={slot_name}).", ev.is_new_resource),
-                    vec![format!("slot={slot_name}"), format!("is_restore_slot={is_restore_slot}")],
+                    format!(
+                        "New App Service or deployment slot created (is_new={}, slot={slot_name})",
+                        ev.is_new_resource
+                    ),
+                    format!(
+                        "신규 App Service 또는 배포 슬롯 생성 탐지 (신규={}, 슬롯={slot_name}).",
+                        ev.is_new_resource
+                    ),
+                    vec![
+                        format!("slot={slot_name}"),
+                        format!("is_restore_slot={is_restore_slot}"),
+                    ],
                 );
             }
         }
 
-        // AL-10: Network exposure change (NSG rules, SQL firewall rules, Public IP write)
+        // AL-10: Network exposure change (NSG rules/overwrite, SQL/PG/MySQL FW, PIP, PaaS publicNetworkAccess)
         if op.contains("networksecuritygroups/securityrules/write")
             || op.contains("networksecuritygroups/write")
         {
-            if is_internet_open_nsg(&ev.nsg_source_prefix, &ev.nsg_access) {
+            if let Some(matched_prefix) = is_internet_open_nsg_event(ev) {
                 push_violation(
                     out,
                     "fdai.mon.al-10",
                     MandatoryPriority::High,
                     false,
                     ev,
-                    format!("Internet-exposed NSG allow rule written (source={})", ev.nsg_source_prefix),
-                    format!("인터넷 허용 NSG 규칙이 추가/변경되었습니다 (source={}).", ev.nsg_source_prefix),
-                    vec![format!("source={}", ev.nsg_source_prefix), format!("access={}", ev.nsg_access)],
+                    format!("Inbound internet-exposed NSG allow rule written (source={matched_prefix})"),
+                    format!("인터넷 허용 NSG 인바운드 규칙이 추가·변경되었습니다 (source={matched_prefix})."),
+                    vec![
+                        format!("source={matched_prefix}"),
+                        format!("access={}", ev.nsg_access),
+                        format!("direction={}", ev.nsg_direction),
+                    ],
                 );
             }
         } else if op.contains("firewallrules/write") {
@@ -427,34 +788,79 @@ pub fn evaluate_mandatory_activity_log_rules(
                     MandatoryPriority::High,
                     false,
                     ev,
-                    format!("Internet-exposed SQL firewall rule written ({}..{})", ev.sql_fw_start_ip, ev.sql_fw_end_ip),
-                    format!("인터넷 허용 SQL 방화벽 규칙이 추가되었습니다 ({}..{}).", ev.sql_fw_start_ip, ev.sql_fw_end_ip),
-                    vec![format!("range={}..{}", ev.sql_fw_start_ip, ev.sql_fw_end_ip)],
+                    format!(
+                        "Internet-exposed DB firewall rule written ({}..{})",
+                        ev.sql_fw_start_ip, ev.sql_fw_end_ip
+                    ),
+                    format!(
+                        "인터넷 허용 DB 방화벽 규칙이 추가되었습니다 ({}..{}).",
+                        ev.sql_fw_start_ip, ev.sql_fw_end_ip
+                    ),
+                    vec![
+                        format!("op={}", ev.operation),
+                        format!("range={}..{}", ev.sql_fw_start_ip, ev.sql_fw_end_ip),
+                    ],
                 );
             }
         } else if op.contains("microsoft.network/publicipaddresses/write") {
-            push_violation(
-                out,
-                "fdai.mon.al-10",
-                MandatoryPriority::High,
-                false,
-                ev,
-                String::from("Public IP address created or modified"),
-                String::from("신규 Public IP 생성·변경이 탐지되었습니다."),
-                vec![format!("op={}", ev.operation), format!("is_new={}", ev.is_new_resource)],
-            );
+            // Avoid FP on routine CI/CD tag updates to an existing Public IP; always alert on new PIP or non-CI caller.
+            if ev.is_new_resource || !is_ci {
+                push_violation(
+                    out,
+                    "fdai.mon.al-10",
+                    MandatoryPriority::High,
+                    false,
+                    ev,
+                    String::from("Public IP address created or modified"),
+                    String::from("신규 Public IP 생성 또는 비-CI 변경이 탐지되었습니다."),
+                    vec![
+                        format!("op={}", ev.operation),
+                        format!("is_new={}", ev.is_new_resource),
+                    ],
+                );
+            }
+        } else if is_paas_public_network_resource_write(&op) {
+            let pub_enabled = ev.public_network_access.trim().eq_ignore_ascii_case("enabled");
+            let acl_allow = ev
+                .network_acl_default_action
+                .trim()
+                .eq_ignore_ascii_case("allow");
+            if pub_enabled || acl_allow {
+                push_violation(
+                    out,
+                    "fdai.mon.al-10",
+                    MandatoryPriority::High,
+                    false,
+                    ev,
+                    format!(
+                        "PaaS public network exposure enabled (publicNetworkAccess={}, defaultAction={})",
+                        ev.public_network_access, ev.network_acl_default_action
+                    ),
+                    format!(
+                        "PaaS 퍼블릭 네트워크 노출이 활성화되었습니다 (publicNetworkAccess={}, defaultAction={}).",
+                        ev.public_network_access, ev.network_acl_default_action
+                    ),
+                    vec![
+                        format!("op={}", ev.operation),
+                        format!("public_network_access={}", ev.public_network_access),
+                        format!("network_acl_default_action={}", ev.network_acl_default_action),
+                    ],
+                );
+            }
         }
 
-        // AL-11: Microsoft.Compute/virtualMachines/runCommands/write (Immediate)
-        if op.contains("microsoft.compute/virtualmachines/runcommands/write") {
+        // AL-11: VM & Azure Arc Run Command resource creation (Immediate)
+        if op.contains("microsoft.compute/virtualmachines/runcommands/write")
+            || op.contains("microsoft.hybridcompute/machines/runcommands/write")
+        {
             push_violation(
                 out,
                 "fdai.mon.al-11",
                 MandatoryPriority::Medium,
                 false,
                 ev,
-                String::from("VM Run Command resource created (immediate alert)"),
-                String::from("VM Run Command 리소스 생성(runCommands/write)이 발생 즉시 탐지되었습니다."),
+                format!("VM/Arc Run Command resource created (`{}`)", ev.operation),
+                format!("VM·Azure Arc Run Command 리소스 생성(`{}`)이 발생 즉시 탐지되었습니다.", ev.operation),
                 vec![format!("op={}", ev.operation)],
             );
         }
@@ -487,30 +893,48 @@ pub fn evaluate_mandatory_activity_log_rules(
             );
         }
 
-        // AL-14: Microsoft.Insights/diagnosticSettings/delete (Immediate - defense evasion)
-        if op.contains("microsoft.insights/diagnosticsettings/delete") {
-            push_violation(
-                out,
-                "fdai.mon.al-14",
-                MandatoryPriority::High,
-                true,
-                ev,
-                String::from("Diagnostic settings deleted (potential defense evasion)"),
-                String::from("진단 설정 삭제(diagnosticSettings/delete) — 탐지 회피 시도가 발생 즉시 탐지되었습니다."),
-                vec![format!("op={}", ev.operation)],
-            );
+        // AL-14: Defense evasion — diagnosticSettings, activityLogAlerts, scheduledQueryRules, actionGroups delete/tamper
+        if is_defense_evasion_monitor_op(&op) {
+            let is_delete = op.ends_with("/delete");
+            let disabled = ev.is_enabled_after == Some(false);
+            // Benign CI/CD write that keeps monitoring enabled does not trigger FP; any delete, disable, or non-CI write alerts immediately.
+            let benign_ci_reconcile = !is_delete && is_ci && ev.is_enabled_after == Some(true);
+            if !benign_ci_reconcile {
+                push_violation(
+                    out,
+                    "fdai.mon.al-14",
+                    MandatoryPriority::High,
+                    true,
+                    ev,
+                    format!(
+                        "Monitoring/diagnostic defense evasion detected (`{}`, disabled={disabled})",
+                        ev.operation
+                    ),
+                    format!(
+                        "진단 설정·알람·Action Group 삭제 또는 변조(`{}`) — 탐지 회피 시도가 발생 즉시 탐지되었습니다.",
+                        ev.operation
+                    ),
+                    vec![
+                        format!("op={}", ev.operation),
+                        format!("is_delete={is_delete}"),
+                        format!("is_enabled_after={:?}", ev.is_enabled_after),
+                    ],
+                );
+            }
         }
 
-        // AL-15: Microsoft.Authorization/policyAssignments/delete (Immediate)
-        if op.contains("microsoft.authorization/policyassignments/delete") {
+        // AL-15: Policy assignment deletion & policy exemption creation (Immediate defense evasion)
+        if op.contains("microsoft.authorization/policyassignments/delete")
+            || op.contains("microsoft.authorization/policyexemptions/write")
+        {
             push_violation(
                 out,
                 "fdai.mon.al-15",
                 MandatoryPriority::High,
                 true,
                 ev,
-                String::from("Azure Policy assignment deleted"),
-                String::from("정책 할당 삭제(policyAssignments/delete)가 발생 즉시 탐지되었습니다."),
+                format!("Azure Policy guardrail removed or exempted (`{}`)", ev.operation),
+                format!("정책 할당 삭제 또는 정책 예외 추가(`{}`)가 발생 즉시 탐지되었습니다.", ev.operation),
                 vec![format!("op={}", ev.operation)],
             );
         }
@@ -540,24 +964,28 @@ pub fn evaluate_mandatory_activity_log_rules(
                 true,
                 ev,
                 format!("Defender for Cloud pricing changed to `{}`", ev.pricing_tier),
-                format!("Defender for Cloud 플랜이 Free(또는 미확인 티어 `{}`)로 변경되었습니다.", ev.pricing_tier),
+                format!(
+                    "Defender for Cloud 플랜이 Free(또는 미확인 티어 `{}`)로 변경되었습니다.",
+                    ev.pricing_tier
+                ),
                 vec![format!("pricing_tier={}", ev.pricing_tier)],
             );
         }
 
-        // AL-18: Microsoft.Web/sites/basicPublishingCredentialsPolicies/write (allow=true)
-        if op.contains("microsoft.web/sites/basicpublishingcredentialspolicies/write")
-            && ev.allow_basic_auth.unwrap_or(true)
-        {
+        // AL-18: sites & slots basicPublishingCredentialsPolicies/write (allow=true)
+        if is_basic_auth_policy_op(&op) && ev.allow_basic_auth.unwrap_or(true) {
             push_violation(
                 out,
                 "fdai.mon.al-18",
                 MandatoryPriority::High,
                 true,
                 ev,
-                String::from("App Service SCM/FTP Basic Auth switched to allow=true"),
-                String::from("App Service SCM·FTP Basic Auth가 allow=true로 전환되었습니다."),
-                vec![format!("allow={:?}", ev.allow_basic_auth)],
+                String::from("App Service/slot SCM/FTP Basic Auth switched to allow=true"),
+                String::from("App Service·슬롯 SCM·FTP Basic Auth가 allow=true로 전환되었습니다."),
+                vec![
+                    format!("op={}", ev.operation),
+                    format!("allow={:?}", ev.allow_basic_auth),
+                ],
             );
         }
 
@@ -576,9 +1004,19 @@ pub fn evaluate_mandatory_activity_log_rules(
                     MandatoryPriority::High,
                     false,
                     ev,
-                    format!("AOAI key listed/regenerated (non_allowed={}, new_ip={new_ip}, count_10m={count_10m})", !is_allowed_key),
-                    format!("AOAI 키 조회·재발급 탐지 (비허용={}, 새IP={new_ip}, 10분내={count_10m}회).", !is_allowed_key),
-                    vec![format!("op={}", ev.operation), format!("new_ip={new_ip}"), format!("count_10m={count_10m}")],
+                    format!(
+                        "AOAI key listed/regenerated (non_allowed={}, new_ip={new_ip}, count_10m={count_10m})",
+                        !is_allowed_key
+                    ),
+                    format!(
+                        "AOAI 키 조회·재발급 탐지 (비허용={}, 새IP={new_ip}, 10분내={count_10m}회).",
+                        !is_allowed_key
+                    ),
+                    vec![
+                        format!("op={}", ev.operation),
+                        format!("new_ip={new_ip}"),
+                        format!("count_10m={count_10m}"),
+                    ],
                 );
             }
         }
@@ -589,7 +1027,7 @@ pub fn evaluate_mandatory_activity_log_rules(
             let cap = ev.deployment_capacity.unwrap_or(0);
             let approved = if model_lc.is_empty() {
                 false
-            } else if let Some(&max_cap) = policy.approved_aoai_model_max_capacity.get(&model_lc) {
+            } else if let Some(max_cap) = lookup_ci_u64(&policy.approved_aoai_model_max_capacity, &model_lc) {
                 cap <= max_cap
             } else {
                 false
@@ -601,37 +1039,75 @@ pub fn evaluate_mandatory_activity_log_rules(
                     MandatoryPriority::High,
                     false,
                     ev,
-                    format!("Unapproved AOAI model or capacity deployed (model=`{}`, capacity={cap})", ev.deployment_model),
-                    format!("승인 없는 AOAI 모델·용량 배포가 탐지되었습니다 (모델=`{}`, 용량={cap}).", ev.deployment_model),
-                    vec![format!("model={}", ev.deployment_model), format!("capacity={cap}")],
+                    format!(
+                        "Unapproved AOAI model or capacity deployed (model=`{}`, capacity={cap})",
+                        ev.deployment_model
+                    ),
+                    format!(
+                        "승인 없는 AOAI 모델·용량 배포가 탐지되었습니다 (모델=`{}`, 용량={cap}).",
+                        ev.deployment_model
+                    ),
+                    vec![
+                        format!("model={}", ev.deployment_model),
+                        format!("capacity={cap}"),
+                    ],
                 );
             }
         }
 
-        // AL-21: Microsoft.Storage/storageAccounts/listKeys/action (non-allowed caller)
-        if op.contains("microsoft.storage/storageaccounts/listkeys") && !is_allowed_key {
+        // AL-21: Storage listKeys, listAccountSas, listServiceSas, regenerateKey, & allowSharedKeyAccess=true
+        if is_storage_key_or_sas_op(&op) && !is_allowed_key {
             push_violation(
                 out,
                 "fdai.mon.al-21",
                 MandatoryPriority::Medium,
                 false,
                 ev,
-                String::from("Storage account keys listed by non-allowed caller"),
-                String::from("허용 호출자 외 주체가 Storage 계정 키(listKeys)를 조회했습니다."),
+                format!("Storage account key/SAS operation (`{}`) by non-allowed caller", ev.operation),
+                format!("허용 호출자 외 주체가 Storage 계정 키·SAS 작업(`{}`)을 수행했습니다.", ev.operation),
                 vec![format!("op={}", ev.operation), format!("caller={}", ev.caller)],
+            );
+        } else if op.contains("microsoft.storage/storageaccounts/write")
+            && ev.allow_shared_key_access == Some(true)
+        {
+            push_violation(
+                out,
+                "fdai.mon.al-21",
+                MandatoryPriority::High,
+                false,
+                ev,
+                String::from("Storage account allowSharedKeyAccess switched to true"),
+                String::from("Storage 계정의 공유 키 액세스(allowSharedKeyAccess)가 true로 전환되었습니다."),
+                vec![
+                    format!("op={}", ev.operation),
+                    String::from("allow_shared_key_access=true"),
+                ],
             );
         }
 
-        // EX-03: Correlated listKeys lookup (non-allowed, new IP, 10m repeat, prior RBAC role assignment within 60m)
-        let is_any_key_op = op.contains("listkeys") || op.contains("listpublishingcredentials");
+        // EX-03: Correlated listKeys/SAS lookup (non-allowed, new IP, 10m repeat, 1-hop OR 2-hop prior RBAC within 60m)
+        let is_any_key_op = op.contains("listkeys")
+            || op.contains("listpublishingcredentials")
+            || op.contains("listaccountsas")
+            || op.contains("listservicesas")
+            || op.contains("regeneratekey");
         if is_any_key_op {
             let count_10m = any_listkeys_ts
                 .get(&actor_key)
                 .map_or(1, |v| count_events_in_window(v, ev.timestamp_ms, TEN_MINUTES_MS));
             let repeated = count_10m >= policy.repeat_call_threshold_10m;
-            let prior_rbac = rbac_write_ts
+            let prior_rbac_self = rbac_write_by_actor_ts
                 .get(&actor_key)
                 .is_some_and(|v| count_events_in_window(v, ev.timestamp_ms, ONE_HOUR_MS) > 0);
+            let caller_oid_key = ev.caller_object_id.trim().to_ascii_lowercase();
+            let prior_rbac_2hop = rbac_write_by_target_ts
+                .get(&actor_key)
+                .is_some_and(|v| count_events_in_window(v, ev.timestamp_ms, ONE_HOUR_MS) > 0)
+                || (!caller_oid_key.is_empty()
+                    && rbac_write_by_target_ts
+                        .get(&caller_oid_key)
+                        .is_some_and(|v| count_events_in_window(v, ev.timestamp_ms, ONE_HOUR_MS) > 0));
+            let prior_rbac = prior_rbac_self || prior_rbac_2hop;
             if prior_rbac || (!is_allowed_key && (new_ip || repeated)) {
                 push_violation(
                     out,
@@ -640,13 +1116,14 @@ pub fn evaluate_mandatory_activity_log_rules(
                     false,
                     ev,
                     format!(
-                        "Correlated high-risk key enumeration (prior_rbac={prior_rbac}, new_ip={new_ip}, count_10m={count_10m})"
+                        "Correlated high-risk key enumeration (prior_rbac={prior_rbac}, two_hop={prior_rbac_2hop}, new_ip={new_ip}, count_10m={count_10m})"
                     ),
                     format!(
-                        "상관 List key 조회 이상 탐지 (직전역할할당={prior_rbac}, 새IP={new_ip}, 10분내반복={count_10m}회)."
+                        "상관 List key 조회 이상 탐지 (직전역할할당={prior_rbac}, 2-hop={prior_rbac_2hop}, 새IP={new_ip}, 10분내반복={count_10m}회)."
                     ),
                     vec![
                         format!("prior_rbac_60m={prior_rbac}"),
+                        format!("prior_rbac_2hop={prior_rbac_2hop}"),
                         format!("new_ip={new_ip}"),
                         format!("count_10m={count_10m}"),
                     ],

@@ -164,9 +164,12 @@ pub fn build_service_axum_routes_with_deliberation(
         .merge(llm_budget_lease::build_llm_guardrail_routes(
             llm_budget_lease::shared_llm_guardrail_state(),
         ))
-        .merge(mandatory_monitoring_observer::build_mandatory_monitoring_routes(
-            mandatory_monitoring_observer::MandatoryMonitoringObserverState::from_env(),
-        ))
+        .merge({
+            let mandatory_state =
+                mandatory_monitoring_observer::MandatoryMonitoringObserverState::from_env();
+            mandatory_state.spawn_background_lanes_if_enabled();
+            mandatory_monitoring_observer::build_mandatory_monitoring_routes(mandatory_state)
+        })
         .merge(ontology_catalog_sync::build_ontology_catalog_routes())
         .merge(effect_observation_gateway::build_effect_observation_routes())
         .merge(alert_hil_thor_bridge::build_alert_hil_thor_routes())

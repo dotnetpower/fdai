@@ -5,7 +5,7 @@
 # - Signals route to FDAI RiskGate (`var.risk_gate_action_group_id`), which enforces Human approval
 #   or Standing A3-E authorization + all seven safeguards before invoking this Automation Runbook.
 # - The Automation Account uses Managed Identity only (local auth disabled, public network disabled)
-#   and the PowerShell 7.2 runbook defaults to `DryRun = $true`.
+#   with an opt-in least-privilege Custom RBAC Role (explicitly forbidding `*/delete`) and defaults to `DryRun = $true`.
 
 locals {
   governed_containment_runbook_script = <<-PS1
@@ -21,6 +21,8 @@ locals {
       [Parameter(Mandatory=$true)][string]$IdempotencyKey,
       [Parameter(Mandatory=$true)][string]$TwoPhaseAuditToken,
       [Parameter(Mandatory=$true)][string]$AuthorizationRef,
+      [string]$DeploymentName = "",
+      [int]$MinSafeCapacity = 0,
       [int]$MaxBlastRadius = 5,
       [bool]$DryRun = $true
     )
@@ -32,6 +34,12 @@ locals {
     if ([string]::IsNullOrWhiteSpace($IdempotencyKey) -or [string]::IsNullOrWhiteSpace($TwoPhaseAuditToken)) {
       throw "Missing required FDAI idempotency or two-phase audit token."
     }
+    if ($Action -eq "scale_aoai_deployment_to_zero" -and [string]::IsNullOrWhiteSpace($DeploymentName)) {
+      throw "Explicit DeploymentName parameter is required for scale_aoai_deployment_to_zero."
+    }
+    if ($MinSafeCapacity -lt 0) {
+      throw "MinSafeCapacity must be >= 0."
+    }
 
     Connect-AzAccount -Identity | Out-Null
 
@@ -39,11 +47,12 @@ locals {
     foreach ($rid in $TargetResourceIds) {
       if ($DryRun) {
         $results += [pscustomobject]@{
-          proposalId = $ProposalId
-          action     = $Action
-          resourceId = $rid
-          dryRun     = $true
-          status     = "dry_run_validated"
+          proposalId     = $ProposalId
+          action         = $Action
+          resourceId     = $rid
+          deploymentName = $DeploymentName
+          dryRun         = $true
+          status         = "dry_run_validated"
         }
         continue
       }
@@ -58,7 +67,18 @@ locals {
           Update-AzCognitiveServicesAccount -ResourceGroupName $res.ResourceGroupName -Name $res.Name -PublicNetworkAccess Disabled | Out-Null
         }
         "scale_aoai_deployment_to_zero" {
-          throw "Explicit deployment-name parameter required via FDAI executor binding."
+          $res = Get-AzResource -ResourceId $rid
+          $dep = Get-AzCognitiveServicesAccountDeployment -ResourceGroupName $res.ResourceGroupName -AccountName $res.Name -Name $DeploymentName
+          $sku = New-Object -TypeName Microsoft.Azure.Management.CognitiveServices.Models.Sku -Property @{
+            Name     = $dep.Sku.Name
+            Capacity = $MinSafeCapacity
+          }
+          New-AzCognitiveServicesAccountDeployment `
+            -ResourceGroupName $res.ResourceGroupName `
+            -AccountName $res.Name `
+            -Name $DeploymentName `
+            -Properties $dep.Properties `
+            -Sku $sku | Out-Null
         }
       }
 
@@ -66,6 +86,7 @@ locals {
         proposalId       = $ProposalId
         action           = $Action
         resourceId       = $rid
+        deploymentName   = $DeploymentName
         dryRun           = $false
         authorizationRef = $AuthorizationRef
         idempotencyKey   = $IdempotencyKey
@@ -112,6 +133,70 @@ resource "azurerm_automation_runbook" "cost_containment" {
   })
 }
 
+# P2-4: Least-privilege Custom RBAC Role for Automation Account MI (Stop WebApp + AOAI PublicAccess/Deployment only; Delete explicitly forbidden).
+resource "azurerm_role_definition" "cost_containment_executor" {
+  count       = var.enable_least_privilege_rbac ? 1 : 0
+  name        = "FDAI Cost Spike Containment Executor (${var.name_prefix})"
+  scope       = var.subscription_id
+  description = "Least-privilege role for FDAI EX-06 governed runbook: allows stopping WebApps and disabling AOAI public access or scaling deployments; forbids all deletions."
+
+  permissions {
+    actions = [
+      "Microsoft.Resources/subscriptions/resourceGroups/read",
+      "Microsoft.Web/sites/read",
+      "Microsoft.Web/sites/stop/action",
+      "Microsoft.Web/sites/slots/read",
+      "Microsoft.Web/sites/slots/stop/action",
+      "Microsoft.CognitiveServices/accounts/read",
+      "Microsoft.CognitiveServices/accounts/write",
+      "Microsoft.CognitiveServices/accounts/deployments/read",
+      "Microsoft.CognitiveServices/accounts/deployments/write",
+    ]
+    not_actions = [
+      "*/delete",
+    ]
+  }
+
+  assignable_scopes = [var.subscription_id]
+}
+
+resource "azurerm_role_assignment" "cost_containment_executor" {
+  count              = var.enable_least_privilege_rbac ? 1 : 0
+  scope              = var.subscription_id
+  role_definition_id = azurerm_role_definition.cost_containment_executor[0].role_definition_resource_id
+  principal_id       = azurerm_automation_account.cost_guard.identity[0].principal_id
+  principal_type     = "ServicePrincipal"
+}
+
+# P2-4: Optional Private Endpoint for closed-network Automation Account execution.
+resource "azurerm_private_endpoint" "automation" {
+  count               = var.private_endpoint_subnet_id != "" ? 1 : 0
+  name                = "${var.name_prefix}-aa-pe"
+  location            = var.location
+  resource_group_name = var.resource_group_name
+  subnet_id           = var.private_endpoint_subnet_id
+
+  private_service_connection {
+    name                           = "${var.name_prefix}-aa-psc"
+    private_connection_resource_id = azurerm_automation_account.cost_guard.id
+    subresource_names              = ["Webhook"]
+    is_manual_connection           = false
+  }
+
+  tags = merge(var.tags, {
+    fdai_mandatory_monitoring = "true"
+    fdai_control_key          = "ex-06"
+  })
+}
+
+# P2-4: Optional Hybrid Runbook Worker Group for private-VNet execution.
+resource "azurerm_automation_hybrid_runbook_worker_group" "private" {
+  count                   = var.hybrid_worker_group_name != "" ? 1 : 0
+  name                    = var.hybrid_worker_group_name
+  resource_group_name     = var.resource_group_name
+  automation_account_name = azurerm_automation_account.cost_guard.name
+}
+
 resource "azurerm_monitor_metric_alert" "aoai_short_term_cost_spike" {
   for_each = var.monitored_aoai_resource_ids
 
@@ -134,6 +219,108 @@ resource "azurerm_monitor_metric_alert" "aoai_short_term_cost_spike" {
 
   action {
     action_group_id = var.risk_gate_action_group_id
+  }
+
+  tags = merge(var.tags, {
+    fdai_mandatory_monitoring = "true"
+    fdai_control_key          = "ex-06"
+  })
+}
+
+resource "azurerm_monitor_metric_alert" "aoai_generated_tokens_spike" {
+  for_each = var.monitored_aoai_resource_ids
+
+  name                = "${var.name_prefix}-aoai-gen-surge-${each.key}"
+  resource_group_name = var.resource_group_name
+  scopes              = [each.value]
+  description         = "FDAI EX-06: Short-term AOAI GeneratedTokens surge exceeding threshold; routes to FDAI RiskGate."
+  severity            = 1
+  frequency           = "PT5M"
+  window_size         = "PT15M"
+  auto_mitigate       = true
+
+  criteria {
+    metric_namespace = "Microsoft.CognitiveServices/accounts"
+    metric_name      = "GeneratedTokens"
+    aggregation      = "Total"
+    operator         = "GreaterThan"
+    threshold        = var.aoai_generated_token_spike_threshold_15m
+  }
+
+  action {
+    action_group_id = var.risk_gate_action_group_id
+  }
+
+  tags = merge(var.tags, {
+    fdai_mandatory_monitoring = "true"
+    fdai_control_key          = "ex-06"
+  })
+}
+
+resource "azurerm_monitor_metric_alert" "app_service_plan_cpu_spike" {
+  for_each = var.monitored_app_service_plan_ids
+
+  name                = "${var.name_prefix}-asp-cpu-surge-${each.key}"
+  resource_group_name = var.resource_group_name
+  scopes              = [each.value]
+  description         = "FDAI EX-06: Short-term App Service Plan CPU spike (potential cryptomining or runaway autoscale cost); routes to FDAI RiskGate."
+  severity            = 1
+  frequency           = "PT5M"
+  window_size         = "PT15M"
+  auto_mitigate       = true
+
+  criteria {
+    metric_namespace = "Microsoft.Web/serverfarms"
+    metric_name      = "CpuPercentage"
+    aggregation      = "Average"
+    operator         = "GreaterThan"
+    threshold        = var.app_plan_cpu_spike_threshold_percent
+  }
+
+  action {
+    action_group_id = var.risk_gate_action_group_id
+  }
+
+  tags = merge(var.tags, {
+    fdai_mandatory_monitoring = "true"
+    fdai_control_key          = "ex-06"
+  })
+}
+
+resource "azurerm_monitor_scheduled_query_rules_alert_v2" "log_analytics_ingestion_spike" {
+  count                   = var.log_analytics_workspace_id != "" ? 1 : 0
+  name                    = "${var.name_prefix}-la-ingestion-surge"
+  resource_group_name     = var.resource_group_name
+  location                = var.location
+  evaluation_frequency    = "PT1H"
+  window_duration         = "P1D"
+  scopes                  = [var.log_analytics_workspace_id]
+  severity                = 2
+  display_name            = "FDAI EX-06: Log Analytics Daily Billable Ingestion Spike"
+  description             = "Alerts when daily billable Log Analytics ingestion exceeds threshold (cost-spike guard)."
+  enabled                 = true
+  auto_mitigation_enabled = true
+
+  criteria {
+    query                   = <<-KQL
+      Usage
+      | where TimeGenerated > ago(24h)
+      | where IsBillable == true
+      | summarize BillableGB = sum(Quantity) / 1024.0
+      | where BillableGB >= ${var.log_analytics_daily_gb_threshold}
+    KQL
+    time_aggregation_method = "Count"
+    operator                = "GreaterThan"
+    threshold               = 0
+
+    failing_periods {
+      minimum_failing_periods_to_trigger_alert = 1
+      number_of_evaluation_periods             = 1
+    }
+  }
+
+  action {
+    action_groups = [var.risk_gate_action_group_id]
   }
 
   tags = merge(var.tags, {

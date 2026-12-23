@@ -20,11 +20,16 @@ pub mod activity_log_rules;
 pub mod cost_containment_runbook;
 pub mod periodic_and_extended_rules;
 #[cfg(test)]
+mod hardening_tests;
+#[cfg(test)]
 mod tests;
 
 pub use activity_log_rules::{
-    evaluate_mandatory_activity_log_rules, MandatoryArmEvent, CONTRIBUTOR_ROLE_DEF_GUID,
-    OWNER_ROLE_DEF_GUID,
+    evaluate_mandatory_activity_log_rules, is_internet_open_sql_fw, ipv4_in_cidr,
+    MandatoryArmEvent, AOAI_CONTRIBUTOR_ROLE_DEF_GUID, CONTRIBUTOR_ROLE_DEF_GUID,
+    KEY_VAULT_ADMIN_ROLE_DEF_GUID, OWNER_ROLE_DEF_GUID, RBAC_ADMIN_ROLE_DEF_GUID,
+    STORAGE_KEY_OPERATOR_ROLE_DEF_GUID, USER_ACCESS_ADMIN_ROLE_DEF_GUID,
+    WEBSITE_CONTRIBUTOR_ROLE_DEF_GUID,
 };
 pub use cost_containment_runbook::{
     evaluate_cost_containment_gate, CostContainmentActionKind, CostContainmentAuthorization,
@@ -33,10 +38,11 @@ pub use cost_containment_runbook::{
 };
 pub use periodic_and_extended_rules::{
     evaluate_extended_controls, evaluate_periodic_controls, is_suspicious_i5_filename,
-    AoaiUsageWindowSample, AppDeploymentEvent, AppServiceConfigDriftSample,
-    AppServiceTrafficSample, CostUsageSpikeSample, DefenderPlanPosture, EgressFlowSample,
+    is_suspicious_i5_filename_with_options, AoaiUsageWindowSample, AppDeploymentEvent,
+    AppServiceConfigDriftSample, AppServiceTrafficSample, CostUsageSpikeSample,
+    DefenderPlanPosture, EgressFlowSample, EntraCaPolicyAuditEvent, EntraRiskEventSample,
     EntraSpAuditEvent, InfraDriftDelta, KeyVaultAccessSample, KuduArtifactProbeSnapshot,
-    SpSignInSample,
+    SpSignInSample, TelemetryTableHealth,
 };
 
 pub const MANDATORY_CONTROL_COUNT: usize = 35;
@@ -107,13 +113,19 @@ pub struct MandatoryControlFinding {
 
 /// Customer-agnostic externalized policy for evaluating the 35 mandatory controls.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct MandatoryMonitoringPolicy {
     /// Approved CI/CD deployment pipeline service principal IDs / UPNs (case-insensitive).
     pub cicd_principals: Vec<String>,
     /// Allowed callers for credential/config/key lookups (case-insensitive).
     pub allowed_key_callers: Vec<String>,
+    /// Allowed read-only security observer principals (e.g. FDAI weekly `appsettings/list` scanner)
+    /// exempt from `al-03` repeat self-alerting when calling from a known IP.
+    pub allowed_observer_principals: Vec<String>,
     /// Allowed callers for RBAC role assignments during KST business hours.
     pub allowed_rbac_callers: Vec<String>,
+    /// Optional additional custom privileged role GUIDs or names for `al-06`.
+    pub extra_privileged_role_definitions: Vec<String>,
     /// Approved Azure subscription IDs for AOAI / Cognitive Services creation.
     pub approved_ai_subscriptions: Vec<String>,
     /// Approved Azure regions for AOAI / Cognitive Services creation (e.g. `koreacentral`).
@@ -126,14 +138,24 @@ pub struct MandatoryMonitoringPolicy {
     pub approved_webjobs: Vec<String>,
     /// Allowed outbound internet destinations (FQDN suffixes or IPs, lowercased).
     pub allowed_egress_destinations: Vec<String>,
+    /// Allowed outbound IPv4 CIDRs (e.g. `10.0.0.0/8`, `20.0.0.0/8`) for VNet Flow Log filtering.
+    pub allowed_egress_cidrs: Vec<String>,
     /// Large outbound transfer threshold in bytes per observation window.
     pub egress_high_volume_bytes: u64,
     /// Known baseline IPs per actor (lowercased actor -> set of observed IPs over 14 days).
     pub known_ips_by_actor: BTreeMap<String, BTreeSet<String>>,
     /// Known baseline callers per Key Vault resource ID (lowercased).
     pub known_kv_callers: BTreeMap<String, BTreeSet<String>>,
+    /// Known safe platform/service callers exempt from `ex-09` new-caller alerts (still subject to mass-read).
+    pub allowed_kv_service_callers: Vec<String>,
     /// Known baseline IPs per AOAI resource ID (lowercased).
     pub known_aoai_ips: BTreeMap<String, BTreeSet<String>>,
+    /// Known baseline caller identities (OID/SP) per AOAI resource ID for Private Endpoint deployments.
+    pub known_aoai_callers: BTreeMap<String, BTreeSet<String>>,
+    /// Designated Break-Glass emergency UPNs separated into highest-priority alerts on `ex-02`.
+    pub break_glass_accounts: Vec<String>,
+    /// Known Azure/corporate IPv4 CIDRs considered internal for `ex-08` warmup external-IP checks.
+    pub azure_internal_ip_cidrs: Vec<String>,
     /// KST off-hours start/end hour `[start, end)` — default `[0, 6)` (00:00..06:00 KST).
     pub kst_off_hours_start: u8,
     pub kst_off_hours_end: u8,
@@ -144,18 +166,46 @@ pub struct MandatoryMonitoringPolicy {
     pub baseline_min_days: u16,
     /// Off-hours spike multiplier scaled by 100 (default 300 = 3.00x).
     pub off_hours_spike_multiplier_x100: u32,
+    /// Zero-baseline absolute floor for off-hours `BytesSent` per 15m window (default 10 MiB).
+    pub off_hours_bytes_sent_zero_floor: u64,
+    /// Minimum non-zero signal floor for `BytesSent` to suppress tiny healthcheck jitter FPs (default 1 KiB).
+    pub off_hours_bytes_sent_min_signal: u64,
+    /// Zero-baseline absolute floor for off-hours `CpuTime` in ms per 15m window (default 30,000 ms).
+    pub off_hours_cpu_time_zero_floor_ms: u64,
+    /// Minimum non-zero signal floor for `CpuTime` in ms to suppress micro-jitter FPs (default 500 ms).
+    pub off_hours_cpu_time_min_signal_ms: u64,
+    /// Zero-baseline absolute floor for off-hours `AppConnections` per 15m window (default 20).
+    pub off_hours_connections_zero_floor: u64,
+    /// Minimum non-zero signal floor for `AppConnections` to suppress 1->3 jitter FPs (default 5).
+    pub off_hours_connections_min_signal: u64,
     /// Repetition threshold within 10 minutes for `config/list`, `host/listkeys`, `listKeys`.
     pub repeat_call_threshold_10m: usize,
-    /// Key Vault mass secret read threshold within one window.
+    /// Repeated `Failed`/`Denied` high-risk recon threshold within 10 minutes (default 3).
+    pub failed_recon_threshold_10m: usize,
+    /// Key Vault mass secret/key/cert read threshold within one window.
     pub kv_mass_read_threshold: u64,
     /// AOAI 401/429 error burst threshold within one window.
     pub aoai_error_burst_threshold: u64,
     /// AOAI token spike multiplier scaled by 100 (default 300 = 3.00x baseline).
     pub aoai_spike_multiplier_x100: u32,
+    /// Zero-baseline floor for AOAI token surge per window (default 50,000 tokens).
+    pub aoai_tokens_zero_floor: u64,
+    /// Minimum non-zero signal floor for AOAI token spike to suppress tiny test FPs (default 1,000 tokens).
+    pub aoai_tokens_min_signal: u64,
+    /// Zero-baseline floor for AOAI request surge per window (default 50 requests).
+    pub aoai_requests_zero_floor: u64,
+    /// Minimum non-zero signal floor for AOAI request spike (default 10 requests).
+    pub aoai_requests_min_signal: u64,
     /// Whether optional Kudu VFS/WebJobs/Process/Trace probing is enabled (Opt-in, default false).
     pub enable_kudu_artifact_probe: bool,
+    /// Whether `^i[0-9a-z]{5}\b` filename matching is case-insensitive (default false for exact spec).
+    pub i5_filename_case_insensitive: bool,
     /// Required Defender for Cloud resource types (default: AppServices, Arm, StorageAccounts, KeyVaults, AI).
     pub required_defender_plans: Vec<String>,
+    /// Required Log Analytics tables monitored for 24h telemetry silence (`Abstained`).
+    pub required_telemetry_tables: Vec<String>,
+    /// Deduplication window in ms to prevent over-alerting storms on identical `(control_id, target, actor)`.
+    pub dedup_window_ms: i64,
 }
 
 impl Default for MandatoryMonitoringPolicy {
@@ -163,28 +213,51 @@ impl Default for MandatoryMonitoringPolicy {
         Self {
             cicd_principals: Vec::new(),
             allowed_key_callers: Vec::new(),
+            allowed_observer_principals: Vec::new(),
             allowed_rbac_callers: Vec::new(),
+            extra_privileged_role_definitions: Vec::new(),
             approved_ai_subscriptions: Vec::new(),
             approved_ai_regions: Vec::new(),
             approved_aoai_model_max_capacity: BTreeMap::new(),
             approved_slot_names: Vec::new(),
             approved_webjobs: Vec::new(),
             allowed_egress_destinations: Vec::new(),
+            allowed_egress_cidrs: Vec::new(),
             egress_high_volume_bytes: 500 * 1024 * 1024, // 500 MiB default window bound
             known_ips_by_actor: BTreeMap::new(),
             known_kv_callers: BTreeMap::new(),
+            allowed_kv_service_callers: Vec::new(),
             known_aoai_ips: BTreeMap::new(),
+            known_aoai_callers: BTreeMap::new(),
+            break_glass_accounts: Vec::new(),
+            azure_internal_ip_cidrs: vec![
+                String::from("10.0.0.0/8"),
+                String::from("172.16.0.0/12"),
+                String::from("192.168.0.0/16"),
+            ],
             kst_off_hours_start: 0,
             kst_off_hours_end: 6,
             kst_business_hours_start: 9,
             kst_business_hours_end: 18,
             baseline_min_days: DEFAULT_BASELINE_MIN_DAYS,
             off_hours_spike_multiplier_x100: DEFAULT_OFF_HOURS_SPIKE_MULTIPLIER_X100,
+            off_hours_bytes_sent_zero_floor: 10 * 1024 * 1024,
+            off_hours_bytes_sent_min_signal: 1_024,
+            off_hours_cpu_time_zero_floor_ms: 30_000,
+            off_hours_cpu_time_min_signal_ms: 500,
+            off_hours_connections_zero_floor: 20,
+            off_hours_connections_min_signal: 5,
             repeat_call_threshold_10m: 3,
+            failed_recon_threshold_10m: 3,
             kv_mass_read_threshold: 25,
             aoai_error_burst_threshold: 20,
             aoai_spike_multiplier_x100: 300,
+            aoai_tokens_zero_floor: 50_000,
+            aoai_tokens_min_signal: 1_000,
+            aoai_requests_zero_floor: 50,
+            aoai_requests_min_signal: 10,
             enable_kudu_artifact_probe: false,
+            i5_filename_case_insensitive: false,
             required_defender_plans: vec![
                 String::from("AppServices"),
                 String::from("Arm"),
@@ -192,6 +265,17 @@ impl Default for MandatoryMonitoringPolicy {
                 String::from("KeyVaults"),
                 String::from("AI"),
             ],
+            required_telemetry_tables: vec![
+                String::from("AzureActivity"),
+                String::from("AppServiceHTTPLogs"),
+                String::from("AppServiceAuditLogs"),
+                String::from("AzureMetrics"),
+                String::from("SigninLogs"),
+                String::from("AuditLogs"),
+                String::from("AADServicePrincipalSignInLogs"),
+                String::from("AzureDiagnostics"),
+            ],
+            dedup_window_ms: TEN_MINUTES_MS,
         }
     }
 }
@@ -207,6 +291,8 @@ pub struct MandatoryMonitoringInput {
     pub weekly_app_config_samples: Vec<AppServiceConfigDriftSample>,
     pub kudu_artifact_snapshots: Vec<KuduArtifactProbeSnapshot>,
     pub entra_signins: Vec<super::entra_signin_detector::EntraSignInRecord>,
+    pub entra_risk_events: Vec<EntraRiskEventSample>,
+    pub entra_ca_policy_events: Vec<EntraCaPolicyAuditEvent>,
     pub sp_audit_events: Vec<EntraSpAuditEvent>,
     pub sp_signin_samples: Vec<SpSignInSample>,
     pub kv_access_samples: Vec<KeyVaultAccessSample>,
@@ -214,6 +300,7 @@ pub struct MandatoryMonitoringInput {
     pub egress_flow_samples: Vec<EgressFlowSample>,
     pub cost_usage_spikes: Vec<CostUsageSpikeSample>,
     pub defender_postures: Vec<DefenderPlanPosture>,
+    pub telemetry_table_health: Vec<TelemetryTableHealth>,
 }
 
 /// Aggregated deterministic evaluation report across all 35 controls.
@@ -223,6 +310,8 @@ pub struct MandatoryMonitoringReport {
     pub total_controls_registered: usize,
     pub violated_count: usize,
     pub abstained_count: usize,
+    #[serde(default)]
+    pub suppressed_duplicate_count: usize,
     pub high_priority_teams_sms_count: usize,
     pub medium_priority_teams_count: usize,
     pub weekly_drift_noncompliant_apps: Vec<String>,
@@ -245,8 +334,12 @@ pub fn evaluate_mandatory_monitoring(
     // Section 2 (3 periodic execution/query controls)
     evaluate_periodic_controls(input, policy, &mut findings, &mut weekly_drift_apps);
 
-    // Section 3 (remaining Identity, Network, Cost, Defender controls)
+    // Section 3 (remaining Identity, Network, Cost, Defender, Telemetry health controls)
     evaluate_extended_controls(input, policy, &mut findings);
+
+    // Deterministic anti-over-alerting deduplication within policy.dedup_window_ms.
+    let (mut findings, suppressed_duplicate_count) =
+        deduplicate_findings(findings, policy.dedup_window_ms);
 
     // Section 3 #5: Real-time High-priority Teams/SMS routing verification summary
     let high_al_hits: Vec<String> = findings
@@ -332,12 +425,73 @@ pub fn evaluate_mandatory_monitoring(
         total_controls_registered: MANDATORY_CONTROL_COUNT,
         violated_count,
         abstained_count,
+        suppressed_duplicate_count,
         high_priority_teams_sms_count,
         medium_priority_teams_count,
         weekly_drift_noncompliant_apps: weekly_drift_apps.into_iter().collect(),
         findings,
         control_statuses,
     }
+}
+
+/// Consolidates repeated identical `(control_id, status, target_resource, actor)` findings within
+/// `dedup_window_ms` so bursty telemetry never creates alert storms (over-alerting) while preserving
+/// highest priority/severity and recording `suppressed_duplicates=N` in evidence.
+fn deduplicate_findings(
+    findings: Vec<MandatoryControlFinding>,
+    dedup_window_ms: i64,
+) -> (Vec<MandatoryControlFinding>, usize) {
+    if dedup_window_ms <= 0 || findings.len() <= 1 {
+        return (findings, 0);
+    }
+    let mut out: Vec<MandatoryControlFinding> = Vec::with_capacity(findings.len());
+    let mut index_by_key: BTreeMap<(String, MandatoryEvaluationStatus, String, String), Vec<usize>> =
+        BTreeMap::new();
+    let mut dup_counts: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut total_suppressed = 0_usize;
+
+    for finding in findings {
+        let key = (
+            finding.control_id.clone(),
+            finding.status,
+            finding.target_resource.trim().to_ascii_lowercase(),
+            finding.actor.trim().to_ascii_lowercase(),
+        );
+        let merged_idx = index_by_key.get(&key).and_then(|indices| {
+            indices.iter().copied().find(|&idx| {
+                let prev_ts = out[idx].event_time_ms;
+                finding.event_time_ms.abs_diff(prev_ts) <= dedup_window_ms as u64
+            })
+        });
+        if let Some(idx) = merged_idx {
+            total_suppressed += 1;
+            *dup_counts.entry(idx).or_insert(0) += 1;
+            // Preserve the highest priority / direct SMS escalation and newest timestamp.
+            if finding.priority < out[idx].priority {
+                out[idx].priority = finding.priority;
+                out[idx].severity = finding.severity;
+                out[idx].channel = finding.channel;
+            }
+            if finding.direct_azure_alert_sms {
+                out[idx].direct_azure_alert_sms = true;
+            }
+            if finding.event_time_ms > out[idx].event_time_ms {
+                out[idx].event_time_ms = finding.event_time_ms;
+            }
+        } else {
+            let idx = out.len();
+            out.push(finding);
+            index_by_key.entry(key).or_default().push(idx);
+        }
+    }
+
+    for (idx, count) in dup_counts {
+        out[idx]
+            .evidence
+            .push(format!("suppressed_duplicates={count}"));
+    }
+
+    (out, total_suppressed)
 }
 
 /// Returns the canonical 35 mandatory control IDs in deterministic order.
@@ -388,17 +542,47 @@ pub(crate) fn contains_ci(list: &[String], needle: &str) -> bool {
     list.iter().any(|item| item.trim().eq_ignore_ascii_case(n))
 }
 
+pub(crate) fn lookup_ci_set<'a>(
+    map: &'a BTreeMap<String, BTreeSet<String>>,
+    key: &str,
+) -> Option<&'a BTreeSet<String>> {
+    let k = key.trim();
+    if k.is_empty() {
+        return None;
+    }
+    let lower = k.to_ascii_lowercase();
+    if let Some(found) = map.get(&lower) {
+        return Some(found);
+    }
+    map.iter()
+        .find(|(mk, _)| mk.trim().eq_ignore_ascii_case(k))
+        .map(|(_, v)| v)
+}
+
+pub(crate) fn lookup_ci_u64(map: &BTreeMap<String, u64>, key: &str) -> Option<u64> {
+    let k = key.trim();
+    if k.is_empty() {
+        return None;
+    }
+    let lower = k.to_ascii_lowercase();
+    if let Some(&v) = map.get(&lower) {
+        return Some(v);
+    }
+    map.iter()
+        .find(|(mk, _)| mk.trim().eq_ignore_ascii_case(k))
+        .map(|(_, &v)| v)
+}
+
 pub(crate) fn is_new_ip_for_actor(
     policy: &MandatoryMonitoringPolicy,
     actor: &str,
     ip: &str,
 ) -> bool {
     let ip_trim = ip.trim();
-    if ip_trim.is_empty() {
+    if ip_trim.is_empty() || ip_trim == "0.0.0.0" || ip_trim == "::" {
         return false;
     }
-    let key = actor.trim().to_ascii_lowercase();
-    match policy.known_ips_by_actor.get(&key) {
+    match lookup_ci_set(&policy.known_ips_by_actor, actor) {
         Some(known) => !known.iter().any(|k| k.eq_ignore_ascii_case(ip_trim)),
         None => !policy.known_ips_by_actor.is_empty(),
     }

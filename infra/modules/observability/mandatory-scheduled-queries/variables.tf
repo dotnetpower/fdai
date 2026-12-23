@@ -35,26 +35,62 @@ variable "cicd_caller_allowlist" {
   default     = []
 }
 
+variable "allowed_kv_caller_oids" {
+  description = "Approved Key Vault service/platform caller OIDs excluded from ex-09 new-caller alerts (still subject to mass-read)."
+  type        = list(string)
+  default     = []
+}
+
+variable "known_stopped_app_resource_ids" {
+  description = "Optional ARG-synced list of long-stopped App Service / slot ARM resource IDs (>90d stopped) included in PQ-01a."
+  type        = list(string)
+  default     = []
+}
+
 variable "allowed_egress_domains" {
-  description = "Approved outbound FQDN suffixes for Azure Firewall egress checks."
+  description = "Approved outbound FQDN suffixes for Azure Firewall & DNS egress checks."
   type        = list(string)
   default     = ["azure.com", "microsoft.com", "windows.net"]
 }
 
+variable "allowed_egress_cidrs" {
+  description = "Approved outbound IPv4 CIDRs for VNet Flow Log (NTANetAnalytics) external destination filtering."
+  type        = list(string)
+  default     = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
+}
+
 variable "off_hours_spike_multiplier" {
-  description = "Initial dynamic multiplier for 00:00-06:00 KST App Service BytesSent/CpuTime/AppConnections vs 14d same-hour average."
+  description = "Initial dynamic multiplier for 00:00-06:00 KST App Service BytesSent/CpuTime/AppConnections vs 14d same-hour 15m bucket average."
   type        = number
   default     = 3.0
 }
 
+variable "off_hours_bytes_sent_floor" {
+  description = "Absolute 15-minute BytesSent floor (bytes) for zero-baseline off-hours surge detection (default 10 MiB)."
+  type        = number
+  default     = 10485760
+}
+
+variable "off_hours_cpu_time_floor_secs" {
+  description = "Absolute 15-minute CpuTime floor (seconds) for zero-baseline off-hours surge detection."
+  type        = number
+  default     = 30
+}
+
+variable "off_hours_connections_floor" {
+  description = "Absolute 15-minute AppConnections floor for zero-baseline off-hours surge detection."
+  type        = number
+  default     = 20
+}
+
 variable "egress_high_volume_bytes" {
-  description = "Outbound byte threshold per 15-minute window for VNet Flow Log large-transfer alerting."
+  description = "Outbound byte threshold per 15-minute window for VNet Flow Log and NAT Gateway large-transfer alerting."
   type        = number
   default     = 524288000 # 500 MiB
 }
 
 variable "kv_mass_secret_read_threshold" {
-  description = "Key Vault secret read count threshold per 15-minute window."
+  description = "Key Vault secret/key/cert read count threshold per 15-minute window."
   type        = number
   default     = 25
 }
@@ -63,6 +99,18 @@ variable "aoai_error_burst_threshold" {
   description = "Combined HTTP 401/429 error burst threshold per 15-minute window for AOAI diagnostics."
   type        = number
   default     = 20
+}
+
+variable "failed_recon_threshold_10m" {
+  description = "Threshold for repeated Failed/Denied high-risk ARM reconnaissance attempts within 10 minutes."
+  type        = number
+  default     = 3
+}
+
+variable "break_glass_upns" {
+  description = "Designated Break-Glass emergency UPNs monitored with highest priority in EX-02."
+  type        = list(string)
+  default     = []
 }
 
 variable "aoai_resource_ids" {

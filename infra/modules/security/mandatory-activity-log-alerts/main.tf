@@ -1,10 +1,12 @@
-# Subscription-wide Mandatory Activity Log Alerts (Table 1: 21 items / 28 ARM operations).
+# Subscription-wide Mandatory Activity Log Alerts (Table 1: 21 controls / 48 hardened ARM operations).
 #
-# Routing contract (approved design):
-# - Unconditional High-priority (#7, #12, #14, #15, #17, #18): direct Teams + SMS (critical_action_group_id)
-# - Contextual High-priority (#1, #2, #4, #6, #8, #10, #19, #20): FDAI webhook filter first
-#   (optionally direct Teams + SMS when var.direct_sms_for_contextual_high = true)
-# - Medium-priority (#3, #5, #9, #11, #13, #16, #21): medium_action_group_id (Teams + FDAI webhook)
+# Routing contract (approved design + Wave 2 bypass closures):
+# - Unconditional High-priority (#7/extensions/VMSS, #12, #14/defense-evasion, #15/exemptions, #17, #18/slots):
+#   direct Teams + SMS (critical_action_group_id)
+# - Contextual High-priority (#1/slots, #2/slots, #4/slots, #6, #8, #10/NSG/SQL/PG/MySQL/PIP, #19, #20):
+#   FDAI webhook filter first (optionally direct Teams + SMS when var.direct_sms_for_contextual_high = true)
+# - Medium-priority (#3/slots, #5/slots, #9/slots, #11/Arc, #13, #16, #21/SAS/regenerateKey):
+#   medium_action_group_id (Teams + FDAI webhook)
 
 locals {
   mandatory_activity_log_rules = {
@@ -14,17 +16,35 @@ locals {
       direct_sms  = false
       description = "FDAI AL-01 [High]: App Service publish profile downloaded (verify non-CI/CD caller)."
     }
+    "al-01b-slots-publishxml" = {
+      operation   = "Microsoft.Web/sites/slots/publishxml/action"
+      priority    = "high"
+      direct_sms  = false
+      description = "FDAI AL-01b [High]: App Service deployment slot publish profile downloaded."
+    }
     "al-02-listpublishingcredentials" = {
       operation   = "Microsoft.Web/sites/listpublishingcredentials/action"
       priority    = "high"
       direct_sms  = false
       description = "FDAI AL-02 [High]: App Service publishing credentials listed (verify allowed caller)."
     }
+    "al-02b-slots-listpublishingcredentials" = {
+      operation   = "Microsoft.Web/sites/slots/listpublishingcredentials/action"
+      priority    = "high"
+      direct_sms  = false
+      description = "FDAI AL-02b [High]: App Service deployment slot publishing credentials listed."
+    }
     "al-03-config-list" = {
       operation   = "Microsoft.Web/sites/config/list/action"
       priority    = "medium"
       direct_sms  = false
       description = "FDAI AL-03 [Medium]: App Service configuration/settings listed."
+    }
+    "al-03b-slots-config-list" = {
+      operation   = "Microsoft.Web/sites/slots/config/list/action"
+      priority    = "medium"
+      direct_sms  = false
+      description = "FDAI AL-03b [Medium]: App Service deployment slot configuration/settings listed."
     }
     "al-04-func-host-listkeys" = {
       operation   = "Microsoft.Web/sites/host/listkeys/action"
@@ -38,23 +58,53 @@ locals {
       direct_sms  = false
       description = "FDAI AL-04b [High]: Azure Functions default host keys listed."
     }
+    "al-04c-slots-func-host-listkeys" = {
+      operation   = "Microsoft.Web/sites/slots/host/listkeys/action"
+      priority    = "high"
+      direct_sms  = false
+      description = "FDAI AL-04c [High]: Azure Functions deployment slot host keys listed."
+    }
+    "al-04d-slots-func-host-default-listkeys" = {
+      operation   = "Microsoft.Web/sites/slots/host/default/listkeys/action"
+      priority    = "high"
+      direct_sms  = false
+      description = "FDAI AL-04d [High]: Azure Functions deployment slot default host keys listed."
+    }
     "al-05-sites-start" = {
       operation   = "Microsoft.Web/sites/start/action"
       priority    = "medium"
       direct_sms  = false
       description = "FDAI AL-05 [Medium]: App Service started (evaluate Stopped state & 00:00-06:00 KST)."
     }
+    "al-05b-slots-start" = {
+      operation   = "Microsoft.Web/sites/slots/start/action"
+      priority    = "medium"
+      direct_sms  = false
+      description = "FDAI AL-05b [Medium]: App Service deployment slot started."
+    }
     "al-06-role-assignments-write" = {
       operation   = "Microsoft.Authorization/roleAssignments/write"
       priority    = "high"
       direct_sms  = false
-      description = "FDAI AL-06 [High]: RBAC role assignment created/updated (Owner/Contributor or off-hours/non-allowed caller)."
+      description = "FDAI AL-06 [High]: RBAC role assignment created/updated (privileged roles or off-hours/non-allowed caller)."
     }
     "al-07-vm-runcommand-action" = {
       operation   = "Microsoft.Compute/virtualMachines/runCommand/action"
       priority    = "high"
       direct_sms  = true
       description = "FDAI AL-07 [High/Immediate]: VM Run Command executed."
+    }
+    "al-07b-vm-extensions-write" = {
+      operation   = "Microsoft.Compute/virtualMachines/extensions/write"
+      priority    = "high"
+      direct_sms  = true
+      description = "FDAI AL-07b [High/Immediate]: VM Extension (e.g. CustomScriptExtension) written."
+    }
+    "al-07c-vmss-runcommand-action" = {
+      operation   = "Microsoft.Compute/virtualMachineScaleSets/virtualMachines/runCommand/action"
+      priority    = "high"
+      direct_sms  = true
+      description = "FDAI AL-07c [High/Immediate]: VMSS instance Run Command executed."
     }
     "al-08-aoai-account-write" = {
       operation   = "Microsoft.CognitiveServices/accounts/write"
@@ -84,7 +134,7 @@ locals {
       operation   = "Microsoft.Sql/servers/firewallRules/write"
       priority    = "high"
       direct_sms  = false
-      description = "FDAI AL-10b [High]: Azure SQL firewall rule written (check 0.0.0.0/0..255.255.255.255)."
+      description = "FDAI AL-10b [High]: Azure SQL firewall rule written (check wide internet ranges)."
     }
     "al-10c-pg-firewall-write" = {
       operation   = "Microsoft.DBforPostgreSQL/flexibleServers/firewallRules/write"
@@ -98,11 +148,29 @@ locals {
       direct_sms  = false
       description = "FDAI AL-10d [High]: Public IP address created or modified."
     }
+    "al-10e-nsg-write" = {
+      operation   = "Microsoft.Network/networkSecurityGroups/write"
+      priority    = "high"
+      direct_sms  = false
+      description = "FDAI AL-10e [High]: Full NSG resource written/overwritten."
+    }
+    "al-10f-mysql-firewall-write" = {
+      operation   = "Microsoft.DBforMySQL/flexibleServers/firewallRules/write"
+      priority    = "high"
+      direct_sms  = false
+      description = "FDAI AL-10f [High]: MySQL flexible server firewall rule written."
+    }
     "al-11-vm-runcommands-write" = {
       operation   = "Microsoft.Compute/virtualMachines/runCommands/write"
       priority    = "medium"
       direct_sms  = false
       description = "FDAI AL-11 [Medium/Immediate]: VM Run Command resource created."
+    }
+    "al-11b-arc-runcommands-write" = {
+      operation   = "Microsoft.HybridCompute/machines/runCommands/write"
+      priority    = "medium"
+      direct_sms  = false
+      description = "FDAI AL-11b [Medium/Immediate]: Azure Arc machine Run Command resource created."
     }
     "al-12-elevate-access" = {
       operation   = "Microsoft.Authorization/elevateAccess/action"
@@ -122,11 +190,59 @@ locals {
       direct_sms  = true
       description = "FDAI AL-14 [High/Immediate]: Diagnostic settings deleted (defense evasion attempt)."
     }
+    "al-14b-diagnostic-settings-write" = {
+      operation   = "Microsoft.Insights/diagnosticSettings/write"
+      priority    = "high"
+      direct_sms  = false
+      description = "FDAI AL-14b [High]: Diagnostic settings modified/disabled (FDAI webhook filters benign CI/CD reconcile)."
+    }
+    "al-14c-activity-log-alerts-delete" = {
+      operation   = "Microsoft.Insights/activityLogAlerts/delete"
+      priority    = "high"
+      direct_sms  = true
+      description = "FDAI AL-14c [High/Immediate]: Activity Log Alert rule deleted (defense evasion)."
+    }
+    "al-14d-activity-log-alerts-write" = {
+      operation   = "Microsoft.Insights/activityLogAlerts/write"
+      priority    = "high"
+      direct_sms  = false
+      description = "FDAI AL-14d [High]: Activity Log Alert rule modified/disabled (FDAI webhook filters benign CI/CD reconcile)."
+    }
+    "al-14e-scheduled-query-rules-delete" = {
+      operation   = "Microsoft.Insights/scheduledQueryRules/delete"
+      priority    = "high"
+      direct_sms  = true
+      description = "FDAI AL-14e [High/Immediate]: Scheduled Query Rule deleted (defense evasion)."
+    }
+    "al-14f-scheduled-query-rules-write" = {
+      operation   = "Microsoft.Insights/scheduledQueryRules/write"
+      priority    = "high"
+      direct_sms  = false
+      description = "FDAI AL-14f [High]: Scheduled Query Rule modified/disabled (FDAI webhook filters benign CI/CD reconcile)."
+    }
+    "al-14g-action-groups-delete" = {
+      operation   = "Microsoft.Insights/actionGroups/delete"
+      priority    = "high"
+      direct_sms  = true
+      description = "FDAI AL-14g [High/Immediate]: Action Group deleted (alert channel blinding)."
+    }
+    "al-14h-action-groups-write" = {
+      operation   = "Microsoft.Insights/actionGroups/write"
+      priority    = "high"
+      direct_sms  = false
+      description = "FDAI AL-14h [High]: Action Group modified (FDAI webhook filters benign CI/CD reconcile)."
+    }
     "al-15-policy-assignments-delete" = {
       operation   = "Microsoft.Authorization/policyAssignments/delete"
       priority    = "high"
       direct_sms  = true
       description = "FDAI AL-15 [High/Immediate]: Azure Policy assignment deleted."
+    }
+    "al-15b-policy-exemptions-write" = {
+      operation   = "Microsoft.Authorization/policyExemptions/write"
+      priority    = "high"
+      direct_sms  = true
+      description = "FDAI AL-15b [High/Immediate]: Azure Policy exemption created (guardrail bypass)."
     }
     "al-16-locks-delete" = {
       operation   = "Microsoft.Authorization/locks/delete"
@@ -145,6 +261,12 @@ locals {
       priority    = "high"
       direct_sms  = true
       description = "FDAI AL-18 [High/Immediate]: App Service SCM/FTP Basic Auth policy modified (check allow=true)."
+    }
+    "al-18b-slots-basic-publishing-creds-write" = {
+      operation   = "Microsoft.Web/sites/slots/basicPublishingCredentialsPolicies/write"
+      priority    = "high"
+      direct_sms  = true
+      description = "FDAI AL-18b [High/Immediate]: App Service slot SCM/FTP Basic Auth policy modified."
     }
     "al-19a-aoai-listkeys" = {
       operation   = "Microsoft.CognitiveServices/accounts/listKeys/action"
@@ -169,6 +291,24 @@ locals {
       priority    = "medium"
       direct_sms  = false
       description = "FDAI AL-21 [Medium]: Storage account keys listed."
+    }
+    "al-21b-storage-list-account-sas" = {
+      operation   = "Microsoft.Storage/storageAccounts/listAccountSas/action"
+      priority    = "medium"
+      direct_sms  = false
+      description = "FDAI AL-21b [Medium]: Storage account SAS token generated."
+    }
+    "al-21c-storage-list-service-sas" = {
+      operation   = "Microsoft.Storage/storageAccounts/listServiceSas/action"
+      priority    = "medium"
+      direct_sms  = false
+      description = "FDAI AL-21c [Medium]: Storage service SAS token generated."
+    }
+    "al-21d-storage-regenerate-key" = {
+      operation   = "Microsoft.Storage/storageAccounts/regenerateKey/action"
+      priority    = "medium"
+      direct_sms  = false
+      description = "FDAI AL-21d [Medium]: Storage account access key regenerated."
     }
   }
 }

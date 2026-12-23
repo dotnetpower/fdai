@@ -128,6 +128,7 @@ async fn observer_state_tracks_consecutive_arg_generations_and_evaluates_pq02() 
     };
     let state = MandatoryMonitoringObserverState::new(MandatoryMonitoringObserverConfig {
         enabled: true,
+        scheduler_enabled: false,
         fast_lane_interval_secs: 300,
         baseline_lane_interval_secs: 900,
         weekly_drift_interval_secs: 604_800,
@@ -168,4 +169,154 @@ async fn observer_state_tracks_consecutive_arg_generations_and_evaluates_pq02() 
         Some(&MandatoryEvaluationStatus::Violated)
     );
     assert_eq!(r2.findings[0].priority, MandatoryPriority::High);
+}
+
+#[tokio::test]
+async fn observer_evaluates_entra_signins_and_common_alert_schema_webhook_e2e() {
+    let policy = MandatoryMonitoringPolicy {
+        cicd_principals: vec![String::from("sp-ci@example.invalid")],
+        ..MandatoryMonitoringPolicy::default()
+    };
+    let state = MandatoryMonitoringObserverState::new(MandatoryMonitoringObserverConfig {
+        enabled: true,
+        scheduler_enabled: false,
+        fast_lane_interval_secs: 300,
+        baseline_lane_interval_secs: 900,
+        weekly_drift_interval_secs: 604_800,
+        policy,
+    });
+
+    // 1. Seed ARG snapshot with a Stopped App Service (for AL-05 enrichment) and evaluate entra_signins (EX-02)
+    let mut snap = ArgSecuritySnapshot {
+        subscription_id: String::from("sub-01"),
+        ..ArgSecuritySnapshot::default()
+    };
+    snap.stopped_app_ids.insert(String::from(
+        "/subscriptions/sub-01/resourcegroups/rg/providers/microsoft.web/sites/app-stopped",
+    ));
+    let report = state
+        .evaluate_cycle(MandatoryEvaluationRequest {
+            now_ms: Some(1_780_279_200_000),
+            arg_snapshot: Some(snap),
+            entra_signins: vec![
+                fdai_domain_core::subscription_security_shield::entra_signin_detector::EntraSignInRecord {
+                    timestamp_ms: 1_780_279_200_000,
+                    user_principal_name: String::from("admin@example.invalid"),
+                    ip_address: String::from("203.0.113.55"),
+                    error_code: Some(0),
+                    authentication_requirement: String::from("singleFactorAuthentication"),
+                    app_display_name: String::from("Azure Portal"),
+                    ..Default::default()
+                },
+            ],
+            ..MandatoryEvaluationRequest::default()
+        })
+        .await;
+    assert_eq!(
+        report.control_statuses.get("fdai.mon.ex-02"),
+        Some(&MandatoryEvaluationStatus::Violated)
+    );
+
+    // 2. Common Alert Schema webhook for AL-05 start on stopped app (omits siteStateBefore -> enriched from ARG!)
+    let al05_payload = json!({
+        "schemaId": "azureMonitorCommonAlertSchema",
+        "data": {
+            "essentials": {
+                "alertRule": "al-fdai-al-05-sites-start",
+                "firedDateTime": "2026-06-01T02:00:00Z"
+            },
+            "alertContext": {
+                "operationName": "Microsoft.Web/sites/start/action",
+                "resourceId": "/subscriptions/sub-01/resourceGroups/rg/providers/Microsoft.Web/sites/app-stopped",
+                "subscriptionId": "sub-01",
+                "caller": "ops@example.invalid",
+                "callerIpAddress": "203.0.113.99",
+                "status": "Succeeded"
+            }
+        }
+    });
+    let res_al05 = state.ingest_azure_alert_webhook(&al05_payload).await;
+    assert!(res_al05.schema_valid);
+    assert!(res_al05.enriched_stopped_state);
+    assert_eq!(res_al05.dispatch_action, "dispatch_teams_only");
+    assert!(res_al05.violated_control_ids.iter().any(|c| c == "fdai.mon.al-05"));
+
+    // 3. Common Alert Schema webhook for contextual High AL-01 by allowlisted CI/CD -> SUPPRESSED!
+    let al01_ci_payload = json!({
+        "schemaId": "azureMonitorCommonAlertSchema",
+        "data": {
+            "essentials": { "alertRule": "al-fdai-al-01-publishxml" },
+            "alertContext": {
+                "operationName": "Microsoft.Web/sites/slots/publishxml/action",
+                "resourceId": "/subscriptions/sub-01/resourceGroups/rg/providers/Microsoft.Web/sites/app-1/slots/staging",
+                "subscriptionId": "sub-01",
+                "caller": "sp-ci@example.invalid",
+                "status": "Succeeded"
+            }
+        }
+    });
+    let res_ci = state.ingest_azure_alert_webhook(&al01_ci_payload).await;
+    assert_eq!(res_ci.dispatch_action, "suppressed");
+
+    // 4. Common Alert Schema webhook for slot AL-01 by non-CI -> DISPATCH TEAMS+SMS!
+    let al01_rogue_payload = json!({
+        "schemaId": "azureMonitorCommonAlertSchema",
+        "data": {
+            "essentials": { "alertRule": "al-fdai-al-01b-slots-publishxml" },
+            "alertContext": {
+                "operationName": "Microsoft.Web/sites/slots/publishxml/action",
+                "resourceId": "/subscriptions/sub-01/resourceGroups/rg/providers/Microsoft.Web/sites/app-1/slots/staging",
+                "subscriptionId": "sub-01",
+                "caller": "rogue@example.invalid",
+                "status": "Succeeded"
+            }
+        }
+    });
+    let res_rogue = state.ingest_azure_alert_webhook(&al01_rogue_payload).await;
+    assert_eq!(res_rogue.dispatch_action, "dispatch_teams_sms");
+    assert!(res_rogue.violated_control_ids.iter().any(|c| c == "fdai.mon.al-01"));
+}
+
+#[test]
+fn arm_appsettings_extractor_discards_secrets_and_persistence_sql_is_safe() {
+    assert!(build_arm_appsettings_list_url("/subscriptions/sub-1/resourceGroups/rg/providers/Microsoft.Web/sites/app-1").is_ok());
+    assert!(build_arm_appsettings_list_url("https://evil.example/../../etc").is_err());
+
+    let arm_ok = json!({
+        "properties": {
+            "DATABASE_PASSWORD": "super-secret-value-never-retained",
+            "WEBSITE_RUN_FROM_PACKAGE": "1"
+        }
+    });
+    assert_eq!(extract_run_from_package_flag_from_arm_appsettings(&arm_ok), "1");
+
+    let arm_sas = json!({
+        "properties": {
+            "WEBSITE_RUN_FROM_PACKAGE": "https://st.blob.core.windows.net/pkg.zip?sig=secret-sas-token"
+        }
+    });
+    let extracted = extract_run_from_package_flag_from_arm_appsettings(&arm_sas);
+    assert_eq!(extracted, "non_1_or_url");
+    assert!(!extracted.contains("secret-sas-token"));
+
+    assert_eq!(KuduProbePaths::for_os(true).wwwroot_vfs_path, "/api/vfs/home/site/wwwroot/");
+    assert_eq!(KuduProbePaths::for_os(false).wwwroot_vfs_path, "/api/vfs/site/wwwroot/");
+
+    // PostgreSQL snapshot & baseline SQL safety checks
+    let snap = ArgSecuritySnapshot {
+        subscription_id: String::from("sub-01"),
+        ..ArgSecuritySnapshot::default()
+    };
+    let sql = build_upsert_arg_snapshot_sql(&snap, 1_780_279_200_000).expect("valid snapshot sql");
+    assert!(sql.contains("INSERT INTO mandatory_monitoring_arg_snapshots"));
+    assert!(build_upsert_arg_snapshot_sql(
+        &ArgSecuritySnapshot {
+            subscription_id: String::from("sub'; DROP TABLE x;--"),
+            ..ArgSecuritySnapshot::default()
+        },
+        0
+    )
+    .is_err());
+    assert!(build_upsert_baseline_sql("/subscriptions/sub-1/app", "BytesSent", 2, 14, 1024.5, 1_780_279_200_000).is_ok());
+    assert!(build_upsert_baseline_sql("/subscriptions/sub-1/app", "BytesSent", 25, 14, 1.0, 0).is_err());
 }

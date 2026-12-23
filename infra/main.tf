@@ -3486,6 +3486,8 @@ module "monitoring" {
   action_group_short_name    = substr(var.workload, 0, 12)
   alert_email                = var.alert_email
   alert_webhook_url          = var.alert_webhook_url
+  teams_webhook_url          = var.teams_webhook_url
+  security_sms_receivers     = var.security_sms_receivers
 
   postgres_id            = module.state_store.id
   key_vault_id           = module.key_vault.id
@@ -3493,6 +3495,97 @@ module "monitoring" {
   container_app_id       = "/subscriptions/${data.azurerm_client_config.current.subscription_id}/resourceGroups/${module.resource_group.name}/providers/Microsoft.App/containerApps/${module.compute.core_app_name}"
 
   tags = local.tags
+}
+
+# -----------------------------------------------------------------------
+# Mandatory 35-Control Security Monitoring Baseline (Opt-in, P0-5 wiring)
+# Activates subscription-wide Activity Log alerts (21 controls / 48 ops),
+# Scheduled Query Rules v2 (PQ-01..03, EX-01..10, Failed Recon),
+# governed EX-06 cost-spike containment runbook, Defender plans/export,
+# and Azure Policy DINE + Audit/Deny guardrails.
+# Requires enable_monitoring = true so primary & security_critical Action Groups exist.
+# -----------------------------------------------------------------------
+module "mandatory_activity_log_alerts" {
+  count  = var.enable_mandatory_35_monitoring && var.enable_monitoring ? 1 : 0
+  source = "./modules/security/mandatory-activity-log-alerts"
+
+  name_prefix                    = "al-${var.workload}${local.full_suffix}"
+  resource_group_name            = module.resource_group.name
+  location                       = "global"
+  subscription_id                = "/subscriptions/${data.azurerm_client_config.current.subscription_id}"
+  critical_action_group_id       = module.monitoring[0].security_critical_action_group_id
+  medium_action_group_id         = module.monitoring[0].action_group_id
+  fdai_webhook_action_group_id   = module.monitoring[0].action_group_id
+  direct_sms_for_contextual_high = var.mandatory_direct_sms_for_contextual_high
+  tags                           = merge(local.tags, { "fdai:component" = "mandatory-35-monitoring" })
+}
+
+module "mandatory_scheduled_queries" {
+  count  = var.enable_mandatory_35_monitoring && var.enable_monitoring ? 1 : 0
+  source = "./modules/observability/mandatory-scheduled-queries"
+
+  name_prefix                    = "sq-${var.workload}${local.full_suffix}"
+  resource_group_name            = module.resource_group.name
+  location                       = var.region
+  log_analytics_workspace_id     = module.log_analytics.workspace_id
+  critical_action_group_id       = module.monitoring[0].security_critical_action_group_id
+  medium_action_group_id         = module.monitoring[0].action_group_id
+  cicd_caller_allowlist          = var.mandatory_cicd_caller_allowlist
+  allowed_kv_caller_oids         = var.mandatory_allowed_kv_caller_oids
+  known_stopped_app_resource_ids = var.mandatory_known_stopped_app_resource_ids
+  allowed_egress_domains         = var.mandatory_allowed_egress_domains
+  allowed_egress_cidrs           = var.mandatory_allowed_egress_cidrs
+  break_glass_upns               = var.mandatory_break_glass_upns
+  aoai_resource_ids = merge(
+    local.openai_enabled ? { core_llm = module.llm_azure_openai[0].resource_id } : {},
+    var.mandatory_monitored_aoai_resource_ids,
+  )
+  tags = merge(local.tags, { "fdai:component" = "mandatory-35-monitoring" })
+}
+
+module "cost_spike_containment_runbook" {
+  count  = var.enable_mandatory_35_monitoring && var.enable_monitoring && var.enable_mandatory_cost_containment_runbook ? 1 : 0
+  source = "./modules/observability/cost-spike-containment-runbook"
+
+  name_prefix                    = "cost-${var.workload}${local.full_suffix}"
+  resource_group_name            = module.resource_group.name
+  location                       = var.region
+  subscription_id                = "/subscriptions/${data.azurerm_client_config.current.subscription_id}"
+  risk_gate_action_group_id      = module.monitoring[0].action_group_id
+  enable_least_privilege_rbac    = var.enable_mandatory_cost_runbook_rbac
+  log_analytics_workspace_id     = module.log_analytics.workspace_id
+  monitored_app_service_plan_ids = var.mandatory_monitored_app_service_plan_ids
+  monitored_aoai_resource_ids = merge(
+    local.openai_enabled ? { core_llm = module.llm_azure_openai[0].resource_id } : {},
+    var.mandatory_monitored_aoai_resource_ids,
+  )
+  private_endpoint_subnet_id = var.enable_private_networking ? module.network[0].pe_subnet_id : ""
+  tags                       = merge(local.tags, { "fdai:component" = "mandatory-35-monitoring" })
+}
+
+module "mandatory_defender_for_cloud" {
+  count  = var.enable_mandatory_35_monitoring && var.enable_mandatory_defender_baseline ? 1 : 0
+  source = "./modules/security/defender-for-cloud"
+
+  enable_defender_appservices_plan = var.enable_defender_appservices_plan
+  enable_defender_ai_plan          = var.enable_defender_ai_plan
+  enable_defender_alert_export     = var.enable_defender_alert_export
+  subscription_id                  = "/subscriptions/${data.azurerm_client_config.current.subscription_id}"
+  resource_group_name              = module.resource_group.name
+  location                         = var.region
+  log_analytics_workspace_id       = module.log_analytics.workspace_id
+  tags                             = merge(local.tags, { "fdai:component" = "mandatory-35-monitoring" })
+}
+
+module "mandatory_azure_policy" {
+  count  = var.enable_mandatory_35_monitoring && var.enable_mandatory_azure_policy_baseline ? 1 : 0
+  source = "./modules/governance/azure-policy"
+
+  subscription_id                        = "/subscriptions/${data.azurerm_client_config.current.subscription_id}"
+  location                               = var.region
+  enable_mandatory_monitoring_initiative = true
+  mandatory_policy_enforcement_mode      = var.mandatory_policy_enforcement_mode
+  activity_log_workspace_id              = module.log_analytics.workspace_id
 }
 
 # -----------------------------------------------------------------------

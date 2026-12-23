@@ -1,5 +1,5 @@
 //! Section 2 (`fdai.mon.pq-01`..`pq-03`) Periodic Execution/Query evaluators &
-//! Section 3 (`fdai.mon.ex-01`..`ex-11`) Identity, Network, Cost, and Defender evaluators.
+//! Section 3 (`fdai.mon.ex-01`..`ex-11`) Identity, Network, Cost, Telemetry Health, and Defender evaluators.
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
@@ -10,12 +10,20 @@ use serde::{Deserialize, Serialize};
 
 use super::super::entra_advanced_detectors::is_single_factor_auth;
 use super::super::entra_signin_detector::evaluate_entra_signin_records;
-use super::activity_log_rules::is_internet_open_sql_fw;
+use super::activity_log_rules::{
+    ipv4_in_cidr, is_internet_open_nsg_prefix, is_internet_open_sql_fw, parse_ipv4_u32,
+};
 use super::{
-    contains_ci, is_kst_off_hours, is_new_ip_for_actor, MandatoryControlFinding,
+    contains_ci, is_kst_off_hours, is_new_ip_for_actor, lookup_ci_set, MandatoryControlFinding,
     MandatoryEvaluationStatus, MandatoryMonitoringInput, MandatoryMonitoringPolicy,
     MandatoryNotificationChannel, MandatoryPriority,
 };
+
+/// Benign 6-character web/code words starting with `i` that otherwise collide with `^i[0-9a-z]{5}\b`.
+const BENIGN_I5_WEB_WORDS: [&str; 16] = [
+    "images", "import", "inline", "insert", "iframe", "ignore", "inputs", "issuer", "italic",
+    "indent", "inform", "invite", "invoke", "intent", "impact", "income",
+];
 
 /// Section 2 #1: App Service / Slot traffic & resource telemetry sample with 14-day same-hour baseline.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,6 +54,7 @@ pub enum InfraDriftKind {
     NsgInternetAllowAdded { source_prefix: String },
     SqlFirewallOpenAdded { start_ip: String, end_ip: String },
     PublicIpCreated,
+    PaasPublicAccessEnabled { resource_type: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -91,6 +100,29 @@ pub struct KuduArtifactProbeSnapshot {
     pub new_trace_files: Vec<String>,
 }
 
+/// Section 3 #1 (P2-2): Entra Identity Protection P2 (`AADUserRiskEvents`) risk event sample.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EntraRiskEventSample {
+    pub timestamp_ms: i64,
+    pub user_principal_name: String,
+    pub ip_address: String,
+    pub risk_event_type: String, // e.g. "impossibleTravel", "unfamiliarFeatures", "leakedCredentials", "anonymousIPAddress"
+    pub risk_level: String,      // "high", "medium", "low"
+    pub risk_state: String,      // "atRisk", "confirmedCompromised", "dismissed", "remediated"
+}
+
+/// Section 3 #2 (P2-2): Entra Directory Audit event for Conditional Access policy tampering.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EntraCaPolicyAuditEvent {
+    pub timestamp_ms: i64,
+    pub actor: String,
+    pub source_ip: String,
+    pub policy_name: String,
+    pub operation: String, // e.g. "Update conditional access policy", "Delete conditional access policy"
+    #[serde(default)]
+    pub result_status: String,
+}
+
 /// Section 3 #7: Entra Directory Audit event for Service Principal credential/owner/consent changes.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EntraSpAuditEvent {
@@ -99,9 +131,11 @@ pub struct EntraSpAuditEvent {
     pub source_ip: String,
     pub target_sp_id: String,
     pub operation: String,
+    #[serde(default)]
+    pub result_status: String,
 }
 
-/// Section 3 #8: Entra Service Principal sign-in log row.
+/// Section 3 #8: Entra Service Principal / Managed Identity sign-in log row.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SpSignInSample {
     pub timestamp_ms: i64,
@@ -109,9 +143,11 @@ pub struct SpSignInSample {
     pub source_ip: String,
     pub resource_name: String,
     pub baseline_sample_days: u16,
+    #[serde(default)]
+    pub is_managed_identity: bool,
 }
 
-/// Section 3 #9: Key Vault diagnostic secret access window sample.
+/// Section 3 #9: Key Vault diagnostic secret/key/certificate access window sample.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeyVaultAccessSample {
     pub timestamp_ms: i64,
@@ -120,15 +156,19 @@ pub struct KeyVaultAccessSample {
     pub caller: String,
     pub source_ip: String,
     pub secret_read_count: u64,
+    #[serde(default)]
+    pub operation_name: String,
 }
 
-/// Section 3 #10: Azure OpenAI usage/error/new-IP sample.
+/// Section 3 #10: Azure OpenAI usage/error/new-IP/new-caller sample.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AoaiUsageWindowSample {
     pub timestamp_ms: i64,
     pub resource_id: String,
     pub subscription_id: String,
     pub caller_ip: String,
+    #[serde(default)]
+    pub caller_identity: String,
     pub total_tokens: u64,
     pub baseline_tokens_avg: u64,
     pub total_requests: u64,
@@ -138,7 +178,7 @@ pub struct AoaiUsageWindowSample {
     pub baseline_sample_days: u16,
 }
 
-/// Section 3 #4: Outbound internet egress sample (Firewall / VNet Flow Logs / App VNet Route).
+/// Section 3 #4: Outbound internet egress sample (Firewall / VNet Flow Logs / DNS / NAT / App VNet Route).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EgressFlowSample {
     pub timestamp_ms: i64,
@@ -147,7 +187,7 @@ pub struct EgressFlowSample {
     pub destination: String,
     pub bytes_sent: u64,
     pub vnet_route_all_disabled: bool,
-    pub telemetry_source: String, // "azure_firewall", "vnet_flow_log", "dns_analytics", "app_vnet_audit"
+    pub telemetry_source: String, // "azure_firewall", "vnet_flow_log", "dns_analytics", "nat_gateway", "app_vnet_audit"
 }
 
 /// Section 3 #6: Short-term high-cost usage/budget spike sample.
@@ -169,9 +209,24 @@ pub struct DefenderPlanPosture {
     pub enabled_standard_plans: Vec<String>,
 }
 
-/// Pure-Rust zero-dependency matcher for regex `^i[0-9a-z]{5}\b` on the file basename.
+/// P2-1 Telemetry Healthcheck: 24-hour row count for a required Log Analytics table.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TelemetryTableHealth {
+    pub table_name: String,
+    pub subscription_id: String,
+    pub row_count_24h: u64,
+}
+
+/// Pure-Rust zero-dependency matcher for exact lowercase regex `^i[0-9a-z]{5}\b` on the file basename.
 #[must_use]
 pub fn is_suspicious_i5_filename(path_or_name: &str) -> bool {
+    is_suspicious_i5_filename_with_options(path_or_name, false)
+}
+
+/// Configurable matcher for `^i[0-9a-z]{5}\b` (with optional case-insensitive matching and
+/// benign common web-word FP exclusion such as `images.png`, `import.py`, `inline.css`).
+#[must_use]
+pub fn is_suspicious_i5_filename_with_options(path_or_name: &str, case_insensitive: bool) -> bool {
     let base = path_or_name
         .rsplit(['/', '\\'])
         .next()
@@ -181,21 +236,34 @@ pub fn is_suspicious_i5_filename(path_or_name: &str) -> bool {
     if bytes.len() < 6 {
         return false;
     }
-    if bytes[0] != b'i' {
+    let first_ok = if case_insensitive {
+        bytes[0] == b'i' || bytes[0] == b'I'
+    } else {
+        bytes[0] == b'i'
+    };
+    if !first_ok {
         return false;
     }
-    if !bytes[1..6]
-        .iter()
-        .all(|b| b.is_ascii_digit() || b.is_ascii_lowercase())
-    {
+    let body_ok = if case_insensitive {
+        bytes[1..6].iter().all(|b| b.is_ascii_alphanumeric())
+    } else {
+        bytes[1..6]
+            .iter()
+            .all(|b| b.is_ascii_digit() || b.is_ascii_lowercase())
+    };
+    if !body_ok {
         return false;
     }
     // Word boundary `\b`: end of string or next byte is not ASCII alphanumeric or `_`
-    if bytes.len() == 6 {
-        return true;
+    if bytes.len() > 6 {
+        let next = bytes[6];
+        if next.is_ascii_alphanumeric() || next == b'_' {
+            return false;
+        }
     }
-    let next = bytes[6];
-    !(next.is_ascii_alphanumeric() || next == b'_')
+    // Suppress benign 6-character English/web asset basenames (e.g. `images.png`, `import.py`)
+    let prefix6 = base[..6].to_ascii_lowercase();
+    !BENIGN_I5_WEB_WORDS.contains(&prefix6.as_str())
 }
 
 fn has_suspicious_script_ext(path_or_name: &str) -> bool {
@@ -203,13 +271,110 @@ fn has_suspicious_script_ext(path_or_name: &str) -> bool {
     lower.ends_with(".py") || lower.ends_with(".ps1") || lower.ends_with(".sh")
 }
 
-fn exceeds_multiplier_x100(current: u64, baseline: u64, multiplier_x100: u32) -> bool {
-    if baseline == 0 || current == 0 {
+/// Exact-token/basename suspicious process matcher avoiding substring FPs (e.g. `ssh-agent` != `sh`).
+fn is_suspicious_kudu_process(proc_name: &str) -> bool {
+    let base = proc_name
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(proc_name)
+        .trim()
+        .to_ascii_lowercase();
+    let stem = base.strip_suffix(".exe").unwrap_or(&base);
+    if stem.is_empty() {
+        return false;
+    }
+    // Prefix family matches for versioned interpreters (`python`, `python3`, `python3.11`, `powershell`, `pwsh`)
+    if stem == "python"
+        || stem.starts_with("python2")
+        || stem.starts_with("python3")
+        || stem == "bash"
+        || stem == "powershell"
+        || stem == "pwsh"
+    {
+        return true;
+    }
+    matches!(
+        stem,
+        "sh" | "dash" | "zsh" | "curl" | "wget" | "nc" | "ncat" | "netcat" | "socat" | "xmrig" | "kdevtmpfsi"
+    )
+}
+
+/// Dynamic spike evaluator closing BOTH zero-baseline FN (`baseline == 0 && current >= zero_floor`)
+/// and micro-traffic FP (`baseline > 0 && current < min_signal`).
+pub(crate) fn exceeds_multiplier_or_floor(
+    current: u64,
+    baseline: u64,
+    multiplier_x100: u32,
+    zero_floor: u64,
+    min_signal: u64,
+) -> bool {
+    if current == 0 {
+        return false;
+    }
+    if baseline == 0 {
+        return zero_floor > 0 && current >= zero_floor;
+    }
+    if current < min_signal {
         return false;
     }
     let lhs = u128::from(current).saturating_mul(100);
     let rhs = u128::from(baseline).saturating_mul(u128::from(multiplier_x100));
     lhs >= rhs
+}
+
+fn is_audit_failure(result_status: &str) -> bool {
+    let s = result_status.trim().to_ascii_lowercase();
+    !s.is_empty() && (s == "failure" || s == "failed" || s == "timeout")
+}
+
+fn is_allowed_egress_target(dest: &str, policy: &MandatoryMonitoringPolicy) -> bool {
+    let d = dest.trim().to_ascii_lowercase();
+    if d.is_empty() {
+        return true;
+    }
+    // Strip optional `:port` suffix from NTANetAnalytics / Firewall destination tokens.
+    let host = d.split(':').next().unwrap_or(&d).trim();
+    if host.is_empty() {
+        return true;
+    }
+    let domain_allowed = policy.allowed_egress_destinations.iter().any(|allow| {
+        let a = allow.trim().to_ascii_lowercase();
+        !a.is_empty() && (host == a || host.ends_with(&format!(".{a}")))
+    });
+    if domain_allowed {
+        return true;
+    }
+    if parse_ipv4_u32(host).is_some() {
+        return policy
+            .allowed_egress_cidrs
+            .iter()
+            .any(|cidr| ipv4_in_cidr(host, cidr));
+    }
+    false
+}
+
+fn is_internal_or_azure_ip(ip: &str, policy: &MandatoryMonitoringPolicy) -> bool {
+    let trimmed = ip.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    policy
+        .azure_internal_ip_cidrs
+        .iter()
+        .any(|cidr| ipv4_in_cidr(trimmed, cidr))
+}
+
+fn telemetry_table_to_control_id(table_name: &str) -> &'static str {
+    match table_name.trim().to_ascii_lowercase().as_str() {
+        "appservicehttplogs" | "azuremetrics" => "fdai.mon.pq-01",
+        "appserviceauditlogs" => "fdai.mon.pq-03",
+        "signinlogs" | "aadnoninteractiveusersigninlogs" | "aaduserriskevents" => "fdai.mon.ex-01",
+        "auditlogs" => "fdai.mon.ex-07",
+        "aadserviceprincipalsigninlogs" | "aadmanagedidentitysigninlogs" => "fdai.mon.ex-08",
+        "azurediagnostics" => "fdai.mon.ex-09",
+        "azfwapplicationrule" | "ntanetanalytics" => "fdai.mon.ex-04",
+        _ => "fdai.mon.al-14",
+    }
 }
 
 /// Evaluates Section 2 (`fdai.mon.pq-01`, `pq-02`, `pq-03`).
@@ -219,9 +384,12 @@ pub fn evaluate_periodic_controls(
     out: &mut Vec<MandatoryControlFinding>,
     weekly_drift_apps: &mut BTreeSet<String>,
 ) {
-    // PQ-01: Stopped app traffic & KST 00:00~06:00 3x spike (including slots & staging)
+    // PQ-01: Stopped app traffic/CPU & KST 00:00~06:00 3x spike (including slots & staging)
     for sample in &input.app_traffic_samples {
-        if sample.is_stopped && (sample.requests_count >= 1 || sample.http_log_count >= 1) {
+        let stopped_activity = sample.requests_count >= 1
+            || sample.http_log_count >= 1
+            || sample.cpu_time_ms >= 1_000;
+        if sample.is_stopped && stopped_activity {
             out.push(MandatoryControlFinding {
                 control_id: String::from("fdai.mon.pq-01"),
                 priority: MandatoryPriority::High,
@@ -235,16 +403,17 @@ pub fn evaluate_periodic_controls(
                 subscription_id: sample.subscription_id.clone(),
                 event_time_ms: sample.timestamp_ms,
                 title_en: format!(
-                    "Stopped App Service/slot observed traffic (requests={}, http_logs={}, slot={})",
-                    sample.requests_count, sample.http_log_count, sample.is_slot_or_staging
+                    "Stopped App Service/slot observed traffic or CPU (requests={}, http_logs={}, cpu_ms={}, slot={})",
+                    sample.requests_count, sample.http_log_count, sample.cpu_time_ms, sample.is_slot_or_staging
                 ),
                 title_ko: format!(
-                    "Stopped 상태 앱(슬롯={})에서 요청이 발생했습니다 (Requests={}, HTTP로그={}).",
-                    sample.is_slot_or_staging, sample.requests_count, sample.http_log_count
+                    "Stopped 상태 앱(슬롯={})에서 요청 또는 CPU가 발생했습니다 (Requests={}, HTTP로그={}, CPU={}ms).",
+                    sample.is_slot_or_staging, sample.requests_count, sample.http_log_count, sample.cpu_time_ms
                 ),
                 evidence: vec![
                     format!("requests={}", sample.requests_count),
                     format!("http_logs={}", sample.http_log_count),
+                    format!("cpu_ms={}", sample.cpu_time_ms),
                     format!("is_slot={}", sample.is_slot_or_staging),
                 ],
                 governance_proposal_hint: None,
@@ -253,55 +422,114 @@ pub fn evaluate_periodic_controls(
 
         if is_kst_off_hours(sample.timestamp_ms, policy) {
             if sample.baseline_sample_days < policy.baseline_min_days {
-                out.push(MandatoryControlFinding {
-                    control_id: String::from("fdai.mon.pq-01"),
-                    priority: MandatoryPriority::Medium,
-                    severity: AttackPathSeverity::Medium,
-                    channel: MandatoryNotificationChannel::TeamsOnly,
-                    direct_azure_alert_sms: false,
-                    status: MandatoryEvaluationStatus::Abstained,
-                    actor: String::from("baseline-collector"),
-                    source_ip: String::new(),
-                    target_resource: sample.resource_id.clone(),
-                    subscription_id: sample.subscription_id.clone(),
-                    event_time_ms: sample.timestamp_ms,
-                    title_en: format!(
-                        "Off-hours baseline still warming up ({}/{} days)",
-                        sample.baseline_sample_days, policy.baseline_min_days
-                    ),
-                    title_ko: format!(
-                        "심야 동시간대 2주 기준선 수집 중 ({}/{}일)으로 평가를 보류(abstained)합니다.",
-                        sample.baseline_sample_days, policy.baseline_min_days
-                    ),
-                    evidence: vec![format!("baseline_days={}", sample.baseline_sample_days)],
-                    governance_proposal_hint: None,
-                });
+                // During <14d warmup, avoid FP storms on normal busy apps by triggering only on
+                // zero-baseline apps breaching the floor or extreme (>=5x floor) runaway spikes.
+                let mut warmup_floor_hits = Vec::new();
+                if policy.off_hours_bytes_sent_zero_floor > 0
+                    && ((sample.bytes_sent_14d_avg == 0
+                        && sample.bytes_sent >= policy.off_hours_bytes_sent_zero_floor)
+                        || sample.bytes_sent
+                            >= policy.off_hours_bytes_sent_zero_floor.saturating_mul(5))
+                {
+                    warmup_floor_hits.push(format!("BytesSent={} (warmup_floor)", sample.bytes_sent));
+                }
+                if policy.off_hours_cpu_time_zero_floor_ms > 0
+                    && ((sample.cpu_time_14d_avg_ms == 0
+                        && sample.cpu_time_ms >= policy.off_hours_cpu_time_zero_floor_ms)
+                        || sample.cpu_time_ms
+                            >= policy.off_hours_cpu_time_zero_floor_ms.saturating_mul(5))
+                {
+                    warmup_floor_hits.push(format!("CpuTime={}ms (warmup_floor)", sample.cpu_time_ms));
+                }
+                if policy.off_hours_connections_zero_floor > 0
+                    && ((sample.app_connections_14d_avg == 0
+                        && sample.app_connections >= policy.off_hours_connections_zero_floor)
+                        || sample.app_connections
+                            >= policy.off_hours_connections_zero_floor.saturating_mul(5))
+                {
+                    warmup_floor_hits.push(format!("AppConnections={} (warmup_floor)", sample.app_connections));
+                }
+                if !warmup_floor_hits.is_empty() {
+                    out.push(MandatoryControlFinding {
+                        control_id: String::from("fdai.mon.pq-01"),
+                        priority: MandatoryPriority::High,
+                        severity: AttackPathSeverity::Critical,
+                        channel: MandatoryNotificationChannel::TeamsSms,
+                        direct_azure_alert_sms: false,
+                        status: MandatoryEvaluationStatus::Violated,
+                        actor: String::from("off-hours-anomaly-detector"),
+                        source_ip: String::new(),
+                        target_resource: sample.resource_id.clone(),
+                        subscription_id: sample.subscription_id.clone(),
+                        event_time_ms: sample.timestamp_ms,
+                        title_en: format!(
+                            "Off-hours (00:00-06:00 KST) absolute surge during baseline warmup (slot={})",
+                            sample.is_slot_or_staging
+                        ),
+                        title_ko: format!(
+                            "심야(00:00~06:00 KST) 기준선 수집 중 절대 하한선 초과 급증이 탐지되었습니다 (slot={}).",
+                            sample.is_slot_or_staging
+                        ),
+                        evidence: warmup_floor_hits,
+                        governance_proposal_hint: None,
+                    });
+                } else {
+                    out.push(MandatoryControlFinding {
+                        control_id: String::from("fdai.mon.pq-01"),
+                        priority: MandatoryPriority::Medium,
+                        severity: AttackPathSeverity::Medium,
+                        channel: MandatoryNotificationChannel::TeamsOnly,
+                        direct_azure_alert_sms: false,
+                        status: MandatoryEvaluationStatus::Abstained,
+                        actor: String::from("baseline-collector"),
+                        source_ip: String::new(),
+                        target_resource: sample.resource_id.clone(),
+                        subscription_id: sample.subscription_id.clone(),
+                        event_time_ms: sample.timestamp_ms,
+                        title_en: format!(
+                            "Off-hours baseline still warming up ({}/{} days)",
+                            sample.baseline_sample_days, policy.baseline_min_days
+                        ),
+                        title_ko: format!(
+                            "심야 동시간대 2주 기준선 수집 중 ({}/{}일)으로 평가를 보류(abstained)합니다.",
+                            sample.baseline_sample_days, policy.baseline_min_days
+                        ),
+                        evidence: vec![format!("baseline_days={}", sample.baseline_sample_days)],
+                        governance_proposal_hint: None,
+                    });
+                }
             } else {
                 let mut spiked_metrics = Vec::new();
-                if exceeds_multiplier_x100(
+                if exceeds_multiplier_or_floor(
                     sample.bytes_sent,
                     sample.bytes_sent_14d_avg,
                     policy.off_hours_spike_multiplier_x100,
+                    policy.off_hours_bytes_sent_zero_floor,
+                    policy.off_hours_bytes_sent_min_signal,
                 ) {
                     spiked_metrics.push(format!(
                         "BytesSent={} (avg={})",
                         sample.bytes_sent, sample.bytes_sent_14d_avg
                     ));
                 }
-                if exceeds_multiplier_x100(
+                if exceeds_multiplier_or_floor(
                     sample.cpu_time_ms,
                     sample.cpu_time_14d_avg_ms,
                     policy.off_hours_spike_multiplier_x100,
+                    policy.off_hours_cpu_time_zero_floor_ms,
+                    policy.off_hours_cpu_time_min_signal_ms,
                 ) {
                     spiked_metrics.push(format!(
                         "CpuTime={}ms (avg={}ms)",
                         sample.cpu_time_ms, sample.cpu_time_14d_avg_ms
                     ));
                 }
-                if exceeds_multiplier_x100(
+                if exceeds_multiplier_or_floor(
                     sample.app_connections,
                     sample.app_connections_14d_avg,
                     policy.off_hours_spike_multiplier_x100,
+                    policy.off_hours_connections_zero_floor,
+                    policy.off_hours_connections_min_signal,
                 ) {
                     spiked_metrics.push(format!(
                         "AppConnections={} (avg={})",
@@ -322,11 +550,11 @@ pub fn evaluate_periodic_controls(
                         subscription_id: sample.subscription_id.clone(),
                         event_time_ms: sample.timestamp_ms,
                         title_en: format!(
-                            "Off-hours (00:00-06:00 KST) >=3x spike on App Service/slot (slot={})",
+                            "Off-hours (00:00-06:00 KST) >=3x or floor-breach spike on App Service/slot (slot={})",
                             sample.is_slot_or_staging
                         ),
                         title_ko: format!(
-                            "심야(00:00~06:00 KST) App Service/슬롯(slot={}) 메트릭이 2주 동시간대 평균 대비 3배 이상 급증했습니다.",
+                            "심야(00:00~06:00 KST) App Service/슬롯(slot={}) 메트릭이 2주 동시간대 평균 3배 이상(또는 무트래픽 하한선 초과) 급증했습니다.",
                             sample.is_slot_or_staging
                         ),
                         evidence: spiked_metrics,
@@ -337,7 +565,7 @@ pub fn evaluate_periodic_controls(
         }
     }
 
-    // PQ-02: Periodic config/network/slot drift + caller CI/CD elevation
+    // PQ-02: Periodic config/network/slot/PaaS-public drift + caller CI/CD elevation
     for delta in &input.infra_drift_deltas {
         let is_ci = contains_ci(&policy.cicd_principals, &delta.caller);
         let priority = if !is_ci {
@@ -368,20 +596,16 @@ pub fn evaluate_periodic_controls(
                 format!("App Service {channel} Basic Auth가 false에서 true로 전환되었습니다."),
                 vec![format!("channel={channel}"), format!("is_ci={is_ci}")],
             ),
-            InfraDriftKind::NsgInternetAllowAdded { source_prefix } => {
-                let p = source_prefix.trim().to_ascii_lowercase();
-                let open = matches!(p.as_str(), "*" | "any" | "internet" | "0.0.0.0/0" | "::/0");
-                (
-                    open,
-                    format!("NSG internet-open allow rule added (source=`{source_prefix}`)"),
-                    format!("NSG 인터넷 허용 규칙(`{source_prefix}`)이 추가되었습니다."),
-                    vec![format!("source={source_prefix}"), format!("is_ci={is_ci}")],
-                )
-            }
+            InfraDriftKind::NsgInternetAllowAdded { source_prefix } => (
+                is_internet_open_nsg_prefix(source_prefix),
+                format!("NSG internet-open allow rule added (source=`{source_prefix}`)"),
+                format!("NSG 인터넷 허용 규칙(`{source_prefix}`)이 추가되었습니다."),
+                vec![format!("source={source_prefix}"), format!("is_ci={is_ci}")],
+            ),
             InfraDriftKind::SqlFirewallOpenAdded { start_ip, end_ip } => (
                 is_internet_open_sql_fw(start_ip, end_ip),
-                format!("SQL firewall internet-open rule added ({start_ip}..{end_ip})"),
-                format!("SQL 방화벽 인터넷 개방 규칙({start_ip}~{end_ip})이 추가되었습니다."),
+                format!("DB firewall internet-open rule added ({start_ip}..{end_ip})"),
+                format!("DB 방화벽 인터넷 개방 규칙({start_ip}~{end_ip})이 추가되었습니다."),
                 vec![format!("range={start_ip}..{end_ip}"), format!("is_ci={is_ci}")],
             ),
             InfraDriftKind::PublicIpCreated => (
@@ -389,6 +613,12 @@ pub fn evaluate_periodic_controls(
                 String::from("New Public IP address provisioned"),
                 String::from("신규 Public IP가 생성되었습니다."),
                 vec![format!("is_ci={is_ci}")],
+            ),
+            InfraDriftKind::PaasPublicAccessEnabled { resource_type } => (
+                true,
+                format!("PaaS publicNetworkAccess enabled on `{resource_type}`"),
+                format!("PaaS 리소스(`{resource_type}`)의 퍼블릭 네트워크 액세스가 활성화되었습니다."),
+                vec![format!("resource_type={resource_type}"), format!("is_ci={is_ci}")],
             ),
         };
         if triggered {
@@ -497,7 +727,7 @@ pub fn evaluate_periodic_controls(
                 if has_suspicious_script_ext(f) {
                     hits.push(format!("new_script_file={f}"));
                 }
-                if is_suspicious_i5_filename(f) {
+                if is_suspicious_i5_filename_with_options(f, policy.i5_filename_case_insensitive) {
                     hits.push(format!("suspicious_i5_filename={f}"));
                 }
             }
@@ -507,8 +737,7 @@ pub fn evaluate_periodic_controls(
                 }
             }
             for proc_name in &snap.running_processes {
-                let p = proc_name.trim().to_ascii_lowercase();
-                if p.contains("python") || p.contains("bash") || p.contains("powershell") || p == "pwsh" {
+                if is_suspicious_kudu_process(proc_name) {
                     hits.push(format!("suspicious_process={proc_name}"));
                 }
             }
@@ -528,8 +757,14 @@ pub fn evaluate_periodic_controls(
                     target_resource: snap.resource_id.clone(),
                     subscription_id: snap.subscription_id.clone(),
                     event_time_ms: snap.timestamp_ms,
-                    title_en: format!("Suspicious App Service runtime artifact/process detected ({} indicator(s))", hits.len()),
-                    title_ko: format!("App Service 내부 의심 파일·WebJobs·프로세스·trace 징후 {}건이 탐지되었습니다.", hits.len()),
+                    title_en: format!(
+                        "Suspicious App Service runtime artifact/process detected ({} indicator(s))",
+                        hits.len()
+                    ),
+                    title_ko: format!(
+                        "App Service 내부 의심 파일·WebJobs·프로세스·trace 징후 {}건이 탐지되었습니다.",
+                        hits.len()
+                    ),
                     evidence: hits,
                     governance_proposal_hint: None,
                 });
@@ -538,40 +773,108 @@ pub fn evaluate_periodic_controls(
     }
 }
 
-/// Evaluates Section 3 (`ex-01`, `ex-02`, `ex-04`, `ex-06`..`ex-11`). (`ex-03` & `ex-05` run in `activity_log_rules`/`mod.rs`.)
+/// Evaluates Section 3 (`ex-01`, `ex-02`, `ex-04`, `ex-06`..`ex-11`) & telemetry silence healthcheck.
 pub fn evaluate_extended_controls(
     input: &MandatoryMonitoringInput,
     policy: &MandatoryMonitoringPolicy,
     out: &mut Vec<MandatoryControlFinding>,
 ) {
-    // EX-01: Entra Sign-in anomaly (impossible travel, multi-IP/geo burst, fail-then-success)
+    // P2-1: Telemetry table silence healthcheck -> mark silent pipelines `Abstained` instead of false green.
+    for th in &input.telemetry_table_health {
+        if th.row_count_24h == 0 && contains_ci(&policy.required_telemetry_tables, &th.table_name) {
+            let cid = telemetry_table_to_control_id(&th.table_name);
+            out.push(MandatoryControlFinding {
+                control_id: String::from(cid),
+                priority: MandatoryPriority::Medium,
+                severity: AttackPathSeverity::Medium,
+                channel: MandatoryNotificationChannel::TeamsOnly,
+                direct_azure_alert_sms: false,
+                status: MandatoryEvaluationStatus::Abstained,
+                actor: String::from("telemetry-silence-watchdog"),
+                source_ip: String::new(),
+                target_resource: format!("log-analytics/table/{}", th.table_name),
+                subscription_id: th.subscription_id.clone(),
+                event_time_ms: input.now_ms,
+                title_en: format!(
+                    "Required telemetry table `{}` had 0 rows in last 24h (diagnostic silence)",
+                    th.table_name
+                ),
+                title_ko: format!(
+                    "필수 텔레메트리 테이블(`{}`)에 최근 24시간 적재 로그가 0건입니다 — 진단 설정·수집 단절 점검이 필요합니다.",
+                    th.table_name
+                ),
+                evidence: vec![
+                    format!("telemetry_silence_table={}", th.table_name),
+                    String::from("row_count_24h=0"),
+                ],
+                governance_proposal_hint: Some(String::from("observability.verify_diagnostic_settings")),
+            });
+        }
+    }
+
+    // EX-01: Entra Sign-in anomaly (interactive/non-interactive + Identity Protection P2 risk events)
     if !input.entra_signins.is_empty() {
         let report = evaluate_entra_signin_records(&input.entra_signins, input.now_ms);
-        if !report.signals.is_empty() {
-            for sig in report.signals {
+        for sig in report.signals {
+            out.push(MandatoryControlFinding {
+                control_id: String::from("fdai.mon.ex-01"),
+                priority: MandatoryPriority::High,
+                severity: AttackPathSeverity::Critical,
+                channel: MandatoryNotificationChannel::TeamsSms,
+                direct_azure_alert_sms: false,
+                status: MandatoryEvaluationStatus::Violated,
+                actor: sig.actor_id,
+                source_ip: String::new(),
+                target_resource: sig.target_node_id,
+                subscription_id: String::new(),
+                event_time_ms: sig.event_time_ms,
+                title_en: format!("Entra sign-in anomaly detected ({})", sig.signal_id),
+                title_ko: format!("Entra 로그인 이상 탐지 ({})", sig.detail),
+                evidence: vec![sig.detail],
+                governance_proposal_hint: None,
+            });
+        }
+
+        // EX-02: Successful single-factor sign-in without MFA + Break-Glass emergency separation
+        for rec in &input.entra_signins {
+            let upn = rec.user_principal_name.trim();
+            if upn.is_empty() || rec.error_code != Some(0) {
+                continue;
+            }
+            if contains_ci(&policy.break_glass_accounts, upn) {
                 out.push(MandatoryControlFinding {
-                    control_id: String::from("fdai.mon.ex-01"),
+                    control_id: String::from("fdai.mon.ex-02"),
                     priority: MandatoryPriority::High,
                     severity: AttackPathSeverity::Critical,
                     channel: MandatoryNotificationChannel::TeamsSms,
-                    direct_azure_alert_sms: false,
+                    direct_azure_alert_sms: true,
                     status: MandatoryEvaluationStatus::Violated,
-                    actor: sig.actor_id,
-                    source_ip: String::new(),
-                    target_resource: sig.target_node_id,
+                    actor: rec.user_principal_name.clone(),
+                    source_ip: rec.ip_address.clone(),
+                    target_resource: rec.app_display_name.clone(),
                     subscription_id: String::new(),
-                    event_time_ms: sig.event_time_ms,
-                    title_en: format!("Entra sign-in anomaly detected ({})", sig.signal_id),
-                    title_ko: format!("Entra 로그인 이상 탐지 ({})", sig.detail),
-                    evidence: vec![sig.detail],
+                    event_time_ms: rec.timestamp_ms,
+                    title_en: String::from("Emergency Break-Glass account sign-in observed"),
+                    title_ko: String::from("비상(Break-Glass) 계정의 로그인이 즉시 탐지되었습니다."),
+                    evidence: vec![
+                        String::from("break_glass=true"),
+                        format!("auth_req={}", rec.authentication_requirement),
+                    ],
                     governance_proposal_hint: None,
                 });
+                continue;
             }
-        }
-
-        // EX-02: Successful single-factor sign-in without MFA
-        for rec in &input.entra_signins {
-            if rec.error_code == Some(0) && is_single_factor_auth(rec) {
+            if is_single_factor_auth(rec) {
+                // Exclude benign OS/device broker apps from single-factor FP noise (Break-Glass handled above).
+                let app_lc = rec.app_display_name.trim().to_ascii_lowercase();
+                if matches!(
+                    app_lc.as_str(),
+                    "windows sign in"
+                        | "microsoft authentication broker"
+                        | "device registration service"
+                ) {
+                    continue;
+                }
                 out.push(MandatoryControlFinding {
                     control_id: String::from("fdai.mon.ex-02"),
                     priority: MandatoryPriority::High,
@@ -593,17 +896,124 @@ pub fn evaluate_extended_controls(
         }
     }
 
-    // EX-04: Outbound internet egress (unapproved destination, high volume, or App vnetRouteAll=false)
-    for flow in &input.egress_flow_samples {
-        let dest_lc = flow.destination.trim().to_ascii_lowercase();
-        let allowed_dest = !dest_lc.is_empty()
-            && policy.allowed_egress_destinations.iter().any(|allow| {
-                let a = allow.trim().to_ascii_lowercase();
-                !a.is_empty() && (dest_lc == a || dest_lc.ends_with(&format!(".{a}")))
+    // EX-01 (P2-2): AADUserRiskEvents (Identity Protection P2), excluding dismissed/remediated FPs.
+    for risk in &input.entra_risk_events {
+        let state = risk.risk_state.trim().to_ascii_lowercase();
+        if state == "dismissed" || state == "remediated" {
+            continue;
+        }
+        let level = risk.risk_level.trim().to_ascii_lowercase();
+        let rtype = risk.risk_event_type.trim().to_ascii_lowercase();
+        let high_signal = level == "high"
+            || level == "medium"
+            || rtype.contains("impossibletravel")
+            || rtype.contains("unfamiliarfeatures")
+            || rtype.contains("leakedcredentials")
+            || rtype.contains("anonymousipaddress")
+            || rtype.contains("maliciousipaddress");
+        if high_signal {
+            out.push(MandatoryControlFinding {
+                control_id: String::from("fdai.mon.ex-01"),
+                priority: MandatoryPriority::High,
+                severity: AttackPathSeverity::Critical,
+                channel: MandatoryNotificationChannel::TeamsSms,
+                direct_azure_alert_sms: false,
+                status: MandatoryEvaluationStatus::Violated,
+                actor: risk.user_principal_name.clone(),
+                source_ip: risk.ip_address.clone(),
+                target_resource: String::from("entra-id/identity-protection"),
+                subscription_id: String::new(),
+                event_time_ms: risk.timestamp_ms,
+                title_en: format!(
+                    "Entra Identity Protection risk event (`{}`, level={}, state={})",
+                    risk.risk_event_type, risk.risk_level, risk.risk_state
+                ),
+                title_ko: format!(
+                    "Entra Identity Protection 위험 이벤트 탐지 (`{}`, 위험도={}, 상태={}).",
+                    risk.risk_event_type, risk.risk_level, risk.risk_state
+                ),
+                evidence: vec![
+                    format!("risk_event={}", risk.risk_event_type),
+                    format!("risk_level={}", risk.risk_level),
+                    format!("risk_state={}", risk.risk_state),
+                ],
+                governance_proposal_hint: None,
             });
-        let unapproved_dest = !dest_lc.is_empty() && !allowed_dest;
+        }
+    }
+
+    // EX-02 (P2-2): Conditional Access policy tamper/delete/disable (Immediate High)
+    for ca in &input.entra_ca_policy_events {
+        if is_audit_failure(&ca.result_status) {
+            continue;
+        }
+        let op = ca.operation.trim().to_ascii_lowercase();
+        if op.contains("conditional access policy")
+            && (op.contains("update") || op.contains("delete") || op.contains("disable"))
+        {
+            out.push(MandatoryControlFinding {
+                control_id: String::from("fdai.mon.ex-02"),
+                priority: MandatoryPriority::High,
+                severity: AttackPathSeverity::Critical,
+                channel: MandatoryNotificationChannel::TeamsSms,
+                direct_azure_alert_sms: true,
+                status: MandatoryEvaluationStatus::Violated,
+                actor: ca.actor.clone(),
+                source_ip: ca.source_ip.clone(),
+                target_resource: ca.policy_name.clone(),
+                subscription_id: String::new(),
+                event_time_ms: ca.timestamp_ms,
+                title_en: format!(
+                    "Conditional Access policy modified or deleted (`{}` on `{}`)",
+                    ca.operation, ca.policy_name
+                ),
+                title_ko: format!(
+                    "조건부 액세스(CA) 정책 변경·삭제가 발생 즉시 탐지되었습니다 (`{}`, 정책=`{}`).",
+                    ca.operation, ca.policy_name
+                ),
+                evidence: vec![
+                    format!("operation={}", ca.operation),
+                    format!("policy={}", ca.policy_name),
+                ],
+                governance_proposal_hint: None,
+            });
+        }
+    }
+
+    // EX-04: Outbound internet egress (supports both NTANetAnalytics "ip|stats ip2|stats" & "ip1|ip2",
+    // FQDN+CIDR allowlist, high volume, App vnetRouteAll=false)
+    for flow in &input.egress_flow_samples {
+        let mut dest_tokens: Vec<&str> = Vec::new();
+        for space_part in flow.destination.split_whitespace() {
+            let trimmed = space_part.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if trimmed.contains('|') {
+                // NTANetAnalytics format: "203.0.113.5|1|0|0|0|100|200" OR simple "ip1|ip2"
+                for piece in trimmed.split('|') {
+                    let p = piece.trim();
+                    if p.is_empty() || p.chars().all(|c| c.is_ascii_digit()) {
+                        continue;
+                    }
+                    dest_tokens.push(p);
+                }
+            } else {
+                dest_tokens.push(trimmed);
+            }
+        }
+        let unapproved_dests: Vec<&str> = dest_tokens
+            .iter()
+            .copied()
+            .filter(|d| !is_allowed_egress_target(d, policy))
+            .collect();
         let high_vol = flow.bytes_sent >= policy.egress_high_volume_bytes;
-        if unapproved_dest || high_vol || flow.vnet_route_all_disabled {
+        if !unapproved_dests.is_empty() || high_vol || flow.vnet_route_all_disabled {
+            let unapproved_summary = if unapproved_dests.is_empty() {
+                flow.destination.clone()
+            } else {
+                unapproved_dests.join(",")
+            };
             out.push(MandatoryControlFinding {
                 control_id: String::from("fdai.mon.ex-04"),
                 priority: MandatoryPriority::Medium,
@@ -617,16 +1027,16 @@ pub fn evaluate_extended_controls(
                 subscription_id: flow.subscription_id.clone(),
                 event_time_ms: flow.timestamp_ms,
                 title_en: format!(
-                    "Outbound internet egress anomaly (dest=`{}`, bytes={}, vnet_route_all_disabled={})",
-                    flow.destination, flow.bytes_sent, flow.vnet_route_all_disabled
+                    "Outbound internet egress anomaly (dest=`{unapproved_summary}`, bytes={}, vnet_route_all_disabled={})",
+                    flow.bytes_sent, flow.vnet_route_all_disabled
                 ),
                 title_ko: format!(
-                    "인터넷 방향 통신 이상 탐지 (목적지=`{}`, 전송량={}B, VNet강제해제={}).",
-                    flow.destination, flow.bytes_sent, flow.vnet_route_all_disabled
+                    "인터넷 방향 통신 이상 탐지 (목적지=`{unapproved_summary}`, 전송량={}B, VNet강제해제={}).",
+                    flow.bytes_sent, flow.vnet_route_all_disabled
                 ),
                 evidence: vec![
                     format!("source={}", flow.telemetry_source),
-                    format!("destination={}", flow.destination),
+                    format!("destination={unapproved_summary}"),
                     format!("bytes_sent={}", flow.bytes_sent),
                 ],
                 governance_proposal_hint: Some(String::from("network.egress_block_review")),
@@ -669,14 +1079,21 @@ pub fn evaluate_extended_controls(
         }
     }
 
-    // EX-07: Service Principal credential/owner/consent changes (Entra Audit logs)
+    // EX-07: Service Principal credential, Federated Identity Credential (OIDC), owner, & consent changes
     for ev in &input.sp_audit_events {
+        if is_audit_failure(&ev.result_status) {
+            continue;
+        }
         let op = ev.operation.trim().to_ascii_lowercase();
         let risky = op.contains("add service principal credentials")
             || op.contains("update application - certificates and secrets")
+            || op.contains("update service principal - certificates and secrets")
+            || op.contains("add federated identity credential")
+            || op.contains("update federated identity credential")
             || op.contains("add owner to service principal")
             || op.contains("add owner to application")
             || op.contains("consent to application")
+            || op.contains("add delegated permission grant")
             || op.contains("add app role assignment");
         if risky {
             out.push(MandatoryControlFinding {
@@ -691,34 +1108,71 @@ pub fn evaluate_extended_controls(
                 target_resource: ev.target_sp_id.clone(),
                 subscription_id: String::new(),
                 event_time_ms: ev.timestamp_ms,
-                title_en: format!("Service Principal credential/owner/consent modified (`{}`)", ev.operation),
-                title_ko: format!("서비스 주체 자격 증명·소유자·앱 동의 변경(`{}`)이 탐지되었습니다.", ev.operation),
+                title_en: format!("Service Principal credential/OIDC/owner/consent modified (`{}`)", ev.operation),
+                title_ko: format!(
+                    "서비스 주체 자격 증명·OIDC 페더레이션·소유자·앱 동의 변경(`{}`)이 탐지되었습니다.",
+                    ev.operation
+                ),
                 evidence: vec![format!("operation={}", ev.operation)],
                 governance_proposal_hint: None,
             });
         }
     }
 
-    // EX-08: Service Principal sign-in from non-baseline IP
+    // EX-08: Service Principal & Managed Identity sign-in from non-baseline IP (plus warmup external IP for SPs)
     for sp in &input.sp_signin_samples {
         if sp.baseline_sample_days < policy.baseline_min_days {
-            out.push(MandatoryControlFinding {
-                control_id: String::from("fdai.mon.ex-08"),
-                priority: MandatoryPriority::Medium,
-                severity: AttackPathSeverity::Low,
-                channel: MandatoryNotificationChannel::TeamsOnly,
-                direct_azure_alert_sms: false,
-                status: MandatoryEvaluationStatus::Abstained,
-                actor: sp.sp_id.clone(),
-                source_ip: sp.source_ip.clone(),
-                target_resource: sp.resource_name.clone(),
-                subscription_id: String::new(),
-                event_time_ms: sp.timestamp_ms,
-                title_en: String::from("Service Principal IP baseline warming up"),
-                title_ko: String::from("서비스 주체 IP 기준선 수집 중으로 평가를 보류(abstained)합니다."),
-                evidence: vec![format!("baseline_days={}", sp.baseline_sample_days)],
-                governance_proposal_hint: None,
-            });
+            // Only flag warmup external IPv4 for non-Managed-Identity SPs (avoids IPv6 / Azure MI regional IP FPs).
+            let external_ipv4 = !sp.is_managed_identity
+                && parse_ipv4_u32(&sp.source_ip).is_some()
+                && !is_internal_or_azure_ip(&sp.source_ip, policy);
+            if external_ipv4 {
+                out.push(MandatoryControlFinding {
+                    control_id: String::from("fdai.mon.ex-08"),
+                    priority: MandatoryPriority::Medium,
+                    severity: AttackPathSeverity::High,
+                    channel: MandatoryNotificationChannel::TeamsOnly,
+                    direct_azure_alert_sms: false,
+                    status: MandatoryEvaluationStatus::Violated,
+                    actor: sp.sp_id.clone(),
+                    source_ip: sp.source_ip.clone(),
+                    target_resource: sp.resource_name.clone(),
+                    subscription_id: String::new(),
+                    event_time_ms: sp.timestamp_ms,
+                    title_en: format!(
+                        "New/warming Service Principal signed in from external IP `{}` (managed_identity={})",
+                        sp.source_ip, sp.is_managed_identity
+                    ),
+                    title_ko: format!(
+                        "기준선 수집 중 신규 서비스 주체가 비허용 외부 IP(`{}`)로 로그인했습니다 (MI={}).",
+                        sp.source_ip, sp.is_managed_identity
+                    ),
+                    evidence: vec![
+                        format!("ip={}", sp.source_ip),
+                        format!("baseline_days={}", sp.baseline_sample_days),
+                        format!("managed_identity={}", sp.is_managed_identity),
+                    ],
+                    governance_proposal_hint: None,
+                });
+            } else {
+                out.push(MandatoryControlFinding {
+                    control_id: String::from("fdai.mon.ex-08"),
+                    priority: MandatoryPriority::Medium,
+                    severity: AttackPathSeverity::Low,
+                    channel: MandatoryNotificationChannel::TeamsOnly,
+                    direct_azure_alert_sms: false,
+                    status: MandatoryEvaluationStatus::Abstained,
+                    actor: sp.sp_id.clone(),
+                    source_ip: sp.source_ip.clone(),
+                    target_resource: sp.resource_name.clone(),
+                    subscription_id: String::new(),
+                    event_time_ms: sp.timestamp_ms,
+                    title_en: String::from("Service Principal IP baseline warming up"),
+                    title_ko: String::from("서비스 주체 IP 기준선 수집 중으로 평가를 보류(abstained)합니다."),
+                    evidence: vec![format!("baseline_days={}", sp.baseline_sample_days)],
+                    governance_proposal_hint: None,
+                });
+            }
         } else if is_new_ip_for_actor(policy, &sp.sp_id, &sp.source_ip) {
             out.push(MandatoryControlFinding {
                 control_id: String::from("fdai.mon.ex-08"),
@@ -732,21 +1186,45 @@ pub fn evaluate_extended_controls(
                 target_resource: sp.resource_name.clone(),
                 subscription_id: String::new(),
                 event_time_ms: sp.timestamp_ms,
-                title_en: format!("Service Principal signed in from non-baseline IP `{}`", sp.source_ip),
-                title_ko: format!("서비스 주체가 기준선에 없는 신규 IP(`{}`)로 로그인했습니다.", sp.source_ip),
-                evidence: vec![format!("ip={}", sp.source_ip)],
+                title_en: format!(
+                    "Service Principal signed in from non-baseline IP `{}` (managed_identity={})",
+                    sp.source_ip, sp.is_managed_identity
+                ),
+                title_ko: format!(
+                    "서비스 주체가 기준선에 없는 신규 IP(`{}`)로 로그인했습니다 (MI={}).",
+                    sp.source_ip, sp.is_managed_identity
+                ),
+                evidence: vec![
+                    format!("ip={}", sp.source_ip),
+                    format!("managed_identity={}", sp.is_managed_identity),
+                ],
                 governance_proposal_hint: None,
             });
         }
     }
 
-    // EX-09: Key Vault secret access anomaly (new caller or mass read)
+    // EX-09: Key Vault secret/key/cert/backup access anomaly (new caller or mass read)
     for kv in &input.kv_access_samples {
-        let vault_key = kv.vault_id.trim().to_ascii_lowercase();
-        let new_caller = policy
-            .known_kv_callers
-            .get(&vault_key)
-            .is_some_and(|known| !known.iter().any(|c| c.eq_ignore_ascii_case(kv.caller.trim())));
+        let op_lc = kv.operation_name.trim().to_ascii_lowercase();
+        let tracked_op = op_lc.is_empty()
+            || matches!(
+                op_lc.as_str(),
+                "secretget"
+                    | "secretlist"
+                    | "keysign"
+                    | "keydecrypt"
+                    | "keyget"
+                    | "certificateget"
+                    | "secretbackup"
+                    | "keybackup"
+            );
+        if !tracked_op {
+            continue;
+        }
+        let is_service_allowlisted = contains_ci(&policy.allowed_kv_service_callers, &kv.caller);
+        let new_caller = !is_service_allowlisted
+            && lookup_ci_set(&policy.known_kv_callers, &kv.vault_id)
+                .is_some_and(|known| !known.iter().any(|c| c.eq_ignore_ascii_case(kv.caller.trim())));
         let mass_read = kv.secret_read_count >= policy.kv_mass_read_threshold;
         if new_caller || mass_read {
             out.push(MandatoryControlFinding {
@@ -762,14 +1240,17 @@ pub fn evaluate_extended_controls(
                 subscription_id: kv.subscription_id.clone(),
                 event_time_ms: kv.timestamp_ms,
                 title_en: format!(
-                    "Key Vault secret access anomaly (new_caller={new_caller}, reads={})",
+                    "Key Vault access anomaly (op=`{}`, new_caller={new_caller}, reads={})",
+                    if kv.operation_name.is_empty() { "SecretAccess" } else { &kv.operation_name },
                     kv.secret_read_count
                 ),
                 title_ko: format!(
-                    "Key Vault 비밀 조회 이상 탐지 (새호출자={new_caller}, 조회건수={}).",
+                    "Key Vault 비밀·키·인증서 조회 이상 탐지 (작업=`{}`, 새호출자={new_caller}, 조회건수={}).",
+                    if kv.operation_name.is_empty() { "SecretAccess" } else { &kv.operation_name },
                     kv.secret_read_count
                 ),
                 evidence: vec![
+                    format!("operation={}", kv.operation_name),
                     format!("new_caller={new_caller}"),
                     format!("secret_reads={}", kv.secret_read_count),
                 ],
@@ -778,29 +1259,39 @@ pub fn evaluate_extended_controls(
         }
     }
 
-    // EX-10: AOAI usage anomaly (tokens/requests spike, 401/429 burst, new IP)
+    // EX-10: AOAI usage anomaly (tokens/requests spike + floor, 401/429 burst, new IP or new PE caller identity)
     for aoai in &input.aoai_usage_samples {
-        let res_key = aoai.resource_id.trim().to_ascii_lowercase();
-        let new_ip = !aoai.caller_ip.trim().is_empty()
-            && policy
-                .known_aoai_ips
-                .get(&res_key)
-                .is_some_and(|known| !known.iter().any(|ip| ip.eq_ignore_ascii_case(aoai.caller_ip.trim())));
+        let ip_trim = aoai.caller_ip.trim();
+        let new_ip = !ip_trim.is_empty()
+            && ip_trim != "0.0.0.0"
+            && ip_trim != "::"
+            && lookup_ci_set(&policy.known_aoai_ips, &aoai.resource_id)
+                .is_some_and(|known| !known.iter().any(|ip| ip.eq_ignore_ascii_case(ip_trim)));
+        let new_caller_id = !aoai.caller_identity.trim().is_empty()
+            && lookup_ci_set(&policy.known_aoai_callers, &aoai.resource_id).is_some_and(|known| {
+                !known
+                    .iter()
+                    .any(|c| c.eq_ignore_ascii_case(aoai.caller_identity.trim()))
+            });
         let token_spike = aoai.baseline_sample_days >= policy.baseline_min_days
-            && exceeds_multiplier_x100(
+            && exceeds_multiplier_or_floor(
                 aoai.total_tokens,
                 aoai.baseline_tokens_avg,
                 policy.aoai_spike_multiplier_x100,
+                policy.aoai_tokens_zero_floor,
+                policy.aoai_tokens_min_signal,
             );
         let req_spike = aoai.baseline_sample_days >= policy.baseline_min_days
-            && exceeds_multiplier_x100(
+            && exceeds_multiplier_or_floor(
                 aoai.total_requests,
                 aoai.baseline_requests_avg,
                 policy.aoai_spike_multiplier_x100,
+                policy.aoai_requests_zero_floor,
+                policy.aoai_requests_min_signal,
             );
         let error_burst = aoai.http_401_count.saturating_add(aoai.http_429_count)
             >= policy.aoai_error_burst_threshold;
-        if token_spike || req_spike || error_burst || new_ip {
+        if token_spike || req_spike || error_burst || new_ip || new_caller_id {
             out.push(MandatoryControlFinding {
                 control_id: String::from("fdai.mon.ex-10"),
                 priority: MandatoryPriority::High,
@@ -808,17 +1299,21 @@ pub fn evaluate_extended_controls(
                 channel: MandatoryNotificationChannel::TeamsSms,
                 direct_azure_alert_sms: false,
                 status: MandatoryEvaluationStatus::Violated,
-                actor: String::from("aoai-usage-guard"),
+                actor: if aoai.caller_identity.trim().is_empty() {
+                    String::from("aoai-usage-guard")
+                } else {
+                    aoai.caller_identity.clone()
+                },
                 source_ip: aoai.caller_ip.clone(),
                 target_resource: aoai.resource_id.clone(),
                 subscription_id: aoai.subscription_id.clone(),
                 event_time_ms: aoai.timestamp_ms,
                 title_en: format!(
-                    "AOAI usage anomaly (token_spike={token_spike}, req_spike={req_spike}, 401/429={}/{}, new_ip={new_ip})",
+                    "AOAI usage anomaly (token_spike={token_spike}, req_spike={req_spike}, 401/429={}/{}, new_ip={new_ip}, new_caller={new_caller_id})",
                     aoai.http_401_count, aoai.http_429_count
                 ),
                 title_ko: format!(
-                    "AOAI 사용량 이상 탐지 (토큰급증={token_spike}, 요청급증={req_spike}, 401/429={}/{}, 새IP={new_ip}).",
+                    "AOAI 사용량 이상 탐지 (토큰급증={token_spike}, 요청급증={req_spike}, 401/429={}/{}, 새IP={new_ip}, 새호출자={new_caller_id}).",
                     aoai.http_401_count, aoai.http_429_count
                 ),
                 evidence: vec![
@@ -827,6 +1322,7 @@ pub fn evaluate_extended_controls(
                     format!("http_401={}", aoai.http_401_count),
                     format!("http_429={}", aoai.http_429_count),
                     format!("new_ip={new_ip}"),
+                    format!("new_caller={new_caller_id}"),
                 ],
                 governance_proposal_hint: None,
             });

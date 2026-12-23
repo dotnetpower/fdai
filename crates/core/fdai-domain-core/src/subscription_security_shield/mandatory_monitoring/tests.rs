@@ -377,6 +377,7 @@ fn extended_controls_ex01_through_ex11_trigger_accurately() {
             source_ip: String::from("203.0.113.10"),
             target_sp_id: String::from("sp-worker-01"),
             operation: String::from("Add service principal credentials"),
+            ..EntraSpAuditEvent::default()
         }],
         sp_signin_samples: vec![SpSignInSample {
             timestamp_ms: KST_BUSINESS_HOURS_MS,
@@ -384,6 +385,7 @@ fn extended_controls_ex01_through_ex11_trigger_accurately() {
             source_ip: String::from("203.0.113.77"), // not in baseline {198.51.100.20}
             resource_name: String::from("Azure Resource Manager"),
             baseline_sample_days: 14,
+            ..SpSignInSample::default()
         }],
         kv_access_samples: vec![KeyVaultAccessSample {
             timestamp_ms: KST_BUSINESS_HOURS_MS,
@@ -392,6 +394,7 @@ fn extended_controls_ex01_through_ex11_trigger_accurately() {
             caller: String::from("unknown-caller@example.invalid"),
             source_ip: String::from("203.0.113.88"),
             secret_read_count: 40,
+            ..KeyVaultAccessSample::default()
         }],
         aoai_usage_samples: vec![AoaiUsageWindowSample {
             timestamp_ms: KST_BUSINESS_HOURS_MS,
@@ -405,6 +408,7 @@ fn extended_controls_ex01_through_ex11_trigger_accurately() {
             http_401_count: 15,
             http_429_count: 10,
             baseline_sample_days: 14,
+            ..AoaiUsageWindowSample::default()
         }],
         defender_postures: vec![DefenderPlanPosture {
             subscription_id: String::from("sub-1"),
@@ -496,6 +500,7 @@ fn ex06_cost_containment_gate_enforces_shadow_seven_safeguards_and_distinct_iden
         target_resource_ids: vec![String::from(
             "/subscriptions/sub-1/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/aoai-1",
         )],
+        deployment_name: None,
         safeguards: CostContainmentSevenSafeguards {
             stop_condition: String::from("ProcessedPromptTokens < 100k for 15m"),
             tested_rollback_plan: String::from("re-enable Private Endpoint + approved network ACL"),

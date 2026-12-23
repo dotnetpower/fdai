@@ -1,7 +1,7 @@
 ---
 title: 필수 35개 보안 관제 기준
 translation_of: mandatory-security-monitoring.md
-translation_source_sha: 855628724203d0a7e3eb21ff821171fe5cb27e10
+translation_source_sha: 81570b9bbb2022ee1e7236aa57a4e275b2d67a62
 translation_revised: 2026-12-23
 ---
 # 필수 35개 보안 관제 기준
@@ -12,27 +12,31 @@ for Cloud 통제를 아우르는 FDAI 필수 35개 Azure 보안 관제 기준을
 명시적 상시 권한(A3-E)을 검증하는 FDAI RiskGate를 통해서만 실행됩니다.
 
 > **적용 범위:** 구현 대상은 Azure입니다. 모든 허용 목록(CI/CD 서비스 주체, 승인 구독/리전,
-> AOAI 모델 및 용량 상한, 아웃바운드 허용 도메인, Teams/SMS 수신자)은 외부 설정 또는 Terraform
-> 변수로 주입하며 저장소에 커밋하지 않습니다.
+> AOAI 모델 및 용량 상한, 아웃바운드 허용 도메인/CIDR, Break-Glass 계정, Teams/SMS 수신자)은
+> 외부 설정 또는 Terraform 변수로 주입하며 저장소에 커밋하지 않습니다.
 
 ## 설계 한눈에 보기
 
-Azure 네이티브 Activity Log Alert는 무예외 고위험 작업에 대해 2분 이내 푸시 알림을 제공하고,
-Log Analytics Scheduled Query Rules와 FDAI Pure-Rust
+Azure 네이티브 Activity Log Alert는 무예외 고위험 작업(슬롯, VM 확장/VMSS/Arc, 탐지 회피 삭제
+포함)에 대해 2분 이내 푸시 알림을 제공하고, Log Analytics Scheduled Query Rules와 FDAI Pure-Rust
 `subscription_security_shield::mandatory_monitoring` 엔진은 문맥 및 상태 조건(허용 호출자,
-KST 심야 `00:00-06:00`, 10분 슬라이딩 반복, 최초 관측 IP, 직전 RBAC 역할 할당 상관, 14일
-동시간대 동적 기준선)을 결정론적으로 평가합니다. 35개 항목은 단일 기준(SSOT) 카탈로그인
+KST 심야 `00:00-06:00`, 10분 슬라이딩 반복, `Failed`/`Denied` 반복 정찰, 최초 관측 IP,
+1-hop 및 2-hop 직전 RBAC 역할 할당 상관, 14일 동시간대 15분 정규화 동적 기준선 및 무트래픽
+절대 하한선, 텔레메트리 침묵 `abstained` 헬스체크, 과탐 방지 중복 제거)을 결정론적으로 평가합니다.
+35개 항목은 단일 기준(SSOT) 카탈로그인
 [`rule-catalog/subscription-security/mandatory-35-controls.json`](../../../rule-catalog/subscription-security/mandatory-35-controls.json)과
-1:1로 매핑됩니다.
+1:1로 매핑되며 루트 [`infra/main.tf`](../../../infra/main.tf)의 선택 토글
+`enable_mandatory_35_monitoring`으로 연결됩니다.
 
 ```mermaid
 flowchart LR
-    AL["Azure Activity Log (21개 이벤트)"] --> ALA["Activity Log Alerts (IaC / Policy DINE)"]
+    AL["Azure Activity Log (21개 통제 / 48개 오퍼레이션)"] --> ALA["Activity Log Alerts (IaC / Policy DINE)"]
     LA["Log Analytics + Metrics + ARG"] --> SQR["Scheduled Queries v2 + 동적 메트릭 알람"]
-    ALA -->|"무예외 상(6건)"| AG_CRIT["Action Group: Teams + SMS + Webhook"]
-    ALA -->|"문맥 필터 상/중"| OBS["FDAI Core Control Plane 옵저버"]
-    SQR --> OBS
-    OBS --> ENG["Pure-Rust 필수 35개 탐지 엔진 (T0)"]
+    ALA -->|"무예외 상"| AG_CRIT["Action Group: Teams + SMS + Webhook"]
+    ALA -->|"문맥 필터 상/중"| WH["FDAI Common Alert Schema Webhook + 보강기"]
+    SQR --> OBS["FDAI Core Control Plane 옵저버 (3-Lane + PG 저장소)"]
+    WH --> OBS
+    OBS --> ENG["Pure-Rust 필수 35개 탐지 엔진 + 중복 제거 (T0)"]
     ENG --> GATE["Finding -> RiskGate (Shadow / 사람 승인 / A3-E)"]
     GATE --> AG_CRIT
     GATE --> RUN["EX-06 통제형 고비용 차단 런북"]
@@ -45,72 +49,124 @@ flowchart LR
 [`infra/modules/security/mandatory-activity-log-alerts/`](../../../infra/modules/security/mandatory-activity-log-alerts/main.tf)를
 통해 구독 단위로 일괄 배포하며,
 [`infra/modules/governance/azure-policy/main.tf`](../../../infra/modules/governance/azure-policy/main.tf)의
-구독 Activity Log `DeployIfNotExists` 정책 이니셔티브로 중앙 수집을 강제합니다.
+구독 Activity Log 및 리소스별 진단 설정(App Service, Key Vault, Cognitive Services/AOAI)
+`DeployIfNotExists` 정책 이니셔티브와 `Audit`/`Deny` 전환 토글로 중앙 수집 및 예방 통제를 강제합니다.
 
-- **무예외 상(Teams + SMS + FDAI Webhook 즉시 직발송):** `#7` VM `runCommand/action`,
-  `#12` `elevateAccess/action`, `#14` `diagnosticSettings/delete`, `#15`
-  `policyAssignments/delete`, `#17` Defender `pricings/write`(`Free` 전환), `#18` App Service
-  `basicPublishingCredentialsPolicies/write`(`allow=true` 전환).
-- **문맥 필터 상(FDAI 필터링 후 SMS 발송, 직발송 토글 제공):** `#1` `publishxml`, `#2`
-  `listpublishingcredentials`, `#4` Function `host/listkeys`, `#6` `roleAssignments/write`(소유자/기여자
-  또는 KST 주간 허용 호출자 외), `#8` AOAI/Cognitive 생성(미승인 구독/리전), `#10` NSG/SQL
-  방화벽 인터넷 개방 규칙 및 Public IP 생성, `#19` AOAI `listKeys`/`regenerateKey`, `#20` 미승인
-  AOAI 모델/용량 배포.
-- **중(Teams + FDAI Webhook):** `#3` `config/list`, `#5` `sites/start`(Stopped 앱 또는 00:00-06:00
-  KST), `#9` 신규 App Service/`restore-*` 슬롯, `#11` `runCommands/write`, `#13`
-  `roleDefinitions/write`, `#16` `locks/delete`, `#21` Storage `listKeys`.
+- **무예외 상(Teams + SMS + FDAI Webhook 즉시 직발송):** `#7` VM `runCommand/action`, VM 확장
+  (`extensions/write`), VMSS `runCommand/action`; `#12` `elevateAccess/action`; `#14` 모니터링 및
+  진단 삭제(`diagnosticSettings/delete`, `activityLogAlerts/delete`,
+  `scheduledQueryRules/delete`, `actionGroups/delete`); `#15` `policyAssignments/delete` 및
+  `policyExemptions/write`; `#17` Defender `pricings/write`(`Free` 전환); `#18` App Service 및
+  슬롯 `basicPublishingCredentialsPolicies/write`(`allow=true` 전환).
+- **문맥 필터 상(FDAI Webhook 필터링 후 SMS 발송, 직발송 토글 제공):** `#1` `sites` 및
+  `sites/slots` `publishxml`; `#2` `sites` 및 `sites/slots` `listpublishingcredentials`; `#4`
+  Function 및 슬롯 `host/listkeys`/`host/default/listkeys`; `#6` `roleAssignments/write`(Owner,
+  Contributor, User Access Administrator, RBAC Administrator, Key Vault Administrator, AOAI
+  Contributor, Website Contributor, Storage Key Operator, 커스텀 특권 역할 또는 KST 주간 허용
+  호출자 외); `#8` AOAI/Cognitive 생성(미승인 구독/리전); `#10` 인바운드 NSG 규칙 및 전체 NSG
+  덮어쓰기(단수/복수 프리픽스, `/8` 이상 광역 CIDR), SQL/PostgreSQL/MySQL 광역 방화벽 규칙
+  (예: `0.0.0.1-255.255.255.254`), 신규 Public IP 생성, PaaS `publicNetworkAccess=Enabled` 및
+  `networkAcls.defaultAction=Allow`; `#14` 알람/진단 설정 `write` 변조(정상 CI/CD 반영 제외);
+  `#19` AOAI `listKeys`/`regenerateKey`; `#20` 미승인 AOAI 모델/용량 배포.
+- **중(Teams + FDAI Webhook):** `#3` `sites` 및 `sites/slots` `config/list`/`appsettings/list`
+  (허용된 보안 옵저버의 기존 IP 주간 스캔은 자가 경보 제외); `#5` `sites` 및 `sites/slots`
+  `start/action`(ARG 기반 Stopped 상태 보강 또는 `00:00-06:00 KST`); `#9` 신규 App Service/
+  `restore-*` 슬롯; `#11` VM 및 Azure Arc `runCommands/write`; `#13` `roleDefinitions/write`;
+  `#16` `locks/delete`; `#21` Storage `listKeys`, `listAccountSas`, `listServiceSas`,
+  `regenerateKey`, `allowSharedKeyAccess=true`; 및 고위험 오퍼레이션 `Failed`/`Denied` 10분 내
+  3회 이상 반복 정찰 시도.
 
 ### 2부: 주기 실행 및 쿼리 (`fdai.mon.pq-01` .. `pq-03`)
 
 [`infra/modules/observability/mandatory-scheduled-queries/main.tf`](../../../infra/modules/observability/mandatory-scheduled-queries/main.tf)와
 읽기 전용(`execution_authority = false`) 옵저버
 [`services_rs/core-control-plane/src/mandatory_monitoring_observer/`](../../../services_rs/core-control-plane/src/mandatory_monitoring_observer/mod.rs)로
-구현됩니다.
+구현되며, 3-Lane 스케줄러(`5분`/`15분`/`7일`), Azure Monitor Common Alert Schema Webhook 수신
+(`/api/v1/mandatory-monitoring/webhook/azure-alert`), 텔레메트리 침묵 헬스 엔드포인트
+(`/api/v1/mandatory-monitoring/health`), PostgreSQL 스냅샷/기준선 영속화를 포함합니다.
 
-- **PQ-01 (Stopped 앱 트래픽 및 심야 3배 급증):** Stopped 상태 App Service 및 배포/스테이징
-  슬롯에서 HTTP 요청이 1건 이상 발생하면 즉시 경보하고, `00:00-06:00 KST` 구간의 `BytesSent`,
-  `CpuTime`, `AppConnections`가 최근 14일 동시간대 평균의 `3.0배` 이상이면 경보합니다. 14일
-  기준선 미만 구간은 `abstained`로 기록합니다.
-- **PQ-02 (구성 및 네트워크 드리프트):** 연속된 Azure Resource Graph(ARG) 스냅샷을 비교해
+- **PQ-01 (Stopped 앱 트래픽/CPU 및 심야 3배/하한선 급증):** 90일 `AzureActivity` 중지 이력과
+  ARG 장기 Stopped 앱 목록을 통합해 `AppServiceHTTPLogs`와 `AzureMetrics`(`Requests`, `CpuTime`)를
+  함께 감시합니다. 심야 `00:00-06:00 KST` 구간은 15분 버킷(`bin(KstTime, 15m)`)으로 정규화해
+  최근 14일 동시간대 15분 평균과 비교하며, 기준선 `0` 앱을 위한 절대 하한선(`10 MiB` BytesSent,
+  `30초` CpuTime, `20` AppConnections)과 미세 트래픽 오탐 방지 하한선(`1 KiB`, `1초`, `5` 연결)을
+  함께 적용합니다.
+- **PQ-02 (구성 및 네트워크 드리프트):** 영속화된 연속 Azure Resource Graph(ARG) 스냅샷을 비교해
   `restore-*` 또는 미승인 슬롯, `Microsoft.Web/serverFarms` 신규 위임 서브넷, SCM/FTP Basic
-  Auth `false -> true` 전환, NSG/SQL 방화벽 인터넷 개방 규칙(SQL `0.0.0.0-255.255.255.255` 포함),
-  신규 Public IP를 탐지합니다. Activity Log 호출자가 승인된 CI/CD 서비스 주체가 아니면 우선순위를
-  상(High)으로 상향합니다.
-- **PQ-03 (비-CI 배포, 주간 설정 이탈, 선택적 Kudu 프로브):** 비-CI zip/Kudu/VFS 배포를 탐지하고,
-  매주 `WEBSITE_RUN_FROM_PACKAGE != 1` 또는 SCM Basic Auth 활성 앱을 목록화합니다. 선택 항목
-  (`enable_kudu_artifact_probe = false` 기본값) 활성화 시 HTTPS `.scm.azurewebsites.net` + Entra
-  Bearer 토큰 전용(Basic Auth 금지, 파일 본문 미수집)으로 신규 `.py`/`.ps1`/`.sh` 파일, 정규식
-  `^i[0-9a-z]{5}\b` 파일명, 미승인 WebJobs, `python`/`bash`/`powershell` 실행 프로세스, Stopped 앱
-  신규 trace를 점검합니다.
+  Auth `false -> true` 전환, 인바운드 NSG/SQL/PostgreSQL/MySQL 인터넷 개방 규칙, 신규 Public IP,
+  PaaS `publicNetworkAccess=Enabled`를 탐지하고 비-CI 호출자는 우선순위를 상(High)으로 상향합니다.
+- **PQ-03 (비-CI 배포, 주간 설정 이탈, 선택적 Kudu 프로브):** `AppServiceAuditLogs`
+  (`OneDeploy`/`ZipDeploy`/`Kudu`/`FTP`/`WebDeploy`) 및 ARM 확장/소스제어 쓰기(`pq-03a`)로
+  비-CI 배포를 탐지하고, ARG가 `appSettings`를 반환하지 않는 제약을 보완하기 위해 Read-Only ARM
+  `POST .../config/appsettings/list`로 시크릿 본문을 즉시 폐기하면서 `WEBSITE_RUN_FROM_PACKAGE != 1`
+  불리언 여부만 주 1회 목록화합니다. 선택 항목(`enable_kudu_artifact_probe = false` 기본값) 활성화
+  시 Linux/Windows 경로를 구분해 HTTPS `.scm.azurewebsites.net` + Entra Bearer 전용으로 `.py`/`.ps1`/
+  `.sh` 파일, `^i[0-9a-z]{5}\b` 파일명(정상 웹 단어 오탐 가드 및 대소문자 옵션 지원), 미승인
+  WebJobs, 정확한 프로세스명 기반 `python`/`bash`/`sh`/`powershell`/`curl`/`wget`/`nc`/`ncat`/
+  `socat` 프로세스, Stopped 앱 신규 trace를 점검합니다.
 
 ### 3부: ID, 네트워크, 비용, Defender 통제 (`fdai.mon.ex-01` .. `ex-11`)
 
-- **ID (`ex-01`, `ex-02`, `ex-07`, `ex-08`):** Entra 로그인 이상(다지역/다수 IP, 실패 후 성공,
-  불가능한 이동), MFA 없는 단일 인증 성공 예외, 서비스 주체 자격 증명/소유자/앱 동의 변경,
-  14일 기준선 외 신규 IP 서비스 주체 로그인(기준선 수집 중 `abstained`).
-- **시크릿 및 AI (`ex-03`, `ex-09`, `ex-10`):** 10분 내 반복 또는 60분 내 `roleAssignments/write`
-  직후 `listKeys` 상관 조회, Key Vault 새 호출자 및 대량 비밀 조회, AOAI 동적 토큰/요청 급증 및
-  HTTP 401/429 급증과 신규 IP 접속.
-- **인터넷 방향 통신 가시성 (`ex-04`):** Azure Firewall 로그(FQDN 허용 목록 대조)와 VNet Flow
-  Logs / Traffic Analytics(대용량 외부 전송)를 주력으로 하고, App Service `vnetRouteAllEnabled`
-  드리프트 감사, DNS Analytics, NAT Gateway 메트릭을 보조 수단으로 연계합니다.
+- **ID (`ex-01`, `ex-02`, `ex-07`, `ex-08`):** `SigninLogs`, `AADNonInteractiveUserSignInLogs`
+  (모바일 듀얼스택 오탐 방지 임계 상향), 활성 `AADUserRiskEvents`(`dismissed`/`remediated` 및
+  정상 MFA 프롬프트 코드 제외)를 통합 평가하고, MFA 없는 단일 인증 성공 예외(정상 OS 브로커 앱
+  제외), Break-Glass 비상 계정 로그인, 조건부 액세스(CA) 정책 변경/삭제를 탐지합니다. 서비스
+  주체는 자격 증명, OIDC Federated Identity Credential, 소유자, 위임 권한 부여, 앱 역할 할당을
+  정밀 추적(단순 메타데이터 수정 제외)하며 `AADServicePrincipalSignInLogs`와
+  `AADManagedIdentitySignInLogs`의 14일 기준선 외 IP 및 워밍업 기간 외부 IPv4 SP 로그인을 감시합니다.
+- **시크릿 및 AI (`ex-03`, `ex-09`, `ex-10`):** `listKeys`/SAS/regenerateKey 호출을 10분 내 반복,
+  14일 기준선 신규 IP, 60분 내 1-hop(호출자) 및 2-hop(`target_principal_id`/`caller_object_id`)
+  `roleAssignments/write`와 상관 분석합니다. Key Vault는 `SecretGet`/`SecretList`/`KeySign`/
+  `KeyDecrypt`/`KeyGet`/`CertificateGet`/`SecretBackup`/`KeyBackup`과 서비스 호출자 허용 목록을
+  지원하며, AOAI는 `ProcessedPromptTokens`, `GeneratedTokens`, `AzureOpenAIRequests` 동적 메트릭
+  알람과 401/429 급증, 신규 IP(`0.0.0.0`/`::` 마스킹 제외), Private Endpoint 호출자 OID를 추적합니다.
+- **인터넷 방향 통신 가시성 (`ex-04`):** `AZFWApplicationRule`, `AZFWDnsQuery`, 공백-파이프
+  정규화(`parse_ipv4(DestIp)` + CIDR 허용 목록) `NTANetAnalytics`, NAT Gateway `ByteCount` 메트릭,
+  App Service `vnetRouteAllEnabled` 감사를 결합합니다.
 - **고위험 실시간 알림 (`ex-05`):**
   [`infra/modules/observability/monitoring/main.tf`](../../../infra/modules/observability/monitoring/main.tf)의
   전용 `security_critical` Action Group을 통해 Teams Webhook + SMS + FDAI Ingress Webhook으로
   실시간 발송합니다.
 - **단시간 고비용 알람 및 통제형 차단 (`ex-06`):**
   [`infra/modules/observability/cost-spike-containment-runbook/`](../../../infra/modules/observability/cost-spike-containment-runbook/main.tf)의
-  5분 주기 사용량 메트릭 알람 및 예산 알람을 FDAI RiskGate 평가기
+  5분 주기 `ProcessedPromptTokens`, `GeneratedTokens`, App Service Plan `CpuPercentage`,
+  Log Analytics 일일 과금 `Usage`, 구독 예산 알람을 FDAI RiskGate 평가기
   ([`cost_containment_runbook.rs`](../../../crates/core/fdai-domain-core/src/subscription_security_shield/mandatory_monitoring/cost_containment_runbook.rs))와
-  연동합니다. 알람이 파괴적 변경을 직접 실행하지 않으며, 사람 승인 또는 상시 A3-E 권한, 승인자와
-  실행 주체 분리, 7대 안전장치(중지 조건, 검증된 롤백, 영향 반경 상한 `<= 5`, Dry-run 통과,
-  논리 대상 잠금, 멱등성 키, 2단계 감사)를 모두 충족할 때만 런북을 실행합니다.
+  연동하며, `scale_aoai_deployment_to_zero`의 명시적 `DeploymentName` 검증, 삭제 금지 최소 권한
+  Custom RBAC(`not_actions = ["*/delete"]`), Private Endpoint/Hybrid Worker 옵션을 제공합니다.
+  알람이 파괴적 변경을 직접 실행하지 않으며 사람 승인 또는 A3-E 권한, 승인자/실행 주체 분리,
+  7대 안전장치를 모두 충족할 때만 런북을 실행합니다.
 - **Defender for Cloud 플랜 (`ex-11`):**
   [`infra/modules/security/defender-for-cloud/main.tf`](../../../infra/modules/security/defender-for-cloud/main.tf)에서
-  `Arm`, `StorageAccounts`, `KeyVaults`와 함께 비용 확인 토글(`enable_defender_appservices_plan`,
-  `enable_defender_ai_plan`)을 통해 `AppServices` 및 `AI` 플랜을 관리합니다.
+  `Arm`, `StorageAccounts`, `KeyVaults`와 비용 확인 토글(`enable_defender_appservices_plan`,
+  `enable_defender_ai_plan`), High/Medium 경보 Continuous Export(`azurerm_security_center_automation`)를
+  관리합니다.
 
-예시: `AOAI ProcessedPromptTokens > 500k/15m -> EX-06 메트릭 알람 -> FDAI RiskGate(A3-E + 7대 안전장치 + 실행 주체 분리 검증) -> DryRun=false Automation Runbook -> 독립 사후 검증 및 2단계 감사`.
+## 오탐(FP), 미탐(FN), 과탐(노이즈) 방지 통제
+
+- **오탐(FP) 방지:** `pq-01b` 15분 버킷 정규화 및 최소 신호 하한선; NSG 인바운드 전용 필터;
+  `pq-03` 주간 `appsettings/list` 스캔용 `allowed_observer_principals` 자가 경보 제외; `al-08`/
+  `al-10` PIP/`al-14` write의 정상 CI/CD 반영 필터링; `NTANetAnalytics` `parse_ipv4` 검증;
+  `ex-01`/`ex-02` 정상 OS 브로커 및 `dismissed` 위험 제외; `ex-07` 정밀 감사 오퍼레이션 한정;
+  `ex-10` Private Link `0.0.0.0`/`::` 마스킹 처리.
+- **미탐(FN) 방지:** `pq-01b` 무트래픽 기준선 `0` 절대 하한선; `pq-01a` Stopped 앱 CPU 및 ARG
+  장기 중지 앱 보강; 정책 맵 대소문자 비구분 조회; App Service 슬롯 6종, 탐지 회피 5군, VM 확장/
+  VMSS/Arc, Storage SAS/SharedKey, SQL 광역 IPv4 CIDR 범위 계산, NSG 복수 `sourceAddressPrefixes`
+  및 `/8` CIDR 검사, 2-hop `target_principal_id` RBAC 상관, OIDC Federated Identity Credential,
+  24시간 텔레메트리 침묵 `abstained` 워치독.
+- **과탐(노이즈) 방지:** 모든 Scheduled Query Rule의 상태 기반 `auto_mitigation_enabled = true`,
+  문맥 필터 상 이벤트의 Webhook 사전 필터링, `dedup_window_ms`(기본 10분) 내 동일
+  `(control_id, status, target_resource, actor)` 결정론적 병합 및 중복 건수 기록.
+
+예시: `AOAI GeneratedTokens > 250k/15m -> EX-06 메트릭 알람 -> FDAI RiskGate(A3-E + DeploymentName + 7대 안전장치 + 실행 주체 분리 검증) -> DryRun=false Automation Runbook -> 독립 사후 검증 및 2단계 감사`.
+
+## 다중 구독 일괄 배포 패턴
+
+다중 구독 Landing Zone 환경에서는 `mandatory_monitoring_baseline` Azure Policy 이니셔티브를
+Management Group 범위에 할당(`mandatory_policy_enforcement_mode = "Audit"`으로 시작해 안정화 후
+`"Deny"` 전환)하고, 각 워크로드 구독에 `mandatory-activity-log-alerts`를 중앙 보안 Log Analytics
+워크스페이스 및 FDAI Action Group에 연결해 배포한 뒤, Hub Control Plane 옵저버에 대상 구독을
+등록합니다.
 
 ## 관련 문서
 
