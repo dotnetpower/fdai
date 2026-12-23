@@ -380,8 +380,14 @@ WORK=""
 TEMP_FILES=()
 TEMP_FW_PG_RG=""
 TEMP_FW_PG_SERVER=""
+RESTORE_ACR_PRIVATE_ON_EXIT=0
+RESTORE_ACR_RG=""
+RESTORE_ACR_NAME=""
 
 cleanup_resources() {
+  if [[ "${RESTORE_ACR_PRIVATE_ON_EXIT:-0}" == "1" && -n "${RESTORE_ACR_RG:-}" && -n "${RESTORE_ACR_NAME:-}" ]]; then
+    az acr update -g "$RESTORE_ACR_RG" -n "$RESTORE_ACR_NAME" --public-network-enabled false --allow-trusted-services true -o none >/dev/null 2>&1 || true
+  fi
   if [[ -n "$TEMP_FW_PG_RG" && -n "$TEMP_FW_PG_SERVER" ]]; then
     az postgres flexible-server firewall-rule delete \
       -g "$TEMP_FW_PG_RG" -s "$TEMP_FW_PG_SERVER" -n temp-migrate --yes >/dev/null 2>&1 || true
@@ -394,6 +400,66 @@ cleanup_resources() {
   fi
 }
 trap cleanup_resources EXIT
+
+temporarily_allow_acr_public_for_ops() {
+  [[ -n "${ACR_RG:-}" && -n "${ACR_NAME:-}" ]] || return 0
+  local cur_pub
+  cur_pub="$(az acr show -g "$ACR_RG" -n "$ACR_NAME" --query publicNetworkAccess -o tsv 2>/dev/null || echo Enabled)"
+  if [[ "${cur_pub,,}" == "disabled" ]]; then
+    echo "[deploy-console-azure] Temporarily enabling public network access on private ACR '${ACR_NAME}' for image tag verification/import (will re-lock automatically)..."
+    az acr update -g "$ACR_RG" -n "$ACR_NAME" --public-network-enabled true -o none
+    RESTORE_ACR_PRIVATE_ON_EXIT=1
+    RESTORE_ACR_RG="$ACR_RG"
+    RESTORE_ACR_NAME="$ACR_NAME"
+    sleep 5
+  fi
+}
+
+restore_acr_private_if_temporarily_opened() {
+  if [[ "${RESTORE_ACR_PRIVATE_ON_EXIT:-0}" == "1" && -n "${RESTORE_ACR_RG:-}" && -n "${RESTORE_ACR_NAME:-}" ]]; then
+    echo "[deploy-console-azure] Re-locking private ACR '${RESTORE_ACR_NAME}' (--public-network-enabled false --allow-trusted-services true)..."
+    az acr update -g "$RESTORE_ACR_RG" -n "$RESTORE_ACR_NAME" --public-network-enabled false --allow-trusted-services true -o none
+    RESTORE_ACR_PRIVATE_ON_EXIT=0
+  fi
+}
+
+pick_free_subnet_26_in_vnet() {
+  local vnet_cidr="$1" existing_list="$2" preferred="$3"
+  local vnet_start vnet_end
+  read -r vnet_start vnet_end <<<"$(cidr_to_range_loose "$vnet_cidr")"
+  local cand_overlap=0 ex
+  if [[ -n "$preferred" ]]; then
+    while IFS= read -r ex; do
+      [[ -z "$ex" ]] && continue
+      if cidrs_overlap "$preferred" "$ex"; then
+        cand_overlap=1
+        break
+      fi
+    done <<<"$existing_list"
+    if [[ "$cand_overlap" -eq 0 ]]; then
+      printf '%s\n' "$preferred"
+      return 0
+    fi
+  fi
+  local cur=$(( (vnet_start + 63) & ~63 ))
+  while (( cur + 63 <= vnet_end )); do
+    local cand="$(int_to_ipv4 "$cur")/26"
+    cand_overlap=0
+    while IFS= read -r ex; do
+      [[ -z "$ex" ]] && continue
+      if cidrs_overlap "$cand" "$ex"; then
+        cand_overlap=1
+        break
+      fi
+    done <<<"$existing_list"
+    if [[ "$cand_overlap" -eq 0 ]]; then
+      printf '%s\n' "$cand"
+      return 0
+    fi
+    cur=$(( cur + 64 ))
+  done
+  return 1
+}
 
 validate_safe_slug() {
   local label="$1" val="$2"
@@ -2071,11 +2137,13 @@ if should_skip_stage acr_images; then
         [[ -n "$_EXISTING_TAG" ]] && IMAGE_TAG="$_EXISTING_TAG"
       fi
     fi
+    temporarily_allow_acr_public_for_ops
     if acr_has_tag "fdai-console-v1" "$IMAGE_TAG" && acr_has_tag "fdai-operator-service" "$IMAGE_TAG" && acr_has_tag "fdai-core-control-plane" "$IMAGE_TAG"; then
       if acr_has_tag "fdai-pg-migrator" "$IMAGE_TAG"; then PREBUILT_MIGRATOR_AVAILABLE=1; fi
       if acr_has_tag "fdai-pgvector" "pg16"; then PREBUILT_PGVECTOR_AVAILABLE=1; fi
       _ACR_STAGE_SKIPPED=1
       echo "[deploy-console-azure] Skipping stage acr_images (resume checkpoint; ${ACR_NAME} already has tag '${IMAGE_TAG}')."
+      restore_acr_private_if_temporarily_opened
       emit_stage_skipped acr_images
     fi
   fi
@@ -2104,6 +2172,7 @@ if [[ "$_ACR_STAGE_SKIPPED" -eq 0 ]]; then
   ACR_ID="$(az acr show -g "$ACR_RG" -n "$ACR_NAME" --query id -o tsv)"
   reconcile_resource_tags_best_effort "$ACR_ID" "acr"
   ACR_LOGIN="$(az acr show -g "$ACR_RG" -n "$ACR_NAME" --query loginServer -o tsv)"
+  temporarily_allow_acr_public_for_ops
 fi
 
 ensure_private_endpoint_and_dns() {
@@ -2127,6 +2196,14 @@ ensure_private_endpoint_and_dns() {
     az network private-dns link vnet create -g "$dns_rg" -z "$zone_name" \
       -n "$dns_link_name" --virtual-network "$vnet_id" --registration-enabled false "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" -o none
   fi
+  if az network private-endpoint show -g "$RG" -n "$pe_name" >/dev/null 2>&1; then
+    local existing_pe_target
+    existing_pe_target="$(az network private-endpoint show -g "$RG" -n "$pe_name" --query 'privateLinkServiceConnections[0].privateLinkServiceId' -o tsv 2>/dev/null || true)"
+    if [[ -n "$existing_pe_target" && "${existing_pe_target,,}" != "${target_id,,}" ]]; then
+      echo "[deploy-console-azure] Recreating Private Endpoint '${pe_name}' (target changed from ${existing_pe_target##*/} to ${target_id##*/})..."
+      az network private-endpoint delete -g "$RG" -n "$pe_name" -o none
+    fi
+  fi
   if ! az network private-endpoint show -g "$RG" -n "$pe_name" >/dev/null 2>&1; then
     az_tag_args_for_component "private-endpoint"
     az network private-endpoint create -g "$RG" -n "$pe_name" -l "$REGION" \
@@ -2140,6 +2217,12 @@ ensure_private_endpoint_and_dns() {
     az network private-endpoint dns-zone-group create -g "$RG" --endpoint-name "$pe_name" \
       -n default --private-dns-zone "$zone_id" --zone-name "$group_id" -o none
   fi
+  for _ in $(seq 1 10); do
+    local pe_state
+    pe_state="$(az network private-endpoint show -g "$RG" -n "$pe_name" --query provisioningState -o tsv 2>/dev/null || true)"
+    [[ "$pe_state" == "Succeeded" ]] && break
+    sleep 3
+  done
 }
 
 lock_acr_private_endpoint() {
@@ -2452,6 +2535,7 @@ DOCKER_EOF
     done
   fi
 fi
+restore_acr_private_if_temporarily_opened
 emit_stage_done acr_images
 fi
 
@@ -3366,9 +3450,32 @@ if [[ "$RUNTIME" == "aca" ]]; then
       az network vnet create -g "$RG" -n "$VNET_NAME" -l "$REGION" \
         --address-prefixes "$VNET_CIDR" \
         --subnet-name "$SUBNET_ACA" --subnet-prefixes "$VNET_ACA_PREFIX" ${AZ_AAZ_TAG_CLI_ARGS[@]+"${AZ_AAZ_TAG_CLI_ARGS[@]}"} -o none
-    elif ! az network vnet subnet show -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_ACA" >/dev/null 2>&1; then
-      az network vnet subnet create -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_ACA" \
-        --address-prefixes "$VNET_ACA_PREFIX" -o none
+    else
+      existing_env_subnet_id="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query 'properties.vnetConfiguration.infrastructureSubnetId' -o tsv 2>/dev/null || true)"
+      if [[ -n "$existing_env_subnet_id" && "${existing_env_subnet_id,,}" == *"/virtualnetworks/${VNET_NAME,,}/subnets/"* ]]; then
+        reused_aca_subnet="${existing_env_subnet_id##*/}"
+        if [[ "$reused_aca_subnet" != "$SUBNET_ACA" ]]; then
+          echo "[deploy-console-azure] Reusing existing ACA infrastructure subnet '${reused_aca_subnet}' bound to '${ENV_NAME}'."
+          SUBNET_ACA="$reused_aca_subnet"
+        fi
+      fi
+      if ! az network vnet subnet show -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_ACA" >/dev/null 2>&1; then
+        existing_delegated_aca="$(az network vnet subnet list -g "$RG" --vnet-name "$VNET_NAME" --query "[?delegations[?serviceName=='Microsoft.App/environments']].name | [0]" -o tsv 2>/dev/null || true)"
+        if [[ -n "$existing_delegated_aca" ]]; then
+          echo "[deploy-console-azure] Reusing existing Microsoft.App/environments subnet '${existing_delegated_aca}' in '${VNET_NAME}'."
+          SUBNET_ACA="$existing_delegated_aca"
+        else
+          existing_subnets_prefixes="$(az network vnet subnet list -g "$RG" --vnet-name "$VNET_NAME" --query '[].addressPrefix' -o tsv 2>/dev/null || true)"
+          if free_aca_prefix="$(pick_free_subnet_26_in_vnet "$VNET_CIDR" "$existing_subnets_prefixes" "$VNET_ACA_PREFIX")"; then
+            VNET_ACA_PREFIX="$free_aca_prefix"
+          else
+            echo "ERROR: cannot place ACA subnet '${SUBNET_ACA}' inside '${VNET_NAME}' (${VNET_CIDR}) without overlapping existing subnets." >&2
+            exit 2
+          fi
+          az network vnet subnet create -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_ACA" \
+            --address-prefixes "$VNET_ACA_PREFIX" -o none
+        fi
+      fi
     fi
     az network vnet subnet update -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_ACA" \
       --delegations Microsoft.App/environments -o none
@@ -3376,20 +3483,26 @@ if [[ "$RUNTIME" == "aca" ]]; then
   fi
   if [[ "$NEED_ACA_NFS" == "1" || "$NETWORK_MODE" != "public" ]]; then
     if ! az network vnet subnet show -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_PE" >/dev/null 2>&1; then
-      existing_aca_prefix="$(az network vnet subnet show -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_ACA" --query 'addressPrefix' -o tsv 2>/dev/null || true)"
-      if [[ -n "$existing_aca_prefix" ]] && cidrs_overlap "$VNET_PE_PREFIX" "$existing_aca_prefix"; then
-        read -r _ aca_end <<<"$(cidr_to_range_loose "$existing_aca_prefix")"
-        read -r vnet_start vnet_end <<<"$(cidr_to_range_loose "$VNET_CIDR")"
-        next_pe_start=$(( (aca_end + 1 + 63) & ~63 ))
-        if (( next_pe_start >= vnet_start && (next_pe_start + 63) <= vnet_end )); then
-          VNET_PE_PREFIX="$(int_to_ipv4 "$next_pe_start")/26"
-        else
-          echo "ERROR: cannot place '${SUBNET_PE}' inside '${VNET_NAME}' (${VNET_CIDR}) without overlapping '${SUBNET_ACA}' (${existing_aca_prefix})." >&2
-          exit 2
-        fi
+      existing_pe_subnet="$(az network vnet subnet list -g "$RG" --vnet-name "$VNET_NAME" --query "[?name!='${SUBNET_ACA}' && length(delegations || \`[]\`)==\`0\`].name | [0]" -o tsv 2>/dev/null || true)"
+      existing_subnets_prefixes="$(az network vnet subnet list -g "$RG" --vnet-name "$VNET_NAME" --query '[].addressPrefix' -o tsv 2>/dev/null || true)"
+      if [[ -n "$existing_pe_subnet" ]] && az network private-endpoint list -g "$RG" --query "[?contains(subnet.id, '/subnets/${existing_pe_subnet}')].name | [0]" -o tsv 2>/dev/null | grep -q '.'; then
+        echo "[deploy-console-azure] Reusing existing Private Endpoint subnet '${existing_pe_subnet}' in '${VNET_NAME}'."
+        SUBNET_PE="$existing_pe_subnet"
+        az network vnet subnet update -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_PE" \
+          --private-endpoint-network-policies Disabled -o none 2>/dev/null || true
+      elif free_pe_prefix="$(pick_free_subnet_26_in_vnet "$VNET_CIDR" "$existing_subnets_prefixes" "$VNET_PE_PREFIX")"; then
+        VNET_PE_PREFIX="$free_pe_prefix"
+        az network vnet subnet create -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_PE" \
+          --address-prefixes "$VNET_PE_PREFIX" --private-endpoint-network-policies Disabled -o none
+      elif [[ -n "$existing_pe_subnet" ]]; then
+        echo "[deploy-console-azure] Reusing existing non-delegated subnet '${existing_pe_subnet}' in '${VNET_NAME}' for Private Endpoints."
+        SUBNET_PE="$existing_pe_subnet"
+        az network vnet subnet update -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_PE" \
+          --private-endpoint-network-policies Disabled -o none 2>/dev/null || true
+      else
+        echo "ERROR: cannot place '${SUBNET_PE}' inside '${VNET_NAME}' (${VNET_CIDR}) without overlapping existing subnets." >&2
+        exit 2
       fi
-      az network vnet subnet create -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_PE" \
-        --address-prefixes "$VNET_PE_PREFIX" --private-endpoint-network-policies Disabled -o none
     fi
   fi
   if [[ "$NETWORK_MODE" != "public" ]]; then
@@ -3563,6 +3676,12 @@ if [[ "$RUNTIME" == "aca" ]]; then
     elif az acr repository show-tags -n "$ACR_NAME" --repository fdai-pgvector --query "[?@=='pg16'] | [0]" -o tsv 2>/dev/null | grep -q '^pg16$'; then
       PG_ACA_IMAGE="${ACR_LOGIN}/fdai-pgvector:pg16"
       PG_USE_ACR=1
+    else
+      EXISTING_PG_IMG="$(az containerapp show -g "$RG" -n "$CA_POSTGRES_NAME" --query 'properties.template.containers[0].image' -o tsv 2>/dev/null || true)"
+      if [[ "$EXISTING_PG_IMG" == "${ACR_LOGIN}/fdai-pgvector:"* ]]; then
+        PG_ACA_IMAGE="$EXISTING_PG_IMG"
+        PG_USE_ACR=1
+      fi
     fi
 
     PG_PUT_JSON="$(mktemp /tmp/.fdai-aca-pg-put-XXXXXX.json)"
@@ -3690,7 +3809,7 @@ MIG_DOCKER_EOF
       --environment "$ENV_NAME" \
       --trigger-type Manual \
       --replica-timeout 300 \
-      --replica-retry-limit 1 \
+      --replica-retry-limit 2 \
       --replica-completion-count 1 \
       --parallelism 1 \
       --cpu 0.5 --memory 1.0Gi \
@@ -3715,11 +3834,13 @@ MIG_DOCKER_EOF
       fi
       sleep 5
     done
-    az containerapp job delete -g "$RG" -n "$CAJ_MIGRATE_NAME" --yes >/dev/null 2>&1 || true
     if [[ "$MIG_STATUS" != "Succeeded" ]]; then
-      echo "ERROR: ACA PostgreSQL migration job did not succeed (execution=${MIG_EXEC_NAME}, status=${MIG_STATUS})" >&2
+      MIG_DETAIL="$(az containerapp job execution show -g "$RG" -n "$CAJ_MIGRATE_NAME" --job-execution-name "$MIG_EXEC_NAME" --query '{status:properties.status,detailedStatus:properties.detailedStatus}' -o json 2>/dev/null || true)"
+      az containerapp job delete -g "$RG" -n "$CAJ_MIGRATE_NAME" --yes >/dev/null 2>&1 || true
+      echo "ERROR: ACA PostgreSQL migration job did not succeed (execution=${MIG_EXEC_NAME}, status=${MIG_STATUS}): ${MIG_DETAIL}" >&2
       exit 1
     fi
+    az containerapp job delete -g "$RG" -n "$CAJ_MIGRATE_NAME" --yes >/dev/null 2>&1 || true
     echo "[deploy-console-azure] Self-hosted ACA PostgreSQL migrations verified via ACA Job (${MIG_EXEC_NAME}, ${CA_POSTGRES_NAME}:5432)"
 
     FDAI_DB_DSN="postgresql://${PG_USER}:${PG_PW}@${CA_POSTGRES_NAME}:5432/${PG_DB}?sslmode=disable"

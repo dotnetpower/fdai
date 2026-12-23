@@ -279,3 +279,24 @@ fn embedded_deploy_scripts_use_json_tags_for_aaz_shorthand_commands() {
         }
     }
 }
+
+#[test]
+fn embedded_deploy_script_hardens_private_endpoint_reruns_and_subnet_reuse() {
+    let script = crate::hub_bootstrap_exec::EMBEDDED_DEPLOY_SCRIPT;
+    assert!(
+        script.contains("temporarily_allow_acr_public_for_ops")
+            && script.contains("restore_acr_private_if_temporarily_opened")
+            && script.contains("RESTORE_ACR_PRIVATE_ON_EXIT"),
+        "private ACR reruns must temporarily unlock for tag check/import and re-lock on exit"
+    );
+    assert!(
+        script.contains("existing_pe_target")
+            && script.contains("az network private-endpoint delete"),
+        "ensure_private_endpoint_and_dns must recreate stale Private Endpoints whose target changed"
+    );
+    assert!(
+        script.contains("pick_free_subnet_26_in_vnet")
+            && script.contains("existing_env_subnet_id"),
+        "ACA runtime_infra must reuse existing ACA/PE subnets or pick non-overlapping /26 prefixes"
+    );
+}
