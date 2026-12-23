@@ -280,28 +280,162 @@ jobs:
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.deploy_console_directly == true && steps.changes.outputs.should_run == 'true' }}
         env:
           RELEASE_HUB_URL: ${{ vars.RELEASE_HUB_URL }}
+          # Independently trusted Release Hub Ed25519 public key (PEM). Never fetched from the
+          # Release Hub being verified, so a compromised or spoofed endpoint cannot self-attest.
+          RELEASE_HUB_PUBLIC_KEY_PEM: ${{ vars.RELEASE_HUB_PUBLIC_KEY_PEM }}
           PUBLISHED_VER: ${{ steps.publish.outputs.published_version }}
           TARGET_RG: ${{ vars.CONSOLE_RESOURCE_GROUP }}
           TARGET_ACR: ${{ vars.RELEASE_HUB_MIRROR_ACR_NAME || vars.RELEASE_HUB_ACR_NAME }}
           CORE_APP: ${{ vars.CONSOLE_CORE_APP }}
           OPERATOR_APP: ${{ vars.CONSOLE_OPERATOR_APP }}
           CONSOLE_APP: ${{ vars.CONSOLE_WEB_APP }}
+          SMOKE_ATTEMPTS: "30"
+          SMOKE_INTERVAL_SECONDS: "10"
         run: |
           set -euo pipefail
-          for v in PUBLISHED_VER TARGET_RG TARGET_ACR CORE_APP OPERATOR_APP CONSOLE_APP; do
+          for v in PUBLISHED_VER TARGET_RG TARGET_ACR CORE_APP OPERATOR_APP CONSOLE_APP RELEASE_HUB_PUBLIC_KEY_PEM; do
             if [[ -z "${!v:-}" ]]; then
               echo "ERROR: Direct CD requires ${v} to be configured in the 'release-hub-publish' environment." >&2
               exit 1
             fi
           done
-          ACR_LOGIN="$(az acr show -n "$TARGET_ACR" --query loginServer -o tsv)"
-          EXPORT_JSON="$(curl --proto '=https' --tlsv1.2 -fsS -m 15 "${RELEASE_HUB_URL}/v1/catalog/export")"
-          MANIFEST="$(printf '%s' "$EXPORT_JSON" | jq -r --arg v "$PUBLISHED_VER" '.releases[] | select(.id == $v) | .manifest')"
-          DG_CORE="$(printf '%s' "$MANIFEST" | jq -r '.images[] | select(.component == "core-control-plane") | .image_digest')"
-          DG_OP="$(printf '%s' "$MANIFEST" | jq -r '.images[] | select(.component == "operator-service") | .image_digest')"
-          DG_WEB="$(printf '%s' "$MANIFEST" | jq -r '.images[] | select(.component == "console-v1") | .image_digest')"
+          command -v openssl >/dev/null 2>&1 || { echo "ERROR: openssl is required to verify the signed catalog export." >&2; exit 1; }
+          work="$(mktemp -d)"
+          trap 'rm -rf -- "$work"' EXIT
+          printf '%s\n' "$RELEASE_HUB_PUBLIC_KEY_PEM" > "$work/release-hub.pub.pem"
+          openssl pkey -pubin -in "$work/release-hub.pub.pem" -noout 2>/dev/null || {
+            echo "ERROR: RELEASE_HUB_PUBLIC_KEY_PEM is not a valid public key PEM." >&2
+            exit 1
+          }
 
-          az containerapp update -g "$TARGET_RG" -n "$CORE_APP" --image "${ACR_LOGIN}/fdai-core-control-plane@${DG_CORE}" -o none
-          az containerapp update -g "$TARGET_RG" -n "$OPERATOR_APP" --image "${ACR_LOGIN}/fdai-operator-service@${DG_OP}" -o none
-          az containerapp update -g "$TARGET_RG" -n "$CONSOLE_APP" --image "${ACR_LOGIN}/fdai-console-v1@${DG_WEB}" -o none
-          echo "Direct CD rolled out release ${PUBLISHED_VER} to ${CORE_APP}, ${OPERATOR_APP}, ${CONSOLE_APP}."
+          verify_ed25519() { # <message-file> <base64-signature>
+            printf '%s' "$2" | openssl base64 -d -A > "$work/sig.bin" 2>/dev/null || return 1
+            [[ -s "$work/sig.bin" ]] || return 1
+            openssl pkeyutl -verify -pubin -inkey "$work/release-hub.pub.pem" -rawin \
+              -in "$1" -sigfile "$work/sig.bin" >/dev/null 2>&1
+          }
+
+          # 1. Fetch the signed catalog export (identity encoding: the signature covers raw bytes).
+          curl --proto '=https' --tlsv1.2 -fsS -m 30 -H 'Accept-Encoding: identity' \
+            -D "$work/export.headers" -o "$work/export.json" "${RELEASE_HUB_URL}/v1/catalog/export"
+          EXPORT_SIG="$(awk 'tolower($1)=="x-fdai-export-signature:" {print $2}' "$work/export.headers" | tr -d '\r' | tail -n 1)"
+          if [[ -z "$EXPORT_SIG" ]] || ! verify_ed25519 "$work/export.json" "$EXPORT_SIG"; then
+            echo "ERROR: Release Hub catalog export signature verification failed; refusing to deploy." >&2
+            exit 1
+          fi
+          echo "Verified Ed25519 signature of ${RELEASE_HUB_URL}/v1/catalog/export."
+
+          # 2. Verify the release manifest's own signature, then validate every digest before mutating anything.
+          jq -e --arg v "$PUBLISHED_VER" '[.releases[] | select(.id == $v)] | length == 1' "$work/export.json" >/dev/null || {
+            echo "ERROR: release ${PUBLISHED_VER} is not uniquely present in the signed export." >&2
+            exit 1
+          }
+          jq -j --arg v "$PUBLISHED_VER" '.releases[] | select(.id == $v) | .manifest' "$work/export.json" > "$work/manifest.json"
+          MANIFEST_SIG="$(jq -r --arg v "$PUBLISHED_VER" '.releases[] | select(.id == $v) | .signature // ""' "$work/export.json")"
+          if [[ -z "$MANIFEST_SIG" ]] || ! verify_ed25519 "$work/manifest.json" "$MANIFEST_SIG"; then
+            echo "ERROR: release ${PUBLISHED_VER} manifest signature verification failed; refusing to deploy." >&2
+            exit 1
+          fi
+          if jq -e --arg v "$PUBLISHED_VER" '.releases[] | select(.id == $v) | .recalled_at // empty' "$work/export.json" >/dev/null; then
+            echo "ERROR: release ${PUBLISHED_VER} is recalled; refusing to deploy." >&2
+            exit 1
+          fi
+
+          ACR_LOGIN="$(az acr show -n "$TARGET_ACR" --query loginServer -o tsv)"
+          [[ -n "$ACR_LOGIN" ]] || { echo "ERROR: could not resolve ACR login server for ${TARGET_ACR}." >&2; exit 1; }
+          APPS=("$CORE_APP" "$OPERATOR_APP" "$CONSOLE_APP")
+          REPOS=("fdai-core-control-plane" "fdai-operator-service" "fdai-console-v1")
+          COMPONENTS=("core-control-plane" "operator-service" "console-v1")
+          DIGESTS=()
+          for i in "${!COMPONENTS[@]}"; do
+            comp="${COMPONENTS[$i]}"
+            mapfile -t found < <(jq -r --arg c "$comp" '.images[]? | select(.component == $c) | .image_digest // ""' "$work/manifest.json")
+            if [[ ${#found[@]} -ne 1 ]]; then
+              echo "ERROR: signed manifest must list exactly one '${comp}' image (found ${#found[@]})." >&2
+              exit 1
+            fi
+            if [[ ! "${found[0]}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "ERROR: '${comp}' digest '${found[0]}' is not a sha256:<64 hex> image digest." >&2
+              exit 1
+            fi
+            if ! az acr manifest show-metadata --registry "$TARGET_ACR" --name "${REPOS[$i]}@${found[0]}" -o none 2>/dev/null; then
+              echo "ERROR: ${REPOS[$i]}@${found[0]} is not present in ACR ${TARGET_ACR}." >&2
+              exit 1
+            fi
+            DIGESTS+=("${found[0]}")
+          done
+          echo "All ${#DIGESTS[@]} signed digests validated and present in ${TARGET_ACR}."
+
+          # 3. Capture each app's current image so a failed rollout can be reverted.
+          PREV_IMAGES=()
+          PREV_REVISIONS=()
+          for app in "${APPS[@]}"; do
+            prev_image="$(az containerapp show -g "$TARGET_RG" -n "$app" --query 'properties.template.containers[0].image' -o tsv)"
+            prev_rev="$(az containerapp show -g "$TARGET_RG" -n "$app" --query 'properties.latestReadyRevisionName' -o tsv)"
+            [[ -n "$prev_image" ]] || { echo "ERROR: cannot read current image of ${app}; refusing to deploy without a rollback point." >&2; exit 1; }
+            PREV_IMAGES+=("$prev_image")
+            PREV_REVISIONS+=("$prev_rev")
+            echo "Rollback point ${app}: image=${prev_image} revision=${prev_rev:-unknown}"
+          done
+
+          UPDATED=0
+          rollback() {
+            echo "::error::Direct CD failed; rolling back ${UPDATED} updated app(s) to their previous images." >&2
+            local rc=0
+            for ((j = UPDATED - 1; j >= 0; j--)); do
+              if az containerapp update -g "$TARGET_RG" -n "${APPS[$j]}" --image "${PREV_IMAGES[$j]}" -o none; then
+                echo "Rolled back ${APPS[$j]} to ${PREV_IMAGES[$j]} (previous revision ${PREV_REVISIONS[$j]:-unknown})." >&2
+              else
+                echo "::error::Rollback of ${APPS[$j]} to ${PREV_IMAGES[$j]} FAILED; manual intervention required." >&2
+                rc=1
+              fi
+            done
+            return "$rc"
+          }
+
+          smoke() { # <app> <expected-image>
+            local app="$1" expected="$2" attempt state latest ready image health fqdn ext
+            for ((attempt = 1; attempt <= SMOKE_ATTEMPTS; attempt++)); do
+              state="$(az containerapp show -g "$TARGET_RG" -n "$app" -o json 2>/dev/null || echo '{}')"
+              latest="$(jq -r '.properties.latestRevisionName // ""' <<<"$state")"
+              ready="$(jq -r '.properties.latestReadyRevisionName // ""' <<<"$state")"
+              image="$(jq -r '.properties.template.containers[0].image // ""' <<<"$state")"
+              fqdn="$(jq -r '.properties.configuration.ingress.fqdn // ""' <<<"$state")"
+              ext="$(jq -r '.properties.configuration.ingress.external // false' <<<"$state")"
+              health=""
+              if [[ -n "$latest" ]]; then
+                health="$(az containerapp revision show -g "$TARGET_RG" -n "$app" --revision "$latest" --query 'properties.healthState' -o tsv 2>/dev/null || true)"
+              fi
+              if [[ "$image" == "$expected" && -n "$latest" && "$latest" == "$ready" && "$health" == "Healthy" ]]; then
+                if [[ "$ext" != "true" || -z "$fqdn" ]]; then
+                  echo "Smoke OK ${app}: revision ${latest} Healthy running ${expected} (internal ingress; HTTP probe skipped)."
+                  return 0
+                fi
+                if curl --proto '=https' --tlsv1.2 -fsS -m 10 -o /dev/null "https://${fqdn}/readyz" 2>/dev/null \
+                  || curl --proto '=https' --tlsv1.2 -fsS -m 10 -o /dev/null "https://${fqdn}/healthz" 2>/dev/null; then
+                  echo "Smoke OK ${app}: revision ${latest} Healthy running ${expected}; https://${fqdn} ready."
+                  return 0
+                fi
+              fi
+              echo "Waiting for ${app} (attempt ${attempt}/${SMOKE_ATTEMPTS}): image_match=$([[ "$image" == "$expected" ]] && echo yes || echo no) latest=${latest:-?} ready=${ready:-?} health=${health:-?}"
+              sleep "$SMOKE_INTERVAL_SECONDS"
+            done
+            echo "::error::Smoke test failed for ${app} after ${SMOKE_ATTEMPTS} attempts." >&2
+            return 1
+          }
+
+          # 4. Roll out every app only after all digests were validated; smoke each, roll back on failure.
+          for i in "${!APPS[@]}"; do
+            target_image="${ACR_LOGIN}/${REPOS[$i]}@${DIGESTS[$i]}"
+            if ! az containerapp update -g "$TARGET_RG" -n "${APPS[$i]}" --image "$target_image" -o none; then
+              UPDATED=$((i + 1))
+              rollback || true
+              exit 1
+            fi
+            UPDATED=$((i + 1))
+            if ! smoke "${APPS[$i]}" "$target_image"; then
+              rollback || true
+              exit 1
+            fi
+          done
+          echo "Direct CD rolled out signed release ${PUBLISHED_VER} to ${CORE_APP}, ${OPERATOR_APP}, ${CONSOLE_APP}."

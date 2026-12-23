@@ -637,6 +637,43 @@ fn is_global_ci_path(path: &str) -> bool {
         || (path.starts_with("security/") && !is_derived_integrity_manifest(path))
 }
 
+/// Non-crate repository paths that a workspace crate embeds (`include_str!`/`include_bytes!`)
+/// or reads from its tests. A change under one of these paths must re-run the owning crate's
+/// tests (and its transitive reverse dependents) even though the file lives outside the crate
+/// directory. Entries ending in `/` are prefixes; `*` matches any run of non-`/` characters.
+const EXTERNAL_CRATE_INPUTS: &[(&str, &[&str])] = &[
+    // fdai-hub embeds the Azure bootstrap/update scripts via include_str! and its resume and
+    // diagnostics tests read the sibling scripts from disk.
+    ("scripts/deployment/azure/", &["fdai-hub", "fdai-deployment-cli"]),
+    // Hub bootstrap validation references the AKS manifests; console E2E reads its own manifests.
+    ("deploy_rs/k8s-*.yaml", &["fdai-hub"]),
+    ("deploy_rs/k8s-console-v1-deployment.yaml", &["fdai-console-v1"]),
+    ("deploy_rs/k8s-easm-visual-probe-kata.yaml", &["fdai-console-v1"]),
+    ("deploy_rs/easm-visual-probe-egress-check.sh", &["fdai-console-v1"]),
+];
+
+fn external_input_matches(pattern: &str, path: &str) -> bool {
+    if let Some(prefix) = pattern.strip_suffix('/') {
+        return path.starts_with(prefix) && path.as_bytes().get(prefix.len()) == Some(&b'/');
+    }
+    match pattern.split_once('*') {
+        Some((head, tail)) => {
+            path.len() >= head.len() + tail.len()
+                && path.starts_with(head)
+                && path.ends_with(tail)
+                && !path[head.len()..path.len() - tail.len()].contains('/')
+        }
+        None => path == pattern,
+    }
+}
+
+fn external_input_owners(path: &str) -> impl Iterator<Item = &'static str> + '_ {
+    EXTERNAL_CRATE_INPUTS
+        .iter()
+        .filter(move |(pattern, _)| external_input_matches(pattern, path))
+        .flat_map(|(_, owners)| owners.iter().copied())
+}
+
 pub fn resolve_affected_crates(
     crates: &[WorkspaceCrateInfo],
     changed_paths: &[String],
@@ -662,6 +699,11 @@ pub fn resolve_affected_crates(
         }
         if is_global_ci_path(&p) {
             return AffectedScope::All;
+        }
+        for owner in external_input_owners(&p) {
+            if crates.iter().any(|c| c.name == owner) {
+                transitive_roots.insert(String::from(owner));
+            }
         }
         for c in &sorted_crates {
             if c.rel_dir.is_empty() {

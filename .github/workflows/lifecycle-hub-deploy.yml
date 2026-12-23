@@ -1,0 +1,285 @@
+name: lifecycle-hub-deploy
+run-name: "Deploy Lifecycle Hub ${{ inputs.commit_sha }} (dry_run=${{ inputs.dry_run }})"
+
+# Gated, manual-only Lifecycle Hub rollout to Azure Container Apps.
+# Builds the lifecycle-hub stage of deploy_rs/Dockerfile.hubs.rust at an exact main commit,
+# scans it, pushes it to ACR, deploys it by immutable digest through
+# scripts/deployment/azure/deploy-lifecycle-hub-azure.sh, then smoke-tests /readyz and the
+# /healthz build identity and rolls the app back to its previous image on failure.
+# There is intentionally no push/schedule trigger; the `lifecycle-hub-deploy` environment
+# should require reviewer approval.
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit_sha:
+        description: "Exact protected origin/main commit to build and deploy; must equal this workflow run's SHA."
+        type: string
+        required: true
+      dry_run:
+        description: "Build, scan, and push the image, then run the deploy script with --dry-run (no Azure mutation)."
+        type: boolean
+        default: true
+
+concurrency:
+  group: lifecycle-hub-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy-lifecycle-hub:
+    name: Build by SHA, deploy by digest, smoke-test Lifecycle Hub
+    if: github.ref == 'refs/heads/main'
+    runs-on: >-
+      ${{ (vars.FDAI_CI_POOLS_ENABLED == 'true' || vars.FDAI_CI_DOCKER_POOL_ENABLED == 'true') && fromJSON('["self-hosted","Linux","X64","fdai-ci-docker"]') || fromJSON('["ubuntu-24.04"]') }}
+    environment: lifecycle-hub-deploy
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TARGET_COMMIT_SHA: ${{ inputs.commit_sha }}
+    steps:
+      - name: Require exact main commit
+        env:
+          RUN_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$TARGET_COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "commit_sha must be a full 40-hex commit SHA" >&2; exit 1; }
+          [[ "$TARGET_COMMIT_SHA" == "$RUN_SHA" ]] || {
+            echo "commit_sha must equal the main commit of this workflow run so the image revision stays exact" >&2
+            exit 1
+          }
+
+      - name: Checkout protected workflow verifier
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 1
+          sparse-checkout: .github/actions/verify-protected-workflow-source
+          path: .fdai-protected-workflow-verifier
+          persist-credentials: false
+
+      - name: Verify protected workflow source
+        uses: ./.fdai-protected-workflow-verifier/.github/actions/verify-protected-workflow-source
+        with:
+          target-commit-sha: ${{ env.TARGET_COMMIT_SHA }}
+          workflow-path: .github/workflows/lifecycle-hub-deploy.yml
+          origin-url: ${{ github.server_url }}/${{ github.repository }}.git
+          github-token: ${{ github.token }}
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.TARGET_COMMIT_SHA }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Validate environment configuration
+        env:
+          CLIENT_ID: ${{ vars.LIFECYCLE_HUB_AZURE_CLIENT_ID }}
+          TENANT_ID: ${{ vars.LIFECYCLE_HUB_AZURE_TENANT_ID }}
+          SUBSCRIPTION_ID: ${{ vars.LIFECYCLE_HUB_AZURE_SUBSCRIPTION_ID }}
+          ACR_NAME: ${{ vars.LIFECYCLE_HUB_ACR_NAME }}
+          RESOURCE_GROUP: ${{ vars.LIFECYCLE_HUB_RESOURCE_GROUP }}
+          APP_NAME: ${{ vars.LIFECYCLE_HUB_APP_NAME }}
+          REGION: ${{ vars.LIFECYCLE_HUB_REGION }}
+        run: |
+          set -euo pipefail
+          for name in CLIENT_ID TENANT_ID SUBSCRIPTION_ID ACR_NAME RESOURCE_GROUP APP_NAME REGION; do
+            if [[ -z "${!name:-}" ]]; then
+              echo "ERROR: Environment variable LIFECYCLE_HUB_${name} is not configured in the 'lifecycle-hub-deploy' environment." >&2
+              exit 1
+            fi
+          done
+
+      - name: Authenticate to Azure with GitHub OIDC
+        env:
+          CLIENT_ID: ${{ vars.LIFECYCLE_HUB_AZURE_CLIENT_ID }}
+          TENANT_ID: ${{ vars.LIFECYCLE_HUB_AZURE_TENANT_ID }}
+          SUBSCRIPTION_ID: ${{ vars.LIFECYCLE_HUB_AZURE_SUBSCRIPTION_ID }}
+        run: |
+          set -euo pipefail
+          set +x
+          OIDC_TOKEN="$(curl --proto '=https' --tlsv1.2 -fsS \
+            -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=api://AzureADTokenExchange" \
+            | jq -r '.value')"
+          if [[ -z "$OIDC_TOKEN" || "$OIDC_TOKEN" == "null" ]]; then
+            echo "ERROR: Failed to obtain GitHub OIDC federated token." >&2
+            exit 1
+          fi
+          echo "::add-mask::${OIDC_TOKEN}"
+          az login --service-principal \
+            --username "$CLIENT_ID" \
+            --tenant "$TENANT_ID" \
+            --federated-token "$OIDC_TOKEN" \
+            -o none
+          az account set --subscription "$SUBSCRIPTION_ID"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0, Node 24
+        with:
+          name: fdai-ci-buildx
+          driver: docker-container
+          keep-state: true
+
+      - name: Build lifecycle-hub image at the exact commit
+        id: build
+        env:
+          ACR_NAME: ${{ vars.LIFECYCLE_HUB_ACR_NAME }}
+        run: |
+          set -euo pipefail
+          ACR_LOGIN="$(az acr show -n "$ACR_NAME" --query loginServer -o tsv)"
+          [[ -n "$ACR_LOGIN" ]] || { echo "ERROR: cannot resolve ACR login server for ${ACR_NAME}" >&2; exit 1; }
+          az acr login -n "$ACR_NAME" >/dev/null
+          image="${ACR_LOGIN}/fdai-lifecycle-hub:sha-${TARGET_COMMIT_SHA}"
+          docker buildx build \
+            --file deploy_rs/Dockerfile.hubs.rust \
+            --target lifecycle-hub \
+            --build-arg "FDAI_BUILD_SHA=${TARGET_COMMIT_SHA}" \
+            --build-arg "FDAI_BUILD_TIME=$(git show -s --format=%cI HEAD)" \
+            --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            --label "org.opencontainers.image.revision=${TARGET_COMMIT_SHA}" \
+            --tag "$image" \
+            --load \
+            .
+          echo "acr_login=${ACR_LOGIN}" >> "$GITHUB_OUTPUT"
+          echo "image=${image}" >> "$GITHUB_OUTPUT"
+
+      - name: Install Trivy
+        env:
+          TRIVY_VERSION: "0.72.0"
+          TRIVY_ARCHIVE_SHA256: "bbb64b9695866ce4a7a8f5c9592002c5961cab378577fa3f8a040df362b9b2ea"
+        run: |
+          set -euo pipefail
+          if command -v trivy >/dev/null 2>&1 && trivy --version 2>&1 | grep -qF "Version: ${TRIVY_VERSION}"; then
+            trivy --version
+            exit 0
+          fi
+          archive="$(mktemp)"
+          trap 'rm -f "${archive}"' EXIT
+          curl --fail --location --silent --show-error \
+            "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" \
+            --output "${archive}"
+          echo "${TRIVY_ARCHIVE_SHA256}  ${archive}" | sha256sum --check --strict
+          sudo tar -xzf "${archive}" -C /usr/local/bin trivy
+          trivy --version
+
+      - name: Scan image before publication
+        env:
+          IMAGE: ${{ steps.build.outputs.image }}
+        run: trivy image --exit-code 1 --severity MEDIUM,HIGH,CRITICAL --ignorefile .trivyignore.yaml "$IMAGE"
+
+      - name: Push image and capture immutable digest
+        id: push
+        env:
+          IMAGE: ${{ steps.build.outputs.image }}
+        run: |
+          set -euo pipefail
+          receipt="$(mktemp)"
+          trap 'rm -f "$receipt"' EXIT
+          docker push "$IMAGE" 2>&1 | tee "$receipt"
+          mapfile -t digests < <(sed -nE 's/^.*digest: (sha256:[0-9a-f]{64}) size:.*$/\1/p' "$receipt")
+          if [[ ${#digests[@]} -ne 1 ]]; then
+            echo "docker push must return exactly one immutable image digest" >&2
+            exit 1
+          fi
+          reference="${IMAGE%:*}@${digests[0]}"
+          [[ "$reference" =~ @sha256:[0-9a-f]{64}$ ]] || { echo "deploy reference must be digest-pinned" >&2; exit 1; }
+          echo "reference=${reference}" >> "$GITHUB_OUTPUT"
+          echo "Pushed ${reference}"
+
+      - name: Capture rollback point
+        id: previous
+        env:
+          RESOURCE_GROUP: ${{ vars.LIFECYCLE_HUB_RESOURCE_GROUP }}
+          APP_NAME: ${{ vars.LIFECYCLE_HUB_APP_NAME }}
+        run: |
+          set -euo pipefail
+          if az containerapp show -g "$RESOURCE_GROUP" -n "$APP_NAME" -o none 2>/dev/null; then
+            prev_image="$(az containerapp show -g "$RESOURCE_GROUP" -n "$APP_NAME" --query 'properties.template.containers[0].image' -o tsv)"
+            prev_rev="$(az containerapp show -g "$RESOURCE_GROUP" -n "$APP_NAME" --query 'properties.latestReadyRevisionName' -o tsv)"
+          else
+            prev_image=""
+            prev_rev=""
+          fi
+          echo "image=${prev_image}" >> "$GITHUB_OUTPUT"
+          echo "revision=${prev_rev}" >> "$GITHUB_OUTPUT"
+          echo "Rollback point: image=${prev_image:-<none, first deploy>} revision=${prev_rev:-<none>}"
+
+      - name: Deploy Lifecycle Hub by digest
+        id: deploy
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+          HUB_REFERENCE: ${{ steps.push.outputs.reference }}
+          SUBSCRIPTION_ID: ${{ vars.LIFECYCLE_HUB_AZURE_SUBSCRIPTION_ID }}
+          RESOURCE_GROUP: ${{ vars.LIFECYCLE_HUB_RESOURCE_GROUP }}
+          APP_NAME: ${{ vars.LIFECYCLE_HUB_APP_NAME }}
+          ACR_NAME: ${{ vars.LIFECYCLE_HUB_ACR_NAME }}
+          REGION: ${{ vars.LIFECYCLE_HUB_REGION }}
+          RELEASE_HUB_URL: ${{ vars.RELEASE_HUB_URL }}
+        run: |
+          set -euo pipefail
+          args=(
+            --region "$REGION"
+            --subscription "$SUBSCRIPTION_ID"
+            --resource-group "$RESOURCE_GROUP"
+            --hub-app-name "$APP_NAME"
+            --acr-name "$ACR_NAME"
+            --hub-image "$HUB_REFERENCE"
+            --yes
+          )
+          if [[ -n "${RELEASE_HUB_URL:-}" ]]; then
+            args+=(--release-hub-url "$RELEASE_HUB_URL")
+          fi
+          if [[ "$DRY_RUN" == "true" ]]; then
+            args+=(--dry-run)
+          fi
+          bash scripts/deployment/azure/deploy-lifecycle-hub-azure.sh "${args[@]}"
+
+      - name: Smoke-test /readyz and build identity
+        id: smoke
+        if: inputs.dry_run != true
+        env:
+          RESOURCE_GROUP: ${{ vars.LIFECYCLE_HUB_RESOURCE_GROUP }}
+          APP_NAME: ${{ vars.LIFECYCLE_HUB_APP_NAME }}
+          HUB_REFERENCE: ${{ steps.push.outputs.reference }}
+          SMOKE_ATTEMPTS: "30"
+          SMOKE_INTERVAL_SECONDS: "10"
+        run: |
+          set -euo pipefail
+          fqdn="$(az containerapp show -g "$RESOURCE_GROUP" -n "$APP_NAME" --query 'properties.configuration.ingress.fqdn' -o tsv)"
+          [[ -n "$fqdn" ]] || { echo "::error::Lifecycle Hub app has no ingress FQDN." >&2; exit 1; }
+          for ((attempt = 1; attempt <= SMOKE_ATTEMPTS; attempt++)); do
+            image="$(az containerapp show -g "$RESOURCE_GROUP" -n "$APP_NAME" --query 'properties.template.containers[0].image' -o tsv 2>/dev/null || true)"
+            ready="$(curl --proto '=https' --tlsv1.2 -fsS -m 10 "https://${fqdn}/readyz" 2>/dev/null || true)"
+            health="$(curl --proto '=https' --tlsv1.2 -fsS -m 10 "https://${fqdn}/healthz" 2>/dev/null || true)"
+            ready_status="$(jq -r '.status // ""' <<<"$ready" 2>/dev/null || true)"
+            git_sha="$(jq -r '.git_sha // ""' <<<"$health" 2>/dev/null || true)"
+            if [[ "$image" == "$HUB_REFERENCE" && "$ready_status" == "ready" && -n "$git_sha" && "$TARGET_COMMIT_SHA" == "$git_sha"* ]]; then
+              echo "Smoke OK: https://${fqdn} ready, serving ${git_sha} from ${HUB_REFERENCE}."
+              exit 0
+            fi
+            echo "Waiting for Lifecycle Hub (attempt ${attempt}/${SMOKE_ATTEMPTS}): image_match=$([[ "$image" == "$HUB_REFERENCE" ]] && echo yes || echo no) readyz=${ready_status:-unreachable} git_sha=${git_sha:-?}"
+            sleep "$SMOKE_INTERVAL_SECONDS"
+          done
+          echo "::error::Lifecycle Hub smoke test failed after ${SMOKE_ATTEMPTS} attempts." >&2
+          exit 1
+
+      - name: Roll back to previous image on failure
+        if: >-
+          failure() && inputs.dry_run != true && steps.previous.outputs.image != '' &&
+          (steps.deploy.outcome == 'failure' || steps.smoke.outcome == 'failure')
+        env:
+          RESOURCE_GROUP: ${{ vars.LIFECYCLE_HUB_RESOURCE_GROUP }}
+          APP_NAME: ${{ vars.LIFECYCLE_HUB_APP_NAME }}
+          PREV_IMAGE: ${{ steps.previous.outputs.image }}
+          PREV_REVISION: ${{ steps.previous.outputs.revision }}
+        run: |
+          set -euo pipefail
+          echo "::error::Lifecycle Hub rollout failed; rolling back ${APP_NAME} to ${PREV_IMAGE} (previous revision ${PREV_REVISION:-unknown})."
+          az containerapp update -g "$RESOURCE_GROUP" -n "$APP_NAME" --image "$PREV_IMAGE" -o none
+          echo "Rolled back ${APP_NAME} to ${PREV_IMAGE}."
