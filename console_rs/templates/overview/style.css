@@ -1694,6 +1694,22 @@
         grid-template-columns: 64px minmax(0, 1fr) 68px;
       }
     }
+    /* Narrow dashboard: the five-column decision ticker collapsed its text to 0 px and pushed
+       the evidence link past the viewport. Put the text on its own row instead. */
+    @container (max-width: 680px) {
+      .panel-view[data-panel-id="dashboard"] .decision-ticker {
+        grid-template-columns: auto auto minmax(0, 1fr);
+      }
+      .panel-view[data-panel-id="dashboard"] .decision-ticker .ticker-text {
+        grid-column: 1 / -1;
+        white-space: normal;
+        overflow-wrap: anywhere;
+      }
+      .panel-view[data-panel-id="dashboard"] .decision-ticker > .cs-btn {
+        grid-column: 1 / -1;
+        justify-self: start;
+      }
+    }
 
     /* R089: Full reduced-motion support (OS preference + explicit console setting) */
     @media (prefers-reduced-motion: reduce) {

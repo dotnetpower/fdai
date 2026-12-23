@@ -482,7 +482,7 @@ function loadFloatPlanner() {
 
 function loadNavChildren() {
   const code = between(SHELL, "// <fdai-nav-child-panels>", "// </fdai-nav-child-panels>");
-  return vm.runInNewContext(`${code}\n;({ NAV_CHILD_PANELS, navChildPanelsFor, filterDomainItemsForStencil, parseExplorerSubExpanded, EXPLORER_SUB_STORAGE_KEY })`, {});
+  return vm.runInNewContext(`${code}\n;({ NAV_CHILD_PANELS, navChildPanelsFor, filterDomainItemsForStencil, parseExplorerSubCollapsed, EXPLORER_SUB_STORAGE_KEY })`, {});
 }
 
 test("float action planner keeps every valid link, one primary, and rejects unsafe input", () => {
@@ -601,15 +601,16 @@ test("subtab-only panels are discoverable from the explorer and the command pale
 
 test("explorer sub-menu state is parsed defensively from session storage", () => {
   const nav = loadNavChildren();
-  const parse = (raw) => JSON.parse(JSON.stringify(nav.parseExplorerSubExpanded(raw)));
+  const parse = (raw) => JSON.parse(JSON.stringify(nav.parseExplorerSubCollapsed(raw)));
   assert.deepEqual(parse('{"operations":true,"governance":false,"x":1}'), { operations: true });
   for (const bad of [null, undefined, "", "{", "[true]", "null", "7", '"s"', 5, {}]) assert.deepEqual(parse(bad), {});
   assert.deepEqual(parse('{"<img onerror=1>":true,"__proto__":true,"ok_1":true}'), { ok_1: true }, "only plain domain ids survive");
   const many = {};
   for (let i = 0; i < 100; i += 1) many[`d${i}`] = true;
   assert.ok(Object.keys(parse(JSON.stringify(many))).length <= 32, "bounded");
-  assert.match(SHELL, /parseExplorerSubExpanded\(window\.sessionStorage\.getItem\(EXPLORER_SUB_STORAGE_KEY\)\)/);
-  assert.match(SHELL, /persistExplorerSubExpanded\(\);\s*renderExplorerContents\(\);/);
+  assert.match(SHELL, /parseExplorerSubCollapsed\(window\.sessionStorage\.getItem\(EXPLORER_SUB_STORAGE_KEY\)\)/);
+  assert.match(SHELL, /persistExplorerSubCollapsed\(\);\s*renderExplorerContents\(\);/);
+  assert.match(SHELL, /const showSub = explorerShowAll \|\| hasActiveSub \|\| !explorerSubCollapsed\[d\.id\];/, "secondary menus default to expanded");
 });
 
 function loadCloseExplorer(explorer, railButtons, returnEl) {

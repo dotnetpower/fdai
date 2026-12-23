@@ -48,9 +48,9 @@
         const hilFromTotals = (typeof sig.hil_requested_total === "number" && sig.hil_requested_total > 0)
           ? Math.max(0, sig.hil_requested_total - (typeof sig.hil_timeout_total === "number" ? sig.hil_timeout_total : 0))
           : null;
-        const hil = (hilRaw !== null && hilRaw > 0)
-          ? hilRaw
-          : (hilFromTotals !== null && hilFromTotals > 0 ? hilFromTotals : hilRaw);
+        // hil_pending is the approval-queue count shared with the live pulse; a measured 0 is
+        // authoritative. The audit-delta estimate is used only when the queue count is absent.
+        const hil = hilRaw !== null ? hilRaw : hilFromTotals;
         const baseViol = typeof sig.baseline_violated === "number" ? sig.baseline_violated : null;
 
         if (cards[0]) {
@@ -149,14 +149,21 @@
         }
 
         if (cards[3]) {
+          // Report the measured datum (policy escapes) and the autonomy stage, never a blanket
+          // "healthy": this card does not cover posture or baseline-rule findings shown elsewhere.
           const valEl = cards[3].querySelector(".kpi-val");
           if (valEl) {
-            valEl.textContent = evCount === null ? "미측정" : (policyEsc === 0 ? "정상 유지" : `위반 ${policyEsc}건`);
+            valEl.textContent = evCount === null ? "미측정" : `위반 ${policyEsc.toLocaleString()}건`;
           }
+          const enforcePct = enforce !== null ? Math.round(enforce * 100) : null;
           setBadgeWithDot(
             cards[3].querySelector(".cs-badge"),
-            evCount === null ? "cs-badge" : (policyEsc === 0 ? "cs-badge tone-live" : "cs-badge tone-sec"),
-            evCount === null ? "미측정" : `정책 위반 ${policyEsc}건`
+            evCount === null ? "cs-badge" : (policyEsc > 0 ? "cs-badge tone-sec" : "cs-badge"),
+            evCount === null
+              ? "미측정"
+              : (policyEsc > 0
+                ? "즉시 확인 필요"
+                : (enforcePct !== null && enforcePct > 0 ? `실행 ${enforcePct}%` : "관찰 전용"))
           );
           const foots = cards[3].querySelectorAll(".kpi-foot span");
           if (foots[0]) {
