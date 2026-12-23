@@ -43,7 +43,7 @@ async fn get_core_proxy_json(url: &str) -> Result<Value, String> {
     if let Ok(tok) = std::env::var("FDAI_OPERATOR_CONTROL_TOKEN") {
         let t = tok.trim();
         if !t.is_empty() {
-            req_builder = req_builder.header("x-fdai-operator-control-token", t);
+            req_builder = req_builder.header("x-fdai-operator-token", t);
         }
     }
     let req = req_builder
@@ -175,5 +175,48 @@ mod tests {
         assert_eq!(projected[1]["unavailableReason"], Value::Null);
         assert_eq!(projected[2]["selectable"], json!(false));
         assert_eq!(projected[2]["unavailableReason"], json!("no_role_assignment"));
+    }
+
+    #[tokio::test]
+    async fn core_proxy_sends_canonical_x_fdai_operator_token_header() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let seen_hdr = std::sync::Arc::new(tokio::sync::Mutex::new(None::<String>));
+        let seen_clone = seen_hdr.clone();
+        let app = axum::Router::new().route(
+            "/internal/inventory/observer/azure-scope/subscriptions",
+            axum::routing::get(move |headers: axum::http::HeaderMap| {
+                let seen = seen_clone.clone();
+                async move {
+                    let tok = headers
+                        .get("x-fdai-operator-token")
+                        .and_then(|v| v.to_str().ok())
+                        .map(String::from);
+                    *seen.lock().await = tok;
+                    axum::Json(json!({"subscriptions": [], "rolesBySubscription": {}}))
+                }
+            }),
+        );
+        let srv = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let prev = std::env::var("FDAI_OPERATOR_CONTROL_TOKEN").ok();
+        std::env::set_var("FDAI_OPERATOR_CONTROL_TOKEN", "wave1-scope-proxy-test-token");
+        let url = format!("http://{addr}/internal/inventory/observer/azure-scope/subscriptions");
+        let res = get_core_proxy_json(&url).await;
+        match prev {
+            Some(v) => std::env::set_var("FDAI_OPERATOR_CONTROL_TOKEN", v),
+            None => std::env::remove_var("FDAI_OPERATOR_CONTROL_TOKEN"),
+        }
+        srv.abort();
+
+        assert!(res.is_ok(), "proxy call failed: {res:?}");
+        assert_eq!(
+            seen_hdr.lock().await.as_deref(),
+            Some("wave1-scope-proxy-test-token")
+        );
     }
 }

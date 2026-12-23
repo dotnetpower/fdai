@@ -4070,6 +4070,14 @@ MIG_PRIV_DOCKER_EOF
     APPI_ENV_ARGS=("APPLICATIONINSIGHTS_CONNECTION_STRING=${APPI_CONN_STR}")
   fi
 
+  CORE_PRIVATE_ENV_ARGS=("FDAI_NETWORK_MODE=${NETWORK_MODE}" "FDAI_OBSERVE_SCOPE=${OBSERVE_SCOPE}")
+  if [[ "$NETWORK_MODE" != "public" ]]; then
+    CORE_PRIVATE_ENV_ARGS+=("FDAI_ALLOW_PRIVATE_LOG_WORKSPACES=1")
+  fi
+  if [[ -n "${OBSERVE_RGS:-}" ]]; then
+    CORE_PRIVATE_ENV_ARGS+=("FDAI_OBSERVE_RGS=${OBSERVE_RGS}")
+  fi
+
   CORE_APP_ENV=(
     FDAI_EXECUTION_VENUE=deployed
     FDAI_REPO_ROOT=/app FDAI_CORE_CONTROL_PLANE_HOST=0.0.0.0 HOST=0.0.0.0 FDAI_CORE_CONTROL_PLANE_PORT=8014
@@ -4081,7 +4089,7 @@ MIG_PRIV_DOCKER_EOF
     "AZURE_REGION=${REGION}" "AZURE_RESOURCE_GROUP=${RG}" "AZURE_TENANT_ID=${TENANT_ID}"
     "AZURE_CLIENT_ID=${UAMI_CORE_CLIENT_ID}" "FDAI_AZURE_CLIENT_ID=${UAMI_CORE_CLIENT_ID}"
     "FDAI_MAINTAINERS=${DEPLOYER_OID}" "FDAI_ENTRA_TENANT_ID=${TENANT_ID}" "FDAI_API_AUDIENCE=api://${APP_ID}"
-    "${APPI_ENV_ARGS[@]}" "${CONSOLE_LAW_ENV_ARGS[@]}" "${CORE_LLM_ENV_ARGS[@]}" "${CORE_LICENSING_ENV[@]}"
+    "${CORE_PRIVATE_ENV_ARGS[@]}" "${APPI_ENV_ARGS[@]}" "${CONSOLE_LAW_ENV_ARGS[@]}" "${CORE_LLM_ENV_ARGS[@]}" "${CORE_LICENSING_ENV[@]}"
   )
   if [[ -n "$LICENSING_CREDENTIAL" ]]; then
     create_profiled_core_aca "${CORE_APP_ENV[@]}"
@@ -4168,6 +4176,7 @@ MIG_PRIV_DOCKER_EOF
       FDAI_STATE_STORE_DSN=secretref:fdai-database-url \
       FDAI_EASY_AUTH_ASSERTION_KEY=secretref:easy-auth-assertion-key \
       FDAI_OPERATOR_CONTROL_TOKEN=secretref:operator-control-token \
+      "FDAI_NETWORK_MODE=${NETWORK_MODE}" \
       "${APPI_ENV_ARGS[@]}" \
       "${CONSOLE_LAW_ENV_ARGS[@]}" \
       "${STENCIL_ENV_ARGS[@]}" \
@@ -4838,21 +4847,22 @@ K8S_APPI_ENVS=()
 if [[ -n "${APPI_CONN_STR:-}" ]]; then
   K8S_APPI_ENVS=("APPLICATIONINSIGHTS_CONNECTION_STRING=${APPI_CONN_STR}")
 fi
+K8S_LAW_ENVS=()
+if [[ -n "${LAW_NAME:-}" ]]; then
+  _AKS_LAW_CID="$(az monitor log-analytics workspace show -g "$RG" -n "$LAW_NAME" --query customerId -o tsv 2>/dev/null || true)"
+  if [[ -n "$_AKS_LAW_CID" && "$_AKS_LAW_CID" != "None" ]]; then
+    K8S_LAW_ENVS=("FDAI_MONITOR_WORKSPACE_ID=${_AKS_LAW_CID}")
+  fi
+fi
+K8S_PRIVATE_ENVS=("FDAI_NETWORK_MODE=${NETWORK_MODE}" "FDAI_OBSERVE_SCOPE=${OBSERVE_SCOPE}")
+if [[ "$NETWORK_MODE" != "public" ]]; then
+  K8S_PRIVATE_ENVS+=("FDAI_ALLOW_PRIVATE_LOG_WORKSPACES=1")
+fi
+if [[ -n "${OBSERVE_RGS:-}" ]]; then
+  K8S_PRIVATE_ENVS+=("FDAI_OBSERVE_RGS=${OBSERVE_RGS}")
+fi
 
-kubectl -n "$K8S_NAMESPACE" set env deployment/fdai-core-control-plane \
-  --from=secret/fdai-db-secret \
-  --from=secret/fdai-control-token-secret \
-  FDAI_EXECUTION_VENUE=deployed \
-  "${K8S_APPI_ENVS[@]}" \
-  "${CORE_LICENSING_ENV[@]}" FDAI_ALERT_OPERATOR_URL="http://fdai-operator-service.${K8S_NAMESPACE}.svc.cluster.local:8010" \
-  FDAI_AZURE_SUBSCRIPTION_ID="${SUB_ID}" \
-  FDAI_AZURE_SUBSCRIPTION_IDS="${SUB_ID}" \
-  AZURE_CLIENT_ID="${UAMI_CORE_CLIENT_ID}" \
-  FDAI_AZURE_CLIENT_ID="${UAMI_CORE_CLIENT_ID}" \
-  FDAI_MAINTAINERS="${DEPLOYER_OID}" \
-  FDAI_ENTRA_TENANT_ID="${TENANT_ID}" \
-  FDAI_API_AUDIENCE="api://${APP_ID}" >/dev/null
-
+K8S_CORE_LLM_ENVS=()
 K8S_CONSOLE_LLM_ENVS=(
   "AZURE_CLIENT_ID=${UAMI_CONSOLE_CLIENT_ID}"
   "FDAI_AZURE_CLIENT_ID=${UAMI_CONSOLE_CLIENT_ID}"
@@ -4867,11 +4877,36 @@ if [[ -n "$OAI_ENDPOINT" && -n "$OAI_DEPLOYMENT" ]]; then
     "FDAI_LLM_ENDPOINT=${OAI_ENDPOINT}" \
     "AZURE_OPENAI_DEPLOYMENT_NAME=${OAI_DEPLOYMENT}" \
     "AZURE_OPENAI_API_VERSION=${OAI_API_VERSION}" \
-    "LLM_MODE=azure"; do
+    "LLM_MODE=azure" \
+    "FDAI_NARRATOR_AUTO_SELECT=0"; do
+    K8S_CORE_LLM_ENVS+=("$_oai_kv")
     K8S_CONSOLE_LLM_ENVS+=("$_oai_kv")
     K8S_OPERATOR_LLM_ENVS+=("$_oai_kv")
   done
 fi
+
+kubectl -n "$K8S_NAMESPACE" set env deployment/fdai-core-control-plane \
+  --from=secret/fdai-db-secret \
+  --from=secret/fdai-control-token-secret \
+  FDAI_EXECUTION_VENUE=deployed \
+  "${K8S_PRIVATE_ENVS[@]}" \
+  "${K8S_LAW_ENVS[@]}" \
+  "${K8S_APPI_ENVS[@]}" \
+  "${K8S_CORE_LLM_ENVS[@]}" \
+  "${CORE_LICENSING_ENV[@]}" \
+  FDAI_OPERATOR_URL="http://fdai-operator-service.${K8S_NAMESPACE}.svc.cluster.local:8010" \
+  FDAI_ALERT_OPERATOR_URL="http://fdai-operator-service.${K8S_NAMESPACE}.svc.cluster.local:8010" \
+  AZURE_SUBSCRIPTION_ID="${SUB_ID}" \
+  FDAI_AZURE_SUBSCRIPTION_ID="${SUB_ID}" \
+  FDAI_AZURE_SUBSCRIPTION_IDS="${SUB_ID}" \
+  AZURE_REGION="${REGION}" \
+  AZURE_RESOURCE_GROUP="${RG}" \
+  AZURE_TENANT_ID="${TENANT_ID}" \
+  AZURE_CLIENT_ID="${UAMI_CORE_CLIENT_ID}" \
+  FDAI_AZURE_CLIENT_ID="${UAMI_CORE_CLIENT_ID}" \
+  FDAI_MAINTAINERS="${DEPLOYER_OID}" \
+  FDAI_ENTRA_TENANT_ID="${TENANT_ID}" \
+  FDAI_API_AUDIENCE="api://${APP_ID}" >/dev/null
 
 if [[ -n "$LICENSING_CREDENTIAL" ]]; then
   kubectl -n "$K8S_NAMESPACE" set env deployment/fdai-core-control-plane --from=secret/fdai-native-licensing >/dev/null
@@ -4886,6 +4921,11 @@ kubectl -n "$K8S_NAMESPACE" set env deployment/fdai-operator-service \
   HOST=0.0.0.0 \
   FDAI_OPERATOR_SERVICE_PORT=8010 \
   FDAI_CORE_URL="http://fdai-core-control-plane.${K8S_NAMESPACE}.svc.cluster.local:8014" \
+  AZURE_SUBSCRIPTION_ID="${SUB_ID}" \
+  FDAI_AZURE_SUBSCRIPTION_ID="${SUB_ID}" \
+  AZURE_REGION="${REGION}" \
+  AZURE_RESOURCE_GROUP="${RG}" \
+  AZURE_TENANT_ID="${TENANT_ID}" \
   FDAI_ENTRA_TENANT_ID="${TENANT_ID}" \
   FDAI_API_AUDIENCE="api://${APP_ID}" \
   "${K8S_APPI_ENVS[@]}" \
@@ -4905,9 +4945,15 @@ kubectl -n "$K8S_NAMESPACE" set env deployment/fdai-console-v1 \
   FDAI_SITE_CAPTURE_DIR=/tmp/fdai-site-login-captures \
   AZURE_SUBSCRIPTION_ID="${SUB_ID}" \
   FDAI_AZURE_SUBSCRIPTION_ID="${SUB_ID}" \
+  FDAI_AZURE_SUBSCRIPTION_IDS="${SUB_ID}" \
+  AZURE_REGION="${REGION}" \
+  AZURE_RESOURCE_GROUP="${RG}" \
+  AZURE_TENANT_ID="${TENANT_ID}" \
   FDAI_ENTRA_TENANT_ID="${TENANT_ID}" \
   FDAI_API_AUDIENCE="api://${APP_ID}" \
+  FDAI_NETWORK_MODE="${NETWORK_MODE}" \
   FDAI_CONSOLE_V1_ALLOW_DB_WRITES=1 \
+  "${K8S_LAW_ENVS[@]}" \
   "${K8S_APPI_ENVS[@]}" \
   "${STENCIL_ENV_ARGS[@]}" \
   "${K8S_CONSOLE_LLM_ENVS[@]}" >/dev/null

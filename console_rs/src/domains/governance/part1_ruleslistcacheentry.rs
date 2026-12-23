@@ -120,6 +120,30 @@ pub(super) fn is_loopback_origin(origin: &str) -> bool {
     is_exact_loopback_host(origin)
 }
 
+fn origin_matches_host_or_forwarded(origin_low: &str, headers: &HeaderMap) -> bool {
+    let mut hosts = Vec::with_capacity(2);
+    if let Some(h) = headers
+        .get(axum::http::header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|h| !h.is_empty())
+    {
+        hosts.push(h.to_ascii_lowercase());
+    }
+    if let Some(xfh) = headers
+        .get("x-forwarded-host")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|raw| raw.split(',').next())
+        .map(str::trim)
+        .filter(|h| !h.is_empty() && !h.chars().any(char::is_control))
+    {
+        hosts.push(xfh.to_ascii_lowercase());
+    }
+    hosts
+        .iter()
+        .any(|h_low| origin_low == format!("http://{h_low}") || origin_low == format!("https://{h_low}"))
+}
+
 /// Cross-site CSRF guard for governance mutation routes (`RT-GOV-01`).
 pub(super) fn validate_same_origin_mutation(headers: &HeaderMap) -> Result<(), &'static str> {
     if let Some(sfs) = headers
@@ -140,16 +164,8 @@ pub(super) fn validate_same_origin_mutation(headers: &HeaderMap) -> Result<(), &
         if origin.eq_ignore_ascii_case("null") {
             return Err("null origin mutation requests are forbidden");
         }
-        let host_match = headers
-            .get(axum::http::header::HOST)
-            .and_then(|v| v.to_str().ok())
-            .map(str::trim)
-            .filter(|h| !h.is_empty())
-            .is_some_and(|host| {
-                let low = origin.to_ascii_lowercase();
-                let h_low = host.to_ascii_lowercase();
-                low == format!("http://{h_low}") || low == format!("https://{h_low}")
-            });
+        let low = origin.to_ascii_lowercase();
+        let host_match = origin_matches_host_or_forwarded(&low, headers);
         if !host_match && !is_loopback_origin(origin) {
             return Err("cross-origin mutation requests are forbidden");
         }
@@ -170,15 +186,7 @@ pub(super) fn validate_same_origin_mutation(headers: &HeaderMap) -> Result<(), &
                 )
             })
             .unwrap_or_default();
-        let host_match = headers
-            .get(axum::http::header::HOST)
-            .and_then(|v| v.to_str().ok())
-            .map(str::trim)
-            .filter(|h| !h.is_empty())
-            .is_some_and(|host| {
-                let h_low = host.to_ascii_lowercase();
-                ref_origin == format!("http://{h_low}") || ref_origin == format!("https://{h_low}")
-            });
+        let host_match = origin_matches_host_or_forwarded(&ref_origin, headers);
         if ref_origin.is_empty() || (!host_match && !is_loopback_origin(&ref_origin)) {
             return Err("cross-origin referer mutation requests are forbidden");
         }

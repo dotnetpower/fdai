@@ -5,7 +5,10 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::model_provisioning::AzureAuthMode;
-use crate::{fetch_imds_token, KeylessAzureAdapter};
+use crate::{
+    fetch_imds_token, try_aca_identity_endpoint_token_for_client_id,
+    try_workload_identity_token_for_client_id, KeylessAzureAdapter,
+};
 
 impl KeylessAzureAdapter {
     /// Acquires and independently caches a keyless Entra bearer token for a specific
@@ -44,18 +47,29 @@ impl KeylessAzureAdapter {
                 return Ok(tok.access_token.clone());
             }
         }
-        let imds_url = match imds_override {
-            Some(base) => {
-                let sep = if base.contains('?') { '&' } else { '?' };
-                format!("{base}{sep}api-version=2018-02-01&resource={resource}&client_id={cid}")
-            }
-            None => format!(
+        let fetched = if let Some(base) = imds_override {
+            let sep = if base.contains('?') { '&' } else { '?' };
+            let imds_url =
+                format!("{base}{sep}api-version=2018-02-01&resource={resource}&client_id={cid}");
+            fetch_imds_token(&imds_url)
+                .await
+                .map_err(|e| format!("UAMI({cid}) IMDS token acquisition failed: {e}"))?
+        } else if let Some(aca) =
+            try_aca_identity_endpoint_token_for_client_id(resource, Some(cid)).await?
+        {
+            aca
+        } else if let Some(wl) =
+            try_workload_identity_token_for_client_id(resource, Some(cid)).await?
+        {
+            wl
+        } else {
+            let imds_url = format!(
                 "http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource={resource}&client_id={cid}"
-            ),
+            );
+            fetch_imds_token(&imds_url)
+                .await
+                .map_err(|e| format!("UAMI({cid}) IMDS token acquisition failed: {e}"))?
         };
-        let fetched = fetch_imds_token(&imds_url)
-            .await
-            .map_err(|e| format!("UAMI({cid}) IMDS token acquisition failed: {e}"))?;
         let access = fetched.access_token.clone();
         self.token_cache.write().await.insert(cache_key, fetched);
         Ok(access)

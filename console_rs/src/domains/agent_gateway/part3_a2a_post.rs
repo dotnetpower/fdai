@@ -421,11 +421,7 @@ pub(super) async fn api_labs_agent_gateway_summary(
     headers: HeaderMap,
 ) -> Response {
     let gs = gateway_state().read().await.clone();
-    let base_url = headers
-        .get(header::HOST)
-        .and_then(|v| v.to_str().ok())
-        .map(|h| format!("http://{h}"))
-        .unwrap_or_else(|| "http://127.0.0.1:5290".to_string());
+    let base_url = super::part2_execute_mcp_tool::resolve_gateway_base_url(&headers);
 
     let tools: Vec<Value> = mcp_tool_catalog()
         .iter()

@@ -261,7 +261,7 @@ pub(super) const SEVEN_SAFEGUARDS: [&str; 7] = [
 
 pub(super) static REQUEST_SEQ: AtomicU64 = AtomicU64::new(1);
 pub(super) static ACTIVE_CHAT_STREAMS: AtomicUsize = AtomicUsize::new(0);
-pub(super) static SHARED_HTTP_CLIENT: OnceLock<Client<HttpConnector, Full<Bytes>>> =
+pub(super) static SHARED_HTTP_CLIENT: OnceLock<Client<ServiceHttpConnector, Full<Bytes>>> =
     OnceLock::new();
 
 pub(super) type SharedChatStore = Arc<RwLock<ChatMemoryStore>>;
@@ -1053,15 +1053,42 @@ impl Drop for StreamLeaseGuard {
     }
 }
 
-pub(super) fn shared_http_client() -> &'static Client<HttpConnector, Full<Bytes>> {
+pub(super) fn shared_http_client() -> &'static Client<ServiceHttpConnector, Full<Bytes>> {
     SHARED_HTTP_CLIENT.get_or_init(|| {
-        let mut connector = HttpConnector::new();
-        connector.set_connect_timeout(Some(Duration::from_millis(800)));
-        connector.set_nodelay(true);
-        Client::builder(TokioExecutor::new())
-            .pool_max_idle_per_host(16)
-            .pool_idle_timeout(Duration::from_secs(60))
-            .build(connector)
+        build_service_http_client(
+            Duration::from_millis(1_500),
+            16,
+            Duration::from_secs(60),
+        )
+    })
+}
+
+fn header_matches_request_host(candidate_host: &str, headers: &HeaderMap) -> bool {
+    let mut allowed_hosts = Vec::with_capacity(2);
+    if let Some(host_raw) = headers.get(header::HOST).and_then(|v| v.to_str().ok()) {
+        let host = host_raw.trim().to_ascii_lowercase();
+        if !host.is_empty() {
+            allowed_hosts.push(host);
+        }
+    }
+    if let Some(xfh_raw) = headers
+        .get("x-forwarded-host")
+        .and_then(|v| v.to_str().ok())
+    {
+        if let Some(first) = xfh_raw.split(',').next() {
+            let xfh = first.trim().to_ascii_lowercase();
+            if !xfh.is_empty() && !xfh.chars().any(char::is_control) {
+                allowed_hosts.push(xfh);
+            }
+        }
+    }
+    if allowed_hosts.is_empty() {
+        return crate::mutation_auth::is_loopback_host_str(candidate_host);
+    }
+    allowed_hosts.iter().any(|h| {
+        candidate_host == h
+            || (crate::mutation_auth::is_loopback_host_str(candidate_host)
+                && crate::mutation_auth::is_loopback_host_str(h))
     })
 }
 
@@ -1083,16 +1110,7 @@ pub(super) fn validate_same_origin_write_request(headers: &HeaderMap) -> Result<
         if after_scheme.is_empty() || after_scheme.contains(['/', '?', '#']) {
             return Err("csrf_invalid_origin");
         }
-        let origin_host = after_scheme;
-        if let Some(host_raw) = headers.get(header::HOST).and_then(|v| v.to_str().ok()) {
-            let host = host_raw.trim().to_ascii_lowercase();
-            let same_host = origin_host == host;
-            let both_loopback = crate::mutation_auth::is_loopback_host_str(origin_host)
-                && crate::mutation_auth::is_loopback_host_str(&host);
-            if !same_host && !both_loopback {
-                return Err("csrf_origin_mismatch");
-            }
-        } else if !crate::mutation_auth::is_loopback_host_str(origin_host) {
+        if !header_matches_request_host(after_scheme, headers) {
             return Err("csrf_origin_mismatch");
         }
     } else if let Some(ref_raw) = headers.get(header::REFERER).and_then(|v| v.to_str().ok()) {
@@ -1105,15 +1123,7 @@ pub(super) fn validate_same_origin_write_request(headers: &HeaderMap) -> Result<
         if ref_host.is_empty() {
             return Err("csrf_invalid_origin");
         }
-        if let Some(host_raw) = headers.get(header::HOST).and_then(|v| v.to_str().ok()) {
-            let host = host_raw.trim().to_ascii_lowercase();
-            let same_host = ref_host == host;
-            let both_loopback = crate::mutation_auth::is_loopback_host_str(ref_host)
-                && crate::mutation_auth::is_loopback_host_str(&host);
-            if !same_host && !both_loopback {
-                return Err("csrf_origin_mismatch");
-            }
-        } else if !crate::mutation_auth::is_loopback_host_str(ref_host) {
+        if !header_matches_request_host(ref_host, headers) {
             return Err("csrf_origin_mismatch");
         }
     }

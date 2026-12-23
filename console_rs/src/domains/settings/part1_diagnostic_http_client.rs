@@ -63,18 +63,17 @@ pub(super) const ALLOWED_IANA_AREAS: [&str; 11] = [
     "Pacific",
 ];
 
-pub(super) static DIAG_HTTP_CLIENT: OnceLock<Client<HttpConnector, Full<Bytes>>> = OnceLock::new();
+pub(super) static DIAG_HTTP_CLIENT: OnceLock<Client<ServiceHttpConnector, Full<Bytes>>> =
+    OnceLock::new();
 pub(super) static DIAG_SEMAPHORE: OnceLock<Semaphore> = OnceLock::new();
 
-pub(super) fn diagnostic_http_client() -> &'static Client<HttpConnector, Full<Bytes>> {
+pub(super) fn diagnostic_http_client() -> &'static Client<ServiceHttpConnector, Full<Bytes>> {
     DIAG_HTTP_CLIENT.get_or_init(|| {
-        let mut connector = HttpConnector::new();
-        connector.set_connect_timeout(Some(Duration::from_millis(200)));
-        connector.set_nodelay(true);
-        Client::builder(TokioExecutor::new())
-            .pool_max_idle_per_host(16)
-            .pool_idle_timeout(Duration::from_secs(60))
-            .build(connector)
+        build_service_http_client(
+            Duration::from_millis(1_500),
+            16,
+            Duration::from_secs(60),
+        )
     })
 }
 

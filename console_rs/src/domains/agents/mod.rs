@@ -13,12 +13,12 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
+use fdai_http_runtime::{build_service_http_client, ServiceHttpConnector};
 use futures_util::stream::{self, StreamExt};
 use http_body_util::{BodyExt, Empty, Full};
 use hyper::body::Bytes;
 use hyper::Request as HyperRequest;
-use hyper_util::client::legacy::{connect::HttpConnector, Client as HyperClient};
-use hyper_util::rt::TokioExecutor;
+use hyper_util::client::legacy::Client as HyperClient;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{

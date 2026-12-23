@@ -433,20 +433,14 @@ pub(super) fn resolve_core_base_url(operator_url: &str) -> Option<String> {
 pub(super) const MAX_CORE_DELIB_RESP_BYTES: usize = 2 * 1024 * 1024;
 pub(super) const MAX_DELIB_REQ_JSON_BYTES: usize = 16 * 1024;
 
-pub(super) static CORE_DELIB_HTTP_CLIENT: OnceLock<HyperClient<HttpConnector, Full<Bytes>>> =
+pub(super) static CORE_DELIB_HTTP_CLIENT: OnceLock<HyperClient<ServiceHttpConnector, Full<Bytes>>> =
     OnceLock::new();
 pub(super) static CORE_DELIB_COOLDOWN_UNTIL_SECS: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
 
-pub(super) fn core_delib_http_client() -> &'static HyperClient<HttpConnector, Full<Bytes>> {
+pub(super) fn core_delib_http_client() -> &'static HyperClient<ServiceHttpConnector, Full<Bytes>> {
     CORE_DELIB_HTTP_CLIENT.get_or_init(|| {
-        let mut connector = HttpConnector::new();
-        connector.set_connect_timeout(Some(Duration::from_millis(150)));
-        connector.set_nodelay(true);
-        HyperClient::builder(TokioExecutor::new())
-            .pool_max_idle_per_host(16)
-            .pool_idle_timeout(Duration::from_secs(60))
-            .build(connector)
+        build_service_http_client(Duration::from_millis(1_500), 16, Duration::from_secs(60))
     })
 }
 

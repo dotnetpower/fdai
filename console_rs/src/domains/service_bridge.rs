@@ -13,15 +13,25 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
+use fdai_http_runtime::{build_service_http_client, ServiceHttpConnector};
 use http_body_util::{BodyExt as _, Full};
 use hyper::{body::Bytes, Request};
-use hyper_util::{client::legacy::Client, rt::TokioExecutor};
+use hyper_util::client::legacy::Client;
 use serde_json::{json, Value};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use crate::AppState;
 
 const BRIDGE_TIMEOUT: Duration = Duration::from_secs(6);
+
+static BRIDGE_HTTP_CLIENT: OnceLock<Client<ServiceHttpConnector, Full<Bytes>>> = OnceLock::new();
+
+fn bridge_http_client() -> &'static Client<ServiceHttpConnector, Full<Bytes>> {
+    BRIDGE_HTTP_CLIENT.get_or_init(|| {
+        build_service_http_client(Duration::from_millis(1_500), 16, Duration::from_secs(60))
+    })
+}
 
 #[must_use]
 pub fn resolve_backend_service_url(env_key: &str, default_url: &str) -> String {
@@ -78,7 +88,7 @@ async fn forward_json(
             Json(json!({"error": "bridge_request_build_failed"})),
         );
     };
-    let client = Client::builder(TokioExecutor::new()).build_http::<Full<Bytes>>();
+    let client = bridge_http_client();
     match tokio::time::timeout(BRIDGE_TIMEOUT, client.request(req)).await {
         Ok(Ok(resp)) => {
             let status =
