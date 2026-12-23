@@ -121,12 +121,10 @@ pub fn validate_optional_cidr_list(raw: &str) -> Result<String, &'static str> {
         let len: u32 = len_str
             .parse()
             .map_err(|_| "invalid_console_allowed_cidrs")?;
-        if len > 32 {
+        if len == 0 || len > 32 {
             return Err("invalid_console_allowed_cidrs");
         }
-        let host_mask = if len == 0 {
-            u32::MAX
-        } else if len == 32 {
+        let host_mask = if len == 32 {
             0
         } else {
             u32::MAX >> len

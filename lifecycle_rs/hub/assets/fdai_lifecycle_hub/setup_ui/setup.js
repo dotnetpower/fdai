@@ -1091,7 +1091,7 @@
     log_analytics: 63, app_insights: 260, aca_env: 32, ca_console: 32, ca_operator: 32,
     uami_console: 128, uami_operator: 128, uami_core: 128, uami_agent: 128,
     ca_core: 32, ca_postgres: 32, caj_pg_migrate: 32, aks_cluster: 63, aks_nodepool: 12,
-    postgres: 63, uami_console: 128, uami_core: 128, entra_app: 120,
+    postgres: 63, entra_app: 120,
   };
   let networkModeTouched = false;
   function getSelectedNetworkMode() {
@@ -1107,7 +1107,18 @@
     if (!t) return true;
     const parts = t.split(",").map(s => s.trim()).filter(Boolean);
     if (!parts.length || parts.length > 16) return false;
-    return parts.every(p => /^(\d{1,3}\.){3}\d{1,3}\/\d{1,2}$/.test(p) && p.split("/")[0].split(".").every(o => Number(o) <= 255) && Number(p.split("/")[1]) <= 32);
+    return parts.every(p => {
+      const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/.exec(p);
+      if (!m) return false;
+      const segs = m.slice(1, 6);
+      if (segs.some(s => /^0\d/.test(s))) return false;
+      const octs = segs.slice(0, 4).map(Number);
+      const len = Number(segs[4]);
+      if (octs.some(o => o > 255) || len < 1 || len > 32) return false;
+      const ipInt = (((octs[0] << 24) >>> 0) | (octs[1] << 16) | (octs[2] << 8) | octs[3]) >>> 0;
+      const mask = len === 32 ? 0xFFFFFFFF : ((0xFFFFFFFF << (32 - len)) >>> 0);
+      return ((ipInt & mask) >>> 0) === ipInt;
+    });
   }
   function isPrivateNetworkValidNow(runtimeVal) {
     const mode = getSelectedNetworkMode();

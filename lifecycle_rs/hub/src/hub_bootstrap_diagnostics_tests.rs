@@ -256,6 +256,10 @@ fn embedded_deploy_scripts_use_json_tags_for_aaz_shorthand_commands() {
     ] {
         let lines: Vec<&str> = script.lines().collect();
         for (idx, line) in lines.iter().enumerate() {
+            let trimmed = line.trim_start();
+            if trimmed.starts_with('#') || trimmed.starts_with("echo ") {
+                continue;
+            }
             if let Some(cmd) = aaz_cmds.iter().find(|c| line.contains(**c)) {
                 let mut block = String::from(*line);
                 let mut cur = idx;
@@ -330,5 +334,50 @@ fn embedded_deploy_script_hardens_private_endpoint_reruns_and_subnet_reuse() {
         script.contains("pick_free_subnet_26_in_vnet")
             && script.contains("existing_env_subnet_id"),
         "ACA runtime_infra must reuse existing ACA/PE subnets or pick non-overlapping /26 prefixes"
+    );
+}
+
+#[test]
+fn embedded_deploy_script_wave2_pe_acr_dns_cidr_and_aks_parity() {
+    let script = crate::hub_bootstrap_exec::EMBEDDED_DEPLOY_SCRIPT;
+    assert!(
+        script.contains(r#"if [[ "$DATABASE_MODE" == "self-hosted" || "$NETWORK_MODE" != "public" ]]; then"#),
+        "ACR prebuilt import must import fdai-pg-migrator and fdai-pgvector for Managed PG + Private Endpoint modes too"
+    );
+    assert!(
+        script.contains("validate_console_allowed_cidrs")
+            && script.contains("0.0.0.0/0 is rejected"),
+        "deploy-console-azure.sh must validate --console-allowed-cidrs early and reject 0.0.0.0/0"
+    );
+    assert!(
+        script.contains("existing_linked_vnet")
+            && script.contains("az network private-dns link vnet list"),
+        "ensure_private_endpoint_and_dns must check existing Private DNS VNet links by virtualNetwork.id"
+    );
+    assert!(
+        script.contains("FDAI_PRIVILEGED_HANDOFF_BEGIN (azure_dns_admin)")
+            && script.contains("az network private-dns record-set a remove-record"),
+        "ACA full-private Private DNS must emit DNS admin handoff on zone RBAC failure and sync stale A records"
+    );
+    assert!(
+        script.contains("az containerapp ingress access-restriction remove")
+            && script.contains("LIVE_IP_RESTRICTED=1"),
+        "ACA private-backends must prune stale allow-cidr-* rules and treat verified HTTP 403 restriction cleanly"
+    );
+    assert!(
+        script.contains("loadBalancerSourceRanges:")
+            && script.contains(r#"set image statefulset/fdai-postgres "postgres=${ACR_LOGIN}/fdai-pgvector:pg16""#)
+            && script.contains("kubectl --request-timeout=10s get namespace default"),
+        "AKS private mode must apply loadBalancerSourceRanges, use ACR pgvector image, and pre-check private API reachability"
+    );
+    assert_eq!(
+        crate::hub_bootstrap_validation::validate_optional_cidr_list("0.0.0.0/0"),
+        Err("invalid_console_allowed_cidrs"),
+        "0.0.0.0/0 must be rejected in Console HTTPS allowed CIDRs"
+    );
+    assert_eq!(
+        crate::hub_bootstrap_validation::validate_optional_cidr_list("203.0.113.0/24, 198.51.100.10/32"),
+        Ok(String::from("203.0.113.0/24,198.51.100.10/32")),
+        "valid canonical CIDRs must normalize cleanly"
     );
 }

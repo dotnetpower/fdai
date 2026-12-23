@@ -1059,6 +1059,49 @@ case "$PRIVATE_DNS_MODE" in
     exit 2
     ;;
 esac
+
+validate_console_allowed_cidrs() {
+  local raw="$1" item o1 o2 o3 o4 prefix val mask count=0
+  [[ -z "$raw" ]] && return 0
+  local -a entries=()
+  IFS=',' read -r -a entries <<<"$raw"
+  for item in "${entries[@]}"; do
+    item="${item#"${item%%[![:space:]]*}"}"
+    item="${item%"${item##*[![:space:]]}"}"
+    [[ -z "$item" ]] && continue
+    count=$(( count + 1 ))
+    if (( count > 16 )); then
+      echo "ERROR: --console-allowed-cidrs supports at most 16 IPv4 CIDRs, got '${raw}'" >&2
+      exit 2
+    fi
+    if ! [[ "$item" =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})/([0-9]{1,2})$ ]]; then
+      echo "ERROR: --console-allowed-cidrs entry '${item}' must be a canonical IPv4 CIDR (/1../32)" >&2
+      exit 2
+    fi
+    o1="${BASH_REMATCH[1]}" o2="${BASH_REMATCH[2]}" o3="${BASH_REMATCH[3]}" o4="${BASH_REMATCH[4]}" prefix="${BASH_REMATCH[5]}"
+    for part in "$o1" "$o2" "$o3" "$o4" "$prefix"; do
+      if [[ "$part" =~ ^0[0-9] ]]; then
+        echo "ERROR: --console-allowed-cidrs entry '${item}' must not contain leading zeros" >&2
+        exit 2
+      fi
+    done
+    if ! (( 10#$o1 <= 255 && 10#$o2 <= 255 && 10#$o3 <= 255 && 10#$o4 <= 255 && 10#$prefix >= 1 && 10#$prefix <= 32 )); then
+      echo "ERROR: --console-allowed-cidrs entry '${item}' must be a valid IPv4 CIDR with prefix /1../32 (0.0.0.0/0 is rejected)" >&2
+      exit 2
+    fi
+    val=$(( (10#$o1 << 24) | (10#$o2 << 16) | (10#$o3 << 8) | 10#$o4 ))
+    mask=$(( (0xFFFFFFFF << (32 - 10#$prefix)) & 0xFFFFFFFF ))
+    if (( (val & mask) != val )); then
+      echo "ERROR: --console-allowed-cidrs entry '${item}' has host bits set; use the canonical network address" >&2
+      exit 2
+    fi
+  done
+  if (( count == 0 )); then
+    echo "ERROR: --console-allowed-cidrs contained no valid CIDRs" >&2
+    exit 2
+  fi
+}
+validate_console_allowed_cidrs "$CONSOLE_ALLOWED_CIDRS"
 if [[ "$NETWORK_MODE" != "public" ]]; then
   ALLOW_AZURE_SERVICES_FIREWALL=0
   if [[ "$PRIVATE_DNS_MODE" == "existing" ]]; then
@@ -1310,7 +1353,11 @@ resolve_all_resource_names() {
   if [[ -n "$SUBNET_PE_OVERRIDE" ]]; then
     SUBNET_PE="$SUBNET_PE_OVERRIDE"
   elif (( use_pat )); then
-    SUBNET_PE="$(naming_build_hyphen subnet db pri 80)"
+    if [[ "$RUNTIME" == "aks" ]]; then
+      SUBNET_PE="$(naming_build_hyphen subnet pe pri 80)"
+    else
+      SUBNET_PE="$(naming_build_hyphen subnet db pri 80)"
+    fi
   else
     SUBNET_PE="snet-fdai-pe"
   fi
@@ -2143,7 +2190,9 @@ if should_skip_stage acr_images; then
       if acr_has_tag "fdai-pgvector" "pg16"; then PREBUILT_PGVECTOR_AVAILABLE=1; fi
       _ACR_STAGE_SKIPPED=1
       echo "[deploy-console-azure] Skipping stage acr_images (resume checkpoint; ${ACR_NAME} already has tag '${IMAGE_TAG}')."
-      restore_acr_private_if_temporarily_opened
+      if [[ "$NETWORK_MODE" == "public" ]]; then
+        restore_acr_private_if_temporarily_opened
+      fi
       emit_stage_skipped acr_images
     fi
   fi
@@ -2189,12 +2238,17 @@ ensure_private_endpoint_and_dns() {
       az network private-dns zone create -g "$dns_rg" -n "$zone_name" ${AZ_AAZ_TAG_CLI_ARGS[@]+"${AZ_AAZ_TAG_CLI_ARGS[@]}"} -o none
     fi
   fi
-  local vnet_id
+  local vnet_id existing_linked_vnet effective_link_name
   vnet_id="$(az network vnet show -g "$RG" -n "$vnet_name" --query id -o tsv)"
-  if ! az network private-dns link vnet show -g "$dns_rg" -z "$zone_name" -n "$dns_link_name" >/dev/null 2>&1; then
+  existing_linked_vnet="$(az network private-dns link vnet list -g "$dns_rg" -z "$zone_name" --query "[].virtualNetwork.id" -o tsv 2>/dev/null | grep -Fxi "$vnet_id" | head -n 1 || true)"
+  if [[ -z "$existing_linked_vnet" ]]; then
+    effective_link_name="$dns_link_name"
+    if az network private-dns link vnet show -g "$dns_rg" -z "$zone_name" -n "$effective_link_name" >/dev/null 2>&1; then
+      effective_link_name="${dns_link_name:0:71}-${SUB_HASH}"
+    fi
     az_tag_args_for_component "private-dns"
     az network private-dns link vnet create -g "$dns_rg" -z "$zone_name" \
-      -n "$dns_link_name" --virtual-network "$vnet_id" --registration-enabled false "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" -o none
+      -n "$effective_link_name" --virtual-network "$vnet_id" --registration-enabled false "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" -o none
   fi
   if az network private-endpoint show -g "$RG" -n "$pe_name" >/dev/null 2>&1; then
     local existing_pe_target
@@ -2245,6 +2299,7 @@ lock_acr_private_endpoint() {
     "privatelink.azurecr.io" "registry" "$ACR_ID" \
     "$PE_ACR_NAME" "$PE_ACR_PSC_NAME" "$DNS_LINK_ACR_NAME" "$vnet_name" "$pe_subnet"
   az acr update -g "$ACR_RG" -n "$ACR_NAME" --public-network-enabled false --allow-trusted-services true -o none
+  RESTORE_ACR_PRIVATE_ON_EXIT=0
 }
 
 bind_postgres_private_endpoint() {
@@ -2385,7 +2440,7 @@ if [[ -n "$SOURCE_REGISTRY" ]]; then
       exit 1
     fi
   done
-  if [[ "$DATABASE_MODE" == "self-hosted" ]]; then
+  if [[ "$DATABASE_MODE" == "self-hosted" || "$NETWORK_MODE" != "public" ]]; then
     if acr_has_tag "fdai-pg-migrator" "$IMAGE_TAG"; then
       echo "[deploy-console-azure] Reusing existing ${ACR_NAME}/fdai-pg-migrator:${IMAGE_TAG} (already imported)."
       PREBUILT_MIGRATOR_AVAILABLE=1
@@ -2548,7 +2603,9 @@ DOCKER_EOF
     done
   fi
 fi
-restore_acr_private_if_temporarily_opened
+if [[ "$NETWORK_MODE" == "public" ]]; then
+  restore_acr_private_if_temporarily_opened
+fi
 emit_stage_done acr_images
 fi
 
@@ -3594,18 +3651,48 @@ if [[ "$RUNTIME" == "aca" ]]; then
     if [[ -n "$ENV_STATIC_IP" ]]; then
       ACA_DNS_RG="$RG"
       [[ "$PRIVATE_DNS_MODE" == "existing" ]] && ACA_DNS_RG="$PRIVATE_DNS_RG"
-      if ! az network private-dns zone show -g "$ACA_DNS_RG" -n "$ENV_DEFAULT_DOMAIN" >/dev/null 2>&1; then
-        az network private-dns zone create -g "$ACA_DNS_RG" -n "$ENV_DEFAULT_DOMAIN" ${AZ_AAZ_TAG_CLI_ARGS[@]+"${AZ_AAZ_TAG_CLI_ARGS[@]}"} -o none
-      fi
       ACA_VNET_ID="$(az network vnet show -g "$RG" -n "$VNET_NAME" --query id -o tsv)"
-      if ! az network private-dns link vnet show -g "$ACA_DNS_RG" -z "$ENV_DEFAULT_DOMAIN" -n "link-${VNET_NAME}-aca" >/dev/null 2>&1; then
+      ACA_DNS_LINK_NAME="link-${VNET_NAME}-aca"
+      if ! az network private-dns zone show -g "$ACA_DNS_RG" -n "$ENV_DEFAULT_DOMAIN" >/dev/null 2>&1; then
+        if ! az network private-dns zone create -g "$ACA_DNS_RG" -n "$ENV_DEFAULT_DOMAIN" ${AZ_AAZ_TAG_CLI_ARGS[@]+"${AZ_AAZ_TAG_CLI_ARGS[@]}"} -o none 2>/dev/null; then
+          {
+            echo "ERROR: failed to create ACA internal Private DNS Zone '${ENV_DEFAULT_DOMAIN}' in resource group '${ACA_DNS_RG}'."
+            echo "--- FDAI_PRIVILEGED_HANDOFF_BEGIN (azure_dns_admin) ---"
+            echo "# Run as Private DNS Zone Contributor on resource group '${ACA_DNS_RG}', then click Verify & Resume in /setup:"
+            echo "az network private-dns zone create -g \"${ACA_DNS_RG}\" -n \"${ENV_DEFAULT_DOMAIN}\""
+            echo "az network private-dns link vnet create -g \"${ACA_DNS_RG}\" -z \"${ENV_DEFAULT_DOMAIN}\" -n \"${ACA_DNS_LINK_NAME}\" --virtual-network \"${ACA_VNET_ID}\" --registration-enabled false"
+            echo "az network private-dns record-set a add-record -g \"${ACA_DNS_RG}\" -z \"${ENV_DEFAULT_DOMAIN}\" -n \"*\" -a \"${ENV_STATIC_IP}\""
+            echo "az network private-dns record-set a add-record -g \"${ACA_DNS_RG}\" -z \"${ENV_DEFAULT_DOMAIN}\" -n \"@\" -a \"${ENV_STATIC_IP}\""
+            echo "--- FDAI_PRIVILEGED_HANDOFF_END (azure_dns_admin) ---"
+          } >&2
+          exit 1
+        fi
+      fi
+      ACA_EXISTING_LINK="$(az network private-dns link vnet list -g "$ACA_DNS_RG" -z "$ENV_DEFAULT_DOMAIN" --query "[].virtualNetwork.id" -o tsv 2>/dev/null | grep -Fxi "$ACA_VNET_ID" | head -n 1 || true)"
+      if [[ -z "$ACA_EXISTING_LINK" ]]; then
+        if az network private-dns link vnet show -g "$ACA_DNS_RG" -z "$ENV_DEFAULT_DOMAIN" -n "$ACA_DNS_LINK_NAME" >/dev/null 2>&1; then
+          ACA_DNS_LINK_NAME="${ACA_DNS_LINK_NAME:0:71}-${SUB_HASH}"
+        fi
         az_tag_args_for_component "private-dns"
         az network private-dns link vnet create -g "$ACA_DNS_RG" -z "$ENV_DEFAULT_DOMAIN" \
-          -n "link-${VNET_NAME}-aca" --virtual-network "$ACA_VNET_ID" --registration-enabled false "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" -o none
+          -n "$ACA_DNS_LINK_NAME" --virtual-network "$ACA_VNET_ID" --registration-enabled false "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" -o none
       fi
-      az network private-dns record-set a add-record -g "$ACA_DNS_RG" -z "$ENV_DEFAULT_DOMAIN" -n "*" -a "$ENV_STATIC_IP" -o none 2>/dev/null || true
-      az network private-dns record-set a add-record -g "$ACA_DNS_RG" -z "$ENV_DEFAULT_DOMAIN" -n "@" -a "$ENV_STATIC_IP" -o none 2>/dev/null || true
-      echo "[deploy-console-azure] Bound ACA internal Private DNS (${ENV_DEFAULT_DOMAIN} -> ${ENV_STATIC_IP})."
+      for _rec_name in "*" "@"; do
+        _existing_ips="$(az network private-dns record-set a show -g "$ACA_DNS_RG" -z "$ENV_DEFAULT_DOMAIN" -n "$_rec_name" --query 'aRecords[].ipv4Address' -o tsv 2>/dev/null || true)"
+        _has_target_ip=0
+        while IFS= read -r _old_ip; do
+          [[ -z "$_old_ip" ]] && continue
+          if [[ "$_old_ip" == "$ENV_STATIC_IP" ]]; then
+            _has_target_ip=1
+          else
+            az network private-dns record-set a remove-record -g "$ACA_DNS_RG" -z "$ENV_DEFAULT_DOMAIN" -n "$_rec_name" -a "$_old_ip" --keep-empty-record-set -o none
+          fi
+        done <<<"$_existing_ips"
+        if [[ "$_has_target_ip" -eq 0 ]]; then
+          az network private-dns record-set a add-record -g "$ACA_DNS_RG" -z "$ENV_DEFAULT_DOMAIN" -n "$_rec_name" -a "$ENV_STATIC_IP" -o none
+        fi
+      done
+      echo "[deploy-console-azure] Bound ACA internal Private DNS (${ENV_DEFAULT_DOMAIN} -> ${ENV_STATIC_IP} in RG ${ACA_DNS_RG})."
     fi
   fi
   OPERATOR_INTERNAL_TLS_URL="http://${CA_OPERATOR_NAME}"
@@ -3780,6 +3867,9 @@ if [[ "$RUNTIME" == "aca" ]]; then
   if should_skip_stage db_migrations; then
     echo "[deploy-console-azure] Skipping stage db_migrations (resume checkpoint)."
     unset PG_PW PRIVATE_PG_PW PUBLIC_PG_PW
+    if [[ "$NETWORK_MODE" != "public" ]]; then
+      lock_acr_private_endpoint "$VNET_NAME" "$SUBNET_PE"
+    fi
     emit_stage_skipped db_migrations
   else
   emit_stage_start db_migrations
@@ -4197,14 +4287,28 @@ MIG_PRIV_DOCKER_EOF
   if [[ "$NETWORK_MODE" == "private-backends" && -n "$CONSOLE_ALLOWED_CIDRS" ]]; then
     echo "[deploy-console-azure] Applying Console HTTPS ingress IP restrictions (${CONSOLE_ALLOWED_CIDRS})..."
     _cidr_idx=1
+    _applied_rules=()
     IFS=',' read -r -a _cidr_arr <<<"$CONSOLE_ALLOWED_CIDRS"
     for _cidr in "${_cidr_arr[@]}"; do
       _cidr="${_cidr// /}"
       [[ -z "$_cidr" ]] && continue
+      _rule_name="allow-cidr-${_cidr_idx}"
       az containerapp ingress access-restriction set -g "$RG" -n "$CA_CONSOLE_NAME" \
-        --rule-name "allow-cidr-${_cidr_idx}" --ip-address "$_cidr" --action Allow -o none
+        --rule-name "$_rule_name" --ip-address "$_cidr" --action Allow -o none
+      _applied_rules+=("$_rule_name")
       _cidr_idx=$(( _cidr_idx + 1 ))
     done
+    while IFS= read -r _existing_rule; do
+      [[ -z "$_existing_rule" ]] && continue
+      _keep_rule=0
+      for _ar in "${_applied_rules[@]}"; do
+        if [[ "$_existing_rule" == "$_ar" ]]; then _keep_rule=1; break; fi
+      done
+      if [[ "$_keep_rule" -eq 0 ]]; then
+        az containerapp ingress access-restriction remove -g "$RG" -n "$CA_CONSOLE_NAME" \
+          --rule-name "$_existing_rule" -o none 2>/dev/null || true
+      fi
+    done < <(az containerapp ingress access-restriction list -g "$RG" -n "$CA_CONSOLE_NAME" --query "[?starts_with(name, 'allow-cidr-')].name" -o tsv 2>/dev/null || true)
   fi
 
   patch_entra_app "$REDIRECTS_JSON"
@@ -4321,6 +4425,7 @@ AUTH_EOF
     else
       echo "[deploy-console-azure] Running live post-deploy health & Easy Auth boundary checks on https://${CONSOLE_FQDN}..."
       LIVE_OK=0
+      LIVE_IP_RESTRICTED=0
       for _ in $(seq 1 18); do
         H_CODE="$(curl --proto '=https' --tlsv1.2 -sS -m 10 -o /dev/null -w '%{http_code}' "https://${CONSOLE_FQDN}/healthz" 2>/dev/null || echo 000)"
         R_CODE="$(curl --proto '=https' --tlsv1.2 -sS -m 10 -o /dev/null -w '%{http_code}' "https://${CONSOLE_FQDN}/readyz" 2>/dev/null || echo 000)"
@@ -4328,33 +4433,46 @@ AUTH_EOF
           LIVE_OK=1
           break
         fi
+        if [[ "$NETWORK_MODE" == "private-backends" && -n "$CONSOLE_ALLOWED_CIDRS" && "$H_CODE" == "403" ]]; then
+          PRIV_PROV="$(az containerapp show -g "$RG" -n "$CA_CONSOLE_NAME" --query properties.provisioningState -o tsv 2>/dev/null || true)"
+          PRIV_READY="$(az containerapp show -g "$RG" -n "$CA_CONSOLE_NAME" --query properties.latestReadyRevisionName -o tsv 2>/dev/null || true)"
+          if [[ "$PRIV_PROV" == "Succeeded" && -n "$PRIV_READY" ]]; then
+            LIVE_OK=1
+            LIVE_IP_RESTRICTED=1
+            break
+          fi
+        fi
         sleep 5
       done
       if [[ "$LIVE_OK" != "1" ]]; then
         echo "ERROR: live health verification failed (healthz=${H_CODE:-000}, readyz=${R_CODE:-000})" >&2
         exit 1
       fi
-      UNAUTH_META="000"
-      UNAUTH_MUT="000"
-      AUTH_BOUNDARY_OK=0
-      for _ in $(seq 1 18); do
-        UNAUTH_META="$(curl --proto '=https' --tlsv1.2 -sS -m 10 -o /dev/null -w '%{http_code}' "https://${CONSOLE_FQDN}/api/v1/meta" 2>/dev/null || echo 000)"
-        UNAUTH_MUT="$(curl --proto '=https' --tlsv1.2 -sS -m 10 -X POST -H 'Content-Type: application/json' -d '{"alert_key":"inv:probe","action":"ack"}' -o /dev/null -w '%{http_code}' "https://${CONSOLE_FQDN}/api/v1/subscription-shield/inbox-alerts/action" 2>/dev/null || echo 000)"
-        if [[ "$UNAUTH_META" == "200" || "$UNAUTH_MUT" == "200" ]]; then
-          echo "ERROR: fail-closed auth boundary violated: unauthenticated request succeeded (meta=${UNAUTH_META}, mut=${UNAUTH_MUT})" >&2
+      if [[ "$LIVE_IP_RESTRICTED" == "1" ]]; then
+        echo "[deploy-console-azure] Private-Backends ACA ARM revision verified (revision=${PRIV_READY}) and HTTPS IP restriction (${CONSOLE_ALLOWED_CIDRS}) actively blocked this workstation (HTTP 403) as expected."
+      else
+        UNAUTH_META="000"
+        UNAUTH_MUT="000"
+        AUTH_BOUNDARY_OK=0
+        for _ in $(seq 1 18); do
+          UNAUTH_META="$(curl --proto '=https' --tlsv1.2 -sS -m 10 -o /dev/null -w '%{http_code}' "https://${CONSOLE_FQDN}/api/v1/meta" 2>/dev/null || echo 000)"
+          UNAUTH_MUT="$(curl --proto '=https' --tlsv1.2 -sS -m 10 -X POST -H 'Content-Type: application/json' -d '{"alert_key":"inv:probe","action":"ack"}' -o /dev/null -w '%{http_code}' "https://${CONSOLE_FQDN}/api/v1/subscription-shield/inbox-alerts/action" 2>/dev/null || echo 000)"
+          if [[ "$UNAUTH_META" == "200" || "$UNAUTH_MUT" == "200" ]]; then
+            echo "ERROR: fail-closed auth boundary violated: unauthenticated request succeeded (meta=${UNAUTH_META}, mut=${UNAUTH_MUT})" >&2
+            exit 1
+          fi
+          if [[ ("$UNAUTH_META" == "302" || "$UNAUTH_META" == "401" || "$UNAUTH_META" == "403") && ("$UNAUTH_MUT" == "302" || "$UNAUTH_MUT" == "401" || "$UNAUTH_MUT" == "403") ]]; then
+            AUTH_BOUNDARY_OK=1
+            break
+          fi
+          sleep 5
+        done
+        if [[ "$AUTH_BOUNDARY_OK" != "1" ]]; then
+          echo "ERROR: fail-closed auth boundary did not converge (meta=${UNAUTH_META}, mut=${UNAUTH_MUT}; expected 302/401/403)" >&2
           exit 1
         fi
-        if [[ ("$UNAUTH_META" == "302" || "$UNAUTH_META" == "401" || "$UNAUTH_META" == "403") && ("$UNAUTH_MUT" == "302" || "$UNAUTH_MUT" == "401" || "$UNAUTH_MUT" == "403") ]]; then
-          AUTH_BOUNDARY_OK=1
-          break
-        fi
-        sleep 5
-      done
-      if [[ "$AUTH_BOUNDARY_OK" != "1" ]]; then
-        echo "ERROR: fail-closed auth boundary did not converge (meta=${UNAUTH_META}, mut=${UNAUTH_MUT}; expected 302/401/403)" >&2
-        exit 1
+        echo "[deploy-console-azure] Live health & fail-closed auth verified (healthz=200, readyz=200, unauth_meta=${UNAUTH_META}, unauth_mut=${UNAUTH_MUT}, entra_app_id=${APP_ID})"
       fi
-      echo "[deploy-console-azure] Live health & fail-closed auth verified (healthz=200, readyz=200, unauth_meta=${UNAUTH_META}, unauth_mut=${UNAUTH_MUT}, entra_app_id=${APP_ID})"
     fi
   fi
 
@@ -4423,6 +4541,45 @@ fi
 
 if [[ "$_AKS_INFRA_SKIPPED" -eq 0 ]]; then
 emit_stage_start runtime_infra
+AKS_VNET_NAME="$RESOLVED_VNET_NAME"
+_EXISTING_AKS_SUBNET_ID="$(az aks show -g "$RG" -n "$AKS_CLUSTER" --query 'agentPoolProfiles[0].vnetSubnetId' -o tsv 2>/dev/null || true)"
+if [[ -n "$_EXISTING_AKS_SUBNET_ID" && "$_EXISTING_AKS_SUBNET_ID" == *"/virtualNetworks/"*"/subnets/"* ]]; then
+  _tmp_vnet="${_EXISTING_AKS_SUBNET_ID#*/virtualNetworks/}"
+  AKS_VNET_NAME="${_tmp_vnet%%/subnets/*}"
+fi
+resolve_vnet_cidr "$AKS_VNET_NAME"
+AKS_SUBNET_CIDR="$VNET_CIDR"
+if [[ "$NETWORK_MODE" != "public" ]]; then
+  if [[ -z "${VNET_AKS_PE_PREFIX:-}" ]]; then
+    echo "ERROR: AKS private mode requires VNet CIDR /24 or larger to carve AKS + PE subnets (got '${VNET_CIDR}')" >&2
+    exit 2
+  fi
+  AKS_SUBNET_CIDR="$VNET_AKS_PREFIX"
+fi
+if ! az network vnet show -g "$RG" -n "$AKS_VNET_NAME" >/dev/null 2>&1; then
+  az network vnet create -g "$RG" -n "$AKS_VNET_NAME" -l "$REGION" \
+    --address-prefixes "$VNET_CIDR" \
+    --subnet-name "$AKS_SUBNET_NAME" --subnet-prefixes "$AKS_SUBNET_CIDR" ${AZ_AAZ_TAG_CLI_ARGS[@]+"${AZ_AAZ_TAG_CLI_ARGS[@]}"} -o none
+elif ! az network vnet subnet show -g "$RG" --vnet-name "$AKS_VNET_NAME" -n "$AKS_SUBNET_NAME" >/dev/null 2>&1; then
+  az network vnet subnet create -g "$RG" --vnet-name "$AKS_VNET_NAME" -n "$AKS_SUBNET_NAME" \
+    --address-prefixes "$AKS_SUBNET_CIDR" -o none
+fi
+if [[ "$NETWORK_MODE" != "public" ]]; then
+  if ! az network vnet subnet show -g "$RG" --vnet-name "$AKS_VNET_NAME" -n "$SUBNET_PE" >/dev/null 2>&1; then
+    _existing_aks_snet_cidrs="$(az network vnet subnet list -g "$RG" --vnet-name "$AKS_VNET_NAME" --query '[].addressPrefix' -o tsv 2>/dev/null || true)"
+    _picked_aks_pe="$(pick_free_subnet_26_in_vnet "$VNET_CIDR" "$_existing_aks_snet_cidrs" "$VNET_AKS_PE_PREFIX" || true)"
+    if [[ -n "$_picked_aks_pe" ]]; then
+      VNET_AKS_PE_PREFIX="$_picked_aks_pe"
+      az network vnet subnet create -g "$RG" --vnet-name "$AKS_VNET_NAME" -n "$SUBNET_PE" \
+        --address-prefixes "$VNET_AKS_PE_PREFIX" --private-endpoint-network-policies Disabled -o none
+    else
+      echo "ERROR: cannot place '${SUBNET_PE}' inside '${AKS_VNET_NAME}' (${VNET_CIDR}) without overlapping existing subnets." >&2
+      exit 2
+    fi
+  fi
+  lock_acr_private_endpoint "$AKS_VNET_NAME" "$SUBNET_PE"
+  bind_postgres_private_endpoint "$AKS_VNET_NAME" "$SUBNET_PE"
+fi
 if ! az aks show -g "$RG" -n "$AKS_CLUSTER" >/dev/null 2>&1; then
   if [[ -z "$AKS_VM_SIZE" ]]; then
     for sku in Standard_D2ds_v5 Standard_D2ads_v5 Standard_D2s_v5 Standard_D2als_v7 Standard_B2ms; do
@@ -4434,32 +4591,6 @@ if ! az aks show -g "$RG" -n "$AKS_CLUSTER" >/dev/null 2>&1; then
       fi
     done
     AKS_VM_SIZE="${AKS_VM_SIZE:-Standard_D2ds_v5}"
-  fi
-  AKS_VNET_NAME="$RESOLVED_VNET_NAME"
-  resolve_vnet_cidr "$AKS_VNET_NAME"
-  AKS_SUBNET_CIDR="$VNET_CIDR"
-  if [[ "$NETWORK_MODE" != "public" ]]; then
-    if [[ -z "${VNET_AKS_PE_PREFIX:-}" ]]; then
-      echo "ERROR: AKS private mode requires VNet CIDR /24 or larger to carve AKS + PE subnets (got '${VNET_CIDR}')" >&2
-      exit 2
-    fi
-    AKS_SUBNET_CIDR="$VNET_AKS_PREFIX"
-  fi
-  if ! az network vnet show -g "$RG" -n "$AKS_VNET_NAME" >/dev/null 2>&1; then
-    az network vnet create -g "$RG" -n "$AKS_VNET_NAME" -l "$REGION" \
-      --address-prefixes "$VNET_CIDR" \
-      --subnet-name "$AKS_SUBNET_NAME" --subnet-prefixes "$AKS_SUBNET_CIDR" ${AZ_AAZ_TAG_CLI_ARGS[@]+"${AZ_AAZ_TAG_CLI_ARGS[@]}"} -o none
-  elif ! az network vnet subnet show -g "$RG" --vnet-name "$AKS_VNET_NAME" -n "$AKS_SUBNET_NAME" >/dev/null 2>&1; then
-    az network vnet subnet create -g "$RG" --vnet-name "$AKS_VNET_NAME" -n "$AKS_SUBNET_NAME" \
-      --address-prefixes "$AKS_SUBNET_CIDR" -o none
-  fi
-  if [[ "$NETWORK_MODE" != "public" ]]; then
-    if ! az network vnet subnet show -g "$RG" --vnet-name "$AKS_VNET_NAME" -n "$SUBNET_PE" >/dev/null 2>&1; then
-      az network vnet subnet create -g "$RG" --vnet-name "$AKS_VNET_NAME" -n "$SUBNET_PE" \
-        --address-prefixes "$VNET_AKS_PE_PREFIX" --private-endpoint-network-policies Disabled -o none
-    fi
-    lock_acr_private_endpoint "$AKS_VNET_NAME" "$SUBNET_PE"
-    bind_postgres_private_endpoint "$AKS_VNET_NAME" "$SUBNET_PE"
   fi
   AKS_SUBNET_ID="$(az network vnet subnet show -g "$RG" --vnet-name "$AKS_VNET_NAME" -n "$AKS_SUBNET_NAME" --query id -o tsv)"
   AKS_SERVICE_CIDR="10.43.0.0/24"
@@ -4475,6 +4606,14 @@ if ! az aks show -g "$RG" -n "$AKS_CLUSTER" >/dev/null 2>&1; then
   AKS_PRIVATE_ARGS=()
   if [[ "$NETWORK_MODE" == "full-private" ]]; then
     AKS_PRIVATE_ARGS=(--enable-private-cluster)
+    if [[ "$PRIVATE_DNS_MODE" == "existing" && -n "$PRIVATE_DNS_RG" ]]; then
+      AKS_PRIV_ZONE_ID="$(az network private-dns zone show -g "$PRIVATE_DNS_RG" -n "privatelink.${REGION}.azmk8s.io" --query id -o tsv 2>/dev/null || true)"
+      if [[ -n "$AKS_PRIV_ZONE_ID" ]]; then
+        AKS_PRIVATE_ARGS+=(--private-dns-zone "$AKS_PRIV_ZONE_ID")
+      else
+        echo "[deploy-console-azure] NOTE: privatelink.${REGION}.azmk8s.io not found in '${PRIVATE_DNS_RG}'; AKS will use Azure-managed system Private DNS zone." >&2
+      fi
+    fi
   fi
   AKS_LAW_ID=""
   if [[ -n "${LAW_NAME:-}" ]]; then
@@ -4547,6 +4686,13 @@ else
   az aks get-credentials -g "$RG" -n "$AKS_CLUSTER" --overwrite-existing >/dev/null
 fi
 AKS_OIDC_ISSUER="$(az aks show -g "$RG" -n "$AKS_CLUSTER" --query oidcIssuerProfile.issuerUrl -o tsv)"
+
+if [[ "$NETWORK_MODE" == "full-private" ]]; then
+  if ! kubectl --request-timeout=10s get namespace default >/dev/null 2>&1; then
+    echo "ERROR: Private AKS API server for '${AKS_CLUSTER}' is not reachable from this workstation. Run deploy-console-azure.sh from a VNet-connected jumpbox / VPN / Bastion (or use 'az aks command invoke') where privatelink.${REGION}.azmk8s.io resolves." >&2
+    exit 1
+  fi
+fi
 
 kubectl create namespace "$K8S_NAMESPACE" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 mount_aks_licensing
@@ -4626,12 +4772,18 @@ stringData:
 PGSEC_EOF
 
   kubectl -n "$K8S_NAMESPACE" apply -f "$ROOT/deploy_rs/k8s-postgres-statefulset.yaml" >/dev/null
+  if [[ "$PREBUILT_PGVECTOR_AVAILABLE" == "1" || "$NETWORK_MODE" != "public" ]]; then
+    kubectl -n "$K8S_NAMESPACE" set image statefulset/fdai-postgres "postgres=${ACR_LOGIN}/fdai-pgvector:pg16" >/dev/null
+  fi
   echo "[deploy-console-azure] Waiting for AKS self-hosted PostgreSQL StatefulSet fdai-postgres-0..."
   kubectl -n "$K8S_NAMESPACE" rollout status statefulset/fdai-postgres --timeout=300s
   FDAI_DB_DSN="postgresql://${PG_USER}:${PG_PW}@fdai-postgres.${K8S_NAMESPACE}.svc.cluster.local:5432/${PG_DB}?sslmode=disable"
   unset PG_PW
 fi
 emit_stage_done runtime_infra
+fi
+if [[ "$NETWORK_MODE" != "public" ]]; then
+  restore_acr_private_if_temporarily_opened
 fi
 
 # Least-privilege split Secrets via stdin YAML:
@@ -4787,6 +4939,17 @@ else
   kubectl -n "$K8S_NAMESPACE" apply -f "$ROOT/deploy_rs/k8s-console-v1-deployment.yaml" >/dev/null
 fi
 
+AKS_LB_SOURCE_RANGES_YAML=""
+if [[ "$AKS_SERVICE_TYPE" == "LoadBalancer" && "$NETWORK_MODE" == "private-backends" && -n "$CONSOLE_ALLOWED_CIDRS" ]]; then
+  AKS_LB_SOURCE_RANGES_YAML=$'  loadBalancerSourceRanges:\n'
+  IFS=',' read -r -a _aks_cidr_arr <<<"$CONSOLE_ALLOWED_CIDRS"
+  for _aks_cidr in "${_aks_cidr_arr[@]}"; do
+    _aks_cidr="${_aks_cidr// /}"
+    [[ -z "$_aks_cidr" ]] && continue
+    AKS_LB_SOURCE_RANGES_YAML+=$'    - '"${_aks_cidr}"$'\n'
+  done
+fi
+
 kubectl -n "$K8S_NAMESPACE" apply -f - <<SVC_EOF
 apiVersion: v1
 kind: Service
@@ -4820,7 +4983,7 @@ metadata:
     service.beta.kubernetes.io/azure-load-balancer-internal: "$([[ "$NETWORK_MODE" == "full-private" && "$AKS_SERVICE_TYPE" == "LoadBalancer" ]] && echo true || echo false)"
 spec:
   type: ${AKS_SERVICE_TYPE}
-  selector:
+${AKS_LB_SOURCE_RANGES_YAML}  selector:
     app: fdai-console-v1
   ports:
     - port: 80
