@@ -387,6 +387,11 @@ fn embedded_deploy_script_hardens_private_endpoint_reruns_and_subnet_reuse() {
             && script.contains("existing_env_subnet_id"),
         "ACA runtime_infra must reuse existing ACA/PE subnets or pick non-overlapping /26 prefixes"
     );
+    assert!(
+        script.contains("Waiting for Microsoft Graph scope replication before preAuthorizedApplications PATCH")
+            && script.contains("az acr repository list -n \"$ACR_NAME\" -o none"),
+        "deploy-console-azure.sh must retry Graph preAuthorizedApplications PATCH on scope replication lag and poll private ACR data-plane readiness after unlocking"
+    );
 }
 
 #[test]
