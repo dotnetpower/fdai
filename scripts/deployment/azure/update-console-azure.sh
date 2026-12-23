@@ -31,8 +31,21 @@
 #     [--no-verify-live] \
 #     [--allow-rollback] \
 #     [--override-lifecycle-agent] \
+#     [--allow-skew] \
+#     [--pre-migration-dump] \
 #     [--dry-run] \
 #     [--yes|-y]
+#
+#   scripts/deployment/azure/update-console-azure.sh \
+#     --resource-group <existing-rg> --rollback <~/.fdai/update-snapshots/<ts>.json> [--yes]
+#
+# Every FDAI workload/job built from release images (core/operator/console, enterprise
+# executor/ingestion/doc-worker, canary/cost-collector jobs, lifecycle-agent) is rolled out;
+# when --only or a missing manifest digest would leave version skew the update fails closed
+# unless --allow-skew. A rollback snapshot is persisted (0600) under ~/.fdai/update-snapshots/.
+#
+# Exit codes: 0 ok, 1 failure (auto-rolled back), 2 usage/precondition, 3 guard (downgrade /
+#             lifecycle agent / skew), 4 rollback verification failed (manual action required).
 
 set -euo pipefail
 set +x
@@ -40,6 +53,13 @@ umask 077
 export AZURE_EXTENSION_USE_DYNAMIC_INSTALL=yes_without_prompt
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+_FDAI_AZ_COMMON_LIB="${FDAI_AZ_COMMON_LIB:-$(dirname "${BASH_SOURCE[0]}")/lib/az-common.sh}"
+if [[ ! -r "$_FDAI_AZ_COMMON_LIB" ]]; then
+  echo "ERROR: missing shared helper library '${_FDAI_AZ_COMMON_LIB}' (lib/az-common.sh must ship next to this script)." >&2
+  exit 2
+fi
+# shellcheck source=lib/az-common.sh
+source "$_FDAI_AZ_COMMON_LIB"
 
 RG=""
 SUBSCRIPTION_ID=""
@@ -62,8 +82,12 @@ SKIP_MIGRATIONS=0
 VERIFY_LIVE=1
 ALLOW_ROLLBACK=0
 OVERRIDE_LIFECYCLE_AGENT=0
+ALLOW_SKEW=0
+PRE_MIGRATION_DUMP=0
+ROLLBACK_SNAPSHOT=""
 DRY_RUN=0
 AUTO_YES=0
+EXIT_ROLLBACK_UNVERIFIED=4
 
 TEMP_FILES=()
 RESTORE_ACR_PRIVATE_ON_EXIT=0
@@ -94,7 +118,7 @@ trap 'cleanup 130' INT
 trap 'cleanup 143' TERM
 
 usage() {
-  sed -n '2,38p' "$0" | sed 's/^# \{0,1\}//'
+  awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0"
 }
 
 require_opt_arg() {
@@ -127,6 +151,9 @@ while [[ $# -gt 0 ]]; do
     --no-verify-live) VERIFY_LIVE=0; shift ;;
     --allow-rollback) ALLOW_ROLLBACK=1; shift ;;
     --override-lifecycle-agent) OVERRIDE_LIFECYCLE_AGENT=1; shift ;;
+    --allow-skew) ALLOW_SKEW=1; shift ;;
+    --pre-migration-dump) PRE_MIGRATION_DUMP=1; shift ;;
+    --rollback) require_opt_arg "$1" "$#"; ROLLBACK_SNAPSHOT="$2"; shift 2 ;;
     --dry-run) DRY_RUN=1; shift ;;
     --yes|-y) AUTO_YES=1; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -177,8 +204,10 @@ case "${CHANNEL^^}" in
     ;;
 esac
 
-# Resolve ordered component list (always applied in safe order: core -> operator -> console)
+# Resolve ordered component list (always applied in safe order: core -> operator -> console
+# -> enterprise/agent workloads -> jobs built from release images)
 ALL_COMPONENTS=("core-control-plane" "operator-service" "console-v1")
+EXTRA_COMPONENTS=("isolated-executor" "document-ingestion-api" "document-processing-worker" "lifecycle-agent")
 SELECTED_COMPONENTS=()
 declare -A COMP_SELECTED=()
 
@@ -187,15 +216,19 @@ normalize_component_name() {
     core|core-control-plane|fdai-core-control-plane) echo "core-control-plane" ;;
     operator|operator-api|operator-service|fdai-operator-service) echo "operator-service" ;;
     console|console-web|console-v1|fdai-console-v1|web) echo "console-v1" ;;
+    executor|isolated-executor|fdai-isolated-executor) echo "isolated-executor" ;;
+    ingestion|document-ingestion-api|fdai-document-ingestion-api) echo "document-ingestion-api" ;;
+    doc-worker|document-processing-worker|fdai-document-processing-worker) echo "document-processing-worker" ;;
+    agent|lifecycle-agent|fdai-lifecycle-agent) echo "lifecycle-agent" ;;
     *) return 1 ;;
   esac
 }
 
 if [[ -z "$ONLY_RAW" ]]; then
-  for c in "${ALL_COMPONENTS[@]}"; do
+  for c in "${ALL_COMPONENTS[@]}" "${EXTRA_COMPONENTS[@]}"; do
     COMP_SELECTED["$c"]=1
-    SELECTED_COMPONENTS+=("$c")
   done
+  SELECTED_COMPONENTS=("${ALL_COMPONENTS[@]}")
 else
   IFS=',' read -r -a _raw_comps <<<"$ONLY_RAW"
   for raw_c in "${_raw_comps[@]}"; do
@@ -203,7 +236,7 @@ else
     [[ -z "$raw_c" ]] && continue
     norm="$(normalize_component_name "$raw_c" || true)"
     if [[ -z "$norm" ]]; then
-      echo "ERROR: unsupported component '${raw_c}' in --only (allowed: core-control-plane, operator-service, console-v1)" >&2
+      echo "ERROR: unsupported component '${raw_c}' in --only (allowed: core-control-plane, operator-service, console-v1, isolated-executor, document-ingestion-api, document-processing-worker, lifecycle-agent)" >&2
       exit 2
     fi
     COMP_SELECTED["$norm"]=1
@@ -213,15 +246,25 @@ else
       SELECTED_COMPONENTS+=("$c")
     fi
   done
-  if [[ "${#SELECTED_COMPONENTS[@]}" -eq 0 ]]; then
+  _any_sel=0
+  for c in "${ALL_COMPONENTS[@]}" "${EXTRA_COMPONENTS[@]}"; do
+    [[ "${COMP_SELECTED[$c]:-0}" == "1" ]] && _any_sel=1
+  done
+  if [[ "$_any_sel" -eq 0 ]]; then
     echo "ERROR: --only did not match any valid components." >&2
     exit 2
   fi
 fi
 
+if [[ -n "$ROLLBACK_SNAPSHOT" && ! -r "$ROLLBACK_SNAPSHOT" ]]; then
+  echo "ERROR: --rollback snapshot '${ROLLBACK_SNAPSHOT}' is not readable." >&2
+  exit 2
+fi
+
 for cmd in az jq curl; do
   command -v "$cmd" >/dev/null 2>&1 || { echo "ERROR: required command '${cmd}' not found." >&2; exit 1; }
 done
+fdai_require_tool_versions az jq || exit 2
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -275,6 +318,27 @@ repo_for_component() {
     operator-service) echo "fdai-operator-service" ;;
     console-v1) echo "fdai-console-v1" ;;
     pg-migrator) echo "fdai-pg-migrator" ;;
+    isolated-executor) echo "fdai-isolated-executor" ;;
+    document-ingestion-api) echo "fdai-document-ingestion-api" ;;
+    document-processing-worker) echo "fdai-document-processing-worker" ;;
+    lifecycle-agent) echo "fdai-lifecycle-agent" ;;
+    *) return 1 ;;
+  esac
+}
+
+# component_for_image <image-ref> -> release component whose repository built the image
+component_for_image() {
+  local img="${1%@*}" repo
+  repo="${img##*/}"
+  repo="${repo%%:*}"
+  case "$repo" in
+    fdai-core-control-plane|core-control-plane) echo "core-control-plane" ;;
+    fdai-operator-service|operator-service) echo "operator-service" ;;
+    fdai-console-v1|console-v1|fdai-console-v4) echo "console-v1" ;;
+    fdai-isolated-executor|isolated-executor) echo "isolated-executor" ;;
+    fdai-document-ingestion-api|document-ingestion-api) echo "document-ingestion-api" ;;
+    fdai-document-processing-worker|document-processing-worker) echo "document-processing-worker" ;;
+    fdai-lifecycle-agent|lifecycle-agent) echo "lifecycle-agent" ;;
     *) return 1 ;;
   esac
 }
@@ -315,32 +379,280 @@ if [[ -z "$SUB_ID" ]]; then
   echo "ERROR: not logged in to Azure CLI or subscription unavailable. Run 'az login' first." >&2
   exit 1
 fi
+SUB_ID="${SUB_ID,,}"
 # Scope all ARM reads/writes to SUB_ID without mutating global Azure CLI default subscription.
-az() {
-  case "${1:-}" in
-    ad|rest|extension|account|login|logout|version|config|configure|cloud)
-      command az "$@"
-      return $?
-      ;;
-  esac
-  local _arg
-  for _arg in "$@"; do
-    case "$_arg" in
-      --subscription|--subscription=*)
-        command az "$@"
-        return $?
-        ;;
-    esac
-  done
-  command az "$@" --subscription "$SUB_ID"
-}
+fdai_install_az_subscription_wrapper "$SUB_ID"
+fdai_init_cloud_endpoints
+ARM="$FDAI_ARM_ENDPOINT"
 if ! command az account get-access-token --subscription "$SUB_ID" -o none >/dev/null 2>&1; then
   echo "ERROR: Azure CLI access token is expired or unavailable for subscription '${SUB_ID}'. Run 'az login' and retry." >&2
   exit 1
 fi
-if ! az group exists -n "$RG" -o tsv 2>/dev/null | grep -qi '^true$'; then
+_rg_rc=0
+RG_LOCATION="$(az_read group show -n "$RG" --query location -o tsv)" || _rg_rc=$?
+if [[ "$_rg_rc" -eq 3 ]]; then
   echo "ERROR: resource group '${RG}' not found in subscription '${SUB_ID}'." >&2
   exit 1
+elif [[ "$_rg_rc" -ne 0 || -z "$RG_LOCATION" ]]; then
+  echo "ERROR: could not read resource group '${RG}' (location lookup failed; refusing to guess a region)." >&2
+  exit 1
+fi
+
+SNAPSHOT_DIR="$(fdai_secure_state_dir update-snapshots)"
+
+# ---------------------------------------------------------------------------
+# Workload operation helpers (rollout / readback / rollback). Target entries are kept in
+# index-aligned arrays so core/operator/console, enterprise workloads, agent, and jobs built
+# from release images share one rollout + verified-rollback path.
+# ---------------------------------------------------------------------------
+T_COMP=(); T_KIND=(); T_NAME=(); T_CONTAINER=(); T_CUR_IMG=(); T_PREV_REV=(); T_MODE=(); T_TGT_IMG=()
+
+add_target() {
+  # add_target <component> <app|job|deploy|cronjob> <name> <container> <current-image> <prev-revision> [revisions-mode]
+  T_COMP+=("$1"); T_KIND+=("$2"); T_NAME+=("$3"); T_CONTAINER+=("$4"); T_CUR_IMG+=("$5"); T_PREV_REV+=("$6")
+  T_MODE+=("${7:-Single}"); T_TGT_IMG+=("")
+}
+
+set_workload_image() {
+  # set_workload_image <kind> <name> <container> <image>
+  local kind="$1" name="$2" c="$3" img="$4"
+  local c_args=()
+  case "$kind" in
+    app)
+      [[ -n "$c" ]] && c_args=(--container-name "$c")
+      az containerapp update -g "$RG" -n "$name" --image "$img" "${c_args[@]}" -o none
+      ;;
+    job)
+      [[ -n "$c" ]] && c_args=(--container-name "$c")
+      az containerapp job update -g "$RG" -n "$name" --image "$img" "${c_args[@]}" -o none
+      ;;
+    deploy) kubectl -n "$K8S_NAMESPACE" set image "deployment/${name}" "${c}=${img}" >/dev/null ;;
+    cronjob) kubectl -n "$K8S_NAMESPACE" set image "cronjob/${name}" "${c}=${img}" >/dev/null ;;
+    *) echo "ERROR: unknown workload kind '${kind}'" >&2; return 1 ;;
+  esac
+}
+
+verify_workload_readback() {
+  # verify_workload_readback <kind> <name> <expected-image> [component-label]
+  local kind="$1" app="$2" expected_img="$3" comp="${4:-$2}"
+  case "$kind" in
+    app)
+      local max_attempts="${FDAI_ACA_READBACK_MAX_ATTEMPTS:-36}"
+      local sleep_secs="${FDAI_ACA_READBACK_INTERVAL_SECS:-5}"
+      local attempt obs prov latest_rev ready_rev img_ok traffic_ok rev_obs rev_prov rev_run rev_err
+      prov=""; latest_rev=""; ready_rev=""; img_ok="no"; traffic_ok="no"
+      for attempt in $(seq 1 "$max_attempts"); do
+        obs="$(az containerapp show -g "$RG" -n "$app" --query properties -o json 2>/dev/null || true)"
+        # Ready when provisioning succeeded, the latest revision is the ready one, it runs the
+        # expected image, and ingress traffic (if any) sends 100% to the latest revision.
+        if [[ -n "$obs" ]] && jq -e --arg img "$expected_img" '
+          .provisioningState == "Succeeded"
+          and (.latestReadyRevisionName | type == "string" and length > 0)
+          and (.latestRevisionName == .latestReadyRevisionName)
+          and any(.template.containers[]?; .image == $img)
+          and (
+            (.latestRevisionName) as $latest
+            | ((.configuration.ingress.traffic // []) as $t
+               | ($t | length) == 0
+                 or ([$t[] | select(((.latestRevision // false) == true) or (.revisionName == $latest)) | (.weight // 0)] | add // 0) == 100)
+          )
+        ' <<<"$obs" >/dev/null 2>&1; then
+          return 0
+        fi
+
+        prov="$(jq -r '.provisioningState // ""' <<<"$obs" 2>/dev/null || true)"
+        latest_rev="$(jq -r '.latestRevisionName // ""' <<<"$obs" 2>/dev/null || true)"
+        ready_rev="$(jq -r '.latestReadyRevisionName // ""' <<<"$obs" 2>/dev/null || true)"
+        img_ok="$(jq -r --arg img "$expected_img" 'if any(.template.containers[]?; .image == $img) then "yes" else "no" end' <<<"$obs" 2>/dev/null || echo "no")"
+        traffic_ok="$(jq -r '(.latestRevisionName) as $l | if ((.configuration.ingress.traffic // []) | length) == 0 or ([(.configuration.ingress.traffic // [])[] | select(((.latestRevision // false) == true) or (.revisionName == $l)) | (.weight // 0)] | add // 0) == 100 then "yes" else "no" end' <<<"$obs" 2>/dev/null || echo "no")"
+
+        if [[ "$prov" == "Failed" || "$prov" == "Canceled" ]]; then
+          echo "ERROR: ACA app '${app}' entered provisioningState=${prov} during rollout (latest=${latest_rev:-none}, ready=${ready_rev:-none})." >&2
+          return 1
+        fi
+
+        if [[ -n "$latest_rev" && "$latest_rev" != "$ready_rev" ]]; then
+          rev_obs="$(az containerapp revision show -g "$RG" -n "$app" --revision "$latest_rev" --query properties -o json 2>/dev/null || true)"
+          rev_prov="$(jq -r '.provisioningState // ""' <<<"$rev_obs" 2>/dev/null || true)"
+          rev_run="$(jq -r '.runningState // ""' <<<"$rev_obs" 2>/dev/null || true)"
+          rev_err="$(jq -r '.provisioningError // .runningStateDetails // ""' <<<"$rev_obs" 2>/dev/null || true)"
+          if [[ "$rev_prov" == "Failed" || "$rev_run" == "Failed" ]]; then
+            echo "ERROR: ACA revision '${latest_rev}' failed for ${comp} (${app}): provisioning=${rev_prov}, running=${rev_run}${rev_err:+, detail=${rev_err}}." >&2
+            return 1
+          fi
+        fi
+
+        if [[ "$attempt" -lt "$max_attempts" ]]; then
+          if [[ "$attempt" -eq 1 || $((attempt % 3)) -eq 0 ]]; then
+            echo "[update-console-azure] Waiting for ACA revision readiness on ${comp} (${app}): provisioning=${prov:-unknown}, latest=${latest_rev:-none}, ready=${ready_rev:-none}, image_matched=${img_ok}, traffic_on_latest=${traffic_ok} (${attempt}/${max_attempts})..."
+          fi
+          sleep "$sleep_secs"
+        fi
+      done
+      echo "ERROR: ACA readback timed out for ${comp} (${app}) after ${max_attempts} checks (provisioning=${prov:-unknown}, latest=${latest_rev:-none}, ready=${ready_rev:-none}, image_matched=${img_ok}, traffic_on_latest=${traffic_ok})." >&2
+      return 1
+      ;;
+    job)
+      local max_attempts="${FDAI_ACA_READBACK_MAX_ATTEMPTS:-36}" attempt obs
+      for attempt in $(seq 1 "$max_attempts"); do
+        obs="$(az containerapp job show -g "$RG" -n "$app" --query properties -o json 2>/dev/null || true)"
+        if [[ -n "$obs" ]] && jq -e --arg img "$expected_img" '
+          .provisioningState == "Succeeded" and any(.template.containers[]?; .image == $img)
+        ' <<<"$obs" >/dev/null 2>&1; then
+          return 0
+        fi
+        [[ "$attempt" -lt "$max_attempts" ]] && sleep "${FDAI_ACA_READBACK_INTERVAL_SECS:-5}"
+      done
+      echo "ERROR: ACA job readback failed for ${comp} (${app}) (expected image ${expected_img})." >&2
+      return 1
+      ;;
+    deploy)
+      kubectl -n "$K8S_NAMESPACE" rollout status "deployment/${app}" --timeout=240s >/dev/null 2>&1 || return 1
+      local obs
+      obs="$(kubectl -n "$K8S_NAMESPACE" get "deployment/${app}" -o json 2>/dev/null || true)"
+      jq -e --arg img "$expected_img" '
+        .status.observedGeneration == .metadata.generation
+        and (
+          ((.spec.replicas // 1) == 0)
+          or ((.status.availableReplicas // 0) > 0 and (.status.availableReplicas // 0) == (.spec.replicas // 1))
+        )
+        and any(.spec.template.spec.containers[]?; .image == $img)
+      ' <<<"$obs" >/dev/null 2>&1
+      ;;
+    cronjob)
+      local obs
+      obs="$(kubectl -n "$K8S_NAMESPACE" get "cronjob/${app}" -o json 2>/dev/null || true)"
+      jq -e --arg img "$expected_img" 'any(.spec.jobTemplate.spec.template.spec.containers[]?; .image == $img)' <<<"$obs" >/dev/null 2>&1
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+verify_revision_traffic() {
+  # verify_revision_traffic <app> <revision> : revision active/healthy and 100% ingress traffic
+  local app="$1" rev="$2" obs rev_obs
+  rev_obs="$(az containerapp revision show -g "$RG" -n "$app" --revision "$rev" --query properties -o json 2>/dev/null || true)"
+  if ! jq -e '(.active == true) and ((.runningState // "") != "Failed") and ((.provisioningState // "") != "Failed")' <<<"$rev_obs" >/dev/null 2>&1; then
+    echo "ERROR: revision '${rev}' of '${app}' is not active/healthy after rollback." >&2
+    return 1
+  fi
+  obs="$(az containerapp show -g "$RG" -n "$app" --query properties -o json 2>/dev/null || true)"
+  if ! jq -e --arg r "$rev" '((.configuration.ingress // null) == null) or any(.configuration.ingress.traffic[]?; .revisionName == $r and (.weight // 0) == 100)' <<<"$obs" >/dev/null 2>&1; then
+    echo "ERROR: ingress traffic of '${app}' does not send 100% to revision '${rev}' after rollback." >&2
+    return 1
+  fi
+}
+
+rollback_entry() {
+  # rollback_entry <index>: restore the snapshot image/revision and verify it (no failure masking)
+  local i="$1"
+  local comp="${T_COMP[$i]}" kind="${T_KIND[$i]}" name="${T_NAME[$i]}" c="${T_CONTAINER[$i]}"
+  local prev_img="${T_CUR_IMG[$i]}" prev_rev="${T_PREV_REV[$i]}" mode="${T_MODE[$i]}"
+  echo "[update-console-azure] ROLLBACK: ${comp} (${name}) -> ${prev_img}" >&2
+  if [[ -z "$prev_img" ]]; then
+    echo "ERROR: snapshot has no previous image for ${comp} (${name})." >&2
+    return 1
+  fi
+  if [[ "$kind" == "app" && "${mode,,}" == "multiple" && -n "$prev_rev" ]]; then
+    # Multiple-revision mode: re-activate the previous revision and shift traffic back to it.
+    az containerapp revision activate -g "$RG" -n "$name" --revision "$prev_rev" -o none >&2 || return 1
+    local ingress_json
+    ingress_json="$(az_read containerapp show -g "$RG" -n "$name" --query properties.configuration.ingress -o json)" || return 1
+    if [[ -n "${ingress_json// /}" && "$ingress_json" != "null" ]]; then
+      az containerapp ingress traffic set -g "$RG" -n "$name" --revision-weight "${prev_rev}=100" -o none >&2 || return 1
+    fi
+    verify_revision_traffic "$name" "$prev_rev" || return 1
+    return 0
+  fi
+  # Single-revision mode / AKS / jobs: pin the previous image back and verify readback.
+  set_workload_image "$kind" "$name" "$c" "$prev_img" >&2 || return 1
+  verify_workload_readback "$kind" "$name" "$prev_img" "$comp" || return 1
+}
+
+perform_rollback() {
+  # perform_rollback <index>... (applied in reverse order); returns 1 when any entry is unverified
+  local -a idxs=("$@")
+  local k failed=()
+  for (( k=${#idxs[@]}-1; k>=0; k-- )); do
+    if ! rollback_entry "${idxs[$k]}"; then
+      failed+=("${T_COMP[${idxs[$k]}]}(${T_NAME[${idxs[$k]}]})")
+    fi
+  done
+  if [[ "${#failed[@]}" -gt 0 ]]; then
+    echo "ERROR: ROLLBACK verification failed for: ${failed[*]} (manual intervention required)." >&2
+    return 1
+  fi
+  echo "[update-console-azure] ROLLBACK completed and verified." >&2
+}
+
+run_rollback_mode() {
+  local snap="$ROLLBACK_SNAPSHOT"
+  if ! jq -e '.schema == "fdai.update-snapshot.v1" and (.entries | type == "array")' "$snap" >/dev/null 2>&1; then
+    echo "ERROR: '${snap}' is not an FDAI update snapshot (fdai.update-snapshot.v1)." >&2
+    exit 2
+  fi
+  local snap_rg snap_sub
+  snap_rg="$(jq -r '.resource_group // ""' "$snap")"
+  snap_sub="$(jq -r '.subscription_id // ""' "$snap")"
+  if [[ "${snap_rg,,}" != "${RG,,}" || ( -n "$snap_sub" && "${snap_sub,,}" != "${SUB_ID,,}" ) ]]; then
+    echo "ERROR: snapshot targets '${snap_rg}' (subscription ${snap_sub:-?}), not '${RG}' (${SUB_ID})." >&2
+    exit 2
+  fi
+  RUNTIME="$(jq -r '.runtime' "$snap")"
+  K8S_NAMESPACE="$(jq -r '.namespace // "fdai"' "$snap")"
+  if [[ "$RUNTIME" == "aks" ]]; then
+    local cluster
+    cluster="$(jq -r '.aks_cluster // ""' "$snap")"
+    command -v kubectl >/dev/null 2>&1 || { echo "ERROR: kubectl is required for AKS rollback." >&2; exit 2; }
+    az aks get-credentials -g "$RG" -n "$cluster" --overwrite-existing >/dev/null
+  fi
+  local n i
+  n="$(jq '.entries | length' "$snap")"
+  for (( i=0; i<n; i++ )); do
+    add_target \
+      "$(jq -r --argjson i "$i" '.entries[$i].component' "$snap")" \
+      "$(jq -r --argjson i "$i" '.entries[$i].kind' "$snap")" \
+      "$(jq -r --argjson i "$i" '.entries[$i].name' "$snap")" \
+      "$(jq -r --argjson i "$i" '.entries[$i].container // ""' "$snap")" \
+      "$(jq -r --argjson i "$i" '.entries[$i].image // ""' "$snap")" \
+      "$(jq -r --argjson i "$i" '.entries[$i].revision // ""' "$snap")" \
+      "$(jq -r --argjson i "$i" '.entries[$i].revisions_mode // "Single"' "$snap")"
+  done
+  echo "[update-console-azure] ROLLBACK plan from snapshot ${snap} (release before $(jq -r '.target_release // "?"' "$snap")):"
+  for (( i=0; i<n; i++ )); do
+    printf '  %-28s %-8s %-32s -> %s%s\n' "${T_COMP[$i]}" "${T_KIND[$i]}" "${T_NAME[$i]}" "${T_CUR_IMG[$i]}" "${T_PREV_REV[$i]:+ (revision ${T_PREV_REV[$i]})}"
+  done
+  local pitr
+  pitr="$(jq -r '.pitr_restore_point // ""' "$snap")"
+  if [[ -n "$pitr" ]]; then
+    echo "  NOTE: workload rollback does not revert DB schema; PITR restore point recorded before migrations: ${pitr} ($(jq -r '.database_server // "?"' "$snap"))."
+  fi
+  if [[ "$DRY_RUN" -eq 1 ]]; then
+    echo "[update-console-azure] DRY-RUN rollback complete. No Azure resources were modified."
+    exit 0
+  fi
+  if [[ "$AUTO_YES" -ne 1 ]]; then
+    if [[ -t 0 ]]; then
+      local confirm
+      printf 'Roll back %s to the snapshot above? [y/N]: ' "$RG"
+      read -r confirm
+      [[ "${confirm,,}" =~ ^(y|yes)$ ]] || { echo "[update-console-azure] Aborted by user."; exit 0; }
+    else
+      echo "ERROR: non-interactive shell requires --yes to apply a rollback." >&2
+      exit 2
+    fi
+  fi
+  local all=()
+  for (( i=0; i<n; i++ )); do all+=("$i"); done
+  if ! perform_rollback "${all[@]}"; then
+    exit "$EXIT_ROLLBACK_UNVERIFIED"
+  fi
+  echo "[update-console-azure] READY: rolled back ${RG} (${RUNTIME^^}) from snapshot ${snap}."
+  exit 0
+}
+
+if [[ -n "$ROLLBACK_SNAPSHOT" ]]; then
+  run_rollback_mode
 fi
 
 echo "[update-console-azure] Inspecting existing installation in resource group '${RG}' (subscription=${SUB_ID})..."
@@ -351,6 +663,8 @@ declare -A CURRENT_IMAGES=()
 declare -A CURRENT_DIGESTS=()
 declare -A CURRENT_VERSIONS=()
 declare -A PREV_REVISIONS=()
+declare -A APP_REVISION_MODES=()
+ACA_APPS_JSON="[]"
 LIFECYCLE_AGENT_DETECTED=0
 ACA_ENV_ID=""
 ACA_ENV_INTERNAL="false"
@@ -365,8 +679,14 @@ TARGET_ACR_LOGIN=""
 TARGET_ACR_PUBLIC_ACCESS=""
 
 discover_aca() {
-  local apps_json
-  apps_json="$(az containerapp list -g "$RG" -o json 2>/dev/null || echo '[]')"
+  local apps_json _lrc=0
+  apps_json="$(az_read containerapp list -g "$RG" -o json)" || _lrc=$?
+  if [[ "$_lrc" -eq 1 ]]; then
+    echo "ERROR: could not list Container Apps in '${RG}' (read failure; refusing to guess the runtime)." >&2
+    exit 1
+  fi
+  [[ -n "${apps_json// /}" ]] || apps_json='[]'
+  ACA_APPS_JSON="$apps_json"
   local count
   count="$(jq -r 'length' <<<"$apps_json")"
   [[ "${count:-0}" -gt 0 ]] || return 1
@@ -375,7 +695,10 @@ discover_aca() {
   ACA_ENV_ID="$(jq -r '.[0].properties.environmentId // empty' <<<"$apps_json")"
   if [[ -n "$ACA_ENV_ID" ]]; then
     local env_int
-    env_int="$(az containerapp env show --ids "$ACA_ENV_ID" --query properties.vnetConfiguration.internal -o tsv 2>/dev/null || echo false)"
+    env_int="$(az_read containerapp env show --ids "$ACA_ENV_ID" --query properties.vnetConfiguration.internal -o tsv)" || {
+      echo "ERROR: could not read Container Apps environment '${ACA_ENV_ID##*/}' (needed to decide private vs public health checks)." >&2
+      exit 1
+    }
     if [[ "${env_int,,}" == "true" ]]; then
       ACA_ENV_INTERNAL="true"
     fi
@@ -415,6 +738,7 @@ discover_aca() {
       APP_CONTAINER_NAMES["$comp"]="$(jq -r --arg n "$matched_name" '.[] | select(.name == $n) | .properties.template.containers[0].name // empty' <<<"$apps_json")"
       CURRENT_IMAGES["$comp"]="$(jq -r --arg n "$matched_name" '.[] | select(.name == $n) | .properties.template.containers[0].image // empty' <<<"$apps_json")"
       PREV_REVISIONS["$comp"]="$(jq -r --arg n "$matched_name" '.[] | select(.name == $n) | .properties.latestReadyRevisionName // .properties.latestRevisionName // empty' <<<"$apps_json")"
+      APP_REVISION_MODES["$comp"]="$(jq -r --arg n "$matched_name" '.[] | select(.name == $n) | .properties.configuration.activeRevisionsMode // "Single"' <<<"$apps_json")"
       if [[ "$comp" == "console-v1" ]]; then
         CONSOLE_FQDN="$(jq -r --arg n "$matched_name" '.[] | select(.name == $n) | .properties.configuration.ingress.fqdn // empty' <<<"$apps_json")"
         CONSOLE_INGRESS_EXTERNAL="$(jq -r --arg n "$matched_name" '.[] | select(.name == $n) | if .properties.configuration.ingress.external == false then "false" else "true" end' <<<"$apps_json")"
@@ -504,14 +828,94 @@ if [[ "$LIFECYCLE_AGENT_DETECTED" -eq 1 && "$OVERRIDE_LIFECYCLE_AGENT" -ne 1 ]];
   exit 3
 fi
 
+# Register the core/operator/console rollout targets, then every other FDAI workload/job built
+# from a release image (enterprise executor/ingestion/doc-worker, lifecycle-agent, canary /
+# cost-collector jobs) so no workload is left running an old image against a new schema.
+declare -A KNOWN_TRIO_NAMES=()
+for comp in "${ALL_COMPONENTS[@]}"; do
+  [[ -n "${APP_NAMES[$comp]:-}" ]] && KNOWN_TRIO_NAMES["${APP_NAMES[$comp]}"]=1
+done
+for comp in "${SELECTED_COMPONENTS[@]}"; do
+  if [[ "$RUNTIME" == "aca" ]]; then
+    add_target "$comp" app "${APP_NAMES[$comp]}" "${APP_CONTAINER_NAMES[$comp]:-}" "${CURRENT_IMAGES[$comp]:-}" "${PREV_REVISIONS[$comp]:-}" "${APP_REVISION_MODES[$comp]:-Single}"
+  else
+    add_target "$comp" deploy "${APP_NAMES[$comp]}" "$(k8s_container_for_component "$comp")" "${CURRENT_IMAGES[$comp]:-}" "${PREV_REVISIONS[$comp]:-}" "Single"
+  fi
+done
+
+# Unselected workloads that run release images (skew candidates): "component|kind|name|image"
+UNSELECTED_RELEASE_WORKLOADS=()
+for comp in "${ALL_COMPONENTS[@]}"; do
+  if [[ "${COMP_SELECTED[$comp]:-0}" != "1" && -n "${APP_NAMES[$comp]:-}" ]]; then
+    UNSELECTED_RELEASE_WORKLOADS+=("${comp}|workload|${APP_NAMES[$comp]}|${CURRENT_IMAGES[$comp]:-}")
+  fi
+done
+
+register_extra_workload() {
+  # register_extra_workload <kind> <name> <container> <image> <prev-rev> <mode>
+  local kind="$1" name="$2" c="$3" img="$4" rev="$5" mode="$6" comp
+  comp="$(component_for_image "$img" || true)"
+  [[ -n "$comp" ]] || return 0
+  if [[ "${COMP_SELECTED[$comp]:-0}" == "1" ]]; then
+    add_target "$comp" "$kind" "$name" "$c" "$img" "$rev" "$mode"
+  else
+    UNSELECTED_RELEASE_WORKLOADS+=("${comp}|${kind}|${name}|${img}")
+  fi
+}
+
+if [[ "$RUNTIME" == "aca" ]]; then
+  while IFS=$'\x1f' read -r _n _c _img _rev _mode; do
+    [[ -n "$_n" ]] || continue
+    [[ "${KNOWN_TRIO_NAMES[$_n]:-0}" == "1" ]] && continue
+    register_extra_workload app "$_n" "$_c" "$_img" "$_rev" "$_mode"
+  done < <(jq -r '.[]? | .name as $n | (.properties.latestReadyRevisionName // .properties.latestRevisionName // "") as $r
+      | (.properties.configuration.activeRevisionsMode // "Single") as $m
+      | .properties.template.containers[]? | [$n, (.name // ""), (.image // ""), $r, $m] | join("\u001f")' <<<"${ACA_APPS_JSON:-[]}")
+  _jobs_rc=0
+  ACA_JOBS_JSON="$(az_read containerapp job list -g "$RG" -o json)" || _jobs_rc=$?
+  if [[ "$_jobs_rc" -eq 3 || -z "${ACA_JOBS_JSON// /}" ]]; then
+    ACA_JOBS_JSON="[]"
+  elif [[ "$_jobs_rc" -ne 0 ]]; then
+    echo "ERROR: could not list Container Apps Jobs in '${RG}' (refusing to leave jobs on old images)." >&2
+    exit 1
+  fi
+  while IFS=$'\x1f' read -r _n _c _img; do
+    [[ -n "$_n" ]] || continue
+    [[ "$_n" == "caj-fdai-update-migrate" ]] && continue
+    register_extra_workload job "$_n" "$_c" "$_img" "" "Single"
+  done < <(jq -r '.[]? | .name as $n | .properties.template.containers[]? | [$n, (.name // ""), (.image // "")] | join("\u001f")' <<<"$ACA_JOBS_JSON")
+else
+  _k8s_deploys="$(kubectl -n "$K8S_NAMESPACE" get deployments -o json 2>/dev/null || true)"
+  [[ -n "${_k8s_deploys// /}" ]] || _k8s_deploys='{"items":[]}'
+  while IFS=$'\x1f' read -r _n _c _img _rev; do
+    [[ -n "$_n" ]] || continue
+    [[ "${KNOWN_TRIO_NAMES[$_n]:-0}" == "1" ]] && continue
+    register_extra_workload deploy "$_n" "$_c" "$_img" "$_rev" "Single"
+  done < <(jq -r '.items[]? | .metadata.name as $n | (.metadata.annotations["deployment.kubernetes.io/revision"] // "") as $r
+      | .spec.template.spec.containers[]? | [$n, .name, .image, $r] | join("\u001f")' <<<"$_k8s_deploys")
+  _k8s_cron="$(kubectl -n "$K8S_NAMESPACE" get cronjobs -o json 2>/dev/null || true)"
+  [[ -n "${_k8s_cron// /}" ]] || _k8s_cron='{"items":[]}'
+  while IFS=$'\x1f' read -r _n _c _img; do
+    [[ -n "$_n" ]] || continue
+    register_extra_workload cronjob "$_n" "$_c" "$_img" "" "Single"
+  done < <(jq -r '.items[]? | .metadata.name as $n | .spec.jobTemplate.spec.template.spec.containers[]? | [$n, .name, .image] | join("\u001f")' <<<"$_k8s_cron")
+fi
+
+if [[ "${#T_COMP[@]}" -eq 0 ]]; then
+  echo "ERROR: --only '${ONLY_RAW}' did not match any discovered workload in '${RG}'." >&2
+  exit 2
+fi
+
 # Extract current registry / digest / version metadata
 DETECTED_CURRENT_REGISTRY=""
-for comp in "${SELECTED_COMPONENTS[@]}"; do
+for comp in "${ALL_COMPONENTS[@]}"; do
   img="${CURRENT_IMAGES[$comp]:-}"
   CURRENT_DIGESTS["$comp"]="$(extract_image_digest "$img")"
   CURRENT_VERSIONS["$comp"]="$(extract_image_tag "$img")"
+done
+for _i in "${!T_COMP[@]}"; do
   if [[ -z "$DETECTED_CURRENT_REGISTRY" ]]; then
-    DETECTED_CURRENT_REGISTRY="$(extract_image_registry "$img")"
+    DETECTED_CURRENT_REGISTRY="$(extract_image_registry "${T_CUR_IMG[$_i]}")"
   fi
 done
 
@@ -577,7 +981,7 @@ if [[ -n "$PUBKEY_B64" ]] && command -v "$HELPER_BIN" >/dev/null 2>&1; then
   RESOLVED_VERSION="$(jq -er '.release_version' <<<"$VERIFIED_JSON")"
   SOURCE_REGISTRY="$(jq -er '.registry' <<<"$VERIFIED_JSON")"
   SOURCE_COMMIT="$(jq -r '.source_commit // empty' <<<"$VERIFIED_JSON")"
-  for comp in core-control-plane operator-service console-v1 pg-migrator; do
+  for comp in core-control-plane operator-service console-v1 pg-migrator isolated-executor document-ingestion-api document-processing-worker lifecycle-agent; do
     dg="$(jq -r --arg c "$comp" '.images[$c] // empty' <<<"$VERIFIED_JSON")"
     if [[ "$dg" =~ ^sha256:[0-9a-f]{64}$ ]]; then
       TARGET_DIGESTS["$comp"]="$dg"
@@ -695,7 +1099,7 @@ else
   SOURCE_REGISTRY="${SOURCE_REGISTRY#http://}"
   SOURCE_REGISTRY="${SOURCE_REGISTRY%/}"
 
-  for comp in core-control-plane operator-service console-v1 pg-migrator; do
+  for comp in core-control-plane operator-service console-v1 pg-migrator isolated-executor document-ingestion-api document-processing-worker lifecycle-agent; do
     legacy=""
     [[ "$comp" == "console-v1" ]] && legacy="console-v4"
     dg="$(jq -r --arg comp "$comp" --arg legacy "$legacy" '
@@ -722,7 +1126,7 @@ if [[ -z "$SOURCE_REGISTRY" || ! "$SOURCE_REGISTRY" =~ ^[a-zA-Z0-9.-]+(:[0-9]+)?
   exit 1
 fi
 
-for comp in core-control-plane operator-service console-v1 pg-migrator; do
+for comp in core-control-plane operator-service console-v1 pg-migrator isolated-executor document-ingestion-api document-processing-worker lifecycle-agent; do
   if [[ -n "${TARGET_REPOS[$comp]:-}" && ! "${TARGET_REPOS[$comp]}" =~ ^[a-z0-9][a-z0-9._/-]{0,127}$ ]]; then
     echo "ERROR: invalid OCI repository name '${TARGET_REPOS[$comp]}' for component '${comp}' in release '${RESOLVED_VERSION}'." >&2
     exit 1
@@ -749,11 +1153,46 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# Step 3: Plan display, No-op check, and Downgrade guard
+# Step 3: Plan display, No-op check, Downgrade guard, and version-skew guard
 # ---------------------------------------------------------------------------
 ALL_ALREADY_CURRENT=1
 DOWNGRADE_DETECTED=0
 declare -A TARGET_IMAGES=()
+SKEW_ITEMS=()
+
+for comp in "${ALL_COMPONENTS[@]}" "${EXTRA_COMPONENTS[@]}"; do
+  if [[ -n "${TARGET_DIGESTS[$comp]:-}" ]]; then
+    TARGET_IMAGES["$comp"]="${EFFECTIVE_REGISTRY}/${TARGET_REPOS[$comp]}@${TARGET_DIGESTS[$comp]}"
+  fi
+done
+
+# Extra (non-trio) targets whose component has no pinned digest in the release cannot be updated.
+_kept_idx=()
+for _i in "${!T_COMP[@]}"; do
+  if [[ -z "${TARGET_DIGESTS[${T_COMP[$_i]}]:-}" ]]; then
+    SKEW_ITEMS+=("${T_COMP[$_i]} (${T_KIND[$_i]} ${T_NAME[$_i]}): release ${RESOLVED_VERSION} has no pinned digest; stays on ${T_CUR_IMG[$_i]}")
+  else
+    _kept_idx+=("$_i")
+  fi
+done
+if [[ "${#_kept_idx[@]}" -ne "${#T_COMP[@]}" ]]; then
+  _nc=(); _nk=(); _nn=(); _nco=(); _ni=(); _nr=(); _nm=()
+  for _i in "${_kept_idx[@]}"; do
+    _nc+=("${T_COMP[$_i]}"); _nk+=("${T_KIND[$_i]}"); _nn+=("${T_NAME[$_i]}"); _nco+=("${T_CONTAINER[$_i]}")
+    _ni+=("${T_CUR_IMG[$_i]}"); _nr+=("${T_PREV_REV[$_i]}"); _nm+=("${T_MODE[$_i]}")
+  done
+  T_COMP=("${_nc[@]}"); T_KIND=("${_nk[@]}"); T_NAME=("${_nn[@]}"); T_CONTAINER=("${_nco[@]}")
+  T_CUR_IMG=("${_ni[@]}"); T_PREV_REV=("${_nr[@]}"); T_MODE=("${_nm[@]}"); T_TGT_IMG=()
+  for _i in "${!T_COMP[@]}"; do T_TGT_IMG+=(""); done
+fi
+
+for _u in "${UNSELECTED_RELEASE_WORKLOADS[@]}"; do
+  IFS='|' read -r _ucomp _ukind _uname _uimg <<<"$_u"
+  _udg="$(extract_image_digest "$_uimg")"
+  if [[ -z "${TARGET_DIGESTS[$_ucomp]:-}" || "$_udg" != "${TARGET_DIGESTS[$_ucomp]}" ]]; then
+    SKEW_ITEMS+=("${_ucomp} (${_ukind} ${_uname}): not selected; stays on ${_uimg:-<unknown>}")
+  fi
+done
 
 echo ""
 echo "=========================================================================="
@@ -768,7 +1207,7 @@ if [[ "$USE_DIRECT_PULL" -eq 1 ]]; then
 else
   echo "  Delivery Mode    : digest import -> ${TARGET_ACR_NAME} (${TARGET_ACR_LOGIN})"
 fi
-echo "  Components       : ${SELECTED_COMPONENTS[*]}"
+echo "  Components       : ${SELECTED_COMPONENTS[*]:-}"
 if [[ -n "${TARGET_DIGESTS[pg-migrator]:-}" ]]; then
   echo "  DB Migrator      : ${TARGET_REPOS[pg-migrator]}@${TARGET_DIGESTS[pg-migrator]}"
 else
@@ -776,16 +1215,17 @@ else
 fi
 echo "--------------------------------------------------------------------------"
 
-for comp in "${SELECTED_COMPONENTS[@]}"; do
+for _i in "${!T_COMP[@]}"; do
+  comp="${T_COMP[$_i]}"
   repo="${TARGET_REPOS[$comp]}"
   dg="${TARGET_DIGESTS[$comp]}"
-  tgt_img="${EFFECTIVE_REGISTRY}/${repo}@${dg}"
-  TARGET_IMAGES["$comp"]="$tgt_img"
+  tgt_img="${TARGET_IMAGES[$comp]}"
+  T_TGT_IMG[$_i]="$tgt_img"
 
-  cur_img="${CURRENT_IMAGES[$comp]:-<unknown>}"
-  cur_dg="${CURRENT_DIGESTS[$comp]:-}"
-  cur_ver="${CURRENT_VERSIONS[$comp]:-}"
-  app="${APP_NAMES[$comp]}"
+  cur_img="${T_CUR_IMG[$_i]:-<unknown>}"
+  cur_dg="$(extract_image_digest "${T_CUR_IMG[$_i]}")"
+  cur_ver="$(extract_image_tag "${T_CUR_IMG[$_i]}")"
+  app="${T_NAME[$_i]}"
 
   # Compare digest if currently digest-pinned, or resolve current tag digest in target ACR
   if [[ -z "$cur_dg" && -n "$cur_ver" && -n "$TARGET_ACR_NAME" && "$USE_DIRECT_PULL" -eq 0 ]]; then
@@ -825,16 +1265,32 @@ for comp in "${SELECTED_COMPONENTS[@]}"; do
   fi
 
   printf '  %-20s [%s]\n' "$comp" "$status"
-  printf '    workload : %s\n' "$app"
+  printf '    workload : %s%s\n' "$app" "$([[ "${T_KIND[$_i]}" != "app" && "${T_KIND[$_i]}" != "deploy" ]] && printf ' (%s)' "${T_KIND[$_i]}")"
   printf '    current  : %s\n' "$cur_img"
   printf '    target   : %s\n' "$tgt_img"
 done
+if [[ "${#SKEW_ITEMS[@]}" -gt 0 ]]; then
+  echo "--------------------------------------------------------------------------"
+  echo "  Version skew after update:"
+  for _s in "${SKEW_ITEMS[@]}"; do
+    echo "    - ${_s}"
+  done
+fi
 echo "=========================================================================="
 
 if [[ "$DOWNGRADE_DETECTED" -eq 1 && "$ALLOW_ROLLBACK" -ne 1 ]]; then
   echo "ERROR: target release '${RESOLVED_VERSION}' is older than the currently running version." >&2
   echo "       Re-run with --allow-rollback if a downgrade is intentional." >&2
   exit 3
+fi
+
+if [[ "${#SKEW_ITEMS[@]}" -gt 0 ]]; then
+  if [[ "$ALLOW_SKEW" -ne 1 ]]; then
+    echo "ERROR: this update would leave ${#SKEW_ITEMS[@]} FDAI workload(s) on a different release than '${RESOLVED_VERSION}' (old images against a new schema)." >&2
+    echo "       Update all components (omit --only) or re-run with --allow-skew to accept the skew explicitly." >&2
+    exit 3
+  fi
+  echo "[update-console-azure] WARNING: --allow-skew: proceeding with ${#SKEW_ITEMS[@]} workload(s) left on other releases." >&2
 fi
 
 if [[ "$ALL_ALREADY_CURRENT" -eq 1 ]]; then
@@ -861,17 +1317,46 @@ if [[ "$AUTO_YES" -ne 1 ]]; then
   fi
 fi
 
-# Record rollback snapshot before any mutation
-SNAPSHOT_FILE="$(mktemp /tmp/.fdai-update-snapshot-XXXXXX.json)"
-TEMP_FILES+=("$SNAPSHOT_FILE")
-jq -cn --arg rg "$RG" --arg rt "$RUNTIME" --arg ver "$RESOLVED_VERSION" \
-  '{resource_group:$rg, runtime:$rt, target_release:$ver, previous:{}}' > "$SNAPSHOT_FILE"
-for comp in "${SELECTED_COMPONENTS[@]}"; do
-  tmp_snap="$(mktemp /tmp/.fdai-update-snapshot-next-XXXXXX.json)"
-  TEMP_FILES+=("$tmp_snap")
-  jq --arg c "$comp" --arg app "${APP_NAMES[$comp]}" --arg img "${CURRENT_IMAGES[$comp]}" --arg rev "${PREV_REVISIONS[$comp]:-}" \
-    '.previous[$c] = {workload:$app, image:$img, revision:$rev}' "$SNAPSHOT_FILE" > "$tmp_snap"
-  mv "$tmp_snap" "$SNAPSHOT_FILE"
+# Persist the rollback snapshot (0600) BEFORE any mutation; `--rollback <file>` replays it later.
+SNAPSHOT_TS="$(date -u +%Y%m%dT%H%M%SZ)"
+SNAPSHOT_FILE="${SNAPSHOT_DIR}/${SNAPSHOT_TS}.json"
+_sfx=1
+while [[ -e "$SNAPSHOT_FILE" ]]; do
+  SNAPSHOT_FILE="${SNAPSHOT_DIR}/${SNAPSHOT_TS}-${_sfx}.json"
+  _sfx=$((_sfx + 1))
+done
+(
+  umask 077
+  jq -n --arg rg "$RG" --arg sub "$SUB_ID" --arg rt "$RUNTIME" --arg ns "$K8S_NAMESPACE" \
+    --arg cluster "${AKS_CLUSTER:-}" --arg ver "$RESOLVED_VERSION" --arg ts "$SNAPSHOT_TS" \
+    '{schema:"fdai.update-snapshot.v1", created_at:$ts, resource_group:$rg, subscription_id:$sub,
+      runtime:$rt, namespace:$ns, aks_cluster:$cluster, target_release:$ver,
+      pitr_restore_point:"", database_server:"", pre_migration_dump:"", entries:[]}' > "$SNAPSHOT_FILE"
+)
+chmod 600 "$SNAPSHOT_FILE"
+for _i in "${!T_COMP[@]}"; do
+  jq --arg c "${T_COMP[$_i]}" --arg k "${T_KIND[$_i]}" --arg n "${T_NAME[$_i]}" --arg cn "${T_CONTAINER[$_i]}" \
+    --arg img "${T_CUR_IMG[$_i]}" --arg rev "${T_PREV_REV[$_i]}" --arg mode "${T_MODE[$_i]}" --arg tgt "${T_TGT_IMG[$_i]}" \
+    '.entries += [{component:$c, kind:$k, name:$n, container:$cn, image:$img, revision:$rev, revisions_mode:$mode, target_image:$tgt}]' \
+    "$SNAPSHOT_FILE" > "${SNAPSHOT_FILE}.tmp"
+  mv "${SNAPSHOT_FILE}.tmp" "$SNAPSHOT_FILE"
+  chmod 600 "$SNAPSHOT_FILE"
+done
+echo "[update-console-azure] Rollback snapshot saved: ${SNAPSHOT_FILE} (restore with --rollback ${SNAPSHOT_FILE})"
+
+snapshot_set() {
+  jq --arg k "$1" --arg v "$2" '.[$k] = $v' "$SNAPSHOT_FILE" > "${SNAPSHOT_FILE}.tmp" && mv "${SNAPSHOT_FILE}.tmp" "$SNAPSHOT_FILE"
+  chmod 600 "$SNAPSHOT_FILE"
+}
+
+# Unique release components to import (ordered as rollout)
+IMPORT_COMPONENTS=()
+declare -A _IMPORT_SEEN=()
+for _i in "${!T_COMP[@]}"; do
+  if [[ "${_IMPORT_SEEN[${T_COMP[$_i]}]:-0}" != "1" ]]; then
+    _IMPORT_SEEN["${T_COMP[$_i]}"]=1
+    IMPORT_COMPONENTS+=("${T_COMP[$_i]}")
+  fi
 done
 
 # ---------------------------------------------------------------------------
@@ -904,7 +1389,7 @@ if [[ "$USE_DIRECT_PULL" -eq 0 ]]; then
     fi
   fi
 
-  for comp in "${SELECTED_COMPONENTS[@]}"; do
+  for comp in "${IMPORT_COMPONENTS[@]}"; do
     repo="${TARGET_REPOS[$comp]}"
     dg="${TARGET_DIGESTS[$comp]}"
     echo "[update-console-azure] Importing ${SOURCE_REGISTRY}/${repo}@${dg} -> ${TARGET_ACR_NAME}/${repo}:${RESOLVED_VERSION}..."
@@ -959,28 +1444,99 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# Step 5: DB migrations (expand-first via fdai-pg-migrator job)
+# Step 5: DB restore point + migrations (expand-first via fdai-pg-migrator job)
 # ---------------------------------------------------------------------------
+read_db_url() {
+  if [[ "$RUNTIME" == "aca" ]]; then
+    local ref_app="${APP_NAMES[core-control-plane]:-${APP_NAMES[operator-service]:-${APP_NAMES[console-v1]:-}}}"
+    [[ -n "$ref_app" ]] || return 1
+    az_read containerapp secret show -g "$RG" -n "$ref_app" --secret-name fdai-database-url --query value -o tsv
+  else
+    kubectl -n "$K8S_NAMESPACE" get secret fdai-db-secret -o jsonpath='{.data.FDAI_DATABASE_URL}' | base64 -d
+  fi
+}
+
+pg_dump_from_dsn() {
+  # pg_dump_from_dsn <dsn> <out-file>  (credentials only via a 0600 PGPASSFILE, never argv)
+  local dsn="$1" out="$2" rest creds hostpart user pass hostport host port db passfile rc=0
+  rest="${dsn#*://}"; creds="${rest%%@*}"; hostpart="${rest#*@}"
+  user="${creds%%:*}"; pass="${creds#*:}"
+  hostport="${hostpart%%/*}"; host="${hostport%%:*}"
+  port=5432; [[ "$hostport" == *:* ]] && port="${hostport##*:}"
+  db="${hostpart#*/}"; db="${db%%\?*}"
+  user="$(printf '%b' "${user//%/\\x}")"; pass="$(printf '%b' "${pass//%/\\x}")"
+  passfile="$(mktemp "${TMPDIR:-/tmp}/.fdai-update-pgpass-XXXXXX")"
+  TEMP_FILES+=("$passfile")
+  chmod 600 "$passfile"
+  pass="${pass//\\/\\\\}"; pass="${pass//:/\\:}"
+  printf '%s:%s:%s:%s:%s\n' "$host" "$port" "$db" "$user" "$pass" > "$passfile"
+  unset pass
+  env PGPASSFILE="$passfile" PGHOST="$host" PGPORT="$port" PGUSER="$user" PGDATABASE="$db" \
+    PGSSLMODE="${FDAI_UPDATE_PGSSLMODE:-require}" pg_dump --format=custom --no-owner --no-privileges --file="$out" || rc=$?
+  rm -f "$passfile"
+  return "$rc"
+}
+
+record_db_restore_point() {
+  local db_url host pitr dump_file
+  if ! db_url="$(read_db_url)" || [[ -z "$db_url" ]]; then
+    echo "ERROR: could not read the database URL to record a restore point; aborting before migrations (pass --skip-migrations only if schema is already compatible)." >&2
+    exit 1
+  fi
+  host="${db_url#*://}"; host="${host##*@}"; host="${host%%[:/?]*}"; host="${host,,}"
+  pitr="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  snapshot_set pitr_restore_point "$pitr"
+  snapshot_set database_server "$host"
+  if [[ "$host" == *".${FDAI_PG_DNS_SUFFIX,,}" ]]; then
+    echo "[update-console-azure] PITR restore point recorded before migrations: ${pitr} (az postgres flexible-server restore --source-server ${host%%.*} --restore-time ${pitr} ...)."
+  else
+    echo "[update-console-azure] WARNING: self-hosted PostgreSQL '${host}' has no Azure PITR; recorded pre-migration time ${pitr}. Use --pre-migration-dump for a restorable backup." >&2
+  fi
+  if [[ "$PRE_MIGRATION_DUMP" -eq 1 ]]; then
+    command -v pg_dump >/dev/null 2>&1 || { echo "ERROR: --pre-migration-dump requires pg_dump on PATH." >&2; exit 2; }
+    dump_file="${SNAPSHOT_FILE%.json}.pre-migration.dump"
+    echo "[update-console-azure] Taking pre-migration pg_dump to ${dump_file} (0600)..."
+    if ! (umask 077; pg_dump_from_dsn "$db_url" "$dump_file"); then
+      echo "ERROR: pre-migration pg_dump failed; aborting before migrations (no schema changes applied)." >&2
+      exit 1
+    fi
+    chmod 600 "$dump_file"
+    snapshot_set pre_migration_dump "$dump_file"
+  fi
+  unset db_url
+}
+
+# Fallback migrator command (prebuilt images run /usr/local/bin/fdai-run-migrations.sh). The
+# concatenated SQL runs in ONE transaction unless it contains statements that cannot run inside
+# a transaction block (CREATE/DROP INDEX CONCURRENTLY, ALTER TYPE ... ADD VALUE, VACUUM).
+MIG_SQL_CMD='if grep -qiE "CONCURRENTLY|ADD VALUE|VACUUM" /tmp/fdai-migrations.sql; then psql "$FDAI_DATABASE_URL" -v ON_ERROR_STOP=1 -q -f /tmp/fdai-migrations.sql; else psql "$FDAI_DATABASE_URL" --single-transaction -v ON_ERROR_STOP=1 -q -f /tmp/fdai-migrations.sql; fi'
+
 run_aca_migration_job() {
   local mig_img="$1"
-  local ref_app="${APP_NAMES[core-control-plane]:-${APP_NAMES[operator-service]:-${APP_NAMES[console-v1]}}}"
   local db_url
-  db_url="$(az containerapp secret show -g "$RG" -n "$ref_app" --secret-name fdai-database-url --query value -o tsv 2>/dev/null || true)"
-  if [[ -z "$db_url" ]]; then
-    echo "ERROR: could not read 'fdai-database-url' secret from '${ref_app}'; aborting before workload rollout (pass --skip-migrations only if schema is already compatible)." >&2
+  if ! db_url="$(read_db_url)" || [[ -z "$db_url" ]]; then
+    echo "ERROR: could not read 'fdai-database-url' secret from '${APP_NAMES[core-control-plane]:-${APP_NAMES[operator-service]:-${APP_NAMES[console-v1]:-?}}}'; aborting before workload rollout (pass --skip-migrations only if schema is already compatible)." >&2
     exit 1
   fi
   local job_name="caj-fdai-update-migrate"
   echo "[update-console-azure] Running ACA DB migration job '${job_name}' (${mig_img})..."
-  az containerapp job delete -g "$RG" -n "$job_name" --yes >/dev/null 2>&1 || true
-  for _ in $(seq 1 15); do
-    az containerapp job show -g "$RG" -n "$job_name" --query id -o tsv </dev/null >/dev/null 2>&1 || break
-    sleep 3
-  done
-
-  local job_json
-  job_json="$(mktemp /tmp/.fdai-update-migjob-XXXXXX.json)"
-  TEMP_FILES+=("$job_json")
+  local _jrc=0 running
+  az_read containerapp job show -g "$RG" -n "$job_name" --query id -o tsv </dev/null >/dev/null || _jrc=$?
+  if [[ "$_jrc" -eq 0 ]]; then
+    running="$(az containerapp job execution list -g "$RG" -n "$job_name" --query "[?properties.status=='Running' || properties.status=='Processing'].name" -o tsv 2>/dev/null || echo unknown)"
+    if [[ -n "$running" ]]; then
+      echo "ERROR: a previous migration execution of '${job_name}' is still running (${running//$'\n'/,}); refusing to delete it. Wait for it to finish and retry." >&2
+      exit 1
+    fi
+    az containerapp job delete -g "$RG" -n "$job_name" --yes >/dev/null
+    for _ in $(seq 1 15); do
+      az containerapp job show -g "$RG" -n "$job_name" --query id -o tsv </dev/null >/dev/null 2>&1 || break
+      sleep 3
+    done
+  elif [[ "$_jrc" -ne 3 ]]; then
+    echo "ERROR: could not inspect existing migration job '${job_name}'." >&2
+    exit 1
+  fi
 
   local reg_cfg='[]'
   local id_cfg='{"type":"None"}'
@@ -989,14 +1545,17 @@ run_aca_migration_job() {
     id_cfg="$(jq -cn --arg i "$ACA_UAMI_MIGRATE" '{type:"UserAssigned", userAssignedIdentities:{($i):{}}}')"
   fi
 
-  local mig_cmd='set -eu; if [ -x /usr/local/bin/fdai-run-migrations.sh ]; then exec /usr/local/bin/fdai-run-migrations.sh; fi; psql "$FDAI_DATABASE_URL" -v ON_ERROR_STOP=1 -q -f /tmp/fdai-migrations.sql; TABLE_COUNT="$(psql "$FDAI_DATABASE_URL" -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema = '\''public'\'';")"; echo "[fdai-pg-migrator] public_tables=${TABLE_COUNT}"; echo "$TABLE_COUNT" | grep -Eq "^[1-9][0-9]*$"'
+  local mig_cmd
+  mig_cmd='set -eu; if [ -x /usr/local/bin/fdai-run-migrations.sh ]; then exec /usr/local/bin/fdai-run-migrations.sh; fi; '"${MIG_SQL_CMD}"'; TABLE_COUNT="$(psql "$FDAI_DATABASE_URL" -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema = '\''public'\'';")"; echo "[fdai-pg-migrator] public_tables=${TABLE_COUNT}"; echo "$TABLE_COUNT" | grep -Eq "^[1-9][0-9]*$"'
 
-  jq -n \
-    --arg loc "${ACA_REGION:-koreacentral}" \
+  local job_loc="${ACA_REGION:-$RG_LOCATION}"
+  # The DB URL reaches jq via stdin (--rawfile /dev/stdin) and ARM via stdin: never argv or a temp file.
+  printf '%s' "$db_url" | jq -n \
+    --arg loc "$job_loc" \
     --arg envId "$ACA_ENV_ID" \
     --arg img "$mig_img" \
     --arg cmd "$mig_cmd" \
-    --arg dbUrl "$db_url" \
+    --rawfile dbUrl /dev/stdin \
     --argjson regs "$reg_cfg" \
     --argjson ident "$id_cfg" \
     '{
@@ -1006,7 +1565,7 @@ run_aca_migration_job() {
         environmentId: $envId,
         configuration: {
           triggerType: "Manual",
-          replicaTimeout: 600,
+          replicaTimeout: 1800,
           replicaRetryLimit: 0,
           registries: $regs,
           secrets: [{ name: "fdai-database-url", value: $dbUrl }],
@@ -1022,13 +1581,10 @@ run_aca_migration_job() {
           }]
         }
       }
-    }' > "$job_json"
+    }' | az rest --method PUT \
+    --uri "${ARM}/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/jobs/${job_name}?api-version=2024-03-01" \
+    --headers "Content-Type=application/json" --body @/dev/stdin -o none
   unset db_url
-
-  az rest --method PUT \
-    --uri "https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/jobs/${job_name}?api-version=2024-03-01" \
-    --headers "Content-Type=application/json" --body "@${job_json}" -o none
-  rm -f "$job_json"
 
   local job_prov="InProgress"
   for _ in $(seq 1 20); do
@@ -1038,42 +1594,60 @@ run_aca_migration_job() {
   done
   if [[ "$job_prov" != "Succeeded" ]]; then
     echo "ERROR: ACA DB migration job '${job_name}' failed provisioning (state=${job_prov}). Aborting before workload rollout." >&2
-    az containerapp job delete -g "$RG" -n "$job_name" --yes >/dev/null 2>&1 || true
+    az containerapp job delete -g "$RG" -n "$job_name" --yes >/dev/null 2>&1 \
+      || echo "[update-console-azure] WARN: could not delete un-started migration job '${job_name}'." >&2
     exit 1
   fi
 
   local exec_name status="Running"
   exec_name="$(az containerapp job start -g "$RG" -n "$job_name" --query name -o tsv)"
-  for _ in $(seq 1 125); do
+  for _ in $(seq 1 "${FDAI_MIGRATION_POLLS:-360}"); do
     status="$(az containerapp job execution show -g "$RG" -n "$job_name" --job-execution-name "$exec_name" --query properties.status -o tsv 2>/dev/null || echo Running)"
-    [[ "$status" == "Succeeded" || "$status" == "Failed" ]] && break
-    sleep 5
+    [[ "$status" == "Succeeded" || "$status" == "Failed" || "$status" == "Stopped" || "$status" == "Degraded" ]] && break
+    sleep "${FDAI_MIGRATION_POLL_INTERVAL:-5}"
   done
-  if [[ "$status" != "Succeeded" ]]; then
-    echo "ERROR: ACA DB migration job failed (execution=${exec_name}, status=${status}). Execution summary:" >&2
-    az containerapp job execution show -g "$RG" -n "$job_name" --job-execution-name "$exec_name" -o json >&2 2>/dev/null || true
-    az containerapp job delete -g "$RG" -n "$job_name" --yes >/dev/null 2>&1 || true
+  if [[ "$status" == "Succeeded" ]]; then
+    az containerapp job delete -g "$RG" -n "$job_name" --yes >/dev/null 2>&1 \
+      || echo "[update-console-azure] WARN: could not delete completed migration job '${job_name}'." >&2
+    echo "[update-console-azure] ACA DB migration job succeeded (${exec_name})."
+    return 0
+  fi
+  if [[ "$status" != "Failed" && "$status" != "Stopped" && "$status" != "Degraded" ]]; then
+    echo "ERROR: ACA DB migration execution '${exec_name}' is still ${status:-running} after the timeout; it was NOT stopped or deleted (deleting it mid-migration could corrupt the schema)." >&2
+    echo "       Monitor: az containerapp job execution show -g ${RG} -n ${job_name} --job-execution-name ${exec_name}" >&2
     echo "ERROR: Aborting before workload rollout." >&2
     exit 1
   fi
-  az containerapp job delete -g "$RG" -n "$job_name" --yes >/dev/null 2>&1 || true
-  echo "[update-console-azure] ACA DB migration job succeeded (${exec_name})."
+  echo "ERROR: ACA DB migration job failed (execution=${exec_name}, status=${status}). Execution summary:" >&2
+  az containerapp job execution show -g "$RG" -n "$job_name" --job-execution-name "$exec_name" -o json >&2 2>/dev/null \
+    || echo "[update-console-azure] WARN: could not read execution summary." >&2
+  echo "ERROR: Aborting before workload rollout (job '${job_name}' kept for inspection)." >&2
+  exit 1
 }
 
 run_aks_migration_job() {
   local mig_img="$1"
-  echo "[update-console-azure] Running AKS DB migration job 'fdai-update-migrate' (${mig_img})..."
-  kubectl -n "$K8S_NAMESPACE" delete job fdai-update-migrate --ignore-not-found >/dev/null 2>&1 || true
+  local job="fdai-update-migrate" job_json active
+  echo "[update-console-azure] Running AKS DB migration job '${job}' (${mig_img})..."
+  job_json="$(kubectl -n "$K8S_NAMESPACE" get job "$job" -o json 2>/dev/null || true)"
+  if [[ -n "${job_json// /}" ]]; then
+    active="$(jq -r '.status.active // 0' <<<"$job_json" 2>/dev/null || echo 0)"
+    if [[ "$active" != "0" ]]; then
+      echo "ERROR: a previous migration Job '${job}' is still running (active=${active}); refusing to delete it. Wait for it to finish and retry." >&2
+      exit 1
+    fi
+    kubectl -n "$K8S_NAMESPACE" delete job "$job" --ignore-not-found >/dev/null
+  fi
   kubectl -n "$K8S_NAMESPACE" apply -f - >/dev/null <<EOF
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: fdai-update-migrate
+  name: ${job}
   labels:
     app: fdai-pg-migrator
 spec:
   backoffLimit: 0
-  ttlSecondsAfterFinished: 300
+  ttlSecondsAfterFinished: 86400
   template:
     metadata:
       labels:
@@ -1092,7 +1666,7 @@ spec:
           command:
             - /bin/sh
             - -c
-            - 'set -eu; if [ -x /usr/local/bin/fdai-run-migrations.sh ]; then exec /usr/local/bin/fdai-run-migrations.sh; fi; psql "\$FDAI_DATABASE_URL" -v ON_ERROR_STOP=1 -q -f /tmp/fdai-migrations.sql; TABLE_COUNT="\$(psql "\$FDAI_DATABASE_URL" -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema = '\''public'\'';")"; echo "[fdai-pg-migrator] public_tables=\${TABLE_COUNT}"; echo "\$TABLE_COUNT" | grep -Eq "^[1-9][0-9]*\$"'
+            - 'set -eu; if [ -x /usr/local/bin/fdai-run-migrations.sh ]; then exec /usr/local/bin/fdai-run-migrations.sh; fi; if grep -qiE "CONCURRENTLY|ADD VALUE|VACUUM" /tmp/fdai-migrations.sql; then psql "\$FDAI_DATABASE_URL" -v ON_ERROR_STOP=1 -q -f /tmp/fdai-migrations.sql; else psql "\$FDAI_DATABASE_URL" --single-transaction -v ON_ERROR_STOP=1 -q -f /tmp/fdai-migrations.sql; fi; TABLE_COUNT="\$(psql "\$FDAI_DATABASE_URL" -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema = '\''public'\'';")"; echo "[fdai-pg-migrator] public_tables=\${TABLE_COUNT}"; echo "\$TABLE_COUNT" | grep -Eq "^[1-9][0-9]*\$"'
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -1105,18 +1679,38 @@ spec:
                   name: fdai-db-secret
                   key: FDAI_DATABASE_URL
 EOF
-  if ! kubectl -n "$K8S_NAMESPACE" wait --for=condition=complete job/fdai-update-migrate --timeout=300s >/dev/null 2>&1; then
-    echo "ERROR: AKS DB migration job failed. Aborting before workload rollout." >&2
-    kubectl -n "$K8S_NAMESPACE" logs job/fdai-update-migrate >&2 2>/dev/null || true
-    kubectl -n "$K8S_NAMESPACE" delete job fdai-update-migrate --ignore-not-found >/dev/null 2>&1 || true
+  local deadline=$(( SECONDS + ${FDAI_MIGRATION_TIMEOUT_SECS:-1800} )) succeeded=0 failed=0
+  active=1
+  while (( SECONDS < deadline )); do
+    job_json="$(kubectl -n "$K8S_NAMESPACE" get job "$job" -o json 2>/dev/null || true)"
+    [[ -n "${job_json// /}" ]] || job_json='{}'
+    succeeded="$(jq -r '.status.succeeded // 0' <<<"$job_json" 2>/dev/null || echo 0)"
+    failed="$(jq -r '.status.failed // 0' <<<"$job_json" 2>/dev/null || echo 0)"
+    active="$(jq -r '.status.active // 0' <<<"$job_json" 2>/dev/null || echo 0)"
+    [[ "$succeeded" != "0" || "$failed" != "0" ]] && break
+    sleep "${FDAI_MIGRATION_POLL_INTERVAL:-5}"
+  done
+  if [[ "$succeeded" != "0" ]]; then
+    kubectl -n "$K8S_NAMESPACE" delete job "$job" --ignore-not-found >/dev/null 2>&1 \
+      || echo "[update-console-azure] WARN: could not delete completed migration job '${job}'." >&2
+    echo "[update-console-azure] AKS DB migration job succeeded."
+    return 0
+  fi
+  if [[ "$failed" == "0" ]]; then
+    echo "ERROR: AKS DB migration Job '${job}' is still running after the timeout (active=${active}); it was NOT deleted (deleting it mid-migration could corrupt the schema)." >&2
+    echo "       Monitor: kubectl -n ${K8S_NAMESPACE} logs -f job/${job}" >&2
+    echo "ERROR: Aborting before workload rollout." >&2
     exit 1
   fi
-  kubectl -n "$K8S_NAMESPACE" delete job fdai-update-migrate --ignore-not-found >/dev/null 2>&1 || true
-  echo "[update-console-azure] AKS DB migration job succeeded."
+  echo "ERROR: AKS DB migration job failed. Aborting before workload rollout (job '${job}' kept for inspection)." >&2
+  kubectl -n "$K8S_NAMESPACE" logs "job/${job}" >&2 2>/dev/null \
+    || echo "[update-console-azure] WARN: could not read migration job logs." >&2
+  exit 1
 }
 
 if [[ "$SKIP_MIGRATIONS" -eq 0 ]]; then
   if [[ -n "$MIGRATOR_IMAGE_REF" ]]; then
+    record_db_restore_point
     if [[ "$RUNTIME" == "aca" ]]; then
       run_aca_migration_job "$MIGRATOR_IMAGE_REF"
     else
@@ -1130,116 +1724,35 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# Step 6: Sequential rollout + independent readback + automatic rollback
+# Step 6: Sequential rollout + independent readback + verified automatic rollback
 # ---------------------------------------------------------------------------
-UPDATED_COMPONENTS=()
+UPDATED_IDX=()
 
 rollback_updated_components() {
-  if [[ "${#UPDATED_COMPONENTS[@]}" -eq 0 ]]; then
-    return 0
+  [[ "${#UPDATED_IDX[@]}" -gt 0 ]] || return 0
+  local names=() i
+  for i in "${UPDATED_IDX[@]}"; do names+=("${T_COMP[$i]}"); done
+  echo "[update-console-azure] ROLLBACK: restoring previous images for: ${names[*]}..." >&2
+  if ! perform_rollback "${UPDATED_IDX[@]}"; then
+    echo "ERROR: automatic rollback could not be verified; re-run with --rollback ${SNAPSHOT_FILE} after fixing the cause." >&2
+    exit "$EXIT_ROLLBACK_UNVERIFIED"
   fi
-  echo "[update-console-azure] ROLLBACK: restoring previous images for: ${UPDATED_COMPONENTS[*]}..." >&2
-  local i comp app prev_img k8s_c
-  for (( i=${#UPDATED_COMPONENTS[@]}-1; i>=0; i-- )); do
-    comp="${UPDATED_COMPONENTS[$i]}"
-    app="${APP_NAMES[$comp]}"
-    prev_img="${CURRENT_IMAGES[$comp]}"
-    echo "[update-console-azure] ROLLBACK: ${comp} (${app}) -> ${prev_img}" >&2
-    if [[ "$RUNTIME" == "aca" ]]; then
-      local c_args=()
-      [[ -n "${APP_CONTAINER_NAMES[$comp]:-}" ]] && c_args=(--container-name "${APP_CONTAINER_NAMES[$comp]}")
-      az containerapp update -g "$RG" -n "$app" --image "$prev_img" "${c_args[@]}" -o none >&2 || true
-    else
-      k8s_c="$(k8s_container_for_component "$comp")"
-      kubectl -n "$K8S_NAMESPACE" set image "deployment/${app}" "${k8s_c}=${prev_img}" >/dev/null 2>&1 || true
-      kubectl -n "$K8S_NAMESPACE" rollout status "deployment/${app}" --timeout=180s >&2 || true
-    fi
-  done
-  echo "[update-console-azure] ROLLBACK completed." >&2
 }
 
 verify_component_readback() {
-  local comp="$1"
-  local app="${APP_NAMES[$comp]}"
-  local expected_img="${TARGET_IMAGES[$comp]}"
-  if [[ "$RUNTIME" == "aca" ]]; then
-    local max_attempts="${FDAI_ACA_READBACK_MAX_ATTEMPTS:-36}"
-    local sleep_secs="${FDAI_ACA_READBACK_INTERVAL_SECS:-5}"
-    local attempt obs prov latest_rev ready_rev img_ok rev_obs rev_prov rev_run rev_err
-    prov=""
-    latest_rev=""
-    ready_rev=""
-    img_ok="no"
-    for attempt in $(seq 1 "$max_attempts"); do
-      obs="$(az containerapp show -g "$RG" -n "$app" --query properties -o json 2>/dev/null || true)"
-      if [[ -n "$obs" ]] && jq -e --arg img "$expected_img" '
-        .provisioningState == "Succeeded"
-        and (.latestReadyRevisionName | type == "string" and length > 0)
-        and (.latestRevisionName == .latestReadyRevisionName)
-        and any(.template.containers[]?; .image == $img)
-      ' <<<"$obs" >/dev/null 2>&1; then
-        return 0
-      fi
-
-      prov="$(jq -r '.provisioningState // ""' <<<"$obs" 2>/dev/null || true)"
-      latest_rev="$(jq -r '.latestRevisionName // ""' <<<"$obs" 2>/dev/null || true)"
-      ready_rev="$(jq -r '.latestReadyRevisionName // ""' <<<"$obs" 2>/dev/null || true)"
-      img_ok="$(jq -r --arg img "$expected_img" 'if any(.template.containers[]?; .image == $img) then "yes" else "no" end' <<<"$obs" 2>/dev/null || echo "no")"
-
-      if [[ "$prov" == "Failed" || "$prov" == "Canceled" ]]; then
-        echo "ERROR: ACA app '${app}' entered provisioningState=${prov} during rollout (latest=${latest_rev:-none}, ready=${ready_rev:-none})." >&2
-        return 1
-      fi
-
-      if [[ -n "$latest_rev" && "$latest_rev" != "$ready_rev" ]]; then
-        rev_obs="$(az containerapp revision show -g "$RG" -n "$app" --revision "$latest_rev" --query properties -o json 2>/dev/null || true)"
-        rev_prov="$(jq -r '.provisioningState // ""' <<<"$rev_obs" 2>/dev/null || true)"
-        rev_run="$(jq -r '.runningState // ""' <<<"$rev_obs" 2>/dev/null || true)"
-        rev_err="$(jq -r '.provisioningError // .runningStateDetails // ""' <<<"$rev_obs" 2>/dev/null || true)"
-        if [[ "$rev_prov" == "Failed" || "$rev_run" == "Failed" ]]; then
-          echo "ERROR: ACA revision '${latest_rev}' failed for ${comp} (${app}): provisioning=${rev_prov}, running=${rev_run}${rev_err:+, detail=${rev_err}}." >&2
-          return 1
-        fi
-      fi
-
-      if [[ "$attempt" -lt "$max_attempts" ]]; then
-        if [[ "$attempt" -eq 1 || $((attempt % 3)) -eq 0 ]]; then
-          echo "[update-console-azure] Waiting for ACA revision readiness on ${comp} (${app}): provisioning=${prov:-unknown}, latest=${latest_rev:-none}, ready=${ready_rev:-none}, image_matched=${img_ok} (${attempt}/${max_attempts})..."
-        fi
-        sleep "$sleep_secs"
-      fi
-    done
-
-    echo "ERROR: ACA readback timed out for ${comp} (${app}) after ${max_attempts} checks (provisioning=${prov:-unknown}, latest=${latest_rev:-none}, ready=${ready_rev:-none}, image_matched=${img_ok})." >&2
-    return 1
-  else
-    kubectl -n "$K8S_NAMESPACE" rollout status "deployment/${app}" --timeout=240s >/dev/null 2>&1 || return 1
-    local obs
-    obs="$(kubectl -n "$K8S_NAMESPACE" get "deployment/${app}" -o json 2>/dev/null || true)"
-    jq -e --arg img "$expected_img" '
-      .status.observedGeneration == .metadata.generation
-      and (.status.availableReplicas // 0) > 0
-      and (.status.availableReplicas // 0) == (.spec.replicas // 1)
-      and any(.spec.template.spec.containers[]?; .image == $img)
-    ' <<<"$obs" >/dev/null 2>&1
-  fi
+  local comp="$1" i
+  for i in "${!T_COMP[@]}"; do
+    if [[ "${T_COMP[$i]}" == "$comp" ]]; then
+      verify_workload_readback "${T_KIND[$i]}" "${T_NAME[$i]}" "${T_TGT_IMG[$i]}" "$comp" || return 1
+    fi
+  done
 }
 
-verify_console_live_health() {
-  [[ "$VERIFY_LIVE" -eq 1 ]] || return 0
-  [[ "${COMP_SELECTED[console-v1]:-0}" == "1" ]] || return 0
-  [[ "$RUNTIME" == "aca" && -n "$CONSOLE_FQDN" ]] || return 0
-
-  if [[ "${CONSOLE_INGRESS_EXTERNAL,,}" == "false" || "${ACA_ENV_INTERNAL,,}" == "true" ]]; then
-    echo "[update-console-azure] Full-private ACA (internal environment/ingress) ARM readiness verified; skipping external HTTPS probe."
-    return 0
-  fi
-
-  echo "[update-console-azure] Verifying live console readiness at https://${CONSOLE_FQDN}..."
-  local attempt qh qr
-  for attempt in $(seq 1 12); do
-    qh="$(curl --proto '=https' --tlsv1.2 -sS -m 8 -o /dev/null -w '%{http_code}' "https://${CONSOLE_FQDN}/healthz" 2>/dev/null || echo 000)"
-    qr="$(curl --proto '=https' --tlsv1.2 -sS -m 8 -o /dev/null -w '%{http_code}' "https://${CONSOLE_FQDN}/readyz" 2>/dev/null || echo 000)"
+probe_https_health() {
+  local fqdn="$1" attempt qh qr
+  for attempt in $(seq 1 "${FDAI_LIVE_PROBE_ATTEMPTS:-12}"); do
+    qh="$(curl --proto '=https' --tlsv1.2 -sS -m 8 -o /dev/null -w '%{http_code}' "https://${fqdn}/healthz" 2>/dev/null || echo 000)"
+    qr="$(curl --proto '=https' --tlsv1.2 -sS -m 8 -o /dev/null -w '%{http_code}' "https://${fqdn}/readyz" 2>/dev/null || echo 000)"
     if [[ "$qh" == "200" && "$qr" == "200" ]]; then
       echo "[update-console-azure] Console live health verified (/healthz=200, /readyz=200)."
       return 0
@@ -1248,36 +1761,79 @@ verify_console_live_health() {
       echo "[update-console-azure] Console ingress returned 403 (IP-restricted ingress rules configured); accepting ARM readback."
       return 0
     fi
-    sleep 5
+    sleep "${FDAI_LIVE_PROBE_INTERVAL:-5}"
   done
-  echo "ERROR: Console live health check failed after rollout (https://${CONSOLE_FQDN}: /healthz=${qh}, /readyz=${qr})." >&2
+  echo "ERROR: Console live health check failed after rollout (https://${fqdn}: /healthz=${qh}, /readyz=${qr})." >&2
   return 1
 }
 
-for comp in "${SELECTED_COMPONENTS[@]}"; do
-  app="${APP_NAMES[$comp]}"
-  tgt_img="${TARGET_IMAGES[$comp]}"
-  echo "[update-console-azure] Rolling out ${comp} (${app}) -> ${tgt_img}..."
-  # Record component BEFORE mutation so a failed/partial update is also rolled back.
-  UPDATED_COMPONENTS+=("$comp")
-  if [[ "$RUNTIME" == "aca" ]]; then
-    c_args=()
-    [[ -n "${APP_CONTAINER_NAMES[$comp]:-}" ]] && c_args=(--container-name "${APP_CONTAINER_NAMES[$comp]}")
-    if ! az containerapp update -g "$RG" -n "$app" --image "$tgt_img" "${c_args[@]}" -o none; then
-      echo "ERROR: failed to update ACA app '${app}'." >&2
-      rollback_updated_components
-      exit 1
+probe_k8s_service_health() {
+  # probe_k8s_service_health <service> <path>... via the API-server service proxy (no public exposure)
+  local svc="$1"; shift
+  local port path attempt ok
+  port="$(kubectl -n "$K8S_NAMESPACE" get svc "$svc" -o jsonpath='{.spec.ports[0].port}' 2>/dev/null || true)"
+  [[ "$port" =~ ^[0-9]+$ ]] || { echo "[update-console-azure] NOTE: service '${svc}' not found; relying on rollout readback for it."; return 0; }
+  for attempt in $(seq 1 "${FDAI_LIVE_PROBE_ATTEMPTS:-12}"); do
+    ok=1
+    for path in "$@"; do
+      kubectl -n "$K8S_NAMESPACE" get --raw "/api/v1/namespaces/${K8S_NAMESPACE}/services/${svc}:${port}/proxy${path}" >/dev/null 2>&1 || ok=0
+    done
+    if [[ "$ok" -eq 1 ]]; then
+      echo "[update-console-azure] Live health verified for service ${svc} ($*)."
+      return 0
     fi
-  else
-    k8s_c="$(k8s_container_for_component "$comp")"
-    if ! kubectl -n "$K8S_NAMESPACE" set image "deployment/${app}" "${k8s_c}=${tgt_img}" >/dev/null; then
-      echo "ERROR: failed to update AKS deployment '${app}'." >&2
-      rollback_updated_components
-      exit 1
-    fi
-  fi
+    sleep "${FDAI_LIVE_PROBE_INTERVAL:-5}"
+  done
+  echo "ERROR: live health check failed for AKS service '${svc}' ($*)." >&2
+  return 1
+}
 
-  if ! verify_component_readback "$comp"; then
+verify_live_health() {
+  [[ "$VERIFY_LIVE" -eq 1 ]] || return 0
+  echo "[update-console-azure] Verifying live console readiness after rollout..."
+  if [[ "$RUNTIME" == "aca" ]]; then
+    # The console proxies to operator/core, so its /readyz covers core/operator-only updates too.
+    if [[ -z "$CONSOLE_FQDN" ]]; then
+      echo "[update-console-azure] NOTE: console ingress FQDN unknown; ARM readback (revision + traffic) verified only."
+      return 0
+    fi
+    if [[ "${CONSOLE_INGRESS_EXTERNAL,,}" == "false" || "${ACA_ENV_INTERNAL,,}" == "true" ]]; then
+      echo "[update-console-azure] Full-private ACA (internal environment/ingress) ARM readiness verified; skipping external HTTPS probe."
+      return 0
+    fi
+    probe_https_health "$CONSOLE_FQDN"
+  else
+    local svc rc=0
+    for comp in "${ALL_COMPONENTS[@]}"; do
+      [[ -n "${APP_NAMES[$comp]:-}" ]] || continue
+      svc="${APP_NAMES[$comp]}"
+      if [[ "$comp" == "console-v1" ]]; then
+        probe_k8s_service_health "$svc" /healthz /readyz || rc=1
+      else
+        probe_k8s_service_health "$svc" /healthz || rc=1
+      fi
+    done
+    return "$rc"
+  fi
+}
+
+for _i in "${!T_COMP[@]}"; do
+  comp="${T_COMP[$_i]}"
+  app="${T_NAME[$_i]}"
+  tgt_img="${T_TGT_IMG[$_i]}"
+  if [[ "${T_CUR_IMG[$_i]}" == "$tgt_img" ]]; then
+    echo "[update-console-azure] Verified ${comp} (${app}) on ${tgt_img} (already current)."
+    continue
+  fi
+  echo "[update-console-azure] Rolling out ${comp} (${app}) -> ${tgt_img}..."
+  # Record the workload BEFORE mutation so a failed/partial update is also rolled back.
+  UPDATED_IDX+=("$_i")
+  if ! set_workload_image "${T_KIND[$_i]}" "$app" "${T_CONTAINER[$_i]}" "$tgt_img"; then
+    echo "ERROR: failed to update ${T_KIND[$_i]} '${app}'." >&2
+    rollback_updated_components
+    exit 1
+  fi
+  if ! verify_workload_readback "${T_KIND[$_i]}" "$app" "$tgt_img" "$comp"; then
     echo "ERROR: independent readback verification failed for ${comp} (${app})." >&2
     rollback_updated_components
     exit 1
@@ -1285,13 +1841,14 @@ for comp in "${SELECTED_COMPONENTS[@]}"; do
   echo "[update-console-azure] Verified ${comp} (${app}) on ${tgt_img}."
 done
 
-if ! verify_console_live_health; then
+if ! verify_live_health; then
   rollback_updated_components
   exit 1
 fi
 
 echo ""
-echo "[update-console-azure] READY: updated ${RG} (${RUNTIME^^}) -> release ${RESOLVED_VERSION} (${SELECTED_COMPONENTS[*]})."
+echo "[update-console-azure] READY: updated ${RG} (${RUNTIME^^}) -> release ${RESOLVED_VERSION} (${IMPORT_COMPONENTS[*]})."
 if [[ -n "$CONSOLE_FQDN" ]]; then
   echo "[update-console-azure] Console URL: https://${CONSOLE_FQDN}"
 fi
+echo "[update-console-azure] Rollback snapshot: ${SNAPSHOT_FILE}"
