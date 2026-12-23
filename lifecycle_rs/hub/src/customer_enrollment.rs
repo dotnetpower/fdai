@@ -366,10 +366,7 @@ fn verified_applied_image<'a>(
     {
         return None;
     }
-    let digest = plan
-        .target_images
-        .get("console-v1")
-        .or_else(|| plan.target_images.get("console-v4"))?;
+    let digest = plan.target_images.get("console-v1")?;
     crate::hub_catalog::is_valid_sha256_digest(digest)
         .then_some((&plan.target_release_id, digest))
         .map(|(release, digest)| (release.as_str(), digest.as_str()))

@@ -160,7 +160,6 @@ pub trait WorkloadExecutor: Send + Sync {
 pub fn component_k8s_names(component: &str) -> (String, String) {
     match component {
         "console-v1" => (String::from("fdai-console-v1"), String::from("console-v1")),
-        "console-v4" => (String::from("fdai-console-v4"), String::from("console-v4")),
         "operator-service" => (String::from("fdai-operator-service"), String::from("operator")),
         "core-control-plane" => (String::from("fdai-core-control-plane"), String::from("core-control-plane")),
         other => (format!("fdai-{other}"), other.to_string()),

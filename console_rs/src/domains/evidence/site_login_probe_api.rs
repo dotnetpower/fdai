@@ -34,7 +34,7 @@ fn resolve_loopback_base_url(headers: &HeaderMap) -> String {
             return format!("http://{host}");
         }
     }
-    let port = crate::env_var_console("FDAI_CONSOLE_V1_PORT", "FDAI_CONSOLE_V4_PORT")
+    let port = crate::env_var_console("FDAI_CONSOLE_V1_PORT")
         .and_then(|v| v.trim().parse::<u16>().ok())
         .filter(|&p| p > 0)
         .unwrap_or(5290);

@@ -844,7 +844,6 @@ impl AgentReconciler {
                             rb_obs
                                 .observed_images
                                 .get("console-v1")
-                                .or_else(|| rb_obs.observed_images.get("console-v4"))
                                 .and_then(|image| {
                                     let (_, digest) = image.rsplit_once('@')?;
                                     crate::plan_verifier::is_valid_sha256_digest(digest)
@@ -1146,7 +1145,7 @@ pub async fn run_reconcile_cli(args: &[String], daemon_mode: bool) -> i32 {
                 for spec in &aca_app_specs {
                     match parse_aca_app_spec(spec) {
                         Ok((comp, mut target)) => {
-                            if matches!(comp.as_str(), "console-v1" | "console-v4") {
+                            if comp == "console-v1" {
                                 target.health_url = aca_console_url.clone();
                             }
                             aca_cfg.component_apps.insert(comp, target);

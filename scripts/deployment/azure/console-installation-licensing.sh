@@ -451,7 +451,7 @@ EOF
 application_image() {
   local component="$1" digest
   if [[ -n "$VERIFIED_INSTALL_RELEASE" ]]; then
-    digest="$(jq -er --arg name "$component" '(.images[$name] // (if $name == "console-v1" then .images["console-v4"] else empty end)) | strings | select(test("^sha256:[0-9a-f]{64}$"))' <<<"$VERIFIED_INSTALL_RELEASE")" || return 1
+    digest="$(jq -er --arg name "$component" '.images[$name] | strings | select(test("^sha256:[0-9a-f]{64}$"))' <<<"$VERIFIED_INSTALL_RELEASE")" || return 1
     printf '%s/fdai-%s@%s' "$ACR_LOGIN" "$component" "$digest"
   else
     printf '%s/fdai-%s:%s' "$ACR_LOGIN" "$component" "$IMAGE_TAG"

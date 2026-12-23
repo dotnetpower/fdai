@@ -27,7 +27,7 @@ pub async fn fetch_hil_queue(db: &DbHandle) -> Value {
                FROM state_kv WHERE key LIKE 'hil_park:%' ORDER BY updated_at DESC LIMIT 60";
     let dec_sql = "SELECT key, value::text, \
                    to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                   FROM state_kv WHERE (key LIKE 'console_v1:operations:hil_decision:%' OR key LIKE 'console_v4:operations:hil_decision:%') \
+                   FROM state_kv WHERE key LIKE 'console_v1:operations:hil_decision:%' \
                    ORDER BY updated_at DESC LIMIT 60";
     let audit_sql = "SELECT seq, COALESCE(correlation_id, ''), \
                      COALESCE(entry->>'approval_id', ''), \

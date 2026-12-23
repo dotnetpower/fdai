@@ -34,7 +34,6 @@ const MAX_CONCURRENT_DOWNLOADS: usize = 16;
 
 pub const ALLOWED_DOWNLOAD_TOOLS: &[&str] = &[
     "fdai-console-v1",
-    "fdai-console-v4",
     "fdai-hub",
     "fdaictl",
     "fdai-log",
