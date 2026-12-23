@@ -33,7 +33,7 @@ translation_revised: 2026-11-30
 
 [ADR-0003 A20](../architecture/decisions/0003-hub-managed-lifecycle-and-operator-governance.md)은
 두 슬롯을 요구하지만 동작하는 인계 제어기를 제공하지는 않습니다.
-[수명 주기 에이전트](../../../lifecycle_rs/agent/src/migrated/agent.rs)는 준비/적용/복구
+[수명 주기 에이전트](../../../lifecycle_rs/agent/src/reconciler.rs)는 준비/적용/복구
 상태를 이미 보존하지만, 워크로드 롤백은 구성 요소 자체 교체와 다릅니다.
 [Hub 마이그레이션](../../../lifecycle_rs/hub/src/migrated/migrations.rs)은 스키마 호환성을
 검사하며 [Hub 저장소](../../../lifecycle_rs/hub/src/migrated/store.rs)는 Plan과 구성 신뢰를
