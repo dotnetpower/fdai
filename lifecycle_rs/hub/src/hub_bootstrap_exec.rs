@@ -302,120 +302,10 @@ fn truncate_head_utf8(s: &str, max_bytes: usize) -> String {
     format!("{}...", &s[..end])
 }
 
-fn is_primary_error_line(lower: &str) -> bool {
-    if lower.contains("rbac verified:") {
-        return false;
-    }
-    lower.contains("requestdisallowedbypolicy")
-        || lower.contains("disallowedbypolicy")
-        || lower.contains("policyviolation")
-        || lower.contains("policy identifiers")
-        || lower.contains("disallowed by policy")
-        || lower.contains("policyassignment")
-        || lower.contains("policydefinition")
-        || lower.contains("authorizationfailed")
-        || lower.contains("authorization_requestdenied")
-        || lower.contains("does not have authorization to perform action")
-        || lower.contains("microsoft.authorization/roleassignments/write")
-        || lower.contains("insufficient privileges")
-        || lower.contains("forbidden")
-        || lower.contains("skunotavailable")
-        || lower.contains("quotaexceeded")
-        || lower.contains("quota exceeded")
-        || lower.contains("operation results in exceeding quota")
-        || lower.contains("exceeding approved")
-        || lower.contains("insufficient quota")
-        || lower.contains("publicipcountlimitreached")
-        || lower.contains("the managed environment operation failed")
-        || (lower.starts_with("error:") && !lower.contains("creation skipped"))
-        || lower.contains("password authentication failed")
-        || lower.contains("aadsts")
-}
-
-fn is_error_context_line(lower: &str) -> bool {
-    lower.starts_with("message:")
-        || lower.starts_with("code:")
-        || lower.starts_with("target:")
-        || lower.starts_with("policy")
-        || lower.starts_with("additionalinfo")
-        || lower.starts_with("\"message\":")
-        || lower.starts_with("\"code\":")
-        || lower.starts_with("\"name\":")
-        || lower.starts_with("\"displayname\":")
-        || lower.contains("does not have authorization")
-        || lower.contains("over scope")
-        || lower.contains("policyassignment")
-        || lower.contains("policydefinition")
-        || lower.contains("policy identifiers")
-        || lower.contains("action '")
-}
-
 fn extract_error_detail(log_text: &str) -> Option<String> {
-    const BEGIN_PREFIX: &str = "--- FDAI_PRIVILEGED_HANDOFF_BEGIN (";
-    const END_MARKER: &str = "--- FDAI_PRIVILEGED_HANDOFF_END ---";
-    const MAX_LINES: usize = 4;
-
     let cleaned = strip_ansi_escapes(&redact_log_secrets(log_text));
-    let mut in_handoff = false;
-    let mut lines: Vec<&str> = Vec::new();
-    for line in cleaned.lines() {
-        let trimmed = line.trim();
-        if trimmed.starts_with(BEGIN_PREFIX) {
-            in_handoff = true;
-            continue;
-        }
-        if trimmed == END_MARKER || trimmed.starts_with("--- FDAI_PRIVILEGED_HANDOFF_END (") {
-            in_handoff = false;
-            continue;
-        }
-        if in_handoff || trimmed.is_empty() {
-            continue;
-        }
-        lines.push(trimmed);
-    }
-
-    let mut picked: Vec<String> = Vec::new();
-    let mut follow_left = 0usize;
-    for line in &lines {
-        let lower = line.to_ascii_lowercase();
-        let take = if is_primary_error_line(&lower) {
-            follow_left = 2;
-            true
-        } else if follow_left > 0 && is_error_context_line(&lower) {
-            follow_left -= 1;
-            true
-        } else {
-            follow_left = 0;
-            false
-        };
-        if take && !picked.iter().any(|p| p == *line) {
-            picked.push((*line).to_string());
-            if picked.len() >= MAX_LINES {
-                break;
-            }
-        }
-    }
-    if picked.is_empty() {
-        for line in lines.iter().rev() {
-            let lower = line.to_ascii_lowercase();
-            if !lower.contains("rbac verified:")
-                && (lower.starts_with("error:")
-                    || lower.contains("failed:")
-                    || lower.contains("denied"))
-                && !picked.iter().any(|p| p == *line)
-            {
-                picked.push((*line).to_string());
-                if picked.len() >= 2 {
-                    break;
-                }
-            }
-        }
-        picked.reverse();
-    }
-    if picked.is_empty() {
-        return None;
-    }
-    Some(truncate_head_utf8(&picked.join("\n"), MAX_ERROR_DETAIL_BYTES))
+    stages::extract_error_detail_from_cleaned(&cleaned)
+        .map(|s| truncate_head_utf8(&s, MAX_ERROR_DETAIL_BYTES))
 }
 
 fn simple_failure(
@@ -556,7 +446,26 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
             ..Default::default()
         };
     }
-    if lower.contains("authorizationfailed") || lower.contains("forbidden") {
+    let err_lower = error_detail
+        .as_deref()
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_else(|| lower.clone());
+    if let Some((cat, rem_en, rem_ko)) = stages::classify_console_ingress_ip_restriction(&err_lower)
+        .or_else(|| stages::classify_console_ingress_ip_restriction(&lower))
+    {
+        return simple_failure(cat, true, rem_en, rem_ko, error_detail, None);
+    }
+    if let Some((cat, rem_en, rem_ko)) = stages::classify_pending_delete_failure(&err_lower)
+        .or_else(|| stages::classify_pending_delete_failure(&lower))
+    {
+        return simple_failure(cat, true, rem_en, rem_ko, error_detail, None);
+    }
+    if let Some((cat, rem_en, rem_ko)) = stages::classify_transient_dns_failure(&err_lower)
+        .or_else(|| stages::classify_transient_dns_failure(&lower))
+    {
+        return simple_failure(cat, true, rem_en, rem_ko, error_detail, None);
+    }
+    if err_lower.contains("authorizationfailed") || err_lower.contains("forbidden") {
         return simple_failure(
             "rbac_denied",
             false,
@@ -592,7 +501,12 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
             None,
         );
     }
-    if lower.contains("az login") || lower.contains("aadsts") || lower.contains("token has expired") {
+    if let Some((cat, rem_en, rem_ko)) = stages::classify_db_readiness_or_migration_failure(&err_lower)
+        .or_else(|| stages::classify_db_readiness_or_migration_failure(&lower))
+    {
+        return simple_failure(cat, true, rem_en, rem_ko, error_detail, None);
+    }
+    if err_lower.contains("az login") || err_lower.contains("aadsts") || err_lower.contains("token has expired") {
         return simple_failure(
             "azure_auth_expired",
             true,
@@ -601,9 +515,6 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
             error_detail,
             None,
         );
-    }
-    if let Some((cat, rem_en, rem_ko)) = stages::classify_pending_delete_failure(&lower) {
-        return simple_failure(cat, true, rem_en, rem_ko, error_detail, None);
     }
     if lower.contains("password authentication failed") || lower.contains("postgresql migration failed") {
         return simple_failure(
@@ -614,9 +525,6 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
             error_detail,
             None,
         );
-    }
-    if let Some((cat, rem_en, rem_ko)) = stages::classify_db_readiness_or_migration_failure(&lower) {
-        return simple_failure(cat, true, rem_en, rem_ko, error_detail, None);
     }
     if lower.contains("fdai_immutable_drift")
         || lower.contains("cannot be converted to --network-mode")
@@ -654,12 +562,12 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
     if let Some((cat, rem_en, rem_ko)) = stages::classify_aca_managed_env_network_failure(&lower) {
         return simple_failure(cat, true, rem_en, rem_ko, error_detail, None);
     }
-    if lower.contains("privateendpoint")
-        || lower.contains("private-endpoint")
-        || lower.contains("privatedns")
-        || lower.contains("private-dns")
-        || lower.contains("privatelink.")
-        || lower.contains("internal-only")
+    if err_lower.contains("privateendpoint")
+        || err_lower.contains("private-endpoint")
+        || err_lower.contains("privatedns")
+        || err_lower.contains("private-dns")
+        || err_lower.contains("privatelink.")
+        || err_lower.contains("internal-only")
     {
         return simple_failure(
             "private_networking_error",
@@ -680,7 +588,7 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
             None,
         );
     }
-    if lower.contains("429") || lower.contains("too many requests") || lower.contains("temporarily unavailable") || lower.contains("timed out") {
+    if stages::has_http_429_throttling(&err_lower) || stages::has_http_429_throttling(&lower) {
         return simple_failure(
             "transient_network_or_throttling",
             true,
@@ -1141,21 +1049,6 @@ pub fn prepare_lifecycle_hub_exec_spec(
     })
 }
 
-fn is_sensitive_key(key_lower: &str) -> bool {
-    key_lower.contains("password")
-        || key_lower.contains("secret")
-        || key_lower.contains("token")
-        || key_lower.contains("accountkey")
-        || key_lower.contains("apikey")
-        || key_lower.contains("api_key")
-        || key_lower.contains("client_secret")
-        || key_lower.contains("clientsecret")
-        || (key_lower.contains("authorization")
-            && !key_lower.contains("authorizationfailed")
-            && !key_lower.contains("authorization_requestdenied")
-            && !key_lower.contains("authorizationerror"))
-}
-
 #[must_use]
 pub fn redact_log_secrets(raw: &str) -> String {
     let normalized = stages::normalize_terminal_output(raw);
@@ -1165,9 +1058,7 @@ pub fn redact_log_secrets(raw: &str) -> String {
         let tokens: Vec<&str> = line.split_whitespace().collect();
         let mut i = 0usize;
         while i < tokens.len() {
-            if i > 0 {
-                sanitized.push(' ');
-            }
+            if i > 0 { sanitized.push(' '); }
             let tok = tokens[i];
             let lower = tok.to_ascii_lowercase();
             if lower == "bearer" && i + 1 < tokens.len() {
@@ -1175,39 +1066,21 @@ pub fn redact_log_secrets(raw: &str) -> String {
                 i += 2;
                 continue;
             }
-            if lower.contains("sig=") && (lower.starts_with("http://") || lower.starts_with("https://")) {
-                if let Some(q_idx) = tok.find('?') {
-                    sanitized.push_str(&tok[..q_idx]);
-                    sanitized.push_str("?[REDACTED]");
-                } else {
-                    sanitized.push_str("[REDACTED]");
-                }
+            let embedded = stages::redact_embedded_token_secrets(tok);
+            if embedded != tok {
+                sanitized.push_str(&embedded);
                 i += 1;
                 continue;
             }
-            if let Some(eq_idx) = tok.find('=') {
-                let key_lower = tok[..eq_idx].to_ascii_lowercase();
-                if is_sensitive_key(&key_lower) {
-                    sanitized.push_str(&tok[..=eq_idx]);
-                    sanitized.push_str("[REDACTED]");
-                    i += 1;
-                    continue;
-                }
-            }
             if let Some(col_idx) = tok.find(':') {
-                let key_lower = tok[..col_idx]
-                    .trim_matches(|c: char| matches!(c, '"' | '\'' | '{' | ','))
-                    .to_ascii_lowercase();
-                if is_sensitive_key(&key_lower) {
+                if stages::is_sensitive_log_key(&tok[..col_idx].to_ascii_lowercase()) {
                     if col_idx + 1 < tok.len() {
                         sanitized.push_str(&tok[..=col_idx]);
                         sanitized.push_str("\"[REDACTED]\"");
                         i += 1;
                     } else if i + 1 < tokens.len() {
-                        let next_lower = tokens[i + 1].to_ascii_lowercase();
-                        if matches!(next_lower.as_str(), "bearer" | "basic" | "token")
-                            && i + 2 < tokens.len()
-                        {
+                        let next_low = tokens[i + 1].to_ascii_lowercase();
+                        if matches!(next_low.as_str(), "bearer" | "basic" | "token") && i + 2 < tokens.len() {
                             sanitized.push_str(tok);
                             sanitized.push(' ');
                             sanitized.push_str(tokens[i + 1]);
@@ -1225,18 +1098,12 @@ pub fn redact_log_secrets(raw: &str) -> String {
                     continue;
                 }
             }
-            if lower.starts_with("postgres://") || lower.starts_with("postgresql://") {
-                sanitized.push_str("postgresql://[REDACTED]");
-                i += 1;
-                continue;
-            }
             sanitized.push_str(tok);
             i += 1;
         }
         out_lines.push(sanitized);
     }
-    let joined = out_lines.join("\n");
-    truncate_tail_utf8(&joined, MAX_EXEC_LOG_TAIL_BYTES)
+    truncate_tail_utf8(&out_lines.join("\n"), MAX_EXEC_LOG_TAIL_BYTES)
 }
 
 fn truncate_tail_utf8(s: &str, max_bytes: usize) -> String {
@@ -1880,7 +1747,8 @@ mod tests {
              Forbidden by subscription policy"
         );
         assert_eq!(policy_err.category, "azure_policy_denied");
-        assert!(!policy_err.retryable);
+        assert!(policy_err.retryable);
+        assert_eq!(policy_err.recommended_network_mode.as_deref(), Some("private-backends"));
         assert!(!policy_err.is_handoff);
         assert!(policy_err.remediation_ko.contains("Azure Policy"));
         let policy_detail = policy_err.error_detail.as_deref().unwrap_or("");

@@ -679,7 +679,8 @@ fn enterprise_azure_policy_hardening_guards_and_classifiers() {
         "ERROR: (RequestDisallowedByPolicy) publicNetworkAccess must be Disabled",
     );
     assert_eq!(pna_denial.category, "azure_policy_denied");
-    assert!(!pna_denial.retryable);
+    assert!(pna_denial.retryable);
+    assert_eq!(pna_denial.recommended_network_mode.as_deref(), Some("private-backends"));
     assert!(pna_denial.remediation.contains("private-backends"));
 
     let nsg_denial = crate::hub_bootstrap_exec::classify_bootstrap_failure(
@@ -896,7 +897,7 @@ fn embedded_deploy_script_hardens_self_hosted_postgres_readiness_delete_and_pass
     let script = crate::hub_bootstrap_exec::EMBEDDED_DEPLOY_SCRIPT;
     assert!(
         script.contains("FailedIdentityOperation|pending delete operation")
-            && script.contains("while [[ \"$_del_wait\" -lt 18 ]]"),
+            && script.contains("while [[ \"$_del_wait\" -lt 30 ]]"),
         "deploy-console-azure.sh must wait for failed Container App deletion and retry pending-delete MSI conflicts"
     );
     assert!(

@@ -394,7 +394,7 @@ resource_has_required_tags() {
   for pair in "${RESOURCE_TAGS[@]}"; do
     k="${pair%%=*}"
     v="${pair#*=}"
-    actual="$(printf '%s' "${existing_tags_json:-{\}}" | jq -r --arg k "$k" '.[$k] // empty' 2>/dev/null || true)"
+    actual="$(printf '%s' "${existing_tags_json:-"{}"}" | jq -r --arg k "$k" '.[$k] // empty' 2>/dev/null || true)"
     if [[ "$actual" != "$v" ]]; then
       STAGE_DRIFT_REASON="missing or mismatched tag '${k}'"
       return 1
@@ -411,16 +411,30 @@ cleanup_failed_containerapp() {
   local app_name="$1"
   local prov
   prov="$(az containerapp show -g "$RG" -n "$app_name" --query properties.provisioningState -o tsv 2>/dev/null || true)"
-  if [[ "$prov" == "Failed" ]]; then
-    echo "[deploy-console-azure] Repair: Container App '${app_name}' is in Failed provisioningState; deleting broken shell before clean recreate..."
+  if [[ "$prov" == "Deleting" || "$prov" == "InProgress" || "$prov" == "Updating" ]]; then
+    echo "[deploy-console-azure] Waiting for Container App '${app_name}' (provisioningState=${prov}) to settle..."
+    local _settle=0
+    while [[ "$_settle" -lt 30 ]]; do
+      prov="$(az containerapp show -g "$RG" -n "$app_name" --query properties.provisioningState -o tsv 2>/dev/null || true)"
+      [[ -z "$prov" || "$prov" == "Succeeded" || "$prov" == "Failed" || "$prov" == "Canceled" ]] && break
+      sleep 5
+      _settle=$((_settle + 1))
+    done
+  fi
+  if [[ "$prov" == "Failed" || "$prov" == "Canceled" ]]; then
+    echo "[deploy-console-azure] Repair: Container App '${app_name}' is in ${prov} provisioningState; deleting broken shell before clean recreate..."
     az containerapp delete -g "$RG" -n "$app_name" --yes -o none 2>/dev/null || true
     local _del_wait=0
-    while [[ "$_del_wait" -lt 18 ]] && az containerapp show -g "$RG" -n "$app_name" --query id -o tsv </dev/null >/dev/null 2>&1; do
+    while [[ "$_del_wait" -lt 30 ]] && az containerapp show -g "$RG" -n "$app_name" --query id -o tsv </dev/null >/dev/null 2>&1; do
       sleep 5
       _del_wait=$((_del_wait + 1))
     done
+    if az containerapp show -g "$RG" -n "$app_name" --query id -o tsv </dev/null >/dev/null 2>&1; then
+      echo "ERROR: Container App '${app_name}' is still deleting after 150s; wait 30-60s and resume." >&2
+      return 1
+    fi
     # Allow Azure Managed Identity plane to finalize async deletion before recreate.
-    sleep 5
+    sleep 15
     return 0
   fi
   return 1
@@ -429,7 +443,7 @@ cleanup_failed_containerapp() {
 put_aca_resource_with_acr_retry() {
   local uri="$1" body_file="$2" label="$3"
   local attempt err_out rc wait_s
-  for attempt in 1 2 3 4 5; do
+  for attempt in 1 2 3 4 5 6 7; do
     set +e
     err_out="$(az rest --method PUT --uri "$uri" --headers "Content-Type=application/json" --body "@${body_file}" -o none 2>&1)"
     rc=$?
@@ -437,9 +451,10 @@ put_aca_resource_with_acr_retry() {
     if [[ "$rc" -eq 0 ]]; then
       return 0
     fi
-    if [[ "$attempt" -lt 5 ]] && grep -Eiq 'unable to pull image|UNAUTHORIZED|AcrPull|InvalidParameterValueInContainerTemplate|FailedIdentityOperation|pending delete operation' <<<"$err_out"; then
+    if [[ "$attempt" -lt 7 ]] && grep -Eiq 'unable to pull image|UNAUTHORIZED|AcrPull|InvalidParameterValueInContainerTemplate|no such host|failed to resolve registry|dial tcp: lookup|FailedIdentityOperation|pending delete operation|already exists|ProvisioningInProgress|InProgress' <<<"$err_out"; then
       wait_s=$((attempt * 15))
-      echo "[deploy-console-azure] Transient ACA create/update failure for ${label} (attempt ${attempt}/5; Private ACR DNS/RBAC or pending delete may still be settling) - retrying in ${wait_s}s..." >&2
+      [[ "$wait_s" -gt 45 ]] && wait_s=45
+      echo "[deploy-console-azure] Transient ACA create/update failure for ${label} (attempt ${attempt}/7; Private ACR DNS/RBAC or pending delete may still be settling) - retrying in ${wait_s}s..." >&2
       sleep "$wait_s"
       continue
     fi
@@ -578,6 +593,15 @@ temporarily_allow_acr_public_for_ops() {
   # so strict Azure Policy denying publicNetworkAccess=Enabled is never violated.
   if az acr repository list -n "$ACR_NAME" -o none </dev/null >/dev/null 2>&1; then
     ACR_DATA_PLANE_UNREACHABLE=0
+    if [[ "${NETWORK_MODE:-public}" != "public" ]]; then
+      local _cur_pna_open
+      _cur_pna_open="$(az acr show -g "$ACR_RG" -n "$ACR_NAME" --query publicNetworkAccess -o tsv </dev/null 2>/dev/null || echo Enabled)"
+      if [[ "${_cur_pna_open,,}" != "disabled" ]]; then
+        RESTORE_ACR_PRIVATE_ON_EXIT=1
+        RESTORE_ACR_RG="$ACR_RG"
+        RESTORE_ACR_NAME="$ACR_NAME"
+      fi
+    fi
     return 0
   fi
   local cur_pub
@@ -606,6 +630,8 @@ temporarily_allow_acr_public_for_ops() {
       sleep 3
     done
     ACR_DATA_PLANE_UNREACHABLE=1
+  else
+    ACR_DATA_PLANE_UNREACHABLE=1
   fi
 }
 
@@ -620,7 +646,7 @@ validate_entra_client_secret() {
     --data-urlencode "client_secret=${secret_val}" \
     --data-urlencode "scope=api://${app_id}/.default" 2>/dev/null || true)"
   if [[ -z "$resp" ]]; then
-    return 0
+    return 2
   fi
   if [[ "$resp" == *"AADSTS7000215"* || "$resp" == *"AADSTS7000222"* || "$resp" == *"\"invalid_client\""* ]]; then
     return 1
@@ -1321,6 +1347,10 @@ validate_console_allowed_cidrs() {
     mask=$(( (0xFFFFFFFF << (32 - 10#$prefix)) & 0xFFFFFFFF ))
     if (( (val & mask) != val )); then
       echo "ERROR: --console-allowed-cidrs entry '${item}' has host bits set; use the canonical network address" >&2
+      exit 2
+    fi
+    if (( 10#$o1 == 0 || 10#$o1 == 10 || 10#$o1 == 127 || (10#$o1 == 100 && 10#$o2 >= 64 && 10#$o2 <= 127) || (10#$o1 == 169 && 10#$o2 == 254) || (10#$o1 == 172 && 10#$o2 >= 16 && 10#$o2 <= 31) || (10#$o1 == 192 && 10#$o2 == 168) || 10#$o1 >= 224 )); then
+      echo "ERROR: --console-allowed-cidrs entry '${item}' must be a public IPv4 CIDR (private/VNet CIDRs like 10.x, 172.16-31.x, 192.168.x lock out external browsers with HTTP 403 RBAC: access denied)" >&2
       exit 2
     fi
   done
@@ -2348,6 +2378,10 @@ else
     if ! az extension show --name containerapp >/dev/null 2>&1; then
       echo "[deploy-console-azure] Installing Azure CLI 'containerapp' extension (non-interactive)..."
       az extension add --name containerapp --upgrade --only-show-errors >/dev/null 2>&1 || true
+      if ! az extension show --name containerapp >/dev/null 2>&1; then
+        echo "ERROR: Failed to install required Azure CLI 'containerapp' extension. Install it with 'az extension add --name containerapp' and resume." >&2
+        exit 1
+      fi
     fi
   fi
   MISSING_PROVIDERS=()
@@ -2635,6 +2669,7 @@ ensure_subnet_nsg_id() {
 ensure_private_endpoint_and_dns() {
   local zone_name="$1" group_id="$2" target_id="$3" pe_name="$4" psc_name="$5" dns_link_name="$6" vnet_name="$7" pe_subnet="$8"
   local dns_rg="$RG"
+  _LAST_PE_DNS_MUTATED=0
   if [[ "$PRIVATE_DNS_MODE" == "existing" ]]; then
     dns_rg="$PRIVATE_DNS_RG"
     if ! az network private-dns zone show -g "$dns_rg" -n "$zone_name" >/dev/null 2>&1; then
@@ -2645,43 +2680,14 @@ ensure_private_endpoint_and_dns() {
     if ! az network private-dns zone show -g "$dns_rg" -n "$zone_name" >/dev/null 2>&1; then
       az_tag_args_for_component "private-dns"
       az network private-dns zone create -g "$dns_rg" -n "$zone_name" "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" -o none
+      _LAST_PE_DNS_MUTATED=1
     fi
   fi
-  local vnet_id existing_linked_vnet effective_link_name
+  local vnet_id vnet_custom_dns existing_linked_vnet effective_link_name
   vnet_id="$(az network vnet show -g "$RG" -n "$vnet_name" --query id -o tsv)"
-  if [[ "$PRIVATE_DNS_MODE" == "existing" && "${SKIP_DNS_VNET_LINK:-0}" == "1" ]]; then
-    echo "[deploy-console-azure] Skipping Private DNS VNet link on '${zone_name}' (--skip-dns-vnet-link enabled for Hub/Custom DNS)."
-  else
-    existing_linked_vnet="$(az network private-dns link vnet list -g "$dns_rg" -z "$zone_name" --query "[].virtualNetwork.id" -o tsv 2>/dev/null | grep -Fxi "$vnet_id" | head -n 1 || true)"
-    if [[ -z "$existing_linked_vnet" ]]; then
-      effective_link_name="$dns_link_name"
-      if az network private-dns link vnet show -g "$dns_rg" -z "$zone_name" -n "$effective_link_name" >/dev/null 2>&1; then
-        effective_link_name="${dns_link_name:0:71}-${SUB_HASH}"
-      fi
-      az_tag_args_for_component "private-dns"
-      local _link_err="" _link_rc=0
-      set +e
-      _link_err="$(az network private-dns link vnet create -g "$dns_rg" -z "$zone_name" \
-        -n "$effective_link_name" --virtual-network "$vnet_id" --registration-enabled false "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" -o none 2>&1)"
-      _link_rc=$?
-      set -e
-      if [[ "$_link_rc" -ne 0 ]]; then
-        if [[ "$PRIVATE_DNS_MODE" == "existing" ]]; then
-          local _dns_tags_frag
-          _dns_tags_frag="$(format_az_tags_cli_fragment)"
-          {
-            echo "ERROR: failed to link VNet '${vnet_name}' to existing Private DNS Zone '${zone_name}' in RG '${dns_rg}': ${_link_err}"
-            echo "--- FDAI_PRIVILEGED_HANDOFF_BEGIN (azure_dns_admin) ---"
-            echo "# Run as Private DNS Zone Contributor on resource group '${dns_rg}' (or re-run with --skip-dns-vnet-link if Hub/Custom DNS resolves this zone):"
-            echo "az network private-dns link vnet create -g \"${dns_rg}\" -z \"${zone_name}\" -n \"${effective_link_name}\" --virtual-network \"${vnet_id}\" --registration-enabled false${_dns_tags_frag}"
-            echo "--- FDAI_PRIVILEGED_HANDOFF_END (azure_dns_admin) ---"
-          } >&2
-          exit 1
-        fi
-        echo "ERROR: failed to create Private DNS VNet link '${effective_link_name}' on '${zone_name}': ${_link_err}" >&2
-        exit 1
-      fi
-    fi
+  vnet_custom_dns="$(az network vnet show -g "$RG" -n "$vnet_name" --query "join(',', dhcpOptions.dnsServers || \`[]\`)" -o tsv 2>/dev/null || true)"
+  if [[ -n "$vnet_custom_dns" && "$PRIVATE_DNS_MODE" == "auto" ]]; then
+    echo "[deploy-console-azure] WARN: VNet '${vnet_name}' uses custom DNS servers (${vnet_custom_dns}); ensure those DNS servers forward '${zone_name}' to Azure DNS (168.63.129.16) or container image pulls/DB connections may fail with 'no such host'." >&2
   fi
   if az network private-endpoint show -g "$RG" -n "$pe_name" >/dev/null 2>&1; then
     local existing_pe_json existing_pe_prov existing_pe_target existing_pe_group
@@ -2692,9 +2698,11 @@ ensure_private_endpoint_and_dns() {
     if [[ "$existing_pe_prov" == "Failed" ]]; then
       echo "[deploy-console-azure] Repair: recreating Private Endpoint '${pe_name}' stuck in Failed provisioningState..."
       az network private-endpoint delete -g "$RG" -n "$pe_name" -o none
+      _LAST_PE_DNS_MUTATED=1
     elif [[ -n "$existing_pe_target" && "${existing_pe_target,,}" != "${target_id,,}" ]] || [[ -n "$existing_pe_group" && "${existing_pe_group,,}" != "${group_id,,}" ]]; then
       echo "[deploy-console-azure] Repair: recreating Private Endpoint '${pe_name}' (target/group changed from ${existing_pe_target##*/}:${existing_pe_group} to ${target_id##*/}:${group_id})..."
       az network private-endpoint delete -g "$RG" -n "$pe_name" -o none
+      _LAST_PE_DNS_MUTATED=1
     fi
   fi
   if ! az network private-endpoint show -g "$RG" -n "$pe_name" >/dev/null 2>&1; then
@@ -2703,17 +2711,18 @@ ensure_private_endpoint_and_dns() {
       --vnet-name "$vnet_name" --subnet "$pe_subnet" \
       --private-connection-resource-id "$target_id" \
       --group-id "$group_id" --connection-name "$psc_name" "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" -o none
+    _LAST_PE_DNS_MUTATED=1
   fi
-  local zone_id existing_dzg_id existing_dzg_zone dzg_created=0
+  local zone_id dzg_list_json matching_dzg existing_default_dzg
   zone_id="$(az network private-dns zone show -g "$dns_rg" -n "$zone_name" --query id -o tsv)"
-  existing_dzg_id="$(az network private-endpoint dns-zone-group list -g "$RG" --endpoint-name "$pe_name" --query "[?name=='default'].id | [0]" -o tsv 2>/dev/null || true)"
-  existing_dzg_zone="$(az network private-endpoint dns-zone-group list -g "$RG" --endpoint-name "$pe_name" --query "[?name=='default'].privateDnsZoneConfigs[0].privateDnsZoneId | [0]" -o tsv 2>/dev/null || true)"
-  if [[ -n "$existing_dzg_id" && "${existing_dzg_zone,,}" != "${zone_id,,}" ]]; then
-    echo "[deploy-console-azure] Repair: recreating DNS zone group 'default' on Private Endpoint '${pe_name}' (zone mismatch)..."
-    az network private-endpoint dns-zone-group delete -g "$RG" --endpoint-name "$pe_name" -n default -o none 2>/dev/null || true
-    existing_dzg_id=""
-  fi
-  if [[ -z "$existing_dzg_id" ]]; then
+  dzg_list_json="$(az network private-endpoint dns-zone-group list -g "$RG" --endpoint-name "$pe_name" -o json 2>/dev/null || echo '[]')"
+  matching_dzg="$(printf '%s' "$dzg_list_json" | jq -r --arg z "${zone_id,,}" '[.[] | select((.privateDnsZoneConfigs // []) | any((.privateDnsZoneId // "" | ascii_downcase) == $z))] | .[0].id // empty' 2>/dev/null || true)"
+  if [[ -z "$matching_dzg" ]]; then
+    existing_default_dzg="$(printf '%s' "$dzg_list_json" | jq -r '.[] | select(.name=="default") | .id // empty' 2>/dev/null | head -n 1 || true)"
+    if [[ -n "$existing_default_dzg" ]]; then
+      echo "[deploy-console-azure] Repair: recreating DNS zone group 'default' on Private Endpoint '${pe_name}' (zone mismatch)..."
+      az network private-endpoint dns-zone-group delete -g "$RG" --endpoint-name "$pe_name" -n default -o none 2>/dev/null || true
+    fi
     local _dzg_err="" _dzg_rc=0
     set +e
     _dzg_err="$(az network private-endpoint dns-zone-group create -g "$RG" --endpoint-name "$pe_name" \
@@ -2734,25 +2743,77 @@ ensure_private_endpoint_and_dns() {
       echo "ERROR: failed to create DNS zone group on Private Endpoint '${pe_name}': ${_dzg_err}" >&2
       exit 1
     fi
-    dzg_created=1
+    _LAST_PE_DNS_MUTATED=1
   fi
-  if [[ "$dzg_created" -eq 1 ]]; then
-    for _ in $(seq 1 10); do
-      local rec_cnt
-      rec_cnt="$(az network private-dns record-set a list -g "$dns_rg" -z "$zone_name" --query 'length(@)' -o tsv 2>/dev/null || echo 0)"
-      if [[ "${rec_cnt:-0}" =~ ^[1-9][0-9]*$ ]]; then
-        sleep 10
+  # Wait for PE provisioning and its specific Private DNS A records BEFORE linking the VNet
+  # so the VNet never sees an empty zone and negatively caches NXDOMAIN.
+  local pe_state=""
+  for _ in $(seq 1 15); do
+    pe_state="$(az network private-endpoint show -g "$RG" -n "$pe_name" --query provisioningState -o tsv 2>/dev/null || true)"
+    [[ "$pe_state" == "Succeeded" ]] && break
+    sleep 3
+  done
+  local expected_records_json expected_cnt matched_cnt
+  expected_records_json="$(az network private-endpoint show -g "$RG" -n "$pe_name" --query "customDnsConfigs[].fqdn" -o json 2>/dev/null || echo '[]')"
+  expected_cnt="$(printf '%s' "$expected_records_json" | jq -r 'length' 2>/dev/null || echo 0)"
+  if [[ "${expected_cnt:-0}" =~ ^[1-9][0-9]*$ ]]; then
+    for _ in $(seq 1 15); do
+      local zone_a_json
+      zone_a_json="$(az network private-dns record-set a list -g "$dns_rg" -z "$zone_name" --query "[].name" -o json 2>/dev/null || echo '[]')"
+      matched_cnt="$(jq -rn --argjson exp "$expected_records_json" --argjson actual "$zone_a_json" '
+        ($actual | map(ascii_downcase)) as $a
+        | [$exp[] | ascii_downcase | split(".")[0] | select(. as $n | $a | index($n) != null)] | length
+      ' 2>/dev/null || echo 0)"
+      if [[ "${matched_cnt:-0}" -ge "$expected_cnt" ]]; then
         break
       fi
       sleep 3
     done
   fi
-  for _ in $(seq 1 10); do
-    local pe_state
-    pe_state="$(az network private-endpoint show -g "$RG" -n "$pe_name" --query provisioningState -o tsv 2>/dev/null || true)"
-    [[ "$pe_state" == "Succeeded" ]] && break
-    sleep 3
-  done
+  if [[ "$PRIVATE_DNS_MODE" == "existing" && "${SKIP_DNS_VNET_LINK:-0}" == "1" ]]; then
+    echo "[deploy-console-azure] Skipping Private DNS VNet link on '${zone_name}' (--skip-dns-vnet-link enabled for Hub/Custom DNS)."
+  else
+    existing_linked_vnet="$(az network private-dns link vnet list -g "$dns_rg" -z "$zone_name" --query "[].virtualNetwork.id" -o tsv 2>/dev/null | grep -Fxi "$vnet_id" | head -n 1 || true)"
+    if [[ -z "$existing_linked_vnet" ]]; then
+      effective_link_name="$dns_link_name"
+      if az network private-dns link vnet show -g "$dns_rg" -z "$zone_name" -n "$effective_link_name" >/dev/null 2>&1; then
+        effective_link_name="${dns_link_name:0:71}-${SUB_HASH}"
+      fi
+      az_tag_args_for_component "private-dns"
+      local _link_err="" _link_rc=0
+      set +e
+      _link_err="$(az network private-dns link vnet create -g "$dns_rg" -z "$zone_name" \
+        -n "$effective_link_name" --virtual-network "$vnet_id" --registration-enabled false "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" -o none 2>&1)"
+      _link_rc=$?
+      set -e
+      if [[ "$_link_rc" -ne 0 ]]; then
+        if [[ "$PRIVATE_DNS_MODE" == "existing" ]]; then
+          local _dns_aaz_tags
+          _dns_aaz_tags="$(az_tags_json_for_component "private-dns")"
+          {
+            echo "ERROR: failed to link VNet '${vnet_name}' to existing Private DNS Zone '${zone_name}' in RG '${dns_rg}': ${_link_err}"
+            echo "--- FDAI_PRIVILEGED_HANDOFF_BEGIN (azure_dns_admin) ---"
+            echo "# Run as Private DNS Zone Contributor on resource group '${dns_rg}' (or re-run with --skip-dns-vnet-link if Hub/Custom DNS resolves this zone):"
+            echo "az network private-dns link vnet create -g \"${dns_rg}\" -z \"${zone_name}\" -n \"${effective_link_name}\" --virtual-network \"${vnet_id}\" --registration-enabled false --tags '${_dns_aaz_tags}'"
+            echo "--- FDAI_PRIVILEGED_HANDOFF_END (azure_dns_admin) ---"
+          } >&2
+          exit 1
+        fi
+        echo "ERROR: failed to create Private DNS VNet link '${effective_link_name}' on '${zone_name}': ${_link_err}" >&2
+        exit 1
+      fi
+      _LAST_PE_DNS_MUTATED=1
+      for _ in $(seq 1 10); do
+        local _lstate
+        _lstate="$(az network private-dns link vnet show -g "$dns_rg" -z "$zone_name" -n "$effective_link_name" --query virtualNetworkLinkState -o tsv 2>/dev/null || true)"
+        [[ "$_lstate" == "Completed" ]] && break
+        sleep 3
+      done
+    fi
+  fi
+  if [[ "$_LAST_PE_DNS_MUTATED" -eq 1 ]]; then
+    sleep 10
+  fi
 }
 
 lock_acr_private_endpoint() {
@@ -2766,6 +2827,9 @@ lock_acr_private_endpoint() {
   if [[ "${cur_pna,,}" != "disabled" ]]; then
     az acr update -g "$ACR_RG" -n "$ACR_NAME" --public-network-enabled false --allow-trusted-services true -o none
     echo "[deploy-console-azure] Waiting 15s for Private ACR endpoint/DNS propagation..."
+    sleep 15
+  elif [[ "${_LAST_PE_DNS_MUTATED:-0}" -eq 1 ]]; then
+    echo "[deploy-console-azure] Waiting 15s for newly bound Private ACR DNS propagation..."
     sleep 15
   fi
   RESTORE_ACR_PRIVATE_ON_EXIT=0
@@ -3081,7 +3145,13 @@ print_azure_rbac_handoff() {
     echo "az account show --query \"{user:user.name,subscription:id}\" -o table"
     echo "az account set --subscription \"${SUB_ID}\""
     echo "az role assignment create --assignee-object-id \"${UAMI_CONSOLE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"AcrPull\" --scope \"${ACR_ID}\""
+    if [[ -n "${UAMI_OPERATOR_PRINCIPAL:-}" ]]; then
+      echo "az role assignment create --assignee-object-id \"${UAMI_OPERATOR_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"AcrPull\" --scope \"${ACR_ID}\""
+    fi
     echo "az role assignment create --assignee-object-id \"${UAMI_CORE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"AcrPull\" --scope \"${ACR_ID}\""
+    if [[ "${WITH_LIFECYCLE_AGENT:-0}" -eq 1 && -n "${UAMI_AGENT_PRINCIPAL:-}" && "${UAMI_AGENT_PRINCIPAL}" != "${UAMI_CORE_PRINCIPAL}" ]]; then
+      echo "az role assignment create --assignee-object-id \"${UAMI_AGENT_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"AcrPull\" --scope \"${ACR_ID}\""
+    fi
     echo "az role assignment create --assignee-object-id \"${UAMI_CORE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Reader\" --scope \"/subscriptions/${SUB_ID}\""
     if [[ -n "${OAI_ID:-}" && "${OAI_EXPLICIT:-0}" -eq 1 ]]; then
       echo "az role assignment create --assignee-object-id \"${UAMI_CONSOLE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Cognitive Services OpenAI User\" --scope \"${OAI_ID}\""
@@ -3135,7 +3205,7 @@ has_role_assignment_with_rg_fallback() {
       --role "$role_name" \
       --scope "/subscriptions/${SUB_ID}/resourceGroups/${RG}" \
       --include-inherited \
-      --query "[0].id" -o tsv 2>/dev/null | grep -q '/roleAssignments/'; then
+      --query "[?scope=='/subscriptions/${SUB_ID}'].id | [0]" -o tsv 2>/dev/null | grep -q '/roleAssignments/'; then
       return 0
     fi
   fi
@@ -3947,10 +4017,13 @@ patch_entra_app() {
   TEMP_FILES+=("$entra_patch" "$entra_preauth")
   # Step 1: persist identifierUris, oauth2PermissionScopes, appRoles, and redirectUris
   # before referencing SCOPE_ID in preAuthorizedApplications (Graph rejects both in one PATCH).
+  local merged_redirects_json existing_redirects_json
+  existing_redirects_json="$(az ad app show --id "$APP_ID" --query 'web.redirectUris' -o json 2>/dev/null || echo '[]')"
+  merged_redirects_json="$(jq -cn --argjson ex "${existing_redirects_json:-[]}" --argjson add "${redirects_json:-[]}" '(($ex // []) + ($add // [])) | unique')"
   cat > "$entra_patch" <<ENTRA_EOF
 {
   "identifierUris": ["api://${APP_ID}"],
-  "web": { "redirectUris": ${redirects_json} },
+  "web": { "redirectUris": ${merged_redirects_json} },
   "api": {
     "requestedAccessTokenVersion": 2,
     "oauth2PermissionScopes": [{
@@ -4121,6 +4194,7 @@ az rest --method POST --uri "https://graph.microsoft.com/v1.0/servicePrincipals/
 ENTRA_APPROLE_FALLBACK_EOF
     exit 1
   fi
+  ENTRA_OWNER_ROLE_ASSIGNED=1
   echo "[deploy-console-azure] Entra Owner appRole assignment verified (app=${ENTRA_APP_NAME}, appId=${APP_ID})"
 }
 
@@ -4194,8 +4268,8 @@ if [[ "$RUNTIME" == "aca" ]]; then
       if [[ "$NETWORK_MODE" == "full-private" && "${_ENV_INTERNAL,,}" != "true" ]]; then
         fail_immutable_drift "ACA Environment '${ENV_NAME}'" "is public (internal=false) and cannot be converted to --network-mode full-private in place; use a new environment name or resource group"
       fi
-      if [[ "$NETWORK_MODE" == "public" && "${_ENV_INTERNAL,,}" == "true" ]]; then
-        fail_immutable_drift "ACA Environment '${ENV_NAME}'" "is internal-only (internal=true) and cannot be converted to --network-mode public in place; use a new environment name or resource group"
+      if [[ "$NETWORK_MODE" != "full-private" && "${_ENV_INTERNAL,,}" == "true" ]]; then
+        fail_immutable_drift "ACA Environment '${ENV_NAME}'" "is internal-only (internal=true) and cannot be converted to --network-mode ${NETWORK_MODE} in place; use a new environment name or resource group"
       fi
       if [[ "$NEED_ACA_VNET" == "1" && -z "$_ENV_SUBNET_CUR" ]]; then
         fail_immutable_drift "ACA Environment '${ENV_NAME}'" "was created without VNet integration and cannot be attached to a VNet in place for ${NETWORK_MODE}/NFS mode; use a new environment name or resource group"
@@ -4216,7 +4290,13 @@ if [[ "$RUNTIME" == "aca" ]]; then
         fail_immutable_drift "Storage Account '${_SA_CHECK_NAME}'" "exists in region '${_SA_LOC}', expected '${REGION}'"
       fi
       if [[ "$NEED_ACA_NFS" == "1" && "$_SA_KIND" != "FileStorage" ]]; then
-        fail_immutable_drift "Storage Account '${_SA_CHECK_NAME}'" "has kind '${_SA_KIND}', expected 'FileStorage' for NFSv4.1; cannot change kind in place"
+        if [[ "$_SA_KIND" == "StorageV2" ]]; then
+          echo "[deploy-console-azure] Reusing existing StorageV2 account '${_SA_CHECK_NAME}' (likely from prior HTTPS-only policy fallback); switching STORAGE_TYPE to AzureFile." >&2
+          STORAGE_TYPE="AzureFile"
+          NEED_ACA_NFS=0
+        else
+          fail_immutable_drift "Storage Account '${_SA_CHECK_NAME}'" "has kind '${_SA_KIND}', expected 'FileStorage' for NFSv4.1; cannot change kind in place"
+        fi
       fi
     fi
   fi
@@ -4504,6 +4584,9 @@ if [[ "$RUNTIME" == "aca" ]]; then
   fi
   ENV_ID="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query id -o tsv)"
   ENV_DEFAULT_DOMAIN="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query properties.defaultDomain -o tsv 2>/dev/null || true)"
+  if [[ -z "${APPI_CONN_STR:-}" && -n "${APPI_NAME:-}" ]]; then
+    APPI_CONN_STR="$(az monitor app-insights component show -g "$RG" --app "$APPI_NAME" --query connectionString -o tsv 2>/dev/null || true)"
+  fi
   if [[ "$NETWORK_MODE" == "full-private" && -n "$ENV_DEFAULT_DOMAIN" ]]; then
     ENV_STATIC_IP="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query properties.staticIp -o tsv 2>/dev/null || true)"
     if [[ -n "$ENV_STATIC_IP" ]]; then
@@ -4583,7 +4666,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
       unset EXISTING_PG_PW
       echo "[deploy-console-azure] Reusing existing ${CA_POSTGRES_NAME} password secret for idempotent rerun."
     else
-      PG_PW="$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | head -c 24)"
+      PG_PW="Fd$(openssl rand -hex 10)9A"
     fi
     STORAGE_MOUNTED=0
     MOUNT_TYPE=""
@@ -4775,8 +4858,8 @@ if [[ "$RUNTIME" == "aca" ]]; then
       if [[ "$PG_PROV" == "Succeeded" && "$PG_READY_OK" -eq 1 ]]; then
         break
       fi
-      if [[ "$PG_PROV" == "Failed" && "$_pg_attempt" -eq 1 ]]; then
-        echo "[deploy-console-azure] Self-hosted PostgreSQL '${CA_POSTGRES_NAME}' entered Failed provisioningState (likely transient Private ACR DNS/RBAC propagation) - cleaning up and retrying in 20s..." >&2
+      if [[ ( "$PG_PROV" == "Failed" || "$PG_REV_RUN" == "Failed" || "$PG_READY_OK" -ne 1 ) && "$_pg_attempt" -eq 1 ]]; then
+        echo "[deploy-console-azure] Self-hosted PostgreSQL '${CA_POSTGRES_NAME}' did not reach ready state (prov=${PG_PROV:-unknown}, rev=${PG_REV_RUN:-unknown}; likely transient Private ACR DNS/RBAC propagation) - cleaning up and retrying in 20s..." >&2
         cleanup_failed_containerapp "$CA_POSTGRES_NAME" || true
         sleep 20
       else
@@ -4800,8 +4883,10 @@ if [[ "$RUNTIME" == "aca" ]]; then
 
   _MIG_DIGEST="$(compute_migrations_digest)"
   _ACA_MIG_SKIPPED=0
-  if can_auto_skip_stage && [[ "$DEFER_PRIVATE_PG_MIGRATION" != "1" && "$DEFER_PUBLIC_PG_MIGRATION" != "1" ]]; then
-    if has_migrations_verified_tag "$_MIG_DIGEST" \
+  if can_auto_skip_stage && [[ "$EPHEMERAL_DB" != "1" && "$DEFER_PRIVATE_PG_MIGRATION" != "1" && "$DEFER_PUBLIC_PG_MIGRATION" != "1" ]]; then
+    if [[ "$DATABASE_MODE" == "self-hosted" && "$_ACA_INFRA_EXISTED_BEFORE" -eq 0 ]]; then
+      _ACA_MIG_SKIPPED=0
+    elif has_migrations_verified_tag "$_MIG_DIGEST" \
       || { should_skip_stage db_migrations && [[ "$_DB_PREEXISTED" -eq 1 ]]; }; then
       _ACA_MIG_SKIPPED=1
     fi
@@ -4823,6 +4908,13 @@ if [[ "$RUNTIME" == "aca" ]]; then
   dump_aca_migration_job_logs() {
     local exec_name="${1//[^a-zA-Z0-9_-]/}"
     [[ -n "$exec_name" ]] || return 0
+    local direct_logs=""
+    direct_logs="$(az containerapp job logs show -g "$RG" -n "$CAJ_MIGRATE_NAME" --job-execution-name "$exec_name" --tail 40 --format text 2>/dev/null || true)"
+    if [[ -n "$direct_logs" ]]; then
+      echo "[deploy-console-azure] Recent migration job logs (${exec_name}):" >&2
+      printf '%s\n' "$direct_logs" | tail -n 30 >&2
+      return 0
+    fi
     local law_cid
     law_cid="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query properties.appLogsConfiguration.logAnalyticsConfiguration.customerId -o tsv 2>/dev/null || true)"
     [[ -n "$law_cid" && "$law_cid" != "None" ]] || return 0
@@ -4896,6 +4988,10 @@ MIG_DOCKER_EOF
     echo "[deploy-console-azure] Running one-shot ACA migration job (${CAJ_MIGRATE_NAME}) against ${CA_POSTGRES_NAME}:5432..."
     MIG_ENSURE_DB_CMD='set -eu; for _ in $(seq 1 30); do pg_isready -t 5 -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres >/dev/null 2>&1 && break; sleep 3; done; if ! pg_isready -t 5 -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres; then echo "[fdai-pg-migrator] ERROR: PostgreSQL ${PGHOST}:${PGPORT} did not respond to pg_isready after 30 retries." >&2; exit 2; fi; if ! DB_EXISTS="$(printf "SELECT 1 FROM pg_database WHERE datname = :'\''dbname'\'';\n" | psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -v ON_ERROR_STOP=1 -v dbname="$PGDATABASE" -tA)"; then echo "[fdai-pg-migrator] ERROR: psql failed connecting or authenticating to ${PGHOST}:${PGPORT} as ${PGUSER}." >&2; exit 2; fi; if [ "$DB_EXISTS" != "1" ]; then printf '\''CREATE DATABASE :"dbname";\n'\'' | psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -v ON_ERROR_STOP=1 -v dbname="$PGDATABASE"; fi; exec /usr/local/bin/fdai-run-migrations.sh'
     az containerapp job delete -g "$RG" -n "$CAJ_MIGRATE_NAME" --yes >/dev/null 2>&1 || true
+    for _ in $(seq 1 15); do
+      az containerapp job show -g "$RG" -n "$CAJ_MIGRATE_NAME" --query id -o tsv </dev/null >/dev/null 2>&1 || break
+      sleep 3
+    done
     MIG_JOB_JSON="$(mktemp /tmp/.fdai-aca-mig-job-XXXXXX.json)"
     TEMP_FILES+=("$MIG_JOB_JSON")
     jq -n \
@@ -4967,10 +5063,9 @@ MIG_DOCKER_EOF
       sleep 5
     done
     if [[ "$MIG_STATUS" != "Succeeded" ]]; then
-      MIG_DETAIL="$(az containerapp job execution show -g "$RG" -n "$CAJ_MIGRATE_NAME" --job-execution-name "$MIG_EXEC_NAME" --query '{status:properties.status,detailedStatus:properties.detailedStatus}' -o json 2>/dev/null || true)"
+      MIG_DETAIL="$(az containerapp job execution show -g "$RG" -n "$CAJ_MIGRATE_NAME" --job-execution-name "$MIG_EXEC_NAME" --query '{status:properties.status,detailedStatus:properties.detailedStatus}' -o json 2>/dev/null | jq -c '.' 2>/dev/null || true)"
       dump_aca_migration_job_logs "$MIG_EXEC_NAME"
       dump_aca_app_diagnostics "$CA_POSTGRES_NAME"
-      az containerapp job delete -g "$RG" -n "$CAJ_MIGRATE_NAME" --yes >/dev/null 2>&1 || true
       echo "ERROR: ACA PostgreSQL migration job did not succeed (execution=${MIG_EXEC_NAME}, status=${MIG_STATUS}): ${MIG_DETAIL}" >&2
       exit 1
     fi
@@ -5014,6 +5109,10 @@ MIG_PRIV_DOCKER_EOF
     lock_acr_private_endpoint "$VNET_NAME" "$SUBNET_PE"
     echo "[deploy-console-azure] Running VNet-internal ACA migration job (${CAJ_MIGRATE_NAME}) against private PostgreSQL (${PG_HOST}:5432)..."
     az containerapp job delete -g "$RG" -n "$CAJ_MIGRATE_NAME" --yes >/dev/null 2>&1 || true
+    for _ in $(seq 1 15); do
+      az containerapp job show -g "$RG" -n "$CAJ_MIGRATE_NAME" --query id -o tsv </dev/null >/dev/null 2>&1 || break
+      sleep 3
+    done
     MIG_ENSURE_DB_CMD='set -eu; for _ in $(seq 1 30); do pg_isready -t 5 -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres >/dev/null 2>&1 && break; sleep 3; done; if ! pg_isready -t 5 -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres; then echo "[fdai-pg-migrator] ERROR: PostgreSQL ${PGHOST}:${PGPORT} did not respond to pg_isready after 30 retries." >&2; exit 2; fi; if ! DB_EXISTS="$(printf "SELECT 1 FROM pg_database WHERE datname = :'\''dbname'\'';\n" | psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -v ON_ERROR_STOP=1 -v dbname="$PGDATABASE" -tA)"; then echo "[fdai-pg-migrator] ERROR: psql failed connecting or authenticating to ${PGHOST}:${PGPORT} as ${PGUSER}." >&2; exit 2; fi; if [ "$DB_EXISTS" != "1" ]; then printf '\''CREATE DATABASE :"dbname";\n'\'' | psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -v ON_ERROR_STOP=1 -v dbname="$PGDATABASE"; fi; exec /usr/local/bin/fdai-run-migrations.sh'
     MIG_JOB_JSON="$(mktemp /tmp/.fdai-aca-mig-job-XXXXXX.json)"
     TEMP_FILES+=("$MIG_JOB_JSON")
@@ -5088,9 +5187,8 @@ MIG_PRIV_DOCKER_EOF
     done
     unset PRIVATE_PG_PW
     if [[ "$MIG_STATUS" != "Succeeded" ]]; then
-      MIG_DETAIL="$(az containerapp job execution show -g "$RG" -n "$CAJ_MIGRATE_NAME" --job-execution-name "$MIG_EXEC_NAME" --query '{status:properties.status,detailedStatus:properties.detailedStatus}' -o json 2>/dev/null || true)"
+      MIG_DETAIL="$(az containerapp job execution show -g "$RG" -n "$CAJ_MIGRATE_NAME" --job-execution-name "$MIG_EXEC_NAME" --query '{status:properties.status,detailedStatus:properties.detailedStatus}' -o json 2>/dev/null | jq -c '.' 2>/dev/null || true)"
       dump_aca_migration_job_logs "$MIG_EXEC_NAME"
-      az containerapp job delete -g "$RG" -n "$CAJ_MIGRATE_NAME" --yes >/dev/null 2>&1 || true
       echo "ERROR: Private Managed PostgreSQL VNet migration job did not succeed (execution=${MIG_EXEC_NAME}, status=${MIG_STATUS}): ${MIG_DETAIL}" >&2
       exit 1
     fi
@@ -5137,6 +5235,14 @@ MIG_PRIV_DOCKER_EOF
           --uri "https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${CA_CONSOLE_NAME}/authConfigs/current?api-version=2025-01-01" \
           --query 'properties.identityProviders.azureActiveDirectory.registration.clientId' -o tsv 2>/dev/null || true)"
         [[ "$_AUTH_CLIENT_CUR" == "$APP_ID" ]] || _WL_OK=0
+      fi
+      if [[ "$_WL_OK" -eq 1 ]]; then
+        _ACTUAL_CIDRS="$(printf '%s' "$_CON_APP_JSON" | jq -r '[.properties.configuration.ingress.ipSecurityRestrictions[]? | select((.name // "") | startswith("allow-cidr-")) | .ipAddressRange] | sort | join(",")' 2>/dev/null || true)"
+        _DESIRED_CIDRS=""
+        if [[ "$NETWORK_MODE" == "private-backends" && -n "$CONSOLE_ALLOWED_CIDRS" ]]; then
+          _DESIRED_CIDRS="$(printf '%s' "$CONSOLE_ALLOWED_CIDRS" | tr ',' '\n' | sed 's/[[:space:]]//g' | awk 'NF' | sort | paste -sd, -)"
+        fi
+        [[ "$_ACTUAL_CIDRS" == "$_DESIRED_CIDRS" ]] || _WL_OK=0
       fi
       CONSOLE_FQDN="$(printf '%s' "$_CON_APP_JSON" | jq -r '.properties.configuration.ingress.fqdn // empty')"
       if [[ "$_WL_OK" -eq 1 && -n "$CONSOLE_FQDN" && "$VERIFY_LIVE" == "1" && "$NETWORK_MODE" != "full-private" ]]; then
@@ -5348,6 +5454,17 @@ MIG_PRIV_DOCKER_EOF
           --rule-name "$_existing_rule" -o none 2>/dev/null || true
       fi
     done < <(az containerapp ingress access-restriction list -g "$RG" -n "$CA_CONSOLE_NAME" --query "[?starts_with(name, 'allow-cidr-')].name" -o tsv 2>/dev/null || true)
+  else
+    _removed_stale_cidrs=0
+    while IFS= read -r _existing_rule; do
+      [[ -z "$_existing_rule" ]] && continue
+      az containerapp ingress access-restriction remove -g "$RG" -n "$CA_CONSOLE_NAME" \
+        --rule-name "$_existing_rule" -o none 2>/dev/null || true
+      _removed_stale_cidrs=$(( _removed_stale_cidrs + 1 ))
+    done < <(az containerapp ingress access-restriction list -g "$RG" -n "$CA_CONSOLE_NAME" --query "[?starts_with(name, 'allow-cidr-')].name" -o tsv 2>/dev/null || true)
+    if [[ "$_removed_stale_cidrs" -gt 0 ]]; then
+      echo "[deploy-console-azure] Cleared ${_removed_stale_cidrs} stale Console HTTPS ingress IP restriction rule(s) (console_allowed_cidrs empty or mode=${NETWORK_MODE})."
+    fi
   fi
 
   patch_entra_app "$REDIRECTS_JSON"
@@ -5376,7 +5493,7 @@ MIG_PRIV_DOCKER_EOF
     ENTRA_SECRET_RC=1
     for _cred_attempt in 1 2 3 4 5; do
       set +e
-      ENTRA_SECRET="$(az ad app credential reset --id "$APP_ID" --display-name "aca-easy-auth-${REGION}" --years 1 --query password -o tsv 2>&1)"
+      ENTRA_SECRET="$(az ad app credential reset --id "$APP_ID" --append --display-name "aca-easy-auth-${REGION}" --years 1 --query password -o tsv 2>&1)"
       ENTRA_SECRET_RC=$?
       set -e
       if [[ "$ENTRA_SECRET_RC" -eq 0 && -n "$ENTRA_SECRET" ]]; then
@@ -5464,9 +5581,20 @@ AUTH_EOF
     --headers "Content-Type=application/json" --body "@${AUTH_CFG}" -o none
   rm -f "$AUTH_CFG"
 
-  CONSOLE_ACTIVE_REV="$(az containerapp revision list -g "$RG" -n "$CA_CONSOLE_NAME" --query "[?properties.active] | [0].name" -o tsv 2>/dev/null || true)"
+  CONSOLE_ACTIVE_REV="$(az containerapp show -g "$RG" -n "$CA_CONSOLE_NAME" --query properties.latestRevisionName -o tsv 2>/dev/null || true)"
+  if [[ -z "$CONSOLE_ACTIVE_REV" ]]; then
+    CONSOLE_ACTIVE_REV="$(az containerapp revision list -g "$RG" -n "$CA_CONSOLE_NAME" --query "[?properties.active] | [0].name" -o tsv 2>/dev/null || true)"
+  fi
   if [[ -n "$CONSOLE_ACTIVE_REV" ]]; then
     az containerapp revision restart -g "$RG" -n "$CA_CONSOLE_NAME" --revision "$CONSOLE_ACTIVE_REV" -o none 2>/dev/null || true
+    for _rev_wait in $(seq 1 18); do
+      _rev_ready="$(az containerapp show -g "$RG" -n "$CA_CONSOLE_NAME" --query properties.latestReadyRevisionName -o tsv 2>/dev/null || true)"
+      _rev_run="$(az containerapp revision show -g "$RG" -n "$CA_CONSOLE_NAME" --revision "$CONSOLE_ACTIVE_REV" --query properties.runningState -o tsv 2>/dev/null || true)"
+      if [[ "$_rev_ready" == "$CONSOLE_ACTIVE_REV" && "$_rev_run" == "Running" ]]; then
+        break
+      fi
+      sleep 4
+    done
   fi
 
   if [[ -n "$CUSTOM_DOMAIN" && -n "$DNS_RG" && -n "$DNS_ZONE" ]]; then
@@ -5529,25 +5657,30 @@ AUTH_EOF
       else
         UNAUTH_META="000"
         UNAUTH_MUT="000"
+        UNAUTH_ROOT_CODE="000"
+        UNAUTH_ROOT_LOC=""
         AUTH_BOUNDARY_OK=0
         for _ in $(seq 1 18); do
           UNAUTH_META="$(curl --proto '=https' --tlsv1.2 -sS -m 10 -o /dev/null -w '%{http_code}' "https://${CONSOLE_FQDN}/api/v1/meta" 2>/dev/null || echo 000)"
           UNAUTH_MUT="$(curl --proto '=https' --tlsv1.2 -sS -m 10 -X POST -H 'Content-Type: application/json' -d '{"alert_key":"inv:probe","action":"ack"}' -o /dev/null -w '%{http_code}' "https://${CONSOLE_FQDN}/api/v1/subscription-shield/inbox-alerts/action" 2>/dev/null || echo 000)"
+          _root_hdr="$(curl --proto '=https' --tlsv1.2 -sS -m 10 -D - -o /dev/null -H 'Accept: text/html' "https://${CONSOLE_FQDN}/" 2>/dev/null || true)"
+          UNAUTH_ROOT_CODE="$(printf '%s' "$_root_hdr" | awk 'toupper($1) ~ /^HTTP\// {c=$2} END{print c+0}')"
+          UNAUTH_ROOT_LOC="$(printf '%s' "$_root_hdr" | awk -F': ' 'tolower($1)=="location"{sub(/\r$/,"",$2); print $2; exit}')"
           if [[ "$UNAUTH_META" == "200" || "$UNAUTH_MUT" == "200" ]]; then
             echo "ERROR: fail-closed auth boundary violated: unauthenticated request succeeded (meta=${UNAUTH_META}, mut=${UNAUTH_MUT})" >&2
             exit 1
           fi
-          if [[ ("$UNAUTH_META" == "302" || "$UNAUTH_META" == "401" || "$UNAUTH_META" == "403") && ("$UNAUTH_MUT" == "302" || "$UNAUTH_MUT" == "401" || "$UNAUTH_MUT" == "403") ]]; then
+          if [[ ("$UNAUTH_META" == "302" || "$UNAUTH_META" == "401") && ("$UNAUTH_MUT" == "302" || "$UNAUTH_MUT" == "401") && "$UNAUTH_ROOT_CODE" == "302" && ( "$UNAUTH_ROOT_LOC" == *"login.microsoftonline.com"* || "$UNAUTH_ROOT_LOC" == *"/.auth/login/aad"* ) ]]; then
             AUTH_BOUNDARY_OK=1
             break
           fi
           sleep 5
         done
         if [[ "$AUTH_BOUNDARY_OK" != "1" ]]; then
-          echo "ERROR: fail-closed auth boundary did not converge (meta=${UNAUTH_META}, mut=${UNAUTH_MUT}; expected 302/401/403)" >&2
+          echo "ERROR: fail-closed Easy Auth boundary did not converge (meta=${UNAUTH_META}, mut=${UNAUTH_MUT}, root_http=${UNAUTH_ROOT_CODE}, root_location=${UNAUTH_ROOT_LOC:-none}; expected Easy Auth redirect to login.microsoftonline.com)" >&2
           exit 1
         fi
-        echo "[deploy-console-azure] Live health & fail-closed auth verified (healthz=200, readyz=200, unauth_meta=${UNAUTH_META}, unauth_mut=${UNAUTH_MUT}, entra_app_id=${APP_ID})"
+        echo "[deploy-console-azure] Live health & fail-closed Easy Auth verified (healthz=200, readyz=200, unauth_meta=${UNAUTH_META}, unauth_mut=${UNAUTH_MUT}, root_redirect=302->entra, entra_app_id=${APP_ID})"
       fi
     fi
   fi

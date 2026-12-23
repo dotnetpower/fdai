@@ -417,7 +417,7 @@ verify_hub_readiness() {
       ready_ok=1
       break
     fi
-    if [[ "$h_code" == "403" ]] && { [[ -n "$ALLOWED_CIDRS" ]] || [[ "$effective_mode" == "private-backends" ]]; }; then
+    if [[ "$h_code" == "403" && "$effective_mode" == "private-backends" && -n "$ALLOWED_CIDRS" ]]; then
       local prov_st ready_rev
       prov_st="$(az containerapp show -g "$RG" -n "$HUB_APP_NAME" --query properties.provisioningState -o tsv 2>/dev/null || true)"
       ready_rev="$(az containerapp show -g "$RG" -n "$HUB_APP_NAME" --query properties.latestReadyRevisionName -o tsv 2>/dev/null || true)"
@@ -1832,9 +1832,16 @@ if [[ "$_RG_FRESHLY_CREATED" -eq 0 ]]; then
           [[ -n "$_HAPP_VOL" ]] || _HAPP_VOL_OK=0
         fi
         if [[ "$_HAPP_VOL_OK" -eq 1 ]]; then
-          _HUB_APP_SKIP=1
-          HUB_FQDN="$_HAPP_FQDN"
-          HUB_URL="https://${HUB_FQDN}"
+          _H_ACTUAL_CIDRS="$(printf '%s' "$_HUB_APP_JSON" | jq -r '[.properties.configuration.ingress.ipSecurityRestrictions[]? | select((.name // "") | startswith("allow-cidr-")) | .ipAddressRange] | sort | join(",")' 2>/dev/null || true)"
+          _H_DESIRED_CIDRS=""
+          if [[ "$NETWORK_MODE" == "private-backends" && -n "$ALLOWED_CIDRS" ]]; then
+            _H_DESIRED_CIDRS="$(printf '%s' "$ALLOWED_CIDRS" | tr ',' '\n' | sed 's/[[:space:]]//g' | awk 'NF' | sort | paste -sd, -)"
+          fi
+          if [[ "$_H_ACTUAL_CIDRS" == "$_H_DESIRED_CIDRS" ]]; then
+            _HUB_APP_SKIP=1
+            HUB_FQDN="$_HAPP_FQDN"
+            HUB_URL="https://${HUB_FQDN}"
+          fi
         fi
       fi
     fi
@@ -1923,6 +1930,17 @@ else
           --rule-name "$_hexisting" -o none 2>/dev/null || true
       fi
     done < <(az containerapp ingress access-restriction list -g "$RG" -n "$HUB_APP_NAME" --query "[?starts_with(name, 'allow-cidr-')].name" -o tsv 2>/dev/null || true)
+  else
+    _h_removed=0
+    while IFS= read -r _hexisting; do
+      [[ -z "$_hexisting" ]] && continue
+      az containerapp ingress access-restriction remove -g "$RG" -n "$HUB_APP_NAME" \
+        --rule-name "$_hexisting" -o none 2>/dev/null || true
+      _h_removed=$(( _h_removed + 1 ))
+    done < <(az containerapp ingress access-restriction list -g "$RG" -n "$HUB_APP_NAME" --query "[?starts_with(name, 'allow-cidr-')].name" -o tsv 2>/dev/null || true)
+    if [[ "$_h_removed" -gt 0 ]]; then
+      log_info "Cleared ${_h_removed} stale Lifecycle Hub HTTPS ingress IP restriction rule(s)."
+    fi
   fi
 
   HUB_FQDN="$(az containerapp show -g "$RG" -n "$HUB_APP_NAME" --query 'properties.configuration.ingress.fqdn' -o tsv)"

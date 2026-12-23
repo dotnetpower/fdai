@@ -226,7 +226,10 @@ apply_in_place_edition_upgrade() {
       local core_url="https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${ca_core}?api-version=2025-01-01"
       local core_list_secrets_url="https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${ca_core}/listSecrets?api-version=2025-01-01"
       local existing_secrets
-      existing_secrets="$(az rest --method post --uri "$core_list_secrets_url" --query 'value' -o json 2>/dev/null || echo '[]')"
+      if ! existing_secrets="$(az rest --method post --uri "$core_list_secrets_url" --query 'value' -o json 2>/dev/null)" || ! jq -e 'type == "array"' <<<"$existing_secrets" >/dev/null 2>&1; then
+        echo "ERROR: could not read existing Core Container App secrets via listSecrets (refusing to overwrite secrets with an empty array)." >&2
+        return 1
+      fi
       jq -cn --argjson existing "$existing_secrets" \
         --rawfile credential "$LICENSING_CREDENTIAL" --rawfile recipient "$LICENSING_RECIPIENT_KEY" '
         {properties: {configuration: {secrets: (
@@ -245,13 +248,9 @@ apply_in_place_edition_upgrade() {
     fi
     local ca_operator="${CA_OPERATOR_NAME:-ca-fdai-operator-api}"
     az containerapp update -g "$RG" -n "$ca_console" \
-      --remove-env-vars FDAI_STENCIL_ENABLED_PANELS -o none 2>/dev/null || true
-    az containerapp update -g "$RG" -n "$ca_console" \
-      --set-env-vars "${env_list[@]}" -o none
+      --remove-env-vars FDAI_STENCIL_ENABLED_PANELS --set-env-vars "${env_list[@]}" -o none
     az containerapp update -g "$RG" -n "$ca_operator" \
-      --remove-env-vars FDAI_STENCIL_ENABLED_PANELS -o none 2>/dev/null || true
-    az containerapp update -g "$RG" -n "$ca_operator" \
-      --set-env-vars "${env_list[@]}" -o none
+      --remove-env-vars FDAI_STENCIL_ENABLED_PANELS --set-env-vars "${env_list[@]}" -o none
 
     # Independent ACA convergence & live /readyz stencil readback verification
     local app prov latest ready
@@ -322,11 +321,9 @@ deploy_lifecycle_agent() {
     local ca_core="${CA_CORE_NAME:-ca-fdai-core}"
     local console_url="https://${CONSOLE_FQDN:-}"
     if [[ "${NETWORK_MODE:-public}" != "public" || -n "${CONSOLE_ALLOWED_CIDRS:-}" ]]; then
-      if [[ -n "${ENV_DEFAULT_DOMAIN:-}" ]]; then
-        console_url="https://${ca_console}.internal.${ENV_DEFAULT_DOMAIN}"
-      else
-        console_url="http://${ca_console}"
-      fi
+      # External ACA apps do not receive a `.internal.<defaultDomain>` DNS record; use
+      # in-environment ACA service discovery (`http://<app-name>`) to bypass external IP restrictions.
+      console_url="http://${ca_console}"
     fi
     local agent_aca_apps="console-v1=${ca_console},operator-service=${ca_operator},core-control-plane=${ca_core}"
     local agent_env=(

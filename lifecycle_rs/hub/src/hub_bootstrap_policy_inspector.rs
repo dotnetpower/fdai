@@ -200,33 +200,52 @@ pub fn inspect_policy_assignments_from_json(raw: &Value) -> ReadOnlyPolicyInspec
         {
             continue;
         }
+        let is_non_blocking_effect = effect_val.as_deref().is_some_and(|e| {
+            let el = e.to_ascii_lowercase();
+            matches!(
+                el.as_str(),
+                "audit" | "auditifnotexists" | "modify" | "append" | "deployifnotexists"
+            )
+        });
 
-        // Extract allowed locations if present in parameters
-        if let Some(locs) = params
-            .and_then(|p| {
-                p.get("listOfAllowedLocations")
-                    .or_else(|| p.get("allowedLocations"))
-            })
-            .and_then(|v| v.get("value"))
-            .and_then(Value::as_array)
-        {
-            let mut found_loc = false;
-            for loc in locs {
-                if let Some(s) = loc.as_str().map(str::trim).filter(|s| !s.is_empty()) {
-                    allowed_locations_set.insert(s.to_ascii_lowercase());
-                    found_loc = true;
+        // Extract allowed locations if present in parameters (intersect across multiple assignments)
+        if !is_non_blocking_effect {
+            if let Some(locs) = params
+                .and_then(|p| {
+                    p.get("listOfAllowedLocations")
+                        .or_else(|| p.get("allowedLocations"))
+                })
+                .and_then(|v| v.get("value"))
+                .and_then(Value::as_array)
+            {
+                let mut item_locs: BTreeSet<String> = BTreeSet::new();
+                for loc in locs {
+                    if let Some(s) = loc.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                        item_locs.insert(s.to_ascii_lowercase());
+                    }
                 }
-            }
-            if found_loc {
-                allowed_locations_restricted = true;
-                constraints.push(PolicyConstraintHit {
-                    category: String::from("allowed_locations"),
-                    assignment_name: name.chars().take(80).collect(),
-                    display_name: display.chars().take(120).collect(),
-                    enforcement_mode: enforcement.to_string(),
-                    scope_kind: scope_kind.to_string(),
-                    effect: effect_val.clone(),
-                });
+                if !item_locs.is_empty() {
+                    if !allowed_locations_restricted {
+                        allowed_locations_set = item_locs;
+                    } else {
+                        let intersected: BTreeSet<String> = allowed_locations_set
+                            .intersection(&item_locs)
+                            .cloned()
+                            .collect();
+                        if !intersected.is_empty() {
+                            allowed_locations_set = intersected;
+                        }
+                    }
+                    allowed_locations_restricted = true;
+                    constraints.push(PolicyConstraintHit {
+                        category: String::from("allowed_locations"),
+                        assignment_name: name.chars().take(80).collect(),
+                        display_name: display.chars().take(120).collect(),
+                        enforcement_mode: enforcement.to_string(),
+                        scope_kind: scope_kind.to_string(),
+                        effect: effect_val.clone(),
+                    });
+                }
             }
         }
 
@@ -310,17 +329,22 @@ pub fn inspect_policy_assignments_from_json(raw: &Value) -> ReadOnlyPolicyInspec
             || def_id.contains("b0f33259-77d7-4c9e-aac6-3aabcfae693c")
             || def_id.contains("1f725891-01c0-420a-9059-4fa46cb770b7");
 
-        if is_builtin_pna
-            || hay.contains("public network access")
-            || hay.contains("publicnetworkaccess")
-            || hay.contains("disable public")
-            || hay.contains("disallow public")
-            || hay.contains("no public ip")
+        if !is_non_blocking_effect
+            && (is_builtin_pna
+                || hay.contains("public network access")
+                || hay.contains("publicnetworkaccess")
+                || hay.contains("disable public")
+                || hay.contains("disallow public")
+                || hay.contains("no public ip"))
         {
             public_net_restricted = true;
             matched_cats.push("public_network_access_disabled");
         }
-        if hay.contains("private endpoint") || hay.contains("private link") || hay.contains("privatelink") {
+        if !is_non_blocking_effect
+            && (hay.contains("private endpoint")
+                || hay.contains("private link")
+                || hay.contains("privatelink"))
+        {
             private_endpoint_mandated = true;
             matched_cats.push("private_endpoint_mandated");
         }
@@ -775,19 +799,21 @@ pub fn merge_policy_definition_rule_into_inspection(
             if let Some(tag_key) =
                 extract_tag_key_from_policy_field(field, assignment_params, def_params)
             {
-                // `exists: false` (non-negated) => tag is required
-                if !negated {
-                    if let Some(ex) = obj.get("exists") {
-                        let is_false = ex.as_bool() == Some(false)
-                            || ex
-                                .as_str()
-                                .is_some_and(|s| s.trim().eq_ignore_ascii_case("false"));
-                        if is_false {
-                            if !req_keys.iter().any(|k| k.eq_ignore_ascii_case(&tag_key)) {
-                                req_keys.insert(tag_key.clone());
-                            }
-                            *found_any = true;
+                // `exists: false` (non-negated) or `exists: true` (negated) => tag is required
+                if let Some(ex) = obj.get("exists") {
+                    let is_false = ex.as_bool() == Some(false)
+                        || ex
+                            .as_str()
+                            .is_some_and(|s| s.trim().eq_ignore_ascii_case("false"));
+                    let is_true = ex.as_bool() == Some(true)
+                        || ex
+                            .as_str()
+                            .is_some_and(|s| s.trim().eq_ignore_ascii_case("true"));
+                    if (!negated && is_false) || (negated && is_true) {
+                        if !req_keys.iter().any(|k| k.eq_ignore_ascii_case(&tag_key)) {
+                            req_keys.insert(tag_key.clone());
                         }
+                        *found_any = true;
                     }
                 }
                 // `notIn` (non-negated) or `in` (negated) => tag must be in allowed list
@@ -896,11 +922,13 @@ fn collect_tag_policy_definition_targets(raw: &Value) -> Vec<(String, Option<Val
         if !(looks_like_tag_policy || is_custom) {
             continue;
         }
-        if seen.insert(def_id_low) {
-            let params = item
-                .get("parameters")
-                .or_else(|| item.pointer("/properties/parameters"))
-                .cloned();
+        let params = item
+            .get("parameters")
+            .or_else(|| item.pointer("/properties/parameters"))
+            .cloned();
+        let params_sig = params.as_ref().map(|p| p.to_string()).unwrap_or_default();
+        let dedup_key = format!("{def_id_low}|{params_sig}");
+        if seen.insert(dedup_key) {
             out.push((def_id.to_string(), params));
             if out.len() >= POLICY_DEF_FETCH_MAX {
                 break;

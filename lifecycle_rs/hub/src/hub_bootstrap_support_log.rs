@@ -328,7 +328,7 @@ impl SupportLogMasker {
                 let authority = tail[..end_url].split('/').next().unwrap_or("");
                 if let Some(at_idx) = authority.rfind('@') {
                     let creds = &authority[..at_idx];
-                    if creds.contains(':') && !creds.contains("[REDACTED]") {
+                    if !creds.is_empty() && !creds.contains("[REDACTED]") {
                         let repl = format!("{}[REDACTED]@{}", &s[..start], &s[start + at_idx + 1..]);
                         s = repl;
                         self.stats.secrets += 1;
@@ -399,10 +399,10 @@ impl SupportLogMasker {
         let mut i = 0usize;
         while i < bytes.len() {
             if bytes[i] == b'@' {
-                // Find local part backwards in `out`.
+                // Find local part backwards in `out` (UTF-8 char-boundary safe).
                 let local_start = out
                     .rfind(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '%' | '+' | '-' | '#')))
-                    .map(|idx| idx + 1)
+                    .map(|idx| idx + out[idx..].chars().next().map_or(1, char::len_utf8))
                     .unwrap_or(0);
                 let local = out[local_start..].to_string();
                 let mut dom_end = i + 1;
@@ -954,8 +954,10 @@ fn replace_case_insensitive_bounded(input: &str, needle_lower: &str, replacement
             hits += 1;
             cursor = end;
         } else {
-            out.push_str(&input[cursor..start + 1]);
-            cursor = start + 1;
+            let step = input[start..].chars().next().map_or(1, char::len_utf8);
+            let next_pos = start + step;
+            out.push_str(&input[cursor..next_pos]);
+            cursor = next_pos;
         }
     }
     if hits == 0 {
@@ -1454,9 +1456,20 @@ pub(super) fn build_bootstrap_support_log(
         "matrix: {} + {} | mode: {} | region: {}\n",
         guard.runtime_platform, guard.database_placement, guard.deployment_mode, guard.region
     ));
+    let masked_allowed_cidrs = guard
+        .console_allowed_cidrs
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| masker.mask_line(s));
+    let allowed_cidrs_display = masked_allowed_cidrs.as_deref().unwrap_or("none");
     text.push_str(&format!(
-        "network: {} (dns: {}) | vnet: {} | cidr: {}\n",
-        guard.network_access_mode, guard.private_dns_mode, masked_vnet, masked_vnet_cidr
+        "network: {} (dns: {}) | vnet: {} | cidr: {} | console_allowlist: {}\n",
+        guard.network_access_mode,
+        guard.private_dns_mode,
+        masked_vnet,
+        masked_vnet_cidr,
+        allowed_cidrs_display
     ));
     text.push_str(&format!(
         "scope: sub={masked_sub} | tenant={masked_tenant} | rg={masked_rg} ({rg_mode})\n"
@@ -1573,6 +1586,7 @@ pub(super) fn build_bootstrap_support_log(
             "private_dns_mode": guard.private_dns_mode,
             "vnet": masked_vnet,
             "vnet_cidr": masked_vnet_cidr,
+            "console_allowed_cidrs": masked_allowed_cidrs,
         },
         "scope": {
             "subscription": masked_sub,

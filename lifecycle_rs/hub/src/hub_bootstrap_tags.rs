@@ -753,6 +753,8 @@ pub fn classify_policy_denial(
     log_text: &str,
     error_detail: Option<String>,
 ) -> FailureClassification {
+    let denial_text = error_detail.as_deref().unwrap_or(log_text);
+    let denial_lower = denial_text.to_ascii_lowercase();
     let lower = log_text.to_ascii_lowercase();
     let tag_constraints = extract_policy_tag_constraints(log_text);
     let missing_tags = extract_tag_keys_from_text(log_text);
@@ -766,12 +768,12 @@ pub fn classify_policy_denial(
     }
     let mentions_tag = !missing_tags.is_empty()
         || !tag_constraints.is_empty()
-        || log_text.contains("태그")
-        || lower.contains("require a tag")
-        || lower.contains("required tag")
-        || lower.contains("missing tag")
-        || lower.contains("tag on resource")
-        || lower.contains("tagname");
+        || denial_text.contains("태그")
+        || denial_lower.contains("require a tag")
+        || denial_lower.contains("required tag")
+        || denial_lower.contains("missing tag")
+        || denial_lower.contains("tag on resource")
+        || denial_lower.contains("tagname");
 
     if mentions_tag {
         let (remediation, remediation_ko) = if missing_tags.is_empty() {
@@ -891,7 +893,7 @@ pub fn classify_policy_denial(
     {
         return FailureClassification {
             category: String::from("azure_policy_denied"),
-            retryable: false,
+            retryable: true,
             is_handoff: false,
             remediation: String::from("Azure Policy blocked public network access on an Azure resource. Switch Network Isolation Mode to 'private-backends' or 'full-private' (Private Endpoints), then continue."),
             remediation_ko: String::from("Azure Policy가 리소스의 공용 네트워크 액세스(publicNetworkAccess)를 차단했습니다. 네트워크 격리 모드를 'private-backends' 또는 'full-private'(Private Endpoint)로 변경한 뒤 이어서 진행하세요."),
@@ -953,7 +955,7 @@ pub fn classify_policy_denial(
         };
         return FailureClassification {
             category: String::from("azure_policy_denied"),
-            retryable: false,
+            retryable: true,
             is_handoff: false,
             remediation,
             remediation_ko,
@@ -987,10 +989,10 @@ fn extract_allowed_locations_from_policy_text(text: &str) -> Vec<String> {
                         .and_then(Value::as_str)
                         .unwrap_or("")
                         .trim();
-                    let passed = map
-                        .get("result")
-                        .and_then(Value::as_str)
-                        .is_some_and(|r| r.eq_ignore_ascii_case("true"));
+                    let passed = map.get("result").is_some_and(|v| {
+                        v.as_bool() == Some(true)
+                            || v.as_str().is_some_and(|r| r.eq_ignore_ascii_case("true"))
+                    });
                     if !passed && expr.eq_ignore_ascii_case("location") {
                         if let Some(arr) = map.get("targetValue").and_then(Value::as_array) {
                             for item in arr {
@@ -1019,8 +1021,10 @@ fn extract_allowed_locations_from_policy_text(text: &str) -> Vec<String> {
     };
     let bytes = text.as_bytes();
     let mut i = 0;
-    while i < bytes.len() {
+    let mut attempts = 0usize;
+    while i < bytes.len() && attempts < 128 {
         if bytes[i] == b'{' {
+            attempts += 1;
             let mut stream = serde_json::Deserializer::from_str(&text[i..]).into_iter::<Value>();
             if let Some(Ok(val)) = stream.next() {
                 let consumed = stream.byte_offset();

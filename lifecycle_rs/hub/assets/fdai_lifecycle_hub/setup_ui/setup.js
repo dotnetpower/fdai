@@ -110,8 +110,13 @@
     privateDnsExisting: "Reuse existing central Private DNS RG",
     privateDnsRgLabel: "Existing Private DNS resource group",
     consoleAllowedCidrsLabel: "Console HTTPS allowlist CIDRs (optional)",
+    consoleAllowedCidrsHelp: "Leave empty unless strict IP allowlisting is required (Console is already protected by Entra ID). If set, enter your browser/office public egress IP — never a Jumpbox VM IP or private VNet CIDR, or outside browsers will see HTTP 403 RBAC: access denied.",
+    consoleIpAllowlistTitle: "Console HTTPS IP allowlist active",
+    consoleIpAllowlistBadge: "IP restricted",
+    consoleIpAllowlistDesc: "Only browsers from the allowed public CIDR(s) below can open Console. Browsers from other IPs receive HTTP 403 'RBAC: access denied' from Azure Container Apps Envoy (an IP filter, not an Entra/Azure RBAC error). Use the CLI below to inspect, add your browser's public IP, or remove the restriction:",
+    copyConsoleIpAllowlistCli: "Copy IP allowlist CLI",
     invalidPrivateDnsRg: "Enter a valid existing Azure resource group name for Private DNS Zones.",
-    invalidAllowedCidrs: "Enter comma-separated canonical IPv4 CIDRs (e.g. 203.0.113.0/24).",
+    invalidAllowedCidrs: "Enter comma-separated public IPv4 CIDRs (e.g. 203.0.113.0/24). Private/VNet CIDRs (10.x, 172.16-31.x, 192.168.x) are not allowed.",
     aksPrivateCidrTooSmall: "AKS Private Endpoint mode requires a VNet CIDR of /24 or larger (e.g. 10.42.0.0/24).",
     reviewTechSummary: "Technical details & verification digest", railResourceGroup: "Resource group", reviewTargetVnet: "Virtual Network (VNet)", vnetAutoName: "Auto-generated", vnetAutoCidr: "Auto free /24", vnetNameLabel: "Target Virtual Network (VNet)", vnetModeAuto: "Auto-created", vnetModeCustom: "Custom VNet", vnetCidrLabel: "VNet CIDR (optional)", vnetCidrHelp: "Leave empty to auto-select a free /24, or enter a private IPv4 CIDR (/16 to /25).", vnetHelp: "Auto-named from your organization prefix or Microsoft CAF. Edit to override, or set a custom private IPv4 CIDR (/16 to /25).", invalidVnetCidr: "Enter a private IPv4 CIDR from /16 to /25 (e.g. 10.42.0.0/24).", invalidVnetName: "Use letters, digits, - _ . only (max 64).",
     orgPrefixCardTitle: "Organization (Prefix) & Resource Naming", namingBadgeCaf: "CAF Default", namingPresetsAria: "Naming convention presets", namingPresetCaf: "CAF Default", namingPresetOrg: "Org Standard", namingPresetTemplate: "Custom Template", namingEnvLabel: "Environment (optional)", openNamingDetails: "Templates & all resource names ▾", namingExportBtn: "Export JSON", namingImportBtn: "Import JSON", namingSystemShortLabel: "System short (optional)", namingDelimiterLabel: "Delimiter", delimHyphen: "Hyphen (-)", delimUnderscore: "Underscore (_)", delimNone: "None", namingTemplatesTitle: "Custom pattern templates (token order per resource category)", namingTokensLabel: "Insert token:", tplDefaultLabel: "Default resources (RG, VNet, DB, AKS, UAMI, LAW)", tplSubnetLabel: "Subnets (ACA, PE, AKS)", tplContainerAppLabel: "Container Apps & Jobs (max 32 chars)", tplAlphanumericLabel: "Alphanumeric only (ACR, Storage)", namingColLen: "Len",
@@ -130,7 +135,7 @@
     execModeDryRunTitle: "Run dry-run check first", execModeDryRunDesc: "Validates the plan and preflight checks with 0 Azure changes.",
     dryRunServerNote: "This server is running in safe dry-run mode. Running this step validates the plan without changing any Azure resources.",
     expired: "This review has expired or its expiry cannot be verified. Refresh status and request a current plan before approving.",
-    approveDryRun: "Run dry-run verification", approveLive: "Start live Azure deploy", decline: "Cancel plan", recovery: "Inspect before resuming",
+    approveDryRun: "Run dry-run verification",
     installationSerial: "Customer installation serial (optional)",
     installationSerialNote: "Sends the approved tenant and subscription to the Release Hub for enrollment, not license activation.",
     reviewTargetTenant: "Azure tenant", approveLive: "Start live Azure deploy", decline: "Cancel plan", recovery: "Inspect before resuming",
@@ -270,7 +275,10 @@
     dbHelp: "Managed PostgreSQL Flexible Server with pgvector and per-service roles.",
     stageColTitle: "STAGE", stageColTiming: "START ~ END · DURATION", configSummaryTitle: "✓ Target & connection summary",
     showConfigForm: "Show settings", hideConfigForm: "Hide settings", backToDeploy: "← Deploy & Connect",
-    nextStepNote: "Optional next step: enroll your AKS installation in Lifecycle Hub to enable signed channel upgrades.",
+    nextStepNote: "Next step: update this environment directly from Lifecycle Hub anytime, or enroll an AKS Lifecycle Agent for central fleet sync.",
+    nextStepNoteAca: "Next step: this ACA installation is recorded in Installations. When a new FDAI release is published, click 'Update This Environment' to upgrade directly without AKS agent enrollment.",
+    nextDirectUpdate: "Update This Environment (/deploy)",
+    readyNewInstall: "Install Another Environment",
     nextEnrollAgent: "Connect AKS Agent (/deploy)", nextInstallations: "View Installations",
     guidedSummaryToggle: "View fixed target defaults & limits", detailedStagesToggle: "View all detailed stages",
     advancedDiagToggle: "Preflight checks, live logs & scope details",
@@ -405,7 +413,7 @@
     baselineTitle: "기존 AKS 리소스 구성",
     baseline: "read-only-console 런타임 프로파일도 기존 AKS 인프라와 지원 리소스를 배포합니다. 비용을 줄인 런타임이 아닙니다. 각 계획에서 실제 리소스와 비용 근거를 검토하세요.",
     prepareHelp: "기본값은 런처에서 안전하게 고정되며, 아래 런타임·DB·설치 리소스 그룹을 확인한 뒤 다음 단계에서 실제 배포 계획을 검토합니다.",
-    prepare: "다음: 계획 검토 →", decision: "승인 검토", review: "실제 계획 검토",
+    prepare: "다음: 계획 검토 →", decision: "승인 검토",
     reviewPreapplyNote: "아직 Azure 리소스가 생성되거나 변경되지 않았습니다. 아래 계획을 승인해야 배포가 시작됩니다.",
     reviewTargetSubscription: "Azure 구독", reviewTargetRg: "설치 리소스 그룹", reviewTargetRegion: "대상 리전",
     reviewTargetRuntime: "런타임 · 데이터베이스", reviewTargetEdition: "에디션 · 아티팩트", reviewTargetResources: "생성 · 구성될 Azure 리소스",
@@ -425,10 +433,14 @@
     privateDnsExisting: "기존 중앙 Private DNS 리소스 그룹 재사용",
     privateDnsRgLabel: "기존 Private DNS 리소스 그룹",
     consoleAllowedCidrsLabel: "콘솔 HTTPS 허용 IP CIDR (선택)",
+    consoleAllowedCidrsHelp: "엄격한 IP 제한이 필요하지 않으면 비워 두세요 (콘솔은 이미 Entra ID 로그인으로 보호됩니다). 입력 시 반드시 브라우저/사내 공인 출구 IP를 입력하고, Jumpbox VM IP나 사설 VNet CIDR은 넣지 마세요 (허용 외 브라우저는 HTTP 403 RBAC: access denied 발생).",
+    consoleIpAllowlistTitle: "콘솔 HTTPS IP 허용 목록 적용됨",
+    consoleIpAllowlistBadge: "IP 제한 활성",
+    consoleIpAllowlistDesc: "아래 허용된 공인 CIDR의 브라우저만 콘솔에 접속할 수 있습니다. 다른 IP의 브라우저에서 접속하면 Azure Container Apps Envoy가 HTTP 403 'RBAC: access denied'를 반환합니다(Entra/Azure RBAC 권한 오류가 아니라 IP 필터입니다). 아래 CLI로 현재 규칙 조회, 내 PC 공인 IP 추가 또는 제한 해제를 수행하세요:",
+    copyConsoleIpAllowlistCli: "IP 허용 규칙 CLI 복사",
     invalidPrivateDnsRg: "기존 Private DNS 영역이 있는 유효한 Azure 리소스 그룹 이름을 입력하세요.",
-    invalidAllowedCidrs: "쉼표로 구분된 유효한 IPv4 CIDR을 입력하세요 (예: 203.0.113.0/24).",
+    invalidAllowedCidrs: "쉼표로 구분된 공인 IPv4 CIDR을 입력하세요 (예: 203.0.113.0/24). 사설/VNet CIDR(10.x, 172.16-31.x, 192.168.x)은 사용할 수 없습니다.",
     aksPrivateCidrTooSmall: "AKS Private Endpoint 모드에서는 /24 이상의 VNet CIDR이 필요합니다 (예: 10.42.0.0/24).",
-    reviewDetailsSummary: "상세 배포 계획 및 동등 CLI 명령",
     railResourceGroup: "리소스 그룹",
     reviewTargetVnet: "가상 네트워크 (VNet)",
     vnetAutoName: "자동 생성",
@@ -588,7 +600,10 @@
     dbHelp: "pgvector 및 서비스별 최소 권한 역할이 분리된 관리형 PostgreSQL Flexible Server입니다.",
     stageColTitle: "단계 (STAGE)", stageColTiming: "시작 ~ 완료 · 소요 시간", configSummaryTitle: "✓ Azure 연결 및 설치 대상 요약",
     showConfigForm: "설정 상세 보기", hideConfigForm: "설정 상세 접기", backToDeploy: "← 설치 · 연결",
-    nextStepNote: "선택 다음 단계: AKS 설치본을 Lifecycle Hub에 등록하면 서명된 채널 업그레이드를 중앙에서 관리할 수 있습니다.",
+    nextStepNote: "다음 단계: 언제든 Lifecycle Hub에서 바로 버전을 업데이트하거나, 중앙 자동 관리를 위해 AKS 에이전트를 연결할 수 있습니다.",
+    nextStepNoteAca: "다음 단계: 이 ACA 설치본은 설치 현황에 자동 기록되었습니다. 새 버전이 나오면 별도 AKS 에이전트 연결 없이 '이 환경 버전 업데이트'에서 바로 업데이트할 수 있습니다.",
+    nextDirectUpdate: "이 환경 버전 업데이트 (/deploy)",
+    readyNewInstall: "다른 환경 새로 설치",
     nextEnrollAgent: "AKS 에이전트 연결 (/deploy)", nextInstallations: "설치 현황 보기",
     guidedSummaryToggle: "고정 배포 세부 설정 · 비용 한도 보기", detailedStagesToggle: "모든 세부 단계 보기",
     advancedDiagToggle: "사전 점검 · 실시간 로그 · 상세 안내",
@@ -758,7 +773,7 @@
       lastRegionOptionsKey = optionsKey;
       if (prevVal && regionSet.has(prevVal)) sel.value = prevVal;
     }
-    if (desired && (!regionManuallyEdited || document.activeElement !== sel)) {
+    if (desired && !regionManuallyEdited && document.activeElement !== sel) {
       if (sel.value !== desired && regionSet.has(desired)) {
         sel.value = desired;
       }
@@ -1389,7 +1404,14 @@
       if (octs.some(o => o > 255) || len < 1 || len > 32) return false;
       const ipInt = (((octs[0] << 24) >>> 0) | (octs[1] << 16) | (octs[2] << 8) | octs[3]) >>> 0;
       const mask = len === 32 ? 0xFFFFFFFF : ((0xFFFFFFFF << (32 - len)) >>> 0);
-      return ((ipInt & mask) >>> 0) === ipInt;
+      if (((ipInt & mask) >>> 0) !== ipInt) return false;
+      const isNonPublic = octs[0] === 0 || octs[0] === 10 || octs[0] === 127
+        || (octs[0] === 100 && octs[1] >= 64 && octs[1] <= 127)
+        || (octs[0] === 169 && octs[1] === 254)
+        || (octs[0] === 172 && octs[1] >= 16 && octs[1] <= 31)
+        || (octs[0] === 192 && octs[1] === 168)
+        || octs[0] >= 224;
+      return !isNonPublic;
     });
   }
   function isPrivateNetworkValidNow(runtimeVal) {
@@ -1414,14 +1436,17 @@
     if (!networkModeTouched) {
       const radio = qs(`input[name="network-access-mode"][value="${srvMode}"]`);
       if (radio) radio.checked = true;
-      if ($("private-dns-mode") && status?.guided_profile?.private_dns_mode) {
-        $("private-dns-mode").value = status.guided_profile.private_dns_mode;
+      const dnsModeEl = $("private-dns-mode");
+      if (dnsModeEl && document.activeElement !== dnsModeEl) {
+        dnsModeEl.value = status?.guided_profile?.private_dns_mode || "auto";
       }
-      if ($("private-dns-rg") && status?.guided_profile?.private_dns_resource_group) {
-        $("private-dns-rg").value = status.guided_profile.private_dns_resource_group;
+      const dnsRgInp = $("private-dns-rg");
+      if (dnsRgInp && document.activeElement !== dnsRgInp) {
+        dnsRgInp.value = status?.guided_profile?.private_dns_resource_group || "";
       }
-      if ($("console-allowed-cidrs") && status?.guided_profile?.console_allowed_cidrs) {
-        $("console-allowed-cidrs").value = status.guided_profile.console_allowed_cidrs;
+      const cidrsInp = $("console-allowed-cidrs");
+      if (cidrsInp && document.activeElement !== cidrsInp) {
+        cidrsInp.value = status?.guided_profile?.console_allowed_cidrs || "";
       }
     }
     const mode = getSelectedNetworkMode();
@@ -2573,44 +2598,58 @@
     return true;
   }
   function setTagKeyValueInTemplate(existingRaw, targetKey, newValue) {
-    const map = new Map();
-    const order = [];
+    const entries = [];
     String(existingRaw || "").split(/[,;\r\n]+/).map(s => s.trim()).filter(Boolean).forEach(part => {
       const eq = part.indexOf("=");
       const key = (eq >= 0 ? part.slice(0, eq) : part).trim();
       const val = eq >= 0 ? part.slice(eq + 1).trim() : "";
       if (key) {
-        if (!map.has(key)) order.push(key);
-        map.set(key, val);
+        const keyLow = key.toLowerCase();
+        const existing = entries.find(e => e.keyLow === keyLow);
+        if (existing) {
+          existing.val = val;
+        } else {
+          entries.push({ key, keyLow, val });
+        }
       }
     });
     const k = String(targetKey || "").trim();
     if (k) {
-      if (!map.has(k)) order.push(k);
-      map.set(k, String(newValue || "").trim());
+      const kLow = k.toLowerCase();
+      const existing = entries.find(e => e.keyLow === kLow);
+      if (existing) {
+        existing.key = k;
+        existing.val = String(newValue || "").trim();
+      } else {
+        entries.push({ key: k, keyLow: kLow, val: String(newValue || "").trim() });
+      }
     }
-    return order.map(key => `${key}=${map.get(key) || ""}`).join(", ");
+    return entries.map(e => `${e.key}=${e.val || ""}`).join(", ");
   }
   function mergeTagKeysIntoTemplate(existingRaw, requiredKeys) {
-    const map = new Map();
-    const order = [];
+    const entries = [];
     String(existingRaw || "").split(/[,;\r\n]+/).map(s => s.trim()).filter(Boolean).forEach(part => {
       const eq = part.indexOf("=");
       const key = (eq >= 0 ? part.slice(0, eq) : part).trim();
       const val = eq >= 0 ? part.slice(eq + 1).trim() : "";
       if (key) {
-        if (!map.has(key)) order.push(key);
-        map.set(key, val);
+        const keyLow = key.toLowerCase();
+        const existing = entries.find(e => e.keyLow === keyLow);
+        if (existing) {
+          existing.val = val;
+        } else {
+          entries.push({ key, keyLow, val });
+        }
       }
     });
     (requiredKeys || []).forEach(k => {
       const key = String(k || "").trim();
-      if (key && !map.has(key)) {
-        order.push(key);
-        map.set(key, "");
+      const keyLow = key.toLowerCase();
+      if (key && !entries.some(e => e.keyLow === keyLow)) {
+        entries.push({ key, keyLow, val: "" });
       }
     });
-    return order.map(k => `${k}=${map.get(k) || ""}`).join(", ");
+    return entries.map(e => `${e.key}=${e.val || ""}`).join(", ");
   }
   function formatTagsMap(tagsObj) {
     if (!tagsObj || typeof tagsObj !== "object" || Array.isArray(tagsObj)) return "";
@@ -3548,7 +3587,12 @@
       if (reviewTagsStr) setText("review-target-tags", reviewTagsStr);
     }
     setText("review-target-vnet", formatVnetSummary(target.vnet_name ?? profile.effective_vnet_name ?? profile.vnet_name, target.vnet_cidr ?? profile.vnet_cidr));
-    setText("review-target-network", formatNetworkModeLabel(target.network_access_mode ?? profile.network_access_mode ?? "public"));
+    const reviewNetMode = target.network_access_mode ?? profile.network_access_mode ?? "public";
+    const reviewCidrs = (target.console_allowed_cidrs ?? profile.console_allowed_cidrs ?? "").trim();
+    const reviewNetSummary = reviewNetMode === "private-backends" && reviewCidrs
+      ? `${formatNetworkModeLabel(reviewNetMode)} · ${locale === "ko" ? "IP 허용" : "IP allowlist"}: ${reviewCidrs}`
+      : formatNetworkModeLabel(reviewNetMode);
+    setText("review-target-network", reviewNetSummary);
     setText("review-target-region", regionVal);
     setText("review-target-runtime", `${formatRuntimeShort(runtimeVal)} · ${formatDbShort(dbVal, locale)}`);
     const revVer = target.release_version || profile.release_version || getSelectedReleaseInfo().version || "";
@@ -3872,12 +3916,60 @@
     if ($("console-ready-handoff")) {
       $("console-ready-handoff").hidden = isHubReady;
     }
+    if (ready && !isHubReady) {
+      const readyRg = status?.last_decision?.resource_group || status?.guided_profile?.effective_resource_group || status?.guided_profile?.resource_group || "";
+      const readyRtRaw = (status?.last_decision?.runtime_platform || status?.guided_profile?.runtime_platform || "container-apps").toLowerCase();
+      const readyIsAks = readyRtRaw === "aks";
+      const readyRegion = status?.last_decision?.region || status?.guided_profile?.region || "";
+      const readyVersion = status?.last_decision?.release_version || status?.guided_profile?.release_version || "";
+      const readyChannel = status?.last_decision?.release_channel || status?.guided_profile?.release_channel || "RELEASE";
+      if ($("ready-deploy-meta")) {
+        const parts = [
+          readyRg ? `RG: ${readyRg}` : "",
+          readyIsAks ? "AKS" : "ACA",
+          readyRegion,
+          readyVersion ? `v${String(readyVersion).replace(/^v/i, "")}` : "",
+        ].filter(Boolean);
+        $("ready-deploy-meta").textContent = parts.join(" · ");
+        $("ready-deploy-meta").hidden = parts.length === 0;
+      }
+      if ($("next-direct-update")) {
+        const qs = new URLSearchParams({ mode: "upgrade" });
+        if (readyRg) qs.set("rg", readyRg);
+        if (readyChannel) qs.set("channel", readyChannel);
+        $("next-direct-update").href = `/deploy?${qs.toString()}`;
+      }
+      if ($("next-enroll-agent")) {
+        $("next-enroll-agent").hidden = !readyIsAks;
+      }
+      if ($("next-step-note")) {
+        $("next-step-note").textContent = text(readyIsAks ? "nextStepNote" : "nextStepNoteAca");
+      }
+    } else if ($("ready-deploy-meta")) {
+      $("ready-deploy-meta").hidden = true;
+    }
     const ownerHandoff = status?.console_owner_handoff;
     if ($("console-owner-handoff-section")) {
       const showOwnerHandoff = Boolean(ready && !isHubReady && ownerHandoff && ownerHandoff.assigned === false && ownerHandoff.grant_cli);
       $("console-owner-handoff-section").hidden = !showOwnerHandoff;
       if (showOwnerHandoff && $("console-owner-handoff-cli")) {
         $("console-owner-handoff-cli").textContent = ownerHandoff.grant_cli;
+      }
+    }
+    if ($("console-ip-allowlist-notice-section")) {
+      const activeNetMode = status?.guided_profile?.network_access_mode || "public";
+      const activeCidrs = String(status?.guided_profile?.console_allowed_cidrs || "").trim();
+      const showIpAllowlist = Boolean(ready && !isHubReady && activeNetMode === "private-backends" && activeCidrs);
+      $("console-ip-allowlist-notice-section").hidden = !showIpAllowlist;
+      if (showIpAllowlist && $("console-ip-allowlist-cli")) {
+        const rgName = status?.guided_profile?.effective_resource_group || status?.guided_profile?.resource_group || "<RESOURCE_GROUP>";
+        const planned = Array.isArray(status?.guided_profile?.planned_resources) ? status.guided_profile.planned_resources : [];
+        const caConsole = planned.find(r => r && r.key === "ca_console")?.name || "<CONSOLE_CONTAINER_APP>";
+        const isAks = status?.guided_profile?.runtime_platform === "aks";
+        const cliSnippet = isAks
+          ? `# Active Console allowlist CIDRs: ${activeCidrs}\n# Inspect or update AKS LoadBalancer loadBalancerSourceRanges:\nkubectl -n fdai get svc fdai-console-v1 -o jsonpath='{.spec.loadBalancerSourceRanges}'\n`
+          : `# Active Console allowlist CIDRs: ${activeCidrs}\n# 1) Inspect current IP rules:\naz containerapp ingress access-restriction list -g "${rgName}" -n "${caConsole}" -o table\n# 2) Add your PC/office browser public IP (check https://ifconfig.me on your browser):\naz containerapp ingress access-restriction set -g "${rgName}" -n "${caConsole}" --rule-name allow-office --ip-address "<YOUR_BROWSER_PUBLIC_IP>/32" --action Allow\n# 3) Or remove IP restriction (Console remains protected by Entra ID Easy Auth):\naz containerapp ingress access-restriction remove -g "${rgName}" -n "${caConsole}" --rule-name allow-cidr-1`;
+        $("console-ip-allowlist-cli").textContent = cliSnippet;
       }
     }
     renderNetworkWhitelistCard("ready-whitelist-card", ready ? (status?.guided_profile?.network_whitelist || null) : null);
@@ -4003,9 +4095,13 @@
         if (ckptBox) ckptBox.hidden = true;
         if (resumeBtn) resumeBtn.textContent = isDryRunPolicyPause ? text("applyContinueDryRun") : text("resume");
       }
+      if (resumeBtn) {
+        resumeBtn.hidden = Boolean(hasInlineAdjustable);
+      }
     }
     if (diagCard) {
-      if (diag && typeof diag === "object" && diag.category) {
+      const showDiagCard = Boolean(recovery && !isDryRunResult && diag && typeof diag === "object" && diag.category);
+      if (showDiagCard) {
         diagCard.hidden = false;
         const cardHandoff = Boolean(diag.is_handoff || diag.category === "rbac_role_assignment_denied" || diag.category === "entra_app_permission_denied" || diag.category === "azure_provider_registration_denied" || diag.category === "azure_rg_creation_denied");
         diagCard.dataset.handoff = String(cardHandoff);
@@ -4047,9 +4143,13 @@
             if (diagKey !== lastRecoveryTagDiagKey) {
               lastRecoveryTagDiagKey = diagKey;
               recoveryTagsManuallyEdited = false;
+              if ($("recovery-tags-error")) {
+                $("recovery-tags-error").hidden = true;
+                $("recovery-tags-error").textContent = "";
+              }
             }
             if (!recoveryTagsManuallyEdited && document.activeElement !== $("recovery-resource-tags")) {
-              const baseTags = ($("resource-tags")?.value || status?.guided_profile?.resource_tags_text || "").trim();
+              const baseTags = (status?.guided_profile?.resource_tags_text || $("resource-tags")?.value || "").trim();
               $("recovery-resource-tags").value = mergeTagKeysIntoTemplate(baseTags, diagMissingTags);
             }
             const allowedBox = $("recovery-tags-allowed");
@@ -4060,7 +4160,7 @@
                 const currentMap = new Map();
                 String($("recovery-resource-tags").value || "").split(/[,;\r\n]+/).map(s => s.trim()).filter(Boolean).forEach(part => {
                   const eq = part.indexOf("=");
-                  if (eq > 0) currentMap.set(part.slice(0, eq).trim(), part.slice(eq + 1).trim());
+                  if (eq > 0) currentMap.set(part.slice(0, eq).trim().toLowerCase(), part.slice(eq + 1).trim());
                 });
                 allowedTagEntries.forEach(([tagKey, vals]) => {
                   const group = document.createElement("div");
@@ -4075,7 +4175,7 @@
                     const chip = document.createElement("button");
                     chip.type = "button";
                     chip.className = "recovery-tag-chip";
-                    if (currentMap.get(tagKey) === val) chip.classList.add("is-selected");
+                    if (currentMap.get(tagKey.toLowerCase()) === val) chip.classList.add("is-selected");
                     chip.textContent = val;
                     chip.addEventListener("click", () => {
                       const inp = $("recovery-resource-tags");
@@ -4100,6 +4200,10 @@
               }
             }
           }
+          if (!showTagRecovery && $("recovery-tags-error")) {
+            $("recovery-tags-error").hidden = true;
+            $("recovery-tags-error").textContent = "";
+          }
         }
         const extraDiagKey = `${status?.execution?.job_id || ""}|${diagAllowedLocations.join(",")}|${diagRecNetworkMode}`;
         if (extraDiagKey !== lastRecoveryExtraDiagKey) {
@@ -4112,15 +4216,22 @@
           regRecBox.hidden = !showRegionRecovery;
           if (showRegionRecovery && $("recovery-region")) {
             const sel = $("recovery-region");
-            const prevVal = recoveryRegionManuallyEdited ? sel.value : (diagAllowedLocations[0] || status?.guided_profile?.region || "");
+            const supportedRegions = Array.isArray(status?.supported_matrix?.regions)
+              ? status.supported_matrix.regions.map(r => String(r || "").toLowerCase())
+              : [];
+            const filteredLocs = supportedRegions.length > 0
+              ? diagAllowedLocations.filter(loc => supportedRegions.includes(String(loc || "").toLowerCase()))
+              : diagAllowedLocations;
+            const choices = filteredLocs.length > 0 ? filteredLocs : diagAllowedLocations;
+            const prevVal = recoveryRegionManuallyEdited ? sel.value : (choices[0] || status?.guided_profile?.region || "");
             sel.textContent = "";
-            diagAllowedLocations.forEach(loc => {
+            choices.forEach(loc => {
               const opt = document.createElement("option");
               opt.value = loc;
               opt.textContent = loc;
               sel.append(opt);
             });
-            if (prevVal && diagAllowedLocations.includes(prevVal)) {
+            if (prevVal && choices.includes(prevVal)) {
               sel.value = prevVal;
             }
           }
@@ -4479,10 +4590,17 @@
               const polAllowedTags = (chk.policy_inspection?.allowed_tag_values && typeof chk.policy_inspection.allowed_tag_values === "object")
                 ? chk.policy_inspection.allowed_tag_values
                 : {};
-              if (polReqTags.length > 0) {
-                detectedPolicyRequiredTags = polReqTags;
+              const mergedPolicyTags = [...polReqTags];
+              Object.keys(polAllowedTags).forEach(k => {
+                if (k && !mergedPolicyTags.some(t => t.toLowerCase() === k.toLowerCase())) {
+                  mergedPolicyTags.push(k);
+                }
+              });
+              if (mergedPolicyTags.length > 0) {
+                detectedPolicyRequiredTags = mergedPolicyTags;
                 const tagSummary = detectedPolicyRequiredTags.map(k => {
-                  const vals = Array.isArray(polAllowedTags[k]) ? polAllowedTags[k].filter(Boolean) : [];
+                  const matchKey = Object.keys(polAllowedTags).find(ak => ak.toLowerCase() === k.toLowerCase());
+                  const vals = matchKey && Array.isArray(polAllowedTags[matchKey]) ? polAllowedTags[matchKey].filter(Boolean) : [];
                   if (vals.length > 0) {
                     return locale === "ko" ? `${k} (허용: ${vals.join(", ")})` : `${k} (allowed: ${vals.join(", ")})`;
                   }
@@ -4493,6 +4611,11 @@
                   $("resource-tags-policy-text").textContent = locale === "ko"
                     ? `Azure Policy 필수 태그 감지: ${tagSummary}`
                     : `Azure Policy required tags detected: ${tagSummary}`;
+                }
+              } else {
+                detectedPolicyRequiredTags = [];
+                if ($("resource-tags-policy-hint")) {
+                  $("resource-tags-policy-hint").hidden = true;
                 }
               }
               if (hasNetOverride || hasRegionOverride || polReqTags.length > 0) {
@@ -4764,13 +4887,22 @@
       return false;
     }
   }
-  function copyWithFeedback(btnId, val, copiedKey, resetKey) {
+  function copyWithFeedback(btnOrId, val, copiedKey, resetKey) {
     if (!val) return;
+    const resolveBtn = () => (typeof btnOrId === "string" ? $(btnOrId) : btnOrId);
+    const btn = resolveBtn();
+    const fallbackLabel = btn ? btn.textContent : "";
     copyTextReliable(val).then((ok) => {
-      const btn = $(btnId);
-      if (!btn) return;
-      btn.textContent = text(ok ? copiedKey : "supportLogCopyFailed");
-      setTimeout(() => { if ($(btnId)) $(btnId).textContent = text(resetKey); }, 2000);
+      const targetBtn = resolveBtn();
+      if (!targetBtn) return;
+      const doneLabel = copiedKey ? text(copiedKey) : text("copiedConsoleUrl");
+      targetBtn.textContent = ok ? doneLabel : text("supportLogCopyFailed");
+      setTimeout(() => {
+        const b = resolveBtn();
+        if (!b) return;
+        const rk = resetKey || b.dataset?.i18n;
+        b.textContent = rk ? text(rk) : fallbackLabel;
+      }, 2000);
     });
   }
   function formatMaskingPill(stats) {
@@ -5538,7 +5670,24 @@
       });
     }, listenerOpts);
   }
-  if ($("copy-console-url")) $("copy-console-url").addEventListener("click", () => copyWithFeedback("copy-console-url", safeConsole(status?.console_url), "copiedConsoleUrl", "copyConsoleUrl"));
+  if ($("copy-console-url")) {
+    $("copy-console-url").addEventListener("click", () => {
+      const isHub = status?.guided_profile?.install_target === "lifecycle-hub";
+      copyWithFeedback("copy-console-url", safeConsole(status?.console_url), "copiedConsoleUrl", isHub ? "copyLifecycleHubUrl" : "copyConsoleUrl");
+    });
+  }
+  if ($("ready-new-install")) {
+    $("ready-new-install").addEventListener("click", () => {
+      pendingBackTarget = 2;
+      action("reset");
+    });
+  }
+  if ($("copy-console-ip-allowlist-cli")) {
+    $("copy-console-ip-allowlist-cli").addEventListener("click", () => {
+      const val = $("console-ip-allowlist-cli")?.textContent || "";
+      if (val) copyWithFeedback("copy-console-ip-allowlist-cli", val, "copiedConsoleUrl", "copyConsoleIpAllowlistCli");
+    }, listenerOpts);
+  }
   if ($("toggle-perm-btn") && $("perm-drawer")) {
     $("toggle-perm-btn").addEventListener("click", () => {
       const drawer = $("perm-drawer");
@@ -5771,6 +5920,7 @@
       const recRegion = $("recovery-region").value.trim();
       if (recRegion) {
         if ($("region")) {
+          syncRegionSelect(recRegion);
           regionManuallyEdited = true;
           $("region").value = recRegion;
         }
@@ -5781,9 +5931,11 @@
     if (netRecBox && !netRecBox.hidden && $("recovery-network-mode")) {
       const recNet = $("recovery-network-mode").value.trim();
       if (recNet) {
-        const netSelect = $("network-access-mode");
-        if (netSelect) {
-          netSelect.value = recNet;
+        const netRadio = qs(`input[name="network-access-mode"][value="${recNet}"]`);
+        if (netRadio) {
+          netRadio.checked = true;
+          networkModeTouched = true;
+          syncNetworkAccessUi();
         }
         resumePayload.network_access_mode = recNet;
       }
@@ -5800,6 +5952,27 @@
     if ($(name)) $(name).addEventListener("click", () => {
       if (name === "reset") {
         regionManuallyEdited = false;
+        networkModeTouched = false;
+        tagsManuallyEdited = false;
+        rgManuallyEdited = false;
+        rgResetToAuto = false;
+        vnetManuallyEdited = false;
+        vnetCidrManuallyEdited = false;
+        vnetResetToAuto = false;
+        namingTouched = false;
+        namingSyncedFromServer = false;
+        userPickedReleaseVersion = false;
+        recoveryTagsManuallyEdited = false;
+        recoveryRegionManuallyEdited = false;
+        recoveryNetworkManuallyEdited = false;
+        lastRecoveryTagDiagKey = "";
+        lastRecoveryExtraDiagKey = "";
+        for (const errId of ["recovery-tags-error", "resource-tags-error", "private-net-error", "rg-error", "vnet-error"]) {
+          if ($(errId)) {
+            $(errId).hidden = true;
+            $(errId).textContent = "";
+          }
+        }
       }
       action(name);
     });

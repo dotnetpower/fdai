@@ -657,7 +657,10 @@ pub(crate) fn classify_pending_delete_failure(
     lower: &str,
 ) -> Option<(&'static str, &'static str, &'static str)> {
     if lower.contains("pending delete operation")
-        || (lower.contains("failedidentityoperation") && lower.contains("already exists"))
+        || (lower.contains("failedidentityoperation")
+            && (lower.contains("already exists")
+                || lower.contains("conflict")
+                || lower.contains("pending delete")))
     {
         Some((
             "transient_resource_pending_delete",
@@ -667,6 +670,311 @@ pub(crate) fn classify_pending_delete_failure(
     } else {
         None
     }
+}
+
+pub(crate) fn classify_console_ingress_ip_restriction(
+    lower: &str,
+) -> Option<(&'static str, &'static str, &'static str)> {
+    let is_envoy_rbac = lower.contains("rbac: access denied");
+    let is_ip_restriction_403 = lower.contains("403")
+        && (lower.contains("access-restriction")
+            || lower.contains("console_allowed_cidrs")
+            || lower.contains("ingress ip restriction"));
+    if is_envoy_rbac || is_ip_restriction_403 {
+        Some((
+            "console_ingress_ip_restricted",
+            "Console HTTPS access was blocked by Azure Container Apps Ingress IP restrictions (HTTP 403 'RBAC: access denied' from Envoy — NOT an Entra/Azure RBAC error). Clear Console HTTPS allowlist CIDRs or add your browser's public IP/CIDR, then resume.",
+            "Console HTTPS 접속이 Azure Container Apps 인그레스 IP 제한(Envoy HTTP 403 'RBAC: access denied' — Entra/Azure RBAC 권한 오류가 아님)에 의해 차단되었습니다. Console HTTPS 허용 CIDR을 비우거나 브라우저의 공인 IP/CIDR을 추가한 뒤 재개하세요.",
+        ))
+    } else {
+        None
+    }
+}
+
+pub(crate) fn classify_transient_dns_failure(
+    lower: &str,
+) -> Option<(&'static str, &'static str, &'static str)> {
+    if lower.contains("no such host")
+        || lower.contains("could not resolve host")
+        || lower.contains("name or service not known")
+        || lower.contains("temporary failure in name resolution")
+    {
+        Some((
+            "transient_dns_propagation",
+            "Private DNS or ACR registry hostname resolution failed (no such host). Private Endpoint / Private DNS Zone VNet link propagation may still be completing, or the VNet uses custom DNS servers that do not forward privatelink.azurecr.io. Wait 30-60 seconds and resume.",
+            "Private DNS 또는 ACR 레지스트리 호스트명 해석에 실패했습니다(no such host). Private Endpoint / Private DNS Zone VNet 링크 전파가 진행 중이거나 VNet의 사내 커스텀 DNS가 privatelink.azurecr.io를 포워딩하지 않을 수 있습니다. 30~60초 후 재개하세요.",
+        ))
+    } else {
+        None
+    }
+}
+
+pub(crate) fn has_http_429_throttling(lower: &str) -> bool {
+    lower.contains("http 429")
+        || lower.contains("status 429")
+        || lower.contains("statuscode\":429")
+        || lower.contains("statuscode\": 429")
+        || lower.contains("429 too many")
+        || lower.contains("(429)")
+        || lower.contains("too many requests")
+        || lower.contains("temporarily unavailable")
+        || lower.contains("timed out")
+}
+
+pub(crate) fn is_sensitive_log_key(key_lower: &str) -> bool {
+    let k = key_lower.trim_matches(|c: char| matches!(c, '"' | '\'' | '{' | '[' | ',' | ';' | '('));
+    k.contains("password")
+        || k.contains("passphrase")
+        || k == "pwd"
+        || k.contains("secret")
+        || k.contains("token")
+        || k.contains("accountkey")
+        || k.contains("sharedaccesskey")
+        || k.contains("connectionstring")
+        || k.contains("apikey")
+        || k.contains("api_key")
+        || k.contains("api-key")
+        || k.contains("private_key")
+        || k == "sas"
+        || k == "sig"
+        || k.ends_with("_dsn")
+        || k == "dsn"
+        || (k.contains("authorization")
+            && !k.contains("authorizationfailed")
+            && !k.contains("authorization_requestdenied")
+            && !k.contains("authorizationerror"))
+}
+
+/// Redacts embedded connection-string/query/JSON secrets inside a single whitespace token.
+pub(crate) fn redact_embedded_token_secrets(tok: &str) -> String {
+    let lower = tok.to_ascii_lowercase();
+    // Handle quoted or prefixed postgres(ql):// URLs (e.g. FDAI_DB_DSN=postgresql://u:p@h/db)
+    for scheme in ["postgresql://", "postgres://"] {
+        if let Some(pos) = lower.find(scheme) {
+            return format!("{}{scheme}[REDACTED]", &tok[..pos]);
+        }
+    }
+    // Handle quoted or prefixed SAS URLs containing ?...sig=
+    if lower.contains("sig=") && (lower.contains("http://") || lower.contains("https://")) {
+        if let Some(q_idx) = tok.find('?') {
+            let suffix = if tok.ends_with('"') { "\"" } else if tok.ends_with('\'') { "'" } else { "" };
+            return format!("{}?[REDACTED]{suffix}", &tok[..q_idx]);
+        }
+        return String::from("[REDACTED]");
+    }
+    // Handle semicolon-delimited connection strings (e.g. DefaultEndpointsProtocol=https;AccountName=...;AccountKey=...)
+    if tok.contains(';') && tok.contains('=') {
+        let mut changed = false;
+        let parts: Vec<String> = tok
+            .split(';')
+            .map(|seg| {
+                if let Some(eq) = seg.find('=') {
+                    let key_low = seg[..eq].to_ascii_lowercase();
+                    if is_sensitive_log_key(&key_low) {
+                        changed = true;
+                        return format!("{}[REDACTED]", &seg[..=eq]);
+                    }
+                }
+                seg.to_string()
+            })
+            .collect();
+        if changed {
+            return parts.join(";");
+        }
+    }
+    // Handle compact JSON objects with multiple "key":"val" pairs (e.g. {"type":"bearer","accessToken":"SECRET"})
+    if tok.contains(':') && tok.contains(',') && tok.contains('"') {
+        let mut changed = false;
+        let parts: Vec<String> = tok
+            .split(',')
+            .map(|seg| {
+                if let Some(col) = seg.find(':') {
+                    let key_low = seg[..col].to_ascii_lowercase();
+                    if is_sensitive_log_key(&key_low) {
+                        changed = true;
+                        let trailing = if seg.ends_with('}') { "}" } else { "" };
+                        return format!("{}\"[REDACTED]\"{trailing}", &seg[..=col]);
+                    }
+                }
+                seg.to_string()
+            })
+            .collect();
+        if changed {
+            return parts.join(",");
+        }
+    }
+    if let Some(eq_idx) = tok.find('=') {
+        let key_lower = tok[..eq_idx].to_ascii_lowercase();
+        if is_sensitive_log_key(&key_lower) {
+            return format!("{}[REDACTED]", &tok[..=eq_idx]);
+        }
+    }
+    tok.to_string()
+}
+
+pub(crate) fn is_primary_error_line(lower: &str) -> bool {
+    if lower.contains("rbac verified:") {
+        return false;
+    }
+    lower.contains("requestdisallowedbypolicy")
+        || lower.contains("disallowedbypolicy")
+        || lower.contains("policyviolation")
+        || lower.contains("policy identifiers")
+        || lower.contains("disallowed by policy")
+        || lower.contains("policyassignment")
+        || lower.contains("policydefinition")
+        || lower.contains("authorizationfailed")
+        || lower.contains("authorization_requestdenied")
+        || lower.contains("does not have authorization to perform action")
+        || lower.contains("microsoft.authorization/roleassignments/write")
+        || lower.contains("insufficient privileges")
+        || lower.contains("rbac: access denied")
+        || lower.contains("failedidentityoperation")
+        || lower.contains("pending delete operation")
+        || lower.contains("no such host")
+        || lower.contains("could not resolve host")
+        || lower.contains("psql: error:")
+        || lower.starts_with("fatal:")
+        || lower.contains("forbidden")
+        || lower.contains("skunotavailable")
+        || lower.contains("quotaexceeded")
+        || lower.contains("quota exceeded")
+        || lower.contains("operation results in exceeding quota")
+        || lower.contains("exceeding approved")
+        || lower.contains("insufficient quota")
+        || lower.contains("publicipcountlimitreached")
+        || lower.contains("the managed environment operation failed")
+        || (lower.starts_with("error:") && !lower.contains("creation skipped"))
+        || lower.contains("password authentication failed")
+        || lower.contains("aadsts")
+}
+
+pub(crate) fn is_error_context_line(lower: &str) -> bool {
+    lower.starts_with("message:")
+        || lower.starts_with("code:")
+        || lower.starts_with("target:")
+        || lower.starts_with("policy")
+        || lower.starts_with("additionalinfo")
+        || lower.starts_with("\"message\":")
+        || lower.starts_with("\"code\":")
+        || lower.starts_with("\"name\":")
+        || lower.starts_with("\"displayname\":")
+        || lower.starts_with("\"detailedstatus\":")
+        || lower.starts_with("\"detailederrormessage\":")
+        || lower.starts_with("\"exitcode\":")
+        || lower.starts_with("\"reason\":")
+        || lower.starts_with("\"status\":")
+        || lower.contains("does not have authorization")
+        || lower.contains("over scope")
+        || lower.contains("policyassignment")
+        || lower.contains("policydefinition")
+        || lower.contains("policy identifiers")
+        || lower.contains("action '")
+}
+
+pub(crate) fn extract_error_detail_from_cleaned(cleaned: &str) -> Option<String> {
+    const BEGIN_PREFIX: &str = "--- FDAI_PRIVILEGED_HANDOFF_BEGIN (";
+    const END_MARKER: &str = "--- FDAI_PRIVILEGED_HANDOFF_END ---";
+    const MAX_LINES: usize = 6;
+
+    let mut in_handoff = false;
+    let mut lines: Vec<&str> = Vec::new();
+    for line in cleaned.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with(BEGIN_PREFIX) {
+            in_handoff = true;
+            continue;
+        }
+        if trimmed == END_MARKER || trimmed.starts_with("--- FDAI_PRIVILEGED_HANDOFF_END (") {
+            in_handoff = false;
+            continue;
+        }
+        if in_handoff || trimmed.is_empty() {
+            continue;
+        }
+        lines.push(trimmed);
+    }
+
+    let stage_start = lines
+        .iter()
+        .rposition(|l| l.starts_with("FDAI_STAGE_START="))
+        .unwrap_or(0);
+    let scan_slice = if stage_start > 0 { &lines[stage_start..] } else { &lines[..] };
+
+    let mut picked: Vec<String> = Vec::new();
+    let collect_from = |slice: &[&str], out: &mut Vec<String>| {
+        let mut follow_left = 0usize;
+        let mut idx = 0usize;
+        while idx < slice.len() {
+            let line = slice[idx];
+            let lower = line.to_ascii_lowercase();
+            if is_primary_error_line(&lower) {
+                if line.ends_with('{') && idx + 1 < slice.len() {
+                    let mut buf = String::from("{");
+                    let mut depth = 1i32;
+                    let mut j = idx + 1;
+                    while j < slice.len() && depth > 0 && buf.len() < 1200 {
+                        let part = slice[j];
+                        for ch in part.chars() {
+                            if ch == '{' { depth += 1; } else if ch == '}' { depth -= 1; }
+                        }
+                        if !buf.ends_with('{') && !part.starts_with('}') {
+                            buf.push(' ');
+                        }
+                        buf.push_str(part);
+                        j += 1;
+                    }
+                    let prefix = line.trim_end_matches('{');
+                    let merged = format!("{prefix}{buf}");
+                    if !out.iter().any(|p| p == &merged) {
+                        out.push(merged);
+                    }
+                    idx = j;
+                    follow_left = 1;
+                    if out.len() >= MAX_LINES { break; }
+                    continue;
+                }
+                follow_left = 2;
+                if !out.iter().any(|p| p == line) {
+                    out.push(line.to_string());
+                }
+            } else if follow_left > 0 && is_error_context_line(&lower) {
+                follow_left -= 1;
+                if !out.iter().any(|p| p == line) {
+                    out.push(line.to_string());
+                }
+            } else {
+                follow_left = 0;
+            }
+            if out.len() >= MAX_LINES {
+                break;
+            }
+            idx += 1;
+        }
+    };
+    collect_from(scan_slice, &mut picked);
+    if picked.is_empty() && stage_start > 0 {
+        collect_from(&lines, &mut picked);
+    }
+    if picked.is_empty() {
+        for line in lines.iter().rev() {
+            let lower = line.to_ascii_lowercase();
+            if !lower.contains("rbac verified:")
+                && (lower.starts_with("error:") || lower.contains("failed:") || lower.contains("denied"))
+                && !picked.iter().any(|p| p == *line)
+            {
+                picked.push((*line).to_string());
+                if picked.len() >= 2 {
+                    break;
+                }
+            }
+        }
+        picked.reverse();
+    }
+    if picked.is_empty() {
+        return None;
+    }
+    Some(picked.join("\n"))
 }
 
 pub(crate) fn classify_db_readiness_or_migration_failure(
