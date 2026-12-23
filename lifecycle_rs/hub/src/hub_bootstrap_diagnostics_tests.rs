@@ -502,3 +502,20 @@ az network private-dns zone create -g rg-dns -n example.internal\n\
         "deploy-console-azure.sh must detect publicNetworkAccess=Disabled Azure OpenAI accounts in private mode"
     );
 }
+
+#[test]
+fn embedded_update_script_resolves_and_enforces_safe_update_guards() -> Result<(), &'static str> {
+    let script = crate::hub_update_exec::EMBEDDED_UPDATE_SCRIPT;
+    assert!(
+        script.contains("https://hub.msfdai.com")
+            && script.contains("verify-installation-release")
+            && script.contains("--only")
+            && script.contains("--direct-pull")
+            && script.contains("rollback_updated_components")
+            && script.contains("RESTORE_ACR_PRIVATE_ON_EXIT"),
+        "update-console-azure.sh must support hub.msfdai.com latest discovery, optional key verify, --only, --direct-pull, private ACR restore, and rollback"
+    );
+    let path = crate::hub_update_exec::resolve_update_script_path()?;
+    assert!(path.is_file(), "resolved update script path must exist: {}", path.display());
+    Ok(())
+}

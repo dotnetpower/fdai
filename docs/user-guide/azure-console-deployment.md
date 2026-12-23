@@ -290,6 +290,61 @@ use the same environment variable contracts, fail-closed authentication defaults
 catalog bootstrap. Deployments orchestrated through AKS, Release Hub, or Lifecycle Hub inherit
 the same data completeness and chat behavior without bespoke scripts.
 
+## Update an existing deployment from `hub.msfdai.com`
+
+After deploying the FDAI Management Console through Lifecycle Hub or `deploy-console-azure.sh`,
+you can update the running ACA or AKS workloads directly to the latest published, non-recalled
+release on `https://hub.msfdai.com` without re-specifying initial infrastructure options:
+
+```bash
+# 1. Preview the latest RELEASE version and image digest diff (zero Azure changes)
+scripts/deployment/azure/update-console-azure.sh \
+  --resource-group <resource-group> \
+  --dry-run
+
+# 2. Apply full 3-service update (core -> operator -> console-v1) with DB migrator
+scripts/deployment/azure/update-console-azure.sh \
+  --resource-group <resource-group> \
+  --yes
+
+# 3. Single-component update (for example, Console Web only)
+scripts/deployment/azure/update-console-azure.sh \
+  --resource-group <resource-group> \
+  --only console-v1 \
+  --yes
+
+# 4. Direct anonymous pull without importing into a customer ACR
+scripts/deployment/azure/update-console-azure.sh \
+  --resource-group <resource-group> \
+  --direct-pull \
+  --yes
+```
+
+If you only have the standalone `fdai-hub` binary installed (no local repository checkout), run
+the embedded equivalent directly:
+
+```bash
+fdai-hub update-console --resource-group <resource-group> --dry-run
+fdai-hub update-console --resource-group <resource-group> --yes
+```
+
+Key safety behaviors built into [`scripts/deployment/azure/update-console-azure.sh`](../../scripts/deployment/azure/update-console-azure.sh):
+
+- Discovers existing ACA Container Apps or AKS Deployments, target ACR, and current images from
+  the resource group without mutating VNet, Entra ID, RBAC, or secret definitions.
+- Selects the latest published, non-recalled SemVer release on `https://hub.msfdai.com`
+  (`--channel RELEASE` by default, or pin `--version <semver>`). Optional Ed25519 signature
+  verification activates automatically whenever `--hub-public-key <path-or-b64>` or
+  `FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64` is supplied.
+- Imports digest-pinned images (`@sha256:...`) via cross-tenant anonymous pull into your ACR
+  (temporarily unlocking and restoring Private ACR access via an `EXIT` trap), or pulls directly
+  with `--direct-pull`.
+- Runs the release-matched `fdai-pg-migrator` job before rolling out workloads (opt out with
+  `--skip-migrations`), blocks accidental downgrades unless `--allow-rollback` is passed, warns
+  and stops when Lifecycle Agent is active unless `--override-lifecycle-agent` is passed, and
+  automatically rolls back updated components if readback or live `/healthz` + `/readyz` checks
+  fail.
+
 ## Verify a live deployment
 
 Run the following checks against your deployed Console URL (`https://console.example.com`):
