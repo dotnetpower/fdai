@@ -48,9 +48,9 @@
         const hilFromTotals = (typeof sig.hil_requested_total === "number" && sig.hil_requested_total > 0)
           ? Math.max(0, sig.hil_requested_total - (typeof sig.hil_timeout_total === "number" ? sig.hil_timeout_total : 0))
           : null;
-        const hil = (hilRaw !== null && hilRaw > 0)
-          ? hilRaw
-          : (hilFromTotals !== null && hilFromTotals > 0 ? hilFromTotals : hilRaw);
+        // hil_pending is the approval-queue count shared with the live pulse; a measured 0 is
+        // authoritative. The audit-delta estimate is used only when the queue count is absent.
+        const hil = hilRaw !== null ? hilRaw : hilFromTotals;
         const baseViol = typeof sig.baseline_violated === "number" ? sig.baseline_violated : null;
 
         if (cards[0]) {
@@ -149,14 +149,21 @@
         }
 
         if (cards[3]) {
+          // Report the measured datum (policy escapes) and the autonomy stage, never a blanket
+          // "healthy": this card does not cover posture or baseline-rule findings shown elsewhere.
           const valEl = cards[3].querySelector(".kpi-val");
           if (valEl) {
-            valEl.textContent = evCount === null ? "미측정" : (policyEsc === 0 ? "정상 유지" : `위반 ${policyEsc}건`);
+            valEl.textContent = evCount === null ? "미측정" : `위반 ${policyEsc.toLocaleString()}건`;
           }
+          const enforcePct = enforce !== null ? Math.round(enforce * 100) : null;
           setBadgeWithDot(
             cards[3].querySelector(".cs-badge"),
-            evCount === null ? "cs-badge" : (policyEsc === 0 ? "cs-badge tone-live" : "cs-badge tone-sec"),
-            evCount === null ? "미측정" : `정책 위반 ${policyEsc}건`
+            evCount === null ? "cs-badge" : (policyEsc > 0 ? "cs-badge tone-sec" : "cs-badge"),
+            evCount === null
+              ? "미측정"
+              : (policyEsc > 0
+                ? "즉시 확인 필요"
+                : (enforcePct !== null && enforcePct > 0 ? `실행 ${enforcePct}%` : "관찰 전용"))
           );
           const foots = cards[3].querySelectorAll(".kpi-foot span");
           if (foots[0]) {
@@ -217,6 +224,22 @@
             frag.appendChild(createSvgEl("line", { x1: 46, y1: baseY, x2: 1064, y2: baseY, stroke: "var(--cs-hairline)" }));
             frag.appendChild(createSvgEl("line", { x1: 46, y1: 114, x2: 1064, y2: 114, stroke: "var(--cs-hairline)", "stroke-dasharray": "3 3" }));
             frag.appendChild(createSvgEl("line", { x1: 46, y1: 40, x2: 1064, y2: 40, stroke: "var(--cs-hairline)", "stroke-dasharray": "3 3" }));
+            // Y-axis values for the baseline and both dashed guides (0, half, full scale).
+            [[baseY, 0], [114, (baseY - 114) / scaleH], [40, (baseY - 40) / scaleH]].forEach(([yPos, frac]) => {
+              const yLbl = createSvgEl("text", { x: 42, y: yPos + 4, "text-anchor": "end", fill: "var(--cs-text-soft)", "font-size": 11 });
+              yLbl.textContent = Math.round(maxTot * frac).toLocaleString();
+              frag.appendChild(yLbl);
+            });
+            // Axis ticks drop seconds; day-scale windows show month/day. Tooltips keep full time.
+            const stackedAxisLabel = (iso, fallback) => {
+              if (activeDashWindow === "1m" || !iso) return fallback;
+              const d = new Date(String(iso));
+              if (Number.isNaN(d.getTime())) return fallback;
+              const pad = (n) => String(n).padStart(2, "0");
+              return (activeDashWindow === "7d" || activeDashWindow === "30d")
+                ? `${d.getMonth() + 1}/${d.getDate()}`
+                : `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+            };
             const g = createSvgEl("g");
             const hPts = [];
             let peakIdx = -1;
@@ -277,7 +300,7 @@
                   "font-size": 12,
                   ...(isLatest ? { "font-weight": "600" } : {}),
                 });
-                lbl.textContent = bLabel;
+                lbl.textContent = stackedAxisLabel(b.bucket_at, bLabel);
                 g.appendChild(lbl);
               }
               const hy = baseY - Math.min(scaleH, Math.max(6, (humV / Math.max(1, maxTot * 0.05)) * 40));
@@ -539,6 +562,11 @@
               targetSpan.title = targetKo;
               if (targetKo) targetSpan.setAttribute("data-ut-tip", targetKo);
               rowSpan.appendChild(targetSpan);
+              // Rows of the same incident class share a label; the incident number tells them apart.
+              const incRef = String(item.incident_number || "").trim();
+              if (incRef && !targetKo.includes(incRef)) {
+                rowSpan.appendChild(createEl("span", "ov-row-ref", incRef));
+              }
               tdTarget.appendChild(rowSpan);
 
               const tdCat = createEl("td", "cell-muted", item.category || "");
@@ -548,6 +576,12 @@
               tdSt.appendChild(stEl);
 
               const tdTime = createEl("td", "ov-num-cell", timeKo);
+              if (item.observed_at) {
+                // Relative age (refreshed by the shell's 30 s rel-time engine) flags stale "recent" rows.
+                const age = createEl("span", "ov-rel-age");
+                age.setAttribute("data-live-reltime", String(item.observed_at));
+                tdTime.appendChild(age);
+              }
               const tdAct = document.createElement("td");
               tdAct.appendChild(makeDrawerButton("상세 보기", {
                 title: `${targetKo}${item.incident_number ? ` (${item.incident_number})` : ""}`,
@@ -593,6 +627,7 @@
           }
         }
         window.fdaiV1Table?.initSortable(document.getElementById("tbl-dashboard"));
+        window.fdaiRefreshRelativeTimes?.();
         applyDeepLinkSelection("dashboard", { fromHydration: true });
         ovTickerEngine.ingestDashboardData(data);
       }

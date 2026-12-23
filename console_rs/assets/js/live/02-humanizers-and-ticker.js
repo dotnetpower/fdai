@@ -471,7 +471,8 @@
   const globalTickerEngine = (() => {
     const STORAGE_KEY = "fdai_v1_ticker_state_v1";
     const CACHE_KEY = "fdai_v1_ticker_dash_cache_v1";
-    const TICKER_INTERVAL_MS = 5000;
+    // 12 s dwell: 5 s rotation read as constant motion and was hard to finish reading.
+    const TICKER_INTERVAL_MS = 12000;
     const PRIORITY_RANK = { critical: 0, warn: 1, highlight: 2, info: 3 };
 
     const seenIds = new Set();
@@ -719,9 +720,16 @@
         rotateTimer = null;
       }
       if (isHoverPaused) return;
+      // Reduced motion (OS or Console preference): no auto-rotation; "다음" still advances.
+      const reducedMotion = document.documentElement.getAttribute("data-reduced-motion") === "true" ||
+        Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+      if (reducedMotion) return;
       rotateTimer = window.setTimeout(() => {
         rotateTimer = null;
-        if (!isHoverPaused) playNext();
+        if (isHoverPaused) return;
+        // Do not burn through messages while the tab is in the background.
+        if (document.visibilityState === "hidden") { scheduleNext(); return; }
+        playNext();
       }, TICKER_INTERVAL_MS);
     }
 

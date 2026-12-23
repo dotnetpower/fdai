@@ -29,6 +29,18 @@ pub(crate) use part1_resourcefilter::{
     extract_rg_from_arm_id, parse_structured_search_token, resource_freetext_clause,
     sanitize_resource_tags, subscription_scope_hash, MAX_SEARCH_TOKENS,
 };
+/// Authoritative count of undecided human-approval requests: `hil_park:*` entries whose status
+/// is not terminal and that have no recorded Console decision. The live pulse and the dashboard
+/// summary MUST share this definition so the "human review needed" KPI never alternates between
+/// two different counts on refresh.
+pub(crate) const HIL_PARK_PENDING_COUNT_SQL: &str = "SELECT count(*) FROM state_kv kv \
+     WHERE kv.key LIKE 'hil_park:%' \
+       AND COALESCE(lower(kv.value->>'status'), 'pending') NOT IN ('approved', 'approve', 'approved_ready_to_execute', 'rejected', 'reject', 'expired', 'resolved', 'completed', 'cancelled', 'closed') \
+       AND NOT EXISTS ( \
+         SELECT 1 FROM state_kv dec \
+         WHERE dec.key = 'console_v1:operations:hil_decision:' || COALESCE(NULLIF(kv.value->>'approval_id', ''), substring(kv.key from 10)) \
+       )";
+
 mod part2_dashboard;
 pub use part2_dashboard::{fetch_dashboard, fetch_resources};
 mod part3_outcomes;
