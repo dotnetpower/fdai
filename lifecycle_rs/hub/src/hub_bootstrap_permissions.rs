@@ -302,6 +302,7 @@ pub fn classify_private_network_handoff(
             handoff_commands: handoff_cmds,
             missing_tags: Vec::new(),
             allowed_tag_values: std::collections::BTreeMap::new(),
+            ..Default::default()
         });
     }
     if handoff_tag == "azure_network_admin" {
@@ -319,6 +320,7 @@ pub fn classify_private_network_handoff(
             handoff_commands: handoff_cmds,
             missing_tags: Vec::new(),
             allowed_tag_values: std::collections::BTreeMap::new(),
+            ..Default::default()
         });
     }
     None
@@ -1135,6 +1137,7 @@ pub fn classify_rg_creation_handoff(
             handoff_commands: handoff_cmds,
             missing_tags: Vec::new(),
             allowed_tag_values: std::collections::BTreeMap::new(),
+            ..Default::default()
         });
     }
     None

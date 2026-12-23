@@ -214,12 +214,23 @@
     copyConsoleOwnerCli: "Copy Owner grant CLI",
     resourceTagsLabel: "Azure resource tags (optional)",
     resourceTagsHelp: "Comma-separated key=value tags applied to the resource group and created Azure resources (required when Azure Policy enforces tags).",
-    invalidResourceTags: "Enter tags as comma-separated key=value pairs with non-empty keys and values (e.g. env=prod, service=fdai).",
+    invalidResourceTags: "Enter tags as comma-separated key=value pairs with non-empty keys and values (e.g. env=prd, service=fdai).",
     applyDetectedTags: "Prefill detected tags",
     reviewTargetTags: "Azure resource tags",
     recoveryTagsLabel: "Required Azure tags (key=value, comma-separated)",
-    recoveryTagsHelp: "Enter values for each required tag and click Resume to retry resource group and resource creation with --tags.",
-    recoveryTagsIncomplete: "Enter non-empty values for every required tag (e.g. env=prod, service=fdai) before resuming.",
+    recoveryTagsHelp: "Adjust the tags below and click Apply changes & continue to retry without resetting.",
+    recoveryTagsIncomplete: "Enter non-empty values for every required tag (e.g. env=prd, service=fdai) before continuing.",
+    recoveryRegionLabel: "Allowed Azure region",
+    recoveryRegionHelp: "Choose an Azure region permitted by policy, then continue without resetting your setup.",
+    recoveryNetworkLabel: "Network isolation mode",
+    recoveryNetworkHelp: "Switch to Private Endpoints to comply with Public Network Access policy, then continue without resetting.",
+    applyContinueResume: "Apply changes & continue",
+    applyContinueDryRun: "Apply changes & re-run dry-run",
+    dryRunPolicyPhase: "Dry-run policy adjustment needed",
+    dryRunPolicyDiagTitle: "Dry-run Azure Policy check (0 Azure changes)",
+    inlineAdjustHeading: "Adjust settings & continue",
+    inlineAdjustHelp: "No reset needed — adjust the policy-flagged setting(s) above and continue from the paused step.",
+    dryRunAdjustHelp: "Dry-run caught this policy conflict with 0 Azure changes. Adjust the setting(s) above and re-run dry-run verification.",
     failureHandoffTitle: "Run with privileged account, then click Resume", copyFailureHandoff: "Copy privileged CLI commands",
     abortPrompt: "Type ABORT to safely interrupt the bootstrap session:",
     abortConfirmBtn: "Confirm abort", abortCancelBtn: "Cancel",
@@ -497,12 +508,23 @@
     reviewTargetTenant: "Azure 테넌트",
     resourceTagsLabel: "Azure 리소스 태그 (선택)",
     resourceTagsHelp: "리소스 그룹 및 생성되는 Azure 리소스에 적용할 쉼표 구분 key=value 태그입니다 (Azure Policy 필수 태그 정책 대응).",
-    invalidResourceTags: "태그는 빈 값 없이 쉼표 구분 key=value 형식으로 입력하세요 (예: env=prod, service=fdai).",
+    invalidResourceTags: "태그는 빈 값 없이 쉼표 구분 key=value 형식으로 입력하세요 (예: env=prd, service=fdai).",
     applyDetectedTags: "감지된 태그 키 채우기",
     reviewTargetTags: "Azure 리소스 태그",
     recoveryTagsLabel: "필수 Azure 태그 입력 (key=value, 쉼표 구분)",
-    recoveryTagsHelp: "정책이 요구하는 각 태그 값을 입력한 뒤 '작업 재개'를 누르면 --tags를 포함해 리소스 그룹 및 리소스 생성을 재시도합니다.",
-    recoveryTagsIncomplete: "작업 재개 전에 모든 필수 태그 값을 비우지 말고 입력하세요 (예: env=prod, service=fdai).",
+    recoveryTagsHelp: "아래 태그를 수정한 뒤 '변경 적용 후 이어서 진행'을 누르면 초기화 없이 바로 다시 진행합니다.",
+    recoveryTagsIncomplete: "계속 진행하기 전에 모든 필수 태그 값을 비우지 말고 입력하세요 (예: env=prd, service=fdai).",
+    recoveryRegionLabel: "허용 Azure 리전 선택",
+    recoveryRegionHelp: "정책이 허용하는 Azure 리전을 선택한 뒤 초기화 없이 바로 이어서 진행합니다.",
+    recoveryNetworkLabel: "네트워크 격리 모드 선택",
+    recoveryNetworkHelp: "Public Network Access 차단 정책에 맞춰 Private Endpoint 모드로 변경한 뒤 초기화 없이 바로 이어서 진행합니다.",
+    applyContinueResume: "변경 적용 후 이어서 진행",
+    applyContinueDryRun: "변경 적용 후 드라이런 재검증",
+    dryRunPolicyPhase: "드라이런 정책 확인 필요",
+    dryRunPolicyDiagTitle: "드라이런 Azure Policy 사전 검증 (Azure 변경 없음)",
+    inlineAdjustHeading: "설정 변경 후 이어서 진행",
+    inlineAdjustHelp: "초기화(Reset)할 필요 없이 위에서 정책 충돌 항목을 수정한 뒤 바로 이어서 진행할 수 있습니다.",
+    dryRunAdjustHelp: "드라이런에서 Azure 리소스 변경 없이 정책 충돌을 사전 감지했습니다. 위 항목을 수정한 뒤 드라이런 재검증을 진행하세요.",
     recoveryHelp: "작업이 중단되었거나 준비 완료가 검증되지 않았습니다. 차단 원인을 해결한 뒤 저장된 상태를 점검하고 명시적으로 재개하세요. 대상이나 리전을 바꾸려면 설정을 초기화하고 Bootstrap을 중지한 다음 검토된 시작 옵션으로 다시 실행하세요.",
     inspect: "저장된 상태 점검", resume: "작업 재개", reset: "설정 초기화 (다시 선택)", readyTitle: "설치 준비 완료 검증됨",
     readyHelp: "FDAI Console이 Azure에서 24시간 상시 실행 중입니다. 이제 이 로컬 창을 닫거나 PC를 꺼도 정상 동작하며, 아래의 검증된 HTTPS 주소로 언제든 Console에 접속하세요.",
@@ -1218,11 +1240,14 @@
       states,
     };
   }
-  const DEFAULT_RESOURCE_TAGS = "env=prod, service=fdai";
+  const DEFAULT_RESOURCE_TAGS = "env=prd, service=fdai";
   let rgManuallyEdited = false;
   let tagsManuallyEdited = false;
   let recoveryTagsManuallyEdited = false;
+  let recoveryRegionManuallyEdited = false;
+  let recoveryNetworkManuallyEdited = false;
   let lastRecoveryTagDiagKey = "";
+  let lastRecoveryExtraDiagKey = "";
   let detectedPolicyRequiredTags = [];
   let rgInputFocused = false;
   let rgResetToAuto = false;
@@ -3396,6 +3421,7 @@
       (isLiveModeSelected() && !Boolean($("live-confirm-check")?.checked));
     $("decline").disabled = !available || !reviewCurrent();
     $("resume").disabled = !available || active || status?.phase === "ready";
+    if ($("apply-recovery-continue")) $("apply-recovery-continue").disabled = !available || active || status?.phase === "ready";
     $("inspect").disabled = !available || active;
     if ($("reset")) $("reset").disabled = !available || active || status?.phase === "ready";
     if ($("dryrun-proceed-live")) $("dryrun-proceed-live").disabled = !available || active;
@@ -3722,6 +3748,11 @@
     $("status-live").setAttribute("aria-busy", String(phase === "working"));
     const isDryRunResult = isDryRunSuccess(status);
     const diagInfo = status?.last_failure_diagnosis;
+    const isDryRunPolicyPause = Boolean(
+      status?.execution?.dry_run === true &&
+      status?.execution?.status === "failed" &&
+      ["blocked", "failed"].includes(phase)
+    );
     const isHandoffPause = Boolean(
       diagInfo && typeof diagInfo === "object" && (
         diagInfo.is_handoff === true ||
@@ -3733,9 +3764,10 @@
     );
     const phaseKey = phase === "review" ? "reviewPhase" :
       isDryRunResult ? "dryRunVerified" :
+      isDryRunPolicyPause ? "dryRunPolicyPhase" :
       isHandoffPause ? "handoffPhase" :
       phase === "ready" && !status.deployment_ready ? "unverified" : phase;
-    const visualPhase = connected ? (isDryRunResult ? "ready" : (isHandoffPause ? "review" : phase)) : "disconnected";
+    const visualPhase = connected ? (isDryRunResult ? "ready" : ((isHandoffPause || isDryRunPolicyPause) ? "review" : phase)) : "disconnected";
     setText("phase", text(connected ? phaseKey : "disconnected"));
     $("phase").dataset.phase = visualPhase;
     if ($("status-section")) $("status-section").dataset.phase = visualPhase;
@@ -3882,25 +3914,56 @@
     updateEditionHint();
     const diagCard = $("failure-diagnosis-card");
     const diag = status?.last_failure_diagnosis;
+    const diagMissingTags = Array.isArray(diag?.missing_tags) ? diag.missing_tags.filter(t => typeof t === "string" && t.trim()) : [];
+    const diagAllowedTagValues = (diag?.allowed_tag_values && typeof diag.allowed_tag_values === "object" && !Array.isArray(diag.allowed_tag_values))
+      ? diag.allowed_tag_values
+      : {};
+    const allowedTagEntries = Object.entries(diagAllowedTagValues)
+      .filter(([k, vals]) => typeof k === "string" && k.trim() && Array.isArray(vals) && vals.length > 0);
+    const diagAllowedLocations = Array.isArray(diag?.allowed_locations)
+      ? diag.allowed_locations.filter(l => typeof l === "string" && l.trim())
+      : [];
+    const diagRecNetworkMode = typeof diag?.recommended_network_mode === "string" && diag.recommended_network_mode.trim()
+      ? diag.recommended_network_mode.trim()
+      : "";
+    const ckpt = status?.telemetry?.resume_checkpoint || null;
+    const doneCount = Number(ckpt?.completed_count || 0);
+    const canAdjustRegionInline = isDryRunPolicyPause || doneCount === 0;
+    const completedList = Array.isArray(status?.execution?.completed_stages) ? status.execution.completed_stages : [];
+    const canAdjustNetworkInline = isDryRunPolicyPause || !completedList.some(s => ["acr_images", "database", "runtime_infra"].includes(s));
+    const showTagRecovery = Boolean(diag && diag.category === "azure_policy_denied" && (diagMissingTags.length > 0 || allowedTagEntries.length > 0));
+    const showRegionRecovery = Boolean(diag && diag.category === "azure_policy_denied" && diagAllowedLocations.length > 0 && canAdjustRegionInline);
+    const showNetworkRecovery = Boolean(diag && diag.category === "azure_policy_denied" && diagRecNetworkMode && canAdjustNetworkInline);
+    const hasInlineAdjustable = showTagRecovery || showRegionRecovery || showNetworkRecovery;
     const recoverySec = $("recovery-section");
     if (recoverySec) {
       recoverySec.dataset.handoff = String(isHandoffPause);
+      recoverySec.dataset.inlineAdjustable = String(hasInlineAdjustable || isDryRunPolicyPause);
       const recHeading = $("recovery-heading");
       if (recHeading) {
-        const hk = isHandoffPause ? "recoveryHandoffTitle" : "recovery";
+        const hk = isHandoffPause
+          ? "recoveryHandoffTitle"
+          : (hasInlineAdjustable || isDryRunPolicyPause)
+            ? "inlineAdjustHeading"
+            : "recovery";
         recHeading.dataset.i18n = hk;
         recHeading.textContent = text(hk);
       }
       const recHelp = recoverySec.querySelector("p");
       if (recHelp) {
-        const pk = isHandoffPause ? "recoveryHandoffHelp" : "recoveryHelp";
+        const pk = isHandoffPause
+          ? "recoveryHandoffHelp"
+          : isDryRunPolicyPause
+            ? "dryRunAdjustHelp"
+            : hasInlineAdjustable
+              ? "inlineAdjustHelp"
+              : "recoveryHelp";
         recHelp.dataset.i18n = pk;
         recHelp.textContent = text(pk);
       }
-      const ckpt = status?.telemetry?.resume_checkpoint || null;
       const ckptBox = $("resume-checkpoint-box");
       const resumeBtn = $("resume");
-      if (ckpt && ckpt.can_resume_in_place) {
+      if (ckpt && ckpt.can_resume_in_place && !isDryRunPolicyPause) {
         const stageLabel = (locale === "ko" ? ckpt.resume_from_stage_title_ko : ckpt.resume_from_stage_title)
           || ckpt.resume_from_stage || "";
         const doneN = Number(ckpt.completed_count || 0);
@@ -3938,7 +4001,7 @@
         }
       } else {
         if (ckptBox) ckptBox.hidden = true;
-        if (resumeBtn) resumeBtn.textContent = text("resume");
+        if (resumeBtn) resumeBtn.textContent = isDryRunPolicyPause ? text("applyContinueDryRun") : text("resume");
       }
     }
     if (diagCard) {
@@ -3946,13 +4009,23 @@
         diagCard.hidden = false;
         const cardHandoff = Boolean(diag.is_handoff || diag.category === "rbac_role_assignment_denied" || diag.category === "entra_app_permission_denied" || diag.category === "azure_provider_registration_denied" || diag.category === "azure_rg_creation_denied");
         diagCard.dataset.handoff = String(cardHandoff);
+        diagCard.dataset.inlineAdjustable = String(hasInlineAdjustable || isDryRunPolicyPause);
         if ($("failure-diag-heading")) {
-          const headingKey = cardHandoff ? "handoffDiagTitle" : "failureDiagTitle";
+          const headingKey = isDryRunPolicyPause
+            ? "dryRunPolicyDiagTitle"
+            : cardHandoff
+              ? "handoffDiagTitle"
+              : "failureDiagTitle";
           $("failure-diag-heading").dataset.i18n = headingKey;
           $("failure-diag-heading").textContent = text(headingKey);
         }
         if ($("failure-diag-badge")) {
-          $("failure-diag-badge").textContent = `${diag.category}${diag.retryable ? (locale === "ko" ? " · 재시도 가능" : " · retryable") : ""}`;
+          const suffix = isDryRunPolicyPause
+            ? (locale === "ko" ? " · 0 Azure 변경" : " · 0 Azure changes")
+            : (diag.retryable || hasInlineAdjustable)
+              ? (locale === "ko" ? " · 수정 후 계속 가능" : " · adjust & continue")
+              : "";
+          $("failure-diag-badge").textContent = `${diag.category}${suffix}`;
         }
         if ($("failure-diag-text")) {
           $("failure-diag-text").textContent = (locale === "ko" && diag.remediation_ko) ? diag.remediation_ko : (diag.remediation || "");
@@ -3966,13 +4039,6 @@
           }
         }
         const tagRecBox = $("failure-tag-recovery-box");
-        const diagMissingTags = Array.isArray(diag.missing_tags) ? diag.missing_tags.filter(t => typeof t === "string" && t.trim()) : [];
-        const diagAllowedTagValues = (diag.allowed_tag_values && typeof diag.allowed_tag_values === "object" && !Array.isArray(diag.allowed_tag_values))
-          ? diag.allowed_tag_values
-          : {};
-        const allowedTagEntries = Object.entries(diagAllowedTagValues)
-          .filter(([k, vals]) => typeof k === "string" && k.trim() && Array.isArray(vals) && vals.length > 0);
-        const showTagRecovery = diag.category === "azure_policy_denied" && diagMissingTags.length > 0;
         if (tagRecBox) {
           tagRecBox.hidden = !showTagRecovery;
           if (showTagRecovery && $("recovery-resource-tags")) {
@@ -4032,6 +4098,53 @@
                   allowedBox.append(group);
                 });
               }
+            }
+          }
+        }
+        const extraDiagKey = `${status?.execution?.job_id || ""}|${diagAllowedLocations.join(",")}|${diagRecNetworkMode}`;
+        if (extraDiagKey !== lastRecoveryExtraDiagKey) {
+          lastRecoveryExtraDiagKey = extraDiagKey;
+          recoveryRegionManuallyEdited = false;
+          recoveryNetworkManuallyEdited = false;
+        }
+        const regRecBox = $("failure-region-recovery-box");
+        if (regRecBox) {
+          regRecBox.hidden = !showRegionRecovery;
+          if (showRegionRecovery && $("recovery-region")) {
+            const sel = $("recovery-region");
+            const prevVal = recoveryRegionManuallyEdited ? sel.value : (diagAllowedLocations[0] || status?.guided_profile?.region || "");
+            sel.textContent = "";
+            diagAllowedLocations.forEach(loc => {
+              const opt = document.createElement("option");
+              opt.value = loc;
+              opt.textContent = loc;
+              sel.append(opt);
+            });
+            if (prevVal && diagAllowedLocations.includes(prevVal)) {
+              sel.value = prevVal;
+            }
+          }
+        }
+        const netRecBox = $("failure-network-recovery-box");
+        if (netRecBox) {
+          netRecBox.hidden = !showNetworkRecovery;
+          if (showNetworkRecovery && $("recovery-network-mode") && !recoveryNetworkManuallyEdited) {
+            $("recovery-network-mode").value = diagRecNetworkMode || "private-backends";
+          }
+        }
+        const inlineActions = $("failure-inline-actions");
+        if (inlineActions) {
+          inlineActions.hidden = !hasInlineAdjustable;
+          const btn = $("apply-recovery-continue");
+          if (btn) {
+            if (isDryRunPolicyPause) {
+              btn.textContent = text("applyContinueDryRun");
+            } else {
+              const stageLabel = (locale === "ko" ? ckpt?.resume_from_stage_title_ko : ckpt?.resume_from_stage_title)
+                || ckpt?.resume_from_stage || "";
+              btn.textContent = stageLabel
+                ? (locale === "ko" ? `변경 적용 후 '${stageLabel}'부터 이어서 진행` : `Apply changes & continue from '${stageLabel}'`)
+                : text("applyContinueResume");
             }
           }
         }
@@ -4363,13 +4476,23 @@
               const polReqTags = Array.isArray(chk.policy_inspection?.required_tags)
                 ? chk.policy_inspection.required_tags.filter(t => typeof t === "string" && t.trim())
                 : [];
+              const polAllowedTags = (chk.policy_inspection?.allowed_tag_values && typeof chk.policy_inspection.allowed_tag_values === "object")
+                ? chk.policy_inspection.allowed_tag_values
+                : {};
               if (polReqTags.length > 0) {
                 detectedPolicyRequiredTags = polReqTags;
+                const tagSummary = detectedPolicyRequiredTags.map(k => {
+                  const vals = Array.isArray(polAllowedTags[k]) ? polAllowedTags[k].filter(Boolean) : [];
+                  if (vals.length > 0) {
+                    return locale === "ko" ? `${k} (허용: ${vals.join(", ")})` : `${k} (allowed: ${vals.join(", ")})`;
+                  }
+                  return k;
+                }).join("; ");
                 if ($("resource-tags-policy-hint") && $("resource-tags-policy-text")) {
                   $("resource-tags-policy-hint").hidden = false;
                   $("resource-tags-policy-text").textContent = locale === "ko"
-                    ? `Azure Policy 필수 태그 감지: ${detectedPolicyRequiredTags.join(", ")}`
-                    : `Azure Policy required tags detected: ${detectedPolicyRequiredTags.join(", ")}`;
+                    ? `Azure Policy 필수 태그 감지: ${tagSummary}`
+                    : `Azure Policy required tags detected: ${tagSummary}`;
                 }
               }
               if (hasNetOverride || hasRegionOverride || polReqTags.length > 0) {
@@ -5608,35 +5731,70 @@
       if (val) copyWithFeedback($("copy-console-owner-cli"), val);
     }, listenerOpts);
   }
-  if ($("resume")) {
-    $("resume").addEventListener("click", () => {
-      const entraAppId = $("console-entra-app-id")?.value?.trim() || "";
-      const consoleOwnerId = $("console-owner-id")?.value?.trim() || "";
-      const resumePayload = {
-        ...(entraAppId ? { console_entra_app_id: entraAppId } : {}),
-        ...(consoleOwnerId ? { console_owner_id: consoleOwnerId } : {}),
-      };
-      const tagRecBox = $("failure-tag-recovery-box");
-      if (tagRecBox && !tagRecBox.hidden && $("recovery-resource-tags")) {
-        const recVal = $("recovery-resource-tags").value.trim();
-        if (!isValidResourceTagsClient(recVal, true)) {
-          if ($("recovery-tags-error")) {
-            $("recovery-tags-error").hidden = false;
-            $("recovery-tags-error").textContent = text("recoveryTagsIncomplete");
-          }
-          $("recovery-resource-tags").focus();
-          return;
+  if ($("recovery-region")) {
+    $("recovery-region").addEventListener("change", () => {
+      recoveryRegionManuallyEdited = true;
+    }, listenerOpts);
+  }
+  if ($("recovery-network-mode")) {
+    $("recovery-network-mode").addEventListener("change", () => {
+      recoveryNetworkManuallyEdited = true;
+    }, listenerOpts);
+  }
+  function submitResumeWithInlineAdjustments() {
+    const entraAppId = $("console-entra-app-id")?.value?.trim() || "";
+    const consoleOwnerId = $("console-owner-id")?.value?.trim() || "";
+    const resumePayload = {
+      ...(entraAppId ? { console_entra_app_id: entraAppId } : {}),
+      ...(consoleOwnerId ? { console_owner_id: consoleOwnerId } : {}),
+    };
+    const tagRecBox = $("failure-tag-recovery-box");
+    if (tagRecBox && !tagRecBox.hidden && $("recovery-resource-tags")) {
+      const recVal = $("recovery-resource-tags").value.trim();
+      if (!isValidResourceTagsClient(recVal, true)) {
+        if ($("recovery-tags-error")) {
+          $("recovery-tags-error").hidden = false;
+          $("recovery-tags-error").textContent = text("recoveryTagsIncomplete");
         }
-        if ($("recovery-tags-error")) $("recovery-tags-error").hidden = true;
-        if ($("resource-tags")) {
-          tagsManuallyEdited = true;
-          $("resource-tags").value = recVal;
-        }
-        action("resume", { ...resumePayload, resource_tags: recVal });
+        $("recovery-resource-tags").focus();
         return;
       }
-      action("resume", resumePayload);
-    });
+      if ($("recovery-tags-error")) $("recovery-tags-error").hidden = true;
+      if ($("resource-tags")) {
+        tagsManuallyEdited = true;
+        $("resource-tags").value = recVal;
+      }
+      resumePayload.resource_tags = recVal;
+    }
+    const regRecBox = $("failure-region-recovery-box");
+    if (regRecBox && !regRecBox.hidden && $("recovery-region")) {
+      const recRegion = $("recovery-region").value.trim();
+      if (recRegion) {
+        if ($("region")) {
+          regionManuallyEdited = true;
+          $("region").value = recRegion;
+        }
+        resumePayload.region = recRegion;
+      }
+    }
+    const netRecBox = $("failure-network-recovery-box");
+    if (netRecBox && !netRecBox.hidden && $("recovery-network-mode")) {
+      const recNet = $("recovery-network-mode").value.trim();
+      if (recNet) {
+        const netSelect = $("network-access-mode");
+        if (netSelect) {
+          netSelect.value = recNet;
+        }
+        resumePayload.network_access_mode = recNet;
+      }
+    }
+    action("resume", resumePayload);
+  }
+  if ($("resume")) {
+    $("resume").addEventListener("click", submitResumeWithInlineAdjustments);
+  }
+  if ($("apply-recovery-continue")) {
+    $("apply-recovery-continue").addEventListener("click", submitResumeWithInlineAdjustments);
   }
   for (const name of ["accounts", "inspect", "reset"]) {
     if ($(name)) $(name).addEventListener("click", () => {

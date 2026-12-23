@@ -129,7 +129,7 @@ impl SupportLogMasker {
         let lower = raw.trim().to_ascii_lowercase();
         if lower.len() < 3
             || GENERIC_NON_IDENTIFIER_WORDS.contains(&lower.as_str())
-            || matches!(lower.as_str(), "fdai" | "azure" | "prod" | "dev" | "test" | "stage")
+            || matches!(lower.as_str(), "fdai" | "azure" | "prd" | "prod" | "dev" | "test" | "stage")
         {
             return;
         }
