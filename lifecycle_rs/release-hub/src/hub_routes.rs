@@ -27,10 +27,12 @@ pub(crate) fn build_response(
     extra: &[(&'static str, String)],
     head_only: bool,
 ) -> Response {
+    let has_cache_control = extra
+        .iter()
+        .any(|(k, _)| k.eq_ignore_ascii_case("cache-control"));
     let mut b = Response::builder()
         .status(status)
         .header(header::CONTENT_TYPE, content_type)
-        .header(header::CACHE_CONTROL, "no-store")
         .header(HeaderName::from_static("x-content-type-options"), "nosniff")
         .header(HeaderName::from_static("x-frame-options"), "DENY")
         .header(HeaderName::from_static("referrer-policy"), "no-referrer")
@@ -38,6 +40,9 @@ pub(crate) fn build_response(
             HeaderName::from_static("content-security-policy"),
             "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",
         );
+    if !has_cache_control {
+        b = b.header(header::CACHE_CONTROL, "no-store");
+    }
     for (k, v) in extra {
         if let (Ok(hn), Ok(hv)) = (HeaderName::from_bytes(k.as_bytes()), HeaderValue::from_str(v)) {
             b = b.header(hn, hv);
@@ -365,13 +370,30 @@ async fn handle_entra_logout(State(st): State<Arc<ReleaseHubState>>, headers: He
     json_resp(StatusCode::OK, &st.entra_sign_out(), &[], false)
 }
 
-async fn handle_catalog(State(st): State<Arc<ReleaseHubState>>, method: Method) -> Response {
+const PUBLIC_CATALOG_CACHE_CONTROL: &str = "public, max-age=30, stale-while-revalidate=60";
+const PRIVATE_CATALOG_CACHE_CONTROL: &str = "private, no-cache";
+const IMMUTABLE_OCI_CACHE_CONTROL: &str = "public, max-age=31536000, immutable";
+const PUBLIC_OCI_TAG_CACHE_CONTROL: &str = "public, max-age=60, stale-while-revalidate=120";
+const SCOPED_IMMUTABLE_OCI_CACHE_CONTROL: &str = "private, max-age=300";
+
+async fn handle_catalog(State(st): State<Arc<ReleaseHubState>>, method: Method, headers: HeaderMap) -> Response {
     let guard = match st.data.read() {
         Ok(g) => g,
         Err(_) => return err_resp(&CatalogError::unavailable("Local storage is unavailable.")),
     };
     match st.build_catalog_snapshot_locked(&guard) {
-        Ok(snap) => json_resp(StatusCode::OK, &snap, &[], method == Method::HEAD),
+        Ok(snap) => {
+            let bytes = serde_json::to_vec(&snap).unwrap_or_else(|_| b"{}".to_vec());
+            let etag = format!("\"{}\"", sha256_hex(&bytes));
+            let cache_hdrs = [
+                ("etag", etag.clone()),
+                ("cache-control", String::from(PRIVATE_CATALOG_CACHE_CONTROL)),
+            ];
+            if etag_matches(&headers, &etag) {
+                return build_response(StatusCode::NOT_MODIFIED, "application/json", Vec::new(), &cache_hdrs, true);
+            }
+            build_response(StatusCode::OK, "application/json", bytes, &cache_hdrs, method == Method::HEAD)
+        }
         Err(e) => err_resp(&e),
     }
 }
@@ -387,7 +409,16 @@ async fn handle_export(State(st): State<Arc<ReleaseHubState>>, method: Method, h
     };
     let etag = format!("\"{digest_hex}\"");
     if etag_matches(&headers, &etag) {
-        return build_response(StatusCode::NOT_MODIFIED, "application/json", Vec::new(), &[("etag", etag)], true);
+        return build_response(
+            StatusCode::NOT_MODIFIED,
+            "application/json",
+            Vec::new(),
+            &[
+                ("etag", etag),
+                ("cache-control", String::from(PUBLIC_CATALOG_CACHE_CONTROL)),
+            ],
+            true,
+        );
     }
     build_response(
         StatusCode::OK,
@@ -395,6 +426,7 @@ async fn handle_export(State(st): State<Arc<ReleaseHubState>>, method: Method, h
         raw,
         &[
             ("etag", etag),
+            ("cache-control", String::from(PUBLIC_CATALOG_CACHE_CONTROL)),
             ("x-fdai-export-signature", sig),
             ("x-fdai-export-key-id", st.key_id.clone()),
         ],
@@ -413,9 +445,27 @@ async fn handle_metadata(State(st): State<Arc<ReleaseHubState>>, method: Method,
     };
     let etag = format!("\"{digest_hex}\"");
     if etag_matches(&headers, &etag) {
-        return build_response(StatusCode::NOT_MODIFIED, "application/json", Vec::new(), &[("etag", etag)], true);
+        return build_response(
+            StatusCode::NOT_MODIFIED,
+            "application/json",
+            Vec::new(),
+            &[
+                ("etag", etag),
+                ("cache-control", String::from(PUBLIC_CATALOG_CACHE_CONTROL)),
+            ],
+            true,
+        );
     }
-    build_response(StatusCode::OK, "application/json", raw, &[("etag", etag)], method == Method::HEAD)
+    build_response(
+        StatusCode::OK,
+        "application/json",
+        raw,
+        &[
+            ("etag", etag),
+            ("cache-control", String::from(PUBLIC_CATALOG_CACHE_CONTROL)),
+        ],
+        method == Method::HEAD,
+    )
 }
 
 async fn handle_renew(State(st): State<Arc<ReleaseHubState>>, req: Request) -> Response {
@@ -1003,32 +1053,52 @@ async fn handle_oci_v2_manifest(
             );
         }
     }
+    let oci_cache_control = match (requires_scoped, reference.starts_with("sha256:")) {
+        (false, true) => IMMUTABLE_OCI_CACHE_CONTROL,
+        (false, false) => PUBLIC_OCI_TAG_CACHE_CONTROL,
+        (true, true) => SCOPED_IMMUTABLE_OCI_CACHE_CONTROL,
+        (true, false) => PRIVATE_CATALOG_CACHE_CONTROL,
+    };
     let key = format!("{component}@{reference}");
     if let Ok(guard) = st.data.read() {
         if let Some(raw) = guard.oci_manifests.get(&key) {
             let bytes = raw.as_bytes().to_vec();
             let dg = format!("sha256:{}", sha256_hex(&bytes));
+            let etag = format!("\"{dg}\"");
+            let resp_hdrs = [
+                ("docker-distribution-api-version", String::from("registry/2.0")),
+                ("docker-content-digest", dg),
+                ("etag", etag.clone()),
+                ("cache-control", String::from(oci_cache_control)),
+            ];
+            if etag_matches(&headers, &etag) {
+                return build_response(StatusCode::NOT_MODIFIED, OCI_IMAGE_MANIFEST_MEDIA_TYPE, Vec::new(), &resp_hdrs, true);
+            }
             return build_response(
                 StatusCode::OK,
                 OCI_IMAGE_MANIFEST_MEDIA_TYPE,
                 bytes,
-                &[
-                    ("docker-distribution-api-version", String::from("registry/2.0")),
-                    ("docker-content-digest", dg),
-                ],
+                &resp_hdrs,
                 method == Method::HEAD,
             );
         }
     }
     if let Some((bytes, dg)) = ReleaseHubState::build_default_oci_manifest(&component, &reference) {
+        let etag = format!("\"{dg}\"");
+        let resp_hdrs = [
+            ("docker-distribution-api-version", String::from("registry/2.0")),
+            ("docker-content-digest", dg),
+            ("etag", etag.clone()),
+            ("cache-control", String::from(oci_cache_control)),
+        ];
+        if etag_matches(&headers, &etag) {
+            return build_response(StatusCode::NOT_MODIFIED, OCI_IMAGE_MANIFEST_MEDIA_TYPE, Vec::new(), &resp_hdrs, true);
+        }
         return build_response(
             StatusCode::OK,
             OCI_IMAGE_MANIFEST_MEDIA_TYPE,
             bytes,
-            &[
-                ("docker-distribution-api-version", String::from("registry/2.0")),
-                ("docker-content-digest", dg),
-            ],
+            &resp_hdrs,
             method == Method::HEAD,
         );
     }
@@ -1485,6 +1555,170 @@ mod tests {
         )
         .await;
         assert_eq!(rel_code, StatusCode::OK);
+
+        srv.abort();
+    }
+
+    #[tokio::test]
+    async fn catalog_and_oci_endpoints_serve_cache_headers_etags_and_in_memory_cache_hits() {
+        let st = ReleaseHubState::open_ephemeral();
+        let app = build_release_hub_router_with_state(st.clone());
+        let Ok(listener) = tokio::net::TcpListener::bind("127.0.0.1:0").await else { return; };
+        let Ok(addr) = listener.local_addr() else { return; };
+        let srv = tokio::spawn(async move {
+            let _ = fdai_http_runtime::axum::serve(listener, app).await;
+        });
+
+        let (code, export_hdrs, export_body_1) = send_req(addr.port(), "GET", "/v1/catalog/export", None, None).await;
+        assert_eq!(code, StatusCode::OK);
+        let cc_values: Vec<&str> = export_hdrs
+            .get_all("cache-control")
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .collect();
+        assert_eq!(cc_values, vec![PUBLIC_CATALOG_CACHE_CONTROL]);
+        let Some(export_etag) = export_hdrs.get("etag").and_then(|v| v.to_str().ok()).map(str::to_string) else {
+            srv.abort();
+            return;
+        };
+
+        // Second request hits the in-memory export cache and returns 304 on matching ETag
+        let (code_304, hdrs_304, body_304) = send_req(
+            addr.port(),
+            "GET",
+            "/v1/catalog/export",
+            None,
+            Some(("if-none-match", &export_etag)),
+        )
+        .await;
+        assert_eq!(code_304, StatusCode::NOT_MODIFIED);
+        assert!(body_304.is_empty());
+        assert_eq!(
+            hdrs_304.get("cache-control").and_then(|v| v.to_str().ok()),
+            Some(PUBLIC_CATALOG_CACHE_CONTROL)
+        );
+        let (export_hits, _) = st.catalog_cache_hit_counts();
+        assert!(export_hits >= 1);
+
+        // Metadata endpoint caches in memory and returns 304 on matching ETag
+        let (meta_code, meta_hdrs, _) = send_req(addr.port(), "GET", "/v1/catalog/metadata", None, None).await;
+        assert_eq!(meta_code, StatusCode::OK);
+        assert_eq!(
+            meta_hdrs.get("cache-control").and_then(|v| v.to_str().ok()),
+            Some(PUBLIC_CATALOG_CACHE_CONTROL)
+        );
+        let Some(meta_etag) = meta_hdrs.get("etag").and_then(|v| v.to_str().ok()).map(str::to_string) else {
+            srv.abort();
+            return;
+        };
+        let (meta_304, _, _) = send_req(
+            addr.port(),
+            "GET",
+            "/v1/catalog/metadata",
+            None,
+            Some(("if-none-match", &meta_etag)),
+        )
+        .await;
+        assert_eq!(meta_304, StatusCode::NOT_MODIFIED);
+        let (_, metadata_hits) = st.catalog_cache_hit_counts();
+        assert!(metadata_hits >= 1);
+
+        // Operator /v1/catalog uses private, no-cache + ETag 304
+        let (cat_code, cat_hdrs, _) = send_req(addr.port(), "GET", "/v1/catalog", None, None).await;
+        assert_eq!(cat_code, StatusCode::OK);
+        assert_eq!(
+            cat_hdrs.get("cache-control").and_then(|v| v.to_str().ok()),
+            Some(PRIVATE_CATALOG_CACHE_CONTROL)
+        );
+        let Some(cat_etag) = cat_hdrs.get("etag").and_then(|v| v.to_str().ok()).map(str::to_string) else {
+            srv.abort();
+            return;
+        };
+        let (cat_304, _, _) = send_req(
+            addr.port(),
+            "GET",
+            "/v1/catalog",
+            None,
+            Some(("if-none-match", &cat_etag)),
+        )
+        .await;
+        assert_eq!(cat_304, StatusCode::NOT_MODIFIED);
+
+        // Upload an OCI manifest and verify immutable digest caching + ETag 304
+        let manifest_body = json!({"schemaVersion": 2, "mediaType": OCI_IMAGE_MANIFEST_MEDIA_TYPE}).to_string();
+        let (put_code, put_hdrs, _) = send_req(
+            addr.port(),
+            "PUT",
+            "/v2/fdai/console-v1/manifests/1.2.3",
+            Some(manifest_body),
+            None,
+        )
+        .await;
+        assert_eq!(put_code, StatusCode::CREATED);
+        let Some(oci_digest) = put_hdrs
+            .get("docker-content-digest")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+        else {
+            srv.abort();
+            return;
+        };
+
+        let (tag_code, tag_hdrs, _) =
+            send_req(addr.port(), "GET", "/v2/fdai/console-v1/manifests/1.2.3", None, None).await;
+        assert_eq!(tag_code, StatusCode::OK);
+        assert_eq!(
+            tag_hdrs.get("cache-control").and_then(|v| v.to_str().ok()),
+            Some(PUBLIC_OCI_TAG_CACHE_CONTROL)
+        );
+
+        let digest_path = format!("/v2/fdai/console-v1/manifests/{oci_digest}");
+        let (dg_code, dg_hdrs, _) = send_req(addr.port(), "GET", &digest_path, None, None).await;
+        assert_eq!(dg_code, StatusCode::OK);
+        assert_eq!(
+            dg_hdrs.get("cache-control").and_then(|v| v.to_str().ok()),
+            Some(IMMUTABLE_OCI_CACHE_CONTROL)
+        );
+        let Some(dg_etag) = dg_hdrs.get("etag").and_then(|v| v.to_str().ok()).map(str::to_string) else {
+            srv.abort();
+            return;
+        };
+        let (dg_304, _, _) = send_req(
+            addr.port(),
+            "GET",
+            &digest_path,
+            None,
+            Some(("if-none-match", &dg_etag)),
+        )
+        .await;
+        assert_eq!(dg_304, StatusCode::NOT_MODIFIED);
+
+        // Mutating catalog invalidates the cached export and produces a new ETag
+        let (reg_code, _, _) = send_req(
+            addr.port(),
+            "POST",
+            "/v1/releases/1.2.3/register",
+            Some(
+                json!({
+                    "revision": 0,
+                    "confirmation": "1.2.3",
+                    "reason": "Cache invalidation check",
+                    "manifest": "{\"schema_version\":\"fdai.application-release.v2\",\"release_id\":\"1.2.3\"}"
+                })
+                .to_string(),
+            ),
+            None,
+        )
+        .await;
+        assert_eq!(reg_code, StatusCode::OK);
+        let (after_code, after_hdrs, export_body_2) =
+            send_req(addr.port(), "GET", "/v1/catalog/export", None, Some(("if-none-match", &export_etag))).await;
+        assert_eq!(after_code, StatusCode::OK);
+        assert_ne!(export_body_1, export_body_2);
+        assert_ne!(
+            after_hdrs.get("etag").and_then(|v| v.to_str().ok()),
+            Some(export_etag.as_str())
+        );
 
         srv.abort();
     }

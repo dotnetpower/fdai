@@ -1,6 +1,8 @@
 # syntax=docker/dockerfile:1.7
 # Zero-Python Multi-Stage Distroless Container (fdai)
-FROM rust:1-bookworm AS deps
+ARG RUST_BASE_IMAGE=rust:1-bookworm
+ARG DEBIAN_BASE_IMAGE=debian:bookworm-slim
+FROM ${RUST_BASE_IMAGE} AS deps
 WORKDIR /src
 ARG CARGO_PROFILE_RELEASE_LTO=thin
 ARG CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
@@ -165,7 +167,7 @@ COPY --from=builder /src/migrations /app/migrations
 ENV FDAI_REPO_ROOT=/app
 USER 65532:65532
 
-FROM debian:bookworm-slim AS console-runtime-base
+FROM ${DEBIAN_BASE_IMAGE} AS console-runtime-base
 WORKDIR /app
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
@@ -174,9 +176,9 @@ RUN apt-get update \
         chromium \
         fontconfig \
         fonts-liberation \
-        fonts-noto-cjk \
+        fonts-nanum \
     && fc-cache -f \
-    && rm -rf /var/lib/apt/lists/* \
+    && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/* /usr/share/doc/* /usr/share/man/* /usr/share/info/* \
     && groupadd -g 65532 nonroot \
     && useradd -u 65532 -g 65532 -d /tmp -s /usr/sbin/nologin nonroot \
     && install -d -m 1777 -o 65532 -g 65532 /tmp/fdai-site-login-captures /tmp/.config /tmp/.cache
@@ -195,9 +197,9 @@ ENV FDAI_REPO_ROOT=/app \
 USER 65532:65532
 
 FROM console-runtime-base AS console
-COPY --from=builder /out/fdai-console-v1 /app/fdai-console-v1
-COPY --from=builder /src/console_rs/assets /app/console_rs/assets
 COPY --from=builder /src/tools/architecture-diagrams/assets/azure /app/tools/architecture-diagrams/assets/azure
+COPY --from=builder /src/console_rs/assets /app/console_rs/assets
+COPY --from=builder /out/fdai-console-v1 /app/fdai-console-v1
 ENV FDAI_CONSOLE_V1_HOST=0.0.0.0 FDAI_CONSOLE_V1_PORT=5290
 EXPOSE 5290
 ENTRYPOINT ["/app/fdai-console-v1", "--host", "0.0.0.0", "--port", "5290"]
@@ -208,7 +210,7 @@ ENV FDAI_OPERATOR_SERVICE_HOST=0.0.0.0 HOST=0.0.0.0 FDAI_OPERATOR_SERVICE_PORT=8
 EXPOSE 8010
 ENTRYPOINT ["/app/fdai-operator-service", "--host", "0.0.0.0", "--port", "8010"]
 
-FROM debian:bookworm-slim AS opa-fetcher
+FROM ${DEBIAN_BASE_IMAGE} AS opa-fetcher
 ARG OPA_VERSION=1.23.3
 ARG OPA_SHA256=eb9f15fa31dcef64b0becae753dbd3e27ec6fe7641748614d4ea7903af50bd1c
 RUN apt-get update \
@@ -219,8 +221,8 @@ RUN apt-get update \
     && chmod 0755 /usr/local/bin/opa
 
 FROM runtime-base AS core
-COPY --from=builder /out/fdai-core-control-plane /app/fdai-core-control-plane
 COPY --from=opa-fetcher /usr/local/bin/opa /usr/local/bin/opa
+COPY --from=builder /out/fdai-core-control-plane /app/fdai-core-control-plane
 ENV FDAI_CORE_CONTROL_PLANE_HOST=0.0.0.0 HOST=0.0.0.0 FDAI_CORE_CONTROL_PLANE_PORT=8014
 EXPOSE 8014
 ENTRYPOINT ["/app/fdai-core-control-plane", "--host", "0.0.0.0", "--port", "8014"]

@@ -444,6 +444,38 @@ impl PersistedReleaseHubData {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CatalogCacheKey {
+    revision: u64,
+    created_at_unix: u64,
+    last_updated_unix: u64,
+    ttl_seconds: u64,
+    state_fingerprint: String,
+}
+
+#[derive(Clone, Debug)]
+struct CachedSignedExport {
+    key: CatalogCacheKey,
+    raw: Vec<u8>,
+    digest_hex: String,
+    signature: String,
+}
+
+#[derive(Clone, Debug)]
+struct CachedSignedMetadata {
+    key: CatalogCacheKey,
+    raw: Vec<u8>,
+    digest_hex: String,
+}
+
+#[derive(Default)]
+struct CatalogArtifactCache {
+    export: Option<CachedSignedExport>,
+    metadata: Option<CachedSignedMetadata>,
+    export_hits: std::sync::atomic::AtomicU64,
+    metadata_hits: std::sync::atomic::AtomicU64,
+}
+
 pub struct ReleaseHubState {
     pub state_path: Option<PathBuf>,
     pub pg_ledger: Option<fdai_http_runtime::HubPgLedger>,
@@ -460,6 +492,7 @@ pub struct ReleaseHubState {
     keypair: Option<Ed25519KeyPair>,
     pub(crate) serial_publisher: Result<Option<crate::key_serial::SerialPublisher>, &'static str>,
     pub data: RwLock<PersistedReleaseHubData>,
+    catalog_cache: RwLock<CatalogArtifactCache>,
     pub entra_session: RwLock<Option<ActiveEntraSession>>,
     pub mode: String,
 }
@@ -581,6 +614,7 @@ impl ReleaseHubState {
             keypair,
             serial_publisher,
             data: RwLock::new(data),
+            catalog_cache: RwLock::new(CatalogArtifactCache::default()),
             entra_session: RwLock::new(None),
             mode,
         })
@@ -629,6 +663,7 @@ impl ReleaseHubState {
         *self.blob_document.write()
             .map_err(|_| CatalogError::unavailable("Release Hub state lock is unavailable."))? = Some(document);
         *guard = loaded;
+        self.invalidate_catalog_cache();
         self.blob_hydrated.store(true, std::sync::atomic::Ordering::Release);
         Ok(())
     }
@@ -640,6 +675,7 @@ impl ReleaseHubState {
                 if let Ok(mut guard) = self.data.write() {
                     if loaded.revision >= guard.revision {
                         *guard = loaded;
+                        self.invalidate_catalog_cache();
                     }
                 }
             }
@@ -719,7 +755,92 @@ impl ReleaseHubState {
             .map_err(|_| CatalogError::unavailable("Stored Release signature failed verification."))
     }
 
+    pub fn invalidate_catalog_cache(&self) {
+        if let Ok(mut cache) = self.catalog_cache.write() {
+            cache.export = None;
+            cache.metadata = None;
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn catalog_cache_hit_counts(&self) -> (u64, u64) {
+        self.catalog_cache.read().map_or((0, 0), |c| {
+            (
+                c.export_hits.load(std::sync::atomic::Ordering::Relaxed),
+                c.metadata_hits.load(std::sync::atomic::Ordering::Relaxed),
+            )
+        })
+    }
+
+    fn catalog_cache_key(&self, data: &PersistedReleaseHubData) -> CatalogCacheKey {
+        let mut buf = Vec::with_capacity(512);
+        buf.extend_from_slice(self.key_id.as_bytes());
+        buf.push(0);
+        buf.extend_from_slice(data.created_at.as_bytes());
+        buf.push(0);
+        if let Some(last) = data.events.last() {
+            buf.extend_from_slice(last.occurred_at.as_bytes());
+        }
+        buf.push(0);
+        for rel in data.releases.values() {
+            buf.extend_from_slice(rel.id.as_bytes());
+            buf.push(0);
+            buf.extend_from_slice(rel.label.as_bytes());
+            buf.push(0);
+            buf.extend_from_slice(rel.digest.as_bytes());
+            buf.push(0);
+            buf.extend_from_slice(rel.manifest.as_bytes());
+            buf.push(0);
+            if let Some(ref sig) = rel.signature {
+                buf.extend_from_slice(sig.as_bytes());
+            }
+            buf.push(0);
+            if let Some(ref ts) = rel.published_at {
+                buf.extend_from_slice(ts.as_bytes());
+            }
+            buf.push(0);
+            if let Some(ref ts) = rel.recalled_at {
+                buf.extend_from_slice(ts.as_bytes());
+            }
+            buf.push(1);
+        }
+        for (ch, ids) in &data.channel_memberships {
+            buf.extend_from_slice(ch.as_bytes());
+            buf.push(0);
+            for id in ids {
+                buf.extend_from_slice(id.as_bytes());
+                buf.push(0);
+            }
+            buf.push(2);
+        }
+        for rec in &data.capability_recalls {
+            buf.extend_from_slice(&rec.sequence.to_le_bytes());
+            buf.extend_from_slice(rec.capability_id.as_bytes());
+            buf.push(0);
+            buf.extend_from_slice(rec.action.as_bytes());
+            buf.push(0);
+            if let Some(ref lift) = rec.lifting_release_id {
+                buf.extend_from_slice(lift.as_bytes());
+            }
+            buf.push(0);
+            buf.extend_from_slice(rec.reason.as_bytes());
+            buf.push(0);
+            buf.extend_from_slice(rec.actor.as_bytes());
+            buf.push(0);
+            buf.extend_from_slice(rec.occurred_at.as_bytes());
+            buf.push(3);
+        }
+        CatalogCacheKey {
+            revision: data.revision,
+            created_at_unix: data.created_at_unix,
+            last_updated_unix: data.last_updated_unix,
+            ttl_seconds: data.ttl_seconds,
+            state_fingerprint: sha256_hex(&buf),
+        }
+    }
+
     pub fn persist(&self, data: &PersistedReleaseHubData) -> Result<(), CatalogError> {
+        self.invalidate_catalog_cache();
         self.require_hydrated()?;
         if let Ok(Some(ref blob)) = self.blob_store {
             let mut document = serde_json::to_value(data)
@@ -956,6 +1077,21 @@ impl ReleaseHubState {
         &self,
         data: &PersistedReleaseHubData,
     ) -> Result<(Vec<u8>, String, String), CatalogError> {
+        let cache_key = self.catalog_cache_key(data);
+        if let Ok(cache) = self.catalog_cache.read() {
+            if let Some(ref cached) = cache.export {
+                if cached.key == cache_key {
+                    cache
+                        .export_hits
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    return Ok((
+                        cached.raw.clone(),
+                        cached.digest_hex.clone(),
+                        cached.signature.clone(),
+                    ));
+                }
+            }
+        }
         let updated_at = data.events.last().map_or_else(|| data.created_at.clone(), |e| e.occurred_at.clone());
         let expires_at = format_unix_rfc3339(data.last_updated_unix.saturating_add(data.ttl_seconds));
         let mut pub_releases = Vec::new();
@@ -999,6 +1135,14 @@ impl ReleaseHubState {
         let raw = canonical_json_bytes(&export_doc);
         let digest_hex = sha256_hex(&raw);
         let sig = self.sign_bytes_b64(&raw);
+        if let Ok(mut cache) = self.catalog_cache.write() {
+            cache.export = Some(CachedSignedExport {
+                key: cache_key,
+                raw: raw.clone(),
+                digest_hex: digest_hex.clone(),
+                signature: sig.clone(),
+            });
+        }
         Ok((raw, digest_hex, sig))
     }
 
@@ -1010,12 +1154,8 @@ impl ReleaseHubState {
         let expired = now_unix_secs() >= expires_unix;
         let mut rel_list = Vec::new();
         for rel in data.releases.values().rev() {
-            let signed_sha = if let Some(ref sig) = rel.signature {
-                self.verify_bytes_b64(rel.manifest.as_bytes(), sig)?;
-                sha256_hex(rel.manifest.as_bytes())
-            } else {
-                sha256_hex(rel.manifest.as_bytes())
-            };
+            // Signed releases were already verified in build_signed_export_locked for this exact snapshot.
+            let signed_sha = sha256_hex(rel.manifest.as_bytes());
             let mut chs: Vec<String> = data
                 .channel_memberships
                 .iter()
@@ -1075,6 +1215,17 @@ impl ReleaseHubState {
     }
 
     pub fn build_signed_metadata_locked(&self, data: &PersistedReleaseHubData) -> Result<(Vec<u8>, String), CatalogError> {
+        let cache_key = self.catalog_cache_key(data);
+        if let Ok(cache) = self.catalog_cache.read() {
+            if let Some(ref cached) = cache.metadata {
+                if cached.key == cache_key {
+                    cache
+                        .metadata_hits
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    return Ok((cached.raw.clone(), cached.digest_hex.clone()));
+                }
+            }
+        }
         let (_export_raw, export_sha256, export_sig) = self.build_signed_export_locked(data)?;
         let version = data.revision.max(1);
         let expires_at = format_unix_rfc3339(data.last_updated_unix.saturating_add(data.ttl_seconds));
@@ -1121,6 +1272,13 @@ impl ReleaseHubState {
         });
         let raw = canonical_json_bytes(&bundle);
         let etag_digest = sha256_hex(&raw);
+        if let Ok(mut cache) = self.catalog_cache.write() {
+            cache.metadata = Some(CachedSignedMetadata {
+                key: cache_key,
+                raw: raw.clone(),
+                digest_hex: etag_digest.clone(),
+            });
+        }
         Ok((raw, etag_digest))
     }
 

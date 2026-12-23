@@ -56,6 +56,7 @@ ENABLE_ANONYMOUS_PULL=1
 SKIP_BUILD=0
 DRY_RUN=0
 PGVECTOR_PINNED_IMAGE="pgvector/pgvector:pg16@sha256:e838cd233b5941791bc946b55c6bfc7daa2eaab344941e33345e734908a940d5"
+ALPINE_PINNED_IMAGE="alpine:3.21@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -262,6 +263,21 @@ if [[ "$SKIP_BUILD" -eq 0 ]]; then
   echo "[publish-console-release] Building and pushing 3-service stack to ${ACR_LOGIN} (tag=${IMAGE_TAG}, commit=${SOURCE_COMMIT:0:10}, schema=${SCHEMA_TARGET})..."
   if [[ "$DRY_RUN" -eq 0 ]]; then
     az acr login -n "$ACR_NAME" >/dev/null
+    rust_base_image="rust:1-bookworm"
+    debian_base_image="debian:bookworm-slim"
+    migrator_base_image="${ALPINE_PINNED_IMAGE}"
+    if az acr repository show-tags -n "$ACR_NAME" --repository docker-hub/library/rust --query "contains(@, '1-bookworm')" -o tsv 2>/dev/null | grep -qx 'true' \
+      || az acr cache show -r "$ACR_NAME" -n cache-rust -o none 2>/dev/null; then
+      rust_base_image="${ACR_LOGIN}/docker-hub/library/rust:1-bookworm"
+    fi
+    if az acr repository show-tags -n "$ACR_NAME" --repository docker-hub/library/debian --query "contains(@, 'bookworm-slim')" -o tsv 2>/dev/null | grep -qx 'true' \
+      || az acr cache show -r "$ACR_NAME" -n cache-debian -o none 2>/dev/null; then
+      debian_base_image="${ACR_LOGIN}/docker-hub/library/debian:bookworm-slim"
+    fi
+    if az acr repository show-tags -n "$ACR_NAME" --repository docker-hub/library/alpine --query "contains(@, '3.21')" -o tsv 2>/dev/null | grep -qx 'true' \
+      || az acr cache show -r "$ACR_NAME" -n cache-alpine -o none 2>/dev/null; then
+      migrator_base_image="${ACR_LOGIN}/docker-hub/library/alpine:3.21"
+    fi
     console_stack_bin_args="-p fdai-console-v1 --bin fdai-console-v1 -p fdai-operator-service --bin fdai-operator-service -p fdai-core-control-plane --bin fdai-core-control-plane"
     cache_exported=0
     for pair in "console:fdai-console-v1" "operator:fdai-operator-service" "core:fdai-core-control-plane"; do
@@ -272,6 +288,8 @@ if [[ "$SKIP_BUILD" -eq 0 ]]; then
         buildx_args=(
           -f "$ROOT/deploy_rs/Dockerfile.distroless"
           --target "$target"
+          --build-arg "RUST_BASE_IMAGE=${rust_base_image}"
+          --build-arg "DEBIAN_BASE_IMAGE=${debian_base_image}"
           --build-arg "FDAI_BUILD_BIN_ARGS=${console_stack_bin_args}"
           --cache-from "type=registry,ref=${BUILDX_CACHE_REF}"
           --label "org.opencontainers.image.revision=${SOURCE_COMMIT}"
@@ -290,6 +308,8 @@ if [[ "$SKIP_BUILD" -eq 0 ]]; then
         buildx_args=(
           -f "$ROOT/deploy_rs/Dockerfile.distroless"
           --target "$target"
+          --build-arg "RUST_BASE_IMAGE=${rust_base_image}"
+          --build-arg "DEBIAN_BASE_IMAGE=${debian_base_image}"
           --build-arg "FDAI_BUILD_BIN_ARGS=${console_stack_bin_args}"
           --cache-from "type=gha,scope=${BUILDX_CACHE_SCOPE}"
           --label "org.opencontainers.image.revision=${SOURCE_COMMIT}"
@@ -305,6 +325,8 @@ if [[ "$SKIP_BUILD" -eq 0 ]]; then
       else
         docker build -f "$ROOT/deploy_rs/Dockerfile.distroless" \
           --target "$target" \
+          --build-arg "RUST_BASE_IMAGE=${rust_base_image}" \
+          --build-arg "DEBIAN_BASE_IMAGE=${debian_base_image}" \
           --build-arg "FDAI_BUILD_BIN_ARGS=${console_stack_bin_args}" \
           --label "org.opencontainers.image.revision=${SOURCE_COMMIT}" \
           --label "org.opencontainers.image.version=${VERSION}" \
@@ -348,18 +370,31 @@ echo "[fdai-pg-migrator] public_tables=${TABLE_COUNT}"
 echo "$TABLE_COUNT" | grep -Eq '^[1-9][0-9]*$'
 MIG_SH_EOF
     chmod 0755 "$mig_work/run-migrations.sh"
-    cat > "$mig_work/Dockerfile" <<MIG_DOCKER_EOF
-FROM ${PGVECTOR_PINNED_IMAGE}
+    mig_content_hash="$(cat "$mig_work/migrations.sql" "$mig_work/run-migrations.sh" | sha256sum | cut -c1-12)"
+    mig_cache_tag="mig-${mig_content_hash}"
+    mig_tag="${ACR_LOGIN}/fdai-pg-migrator:${IMAGE_TAG}"
+    if az acr repository show-tags -n "$ACR_NAME" --repository fdai-pg-migrator --query "contains(@, '${mig_cache_tag}')" -o tsv 2>/dev/null | grep -qx 'true'; then
+      echo "[publish-console-release] Reusing cached fdai-pg-migrator:${mig_cache_tag} -> ${IMAGE_TAG} (migrations unchanged)."
+      az acr import -n "$ACR_NAME" \
+        --source "${ACR_LOGIN}/fdai-pg-migrator:${mig_cache_tag}" \
+        -t "fdai-pg-migrator:${IMAGE_TAG}" \
+        --force -o none
+    else
+      cat > "$mig_work/Dockerfile" <<MIG_DOCKER_EOF
+FROM ${migrator_base_image}
+RUN apk add --no-cache postgresql16-client
 COPY migrations.sql /tmp/fdai-migrations.sql
 COPY run-migrations.sh /usr/local/bin/fdai-run-migrations.sh
 ENTRYPOINT ["/usr/local/bin/fdai-run-migrations.sh"]
 MIG_DOCKER_EOF
-    mig_tag="${ACR_LOGIN}/fdai-pg-migrator:${IMAGE_TAG}"
-    docker build -f "$mig_work/Dockerfile" \
-      --label "org.opencontainers.image.revision=${SOURCE_COMMIT}" \
-      --label "org.opencontainers.image.version=${VERSION}" \
-      -t "$mig_tag" "$mig_work"
-    docker push "$mig_tag"
+      mig_cache_full_tag="${ACR_LOGIN}/fdai-pg-migrator:${mig_cache_tag}"
+      docker build -f "$mig_work/Dockerfile" \
+        --label "org.opencontainers.image.revision=${SOURCE_COMMIT}" \
+        --label "org.opencontainers.image.version=${VERSION}" \
+        -t "$mig_tag" -t "$mig_cache_full_tag" "$mig_work"
+      docker push "$mig_tag"
+      docker push "$mig_cache_full_tag"
+    fi
     rm -rf "$mig_work"
   fi
 fi
@@ -412,19 +447,37 @@ fi
 
 if [[ -n "$MIRROR_ACR" && "$MIRROR_ACR" != "$ACR_NAME" ]]; then
   ensure_acr_anonymous_pull "$MIRROR_ACR"
-  echo "[publish-console-release] Mirroring digest-pinned images into target ACR '${MIRROR_ACR}'..."
+  echo "[publish-console-release] Mirroring digest-pinned images in parallel into target ACR '${MIRROR_ACR}'..."
+  mirror_pids=()
+  mirror_names=()
   for comp in core-control-plane operator-service console-v1 pg-migrator; do
     repo="${COMP_REPOS[$comp]}"
     dg="${COMP_DIGESTS[$comp]:-}"
     if [[ -z "$dg" ]]; then continue; fi
     if [[ "$DRY_RUN" -eq 0 ]]; then
-      az acr import -n "$MIRROR_ACR" \
-        --source "${ACR_LOGIN}/${repo}@${dg}" \
-        -t "${repo}:${IMAGE_TAG}" \
-        --force -o none
+      (
+        az acr import -n "$MIRROR_ACR" \
+          --source "${ACR_LOGIN}/${repo}@${dg}" \
+          -t "${repo}:${IMAGE_TAG}" \
+          --force -o none
+        echo "[publish-console-release] Mirrored ${repo}@${dg} -> ${MIRROR_ACR}"
+      ) &
+      mirror_pids+=("$!")
+      mirror_names+=("${repo}@${dg}")
+    else
+      echo "[publish-console-release] (dry-run) Would mirror ${repo}@${dg} -> ${MIRROR_ACR}"
     fi
-    echo "[publish-console-release] Mirrored ${repo}@${dg} -> ${MIRROR_ACR}"
   done
+  mirror_failed=0
+  for idx in "${!mirror_pids[@]}"; do
+    if ! wait "${mirror_pids[$idx]}"; then
+      echo "ERROR: failed to mirror ${mirror_names[$idx]} -> ${MIRROR_ACR}" >&2
+      mirror_failed=1
+    fi
+  done
+  if [[ "$mirror_failed" -ne 0 ]]; then
+    exit 1
+  fi
 fi
 
 MANIFEST_JSON="$(jq -cn \
