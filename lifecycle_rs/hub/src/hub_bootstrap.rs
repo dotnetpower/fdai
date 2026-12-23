@@ -571,8 +571,7 @@ fn record_bootstrap_audit(hub: &LifecycleHubState, action: &str, subject: &str) 
 
 #[must_use]
 pub fn is_valid_azure_region(region: &str) -> bool {
-    let r = region.trim();
-    (3..=40).contains(&r.len()) && r.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+    fdai_contracts::azure_naming::azure_region_short_name(region).is_ok()
 }
 
 pub fn validate_bootstrap_matrix(
@@ -1426,11 +1425,32 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     }
                     d
                 };
-                if !guard.resource_tags.is_empty() {
-                    let tags_text = crate::hub_bootstrap_tags::format_resource_tags_input(&guard.resource_tags);
-                    let tags_cli = crate::hub_bootstrap_tags::format_equivalent_cli_tags_suffix(&guard.resource_tags);
+                let tag_layer = if is_hub_target { "ops-bootstrap" } else { "control-plane" };
+                let base_tags = crate::hub_bootstrap_tags::fdai_base_tags(
+                    &sel.deployment_mode,
+                    &sel.region,
+                    tag_layer,
+                );
+                let effective_tags = crate::hub_bootstrap_tags::merge_fdai_base_tags(
+                    &base_tags,
+                    (!guard.resource_tags.is_empty()).then_some(&guard.resource_tags),
+                )
+                .unwrap_or(base_tags);
+                {
+                    let tags_text = crate::hub_bootstrap_tags::format_resource_tags_input(&effective_tags);
+                    let tags_cli = crate::hub_bootstrap_tags::format_equivalent_cli_tags_suffix(&effective_tags);
                     if let Some(last) = details.last_mut() {
-                        if last.starts_with("Equivalent CLI:") { last.push_str(&tags_cli); }
+                        if last.starts_with("Equivalent CLI:") {
+                            if is_hub_target {
+                                last.push_str(&format!(" --mode {}", sel.deployment_mode));
+                                if guard.network_access_mode != "public" {
+                                    last.push_str(&format!(" --network-mode {}", guard.network_access_mode));
+                                }
+                            } else {
+                                last.push_str(&format!(" --mode {}", sel.deployment_mode));
+                            }
+                            last.push_str(&tags_cli);
+                        }
                     }
                     let insert_at = details.len().saturating_sub(1);
                     details.insert(insert_at, format!("Azure resource tags: {tags_text}"));
@@ -1480,7 +1500,7 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                         guard.naming.digest_fragment(),
                         planned_digest_part,
                         guard.console_entra_app_id.as_deref().unwrap_or(""),
-                        crate::hub_bootstrap_tags::resource_tags_digest_fragment(&guard.resource_tags)
+                        crate::hub_bootstrap_tags::resource_tags_digest_fragment(&effective_tags)
                     )
                 );
                 let digest = format!("sha256:{}", sha256_hex(digest_input.as_bytes()));
@@ -1543,6 +1563,7 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                         "subscription_name": effective_sub_name,
                         "resource_group": effective_rg,
                         "resource_tags": guard.resource_tags,
+                        "effective_resource_tags": effective_tags,
                         "default_resource_group": default_rg,
                         "resource_group_mode": rg_mode,
                         "region": sel.region,
@@ -1853,6 +1874,14 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
         return json_resp(StatusCode::OK, &render_status_payload(&guard, &ctx.hub));
     }
 
+    let decision_deployment_mode = review
+        .get("target")
+        .and_then(|t| t.get("deployment_mode"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| guard.deployment_mode.clone());
     let decision_edition = guard.edition.clone();
     let decision_lang = guard.default_lang.clone();
     let hub_fields = always_on::extract_decision_hub_fields(&review, &guard);
@@ -1862,6 +1891,7 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
         install_target: hub_fields.install_target,
         runtime_platform: decision_runtime,
         database_placement: decision_db,
+        deployment_mode: decision_deployment_mode,
         region: decision_region,
         subscription_id: decision_sub_id,
         resource_group: decision_rg,

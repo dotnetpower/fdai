@@ -241,7 +241,7 @@ apply_in_place_edition_upgrade() {
           "FDAI_RUNTIME_INSTALLATION_CREDENTIAL=secretref:installation-credential" \
           "FDAI_RUNTIME_ENTITLEMENT_RECIPIENT_KEY=secretref:entitlement-recipient" -o none
     fi
-    local ca_operator="${CA_OPERATOR_NAME:-ca-fdai-operator}"
+    local ca_operator="${CA_OPERATOR_NAME:-ca-fdai-operator-api}"
     az containerapp update -g "$RG" -n "$ca_console" \
       --remove-env-vars FDAI_STENCIL_ENABLED_PANELS -o none 2>/dev/null || true
     az containerapp update -g "$RG" -n "$ca_console" \
@@ -310,10 +310,14 @@ deploy_lifecycle_agent() {
   [[ "${WITH_LIFECYCLE_AGENT:-0}" -eq 1 ]] || return 0
   local inst_id="${LIFECYCLE_INSTALLATION_ID:-site-${INSTALLATION_BINDING:0:16}}"
   local agent_image="${ACR_LOGIN}/fdai-lifecycle-agent:${IMAGE_TAG}"
+  local agent_uami_id="${UAMI_AGENT_ID:-$UAMI_CORE_ID}"
+  local agent_uami_client_id="${UAMI_AGENT_CLIENT_ID:-$UAMI_CORE_CLIENT_ID}"
+  local agent_sa="fdai-lifecycle-agent-sa"
   if [[ "$RUNTIME" == "aca" ]]; then
     local ca_agent="${CA_AGENT_NAME:-ca-fdai-lifecycle-agent}"
     local console_url="https://${CONSOLE_FQDN:-}"
     local agent_env=(
+      "FDAI_EXECUTION_VENUE=deployed"
       "FDAI_AGENT_RUNTIME=aca"
       "FDAI_AGENT_HUB_URL=${LIFECYCLE_HUB_URL}"
       "FDAI_AGENT_INSTALLATION_ID=${inst_id}"
@@ -324,25 +328,63 @@ deploy_lifecycle_agent() {
       "FDAI_AGENT_ACA_RESOURCE_GROUP=${RG}"
       "FDAI_AGENT_ACA_CONSOLE_URL=${console_url}"
       "FDAI_AGENT_ALLOWED_ENTITIES=${inst_id}-core"
-      "AZURE_CLIENT_ID=${UAMI_CORE_CLIENT_ID}"
+      "AZURE_CLIENT_ID=${agent_uami_client_id}"
     )
+    local -a agent_tag_args=()
+    if declare -F az_tag_args_for_component >/dev/null 2>&1; then
+      az_tag_args_for_component "lifecycle-agent"
+      agent_tag_args=("${AZ_COMP_TAG_CLI_ARGS[@]}")
+    elif (( ${#AZ_TAG_CLI_ARGS[@]} > 0 )); then
+      agent_tag_args=("${AZ_TAG_CLI_ARGS[@]}")
+    fi
     if az containerapp show -g "$RG" -n "$ca_agent" >/dev/null 2>&1; then
       az containerapp update -g "$RG" -n "$ca_agent" --image "$agent_image" \
         --set-env-vars "${agent_env[@]}" -o none
+      if declare -F reconcile_resource_tags_best_effort >/dev/null 2>&1; then
+        local agent_res_id
+        agent_res_id="$(az containerapp show -g "$RG" -n "$ca_agent" --query id -o tsv 2>/dev/null || true)"
+        reconcile_resource_tags_best_effort "$agent_res_id" "lifecycle-agent"
+      fi
     else
       az containerapp create -g "$RG" -n "$ca_agent" --environment "$ENV_NAME" \
-        --image "$agent_image" --user-assigned "$UAMI_CORE_ID" \
-        --registry-server "$ACR_LOGIN" --registry-identity "$UAMI_CORE_ID" \
+        --image "$agent_image" --user-assigned "$agent_uami_id" \
+        --registry-server "$ACR_LOGIN" --registry-identity "$agent_uami_id" \
         --min-replicas 1 --max-replicas 1 --cpu 0.25 --memory 0.5Gi \
-        --env-vars "${agent_env[@]}" -o none
+        --env-vars "${agent_env[@]}" \
+        ${agent_tag_args[@]+"${agent_tag_args[@]}"} \
+        -o none
     fi
     echo "[deploy-console-azure] Lifecycle Agent '${ca_agent}' configured for Hub '${LIFECYCLE_HUB_URL}' (installation=${inst_id})."
   else
+    if [[ -n "${AKS_OIDC_ISSUER:-}" && -n "${UAMI_AGENT:-}" ]]; then
+      az identity federated-credential create -g "$RG" --identity-name "$UAMI_AGENT" \
+        --name "aks-${K8S_NAMESPACE}-lifecycle-agent" \
+        --issuer "$AKS_OIDC_ISSUER" \
+        --subject "system:serviceaccount:${K8S_NAMESPACE}:${agent_sa}" \
+        --audience "api://AzureADTokenExchange" -o none 2>/dev/null || true
+    fi
     kubectl -n "$K8S_NAMESPACE" apply -f - <<EOF
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ${agent_sa}
+  labels:
+    app.kubernetes.io/name: fdai-lifecycle-agent
+    app.kubernetes.io/part-of: fdai
+    app.kubernetes.io/component: lifecycle-agent
+    fdai.io/managed: "true"
+  annotations:
+    azure.workload.identity/client-id: "${agent_uami_client_id}"
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: fdai-lifecycle-agent
+  labels:
+    app.kubernetes.io/name: fdai-lifecycle-agent
+    app.kubernetes.io/part-of: fdai
+    app.kubernetes.io/component: lifecycle-agent
+    fdai.io/managed: "true"
 spec:
   replicas: 1
   selector:
@@ -351,14 +393,35 @@ spec:
     metadata:
       labels:
         app: fdai-lifecycle-agent
+        app.kubernetes.io/name: fdai-lifecycle-agent
+        app.kubernetes.io/part-of: fdai
+        app.kubernetes.io/component: lifecycle-agent
+        fdai.io/managed: "true"
         azure.workload.identity/use: "true"
     spec:
-      serviceAccountName: fdai-core-sa
+      serviceAccountName: ${agent_sa}
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: lifecycle-agent
           image: "${agent_image}"
           args: ["daemon"]
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
           env:
+            - { name: FDAI_EXECUTION_VENUE, value: "deployed" }
             - { name: FDAI_AGENT_RUNTIME, value: "k8s" }
             - { name: FDAI_AGENT_NAMESPACE, value: "${K8S_NAMESPACE}" }
             - { name: FDAI_AGENT_HUB_URL, value: "${LIFECYCLE_HUB_URL}" }

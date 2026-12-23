@@ -29,13 +29,16 @@ pub const KNOWN_RESOURCE_KEYS: &[&str] = &[
     "resource_group",
     "acr",
     "uami_console",
+    "uami_operator",
     "uami_core",
+    "uami_agent",
     "entra_app",
     "vnet",
     "subnet_aca",
     "subnet_pe",
     "subnet_aks",
     "log_analytics",
+    "app_insights",
     "aca_env",
     "ca_console",
     "ca_operator",
@@ -66,7 +69,7 @@ pub const KNOWN_RESOURCE_KEYS: &[&str] = &[
 
 pub const KNOWN_TYPE_CODE_KEYS: &[&str] = &[
     "rg", "vnet", "subnet", "acr", "storage", "share", "postgres", "aks", "aksnode", "cae", "ca",
-    "caj", "uami", "pe", "psc", "dnslink", "law", "entra", "kv", "eh", "cdn", "vm",
+    "caj", "uami", "pe", "psc", "dnslink", "law", "appi", "entra", "kv", "eh", "cdn", "vm",
 ];
 
 pub const KNOWN_TEMPLATE_CATEGORIES: &[&str] = &[
@@ -185,11 +188,11 @@ impl NamingConvention {
         match kind {
             "rg" | "aksnode" => "rg",
             "vnet" => "vnet",
-            "subnet" => "sbn",
-            "acr" => "acr",
+            "subnet" => "snet",
+            "acr" => "cr",
             "storage" => "st",
             "share" => "share",
-            "postgres" => "pgdb",
+            "postgres" => "psql",
             "aks" => "aks",
             "cae" => "cae",
             "ca" => "ca",
@@ -198,10 +201,11 @@ impl NamingConvention {
             "pe" => "pep",
             "psc" => "psc",
             "dnslink" => "link",
-            "law" => "law",
+            "law" => "log",
+            "appi" => "appi",
             "entra" => "app",
             "kv" => "kv",
-            "eh" => "eh",
+            "eh" => "evhns",
             "cdn" => "cdn",
             "vm" => "vm",
             _ => kind,
@@ -461,8 +465,8 @@ pub fn max_len_for_key(key: &str) -> usize {
         | "pe_postgres_psc" | "private_dns_link" | "dns_link_acr" | "dns_link_postgres" => 80,
         "resource_group" | "aks_node_rg" => 90,
         "entra_app" => 120,
-        "uami_console" | "uami_core" => 128,
-        "frontdoor_profile" => 260,
+        "uami_console" | "uami_operator" | "uami_core" | "uami_agent" => 128,
+        "app_insights" | "frontdoor_profile" => 260,
         _ => 64,
     }
 }
@@ -557,11 +561,18 @@ pub fn validate_arm_name_for_key(key: &str, raw: &str) -> Result<String, &'stati
                 && t.bytes()
                     .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
         }
-        "uami_console" | "uami_core" => {
+        "uami_console" | "uami_operator" | "uami_core" | "uami_agent" => {
             (3..=128).contains(&t.len())
                 && t.as_bytes()[0].is_ascii_alphanumeric()
                 && t.bytes()
                     .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        }
+        "app_insights" => {
+            (1..=260).contains(&t.len())
+                && t.as_bytes()[0].is_ascii_alphanumeric()
+                && t.as_bytes()[t.len() - 1].is_ascii_alphanumeric()
+                && t.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
         }
         "entra_app" => {
             (1..=120).contains(&t.len())
@@ -602,23 +613,44 @@ pub fn validate_arm_name_for_key(key: &str, raw: &str) -> Result<String, &'stati
     }
 }
 
+/// Resolves a reviewed Azure public-region slug to its canonical Microsoft CAF short token
+/// using the single source of truth in `fdai-contracts::azure_naming` (fail-closed, no truncation).
+pub fn try_region_short_token(region: &str) -> Result<&'static str, &'static str> {
+    fdai_contracts::azure_naming::azure_region_short_name(region)
+        .map_err(|_| "invalid_azure_region")
+}
+
+/// Resolves a reviewed Azure public-region slug to its canonical Microsoft CAF short token.
+/// Unknown regions never truncate; they return an empty string (callers validate via
+/// `is_valid_azure_region` before reaching naming resolution).
 #[must_use]
 pub fn region_short_token(region: &str) -> String {
-    match region.trim().to_ascii_lowercase().as_str() {
-        "koreacentral" => String::from("krc"),
-        "koreasouth" => String::from("krs"),
-        "westus3" => String::from("wus3"),
-        "westus2" => String::from("wus2"),
-        "eastus" => String::from("eus"),
-        "eastus2" => String::from("eus2"),
-        "japaneast" => String::from("jpe"),
-        "japanwest" => String::from("jpw"),
-        "southeastasia" => String::from("sea"),
-        "eastasia" => String::from("ea"),
-        "westeurope" => String::from("weu"),
-        "northeurope" => String::from("neu"),
-        other => other.chars().take(6).collect(),
+    try_region_short_token(region)
+        .map(String::from)
+        .unwrap_or_default()
+}
+
+/// Applies FDAI length-safety rules per `deployment-resource-conventions.md`:
+/// if `candidate` exceeds `max_len`, first substitute `fdai` with the documented
+/// short token `aip`, and if it still exceeds `max_len`, append a deterministic
+/// 6-hex SHA-256 suffix within `max_len` rather than colliding via raw truncation.
+#[must_use]
+pub fn enforce_length_safety(candidate: &str, max_len: usize, allow_hyphen: bool) -> String {
+    if candidate.len() <= max_len {
+        return candidate.to_string();
     }
+    let shortened = candidate.replace("fdai", "aip");
+    if shortened.len() <= max_len {
+        return shortened;
+    }
+    let hash6 = &sha256_hex(candidate.as_bytes())[..6];
+    let sep = if allow_hyphen { "-" } else { "" };
+    let keep = max_len.saturating_sub(sep.len() + hash6.len());
+    let prefix = shortened
+        .get(..keep)
+        .unwrap_or(&shortened)
+        .trim_end_matches(['-', '_', '.']);
+    format!("{prefix}{sep}{hash6}")
 }
 
 fn clean_delimited(raw: &str, delim: &str) -> String {
@@ -941,9 +973,13 @@ pub fn resolve_planned_resources_with_network(
         {
             (ov.to_string(), String::from("override"))
         } else if custom_pattern {
-            (pattern_name, String::from("pattern"))
+            let max_len = max_len_for_key(key);
+            let allow_hyphen = !matches!(key, "acr" | "storage_account" | "aks_nodepool");
+            (enforce_length_safety(&pattern_name, max_len, allow_hyphen), String::from("pattern"))
         } else {
-            (caf_name, String::from("caf"))
+            let max_len = max_len_for_key(key);
+            let allow_hyphen = !matches!(key, "acr" | "storage_account" | "aks_nodepool");
+            (enforce_length_safety(&caf_name, max_len, allow_hyphen), String::from("caf"))
         };
         let (valid, error) = match validate_arm_name_for_key(key, &name) {
             Ok(_) => (true, None),
@@ -1112,18 +1148,28 @@ pub fn resolve_planned_resources_with_network(
         ));
     }
 
-    // 3. Runtime Compute (ACA or AKS)
+    // 3. Runtime Compute (ACA or AKS) + Observability
+    rows.push(make_row(
+        "log_analytics",
+        "observability",
+        "Microsoft.OperationalInsights/workspaces",
+        "Log Analytics Workspace",
+        "Log Analytics 작업 영역",
+        format!("log-fdai-console-{region_short}"),
+        build_for("log_analytics", "default", "law", "", "", "", false),
+        None,
+    ));
+    rows.push(make_row(
+        "app_insights",
+        "observability",
+        "Microsoft.Insights/components",
+        "Application Insights",
+        "Application Insights",
+        format!("appi-fdai-console-{region_short}"),
+        build_for("app_insights", "default", "appi", "", "", "", false),
+        None,
+    ));
     if is_aca {
-        rows.push(make_row(
-            "log_analytics",
-            "aca",
-            "Microsoft.OperationalInsights/workspaces",
-            "Log Analytics Workspace",
-            "Log Analytics 작업 영역",
-            format!("law-fdai-console-{region_short}"),
-            build_for("log_analytics", "default", "law", "", "", "", false),
-            None,
-        ));
         rows.push(make_row(
             "aca_env",
             "aca",
@@ -1148,9 +1194,9 @@ pub fn resolve_planned_resources_with_network(
             "ca_operator",
             "aca",
             "Microsoft.App/containerApps",
-            "Operator service app",
-            "오퍼레이터 서비스 앱",
-            String::from("ca-fdai-operator"),
+            "Operator API service app",
+            "오퍼레이터 API 서비스 앱",
+            String::from("ca-fdai-operator-api"),
             build_for("ca_operator", "container_app", "ca", "ops", "", "1", false),
             None,
         ));
@@ -1375,6 +1421,16 @@ pub fn resolve_planned_resources_with_network(
         None,
     ));
     rows.push(make_row(
+        "uami_operator",
+        "identity",
+        "Microsoft.ManagedIdentity/userAssignedIdentities",
+        "Operator API Managed Identity",
+        "오퍼레이터 API 관리 ID",
+        format!("id-fdai-operator-api-{region_short}"),
+        build_for("uami_operator", "default", "uami", "operator", "", "", false),
+        None,
+    ));
+    rows.push(make_row(
         "uami_core",
         "identity",
         "Microsoft.ManagedIdentity/userAssignedIdentities",
@@ -1511,13 +1567,16 @@ pub fn append_naming_cli_args(
             "aks_node_rg" => "--aks-node-rg",
             "aks_nodepool" => "--aks-nodepool-name",
             "log_analytics" => "--law-name",
+            "app_insights" => "--appi-name",
             "aca_env" => "--env-name",
             "subnet_aca" => "--subnet-aca-name",
             "subnet_pe" => "--subnet-pe-name",
             "subnet_aks" => "--subnet-aks-name",
             "postgres" => "--pg-server-name",
             "uami_console" => "--uami-console-name",
+            "uami_operator" => "--uami-operator-name",
             "uami_core" => "--uami-core-name",
+            "uami_agent" => "--uami-agent-name",
             "entra_app" => "--entra-app-name",
             "ca_console" => "--ca-console-name",
             "ca_operator" => "--ca-operator-name",
@@ -1537,6 +1596,87 @@ pub fn append_naming_cli_args(
         };
         argv.push(String::from(flag));
         argv.push(row.name.clone());
+    }
+    Ok(())
+}
+
+/// Appends network isolation and custom naming CLI arguments for `deploy-lifecycle-hub-azure.sh`.
+pub fn append_lifecycle_hub_network_and_naming_args(
+    argv: &mut Vec<String>,
+    target: &crate::hub_bootstrap_exec::LifecycleHubExecTarget<'_>,
+) -> Result<(), &'static str> {
+    if let Some(raw) = target.vnet_name.map(str::trim).filter(|s| !s.is_empty()) {
+        let valid = crate::hub_bootstrap::validate_vnet_name(raw)?;
+        argv.push(String::from("--vnet-name"));
+        argv.push(valid);
+    }
+    if let Some(raw) = target.vnet_cidr.map(str::trim).filter(|s| !s.is_empty()) {
+        let valid = crate::hub_bootstrap::validate_vnet_cidr(raw)?;
+        argv.push(String::from("--vnet-cidr"));
+        argv.push(valid);
+    }
+    let net_mode = match target.network_access_mode {
+        Some(raw) => crate::hub_bootstrap_validation::validate_network_access_mode(raw)?,
+        None => String::from("public"),
+    };
+    crate::hub_bootstrap_validation::validate_vnet_cidr_for_network_mode(
+        target.vnet_cidr,
+        "container-apps",
+        &net_mode,
+    )?;
+    if net_mode != "public" {
+        argv.push(String::from("--network-mode"));
+        argv.push(net_mode);
+        let dns_mode = match target.private_dns_mode {
+            Some(raw) => crate::hub_bootstrap_validation::validate_private_dns_mode(raw)?,
+            None => String::from("auto"),
+        };
+        if dns_mode == "existing" {
+            let raw_dns_rg = target
+                .private_dns_resource_group
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or("private_dns_resource_group_required")?;
+            let valid_dns_rg = crate::hub_bootstrap::validate_azure_resource_group(raw_dns_rg)?;
+            if valid_dns_rg.is_empty() {
+                return Err("private_dns_resource_group_required");
+            }
+            argv.push(String::from("--private-dns-mode"));
+            argv.push(String::from("existing"));
+            argv.push(String::from("--private-dns-rg"));
+            argv.push(valid_dns_rg);
+        }
+        if let Some(raw_cidrs) = target.allowed_cidrs.map(str::trim).filter(|s| !s.is_empty()) {
+            let valid_cidrs =
+                crate::hub_bootstrap_validation::validate_optional_cidr_list(raw_cidrs)?;
+            if !valid_cidrs.is_empty() {
+                argv.push(String::from("--allowed-cidrs"));
+                argv.push(valid_cidrs);
+            }
+        }
+    }
+    if target.naming.is_some_and(NamingConvention::is_custom_active) {
+        argv.push(String::from("--allow-custom-naming"));
+        if let Some(planned) = target.planned_resources {
+            for row in planned {
+                if !row.valid {
+                    return Err("invalid_azure_resource_name");
+                }
+                let flag = match row.key.as_str() {
+                    "acr" => "--acr-name",
+                    "storage_account" => "--storage-account",
+                    "storage_share" => "--storage-share",
+                    "log_analytics" => "--law-name",
+                    "aca_env" => "--env-name",
+                    "postgres" => "--pg-server-name",
+                    "subnet_aca" => "--subnet-aca-name",
+                    "subnet_pe" => "--subnet-pe-name",
+                    _ => continue,
+                };
+                argv.push(String::from(flag));
+                argv.push(row.name.clone());
+            }
+        }
     }
     Ok(())
 }

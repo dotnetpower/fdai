@@ -269,7 +269,11 @@ fn check_microsoft_caf_resource_naming(
     let script_guards: &[(&str, &[&str])] = &[
         (
             "scripts/deployment/azure/deploy-console-azure.sh",
-            &["job-fdai-pg-migrate", "\"pe-${STORAGE_ACCOUNT}-file\""],
+            &["job-fdai-pg-migrate", "\"pe-${STORAGE_ACCOUNT}-file\"", "law-fdai-console-"],
+        ),
+        (
+            "scripts/deployment/azure/deploy-lifecycle-hub-azure.sh",
+            &["law-fdai-hub-", "pg-fdai-hub-", "acrfdaihub"],
         ),
         (
             "deploy_rs/azure-eventgrid-50sub-onboarding.sh",

@@ -2,6 +2,11 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: fdai-core-control-plane
+  labels:
+    app.kubernetes.io/name: fdai-core-control-plane
+    app.kubernetes.io/part-of: fdai
+    app.kubernetes.io/component: core
+    fdai.io/managed: "true"
 spec:
   replicas: 1
   selector:
@@ -11,6 +16,10 @@ spec:
     metadata:
       labels:
         app: fdai-core-control-plane
+        app.kubernetes.io/name: fdai-core-control-plane
+        app.kubernetes.io/part-of: fdai
+        app.kubernetes.io/component: core
+        fdai.io/managed: "true"
       annotations:
         prometheus.io/scrape: "true"
         prometheus.io/path: "/metrics"
