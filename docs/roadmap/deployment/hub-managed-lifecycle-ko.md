@@ -1,8 +1,8 @@
 ---
 title: Hub 관리형 수명 주기
 translation_of: hub-managed-lifecycle.md
-translation_source_sha: e2239e98ce999b377f703025bb0e84e55c2bba00
-translation_revised: 2026-11-30
+translation_source_sha: 431ca445ea20e9563705ab3ba6129d21568b1f38
+translation_revised: 2026-12-24
 ---
 # Hub 관리형 수명 주기
 
@@ -569,7 +569,7 @@ Managed Identity를 검증하지 않습니다.
 ### Azure Hub 비밀, 프로브와 상태 복구 런북
 
 `deploy-lifecycle-hub-azure.sh`는 Hub 비밀을 전용 Key Vault에 보관합니다. 이름은
-`kv-fdai-hub-<region>-<hash>` 또는 `--key-vault-name`으로 지정한 값이며, RBAC와 삭제 보호가
+`kv-fdai-hub-<region>-<hash>` 또는 `--key-vault-name`으로 지정한 값이며, RBAC와 제거 보호(purge protection)가
 켜져 있습니다. Hub의 사용자 할당 ID에는 `Key Vault Secrets User` 역할이 부여되고,
 Container Apps는 Key Vault 참조로 비밀을 읽습니다.
 

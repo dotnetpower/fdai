@@ -1,8 +1,8 @@
 ---
 title: Azure IAM 권한 그룹
 translation_of: azure-iam-permission-groups.md
-translation_source_sha: b67753ec6ba00c58fc8de14ed4c76198de164513
-translation_revised: 2026-11-27
+translation_source_sha: cc07a25c9d6381c56a39d3f533ccb3c3bb004e9c
+translation_revised: 2026-12-24
 ---
 # Azure IAM 권한 그룹
 

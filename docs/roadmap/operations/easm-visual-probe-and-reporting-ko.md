@@ -1,8 +1,8 @@
 ---
 title: 격리 시각 프로브, 로그인/VPN 화면 캡처 및 EASM 보고서 자동화
 translation_of: easm-visual-probe-and-reporting.md
-translation_source_sha: a1f35f8c597bf2184ebbcbc6998f51c0e767f63f
-translation_revised: 2026-12-15
+translation_source_sha: e8544d6e8b90b441ba48b23b8c60f11d73515fae
+translation_revised: 2026-12-24
 ---
 
 # 격리 시각 프로브, 로그인/VPN 화면 캡처 및 EASM 보고서 자동화

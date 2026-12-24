@@ -313,7 +313,7 @@ end-to-end reference - the **`ops.change-summary`** on-demand
 (ObjectType `ChangeSummary`, LinkType `summarizes`, ActionType
 `ops.publish-change-summary`, rule `ops.change-summary`, Rego,
 Markdown template) plus one test file
-([`services/core-control-plane/tests/verticals/test_change_summary_example.py`](../../../_archive/python/services/core-control-plane/tests/verticals/test_change_summary_example.py))
+([`services/core-control-plane/tests/verticals/test_change_summary_example.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/verticals/test_change_summary_example.py))
 form the minimum working scaffold. Fork copies the six files, renames
 to its own business object, and has a green baseline before adding
 lifecycle. The walkthrough above shows what grows on top when the

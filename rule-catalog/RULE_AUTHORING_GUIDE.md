@@ -355,7 +355,7 @@ Guidance for an LLM proposing new rules from a fresh source:
 The initial 50-rule seed was produced by a one-shot manifest + generator:
 
 - Manifest: [`tools/seed_p1_manifest.yaml`](../tools/seed_p1_manifest.yaml)
-- Generator: [`tools/seed_p1_rules.py`](../_archive/python/tools/seed_p1_rules.py)
+- Generator: [`tools/seed_p1_rules.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/tools/seed_p1_rules.py)
 
 The generator is not part of the runtime pipeline; it's kept as a
 worked example of the artifact shape and as a repeatable regeneration

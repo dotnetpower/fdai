@@ -861,9 +861,22 @@
       return true;
     }
 
+    /* <fdai-inspector-rule> */
+    // The rule the detail pane shows, or "" while it shows a CVE, control or policy document.
+    let inspectorRuleId = "";
+    function setInspectorRule(id) {
+      inspectorRuleId = id || "";
+      ["inspRuleCopyJsonBtn", "inspRuleChecklistBtn"].forEach((btnId) => {
+        const btn = document.getElementById(btnId);
+        if (btn) btn.hidden = !inspectorRuleId;
+      });
+    }
+    /* </fdai-inspector-rule> */
+
     function renderInspectorRule(rule) {
       if (!rule) return;
       selectedRuleId = rule.id;
+      setInspectorRule(rule.id);
       const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
       const setRich = (id, text) => {
         const el = document.getElementById(id);
@@ -1116,6 +1129,7 @@
     }
 
     function renderInspectorControl(fwKey, ctrl) {
+      setInspectorRule("");
       const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
       const isEn = isGovEnglishLocale();
       const dispTitle = isEn ? (ctrl.titleEn || ctrl.title || ctrl.id) : (ctrl.titleKo || ctrl.title || ctrl.id);
@@ -1526,7 +1540,7 @@
       if (copyJsonBtn && !copyJsonBtn.dataset.govJsonWired) {
         copyJsonBtn.dataset.govJsonWired = "1";
         copyJsonBtn.addEventListener("click", () => {
-          const curRule = RULES.find((r) => r.id === selectedRuleId) || RULES[0] || null;
+          const curRule = RULES.find((r) => r.id === inspectorRuleId) || null;
           if (!curRule) return;
           govCopyJsonSafe({
             rule_id: curRule.id,
@@ -1546,7 +1560,7 @@
       if (ruleChkBtn && !ruleChkBtn.dataset.govChkWired) {
         ruleChkBtn.dataset.govChkWired = "1";
         ruleChkBtn.addEventListener("click", () => {
-          const curRule = RULES.find((r) => r.id === selectedRuleId) || RULES[0] || null;
+          const curRule = RULES.find((r) => r.id === inspectorRuleId) || null;
           if (!curRule) return;
           govAddChecklistItem(
             `[규칙 점검] ${curRule.id} · ${curRule.titleKo || curRule.title}`,

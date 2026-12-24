@@ -326,6 +326,22 @@
       return sort.dir === "descending" ? -cmp : cmp;
     }
 
+    /** Order of two risk rows for a table column. Risk and exposure go by urgency, not by label. */
+    function compareVulnRiskRows(a, b, sort) {
+      const rank = { sec: 0, sre: 1, human: 2, live: 3 };
+      const exposure = { exposed: 0, internal: 1 };
+      const at = (order, k) => (k in order ? order[k] : 9);
+      const byText = (x, y) => String(x || "").localeCompare(String(y || ""), "ko");
+      const cmp = {
+        tier: () => at(rank, a.tone) - at(rank, b.tone) || byText(a.tierLabel, b.tierLabel),
+        title: () => byText(a.humanTitle || a.title, b.humanTitle || b.title),
+        exp: () => at(exposure, a.exposure) - at(exposure, b.exposure) || byText(a.expLabel, b.expLabel),
+        conf: () => byText(a.confLabel, b.confLabel),
+        time: () => (a.timeMs || 0) - (b.timeMs || 0) || byText(a.time, b.time),
+      }[sort.key]?.() || 0;
+      return sort.dir === "descending" ? -cmp : cmp;
+    }
+
     /** Whether a scope filter names one of the row's subscriptions, scopes or resources. */
     function matchesOpsScope(wanted, values) {
       const want = String(wanted || "").trim().toLowerCase().replace(/^scope:/, "").replace(/\/+$/, "");

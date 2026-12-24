@@ -14,7 +14,7 @@ const block = (name, from = source) => {
 const NAMES = [
   "opsRuleNameKo", "opsReasonKo", "opsIncidentStateKo", "opsAlertTitleKo", "maskSubscriptionIds", "normalizeAuditItemId",
   "opsRuleTitleKo", "isSecurityBaselineRule", "baselineVersionText", "baselineCompliantText", "groupBaselinesByRule",
-  "compareBaselineRows", "matchesOpsScope", "opsPresentFilterOptions", "opsPolicyNameFromTitle", "isHashedResourceName",
+  "compareBaselineRows", "compareVulnRiskRows", "matchesOpsScope", "opsPresentFilterOptions", "opsPolicyNameFromTitle", "isHashedResourceName",
   "opsPlanForLite", "opsInspectOnlyTexts", "isHiddenLinkedIncident", "opsUnmetPolicyKo",
 ];
 const code = ["fdai-ops-readable-text", "fdai-ops-list-logic", "fdai-ops-incident-plan"].map((n) => block(n)).join("\n");
@@ -86,6 +86,19 @@ test("sorting covers the whole list and follows the direction", () => {
   const order = (dir) => [...rows].sort((x, y) => ops.compareBaselineRows(x, y, { key: "time", dir })).map((r) => r.resourceLeaf).join("");
   assert.equal(order("ascending"), "abc");
   assert.equal(order("descending"), "cba");
+});
+
+test("a risk list sorts by urgency and time over the whole list", () => {
+  const rows = [
+    { id: "a", tone: "sre", exposure: "internal", timeMs: 2 },
+    { id: "b", tone: "sec", exposure: "exposed", timeMs: 3 },
+    { id: "c", tone: "neutral", exposure: "unknown", timeMs: 1 },
+  ];
+  const order = (key, dir) => [...rows].sort((x, y) => ops.compareVulnRiskRows(x, y, { key, dir })).map((r) => r.id).join("");
+  assert.equal(order("tier", "ascending"), "bac");
+  assert.equal(order("exp", "ascending"), "bac");
+  assert.equal(order("time", "ascending"), "cab");
+  assert.equal(order("time", "descending"), "bac");
 });
 
 test("a scope filter finds a row by subscription or by resource", () => {

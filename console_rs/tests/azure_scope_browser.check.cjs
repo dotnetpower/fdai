@@ -134,12 +134,14 @@ async function openPage(browser, origin, viewport, fx) {
       if (url.pathname === "/api/v1/settings/azure-scope" && request.method() === "PUT") {
         const body = JSON.parse(request.postData() || "{}");
         seen.puts.push({ body, key: request.headers()["idempotency-key"] || "" });
+        if (fx.refuse) return json(route, fx.refuse.status, { error: fx.refuse.error, domain: "settings", persisted: false });
         if (fx.put === "disabled") return json(route, 200, { source: "local-validator", validated: true, persisted: false, connected: false, scopes: body.scopes });
         if (fx.put === "fail") return json(route, 503, { error: "settings_persistence_failed", reason: "db_unconfigured", persisted: false });
         return json(route, 200, { source: "state_kv", validated: true, persisted: true, connected: true, scopes: body.scopes, auto_include: body.autoInclude });
       }
       if (url.pathname === "/api/v1/settings/azure-scope" && request.method() === "DELETE") {
         seen.deletes.push({ key: request.headers()["idempotency-key"] || "" });
+        if (fx.refuse) return json(route, fx.refuse.status, { error: fx.refuse.error, domain: "settings", persisted: false });
         if (fx.del === "disabled") return json(route, 200, { source: "local-validator", disconnected: false, persisted: false, connected: false, scopes: [] });
         if (fx.del === "fail") return json(route, 503, { error: "settings_persistence_failed", reason: "db_unconfigured", persisted: false });
         fx.saved = [];
@@ -425,6 +427,58 @@ async function mobileAndFailures(browser, origin) {
   await failed.context.close();
 }
 
+// Sign-in and role refusals answer with `error` and no `reason`. Each must name its cause in both
+// languages, for a save and for a disconnect, and must never fall back to "retry shortly".
+async function refusedChanges(browser, origin) {
+  const refusals = [
+    { status: 503, error: "operator_authenticator_unconfigured", ko: "로그인 설정이 없어", en: "Sign-in is not set up" },
+    { status: 401, error: "operator_authentication_required", ko: "로그인을 확인하지 못했습니다", en: "Your sign-in could not be confirmed" },
+    { status: 403, error: "insufficient_operator_role", ko: "승인자 또는 소유자 역할", en: "Approver or Owner role" },
+    { status: 403, error: "cross_origin_mutation_denied", ko: "다른 주소에서 보낸 요청", en: "came from another address" },
+    { status: 500, error: "unlisted_refusal", ko: "(unlisted_refusal)", en: "(unlisted_refusal)" },
+  ];
+  const fx = { saved: [{ subscriptionId: SUB_A, mode: "all", resourceGroups: [] }], reduced: true, i18n: true };
+  const { context, page, seen } = await openPage(browser, origin, { width: 390, height: 844 }, fx);
+  const expectCopy = async (what, selector, refusal) => {
+    for (const lang of ["en", "ko"]) {
+      await setLang(page, lang);
+      const shown = await text(page, selector);
+      check(`${what} refused by ${refusal.error} names the cause (${lang})`, shown.includes(refusal[lang]), shown);
+    }
+  };
+
+  await setLang(page, "ko");
+  await page.click("#slAzScopeDisconnectBtn");
+  for (const refusal of refusals) {
+    fx.refuse = refusal;
+    const before = seen.deletes.length;
+    await page.click("#slAzScopeDisconnectConfirmBtn");
+    await page.waitForFunction((ko) => document.getElementById("slAzScopeDisconnectStatus").textContent.includes(ko), refusal.ko, { timeout: 5000 }).catch(() => {});
+    check(`disconnect sent once for ${refusal.error}`, seen.deletes.length === before + 1);
+    await expectCopy("disconnect", "#slAzScopeDisconnectStatus", refusal);
+  }
+
+  await page.click("#slAzScopeOpenBtn");
+  await page.waitForSelector("#slAzScopeSubList .az-scope-sub-row");
+  await page.click("#slAzScopeNextBtn");
+  await page.click("#slAzScopeNextBtn");
+  for (const refusal of refusals) {
+    fx.refuse = refusal;
+    const before = seen.puts.length;
+    await page.click("#slAzScopeNextBtn");
+    await page.waitForFunction((ko) => document.getElementById("slAzScopeResultText")?.textContent.includes(ko), refusal.ko, { timeout: 5000 }).catch(() => {});
+    check(`save sent once for ${refusal.error}`, seen.puts.length === before + 1);
+    await expectCopy("save", "#slAzScopeResultText", refusal);
+    if (refusal === refusals[0]) {
+      check("refused save fits at 390x844", await overflow(page).then((o) => o.doc <= 0 && o.body <= 0 && o.inViewport), await overflow(page));
+      await shot(page, "25-save-refused-390");
+    }
+  }
+  check("refused save keeps the dialog and allows retry", (await page.locator("#slAzScopeModal").isVisible()) && (await page.locator("#slAzScopeNextBtn").isEnabled()));
+  check("no page errors in the refusal flow", seen.errors.length === 0, seen.errors);
+  await context.close();
+}
+
 const HANGUL = /[\uac00-\ud7a3]/;
 const COPY = {
   ko: { title: "Azure 범위", connected: "연결됨", notConnected: "미연결", disconnect: "연결 해제", confirm: "연결 해제 확인", edit: "범위 편집", set: "범위 설정", dialog: "Azure 범위 설정", search: "구독 이름 또는 ID 검색", close: "Azure 범위 설정 닫기", colRole: "역할", unknown: "역할 미확인", readOnly: "관찰 전용(Reader)", notEnabled: "사용 가능이 아닙니다", done: "연결을 해제했습니다", unsaved: "연결이 해제되지 않았습니다", failed: "연결을 해제하지 못했습니다" },
@@ -639,7 +693,7 @@ async function stepNavigationAndValidation(browser, origin) {
   const server = LIVE_ORIGIN ? null : await startServer();
   const origin = LIVE_ORIGIN || "http://127.0.0.1:" + server.address().port;
   try {
-    for (const scenario of [desktopFlow, automaticScope, savedAndKeyboard, mobileAndFailures, rolesDisconnectAndLocale, staticMarkupLocale, stepNavigationAndValidation]) {
+    for (const scenario of [desktopFlow, automaticScope, savedAndKeyboard, mobileAndFailures, refusedChanges, rolesDisconnectAndLocale, staticMarkupLocale, stepNavigationAndValidation]) {
       try {
         await scenario(browser, origin);
       } catch (error) {

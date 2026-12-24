@@ -1,8 +1,8 @@
 ---
 title: 기술 스택
 translation_of: tech-stack.md
-translation_source_sha: 6eade68c9f1862b89c864c492d170d8c5dcf445d
-translation_revised: 2026-11-30
+translation_source_sha: a28c38fe1bd0138e801b779a4baf9667b5e014e8
+translation_revised: 2026-12-24
 ---
 
 # 기술 스택

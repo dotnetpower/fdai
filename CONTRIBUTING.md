@@ -30,18 +30,28 @@ make hooks-install               # enable the shared tracked git hooks (core.hoo
 `cargo run --offline -p fdai-xtask -- pre-commit` to enforce Zero-Python, Hexagonal Core, SQL
 migration, and hygiene gates before each commit.
 
-Work directly on `main` by default without forcibly creating a Git worktree or
-task branch unless explicitly requested (for example, an isolated pull request). The tracked
-`pre-push` hook checks the negotiated remote base, merge-conflict markers,
+`main` changes only through pull requests. Give each change its own worktree and branch, and keep the
+primary checkout on `main` for pulling and running local services:
+
+```bash
+git fetch origin
+git worktree add --no-track -b <type>/<topic> .claude/worktrees/<topic> origin/main
+```
+
+The `pre-commit` hook blocks commits in the primary checkout. If your clone is the only checkout and
+you prefer to work on a branch inside it, run `git config fdai.allowPrimaryCommit true`. The full
+rules are in [Parallel Sessions and Git](.github/copilot-instructions.md#parallel-sessions-and-git-must).
+
+The tracked `pre-push` hook checks the negotiated remote base, merge-conflict markers,
 framework-surface integrity, and Pure-Rust workspace gates against
 the committed content. Do not bypass hooks; correct the owning failure instead.
 
 Opening the repo in VS Code also runs two folderOpen tasks (see
 [`.vscode/tasks.json`](.vscode/tasks.json)): `hooks: install` wires both
 tracked hooks automatically, and `git: auto-pull` fetches every 10
-minutes and rebases your local `main` **only when the working tree is
+minutes and fast-forwards the current branch **only when the working tree is
 clean** - keeping everyone close to the remote. Run `git: pull now`
-(rebase, autostash) from the task list any time you want to sync
+(fast-forward only) from the task list any time you want to sync
 manually. Allow automatic tasks when VS Code prompts.
 
 ## Everyday workflow
@@ -73,7 +83,12 @@ to delivered content as described in the
 
 ### Prepare a release version
 
-Run [automatic-version.yml](.github/workflows/automatic-version.yml) manually
+> **Status:** `automatic-version.yml` was removed on 2026-12-08, so the steps below can't be run
+> today. [release-hub-publish.yml](.github/workflows/release-hub-publish.yml) publishes console
+> releases, and [cli-release.yml](.github/workflows/cli-release.yml) builds CLI releases from
+> `cli-v*` tags.
+
+Run [automatic-version.yml](https://github.com/dotnetpower/fdai/blob/2799a7cb7dbc4146ba5ed5d7ebc3d1eb2290adeb/.github/workflows/automatic-version.yml) manually
 from the `main` branch when you intend to prepare a release. Supply the exact
 protected `origin/main` commit as `commit_sha`. With no existing semantic-version
 tag, the workflow starts at `v0.1.1`; later runs increment the highest `vX.Y.Z`

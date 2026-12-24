@@ -33,7 +33,7 @@ for the full design.
   and names the result keys each pack governs with `covers`. The root is never conditional. See
   [Dynamic assembly](../../docs/roadmap/decisioning/prompt-composition.md#dynamic-assembly).
 - All bodies use ASCII punctuation only. The repo-wide
-  [`scripts/quality/repository/check-punctuation.sh`](../../_archive/python/scripts/quality/repository/check-punctuation.sh) enforces this.
+  [`scripts/quality/repository/check-punctuation.sh`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/quality/repository/check-punctuation.sh) enforces this.
 
 ## Loading
 

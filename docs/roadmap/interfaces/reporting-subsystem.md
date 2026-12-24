@@ -544,16 +544,17 @@ route.
   `licensing_entitlement_state` that no shipped datasource wraps, so no shipped report reads them.
 - **`core/` never imports `delivery/`**. The audit adapter takes a
   narrow duck-typed Protocol so the composition wire-up stays one-way
-  (guarded by [`scripts/quality/architecture/check-core-imports.sh`](../../../scripts/quality/architecture/check-core-imports.sh)).
+  (guarded until 2026-12-08 by [`scripts/quality/architecture/check-core-imports.sh`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/scripts/quality/architecture/check-core-imports.sh),
+  which was removed in the Rust cutover).
 - **ASCII-only markdown / audit surfaces**. The markdown encoder ships
   no smart quotes / em-dash / NBSP; enforced by
-  [`scripts/quality/repository/check-punctuation.sh`](../../../_archive/python/scripts/quality/repository/check-punctuation.sh).
+  [`scripts/quality/repository/check-punctuation.sh`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/quality/repository/check-punctuation.sh).
 
 ### Hardening (batch-5 critique-driven pass)
 
 Ten safeguards were added after a systematic OWASP + `app-shape`
 critique of the shipped subsystem. Each is covered by a dedicated test
-in [`services/core-control-plane/tests/core/reporting/`](../../../_archive/python/services/core-control-plane/tests/core/reporting):
+in [`services/core-control-plane/tests/core/reporting/`](https://github.com/dotnetpower/fdai/tree/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/core/reporting):
 
 1. **CSV formula injection** - cells starting with `=` / `+` / `-` /
    `@` / TAB / CR are prefixed with `'` (OWASP CSV injection).
@@ -587,7 +588,7 @@ in [`services/core-control-plane/tests/core/reporting/`](../../../_archive/pytho
 A second critique targeted the expanded widget-builder catalog: builders
 transform untrusted datasource values, so a hostile or buggy value must
 never crash serialization or misorder a chart. Each item is covered in
-[`services/core-control-plane/tests/core/reporting/test_widgets_hardening.py`](../../../_archive/python/services/core-control-plane/tests/core/reporting/test_widgets_hardening.py):
+[`services/core-control-plane/tests/core/reporting/test_widgets_hardening.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/core/reporting/test_widgets_hardening.py):
 
 1. **JSON non-finite safety** - `JsonFormatEncoder` recursively rewrites
    `NaN` / `+-Inf` to `null` and sets `allow_nan=False`, so a datasource

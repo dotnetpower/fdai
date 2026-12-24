@@ -1,7 +1,7 @@
 ---
 title: 다중 채널 알림 전달
 translation_of: multi-channel-notification-delivery.md
-translation_source_sha: 995ba61597be90a9524f4db28380823e02f24442
+translation_source_sha: 697f038696ced1ddfe9f93ac75e8c0e1c4cda858
 translation_revised: 2026-12-19
 ---
 # 다중 채널 알림 전달
@@ -394,7 +394,7 @@ renderer가 생성 이후 경계 artifact를 변경할 수 없습니다.
 결과를 기록 전에 `ValueError`로 거부하므로, `recorded_at`은 이 서비스가 기록하는 다른 모든
 timezone-aware timestamp와 항상 비교 가능한 상태를 유지합니다.
 
-[`test_channel_foundation.py`](../../../_archive/python/services/core-control-plane/tests/notifications/test_channel_foundation.py)의
+[`test_channel_foundation.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/notifications/test_channel_foundation.py)의
 집중 테스트는 다음을 증명합니다: 사용할 수 없는 provider도 여전히 정확히 하나의 감사 항목과 함께
 결정론적 fallback에 도달함, shadow 상태의 provider가 네트워크 호출 없이 dispatch를 충족함, 거부된
 presentation이 부분 콘텐츠를 전송하는 대신 결정론적으로 fallback함, 동일한 `audit_id`에 대한
@@ -527,7 +527,10 @@ Microsoft Bot Framework Direct Line 환경을 프로비저닝하거나 요구하
 
 ### 9.5 업스트림 예제 검증
 
-[`direct_line_relay.py`](../../../examples/direct_line_relay/direct_line_relay.py)는 Terraform이나
+> **상태:** 릴레이 스크립트와 통합 테스트는 Rust 전환 때 제거되어 지금은 이 검증을 실행할 수
+> 없습니다. 링크는 마지막 버전을 가리킵니다.
+
+[`direct_line_relay.py`](https://github.com/dotnetpower/fdai/blob/92f450e5a9aa276093335c798f5a5079013e84ec/examples/direct_line_relay/direct_line_relay.py)는 Terraform이나
 외부 공급자 환경 없이 업스트림 계약을 검증하는 작은 loopback 전용 CLI입니다. 범위가 제한된
 A2/A4 읽기 전용 activity만 수락하고 bearer 값을 인증합니다. activity를 수락하기 전에 멱등성
 키를 저장하며, 중복 요청에는 같은 activity id를 반환하고 게시 증적을 다시 보내지 않습니다.

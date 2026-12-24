@@ -279,13 +279,13 @@ Executable validation map:
 
 | Scenario rows | Focused evidence |
 |---------------|------------------|
-| 1-2 | [Inventory chat tests](../../_archive/python/services/operator-service/tests) |
-| 3-10, 35, 37-40 | [Read investigation tests](../../_archive/python/services/operator-service/tests) and [progress tests](../../_archive/python/services/operator-service/tests) |
-| 4, 36 | [Subscription health tests](../../_archive/python/services/operator-service/tests) |
-| 14 | [Bounded KQL chat tests](../../_archive/python/services/operator-service/tests) |
-| 26-29, 43 | [Operational evidence tests](../../_archive/python/services/operator-service/tests) and [chat route tests](../../_archive/python/services/operator-service/tests) |
-| 38, 52 | [Terminal verification tests](../../_archive/python/services/operator-service/tests) |
-| 53-54 | [Answer-plan tests](../../_archive/python/services/operator-service/tests) and [chat route tests](../../_archive/python/services/operator-service/tests) |
+| 1-2 | [Inventory chat tests](https://github.com/dotnetpower/fdai/tree/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/operator-service/tests) |
+| 3-10, 35, 37-40 | [Read investigation tests](https://github.com/dotnetpower/fdai/tree/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/operator-service/tests) and [progress tests](https://github.com/dotnetpower/fdai/tree/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/operator-service/tests) |
+| 4, 36 | [Subscription health tests](https://github.com/dotnetpower/fdai/tree/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/operator-service/tests) |
+| 14 | [Bounded KQL chat tests](https://github.com/dotnetpower/fdai/tree/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/operator-service/tests) |
+| 26-29, 43 | [Operational evidence tests](https://github.com/dotnetpower/fdai/tree/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/operator-service/tests) and [chat route tests](https://github.com/dotnetpower/fdai/tree/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/operator-service/tests) |
+| 38, 52 | [Terminal verification tests](https://github.com/dotnetpower/fdai/tree/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/operator-service/tests) |
+| 53-54 | [Answer-plan tests](https://github.com/dotnetpower/fdai/tree/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/operator-service/tests) and [chat route tests](https://github.com/dotnetpower/fdai/tree/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/operator-service/tests) |
 
 ## Related docs
 

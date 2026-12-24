@@ -20,11 +20,12 @@ checks remain required before claiming the boundary works.
 Resource-local Trivy annotations for `AZU-0021` and `AZU-0026` cover its retired-server-field
 mapping, not missing controls. Flexible Server uses `connection_throttle.enable` and
 `ssl_min_protocol_version`; the focused
-[security regression](../../_archive/python/tests/integration/infra/test_hubs_development_security.py) requires
-both real settings for each Hub, alongside logging, default-deny ACLs, and startup ordering.
+[security regression](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/tests/integration/infra/test_hubs_development_security.py) required
+both real settings for each Hub, alongside logging, default-deny ACLs, and startup ordering, until
+it was removed on 2026-12-08.
 Checkov uses resource-local annotations for Azure-managed delegated/private-endpoint subnets
 (implicit outbound access disabled), its unrecognized `for_each` vault-to-endpoint graph edge
-(the same regression checks the explicit endpoint wiring), and the development-only
+(the same regression checked the explicit endpoint wiring), and the development-only
 seven-day, single-region backup policy. These are not a production NSG or geo-redundant
 disaster-recovery claim; no scanner-wide exclusions are added.
 

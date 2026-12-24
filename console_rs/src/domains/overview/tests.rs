@@ -688,6 +688,12 @@ fn overview_repo_resource_filter_sql_guards_injection_and_escapes_wildcards() {
     };
     assert_eq!(overview_repo::build_resource_where_sql(&empty), "");
 
+    let default_order = overview_repo::resource_order_sql(None, false);
+    assert!(default_order.contains("updated_at DESC"));
+    assert_eq!(overview_repo::resource_order_sql(Some("id; DROP TABLE x"), true), default_order);
+    let by_name = overview_repo::resource_order_sql(Some("name"), true);
+    assert!(by_name.contains("->>'name'") && by_name.ends_with("DESC, id ASC"));
+
     let malicious = overview_repo::ResourceFilter {
         subscription: "sub'; DROP TABLE audit_log; --",
         resource_group: None,

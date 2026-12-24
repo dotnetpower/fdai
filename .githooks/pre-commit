@@ -8,6 +8,20 @@ set -uo pipefail
 repo_root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 cd "$repo_root" || exit 1
 
+# The primary checkout is shared by every session and runs the local services, so it only follows
+# `main`. Commit from a linked worktree, or opt this clone out when it is the only checkout.
+git_dir="$(git rev-parse --path-format=absolute --git-dir 2>/dev/null)"
+common_dir="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"
+if [ "$git_dir" = "$common_dir" ] \
+  && [ "${FDAI_ALLOW_PRIMARY_WRITE:-0}" != "1" ] \
+  && [ "$(git config --bool fdai.allowPrimaryCommit 2>/dev/null)" != "true" ]; then
+  echo "pre-commit: BLOCKED - commits are not made in the primary checkout ($repo_root)." >&2
+  echo "  Work in your own worktree:" >&2
+  echo "    git fetch origin && git worktree add --no-track -b <type>/<topic> .claude/worktrees/<topic> origin/main" >&2
+  echo "  Single-checkout clone: git config fdai.allowPrimaryCommit true" >&2
+  exit 1
+fi
+
 if ! command -v cargo >/dev/null 2>&1; then
   echo "pre-commit: BLOCKED - cargo (Rust toolchain) is required." >&2
   exit 1

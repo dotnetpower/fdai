@@ -2,8 +2,8 @@
 title: FDAI 기능 준비 상태 평가
 description: FDAI 제품 중분류 52개의 준비 상태 판단 근거와 남은 조건을 확인합니다.
 translation_of: functional-readiness.md
-translation_source_sha: 94a3c9713403f7f8d9a51eb3ebc9591160cd75ff
-translation_revised: 2026-11-30
+translation_source_sha: 756868ba362d35d442f750cd4273a6f22790b3d4
+translation_revised: 2026-12-24
 ---
 
 # FDAI 기능 준비 상태 평가

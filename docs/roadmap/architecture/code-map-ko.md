@@ -1,8 +1,8 @@
 ---
 title: 코드 맵
 translation_of: code-map.md
-translation_source_sha: f3d2c73e2e646e072c0f9aed5c277cf1b230c321
-translation_revised: 2026-11-30
+translation_source_sha: 438a4a136482585f5b0e10196184f0370dea22b0
+translation_revised: 2026-12-24
 ---
 # 코드 맵
 
@@ -29,7 +29,7 @@ translation_revised: 2026-11-30
 | Document Processing Worker | [services_rs/document-processing-worker](../../../services_rs/document-processing-worker/src/) | `cargo test -p fdai-document-processing-worker` | `fdai-document-processing-worker` |
 | Isolated Executor | [services_rs/isolated-executor](../../../services_rs/isolated-executor/src/) | `cargo test -p fdai-isolated-executor` | `fdai-isolated-executor` |
 | System Knowledge Service | [services_rs/system-knowledge-service](../../../services_rs/system-knowledge-service/src/) | `cargo test -p fdai-system-knowledge-service` | `fdai-system-knowledge-service` |
-| 운영자 콘솔 v4 | [console_rs](../../../console_rs/src/) | `cargo test -p fdai-console-v1` | `fdai-console-v1` |
+| 운영자 콘솔 v1 | [console_rs](../../../console_rs/src/) | `cargo test -p fdai-console-v1` | `fdai-console-v1` |
 | 도메인 코어 (I/O 금지) | [crates/core/fdai-domain-core](../../../crates/core/fdai-domain-core/src/) | `cargo test -p fdai-domain-core` | `fdai-domain-core` |
 | 공급자 포트 | [crates/ports/fdai-ports](../../../crates/ports/fdai-ports/src/) | `cargo test -p fdai-ports` | `fdai-ports` |
 | 서비스 계약 | [crates/contracts/fdai-contracts](../../../crates/contracts/fdai-contracts/src/) | `cargo test -p fdai-contracts` | `fdai-contracts` |
@@ -46,11 +46,11 @@ translation_revised: 2026-11-30
 
 | 영역 | 소스 | 소유 설계 |
 |------|------|-----------|
-| 컨트롤 루프, 판테온 런타임 및 숙의 | [pantheon_control_loop.rs](../../../services_rs/core-control-plane/src/pantheon_control_loop.rs), [pantheon_deliberation.rs](../../../services_rs/core-control-plane/src/pantheon_deliberation.rs), [fdai-domain-core](../../../crates/core/fdai-domain-core/src/) | [실행 모델](../decisioning/execution-model-ko.md) 및 [에이전트 Pantheon](../agents/agent-pantheon-ko.md) |
-| 대화 근거화, 환각 방지 및 커맨드 덱 | [conversation_grounding.rs](../../../crates/core/fdai-domain-core/src/conversation_grounding.rs), [anti_hallucination.rs](../../../crates/core/fdai-domain-core/src/anti_hallucination.rs), [constitutional_command_deck.rs](../../../crates/core/fdai-domain-core/src/constitutional_command_deck.rs) | [계층형 대화 계획](../interfaces/hierarchical-conversation-planning-ko.md) |
+| 컨트롤 루프, 판테온 런타임 및 숙의 | [pantheon_control_loop/](../../../services_rs/core-control-plane/src/pantheon_control_loop/), [pantheon_deliberation/](../../../services_rs/core-control-plane/src/pantheon_deliberation/), [fdai-domain-core](../../../crates/core/fdai-domain-core/src/) | [실행 모델](../decisioning/execution-model-ko.md) 및 [에이전트 Pantheon](../agents/agent-pantheon-ko.md) |
+| 대화 근거화, 환각 방지 및 커맨드 덱 | [conversation_grounding/](../../../crates/core/fdai-domain-core/src/conversation_grounding/), [anti_hallucination.rs](../../../crates/core/fdai-domain-core/src/anti_hallucination.rs), [constitutional_command_deck.rs](../../../crates/core/fdai-domain-core/src/constitutional_command_deck.rs) | [계층형 대화 계획](../interfaces/hierarchical-conversation-planning-ko.md) |
 | 인과 온톨로지, 보증 트윈 및 카탈로그 동기화 | [causal_ontology.rs](../../../crates/core/fdai-domain-core/src/causal_ontology.rs), [assurance_twin_core.rs](../../../crates/core/fdai-domain-core/src/assurance_twin_core.rs), [ontology_catalog_sync.rs](../../../services_rs/core-control-plane/src/ontology_catalog_sync.rs) | [운영 온톨로지 플랫폼](operating-ontology-platform-ko.md) |
 | 변경 관리 및 검증 | [change_management.rs](../../../crates/core/fdai-domain-core/src/change_management.rs), [change_verification.rs](../../../crates/core/fdai-domain-core/src/change_verification.rs) | [상용 변경 관리 연동](../change-management/commercial-change-management-integration-ko.md) |
-| 관측기, AKS 아웃바운드 커넥터 및 워크로드/네트워크 분석기 | [azure_inventory_observer.rs](../../../services_rs/core-control-plane/src/azure_inventory_observer.rs), [azure_log_observer.rs](../../../services_rs/core-control-plane/src/azure_log_observer.rs), [aks_outbound_connector.rs](../../../services_rs/core-control-plane/src/aks_outbound_connector.rs), [k8s_workload_analyzer.rs](../../../crates/core/fdai-domain-core/src/k8s_workload_analyzer.rs), [network_posture_analyzer.rs](../../../crates/core/fdai-domain-core/src/network_posture_analyzer.rs) | [관측성과 감지](../rules-and-detection/observability-and-detection-ko.md) 및 [AKS 아웃바운드 커넥터](aks-outbound-connector-ko.md) |
+| 관측기, AKS 아웃바운드 커넥터 및 워크로드/네트워크 분석기 | [azure_inventory_observer/](../../../services_rs/core-control-plane/src/azure_inventory_observer/), [azure_log_observer.rs](../../../services_rs/core-control-plane/src/azure_log_observer.rs), [aks_outbound_connector.rs](../../../services_rs/core-control-plane/src/aks_outbound_connector.rs), [k8s_workload_analyzer.rs](../../../crates/core/fdai-domain-core/src/k8s_workload_analyzer.rs), [network_posture_analyzer.rs](../../../crates/core/fdai-domain-core/src/network_posture_analyzer.rs) | [관측성과 감지](../rules-and-detection/observability-and-detection-ko.md) 및 [AKS 아웃바운드 커넥터](aks-outbound-connector-ko.md) |
 | 엔터프라이즈 코드 보안 및 공급망 보호 | [code_security_enterprise.rs](../../../crates/core/fdai-domain-core/src/code_security_enterprise.rs), [extensions_rs/code-assurance](../../../extensions_rs/code-assurance/src/), [rule-catalog/code-security](../../../rule-catalog/code-security/) | [코드 보안 점검 결과](../operations/code-security-findings-ko.md) 및 [코드 보안 스캔](../operations/code-security-scanning-ko.md) |
 | Azure IAM 권한 그룹 | [azure_iam_catalog.rs](../../../crates/core/fdai-domain-core/src/azure_iam_catalog.rs), [azure_iam_groups.rs](../../../crates/contracts/fdai-contracts/src/azure_iam_groups.rs) | [Azure IAM 권한 그룹](azure-iam-permission-groups-ko.md) |
 | AI MCP 및 규칙 진화 | [ai_mcp_and_rule_evolution.rs](../../../services_rs/core-control-plane/src/ai_mcp_and_rule_evolution.rs) | [규칙 거버넌스](../rules-and-detection/rule-governance-ko.md) |
@@ -65,7 +65,7 @@ translation_revised: 2026-11-30
 | Document Processing Worker | 영속 추출, 로컬 Rust OCR, 인덱싱, 게시 | [services_rs/document-processing-worker](../../../services_rs/document-processing-worker/src/) 및 [설계](../interfaces/document-lifecycle-governance-ko.md) |
 | Isolated Executor | Thor 소유 명령 처리, 공급자 효과, 실행 증적 | [services_rs/isolated-executor](../../../services_rs/isolated-executor/src/) 및 [설계](../decisioning/execution-model-ko.md) |
 | System Knowledge Service | 상호 배타적인 Bot Framework 또는 HMAC 인증 Outgoing Webhook 멘션 유입을 통한 release 연결 저장소 지식 검색, 운영 권한 없음 | [services_rs/system-knowledge-service](../../../services_rs/system-knowledge-service/src/) 및 [설계](../interfaces/system-knowledge-service-ko.md) |
-| 운영자 콘솔 v4 | 8개 도메인 허브, 라이브 PostgreSQL 조회 투영, 스트리밍 채팅, Typst PDF 보고서를 제공하는 Pure-Rust Axum SSR 콘솔 | [console_rs](../../../console_rs/) 및 [설계](../interfaces/operator-console-ko.md) |
+| 운영자 콘솔 v1 | 8개 도메인 허브, 라이브 PostgreSQL 조회 투영, 스트리밍 채팅, Typst PDF 보고서를 제공하는 Pure-Rust Axum SSR 콘솔 | [console_rs](../../../console_rs/) 및 [설계](../interfaces/operator-console-ko.md) |
 | 수명 주기 허브 및 릴리스 허브 | 플릿 릴리스 카탈로그, 서명 번들 거버넌스, 관리형 업그레이드 컨트롤 플레인 | [lifecycle_rs/hub](../../../lifecycle_rs/hub/) 및 [lifecycle_rs/release-hub](../../../lifecycle_rs/release-hub/) |
 
 서비스는 다른 서비스 구현 크레이트가 아니라 [`fdai-contracts`](../../../crates/contracts/fdai-contracts/)와 [`fdai-ports`](../../../crates/ports/fdai-ports/)에 의존합니다. 로컬 및 배포 조립은 같은 논리 topic, 멱등성, 준비 상태, 증적 경계를 유지합니다.
@@ -94,7 +94,7 @@ translation_revised: 2026-11-30
 | [infra](../../../infra/) | Terraform 모듈과 배포 루트 |
 | [console](../../../console/) 및 [cli](../../../cli/) | 기존 SPA UI 소스 및 운영자 CLI 도구 |
 | [scripts](../../../scripts/) | 저장소 무결성, 배포 및 문서 링크 검증 보조 스크립트 |
-| [_archive/python](../../../_archive/python/) | 전환 이전 Python 구현의 읽기 전용 이력 보관소 (빌드 및 배포 제외) |
+| [_archive/python](https://github.com/dotnetpower/fdai/tree/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python) | 전환 이전 Python 구현의 읽기 전용 이력 보관소 (빌드 및 배포 제외) |
 
 ## 이 지도 유지 관리
 

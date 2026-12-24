@@ -1,7 +1,7 @@
 ---
 translation_of: package-assurance.md
-translation_source_sha: 152b937a243cfd94278d4236b2e1c63a338b1118
-translation_revised: 2026-11-30
+translation_source_sha: 2d3a3a82fb0a4c4401d75b74920edbac4ddc80a8
+translation_revised: 2026-12-24
 ---
 
 # 패키지 보증
@@ -9,7 +9,7 @@ translation_revised: 2026-11-30
 > **배포 방식:** [헌법](fdai-constitution.md#article-1-purpose-and-scope)은 단일 명령 소스 배포, 서명된 오프라인 패키지, [Hub 관리형 수명 주기](../deployment/hub-managed-lifecycle-ko.md)라는 세 가지 설치 방식을 정의합니다. Hub 관리형 수명 주기는 설계만 되어 있고 아직 구현되지 않았습니다. 이 문서의 설치 관문 중 헌법에 없는 것은 대체되었으며 더 이상 적용되지 않습니다.
 
 > **Pure-Rust 전환 안내:** [ADR-0005](decisions/0005-pure-rust-runtime-cutover-ko.md)에 따라
-> 활성 FDAI 런타임 서비스, `fdai-deployment-cli`(`tools_rs/fdai-deployment-cli/`), 콘솔 v4
+> 활성 FDAI 런타임 서비스, `fdai-deployment-cli`(`tools_rs/fdai-deployment-cli/`), 콘솔 v1
 > (`console_rs/`), 수명 주기 허브(`lifecycle_rs/`)는 `Cargo.toml`, `Cargo.lock`, `deny.toml`로
 > 고정된 Pure-Rust 크레이트로 빌드되며 Distroless OCI 이미지(`deploy_rs/Dockerfile.distroless`)로
 > 패키징됩니다. 서명된 오프라인 패키지 체크섬 계약(`SHA256SUMS` + 분리된 Ed25519
