@@ -1,7 +1,7 @@
 ---
 title: Console 계정 메뉴
 translation_of: console-account-menu.md
-translation_source_sha: 7b0f3d7dbe5f9159cf05354a666e6555ab8478a1
+translation_source_sha: 3b177c7ce29d02896ece10d141f31cf37f3812cf
 translation_revised: 2026-12-25
 ---
 
@@ -54,12 +54,20 @@ translation_revised: 2026-12-25
 
 | 방법 | 권한 | 평가 |
 |------|------|------|
-| A. Azure Resource Manager `GET /tenants` | Microsoft Graph 권한이 필요 없습니다. 응답 문서에 `displayName`과 `defaultDomain`이 있습니다. | **선택.** 관리자 동의가 필요 없습니다. 관리 ID로 호출할 때의 동작은 Microsoft 문서에 없으므로 먼저 실제 환경에서 한 번 확인해야 합니다. |
-| B. Microsoft Graph `GET /organization` | 애플리케이션 권한 `Organization.Read.All`과 관리자 동의 | 관리 ID로 A를 호출했을 때 이름이 없으면 사용하는 대안 |
+| A. Azure Resource Manager `GET /tenants` | Microsoft Graph 권한이 필요 없습니다. 응답 문서에 `displayName`과 `defaultDomain`이 있습니다. | **선택.** 관리자 동의가 필요 없습니다. 관리 ID로 호출할 때의 동작은 Microsoft 문서에 없고 서비스 주체에서 이름이 빠진다는 사용자 보고가 있으므로, 설치 스크립트가 이름을 함께 저장합니다. |
+| B. Microsoft Graph `GET /organization` | 애플리케이션 권한 `Organization.Read.All`과 관리자 동의 | 사용하지 않습니다. 이름이 없는 응답은 새 권한 없이 저장된 이름으로 보완합니다. |
 
 Console은 테넌트 ID가 검증된 `tid`와 같은 항목만 읽습니다. 이름은 메모리에 24시간, 실패는 10분 동안
 보관하며 테넌트 ID도 항상 함께 표시합니다. 계정 요청은 새 조회를 최대 1.5초만 기다립니다. 이후 조회는
 백그라운드에서 끝나고, 이름은 메뉴를 다음에 열 때 나타납니다.
+
+설치 스크립트도 실행 계정으로 이름을 한 번 읽어 `FDAI_CONSOLE_ORG_DISPLAY_NAME`으로 저장합니다.
+
+- Azure Resource Manager가 아직 응답하지 않았거나, 응답에 이름이 없거나, 연결할 수 없으면 Console은
+  저장된 이름을 사용합니다. 응답에 이름이 있으면 그 이름이 우선합니다.
+- 저장된 이름은 검증된 `tid`가 설치 테넌트와 같을 때만 적용합니다.
+- 설치 스크립트도 이름을 읽지 못하면 이전 실행에서 저장한 이름을 유지하거나 `--org-display-name`으로
+  지정하는 방법을 안내합니다. 이때 메뉴는 테넌트 ID를 표시하며 이름을 지어내지 않습니다.
 
 ## 프로필 사진
 
@@ -91,15 +99,15 @@ Console은 테넌트 ID가 검증된 `tid`와 같은 항목만 읽습니다. 이
 
 ## 배포 변경
 
-두 기능은 기본으로 꺼져 있으며 로그인과 독립적입니다. 켜거나 꺼도 Easy Auth 구성은 바뀌지 않습니다.
+조직명은 권한이 필요 없으므로 기본으로 켜져 있고, 사진은 기본으로 꺼져 있습니다. 둘 다 로그인과 독립적입니다. 켜거나 꺼도 Easy Auth 구성은 바뀌지 않습니다.
 
 | 항목 | 변경 |
 |------|------|
-| 설정 | Console 워크로드에 `FDAI_CONSOLE_ACCOUNT_PHOTO=graph`, `FDAI_CONSOLE_ORG_NAME=arm` |
+| 설정 | Container Apps와 AKS의 Console 워크로드에 `FDAI_CONSOLE_ACCOUNT_PHOTO=graph`, `FDAI_CONSOLE_ORG_NAME=arm`, `FDAI_CONSOLE_ORG_DISPLAY_NAME` |
 | Entra | Console 관리 ID에 `ProfilePhoto.Read.All` 앱 역할 할당 1건 |
-| `deploy-console-azure.sh` | `--account-photo`, `--account-org-name`. 사진 플래그는 할당을 확인하고, 배포자에게 권한이 있으면 생성하며, 없으면 관리자용 명령을 출력하고 계속 진행합니다. |
-| `update-console-azure.sh` | 두 설정을 유지합니다. 할당이 없으면 업데이트 계획에 관리자용 명령과 함께 표시하며 직접 부여하지 않습니다. |
-| 네트워크 | Microsoft Graph와 Azure Resource Manager로 나가는 HTTPS. 경로가 막히면 이니셜과 테넌트 ID를 유지합니다. |
+| `deploy-console-azure.sh` | `--account-photo`, `--no-account-org-name`, `--org-display-name`. 사진 플래그는 할당을 확인하고, 배포자에게 권한이 있으면 생성하며, 없으면 관리자용 명령을 출력하고 계속 진행합니다. |
+| `update-console-azure.sh` | 현재 설정을 유지합니다. 할당이 없으면 업데이트 계획에 관리자용 명령과 함께 표시하며 직접 부여하지 않습니다. |
+| 네트워크 | Microsoft Graph와 Azure Resource Manager로 나가는 HTTPS. 경로가 막히면 이니셜과 저장된 조직명을 유지합니다. |
 | 소버린 클라우드 | 설치 스크립트가 활성 클라우드의 로그인 호스트를 `AZURE_AUTHORITY_HOST`로 전달합니다. Console은 이를 고정된 Graph와 Resource Manager 호스트로 바꾸며 요청 값을 사용하지 않습니다. |
 
 사진 권한은 선택 사항이므로 설치 스크립트는 이를 권한 인계 블록으로 출력하지 않습니다. Lifecycle Hub는
@@ -118,15 +126,15 @@ az rest --method POST \
 
 관리 ID 토큰은 캐시되므로 권한을 추가하거나 제거한 뒤 적용되기까지 최대 24시간이 걸릴 수 있습니다.
 
-**되돌리기:** 두 플래그 없이 설치 스크립트를 다시 실행한 다음 앱 역할 할당을 삭제합니다. 새 이미지 없이 이니셜과 테넌트 ID 표시로
+**되돌리기:** `--no-account-org-name`을 지정하고 `--account-photo` 없이 설치 스크립트를 다시 실행한 다음 앱 역할 할당을 삭제합니다. 새 이미지 없이 이니셜과 테넌트 ID 표시로
 돌아갑니다.
 
 ## 적용 순서
 
 1. 로그인이 이미 제공하는 클레임만으로 메뉴를 먼저 배포합니다. 새 권한이 필요 없습니다.
 2. 사진과 조직명 조회, 배포 플래그를 기본으로 꺼진 상태로 배포합니다.
-3. 승인을 받은 뒤 개발 설치 환경에서 `--account-org-name`을 켜고 Console 관리 ID로 `GET /tenants`가
-   이름을 반환하는지 확인합니다. 반환하지 않을 때만 방법 B를 선택합니다.
+3. 설치할 때 이름을 저장하고 조직명을 기본으로 켭니다. Container Apps와 AKS 설치 환경에서 한 번씩
+   메뉴를 확인합니다.
 4. 관리자가 `ProfilePhoto.Read.All`을 부여한 뒤 같은 환경에서 `--account-photo`를 켭니다.
 
 ## 관련 문서

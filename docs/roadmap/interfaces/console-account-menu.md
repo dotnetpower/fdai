@@ -54,13 +54,22 @@ Rules:
 
 | Option | Permission | Assessment |
 |--------|------------|------------|
-| A. Azure Resource Manager `GET /tenants` | No Microsoft Graph permission. The response documents `displayName` and `defaultDomain`. | **Selected.** It needs no admin consent. Microsoft does not state how it behaves for a managed identity, so one live check is required first. |
-| B. Microsoft Graph `GET /organization` | Application permission `Organization.Read.All` with admin consent | Fallback when A returns no name for the managed identity |
+| A. Azure Resource Manager `GET /tenants` | No Microsoft Graph permission. The response documents `displayName` and `defaultDomain`. | **Selected.** It needs no admin consent. Microsoft does not state how it behaves for a managed identity, and users report missing names for service principals, so the installer also records the name. |
+| B. Microsoft Graph `GET /organization` | Application permission `Organization.Read.All` with admin consent | Not used. The recorded name covers a missing answer without a new permission. |
 
 The Console reads the entry whose tenant ID equals the verified `tid`, keeps the name in memory for
 24 hours and a failure for ten minutes, and always shows the tenant ID as well. An account request
 waits at most 1.5 seconds for a new lookup. The lookup then finishes in the background, and the name
 appears the next time the menu opens.
+
+The installer also reads the name once, with the account that runs it, and records it as
+`FDAI_CONSOLE_ORG_DISPLAY_NAME`:
+
+- The Console uses the recorded name when Azure Resource Manager has not answered, omits the name, or
+  cannot be reached. An answer with a name wins.
+- The recorded name applies only when the verified `tid` equals the tenant of the installation.
+- When the installer cannot read a name either, it keeps the one recorded by an earlier run, or says
+  how to set it with `--org-display-name`. The menu then shows the tenant ID and never invents a name.
 
 ## Profile photo
 
@@ -92,16 +101,17 @@ appears the next time the menu opens.
 
 ## Deployment change
 
-Both features are off by default and independent of sign-in. Turning them on or off never changes
+The organization name is on by default because it needs no permission. The photo is off by default.
+Both are independent of sign-in. Turning them on or off never changes
 the Easy Auth configuration.
 
 | Item | Change |
 |------|--------|
-| Setting | `FDAI_CONSOLE_ACCOUNT_PHOTO=graph` and `FDAI_CONSOLE_ORG_NAME=arm` on the Console workload |
+| Setting | `FDAI_CONSOLE_ACCOUNT_PHOTO=graph`, `FDAI_CONSOLE_ORG_NAME=arm`, and `FDAI_CONSOLE_ORG_DISPLAY_NAME` on the Console workload, on Container Apps and AKS |
 | Entra | One app role assignment of `ProfilePhoto.Read.All` to the Console managed identity |
-| `deploy-console-azure.sh` | `--account-photo` and `--account-org-name`. The photo flag checks the assignment, creates it when the deployer is allowed to, and otherwise prints the administrator command and continues. |
-| `update-console-azure.sh` | Keeps both settings, reports a missing assignment in the update plan with the administrator command, and never grants it |
-| Network | Outbound HTTPS to Microsoft Graph and Azure Resource Manager. A blocked route keeps initials and the tenant ID. |
+| `deploy-console-azure.sh` | `--account-photo`, `--no-account-org-name`, and `--org-display-name`. The photo flag checks the assignment, creates it when the deployer is allowed to, and otherwise prints the administrator command and continues. |
+| `update-console-azure.sh` | Keeps the current settings, reports a missing assignment in the update plan with the administrator command, and never grants it |
+| Network | Outbound HTTPS to Microsoft Graph and Azure Resource Manager. A blocked route keeps the initials and the recorded organization name. |
 | Sovereign clouds | The installer passes the active cloud's sign-in host as `AZURE_AUTHORITY_HOST`. The Console maps it to fixed Graph and Resource Manager hosts, never to a value from a request. |
 
 A missing photo permission is optional, so the installer does not print it as a privileged handoff
@@ -120,15 +130,15 @@ az rest --method POST \
 
 Managed identity tokens are cached, so a new or removed permission can take up to 24 hours to apply.
 
-**Rollback:** run the installer again without the two flags, then delete the app role assignment. The menu returns to
+**Rollback:** run the installer again with `--no-account-org-name` and without `--account-photo`, then delete the app role assignment. The menu returns to
 initials and the tenant ID without a new image.
 
 ## Rollout
 
 1. Ship the menu with the claims that sign-in already provides. No new permission is needed.
 2. Ship the photo and organization lookups and the deployment flags, off by default.
-3. After approval, turn on `--account-org-name` on the development installation and check that
-   `GET /tenants` returns a name for the Console managed identity. Choose option B only if it does not.
+3. Turn on the organization name by default, with the name recorded at installation, and check the
+   menu on one Container Apps and one AKS installation.
 4. After an administrator grants `ProfilePhoto.Read.All`, turn on `--account-photo` there.
 
 ## Related docs
