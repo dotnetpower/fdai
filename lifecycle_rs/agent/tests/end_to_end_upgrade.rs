@@ -540,7 +540,9 @@ fn plan_verifier_fails_closed_on_tampered_signature_boundary_and_schema_downgrad
         configuration_digest: "a".repeat(64),
         hub_key_id: String::from("hub-k1"),
         entity_ids: vec![String::from("inst-1-core")],
+        not_before: None,
         expires_at: String::from("2099-01-01T00:00:00Z"),
+        signature_domain: None,
         exact_plan_digest: String::new(),
         signature: String::new(),
     };
@@ -559,6 +561,7 @@ fn plan_verifier_fails_closed_on_tampered_signature_boundary_and_schema_downgrad
         require_target_images: true,
         additional_trusted_hub_keys: BTreeMap::new(),
         clock_skew_secs: 0,
+        require_domain_tagged_signatures: false,
     };
 
     assert!(verify_signed_plan(&plan, &boundary, 1_700_000_000).is_ok());

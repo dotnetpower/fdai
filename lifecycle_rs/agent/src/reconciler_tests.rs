@@ -115,7 +115,9 @@ fn signed_plan(hub_kp: &Ed25519KeyPair, target: char) -> SignedUpgradePlan {
         configuration_digest: "a".repeat(64),
         hub_key_id: String::from("hub-k1"),
         entity_ids: vec![format!("{INST}-core")],
+        not_before: None,
         expires_at: String::from("2099-01-01T00:00:00Z"),
+        signature_domain: None,
         exact_plan_digest: String::new(),
         signature: String::new(),
     };

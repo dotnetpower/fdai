@@ -205,6 +205,8 @@ pub async fn run_reconcile_cli(args: &[String], daemon_mode: bool) -> i32 {
         .unwrap_or(DEFAULT_MAX_TERMINAL_TRANSITIONS),
         max_backoff_secs: env_u64("FDAI_AGENT_MAX_BACKOFF_SECS", DEFAULT_MAX_BACKOFF_SECS),
         command_pull_enabled: crate::lifecycle_commands::command_pull_enabled_from_env(),
+        require_domain_tagged_signatures: env_non_empty("FDAI_AGENT_REQUIRE_SIGNATURE_V2")
+            .is_some_and(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes")),
     };
 
     let reconciler = match AgentReconciler::new(cfg) {

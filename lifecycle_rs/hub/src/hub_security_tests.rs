@@ -668,6 +668,8 @@ async fn p1_23_atomic_edition_upgrade_does_not_leak_carrier_on_validation_failur
             desired_stencil_panels: Vec::new(),
             database_mode: Some(String::from("managed")),
             observed_workloads: vec![String::from("console-v1")],
+            applied_command_ids: Vec::new(),
+            command_block_reason: None,
         });
     }
     let app = build_lifecycle_hub_router_with_state(Arc::clone(&st));
@@ -721,5 +723,55 @@ async fn p1_23_atomic_edition_upgrade_does_not_leak_carrier_on_validation_failur
     assert!(html.contains("fdai-hub start"), "unexpected remote /setup html: {html}");
     assert!(html.contains("FDAI Setup Wizard Runs Locally"), "unexpected remote /setup branding: {html}");
     srv2.abort();
+    Ok(())
+}
+
+#[test]
+fn c1_state_signature_accepts_v1_and_v2_active_command_ids_and_rejects_tampering() -> Result<(), String> {
+    use fdai_http_runtime::base64::engine::general_purpose::STANDARD as B64;
+    use fdai_http_runtime::base64::Engine as _;
+    use fdai_http_runtime::ring::rand::SystemRandom;
+    use fdai_http_runtime::ring::signature::{Ed25519KeyPair, KeyPair as _};
+
+    let doc = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).map_err(|_| "gen")?;
+    let kp = Ed25519KeyPair::from_pkcs8(doc.as_ref()).map_err(|_| "kp")?;
+    let pk = B64.encode(kp.public_key().as_ref());
+    let inst_id = "inst-c1";
+    let reported_at = "2026-12-24T05:00:00Z";
+
+    // v1 payload (no active_command_ids) remains valid
+    let v1_signed = json!({
+        "installation_id": inst_id,
+        "reported_at": reported_at,
+        "current_release": "0.6.0",
+        "health": "healthy",
+        "schema_revision": 2,
+    });
+    let v1_sig = B64.encode(kp.sign(&crate::hub_state::canonical_json_bytes(&v1_signed)).as_ref());
+    let v1_body = v1_signed.as_object().cloned().ok_or("obj")?;
+    assert!(crate::hub_edition_routes::verify_state_signature(
+        inst_id, reported_at, &v1_body, &pk, &v1_sig
+    ));
+
+    // v2 payload (with signed active_command_ids + command_block_reason) verifies and rejects tampering
+    let v2_signed = json!({
+        "installation_id": inst_id,
+        "reported_at": reported_at,
+        "current_release": "0.6.0",
+        "health": "healthy",
+        "schema_revision": 2,
+        "active_command_ids": ["cmd-1", "cmd-2"],
+        "command_block_reason": "suppressed_by_command:cmd-1",
+    });
+    let v2_sig = B64.encode(kp.sign(&crate::hub_state::canonical_json_bytes(&v2_signed)).as_ref());
+    let mut v2_body = v2_signed.as_object().cloned().ok_or("obj")?;
+    assert!(crate::hub_edition_routes::verify_state_signature(
+        inst_id, reported_at, &v2_body, &pk, &v2_sig
+    ));
+    v2_body.insert(String::from("active_command_ids"), json!(["cmd-1"]));
+    assert!(
+        !crate::hub_edition_routes::verify_state_signature(inst_id, reported_at, &v2_body, &pk, &v2_sig),
+        "tampering with active_command_ids must invalidate signature"
+    );
     Ok(())
 }

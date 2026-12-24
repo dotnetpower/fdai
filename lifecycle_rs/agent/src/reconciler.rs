@@ -63,6 +63,9 @@ pub struct ReconcilerConfig {
     /// Pull Hub lifecycle commands (suppression / authority lowering / break-glass / kill
     /// switch) every cycle. On by default; `FDAI_AGENT_COMMAND_PULL=0` disables (CLI).
     pub command_pull_enabled: bool,
+    /// Stage 3 switch (`FDAI_AGENT_REQUIRE_SIGNATURE_V2=1`): require v2 domain-tagged signatures
+    /// on Plans and entitlement handoffs. Defaults to false for Stage 1 backward compatibility.
+    pub require_domain_tagged_signatures: bool,
 }
 
 impl Default for ReconcilerConfig {
@@ -87,6 +90,7 @@ impl Default for ReconcilerConfig {
             max_terminal_transitions: DEFAULT_MAX_TERMINAL_TRANSITIONS,
             max_backoff_secs: DEFAULT_MAX_BACKOFF_SECS,
             command_pull_enabled: true,
+            require_domain_tagged_signatures: false,
         }
     }
 }
@@ -679,6 +683,33 @@ impl AgentReconciler {
         health: &str,
         schema_revision: u64,
     ) -> Result<(), String> {
+        self.post_signed_state_with_commands(
+            current_release,
+            current_edition,
+            database_mode,
+            entitlement_status,
+            observed_workloads,
+            &[],
+            None,
+            health,
+            schema_revision,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn post_signed_state_with_commands(
+        &self,
+        current_release: Option<&str>,
+        current_edition: Option<&str>,
+        database_mode: Option<&str>,
+        entitlement_status: Option<&str>,
+        observed_workloads: &[String],
+        active_command_ids: &[String],
+        command_block_reason: Option<&str>,
+        health: &str,
+        schema_revision: u64,
+    ) -> Result<(), String> {
         let reported_at = format_utc_rfc3339_now();
         let mut signed_obj = json!({
             "installation_id": self.config.installation_id,
@@ -708,6 +739,14 @@ impl AgentReconciler {
         if !observed_workloads.is_empty() {
             signed_obj["observed_workloads"] = json!(observed_workloads);
             payload["observed_workloads"] = json!(observed_workloads);
+        }
+        if !active_command_ids.is_empty() {
+            signed_obj["active_command_ids"] = json!(active_command_ids);
+            payload["active_command_ids"] = json!(active_command_ids);
+        }
+        if let Some(reason) = command_block_reason.map(str::trim).filter(|s| !s.is_empty()) {
+            signed_obj["command_block_reason"] = json!(reason);
+            payload["command_block_reason"] = json!(reason);
         }
         let signed_body = canonical_json_bytes(&signed_obj);
         let sig = B64.encode(self.keypair.sign(&signed_body).as_ref());
@@ -747,6 +786,7 @@ impl AgentReconciler {
             require_target_images: true,
             additional_trusted_hub_keys: self.config.trusted_hub_keys.clone(),
             clock_skew_secs: self.config.clock_skew_secs,
+            require_domain_tagged_signatures: self.config.require_domain_tagged_signatures,
         }
     }
 
@@ -1212,10 +1252,15 @@ impl AgentReconciler {
             .current_edition
             .as_deref()
             .or_else(|| journal.as_ref().and_then(|j| j.current_edition.as_deref()));
+        let enforcement = journal.as_ref().and_then(|j| j.command_enforcement.as_ref());
+        let active_command_ids: Vec<String> =
+            enforcement.map(|e| e.active_command_ids.clone()).unwrap_or_default();
+        let command_block_reason = enforcement.and_then(|e| e.block_reason.as_deref());
         if ed.is_none()
             && topo.database_mode.is_none()
             && topo.entitlement_status.is_none()
             && topo.observed_workloads.is_empty()
+            && active_command_ids.is_empty()
         {
             return;
         }
@@ -1223,12 +1268,14 @@ impl AgentReconciler {
             .observe_current_health(executor, journal.as_ref(), &topo.observed_workloads)
             .await;
         let _ = self
-            .post_signed_state_full(
+            .post_signed_state_with_commands(
                 rel,
                 ed,
                 topo.database_mode.as_deref(),
                 topo.entitlement_status.as_deref(),
                 &topo.observed_workloads,
+                &active_command_ids,
+                command_block_reason,
                 health,
                 schema,
             )

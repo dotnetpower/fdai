@@ -32,6 +32,8 @@ pub(crate) fn verify_state_signature(
         "entitlement_status",
         "observed_workloads",
         "entities",
+        "active_command_ids",
+        "command_block_reason",
     ] {
         if let Some(val) = body.get(key) {
             if !val.is_null() {
@@ -160,6 +162,30 @@ pub(crate) fn apply_reported_edition_and_topology(
             inst.observed_workloads = cleaned;
         }
     }
+    if let Some(arr) = body.get("active_command_ids").and_then(Value::as_array) {
+        let mut ids: Vec<String> = arr
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::trim)
+            .filter(|s| {
+                !s.is_empty()
+                    && s.len() <= 128
+                    && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':'))
+            })
+            .take(64)
+            .map(String::from)
+            .collect();
+        ids.sort();
+        ids.dedup();
+        inst.applied_command_ids = ids;
+    }
+    if let Some(val) = body.get("command_block_reason") {
+        inst.command_block_reason = val
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && s.len() <= 256 && !s.bytes().any(|b| b < 0x20 || b == 0x7f))
+            .map(String::from);
+    }
 }
 
 pub(crate) async fn handle_entitlement_handoff(
@@ -233,7 +259,8 @@ pub(crate) async fn handle_post_entitlement_handoff(
         }
         None => crate::hub_state::format_unix_rfc3339(now_u.saturating_add(30 * 86_400).min(max_expiry_u)),
     };
-    let unsigned = json!({
+    let v2 = crate::hub_planner::signature_v2_enabled();
+    let mut unsigned = json!({
         "installation_id": inst_id,
         "tier": tier,
         "carrier_b64": carrier_payload,
@@ -241,8 +268,19 @@ pub(crate) async fn handle_post_entitlement_handoff(
         "expires_at": expires_at,
         "hub_key_id": st.hub_key_id,
     });
-    let sig = st.sign_b64(&canonical_json_bytes(&unsigned));
-    let signed = json!({
+    if v2 {
+        unsigned["signature_domain"] = json!(crate::hub_planner::HANDOFF_SIGNATURE_DOMAIN_V2);
+    }
+    let canon = canonical_json_bytes(&unsigned);
+    let sig = if v2 {
+        st.sign_b64(&crate::hub_planner::domain_tagged_signing_input(
+            crate::hub_planner::HANDOFF_SIGNATURE_DOMAIN_V2,
+            &canon,
+        ))
+    } else {
+        st.sign_b64(&canon)
+    };
+    let mut signed = json!({
         "installation_id": inst_id,
         "tier": tier,
         "carrier_b64": carrier_payload,
@@ -252,6 +290,9 @@ pub(crate) async fn handle_post_entitlement_handoff(
         "staged_by": actor,
         "signature": sig,
     });
+    if v2 {
+        signed["signature_domain"] = json!(crate::hub_planner::HANDOFF_SIGNATURE_DOMAIN_V2);
+    }
     // If rotating in remote mode via a second operator bearer token, verify the distinct human principal
     // BEFORE acquiring the write lock.
     let mut verified_second_approver: Option<String> = None;
@@ -600,7 +641,8 @@ pub(crate) async fn handle_post_edition_upgrade(
                         crate::hub_state::now_unix_secs().saturating_add(30 * 86_400),
                     )
                 });
-                let unsigned = json!({
+                let v2 = crate::hub_planner::signature_v2_enabled();
+                let mut unsigned = json!({
                     "installation_id": inst_id,
                     "tier": tier,
                     "carrier_b64": carrier_b64,
@@ -608,8 +650,19 @@ pub(crate) async fn handle_post_edition_upgrade(
                     "expires_at": expires_at,
                     "hub_key_id": st.hub_key_id,
                 });
-                let sig = st.sign_b64(&canonical_json_bytes(&unsigned));
-                let signed = json!({
+                if v2 {
+                    unsigned["signature_domain"] = json!(crate::hub_planner::HANDOFF_SIGNATURE_DOMAIN_V2);
+                }
+                let canon = canonical_json_bytes(&unsigned);
+                let sig = if v2 {
+                    st.sign_b64(&crate::hub_planner::domain_tagged_signing_input(
+                        crate::hub_planner::HANDOFF_SIGNATURE_DOMAIN_V2,
+                        &canon,
+                    ))
+                } else {
+                    st.sign_b64(&canon)
+                };
+                let mut signed = json!({
                     "installation_id": inst_id,
                     "tier": tier,
                     "carrier_b64": carrier_b64,
@@ -619,6 +672,9 @@ pub(crate) async fn handle_post_edition_upgrade(
                     "staged_by": actor,
                     "signature": sig,
                 });
+                if v2 {
+                    signed["signature_domain"] = json!(crate::hub_planner::HANDOFF_SIGNATURE_DOMAIN_V2);
+                }
                 draft.entitlement_handoffs.insert(inst_id.clone(), signed);
                 LifecycleHubState::append_audit(draft, "entitlement_handoff_staged", &inst_id, tier);
             }
