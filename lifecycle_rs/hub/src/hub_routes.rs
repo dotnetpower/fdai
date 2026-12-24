@@ -1316,8 +1316,39 @@ async fn handle_list_audit(
         Ok(v) => v,
         Err(e) => return err_resp(&e),
     };
-    let anchor = st.data.read().ok().and_then(|g| g.audit_anchor.clone());
-    json_resp(StatusCode::OK, &json!({"chain_intact": intact, "records": recs, "archive_anchor": anchor}))
+    let (anchor, checkpoint) = st
+        .data
+        .read()
+        .ok()
+        .map(|g| (g.audit_anchor.clone(), st.current_audit_checkpoint(&g)))
+        .unwrap_or((None, None));
+    json_resp(
+        StatusCode::OK,
+        &json!({
+            "chain_intact": intact,
+            "records": recs,
+            "archive_anchor": anchor,
+            "checkpoint": checkpoint,
+        }),
+    )
+}
+
+async fn handle_get_audit_checkpoint(State(st): State<Arc<LifecycleHubState>>) -> Response {
+    let guard = match st.data.read() {
+        Ok(g) => g,
+        Err(_) => return err_resp(&HubError::unavailable("storage_unavailable")),
+    };
+    let intact = st.audit_chain_ok_cached(&guard);
+    let checkpoint = st.current_audit_checkpoint(&guard);
+    let external_configured = st.audit_checkpoint_path().is_some();
+    json_resp(
+        StatusCode::OK,
+        &json!({
+            "chain_intact": intact,
+            "external_checkpoint_configured": external_configured,
+            "checkpoint": checkpoint,
+        }),
+    )
 }
 
 async fn handle_list_configurations(State(st): State<Arc<LifecycleHubState>>) -> Response {
@@ -1572,6 +1603,7 @@ pub fn build_lifecycle_hub_router_with_state_and_bootstrap(
         .route("/v1/bundle-imports", get(handle_get_bundle_imports).post(handle_post_bundle_import))
         .route("/v1/configurations", get(handle_list_configurations))
         .route("/v1/audit", get(handle_list_audit).head(handle_list_audit))
+        .route("/v1/audit/checkpoint", get(handle_get_audit_checkpoint))
         .route("/v1/release-hub/connection", get(handle_get_release_hub_connection).post(handle_post_release_hub_connection))
         .route("/v1/release-hub/catalog", get(handle_release_hub_catalog_preview))
         .route("/v1/release-hub/provision", post(handle_release_hub_provision))

@@ -173,6 +173,7 @@ pub const HUB_ROUTE_POLICY: &[RoutePolicyEntry] = &[
     e(Get, "/v1/configurations", R),
     e(Get, "/v1/audit", R),
     e(Head, "/v1/audit", R),
+    e(Get, "/v1/audit/checkpoint", R),
     // Release Hub connection & catalog trust.
     e(Get, "/v1/release-hub/connection", R),
     e(Post, "/v1/release-hub/connection", A),
