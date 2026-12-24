@@ -103,7 +103,7 @@ fn sync_hub_entra_updates_workstation_session_on_account_switch_and_preserves_ms
     let tel_uami = build_bootstrap_telemetry_with_permissions(
         Some("msal-admin@example.com"),
         Some("entra-msal-pkce"),
-        &[uami_acct.clone()],
+        std::slice::from_ref(&uami_acct),
         "container-apps",
         "koreacentral",
         None,
