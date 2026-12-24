@@ -1,5 +1,5 @@
 <section class="panel-view" data-panel-id="resources" data-hub-root="dashboard" data-panel-title="리소스 현황" data-panel-summary="구독·리소스 그룹별 Azure 리소스 상태 분포와 우측 상세 패널 기반 이상 항목 확인" hidden>
-  <!-- 1-click status filter strip (all == live + sre + sec + stopped + delayed + uncollected) -->
+  <!-- 1-click status filter strip (all == live + sre + sec + stopped + delayed + stateless + uncollected) -->
   <div class="ov-stat-filter-strip" role="group" aria-label="리소스 상태 빠른 필터" id="ovResStatStrip" data-no-float-open>
     <button type="button" class="ov-stat-filter" data-res-quick="all" aria-pressed="true"><span class="cs-dot" style="background:var(--sig-live)"></span><span>전체 리소스</span><strong>2,213</strong></button>
     <button type="button" class="ov-stat-filter" data-res-quick="live" aria-pressed="false"><span class="cs-dot" style="background:var(--sig-live)"></span><span>정상 관측</span><strong>2,187</strong></button>
@@ -7,6 +7,7 @@
     <button type="button" class="ov-stat-filter" data-res-quick="sec" aria-pressed="false"><span class="cs-dot" style="background:var(--sig-sec)"></span><span>보안 이상</span><strong>3</strong></button>
     <button type="button" class="ov-stat-filter" data-res-quick="stopped" aria-pressed="false"><span class="cs-dot" style="background:var(--sig-auto)"></span><span>중지됨</span><strong>0</strong></button>
     <button type="button" class="ov-stat-filter" data-res-quick="delayed" aria-pressed="false"><span class="cs-dot" style="background:var(--sig-human)"></span><span>수집 지연</span><strong>3</strong></button>
+    <button type="button" class="ov-stat-filter" data-res-quick="stateless" aria-pressed="false"><span class="cs-dot" style="background:var(--sig-auto)"></span><span>상태 미제공</span><strong>0</strong></button>
     <button type="button" class="ov-stat-filter" data-res-quick="uncollected" aria-pressed="false"><span class="cs-dot" style="background:var(--sig-auto)"></span><span>미관측</span><strong>14</strong></button>
   </div>
 
@@ -57,13 +58,14 @@
         <div class="toolbar-inline ov-res-type-row" role="group" aria-label="리소스 유형 빠른 필터" id="ovResTypeChips">
           <button type="button" class="seg-btn is-active" aria-pressed="true" data-res-type-chip="all">전체 유형</button>
           <button type="button" class="seg-btn" aria-pressed="false" data-res-type-chip="vm">컴퓨트 · VM</button>
-          <button type="button" class="seg-btn" aria-pressed="false" data-res-type-chip="aks">Kubernetes (AKS)</button>
+          <button type="button" class="seg-btn" aria-pressed="false" data-res-type-chip="aks">컨테이너 · AKS</button>
           <button type="button" class="seg-btn" aria-pressed="false" data-res-type-chip="db">데이터베이스 · 캐시</button>
           <button type="button" class="seg-btn" aria-pressed="false" data-res-type-chip="network">네트워크 · 방화벽</button>
           <button type="button" class="seg-btn" aria-pressed="false" data-res-type-chip="security">보안 · Key Vault</button>
           <button type="button" class="seg-btn" aria-pressed="false" data-res-type-chip="storage">스토리지 · 디스크</button>
           <button type="button" class="seg-btn" aria-pressed="false" data-res-type-chip="telemetry">모니터링 · 수집기</button>
           <button type="button" class="seg-btn" aria-pressed="false" data-res-type-chip="agent">AI 에이전트</button>
+          <button type="button" class="seg-btn" aria-pressed="false" data-res-type-chip="other">기타</button>
         </div>
 
         <!-- Single-row Non-duplicate Filters: Search + RG + Environment + Reset -->
@@ -96,6 +98,7 @@
         </div>
       </div>
 
+      <div class="ov-uncollected-box" id="ovResLinkNotice" role="status" hidden></div>
       <!-- View 1: Resource Group Cluster Map -->
       <div id="ovResClusterPane" class="ov-stack"></div>
       <!-- View 2: Hex Tile Map -->

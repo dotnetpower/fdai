@@ -959,7 +959,14 @@ pub(super) async fn api_overview_dashboard(
         missing.push("promotion_gates");
     }
 
-    let incident_count = incidents.payload.as_ref().and_then(|v| {
+    // The upstream list is one page and can hold several rows per incident, so the projection count
+    // is used whenever the database is available. Null lets the enrichment fill it in.
+    let incident_page = if state.db.is_configured() {
+        None
+    } else {
+        incidents.payload.as_ref()
+    };
+    let incident_count = incident_page.and_then(|v| {
         v.get("items").and_then(Value::as_array).map(|arr| {
             arr.iter()
                 .filter(|item| {

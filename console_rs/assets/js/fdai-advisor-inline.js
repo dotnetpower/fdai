@@ -41,6 +41,29 @@
 
   const esc = (s) =>
     String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c]));
+  // <adv-display-labels>
+  const ADV_LABELS_KO = {
+    cost: "비용", reliability: "신뢰성", security: "보안", performance: "성능", operational_excellence: "운영 우수성",
+    network_and_encryption: "네트워크 · 암호화", availability_zones: "가용성 영역", data_protection: "데이터 보호",
+    service_retirement: "서비스 지원 종료", ai_and_identity_governance: "AI · ID 거버넌스", orphan_cleanup: "미사용 리소스 정리",
+    observability: "관측성", networking: "네트워크", commitments: "사용량 약정", supply_chain: "공급망",
+    storage_and_registry: "스토리지 · 레지스트리", right_sizing: "크기 최적화", network_resilience: "네트워크 복원력",
+    monitoring_and_alerts: "모니터링 · 알림", identity_and_compute: "ID · 컴퓨트", governance_and_tagging: "거버넌스 · 태그",
+    backup_and_dr: "백업 · 재해 복구", autoscaling: "자동 확장", ai_finops: "AI 비용 관리",
+    zero_downtime: "중단 없음", low_risk_network_cutover: "짧은 네트워크 전환", restart_required: "재시작 필요", redeploy_required: "재배포 필요",
+  };
+  /* Unknown codes stay readable instead of showing the raw snake_case value. */
+  function advLabel(code) {
+    const key = String(code || "").trim();
+    return ADV_LABELS_KO[key.toLowerCase()] || key.replace(/_/g, " ") || "미지정";
+  }
+  function advLocalTime(iso) {
+    const d = new Date(String(iso || ""));
+    if (!iso || Number.isNaN(d.getTime())) return "미측정";
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+  // </adv-display-labels>
   const fmtUsd = (n) => (n && n > 0 ? "$" + Number(n).toLocaleString("en-US") : "-");
 
   function advShowError(msg) {
@@ -235,6 +258,7 @@
     document.body.appendChild(scrim);
     const close = () => {
       scrim.hidden = true;
+      returnFocusToOpener();
       st.activeRule = null;
       st.pendingConfirm = null;
       st.statusBanner = "";
@@ -273,9 +297,24 @@
     return scrim;
   }
 
+  /* The panel behind can redraw while the drawer is open, so find the opener again by its rule id. */
+  function returnFocusToOpener() {
+    const { el, id } = st.drawerOpener || {};
+    st.drawerOpener = null;
+    const target = el && document.contains(el)
+      ? el
+      : Array.from(document.querySelectorAll("button, a")).find((b) => id && b.closest(".panel-view:not([hidden])")
+        && Array.from(b.attributes).some((a) => a.name.startsWith("data-adv") && a.value === id));
+    target?.focus?.({ preventScroll: true });
+  }
+
   async function openRuleDrawer(ruleId) {
     if (!ruleId) return;
     const scrim = ensureDrawerDom();
+    if (scrim.hidden) {
+      const active = document.activeElement;
+      st.drawerOpener = { el: active && active !== document.body ? active : null, id: ruleId };
+    }
     st.detailTab = "active";
     st.selectedResIds.clear();
     st.expandedResId = null;
@@ -342,13 +381,15 @@
     if (!r) return;
     document.getElementById("advSharedDrawerBadges").innerHTML = `
       ${impactPill(r.impact)}
-      <span class="adv-pill">${esc(r.pillar)} · ${esc(r.subcategory)}</span>
+      <span class="adv-pill"><span>${esc(advLabel(r.pillar))}</span> · <span>${esc(advLabel(r.subcategory))}</span></span>
       <span class="adv-pill is-human">담당: ${esc(r.owner_agent)} · 위험 ${esc(r.risk_tier)}</span>
       <span class="adv-score-delta-pill">+${r.potential_score_increase_pct}%p</span>
       ${r.retirement_days_left !== null && r.retirement_days_left !== undefined ? `<span class="adv-dday-pill ${r.retirement_days_left <= 45 ? "is-urgent" : "is-soon"}">은퇴 D-${r.retirement_days_left} (${esc(r.retirement_date)})</span>` : ""}
     `;
     document.getElementById("advSharedDrawerTitle").textContent = r.title_ko;
-    document.getElementById("advSharedDrawerSub").textContent = `${r.title_en} · ${r.waf_ref} · 관측 ${r.last_refreshed_at} · 다운타임: ${r.downtime_class}`;
+    document.getElementById("advSharedDrawerSub").innerHTML = [
+      r.title_en, r.waf_ref, "관측 시각 (로컬)", advLocalTime(r.last_refreshed_at), "서비스 중단", advLabel(r.downtime_class),
+    ].map((t) => `<span>${esc(t)}</span>`).join(" · ");
 
     const openInRulesBtn = document.getElementById("advSharedOpenInRulesBtn");
     if (openInRulesBtn) openInRulesBtn.hidden = activePanelId() === "rules";

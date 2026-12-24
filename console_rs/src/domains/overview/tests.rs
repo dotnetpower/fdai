@@ -809,11 +809,21 @@ fn overview_repo_effective_resource_state_stateless_and_failed_stopped_filters()
 
     let uncollected_filter = overview_repo::ResourceFilter {
         status: "uncollected",
-        ..failed_filter
+        ..failed_filter.clone()
     };
     let uncollected_sql = overview_repo::build_resource_where_sql(&uncollected_filter);
     assert!(uncollected_sql.contains("authorization.role-assignment"));
     assert!(uncollected_sql.contains("AND NOT"));
+
+    // A type that never reports a state is listed on its own, not under the healthy filter.
+    let by_status = |status| {
+        overview_repo::build_resource_where_sql(&overview_repo::ResourceFilter {
+            status,
+            ..failed_filter.clone()
+        })
+    };
+    assert!(by_status("stateless").contains("authorization.role-assignment"));
+    assert!(!by_status("live").contains("authorization.role-assignment"));
 
     assert_eq!(
         overview_repo::classify_resource_status("Resource", "postgresql-server", "Stopped"),

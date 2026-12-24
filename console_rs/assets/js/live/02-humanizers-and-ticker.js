@@ -422,7 +422,7 @@
      - Clickable links both inline and inside the hover popover
      ========================================================================= */
   const GLOBAL_TICKER_STATIC_CATALOG = [
-    { id: "s01", priority: "highlight", badge: "실측 연동", tone: "live", text: "로컬 PostgreSQL 운영 DB와 직접 연동되었습니다. 미수집 항목은 0이나 예제 값으로 대체하지 않습니다." },
+    { id: "s01", priority: "highlight", badge: "실측 연동", tone: "live", text: "PostgreSQL 운영 DB와 직접 연동되었습니다. 미수집 항목은 0이나 예제 값으로 대체하지 않습니다." },
     { id: "s02", priority: "info", badge: "운영 원칙", tone: "live", text: "규칙 기반(T0)으로 반복 이벤트를 우선 처리하고, 잔여 모호성만 확인을 거쳐 AI(T1/T2)로 분석합니다.", href: "/governance/trust-routing", linkText: "신뢰 라우팅" },
     { id: "s03", priority: "info", badge: "안전 경계", tone: "sec", text: "모든 상태 변경은 담당자의 명시적 승인이나 사전 위임 없이는 실행되지 않으며, 미응답 항목은 자동 승인되지 않습니다.", href: "/operations/hil-queue", linkText: "승인 대기열" },
     { id: "s04", priority: "info", badge: "7대 안전장치", tone: "live", text: "모든 변경 조치에는 중단 조건·검증 롤백·영향 제한·사전 시뮬레이션·잠금·멱등키·2단계 감사가 적용됩니다.", href: "/overview/control-assurance", linkText: "안전 통제" },
@@ -481,6 +481,7 @@
     let catalogCursor = 0;
     let currentMsg = null;
     let shownCount = 0;
+    let poolDynamicIds = new Set();
     let totalPoolSize = GLOBAL_TICKER_STATIC_CATALOG.length + 14;
     let rotateTimer = null;
     let isHoverPaused = false;
@@ -491,8 +492,16 @@
     function safeHref(url) {
       if (!url || typeof url !== "string") return "";
       const t = url.trim();
-      if (t.startsWith("/") && !t.startsWith("//")) return t;
+      // A message about a panel this edition turned off stays readable but carries no link.
+      if (t.startsWith("/") && !t.startsWith("//") && !window.fdaiIsHrefDisabled?.(t)) return t;
       return "";
+    }
+
+    // Position inside the current message pool. Ids seen in earlier pools (replaced live figures,
+    // realtime events) must not push the counter to its maximum and pin it there.
+    function countSeenInPool() {
+      return GLOBAL_TICKER_STATIC_CATALOG.filter((it) => seenIds.has(it.id)).length
+        + Array.from(poolDynamicIds).filter((id) => seenIds.has(id)).length;
     }
 
     function loadPersistedState() {
@@ -776,7 +785,7 @@
         if (recentHistory.length > 3) recentHistory.length = 3;
         persistState();
       }
-      shownCount = Math.min(totalPoolSize, Math.max(1, seenIds.size));
+      shownCount = Math.min(totalPoolSize, Math.max(1, countSeenInPool()));
       renderHistoryPopover();
 
       const badge = bar.querySelector('[data-ticker-role="badge"]');
@@ -1016,6 +1025,7 @@
       }
 
       totalPoolSize = GLOBAL_TICKER_STATIC_CATALOG.length + dynamicMsgs.length;
+      poolDynamicIds = new Set(dynamicMsgs.map((m) => m.id));
       dynamicMsgs.forEach((m) => enqueue(m, false));
       if (!currentMsg || currentMsg.id === "boot:init") {
         playNext();

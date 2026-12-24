@@ -184,6 +184,43 @@
     return STENCIL_ENABLED_SET.has(panelId);
   }
 
+  // <fdai-edition-link-kit>
+  // Pure helpers mirroring stencil.rs `resolve_route_target`: which panel owns a console path, and
+  // whether the running edition turned that panel off. Unknown paths never count as disabled.
+  function panelIdForConsolePath(pathname) {
+    const clean = String(pathname || "").replace(/\/+$/, "") || "/";
+    const roots = {
+      "/": "dashboard", "/overview": "dashboard", "/operations": "live", "/agents": "agents",
+      "/governance": "rules", "/evidence": "audit", "/settings": "settings-general", "/labs": "labs",
+      "/chat": "command-deck-chat", "/components": "components-overview", "/components-v2": "components-overview",
+      "/changes": "change-requests", "/changes/requests": "change-requests",
+      "/changes/calendar": "change-calendar", "/changes/policies": "change-policies",
+      "/api/v1/advisor/export": "reports"
+    };
+    if (Object.prototype.hasOwnProperty.call(roots, clean)) return roots[clean];
+    if (clean.startsWith("/chat/sessions/")) return "command-deck-chat";
+    if (clean === "/agents/deliberations" || clean.startsWith("/agents/deliberations/")) return "agent-activity";
+    if (/^\/(overview\/resources\/|overview\/dashboard-v2\/)?resource\//.test(clean)) return "resources";
+    const parts = clean.slice(1).split("/");
+    if (parts.length === 1) return parts[0];
+    if (parts.length !== 2) return "";
+    if (parts[0] === "settings") return `settings-${parts[1]}`;
+    return ["overview", "operations", "agents", "governance", "evidence", "labs"].includes(parts[0]) ? parts[1] : "";
+  }
+  function isConsoleHrefDisabled(href, origin, disabledSet) {
+    if (!href || !disabledSet || !disabledSet.size) return false;
+    try {
+      const url = new URL(href, origin);
+      return url.origin === origin && disabledSet.has(panelIdForConsolePath(url.pathname));
+    } catch (_e) {
+      return false;
+    }
+  }
+  // </fdai-edition-link-kit>
+  const STENCIL_DISABLED_SET = new Set(STENCIL_ACTIVE && Array.isArray(STENCIL_CFG.disabledPanels) ? STENCIL_CFG.disabledPanels : []);
+  window.fdaiIsPanelDisabled = (panelId) => STENCIL_DISABLED_SET.has(panelId);
+  window.fdaiIsHrefDisabled = (href) => isConsoleHrefDisabled(href, location.origin, STENCIL_DISABLED_SET);
+
   const LAB_SUBPANELS = new Set([
     "aks-commerce",
     "assurance-twin",

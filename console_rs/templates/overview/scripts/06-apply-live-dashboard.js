@@ -25,6 +25,8 @@
           restoreSelectOptions(globalSub, liveSubPairs, resState.sub);
         }
         const cards = sec.querySelectorAll(".kpi-grid > .kpi-card");
+        // The approval queue and the audit log are not split by scope.
+        const globalNote = resState.sub && resState.sub !== "all" ? " (전체 범위)" : "";
         const evCount = data.posture && typeof data.posture.event_count === "number" ? data.posture.event_count : null;
         const shadow = data.posture && typeof data.posture.shadow_share === "number" ? data.posture.shadow_share : null;
         const enforce = data.posture && typeof data.posture.enforce_share === "number" ? data.posture.enforce_share : null;
@@ -62,8 +64,11 @@
             covPct !== null ? `커버리지 ${covPct.toFixed(1)}%` : "커버리지 미측정"
           );
           const foots = cards[0].querySelectorAll(".kpi-foot span");
-          if (foots[0]) foots[0].textContent = healthyRes !== null ? `정상 ${healthyRes.toLocaleString()}개` : "정상 상태 미측정";
+          // Types that report no state are collected, but nothing says they are healthy.
+          const statelessRes = typeof data.stateless_resources === "number" ? data.stateless_resources : 0;
+          if (foots[0]) foots[0].textContent = healthyRes !== null ? `정상 ${Math.max(0, healthyRes - statelessRes).toLocaleString()}개` : "정상 상태 미측정";
           const resBreakdownParts = [];
+          if (statelessRes > 0) resBreakdownParts.push(`상태 미제공 ${statelessRes.toLocaleString()}`);
           if (failedRes !== null && failedRes > 0) resBreakdownParts.push(`실패 ${failedRes.toLocaleString()}`);
           if (stoppedRes !== null && stoppedRes > 0) resBreakdownParts.push(`중지 ${stoppedRes.toLocaleString()}`);
           if (unobsRes !== null) resBreakdownParts.push(`미수집 ${unobsRes.toLocaleString()}`);
@@ -93,7 +98,7 @@
             ? sig.analyzer_findings_count
             : (obsAnalyzerCnt > 0 ? obsAnalyzerCnt : (typeof sig.analyzer_findings_count === "number" ? sig.analyzer_findings_count : null));
           if (baseViol !== null) {
-            setBadgeWithDot(cards[1].querySelector(".cs-badge"), "cs-badge tone-sre", `기준선 위반 ${baseViol.toLocaleString()}건`);
+            setBadgeWithDot(cards[1].querySelector(".cs-badge"), "cs-badge tone-sre", `최근 평가 위반 ${baseViol.toLocaleString()}건`);
           } else if (codeSecCnt !== null || analyzerCnt !== null) {
             setBadgeWithDot(cards[1].querySelector(".cs-badge"), "cs-badge tone-sre", `분석 ${fmtNum(analyzerCnt)} · 보안 ${fmtNum(codeSecCnt)}건`);
           } else {
@@ -103,7 +108,7 @@
           if (foots[0]) foots[0].textContent = inc !== null ? `진행 장애 ${inc.toLocaleString()}건` : "장애 미측정";
           if (foots[1]) {
             foots[1].textContent = baseViol !== null
-              ? `규칙 위반 ${baseViol.toLocaleString()}건`
+              ? `최근 평가 규칙 위반 ${baseViol.toLocaleString()}건`
               : (codeSecCnt !== null ? `보안 이슈 ${codeSecCnt.toLocaleString()}건 · 분석 ${fmtNum(analyzerCnt)}건` : "예측 데이터 대기");
           }
           setDrawerAttrs(cards[1], {
@@ -111,7 +116,7 @@
             badge: inc && inc > 0 ? `진행 장애 ${inc.toLocaleString()}건` : "리스크 추적 중",
             tone: "sre",
             meta: baseViol !== null
-              ? `진행 장애 ${fmtNum(inc)}건 · 기준선 위반 ${baseViol.toLocaleString()}건`
+              ? `진행 장애 ${fmtNum(inc)}건 · 최근 평가 규칙 위반 ${baseViol.toLocaleString()}건`
               : `진행 장애 ${fmtNum(inc)}건 · 보안 이슈 ${fmtNum(codeSecCnt)}건`,
             facts: "",
             tech: "",
@@ -132,7 +137,7 @@
             typeof sig.hil_requested_total === "number" ? `요청 ${sig.hil_requested_total.toLocaleString()}건` : (hil !== null ? `대기 ${hil.toLocaleString()}건` : "미측정")
           );
           const foots = cards[2].querySelectorAll(".kpi-foot span");
-          if (foots[0]) foots[0].textContent = hil !== null ? `대기 ${hil.toLocaleString()} · 만료 ${fmtNum(sig.hil_timeout_total)}` : "승인 대기 미측정";
+          if (foots[0]) foots[0].textContent = hil !== null ? `대기 ${hil.toLocaleString()} · 만료 ${fmtNum(sig.hil_timeout_total)}${globalNote}` : "승인 대기 미측정";
           if (foots[1]) foots[1].textContent = autoCnt !== null ? `자동 준수 ${autoCnt.toLocaleString()}건` : "자동 준수 미측정";
           setDrawerAttrs(cards[2], {
             title: "사람 확인 · 승인 대기 현황",
@@ -153,7 +158,7 @@
           // "healthy": this card does not cover posture or baseline-rule findings shown elsewhere.
           const valEl = cards[3].querySelector(".kpi-val");
           if (valEl) {
-            valEl.textContent = evCount === null ? "미측정" : `위반 ${policyEsc.toLocaleString()}건`;
+            valEl.textContent = evCount === null ? "미측정" : `정책 이탈 ${policyEsc.toLocaleString()}건`;
           }
           const enforcePct = enforce !== null ? Math.round(enforce * 100) : null;
           setBadgeWithDot(
@@ -173,12 +178,12 @@
           }
           if (foots[1]) {
             foots[1].textContent = evCount !== null
-              ? `규칙 ${fmtNum(rulesCnt)}개 · 감사 ${evCount.toLocaleString()}건`
+              ? `규칙 ${fmtNum(rulesCnt)}개 · 감사 ${evCount.toLocaleString()}건${globalNote}`
               : "운영 이력 미측정";
           }
           setDrawerAttrs(cards[3], {
             title: "운영 거버넌스 · 안전 통제 현황",
-            badge: policyEsc === 0 ? "정책 위반 0건" : `정책 위반 ${policyEsc}건`,
+            badge: `안전 정책 이탈 ${policyEsc}건`,
             tone: policyEsc === 0 ? "live" : "sec",
             meta: `활성 규칙 ${fmtNum(rulesCnt)}개 · 감사 ${fmtNum(evCount)}건`,
             facts: "",
@@ -216,7 +221,7 @@
             const nB = tBuckets.length;
             const plotW = 976;
             const slotW = plotW / Math.max(nB, 1);
-            const barW = Math.min(72, Math.max(32, Math.floor(slotW * 0.46)));
+            const barW = Math.min(72, Math.max(12, Math.floor(slotW * 0.46)));
             const startX = 56;
             const baseY = 188;
             const scaleH = 148;
@@ -230,16 +235,6 @@
               yLbl.textContent = Math.round(maxTot * frac).toLocaleString();
               frag.appendChild(yLbl);
             });
-            // Axis ticks drop seconds; day-scale windows show month/day. Tooltips keep full time.
-            const stackedAxisLabel = (iso, fallback) => {
-              if (activeDashWindow === "1m" || !iso) return fallback;
-              const d = new Date(String(iso));
-              if (Number.isNaN(d.getTime())) return fallback;
-              const pad = (n) => String(n).padStart(2, "0");
-              return (activeDashWindow === "7d" || activeDashWindow === "30d")
-                ? `${d.getMonth() + 1}/${d.getDate()}`
-                : `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-            };
             const g = createSvgEl("g");
             const hPts = [];
             let peakIdx = -1;
@@ -250,7 +245,7 @@
             });
             const tickStep = nB > 8 ? Math.ceil(nB / 7) : 1;
             tBuckets.forEach((b, idx) => {
-              const bLabel = b.bucket_at ? ovHumanize.localClock(b.bucket_at) : String(b.label || "");
+              const bLabel = String(b.label || "");
               const cx = startX + slotW * idx + slotW / 2;
               const x = cx - barW / 2;
               const autoV = Number(b.auto || 0);
@@ -300,10 +295,10 @@
                   "font-size": 12,
                   ...(isLatest ? { "font-weight": "600" } : {}),
                 });
-                lbl.textContent = stackedAxisLabel(b.bucket_at, bLabel);
+                lbl.textContent = ovBucketAxisLabel(b);
                 g.appendChild(lbl);
               }
-              const hy = baseY - Math.min(scaleH, Math.max(6, (humV / Math.max(1, maxTot * 0.05)) * 40));
+              const hy = baseY - Math.min(scaleH, (humV > 0 ? Math.max(6, (humV / Math.max(1, maxTot * 0.05)) * 40) : 0));
               hPts.push({ x: cx, y: hy, v: humV, l: bLabel });
             });
             frag.appendChild(g);
@@ -341,7 +336,7 @@
               row.setAttribute(
                 "data-ut-body",
                 tot > 0
-                  ? `준수 ${fmtNum(d.compliant)}건 (${d.auto_pct || 0}%) · 위반 ${fmtNum(d.violated)}건 (${d.sre_pct || 0}%) · 보류 ${fmtNum(d.abstained)}건 (${d.human_pct || 0}%)`
+                  ? `준수 ${fmtNum(d.compliant)}건 (${d.compliant_pct || 0}%) · 위반 ${fmtNum(d.violated)}건 (${d.violated_pct || 0}%) · 판정 보류 ${fmtNum(d.abstained)}건 (${d.abstained_pct || 0}%) · 판정 외 기록(장애, 비용 집계 등) ${fmtNum(d.other)}건 (${d.other_pct || 0}%)`
                   : "해당 영역에서 관측된 실측 이벤트가 없어 비율을 0%로 추정하지 않습니다."
               );
               row.setAttribute("data-ut-tone", d.tone || "live");
@@ -349,22 +344,23 @@
               row.appendChild(createEl("span", "", d.label || d.key));
               const track = createEl("div", "bar-track");
               if (tot > 0) {
-                const sAuto = createEl("span");
-                sAuto.style.width = `${Math.max(0, Number(d.auto_pct || 0))}%`;
-                sAuto.style.background = "var(--sig-auto)";
-                const sSre = createEl("span");
-                sSre.style.width = `${Math.max(0, Number(d.sre_pct || 0))}%`;
-                sSre.style.background = "var(--sig-sre)";
-                const sHum = createEl("span");
-                sHum.style.width = `${Math.max(0, Number(d.human_pct || 0))}%`;
-                sHum.style.background = "var(--sig-human)";
-                track.append(sAuto, sSre, sHum);
+                [
+                  [d.compliant_pct, "var(--sig-auto)"],
+                  [d.violated_pct, "var(--sig-sre)"],
+                  [d.abstained_pct, "var(--cs-text-soft)"],
+                  [d.other_pct, "var(--cs-hairline)"],
+                ].forEach(([pct, color]) => {
+                  const seg = createEl("span");
+                  seg.style.width = `${Math.max(0, Number(pct || 0))}%`;
+                  seg.style.background = color;
+                  track.appendChild(seg);
+                });
               }
               row.appendChild(track);
               row.appendChild(createEl("span", "ov-num-cell", tot > 0 ? tot.toLocaleString() : "0"));
               frag.appendChild(row);
             });
-            domainBars.replaceChildren(frag);
+            domainBars.replaceChildren(frag, createEl("p", "cell-muted", "막대 순서: 준수 · 위반 · 판정 보류 · 판정 외 기록(장애, 비용 집계 등)"));
           } else {
             const emptyBox = createEl("div", "ov-uncollected-box");
             const cp = createEl("div", "ov-uncollected-copy");
@@ -467,11 +463,11 @@
           const codeSecCnt = typeof sig.code_security_issues === "number" ? sig.code_security_issues : null;
           const analyzerCnt = typeof sig.analyzer_findings_count === "number" ? sig.analyzer_findings_count : null;
           if (baseViol !== null) {
-            setSignalChip(sigChips[2], "var(--sig-sec)", `기준선 규칙 위반 ${baseViol.toLocaleString()}건`, {
-              title: `기준선 규칙 위반 ${baseViol.toLocaleString()}건`,
+            setSignalChip(sigChips[2], "var(--sig-sec)", `최근 평가 규칙 위반 ${baseViol.toLocaleString()}건`, {
+              title: `최근 평가 규칙 위반 ${baseViol.toLocaleString()}건`,
               badge: "기준선 평가",
               tone: "sec",
-              meta: `활성 규칙 ${fmtNum(rulesCnt)}개 · 정책 위반 ${policyEsc}건`,
+              meta: `활성 규칙 ${fmtNum(rulesCnt)}개 · 안전 정책 이탈 ${policyEsc}건`,
               facts: "",
               tech: "",
               body: "심각도 높은 규칙 위반부터 대상 리소스를 확인하고 우선 조치할 수 있습니다.",
@@ -514,7 +510,7 @@
         const tLink = sec.querySelector(".decision-ticker a.cs-btn");
         const discSum = sec.querySelector("#ovDashboardAuditDisclosure > summary > span:first-child");
         const discMeta = sec.querySelector("#ovDashboardAuditDisclosure > summary > .disc-meta");
-        if (discMeta) discMeta.textContent = `조회 전용 · 정책 위반 ${policyEsc}건`;
+        if (discMeta) discMeta.textContent = `조회 전용 · 안전 정책 이탈 ${policyEsc}건`;
         const tbody = sec.querySelector("#tbl-dashboard tbody");
 
         if (obs.length) {
@@ -609,7 +605,7 @@
             emptyTr.appendChild(emptyTd);
             frag.appendChild(emptyTr);
             tbody.replaceChildren(frag);
-            syncDashObsFooter(obs.length);
+            restoreDashObsView();
           }
         } else {
           if (tMono) tMono.textContent = data.last_recorded_at ? ovHumanize.timestamp(data.last_recorded_at) : "--:--:--";
@@ -632,6 +628,29 @@
         ovTickerEngine.ingestDashboardData(data);
       }
 
+      /* A panel the edition leaves out answers 403. Say so instead of reporting a failed read. */
+      function ovPanelOff(panelId) {
+        return typeof window.fdaiIsPanelDisabled === "function" && window.fdaiIsPanelDisabled(panelId);
+      }
+      function drEditionOffNote(what) {
+        return drState(createEl("div", "ov-dr-loading", `${what}은(는) 이 에디션에서 제공하지 않습니다.`), "info");
+      }
+
+      function drBaselineFindingLink(bf) {
+        const sevRaw = String(bf.severity || "low").toLowerCase();
+        const refs = Array.isArray(bf.sample_resources) && bf.sample_resources.length
+          ? `대상: ${bf.sample_resources.slice(0, 3).join(", ")}`
+          : (bf.summary || "");
+        return drItemLink({
+          icon: "/azure-icons/key-vault.svg",
+          title: ovHumanize.ruleId(bf.rule_id || "") || bf.rule_id || "규칙 위반",
+          sub: refs || `${bf.rule_id || ""}`,
+          badge: `${ovHumanize.severity(sevRaw)} · ${fmtNum(bf.count)}건`,
+          tone: sevRaw === "critical" || sevRaw === "high" ? "sec" : (sevRaw === "medium" ? "sre" : "neutral"),
+          href: ovBuildItemUrl("rules", bf.rule_id || ""),
+        });
+      }
+
       let lastLiveResUrlReconcileKey = "";
 
       function applyLiveResources(data) {
@@ -644,7 +663,7 @@
           const rg = r.rg || r.resource_group || "";
           const sub = r.sub || rg || "";
           const stRaw = String(r.status || "").toLowerCase();
-          const normStatus = (stRaw === "live" || stRaw === "sre" || stRaw === "sec" || stRaw === "stopped" || stRaw === "delayed" || stRaw === "uncollected")
+          const normStatus = (stRaw === "live" || stRaw === "stateless" || stRaw === "sre" || stRaw === "sec" || stRaw === "stopped" || stRaw === "delayed" || stRaw === "uncollected")
             ? stRaw
             : (stRaw.includes("fail") || stRaw.includes("error") || stRaw.includes("degrad") ? "sre" : (stRaw.includes("stop") || stRaw.includes("dealloc") || stRaw.includes("disabl") ? "stopped" : (stRaw ? "live" : "uncollected")));
           const statusLabel = r.statusLabel || (normStatus === "sre" ? "SRE 주의" : normStatus === "stopped" ? "중지됨" : normStatus === "uncollected" ? "상태 미수집" : "정상 관측");
@@ -670,7 +689,7 @@
         if (data.filters && typeof data.filters.offset === "number") liveResState.offset = data.filters.offset;
 
         const sc = data.status_counts && typeof data.status_counts === "object" ? data.status_counts : {};
-        ["all", "live", "sre", "sec", "stopped", "delayed", "uncollected"].forEach((k) => {
+        ["all", "live", "stateless", "sre", "sec", "stopped", "delayed", "uncollected"].forEach((k) => {
           const strong = document.querySelector(`#ovResStatStrip [data-res-quick="${k}"] strong`);
           if (strong) strong.textContent = typeof sc[k] === "number" ? sc[k].toLocaleString() : "-";
         });
@@ -835,6 +854,47 @@
         applyDeepLinkSelection("resources", { fromHydration: true });
       }
 
+      // <ov-rule-totals>
+      /* Records of finished work, not verdicts on a resource. They stay in the rule table but do not
+         count toward compliance. */
+      const OV_NON_VERDICT_RULES = ["llm-cost:t0-deterministic-bypass", "cost-governance:analytics-run"];
+
+      function ovEffectiveDetected(r) {
+        const idStr = String(r.id || "");
+        if (idStr === "llm-cost:t0-deterministic-bypass") return 0;
+        if (idStr === "cost-governance:analytics-run") return Number(r.abstained || 0);
+        if (idStr.startsWith("control-loop:")) return Number(r.violated || 0) + Number(r.abstained || 0);
+        return Number(r.detected || 0);
+      }
+
+      /* Totals of the rule table rows. The headline figures use these, so they always agree with the
+         rows below them. `passPct` is the table's own column (abstained excluded); `compliantPct`
+         also counts undecided checks in the denominator. Both are null when nothing was decided. */
+      function ovRuleTotals(rows) {
+        const t = { detected: 0, violated: 0, compliant: 0, abstained: 0, checked: 0, passPct: null, compliantPct: null };
+        (Array.isArray(rows) ? rows : []).forEach((r) => {
+          t.detected += ovEffectiveDetected(r);
+          if (OV_NON_VERDICT_RULES.includes(String(r.id || ""))) return;
+          t.violated += Number(r.violated || 0);
+          t.compliant += Number(r.compliant || 0);
+          t.abstained += Number(r.abstained || 0);
+        });
+        const decided = t.compliant + t.violated;
+        t.checked = decided + t.abstained;
+        if (decided > 0) t.passPct = (t.compliant / decided) * 100;
+        if (t.checked > 0) t.compliantPct = (t.compliant / t.checked) * 100;
+        return t;
+      }
+      /* Small values keep a visible sliver; zero draws nothing. */
+      function ovBarWidth(pct) {
+        const v = Number(pct);
+        return v > 0 ? `${Math.min(100, Math.max(4, v))}%` : "0%";
+      }
+      // </ov-rule-totals>
+
+      /* Rows behind the headline figures (domain and search applied). The detail panels reuse them. */
+      let lastOutcomeRows = [];
+
       function applyLiveOutcomes(data) {
         liveOutData = data;
         const set = (id, v) => { const el = document.getElementById(id); if (el && v != null) el.textContent = String(v); };
@@ -869,8 +929,8 @@
           const cleanId = idStr.replace(/^rule:/i, "").trim();
           if (!rawName || /^[a-z0-9_.:/-]+$/i.test(rawName)) {
             const candidateId = rawName && !/^scope-[0-9a-f]+/i.test(rawName) ? rawName : cleanId;
-            if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.ruleId === "function" && candidateId) {
-              const ruleKo = String(window.fdaiV1Humanize.ruleId(candidateId) || "").trim();
+            if (candidateId) {
+              const ruleKo = String(ovHumanize.ruleId(candidateId) || "").trim();
               if (/[\uAC00-\uD7A3]/.test(ruleKo)) {
                 return ruleKo;
               }
@@ -892,17 +952,10 @@
             .replace(/비용 거버넌스\s*·\s*FOCUS 분석 실행 검증/g, "비용 데이터 분석 검증")
             .replace(/AI 비용 최적화\s*·\s*T0 결정론적 무토큰 처리/g, "규칙 기반 즉시 처리 (AI 호출 절감)");
         };
-        const effectiveDetected = (r) => {
-          const idStr = String(r.id || "");
-          if (idStr === "llm-cost:t0-deterministic-bypass") return 0;
-          if (idStr === "cost-governance:analytics-run") return Number(r.abstained || 0);
-          if (idStr.startsWith("control-loop:")) return Number(r.violated || 0) + Number(r.abstained || 0);
-          return Number(r.detected || 0);
-        };
         const allByDom = { sre: 0, sec: 0, cfg: 0, cost: 0 };
         let allTotDet = 0;
         allRules.forEach((r) => {
-          const det = effectiveDetected(r);
+          const det = ovEffectiveDetected(r);
           allTotDet += det;
           allByDom[r.domain] = (allByDom[r.domain] || 0) + det;
         });
@@ -914,14 +967,9 @@
           return true;
         });
 
-        let totDet = 0, totViol = 0, totComp = 0, totAbst = 0, totEval = 0;
-        filtered.forEach((r) => {
-          totDet += effectiveDetected(r);
-          totViol += Number(r.violated || 0);
-          totComp += Number(r.compliant || 0);
-          totAbst += Number(r.abstained || 0);
-          totEval += Number(r.evaluated || r.detected || 0);
-        });
+        lastOutcomeRows = filtered;
+        const totals = ovRuleTotals(filtered);
+        const totDet = totals.detected, totViol = totals.violated, totComp = totals.compliant, totAbst = totals.abstained, totEval = totals.checked;
         const isFilteredDom = outDomain !== "all" || Boolean(q);
         const hasRulesMeasured = Array.isArray(data.rule_outcomes) && data.rule_outcomes.length > 0 && data.measurement_status !== "unmeasured";
         const hilReq = typeof data.hil_requested === "number" ? data.hil_requested : null;
@@ -931,37 +979,22 @@
         const domLabel = OUT_DOMAIN_LABELS[outDomain] || "전체";
 
         // C100-029: Never substitute unmeasured Live outcomes with 0
-        const kpiAlertsVal = isFilteredDom ? (hasRulesMeasured ? totViol : null) : hilReq;
-        const domSupPct = totEval > 0 ? (((totEval - totViol) / totEval) * 100) : null;
-        const supNum = isFilteredDom
-          ? domSupPct
-          : (typeof autoInfo.suppression_rate === "number" ? autoInfo.suppression_rate : null);
+        const kpiAlertsVal = hasRulesMeasured ? totViol : null;
+        const supNum = hasRulesMeasured ? totals.passPct : null;
         const supRate = supNum !== null ? `${supNum.toFixed(1)}%` : "미측정";
-        const trendDetTotal = typeof data.trend_detected_total === "number"
-          ? data.trend_detected_total
-          : (Array.isArray(data.trend_series) ? data.trend_series.reduce((acc, pt) => acc + Number(pt.detected || 0), 0) : 0);
-        const rawDecided = (typeof data.compliant_count === "number" ? data.compliant_count : 0)
-          + (hilReq !== null ? hilReq : 0)
-          + (typeof data.abstained_count === "number" ? data.abstained_count : 0);
-        const evalDenom = Math.max(trendDetTotal, rawDecided, Number(data.risk_gate_evaluations || 0));
-        const domDecided = totComp + totViol + totAbst;
-        const domAutoRate = domDecided > 0 ? ((totComp / domDecided) * 100) : null;
-        const effAutoRate = isFilteredDom
-          ? domAutoRate
-          : (typeof autoInfo.auto_resolution_rate === "number" ? autoInfo.auto_resolution_rate : domAutoRate);
-        const effComp = isFilteredDom ? (hasRulesMeasured ? totComp : null) : (typeof data.compliant_count === "number" ? data.compliant_count : (hasRulesMeasured ? totComp : null));
-        const effHil = isFilteredDom ? (hasRulesMeasured ? totViol : null) : hilReq;
-        const effAbst = isFilteredDom ? (hasRulesMeasured ? totAbst : null) : (typeof data.abstained_count === "number" ? data.abstained_count : (hasRulesMeasured ? totAbst : null));
-        const effDecided = (effComp !== null && effHil !== null && effAbst !== null) ? (effComp + effHil + effAbst) : null;
+        const effAutoRate = hasRulesMeasured ? totals.compliantPct : null;
+        const effComp = hasRulesMeasured ? totComp : null;
+        const effViol = hasRulesMeasured ? totViol : null;
+        const effAbst = hasRulesMeasured ? totAbst : null;
 
         const cmpBadge = document.getElementById("ovOutPeriodCompareBadge");
         if (cmpBadge) {
           if (supNum === null || supRate === "미측정") {
-            setBadgeWithDot(cmpBadge, "cs-badge tone-neutral", `${periodLabel} 기준 · 불필요 알림 억제 미측정`);
+            setBadgeWithDot(cmpBadge, "cs-badge tone-neutral", `${periodLabel} 기준 · 정상·억제율 미측정`);
           } else if (supNum >= 70) {
-            setBadgeWithDot(cmpBadge, "cs-badge tone-live", `${periodLabel} 기준 · 불필요 알림 ${supRate} 억제`);
+            setBadgeWithDot(cmpBadge, "cs-badge tone-live", `${periodLabel} 기준 · 정상·억제율 ${supRate}`);
           } else {
-            setBadgeWithDot(cmpBadge, "cs-badge tone-sre", `${periodLabel} 기준 · 불필요 알림 ${supRate} 억제 (점검 필요)`);
+            setBadgeWithDot(cmpBadge, "cs-badge tone-sre", `${periodLabel} 기준 · 정상·억제율 ${supRate} (점검 필요)`);
           }
         }
 
@@ -976,25 +1009,23 @@
               ? `${domLabel} ${totDet.toLocaleString()}건 / 전체 ${allTotDet.toLocaleString()}건 (SRE ${allByDom.sre} · 보안 ${allByDom.sec} · 설정 ${allByDom.cfg} · 비용 ${allByDom.cost})`
               : `SRE ${allByDom.sre} · 보안 ${allByDom.sec} · 설정 ${allByDom.cfg} · 비용 ${allByDom.cost}`
         );
-        set("ovOutKpiAlertLabel", isFilteredDom ? "확인·승인 필요" : "담당자 핵심 알림");
+        set("ovOutKpiAlertLabel", "확인·승인 필요");
         set("ovOutKpiAlerts", kpiAlertsVal !== null ? `${kpiAlertsVal.toLocaleString()}건` : "미측정");
-        set("ovOutKpiSuppress", supRate === "미측정" ? "알림 억제 미측정" : `불필요 알림 ${supRate} 억제`);
+        set("ovOutKpiSuppress", supRate === "미측정" ? "정상·억제율 미측정" : `정상·억제율 ${supRate}`);
         set(
           "ovOutKpiAlertSplit",
-          isFilteredDom
-            ? (hasRulesMeasured ? `${domLabel} 점검 ${totEval.toLocaleString()}건 중 확인·승인 ${totViol.toLocaleString()}건` : "미측정")
-            : (evalDenom > 0 && hilReq !== null
-                ? `규칙 점검 ${evalDenom.toLocaleString()}건 중 ${hilReq.toLocaleString()}건 선별 (안전 심사 ${fmtNum(data.risk_gate_evaluations)}건)`
-                : `안전 심사 ${fmtNum(data.risk_gate_evaluations)}건 중 선별`)
+          hasRulesMeasured
+            ? `${isFilteredDom ? `${domLabel} ` : ""}점검 ${totEval.toLocaleString()}건 중 규칙 위반 ${totViol.toLocaleString()}건 · 담당자 승인 요청 ${hilReq !== null ? `${hilReq.toLocaleString()}건` : "미측정"}${isFilteredDom ? " (전체 영역)" : ""}`
+            : "미측정"
         );
         set("ovOutKpiPrecLabel", "자동 점검 준수율");
         set("ovOutKpiPrecTag", "점검 판정");
         set("ovOutKpiPrecision", effAutoRate !== null ? `${effAutoRate.toFixed(1)}%` : "미측정");
         set(
           "ovOutKpiPrecMeta",
-          effDecided !== null && effDecided > 0
-            ? `정상 준수 ${fmtNum(effComp)} · 승인 요청 ${fmtNum(effHil)} · 보류 ${fmtNum(effAbst)} (총 ${effDecided.toLocaleString()}건)`
-            : `정상 준수 ${effComp !== null ? fmtNum(effComp) + "건" : "미측정"} · 보류 ${effAbst !== null ? fmtNum(effAbst) + "건" : "미측정"}`
+          hasRulesMeasured && totEval > 0
+            ? `정상 준수 ${fmtNum(effComp)} · 확인·승인 필요 ${fmtNum(effViol)} · 판정 보류 ${fmtNum(effAbst)} (총 ${totEval.toLocaleString()}건)`
+            : "점검 판정 미측정"
         );
         set("ovOutKpiAutoLabel", "정상 준수 건수");
         set("ovOutKpiAuthState", typeof data.enforce_share === "number" && data.enforce_share > 0 ? "실행 포함" : "관찰 우선");
@@ -1002,8 +1033,9 @@
         const trendTip = document.getElementById("ovOutcomeTrendTip");
         if (trendTip) {
           trendTip.textContent = hasRulesMeasured
-            ? `${periodLabel} (${domLabel}) 실측 요약: 확인 대상 ${totDet.toLocaleString()}건 · 담당자 알림 ${kpiAlertsVal !== null ? kpiAlertsVal.toLocaleString() + "건" : "미측정"} · 불필요 알림 억제 ${supRate}`
+            ? `${periodLabel} (${domLabel}) 실측 요약: 확인 대상 ${totDet.toLocaleString()}건 · 확인·승인 필요 ${kpiAlertsVal !== null ? kpiAlertsVal.toLocaleString() + "건" : "미측정"} · 정상·억제율 ${supRate}`
             : `${periodLabel} 실제 운영 성과 데이터가 아직 수집되지 않았습니다. 미측정 지표는 0으로 대체하지 않습니다.`;
+          trendTip.dataset.summary = trendTip.textContent;
         }
         /* W4-026: Push anomaly notification once per period/domain signature when violations or low auto rate detected */
         if (hasRulesMeasured && window.fdaiNotifications && typeof window.fdaiNotifications.push === "function") {
@@ -1019,14 +1051,7 @@
           }
         }
         const shadowPctTxt = typeof data.shadow_share === "number" ? `${(data.shadow_share * 100).toFixed(1)}%` : "미측정";
-        const ctrlViolCnt = hilReq !== null ? hilReq : 0;
-        const codeSecViolCnt = Math.max(0, totViol - ctrlViolCnt);
-        set(
-          "ovOutKpiAutoMeta",
-          !isFilteredDom && ctrlViolCnt > 0 && codeSecViolCnt > 0
-            ? `안전 관찰 ${shadowPctTxt} · 확인·승인 ${totViol.toLocaleString()}건 (운영 점검 ${ctrlViolCnt.toLocaleString()} · 코드 보안 ${codeSecViolCnt.toLocaleString()})`
-            : `안전 관찰 ${shadowPctTxt} · 확인·승인 ${totViol.toLocaleString()}건`
-        );
+        set("ovOutKpiAutoMeta", `안전 관찰 ${shadowPctTxt} · 확인·승인 필요 ${effViol !== null ? `${effViol.toLocaleString()}건` : "미측정"}`);
         const covArr = Array.isArray(data.coverage_by_state) ? data.coverage_by_state : [];
         const covTotal = covArr.reduce((acc, c) => acc + Number(c.coverage_segments || 0), 0);
         updateOutcomeFilterChrome();
@@ -1045,13 +1070,13 @@
           hrefLabel: "운영 규칙 카탈로그 열기 →",
         });
         setDrawerAttrs(document.getElementById("ovOutKpiAlertCard"), {
-          title: `담당자 핵심 알림 선별 현황 (${periodLabel})`,
-          badge: `선별 ${hilReqTxt}`,
+          title: `확인·승인 필요 현황 (${periodLabel} · ${domLabel})`,
+          badge: `규칙 위반 ${effViol !== null ? `${effViol.toLocaleString()}건` : "미측정"}`,
           tone: "sre",
-          meta: `불필요 알림 억제율 ${supRate}`,
+          meta: `정상·억제율 ${supRate} · 담당자 승인 요청 ${hilReqTxt}`,
           facts: "",
           tech: "",
-          body: "전체 규칙 점검 중 운영자 확인이 필요한 담당자 승인 요청으로 선별된 현황입니다.",
+          body: "규칙 점검에서 위반으로 판정된 항목과, 별도로 담당자에게 승인을 요청한 건수입니다.",
           itemId: `outcome-kpi:alerts:${outPeriod}`,
           href: ovBuildItemUrl("hil-queue", ""),
           hrefLabel: "승인 대기함 열기 →",
@@ -1060,7 +1085,7 @@
           title: `자동 점검 준수율 (${periodLabel})`,
           badge: effAutoRate !== null ? `${effAutoRate.toFixed(1)}%` : "미측정",
           tone: "live",
-          meta: `정상 준수 ${fmtNum(effComp)}건 · 승인 요청 ${fmtNum(effHil)}건`,
+          meta: `정상 준수 ${fmtNum(effComp)}건 · 확인·승인 필요 ${fmtNum(effViol)}건 · 판정 보류 ${fmtNum(effAbst)}건`,
           facts: "",
           tech: "",
           body: "자동 점검 판정 전체 중 기준을 정상 준수한 비율과 보류·승인 요청 분포입니다.",
@@ -1092,7 +1117,7 @@
           "ovOutcomeTrendDesc",
           isFilteredDom
             ? "연한 막대는 선택한 영역의 규칙별 점검 횟수, 진한 선·점은 담당자 확인·승인이 필요한 건수입니다."
-            : "연한 막대는 기간 내 전체 규칙 점검 건수, 진한 선·점은 담당자 승인·확인이 필요해 선별된 핵심 알림입니다."
+            : "연한 막대는 기간 내 전체 규칙 점검 건수, 진한 선·점은 담당자 승인·확인이 필요해 선별된 핵심 알림입니다. 시간은 한국 시각입니다."
         );
         set("ovOutcomeLegendBar", "규칙 점검 건수");
         set("ovOutcomeLegendLine", isFilteredDom ? "확인·승인 필요" : "담당자 승인 요청");
@@ -1111,19 +1136,19 @@
         const chLabels = outSec ? outSec.querySelectorAll("aside .ov-inspector-card:nth-child(2) .insp-kv > span") : [];
         if (chLabels[0]) chLabels[0].textContent = "안전 기준 심사";
         if (chLabels[1]) chLabels[1].textContent = "승인 대기함";
-        if (chLabels[2]) chLabels[2].textContent = "상태 추적 이력";
+        if (chLabels[2]) chLabels[2].textContent = "상태 연속 관측";
         if (chLabels[3]) chLabels[3].textContent = "안전 관찰 비중";
         set("ovOutChChat", `${fmtNum(data.risk_gate_evaluations)}건`);
         set("ovOutChHil", `요청 ${hilReqTxt} (만료 ${fmtNum(data.hil_timeout)}건)`);
-        set("ovOutChPager", `${covTotal.toLocaleString()}구간`);
+        set("ovOutChPager", `상태 유지 기간 ${covTotal.toLocaleString()}개 기록`);
         set("ovOutChShadow", `${shadowPctTxt} (안전 관찰 우선)`);
         const pvTxt = policyViol !== null ? `정책 위반 ${fmtNum(policyViol)}건` : "정책 위반 미측정";
-        set("ovOutAutoTierMeta", `준수 ${fmtNum(data.compliant_count)}건 · 승인 요청 ${hilReqTxt} · 보류 ${fmtNum(data.abstained_count)}건 · ${pvTxt}`);
+        set("ovOutAutoTierMeta", `제어 루프 판정: 준수 ${fmtNum(data.compliant_count)}건 · 승인 요청 ${hilReqTxt} · 보류 ${fmtNum(data.abstained_count)}건 · ${pvTxt}`);
 
         const metaEl = document.getElementById("ovOutcomeEvidenceMeta");
         if (metaEl) {
           const evTxt = evCnt !== null ? `${evCnt.toLocaleString()}건` : "미측정";
-          const evalTxt = evalDenom > 0 ? `${evalDenom.toLocaleString()}건` : "미측정";
+          const evalTxt = hasRulesMeasured ? `${totEval.toLocaleString()}건` : "미측정";
           metaEl.replaceChildren(
             document.createTextNode(`${isFilteredDom ? `영역: ${domLabel} · ` : ""}운영 기록 `),
             createEl("strong", "", evTxt),
@@ -1144,14 +1169,15 @@
             }
           });
         }
-        set("ovCmpLabelAuto", "1. 자동 점검 준수율");
+        set("ovCmpLabelAuto", "1. 제어 루프 판정 준수율");
         set("ovCmpLabelHuman", "2. 100건당 담당자 확인 요청 (낮을수록 좋음)");
         set("ovCmpLabelMttr", "3. 평균 복구 시간");
         const barAuto = document.getElementById("ovCmpBarAuto");
         if (typeof autoInfo.auto_resolution_rate === "number") {
           set("ovCmpValAuto", `${autoInfo.auto_resolution_rate.toFixed(1)}%`);
-          set("ovCmpDeltaAuto", evCnt !== null ? `운영 기록 ${evCnt.toLocaleString()}건 기준` : "실제 운영 데이터 기준");
-          if (barAuto) barAuto.style.width = `${Math.min(100, Math.max(4, autoInfo.auto_resolution_rate))}%`;
+          const loopDecided = Number(data.compliant_count || 0) + Number(hilReq || 0) + Number(data.abstained_count || 0);
+          set("ovCmpDeltaAuto", `제어 루프 판정 ${loopDecided.toLocaleString()}건 기준`);
+          if (barAuto) barAuto.style.width = ovBarWidth(autoInfo.auto_resolution_rate);
         } else {
           set("ovCmpValAuto", "미측정");
           set("ovCmpDeltaAuto", "미측정");
@@ -1161,7 +1187,7 @@
         if (typeof autoInfo.human_touchpoints_per_100 === "number") {
           set("ovCmpValHuman", `${autoInfo.human_touchpoints_per_100.toFixed(1)}건`);
           set("ovCmpDeltaHuman", "100건당 승인 요청");
-          if (barHuman) barHuman.style.width = `${Math.min(100, Math.max(4, autoInfo.human_touchpoints_per_100 * 4))}%`;
+          if (barHuman) barHuman.style.width = ovBarWidth(autoInfo.human_touchpoints_per_100 * 4);
         } else {
           set("ovCmpValHuman", "미측정");
           set("ovCmpDeltaHuman", "미측정");
@@ -1220,7 +1246,7 @@
 
               tr.appendChild(createEl("td", "ov-num-cell", `${fmtNum(r.evaluated != null ? r.evaluated : r.detected)}건`));
               tr.appendChild(createEl("td", "ov-num-cell cell-strong", `${fmtNum(r.violated)}건`));
-              tr.appendChild(createEl("td", "ov-num-cell", `${r.suppress_pct != null ? r.suppress_pct : 0}%`));
+              tr.appendChild(createEl("td", "ov-num-cell", r.suppress_pct != null ? `${r.suppress_pct}%` : "미판정"));
               tr.appendChild(createEl("td", "ov-num-cell", `${fmtNum(r.compliant)}건`));
 
               const ruleId = String(r.id || r.name || "");
@@ -1243,6 +1269,7 @@
           }
           tbody.replaceChildren(frag);
           window.fdaiV1Table?.initSortable(document.getElementById("ovOutcomeRuleTable"));
+          replayTableSort("ovOutcomeRuleTable");
         }
 
         const topBox = document.getElementById("ovOutcomeTopAlerts");
@@ -1335,7 +1362,7 @@
           setSvgViewBox(svg, 880, 198);
           const maxY = Math.max(...series.map((s) => Number(s.detected || 0)), 6) * 1.18;
           const xs = series.map((_, i) => series.length === 1 ? 444 : 84 + (i / (series.length - 1)) * 732);
-          const barW = Math.min(50, Math.max(22, Math.floor(500 / Math.max(series.length, 1))));
+          const barW = Math.min(50, Math.max(4, Math.floor(500 / Math.max(series.length, 1))));
           const frag = document.createDocumentFragment();
           frag.appendChild(createSvgEl("line", { x1: 48, y1: 158, x2: 856, y2: 158, stroke: "var(--cs-hairline)" }));
           frag.appendChild(createSvgEl("line", { x1: 48, y1: 93, x2: 856, y2: 93, stroke: "var(--cs-hairline-soft)" }));
@@ -1359,9 +1386,9 @@
           series.forEach((pt, i) => {
             const det = Number(pt.detected || 0);
             const alt = Number(pt.alerts || 0);
-            const h = Math.max(4, (det / maxY) * 130);
+            const h = det > 0 ? Math.max(4, (det / maxY) * 130) : 0;
             const y = 158 - h;
-            frag.appendChild(createSvgEl("rect", {
+            if (h > 0) frag.appendChild(createSvgEl("rect", {
               class: "cs-ut-chart-bar",
               x: (xs[i] - barW / 2).toFixed(1),
               y: y.toFixed(1),
@@ -1397,9 +1424,12 @@
             const isLast = i === pts.length - 1;
             frag.appendChild(createSvgEl("circle", {
               class: "cs-ut-chart-pt",
+              tabindex: isLast ? "0" : "-1",
+              role: "img",
+              "aria-label": `${c.label}, 점검 ${c.det.toLocaleString()}건, ${isFilteredDom ? "확인·승인 필요" : "담당자 승인 요청"} ${c.alt.toLocaleString()}건`,
               cx: c.x.toFixed(1),
               cy: c.y.toFixed(1),
-              r: isLast ? "5.6" : "4.8",
+              r: pts.length > 30 ? "3" : (isLast ? "5.6" : "4.8"),
               fill: "var(--sig-human)",
               stroke: "var(--cs-card)",
               "stroke-width": "1.6",
@@ -1429,3 +1459,36 @@
         applyDeepLinkSelection("operating-outcomes", { fromHydration: true });
       }
 
+      /* Trend chart: one tab stop, arrow keys move between points, and the line under the chart reads
+         out the focused or hovered point. The help button uses the same line. */
+      (() => {
+        const chart = document.getElementById("ovOutcomeTrendSvg");
+        const tip = document.getElementById("ovOutcomeTrendTip");
+        const help = document.getElementById("ovOutcomeTrendTipBtn");
+        if (!chart || !tip) return;
+        const describe = (el) => ["data-ut-title", "data-ut-val", "data-ut-body"]
+          .map((k) => el.getAttribute(k)).filter(Boolean).join(" · ");
+        const restore = () => { if (tip.dataset.summary) tip.textContent = tip.dataset.summary; };
+        const show = (ev) => {
+          const el = ev.target instanceof Element ? ev.target.closest("[data-ut-title]") : null;
+          if (el) tip.textContent = describe(el);
+        };
+        chart.addEventListener("focusin", show);
+        chart.addEventListener("pointerover", show);
+        chart.addEventListener("focusout", restore);
+        chart.addEventListener("pointerleave", restore);
+        chart.addEventListener("keydown", (ev) => {
+          const step = { ArrowRight: 1, ArrowLeft: -1 }[ev.key];
+          if (!step) return;
+          const points = Array.from(chart.querySelectorAll("circle[tabindex]"));
+          const next = points[points.indexOf(ev.target) + step];
+          if (!next || !points.includes(ev.target)) return;
+          ev.preventDefault();
+          points.forEach((p) => p.setAttribute("tabindex", p === next ? "0" : "-1"));
+          next.focus();
+        });
+        if (!help) return;
+        if (!tip.dataset.summary) tip.dataset.summary = tip.textContent;
+        ["click", "focus", "pointerenter"].forEach((t) => help.addEventListener(t, () => { tip.textContent = describe(help); }));
+        ["blur", "pointerleave"].forEach((t) => help.addEventListener(t, restore));
+      })();

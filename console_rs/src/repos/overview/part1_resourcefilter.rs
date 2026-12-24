@@ -41,6 +41,24 @@ pub(super) fn pct_rounded(num: i64, den: i64) -> Option<f64> {
     ratio_opt(num, den).map(|r| (r * 1000.0).round() / 10.0)
 }
 
+/// Share of decided evaluations that raised no finding. Evaluations the engine abstained from are
+/// not evidence of health, so a rule that never reached a decision has no share (`None`).
+pub(super) fn decided_pass_pct(compliant: i64, violated: i64) -> Option<f64> {
+    pct_rounded(compliant, compliant + violated)
+}
+
+#[cfg(test)]
+mod decided_pass_pct_tests {
+    use super::decided_pass_pct;
+
+    #[test]
+    fn abstained_only_rule_has_no_share_instead_of_full_marks() {
+        assert_eq!(decided_pass_pct(0, 0), None);
+        assert_eq!(decided_pass_pct(0, 4), Some(0.0));
+        assert_eq!(decided_pass_pct(3, 1), Some(75.0));
+    }
+}
+
 pub(super) fn period_interval_sql(period: &str) -> &'static str {
     match period {
         "1d" => "1 day",
@@ -854,78 +872,6 @@ pub fn resource_icon_for(
     }
 }
 
-pub(super) fn resource_category_for(
-    resource_type: &str,
-    provider_type: &str,
-    object_type: &str,
-) -> &'static str {
-    let low = format!(
-        "{} {} {}",
-        resource_type.to_ascii_lowercase(),
-        provider_type.to_ascii_lowercase(),
-        object_type.to_ascii_lowercase()
-    );
-    if low.contains("ai-agent") || low.contains("workload-agent") || low.contains("llm-agent") {
-        return "agent";
-    }
-    let is_vm_ext = low.contains("/extensions") || low.contains("vm-extension");
-    if !is_vm_ext
-        && (low.contains("virtualmachine")
-            || low.contains("virtual-machine")
-            || low.contains("compute.vm")
-            || low.contains("vm-scale-set")
-            || low.contains("vmss"))
-    {
-        "vm"
-    } else if low.contains("kubernetes")
-        || low.contains("managedcluster")
-        || low.contains("aks")
-        || low.contains("container")
-    {
-        "aks"
-    } else if low.contains("postgres")
-        || low.contains("redis")
-        || low.contains("sql")
-        || low.contains("database")
-        || low.contains("cosmos")
-    {
-        "db"
-    } else if low.contains("network")
-        || low.contains("nsg")
-        || low.contains("vnet")
-        || low.contains("subnet")
-        || low.contains("dns")
-        || low.contains("gateway")
-        || low.contains("public-ip")
-        || low.contains("private-endpoint")
-    {
-        "network"
-    } else if low.contains("keyvault")
-        || low.contains("key-vault")
-        || low.contains("identity")
-        || low.contains("authorization")
-        || low.contains("role")
-        || low.contains("policy")
-        || low.contains("frameworkcontrol")
-        || low.contains("security")
-    {
-        "security"
-    } else if low.contains("storage") || low.contains("disk") {
-        "storage"
-    } else if low.contains("monitor")
-        || low.contains("insights")
-        || low.contains("loganalytics")
-        || low.contains("operationalinsights")
-        || low.contains("costmanagement")
-        || low.contains("diagnostic")
-        || low.contains("alert")
-    {
-        "telemetry"
-    } else {
-        "other"
-    }
-}
-
 /// Canonical SQL expression extracting the effective lowercase resource lifecycle state
 /// across `provisioningState`, `state`, `status`, and boolean `enabled` fields.
 #[must_use]
@@ -1017,19 +963,7 @@ pub fn build_resource_where_sql(filter: &ResourceFilter<'_>) -> String {
 
     let sub = filter.subscription.trim();
     if !sub.is_empty() && !sub.eq_ignore_ascii_case("all") {
-        let q_exact = pg_quote_literal(sub);
-        let q_like = quote_like_contains(sub);
-        let scope_hash = subscription_scope_hash(sub);
-        let q_scope_exact = pg_quote_literal(&scope_hash);
-        let q_scope_like = quote_like_contains(&scope_hash);
-        clauses.push(format!(
-            "(COALESCE(properties->>'subscription_id', '') = {q_exact} \
-             OR COALESCE(properties->'properties'->>'subscriptionId', '') = {q_exact} \
-             OR id = {q_scope_exact} \
-             OR id ILIKE {q_scope_like} ESCAPE '\\' \
-             OR COALESCE(properties->'properties'->>'resourceGroup', '') ILIKE {q_like} ESCAPE '\\' \
-             OR id ILIKE {q_like} ESCAPE '\\')"
-        ));
+        clauses.push(resource_scope_match_sql(sub));
     }
 
     if let Some(rg) = filter
@@ -1037,14 +971,7 @@ pub fn build_resource_where_sql(filter: &ResourceFilter<'_>) -> String {
         .map(str::trim)
         .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all"))
     {
-        let q_exact = pg_quote_literal(rg);
-        let q_like = quote_like_contains(rg);
-        clauses.push(format!(
-            "(LOWER(COALESCE(properties->'properties'->>'resourceGroup', properties->>'resource_group', '')) = LOWER({q_exact}) \
-             OR COALESCE(properties->'properties'->>'resourceGroup', '') ILIKE {q_like} ESCAPE '\\' \
-             OR COALESCE(properties->>'resource_group', '') ILIKE {q_like} ESCAPE '\\' \
-             OR id ILIKE {q_like} ESCAPE '\\')"
-        ));
+        clauses.push(resource_group_match_sql(rg));
     }
 
     if let Some(env_val) = filter
@@ -1088,9 +1015,9 @@ pub fn build_resource_where_sql(filter: &ResourceFilter<'_>) -> String {
                  AND {eff_state} = '' \
                  AND NOT {stateless_ok})"
             )),
+            "stateless" => clauses.push(format!("({eff_state} = '' AND {stateless_ok})")),
             "live" | "healthy" | "succeeded" => clauses.push(format!(
                 "({eff_state} IN ('succeeded', 'running', 'active', 'enabled', 'ready') \
-                 OR ({eff_state} = '' AND {stateless_ok}) \
                  OR ({eff_state} NOT IN ('', 'failed', 'degraded', 'unhealthy', 'stopped', 'deallocated', 'disabled', 'noncompliant', 'violated', 'exposed', 'quarantined', 'alert')))"
             )),
             _ => {}
@@ -1235,100 +1162,17 @@ pub(crate) fn sanitize_resource_tags(raw: &Value) -> Value {
 }
 
 pub(crate) fn resource_type_clause(rtype: &str) -> String {
-    match rtype.trim().to_ascii_lowercase().as_str() {
-        "agent"
-        | "ai-agent"
-        | "workload-agent"
-        | "llm-agent"
-        | "self-hosted-llm"
-        | "self-hosted-llm-endpoint" => {
-            "(object_type = 'WorkloadAgent' \
-             OR COALESCE(properties->>'type', '') ILIKE '%ai-agent%' \
-             OR COALESCE(properties->>'type', '') ILIKE '%workload-agent%' \
-             OR COALESCE(properties->>'type', '') ILIKE '%llm-agent%' \
-             OR COALESCE(properties->>'type', '') ILIKE '%self-hosted-llm%' \
-             OR COALESCE(properties->'properties'->>'providerType', '') ILIKE '%microsoft.app/agents%' \
-             OR properties ? 'agent_profile' \
-             OR properties->'properties' ? 'agent_profile' \
-             OR properties ? 'self_hosted_llm_profile' \
-             OR properties->'properties' ? 'self_hosted_llm_profile')"
-                .to_string()
-        }
-        "vm" | "compute" | "virtual-machine" | "virtualmachine" | "vmss" => {
-            "((COALESCE(properties->>'type', '') ILIKE '%virtual-machine%' \
-             OR COALESCE(properties->>'type', '') ILIKE '%virtualmachine%' \
-             OR COALESCE(properties->>'type', '') ILIKE '%compute.vm%' \
-             OR COALESCE(properties->>'type', '') ILIKE '%vm-scale-set%' \
-             OR COALESCE(properties->>'type', '') ILIKE '%vmss%' \
-             OR COALESCE(properties->'properties'->>'providerType', '') ILIKE '%virtualmachines%' \
-             OR COALESCE(properties->'properties'->>'providerType', '') ILIKE '%virtualmachinescalesets%') \
-             AND COALESCE(properties->'properties'->>'providerType', '') NOT ILIKE '%/extensions%' \
-             AND COALESCE(properties->>'type', '') NOT ILIKE '%vm-extension%')"
-                .to_string()
-        }
-        "aks" | "kubernetes" | "k8s" => {
-            "(COALESCE(properties->>'type', '') ILIKE '%aks%' \
-             OR COALESCE(properties->>'type', '') ILIKE '%kubernetes%' \
-             OR COALESCE(properties->>'type', '') ILIKE '%container%' \
-             OR COALESCE(properties->'properties'->>'providerType', '') ILIKE '%containerservice%' \
-             OR COALESCE(properties->'properties'->>'providerType', '') ILIKE '%containerregistry%' \
-             OR COALESCE(properties->'properties'->>'providerType', '') ILIKE '%microsoft.app/%')"
-                .to_string()
-        }
-        "db" => {
-            "(COALESCE(properties->>'type', '') ILIKE '%postgres%' \
-             OR COALESCE(properties->>'type', '') ILIKE '%redis%' \
-             OR COALESCE(properties->>'type', '') ILIKE '%sql%' \
-             OR COALESCE(properties->>'type', '') ILIKE '%database%' \
-             OR COALESCE(properties->'properties'->>'providerType', '') ILIKE '%dbforpostgresql%' \
-             OR COALESCE(properties->'properties'->>'providerType', '') ILIKE '%cache%')"
-                .to_string()
-        }
-        "network" => {
-            "(COALESCE(properties->>'type', '') ILIKE '%network%' \
-             OR COALESCE(properties->>'type', '') ILIKE '%nsg%' \
-             OR COALESCE(properties->>'type', '') ILIKE '%vnet%' \
-             OR COALESCE(properties->>'type', '') ILIKE '%subnet%' \
-             OR COALESCE(properties->>'type', '') ILIKE '%dns%' \
-             OR COALESCE(properties->'properties'->>'providerType', '') ILIKE '%network%')"
-                .to_string()
-        }
-        "security" => {
-            "(COALESCE(properties->>'type', '') ILIKE '%identity%' \
-             OR COALESCE(properties->>'type', '') ILIKE '%authorization%' \
-             OR COALESCE(properties->>'type', '') ILIKE '%vault%' \
-             OR COALESCE(properties->>'type', '') ILIKE '%security%' \
-             OR object_type IN ('PolicyArtifact', 'FrameworkControl'))"
-                .to_string()
-        }
-        "storage" => {
-            "(COALESCE(properties->>'type', '') ILIKE '%storage%' \
-             OR COALESCE(properties->>'type', '') ILIKE '%disk%' \
-             OR COALESCE(properties->'properties'->>'providerType', '') ILIKE '%storage%' \
-             OR COALESCE(properties->'properties'->>'providerType', '') ILIKE '%compute/disks%')"
-                .to_string()
-        }
-        "telemetry" | "monitor" => {
-            "(COALESCE(properties->>'type', '') ILIKE '%monitor%' \
-             OR COALESCE(properties->>'type', '') ILIKE '%insight%' \
-             OR COALESCE(properties->>'type', '') ILIKE '%loganalytics%' \
-             OR COALESCE(properties->>'type', '') ILIKE '%costmanagement%' \
-             OR COALESCE(properties->>'type', '') ILIKE '%diagnostic%' \
-             OR COALESCE(properties->'properties'->>'providerType', '') ILIKE '%insights%' \
-             OR COALESCE(properties->'properties'->>'providerType', '') ILIKE '%operationalinsights%')"
-                .to_string()
-        }
-        _ => {
-            let q_exact = pg_quote_literal(rtype.trim());
-            let q_like = quote_like_contains(rtype.trim());
-            format!(
-                "(object_type = {q_exact} \
-                 OR COALESCE(properties->>'type', '') = {q_exact} \
-                 OR COALESCE(properties->>'type', '') ILIKE {q_like} ESCAPE '\\' \
-                 OR COALESCE(properties->'properties'->>'providerType', '') ILIKE {q_like} ESCAPE '\\')"
-            )
-        }
+    if let Some(key) = resource_category_key(rtype) {
+        return format!("(({}) = '{key}')", resource_category_sql());
     }
+    let q_exact = pg_quote_literal(rtype.trim());
+    let q_like = quote_like_contains(rtype.trim());
+    format!(
+        "(object_type = {q_exact} \
+         OR COALESCE(properties->>'type', '') = {q_exact} \
+         OR COALESCE(properties->>'type', '') ILIKE {q_like} ESCAPE '\\' \
+         OR COALESCE(properties->'properties'->>'providerType', '') ILIKE {q_like} ESCAPE '\\')"
+    )
 }
 
 fn resource_tag_clause(raw_tag: &str) -> String {
@@ -1390,7 +1234,16 @@ fn resource_env_clause(raw_env: &str) -> String {
                      AND COALESCE((properties->'tags')::text, '') NOT ILIKE {pat} ESCAPE '\\'"
                 ));
             }
-            format!("({})", excl.join(" AND "))
+            // Production needs evidence of its own: a resource without any environment mark is not
+            // production just because it is not a lab.
+            let mark = "'(^|[^a-z])(prod|prd|production)([^a-z]|$)'";
+            format!(
+                "(COALESCE((properties->'properties'->'tags')::text, '') ~* {mark} \
+                 OR COALESCE((properties->'tags')::text, '') ~* {mark} \
+                 OR {RESOURCE_GROUP_EXPR_SQL} ~* {mark} \
+                 OR COALESCE(properties->>'name', '') ~* {mark}) AND ({})",
+                excl.join(" AND ")
+            )
         }
         _ => {
             let pat = quote_like_contains(raw_env.trim());
@@ -1628,11 +1481,7 @@ pub async fn fetch_summary(db: &DbHandle) -> Value {
              COALESCE(max(revision), 0) \
              FROM ontology_resource"
         ),
-        db.query_single_readonly(
-            "SELECT count(*), \
-             count(*) FILTER (WHERE projected_state NOT IN ('resolved', 'closed')) \
-             FROM operator_incident_projection"
-        ),
+        db.query_single_readonly(INCIDENT_COUNTS_SQL),
         db.query_single_readonly(
             "SELECT violated, compliant, abstained FROM ( \
                SELECT COALESCE((value->>'violated_count')::bigint, 0) AS violated, \
