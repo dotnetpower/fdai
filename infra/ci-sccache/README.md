@@ -1,11 +1,16 @@
-# Shared CI Rust `sccache` Storage (Passwordless Managed Identity OIDC)
+# Shared CI Rust `sccache` Storage (Passwordless Managed Identity OIDC + Private Endpoint)
 
 Provisions an Azure StorageV2 account in `westus3` (co-located with the `fdai-ci-docker`
 Spot runners) with a private `sccache` Blob container, a 30-day lifecycle expiration
-policy, and a dedicated User-Assigned Managed Identity (`id-fdai-ci-sccache-wus3`) bound
-to GitHub Actions via OIDC Federated Identity Credentials. Shared access keys are disabled
-(`shared_access_key_enabled = false`); the identity receives `Storage Blob Data Contributor`
-scoped strictly to the `sccache` container only.
+policy, a dedicated User-Assigned Managed Identity (`id-fdai-ci-sccache-wus3`) bound
+to GitHub Actions via OIDC Federated Identity Credentials, and a VNet Private Endpoint
+(`pep-stfdaicicachewus3-blob`) + `privatelink.blob.core.windows.net` Private DNS Zone.
+
+Both shared access keys (`shared_access_key_enabled = false`) and public network access
+(`public_network_access_enabled = false`) are disabled. The identity receives
+`Storage Blob Data Contributor` scoped strictly to the `sccache` container, and
+`nsg-fdai-ci-docker-wus3` allows outbound `TCP/443` exclusively to the single Private
+Endpoint `/32` IP at priority `110` while keeping `DenyVirtualNetworkOutbound` at `200`.
 
 ## Provisioning Steps
 
@@ -23,5 +28,6 @@ scoped strictly to the `sccache` container only.
    gh variable set SCCACHE_AZURE_CLIENT_ID --body "$(terraform -chdir=infra/ci-sccache output -raw oidc_client_id)"
    gh variable set SCCACHE_AZURE_TENANT_ID --body "$(terraform -chdir=infra/ci-sccache output -raw oidc_tenant_id)"
    ```
-   When these variables are unset (or on fork PRs), every workflow gracefully falls back to
-   plain `cargo build` / `cargo nextest` with zero failure.
+   Every workflow runs `sccache --start-server` before exporting `RUSTC_WRAPPER`: VNet
+   runners (`fdai-ci-docker`) use the Private Endpoint automatically, while runners outside
+   the VNet (or fork PRs) fail open and fall back cleanly to local/Actions Cargo caches.
