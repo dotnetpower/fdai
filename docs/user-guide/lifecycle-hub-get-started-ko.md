@@ -2,7 +2,7 @@
 title: Lifecycle Hub 시작하기
 description: 로컬 PC, SSH/Bastion 터널을 통한 Azure Linux VM, 또는 Azure 상시 서비스로 FDAI Lifecycle Hub를 설치하고 실행합니다.
 translation_of: lifecycle-hub-get-started.md
-translation_source_sha: 1177b662f438213dad17be4a202cffbfbc62611e
+translation_source_sha: b1b078f5a66618f30a66e6d8a7d28ef9840d2a4a
 translation_revised: 2026-12-24
 ---
 

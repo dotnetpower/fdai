@@ -1,7 +1,7 @@
 ---
 translation_of: README.md
-translation_source_sha: 927200703c86c32c70b7fb17498ec3234ef5098f
-translation_revised: 2026-12-21
+translation_source_sha: 4425b220baae5e574bef785a3346e730269f8777
+translation_revised: 2026-12-24
 ---
 
 # FDAI
@@ -178,7 +178,7 @@ make console-v1-up
 # Release Hub(Pure-Rust 서버 + 사전 빌드 UI) 실행 -> http://127.0.0.1:8022
 make release-hub-up
 
-# Lifecycle Hub(Azure 설치 마법사 + 플릿 UI) 실행 -> http://127.0.0.1:8021
+# Lifecycle Hub(FDAI 설치 마법사 + 플릿 UI) 실행 -> http://127.0.0.1:8021
 make lifecycle-hub-up
 
 # 또는 9개 Pure-Rust 서비스 전체 동시 실행(Core + Operator + Hubs + Console v1)

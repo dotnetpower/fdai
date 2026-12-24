@@ -728,6 +728,7 @@ async fn p1_23_atomic_edition_upgrade_does_not_leak_carrier_on_validation_failur
     assert_eq!(sc, StatusCode::OK);
     let html = String::from_utf8_lossy(&sb);
     assert!(html.contains("fdai-hub start"), "unexpected remote /setup html: {html}");
+    assert!(html.contains("FDAI Setup Wizard Runs Locally"), "unexpected remote /setup branding: {html}");
     srv2.abort();
     Ok(())
 }
