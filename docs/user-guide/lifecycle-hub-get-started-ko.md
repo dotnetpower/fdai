@@ -2,8 +2,8 @@
 title: Lifecycle Hub 시작하기
 description: 로컬 PC, SSH/Bastion 터널을 통한 Azure Linux VM, 또는 Azure 상시 서비스로 FDAI Lifecycle Hub를 설치하고 실행합니다.
 translation_of: lifecycle-hub-get-started.md
-translation_source_sha: 4ebeaed34b74528a9d2daca9d523c147861541d0
-translation_revised: 2026-12-24
+translation_source_sha: 7b3bf4f77807cf6b5f3f60ebb9c0fd40b841a857
+translation_revised: 2026-12-25
 ---
 
 # Lifecycle Hub 시작하기
@@ -71,7 +71,7 @@ Azure 인프라 배포와 실시간 FDAI 관측을 위해 대상 구독에 아�
 | `Microsoft.CostManagement` | 비용 관리(Cost Management) 및 FinOps 조회 |
 | `Microsoft.ResourceHealth` | Azure Resource Health 상태 관측 |
 | `Microsoft.RecoveryServices` | Recovery Services 백업 및 자격 증명 모음 현황 조회 |
-| `Microsoft.Insights` | Activity Log, 메트릭, 진단 설정 및 경고 조회 |
+| `Microsoft.Insights` | Activity Log, 메트릭, 진단 설정 및 경고 조회, Application Insights 리소스(없어도 설치는 계속됨) |
 
 먼저 대상 구독을 선택합니다. 블록 전체를 한 번에 붙여넣으세요. 번호 메뉴가 나오면 번호를 입력하고 Enter를 누릅니다.
 

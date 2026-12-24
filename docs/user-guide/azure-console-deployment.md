@@ -392,6 +392,9 @@ Key safety behaviors built into [`scripts/deployment/azure/update-console-azure.
   subscription (see [Observe every subscription](#observe-every-subscription)). `--dry-run` shows
   this as `Observer Access`. An installation deployed with `--observe-scope rg` or an explicit
   `--observe-scope subscription` is not widened. Skip the step with `--skip-observer-access`.
+- Reports whether Core collects data for mandatory monitoring, and never changes that setting by
+  itself. The plan shows it as `Monitoring`. To turn it on, pass `--enable-mandatory-monitoring`.
+- Stops when the AKS cluster is stopped, and prints the `az aks start` command for it.
 - Checks that each app configured for Azure OpenAI holds a role that allows keyless access to that
   account. The plan lists missing `Cognitive Services OpenAI User` roles, and they are granted after
   you approve it, even if the images are already current. If you can't grant roles, the update
@@ -409,6 +412,32 @@ Key safety behaviors built into [`scripts/deployment/azure/update-console-azure.
   and stops when Lifecycle Agent is active unless `--override-lifecycle-agent` is passed, and
   automatically rolls back updated components if readback or live `/healthz` + `/readyz` checks
   fail.
+
+## Start, restart and mandatory monitoring by deployment path
+
+FDAI starts with its host on Azure. Whether [mandatory monitoring](../roadmap/rules-and-detection/mandatory-security-monitoring.md)
+collects data on a schedule depends on how you deployed or updated it:
+
+| Deployment path | Start and restart | Mandatory monitoring |
+|---|---|---|
+| `deploy-console-azure.sh` on ACA | ACA starts the apps and replaces failed replicas | On. Turn it off with `--no-mandatory-monitoring` |
+| `deploy-console-azure.sh` on AKS | Kubernetes starts the apps and replaces failed pods. After `az aks stop`, nothing runs until you start the cluster | On. Turn it off with `--no-mandatory-monitoring` |
+| Terraform (`infra/`) | Same as the hosting service | Off. Set `enable_mandatory_35_monitoring = true` and `enable_monitoring = true` |
+| `update-console-azure.sh` | Replaces the apps one at a time. Stops if the AKS cluster is stopped | Unchanged. Turn it on with `--enable-mandatory-monitoring` |
+| Local (`make console-v1-up` and similar) | You start the services | Off, unless you set `FDAI_MANDATORY_SCHEDULER_ENABLED=true` for Core |
+
+- **Terraform default:** the baseline stays off because its alert rules are billable and count against
+  the subscription's alert quota. While it is off, the `mandatory_35_monitoring_readiness_warnings`
+  output in the plan starts with `BLOCKER [all]`.
+- **Opt-out:** an installation with `FDAI_MANDATORY_MONITORING_ENABLED=false` stays off after an update.
+  Only `--enable-mandatory-monitoring` turns it on again. The option works when the images are already
+  current. If Core does not become ready with the new setting, the updater restores the previous one.
+
+To start a stopped AKS cluster:
+
+```bash
+az aks start --resource-group <resource-group> --name <cluster-name>
+```
 
 ## Verify a live deployment
 

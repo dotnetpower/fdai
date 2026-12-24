@@ -31,6 +31,7 @@
 #     [--skip-auth-repair] \
 #     [--skip-openai-access] \
 #     [--skip-observer-access] \
+#     [--enable-mandatory-monitoring] \
 #     [--no-verify-live] \
 #     [--allow-rollback] \
 #     [--override-lifecycle-agent] \
@@ -52,6 +53,11 @@
 # Azure OpenAI: each app that is configured for Azure OpenAI is checked for the keyless data-plane role
 # on that account. Missing roles are listed in the plan and granted after approval; when the caller may
 # not grant them the update continues and prints the command for an Azure RBAC admin.
+#
+# Mandatory monitoring: the plan reports whether Core collects on a schedule. An update never changes that
+# setting by itself; --enable-mandatory-monitoring turns it on, also when it was turned off before.
+#
+# A stopped AKS cluster ends the run with exit code 2 and prints the command that starts it.
 #
 # Exit codes: 0 ok, 1 failure (auto-rolled back), 2 usage/precondition, 3 guard (downgrade /
 #             lifecycle agent / skew), 4 rollback verification failed (manual action required).
@@ -93,6 +99,7 @@ SKIP_MIGRATIONS=0
 SKIP_AUTH_REPAIR=0
 SKIP_OPENAI_ACCESS=0
 SKIP_OBSERVER_ACCESS="${FDAI_SKIP_OBSERVER_ACCESS:-0}"
+ENABLE_MANDATORY_MONITORING=0
 VERIFY_LIVE=1
 ALLOW_ROLLBACK=0
 OVERRIDE_LIFECYCLE_AGENT=0
@@ -165,6 +172,7 @@ while [[ $# -gt 0 ]]; do
     --skip-auth-repair) SKIP_AUTH_REPAIR=1; shift ;;
     --skip-openai-access) SKIP_OPENAI_ACCESS=1; shift ;;
     --skip-observer-access) SKIP_OBSERVER_ACCESS=1; shift ;;
+    --enable-mandatory-monitoring) ENABLE_MANDATORY_MONITORING=1; shift ;;
     --no-verify-live) VERIFY_LIVE=0; shift ;;
     --allow-rollback) ALLOW_ROLLBACK=1; shift ;;
     --override-lifecycle-agent) OVERRIDE_LIFECYCLE_AGENT=1; shift ;;
@@ -602,6 +610,17 @@ perform_rollback() {
   echo "[update-console-azure] ROLLBACK completed and verified." >&2
 }
 
+# A stopped cluster has no reachable API server, so say how to start it instead of failing discovery.
+require_aks_running() {
+  local cluster="$1" power
+  power="$(az aks show -g "$RG" -n "$cluster" --query powerState.code -o tsv 2>/dev/null || true)"
+  [[ "$power" == "Stopped" ]] || return 0
+  echo "ERROR: AKS cluster '${cluster}' is stopped, so FDAI is not running and cannot be updated. Nothing was changed." >&2
+  echo "       Start it, then run this command again:" >&2
+  echo "       az aks start --resource-group \"${RG}\" --name \"${cluster}\" --subscription \"${SUB_ID}\"" >&2
+  exit 2
+}
+
 run_rollback_mode() {
   local snap="$ROLLBACK_SNAPSHOT"
   if ! jq -e '.schema == "fdai.update-snapshot.v1" and (.entries | type == "array")' "$snap" >/dev/null 2>&1; then
@@ -621,6 +640,7 @@ run_rollback_mode() {
     local cluster
     cluster="$(jq -r '.aks_cluster // ""' "$snap")"
     command -v kubectl >/dev/null 2>&1 || { echo "ERROR: kubectl is required for AKS rollback." >&2; exit 2; }
+    require_aks_running "$cluster"
     az aks get-credentials -g "$RG" -n "$cluster" --overwrite-existing >/dev/null
   fi
   local n i
@@ -825,6 +845,7 @@ discover_aks() {
   fi
   [[ -n "$aks_name" ]] || return 1
   AKS_CLUSTER="$aks_name"
+  require_aks_running "$AKS_CLUSTER"
   az aks get-credentials -g "$RG" -n "$AKS_CLUSTER" --overwrite-existing >/dev/null 2>&1 || return 1
 
   if kubectl -n "$K8S_NAMESPACE" get deployment fdai-lifecycle-agent >/dev/null 2>&1; then
@@ -1494,9 +1515,72 @@ inspect_observer_access() {
 inspect_observer_access
 
 # ---------------------------------------------------------------------------
-# Step 2.65: Read-only check of the optional account menu photo permission
+# Step 2.65: Read-only check of mandatory monitoring in Core
 # ---------------------------------------------------------------------------
-# An update changes images only, so the Console keeps its account menu settings. The updater reports a
+MONITORING_PENDING=0
+MONITORING_STATUS="not checked"
+MONITORING_WARNING=""
+MONITORING_CORE_ENV_JSON='[]'
+
+# Prints unset, ref, on or off, reading a literal the way Core does (an empty value means off).
+monitoring_env_state() {
+  jq -r --arg k "$1" '[.[] | select(.name == $k)] | last
+    | if . == null then "unset"
+      elif (.secretRef // .valueFrom) != null then "ref"
+      elif ((.value // "") | gsub("^\\s+|\\s+$"; "") | ascii_downcase | IN("1", "true", "yes", "on", "enabled")) then "on"
+      else "off" end' <<<"$MONITORING_CORE_ENV_JSON"
+}
+
+inspect_mandatory_monitoring() {
+  local core="${APP_NAMES[core-control-plane]:-}" env_json="" enabled scheduler reason=""
+  if [[ -z "$core" ]]; then
+    reason="Core was not found"
+  elif [[ "$RUNTIME" == "aca" ]]; then
+    env_json="$(jq -c --arg n "$core" '[.[] | select(.name == $n)][0].properties.template.containers[0].env // []' <<<"$ACA_APPS_JSON" 2>/dev/null || true)"
+  else
+    env_json="$(kubectl -n "$K8S_NAMESPACE" get "deployment/${core}" -o json 2>/dev/null \
+      | jq -c '.spec.template.spec.containers[0].env // []' 2>/dev/null || true)"
+  fi
+  if [[ -z "$reason" && -z "$env_json" ]]; then reason="Core's settings could not be read"; fi
+  if [[ -z "$reason" ]]; then
+    MONITORING_CORE_ENV_JSON="$env_json"
+    enabled="$(monitoring_env_state FDAI_MANDATORY_MONITORING_ENABLED)"
+    scheduler="$(monitoring_env_state FDAI_MANDATORY_SCHEDULER_ENABLED)"
+    [[ "$enabled" != "ref" && "$scheduler" != "ref" ]] || reason="Core reads the setting from a secret or ConfigMap"
+  fi
+  if [[ -n "$reason" ]]; then
+    MONITORING_STATUS="not checked (${reason})"
+    if [[ "$ENABLE_MANDATORY_MONITORING" -eq 1 ]]; then
+      echo "ERROR: --enable-mandatory-monitoring cannot be applied: ${reason}." >&2
+      exit 2
+    fi
+    return 0
+  fi
+  if [[ "$enabled" != "off" && "$scheduler" == "on" ]]; then
+    MONITORING_STATUS="on"
+  elif [[ "$ENABLE_MANDATORY_MONITORING" -eq 1 ]]; then
+    MONITORING_PENDING=1
+    MONITORING_STATUS="WILL BE TURNED ON (--enable-mandatory-monitoring)"
+    [[ "$enabled" != "off" ]] || MONITORING_STATUS+="; it was turned off with FDAI_MANDATORY_MONITORING_ENABLED"
+  elif [[ "$enabled" == "off" ]]; then
+    MONITORING_STATUS="off by choice (FDAI_MANDATORY_MONITORING_ENABLED); this update keeps it off"
+  else
+    MONITORING_STATUS="NOT RUNNING (scheduled collection is not configured on Core)"
+    MONITORING_WARNING="mandatory monitoring does not run on this installation, and this update does not change that. To turn it on, run the update again with --enable-mandatory-monitoring."
+  fi
+}
+
+print_monitoring_warning() {
+  [[ -n "$MONITORING_WARNING" ]] || return 0
+  echo "[update-console-azure] WARNING: ${MONITORING_WARNING}" >&2
+}
+
+inspect_mandatory_monitoring
+
+# ---------------------------------------------------------------------------
+# Step 2.66: Read-only check of the optional account menu photo permission
+# ---------------------------------------------------------------------------
+# An update does not change the account menu settings of the Console. The updater reports a
 # missing Microsoft Graph permission and never grants it.
 ACCOUNT_PHOTO_STATUS=""
 ACCOUNT_PHOTO_PRINCIPAL=""
@@ -1659,6 +1743,7 @@ if [[ -n "$ACCOUNT_PHOTO_STATUS" ]]; then
     fdai_photo_grant_command "$ACCOUNT_PHOTO_PRINCIPAL" | sed 's/^/      /'
   fi
 fi
+echo "  Monitoring       : ${MONITORING_STATUS}"
 if [[ "$CONSOLE_INGRESS_IP_RESTRICTED" -eq 1 ]]; then
   echo "  Ingress IP Rules : ${CONSOLE_ALLOWED_IP_CIDRS:-<configured>} (clients outside these CIDRs receive HTTP 403)"
 fi
@@ -1776,16 +1861,18 @@ if [[ "$SKIP_AUTH_REPAIR" -eq 0 && ( "$AUTH_SECRET_NEEDS_REPAIR" -eq 1 || "$AUTH
   AUTH_REPAIR_PENDING=1
 fi
 
-if [[ "$ALL_ALREADY_CURRENT" -eq 1 && "$AUTH_REPAIR_PENDING" -eq 0 && "$OBSERVER_ACCESS_PENDING" -eq 0 && "${#OPENAI_GRANTS[@]}" -eq 0 ]]; then
+if [[ "$ALL_ALREADY_CURRENT" -eq 1 && "$AUTH_REPAIR_PENDING" -eq 0 && "$OBSERVER_ACCESS_PENDING" -eq 0 && "$MONITORING_PENDING" -eq 0 && "${#OPENAI_GRANTS[@]}" -eq 0 ]]; then
+  print_monitoring_warning
   echo "[update-console-azure] All selected components are already running release '${RESOLVED_VERSION}'. No changes needed."
   exit 0
 fi
 
 if [[ "$DRY_RUN" -eq 1 ]]; then
+  print_monitoring_warning
   if [[ "$ALL_ALREADY_CURRENT" -eq 1 && "$AUTH_REPAIR_PENDING" -eq 1 ]]; then
     echo "[update-console-azure] DRY-RUN complete (images already current; auth repair required). No Azure resources were modified."
   elif [[ "$ALL_ALREADY_CURRENT" -eq 1 ]]; then
-    echo "[update-console-azure] DRY-RUN complete (images already current; $([[ "$OBSERVER_ACCESS_PENDING" -eq 1 ]] && echo "observer access update" || echo "Azure OpenAI access") required). No Azure resources were modified."
+    echo "[update-console-azure] DRY-RUN complete (images already current; $(if [[ "$OBSERVER_ACCESS_PENDING" -eq 1 ]]; then echo "observer access update"; elif [[ "$MONITORING_PENDING" -eq 1 ]]; then echo "mandatory monitoring change"; else echo "Azure OpenAI access"; fi) required). No Azure resources were modified."
   else
     echo "[update-console-azure] DRY-RUN complete. No Azure resources were modified."
   fi
@@ -1808,7 +1895,8 @@ fi
 
 # Role grants are independent of the rollout, so they come first and are kept if the rollout rolls back.
 grant_openai_access
-if [[ "$ALL_ALREADY_CURRENT" -eq 1 && "$AUTH_REPAIR_PENDING" -eq 0 && "$OBSERVER_ACCESS_PENDING" -eq 0 ]]; then
+if [[ "$ALL_ALREADY_CURRENT" -eq 1 && "$AUTH_REPAIR_PENDING" -eq 0 && "$OBSERVER_ACCESS_PENDING" -eq 0 && "$MONITORING_PENDING" -eq 0 ]]; then
+  print_monitoring_warning
   print_openai_warnings
   echo "[update-console-azure] All selected components are already running release '${RESOLVED_VERSION}'. Only Azure OpenAI access was processed."
   exit 0
@@ -2535,6 +2623,26 @@ apply_observer_access_if_needed() {
   set_core_env "$core" "$img" "${old[@]}"
 }
 
+# Turns on scheduled mandatory monitoring, only after --enable-mandatory-monitoring.
+apply_mandatory_monitoring_if_needed() {
+  [[ "$MONITORING_PENDING" -eq 1 ]] || return 0
+  local core="${APP_NAMES[core-control-plane]}" img="${CURRENT_IMAGES[core-control-plane]:-}" i old_enabled=true old_scheduler=false
+  for i in "${!T_COMP[@]}"; do
+    [[ "${T_COMP[$i]}" == "core-control-plane" && "${T_NAME[$i]}" == "$core" ]] && img="${T_TGT_IMG[$i]}"
+  done
+  # Core reads an empty value as off, so restoring writes the value that was in effect, not an empty one.
+  [[ "$(monitoring_env_state FDAI_MANDATORY_MONITORING_ENABLED)" != "off" ]] || old_enabled=false
+  [[ "$(monitoring_env_state FDAI_MANDATORY_SCHEDULER_ENABLED)" != "on" ]] || old_scheduler=true
+  echo "[update-console-azure] Turning on mandatory monitoring on ${core}..."
+  if set_core_env "$core" "$img" FDAI_MANDATORY_MONITORING_ENABLED=true FDAI_MANDATORY_SCHEDULER_ENABLED=true; then
+    echo "[update-console-azure] Verified: ${core} is ready with mandatory monitoring turned on."
+    return 0
+  fi
+  MONITORING_WARNING="mandatory monitoring was NOT turned on: Core did not become ready with it, so the previous setting was restored."
+  print_monitoring_warning
+  set_core_env "$core" "$img" "FDAI_MANDATORY_MONITORING_ENABLED=${old_enabled}" "FDAI_MANDATORY_SCHEDULER_ENABLED=${old_scheduler}"
+}
+
 for _i in "${!T_COMP[@]}"; do
   comp="${T_COMP[$_i]}"
   app="${T_NAME[$_i]}"
@@ -2569,12 +2677,18 @@ if ! apply_observer_access_if_needed; then
   exit 1
 fi
 
+if ! apply_mandatory_monitoring_if_needed; then
+  rollback_updated_components
+  exit 1
+fi
+
 if ! verify_live_health; then
   rollback_updated_components
   exit 1
 fi
 
 echo ""
+print_monitoring_warning
 print_openai_warnings
 echo "[update-console-azure] READY: updated ${RG} (${RUNTIME^^}) -> release ${RESOLVED_VERSION} (${IMPORT_COMPONENTS[*]})."
 if [[ -n "$CONSOLE_FQDN" ]]; then

@@ -153,6 +153,27 @@ run "no_intake_without_mandatory_monitoring" {
   }
 }
 
+# Decision (#3413): the baseline stays opt-in, because it creates billable alert rules that count
+# against the subscription's alert quota. The plan output must say that it is off.
+run "disabled_by_default_and_reported_in_the_plan" {
+  command = plan
+
+  variables {
+    enable_mandatory_35_monitoring = null
+  }
+
+  assert {
+    condition = (
+      var.enable_mandatory_35_monitoring == false &&
+      output.mandatory_35_monitoring == null &&
+      !output.mandatory_monitoring_core_service_config.enabled &&
+      !output.mandatory_monitoring_core_service_config.scheduler_enabled &&
+      anytrue([for w in output.mandatory_35_monitoring_readiness_warnings : startswith(w, "BLOCKER [all]: enable_mandatory_35_monitoring=false")])
+    )
+    error_message = "Mandatory monitoring is off by default, and the plan output must report it."
+  }
+}
+
 run "policy_inputs_reach_the_observer" {
   command = plan
 

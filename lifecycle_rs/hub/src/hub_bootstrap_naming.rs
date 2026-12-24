@@ -1703,6 +1703,7 @@ pub fn append_lifecycle_hub_network_and_naming_args(
                     "storage_account" => "--storage-account",
                     "storage_share" => "--storage-share",
                     "log_analytics" => "--law-name",
+                    "app_insights" => "--appi-name",
                     "aca_env" => "--env-name",
                     "postgres" => "--pg-server-name",
                     "subnet_aca" => "--subnet-aca-name",

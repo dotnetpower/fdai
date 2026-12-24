@@ -2,7 +2,7 @@
 title: Azure에 FDAI 관리 콘솔 배포
 description: Pure-Rust FDAI 관리 콘솔의 5가지 Azure 호스팅 구성을 비교하고, Entra ID 및 Azure PostgreSQL 연동 배포 방법과 구독 환경 제약 대응법을 안내합니다.
 translation_of: azure-console-deployment.md
-translation_source_sha: b2c13aa310394205d0645f3e1deb7c6467c9a258
+translation_source_sha: 069fb7a4dfccb1e0902db817c97d83a93c6fbaeb
 translation_revised: 2026-12-25
 ---
 
@@ -387,6 +387,9 @@ fdai-hub update-console --resource-group <resource-group> --yes
   관측](#모든-구독-관측) 참고). `--dry-run`에서는 `Observer Access` 항목으로 표시됩니다.
   `--observe-scope rg` 또는 `--observe-scope subscription`을 직접 지정해 배포한 설치는 범위를
   넓히지 않습니다. 이 단계를 건너뛰려면 `--skip-observer-access`를 사용하세요.
+- Core가 필수 보안 관제 데이터를 주기적으로 수집하는지 계획의 `Monitoring` 항목에 표시하며, 이 설정을
+  임의로 바꾸지 않습니다. 켜려면 `--enable-mandatory-monitoring`을 지정하세요.
+- AKS 클러스터가 중지되어 있으면 멈추고, 시작에 필요한 `az aks start` 명령을 출력합니다.
 - Azure OpenAI가 설정된 앱이 해당 계정에 키 없이 접근할 수 있는 역할을 가졌는지 확인합니다. 빠진
   `Cognitive Services OpenAI User` 역할은 계획에 표시되고, 승인하면 부여됩니다. 이미지가 이미
   최신이어도 마찬가지입니다. 역할을 부여할 권한이 없으면 업데이트를 계속하고 Azure RBAC 관리자가
@@ -403,6 +406,31 @@ fdai-hub update-console --resource-group <resource-group> --yes
   생략 가능), `--allow-rollback` 없이는 다운그레이드를 차단하고, Lifecycle Agent가 감지되면
   `--override-lifecycle-agent` 없이는 중단하며, readback 또는 `/healthz`·`/readyz` 검증 실패 시
   업데이트된 컴포넌트를 이전 이미지로 자동 롤백합니다.
+
+## 배포 방식별 시작, 재시작 및 필수 보안 관제
+
+Azure에서는 호스팅 서비스가 FDAI를 자동으로 시작합니다. [필수 보안 관제](../roadmap/rules-and-detection/mandatory-security-monitoring-ko.md)
+데이터를 주기적으로 수집하는지는 배포하거나 업데이트한 방법에 따라 다릅니다.
+
+| 배포 방식 | 시작 및 재시작 | 필수 보안 관제 |
+|---|---|---|
+| ACA에 `deploy-console-azure.sh`로 배포 | ACA가 앱을 시작하고 실패한 복제본을 교체 | 켜짐. `--no-mandatory-monitoring`으로 끔 |
+| AKS에 `deploy-console-azure.sh`로 배포 | Kubernetes가 앱을 시작하고 실패한 파드를 교체. `az aks stop` 이후에는 클러스터를 시작할 때까지 실행되지 않음 | 켜짐. `--no-mandatory-monitoring`으로 끔 |
+| Terraform(`infra/`) | 호스팅 서비스와 동일 | 꺼짐. `enable_mandatory_35_monitoring = true`와 `enable_monitoring = true` 설정 필요 |
+| `update-console-azure.sh` | 앱을 하나씩 교체. AKS 클러스터가 중지되어 있으면 멈춤 | 바꾸지 않음. `--enable-mandatory-monitoring`으로 켬 |
+| 로컬(`make console-v1-up` 등) | 사용자가 직접 서비스를 시작 | 꺼짐. Core에 `FDAI_MANDATORY_SCHEDULER_ENABLED=true`를 설정하면 켜짐 |
+
+- **Terraform 기본값:** 알림 규칙에 비용이 들고 구독의 알림 할당량을 차지하므로 기본으로 꺼져 있습니다. 꺼져
+  있으면 계획의 `mandatory_35_monitoring_readiness_warnings` 출력이 `BLOCKER [all]`로 시작합니다.
+- **직접 끈 설정:** `FDAI_MANDATORY_MONITORING_ENABLED=false`인 설치는 업데이트해도 꺼진 상태를 유지합니다.
+  `--enable-mandatory-monitoring`을 지정해야만 다시 켜지며, 이미지가 이미 최신이어도 적용됩니다. 새
+  설정으로 Core가 준비되지 않으면 이전 설정으로 되돌립니다.
+
+중지된 AKS 클러스터를 시작하려면 다음 명령을 실행하세요.
+
+```bash
+az aks start --resource-group <resource-group> --name <cluster-name>
+```
 
 ## 배포 결과 확인
 
