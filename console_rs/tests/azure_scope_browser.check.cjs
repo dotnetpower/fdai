@@ -42,7 +42,7 @@ const SUB_F = "00000000-0000-0000-0000-000000000006";
 const SUBSCRIPTIONS = [
   { subscriptionId: SUB_A, displayName: "example-platform", state: "Enabled", selectable: true, unavailableReason: null, role: "Owner", roleLevel: "owner", roleStatus: "measured", roleReason: null },
   { subscriptionId: SUB_B, displayName: "example-workloads", state: "Enabled", selectable: true, unavailableReason: null, role: null, roleLevel: null, roleStatus: "not-measured", roleReason: "azure_cli_timeout" },
-  { subscriptionId: SUB_C, displayName: "example-sandbox", state: "Enabled", selectable: true, unavailableReason: null, role: "Contributor", roleLevel: "contributor", roleStatus: "measured", roleReason: null },
+  { subscriptionId: SUB_C, displayName: "example-sandbox", state: "Enabled", selectable: true, unavailableReason: null, role: "Contributor", roleLevel: "contributor", roleScope: "resource-group", roleStatus: "measured", roleReason: null },
   { subscriptionId: SUB_D, displayName: "example-retired", state: "Disabled", selectable: false, unavailableReason: "subscription_not_enabled", role: null, roleLevel: null, roleStatus: "not-measured", roleReason: "subscription_not_enabled" },
   { subscriptionId: SUB_E, displayName: "example-audit", state: "Enabled", selectable: true, unavailableReason: null, role: "Reader", roleLevel: "reader", roleStatus: "measured", roleReason: null, readOnlyObservation: true, remediationCapability: "read-only" },
 ];
@@ -468,6 +468,7 @@ async function rolesDisconnectVariant(browser, origin, viewport, theme, lang, fu
   check(`[${tag}] unmeasured role is not shown as a role`, (await text(page, `${subRow(SUB_B)} .az-scope-role.is-unknown`)) === c.unknown);
   check(`[${tag}] reader role badge is selectable for observation`, (await text(page, `${subRow(SUB_E)} .az-scope-role.is-sufficient`)) === "Reader");
   check(`[${tag}] reader-only subscription can be selected for read-only observation`, await page.locator(`[data-az-sub-check="${SUB_E}"]`).isEnabled());
+  check(`[${tag}] role granted on resource groups only is stated and selectable`, (await page.getAttribute(`${subRow(SUB_C)} .az-scope-reason`, "data-az-reason")) === "resource_group_role_only" && (await page.locator(`[data-az-sub-check="${SUB_C}"]`).isEnabled()));
   check(`[${tag}] reader-only subscription states its read-only observation note`, (await page.getAttribute(`${subRow(SUB_E)} .az-scope-reason`, "data-az-reason")) === "read_only_observation" && (await text(page, `${subRow(SUB_E)} .az-scope-reason`)).includes(c.readOnly), await text(page, `${subRow(SUB_E)} .az-scope-reason`));
   check(`[${tag}] disabled subscription states its reason`, (await page.locator(`[data-az-sub-check="${SUB_D}"]`).isDisabled()) && (await text(page, `${subRow(SUB_D)} .az-scope-reason`)).includes(c.notEnabled));
   await page.locator(`${subRow(SUB_D)}`).click({ force: true });

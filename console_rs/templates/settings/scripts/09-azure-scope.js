@@ -574,6 +574,7 @@
           selectable: s.selectable === true,
           role: typeof s.role === "string" && s.role ? s.role : null,
           roleLevel: typeof s.roleLevel === "string" ? s.roleLevel : null,
+          roleScope: typeof s.roleScope === "string" ? s.roleScope : null,
           roleStatus: s.roleStatus === "measured" ? "measured" : "not-measured",
           unavailableReason: typeof s.unavailableReason === "string" ? s.unavailableReason : null,
         }));
@@ -697,6 +698,14 @@
       title.appendChild(el("span", { class: "az-scope-reason", text: t("찾을 수 없음: 현재 조회되는 구독 목록에 없습니다.", "Not found in the current subscription list.") }));
     } else if (!sub.selectable) {
       title.appendChild(el("span", { class: "az-scope-reason", "data-az-reason": sub.unavailableReason || "unavailable", text: unavailableText(sub) }));
+    } else if (sub.roleScope === "resource-group") {
+      title.appendChild(
+        el("span", {
+          class: "az-scope-reason",
+          "data-az-reason": "resource_group_role_only",
+          text: t("리소스 그룹 한정: 이 역할은 일부 리소스 그룹에만 부여되어 있어 해당 그룹만 관찰할 수 있습니다.", "Resource group only: this role is granted on some resource groups, so FDAI can observe only those groups."),
+        })
+      );
     } else if (sub.readOnlyObservation || sub.roleLevel === "reader") {
       title.appendChild(
         el("span", {
