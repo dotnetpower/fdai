@@ -289,4 +289,11 @@ for owner in nobody@example.com two@example.com denied@example.com; do
 done
 [[ "$(resolve_owner denied@example.com systemAssignedIdentity 1)" == *"oid=" ]] || fail "a managed identity continues to the manual Owner step"
 
+echo "[test] the Release Hub image does not build or ship fdai-log-win"
+hubs_dockerfile="$SD/../../../deploy_rs/Dockerfile.hubs.rust"
+grep -q '/out-win-downloads/fdai-log-windows-x86_64.exe' "$hubs_dockerfile" || fail "the Windows download stage was not found in $hubs_dockerfile"
+if grep -nE -- '((-p|--bin) +|release/|downloads/|for bin in .*)fdai-log-win([^d]|$)' "$hubs_dockerfile"; then
+  fail "an image build of fdai-log-win is unsigned and unscanned; stage only a qualified, signed build (issue 3177)"
+fi
+
 echo "[test] PASS: all lib/az-common, deploy hardening, verify-azure-context, and infra-down checks passed."
