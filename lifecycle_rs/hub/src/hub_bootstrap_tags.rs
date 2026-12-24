@@ -1518,6 +1518,7 @@ Target: rg-fdai-prod
         );
         let h_stdout = String::from_utf8_lossy(&hub_out.stdout);
         assert!(h_stdout.contains("log-fdai-hub-swc-"));
+        assert!(h_stdout.contains("appi-fdai-hub-swc-"));
         assert!(h_stdout.contains("psql-fdai-hub-swc-"));
         assert!(h_stdout.contains("crfdaihubswc"));
         assert!(h_stdout.contains("id-fdai-hub-swc-"));

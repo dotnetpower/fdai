@@ -326,4 +326,41 @@ grep -Fq -- '--no-cache-filter console-runtime-base' "$PUB_SH" \
   || fail "publish-console-release.sh must retry stale console-runtime-base layer on Trivy failure"
 ok "Debian runtime images run apt-get upgrade and publish retries stale console-runtime-base on Trivy failure"
 
+echo "[test] 13. Application Insights on the Hub workspace"
+for fn in ensure_hub_app_insights az_tag_args_for_component az_tags_json_for_component az_tags_json_from_pairs; do extract_fn "$HUB_SH" "$fn"; done > "$WORK/appi.sh"
+# run_appi <existing conn string> <create output> <create rc> <workspace id> [private]
+run_appi() {
+  EXISTING="$1" CREATED="$2" CREATE_RC="$3" LAW_ID_OUT="$4" PRIVATE_LAW_ACCESS="${5:-0}" APPI_LOG="$WORK/appi.log" bash -euo pipefail -c '
+    : > "$APPI_LOG"
+    RG=rg-hub REGION=koreacentral LAW_NAME=log-hub APPI_NAME=appi-hub RESOURCE_TAGS=("fdai:managed=true")
+    log_info() { echo "$*"; }
+    az() {
+      echo "$*" >> "$APPI_LOG"
+      case "$*" in
+        *"app-insights component show"*) [[ -n "$EXISTING" ]] && echo "$EXISTING" || return 3 ;;
+        *"workspace show"*) echo "$LAW_ID_OUT" ;;
+        *"app-insights component create"*) printf "%s\n" "$CREATED"; return "$CREATE_RC" ;;
+      esac
+    }
+    source "$0"
+    ensure_hub_app_insights
+    echo "conn=${HUB_APPI_CONN_STR}"
+  ' "$WORK/appi.sh"
+}
+out="$(run_appi "InstrumentationKey=old" "" 0 /law/id)"
+[[ "$out" == "conn=InstrumentationKey=old" ]] && ! grep -q "component create" "$WORK/appi.log" || fail "an existing component must be reused: $out"
+out="$(run_appi "" $'WARNING: extension installed\nInstrumentationKey=new;IngestionEndpoint=https://x/' 0 /law/id)"
+grep -Fxq "conn=InstrumentationKey=new;IngestionEndpoint=https://x/" <<<"$out" || fail "connection string must exclude CLI notices: $out"
+grep -q -- "component create .*--app appi-hub .*--workspace /law/id .*--tags fdai:managed=true fdai:component=observability" "$WORK/appi.log" || fail "component must be workspace-based and tagged"
+grep -q -- "--ingestion-access" "$WORK/appi.log" && fail "public access flags must not appear by default"
+out="$(run_appi "" "InstrumentationKey=new" 0 /law/id 1)"
+grep -q -- "--ingestion-access Disabled --query-access Disabled" "$WORK/appi.log" || fail "private workspace access must apply to the component"
+out="$(run_appi "" "ERROR: RequestDisallowedByPolicy" 1 /law/id)"
+grep -Fxq "conn=" <<<"$out" && grep -q "WARN: .*RequestDisallowedByPolicy.*continuing without it" <<<"$out" || fail "a denied component must warn and continue: $out"
+out="$(run_appi "" "" 0 "")"
+grep -Fxq "conn=" <<<"$out" && ! grep -q "component create" "$WORK/appi.log" || fail "no component without a workspace: $out"
+[[ "$(grep -c '^ensure_hub_app_insights$' "$HUB_SH")" -eq 1 ]] || fail "component must be ensured outside the skippable stage"
+grep -Fq 'APP_ENV_VARS+=("APPLICATIONINSIGHTS_CONNECTION_STRING=${HUB_APPI_CONN_STR}")' "$HUB_SH" || fail "Hub must receive the connection string"
+ok "Application Insights is created once, tagged, workspace-based, and never blocks the installation"
+
 echo "ALL ${PASS} LIFECYCLE HUB INFRA CHECKS PASSED"

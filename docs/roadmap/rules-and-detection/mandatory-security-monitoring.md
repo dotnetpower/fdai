@@ -261,7 +261,9 @@ the process. `execution_authority` stays `false`.
   [Multi-workspace coverage](#multi-workspace-coverage).
   `FDAI_MANDATORY_SCHEDULER_ENABLED` defaults to `false`, so lanes run only when enabled. The
   console deployment script enables monitoring and the scheduler; opt out with
-  `--no-mandatory-monitoring` or `FDAI_MANDATORY_MONITORING=0`.
+  `--no-mandatory-monitoring` or `FDAI_MANDATORY_MONITORING=0`. The update script reports the
+  setting and changes it only with `--enable-mandatory-monitoring`. See the
+  [defaults by deployment path](../../user-guide/azure-console-deployment.md#start-restart-and-mandatory-monitoring-by-deployment-path).
 - **Failure isolation:** a failing source never drops the others. Its error is recorded per
   source, its inputs stay empty, and the engine reports those controls `unobserved` or
   `abstained`, never `compliant`. A missing subscription list or workspace records
