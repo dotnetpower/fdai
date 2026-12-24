@@ -87,11 +87,14 @@ locals {
       control_id  = "fdai.mon.al-07"
       priority    = "high"
       direct_sms  = true
-      description = "FDAI AL-07 [High/Immediate]: VM or VMSS Run Command executed, or a VM extension written."
+      description = "FDAI AL-07 [High/Immediate]: VM or VMSS Run Command executed, or a VM, VMSS, or Azure Arc extension written."
       operations = [
         "Microsoft.Compute/virtualMachines/runCommand/action",
         "Microsoft.Compute/virtualMachines/extensions/write",
         "Microsoft.Compute/virtualMachineScaleSets/virtualMachines/runCommand/action",
+        "Microsoft.Compute/virtualMachineScaleSets/extensions/write",
+        "Microsoft.Compute/virtualMachineScaleSets/virtualMachines/extensions/write",
+        "Microsoft.HybridCompute/machines/extensions/write",
       ]
     }
     "al-08-contextual" = {
@@ -137,9 +140,10 @@ locals {
       control_id  = "fdai.mon.al-11"
       priority    = "medium"
       direct_sms  = false
-      description = "FDAI AL-11 [Medium]: VM or Azure Arc Run Command resource created."
+      description = "FDAI AL-11 [Medium]: VM, VMSS instance, or Azure Arc Run Command resource created."
       operations = [
         "Microsoft.Compute/virtualMachines/runCommands/write",
+        "Microsoft.Compute/virtualMachineScaleSets/virtualMachines/runCommands/write",
         "Microsoft.HybridCompute/machines/runCommands/write",
       ]
     }
@@ -165,24 +169,28 @@ locals {
       control_id  = "fdai.mon.al-14"
       priority    = "high"
       direct_sms  = true
-      description = "FDAI AL-14 [High/Immediate]: Diagnostic setting, alert rule, or Action Group deleted (defense evasion)."
+      description = "FDAI AL-14 [High/Immediate]: Diagnostic setting, alert rule, alert processing rule, or Action Group deleted (defense evasion)."
       operations = [
         "Microsoft.Insights/diagnosticSettings/delete",
         "Microsoft.Insights/activityLogAlerts/delete",
         "Microsoft.Insights/scheduledQueryRules/delete",
         "Microsoft.Insights/actionGroups/delete",
+        "Microsoft.Insights/metricAlerts/delete",
+        "Microsoft.AlertsManagement/actionRules/delete",
       ]
     }
     "al-14-contextual" = {
       control_id  = "fdai.mon.al-14"
       priority    = "high"
       direct_sms  = false
-      description = "FDAI AL-14 [High]: Diagnostic setting, alert rule, or Action Group modified (FDAI filters benign CI/CD reconcile)."
+      description = "FDAI AL-14 [High]: Diagnostic setting, alert rule, alert processing rule, or Action Group modified (FDAI filters benign CI/CD reconcile)."
       operations = [
         "Microsoft.Insights/diagnosticSettings/write",
         "Microsoft.Insights/activityLogAlerts/write",
         "Microsoft.Insights/scheduledQueryRules/write",
         "Microsoft.Insights/actionGroups/write",
+        "Microsoft.Insights/metricAlerts/write",
+        "Microsoft.AlertsManagement/actionRules/write",
       ]
     }
     "al-15-immediate" = {
@@ -193,6 +201,15 @@ locals {
       operations = [
         "Microsoft.Authorization/policyAssignments/delete",
         "Microsoft.Authorization/policyExemptions/write",
+      ]
+    }
+    "al-15-contextual" = {
+      control_id  = "fdai.mon.al-15"
+      priority    = "high"
+      direct_sms  = false
+      description = "FDAI AL-15 [High]: Azure Policy assignment created or modified (FDAI checks enforcementMode and the caller)."
+      operations = [
+        "Microsoft.Authorization/policyAssignments/write",
       ]
     }
     "al-16-standard" = {

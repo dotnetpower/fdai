@@ -999,3 +999,61 @@ fn observer_tables_are_provisioned_by_migration_not_runtime_ddl() {
     assert!(migration.contains("TO fdai_core;"));
     assert!(!check.contains("CREATE"), "runtime role must not issue DDL");
 }
+
+#[tokio::test]
+async fn unresolved_posture_findings_are_sent_once_a_day_and_events_keep_their_own_time() {
+    const DAY_MS: i64 = 24 * 60 * 60 * 1_000;
+    let noon = 20_000 * DAY_MS + DAY_MS / 2;
+    let posture = |now_ms: i64, plans: &[&str]| {
+        let input = MandatoryMonitoringInput {
+            now_ms,
+            defender_postures: vec![DefenderPlanPosture {
+                subscription_id: String::from("sub-1"),
+                enabled_standard_plans: plans.iter().map(|p| (*p).to_string()).collect(),
+            }],
+            weekly_app_config_samples: vec![AppServiceConfigDriftSample {
+                resource_id: String::from("/subscriptions/sub-1/resourceGroups/rg/providers/Microsoft.Web/sites/app-a"),
+                scm_basic_auth_enabled: true,
+                ..AppServiceConfigDriftSample::default()
+            }],
+            ..MandatoryMonitoringInput::default()
+        };
+        evaluate_mandatory_monitoring(&input, &MandatoryMonitoringPolicy::default())
+            .findings
+            .into_iter()
+            .filter(|f| f.status == MandatoryEvaluationStatus::Violated)
+            .collect::<Vec<_>>()
+    };
+    let state = MandatoryMonitoringObserverState::new(MandatoryMonitoringObserverConfig {
+        enabled: true,
+        scheduler_enabled: false,
+        fast_lane_interval_secs: 300,
+        baseline_lane_interval_secs: 900,
+        weekly_drift_interval_secs: 604_800,
+        policy: MandatoryMonitoringPolicy::default(),
+        policy_source: String::from("test"),
+        policy_load_error: None,
+        webhook_secret_token: None,
+    });
+    let emitted = || async { state.lane_metrics.read().await.operational_alerts_emitted };
+
+    let first = posture(noon, &["Arm", "StorageAccounts"]);
+    assert_eq!(first.len(), 2, "ex-11 and pq-03 describe a state");
+    state.emit_findings_to_operational_dispatcher(&first).await;
+    assert_eq!(emitted().await, 2);
+
+    state.emit_findings_to_operational_dispatcher(&posture(noon + 900_000, &["Arm", "StorageAccounts"])).await;
+    assert_eq!(emitted().await, 2, "the next lane run must not page again");
+
+    state.emit_findings_to_operational_dispatcher(&posture(noon + 900_000, &["Arm"])).await;
+    assert_eq!(emitted().await, 3, "a further missing plan is a new state");
+
+    state.emit_findings_to_operational_dispatcher(&posture(noon + DAY_MS, &["Arm", "StorageAccounts"])).await;
+    assert_eq!(emitted().await, 5, "an unresolved state is sent again the next day");
+
+    let mut event = first[0].clone();
+    event.actor = String::from("ops@example.invalid");
+    let digest_at_noon = finding_dispatch_digest(&event);
+    event.event_time_ms += 1_000;
+    assert_ne!(finding_dispatch_digest(&event), digest_at_noon);
+}

@@ -69,13 +69,13 @@ pub use cost_containment_runbook::{
 pub use entra_directory_rules::{evaluate_entra_directory_rules, EntraDirectoryAuditEvent};
 pub use extended_control_rules::{
     evaluate_extended_activity_log_rules, request_scalars_from_body, REQ_ACR_ADMIN_ENABLED,
-    REQ_ALLOW_BLOB_PUBLIC_ACCESS, REQ_FEDERATED_ISSUER, REQ_FEDERATED_SUBJECT,
+    REQ_ALLOW_BLOB_PUBLIC_ACCESS, REQ_ENFORCEMENT_MODE, REQ_FEDERATED_ISSUER, REQ_FEDERATED_SUBJECT,
     REQ_RETENTION_IN_DAYS, REQ_SOFT_DELETE_STATE, REQ_THREAT_INTEL_MODE, REQ_VM_SIZE, REQ_WAF_MODE,
     REQ_WAF_STATE,
 };
 pub use periodic_and_extended_rules::{
     evaluate_extended_controls, evaluate_periodic_controls, is_suspicious_i5_filename,
-    is_suspicious_i5_filename_with_options, AoaiUsageWindowSample, AppDeploymentEvent,
+    is_posture_finding, is_suspicious_i5_filename_with_options, AoaiUsageWindowSample, AppDeploymentEvent,
     AppServiceConfigDriftSample, AppServiceTrafficSample, CostUsageSpikeSample,
     DefenderPlanPosture, EgressFlowSample, EntraCaPolicyAuditEvent, EntraRiskEventSample,
     EntraSpAuditEvent, InfraDriftDelta, KeyVaultAccessSample, KuduArtifactProbeSnapshot,
@@ -321,6 +321,9 @@ pub struct MandatoryMonitoringPolicy {
     pub i5_filename_case_insensitive: bool,
     /// Required Defender for Cloud resource types (default: AppServices, Arm, StorageAccounts, KeyVaults, AI).
     pub required_defender_plans: Vec<String>,
+    /// Required plans still waiting for a cost decision. While one is off, `ex-11` abstains instead
+    /// of reporting a violation. Remove a plan here to enforce it (default: AppServices, AI).
+    pub cost_review_defender_plans: Vec<String>,
     /// Required Log Analytics tables monitored for 24h telemetry silence (`Abstained`).
     pub required_telemetry_tables: Vec<String>,
     /// Deduplication window in ms to prevent over-alerting storms on identical `(control_id, target, actor)`.
@@ -455,6 +458,7 @@ impl Default for MandatoryMonitoringPolicy {
                 String::from("KeyVaults"),
                 String::from("AI"),
             ],
+            cost_review_defender_plans: vec![String::from("AppServices"), String::from("AI")],
             required_telemetry_tables: vec![
                 String::from("AzureActivity"),
                 String::from("AppServiceHTTPLogs"),

@@ -419,8 +419,7 @@ fn extended_controls_ex01_through_ex11_trigger_accurately() {
             enabled_standard_plans: vec![
                 String::from("Arm"),
                 String::from("StorageAccounts"),
-                String::from("KeyVaults"),
-            ], // Missing AppServices & AI
+            ], // Missing KeyVaults, and AppServices & AI pending a cost decision
         }],
         ..MandatoryMonitoringInput::default()
     };
@@ -444,14 +443,13 @@ fn extended_controls_ex01_through_ex11_trigger_accurately() {
         );
     }
 
-    // Verify EX-11 reports missing AppServices and AI plans
+    // Verify EX-11 reports the missing plan and names the ones pending a cost decision
     let ex11 = report
         .findings
         .iter()
         .find(|f| f.control_id == "fdai.mon.ex-11")
         .expect("ex-11 finding");
-    assert!(ex11.evidence.iter().any(|e| e == "AppServices"));
-    assert!(ex11.evidence.iter().any(|e| e == "AI"));
+    assert_eq!(ex11.evidence, ["KeyVaults", "cost_review_pending=AppServices,AI"]);
 
     // Verify EX-06 includes governed containment proposal hint (never direct unapproved execution)
     let ex06 = report

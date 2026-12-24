@@ -25,7 +25,8 @@ use fdai_contracts::subscription_security::AttackPathSeverity;
 use fdai_domain_core::subscription_security_shield::entra_signin_detector::EntraSignInRecord;
 use fdai_domain_core::subscription_security_shield::mandatory_monitoring::{
     apply_activity_log_coverage, evaluate_mandatory_monitoring,
-    evaluate_mandatory_monitoring_readiness, mandatory_control_ids, mandatory_control_tier,
+    evaluate_mandatory_monitoring_readiness, is_posture_finding, mandatory_control_ids,
+    mandatory_control_tier,
     ActivityLogCoverageReport, ActivityLogCoverageState, ACTIVITY_LOG_COVERAGE_ACTOR,
     AoaiUsageWindowSample, AppDeploymentEvent, AppServiceConfigDriftSample,
     AppServiceTrafficSample, CostUsageSpikeSample, DefenderPlanPosture, EgressFlowSample,
@@ -96,6 +97,31 @@ pub const DEFAULT_WEEKLY_DRIFT_LANE_SECS: u64 = 7 * 24 * 3_600;
 const MAX_REQUEST_BODY_BYTES: usize = 2 * 1024 * 1024;
 const ROLLING_ARM_EVENT_TTL_MS: i64 = 65 * 60 * 1_000;
 const MAX_ROLLING_ARM_EVENTS: usize = 4_096;
+/// An unresolved posture finding is sent again at most once per UTC day.
+const POSTURE_REMINDER_MS: i64 = 24 * 60 * 60 * 1_000;
+
+/// Hex SHA-256 identity of a finding for dispatch idempotency. An event keeps its own time. A posture
+/// finding carries the evaluation time, so only its day counts.
+fn finding_dispatch_digest(f: &MandatoryControlFinding) -> String {
+    let time_key = if is_posture_finding(f) {
+        f.event_time_ms.div_euclid(POSTURE_REMINDER_MS)
+    } else {
+        f.event_time_ms
+    };
+    let input = format!(
+        "{}|{}|{}|{}|{}",
+        f.control_id,
+        f.target_resource,
+        f.actor,
+        time_key,
+        f.evidence.join(",")
+    );
+    digest(&SHA256, input.as_bytes())
+        .as_ref()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MandatoryMonitoringObserverConfig {
@@ -652,20 +678,7 @@ impl MandatoryMonitoringObserverState {
             }
             let (severity, title, is_shadow) =
                 Self::dispatch_severity_and_title(&self.config.policy, f);
-            let digest_input = format!(
-                "{}|{}|{}|{}|{}",
-                f.control_id,
-                f.target_resource,
-                f.actor,
-                f.event_time_ms,
-                f.evidence.join(",")
-            );
-            let hash = digest(&SHA256, digest_input.as_bytes());
-            let mut hex = String::with_capacity(64);
-            for b in hash.as_ref() {
-                use std::fmt::Write as _;
-                let _ = write!(&mut hex, "{b:02x}");
-            }
+            let hex = finding_dispatch_digest(f);
             if !self.first_dispatch_of(&hex).await {
                 duplicates = duplicates.saturating_add(1);
                 continue;

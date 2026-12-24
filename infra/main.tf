@@ -3575,7 +3575,12 @@ locals {
     break_glass_accounts             = var.mandatory_break_glass_upns
     allowed_kv_service_callers       = var.mandatory_allowed_kv_caller_oids
     default_rollout_mode             = var.mandatory_default_rollout_mode
-    control_rollout_modes            = var.mandatory_control_rollout_modes
+    # ex-11 enforces a paid Defender plan only after its cost opt-in; until then the control abstains.
+    cost_review_defender_plans = compact([
+      var.enable_defender_appservices_plan ? "" : "AppServices",
+      var.enable_defender_ai_plan ? "" : "AI",
+    ])
+    control_rollout_modes = var.mandatory_control_rollout_modes
 
     # Extended controls: al-22, al-31, al-32, ex-12.
     allowed_disk_export_callers        = var.mandatory_allowed_disk_export_callers

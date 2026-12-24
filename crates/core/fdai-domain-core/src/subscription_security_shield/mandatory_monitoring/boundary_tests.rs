@@ -886,3 +886,150 @@ fn catalog_declares_data_sources_rollout_mode_channel_and_iac_refs() {
         vec![String::from("infra/modules/observability/cost-spike-containment-runbook")]
     );
 }
+
+const GAP_OUTSIDER: &str = "rogue@example.invalid";
+const GAP_CICD: &str = "sp-ci@example.invalid";
+
+/// Findings of one control for one succeeded event, with `GAP_CICD` as the only CI/CD caller.
+fn gap_findings(control: &str, op: &str, caller: &str, edit: impl FnOnce(&mut MandatoryArmEvent)) -> Vec<MandatoryControlFinding> {
+    let policy = MandatoryMonitoringPolicy {
+        cicd_principals: vec![String::from(GAP_CICD)],
+        ..MandatoryMonitoringPolicy::default()
+    };
+    let mut ev = MandatoryArmEvent {
+        timestamp_ms: 1_768_446_000_000,
+        subscription_id: String::from("sub-1"),
+        caller: caller.to_string(),
+        operation: op.to_string(),
+        resource_id: String::from("/subscriptions/sub-1/resourceGroups/rg/providers/x/y/z"),
+        status: String::from("Succeeded"),
+        ..MandatoryArmEvent::default()
+    };
+    edit(&mut ev);
+    let input = MandatoryMonitoringInput {
+        now_ms: ev.timestamp_ms + 60_000,
+        arm_events: vec![ev],
+        ..MandatoryMonitoringInput::default()
+    };
+    evaluate_mandatory_monitoring(&input, &policy)
+        .findings
+        .into_iter()
+        .filter(|f| f.control_id == control)
+        .collect()
+}
+
+#[test]
+fn al07_and_al11_cover_scale_set_and_arc_execution_paths() {
+    for (control, op) in [
+        ("fdai.mon.al-07", "Microsoft.Compute/virtualMachines/extensions/write"),
+        ("fdai.mon.al-07", "Microsoft.Compute/virtualMachineScaleSets/extensions/write"),
+        ("fdai.mon.al-07", "Microsoft.Compute/virtualMachineScaleSets/virtualMachines/extensions/write"),
+        ("fdai.mon.al-07", "Microsoft.HybridCompute/machines/extensions/write"),
+        ("fdai.mon.al-11", "Microsoft.Compute/virtualMachines/runCommands/write"),
+        ("fdai.mon.al-11", "Microsoft.Compute/virtualMachineScaleSets/virtualMachines/runCommands/write"),
+        ("fdai.mon.al-11", "Microsoft.HybridCompute/machines/runCommands/write"),
+    ] {
+        assert_eq!(gap_findings(control, op, GAP_OUTSIDER, |_| {}).len(), 1, "{control} must fire on {op}");
+    }
+    for op in [
+        "Microsoft.Compute/virtualMachineScaleSets/extensions/read",
+        "Microsoft.HybridCompute/machines/write",
+        "Microsoft.Compute/virtualMachines/runCommands/read",
+        "Microsoft.Compute/virtualMachines/start/action",
+    ] {
+        for control in ["fdai.mon.al-07", "fdai.mon.al-11"] {
+            assert!(gap_findings(control, op, GAP_OUTSIDER, |_| {}).is_empty(), "{control} must stay silent on {op}");
+        }
+    }
+}
+
+#[test]
+fn al14_covers_metric_alerts_and_alert_processing_rules() {
+    let fires = |op: &str, caller: &str, enabled: Option<bool>| {
+        !gap_findings("fdai.mon.al-14", op, caller, |ev| ev.is_enabled_after = enabled).is_empty()
+    };
+    let metric_write = "Microsoft.Insights/metricAlerts/write";
+    let rule_write = "Microsoft.AlertsManagement/actionRules/write";
+    for op in ["Microsoft.Insights/metricAlerts/delete", "Microsoft.AlertsManagement/actionRules/delete"] {
+        assert!(fires(op, GAP_CICD, None), "{op} must alert for every caller");
+    }
+    assert!(fires(metric_write, GAP_OUTSIDER, Some(true)));
+    assert!(fires(metric_write, GAP_CICD, Some(false)));
+    assert!(fires(metric_write, GAP_CICD, None));
+    assert!(!fires(metric_write, GAP_CICD, Some(true)), "a CI/CD write that keeps the alert on is benign");
+    // An enabled alert processing rule can mute every alert in its scope.
+    assert!(fires(rule_write, GAP_CICD, Some(true)));
+    assert!(!fires("Microsoft.Insights/metricAlerts/read", GAP_OUTSIDER, None));
+}
+
+#[test]
+fn al15_policy_assignment_write_depends_on_enforcement_mode_and_caller() {
+    use MandatoryEvaluationStatus::{Abstained, Violated};
+    let write = |caller: &str, mode: Option<&str>| {
+        gap_findings("fdai.mon.al-15", "Microsoft.Authorization/policyAssignments/write", caller, |ev| {
+            if let Some(m) = mode {
+                ev.request_scalars.insert(String::from(REQ_ENFORCEMENT_MODE), m.to_string());
+            }
+        })
+        .first()
+        .map(|f| (f.status, f.priority, f.direct_azure_alert_sms))
+    };
+    let (high, medium) = (MandatoryPriority::High, MandatoryPriority::Medium);
+    for caller in [GAP_CICD, GAP_OUTSIDER] {
+        assert_eq!(write(caller, Some("DoNotEnforce")), Some((Violated, high, true)));
+    }
+    assert_eq!(write(GAP_OUTSIDER, Some("Default")), Some((Violated, medium, false)));
+    assert_eq!(write(GAP_OUTSIDER, None), Some((Violated, medium, false)));
+    assert_eq!(write(GAP_CICD, None), Some((Abstained, medium, false)));
+    assert_eq!(write(GAP_CICD, Some("default")), None);
+    let body = serde_json::json!({"properties": {"enforcementMode": "DoNotEnforce", "parameters": {"k": "secret"}}});
+    assert_eq!(
+        request_scalars_from_body("Microsoft.Authorization/policyAssignments/write", &body),
+        std::collections::BTreeMap::from([(String::from(REQ_ENFORCEMENT_MODE), String::from("DoNotEnforce"))])
+    );
+}
+
+#[test]
+fn ex11_abstains_while_only_cost_review_plans_are_off() {
+    let run = |plans: &[&str], policy: &MandatoryMonitoringPolicy| {
+        let input = MandatoryMonitoringInput {
+            now_ms: 1_768_446_000_000,
+            defender_postures: vec![DefenderPlanPosture {
+                subscription_id: String::from("sub-1"),
+                enabled_standard_plans: plans.iter().map(|p| (*p).to_string()).collect(),
+            }],
+            ..MandatoryMonitoringInput::default()
+        };
+        let report = evaluate_mandatory_monitoring(&input, policy);
+        let evidence = report
+            .findings
+            .iter()
+            .find(|f| f.control_id == "fdai.mon.ex-11")
+            .map(|f| f.evidence.clone())
+            .unwrap_or_default();
+        (report.control_statuses["fdai.mon.ex-11"], evidence)
+    };
+    let default = MandatoryMonitoringPolicy::default();
+    let core = ["Arm", "StorageAccounts", "KeyVaults"];
+
+    let (status, evidence) = run(&core, &default);
+    assert_eq!(status, MandatoryEvaluationStatus::Abstained);
+    assert_eq!(evidence, ["abstain_reason=defender_plan_cost_review_pending", "cost_review_pending=AppServices,AI"]);
+
+    let (status, evidence) = run(&["Arm", "StorageAccounts"], &default);
+    assert_eq!(status, MandatoryEvaluationStatus::Violated);
+    assert_eq!(evidence, ["KeyVaults", "cost_review_pending=AppServices,AI"]);
+
+    let all = ["Arm", "StorageAccounts", "KeyVaults", "AppServices", "AI"];
+    assert_eq!(run(&all, &default).0, MandatoryEvaluationStatus::Compliant);
+
+    // After the cost decision the plans are enforced like the others.
+    let decided = MandatoryMonitoringPolicy { cost_review_defender_plans: Vec::new(), ..default };
+    let (status, evidence) = run(&core, &decided);
+    assert_eq!(status, MandatoryEvaluationStatus::Violated);
+    assert_eq!(evidence, ["AppServices", "AI"]);
+
+    // A policy saved before this field existed keeps the cost review default.
+    let old: MandatoryMonitoringPolicy = serde_json::from_str("{}").expect("policy without the field");
+    assert_eq!(old.cost_review_defender_plans, ["AppServices", "AI"]);
+}

@@ -47,6 +47,8 @@ pub const REQ_VM_SIZE: &str = "vm_size";
 pub const REQ_RETENTION_IN_DAYS: &str = "retention_in_days";
 /// Storage account `allowBlobPublicAccess` (`al-10`).
 pub const REQ_ALLOW_BLOB_PUBLIC_ACCESS: &str = "allow_blob_public_access";
+/// Policy assignment `enforcementMode`, `Default` or `DoNotEnforce` (`al-15`).
+pub const REQ_ENFORCEMENT_MODE: &str = "enforcement_mode";
 /// Container registry `adminUserEnabled`. Collected as evidence; no rule reads it yet.
 pub const REQ_ACR_ADMIN_ENABLED: &str = "acr_admin_enabled";
 
@@ -81,6 +83,7 @@ const REQUEST_SCALAR_POINTERS: &[(&str, &[&str])] = &[
         REQ_ALLOW_BLOB_PUBLIC_ACCESS,
         &["/properties/allowBlobPublicAccess"],
     ),
+    (REQ_ENFORCEMENT_MODE, &["/properties/enforcementMode"]),
     (REQ_ACR_ADMIN_ENABLED, &["/properties/adminUserEnabled"]),
 ];
 

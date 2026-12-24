@@ -30,7 +30,7 @@ Every control maps 1:1 to the SSOT catalog at
 and is wired into root [`infra/main.tf`](../../../infra/main.tf) behind the opt-in
 `enable_mandatory_35_monitoring` toggle.
 
-![Design at a glance. The main stages are Azure Activity Log (32 controls / 102 operations), Activity Log Alerts (IaC / Policy DINE), Log Analytics + Metrics + ARG, Scheduled Queries v2 + Dynamic Metric Alerts, Action Group: Teams + SMS + Webhook, FDAI Common Alert Schema Webhook + Enricher, FDAI Core Control Plane Observer (3-Lane + PG Store), Pure-Rust Mandatory Engine + Dedup (T0), Finding -> RiskGate (Shadow / Human Approval / A3-E), EX-06 Governed Cost Containment Runbook.](../../diagrams/generated/fdai-roadmap-rules-and-detection-mandatory-security-monitoring-01.en.svg)
+![Design at a glance. The main stages are Azure Activity Log (32 controls / 111 operations), Activity Log Alerts (IaC / Policy DINE), Log Analytics + Metrics + ARG, Scheduled Queries v2 + Dynamic Metric Alerts, Action Group: Teams + SMS + Webhook, FDAI Common Alert Schema Webhook + Enricher, FDAI Core Control Plane Observer (3-Lane + PG Store), Pure-Rust Mandatory Engine + Dedup (T0), Finding -> RiskGate (Shadow / Human Approval / A3-E), EX-06 Governed Cost Containment Runbook.](../../diagrams/generated/fdai-roadmap-rules-and-detection-mandatory-security-monitoring-01.en.svg)
 
 ## Control families (35 core + 15 extended controls)
 
@@ -44,9 +44,10 @@ and backed by the subscription Activity Log plus resource diagnostic settings
 [`infra/modules/governance/azure-policy/main.tf`](../../../infra/modules/governance/azure-policy/main.tf).
 
 - **Unconditional High (direct Teams + SMS + FDAI Webhook):** `#7` VM `runCommand/action`,
-  VM Extensions (`extensions/write`), and VMSS `runCommand/action`; `#12`
+  VMSS `runCommand/action`, and VM, VMSS, and Azure Arc extensions (`extensions/write`); `#12`
   `elevateAccess/action`; `#14` monitoring/diagnostic deletes (`diagnosticSettings/delete`,
-  `activityLogAlerts/delete`, `scheduledQueryRules/delete`, `actionGroups/delete`); `#15`
+  `activityLogAlerts/delete`, `scheduledQueryRules/delete`, `metricAlerts/delete`,
+  `actionGroups/delete`, and alert processing rules, `actionRules/delete`); `#15`
   `policyAssignments/delete` and `policyExemptions/write`; `#17` Defender `pricings/write`
   (`Free`); and `#18` App Service & slot `basicPublishingCredentialsPolicies/write`
   (`allow=true`).
@@ -60,12 +61,15 @@ and backed by the subscription Activity Log plus resource diagnostic settings
   NSG overwrites (singular and plural prefixes, `/8` or wider CIDRs), SQL/PostgreSQL/MySQL
   wide internet firewall rules (e.g. `0.0.0.1-255.255.255.254`), new Public IP writes, and
   PaaS `publicNetworkAccess=Enabled` / `networkAcls.defaultAction=Allow`; `#14` alert/diagnostic
-  `write` tampering (filtering benign CI/CD reconciles); `#19` AOAI `listKeys`/`regenerateKey`;
+  `write` tampering (filtering benign CI/CD reconciles, except alert processing rules, which can
+  mute alerts while enabled); `#15` `policyAssignments/write` (High for `DoNotEnforce` or any other
+  non-`Default` mode, Medium for a non-CI/CD caller that keeps `Default` or sends no mode, abstained
+  for CI/CD without a mode); `#19` AOAI `listKeys`/`regenerateKey`;
   and `#20` unapproved AOAI model/capacity deployment.
 - **Medium (Teams + FDAI Webhook):** `#3` `sites` and `sites/slots` `config/list` and
   `appsettings/list` (exempting allowlisted security observers from known IPs); `#5` `sites`
   and `sites/slots` `start/action` (ARG-enriched Stopped state or `00:00-06:00 KST`); `#9` new
-  App Service/`restore-*` slot; `#11` VM & Azure Arc `runCommands/write`; `#13`
+  App Service/`restore-*` slot; `#11` VM, VMSS instance, & Azure Arc `runCommands/write`; `#13`
   `roleDefinitions/write`; `#16` `locks/delete`; `#21` Storage `listKeys`, `listAccountSas`,
   `listServiceSas`, `regenerateKey`, and `allowSharedKeyAccess=true`; plus repeated
   `Failed`/`Denied` reconnaissance attempts (`>= 3` within 10 minutes).
@@ -152,6 +156,11 @@ endpoint (`/api/v1/mandatory-monitoring/health`), and PostgreSQL snapshot/baseli
   and `AI` plans, and opt-in Continuous Export (`azurerm_security_center_automation`) of
   High/Medium alerts into Log Analytics in
   [`infra/modules/security/defender-for-cloud/main.tf`](../../../infra/modules/security/defender-for-cloud/main.tf).
+  A missing core plan is a violation. While only `AppServices` or `AI` is off and listed in
+  `cost_review_defender_plans`, the control abstains: it is never compliant and never pages.
+  Terraform drops a plan from that list when its opt-in toggle is on.
+- **Repeat notifications:** `ex-11` plan posture and `pq-03` weekly drift describe a state, not an
+  event, so an unchanged violation is sent at most once per UTC day. A changed state is sent at once.
 
 ### Extended tier (`al-22` .. `al-32`, `ex-12` .. `ex-15`)
 
@@ -233,7 +242,7 @@ into `FDAI_MANDATORY_POLICY_JSON` through `mandatory_default_rollout_mode` and
 - **Native path:** Azure-native Activity Log Alerts stay the independent pager in both modes.
 
 > **Note:** contextual-high items routed only through FDAI (`al-01`, `al-02`, `al-04`,
-> `al-06`, `al-08`, `al-10`, `al-14` writes, `al-19`, `al-20` with
+> `al-06`, `al-08`, `al-10`, `al-14` writes, `al-15` writes, `al-19`, `al-20` with
 > `mandatory_direct_sms_for_contextual_high = false`) page through the FDAI dispatcher in both
 > modes, so the FDAI core control plane must be running and its outbound webhook configured.
 
@@ -505,7 +514,7 @@ for tenant-root privilege elevation. Defender Continuous Export uses separate `r
 | `mandatory_policy_enforcement_mode = "Audit"` (vs `"Deny"`) | `al-08`, `al-10`, `al-18`, `ex-04` | Non-compliance is recorded in Azure Policy without blocking resource creation (`Deny` on `GuardWebAppVnetRouteAll` also blocks non-VNet-integrated sites) | Surfaced in Terraform outputs; promote to `"Deny"` after audit soak |
 | `FDAI_DATABASE_URL` / `FDAI_STATE_STORE_DSN` unset, invalid DSN, or both webhook auth paths unset | `al-05`, `pq-01`, `pq-02`, `al-01..20` | ARG snapshots and baselines reset on restart; invalid PG DSN degrades persistence; if neither `FDAI_MANDATORY_WEBHOOK_TOKEN` nor Entra `OperatorAuthenticator` JWT is configured, webhooks fail with HTTP `503` | Live missing webhook auth escalates to a `Blocker` (`overall_status = blocked_by_configuration`) and elevates affected controls in `/readiness` and Console UI; wire `mandatory_monitoring_core_service_config` into `infra/services/core-control-plane` |
 | Subscription Activity Log not readable directly, and not routed to a readable listed workspace | All Activity Log-driven controls | The affected subscriptions abstain (`activity_log_not_routed`, `activity_log_workspace_unreadable`); a truncated Log Analytics result abstains the cycle (`la_result_truncated`) | `/status` coverage counters and the `activity_log_coverage_gap` `Warning` advisory; list the workspace in `mandatory_log_analytics_workspaces`, grant `Log Analytics Reader` and subscription `Reader`/`Monitoring Reader`, or fix routing in the customer landing zone |
-| Azure subscription Activity Log Alert hard quota (100 rules max) | `al-01..32` | Baseline deploys 36 rules covering 102 operations (plus 1 EX-06 autoscale scale-up alert when the cost runbook module is enabled); a subscription with more than 63 other Activity Log Alerts fails `terraform apply` with `QuotaExceeded` (limit cannot be increased), and the DINE policy deploys the same 36 rules into every other subscription in scope. Moving from the earlier 58-rule set can need up to 94 slots at once, so free capacity first when more than 6 other rules exist | Surfaced via `prereq_activity_log_100_rule_quota` in `/readiness` and `mandatory_35_monitoring_readiness_warnings`; verify that at most 63 other rules exist before applying |
+| Azure subscription Activity Log Alert hard quota (100 rules max) | `al-01..32` | Baseline deploys 37 rules covering 111 operations (plus 1 EX-06 autoscale scale-up alert when the cost runbook module is enabled); a subscription with more than 62 other Activity Log Alerts fails `terraform apply` with `QuotaExceeded` (limit cannot be increased), and the DINE policy deploys the same 37 rules into every other subscription in scope. Moving from the earlier 58-rule set can need up to 95 slots at once, so free capacity first when more than 5 other rules exist | Surfaced via `prereq_activity_log_100_rule_quota` in `/readiness` and `mandatory_35_monitoring_readiness_warnings`; verify that at most 62 other rules exist before applying |
 
 ## IaC routing, guardrails, and cost alerts
 

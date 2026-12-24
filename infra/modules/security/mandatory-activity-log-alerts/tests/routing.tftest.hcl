@@ -15,8 +15,8 @@ run "grouping_stays_far_below_the_quota" {
   command = plan
 
   assert {
-    condition     = output.alert_rule_count == 36 && output.alert_rule_count < 50
-    error_message = "The baseline must stay at 36 rules, below 50 of the 100 rules Azure allows per subscription."
+    condition     = output.alert_rule_count == 37 && output.alert_rule_count < 50
+    error_message = "The baseline must stay at 37 rules, below 50 of the 100 rules Azure allows per subscription."
   }
 
   assert {
@@ -28,10 +28,10 @@ run "grouping_stays_far_below_the_quota" {
 
   assert {
     condition = (
-      length(flatten([for r in values(output.dine_baseline.rules) : r.operations])) == 102 &&
-      length(distinct([for op in flatten([for r in values(output.dine_baseline.rules) : r.operations]) : lower(op)])) == 102
+      length(flatten([for r in values(output.dine_baseline.rules) : r.operations])) == 111 &&
+      length(distinct([for op in flatten([for r in values(output.dine_baseline.rules) : r.operations]) : lower(op)])) == 111
     )
-    error_message = "All 102 operations must be present and no operation may appear in two rules."
+    error_message = "All 111 operations must be present and no operation may appear in two rules."
   }
 
   assert {
@@ -74,14 +74,32 @@ run "extended_operations_land_in_the_expected_rule" {
   assert {
     condition = alltrue([
       for k, ops in {
+        "al-07-immediate" = [
+          "microsoft.compute/virtualmachines/runcommand/action", "microsoft.compute/virtualmachines/extensions/write",
+          "microsoft.compute/virtualmachinescalesets/virtualmachines/runcommand/action",
+          "microsoft.compute/virtualmachinescalesets/extensions/write",
+          "microsoft.compute/virtualmachinescalesets/virtualmachines/extensions/write",
+          "microsoft.hybridcompute/machines/extensions/write",
+        ]
+        "al-11-standard" = [
+          "microsoft.compute/virtualmachines/runcommands/write",
+          "microsoft.compute/virtualmachinescalesets/virtualmachines/runcommands/write",
+          "microsoft.hybridcompute/machines/runcommands/write",
+        ]
         "al-14-immediate" = [
           "microsoft.insights/diagnosticsettings/delete", "microsoft.insights/activitylogalerts/delete",
           "microsoft.insights/scheduledqueryrules/delete", "microsoft.insights/actiongroups/delete",
+          "microsoft.insights/metricalerts/delete", "microsoft.alertsmanagement/actionrules/delete",
         ]
         "al-14-contextual" = [
           "microsoft.insights/diagnosticsettings/write", "microsoft.insights/activitylogalerts/write",
           "microsoft.insights/scheduledqueryrules/write", "microsoft.insights/actiongroups/write",
+          "microsoft.insights/metricalerts/write", "microsoft.alertsmanagement/actionrules/write",
         ]
+        "al-15-immediate" = [
+          "microsoft.authorization/policyassignments/delete", "microsoft.authorization/policyexemptions/write",
+        ]
+        "al-15-contextual" = ["microsoft.authorization/policyassignments/write"]
         "al-22-contextual" = [
           "microsoft.compute/disks/begingetaccess/action", "microsoft.compute/snapshots/begingetaccess/action",
           "microsoft.compute/restorepointcollections/restorepoints/retrievesasuris/action",

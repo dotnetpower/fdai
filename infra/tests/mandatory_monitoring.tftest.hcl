@@ -174,6 +174,33 @@ run "disabled_by_default_and_reported_in_the_plan" {
   }
 }
 
+# ex-11 enforces a paid Defender plan only after its cost opt-in.
+run "defender_plans_without_cost_opt_in_stay_in_review" {
+  command = plan
+
+  assert {
+    condition = (
+      jsondecode(output.mandatory_monitoring_core_service_config.policy_json).cost_review_defender_plans == ["AppServices", "AI"]
+    )
+    error_message = "Both paid Defender plans must wait for a cost decision by default."
+  }
+}
+
+run "defender_plan_cost_opt_in_is_enforced" {
+  command = plan
+
+  variables {
+    enable_defender_appservices_plan = true
+  }
+
+  assert {
+    condition = (
+      jsondecode(output.mandatory_monitoring_core_service_config.policy_json).cost_review_defender_plans == ["AI"]
+    )
+    error_message = "An opted-in Defender plan must leave the cost review list so ex-11 enforces it."
+  }
+}
+
 run "policy_inputs_reach_the_observer" {
   command = plan
 
