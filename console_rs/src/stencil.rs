@@ -371,7 +371,7 @@ impl StencilPolicy {
     }
 
     /// Returns `true` iff this Console instance actively enforces a fail-closed strictly-Lite
-    /// (`lite-observe-alert` or a strict subset of its canonical observation-only panels)
+    /// (`lite-observe-alert` or a strict subset of its canonical panel allowlist)
     /// policy, excluding fail-closed invalid-config fallbacks.
     #[must_use]
     pub fn is_watermark_free_lite(&self) -> bool {
@@ -910,7 +910,7 @@ mod tests {
             },
         )?;
         assert!(finops.active);
-        assert_eq!(finops.enabled_panels.len(), 13);
+        assert_eq!(finops.enabled_panels.len(), 14);
         assert!(finops.is_panel_enabled("cost-governance"));
         assert!(!finops.is_panel_enabled("hil-queue"));
         assert!(!finops.is_panel_enabled("code-security"));
@@ -929,7 +929,7 @@ mod tests {
             },
         )?;
         assert!(narrowed.active);
-        assert_eq!(narrowed.enabled_panels.len(), 23);
+        assert_eq!(narrowed.enabled_panels.len(), 24);
         assert!(!narrowed.is_panel_enabled("cost-governance"));
         Ok(())
     }

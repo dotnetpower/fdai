@@ -89,8 +89,10 @@ desktop operating system, the Console then shows a persistent watermark on every
   misbound record, a rejected or expired token, a detected clock regression, and unreachable Trial
   storage. Only an active Trial, the issuer workstation, an entitlement that grants the acting
   capability, or a mutually enforced strictly-Lite observation-only edition (`lite-observe-alert`,
-  or a custom stencil strictly within its canonical observation-only panel allowlist enforced on
-  both Operator and Console) hides it.
+  or a custom stencil strictly within its canonical panel allowlist enforced on both Operator and
+  Console) hides it. Observation-only describes operational work: that allowlist includes
+  [user and access administration](../interfaces/user-rbac-and-identity.md#110-edition-parity), which
+  never grants `operations.typed-mutation`.
 - **What it shows:** a localized two-line notice in the lower-right corner, above all content and
   dialogs, stating that the evaluation period has expired or that FDAI is not activated, and that
   observation continues while acting work is unavailable. It is semi-transparent, passes pointer

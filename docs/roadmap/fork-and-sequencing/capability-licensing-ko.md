@@ -1,8 +1,8 @@
 ---
 title: Capability 라이선싱
 translation_of: capability-licensing.md
-translation_source_sha: e7fc7607bd56ad34b43c99343dd6080d3a3ae931
-translation_revised: 2026-12-23
+translation_source_sha: c548f1018bbf8ba09c07fae9a462a9bfc8a1c235
+translation_revised: 2026-12-24
 ---
 # 기능 라이선싱
 
@@ -84,8 +84,10 @@ Trial을 해제합니다. 발급자 개인 키는 배포 환경에 전달하지 
   상태가 없을 때마다 표시합니다. 끝난 Trial, 없거나 다른 설치에 바인딩된 기록, 거부되거나
   만료된 토큰, 감지된 시계 역행, 접근할 수 없는 Trial 저장소가 모두 포함됩니다. 진행 중인
   Trial, 발급자 워크스테이션, 변경 기능을 부여하는 사용권, 또는 Operator와 Console 양쪽 모두에서
-  정식 관찰 전용 패널 허용 목록 이내로 강제되는 엄격한 Lite 에디션(`lite-observe-alert` 또는
-  그 하위 집합 Stencil)만 워터마크를 숨깁니다.
+  정식 패널 허용 목록 이내로 강제되는 엄격한 관찰 전용 Lite 에디션(`lite-observe-alert` 또는
+  그 하위 집합 Stencil)만 워터마크를 숨깁니다. 관찰 전용은 운영 작업에 대한 설명입니다. 이 허용 목록에는
+  [사용자 및 액세스 관리](../interfaces/user-rbac-and-identity-ko.md#110-에디션-간-동일-적용)가 포함되지만
+  `operations.typed-mutation`을 부여하지 않습니다.
 - **표시 내용:** 오른쪽 아래 모서리에 모든 콘텐츠와 대화 상자 위로, 평가 기간이 만료되었거나
   FDAI가 활성화되지 않았으며 관찰은 계속되지만 변경 작업은 사용할 수 없다는 두 줄짜리
   현지화 안내를 표시합니다. 반투명하고 포인터 입력을 통과시키며 닫을 수 없고, 보조 기술에도

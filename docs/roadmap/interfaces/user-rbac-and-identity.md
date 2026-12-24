@@ -591,6 +591,20 @@ console's cloud permissions:
 navigation group, so selecting it opens the same Explorer pattern used by the operator
 domains instead of leaving the previous domain menu visible.
 
+### 11.0 Edition parity
+
+Identity and access is a shared foundation, not an edition feature. Every built-in edition
+(`lite-observe-alert`, `standard-sre`, `full-enterprise`) and every role template includes
+`settings-iam` with the same screens, routes, role rules, separation of duties, and audit. An edition
+never reduces it to a read-only or partial form.
+
+| Question | Rule |
+|----------|------|
+| Why Lite needs it | The sign-in gate accepts a Reader request from an unassigned user in every edition. Without IAM, no Owner could review that request in the product. |
+| What Lite still excludes | Governed execution, the runtime HIL queue, runtime policy administration, and their workloads. IAM changes FDAI role, steward, and request records; it never enables an ActionType or an executor. |
+| Custom Stencils | A custom Stencil can leave `settings-iam` out as an explicit choice. The self-service Reader request stays available, and access review then happens outside that Console. |
+| Free Lite notice | Adding `settings-iam` keeps an installation inside the Lite allowlist, so it adds no Trial or watermark. |
+
 ### 11.1 IAM projection
 
 IAM reads separate verified identity, observed roles, and proposals; tenant or subscription administration never implies FDAI Owner.
