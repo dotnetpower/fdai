@@ -440,6 +440,7 @@ async fn aca_upgrade_full_lifecycle_succeeds_in_dependency_order_and_verifies_ea
         rollout_timeout_secs: 20,
         dry_run_only: false,
         max_cycles: Some(1),
+        ..ReconcilerConfig::default()
     })
     .unwrap();
 
@@ -588,6 +589,7 @@ async fn aca_upgrade_rolls_back_in_reverse_order_when_easy_auth_boundary_fails_o
         rollout_timeout_secs: 1,
         dry_run_only: false,
         max_cycles: Some(1),
+        ..ReconcilerConfig::default()
     })
     .unwrap();
 
@@ -647,6 +649,7 @@ async fn aca_dry_run_blocks_unconfigured_registry_without_mutating_apps() {
         rollout_timeout_secs: 10,
         dry_run_only: false,
         max_cycles: Some(1),
+        ..ReconcilerConfig::default()
     })
     .unwrap();
 
@@ -708,6 +711,7 @@ async fn aca_upgrade_imports_digest_pinned_images_across_acr_before_rollout() {
         rollout_timeout_secs: 20,
         dry_run_only: false,
         max_cycles: Some(1),
+        ..ReconcilerConfig::default()
     })
     .unwrap();
 
@@ -768,6 +772,7 @@ async fn aca_upgrade_fails_closed_with_zero_mutations_when_cross_acr_import_fail
         rollout_timeout_secs: 10,
         dry_run_only: false,
         max_cycles: Some(1),
+        ..ReconcilerConfig::default()
     })
     .unwrap();
 

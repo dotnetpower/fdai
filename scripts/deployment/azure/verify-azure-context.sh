@@ -10,6 +10,9 @@ if [[ -z "$expected_subscription" || -z "$expected_tenant" ]]; then
   echo "verify-azure-context: expected subscription and tenant are required." >&2
   exit 2
 fi
+# GUIDs are case-insensitive; Azure CLI and callers do not agree on casing.
+expected_subscription="$(printf '%s' "$expected_subscription" | tr '[:upper:]' '[:lower:]')"
+expected_tenant="$(printf '%s' "$expected_tenant" | tr '[:upper:]' '[:lower:]')"
 
 active_tenant="$({
   az account show \
@@ -20,6 +23,7 @@ active_tenant="$({
   echo "verify-azure-context: active Azure context is unavailable." >&2
   exit 1
 }
+active_tenant="$(printf '%s' "$active_tenant" | tr '[:upper:]' '[:lower:]')"
 if [[ -z "$active_tenant" || "$active_tenant" != "$expected_tenant" ]]; then
   echo "verify-azure-context: active tenant does not match the expected target." >&2
   exit 1
@@ -39,8 +43,8 @@ account="$({
 # `--output tsv` renders a JMESPath list one element per line, not tab-joined, so
 # reading it as a single tab-separated record leaves the tenant empty and the
 # check below can never pass.
-actual_subscription="$(sed -n '1p' <<<"$account")"
-actual_tenant="$(sed -n '2p' <<<"$account")"
+actual_subscription="$(sed -n '1p' <<<"$account" | tr '[:upper:]' '[:lower:]')"
+actual_tenant="$(sed -n '2p' <<<"$account" | tr '[:upper:]' '[:lower:]')"
 if [[ -z "$actual_subscription" || -z "$actual_tenant" ]]; then
   echo "verify-azure-context: the active identity did not report both axes." >&2
   exit 1

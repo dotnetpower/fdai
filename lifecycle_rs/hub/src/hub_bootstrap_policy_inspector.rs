@@ -88,7 +88,22 @@ pub struct ReadOnlyPolicyInspection {
     pub recommendations_ko: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// True when the assignment list exceeded `MAX_POLICY_ASSIGNMENTS_SCANNED` (not all evaluated).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub truncated: bool,
+    /// Total assignments returned by Azure before truncation.
+    #[serde(default)]
+    pub total_assignments_listed: usize,
+    /// Assignments skipped because a full, unexpired policy exemption covers the target.
+    #[serde(default)]
+    pub exempted_assignments: usize,
+    /// Assignments whose effect was resolved from the definition `defaultValue`.
+    #[serde(default)]
+    pub effects_resolved_from_definitions: usize,
 }
+
+/// Upper bound of policy assignments evaluated per probe.
+pub const MAX_POLICY_ASSIGNMENTS_SCANNED: usize = 512;
 
 impl ReadOnlyPolicyInspection {
     #[must_use]
@@ -114,6 +129,10 @@ impl ReadOnlyPolicyInspection {
             recommendations: Vec::new(),
             recommendations_ko: Vec::new(),
             error: Some(reason.to_string()),
+            truncated: false,
+            total_assignments_listed: 0,
+            exempted_assignments: 0,
+            effects_resolved_from_definitions: 0,
         }
     }
 
@@ -227,7 +246,7 @@ pub fn inspect_policy_assignments_from_json_for_scope(
     let mut allowed_tag_values: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut constraints: Vec<PolicyConstraintHit> = Vec::new();
 
-    for item in items.iter().take(512) {
+    for item in items.iter().take(MAX_POLICY_ASSIGNMENTS_SCANNED) {
         let name = item
             .get("name")
             .and_then(Value::as_str)
@@ -624,9 +643,20 @@ pub fn inspect_policy_assignments_from_json_for_scope(
         }
     }
 
+    let truncated = items.len() > MAX_POLICY_ASSIGNMENTS_SCANNED;
+    if truncated {
+        recommendations.push(format!(
+            "Policy assignment list truncated: only the first {MAX_POLICY_ASSIGNMENTS_SCANNED} of {} assignments were evaluated; remaining constraints are not measured.",
+            items.len()
+        ));
+        recommendations_ko.push(format!(
+            "정책 할당 목록이 잘렸습니다: 전체 {}개 중 처음 {MAX_POLICY_ASSIGNMENTS_SCANNED}개만 평가했으며 나머지 제약은 측정되지 않았습니다.",
+            items.len()
+        ));
+    }
     let mut out = ReadOnlyPolicyInspection {
         status: String::from("measured"),
-        total_assignments_scanned: items.len(),
+        total_assignments_scanned: items.len().min(MAX_POLICY_ASSIGNMENTS_SCANNED),
         public_network_access_restricted: public_net_restricted,
         shared_key_or_dataplane_restricted: shared_key_restricted,
         https_only_storage_mandated,
@@ -645,6 +675,10 @@ pub fn inspect_policy_assignments_from_json_for_scope(
         recommendations,
         recommendations_ko,
         error: None,
+        truncated,
+        total_assignments_listed: items.len(),
+        exempted_assignments: 0,
+        effects_resolved_from_definitions: 0,
     };
     refresh_tag_recommendations(&mut out);
     out
@@ -1207,7 +1241,7 @@ fn collect_tag_policy_definition_targets(
     let mut priority_other_custom: Vec<(String, Option<Value>, bool)> = Vec::new();
     let mut seen: BTreeSet<String> = BTreeSet::new();
 
-    for item in items.iter().take(512) {
+    for item in items.iter().take(MAX_POLICY_ASSIGNMENTS_SCANNED) {
         let enforcement = item
             .get("enforcementMode")
             .or_else(|| item.pointer("/properties/enforcementMode"))
@@ -1319,26 +1353,6 @@ fn resolve_initiative_member_params(
     Some(Value::Object(out))
 }
 
-async fn fetch_policy_definition_readonly(def_id: &str) -> Option<Value> {
-    let url = format!("https://management.azure.com{def_id}?api-version=2021-06-01");
-    let mut cmd = Command::new("az");
-    cmd.args(["rest", "--method", "get", "--url", &url, "-o", "json"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
-    let output = tokio::time::timeout(
-        Duration::from_secs(POLICY_DEF_FETCH_TIMEOUT_SECS),
-        cmd.output(),
-    )
-    .await
-    .ok()?
-    .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    serde_json::from_slice::<Value>(&output.stdout).ok()
-}
 
 /// Evaluates a deployment plan's effective tags, region, and network access mode against a
 /// measured read-only Azure Policy inspection. Returns a structured `FailureClassification`
@@ -1553,263 +1567,87 @@ pub fn evaluate_plan_against_policy(
     None
 }
 
-/// Strictly zero-mutation ARM subscription validation (`az deployment sub validate`) against
-/// a minimal Resource Group template with the exact target name, region, and effective tags.
-/// Catches opaque Management Group custom policies and Policy Initiatives before live apply.
-/// Silently returns `None` if the caller lacks subscription validate permission or on non-policy errors.
-pub async fn validate_rg_arm_policy_readonly(
-    subscription_id: &str,
-    rg_name: &str,
-    region: &str,
-    effective_tags: &BTreeMap<String, String>,
-) -> Option<crate::hub_bootstrap_exec::FailureClassification> {
-    let sub = subscription_id.trim();
-    let rg = rg_name.trim();
-    let loc = region.trim();
-    if sub.is_empty() || rg.is_empty() || loc.is_empty() {
-        return None;
-    }
+#[path = "hub_bootstrap_policy_probe.rs"]
+mod probe;
+pub use probe::*;
 
-    let template = json!({
-        "$schema": "https://schema.management.azure.com/schemas/2018-05-01/subscriptionDeploymentTemplate.json#",
-        "contentVersion": "1.0.0.0",
-        "resources": [
-            {
-                "type": "Microsoft.Resources/resourceGroups",
-                "apiVersion": "2021-04-01",
-                "name": rg,
-                "location": loc,
-                "tags": effective_tags
-            }
-        ]
-    });
-    let Ok(body) = serde_json::to_vec(&template) else {
-        return None;
+/// Allowlisted policy-derived deploy argv overrides (flag, optional value).
+const POLICY_ARGV_OVERRIDE_ALLOWLIST: &[(&str, Option<&str>)] = &[
+    ("--storage-type", Some("AzureFile")),
+    ("--aks-disable-local-accounts", None),
+];
+
+/// Derives deterministic Azure Policy CLI overrides for `deploy-console-azure.sh` from a measured
+/// read-only policy inspection (frozen into the reviewed plan so Resume replays the same argv).
+#[must_use]
+pub fn policy_inspection_argv_overrides(
+    runtime_platform: &str,
+    database_placement: &str,
+    policy: Option<&ReadOnlyPolicyInspection>,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    let Some(pol) = policy.filter(|p| p.status == "measured") else {
+        return out;
     };
-    let tmp_guard = {
-        use std::io::Write as _;
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static ARM_VAL_SEQ: AtomicU64 = AtomicU64::new(0);
-        let mut created = None;
-        for _ in 0..8 {
-            let seq = ARM_VAL_SEQ.fetch_add(1, Ordering::Relaxed);
-            let nonce = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0);
-            let candidate = std::env::temp_dir().join(format!(
-                "fdai-dryrun-rg-validate-{}-{nonce}-{seq}.json",
-                std::process::id()
-            ));
-            let mut opts = std::fs::OpenOptions::new();
-            opts.write(true).create_new(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt as _;
-                opts.mode(0o600);
-            }
-            match opts.open(&candidate) {
-                Ok(mut f) => {
-                    if f.write_all(&body).is_err() || f.sync_all().is_err() {
-                        let _ = std::fs::remove_file(&candidate);
-                        return None;
-                    }
-                    created = Some(crate::hub_bootstrap_exec::EphemeralFileGuard::new(candidate));
-                    break;
-                }
-                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
-                Err(_) => return None,
-            }
-        }
-        created?
-    };
-
-    let mut cmd = Command::new("az");
-    cmd.args([
-        "deployment",
-        "sub",
-        "validate",
-        "--subscription",
-        sub,
-        "--location",
-        loc,
-        "--template-file",
-    ])
-    .arg(tmp_guard.path())
-    .args(["-o", "json"])
-    .stdin(Stdio::null())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped())
-    .kill_on_drop(true);
-
-    let output = tokio::time::timeout(
-        Duration::from_secs(ARM_VALIDATE_TIMEOUT_SECS),
-        cmd.output(),
-    )
-    .await;
-    drop(tmp_guard);
-
-    let Ok(Ok(out)) = output else {
-        return None;
-    };
-    if out.status.success() {
-        return None;
-    }
-    let combined = format!(
-        "{}\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let lower = combined.to_ascii_lowercase();
-    if lower.contains("requestdisallowedbypolicy")
-        || lower.contains("disallowedbypolicy")
-        || lower.contains("policyviolation")
+    if pol.https_only_storage_mandated
+        && runtime_platform == "container-apps"
+        && matches!(database_placement, "postgres-aca" | "self-hosted")
     {
-        let mut diag = crate::hub_bootstrap_exec::classify_bootstrap_failure(&combined);
-        diag.retryable = true;
-        return Some(diag);
+        out.push(String::from("--storage-type"));
+        out.push(String::from("AzureFile"));
     }
-    None
+    if pol.aks_local_accounts_disabled && runtime_platform == "aks" {
+        out.push(String::from("--aks-disable-local-accounts"));
+    }
+    out
 }
 
-async fn run_policy_assignment_list(
-    subscription_id: &str,
-    resource_group: Option<&str>,
-) -> Result<Value, String> {
-    let mut args = vec![
-        String::from("policy"),
-        String::from("assignment"),
-        String::from("list"),
-        String::from("--subscription"),
-        subscription_id.to_string(),
-        String::from("--disable-scope-strict-match"),
-        String::from("-o"),
-        String::from("json"),
-    ];
-    if let Some(rg) = resource_group.map(str::trim).filter(|s| !s.is_empty()) {
-        args.push(String::from("--resource-group"));
-        args.push(rg.to_string());
-    }
-
-    let mut cmd = Command::new("az");
-    cmd.args(&args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-
-    let output = match tokio::time::timeout(
-        Duration::from_secs(POLICY_PROBE_TIMEOUT_SECS),
-        cmd.output(),
-    )
-    .await
-    {
-        Ok(Ok(out)) => out,
-        Ok(Err(err)) => return Err(format!("az_policy_exec_error: {err}")),
-        Err(_) => return Err(String::from("az_policy_probe_timeout")),
-    };
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        if stderr.contains("AuthorizationFailed") || stderr.contains("403") {
-            return Err(String::from("policy_assignments_read_forbidden"));
+/// Keeps only allowlisted `(flag[, value])` pairs from persisted/reviewed override argv.
+#[must_use]
+pub fn sanitize_policy_argv_overrides(raw: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while i < raw.len() {
+        let flag = raw[i].as_str();
+        match POLICY_ARGV_OVERRIDE_ALLOWLIST.iter().find(|(f, _)| *f == flag) {
+            Some((f, Some(val))) if raw.get(i + 1).map(String::as_str) == Some(*val) => {
+                out.push((*f).to_string());
+                out.push((*val).to_string());
+                i += 2;
+            }
+            Some((f, None)) => {
+                out.push((*f).to_string());
+                i += 1;
+            }
+            _ => i += 1,
         }
-        return Err(String::from("az_policy_assignment_list_failed"));
     }
-
-    serde_json::from_slice::<Value>(&output.stdout)
-        .map_err(|_| String::from("az_policy_json_parse_failed"))
+    out
 }
 
-/// Runs a bounded, strictly read-only `az policy assignment list` probe against the target
-/// subscription (and optional resource group). Never creates or modifies any Azure resource.
-/// If an RG-scoped query fails (e.g., target RG does not exist yet), falls back to subscription scope.
-pub async fn probe_readonly_policy_assignments(
-    subscription_id: &str,
-    resource_group: Option<&str>,
-) -> ReadOnlyPolicyInspection {
-    let clean_rg = resource_group.map(str::trim).filter(|s| !s.is_empty());
-    let raw_val = match run_policy_assignment_list(subscription_id, clean_rg).await {
-        Ok(val) => val,
-        Err(err) if clean_rg.is_some() && err != "policy_assignments_read_forbidden" => {
-            match run_policy_assignment_list(subscription_id, None).await {
-                Ok(val) => val,
-                Err(sub_err) => return ReadOnlyPolicyInspection::not_measured(&sub_err),
+/// Appends override argv pairs whose flag is not already present.
+pub fn append_policy_argv_overrides(argv: &mut Vec<String>, overrides: &[String]) {
+    let clean = sanitize_policy_argv_overrides(overrides);
+    let mut i = 0usize;
+    while i < clean.len() {
+        let flag = clean[i].clone();
+        let has_value = POLICY_ARGV_OVERRIDE_ALLOWLIST
+            .iter()
+            .any(|(f, v)| *f == flag && v.is_some());
+        let present = argv.iter().any(|a| *a == flag);
+        if has_value {
+            if !present {
+                argv.push(flag);
+                argv.push(clean[i + 1].clone());
             }
-        }
-        Err(err) => return ReadOnlyPolicyInspection::not_measured(&err),
-    };
-    let mut inspection =
-        inspect_policy_assignments_from_json_for_scope(&raw_val, Some(subscription_id), clean_rg);
-    let targets = collect_tag_policy_definition_targets(&raw_val, Some(subscription_id), clean_rg);
-    if !targets.is_empty() {
-        let mut join_set = tokio::task::JoinSet::new();
-        for (def_id, params, is_set) in targets {
-            join_set.spawn(async move {
-                let def_json = fetch_policy_definition_readonly(&def_id).await;
-                (def_json, params, is_set)
-            });
-        }
-        let mut member_targets: Vec<(String, Option<Value>)> = Vec::new();
-        while let Some(res) = join_set.join_next().await {
-            if let Ok((Some(def_json), params, is_set)) = res {
-                if is_set {
-                    let props = def_json.get("properties").unwrap_or(&def_json);
-                    let set_params = props.get("parameters");
-                    if let Some(members) = props.get("policyDefinitions").and_then(Value::as_array) {
-                        for member in members {
-                            if member_targets.len() >= POLICY_SET_MEMBER_FETCH_MAX {
-                                break;
-                            }
-                            let Some(mid) = member
-                                .get("policyDefinitionId")
-                                .and_then(Value::as_str)
-                                .map(str::trim)
-                                .filter(|s| {
-                                    s.starts_with('/')
-                                        && s.to_ascii_lowercase()
-                                            .contains("/microsoft.authorization/policydefinitions/")
-                                })
-                            else {
-                                continue;
-                            };
-                            let resolved_params = resolve_initiative_member_params(
-                                member.get("parameters"),
-                                params.as_ref(),
-                                set_params,
-                            );
-                            member_targets.push((mid.to_string(), resolved_params));
-                        }
-                    }
-                } else {
-                    merge_policy_definition_rule_into_inspection(
-                        &mut inspection,
-                        &def_json,
-                        params.as_ref(),
-                    );
-                }
+            i += 2;
+        } else {
+            if !present {
+                argv.push(flag);
             }
-        }
-        if !member_targets.is_empty() {
-            let mut mjoin = tokio::task::JoinSet::new();
-            for (mid, mparams) in member_targets {
-                mjoin.spawn(async move {
-                    let def_json = fetch_policy_definition_readonly(&mid).await;
-                    (def_json, mparams)
-                });
-            }
-            while let Some(res) = mjoin.join_next().await {
-                if let Ok((Some(def_json), mparams)) = res {
-                    merge_policy_definition_rule_into_inspection(
-                        &mut inspection,
-                        &def_json,
-                        mparams.as_ref(),
-                    );
-                }
-            }
+            i += 1;
         }
     }
-    inspection
 }
 
 /// Applies deterministic, zero-surprise Azure Policy CLI overrides derived from the
@@ -1820,24 +1658,6 @@ pub fn apply_policy_inspection_argv_overrides(
     database_placement: &str,
     policy: Option<&ReadOnlyPolicyInspection>,
 ) {
-    let Some(pol) = policy else {
-        return;
-    };
-    if pol.status != "measured" {
-        return;
-    }
-    if pol.https_only_storage_mandated
-        && runtime_platform == "container-apps"
-        && matches!(database_placement, "postgres-aca" | "self-hosted")
-        && !argv.iter().any(|a| a == "--storage-type")
-    {
-        argv.push(String::from("--storage-type"));
-        argv.push(String::from("AzureFile"));
-    }
-    if pol.aks_local_accounts_disabled
-        && runtime_platform == "aks"
-        && !argv.iter().any(|a| a == "--aks-disable-local-accounts")
-    {
-        argv.push(String::from("--aks-disable-local-accounts"));
-    }
+    let overrides = policy_inspection_argv_overrides(runtime_platform, database_placement, policy);
+    append_policy_argv_overrides(argv, &overrides);
 }

@@ -1,16 +1,8 @@
 //! Canonical deployment stage catalog, checkpoint parsing, and streaming execution for Bootstrap.
 
-use super::{redact_log_secrets, ExecCommandSpec};
+use super::ExecCommandSpec;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::VecDeque;
-use std::process::Stdio;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
-use tokio::process::Command;
-
-const MAX_STREAM_LINE_BYTES: usize = 16 * 1024;
-const MAX_COMBINED_LOG_BYTES: usize = 256 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DeployStageMeta {
@@ -312,373 +304,6 @@ pub fn resolve_failed_stage(
     None
 }
 
-#[cfg(unix)]
-fn send_signal_to_pgid(pgid: u32, sig_name: &str) {
-    let self_pid = std::process::id();
-    if pgid == 0 || pgid == self_pid {
-        return;
-    }
-    let Ok(pgid_i32) = i32::try_from(pgid) else {
-        return;
-    };
-    if pgid_i32 <= 0 {
-        return;
-    }
-    let target = format!("-{pgid_i32}");
-    let sig = sig_name.trim_start_matches('-');
-    let _ = std::process::Command::new("kill")
-        .args(["-s", sig, "--", &target])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-}
-
-struct ProcessGroupGuard {
-    #[cfg(unix)]
-    pgid: Option<u32>,
-    stdout_task: Option<tokio::task::JoinHandle<()>>,
-    stderr_task: Option<tokio::task::JoinHandle<()>>,
-    disarmed: bool,
-}
-
-impl ProcessGroupGuard {
-    fn new(pid: Option<u32>) -> Self {
-        #[cfg(not(unix))]
-        let _ = pid;
-        Self {
-            #[cfg(unix)]
-            pgid: pid,
-            stdout_task: None,
-            stderr_task: None,
-            disarmed: false,
-        }
-    }
-
-    fn abort_readers(&mut self) {
-        if let Some(t) = self.stdout_task.take() {
-            t.abort();
-        }
-        if let Some(t) = self.stderr_task.take() {
-            t.abort();
-        }
-    }
-
-    #[cfg(unix)]
-    fn signal_group(&self, signal: &str) {
-        if let Some(pgid) = self.pgid {
-            send_signal_to_pgid(pgid, signal);
-        }
-    }
-
-    fn kill_group_now(&mut self) {
-        self.abort_readers();
-        #[cfg(unix)]
-        if let Some(pgid) = self.pgid {
-            send_signal_to_pgid(pgid, "-TERM");
-            send_signal_to_pgid(pgid, "-KILL");
-        }
-        self.disarmed = true;
-    }
-
-    fn disarm(&mut self) {
-        self.disarmed = true;
-    }
-}
-
-impl Drop for ProcessGroupGuard {
-    fn drop(&mut self) {
-        if !self.disarmed {
-            self.kill_group_now();
-        }
-    }
-}
-
-struct BoundedTailBuffer {
-    lines: VecDeque<String>,
-    total_bytes: usize,
-    max_bytes: usize,
-}
-
-impl BoundedTailBuffer {
-    fn new(max_bytes: usize) -> Self {
-        Self {
-            lines: VecDeque::new(),
-            total_bytes: 0,
-            max_bytes,
-        }
-    }
-
-    fn push_line(&mut self, mut line: String) {
-        if line.len() > self.max_bytes {
-            let mut start = line.len() - self.max_bytes;
-            while start < line.len() && !line.is_char_boundary(start) {
-                start += 1;
-            }
-            line = line[start..].to_string();
-        }
-        self.total_bytes = self.total_bytes.saturating_add(line.len());
-        self.lines.push_back(line);
-        while self.total_bytes > self.max_bytes {
-            if let Some(front) = self.lines.pop_front() {
-                self.total_bytes = self.total_bytes.saturating_sub(front.len());
-            } else {
-                self.total_bytes = 0;
-                break;
-            }
-        }
-    }
-
-    fn snapshot(&self) -> String {
-        let mut out = String::with_capacity(self.total_bytes);
-        for line in &self.lines {
-            out.push_str(line);
-        }
-        out
-    }
-}
-
-async fn read_bounded_stream<R, F>(
-    mut reader: R,
-    buf: Arc<Mutex<BoundedTailBuffer>>,
-    on_stage: Arc<F>,
-) where
-    R: tokio::io::AsyncRead + Unpin,
-    F: Fn(StageProgressEvent) + Send + Sync + 'static,
-{
-    use tokio::io::AsyncReadExt as _;
-
-    let mut chunk = [0u8; 4096];
-    let mut line_bytes: Vec<u8> = Vec::with_capacity(512);
-    let mut line_truncated = false;
-    let mut skip_next_lf = false;
-
-    let flush_line = |bytes: &mut Vec<u8>, truncated: &mut bool| {
-        if bytes.is_empty() && !*truncated {
-            return;
-        }
-        let mut text = String::from_utf8_lossy(bytes).into_owned();
-        if *truncated {
-            text.push_str("...[line truncated]");
-        }
-        text.push('\n');
-        if let Some(ev) = parse_stage_marker(&text) {
-            on_stage(ev);
-        }
-        if let Ok(mut guard) = buf.lock() {
-            guard.push_line(text);
-        }
-        bytes.clear();
-        *truncated = false;
-    };
-
-    loop {
-        match reader.read(&mut chunk).await {
-            Ok(0) | Err(_) => {
-                flush_line(&mut line_bytes, &mut line_truncated);
-                break;
-            }
-            Ok(n) => {
-                for &b in &chunk[..n] {
-                    if skip_next_lf {
-                        skip_next_lf = false;
-                        if b == b'\n' {
-                            continue;
-                        }
-                    }
-                    if b == b'\n' || b == b'\r' {
-                        if b == b'\r' {
-                            skip_next_lf = true;
-                        }
-                        flush_line(&mut line_bytes, &mut line_truncated);
-                    } else if line_bytes.len() < MAX_STREAM_LINE_BYTES {
-                        line_bytes.push(b);
-                    } else {
-                        line_truncated = true;
-                    }
-                }
-            }
-        }
-    }
-}
-
-pub async fn run_exec_spec_streaming<F>(
-    spec: &ExecCommandSpec,
-    timeout_secs: u64,
-    serial: Option<String>,
-    on_stage: F,
-) -> (i32, String, Option<String>)
-where
-    F: Fn(StageProgressEvent) + Send + Sync + 'static,
-{
-    use tokio::io::AsyncWriteExt as _;
-
-    let mut cmd = Command::new(&spec.script_path);
-    cmd.env("AZURE_EXTENSION_USE_DYNAMIC_INSTALL", "yes_without_prompt");
-    cmd.env("AZURE_CORE_NO_COLOR", "true");
-    if serial.is_some() {
-        if spec.dry_run {
-            return (
-                1,
-                "Customer enrollment requires live approval.".into(),
-                Some("enrollment_requires_live".into()),
-            );
-        }
-        let Ok(helper) = std::env::current_exe() else {
-            return (
-                1,
-                "Customer enrollment helper unavailable.".into(),
-                Some("enrollment_helper_unavailable".into()),
-            );
-        };
-        cmd.env("FDAI_ENROLLMENT_HELPER", helper);
-    }
-    cmd.args(&spec.argv)
-        .stdin(if serial.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    #[cfg(unix)]
-    cmd.process_group(0);
-
-    let mut child = {
-        let mut attempt = 0u8;
-        loop {
-            match cmd.spawn() {
-                Ok(c) => break c,
-                Err(err) if err.raw_os_error() == Some(26) && attempt < 6 => {
-                    attempt = attempt.saturating_add(1);
-                    tokio::time::sleep(Duration::from_millis(15)).await;
-                }
-                Err(err) => {
-                    return (
-                        127,
-                        redact_log_secrets(&format!("failed_to_spawn_executor: {err}")),
-                        Some(String::from("executor_spawn_failed")),
-                    );
-                }
-            }
-        }
-    };
-
-    let mut pg_guard = ProcessGroupGuard::new(child.id());
-
-    if let Some(serial_val) = serial.as_deref() {
-        let Some(mut input) = child.stdin.take() else {
-            return (
-                1,
-                "Customer enrollment input unavailable.".into(),
-                Some("enrollment_input_unavailable".into()),
-            );
-        };
-        match tokio::time::timeout(Duration::from_secs(2), input.write_all(serial_val.as_bytes()))
-            .await
-        {
-            Ok(Ok(())) => {}
-            _ => {
-                return (
-                    1,
-                    "Could not deliver the private installation serial.".into(),
-                    Some("enrollment_input_failed".into()),
-                );
-            }
-        }
-        drop(input);
-    }
-
-    let combined = Arc::new(Mutex::new(BoundedTailBuffer::new(MAX_COMBINED_LOG_BYTES)));
-    let on_stage = Arc::new(on_stage);
-
-    pg_guard.stdout_task = child.stdout.take().map(|out| {
-        let buf = Arc::clone(&combined);
-        let cb = Arc::clone(&on_stage);
-        tokio::spawn(read_bounded_stream(out, buf, cb))
-    });
-
-    pg_guard.stderr_task = child.stderr.take().map(|err_io| {
-        let buf = Arc::clone(&combined);
-        let cb = Arc::clone(&on_stage);
-        tokio::spawn(read_bounded_stream(err_io, buf, cb))
-    });
-
-    let dur = Duration::from_secs(timeout_secs.clamp(5, 3600));
-    let wait_res = tokio::time::timeout(dur, child.wait()).await;
-    match wait_res {
-        Ok(Ok(status)) => {
-            let mut readers_timed_out = false;
-            if let Some(t) = pg_guard.stdout_task.take() {
-                if tokio::time::timeout(Duration::from_secs(2), t).await.is_err() {
-                    readers_timed_out = true;
-                }
-            }
-            if let Some(t) = pg_guard.stderr_task.take() {
-                if tokio::time::timeout(Duration::from_secs(2), t).await.is_err() {
-                    readers_timed_out = true;
-                }
-            }
-            if readers_timed_out {
-                pg_guard.kill_group_now();
-            } else {
-                pg_guard.disarm();
-            }
-            let code = status.code().unwrap_or(1);
-            let mut raw = combined.lock().map(|g| g.snapshot()).unwrap_or_default();
-            if let Some(serial_val) = serial.as_deref() {
-                raw = raw
-                    .replace(serial_val, "[redacted]")
-                    .replace(&serial_val.to_ascii_lowercase(), "[redacted]");
-            }
-            let sanitized = redact_log_secrets(&raw);
-            let err_code = if code == 0 {
-                None
-            } else {
-                Some(format!("executor_exit_{code}"))
-            };
-            (code, sanitized, err_code)
-        }
-        Ok(Err(err)) => {
-            pg_guard.kill_group_now();
-            (
-                1,
-                redact_log_secrets(&format!("executor_wait_failed: {err}")),
-                Some(String::from("executor_wait_failed")),
-            )
-        }
-        Err(_) => {
-            #[cfg(unix)]
-            pg_guard.signal_group("-TERM");
-            let _ = tokio::time::timeout(Duration::from_secs(3), child.wait()).await;
-            #[cfg(unix)]
-            pg_guard.signal_group("-KILL");
-            let _ = child.start_kill();
-            let _ = tokio::time::timeout(Duration::from_millis(500), child.wait()).await;
-            pg_guard.abort_readers();
-            pg_guard.disarm();
-            let mut partial = combined.lock().map(|g| g.snapshot()).unwrap_or_default();
-            if let Some(serial_val) = serial.as_deref() {
-                partial = partial
-                    .replace(serial_val, "[redacted]")
-                    .replace(&serial_val.to_ascii_lowercase(), "[redacted]");
-            }
-            if !partial.is_empty() && !partial.ends_with('\n') {
-                partial.push('\n');
-            }
-            partial.push_str(
-                "Bootstrap execution exceeded bounded wall-clock timeout and was terminated.",
-            );
-            (
-                124,
-                redact_log_secrets(&partial),
-                Some(String::from("executor_timeout")),
-            )
-        }
-    }
-}
-
 /// Strips repeated leading Azure CLI progress spinner frames (`[/|\-] Running ..`)
 /// so real `ERROR:` / `WARNING:` text is never buried or truncated behind spinner noise.
 pub(crate) fn strip_az_spinner_prefix(mut line: &str) -> &str {
@@ -880,6 +505,46 @@ pub(crate) fn classify_transient_dns_failure(
     }
 }
 
+/// Extracts a bounded `Retry-After` hint (seconds) from Azure CLI / ARM error text.
+#[must_use]
+pub(crate) fn parse_retry_after_secs(lower: &str) -> Option<u64> {
+    let idx = lower.find("retry-after").or_else(|| lower.find("retry after"))?;
+    let tail = &lower[idx + "retry-after".len()..];
+    let digits: String = tail
+        .trim_start_matches(|c: char| matches!(c, ':' | '=' | ' ' | '"' | '\'' | '\t'))
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    digits.parse::<u64>().ok().filter(|n| *n > 0).map(|n| n.min(3600))
+}
+
+/// Classifies ARM "operation already in progress / busy / throttled" conflicts as retryable
+/// `transient_in_progress` with wait-before-resume guidance (EN/KO).
+#[must_use]
+pub(crate) fn classify_transient_in_progress(lower: &str) -> Option<(String, String)> {
+    let in_progress = lower.contains("anotheroperationinprogress")
+        || lower.contains("another operation is in progress")
+        || lower.contains("deploymentactive")
+        || (lower.contains("operationnotallowed") && lower.contains("in progress"))
+        || lower.contains("serverbusy")
+        || lower.contains("toomanyrequests")
+        || lower.contains("subscriptionrequeststhrottled")
+        || lower.contains("retryableerror")
+        || lower.contains("retry-after");
+    if !in_progress {
+        return None;
+    }
+    let wait = parse_retry_after_secs(lower).unwrap_or(60).max(30);
+    Some((
+        format!(
+            "Azure reported a conflicting in-progress operation or request throttling (AnotherOperationInProgress / DeploymentActive / ServerBusy / TooManyRequests). Nothing is wrong with the plan: wait about {wait} seconds for the running Azure operation to finish (check the resource group's Deployments / Activity log), then click Resume. Do not start a second deployment in parallel."
+        ),
+        format!(
+            "Azure에서 진행 중인 다른 작업 충돌 또는 요청 제한(AnotherOperationInProgress / DeploymentActive / ServerBusy / TooManyRequests)을 보고했습니다. 계획 자체의 문제는 아닙니다. 진행 중인 Azure 작업이 끝나도록 약 {wait}초 기다린 뒤(리소스 그룹의 배포/활동 로그 확인) '작업 재개'를 누르세요. 동시에 두 번째 배포를 시작하지 마세요."
+        ),
+    ))
+}
+
 pub(crate) fn has_http_429_throttling(lower: &str) -> bool {
     lower.contains("http 429")
         || lower.contains("status 429")
@@ -903,6 +568,12 @@ pub(crate) fn is_sensitive_log_key(key_lower: &str) -> bool {
         || k.contains("account_key")
         || k.contains("account-key")
         || k.contains("sharedaccesskey")
+        || k.contains("sharedkey")
+        || k.contains("shared_key")
+        || k.contains("shared-key")
+        || k.contains("workspacekey")
+        || k.contains("workspace_key")
+        || k.contains("workspace-key")
         || k.contains("connectionstring")
         || k.contains("connection_string")
         || k.contains("connection-string")
@@ -1015,6 +686,10 @@ fn redact_bearer_values(input: &str) -> String {
 fn redact_cli_secret_flags(input: &str) -> String {
     const FLAGS: &[&str] = &[
         "--admin-password",
+        "--registry-password",
+        "--logs-workspace-key",
+        "--workspace-key",
+        "--shared-key",
         "--password",
         "--client-secret",
         "--account-key",

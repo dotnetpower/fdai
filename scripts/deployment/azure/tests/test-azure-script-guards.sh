@@ -1,0 +1,227 @@
+#!/usr/bin/env bash
+# Mocked regression suite for lib/az-common.sh, deploy-console-azure.sh hardening (PG password
+# never in argv, deployer OID GUID, region fail-closed, completion marker), verify-azure-context.sh
+# and infra-down.sh guards. Zero live Azure / Terraform calls.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"
+SD="$ROOT/scripts/deployment/azure"
+LIB="$SD/lib/az-common.sh"
+T="$(mktemp -d)"
+trap 'rm -rf "$T"' EXIT
+fail() { echo "FAIL: $*" >&2; exit 1; }
+
+echo "[test] 1. bash -n on all owned scripts"
+for f in lib/az-common.sh deploy-console-azure.sh update-console-azure.sh migrate-db-to-managed.sh \
+  expand-enterprise-topology.sh infra-down.sh verify-azure-context.sh teardown-env.sh deploy-console-aca.sh \
+  contributor-plan.sh contributor-target.sh contributor-terraform.sh; do
+  bash -n "$SD/$f"
+done
+
+# ---------------------------------------------------------------------------
+echo "[test] 2. az_retry retries throttling/conflict and az_read distinguishes not-found from failure"
+mkdir -p "$T/bin"
+cat > "$T/bin/az" <<'EOF'
+#!/usr/bin/env bash
+n="$(cat "$AZ_COUNT" 2>/dev/null || echo 0)"; n=$((n + 1)); echo "$n" > "$AZ_COUNT"
+case "${AZ_MODE:-}" in
+  throttle-then-ok) if [[ "$n" -lt 3 ]]; then echo "ERROR: (TooManyRequests) Too many requests. Retry-After: 0" >&2; exit 1; fi; echo "koreacentral" ;;
+  conflict-then-ok) if [[ "$n" -lt 2 ]]; then echo "ERROR: (AnotherOperationInProgress) Another operation is in progress" >&2; exit 1; fi; echo ok ;;
+  notfound) echo "ERROR: (ResourceNotFound) The Resource 'x' was not found." >&2; exit 3 ;;
+  authfail) echo "ERROR: (AuthorizationFailed) does not have authorization" >&2; exit 1 ;;
+  always-503) echo "ERROR: (ServiceUnavailable) 503" >&2; exit 1 ;;
+esac
+EOF
+chmod +x "$T/bin/az"
+(
+  export PATH="$T/bin:$PATH" AZ_COUNT="$T/count" FDAI_AZ_RETRY_BASE_DELAY=0
+  # shellcheck source=/dev/null
+  source "$LIB"
+  rm -f "$AZ_COUNT"; out="$(AZ_MODE=throttle-then-ok az_retry group show -n x 2>/dev/null)"
+  [[ "$out" == "koreacentral" && "$(cat "$AZ_COUNT")" == "3" ]] || fail "az_retry must retry 429 (out=$out count=$(cat "$AZ_COUNT"))"
+  rm -f "$AZ_COUNT"; out="$(AZ_MODE=conflict-then-ok az_retry group show -n x 2>/dev/null)"
+  [[ "$out" == "ok" ]] || fail "az_retry must retry AnotherOperationInProgress"
+  rc=0; rm -f "$AZ_COUNT"; AZ_MODE=notfound az_read group show -n x >/dev/null 2>&1 || rc=$?
+  [[ "$rc" -eq 3 && "$(cat "$AZ_COUNT")" == "1" ]] || fail "az_read not-found must return 3 without retry (rc=$rc)"
+  rc=0; AZ_MODE=authfail az_read group show -n x >/dev/null 2>&1 || rc=$?
+  [[ "$rc" -eq 1 ]] || fail "az_read auth failure must return 1 (rc=$rc)"
+  rc=0; rm -f "$AZ_COUNT"; AZ_MODE=always-503 FDAI_AZ_RETRY_ATTEMPTS=3 az_read group show -n x >/dev/null 2>&1 || rc=$?
+  [[ "$rc" -eq 1 && "$(cat "$AZ_COUNT")" == "3" ]] || fail "az_read persistent 503 must retry then return 1 (rc=$rc)"
+  fdai_is_guid "11111111-2222-3333-4444-555555555555" || fail "guid"
+  ! fdai_is_guid "user@contoso.com" || fail "UPN is not a GUID"
+  ! fdai_is_guid "managed-identity" || fail "identity name is not a GUID"
+  fdai_version_ge 2.67.0 2.61.0 && fdai_version_ge 1.7.1 1.6 && ! fdai_version_ge 1.5 1.6 && fdai_version_ge v1.30.2 1.27.0 || fail "version compare"
+  fdai_init_cloud_endpoints
+  [[ "$FDAI_ARM_ENDPOINT" == "https://management.azure.com" && "$FDAI_PG_DNS_SUFFIX" == "postgres.database.azure.com" ]] || fail "public cloud defaults"
+)
+(
+  cat > "$T/bin/az" <<'EOF'
+#!/usr/bin/env bash
+[[ "$1 $2" == "cloud show" ]] && echo '{"name":"AzureChinaCloud","endpoints":{"resourceManager":"https://management.chinacloudapi.cn/"},"suffixes":{"postgresqlServerEndpoint":".postgres.database.chinacloudapi.cn"}}'
+EOF
+  export PATH="$T/bin:$PATH"
+  unset FDAI_ARM_ENDPOINT FDAI_PG_DNS_SUFFIX
+  # shellcheck source=/dev/null
+  source "$LIB"
+  fdai_init_cloud_endpoints
+  [[ "$FDAI_ARM_ENDPOINT" == "https://management.chinacloudapi.cn" && "$FDAI_PG_DNS_SUFFIX" == "postgres.database.chinacloudapi.cn" ]] || fail "sovereign cloud endpoints from az cloud show"
+)
+
+echo "[test] 3. sha256 helper works without sha256sum (shasum/openssl fallback)"
+mkdir -p "$T/minbin"
+for tool in awk openssl mktemp cat; do ln -sf "$(command -v "$tool")" "$T/minbin/$tool"; done
+(
+  PATH="$T/minbin"
+  # shellcheck source=/dev/null
+  source "$LIB"
+  h="$(printf 'abc' | fdai_sha256)"
+  [[ "$h" == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" ]] || fail "openssl sha256 fallback ($h)"
+)
+
+echo "[test] 4. pg_dump major must be >= server major"
+cat > "$T/bin/pg_dump" <<'EOF'
+#!/usr/bin/env bash
+echo "pg_dump (PostgreSQL) 14.11"
+EOF
+chmod +x "$T/bin/pg_dump"
+(
+  export PATH="$T/bin:$PATH"
+  # shellcheck source=/dev/null
+  source "$LIB"
+  ! fdai_require_pg_dump_compatible 16 2>/dev/null || fail "pg_dump 14 vs server 16 must fail"
+  fdai_require_pg_dump_compatible 14 || fail "pg_dump 14 vs server 14 must pass"
+)
+
+# ---------------------------------------------------------------------------
+echo "[test] 5. deploy-console-azure.sh: PG admin password only via stdin (ARM PUT/PATCH), never argv"
+cat > "$T/bin/az" <<'EOF'
+#!/usr/bin/env bash
+echo "ARGV: $*" >> "$AZ_LOG"
+if [[ "$*" == *"--body @/dev/stdin"* ]]; then cat >> "$AZ_BODY"; echo >> "$AZ_BODY"; fi
+exit 0
+EOF
+chmod +x "$T/bin/az"
+sed -n '/^pg_arm_uri() {/,/^_DB_PREEXISTED=0/p' "$SD/deploy-console-azure.sh" | sed '$d' > "$T/pg-fns.sh"
+grep -q '^pg_arm_create() {' "$T/pg-fns.sh" || fail "could not extract pg_arm_create"
+(
+  export PATH="$T/bin:$PATH" AZ_LOG="$T/az.log" AZ_BODY="$T/az.body"
+  # shellcheck source=/dev/null
+  source "$LIB"
+  az_tags_json_for_component() { echo '{"fdai:component":"state-store"}'; }
+  # shellcheck source=/dev/null
+  source "$T/pg-fns.sh"
+  ARM_ENDPOINT="https://management.azure.com" SUB_ID="1111" PG_RG="rg" PG_SERVER="psql-x" REGION="koreacentral"
+  PG_USER="fdaiadmin" NETWORK_MODE="private-backends" DEPLOYMENT_MODE="production" PG_ENTRA_AUTH=0
+  printf '%s' "Fd-SuperSecret-123a" | pg_arm_create GeneralPurpose Standard_D2ds_v5
+  printf '%s' "Fd-Rotated-456b" | pg_arm_set_admin_password
+)
+! grep -q "SuperSecret\|Rotated" "$T/az.log" || fail "password leaked into az argv"
+grep -q '"administratorLoginPassword":"Fd-SuperSecret-123a"' "$T/az.body" || fail "create body must carry the password"
+grep -q '"administratorLoginPassword":"Fd-Rotated-456b"' "$T/az.body" || fail "patch body must carry the rotated password"
+grep -q '"publicNetworkAccess":"Disabled"' "$T/az.body" || fail "private mode must disable PG public access"
+grep -q '"mode":"ZoneRedundant"' "$T/az.body" || fail "production GP must request zone-redundant HA"
+! grep -q -- '--admin-password' "$SD/deploy-console-azure.sh" || fail "deploy script still passes --admin-password"
+grep -q -- '--allow-pg-downgrade' "$SD/deploy-console-azure.sh" || fail "production downgrade guard missing"
+
+echo "[test] 6. deploy-console-azure.sh: non-GUID deployer OID and region read failure fail closed"
+cat > "$T/bin/az" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+  "version"*) echo '{"azure-cli":"2.67.0"}' ;;
+  "account show"*) echo '{"subscription_id":"11111111-2222-3333-4444-555555555555","tenant_id":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee","user_name":"vm-identity","user_type":"servicePrincipal","assigned_identity_info":""}' ;;
+  "group show"*) echo "ERROR: (TooManyRequests) throttled. Retry-After: 0" >&2; exit 1 ;;
+  *) exit 1 ;;
+esac
+EOF
+set +e
+out="$(PATH="$T/bin:$PATH" bash "$SD/deploy-console-azure.sh" --resource-group rg-x --yes 2>&1)"; rc=$?
+set -e
+[[ "$rc" -eq 1 ]] && grep -q "FDAI_MAINTAINERS requires a GUID" <<<"$out" || fail "unresolved deployer OID must abort (rc=$rc)"
+set +e
+out="$(PATH="$T/bin:$PATH" FDAI_DEPLOYER_OID="not-a-guid" bash "$SD/deploy-console-azure.sh" --resource-group rg-x --yes 2>&1)"; rc=$?
+set -e
+[[ "$rc" -eq 2 ]] || fail "non-GUID FDAI_DEPLOYER_OID must exit 2 (rc=$rc)"
+set +e
+out="$(PATH="$T/bin:$PATH" FDAI_AZ_RETRY_ATTEMPTS=2 FDAI_AZ_RETRY_BASE_DELAY=0 FDAI_DEPLOYER_OID="22222222-3333-4444-5555-666666666666" \
+  bash "$SD/deploy-console-azure.sh" --resource-group rg-x --yes 2>&1)"; rc=$?
+set -e
+[[ "$rc" -eq 1 ]] && grep -q "refusing to fall back to a default region" <<<"$out" || fail "region read failure must abort (rc=$rc): $out"
+! grep -q 'echo koreacentral)\|echo krc)' "$SD/deploy-console-azure.sh" || fail "koreacentral/krc fallback still present"
+
+echo "[test] 7. deploy-console-azure.sh: completion marker, LAW key stdout-only, pinned agent/migrator"
+sed -n '/^emit_deploy_complete() {/,/^}/p;/^_fdai_console_url_aca() {/,/^}/p' "$SD/deploy-console-azure.sh" > "$T/marker-fns.sh"
+(
+  # shellcheck source=/dev/null
+  source "$T/marker-fns.sh"
+  RUNTIME=aca CUSTOM_DOMAIN="" CONSOLE_FQDN="ca-web.example.azurecontainerapps.io"
+  [[ "$(emit_deploy_complete "$(_fdai_console_url_aca)" aca)" == "FDAI_DEPLOY_COMPLETE url=https://ca-web.example.azurecontainerapps.io runtime=aca" ]] || fail "ACA marker"
+  [[ "$(emit_deploy_complete "" aks)" == "FDAI_DEPLOY_COMPLETE url= runtime=aks" ]] || fail "AKS marker"
+)
+[[ "$(grep -c '^ *emit_deploy_complete ' "$SD/deploy-console-azure.sh")" -eq 3 ]] || fail "marker must follow both ACA READY lines and the AKS READY line"
+! grep -q 'get-shared-keys.*2>&1' "$SD/deploy-console-azure.sh" || fail "LAW shared key must be read from stdout only"
+grep -q 'images\["lifecycle-agent"\]' "$SD/deploy-console-azure.sh" || fail "agent digest must come from the signed manifest"
+grep -q -- '--allow-unpinned-agent' "$SD/deploy-console-azure.sh" || fail "unpinned agent opt-in flag missing"
+! grep -q 'for mig_tag in "${IMAGE_TAG}" "latest"' "$SD/deploy-console-azure.sh" || fail "migrator must not fall back to :latest"
+! grep -q 'show-tags -n "$src_acr_short" --repository fdai-pg-migrator' "$SD/deploy-console-azure.sh" || fail "migrator newest-tag fallback removed"
+
+# ---------------------------------------------------------------------------
+echo "[test] 8. verify-azure-context.sh compares GUIDs case-insensitively"
+cat > "$T/bin/az" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+  *"--query tenantId"*) echo "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE" ;;
+  *"--query [id,tenantId]"*) printf '%s\n%s\n' "11111111-2222-3333-4444-55555555ABCD" "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE" ;;
+esac
+EOF
+PATH="$T/bin:$PATH" bash "$SD/verify-azure-context.sh" 11111111-2222-3333-4444-55555555abcd aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee >/dev/null \
+  || fail "mixed-case GUIDs must verify"
+if PATH="$T/bin:$PATH" bash "$SD/verify-azure-context.sh" 99999999-2222-3333-4444-55555555abcd aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee >/dev/null 2>&1; then
+  fail "different subscription must fail"
+fi
+
+# ---------------------------------------------------------------------------
+echo "[test] 9. infra-down.sh guards: ARM_SUBSCRIPTION_ID, saved destroy plan, typed confirmation, PG export offer"
+REPO="$T/repo"
+mkdir -p "$REPO/infra/envs"
+: > "$REPO/infra/envs/dev.tfvars"
+: > "$REPO/infra/envs/prod.tfvars"
+cat > "$T/bin/az" <<'EOF'
+#!/usr/bin/env bash
+echo "11111111-2222-3333-4444-555555555555"
+EOF
+cat > "$T/bin/terraform" <<'EOF'
+#!/usr/bin/env bash
+echo "TF: $*" >> "$TF_LOG"
+case "$*" in
+  *"workspace show"*) echo default ;;
+  *" plan "*) for a in "$@"; do [[ "$a" == -out=* ]] && : > "${a#-out=}"; done ;;
+  *" show -json "*) echo '{"resource_changes":[{"address":"azurerm_resource_group.main","type":"azurerm_resource_group","change":{"actions":["delete"]}},{"address":"azurerm_postgresql_flexible_server.db","type":"azurerm_postgresql_flexible_server","change":{"actions":["delete"]}}]}' ;;
+esac
+EOF
+chmod +x "$T/bin/az" "$T/bin/terraform"
+export TF_LOG="$T/tf.log"
+infra_down() {
+  set +e
+  env PATH="$T/bin:$PATH" FDAI_REPO_ROOT="$REPO" FDAI_EXPECTED_SUBSCRIPTION_ID="11111111-2222-3333-4444-555555555555" \
+    TF_VAR_postgres_admin_password=x "$@" bash "$SD/infra-down.sh" "${INFRA_ARGS[@]}" </dev/null >"$T/infra.out" 2>&1
+  INFRA_RC=$?
+  set -e
+}
+INFRA_ARGS=()
+: > "$TF_LOG"; infra_down ARM_SUBSCRIPTION_ID="99999999-2222-3333-4444-555555555555"
+[[ "$INFRA_RC" -eq 3 ]] || fail "ARM_SUBSCRIPTION_ID mismatch must exit 3 (rc=$INFRA_RC)"
+[[ ! -s "$TF_LOG" ]] || fail "terraform must not run on subscription mismatch"
+: > "$TF_LOG"; infra_down FDAI_INFRA_DOWN_PG_BACKUP=skip
+[[ "$INFRA_RC" -eq 6 ]] || fail "non-interactive run without typed confirmation must exit 6 (rc=$INFRA_RC)"
+! grep -q " apply " "$TF_LOG" || fail "apply must not run without confirmation"
+: > "$TF_LOG"; infra_down FDAI_INFRA_DOWN_CONFIRM=destroy-fdai
+[[ "$INFRA_RC" -eq 6 ]] && grep -q "FDAI_INFRA_DOWN_PG_BACKUP" "$T/infra.out" || fail "PG in plan requires an export decision (rc=$INFRA_RC)"
+INFRA_ARGS=(--var-file "$REPO/infra/envs/prod.tfvars")
+: > "$TF_LOG"; infra_down FDAI_INFRA_DOWN_CONFIRM=destroy-fdai FDAI_INFRA_DOWN_PG_BACKUP=skip ARM_SUBSCRIPTION_ID="11111111-2222-3333-4444-555555555555"
+[[ "$INFRA_RC" -eq 0 ]] || { cat "$T/infra.out" >&2; fail "confirmed destroy (rc=$INFRA_RC)"; }
+grep -q "plan -destroy .*-var-file=$REPO/infra/envs/prod.tfvars" "$TF_LOG" || fail "--var-file must select the tfvars"
+grep -q "apply -input=false .*destroy.tfplan" "$TF_LOG" || fail "must apply the reviewed saved plan"
+! grep -q "auto-approve" "$TF_LOG" || fail "no blanket -auto-approve"
+grep -q "plan destroys 2 resource(s)" "$T/infra.out" || fail "destroy count summary"
+
+echo "[test] PASS: all lib/az-common, deploy hardening, verify-azure-context, and infra-down checks passed."

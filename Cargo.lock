@@ -852,6 +852,7 @@ dependencies = [
  "fdai-hub",
  "fdai-ports",
  "fdai-release-hub",
+ "rustls",
  "serde",
  "serde_json",
  "tokio",
@@ -1072,6 +1073,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "tower-service",
 ]
 
 [[package]]

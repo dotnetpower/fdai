@@ -232,14 +232,16 @@ test("installation readiness, recovery timeline, configuration tab, commands, au
     page.getByText("Stored revision metadata (signature provenance: not recorded)"),
   ).toBeVisible();
 
-  // Navigate to Commands and lift the suppression using the one-click confirmation helper.
+  // Navigate to Commands and lift the suppression by typing the exact confirmation phrase.
   await page.getByRole("link", { name: "Manage on Commands", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Lifecycle commands" })).toBeVisible();
   await page.getByLabel("Command action", { exact: true }).selectOption("lift");
   await page.getByLabel("Command installation", { exact: true }).selectOption(installationId);
   await page.getByLabel("Suppression scope", { exact: true }).fill("entity:core");
   await page.getByLabel("Reason code", { exact: true }).fill("verified_recovery");
-  await page.getByRole("button", { name: "Fill reviewed confirmation" }).click();
+  await page
+    .getByLabel("Exact confirmation", { exact: true })
+    .fill(`lift suppression ${installationId} entity:core`);
   await page.getByRole("button", { name: "Lift suppression" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Active suppression lifted" })).toBeVisible();
   expect(writes).toEqual([
@@ -248,7 +250,8 @@ test("installation readiness, recovery timeline, configuration tab, commands, au
       body: {
         scope: "entity:core",
         reason: "verified_recovery",
-        confirmation: `lift suppression ${installationId} entity:core`,
+        // The Hub wire contract binds the command to the installation id.
+        confirmation: installationId,
       },
     },
   ]);
@@ -925,7 +928,8 @@ test("confirmations, bundle import, and break-glass commands verify exact digest
   await page.goto("https://hub.test/confirmations");
   await expect(page.getByRole("heading", { name: "Confirmations" })).toBeVisible();
   await expect(page.getByText(planDigest, { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Fill reviewed confirmation" }).click();
+  await expect(page.getByRole("button", { name: "Fill reviewed confirmation" })).toHaveCount(0);
+  await page.getByLabel("Exact confirmation phrase").fill(installationId);
   await page.getByRole("button", { name: "Confirm replacement" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Recorded confirmed decision" })).toBeVisible();
   expect(decisions).toHaveLength(1);
@@ -963,7 +967,11 @@ test("confirmations, bundle import, and break-glass commands verify exact digest
   await page.getByLabel("Command action", { exact: true }).selectOption("break-glass");
   await page.getByLabel("Command installation", { exact: true }).selectOption(installationId);
   await page.getByLabel("Reason code", { exact: true }).fill("emergency_scale_out");
-  await page.getByRole("button", { name: "Fill reviewed confirmation" }).click();
+  await page.getByLabel("maintenance-window").check();
+  await page.getByLabel("suppression-window").check();
+  await page
+    .getByLabel("Exact confirmation", { exact: true })
+    .fill(`command break-glass ${installationId} installation bypass maintenance-window,suppression-window for 2h`);
   await page.getByRole("button", { name: "Issue break-glass command" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Issued expiring break-glass command" })).toBeVisible();
   await expect(

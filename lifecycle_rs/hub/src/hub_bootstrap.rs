@@ -16,7 +16,7 @@ use crate::hub_bootstrap_exec::{
     prepare_lifecycle_hub_exec_spec, probe_active_azure_accounts,
     probe_active_azure_accounts_with_preference, probe_local_toolchain,
     probe_workstation_azure_accounts, resolve_failed_stage, run_az_login_interactive,
-    run_az_login_managed_identity, run_exec_spec_streaming, run_exec_spec_with_serial,
+    run_az_login_managed_identity, run_exec_spec_with_serial,
     stages_before, sync_hub_entra_from_account, validate_managed_identity_id,
     validate_resume_stage, write_ephemeral_stencil_profile_guard, BootstrapExecTarget,
     BootstrapExecutionRecord, LifecycleHubExecTarget, StageProgressEvent,
@@ -375,6 +375,12 @@ struct BootstrapSessionState {
     handoff_verification: Option<HandoffVerificationResult>,
     retained_plan: Option<resume::RetainedExecutionPlan>,
     execution: Option<BootstrapExecutionRecord>,
+    /// Phase-2 Entra bind job (own record; never replaces the deploy `execution`).
+    bind_execution: Option<BootstrapExecutionRecord>,
+    /// Subscription explicitly requested for the plan (overrides the CLI default account).
+    requested_subscription_id: Option<String>,
+    /// Dedicated random salt for support-log pseudonyms (never the CSRF token).
+    support_log_salt: String,
     restored_checkpoint: Option<checkpoint::RestoredCheckpointMeta>,
     session_generation: u64,
 }
@@ -382,7 +388,39 @@ struct BootstrapSessionState {
 impl BootstrapSessionState {
     fn is_busy(&self) -> bool {
         self.phase == "working"
-            || self.execution.as_ref().is_some_and(|e| e.status == "running")
+            || self
+                .execution
+                .as_ref()
+                .is_some_and(|e| matches!(e.status.as_str(), "running" | "still_running"))
+            || self.bind_execution.as_ref().is_some_and(|e| e.status == "running")
+    }
+
+    /// Subscription requested for the retained plan or the pending configuration, if any.
+    fn requested_or_plan_subscription(&self) -> Option<String> {
+        self.retained_plan
+            .as_ref()
+            .and_then(|p| p.subscription_id.clone())
+            .or_else(|| self.requested_subscription_id.clone())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    }
+
+    /// Subscription every probe / handoff / bind must target: plan or requested subscription,
+    /// else the active Azure CLI account. Name is resolved from known accounts when possible.
+    fn target_subscription(&self) -> (Option<String>, Option<String>) {
+        let (active_id, active_name) = self.active_subscription();
+        let Some(requested) = self.requested_or_plan_subscription() else {
+            return (active_id, active_name);
+        };
+        let name = self.accounts.iter().find_map(|a| {
+            let id = a.get("id").and_then(Value::as_str)?;
+            if id.eq_ignore_ascii_case(&requested) {
+                a.get("name").and_then(Value::as_str).map(str::to_string)
+            } else {
+                None
+            }
+        });
+        (Some(requested), name)
     }
 
     fn bump_generation(&mut self) -> u64 {
@@ -578,6 +616,9 @@ fn new_bootstrap_session(defaults: BootstrapDefaults) -> BootstrapSessionState {
         handoff_verification: None,
         retained_plan: None,
         execution: None,
+        bind_execution: None,
+        requested_subscription_id: None,
+        support_log_salt: generate_hex_random(32),
         restored_checkpoint: None,
         session_generation: 1,
     }
@@ -812,233 +853,7 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
     }
 
     if action == "accounts" || action == "login" {
-        let req_tenant = payload.get("tenant_id").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(String::from);
-        let use_dc = payload.get("use_device_code").and_then(Value::as_bool).unwrap_or(false);
-        let use_mi = payload.get("use_managed_identity").and_then(Value::as_bool).unwrap_or(false);
-        let mi_id_raw = payload.get("managed_identity_id").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
-        let mi_id = if use_mi {
-            match mi_id_raw {
-                Some(raw) => match validate_managed_identity_id(raw) {
-                    Ok(v) if !v.is_empty() => Some(v),
-                    Ok(_) => None,
-                    Err(code) => return json_resp(StatusCode::BAD_REQUEST, &json!({"error": code})),
-                },
-                None => None,
-            }
-        } else {
-            None
-        };
-        let (already_signed_in, busy) = ctx
-            .session
-            .read()
-            .map(|g| (!g.accounts.is_empty(), g.is_busy()))
-            .unwrap_or((false, false));
-        if action == "login" && busy {
-            return json_resp(
-                StatusCode::CONFLICT,
-                &json!({"error": "execution_already_running"}),
-            );
-        }
-        if action == "login" && use_mi {
-            return diagnostics::handle_managed_identity_login_action(&ctx, mi_id, req_tenant).await;
-        }
-        let active_entra = ctx.hub.entra_session.read().ok().and_then(|g| g.clone());
-        let pref_user = if action == "accounts" { None } else { active_entra.as_ref().map(|e| e.principal.as_str()) };
-        let pref_tid = if action == "accounts" { req_tenant.as_deref() } else { req_tenant.as_deref().or_else(|| active_entra.as_ref().map(|e| e.tenant_id.as_str())) };
-        let force_interactive = action == "login" && (use_dc || req_tenant.is_some() || already_signed_in);
-        let probed = if force_interactive {
-            Vec::new()
-        } else {
-            probe_active_azure_accounts_with_preference(pref_user, pref_tid).await
-        };
-        if action == "login" && (force_interactive || probed.is_empty()) {
-            let Ok(mut guard) = ctx.session.write() else { return json_resp(StatusCode::SERVICE_UNAVAILABLE, &json!({"error": "bootstrap_state_unavailable"})); };
-            if guard.is_busy() {
-                return json_resp(StatusCode::CONFLICT, &json!({"error": "execution_already_running"}));
-            }
-            let restore_phase = if matches!(guard.phase.as_str(), "failed" | "blocked" | "interrupted") {
-                guard.phase.clone()
-            } else {
-                String::from("idle")
-            };
-            let task_id = ctx.next_task_id();
-            let login_gen = guard.bump_generation();
-            guard.phase = String::from("working");
-            guard.action = Some(String::from("login"));
-            guard.error_code = None;
-            let start_msg = String::from(if use_dc { "Starting Azure CLI device-code sign-in. Complete authentication in your browser." } else { "Opening Azure CLI sign-in on this workstation..." });
-            guard.message = start_msg.clone();
-            guard.push_log("info", "login", &start_msg);
-            let resp_val = render_status_payload(&guard, &ctx.hub);
-            let ctx_bg = Arc::clone(&ctx);
-            let tenant_bg = req_tenant.clone();
-            let handle = tokio::spawn(async move {
-                let ctx_dc = Arc::clone(&ctx_bg);
-                let res = run_az_login_interactive(tenant_bg.as_deref(), use_dc, move |dc_msg| {
-                    if let Ok(mut s) = ctx_dc.session.write() {
-                        if s.session_generation == login_gen && s.phase == "working" {
-                            s.message = dc_msg.clone();
-                            s.push_log("info", "login", &dc_msg);
-                        }
-                    }
-                }).await;
-                let refreshed = probe_active_azure_accounts_with_preference(None, tenant_bg.as_deref()).await;
-                if let Some(first) = refreshed.first() { sync_hub_entra_from_account(&ctx_bg.hub, first); }
-                let (target_rg, rt, db, net) = ctx_bg
-                    .session
-                    .read()
-                    .ok()
-                    .map(|s| {
-                        let sub_opt = refreshed
-                            .first()
-                            .and_then(|a| a.get("id"))
-                            .and_then(Value::as_str);
-                        let sel = BootstrapMatrixSelection {
-                            runtime_platform: s.runtime_platform.clone(),
-                            database_placement: s.database_placement.clone(),
-                            deployment_mode: s.deployment_mode.clone(),
-                            region: s.region.clone(),
-                        };
-                        let planned = resolve_planned_resources_with_network(
-                            &sel,
-                            sub_opt,
-                            s.resource_group.as_deref(),
-                            s.vnet_name.as_deref(),
-                            s.vnet_cidr.as_deref(),
-                            &s.network_access_mode,
-                            &s.naming,
-                        );
-                        let rg = planned
-                            .iter()
-                            .find(|r| r.key == "resource_group")
-                            .map(|r| r.name.clone())
-                            .or_else(|| s.resource_group.clone());
-                        (
-                            rg,
-                            s.runtime_platform.clone(),
-                            s.database_placement.clone(),
-                            s.network_access_mode.clone(),
-                        )
-                    })
-                    .unwrap_or_else(|| {
-                        (
-                            None,
-                            String::from("container-apps"),
-                            String::from("postgres-flex"),
-                            String::from("private-backends"),
-                        )
-                    });
-                let perm_probe = if let Some(first) = refreshed.first() {
-                    let sub_id = first.get("id").and_then(Value::as_str).unwrap_or("");
-                    let user_key = account_identity_key(first);
-                    probe_azure_bootstrap_permissions_for_target(
-                        sub_id,
-                        user_key.as_deref(),
-                        target_rg.as_deref(),
-                        &rt,
-                        &db,
-                        &net,
-                    )
-                    .await
-                } else {
-                    None
-                };
-                if let Ok(mut s) = ctx_bg.session.write() {
-                    if s.session_generation == login_gen && s.phase == "working" && s.action.as_deref() == Some("login") {
-                        s.accounts = refreshed;
-                        s.synced_from_entra = false;
-                        s.permissions_probe = perm_probe;
-                        s.phase = restore_phase;
-                        match res {
-                            Ok(_) if !s.accounts.is_empty() => { s.error_code = None; s.message = String::from("Signed in. Review the active subscription and choose AKS or ACA."); s.push_log("info", "login", "Azure CLI sign-in succeeded and subscription refreshed."); }
-                            Ok(_) => { s.message = String::from("Signed in, but no enabled Azure subscription was returned. Refresh after selecting a subscription."); s.push_log("warn", "login", "Azure sign-in completed with 0 subscriptions."); }
-                            Err(err) => { let err_msg = format!("Azure sign-in did not complete ({err}). Run `az login` in a local terminal and refresh."); s.error_code = Some(String::from("azure_login_failed")); s.message = err_msg.clone(); s.push_log("error", "login", &err_msg); }
-                        }
-                    }
-                }
-                ctx_bg.clear_active_task_if_matches(task_id);
-            });
-            ctx.set_active_task(task_id, handle);
-            drop(guard);
-            return json_resp(StatusCode::OK, &resp_val);
-        }
-        if let Some(first) = probed.first() { sync_hub_entra_from_account(&ctx.hub, first); }
-        let (target_rg, rt, db, net) = ctx
-            .session
-            .read()
-            .ok()
-            .map(|s| {
-                let sub_opt = probed
-                    .first()
-                    .and_then(|a| a.get("id"))
-                    .and_then(Value::as_str);
-                let sel = BootstrapMatrixSelection {
-                    runtime_platform: s.runtime_platform.clone(),
-                    database_placement: s.database_placement.clone(),
-                    deployment_mode: s.deployment_mode.clone(),
-                    region: s.region.clone(),
-                };
-                let planned = resolve_planned_resources_with_network(
-                    &sel,
-                    sub_opt,
-                    s.resource_group.as_deref(),
-                    s.vnet_name.as_deref(),
-                    s.vnet_cidr.as_deref(),
-                    &s.network_access_mode,
-                    &s.naming,
-                );
-                let rg = planned
-                    .iter()
-                    .find(|r| r.key == "resource_group")
-                    .map(|r| r.name.clone())
-                    .or_else(|| s.resource_group.clone());
-                (
-                    rg,
-                    s.runtime_platform.clone(),
-                    s.database_placement.clone(),
-                    s.network_access_mode.clone(),
-                )
-            })
-            .unwrap_or_else(|| {
-                (
-                    None,
-                    String::from("container-apps"),
-                    String::from("postgres-flex"),
-                    String::from("private-backends"),
-                )
-            });
-        let perm_probe = if let Some(first) = probed.first() {
-            let sub_id = first.get("id").and_then(Value::as_str).unwrap_or("");
-            let user_key = account_identity_key(first);
-            probe_azure_bootstrap_permissions_for_target(
-                sub_id,
-                user_key.as_deref(),
-                target_rg.as_deref(),
-                &rt,
-                &db,
-                &net,
-            )
-            .await
-        } else {
-            None
-        };
-        let Ok(mut guard) = ctx.session.write() else { return json_resp(StatusCode::SERVICE_UNAVAILABLE, &json!({"error": "bootstrap_state_unavailable"})); };
-        if action == "login" && guard.is_busy() {
-            return json_resp(StatusCode::CONFLICT, &json!({"error": "execution_already_running"}));
-        }
-        guard.accounts = probed;
-        guard.synced_from_entra = false;
-        guard.permissions_probe = perm_probe;
-        if action == "login" || guard.phase == "idle" {
-            guard.action = Some(action.to_string());
-            guard.error_code = None;
-            guard.message = if guard.accounts.is_empty() { String::from("No active Azure CLI subscription detected locally. Run `az login` and refresh.") }
-                else if action == "login" { guard.push_log("info", "login", "Synced active Azure subscription with Lifecycle Hub session."); String::from("Signed in. Review the active subscription and choose AKS or ACA.") }
-                else { guard.push_log("info", "accounts", "Refreshed active read-only Azure CLI subscription."); String::from("Active Azure subscription refreshed.") };
-        } else {
-            guard.push_log("info", "accounts", "Refreshed active read-only Azure CLI subscription.");
-        }
-        return json_resp(StatusCode::OK, &render_status_payload(&guard, &ctx.hub));
+        return accounts::handle_accounts_or_login_action(&ctx, action, &payload).await;
     }
 
     if action == "verify_handoff" {
@@ -1083,6 +898,16 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
         return resp;
     }
 
+    if action == "kill_orphan" {
+        let (resp, ckpt_op) = {
+            let Ok(guard) = ctx.session.write() else {
+                return json_resp(StatusCode::SERVICE_UNAVAILABLE, &json!({"error": "bootstrap_state_unavailable"}));
+            };
+            stop::handle_kill_orphan_action(&ctx, guard)
+        };
+        ckpt_op.execute(&ctx).await;
+        return resp;
+    }
     if matches!(action, "reset" | "cancel") {
         let (resp, ckpt_op) = {
             let Ok(guard) = ctx.session.write() else {
@@ -1093,6 +918,26 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
         ckpt_op.execute(&ctx).await;
         return resp;
     }
+
+    let prefetched_tenant = match payload.get("subscription_id").and_then(Value::as_str) {
+        Some(raw) if matches!(action, "configure" | "install") => {
+            match validate_azure_subscription_id(raw) {
+                Ok(sub) if !sub.is_empty() => {
+                    let known = ctx
+                        .session
+                        .read()
+                        .ok()
+                        .and_then(|g| accounts::tenant_from_accounts(&g.accounts, &sub));
+                    match known {
+                        Some(t) => Some((sub, t)),
+                        None => accounts::lookup_subscription_tenant(&sub).await.map(|t| (sub, t)),
+                    }
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    };
 
     let Ok(mut guard) = ctx.session.write() else {
         return json_resp(StatusCode::SERVICE_UNAVAILABLE, &json!({"error": "bootstrap_state_unavailable"}));
@@ -1317,21 +1162,21 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
             next.region = sel.region.clone();
             next.action = Some(action.to_string());
             let (active_sub_id, active_sub_name) = next.active_subscription();
-            let requested_sub_id = match payload.get("subscription_id") {
-                Some(val) if val.is_null() => None,
+            match payload.get("subscription_id") {
+                Some(val) if val.is_null() => next.requested_subscription_id = None,
                 Some(val) => {
                     let Some(raw_sub) = val.as_str() else {
                         return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": "invalid_subscription_id"}));
                     };
                     match validate_azure_subscription_id(raw_sub) {
-                        Ok(valid) if !valid.is_empty() => Some(valid),
-                        Ok(_) => None,
+                        Ok(valid) if !valid.is_empty() => next.requested_subscription_id = Some(valid),
+                        Ok(_) => next.requested_subscription_id = None,
                         Err(code) => { return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code})); }
                     }
                 }
-                None => None,
-            };
-            let effective_sub_id = requested_sub_id.or(active_sub_id);
+                None => {}
+            }
+            let effective_sub_id = next.requested_subscription_id.clone().or(active_sub_id);
             let effective_sub_name = effective_sub_id
                 .as_deref()
                 .and_then(|sid| {
@@ -1409,7 +1254,10 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
             next.push_log("info", action, &log_msg);
             let cfg_matrix_key = format!("{}|{}|{}", sel.runtime_platform, sel.database_placement, next.network_access_mode);
             if next.permissions_probe.as_ref().is_some_and(|p| {
-                p.probed_matrix_key.as_deref() != Some(cfg_matrix_key.as_str())
+                effective_sub_id
+                    .as_deref()
+                    .is_some_and(|sid| !p.subscription_id.eq_ignore_ascii_case(sid))
+                    || p.probed_matrix_key.as_deref() != Some(cfg_matrix_key.as_str())
                     || (p.permission_scope.as_deref() != Some("subscription")
                         && p.probed_resource_group.as_deref() != Some(effective_rg.as_str()))
             }) {
@@ -1481,12 +1329,36 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                 }
                 let stencil_hash = next.stencil_profile_json.as_deref().map(|s| sha256_hex(s.as_bytes())).unwrap_or_else(|| String::from("none"));
                 let effective_tenant_id = effective_sub_id.as_deref().and_then(|id| {
-                    next.accounts.iter()
-                        .find(|account| account.get("subscription_id").and_then(Value::as_str) == Some(id))
-                        .and_then(|account| account.get("tenant_id").and_then(Value::as_str))
-                        .map(str::to_owned)
+                    accounts::tenant_from_accounts(&next.accounts, id).or_else(|| {
+                        prefetched_tenant
+                            .as_ref()
+                            .filter(|(sub, _)| sub.eq_ignore_ascii_case(id))
+                            .map(|(_, t)| t.clone())
+                    })
                 });
                 let planned_digest_part = planned_resources_digest_input(&planned_resources);
+                let policy_argv_overrides = if is_hub_target {
+                    Vec::new()
+                } else {
+                    crate::hub_bootstrap_policy_inspector::policy_inspection_argv_overrides(
+                        &sel.runtime_platform,
+                        &sel.database_placement,
+                        next.permissions_probe.as_ref().and_then(|p| p.policy_inspection.as_ref()),
+                    )
+                };
+                if !policy_argv_overrides.is_empty() {
+                    let insert_at = details.len().saturating_sub(1);
+                    details.insert(
+                        insert_at,
+                        format!("Azure Policy-derived deploy options: {}", policy_argv_overrides.join(" ")),
+                    );
+                    if let Some(last) = details.last_mut() {
+                        if last.starts_with("Equivalent CLI:") {
+                            last.push(' ');
+                            last.push_str(&policy_argv_overrides.join(" "));
+                        }
+                    }
+                }
                 let digest_input = format!(
                     "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
                     next.install_target,
@@ -1519,11 +1391,12 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     next.console_allowed_cidrs.as_deref().unwrap_or(""),
                     next.console_owner_id.as_deref().unwrap_or(""),
                     format!(
-                        "{}|{}|{}|{}",
+                        "{}|{}|{}|{}|{}",
                         next.naming.digest_fragment(),
                         planned_digest_part,
                         next.console_entra_app_id.as_deref().unwrap_or(""),
-                        crate::hub_bootstrap_tags::resource_tags_digest_fragment(&effective_tags)
+                        crate::hub_bootstrap_tags::resource_tags_digest_fragment(&effective_tags),
+                        policy_argv_overrides.join(" ")
                     )
                 );
                 let digest = format!("sha256:{}", sha256_hex(digest_input.as_bytes()));
@@ -1598,6 +1471,7 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     "fixed_resources": fixed_azure_resources_with_network(&sel, &next.network_access_mode),
                     "network_whitelist": diagnostics::build_session_network_whitelist(&next, &ctx.hub, &sel, &effective_rg, effective_vnet_name.as_deref(), &effective_hub_app_name, &planned_resources, false),
                     "target": review_target,
+                    "policy_argv_overrides": policy_argv_overrides,
                 }));
                 let plan_log = format!(
                     "Prepared plan ({}: {} + {}, mode={}, region={}, net={}).",
@@ -1714,8 +1588,13 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
         let decision_runtime = rev_str("runtime_platform").unwrap_or_else(|| guard.runtime_platform.clone());
         let decision_db = rev_str("database_placement").unwrap_or_else(|| guard.database_placement.clone());
         let decision_region = rev_str("region").unwrap_or_else(|| guard.region.clone());
-        let (active_sub_id, _) = guard.active_subscription();
+        let (active_sub_id, _) = guard.target_subscription();
         let decision_sub_id = rev_str("subscription_id").or(active_sub_id);
+        let decision_policy_overrides: Vec<String> = review
+            .get("policy_argv_overrides")
+            .and_then(Value::as_array)
+            .map(|arr| arr.iter().filter_map(Value::as_str).map(str::to_string).collect())
+            .unwrap_or_default();
         let decision_rg = rev_str("resource_group").unwrap_or_else(|| {
             guard.effective_resource_group_for(&decision_runtime, &decision_region, decision_sub_id.as_deref()).0
         });
@@ -1814,6 +1693,11 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
             hub_entra_operator_ids: hub_fields.entra_oids,
             hub_entra_inline: hub_fields.entra_inline,
             live_apply_requested,
+            policy_argv_overrides: Some(
+                crate::hub_bootstrap_policy_inspector::sanitize_policy_argv_overrides(
+                    &decision_policy_overrides,
+                ),
+            ),
         };
         record_bootstrap_audit(&ctx.hub, "bootstrap_plan_approved", &decision_rev_id);
         resume::launch_retained_execution(&ctx, guard, plan, "install", None, Vec::new(), enrollment)
@@ -1834,6 +1718,14 @@ mod checkpoint;
 mod resume;
 #[path = "hub_bootstrap_support_log.rs"]
 mod support_log;
+#[path = "hub_bootstrap_accounts.rs"]
+mod accounts;
+#[path = "hub_bootstrap_lease.rs"]
+mod lease;
+#[path = "hub_bootstrap_stop.rs"]
+mod stop;
+#[path = "hub_bootstrap_finalize.rs"]
+mod finalize;
 
 pub fn build_bootstrap_routes_with_defaults(
     hub: Arc<LifecycleHubState>,
@@ -1862,6 +1754,7 @@ fn build_bootstrap_routes_inner(
     defaults: BootstrapDefaults,
     #[cfg(test)] test_script_override: Option<(std::path::PathBuf, bool)>,
 ) -> Router<Arc<LifecycleHubState>> {
+    stop::install_shutdown_signal_handler();
     let checkpoint_path = checkpoint::resolve_checkpoint_path(&hub);
     let mut initial_session = new_bootstrap_session(defaults);
     checkpoint::hydrate_from_disk_if_present(&mut initial_session, checkpoint_path.as_deref());
@@ -1901,3 +1794,6 @@ pub fn build_bootstrap_routes(hub: Arc<LifecycleHubState>) -> Router<Arc<Lifecyc
 #[cfg(test)]
 #[path = "hub_bootstrap_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "hub_bootstrap_remediation_tests.rs"]
+mod remediation_tests;

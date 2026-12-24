@@ -1,3 +1,4 @@
+import { persistTheme, resolveInitialTheme } from "./theme";
 import {
   BrowserAuthError, InteractionRequiredAuthError, PublicClientApplication,
   type AccountInfo,
@@ -215,27 +216,14 @@ function writeAuthLocale(next: "en" | "ko"): void {
 }
 
 function readAuthTheme(): "light" | "dark" {
-  try {
-    const saved = localStorage.getItem("fdai-hub-theme");
-    if (saved === "dark" || saved === "light") return saved;
-  } catch {
-    // Ignore storage access errors
-  }
-  if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
-    return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-  }
-  return "light";
+  return resolveInitialTheme();
 }
 
 function applyAuthTheme(next: "light" | "dark"): void {
   if (typeof document !== "undefined") {
     document.documentElement.dataset.theme = next;
   }
-  try {
-    localStorage.setItem("fdai-hub-theme", next);
-  } catch {
-    // Ignore storage access errors
-  }
+  persistTheme(next);
 }
 
 function createMicrosoftLogoSvg(): SVGSVGElement {

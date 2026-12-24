@@ -42,6 +42,9 @@ pub(super) struct RetainedExecutionPlan {
     pub hub_entra_operator_ids: Option<String>,
     pub hub_entra_inline: bool,
     pub live_apply_requested: bool,
+    /// Policy-derived deploy argv frozen at review/approval (`None` = legacy checkpoint).
+    #[serde(default)]
+    pub policy_argv_overrides: Option<Vec<String>>,
 }
 
 impl Default for RetainedExecutionPlan {
@@ -82,6 +85,7 @@ impl Default for RetainedExecutionPlan {
             hub_entra_operator_ids: None,
             hub_entra_inline: false,
             live_apply_requested: false,
+            policy_argv_overrides: None,
         }
     }
 }
@@ -126,62 +130,38 @@ pub(super) fn handle_reset_or_cancel_action(
                 CheckpointIoOp::None,
             );
         }
+        if stop::live_orphan_child(&guard).is_some() {
+            return stop::handle_kill_orphan_action(ctx, guard);
+        }
         ctx.abort_active_task();
         guard.bump_generation();
-        if let Some(ref mut exec) = guard.execution {
-            if exec.status == "running" {
-                exec.status = String::from("cancelled");
-                exec.finished_at = Some(format_unix_rfc3339(now_unix_secs()));
-                exec.error_code = Some(String::from("operator_cancelled"));
-                let failed_st = resolve_failed_stage(
-                    &exec.install_target,
-                    exec.current_stage.as_deref(),
-                    &exec.completed_stages,
-                    &exec.skipped_stages,
-                    exec.resume_from_stage.as_deref(),
-                    &exec.log_tail,
-                );
-                if let Some(ref st_id) = failed_st {
-                    for t in &mut exec.stage_timings {
-                        if t.id == *st_id {
-                            t.status = String::from("blocked");
-                            t.finished_at = exec.finished_at.clone();
-                        } else if t.status == "active" {
-                            t.status = String::from("pending");
-                            t.started_at = None;
-                            t.finished_at = None;
-                        }
-                    }
-                } else {
-                    for t in &mut exec.stage_timings {
-                        if t.status == "active" {
-                            t.status = String::from("pending");
-                            t.started_at = None;
-                            t.finished_at = None;
-                        }
-                    }
-                }
-                exec.current_stage = None;
-                exec.failed_stage = failed_st;
-            }
-        }
+        let in_flight = stop::mark_execution_stopped(&mut guard, "cancelled", "operator_cancelled");
         guard.phase = String::from("interrupted");
         guard.action = Some(String::from("cancel"));
         guard.message = String::from("Bootstrap execution cancelled by operator.");
         guard.push_log("warn", "cancel", "Bootstrap execution cancelled by operator.");
         record_bootstrap_audit(&ctx.hub, "bootstrap_exec_cancelled", "operator_cancelled");
         let ckpt_snap = checkpoint::snapshot_for_persist(&guard, ctx.checkpoint_path.as_deref());
-        let resp_val = render_status_payload(&guard, &ctx.hub);
+        let mut resp_val = render_status_payload(&guard, &ctx.hub);
+        resp_val["stop_summary"] =
+            stop::stop_summary_json(&guard, in_flight.as_deref(), "operator_cancelled");
         return (
             json_resp(StatusCode::OK, &resp_val),
             CheckpointIoOp::Persist(ckpt_snap),
         );
     }
 
+    if let Some(info) = stop::live_orphan_child(&guard) {
+        return (
+            json_resp(StatusCode::CONFLICT, &stop::orphan_running_error(&info)),
+            CheckpointIoOp::None,
+        );
+    }
     ctx.abort_active_task();
     guard.bump_generation();
     guard.phase = String::from("idle");
     guard.action = None;
+    guard.bind_execution = None;
     guard.request_id = None;
     guard.error_code = None;
     guard.console_url = None;
@@ -208,6 +188,38 @@ pub(super) fn handle_resume_action(
     mut guard: std::sync::RwLockWriteGuard<'_, BootstrapSessionState>,
     payload: &serde_json::Map<String, Value>,
 ) -> (Response, CheckpointIoOp) {
+    if let Some(holder) = ctx.checkpoint_path.as_deref().and_then(lease::foreign_live_lease) {
+        return (
+            json_resp(StatusCode::CONFLICT, &lease::busy_error_json(&holder)),
+            CheckpointIoOp::None,
+        );
+    }
+    stop::settle_finished_orphan(&mut guard);
+    if let Some(info) = stop::live_orphan_child(&guard) {
+        return (
+            json_resp(StatusCode::CONFLICT, &stop::orphan_running_error(&info)),
+            CheckpointIoOp::None,
+        );
+    }
+    if guard.error_code.as_deref() == Some(always_on::BIND_FAILED_ERROR)
+        && guard
+            .bind_execution
+            .as_ref()
+            .is_some_and(|b| b.status == "failed")
+    {
+        return (
+            json_resp(
+                StatusCode::CONFLICT,
+                &json!({
+                    "error": "bind_failure_not_resumable",
+                    "actions": ["bind_hub_entra"],
+                    "message": "The Phase-2 Entra bind failed on its own job; the Hub deployment is unchanged. Fix the bind cause and run Bind Entra again instead of resuming the deploy plan.",
+                    "message_ko": "Phase-2 Entra 바인딩이 별도 작업에서 실패했으며 Hub 배포는 변경되지 않았습니다. 배포 계획을 재개하지 말고 원인을 해결한 뒤 'Entra 바인딩'을 다시 실행하세요.",
+                }),
+            ),
+            CheckpointIoOp::None,
+        );
+    }
     if guard.is_busy() {
         return (
             json_resp(
@@ -406,7 +418,7 @@ pub(super) fn handle_resume_action(
             .filter(|s| !s.is_empty())
         {
             if !prev_exec.dry_run
-                && !prior_completed.is_empty()
+                && !combined_done.is_empty()
                 && !raw_region.eq_ignore_ascii_case(&plan.region)
             {
                 return (
@@ -457,7 +469,7 @@ pub(super) fn handle_resume_action(
                 Ok(valid_net) => {
                     if valid_net != plan.network_access_mode {
                         if !prev_exec.dry_run
-                            && prior_completed.iter().any(|s| {
+                            && combined_done.iter().any(|s| {
                                 matches!(s.as_str(), "acr_images" | "database" | "runtime_infra")
                             })
                         {
@@ -662,7 +674,7 @@ fn advance_to_next_pending_stage(
     }
 }
 
-fn apply_stage_progress_event(
+pub(super) fn apply_stage_progress_event(
     s: &mut BootstrapSessionState,
     job_id: &str,
     event: StageProgressEvent,
@@ -884,12 +896,18 @@ pub(super) fn launch_retained_execution(
         .cloned();
     let exec_spec_res = exec_spec_res.and_then(|mut spec| {
         if plan.install_target != "lifecycle-hub" {
-            crate::hub_bootstrap_policy_inspector::apply_policy_inspection_argv_overrides(
-                &mut spec.argv,
-                &plan.runtime_platform,
-                &plan.database_placement,
-                policy_inspection_opt.as_ref(),
-            );
+            match plan.policy_argv_overrides.as_deref() {
+                Some(frozen) => crate::hub_bootstrap_policy_inspector::append_policy_argv_overrides(
+                    &mut spec.argv,
+                    frozen,
+                ),
+                None => crate::hub_bootstrap_policy_inspector::apply_policy_inspection_argv_overrides(
+                    &mut spec.argv,
+                    &plan.runtime_platform,
+                    &plan.database_placement,
+                    policy_inspection_opt.as_ref(),
+                ),
+            }
         }
         #[cfg(test)]
         if let Some((ref override_path, force_live)) = ctx.test_script_override {
@@ -907,6 +925,26 @@ pub(super) fn launch_retained_execution(
         }
         Ok(spec)
     });
+
+    let lease_res = match (exec_spec_res.as_ref(), ctx.checkpoint_path.as_deref()) {
+        (Ok(spec), Some(path)) if !spec.dry_run => lease::acquire(path, &job_id).map(Some),
+        _ => Ok(None),
+    };
+    let lease_guard = match lease_res {
+        Ok(g) => g,
+        Err(holder) => {
+            drop(ephemeral_stencil_guard);
+            guard.phase = String::from("blocked");
+            guard.error_code = Some(String::from("bootstrap_checkpoint_locked"));
+            let body = lease::busy_error_json(&holder);
+            guard.message = body["message"].as_str().unwrap_or_default().to_string();
+            let msg = guard.message.clone();
+            guard.push_log("error", "execute", &msg);
+            let mut payload = render_status_payload(&guard, &ctx.hub);
+            payload["lease"] = body["lease"].clone();
+            return (json_resp(StatusCode::CONFLICT, &payload), CheckpointIoOp::None);
+        }
+    };
 
     match exec_spec_res {
         Ok(mut spec) => {
@@ -987,6 +1025,9 @@ pub(super) fn launch_retained_execution(
                 failed_stage: None,
                 resume_from_stage: resume_from_stage.clone(),
                 stage_timings: initial_stage_timings,
+                job_kind: String::from("deploy"),
+                child_process: None,
+                notes: Vec::new(),
             });
             guard.push_log(
                 "info",
@@ -1014,443 +1055,28 @@ pub(super) fn launch_retained_execution(
             };
             let payload_resp = render_status_payload(&guard, &ctx.hub);
             let task_id = ctx.next_task_id();
-            let ctx_bg = Arc::clone(ctx);
-            let ctx_stage = Arc::clone(ctx);
-            let job_id_bg = job_id.clone();
-            let job_id_stage = job_id.clone();
-            let decision_install_target = plan.install_target.clone();
-            let decision_runtime = plan.runtime_platform.clone();
-            let decision_db = plan.database_placement.clone();
-            let decision_region = plan.region.clone();
-            let decision_deployment_mode = plan.deployment_mode.clone();
-            let decision_network_access_mode = plan.network_access_mode.clone();
-            let decision_rg = plan.resource_group.clone();
-            let decision_sub_id = plan.subscription_id.clone();
-            let decision_edition = plan.edition.clone();
-            let decision_release_version = plan.release_version.clone();
-            let decision_release_channel = plan.release_channel.clone();
-            let decision_resource_tags = plan.resource_tags.clone();
-            let decision_hub_entra_inline = plan.hub_entra_inline;
-            let cached_policy_opt = policy_inspection_opt.clone();
-            let handle = tokio::spawn(async move {
-                let _stencil_guard = ephemeral_stencil_guard;
-                let skip_live_az_probe = {
-                    #[cfg(test)]
-                    {
-                        ctx_bg.test_script_override.is_some()
-                    }
-                    #[cfg(not(test))]
-                    {
-                        false
-                    }
-                };
-                if !spec.dry_run && !skip_live_az_probe {
-                    let live_accounts = probe_active_azure_accounts().await;
-                    if let Some(first) = live_accounts.first() {
-                        sync_hub_entra_from_account(&ctx_bg.hub, first);
-                        let live_user = first
-                            .get("user")
-                            .and_then(Value::as_str)
-                            .unwrap_or("unknown");
-                        let live_sub = first
-                            .get("id")
-                            .and_then(Value::as_str)
-                            .unwrap_or("unknown");
-                        if let Ok(mut s) = ctx_bg.session.write() {
-                            let prev_id = s.accounts.first().and_then(account_identity_key);
-                            let new_id = account_identity_key(first);
-                            if let (Some(pu), Some(nu)) = (prev_id.as_deref(), new_id.as_deref()) {
-                                if !pu.eq_ignore_ascii_case(nu) {
-                                    s.push_log(
-                                        "warn",
-                                        "execute",
-                                        &format!(
-                                            "Active Azure CLI identity is '{nu}' (previously displayed '{pu}'); synced session to active CLI identity."
-                                        ),
-                                    );
-                                    s.permissions_probe = None;
-                                }
-                            }
-                            s.push_log(
-                                "info",
-                                "execute",
-                                &format!(
-                                    "Executing deployment with active Azure CLI identity: {live_user} (subscription={live_sub})."
-                                ),
-                            );
-                            s.accounts = live_accounts;
-                            s.synced_from_entra = false;
-                        }
-                    }
+            let skip_live_az_probe = {
+                #[cfg(test)]
+                {
+                    ctx.test_script_override.is_some()
                 }
-                let (code, log_tail, err_code) = run_exec_spec_streaming(
-                    &spec,
-                    DEFAULT_EXEC_TIMEOUT_SECS,
-                    serial,
-                    move |event| {
-                        let ckpt_snap = if let Ok(mut s) = ctx_stage.session.write() {
-                            apply_stage_progress_event(&mut s, &job_id_stage, event);
-                            checkpoint::snapshot_for_persist(&s, ctx_stage.checkpoint_path.as_deref())
-                        } else {
-                            None
-                        };
-                        checkpoint::spawn_persist_checkpoint(
-                            ckpt_snap,
-                            Arc::clone(&ctx_stage.checkpoint_io_lock),
-                        );
-                    },
-                )
-                .await;
-                drop(_stencil_guard);
-                let parsed_url = extract_verified_console_url(&log_tail);
-                let mut dry_run_policy_conflict: Option<crate::hub_bootstrap_exec::FailureClassification> = None;
-                let mut log_tail = log_tail;
-                if spec.dry_run && code == 0 {
-                    let mut effective_pol = cached_policy_opt;
-                    if effective_pol
-                        .as_ref()
-                        .is_none_or(|p| p.status != "measured")
-                        && !skip_live_az_probe
-                    {
-                        if let Some(ref sub) = decision_sub_id {
-                            let probed =
-                                crate::hub_bootstrap_policy_inspector::probe_readonly_policy_assignments(
-                                    sub,
-                                    Some(&decision_rg),
-                                )
-                                .await;
-                            if probed.status == "measured" {
-                                if let Ok(mut s) = ctx_bg.session.write() {
-                                    if let Some(ref mut pr) = s.permissions_probe {
-                                        pr.policy_inspection = Some(probed.clone());
-                                    }
-                                }
-                                effective_pol = Some(probed);
-                            }
-                        }
-                    }
-                    if let Some(ref pol) = effective_pol {
-                        dry_run_policy_conflict =
-                            crate::hub_bootstrap_policy_inspector::evaluate_plan_against_policy(
-                                &decision_region,
-                                &decision_deployment_mode,
-                                &decision_install_target,
-                                &decision_network_access_mode,
-                                &decision_resource_tags,
-                                pol,
-                            );
-                    }
-                    if dry_run_policy_conflict.is_none() && !skip_live_az_probe {
-                        if let Some(ref sub) = decision_sub_id {
-                            let layer = if decision_install_target == "lifecycle-hub" {
-                                "ops-bootstrap"
-                            } else {
-                                "control-plane"
-                            };
-                            let base_tags = crate::hub_bootstrap_tags::fdai_base_tags(
-                                &decision_deployment_mode,
-                                &decision_region,
-                                layer,
-                            );
-                            let effective_tags = crate::hub_bootstrap_tags::merge_fdai_base_tags(
-                                &base_tags,
-                                Some(&decision_resource_tags),
-                            )
-                            .unwrap_or_else(|_| decision_resource_tags.clone());
-                            dry_run_policy_conflict =
-                                crate::hub_bootstrap_policy_inspector::validate_rg_arm_policy_readonly(
-                                    sub,
-                                    &decision_rg,
-                                    &decision_region,
-                                    &effective_tags,
-                                )
-                                .await;
-                        }
-                    }
-                    if let Some(ref diag) = dry_run_policy_conflict {
-                        if !log_tail.is_empty() && !log_tail.ends_with('\n') {
-                            log_tail.push('\n');
-                        }
-                        log_tail.push_str("[dry-run-policy-check] ");
-                        log_tail.push_str(&diag.remediation);
-                        if let Some(ref det) = diag.error_detail {
-                            log_tail.push('\n');
-                            log_tail.push_str(det);
-                        }
-                    }
+                #[cfg(not(test))]
+                {
+                    false
                 }
-                let had_dryrun_policy_conflict = dry_run_policy_conflict.is_some();
-                let effective_code = if had_dryrun_policy_conflict { 1 } else { code };
-                let effective_err_code = if had_dryrun_policy_conflict {
-                    Some(String::from("dry_run_policy_conflict"))
-                } else {
-                    err_code
-                };
-                let failure_diag = if let Some(diag) = dry_run_policy_conflict {
-                    Some(diag)
-                } else if effective_code != 0 {
-                    Some(classify_bootstrap_failure(&log_tail))
-                } else {
-                    None
-                };
-                let finished_at = format_unix_rfc3339(now_unix_secs());
-                enum PostCheckpointOp {
-                    None,
-                    Clear,
-                    Persist(Option<(checkpoint::PersistedBootstrapCheckpoint, std::path::PathBuf)>),
-                }
-                let mut post_ckpt = PostCheckpointOp::None;
-                let mut pending_commit: Option<BootstrapSessionState> = None;
-                if let Ok(read_guard) = ctx_bg.session.read() {
-                    let is_same_job = read_guard
-                        .execution
-                        .as_ref()
-                        .is_some_and(|e| e.job_id == job_id_bg && e.status == "running");
-                    if is_same_job {
-                        let mut s = read_guard.clone();
-                        drop(read_guard);
-                        let is_dryrun_policy_pause = spec.dry_run && had_dryrun_policy_conflict;
-                        let is_handoff_pause = failure_diag.as_ref().is_some_and(|d| d.is_handoff);
-                        if let Some(ref mut exec) = s.execution {
-                            exec.finished_at = Some(finished_at.clone());
-                            exec.exit_code = Some(effective_code);
-                            exec.log_tail = log_tail.clone();
-                            exec.error_code = effective_err_code.clone();
-                            exec.console_url = parsed_url.clone();
-                            exec.status = if effective_code == 0 {
-                                String::from("succeeded")
-                            } else {
-                                String::from("failed")
-                            };
-                            if effective_code == 0 {
-                                exec.failed_stage = None;
-                                exec.current_stage = None;
-                                if !spec.dry_run {
-                                    for t in &mut exec.stage_timings {
-                                        if t.status != "skipped" && t.status != "repaired" {
-                                            t.status = String::from("completed");
-                                            if t.finished_at.is_none() {
-                                                t.finished_at = Some(finished_at.clone());
-                                            }
-                                        }
-                                    }
-                                }
-                            } else {
-                                let failed_st = if is_dryrun_policy_pause {
-                                    Some(String::from("providers_rg"))
-                                } else {
-                                    resolve_failed_stage(
-                                        &decision_install_target,
-                                        exec.current_stage.as_deref(),
-                                        &exec.completed_stages,
-                                        &exec.skipped_stages,
-                                        exec.resume_from_stage.as_deref(),
-                                        &log_tail,
-                                    )
-                                };
-                                if let Some(ref st_id) = failed_st {
-                                    for t in &mut exec.stage_timings {
-                                        if t.id == *st_id {
-                                            t.status = String::from(
-                                                if is_handoff_pause || is_dryrun_policy_pause {
-                                                    "blocked"
-                                                } else {
-                                                    "failed"
-                                                },
-                                            );
-                                            t.finished_at = Some(finished_at.clone());
-                                        } else if t.status == "active" {
-                                            t.status = String::from("pending");
-                                            t.started_at = None;
-                                            t.finished_at = None;
-                                        }
-                                    }
-                                }
-                                exec.current_stage = None;
-                                exec.failed_stage = failed_st;
-                            }
-                        }
-                        if effective_code == 0 {
-                            s.last_failure_diagnosis = None;
-                            s.push_log("info", "execute", "Bootstrap execution completed cleanly.");
-                            if !spec.dry_run && parsed_url.is_some() {
-                                s.phase = String::from("ready");
-                                s.deployment_ready = true;
-                                s.console_url = parsed_url;
-                                s.error_code = None;
-                                s.restored_checkpoint = None;
-                                post_ckpt = PostCheckpointOp::Clear;
-                                if decision_install_target == "lifecycle-hub" {
-                                    s.hub_entra_bound = decision_hub_entra_inline;
-                                    s.message = if decision_hub_entra_inline {
-                                        format!("Always-on Lifecycle Hub verified ready with Entra operator auth in {decision_region}.")
-                                    } else {
-                                        format!("Always-on Lifecycle Hub verified ready in {decision_region}. Complete Phase 2 Entra operator auth handoff below.")
-                                    };
-                                } else {
-                                    s.message = format!(
-                                        "Deployment verified ready ({decision_runtime} + {decision_db} in {decision_region})."
-                                    );
-                                    crate::hub_azure_update::record_bootstrap_completion(
-                                        &ctx_bg.hub,
-                                        &decision_rg,
-                                        decision_sub_id.as_deref().unwrap_or(""),
-                                        &decision_region,
-                                        &decision_runtime,
-                                        &decision_db,
-                                        &decision_edition,
-                                        decision_release_version.as_deref(),
-                                        decision_release_channel.as_deref(),
-                                        s.console_url.as_deref(),
-                                    );
-                                }
-                            } else {
-                                s.phase = String::from("unverified");
-                                s.deployment_ready = false;
-                                s.console_url = parsed_url;
-                                s.error_code = None;
-                                s.message = if spec.dry_run {
-                                    format!(
-                                        "Dry-run plan verified ({decision_runtime} + {decision_db} in {decision_region}). No Azure resources were modified. Set FDAI_BOOTSTRAP_EXECUTE=1 with execute_live=true to apply."
-                                    )
-                                } else {
-                                    String::from("Deployment finished without an independently verified HTTPS Console URL. Inspect retained state before opening Console.")
-                                };
-                                if !spec.dry_run {
-                                    post_ckpt = PostCheckpointOp::Persist(
-                                        checkpoint::snapshot_for_persist(&s, ctx_bg.checkpoint_path.as_deref()),
-                                    );
-                                }
-                            }
-                            record_bootstrap_audit(&ctx_bg.hub, "bootstrap_exec_succeeded", &job_id_bg);
-                        } else {
-                            s.phase = String::from(
-                                if is_handoff_pause || is_dryrun_policy_pause {
-                                    "blocked"
-                                } else {
-                                    "failed"
-                                },
-                            );
-                            s.deployment_ready = false;
-                            s.error_code = if is_handoff_pause {
-                                failure_diag
-                                    .as_ref()
-                                    .map(|d| d.category.clone())
-                                    .or(effective_err_code)
-                            } else {
-                                effective_err_code
-                            };
-                            let stage_label = s
-                                .execution
-                                .as_ref()
-                                .and_then(|e| e.failed_stage.as_deref())
-                                .map(|st| {
-                                    let title = find_deploy_stage(&decision_install_target, st)
-                                        .map(|m| m.title)
-                                        .unwrap_or(st);
-                                    format!(" at stage '{title}'")
-                                })
-                                .unwrap_or_default();
-                            if let Some(ref diag) = failure_diag {
-                                s.last_failure_diagnosis = serde_json::to_value(diag).ok();
-                                let mut diag_log = format!(
-                                    "{} classified as {} (retryable={}{}): {}",
-                                    if is_dryrun_policy_pause {
-                                        "Dry-run policy preflight check"
-                                    } else if is_handoff_pause {
-                                        "Admin handoff checkpoint"
-                                    } else {
-                                        "Failure"
-                                    },
-                                    diag.category,
-                                    diag.retryable,
-                                    stage_label,
-                                    diag.remediation
-                                );
-                                if let Some(ref detail) = diag.error_detail {
-                                    diag_log.push_str(&format!("\nDetail: {detail}"));
-                                }
-                                s.push_log(
-                                    if is_handoff_pause || is_dryrun_policy_pause {
-                                        "warn"
-                                    } else {
-                                        "error"
-                                    },
-                                    "execute",
-                                    &diag_log,
-                                );
-                                s.message = if is_dryrun_policy_pause {
-                                    format!(
-                                        "Dry-run detected an Azure Policy conflict (0 Azure changes): {}",
-                                        diag.remediation
-                                    )
-                                } else if is_handoff_pause {
-                                    format!(
-                                        "Admin handoff required ({}{}): {}",
-                                        diag.category, stage_label, diag.remediation
-                                    )
-                                } else {
-                                    format!(
-                                        "Bootstrap execution failed (exit_code={effective_code}, category={}{}): {}",
-                                        diag.category, stage_label, diag.remediation
-                                    )
-                                };
-                            } else {
-                                s.message = format!(
-                                    "Bootstrap execution failed (exit_code={effective_code}{}). Inspect execution log tail before resuming.",
-                                    stage_label
-                                );
-                            }
-                            record_bootstrap_audit(
-                                &ctx_bg.hub,
-                                if is_dryrun_policy_pause {
-                                    "bootstrap_dryrun_policy_blocked"
-                                } else if is_handoff_pause {
-                                    "bootstrap_handoff_required"
-                                } else {
-                                    "bootstrap_exec_failed"
-                                },
-                                &job_id_bg,
-                            );
-                            if !spec.dry_run {
-                                post_ckpt = PostCheckpointOp::Persist(
-                                    checkpoint::snapshot_for_persist(&s, ctx_bg.checkpoint_path.as_deref()),
-                                );
-                            }
-                        }
-                        pending_commit = Some(s);
-                    }
-                }
-                match post_ckpt {
-                    PostCheckpointOp::None => {}
-                    PostCheckpointOp::Clear => {
-                        checkpoint::clear_persisted_async(
-                            ctx_bg.checkpoint_path.clone(),
-                            Arc::clone(&ctx_bg.checkpoint_io_lock),
-                        )
-                        .await;
-                    }
-                    PostCheckpointOp::Persist(snap) => {
-                        checkpoint::persist_checkpoint_async(
-                            snap,
-                            Arc::clone(&ctx_bg.checkpoint_io_lock),
-                        )
-                        .await;
-                    }
-                }
-                if let Some(next_s) = pending_commit {
-                    if let Ok(mut guard) = ctx_bg.session.write() {
-                        let still_same_job = guard
-                            .execution
-                            .as_ref()
-                            .is_some_and(|e| e.job_id == job_id_bg && e.status == "running");
-                        if still_same_job {
-                            *guard = next_s;
-                        }
-                    }
-                }
-                ctx_bg.clear_active_task_if_matches(task_id);
-            });
+            };
+            let inputs = finalize::JobInputs {
+                job_id: job_id.clone(),
+                task_id,
+                plan: plan.clone(),
+                spec,
+                serial,
+                cached_policy: policy_inspection_opt.clone(),
+                skip_live_az_probe,
+                stencil_guard: ephemeral_stencil_guard,
+                lease: lease_guard,
+            };
+            let handle = tokio::spawn(finalize::run_execution_job(Arc::clone(ctx), inputs));
             ctx.set_active_task(task_id, handle);
             drop(guard);
             (
@@ -1466,6 +1092,14 @@ pub(super) fn launch_retained_execution(
                 "Approved exact plan ({} + {} in {}), but local executor could not start ({code}).",
                 plan.runtime_platform, plan.database_placement, plan.region
             );
+            if code == "deploy_assets_missing" {
+                if let Ok(resolved) = crate::hub_bootstrap_exec::resolve_deploy_script() {
+                    let rt = if plan.runtime_platform == "aks" { "aks" } else { "aca" };
+                    let (en, _ko) = crate::hub_bootstrap_assets::describe_missing_console_assets(&resolved.path, rt);
+                    guard.message.push(' ');
+                    guard.message.push_str(&en);
+                }
+            }
             guard.push_log(
                 "error",
                 "execute",

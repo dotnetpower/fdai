@@ -3,7 +3,7 @@
 use crate::hub_catalog::{
     adopt_export_into_state, apply_catalog_trust_approval, build_catalog_trust_json,
     build_update_status_payload, compute_catalog_diff, export_releases_have_valid_digests,
-    fetch_and_verify_tuf_metadata, fetch_http_get_bounded, fetch_release_hub_catalog_preview,
+    fetch_http_get_bounded, fetch_release_hub_catalog_preview,
     normalize_release_hub_endpoint, parse_export_releases, provision_from_release_catalog,
     resolve_catalog_import_bytes,
 };
@@ -232,74 +232,93 @@ pub(crate) async fn handle_release_hub_provision(
     State(st): State<Arc<LifecycleHubState>>,
     req: Request,
 ) -> Response {
+    let req_principal = req.extensions().get::<VerifiedHubPrincipal>().cloned();
     let (_, body) = match read_json_limited(req, MAX_APPROVAL_BYTES, &st.remote_policy).await {
         Ok(v) => v,
         Err(e) => return err_resp(&e),
     };
-    let (endpoint, pinned_pk, pinned_kid, approved_sha) = match st.data.read() {
-        Ok(g) => (
-            g.release_connection.endpoint.clone(),
-            g.catalog_trust.trusted_public_key_b64.clone(),
-            g.catalog_trust.trusted_key_id.clone(),
-            g.catalog_trust.approved_sha256.clone(),
-        ),
+    let actor = resolve_request_actor(&st, req_principal.as_ref());
+    let (endpoint, trust_snap) = match st.data.read() {
+        Ok(g) => (g.release_connection.endpoint.clone(), g.catalog_trust.clone()),
         Err(_) => return err_resp(&HubError::unavailable("storage_unavailable")),
     };
-    let base = endpoint.trim_end_matches('/');
-    let (status, hdrs, bytes) =
-        match fetch_http_get_bounded(&format!("{base}/v1/catalog/export"), MAX_CATALOG_BYTES).await
-        {
-            Ok(v) => v,
-            Err(e) => return err_resp(&e),
-        };
-    if status != 200 {
-        return err_resp(&HubError::unavailable("release_hub_unavailable"));
-    }
-    let cat_doc: Value = match serde_json::from_slice(&bytes) {
+    let base = endpoint.trim_end_matches('/').to_string();
+    let fetched = match fetch_verified_export(&base, &trust_snap).await {
         Ok(v) => v,
-        Err(_) => return err_resp(&HubError::unavailable("release_hub_invalid_catalog")),
+        Err(e) => return err_resp(&e),
     };
-    let expires_at = cat_doc
-        .get("expires_at")
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    if parse_rfc3339_to_unix(expires_at).is_none_or(|exp_u| exp_u <= now_unix_secs()) {
-        return err_resp(&HubError::conflict("catalog_expired"));
-    }
-    let sig = hdrs
-        .get("x-fdai-export-signature")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
-    let hdr_kid = hdrs
-        .get("x-fdai-export-key-id")
-        .and_then(|v| v.to_str().ok());
-    if let Some(ref pk) = pinned_pk {
-        if let (Some(ref pkid), Some(hkid)) = (&pinned_kid, hdr_kid) {
-            if hkid != pkid {
-                return err_resp(&HubError::conflict("untrusted_catalog_key_id"));
-            }
-        }
-        if !LifecycleHubState::verify_ed25519_b64(pk, &bytes, sig) {
-            return err_resp(&HubError::conflict("catalog_signature_invalid"));
-        }
-    } else {
-        let export_sha = sha256_hex(&bytes);
-        let pin_matches = approved_sha
-            .as_deref()
-            .is_some_and(|p| p.eq_ignore_ascii_case(&export_sha));
-        if !pin_matches {
-            return err_resp(&HubError::conflict("catalog_trust_not_configured"));
-        }
-    }
-    if !export_releases_have_valid_digests(&cat_doc) {
-        return err_resp(&HubError::unprocessable("invalid_image_digest"));
-    }
     match st.mutate_and_persist(|draft| {
-        provision_from_release_catalog(&st, draft, base, &cat_doc, &body)
+        provision_from_release_catalog(
+            &st,
+            draft,
+            &base,
+            &fetched.raw,
+            &fetched.signature,
+            fetched.key_id.as_deref(),
+            &actor,
+            &body,
+            fetched.tuf.as_ref(),
+        )
     }) {
-        Ok(receipt) => json_resp(StatusCode::OK, &receipt),
+        Ok(mut receipt) => {
+            if let (Some(obj), Some(report)) = (receipt.as_object_mut(), fetched.tuf_report.clone()) {
+                obj.insert(String::from("integrity"), report);
+            }
+            json_resp(StatusCode::OK, &receipt)
+        }
         Err(e) => err_resp(&e),
     }
+}
+
+/// A Release Hub export whose signature/pin, freshness, and image digests were verified, plus
+/// TUF evidence when a catalog key is pinned.
+pub(crate) struct VerifiedExport {
+    pub raw: Vec<u8>,
+    pub signature: String,
+    pub key_id: Option<String>,
+    pub tuf: Option<crate::hub_catalog_tuf::TufEvidence>,
+    pub tuf_report: Option<Value>,
+}
+
+/// Shared fetch + verification used by provision (and mirrored by the live update check).
+pub(crate) async fn fetch_verified_export(
+    base: &str,
+    trust: &crate::hub_state::CatalogTrustState,
+) -> Result<VerifiedExport, HubError> {
+    let (status, hdrs, bytes) =
+        fetch_http_get_bounded(&format!("{base}/v1/catalog/export"), MAX_CATALOG_BYTES).await?;
+    if status != 200 {
+        return Err(HubError::unavailable("release_hub_unavailable"));
+    }
+    let cat_doc: Value = serde_json::from_slice(&bytes)
+        .map_err(|_| HubError::unavailable("release_hub_invalid_catalog"))?;
+    let expires_at = cat_doc.get("expires_at").and_then(Value::as_str).unwrap_or("");
+    if parse_rfc3339_to_unix(expires_at).is_none_or(|exp_u| exp_u <= now_unix_secs()) {
+        return Err(HubError::conflict("catalog_expired"));
+    }
+    let signature = hdrs
+        .get("x-fdai-export-signature")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    let key_id = hdrs
+        .get("x-fdai-export-key-id")
+        .and_then(|v| v.to_str().ok())
+        .map(String::from);
+    crate::hub_catalog_tuf::verify_export_against_trust(trust, &bytes, &signature, key_id.as_deref())?;
+    if !export_releases_have_valid_digests(&cat_doc) {
+        return Err(HubError::unprocessable("invalid_image_digest"));
+    }
+    let (tuf, tuf_report) = if crate::hub_catalog_tuf::tuf_required(trust) {
+        let rev = cat_doc.get("revision").and_then(Value::as_u64).unwrap_or(0);
+        match crate::hub_catalog_tuf::fetch_tuf_evidence(base, trust, &sha256_hex(&bytes), rev).await {
+            Some((ev, report)) => (Some(ev), Some(report)),
+            None => (None, None),
+        }
+    } else {
+        (None, None)
+    };
+    Ok(VerifiedExport { raw: bytes, signature, key_id, tuf, tuf_report })
 }
 
 pub(crate) async fn handle_catalog_trust_get(State(st): State<Arc<LifecycleHubState>>) -> Response {
@@ -340,6 +359,29 @@ pub(crate) async fn handle_catalog_import(
         Err(e) => return err_resp(&e),
     };
     let actor = resolve_request_actor(&st, req_principal.as_ref());
+    // W2-9: when a catalog key is pinned, manual imports require verified TUF metadata bound to
+    // this exact export — supplied offline as `tuf_metadata` or fetched from the Release Hub.
+    let (endpoint, trust_snap) = match st.data.read() {
+        Ok(g) => (g.release_connection.endpoint.clone(), g.catalog_trust.clone()),
+        Err(_) => return err_resp(&HubError::unavailable("storage_unavailable")),
+    };
+    let tuf = if crate::hub_catalog_tuf::tuf_required(&trust_snap) {
+        let rev = serde_json::from_slice::<Value>(&raw_bytes)
+            .ok()
+            .and_then(|d| d.get("revision").and_then(Value::as_u64))
+            .unwrap_or(0);
+        let export_sha = sha256_hex(&raw_bytes);
+        match body.get("tuf_metadata").filter(|v| v.is_object()) {
+            Some(doc) => Some(
+                crate::hub_catalog_tuf::verify_tuf_bundle(doc, &trust_snap, &export_sha, rev, now_unix_secs()).0,
+            ),
+            None => crate::hub_catalog_tuf::fetch_tuf_evidence(&endpoint, &trust_snap, &export_sha, rev)
+                .await
+                .map(|(ev, _)| ev),
+        }
+    } else {
+        None
+    };
     match st.mutate_and_persist(|draft| {
         let (accepted, plans) = adopt_export_into_state(
             &st,
@@ -349,6 +391,7 @@ pub(crate) async fn handle_catalog_import(
             kid.as_deref(),
             &actor,
             "manual-import",
+            tuf.as_ref(),
         )?;
         let mut out = build_catalog_trust_json(draft);
         if let Some(obj) = out.as_object_mut() {
@@ -413,28 +456,23 @@ pub async fn execute_live_update_check(st: &Arc<LifecycleHubState>) -> Result<Va
     let exp_fresh = parse_rfc3339_to_unix(&expires_at).is_some_and(|u| u > now_unix_secs());
     let digests_valid = export_releases_have_valid_digests(&doc);
 
-    let (sig_verified, tuf_integrity, tuf_ok) = if let Some(ref pk) = pinned_pk {
-        let kid_ok = trust_snap
-            .trusted_key_id
-            .as_deref()
-            .is_none_or(|expected| key_id.as_deref().is_none_or(|actual| actual == expected));
-        let sv = kid_ok && LifecycleHubState::verify_ed25519_b64(pk, &raw_bytes, &sig);
-        let ti =
-            fetch_and_verify_tuf_metadata(&endpoint, Some(pk.as_str()), &trust_snap, &sha, rev)
-                .await;
-        let tok = ti
-            .as_ref()
-            .is_some_and(|m| m.get("verified").and_then(Value::as_bool).unwrap_or(false));
-        (sv, ti, tok)
+    let sig_verified =
+        crate::hub_catalog_tuf::verify_export_against_trust(&trust_snap, &raw_bytes, &sig, key_id.as_deref()).is_ok();
+    let (tuf_evidence, tuf_integrity, tuf_ok) = if crate::hub_catalog_tuf::tuf_required(&trust_snap) {
+        match crate::hub_catalog_tuf::fetch_tuf_evidence(&endpoint, &trust_snap, &sha, rev).await {
+            Some((ev, report)) => {
+                let ok = ev.verified;
+                (Some(ev), Some(report), ok)
+            }
+            None => (None, None, false),
+        }
     } else {
-        let pin_ok = trust_snap
-            .approved_sha256
-            .as_deref()
-            .is_some_and(|p| p.eq_ignore_ascii_case(&sha));
-        (pin_ok, None, pin_ok)
+        (None, None, sig_verified)
     };
-
-    let all_verified = sig_verified && tuf_ok && exp_fresh && digests_valid;
+    let revision_ok = cur_accepted
+        .as_ref()
+        .is_none_or(|c| rev > c.revision || (rev == c.revision && c.sha256.eq_ignore_ascii_case(&sha)));
+    let all_verified = sig_verified && tuf_ok && exp_fresh && digests_valid && revision_ok;
     let next_rels = parse_export_releases(&doc);
     let mut next_chs = BTreeMap::new();
     if let Some(co) = doc.get("channels").and_then(Value::as_object) {
@@ -473,6 +511,13 @@ pub async fn execute_live_update_check(st: &Arc<LifecycleHubState>) -> Result<Va
     if !digests_valid {
         reasons.push("invalid_image_digest");
     }
+    if !revision_ok {
+        reasons.push(if cur_accepted.as_ref().is_some_and(|c| c.revision == rev) {
+            "catalog_revision_reused"
+        } else {
+            "catalog_rollback_blocked"
+        });
+    }
     let candidate = json!({
         "revision": rev,
         "sha256": sha,
@@ -501,6 +546,7 @@ pub async fn execute_live_update_check(st: &Arc<LifecycleHubState>) -> Result<Va
                 "raw": String::from_utf8_lossy(&raw_bytes).to_string(),
                 "signature": sig,
                 "key_id": key_id,
+                "tuf": tuf_evidence,
             }));
         }
         Ok(())
@@ -558,6 +604,10 @@ pub(crate) async fn handle_catalog_updates_apply(
         let raw = cand.get("raw").and_then(Value::as_str).unwrap_or("");
         let sig = cand.get("signature").and_then(Value::as_str).unwrap_or("");
         let kid = cand.get("key_id").and_then(Value::as_str);
+        let tuf: Option<crate::hub_catalog_tuf::TufEvidence> = cand
+            .get("tuf")
+            .filter(|v| !v.is_null())
+            .and_then(|v| serde_json::from_value(v.clone()).ok());
         let (_accepted, plans) = adopt_export_into_state(
             &st,
             draft,
@@ -566,6 +616,7 @@ pub(crate) async fn handle_catalog_updates_apply(
             kid,
             &actor,
             "operator-apply",
+            tuf.as_ref(),
         )?;
         let rec = json!({
             "checked_at": format_utc_rfc3339_now(),
@@ -878,6 +929,23 @@ pub(crate) async fn handle_config_op(
     }
 }
 
+/// Domain tag prefixed to every native-op receipt signature (W2-8).
+pub const NATIVE_OP_SIGNING_DOMAIN: &str = "fdai.hub.native-op.v1\n";
+
+/// Exact bytes the Hub signs for a native-op receipt:
+/// `NATIVE_OP_SIGNING_DOMAIN || canonical_json({installation_id, operation, digest, recorded_at})`.
+#[must_use]
+pub fn native_op_signing_input(inst_id: &str, op: &str, digest: &str, recorded_at: &str) -> Vec<u8> {
+    let mut msg = NATIVE_OP_SIGNING_DOMAIN.as_bytes().to_vec();
+    msg.extend_from_slice(&canonical_json_bytes(&json!({
+        "installation_id": inst_id,
+        "operation": op,
+        "digest": digest,
+        "recorded_at": recorded_at,
+    })));
+    msg
+}
+
 pub(crate) async fn handle_native_op(
     State(st): State<Arc<LifecycleHubState>>,
     AxPath((inst_id, op)): AxPath<(String, String)>,
@@ -902,13 +970,18 @@ pub(crate) async fn handle_native_op(
         Err(e) => return err_resp(&e),
     };
     let dig = sha256_hex(&canonical_json_bytes(&Value::Object(body)));
-    let sig = st.sign_b64(dig.as_bytes());
+    let recorded_at = format_utc_rfc3339_now();
+    // W2-8: domain-separated receipt signature so a native-op receipt can never be confused with
+    // (or replayed as) a Hub plan / entitlement signature over attacker-chosen bytes.
+    let signing_input = native_op_signing_input(&inst_id, &op, &dig, &recorded_at);
+    let sig = st.sign_b64(&signing_input);
     let rec = json!({
         "installation_id": inst_id,
         "operation": op,
         "digest": dig,
         "signature": sig,
-        "recorded_at": format_utc_rfc3339_now()
+        "signature_domain": NATIVE_OP_SIGNING_DOMAIN.trim_end(),
+        "recorded_at": recorded_at
     });
     let map_key = format!("{inst_id}:{op}");
     match st.mutate_and_persist(|draft| {

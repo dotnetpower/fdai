@@ -133,6 +133,53 @@ fn affected_crates_resolves_leaf_transitive_tests_only_global_and_docs_only() {
         AffectedScope::All
     );
 
+    // Azure deployment scripts embedded by fdai-hub (include_str!) re-run the hub tests.
+    assert_eq!(
+        resolve_affected_crates(
+            &graph,
+            &[String::from("scripts/deployment/azure/deploy-lifecycle-hub-azure.sh")]
+        ),
+        AffectedScope::Crates(vec![String::from("fdai-hub")])
+    );
+    assert_eq!(
+        resolve_affected_crates(
+            &graph,
+            &[String::from("scripts/deployment/azure/tests/test-update-console-azure.sh")]
+        ),
+        AffectedScope::Crates(vec![String::from("fdai-hub")])
+    );
+    // AKS manifests referenced by hub bootstrap validation map to fdai-hub; console-owned
+    // manifests additionally map to fdai-console-v1.
+    assert_eq!(
+        resolve_affected_crates(
+            &graph,
+            &[String::from("deploy_rs/k8s-postgres-statefulset.yaml")]
+        ),
+        AffectedScope::Crates(vec![String::from("fdai-hub")])
+    );
+    assert_eq!(
+        resolve_affected_crates(
+            &graph,
+            &[String::from("deploy_rs/k8s-console-v1-deployment.yaml")]
+        ),
+        AffectedScope::Crates(vec![
+            String::from("fdai-console-v1"),
+            String::from("fdai-hub"),
+        ])
+    );
+    // Lookalike paths outside the mapped prefixes/globs stay unaffected.
+    assert_eq!(
+        resolve_affected_crates(
+            &graph,
+            &[
+                String::from("scripts/deployment/azure-legacy/notes.sh"),
+                String::from("deploy_rs/nested/k8s-x.yaml"),
+                String::from("deploy_rs/Dockerfile.hubs.rust"),
+            ]
+        ),
+        AffectedScope::None
+    );
+
     // Docs or excluded external paths require no workspace unit-test reruns.
     assert_eq!(
         resolve_affected_crates(

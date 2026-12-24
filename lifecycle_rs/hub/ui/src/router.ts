@@ -68,6 +68,10 @@ export function deployPath(params?: {
   return encoded ? `/deploy?${encoded}` : "/deploy";
 }
 
+export function catalogPath(): string {
+  return "/catalog";
+}
+
 export function updatesPath(): string {
   return "/updates";
 }

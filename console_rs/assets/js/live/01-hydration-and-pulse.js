@@ -1115,7 +1115,9 @@
     pill.type = "button";
     pill.id = "fdaiGlobalLivePulse";
     pill.className = "fdai-live-pulse-pill fdai-heartbeat-indicator is-connecting";
-    pill.setAttribute("aria-live", "polite");
+    // The pill re-labels every ~4 s; announcing each beat floods screen readers. Its
+    // aria-label stays current for focus, and connection failures use the conn banner.
+    pill.setAttribute("aria-live", "off");
     pill.setAttribute("aria-pressed", "false");
     pill.setAttribute("aria-label", tUi("실시간 연결 확인 중", "Checking live connection"));
     pill.setAttribute("data-ut-title", tUi("실시간 연결 확인 중", "Checking live connection"));

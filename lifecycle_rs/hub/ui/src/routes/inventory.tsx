@@ -4,7 +4,7 @@ import { AsyncBoundary } from "../components/async-boundary";
 import { CatalogSourceBoundary } from "../components/catalog-source-boundary";
 import { ChannelBadges, ChannelSummary } from "../components/channel-badges";
 import { Link } from "../components/link";
-import { formatTimestamp } from "../format";
+import { formatOptionalCount, formatOptionalTimestamp } from "../format";
 import { useAsync } from "../hooks/use-async";
 import { tr, useHubLocale } from "../locale";
 import { compareSemver } from "../release-order";
@@ -225,8 +225,8 @@ export function ConfigurationsPage() {
             <td class="mono inventory-value" title={configuration.digest}>
               {configuration.digest.length > 23 ? `${configuration.digest.slice(0, 19)}…` : configuration.digest}
             </td>
-            <td class="nowrap">{formatTimestamp(configuration.imported_at, undefined, locale)}</td>
-            <td>{configuration.schema_key_count}</td><td>{configuration.override_count}</td>
+            <td class="nowrap">{formatOptionalTimestamp(configuration.imported_at, locale)}</td>
+            <td>{formatOptionalCount(configuration.schema_key_count)}</td><td>{formatOptionalCount(configuration.override_count)}</td>
             <td>{configuration.installation_ids.length === 0 ? tr(locale, "No current references", "현재 참조 없음")
               : <ul>{configuration.installation_ids.map(id => <li key={id}>
                 <Link href={installationPath(id)}>{id}</Link>

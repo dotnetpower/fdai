@@ -20,9 +20,8 @@ use crate::plan_verifier::{
 use fdai_http_runtime::axum::body::Bytes;
 use fdai_http_runtime::http_body_util::{BodyExt as _, Full, Limited};
 use fdai_http_runtime::hyper::Request as HyperRequest;
-use fdai_http_runtime::hyper_rustls::HttpsConnectorBuilder;
 use fdai_http_runtime::hyper_util::client::legacy::Client;
-use fdai_http_runtime::hyper_util::rt::TokioExecutor;
+use fdai_http_runtime::ServiceHttpConnector;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -249,6 +248,14 @@ fn extract_registry_host(image_or_prefix: &str) -> Option<String> {
 pub struct AcaWorkloadExecutor {
     config: AcaTargetConfig,
     token_provider: Arc<dyn AzureTokenProvider>,
+    /// Pooled HTTPS client shared by every ARM call and health probe (not built per request).
+    http: AcaHttpClient,
+}
+
+type AcaHttpClient = Client<ServiceHttpConnector, Full<Bytes>>;
+
+fn build_aca_http_client() -> AcaHttpClient {
+    fdai_http_runtime::build_service_http_client(Duration::from_secs(10), 4, Duration::from_secs(90))
 }
 
 impl AcaWorkloadExecutor {
@@ -260,6 +267,7 @@ impl AcaWorkloadExecutor {
         Ok(Self {
             config,
             token_provider,
+            http: build_aca_http_client(),
         })
     }
 
@@ -513,12 +521,7 @@ impl AcaWorkloadExecutor {
             .await?
             .ok_or_else(|| String::from("ARM bearer token is required for ACA executor"))?;
 
-        let https = HttpsConnectorBuilder::new()
-            .with_webpki_roots()
-            .https_or_http()
-            .enable_http1()
-            .build();
-        let client = Client::builder(TokioExecutor::new()).build::<_, Full<Bytes>>(https);
+        let client = &self.http;
         let mut builder = HyperRequest::builder()
             .method(method)
             .uri(url)
@@ -677,13 +680,7 @@ fn app_allows_registry(app_doc: &Value, required_host: &str) -> bool {
     })
 }
 
-async fn http_probe_json(url: &str) -> Result<(u16, Option<Value>), String> {
-    let https = HttpsConnectorBuilder::new()
-        .with_webpki_roots()
-        .https_or_http()
-        .enable_http1()
-        .build();
-    let client = Client::builder(TokioExecutor::new()).build::<_, Full<Bytes>>(https);
+async fn http_probe_json(client: &AcaHttpClient, url: &str) -> Result<(u16, Option<Value>), String> {
     let req = HyperRequest::builder()
         .method("GET")
         .uri(url)
@@ -703,25 +700,25 @@ async fn http_probe_json(url: &str) -> Result<(u16, Option<Value>), String> {
     Ok((status, parsed))
 }
 
-async fn http_probe_status(url: &str) -> Result<u16, String> {
-    http_probe_json(url).await.map(|(code, _)| code)
+async fn http_probe_status(client: &AcaHttpClient, url: &str) -> Result<u16, String> {
+    http_probe_json(client, url).await.map(|(code, _)| code)
 }
 
-async fn verify_http_health_and_boundary(target: &AcaAppTarget) -> Result<(), String> {
+async fn verify_http_health_and_boundary(client: &AcaHttpClient, target: &AcaAppTarget) -> Result<(), String> {
     let Some(ref base) = target.health_url else {
         return Ok(());
     };
     let root = base.trim().trim_end_matches('/');
-    let h_code = http_probe_status(&format!("{root}/healthz")).await?;
+    let h_code = http_probe_status(client, &format!("{root}/healthz")).await?;
     if h_code != 200 {
         return Err(format!("{root}/healthz returned HTTP {h_code}"));
     }
-    let r_code = http_probe_status(&format!("{root}/readyz")).await?;
+    let r_code = http_probe_status(client, &format!("{root}/readyz")).await?;
     if r_code != 200 {
         return Err(format!("{root}/readyz returned HTTP {r_code}"));
     }
     if target.require_auth_boundary {
-        let meta_code = http_probe_status(&format!("{root}/api/v1/meta")).await?;
+        let meta_code = http_probe_status(client, &format!("{root}/api/v1/meta")).await?;
         if meta_code == 200 || !matches!(meta_code, 302 | 401 | 403) {
             return Err(format!(
                 "fail-closed auth boundary violated on {root}/api/v1/meta (expected 302/401/403, got HTTP {meta_code})"
@@ -990,7 +987,7 @@ impl WorkloadExecutor for AcaWorkloadExecutor {
                                 ));
                                 continue;
                             }
-                            if let Err(probe_err) = verify_http_health_and_boundary(target).await {
+                            if let Err(probe_err) = verify_http_health_and_boundary(&self.http, target).await {
                                 all_ok = false;
                                 issues.push(format!("{comp}:{probe_err}"));
                             }
@@ -1055,7 +1052,7 @@ impl WorkloadExecutor for AcaWorkloadExecutor {
                     issues.push(format!("{comp}:rollback_patch_failed:{e}"));
                     continue;
                 }
-                if let Err(probe_err) = verify_http_health_and_boundary(target).await {
+                if let Err(probe_err) = verify_http_health_and_boundary(&self.http, target).await {
                     all_ok = false;
                     issues.push(format!("{comp}:post_rollback_probe_failed:{probe_err}"));
                     continue;
@@ -1184,11 +1181,11 @@ impl WorkloadExecutor for AcaWorkloadExecutor {
             let Some(target) = self.config.component_apps.get("console-v1") else {
                 return Err(String::from("console-v1 target missing from ACA executor config"));
             };
-            let probe_ok = verify_http_health_and_boundary(target).await.is_ok();
+            let probe_ok = verify_http_health_and_boundary(&self.http, target).await.is_ok();
             let mut runtime_stencil_ok = true;
             if let Some(ref base) = target.health_url {
                 let root = base.trim().trim_end_matches('/');
-                if let Ok((200, Some(ready_doc))) = http_probe_json(&format!("{root}/readyz")).await {
+                if let Ok((200, Some(ready_doc))) = http_probe_json(&self.http, &format!("{root}/readyz")).await {
                     if let Some(live_id) = ready_doc
                         .pointer("/stencil/stencilId")
                         .or_else(|| ready_doc.pointer("/stencil/stencil_id"))
@@ -1245,7 +1242,7 @@ impl WorkloadExecutor for AcaWorkloadExecutor {
                 })
             {
                 let root = core_or_op_url.trim().trim_end_matches('/');
-                if let Ok((200, Some(doc))) = http_probe_json(&format!("{root}/v1/licensing/notice")).await {
+                if let Ok((200, Some(doc))) = http_probe_json(&self.http, &format!("{root}/v1/licensing/notice")).await {
                     if let Some(n) = doc.get("notice").and_then(Value::as_str) {
                         notice_summary = n.to_string();
                     }
@@ -1320,7 +1317,7 @@ impl WorkloadExecutor for AcaWorkloadExecutor {
                 })
             {
                 let root = url.trim().trim_end_matches('/');
-                if let Ok((200, Some(doc))) = http_probe_json(&format!("{root}/v1/licensing/notice")).await {
+                if let Ok((200, Some(doc))) = http_probe_json(&self.http, &format!("{root}/v1/licensing/notice")).await {
                     snap.entitlement_status = match doc.get("notice").and_then(Value::as_str) {
                         Some("none") => Some(String::from("active-full")),
                         Some("not-activated") => Some(String::from("not-activated")),

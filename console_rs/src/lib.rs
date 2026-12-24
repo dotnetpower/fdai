@@ -1479,15 +1479,7 @@ async fn sample_live_pulse(
             "SELECT count(*) FILTER (WHERE projected_state NOT IN ('resolved', 'closed')), count(*) \
              FROM operator_incident_projection"
         ),
-        db.query_single_readonly(
-            "SELECT count(*) FROM state_kv kv \
-             WHERE kv.key LIKE 'hil_park:%' \
-               AND COALESCE(lower(kv.value->>'status'), 'pending') NOT IN ('approved', 'approve', 'approved_ready_to_execute', 'rejected', 'reject', 'expired', 'resolved', 'completed', 'cancelled', 'closed') \
-               AND NOT EXISTS ( \
-                 SELECT 1 FROM state_kv dec \
-                 WHERE dec.key = 'console_v1:operations:hil_decision:' || COALESCE(NULLIF(kv.value->>'approval_id', ''), substring(kv.key from 10)) \
-               )"
-        ),
+        db.query_single_readonly(crate::repos::overview::HIL_PARK_PENDING_COUNT_SQL),
     );
     let db_latency_ms = t0.elapsed().as_millis() as u64;
     let Ok(aa) = audit_agg else {

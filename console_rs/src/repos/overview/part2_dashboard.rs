@@ -275,7 +275,7 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
         findings_sql,
     ];
     let control_queries = [rules_dom_sql, cost_runs_sql, cl_dom_sql, code_sec_sql];
-    let journal_queries = [journal_sql.as_str(), hil_park_sql];
+    let journal_queries = [journal_sql.as_str(), hil_park_sql, HIL_PARK_PENDING_COUNT_SQL];
     let (audit_batch, resource_batch, incident_batch, control_batch, scatter_res, journal_batch) = tokio::join!(
         db.query_many_readonly(&audit_queries),
         db.query_many_readonly(&resource_queries),
@@ -330,6 +330,10 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
     let code_sec_res = control_batch.get(3).cloned().ok_or("code_security_missing");
     let journal_res = journal_batch.first().cloned().ok_or("journal_missing");
     let hil_park_res = journal_batch.get(1).cloned().ok_or("hil_park_missing");
+    let hil_park_pending = journal_batch
+        .get(2)
+        .and_then(|res| res.rows.first())
+        .and_then(|row| cell_i64(row, 0));
 
     let (Ok(a), Ok(r)) = (audit_res, res_stats) else {
         return db.not_measured(
@@ -350,7 +354,9 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
     let latest_at = cell_str(ar, 5);
     let hil_requested = cell_i64(ar, 6).unwrap_or(0);
     let hil_timeout = cell_i64(ar, 7).unwrap_or(0);
-    let hil_pending = (hil_requested - hil_timeout).max(0);
+    // Same definition as the live pulse; the audit-delta estimate is only a fallback when the
+    // approval queue itself could not be read.
+    let hil_pending = hil_park_pending.unwrap_or_else(|| (hil_requested - hil_timeout).max(0));
     let t0_count = cell_i64(ar, 8).unwrap_or(0);
     let t1_count = cell_i64(ar, 9).unwrap_or(0);
     let t2_count = cell_i64(ar, 10).unwrap_or(0);

@@ -1,7 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
-import setupIndexHtml from "../../../assets/fdai_lifecycle_hub/setup_ui/index.html?raw";
-import "../../../assets/fdai_lifecycle_hub/setup_ui/setup.css";
-import "../../../assets/fdai_lifecycle_hub/setup_ui/setup.js";
 import { authenticatedFetch, isRemoteMsalSession } from "../auth";
 import { tr, useHubLocale, type HubLocale } from "../locale";
 import { navigate } from "../router";
@@ -122,7 +119,27 @@ function prefersReducedMotion(): boolean {
   }
 }
 
-function mountWizardMarkup(container: HTMLElement): void {
+let setupAssetsPromise: Promise<string> | null = null;
+
+/**
+ * Load the ~6k-line setup wizard (markup, styles, script) only when the modal first opens, so
+ * it stays out of the operator app's initial bundle. The promise is cached for later opens.
+ */
+export function loadSetupWizardAssets(): Promise<string> {
+  if (!setupAssetsPromise) {
+    setupAssetsPromise = Promise.all([
+      import("../../../assets/fdai_lifecycle_hub/setup_ui/index.html?raw"),
+      import("../../../assets/fdai_lifecycle_hub/setup_ui/setup.css"),
+      import("../../../assets/fdai_lifecycle_hub/setup_ui/setup.js"),
+    ]).then(([html]) => html.default).catch((error: unknown) => {
+      setupAssetsPromise = null;
+      throw error;
+    });
+  }
+  return setupAssetsPromise;
+}
+
+function mountWizardMarkup(container: HTMLElement, setupIndexHtml: string): void {
   container.replaceChildren();
   const doc = new DOMParser().parseFromString(setupIndexHtml, "text/html");
   const mainEl = doc.body.querySelector("main.wizard");
@@ -160,6 +177,8 @@ export function SetupWizardModal({
   const [wizardPhase, setWizardPhase] = useState<string>("");
   const [dryRunVerified, setDryRunVerified] = useState(false);
   const [logTone, setLogTone] = useState<"none" | "warn" | "error">("none");
+  const [assetsLoading, setAssetsLoading] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
 
   const finishClose = useCallback(() => {
     if (closeTimerRef.current !== null) {
@@ -209,7 +228,7 @@ export function SetupWizardModal({
     setWizardPhase("");
     setDryRunVerified(false);
     setLogTone("none");
-    mountWizardMarkup(host);
+    setLoadFailed(false);
     host.dataset.theme = theme;
     host.lang = launchOptions.lang ?? locale;
 
@@ -219,33 +238,47 @@ export function SetupWizardModal({
     dialog.focus({ preventScroll: true });
     document.body.classList.add("lc-setup-modal-open");
 
-    const mounter = window.__fdaiMountSetupWizard;
-    if (typeof mounter === "function") {
-      wizardRef.current = mounter({
-        root: host,
-        embedded: true,
-        search: buildSetupWizardSearch({ ...launchOptions, lang: launchOptions.lang ?? locale }),
-        locale: launchOptions.lang ?? locale,
-        fetchImpl: authenticatedFetch,
-        onNavigate: (href: string) => {
-          finishClose();
-          navigate(href);
-        },
-        onArchChange: (nextArch: string) => {
-          setArchTag(nextArch);
-        },
-        onStatusChange: (nextStatus: SetupWizardStatusSnapshot) => {
-          setWizardPhase(nextStatus?.phase ?? "");
-          setDryRunVerified(isDryRunVerifiedStatus(nextStatus));
-          const ls = nextStatus?.log_summary;
-          if (ls?.has_errors) setLogTone("error");
-          else if (ls?.has_warnings) setLogTone("warn");
-          else setLogTone("none");
-        },
-      });
-    }
+    let cancelled = false;
+    setAssetsLoading(true);
+    void loadSetupWizardAssets().then(
+      (setupIndexHtml) => {
+        if (cancelled) return;
+        setAssetsLoading(false);
+        mountWizardMarkup(host, setupIndexHtml);
+        const mounter = window.__fdaiMountSetupWizard;
+        if (typeof mounter !== "function") return;
+        wizardRef.current = mounter({
+          root: host,
+          embedded: true,
+          search: buildSetupWizardSearch({ ...launchOptions, lang: launchOptions.lang ?? locale }),
+          locale: launchOptions.lang ?? locale,
+          fetchImpl: authenticatedFetch,
+          onNavigate: (href: string) => {
+            finishClose();
+            navigate(href);
+          },
+          onArchChange: (nextArch: string) => {
+            setArchTag(nextArch);
+          },
+          onStatusChange: (nextStatus: SetupWizardStatusSnapshot) => {
+            setWizardPhase(nextStatus?.phase ?? "");
+            setDryRunVerified(isDryRunVerifiedStatus(nextStatus));
+            const ls = nextStatus?.log_summary;
+            if (ls?.has_errors) setLogTone("error");
+            else if (ls?.has_warnings) setLogTone("warn");
+            else setLogTone("none");
+          },
+        });
+      },
+      () => {
+        if (cancelled) return;
+        setAssetsLoading(false);
+        setLoadFailed(true);
+      },
+    );
 
     return () => {
+      cancelled = true;
       if (closeTimerRef.current !== null) {
         window.clearTimeout(closeTimerRef.current);
         closeTimerRef.current = null;
@@ -428,6 +461,20 @@ export function SetupWizardModal({
           class="setup-wizard-root setup-wizard-embedded lc-setup-modal-host"
           data-theme={theme}
         />
+        {assetsLoading && (
+          <p class="note" role="status" aria-busy="true">
+            {tr(locale, "Loading the setup wizard...", "설치 마법사를 불러오는 중...")}
+          </p>
+        )}
+        {loadFailed && (
+          <p class="banner fail" role="alert">
+            {tr(
+              locale,
+              "The setup wizard could not be loaded. Close this dialog and try again.",
+              "설치 마법사를 불러오지 못했습니다. 이 창을 닫고 다시 시도하세요.",
+            )}
+          </p>
+        )}
       </div>
     </dialog>
   );

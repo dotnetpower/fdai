@@ -1,5 +1,10 @@
 import { resolvePreview } from "./model";
 
+// Statically replaced by Vite: in a production build this is `false` (unless explicitly opted
+// in), so the preview chunks are dead code and dropped from `dist`.
+const PREVIEWS_INCLUDED =
+  import.meta.env.DEV || import.meta.env.VITE_FDAI_DESIGN_PREVIEWS === "1";
+
 const route = resolvePreview("lifecycle", window.location.pathname);
 const root = document.getElementById("app");
 if (!root) throw new Error("Missing #app root element.");
@@ -9,6 +14,13 @@ async function start(): Promise<void> {
     // Production still enters its original authenticated router; no sample fallback.
     await import("../styles.css");
     await import("../main");
+    return;
+  }
+  if (!PREVIEWS_INCLUDED) {
+    // Production builds exclude design previews; never fall through to live authentication.
+    document.title = "Design previews unavailable | Lifecycle Hub";
+    root!.textContent = "Design previews are not included in this build.";
+    root!.setAttribute("role", "status");
     return;
   }
   const { render } = await import("preact");

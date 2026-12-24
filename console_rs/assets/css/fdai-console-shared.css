@@ -4034,8 +4034,9 @@ body:has(.panel-view[data-panel-id="dashboard"]:not([hidden])) .content-wrap > .
 .panel-view[data-panel-id="dashboard"] .kpi-foot {
   padding-top: 5px;
   font-size: 12px;
-  flex-wrap: nowrap;
-  gap: 8px;
+  /* Wrap the two footer facts onto separate lines instead of ellipsizing counts away. */
+  flex-wrap: wrap;
+  gap: 2px 8px;
 }
 .panel-view[data-panel-id="dashboard"] .kpi-foot > span {
   white-space: nowrap;
@@ -17202,6 +17203,22 @@ tbody tr {
     width: var(--fdai-topbar-icon-size, 28px) !important;
     height: var(--fdai-topbar-icon-size, 28px) !important;
     padding: 0 !important;
+  }
+  /* The decorative heartbeat pushed the theme toggle past the clipped topbar edge. */
+  .topbar #fdaiGlobalLivePulse {
+    display: none !important;
+  }
+  /* A fractional rail width leaves a sub-pixel horizontal overflow that still renders a
+     scrollbar; real overflowing content is fixed at its source, so clip the remainder. */
+  .main-canvas {
+    overflow-x: clip !important;
+  }
+  /* Keep the ticker history popover inside the bar instead of a fixed 540 px width. */
+  .fdai-ticker-popover,
+  .ov-ticker-popover {
+    left: 0 !important;
+    right: 0 !important;
+    width: auto !important;
   }
   .content-wrap,
   .content-scroll,

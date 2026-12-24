@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { formatDurationMinutes, formatRelative, formatTimestamp } from "./format";
+import { formatDurationMinutes, formatOptionalCount, formatOptionalTimestamp, formatRelative, formatTimestamp } from "./format";
 
 describe("formatTimestamp", () => {
   test("renders a dash for null", () => {
@@ -57,5 +57,15 @@ describe("formatDurationMinutes", () => {
     expect(formatDurationMinutes(Number.NaN)).toBe("\u2013");
     expect(formatDurationMinutes(Number.POSITIVE_INFINITY)).toBe("\u2013");
     expect(formatDurationMinutes(-10)).toBe("\u2013");
+  });
+});
+
+describe("optional configuration fields", () => {
+  test("render an em dash when imported_at is null or counts are missing", () => {
+    expect(formatOptionalTimestamp(null)).toBe("\u2014");
+    expect(formatOptionalTimestamp(undefined)).toBe("\u2014");
+    expect(formatOptionalTimestamp("2026-12-23T09:00:00Z", "en")).not.toBe("\u2014");
+    expect(formatOptionalCount(undefined)).toBe("\u2014");
+    expect(formatOptionalCount(0)).toBe("0");
   });
 });

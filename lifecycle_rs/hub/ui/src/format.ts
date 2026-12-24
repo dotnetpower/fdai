@@ -25,6 +25,19 @@ export function formatTimestamp(
   return originZone ? `${formatted} (${originZone})` : formatted;
 }
 
+/** Placeholder for a value the Hub did not record. */
+export const MISSING_VALUE = "\u2014";
+
+/** A count, or the missing-value placeholder when the field is absent. */
+export function formatOptionalCount(value: number | null | undefined): string {
+  return typeof value === "number" && Number.isFinite(value) ? String(value) : MISSING_VALUE;
+}
+
+/** A timestamp, or the missing-value placeholder when the field is null or absent. */
+export function formatOptionalTimestamp(iso: string | null | undefined, locale?: HubLocale): string {
+  return typeof iso === "string" && iso ? formatTimestamp(iso, undefined, locale) : MISSING_VALUE;
+}
+
 /** A short "N unit ago" / "in N unit" string, relative to `now` (defaults to the current time). */
 export function formatRelative(
   iso: string | null,

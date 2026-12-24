@@ -413,6 +413,10 @@
         function flashWheelHint() {
           const hint = document.getElementById("ovGlWheelHint");
           if (!hint) return;
+          // Plain wheel scrolls the page; teach Ctrl+wheel once per page view instead of
+          // dimming the chart on every scroll that passes over it.
+          if (st.wheelHintShown) return;
+          st.wheelHintShown = true;
           hint.classList.add("is-visible");
           if (st.wheelHintTimer) window.clearTimeout(st.wheelHintTimer);
           st.wheelHintTimer = window.setTimeout(() => hint.classList.remove("is-visible"), 1500);

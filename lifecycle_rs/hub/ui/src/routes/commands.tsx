@@ -1,5 +1,15 @@
-import { useEffect, useState } from "preact/hooks";
-import { hubApi, HubApiError, type LifecycleCommandItem } from "../api";
+import { useEffect, useRef, useState } from "preact/hooks";
+import { hubApi, type LifecycleCommandItem } from "../api";
+import {
+  clampCommandHours,
+  commandMaxHours,
+  commandConfirmationPhrase,
+  commandSignature,
+  commandWireConfirmation,
+  reuseOrCreateCommandId,
+  type CommandActionMode,
+} from "../command-confirmation";
+import { describeHubError } from "../hub-errors";
 import { AsyncBoundary } from "../components/async-boundary";
 import { Link } from "../components/link";
 import { formatTimestamp } from "../format";
@@ -7,12 +17,14 @@ import { useAsync } from "../hooks/use-async";
 import { tr, useHubLocale } from "../locale";
 import { installationPath } from "../router";
 
-type CommandActionMode = "suppress" | "authority-lowering" | "break-glass" | "lift";
 
 export function CommandsPage() {
   const [locale] = useHubLocale();
   const installations = useAsync(() => hubApi.listInstallations(), []);
   const [activeCommands, setActiveCommands] = useState<readonly LifecycleCommandItem[]>([]);
+  const [commandsError, setCommandsError] = useState<unknown>(null);
+  const [commandsLoading, setCommandsLoading] = useState(true);
+  const pendingCommandRef = useRef<{ signature: string; commandId: string } | null>(null);
   const [installationId, setInstallationId] = useState("");
   const [mode, setMode] = useState<CommandActionMode>("suppress");
   const [scope, setScope] = useState("installation");
@@ -20,8 +32,8 @@ export function CommandsPage() {
   const [reason, setReason] = useState("maintenance_freeze");
   const [targetAutonomy, setTargetAutonomy] = useState<"shadow" | "hil">("shadow");
   const [engageKillSwitch, setEngageKillSwitch] = useState(false);
-  const [bypassMaintenance, setBypassMaintenance] = useState(true);
-  const [bypassSuppression, setBypassSuppression] = useState(true);
+  const [bypassMaintenance, setBypassMaintenance] = useState(false);
+  const [bypassSuppression, setBypassSuppression] = useState(false);
   const [bypassVersionRange, setBypassVersionRange] = useState(false);
   const [confirmation, setConfirmation] = useState("");
   const [busy, setBusy] = useState(false);
@@ -29,10 +41,15 @@ export function CommandsPage() {
   const [error, setError] = useState("");
 
   function loadCommands() {
+    setCommandsLoading(true);
     void hubApi
       .listCommands()
-      .then((res) => setActiveCommands(res.commands))
-      .catch(() => setActiveCommands([]));
+      .then((res) => {
+        setActiveCommands(res.commands);
+        setCommandsError(null);
+      })
+      .catch((failure: unknown) => setCommandsError(failure))
+      .finally(() => setCommandsLoading(false));
   }
 
   useEffect(() => {
@@ -41,12 +58,22 @@ export function CommandsPage() {
 
   const targetId = installationId.trim();
   const cleanScope = scope.trim();
-  const expectedConfirmation =
-    mode === "suppress"
-      ? `suppress ${targetId} ${cleanScope}`
-      : mode === "lift"
-      ? `lift suppression ${targetId} ${cleanScope}`
-      : `command ${mode} ${targetId} ${cleanScope}`;
+  const maxHours = commandMaxHours(mode);
+  const hours = clampCommandHours(durationHours, maxHours);
+  const bypassScopes = mode === "break-glass"
+    ? [
+        ...(bypassMaintenance ? ["maintenance-window"] : []),
+        ...(bypassSuppression ? ["suppression-window"] : []),
+        ...(bypassVersionRange ? ["version-range"] : []),
+      ]
+    : [];
+  const expectedConfirmation = commandConfirmationPhrase({
+    mode,
+    installationId: targetId,
+    scope: cleanScope,
+    hours,
+    bypassScopes,
+  });
 
   async function submit(event: SubmitEvent) {
     event.preventDefault();
@@ -56,7 +83,7 @@ export function CommandsPage() {
     setNotice("");
     try {
       const now = new Date();
-      const hours = Math.max(1, Math.min(720, Number.parseInt(durationHours, 10) || 2));
+      const wireConfirmation = commandWireConfirmation(targetId);
       const ends = new Date(now.getTime() + hours * 3600_000);
       if (mode === "suppress") {
         await hubApi.addSuppression(targetId, {
@@ -64,7 +91,7 @@ export function CommandsPage() {
           starts_at: now.toISOString(),
           ends_at: ends.toISOString(),
           reason: reason.trim(),
-          confirmation,
+          confirmation: wireConfirmation,
         });
         setNotice(
           tr(
@@ -77,7 +104,7 @@ export function CommandsPage() {
         await hubApi.liftSuppression(targetId, {
           scope: cleanScope,
           reason: reason.trim(),
-          confirmation,
+          confirmation: wireConfirmation,
         });
         setNotice(
           tr(
@@ -87,12 +114,23 @@ export function CommandsPage() {
           ),
         );
       } else {
-        const bypassScopes = [
-          ...(bypassMaintenance ? ["maintenance-window"] : []),
-          ...(bypassSuppression ? ["suppression-window"] : []),
-          ...(bypassVersionRange ? ["version-range"] : []),
-        ];
-        const commandId = `cmd-${mode}-${now.getTime()}`;
+        // Reuse the command id when retrying the same command after an uncertain outcome.
+        const pending = reuseOrCreateCommandId(
+          pendingCommandRef.current,
+          commandSignature({
+            mode,
+            targetId,
+            cleanScope,
+            hours,
+            reason: reason.trim(),
+            targetAutonomy,
+            engageKillSwitch,
+            bypassScopes,
+          }),
+          () => `cmd-${mode}-${now.getTime()}`,
+        );
+        pendingCommandRef.current = pending;
+        const commandId = pending.commandId;
         await hubApi.issueCommand(targetId, {
           command_id: commandId,
           kind: mode,
@@ -104,8 +142,9 @@ export function CommandsPage() {
           target_autonomy: mode === "authority-lowering" ? targetAutonomy : null,
           engage_kill_switch: mode === "authority-lowering" ? engageKillSwitch : false,
           bypass_scopes: mode === "break-glass" ? bypassScopes : [],
-          confirmation,
+          confirmation: wireConfirmation,
         });
+        pendingCommandRef.current = null;
         setNotice(
           tr(
             locale,
@@ -119,17 +158,11 @@ export function CommandsPage() {
       installations.reload();
     } catch (failure) {
       setError(
-        failure instanceof HubApiError
-          ? tr(
-              locale,
-              `The Hub rejected this command (${failure.reasonCode}). Refresh installation state before retrying.`,
-              `Hub가 이 명령을 거부했습니다 (${failure.reasonCode}). 설치 상태를 새로 고침한 뒤 다시 시도하세요.`,
-            )
-          : tr(
-              locale,
-              "The command outcome could not be confirmed. Refresh installation state before retrying.",
-              "명령 처리 결과를 확인할 수 없습니다. 설치 상태를 새로 고침한 뒤 다시 시도하세요.",
-            ),
+        tr(
+          locale,
+          `The command was not confirmed: ${describeHubError(failure, locale)} Refresh installation state before retrying; a retry reuses the same command id.`,
+          `명령이 확인되지 않았습니다: ${describeHubError(failure, locale)} 설치 상태를 새로 고침한 뒤 다시 시도하세요. 재시도 시 동일한 명령 ID를 사용합니다.`,
+        ),
       );
     } finally {
       setBusy(false);
@@ -275,12 +308,21 @@ export function CommandsPage() {
                   aria-label={tr(locale, "Suppression duration hours", "억제 기간(시간)")}
                   type="number"
                   min="1"
-                  max="720"
+                  max={String(maxHours)}
                   step="1"
                   required
                   value={durationHours}
                   onInput={(event) => setDurationHours(event.currentTarget.value)}
                 />
+                {mode === "break-glass" && (
+                  <span class="note">
+                    {tr(
+                      locale,
+                      `Break-glass windows are capped at ${maxHours} hours by the Hub; longer values are reduced to ${maxHours}h.`,
+                      `Hub는 브레이크글래스 기간을 최대 ${maxHours}시간으로 제한합니다. 더 긴 값은 ${maxHours}시간으로 줄어듭니다.`,
+                    )}
+                  </span>
+                )}
               </label>
             )}
             {mode === "authority-lowering" && (
@@ -369,16 +411,13 @@ export function CommandsPage() {
                   {tr(locale, "Expected confirmation:", "확인 문구:")}{" "}
                   <code class="mono">{expectedConfirmation}</code>
                 </p>
-                <div class="acts">
-                  <button
-                    type="button"
-                    class="btn"
-                    disabled={busy || confirmation === expectedConfirmation}
-                    onClick={() => setConfirmation(expectedConfirmation)}
-                  >
-                    {tr(locale, "Fill reviewed confirmation", "검토된 확인 문구 자동 입력")}
-                  </button>
-                </div>
+                <p class="note">
+                  {tr(
+                    locale,
+                    "Type the phrase by hand; it restates the target, scope, duration and bypass scopes you are about to apply.",
+                    "대상, 범위, 기간, 우회 범위를 다시 확인할 수 있도록 확인 문구를 직접 입력하세요.",
+                  )}
+                </p>
               </>
             ) : (
               <p class="note">
@@ -393,8 +432,10 @@ export function CommandsPage() {
               {tr(locale, "Exact confirmation", "정확한 확인 문구")}
               <input
                 class="input mono"
+                aria-label={tr(locale, "Exact confirmation", "정확한 확인 문구")}
                 required
                 autoComplete="off"
+                spellcheck={false}
                 value={confirmation}
                 onInput={(event) => setConfirmation(event.currentTarget.value)}
               />
@@ -423,7 +464,21 @@ export function CommandsPage() {
       <div class="cols">
         <section aria-label={tr(locale, "Active commands", "활성 명령")}>
           <h2 class="panel-title">{tr(locale, "Active commands", "활성 및 최근 명령")}</h2>
-          {activeCommands.length === 0 ? (
+          {commandsError ? (
+            <div class="banner fail" role="alert">
+              <span>
+                {tr(locale, "Could not load lifecycle commands: ", "수명 주기 명령을 불러오지 못했습니다: ")}
+                {describeHubError(commandsError, locale)}
+              </span>
+              <button type="button" class="btn" disabled={commandsLoading} onClick={loadCommands}>
+                {tr(locale, "Try again", "다시 시도")}
+              </button>
+            </div>
+          ) : commandsLoading && activeCommands.length === 0 ? (
+            <p class="note" role="status">
+              {tr(locale, "Loading lifecycle commands...", "수명 주기 명령을 불러오는 중...")}
+            </p>
+          ) : activeCommands.length === 0 ? (
             <p class="note">
               {tr(
                 locale,

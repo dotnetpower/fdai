@@ -1,6 +1,6 @@
 //! Edition upgrade, stencil reconciliation, and transport-only entitlement handoff routes.
 
-use crate::hub_routes::{check_mutation_origin, empty_resp, err_resp, json_resp, read_json_limited};
+use crate::hub_routes::{empty_resp, err_resp, json_resp, read_json_limited};
 use crate::hub_state::{
     canonical_json_bytes, compute_edition_diff, edition_requires_entitlement, sha256_hex, HubError,
     LifecycleHubState, MAX_APPROVAL_BYTES, MAX_ENROLLMENT_BYTES,
@@ -179,6 +179,21 @@ pub(crate) async fn handle_entitlement_handoff(
     json_resp(StatusCode::OK, carrier)
 }
 
+/// Default maximum entitlement handoff lifetime (days).
+pub const DEFAULT_ENTITLEMENT_HANDOFF_MAX_DAYS: u64 = 90;
+
+/// Maximum handoff lifetime from `FDAI_LIFECYCLE_HUB_ENTITLEMENT_HANDOFF_MAX_DAYS` (1..=90).
+#[must_use]
+pub fn entitlement_handoff_max_secs() -> u64 {
+    std::env::var("FDAI_LIFECYCLE_HUB_ENTITLEMENT_HANDOFF_MAX_DAYS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|d| *d >= 1)
+        .unwrap_or(DEFAULT_ENTITLEMENT_HANDOFF_MAX_DAYS)
+        .min(DEFAULT_ENTITLEMENT_HANDOFF_MAX_DAYS)
+        * 86_400
+}
+
 pub(crate) async fn handle_post_entitlement_handoff(
     State(st): State<Arc<LifecycleHubState>>,
     AxPath(inst_id): AxPath<String>,
@@ -188,13 +203,11 @@ pub(crate) async fn handle_post_entitlement_handoff(
         .extensions()
         .get::<fdai_http_runtime::VerifiedHubPrincipal>()
         .cloned();
-    let (headers, body) = match read_json_limited(req, MAX_APPROVAL_BYTES, &st.remote_policy).await {
+    // `read_json_limited` already enforces the mutation-origin (CSRF) check.
+    let (_headers, body) = match read_json_limited(req, MAX_APPROVAL_BYTES, &st.remote_policy).await {
         Ok(v) => v,
         Err(e) => return err_resp(&e),
     };
-    if let Err(e) = check_mutation_origin(&headers, &st.remote_policy) {
-        return err_resp(&e);
-    }
     let carrier_payload = body.get("carrier_b64").and_then(Value::as_str).unwrap_or("").trim();
     let tier = body.get("tier").and_then(Value::as_str).unwrap_or("enterprise").trim();
     if carrier_payload.is_empty() {
@@ -205,19 +218,20 @@ pub(crate) async fn handle_post_entitlement_handoff(
     }
     let actor = crate::hub_security_helpers::resolve_request_actor(&st, req_principal.as_ref());
     let now_s = format_utc_rfc3339_now();
+    let now_u = crate::hub_state::now_unix_secs();
+    let max_expiry_u = now_u.saturating_add(entitlement_handoff_max_secs());
     let expires_at = match body.get("expires_at").and_then(Value::as_str) {
         Some(raw) => {
             let trimmed = raw.trim();
-            if crate::hub_state::parse_rfc3339_to_unix(trimmed)
-                .is_none_or(|u| u <= crate::hub_state::now_unix_secs())
-            {
-                return err_resp(&HubError::unprocessable("entitlement_expiry_invalid"));
+            match crate::hub_state::parse_rfc3339_to_unix(trimmed) {
+                Some(u) if u > now_u => {
+                    // W2-12: clamp to the configured maximum handoff lifetime.
+                    crate::hub_state::format_unix_rfc3339(u.min(max_expiry_u))
+                }
+                _ => return err_resp(&HubError::unprocessable("entitlement_expiry_invalid")),
             }
-            trimmed.to_string()
         }
-        None => crate::hub_state::format_unix_rfc3339(
-            crate::hub_state::now_unix_secs().saturating_add(30 * 86_400),
-        ),
+        None => crate::hub_state::format_unix_rfc3339(now_u.saturating_add(30 * 86_400).min(max_expiry_u)),
     };
     let unsigned = json!({
         "installation_id": inst_id,
@@ -488,13 +502,10 @@ pub(crate) async fn handle_post_edition_upgrade(
         .extensions()
         .get::<fdai_http_runtime::VerifiedHubPrincipal>()
         .cloned();
-    let (headers, body) = match read_json_limited(req, MAX_APPROVAL_BYTES, &st.remote_policy).await {
+    let (_headers, body) = match read_json_limited(req, MAX_APPROVAL_BYTES, &st.remote_policy).await {
         Ok(v) => v,
         Err(e) => return err_resp(&e),
     };
-    if let Err(e) = check_mutation_origin(&headers, &st.remote_policy) {
-        return err_resp(&e);
-    }
     let actor = crate::hub_security_helpers::resolve_request_actor(&st, req_principal.as_ref());
     let raw_target = body
         .get("target_edition")
@@ -683,13 +694,10 @@ pub(crate) async fn handle_stencil_state_put(
     AxPath(inst_id): AxPath<String>,
     req: Request,
 ) -> Response {
-    let (headers, body) = match read_json_limited(req, MAX_ENROLLMENT_BYTES, &st.remote_policy).await {
+    let (_headers, body) = match read_json_limited(req, MAX_ENROLLMENT_BYTES, &st.remote_policy).await {
         Ok(v) => v,
         Err(e) => return err_resp(&e),
     };
-    if let Err(e) = check_mutation_origin(&headers, &st.remote_policy) {
-        return err_resp(&e);
-    }
     if body.contains_key("pinned_grant_id")
         || body.contains_key("pinned_grant_revision")
         || body.contains_key("pinned_grant_scope_digest")
@@ -762,13 +770,10 @@ pub(crate) async fn handle_stencil_reconcile_post(
     AxPath(inst_id): AxPath<String>,
     req: Request,
 ) -> Response {
-    let (headers, body) = match read_json_limited(req, MAX_ENROLLMENT_BYTES, &st.remote_policy).await {
+    let (_headers, body) = match read_json_limited(req, MAX_ENROLLMENT_BYTES, &st.remote_policy).await {
         Ok(v) => v,
         Err(e) => return err_resp(&e),
     };
-    if let Err(e) = check_mutation_origin(&headers, &st.remote_policy) {
-        return err_resp(&e);
-    }
     let input_digest = sha256_hex(&canonical_json_bytes(&Value::Object(body.clone())));
     let res = st.mutate_and_persist(|draft| {
         if !draft.stencil_states.contains_key(&inst_id) && !draft.installations.contains_key(&inst_id) {

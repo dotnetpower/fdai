@@ -341,25 +341,7 @@ impl WorkloadExecutor for KubectlExecutor {
         &'a self,
         plan: &'a SignedUpgradePlan,
     ) -> BoxFuture<'a, Result<Option<u64>, String>> {
-        Box::pin(async move {
-            let Some(ref bin) = self.schema_expand_bin else {
-                return Ok(plan.target_schema_revision);
-            };
-            let mut cmd = Command::new(bin);
-            cmd.arg("--target-release").arg(&plan.target_release_id);
-            if let Some(rev) = plan.target_schema_revision {
-                cmd.arg("--target-schema").arg(rev.to_string());
-            }
-            let output = tokio::time::timeout(Duration::from_secs(120), cmd.output())
-                .await
-                .map_err(|_| String::from("schema expand timed out"))?
-                .map_err(|e| format!("failed to run schema expand command: {e}"))?;
-            if !output.status.success() {
-                let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-                return Err(format!("schema expand failed: {stderr}"));
-            }
-            Ok(plan.target_schema_revision)
-        })
+        Box::pin(run_schema_expand(self.schema_expand_bin.as_deref(), plan))
     }
 
     fn apply_upgrade<'a>(
@@ -543,28 +525,7 @@ impl WorkloadExecutor for KubectlExecutor {
             let raw = self.run_kubectl(&args, 30).await?;
             let doc: Value = serde_json::from_str(&raw)
                 .map_err(|e| format!("failed to parse deployment/{deploy} json: {e}"))?;
-            let mut out = BTreeMap::new();
-            if let Some(containers) = doc.pointer("/spec/template/spec/containers").and_then(Value::as_array) {
-                if let Some(c) = containers
-                    .iter()
-                    .find(|c| c.get("name").and_then(Value::as_str) == Some(container.as_str()))
-                    .or_else(|| containers.first())
-                {
-                    if let Some(envs) = c.get("env").and_then(Value::as_array) {
-                        for entry in envs {
-                            if let (Some(k), Some(v)) = (
-                                entry.get("name").and_then(Value::as_str),
-                                entry.get("value").and_then(Value::as_str),
-                            ) {
-                                if ALLOWED_STENCIL_ENV_KEYS.contains(&k) {
-                                    out.insert(k.to_string(), v.to_string());
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            Ok(out)
+            Ok(allowed_stencil_env_of(&doc, &container))
         })
     }
 
@@ -692,49 +653,7 @@ impl WorkloadExecutor for KubectlExecutor {
                 let raw = self.run_kubectl(&get_args, 20).await?;
                 let doc: Value = serde_json::from_str(&raw)
                     .map_err(|e| format!("failed to parse deployment/{deploy} json: {e}"))?;
-                let gen = doc.pointer("/metadata/generation").and_then(Value::as_u64);
-                let obs_gen = doc.pointer("/status/observedGeneration").and_then(Value::as_u64);
-                let replicas = doc.pointer("/spec/replicas").and_then(Value::as_u64).unwrap_or(0);
-                let avail = doc.pointer("/status/availableReplicas").and_then(Value::as_u64).unwrap_or(0);
-                let updated = doc.pointer("/status/updatedReplicas").and_then(Value::as_u64).unwrap_or(0);
-                let ready_ok = gen.is_some() && gen == obs_gen && replicas > 0 && avail == replicas && updated == replicas;
-                if !ready_ok {
-                    issues.push(format!("{deploy}: deployment not converged (avail={avail}/{replicas})"));
-                }
-                let mut live = BTreeMap::new();
-                if let Some(containers) = doc.pointer("/spec/template/spec/containers").and_then(Value::as_array) {
-                    if let Some(c) = containers
-                        .iter()
-                        .find(|c| c.get("name").and_then(Value::as_str) == Some(container.as_str()))
-                        .or_else(|| containers.first())
-                    {
-                        if let Some(envs) = c.get("env").and_then(Value::as_array) {
-                            for entry in envs {
-                                if let (Some(k), Some(v)) = (
-                                    entry.get("name").and_then(Value::as_str),
-                                    entry.get("value").and_then(Value::as_str),
-                                ) {
-                                    if ALLOWED_STENCIL_ENV_KEYS.contains(&k) {
-                                        live.insert(k.to_string(), v.to_string());
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                if live.get("FDAI_STENCIL_EDITION").map(String::as_str) != Some(target_edition) {
-                    issues.push(format!("{deploy}: FDAI_STENCIL_EDITION mismatch"));
-                }
-                let env_ok = target_stencil_env.iter().all(|(k, v)| {
-                    if v.is_empty() {
-                        live.get(k).is_none_or(String::is_empty)
-                    } else {
-                        live.get(k).map(String::as_str) == Some(v.as_str())
-                    }
-                });
-                if !env_ok {
-                    issues.push(format!("{deploy}: target stencil env mismatch"));
-                }
+                issues.extend(stencil_env_issues(&doc, &deploy, &container, target_edition, target_stencil_env));
             }
             let healthy = issues.is_empty();
             Ok(ObservedWorkloadHealth {
@@ -812,45 +731,131 @@ impl WorkloadExecutor for KubectlExecutor {
             let raw = self.run_kubectl(&args, 20).await?;
             let doc: Value = serde_json::from_str(&raw)
                 .map_err(|e| format!("failed to parse deployments list json: {e}"))?;
-            let mut snap = RuntimeTopologySnapshot::default();
-            let mut has_self_hosted_pg = false;
-            if let Some(items) = doc.get("items").and_then(Value::as_array) {
-                for item in items {
-                    let name = item.pointer("/metadata/name").and_then(Value::as_str).unwrap_or("");
-                    match name {
-                        "fdai-core-control-plane" => snap.observed_workloads.push(String::from("core-control-plane")),
-                        "fdai-operator-service" => snap.observed_workloads.push(String::from("operator-service")),
-                        "fdai-console-v1" => {
-                            snap.observed_workloads.push(String::from("console-v1"));
-                            if let Some(envs) = item.pointer("/spec/template/spec/containers/0/env").and_then(Value::as_array) {
-                                for e in envs {
-                                    if e.get("name").and_then(Value::as_str) == Some("FDAI_STENCIL_EDITION") {
-                                        if let Some(v) = e.get("value").and_then(Value::as_str) {
-                                            snap.current_edition = Some(v.to_string());
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        "fdai-isolated-executor" => snap.observed_workloads.push(String::from("isolated-executor")),
-                        "fdai-document-ingestion-api" => snap.observed_workloads.push(String::from("document-ingestion-api")),
-                        "fdai-document-processing-worker" => snap.observed_workloads.push(String::from("document-processing-worker")),
-                        "fdai-postgres" | "postgres" => has_self_hosted_pg = true,
-                        _ => {}
-                    }
-                }
-            }
-            snap.database_mode = Some(if has_self_hosted_pg {
-                String::from("self-hosted")
-            } else {
-                String::from("managed")
-            });
-            Ok(snap)
+            Ok(topology_from_deployment_list(&doc))
         })
     }
 }
 
-fn ready_rollback_deployment(doc: &serde_json::Value, container: &str, expected: &str) -> bool {
+/// Runs the optional out-of-process schema-expand migrator (shared by k8s executors).
+pub(crate) async fn run_schema_expand(bin: Option<&str>, plan: &SignedUpgradePlan) -> Result<Option<u64>, String> {
+    let Some(bin) = bin else {
+        return Ok(plan.target_schema_revision);
+    };
+    let mut cmd = Command::new(bin);
+    cmd.arg("--target-release").arg(&plan.target_release_id);
+    if let Some(rev) = plan.target_schema_revision {
+        cmd.arg("--target-schema").arg(rev.to_string());
+    }
+    let output = tokio::time::timeout(Duration::from_secs(120), cmd.output())
+        .await
+        .map_err(|_| String::from("schema expand timed out"))?
+        .map_err(|e| format!("failed to run schema expand command: {e}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(format!("schema expand failed: {stderr}"));
+    }
+    Ok(plan.target_schema_revision)
+}
+
+/// Selects the named container (falling back to the first) from a Deployment document.
+pub(crate) fn deployment_container<'a>(doc: &'a Value, container: &str) -> Option<&'a Value> {
+    let containers = doc.pointer("/spec/template/spec/containers").and_then(Value::as_array)?;
+    containers
+        .iter()
+        .find(|c| c.get("name").and_then(Value::as_str) == Some(container))
+        .or_else(|| containers.first())
+}
+
+/// Extracts allowlisted literal `FDAI_STENCIL_*` env values from a Deployment container.
+pub(crate) fn allowed_stencil_env_of(doc: &Value, container: &str) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    if let Some(envs) = deployment_container(doc, container)
+        .and_then(|c| c.get("env"))
+        .and_then(Value::as_array)
+    {
+        for entry in envs {
+            if let (Some(k), Some(v)) = (
+                entry.get("name").and_then(Value::as_str),
+                entry.get("value").and_then(Value::as_str),
+            ) {
+                if ALLOWED_STENCIL_ENV_KEYS.contains(&k) {
+                    out.insert(k.to_string(), v.to_string());
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Fully converged Deployment: observed latest generation with all replicas updated+available.
+pub(crate) fn deployment_converged(doc: &Value) -> bool {
+    let gen = doc.pointer("/metadata/generation").and_then(Value::as_u64);
+    let obs_gen = doc.pointer("/status/observedGeneration").and_then(Value::as_u64);
+    let replicas = doc.pointer("/spec/replicas").and_then(Value::as_u64).unwrap_or(1);
+    let avail = doc.pointer("/status/availableReplicas").and_then(Value::as_u64).unwrap_or(0);
+    let updated = doc.pointer("/status/updatedReplicas").and_then(Value::as_u64).unwrap_or(0);
+    let total = doc.pointer("/status/replicas").and_then(Value::as_u64).unwrap_or(0);
+    gen.is_some() && gen == obs_gen && replicas > 0 && avail == replicas && updated == replicas && total == replicas
+}
+
+/// Checks the env convergence of a stencil target against a live Deployment document.
+pub(crate) fn stencil_env_issues(doc: &Value, deploy: &str, container: &str, target_edition: &str, target: &BTreeMap<String, String>) -> Vec<String> {
+    let mut issues = Vec::new();
+    if !deployment_converged(doc) {
+        let replicas = doc.pointer("/spec/replicas").and_then(Value::as_u64).unwrap_or(0);
+        let avail = doc.pointer("/status/availableReplicas").and_then(Value::as_u64).unwrap_or(0);
+        issues.push(format!("{deploy}: deployment not converged (avail={avail}/{replicas})"));
+    }
+    let live = allowed_stencil_env_of(doc, container);
+    if live.get("FDAI_STENCIL_EDITION").map(String::as_str) != Some(target_edition) {
+        issues.push(format!("{deploy}: FDAI_STENCIL_EDITION mismatch"));
+    }
+    let env_ok = target.iter().all(|(k, v)| {
+        if v.is_empty() {
+            live.get(k).is_none_or(String::is_empty)
+        } else {
+            live.get(k).map(String::as_str) == Some(v.as_str())
+        }
+    });
+    if !env_ok {
+        issues.push(format!("{deploy}: target stencil env mismatch"));
+    }
+    issues
+}
+
+/// Derives the runtime topology heartbeat from a namespace Deployment list.
+pub(crate) fn topology_from_deployment_list(doc: &Value) -> RuntimeTopologySnapshot {
+    let mut snap = RuntimeTopologySnapshot::default();
+    let mut has_self_hosted_pg = false;
+    if let Some(items) = doc.get("items").and_then(Value::as_array) {
+        for item in items {
+            let name = item.pointer("/metadata/name").and_then(Value::as_str).unwrap_or("");
+            match name {
+                "fdai-core-control-plane" => snap.observed_workloads.push(String::from("core-control-plane")),
+                "fdai-operator-service" => snap.observed_workloads.push(String::from("operator-service")),
+                "fdai-console-v1" => {
+                    snap.observed_workloads.push(String::from("console-v1"));
+                    if let Some(ed) = allowed_stencil_env_of(item, "console-v1").remove("FDAI_STENCIL_EDITION") {
+                        snap.current_edition = Some(ed);
+                    }
+                }
+                "fdai-isolated-executor" => snap.observed_workloads.push(String::from("isolated-executor")),
+                "fdai-document-ingestion-api" => snap.observed_workloads.push(String::from("document-ingestion-api")),
+                "fdai-document-processing-worker" => snap.observed_workloads.push(String::from("document-processing-worker")),
+                "fdai-postgres" | "postgres" => has_self_hosted_pg = true,
+                _ => {}
+            }
+        }
+    }
+    snap.database_mode = Some(if has_self_hosted_pg {
+        String::from("self-hosted")
+    } else {
+        String::from("managed")
+    });
+    snap
+}
+
+pub(crate) fn ready_rollback_deployment(doc: &serde_json::Value, container: &str, expected: &str) -> bool {
     let generation = doc.pointer("/metadata/generation").and_then(serde_json::Value::as_u64);
     let replicas = doc.pointer("/spec/replicas").and_then(serde_json::Value::as_u64);
     generation.is_some() && doc.pointer("/status/observedGeneration").and_then(serde_json::Value::as_u64) == generation

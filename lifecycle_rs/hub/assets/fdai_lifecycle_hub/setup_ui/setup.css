@@ -1480,3 +1480,10 @@ button.link-btn.rail-summary-toggle { display: none; }
   word-break: break-all;
   user-select: text;
 }
+/* Restart-orphan banner, stop summary and Phase-2 bind job status. */
+.orphan-running-banner { border-color: color-mix(in srgb, var(--setup-warning) 48%, var(--setup-rule)); background: color-mix(in srgb, var(--setup-warning) 8%, var(--setup-surface)); }
+.orphan-running-banner .button-row { margin-top: 6px; }
+.stop-summary-box ul { margin: 2px 0 2px 18px; padding: 0; font-size: 12px; }
+.bind-exec-box { margin-top: 10px; }
+.bind-exec-box .badge { margin-left: 6px; vertical-align: middle; }
+#review-policy-overrides-row .hint { display: block; margin-top: 4px; }

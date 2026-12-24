@@ -220,7 +220,7 @@ export function buildAgentEnrollCommand(params: {
   fromSource?: boolean;
   dryRun?: boolean;
 }): string {
-  const id = params.installationId.trim() || "inst-prod-01";
+  const id = params.installationId.trim() || "<installation-id>";
   const channel = params.channel.trim() || "RELEASE_CANDIDATE";
   const region = params.region.trim() || "koreacentral";
   const hub = params.hubOrigin.trim().replace(/\/+$/, "") || "http://127.0.0.1:8021";
