@@ -58,8 +58,9 @@ the spoke network and test every outbound channel from inside it.
 tools/dev-hub-network/scripts/profile.sh "<region>.azurecontainerapps.io"
 ```
 
-Import `.profiles/azurevpnconfig.xml` into Azure VPN Client and sign in. Generate the profile again
-after you add or remove a spoke, because the profile contains the spoke routes.
+Import `.profiles/azurevpnconfig.xml` into Azure VPN Client and sign in. Reconnect after
+you add or remove a spoke, because the gateway sends the routes when the client connects. Generate the
+profile again only when the DNS suffixes change.
 
 ## Remove the hub
 

@@ -13,7 +13,7 @@ PROFILE_DIR="${FDAI_DEV_HUB_PROFILE_DIR:-${ROOT_DIR}/.profiles}"
 for suffix in "$@"; do
   [[ "$suffix" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] || { echo "error: invalid DNS suffix '${suffix}'" >&2; exit 2; }
 done
-for command_name in az curl terraform unzip; do
+for command_name in az curl python3 terraform; do
   command -v "$command_name" >/dev/null 2>&1 || { echo "error: required command is unavailable: ${command_name}" >&2; exit 1; }
 done
 
@@ -24,7 +24,19 @@ trap 'rm -rf -- "$work"' EXIT
 url="$(az network vnet-gateway vpn-client generate --subscription "$(output subscription_id)" \
   -g "$(output resource_group_name)" -n "$(output vpn_gateway_name)" --processor-architecture Amd64 --only-show-errors -o tsv)"
 curl --fail --location --silent --show-error --proto '=https' --output "${work}/client.zip" "$url"
-unzip -p "${work}/client.zip" 'AzureVPN/azurevpnconfig*.xml' >"${work}/profile.xml"
+# Azure stores the entries with backslashes, which unzip patterns do not match portably.
+python3 -I - "${work}/client.zip" "${work}/profile.xml" <<'PY'
+import sys
+from pathlib import Path
+from zipfile import ZipFile
+
+wanted = {"AzureVPN/azurevpnconfig.xml", "AzureVPN/azurevpnconfig_aad.xml"}
+with ZipFile(sys.argv[1]) as archive:
+    entry = next((n for n in archive.namelist() if n.replace("\\", "/") in wanted), None)
+    if entry is None:
+        raise SystemExit("error: the package has no Azure VPN Client profile")
+    Path(sys.argv[2]).write_bytes(archive.read(entry))
+PY
 grep -Fq "$dns_ip" "${work}/profile.xml" || { echo "error: the profile does not contain the hub DNS server ${dns_ip}; retry in a few minutes" >&2; exit 1; }
 
 {
