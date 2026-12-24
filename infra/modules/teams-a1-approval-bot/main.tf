@@ -20,7 +20,7 @@ resource "azurerm_bot_service_azure_bot" "approval" {
   sku                           = "F0"
   endpoint                      = var.activity_url
   local_authentication_enabled  = false
-  public_network_access_enabled = true
+  public_network_access_enabled = true # fdai-ignore: fdai.iac.tf.public-network-access reason=Teams reaches the bot over its public channel endpoint
   streaming_endpoint_enabled    = false
   tags                          = merge(var.tags, { "fdai:component" = "teams-a1-approval-bot" })
 }
