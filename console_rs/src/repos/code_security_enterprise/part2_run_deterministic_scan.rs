@@ -132,9 +132,26 @@ pub async fn run_deterministic_scan(
     let mut secrets_count: usize = 0;
 
     // 3a. Pure-Rust Deterministic Engine (SAST + Secrets + IaC/CI + Manifest SBOM).
-    let (rust_findings, rust_sbom, rust_secrets, files_scanned, files_limit_reached) =
-        run_pure_rust_deterministic_lane(&scan_dir, repo_id, &commit_sha, &forbidden_licenses);
-    secrets_count += rust_secrets;
+    // The walk reads thousands of files, so it runs off the async worker threads.
+    let SourceLaneOutput {
+        sbom: rust_sbom,
+        source,
+    } = {
+        let (dir, repo, commit) = (scan_dir.clone(), repo_id.to_owned(), commit_sha.clone());
+        let licenses = forbidden_licenses.clone();
+        tokio::task::spawn_blocking(move || {
+            run_pure_rust_deterministic_lane(&dir, &repo, &commit, &licenses)
+        })
+        .await
+        .map_err(|_| String::from("source_scan_failed"))?
+    };
+    let source_coverage = source.coverage();
+    let source_coverage_complete = source.is_complete();
+    let rust_findings = source.findings;
+    secrets_count += rust_findings
+        .iter()
+        .filter(|f| f.category == "secret")
+        .count();
     let rust_sast_cnt = rust_findings
         .iter()
         .filter(|f| f.category == "sast")
@@ -500,7 +517,7 @@ pub async fn run_deterministic_scan(
             || code.contains("osv_db_load_failed")
     });
     let effective_coverage_complete = diff_cov.coverage_complete
-        && !files_limit_reached
+        && source_coverage_complete
         && truncated_findings_count == 0
         && !has_critical_analyzer_limit;
     let status = if effective_coverage_complete {
@@ -514,8 +531,9 @@ pub async fn run_deterministic_scan(
         "coverage_complete": effective_coverage_complete,
         "missing_scanners": diff_cov.missing_scanners,
         "failed_scanners": diff_cov.failed_scanners,
-        "files_scanned": files_scanned,
-        "files_limit_reached": files_limit_reached,
+        "files_scanned": source_coverage["files_scanned"],
+        "files_limit_reached": source_coverage["files_limit_reached"],
+        "source_scan": source_coverage,
         "truncated_findings_count": truncated_findings_count,
         "analyzer_coverage_limits": analyzer_coverage_limits,
         "osv_db": osv_freshness,
@@ -1020,10 +1038,8 @@ pub(super) fn run_pure_rust_deterministic_lane(
     repo_id: &str,
     commit_sha: &str,
     forbidden_licenses: &[String],
-) -> (Vec<RuleFinding>, Vec<Value>, usize, usize, bool) {
-    let mut findings: Vec<RuleFinding> = Vec::new();
+) -> SourceLaneOutput {
     let mut sbom: Vec<Value> = Vec::new();
-    let mut secrets_count: usize = 0;
 
     // 1. Parse Cargo.lock for real Rust SBOM components (never fabricate license strings).
     let cargo_lock = scan_dir.join("Cargo.lock");
@@ -1073,117 +1089,11 @@ pub(super) fn run_pure_rust_deterministic_lane(
         }
     }
 
-    // 2. Bounded deterministic BFS (VecDeque) read-only walk for SAST, Secrets, and IaC/CI rules.
-    // Ensures balanced subsystem coverage and strictly skips every symlink.
-    let mut queue: VecDeque<PathBuf> = VecDeque::from([scan_dir.to_path_buf()]);
-    let mut visited: usize = 0;
-    let mut files_limit_reached = false;
-    while let Some(dir) = queue.pop_front() {
-        if visited >= MAX_SCAN_FILES {
-            files_limit_reached = true;
-            break;
-        }
-        if findings.len() >= 150 {
-            break;
-        }
-        let Ok(read_dir) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        let mut entries: Vec<PathBuf> = read_dir.flatten().map(|e| e.path()).collect();
-        entries.sort();
-        for path in entries {
-            if visited >= MAX_SCAN_FILES {
-                files_limit_reached = true;
-                break;
-            }
-            if findings.len() >= 150 {
-                break;
-            }
-            let Ok(sym_meta) = std::fs::symlink_metadata(&path) else {
-                continue;
-            };
-            if sym_meta.file_type().is_symlink() {
-                continue;
-            }
-            let fname = path
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_default();
-            let allow_hidden = fname == ".github" || fname.starts_with(".env");
-            if (fname.starts_with('.') && !allow_hidden)
-                || matches!(
-                    fname.as_str(),
-                    "target"
-                        | "node_modules"
-                        | "_archive"
-                        | "dist"
-                        | "build"
-                        | "__pycache__"
-                        | "site"
-                        | "docs"
-                        | "mocks"
-                        | "eval"
-                        | "benchmarks_rs"
-                        | "rule-catalog"
-                )
-            {
-                continue;
-            }
-            if sym_meta.is_dir() {
-                if queue.len() < 400 {
-                    queue.push_back(path);
-                }
-                continue;
-            }
-            let lower = fname.to_ascii_lowercase();
-            let is_supported = lower.ends_with(".rs")
-                || lower.ends_with(".py")
-                || lower.ends_with(".ts")
-                || lower.ends_with(".tsx")
-                || lower.ends_with(".js")
-                || lower.ends_with(".jsx")
-                || lower.ends_with(".mjs")
-                || lower.ends_with(".go")
-                || lower.ends_with(".java")
-                || lower.ends_with(".tf")
-                || lower.ends_with(".tfvars")
-                || lower.ends_with(".yaml")
-                || lower.ends_with(".yml")
-                || lower.ends_with(".json")
-                || lower.ends_with(".toml")
-                || lower.ends_with(".sh")
-                || lower == "dockerfile"
-                || lower.ends_with(".dockerfile")
-                || lower.starts_with("dockerfile.")
-                || lower.starts_with(".env");
-            if !is_supported || sym_meta.len() > MAX_FILE_BYTES {
-                continue;
-            }
-            let rel = path
-                .strip_prefix(scan_dir)
-                .map(|p| p.to_string_lossy().replace('\\', "/"))
-                .unwrap_or_else(|_| fname.clone());
-            if is_skippable_scan_path(&rel) {
-                continue;
-            }
-            visited += 1;
-            let Ok(content) = std::fs::read_to_string(&path) else {
-                continue;
-            };
-            let file_hits = scan_file_deterministic(repo_id, commit_sha, &rel, &content);
-            for hit in file_hits {
-                if hit.category == "secret" {
-                    secrets_count += 1;
-                }
-                findings.push(hit);
-                if findings.len() >= 150 {
-                    break;
-                }
-            }
-        }
+    // 2. Secrets, IaC/CI and SAST rules over the source tree.
+    SourceLaneOutput {
+        sbom,
+        source: scan_source_tree(scan_dir, repo_id, commit_sha),
     }
-
-    (findings, sbom, secrets_count, visited, files_limit_reached)
 }
 
 /// Runs the standalone Pure-Rust `fdai-code-analyzer` deep semantic IFDS/WCOJ/SMT engine

@@ -22,10 +22,17 @@ pub use part1_flowstep::{FlowStep, RuleFinding, SarifImportSummary, canonical_we
 #[allow(unused_imports)]
 use part1_flowstep::{HARD_MAX_SARIF_RESULTS, HARD_MAX_SARIF_RUNS, HARD_MAX_SARIF_RULES_PER_RUN, HARD_MAX_JSON_NESTING_DEPTH, MAX_FINDINGS_PER_FILE, MAX_SNIPPET_CHARS, MAX_SARIF_TOOL_NAME_LEN, MAX_SARIF_URI_LEN, short_digest, truncate_snippet, is_structured_secret_placeholder, max_json_nesting_depth, sanitize_sarif_tool_name, is_comment_line, extract_quoted_rhs, is_token_char, extract_prefixed_token, extract_dsn_password, make_finding, scan_secrets_line, scan_iac_line};
 mod part2_scan_sast_line;
+mod part3_js_html_flow;
+mod part4_rust_flow;
+mod part5_precision;
+pub use part5_precision::FileScanOutcome;
+use part5_precision::{has_pem_body, is_accepted, is_word_identifier, opens_to_internet, FileFlow, LineFacts};
 #[allow(unused_imports)]
-pub use part2_scan_sast_line::{scan_file_deterministic, parse_sarif_2_1_0, merge_and_corroborate_findings};
+pub use part2_scan_sast_line::{scan_file_deterministic, scan_file_with_outcome, parse_sarif_2_1_0, merge_and_corroborate_findings};
 #[allow(unused_imports)]
 use part2_scan_sast_line::{scan_sast_line, scan_iac_line_all, scan_sast_line_all, sanitize_sarif_uri, severity_rank, map_sarif_severity, extract_cwe_from_tags, classify_weakness_from_cwe_or_rule};
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_precision;

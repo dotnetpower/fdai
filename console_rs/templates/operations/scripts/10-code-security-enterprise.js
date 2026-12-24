@@ -448,6 +448,14 @@
         const cov = run.coverage_receipt || {};
         const miss = Array.isArray(cov.missing_scanners) ? cov.missing_scanners : [];
         const osvSt = cov.osv_db?.status || "";
+        const src = cov.source_scan;
+        const srcCount = (gap) => Number(src?.[gap]?.count ?? 0);
+        const srcTxt = src
+          ? csEntT(
+              `${src.files_scanned ?? 0}개 검사 · 사유가 있는 예외 ${srcCount("accepted_findings")}건 · 못 본 파일 ${srcCount("too_large_files") + srcCount("unreadable_paths")}개 · 일부만 본 파일 ${srcCount("cut_short_files")}개${src.files_limit_reached ? " · 한도에서 중단" : ""}`,
+              `${src.files_scanned ?? 0} scanned · ${srcCount("accepted_findings")} accepted with a reason · ${srcCount("too_large_files") + srcCount("unreadable_paths")} not read · ${srcCount("cut_short_files")} partly read${src.files_limit_reached ? " · stopped at limit" : ""}`
+            )
+          : "-";
         const diffTxt = `+${diff.new_count ?? 0} / -${diff.fixed_count ?? 0} / =${diff.persisting_count ?? 0}`;
         const covBadge = domEl("span", {
           className: `cs-badge tone-${run.coverage_complete ? "live" : "sre"}`,
@@ -470,6 +478,7 @@
               [csEntT("저장소 · 커밋", "Repo · Commit"), `${run.repo_id || "-"} @ ${run.commit_sha || "-"}`],
               [csEntT("커밋 Diff (+/-/=)", "Commit Diff"), diffTxt],
               [csEntT("미설치 스캐너", "Missing Scanners"), miss.length ? miss.join(", ") : csEntT("없음 (전체 실행)", "None")],
+              [csEntT("소스 파일", "Source Files"), srcTxt],
               ["OSV DB", osvSt || "-"],
             ],
           });

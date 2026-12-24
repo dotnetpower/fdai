@@ -490,20 +490,28 @@ pub fn is_skippable_scan_path(rel_path: &str) -> bool {
         "/target/",
         "/node_modules/",
         "/_archive/",
+        "/dist/",
     ];
     if skip_segments.iter().any(|seg| p.contains(seg)) {
         return true;
     }
     // Avoid self-matching rule-definition files or explicit test files (basename-only for `test_`).
     let base = p.rsplit('/').next().unwrap_or(p);
-    p.ends_with("_test.rs")
-        || p.ends_with(".test.ts")
-        || p.ends_with(".test.js")
-        || p.ends_with(".spec.ts")
-        || p.ends_with(".spec.js")
+    let (stem, ext) = base.rsplit_once('.').unwrap_or((base, ""));
+    let rust_tests = ext == "rs"
+        && (matches!(stem, "tests" | "test")
+            || stem.starts_with("tests_")
+            || stem.ends_with("_test")
+            || stem.ends_with("_tests")
+            || stem.contains("_tests_"));
+    let js_tests = matches!(ext, "ts" | "tsx" | "js" | "jsx" | "mjs")
+        && (stem.ends_with(".test") || stem.ends_with(".spec"));
+    rust_tests
+        || js_tests
         || p.ends_with("_test.go")
         || p.ends_with("_test.py")
         || base.starts_with("test_")
+        || p.contains("/code_security_rules/")
         || p.ends_with("code_security_rules.rs")
         || p.ends_with("code_security_enterprise.rs")
 }
@@ -887,6 +895,7 @@ pub(super) fn scan_secrets_line(
             if val.len() >= 20
                 && !val.contains(' ')
                 && !val.contains('/')
+                && !is_word_identifier(&val)
                 && !is_placeholder_or_example_value(&val, trimmed)
                 && shannon_entropy(&val) >= 3.8
             {
@@ -1092,11 +1101,7 @@ pub(super) fn scan_iac_line(
             }
         }
         "Terraform" => {
-            if code_low.contains("0.0.0.0/0")
-                && (code_low.contains("cidr")
-                    || code_low.contains("source_address_prefix")
-                    || code_low.contains("ip_rules"))
-            {
+            if opens_to_internet(code_low) {
                 return Some(make_finding(
                     "CS-IAC",
                     repo_id,

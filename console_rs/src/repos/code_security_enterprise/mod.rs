@@ -37,7 +37,7 @@ use fdai_domain_core::code_security_ontology_bridge::{
 };
 use fdai_domain_core::code_security_rules::{
     canonical_weakness_class, detect_language, is_skippable_scan_path,
-    merge_and_corroborate_findings, parse_sarif_2_1_0, scan_file_deterministic, RuleFinding,
+    merge_and_corroborate_findings, parse_sarif_2_1_0, RuleFinding,
 };
 use fdai_domain_core::higher_order_monitor::HotDomainCalibrationState;
 use serde::Deserialize;
@@ -56,8 +56,8 @@ use part1_invalidate_hot_ontology_cach::{
     resolve_fdai_code_analyzer_binary, resolve_offline_osv_db_dir, sanitize_local_repo_path,
     short_digest_id, strip_yaml_inline_comment, CODE_SCAN_SEM, HOT_ONTOLOGY_CACHE,
     HOT_ONTOLOGY_CACHE_TTL_SECS, HOT_ONTOLOGY_SINGLEFLIGHT, MAX_ANALYZER_OUTPUT_BYTES,
-    MAX_CONCURRENT_CODE_SCANS, MAX_FILE_BYTES, MAX_SARIF_IMPORT_BYTES, MAX_SBOM_COMPONENTS,
-    MAX_SCAN_FILES, MAX_SCAN_ISSUES, OSV_REFRESH_SEM, SCANNER_INVENTORY_CACHE,
+    MAX_CONCURRENT_CODE_SCANS, MAX_SARIF_IMPORT_BYTES, MAX_SBOM_COMPONENTS, MAX_SCAN_ISSUES,
+    OSV_REFRESH_SEM, SCANNER_INVENTORY_CACHE,
 };
 pub use part1_invalidate_hot_ontology_cach::{
     detect_installed_scanners, detect_installed_scanners_with_root, fetch_live_ontology_workloads,
@@ -67,6 +67,8 @@ pub use part1_invalidate_hot_ontology_cach::{
     AdjudicateIssueRequest, ImportSarifRequest, RegisterRepoRequest, RemediationPackRequest,
     ScanContainerImageRequest, TriggerScanRequest, UpdatePolicyRequest,
 };
+mod source_tree_scan;
+use source_tree_scan::{scan_source_tree, SourceLaneOutput};
 mod part2_run_deterministic_scan;
 #[allow(unused_imports)]
 use part2_run_deterministic_scan::{

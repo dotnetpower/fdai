@@ -3,8 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-pub(super) const MAX_SCAN_FILES: usize = 1500;
-pub(super) const MAX_FILE_BYTES: u64 = 256 * 1024;
 pub(super) const MAX_SBOM_COMPONENTS: usize = 300;
 pub(super) const MAX_SCAN_ISSUES: usize = 350;
 pub(super) const MAX_SARIF_IMPORT_BYTES: usize = 2 * 1024 * 1024;
