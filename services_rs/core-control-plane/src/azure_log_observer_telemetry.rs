@@ -216,18 +216,17 @@ pub const ACTIVITY_LOG_RG_BATCH_SIZE: usize = 8;
 #[must_use]
 pub fn default_metrics_for_resource_type(rt: &str) -> &'static [&'static str] {
     match rt {
-        "compute.vm" | "compute.vm-scale-set" => {
-            &["Percentage CPU", "Available Memory Bytes", "GPUUtilization"]
-        }
+        // GPU utilization is a guest metric (AMA/DCGM namespace), not a host platform metric: requesting
+        // it here always returns HTTP 400. `gpu_dcgm_metrics_spec_for_resource_type` probes it instead.
+        "compute.vm" | "compute.vm-scale-set" => &["Percentage CPU", "Available Memory Bytes"],
         "postgresql-server" | "mysql-server" => &["cpu_percent", "active_connections", "memory_percent"],
         "object-storage" => &["Availability", "Transactions", "SuccessE2ELatency"],
         "kubernetes-cluster" => &["node_cpu_usage_percentage", "node_memory_working_set_percentage"],
         "compute.web-app" | "compute.function" | "app-service" | "web-app" | "function-app" => {
             &["Http5xx", "AverageResponseTime", "Requests"]
         }
-        "compute.container-app" | "compute.container-app-environment" | "container-app" => {
-            &["Requests", "CpuPercentage", "MemoryPercentage"]
-        }
+        "compute.container-app" | "container-app" => &["Requests", "CpuPercentage", "MemoryPercentage"],
+        "compute.container-app-environment" => &["EnvCoresQuotaUtilization"],
         "secret-store" | "key-vault" => &["ServiceApiHit", "ServiceApiLatency", "Availability"],
         "network.load-balancer" => &["DipAvailability", "PacketCount"],
         "network.application-gateway" => &["FailedRequests", "TotalRequests", "BackendResponseStatus"],
@@ -240,7 +239,8 @@ pub fn default_metrics_for_resource_type(rt: &str) -> &'static [&'static str] {
         "sql-server" | "sql-database" | "sql-managed-instance" | "database.sql" => {
             &["cpu_percent", "dtu_consumption_percent", "connection_failed"]
         }
-        "llm-endpoint" | "ai-project" | "ai.openai" | "ai.cognitive-services" => &[
+        // An AI project publishes these on its parent account, which is probed as `llm-endpoint`.
+        "llm-endpoint" | "ai.openai" | "ai.cognitive-services" => &[
             "ProcessedPromptTokens",
             "GeneratedTokens",
             "TotalCalls",
@@ -255,7 +255,7 @@ pub fn default_metrics_for_resource_type(rt: &str) -> &'static [&'static str] {
         "network.virtual-network-gateway" => &["AverageBandwidth", "TunnelIngressBytes", "TunnelEgressBytes"],
         "iot-hub" => &["d2c.telemetry.ingress.allProtocol", "d2c.telemetry.egress.dropped"],
         "event-grid-namespace" | "event-grid-topic" | "event-topic" => {
-            &["PublishSuccessCount", "DeliveryFailedCount", "DeadLetteredCount"]
+            &["PublishSuccessCount", "DeliveryAttemptFailCount", "DeadLetteredCount"]
         }
         "application-configuration" => &["HttpIncomingRequestCount", "ThrottledHttpRequestCount"],
         "realtime-messaging-service" => &["ConnectionCount", "MessageCount", "ServerLoad"],
@@ -265,6 +265,44 @@ pub fn default_metrics_for_resource_type(rt: &str) -> &'static [&'static str] {
         "backup-vault" => &["BackupHealthEvent", "RestoreHealthEvent"],
         _ => &[],
     }
+}
+
+/// True when Azure rejected a metric name as unknown for the resource (HTTP 400), not a transient error.
+#[must_use]
+pub fn is_unsupported_metric_error(err: &str) -> bool {
+    err.contains("Failed to find metric configuration")
+}
+
+/// Drop rejected metrics that only exist on some hosting plans of the resource type, returning how many.
+/// Flex Consumption function apps publish no HTTP metrics, so those probes are not a coverage gap.
+pub fn drop_plan_dependent_gaps(failures: &mut Vec<(String, String, String)>) -> usize {
+    let before = failures.len();
+    failures.retain(|(resource_type, _, err)| {
+        !(matches!(resource_type.as_str(), "compute.function" | "function-app") && is_unsupported_metric_error(err))
+    });
+    before - failures.len()
+}
+
+/// Summarize failed metric probes given as `(resource type, metric name, error)`.
+///
+/// Every distinct metric Azure rejects as unknown for its resource type is listed, so a wrong default
+/// metric can neither hide another one nor hide a real outage, whose first error is kept in front.
+#[must_use]
+pub fn summarize_metric_failures(failures: &[(String, String, String)]) -> Option<String> {
+    let mut unsupported = std::collections::BTreeSet::new();
+    let mut parts = Vec::new();
+    for (resource_type, metric, err) in failures {
+        if is_unsupported_metric_error(err) {
+            unsupported.insert(format!("{resource_type}/{metric}"));
+        } else if parts.is_empty() {
+            parts.push(err.clone());
+        }
+    }
+    if !unsupported.is_empty() {
+        let listed: Vec<String> = unsupported.into_iter().collect();
+        parts.push(format!("unsupported_metrics: {}", listed.join(", ")));
+    }
+    (!parts.is_empty()).then(|| parts.join("; "))
 }
 
 /// Primary single metric fallback for backward compatibility.
@@ -629,7 +667,7 @@ const METRIC_ELIGIBLE_TYPES_SQL: &str = "\
     'compute.container-app-environment', 'secret-store', 'network.load-balancer', \
     'network.application-gateway', 'network.firewall', 'api-gateway', 'cache', 'redis-enterprise', \
     'nosql-database', 'sql-server', 'sql-database', 'sql-managed-instance', 'llm-endpoint', \
-    'ai-project', 'event-hub', 'service-bus-namespace', 'container-registry', 'search-service', \
+    'event-hub', 'service-bus-namespace', 'container-registry', 'search-service', \
     'data-explorer-cluster', 'network.cdn-profile', 'network.virtual-network-gateway', 'iot-hub', \
     'event-grid-namespace', 'event-grid-topic', 'event-topic', 'application-configuration', \
     'realtime-messaging-service', 'stream-analytics-job', 'workflow.logic-app', 'ml-workspace', \
@@ -738,7 +776,7 @@ pub async fn load_expanded_metric_targets_from_pg(dsn: &str) -> Vec<ExpandedMetr
             *cnt += 1;
             let max_metrics_for_type = if matches!(
                 rtype,
-                "llm-endpoint" | "ai-project" | "ai.openai" | "ai.cognitive-services" | "compute.vm" | "compute.vm-scale-set"
+                "llm-endpoint" | "ai.openai" | "ai.cognitive-services" | "compute.vm" | "compute.vm-scale-set"
             ) {
                 4
             } else {
@@ -957,8 +995,43 @@ mod tests {
     use super::*;
 
     #[test]
+    fn metric_failure_summary_lists_every_unsupported_metric_and_keeps_real_errors() {
+        let f = |t: &str, m: &str, e: &str| (t.to_string(), m.to_string(), e.to_string());
+        let unknown = "http 400: Failed to find metric configuration for provider";
+        assert_eq!(summarize_metric_failures(&[]), None);
+        let mut mixed = vec![
+            f("compute.function", "Http5xx", unknown),
+            f("compute.function", "Http5xx", "http request timed out"),
+            f("compute.vm", "Bogus", unknown),
+        ];
+        assert_eq!(drop_plan_dependent_gaps(&mut mixed), 1);
+        assert_eq!(mixed.len(), 2, "timeouts and other resource types stay reported");
+        let summary = summarize_metric_failures(&[
+            f("compute.vm", "Bogus", unknown),
+            f("compute.vm", "Bogus", unknown),
+            f("object-storage", "Availability", "http request timed out"),
+            f("backup-vault", "Other", unknown),
+        ]);
+        assert_eq!(
+            summary.as_deref(),
+            Some("http request timed out; unsupported_metrics: backup-vault/Other, compute.vm/Bogus")
+        );
+    }
+
+    #[test]
     fn expanded_metrics_cover_web_container_kv_and_ai_resources() {
         assert!(default_metrics_for_resource_type("app-service").contains(&"Http5xx"));
+        assert_eq!(
+            default_metrics_for_resource_type("compute.vm"),
+            ["Percentage CPU", "Available Memory Bytes"],
+            "only host platform metrics are valid in the default VM namespace"
+        );
+        assert_eq!(
+            default_metrics_for_resource_type("compute.container-app-environment"),
+            ["EnvCoresQuotaUtilization"]
+        );
+        assert!(default_metrics_for_resource_type("event-grid-topic").contains(&"DeliveryAttemptFailCount"));
+        assert!(default_metrics_for_resource_type("ai-project").is_empty());
         assert!(default_metrics_for_resource_type("container-app").contains(&"CpuPercentage"));
         assert!(default_metrics_for_resource_type("key-vault").contains(&"ServiceApiLatency"));
         assert!(default_metrics_for_resource_type("ai.openai").contains(&"ClientErrors"));

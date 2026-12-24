@@ -242,6 +242,8 @@ the process. `execution_authority` stays `false`.
   callers, `ex-10` AOAI IPs and callers) persist in PostgreSQL. Learned sets merge with policy
   seeds and never replace them. The 65-minute ARM correlation ring and the Kudu known-artifact
   sets also persist (`mandatory_monitoring_state_blobs`), and overlapping pulls are deduplicated.
+  Database migrations provision these tables. The observer never runs DDL; if a table is missing, it
+  reports `pg_schema_missing` until the migrations are applied.
 - **Kudu boundary:** requests are GET-only with an Entra Bearer token (Basic auth is
   unrepresentable; audience override `FDAI_MANDATORY_KUDU_TOKEN_SCOPE`). The lane reads metadata
   only (names, paths, mtime, size) from `site/wwwroot`, WebJobs folders, `LogFiles/Application`,
@@ -378,7 +380,8 @@ Zero-input controls never report false-green (`Compliant`): controls without obs
 report `unobserved`, and both Control Plane (`/api/v1/mandatory-monitoring/readiness`,
 `/api/v1/mandatory-monitoring/health`) and Console BFF
 (`/api/v1/operations/mandatory-monitoring-readiness`, rendered directly in the Operations
-`detection-readiness` Console panel) expose `false_healthy_blocked = true` alongside per-control
+`detection-readiness` Console panel, which reads the live Control Plane report and shows the offline
+catalog when that report is unavailable) expose `false_healthy_blocked = true` alongside per-control
 `operational_state` (`active`, `active_with_caveats`, `warming_up`, `needs_configuration`,
 `degraded_telemetry_silence`, `disabled_by_policy`, `unobserved`), `overall_status` (including
 `blocked_by_configuration` whenever any `Blocker` advisory is active), and bilingual

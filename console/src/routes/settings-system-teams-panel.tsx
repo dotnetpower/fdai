@@ -63,7 +63,12 @@ import { DocumentOcrSettingsPanel } from "./document-ocr-settings";
 import { useAdministrationRead } from "./settings-administration-read";
 import { authenticationMode } from "./settings-diagnostics";
 
-import { TEAMS_WORKFLOW_ACCOUNT_HINT, TEAMS_WORKFLOW_SETUP_URL, personalNotificationPrincipalLabel } from "./settings-system";
+import {
+  TEAMS_WORKFLOW_ACCOUNT_HINT,
+  TEAMS_WORKFLOW_SETUP_URL,
+  isEmailStyleUserPrincipalName,
+  personalNotificationPrincipalLabel,
+} from "./settings-system";
 
 export function TeamsWorkflowTestPanel({
   auth,
@@ -1719,12 +1724,5 @@ export function TeamsWorkflowTestPanel({
       ) : null}
     </div>
   );
-}
-
-interface SavedSlackChannelItem {
-  readonly channelId: string;
-  readonly label: string;
-  readonly maskedUrl: string;
-  readonly enabled: boolean;
 }
 

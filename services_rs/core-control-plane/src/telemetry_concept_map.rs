@@ -248,7 +248,7 @@ pub fn normalize_metric_stress(concept: &str, raw: f64) -> f64 {
         return (ms / (ms + 1000.0)).clamp(0.0, 1.0);
     }
     if low.contains("http5xx")
-        || low.contains("failed")
+        || low.contains("fail")
         || low.contains("errors")
         || low.contains("degraded")
         || low.contains("anomaly")

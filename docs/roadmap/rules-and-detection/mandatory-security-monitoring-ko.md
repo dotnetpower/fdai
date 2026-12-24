@@ -1,7 +1,7 @@
 ---
 title: 필수 35개 보안 관제 기준
 translation_of: mandatory-security-monitoring.md
-translation_source_sha: daba124fb444a552b7149107c60f25da82b88981
+translation_source_sha: 0b5cdb4568a7d150bfeceee06d33460a9e4e8799
 translation_revised: 2026-12-24
 ---
 # 필수 35개 보안 관제 기준
@@ -220,6 +220,8 @@ Azure Monitor Metrics. Activity Log 요청 본문은 KQL 단계에서 허용된 
   IP, `al-04` / `al-19` 호출자 IP, `ex-09` Key Vault 호출자, `ex-10` AOAI IP 및 호출자)은 PostgreSQL에
   저장됩니다. 학습된 집합은 정책 시드와 병합되며 시드를 대체하지 않습니다. 65분 ARM 상관 링과 Kudu 기존
   수집 자료 집합도 저장되며(`mandatory_monitoring_state_blobs`), 겹치는 수집 구간은 중복 제거합니다.
+  이 테이블은 데이터베이스 마이그레이션이 만듭니다. 옵저버는 DDL을 실행하지 않으며, 테이블이 없으면
+  마이그레이션이 적용될 때까지 `pg_schema_missing`을 보고합니다.
 - **Kudu 경계:** 요청은 Entra Bearer 토큰을 쓰는 GET 전용입니다(Basic 인증은 표현 자체가 불가능하며,
   대상 audience는 `FDAI_MANDATORY_KUDU_TOKEN_SCOPE`로 재정의). 레인은 `site/wwwroot`, WebJobs 폴더,
   `LogFiles/Application`, `/api/webjobs`, `/api/processes`에서 메타데이터(이름, 경로, 수정 시각, 크기)만
@@ -344,7 +346,8 @@ Query API는 30초에 200건 허용). 주간 커버리지 결과로 Activity Log
 텔레메트리가 관측되지 않은 통제는 거짓 정상(`Compliant`)으로 표시되지 않고 `unobserved`로 기록됩니다.
 Control Plane(`/api/v1/mandatory-monitoring/readiness`, `/api/v1/mandatory-monitoring/health`)과
 Console BFF(`/api/v1/operations/mandatory-monitoring-readiness`, 운영 콘솔 `detection-readiness`
-패널에 직접 표시)는 `false_healthy_blocked = true`와 함께 35개 통제별 `operational_state`
+패널에 직접 표시하며, 실시간 Control Plane 보고서를 읽고 보고서를 받을 수 없으면 오프라인 카탈로그를
+표시)는 `false_healthy_blocked = true`와 함께 35개 통제별 `operational_state`
 (`active`, `active_with_caveats`, `warming_up`, `needs_configuration`,
 `degraded_telemetry_silence`, `disabled_by_policy`, `unobserved`), `overall_status`(`Blocker` 권고가
 존재할 때 거짓 정상을 차단하는 `blocked_by_configuration` 포함), 한영 `policy_advisories` 및 35개 전 통제의

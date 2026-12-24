@@ -78,7 +78,7 @@ pub use arg_and_kudu::{
 pub use persistence::{
     build_upsert_arg_snapshot_sql, build_upsert_baseline_sql,
     parse_log_observer_state_kv_status, parse_log_observer_state_kv_table_health,
-    MandatoryObserverPersistence, MANDATORY_OBSERVER_DDL_SQL,
+    MandatoryObserverPersistence, MANDATORY_OBSERVER_TABLES,
 };
 pub use webhook_and_enricher::{
     evaluate_azure_alert_webhook, evaluate_azure_alert_webhook_with_history,
@@ -1000,7 +1000,7 @@ impl MandatoryMonitoringObserverState {
             policy_source: self.config.policy_source.clone(),
             policy_load_error: self.config.policy_load_error.clone(),
             webhook_auth_configured: self.config.webhook_auth_configured(),
-            webhook_entra_auth_available: OperatorAuthenticator::from_env().is_ok(),
+            webhook_entra_auth_available: webhook_entra_auth_available(),
             live_observer_connected,
             log_observer_error: self.last_log_observer_error.read().await.clone(),
             observed_tables: self.last_table_health.read().await.clone(),
@@ -1009,6 +1009,16 @@ impl MandatoryMonitoringObserverState {
         };
         evaluate_mandatory_monitoring_readiness(&self.config.policy, &ctx)
     }
+}
+
+/// `true` only when webhook callers can actually present an Entra JWT. `from_env()` also succeeds
+/// for the fail-closed and local developer modes, which reject every Azure Monitor token.
+/// Cached: the process environment is fixed and `local-azure-cli` mode shells out to `az`.
+fn webhook_entra_auth_available() -> bool {
+    static AVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *AVAILABLE.get_or_init(|| {
+        OperatorAuthenticator::from_env().is_ok_and(|a| a.mode_label() == "entra-jwt-rs256")
+    })
 }
 
 pub fn build_mandatory_monitoring_routes(state: MandatoryMonitoringObserverState) -> Router {

@@ -188,6 +188,16 @@ impl UpstreamClient {
             .await
     }
 
+    pub async fn get_json_with_headers(
+        &self,
+        path_and_query: &str,
+        auth_header: Option<&str>,
+        extra_headers: &[(&str, &str)],
+    ) -> UpstreamOutcome {
+        self.request_json_with_headers(Method::GET, path_and_query, None, auth_header, extra_headers)
+            .await
+    }
+
     pub async fn post_json(
         &self,
         path_and_query: &str,
