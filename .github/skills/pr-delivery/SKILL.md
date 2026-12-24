@@ -94,7 +94,8 @@ delivery should normally consume one workflow attempt.
 7. **Clean up the task worktree and branch.** Fetch the base branch, confirm the exact PR head was
    merged, and inspect `git worktree list --porcelain`. Remove the task-owned worktree with
    `git worktree remove <path>`, never `--force`; keep it when it has uncommitted changes or another
-   session uses it. Delete only the named local topic branch when it is
+   session uses it. Removal silently deletes ignored files, so check `git status --short --ignored`
+   first and keep a worktree that holds Terraform state, credentials, or a local database. Delete only the named local topic branch when it is
    not checked out anywhere and has no unpublished commits or task-owned recovery value. A squash
    merge may require explicit branch deletion after GitHub proves the exact head was merged. Never
    delete the current branch, a branch attached to another worktree, or a branch with ambiguous

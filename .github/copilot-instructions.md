@@ -163,8 +163,10 @@ one branch, and one pull request.
 - **Shared files:** one session edits a file at a time. If an open pull request or another worktree
   already changes it, wait for that merge and update first. Regenerate generated or signed artifacts
   after a conflict instead of merging them by hand.
-- **Finish:** after GitHub confirms the merge, run `git worktree remove <path>` without `--force`,
-  then delete the local branch.
+- **Finish:** after GitHub confirms the merge, check `git status --short --ignored` in the worktree.
+  Removing a worktree silently deletes its ignored files, so keep it if any are more than build
+  output, such as Terraform state, credentials, or a local database. Otherwise run
+  `git worktree remove <path>` without `--force`, then delete the local branch.
 
 `.githooks/pre-commit` blocks commits in the primary checkout.
 [`guard-primary-checkout.sh`](../scripts/agent/guard-primary-checkout.sh) also stops Claude Code from
