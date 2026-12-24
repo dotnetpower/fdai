@@ -814,11 +814,11 @@ impl AzureLogObserverState {
             }
         }
         let duration_ms = started.elapsed().as_millis() as u64;
-        let targets_probed = results.len();
+        let mut targets_probed = results.len();
         let mut targets_succeeded = 0usize;
         let mut points_collected = 0usize;
         let mut samples = Vec::new();
-        let mut first_err: Option<String> = None;
+        let mut failures: Vec<(String, String, String)> = Vec::new();
 
         for res in results {
             match res {
@@ -837,13 +837,11 @@ impl AzureLogObserverState {
                         series_points: parsed.series_points,
                     });
                 }
-                Err((_target, err)) => {
-                    if first_err.is_none() {
-                        first_err = Some(err);
-                    }
-                }
+                Err((target, err)) => failures.push((target.resource_type, target.metric_name, err)),
             }
         }
+        targets_probed -= crate::azure_log_observer_telemetry::drop_plan_dependent_gaps(&mut failures);
+        let error_summary = crate::azure_log_observer_telemetry::summarize_metric_failures(&failures);
 
         if targets_succeeded > 0 {
             let is_partial = targets_succeeded < targets_probed;
@@ -857,7 +855,7 @@ impl AzureLogObserverState {
                 targets_succeeded,
                 points_collected,
                 samples,
-                error: if is_partial { first_err } else { None },
+                error: error_summary,
             })
         } else {
             Some(MetricsOutcome {
@@ -870,7 +868,7 @@ impl AzureLogObserverState {
                 targets_succeeded: 0,
                 points_collected: 0,
                 samples: Vec::new(),
-                error: first_err.or_else(|| Some(String::from("metrics_probe_failed"))),
+                error: error_summary.or_else(|| Some(String::from("metrics_probe_failed"))),
             })
         }
     }
