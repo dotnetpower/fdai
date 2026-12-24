@@ -1442,6 +1442,13 @@ pub(crate) fn subscription_scope_hash(raw: &str) -> String {
     format!("scope-{}", hex.get(..16).unwrap_or(&hex))
 }
 
+/// True for the grouping key of resources whose Azure id names no subscription, such as
+/// tenant-level role definitions. The inventory observer files them under the scope hash of
+/// `"unknown"`, which is not a subscription and MUST NOT be listed or counted as one.
+pub(crate) fn is_unattributed_subscription_key(key: &str) -> bool {
+    subscription_scope_hash(key) == subscription_scope_hash("unknown")
+}
+
 pub(crate) fn parse_structured_search_token(raw_tok: &str) -> Option<String> {
     let (prefix, val) = raw_tok.split_once(':')?;
     let val = val.trim();
@@ -1674,7 +1681,7 @@ pub async fn fetch_summary(db: &DbHandle) -> Value {
                 .filter_map(|row| {
                     let raw = cell_str(row, 0);
                     let trimmed = raw.trim();
-                    if trimmed.is_empty() {
+                    if trimmed.is_empty() || is_unattributed_subscription_key(trimmed) {
                         return None;
                     }
                     let cnt = cell_i64(row, 1).unwrap_or(0);

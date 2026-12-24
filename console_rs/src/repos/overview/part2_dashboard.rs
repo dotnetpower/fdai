@@ -1166,7 +1166,7 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
                 .filter_map(|row| {
                     let raw = cell_str(row, 0);
                     let trimmed = raw.trim();
-                    if trimmed.is_empty() {
+                    if trimmed.is_empty() || is_unattributed_subscription_key(trimmed) {
                         return None;
                     }
                     let cnt = cell_i64(row, 1).unwrap_or(0);

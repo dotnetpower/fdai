@@ -26,8 +26,8 @@ use part1_resourcefilter::{
     status_label_ko, vertical_label_ko,
 };
 pub(crate) use part1_resourcefilter::{
-    extract_rg_from_arm_id, parse_structured_search_token, resource_freetext_clause,
-    sanitize_resource_tags, subscription_scope_hash, MAX_SEARCH_TOKENS,
+    extract_rg_from_arm_id, is_unattributed_subscription_key, parse_structured_search_token,
+    resource_freetext_clause, sanitize_resource_tags, subscription_scope_hash, MAX_SEARCH_TOKENS,
 };
 /// Authoritative count of undecided human-approval requests: `hil_park:*` entries whose status
 /// is not terminal and that have no recorded Console decision. The live pulse and the dashboard
