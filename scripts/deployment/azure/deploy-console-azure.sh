@@ -4487,7 +4487,10 @@ patch_entra_app() {
     --argjson app "$existing_app_json" '
     {
       identifierUris: ((($app.identifierUris // []) + ["api://" + $appId]) | unique),
-      web: { redirectUris: $redirects },
+      web: {
+        redirectUris: $redirects,
+        implicitGrantSettings: (($app.web.implicitGrantSettings // {}) + { enableIdTokenIssuance: true })
+      },
       api: {
         requestedAccessTokenVersion: 2,
         oauth2PermissionScopes: $scopes
@@ -6081,14 +6084,21 @@ MIG_PRIV_DOCKER_EOF
   fi
   if [[ -z "$ENTRA_SECRET" ]]; then
     ENTRA_SECRET_RC=1
+    # Keep stderr out of the captured value: az prints a "credentials that you must protect"
+    # WARNING on success, and merging it would store warning text + password as the Easy Auth
+    # client secret (AADSTS7000215 on every login callback).
+    _cred_err_file="$(mktemp /tmp/.fdai-cred-reset-err-XXXXXX)"
+    TEMP_FILES+=("$_cred_err_file")
     for _cred_attempt in 1 2 3 4 5; do
       set +e
-      ENTRA_SECRET="$(az ad app credential reset --id "$APP_ID" --append --display-name "aca-easy-auth-${REGION}" --years 1 --query password -o tsv 2>&1)"
+      ENTRA_SECRET="$(az ad app credential reset --id "$APP_ID" --append --display-name "aca-easy-auth-${REGION}" --years 1 --query password -o tsv 2>"$_cred_err_file")"
       ENTRA_SECRET_RC=$?
       set -e
       if [[ "$ENTRA_SECRET_RC" -eq 0 && -n "$ENTRA_SECRET" ]]; then
         break
       fi
+      ENTRA_SECRET="$(cat "$_cred_err_file" 2>/dev/null || true)"
+      [[ "$ENTRA_SECRET_RC" -eq 0 ]] && ENTRA_SECRET_RC=1
       if [[ "$ENTRA_SECRET" == *"concurrent requests"* || "$ENTRA_SECRET" == *"TooManyRequests"* || "$ENTRA_SECRET" == *"throttl"* ]]; then
         echo "[deploy-console-azure] Waiting for transient Microsoft Graph concurrency before retrying credential reset (attempt ${_cred_attempt}/5)..." >&2
         sleep 4
@@ -6128,10 +6138,18 @@ ENTRA_OWNER_HANDOFF_EOF
     if [[ -n "${FDAI_ENTRA_CLIENT_SECRET_FILE:-}" && -w "${FDAI_ENTRA_CLIENT_SECRET_FILE}" ]]; then
       (umask 077 && printf '%s\n' "$ENTRA_SECRET" > "${FDAI_ENTRA_CLIENT_SECRET_FILE}") 2>/dev/null || true
     fi
-    for _sec_wait in 1 2 3 4 5 6; do
-      validate_entra_client_secret "$APP_ID" "$TENANT_ID" "$ENTRA_SECRET" && break
+    _new_secret_valid=0
+    for _sec_wait in 1 2 3 4 5 6 7 8 9 10; do
+      if validate_entra_client_secret "$APP_ID" "$TENANT_ID" "$ENTRA_SECRET"; then
+        _new_secret_valid=1
+        break
+      fi
       sleep 3
     done
+    rm -f "$_cred_err_file"
+    if [[ "$_new_secret_valid" -ne 1 ]]; then
+      echo "[deploy-console-azure] WARN: newly created Easy Auth client secret for appId=${APP_ID} did not validate within 30s (Entra propagation); Console login may fail until it propagates." >&2
+    fi
   fi
   # Upsert microsoft-provider-authentication-secret via ARM listSecrets + PATCH stdin (zero argv secrets)
   _con_app_url="${ARM_ENDPOINT}/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${CA_CONSOLE_NAME}?api-version=2025-01-01"
@@ -6309,9 +6327,29 @@ AUTH_EOF
         for _ in $(seq 1 18); do
           UNAUTH_META="$(curl --proto '=https' --tlsv1.2 -sS -m 10 -o /dev/null -w '%{http_code}' "https://${CONSOLE_FQDN}/api/v1/meta" 2>/dev/null || echo 000)"
           UNAUTH_MUT="$(curl --proto '=https' --tlsv1.2 -sS -m 10 -X POST -H 'Content-Type: application/json' -d '{"alert_key":"inv:probe","action":"ack"}' -o /dev/null -w '%{http_code}' "https://${CONSOLE_FQDN}/api/v1/subscription-shield/inbox-alerts/action" 2>/dev/null || echo 000)"
+          # Easy Auth answers an unauthenticated browser root with a 302 to Entra, or (with
+          # preserveUrlFragmentsForLogins) a 200 "Redirecting to login page" document whose script
+          # calls window.location.replace('<entra authorize URL>'); non-browser clients get a 401
+          # Bearer challenge whose authorization_uri is Entra. Normalize all three to 302 + location.
           _root_hdr="$(curl --proto '=https' --tlsv1.2 -sS -m 10 -D - -o /dev/null -H 'Accept: text/html' "https://${CONSOLE_FQDN}/" 2>/dev/null || true)"
           UNAUTH_ROOT_CODE="$(printf '%s' "$_root_hdr" | awk 'toupper($1) ~ /^HTTP\// {c=$2} END{print c+0}')"
           UNAUTH_ROOT_LOC="$(printf '%s' "$_root_hdr" | awk -F': ' 'tolower($1)=="location"{sub(/\r$/,"",$2); print $2; exit}')"
+          if [[ "$UNAUTH_ROOT_CODE" == "401" ]]; then
+            _root_challenge="$(printf '%s' "$_root_hdr" | awk 'tolower($1)=="www-authenticate:"{print; exit}')"
+            if [[ "$_root_challenge" == *'authorization_uri="https://login.microsoftonline.com/'* ]]; then
+              UNAUTH_ROOT_CODE="302"
+              UNAUTH_ROOT_LOC="https://login.microsoftonline.com/ (401 Bearer challenge)"
+            fi
+          fi
+          if [[ "$UNAUTH_ROOT_CODE" != "302" ]]; then
+            _root_body="$(curl --proto '=https' --tlsv1.2 -sS -m 10 \
+              -A 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36' \
+              -H 'Accept: text/html,application/xhtml+xml' "https://${CONSOLE_FQDN}/" 2>/dev/null | head -c 4096 || true)"
+            if [[ "$_root_body" == *"window.location.replace('https://login.microsoftonline.com/"* ]]; then
+              UNAUTH_ROOT_CODE="302"
+              UNAUTH_ROOT_LOC="https://login.microsoftonline.com/ (Easy Auth fragment-preserving redirect page)"
+            fi
+          fi
           if [[ "$UNAUTH_META" == "200" || "$UNAUTH_MUT" == "200" ]]; then
             echo "ERROR: fail-closed auth boundary violated: unauthenticated request succeeded (meta=${UNAUTH_META}, mut=${UNAUTH_MUT})" >&2
             exit 1
