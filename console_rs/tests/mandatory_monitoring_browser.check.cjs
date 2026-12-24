@@ -74,6 +74,7 @@ const LIVE = {
     causes: [
       { code: "telemetry_silence_auditlogs", severity: "blocker", controls: silent, title_en: "No logs", title_ko: "최근 24시간 동안 로그가 없음: AuditLogs", summary_en: EVIL, summary_ko: EVIL, fix: { kind: "link", href: "/settings/scope", label_en: "Open monitoring scope settings", label_ko: "관제 범위 설정 열기" } },
       { code: "empty_x", severity: "warning", controls: ["fdai.mon.al-24"], policy_key: "cicd_principals", title_en: "List is empty", title_ko: "목록이 비어 있음", summary_en: "s", summary_ko: "요약", remediation_en: "r", remediation_ko: "정책에 등록하세요", fix: { kind: "link", href: "/governance/rules?framework=mandatory-monitoring&control=fdai.mon.al-24", label_en: "Open the rule definition", label_ko: "규칙 정의 열기" } },
+      ...[["entra", "https://entra.microsoft.com/"], ["other", "https://example.com/"]].map(([code, href]) => ({ code, severity: "warning", controls: [], title_en: code, title_ko: code, fix: { kind: "instruction", href, label_en: "Open", label_ko: "열기", copy_en: "Do X", copy_ko: "X 하기" } })),
     ],
     notes: [{ code: "quota", controls: ["fdai.mon.al-24"], title_en: "Quota", title_ko: "규칙 한도", summary_en: "Up to `100` rules", summary_ko: "규칙은 `100`개까지", fix: { kind: "none", label_en: "No action needed", label_ko: "조치 필요 없음" } }, { code: "bad", controls: [], title_en: "Bad link", title_ko: "잘못된 링크", fix: { kind: "link", href: "javascript:alert(1)", label_en: "x", label_ko: "x" } }],
   },
@@ -146,9 +147,14 @@ async function readiness(browser, origin) {
   check("tiers show working of registered", /20\s*\/ 35개 동작/.test(text) && /0\s*\/ 15개 동작/.test(text), text.slice(0, 200));
   check("largest cause first", (await p.locator("#mandatoryReadinessBody ol > li h4").first().innerText()).includes("AuditLogs"));
   check("values are escaped", !(await p.evaluate(() => window.__xss)) && text.includes("<img src=x"));
+  check("a control that needs setup is not called stopped", text.includes("1개 설정 필요") && text.includes(`${silent.length}개 미동작`) && !text.includes("멈춤"), text);
+  const external = p.locator('#mandatoryReadinessCard a[href^="https"]');
+  check("only the Entra admin center is an external link", (await external.count()) === 1 && (await external.getAttribute("href")) === "https://entra.microsoft.com/" && /noopener/.test(await external.getAttribute("rel")));
   check("unsafe href is never a link", (await p.locator('#mandatoryReadinessCard a[href^="javascript"]').count()) === 0);
   await p.click("#mandatoryReadinessBody summary:has-text('전체 통제')");
   check("all controls listed", (await p.locator("#mandatoryReadinessTable tbody tr").count()) === 50);
+  await p.click('[data-mm-filter="setup"]');
+  check("needs setup filter", (await p.locator("#mandatoryReadinessTable tbody tr").count()) === 1);
   await p.click('[data-mm-filter="extended"]');
   check("tier filter", (await p.locator("#mandatoryReadinessTable tbody tr").count()) === 15);
   check("filter keeps focus", await p.evaluate(() => document.activeElement?.getAttribute("data-mm-filter") === "extended"));

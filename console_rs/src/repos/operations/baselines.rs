@@ -28,6 +28,42 @@ pub(super) fn compute_honest_baseline_coverage(
     })
 }
 
+/// Identity of a finding across sources: rule without its `rule:` prefix, and resource, in lowercase.
+fn finding_pair(rule_ref: &str, resource_ref: &str) -> (String, String) {
+    let rule = rule_ref.trim().to_ascii_lowercase();
+    (
+        rule.strip_prefix("rule:").unwrap_or(&rule).to_string(),
+        resource_ref
+            .trim()
+            .trim_end_matches('/')
+            .to_ascii_lowercase(),
+    )
+}
+
+/// Severity and reason of a violated outcome from its open finding; empty for any other outcome.
+fn violation_context(
+    record: &Value,
+    outcome: &str,
+    open_findings: &BTreeMap<(String, String), (String, String)>,
+) -> (String, String) {
+    let own_reason = str_field(record, &["reason_code"]);
+    let pair = finding_pair(
+        &str_field(record, &["rule_ref"]),
+        &str_field(record, &["resource_ref"]),
+    );
+    match open_findings.get(&pair) {
+        Some((severity, reason)) if outcome == "violated" => (
+            severity.clone(),
+            if own_reason.is_empty() {
+                reason.clone()
+            } else {
+                own_reason
+            },
+        ),
+        _ => (String::new(), own_reason),
+    }
+}
+
 pub async fn fetch_baselines(db: &DbHandle) -> Value {
     let latest_sql = "SELECT value::text, \
                       to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
@@ -35,16 +71,17 @@ pub async fn fetch_baselines(db: &DbHandle) -> Value {
     let outcomes_sql = "SELECT key, value::text, \
                         to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                         FROM state_kv WHERE key LIKE 'baseline-evaluation:outcomes:%' \
-                        ORDER BY updated_at DESC LIMIT 60";
+                        ORDER BY (value->>'outcome' = 'violated') DESC, updated_at DESC, key LIMIT 2000";
     let drift_sql = "SELECT key, value::text, \
                      to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                      FROM state_kv WHERE key LIKE 'hil_park:%' \
                      AND value->>'category' = 'config_drift' \
                      ORDER BY updated_at DESC LIMIT 60";
     let ont_find_sql = "SELECT id::text, rule_id, resource_ref, COALESCE(severity, 'medium'), \
-                        COALESCE(to_char(detected_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') \
+                        COALESCE(to_char(detected_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), ''), \
+                        COALESCE(details->>'reason', '') \
                         FROM ontology_finding WHERE state = 'open' \
-                        ORDER BY detected_at DESC LIMIT 300";
+                        ORDER BY detected_at DESC LIMIT 2000";
     let snap_sql = "SELECT COALESCE((SELECT id FROM inventory_snapshot WHERE status = 'active' ORDER BY started_at DESC LIMIT 1), 'ontology-live'), \
                     'active', 'ontology_resource', \
                     COALESCE(NULLIF((SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource'), 0), COALESCE((SELECT resource_count FROM inventory_snapshot ORDER BY started_at DESC LIMIT 1), 0)), \
@@ -75,16 +112,36 @@ pub async fn fetch_baselines(db: &DbHandle) -> Value {
         .map(|r| cell_str(r, 1))
         .unwrap_or_default();
 
+    // An evaluated violation carries no severity or reason of its own; both live on the open finding
+    // of the same rule and resource.
+    let open_findings: BTreeMap<(String, String), (String, String)> = ont_find_res
+        .as_ref()
+        .map(|res| {
+            res.rows
+                .iter()
+                .map(|r| {
+                    (
+                        finding_pair(&cell_str(r, 1), &cell_str(r, 2)),
+                        (cell_str(r, 3), cell_str(r, 5)),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
     let mut items: Vec<Value> = outcomes
         .rows
         .iter()
         .map(|r| {
             let v = parse_json_cell(r, 1);
+            let outcome = str_field(&v, &["outcome"]);
+            let (severity, reason) = violation_context(&v, &outcome, &open_findings);
             json!({
                 "key": cell_str(r, 0),
-                "outcome": str_field(&v, &["outcome"]),
+                "outcome": outcome,
                 "rule_ref": str_field(&v, &["rule_ref"]),
-                "reason_code": str_field(&v, &["reason_code"]),
+                "reason_code": reason,
+                "severity": severity,
                 "resource_ref": str_field(&v, &["resource_ref"]),
                 "generation_id": str_field(&v, &["generation_id"]),
                 "evaluated_at": str_field(&v, &["evaluated_at"]),
@@ -152,6 +209,7 @@ pub async fn fetch_baselines(db: &DbHandle) -> Value {
                 let res_ref = cell_str(r, 2);
                 let sev = cell_str(r, 3);
                 let ts = cell_str(r, 4);
+                let reason = cell_str(r, 5);
                 let norm_res = res_ref.trim().trim_end_matches('/').to_ascii_lowercase();
                 if !seen_pair.insert((rule_id.trim().to_ascii_lowercase(), norm_res.clone())) {
                     continue;
@@ -166,7 +224,7 @@ pub async fn fetch_baselines(db: &DbHandle) -> Value {
                     "key": format!("ontology_finding:{fid}"),
                     "outcome": "violated",
                     "rule_ref": format!("rule:{rule_id}"),
-                    "reason_code": "ontology_posture_drift",
+                    "reason_code": if reason.is_empty() { "ontology_posture_drift".to_string() } else { reason },
                     "resource_ref": res_ref,
                     "generation_id": gen_id,
                     "evaluated_at": ts,
@@ -188,6 +246,19 @@ pub async fn fetch_baselines(db: &DbHandle) -> Value {
                 distinct_violated_res.len(),
                 &gen_id,
             );
+        }
+    }
+
+    let effective_scope =
+        part1_parse_json_cell::merge_saved_azure_scope_into_effective(db, Value::Null).await;
+    let subscriptions = readable_refs::subscriptions_by_scope_hash(&effective_scope);
+    for item in &mut items {
+        let subscription = readable_refs::subscription_of_resource(
+            &str_field(item, &["resource_ref"]),
+            &subscriptions,
+        );
+        if let Some(obj) = item.as_object_mut() {
+            obj.insert(String::from("subscription"), subscription);
         }
     }
 
@@ -214,5 +285,27 @@ mod tests {
         assert_eq!(cov["violated_count"], 214);
         assert_eq!(cov["violated_resources_count"], 110);
         assert_eq!(cov["source_basis"], "ontology_finding_and_7d_config_drift");
+    }
+
+    #[test]
+    fn violated_outcome_takes_severity_and_reason_from_its_open_finding() {
+        let open = BTreeMap::from([(
+            finding_pair("object-storage.https-only.required", "Scope-1/Storage/a/"),
+            (String::from("high"), String::from("https_only_disabled")),
+        )]);
+        let record = json!({ "rule_ref": "object-storage.https-only.required", "resource_ref": "scope-1/storage/a" });
+        assert_eq!(
+            violation_context(&record, "violated", &open),
+            (String::from("high"), String::from("https_only_disabled"))
+        );
+        assert_eq!(
+            violation_context(&record, "compliant", &open),
+            (String::new(), String::new())
+        );
+        let other = json!({ "rule_ref": "other.rule", "resource_ref": "scope-1/storage/a" });
+        assert_eq!(
+            violation_context(&other, "violated", &open),
+            (String::new(), String::new())
+        );
     }
 }

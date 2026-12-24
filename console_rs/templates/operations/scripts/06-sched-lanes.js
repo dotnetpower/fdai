@@ -1181,7 +1181,7 @@
           if (aEl && axis) aEl.value = axis;
           if (vEl && val) vEl.value = val;
           updateAqPreview();
-          showToast(`${rule} 항목을 개선 제안 폼에 불러왔습니다.`);
+          showToast(`${hRule(rule)} 항목을 개선 제안 폼에 불러왔습니다.`);
         });
       });
     }
@@ -1354,7 +1354,7 @@
             );
           }
           replaceArray(DET_ROWS, []);
-          detSel = { row: 0, col: "메트릭" };
+          detSel = { row: 0, col: DET_COLS[0] };
           renderDetectionMatrix();
           break;
         }

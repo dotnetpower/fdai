@@ -285,7 +285,7 @@
       const reasonKey = rawReasonStr.toLowerCase();
       const reasonKo = opaMatch
         ? `${opaMatch[1]}개 평가 · 위반 ${opaMatch[2]}건 (신규 +${opaMatch[3]} · 준수 ${opaMatch[5]} · 보류 ${opaMatch[6]})`
-        : (reasonMap[reasonKey] || (rawReasonStr ? hRes(rawReasonStr) : ""));
+        : (reasonMap[reasonKey] || opsReasonKo(rawReasonStr) || (rawReasonStr ? hRes(rawReasonStr) : ""));
       if (hit) {
         return { badge: hit.badge, verb: hit.verb, tone: hit.tone, reasonKo };
       }
@@ -368,7 +368,7 @@
         eventMs: Date.parse(String(ev.created_at || "")) || 0,
         time: formatEventClockWithDate(ev.created_at),
         humanTime: hTime(ev.created_at),
-        tone: isHilEv ? "human" : (isDenyEv ? "sec" : actInfo.tone),
+        tone: isHilEv ? "human" : (isDenyEv ? "sec" : (opaMatch && Number(opaMatch[2]) > 0 ? "sre" : actInfo.tone)),
         badge: isHilEv ? "승인 요청" : (isDenyEv ? "정책 차단" : actInfo.badge),
         title: titleText,
         detail: detailParts.join(" · "),
@@ -675,6 +675,7 @@
       "hil.approved": "담당자 승인 완료",
       "hil.rejected": "승인 요청 거절",
       "incident.open": "운영 장애 등록",
+      "pantheon.deliberation.sealed": "에이전트 합의 기록 확정",
       "live-pulse": "실시간 관측 갱신",
     };
 
@@ -689,6 +690,9 @@
       "cost": "비용 거버넌스 수집기",
       "metrics": "메트릭 수집기",
       "inventory": "인벤토리 수집기",
+      "ai-agent-telemetry-delta": "AI 에이전트 텔레메트리 수집기",
+      "ai_agent_telemetry_delta": "AI 에이전트 텔레메트리 수집기",
+      "collector_degraded": "수집기 점검 필요",
       "inventory-provider": "인벤토리 수집기",
       "azure-resource-health": "Azure 리소스 헬스",
       "interface": "네트워크 인터페이스 (NIC)",
@@ -1011,7 +1015,7 @@
       return hRes(s);
     }
 
-    function humanizeIncidentText(raw) {
+    function humanizeIncidentText(raw, policyDefinitionId = "") {
       const s = String(raw || "").trim();
       if (!s) return "";
       const exact = {
@@ -1069,13 +1073,16 @@
         "f85bf3e0-d513-442e-89c3-1784ad63382b": "VM 시스템 보안 업데이트 적용",
       };
       if (!window._fdaiAzurePolicyDefKo) window._fdaiAzurePolicyDefKo = AZURE_POLICY_DEF_KO;
+      const knownPolicy = AZURE_POLICY_DEF_KO[String(policyDefinitionId || "").toLowerCase()];
+      if (knownPolicy && /^Azure Policy NonCompliant:/i.test(s)) return opsUnmetPolicyKo(knownPolicy);
+      if (/^Resolved:/i.test(s)) return opsRuleTitleKo(s, AZURE_POLICY_DEF_KO);
 
       const policyNonComp = s.match(/^Azure Policy NonCompliant:\s*([0-9a-f-]{8,36})(?:\s*\((\d+)\s+resources?\))?/i);
       if (policyNonComp) {
         const fullId = policyNonComp[1].toLowerCase();
         const shortId = fullId.slice(0, 8);
         const mapped = AZURE_POLICY_DEF_KO[fullId];
-        return mapped ? `${mapped} 미준수 (${shortId}…)` : `Azure Policy 정책 비준수 (${shortId}…)`;
+        return mapped ? opsUnmetPolicyKo(mapped) : `Azure Policy 정책 비준수 (${shortId}…)`;
       }
 
       // Common Microsoft Defender for Cloud & Azure security posture recommendations -> natural Korean
@@ -1100,8 +1107,9 @@
         [/^object-storage\.private-endpoint\.required\s*[\u2014-]\s*/i, "스토리지 계정 프라이빗 엔드포인트 미구성"],
         [/^object-storage\.https-only\.required\s*[\u2014-]\s*/i, "스토리지 계정 HTTPS 전용 전송 비활성화"],
       ];
+      const named = stripped.replace(/^Azure Policy NonCompliant:\s*/i, "");
       for (const [rx, ko] of defenderExact) {
-        if (rx.test(stripped)) {
+        if (rx.test(named)) {
           // Preserve trailing resource name if present like "(kv-fdairh2610-release)" on non-scope titles
           const resTail = stripped.match(/\(([a-z0-9][a-z0-9._-]{2,})\)$/i);
           if (resTail && !/^scope-/i.test(resTail[1]) && !/^\d+\s+resources?$/i.test(resTail[1])) {
@@ -1116,6 +1124,9 @@
       if (defGen) {
         return `${defGen[1].trim()}용 Microsoft Defender 보호 플랜 비활성화`;
       }
+
+      const ruleTitle = opsRuleTitleKo(s, AZURE_POLICY_DEF_KO);
+      if (ruleTitle) return ruleTitle;
 
       const ruleFrag = stripped.replace(/\bRule:\s*defender\.assessment\.([a-z0-9-]+)/gi, (_m, slug) => {
         const words = String(slug).split("-").filter(Boolean);
@@ -1149,7 +1160,7 @@
           else if (/^secret-store\.diagnostic-settings/i.test(ruleId)) ruleLabelKo = "Key Vault 진단 설정 기준";
           else if (/^object-storage\.private-endpoint/i.test(ruleId)) ruleLabelKo = "스토리지 프라이빗 엔드포인트 기준";
           else if (/^object-storage\.https-only/i.test(ruleId)) ruleLabelKo = "스토리지 HTTPS 전용 전송 기준";
-          else ruleLabelKo = ruleId;
+          else ruleLabelKo = opsRuleNameKo(ruleId) || ruleId;
         }
         const am = p.match(/^Affected\s+resources?\s*\((\d+)\)\s*:\s*(.*)$/i);
         if (am) {
@@ -1246,6 +1257,10 @@
       const s = String(raw || "").trim();
       if (!s) return "운영 정책 규칙";
       const stripped = s.replace(/^(rule:|analyzer:)/i, "");
+      const known = opsRuleNameKo(stripped);
+      if (known) return known;
+      const requiredTag = stripped.match(/([a-z0-9_-]+)-tag\.required$/i);
+      if (requiredTag) return `필수 ${requiredTag[1]} 태그 기준`;
       if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.ruleId === "function") {
         const mapped = window.fdaiV1Humanize.ruleId(stripped);
         if (mapped && mapped !== stripped && mapped !== stripped.replace(/[._-]+/g, " ")) return mapped;
@@ -1255,9 +1270,6 @@
         return "비공개 AKS 클러스터 관측 커넥터 기준";
       }
       if (low.includes("managed-identity.assigned")) return "가상 머신 관리 ID 할당 기준";
-      if (low.includes("environment-tag.required")) return "필수 environment 태그 기준";
-      if (low.includes("owner-tag.required")) return "스토리지 필수 owner 태그 기준";
-      if (low.includes("cost-center-tag.required")) return "스토리지 필수 cost_center 태그 기준";
       if (low.includes("container-restart-burst") || low.includes("container_restart")) return "컨테이너 반복 재시작 급증 기준";
       if (low.includes("postgres-storage-threshold")) return "PostgreSQL 스토리지 임계치 기준";
       if (low.includes("no_expired_ip_exception")) return "Key Vault 만료 방화벽 예외 금지 기준";
@@ -1489,28 +1501,28 @@
     }
 
     function isVerifiedAuditItemId(raw) {
+      return normalizeAuditItemId(raw) !== "";
+    }
+
+    /** Audit search terms: a resource reference is searched by its own name, not by its full path. */
+    function auditSearchTerm(raw) {
       const s = String(raw || "").trim();
-      if (!s) return false;
-      if (/^(?:audit|seq)[:\-]\d+$/i.test(s) || /^\d+$/.test(s)) return true;
-      if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s)) return true;
-      if (/^[0-9a-f]{64}$/i.test(s)) return true;
-      if (/^scope-/i.test(s) || s.includes("/")) return true;
-      return false;
+      return s.includes("/") ? (s.split("/").filter(Boolean).pop() || s) : s;
     }
 
     function buildSafeAuditHref(rawId, fallbackQuery) {
       const id = String(rawId || "").trim();
-      if (isVerifiedAuditItemId(id)) return buildPanelItemUrl("audit", id);
-      const q = String(fallbackQuery ?? id).trim();
+      if (isVerifiedAuditItemId(id)) return buildPanelItemUrl("audit", normalizeAuditItemId(id));
+      const q = auditSearchTerm(fallbackQuery ?? id);
       return buildAuditSearchUrl(q);
     }
 
     function buildSafeAuditLink(rawId, fallbackQuery, verifiedLabel) {
       const id = String(rawId || "").trim();
       if (isVerifiedAuditItemId(id)) {
-        return { label: verifiedLabel || "운영 이력에서 보기 →", href: buildPanelItemUrl("audit", id) };
+        return { label: verifiedLabel || "운영 이력에서 보기 →", href: buildPanelItemUrl("audit", normalizeAuditItemId(id)) };
       }
-      const q = String(fallbackQuery ?? id).trim();
+      const q = auditSearchTerm(fallbackQuery ?? id);
       return q
         ? { label: "관련 운영 이력 검색 →", href: buildAuditSearchUrl(q) }
         : { label: "운영 이력 전체 보기 →", href: "/evidence/audit" };

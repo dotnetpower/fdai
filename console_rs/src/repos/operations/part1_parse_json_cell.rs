@@ -230,7 +230,11 @@ pub async fn fetch_live_inventory(db: &DbHandle) -> Value {
     let inc_sql =
         "SELECT correlation_id, projected_state, projected_vertical, projected_severity, \
                    COALESCE(canonical_incident_number, canonical_incident_id, correlation_id), \
-                   COALESCE(canonical_opened_at, '') \
+                   COALESCE(canonical_opened_at, ''), \
+                   COALESCE(history->0->'entry'->>'title', ''), \
+                   COALESCE(NULLIF(history->0->'entry'->>'target_ref', ''), \
+                            NULLIF(history->0->'entry'->>'resource_id', ''), \
+                            history->0->'entry'->>'resource_ref', '') \
                    FROM operator_incident_projection \
                    WHERE valid_to_seq IS NULL AND has_canonical_incident \
                    ORDER BY last_seq DESC LIMIT 12";
@@ -596,6 +600,7 @@ pub async fn fetch_live_inventory(db: &DbHandle) -> Value {
         }
     }
 
+    let live_incidents = live_incident_items(db, &inc.rows).await;
     json!({
         "measurement_status": "measured",
         "source": "postgres-direct",
@@ -616,14 +621,7 @@ pub async fn fetch_live_inventory(db: &DbHandle) -> Value {
             "provider_ref": cell_str(r, 3),
             "observed_at": cell_str(r, 4)
         })).collect::<Vec<_>>(),
-        "incidents": inc.rows.iter().map(|r| json!({
-            "correlation_id": cell_str(r, 0),
-            "state": cell_str(r, 1),
-            "vertical": cell_str(r, 2),
-            "severity": cell_str(r, 3),
-            "incident_number": cell_str(r, 4),
-            "opened_at": cell_str(r, 5)
-        })).collect::<Vec<_>>(),
+        "incidents": live_incidents,
         "hil_preview": hil_preview,
         "source_health": source_health,
         "state_transitions": trans.rows.iter().map(|r| json!({
@@ -675,7 +673,12 @@ pub async fn fetch_live_stream_snapshot(db: &DbHandle) -> Value {
                   ORDER BY observed_at DESC LIMIT 10";
     let inc_sql =
         "SELECT correlation_id, projected_state, projected_vertical, projected_severity, \
-                   COALESCE(canonical_incident_number, canonical_incident_id, correlation_id) \
+                   COALESCE(canonical_incident_number, canonical_incident_id, correlation_id), \
+                   COALESCE(canonical_opened_at, ''), \
+                   COALESCE(history->0->'entry'->>'title', ''), \
+                   COALESCE(NULLIF(history->0->'entry'->>'target_ref', ''), \
+                            NULLIF(history->0->'entry'->>'resource_id', ''), \
+                            history->0->'entry'->>'resource_ref', '') \
                    FROM operator_incident_projection \
                    WHERE valid_to_seq IS NULL AND has_canonical_incident \
                    ORDER BY last_seq DESC LIMIT 10";
@@ -945,6 +948,7 @@ pub async fn fetch_live_stream_snapshot(db: &DbHandle) -> Value {
     let (open_op_alerts, open_prev_gaps, unauth_changes_open, latest_rca_present) =
         super::observability_closed_loop::fetch_closed_loop_live_counts(db).await;
 
+    let live_incidents = live_incident_items(db, &inc.rows).await;
     json!({
         "measurement_status": "measured",
         "source": "postgres-direct",
@@ -975,15 +979,30 @@ pub async fn fetch_live_stream_snapshot(db: &DbHandle) -> Value {
             "resource_type": cell_str(r, 2),
             "observed_at": cell_str(r, 3)
         })).collect::<Vec<_>>(),
-        "incidents": inc.rows.iter().map(|r| json!({
-            "correlation_id": cell_str(r, 0),
-            "state": cell_str(r, 1),
-            "vertical": cell_str(r, 2),
-            "severity": cell_str(r, 3),
-            "incident_number": cell_str(r, 4)
-        })).collect::<Vec<_>>(),
+        "incidents": live_incidents,
         "hil_queue": hil_queue_items
     })
+}
+
+/// Incidents shown on the live wall, with the title and resource of their first record.
+async fn live_incident_items(db: &DbHandle, rows: &[Vec<Option<String>>]) -> Vec<Value> {
+    let mut items: Vec<Value> = rows
+        .iter()
+        .map(|r| {
+            json!({
+                "correlation_id": cell_str(r, 0),
+                "state": cell_str(r, 1),
+                "vertical": cell_str(r, 2),
+                "severity": cell_str(r, 3),
+                "incident_number": cell_str(r, 4),
+                "opened_at": cell_str(r, 5),
+                "title": cell_str(r, 6),
+                "resource": cell_str(r, 7)
+            })
+        })
+        .collect();
+    readable_refs::name_azure_policies(db, &mut items).await;
+    items
 }
 
 pub(crate) fn is_synthetic_gpu_observation(key: &str, parsed: &Value, detail: &Value) -> bool {
@@ -1749,6 +1768,8 @@ pub async fn fetch_incidents_filtered_scoped(
             }
         }
     }
+
+    readable_refs::name_azure_policies(db, &mut items).await;
 
     // Merge live critical alerts for active direct PostgreSQL query-tool sessions (Track B).
     let pg_live = fetch_pg_direct_access_live(db).await;

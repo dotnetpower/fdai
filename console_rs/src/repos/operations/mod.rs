@@ -32,6 +32,7 @@ pub use source_freshness::compute_dynamic_source_freshness;
 mod background_tasks;
 pub use background_tasks::fetch_background_tasks;
 mod baselines;
+mod readable_refs;
 pub use baselines::fetch_baselines;
 mod part2_derive_package_from_code_con;
 pub mod easm_live_poller;

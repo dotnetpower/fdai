@@ -427,9 +427,9 @@
       //    Every known built-in policy definition emits a real, verified batch remediation script
       //    (not just read-only inspection) plus matching Terraform IaC and compliance rescan.
       if (ruleLow.startsWith("azure-policy.") || /azure policy noncompliant/.test(rawTitleLow)) {
-        const pidMatch = String(cur.rawTitle || cur.ruleId || "").match(/[0-9a-f]{8}-[0-9a-f-]{27}/i);
+        const pidMatch = [cur.policyDefinitionId, cur.ruleId, cur.rawTitle].join(" ").match(/[0-9a-f]{8}-[0-9a-f-]{27}/i);
         const pid = pidMatch ? pidMatch[0].toLowerCase() : "<policy-definition-id>";
-        const policyKo = (window._fdaiAzurePolicyDefKo && window._fdaiAzurePolicyDefKo[pid]) || `정책 정의 ${pid.slice(0, 8)}…`;
+        const policyKo = (window._fdaiAzurePolicyDefKo && window._fdaiAzurePolicyDefKo[pid]) || opsPolicyNameFromTitle(cur.rawTitle) || `정책 정의 ${pid.slice(0, 8)}…`;
         const POLICY_SPEC = {
           "fc9b3da7-8347-4380-8e70-0a0361d8dedd": {
             title: `Azure Policy · ${policyKo} 일괄 조치 (관리 ID · Guest Config · 기준선 할당)`,
@@ -1177,6 +1177,7 @@ resource "azurerm_subnet_route_table_association" "workload_subnets" {
         return {
           title: `Azure Policy · ${policyKo} 비준수 대상 점검 및 재평가`,
           actionType: "governance.policy.inspect_and_remediate",
+          inspectOnly: true,
           riskClass: "A3 · 대량 정책 점검·시정 (승인 필수)",
           mode: "enforce",
           rollback: "정책 할당은 Audit 기준 유지 · 리소스별 설정 변경 시 직전 구성 스냅샷 복원",
@@ -1529,6 +1530,7 @@ done`,
         return {
           title: `${resLeaf} 워크로드 컨테이너 반복 재시작 원인 진단 및 안정화`,
           actionType: "sre.workload.diagnose_container_restarts",
+          inspectOnly: true,
           riskClass: "A2 · 워크로드 진단·안정화 (승인 권장)",
           mode: "shadow",
           rollback: "직전 정상 리비전으로 롤아웃 복원 (kubectl rollout undo)",
@@ -1575,6 +1577,7 @@ fi`,
       return {
         title: `${cur.title} 권장 시정 조치 계획`,
         actionType: cur.ruleId ? `remediate.${String(cur.ruleId).replace(/[^a-z0-9._-]/gi, "_")}` : "operations.incident.remediate",
+        inspectOnly: true,
         riskClass: "A3 · 승인 필수 변경 (격리 실행기 경유)",
         mode: "shadow",
         rollback: "직전 검증된 기준선 스냅샷으로 자동 복원",
@@ -1584,6 +1587,8 @@ fi`,
         after: [`+ 목표 상태: 기준선 준수 및 독립 효과 검증 통과`],
         cliCmd: armId
           ? `# 대상 리소스 상태 점검 (읽기 전용)\naz resource show --ids "${armId}" --output table`
+          : isHashedResourceName(resLeaf)
+          ? `# 저장된 대상 이름(${resLeaf})은 해시 값이라 리소스를 검색할 수 없습니다. 구독과 상태를 확인하세요 (읽기 전용)\naz account list --query "[].{name:name, id:id, state:state}" -o table`
           : `# 대상(${resLeaf}) 리소스 검색 (읽기 전용)\naz resource list${subId !== "<subscription-id>" ? ` --subscription "${subId}"` : ""} --query "[?contains(name, '${resLeaf}')].{name:name, type:type, rg:resourceGroup}" -o table`,
         terraformHcl: `# 대상(${resLeaf}) 기준선 드리프트 확인\nterraform plan -refresh-only`,
       };
@@ -1758,6 +1763,10 @@ fi`,
         return;
       }
       if (!rows.some((r) => r.id === selectedIncId)) selectedIncId = rows[0].id;
+      // A filter that hides the linked incident shows another one, so the address must name that one.
+      if (activePanelId() === "incidents" && isHiddenLinkedIncident(window.fdaiV1Selection?.getSelectedItem?.(), INCIDENTS, rows)) {
+        reflectSelectedItemUrl(selectedIncId);
+      }
       // Sync bulk selection bar & header checkbox
       const visibleIds = new Set(rows.map((r) => r.id));
       Array.from(incBulkSelected).forEach((id) => { if (!visibleIds.has(id)) incBulkSelected.delete(id); });
@@ -1845,6 +1854,10 @@ fi`,
       listEl.replaceChildren(incListFrag);
 
       const cur = rows.find((r) => r.id === selectedIncId) || rows[0];
+      const liteOps = isLiteOpsMode();
+      const incPlan = liteOps ? opsPlanForLite(buildIncidentRemediationPlan(cur)) : buildIncidentRemediationPlan(cur);
+      const inspectOnly = liteOps && Boolean(incPlan.inspectOnly);
+      const guide = inspectOnly ? opsInspectOnlyTexts(cur) : cur;
       const allTl = Array.isArray(cur.timeline) ? cur.timeline : [];
       const showTlFilters = allTl.length > 3;
       if (!showTlFilters && incTimelineFilter !== "all") incTimelineFilter = "all";
@@ -1891,7 +1904,7 @@ fi`,
           domEl("span", { className: "ops-inc-metric-th", text: m.th })
         )
       );
-      const checklistNodes = (cur.checklist || []).map((c) =>
+      const checklistNodes = (guide.checklist || []).map((c) =>
         domEl(
           "li",
           { className: c.done ? "is-done" : "" },
@@ -1903,7 +1916,7 @@ fi`,
       const cleanTitle = hCleanParens(cur.title);
       const cleanRes = hCleanParens(cur.resource || cur.sub);
       const showHeadline = Boolean(cur.headline) && hCleanParens(cur.headline).trim() !== cleanTitle.trim();
-      const curPhase = (cur.phases || []).find((p) => p.st === "current") || (cur.phases || [])[(cur.phases || []).length - 1] || { n: "진행", badge: cur.status, who: "운영 제어" };
+      const curPhase = (guide.phases || []).find((p) => p.st === "current") || (guide.phases || [])[(guide.phases || []).length - 1] || { n: "진행", badge: cur.status, who: "운영 제어" };
       const slaSub = cur.sla && !/^SLA 미설정/.test(String(cur.sla)) ? cur.sla : `관측 이력 ${allTl.length}건`;
       const incOntologyUrl = buildPanelItemUrl("ontology", cur.rawResource || cur.id);
       const incTraceQuickUrl = buildPanelItemUrl("trace", cur.correlationId || cur.id);
@@ -1911,17 +1924,26 @@ fi`,
       const incAuditQuickUrl = buildSafeAuditHref(cur.lastSeq ? `audit-${cur.lastSeq}` : (cur.correlationId || cur.id), cur.rawResource || cur.id);
       const incInterveneOpen = Boolean(window._opsIncInterveneOpen);
 
-      const liteOps = isLiteOpsMode();
       // Lite has no approval queue: a stored approval link must not surface approval controls.
       const linkedApproval = liteOps ? null : cur.linkedHil;
       const isResolved = cur.tone === "live" || cur.status === "해결됨";
       const hypUnconfirmed = !cur.hypothesis || /대기|미확정|추정|가능성|1차|진행 중|분석 중|조사 중|추적|초기 관측|in progress|pending|investigating/i.test(String(cur.hypothesis));
+      // The incident record has no cause analysis: a rule breach says what is wrong, not why.
+      const causeMissing = cur.causeAnalyzed === false;
+      const hasImpactPath = (cur.hops || []).length > 1;
+      const causeTag = causeMissing
+        ? "원인 미분석"
+        : (isResolved ? "확인 완료" : (hypUnconfirmed ? "원인 확인 중" : "원인 분석 완료"));
+      const causeLabel = causeMissing ? (isResolved ? "종결 내용" : "확인된 사실") : (isResolved ? "확인 원인" : "추정 원인");
+      const impactLine = hasImpactPath ? `- 영향 경로: ${cur.hops.join(" > ")}` : `- 영향 대상: ${(cur.hops || [cleanRes])[0] || cleanRes} (영향 경로 미측정)`;
       const cleanSummarySentence = String(cur.summary || cleanTitle).trim().replace(/\.$/, "");
       const ruleBlufScope = [cur.affectedText || "영향 대상 1건", cur.ruleLabelKo || cur.vertical].filter(Boolean).join(" · ");
       const blufLine = isResolved
         ? `${cleanTitle} 건이 정상화되어 종결되었습니다. 사후 효과 검증과 기준선 유지 확인을 마쳤습니다.`
         : (liteOps
-          ? (cur.isRuleConfirmed
+          ? (inspectOnly
+            ? `${cleanSummarySentence}. 이 장애에는 조치 명령이 없고 상태를 확인하는 조회 명령만 제공합니다. 직접 조치한 뒤 '상태 재검증'으로 해소를 확인하세요.`
+            : cur.isRuleConfirmed
             ? `규칙 위반(${ruleBlufScope})이 확인되었으며 Dry-Run · az CLI · Terraform 실행 가이드가 준비되었습니다. 조치 후 '상태 재검증'으로 해소를 확인하세요.`
             : `${cleanSummarySentence}. 권장 조치안(Dry-Run · az CLI · Terraform)을 검토·적용한 뒤 '상태 재검증'으로 해소를 확인하세요.`)
           : (cur.linkedHil
@@ -1932,7 +1954,7 @@ fi`,
       const blufActionLabel = isResolved
         ? "종결 완료 · 사후 검토"
         : (liteOps
-          ? "조치 가이드 준비됨 · CLI/Terraform"
+          ? (inspectOnly ? "조회 명령만 제공 · 직접 조치 필요" : "조치 가이드 준비됨 · CLI/Terraform")
           : (cur.linkedHil ? `승인 결정 필요 · ${cur.linkedHil}` : (cur.isRuleConfirmed ? "조치안 준비됨 · 검토 및 승인" : "원인 확인 · 개입 검토")));
       const incBriefText = isResolved
         ? [
@@ -1947,12 +1969,12 @@ fi`,
             `- 심각도: ${cur.sevCode || "SEV"} (${cur.severity}) · 관측 이력 ${allTl.length}건`,
             `- 실제 결과: ${cur.summary}`,
             ``,
-            `■ 2. 원인 분석`,
+            `■ 2. ${causeMissing ? "종결 내용 (원인 미분석)" : "원인 분석"}`,
             `- ${cur.hypothesis || "기준선 대사 및 상태 복구 확인"}`,
-            `- 영향 경로: ${(cur.hops || [cleanRes]).join(" > ")}`,
+            impactLine,
             ``,
             `■ 3. 독립 효과 검증 및 후속 조치`,
-            ...(cur.checklist || []).map((c) => `- [${c.done ? "완료" : "미완료"}] ${c.label} (${c.owner})`),
+            ...(guide.checklist || []).map((c) => `- [${c.done ? "완료" : "미완료"}] ${c.label} (${c.owner})`),
             `- 후속 조치: ${cur.recommendedAction || "기준선 유지 관찰"}`,
           ].join("\n")
         : [
@@ -1970,16 +1992,16 @@ fi`,
               ? cur.metrics.map((m) => `- 실측 지표 · ${m.label}: ${m.val} (${m.th})`)
               : [`- 실측 메트릭: 미측정 (연결된 표본 없음)`]),
             ``,
-            `■ 2. 영향 및 원인 평가 (${hypUnconfirmed ? "가설 · 미확정" : "확인됨"})`,
-            `- 추정 원인: ${cur.hypothesis || "추가 원인 수집 대기 중"}`,
-            `- 영향 경로: ${(cur.hops || [cleanRes]).join(" > ")}`,
+            `■ 2. 영향 및 원인 평가 (${causeMissing ? causeTag : (hypUnconfirmed ? "가설 · 미확정" : "확인됨")})`,
+            `- ${causeLabel}: ${cur.hypothesis || "추가 원인 수집 대기 중"}`,
+            impactLine,
             ``,
             `■ 3. 진행 조치`,
-            ...(cur.checklist || []).map((c) => `- [${c.done ? "완료" : "대기"}] ${c.label} (${c.owner})`),
+            ...(guide.checklist || []).map((c) => `- [${c.done ? "완료" : "대기"}] ${c.label} (${c.owner})`),
             ``,
             `■ 4. 다음 단계 및 필요한 지원`,
-            `- 권장 조치: ${cur.recommendedAction || "대응 타임라인 확인 후 개입 여부 결정"}`,
-            `- 권한 경계: 조회 전용 · 클라우드 변경 시 담당자 명시적 승인 필수`,
+            `- 권장 조치: ${guide.recommendedAction || "대응 타임라인 확인 후 개입 여부 결정"}`,
+            `- 권한 경계: ${liteOps ? "조회 전용 · 클라우드 변경은 담당자가 직접 수행" : "조회 전용 · 클라우드 변경 시 담당자 명시적 승인 필수"}`,
           ].join("\n");
 
       const incHeaderEl = domEl(
@@ -2073,7 +2095,6 @@ fi`,
       );
       incInterveneSection.hidden = !incInterveneOpen;
 
-      const incPlan = buildIncidentRemediationPlan(cur);
       const incTriageOpen = Boolean(window._opsIncTriageOpen);
 
       const curStatusVal = isResolved
@@ -2214,7 +2235,7 @@ fi`,
           linkedApproval
             ? domEl("button", { type: "button", className: "cs-btn cs-btn-sm ops-inc-btn-primary", id: "incPrimaryCtaBtn", attrs: { "data-jump-hil": linkedApproval, "data-no-float-open": "true", "data-action-surface": "navigate" }, text: `승인 결정하러 가기 (${linkedApproval})` })
             : (!isResolved
-              ? domEl("button", { type: "button", className: "cs-btn cs-btn-sm ops-inc-btn-primary", id: "incPrimaryCtaBtn", attrs: { "data-no-float-open": "true" }, text: "조치안 · Dry-Run 보기" })
+              ? domEl("button", { type: "button", className: "cs-btn cs-btn-sm ops-inc-btn-primary", id: "incPrimaryCtaBtn", attrs: { "data-no-float-open": "true" }, text: inspectOnly ? "확인 방법 보기" : "조치안 · Dry-Run 보기" })
               : domEl("button", { type: "button", className: "cs-btn cs-btn-sm ops-inc-btn-primary", id: "incPrimaryCtaBtn", attrs: { "data-no-float-open": "true" }, text: "해결 여부 재검증" })),
           domEl(
             "div",
@@ -2229,7 +2250,7 @@ fi`,
       const incStepperEl = domEl(
         "ol",
         { className: "ops-inc-stepper", attrs: { "aria-label": liteOps ? "장애 대응 3단계 수명주기" : "장애 대응 4단계 수명주기" } },
-        ...(cur.phases || []).map((p) => {
+        ...(guide.phases || []).map((p) => {
           const stClass = p.st === "done" ? "is-done" : (p.st === "current" ? "is-current" : "is-wait");
           const sym = p.st === "done" ? "✓" : p.st === "current" ? "●" : "○";
           const rawWho = String(p.who || "");
@@ -2258,7 +2279,7 @@ fi`,
         ["all", "전체"],
         ["observe", "탐지·관측"],
         ["analyze", "분석·정책"],
-        ["approval", "승인·개입"],
+        ["approval", liteOps ? "개입" : "승인·개입"],
         ["execute", "검증·실행"],
       ].map(([k, lbl]) =>
         domEl("button", { type: "button", className: `wb-chip${incTimelineFilter === k ? " is-active" : ""}`, attrs: { "data-tl-filter": k }, text: lbl })
@@ -2350,14 +2371,14 @@ fi`,
                   "div",
                   { className: "cs-brief-head" },
                   domEl("div", { className: "cs-brief-title-wrap" }, domEl("span", { className: "cs-brief-num", text: "02" }), domEl("h4", { className: "cs-brief-title", text: isResolved ? "원인 분석 및 영향 경로" : "영향 및 원인 평가" })),
-                  domEl("span", { className: `cs-brief-tag ${isResolved ? "is-ok" : (hypUnconfirmed ? "is-warn" : "")}`.trim(), text: isResolved ? "확인 완료" : (hypUnconfirmed ? "원인 확인 중" : "원인 분석 완료") })
+                  domEl("span", { className: `cs-brief-tag ${causeMissing ? "is-warn" : (isResolved ? "is-ok" : (hypUnconfirmed ? "is-warn" : ""))}`.trim(), text: causeTag })
                 ),
                 domEl(
                   "dl",
                   { className: "cs-editorial-dl" },
-                  cur.hypothesis ? domEl("div", { className: "cs-editorial-row" }, domEl("dt", { text: isResolved ? "확인 원인" : "추정 원인" }), domEl("dd", { text: cur.hypothesis })) : null,
-                  domEl("div", { className: "cs-editorial-row" }, domEl("dt", { text: "영향 경로" }), domEl("dd", null, domEl("div", { className: "ops-inc-hops" }, ...hopsNodes))),
-                  cur.limitation ? domEl("div", { className: "cs-editorial-row" }, domEl("dt", { text: "판단 한계" }), domEl("dd", { style: "color:var(--cs-text-soft);font-size:13px", text: cur.limitation })) : null
+                  cur.hypothesis ? domEl("div", { className: "cs-editorial-row" }, domEl("dt", { text: causeLabel }), domEl("dd", { text: cur.hypothesis })) : null,
+                  domEl("div", { className: "cs-editorial-row" }, domEl("dt", { text: hasImpactPath ? "영향 경로" : "영향 대상" }), domEl("dd", null, domEl("div", { className: "ops-inc-hops" }, ...hopsNodes), hasImpactPath ? null : domEl("p", { className: "cs-editorial-note", text: "다른 리소스로 이어지는 영향 경로는 수집되지 않았습니다 (미측정)." }))),
+                  guide.limitation ? domEl("div", { className: "cs-editorial-row" }, domEl("dt", { text: "판단 한계" }), domEl("dd", { style: "color:var(--cs-text-soft);font-size:13px", text: guide.limitation })) : null
                 )
               ),
               domEl(
@@ -2366,7 +2387,7 @@ fi`,
                 domEl(
                   "div",
                   { className: "cs-brief-head" },
-                  domEl("div", { className: "cs-brief-title-wrap" }, domEl("span", { className: "cs-brief-num", text: "03" }), domEl("h4", { className: "cs-brief-title", text: `${isResolved ? "독립 효과 검증" : "진행 조치 및 체크리스트"} (${(cur.checklist || []).filter((c) => c.done).length} / ${(cur.checklist || []).length})` })),
+                  domEl("div", { className: "cs-brief-title-wrap" }, domEl("span", { className: "cs-brief-num", text: "03" }), domEl("h4", { className: "cs-brief-title", text: `${isResolved ? "독립 효과 검증" : "진행 조치 및 체크리스트"} (${(guide.checklist || []).filter((c) => c.done).length} / ${(guide.checklist || []).length})` })),
                   domEl("span", { className: `cs-brief-tag ${isResolved ? "is-ok" : ""}`.trim(), text: isResolved ? "검증 완료" : "진행 추적" })
                 ),
                 domEl("ul", { className: "ops-inc-checklist" }, ...checklistNodes)
@@ -2381,7 +2402,7 @@ fi`,
                 domEl(
                   "div",
                   { className: "cs-brief-head" },
-                  domEl("div", { className: "cs-brief-title-wrap" }, domEl("span", { className: "cs-brief-num", text: "04" }), domEl("h4", { className: "cs-brief-title", text: isResolved ? "기준선 유지 및 후속 조치" : (liteOps ? "권장 조치안 · Dry-Run 및 실행 가이드 (CLI · Terraform)" : "권장 조치안 · Dry-Run 및 승인 상정") })),
+                  domEl("div", { className: "cs-brief-title-wrap" }, domEl("span", { className: "cs-brief-num", text: "04" }), domEl("h4", { className: "cs-brief-title", text: isResolved ? "기준선 유지 및 후속 조치" : (liteOps ? (inspectOnly ? "상태 확인 명령 (조회 전용)" : "권장 조치안 · Dry-Run 및 실행 가이드 (CLI · Terraform)") : "권장 조치안 · Dry-Run 및 승인 상정") })),
                   domEl("span", { className: "cs-brief-tag", text: incPlan.riskClass })
                 ),
                 domEl(
@@ -2411,7 +2432,7 @@ fi`,
                           ...incPlan.before.map((ln) => domEl("div", { className: "diff-line-del ops-mono", text: ln }))
                         ),
                         domEl("div", { className: "ops-inc-diff-col" },
-                          domEl("span", { className: "ops-inc-diff-lbl", text: "변경 후 (예상 시뮬레이션)" }),
+                          domEl("span", { className: "ops-inc-diff-lbl", text: inspectOnly ? "조회 후 할 일" : "변경 후 (예상 시뮬레이션)" }),
                           ...incPlan.after.map((ln) => domEl("div", { className: "diff-line-add ops-mono", text: ln }))
                         )
                       )
@@ -2445,7 +2466,7 @@ fi`,
                     domEl("span", { className: "ops-inc-sg-chip", text: `중지 조건: ${incPlan.stopCondition}` }),
                     domEl("span", {
                       className: "ops-inc-sg-chip",
-                      text: liteOps ? "읽기 전용 관측 · Dry-Run 사전 검증 · 조치 후 상태 재검증" : "승인자 ≠ 실행자 · 2단계 감사 · 멱등키 고정",
+                      text: liteOps ? (inspectOnly ? "조회 명령만 제공 · 조치 후 상태 재검증" : "읽기 전용 관측 · Dry-Run 사전 검증 · 조치 후 상태 재검증") : "승인자 ≠ 실행자 · 2단계 감사 · 멱등키 고정",
                     })
                   ),
                   domEl(
@@ -2465,7 +2486,7 @@ fi`,
                 domEl("p", {
                   className: "cs-editorial-note",
                   text: liteOps
-                    ? "Lite 모드 안내: 관찰 및 조치 가이드 전용 환경입니다. 제공된 az CLI·Terraform으로 직접 조치한 뒤 '상태 재검증' 또는 다음 자동 수집 주기에 해소가 반영됩니다."
+                    ? (inspectOnly ? guide.limitation : "Lite 모드 안내: 관찰 및 조치 가이드 전용 환경입니다. 제공된 az CLI·Terraform으로 직접 조치한 뒤 '상태 재검증' 또는 다음 자동 수집 주기에 해소가 반영됩니다.")
                     : "권한 경계: 이 화면은 직접 클라우드 리소스를 변경하지 않습니다. 승인 요청 상정 후 담당자 승인을 거쳐 격리 실행기에서만 수행됩니다.",
                 })
               )
@@ -2518,7 +2539,10 @@ fi`,
           document.getElementById("incReprobeBtn")?.click();
           return;
         }
-        incActionTab = "dryrun";
+        if (incActionTab !== "dryrun") {
+          incActionTab = "dryrun";
+          renderIncidents();
+        }
         const sec = document.getElementById("incRemediationSection");
         sec?.scrollIntoView({ behavior: "smooth", block: "nearest" });
       });
@@ -2606,6 +2630,8 @@ fi`,
               probeActivePanelApi("incidents", { force: true });
               return;
             }
+            showToast("재관측 요청을 완료하지 못했습니다. 연결 상태를 확인하세요.");
+            return;
           }
           showToast(`${cur.id} 최신 관측 상태를 확인했습니다.`);
         } catch (_err) {
@@ -3042,7 +3068,7 @@ fi`,
 
       const incActionChildren = [
         domEl("div", { className: "insp-title", text: "권장 조치 · 즉시 연계" }),
-        domEl("p", { className: "insp-summary", text: cur.recommendedAction || "근거 타임라인을 확인하고 필요 시 승인 요청으로 진행합니다." }),
+        domEl("p", { className: "insp-summary", text: guide.recommendedAction || "근거 타임라인을 확인하고 필요 시 승인 요청으로 진행합니다." }),
       ];
       if (linkedApproval) {
         incActionChildren.push(
@@ -3092,7 +3118,7 @@ fi`,
                 resource: cur.rawResource || cur.resource || null,
                 agents: cur.agents || [],
                 summary: cur.aiSummary || "",
-                recommended_action: cur.recommendedAction || "",
+                recommended_action: guide.recommendedAction || "",
                 trace_url: incTraceUrl,
               }, "장애 요약 데이터", ev.currentTarget),
             },

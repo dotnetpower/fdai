@@ -36,6 +36,8 @@
       document.querySelectorAll("[data-live-filter]").forEach((btn) => {
         const k = btn.getAttribute("data-live-filter") || "all";
         if (labels[k]) btn.textContent = labels[k];
+        // Lite has no approval flow: do not offer an approval filter it can never fill.
+        if (k === "hil") btn.style.display = isLiteOpsMode() && !counts.hil ? "none" : "";
       });
     }
 
@@ -460,7 +462,10 @@
         const incId = inc.incident_number || inc.correlation_id || inc.incident_id || "INC";
         const ts = inc.opened_at || inc.last_updated_at || "";
         const leadAgent = (Array.isArray(inc.involved_agents) && inc.involved_agents[0]) || "Heimdall";
-        const tileTitle = inc.title ? `${incId} · ${inc.title}` : `${incId} · ${vertKo} 장애`;
+        const incTitle = humanizeIncidentText(inc.title || "");
+        const tileTitle = incTitle ? `${incId} · ${incTitle}` : `${incId} · ${vertKo} 장애`;
+        const incResource = String(inc.resource || "").replace(/^resource:/i, "");
+        const targetName = incResource ? formatScopeLabelKo(leafResourceName(incResource)) : "대상 기록 없음";
         tiles.push({
           id: `inc:${incId}`,
           rawId: inc.correlation_id || incId,
@@ -470,13 +475,13 @@
           filter: "control",
           sub: defaultSub,
           tier: "장애 대응",
-          mode: isResolved ? "해결됨" : "조사 중",
+          mode: vertKo,
           tone: isResolved ? "live" : ((inc.severity === "critical" || inc.severity === "high") ? "sec" : "sre"),
-          status: hMode(incState),
+          status: opsIncidentStateKo(incState),
           title: tileTitle,
           humanTitle: tileTitle,
-          target: inc.correlation_id || "-",
-          targetHuman: vertKo,
+          target: incResource || inc.correlation_id || "-",
+          targetHuman: targetName,
           icon: iconForResourceType(inc.vertical),
           agent: hActor(leadAgent),
           agentIcon: `/agent-icons/${String(leadAgent).toLowerCase()}.svg`,
@@ -745,6 +750,8 @@
       const hilPending = typeof d.hil_pending_count === "number"
         ? d.hil_pending_count
         : (typeof d.hil_queue?.total === "number" ? d.hil_queue.total : null);
+      const approvalItem = rulesEl?.closest(".ops-coverage-item");
+      if (approvalItem) approvalItem.style.display = isLiteOpsMode() && !hilPending ? "none" : "";
       if (rulesEl) {
         rulesEl.textContent = typeof hilPending === "number"
           ? `${hilPending.toLocaleString()}건`
@@ -953,7 +960,7 @@
             tone: e.outcome === "resolved" ? "live" : sevMeta.tone,
             title: hCleanParens(humanizeIncidentText(rawTlTitle)),
             detail: hCleanParens(humanizeIncidentText(rawTlDetail)),
-            chips: [`운영 모드: ${String(h.mode || "shadow").toLowerCase() === "shadow" ? "관찰 모드" : hCleanParens(hMode(h.mode))}`, `상태: ${hMode(e.state || st)}`],
+            chips: [`운영 모드: ${String(h.mode || "shadow").toLowerCase() === "shadow" ? "관찰 모드" : hCleanParens(hMode(h.mode))}`, `상태: ${opsIncidentStateKo(e.state || st)}`],
             artifact: `correlation_id=${it.correlation_id || id} | canonical=${it.canonical_incident_id || id}${h.seq ? ` | seq=${h.seq}` : ""}`,
           };
         });
@@ -997,7 +1004,7 @@
             tone: isResolved ? "live" : sevMeta.tone,
             title: hCleanParens(humanizeIncidentText(it.title || `${hRes(it.vertical || "sre")} 운영 장애`)),
             detail: hCleanParens(humanizeIncidentText(it.summary || "실시간 장애 프로젝션에서 확인된 항목입니다.")),
-            chips: [`상태: ${hMode(st)}`, `영역: ${hRes(it.vertical || "sre")}`],
+            chips: [`상태: ${opsIncidentStateKo(st)}`, `영역: ${hRes(it.vertical || "sre")}`],
             artifact: `correlation_id=${it.correlation_id || id}`,
           });
         }
@@ -1014,7 +1021,7 @@
         const rawTitle = it.title || "";
         const resCntMatch = String(rawTitle || it.summary || "").match(/\((\d+)\s+resources?\)/i);
         const resourceCount = Number(it.affected_resource_count || (resCntMatch ? resCntMatch[1] : 1)) || 1;
-        const titleKo = hCleanParens(humanizeIncidentText(rawTitle) || `${vertKo} · ${resKo} 장애`);
+        const titleKo = hCleanParens(humanizeIncidentText(rawTitle, it.policy_definition_id) || `${vertKo} · ${resKo} 장애`);
         const parsedSum = parseIncidentSummaryParts(it.summary || "", titleKo, resKo, resourceCount);
         const summaryKo = hCleanParens(parsedSum.summaryKo);
         const rawRuleId = String(parsedSum.ruleId || it.rule_id || "").trim();
@@ -1026,12 +1033,13 @@
           || /^Microsoft Defender for /i.test(rawTitle)
         );
         const rawHyp = String(it.hypothesis || it.root_cause || "").trim();
-        const ruleConfirmedCause = `${parsedSum.ruleLabelKo || "정책·보안 기준 점검"}에서 기준 미준수가 확인되었습니다 (${parsedSum.affectedText || `${resourceCount.toLocaleString()}개 대상`}). 아래 권장 조치안(Dry-Run · az CLI · Terraform)을 검토해 조치할 수 있습니다.`;
-        const hypothesisKo = rawHyp && rawHyp !== it.summary
+        const ruleConfirmedCause = `${parsedSum.ruleLabelKo || "정책·보안 기준 점검"}에서 기준 미준수가 확인되었습니다 (${parsedSum.affectedText || `${resourceCount.toLocaleString()}개 대상`}). 이 상태가 된 원인은 분석되지 않았습니다.`;
+        const causeAnalyzed = Boolean(rawHyp && rawHyp !== it.summary);
+        const hypothesisKo = causeAnalyzed
           ? hCleanParens(humanizeIncidentText(rawHyp))
           : (isResolved
             ? (summaryKo || "정상 상태로 복구되어 종결되었습니다.")
-            : (isRuleConfirmed ? ruleConfirmedCause : "원인 분석 진행 중 (초기 관측 징후 기준 추적)"));
+            : (isRuleConfirmed ? ruleConfirmedCause : "원인을 분석한 기록이 없습니다."));
         const openedMs = it.opened_at ? Date.parse(String(it.opened_at)) : NaN;
         const elapsedText = Number.isFinite(openedMs)
           ? (isResolved ? "종결됨" : `발생 ${formatEventFreshnessKo(openedMs)}`)
@@ -1168,6 +1176,7 @@
           isRuleConfirmed,
           liteMode,
           ruleId: rawRuleId,
+          policyDefinitionId: it.policy_definition_id || "",
           ruleLabelKo: parsedSum.ruleLabelKo,
           affectedText: parsedSum.affectedText,
           owner: it.owner || "",
@@ -1201,6 +1210,7 @@
           headline: titleKo,
           summary: summaryKo,
           hypothesis: hypothesisKo,
+          causeAnalyzed,
           recommendedAction: isResolved
             ? "사후 효과 확인 및 기준선 유지 확인 완료"
             : (liteMode
@@ -1211,8 +1221,7 @@
           limitation: liteMode
             ? "Lite 관찰 전용 모드입니다. 자동 변경 대신 Dry-Run·az CLI·Terraform 가이드를 제공하며, 조치 후 재검증으로 해소를 확인합니다."
             : "조회 전용 화면이며 실제 클라우드 변경은 승인된 실행 경로만 허용됩니다.",
-          hops: ["운영 이력", vertKo, resKo],
-          focusHops: [2],
+          hops: [resKo],
           metrics: Array.isArray(it.metrics) && it.metrics.length ? it.metrics : [],
           checklist: checklistItems,
           aiSummary: `${vertKo} 영역의 ${resKo}에서 ${sevMeta.label}(${sevMeta.code}) 등급 장애가 확인되었습니다. ${summaryKo}`,
@@ -2009,17 +2018,12 @@
       const items = Array.isArray(d?.items) ? d.items : [];
       const cov = d?.coverage || null;
       baselineCoverageFromDb = cov;
-      const heading = document.getElementById("blViewHeading");
       const kpiChips = document.getElementById("blKpiChips");
-      if (heading) {
-        const winTag = cov?.window_days ? ` (최근 ${cov.window_days}일)` : "";
-        heading.textContent = cov ? `설정 기준 평가${winTag}` : "설정 기준 평가 (커버리지 미측정)";
-      }
       if (kpiChips) {
         if (cov) {
           const vioRes = typeof cov.violated_resources_count === "number" ? ` (${cov.violated_resources_count.toLocaleString()}개 리소스)` : "";
           kpiChips.replaceChildren(
-            mkBadge("live", `준수 리소스 ${(cov.compliant_count ?? 0).toLocaleString()}개`, true),
+            mkBadge("live", baselineCompliantText(cov), true),
             mkBadge((cov.violated_count ?? 0) > 0 ? "sec" : "neutral", `이탈 ${(cov.violated_count ?? 0).toLocaleString()}건${vioRes}`, true),
             mkBadge("neutral", `보류 ${(cov.abstained_count ?? 0).toLocaleString()}건`, false)
           );
@@ -2029,8 +2033,8 @@
       }
       const metaCard = document.getElementById("blMetaCard");
       if (metaCard) {
-        const gen = cov?.generation_id ? String(cov.generation_id).slice(0, 8) : (d?.active_snapshot?.snapshot_id ? String(d.active_snapshot.snapshot_id).slice(0, 8) : "미수집");
-        const compTxt = cov ? `준수 ${cov.compliant_count ?? 0}개 · 이탈 ${cov.violated_count ?? 0}건` : "미수집";
+        const gen = baselineVersionText(cov?.generation_id || d?.active_snapshot?.snapshot_id);
+        const compTxt = cov ? `${baselineCompliantText(cov)} · 이탈 ${(cov.violated_count ?? 0).toLocaleString()}건` : "미수집";
         const updTxt = d?.coverage_updated_at ? shortClock(d.coverage_updated_at) : "미수집";
         metaCard.replaceChildren(
           domEl("div", { className: "insp-title", text: "기준선 요약" }),
@@ -2045,10 +2049,6 @@
         renderBaselines();
         return;
       }
-      const isSecurityBaselineRule = (ruleRef) => {
-        const r = String(ruleRef || "").toLowerCase();
-        return /private-endpoint|private-cluster|purge-protection|managed-identity|public-network|public-access|nsg|firewall|rbac|role-assignment|secret|tls|encryption|key-vault|security/.test(r);
-      };
       const mapped = items.map((it, idx) => {
         const out = String(it.outcome || "abstained").toLowerCase();
         const isSecRule = isSecurityBaselineRule(it.rule_ref);
@@ -2056,7 +2056,10 @@
         const label = out === "violated" ? (isSecRule ? "보안 기준 이탈" : "운영 기준 이탈") : (out === "compliant" ? "기준 일치" : "보류 (미확인)");
         const ruleKo = hRule(it.rule_ref);
         const leafName = leafResourceName(it.resource_ref) || shortRef(it.resource_ref);
-        const reasonKo = hRes(it.reason_code || "없음");
+        // This code only says that a check failed, not why.
+        const reasonCode = it.reason_code === "ontology_posture_drift" ? "" : String(it.reason_code || "");
+        const reasonKo = reasonCode ? (opsReasonKo(reasonCode) || hRes(reasonCode)) : "기록 없음";
+        const evaluatedAt = it.evaluated_at || it.updated_at;
         return {
           id: `${leafName} · ${String(it.rule_ref || "").replace(/^rule:/, "") || `rule-${idx + 1}`}`,
           humanTitle: `${leafName} · ${ruleKo}`,
@@ -2067,18 +2070,23 @@
           rawReasonCode: it.reason_code || "",
           filterFacts: { severity: it.severity, status: out, scope: it.subscription || it.scope_ref },
           icon: iconForResourceType(it.rule_ref || it.resource_ref),
-          ver: String(it.generation_id || "미수집").slice(0, 8),
+          ver: baselineVersionText(it.generation_id),
+          outcome: out,
+          valuesCollected: false,
+          countNum: out === "violated" ? 1 : 0,
+          timeMs: Date.parse(String(evaluatedAt || "")) || 0,
           tone,
           label,
           count: out === "violated" ? "이탈 1건" : (out === "compliant" ? "0건" : "미확인"),
-          time: shortClock(it.evaluated_at || it.updated_at),
-          before: `기준 규칙: ${ruleKo}\n기준 버전: ${it.generation_id || "-"}`,
+          time: shortClock(evaluatedAt),
+          before: `기준 규칙: ${ruleKo}\n기준 버전: ${baselineVersionText(it.generation_id)}`,
           after: `평가 판정: ${label}\n사유: ${reasonKo}\n대상 리소스: ${leafName}`,
           note: `${leafName}(${hRes(it.resource_ref)})의 '${ruleKo}' 설정 기준 평가 결과는 '${label}'입니다 (사유: ${reasonKo}). 조회 전용이며 자동 덮어쓰기를 수행하지 않습니다.`,
         };
       });
       replaceArray(BASELINES, mapped);
       if (!mapped.some((b) => b.id === selectedBlId)) selectedBlId = mapped[0].id;
+      syncOpsFilterControls("configuration-baselines");
       renderBaselines();
     }
 

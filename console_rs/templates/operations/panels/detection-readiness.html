@@ -1,4 +1,4 @@
-          <section class="panel-view" data-panel-id="detection-readiness" data-hub-root="alert-quality" data-panel-title="탐지 커버리지" data-panel-summary="도메인·리소스 유형 × 신호 원천(메트릭·로그·진단·규칙·복구) 탐지 커버리지 매트릭스" hidden>
+          <section class="panel-view" data-panel-id="detection-readiness" data-hub-root="alert-quality" data-panel-title="탐지 커버리지" data-panel-summary="관측 대상별 수집 상태, 범위, 최신 기록, 담당과 제한 사항" hidden>
             <div class="ops-coverage-strip" aria-label="탐지 커버리지 요약">
               <div class="ops-coverage-items" id="detCoverageSummaryItems">
                 <span class="cs-badge tone-neutral"><span class="cs-dot"></span>탐지 준비도 조회 중...</span>
@@ -12,8 +12,8 @@
               <div class="surface-card">
                 <div class="card-head">
                   <div>
-                    <h3 class="card-title">리소스 유형 × 신호 원천 탐지 매트릭스</h3>
-                    <p class="card-desc">셀을 클릭하면 해당 리소스·신호 원천의 공백 원인과 복구 수명주기가 우측에 필터링됩니다.</p>
+                    <h3 class="card-title">관측 대상별 탐지 커버리지</h3>
+                    <p class="card-desc">셀을 선택하면 해당 관측 대상의 상태와 제한 사항을 우측에 표시합니다.</p>
                   </div>
                   <div class="toolbar-inline">
                     <div class="search-wrap" style="min-width:190px">
@@ -27,12 +27,12 @@
                   <table class="ops-matrix-table" id="detMatrixTable" aria-label="탐지 커버리지 매트릭스">
                     <thead>
                       <tr>
-                        <th scope="col">리소스 유형</th>
-                        <th scope="col">메트릭</th>
-                        <th scope="col">활동 로그</th>
-                        <th scope="col">진단 설정</th>
-                        <th scope="col">규칙 연결</th>
-                        <th scope="col">복구 검증</th>
+                        <th scope="col">관측 대상</th>
+                        <th scope="col" data-det-col>수집 상태</th>
+                        <th scope="col" data-det-col>수집 범위</th>
+                        <th scope="col" data-det-col>최신 기록</th>
+                        <th scope="col" data-det-col>담당</th>
+                        <th scope="col" data-det-col>제한 사항</th>
                         <th scope="col">평가율</th>
                       </tr>
                     </thead>
@@ -55,13 +55,13 @@
                 </div>
               </div>
               <div class="toolbar-inline" id="threatCoverageFilters" style="margin:8px 0 12px;flex-wrap:wrap;gap:6px" role="group" aria-label="위협 커버리지 필터">
-                <button type="button" class="cs-btn cs-btn-sm is-active" data-tc-filter="all">전체 15</button>
-                <button type="button" class="cs-btn cs-btn-sm" data-tc-filter="blindspot_unknown">미관측</button>
-                <button type="button" class="cs-btn cs-btn-sm" data-tc-filter="degraded_stale">지연·부분</button>
-                <button type="button" class="cs-btn cs-btn-sm" data-tc-filter="verified_covered">실측 검증</button>
-                <button type="button" class="cs-btn cs-btn-sm" data-tc-filter="native_control_plane">L1 제어 평면</button>
-                <button type="button" class="cs-btn cs-btn-sm" data-tc-filter="governed_orchestration">L2 거버넌스</button>
-                <button type="button" class="cs-btn cs-btn-sm" data-tc-filter="epistemic_edge_boundary">L3 엣지 경계</button>
+                <button type="button" class="wb-chip is-active" data-tc-filter="all" aria-pressed="true">전체 15</button>
+                <button type="button" class="wb-chip" data-tc-filter="blindspot_unknown" aria-pressed="false">미관측</button>
+                <button type="button" class="wb-chip" data-tc-filter="degraded_stale" aria-pressed="false">지연·부분</button>
+                <button type="button" class="wb-chip" data-tc-filter="verified_covered" aria-pressed="false">실측 검증</button>
+                <button type="button" class="wb-chip" data-tc-filter="native_control_plane" aria-pressed="false">L1 제어 평면</button>
+                <button type="button" class="wb-chip" data-tc-filter="governed_orchestration" aria-pressed="false">L2 거버넌스</button>
+                <button type="button" class="wb-chip" data-tc-filter="epistemic_edge_boundary" aria-pressed="false">L3 엣지 경계</button>
               </div>
               <div class="table-wrap">
                 <table class="ops-matrix-table" id="threatCoverageMatrixTable" aria-label="15대 클라우드 위협 커버리지 표">
