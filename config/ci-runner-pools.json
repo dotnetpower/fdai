@@ -25,7 +25,7 @@
       "labels": ["self-hosted", "Linux", "X64", "fdai-ci-docker"],
       "warm_idle": 0,
       "warm_idle_low": 0,
-      "maximum": 4,
+      "maximum": 8,
       "cpu_per_runner": 8,
       "quota_group": "vm_cpu",
       "docker": true,

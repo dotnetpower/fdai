@@ -414,6 +414,12 @@ a fail-closed verifier runs before enrollment and at the start of each self-host
 job. A runner that lacks any item, runs a different pinned version, or holds a tool that another
 account can write is rejected before it runs tests, so a new or rebuilt runner cannot fail midway.
 
+A fixed Docker pool can mix always-on `baseline` VMs with `demand` VMs that run only for waiting
+jobs. [`infra/ci-runner-scaler`](../../../infra/ci-runner-scaler/README.md) reconciles them every
+five minutes: it restarts evicted or stopped baseline VMs, starts demand VMs for jobs that running VMs
+cannot absorb, and deallocates demand VMs that powered themselves off when idle. Its identity can only
+read, start, and deallocate VMs in the CI resource group, and it stores no GitHub credential.
+
 An optional elastic runner in [`infra/ci-runner-aca`](../../../infra/ci-runner-aca/README.md)
 replaces the fixed pool with ephemeral one-job Container Apps Job executions that scale from zero
 with queued jobs, up to a declared ceiling. It builds its image from the same toolchain manifest,
