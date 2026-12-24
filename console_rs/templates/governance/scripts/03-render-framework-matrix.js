@@ -331,6 +331,8 @@
         if (rtEl) rtEl.checked = false;
         if (typeof secCveOffset !== "undefined") secCveOffset = 0;
         lastSecRail = "sec-cves";
+      } else if (section === "mandatory") {
+        window.__govMandatoryMonitoring?.resetFilters();
       } else if (section === "advisor") {
         if (window.fdaiAdvisor && typeof window.fdaiAdvisor.resetRulesFilters === "function") {
           window.fdaiAdvisor.resetRulesFilters();
@@ -419,6 +421,7 @@
       const isMon = railKey === "mandatory-monitoring";
       const monPane = document.getElementById("govMandatoryPane");
       if (monPane) monPane.hidden = !isMon;
+      if (!isMon) window.__govMandatoryMonitoring?.hide();
       const policyBanner = document.getElementById("govMandatoryPolicyBanner");
       if (policyBanner) policyBanner.hidden = isOverview || isFw || isSec || isAdv || isMon;
       if (overviewPane) overviewPane.hidden = !isOverview;

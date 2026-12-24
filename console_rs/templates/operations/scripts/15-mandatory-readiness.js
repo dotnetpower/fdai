@@ -54,19 +54,6 @@
         );
       }
 
-      function evaluationLabel(status) {
-        switch (String(status || "")) {
-          case "violated":
-            return tr("위반 탐지", "Violation found");
-          case "compliant":
-            return tr("위반 없음", "No violation");
-          case "abstained":
-            return tr("판단 보류", "Undecided");
-          default:
-            return tr("결과 없음", "No result");
-        }
-      }
-
       function controlsTable(controls) {
         const body = el("tbody");
         const chips = el("div", { cls: "mm-row", role: "group", "aria-label": tr("통제 필터", "Filter controls") });
@@ -94,7 +81,7 @@
             el("td", null, controlLink(c.control_id)),
             el("td", { text: mm.tierLabel(c.tier) }),
             el("td", null, mm.badge(...mm.stateMeta(c.operational_state))),
-            el("td", { text: evaluationLabel(c.evaluation_status) })
+            el("td", { text: mm.evaluationMeta(c.evaluation_status)[1] })
           )));
           if (!rows.length) {
             body.replaceChildren(el("tr", null, el("td", { colspan: "4", cls: "mm-muted", text: tr("해당하는 통제가 없습니다.", "No matching controls.") })));

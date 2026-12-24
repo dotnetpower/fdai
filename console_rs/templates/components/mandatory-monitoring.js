@@ -59,6 +59,18 @@
             return ["neutral", tr("아직 수집되지 않음", "Not observed yet")];
         }
       }
+      function evaluationMeta(status) {
+        switch (String(status || "")) {
+          case "violated":
+            return ["sec", tr("위반 탐지", "Violation found")];
+          case "compliant":
+            return ["live", tr("위반 없음", "No violation")];
+          case "abstained":
+            return ["neutral", tr("판단 보류", "Undecided")];
+          default:
+            return ["neutral", tr("결과 없음", "No result")];
+        }
+      }
       function isWorking(state) {
         return state === "active" || state === "active_with_caveats";
       }
@@ -203,7 +215,7 @@
       }
 
       return {
-        DEFINITIONS_HREF, badge, codeBlock, copyButton, definitionHref, el, fixNode, getJson, isEn, isWorking,
+        DEFINITIONS_HREF, badge, codeBlock, copyButton, definitionHref, el, evaluationMeta, fixNode, getJson, isEn, isWorking,
         linkedCard, loadReadiness, notice, onReady, pick, setBadge, shortId, stateMeta, tierLabel, tr, unavailableText,
       };
     })();

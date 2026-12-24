@@ -476,11 +476,14 @@
 
     function buildGovernanceChatContextSummary() {
       const pid = activeGovernancePanelId();
-      const item = selGetItem();
+      const mandatory = pid === "rules" && activeRail === "mandatory-monitoring";
+      const mandatoryItem = mandatory ? window.__govMandatoryMonitoring?.selection() : null;
+      const item = mandatory ? mandatoryItem?.id : selGetItem();
       const panel = document.querySelector(`.panel-view[data-panel-id="${pid}"]`);
       const panelTitle = panel?.getAttribute("data-panel-title") || pid;
       let selectedTitle = "";
-      if (pid === "rules") selectedTitle = document.getElementById("inspRuleTitle")?.textContent?.trim() || "";
+      if (mandatory) selectedTitle = mandatoryItem?.title || "";
+      else if (pid === "rules") selectedTitle = document.getElementById("inspRuleTitle")?.textContent?.trim() || "";
       else if (pid === "documents") selectedTitle = document.getElementById("docPrevTitle")?.textContent?.trim() || "";
       else if (pid === "promotion-gates") selectedTitle = document.getElementById("promoDetailName")?.textContent?.trim() || "";
       else if (pid === "blast-radius") selectedTitle = (document.getElementById("blastDetailInspector") || panel)?.querySelector("[data-ginsp-name]")?.textContent?.trim() || "";

@@ -231,8 +231,10 @@
         }
 
         if (section === "mandatory") {
-          const items = window.__govMandatoryMonitoring.railItems().map((it) => makeRailItem(it.label, it.count, "", it.active, it.select));
-          rail.appendChild(makeRailGroup(tr("구분별", "By Tier"), true, items));
+          window.__govMandatoryMonitoring.railGroups().forEach((group) => {
+            rail.appendChild(makeRailGroup(group.title, true, group.items.map((it) => makeRailItem(it.label, it.count, it.tone || "", it.active, it.select))));
+          });
+          rail.appendChild(mkEl("p", { className: "gov-subrail-note" }, window.__govMandatoryMonitoring.railNote()));
           return;
         }
 

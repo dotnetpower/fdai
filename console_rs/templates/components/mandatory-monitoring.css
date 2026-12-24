@@ -31,20 +31,32 @@
 .mm-facts { display: grid; grid-template-columns: minmax(120px, max-content) minmax(0, 1fr); gap: 8px 16px; }
 .mm-facts dt { color: var(--cs-text-soft); }
 .mm-facts dd { min-width: 0; overflow-wrap: anywhere; }
-.mm-def-toggle {
-  display: grid; grid-template-columns: 64px minmax(0, 1fr) auto auto; align-items: center; gap: 12px;
-  width: 100%; min-height: 44px; padding: 4px 0; border: 0; background: none; color: inherit;
-  font: inherit; text-align: left; cursor: pointer;
-}
-.mm-def-toggle:hover .mm-def-title { text-decoration: underline; }
-.mm-def-title { font-weight: 600; overflow-wrap: anywhere; }
-.mm-list > li.mm-def { padding: 4px 0; }
-.mm-def-body { padding: 4px 0 16px; }
-.mm-search { flex: 1 1 200px; max-width: 320px; }
+/* Definitions pane: the table and filters use the shared rules styles; only the drawer switch is ours. */
+.mm-pane a.cs-btn, .mm-pane td.cell-muted { white-space: nowrap; }
+.mm-live:not(:empty) { margin-bottom: 10px; }
+.mm-inspector { gap: 12px; font-size: 12.5px; }
+.mm-pane .mm-clear { height: 24px; min-height: 24px; padding: 0 8px; font-size: 12px; }
+.mm-pane .mm-stopped { color: var(--sig-sec-text); font-weight: 600; }
+.mm-pane .mm-empty { padding: 20px; color: var(--cs-text-soft); text-align: center; }
+.mm-inspector .card-head { margin: 0; }
+.mm-inspector .card-head > div { min-width: 0; }
+.mm-inspector .card-title { margin-top: 2px; }
+.mm-inspector .mm-subtitle { font-size: 12px; }
+.mm-inspector .insp-summary { padding: 0; }
+.mm-inspector h5 { margin-top: 10px; }
+.mm-inspector .mm-code { display: grid; justify-items: start; }
+.mm-inspector .mm-code pre { width: 100%; white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; }
+.mm-inspector .mm-notes > details { border-top: 1px solid var(--cs-hairline-soft); }
+.mm-inspector .mm-notes > details[open] { padding-bottom: 10px; }
+.mm-inspector .insp-action-item[data-action-surface="chat"] { justify-content: flex-start; }
+.mm-inspector a.insp-action-item { color: var(--cs-text); text-decoration: none; }
+.mm-inspector .mm-values { display: grid; gap: 4px; }
+#govRuleInspector:not([data-insp-view="mandatory"]) .mm-drawer-title,
+#govRuleInspector:not([data-insp-view="mandatory"]) > #govMandatoryInspector,
+#govRuleInspector[data-insp-view="mandatory"] .cs-float-inline-title:not(.mm-drawer-title),
+#govRuleInspector[data-insp-view="mandatory"] > :not(.cs-float-inline-head):not(#govMandatoryInspector) { display: none !important; }
 @media (max-width: 760px) {
   .mm-facts { grid-template-columns: minmax(0, 1fr); gap: 4px; }
   .mm-facts dd { padding-bottom: 8px; }
-  .mm-def-toggle { grid-template-columns: 56px minmax(0, 1fr); }
-  .mm-def-toggle > .cs-badge { justify-self: start; }
   .mm-root .cs-btn, .mm-root summary { min-height: 44px; }
 }
