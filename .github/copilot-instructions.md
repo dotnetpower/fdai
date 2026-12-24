@@ -157,7 +157,8 @@ one branch, and one pull request.
   changes there as another session's work.
 - **Commit:** commit only task-owned paths in your own worktree. Never use `git add -A`.
 - **Update:** run `git rebase origin/main` before the first push and `git merge origin/main` after
-  it. Never force-push. Worktrees share one stash list, so set work aside in a temporary commit.
+  it. Do the same when a session-start or `pre-push` notice says the branch is behind. Never
+  force-push. Worktrees share one stash list, so set work aside in a temporary commit.
 - **Publish:** push only your own branch, under the delivery authorization above. `main` changes only
   through a pull request.
 - **Shared files:** one session edits a file at a time. If an open pull request or another worktree
