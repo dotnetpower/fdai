@@ -351,8 +351,19 @@ jobs:
           if [[ "$EVENT_NAME" == "pull_request" ]]; then
             # Deduplicate entries sharing the exact same Dockerfile during PR verification
             # so identical multi-binary builds are compiled and Trivy-scanned once instead of N times.
-            # Hub images come from distinct stages of one Dockerfile, so dedupe on dockerfile+stage.
-            filtered_include="$(jq -c 'unique_by(.dockerfile + "#" + (.stage // ""))' <<<"$filtered_include")"
+            # Collapse multiple Dockerfile.hubs.rust stages into one sequential PR job so they share
+            # a single runner's warm BuildKit/Cargo target cache instead of duplicating work across VMs.
+            filtered_include="$(jq -c '
+              (map(select(.dockerfile != "deploy_rs/Dockerfile.hubs.rust")) | unique_by(.dockerfile + "#" + (.stage // ""))) +
+              (map(select(.dockerfile == "deploy_rs/Dockerfile.hubs.rust")) | if length > 1 then [{
+                dockerfile: "deploy_rs/Dockerfile.hubs.rust",
+                image: "fdai-hubs-stack",
+                service: "hubs-stack",
+                target: "hubs-all",
+                stage: "hubs-all",
+                stages: (map(.stage // .target) | unique | join(","))
+              }] else . end)
+            ' <<<"$filtered_include")"
           fi
           filtered_matrix="$(jq -cn --argjson inc "$filtered_include" '{include: $inc}')"
           count="$(jq -r 'length' <<<"$filtered_include")"
@@ -513,7 +524,7 @@ jobs:
             esac
           elif [[ "$MATRIX_DOCKERFILE" == "deploy_rs/Dockerfile.hubs.rust" ]]; then
             case "$MATRIX_TARGET" in
-              lifecycle-hub|release-hub|lifecycle-agent) stage="$MATRIX_TARGET" ;;
+              lifecycle-hub|release-hub|lifecycle-agent|hubs-all) stage="$MATRIX_TARGET" ;;
               *) echo "Unknown Dockerfile.hubs.rust target: $MATRIX_TARGET" >&2; exit 1 ;;
             esac
             bin_arg="FDAI_BUILD_SHA=${TARGET_COMMIT_SHA}"
@@ -524,6 +535,9 @@ jobs:
           release_cache_ref="${REGISTRY}/${repo_lower}/buildcache:release-${cache_slug}"
           echo "stage=${stage}" >> "$GITHUB_OUTPUT"
           echo "bin_arg=${bin_arg}" >> "$GITHUB_OUTPUT"
+          echo "pr_cache_ref=${pr_cache_ref}" >> "$GITHUB_OUTPUT"
+          echo "release_cache_ref=${release_cache_ref}" >> "$GITHUB_OUTPUT"
+          echo "write_cache=${SAME_REPO_PR}" >> "$GITHUB_OUTPUT"
           {
             echo "cache_from<<EOF"
             echo "type=registry,ref=${pr_cache_ref}"
@@ -545,6 +559,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build image for verification
+        if: matrix.target != 'hubs-all'
         uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0, Node 24
         with:
           context: .
@@ -556,6 +571,7 @@ jobs:
             CARGO_PROFILE_RELEASE_LTO=off
             CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
             CARGO_PROFILE_RELEASE_OPT_LEVEL=1
+            FDAI_TARGET_CACHE=1
             ${{ steps.docker-target.outputs.bin_arg }}
           cache-from: ${{ steps.docker-target.outputs.cache_from }}
           cache-to: ${{ steps.docker-target.outputs.cache_to }}
@@ -563,6 +579,44 @@ jobs:
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ env.TARGET_COMMIT_SHA }}
+
+      - name: Build Hub verification stages (shared BuildKit cache)
+        if: matrix.target == 'hubs-all'
+        env:
+          HUB_STAGES: ${{ matrix.stages }}
+          PR_CACHE_REF: ${{ steps.docker-target.outputs.pr_cache_ref }}
+          RELEASE_CACHE_REF: ${{ steps.docker-target.outputs.release_cache_ref }}
+          WRITE_CACHE: ${{ steps.docker-target.outputs.write_cache }}
+        run: |
+          set -euo pipefail
+          IFS=',' read -r -a stages <<<"$HUB_STAGES"
+          last_idx=$(( ${#stages[@]} - 1 ))
+          for idx in "${!stages[@]}"; do
+            stage="${stages[$idx]}"
+            case "$stage" in
+              lifecycle-hub|release-hub|lifecycle-agent) image="fdai-${stage}" ;;
+              *) echo "Unknown Hub stage: ${stage}" >&2; exit 1 ;;
+            esac
+            echo "Building Hub PR verification stage=${stage} (${image})..."
+            args=(
+              --file deploy_rs/Dockerfile.hubs.rust
+              --target "$stage"
+              --load
+              --build-arg CARGO_PROFILE_RELEASE_LTO=off
+              --build-arg CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
+              --build-arg CARGO_PROFILE_RELEASE_OPT_LEVEL=1
+              --build-arg "FDAI_BUILD_SHA=${TARGET_COMMIT_SHA}"
+              --cache-from "type=registry,ref=${PR_CACHE_REF}"
+              --cache-from "type=registry,ref=${RELEASE_CACHE_REF}"
+              --tag "${REGISTRY}/${IMAGE_NAME}/${image}:${IMAGE_TAG}"
+              --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
+              --label "org.opencontainers.image.revision=${TARGET_COMMIT_SHA}"
+            )
+            if [[ "$WRITE_CACHE" == "true" && "$idx" -eq "$last_idx" ]]; then
+              args+=(--cache-to "type=registry,ref=${PR_CACHE_REF},mode=max,image-manifest=true,oci-mediatypes=true")
+            fi
+            docker buildx build "${args[@]}" .
+          done
 
       - name: Install Trivy
         env:
@@ -584,10 +638,31 @@ jobs:
           trivy --version
 
       - name: Scan local image
-        run: >-
-          trivy image --exit-code 1 --severity MEDIUM,HIGH,CRITICAL
-          --ignorefile .trivyignore.yaml
-          "${REGISTRY}/${IMAGE_NAME}/${{ matrix.image }}:${IMAGE_TAG}"
+        env:
+          MATRIX_TARGET: ${{ matrix.target }}
+          MATRIX_IMAGE: ${{ matrix.image }}
+          HUB_STAGES: ${{ matrix.stages }}
+        run: |
+          set -euo pipefail
+          if [[ "$MATRIX_TARGET" == "hubs-all" ]]; then
+            IFS=',' read -r -a stages <<<"$HUB_STAGES"
+            trivy_db_args=()
+            for stage in "${stages[@]}"; do
+              image="fdai-${stage}"
+              echo "Scanning ${REGISTRY}/${IMAGE_NAME}/${image}:${IMAGE_TAG}..."
+              trivy image --exit-code 1 --severity MEDIUM,HIGH,CRITICAL \
+                --skip-version-check \
+                "${trivy_db_args[@]}" \
+                --ignorefile .trivyignore.yaml \
+                "${REGISTRY}/${IMAGE_NAME}/${image}:${IMAGE_TAG}"
+              trivy_db_args=(--skip-db-update --skip-java-db-update)
+            done
+          else
+            trivy image --exit-code 1 --severity MEDIUM,HIGH,CRITICAL \
+              --skip-version-check \
+              --ignorefile .trivyignore.yaml \
+              "${REGISTRY}/${IMAGE_NAME}/${MATRIX_IMAGE}:${IMAGE_TAG}"
+          fi
 
   build-scan-attest:
     needs: select-images

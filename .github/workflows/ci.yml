@@ -159,6 +159,7 @@ jobs:
           key: rust-ws-v2-${{ runner.os }}-${{ steps.rust.outputs.rustc_hash }}-${{ steps.rust.outputs.linker }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
           restore-keys: |
             rust-ws-v2-${{ runner.os }}-${{ steps.rust.outputs.rustc_hash }}-${{ steps.rust.outputs.linker }}-${{ hashFiles('Cargo.lock') }}-
+            rust-ws-v2-${{ runner.os }}-${{ steps.rust.outputs.rustc_hash }}-${{ steps.rust.outputs.linker }}-
 
       - name: Restore fdai-xtask fast-path binary cache
         id: xtask-cache
