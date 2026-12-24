@@ -1259,6 +1259,7 @@ pub(super) async fn api_code_security_source_context(
     match result {
         Ok(context) => json_no_store_response(StatusCode::OK, json!({"data": context})),
         Err(reason) => {
+            // fdai-ignore: fdai-ql/rust-log-injection reason=reason is one of the fixed codes of this module
             eprintln!("code_security_source_unavailable reason={reason}");
             unavailable(StatusCode::UNPROCESSABLE_ENTITY, &reason)
         }

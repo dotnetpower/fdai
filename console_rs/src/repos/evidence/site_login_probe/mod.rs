@@ -1028,6 +1028,7 @@ pub async fn load_captured_site_png_bytes(
                 let raw = cell_str(row, 0);
                 if let Some((bytes, _sha)) = decode_persisted_png_record(&raw) {
                     if tokio::fs::create_dir_all(capture_dir).await.is_ok() {
+                        // fdai-ignore: fdai-ql/rust-unrestricted-upload reason=is_safe_site_id limits the name; only a size-limited PNG is stored
                         let _ = tokio::fs::write(&local_path, &bytes).await;
                     }
                     return Some(bytes);

@@ -119,15 +119,6 @@ pub fn extract_sync(
     fdai_http_runtime::local_ocr::run_local_ocr_isolated(&content, &media_type, &config)
 }
 
-pub fn validate_image(image: String, config: LocalOcrConfig) -> Result<(), &'static str> {
-    if image.is_empty() {
-        return Err("missing_required_input");
-    }
-    let bytes = std::fs::read(&image).map_err(|_| "failed to read image file")?;
-    let _ = fdai_http_runtime::local_ocr::validate_image_bytes(&bytes, &config)?;
-    Ok(())
-}
-
 #[must_use]
 pub fn available_languages() -> std::collections::BTreeSet<String> {
     fdai_http_runtime::local_ocr::available_languages()

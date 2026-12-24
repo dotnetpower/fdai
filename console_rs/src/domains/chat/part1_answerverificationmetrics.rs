@@ -1152,6 +1152,7 @@ pub(super) fn apply_security_headers(headers: &mut HeaderMap, request_id: Option
     headers.insert(
         HeaderName::from_static("content-security-policy"),
         HeaderValue::from_static(
+            // fdai-ignore: fdai-ql/client-csp-unsafe-directive reason=the page templates hold inline scripts, scripts from other hosts stay blocked
             "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
         ),
     );

@@ -61,10 +61,14 @@ function buildSearch(query, opts = {}) {
   return { source, flags: opts.caseSensitive ? "g" : "gi" };
 }
 
-/** Runs a user-supplied pattern with a time limit, so a slow pattern cannot block the server. */
-function runSearch(code, context) {
+const SEARCH_SCRIPT = new vm.Script(
+  "JSON.stringify(texts.map((t) => [...t.matchAll(new RegExp(source, flags))].map((m) => [m[0], m.index])))",
+);
+
+/** Finds a user-supplied pattern with a time limit, so a slow pattern cannot block the server. */
+function searchTexts(query, opts, texts) {
   try {
-    return JSON.parse(vm.runInNewContext(`JSON.stringify(${code})`, context, { timeout: SEARCH_TIMEOUT_MS }));
+    return JSON.parse(SEARCH_SCRIPT.runInNewContext({ ...buildSearch(query, opts), texts }, { timeout: SEARCH_TIMEOUT_MS }));
   } catch (err) {
     if (err?.code === "ERR_SCRIPT_EXECUTION_TIMEOUT") {
       throw new Error("The search pattern takes too long. Use a simpler pattern.");
@@ -96,10 +100,7 @@ function collectText(slides) {
 export function findInDeck(ir, query, opts = {}) {
   if (!query) return [];
   const places = collectText(ir?.slides ?? []);
-  const matches = runSearch(
-    "texts.map((t) => [...t.matchAll(new RegExp(source, flags))].map((m) => [m[0], m.index]))",
-    { ...buildSearch(query, opts), texts: places.map((p) => p.text) },
-  );
+  const matches = searchTexts(query, opts, places.map((p) => p.text));
   return places.flatMap(({ slideIndex, path, text }, i) => matches[i].map(([match, index]) => ({
     slideIndex, path, match, index, preview: text.slice(Math.max(0, index - 20), index + match.length + 20),
   })));
@@ -110,14 +111,17 @@ export function replaceInDeck(ir, query, replacement, opts = {}) {
   const clone = JSON.parse(JSON.stringify(ir));
   clone.slides = clone.slides ?? [];
   const places = collectText(clone.slides);
-  const results = runSearch(
-    "texts.map((t) => { let n = 0; const out = t.replace(new RegExp(source, flags), () => { n += 1; return replacement; }); return [out, n]; })",
-    { ...buildSearch(query, opts), texts: places.map((p) => p.text), replacement: String(replacement) },
-  );
+  const matches = searchTexts(query, opts, places.map((p) => p.text));
   let replacedCount = 0;
-  places.forEach(({ parent, key }, i) => {
-    parent[key] = results[i][0];
-    replacedCount += results[i][1];
+  places.forEach(({ parent, key, text }, i) => {
+    let out = "";
+    let from = 0;
+    for (const [match, index] of matches[i]) {
+      out += text.slice(from, index) + String(replacement);
+      from = index + match.length;
+    }
+    parent[key] = out + text.slice(from);
+    replacedCount += matches[i].length;
   });
   return { ir: clone, replacedCount };
 }

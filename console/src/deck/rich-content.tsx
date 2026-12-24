@@ -353,6 +353,7 @@ export function CodeBlock({
       </figcaption>
       <div class="cs-deck-code-scroll">
         <pre class="cs-deck-code-block">
+          {/* fdai-ignore: fdai-ql/spa-react-dangerously-set-innerhtml-unsanitized reason=highlight.js escapes the code before it adds markup */}
           {html === null ? (
             <code class="cs-deck-code-text">
               {code}

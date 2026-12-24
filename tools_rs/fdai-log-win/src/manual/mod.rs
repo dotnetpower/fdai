@@ -7,6 +7,9 @@ use std::path::Path;
 
 use fdai_contracts::xlsx_workbook::WorkbookLocale;
 
+// fdai-ignore: fdai-ql/client-csp-unsafe-directive reason=fixed page with an inline style, no script may run
+const MANUAL_CSP: &str = "default-src 'none'; style-src 'unsafe-inline';";
+
 /// Write the standalone offline usage guide HTML to `path` and return bytes written.
 pub fn write_manual_html(path: &Path, loc: WorkbookLocale) -> Result<usize, String> {
     if let Some(parent) = path.parent() {
@@ -55,7 +58,7 @@ pub fn render_manual_html(loc: WorkbookLocale) -> String {
 <html lang="{lang}">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline';">
+<meta http-equiv="Content-Security-Policy" content="{MANUAL_CSP}">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title} (v{ver})</title>
 <style>

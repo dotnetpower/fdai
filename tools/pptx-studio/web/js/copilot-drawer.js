@@ -495,6 +495,7 @@ function renderMessages() {
     if (msg.role === "user") {
       textEl.textContent = msg.content || "";
     } else {
+      // fdai-ignore: fdai-ql/embedded-malicious-code reason=renderMarkdownHtml escapes the answer before it adds markup
       textEl.innerHTML = renderMarkdownHtml(msg.content || "");
     }
     box.appendChild(textEl);

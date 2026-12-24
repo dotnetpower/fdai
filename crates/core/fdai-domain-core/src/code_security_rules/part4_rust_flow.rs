@@ -12,6 +12,12 @@ const SQL_QUOTERS: &[&str] = &[
     "quote_ident",
     "quote_like_contains",
 ];
+/// Calls that switch off certificate checks when they get `true`.
+// fdai-ignore: fdai-ql/rust-tls-no-verify reason=names this rule looks for, nothing is called
+const TLS_BYPASS_CALLS: [&str; 2] = [
+    ".danger_accept_invalid_certs",
+    ".danger_accept_invalid_hostnames",
+];
 /// Functions whose result is hexadecimal text.
 const HEX_DIGESTS: &[&str] = &[
     "sha256_hex",
@@ -178,12 +184,7 @@ impl<'a> RustFile<'a> {
 
     /// A real `.danger_accept_invalid_*(true)` call, not a mention inside a string.
     pub(super) fn calls_tls_bypass(&self, line: Span) -> bool {
-        [
-            ".danger_accept_invalid_certs",
-            ".danger_accept_invalid_hostnames",
-        ]
-        .iter()
-        .any(|call| {
+        TLS_BYPASS_CALLS.iter().any(|call| {
             self.find_code(call, line).into_iter().any(|at| {
                 let rest: String = self
                     .text((at + call.len(), (at + call.len() + 40).min(self.b.len())))

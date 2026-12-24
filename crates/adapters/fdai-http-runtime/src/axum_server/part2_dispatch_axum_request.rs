@@ -878,6 +878,7 @@ You are Bragi, FDAI's autonomous cloud-operations, resilience (SRE/SLO), change-
                 let (sse_tx, sse_rx) = tokio::sync::mpsc::channel::<Event>(64);
                 let resp = build_channel_sse_response(state.active_sse_leases, sse_rx, entitlement);
                 tokio::spawn(async move {
+                    // fdai-ignore: fdai-ql/conc-unbounded-channel-oom reason=holds one model answer, whose length the model call limits
                     let (delta_tx, mut delta_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
                     let sse_tx_delta = sse_tx.clone();
                     let forward_handle = tokio::spawn(async move {

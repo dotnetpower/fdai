@@ -116,6 +116,7 @@ export function MermaidDiagram({ source, ariaLabel, className }: Props) {
       </div>
     );
   }
+  // fdai-ignore: fdai-ql/spa-react-dangerously-set-innerhtml-unsanitized reason=mermaid runs with strict security and cleans its SVG
   return (
     <div
       class={`mermaid-diagram ${className ?? ""}`}

@@ -497,6 +497,7 @@ async function main() {
     }
     const ir = JSON.parse(await readFile(resolve(irPath), "utf8"));
     const policy = await loadDefaultPolicy(typeof args.policy === "string" ? args.policy : DEFAULT_POLICY_PATH);
+    // fdai-ignore: fdai-ql/hot-causal-zero-shot-redos reason=the pattern comes from the policy file of the person who runs the tool
     const report = runCopyGuard(ir, policy);
     console.log(JSON.stringify(report, null, 2));
     if (!report.passed) {

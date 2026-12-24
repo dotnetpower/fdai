@@ -1121,6 +1121,7 @@ jobs:
   canary-plan:
     name: plan pool canary
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.canary == true
+    # fdai-ignore: fdai-ql/gha-self-hosted-runner-risk reason=started by hand on main only, and the source is verified first
     runs-on: [self-hosted, Linux, X64, fdai-ci-control]
     timeout-minutes: 5
     permissions:
@@ -1171,6 +1172,7 @@ jobs:
     name: pool canary / control / ${{ matrix.slot }}
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.canary == true && needs.canary-plan.outputs.pool == 'control'
     needs: canary-plan
+    # fdai-ignore: fdai-ql/gha-self-hosted-runner-risk reason=started by hand on main only, and the source is verified first
     runs-on: [self-hosted, Linux, X64, fdai-ci-control]
     timeout-minutes: 10
     strategy:
@@ -1205,6 +1207,7 @@ jobs:
     name: pool canary / general / ${{ matrix.slot }}
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.canary == true && needs.canary-plan.outputs.pool == 'general'
     needs: canary-plan
+    # fdai-ignore: fdai-ql/gha-self-hosted-runner-risk reason=started by hand on main only, and the source is verified first
     runs-on: [self-hosted, Linux, X64, fdai-ci-general]
     timeout-minutes: 10
     strategy:
@@ -1220,6 +1223,7 @@ jobs:
     name: pool canary / docker / ${{ matrix.slot }}
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.canary == true && needs.canary-plan.outputs.pool == 'docker'
     needs: canary-plan
+    # fdai-ignore: fdai-ql/gha-self-hosted-runner-risk reason=started by hand on main only, and the source is verified first
     runs-on: [self-hosted, Linux, X64, fdai-ci-docker]
     timeout-minutes: 10
     strategy:
@@ -1235,6 +1239,7 @@ jobs:
     name: collect pool canary
     if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.canary == true
     needs: [canary-plan, canary-control, canary-general, canary-docker]
+    # fdai-ignore: fdai-ql/gha-self-hosted-runner-risk reason=started by hand on main only, and the source is verified first
     runs-on: [self-hosted, Linux, X64, fdai-ci-control]
     timeout-minutes: 10
     permissions:

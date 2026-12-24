@@ -10,7 +10,7 @@
 # Provides:
 #   fdai_require_bash4                 - abort on bash < 4 (macOS /bin/bash 3.2)
 #   fdai_is_guid / fdai_lower          - GUID validation and lowercase helper
-#   fdai_sha256 / fdai_sha1            - portable digests (sha256sum | shasum -a 256 | openssl)
+#   fdai_sha256                        - portable digest (sha256sum | shasum -a 256 | openssl)
 #   fdai_install_az_subscription_wrapper <sub>  - scope every ARM `az` call to <sub>
 #   az_retry <az args...>              - retry on 429/5xx/Conflict/AnotherOperationInProgress
 #   az_read <az args...>               - rc 0 found, rc 3 not found, rc 1 read failure
@@ -79,16 +79,6 @@ fdai_sha256() {
   else
     echo "ERROR: no SHA-256 tool available (sha256sum, shasum, or openssl)." >&2
     return 1
-  fi
-}
-
-fdai_sha1() {
-  if command -v sha1sum >/dev/null 2>&1; then
-    command sha1sum "$@" | awk '{print $1}'
-  elif command -v shasum >/dev/null 2>&1; then
-    command shasum -a 1 "$@" | awk '{print $1}'
-  else
-    openssl dgst -sha1 -r "$@" | awk '{print $1}'
   fi
 }
 

@@ -676,6 +676,7 @@ pub fn resolve_entitlement(cfg: &EntitlementResolveConfig) -> Result<Entitlement
                 explicit_tok_path.display()
             ));
         }
+        // fdai-ignore: fdai-ql/rust-toctou-race reason=the user owns this file and its signature decides, not its path
         let token_str = fs::read_to_string(explicit_tok_path).map_err(|e| {
             format!(
                 "failed to read FDAI_LICENSE_TOKEN_PATH `{}`: {e}",
@@ -713,6 +714,7 @@ pub fn resolve_entitlement(cfg: &EntitlementResolveConfig) -> Result<Entitlement
                     tok_path.display()
                 ));
             }
+            // fdai-ignore: fdai-ql/rust-toctou-race reason=the user owns this file and its signature decides, not its path
             let token_str = fs::read_to_string(tok_path).map_err(|e| {
                 format!("failed to read license token `{}`: {e}", tok_path.display())
             })?;
@@ -754,6 +756,7 @@ pub fn resolve_entitlement(cfg: &EntitlementResolveConfig) -> Result<Entitlement
                 state_path.display()
             ));
         }
+        // fdai-ignore: fdai-ql/rust-toctou-race reason=the user owns this file, exchanging it gains nothing over editing it
         let raw = fs::read_to_string(&state_path).map_err(|e| {
             format!(
                 "failed to read trial state `{}`: {e}",

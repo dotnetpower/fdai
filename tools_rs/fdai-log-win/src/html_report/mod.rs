@@ -29,7 +29,7 @@ use crate::rules_catalog::{lookup_rule, lookup_rule_display};
 use crate::text_reports::write_bytes_safe;
 use crate::xlsx_report::Masker;
 
-use self::styles::REPORT_CSS;
+use self::styles::{REPORT_CSP, REPORT_CSS};
 use self::svg_charts::{
     escape_xml, render_alert_compression_svg, render_daily_trend_svg, render_killchain_heatmap_svg,
     render_ontology_graph_svg, render_risk_gauge_svg, render_telemetry_coverage_svg,
@@ -383,7 +383,7 @@ pub fn render_onprem_html_report(report: &OnPremAnalysisReport, opts: &HtmlRepor
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+<meta http-equiv="Content-Security-Policy" content="{REPORT_CSP}">
 <title>{}</title>
 <style>{REPORT_CSS}</style>
 </head>
@@ -990,6 +990,7 @@ pub fn render_onprem_html_report(report: &OnPremAnalysisReport, opts: &HtmlRepor
                     escape_xml(r)
                 ));
             }
+            // fdai-ignore: fdai-ql/rust-xss-format reason=log text goes through escape_xml or render_rich_text; the rest is fixed
             html.push_str(&format!(
                 r##"      <article class="ep-card" data-ep-status="{e_key}">
         <div class="ep-head">
@@ -1100,6 +1101,7 @@ pub fn render_onprem_html_report(report: &OnPremAnalysisReport, opts: &HtmlRepor
                 loc.pick("Mechanism", "공격 원리"),
                 loc.pick("Impact", "위험 영향"),
             );
+            // fdai-ignore: fdai-ql/rust-xss-format reason=log text goes through escape_xml or render_rich_text; the rest is fixed
             html.push_str(&format!(
                 r##"          <tr>
             <td><span class="pill {s_cls}"><span class="dot"></span>{}</span></td>
