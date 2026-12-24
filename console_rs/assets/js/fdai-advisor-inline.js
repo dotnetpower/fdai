@@ -63,6 +63,12 @@
     const pad = (n) => String(n).padStart(2, "0");
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
   }
+  /* A date that already passed reads as overdue, never as a negative countdown. */
+  function retirementLabel(daysLeft) {
+    const days = Math.trunc(Number(daysLeft));
+    if (days < 0) return `지원 종료 ${-days}일 지남`;
+    return days === 0 ? "오늘 지원 종료" : `은퇴 D-${days}`;
+  }
   // </adv-display-labels>
   const fmtUsd = (n) => (n && n > 0 ? "$" + Number(n).toLocaleString("en-US") : "-");
 
@@ -384,7 +390,7 @@
       <span class="adv-pill"><span>${esc(advLabel(r.pillar))}</span> · <span>${esc(advLabel(r.subcategory))}</span></span>
       <span class="adv-pill is-human">담당: ${esc(r.owner_agent)} · 위험 ${esc(r.risk_tier)}</span>
       <span class="adv-score-delta-pill">+${r.potential_score_increase_pct}%p</span>
-      ${r.retirement_days_left !== null && r.retirement_days_left !== undefined ? `<span class="adv-dday-pill ${r.retirement_days_left <= 45 ? "is-urgent" : "is-soon"}">은퇴 D-${r.retirement_days_left} (${esc(r.retirement_date)})</span>` : ""}
+      ${r.retirement_days_left !== null && r.retirement_days_left !== undefined ? `<span class="adv-dday-pill ${r.retirement_days_left <= 45 ? "is-urgent" : "is-soon"}">${retirementLabel(r.retirement_days_left)} (${esc(r.retirement_date)})</span>` : ""}
     `;
     document.getElementById("advSharedDrawerTitle").textContent = r.title_ko;
     document.getElementById("advSharedDrawerSub").innerHTML = [
@@ -1419,7 +1425,7 @@
                   <button type="button" class="adv-rec-btn" data-adv-open="${esc(r.id)}">${esc(r.title_ko)}</button>
                   <div class="cell-muted" style="font-size:12px;margin-top:2px;">
                     <span class="cs-badge tone-neutral">${esc(r.pillar_label_ko)}</span> ${esc(r.waf_ref)} · ${esc(r.owner_agent)}
-                    ${r.retirement_days_left !== null && r.retirement_days_left !== undefined ? `<span class="adv-dday-pill ${r.retirement_days_left <= 45 ? "is-urgent" : "is-soon"}">은퇴 D-${r.retirement_days_left}</span>` : ""}
+                    ${r.retirement_days_left !== null && r.retirement_days_left !== undefined ? `<span class="adv-dday-pill ${r.retirement_days_left <= 45 ? "is-urgent" : "is-soon"}">${retirementLabel(r.retirement_days_left)}</span>` : ""}
                   </div>
                 </td>
                 <td>${impactPill(r.impact)}</td>

@@ -1523,6 +1523,28 @@ pub(super) async fn fetch_live_shield_outcomes(
     None
 }
 
+/// Joins the activation and mode filters into the one filter the rule list reads.
+fn combined_activation_filter(
+    activation: Option<&str>,
+    mode: Option<&str>,
+    observe_only: bool,
+) -> Option<String> {
+    let given = |v: Option<&str>| {
+        v.map(|raw| raw.trim().to_string())
+            .filter(|t| !t.is_empty() && !t.eq_ignore_ascii_case("all"))
+    };
+    let mode = given(mode).map(|m| {
+        observe_only
+            .then(|| gov_repo::observe_only_activation_filter(&m))
+            .flatten()
+            .map_or_else(|| format!("mode:{m}"), str::to_string)
+    });
+    match (given(activation), mode) {
+        (Some(a), Some(m)) => Some(format!("{a}|{m}")),
+        (a, m) => a.or(m),
+    }
+}
+
 pub(super) async fn api_governance_rules(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1617,6 +1639,7 @@ pub(super) async fn api_governance_rules(
         .map(String::as_str);
     let act_param = params.get("activation_state").map(String::as_str);
     let mode_param = params.get("mode").map(String::as_str);
+    let observe_only = state.stencil.is_watermark_free_lite();
     let is_sub_shield_query = orig_param.is_some_and(|v| {
         let low = v.trim().to_ascii_lowercase();
         low == "subscription-shield" || low == "subscription shield"
@@ -1641,9 +1664,10 @@ pub(super) async fn api_governance_rules(
         let lim = query_usize(&params, "limit");
         let off = query_usize(&params, "offset");
         let live_outcomes = fetch_live_shield_outcomes(&state, &headers).await;
-        let db_payload = gov_repo::fetch_subscription_shield_rules_fast(
+        let combined_act = combined_activation_filter(act_param, mode_param, observe_only);
+        let mut db_payload = gov_repo::fetch_subscription_shield_rules_fast(
             &db,
-            act_param,
+            combined_act.as_deref(),
             search,
             sev,
             lim,
@@ -1652,6 +1676,9 @@ pub(super) async fn api_governance_rules(
             live_outcomes.as_ref(),
         )
         .await;
+        if observe_only {
+            gov_repo::apply_observe_only_modes(&mut db_payload);
+        }
         if is_repo_measured(&db_payload) {
             if let Some(key) = cache_key {
                 if let Ok(mut guard) = rules_list_cache().write() {
@@ -1711,16 +1738,7 @@ pub(super) async fn api_governance_rules(
             .map(String::as_str);
         let act_state_raw = params.get("activation_state").map(String::as_str);
         let mode_raw = params.get("mode").map(String::as_str);
-        let combined_act = match (act_state_raw, mode_raw) {
-            (Some(a), Some(m)) if !a.trim().is_empty() && !m.trim().is_empty() && !m.eq_ignore_ascii_case("all") => {
-                Some(format!("{}|mode:{}", a.trim(), m.trim()))
-            }
-            (Some(a), _) if !a.trim().is_empty() && !a.eq_ignore_ascii_case("all") => Some(a.trim().to_string()),
-            (_, Some(m)) if !m.trim().is_empty() && !m.eq_ignore_ascii_case("all") => {
-                Some(format!("mode:{}", m.trim()))
-            }
-            _ => None,
-        };
+        let combined_act = combined_activation_filter(act_state_raw, mode_raw, observe_only);
         let sev = params.get("severity").map(String::as_str);
         let cat = params.get("category").map(String::as_str);
         let orig = params.get("origin").map(String::as_str);
@@ -1731,7 +1749,7 @@ pub(super) async fn api_governance_rules(
         let lim = query_usize(&params, "limit");
         let off = query_usize(&params, "offset");
         let live_outcomes = None;
-        let db_payload = gov_repo::fetch_rules_filtered_view_with_outcomes(
+        let mut db_payload = gov_repo::fetch_rules_filtered_view_with_outcomes(
             &db,
             combined_act.as_deref(),
             search,
@@ -1745,6 +1763,9 @@ pub(super) async fn api_governance_rules(
             live_outcomes.as_ref(),
         )
         .await;
+        if observe_only {
+            gov_repo::apply_observe_only_modes(&mut db_payload);
+        }
         if is_repo_measured(&db_payload) {
             if let Some(key) = cache_key {
                 if let Ok(mut guard) = rules_list_cache().write() {
@@ -1771,6 +1792,20 @@ pub(super) async fn api_governance_rules(
 #[cfg(test)]
 mod governance_auth_tests {
     use super::*;
+
+    #[test]
+    fn a_mode_filter_joins_the_activation_filter_and_follows_the_edition() {
+        let join = |a, m, lite| combined_activation_filter(a, m, lite);
+        assert_eq!(join(Some("all"), Some("all"), false), None);
+        assert_eq!(join(Some("mandatory"), None, false).as_deref(), Some("mandatory"));
+        assert_eq!(
+            join(Some("mandatory"), Some("enforce"), false).as_deref(),
+            Some("mandatory|mode:enforce")
+        );
+        assert_eq!(join(None, Some("Shadow"), true).as_deref(), Some("enabled"));
+        assert_eq!(join(None, Some("Enforce"), true).as_deref(), Some("enabled|disabled"));
+        assert_eq!(join(None, Some("Disabled"), true).as_deref(), Some("mode:Disabled"));
+    }
 
     #[tokio::test]
     async fn governance_mutation_auth_fails_closed_cryptographically_and_uses_english_errors() {

@@ -116,7 +116,7 @@
         if (priority !== "all" && c.priority !== priority) return false;
         if (readiness?.live && state !== "all") {
           const current = stateOf(c.id);
-          if (state === "not_working" ? mm.isWorking(current) : current !== state) return false;
+          if (state === "not_working" ? !mm.isStopped(current) : current !== state) return false;
         }
         if (!query) return true;
         const hay = [c.id, c.title_ko, c.title_en, ...c.azure_operations, ...c.data_sources, ...c.mitre_techniques, ...c.existing_det_refs];
@@ -242,7 +242,11 @@
         if (!catalog) return;
         const focused = host.contains(document.activeElement) ? document.activeElement.dataset.mmBar : "";
         const withState = !readiness || readiness.live;
-        const working = stateCounts().reduce((sum, [key, count]) => sum + (mm.isWorking(key) ? count : 0), 0);
+        const states = stateCounts();
+        const totalOf = (test) => states.reduce((sum, [key, count]) => sum + (test(key) ? count : 0), 0);
+        const working = totalOf(mm.isWorking);
+        const setup = totalOf(mm.needsSetup);
+        const stopped = totalOf(mm.isStopped);
         const tierBars = bars("tier", TIERS, mm.tierLabel);
         const sectionBars = bars("section", SECTIONS, sectionLabel);
         const toggle = el("button", {
@@ -267,9 +271,8 @@
               el("strong", { text: tr("필수 관제 분포 요약", "Mandatory Monitoring Summary") }),
               el("span", { text: tr(`정의 ${catalog.total}건`, `${catalog.total} definitions`) }),
               readiness?.live ? el("span", { text: tr(`동작 ${working}건`, `Working ${working}`) }) : null,
-              readiness?.live && working < catalog.total
-                ? el("span", { cls: "mm-stopped", text: tr(`동작하지 않음 ${catalog.total - working}건`, `Not working ${catalog.total - working}`) })
-                : null
+              readiness?.live && setup ? el("span", { text: tr(`설정 필요 ${setup}건`, `Needs setup ${setup}`) }) : null,
+              readiness?.live && stopped ? el("span", { cls: "mm-stopped", text: tr(`동작하지 않음 ${stopped}건`, `Not working ${stopped}`) }) : null
             ),
             toggle
           ),
@@ -643,6 +646,18 @@
         }
       }
 
+      /** Loads only the definitions, so the count is known before this view opens. */
+      async function loadCount() {
+        if (catalog || loading) return;
+        try {
+          catalog = await mm.getJson(CATALOG_URL);
+        } catch (_e) {
+          return;
+        }
+        render();
+        window.fdaiRefreshGovRulesSideRail?.();
+      }
+
       function openFromUrl() {
         const wanted = urlControl();
         if (wanted === openId) return;
@@ -668,7 +683,7 @@
         const item = (key, value, label, count, tone) => ({ label, count, tone, active: filters[key] === value, select: () => toggleFilter(key, value) });
         const counted = (key, value) => (catalog ? countBy((c) => c[key] === value) : "-");
         const states = stateCounts();
-        const stopped = states.reduce((sum, [key, count]) => sum + (mm.isWorking(key) ? 0 : count), 0);
+        const stopped = states.reduce((sum, [key, count]) => sum + (mm.isStopped(key) ? count : 0), 0);
         return [
           {
             title: tr("운영 상태별", "By State"),
@@ -707,5 +722,5 @@
         render();
       });
 
-      return { show, hide, resetFilters, railGroups, railNote, selection };
+      return { show, hide, loadCount, resetFilters, railGroups, railNote, selection };
     })();

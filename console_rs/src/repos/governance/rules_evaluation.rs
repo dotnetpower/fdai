@@ -309,7 +309,11 @@ pub(super) fn render_subscription_shield_rule_json(
                 "sample_violated_resources": o.sample_violated_resources,
                 "observed_at_ms": o.observed_at_ms.max(0)
             }),
-            json!(o.violated),
+            finding_facts::decided_violations(
+                i64::try_from(o.violated).unwrap_or(i64::MAX),
+                i64::try_from(o.compliant).unwrap_or(i64::MAX),
+            )
+            .map_or(Value::Null, |n| json!(n)),
         ),
         _ => (
             json!({
@@ -980,7 +984,7 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
                 "remediation_action": remediation_action,
                 "baseline_outcomes": baseline_outcomes,
                 "observation_evidence": obs_ev,
-                "findings_24h": outcome.map(|o| json!(o.violated)).unwrap_or(Value::Null),
+                "findings_24h": finding_facts::outcome_violations(outcome),
                 "mode": mode,
                 "enabled": enabled,
                 "mandatory_active": mandatory_active,
@@ -1020,7 +1024,7 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
                 "verify_ko": verify_ko,
                 "baseline_outcomes": baseline_outcomes,
                 "observation_evidence": obs_ev,
-                "findings_24h": outcome.map(|o| json!(o.violated)).unwrap_or(Value::Null),
+                "findings_24h": finding_facts::outcome_violations(outcome),
                 "mode": mode,
                 "enabled": enabled,
                 "mandatory_active": mandatory_active,
@@ -1172,7 +1176,6 @@ pub async fn fetch_rule_detail_with_outcomes(
         .and_then(|arr| {
             arr.iter()
                 .find(|r| r.get("id").and_then(Value::as_str) == Some(rule_id))
-                .or_else(|| arr.first())
         })
         .cloned();
     match found {
@@ -1184,7 +1187,8 @@ pub async fn fetch_rule_detail_with_outcomes(
         None => json!({
             "measurement_status": "measured",
             "source": "postgres-direct",
-            "rule": Value::Null
+            "rule": Value::Null,
+            "uncatalogued_finding": finding_facts::uncatalogued_finding(db, rule_id).await
         }),
     }
 }
@@ -1333,7 +1337,10 @@ pub async fn fetch_rules_findings_summary(db: &DbHandle) -> Value {
     let active_rules = (mandatory_rules + rsnap.details_non_mandatory_active).min(total_rules);
     let mut counts_map = serde_json::Map::new();
     for (rid, out) in outcomes_map.iter() {
-        counts_map.insert(rid.clone(), json!(out.violated));
+        // An evaluation that only abstained decided nothing, so it has no count.
+        if let Some(violated) = finding_facts::decided_violations(out.violated, out.compliant) {
+            counts_map.insert(rid.clone(), json!(violated));
+        }
     }
 
     json!({

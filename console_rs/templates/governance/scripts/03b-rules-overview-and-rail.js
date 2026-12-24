@@ -159,7 +159,7 @@
 
         if (section === "overview") {
           const totals = fwSummaryCache?.totals || {};
-          const rulesTotal = typeof rulesLiveTotal === "number" ? rulesLiveTotal : RULES.length;
+          const rulesTotal = typeof rulesLiveTotal === "number" ? rulesLiveTotal : (isGovernanceLiveMode() ? null : RULES.length);
           const items = [
             makeRailItem(tr("통합 요약 홈", "Overview Home"), null, "", true, () => activateRulesRail("rules-overview")),
             makeRailItem(tr("탐지 규칙 카탈로그", "Detection Rules"), fmtNum(rulesTotal), "", false, () => activateRulesRail("rules-all", { resetFilters: true })),
@@ -194,22 +194,14 @@
               findFwStat("msrc") ? fmtNum(findFwStat("msrc").auto_violated) : "-",
               findFwStat("msrc")?.auto_violated > 0 ? "is-alert" : "",
               false,
-              () => {
-                activateRulesRail("fw-msrc");
-                const t = document.getElementById("govFwTierFilter");
-                if (t) { t.value = "auto_violated"; renderFrameworkMatrix("fw-msrc"); }
-              }
+              () => openFrameworkStatus("fw-msrc", "auto_violated")
             ),
             makeRailItem(
               tr("MCSB 보안 위반", "MCSB Violations"),
               findFwStat("mcsb") ? fmtNum(findFwStat("mcsb").auto_violated) : "-",
               findFwStat("mcsb")?.auto_violated > 0 ? "is-alert" : "",
               false,
-              () => {
-                activateRulesRail("fw-mcsb");
-                const t = document.getElementById("govFwTierFilter");
-                if (t) { t.value = "auto_violated"; renderFrameworkMatrix("fw-mcsb"); }
-              }
+              () => openFrameworkStatus("fw-mcsb", "auto_violated")
             ),
             makeRailItem(
               tr("WAF 우선 인터뷰", "WAF Interviews"),
@@ -220,7 +212,7 @@
             ),
             makeRailItem(
               tr("구독 보안 가드", "Subscription Guard"),
-              document.getElementById("govRailCountSubShield")?.textContent?.trim() || "64",
+              document.getElementById("govRailCountSubShield")?.textContent?.trim() || "-",
               "",
               false,
               () => triggerQuickRuleFilter("subscription-shield")
@@ -311,7 +303,7 @@
         if (section === "security") {
           const rtChecked = Boolean(document.getElementById("govSecCveRuntimeOnly")?.checked);
           const rtBadge = document.getElementById("govSecCountPolicies")?.textContent?.trim() || "-";
-          const rtNumMatch = rtBadge.match(/\d+/);
+          const rtNumMatch = rtBadge.replace(/,/g, "").match(/\d+/);
           const rtShort = rtNumMatch ? `${rtNumMatch[0]}건` : rtBadge;
           const applySecRailCveView = (runtimeOnly) => {
             const sEl = document.getElementById("govSecCveSearch");
@@ -492,14 +484,23 @@
 
         const totals = summaryData?.totals || {};
         const fws = Array.isArray(summaryData?.frameworks) ? summaryData.frameworks : [];
-        const rulesTotal = typeof rulesLiveTotal === "number" ? rulesLiveTotal : RULES.length;
-        const rulesEnabled = typeof rulesLiveEnabledTotal === "number" ? rulesLiveEnabledTotal : RULES.filter((r) => r.enabled).length;
-        const rulesDisabled = typeof rulesLiveDisabledTotal === "number" ? rulesLiveDisabledTotal : Math.max(0, rulesTotal - rulesEnabled);
-        const rulesMand = typeof rulesLiveMandatoryTotal === "number" ? rulesLiveMandatoryTotal : RULES.filter((r) => r.mandatoryActive).length;
-        const rulesShield = typeof rulesLiveSubShield === "number" ? rulesLiveSubShield : 64;
-        const enabledRate = pct(rulesEnabled, rulesTotal);
+        // In Live mode a value the server has not sent is unknown, never zero or a sample.
+        const liveMode = isGovernanceLiveMode();
+        const known = (value, sample) => (typeof value === "number" ? value : (liveMode ? null : sample()));
+        const rulesTotal = known(rulesLiveTotal, () => RULES.length);
+        const rulesEnabled = known(rulesLiveEnabledTotal, () => RULES.filter((r) => r.enabled).length);
+        const rulesDisabled = known(rulesLiveDisabledTotal, () => Math.max(0, rulesTotal - rulesEnabled));
+        const rulesMand = known(rulesLiveMandatoryTotal, () => RULES.filter((r) => r.mandatoryActive).length);
+        const rulesShield = known(rulesLiveSubShield, () => RULES.filter((r) => r.source === "Subscription Shield").length);
+        const rulesLocked = known(rulesLiveLockedMandatory, () => RULES.filter((r) => r.lockedMandatory).length);
+        const rulesKnown = rulesTotal != null && rulesTotal > 0 && rulesEnabled != null;
+        const enabledRate = rulesKnown ? pct(rulesEnabled, rulesTotal) : 0;
+        const rulesPending = liveMode && rulesTotal == null && rulesInfLoading;
 
-        const secCountTxt = document.getElementById("govTabCountSecurity")?.textContent?.trim() || (secPostureCache?.total_cves ? `${fmtNum(secPostureCache.total_cves)} CVE` : "-");
+        const cveFacts = secPostureCache?.msrc_csaf || {};
+        const cveTotal = typeof cveFacts.total_cves === "number" ? cveFacts.total_cves : null;
+        const cveRuntime = typeof cveFacts.runtime_detected_unique_cves === "number" ? cveFacts.runtime_detected_unique_cves : null;
+        const cveKev = typeof cveFacts.exploited_count === "number" ? cveFacts.exploited_count : null;
         const advScore = advSummaryCache?.overall_score_pct ?? advSummaryCache?.score_pct ?? null;
         const advActive = advSummaryCache?.summary?.active_recommendations ?? advSummaryCache?.active_recommendations ?? advSummaryCache?.active_count ?? null;
         const advSavings = advSummaryCache?.summary?.total_yearly_savings_usd ?? advSummaryCache?.estimated_annual_savings_usd ?? null;
@@ -509,9 +510,9 @@
         const kpiSpecs = [
           {
             label: tr("탐지 규칙", "Detection Rules"),
-            val: rulesTotal > 0 ? `${fmtNum(rulesEnabled)} / ${fmtNum(rulesTotal)}` : "-",
-            unit: rulesTotal > 0 ? `${enabledRate.toFixed(1)}%` : tr("미측정", "N/A"),
-            bar: { violated: 0, compliant: rulesEnabled, pending: 0, inactive: rulesDisabled },
+            val: rulesKnown ? `${fmtNum(rulesEnabled)} / ${fmtNum(rulesTotal)}` : "-",
+            unit: rulesKnown ? `${enabledRate.toFixed(1)}%` : (rulesPending ? tr("조회 중", "Loading") : tr("미측정", "N/A")),
+            bar: { violated: 0, compliant: rulesEnabled || 0, pending: 0, inactive: rulesDisabled || 0 },
             meta: [
               { k: tr("필수 잠금", "Mandatory"), v: fmtNum(rulesMand) },
               { k: tr("선택 비활성", "Disabled"), v: fmtNum(rulesDisabled) }
@@ -521,7 +522,9 @@
           {
             label: tr("표준 기준 평가", "Standard Frameworks"),
             val: totals.total_controls ? `${fmtNum(totals.framework_count || 12)}종 · ${fmtNum(totals.total_controls)}` : tr("12종", "12 Frameworks"),
-            unit: totals.auto_violated > 0 ? tr(`위반 ${fmtNum(totals.auto_violated)}`, `${fmtNum(totals.auto_violated)} fail`) : tr("실측", "Measured"),
+            unit: totals.auto_violated > 0
+              ? tr(`위반 ${fmtNum(totals.auto_violated)}`, `${fmtNum(totals.auto_violated)} fail`)
+              : (totals.total_controls ? tr("위반 0", "0 fail") : (fwSummaryLoading ? tr("조회 중", "Loading") : tr("미측정", "N/A"))),
             bar: {
               violated: totals.auto_violated || 0,
               compliant: (totals.auto_compliant || 0) + (totals.operator_interviewed || 0),
@@ -529,31 +532,35 @@
               inactive: totals.not_in_scope || 0
             },
             meta: [
-              { k: tr("인터뷰 대기", "Interviews"), v: fmtNum(totals.interview_required || 0) },
-              { k: tr("대상 외", "Out of Scope"), v: fmtNum(totals.not_in_scope || 0) }
+              { k: tr("인터뷰 대기", "Interviews"), v: fmtNum(totals.interview_required) },
+              { k: tr("대상 외", "Out of Scope"), v: fmtNum(totals.not_in_scope) }
             ],
             onClick: () => activateRulesRail(lastFwRail || "fw-msrc", { resetFilters: true })
           },
           {
             label: tr("취약점 · 사전 점검", "CVE & Proactive"),
-            val: secCountTxt !== "-" ? secCountTxt : tr("조회 중", "Loading"),
-            unit: tr("AI 10종 연동", "10 AI Checks"),
-            bar: { violated: 1, compliant: 4, pending: 2, inactive: 0 },
+            val: cveTotal != null ? `${fmtNum(cveTotal)} CVE` : "-",
+            unit: cveRuntime != null
+              ? tr(`내 환경 ${fmtNum(cveRuntime)}건`, `${fmtNum(cveRuntime)} in my environment`)
+              : tr("내 환경 미측정", "My environment not measured"),
+            bar: cveTotal != null && cveRuntime != null
+              ? { violated: cveRuntime, compliant: 0, pending: 0, inactive: Math.max(0, cveTotal - cveRuntime) }
+              : {},
             meta: [
-              { k: tr("KEV · 런타임", "KEV/Runtime"), v: tr("연동", "Linked") },
-              { k: tr("구독 보안 가드", "Sub Guard"), v: `${fmtNum(rulesShield)}건` }
+              { k: tr("실제 악용(KEV)", "Exploited (KEV)"), v: fmtNum(cveKev) },
+              { k: tr("구독 보안 가드", "Sub Guard"), v: rulesShield != null ? tr(`${fmtNum(rulesShield)}건`, fmtNum(rulesShield)) : "-" }
             ],
             onClick: () => activateRulesRail("sec-cves", { resetFilters: true })
           },
           {
             label: tr("Azure 권장 조치", "Azure Advisor"),
-            val: typeof advScore === "number" ? `${advScore.toFixed(1)}%` : tr("6대 영역", "6 Pillars"),
-            unit: typeof advActive === "number" ? tr(`활성 ${fmtNum(advActive)}건`, `${fmtNum(advActive)} active`) : tr("WAF 연계", "WAF Linked"),
+            val: typeof advScore === "number" ? `${advScore.toFixed(1)}%` : "-",
+            unit: typeof advActive === "number" ? tr(`활성 ${fmtNum(advActive)}건`, `${fmtNum(advActive)} active`) : tr("미측정", "Not measured"),
             bar: typeof advScore === "number"
               ? { violated: 0, compliant: advScore, pending: Math.max(0, 100 - advScore), inactive: 0 }
-              : { violated: 0, compliant: 25, pending: 75, inactive: 0 },
+              : {},
             meta: [
-              { k: tr("예상 절감", "Est. Savings"), v: typeof advSavings === "number" ? `$${fmtNum(Math.round(advSavings))}/yr` : tr("상세 보기", "View details") },
+              { k: tr("예상 절감", "Est. Savings"), v: typeof advSavings === "number" ? `$${fmtNum(Math.round(advSavings))}/yr` : tr("미측정", "Not measured") },
               { k: tr("기준", "Scope"), v: "Well-Architected" }
             ],
             onClick: () => activateRulesRail("adv-waf", { resetFilters: true })
@@ -621,7 +628,8 @@
             }
             if (f.interview_required > 0) {
               statCol.appendChild(mkEl("span", { className: "is-pending-txt" }, tr(`인터뷰 ${fmtNum(f.interview_required)}`, `IV ${fmtNum(f.interview_required)}`)));
-            } else if (f.awaiting_evidence > 0) {
+            }
+            if (f.awaiting_evidence > 0) {
               statCol.appendChild(mkEl("span", null, tr(`증적 ${fmtNum(f.awaiting_evidence)}`, `Evid ${fmtNum(f.awaiting_evidence)}`)));
             }
             if (f.disabled_count > 0) {
@@ -661,6 +669,9 @@
               inactive: sumM("not_in_scope")
             }, "is-tall", tr("성숙도 평가 7종 분포", "Maturity distribution")));
             const mStats = mkEl("div", { className: "gov-fw-dist-stats" });
+            if (sumM("auto_violated") > 0) {
+              mStats.appendChild(mkEl("span", { className: "is-alert-txt" }, tr(`위반 ${fmtNum(sumM("auto_violated"))}`, `Fail ${fmtNum(sumM("auto_violated"))}`)));
+            }
             mStats.appendChild(mkEl("span", { className: "is-pending-txt" }, tr(`인터뷰 ${fmtNum(sumM("interview_required"))}`, `IV ${fmtNum(sumM("interview_required"))}`)));
             mStats.appendChild(mkEl("span", null, tr(`증적 ${fmtNum(sumM("awaiting_evidence"))}`, `Evid ${fmtNum(sumM("awaiting_evidence"))}`)));
             mStats.appendChild(mkEl("span", null, maturityExpanded ? tr("접기", "Collapse") : tr("7종 펼치기", "Expand 7")));
@@ -692,11 +703,7 @@
             title: tr(`[MSRC] 자동 위반 ${fmtNum(msrcFw.auto_violated)}건 조치 필요`, `[MSRC] ${fmtNum(msrcFw.auto_violated)} auto-detected violations`),
             sub: tr("실제 악용(KEV) 및 런타임 탐지 긴급 보안 권고입니다.", "Active KEV & runtime-detected critical advisories."),
             cta: tr("위반 보기", "View"),
-            onClick: () => {
-              activateRulesRail("fw-msrc");
-              const t = document.getElementById("govFwTierFilter");
-              if (t) { t.value = "auto_violated"; renderFrameworkMatrix("fw-msrc"); }
-            }
+            onClick: () => openFrameworkStatus("fw-msrc", "auto_violated")
           });
         }
         if (mcsbFw && mcsbFw.auto_violated > 0) {
@@ -704,11 +711,7 @@
             title: tr(`[MCSB] 클라우드 보안 기준 위반 ${fmtNum(mcsbFw.auto_violated)}건`, `[MCSB] ${fmtNum(mcsbFw.auto_violated)} security baseline violations`),
             sub: tr("자동 관측으로 확인된 보안 통제 미준수 항목입니다.", "Auto-observed cloud security control findings."),
             cta: tr("위반 보기", "View"),
-            onClick: () => {
-              activateRulesRail("fw-mcsb");
-              const t = document.getElementById("govFwTierFilter");
-              if (t) { t.value = "auto_violated"; renderFrameworkMatrix("fw-mcsb"); }
-            }
+            onClick: () => openFrameworkStatus("fw-mcsb", "auto_violated")
           });
         }
         if (wafFw && wafFw.interview_required > 0) {
@@ -719,9 +722,11 @@
             onClick: () => activateRulesRail("fw-waf")
           });
         }
-        priorities.push({
+        if (rulesShield) priorities.push({
           title: tr(`[구독 보안 가드] 핵심 공격 경로 차단 규칙 ${fmtNum(rulesShield)}건`, `[Subscription Guard] ${fmtNum(rulesShield)} attack-path rules`),
-          sub: tr("긴급·높음 필수 잠금 및 44종 절대 잠금 보안 기준을 점검합니다.", "Mandatory critical/high guard rules and constitutional floor."),
+          sub: rulesLocked != null
+            ? tr(`긴급·높음 필수 잠금과 절대 잠금 ${fmtNum(rulesLocked)}종을 점검합니다.`, `Critical and high mandatory rules, ${fmtNum(rulesLocked)} of them locked for good.`)
+            : tr("긴급·높음 필수 잠금 보안 기준을 점검합니다.", "Critical and high mandatory rules."),
           cta: tr("가드 보기", "Inspect"),
           onClick: () => triggerQuickRuleFilter("subscription-shield")
         });
@@ -752,8 +757,11 @@
         // 4. Unapplied / Expansion Coverage Card
         clearEl(expHost);
         const plannedFws = fws.filter((f) => f.group === "planned");
+        const outOfScopeFw = govBusiestFramework(fws, "not_in_scope");
+        const outOfScopeName = outOfScopeFw ? tr(outOfScopeFw.title_ko, outOfScopeFw.title_en) : "";
         const expansionItems = [
           {
+            show: rulesDisabled > 0,
             dot: "is-inactive",
             title: tr(`선택 활성화 가능한 탐지 규칙 ${fmtNum(rulesDisabled)}건`, `${fmtNum(rulesDisabled)} optional disabled detection rules`),
             sub: tr("수집 카탈로그의 보통·낮음 규칙은 운영 필요에 따라 개별 활성화할 수 있습니다.", "Medium/low catalog rules can be selectively enabled."),
@@ -762,28 +770,34 @@
           },
           {
             dot: "is-pending",
-            title: tr(`구독 내 대상 리소스 없음 ${fmtNum(totals.not_in_scope || 0)}건 (정상 제외)`, `${fmtNum(totals.not_in_scope || 0)} out-of-scope controls (excluded)`),
-            sub: tr("현재 연결된 구독에 해당 리소스 유형이 없어 자동 제외된 기준입니다.", "Automatically excluded because target Azure resource types are absent."),
-            cta: tr("MCSB 확인", "Check"),
-            onClick: () => activateRulesRail("fw-mcsb")
+            show: totals.not_in_scope > 0 && Boolean(outOfScopeFw),
+            title: tr(`구독 내 대상 리소스 없음 ${fmtNum(totals.not_in_scope)}건 (정상 제외)`, `${fmtNum(totals.not_in_scope)} out-of-scope controls (excluded)`),
+            sub: tr(
+              `현재 연결된 구독에 해당 리소스 유형이 없어 자동 제외된 기준입니다. 가장 많은 ${outOfScopeName}에 ${fmtNum(outOfScopeFw?.not_in_scope)}건이 있습니다.`,
+              `Excluded because the target Azure resource types are absent. ${outOfScopeName} holds the most, ${fmtNum(outOfScopeFw?.not_in_scope)}.`
+            ),
+            cta: tr("목록 보기", "View list"),
+            onClick: () => openFrameworkStatus(outOfScopeFw.rail_key || `fw-${outOfScopeFw.key}`, "not_in_scope")
           },
           {
+            show: plannedFws.length > 0,
             dot: "is-pending",
-            title: tr(`수동 전용 · 관측 어댑터 준비 중 (${plannedFws.length || 3}종)`, `Manual-only / Adapter planned (${plannedFws.length || 3})`),
+            title: tr(`수동 전용 · 관측 어댑터 준비 중 (${plannedFws.length}종)`, `Manual-only / Adapter planned (${plannedFws.length})`),
             sub: tr("WAF 성숙도 · FinOps · DevOps 기준은 좌측 접힘 그룹에서 인터뷰·증적 점검으로 시작할 수 있습니다.", "WAF Maturity, FinOps, and DevOps start with guided interviews."),
             cta: tr("FinOps 열기", "Open"),
             onClick: () => activateRulesRail("fw-finops")
           },
           {
             dot: "is-compliant",
-            title: tr(`WARA 규칙 비활성(OFF) ${fmtNum(waraFw?.disabled_count || 0)}건`, `WARA disabled controls: ${fmtNum(waraFw?.disabled_count || 0)}`),
+            show: waraFw?.disabled_count > 0,
+            title: tr(`WARA 규칙 비활성(OFF) ${fmtNum(waraFw?.disabled_count)}건`, `WARA disabled controls: ${fmtNum(waraFw?.disabled_count)}`),
             sub: tr("자동 점검 대상 중 아직 켜지지 않은 신뢰성 기준을 단계적으로 관찰 모드로 전환하세요.", "Gradually enable reliability checks in shadow mode."),
             cta: tr("WARA 보기", "Open WARA"),
             onClick: () => activateRulesRail("fw-wara")
           }
         ];
 
-        expansionItems.forEach((e) => {
+        expansionItems.filter((e) => e.show).forEach((e) => {
           const li = mkEl("li", { className: "gov-insight-item" });
           const copy = mkEl("div", { className: "gov-insight-copy" });
           const dotWrap = mkEl("span", { className: `cs-stack-dot ${e.dot}`, style: "margin-top:5px" });
@@ -802,8 +816,15 @@
 
       async function loadAndRenderGovRulesOverview(force) {
         renderOverviewView(fwSummaryCache);
+        if (isGovernanceLiveMode()) window.__govMandatoryMonitoring?.loadCount();
         const data = await fetchFrameworksSummary(Boolean(force));
         if (data) {
+          const advCount = document.getElementById("govAdvWafCount");
+          const advActive = advSummaryCache?.summary?.active_recommendations;
+          if (advCount && advCount.hidden && typeof advActive === "number") {
+            advCount.textContent = tr(`${fmtNum(advActive)}건`, fmtNum(advActive));
+            advCount.hidden = false;
+          }
           renderOverviewView(data);
           renderGovRulesSideRail(getCurrentRulesSection(activeRail), activeRail);
         }
@@ -889,9 +910,9 @@
         const stList = mkEl("div", { className: "cs-bar-list" });
         const stRows = [
           { label: tr("자동 위반", "Violated"), val: counts.auto_violated, cls: "is-violated", filterVal: "auto_violated" },
-          { label: tr("준수 · 완료", "Compliant"), val: counts.auto_compliant + counts.operator_interviewed, cls: "is-compliant", filterVal: "operator_interviewed" },
+          { label: tr("준수 · 완료", "Compliant"), val: counts.auto_compliant + counts.operator_interviewed, cls: "is-compliant", filterVal: "compliant" },
           { label: tr("인터뷰 필요", "Interview"), val: counts.interview_required, cls: "is-pending", filterVal: "interview_required" },
-          { label: tr("증적 대기", "Evidence"), val: counts.awaiting_evidence, cls: "is-pending", filterVal: "interview_required" },
+          { label: tr("증적 대기", "Evidence"), val: counts.awaiting_evidence, cls: "is-pending", filterVal: "awaiting_evidence" },
           { label: tr("대상 없음", "Out of Scope"), val: counts.not_in_scope, cls: "is-inactive", filterVal: "not_in_scope" }
         ];
         stRows.forEach((r) => {
@@ -1003,8 +1024,8 @@
         const disabled = typeof rulesLiveDisabledTotal === "number" ? rulesLiveDisabledTotal : Math.max(0, total - enabled);
         const mandatory = typeof rulesLiveMandatoryTotal === "number" ? rulesLiveMandatoryTotal : RULES.filter((r) => r.mandatoryActive).length;
         const optEnabled = Math.max(0, enabled - mandatory);
-        const locked = typeof rulesLiveLockedMandatory === "number" ? rulesLiveLockedMandatory : 44;
-        const shield = typeof rulesLiveSubShield === "number" ? rulesLiveSubShield : 64;
+        const locked = typeof rulesLiveLockedMandatory === "number" ? rulesLiveLockedMandatory : null;
+        const shield = typeof rulesLiveSubShield === "number" ? rulesLiveSubShield : null;
 
         const hasLiveSev = typeof rulesLiveSeverityFacets === "object" && rulesLiveSeverityFacets !== null;
         const sevCounts = hasLiveSev
@@ -1105,8 +1126,8 @@
         col3.appendChild(buildStackBar({ violated: mandatory, compliant: optEnabled, pending: 0, inactive: disabled }, "is-compact", tr("규칙 활성 비율", "Rule activation")));
         const kvList = mkEl("div", { className: "gov-vsum-kv-list" });
         [
-          [tr("구독 보안 가드", "Subscription Guard"), `${fmtNum(shield)}건`],
-          [tr("절대 잠금 보안 바닥", "Constitutional Floor"), `${fmtNum(locked)}종`],
+          [tr("구독 보안 가드", "Subscription Guard"), shield != null ? `${fmtNum(shield)}건` : tr("미측정", "Not measured")],
+          [tr("절대 잠금 보안 바닥", "Constitutional Floor"), locked != null ? `${fmtNum(locked)}종` : tr("미측정", "Not measured")],
           [tr("현재 활성화율", "Activation Rate"), `${pct(enabled, total).toFixed(1)}%`]
         ].forEach(([k, v]) => {
           const kv = mkEl("div", { className: "gov-vsum-kv" });
@@ -1158,6 +1179,7 @@
       // Expose hooks for 02-rules.js & 03-render-framework-matrix.js
       window.__renderGovRulesSideRail = renderGovRulesSideRail;
       window.fdaiRefreshGovRulesSideRail = () => renderGovRulesSideRail(getCurrentRulesSection(activeRail), activeRail);
+      window.__refreshGovRulesOverview = () => renderOverviewView(fwSummaryCache);
       window.__loadAndRenderGovRulesOverview = loadAndRenderGovRulesOverview;
       window.__renderGovFrameworkVisualSummary = renderGovFrameworkVisualSummary;
       window.__renderGovRulesVisualSummary = renderGovRulesVisualSummary;

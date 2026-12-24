@@ -923,6 +923,8 @@
   "유휴 리소스 절감 후보 및 검증 항목": "Idle resource savings candidates & verified items",
   "육각 밀집 맵": "Hex density map",
   "으로 대체하지 않고 끊김(gap)으로 표시합니다.": "rendered as a gap rather than substituted.",
+  "오늘 지원 종료": "Support ends today",
+  "서명 · 다이제스트 고정": "Signed and digest-pinned",
   "은퇴 D-16": "Retirement D-16",
   "은퇴 D-28 · 조치 필요": "Retiring in D-28 · Action required",
   "은퇴 D-32": "Retirement D-32",

@@ -545,11 +545,7 @@
     };
     const SL_PROBE_LABELS = {
       "audit.append": ["감사 로그 기록 점검", "운영 이력에 새 이벤트를 정상 기록할 수 있는지 검증합니다."],
-      "audit.chain": ["운영 이력 해시 무결성 점검", "운영 이력 해시 체인에 결손이나 변조가 없는지 확인합니다."],
       "catalog-semantic.runtime": ["의미론 카탈로그 런타임 점검", "대화·운영 개념 해석 카탈로그가 정상 적재되었는지 점검합니다."],
-      "catalog.load": ["규칙·온톨로지 카탈로그 로드", "규칙 카탈로그와 온톨로지 스키마가 정상 로드되었는지 확인합니다."],
-      "identity.token": ["인증 신원 토큰 발급 점검", "제어 플레인 신원 토큰 획득 경로가 정상인지 확인합니다."],
-      "kafka.round-trip": ["이벤트 버스(Redpanda) 왕복 점검", "에이전트 간 이벤트 발행·수신 왕복 지연을 점검합니다."],
       "kill-switch.read": ["긴급 중단 스위치 상태 점검", "긴급 중단(Kill Switch) 상태를 즉시 읽을 수 있는지 확인합니다."],
       "model.cross-check.0.0": ["AI 모델 교차 검증기 응답 점검", "독립 교차 검증 모델 호출 경로의 응답성을 확인합니다."],
       "model.embedding": ["임베딩 모델 응답 점검", "의미 검색용 임베딩 모델 응답을 점검합니다."],
@@ -564,6 +560,9 @@
       case_history_unconfigured: "사례 이력 저장소 미구성",
       billing_export_container_unconfigured: "비용 내보내기 컨테이너 미연결",
       cost_management_reader_missing: "구독 비용 읽기 권한 미확인",
+      audit_link_broken: "앞 기록과 이어지지 않는 운영 이력 발견",
+      audit_log_empty: "운영 이력이 아직 없음",
+      audit_log_unreadable: "운영 이력 표를 읽지 못함",
       not_configured: "미구성",
       not_measured: "미측정"
     };
@@ -602,14 +601,18 @@
         if (!s) return "미측정";
         return SL_ENV_LABELS[s.toLowerCase()] || s;
       },
-      probeName(raw) {
+      probeName(raw, probe) {
         const s = String(raw || "").trim();
         if (!s) return "수집기 점검";
+        const fact = window.fdaiSettingsFacts.probeText(s, probe);
+        if (fact) return fact[0][0];
         if (SL_PROBE_LABELS[s]) return SL_PROBE_LABELS[s][0];
         return window.fdaiV1Humanize?.action ? window.fdaiV1Humanize.action(s) : s;
       },
-      probeDesc(raw) {
+      probeDesc(raw, probe) {
         const s = String(raw || "").trim();
+        const fact = window.fdaiSettingsFacts.probeText(s, probe);
+        if (fact) return fact[1][0];
         return SL_PROBE_LABELS[s]?.[1] || "실행 환경 준비 상태를 검증하는 점검 항목입니다.";
       },
       probeStatus(raw) {
@@ -1234,7 +1237,7 @@
         const statusTxt = cells[6] || "확인 중";
         const isLiveHealthy = statusTxt.includes("정상");
         const diagTs = document.getElementById("slDiagTimestamp")?.textContent?.trim();
-        const obsLabel = diagTs && diagTs !== "-" ? diagTs : `${nowTime()} KST`;
+        const obsLabel = diagTs && diagTs !== "-" ? diagTs : nowTime();
         return {
           itemId,
           title: koName,
@@ -1262,7 +1265,7 @@
         const badge = el?.querySelector(".cs-badge, .cs-status-inline")?.textContent?.trim() || "진단 대기";
         const isHealthy = badge.includes("정상");
         const diagTs = document.getElementById("slDiagTimestamp")?.textContent?.trim();
-        const obsLabel = diagTs && diagTs !== "-" ? diagTs : `${nowTime()} KST`;
+        const obsLabel = diagTs && diagTs !== "-" ? diagTs : nowTime();
         const checkGuide = cid === "postgres"
           ? ".fdai/local-runtime.env 및 localhost:5432 연결 상태를 확인하세요."
           : (cid === "event-bus" ? "로컬 Redpanda 브로커 기동 및 왕복 프로브 상태를 확인하세요." : "기동 프로브 결과 확인 후 [지금 다시 진단]을 실행하세요.");

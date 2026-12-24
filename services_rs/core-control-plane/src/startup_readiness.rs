@@ -1,8 +1,9 @@
 //! Pure-Rust Startup Readiness Probe Publisher (`runtime:startup-readiness:latest`).
 //!
 //! Measures actual infrastructure readiness (event bus / PG outbox round-trip,
-//! catalog & retention policy load, identity configuration, and audit_log chain
-//! reachability) and persists the measured receipt into PostgreSQL `state_kv`.
+//! runtime table reads, identity configuration, and the newest `audit_log` hash
+//! links) and persists the measured receipt into PostgreSQL `state_kv`. Every probe
+//! carries a `check` field that names what it verified.
 
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
@@ -104,6 +105,7 @@ async fn probe_event_bus(pg: Option<&PgConnectionConfig>) -> Value {
             "probe_id": "kafka.round-trip",
             "status": if passed { "passed" } else { "failed" },
             "backend": "kafka",
+            "check": "bus_round_trip",
             "protocol": mode_detail,
             "topic": probe_topic,
             "latest_offset": latest_offset,
@@ -120,6 +122,7 @@ async fn probe_event_bus(pg: Option<&PgConnectionConfig>) -> Value {
             "probe_id": "kafka.round-trip",
             "status": if ok { "passed" } else { "failed" },
             "backend": "pg-outbox",
+            "check": "postgres_write",
             "latency_ms": (latency_ms * 10.0).round() / 10.0,
         });
     }
@@ -147,6 +150,7 @@ async fn probe_catalog_load(pg: Option<&PgConnectionConfig>) -> Value {
     let latency_ms = started.elapsed().as_secs_f64() * 1000.0;
     json!({
         "probe_id": "catalog.load",
+        "check": "runtime_tables_readable",
         "status": if ok { "passed" } else { "failed" },
         "latency_ms": (latency_ms * 10.0).round() / 10.0,
     })
@@ -170,9 +174,43 @@ fn probe_identity_token() -> Value {
     json!({
         "probe_id": "identity.token",
         "status": status,
+        "check": "auth_config_resolved",
         "auth_mode": mode,
         "latency_ms": (latency_ms * 10.0).round() / 10.0,
     })
+}
+
+/// Newest audit records whose hash links one probe follows.
+const AUDIT_LINK_WINDOW: i64 = 200;
+
+/// Follows `previous_hash -> entry_hash` from the newest audit record, bounded by
+/// [`AUDIT_LINK_WINDOW`]. Each step is one lookup on the unique `entry_hash` index. It proves the
+/// links only: record contents are not hashed again.
+fn audit_link_window_sql() -> String {
+    format!(
+        "WITH RECURSIVE walk(seq, previous_hash, depth) AS (\
+           (SELECT seq, previous_hash, 1 FROM audit_log ORDER BY seq DESC LIMIT 1) \
+           UNION ALL \
+           SELECT parent.seq, parent.previous_hash, walk.depth + 1 FROM walk \
+           JOIN audit_log parent ON parent.entry_hash = walk.previous_hash AND parent.seq < walk.seq \
+           WHERE walk.depth < {AUDIT_LINK_WINDOW}\
+         ) \
+         SELECT depth::text, coalesce(previous_hash, '') FROM walk ORDER BY walk.depth DESC LIMIT 1"
+    )
+}
+
+/// Turns the last link the walk reached into the probe result. `last` is `None` for an empty table.
+fn audit_link_result(last: Option<(i64, &str)>) -> (&'static str, i64, Option<&'static str>) {
+    let Some((checked, previous_hash)) = last else {
+        return ("not-measured", 0, Some("audit_log_empty"));
+    };
+    let hash = previous_hash.trim();
+    let genesis = hash.eq_ignore_ascii_case("genesis") || hash.bytes().all(|b| b == b'0');
+    if checked >= AUDIT_LINK_WINDOW || genesis {
+        ("passed", checked, None)
+    } else {
+        ("failed", checked, Some("audit_link_broken"))
+    }
 }
 
 async fn probe_audit_chain(pg: Option<&PgConnectionConfig>) -> Value {
@@ -181,16 +219,34 @@ async fn probe_audit_chain(pg: Option<&PgConnectionConfig>) -> Value {
         return json!({
             "probe_id": "audit.chain",
             "status": "not-measured",
+            "check": "hash_links",
             "latency_ms": Value::Null,
         });
     };
-    let ok = PgWireClient::query_once(cfg, "SELECT count(*) FROM audit_log")
-        .await
-        .is_ok();
+    let (status, checked, failure_class) =
+        match PgWireClient::query_once(cfg, &audit_link_window_sql()).await {
+            Ok(res) => {
+                let cell = |idx: usize| {
+                    res.rows
+                        .first()
+                        .and_then(|row| row.get(idx))
+                        .and_then(Option::as_deref)
+                };
+                audit_link_result(
+                    cell(0)
+                        .and_then(|depth| depth.parse::<i64>().ok())
+                        .map(|depth| (depth, cell(1).unwrap_or(""))),
+                )
+            }
+            Err(_) => ("failed", 0, Some("audit_log_unreadable")),
+        };
     let latency_ms = started.elapsed().as_secs_f64() * 1000.0;
     json!({
         "probe_id": "audit.chain",
-        "status": if ok { "passed" } else { "failed" },
+        "status": status,
+        "check": "hash_links",
+        "records_checked": checked,
+        "failure_class": failure_class,
         "latency_ms": (latency_ms * 10.0).round() / 10.0,
     })
 }
@@ -288,6 +344,19 @@ mod tests {
             json!({"probe_id": "audit.chain", "status": "failed"}),
         ];
         assert_eq!(evaluate_readiness_decision(&degraded), "degraded");
+    }
+
+    #[test]
+    fn audit_link_result_reports_only_what_the_walk_covered() {
+        let genesis = "0".repeat(64);
+        assert_eq!(audit_link_result(None), ("not-measured", 0, Some("audit_log_empty")));
+        assert_eq!(audit_link_result(Some((3, &genesis))), ("passed", 3, None));
+        assert_eq!(
+            audit_link_result(Some((AUDIT_LINK_WINDOW, "abc"))),
+            ("passed", AUDIT_LINK_WINDOW, None)
+        );
+        // The parent of the third record is missing, so the chain is broken there.
+        assert_eq!(audit_link_result(Some((3, "abc"))), ("failed", 3, Some("audit_link_broken")));
     }
 
     #[test]

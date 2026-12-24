@@ -226,7 +226,7 @@ async function definitions(browser, origin) {
     check("summary bar filters the table", (await p.locator(ROWS).count()) === 1 && (await p.inputValue("#govMandatoryStateFilter")) === "needs_policy_configuration");
     check("summary bar keeps focus", await p.evaluate(() => document.activeElement?.dataset.mmBar === "state:needs_policy_configuration"));
     await p.selectOption("#govMandatoryStateFilter", "not_working");
-    check("not working filter", (await p.locator(ROWS).count()) === 30);
+    check("not working filter", (await p.locator(ROWS).count()) === 29);
     await p.click("#govMandatoryActiveFilters .cs-btn");
     check("clear all restores the list", (await p.locator(ROWS).count()) === 50 && await p.locator("#govMandatoryActiveFilters").isHidden());
     await p.selectOption("#govMandatorySectionFilter", "periodic_query");

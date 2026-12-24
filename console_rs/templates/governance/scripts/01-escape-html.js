@@ -998,9 +998,9 @@
       notice.setAttribute("data-notice-kind", kind);
       clearEl(notice);
       const copy = mkEl("div", { className: "gov-inline-notice-copy" });
-      const tone = kind === "stale" ? "sre" : (kind === "degraded" ? "neutral" : "sec");
+      const tone = kind === "stale" ? "sre" : (kind === "degraded" || kind === "notfound" ? "neutral" : "sec");
       const statusWrap = mkEl("div", { style: "display:flex;align-items:center;gap:8px;flex-wrap:wrap" });
-      statusWrap.appendChild(mkStatusInline(tone, kind === "stale" ? "스냅샷 갱신 권장" : (kind === "degraded" ? "원장 미연결 · 안전 대기" : "API 조회 오류")));
+      statusWrap.appendChild(mkStatusInline(tone, kind === "stale" ? "스냅샷 갱신 권장" : (kind === "degraded" ? "원장 미연결 · 안전 대기" : (kind === "notfound" ? "대상 없음" : "API 조회 오류"))));
       statusWrap.appendChild(mkEl("strong", null, title));
       copy.appendChild(statusWrap);
       if (detail) copy.appendChild(mkEl("span", null, detail));
@@ -1013,7 +1013,7 @@
         else probeGovernanceApi(panelId, true);
       });
       actions.appendChild(retryBtn);
-      if (kind !== "stale" && isGovernanceLiveMode()) {
+      if (kind !== "stale" && kind !== "notfound" && isGovernanceLiveMode()) {
         const sampleBtn = mkEl("button", { type: "button", className: "cs-btn cs-btn-sm" }, "Sample 미리보기");
         sampleBtn.addEventListener("click", () => {
           document.querySelector('[data-data-mode="sample"]')?.click();

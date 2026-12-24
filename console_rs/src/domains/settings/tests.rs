@@ -1573,7 +1573,7 @@ async fn settings_models_deployments_and_memory_create_enforce_validation_and_se
         assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
     }
 
-    // 3. Approved cross-provider catalog ensures T2 verifier always has non-OpenAI candidates
+    // 3. Draft options keep a non-OpenAI T2 verifier selectable, and never claim that it is deployed
     let mut models_val = json!({
         "models": [
             { "provider": "OpenAI", "family": "gpt-5.4", "deployment_name": "gpt-54", "tier": "T2", "role": "primary" }
@@ -1590,9 +1590,9 @@ async fn settings_models_deployments_and_memory_create_enforce_validation_and_se
     assert!(
         secondary_cands.iter().any(|m| {
             m.get("publisher").and_then(Value::as_str) == Some("Anthropic")
-                && m.get("catalog_status").and_then(Value::as_str) == Some("approved-catalog")
+                && m.get("catalog_status").and_then(Value::as_str) == Some("not-deployed")
         }),
-        "approved cross-provider T2 verifier candidate must be merged"
+        "cross-provider T2 verifier draft option must be merged as not deployed"
     );
 
     // 4. Memory create blocks secrets/tokens and accepts valid operational reference

@@ -1791,6 +1791,27 @@
       "# Title\n## Causal Rules\n@aks-prod-02 CPU saturation -> 5xx outage unless HPA autoscale",
     "# 제목&#10;## 인과 규칙&#10;@aks-prod-02 CPU 포화 -> 5xx 급증 unless HPA 노드 확장":
       "# Title\n## Causal Rules\n@aks-prod-02 CPU saturation -> 5xx outage unless HPA autoscale",
+    // Rule list, framework list and CVE facts
+    "최근 평가 위반": "Violations in last evaluation",
+    "준수 · 완료": "Compliant · Done",
+    "증적 대기": "Awaiting evidence",
+    "절대 잠금 (예외 불가)": "Hard lock (no exceptions)",
+    "자동 관측 (연결 규칙 없음)": "Auto-observed (no linked rule)",
+    "대상 리소스 없음": "No target resource",
+    "수동 검토": "Manual review",
+    "대상 없음": "Nothing found",
+    "CVSS 미측정": "CVSS not measured",
+    "리소스 수 미측정": "resource count not measured",
+    "관측 리소스 수 미측정": "observed resource count not measured",
+    "Live 신호 미측정": "Live signals not measured",
+    "실제 악용분은 P0 · 나머지는 P1": "Exploited ones are P0, the rest P1",
+    "구독 보안 가드 (위 합계에 미포함)": "Subscription guard (not in the total above)",
+    "3. 권장 조치 및 기준 평가 방식": "3. Recommended Action & Evaluation Method",
+    "4. 운영자 · 에이전트 인터뷰 수집 (미식별 정보)": "4. Operator & Agent Interview Collection (Unidentified Info)",
+    "4. 연결된 탐지 규칙 · 에이전트 관측 리소스": "4. Linked Detection Rules · Agent-Observed Resources",
+    "5. 연결된 탐지 규칙 · 에이전트 관측 리소스": "5. Linked Detection Rules · Agent-Observed Resources",
+    "이 점검 항목의 실행 결과가 없어 사전 점검 신호 수는 미측정입니다. 이 항목은 실제 침해가 아니라 향후 해당 패턴의 코드가 유입될 때 사전에 점검하기 위한 사전 점검 항목 정의입니다.":
+      "This check has no run results, so its signal count is not measured. It defines what to look for when such code arrives, not an actual breach.",
     "PDF, PPTX, DOCX, Markdown 파일 업로드 영역": "PDF, PPTX, DOCX, Markdown Upload Dropzone",
 
     // ── Pinpoint Drawer & Sample Rules EN 0-leak additions ──

@@ -402,7 +402,8 @@
         return;
       }
       if (lastLivePulse && lastLivePulse.measurement_status === "measured") {
-        const resCnt = Number(lastLivePulse.ontology_resources_total ?? lastLivePulse.azure_resources_total ?? 0);
+        const resCnt = lastLivePulse.azure_resources_total;
+        const resText = typeof resCnt === "number" ? `리소스 ${resCnt.toLocaleString("ko-KR")}개` : "리소스 수 미측정";
         const lat = lastLivePulse.db_latency_ms != null ? `${lastLivePulse.db_latency_ms}ms` : "-";
         const ll = lastLivePulse.latest_lineage || null;
         const latestShort = ll && ll.subject_ref ? shortRefName(ll.subject_ref) : "";
@@ -410,14 +411,14 @@
         setBadgeEl(
           badge,
           "live",
-          `실시간 연결 · 리소스 ${resCnt.toLocaleString("ko-KR")}개 · ${lat}`,
+          `실시간 연결 · ${resText} · ${lat}`,
           true
         );
         badge.setAttribute(
           "data-ut-tip",
           latestShort
             ? `실시간 원장 동기화 정상 · 최근 대상: ${latestShort}${mutKo ? ` (${mutKo})` : ""} · DB 응답 ${lat}`
-            : `실시간 원장 동기화 정상 · 관측 리소스 ${resCnt.toLocaleString("ko-KR")}개 · DB 응답 ${lat}`
+            : `실시간 원장 동기화 정상 · 관측 ${resText} · DB 응답 ${lat}`
         );
         return;
       }
@@ -572,11 +573,7 @@
         const summaryCnt = window.__govRuleFindingsCounts && typeof window.__govRuleFindingsCounts[id] === "number"
           ? window.__govRuleFindingsCounts[id]
           : null;
-        const measuredFindings = typeof raw.findings_24h === "number"
-          ? raw.findings_24h
-          : (summaryCnt !== null
-            ? summaryCnt
-            : (bo && bo.evaluated && typeof bo.violated === "number" ? bo.violated : null));
+        const measuredFindings = govRuleViolations(raw, summaryCnt);
         return normalizeRuleActivation({
           id,
           title: titleKo,
@@ -686,6 +683,7 @@
       else if (!RULES.some((r) => r.id === selectedRuleId)) selectedRuleId = RULES.length ? RULES[0].id : "";
       renderRulesTable();
       updateRulesInfiniteBar();
+      if (activeRail === "rules-overview") window.__refreshGovRulesOverview?.();
       if (!window.__govRuleFindingsFetching && !window.__govRuleFindingsCounts) {
         window.__govRuleFindingsFetching = true;
         fetch("/api/v1/governance/rules/findings-summary", { credentials: "same-origin" })
@@ -751,13 +749,8 @@
       }
     }
 
-    async function fetchLiveRulesPage(opts = {}) {
-      if (!isGovernanceLiveMode()) return;
-      const live = window.fdaiV1Live;
-      if (!live || typeof live.fetchJson !== "function") return;
-      const reset = opts.reset !== false;
-      if (!reset && (rulesInfLoading || !rulesHasMore)) return;
-      const nextOffset = reset ? 0 : (rulesLiveOffset + RULES_PAGE_SIZE);
+    // The list query the filters on screen ask for, without the page position.
+    function buildLiveRulesQuery(opts = {}) {
       const q = (opts.search !== undefined ? opts.search : (document.getElementById("govRuleSearch")?.value || "")).trim();
       const originVal = opts.origin !== undefined
         ? opts.origin
@@ -790,7 +783,6 @@
       const actVal = document.getElementById("govRuleActState")?.value || "all";
       const qs = new URLSearchParams({
         limit: String(RULES_PAGE_SIZE),
-        offset: String(nextOffset),
         view: "summary"
       });
       if (q) qs.set("search", q);
@@ -800,6 +792,27 @@
       if (fwVal) qs.set("framework", fwVal);
       if (domMode !== "all") qs.set("mode", domMode);
       if (actVal !== "all") qs.set("activation_state", actVal);
+      return qs;
+    }
+
+    // Loads the list again when the filters on screen differ from the ones it was loaded with.
+    function ensureLiveRulesQuery() {
+      const wanted = buildLiveRulesQuery().toString();
+      const current = rulesInfLoading ? rulesRequestedQuery : rulesLoadedQuery;
+      if (isGovernanceLiveMode() && current !== wanted) fetchLiveRulesPage({ reset: true });
+    }
+
+    async function fetchLiveRulesPage(opts = {}) {
+      if (!isGovernanceLiveMode()) return;
+      const live = window.fdaiV1Live;
+      if (!live || typeof live.fetchJson !== "function") return;
+      const reset = opts.reset !== false;
+      if (!reset && (rulesInfLoading || !rulesHasMore)) return;
+      const nextOffset = reset ? 0 : (rulesLiveOffset + RULES_PAGE_SIZE);
+      const qs = buildLiveRulesQuery(opts);
+      const queryKey = qs.toString();
+      if (reset) rulesRequestedQuery = queryKey;
+      qs.set("offset", String(nextOffset));
 
       const cacheMap = (window.__govRulesPageCache ||= new Map());
       const pageCacheKey = `${governanceDataEpoch}:${qs.toString()}`;
@@ -809,6 +822,7 @@
           rulesReqSeq += 1;
           rulesInfLoading = false;
           rulesLoadedRail = activeRail;
+          rulesLoadedQuery = queryKey;
           hydrateLiveRulesFromApi(hit.data, false);
           if (activeGovernancePanelId() === "rules") await applyUrlStateToActivePanel(window.FdaiUrlState?.get() || {}, true, { fromRulesPage: true });
           return;
@@ -837,6 +851,7 @@
           cacheMap.set(pageCacheKey, { ts: Date.now(), data: res.data.data });
         }
         rulesLoadedRail = reqRail;
+        rulesLoadedQuery = queryKey;
         hydrateLiveRulesFromApi(res.data.data, !reset);
         if (activeGovernancePanelId() === "rules") await applyUrlStateToActivePanel(window.FdaiUrlState?.get() || {}, true, { fromRulesPage: true });
       } else {
@@ -925,8 +940,13 @@
         renderFrameworkMatrix(fwKey);
         return;
       }
-      const lim = countsOnly ? 1 : 100;
-      const res = await live.fetchJson(`/api/v1/governance/frameworks?framework=${encodeURIComponent(apiKey)}&limit=${lim}`);
+      const lim = countsOnly ? 1 : GOV_FW_PAGE_LIMIT;
+      const pageUrl = (offset) => `/api/v1/governance/frameworks?framework=${encodeURIComponent(apiKey)}&limit=${lim}${offset ? `&offset=${offset}` : ""}`;
+      const pageData = (r) => (r?.ok && r.data?.measurement_state === "measured" ? r.data.data : null);
+      const res = await live.fetchJson(pageUrl(0));
+      const first = pageData(res);
+      const offsets = countsOnly || !first ? [] : govFrameworkOffsets(govFrameworkTotal(first, apiKey) || 0, (first.controls || []).length);
+      const rest = await Promise.all(offsets.map((at) => live.fetchJson(pageUrl(at)).catch(() => null)));
       if (!isGovernanceLiveMode() || epoch !== governanceDataEpoch) return;
       if (countsOnly && loadedLiveFrameworks.has(fwKey)) return;
       if (!res || !res.ok || !res.data || res.data.measurement_state !== "measured" || !res.data.data) {
@@ -946,7 +966,8 @@
         if (activeRail === fwKey) renderFrameworkMatrix(fwKey);
         return;
       }
-      const d = res.data.data;
+      const merged = govMergeFrameworkPages([first, ...rest.map(pageData)], apiKey);
+      const d = merged.data;
       const c = d.counts || {};
       const setCnt = (id, v) => {
         const el = document.getElementById(id);
@@ -1171,7 +1192,7 @@
         const titleEn = String(ctrl.title || ctrl.title_ko || ctrl.control_id || "-");
         const domainKo = String(ctrl.area_ko || ctrl.area || "일반 기준");
         const domainEn = String(ctrl.area || ctrl.area_ko || "General");
-        const guidanceKo = String(ctrl.rationale_ko || `${domainKo} 통제 기준(${ctrl.control_id || ""})에 대한 실DB 평가 항목입니다.`);
+        const guidanceKo = String(ctrl.rationale_ko || `${domainKo} 영역의 통제 기준입니다. 기준 원문에 설명이 없어 공식 문서에서 조치 방법을 확인하세요.`);
         const guidanceEn = String(ctrl.rationale || guidanceKo);
         return {
           id: String(ctrl.control_id || ctrl.id || "-"),
@@ -1243,6 +1264,8 @@
         csaSummary: csaSum,
         summaryText,
         emptyMessage: "해당 프레임워크에 수집된 통제 기준이 없습니다.",
+        availableTotal: merged.total,
+        partial: !countsOnly && !merged.complete,
         items: mappedItems
       };
       if (!countsOnly) {
