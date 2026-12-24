@@ -2716,6 +2716,15 @@ if [[ "$_RG_FRESHLY_CREATED" -eq 0 ]]; then
             _IMAGES_OK=0
             STAGE_DRIFT_REASON="missing image fdai-release-hub:${IMAGE_TAG} in ACR"
           fi
+          if [[ "$_IMAGES_OK" -eq 1 && "$BUILD_FROM_SOURCE" -eq 0 && ( "$DATABASE_MODE" == "self-hosted" || "$NETWORK_MODE" != "public" ) ]]; then
+            if ! acr_has_tag "fdai-pg-migrator" "$IMAGE_TAG"; then
+              _IMAGES_OK=0
+              STAGE_DRIFT_REASON="missing image fdai-pg-migrator:${IMAGE_TAG} in ACR"
+            elif [[ "$DATABASE_MODE" == "self-hosted" ]] && ! acr_has_tag "fdai-pgvector" "pg16"; then
+              _IMAGES_OK=0
+              STAGE_DRIFT_REASON="missing image fdai-pgvector:pg16 in ACR"
+            fi
+          fi
         else
           STAGE_DRIFT_REASON="one or more core/operator/console images missing for tag '${IMAGE_TAG}'"
         fi
@@ -3197,7 +3206,11 @@ if [[ -n "$SOURCE_REGISTRY" ]]; then
         agent_dg="$(printf '%s' "$RH_SELECTED_JSON" | jq -r '
           ((.manifest | fromjson?) // {}) as $m
           | (
-              ($m.images[]? | select(.component == "lifecycle-agent") | (.image_digest // .digest // empty))
+              (if ($m.images | type) == "array" then
+                 ($m.images[]? | select(type == "object" and .component == "lifecycle-agent") | (.image_digest // .digest // empty))
+               elif ($m.images | type) == "object" then
+                 ($m.images["lifecycle-agent"] | if type == "string" then . else (.image_digest // .digest // empty) end)
+               else empty end)
               // ($m.workloads["lifecycle-agent"] | if type == "string" then . else (.image_digest // .digest // empty) end)
               // ($m.components["lifecycle-agent"] | if type == "string" then . else (.image_digest // .digest // empty) end)
             ) // empty
@@ -3240,7 +3253,13 @@ if [[ -n "$SOURCE_REGISTRY" ]]; then
       elif [[ -n "${RH_SELECTED_JSON:-}" ]]; then
         mig_dg="$(printf '%s' "$RH_SELECTED_JSON" | jq -r '
           ((.manifest | fromjson?) // {}) as $m
-          | (($m.images[]? | select(.component == "pg-migrator") | (.image_digest // .digest // empty))) // empty
+          | (
+              if ($m.images | type) == "array" then
+                ($m.images[]? | select(type == "object" and .component == "pg-migrator") | (.image_digest // .digest // empty))
+              elif ($m.images | type) == "object" then
+                ($m.images["pg-migrator"] | if type == "string" then . else (.image_digest // .digest // empty) end)
+              else empty end
+            ) // empty
         ' 2>/dev/null | head -n 1 || true)"
       fi
       [[ "$mig_dg" =~ ^sha256:[0-9a-f]{64}$ ]] && mig_selector="@${mig_dg}"
@@ -4291,6 +4310,10 @@ fi
 run_public_managed_pg_migration() {
   if [[ "$DEFER_PUBLIC_PG_MIGRATION" != "1" || -z "$PUBLIC_PG_PW" ]]; then
     return 0
+  fi
+  if ! command -v psql >/dev/null 2>&1; then
+    echo "ERROR: Local 'psql' client is required for public Managed PostgreSQL migrations (install postgresql-client or use --network-mode private-backends to run migrations via VNet ACA Job without local psql)." >&2
+    exit 1
   fi
   MY_IP=""
   local _ip_url _cand_ip
@@ -5565,6 +5588,10 @@ MIG_DOCKER_EOF
     unset PG_PW
   elif [[ "$DEFER_PRIVATE_PG_MIGRATION" == "1" ]]; then
     if [[ "$PREBUILT_MIGRATOR_AVAILABLE" != "1" ]]; then
+      if ! command -v docker >/dev/null 2>&1; then
+        echo "ERROR: Prebuilt migrator image 'fdai-pg-migrator:${IMAGE_TAG}' was not available in '${SOURCE_REGISTRY:-$ACR_NAME}' and local 'docker' is not installed. Select a Release Hub version with published prebuilt migrator images." >&2
+        exit 1
+      fi
       MIG_WORK="$(mktemp -d /tmp/fdai-pg-migrator-XXXXXX)"
       TEMP_FILES+=("$MIG_WORK")
       build_migration_sql > "$MIG_WORK/migrations.sql"
@@ -5989,8 +6016,6 @@ MIG_PRIV_DOCKER_EOF
     HOME=/tmp
     XDG_CONFIG_HOME=/tmp/.config
     XDG_CACHE_HOME=/tmp/.cache
-    CHROME_BIN=/usr/bin/chromium
-    FDAI_CHROMIUM_BIN=/usr/bin/chromium
     FDAI_SITE_CAPTURE_DIR=/tmp/fdai-site-login-captures
     "FDAI_OPERATOR_URL=${OPERATOR_INTERNAL_TLS_URL}"
     "FDAI_CORE_URL=${CORE_INTERNAL_TLS_URL}"
@@ -7178,8 +7203,6 @@ render_and_apply_aks_deployment \
   HOME=/tmp \
   XDG_CONFIG_HOME=/tmp/.config \
   XDG_CACHE_HOME=/tmp/.cache \
-  CHROME_BIN=/usr/bin/chromium \
-  FDAI_CHROMIUM_BIN=/usr/bin/chromium \
   FDAI_SITE_CAPTURE_DIR=/tmp/fdai-site-login-captures \
   FDAI_OPERATOR_URL="http://fdai-operator-service.${K8S_NAMESPACE}.svc.cluster.local:8010" \
   FDAI_CORE_URL="http://fdai-core-control-plane.${K8S_NAMESPACE}.svc.cluster.local:8014" \

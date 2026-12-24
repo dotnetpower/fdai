@@ -243,4 +243,25 @@ grep -q "has no prebuilt OCI container registry" "$SD/deploy-console-azure.sh" \
 grep -q "Source build requires a full FDAI repository checkout" "$SD/deploy-console-azure.sh" \
   || fail "deploy-console-azure.sh must guard missing Cargo.toml/cargo before invoking cargo build"
 
+# ---------------------------------------------------------------------------
+echo "[test] 11. deploy-console-azure.sh 8-stage hardening (partial-resume migrator check, docker/psql guards, v2 manifest digest parsing, CHROME_BIN)"
+grep -q 'missing image fdai-pg-migrator:${IMAGE_TAG} in ACR' "$SD/deploy-console-azure.sh" \
+  || fail "acr_images skip check must require fdai-pg-migrator before skipping"
+grep -q 'missing image fdai-pgvector:pg16 in ACR' "$SD/deploy-console-azure.sh" \
+  || fail "acr_images skip check must require fdai-pgvector:pg16 in self-hosted mode"
+[[ "$(grep -c "Prebuilt migrator image 'fdai-pg-migrator:" "$SD/deploy-console-azure.sh")" -ge 2 ]] \
+  || fail "both self-hosted and private-managed ACA migrator fallback paths must guard missing local docker"
+grep -q "Local 'psql' client is required for public Managed PostgreSQL migrations" "$SD/deploy-console-azure.sh" \
+  || fail "run_public_managed_pg_migration must fail fast when psql is missing"
+[[ "$(grep -c 'CHROME_BIN=/usr/bin/chromium' "$SD/deploy-console-azure.sh")" -eq 1 ]] \
+  || fail "ACA/AKS runtime env must not override prebuilt image CHROME_BIN (only source-build Dockerfile.stack may set /usr/bin/chromium)"
+# Verify v2 object manifest parsing for pg-migrator and lifecycle-agent digests
+_v2_rel='{"manifest":"{\"images\":{\"pg-migrator\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"lifecycle-agent\":{\"image_digest\":\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"}}}"}'
+_v2_mig="$(printf '%s' "$_v2_rel" | jq -r '((.manifest | fromjson?) // {}) as $m | (if ($m.images | type) == "array" then ($m.images[]? | select(type == "object" and .component == "pg-migrator") | (.image_digest // .digest // empty)) elif ($m.images | type) == "object" then ($m.images["pg-migrator"] | if type == "string" then . else (.image_digest // .digest // empty) end) else empty end) // empty')"
+[[ "$_v2_mig" == "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" ]] \
+  || fail "v2 object manifest pg-migrator digest parse failed: $_v2_mig"
+_v2_agent="$(printf '%s' "$_v2_rel" | jq -r '((.manifest | fromjson?) // {}) as $m | (if ($m.images | type) == "array" then ($m.images[]? | select(type == "object" and .component == "lifecycle-agent") | (.image_digest // .digest // empty)) elif ($m.images | type) == "object" then ($m.images["lifecycle-agent"] | if type == "string" then . else (.image_digest // .digest // empty) end) else empty end) // empty')"
+[[ "$_v2_agent" == "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" ]] \
+  || fail "v2 object manifest lifecycle-agent digest parse failed: $_v2_agent"
+
 echo "[test] PASS: all lib/az-common, deploy hardening, verify-azure-context, and infra-down checks passed."
