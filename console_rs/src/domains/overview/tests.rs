@@ -1284,3 +1284,18 @@ fn overview_repo_resource_icons_match_all_azure_types_and_exist_on_disk() {
     }
 }
 include!("overview_tests_tail.rs");
+
+#[test]
+fn unattributed_scope_is_not_a_subscription() {
+    use crate::repos::overview::{is_unattributed_subscription_key, subscription_scope_hash};
+
+    // The observer stores tenant-level role definitions under this literal scope id.
+    assert_eq!(subscription_scope_hash("unknown"), "scope-b23a6a8439c0dde5");
+    assert!(is_unattributed_subscription_key("scope-b23a6a8439c0dde5"));
+    assert!(is_unattributed_subscription_key("unknown"));
+
+    let real = "00000000-0000-0000-0000-000000000001";
+    assert!(!is_unattributed_subscription_key(real));
+    let real_scope = subscription_scope_hash(real);
+    assert!(!is_unattributed_subscription_key(&real_scope));
+}

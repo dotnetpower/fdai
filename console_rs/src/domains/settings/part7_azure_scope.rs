@@ -11,6 +11,9 @@
 //! Azure CLI session; when that source is absent the response is a typed unavailable state and
 //! never a synthesized list.
 
+use super::part7b_azure_subscription_listing::{
+    list_cli_subscriptions, merge_arm_and_cli_subscriptions,
+};
 use super::*;
 use futures_util::stream::{FuturesUnordered, StreamExt};
 use serde::Serialize;
@@ -588,7 +591,7 @@ async fn run_az_json(args: &[&str], limit: Duration) -> Result<Value, &'static s
 }
 
 /// Runs one bounded read-only `az ... -o json` listing and returns its JSON array.
-async fn run_az_list(args: &[&str]) -> Result<Vec<Value>, &'static str> {
+pub(super) async fn run_az_list(args: &[&str]) -> Result<Vec<Value>, &'static str> {
     match run_az_json(args, AZ_LIST_TIMEOUT).await? {
         Value::Array(rows) => Ok(rows),
         _ => Err("azure_cli_output_invalid"),
@@ -1208,33 +1211,21 @@ async fn lookup_subscription_roles_via_arm(
 async fn fetch_subscriptions_via_arm() -> Result<Vec<Value>, String> {
     let adapter =
         shared_arm_scope_adapter().ok_or_else(|| String::from("arm_adapter_unavailable"))?;
-    let (bearer_res, cli_rows_res) = tokio::join!(
-        acquire_scope_arm_bearer(adapter),
-        run_az_list(&["account", "list", "--only-show-errors", "-o", "json"]),
-    );
+    let (bearer_res, cli_rows_res) =
+        tokio::join!(acquire_scope_arm_bearer(adapter), list_cli_subscriptions());
     let bearer = bearer_res?;
-    let rows: Vec<Value> = if let Ok(cli_rows) = cli_rows_res {
-        if !cli_rows.is_empty() {
-            cli_rows
-        } else {
-            adapter
-                .arm_get_paginated_with_bearer("/subscriptions?api-version=2022-12-01", &bearer, 5)
-                .await?
-                .iter()
-                .filter_map(normalize_arm_subscription_row)
-                .collect()
-        }
-    } else {
-        adapter
-            .arm_get_paginated_with_bearer("/subscriptions?api-version=2022-12-01", &bearer, 5)
-            .await?
-            .iter()
-            .filter_map(normalize_arm_subscription_row)
-            .collect()
+    let token_tid = extract_jwt_claim(&bearer, "tid");
+    let cli_rows = cli_rows_res.unwrap_or_default();
+    let rows = match adapter
+        .arm_get_paginated_with_bearer("/subscriptions?api-version=2022-12-01", &bearer, 5)
+        .await
+    {
+        Ok(arm_rows) => merge_arm_and_cli_subscriptions(&arm_rows, cli_rows, token_tid.as_deref()),
+        Err(_) if !cli_rows.is_empty() => cli_rows,
+        Err(reason) => return Err(reason),
     };
     let unranked = project_subscriptions(&rows, &BTreeMap::new());
     let enabled_ids = enabled_subscription_ids(&unranked);
-    let token_tid = extract_jwt_claim(&bearer, "tid");
     let sub_tenants: BTreeMap<String, String> = rows
         .iter()
         .filter_map(|r| {
@@ -1333,7 +1324,7 @@ pub(super) async fn api_settings_azure_scope_subscriptions(
         return settings_json_response(StatusCode::OK, payload);
     }
 
-    match run_az_list(&["account", "list", "--only-show-errors", "-o", "json"]).await {
+    match list_cli_subscriptions().await {
         Ok(rows) => {
             let unranked = project_subscriptions(&rows, &BTreeMap::new());
             let roles = lookup_subscription_roles(&enabled_subscription_ids(&unranked)).await;

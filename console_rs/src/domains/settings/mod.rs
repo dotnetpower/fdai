@@ -144,6 +144,7 @@ use part5c_teams_setup::{
     TeamsBotProvisionPlanRequest, TeamsConfigRequest, TeamsParseLinkRequest, TeamsSendTestRequest,
 };
 mod part7_azure_scope;
+mod part7b_azure_subscription_listing;
 mod part8_azure_scope_proxy;
 #[allow(unused_imports)]
 use part7_azure_scope::{

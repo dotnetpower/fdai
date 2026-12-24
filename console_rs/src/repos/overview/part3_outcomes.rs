@@ -1496,7 +1496,10 @@ pub async fn fetch_cost_governance(db: &DbHandle, surface: &str, budget: &str) -
             let res_cnt = cell_i64(row, 1).unwrap_or(0);
             let disp_name = cell_str(row, 2);
             let trimmed = sub_key.trim();
-            if trimmed.is_empty() || !seen_budget_subs.insert(trimmed.to_ascii_lowercase()) {
+            if trimmed.is_empty()
+                || is_unattributed_subscription_key(trimmed)
+                || !seen_budget_subs.insert(trimmed.to_ascii_lowercase())
+            {
                 continue;
             }
             let short_id: String = trimmed.chars().take(12).collect();
