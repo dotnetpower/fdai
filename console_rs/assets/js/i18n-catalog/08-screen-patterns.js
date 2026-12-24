@@ -13,9 +13,17 @@
   const day = (mo, d) => `${MONTHS[Number(mo) - 1]} ${Number(d)}`;
   const UNITS = { 초: "s", 분: "m", 시간: "h", 일: "d" };
   const SPAN = { 초: "second", 분: "minute", 시간: "hour", 일: "day" };
+  /** A resource name with its kind: `web-01(가상 머신 (VM))`. The kind may hold brackets of its own. */
+  const named = (s) => {
+    const m = /^([^\s(]+)\s?\((.+)\)$/.exec(s);
+    return m ? `${m[1]} (${tr(m[2])})` : tr(s);
+  };
   const list = (s) => s.split(" · ").map(tr).join(", ");
   /** Resource kinds that follow a resource name, as in `web-01 가상 머신 (VM)`. */
   const TARGET_KIND = /^(?:서브넷|가상 머신 \(VM\)|구독 범위.*|스토리지 계정|리소스 그룹|네트워크 보안 그룹 \(NSG\)|리소스|운영 대상)$/;
+  /** Why a collector is not ready, followed by the role it needs. */
+  const READINESS = new Set(["수집 기록이 아직 없습니다", "일부 항목만 수집했습니다", "수집기가 정상이 아닙니다", "조회에 실패했습니다", "수집기가 문제를 알렸습니다",
+    "인벤토리가 정상이 아니어서 확인하지 못했습니다", "구독 접근 권한이 사라져 마지막 수집 값을 유지합니다", "작업 영역이 공용 쿼리를 차단합니다. 비공개 연결이 필요합니다"]);
   const N = "([\\d,]+)";
   const re = (src) => new RegExp(`^${src.replace(/#/g, N)}$`);
 
@@ -40,6 +48,16 @@
     [/^발생 (.+)$/, (_, t) => `started ${tr(t)}`],
     [/^(\d+)분$/, (_, n) => `${n} min`],
     [/^\+(\d+)분$/, (_, n) => `+${n} min`],
+
+    // Governance: why a control or an advisory got its state
+    [/^구독 내 대상 리소스 ([\d,]+)건은 확인되었으나, 이 기준의 세부 설정·운영 이력 속성이 아직 자동 수집되지 않아 추가 관측 또는 담당자 확인이 필요합니다\.$/,
+      (_, n) => `${count(n, "target resource")} found in the subscription, but the settings and history this control needs are not collected yet. It needs more observation or confirmation by an owner.`],
+    [/^구독 내 가상 머신 ([\d,]+)대가 모두 (Linux|Windows) OS로 확인되(?:었고|어) (.+)$/, (_, n, os, rest) => (/해당 없음으로 분류했습니다\.$|해당하지 않습니다\.$/.test(rest)
+      ? `Not applicable: ${num(n) === 1 ? "the only VM" : `all ${n} VMs`} in the subscription ${num(n) === 1 ? "runs" : "run"} ${os}, and this vulnerability affects ${os === "Linux" ? "Windows" : "Linux"}.` : "")],
+    [/^실측 OS 확인으로 비대상 (Linux|Windows) VM ([\d,]+)대를 제외하고 영향 가능 후보 ([\d,]+)건을 선별했습니다\.$/, (_, os, n, c) => `Left out ${count(n, `${os} VM`)} by the measured OS. ${count(c, "possibly affected candidate")} left.`],
+    [/^구독 내 가상 머신 ([\d,]+)대 중 NVIDIA GPU VM\(Standard_NC\/ND\/NV\)이 없어 NVIDIA GPU 드라이버 취약점에 해당하지 않습니다\.$/, (_, n) => `Not applicable: none of the ${count(n, "VM")} in the subscription is an NVIDIA GPU VM (Standard_NC/ND/NV).`],
+    [/^구독 내 NVIDIA GPU 워크로드 ([\d,]+)건이 식별되어 게스트 GPU 드라이버 버전 확인 대상입니다\.$/, (_, n) => `${count(n, "NVIDIA GPU workload")} found in the subscription. The GPU driver version in the guest must be checked.`],
+    [/^현재 구독의 실측 리소스 인벤토리에 NVIDIA GPU VM 또는 GPU 노드 풀이 없어 해당 없음으로 분류했습니다\.$/, () => "Not applicable: the measured inventory has no NVIDIA GPU VM or GPU node pool."],
 
     // Counts used on many screens
     [re("#개 리소스"), (_, n) => count(n, "resource")],
@@ -221,6 +239,8 @@
     [/^상관 작업 ([\d,]+)단계$/, (_, n) => `${count(n, "linked step")}`],
     [/^([A-Z][a-z]+) (\d+)단계 JSON 인스펙터$/, (_, who, n) => `${who} step ${n} JSON inspector`],
     [/^([A-Z][a-z]+) 에이전트가 (.+) 대상으로 '(.+)' 작업을 처리했습니다 \((.+)\)\.$/, (_, who, tgt, act, res) => `${who} handled '${tr(act)}' on ${tr(tgt)} (${tr(res)}).`],
+    [/^(게스트 로그|비용|복구 검증|리소스 상태|서비스 상태|네트워크 구성) 정기 점검( 완료)?(?: \(상태: (.+?) · 수집: (.+?)\))?( \(×\d+\))?$/,
+      (_, what, done, a, b, x) => `Regular check${done ? " completed" : ""}: ${tr(what).toLowerCase()}${a ? ` (state: ${tr(a)}, collection: ${tr(b).toLowerCase()})` : ""}${x || ""}`],
     [/^운영 로그 정기 점검 완료 \(상태: (.+?) · 수집: (.+?)\)( \(×\d+\))?$/, (_, a, b, x) => `Regular operations log check completed (state: ${tr(a)}, collection: ${tr(b)})${x || ""}`],
     [/^자산 목록 정기 동기화 완료 \(([\d,]+)건\)$/, (_, n) => `Regular asset list sync completed (${items(n)})`],
     [/^성능 지표 정기 수집 완료 \(대상 ([\d,]+)\/([\d,]+)건 응답\)$/, (_, a, b) => `Regular performance metric collection completed (${a}/${b} targets answered)`],
@@ -233,6 +253,7 @@
     [/^변경 ([\d,]+)건$/, (_, n) => count(n, "change")],
     [/^전체 ([\d.]+%)$/, (_, p) => `${p} of all`],
     [/^최근 에이전트 실시간 알림 ([\d,]+)건$/, (_, n) => `Last ${count(n, "live agent alert")}`],
+    [/^(.+) · ((?:[A-Z][A-Za-z.]*)(?: [A-Z][A-Za-z]*)*)$/, (_, why, role) => (READINESS.has(why) ? `${tr(why)}, ${role}` : "")],
     [/^누적 관측 ([\d,]+)건$/, (_, n) => `${n} observed in total`],
     [/^([\d,]+)건 \(대기\)$/, (_, n) => `${n} (waiting)`],
     [/^(ARM 고속|ARG 심층) #(\d+)$/, (_, lane, n) => `${lane === "ARM 고속" ? "ARM fast" : "ARG deep"} #${n}`],
@@ -240,6 +261,15 @@
     [/^([일월화수목금토]) (\d+\/\d+) (\d+)시 구간 \(KST\): (?!운영 이력 실측)(.+)$/, (_, w, d, h, rest) => `${DAYS[w]} ${d} ${h}:00 range (KST): ${tr(rest)}`],
 
     // Evidence
+    [/^(.+?) 기록 ([\d,]+)건이 규칙 기반으로 점검되었습니다\.$/, (_, what, n) => (what === "정책·위험 평가" ? `${count(n, "policy or risk record")} ${num(n) === 1 ? "was" : "were"} checked by rules.` : "")],
+    [/^대상 리소스 미지정 상태의 '(.+)' 이벤트가 무결성 체인에 봉인되었습니다\.$/, (_, act) => `No target resource given. '${tr(act)}' was added to the hash chain.`],
+    [/^대상 리소스 미지정 상태의 (.+) 실행 전 운영자 확인을 요청했습니다\.$/, (_, act) => `No target resource given. Asked an operator to confirm before '${tr(act)}' runs.`],
+    [/^(.+) 대상 '(.+)' 조치를 감시 전용으로 기록했습니다\. 실제로 실행하지 않았습니다\.$/, (_, tgt, act) => `Recorded '${tr(act)}' for ${tr(tgt)} in Shadow only. Nothing was executed.`],
+    [/^(.+): (.+) \(실행 안 함\)$/, (_, what, act) => `${tr(what)}: ${tr(act)} (not executed)`],
+    [/^(정책 기준 위반|구성 변경 이탈 감지): (.+)$/, (_, w, what) => `${w === "정책 기준 위반" ? "Policy violated" : "Configuration drift found"}: ${tr(what)}`],
+    [/^매일 (\d+:\d+)$/, (_, t) => `Daily ${t}`],
+    [/^매월 (\d+)일 (\d+:\d+)$/, (_, d, t) => `Monthly on day ${d}, ${t}`],
+    [/^매주 ([월화수목금토일])(?:요일)? (\d+:\d+)$/, (_, w, t) => `Weekly on ${DAYS[w]}, ${t}`],
     [/^운영 이력 필터 적용 결과 ([\d,]+)건$/, (_, n) => `Audit filter: ${count(n, "record")}`],
     [/^(관측 · 감시|승인 · 차단|실행 · 복구) ([\d.]+%)$/, (_, w, p) => `${{ "관측 · 감시": "Observed", "승인 · 차단": "Approval or blocked", "실행 · 복구": "Executed or recovered" }[w]} ${p}`],
     [/^적용 필터 \((\d+)\):$/, (_, n) => `Filters (${n}):`],
@@ -320,7 +350,7 @@
     [/^- 대상\((.+)\): 설정 기준선 이탈 감지 이력$/, (_, what) => `- Target (${what}): configuration drift was found before`],
     [/^스토리지 계정\((\d+)건\) NFS 자동 제외 후 HTTPS 전용 전송 일괄 활성화$/, (_, n) => `Turn on HTTPS-only transfer for ${count(n, "storage account")}, leaving out NFS automatically`],
     [/^(.+)의 '(.+)' 설정 기준 평가 결과는 '(.+)'입니다 \(사유: (.+)\)\. 조회 전용이며 자동 덮어쓰기를 수행하지 않습니다\.$/,
-      (_, what, rule, res, why) => `${tr(what.replace(/^(\S+?…?)\((.+)\)$/, "$1 ($2)"))}: the baseline '${tr(rule)}' gives '${tr(res)}' (reason: ${tr(why)}). Read-only, nothing is overwritten.`],
+      (_, what, rule, res, why) => `${named(what)}: the baseline '${tr(rule)}' gives '${tr(res)}' (reason: ${tr(why)}). Read-only, nothing is overwritten.`],
     [/^필수 태그 (\S+) 없음$/, (_, t) => `Required tag ${t} is missing`],
     [/^\[(규칙|분석기)\] (.+) · (\S+)$/, (_, w, name, id) => `[${w === "규칙" ? "Rule" : "Analyzer"}] ${tr(name)}, ${id}`],
     [/^\+ (?:현재 상태: )?기준선 정합화 완료 · 정기 드리프트 감시 유지$/, () => "+ Now: matches the baseline, regular drift checks continue"],
@@ -410,6 +440,7 @@
     [/^일괄 재측정 완료 \((.+)\) · (\S+) KST$/, (_, what, t) => `All measured again (${list(what)}) at ${t} KST`],
     [/^미측정 \(([\d,]+)개 서비스 미연결\)$/, (_, n) => `not measured (${count(n, "service")} not connected)`],
     [/^주소 미설정 ([\d,]+)개$/, (_, n) => `${count(n, "address", "addresses")} not set`],
+    [/^\[FDAI\] (.+?) 관측 알림 미리보기 \((.+)\)$/, (_, name, env) => `[FDAI] ${tr(name)} observation alert preview (${tr(env)})`],
     [/^마지막 검증: (.+)$/, (_, t) => `Last checked: ${tr(t)}`],
     [/^활성 (\d+) \/ (\d+)$/, (_, a, b) => `${a} of ${b} active`],
     [/^수신자 (\S+@\S+)$/, (_, who) => `To ${who}`],

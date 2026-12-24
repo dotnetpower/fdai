@@ -18,6 +18,7 @@
   }
 
   function t(ko, en) {
+    if (window.fdaiV1I18n?.t) return window.fdaiV1I18n.t(ko, en);
     return isEn() ? en : ko;
   }
 

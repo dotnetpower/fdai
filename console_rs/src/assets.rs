@@ -55,6 +55,10 @@ pub const I18N_CATALOG_JS: &str = concat!(
     include_str!("../assets/js/i18n-catalog/06-screen-text-ops-governance-settings.js"),
     include_str!("../assets/js/i18n-catalog/07-screen-text-integrations.js"),
     include_str!("../assets/js/i18n-catalog/08-screen-patterns.js"),
+    include_str!("../assets/js/i18n-catalog/09-screen-text-other-states.js"),
+    include_str!("../assets/js/i18n-catalog/10-screen-text-settings-states.js"),
+    include_str!("../assets/js/i18n-catalog/11-screen-text-labels-and-server-text.js"),
+    include_str!("../assets/js/i18n-catalog/12-screen-patterns-states.js"),
 );
 pub const I18N_JS: &str = concat!(
     include_str!("../assets/js/i18n/01-exact-dictionary.js"),

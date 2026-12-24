@@ -46,14 +46,19 @@ const CASES = {
     ["workers (서브넷)에서 'Secure transfer 미준수' 항목이 탐지되었습니다. (영향 대상 13건 · Azure Policy 정책 점검 (e71308d3…))", "Found on workers (subnet): 'Not met: Secure transfer' (13 affected targets, Azure Policy check (e71308d3…))"],
     ["+ 컨테이너 반복 재시작 급증 기준 → 5 (관찰 전용 검토 초안)", /^\+ .+ → 5 \(draft to review, observe only\)$/],
     ["사유: 기록 없음", "Reason: No records"],
+    ["kv-a(키 자격 증명 모음 (Key Vault))의 'Key Vault baseline' 설정 기준 평가 결과는 '보안 기준 이탈'입니다 (사유: 기록 없음). 조회 전용이며 자동 덮어쓰기를 수행하지 않습니다.", /^kv-a \(Key Vault\): the baseline .+ Read-only, nothing is overwritten\.$/],
   ],
   agents: [
+    ["네트워크 구성 정기 점검 완료 (상태: partial · 수집: 부분 수집)", "Regular check completed: network configuration (state: partial, collection: partly collected)"],
+    ["게스트 로그 정기 점검", "Regular check: guest logs"],
     ["정기 점검 일괄 완료 (운영 로그 · 활동 기록 외 2종)", /^Regular checks completed \(.+ and 2 more\)$/],
     ["Forseti 에이전트 아이콘", "Forseti agent icon"],
     ["관찰 전용 (리소스 미변경) · 상관 작업 40단계", "Observe only (no resource changed), 40 linked steps"],
   ],
   evidence: [
     ["운영 이력 #12 → #11 체인 연결 일치 · 누락 0건", "History #12 → #11: chain link matches, 0 missing"],
+    ["정책·위험 평가 기록 1건이 규칙 기반으로 점검되었습니다.", "1 policy or risk record was checked by rules."],
+    ["대상 리소스 미지정 상태의 '워크로드 재시작' 이벤트가 무결성 체인에 봉인되었습니다.", /^No target resource given\. .+ was added to the hash chain\.$/],
     ["표시 3 / 로드 50건 · 행 클릭 시 상세 근거", "Showing 3 of 50 loaded, click a row for the evidence"],
   ],
   governance: [
@@ -63,6 +68,7 @@ const CASES = {
   settings: [
     ["미측정 (2개 서비스 미연결)", "not measured (2 services not connected)"],
     ["마지막 검증: 확인 중", "Last checked: checking"],
+    ["조회에 실패했습니다 · Monitoring Reader", "The query failed, Monitoring Reader"],
   ],
 };
 
@@ -85,6 +91,22 @@ test("a value that was not measured never becomes a number or a certain statemen
   assert.match(out, /no data collected/);
 });
 
+test("live states with values are whole English sentences", () => {
+  const i18n = loadEngine("operations");
+  for (const [ko, en] of [
+    ["정책·보안 일괄 점검 · 1개 리소스 (위반 1 · 신규 +1/해소 -0)", "Policy and security batch check, 1 resource (1 violation, +1 new, -0 resolved)"],
+    ["정기 정책 점검 · 5개 리소스 점검 결과: 준수 0건 · 위반 1건 (신규 +1, 해소 -0) · 추가 확인 필요 4건",
+      "Regular policy check, 5 resources checked: 0 compliant, 1 violation (+1 new, -0 resolved), 4 need more checks"],
+    ["PostgreSQL 유연한 서버(db-a 외 2대) 영역 중복 고가용성(HA) 일괄 활성화", "PostgreSQL flexible server (db-a and 2 more): turn on zone-redundant high availability (HA)"],
+    ["A3 · DB 가용성 변경 (유지보수 창 권장)", "A3, change DB availability (maintenance window recommended)"],
+    ["- complianceState = NonCompliant (3 VMs · Azure Backup 미등록)", "- complianceState = NonCompliant (3 VMs, not in Azure Backup)"],
+    ["규칙 위반(1개 대상 (db-a) · Key Vault baseline)이 확인되었으며 Dry-Run · az CLI · Terraform 실행 가이드가 준비되었습니다. 조치 후 '상태 재검증'으로 해소를 확인하세요.",
+      "Rule violation confirmed (1 target: db-a, Key Vault baseline). The dry run, az CLI and Terraform fix is ready. Apply it. Then confirm with 'Re-verify status'."],
+    ["정상·억제율 미측정", "Normal or suppressed: not measured"],
+    ["복원력 높음 장애", "Resilience incident, high"],
+  ]) assert.equal(i18n.translate(ko), en);
+});
+
 test("before the English catalog has loaded, a script gets the Korean sentence and not half of it", () => {
   const ko = "35.3% · 활성 33건 · 추정 연 $32,059";
   assert.equal(loadEngine("overview", { catalog: false }).translate(ko), ko);
@@ -98,8 +120,20 @@ test("rules registered first win over the broad page rules", () => {
   assert.equal(i18n.translate("시험 문장 셋"), "broad");
 });
 
+test("text a screen painted in Korean gets the same English the screen would write itself", () => {
+  const i18n = loadEngine("settings");
+  assert.equal(i18n.translate("시험용 문구 가나다"), "시험용 문구 가나다");
+  assert.equal(i18n.t("시험용 문구 가나다", "Text for a test"), "시험용 문구 가나다");
+  assert.equal(i18n.translate("시험용 문구 가나다"), "Text for a test");
+  // The catalogs stay first, so a script cannot change the wording of a shared label.
+  assert.equal(i18n.translate("준비됨"), "Ready");
+  i18n.t("준비됨", "Something else");
+  assert.equal(i18n.translate("준비됨"), "Ready");
+});
+
 test("the screen catalogs hold English only, in ASCII punctuation, with no key twice", () => {
-  for (const name of ["05-screen-text-overview-agents-evidence", "06-screen-text-ops-governance-settings", "07-screen-text-integrations"]) {
+  for (const name of ["05-screen-text-overview-agents-evidence", "06-screen-text-ops-governance-settings", "07-screen-text-integrations", "09-screen-text-other-states", "10-screen-text-settings-states",
+    "11-screen-text-labels-and-server-text"]) {
     const source = fs.readFileSync(path.join(ROOT, `assets/js/i18n-catalog/${name}.js`), "utf8");
     const window = { __FDAI_I18N_CATALOG__: {} };
     vm.runInNewContext(source, { window, Object });

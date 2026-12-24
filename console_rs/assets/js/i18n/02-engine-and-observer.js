@@ -614,6 +614,10 @@
   const DOMAIN_CATALOG_MAP = new Map();
   const DOMAIN_RULES = [];
 
+  // Korean and English of one text, as a screen script gave them to t() (bounded).
+  const PAIR_MAP = new Map();
+  const MAX_PAIRS = 4000;
+
   // Cache for translated strings (bounded to avoid unbounded memory growth).
   const TRANSLATION_CACHE = new Map();
   const MAX_CACHE_ENTRIES = 12000;
@@ -634,7 +638,7 @@
     if (ext && Object.prototype.hasOwnProperty.call(ext, norm)) {
       return ext[norm];
     }
-    return EXACT_MAP.get(norm);
+    return EXACT_MAP.has(norm) ? EXACT_MAP.get(norm) : PAIR_MAP.get(norm);
   }
 
   function preserveEdgeSpace(orig, translated) {
@@ -1106,6 +1110,8 @@
         if (currentLang === "en" && document.body) {
           applyLocale("en", document);
           window.dispatchEvent(new Event("fdai:i18n-ready"));
+          // Charts painted before the catalog came still show Korean labels; they repaint on resize.
+          window.requestAnimationFrame(() => window.dispatchEvent(new Event("resize")));
         }
         resolve(true);
       };
@@ -1174,8 +1180,22 @@
     return !window.__FDAI_I18N_CATALOG__ && KO_RE.test(out) ? String(raw ?? "") : out;
   }
 
+  // A screen that is painted in Korean is not painted again when English is chosen. Its own English
+  // text is kept here, so the observer shows the same words as a screen painted in English.
+  function rememberPair(koText, en) {
+    if (typeof en !== "string" || en.length === 0) return;
+    const norm = String(koText ?? "").replace(/\s+/g, " ").trim();
+    if (!KO_RE.test(norm) || KO_RE.test(en) || PAIR_MAP.get(norm) === en) return;
+    if (PAIR_MAP.size >= MAX_PAIRS) PAIR_MAP.delete(PAIR_MAP.keys().next().value);
+    PAIR_MAP.set(norm, en);
+    TRANSLATION_CACHE.delete(norm);
+  }
+
   function t(koText, enOverride) {
-    if (currentLang !== "en") return String(koText ?? "");
+    if (currentLang !== "en") {
+      rememberPair(koText, enOverride);
+      return String(koText ?? "");
+    }
     if (typeof enOverride === "string" && enOverride.length > 0) return enOverride;
     return translateWhole(koText);
   }

@@ -1214,6 +1214,8 @@
     byId("slAzScopeDisconnectCancelBtn")?.addEventListener("click", cancelDisconnect);
     byId("slAzScopeDisconnectConfirmBtn")?.addEventListener("click", disconnect);
     window.addEventListener("fdai:locale-change", onLocaleChange);
+    // This script can run before the language engine on a load that starts in English.
+    window.addEventListener("fdai:i18n-ready", onLocaleChange);
     byId("slAzScopeCloseBtn")?.addEventListener("click", closeDialog);
     byId("slAzScopeCancelBtn")?.addEventListener("click", closeDialog);
     byId("slAzScopeBackBtn")?.addEventListener("click", () => {

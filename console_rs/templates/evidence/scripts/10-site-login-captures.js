@@ -8,6 +8,7 @@
   }
 
   function tSite(ko, en) {
+    if (window.fdaiV1I18n && window.fdaiV1I18n.t) return window.fdaiV1I18n.t(ko, en);
     return isEnLocale() ? en : ko;
   }
 
