@@ -32,9 +32,9 @@ process health probe alone is not a fence at the write boundary.
 requires two slots but does not supply a working handoff controller.
 [The lifecycle agent](../../../lifecycle_rs/agent/src/reconciler.rs) already retains
 prepared/applying/recovery state; its workload rollback is not component self-replacement.
-[Hub migrations](../../../lifecycle_rs/hub/src/migrated/migrations.rs) enforce schema
-compatibility, while [the Hub store](../../../lifecycle_rs/hub/src/migrated/store.rs)
-retains Plan and configuration trust. These are inputs to the future controller, not proof of it.
+[Hub store](../../../lifecycle_rs/hub/src/hub_store.rs) and
+[Hub state](../../../lifecycle_rs/hub/src/hub_state.rs) retain schema state,
+Plans, and configuration trust. These are inputs to the future controller, not proof of it.
 
 No infrastructure-agent or Target-Hub self-upgrade result is inferred from workload-apply tests.
 
