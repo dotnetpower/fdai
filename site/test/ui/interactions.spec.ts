@@ -37,7 +37,7 @@ for (const locale of ["en", "ko"] as const) {
     await summary.press("Enter");
     await expect(details.locator(".home-safeguards-content")).toBeHidden();
     await page.goto(`${prefix}sre/`);
-    const menu = page.locator("starlight-menu-button button");
+    const menu = page.locator("button[popovertarget=starlight__sidebar]");
     if (await menu.isVisible()) await menu.press("Enter");
     await page.locator(".fdai-focused-nav-back").press("Enter");
     await expect(page).toHaveURL(new RegExp(`/${prefix}get-started/?$`));
