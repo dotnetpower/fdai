@@ -3,7 +3,8 @@ import { agents, agentById, agentColor } from "../agents";
 import { localized, type AgentId, type CameraMode, type Locale, type Scenario } from "../model";
 import { DEFAULT_PLAYBACK_SPEED, formatTime, projectTimeline } from "../playback/timeline";
 import { t, type MessageKey } from "./i18n";
-import { icon } from "./icons";
+import { escapeHtml } from "./escape-html";
+import { iconSvg } from "./icons";
 import { FunctionInspector } from "./function-inspector";
 import { FlowPanel } from "./flow-panel";
 import { codeGraph, homeAgent, functionById, pythonFunctions, serviceFor, sourceServices } from "../source-graph";
@@ -55,14 +56,14 @@ export class VisualizerUI {
     root.innerHTML = `
       <a class="skip-link" href="#playback" data-copy="skip"></a>
       <header class="topbar">
-        <div class="brand"><img src="${logoUrl}" alt="FDAI"><span class="brand-divider"></span>
+        <div class="brand"><img src="${escapeHtml(logoUrl)}" alt="FDAI"><span class="brand-divider"></span>
           <div><span class="micro" data-copy="experiment"></span><strong data-copy="title"></strong></div>
         </div>
         <div class="provenance"><span class="demo-badge" data-copy="demo"></span><span data-copy="noExecution"></span></div>
         <nav class="top-actions" data-label="viewControls">
           <button id="language" class="text-button" aria-label="Language">EN / KO</button>
-          <button id="fullscreen" class="icon-button" data-title="fullscreen">${icon("fullscreen")}</button>
-          <button id="cinema" class="outline-button">${icon("cinema")}<span data-copy="cinema"></span></button>
+          <button id="fullscreen" class="icon-button" data-title="fullscreen">${iconSvg("fullscreen")}</button>
+          <button id="cinema" class="outline-button">${iconSvg("cinema")}<span data-copy="cinema"></span></button>
         </nav>
       </header>
       <main>
@@ -75,15 +76,15 @@ export class VisualizerUI {
           </div>
           <div class="scenario-picker">
             <label for="scenario" class="micro" data-copy="scenario"></label>
-            <select id="scenario">${scenarios.map((scenario) => `<option value="${scenario.id}">${localized(scenario.title, "en")}</option>`).join("")}</select>
+            <select id="scenario">${scenarios.map((scenario) => `<option value="${escapeHtml(scenario.id)}">${escapeHtml(localized(scenario.title, "en"))}</option>`).join("")}</select>
             <p id="scenario-description"></p>
           </div>
           <section class="roster" aria-labelledby="roster-heading">
             <div class="section-heading"><h2 id="roster-heading" class="micro" data-copy="agents"></h2><span>15</span></div>
             <div class="agent-grid">${agents.map((agent, index) => `
-              <button type="button" class="agent-chip" data-agent="${agent.id}" style="--agent-color:${agentColor(agent.id)}" aria-pressed="false">
+              <button type="button" class="agent-chip" data-agent="${escapeHtml(agent.id)}" style="--agent-color:${escapeHtml(agentColor(agent.id))}" aria-pressed="false">
                 <span class="agent-index">${String(index + 1).padStart(2, "0")}</span>
-                <span>${agent.id}</span><span class="activity-mark" aria-hidden="true"></span>
+                <span>${escapeHtml(agent.id)}</span><span class="activity-mark" aria-hidden="true"></span>
               </button>`).join("")}</div>
           </section>
         </aside>
@@ -98,8 +99,8 @@ export class VisualizerUI {
           <div class="section-heading"><h2 class="micro" data-copy="inspect"></h2><span class="tiny-index">01 / 15</span></div>
           <div id="agent-detail"></div>
           <div class="inspector-actions">
-            <button id="focus" class="outline-button">${icon("focus")}<span data-copy="focus"></span></button>
-            <button id="clear" class="icon-button" data-title="clear">${icon("cross")}</button>
+            <button id="focus" class="outline-button">${iconSvg("focus")}<span data-copy="focus"></span></button>
+            <button id="clear" class="icon-button" data-title="clear">${iconSvg("cross")}</button>
           </div>
           <div id="source-browser"></div>
           <div id="topic-browser"></div>
@@ -115,8 +116,8 @@ export class VisualizerUI {
         <div class="playback-reveal"><div class="playback-clip">
         <footer id="playback" class="playback" tabindex="-1">
           <div class="transport">
-            <button id="play" class="play-button" data-title="pause">${icon("pause")}</button>
-            <button id="restart" class="icon-button" data-title="restart">${icon("restart")}</button>
+            <button id="play" class="play-button" data-title="pause">${iconSvg("pause")}</button>
+            <button id="restart" class="icon-button" data-title="restart">${iconSvg("restart")}</button>
             <span class="clock"><span id="time">00:00</span><span class="separator">/</span><span id="duration"></span></span>
           </div>
           <div class="timeline-container">
@@ -126,24 +127,24 @@ export class VisualizerUI {
             <div id="timeline-markers" aria-hidden="true"></div>
           </div>
           <div class="playback-options">
-            <button id="loop" class="icon-button" aria-pressed="true" data-title="loop">${icon("loop")}</button>
+            <button id="loop" class="icon-button" aria-pressed="true" data-title="loop">${iconSvg("loop")}</button>
             <label class="sr-only" for="speed" data-copy="speed"></label>
-            <select id="speed">${[0.5, 1, 1.5, 2].map((speed) => `<option value="${speed}" ${speed === DEFAULT_PLAYBACK_SPEED ? "selected" : ""}>${speed}x</option>`).join("")}</select>
+            <select id="speed">${[0.5, 1, 1.5, 2].map((speed) => `<option value="${escapeHtml(speed)}" ${speed === DEFAULT_PLAYBACK_SPEED ? "selected" : ""}>${escapeHtml(speed)}x</option>`).join("")}</select>
           </div>
         </footer>
         </div></div>
         <section class="view-toolbar" data-label="appearance">
           <div class="camera-group" role="group" data-label="camera">
             <span class="micro" data-copy="camera"></span>
-            <button data-camera="orbit" aria-pressed="false">${icon("orbit")}<span data-copy="orbit"></span></button>
-            <button data-camera="follow" aria-pressed="true">${icon("focus")}<span data-copy="follow"></span></button>
-            <button data-camera="tour" aria-pressed="false">${icon("cinema")}<span data-copy="tour"></span></button>
+            <button data-camera="orbit" aria-pressed="false">${iconSvg("orbit")}<span data-copy="orbit"></span></button>
+            <button data-camera="follow" aria-pressed="true">${iconSvg("focus")}<span data-copy="follow"></span></button>
+            <button data-camera="tour" aria-pressed="false">${iconSvg("cinema")}<span data-copy="tour"></span></button>
             <button data-camera="manual" aria-pressed="false"><span data-copy="manual"></span></button>
           </div>
           <div class="view-options">
-            <button id="zoom-out" class="icon-button" data-title="zoomOut">${icon("minus")}</button>
-            <button id="zoom-in" class="icon-button" data-title="zoomIn">${icon("plus")}</button>
-            <button id="reset" class="icon-button" data-title="reset">${icon("restart")}</button>
+            <button id="zoom-out" class="icon-button" data-title="zoomOut">${iconSvg("minus")}</button>
+            <button id="zoom-in" class="icon-button" data-title="zoomIn">${iconSvg("plus")}</button>
+            <button id="reset" class="icon-button" data-title="reset">${iconSvg("restart")}</button>
             <label class="glow-control"><span data-copy="glow"></span><input id="glow" type="range" min="0" max="1.6" step="0.1" value="0.8"></label>
             <label class="check"><input id="labels" type="checkbox" checked><span data-copy="showLabels"></span></label>
             <label class="check"><input id="stars" type="checkbox" checked><span data-copy="stars"></span></label>
@@ -155,7 +156,7 @@ export class VisualizerUI {
       </main>
       <div id="error" class="error-banner" role="alert" hidden><span></span><button id="reload" data-copy="reload"></button></div>
       <div class="cinema-watermark"><span class="demo-badge" data-copy="demo"></span><span data-copy="noExecution"></span></div>
-      <button id="exit-cinema" class="outline-button">${icon("cross")}<span data-copy="exitCinema"></span></button>
+      <button id="exit-cinema" class="outline-button">${iconSvg("cross")}<span data-copy="exitCinema"></span></button>
       <div class="cinema-caption"><span data-copy="cinemaHint"></span><strong id="cinema-event"></strong></div>
     `;
     this.stage = this.element("stage");
@@ -239,7 +240,7 @@ export class VisualizerUI {
     this.element<HTMLSelectElement>("speed").disabled = historyUnavailable;
     const playLabel = t(state.playing ? "pause" : "play", locale);
     if (play.getAttribute("aria-label") !== playLabel) {
-      play.innerHTML = icon(state.playing ? "pause" : "play");
+      play.innerHTML = iconSvg(state.playing ? "pause" : "play");
       play.setAttribute("aria-label", playLabel);
       play.title = playLabel;
     }
@@ -294,25 +295,25 @@ export class VisualizerUI {
     const agent = detailAgent ? agentById.get(detailAgent) : null;
     this.root.querySelector(".activity-inspector > .section-heading h2")!.textContent = t(service ? "sourceFocus" : "inspect", locale);
     this.element("agent-detail").innerHTML = service && serviceId
-      ? `<div class="agent-symbol" style="--agent-color:${serviceLayouts[serviceId].color}">${icon("focus")}</div>
-         <h2 class="agent-name">${serviceId === "channels" ? t("sourceChannels", locale) : service.name}</h2><p class="agent-role">${t("sourceAdapterNote", locale)}</p>
-         <h3 class="micro capabilities-heading">${t("sourceDefinitions", locale)}</h3>
+      ? `<div class="agent-symbol" style="--agent-color:${escapeHtml(serviceLayouts[serviceId].color)}">${iconSvg("focus")}</div>
+         <h2 class="agent-name">${escapeHtml(serviceId === "channels" ? t("sourceChannels", locale) : service.name)}</h2><p class="agent-role">${escapeHtml(t("sourceAdapterNote", locale))}</p>
+         <h3 class="micro capabilities-heading">${escapeHtml(t("sourceDefinitions", locale))}</h3>
          <p class="agent-role">${pythonFunctions.filter((fn) => serviceFor(fn) === serviceId).length}</p>`
       : agent
-      ? `<div class="agent-symbol" style="--agent-color:${agentColor(agent.id)}">${icon("focus")}</div>
-         <h2 class="agent-name">${agent.id}</h2><p class="agent-role">${localized(agent.role, locale)}</p>
-         <span class="family-tag" style="--agent-color:${agentColor(agent.id)}">${t(agent.family, locale)}</span>
-         <h3 class="micro capabilities-heading">${t("capabilities", locale)}</h3>
+      ? `<div class="agent-symbol" style="--agent-color:${escapeHtml(agentColor(agent.id))}">${iconSvg("focus")}</div>
+         <h2 class="agent-name">${escapeHtml(agent.id)}</h2><p class="agent-role">${escapeHtml(localized(agent.role, locale))}</p>
+         <span class="family-tag" style="--agent-color:${escapeHtml(agentColor(agent.id))}">${escapeHtml(t(agent.family, locale))}</span>
+         <h3 class="micro capabilities-heading">${escapeHtml(t("capabilities", locale))}</h3>
          <ul class="capabilities">${agent.capabilities.map((capability, index) =>
-           `<li><span>0${index + 1}</span>${localized(capability, locale)}</li>`).join("")}</ul>`
-      : `<h2 class="empty-title">${t("selectAgent", locale)}</h2><p class="intro">${t("selectHint", locale)}</p>`;
+           `<li><span>0${index + 1}</span>${escapeHtml(localized(capability, locale))}</li>`).join("")}</ul>`
+      : `<h2 class="empty-title">${escapeHtml(t("selectAgent", locale))}</h2><p class="intro">${escapeHtml(t("selectHint", locale))}</p>`;
     this.root.querySelector(".tiny-index")!.textContent = service ? "API"
       : `${String(agents.findIndex((item) => item.id === detailAgent) + 1).padStart(2, "0")} / 15`;
     this.element("event-detail").innerHTML = latest
-      ? `<div class="event-route"><span>${formatTime(latest.at)}</span><span>${latest.agent}</span></div>
-         <h3>${localized(latest.title, locale)}</h3><p>${localized(latest.detail, locale)}</p>
-         <span class="event-kind">${t(latest.from ? "illustration" : "local", locale)}</span>`
-      : `<p>${t("waiting", locale)}</p>`;
+      ? `<div class="event-route"><span>${escapeHtml(formatTime(latest.at))}</span><span>${escapeHtml(latest.agent)}</span></div>
+         <h3>${escapeHtml(localized(latest.title, locale))}</h3><p>${escapeHtml(localized(latest.detail, locale))}</p>
+         <span class="event-kind">${escapeHtml(t(latest.from ? "illustration" : "local", locale))}</span>`
+      : `<p>${escapeHtml(t("waiting", locale))}</p>`;
     this.element("source-browser").dataset.digest = codeGraph.input_digest;
   }
 

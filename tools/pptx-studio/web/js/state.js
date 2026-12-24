@@ -50,10 +50,11 @@ export function escapeHtml(str) {
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
 }
 
-export function titleRunsToMarkup(title) {
+export function titleRunsToMarkdown(title) {
   if (typeof title === "string") return title;
   if (!Array.isArray(title)) return "";
   return title
@@ -82,7 +83,7 @@ export function markupToTitleRuns(markup) {
 }
 
 export function plainTitle(title) {
-  return titleRunsToMarkup(title).replaceAll("*", "").replaceAll("\n", " ");
+  return titleRunsToMarkdown(title).replaceAll("*", "").replaceAll("\n", " ");
 }
 
 export function getActiveThemeRecord() {

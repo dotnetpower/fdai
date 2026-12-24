@@ -10,7 +10,7 @@ import { handleQaIoRoutes } from "./server/qa-io-routes.mjs";
 import { handleCopilotRoutes } from "./server/copilot-routes.mjs";
 import { handleDeckOpsRoutes } from "./server/deck-ops-routes.mjs";
 import { handleDeckRoutes } from "./server/deck-routes.mjs";
-import { sendJson, serveStaticFile } from "./server/http-utils.mjs";
+import { foreignRequestReason, sendJson, serveStaticFile } from "./server/http-utils.mjs";
 import { handleStudioAssetsRoutes } from "./server/studio-assets-routes.mjs";
 import { handleStyleRoutes } from "./server/style-routes.mjs";
 import { handleVersionRoutes } from "./server/version-routes.mjs";
@@ -23,8 +23,17 @@ export function createStudioServer(options = {}) {
   const infra = createInfraCollabState(options);
   initStudioPlugins(infra).catch(() => {});
   const ctx = { studioRoot: STUDIO_ROOT, webRoot: WEB_ROOT, samplesRoot: SAMPLES_ROOT, infra };
+  const allowedHosts = `${process.env.PPTX_STUDIO_HOST ?? ""},${process.env.PPTX_STUDIO_ALLOWED_HOSTS ?? ""}`
+    .split(",")
+    .map((host) => host.trim())
+    .filter(Boolean);
   return http.createServer(async (req, res) => {
     try {
+      const refused = foreignRequestReason(req, allowedHosts);
+      if (refused) {
+        sendJson(res, 403, { ok: false, error: refused });
+        return;
+      }
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
       const pathname = url.pathname;
 

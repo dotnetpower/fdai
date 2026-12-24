@@ -88,14 +88,14 @@ export function renderAdvancedChartSvg(spec, opts = {}) {
     const n = Math.max(3, categories.length);
     const maxV = Math.max(1, ...series.flatMap((s) => s.values ?? []).map(Number));
     const rings = [0.25, 0.5, 0.75, 1].map((t) => {
-      const pts = Array.from({ length: n }, (_, i) => {
+      const pts = [...Array(n).keys()].map((i) => {
         const a = (Math.PI * 2 * i) / n - Math.PI / 2;
         return `${(cx + r * t * Math.cos(a)).toFixed(1)},${(cy + r * t * Math.sin(a)).toFixed(1)}`;
       }).join(" ");
       return `<polygon points="${pts}" fill="none" stroke="${muted}" stroke-opacity="0.25"/>`;
     }).join("");
     const polys = series.map((s, si) => {
-      const col = palette[si % palette.length];
+      const col = esc(palette[si % palette.length]);
       const pts = categories.map((_, i) => {
         const a = (Math.PI * 2 * i) / n - Math.PI / 2;
         const frac = Math.max(0, Number(s.values?.[i] ?? 0)) / maxV;
@@ -116,7 +116,7 @@ export function renderAdvancedChartSvg(spec, opts = {}) {
     let curX = padL;
     body = vals.map((item, i) => {
       const bw = (item.val / total) * plotW;
-      const col = palette[i % palette.length];
+      const col = esc(palette[i % palette.length]);
       const rect = `<rect x="${curX.toFixed(1)}" y="${padT}" width="${Math.max(4, bw - 3).toFixed(1)}" height="${plotH}" rx="6" fill="${col}" fill-opacity="0.88"/>`
         + `<text x="${(curX + bw / 2).toFixed(1)}" y="${(padT + plotH / 2).toFixed(1)}" text-anchor="middle" fill="#FFFFFF" font-size="12" font-weight="700">${esc(item.label)}</text>`;
       curX += bw;
@@ -131,7 +131,7 @@ export function renderAdvancedChartSvg(spec, opts = {}) {
     const x1 = cx - r, y1 = cy;
     const x2 = cx + r * Math.cos(endA), y2 = cy + r * Math.sin(endA);
     body = `<path d="M ${x1} ${y1} A ${r} ${r} 0 0 1 ${cx + r} ${cy}" fill="none" stroke="${muted}" stroke-opacity="0.22" stroke-width="20" stroke-linecap="round"/>`
-      + `<path d="M ${x1} ${y1} A ${r} ${r} 0 0 1 ${x2.toFixed(1)} ${y2.toFixed(1)}" fill="none" stroke="${palette[0]}" stroke-width="20" stroke-linecap="round"/>`
+      + `<path d="M ${x1} ${y1} A ${r} ${r} 0 0 1 ${x2.toFixed(1)} ${y2.toFixed(1)}" fill="none" stroke="${esc(palette[0])}" stroke-width="20" stroke-linecap="round"/>`
       + `<text x="${cx}" y="${cy - 10}" text-anchor="middle" fill="${fg}" font-size="32" font-weight="800">${val}%</text>`;
   } else if (type === "waterfall") {
     const vals = (series[0]?.values ?? []).map(Number);
@@ -156,7 +156,7 @@ export function renderAdvancedChartSvg(spec, opts = {}) {
     const maxY = Math.max(1, ...series.flatMap((s) => s.values ?? []).map(Number));
     const maxX = Math.max(1, categories.length);
     body = series.map((s, si) => {
-      const col = palette[si % palette.length];
+      const col = esc(palette[si % palette.length]);
       return (s.values ?? []).map((v, i) => {
         const px = padL + ((Number(s.xValues?.[i] ?? i + 1)) / maxX) * plotW;
         const py = padT + plotH - (Number(v) / maxY) * plotH;
@@ -177,7 +177,7 @@ export function renderAdvancedChartSvg(spec, opts = {}) {
         const val = type === "stacked-bar-100" ? (raw / totals[ci]) * 100 : raw;
         const sh = (val / maxV) * plotH;
         accY -= sh;
-        return `<rect x="${bx.toFixed(1)}" y="${accY.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(1, sh).toFixed(1)}" fill="${palette[si % palette.length]}"/>`;
+        return `<rect x="${bx.toFixed(1)}" y="${accY.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(1, sh).toFixed(1)}" fill="${esc(palette[si % palette.length])}"/>`;
       }).join("");
       return `${segs}<text x="${(bx + barW / 2).toFixed(1)}" y="${padT + plotH + 18}" text-anchor="middle" fill="${muted}" font-size="11">${esc(cat)}</text>`;
     }).join("");

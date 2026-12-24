@@ -156,16 +156,16 @@ export function renderGuardProDashboard(callbacks) {
       <div class="rp-readiness-top">
         <div>
           <span class="micro-label">발표 준비도 종합 점수</span>
-          <div class="rp-score-big"><span class="rp-dot ${gradeDot}"></span> ${score.total}<span style="font-size:12px;font-weight:500;color:var(--text-muted)"> / 100</span></div>
+          <div class="rp-score-big"><span class="rp-dot ${gradeDot}"></span> ${escapeHtml(score.total)}<span style="font-size:12px;font-weight:500;color:var(--text-muted)"> / 100</span></div>
         </div>
         <button class="btn primary xs" id="rpGuardFixAllBtn" type="button" ${totalIssues === 0 ? "disabled" : ""}>전체 자동 보정</button>
       </div>
       <div class="rp-pillar-grid">
-        <div class="rp-pillar-chip"><span>팩트</span><strong>${score.pillars.fact}</strong></div>
-        <div class="rp-pillar-chip"><span>카피</span><strong>${score.pillars.copy}</strong></div>
-        <div class="rp-pillar-chip"><span>여백</span><strong>${score.pillars.overflow}</strong></div>
-        <div class="rp-pillar-chip"><span>대비</span><strong>${score.pillars.contrast}</strong></div>
-        <div class="rp-pillar-chip"><span>신선도</span><strong>${score.pillars.freshness}</strong></div>
+        <div class="rp-pillar-chip"><span>팩트</span><strong>${escapeHtml(score.pillars.fact)}</strong></div>
+        <div class="rp-pillar-chip"><span>카피</span><strong>${escapeHtml(score.pillars.copy)}</strong></div>
+        <div class="rp-pillar-chip"><span>여백</span><strong>${escapeHtml(score.pillars.overflow)}</strong></div>
+        <div class="rp-pillar-chip"><span>대비</span><strong>${escapeHtml(score.pillars.contrast)}</strong></div>
+        <div class="rp-pillar-chip"><span>신선도</span><strong>${escapeHtml(score.pillars.freshness)}</strong></div>
       </div>
     </div>
 
@@ -183,8 +183,8 @@ export function renderGuardProDashboard(callbacks) {
                 .map(
                   (d, idx) => `<div class="rp-finding-row">
                     <div class="rp-finding-head">
-                      <span><span class="rp-dot ${d.severity === "error" ? "err" : "warn"}"></span> <strong>#${(d.slideIndex ?? 0) + 1}</strong> ${escapeHtml(d.type || "layout")}</span>
-                      <button class="btn xs subtle" type="button" data-qa-jump="${d.slideIndex ?? 0}" data-qa-prim="${escapeHtml(d.primId || "")}">이동</button>
+                      <span><span class="rp-dot ${d.severity === "error" ? "err" : "warn"}"></span> <strong>#${Number(d.slideIndex ?? 0) + 1}</strong> ${escapeHtml(d.type || "layout")}</span>
+                      <button class="btn xs subtle" type="button" data-qa-jump="${Number(d.slideIndex ?? 0)}" data-qa-prim="${escapeHtml(d.primId || "")}">이동</button>
                     </div>
                     <p class="hint">${escapeHtml(d.message || d.detail || "")}</p>
                   </div>`,

@@ -12,6 +12,7 @@ import {
   generateElementResult,
   getCopilotCliStatus,
   loadDeckChatHistory,
+  normalizeChatMessages,
   normalizeDraftSlide,
   parseConversationalResponse,
   recommendLayoutsHeuristic,
@@ -117,7 +118,7 @@ export async function handleCopilotRoutes(req, res, pathname) {
       return true;
     }
 
-    const prior = Array.isArray(body.messages) ? body.messages : (deckId ? await loadDeckChatHistory(deckId) : []);
+    const prior = Array.isArray(body.messages) ? normalizeChatMessages(body.messages) : (deckId ? await loadDeckChatHistory(deckId) : []);
     const nextHistory = [...prior, { role: "user", content: userMessage, ts: new Date().toISOString() }];
     const policy = await loadDefaultPolicy(DEFAULT_POLICY_PATH).catch(() => null);
     const policyBlock = policy ? formatPolicyPromptBlock(policy, "executive") : "";

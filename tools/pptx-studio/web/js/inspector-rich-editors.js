@@ -133,8 +133,8 @@ export function renderStructuredSlideEditors(slide, callbacks) {
                 const val = String(item[prop] ?? "");
                 const isLong = prop === "body" || prop === "desc" || prop === "description" || prop === "answer" || val.length > 48;
                 return isLong
-                  ? `<textarea rows="2" placeholder="${escapeHtml(prop)}" data-rep-obj="${spec.key}:${idx}:${prop}">${escapeHtml(val)}</textarea>`
-                  : `<input type="text" placeholder="${escapeHtml(prop)}" data-rep-obj="${spec.key}:${idx}:${prop}" value="${escapeHtml(val)}"/>`;
+                  ? `<textarea rows="2" placeholder="${escapeHtml(prop)}" data-rep-obj="${escapeHtml(`${spec.key}:${idx}:${prop}`)}">${escapeHtml(val)}</textarea>`
+                  : `<input type="text" placeholder="${escapeHtml(prop)}" data-rep-obj="${escapeHtml(`${spec.key}:${idx}:${prop}`)}" value="${escapeHtml(val)}"/>`;
               })
               .join("")}
           </div>`;
@@ -302,10 +302,10 @@ export function renderMediaOrSvgRichEditor(container, slide, sel, customEl, call
         ${colors
           .map(
             (hex, i) => `<div class="rp-token-cell">
-              <input type="color" value="${hex}" data-svg-old="${hex}" id="rpSvgColor_${i}"/>
+              <input type="color" value="${escapeHtml(hex)}" data-svg-old="${escapeHtml(hex)}" id="rpSvgColor_${i}"/>
               <div class="rp-token-meta">
                 <span class="rp-token-label">색상 #${i + 1}</span>
-                <span class="rp-token-hex">${hex}</span>
+                <span class="rp-token-hex">${escapeHtml(hex)}</span>
               </div>
             </div>`,
           )

@@ -4,7 +4,7 @@ import { renderArchitectureNative } from "./architecture-native.mjs";
 import { renderArchitectureOverviewNative } from "./architecture-overview-native.mjs";
 import { renderChapterMorph, renderCover } from "./cover-chapter.mjs";
 import { buildCustomElementPrimitives } from "./custom-elements.mjs";
-import { renderArchitectureSvg, renderIconMatrix } from "./diagrams-matrix.mjs";
+import { renderArchitectureDiagram, renderIconMatrix } from "./diagrams-matrix.mjs";
 import { renderScaleCostNative } from "./scale-cost-native.mjs";
 import {
   renderClosing,
@@ -73,7 +73,7 @@ const ARCHETYPE_MAP = {
   "chapter-morph": renderChapterMorph,
   "bento-kpi": renderBentoKpi,
   "ui-showcase": renderUiShowcase,
-  "architecture-svg": renderArchitectureSvg,
+  "architecture-svg": renderArchitectureDiagram,
   "architecture-native": renderArchitectureNative,
   "architecture-overview-native": (slide, idx, total, theme) => renderArchitectureOverviewNative(slide, idx, total, theme, EDITORIAL_HELPERS),
   "scale-cost-native": (slide, idx, total, theme) => renderScaleCostNative(slide, idx, total, theme, EDITORIAL_HELPERS),

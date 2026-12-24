@@ -55,7 +55,7 @@ export function buildDiffProposalCard(diffSpec, callbacks) {
   const rows = Array.isArray(diffSpec.changes) ? diffSpec.changes : [];
   card.innerHTML = `<div class="copilot-proposal-head">
       <span class="copilot-proposal-title">${escapeHtml(diffSpec.title || "변경 미리보기 (Before / After)")}</span>
-      <span class="count-chip">${diffSpec.gateStatus || "Copy-Guard 통과"}</span>
+      <span class="count-chip">${escapeHtml(diffSpec.gateStatus || "Copy-Guard 통과")}</span>
     </div>
     ${rows
       .map(
@@ -304,8 +304,8 @@ export function wireSlashAndMentionMenu(composerEl, inputEl) {
         .slice(0, 8);
       menuEl.innerHTML = slides
         .map(
-          (s) => `<button class="rp-slash-item" type="button" data-mention-pick="@${s.num}">
-            <strong>@${s.num}</strong>
+          (s) => `<button class="rp-slash-item" type="button" data-mention-pick="@${escapeHtml(s.num)}">
+            <strong>@${escapeHtml(s.num)}</strong>
             <span class="rp-slash-desc">${escapeHtml(s.title)}</span>
           </button>`,
         )

@@ -208,7 +208,7 @@ function renderRefDeckList(callbacks) {
       (item, idx) => `<div class="ref-item" data-ref-idx="${idx}">
         <div class="section-head">
           <span class="style-name">${escapeHtml(item.fileName)}</span>
-          <span class="count-chip">${item.status === "ready" ? `${item.slideCount ?? "?"}장` : item.status}</span>
+          <span class="count-chip">${escapeHtml(item.status === "ready" ? `${item.slideCount ?? "?"}장` : item.status)}</span>
         </div>
         <div class="swatch-row">${(item.swatches ?? []).map((h) => `<span class="swatch" style="background:#${escapeHtml(h)}"></span>`).join("")}</div>
       </div>`,

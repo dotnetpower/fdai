@@ -1,7 +1,7 @@
 /** Architecture SVG and icon matrix slide archetype renderers. */
 import { SLIDE_WIDTH_IN, makeFooter, makePill, normalizeRuns } from "./shared.mjs";
 
-export function renderArchitectureSvg(slide, idx, total, theme) {
+export function renderArchitectureDiagram(slide, idx, total, theme) {
   const dark = theme.layout?.archDark ?? true;
   const lightStage = !dark && slide.stageTone === "light";
   const accentColor = dark ? theme.text.onDarkAccent : theme.text.onLightAccent;

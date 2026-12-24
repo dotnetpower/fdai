@@ -18,7 +18,7 @@ import {
   buildElementSuggestionCard,
   buildOutlineCard,
   buildRecommendationsCard,
-  renderMarkdownSafe,
+  renderMarkdownHtml,
 } from "./copilot-render.js";
 import {
   addCustomElementToActiveSlide,
@@ -230,7 +230,7 @@ export function syncCopilotContext() {
     const slide = state.ir.slides[state.activeSlideIndex];
     const title = plainTitle(slide?.title) || "제목 없는 슬라이드";
     const info = getArchetypeInfo(slide?.archetype);
-    label.innerHTML = `<span class="ctx-slide-num">#${state.activeSlideIndex + 1}</span>
+    label.innerHTML = `<span class="ctx-slide-num">#${escapeHtml(state.activeSlideIndex + 1)}</span>
       <span class="ctx-slide-title">${escapeHtml(title)}</span>
       <span class="ctx-slide-arch">${escapeHtml(info.label)}</span>`;
     renderAiScopeBar($("copilotScopeHost"));
@@ -495,7 +495,7 @@ function renderMessages() {
     if (msg.role === "user") {
       textEl.textContent = msg.content || "";
     } else {
-      textEl.innerHTML = renderMarkdownSafe(msg.content || "");
+      textEl.innerHTML = renderMarkdownHtml(msg.content || "");
     }
     box.appendChild(textEl);
 
@@ -590,7 +590,7 @@ function createLiveStreamingBubble() {
     if (!textEl || !streamedText) return;
     const stick = isNearBottom(wrap);
     textEl.classList.remove("hidden");
-    const html = renderMarkdownSafe(streamedText);
+    const html = renderMarkdownHtml(streamedText);
     const cursor = '<span class="stream-cursor" aria-hidden="true"></span>';
     textEl.innerHTML = /(<\/(?:p|li|div)>)(?!.*<\/(?:p|li|div)>)/.test(html)
       ? html.replace(/(<\/(?:p|li|div)>)(?!.*<\/(?:p|li|div)>)/, `${cursor}$1`)

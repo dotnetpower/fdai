@@ -48,8 +48,8 @@ export function generateQrMatrix(payload) {
 export function renderQrSvg(payload, opts = {}) {
   const matrix = generateQrMatrix(payload);
   const n = matrix.length;
-  const fg = opts.fg ?? "#0F172A";
-  const bg = opts.bg ?? "#FFFFFF";
+  const fg = escXml(opts.fg ?? "#0F172A");
+  const bg = escXml(opts.bg ?? "#FFFFFF");
   const quiet = 2;
   const total = n + quiet * 2;
   let pathD = "";
@@ -103,8 +103,8 @@ export function renderMathSvg(latex, opts = {}) {
   const formatted = formatLatexToUnicode(latex);
   const w = Math.max(180, formatted.length * 14 + 32);
   const h = 54;
-  const fg = opts.fg ?? "#0F172A";
-  const bg = opts.bg ?? "transparent";
+  const fg = escXml(opts.fg ?? "#0F172A");
+  const bg = escXml(opts.bg ?? "transparent");
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}"><rect width="${w}" height="${h}" fill="${bg}"/><text x="${w / 2}" y="35" text-anchor="middle" font-family="Cambria Math, Georgia, serif" font-size="22" font-style="italic" fill="${fg}">${escXml(formatted)}</text></svg>`;
 }
 
