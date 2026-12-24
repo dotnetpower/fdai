@@ -103,29 +103,19 @@ pub fn parse_log_observer_state_kv_table_health(val: &Value) -> Vec<TelemetryTab
     parse_log_observer_state_kv_status(val).0
 }
 
-/// Idempotent DDL ensuring observer snapshot & baseline durability tables exist.
-pub const MANDATORY_OBSERVER_DDL_SQL: &str = "\
-CREATE TABLE IF NOT EXISTS mandatory_monitoring_arg_snapshots (\
-    subscription_id TEXT PRIMARY KEY,\
-    updated_at_ms BIGINT NOT NULL,\
-    snapshot_json JSONB NOT NULL\
-);\
-CREATE TABLE IF NOT EXISTS mandatory_monitoring_baselines (\
-    resource_id TEXT NOT NULL,\
-    metric_name TEXT NOT NULL,\
-    kst_hour SMALLINT NOT NULL,\
-    sample_days INTEGER NOT NULL,\
-    avg_15m DOUBLE PRECISION NOT NULL,\
-    updated_at_ms BIGINT NOT NULL,\
-    PRIMARY KEY (resource_id, metric_name, kst_hour)\
-);\
-ALTER TABLE mandatory_monitoring_baselines ADD COLUMN IF NOT EXISTS day_buckets_json JSONB;\
-CREATE TABLE IF NOT EXISTS mandatory_monitoring_state_blobs (\
-    blob_key TEXT PRIMARY KEY,\
-    updated_at_ms BIGINT NOT NULL,\
-    expires_at_ms BIGINT,\
-    blob_json JSONB NOT NULL\
-);";
+/// Observer durability tables, created by `migrations/services/0168_*_core_mandatory_monitoring_state.sql`.
+/// The least-privilege runtime role cannot create tables, so the observer only checks for them.
+pub const MANDATORY_OBSERVER_TABLES: [&str; 3] = [
+    "mandatory_monitoring_arg_snapshots",
+    "mandatory_monitoring_baselines",
+    "mandatory_monitoring_state_blobs",
+];
+
+/// Lists the observer tables missing from the current `search_path` (no rows when all exist).
+pub(crate) fn build_missing_tables_sql() -> String {
+    let names = MANDATORY_OBSERVER_TABLES.map(pg_quote_literal).join(", ");
+    format!("SELECT t FROM unnest(ARRAY[{names}]) AS t WHERE to_regclass(t) IS NULL ORDER BY t;")
+}
 
 /// State-blob key for the rolling 65-minute ARM correlation ring (`ex-03` / `al-*` history).
 pub const ARM_RING_BLOB_KEY: &str = "arm_ring";
@@ -325,10 +315,20 @@ impl MandatoryObserverPersistence {
         if self.schema_initialized.load(Ordering::Acquire) {
             return Ok(());
         }
-        client
-            .simple_query(MANDATORY_OBSERVER_DDL_SQL)
+        let missing: Vec<String> = client
+            .simple_query(&build_missing_tables_sql())
             .await
-            .map_err(|e| format!("pg_ddl_failed: {e}"))?;
+            .map_err(|e| format!("pg_schema_check_failed: {e}"))?
+            .rows
+            .into_iter()
+            .filter_map(|row| row.into_iter().next().flatten())
+            .collect();
+        if !missing.is_empty() {
+            return Err(format!(
+                "pg_schema_missing: {} (apply the core-control-plane database migrations)",
+                missing.join(", ")
+            ));
+        }
         self.schema_initialized.store(true, Ordering::Release);
         Ok(())
     }
