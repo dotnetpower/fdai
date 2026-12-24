@@ -138,6 +138,10 @@ pub struct AzureDirectUpdateJob {
     pub rollback_triggered: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub console_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth_status: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub auth_warnings: Vec<String>,
     pub plan_items: Vec<AzureUpdatePlanItem>,
     pub started_at: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -650,6 +654,10 @@ pub fn apply_update_output_line(job: &mut AzureDirectUpdateJob, stream: &str, ra
         job.stage = String::from("resolve");
         job.stage_index = job.stage_index.max(2);
         job.message = String::from("Resolving and verifying target release...");
+    } else if trimmed.contains("Running auth & configuration preflight") {
+        job.stage = String::from("preflight");
+        job.stage_index = job.stage_index.max(2);
+        job.message = String::from("Checking Easy Auth, Entra ID, and service configuration...");
     } else if trimmed.contains("FDAI Console Update Plan") {
         job.stage = String::from("plan");
         job.stage_index = job.stage_index.max(3);
@@ -662,6 +670,17 @@ pub fn apply_update_output_line(job: &mut AzureDirectUpdateJob, stream: &str, ra
         job.stage = String::from("migrate");
         job.stage_index = job.stage_index.max(5);
         job.message = String::from("Running database schema migrations...");
+    } else if trimmed.contains("Repairing Easy Auth / Entra ID")
+        || trimmed.contains("Patched Entra app ")
+        || trimmed.contains("Repaired Easy Auth secret ")
+        || trimmed.contains("Easy Auth / Entra ID repair completed")
+    {
+        job.stage = String::from("auth_repair");
+        job.stage_index = job.stage_index.max(6);
+        job.message = trimmed
+            .strip_prefix("[update-console-azure] ")
+            .unwrap_or(trimmed)
+            .to_string();
     } else if trimmed.contains("Rolling out ") {
         job.stage = String::from("rollout");
         job.stage_index = job.stage_index.max(6);
@@ -670,7 +689,7 @@ pub fn apply_update_output_line(job: &mut AzureDirectUpdateJob, stream: &str, ra
             .unwrap_or(trimmed)
             .to_string();
     } else if trimmed.contains("Verifying live console")
-        || trimmed.contains("Console live health verified")
+        || trimmed.contains("Console live health")
         || trimmed.contains("Verified ")
     {
         job.stage = String::from("verify");
@@ -704,6 +723,20 @@ pub fn apply_update_output_line(job: &mut AzureDirectUpdateJob, stream: &str, ra
             }
             if v.contains("signature_verified=true") || v.contains("signature_verified=1") {
                 job.signature_verified = true;
+            }
+        }
+    } else if let Some(rest) = trimmed.strip_prefix("Auth / Easy Auth") {
+        if let Some((_, val)) = rest.split_once(':') {
+            let v = val.trim();
+            if !v.is_empty() {
+                job.auth_status = Some(v.to_string());
+            }
+        }
+    } else if let Some(rest) = trimmed.strip_prefix("Ingress IP Rules") {
+        if let Some((_, val)) = rest.split_once(':') {
+            let v = val.trim();
+            if !v.is_empty() && job.auth_warnings.len() < 16 {
+                job.auth_warnings.push(format!("Ingress IP Rules: {v}"));
             }
         }
     } else if let Some(rest) = trimmed.strip_prefix("Delivery Mode") {
@@ -1328,6 +1361,8 @@ pub async fn handle_start_azure_update(
         already_current: false,
         rollback_triggered: false,
         console_url: None,
+        auth_status: None,
+        auth_warnings: Vec::new(),
         plan_items: Vec::new(),
         started_at,
         finished_at: None,

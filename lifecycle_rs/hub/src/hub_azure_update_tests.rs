@@ -138,6 +138,8 @@ fn apply_update_output_line_tracks_stages_plan_items_and_rollback() {
         already_current: false,
         rollback_triggered: false,
         console_url: None,
+        auth_status: None,
+        auth_warnings: Vec::new(),
         plan_items: Vec::new(),
         started_at: String::from("2026-12-23T00:00:00Z"),
         finished_at: None,
@@ -327,4 +329,55 @@ fn direct_installation_record_always_serializes_workloads_array() -> Result<(), 
         serde_json::from_value(legacy).map_err(|e| e.to_string())?;
     assert!(parsed.workloads.is_empty());
     Ok(())
+}
+
+#[test]
+fn ingest_update_log_tracks_auth_preflight_repair_and_boundary_verification() {
+    let mut job = AzureDirectUpdateJob {
+        job_id: String::from("upd-auth-1"),
+        phase: String::from("running"),
+        stage: String::from("discover"),
+        stage_index: 1,
+        stage_total: 7,
+        dry_run: false,
+        resource_group: String::from("rg-cust"),
+        subscription_id: Some(String::from("11111111-2222-3333-4444-555555555555")),
+        runtime: String::from("aca"),
+        channel: String::from("RELEASE"),
+        requested_version: None,
+        resolved_version: None,
+        components: vec![String::from("console-v1")],
+        delivery_mode: None,
+        signature_verified: false,
+        already_current: false,
+        rollback_triggered: false,
+        console_url: None,
+        auth_status: None,
+        auth_warnings: Vec::new(),
+        plan_items: Vec::new(),
+        started_at: String::from("2026-12-24T00:00:00Z"),
+        finished_at: None,
+        exit_code: None,
+        message: String::new(),
+        error_code: None,
+        cli_command: String::new(),
+        logs: Vec::new(),
+        next_log_seq: 0,
+    };
+
+    apply_update_output_line(&mut job, "stdout", "[update-console-azure] Running auth & configuration preflight...");
+    assert_eq!(job.stage, "preflight");
+    apply_update_output_line(&mut job, "stdout", "  Auth / Easy Auth : REPAIR REQUIRED (2 issue(s); app=app-1)");
+    apply_update_output_line(&mut job, "stdout", "  Ingress IP Rules : 1.2.3.4/32 (clients outside these CIDRs receive HTTP 403)");
+    assert_eq!(job.auth_status.as_deref(), Some("REPAIR REQUIRED (2 issue(s); app=app-1)"));
+    assert_eq!(job.auth_warnings.len(), 1);
+    assert!(job.auth_warnings[0].contains("1.2.3.4/32"));
+
+    apply_update_output_line(&mut job, "stdout", "[update-console-azure] Repairing Easy Auth / Entra ID login configuration for 'ca-web' (app=app-1)...");
+    assert_eq!(job.stage, "auth_repair");
+    assert_eq!(job.stage_index, 6);
+
+    apply_update_output_line(&mut job, "stdout", "[update-console-azure] Console live health & fail-closed Easy Auth verified (healthz=200, readyz=200, unauth_meta=401, unauth_mut=401, root_redirect=302->entra).");
+    assert_eq!(job.stage, "verify");
+    assert_eq!(job.stage_index, 7);
 }

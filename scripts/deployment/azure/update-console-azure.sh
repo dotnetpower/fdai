@@ -28,6 +28,7 @@
 #     [--ca-console-name <name>] [--ca-operator-name <name>] [--ca-core-name <name>] \
 #     [--aks-cluster <name>] [--k8s-namespace <ns>] \
 #     [--skip-migrations] \
+#     [--skip-auth-repair] \
 #     [--no-verify-live] \
 #     [--allow-rollback] \
 #     [--override-lifecycle-agent] \
@@ -79,6 +80,7 @@ CA_CORE_OVERRIDE=""
 AKS_CLUSTER_OVERRIDE=""
 K8S_NAMESPACE="fdai"
 SKIP_MIGRATIONS=0
+SKIP_AUTH_REPAIR=0
 VERIFY_LIVE=1
 ALLOW_ROLLBACK=0
 OVERRIDE_LIFECYCLE_AGENT=0
@@ -148,6 +150,7 @@ while [[ $# -gt 0 ]]; do
     --aks-cluster) require_opt_arg "$1" "$#"; AKS_CLUSTER_OVERRIDE="$2"; shift 2 ;;
     --k8s-namespace) require_opt_arg "$1" "$#"; K8S_NAMESPACE="$2"; shift 2 ;;
     --skip-migrations) SKIP_MIGRATIONS=1; shift ;;
+    --skip-auth-repair) SKIP_AUTH_REPAIR=1; shift ;;
     --no-verify-live) VERIFY_LIVE=0; shift ;;
     --allow-rollback) ALLOW_ROLLBACK=1; shift ;;
     --override-lifecycle-agent) OVERRIDE_LIFECYCLE_AGENT=1; shift ;;
@@ -673,6 +676,19 @@ ACA_UAMI_MIGRATE=""
 CONSOLE_FQDN=""
 CONSOLE_INGRESS_EXTERNAL="true"
 CONSOLE_INGRESS_IP_RESTRICTED=0
+CONSOLE_ALLOWED_IP_CIDRS=""
+CONSOLE_CUSTOM_DOMAINS=""
+CONSOLE_AUTH_ENABLED=0
+AUTH_APP_ID=""
+AUTH_TENANT_ID=""
+AUTH_SECRET_NAME="microsoft-provider-authentication-secret"
+AUTH_OBJ_ID=""
+AUTH_SECRET_NEEDS_REPAIR=0
+AUTH_APP_NEEDS_PATCH=0
+AUTH_CONFIG_NEEDS_REPAIR=0
+AUTH_DRIFT_REASONS=()
+AUTH_WARNINGS=()
+AUTH_OWNER_HANDOFF_CLI=""
 TARGET_ACR_NAME=""
 TARGET_ACR_RG=""
 TARGET_ACR_LOGIN=""
@@ -746,7 +762,17 @@ discover_aca() {
         _ip_rule_cnt="$(jq -r --arg n "$matched_name" '.[] | select(.name == $n) | (.properties.configuration.ingress.ipSecurityRestrictions // []) | length' <<<"$apps_json" 2>/dev/null || echo 0)"
         if [[ "${_ip_rule_cnt:-0}" -gt 0 ]]; then
           CONSOLE_INGRESS_IP_RESTRICTED=1
+          CONSOLE_ALLOWED_IP_CIDRS="$(jq -r --arg n "$matched_name" '
+            .[] | select(.name == $n)
+            | [(.properties.configuration.ingress.ipSecurityRestrictions // [])[] | select((.action // "Allow") == "Allow") | .ipAddressRange // empty]
+            | join(",")
+          ' <<<"$apps_json" 2>/dev/null || true)"
         fi
+        CONSOLE_CUSTOM_DOMAINS="$(jq -r --arg n "$matched_name" '
+          .[] | select(.name == $n)
+          | [(.properties.configuration.ingress.customDomains // [])[] | select((.bindingType // "") != "Disabled") | .name // empty]
+          | join(",")
+        ' <<<"$apps_json" 2>/dev/null || true)"
         ACA_UAMI_MIGRATE="$(jq -r --arg n "$matched_name" '
           .[] | select(.name == $n)
           | ([.properties.configuration.registries[]? | select((.identity // "") != "" and .identity != "system") | .identity][0])
@@ -1194,6 +1220,194 @@ for _u in "${UNSELECTED_RELEASE_WORKLOADS[@]}"; do
   fi
 done
 
+# ---------------------------------------------------------------------------
+# Step 2.5: Read-only Auth, Entra ID, Easy Auth & cross-component config preflight
+# ---------------------------------------------------------------------------
+aca_app_env_value() {
+  local app_name="$1" env_name="$2"
+  [[ -n "$app_name" && -n "${ACA_APPS_JSON:-}" ]] || return 0
+  jq -r --arg n "$app_name" --arg k "$env_name" '
+    .[] | select(.name == $n)
+    | (.properties.template.containers[0].env // [])[]
+    | select(.name == $k) | (.value // empty)
+  ' <<<"$ACA_APPS_JSON" 2>/dev/null | head -n 1 || true
+}
+
+build_expected_console_redirects_json() {
+  local urls=()
+  if [[ -n "${CONSOLE_FQDN:-}" ]]; then
+    urls+=("https://${CONSOLE_FQDN}/.auth/login/aad/callback")
+  fi
+  if [[ -n "${CONSOLE_CUSTOM_DOMAINS:-}" ]]; then
+    local _cd
+    IFS=',' read -r -a _cd_arr <<<"$CONSOLE_CUSTOM_DOMAINS"
+    for _cd in "${_cd_arr[@]}"; do
+      _cd="${_cd// /}"
+      [[ -n "$_cd" ]] && urls+=("https://${_cd}/.auth/login/aad/callback")
+    done
+  fi
+  if [[ "${#urls[@]}" -eq 0 ]]; then
+    echo '[]'
+  else
+    printf '%s\n' "${urls[@]}" | jq -R . | jq -s 'unique'
+  fi
+}
+
+inspect_auth_and_config_preflight() {
+  echo "[update-console-azure] Running auth & configuration preflight..."
+  if [[ "$RUNTIME" == "aca" ]]; then
+    local con_app="${APP_NAMES[console-v1]:-}"
+    local op_app="${APP_NAMES[operator-service]:-}"
+    local core_app="${APP_NAMES[core-control-plane]:-}"
+
+    # 1. Cross-component Entra tenant / API audience consistency (zero extra ARM calls)
+    local t_con t_op t_core a_con a_op a_core
+    t_con="$(aca_app_env_value "$con_app" "FDAI_ENTRA_TENANT_ID")"
+    t_op="$(aca_app_env_value "$op_app" "FDAI_ENTRA_TENANT_ID")"
+    t_core="$(aca_app_env_value "$core_app" "FDAI_ENTRA_TENANT_ID")"
+    a_con="$(aca_app_env_value "$con_app" "FDAI_API_AUDIENCE")"
+    a_op="$(aca_app_env_value "$op_app" "FDAI_API_AUDIENCE")"
+    a_core="$(aca_app_env_value "$core_app" "FDAI_API_AUDIENCE")"
+    if [[ -n "$t_con" && -n "$t_op" && "$t_con" != "$t_op" ]]; then
+      AUTH_WARNINGS+=("FDAI_ENTRA_TENANT_ID mismatch between console-v1 (${t_con}) and operator-service (${t_op})")
+    fi
+    if [[ -n "$t_con" && -n "$t_core" && "$t_con" != "$t_core" ]]; then
+      AUTH_WARNINGS+=("FDAI_ENTRA_TENANT_ID mismatch between console-v1 (${t_con}) and core-control-plane (${t_core})")
+    fi
+    if [[ -n "$a_con" && -n "$a_op" && "$a_con" != "$a_op" ]]; then
+      AUTH_WARNINGS+=("FDAI_API_AUDIENCE mismatch between console-v1 (${a_con}) and operator-service (${a_op})")
+    fi
+    if [[ -n "$a_con" && -n "$a_core" && "$a_con" != "$a_core" ]]; then
+      AUTH_WARNINGS+=("FDAI_API_AUDIENCE mismatch between console-v1 (${a_con}) and core-control-plane (${a_core})")
+    fi
+
+    [[ -n "$con_app" ]] || return 0
+
+    # 2. Easy Auth config on console-v1
+    local auth_json=""
+    auth_json="$(az rest --method GET \
+      --uri "${ARM}/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${con_app}/authConfigs/current?api-version=2025-01-01" \
+      -o json 2>/dev/null || true)"
+    if [[ -n "$auth_json" ]] && jq -e 'type == "object" and (.properties | type == "object")' <<<"$auth_json" >/dev/null 2>&1; then
+      local plat_en aad_en issuer sec_name
+      plat_en="$(jq -r '.properties.platform.enabled // false' <<<"$auth_json" 2>/dev/null || echo false)"
+      aad_en="$(jq -r '.properties.identityProviders.azureActiveDirectory.enabled // false' <<<"$auth_json" 2>/dev/null || echo false)"
+      AUTH_APP_ID="$(jq -r '.properties.identityProviders.azureActiveDirectory.registration.clientId // empty' <<<"$auth_json" 2>/dev/null || true)"
+      issuer="$(jq -r '.properties.identityProviders.azureActiveDirectory.registration.openIdIssuer // empty' <<<"$auth_json" 2>/dev/null || true)"
+      sec_name="$(jq -r '.properties.identityProviders.azureActiveDirectory.registration.clientSecretSettingName // empty' <<<"$auth_json" 2>/dev/null || true)"
+      [[ -n "$sec_name" ]] && AUTH_SECRET_NAME="$sec_name"
+      if [[ "$issuer" =~ ([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}) ]]; then
+        AUTH_TENANT_ID="${BASH_REMATCH[1]}"
+      fi
+      [[ -z "$AUTH_TENANT_ID" ]] && AUTH_TENANT_ID="$t_con"
+      if [[ "$plat_en" == "true" && "$aad_en" == "true" && -n "$AUTH_APP_ID" ]]; then
+        CONSOLE_AUTH_ENABLED=1
+      elif [[ -n "$t_con" || -n "$a_con" ]]; then
+        AUTH_CONFIG_NEEDS_REPAIR=1
+        AUTH_DRIFT_REASONS+=("Easy Auth on '${con_app}' is disabled or missing Entra clientId (platform.enabled=${plat_en}, aad.enabled=${aad_en})")
+      fi
+    elif [[ -n "$t_con" || -n "$a_con" ]]; then
+      AUTH_CONFIG_NEEDS_REPAIR=1
+      AUTH_DRIFT_REASONS+=("Easy Auth authConfigs/current is missing on '${con_app}' despite FDAI Entra env vars")
+    fi
+
+    # 3. Cross-component easy-auth-assertion-key / operator-control-token hash consistency (zero secret logging)
+    if [[ "$CONSOLE_AUTH_ENABLED" -eq 1 || -n "$t_con" ]]; then
+      if [[ -n "$op_app" ]]; then
+        local k_con k_op h_con h_op
+        k_con="$(az containerapp secret show -g "$RG" -n "$con_app" --secret-name easy-auth-assertion-key --query value -o tsv 2>/dev/null || true)"
+        k_op="$(az containerapp secret show -g "$RG" -n "$op_app" --secret-name easy-auth-assertion-key --query value -o tsv 2>/dev/null || true)"
+        if [[ -n "$k_con" && -n "$k_op" ]]; then
+          h_con="$(printf '%s' "$k_con" | fdai_sha256)"
+          h_op="$(printf '%s' "$k_op" | fdai_sha256)"
+          if [[ "$h_con" != "$h_op" ]]; then
+            AUTH_WARNINGS+=("easy-auth-assertion-key mismatch between '${con_app}' and '${op_app}' (console -> operator requests will fail with 401)")
+          fi
+        fi
+        unset k_con k_op h_con h_op
+      fi
+      if [[ -n "$op_app" && -n "$core_app" ]]; then
+        local c_op c_core hc_op hc_core
+        c_op="$(az containerapp secret show -g "$RG" -n "$op_app" --secret-name operator-control-token --query value -o tsv 2>/dev/null || true)"
+        c_core="$(az containerapp secret show -g "$RG" -n "$core_app" --secret-name operator-control-token --query value -o tsv 2>/dev/null || true)"
+        if [[ -n "$c_op" && -n "$c_core" ]]; then
+          hc_op="$(printf '%s' "$c_op" | fdai_sha256)"
+          hc_core="$(printf '%s' "$c_core" | fdai_sha256)"
+          if [[ "$hc_op" != "$hc_core" ]]; then
+            AUTH_WARNINGS+=("operator-control-token mismatch between '${op_app}' and '${core_app}' (operator -> core control calls will fail)")
+          fi
+        fi
+        unset c_op c_core hc_op hc_core
+      fi
+    fi
+
+    # 4. Easy Auth client secret OAuth2 validation + Entra app registration check
+    if [[ "$CONSOLE_AUTH_ENABLED" -eq 1 && -n "$AUTH_APP_ID" ]]; then
+      local cur_entra_secret="" _sec_rc=0
+      cur_entra_secret="$(az containerapp secret show -g "$RG" -n "$con_app" --secret-name "$AUTH_SECRET_NAME" --query value -o tsv 2>/dev/null || true)"
+      if [[ -z "$cur_entra_secret" ]]; then
+        AUTH_SECRET_NEEDS_REPAIR=1
+        AUTH_DRIFT_REASONS+=("Easy Auth secret '${AUTH_SECRET_NAME}' is missing/empty on '${con_app}'; will rotate and restart console")
+      elif [[ -n "$AUTH_TENANT_ID" ]]; then
+        fdai_validate_entra_client_secret "$AUTH_APP_ID" "$AUTH_TENANT_ID" "$cur_entra_secret" || _sec_rc=$?
+        if [[ "$_sec_rc" -eq 1 ]]; then
+          AUTH_SECRET_NEEDS_REPAIR=1
+          AUTH_DRIFT_REASONS+=("Easy Auth secret '${AUTH_SECRET_NAME}' on '${con_app}' is corrupted or rejected by Entra (AADSTS7000215/7000222); will rotate and restart console")
+        elif [[ "$_sec_rc" -eq 2 ]]; then
+          AUTH_WARNINGS+=("Could not reach Entra token endpoint to validate '${AUTH_SECRET_NAME}' (network unavailable)")
+        fi
+      fi
+      unset cur_entra_secret
+
+      local app_json=""
+      app_json="$(az ad app show --id "$AUTH_APP_ID" -o json 2>/dev/null || true)"
+      if [[ -n "$app_json" ]] && jq -e 'type == "object" and ((.id // "") != "")' <<<"$app_json" >/dev/null 2>&1; then
+        AUTH_OBJ_ID="$(jq -r '.id // empty' <<<"$app_json")"
+        local id_tok_en exp_redirects missing_redirects owner_role_id
+        id_tok_en="$(jq -r '.web.implicitGrantSettings.enableIdTokenIssuance // false' <<<"$app_json" 2>/dev/null || echo false)"
+        if [[ "$id_tok_en" != "true" ]]; then
+          AUTH_APP_NEEDS_PATCH=1
+          AUTH_DRIFT_REASONS+=("Entra app ${AUTH_APP_ID} has enableIdTokenIssuance=${id_tok_en}; will enable for Easy Auth hybrid login")
+        fi
+        exp_redirects="$(build_expected_console_redirects_json)"
+        missing_redirects="$(jq -r --argjson exp "$exp_redirects" '
+          (.web.redirectUris // []) as $cur
+          | [$exp[] | select(($cur | index(.)) == null)] | join(", ")
+        ' <<<"$app_json" 2>/dev/null || true)"
+        if [[ -n "$missing_redirects" ]]; then
+          AUTH_APP_NEEDS_PATCH=1
+          AUTH_DRIFT_REASONS+=("Entra app ${AUTH_APP_ID} is missing redirect URI(s): ${missing_redirects}")
+        fi
+        owner_role_id="$(jq -r '(.appRoles // [])[] | select(.value == "Owner" and (.isEnabled // true)) | .id' <<<"$app_json" 2>/dev/null | head -n 1 || true)"
+        if [[ -z "$owner_role_id" ]]; then
+          AUTH_WARNINGS+=("Entra app ${AUTH_APP_ID} has no enabled 'Owner' appRole; signed-in operators may see 'RBAC: access denied'")
+        else
+          local sp_id="" assigned_cnt=""
+          sp_id="$(az ad sp show --id "$AUTH_APP_ID" --query id -o tsv 2>/dev/null || true)"
+          if [[ -n "$sp_id" ]]; then
+            assigned_cnt="$(az rest --method GET \
+              --uri "${FDAI_GRAPH_ENDPOINT}/v1.0/servicePrincipals/${sp_id}/appRoleAssignedTo" \
+              --query "length(value[?appRoleId=='${owner_role_id}'])" -o tsv 2>/dev/null || true)"
+            if [[ "$assigned_cnt" == "0" ]]; then
+              AUTH_WARNINGS+=("Entra app ${AUTH_APP_ID} has 0 users assigned to the 'Owner' appRole (browsers will see 'RBAC: access denied' until an Owner is assigned)")
+              AUTH_OWNER_HANDOFF_CLI="USER_OID=\$(az ad signed-in-user show --query id -o tsv) && az rest --method POST --uri \"${FDAI_GRAPH_ENDPOINT}/v1.0/servicePrincipals/${sp_id}/appRoleAssignedTo\" --headers \"Content-Type=application/json\" --body '{\"principalId\":\"'\"\${USER_OID}\"'\",\"resourceId\":\"${sp_id}\",\"appRoleId\":\"${owner_role_id}\"}'"
+            fi
+          fi
+        fi
+      fi
+    fi
+  elif [[ "$RUNTIME" == "aks" ]]; then
+    if ! kubectl -n "$K8S_NAMESPACE" get secret fdai-easy-auth-secret >/dev/null 2>&1; then
+      AUTH_WARNINGS+=("AKS secret 'fdai-easy-auth-secret' not found in namespace '${K8S_NAMESPACE}'")
+    fi
+    if ! kubectl -n "$K8S_NAMESPACE" get secret fdai-control-token-secret >/dev/null 2>&1; then
+      AUTH_WARNINGS+=("AKS secret 'fdai-control-token-secret' not found in namespace '${K8S_NAMESPACE}'")
+    fi
+  fi
+}
+
+inspect_auth_and_config_preflight
+
 echo ""
 echo "=========================================================================="
 echo " FDAI Console Update Plan"
@@ -1212,6 +1426,18 @@ if [[ -n "${TARGET_DIGESTS[pg-migrator]:-}" ]]; then
   echo "  DB Migrator      : ${TARGET_REPOS[pg-migrator]}@${TARGET_DIGESTS[pg-migrator]}"
 else
   echo "  DB Migrator      : none pinned (fail-closed unless --skip-migrations or --allow-unsigned)"
+fi
+if [[ "$CONSOLE_AUTH_ENABLED" -eq 1 ]]; then
+  if [[ "${#AUTH_DRIFT_REASONS[@]}" -gt 0 ]]; then
+    echo "  Auth / Easy Auth : REPAIR REQUIRED (${#AUTH_DRIFT_REASONS[@]} issue(s); app=${AUTH_APP_ID})"
+  else
+    echo "  Auth / Easy Auth : verified healthy (app=${AUTH_APP_ID})"
+  fi
+elif [[ "${#AUTH_DRIFT_REASONS[@]}" -gt 0 ]]; then
+  echo "  Auth / Easy Auth : REPAIR REQUIRED (${#AUTH_DRIFT_REASONS[@]} issue(s))"
+fi
+if [[ "$CONSOLE_INGRESS_IP_RESTRICTED" -eq 1 ]]; then
+  echo "  Ingress IP Rules : ${CONSOLE_ALLOWED_IP_CIDRS:-<configured>} (clients outside these CIDRs receive HTTP 403)"
 fi
 echo "--------------------------------------------------------------------------"
 
@@ -1269,6 +1495,24 @@ for _i in "${!T_COMP[@]}"; do
   printf '    current  : %s\n' "$cur_img"
   printf '    target   : %s\n' "$tgt_img"
 done
+if [[ "${#AUTH_DRIFT_REASONS[@]}" -gt 0 ]]; then
+  echo "--------------------------------------------------------------------------"
+  echo "  Auth / Easy Auth issues detected (will auto-repair unless --skip-auth-repair):"
+  for _ar in "${AUTH_DRIFT_REASONS[@]}"; do
+    echo "    - ${_ar}"
+  done
+fi
+if [[ "${#AUTH_WARNINGS[@]}" -gt 0 ]]; then
+  echo "--------------------------------------------------------------------------"
+  echo "  Auth / Config warnings:"
+  for _aw in "${AUTH_WARNINGS[@]}"; do
+    echo "    - ${_aw}"
+  done
+  if [[ -n "${AUTH_OWNER_HANDOFF_CLI:-}" ]]; then
+    echo "    Assign Owner role CLI:"
+    echo "      ${AUTH_OWNER_HANDOFF_CLI}"
+  fi
+fi
 if [[ "${#SKEW_ITEMS[@]}" -gt 0 ]]; then
   echo "--------------------------------------------------------------------------"
   echo "  Version skew after update:"
@@ -1293,13 +1537,22 @@ if [[ "${#SKEW_ITEMS[@]}" -gt 0 ]]; then
   echo "[update-console-azure] WARNING: --allow-skew: proceeding with ${#SKEW_ITEMS[@]} workload(s) left on other releases." >&2
 fi
 
-if [[ "$ALL_ALREADY_CURRENT" -eq 1 ]]; then
+AUTH_REPAIR_PENDING=0
+if [[ "$SKIP_AUTH_REPAIR" -eq 0 && ( "$AUTH_SECRET_NEEDS_REPAIR" -eq 1 || "$AUTH_APP_NEEDS_PATCH" -eq 1 ) ]]; then
+  AUTH_REPAIR_PENDING=1
+fi
+
+if [[ "$ALL_ALREADY_CURRENT" -eq 1 && "$AUTH_REPAIR_PENDING" -eq 0 ]]; then
   echo "[update-console-azure] All selected components are already running release '${RESOLVED_VERSION}'. No changes needed."
   exit 0
 fi
 
 if [[ "$DRY_RUN" -eq 1 ]]; then
-  echo "[update-console-azure] DRY-RUN complete. No Azure resources were modified."
+  if [[ "$ALL_ALREADY_CURRENT" -eq 1 && "$AUTH_REPAIR_PENDING" -eq 1 ]]; then
+    echo "[update-console-azure] DRY-RUN complete (images already current; auth repair required). No Azure resources were modified."
+  else
+    echo "[update-console-azure] DRY-RUN complete. No Azure resources were modified."
+  fi
   exit 0
 fi
 
@@ -1364,7 +1617,9 @@ done
 # ---------------------------------------------------------------------------
 MIGRATOR_IMAGE_REF=""
 
-if [[ "$USE_DIRECT_PULL" -eq 0 ]]; then
+if [[ "$ALL_ALREADY_CURRENT" -eq 1 ]]; then
+  echo "[update-console-azure] All workload images are already on release '${RESOLVED_VERSION}'; skipping ACR import and proceeding to auth repair & verification."
+elif [[ "$USE_DIRECT_PULL" -eq 0 ]]; then
   if [[ "${TARGET_ACR_PUBLIC_ACCESS,,}" == "disabled" ]]; then
     # Probe ACR data-plane first (with stdin closed so 403 never prompts for Username:).
     # If already reachable (e.g. VNet/Private DNS) or if Azure Policy blocks toggling publicNetworkAccess,
@@ -1403,7 +1658,9 @@ if [[ "$USE_DIRECT_PULL" -eq 0 ]]; then
     fi
   done
 
-  if [[ "$SKIP_MIGRATIONS" -eq 0 ]]; then
+  if [[ "$ALL_ALREADY_CURRENT" -eq 1 ]]; then
+  echo "[update-console-azure] Skipping DB migrations (workload images already on release '${RESOLVED_VERSION}')."
+elif [[ "$SKIP_MIGRATIONS" -eq 0 ]]; then
     if [[ -n "${TARGET_DIGESTS[pg-migrator]:-}" ]]; then
       mig_repo="${TARGET_REPOS[pg-migrator]}"
       mig_dg="${TARGET_DIGESTS[pg-migrator]}"
@@ -1433,7 +1690,9 @@ if [[ "$USE_DIRECT_PULL" -eq 0 ]]; then
   fi
 else
   # Direct anonymous pull mode
-  if [[ "$SKIP_MIGRATIONS" -eq 0 ]]; then
+  if [[ "$ALL_ALREADY_CURRENT" -eq 1 ]]; then
+  echo "[update-console-azure] Skipping DB migrations (workload images already on release '${RESOLVED_VERSION}')."
+elif [[ "$SKIP_MIGRATIONS" -eq 0 ]]; then
     if [[ -n "${TARGET_DIGESTS[pg-migrator]:-}" ]]; then
       MIGRATOR_IMAGE_REF="${SOURCE_REGISTRY}/${TARGET_REPOS[pg-migrator]}@${TARGET_DIGESTS[pg-migrator]}"
     elif [[ "${ALLOW_UNSIGNED:-0}" != "1" ]]; then
@@ -1711,7 +1970,9 @@ EOF
   exit 1
 }
 
-if [[ "$SKIP_MIGRATIONS" -eq 0 ]]; then
+if [[ "$ALL_ALREADY_CURRENT" -eq 1 ]]; then
+  echo "[update-console-azure] Skipping DB migrations (workload images already on release '${RESOLVED_VERSION}')."
+elif [[ "$SKIP_MIGRATIONS" -eq 0 ]]; then
   if [[ -n "$MIGRATOR_IMAGE_REF" ]]; then
     record_db_restore_point
     if [[ "$RUNTIME" == "aca" ]]; then
@@ -1751,8 +2012,164 @@ verify_component_readback() {
   done
 }
 
+repair_aca_auth_if_needed() {
+  [[ "$RUNTIME" == "aca" && "$SKIP_AUTH_REPAIR" -eq 0 ]] || return 0
+  [[ "$AUTH_APP_NEEDS_PATCH" -eq 1 || "$AUTH_SECRET_NEEDS_REPAIR" -eq 1 ]] || return 0
+
+  local con_app="${APP_NAMES[console-v1]:-}"
+  [[ -n "$con_app" && -n "$AUTH_APP_ID" ]] || return 0
+  echo "[update-console-azure] Repairing Easy Auth / Entra ID login configuration for '${con_app}' (app=${AUTH_APP_ID})..."
+
+  # 1. Patch Entra app registration (enableIdTokenIssuance + missing callback redirectUris)
+  if [[ "$AUTH_APP_NEEDS_PATCH" -eq 1 && -n "$AUTH_OBJ_ID" ]]; then
+    local app_json exp_redirects patch_file patch_err="" patch_rc=0
+    app_json="$(az ad app show --id "$AUTH_APP_ID" -o json 2>/dev/null || echo '{}')"
+    exp_redirects="$(build_expected_console_redirects_json)"
+    patch_file="$(mktemp /tmp/.fdai-update-entra-XXXXXX.json)"
+    TEMP_FILES+=("$patch_file")
+    jq -cn --argjson app "$app_json" --argjson add "$exp_redirects" '
+      {
+        web: {
+          redirectUris: ((($app.web.redirectUris // []) + ($add // [])) | unique),
+          implicitGrantSettings: (($app.web.implicitGrantSettings // {}) + { enableIdTokenIssuance: true })
+        }
+      }' > "$patch_file"
+    set +e
+    patch_err="$(az rest --method PATCH --uri "${FDAI_GRAPH_ENDPOINT}/v1.0/applications/${AUTH_OBJ_ID}" \
+      --headers "Content-Type=application/json" --body "@${patch_file}" -o none 2>&1)"
+    patch_rc=$?
+    set -e
+    rm -f "$patch_file"
+    if [[ "$patch_rc" -ne 0 ]]; then
+      echo "ERROR: failed to patch Entra app '${AUTH_APP_ID}' (enableIdTokenIssuance / redirectUris): ${patch_err}" >&2
+      cat >&2 <<ENTRA_REPAIR_HANDOFF_EOF
+--- FDAI_PRIVILEGED_HANDOFF_BEGIN (entra_app_admin) ---
+# Run as Entra Application Administrator or Cloud Application Administrator, then re-run update:
+az ad app update --id "${AUTH_APP_ID}" --enable-id-token-issuance true
+# Ensure redirect URI includes: https://${CONSOLE_FQDN}/.auth/login/aad/callback
+--- FDAI_PRIVILEGED_HANDOFF_END ---
+ENTRA_REPAIR_HANDOFF_EOF
+      return 1
+    fi
+    echo "[update-console-azure] Patched Entra app ${AUTH_APP_ID} (enableIdTokenIssuance=true, redirectUris synced)."
+  fi
+
+  # 2. Rotate corrupted/expired Easy Auth client secret (strictly separating stdout & stderr!)
+  if [[ "$AUTH_SECRET_NEEDS_REPAIR" -eq 1 ]]; then
+    local new_secret="" cred_rc=1 cred_err_file cred_err="" _attempt
+    cred_err_file="$(mktemp /tmp/.fdai-update-cred-err-XXXXXX)"
+    TEMP_FILES+=("$cred_err_file")
+    for _attempt in 1 2 3 4 5; do
+      : > "$cred_err_file"
+      set +e
+      new_secret="$(az ad app credential reset --id "$AUTH_APP_ID" \
+        --display-name "aca-easy-auth-${ACA_REGION:-${RG_LOCATION:-azure}}" \
+        --years 1 --query password -o tsv 2>"$cred_err_file")"
+      cred_rc=$?
+      set -e
+      new_secret="${new_secret%$'\r'}"
+      cred_err="$(cat "$cred_err_file" 2>/dev/null || true)"
+      if [[ "$cred_rc" -eq 0 && -n "$new_secret" ]]; then
+        break
+      fi
+      if [[ "$cred_err" == *"concurrent requests"* || "$cred_err" == *"TooManyRequests"* || "$cred_err" == *"throttl"* ]]; then
+        sleep 4
+        continue
+      fi
+      break
+    done
+    rm -f "$cred_err_file"
+    if [[ "$cred_rc" -ne 0 || -z "$new_secret" ]]; then
+      echo "ERROR: failed to rotate Entra Easy Auth secret for app '${AUTH_APP_ID}': ${cred_err}" >&2
+      cat >&2 <<ENTRA_SECRET_HANDOFF_EOF
+--- FDAI_PRIVILEGED_HANDOFF_BEGIN (entra_app_admin) ---
+# Run as Entra Application Administrator or Cloud Application Administrator to rotate Easy Auth secret:
+NEW_SECRET=\$(az ad app credential reset --id "${AUTH_APP_ID}" --display-name "aca-easy-auth-${ACA_REGION:-${RG_LOCATION:-azure}}" --years 1 --query password -o tsv)
+# Then update secret '${AUTH_SECRET_NAME}' on Container App '${con_app}' in RG '${RG}' and restart its active revision.
+--- FDAI_PRIVILEGED_HANDOFF_END ---
+ENTRA_SECRET_HANDOFF_EOF
+      return 1
+    fi
+
+    # Wait for Entra secret propagation before updating ACA secret
+    if [[ -n "$AUTH_TENANT_ID" ]]; then
+      local _sw _vrc=0 _valid=0
+      for _sw in $(seq 1 "${FDAI_ENTRA_SECRET_PROPAGATION_ATTEMPTS:-10}"); do
+        _vrc=0
+        fdai_validate_entra_client_secret "$AUTH_APP_ID" "$AUTH_TENANT_ID" "$new_secret" || _vrc=$?
+        if [[ "$_vrc" -eq 0 || "$_vrc" -eq 2 ]]; then
+          _valid=1
+          break
+        fi
+        sleep "${FDAI_ENTRA_SECRET_PROPAGATION_INTERVAL:-3}"
+      done
+      if [[ "$_valid" -ne 1 ]]; then
+        echo "[update-console-azure] WARNING: newly created Entra client secret has not propagated yet; proceeding with ACA secret upsert." >&2
+      fi
+    fi
+
+    # Upsert secret via ARM listSecrets + PATCH stdin (zero argv secrets)
+    local con_app_url="${ARM}/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${con_app}?api-version=2025-01-01"
+    local con_list_url="${ARM}/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${con_app}/listSecrets?api-version=2025-01-01"
+    local existing_secrets
+    if ! existing_secrets="$(az rest --method POST --uri "$con_list_url" --query 'value' -o json 2>/dev/null)" \
+      || ! jq -e 'type == "array"' <<<"$existing_secrets" >/dev/null 2>&1; then
+      unset new_secret
+      echo "ERROR: could not read existing secrets on '${con_app}' via listSecrets before repairing Easy Auth secret." >&2
+      return 1
+    fi
+    jq -cn --argjson existing "$existing_secrets" --arg sname "$AUTH_SECRET_NAME" --rawfile esec /dev/fd/3 '
+      {properties: {configuration: {secrets: (
+        [$existing[] | select(.name != $sname)]
+        + [{name: $sname, value: $esec}]
+      )}}}' 3< <(printf '%s' "$new_secret") \
+      | az rest --method PATCH --uri "$con_app_url" --body @/dev/stdin --headers "Content-Type=application/json" -o none
+    unset new_secret existing_secrets
+
+    # Wait for provisioning and secret visibility, then restart active revision so Easy Auth picks up the clean secret
+    local _w _prov _sready=0
+    for _w in $(seq 1 "${FDAI_AUTH_SECRET_WAIT_ATTEMPTS:-24}"); do
+      _prov="$(az containerapp show -g "$RG" -n "$con_app" --query properties.provisioningState -o tsv 2>/dev/null || echo InProgress)"
+      if [[ "$_prov" == "Succeeded" ]] \
+        && az rest --method POST --uri "$con_list_url" --query 'value[].name' -o tsv 2>/dev/null | grep -qx "$AUTH_SECRET_NAME"; then
+        _sready=1
+        break
+      fi
+      sleep "${FDAI_AUTH_SECRET_WAIT_INTERVAL:-3}"
+    done
+    if [[ "$_sready" -ne 1 ]]; then
+      echo "ERROR: repaired Easy Auth secret '${AUTH_SECRET_NAME}' did not settle on '${con_app}'." >&2
+      return 1
+    fi
+
+    local active_rev
+    active_rev="$(az containerapp show -g "$RG" -n "$con_app" --query properties.latestReadyRevisionName -o tsv 2>/dev/null || true)"
+    [[ -z "$active_rev" ]] && active_rev="$(az containerapp show -g "$RG" -n "$con_app" --query properties.latestRevisionName -o tsv 2>/dev/null || true)"
+    if [[ -n "$active_rev" ]]; then
+      az containerapp revision restart -g "$RG" -n "$con_app" --revision "$active_rev" -o none 2>/dev/null || true
+    fi
+    echo "[update-console-azure] Repaired Easy Auth secret '${AUTH_SECRET_NAME}' on '${con_app}' and restarted active revision."
+  fi
+
+  echo "[update-console-azure] Easy Auth / Entra ID repair completed for '${con_app}'."
+  return 0
+}
+
 probe_https_health() {
-  local fqdn="$1" attempt qh qr
+  local fqdn="$1"
+  if [[ "$CONSOLE_AUTH_ENABLED" -eq 1 ]]; then
+    local auth_summary
+    if ! auth_summary="$(fdai_verify_easy_auth_boundary "$fqdn" "$CONSOLE_INGRESS_IP_RESTRICTED" "${FDAI_LIVE_PROBE_ATTEMPTS:-12}" "${FDAI_LIVE_PROBE_INTERVAL:-5}")"; then
+      return 1
+    fi
+    if [[ "$auth_summary" == "ip_restricted_403" ]]; then
+      echo "[update-console-azure] Console ingress returned 403 (IP-restricted ingress rules configured: ${CONSOLE_ALLOWED_IP_CIDRS:-<configured>}); accepting ARM readback."
+      return 0
+    fi
+    echo "[update-console-azure] Console live health & fail-closed Easy Auth verified (${auth_summary})."
+    return 0
+  fi
+  local attempt qh qr
   for attempt in $(seq 1 "${FDAI_LIVE_PROBE_ATTEMPTS:-12}"); do
     qh="$(curl --proto '=https' --tlsv1.2 -sS -m 8 -o /dev/null -w '%{http_code}' "https://${fqdn}/healthz" 2>/dev/null || echo 000)"
     qr="$(curl --proto '=https' --tlsv1.2 -sS -m 8 -o /dev/null -w '%{http_code}' "https://${fqdn}/readyz" 2>/dev/null || echo 000)"
@@ -1843,6 +2260,11 @@ for _i in "${!T_COMP[@]}"; do
   fi
   echo "[update-console-azure] Verified ${comp} (${app}) on ${tgt_img}."
 done
+
+if ! repair_aca_auth_if_needed; then
+  rollback_updated_components
+  exit 1
+fi
 
 if ! verify_live_health; then
   rollback_updated_components
