@@ -227,7 +227,7 @@
                   <p id="managed-identity-id-help" class="hint" data-i18n="managedIdentityIdHelp">Leave blank to use the VM's default Managed Identity, or paste the User-Assigned Managed Identity Client ID / Resource ID when multiple identities are attached.</p>
                 </div>
               </div>
-              <p id="account-help" class="compact-help" data-i18n="loginHelp">Microsoft browser sign-in opens on this machine. The active Azure CLI subscription becomes the read-only deployment target.</p>
+              <p id="account-help" class="compact-help" data-i18n="loginHelp">Microsoft browser sign-in opens on this machine. You can choose the target subscription in Step 2.</p>
               <div class="connect-grid">
                 <div class="button-row connect-actions">
                   <button id="login" type="button" disabled data-i18n="login">Sign in to Azure</button>
@@ -250,6 +250,11 @@
             <form id="install-form">
               <fieldset id="configuration-fields" disabled>
                 <legend class="step-heading"><span class="step-number" aria-hidden="true">2</span><span data-i18n="configure">Choose deployment target</span></legend>
+                <div class="field" id="target-subscription-field">
+                  <label class="field-label" for="target-subscription" data-i18n="targetSubscription">Target subscription</label>
+                  <select id="target-subscription" aria-describedby="target-subscription-help" disabled></select>
+                  <p id="target-subscription-help" class="hint" data-i18n="targetSubscriptionHelp">FDAI is installed in this subscription. Changing it clears the pending plan and its checks.</p>
+                </div>
                 <div class="field" id="install-target-field">
                   <span class="field-label" data-i18n="installTargetLabel">What to deploy</span>
                   <div class="segmented-cards" role="radiogroup" aria-label="Deployment target" data-i18n-aria-label="installTargetAria">
@@ -420,17 +425,50 @@
                       <label class="seg-card net-card">
                         <input type="radio" name="network-access-mode" value="private-backends">
                         <span class="seg-card-head"><strong data-i18n="netModePrivateBackendsTitle">Private Backends (PE)</strong></span>
-                        <span class="seg-card-desc" data-i18n="netModePrivateBackendsDesc">ACR Premium, PostgreSQL &amp; Storage via Private Endpoints (public access disabled); Console HTTPS + Easy Auth.</span>
+                        <span class="seg-card-desc" data-i18n="netModePrivateBackendsDesc">Private Endpoints for ACR, PostgreSQL and Storage, and an internal-only Console. An AKS API server stays public.</span>
                       </label>
                       <label class="seg-card net-card">
                         <input type="radio" name="network-access-mode" value="full-private">
                         <span class="seg-card-head"><strong data-i18n="netModeFullPrivateTitle">Full Private (Closed Network)</strong></span>
-                        <span class="seg-card-desc" data-i18n="netModeFullPrivateDesc">All backend PEs + Private Console Ingress (ACA internal-only / AKS private cluster). Requires VPN/Bastion/VNet.</span>
+                        <span class="seg-card-desc" data-i18n="netModeFullPrivateDesc">Private Backends plus a private AKS API server. Requires VPN, Bastion or a peered VNet.</span>
                       </label>
                     </div>
                     <div id="private-network-options" class="private-net-panel" hidden>
                       <p id="private-network-notice" class="hint private-net-notice" data-i18n="privateNetBackendsNotice">Enables ACR Premium SKU + Private Endpoints (ACR, PostgreSQL/Storage) and runs DB migrations inside the VNet.</p>
                       <div class="private-net-grid">
+                        <div class="field">
+                          <label class="field-label" for="egress-mode" data-i18n="egressModeLabel">Outbound path</label>
+                          <select id="egress-mode" name="egress_mode" aria-describedby="egress-mode-help">
+                            <option value="" data-i18n="egressChoose">Choose an outbound path</option>
+                            <option value="udr" data-i18n="egressUdr">Hub route (UDR), no public IP</option>
+                            <option value="nat" data-i18n="egressNat">NAT gateway, one egress public IP</option>
+                            <option value="existing" data-i18n="egressExisting">Keep an existing installation unchanged</option>
+                          </select>
+                          <p id="egress-mode-help" class="hint"></p>
+                        </div>
+                        <div class="field field--full" id="hub-vnet-id-field" hidden>
+                          <label class="field-label" for="hub-vnet-picker" id="hub-vnet-picker-label" data-i18n="hubVnetLabel">Hub VNet</label>
+                          <div class="hub-picker-row">
+                            <select id="hub-vnet-picker" aria-describedby="hub-search-status hub-vnet-id-help"></select>
+                            <button id="hub-search-again" type="button" class="link-btn" data-i18n="hubSearchAgain">Search again</button>
+                          </div>
+                          <p id="hub-search-status" class="hint" role="status"></p>
+                          <div id="hub-vnet-manual" class="hub-manual-entry" hidden>
+                            <label class="field-label" for="hub-vnet-id" id="hub-vnet-id-label" data-i18n="hubVnetIdLabel">Hub VNet resource ID</label>
+                            <input id="hub-vnet-id" name="hub_vnet_id" type="text" maxlength="300" placeholder="/subscriptions/.../resourceGroups/.../providers/Microsoft.Network/virtualNetworks/..." autocomplete="off" spellcheck="false" aria-describedby="hub-vnet-id-help">
+                          </div>
+                          <p id="hub-vnet-id-help" class="hint" data-i18n="hubVnetIdHelp">The hub can be in another subscription. Setup creates the peering on both sides if your account may; otherwise it shows the command for the hub administrator.</p>
+                        </div>
+                        <div class="field field--full" id="egress-next-hop-field" hidden>
+                          <label class="field-label" for="next-hop-picker" data-i18n="nextHopLabel">Next hop</label>
+                          <select id="next-hop-picker" aria-describedby="next-hop-status egress-next-hop-help"></select>
+                          <p id="next-hop-status" class="hint" role="status"></p>
+                          <div id="next-hop-manual" class="hub-manual-entry" hidden>
+                            <label class="field-label" for="egress-next-hop-ip" data-i18n="egressNextHopLabel">Hub load balancer or firewall IP</label>
+                            <input id="egress-next-hop-ip" name="egress_next_hop_ip" type="text" maxlength="15" placeholder="10.0.0.4" autocomplete="off" spellcheck="false" aria-describedby="egress-next-hop-help">
+                          </div>
+                          <p id="egress-next-hop-help" class="hint" data-i18n="egressNextHopHelp">Private IPv4 address of the internal load balancer (ILB) or firewall that forwards outbound traffic.</p>
+                        </div>
                         <div class="field">
                           <label class="field-label" for="private-dns-mode" data-i18n="privateDnsModeLabel">Private DNS Zones</label>
                           <select id="private-dns-mode" name="private_dns_mode">
@@ -449,6 +487,13 @@
                         </div>
                       </div>
                       <p id="private-net-error" class="field-error" role="alert" hidden></p>
+                      <div id="network-check-box" hidden>
+                        <div class="pf-action-row">
+                          <button id="check-network" type="button" class="secondary pf-action-btn" data-i18n="checkNetwork">Check hub connection</button>
+                        </div>
+                        <p class="hint" data-i18n="checkNetworkHelp">Reads the hub, peering, address ranges and next hop. It creates nothing. Step 3 tests the live channels.</p>
+                        <ul id="network-check-list" class="preflight-list" aria-live="polite"></ul>
+                      </div>
                     </div>
                   </div>
                   <div class="field field--full" id="console-edition-field">
@@ -607,7 +652,7 @@
                 <details class="setup-disclosure">
                   <summary data-i18n="guidedSummaryToggle">View fixed target defaults &amp; limits</summary>
                   <dl id="guided-summary" class="guided-defaults" aria-label="Read-only deployment target" data-i18n-aria-label="readOnlyTargetAria">
-                    <div><dt data-i18n="activeSubscription">Active subscription</dt><dd id="guided-subscription">Sign in first</dd></div>
+                    <div><dt data-i18n="targetSubscription">Target subscription</dt><dd id="guided-subscription">Sign in first</dd></div>
                     <div><dt data-i18n="resourceGroupLabel">Target resource group</dt><dd id="guided-rg" class="mono-id">rg-fdai-aca-koreacentral</dd></div>
                     <div><dt data-i18n="reviewTargetVnet">Virtual Network (VNet)</dt><dd id="guided-vnet" class="mono-id">Auto · /24</dd></div>
                     <div><dt data-i18n="region">Azure region</dt><dd id="guided-region" class="mono-id">koreacentral</dd></div>
@@ -645,7 +690,7 @@
                     </div>
                   </div>
                 </details>
-                <p id="prepare-help" data-i18n="prepareHelp">The launcher fixes these defaults outside the browser. Review the active subscription and runtime, then deploy. Destructive changes still pause for exact confirmation.</p>
+                <p id="prepare-help" data-i18n="prepareHelp">The launcher fixes these defaults outside the browser. Review the target subscription and runtime, then deploy. Destructive changes still pause for exact confirmation.</p>
               </fieldset>
             </form>
           </div>
@@ -692,6 +737,36 @@
                 <p id="review-fixed-note" class="naming-fixed-note" hidden></p>
               </div>
               <section id="review-whitelist-card" class="wl-host wl-host--review" hidden aria-label="Network & firewall whitelist"></section>
+              <div id="network-test-card" class="review-planned-card" role="region" aria-labelledby="network-test-heading" hidden>
+                <div class="review-planned-head">
+                  <strong id="network-test-heading" data-i18n="networkTestHeading">Prepare and test the network</strong>
+                  <span id="network-test-badge" class="badge" role="status"></span>
+                </div>
+                <p id="network-test-help" class="hint"></p>
+                <ul id="network-test-list" class="preflight-list"></ul>
+                <div id="network-test-diagnosis" class="failure-handoff-box" hidden>
+                  <p id="network-test-diagnosis-text"></p>
+                  <div id="network-test-handoff" hidden>
+                    <div class="failure-handoff-head">
+                      <strong id="network-test-handoff-role"></strong>
+                      <button id="copy-network-handoff" type="button" class="secondary" data-i18n="copyFailureHandoff">Copy privileged CLI commands</button>
+                    </div>
+                    <pre id="network-test-handoff-code" class="failure-handoff-pre"></pre>
+                  </div>
+                </div>
+                <label id="network-test-confirm-row" class="checkbox-option live-confirm-option">
+                  <input id="network-test-confirm" type="checkbox">
+                  <span id="network-test-confirm-text"></span>
+                </label>
+                <div class="pf-action-row">
+                  <button id="network-test-run" type="button" class="secondary" disabled data-i18n="networkTestRun">Prepare and test network</button>
+                  <button id="network-test-stop" type="button" class="secondary" hidden data-i18n="networkTestStop">Stop the test</button>
+                </div>
+                <label id="network-ack-row" class="checkbox-option live-confirm-option" hidden>
+                  <input id="network-ack" type="checkbox">
+                  <span data-i18n="networkAckText">I understand that the outbound network is not proven, and I want to continue.</span>
+                </label>
+              </div>
               <form id="decision-form" class="decision-form">
                 <div id="exec-mode-picker" class="exec-mode-picker" role="radiogroup" aria-label="Execution mode" data-i18n-aria-label="execModeAria" hidden>
                   <label id="exec-mode-live-card" class="exec-mode-card">
@@ -806,7 +881,7 @@
                   <option value="full-private">full-private (Internal only + Private Endpoints)</option>
                   <option value="public">public</option>
                 </select>
-                <p id="recovery-network-help" class="hint" data-i18n="recoveryNetworkHelp">Switch to Private Endpoints to comply with Public Network Access policy, then continue without resetting.</p>
+                <p id="recovery-network-help" class="hint" data-i18n="recoveryNetworkHelp">A private network needs an outbound path, so choosing one opens the setup form for a new plan.</p>
               </div>
               <div id="failure-inline-actions" class="failure-inline-actions" hidden>
                 <button id="apply-recovery-continue" type="button" data-i18n="applyContinueResume">Apply changes &amp; continue</button>

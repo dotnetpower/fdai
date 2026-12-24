@@ -70,12 +70,21 @@ Azure deployments and live FDAI observation rely on two groups of Azure Resource
 | `Microsoft.RecoveryServices` | Recovery Services backup and vault posture |
 | `Microsoft.Insights` | Activity Log, metrics, diagnostic settings, and alerts |
 
+Choose the target subscription. Paste a whole block at once. When a numbered menu appears, type the number and press Enter.
+
+```bash
+{
+  IFS=$'\n'
+  echo "Target subscription:"
+  select TARGET_SUBSCRIPTION in $(az account list --query "[?state=='Enabled'].name" -o tsv); do [ -n "$TARGET_SUBSCRIPTION" ] && break; done
+  az account set --subscription "$TARGET_SUBSCRIPTION"
+  unset IFS
+}
+```
+
 Register both sets of providers and check their registration state with Azure CLI:
 
 ```bash
-# Optional: select the target subscription first
-# az account set --subscription "<SUBSCRIPTION_ID>"
-
 DEPLOYMENT_PROVIDERS=(
   Microsoft.App
   Microsoft.ContainerRegistry
@@ -159,7 +168,7 @@ fdai-hub start --lang en --region koreacentral
 FDAI_BOOTSTRAP_EXECUTE=1 fdai-hub start --lang en --region koreacentral
 ```
 
-> **Note on standalone binary scope:** `fdai-hub` embeds both the UI and `deploy-console-azure.sh` for prebuilt ACA deployments. If you deploy **AKS** (which applies `deploy_rs/k8s-*.yaml`) or run local SQL migrations from `migrations/`, use **Path B (source checkout)** until those manifests are bundled into the release archive.
+> **Note on standalone binary scope:** `fdai-hub` embeds the UI, the deployment scripts, the AKS manifests and the SQL migrations, so it can deploy both ACA and AKS. AKS also needs `kubectl`. The one-line installer currently provides `fdai-hub` for Linux x86-64 (including WSL2). On another platform, use **Path B (repository checkout)**.
 
 ### Path B - Run directly from the repository (latest `main`)
 
@@ -187,7 +196,7 @@ Keep `fdai-hub` bound strictly to loopback (`127.0.0.1:8021`) on the VM. Do **no
 
 ### Optional: create a new Azure Linux VM and connect over SSH
 
-If you do not already have a Linux jumpbox VM, you can provision an Ubuntu 24.04 VM and restrict SSH (port `22`) to your current public IP:
+If you do not already have a Linux jumpbox VM, you can provision an Ubuntu 24.04 VM and restrict SSH (port `22`) to your current public IP. These commands give the VM a public IP. If your policy does not allow one, use [Install on a private network without a public IP](#install-on-a-private-network-without-a-public-ip) instead:
 
 ```bash
 RG="rg-fdai-vm-test"
@@ -268,20 +277,216 @@ FDAI_BOOTSTRAP_EXECUTE=1 fdai-hub start --host 127.0.0.1 --port 8021 --lang en -
 
 If you already connected using `ssh -L 127.0.0.1:8021:127.0.0.1:8021` above, skip opening a second tunnel and go straight to `http://127.0.0.1:8021/setup`. Otherwise, run one of the following on your operator PC:
 
-```bash
-# Direct SSH port forwarding (explicit 127.0.0.1 avoids IPv6-only [::1] binding on WSL2/Linux):
-ssh -N -L 127.0.0.1:8021:127.0.0.1:8021 <vm-user>@<vm-host-or-ip>
+Find the VM first. Paste a whole block at once. When a numbered menu appears, type the number and press Enter.
 
-# Or via Azure Bastion (zero public IP on the VM):
-az network bastion tunnel \
-  --name <bastion-name> \
-  --resource-group <bastion-rg> \
-  --target-resource-id <vm-resource-id> \
-  --resource-port 8021 \
-  --port 8021
+```bash
+{
+  IFS=$'\n'
+  echo "Subscription of the VM:"
+  select VM_SUBSCRIPTION in $(az account list --query "[?state=='Enabled'].name" -o tsv); do [ -n "$VM_SUBSCRIPTION" ] && break; done
+  az account set --subscription "$VM_SUBSCRIPTION"
+  echo "VM:"
+  select VM_ID in $(az vm list --query "[].id" -o tsv); do [ -n "$VM_ID" ] && break; done
+  unset IFS
+  ADMIN_USER=$(az vm show --ids "$VM_ID" --query osProfile.adminUsername -o tsv)
+  VM_HOST=$(az vm show --show-details --ids "$VM_ID" --query "publicIps || privateIps" -o tsv)
+  printf '%s\n' "ADMIN_USER=$ADMIN_USER" "VM_HOST=$VM_HOST"
+}
+```
+
+Then open the tunnel:
+
+```bash
+# Explicit 127.0.0.1 avoids IPv6-only [::1] binding on WSL2/Linux
+ssh -N -L 127.0.0.1:8021:127.0.0.1:8021 "$ADMIN_USER@$VM_HOST"
+```
+
+If you can reach the VM only through Azure Bastion, tunnel SSH through Bastion instead. Run this block in the same terminal, and keep the terminal open:
+
+```bash
+{
+  echo "Bastion:"
+  select BASTION_ID in $(az network bastion list --query "[].id" -o tsv); do [ -n "$BASTION_ID" ] && break; done
+  az network bastion tunnel \
+    --name "$(basename "$BASTION_ID")" \
+    --resource-group "$(az resource show --ids "$BASTION_ID" --query resourceGroup -o tsv)" \
+    --target-resource-id "$VM_ID" \
+    --resource-port 22 --port 50022 &
+  sleep 10
+  ssh -N -p 50022 -L 127.0.0.1:8021:127.0.0.1:8021 "$ADMIN_USER@127.0.0.1"
+}
 ```
 
 Then open **`http://127.0.0.1:8021/setup`** in your local browser. Because the browser connects to `127.0.0.1:8021`, all CSRF and same-origin protections work without opening inbound VM ports. In Step 1 of the wizard, expand **Sign-in options** and check **Use device code sign-in** if you need to re-authenticate from a headless VM.
+
+## Install on a private network without a public IP
+
+Follow this section when the FDAI Console must not have a public address. ACA and AKS both support it. The Console gets internal ingress only, and you reach it through a VPN, ExpressRoute or a peered VNet.
+
+A private VNet has no default outbound access, so choose how FDAI reaches Azure and the Release Hub:
+
+| Outbound path | Traffic | Public IPs in the FDAI installation |
+|---------------|---------|-------------------------------------|
+| **Through a hub (UDR)** `udr` | A route table sends all outbound traffic to the internal load balancer or firewall of your hub VNet | None |
+| **NAT gateway** `nat` | A NAT gateway in the FDAI resource group | One, for outbound traffic only |
+
+### What to prepare in the hub
+
+Ask your network team for these items. The hub can be in another subscription of the same Microsoft Entra tenant.
+
+| Item | Requirement |
+|------|-------------|
+| Hub VNet | The wizard lists the VNets that your account can read, so you need the name only. |
+| Next hop IP (`udr` only) | Private IP of an Azure Firewall, or of a Standard internal load balancer with an HA ports rule. The firewall VMs behind it have IP forwarding turned on. |
+| VPN or ExpressRoute gateway | In the hub VNet, in the `Succeeded` state. Your PC connects through it. |
+| DNS for VPN users | A DNS server in the hub that forwards to Azure DNS (`168.63.129.16`), such as an Azure DNS Private Resolver inbound endpoint. VPN clients use it to resolve the private Console address. |
+| Firewall rules (`udr` only) | Outbound access to the addresses that the wizard lists in Step 3. |
+| Permission on the hub VNet | `Network Contributor` creates both sides of the peering automatically. Without it, the wizard shows the command for the hub administrator. |
+
+### 1. Create a jumpbox VM without a public IP
+
+Skip this step if you already have a Linux VM that you can reach through the VPN. The jumpbox subnet needs its own outbound path, such as the hub firewall or a NAT gateway.
+
+On your PC, sign in with `az login`, then choose the hub. Paste a whole block at once. When a numbered menu appears, type the number and press Enter.
+
+```bash
+{
+  IFS=$'\n'
+  echo "Hub subscription:"
+  select HUB_SUBSCRIPTION in $(az account list --query "[?state=='Enabled'].name" -o tsv); do [ -n "$HUB_SUBSCRIPTION" ] && break; done
+  az account set --subscription "$HUB_SUBSCRIPTION"
+  echo "Hub VNet:"
+  select HUB_VNET_ID in $(az network vnet list --query "[?subnets[?name=='GatewaySubnet']].id" -o tsv); do [ -n "$HUB_VNET_ID" ] && break; done
+  echo "Subnet for the jumpbox:"
+  select JUMPBOX_SUBNET_ID in $(az network vnet show --ids "$HUB_VNET_ID" --query "subnets[].id" -o tsv | grep -Ev '/(Gateway|RouteServer|Azure[A-Za-z]*)Subnet$'); do [ -n "$JUMPBOX_SUBNET_ID" ] && break; done
+  unset IFS
+  LOCATION=$(az network vnet show --ids "$HUB_VNET_ID" --query location -o tsv)
+  HUB_RG=$(az network vnet show --ids "$HUB_VNET_ID" --query resourceGroup -o tsv)
+  VPN_CLIENT_CIDR=$(az network vnet-gateway list --resource-group "$HUB_RG" --query "[].vpnClientConfiguration.vpnClientAddressPool.addressPrefixes[] | [0]" -o tsv)
+  [ -n "$VPN_CLIENT_CIDR" ] || read -rp "Address range of your PC network, such as 10.0.0.0/24: " VPN_CLIENT_CIDR
+  echo "Finding a VM size that is available in $LOCATION..."
+  VM_SIZES=$(az rest --method get --url "https://management.azure.com/subscriptions/{subscriptionId}/providers/Microsoft.Compute/skus?api-version=2021-07-01&\$filter=location eq '$LOCATION'" --query "value[?resourceType=='virtualMachines' && length(restrictions[?type=='Location'])==\`0\`].name" -o tsv)
+  for VM_SIZE in Standard_B2als_v2 Standard_B2s_v2 Standard_B2s Standard_D2as_v5 Standard_D2s_v5 Standard_D2s_v3 ""; do
+    grep -qx "$VM_SIZE" <<<"$VM_SIZES" && break
+  done
+  printf '%s\n' "LOCATION=$LOCATION" "VPN_CLIENT_CIDR=$VPN_CLIENT_CIDR" "VM_SIZE=$VM_SIZE"
+}
+```
+
+If `VM_SIZE` is empty, the region offers no suitable size to this subscription. Choose a hub in another region or ask for quota. Otherwise, create the VM in the same terminal:
+
+```bash
+{
+  JUMPBOX_RG="rg-fdai-jumpbox"
+  az group create --name "$JUMPBOX_RG" --location "$LOCATION" -o none
+
+  # No public IP, and no SSH rule yet
+  VM_IP=$(az vm create \
+    --resource-group "$JUMPBOX_RG" \
+    --name vm-fdai-jumpbox \
+    --location "$LOCATION" \
+    --image Ubuntu2404 \
+    --size "$VM_SIZE" \
+    --subnet "$JUMPBOX_SUBNET_ID" \
+    --public-ip-address "" \
+    --nsg-rule NONE \
+    --admin-username azureuser \
+    --generate-ssh-keys \
+    --query privateIpAddress -o tsv)
+
+  # Allow SSH only from VPN clients
+  az network nsg rule create \
+    --resource-group "$JUMPBOX_RG" \
+    --nsg-name vm-fdai-jumpboxNSG \
+    --name allow-ssh-from-vpn \
+    --priority 1000 \
+    --direction Inbound \
+    --access Allow \
+    --protocol Tcp \
+    --source-address-prefixes "$VPN_CLIENT_CIDR" \
+    --destination-port-ranges 22 \
+    -o none
+
+  echo "VM_IP=$VM_IP"
+}
+```
+
+### 2. Connect through the VPN and install `fdai-hub`
+
+Connect the VPN on your PC, then open one SSH session that also forwards port `8021`:
+
+```bash
+VM_IP=$(az vm list-ip-addresses --resource-group rg-fdai-jumpbox --name vm-fdai-jumpbox --query "[0].virtualMachine.network.privateIpAddresses[0]" -o tsv)
+ssh -L 127.0.0.1:8021:127.0.0.1:8021 "azureuser@$VM_IP"
+```
+
+For a VM that you did not create in step 1, use the menu in [Tunnel port `8021`](#3-tunnel-port-8021-from-your-operator-pc). If port `8021` is already in use on your PC, forward another local port, such as `-L 127.0.0.1:18021:127.0.0.1:8021`, and open `http://127.0.0.1:18021/setup` later.
+
+In the SSH session, [install the base tools](#optional-install-prerequisites-on-a-clean-linux-vm), [install `fdai-hub`](#1-install-fdai-hub-or-clone-the-repository-on-the-linux-vm) and run `az login --use-device-code`.
+
+### 3. Start `fdai-hub` with the private network options
+
+Run only one of these commands. To go through a hub without any public IP:
+
+```bash
+FDAI_BOOTSTRAP_EXECUTE=1 fdai-hub start --lang en --region koreacentral --runtime aca \
+  --network-mode private-backends --egress-mode udr
+```
+
+To use a NAT gateway with one outbound public IP (also select a hub VNet in the wizard, so that VPN users can reach the Console):
+
+```bash
+FDAI_BOOTSTRAP_EXECUTE=1 fdai-hub start --lang en --region koreacentral --runtime aca \
+  --network-mode private-backends --egress-mode nat
+```
+
+- For AKS, use `--runtime aks`. Use `--network-mode full-private` to make the AKS API server private too.
+- You choose the hub VNet and the next hop from a list in Step 2 of the wizard. To set them in advance, use `--hub-vnet-id` and `--egress-next-hop-ip`.
+
+> **Check the version first:** Older versions ignore these options without an error and can create a public IP. Before you continue, confirm that Step 2 of the wizard shows **Outbound path** when a private isolation mode is selected. If it does not, stop and [upgrade `fdai-hub`](#upgrading-fdai-hub-itself).
+
+Open **`http://127.0.0.1:8021/setup`** on your PC.
+
+### 4. Check the network before the dry run
+
+1. In Step 2, select the **Target subscription**. It can differ from the hub subscription.
+2. Under **Network isolation & Private Endpoints**, confirm the isolation mode and the outbound path.
+3. Select the **Hub VNet** and the **Next hop**. The wizard searches the subscriptions of your account and preselects a value when only one fits. If your hub is missing, get `Reader` access to it and select **Search again**, or select **Enter manually**.
+4. Select **Check hub connection**. It reads the hub, peering, address ranges and next hop, and creates nothing. Fix every failed row before you continue.
+5. In Step 3, give the firewall address list to your network team.
+6. Select **Prepare and test network**. It creates the resource group, VNet, peering and route table, then connects to every required address from a temporary container inside the VNet. The deployment reuses this network.
+7. When every channel passes, run the **Dry-run verification**, then **Deploy to Azure now**.
+
+With `udr`, the dry run stays locked until the network test passes for the same inputs. With `nat`, the test is optional.
+
+### 5. Confirm the result and open the Console
+
+The deployment fails if it finds an unexpected public IP. To check it yourself, list the public IPs in every subscription that you can use:
+
+```bash
+for SUBSCRIPTION in $(az account list --query "[?state=='Enabled'].id" -o tsv); do
+  az network public-ip list --subscription "$SUBSCRIPTION" \
+    --query "[].{name:name, group:resourceGroup, ip:ipAddress}" -o table
+done
+```
+
+With `udr`, no row belongs to the FDAI resource group or to its managed group, whose name usually starts with `ME_` (ACA) or `MC_` (AKS). With `nat`, one row belongs to the FDAI resource group.
+
+Keep the VPN connected and open the Console address from Step 4 of the wizard. Reconnect the VPN once after the installation, because a client receives the route to the new VNet only when it connects.
+
+> **AKS:** The Console service gets an internal load balancer address. Publish it through your own internal HTTPS ingress with Entra ID sign-in before users open it in a browser.
+
+### If the private installation does not work
+
+| Symptom | Cause and fix |
+|---------|---------------|
+| SSH to the jumpbox times out | The VPN is not connected, or the VM security group does not allow port `22` from the VPN client range. |
+| `hub-vnet` fails | The signed-in account cannot read the hub VNet, or the resource ID is wrong. Request `Reader` on the hub VNet. |
+| `next-hop` fails | The IP does not belong to an Azure Firewall or a Standard internal load balancer with an HA ports rule. |
+| `address-overlap` fails | The FDAI VNet range overlaps the hub, one of its peers or the VPN client range. Enter another **VNet CIDR** in Step 2. |
+| A `channel:` row fails | The hub firewall blocks the address in the row name. Add the rule, then test again. |
+| The Console name does not resolve on your PC | The VPN client does not use the DNS server in the hub, or the private DNS zone is not linked to the hub VNet. The deployment log shows the command for the link. |
+| The name resolves but the page times out | Reconnect the VPN so that your PC receives the route to the new VNet. |
 
 ## Option 3: Run Lifecycle Hub as an always-on Azure service
 
@@ -295,15 +500,35 @@ When you manage multiple FDAI installations over time (signed channel upgrades, 
 
 ## Walkthrough: 4-step Setup Wizard (`/setup`)
 
-1. **Step 1 - Connect Azure:** Click **Refresh active subscription** (or **Sign in to Azure**) to bind the active Azure CLI subscription.
+1. **Step 1 - Connect Azure:** Click **Refresh active subscription** (or **Sign in to Azure**) to connect your Azure CLI account.
 2. **Step 2 - Choose target & naming convention:**
+   - Choose the **Target subscription**. The active Azure CLI subscription is the default.
    - Choose what to deploy: **FDAI Management Console** (ACA or AKS) or **Always-on Lifecycle Hub (ACA)**.
    - Select runtime (**ACA** or **AKS**) and same-region database (**Self-hosted PostgreSQL 16** / **Azure Files durable state** or **Managed PostgreSQL Flexible Server**).
+   - Select the network isolation mode. A private mode also needs an outbound path; see [Install on a private network without a public IP](#install-on-a-private-network-without-a-public-ip).
    - For Console deployments, pick **CAF Default**, **Org Standard**, or **Custom Template** in the **Organization (Prefix) & Resource Naming** card and verify every planned Azure resource name before creation. For Always-on Lifecycle Hub deployments, optionally expand **Always-on Hub options** to customize the Container App name, container image, or inline Entra ID operator auth.
 3. **Step 3 - Review & apply:** Inspect the locked resource-name manifest and plan digest. Run a **Dry-run verification** first (0 Azure changes) - if Azure Policy conflicts (required tags, allowed tag values, allowed regions, or Public Network Access restrictions) are detected, adjust them inline and re-run dry-run without resetting. Then switch to **Deploy to Azure now** when `FDAI_BOOTSTRAP_EXECUTE=1` is enabled.
 4. **Step 4 - Ready:** Copy or open the verified HTTPS destination (FDAI Console or Always-on Lifecycle Hub). For an Always-on Lifecycle Hub deployed without inline Entra auth, complete **Phase 2: Entra Operator Auth Handoff** directly from this screen.
 
-> **Important (`Private Backends` & Jumpbox VM):** In Step 2, leave **Console HTTPS allowlist CIDRs** empty unless strict IP allowlisting is required (Console is already protected by Microsoft Entra ID Easy Auth). If you enter CIDRs, supply your **operator browser / corporate NAT public IP** (e.g. `203.0.113.10/32`) - never enter the Azure Jumpbox VM IP or a private VNet CIDR (`10.x`, `172.16-31.x`, `192.168.x`), or browsers outside that allowlist will see HTTP 403 `RBAC: access denied`.
+> **Important (Console allowlist):** New private installations have no public ingress and do not use an allowlist. For a Console with public ingress, leave **Console HTTPS allowlist CIDRs** empty in Step 2 unless strict IP allowlisting is required (Console is already protected by Microsoft Entra ID Easy Auth). If you enter CIDRs, supply your **operator browser / corporate NAT public IP** (e.g. `203.0.113.10/32`) - never enter the Azure Jumpbox VM IP or a private VNet CIDR (`10.x`, `172.16-31.x`, `192.168.x`), or browsers outside that allowlist will see HTTP 403 `RBAC: access denied`.
+
+## Select an installation for the commands below
+
+The commands in the following sections use `$FDAI_RG` and `$CONSOLE_APP`. Run this block once in each new terminal. Paste a whole block at once. When a numbered menu appears, type the number and press Enter.
+
+```bash
+{
+  IFS=$'\n'
+  echo "Subscription:"
+  select FDAI_SUBSCRIPTION in $(az account list --query "[?state=='Enabled'].name" -o tsv); do [ -n "$FDAI_SUBSCRIPTION" ] && break; done
+  az account set --subscription "$FDAI_SUBSCRIPTION"
+  echo "FDAI resource group:"
+  select FDAI_RG in $(az group list --tag fdai:managed-by=fdai-lifecycle-hub --query "[].name" -o tsv | grep -Ev '^(ME|MC)_'); do [ -n "$FDAI_RG" ] && break; done
+  unset IFS
+  CONSOLE_APP=$(az containerapp list --resource-group "$FDAI_RG" --query "[?tags.\"fdai:component\"=='console'].name | [0]" -o tsv 2>/dev/null)
+  printf '%s\n' "FDAI_RG=$FDAI_RG" "CONSOLE_APP=$CONSOLE_APP"
+}
+```
 
 ## Troubleshooting
 
@@ -311,16 +536,24 @@ When you manage multiple FDAI installations over time (signed channel upgrades, 
 
 In Azure Container Apps, `RBAC: access denied` is returned by the **Envoy ingress IP filter** (`ipSecurityRestrictions`), **not** by Entra ID or Azure RBAC. This occurs when `Console HTTPS allowlist CIDRs` was configured with an IP (such as a Jumpbox VM IP) that differs from your browser's public egress IP:
 
+First [select the installation](#select-an-installation-for-the-commands-below), then list the current rules:
+
 ```bash
-# 1. Inspect current IP access restrictions on the Console Container App
-az containerapp ingress access-restriction list -g <resource-group> -n <console-app-name> -o table
+az containerapp ingress access-restriction list -g "$FDAI_RG" -n "$CONSOLE_APP" -o table
+```
 
-# 2. Option A (Recommended when Entra ID Easy Auth is sufficient): remove the IP restriction
-az containerapp ingress access-restriction remove -g <resource-group> -n <console-app-name> --rule-name allow-cidr-1
+Then run only one option. Option A (recommended) removes the IP restriction when Entra ID sign-in is sufficient protection:
 
-# 3. Option B (Keep IP allowlisting): add your browser/office public IP (check https://ifconfig.me from your browser)
-az containerapp ingress access-restriction set -g <resource-group> -n <console-app-name> \
-  --rule-name allow-office --ip-address "<browser-public-ip>/32" --action Allow
+```bash
+az containerapp ingress access-restriction remove -g "$FDAI_RG" -n "$CONSOLE_APP" --rule-name allow-cidr-1
+```
+
+Option B keeps the IP restriction and adds the public IP of your browser:
+
+```bash
+read -rp "Public IP shown by https://ifconfig.me in your browser: " BROWSER_IP && \
+az containerapp ingress access-restriction set -g "$FDAI_RG" -n "$CONSOLE_APP" \
+  --rule-name allow-office --ip-address "$BROWSER_IP/32" --action Allow
 ```
 
 ### Setup shows "A previous deployment is still running" after a Hub restart
@@ -388,19 +621,33 @@ production installations.
 
 ### Update from the CLI (`fdai-hub update-console`)
 
+First [select the installation](#select-an-installation-for-the-commands-below).
+
+Preview first. This compares the current version with the latest release and changes nothing in Azure:
+
 ```bash
-# Dry-run: inspect current vs latest hub.msfdai.com release (0 Azure changes)
-fdai-hub update-console --resource-group <resource-group> \
+fdai-hub update-console --resource-group "$FDAI_RG" \
   --hub-public-key "$FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64" --dry-run
+```
 
-# Apply full stack update (fdai-pg-migrator + core -> operator -> console-v1)
-fdai-hub update-console --resource-group <resource-group> \
+**Apply** the full update (database migration, then core, operator and console-v1):
+
+```bash
+fdai-hub update-console --resource-group "$FDAI_RG" \
   --hub-public-key "$FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64" --yes
+```
 
-# Update only a single component (e.g., console-v1) or pull anonymously without customer ACR import
-fdai-hub update-console --resource-group <resource-group> \
+**Update** a single component, such as `console-v1`:
+
+```bash
+fdai-hub update-console --resource-group "$FDAI_RG" \
   --hub-public-key ./release-hub-ed25519.pem --only console-v1 --yes
-fdai-hub update-console --resource-group <resource-group> \
+```
+
+**Update** by pulling anonymously from the source registry, without importing into the customer ACR:
+
+```bash
+fdai-hub update-console --resource-group "$FDAI_RG" \
   --hub-public-key ./release-hub-ed25519.pem --direct-pull --yes
 ```
 
@@ -467,8 +714,10 @@ A failed update rolls back automatically. To restore a previous state on purpose
 records a pre-update image snapshot under `~/.fdai/update-snapshots/`; restore it with:
 
 ```bash
-ls ~/.fdai/update-snapshots/
-scripts/deployment/azure/update-console-azure.sh --rollback <snapshot>
+{
+select SNAPSHOT in ~/.fdai/update-snapshots/*; do [ -n "$SNAPSHOT" ] && break; done
+scripts/deployment/azure/update-console-azure.sh --rollback "$SNAPSHOT"
+}
 ```
 
 `--rollback` restores the workload images recorded in the pre-update snapshot. The snapshot covers
@@ -480,9 +729,12 @@ The updater refuses a target release older than the running one (exit code `3`).
 purpose, name the version and pass `--allow-rollback`:
 
 ```bash
-fdai-hub update-console --resource-group <resource-group> \
+{
+read -rp "Older version, such as 0.6.0: " OLDER_VERSION
+fdai-hub update-console --resource-group "$FDAI_RG" \
   --hub-public-key "$FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64" \
-  --version <older-semver> --allow-rollback --dry-run
+  --version "$OLDER_VERSION" --allow-rollback --dry-run
+}
 ```
 
 Review the dry-run, then re-run with `--yes` instead of `--dry-run`.
@@ -555,8 +807,12 @@ locations; remove those files if you set them.
 
 To remove the deployed FDAI Console from Azure, delete its resource group:
 
+First [select the installation](#select-an-installation-for-the-commands-below).
+
 ```bash
-az group delete --name <resource-group>
+# Shows what will be deleted, then asks for confirmation
+az resource list --resource-group "$FDAI_RG" --query "[].{type:type, name:name}" -o table
+az group delete --name "$FDAI_RG"
 ```
 
 > **Warning:** `az group delete` permanently deletes **every** resource in the group, including
@@ -572,6 +828,11 @@ az group delete --name <resource-group>
 | `--region` / `FDAI_BOOTSTRAP_REGION` | `koreacentral` | Default Azure region (for example `koreacentral`, `eastus2`). |
 | `--lang` / `FDAI_BOOTSTRAP_LANG` | `en` | Initial UI language (`en` or `ko`). |
 | `--runtime` / `FDAI_BOOTSTRAP_RUNTIME` | `aca` | Initial compute runtime (`aca` or `aks`). |
+| `--network-mode` | `public` | Network isolation: `public`, `private-backends` or `full-private`. |
+| `--egress-mode` | none | Outbound path of a private network: `udr` or `nat`. Required for a new private installation. |
+| `--hub-vnet-id` | none | Hub VNet resource ID. Can be selected in Step 2 instead. A plan needs it with `udr`; it is optional with `nat`. |
+| `--egress-next-hop-ip` | none | Private IP of the hub load balancer or firewall, for `udr`. Can be selected in Step 2 instead. |
+| `--resource-group` | generated | Target resource group for the installation. |
 | `--release-hub` / `FDAI_RELEASE_HUB_URL` | `https://hub.msfdai.com` | Signed Release Hub origin URL. |
 | `--host` / `--port` | `127.0.0.1` / `8021` | Local HTTP bind host and port. |
 

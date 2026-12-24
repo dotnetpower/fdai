@@ -1,0 +1,7 @@
+region       = "<azure-region>"
+region_short = "<region-token>"
+
+# Microsoft-registered Azure VPN Client audience from the P2S Entra ID guide.
+entra_audience = "00000000-0000-0000-0000-000000000000"
+
+appliance_admin_ssh_public_key = "ssh-ed25519 <public-key>"

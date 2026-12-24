@@ -33,6 +33,11 @@ interface SetupHelpers {
   describeExecutionNotes(notes: unknown, lang: string): string[];
   orphanDeploymentState(status: unknown): { stillRunning: boolean; locked: boolean; canKill: boolean };
   bindExecutionView(bind: unknown, lang: string): { status: string; phase: string; label: string; meta: string; errorCode: string } | null;
+  egressInputError(networkMode: string, egress: Record<string, string>): string;
+  onlyHubCandidate(vnets: unknown[], nextHopIp: string, truncated: boolean): { id: string } | null;
+  networkTestView(test: unknown, acknowledged?: boolean): {
+    visible: boolean; running: boolean; canRun: boolean; canAck: boolean; blocked: boolean; labelKey: string; phase: string; checks: unknown[];
+  };
   formatDurationSeconds(totalSecs: number): string;
   formatIsoHms(iso: unknown): string;
   formatElapsedBetween(startedIso: unknown, finishedIso: unknown, nowMs?: number): string;
@@ -295,5 +300,76 @@ describe("Setup wizard & Hub UI deep-audit hardening regressions", () => {
     expect(consoleHandoffIdx).toBeGreaterThan(-1);
     expect(hubHandoffIdx).toBeGreaterThan(consoleHandoffIdx);
     expect(readyNewInstallIdx).toBeGreaterThan(hubHandoffIdx);
+  });
+});
+
+describe("private network setup", () => {
+  const { egressInputError, onlyHubCandidate, networkTestView, bootstrapErrorMessage } = loadSetupHelpers();
+  const hub = "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-hub/providers/Microsoft.Network/virtualNetworks/vnet-hub";
+
+  it("checks the outbound path like the deploy script", () => {
+    const udr = { egress_mode: "udr", hub_vnet_id: hub, egress_next_hop_ip: "10.9.0.4" };
+    expect(egressInputError("public", {})).toBe("");
+    expect(egressInputError("private-backends", { egress_mode: "" })).toBe("egressRequired");
+    expect(egressInputError("private-backends", { egress_mode: "existing" })).toBe("");
+    expect(egressInputError("full-private", { egress_mode: "nat" })).toBe("");
+    expect(egressInputError("full-private", { egress_mode: "nat", hub_vnet_id: "vnet-hub" })).toBe("invalidHubVnetId");
+    expect(egressInputError("full-private", udr)).toBe("");
+    expect(egressInputError("full-private", { ...udr, hub_vnet_id: "" })).toBe("egressHubVnetRequired");
+    expect(egressInputError("full-private", { ...udr, hub_vnet_id: `${hub}/subnets/a` })).toBe("invalidHubVnetId");
+    expect(egressInputError("full-private", { ...udr, egress_next_hop_ip: "" })).toBe("egressNextHopRequired");
+    for (const ip of ["20.1.2.3", "172.32.0.4", "10.9.0.0/24", "10.9.0.256", "010.9.0.4"]) {
+      expect(egressInputError("full-private", { ...udr, egress_next_hop_ip: ip })).toBe("invalidEgressNextHop");
+    }
+  });
+
+  it("preselects a hub only when exactly one fits", () => {
+    const vnet = (id: string, ...ips: string[]) => ({ id, next_hops: ips.map(ip => ({ ip })) });
+    const plain = vnet("plain");
+    const first = vnet("first", "10.9.0.4");
+    const second = vnet("second", "10.8.0.4", "10.8.0.5");
+    expect(onlyHubCandidate([plain], "", false)).toBeNull();
+    expect(onlyHubCandidate([plain, first], "", false)).toBe(first);
+    expect(onlyHubCandidate([first, second], "", false)).toBeNull();
+    expect(onlyHubCandidate([first, second], "10.8.0.5", false)).toBe(second);
+    expect(onlyHubCandidate([first], "10.7.0.4", false)).toBeNull();
+    expect(onlyHubCandidate([plain, first], "", true)).toBeNull();
+  });
+
+  it("opens the Dry Run only for a pass or an acknowledged unverified result", () => {
+    const base = { applies: true, required: true, can_run: true, job: null, result: null };
+    const result = (status: string, matches = true) => ({ ...base, result: { status, matches_plan: matches, checks: [{ id: "x" }] } });
+    expect(networkTestView(undefined)).toMatchObject({ visible: false, blocked: false });
+    expect(networkTestView(base, true)).toMatchObject({ blocked: true, canAck: false, labelKey: "networkTestNone" });
+    expect(networkTestView({ ...base, can_run: false })).toMatchObject({ blocked: true, canAck: true });
+    expect(networkTestView({ ...base, can_run: false }, true).blocked).toBe(false);
+    expect(networkTestView(result("pass"))).toMatchObject({ blocked: false, phase: "ready" });
+    expect(networkTestView(result("fail"), true)).toMatchObject({ blocked: true, canAck: false, phase: "failed" });
+    expect(networkTestView(result("unverified")).blocked).toBe(true);
+    expect(networkTestView(result("unverified"), true).blocked).toBe(false);
+    expect(networkTestView(result("someday-new"))).toMatchObject({ blocked: true, labelKey: "networkTestUnverified" });
+    expect(networkTestView(result("pass", false), true)).toMatchObject({ blocked: true, checks: [], labelKey: "networkTestStale" });
+    expect(networkTestView({ ...result("pass"), job: { status: "running" } }).blocked).toBe(true);
+    expect(networkTestView({ ...base, required: false }).blocked).toBe(false);
+  });
+
+  it("explains every network error code in English and Korean", () => {
+    const rust = ["hub_bootstrap_egress.rs", "hub_bootstrap_network_test.rs", "hub_bootstrap_resume.rs"]
+      .map(name => readFileSync(resolve(REPO_ROOT, "lifecycle_rs/hub/src", name), "utf8")).join("\n");
+    const codes = new Set(rust.match(/"(?:invalid_)?(?:egress|network|hub_vnet)_[a-z_]*(?:required|udr|resume|plan|failed|applicable|execution|mode|id|ip)"/g)
+      ?.map(code => code.slice(1, -1)));
+    for (const field of ["egress_mode", "egress_next_hop_ip", "hub_vnet_id", "network_access_mode"]) codes.delete(field);
+    expect(codes.size).toBeGreaterThan(12);
+    for (const code of codes) {
+      expect(bootstrapErrorMessage(code, "en"), code).toBeTruthy();
+      expect(bootstrapErrorMessage(code, "ko"), code).toMatch(/[가-힣]/);
+    }
+  });
+
+  it("has English and Korean text for every network key", () => {
+    for (const key of SETUP_HTML.match(/data-i18n="(?:egress|hubVnet|checkNetwork|network)[A-Za-z]*"/g) ?? []) {
+      const name = key.slice(11, -1);
+      expect(SETUP_JS.match(new RegExp(`\\b${name}: "`, "g")), name).toHaveLength(2);
+    }
   });
 });

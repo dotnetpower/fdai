@@ -478,6 +478,7 @@ pub(super) fn hydrate_from_disk_if_present(s: &mut BootstrapSessionState, path: 
     s.database_placement = plan.database_placement.clone();
     s.deployment_mode = plan.deployment_mode.clone();
     s.region = plan.region.clone();
+    s.requested_subscription_id = plan.subscription_id.clone();
     s.resource_group = if rg_is_custom {
         Some(plan.resource_group.clone())
     } else {
@@ -506,6 +507,7 @@ pub(super) fn hydrate_from_disk_if_present(s: &mut BootstrapSessionState, path: 
     s.private_dns_mode = plan.private_dns_mode.clone();
     s.private_dns_resource_group = plan.private_dns_resource_group.clone();
     s.console_allowed_cidrs = plan.console_allowed_cidrs.clone();
+    s.egress = plan.egress.clone();
     s.console_entra_app_id = ckpt
         .console_entra_app_id
         .clone()
@@ -752,7 +754,8 @@ exit 0
                         "deployment_mode": "production",
                         "region": "koreacentral",
                         "resource_group": "rg-restart-test",
-                        "network_access_mode": "private-backends"
+                        "network_access_mode": "private-backends",
+                        "egress_mode": "nat"
                     }
                 })),
             )
@@ -832,6 +835,7 @@ exit 0
             assert_eq!(ckpt["resume_from_stage"], "db_migrations");
             assert_eq!(ckpt["completed_count"], 6);
             assert_eq!(ckpt["resource_group"], "rg-restart-test");
+            assert_eq!(restored["guided_profile"]["egress_mode"], "nat");
 
             let csrf2 = restored["csrf_token"].as_str().expect("csrf2").to_string();
             let entra_app_id = "11111111-2222-3333-4444-555555555555";
@@ -874,6 +878,7 @@ exit 0
         let lines: Vec<&str> = argv_recorded.lines().collect();
         assert_eq!(lines.len(), 2, "expected initial run + resumed run after restart");
         assert!(lines[1].contains("--resume-from db_migrations"));
+        assert!(lines[1].contains("--network-mode private-backends --egress-mode nat"));
         assert!(
             lines[1].contains("--entra-app-id 11111111-2222-3333-4444-555555555555"),
             "resumed execution must forward console_entra_app_id supplied on resume"

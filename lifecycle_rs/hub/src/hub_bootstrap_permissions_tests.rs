@@ -150,6 +150,9 @@ fn required_providers_for_matrix_excludes_unused_aks_and_managed_pg_providers() 
     assert!(rt_miss.iter().any(|p| p == "Microsoft.CostManagement"));
     assert_eq!(rt_cmds.len(), 5);
     assert!(aca_self.contains(&"Microsoft.Network"));
+    assert!(aca_self.contains(&"Microsoft.ContainerInstance"));
+    assert!(!required_resource_providers_for_matrix("container-apps", "postgres-aca", "public")
+        .contains(&"Microsoft.ContainerInstance"));
     assert!(!aca_self.contains(&"Microsoft.ContainerService"));
     assert!(!aca_self.contains(&"Microsoft.DBforPostgreSQL"));
     assert!(!aca_self.contains(&"Microsoft.KeyVault"));

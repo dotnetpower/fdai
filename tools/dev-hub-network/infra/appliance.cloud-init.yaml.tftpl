@@ -1,0 +1,44 @@
+#cloud-config
+# Uses only packages in the base image, so the appliance starts without a package repository.
+write_files:
+  - path: /etc/sysctl.d/90-fdai-hub.conf
+    content: |
+      net.ipv4.ip_forward=1
+  - path: /etc/systemd/resolved.conf.d/90-fdai-hub.conf
+    content: |
+      [Resolve]
+      DNS=168.63.129.16
+      Domains=~.
+      DNSStubListenerExtra=${appliance_ip}
+  - path: /usr/local/sbin/fdai-hub-forward
+    permissions: "0755"
+    content: |
+      #!/bin/sh
+      set -eu
+      dev=$(ip -o -4 route show default | awk '{print $5; exit}')
+      iptables -t nat -N FDAI_SNAT 2>/dev/null || iptables -t nat -F FDAI_SNAT
+      # Private destinations keep the client address; only Internet-bound traffic is translated.
+      for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16; do
+        iptables -t nat -A FDAI_SNAT -d "$net" -j RETURN
+      done
+      iptables -t nat -A FDAI_SNAT -j MASQUERADE
+      iptables -t nat -C POSTROUTING -o "$dev" -j FDAI_SNAT 2>/dev/null \
+        || iptables -t nat -A POSTROUTING -o "$dev" -j FDAI_SNAT
+      iptables -P FORWARD ACCEPT
+  - path: /etc/systemd/system/fdai-hub-forward.service
+    content: |
+      [Unit]
+      Description=FDAI development hub forwarding rules
+      After=network-online.target
+      Wants=network-online.target
+      [Service]
+      Type=oneshot
+      RemainAfterExit=yes
+      ExecStart=/usr/local/sbin/fdai-hub-forward
+      [Install]
+      WantedBy=multi-user.target
+runcmd:
+  - [sysctl, --system]
+  - [systemctl, restart, systemd-resolved]
+  - [systemctl, daemon-reload]
+  - [systemctl, enable, --now, fdai-hub-forward.service]

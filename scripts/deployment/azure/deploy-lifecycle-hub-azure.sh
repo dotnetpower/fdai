@@ -43,6 +43,8 @@ export AZURE_EXTENSION_USE_DYNAMIC_INSTALL=yes_without_prompt
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "${SCRIPT_DIR}/../../.." 2>/dev/null && pwd || pwd)"
+# shellcheck source=lib/network-egress.sh
+source "${SCRIPT_DIR}/lib/network-egress.sh"
 
 REGION="${FDAI_BOOTSTRAP_REGION:-koreacentral}"
 SUBSCRIPTION_ID=""
@@ -1142,6 +1144,10 @@ while [[ $# -gt 0 ]]; do
     --database) DATABASE_MODE="${2:-}"; shift 2 ;;
     --mode) DEPLOYMENT_MODE="${2,,}"; shift 2 ;;
     --network-mode) NETWORK_MODE="${2,,}"; shift 2 ;;
+    --egress-mode) EGRESS_MODE="${2,,}"; shift 2 ;;
+    --hub-vnet-id) NET_HUB_VNET_ID="${2:-}"; shift 2 ;;
+    --egress-next-hop-ip) EGRESS_NEXT_HOP_IP="${2:-}"; shift 2 ;;
+    --prepare-network) PREPARE_NETWORK=1; shift ;;
     --private-dns-mode) PRIVATE_DNS_MODE="${2,,}"; shift 2 ;;
     --private-dns-rg) PRIVATE_DNS_RG="${2:-}"; shift 2 ;;
     --skip-dns-vnet-link) SKIP_DNS_VNET_LINK=1; shift ;;
@@ -1212,6 +1218,8 @@ case "${NETWORK_MODE,,}" in
   *) die "Unsupported --network-mode '${NETWORK_MODE}'. Use 'public', 'private-backends', or 'full-private'." ;;
 esac
 
+fdai_net_validate_options "$NETWORK_MODE" || exit 1
+
 case "${PRIVATE_DNS_MODE,,}" in
   auto|existing) PRIVATE_DNS_MODE="${PRIVATE_DNS_MODE,,}" ;;
   *) die "Unsupported --private-dns-mode '${PRIVATE_DNS_MODE}'. Use 'auto' or 'existing'." ;;
@@ -1220,8 +1228,8 @@ if [[ "$NETWORK_MODE" != "public" && "$PRIVATE_DNS_MODE" == "existing" && -z "$P
   die "--private-dns-mode existing requires --private-dns-rg <resource-group>."
 fi
 validate_hub_allowed_cidrs "$ALLOWED_CIDRS"
-if [[ "$NETWORK_MODE" == "full-private" && -n "$ALLOWED_CIDRS" ]]; then
-  die "--allowed-cidrs cannot be combined with --network-mode full-private (internal-only VNet ILB has no public ingress)."
+if [[ ( "$NETWORK_MODE" == "full-private" || -n "$EGRESS_MODE" ) && -n "$ALLOWED_CIDRS" ]]; then
+  die "--allowed-cidrs cannot be combined with --network-mode full-private or --egress-mode (internal-only VNet ILB has no public ingress)."
 fi
 if [[ -n "$VNET_CIDR" ]]; then
   set_hub_vnet_subnets "$VNET_CIDR"
@@ -1430,6 +1438,7 @@ fi
 log_info "  Database Mode   : ${DATABASE_MODE}"
 log_info "  Deployment Mode : ${DEPLOYMENT_MODE}"
 log_info "  Network Mode    : ${NETWORK_MODE} (private_dns=${PRIVATE_DNS_MODE}${PRIVATE_DNS_RG:+, dns_rg=${PRIVATE_DNS_RG}})"
+[[ "$NETWORK_MODE" != "public" ]] && log_info "  Egress          : $(fdai_net_describe)"
 log_info "  ACA Environment : ${ENV_NAME}"
 log_info "  Log Analytics   : ${LAW_NAME} (retention=${LAW_RETENTION_DAYS}d, quota=${LAW_DAILY_QUOTA_GB}GB/day)"
 log_info "  Hub Identity    : ${UAMI_HUB_NAME}"
@@ -1558,6 +1567,25 @@ if [[ -n "$_HUB_RG_JSON" ]]; then
   fi
 fi
 
+# Private network gate: runs before the resource group or any billable resource is created.
+if [[ "$NETWORK_MODE" != "public" ]]; then
+  _net_existing=0 _net_internal=false
+  _net_env="$(az containerapp env show -g "$RG" -n "$ENV_NAME" -o json 2>/dev/null || true)"
+  if [[ -n "$_net_env" ]]; then
+    _net_existing=1
+    _net_internal="$(jq -r '.properties.vnetConfiguration.internal // false' <<<"$_net_env")"
+  fi
+  if [[ -n "$EGRESS_MODE" ]]; then
+    _net_cur_cidr="$(az network vnet show -g "$RG" -n "$VNET_NAME" --query 'addressSpace.addressPrefixes[0]' -o tsv 2>/dev/null || true)"
+    [[ -n "$_net_cur_cidr" && -n "$VNET_CIDR" && "$_net_cur_cidr" != "$VNET_CIDR" ]] && \
+      die "Existing VNet '${VNET_NAME}' uses '${_net_cur_cidr}', which does not match --vnet-cidr '${VNET_CIDR}'."
+    VNET_CIDR="${_net_cur_cidr:-${VNET_CIDR:-10.220.0.0/24}}"
+    set_hub_vnet_subnets "$VNET_CIDR"
+  fi
+  fdai_net_gate "$_net_existing" "$_net_internal" "$VNET_CIDR" \
+    "/subscriptions/${SUBSCRIPTION_ID}/resourceGroups/${RG}/providers/Microsoft.Network/virtualNetworks/${VNET_NAME}" || exit $?
+fi
+
 if [[ "$_HUB_RG_HEALTHY" -eq 1 ]]; then
   log_info "[1/6] Skipping resource group '${RG}' (verified: RG, ${#HUB_PROVIDERS[@]} providers, CLI extension, and tags healthy)."
   emit_stage_skipped providers_rg
@@ -1630,6 +1658,17 @@ else
       exit 1
     fi
     emit_stage_done providers_rg
+  fi
+fi
+
+# Build the private network first so that every later resource starts with a working outbound path.
+if [[ -n "$EGRESS_MODE" ]]; then
+  _net_nsg="$(ensure_hub_subnet_nsg_id "$VNET_NAME")"
+  fdai_net_prepare_spoke "$RG" "$VNET_NAME" "$REGION" "$VNET_CIDR" "$SUBNET_ACA" "$VNET_ACA_PREFIX" "$SUBNET_PE" "$VNET_PE_PREFIX" "$_net_nsg"
+  if [[ "$PREPARE_NETWORK" == "1" ]]; then
+    fdai_net_probe "$RG" "$VNET_NAME" "$REGION" "$VNET_CIDR" aca "$RELEASE_HUB_URL" || exit $?
+    log_info "NETWORK READY (${VNET_NAME}); no workload was created. Rerun without --prepare-network to deploy."
+    exit 0
   fi
 fi
 
@@ -1834,10 +1873,10 @@ if [[ -n "$_HUB_ENV_JSON" ]]; then
     if [[ -n "$_HUB_ENV_LOC" && "$(normalize_azure_region "$_HUB_ENV_LOC")" != "$(normalize_azure_region "$REGION")" ]]; then
       fail_immutable_drift "ACA Environment '${ENV_NAME}'" "exists in region '${_HUB_ENV_LOC}', expected '${REGION}'"
     fi
-    if [[ "$NETWORK_MODE" == "full-private" && "${_HUB_ENV_INT,,}" != "true" ]]; then
-      fail_immutable_drift "ACA Environment '${ENV_NAME}'" "is public (internal=false) and cannot be converted to --network-mode full-private in place"
+    if [[ "$NETWORK_INTERNAL" == "1" && "${_HUB_ENV_INT,,}" != "true" ]]; then
+      fail_immutable_drift "ACA Environment '${ENV_NAME}'" "is public (internal=false) and cannot be converted to --network-mode ${NETWORK_MODE} in place"
     fi
-    if [[ "$NETWORK_MODE" != "full-private" && "${_HUB_ENV_INT,,}" == "true" ]]; then
+    if [[ "$NETWORK_INTERNAL" != "1" && "${_HUB_ENV_INT,,}" == "true" ]]; then
       fail_immutable_drift "ACA Environment '${ENV_NAME}'" "is internal-only (internal=true) and cannot be converted to --network-mode ${NETWORK_MODE} in place"
     fi
     if [[ "$NETWORK_MODE" != "public" && -z "$_HUB_ENV_SUBNET" ]]; then
@@ -1863,7 +1902,7 @@ if [[ -n "$_HUB_ENV_JSON" ]] && can_auto_skip_stage; then
       fi
     fi
   fi
-  if [[ "$_HUB_INFRA_HEALTHY" -eq 1 && "$NETWORK_MODE" == "full-private" ]]; then
+  if [[ "$_HUB_INFRA_HEALTHY" -eq 1 && "$NETWORK_INTERNAL" == "1" ]]; then
     _h_dom="$(printf '%s' "$_HUB_ENV_JSON" | jq -r '.properties.defaultDomain // empty')"
     _h_sip="$(printf '%s' "$_HUB_ENV_JSON" | jq -r '.properties.staticIp // empty')"
     _h_drg="$RG"; [[ "$PRIVATE_DNS_MODE" == "existing" ]] && _h_drg="$PRIVATE_DNS_RG"
@@ -1963,7 +2002,7 @@ else
     ENV_NET_ARGS=()
     if [[ -n "$SUBNET_ACA_ID" ]]; then
       ENV_NET_ARGS=(--enable-workload-profiles --infrastructure-subnet-resource-id "$SUBNET_ACA_ID")
-      [[ "$NETWORK_MODE" == "full-private" ]] && ENV_NET_ARGS+=(--internal-only true)
+      [[ "$NETWORK_INTERNAL" == "1" ]] && ENV_NET_ARGS+=(--internal-only true)
     fi
     az containerapp env create \
       -g "$RG" -n "$ENV_NAME" -l "$REGION" \
@@ -1971,13 +2010,13 @@ else
       "${ENV_NET_ARGS[@]}" \
       "${AZ_COMP_TAG_CLI_ARGS[@]}" \
       -o none
-  elif [[ "$NETWORK_MODE" == "full-private" ]]; then
+  elif [[ "$NETWORK_INTERNAL" == "1" ]]; then
     EXISTING_HUB_ENV_INTERNAL="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query 'properties.vnetConfiguration.internal' -o tsv 2>/dev/null || echo false)"
     if [[ "${EXISTING_HUB_ENV_INTERNAL,,}" != "true" ]]; then
-      die "Existing ACA environment '${ENV_NAME}' is public (internal=false) and cannot be converted to --network-mode full-private in place."
+      die "Existing ACA environment '${ENV_NAME}' is public (internal=false) and cannot be converted to --network-mode ${NETWORK_MODE} in place."
     fi
   fi
-  if [[ "$NETWORK_MODE" == "full-private" ]]; then
+  if [[ "$NETWORK_INTERNAL" == "1" ]]; then
     HUB_ENV_DEFAULT_DOMAIN="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query properties.defaultDomain -o tsv 2>/dev/null || true)"
     HUB_ENV_STATIC_IP="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query properties.staticIp -o tsv 2>/dev/null || true)"
     if [[ -n "$HUB_ENV_DEFAULT_DOMAIN" && -n "$HUB_ENV_STATIC_IP" ]]; then
@@ -2029,6 +2068,7 @@ else
           az network private-dns record-set a add-record -g "$HUB_ACA_DNS_RG" -z "$HUB_ENV_DEFAULT_DOMAIN" -n "$_hrec" -a "$HUB_ENV_STATIC_IP" -o none
         fi
       done
+      [[ "$PRIVATE_DNS_MODE" == "existing" ]] || fdai_net_link_zone_to_hub "$HUB_ACA_DNS_RG" "$HUB_ENV_DEFAULT_DOMAIN"
       log_info "Bound Hub ACA internal Private DNS (${HUB_ENV_DEFAULT_DOMAIN} -> ${HUB_ENV_STATIC_IP} in RG ${HUB_ACA_DNS_RG})."
     fi
   fi
@@ -2501,7 +2541,7 @@ if [[ "$_RG_FRESHLY_CREATED" -eq 0 ]]; then
         if [[ "$_HAPP_VOL_OK" -eq 1 && "$_HAPP_ENTRA_OK" -eq 1 && "$_HAPP_SPEC_OK" -eq 1 ]]; then
           _H_ACTUAL_CIDRS="$(printf '%s' "$_HUB_APP_JSON" | jq -r '[.properties.configuration.ingress.ipSecurityRestrictions[]? | select((.name // "") | startswith("allow-cidr-")) | .ipAddressRange] | sort | join(",")' 2>/dev/null || true)"
           _H_DESIRED_CIDRS=""
-          if [[ "$NETWORK_MODE" != "full-private" && -n "$ALLOWED_CIDRS" ]]; then
+          if [[ "$NETWORK_INTERNAL" != "1" && -n "$ALLOWED_CIDRS" ]]; then
             _H_DESIRED_CIDRS="$(printf '%s' "$ALLOWED_CIDRS" | tr ',' '\n' | sed 's/[[:space:]]//g' | awk 'NF' | sort | paste -sd, -)"
           fi
           if [[ "$_H_ACTUAL_CIDRS" == "$_H_DESIRED_CIDRS" ]]; then
@@ -2594,7 +2634,7 @@ else
   rm -f "$HUB_PUT_JSON"
   unset HUB_SECRETS_JSON
 
-  if [[ "$NETWORK_MODE" != "full-private" && -n "$ALLOWED_CIDRS" ]]; then
+  if [[ "$NETWORK_INTERNAL" != "1" && -n "$ALLOWED_CIDRS" ]]; then
     log_info "Applying Lifecycle Hub HTTPS ingress IP restrictions (${ALLOWED_CIDRS})..."
     _hcidr_idx=1
     _h_applied=()
@@ -2672,5 +2712,8 @@ _hub_act_json="$(jq -cn \
   --argjson pes "$_hub_pe_json" \
   '{hub_fqdn:(if $fqdn=="" then null else $fqdn end),aca_static_ip:(if $sip=="" then null else $sip end),vnet_cidr:(if $vcidr=="" then null else $vcidr end),subnet_cidrs:({} + (if $saca!="" then {subnet_aca:$saca} else {} end) + (if $spe!="" then {subnet_pe:$spe} else {} end)),private_endpoints:$pes}')"
 printf 'FDAI_NETWORK_ACTUALS_JSON=%s\n' "$_hub_act_json"
+if [[ "$NETWORK_INTERNAL" == "1" && -n "$EGRESS_MODE" ]]; then
+  fdai_net_assert_public_ips "$RG" "$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query properties.infrastructureResourceGroup -o tsv 2>/dev/null || true)" || exit 1
+fi
 emit_stage_done verify
 printf 'LIFECYCLE_HUB_READY %s\n' "$HUB_URL"

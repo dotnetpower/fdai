@@ -1,6 +1,7 @@
 use fdai_hub::hub_bootstrap::{
     validate_azure_resource_group, validate_bootstrap_edition, validate_bootstrap_lang,
     validate_bootstrap_matrix, validate_release_hub_url, BootstrapDefaults,
+    EgressProfile,
 };
 use std::path::PathBuf;
 
@@ -80,10 +81,13 @@ fn print_bootstrap_banner(host: &str, port: u16, defaults: &BootstrapDefaults) {
 
 fn print_hub_help() {
     println!(
-        "fdai-hub {}\n\nUsage:\n  fdai-hub [start] [--runtime aks|aca] [--database managed|self-hosted] [--region <azure-region>] [--resource-group <name>] [--network-mode public|private-backends|full-private] [--edition <lite|standard|enterprise|role-*>] [--lang en|ko]\n           [--mode production|test] [--release-hub <url>] [--host <ip>] [--port <port>] [--check]\n  fdai-hub enroll-serial <tenant-id> <subscription-id> [release-hub-origin]\n           Read the customer serial from standard input. Enrollment isn't license activation.",
+        "fdai-hub {}\n\nUsage:\n  fdai-hub [start] [--runtime aks|aca] [--database managed|self-hosted] [--region <azure-region>] [--resource-group <name>] [--network-mode public|private-backends|full-private]\n           [--egress-mode udr|nat] [--hub-vnet-id <vnet-resource-id>] [--egress-next-hop-ip <private-ip>] [--edition <lite|standard|enterprise|role-*>] [--lang en|ko]\n           [--mode production|test] [--release-hub <url>] [--host <ip>] [--port <port>] [--check]\n           With --egress-mode udr you can leave out the hub VNet and the next hop, and select them in Step 2.\n  fdai-hub enroll-serial <tenant-id> <subscription-id> [release-hub-origin]\n           Read the customer serial from standard input. Enrollment isn't license activation.",
         env!("CARGO_PKG_VERSION")
     );
 }
+
+/// `start` options that the shared HTTP runtime reads.
+const SERVER_OPTIONS: &[&str] = &["--host", "--port", "--static-dir"];
 
 #[tokio::main]
 async fn main() {
@@ -211,6 +215,11 @@ async fn main() {
     let mut region_arg = defaults.region.clone();
     let mut resource_group_arg = defaults.resource_group.clone();
     let mut network_mode_arg = defaults.network_access_mode.clone();
+    let mut egress_args: [Option<String>; 3] = [
+        defaults.egress.egress_mode.clone(),
+        defaults.egress.hub_vnet_id.clone(),
+        defaults.egress.egress_next_hop_ip.clone(),
+    ];
     let mut release_hub_arg = if is_bootstrap_start && std::env::var("FDAI_RELEASE_HUB_URL").is_err()
     {
         String::from(PUBLIC_RELEASE_HUB_URL)
@@ -260,15 +269,32 @@ async fn main() {
                 network_mode_arg = raw_args[idx + 1].clone();
                 idx += 2;
             }
+            "--egress-mode" if idx + 1 < raw_args.len() => {
+                egress_args[0] = Some(raw_args[idx + 1].clone());
+                idx += 2;
+            }
+            "--hub-vnet-id" if idx + 1 < raw_args.len() => {
+                egress_args[1] = Some(raw_args[idx + 1].clone());
+                idx += 2;
+            }
+            "--egress-next-hop-ip" if idx + 1 < raw_args.len() => {
+                egress_args[2] = Some(raw_args[idx + 1].clone());
+                idx += 2;
+            }
             "--print-launch-url" => {
                 print_launch_url = true;
                 idx += 1;
             }
-            "--region" | "--database" | "--runtime" | "--mode" | "--release-hub" | "--edition" | "--lang" | "--resource-group" | "--network-mode" => {
+            "--region" | "--database" | "--runtime" | "--mode" | "--release-hub" | "--edition" | "--lang" | "--resource-group" | "--network-mode" | "--egress-mode" | "--hub-vnet-id" | "--egress-next-hop-ip" => {
                 eprintln!("fdai-hub: missing value for option '{}'", raw_args[idx]);
                 std::process::exit(2);
             }
             other => {
+                // An ignored typo in `--network-mode` would start a public installation.
+                if is_bootstrap_start && other.starts_with('-') && !SERVER_OPTIONS.contains(&other) {
+                    eprintln!("fdai-hub: unknown option '{other}'. Run 'fdai-hub --help' for the supported options.");
+                    std::process::exit(2);
+                }
                 args.push(other.to_string());
                 idx += 1;
             }
@@ -291,6 +317,18 @@ async fn main() {
         Ok(mode) => defaults.network_access_mode = mode,
         Err(code) => {
             eprintln!("fdai-hub: invalid --network-mode ({code})");
+            std::process::exit(2);
+        }
+    }
+    let [egress_mode, hub_vnet_id, next_hop] = &egress_args;
+    match EgressProfile::parse_launcher(egress_mode.as_deref(), hub_vnet_id.as_deref(), next_hop.as_deref()) {
+        Ok(egress) if defaults.network_access_mode == "public" && egress != EgressProfile::default() => {
+            eprintln!("fdai-hub: egress options need --network-mode private-backends or full-private");
+            std::process::exit(2);
+        }
+        Ok(egress) => defaults.egress = egress,
+        Err(code) => {
+            eprintln!("fdai-hub: invalid egress options ({code})");
             std::process::exit(2);
         }
     }

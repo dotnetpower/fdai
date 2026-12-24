@@ -30,10 +30,15 @@ pub(crate) const EMBEDDED_DEPLOY_SCRIPT: &str =
 pub(crate) const EMBEDDED_LIFECYCLE_HUB_DEPLOY_SCRIPT: &str =
     include_str!("../../../scripts/deployment/azure/deploy-lifecycle-hub-azure.sh");
 
+const EMBEDDED_NETWORK_CHECK_SCRIPT: &str =
+    include_str!("../../../scripts/deployment/azure/check-network-egress.sh");
+
 /// Assets every Console deploy run needs beside the script.
 pub const CONSOLE_REQUIRED_ASSETS: &[&str] = &[
     DEPLOY_CONSOLE_SCRIPT_REL,
     "scripts/deployment/azure/console-installation-licensing.sh",
+    crate::hub_bootstrap_egress::NETWORK_EGRESS_LIB_REL,
+    crate::hub_bootstrap_egress::NETWORK_CHECK_SCRIPT_REL,
 ];
 /// Kubernetes manifests applied by the AKS runtime path.
 pub const AKS_REQUIRED_ASSETS: &[&str] = &[
@@ -333,6 +338,15 @@ pub fn resolve_lifecycle_hub_deploy_script() -> Result<ResolvedDeployScript, &'s
         "FDAI_BOOTSTRAP_LIFECYCLE_HUB_DEPLOY_SCRIPT",
         DEPLOY_LIFECYCLE_HUB_SCRIPT_REL,
         EMBEDDED_LIFECYCLE_HUB_DEPLOY_SCRIPT,
+    )
+}
+
+/// Resolves the read-only network check that runs before a plan is approved.
+pub fn resolve_network_check_script() -> Result<ResolvedDeployScript, &'static str> {
+    resolve_script_with_embedded_fallback(
+        "FDAI_BOOTSTRAP_NETWORK_CHECK_SCRIPT",
+        crate::hub_bootstrap_egress::NETWORK_CHECK_SCRIPT_REL,
+        EMBEDDED_NETWORK_CHECK_SCRIPT,
     )
 }
 

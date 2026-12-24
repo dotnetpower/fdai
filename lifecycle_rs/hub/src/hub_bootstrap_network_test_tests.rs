@@ -1,0 +1,425 @@
+use super::*;
+use fdai_http_runtime::axum::body::to_bytes;
+
+const HUB_ID: &str = "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-hub/providers/Microsoft.Network/virtualNetworks/vnet-hub";
+
+struct Setup {
+    ctx: Arc<BootstrapContext>,
+    dir: std::path::PathBuf,
+}
+
+impl Drop for Setup {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+impl Setup {
+    /// The fake deploy script logs its arguments, then runs `body` for a network test only.
+    fn new(body: &str, live: bool) -> Self {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = crate::hub_security_helpers::create_secure_temp_dir("fdai-net-test").unwrap();
+        let script = dir.join("deploy.sh");
+        let log = dir.join("argv.log");
+        std::fs::write(
+            &script,
+            format!("#!/usr/bin/env bash\necho \"$*\" >> '{}'\nif [[ \" $* \" == *' --prepare-network '* ]]; then\n{body}\nfi\nexit 0\n", log.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let ctx = Arc::new(BootstrapContext {
+            hub: LifecycleHubState::open_ephemeral("http://127.0.0.1:8022"),
+            session: RwLock::new(new_bootstrap_session(BootstrapDefaults::from_env())),
+            active_task_seq: std::sync::atomic::AtomicU64::new(0),
+            active_task: std::sync::Mutex::new(None),
+            checkpoint_path: None,
+            checkpoint_io_lock: Arc::new(std::sync::Mutex::new(())),
+            test_script_override: Some((script, live)),
+        });
+        Self { ctx, dir }
+    }
+
+    async fn post(&self, path: &str, body: Value) -> (StatusCode, Value) {
+        let csrf = self.ctx.session.read().unwrap().csrf_token.clone();
+        let req = Request::builder()
+            .method("POST")
+            .uri(path)
+            .header("host", "127.0.0.1:8021")
+            .header("origin", "http://127.0.0.1:8021")
+            .header("content-type", "application/json")
+            .header("x-fdai-csrf", csrf)
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        let state = State(Arc::clone(&self.ctx));
+        let resp = if path.ends_with("decisions") {
+            handle_setup_api_decisions(state, req).await
+        } else {
+            handle_setup_api_actions(state, req).await
+        };
+        let status = resp.status();
+        let bytes = to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap())
+    }
+
+    async fn action(&self, action: &str, payload: Value) -> (StatusCode, Value) {
+        self.post("/setup/api/actions", json!({"action": action, "payload": payload})).await
+    }
+
+    /// Declines a pending plan first, as the setup UI does when the operator goes back to edit it.
+    async fn plan(&self, extra: Value) -> Value {
+        if self.ctx.session.read().unwrap().review.is_some() {
+            let s = {
+                let g = self.ctx.session.read().unwrap();
+                render_status_payload(&g, &self.ctx.hub)
+            };
+            let (code, declined) = self
+                .post(
+                    "/setup/api/decisions",
+                    json!({"approved": false, "request_id": s["request_id"], "review_id": s["review"]["id"], "digest": s["review"]["digest"]}),
+                )
+                .await;
+            assert_eq!(code, StatusCode::OK, "{declined}");
+        }
+        let (code, plan) = self.action("install", install_payload(extra)).await;
+        assert_eq!(code, StatusCode::OK, "{plan}");
+        plan
+    }
+
+    async fn test_network(&self, plan: &Value) -> Value {
+        let (code, started) = self.action("prepare_network", confirmed(plan)).await;
+        assert_eq!(code, StatusCode::OK, "{started}");
+        assert_eq!(started["phase"], "review");
+        for _ in 0..200 {
+            {
+                let s = self.ctx.session.read().unwrap();
+                if !s.network_test.is_running() {
+                    return render_status_payload(&s, &self.ctx.hub);
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        panic!("network test did not finish");
+    }
+
+    async fn dry_run(&self, plan: &Value, acknowledged: bool) -> (StatusCode, Value) {
+        self.post(
+            "/setup/api/decisions",
+            json!({
+                "approved": true,
+                "request_id": plan["request_id"],
+                "review_id": plan["review"]["id"],
+                "digest": plan["review"]["digest"],
+                "confirmation": plan["review"]["confirmation_required"],
+                "execute_live": false,
+                "acknowledge_unverified_network": acknowledged,
+            }),
+        )
+        .await
+    }
+
+    fn argv(&self) -> String {
+        std::fs::read_to_string(self.dir.join("argv.log")).unwrap_or_default()
+    }
+}
+
+fn install_payload(extra: Value) -> Value {
+    let mut payload = json!({
+        "runtime_platform": "container-apps",
+        "database_placement": "postgres-aca",
+        "region": "koreacentral",
+        "resource_group": "rg-spoke",
+        "network_access_mode": "private-backends",
+        "egress_mode": "udr",
+        "hub_vnet_id": HUB_ID,
+        "egress_next_hop_ip": "10.9.0.4",
+    });
+    for (k, v) in extra.as_object().unwrap() {
+        payload[k] = v.clone();
+    }
+    payload
+}
+
+fn confirmed(plan: &Value) -> Value {
+    json!({"review_id": plan["review"]["id"], "confirm_create_resources": true})
+}
+
+fn line(id: &str, status: &str) -> String {
+    format!("echo 'FDAI_NETWORK_CHECK_JSON={{\"id\":\"{id}\",\"status\":\"{status}\",\"detail\":\"d\"}}'\n")
+}
+
+#[tokio::test]
+async fn udr_dry_run_needs_a_passing_test_for_the_same_plan() {
+    let setup = Setup::new(&(line("hub-vnet", "pass") + &line("channel:mcr.microsoft.com", "pass")), true);
+    let plan = setup.plan(json!({"console_allowed_cidrs": "203.0.113.0/24"})).await;
+    assert_eq!(plan["review"]["target"]["hub_vnet_id"], HUB_ID);
+    assert!(plan["review"]["target"]["console_allowed_cidrs"].is_null());
+    assert!(plan["network_test"]["required"].as_bool().unwrap());
+
+    let (code, refused) = setup.dry_run(&plan, true).await;
+    assert_eq!((code, &refused["error"]), (StatusCode::CONFLICT, &json!("network_test_required")));
+
+    // It creates resources, so it needs the exact review and an explicit confirmation.
+    let (code, refused) = setup.action("prepare_network", json!({"review_id": plan["review"]["id"]})).await;
+    assert_eq!((code, &refused["error"]), (StatusCode::UNPROCESSABLE_ENTITY, &json!("network_confirmation_required")));
+    let (_, refused) = setup.action("prepare_network", json!({"confirm_create_resources": true})).await;
+    assert_eq!(refused["error"], "review_id_mismatch");
+    assert_eq!(setup.argv(), "");
+
+    setup.ctx.session.write().unwrap().review_expires_at_unix = Some(now_unix_secs() + 30);
+    let tested = setup.test_network(&plan).await;
+    let expires = setup.ctx.session.read().unwrap().review_expires_at_unix.unwrap();
+    assert!(expires > now_unix_secs() + 60, "a finished test restarts the review window");
+    assert_eq!(tested["review"]["expires_at"], format_unix_rfc3339(expires));
+    assert_eq!(tested["network_test"]["result"]["status"], "pass");
+    assert_eq!(tested["network_test"]["result"]["matches_plan"], true);
+    assert!(tested["execution"].is_null());
+    let argv = setup.argv();
+    assert!(argv.contains(&format!("--egress-mode udr --hub-vnet-id {HUB_ID} --egress-next-hop-ip 10.9.0.4")), "{argv}");
+    assert!(argv.trim_end().ends_with("--prepare-network") && !argv.contains("--dry-run"), "{argv}");
+
+    // A new plan with another region does not inherit the result; the first inputs still match it.
+    let moved = setup.plan(json!({"region": "westus3"})).await;
+    assert_eq!(moved["network_test"]["result"]["matches_plan"], false);
+    let (_, refused) = setup.dry_run(&moved, true).await;
+    assert_eq!(refused["error"], "network_test_required");
+    let again = setup.plan(json!({})).await;
+    let (code, started) = setup.dry_run(&again, false).await;
+    assert_eq!(code, StatusCode::OK, "{started}");
+    assert_eq!(started["last_decision"]["egress_mode"], "udr");
+}
+
+#[tokio::test]
+async fn incomplete_launcher_values_cannot_be_planned() {
+    let setup = Setup::new("", true);
+    for (hub, hop, code) in [
+        (None, None, "hub_vnet_id_required"),
+        (Some(HUB_ID), None, "egress_next_hop_ip_required"),
+        (None, Some("10.9.0.4"), "hub_vnet_id_required"),
+    ] {
+        {
+            let mut s = setup.ctx.session.write().unwrap();
+            s.network_access_mode = String::from("private-backends");
+            s.egress = EgressProfile::parse_launcher(Some("udr"), hub, hop).unwrap();
+            let (rows, ok) = preflight_rows(&s);
+            assert!(!ok && preflight_args(&s).is_none());
+            assert_eq!((&rows[0]["id"], &rows[0]["status"]), (&json!("network:egress"), &json!("fail")));
+        }
+        // Neither the saved profile nor the same values in the request make a plan.
+        let mut saved = install_payload(json!({}));
+        for key in ["egress_mode", "hub_vnet_id", "egress_next_hop_ip"] {
+            saved.as_object_mut().unwrap().remove(key);
+        }
+        let sent = install_payload(json!({"hub_vnet_id": hub, "egress_next_hop_ip": hop}));
+        for payload in [saved, sent] {
+            let (status, refused) = setup.action("install", payload).await;
+            assert_eq!((status, &refused["error"]), (StatusCode::UNPROCESSABLE_ENTITY, &json!(code)));
+        }
+        assert!(setup.ctx.session.read().unwrap().review.is_none());
+    }
+    // The values that the operator picks in Step 2 complete the same session.
+    let plan = setup.plan(json!({})).await;
+    assert_eq!(plan["review"]["target"]["hub_vnet_id"], HUB_ID);
+}
+
+#[tokio::test]
+async fn failed_and_unproven_tests_are_not_a_pass() {
+    let setup = Setup::new(&(line("channel:mcr.microsoft.com", "fail") + "exit 1"), true);
+    let plan = setup.plan(json!({})).await;
+    let tested = setup.test_network(&plan).await;
+    assert_eq!(tested["network_test"]["result"]["status"], "fail");
+    assert_eq!(tested["phase"], "review");
+    let (_, refused) = setup.dry_run(&plan, true).await;
+    assert_eq!(refused["error"], "network_test_failed");
+
+    let setup = Setup::new(&(line("channel-probe", "unverified") + "exit 1"), true);
+    let plan = setup.plan(json!({})).await;
+    setup.test_network(&plan).await;
+    let (_, refused) = setup.dry_run(&plan, false).await;
+    assert_eq!(refused["error"], "network_unverified_ack_required");
+    let (code, _) = setup.dry_run(&plan, true).await;
+    assert_eq!(code, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn hub_peering_handoff_is_shown_with_the_failed_test() {
+    let body = format!(
+        "echo '--- FDAI_PRIVILEGED_HANDOFF_BEGIN (azure_network_admin) ---' >&2\necho 'az network vnet peering create --subscription \"22222222-2222-2222-2222-222222222222\" -g \"rg-hub\" --vnet-name \"vnet-hub\" -n \"p\" --remote-vnet \"{HUB_ID}\"' >&2\necho '--- FDAI_PRIVILEGED_HANDOFF_END ---' >&2\nexit 1"
+    );
+    let setup = Setup::new(&body, true);
+    let plan = setup.plan(json!({})).await;
+    let tested = setup.test_network(&plan).await;
+    let diag = &tested["network_test"]["diagnosis"];
+    assert_eq!(diag["category"], "azure_network_handoff_required");
+    assert!(diag["handoff_commands"].as_str().unwrap().contains("vnet peering create"));
+    assert_eq!(tested["network_test"]["result"]["status"], "fail");
+    assert!(tested["last_failure_diagnosis"].is_null());
+}
+
+#[tokio::test]
+async fn without_live_execution_the_operator_must_accept_an_untested_network() {
+    let setup = Setup::new("", false);
+    let plan = setup.plan(json!({})).await;
+    let (code, refused) = setup.action("prepare_network", confirmed(&plan)).await;
+    assert_eq!((code, &refused["error"]), (StatusCode::CONFLICT, &json!("network_test_needs_live_execution")));
+    let (_, refused) = setup.dry_run(&plan, false).await;
+    assert_eq!(refused["error"], "network_unverified_ack_required");
+    let (code, _) = setup.dry_run(&plan, true).await;
+    assert_eq!(code, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn cancel_stops_the_test_and_keeps_the_review() {
+    let setup = Setup::new("exec sleep 30", true);
+    let plan = setup.plan(json!({})).await;
+    let (code, _) = setup.action("prepare_network", confirmed(&plan)).await;
+    assert_eq!(code, StatusCode::OK);
+    let (_, busy) = setup.dry_run(&plan, true).await;
+    assert_eq!(busy["error"], "execution_already_running");
+    let (code, stopped) = setup.action("cancel", json!({})).await;
+    assert_eq!(code, StatusCode::OK);
+    assert_eq!(stopped["phase"], "review");
+    assert_eq!(stopped["network_test"]["job"]["status"], "cancelled");
+    assert!(stopped["network_test"]["result"].is_null());
+    assert_eq!(stopped["review"]["id"], plan["review"]["id"]);
+}
+
+#[tokio::test]
+async fn install_rules_for_public_existing_and_nat() {
+    let setup = Setup::new("", true);
+    let (code, refused) = setup
+        .action("install", install_payload(json!({"egress_mode": null, "hub_vnet_id": null, "egress_next_hop_ip": null})))
+        .await;
+    assert_eq!((code, &refused["error"]), (StatusCode::UNPROCESSABLE_ENTITY, &json!("egress_mode_required")));
+
+    let public = setup.plan(json!({"network_access_mode": "public"})).await;
+    assert!(public["review"]["target"]["egress_mode"].is_null());
+    let (_, refused) = setup.action("prepare_network", confirmed(&public)).await;
+    assert_eq!(refused["error"], "network_test_not_applicable");
+
+    let existing = setup
+        .plan(json!({"egress_mode": "existing", "hub_vnet_id": null, "egress_next_hop_ip": null, "console_allowed_cidrs": "203.0.113.0/24"}))
+        .await;
+    assert_eq!(existing["review"]["target"]["console_allowed_cidrs"], "203.0.113.0/24");
+    let cli = existing["review"]["details"].as_array().unwrap().last().unwrap().as_str().unwrap().to_string();
+    assert!(cli.contains("--console-allowed-cidrs 203.0.113.0/24") && !cli.contains("--egress-mode"), "{cli}");
+
+    let nat = setup
+        .plan(json!({"install_target": "lifecycle-hub", "egress_mode": "nat", "hub_vnet_id": null, "egress_next_hop_ip": null}))
+        .await;
+    let details = nat["review"]["details"].to_string();
+    assert!(details.contains("--network-mode private-backends --egress-mode nat"), "{details}");
+    assert!(details.contains("(internal HTTPS") && details.contains("one egress public IP"), "{details}");
+    let (code, _) = setup.dry_run(&nat, false).await;
+    assert_eq!(code, StatusCode::OK);
+}
+
+#[test]
+fn preflight_blocks_only_on_failed_checks() {
+    let mut s = new_bootstrap_session(BootstrapDefaults::from_env());
+    s.network_access_mode = String::from("public");
+    assert_eq!(preflight_rows(&s), (Vec::new(), true));
+
+    s.network_access_mode = String::from("full-private");
+    let (rows, ok) = preflight_rows(&s);
+    assert!(!ok);
+    assert_eq!(rows[0]["status"], "fail");
+
+    s.egress = EgressProfile::parse(Some("existing"), None, None).unwrap();
+    let (rows, ok) = preflight_rows(&s);
+    assert!(ok);
+    assert_eq!(rows[0]["status"], "unverified");
+
+    s.egress = EgressProfile::parse(Some("udr"), Some(HUB_ID), Some("10.9.0.4")).unwrap();
+    assert_eq!(preflight_rows(&s).0[0]["status"], "unverified");
+    s.requested_subscription_id = Some(String::from("11111111-1111-1111-1111-111111111111"));
+    s.vnet_cidr = Some(String::from("10.20.0.0/24"));
+    let args = preflight_args(&s).unwrap();
+    assert_eq!(args.join(" "), format!("--subscription 11111111-1111-1111-1111-111111111111 --network-mode full-private --egress-mode udr --hub-vnet-id {HUB_ID} --egress-next-hop-ip 10.9.0.4 --vnet-cidr 10.20.0.0/24"));
+    s.network_test.preflight = Some((
+        args.join(" "),
+        vec![NetworkCheck::new("hub-vnet", "pass", "d"), NetworkCheck::new("next-hop", "fail", "d")],
+    ));
+    let (rows, ok) = preflight_rows(&s);
+    assert!(!ok);
+    assert_eq!(rows.len(), 2);
+    // Cached results belong to their inputs only.
+    s.vnet_cidr = Some(String::from("10.21.0.0/24"));
+    let (rows, ok) = preflight_rows(&s);
+    assert!(ok);
+    assert_eq!(rows[0]["status"], "unverified");
+}
+
+#[tokio::test]
+async fn selected_subscription_reaches_every_plan_value_and_voids_the_previous_checks() {
+    const ACTIVE: &str = "22222222-2222-2222-2222-222222222222";
+    const TARGET: &str = "11111111-1111-1111-1111-111111111111";
+    const TENANT: &str = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+    let setup = Setup::new(&(line("hub-vnet", "pass") + &line("channel:mcr.microsoft.com", "pass")), true);
+    let row = |id: &str, name: &str| json!({"id": id, "name": name, "tenant_id": TENANT, "user": "ops@example.com"});
+    accounts::apply_accounts(
+        &mut setup.ctx.session.write().unwrap(),
+        vec![row(ACTIVE, "Hub subscription")],
+        vec![row(ACTIVE, "Hub subscription"), row(TARGET, "Spoke subscription")],
+    );
+    let first = setup.plan(json!({"subscription_id": ACTIVE, "resource_group": ""})).await;
+    assert_eq!(first["target_subscription_id"], ACTIVE);
+    assert_eq!(first["subscription_locked"], false);
+    assert_eq!(first["subscriptions"].as_array().unwrap().len(), 2);
+    let tested = setup.test_network(&first).await;
+    assert_eq!(tested["network_test"]["result"]["status"], "pass");
+    {
+        let mut s = setup.ctx.session.write().unwrap();
+        let key = preflight_args(&s).unwrap().join(" ");
+        s.network_test.preflight = Some((key, vec![NetworkCheck::new("hub-vnet", "pass", "d")]));
+    }
+
+    // The setup UI sends only the subscription when the operator selects another one.
+    let (code, refused) = setup.action("configure", json!({"subscription_id": "33333333-3333-3333-3333-333333333333"})).await;
+    assert_eq!((code, refused["error"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("subscription_not_available")));
+    assert!(setup.ctx.session.read().unwrap().review.is_some());
+    let (code, changed) = setup.action("configure", json!({"subscription_id": TARGET})).await;
+    assert_eq!(code, StatusCode::OK, "{changed}");
+    assert_eq!(changed["phase"], "idle");
+    assert!(changed["review"].is_null() && changed["network_test"]["result"].is_null(), "{changed}");
+    assert_eq!(changed["target_subscription_id"], TARGET);
+    let old_group = first["guided_profile"]["default_resource_group"].as_str().unwrap();
+    let new_group = changed["guided_profile"]["default_resource_group"].as_str().unwrap().to_string();
+    assert_ne!(new_group, old_group);
+    {
+        let s = setup.ctx.session.read().unwrap();
+        assert!(s.network_test.preflight.is_none());
+        assert_eq!(preflight_args(&s).unwrap()[..2], [String::from("--subscription"), String::from(TARGET)]);
+        let probe = accounts::probe_target_for(&s, None);
+        assert_eq!((probe.subscription_id.as_deref(), probe.resource_group.as_str()), (Some(TARGET), new_group.as_str()));
+        let rollback = network::build_rollback_plan_json(&s).to_string();
+        assert!(rollback.contains(&new_group) && rollback.contains(&format!("-o table --subscription {TARGET}")), "{rollback}");
+    }
+
+    let second = setup.plan(json!({"subscription_id": TARGET, "resource_group": ""})).await;
+    let target = &second["review"]["target"];
+    assert_eq!((target["subscription_id"].as_str(), target["subscription_name"].as_str()), (Some(TARGET), Some("Spoke subscription")));
+    assert_eq!(target["tenant_id"], TENANT);
+    assert_eq!(target["resource_group"], new_group.as_str());
+    let cli = second["review"]["details"].as_array().unwrap().last().unwrap().as_str().unwrap().to_string();
+    assert!(cli.starts_with("Equivalent CLI:") && cli.contains(&format!("--subscription {TARGET}")), "{cli}");
+    assert_ne!(first["review"]["planned_resources"], second["review"]["planned_resources"]);
+
+    setup.test_network(&second).await;
+    assert!(setup.argv().lines().last().unwrap().contains(&format!("--subscription {TARGET}")), "{}", setup.argv());
+    let (code, started) = setup.dry_run(&second, false).await;
+    assert_eq!(code, StatusCode::OK, "{started}");
+    assert_eq!(started["subscription_locked"], true);
+    for _ in 0..200 {
+        if !setup.ctx.session.read().unwrap().is_busy() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    // The finished plan keeps its subscription until the operator starts over.
+    let phase = setup.ctx.session.read().unwrap().phase.clone();
+    if phase != "ready" {
+        let (code, locked) = setup.action("configure", json!({"subscription_id": ACTIVE})).await;
+        assert_eq!((code, locked["error"].as_str()), (StatusCode::CONFLICT, Some("subscription_locked_by_plan")), "{phase}");
+    }
+    assert_eq!(setup.ctx.session.read().unwrap().target_subscription().0.as_deref(), Some(TARGET));
+}

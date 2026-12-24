@@ -8,6 +8,7 @@ pub(super) struct NetworkDefaults {
     pub private_dns_mode: String,
     pub private_dns_resource_group: Option<String>,
     pub console_allowed_cidrs: Option<String>,
+    pub egress: EgressProfile,
 }
 
 pub(super) fn load_network_defaults_from_env() -> NetworkDefaults {
@@ -28,6 +29,7 @@ pub(super) fn load_network_defaults_from_env() -> NetworkDefaults {
             .ok()
             .and_then(|s| validate_optional_cidr_list(&s).ok())
             .filter(|s| !s.is_empty()),
+        egress: EgressProfile::from_env(),
     }
 }
 
@@ -74,7 +76,14 @@ pub(super) fn apply_network_target_fields(
             return Err("invalid_console_allowed_cidrs");
         };
     }
-    if guard.network_access_mode != "private-backends" {
+    if let Some(egress) = EgressProfile::from_payload(payload)? {
+        guard.egress = egress;
+    }
+    if guard.network_access_mode == "public" {
+        guard.egress = EgressProfile::default();
+    }
+    // Allowed CIDRs filter public ingress. A new private installation has none.
+    if !guard.egress.accepts_allowed_cidrs(&guard.network_access_mode) {
         guard.console_allowed_cidrs = None;
     }
     validate_vnet_cidr_for_network_mode(
@@ -99,6 +108,7 @@ pub(super) struct DecisionNetworkFields {
     pub private_dns_mode: String,
     pub private_dns_resource_group: Option<String>,
     pub console_allowed_cidrs: Option<String>,
+    pub egress: EgressProfile,
 }
 
 pub(super) fn extract_decision_network_fields(
@@ -122,6 +132,7 @@ pub(super) fn extract_decision_network_fields(
     };
     let network_access_mode =
         field("network_access_mode").unwrap_or_else(|| guard.network_access_mode.clone());
+    let egress = EgressProfile::from_review_target(target, &guard.egress);
     DecisionNetworkFields {
         private_dns_mode: field("private_dns_mode")
             .unwrap_or_else(|| guard.private_dns_mode.clone()),
@@ -129,12 +140,13 @@ pub(super) fn extract_decision_network_fields(
             "private_dns_resource_group",
             &guard.private_dns_resource_group,
         ),
-        console_allowed_cidrs: if network_access_mode == "private-backends" {
+        console_allowed_cidrs: if egress.accepts_allowed_cidrs(&network_access_mode) {
             nullable_field("console_allowed_cidrs", &guard.console_allowed_cidrs)
         } else {
             None
         },
         network_access_mode,
+        egress,
     }
 }
 
@@ -382,9 +394,7 @@ pub(super) fn validate_release_hub_url_strict(raw: &str) -> Result<String, &'sta
 }
 
 pub(super) fn build_rollback_plan_json(guard: &BootstrapSessionState) -> Value {
-    let (active_sub_id, _) = guard.active_subscription();
-    let effective_sub_id = active_sub_id
-        .or_else(|| guard.retained_plan.as_ref().and_then(|p| p.subscription_id.clone()));
+    let effective_sub_id = guard.target_subscription().0;
     let (mut effective_rg, _, _) = guard.effective_resource_group_for(
         &guard.runtime_platform,
         &guard.region,
@@ -414,14 +424,22 @@ pub(super) fn build_rollback_plan_json(guard: &BootstrapSessionState) -> Value {
         .iter()
         .find(|r| r.key == "ca_console")
         .map(|r| r.name.as_str());
-    build_rollback_plan_payload_with_target_and_app(
+    let mut plan = build_rollback_plan_payload_with_target_and_app(
         &guard.runtime_platform,
         &guard.database_placement,
         &guard.region,
         &guard.edition,
         Some(&effective_rg),
         ca_console,
-    )
+    );
+    // Without this the commands would act on the default subscription of the operator's Azure CLI.
+    if let (Some(sub), Some(steps)) = (effective_sub_id, plan["steps"].as_array_mut()) {
+        for step in steps {
+            let Some(command) = step["command"].as_str().filter(|c| c.starts_with("az ")) else { continue };
+            step["command"] = Value::String(format!("{command} --subscription {sub}"));
+        }
+    }
+    plan
 }
 
 pub(super) fn build_rp_preflight_checks(

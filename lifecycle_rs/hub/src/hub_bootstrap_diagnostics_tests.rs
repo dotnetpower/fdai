@@ -479,7 +479,7 @@ fn console_owner_validation_argv_forwarding_and_actuals_handoff_work() {
             network_access_mode: Some("private-backends"),
             private_dns_mode: Some("auto"),
             private_dns_resource_group: None,
-            console_allowed_cidrs: None,
+            console_allowed_cidrs: None, egress: None,
             console_entra_app_id: None,
             console_owner_id: Some("f9d8f439-8372-4318-a855-ad0840c7912a"),
             naming: None,

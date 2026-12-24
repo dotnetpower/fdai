@@ -496,7 +496,7 @@ async fn exec_target_and_api_validate_subscription_and_forward_release_hub() {
         network_access_mode: None,
         private_dns_mode: None,
         private_dns_resource_group: None,
-        console_allowed_cidrs: None,
+        console_allowed_cidrs: None, egress: None,
         console_entra_app_id: None,
         console_owner_id: None,
         naming: None,
@@ -786,7 +786,7 @@ async fn custom_naming_convention_builds_manifest_rejects_invalid_and_executes_d
         network_access_mode: None,
         private_dns_mode: None,
         private_dns_resource_group: None,
-        console_allowed_cidrs: None,
+        console_allowed_cidrs: None, egress: None,
         console_entra_app_id: None,
         console_owner_id: None,
         naming: Some(&naming),
@@ -953,7 +953,7 @@ async fn enterprise_naming_covers_all_aca_aks_resources_custom_templates_and_pre
         network_access_mode: None,
         private_dns_mode: None,
         private_dns_resource_group: None,
-        console_allowed_cidrs: None,
+        console_allowed_cidrs: None, egress: None,
         console_entra_app_id: None,
         console_owner_id: None,
         naming: Some(&naming_aca),
@@ -1250,7 +1250,7 @@ fn always_on_lifecycle_hub_exec_spec_and_validation_enforces_phase1_and_phase2_c
         region: "koreacentral", database_placement: "postgres-aca", deployment_mode: Some("production"),
         subscription_id: Some("00000000-0000-0000-0000-000000000001"), resource_group: Some("rg-fdai-hub-krc-test"),
         resource_tags: None, vnet_name: None, vnet_cidr: None, network_access_mode: None, private_dns_mode: None,
-        private_dns_resource_group: None, allowed_cidrs: None, naming: None, planned_resources: None,
+        private_dns_resource_group: None, allowed_cidrs: None, egress: None, naming: None, planned_resources: None,
         hub_app_name: Some("ca-fdai-hub-krc-test"), hub_image: None, release_hub_url: Some("https://hub.msfdai.com"),
         entra_tenant_id: None, entra_client_id: None, entra_operator_scope: None, entra_operator_ids: None,
         bind_entra_only: false, live_apply_requested: false,
@@ -1269,7 +1269,7 @@ fn always_on_lifecycle_hub_exec_spec_and_validation_enforces_phase1_and_phase2_c
     let unpaired = prepare_lifecycle_hub_exec_spec(&LifecycleHubExecTarget {
         region: "koreacentral", database_placement: "postgres-flex", deployment_mode: Some("production"),
         subscription_id: None, resource_group: None, resource_tags: None, vnet_name: None, vnet_cidr: None,
-        network_access_mode: None, private_dns_mode: None, private_dns_resource_group: None, allowed_cidrs: None,
+        network_access_mode: None, private_dns_mode: None, private_dns_resource_group: None, allowed_cidrs: None, egress: None,
         naming: None, planned_resources: None, hub_app_name: None, hub_image: None, release_hub_url: None,
         entra_tenant_id: Some("11111111-1111-1111-1111-111111111111"), entra_client_id: None,
         entra_operator_scope: None, entra_operator_ids: None, bind_entra_only: false, live_apply_requested: false,
@@ -1280,7 +1280,7 @@ fn always_on_lifecycle_hub_exec_spec_and_validation_enforces_phase1_and_phase2_c
         region: "koreacentral", database_placement: "postgres-aca", deployment_mode: Some("production"),
         subscription_id: None, resource_group: Some("rg-fdai-hub-krc-test"), resource_tags: None,
         vnet_name: None, vnet_cidr: None, network_access_mode: None, private_dns_mode: None,
-        private_dns_resource_group: None, allowed_cidrs: None, naming: None, planned_resources: None,
+        private_dns_resource_group: None, allowed_cidrs: None, egress: None, naming: None, planned_resources: None,
         hub_app_name: Some("ca-fdai-hub-krc-test"), hub_image: None, release_hub_url: None,
         entra_tenant_id: None, entra_client_id: None, entra_operator_scope: None, entra_operator_ids: None,
         bind_entra_only: true, live_apply_requested: false,
@@ -1291,7 +1291,7 @@ fn always_on_lifecycle_hub_exec_spec_and_validation_enforces_phase1_and_phase2_c
         region: "koreacentral", database_placement: "postgres-aca", deployment_mode: Some("production"),
         subscription_id: None, resource_group: Some("rg-fdai-hub-krc-test"), resource_tags: None,
         vnet_name: None, vnet_cidr: None, network_access_mode: None, private_dns_mode: None,
-        private_dns_resource_group: None, allowed_cidrs: None, naming: None, planned_resources: None,
+        private_dns_resource_group: None, allowed_cidrs: None, egress: None, naming: None, planned_resources: None,
         hub_app_name: Some("ca-fdai-hub-krc-test"), hub_image: None, release_hub_url: None,
         entra_tenant_id: Some("11111111-1111-1111-1111-111111111111"),
         entra_client_id: Some("22222222-2222-2222-2222-222222222222"),
@@ -1562,7 +1562,7 @@ fn private_endpoint_validators_and_planned_resources_work_fail_closed() {
         network_access_mode: Some("private-backends"),
         private_dns_mode: Some("existing"),
         private_dns_resource_group: None,
-        console_allowed_cidrs: None,
+        console_allowed_cidrs: None, egress: None,
         console_entra_app_id: None,
         console_owner_id: None,
         naming: None,
@@ -1590,7 +1590,7 @@ fn private_endpoint_validators_and_planned_resources_work_fail_closed() {
         network_access_mode: Some("private-backends"),
         private_dns_mode: Some("existing"),
         private_dns_resource_group: Some("rg-hub-dns"),
-        console_allowed_cidrs: Some("203.0.113.0/24"),
+        console_allowed_cidrs: Some("203.0.113.0/24"), egress: None,
         console_entra_app_id: None,
         console_owner_id: None,
         naming: None,
@@ -1730,7 +1730,7 @@ async fn setup_api_flows_private_endpoint_mode_through_plan_digest_and_dry_run()
                     "database_placement": "postgres-flex",
                     "region": "koreacentral",
                     "vnet_cidr": "10.42.0.0/24",
-                    "network_access_mode": "full-private",
+                    "network_access_mode": "full-private", "egress_mode": "nat",
                     "private_dns_mode": "auto"
                 }
             })
@@ -1777,7 +1777,7 @@ async fn setup_api_flows_private_endpoint_mode_through_plan_digest_and_dry_run()
     assert!(finished["execution"]["command_preview"]
         .as_str()
         .unwrap()
-        .contains("--network-mode full-private"));
+        .contains(" --egress-mode nat"));
     assert!(finished["execution"]["log_tail"]
         .as_str()
         .unwrap()
@@ -1852,7 +1852,7 @@ async fn split_privilege_console_entra_app_id_and_handoff_classification_and_ver
         network_access_mode: None,
         private_dns_mode: None,
         private_dns_resource_group: None,
-        console_allowed_cidrs: None,
+        console_allowed_cidrs: None, egress: None,
         console_entra_app_id: Some("not-a-uuid"),
         console_owner_id: None,
         naming: None,
@@ -1880,7 +1880,7 @@ async fn split_privilege_console_entra_app_id_and_handoff_classification_and_ver
         network_access_mode: None,
         private_dns_mode: None,
         private_dns_resource_group: None,
-        console_allowed_cidrs: None,
+        console_allowed_cidrs: None, egress: None,
         console_entra_app_id: Some(valid_app_id),
         console_owner_id: None,
         naming: None,

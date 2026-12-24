@@ -2,7 +2,7 @@
 title: 배포 빠른 시작
 description: 서명된 Release Hub 이미지, 명시적 소스 빌드 또는 서명된 오프라인 패키지로 FDAI를 배포합니다.
 translation_of: deploy-quickstart.md
-translation_source_sha: a2a5e2b8e25dab3bbb0516b3bfab6c5aa4179cf4
+translation_source_sha: adf310d917b71a9a1971d05050ce276f5a737e42
 translation_revised: 2026-12-24
 ---
 
@@ -43,8 +43,8 @@ Kubernetes 객체를 읽을 수 있으며 Core, Operator 또는 Thor에는 이 �
 > **안내형 설정:** 검토한 Lifecycle Hub 패키지를 설치했다면
 > `fdai-lifecycle-hub start --hub-public-key <trusted-public.pem>`으로
 > [Bootstrap 마법사](../roadmap/deployment/lifecycle-hub-bootstrap-ko.md)를 여세요. Azure에 로그인하면
-> 브라우저에는 AKS 또는 ACA 런타임 선택만 표시됩니다. 현재 Azure CLI 기본 구독과 시작 명령에서
-> 고정한 기본값은 읽기 전용으로 표시됩니다. 마법사는 같은 배포 엔진과 정확한 승인을 재사용하며
+> 브라우저에서 대상 구독과 AKS 또는 ACA 런타임을 선택합니다. 시작 명령에서 고정한 기본값은
+> 읽기 전용으로 표시됩니다. 마법사는 같은 배포 엔진과 정확한 승인을 재사용하며
 > 관리형 등록까지 완료하지는 않습니다.
 
 GitHub Actions는 저장소를 테스트합니다. 대상 환경에 배포하는 전달 경로가 아닙니다.

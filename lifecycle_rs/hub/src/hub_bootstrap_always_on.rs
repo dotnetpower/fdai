@@ -235,6 +235,7 @@ pub(super) fn handle_bind_hub_entra(
         private_dns_mode: Some(&next.private_dns_mode),
         private_dns_resource_group: next.private_dns_resource_group.as_deref(),
         allowed_cidrs: next.console_allowed_cidrs.as_deref(),
+        egress: Some(&next.egress),
         naming: None,
         planned_resources: None,
         hub_app_name: Some(&app_name),

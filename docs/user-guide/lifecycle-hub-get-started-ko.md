@@ -2,7 +2,7 @@
 title: Lifecycle Hub 시작하기
 description: 로컬 PC, SSH/Bastion 터널을 통한 Azure Linux VM, 또는 Azure 상시 서비스로 FDAI Lifecycle Hub를 설치하고 실행합니다.
 translation_of: lifecycle-hub-get-started.md
-translation_source_sha: d68d2f26fc74bb4b2df9b3a3be3e313fe5cf9745
+translation_source_sha: 4ebeaed34b74528a9d2daca9d523c147861541d0
 translation_revised: 2026-12-24
 ---
 
@@ -73,12 +73,21 @@ Azure 인프라 배포와 실시간 FDAI 관측을 위해 대상 구독에 아�
 | `Microsoft.RecoveryServices` | Recovery Services 백업 및 자격 증명 모음 현황 조회 |
 | `Microsoft.Insights` | Activity Log, 메트릭, 진단 설정 및 경고 조회 |
 
+먼저 대상 구독을 선택합니다. 블록 전체를 한 번에 붙여넣으세요. 번호 메뉴가 나오면 번호를 입력하고 Enter를 누릅니다.
+
+```bash
+{
+  IFS=$'\n'
+  echo "대상 구독:"
+  select TARGET_SUBSCRIPTION in $(az account list --query "[?state=='Enabled'].name" -o tsv); do [ -n "$TARGET_SUBSCRIPTION" ] && break; done
+  az account set --subscription "$TARGET_SUBSCRIPTION"
+  unset IFS
+}
+```
+
 Azure CLI로 두 그룹의 리소스 공급자를 한 번에 등록하고 상태를 확인할 수 있습니다:
 
 ```bash
-# 선택: 대상 구독 먼저 지정
-# az account set --subscription "<SUBSCRIPTION_ID>"
-
 DEPLOYMENT_PROVIDERS=(
   Microsoft.App
   Microsoft.ContainerRegistry
@@ -162,7 +171,7 @@ fdai-hub start --lang ko --region koreacentral
 FDAI_BOOTSTRAP_EXECUTE=1 fdai-hub start --lang ko --region koreacentral
 ```
 
-> **단일 바이너리 적용 범위 참고:** `fdai-hub` 바이너리에는 UI와 `deploy-console-azure.sh`가 내장되어 있어 사전 빌드된 ACA 배포를 바로 수행할 수 있습니다. **AKS**(`deploy_rs/k8s-*.yaml` 적용)나 `migrations/` 기반 로컬 SQL 마이그레이션이 필요한 경우 해당 매니페스트가 릴리스 아카이브에 번들링되기 전까지는 **경로 B(저장소 체크아웃)**를 사용하세요.
+> **단일 바이너리 적용 범위 참고:** `fdai-hub` 바이너리에는 UI, 배포 스크립트, AKS 매니페스트, SQL 마이그레이션이 내장되어 있어 ACA와 AKS를 모두 배포할 수 있습니다. AKS에는 `kubectl`도 필요합니다. 원라인 설치는 현재 Linux x86-64(WSL2 포함)용 `fdai-hub`를 제공합니다. 다른 플랫폼에서는 **경로 B(저장소 체크아웃)**를 사용하세요.
 
 ### 경로 B - 저장소에서 바로 실행 (최신 `main`)
 
@@ -190,7 +199,7 @@ Linux VM에서는 `fdai-hub`를 반드시 **루프백(`127.0.0.1:8021`)에만 �
 
 ### 선택: 새 Azure Linux VM 생성 및 SSH 접속
 
-아직 사용할 Linux 점프박스 VM이 없다면 Ubuntu 24.04 VM을 새로 생성하고 SSH(`22`번 포트) 인바운드를 현재 본인 공인 IP로만 제한할 수 있습니다:
+아직 사용할 Linux 점프박스 VM이 없다면 Ubuntu 24.04 VM을 새로 생성하고 SSH(`22`번 포트) 인바운드를 현재 본인 공인 IP로만 제한할 수 있습니다. 이 명령은 VM에 공인 IP를 만듭니다. 정책상 공인 IP를 쓸 수 없다면 [공인 IP 없이 사설망에 설치하기](#공인-ip-없이-사설망에-설치하기)를 따르세요:
 
 ```bash
 RG="rg-fdai-vm-test"
@@ -271,20 +280,216 @@ FDAI_BOOTSTRAP_EXECUTE=1 fdai-hub start --host 127.0.0.1 --port 8021 --lang ko -
 
 위에서 이미 `ssh -L 127.0.0.1:8021:127.0.0.1:8021`로 접속했다면 별도 터널을 열 필요 없이 바로 `http://127.0.0.1:8021/setup`에 접속하면 됩니다. 그렇지 않다면 운영자 PC에서 아래 중 하나를 실행하세요:
 
-```bash
-# 직접 SSH 포트 포워딩 (127.0.0.1 명시로 WSL2/Linux의 IPv6([::1]) 단독 바인딩 방지):
-ssh -N -L 127.0.0.1:8021:127.0.0.1:8021 <vm-user>@<vm-host-or-ip>
+먼저 VM을 찾습니다. 블록 전체를 한 번에 붙여넣으세요. 번호 메뉴가 나오면 번호를 입력하고 Enter를 누릅니다.
 
-# 또는 Azure Bastion 터널 (VM 공인 IP 불필요):
-az network bastion tunnel \
-  --name <bastion-name> \
-  --resource-group <bastion-rg> \
-  --target-resource-id <vm-resource-id> \
-  --resource-port 8021 \
-  --port 8021
+```bash
+{
+  IFS=$'\n'
+  echo "VM이 있는 구독:"
+  select VM_SUBSCRIPTION in $(az account list --query "[?state=='Enabled'].name" -o tsv); do [ -n "$VM_SUBSCRIPTION" ] && break; done
+  az account set --subscription "$VM_SUBSCRIPTION"
+  echo "VM:"
+  select VM_ID in $(az vm list --query "[].id" -o tsv); do [ -n "$VM_ID" ] && break; done
+  unset IFS
+  ADMIN_USER=$(az vm show --ids "$VM_ID" --query osProfile.adminUsername -o tsv)
+  VM_HOST=$(az vm show --show-details --ids "$VM_ID" --query "publicIps || privateIps" -o tsv)
+  printf '%s\n' "ADMIN_USER=$ADMIN_USER" "VM_HOST=$VM_HOST"
+}
+```
+
+이어서 터널을 엽니다:
+
+```bash
+# 127.0.0.1을 명시해 WSL2/Linux의 IPv6([::1]) 단독 바인딩 방지
+ssh -N -L 127.0.0.1:8021:127.0.0.1:8021 "$ADMIN_USER@$VM_HOST"
+```
+
+Azure Bastion으로만 VM에 접속할 수 있다면 SSH를 Bastion으로 연결합니다. 같은 터미널에서 실행하고 터미널을 열어 두세요:
+
+```bash
+{
+  echo "Bastion:"
+  select BASTION_ID in $(az network bastion list --query "[].id" -o tsv); do [ -n "$BASTION_ID" ] && break; done
+  az network bastion tunnel \
+    --name "$(basename "$BASTION_ID")" \
+    --resource-group "$(az resource show --ids "$BASTION_ID" --query resourceGroup -o tsv)" \
+    --target-resource-id "$VM_ID" \
+    --resource-port 22 --port 50022 &
+  sleep 10
+  ssh -N -p 50022 -L 127.0.0.1:8021:127.0.0.1:8021 "$ADMIN_USER@127.0.0.1"
+}
 ```
 
 연결 후 운영자 PC의 로컬 브라우저에서 **`http://127.0.0.1:8021/setup`** 에 접속합니다. 브라우저가 `127.0.0.1:8021`로 접속하므로 VM 인바운드 포트를 열지 않고도 모든 CSRF 및 동일 출처 보안 검증이 안전하게 동작합니다. 마법사 1단계에서 재로그인이 필요하면 **로그인 옵션**을 열고 **디바이스 코드로 로그인**을 체크하세요.
+
+## 공인 IP 없이 사설망에 설치하기
+
+FDAI Console에 공인 주소가 있으면 안 되는 환경에서는 이 절을 따르세요. ACA와 AKS 모두 지원합니다. Console은 내부 인그레스만 사용하며 VPN, ExpressRoute 또는 피어링된 VNet을 통해 접속합니다.
+
+사설 VNet에는 기본 아웃바운드 경로가 없으므로, FDAI가 Azure와 Release Hub에 연결할 방법을 선택해야 합니다:
+
+| 아웃바운드 경로 | 트래픽 흐름 | FDAI 설치에 생기는 공인 IP |
+|-----------------|-------------|----------------------------|
+| **허브 경유(UDR)** `udr` | 라우팅 테이블이 모든 아웃바운드 트래픽을 허브 VNet의 내부 로드 밸런서 또는 방화벽으로 보냄 | 없음 |
+| **NAT 게이트웨이** `nat` | FDAI 리소스 그룹에 만든 NAT 게이트웨이 사용 | 1개, 아웃바운드 전용 |
+
+### 허브에 미리 준비할 항목
+
+네트워크 담당자에게 아래 항목을 요청하세요. 허브는 같은 Microsoft Entra 테넌트의 다른 구독에 있어도 됩니다.
+
+| 항목 | 조건 |
+|------|------|
+| 허브 VNet | 마법사가 계정으로 읽을 수 있는 VNet을 찾아 보여 주므로 이름만 알면 됩니다. |
+| 다음 홉 IP (`udr`만 해당) | Azure Firewall의 사설 IP 또는 HA 포트 규칙이 있는 Standard 내부 로드 밸런서의 사설 IP. 로드 밸런서 뒤의 방화벽 VM에는 IP 전달이 켜져 있어야 합니다. |
+| VPN 또는 ExpressRoute 게이트웨이 | 허브 VNet에 있고 상태가 `Succeeded`여야 합니다. 운영자 PC는 이 게이트웨이로 접속합니다. |
+| VPN 사용자용 DNS | Azure DNS(`168.63.129.16`)로 전달하는 허브 안의 DNS 서버(예: Azure DNS Private Resolver 인바운드 엔드포인트). VPN 클라이언트가 Console의 사설 주소를 찾을 때 사용합니다. |
+| 방화벽 규칙 (`udr`만 해당) | 마법사 3단계에 표시되는 주소로 나가는 아웃바운드 허용. |
+| 허브 VNet 권한 | `Network Contributor`가 있으면 양쪽 피어링을 자동으로 만듭니다. 없으면 허브 관리자가 실행할 명령을 마법사가 보여 줍니다. |
+
+### 1. 공인 IP 없는 점프박스 VM 만들기
+
+VPN으로 접속할 수 있는 Linux VM이 이미 있다면 건너뛰세요. 점프박스 서브넷에는 허브 방화벽이나 NAT 게이트웨이 같은 자체 아웃바운드 경로가 필요합니다.
+
+PC에서 `az login`으로 로그인한 뒤 허브를 선택합니다. 블록 전체를 한 번에 붙여넣으세요. 번호 메뉴가 나오면 번호를 입력하고 Enter를 누릅니다.
+
+```bash
+{
+  IFS=$'\n'
+  echo "허브 구독:"
+  select HUB_SUBSCRIPTION in $(az account list --query "[?state=='Enabled'].name" -o tsv); do [ -n "$HUB_SUBSCRIPTION" ] && break; done
+  az account set --subscription "$HUB_SUBSCRIPTION"
+  echo "허브 VNet:"
+  select HUB_VNET_ID in $(az network vnet list --query "[?subnets[?name=='GatewaySubnet']].id" -o tsv); do [ -n "$HUB_VNET_ID" ] && break; done
+  echo "점프박스를 둘 서브넷:"
+  select JUMPBOX_SUBNET_ID in $(az network vnet show --ids "$HUB_VNET_ID" --query "subnets[].id" -o tsv | grep -Ev '/(Gateway|RouteServer|Azure[A-Za-z]*)Subnet$'); do [ -n "$JUMPBOX_SUBNET_ID" ] && break; done
+  unset IFS
+  LOCATION=$(az network vnet show --ids "$HUB_VNET_ID" --query location -o tsv)
+  HUB_RG=$(az network vnet show --ids "$HUB_VNET_ID" --query resourceGroup -o tsv)
+  VPN_CLIENT_CIDR=$(az network vnet-gateway list --resource-group "$HUB_RG" --query "[].vpnClientConfiguration.vpnClientAddressPool.addressPrefixes[] | [0]" -o tsv)
+  [ -n "$VPN_CLIENT_CIDR" ] || read -rp "PC가 있는 네트워크의 주소 대역(예: 10.0.0.0/24): " VPN_CLIENT_CIDR
+  echo "$LOCATION에서 사용할 수 있는 VM 크기를 찾는 중..."
+  VM_SIZES=$(az rest --method get --url "https://management.azure.com/subscriptions/{subscriptionId}/providers/Microsoft.Compute/skus?api-version=2021-07-01&\$filter=location eq '$LOCATION'" --query "value[?resourceType=='virtualMachines' && length(restrictions[?type=='Location'])==\`0\`].name" -o tsv)
+  for VM_SIZE in Standard_B2als_v2 Standard_B2s_v2 Standard_B2s Standard_D2as_v5 Standard_D2s_v5 Standard_D2s_v3 ""; do
+    grep -qx "$VM_SIZE" <<<"$VM_SIZES" && break
+  done
+  printf '%s\n' "LOCATION=$LOCATION" "VPN_CLIENT_CIDR=$VPN_CLIENT_CIDR" "VM_SIZE=$VM_SIZE"
+}
+```
+
+`VM_SIZE`가 비어 있으면 이 구독이 해당 리전에서 쓸 수 있는 적합한 크기가 없는 것입니다. 다른 리전의 허브를 사용하거나 할당량을 요청하세요. 값이 있으면 같은 터미널에서 VM을 만듭니다:
+
+```bash
+{
+  JUMPBOX_RG="rg-fdai-jumpbox"
+  az group create --name "$JUMPBOX_RG" --location "$LOCATION" -o none
+
+  # 공인 IP 없이, SSH 규칙도 아직 없이 생성
+  VM_IP=$(az vm create \
+    --resource-group "$JUMPBOX_RG" \
+    --name vm-fdai-jumpbox \
+    --location "$LOCATION" \
+    --image Ubuntu2404 \
+    --size "$VM_SIZE" \
+    --subnet "$JUMPBOX_SUBNET_ID" \
+    --public-ip-address "" \
+    --nsg-rule NONE \
+    --admin-username azureuser \
+    --generate-ssh-keys \
+    --query privateIpAddress -o tsv)
+
+  # VPN 클라이언트에서 오는 SSH만 허용
+  az network nsg rule create \
+    --resource-group "$JUMPBOX_RG" \
+    --nsg-name vm-fdai-jumpboxNSG \
+    --name allow-ssh-from-vpn \
+    --priority 1000 \
+    --direction Inbound \
+    --access Allow \
+    --protocol Tcp \
+    --source-address-prefixes "$VPN_CLIENT_CIDR" \
+    --destination-port-ranges 22 \
+    -o none
+
+  echo "VM_IP=$VM_IP"
+}
+```
+
+### 2. VPN으로 접속해 `fdai-hub` 설치
+
+PC에서 VPN을 연결한 뒤, `8021` 포트 포워딩을 포함한 SSH 세션 하나를 엽니다:
+
+```bash
+VM_IP=$(az vm list-ip-addresses --resource-group rg-fdai-jumpbox --name vm-fdai-jumpbox --query "[0].virtualMachine.network.privateIpAddresses[0]" -o tsv)
+ssh -L 127.0.0.1:8021:127.0.0.1:8021 "azureuser@$VM_IP"
+```
+
+1번에서 만든 VM이 아니라면 [포트 터널 연결](#3-운영자-pc에서-8021-포트-터널-연결)의 메뉴를 사용하세요. PC에서 `8021` 포트를 이미 사용 중이라면 `-L 127.0.0.1:18021:127.0.0.1:8021`처럼 다른 로컬 포트를 지정하고, 나중에 `http://127.0.0.1:18021/setup`을 여세요.
+
+SSH 세션에서 [사전 도구를 설치](#선택-클린-linux-vm에-사전-도구-설치)하고, [`fdai-hub`를 설치](#1-linux-vm에-fdai-hub-설치-또는-저장소-클론)한 다음 `az login --use-device-code`를 실행합니다.
+
+### 3. 사설망 옵션으로 `fdai-hub` 실행
+
+둘 중 하나만 실행합니다. 허브를 경유하고 공인 IP를 만들지 않으려면:
+
+```bash
+FDAI_BOOTSTRAP_EXECUTE=1 fdai-hub start --lang ko --region koreacentral --runtime aca \
+  --network-mode private-backends --egress-mode udr
+```
+
+아웃바운드 공인 IP 1개로 NAT 게이트웨이를 사용하려면(VPN 사용자가 Console에 접속하도록 마법사에서 허브 VNet도 선택하세요):
+
+```bash
+FDAI_BOOTSTRAP_EXECUTE=1 fdai-hub start --lang ko --region koreacentral --runtime aca \
+  --network-mode private-backends --egress-mode nat
+```
+
+- AKS는 `--runtime aks`를 사용합니다. AKS API 서버까지 비공개로 만들려면 `--network-mode full-private`를 사용하세요.
+- 허브 VNet과 다음 홉은 마법사 2단계의 목록에서 고릅니다. 값을 미리 지정하려면 `--hub-vnet-id`와 `--egress-next-hop-ip`를 사용하세요.
+
+> **버전을 먼저 확인하세요:** 이전 버전은 이 옵션을 오류 없이 무시하며 공인 IP를 만들 수 있습니다. 진행하기 전에 마법사 2단계에서 사설 격리 모드를 선택했을 때 **아웃바운드 경로**가 표시되는지 확인하세요. 표시되지 않으면 중단하고 [`fdai-hub`를 업그레이드](#fdai-hub-자체-업그레이드)하세요.
+
+PC에서 **`http://127.0.0.1:8021/setup`** 을 엽니다.
+
+### 4. 드라이런 전에 네트워크 점검
+
+1. 2단계에서 **대상 구독**을 선택합니다. 허브 구독과 달라도 됩니다.
+2. **네트워크 격리 및 Private Endpoint**에서 격리 모드와 아웃바운드 경로를 확인합니다.
+3. **허브 VNet**과 **다음 홉**을 선택합니다. 마법사가 계정으로 볼 수 있는 구독을 검색하며, 맞는 후보가 하나뿐이면 미리 선택합니다. 허브가 목록에 없으면 허브의 `Reader` 권한을 받은 뒤 **다시 검색**을 누르거나 **직접 입력**을 선택하세요.
+4. **허브 연결 확인**을 누릅니다. 허브, 피어링, 주소 대역, 다음 홉을 조회만 하며 리소스를 만들지 않습니다. 실패한 항목을 모두 해결한 뒤 진행하세요.
+5. 3단계에 표시되는 방화벽 허용 주소 목록을 네트워크 담당자에게 전달합니다.
+6. **네트워크 준비 및 테스트**를 누릅니다. 리소스 그룹, VNet, 피어링, 라우팅 테이블을 만든 뒤 VNet 안의 임시 컨테이너에서 필요한 모든 주소에 접속해 봅니다. 실제 배포는 이 네트워크를 그대로 사용합니다.
+7. 모든 채널이 통과하면 **드라이런 검증**을 실행하고, 이어서 **실제 Azure에 배포**를 실행합니다.
+
+`udr`에서는 같은 입력값으로 네트워크 테스트를 통과해야 드라이런을 실행할 수 있습니다. `nat`에서는 테스트가 선택 사항입니다.
+
+### 5. 결과 확인 및 Console 접속
+
+예상하지 않은 공인 IP가 발견되면 배포가 실패로 끝납니다. 직접 확인하려면 사용할 수 있는 모든 구독의 공인 IP를 조회하세요:
+
+```bash
+for SUBSCRIPTION in $(az account list --query "[?state=='Enabled'].id" -o tsv); do
+  az network public-ip list --subscription "$SUBSCRIPTION" \
+    --query "[].{name:name, group:resourceGroup, ip:ipAddress}" -o table
+done
+```
+
+`udr`에서는 FDAI 리소스 그룹과 관리형 그룹(이름이 보통 ACA는 `ME_`, AKS는 `MC_`로 시작)에 속한 행이 없어야 합니다. `nat`에서는 FDAI 리소스 그룹에 속한 행이 1개입니다.
+
+VPN을 연결한 상태에서 마법사 4단계에 표시된 Console 주소를 엽니다. VPN 클라이언트는 연결할 때만 새 VNet의 경로를 받으므로, 설치가 끝나면 VPN을 한 번 다시 연결하세요.
+
+> **AKS:** Console 서비스에는 내부 로드 밸런서 주소가 할당됩니다. 사용자가 브라우저로 접속하기 전에 Entra ID 로그인을 적용한 사내 HTTPS 인그레스로 게시하세요.
+
+### 사설망 설치가 되지 않을 때
+
+| 증상 | 원인 및 해결 |
+|------|--------------|
+| 점프박스 SSH 접속 시간 초과 | VPN이 연결되지 않았거나, VM의 보안 그룹이 VPN 클라이언트 대역의 `22`번 포트를 허용하지 않습니다. |
+| `hub-vnet` 실패 | 로그인한 계정이 허브 VNet을 읽을 수 없거나 리소스 ID가 잘못되었습니다. 허브 VNet의 `Reader` 권한을 요청하세요. |
+| `next-hop` 실패 | 입력한 IP가 Azure Firewall 또는 HA 포트 규칙이 있는 Standard 내부 로드 밸런서의 주소가 아닙니다. |
+| `address-overlap` 실패 | FDAI VNet 대역이 허브, 허브의 피어 또는 VPN 클라이언트 대역과 겹칩니다. 2단계에서 다른 **VNet CIDR**을 입력하세요. |
+| `channel:` 항목 실패 | 허브 방화벽이 항목 이름에 표시된 주소를 차단합니다. 규칙을 추가하고 다시 테스트하세요. |
+| PC에서 Console 이름을 찾지 못함 | VPN 클라이언트가 허브의 DNS 서버를 사용하지 않거나, 사설 DNS 영역이 허브 VNet에 연결되지 않았습니다. 연결 명령은 배포 로그에 표시됩니다. |
+| 이름은 찾지만 화면이 열리지 않음 | PC가 새 VNet의 경로를 받도록 VPN을 다시 연결하세요. |
 
 ## 방법 3: Azure 상시 서비스로 Lifecycle Hub 운영하기
 
@@ -298,15 +503,35 @@ az network bastion tunnel \
 
 ## 4단계 설치 마법사 (`/setup`) 진행 순서
 
-1. **1단계 - Azure 연결:** **현재 구독 새로 고침** (또는 **Azure 로그인**)을 클릭해 활성 Azure CLI 구독을 연결합니다.
+1. **1단계 - Azure 연결:** **현재 구독 새로 고침** (또는 **Azure 로그인**)을 클릭해 Azure CLI 계정을 연결합니다.
 2. **2단계 - 설치 대상 및 리소스 명명 규칙 선택:**
+   - **대상 구독**을 선택합니다. 기본값은 현재 Azure CLI 구독입니다.
    - 배포할 대상(**FDAI 관리 콘솔** 또는 **상시 Lifecycle Hub (ACA)**)을 선택합니다.
    - 런타임(**ACA** 또는 **AKS**)과 동일 리전 저장소(**자체 호스팅 PostgreSQL 16** / **Azure Files 내구성 상태** 또는 **관리형 PostgreSQL Flexible Server**)를 선택합니다.
+   - 네트워크 격리 모드를 선택합니다. 사설 모드에는 아웃바운드 경로도 필요합니다. [공인 IP 없이 사설망에 설치하기](#공인-ip-없이-사설망에-설치하기)를 참고하세요.
    - 콘솔 배포 시 **조직(Prefix) · 리소스 명명 규칙** 카드에서 **기본 CAF**, **조직 표준**, 또는 **커스텀 템플릿**을 선택해 생성 전 리소스 이름을 검증합니다. 상시 Lifecycle Hub 배포 시에는 필요에 따라 **상시 Hub 세부 설정**을 열어 Container App 이름, 이미지, 또는 인라인 Entra 운영자 인증을 지정할 수 있습니다.
 3. **3단계 - 계획 검토 및 실행:** 계획 다이제스트에 잠긴 정확한 리소스 이름 목록을 검토합니다. 먼저 **드라이런 검증**으로 Azure 변경 없이 점검합니다(Azure Policy 필수 태그·허용 값·허용 리전·Public Network Access 충돌이 감지되면 초기화 없이 인라인으로 수정 후 재검증 가능). 이후 `FDAI_BOOTSTRAP_EXECUTE=1` 모드에서 **실제 Azure에 배포**를 실행합니다.
 4. **4단계 - 설치 완료:** 검증된 HTTPS 주소(FDAI Console 또는 상시 Lifecycle Hub)를 복사하거나 바로 엽니다. 인라인 Entra 인증 없이 배포한 상시 Lifecycle Hub라면 이 화면에서 바로 **2단계: Entra 운영자 인증 핸드오프**를 마무리할 수 있습니다.
 
-> **주의 (`Private Backends` 및 Jumpbox VM 사용 시):** 2단계의 **콘솔 HTTPS 허용 IP CIDR**은 엄격한 IP 제한이 꼭 필요한 경우가 아니면 **비워 두는 것을 권장**합니다(콘솔은 이미 Microsoft Entra ID Easy Auth로 보호됩니다). 입력할 경우 반드시 **접속할 브라우저/사내 공인 출구 IP**를 입력해야 하며, Azure Jumpbox VM의 공인/사설 IP나 VNet CIDR(`10.x`, `172.16-31.x`, `192.168.x`)을 입력하면 일반 브라우저 접속 시 HTTP 403 `RBAC: access denied` 오류가 발생합니다.
+> **주의 (콘솔 허용 IP):** 새 사설망 설치에는 공개 인그레스가 없으므로 허용 IP를 사용하지 않습니다. 공개 인그레스를 쓰는 콘솔이라면 2단계의 **콘솔 HTTPS 허용 IP CIDR**은 엄격한 IP 제한이 꼭 필요한 경우가 아니면 **비워 두는 것을 권장**합니다(콘솔은 이미 Microsoft Entra ID Easy Auth로 보호됩니다). 입력할 경우 반드시 **접속할 브라우저/사내 공인 출구 IP**를 입력해야 하며, Azure Jumpbox VM의 공인/사설 IP나 VNet CIDR(`10.x`, `172.16-31.x`, `192.168.x`)을 입력하면 일반 브라우저 접속 시 HTTP 403 `RBAC: access denied` 오류가 발생합니다.
+
+## 아래 명령을 실행할 설치 환경 선택
+
+다음 절의 명령은 `$FDAI_RG`와 `$CONSOLE_APP`을 사용합니다. 새 터미널마다 이 블록을 한 번 실행하세요. 블록 전체를 한 번에 붙여넣으세요. 번호 메뉴가 나오면 번호를 입력하고 Enter를 누릅니다.
+
+```bash
+{
+  IFS=$'\n'
+  echo "구독:"
+  select FDAI_SUBSCRIPTION in $(az account list --query "[?state=='Enabled'].name" -o tsv); do [ -n "$FDAI_SUBSCRIPTION" ] && break; done
+  az account set --subscription "$FDAI_SUBSCRIPTION"
+  echo "FDAI 리소스 그룹:"
+  select FDAI_RG in $(az group list --tag fdai:managed-by=fdai-lifecycle-hub --query "[].name" -o tsv | grep -Ev '^(ME|MC)_'); do [ -n "$FDAI_RG" ] && break; done
+  unset IFS
+  CONSOLE_APP=$(az containerapp list --resource-group "$FDAI_RG" --query "[?tags.\"fdai:component\"=='console'].name | [0]" -o tsv 2>/dev/null)
+  printf '%s\n' "FDAI_RG=$FDAI_RG" "CONSOLE_APP=$CONSOLE_APP"
+}
+```
 
 ## 문제 해결 (Troubleshooting)
 
@@ -314,16 +539,24 @@ az network bastion tunnel \
 
 Azure Container Apps에서 `RBAC: access denied`는 Entra ID나 Azure RBAC 권한 오류가 아니라 **Envoy 인그레스 IP 허용 목록 필터**(`ipSecurityRestrictions`)가 클라이언트 IP를 차단할 때 반환하는 메시지입니다. 주로 `콘솔 HTTPS 허용 IP CIDR`에 Jumpbox VM IP 등 브라우저 공인 출구 IP와 다른 `/32` 주소가 설정된 경우 발생합니다:
 
+먼저 [설치 환경을 선택](#아래-명령을-실행할-설치-환경-선택)한 뒤 현재 규칙을 확인합니다:
+
 ```bash
-# 1. 현재 콘솔 Container App의 인그레스 IP 제한 규칙 확인
-az containerapp ingress access-restriction list -g <resource-group> -n <console-app-name> -o table
+az containerapp ingress access-restriction list -g "$FDAI_RG" -n "$CONSOLE_APP" -o table
+```
 
-# 2. 방법 A (권장: Entra ID 로그인 보호만으로 충분한 경우 IP 제한 제거)
-az containerapp ingress access-restriction remove -g <resource-group> -n <console-app-name> --rule-name allow-cidr-1
+그다음 한 가지 방법만 실행합니다. 방법 A(권장)는 Entra ID 로그인 보호만으로 충분할 때 IP 제한을 제거합니다:
 
-# 3. 방법 B (IP 제한 유지 시: 접속할 PC 브라우저에서 https://ifconfig.me 확인 후 공인 IP/CIDR 추가)
-az containerapp ingress access-restriction set -g <resource-group> -n <console-app-name> \
-  --rule-name allow-office --ip-address "<browser-public-ip>/32" --action Allow
+```bash
+az containerapp ingress access-restriction remove -g "$FDAI_RG" -n "$CONSOLE_APP" --rule-name allow-cidr-1
+```
+
+방법 B는 IP 제한을 유지하고 브라우저의 공인 IP를 추가합니다:
+
+```bash
+read -rp "브라우저에서 https://ifconfig.me 를 열어 확인한 공인 IP: " BROWSER_IP && \
+az containerapp ingress access-restriction set -g "$FDAI_RG" -n "$CONSOLE_APP" \
+  --rule-name allow-office --ip-address "$BROWSER_IP/32" --action Allow
 ```
 
 ### Hub 재시작 후 설치 마법사에 "이전 배포가 아직 실행 중입니다"가 표시되는 경우
@@ -392,19 +625,33 @@ curl --proto '=https' --tlsv1.2 -fsSL https://hub.msfdai.com/v1/catalog/public-k
 
 ### CLI로 업데이트 (`fdai-hub update-console`)
 
+먼저 [설치 환경을 선택](#아래-명령을-실행할-설치-환경-선택)하세요.
+
+먼저 미리보기로 현재 버전과 최신 릴리스를 비교합니다. Azure는 변경하지 않습니다:
+
 ```bash
-# Dry-run: inspect current vs latest hub.msfdai.com release (0 Azure changes)
-fdai-hub update-console --resource-group <resource-group> \
+fdai-hub update-console --resource-group "$FDAI_RG" \
   --hub-public-key "$FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64" --dry-run
+```
 
-# Apply full stack update (fdai-pg-migrator + core -> operator -> console-v1)
-fdai-hub update-console --resource-group <resource-group> \
+전체 업데이트를 **실제로 적용**합니다(DB 마이그레이션, core, operator, console-v1 순서):
+
+```bash
+fdai-hub update-console --resource-group "$FDAI_RG" \
   --hub-public-key "$FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64" --yes
+```
 
-# Update only a single component (e.g., console-v1) or pull anonymously without customer ACR import
-fdai-hub update-console --resource-group <resource-group> \
+한 구성 요소만 **실제로 업데이트**합니다(예: `console-v1`):
+
+```bash
+fdai-hub update-console --resource-group "$FDAI_RG" \
   --hub-public-key ./release-hub-ed25519.pem --only console-v1 --yes
-fdai-hub update-console --resource-group <resource-group> \
+```
+
+고객 ACR로 가져오지 않고 원본 레지스트리에서 익명으로 받아 **실제로 업데이트**합니다:
+
+```bash
+fdai-hub update-console --resource-group "$FDAI_RG" \
   --hub-public-key ./release-hub-ed25519.pem --direct-pull --yes
 ```
 
@@ -472,8 +719,10 @@ Lifecycle Agent 감지.
 `~/.fdai/update-snapshots/`에 기록한 업데이트 전 이미지 스냅샷을 다음과 같이 복원합니다.
 
 ```bash
-ls ~/.fdai/update-snapshots/
-scripts/deployment/azure/update-console-azure.sh --rollback <snapshot>
+{
+select SNAPSHOT in ~/.fdai/update-snapshots/*; do [ -n "$SNAPSHOT" ] && break; done
+scripts/deployment/azure/update-console-azure.sh --rollback "$SNAPSHOT"
+}
 ```
 
 `--rollback`은 업데이트 전 스냅샷에 기록된 워크로드 이미지를 복원합니다. 스냅샷은 워크로드 이미지만
@@ -485,9 +734,12 @@ scripts/deployment/azure/update-console-azure.sh --rollback <snapshot>
 다운그레이드하려면 버전을 지정하고 `--allow-rollback`을 함께 전달하세요.
 
 ```bash
-fdai-hub update-console --resource-group <resource-group> \
+{
+read -rp "되돌릴 이전 버전(예: 0.6.0): " OLDER_VERSION
+fdai-hub update-console --resource-group "$FDAI_RG" \
   --hub-public-key "$FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64" \
-  --version <older-semver> --allow-rollback --dry-run
+  --version "$OLDER_VERSION" --allow-rollback --dry-run
+}
 ```
 
 dry-run 결과를 검토한 뒤 `--dry-run` 대신 `--yes`로 다시 실행합니다.
@@ -560,8 +812,12 @@ rm -rf ./.fdai                  # lifecycle-hub-state.json, lifecycle-hub-ed2551
 
 Azure에 배포한 FDAI Console을 제거하려면 해당 리소스 그룹을 삭제합니다.
 
+먼저 [설치 환경을 선택](#아래-명령을-실행할-설치-환경-선택)하세요.
+
 ```bash
-az group delete --name <resource-group>
+# 삭제될 리소스를 보여 준 뒤 확인을 요청
+az resource list --resource-group "$FDAI_RG" --query "[].{type:type, name:name}" -o table
+az group delete --name "$FDAI_RG"
 ```
 
 > **경고:** `az group delete`는 PostgreSQL 데이터베이스와 데이터, Key Vault 비밀, ACR 이미지를 포함해
@@ -577,6 +833,11 @@ az group delete --name <resource-group>
 | `--region` / `FDAI_BOOTSTRAP_REGION` | `koreacentral` | 기본 Azure 리전 (예: `koreacentral`, `eastus2`). |
 | `--lang` / `FDAI_BOOTSTRAP_LANG` | `en` | 초기 UI 언어 (`en` 또는 `ko`). |
 | `--runtime` / `FDAI_BOOTSTRAP_RUNTIME` | `aca` | 초기 컴퓨트 런타임 (`aca` 또는 `aks`). |
+| `--network-mode` | `public` | 네트워크 격리: `public`, `private-backends`, `full-private`. |
+| `--egress-mode` | 없음 | 사설망의 아웃바운드 경로: `udr` 또는 `nat`. 새 사설망 설치에 필수입니다. |
+| `--hub-vnet-id` | 없음 | 허브 VNet 리소스 ID. 마법사 2단계에서 선택해도 됩니다. `udr` 계획에는 필요하고 `nat`에서는 선택 사항입니다. |
+| `--egress-next-hop-ip` | 없음 | `udr`에 사용할 허브 로드 밸런서 또는 방화벽의 사설 IP. 마법사 2단계에서 선택해도 됩니다. |
+| `--resource-group` | 자동 생성 | 설치 대상 리소스 그룹. |
 | `--release-hub` / `FDAI_RELEASE_HUB_URL` | `https://hub.msfdai.com` | 서명된 Release Hub 원본 URL. |
 | `--host` / `--port` | `127.0.0.1` / `8021` | 로컬 HTTP 바인드 주소와 포트. |
 

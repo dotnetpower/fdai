@@ -370,3 +370,5 @@ docs/user-guide/deck/*
 
 dev-discuss-logs/
 tools_rs/fdai-log-win/manual-*.html
+
+.claude/worktrees/

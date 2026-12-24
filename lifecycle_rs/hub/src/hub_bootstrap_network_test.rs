@@ -1,0 +1,349 @@
+//! Network checks before Dry Run for Lifecycle Hub `/setup`.
+//!
+//! - Preflight runs the read-only hub check and shows each line as a setup check.
+//! - "Prepare and test network" runs the reviewed deploy command with `--prepare-network`. It
+//!   creates the resource group, VNet, peering and route, then tests each channel from inside.
+//! - The decision gate needs that proof for a `udr` plan before a Dry Run or live run starts.
+
+use super::resume::RetainedExecutionPlan;
+use super::*;
+use crate::hub_bootstrap_egress::{
+    network_gate, network_test_status, parse_network_checks, run_network_check, NetworkCheck,
+    NetworkTestRecord, NetworkTestScope, NETWORK_CHECK_TIMEOUT_SECS,
+};
+
+pub(super) const NETWORK_TEST_JOB_KIND: &str = "prepare_network";
+
+/// Session state of the network checks. The deploy `execution` record is never replaced.
+#[derive(Clone, Debug, Default)]
+pub(super) struct NetworkTestState {
+    /// Read-only check results and the inputs they belong to.
+    pub preflight: Option<(String, Vec<NetworkCheck>)>,
+    pub job: Option<BootstrapExecutionRecord>,
+    pub record: Option<NetworkTestRecord>,
+    pub diagnosis: Option<Value>,
+}
+
+impl NetworkTestState {
+    pub(super) fn is_running(&self) -> bool {
+        self.job.as_ref().is_some_and(|e| e.status == "running")
+    }
+}
+
+fn plan_fingerprint(plan: &RetainedExecutionPlan) -> String {
+    NetworkTestScope {
+        install_target: &plan.install_target,
+        runtime_platform: &plan.runtime_platform,
+        network_access_mode: &plan.network_access_mode,
+        subscription_id: plan.subscription_id.as_deref(),
+        resource_group: &plan.resource_group,
+        region: &plan.region,
+        vnet_name: plan.vnet_name.as_deref(),
+        vnet_cidr: plan.vnet_cidr.as_deref(),
+        release_hub_url: &plan.release_hub_url,
+        egress: &plan.egress,
+    }
+    .fingerprint()
+}
+
+/// The test creates resources, so it needs the same opt-in as a live deployment.
+fn can_run_test(ctx: &BootstrapContext) -> bool {
+    #[cfg(test)]
+    if let Some((_, force_live)) = ctx.test_script_override {
+        return force_live;
+    }
+    let _ = ctx;
+    is_live_bootstrap_execute_enabled()
+}
+
+/// Refuses an approved plan whose network is not proven. Resume never reaches this gate.
+pub(super) fn check_decision_gate(
+    ctx: &BootstrapContext,
+    guard: &BootstrapSessionState,
+    review: &Value,
+    acknowledged: bool,
+) -> Result<(), &'static str> {
+    let plan = resume::plan_from_review(guard, &ctx.hub, review, false);
+    network_gate(
+        &plan.network_access_mode,
+        &plan.egress,
+        &plan_fingerprint(&plan),
+        guard.network_test.record.as_ref(),
+        can_run_test(ctx),
+        acknowledged,
+    )
+}
+
+/// `network_test` object of the status payload.
+pub(super) fn status_json(s: &BootstrapSessionState, hub: &LifecycleHubState) -> Value {
+    let plan = s.review.as_ref().map(|r| resume::plan_from_review(s, hub, r, false));
+    let current = plan.as_ref().map(plan_fingerprint);
+    let result = s.network_test.record.as_ref().map(|r| {
+        json!({
+            "status": r.status,
+            "tested_at": r.tested_at,
+            "matches_plan": current.as_deref() == Some(r.fingerprint.as_str()),
+            "checks": r.checks.iter().map(NetworkCheck::to_check_row).collect::<Vec<_>>(),
+        })
+    });
+    json!({
+        "applies": plan.as_ref().is_some_and(|p| {
+            p.network_access_mode != "public" && p.egress.configured_mode().is_some()
+        }),
+        "required": plan.as_ref().is_some_and(|p| p.network_access_mode != "public" && p.egress.is_udr()),
+        "can_run": is_live_bootstrap_execute_enabled(),
+        "job": s.network_test.job,
+        "result": result,
+        "diagnosis": s.network_test.diagnosis,
+    })
+}
+
+/// Arguments of the read-only check, or `None` when there is nothing to check yet.
+fn preflight_args(s: &BootstrapSessionState) -> Option<Vec<String>> {
+    let egress = s.egress.cli_args(&s.network_access_mode).ok().filter(|a| !a.is_empty())?;
+    let sub = s.target_subscription().0?;
+    let mut args = vec![
+        String::from("--subscription"),
+        sub,
+        String::from("--network-mode"),
+        s.network_access_mode.clone(),
+    ];
+    args.extend(egress);
+    if let Some(cidr) = s.vnet_cidr.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
+        args.extend([String::from("--vnet-cidr"), cidr.to_string()]);
+    }
+    Some(args)
+}
+
+/// Runs the read-only check outside the session lock when the inputs changed or on refresh.
+pub(super) async fn refresh_preflight_checks(ctx: &Arc<BootstrapContext>, force_refresh: bool) {
+    if cfg!(test) || std::env::var("FDAI_DISABLE_LIVE_AZURE_PROBE").ok().as_deref() == Some("1") {
+        return;
+    }
+    let args = {
+        let Ok(guard) = ctx.session.read() else { return };
+        let Some(args) = preflight_args(&guard) else { return };
+        let cached = guard.network_test.preflight.as_ref().is_some_and(|(key, _)| *key == args.join(" "));
+        if cached && !force_refresh {
+            return;
+        }
+        args
+    };
+    let checks = match crate::hub_bootstrap_assets::resolve_network_check_script() {
+        Ok(script) => run_network_check(&script.path, &args, NETWORK_CHECK_TIMEOUT_SECS).await,
+        Err(code) => vec![NetworkCheck::new("network-check", "unverified", format!("The network check is unavailable ({code})."))],
+    };
+    if let Ok(mut guard) = ctx.session.write() {
+        // The operator may have changed the inputs meanwhile. Keep a result only for its own inputs.
+        if preflight_args(&guard).as_ref() == Some(&args) {
+            guard.network_test.preflight = Some((args.join(" "), checks));
+        }
+    }
+}
+
+/// Setup check rows for the network, and whether they allow a plan. Only a failed check blocks.
+pub(super) fn preflight_rows(s: &BootstrapSessionState) -> (Vec<Value>, bool) {
+    if s.network_access_mode == "public" {
+        return (Vec::new(), true);
+    }
+    let checks = match s.egress.egress_mode.as_deref() {
+        None => vec![NetworkCheck::new(
+            "egress",
+            "fail",
+            "Choose an outbound path: hub route (UDR) or NAT gateway.",
+        )],
+        Some("existing") => vec![NetworkCheck::new(
+            "egress",
+            "unverified",
+            "The existing network is kept and is not checked here.",
+        )],
+        Some(_) if s.egress.cli_args(&s.network_access_mode).is_err() => vec![NetworkCheck::new(
+            "egress",
+            "fail",
+            "Select the hub VNet and the next hop for the hub route (UDR).",
+        )],
+        Some(_) => match preflight_args(s) {
+            None => vec![NetworkCheck::new(
+                "network-check",
+                "unverified",
+                "Select a subscription to check the network.",
+            )],
+            Some(args) => match &s.network_test.preflight {
+                Some((key, checks)) if *key == args.join(" ") => checks.clone(),
+                _ => vec![NetworkCheck::new("network-check", "unverified", "The network check has not run for these values.")],
+            },
+        },
+    };
+    let ok = !checks.iter().any(|c| c.status == "fail");
+    (checks.iter().map(NetworkCheck::to_check_row).collect(), ok)
+}
+
+/// Stops a running network test and keeps the pending review. Returns false when none runs.
+pub(super) fn cancel_running(ctx: &BootstrapContext, guard: &mut BootstrapSessionState) -> bool {
+    if !guard.network_test.is_running() {
+        return false;
+    }
+    ctx.abort_active_task();
+    if let Some(job) = guard.network_test.job.as_mut() {
+        job.status = String::from("cancelled");
+        job.finished_at = Some(format_unix_rfc3339(now_unix_secs()));
+        job.error_code = Some(String::from("operator_cancelled"));
+    }
+    guard.message = String::from("Network test stopped. The network that it created stays, and a temporary container named ci-fdai-probe-* may remain in the resource group. Run the test again to finish it.");
+    let msg = guard.message.clone();
+    guard.push_log("warn", NETWORK_TEST_JOB_KIND, &msg);
+    record_bootstrap_audit(&ctx.hub, "bootstrap_network_test_cancelled", "operator_cancelled");
+    true
+}
+
+/// Starts "Prepare and test network" for the plan under review.
+pub(super) fn handle_prepare_network(
+    ctx: &Arc<BootstrapContext>,
+    mut guard: std::sync::RwLockWriteGuard<'_, BootstrapSessionState>,
+    payload: &Map<String, Value>,
+) -> Response {
+    let refuse = |status: StatusCode, code: &str| json_resp(status, &json!({"error": code}));
+    if guard.is_busy() {
+        return refuse(StatusCode::CONFLICT, "execution_already_running");
+    }
+    let Some(review) = guard.review.clone() else {
+        return refuse(StatusCode::CONFLICT, "no_pending_review");
+    };
+    if guard.review_expires_at_unix.is_some_and(|exp| now_unix_secs() > exp) {
+        return refuse(StatusCode::CONFLICT, "review_expired");
+    }
+    // The operator confirms the names and region on screen, so the request names that exact review.
+    let supplied = payload.get("review_id").and_then(Value::as_str).unwrap_or("").trim();
+    if !constant_time_eq_str(supplied, guard.review_id.as_deref().unwrap_or("")) {
+        return refuse(StatusCode::CONFLICT, "review_id_mismatch");
+    }
+    if payload.get("confirm_create_resources").and_then(Value::as_bool) != Some(true) {
+        return refuse(StatusCode::UNPROCESSABLE_ENTITY, "network_confirmation_required");
+    }
+    let plan = resume::plan_from_review(&guard, &ctx.hub, &review, true);
+    if plan.network_access_mode == "public" || plan.egress.configured_mode().is_none() {
+        return refuse(StatusCode::UNPROCESSABLE_ENTITY, "network_test_not_applicable");
+    }
+    if !can_run_test(ctx) {
+        return refuse(StatusCode::CONFLICT, "network_test_needs_live_execution");
+    }
+    let mut spec = match resume::exec_spec_for_plan(&plan, None) {
+        Ok(spec) => spec,
+        Err(code) => return refuse(StatusCode::UNPROCESSABLE_ENTITY, code),
+    };
+    #[cfg(test)]
+    if let Some((ref override_path, _)) = ctx.test_script_override {
+        spec.script_path = override_path.clone();
+        spec.dry_run = false;
+        spec.argv.retain(|a| a != "--dry-run");
+    }
+    if plan.install_target != "lifecycle-hub" {
+        if let Some(overrides) = plan.policy_argv_overrides.as_deref() {
+            crate::hub_bootstrap_policy_inspector::append_policy_argv_overrides(&mut spec.argv, overrides);
+        }
+    }
+    spec.argv.push(String::from("--prepare-network"));
+
+    let job_id = format!("job-{}", generate_hex_random(6));
+    let lease = match ctx.checkpoint_path.as_deref().map(|p| lease::acquire(p, &job_id)) {
+        Some(Err(holder)) => return json_resp(StatusCode::CONFLICT, &lease::busy_error_json(&holder)),
+        Some(Ok(lease)) => Some(lease),
+        None => None,
+    };
+    let fingerprint = plan_fingerprint(&plan);
+    guard.action = Some(String::from(NETWORK_TEST_JOB_KIND));
+    guard.message = format!("Preparing and testing the network in {} ({job_id}).", plan.resource_group);
+    let start_log = guard.message.clone();
+    guard.push_log("info", NETWORK_TEST_JOB_KIND, &start_log);
+    guard.network_test.record = None;
+    guard.network_test.diagnosis = None;
+    guard.network_test.job = Some(BootstrapExecutionRecord {
+        job_id: job_id.clone(),
+        request_id: plan.request_id.clone(),
+        review_id: plan.review_id.clone(),
+        status: String::from("running"),
+        dry_run: false,
+        install_target: plan.install_target.clone(),
+        runtime_platform: plan.runtime_platform.clone(),
+        database_placement: plan.database_placement.clone(),
+        region: plan.region.clone(),
+        resource_group: Some(plan.resource_group.clone()),
+        started_at: format_unix_rfc3339(now_unix_secs()),
+        finished_at: None,
+        exit_code: None,
+        command_preview: format!("{} {}", spec.script_path.display(), spec.argv.join(" ")),
+        console_url: None,
+        error_code: None,
+        log_tail: String::new(),
+        current_stage: None,
+        completed_stages: Vec::new(),
+        skipped_stages: Vec::new(),
+        repaired_stages: Vec::new(),
+        failed_stage: None,
+        resume_from_stage: None,
+        stage_timings: Vec::new(),
+        job_kind: String::from(NETWORK_TEST_JOB_KIND),
+        child_process: None,
+        notes: Vec::new(),
+    });
+    record_bootstrap_audit(&ctx.hub, "bootstrap_network_test_started", &job_id);
+    let payload_resp = render_status_payload(&guard, &ctx.hub);
+
+    let task_id = ctx.next_task_id();
+    let ctx_bg = Arc::clone(ctx);
+    let egress = plan.egress;
+    let review_id = plan.review_id;
+    let handle = tokio::spawn(async move {
+        let _lease = lease;
+        let (code, log_tail, err_code) = run_exec_spec_with_serial(&spec, DEFAULT_EXEC_TIMEOUT_SECS, None).await;
+        let checks = parse_network_checks(&log_tail);
+        let status = network_test_status(code, &egress, &checks);
+        let diagnosis = (code != 0)
+            .then(|| serde_json::to_value(classify_bootstrap_failure(&log_tail)).unwrap_or(Value::Null));
+        if let Ok(mut s) = ctx_bg.session.write() {
+            let is_same_job = s.network_test.job.as_ref().is_some_and(|e| e.job_id == job_id && e.status == "running");
+            if is_same_job {
+                let finished_at = format_unix_rfc3339(now_unix_secs());
+                if let Some(job) = s.network_test.job.as_mut() {
+                    job.status = String::from(if code == 0 { "succeeded" } else { "failed" });
+                    job.finished_at = Some(finished_at.clone());
+                    job.exit_code = Some(code);
+                    job.log_tail = log_tail;
+                    job.error_code = err_code;
+                }
+                s.network_test.diagnosis = diagnosis;
+                // The test can outlast the review window, so the operator gets a full window to decide.
+                if s.review_id.as_deref() == Some(review_id.as_str()) {
+                    let expires = now_unix_secs().saturating_add(REVIEW_TTL_SECS);
+                    s.review_expires_at_unix = Some(expires);
+                    if let Some(review) = s.review.as_mut() {
+                        review["expires_at"] = json!(format_unix_rfc3339(expires));
+                    }
+                }
+                s.network_test.record = Some(NetworkTestRecord {
+                    fingerprint,
+                    status: status.to_string(),
+                    checks,
+                    tested_at: finished_at,
+                });
+                s.message = String::from(match status {
+                    "pass" => "The network is ready and every required channel works. Continue with the Dry Run.",
+                    "unverified" => "The network is ready, but the test could not prove every channel.",
+                    _ => "The network test failed. Fix the failed checks and run the test again.",
+                });
+                let (level, line) = (if status == "pass" { "info" } else { "warn" }, s.message.clone());
+                s.push_log(level, NETWORK_TEST_JOB_KIND, &line);
+                record_bootstrap_audit(&ctx_bg.hub, &format!("bootstrap_network_test_{status}"), &job_id);
+            }
+        }
+        ctx_bg.clear_active_task_if_matches(task_id);
+    });
+    ctx.set_active_task(task_id, handle);
+    drop(guard);
+    json_resp(StatusCode::OK, &payload_resp)
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
+#[path = "hub_bootstrap_network_test_tests.rs"]
+mod tests;

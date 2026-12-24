@@ -1087,7 +1087,6 @@ pub(super) fn build_bootstrap_support_log(
 
     // Register known customer/session identifiers before masking anything so they map
     // consistently to semantic pseudonyms (sub#, tenant#, rg#, vnet#, user#@domain#, host#).
-    let (sub_id, sub_name) = guard.active_subscription();
     let tenant_id = guard
         .accounts
         .first()
@@ -1106,12 +1105,12 @@ pub(super) fn build_bootstrap_support_log(
         .map(str::to_string);
     let entra_session = hub.entra_session.read().ok().and_then(|g| g.clone());
 
-    if let Some(ref s) = sub_id {
-        masker.register_identifier("sub", s, "uuids");
+    let sub_id = guard.target_subscription().0;
+    if let Some(ref id) = sub_id {
+        masker.register_identifier("sub", id, "uuids");
     }
-    if let Some(ref s) = sub_name {
-        masker.register_identifier("sub-name", s, "identifiers");
-    }
+    accounts::register_subscription_names(guard, &mut masker);
+    hub_discovery::register_found_names(guard, &mut masker);
     if let Some(ref t) = tenant_id {
         masker.register_identifier("tenant", t, "uuids");
     }
@@ -1481,13 +1480,17 @@ pub(super) fn build_bootstrap_support_log(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(|s| masker.mask_line(s));
+    // The profile names the hub subscription, its VNet and a private address.
+    let masked_egress = guard.egress.to_fields().map(|(key, value)| (key, value.as_str().map(|v| masker.mask_line(v))));
+    let egress_display = masked_egress.iter().filter_map(|(_, v)| v.as_deref()).collect::<Vec<_>>().join(" ");
     let allowed_cidrs_display = masked_allowed_cidrs.as_deref().unwrap_or("none");
     text.push_str(&format!(
-        "network: {} (dns: {}) | vnet: {} | cidr: {} | console_allowlist: {}\n",
+        "network: {} (dns: {}) | vnet: {} | cidr: {} | egress: {} | console_allowlist: {}\n",
         guard.network_access_mode,
         guard.private_dns_mode,
         masked_vnet,
         masked_vnet_cidr,
+        if egress_display.is_empty() { "none" } else { egress_display.as_str() },
         allowed_cidrs_display
     ));
     text.push_str(&format!(
@@ -1606,6 +1609,7 @@ pub(super) fn build_bootstrap_support_log(
             "vnet": masked_vnet,
             "vnet_cidr": masked_vnet_cidr,
             "console_allowed_cidrs": masked_allowed_cidrs,
+            "egress": masked_egress.into_iter().collect::<std::collections::BTreeMap<_, _>>(),
         },
         "scope": {
             "subscription": masked_sub,
@@ -1750,6 +1754,20 @@ mod tests {
         assert!(joined.contains("AuthorizationFailed"), "early high-signal error should be preserved: {joined}");
         assert!(joined.contains("FINAL FAILURE: exit_code=1"), "tail failure line should be preserved: {joined}");
         assert!(!joined.contains('\x1b'));
+    }
+
+    #[test]
+    fn support_log_masks_the_hub_network() {
+        let hub_id = "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-corp-hub/providers/Microsoft.Network/virtualNetworks/vnet-corp-hub";
+        let mut s = new_bootstrap_session(BootstrapDefaults::from_env());
+        s.network_access_mode = String::from("private-backends");
+        s.egress = EgressProfile::parse(Some("udr"), Some(hub_id), Some("10.9.0.4")).unwrap();
+        let hub = LifecycleHubState::open_ephemeral("http://127.0.0.1:8022");
+        let body = build_bootstrap_support_log(&s, &hub, "all").to_string();
+        assert!(body.contains("udr"), "{body}");
+        for raw in ["22222222-2222-2222-2222-222222222222", "rg-corp-hub", "vnet-corp-hub", "10.9.0.4"] {
+            assert!(!body.contains(raw), "{raw} must be masked");
+        }
     }
 
     #[tokio::test]

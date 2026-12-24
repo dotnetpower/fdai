@@ -306,22 +306,7 @@ pub fn classify_private_network_handoff(
         });
     }
     if handoff_tag == "azure_network_admin" {
-        return Some(crate::hub_bootstrap_exec::FailureClassification {
-            category: String::from("azure_network_handoff_required"),
-            retryable: false,
-            is_handoff: true,
-            remediation: String::from("Deployment paused at the VNet / Private Endpoint networking checkpoint. Have a Network Contributor run the commands below once, then click Resume."),
-            remediation_ko: String::from("배포가 VNet / Private Endpoint 네트워크 체크포인트에서 일시 중지되었습니다. Network Contributor 권한 계정으로 아래 명령을 1회 실행한 뒤 '작업 재개'를 누르세요."),
-            error_detail,
-            handoff_role: Some(String::from("Azure Network Contributor")),
-            handoff_role_ko: Some(String::from("Azure Network Contributor")),
-            handoff_wrong_role_note: None,
-            handoff_wrong_role_note_ko: None,
-            handoff_commands: handoff_cmds,
-            missing_tags: Vec::new(),
-            allowed_tag_values: std::collections::BTreeMap::new(),
-            ..Default::default()
-        });
+        return Some(crate::hub_bootstrap_egress::network_handoff_classification(error_detail, handoff_cmds));
     }
     None
 }
@@ -426,6 +411,8 @@ pub fn required_resource_providers_for_matrix(
     }
     if !network_access_mode.eq_ignore_ascii_case("public") {
         push_unique(&mut providers, "Microsoft.Network");
+        // The network test runs in a temporary container before the deployment.
+        push_unique(&mut providers, "Microsoft.ContainerInstance");
     }
     providers
 }
@@ -650,7 +637,7 @@ async fn run_az_json_outcome(args: &[&str], timeout_secs: u64) -> AzJsonOutcome 
     }
 }
 
-async fn run_az_json(args: &[&str]) -> Option<Value> {
+pub(crate) async fn run_az_json(args: &[&str]) -> Option<Value> {
     match run_az_json_outcome(args, PERMISSION_PROBE_TIMEOUT_SECS).await {
         AzJsonOutcome::Ok(v) => Some(v),
         AzJsonOutcome::Failed | AzJsonOutcome::TimedOut => None,
@@ -1730,6 +1717,11 @@ pub async fn verify_privileged_handoff_with_context(
         return evaluate_rbac_handoff_verification(&parsed, &by_assignee);
     }
 
+    if category == "azure_network_handoff_required" {
+        if let Some(result) = crate::hub_bootstrap_egress::verify_peering_handoff(handoff_commands).await {
+            return result;
+        }
+    }
     if matches!(
         category,
         "azure_private_dns_handoff_required" | "azure_network_handoff_required"
