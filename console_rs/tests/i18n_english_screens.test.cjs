@@ -215,3 +215,29 @@ test("text rendered just before a translation pass is not lost", () => {
   frame();
   assert.equal(late.nodeValue, "Test one");
 });
+
+test("sentences that only live data produces are fully English, before and after the server rewrites a term", () => {
+  const { translate } = loadEngine("settings");
+  const cases = {
+    "변경 불가 운영 이력 1,451건이 연속 해시 체인으로 기록되어 사후 변조 없이 검증 가능합니다.":
+      "1,451 records in the immutable operations history are linked in a hash chain, so later changes can be detected.",
+    "감사 원장 1,451건 전수 대조 결과 안전 정책 위반 0건 불변식이 정상 유지되고 있습니다.":
+      "All 1,451 audit records were checked. The rule of 0 safety policy violations still holds.",
+    "운영 이력 1,451건 전수 대조 결과 안전 정책 위반 0건 불변식이 정상 유지되고 있습니다.":
+      "All 1,451 audit records were checked. The rule of 0 safety policy violations still holds.",
+    "활성 운영 규칙 53개가 상시 평가 중이며, 위험 관문 평가 0건이 기록되었습니다.":
+      "53 active rules are always evaluated, and 0 risk gate evaluations are recorded.",
+    "(상위 500)": "(top 500)",
+    "이벤트 버스 없음 · PostgreSQL 쓰기 정상 통과 · 응답 10.2 ms": "No event bus, PostgreSQL write passed, 10.2 ms response",
+    "○ 2단계 · 배포 환경 사전 점검": "○ Step 2: Deployment environment pre-check",
+    "○ 1단계 · 라이선스 · 사용 권한 검증": "○ Step 1: check the license and access",
+    "○ 6단계 · 제어 평면 · 관측 수집기 연결": "○ Step 6: connect the control plane and the collectors",
+    "+ cost_center tag → (값 입력 필요) (관찰 전용 검토 초안)": "+ cost_center tag → (value required) (shadow-only review draft)",
+  };
+  for (const [ko, en] of Object.entries(cases)) assert.equal(translate(ko), en);
+  for (const ko of [
+    "최근 운영 이력 200건의 해시 연결 정상 통과",
+    "현재 활성 T1 모델: t1-model · 서버 설정으로 지정됨 (속도 점검의 선택과 다름) · 배포된 후보 1개",
+    "HTTPS 콜백 주소(https://console.example.com/x)가 자동 적용됩니다. Slack 앱의 Client ID만 입력하고 Client Secret은 환경변수(FDAI_SLACK_OAUTH_CLIENT_SECRET)에 보관하세요.",
+  ]) assert.doesNotMatch(translate(ko), /[가-힣]/, ko);
+});
