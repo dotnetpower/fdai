@@ -106,6 +106,18 @@
       en: "Resume cannot change the outbound path. Edit the setup and create a new plan.",
       ko: "재개할 때는 아웃바운드 경로를 바꿀 수 없습니다. 설정을 수정해 새 계획을 만드세요.",
     },
+    subscription_not_available: {
+      en: "The signed-in account cannot use this subscription. Refresh the list or sign in with another account.",
+      ko: "로그인한 계정으로 이 구독을 사용할 수 없습니다. 목록을 새로 고치거나 다른 계정으로 로그인하세요.",
+    },
+    subscription_locked_by_plan: {
+      en: "The retained plan keeps its subscription. Reset setup to choose another one.",
+      ko: "저장된 계획은 기존 구독을 유지합니다. 다른 구독을 선택하려면 설정을 초기화하세요.",
+    },
+    invalid_subscription_id: {
+      en: "The subscription ID is not valid.",
+      ko: "구독 ID가 올바르지 않습니다.",
+    },
     network_change_needs_new_plan: {
       en: "A switch to a private network needs a new plan. Edit the setup, choose an outbound path and create the plan again.",
       ko: "사설 네트워크로 바꾸려면 새 계획이 필요합니다. 설정에서 아웃바운드 경로를 선택하고 계획을 다시 만드세요.",
@@ -320,8 +332,8 @@
     navInspectConfig: "Inspect target settings (read-only)",
     navReturnProgress: "Return to live progress",
     permStagesPassedHeading: "✓ Identity & Entra stages completed",
-    loginHelp: "Microsoft browser sign-in opens on this machine. The active Azure CLI subscription becomes the read-only deployment target.",
-    loginHelpConnected: "Signed in with your active Azure CLI subscription. Proceed to Step 2 below, or switch to another account or tenant.",
+    loginHelp: "Microsoft browser sign-in opens on this machine. You can choose the target subscription in Step 2.",
+    loginHelpConnected: "Signed in with your Azure CLI account. Choose the target subscription in Step 2, or switch to another account or tenant.",
     signInOptions: "Sign-in options",
     tenant: "Azure tenant ID or domain (optional)",
     tenantHelp: "Leave blank to use your active Azure CLI tenant, or enter a tenant ID or domain before signing in.",
@@ -348,7 +360,9 @@
     copyHubRedirectUri: "Copy Redirect URI", copyHubEntraAdminCli: "Copy Entra Admin CLI",
     hubBindEntraBtn: "Bind Entra Operator Auth",
     openLifecycleHub: "Open Always-on Lifecycle Hub", copyLifecycleHubUrl: "Copy Hub URL",
-    activeSubscription: "Active subscription",
+    targetSubscriptionHelp: "FDAI is installed in this subscription. Changing it clears the pending plan and its checks.",
+    targetSubscriptionSingle: "This account has no other enabled subscription in this tenant.",
+    targetSubscriptionLocked: "The retained plan keeps its subscription. Reset setup to choose another one.",
     region: "Azure region",
     regionHelp: "Enter the supported Azure location name for your target, using lowercase letters and digits.",
     regionSelectHelp: "Azure region where compute, VNet, ACR, and PostgreSQL are co-located. Change regions if your subscription lacks SKU or networking quota.",
@@ -371,7 +385,7 @@
     sourcePathHelp: "Use an absolute local path. The backend verifies the committed source before preparing the plan.",
     baselineTitle: "Existing AKS resource baseline",
     baseline: "The read-only-console runtime profile still deploys the existing AKS infrastructure and its supporting resources. It is not a reduced-cost runtime. Review the actual resources and cost evidence in each plan.",
-    prepareHelp: "The launcher fixes these defaults outside the browser. Review the active subscription, runtime, and target resource group, then continue to plan review.",
+    prepareHelp: "The launcher fixes these defaults outside the browser. Review the target subscription, runtime, and target resource group, then continue to plan review.",
     prepare: "Next: Review plan →", decision: "YOUR DECISION", review: "Review & run deployment",
     reviewHelp: "Confirm the target subscription, resource group, and Azure resources below before running.",
     reviewPreapplyNote: "No Azure resources have been created or modified yet. Deployment starts only after you approve the plan below.",
@@ -697,8 +711,8 @@
     status: "설치 상태", refresh: "상태 새로 고침", connecting: "연결 중",
     initializing: "인증된 로컬 설정 세션을 여는 중입니다...", request: "요청", action: "작업",
     errorCode: "오류 코드", account: "Azure 연결", accountConnectedBadge: "연결됨", switchAccount: "다른 계정으로 로그인",
-    loginHelp: "이 컴퓨터에서 Microsoft 로그인 창이 열립니다. 현재 Azure CLI 기본 구독이 읽기 전용 배포 대상이 됩니다.",
-    loginHelpConnected: "현재 Azure CLI 계정과 구독이 연결되었습니다. 아래 2단계에서 런타임을 선택해 배포하거나, 필요 시 다른 계정으로 전환하세요.",
+    loginHelp: "이 컴퓨터에서 Microsoft 로그인 창이 열립니다. 배포할 구독은 2단계에서 선택할 수 있습니다.",
+    loginHelpConnected: "현재 Azure CLI 계정이 연결되었습니다. 아래 2단계에서 대상 구독과 런타임을 선택해 배포하거나, 필요 시 다른 계정으로 전환하세요.",
     signInOptions: "로그인 옵션", tenant: "Azure 테넌트 ID 또는 도메인 (선택 사항)",
     tenantHelp: "비워 두면 현재 활성화된 Azure CLI 테넌트를 사용하며, 다른 테넌트로 로그인하려면 테넌트 ID 또는 도메인을 입력하세요.",
     deviceCode: "브라우저 없는 터미널/SSH 환경: 디바이스 코드로 로그인 (https://microsoft.com/devicelogin)",
@@ -724,7 +738,9 @@
     copyHubRedirectUri: "Redirect URI 복사", copyHubEntraAdminCli: "Entra 담당자 CLI 복사",
     hubBindEntraBtn: "Entra 운영자 인증 연결",
     openLifecycleHub: "상시 Lifecycle Hub 열기", copyLifecycleHubUrl: "Hub URL 복사",
-    activeSubscription: "현재 구독",
+    targetSubscriptionHelp: "FDAI를 이 구독에 설치합니다. 구독을 바꾸면 대기 중인 계획과 점검 결과가 지워집니다.",
+    targetSubscriptionSingle: "이 계정에는 이 테넌트에서 사용할 수 있는 다른 구독이 없습니다.",
+    targetSubscriptionLocked: "저장된 계획은 기존 구독을 유지합니다. 다른 구독을 선택하려면 설정을 초기화하세요.",
     region: "Azure 지역", regionHelp: "대상에서 지원하는 Azure 위치 이름을 영문 소문자와 숫자로 입력하세요.",
     regionSelectHelp: "컴퓨트, VNet, ACR, PostgreSQL이 함께 배포되는 Azure 리전입니다. 구독에 SKU 또는 네트워크 쿼터가 부족하면 다른 리전을 선택하세요.",
     cost: "월 비용 상한 (USD)", costHelp: "계획 수립용 한도입니다. 청구 한도나 예상 비용이 아닙니다.",
@@ -745,7 +761,7 @@
     sourcePathHelp: "로컬 절대 경로를 입력하세요. 백엔드는 계획을 준비하기 전에 커밋된 소스를 검증합니다.",
     baselineTitle: "기존 AKS 리소스 구성",
     baseline: "read-only-console 런타임 프로파일도 기존 AKS 인프라와 지원 리소스를 배포합니다. 비용을 줄인 런타임이 아닙니다. 각 계획에서 실제 리소스와 비용 근거를 검토하세요.",
-    prepareHelp: "기본값은 런처에서 안전하게 고정되며, 아래 런타임·DB·설치 리소스 그룹을 확인한 뒤 다음 단계에서 실제 배포 계획을 검토합니다.",
+    prepareHelp: "기본값은 런처에서 안전하게 고정되며, 아래 대상 구독·런타임·DB·설치 리소스 그룹을 확인한 뒤 다음 단계에서 실제 배포 계획을 검토합니다.",
     prepare: "다음: 계획 검토 →", decision: "승인 검토",
     reviewPreapplyNote: "아직 Azure 리소스가 생성되거나 변경되지 않았습니다. 아래 계획을 승인해야 배포가 시작됩니다.",
     reviewTargetSubscription: "Azure 구독", reviewTargetRg: "설치 리소스 그룹", reviewTargetRegion: "대상 리전",
@@ -1808,6 +1824,43 @@
     ca_core: 32, ca_postgres: 32, caj_pg_migrate: 32, aks_cluster: 63, aks_nodepool: 12,
     postgres: 63, entra_app: 120,
   };
+  let switchingSubscription = "";
+  function subscriptionOptions() {
+    const listed = Array.isArray(status?.subscriptions) && status.subscriptions.length > 0 ? status.subscriptions : status?.accounts;
+    return Array.isArray(listed) ? listed.filter(item => typeof item?.id === "string" && item.id) : [];
+  }
+  // The target is the operator's choice or the plan's subscription, else the active subscription.
+  function targetSubscription() {
+    if (!Array.isArray(status?.accounts) || status.accounts.length === 0) return null;
+    const id = status.target_subscription_id || status.accounts[0].id;
+    return subscriptionOptions().find(item => item.id.toLowerCase() === String(id).toLowerCase()) || { id, name: "" };
+  }
+  function formatSubscription(item) {
+    return item.name ? `${item.name} (${item.id})` : item.id;
+  }
+  function syncTargetSubscriptionSelect() {
+    const select = $("target-subscription");
+    if (!select) return;
+    const target = targetSubscription();
+    const options = subscriptionOptions();
+    if (target && !options.includes(target)) options.push(target);
+    const key = JSON.stringify(options.map(item => [item.id, item.name]));
+    if (select.dataset.options !== key) {
+      select.replaceChildren(...options.map(item => {
+        const option = document.createElement("option");
+        option.value = item.id;
+        option.textContent = formatSubscription(item);
+        return option;
+      }));
+      select.dataset.options = key;
+    }
+    select.value = switchingSubscription || target?.id || "";
+    const locked = status?.subscription_locked === true;
+    select.disabled = locked || options.length < 2 || Boolean(switchingSubscription);
+    const helpKey = locked ? "targetSubscriptionLocked" : options.length === 1 ? "targetSubscriptionSingle" : "targetSubscriptionHelp";
+    $("target-subscription-help").dataset.i18n = helpKey;
+    setText("target-subscription-help", text(helpKey));
+  }
   let networkModeTouched = false;
   let checkingNetwork = false;
   let preservedConsoleAllowedCidrs = "";
@@ -2374,7 +2427,7 @@
       hub_app_name: ($("hub-app-name")?.value || "").trim() || null,
       naming: cfg,
     };
-    const key = JSON.stringify(body);
+    const key = JSON.stringify([targetSubscription()?.id || "", body]);
     if (key === lastServerPreviewKey) return;
     lastServerPreviewKey = key;
     clearTimeout(serverPreviewTimer);
@@ -3504,7 +3557,9 @@
     const regionVal = resolveActiveRegion();
     syncRegionSelect(regionVal);
     const account = status?.accounts?.[0] || null;
-    const subscriptionLabel = account?.name || text("notConnected");
+    const subscription = targetSubscription();
+    const subscriptionLabel = subscription ? (subscription.name || subscription.id) : text("notConnected");
+    syncTargetSubscriptionSelect();
     const runtimeLabel = runtimeVal === "container-apps" ? "ACA" : "AKS";
     const activeDbPlacement = formEditable
       ? (checkedDbMode === "self-hosted" ? (runtimeVal === "container-apps" ? "postgres-aca" : "postgres-aks") : "postgres-flex")
@@ -3543,7 +3598,7 @@
     if ($("rail-region-val")) setText("rail-region-val", regionVal);
     if ($("rail-artifact-val")) setText("rail-artifact-val", text("signedImages"));
     if ($("guided-subscription")) {
-      setText("guided-subscription", account ? `${account.name} (${account.id})` : text("signInFirst"));
+      setText("guided-subscription", subscription ? formatSubscription(subscription) : text("signInFirst"));
     }
     if ($("guided-region")) setText("guided-region", regionVal);
     if ($("guided-release-hub")) {
@@ -4239,7 +4294,7 @@
   function renderReviewTargetBlueprint(review) {
     const target = review?.target || {};
     const profile = status?.guided_profile || {};
-    const account = status?.accounts?.[0] || null;
+    const subscription = targetSubscription();
     const runtimeVal = target.runtime_platform || profile.runtime_platform || "container-apps";
     const dbVal = target.database_placement || profile.database_placement || (runtimeVal === "container-apps" ? "postgres-aca" : "postgres-flex");
     const regionVal = target.region || profile.region || "koreacentral";
@@ -4247,9 +4302,9 @@
     const effRg = getEffectiveResourceGroup(runtimeVal, regionVal);
     const rgName = target.resource_group || profile.resource_group || effRg.value;
     const rgMode = target.resource_group_mode || profile.resource_group_mode || effRg.mode;
-    const subName = target.subscription_name || account?.name || text("notConnected");
-    const subId = target.subscription_id || status?.target_subscription_id || account?.id || "";
-    const subText = subId ? `${subName} (${subId})` : subName;
+    const subId = target.subscription_id || subscription?.id || "";
+    const subName = target.subscription_name || (subId === subscription?.id ? subscription.name : "");
+    const subText = subId ? formatSubscription({ id: subId, name: subName }) : (subName || text("notConnected"));
     setText("review-target-sub", subText);
     const policyOverrides = Array.isArray(review?.policy_argv_overrides)
       ? review.policy_argv_overrides.filter(o => typeof o === "string" && o.trim())
@@ -4631,7 +4686,7 @@
       $("dry-run-section").hidden = !isDryRunResult;
       if (isDryRunResult) {
         const exec = status.execution || {};
-        const acc = status.accounts?.[0];
+        const acc = targetSubscription();
         const rt = exec.runtime_platform || status?.guided_profile?.runtime_platform || "container-apps";
         const db = exec.database_placement || status?.guided_profile?.database_placement || "postgres-aca";
         const reg = exec.region || status?.guided_profile?.region || status?.telemetry?.region || "koreacentral";
@@ -4745,9 +4800,10 @@
         const planned = Array.isArray(status?.guided_profile?.planned_resources) ? status.guided_profile.planned_resources : [];
         const caConsole = planned.find(r => r && r.key === "ca_console")?.name || "<CONSOLE_CONTAINER_APP>";
         const isAks = status?.guided_profile?.runtime_platform === "aks";
+        const subFlag = targetSubscription() ? ` --subscription "${targetSubscription().id}"` : "";
         const cliSnippet = isAks
           ? `# Active Console allowlist CIDRs: ${activeCidrs}\n# Inspect or update AKS LoadBalancer loadBalancerSourceRanges:\nkubectl -n fdai get svc fdai-console-v1 -o jsonpath='{.spec.loadBalancerSourceRanges}'\n`
-          : `# Active Console allowlist CIDRs: ${activeCidrs}\n# 1) Inspect current IP rules:\naz containerapp ingress access-restriction list -g "${rgName}" -n "${caConsole}" -o table\n# 2) Add your PC/office browser public IP (check https://ifconfig.me on your browser):\naz containerapp ingress access-restriction set -g "${rgName}" -n "${caConsole}" --rule-name allow-office --ip-address "<YOUR_BROWSER_PUBLIC_IP>/32" --action Allow\n# 3) Or remove IP restriction (Console remains protected by Entra ID Easy Auth):\naz containerapp ingress access-restriction remove -g "${rgName}" -n "${caConsole}" --rule-name allow-cidr-1`;
+          : `# Active Console allowlist CIDRs: ${activeCidrs}\n# 1) Inspect current IP rules:\naz containerapp ingress access-restriction list -g "${rgName}" -n "${caConsole}"${subFlag} -o table\n# 2) Add your PC/office browser public IP (check https://ifconfig.me on your browser):\naz containerapp ingress access-restriction set -g "${rgName}" -n "${caConsole}"${subFlag} --rule-name allow-office --ip-address "<YOUR_BROWSER_PUBLIC_IP>/32" --action Allow\n# 3) Or remove IP restriction (Console remains protected by Entra ID Easy Auth):\naz containerapp ingress access-restriction remove -g "${rgName}" -n "${caConsole}"${subFlag} --rule-name allow-cidr-1`;
         $("console-ip-allowlist-cli").textContent = cliSnippet;
       }
     }
@@ -6119,6 +6175,25 @@
       controls();
     }, listenerOpts);
   }
+  if ($("target-subscription")) {
+    $("target-subscription").addEventListener("change", async () => {
+      const chosen = $("target-subscription").value;
+      if (!chosen || switchingSubscription || chosen === targetSubscription()?.id) return;
+      // Names, permissions and the hub check depend on the subscription, so the server needs it now.
+      switchingSubscription = chosen;
+      lastPreflight = null;
+      syncTargetSubscriptionSelect();
+      syncNetworkCheckUi();
+      try {
+        await action("configure", { subscription_id: chosen });
+      } finally {
+        switchingSubscription = "";
+        renderTelemetryAndArch();
+        controls();
+        $("target-subscription").focus();
+      }
+    }, listenerOpts);
+  }
   if ($("check-network")) {
     $("check-network").addEventListener("click", async () => {
       if (checkingNetwork) return;
@@ -6358,7 +6433,7 @@
     const runtimePlatform = isHubTarget ? "container-apps" : (qs('input[name="runtime-platform"]:checked')?.value || "container-apps");
     const dbMode = qs('input[name="database-mode"]:checked')?.value || defaultDbModeForRuntime(runtimePlatform);
     const edition = $("edition-select")?.value || "lite-observe-alert";
-    const subscriptionId = status?.accounts?.[0]?.id;
+    const subscriptionId = targetSubscription()?.id;
     if (typeof subscriptionId !== "string") { abortSubmit(); return notice("signInFirst"); }
     const regionVal = resolveActiveRegion();
     const rgInputVal = $("resource-group") ? $("resource-group").value.trim() : "";

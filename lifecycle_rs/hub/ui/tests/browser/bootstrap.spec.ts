@@ -1695,6 +1695,51 @@ test("private network setup needs an outbound path and sends only the fields of 
   });
 });
 
+test("operator selects another subscription before planning and a retained plan locks it", async ({ page }) => {
+  const second = { id: "11111111-1111-1111-1111-111111111111", name: "Spoke subscription", tenant_id: account.tenant_id };
+  const listed = { ...idle(), subscriptions: [account, second], target_subscription_id: account.id, subscription_locked: false };
+  const app = await fixture(page, listed);
+  await app.open();
+  const picker = page.getByLabel("Target subscription", { exact: true });
+  await expect(picker).toHaveValue(account.id);
+  await expect(picker.locator("option")).toHaveText([`${account.name} (${account.id})`, `${second.name} (${second.id})`]);
+
+  // The server resolves names and checks from the choice, so it is sent before planning.
+  const selected = {
+    ...listed, target_subscription_id: second.id,
+    guided_profile: { ...guidedProfile, runtime_platform: "container-apps", default_resource_group: "rg-fdai-aca-westus3-abc123" },
+  };
+  app.set(selected);
+  await picker.selectOption(second.id);
+  await expect.poll(() => app.posts.length).toBe(1);
+  expect(app.posts[0].body).toEqual({ action: "configure", payload: { subscription_id: second.id } });
+  await expect(picker).toHaveValue(second.id);
+  await expect(picker).toBeFocused();
+  await expect(page.locator("#guided-subscription")).toHaveText(`${second.name} (${second.id})`);
+  await expect(page.locator("#rail-subscription-val")).toHaveText(second.name);
+  await expect(page.locator("#resource-group")).toHaveValue("rg-fdai-aca-westus3-abc123");
+  await page.locator("#install").click();
+  await expect.poll(() => app.posts.length).toBe(2);
+  expect(app.posts[1].body).toMatchObject({ action: "install", payload: { subscription_id: second.id } });
+
+  // A refused choice shows the reason and returns to the subscription that the server uses.
+  app.reject("subscription_not_available");
+  await picker.selectOption(account.id);
+  await expect(page.locator("#notice")).toContainText("cannot use this subscription");
+  await expect(picker).toHaveValue(second.id);
+
+  app.set({ ...selected, subscription_locked: true });
+  await app.refresh();
+  await expect(picker).toBeDisabled();
+  await expect(page.locator("#target-subscription-help")).toContainText("retained plan keeps its subscription");
+  app.set(idle());
+  await app.refresh();
+  await expect(picker).toBeDisabled();
+  await expect(picker).toHaveValue(account.id);
+  await page.locator("#locale").selectOption("ko");
+  await expect(page.locator('label[for="target-subscription"]')).toHaveText("대상 구독");
+});
+
 test("network test creates resources only after confirmation and gates the Dry Run", async ({ page }) => {
   const review = { ...exactReview(), target: { resource_group: "rg-spoke", subscription_name: "Spoke", network_access_mode: "private-backends", ...udr } };
   const network = { applies: true, required: true, can_run: true, job: null, result: null, diagnosis: null } as Record<string, unknown>;

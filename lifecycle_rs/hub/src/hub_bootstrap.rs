@@ -331,6 +331,8 @@ struct BootstrapSessionState {
     console_url: Option<String>,
     deployment_ready: bool,
     accounts: Vec<Value>,
+    /// Enabled subscriptions of the signed-in identity in the active tenant. The active one is first.
+    subscriptions: Vec<Value>,
     synced_from_entra: bool,
     message: String,
     install_target: String,
@@ -429,6 +431,7 @@ impl BootstrapSessionState {
     /// inherits the previous environment's RG, VNet, Entra IDs, naming, Hub settings, or stencil.
     fn clear_per_environment_target_overrides(&mut self) {
         self.last_decision = None;
+        self.requested_subscription_id = None;
         self.install_target = String::from("console");
         self.resource_group = None;
         self.vnet_name = None;
@@ -461,7 +464,6 @@ impl BootstrapSessionState {
         }
         self.clear_completed_run_state();
         self.clear_per_environment_target_overrides();
-        self.requested_subscription_id = None;
     }
 
     /// Subscription requested for the retained plan or the pending configuration, if any.
@@ -481,14 +483,7 @@ impl BootstrapSessionState {
         let Some(requested) = self.requested_or_plan_subscription() else {
             return (active_id, active_name);
         };
-        let name = self.accounts.iter().find_map(|a| {
-            let id = a.get("id").and_then(Value::as_str)?;
-            if id.eq_ignore_ascii_case(&requested) {
-                a.get("name").and_then(Value::as_str).map(str::to_string)
-            } else {
-                None
-            }
-        });
+        let name = accounts::find_subscription(self, &requested).and_then(|(_, name)| name);
         (Some(requested), name)
     }
 
@@ -632,6 +627,7 @@ fn new_bootstrap_session(defaults: BootstrapDefaults) -> BootstrapSessionState {
         console_url: None,
         deployment_ready: false,
         accounts: Vec::new(),
+        subscriptions: Vec::new(),
         synced_from_entra: false,
         message: String::from("Select runtime (AKS or ACA) and same-region PostgreSQL placement (Managed or Self-hosted) to review an exact deployment plan."),
         install_target: String::from("console"),
@@ -826,12 +822,14 @@ async fn read_setup_json(req: Request) -> Result<(HeaderMap, Map<String, Value>)
 fn sync_accounts_with_hub_entra(s: &mut BootstrapSessionState, hub: &LifecycleHubState) {
     let active = hub.entra_session.read().ok().and_then(|g| g.clone());
     let Some(sess) = active else {
-        if s.synced_from_entra { s.accounts.clear(); s.synced_from_entra = false; }
+        if s.synced_from_entra { accounts::apply_accounts(s, Vec::new(), Vec::new()); }
         return;
     };
     let matches_user = s.accounts.first().and_then(|a| a.get("user")).and_then(Value::as_str).is_some_and(|u| u.eq_ignore_ascii_case(&sess.principal));
     if s.accounts.is_empty() || (s.synced_from_entra && !matches_user) {
-        s.accounts = probe_workstation_azure_accounts(Some(&sess.principal), Some(&sess.tenant_id));
+        let found = probe_workstation_azure_accounts(Some(&sess.principal), Some(&sess.tenant_id));
+        let subscriptions = accounts::selectable_subscriptions(&found, &found);
+        accounts::apply_accounts(s, found, subscriptions);
         s.synced_from_entra = true;
     }
 }
@@ -950,6 +948,7 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
         } else {
             Vec::new()
         };
+        let live_subscriptions = accounts::list_subscriptions(&live_accounts).await;
         if let Some(first) = live_accounts.first() { sync_hub_entra_from_account(&ctx.hub, first); }
         let (resp, ckpt_op) = {
             let Ok(mut guard) = ctx.session.write() else { return json_resp(StatusCode::SERVICE_UNAVAILABLE, &json!({"error": "bootstrap_state_unavailable"})); };
@@ -960,8 +959,7 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     guard.permissions_probe = None;
                     if let Some(ref nu) = new_id { guard.push_log("info", "resume", &format!("Synced active Azure CLI identity on resume: {nu}.")); }
                 }
-                guard.accounts = live_accounts;
-                guard.synced_from_entra = false;
+                accounts::apply_accounts(&mut guard, live_accounts, live_subscriptions);
             }
             resume::handle_resume_action(&ctx, guard, &payload)
         };
@@ -1002,7 +1000,7 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                         .session
                         .read()
                         .ok()
-                        .and_then(|g| accounts::tenant_from_accounts(&g.accounts, &sub));
+                        .and_then(|g| accounts::subscription_tenant(&g, &sub));
                     match known {
                         Some(t) => Some((sub, t)),
                         None => accounts::lookup_subscription_tenant(&sub).await.map(|t| (sub, t)),
@@ -1265,35 +1263,13 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
             next.deployment_mode = sel.deployment_mode.clone();
             next.region = sel.region.clone();
             next.action = Some(action.to_string());
-            let (active_sub_id, active_sub_name) = next.active_subscription();
-            match payload.get("subscription_id") {
-                Some(val) if val.is_null() => next.requested_subscription_id = None,
-                Some(val) => {
-                    let Some(raw_sub) = val.as_str() else {
-                        return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": "invalid_subscription_id"}));
-                    };
-                    match validate_azure_subscription_id(raw_sub) {
-                        Ok(valid) if !valid.is_empty() => next.requested_subscription_id = Some(valid),
-                        Ok(_) => next.requested_subscription_id = None,
-                        Err(code) => { return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code})); }
-                    }
+            if let Some(value) = payload.get("subscription_id") {
+                if let Err((status, code)) = accounts::select_subscription(&mut next, value) {
+                    return json_resp(status, &json!({"error": code}));
                 }
-                None => {}
             }
-            let effective_sub_id = next.requested_subscription_id.clone().or(active_sub_id);
-            let effective_sub_name = effective_sub_id
-                .as_deref()
-                .and_then(|sid| {
-                    next.accounts.iter().find_map(|a| {
-                        let id = a.get("id").and_then(Value::as_str).map(str::trim)?;
-                        if id == sid {
-                            a.get("name").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
-                        } else {
-                            None
-                        }
-                    })
-                })
-                .or(active_sub_name);
+            accounts::void_checks_if_target_changed(&mut next, guard.target_subscription().0.as_deref());
+            let (effective_sub_id, effective_sub_name) = next.target_subscription();
             let (mut effective_rg, mut rg_mode, default_rg) = next.effective_resource_group_for(
                 &sel.runtime_platform,
                 &sel.region,
@@ -1346,7 +1322,8 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                 }
             };
             let log_msg = format!(
-                "Configured target runtime={} db={} region={} resource_group={} vnet={} cidr={} edition={}",
+                "Configured target subscription={} runtime={} db={} region={} resource_group={} vnet={} cidr={} edition={}",
+                effective_sub_id.as_deref().unwrap_or("none"),
                 sel.runtime_platform,
                 sel.database_placement,
                 sel.region,
@@ -1422,6 +1399,7 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     let tags_cli = crate::hub_bootstrap_tags::format_equivalent_cli_tags_suffix(&effective_tags);
                     if let Some(last) = details.last_mut() {
                         if last.starts_with("Equivalent CLI:") {
+                            if let Some(ref id) = effective_sub_id { last.push_str(&format!(" --subscription {id}")); }
                             last.push_str(&format!(" --mode {}", sel.deployment_mode));
                             if is_hub_target && next.network_access_mode != "public" {
                                 last.push_str(&format!(" --network-mode {}{}", next.network_access_mode, next.egress.cli_suffix(&next.network_access_mode)));
@@ -1437,7 +1415,7 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                 }
                 let stencil_hash = next.stencil_profile_json.as_deref().map(|s| sha256_hex(s.as_bytes())).unwrap_or_else(|| String::from("none"));
                 let effective_tenant_id = effective_sub_id.as_deref().and_then(|id| {
-                    accounts::tenant_from_accounts(&next.accounts, id).or_else(|| {
+                    accounts::subscription_tenant(&next, id).or_else(|| {
                         prefetched_tenant
                             .as_ref()
                             .filter(|(sub, _)| sub.eq_ignore_ascii_case(id))

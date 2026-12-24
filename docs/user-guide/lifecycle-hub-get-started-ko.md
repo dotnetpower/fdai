@@ -2,7 +2,7 @@
 title: Lifecycle Hub 시작하기
 description: 로컬 PC, SSH/Bastion 터널을 통한 Azure Linux VM, 또는 Azure 상시 서비스로 FDAI Lifecycle Hub를 설치하고 실행합니다.
 translation_of: lifecycle-hub-get-started.md
-translation_source_sha: d68d2f26fc74bb4b2df9b3a3be3e313fe5cf9745
+translation_source_sha: 1488d250dd46bd09146504f033f4b7c5e21a8ef7
 translation_revised: 2026-12-24
 ---
 
@@ -298,8 +298,9 @@ az network bastion tunnel \
 
 ## 4단계 설치 마법사 (`/setup`) 진행 순서
 
-1. **1단계 - Azure 연결:** **현재 구독 새로 고침** (또는 **Azure 로그인**)을 클릭해 활성 Azure CLI 구독을 연결합니다.
+1. **1단계 - Azure 연결:** **현재 구독 새로 고침** (또는 **Azure 로그인**)을 클릭해 Azure CLI 계정을 연결합니다.
 2. **2단계 - 설치 대상 및 리소스 명명 규칙 선택:**
+   - **대상 구독**을 선택합니다. 기본값은 현재 Azure CLI 구독입니다.
    - 배포할 대상(**FDAI 관리 콘솔** 또는 **상시 Lifecycle Hub (ACA)**)을 선택합니다.
    - 런타임(**ACA** 또는 **AKS**)과 동일 리전 저장소(**자체 호스팅 PostgreSQL 16** / **Azure Files 내구성 상태** 또는 **관리형 PostgreSQL Flexible Server**)를 선택합니다.
    - 콘솔 배포 시 **조직(Prefix) · 리소스 명명 규칙** 카드에서 **기본 CAF**, **조직 표준**, 또는 **커스텀 템플릿**을 선택해 생성 전 리소스 이름을 검증합니다. 상시 Lifecycle Hub 배포 시에는 필요에 따라 **상시 Hub 세부 설정**을 열어 Container App 이름, 이미지, 또는 인라인 Entra 운영자 인증을 지정할 수 있습니다.

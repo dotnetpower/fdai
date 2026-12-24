@@ -132,7 +132,7 @@ pub(super) async fn handle_setup_api_preflight(
             .find(|r| r.key == "vnet")
             .map_or(true, |r| r.valid);
     let naming_ok = pf_planned.iter().all(|r| r.valid);
-    let has_account = !guard.accounts.is_empty();
+    let (sub_status, sub_detail, sub_detail_ko) = accounts::subscription_check(&guard);
     let is_lite_free = guard.edition == "lite-observe-alert"
         || guard
             .stencil_profile_summary
@@ -154,19 +154,11 @@ pub(super) async fn handle_setup_api_preflight(
     let mut checks = vec![
         json!({
             "id": "azure-subscription",
-            "label": "Active Azure CLI subscription",
-            "label_ko": "활성 Azure CLI 구독 확인",
-            "status": if has_account { "pass" } else { "warn" },
-            "detail": if has_account {
-                format!("{} active subscription(s) detected", guard.accounts.len())
-            } else {
-                String::from("No subscription refreshed yet; click 'Refresh active subscription' or sign in.")
-            },
-            "detail_ko": if has_account {
-                format!("활성 구독 {}개 확인됨", guard.accounts.len())
-            } else {
-                String::from("연결된 구독이 아직 없습니다. '현재 구독 새로 고침' 또는 Azure 로그인을 실행하세요.")
-            },
+            "label": "Target Azure subscription",
+            "label_ko": "대상 Azure 구독 확인",
+            "status": sub_status,
+            "detail": sub_detail,
+            "detail_ko": sub_detail_ko,
         }),
         json!({
             "id": "local-toolchain",
@@ -925,7 +917,7 @@ pub(super) async fn handle_setup_api_naming_preview(
         },
         _ => guard.network_access_mode.clone(),
     };
-    let (active_sub_id, _) = guard.active_subscription();
+    let (active_sub_id, _) = guard.target_subscription();
     let install_target = payload
         .get("install_target")
         .and_then(Value::as_str)
@@ -1549,6 +1541,8 @@ pub(super) fn render_status_payload_impl(s: &BootstrapSessionState, st: &Lifecyc
         "bind_execution": s.bind_execution,
         "network_test": network_test::status_json(s, st),
         "target_subscription_id": s.target_subscription().0,
+        "subscriptions": accounts::known_subscriptions(s),
+        "subscription_locked": s.retained_plan.is_some(),
     })
 }
 
@@ -1651,7 +1645,6 @@ pub(super) async fn handle_managed_identity_login_action(
         }
         if guard.phase == "ready" || guard.deployment_ready {
             guard.clear_completed_session_if_ready();
-            guard.requested_subscription_id = None;
         }
         let prev = if matches!(guard.phase.as_str(), "failed" | "blocked" | "interrupted") {
             guard.phase.clone()
@@ -1671,6 +1664,7 @@ pub(super) async fn handle_managed_identity_login_action(
     } else {
         Vec::new()
     };
+    let subscriptions = accounts::list_subscriptions(&refreshed).await;
     if let Some(first) = refreshed.first() {
         sync_hub_entra_from_account(&ctx.hub, first);
     }
@@ -1678,7 +1672,7 @@ pub(super) async fn handle_managed_identity_login_action(
         .session
         .read()
         .ok()
-        .map(|s| accounts::probe_target_for(&s, accounts::subscription_after_refresh(&s, &refreshed).as_deref()));
+        .map(|s| accounts::probe_target_for(&s, accounts::subscription_after_refresh(&s, &refreshed, &subscriptions).as_deref()));
     let user_key = refreshed.first().and_then(account_identity_key);
     let perm_probe = match target.as_ref() {
         Some(t) if !refreshed.is_empty() => accounts::run_permissions_probe(t, user_key.as_deref()).await,
@@ -1697,8 +1691,7 @@ pub(super) async fn handle_managed_identity_login_action(
         guard.phase = restore_phase;
         match mi_res {
             Ok(_) if !refreshed.is_empty() => {
-                guard.accounts = refreshed;
-                guard.synced_from_entra = false;
+                accounts::apply_accounts(&mut guard, refreshed, subscriptions);
                 guard.permissions_probe = perm_probe;
                 guard.error_code = None;
                 guard.message = String::from(
@@ -1711,7 +1704,7 @@ pub(super) async fn handle_managed_identity_login_action(
                 );
             }
             Ok(_) => {
-                guard.accounts = Vec::new();
+                accounts::apply_accounts(&mut guard, Vec::new(), Vec::new());
                 guard.permissions_probe = None;
                 guard.error_code = Some(String::from("azure_login_no_subscriptions"));
                 guard.message = String::from(

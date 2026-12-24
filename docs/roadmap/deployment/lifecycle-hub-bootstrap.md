@@ -113,13 +113,18 @@ rule from the whitelist, tests again, gets `pass` for every channel, and starts 
    its private profile, supports an optional tenant ID or domain input and device-code sign-in for
    headless terminals, and filters out tenant-level placeholder accounts. Microsoft handles
    authentication; no token is sent to the Hub.
-2. Review the active Azure CLI subscription and the launcher-bound cost ceiling, signed
-   image source, and continuous non-destructive approval mode (read-only in the browser).
+2. Select the **Target subscription**. The list has the enabled subscriptions that the signed-in
+   account can use in the tenant of the active account; the active Azure CLI subscription is the
+   default. The choice reaches the server before planning, so the checks, default names and plan use
+   it, and the Azure CLI default does not change. Changing it clears the pending plan, the checks and
+   the network test result. A retained plan or a resume keeps its own subscription until you reset
+   the setup.
+   Review the launcher-bound cost ceiling, signed image source, and continuous non-destructive
+   approval mode (read-only in the browser).
    Select the target **Azure region** (defaulting to the launcher `--region` value) from the
    reviewed Azure public-region list; resource group defaults, naming previews, and co-located
-   database placement follow the selected region. To change the subscription, stop Bootstrap,
-   select the intended subscription with Azure CLI, and restart. To change another launcher-bound
-   value, reset an unapplied setup and restart with the reviewed option.
+   database placement follow the selected region. To change another launcher-bound value, reset an
+   unapplied setup and restart with the reviewed option.
 3. Choose **AKS** or **Azure Container Apps (ACA)** and the same-region PostgreSQL hosting model
    (**Managed PostgreSQL Flexible Server** `postgres-flex` or **Self-hosted PostgreSQL 16**
    `postgres-aks`/`postgres-aca`), then select **Deploy FDAI Console**. The server rejects

@@ -295,8 +295,9 @@ When you manage multiple FDAI installations over time (signed channel upgrades, 
 
 ## Walkthrough: 4-step Setup Wizard (`/setup`)
 
-1. **Step 1 - Connect Azure:** Click **Refresh active subscription** (or **Sign in to Azure**) to bind the active Azure CLI subscription.
+1. **Step 1 - Connect Azure:** Click **Refresh active subscription** (or **Sign in to Azure**) to connect your Azure CLI account.
 2. **Step 2 - Choose target & naming convention:**
+   - Choose the **Target subscription**. The active Azure CLI subscription is the default.
    - Choose what to deploy: **FDAI Management Console** (ACA or AKS) or **Always-on Lifecycle Hub (ACA)**.
    - Select runtime (**ACA** or **AKS**) and same-region database (**Self-hosted PostgreSQL 16** / **Azure Files durable state** or **Managed PostgreSQL Flexible Server**).
    - For Console deployments, pick **CAF Default**, **Org Standard**, or **Custom Template** in the **Organization (Prefix) & Resource Naming** card and verify every planned Azure resource name before creation. For Always-on Lifecycle Hub deployments, optionally expand **Always-on Hub options** to customize the Container App name, container image, or inline Entra ID operator auth.

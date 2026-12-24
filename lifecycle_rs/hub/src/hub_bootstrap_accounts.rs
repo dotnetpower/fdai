@@ -83,19 +83,233 @@ pub(super) async fn run_permissions_probe(
     .await
 }
 
-/// Picks the subscription to probe after a sign-in refresh: the session's requested/plan
-/// subscription when set, else the refreshed CLI default account.
+/// Picks the subscription to probe after a sign-in refresh: the retained plan's subscription, else
+/// the operator's choice while the new identity can still use it, else the refreshed CLI default.
 pub(super) fn subscription_after_refresh(
     s: &BootstrapSessionState,
     refreshed: &[Value],
+    subscriptions: &[Value],
 ) -> Option<String> {
-    s.requested_or_plan_subscription().or_else(|| {
+    let kept = s
+        .requested_or_plan_subscription()
+        .filter(|id| s.retained_plan.is_some() || find_row(subscriptions, id).is_some());
+    kept.or_else(|| {
         refreshed
             .first()
             .and_then(|a| a.get("id"))
             .and_then(Value::as_str)
             .map(str::to_string)
     })
+}
+
+fn row_text<'a>(row: &'a Value, keys: &[&str]) -> &'a str {
+    keys.iter()
+        .find_map(|k| row.pointer(k).and_then(Value::as_str))
+        .unwrap_or("")
+        .trim()
+}
+
+fn find_row<'a>(rows: &'a [Value], subscription_id: &str) -> Option<&'a Value> {
+    rows.iter().find(|r| row_text(r, &["/id"]).eq_ignore_ascii_case(subscription_id.trim()))
+}
+
+/// Subscriptions the operator can select: the active account first, then every other enabled
+/// subscription of the same identity in the same tenant. `rows` is `az account list` output or
+/// already-normalized account rows.
+#[must_use]
+pub(super) fn selectable_subscriptions(accounts: &[Value], rows: &[Value]) -> Vec<Value> {
+    let Some(active) = accounts.first() else {
+        return Vec::new();
+    };
+    let to_entry = |row: &Value| {
+        json!({
+            "id": row_text(row, &["/id"]),
+            "name": row_text(row, &["/name"]),
+            "tenant_id": row_text(row, &["/tenant_id", "/tenantId"]),
+        })
+    };
+    let identity = |row: &Value| {
+        (
+            row_text(row, &["/tenant_id", "/tenantId"]).to_ascii_lowercase(),
+            row_text(row, &["/user/name", "/user"]).to_ascii_lowercase(),
+            row_text(row, &["/assigned_identity_info", "/user/assignedIdentityInfo"]).to_ascii_lowercase(),
+        )
+    };
+    let active_identity = identity(active);
+    let mut listed = vec![to_entry(active)];
+    let mut others: Vec<Value> = Vec::new();
+    for row in rows {
+        let (id, name) = (row_text(row, &["/id"]), row_text(row, &["/name"]));
+        let state = row_text(row, &["/state"]);
+        let usable = !active_identity.0.is_empty()
+            && identity(row) == active_identity
+            && (state.is_empty() || state.eq_ignore_ascii_case("enabled"))
+            && validate_azure_subscription_id(id).is_ok_and(|v| !v.is_empty())
+            && !name.is_empty()
+            // `az login --allow-no-subscriptions` lists the tenant itself as a pseudo subscription.
+            && !id.eq_ignore_ascii_case(&active_identity.0);
+        if usable && find_row(&listed, id).is_none() && find_row(&others, id).is_none() {
+            others.push(to_entry(row));
+        }
+    }
+    others.sort_by_key(|r| (row_text(r, &["/name"]).to_lowercase(), row_text(r, &["/id"]).to_string()));
+    listed.extend(others);
+    listed
+}
+
+/// Read-only `az account list`. `all` also returns disabled subscriptions and other clouds.
+async fn az_account_list(all: bool) -> Option<Value> {
+    if cfg!(test) || std::env::var("FDAI_DISABLE_LIVE_AZURE_PROBE").ok().as_deref() == Some("1") {
+        return None;
+    }
+    let mut cmd = tokio::process::Command::new("az");
+    cmd.args(["account", "list"]);
+    if all {
+        cmd.arg("--all");
+    }
+    cmd.args(["--query", "[].{id:id,name:name,state:state,tenantId:tenantId,user:user}", "-o", "json"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true);
+    let out = tokio::time::timeout(std::time::Duration::from_secs(8), cmd.output())
+        .await
+        .ok()?
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    serde_json::from_slice(&out.stdout).ok()
+}
+
+/// Lists the selectable subscriptions of the active account. Without a listing only the active
+/// subscription can be selected.
+pub(super) async fn list_subscriptions(accounts: &[Value]) -> Vec<Value> {
+    if accounts.is_empty() {
+        return Vec::new();
+    }
+    let listed = az_account_list(false).await;
+    let rows = listed.as_ref().and_then(Value::as_array).map_or(accounts, Vec::as_slice);
+    selectable_subscriptions(accounts, rows)
+}
+
+/// The listed subscriptions, or the account rows when nothing was listed.
+pub(super) fn known_subscriptions(s: &BootstrapSessionState) -> &[Value] {
+    if s.subscriptions.is_empty() { &s.accounts } else { &s.subscriptions }
+}
+
+/// Finds a listed subscription and returns its ID as Azure spells it, and its name.
+pub(super) fn find_subscription(s: &BootstrapSessionState, subscription_id: &str) -> Option<(String, Option<String>)> {
+    let row = find_row(known_subscriptions(s), subscription_id)?;
+    let name = row_text(row, &["/name"]);
+    Some((row_text(row, &["/id"]).to_string(), (!name.is_empty()).then(|| name.to_string())))
+}
+
+pub(super) fn subscription_tenant(s: &BootstrapSessionState, subscription_id: &str) -> Option<String> {
+    tenant_from_accounts(known_subscriptions(s), subscription_id)
+}
+
+/// Preflight row of the target subscription: status, then English and Korean detail.
+pub(super) fn subscription_check(s: &BootstrapSessionState) -> (&'static str, String, String) {
+    let (target_id, name) = s.target_subscription();
+    let (Some(id), false) = (target_id, s.accounts.is_empty()) else {
+        return (
+            "warn",
+            String::from("No subscription refreshed yet; click 'Refresh active subscription' or sign in."),
+            String::from("연결된 구독이 아직 없습니다. '현재 구독 새로 고침' 또는 Azure 로그인을 실행하세요."),
+        );
+    };
+    if find_subscription(s, &id).is_none() {
+        return (
+            "warn",
+            format!("The signed-in account does not list subscription {id}. Sign in with an account that can use it."),
+            format!("로그인한 계정의 구독 목록에 {id}가 없습니다. 이 구독을 사용할 수 있는 계정으로 로그인하세요."),
+        );
+    }
+    let name = name.unwrap_or_default();
+    let count = known_subscriptions(s).len();
+    (
+        "pass",
+        format!("{name} ({id}); {count} subscription(s) available to this account"),
+        format!("{name} ({id}) · 이 계정에서 선택할 수 있는 구독 {count}개"),
+    )
+}
+
+/// Applies `subscription_id` of a configure or install request. An empty value selects the active
+/// subscription. A retained plan keeps its own subscription.
+pub(super) fn select_subscription(
+    s: &mut BootstrapSessionState,
+    value: &Value,
+) -> Result<(), (StatusCode, &'static str)> {
+    let invalid = (StatusCode::UNPROCESSABLE_ENTITY, "invalid_subscription_id");
+    let raw = if value.is_null() { "" } else { value.as_str().ok_or(invalid)? };
+    let id = validate_azure_subscription_id(raw).map_err(|_| invalid)?;
+    if let Some(planned) = s.retained_plan.as_ref().and_then(|p| p.subscription_id.as_deref()) {
+        return if id.is_empty() || planned.eq_ignore_ascii_case(&id) {
+            Ok(())
+        } else {
+            Err((StatusCode::CONFLICT, "subscription_locked_by_plan"))
+        };
+    }
+    if id.is_empty() {
+        s.requested_subscription_id = None;
+        return Ok(());
+    }
+    if s.accounts.is_empty() {
+        // Nobody is signed in, so there is no list yet. `apply_accounts` checks the choice at sign-in.
+        s.requested_subscription_id = Some(id);
+        return Ok(());
+    }
+    let Some((listed_id, _)) = find_subscription(s, &id) else {
+        return Err((StatusCode::UNPROCESSABLE_ENTITY, "subscription_not_available"));
+    };
+    // The active subscription stays the default, so it keeps following the Azure CLI.
+    let is_active = s.active_subscription().0.as_deref() == Some(listed_id.as_str());
+    s.requested_subscription_id = (!is_active).then_some(listed_id);
+    Ok(())
+}
+
+/// Discards the pending review and every cached check when the target is no longer `previous`.
+pub(super) fn void_checks_if_target_changed(s: &mut BootstrapSessionState, previous: Option<&str>) {
+    let current = s.target_subscription().0;
+    let changed = match (previous, current.as_deref()) {
+        (Some(a), Some(b)) => !a.eq_ignore_ascii_case(b),
+        _ => false,
+    };
+    if !changed {
+        return;
+    }
+    s.review = None;
+    s.review_id = None;
+    s.review_nonce = None;
+    s.review_expires_at_unix = None;
+    s.permissions_probe = None;
+    s.network_test = network_test::NetworkTestState::default();
+    if s.phase == "review" {
+        s.phase = String::from("idle");
+        s.request_id = None;
+    }
+}
+
+/// Stores a refreshed identity. A choice that this identity cannot use falls back to the active
+/// subscription, unless a retained plan or a running job still owns it.
+pub(super) fn apply_accounts(s: &mut BootstrapSessionState, accounts: Vec<Value>, subscriptions: Vec<Value>) {
+    let previous = s.target_subscription().0;
+    s.accounts = accounts;
+    s.subscriptions = subscriptions;
+    s.synced_from_entra = false;
+    if s.accounts.is_empty() || s.retained_plan.is_some() || s.is_busy() {
+        return;
+    }
+    let unlisted = s
+        .requested_subscription_id
+        .as_deref()
+        .is_some_and(|id| find_subscription(s, id).is_none());
+    if unlisted {
+        s.requested_subscription_id = None;
+        s.push_log("warn", "accounts", "The selected subscription is not available to this account. Setup now targets the active subscription.");
+    }
+    void_checks_if_target_changed(s, previous.as_deref());
 }
 
 /// Finds the tenant for `subscription_id` in already-known account rows.
@@ -146,23 +360,7 @@ pub(super) async fn lookup_subscription_tenant(subscription_id: &str) -> Option<
     if let Some(hit) = cache.lock().ok().and_then(|m| m.get(&key).cloned()) {
         return Some(hit);
     }
-    if cfg!(test) || std::env::var("FDAI_DISABLE_LIVE_AZURE_PROBE").ok().as_deref() == Some("1") {
-        return None;
-    }
-    let mut cmd = tokio::process::Command::new("az");
-    cmd.args(["account", "list", "--all", "--query", "[].{id:id,tenantId:tenantId}", "-o", "json"])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .kill_on_drop(true);
-    let out = tokio::time::timeout(std::time::Duration::from_secs(8), cmd.output())
-        .await
-        .ok()?
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let raw: Value = serde_json::from_slice(&out.stdout).ok()?;
+    let raw = az_account_list(true).await?;
     let tenant = tenant_from_account_list_json(&raw, &key)?;
     if let Ok(mut m) = cache.lock() {
         m.insert(key, tenant.clone());
@@ -215,6 +413,7 @@ pub(super) async fn handle_accounts_or_login_action(
     if action == "login" && (force_interactive || probed.is_empty()) {
         return start_interactive_login(ctx, req_tenant, use_dc);
     }
+    let subscriptions = list_subscriptions(&probed).await;
     if let Some(first) = probed.first() {
         sync_hub_entra_from_account(&ctx.hub, first);
     }
@@ -222,7 +421,7 @@ pub(super) async fn handle_accounts_or_login_action(
         .session
         .read()
         .ok()
-        .map(|s| probe_target_for(&s, subscription_after_refresh(&s, &probed).as_deref()));
+        .map(|s| probe_target_for(&s, subscription_after_refresh(&s, &probed, &subscriptions).as_deref()));
     let user_key = probed.first().and_then(account_identity_key);
     let perm_probe = match target.as_ref() {
         Some(t) if !probed.is_empty() => run_permissions_probe(t, user_key.as_deref()).await,
@@ -236,10 +435,8 @@ pub(super) async fn handle_accounts_or_login_action(
     }
     if action == "login" && (guard.phase == "ready" || guard.deployment_ready) {
         guard.clear_completed_session_if_ready();
-        guard.requested_subscription_id = None;
     }
-    guard.accounts = probed;
-    guard.synced_from_entra = false;
+    apply_accounts(&mut guard, probed, subscriptions);
     guard.permissions_probe = perm_probe;
     if action == "login" || guard.phase == "idle" {
         guard.action = Some(action.to_string());
@@ -272,7 +469,6 @@ fn start_interactive_login(
     }
     if guard.phase == "ready" || guard.deployment_ready {
         guard.clear_completed_session_if_ready();
-        guard.requested_subscription_id = None;
     }
     let restore_phase = if matches!(guard.phase.as_str(), "failed" | "blocked" | "interrupted") {
         guard.phase.clone()
@@ -305,6 +501,7 @@ fn start_interactive_login(
         })
         .await;
         let refreshed = probe_active_azure_accounts_with_preference(None, req_tenant.as_deref()).await;
+        let subscriptions = list_subscriptions(&refreshed).await;
         if let Some(first) = refreshed.first() {
             sync_hub_entra_from_account(&ctx_bg.hub, first);
         }
@@ -312,7 +509,7 @@ fn start_interactive_login(
             .session
             .read()
             .ok()
-            .map(|s| probe_target_for(&s, subscription_after_refresh(&s, &refreshed).as_deref()));
+            .map(|s| probe_target_for(&s, subscription_after_refresh(&s, &refreshed, &subscriptions).as_deref()));
         let user_key = refreshed.first().and_then(account_identity_key);
         let perm_probe = match target.as_ref() {
             Some(t) if !refreshed.is_empty() => run_permissions_probe(t, user_key.as_deref()).await,
@@ -320,10 +517,9 @@ fn start_interactive_login(
         };
         if let Ok(mut s) = ctx_bg.session.write() {
             if s.session_generation == login_gen && s.phase == "working" && s.action.as_deref() == Some("login") {
-                s.accounts = refreshed;
-                s.synced_from_entra = false;
-                s.permissions_probe = perm_probe;
                 s.phase = restore_phase;
+                apply_accounts(&mut s, refreshed, subscriptions);
+                s.permissions_probe = perm_probe;
                 match res {
                     Ok(_) if !s.accounts.is_empty() => {
                         s.error_code = None;
@@ -351,6 +547,7 @@ fn start_interactive_login(
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -389,8 +586,13 @@ mod tests {
             Some("22222222-2222-2222-2222-222222222222")
         );
         assert_eq!(
-            subscription_after_refresh(&s, &s.accounts).as_deref(),
+            subscription_after_refresh(&s, &s.accounts, &[json!({"id": "22222222-2222-2222-2222-222222222222"})]).as_deref(),
             Some("22222222-2222-2222-2222-222222222222")
+        );
+        // An account that cannot use the choice is probed on its own subscription.
+        assert_eq!(
+            subscription_after_refresh(&s, &s.accounts, &s.accounts).as_deref(),
+            Some("11111111-1111-1111-1111-111111111111")
         );
         let plan = resume::RetainedExecutionPlan {
             subscription_id: Some(String::from("33333333-3333-3333-3333-333333333333")),
@@ -404,5 +606,122 @@ mod tests {
         let t = probe_target_for(&s, None);
         assert!(!t.resource_group.is_empty());
         assert!(t.matrix_key().contains(&s.network_access_mode));
+    }
+
+    const SUB_A: &str = "11111111-1111-1111-1111-111111111111";
+    const SUB_B: &str = "22222222-2222-2222-2222-222222222222";
+    const SUB_C: &str = "33333333-3333-3333-3333-333333333333";
+    const TENANT: &str = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+
+    fn account(id: &str, name: &str) -> Value {
+        json!({"id": id, "name": name, "tenant_id": TENANT, "user": "ops@example.com", "state": "Enabled"})
+    }
+
+    fn signed_in() -> BootstrapSessionState {
+        let mut s = new_bootstrap_session(BootstrapDefaults::from_env());
+        let accounts = vec![account(SUB_A, "Hub")];
+        let subscriptions = selectable_subscriptions(&accounts, &[account(SUB_A, "Hub"), account(SUB_B, "Spoke")]);
+        apply_accounts(&mut s, accounts, subscriptions);
+        s
+    }
+
+    #[test]
+    fn selectable_subscriptions_keep_the_active_one_first_and_only_the_same_identity() {
+        let row = |id: &str, name: &str, state: &str, tenant: &str, user: &str| {
+            json!({"id": id, "name": name, "state": state, "tenantId": tenant, "user": {"name": user, "type": "user"}})
+        };
+        let other_tenant = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+        let rows = vec![
+            row(SUB_C, "Zeta", "Enabled", TENANT, "OPS@example.com"),
+            row(SUB_B, "Alpha", "Enabled", TENANT, "ops@example.com"),
+            row(SUB_A, "Hub", "Enabled", TENANT, "ops@example.com"),
+            row(SUB_B, "Alpha", "Enabled", TENANT, "ops@example.com"),
+            row("44444444-4444-4444-4444-444444444444", "Off", "Disabled", TENANT, "ops@example.com"),
+            row("55555555-5555-5555-5555-555555555555", "Elsewhere", "Enabled", other_tenant, "ops@example.com"),
+            row("66666666-6666-6666-6666-666666666666", "Someone", "Enabled", TENANT, "other@example.com"),
+            row(TENANT, "N/A(tenant level account)", "Enabled", TENANT, "ops@example.com"),
+        ];
+        let listed = selectable_subscriptions(&[account(SUB_A, "Hub")], &rows);
+        let ids: Vec<_> = listed.iter().filter_map(|r| r["id"].as_str()).collect();
+        assert_eq!(ids, [SUB_A, SUB_B, SUB_C]);
+        assert_eq!(listed[1], json!({"id": SUB_B, "name": "Alpha", "tenant_id": TENANT}));
+        assert!(selectable_subscriptions(&[], &rows).is_empty());
+
+        // Two user-assigned identities share the CLI user name, so the identity must match too.
+        let mut uami = account(SUB_A, "Hub");
+        uami["user"] = json!("userAssignedIdentity");
+        uami["assigned_identity_info"] = json!("MSIClient-one");
+        let mi_row = |id: &str, info: &str| {
+            json!({"id": id, "name": id, "state": "Enabled", "tenantId": TENANT,
+                   "user": {"name": "userAssignedIdentity", "assignedIdentityInfo": info}})
+        };
+        let listed = selectable_subscriptions(&[uami], &[mi_row(SUB_B, "MSIClient-one"), mi_row(SUB_C, "MSIClient-two")]);
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[1]["id"], SUB_B);
+    }
+
+    #[test]
+    fn only_a_listed_subscription_can_be_selected() {
+        let mut s = signed_in();
+        assert_eq!(select_subscription(&mut s, &json!(SUB_B)), Ok(()));
+        assert_eq!(s.target_subscription(), (Some(String::from(SUB_B)), Some(String::from("Spoke"))));
+        assert_eq!(
+            select_subscription(&mut s, &json!(SUB_C)),
+            Err((StatusCode::UNPROCESSABLE_ENTITY, "subscription_not_available"))
+        );
+        assert_eq!(select_subscription(&mut s, &json!(7)), Err((StatusCode::UNPROCESSABLE_ENTITY, "invalid_subscription_id")));
+        assert_eq!(s.target_subscription().0.as_deref(), Some(SUB_B));
+        // The active subscription is the default, not a pinned choice.
+        assert_eq!(select_subscription(&mut s, &json!(SUB_A)), Ok(()));
+        assert!(s.requested_subscription_id.is_none());
+
+        s.retained_plan = Some(resume::RetainedExecutionPlan {
+            subscription_id: Some(String::from(SUB_B)),
+            ..Default::default()
+        });
+        assert_eq!(select_subscription(&mut s, &json!(SUB_B)), Ok(()));
+        assert_eq!(
+            select_subscription(&mut s, &json!(SUB_A)),
+            Err((StatusCode::CONFLICT, "subscription_locked_by_plan"))
+        );
+        assert_eq!(s.target_subscription().0.as_deref(), Some(SUB_B));
+    }
+
+    #[test]
+    fn signing_in_without_access_to_the_choice_returns_to_the_active_subscription() {
+        let mut s = signed_in();
+        select_subscription(&mut s, &json!(SUB_B)).unwrap();
+        s.phase = String::from("review");
+        s.review = Some(json!({"id": "rev-1"}));
+        // A refresh by the same identity keeps the choice and the review.
+        let subscriptions = s.subscriptions.clone();
+        apply_accounts(&mut s, vec![account(SUB_A, "Hub")], subscriptions);
+        assert_eq!(s.target_subscription().0.as_deref(), Some(SUB_B));
+        assert!(s.review.is_some());
+
+        let other = vec![account(SUB_C, "Other")];
+        apply_accounts(&mut s, other.clone(), other.clone());
+        assert_eq!(s.target_subscription().0.as_deref(), Some(SUB_C));
+        assert!(s.review.is_none());
+        assert_eq!(s.phase, "idle");
+
+        // A retained plan keeps its subscription, and the setup check says that the account lacks it.
+        s.retained_plan = Some(resume::RetainedExecutionPlan {
+            subscription_id: Some(String::from(SUB_B)),
+            ..Default::default()
+        });
+        apply_accounts(&mut s, other.clone(), other);
+        assert_eq!(s.target_subscription().0.as_deref(), Some(SUB_B));
+        assert_eq!(subscription_check(&s).0, "warn");
+    }
+
+    #[test]
+    fn support_log_masks_every_listed_subscription() {
+        let hub = LifecycleHubState::open_ephemeral("http://127.0.0.1:8022");
+        let mut s = signed_in();
+        s.push_log("info", "configure", &format!("target {SUB_B} instead of {SUB_A}"));
+        let log = support_log::build_bootstrap_support_log(&s, &hub, "all").to_string();
+        assert!(log.contains("instead of"), "{log}");
+        assert!(!log.contains(SUB_A) && !log.contains(SUB_B), "{log}");
     }
 }

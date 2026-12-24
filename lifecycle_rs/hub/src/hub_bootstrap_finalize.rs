@@ -44,9 +44,9 @@ async fn sync_live_identity(ctx: &Arc<BootstrapContext>) {
     let Some(first) = live_accounts.first() else {
         return;
     };
+    let subscriptions = accounts::list_subscriptions(&live_accounts).await;
     sync_hub_entra_from_account(&ctx.hub, first);
     let live_user = first.get("user").and_then(Value::as_str).unwrap_or("unknown").to_string();
-    let live_sub = first.get("id").and_then(Value::as_str).unwrap_or("unknown").to_string();
     if let Ok(mut s) = ctx.session.write() {
         let prev_id = s.accounts.first().and_then(account_identity_key);
         let new_id = account_identity_key(first);
@@ -60,13 +60,13 @@ async fn sync_live_identity(ctx: &Arc<BootstrapContext>) {
                 s.permissions_probe = None;
             }
         }
+        accounts::apply_accounts(&mut s, live_accounts, subscriptions);
+        let target = s.target_subscription().0.unwrap_or_else(|| String::from("unknown"));
         s.push_log(
             "info",
             "execute",
-            &format!("Executing deployment with active Azure CLI identity: {live_user} (subscription={live_sub})."),
+            &format!("Executing deployment with active Azure CLI identity: {live_user} (target subscription={target})."),
         );
-        s.accounts = live_accounts;
-        s.synced_from_entra = false;
     }
 }
 

@@ -478,6 +478,7 @@ pub(super) fn hydrate_from_disk_if_present(s: &mut BootstrapSessionState, path: 
     s.database_placement = plan.database_placement.clone();
     s.deployment_mode = plan.deployment_mode.clone();
     s.region = plan.region.clone();
+    s.requested_subscription_id = plan.subscription_id.clone();
     s.resource_group = if rg_is_custom {
         Some(plan.resource_group.clone())
     } else {

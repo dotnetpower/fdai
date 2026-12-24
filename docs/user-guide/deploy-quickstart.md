@@ -42,8 +42,8 @@ Review this read scope in the plan.
 > **Guided setup:** With a reviewed Lifecycle Hub package installed, run
 > `fdai-lifecycle-hub start --hub-public-key <trusted-public.pem>` to open the
 > [Bootstrap wizard](../roadmap/deployment/lifecycle-hub-bootstrap.md). After Azure sign-in, the
-> browser exposes only the AKS or ACA runtime choice. The active Azure CLI subscription and
-> launcher-bound defaults remain visible but read-only. The wizard reuses the same deployment
+> browser lets you choose the target subscription and the AKS or ACA runtime. Launcher-bound
+> defaults remain visible but read-only. The wizard reuses the same deployment
 > engine and exact approvals and doesn't complete managed enrollment.
 
 GitHub Actions tests the repository. It is not the tenant deployment transport.

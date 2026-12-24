@@ -1,7 +1,7 @@
 ---
 title: Lifecycle Hub Bootstrap
 translation_of: lifecycle-hub-bootstrap.md
-translation_source_sha: 7bee7364b1a660cdbe258f3984548a97b17aefad
+translation_source_sha: f8e51348db913ca7d3d347b9f8dbb0d50d5acde4
 translation_revised: 2026-12-24
 ---
 # Lifecycle Hub Bootstrap
@@ -115,11 +115,15 @@ Console과 상시 실행 Hub에는 내부 인그레스만 제공합니다. 두 �
 1. **Azure 로그인**을 선택합니다. 실행기는 운영자의 로컬 `~/.azure` 캐시를 비공개 프로필로 동기화하고,
    선택적 테넌트 ID 또는 도메인 입력과 헤드리스 터미널용 디바이스 코드 로그인을 지원하며 테넌트 수준
    플레이스홀더 계정을 제외합니다. 인증은 Microsoft가 처리하며 토큰은 Hub에 전달되지 않습니다.
-2. 현재 Azure CLI 기본 구독과 시작 명령에서 고정한 비용 한도, 서명 이미지 원본, 비파괴 연속 승인
-   방식(브라우저에서 읽기 전용)을 검토합니다. 대상 **Azure 지역**은 시작 명령의 `--region` 값을
+2. **대상 구독**을 선택합니다. 목록에는 현재 계정의 테넌트에서 로그인한 계정이 사용할 수 있는
+   활성화된 구독이 나타나며, 기본값은 현재 Azure CLI 구독입니다. 선택은 계획을 만들기 전에 서버로
+   전달되어 점검, 기본 이름과 계획에 모두 적용되고, Azure CLI의 기본 구독은 바뀌지 않습니다. 구독을
+   바꾸면 대기 중인 계획, 점검 결과와 네트워크 테스트 결과가 지워집니다. 저장된 계획과 재개 작업은
+   설정을 초기화할 때까지 기존 구독을 유지합니다.
+   시작 명령에서 고정한 비용 한도, 서명 이미지 원본, 비파괴 연속 승인 방식(브라우저에서 읽기 전용)을
+   검토합니다. 대상 **Azure 지역**은 시작 명령의 `--region` 값을
    기본값으로 하며, 검토된 Azure 퍼블릭 리전 목록에서 직접 선택할 수 있습니다(리소스 그룹 기본값,
-   이름 미리보기, 동일 리전 DB 배치가 선택한 리전에 맞춰 자동 반영됩니다). 구독을 바꾸려면 Bootstrap을
-   중지하고 Azure CLI에서 대상 구독을 선택한 후 다시 시작하세요. 그 외 시작 명령에서 고정한 값을 바꾸려면
+   이름 미리보기, 동일 리전 DB 배치가 선택한 리전에 맞춰 자동 반영됩니다). 그 외 시작 명령에서 고정한 값을 바꾸려면
    아직 적용하지 않은 설정을 초기화하고 검토한 옵션으로 다시 시작하세요.
 3. **AKS** 또는 **Azure Container Apps(ACA)**와 동일 리전 PostgreSQL 호스팅 방식(**Managed
    PostgreSQL Flexible Server** `postgres-flex` 또는 **설치형 PostgreSQL 16**

@@ -227,7 +227,7 @@
                   <p id="managed-identity-id-help" class="hint" data-i18n="managedIdentityIdHelp">Leave blank to use the VM's default Managed Identity, or paste the User-Assigned Managed Identity Client ID / Resource ID when multiple identities are attached.</p>
                 </div>
               </div>
-              <p id="account-help" class="compact-help" data-i18n="loginHelp">Microsoft browser sign-in opens on this machine. The active Azure CLI subscription becomes the read-only deployment target.</p>
+              <p id="account-help" class="compact-help" data-i18n="loginHelp">Microsoft browser sign-in opens on this machine. You can choose the target subscription in Step 2.</p>
               <div class="connect-grid">
                 <div class="button-row connect-actions">
                   <button id="login" type="button" disabled data-i18n="login">Sign in to Azure</button>
@@ -250,6 +250,11 @@
             <form id="install-form">
               <fieldset id="configuration-fields" disabled>
                 <legend class="step-heading"><span class="step-number" aria-hidden="true">2</span><span data-i18n="configure">Choose deployment target</span></legend>
+                <div class="field" id="target-subscription-field">
+                  <label class="field-label" for="target-subscription" data-i18n="targetSubscription">Target subscription</label>
+                  <select id="target-subscription" aria-describedby="target-subscription-help" disabled></select>
+                  <p id="target-subscription-help" class="hint" data-i18n="targetSubscriptionHelp">FDAI is installed in this subscription. Changing it clears the pending plan and its checks.</p>
+                </div>
                 <div class="field" id="install-target-field">
                   <span class="field-label" data-i18n="installTargetLabel">What to deploy</span>
                   <div class="segmented-cards" role="radiogroup" aria-label="Deployment target" data-i18n-aria-label="installTargetAria">
@@ -634,7 +639,7 @@
                 <details class="setup-disclosure">
                   <summary data-i18n="guidedSummaryToggle">View fixed target defaults &amp; limits</summary>
                   <dl id="guided-summary" class="guided-defaults" aria-label="Read-only deployment target" data-i18n-aria-label="readOnlyTargetAria">
-                    <div><dt data-i18n="activeSubscription">Active subscription</dt><dd id="guided-subscription">Sign in first</dd></div>
+                    <div><dt data-i18n="targetSubscription">Target subscription</dt><dd id="guided-subscription">Sign in first</dd></div>
                     <div><dt data-i18n="resourceGroupLabel">Target resource group</dt><dd id="guided-rg" class="mono-id">rg-fdai-aca-koreacentral</dd></div>
                     <div><dt data-i18n="reviewTargetVnet">Virtual Network (VNet)</dt><dd id="guided-vnet" class="mono-id">Auto · /24</dd></div>
                     <div><dt data-i18n="region">Azure region</dt><dd id="guided-region" class="mono-id">koreacentral</dd></div>
@@ -672,7 +677,7 @@
                     </div>
                   </div>
                 </details>
-                <p id="prepare-help" data-i18n="prepareHelp">The launcher fixes these defaults outside the browser. Review the active subscription and runtime, then deploy. Destructive changes still pause for exact confirmation.</p>
+                <p id="prepare-help" data-i18n="prepareHelp">The launcher fixes these defaults outside the browser. Review the target subscription and runtime, then deploy. Destructive changes still pause for exact confirmation.</p>
               </fieldset>
             </form>
           </div>

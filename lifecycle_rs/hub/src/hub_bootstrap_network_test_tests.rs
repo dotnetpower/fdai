@@ -315,3 +315,78 @@ fn preflight_blocks_only_on_failed_checks() {
     assert!(ok);
     assert_eq!(rows[0]["status"], "unverified");
 }
+
+#[tokio::test]
+async fn selected_subscription_reaches_every_plan_value_and_voids_the_previous_checks() {
+    const ACTIVE: &str = "22222222-2222-2222-2222-222222222222";
+    const TARGET: &str = "11111111-1111-1111-1111-111111111111";
+    const TENANT: &str = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+    let setup = Setup::new(&(line("hub-vnet", "pass") + &line("channel:mcr.microsoft.com", "pass")), true);
+    let row = |id: &str, name: &str| json!({"id": id, "name": name, "tenant_id": TENANT, "user": "ops@example.com"});
+    accounts::apply_accounts(
+        &mut setup.ctx.session.write().unwrap(),
+        vec![row(ACTIVE, "Hub subscription")],
+        vec![row(ACTIVE, "Hub subscription"), row(TARGET, "Spoke subscription")],
+    );
+    let first = setup.plan(json!({"subscription_id": ACTIVE, "resource_group": ""})).await;
+    assert_eq!(first["target_subscription_id"], ACTIVE);
+    assert_eq!(first["subscription_locked"], false);
+    assert_eq!(first["subscriptions"].as_array().unwrap().len(), 2);
+    let tested = setup.test_network(&first).await;
+    assert_eq!(tested["network_test"]["result"]["status"], "pass");
+    {
+        let mut s = setup.ctx.session.write().unwrap();
+        let key = preflight_args(&s).unwrap().join(" ");
+        s.network_test.preflight = Some((key, vec![NetworkCheck::new("hub-vnet", "pass", "d")]));
+    }
+
+    // The setup UI sends only the subscription when the operator selects another one.
+    let (code, refused) = setup.action("configure", json!({"subscription_id": "33333333-3333-3333-3333-333333333333"})).await;
+    assert_eq!((code, refused["error"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("subscription_not_available")));
+    assert!(setup.ctx.session.read().unwrap().review.is_some());
+    let (code, changed) = setup.action("configure", json!({"subscription_id": TARGET})).await;
+    assert_eq!(code, StatusCode::OK, "{changed}");
+    assert_eq!(changed["phase"], "idle");
+    assert!(changed["review"].is_null() && changed["network_test"]["result"].is_null(), "{changed}");
+    assert_eq!(changed["target_subscription_id"], TARGET);
+    let old_group = first["guided_profile"]["default_resource_group"].as_str().unwrap();
+    let new_group = changed["guided_profile"]["default_resource_group"].as_str().unwrap().to_string();
+    assert_ne!(new_group, old_group);
+    {
+        let s = setup.ctx.session.read().unwrap();
+        assert!(s.network_test.preflight.is_none());
+        assert_eq!(preflight_args(&s).unwrap()[..2], [String::from("--subscription"), String::from(TARGET)]);
+        let probe = accounts::probe_target_for(&s, None);
+        assert_eq!((probe.subscription_id.as_deref(), probe.resource_group.as_str()), (Some(TARGET), new_group.as_str()));
+        let rollback = network::build_rollback_plan_json(&s).to_string();
+        assert!(rollback.contains(&new_group) && rollback.contains(&format!("-o table --subscription {TARGET}")), "{rollback}");
+    }
+
+    let second = setup.plan(json!({"subscription_id": TARGET, "resource_group": ""})).await;
+    let target = &second["review"]["target"];
+    assert_eq!((target["subscription_id"].as_str(), target["subscription_name"].as_str()), (Some(TARGET), Some("Spoke subscription")));
+    assert_eq!(target["tenant_id"], TENANT);
+    assert_eq!(target["resource_group"], new_group.as_str());
+    let cli = second["review"]["details"].as_array().unwrap().last().unwrap().as_str().unwrap().to_string();
+    assert!(cli.starts_with("Equivalent CLI:") && cli.contains(&format!("--subscription {TARGET}")), "{cli}");
+    assert_ne!(first["review"]["planned_resources"], second["review"]["planned_resources"]);
+
+    setup.test_network(&second).await;
+    assert!(setup.argv().lines().last().unwrap().contains(&format!("--subscription {TARGET}")), "{}", setup.argv());
+    let (code, started) = setup.dry_run(&second, false).await;
+    assert_eq!(code, StatusCode::OK, "{started}");
+    assert_eq!(started["subscription_locked"], true);
+    for _ in 0..200 {
+        if !setup.ctx.session.read().unwrap().is_busy() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    // The finished plan keeps its subscription until the operator starts over.
+    let phase = setup.ctx.session.read().unwrap().phase.clone();
+    if phase != "ready" {
+        let (code, locked) = setup.action("configure", json!({"subscription_id": ACTIVE})).await;
+        assert_eq!((code, locked["error"].as_str()), (StatusCode::CONFLICT, Some("subscription_locked_by_plan")), "{phase}");
+    }
+    assert_eq!(setup.ctx.session.read().unwrap().target_subscription().0.as_deref(), Some(TARGET));
+}

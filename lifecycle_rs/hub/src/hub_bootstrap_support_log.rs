@@ -1087,7 +1087,6 @@ pub(super) fn build_bootstrap_support_log(
 
     // Register known customer/session identifiers before masking anything so they map
     // consistently to semantic pseudonyms (sub#, tenant#, rg#, vnet#, user#@domain#, host#).
-    let (sub_id, sub_name) = guard.active_subscription();
     let tenant_id = guard
         .accounts
         .first()
@@ -1106,11 +1105,16 @@ pub(super) fn build_bootstrap_support_log(
         .map(str::to_string);
     let entra_session = hub.entra_session.read().ok().and_then(|g| g.clone());
 
-    if let Some(ref s) = sub_id {
-        masker.register_identifier("sub", s, "uuids");
+    let sub_id = guard.target_subscription().0;
+    if let Some(ref id) = sub_id {
+        masker.register_identifier("sub", id, "uuids");
     }
-    if let Some(ref s) = sub_name {
-        masker.register_identifier("sub-name", s, "identifiers");
+    for row in guard.accounts.iter().chain(&guard.subscriptions) {
+        for (key, label, kind) in [("id", "sub", "uuids"), ("name", "sub-name", "identifiers")] {
+            if let Some(v) = row.get(key).and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty()) {
+                masker.register_identifier(label, v, kind);
+            }
+        }
     }
     if let Some(ref t) = tenant_id {
         masker.register_identifier("tenant", t, "uuids");

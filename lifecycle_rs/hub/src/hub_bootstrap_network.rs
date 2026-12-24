@@ -394,9 +394,7 @@ pub(super) fn validate_release_hub_url_strict(raw: &str) -> Result<String, &'sta
 }
 
 pub(super) fn build_rollback_plan_json(guard: &BootstrapSessionState) -> Value {
-    let (active_sub_id, _) = guard.active_subscription();
-    let effective_sub_id = active_sub_id
-        .or_else(|| guard.retained_plan.as_ref().and_then(|p| p.subscription_id.clone()));
+    let effective_sub_id = guard.target_subscription().0;
     let (mut effective_rg, _, _) = guard.effective_resource_group_for(
         &guard.runtime_platform,
         &guard.region,
@@ -426,14 +424,22 @@ pub(super) fn build_rollback_plan_json(guard: &BootstrapSessionState) -> Value {
         .iter()
         .find(|r| r.key == "ca_console")
         .map(|r| r.name.as_str());
-    build_rollback_plan_payload_with_target_and_app(
+    let mut plan = build_rollback_plan_payload_with_target_and_app(
         &guard.runtime_platform,
         &guard.database_placement,
         &guard.region,
         &guard.edition,
         Some(&effective_rg),
         ca_console,
-    )
+    );
+    // Without this the commands would act on the default subscription of the operator's Azure CLI.
+    if let (Some(sub), Some(steps)) = (effective_sub_id, plan["steps"].as_array_mut()) {
+        for step in steps {
+            let Some(command) = step["command"].as_str().filter(|c| c.starts_with("az ")) else { continue };
+            step["command"] = Value::String(format!("{command} --subscription {sub}"));
+        }
+    }
+    plan
 }
 
 pub(super) fn build_rp_preflight_checks(
