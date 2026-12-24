@@ -226,6 +226,8 @@ pub fn extract_release_detail_summary(item: &Value) -> Value {
         .or_else(|| ff_obj.and_then(|f| f.get("enabled_panel_ids")))
         .and_then(Value::as_array)
         .map_or(0, Vec::len);
+    let source_registry = extract_manifest_source_registry(&manifest_val);
+    let prebuilt_ready = source_registry.is_some();
     json!({
         "channels": channels,
         "stencil_id": stencil_id,
@@ -235,6 +237,8 @@ pub fn extract_release_detail_summary(item: &Value) -> Value {
         "enabled_panel_count": enabled_panel_count,
         "component_digests": component_digests,
         "digest_verified": digest_verified,
+        "source_registry": source_registry,
+        "prebuilt_ready": prebuilt_ready,
         "source_commit": manifest_val.get("source_commit").and_then(Value::as_str).unwrap_or(""),
         "platform_tag": manifest_val.get("platform_tag").and_then(Value::as_str).unwrap_or(""),
     })
@@ -1159,6 +1163,8 @@ mod tests {
         assert_eq!(preview["dev_channel_enabled"], true);
         assert_eq!(preview["releases"][0]["state"], "published");
         assert_eq!(preview["release_details"]["0.5.0"]["stencil_id"], "lite-observe-alert");
+        assert_eq!(preview["release_details"]["0.5.0"]["prebuilt_ready"], false);
+        assert_eq!(preview["release_details"]["0.5.0"]["source_registry"], Value::Null);
         assert_eq!(preview["release_details"]["0.5.0"]["enabled_panel_count"], 5);
         assert_eq!(preview["release_details"]["0.5.0"]["digest_verified"], true);
         assert_eq!(preview["release_details"]["0.5.0"]["component_digests"]["core-control-plane"], dg_core);

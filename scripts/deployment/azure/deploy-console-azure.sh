@@ -3065,12 +3065,23 @@ if [[ -n "$RELEASE_HUB_URL" && -z "$VERIFIED_INSTALL_RELEASE" ]]; then
     echo "[deploy-console-azure] Cryptographically verified Release Hub catalog (${RH_REL_COUNT} published releases; selected=${RH_LATEST_ID})"
   else
     _RH_SEMVER_SORT='sort_by((.id // "") | ltrimstr("v") | ltrimstr("V") | split("-")[0] | split(".") | map(tonumber? // 0))'
+    _RH_HAS_OCI_REG='(((.manifest | fromjson?) // {}) | ((.distributions.oci.registry // .distributions.oci.source_acr // "") | length > 0) or (([.images[]? | select(type == "object") | (.image_ref // "") | select(contains("/"))] | length) > 0))'
     if [[ -n "$RELEASE_VERSION" ]]; then
       RH_SELECTED_JSON="$(jq -c --arg ver "$RELEASE_VERSION" '[.releases[] | select(.id == $ver and (.recalled_at // null) == null)] | last // empty' "$RH_EXPORT_TMP")"
     elif [[ -n "$RELEASE_CHANNEL" ]]; then
-      RH_SELECTED_JSON="$(jq -c --arg ch "$RELEASE_CHANNEL" "[.releases[] | select((.recalled_at // null) == null and ((.channels // []) | index(\$ch) != null))] | ${_RH_SEMVER_SORT} | last // empty" "$RH_EXPORT_TMP")"
+      if [[ "$BUILD_FROM_SOURCE" -eq 0 ]]; then
+        RH_SELECTED_JSON="$(jq -c --arg ch "$RELEASE_CHANNEL" "[.releases[] | select((.recalled_at // null) == null and ((.channels // []) | index(\$ch) != null) and ${_RH_HAS_OCI_REG})] | ${_RH_SEMVER_SORT} | last // empty" "$RH_EXPORT_TMP")"
+      fi
+      if [[ -z "${RH_SELECTED_JSON:-}" ]]; then
+        RH_SELECTED_JSON="$(jq -c --arg ch "$RELEASE_CHANNEL" "[.releases[] | select((.recalled_at // null) == null and ((.channels // []) | index(\$ch) != null))] | ${_RH_SEMVER_SORT} | last // empty" "$RH_EXPORT_TMP")"
+      fi
     else
-      RH_SELECTED_JSON="$(jq -c "[.releases[] | select((.recalled_at // null) == null)] | ${_RH_SEMVER_SORT} | last // empty" "$RH_EXPORT_TMP")"
+      if [[ "$BUILD_FROM_SOURCE" -eq 0 ]]; then
+        RH_SELECTED_JSON="$(jq -c "[.releases[] | select((.recalled_at // null) == null and ${_RH_HAS_OCI_REG})] | ${_RH_SEMVER_SORT} | last // empty" "$RH_EXPORT_TMP")"
+      fi
+      if [[ -z "${RH_SELECTED_JSON:-}" ]]; then
+        RH_SELECTED_JSON="$(jq -c "[.releases[] | select((.recalled_at // null) == null)] | ${_RH_SEMVER_SORT} | last // empty" "$RH_EXPORT_TMP")"
+      fi
     fi
     RH_LATEST_ID="$(printf '%s' "$RH_SELECTED_JSON" | jq -r '.id // empty' 2>/dev/null || true)"
     if [[ -z "$RH_LATEST_ID" ]]; then
@@ -3096,6 +3107,9 @@ if [[ -n "$RELEASE_HUB_URL" && -z "$VERIFIED_INSTALL_RELEASE" ]]; then
         IMAGE_TAG="$RH_LATEST_ID"
       fi
       echo "[deploy-console-azure] Resolved Release Hub prebuilt registry '${SOURCE_REGISTRY}' for release '${IMAGE_TAG}' (cross-subscription import mode)"
+    else
+      echo "ERROR: Release '${RH_LATEST_ID}' on ${RELEASE_HUB_URL} has no prebuilt OCI container registry (distributions.oci.registry) and cannot be installed without --build-from-source. Select a release with published container images (e.g. from the RELEASE channel) or publish images for '${RH_LATEST_ID}' first." >&2
+      exit 1
     fi
   fi
 fi
@@ -3122,7 +3136,11 @@ if [[ -n "$SOURCE_REGISTRY" ]]; then
       manifest_dg="$(printf '%s' "$RH_SELECTED_JSON" | jq -r --arg comp "$src_alt" '
         ((.manifest | fromjson?) // {}) as $m
         | (
-            ($m.images[]? | select(.component == $comp) | (.image_digest // .digest // empty))
+            (if ($m.images | type) == "array" then
+               ($m.images[]? | select(type == "object" and .component == $comp) | (.image_digest // .digest // empty))
+             elif ($m.images | type) == "object" then
+               ($m.images[$comp] | if type == "string" then . else (.image_digest // .digest // empty) end)
+             else empty end)
             // ($m.workloads[$comp] | if type == "string" then . else (.image_digest // .digest // empty) end)
             // ($m.components[$comp] | if type == "string" then . else (.image_digest // .digest // empty) end)
           ) // empty
@@ -3236,6 +3254,10 @@ if [[ -n "$SOURCE_REGISTRY" ]]; then
 fi
 
 if [[ "$SKIP_BUILD" != "1" ]]; then
+  if [[ ! -f "$ROOT/Cargo.toml" ]] || ! command -v cargo >/dev/null 2>&1; then
+    echo "ERROR: Source build requires a full FDAI repository checkout (Cargo.toml) and the Rust 'cargo' toolchain. Standalone fdai-hub installs must select a Release Hub version with published prebuilt OCI container images." >&2
+    exit 1
+  fi
   echo "[deploy-console-azure] Building Pure-Rust release binaries..."
   _CARGO_BUILD_ARGS=(
     -p fdai-console-v1 --bin fdai-console-v1

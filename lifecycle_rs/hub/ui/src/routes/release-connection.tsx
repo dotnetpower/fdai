@@ -24,6 +24,8 @@ export type ReleaseDetailSummary = {
   enabled_panel_count: number;
   component_digests: Record<string, string>;
   digest_verified: boolean;
+  source_registry?: string | null;
+  prebuilt_ready?: boolean;
 };
 
 export type ReleaseProvisionReceipt = {
