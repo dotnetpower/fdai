@@ -1,8 +1,8 @@
 ---
 title: 통제된 문서 형식 정책
 translation_of: document-ingestion-format-policy.md
-translation_source_sha: 806309c86f532a44664c2a21f2338a4f29aa72a7
-translation_revised: 2026-09-15
+translation_source_sha: 9fbe10d95e0dd2f62435a70ca82ac080fed5e91b
+translation_revised: 2026-12-24
 ---
 # 통제된 문서 형식 정책
 
@@ -40,8 +40,9 @@ Intelligence를 선택할 수 있습니다. 선택 사항을 저장하면 수정
 
 로컬 공급자는 Python 런타임 없이 Pure-Rust 격리 실행기와 고정된 `kor+eng` 언어 데이터의
 Tesseract를 사용합니다. 이미지 바이트 시그니처 검증, PDF 래스터화(`pdftoppm` 또는 Ghostscript
-`-dSAFER`), Tesseract TSV 파싱이 경과 시간, 페이지 수, 픽셀 수, 줄 수, 문자 수 및 출력 크기
-제한과 RAII 임시 디렉터리 정리 하에 실행됩니다. 런타임 언어 다운로드는 지원되지 않습니다.
+`-dSAFER`), Tesseract TSV 추출은 경과 시간, 페이지 수, 픽셀 수, 줄 수, 문자 수 및 출력 크기를
+제한한 자식 프로세스에서 실행하며, 임시 디렉터리는 RAII 방식으로 정리합니다. 런타임 언어
+다운로드는 지원하지 않습니다.
 
 공급자 준비 상태 검사는 한국어와 영어 언어 데이터가 모두 있는지 확인합니다. 데이터 누락, 파서
 오류, 시간 초과 및 출력 제한 위반은 문서 텍스트를 로그에 남기지 않고 공급자 사용 불가 결과를

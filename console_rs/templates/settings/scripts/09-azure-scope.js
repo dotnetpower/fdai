@@ -173,6 +173,11 @@
     }
   }
 
+  // Refused changes carry `reason`; sign-in and role refusals only carry `error`.
+  function refusalReason(data) {
+    return data && (data.reason || data.error);
+  }
+
   function reasonText(reason) {
     switch (reason) {
       case "azure_cli_unavailable":
@@ -191,6 +196,18 @@
       case "runtime_5432_write_guard":
       case "db_unconfigured":
         return t("상태 저장소 쓰기 보호로 저장되지 않았습니다.", "The state store write guard blocked the save.");
+      case "operator_authenticator_unconfigured":
+        return t("이 콘솔에 로그인 설정이 없어 변경하는 사람을 확인할 수 없습니다. 관리자에게 로그인 설정을 요청하세요.", "Sign-in is not set up on this console, so it cannot tell who is making the change. Ask an administrator to set up sign-in.");
+      case "authentication_required":
+      case "operator_authentication_required":
+      case "invalid_authorization_header":
+      case "invalid_operator_control_token":
+        return t("로그인을 확인하지 못했습니다. 다시 로그인한 뒤 시도하세요.", "Your sign-in could not be confirmed. Sign in again and retry.");
+      case "access_role_required":
+      case "insufficient_operator_role":
+        return t("승인자 또는 소유자 역할이 있어야 변경할 수 있습니다.", "Changing this needs the Approver or Owner role.");
+      case "cross_origin_mutation_denied":
+        return t("다른 주소에서 보낸 요청이라 거부되었습니다. 콘솔을 직접 열어 다시 시도하세요.", "The request came from another address and was refused. Open the console directly and retry.");
       default:
         return reason
           ? t("요청을 완료하지 못했습니다", "The request did not complete") + " (" + reason + ")"
@@ -474,7 +491,7 @@
       byId("slAzScopeOpenBtn")?.focus();
       return;
     }
-    const reason = data && data.reason;
+    const reason = refusalReason(data);
     const unsaved = result.ok && data && data.persisted === false;
     state.disconnect = {
       confirming: true,
@@ -1053,7 +1070,7 @@
     } else if (result.ok && data && data.validated === true) {
       state.result = { tone: "warn", done: true, text: () => t("선택은 검증되었지만 저장되지 않았습니다. 이 환경에서는 설정 쓰기가 비활성화되어 있습니다.", "The selection is valid but was not saved. Settings writes are disabled in this environment.") };
     } else {
-      const reason = data && data.reason;
+      const reason = refusalReason(data);
       state.result = { tone: "error", done: false, text: () => t("저장하지 못했습니다.", "Not saved.") + " " + reasonText(reason) };
     }
     announce(resultText());

@@ -11,7 +11,7 @@ and resumable work while the roadmap owner remains focused on normative design.
 |------|-------|----------|-------|
 | Historical standard-set decisions R1, R2, R3, R6, and R7 | not-applicable | [Current reconciliation](../../roadmap/fork-and-sequencing/implementation-plan.md#current-implementation-reconciliation) and linked owner documents | These proposals were not adopted and don't define current runtime behavior. |
 | Historical R4 shared projection proposal | not-applicable | [`projection.py`](../../../crates/ports/fdai-ports/src/migrated/providers/projection.rs), [Assurance Twin](../../roadmap/operations/assurance-twin.md), [Deployment Preflight](../../roadmap/deployment/deployment-preflight.md) | A shared protocol exists, but the two consumers retain different current abstractions. Their owner documents track implementation. |
-| M1.2 starter probe compatibility set | implemented | [`test_probe_catalog.py`](../../../_archive/python/services/core-control-plane/tests/rule_catalog/test_probe_catalog.py), [`rule-catalog/probes/`](../../../rule-catalog/probes) | The focused test enforces exact bidirectional parity between the four identifiers below and the shipped catalog. |
+| M1.2 starter probe compatibility set | implemented | [`test_probe_catalog.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/rule_catalog/test_probe_catalog.py), [`rule-catalog/probes/`](../../../rule-catalog/probes) | The focused test enforces exact bidirectional parity between the four identifiers below and the shipped catalog. |
 
 ### Implementation history
 

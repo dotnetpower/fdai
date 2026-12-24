@@ -141,7 +141,11 @@ for the platform, bootstrap, and scenario-lab roots. Its path-scoped `terraform-
 runs Trivy and Checkov only when infrastructure or its CI controls change. The scanners use no
 repository-wide finding baseline. An intentional exception stays beside its exact resource and
 names the production gate, implemented control, provider limitation, or managed-service constraint.
-[`infra-drift.yml`](../../../.github/workflows/infra-drift.yml) runs scheduled
+
+> **Status:** `infra-drift.yml` and `infra-drift-reconcile.yml` were removed on 2026-12-08, so no
+> scheduled drift check runs today. The following describes those earlier workflows.
+
+[`infra-drift.yml`](https://github.com/dotnetpower/fdai/blob/2799a7cb7dbc4146ba5ed5d7ebc3d1eb2290adeb/.github/workflows/infra-drift.yml) runs scheduled
 `plan -detailed-exitcode` on the runner for the legacy, five independent-service, and bootstrap
 state roots. It fails closed on a missing, unreadable, or changed root, so green covers all seven.
 As deployment does, the Operator Service plan binds the platform-owned Cost pseudonym key that it
@@ -156,7 +160,7 @@ window never changes server configuration, and a server that can't reach Ready f
 with an explicit reason. The Cost Governance observation export opens the same window, and both
 jobs share one concurrency group so neither stops the server under the other.
 Accepting reviewed out-of-band changes uses the separate
-[`infra-drift-reconcile.yml`](../../../.github/workflows/infra-drift-reconcile.yml) workflow. A
+[`infra-drift-reconcile.yml`](https://github.com/dotnetpower/fdai/blob/2799a7cb7dbc4146ba5ed5d7ebc3d1eb2290adeb/.github/workflows/infra-drift-reconcile.yml) workflow. A
 preview run recomputes every root's refresh-only plan and publishes one digest that binds each
 changed address, attribute path, move, and output by value hash; values never appear in the log.
 An apply run in the protected `drift-reconcile` environment recomputes the same plans, applies the

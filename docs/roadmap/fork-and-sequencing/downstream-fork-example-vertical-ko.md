@@ -1,7 +1,7 @@
 ---
 title: Fork Example Vertical - 새 비즈니스 오브젝트 end-to-end
 translation_of: downstream-fork-example-vertical.md
-translation_source_sha: 62e4bf8eec1e03aa60c00731c8245e111c48b192
+translation_source_sha: 5bf43e3a1655dca1dee44c1ff2c0558203bdcc69
 translation_revised: 2026-11-30
 ---
 
@@ -30,7 +30,7 @@ incident-postmortem 작업 흐름.
 결정을 가진 제안 흐름). **최소 작동 shipped 예제**는 더 작고
 single-shot: 오퍼레이터가 이름으로 요청하는 on-demand `resource-group`
 **변경 요약**. 전체 아티팩트 세트가 이미 업스트림 트리에 있고
-[`services/core-control-plane/tests/verticals/test_change_summary_example.py`](../../../_archive/python/services/core-control-plane/tests/verticals/test_change_summary_example.py)
+[`services/core-control-plane/tests/verticals/test_change_summary_example.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/verticals/test_change_summary_example.py)
 가 검증:
 
 | 조각 | 위치 |

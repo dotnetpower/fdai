@@ -128,12 +128,12 @@ meaningful causal investigation. GPU telemetry alone yields hypotheses, not root
 
 | File | Responsibility |
 |------|----------------|
-| [models.py](../../_archive/python/eval/gpu_monitoring/models.py) | Strict sample validation, neutral logical identity and bounded policy |
-| [providers.py](../../_archive/python/eval/gpu_monitoring/providers.py) | Already aligned metric snapshots; percent, MiB and Celsius units |
-| [pipeline.py](../../_archive/python/eval/gpu_monitoring/pipeline.py) | Window detection, evidence/policy digests and replay-stable FDAI Events |
-| [reporting.py](../../_archive/python/eval/gpu_monitoring/reporting.py) | Alert-shaped advisory report and later-observation comparison |
-| [demo.py](../../_archive/python/eval/gpu_monitoring/demo.py) | 54 synthetic scenarios and JSON evidence output |
-| [tests/test_pipeline.py](../../_archive/python/eval/gpu_monitoring/tests/test_pipeline.py) | Threshold, input, replay, publication and follow-up checks |
+| [models.py](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/eval/gpu_monitoring/models.py) | Strict sample validation, neutral logical identity and bounded policy |
+| [providers.py](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/eval/gpu_monitoring/providers.py) | Already aligned metric snapshots; percent, MiB and Celsius units |
+| [pipeline.py](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/eval/gpu_monitoring/pipeline.py) | Window detection, evidence/policy digests and replay-stable FDAI Events |
+| [reporting.py](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/eval/gpu_monitoring/reporting.py) | Alert-shaped advisory report and later-observation comparison |
+| [demo.py](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/eval/gpu_monitoring/demo.py) | 54 synthetic scenarios and JSON evidence output |
+| [tests/test_pipeline.py](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/eval/gpu_monitoring/tests/test_pipeline.py) | Threshold, input, replay, publication and follow-up checks |
 
 The normalizer is not a raw Prometheus query-response parser or a Datadog webhook parser.
 It accepts points already aligned by time, GPU and logical resource, with confirmed units.

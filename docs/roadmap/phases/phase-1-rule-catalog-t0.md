@@ -115,7 +115,7 @@ package boundary and requires explicit package composition for cost replay.
   Every terminal outcome (`DEDUPED` / `ABSTAINED_ROUTING` / `ABSTAINED_T0` / `EXECUTED`
   / `ABSTAINED_ACTION_BUILD`) writes an append-only audit record; the shipped rules +
   Rego + IaC templates fire end-to-end in
-  [`services/core-control-plane/tests/pipeline/test_control_loop_e2e.py`](../../../_archive/python/services/core-control-plane/tests/pipeline/test_control_loop_e2e.py)
+  [`services/core-control-plane/tests/pipeline/test_control_loop_e2e.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/pipeline/test_control_loop_e2e.py)
   under real OPA (skipped gracefully when `opa` is absent).
 - **Out-of-band change detection** for console/manual changes, with an explicit
   false-positive-suppression strategy.
@@ -145,13 +145,13 @@ package boundary and requires explicit package composition for cost replay.
   production Operator API serves only the active last-known-good generation.
 - **Fixtures and a regression suite** covering the initial rule set and the detection paths.
 - **Frozen scenario replay harness** -
-  [`services/core-control-plane/tests/scenarios/test_v2026_07_replay.py`](../../../_archive/python/services/core-control-plane/tests/scenarios/test_v2026_07_replay.py)
+  [`services/core-control-plane/tests/scenarios/test_v2026_07_replay.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/scenarios/test_v2026_07_replay.py)
   parametrizes every scenario under
-  [`services/core-control-plane/tests/scenarios/v2026.07/`](../../../_archive/python/services/core-control-plane/tests/scenarios/v2026.07) through
+  [`services/core-control-plane/tests/scenarios/v2026.07/`](https://github.com/dotnetpower/fdai/tree/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/scenarios/v2026.07) through
   the real `ControlLoop.process(...)` using the shipped catalog + Rego +
   IaC templates. Each frozen scenario is either paired with a
   concrete-payload overlay under
-  [`services/core-control-plane/tests/scenarios/enrichment/v2026.07/`](../../../_archive/python/services/core-control-plane/tests/scenarios/enrichment/v2026.07)
+  [`services/core-control-plane/tests/scenarios/enrichment/v2026.07/`](https://github.com/dotnetpower/fdai/tree/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/scenarios/enrichment/v2026.07)
   (P1-replayable) or marked `xfail` with an in-code reason (T1/T2 or
   risk-gate not wired yet). A guard test ensures no scenario is silently
   skipped without an explicit reason.

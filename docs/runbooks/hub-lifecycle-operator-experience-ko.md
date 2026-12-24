@@ -1,7 +1,7 @@
 ---
 title: Hub 운영 경험 개선 사항
 translation_of: hub-lifecycle-operator-experience.md
-translation_source_sha: b73459ddf4094fd935d3a09deb9084a980858807
+translation_source_sha: 47d383f9c4850dc51cdd36e3c1403cc3fd519206
 translation_revised: 2026-11-30
 ---
 # Hub 운영 경험 개선 사항
@@ -129,13 +129,13 @@ TLS나 인증을 끄거나, 모든 출발지 IP를 허용하거나, 관리자·G
 
 현재 상호작용 공백을 확인할 소스는 다음과 같습니다.
 
-- [공통 Hub 인증](../../lifecycle/hub/ui/src/auth.ts): 조용한 token 획득과 일반적인 실패
+- [공통 Hub 인증](../../lifecycle_rs/hub/ui/src/auth.ts): 조용한 token 획득과 일반적인 실패
   표시를 사용합니다. 복구 설계 공백을 보여 주지만 모든 데이터 조회 실패의 원인을 입증하지는 않습니다.
-- [데이터 조회 경계](../../lifecycle/hub/ui/src/components/async-boundary.tsx):
+- [데이터 조회 경계](../../lifecycle_rs/hub/ui/src/components/async-boundary.tsx):
   하나의 일반적인 제목과 재시도 동작을 사용합니다.
-- [설치 상세](../../lifecycle/hub/ui/src/routes/installation.tsx):
+- [설치 상세](../../lifecycle_rs/hub/ui/src/routes/installation.tsx):
   제약, Entity, 일정과 앱 패널이 나뉘며 Configuration은 아직 사용할 수 없습니다.
-- [탐색 메뉴](../../lifecycle/hub/ui/src/components/nav.tsx): 예정된 기능 일부가 아직 동작하지 않습니다.
+- [탐색 메뉴](../../lifecycle_rs/hub/ui/src/components/nav.tsx): 예정된 기능 일부가 아직 동작하지 않습니다.
 - [운영 안내](hub-lifecycle-operator-guide-ko.md): 준비, 입력 전송과 유한 Agent 일정은
   하나의 정식 설치기로 묶여 있지 않습니다.
 

@@ -139,7 +139,7 @@ Field rules the loader enforces:
 > rejected at construction rather than silently skipped. See
 > [`runner.py`](../../../crates/core/fdai-domain-core/src/migrated/runbook/runner.rs)
 > and
-> [`test_runbook_runner.py`](../../../_archive/python/services/core-control-plane/tests/core/runbook/test_runbook_runner.py).
+> [`test_runbook_runner.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/core/runbook/test_runbook_runner.py).
 
 ### 2.2 Definitions, ownership, and bindings
 

@@ -465,6 +465,8 @@ if [[ "$SKIP_BUILD" -eq 0 ]]; then
     trivy_db_args=()
     # Fail closed on any fixable MEDIUM/HIGH/CRITICAL vulnerability or secret while ignoring
     # upstream OS will_not_fix/fix_deferred entries (for example Debian bookworm-slim).
+    # The in-memory scan cache lets the parallel scans below run together: the default file
+    # cache is locked by one process, and the others fail with a timeout.
     scan_image() {
       local img="$1"
       shift
@@ -472,6 +474,7 @@ if [[ "$SKIP_BUILD" -eq 0 ]]; then
       trivy image --exit-code 1 --severity MEDIUM,HIGH,CRITICAL \
         --ignore-unfixed \
         --skip-version-check \
+        --cache-backend memory \
         "${trivy_db_args[@]}" \
         "$@" \
         --ignorefile "$ROOT/.trivyignore.yaml" \

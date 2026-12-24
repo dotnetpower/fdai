@@ -132,7 +132,7 @@ env is projected from a `containerapp.secrets` or Key Vault CSI secret reference
 - [`services_rs/operator-service/src/main.rs`](../../../services_rs/operator-service/src/main.rs) - Axum binary entrypoint and live server wiring.
 - [`services_rs/operator-service/src/lib.rs`](../../../services_rs/operator-service/src/lib.rs) - service router assembly, migrated handler bindings, and health/metrics surface.
 - [`services_rs/operator-service/src/subscription_shield_projection.rs`](../../../services_rs/operator-service/src/subscription_shield_projection.rs) - read-only subscription security projection.
-- [`crates/adapters/fdai-http-runtime/src/axum_server.rs`](../../../crates/adapters/fdai-http-runtime/src/axum_server.rs) and [`auth.rs`](../../../crates/adapters/fdai-http-runtime/src/auth.rs) - validated Axum server lifecycle, CORS policy, Entra JWT auth, and SSE streaming.
+- [`crates/adapters/fdai-http-runtime/src/axum_server/`](../../../crates/adapters/fdai-http-runtime/src/axum_server/) and [`auth.rs`](../../../crates/adapters/fdai-http-runtime/src/auth.rs) - validated Axum server lifecycle, CORS policy, Entra JWT auth, and SSE streaming.
 - [`crates/adapters/fdai-adapter-postgres/src/lib.rs`](../../../crates/adapters/fdai-adapter-postgres/src/lib.rs) - real async PostgreSQL driver with TLS (`tokio-rustls`) and timeouts.
 - [`crates/adapters/fdai-adapter-kafka/src/lib.rs`](../../../crates/adapters/fdai-adapter-kafka/src/lib.rs) - real async Kafka wire-protocol transport for live stage/agent relays.
 - [`services_rs/operator-service/src/migrated/`](../../../services_rs/operator-service/src/migrated/) - migrated operator route families, streaming frames, and projection handlers.

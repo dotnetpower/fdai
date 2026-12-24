@@ -2,8 +2,8 @@
 title: 배포 빠른 시작
 description: 서명된 Release Hub 이미지, 명시적 소스 빌드 또는 서명된 오프라인 패키지로 FDAI를 배포합니다.
 translation_of: deploy-quickstart.md
-translation_source_sha: a46933547a227063a1901089897382e3221849d3
-translation_revised: 2026-11-30
+translation_source_sha: a2a5e2b8e25dab3bbb0516b3bfab6c5aa4179cf4
+translation_revised: 2026-12-24
 ---
 
 # 배포 빠른 시작
@@ -148,7 +148,7 @@ fdaictl provision azure --help
 | `fdaictl: command not found` | `$HOME/.cargo/bin/fdaictl` 존재를 확인하고 셸 프로파일에 `export PATH="$HOME/.cargo/bin:$PATH"`를 추가합니다. |
 | 다른 `fdaictl`이 선택됨 | `type -a fdaictl`을 확인합니다. `--force`로 무조건 덮어쓰지 말고 충돌한 실행 파일을 먼저 확인합니다. |
 | 복제본의 변경이 반영되지 않음 | 설치된 바이너리는 특정 시점의 복사본입니다. 갱신한 저장소 루트에서 `cargo install --path tools_rs/fdai-deployment-cli --bin fdaictl --locked --force`를 다시 실행합니다. |
-| 인자 없는 `fdaictl`이 여전히 필수 명령 오류를 표시함 | 선택된 설치본이 이전 버전입니다. `command -v fdaictl`을 확인하고 갱신한 복제본에서 위 Cargo 잠금 설치 명령으로 다시 설치합니다. |
+| 인자 없는 `fdaictl`이 여전히 필수 명령 오류를 표시함 | 선택된 설치본이 Pure-Rust CLI 이전 버전입니다. `command -v fdaictl`을 확인하고 갱신한 복제본에서 위 Cargo 잠금 설치 명령으로 다시 설치합니다. |
 
 로컬 CLI를 개발할 때는 저장소 루트에서 `cargo run --locked -p fdai-deployment-cli -- ...`를
 직접 실행하면 재설치 없이 소스 변경이 바로 반영됩니다. 일반 사용자는 위의 특정 시점 설치 또는

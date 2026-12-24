@@ -60,7 +60,7 @@ the defects bulk substitution introduces, load the
 
 - **Any edit to `foo.md` MUST update `foo-ko.md` in the same PR**, and
   vice versa. Adding a new user-facing `foo.md` MUST add `foo-ko.md`.
-- CI enforces this via [`scripts/quality/localization/check-translations.sh`](../../../_archive/python/scripts/quality/localization/check-translations.sh):
+- CI enforces this via [`scripts/quality/localization/check-translations.sh`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/quality/localization/check-translations.sh):
   compares `git hash-object foo.md` against the `translation_source_sha`
   recorded in `foo-ko.md`.
 - After updating and semantically reviewing each changed Korean translation against its source,
@@ -147,7 +147,7 @@ and cross-fork search - localize the labels around it, not the record itself.
 ## Punctuation and Formats
 
 - **ASCII punctuation only** (blocked by
-  [`scripts/quality/repository/check-punctuation.sh`](../../../_archive/python/scripts/quality/repository/check-punctuation.sh)):
+  [`scripts/quality/repository/check-punctuation.sh`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/quality/repository/check-punctuation.sh)):
   `-`, `"`, `'`, `...`. No em-dash / en-dash / smart quotes /
   ellipsis character / no-break space. This applies inside `-ko.md`
   and inside `.ko.json` too.

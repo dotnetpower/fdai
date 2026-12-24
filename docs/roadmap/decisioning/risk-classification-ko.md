@@ -1,8 +1,8 @@
 ---
 title: 위험 분류 (자동 실행 vs 사람 승인 vs 차단)
 translation_of: risk-classification.md
-translation_source_sha: a9470265bffee5edd1c919168c9cb42f09766399
-translation_revised: 2026-11-30
+translation_source_sha: 6a614de451e5bf6e0de8cac6a5f1c366b1072eae
+translation_revised: 2026-12-24
 ---
 
 # 위험 분류 (자동 실행 vs 사람 승인 vs 차단)

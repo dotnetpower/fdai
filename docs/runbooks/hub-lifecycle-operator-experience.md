@@ -130,14 +130,14 @@ or treating a healthy Pod as proof of operational success.
 
 Source references for the current interaction gaps:
 
-- [Shared Hub authentication](../../lifecycle/hub/ui/src/auth.ts): silent token acquisition and
+- [Shared Hub authentication](../../lifecycle_rs/hub/ui/src/auth.ts): silent token acquisition and
   generic failure presentation. This identifies a recovery-design gap; it does not establish
   the cause of every observed data-loading failure.
-- [Data-loading boundary](../../lifecycle/hub/ui/src/components/async-boundary.tsx):
+- [Data-loading boundary](../../lifecycle_rs/hub/ui/src/components/async-boundary.tsx):
   one generic title and retry action.
-- [Installation detail](../../lifecycle/hub/ui/src/routes/installation.tsx):
+- [Installation detail](../../lifecycle_rs/hub/ui/src/routes/installation.tsx):
   separate constraint, Entity, schedule and application panels; Configuration remains unavailable.
-- [Navigation](../../lifecycle/hub/ui/src/components/nav.tsx): planned surfaces are still inert.
+- [Navigation](../../lifecycle_rs/hub/ui/src/components/nav.tsx): planned surfaces are still inert.
 - [Operator guide](hub-lifecycle-operator-guide.md): setup, input transport and finite Agent
   scheduling are not a single shipped installer.
 

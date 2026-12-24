@@ -75,7 +75,10 @@ Resource Manager access token.
 
 ## Deployment flow
 
-Run [.github/workflows/sre-demo-lab.yml](../../.github/workflows/sre-demo-lab.yml) from an exact
+> **Status:** `sre-demo-lab.yml` was removed on 2026-12-08, so the steps below can't be run from
+> GitHub Actions today. They describe the earlier workflow.
+
+Run [.github/workflows/sre-demo-lab.yml](https://github.com/dotnetpower/fdai/blob/2799a7cb7dbc4146ba5ed5d7ebc3d1eb2290adeb/.github/workflows/sre-demo-lab.yml) from an exact
 commit already present on protected `main`:
 
 1. Run `action=plan` and review the resource counts and any quota or policy failures. A failed plan

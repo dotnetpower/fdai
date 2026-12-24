@@ -1,8 +1,8 @@
 ---
 title: 외부 공격표면 관리(EASM) 통합 아키텍처
 translation_of: external-attack-surface-management.md
-translation_source_sha: f57a392a180a80ab90f3be7f35e02923982f3ccc
-translation_revised: 2026-12-15
+translation_source_sha: 81a8b9963ae284fe1b875a1e42e13876f07cec1b
+translation_revised: 2026-12-24
 ---
 
 # 외부 공격표면 관리(EASM) 통합 아키텍처

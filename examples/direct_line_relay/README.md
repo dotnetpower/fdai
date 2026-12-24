@@ -7,6 +7,10 @@ provisioning a Bot Framework or Terraform environment.
 > **Scope:** This relay is a loopback-only validation tool. It is not a production channel, an A1
 > approval surface, or an A3 conversation adapter.
 
+> **Status:** [`direct_line_relay.py`](https://github.com/dotnetpower/fdai/blob/92f450e5a9aa276093335c798f5a5079013e84ec/examples/direct_line_relay/direct_line_relay.py) and its
+> [integration check](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/tests/integration/notifications/test_direct_line_relay.py) were removed
+> in the Rust cutover, so the commands below can't be run today.
+
 ## What the example verifies
 
 The relay accepts the same bounded, read-only activity that the FDAI Direct Line adapter sends. It

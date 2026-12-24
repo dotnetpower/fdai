@@ -1,7 +1,7 @@
 ---
 title: Downstream Fork 가이드
 translation_of: downstream-fork-guide.md
-translation_source_sha: fcf10505325f0fb78909b141737ef1d5a59f3620
+translation_source_sha: 8d1e0ec90c2ea8786527d0218999905fe3c63665
 translation_revised: 2026-11-30
 ---
 
@@ -307,7 +307,7 @@ incident-postmortem 작업 흐름)을 추가하는 포크에는
 생성기. 6개 파일 (ObjectType `ChangeSummary`, LinkType `summarizes`,
 ActionType `ops.publish-change-summary`, 룰 `ops.change-summary`, Rego,
 Markdown 템플릿)과 1개 테스트 파일
-([`services/core-control-plane/tests/verticals/test_change_summary_example.py`](../../../_archive/python/services/core-control-plane/tests/verticals/test_change_summary_example.py))
+([`services/core-control-plane/tests/verticals/test_change_summary_example.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/verticals/test_change_summary_example.py))
 이 최소 작동 scaffold를 구성. 포크는 6개 파일을 복사해 자기 비즈니스
 오브젝트로 이름 변경 하면 수명 주기 추가 전에 이미 green 기준선. 위 walkthrough는
 작업 흐름이 검토자와 multi-step 승인을 필요로 할 때 그 위에 무엇이 자라는지

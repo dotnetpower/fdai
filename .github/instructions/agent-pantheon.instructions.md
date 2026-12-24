@@ -65,14 +65,14 @@ This is the G-7 layout from tracker #14 and it is enforced by
 ## 2. Role, ownership, and topic table (authoritative for edits)
 
 > **Machine-readable source of truth**: `PANTHEON_SPECS` in
-> [`services/core-control-plane/src/fdai/agents/_framework/pantheon.py`](../../services/core-control-plane/src/fdai/agents/_framework/pantheon.py).
+> [`services/core-control-plane/src/fdai/agents/_framework/pantheon.py`](https://github.com/dotnetpower/fdai/blob/92f450e5a9aa276093335c798f5a5079013e84ec/services/core-control-plane/src/fdai/agents/_framework/pantheon.py).
 > Each `AgentSpec` there carries `name`, `layer`, `reports_to`, `owns`,
 > `executes`, `initiates`, `subscribes`, `question_domains`, multilingual `conversation`, and
 > `owns_code_paths`. The tables in this file and in
 > [`docs/roadmap/agents/agent-pantheon.md`](../../docs/roadmap/agents/agent-pantheon.md)
 > paraphrase that data for human readers. If they disagree, the code
 > and documents are inconsistent; neither overrides the Constitution. A regression test
-> ([`services/core-control-plane/tests/agents/test_pantheon_doc_parity.py`](../../services/core-control-plane/tests/agents/test_pantheon_doc_parity.py))
+> ([`services/core-control-plane/tests/agents/test_pantheon_doc_parity.py`](https://github.com/dotnetpower/fdai/blob/92f450e5a9aa276093335c798f5a5079013e84ec/services/core-control-plane/tests/agents/test_pantheon_doc_parity.py))
 > catches the drift on the 15 agent names.
 
 Layer: `domain` (specialist) | `pipeline` (sensing/judgment/operations/interface)

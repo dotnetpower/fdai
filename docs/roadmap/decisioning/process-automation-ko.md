@@ -1,7 +1,7 @@
 ---
 title: 프로세스 자동화(Process Automation)
 translation_of: process-automation.md
-translation_source_sha: a3f0eaf6e06501216c4bab8ca3955883f3b7f72a
+translation_source_sha: 209b883b8c28647b4f0c8bfe8d3811b8800f17f3
 translation_revised: 2026-11-30
 ---
 # 프로세스 자동화(프로세스 자동화)
@@ -134,7 +134,7 @@ anti_scope: >-                          # 선택적; 워크플로가 의도적�
 > 재정의가 드러나도록 합니다. 자기 참조, 역방향, 연쇄 대체는 조용히 건너뛰는 대신
 > 구성 시점에 거부됩니다.
 > [`runner.py`](../../../crates/core/fdai-domain-core/src/migrated/runbook/runner.rs) 와
-> [`test_runbook_runner.py`](../../../_archive/python/services/core-control-plane/tests/core/runbook/test_runbook_runner.py)
+> [`test_runbook_runner.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/core/runbook/test_runbook_runner.py)
 > 를 보세요.
 
 ### 2.2 정의, 소유권, 연결

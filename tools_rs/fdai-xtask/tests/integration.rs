@@ -426,3 +426,18 @@ fn broker_group_selector_identifies_only_empty_dead_pid_groups() {
         )])
     );
 }
+
+#[test]
+fn primary_checkout_guard_blocks_unsafe_git_and_allows_worktrees() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let output = std::process::Command::new("bash")
+        .arg(root.join("scripts/agent/tests/test-guard-primary-checkout.sh"))
+        .output()
+        .expect("bash must be available");
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

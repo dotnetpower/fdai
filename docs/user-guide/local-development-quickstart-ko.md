@@ -2,8 +2,8 @@
 title: 로컬 개발 빠른 시작
 description: 저장소를 복제한 뒤 FDAI 콘솔 웹, Release Hub, 9개 Pure-Rust 로컬 스택 및 선택적 Docker 데이터 스택을 실행하는 방법을 알아봅니다.
 translation_of: local-development-quickstart.md
-translation_source_sha: 00acc11da90fd757a93b28966fd97cb8222e3bd1
-translation_revised: 2026-11-30
+translation_source_sha: 6c70b81fe064d514cde0f846295a34672c15a73f
+translation_revised: 2026-12-24
 ---
 
 # 로컬 개발 빠른 시작
@@ -50,6 +50,9 @@ Python 없이도 루프백에서 정상적으로 시작됩니다. PostgreSQL이�
    make hooks-install
    ```
 
+   후크를 설치한 뒤에는 연결된 worktree에서 커밋합니다. 이 복제본이 유일한 체크아웃이라면
+   `git config fdai.allowPrimaryCommit true`를 실행해 여기서도 커밋할 수 있습니다.
+
 새로 복제한 저장소에서는 기본적으로 `cargo ... --locked`를 사용하므로 Cargo가 `Cargo.lock`에
 고정된 정확한 크레이트 버전을 최초 1회 다운로드한 뒤 이후 실행에서는 로컬 캐시를 재사용합니다.
 Cargo 캐시가 이미 채워진 오프라인 환경에서는 `make` 실행 시 `CARGO_FLAGS="--locked --offline"`을
@@ -71,7 +74,7 @@ docker info
 ### 선택 사항: SPA 소스 편집용 Node.js 22+
 
 사전 빌드된 Release Hub UI(`lifecycle_rs/release-hub/ui/dist`)와 Lifecycle Hub UI
-(`lifecycle_rs/hub/ui/dist`)는 저장소에 함께 추적되며, Console v1(`console_rs/`)는 HTML
+(`lifecycle_rs/hub/ui/dist`)는 저장소에 함께 추적되며, Console v1(`console_rs/`)은 HTML
 템플릿과 정적 에셋을 Rust 바이너리에서 직접 제공합니다. Node.js 22 이상은 `console/`,
 `lifecycle_rs/release-hub/ui/`, `lifecycle_rs/hub/ui/`의 TypeScript 또는 Preact UI 소스를
 수정할 때만 설치하세요.
@@ -102,10 +105,10 @@ curl -sS http://127.0.0.1:5290/api/v1/meta
 - **사용자 지정 호스트/포트**: `--host` / `--port` 인수를 전달하거나 `FDAI_CONSOLE_V1_HOST`,
   `FDAI_CONSOLE_V1_PORT` 환경 변수를 설정합니다.
 - **실시간 로컬 PostgreSQL 연결**: `make dev-up`으로 Docker를 시작한 뒤 `FDAI_DATABASE_URL`을
-  내보내거나 `.fdai/local-runtime.env`의 루프백 `FDAI_DATABASE_URL`을 `fdai-console-v1`가
+  내보내거나 `.fdai/local-runtime.env`의 루프백 `FDAI_DATABASE_URL`을 `fdai-console-v1`이
   자동으로 읽도록 합니다. 로컬 루프백 쓰기 엔드포인트를 명시적으로 허용할 때만
   `FDAI_CONSOLE_V1_ALLOW_DB_WRITES=1`을 설정하세요.
-- **Operator API 업스트림 프록시**: `fdai-console-v1`는 운영자 경로를 `FDAI_OPERATOR_URL`
+- **Operator API 업스트림 프록시**: `fdai-console-v1`은 운영자 경로를 `FDAI_OPERATOR_URL`
   (기본값 `http://127.0.0.1:8010`)로 프록시합니다.
 
 ## Release Hub 실행 (`http://127.0.0.1:8022`)
@@ -292,5 +295,5 @@ Azure 조회를 활성화해도 로컬 서비스는 루프백 PostgreSQL(`127.0.
 | Entra 등록 및 App Role | [Entra 앱 등록](../runbooks/entra-app-registration-ko.md) |
 | 선택적 비공개 엔드포인트 VPN 접근 | [격리된 개발 접근](../../tools/dev-access/README.md) |
 | Azure 구독 배포 | [배포 빠른 시작](deploy-quickstart-ko.md) |
-| Pure-Rust 콘솔 Azure 호스팅 5종 비교(ACA, App Service Sidecar, VM, ACI) | [Azure에 FDAI 관리 콘솔 배포](azure-console-deployment-ko.md) |
+| Pure-Rust 콘솔 Azure 호스팅 비교(ACA, App Service Sidecar, VM, ACI) | [Azure에 FDAI 관리 콘솔 배포](azure-console-deployment-ko.md) |
 | 기여 및 검증 작업 흐름 | [기여](../../CONTRIBUTING.md) |
