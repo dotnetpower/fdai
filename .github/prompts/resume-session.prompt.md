@@ -45,8 +45,9 @@ prompt into another session or send a second "continue" message.
 - Treat the automatic handover as local evidence, not authority to skip focused
   checks or centralized validation.
 - Do not push. Push is always a maintainer decision.
-- Work directly on `main` unless real concurrent writing requires isolation. Never create a branch
-  merely to resume a session.
+- Continue in the worktree and branch that already hold the recovered task. If there is none, create
+  one before the first edit, as defined in
+  [Parallel Sessions and Git](../copilot-instructions.md#parallel-sessions-and-git-must).
 - When a commit is explicitly required, commit only task-owned paths with an explicit pathspec;
    never stash or stage unrelated work.
 - Keep every summary customer-agnostic. Redact tenant, subscription, customer, endpoint, and

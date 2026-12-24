@@ -2,7 +2,7 @@
 title: 로컬 개발 빠른 시작
 description: 저장소를 복제한 뒤 FDAI 콘솔 웹, Release Hub, 9개 Pure-Rust 로컬 스택 및 선택적 Docker 데이터 스택을 실행하는 방법을 알아봅니다.
 translation_of: local-development-quickstart.md
-translation_source_sha: 808ea64c3920240355420858f7f846a1c7ea39be
+translation_source_sha: 6c70b81fe064d514cde0f846295a34672c15a73f
 translation_revised: 2026-12-24
 ---
 
@@ -49,6 +49,9 @@ Python 없이도 루프백에서 정상적으로 시작됩니다. PostgreSQL이�
    ```bash
    make hooks-install
    ```
+
+   후크를 설치한 뒤에는 연결된 worktree에서 커밋합니다. 이 복제본이 유일한 체크아웃이라면
+   `git config fdai.allowPrimaryCommit true`를 실행해 여기서도 커밋할 수 있습니다.
 
 새로 복제한 저장소에서는 기본적으로 `cargo ... --locked`를 사용하므로 Cargo가 `Cargo.lock`에
 고정된 정확한 크레이트 버전을 최초 1회 다운로드한 뒤 이후 실행에서는 로컬 캐시를 재사용합니다.

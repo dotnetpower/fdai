@@ -92,7 +92,7 @@ unknown, no-op, denial, rollback, or human-review outcome with an audit record.
    stop earlier. Push, pull request, merge, and remote cleanup require explicit delivery
    authorization; use the `pr-delivery` skill when that authorization is given. Every agent-authored
    commit MUST originate in the local checkout. After focused validation and diff review, commit only task-owned
-   paths from the active checkout with `git commit -m "<message>" -- <task-owned paths>`; stage new
+   paths from the task worktree with `git commit -m "<message>" -- <task-owned paths>`; stage new
    task-owned files first when needed. Preserve unrelated index and worktree changes, never bypass
    hooks, and do not rerun successful checks unless relevant inputs changed. The commit hook is the
    deterministic preflight; its documentation-coupled gates only advise, and pre-push and CI enforce
@@ -125,10 +125,9 @@ unknown, no-op, denial, rollback, or human-review outcome with an audit record.
    or repeated approval. This includes Azure create, update, and delete operations; destructive or
    irreversible tests; Chaos; and ActionType or Workflow promotion, demotion, and rollback. The
    authorization ends on target, source, scope, effect, or plan drift and grants no authority outside
-   the exact dedicated test scope. Work directly on `main` by default; do not forcibly create a Git
-   worktree or task branch unless explicitly requested (for example, isolated PR delivery or
-   explicit multi-branch separation). Only superseded PR runs may be cancelled. A release or deployment
-   candidate does not wait on CI; unrelated reviewed changes need not wait for any optional
+   the exact dedicated test scope. Isolate every change as defined in
+   [Parallel Sessions and Git](#parallel-sessions-and-git-must). Only superseded PR runs may be
+   cancelled. A release or deployment candidate does not wait on CI; unrelated reviewed changes need not wait for any optional
    workflow on an earlier `main` revision. A session waiting on external evidence is blocked or idle, not
    active WIP. Report local implementation, publication, and deployment completion separately.
    Do not poll or rerun remote work to test an edit. The only
@@ -144,6 +143,33 @@ unknown, no-op, denial, rollback, or human-review outcome with an audit record.
    network, Azure, or model validation requires an explicit request. An unexpected `T2` fallback,
    HTTP `429`/`503`, provider timeout, or deadline expiry ends that attempt; capture bounded evidence
    and do not retry the same live request without a new hypothesis or explicit request.
+
+## Parallel Sessions and Git (MUST)
+
+Several sessions work on this repository at once. Each change has one session, one linked worktree,
+one branch, and one pull request.
+
+- **Start:** before the first edit, run `git fetch origin`, then
+  `git worktree add --no-track -b <type>/<topic> .claude/worktrees/<topic> origin/main`.
+  This needs no separate approval. Read-only work needs no worktree.
+- **Primary checkout:** it follows `main` and builds and runs the local services. Update it only with
+  `git pull --ff-only`. Never edit, commit, switch branches, stash, or reset there. Treat uncommitted
+  changes there as another session's work.
+- **Commit:** commit only task-owned paths in your own worktree. Never use `git add -A`.
+- **Update:** run `git rebase origin/main` before the first push and `git merge origin/main` after
+  it. Never force-push. Worktrees share one stash list, so set work aside in a temporary commit.
+- **Publish:** push only your own branch, under the delivery authorization above. `main` changes only
+  through a pull request.
+- **Shared files:** one session edits a file at a time. If an open pull request or another worktree
+  already changes it, wait for that merge and update first. Regenerate generated or signed artifacts
+  after a conflict instead of merging them by hand.
+- **Finish:** after GitHub confirms the merge, run `git worktree remove <path>` without `--force`,
+  then delete the local branch.
+
+`.githooks/pre-commit` blocks commits in the primary checkout.
+[`guard-primary-checkout.sh`](../scripts/agent/guard-primary-checkout.sh) also stops Claude Code from
+switching branches or discarding changes there. Set `FDAI_ALLOW_PRIMARY_WRITE=1` for one command only
+when the user explicitly asks for that command in the primary checkout.
 
 ## Local Development Efficiency (MUST)
 

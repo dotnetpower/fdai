@@ -180,9 +180,9 @@ Design documents govern published architecture and behavior, not contract-preser
   Local validation-queue receipts are optional and MUST NOT block another session.
 - **Edit loop**: run the smallest executable test that can falsify the current change. Do not run a
   package, subsystem, or repository suite when one test file or node id is sufficient.
-- **Default branch & parallel sessions**: work directly on `main` by default without forcibly
-  creating a separate Git worktree or task branch unless explicitly requested; never run bare
-  `make test-changed` over another session's dirty or untracked paths.
+- **Parallel sessions**: make and test every change in its own linked worktree, as defined in
+  [Parallel Sessions and Git](../copilot-instructions.md#parallel-sessions-and-git-must); never run
+  bare `make test-changed` over another session's dirty or untracked paths.
 - **Single Responsibility & file-size ceiling (SRP)**: keep source files modular and below
   **2,000 lines**. When a module grows beyond 2,000 lines or accumulates unrelated responsibilities,
   split it into cohesive submodules (`<module>/mod.rs` + responsibility-scoped files, or bundled

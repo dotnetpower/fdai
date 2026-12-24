@@ -47,6 +47,9 @@ fabricating runtime data.
    make hooks-install
    ```
 
+   With the hooks installed, commit from a linked worktree. If this clone is your only checkout, run
+   `git config fdai.allowPrimaryCommit true` to commit in it.
+
 Fresh clones use `cargo ... --locked` by default so Cargo fetches the exact crate versions pinned
 in `Cargo.lock` once and reuses the local cache on later runs. In an air-gapped environment with a
 populated Cargo cache, pass `CARGO_FLAGS="--locked --offline"` to `make` or set
