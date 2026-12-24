@@ -53,6 +53,7 @@ use part1_pantheonagentmeta::{
 };
 pub use part1_pantheonagentmeta::{panel_ids, router, PantheonAgentMeta, PANTHEON_CATALOG};
 mod part2_agents_stream;
+pub(crate) use part2_agents_stream::resolve_core_base_url;
 #[allow(unused_imports)]
 use part2_agents_stream::{
     api_agents_capabilities, api_agents_deliberation_calibrate, api_agents_deliberation_feedback,
@@ -61,7 +62,7 @@ use part2_agents_stream::{
     api_agents_deliberation_run, api_agents_deliberation_stream, api_agents_deliberations,
     api_agents_skills, api_agents_stream, core_delib_http_client, core_json_request,
     is_loopback_origin, normalize_deliberation_artifact_routes, require_deliberation_write_guard,
-    resolve_core_base_url, DelibSseProxyLease, DeliberationsListQuery, LeaseGuardedBody,
+    DelibSseProxyLease, DeliberationsListQuery, LeaseGuardedBody,
     CORE_DELIB_HTTP_CLIENT, DELIB_SSE_ACTIVE_LEASES, MAX_CORE_DELIB_RESP_BYTES,
     MAX_DELIB_REQ_JSON_BYTES, MAX_DELIB_SSE_PROXY_LEASES,
 };
