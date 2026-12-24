@@ -252,9 +252,18 @@ pub(super) fn handle_bind_hub_entra(
             return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code}));
         }
     };
+    #[cfg(test)]
+    let spec = {
+        let mut s = spec;
+        if let Some((ref override_path, _)) = ctx.test_script_override {
+            s.script_path = override_path.clone();
+        }
+        s
+    };
     let job_id = format!("job-{}", generate_hex_random(6));
     let preview = format!("{} {}", spec.script_path.display(), spec.argv.join(" "));
     let started_at = format_unix_rfc3339(now_unix_secs());
+    let prior_phase = prior_phase_before_bind(&next.phase);
     next.bump_generation();
     next.action = Some(String::from("bind_hub_entra"));
     next.error_code = None;
@@ -266,11 +275,6 @@ pub(super) fn handle_bind_hub_entra(
     };
     let start_log = next.message.clone();
     next.push_log("info", "bind_hub_entra", &start_log);
-    let prior_phase = if matches!(next.phase.as_str(), "working" | "review") {
-        String::from("idle")
-    } else {
-        next.phase.clone()
-    };
     next.bind_execution = Some(BootstrapExecutionRecord {
         job_id: job_id.clone(),
         request_id: String::from("bind-hub-entra"),
@@ -396,6 +400,17 @@ pub(super) fn handle_bind_hub_entra(
 pub(super) const BIND_JOB_KIND: &str = "bind_hub_entra";
 pub(super) const BIND_FAILED_ERROR: &str = "hub_entra_bind_failed";
 
+/// Captures the pre-bind session phase so dry-run/failed Phase-2 Entra binds restore `"ready"`
+/// instead of clobbering it back to `"idle"`.
+#[must_use]
+fn prior_phase_before_bind(phase: &str) -> String {
+    if matches!(phase, "working" | "review") {
+        String::from("idle")
+    } else {
+        phase.to_string()
+    }
+}
+
 /// Classifies Phase-2 Entra bind failures into `hub_entra_bind_*` diagnosis categories.
 pub(super) fn classify_bind_failure(log_text: &str) -> crate::hub_bootstrap_exec::FailureClassification {
     let mut diag = classify_bootstrap_failure(log_text);
@@ -463,5 +478,82 @@ mod tests {
         let t = classify_bind_failure("ERROR: (AnotherOperationInProgress) busy");
         assert_eq!(t.category, "hub_entra_bind_transient_in_progress");
         assert!(t.retryable);
+    }
+
+    #[test]
+    fn prior_phase_before_bind_preserves_ready_and_normalizes_transient_phases() {
+        assert_eq!(prior_phase_before_bind("ready"), "ready");
+        assert_eq!(prior_phase_before_bind("unverified"), "unverified");
+        assert_eq!(prior_phase_before_bind("working"), "idle");
+        assert_eq!(prior_phase_before_bind("review"), "idle");
+    }
+
+    #[tokio::test]
+    async fn bind_hub_entra_failure_preserves_ready_phase() {
+        let tmp = std::env::temp_dir().join(format!(
+            "fdai_bind_phase_test_{}_{}",
+            std::process::id(),
+            generate_hex_random(4)
+        ));
+        std::fs::create_dir_all(&tmp).expect("create temp dir");
+        let script = tmp.join("fail-bind.sh");
+        std::fs::write(
+            &script,
+            "#!/usr/bin/env bash\necho 'ERROR: Authorization_RequestDenied: Insufficient privileges' >&2\nexit 1\n",
+        )
+        .expect("write script");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755));
+        }
+        let hub = LifecycleHubState::open_ephemeral("http://127.0.0.1:8022");
+        let mut initial = new_bootstrap_session(BootstrapDefaults::from_env());
+        initial.install_target = String::from("lifecycle-hub");
+        initial.phase = String::from("ready");
+        initial.deployment_ready = true;
+        initial.region = String::from("koreacentral");
+        initial.resource_group = Some(String::from("rg-fdai-hub-test"));
+        let ctx = Arc::new(BootstrapContext {
+            hub,
+            session: RwLock::new(initial),
+            active_task_seq: std::sync::atomic::AtomicU64::new(0),
+            active_task: std::sync::Mutex::new(None),
+            checkpoint_path: None,
+            checkpoint_io_lock: Arc::new(std::sync::Mutex::new(())),
+            test_script_override: Some((script, false)),
+        });
+        let payload = serde_json::json!({
+            "entra_tenant_id": "11111111-1111-1111-1111-111111111111",
+            "entra_client_id": "22222222-2222-2222-2222-222222222222",
+            "resource_group": "rg-fdai-hub-test",
+            "hub_app_name": "ca-fdai-lifecycle-hub",
+            "execute_live": false
+        });
+        let map = payload.as_object().cloned().expect("object");
+        let guard = ctx.session.write().expect("session lock");
+        let resp = handle_bind_hub_entra(&ctx, guard, &map);
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        for _ in 0..100 {
+            let done = ctx
+                .session
+                .read()
+                .expect("session lock")
+                .bind_execution
+                .as_ref()
+                .is_some_and(|b| b.status != "running");
+            if done {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        let s = ctx.session.read().expect("session lock");
+        assert_eq!(
+            s.phase, "ready",
+            "bind_hub_entra must restore prior 'ready' phase after failure"
+        );
+        assert_eq!(s.error_code.as_deref(), Some(BIND_FAILED_ERROR));
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }
