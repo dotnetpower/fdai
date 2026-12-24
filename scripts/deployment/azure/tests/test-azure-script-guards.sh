@@ -224,4 +224,11 @@ grep -q "apply -input=false .*destroy.tfplan" "$TF_LOG" || fail "must apply the 
 ! grep -q "auto-approve" "$TF_LOG" || fail "no blanket -auto-approve"
 grep -q "plan destroys 2 resource(s)" "$T/infra.out" || fail "destroy count summary"
 
+# ---------------------------------------------------------------------------
+echo "[test] 10. deploy-console-azure.sh refuses silent cargo fallback on unbacked Release Hub releases"
+grep -q "has no prebuilt OCI container registry" "$SD/deploy-console-azure.sh" \
+  || fail "deploy-console-azure.sh must fail closed when a Release Hub release omits distributions.oci.registry"
+grep -q "Source build requires a full FDAI repository checkout" "$SD/deploy-console-azure.sh" \
+  || fail "deploy-console-azure.sh must guard missing Cargo.toml/cargo before invoking cargo build"
+
 echo "[test] PASS: all lib/az-common, deploy hardening, verify-azure-context, and infra-down checks passed."

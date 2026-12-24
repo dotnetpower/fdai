@@ -311,6 +311,8 @@ export function DeployPage() {
     }
     for (const r of releasePreview?.releases ?? []) {
       if (r.state !== "published") continue;
+      const detail = releasePreview?.release_details?.[r.id];
+      if (detail?.prebuilt_ready === false) continue;
       const liveChannels = releaseChannelsFor(r.id, releasePreview);
       const existing = byId.get(r.id);
       if (existing) {
@@ -320,7 +322,7 @@ export function DeployPage() {
         byId.set(r.id, {
           id: r.id,
           channels: liveChannels,
-          platform_tag: releasePreview?.release_details?.[r.id]?.stencil_id ?? "",
+          platform_tag: detail?.stencil_id ?? "",
           installed_count: 0,
           targeted_count: 0,
           recalled: false,

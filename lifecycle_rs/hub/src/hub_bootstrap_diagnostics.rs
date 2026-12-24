@@ -1164,6 +1164,17 @@ pub(super) async fn handle_setup_api_releases(
                             if id.is_empty() {
                                 return None;
                             }
+                            let detail = preview.get("release_details").and_then(|d| d.get(id));
+                            // Exclude Stencil-only or metadata-only releases that have no published
+                            // OCI container registry (e.g. distributions: null); selecting them in
+                            // standalone fdai-hub cannot import prebuilt images and has no cargo.
+                            if detail
+                                .and_then(|d| d.get("prebuilt_ready"))
+                                .and_then(Value::as_bool)
+                                == Some(false)
+                            {
+                                return None;
+                            }
                             let mut channels: Vec<String> = r
                                 .get("channels")
                                 .and_then(Value::as_array)
