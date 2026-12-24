@@ -273,6 +273,14 @@
     }
     let vrPage = 1;
     let vrKevOnly = false;
+    let vrSort = null;
+    // The table shows one page, so a column sort has to order the whole list before paging.
+    document.getElementById("vrTable")?.addEventListener("fdai:sort", (ev) => {
+      ev.preventDefault();
+      vrSort = ev.detail;
+      vrPage = 1;
+      renderVulnRisk();
+    });
     const VR_PAGE_SIZE = 15;
     function renderVulnRisk() {
       syncVulnRiskCounts();
@@ -292,6 +300,7 @@
         const qOk = !q || `${it.id} ${it.title} ${it.resource} ${it.tierLabel} ${it.confLabel}`.toLowerCase().includes(q);
         return tOk && eOk && cOk && kevOk && qOk && matchesOpsQuery("vulnerability-risk", it);
       });
+      if (vrSort) rows.sort((a, b) => compareVulnRiskRows(a, b, vrSort));
       if (!rows.length) {
         if (sum) sum.textContent = `표시 0 / 전체 ${VR_ITEMS.length}건 · 필터 조건을 조정하거나 검색어를 초기화하세요.`;
         if (pagerHost) pagerHost.replaceChildren();

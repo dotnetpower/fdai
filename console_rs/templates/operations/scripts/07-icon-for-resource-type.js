@@ -1833,6 +1833,7 @@
           conf,
           confLabel,
           time: shortClock(f.occurred_at || f.updated_at),
+          timeMs: Date.parse(String(f.occurred_at || f.updated_at || "")) || 0,
           hops: combinedHops,
           evidence: desc.evidence,
           recommendedSteps: desc.recommendedSteps,
@@ -1948,6 +1949,7 @@
           conf,
           confLabel,
           time: shortClock(it.observed_at),
+          timeMs: Date.parse(String(it.observed_at || "")) || 0,
           hops: [
             `${expLabel} 경로 (${repoLabel})`,
             `${loc} · ${cat.kind === "dependency" && pkgName ? `${pkgName}${it.installed_version ? "@" + it.installed_version : ""}` : weakKo}`,

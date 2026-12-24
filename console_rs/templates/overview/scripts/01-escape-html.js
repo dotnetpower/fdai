@@ -509,6 +509,7 @@
         lastObservedAt: null,
         limit: 50,
         offset: 0,
+        sort: null,
         statusCounts: null,
         facets: null,
         serverQuery: "",
@@ -1363,10 +1364,18 @@
               const th = createEl("th", "", h);
               th.setAttribute("scope", "col");
               th.setAttribute("data-sort-key", key);
+              if (isLiveModeActive() && liveResState.sort?.key === key) th.setAttribute("aria-sort", liveResState.sort.dir);
               htr.appendChild(th);
             });
             thead.appendChild(htr);
             tbl.appendChild(thead);
+            // The table shows one page, so the server orders the whole list and returns the first page.
+            tbl.addEventListener("fdai:sort", (ev) => {
+              if (!isLiveModeActive()) return;
+              ev.preventDefault();
+              liveResState.sort = { key: ev.detail.key, dir: ev.detail.dir };
+              triggerLiveResourceRefresh(true);
+            });
 
             const tbody = document.createElement("tbody");
             orderedList.forEach((r) => {

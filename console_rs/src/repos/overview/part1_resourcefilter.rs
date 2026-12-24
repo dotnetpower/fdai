@@ -17,6 +17,27 @@ pub struct ResourceFilter<'a> {
     pub offset: Option<usize>,
 }
 
+/// `ORDER BY` for the resource list, so a column sort covers every page and not just the one shown.
+/// Only the listed column names are accepted; anything else keeps the default order.
+pub fn resource_order_sql(sort: Option<&str>, descending: bool) -> String {
+    let eff_state = effective_resource_state_sql();
+    let column = match sort.unwrap_or_default() {
+        "name" => String::from("LOWER(COALESCE(properties->>'name', properties->>'title', id))"),
+        "scope" => String::from("COALESCE(properties->'properties'->>'subscriptionId', '')"),
+        "rg" => format!("LOWER({RESOURCE_GROUP_EXPR_SQL})"),
+        "tags" => String::from(
+            "LOWER(COALESCE(properties->>'location', properties->'properties'->>'location', ''))",
+        ),
+        "axis" | "status" => eff_state.to_string(),
+        _ => {
+            return String::from(
+                "(LOWER(COALESCE(properties->>'type', '')) LIKE '%role-assignment%') ASC, updated_at DESC, id ASC",
+            )
+        }
+    };
+    format!("{column} {}, id ASC", if descending { "DESC" } else { "ASC" })
+}
+
 pub(super) fn cell_f64(row: &[Option<String>], idx: usize) -> Option<f64> {
     row.get(idx)
         .and_then(|v| v.as_deref())

@@ -37,6 +37,10 @@
             p.set("lens", resState.lens || "resource");
             p.set("limit", String(liveResState.limit));
             p.set("offset", String(liveResState.offset));
+            if (liveResState.sort) {
+              p.set("sort", liveResState.sort.key);
+              p.set("dir", liveResState.sort.dir);
+            }
             if (resState.query && resState.query.trim()) {
               p.set("search", resState.query.trim());
             }

@@ -1433,7 +1433,11 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
     })
 }
 
-pub async fn fetch_resources(db: &DbHandle, filter: &ResourceFilter<'_>) -> Value {
+pub async fn fetch_resources(
+    db: &DbHandle,
+    filter: &ResourceFilter<'_>,
+    sort: Option<(&str, bool)>,
+) -> Value {
     let lim = clamp_limit(filter.limit, 50, 200);
     let off = filter.offset.unwrap_or(0).min(100_000);
     let base_where_sql = build_resource_where_sql(filter);
@@ -1465,6 +1469,7 @@ pub async fn fetch_resources(db: &DbHandle, filter: &ResourceFilter<'_>) -> Valu
     let stateless_ok = stateless_arm_collected_sql();
     let filtered_count_sql = format!("SELECT count(*) FROM ontology_resource {where_sql}");
     let row_category_sql = resource_category_sql();
+    let order_sql = resource_order_sql(sort.map(|(key, _)| key), sort.is_some_and(|(_, desc)| desc));
     let list_sql = format!(
         "SELECT id, object_type, \
          COALESCE(properties->>'name', properties->>'title', id), \
@@ -1481,7 +1486,7 @@ pub async fn fetch_resources(db: &DbHandle, filter: &ResourceFilter<'_>) -> Valu
          COALESCE((properties->'self_hosted_llm_profile')::text, (properties->'properties'->'self_hosted_llm_profile')::text, 'null'), \
          {row_category_sql} \
          FROM ontology_resource {where_sql} \
-         ORDER BY (LOWER(COALESCE(properties->>'type', '')) LIKE '%role-assignment%') ASC, updated_at DESC, id ASC \
+         ORDER BY {order_sql} \
          LIMIT {lim} OFFSET {off}"
     );
 
@@ -1763,7 +1768,9 @@ pub async fn fetch_resources(db: &DbHandle, filter: &ResourceFilter<'_>) -> Valu
             "search": filter.search,
             "lens": filter.lens,
             "limit": lim,
-            "offset": off
+            "offset": off,
+            "sort": sort.map(|(key, _)| key),
+            "dir": sort.map(|(_, desc)| if desc { "descending" } else { "ascending" })
         },
         "total_count": total_all,
         "filtered_count": filtered_total,
