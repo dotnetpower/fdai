@@ -6,6 +6,8 @@
   const tr = (s) => window.fdaiV1I18n.translate(String(s ?? "").trim());
   const count = (n, one, many) => `${n} ${Number(String(n).replace(/,/g, "")) === 1 ? one : many || `${one}s`}`;
   const items = (n) => count(n, "item");
+  const num = (n) => Number(String(n).replace(/,/g, ""));
+  const hangul = (s) => /[가-힣]/.test(s);
   const N = "([\\d,.]+)";
   const re = (src) => new RegExp(`^${src.replace(/#/g, N)}$`);
   /** `web-01 외 3대` is one named target and 3 more. */
@@ -50,6 +52,17 @@
   const AFTER = "Then confirm with 'Re-verify status'.";
 
   const RULES = [
+    // Sentences that only live data produces. The server rewrites some Korean terms before it sends a page
+    // (`plain_korean_ui_text`), so these accept the term before and after the rewrite.
+    [/^변경 불가 운영 이력 ([\d,]+)건이 연속 해시 체인으로 기록되어 사후 변조 없이 검증 가능합니다\.$/, (_, n) => `${count(n, "record")} in the immutable operations history ${num(n) === 1 ? "is" : "are"} linked in a hash chain, so later changes can be detected.`],
+    [/^활성 운영 규칙 ([\d,]+)개가 상시 평가 중이며, 위험 관문 평가 ([\d,]+)건이 기록되었습니다\.$/, (_, a, b) => `${count(a, "active rule")} ${num(a) === 1 ? "is" : "are"} always evaluated, and ${count(b, "risk gate evaluation")} ${num(b) === 1 ? "is" : "are"} recorded.`],
+    [/^\(상위 ([\d,]+)\)$/, (_, n) => `(top ${n})`],
+    [/^이벤트 버스 없음 · PostgreSQL 쓰기 정상 통과 · 응답 ([\d.]+) ?ms$/, (_, ms) => `No event bus, PostgreSQL write passed, ${ms} ms response`],
+    [/^최근 (?:감사 원장|운영 이력) ([\d,]+)건의 해시 연결 ([^·]+)$/, (_, n, st) => `Hash links of the last ${count(n, "record")}: ${tr(st).toLowerCase()}`],
+    [/^([○●◐✓✕] )?(\d)단계 · (.+)$/, (_, mark, n, what) => (hangul(tr(what)) ? "" : `${mark || ""}Step ${n}: ${tr(what)}`)],
+    [/^\+ (.+) → \(값 입력 필요\) \(관찰 전용 검토 초안\)$/, (_, what) => `+ ${tr(what)} → (value required) (shadow-only review draft)`],
+    [/^현재 활성 T1 모델: ([^·]+?) · (.+) · 배포된 후보 ([\d,]+)개$/, (_, m, why, n) => `Active T1 model: ${m} · ${tr(why)} · ${count(n, "deployed candidate")}`],
+    [/^HTTPS 콜백 주소\((\S+)\)가 자동 적용됩니다\. Slack 앱의 Client ID만 입력하고 Client Secret은 환경변수\((\w+)\)에 보관하세요\.$/, (_, url, v) => `The HTTPS callback address (${url}) is applied automatically. Enter only the Client ID of the Slack app, and keep the Client Secret in the environment variable (${v}).`],
     // Live events and tiles
     [/^(?:Live event detected|실시간 새 이벤트 감지): (.+?) \((.+)\)$/, (_, what, who) => `Live event detected: ${tr(what)} (${who.split(" · ").map(tr).join(", ")})`],
     [/^정책·보안 일괄 점검 · ([\d,]+)개 (리소스|평가) \(위반 ([\d,]+)(?: · 신규 \+([\d,]+)(?:\/해소 -([\d,]+))?)?\)$/,
@@ -234,7 +247,7 @@
     [/^마지막 동기화 (.+) \(KST\) · ([\d,]+)분 경과: 새로고침 권장$/, (_, t, n) => `Last sync ${t} (KST), ${n} min ago. Refresh recommended`],
     [re("Live 실측 연동 · 관측 #분 지연"), (_, n) => `Live data connected, observed ${n} min late`],
     [/^응답 상태: (.+) · 대상 패널: (\S+) · 시각: (.+)$/, (_, st, p, t) => `Status: ${st}, panel: ${p}, time: ${t.replace(/오전 /, "AM ").replace(/오후 /, "PM ")}`],
-    [re("안전 정책 위반 #건이 감지되었습니다\\. 즉시 안전 통제 현황에서 회수\\(Recall\\) 및 감사 원장을 확인하세요\\."), (_, n) => `${count(n, "safety policy violation")} found. Check the recall and the audit ledger in the safety controls now.`],
+    [re("안전 정책 위반 #건이 감지되었습니다\\. 즉시 안전 통제 현황에서 회수\\(Recall\\) 및 (?:감사 원장|운영 이력)을 확인하세요\\."), (_, n) => `${count(n, "safety policy violation")} found. Check the recall and the audit ledger in the safety controls now.`],
     [re("운영자 확인이 필요한 사람 승인 요청 #건이 대기 중입니다\\. 승인 대기열에서 변경 내용을 검토하세요\\."), (_, n) => `${count(n, "approval request")} waiting for a person. Review the changes in the approval queue.`],
     [re("진행 중인 운영 인시던트 #건이 추적 중입니다\\. 원인 분석과 최근 영향 범위를 확인하세요\\."), (_, n) => `Tracking ${count(n, "open incident")}. Check the cause analysis and what is affected.`],
 

@@ -164,7 +164,7 @@
       (_, all, c, s, r, o, p) => `${all} (cost ${c}, security ${s}, reliability ${r}, operations ${o}, performance ${p})`],
     [/^관찰 (?:모드|전용) ([\d.]+%) · 실행 ([\d.]+%) \(정책 이탈 (.+?)건\)$/, (_, a, b, n) => `Observe ${a}, enforce ${b} (${n === "-" ? "policy escapes -" : count(n, "policy escape")})`],
     [/^관찰 전용 ([\d.]+%) · 확인·승인 ([\d,]+)건$/, (_, p, n) => `Observe only ${p}, ${n} for review or approval`],
-    [re("감사 원장 #건 전수 대조 결과 안전 정책 위반 0건 불변식이 정상 유지되고 있습니다\\."), (_, n) => `All ${count(n, "audit record")} were checked. The rule of 0 safety policy violations still holds.`],
+    [re("(?:감사 원장|운영 이력) #건 전수 대조 결과 안전 정책 위반 0건 불변식이 정상 유지되고 있습니다\\."), (_, n) => `All ${count(n, "audit record")} were checked. The rule of 0 safety policy violations still holds.`],
     [/^확인·승인 ([\d,]+)건$/, (_, n) => `${n} for review or approval`],
     [/^(?:연 추정|추정 연)(?: 절감)? (\$[\d.,KM]+)$/, (_, usd) => `estimated ${usd} a year`],
     [/^Azure (\S+) 실시간 관측$/, (_, what) => `Azure ${what} live observation`],
