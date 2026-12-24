@@ -4,18 +4,19 @@
 //! Kudu metadata into `MandatoryEvaluationRequest` inputs. Zero I/O here (all reads go through
 //! `MandatoryTelemetrySource`), so every mapper is unit-testable.
 //! Secret hygiene: Activity Log request bodies are reduced IN KQL to whitelisted scalar fields
-//! (role definition, principal, pricing tier, allow flag, AOAI model/capacity/SKU, NSG/SQL FW
-//! ranges); full bodies and app-setting values never cross the wire into this process.
+//! (`ACTIVITY_REQUEST_COLUMNS`: role definition, pricing tier, network ranges, soft-delete and WAF
+//! state, VM size, retention, ...); full bodies and app-setting values never cross the wire into this process.
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use fdai_domain_core::subscription_security_shield::entra_signin_detector::EntraSignInRecord;
+use fdai_domain_core::subscription_security_shield::mandatory_monitoring as engine;
 use fdai_domain_core::subscription_security_shield::mandatory_monitoring::{
     is_internet_open_sql_fw, ActivityLogCoverageState, ActivityLogSubscriptionCoverage,
     AoaiUsageWindowSample, AppDeploymentEvent, DefenderPlanPosture,
-    EgressFlowSample, EntraCaPolicyAuditEvent, EntraRiskEventSample, EntraSpAuditEvent,
+    EgressFlowSample, EntraCaPolicyAuditEvent, EntraDirectoryAuditEvent, EntraRiskEventSample, EntraSpAuditEvent,
     KeyVaultAccessSample, MandatoryArmEvent, SpSignInSample, TelemetryTableHealth,
 };
 use fdai_http_runtime::serde_json::Value;
@@ -58,6 +59,8 @@ pub struct MandatoryCollectionConfig {
     pub max_sql_fw_fallback_servers: usize,
     pub max_aoai_metric_resources: usize,
     pub source_call_timeout_secs: u64,
+    /// Read each subscription's Activity Log from ARM (`FDAI_MANDATORY_ACTIVITY_LOG_DIRECT`, default on).
+    pub activity_log_direct: bool,
 }
 
 impl Default for MandatoryCollectionConfig {
@@ -73,6 +76,7 @@ impl Default for MandatoryCollectionConfig {
             max_sql_fw_fallback_servers: DEFAULT_MAX_SQL_FW_FALLBACK_SERVERS,
             max_aoai_metric_resources: DEFAULT_MAX_AOAI_METRIC_RESOURCES,
             source_call_timeout_secs: DEFAULT_SOURCE_CALL_TIMEOUT_SECS,
+            activity_log_direct: true,
         }
     }
 }
@@ -153,6 +157,9 @@ impl MandatoryCollectionConfig {
             workspace_ids,
             la_group_size,
             kudu_interval_secs,
+            activity_log_direct: !std::env::var("FDAI_MANDATORY_ACTIVITY_LOG_DIRECT").is_ok_and(|v| {
+                matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no")
+            }),
             ..Self::default()
         }
     }
@@ -222,13 +229,61 @@ AzureActivity \
 'microsoft.cognitiveservices/accounts/deployments/write', \
 'microsoft.storage/storageaccounts/listkeys/action', 'microsoft.storage/storageaccounts/listaccountsas/action', \
 'microsoft.storage/storageaccounts/listservicesas/action', 'microsoft.storage/storageaccounts/regeneratekey/action', \
-'microsoft.network/virtualnetworks/subnets/write', 'microsoft.network/virtualnetworks/write') \
+'microsoft.network/virtualnetworks/subnets/write', 'microsoft.network/virtualnetworks/write', \
+'microsoft.compute/disks/begingetaccess/action', \
+'microsoft.compute/snapshots/begingetaccess/action', \
+'microsoft.compute/restorepointcollections/restorepoints/retrievesasuris/action', \
+'microsoft.containerservice/managedclusters/listclusteradmincredential/action', \
+'microsoft.containerservice/managedclusters/accessprofiles/listcredential/action', \
+'microsoft.containerservice/managedclusters/runcommand/action', \
+'microsoft.containerinstance/containergroups/containers/exec/action', \
+'microsoft.recoveryservices/vaults/delete', \
+'microsoft.recoveryservices/vaults/backupfabrics/protectioncontainers/protecteditems/delete', \
+'microsoft.dataprotection/backupvaults/delete', \
+'microsoft.dataprotection/backupvaults/backupinstances/delete', \
+'microsoft.recoveryservices/vaults/backupconfig/write', \
+'microsoft.recoveryservices/vaults/write', \
+'microsoft.dataprotection/backupvaults/write', \
+'microsoft.keyvault/vaults/accesspolicies/write', \
+'microsoft.keyvault/vaults/delete', \
+'microsoft.keyvault/locations/deletedvaults/purge/action', \
+'microsoft.keyvault/managedhsms/delete', \
+'microsoft.managedidentity/userassignedidentities/federatedidentitycredentials/write', \
+'microsoft.managedservices/registrationassignments/write', \
+'microsoft.managedservices/registrationdefinitions/write', \
+'microsoft.automation/automationaccounts/runbooks/write', \
+'microsoft.automation/automationaccounts/runbooks/publish/action', \
+'microsoft.automation/automationaccounts/webhooks/write', \
+'microsoft.resources/deploymentscripts/write', \
+'microsoft.documentdb/databaseaccounts/listkeys/action', \
+'microsoft.documentdb/databaseaccounts/regeneratekey/action', \
+'microsoft.cache/redis/listkeys/action', \
+'microsoft.servicebus/namespaces/authorizationrules/listkeys/action', \
+'microsoft.eventhub/namespaces/authorizationrules/listkeys/action', \
+'microsoft.containerregistry/registries/listcredentials/action', \
+'microsoft.network/applicationgatewaywebapplicationfirewallpolicies/delete', \
+'microsoft.network/frontdoorwebapplicationfirewallpolicies/delete', \
+'microsoft.network/azurefirewalls/delete', \
+'microsoft.network/firewallpolicies/delete', \
+'microsoft.network/applicationgatewaywebapplicationfirewallpolicies/write', \
+'microsoft.network/frontdoorwebapplicationfirewallpolicies/write', \
+'microsoft.network/firewallpolicies/write', \
+'microsoft.compute/virtualmachines/write', \
+'microsoft.compute/virtualmachinescalesets/write', \
+'microsoft.containerservice/managedclusters/agentpools/write', \
+'microsoft.operationalinsights/workspaces/delete', \
+'microsoft.operationalinsights/workspaces/purge/action', \
+'microsoft.insights/datacollectionrules/delete', \
+'microsoft.insights/datacollectionruleassociations/delete', \
+'microsoft.operationalinsights/workspaces/write', \
+'microsoft.operationalinsights/workspaces/tables/write') \
     or OperationNameValue endswith '/firewallrules/write' \
     or OperationNameValue endswith '/listkeys/action' \
     or OperationNameValue endswith '/regeneratekey/action' \
     or OperationNameValue endswith '/listaccountsas/action' \
     or OperationNameValue endswith '/listservicesas/action' \
     or OperationNameValue endswith '/listpublishingcredentials/action' \
+    or OperationNameValue endswith '/delete' \
 | extend Req = parse_json(tostring(Properties_d.requestbody)) \
 | project TimeGenerated, EventDataId, TenantId, SubscriptionId, Caller, CallerIpAddress, OperationNameValue, \
     ResourceId = tostring(_ResourceId), ActivityStatusValue, \
@@ -251,9 +306,94 @@ AzureActivity \
     NsgDirection = tostring(Req.properties.direction), \
     SqlFwStartIp = tostring(Req.properties.startIpAddress), \
     SqlFwEndIp = tostring(Req.properties.endIpAddress), \
-    IsEnabledAfter = tostring(Req.properties.enabled) \
+    IsEnabledAfter = tostring(Req.properties.enabled), \
+    SoftDeleteState = coalesce(tostring(Req.properties.softDeleteFeatureState), \
+        tostring(Req.properties.securitySettings.softDeleteSettings.softDeleteState), \
+        tostring(Req.properties.securitySettings.softDeleteSettings.state)), \
+    FederatedIssuer = tostring(Req.properties.issuer), \
+    FederatedSubject = tostring(Req.properties.subject), \
+    WafMode = tostring(Req.properties.policySettings.mode), \
+    WafState = coalesce(tostring(Req.properties.policySettings.state), tostring(Req.properties.policySettings.enabledState)), \
+    ThreatIntelMode = tostring(Req.properties.threatIntelMode), \
+    VmSize = coalesce(tostring(Req.properties.hardwareProfile.vmSize), tostring(Req.properties.vmSize)), \
+    RetentionInDays = tostring(Req.properties.retentionInDays), \
+    AllowBlobPublicAccess = tostring(Req.properties.allowBlobPublicAccess), \
+    AcrAdminEnabled = tostring(Req.properties.adminUserEnabled) \
 | order by TimeGenerated asc \
 | take 5000";
+
+/// Request-body projection shared with the direct ARM reader: `(column, JSON pointer)` for every
+/// body value [`LA_AZURE_ACTIVITY_10M_KQL`] projects (a unit test keeps the two equal). A column may
+/// repeat when resource providers use different paths; real bodies carry only one of them.
+pub const ACTIVITY_REQUEST_COLUMNS: [(&str, &str); 32] = [
+    ("Location", "/location"),
+    ("RoleDefinitionId", "/properties/roleDefinitionId"),
+    ("PrincipalId", "/properties/principalId"),
+    ("PricingTier", "/properties/pricingTier"),
+    ("AllowBasicAuth", "/properties/allow"),
+    ("DeploymentModel", "/properties/model/name"),
+    ("DeploymentCapacity", "/sku/capacity"),
+    ("DeploymentSku", "/sku/name"),
+    ("PublicNetworkAccess", "/properties/publicNetworkAccess"),
+    ("NetworkAclDefaultAction", "/properties/networkAcls/defaultAction"),
+    ("AllowSharedKeyAccess", "/properties/allowSharedKeyAccess"),
+    ("NsgSourcePrefix", "/properties/sourceAddressPrefix"),
+    ("NsgSourcePrefixes", "/properties/sourceAddressPrefixes"),
+    ("NsgAccess", "/properties/access"),
+    ("NsgDirection", "/properties/direction"),
+    ("SqlFwStartIp", "/properties/startIpAddress"),
+    ("SqlFwEndIp", "/properties/endIpAddress"),
+    ("IsEnabledAfter", "/properties/enabled"),
+    ("SoftDeleteState", "/properties/softDeleteFeatureState"),
+    ("SoftDeleteState", "/properties/securitySettings/softDeleteSettings/softDeleteState"),
+    ("SoftDeleteState", "/properties/securitySettings/softDeleteSettings/state"),
+    ("FederatedIssuer", "/properties/issuer"),
+    ("FederatedSubject", "/properties/subject"),
+    ("WafMode", "/properties/policySettings/mode"),
+    ("WafState", "/properties/policySettings/state"),
+    ("WafState", "/properties/policySettings/enabledState"),
+    ("ThreatIntelMode", "/properties/threatIntelMode"),
+    ("VmSize", "/properties/hardwareProfile/vmSize"),
+    ("VmSize", "/properties/vmSize"),
+    ("RetentionInDays", "/properties/retentionInDays"),
+    ("AllowBlobPublicAccess", "/properties/allowBlobPublicAccess"),
+    ("AcrAdminEnabled", "/properties/adminUserEnabled"),
+];
+
+/// Projected column -> `MandatoryArmEvent.request_scalars` key.
+const REQUEST_SCALAR_COLUMNS: [(&str, &str); 10] = [
+    ("SoftDeleteState", engine::REQ_SOFT_DELETE_STATE),
+    ("FederatedIssuer", engine::REQ_FEDERATED_ISSUER),
+    ("FederatedSubject", engine::REQ_FEDERATED_SUBJECT),
+    ("WafMode", engine::REQ_WAF_MODE),
+    ("WafState", engine::REQ_WAF_STATE),
+    ("ThreatIntelMode", engine::REQ_THREAT_INTEL_MODE),
+    ("VmSize", engine::REQ_VM_SIZE),
+    ("RetentionInDays", engine::REQ_RETENTION_IN_DAYS),
+    ("AllowBlobPublicAccess", engine::REQ_ALLOW_BLOB_PUBLIC_ACCESS),
+    ("AcrAdminEnabled", engine::REQ_ACR_ADMIN_ENABLED),
+];
+
+/// Whitelisted request scalars of one projected row; an empty column stays absent so the engine
+/// abstains instead of guessing.
+fn request_scalars_from_row(r: &Value, operation: &str) -> BTreeMap<String, String> {
+    let mut out: BTreeMap<String, String> = REQUEST_SCALAR_COLUMNS
+        .iter()
+        .map(|(column, key)| ((*key).to_string(), s(r, column).trim().to_string()))
+        .filter(|(_, v)| !v.is_empty())
+        .collect();
+    // Scale sets carry the VM size in `sku.name`; elsewhere `sku.name` means something different.
+    if operation
+        .trim()
+        .eq_ignore_ascii_case("microsoft.compute/virtualmachinescalesets/write")
+    {
+        let sku = s(r, "DeploymentSku").trim().to_string();
+        if !sku.is_empty() {
+            out.entry(String::from(engine::REQ_VM_SIZE)).or_insert(sku);
+        }
+    }
+    out
+}
 
 /// LA: cheap `AzureActivity` readability probe per workspace (weekly coverage lane).
 pub const LA_AZURE_ACTIVITY_PROBE_KQL: &str = "\
@@ -295,11 +435,16 @@ pub const LA_AUDIT_15M_KQL: &str = "\
 AuditLogs \
 | where TimeGenerated > ago(15m) \
 | where OperationName has_any ('conditional access', 'service principal', 'application', 'consent', 'owner') \
+    or OperationName contains 'member to role' or OperationName contains 'registered security info' \
+    or OperationName contains 'updated security info' or OperationName contains 'domain authentication' \
+    or OperationName contains 'federation settings' or OperationName contains 'cross-tenant' \
+| extend IsDirectoryChange = OperationName contains 'member to role' or OperationName contains 'security info' \
 | project TimeGenerated, OperationName, Result, \
     Actor = coalesce(tostring(InitiatedBy.user.userPrincipalName), tostring(InitiatedBy.app.displayName), tostring(InitiatedBy.app.servicePrincipalId)), \
     ActorIp = tostring(InitiatedBy.user.ipAddress), \
     TargetId = tostring(TargetResources[0].id), \
-    TargetName = tostring(TargetResources[0].displayName) \
+    TargetName = tostring(TargetResources[0].displayName), \
+    ResultReason, Targets = iff(IsDirectoryChange, tostring(TargetResources), '') \
 | take 5000";
 
 pub const LA_KEYVAULT_15M_KQL: &str = "\
@@ -383,20 +528,17 @@ pub fn la_query_row_cap(kql: &str) -> usize {
 /// Controls whose evidence comes from a given LA source (truncation => those controls abstain).
 #[must_use]
 pub fn la_source_affected_controls(source: &str) -> &'static [&'static str] {
-    use fdai_domain_core::subscription_security_shield::mandatory_monitoring::ACTIVITY_LOG_COVERAGE_AFFECTED_CONTROLS as AL;
-    const AL_EX03: [&str; 24] = [
-        AL[0], AL[1], AL[2], AL[3], AL[4], AL[5], AL[6], AL[7], AL[8], AL[9], AL[10], AL[11],
-        AL[12], AL[13], AL[14], AL[15], AL[16], AL[17], AL[18], AL[19], AL[20], AL[21],
-        "fdai.mon.ex-03", "fdai.mon.ex-05",
-    ];
     match source {
-        "la_azure_activity_10m" => &AL_EX03,
+        "la_azure_activity_10m" => engine::AZURE_ACTIVITY_DEPENDENT_CONTROLS,
         "la_app_service_audit_10m" => &["fdai.mon.pq-03"],
         "la_appsvc_http_15m" => &["fdai.mon.pq-01"],
         "la_signin_15m" => &["fdai.mon.ex-01", "fdai.mon.ex-02"],
         "la_risk_events_15m" => &["fdai.mon.ex-01"],
         "la_sp_signin_15m" => &["fdai.mon.ex-08"],
-        "la_audit_15m" => &["fdai.mon.ex-02", "fdai.mon.ex-07"],
+        "la_audit_15m" => &[
+            "fdai.mon.ex-02", "fdai.mon.ex-07", "fdai.mon.ex-13", "fdai.mon.ex-14",
+            "fdai.mon.ex-15",
+        ],
         "la_keyvault_15m" => &["fdai.mon.ex-09"],
         "la_aoai_15m" => &["fdai.mon.ex-10"],
         "la_egress_15m" => &["fdai.mon.ex-04"],
@@ -898,7 +1040,9 @@ pub fn map_activity_rows_to_arm_events(rows: &[Value], now_ms: i64) -> Vec<Manda
             &s(r, "NsgSourcePrefixes"),
         )
         .unwrap_or_default();
+        let request_scalars = request_scalars_from_row(r, &operation);
         out.push(MandatoryArmEvent {
+            request_scalars,
             timestamp_ms: ts(r, "TimeGenerated", now_ms),
             subscription_id: sub,
             caller: s(r, "Caller"),
@@ -1068,7 +1212,7 @@ pub fn map_audit_rows(
                 operation: op,
                 result_status: s(r, "Result"),
             });
-        } else {
+        } else if SP_AUDIT_TERMS.iter().any(|t| op_lc.contains(t)) {
             sp.push(EntraSpAuditEvent {
                 timestamp_ms: t,
                 actor: s(r, "Actor"),
@@ -1080,6 +1224,63 @@ pub fn map_audit_rows(
         }
     }
     (ca, sp)
+}
+
+/// `AuditLogs` operations that describe applications and service principals (`ex-07`).
+const SP_AUDIT_TERMS: [&str; 4] = ["service principal", "application", "consent", "owner"];
+/// `AuditLogs` operations that change directory roles, sign-in methods, or tenant trust.
+const DIRECTORY_AUDIT_TERMS: [&str; 6] = [
+    "member to role",
+    "registered security info",
+    "updated security info",
+    "domain authentication",
+    "federation settings",
+    "cross-tenant",
+];
+
+/// `AuditLogs` rows for `ex-13`..`ex-15`.
+#[must_use]
+pub fn map_directory_audit_rows(rows: &[Value], now_ms: i64) -> Vec<EntraDirectoryAuditEvent> {
+    rows.iter()
+        .filter(|r| {
+            let op = s(r, "OperationName").to_ascii_lowercase();
+            DIRECTORY_AUDIT_TERMS.iter().any(|t| op.contains(t))
+        })
+        .map(|r| {
+            let targets: Vec<Value> =
+                fdai_http_runtime::serde_json::from_str(&s(r, "Targets")).unwrap_or_default();
+            let is_role = |t: &&Value| s(t, "type").eq_ignore_ascii_case("role");
+            // PIM records list the role first; the changed account is the first non-role target.
+            let subject = targets.iter().find(|t| !is_role(t));
+            let role_name = targets
+                .iter()
+                .filter_map(|t| t.get("modifiedProperties").and_then(Value::as_array))
+                .flatten()
+                .find(|p| s(p, "displayName").eq_ignore_ascii_case("Role.DisplayName"))
+                .map(|p| s(p, "newValue"))
+                .filter(|v| !v.trim_matches('"').is_empty())
+                .or_else(|| targets.iter().find(is_role).map(|t| s(t, "displayName")))
+                .unwrap_or_default();
+            let subject_name = subject
+                .map(|t| {
+                    let upn = s(t, "userPrincipalName");
+                    if upn.is_empty() { s(t, "displayName") } else { upn }
+                })
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| s(r, "TargetName"));
+            EntraDirectoryAuditEvent {
+                timestamp_ms: ts(r, "TimeGenerated", now_ms),
+                operation: s(r, "OperationName"),
+                result: s(r, "Result"),
+                result_reason: s(r, "ResultReason"),
+                actor: s(r, "Actor"),
+                actor_ip: s(r, "ActorIp"),
+                target_id: subject.map(|t| s(t, "id")).filter(|v| !v.is_empty()).unwrap_or_else(|| s(r, "TargetId")),
+                target_name: subject_name,
+                role_name,
+            }
+        })
+        .collect()
 }
 
 #[must_use]

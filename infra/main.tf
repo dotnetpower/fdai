@@ -215,6 +215,15 @@ locals {
     "fdai.hil.decisions",
     "fdai.pipeline.stages",
   ]
+
+  # Azure Monitor alert intake: Action Groups publish the common alert schema to this hub and core
+  # reads it over the Kafka endpoint. Core has no public ingress, so a webhook cannot reach it.
+  mandatory_alert_topic = "mandatory-alerts"
+  mandatory_alert_eventhub_enabled = (
+    var.enable_mandatory_35_monitoring && var.enable_monitoring && var.enable_mandatory_alert_eventhub_intake
+  )
+  mandatory_intake_action_group_ids = local.mandatory_alert_eventhub_enabled ? [module.monitoring[0].event_hub_intake_action_group_id] : []
+  mandatory_activity_log_rule_count = try(module.mandatory_activity_log_alerts[0].alert_rule_count, 36)
 }
 
 locals {
@@ -2412,15 +2421,21 @@ module "event_bus" {
 # governed ingress topics, their DLQs, and the two shared control topics on the
 # primary namespace. Canary, startup probes, and raw inventory traffic use this
 # isolated namespace so synthetic and parser-specific consumers stay separate.
+# The mandatory alert hub also lives here because the primary namespace is full (10 of 10).
 module "event_bus_auxiliary" {
-  source                        = "./modules/event-bus/event-hubs-kafka"
-  name                          = local.resolved_event_bus_ops_name
-  location                      = var.region
-  resource_group_name           = module.resource_group.name
-  topics                        = [local.canary_topic, local.startup_probe_topic, local.executor_command_topic]
-  auxiliary_topics              = [local.inventory_raw_topic, local.executor_receipt_topic]
+  source              = "./modules/event-bus/event-hubs-kafka"
+  name                = local.resolved_event_bus_ops_name
+  location            = var.region
+  resource_group_name = module.resource_group.name
+  topics              = [local.canary_topic, local.startup_probe_topic, local.executor_command_topic]
+  auxiliary_topics = concat(
+    [local.inventory_raw_topic, local.executor_receipt_topic],
+    local.mandatory_alert_eventhub_enabled ? [local.mandatory_alert_topic] : [],
+  )
   public_network_access_enabled = !var.enable_private_networking
-  tags                          = merge(local.tags, { "fdai:component" = "operational-signals" })
+  # Azure Monitor is a trusted service; without this a private namespace rejects Action Group alerts.
+  trusted_service_access_enabled = local.mandatory_alert_eventhub_enabled
+  tags                           = merge(local.tags, { "fdai:component" = "operational-signals" })
 }
 
 module "event_bus_private_endpoint" {
@@ -2464,13 +2479,34 @@ resource "azurerm_private_endpoint" "event_bus_auxiliary_shared_dns" {
 # DLQ / derived events. `Azure Event Hubs Data Owner` covers both without
 # splitting into two role assignments; the namespace has
 # `local_authentication_enabled = false` so this is the only path in.
+# The mandatory alert hub is excluded: core only reads it (receiver role below).
 resource "azurerm_role_assignment" "executor_eventhubs_data_owner" {
-  for_each = merge(
-    module.event_bus.all_topic_ids,
-    module.event_bus_auxiliary.all_topic_ids,
-  )
+  for_each = {
+    for topic, id in merge(
+      module.event_bus.all_topic_ids,
+      module.event_bus_auxiliary.all_topic_ids,
+    ) : topic => id if topic != local.mandatory_alert_topic
+  }
   scope                = each.value
   role_definition_name = "Azure Event Hubs Data Owner"
+  principal_id         = module.identity.principal_id
+  principal_type       = "ServicePrincipal"
+}
+
+# Azure Monitor signs in with the intake Action Group's own identity and may only send, only here.
+resource "azurerm_role_assignment" "mandatory_alert_eventhub_sender" {
+  count                = local.mandatory_alert_eventhub_enabled ? 1 : 0
+  scope                = module.event_bus_auxiliary.auxiliary_topic_ids[local.mandatory_alert_topic]
+  role_definition_name = "Azure Event Hubs Data Sender"
+  principal_id         = module.monitoring[0].event_hub_intake_principal_id
+  principal_type       = "ServicePrincipal"
+}
+
+# Least privilege for the alert intake: core may only receive, and only on this hub.
+resource "azurerm_role_assignment" "mandatory_alert_eventhub_receiver" {
+  count                = local.mandatory_alert_eventhub_enabled ? 1 : 0
+  scope                = module.event_bus_auxiliary.auxiliary_topic_ids[local.mandatory_alert_topic]
+  role_definition_name = "Azure Event Hubs Data Receiver"
   principal_id         = module.identity.principal_id
   principal_type       = "ServicePrincipal"
 }
@@ -3032,6 +3068,9 @@ module "compute" {
   mandatory_workspace_ids      = var.enable_mandatory_35_monitoring ? local.mandatory_workspace_ids_csv : ""
   mandatory_la_group_size      = var.mandatory_la_workspace_group_size
 
+  mandatory_alert_eventhub_bootstrap = local.mandatory_alert_eventhub_enabled ? module.event_bus_auxiliary.kafka_bootstrap : ""
+  mandatory_alert_eventhub_topic     = local.mandatory_alert_topic
+
   # Persistence DSNs (KV-backed; executor MI reads at runtime).
   state_store_dsn_secret_id        = azurerm_key_vault_secret.state_store_dsn.id
   inventory_dsn_secret_id          = azurerm_key_vault_secret.state_store_dsn.id
@@ -3488,21 +3527,28 @@ module "monitoring" {
   count  = var.enable_monitoring ? 1 : 0
   source = "./modules/observability/monitoring"
 
-  workload                         = var.workload
-  resource_group_name              = module.resource_group.name
-  location                         = var.region
-  log_analytics_workspace_id       = module.log_analytics.workspace_id
-  action_group_name                = "ag-${var.workload}${local.full_suffix}"
-  action_group_short_name          = substr(var.workload, 0, 12)
-  alert_email                      = var.alert_email
-  alert_webhook_url                = var.alert_webhook_url
-  alert_webhook_aad_object_id      = var.mandatory_webhook_aad_object_id
-  alert_webhook_aad_identifier_uri = var.mandatory_webhook_aad_identifier_uri
-  alert_webhook_aad_tenant_id      = var.mandatory_webhook_aad_tenant_id
-  teams_webhook_url                = var.teams_webhook_url
-  security_sms_receivers           = var.security_sms_receivers
-  security_logic_app_resource_id   = var.mandatory_logic_app_receiver_resource_id
-  security_logic_app_callback_url  = var.mandatory_logic_app_receiver_callback_url
+  workload                           = var.workload
+  resource_group_name                = module.resource_group.name
+  location                           = var.region
+  log_analytics_workspace_id         = module.log_analytics.workspace_id
+  action_group_name                  = "ag-${var.workload}${local.full_suffix}"
+  action_group_short_name            = substr(var.workload, 0, 12)
+  alert_email                        = var.alert_email
+  alert_webhook_url                  = var.alert_webhook_url
+  alert_webhook_aad_object_id        = var.mandatory_webhook_aad_object_id
+  alert_webhook_aad_identifier_uri   = var.mandatory_webhook_aad_identifier_uri
+  alert_webhook_aad_tenant_id        = var.mandatory_webhook_aad_tenant_id
+  teams_webhook_url                  = var.teams_webhook_url
+  security_sms_receivers             = var.security_sms_receivers
+  security_logic_app_resource_id     = var.mandatory_logic_app_receiver_resource_id
+  security_logic_app_callback_url    = var.mandatory_logic_app_receiver_callback_url
+  resource_group_id                  = module.resource_group.id
+  mandatory_alert_event_hub_verified = var.mandatory_alert_eventhub_verified
+  mandatory_alert_event_hub = local.mandatory_alert_eventhub_enabled ? {
+    namespace_name  = module.event_bus_auxiliary.namespace_name
+    event_hub_name  = local.mandatory_alert_topic
+    subscription_id = data.azurerm_client_config.current.subscription_id
+  } : null
 
   postgres_id            = module.state_store.id
   key_vault_id           = module.key_vault.id
@@ -3530,6 +3576,13 @@ locals {
     allowed_kv_service_callers       = var.mandatory_allowed_kv_caller_oids
     default_rollout_mode             = var.mandatory_default_rollout_mode
     control_rollout_modes            = var.mandatory_control_rollout_modes
+
+    # Extended controls: al-22, al-31, al-32, ex-12.
+    allowed_disk_export_callers        = var.mandatory_allowed_disk_export_callers
+    high_cost_vm_size_prefixes         = var.mandatory_high_cost_vm_size_prefixes
+    approved_high_cost_compute_callers = var.mandatory_approved_high_cost_compute_callers
+    min_log_retention_days             = var.mandatory_min_log_retention_days
+    mass_delete_threshold_10m          = var.mandatory_mass_delete_threshold_10m
   }) : ""
 
   # Multi-workspace coverage: the FDAI primary workspace is always first under the reserved
@@ -3569,9 +3622,9 @@ resource "azurerm_role_assignment" "mandatory_workspace_reader" {
 }
 
 # -----------------------------------------------------------------------
-# Mandatory 35-Control Security Monitoring Baseline (Opt-in, P0-5 wiring)
-# Activates subscription-wide Activity Log alerts (21 controls / 56 ops),
-# Scheduled Query Rules v2 (PQ-01..03, EX-01..10, Failed Recon),
+# Mandatory Security Monitoring Baseline (Opt-in, P0-5 wiring)
+# Activates subscription-wide Activity Log alerts (one rule per control and routing class),
+# Scheduled Query Rules v2 (PQ-01..03, EX-01..15, Failed Recon),
 # governed EX-06 cost-spike containment runbook, Defender plans/export,
 # and Azure Policy DINE + Audit/Deny guardrails.
 # Requires enable_monitoring = true so primary & security_critical Action Groups exist.
@@ -3587,6 +3640,7 @@ module "mandatory_activity_log_alerts" {
   critical_action_group_id                = module.monitoring[0].security_critical_action_group_id
   medium_action_group_id                  = module.monitoring[0].security_medium_action_group_id
   fdai_webhook_action_group_id            = module.monitoring[0].fdai_webhook_action_group_id
+  additional_action_group_ids             = local.mandatory_intake_action_group_ids
   direct_sms_for_contextual_high          = var.mandatory_direct_sms_for_contextual_high
   native_unfiltered_al17_al18_to_critical = var.mandatory_native_unfiltered_al17_al18_to_critical
   tags                                    = merge(local.tags, { "fdai:component" = "mandatory-35-monitoring" })
@@ -3603,6 +3657,7 @@ module "mandatory_scheduled_queries" {
   log_analytics_workspaces       = { for k, ws in local.mandatory_additional_workspaces : k => ws.resource_id }
   critical_action_group_id       = module.monitoring[0].security_critical_action_group_id
   medium_action_group_id         = module.monitoring[0].security_medium_action_group_id
+  additional_action_group_ids    = local.mandatory_intake_action_group_ids
   cicd_caller_allowlist          = var.mandatory_cicd_caller_allowlist
   allowed_kv_caller_oids         = var.mandatory_allowed_kv_caller_oids
   known_stopped_app_resource_ids = var.mandatory_known_stopped_app_resource_ids
@@ -3610,6 +3665,7 @@ module "mandatory_scheduled_queries" {
   allowed_egress_cidrs           = var.mandatory_allowed_egress_cidrs
   azure_internal_ip_cidrs        = var.mandatory_azure_internal_ip_cidrs
   break_glass_upns               = var.mandatory_break_glass_upns
+  mass_delete_threshold_10m      = var.mandatory_mass_delete_threshold_10m
   aoai_resource_ids = merge(
     local.openai_enabled ? { core_llm = module.llm_azure_openai[0].resource_id } : {},
     var.mandatory_monitored_aoai_resource_ids,
@@ -3675,7 +3731,7 @@ module "mandatory_azure_policy" {
   activity_log_event_hub_authorization_rule_id = var.mandatory_activity_log_event_hub_authorization_rule_id
   activity_log_event_hub_name                  = var.mandatory_activity_log_event_hub_name
 
-  # 21-control Activity Log Alert DINE: rule set, al-NN naming, and routing are single-sourced
+  # Activity Log Alert DINE: rule set, al-NN naming, and routing are single-sourced
   # from module.mandatory_activity_log_alerts (disabled when monitoring or the DINE toggle is off).
   enable_activity_log_alerts_dine = var.enable_mandatory_activity_log_alert_dine && var.enable_monitoring
   mandatory_activity_log_baseline = var.enable_mandatory_activity_log_alert_dine && var.enable_monitoring ? module.mandatory_activity_log_alerts[0].dine_baseline : null

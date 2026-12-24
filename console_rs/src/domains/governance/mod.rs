@@ -20,6 +20,8 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use crate::{repos::governance as gov_repo, upstream::UpstreamOutcome, AppState};
 
+mod mandatory_catalog;
+use mandatory_catalog::api_governance_mandatory_controls;
 mod part1_ruleslistcacheentry;
 #[cfg(test)]
 #[allow(unused_imports)]
@@ -85,6 +87,8 @@ use part3_governance_documents::{
 
 pub(crate) use part3_governance_documents::load_live_subscription_shield_cached;
 
+#[cfg(test)]
+mod mandatory_catalog_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

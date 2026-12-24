@@ -911,13 +911,13 @@ variable "dr_drill_dry_run" {
 }
 
 variable "mandatory_monitoring_enabled" {
-  description = "Enable Mandatory 35-Control Security Monitoring runtime env wiring (FDAI_MANDATORY_MONITORING_ENABLED)."
+  description = "Enable mandatory security monitoring runtime env wiring (FDAI_MANDATORY_MONITORING_ENABLED)."
   type        = bool
   default     = false
 }
 
 variable "mandatory_scheduler_enabled" {
-  description = "Enable Mandatory 35-Control background 3-Lane heartbeat/table-health scheduler (FDAI_MANDATORY_SCHEDULER_ENABLED)."
+  description = "Enable the mandatory monitoring background 3-Lane heartbeat/table-health scheduler (FDAI_MANDATORY_SCHEDULER_ENABLED)."
   type        = bool
   default     = false
 }
@@ -943,4 +943,21 @@ variable "mandatory_la_group_size" {
     condition     = var.mandatory_la_group_size >= 1 && var.mandatory_la_group_size <= 50 && floor(var.mandatory_la_group_size) == var.mandatory_la_group_size
     error_message = "mandatory_la_group_size must be a whole number between 1 and 50."
   }
+}
+
+variable "mandatory_alert_eventhub_bootstrap" {
+  description = "Kafka bootstrap (host:9093) of the Event Hubs namespace holding the mandatory alert hub, emitted as FDAI_MANDATORY_ALERT_EVENTHUB_BOOTSTRAP. Empty = no Event Hub alert intake."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.mandatory_alert_eventhub_bootstrap == "" || can(regex("^[A-Za-z0-9.-]+:9093$", var.mandatory_alert_eventhub_bootstrap))
+    error_message = "mandatory_alert_eventhub_bootstrap must be empty or host:9093."
+  }
+}
+
+variable "mandatory_alert_eventhub_topic" {
+  description = "Event Hub (Kafka topic) name emitted as FDAI_MANDATORY_ALERT_EVENTHUB_TOPIC; used only with mandatory_alert_eventhub_bootstrap."
+  type        = string
+  default     = "mandatory-alerts"
 }

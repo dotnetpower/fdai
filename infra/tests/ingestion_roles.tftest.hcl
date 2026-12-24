@@ -1,6 +1,7 @@
 # Plan-level evidence for independent ingestion API, worker, and migration roles.
 # All values are synthetic; mock providers perform no Azure operations.
 
+mock_provider "azapi" {}
 mock_provider "azurerm" {}
 mock_provider "archive" {}
 

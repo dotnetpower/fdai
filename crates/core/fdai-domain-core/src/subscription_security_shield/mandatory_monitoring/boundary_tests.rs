@@ -831,13 +831,18 @@ fn repo_root() -> PathBuf {
 #[test]
 fn catalog_declares_data_sources_rollout_mode_channel_and_iac_refs() {
     let root = repo_root();
-    let raw = std::fs::read_to_string(root.join("rule-catalog/subscription-security/mandatory-35-controls.json"))
+    let raw = std::fs::read_to_string(root.join("rule-catalog/subscription-security/mandatory-controls.json"))
         .expect("read catalog");
     let catalog: serde_json::Value = serde_json::from_str(&raw).expect("parse catalog");
     let controls = catalog["controls"].as_array().expect("controls");
     assert_eq!(controls.len(), MANDATORY_CONTROL_COUNT);
+    assert_eq!(catalog["total_controls"], MANDATORY_CONTROL_COUNT);
+    assert_eq!(catalog["catalog_id"], "fdai.subscription-security.mandatory");
     for c in controls {
         let cid = c["id"].as_str().unwrap();
+        let tier: MandatoryControlTier =
+            serde_json::from_value(c["tier"].clone()).unwrap_or_else(|_| panic!("{cid} tier"));
+        assert_eq!(Some(tier), mandatory_control_tier(cid), "{cid} tier mismatch");
         let ds = c["data_sources"].as_array().unwrap_or_else(|| panic!("{cid} data_sources"));
         assert!(!ds.is_empty() && ds.iter().all(|d| d.as_str().is_some_and(|s| !s.trim().is_empty())), "{cid}");
         let mode: MandatoryRolloutMode =

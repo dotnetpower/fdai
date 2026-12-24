@@ -2302,11 +2302,11 @@ variable "app_vnet_aks_address_space" {
 }
 
 # -----------------------------------------------------------------------
-# Mandatory 35-Control Security Monitoring Baseline (Opt-in root wiring)
+# Mandatory Security Monitoring Baseline (Opt-in root wiring)
 # -----------------------------------------------------------------------
 
 variable "enable_mandatory_35_monitoring" {
-  description = "Provision FDAI's mandatory 35-control Azure security monitoring baseline (Activity Log alerts, Scheduled Query Rules v2, optional EX-06 runbook/Defender/Policy). Requires enable_monitoring = true."
+  description = "Provision FDAI's mandatory Azure security monitoring baseline (Activity Log alerts, Scheduled Query Rules v2, optional EX-06 runbook/Defender/Policy). Requires enable_monitoring = true."
   type        = bool
   default     = false
 }
@@ -2330,7 +2330,7 @@ variable "security_sms_receivers" {
 }
 
 variable "mandatory_direct_sms_for_contextual_high" {
-  description = "When true, contextual High-priority Activity Log alerts also page SMS directly in addition to FDAI webhook filtering."
+  description = "When true, contextual High-priority Activity Log alerts also page SMS directly in addition to the FDAI filter intake."
   type        = bool
   default     = false
 }
@@ -2375,6 +2375,51 @@ variable "mandatory_approved_webjobs" {
   description = "Approved App Service WebJob names exempt from PQ-03 unauthorized WebJob alerts (P5-08)."
   type        = list(string)
   default     = []
+}
+
+variable "mandatory_allowed_disk_export_callers" {
+  description = "Approved callers that may issue disk, snapshot, or restore point export links (al-22), for example a backup service principal."
+  type        = list(string)
+  default     = []
+}
+
+variable "mandatory_high_cost_vm_size_prefixes" {
+  description = "Lowercase VM size prefixes treated as GPU or high-cost compute (al-31)."
+  type        = list(string)
+  default     = ["standard_n", "standard_m", "standard_hb", "standard_hc", "standard_hx"]
+
+  validation {
+    condition     = alltrue([for p in var.mandatory_high_cost_vm_size_prefixes : trimspace(p) != "" && p == lower(p)])
+    error_message = "mandatory_high_cost_vm_size_prefixes entries must be non-empty and lowercase (an empty prefix would match every VM size)."
+  }
+}
+
+variable "mandatory_approved_high_cost_compute_callers" {
+  description = "Approved callers that may create GPU or high-cost compute (al-31)."
+  type        = list(string)
+  default     = []
+}
+
+variable "mandatory_min_log_retention_days" {
+  description = "Lowest accepted Log Analytics retention in days; a workspace or table set below it is a violation (al-32)."
+  type        = number
+  default     = 30
+
+  validation {
+    condition     = var.mandatory_min_log_retention_days >= 1 && var.mandatory_min_log_retention_days <= 4383 && floor(var.mandatory_min_log_retention_days) == var.mandatory_min_log_retention_days
+    error_message = "mandatory_min_log_retention_days must be a whole number between 1 and 4383."
+  }
+}
+
+variable "mandatory_mass_delete_threshold_10m" {
+  description = "Distinct resources one caller may delete within 10 minutes before the mass-deletion control fires (ex-12); used by the FDAI engine and the native scheduled query."
+  type        = number
+  default     = 20
+
+  validation {
+    condition     = var.mandatory_mass_delete_threshold_10m >= 2 && var.mandatory_mass_delete_threshold_10m <= 1000 && floor(var.mandatory_mass_delete_threshold_10m) == var.mandatory_mass_delete_threshold_10m
+    error_message = "mandatory_mass_delete_threshold_10m must be a whole number between 2 and 1000."
+  }
 }
 
 variable "mandatory_allowed_kv_caller_oids" {
@@ -2509,9 +2554,21 @@ variable "mandatory_budget_contact_emails" {
 }
 
 variable "mandatory_scheduler_enabled" {
-  description = "Enable the Mandatory 35-Control background 3-Lane scheduler/table-health sync in Container Apps when enable_mandatory_35_monitoring = true."
+  description = "Enable the mandatory monitoring background 3-Lane scheduler/table-health sync in Container Apps when enable_mandatory_35_monitoring = true."
   type        = bool
   default     = true
+}
+
+variable "enable_mandatory_alert_eventhub_intake" {
+  description = "Deliver Azure Monitor alerts to core through the `mandatory-alerts` Event Hub (Action Group identity -> Event Hub -> Kafka endpoint). Added next to the existing notifying groups, so it cannot silence an alert. Uses the preview Action Group managed identity, hence opt-in. Effective only when enable_mandatory_35_monitoring and enable_monitoring are true."
+  type        = bool
+  default     = false
+}
+
+variable "mandatory_alert_eventhub_verified" {
+  description = "Set true only after an Action Group test alert was seen in FDAI (Settings > Integrations > Azure alert intake). Contextual High alerts then go to FDAI for filtering instead of unfiltered to the primary Action Group."
+  type        = bool
+  default     = false
 }
 
 variable "mandatory_webhook_aad_object_id" {
@@ -2581,7 +2638,7 @@ variable "mandatory_nsg_open_inbound_policy_effect" {
 }
 
 variable "enable_mandatory_activity_log_alert_dine" {
-  description = "Include the DeployIfNotExists policy that deploys the 21-control Activity Log Alert set (single-sourced from mandatory-activity-log-alerts) into every subscription in the initiative scope. Requires enable_monitoring for the Action Groups."
+  description = "Include the DeployIfNotExists policy that deploys the mandatory Activity Log Alert set (single-sourced from mandatory-activity-log-alerts) into every subscription in the initiative scope. Requires enable_monitoring for the Action Groups."
   type        = bool
   default     = true
 }
@@ -2632,7 +2689,7 @@ variable "budget_forecasted_alert_thresholds" {
 }
 
 variable "mandatory_default_rollout_mode" {
-  description = "Default promotion mode for every mandatory 35-control rule in the FDAI engine (FDAI_MANDATORY_POLICY_JSON default_rollout_mode): shadow (default; alerts still page at full priority with a [shadow] title tag) or active."
+  description = "Default promotion mode for every mandatory monitoring rule in the FDAI engine (FDAI_MANDATORY_POLICY_JSON default_rollout_mode): shadow (default; alerts still page at full priority with a [shadow] title tag) or active."
   type        = string
   default     = "shadow"
 

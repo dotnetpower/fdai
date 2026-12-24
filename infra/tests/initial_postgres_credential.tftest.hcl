@@ -2,6 +2,7 @@
 # responses are synthetic; these plans neither generate credentials nor call Azure.
 # Run: terraform -chdir=infra test -filter=tests/initial_postgres_credential.tftest.hcl
 
+mock_provider "azapi" {}
 mock_provider "azurerm" {}
 mock_provider "archive" {}
 mock_provider "random" {}

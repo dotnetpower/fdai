@@ -118,6 +118,10 @@ locals {
     var.security_logic_app_resource_id != null && nonsensitive(var.security_logic_app_callback_url != null)
   )
 
+  # FDAI alert intake. The webhook and the Event Hub are independent Action Groups.
+  webhook_intake_configured   = nonsensitive(var.alert_webhook_url != "")
+  event_hub_intake_configured = var.mandatory_alert_event_hub != null
+
   # Diagnostic-setting targets: stream platform logs + metrics to Log Analytics.
   diag_targets = { for k, v in {
     kv       = var.key_vault_id
@@ -291,7 +295,7 @@ resource "azurerm_monitor_action_group" "security_medium" {
 # pass through FDAI `/api/v1/mandatory-monitoring/webhook/azure-alert` filtering BEFORE paging
 # Teams/Email/SMS (prevents benign CI/CD noise from bypassing contextual allowlists).
 resource "azurerm_monitor_action_group" "fdai_webhook_only" {
-  count               = nonsensitive(var.alert_webhook_url != "") ? 1 : 0
+  count               = local.webhook_intake_configured ? 1 : 0
   name                = "${var.action_group_name}-fdai-wh"
   resource_group_name = var.resource_group_name
   short_name          = substr("${var.action_group_short_name}wh", 0, 12)
@@ -314,6 +318,42 @@ resource "azurerm_monitor_action_group" "fdai_webhook_only" {
   tags = merge(var.tags, {
     fdai_mandatory_monitoring = "true"
     fdai_channel              = "fdai_webhook_filter"
+  })
+}
+
+# Event Hub intake: attached to the mandatory rules in addition to the group that notifies people, so
+# a delivery problem on this path can never silence an alert. The namespace has SAS disabled, so the
+# receiver signs in with the group's own identity; only this preview API version exposes that field.
+resource "azapi_resource" "fdai_event_hub_intake" {
+  count = local.event_hub_intake_configured ? 1 : 0
+
+  type      = "Microsoft.Insights/actionGroups@2024-10-01-preview"
+  parent_id = var.resource_group_id
+  name      = "${var.action_group_name}-fdai-eh"
+  location  = "global"
+
+  identity {
+    type = "SystemAssigned"
+  }
+
+  body = {
+    properties = {
+      enabled        = true
+      groupShortName = substr("${var.action_group_short_name}eh", 0, 12)
+      eventHubReceivers = [{
+        name                 = "fdai-mandatory-alerts"
+        eventHubNameSpace    = var.mandatory_alert_event_hub.namespace_name
+        eventHubName         = var.mandatory_alert_event_hub.event_hub_name
+        subscriptionId       = var.mandatory_alert_event_hub.subscription_id
+        managedIdentity      = "SystemAssigned"
+        useCommonAlertSchema = true
+      }]
+    }
+  }
+
+  tags = merge(var.tags, {
+    fdai_mandatory_monitoring = "true"
+    fdai_channel              = "fdai_event_hub_intake"
   })
 }
 

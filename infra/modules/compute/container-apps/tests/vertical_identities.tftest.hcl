@@ -153,3 +153,33 @@ run "mandatory_workspace_ids_absent_when_disabled" {
     error_message = "Workspace env must not be emitted while mandatory monitoring is disabled."
   }
 }
+
+run "mandatory_alert_eventhub_env_renders_only_when_enabled" {
+  command = plan
+
+  variables {
+    mandatory_monitoring_enabled       = true
+    mandatory_alert_eventhub_bootstrap = "evhns-fdai-test-ops.servicebus.windows.net:9093"
+  }
+
+  assert {
+    condition = (
+      local.optional_config_env["FDAI_MANDATORY_ALERT_EVENTHUB_BOOTSTRAP"] == var.mandatory_alert_eventhub_bootstrap &&
+      local.optional_config_env["FDAI_MANDATORY_ALERT_EVENTHUB_TOPIC"] == "mandatory-alerts"
+    )
+    error_message = "The Event Hub alert intake must emit both the bootstrap and the topic."
+  }
+}
+
+run "mandatory_alert_eventhub_env_absent_when_monitoring_is_disabled" {
+  command = plan
+
+  variables {
+    mandatory_alert_eventhub_bootstrap = "evhns-fdai-test-ops.servicebus.windows.net:9093"
+  }
+
+  assert {
+    condition     = !contains(keys(local.optional_config_env), "FDAI_MANDATORY_ALERT_EVENTHUB_BOOTSTRAP") && !contains(keys(local.optional_config_env), "FDAI_MANDATORY_ALERT_EVENTHUB_TOPIC")
+    error_message = "The Event Hub alert intake env must not be emitted while mandatory monitoring is disabled."
+  }
+}

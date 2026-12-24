@@ -993,7 +993,7 @@ fn encode_odata_query_value(raw: &str) -> String {
 
 /// Parse `FDAI_AZURE_RESOURCE_GROUP_SCOPES` supporting both `rg-name` and `sub-id/rg-name`.
 /// Fails closed on ANY malformed token (even when mixed with valid tokens) or unmatched subscription.
-fn parse_authorized_rg_scopes_for_subscription(sub_id: &str) -> Result<Option<Vec<String>>, String> {
+pub(crate) fn parse_authorized_rg_scopes_for_subscription(sub_id: &str) -> Result<Option<Vec<String>>, String> {
     let Ok(raw) = std::env::var("FDAI_AZURE_RESOURCE_GROUP_SCOPES") else {
         return Ok(None);
     };

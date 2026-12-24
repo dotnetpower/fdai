@@ -685,7 +685,7 @@ variable "tags" {
 }
 
 variable "mandatory_monitoring" {
-  description = "Optional FDAI Mandatory 35-Control Security Monitoring runtime binding for the HTTP core-control-plane service (P4-04)."
+  description = "Optional FDAI mandatory security monitoring runtime binding for the HTTP core-control-plane service (P4-04)."
   type = object({
     enabled                 = optional(bool, false)
     scheduler_enabled       = optional(bool, true)
@@ -695,6 +695,9 @@ variable "mandatory_monitoring" {
     webhook_token_secret_id = optional(string, "")
     workspace_ids           = optional(list(string), [])
     la_group_size           = optional(number, 10)
+    # Event Hub alert intake: host:9093 of the namespace and the hub name. Empty bootstrap = off.
+    alert_eventhub_bootstrap = optional(string, "")
+    alert_eventhub_topic     = optional(string, "mandatory-alerts")
   })
   default = {}
 
@@ -714,5 +717,13 @@ variable "mandatory_monitoring" {
   validation {
     condition     = var.mandatory_monitoring.la_group_size >= 1 && var.mandatory_monitoring.la_group_size <= 50 && floor(var.mandatory_monitoring.la_group_size) == var.mandatory_monitoring.la_group_size
     error_message = "mandatory_monitoring.la_group_size must be a whole number between 1 and 50."
+  }
+
+  validation {
+    condition = var.mandatory_monitoring.alert_eventhub_bootstrap == "" || (
+      can(regex("^[A-Za-z0-9.-]+:9093$", var.mandatory_monitoring.alert_eventhub_bootstrap)) &&
+      trimspace(var.mandatory_monitoring.alert_eventhub_topic) != ""
+    )
+    error_message = "mandatory_monitoring.alert_eventhub_bootstrap must be empty or host:9093 with a non-empty alert_eventhub_topic."
   }
 }

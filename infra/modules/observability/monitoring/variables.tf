@@ -63,6 +63,33 @@ variable "alert_webhook_aad_tenant_id" {
   default     = ""
 }
 
+variable "mandatory_alert_event_hub" {
+  description = "Event Hub that receives mandatory alerts (common alert schema) through its own Action Group. Core reads it over the Kafka endpoint, so no inbound webhook is needed. Null = no Event Hub intake."
+  type = object({
+    namespace_name  = string
+    event_hub_name  = string
+    subscription_id = string
+  })
+  default = null
+}
+
+variable "mandatory_alert_event_hub_verified" {
+  description = "Set true only after a test alert was seen arriving through the Event Hub. Contextual High alerts then go to FDAI for filtering instead of the primary Action Group."
+  type        = bool
+  default     = false
+}
+
+variable "resource_group_id" {
+  description = "Resource ID of resource_group_name; required for the Event Hub intake Action Group."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.mandatory_alert_event_hub == null || var.resource_group_id != null
+    error_message = "resource_group_id is required when mandatory_alert_event_hub is set."
+  }
+}
+
 variable "teams_webhook_url" {
   description = "Microsoft Teams Workflows / Adaptive Card webhook URL for real-time security alerting (Section 3 #5). Empty = none."
   type        = string

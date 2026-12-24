@@ -1,5 +1,6 @@
 # Compatibility retirement guard for the disabled legacy ingestion module.
 
+mock_provider "azapi" {}
 mock_provider "azurerm" {}
 
 variables {

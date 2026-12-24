@@ -7,6 +7,9 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 
+mod oauth;
+pub use oauth::{KafkaOauthSession, ERR_OFFSET_OUT_OF_RANGE, OFFSET_EARLIEST, OFFSET_LATEST};
+
 const KAFKA_IO_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -466,7 +469,9 @@ fn decode_record_set_slice(
                     _ => &[],
                 };
                 let mut rpos = 0_usize;
-                for _ in 0..rec_cnt.min(256) {
+                // Bounded by `rec_bytes`: `next_offset` already covers the whole batch, so stopping
+                // early here would silently drop records.
+                for _ in 0..rec_cnt {
                     if rpos >= rec_bytes.len() { break; }
                     let rlen = match read_varint_zigzag(rec_bytes, &mut rpos) {
                         Ok(n) if n > 0 => n as usize,
@@ -747,6 +752,51 @@ mod tests {
         assert_eq!(batch.records.len(), 1);
         assert_eq!(batch.records[0].offset, 7);
         assert_eq!(batch.records[0].value, b"{\"stage\":\"audit\"}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_batch_with_more_than_256_records_is_read_completely() -> Result<(), String> {
+        fn varint(out: &mut Vec<u8>, n: i64) {
+            let mut z = ((n << 1) ^ (n >> 63)) as u64;
+            while z >= 0x80 {
+                out.push((z as u8 & 0x7f) | 0x80);
+                z >>= 7;
+            }
+            out.push(z as u8);
+        }
+        const COUNT: i64 = 600;
+        let mut payload = vec![0_u8; 49];
+        payload[4] = 2;
+        payload[11..15].copy_from_slice(&(COUNT as i32 - 1).to_be_bytes());
+        payload[45..49].copy_from_slice(&(COUNT as i32).to_be_bytes());
+        for i in 0..COUNT {
+            let mut rec = vec![0_u8];
+            varint(&mut rec, 0);
+            varint(&mut rec, i);
+            varint(&mut rec, -1);
+            varint(&mut rec, 1);
+            rec.push(b'x');
+            varint(&mut rec, 0);
+            varint(&mut payload, rec.len() as i64);
+            payload.extend_from_slice(&rec);
+        }
+        let mut resp = Vec::new();
+        resp.extend_from_slice(&1_i32.to_be_bytes());
+        push_kstr(&mut resp, "t")?;
+        resp.extend_from_slice(&1_i32.to_be_bytes());
+        resp.extend_from_slice(&0_i32.to_be_bytes());
+        resp.extend_from_slice(&0_i16.to_be_bytes());
+        resp.extend_from_slice(&COUNT.to_be_bytes());
+        resp.extend_from_slice(&(payload.len() as i32 + 12).to_be_bytes());
+        resp.extend_from_slice(&0_i64.to_be_bytes());
+        resp.extend_from_slice(&(payload.len() as i32).to_be_bytes());
+        resp.extend_from_slice(&payload);
+
+        let batch = parse_fetch_v0_response(&resp, 0)?;
+        assert_eq!(batch.next_offset, COUNT);
+        assert_eq!(batch.records.len(), COUNT as usize);
+        assert_eq!(batch.records.last().map(|r| r.offset), Some(COUNT - 1));
         Ok(())
     }
 

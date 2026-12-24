@@ -30,13 +30,15 @@ use super::arg_and_kudu::{
     ARG_BASIC_AUTH_POLICIES_KQL, ARG_NSG_AND_SQL_FW_KQL, ARG_PAAS_PUBLIC_ACCESS_KQL,
     ARG_PUBLIC_IPS_KQL, ARG_SUBNET_DELEGATIONS_KQL, ARG_WEB_SITES_AND_SLOTS_KQL,
 };
+use super::activity_log_direct::{read_activity_log_direct, window_start_ms, DirectActivityRead, SOURCE_ACTIVITY_LOG_DIRECT};
+use super::activity_log_lane::dedupe_arm_events;
 use super::baselines::{LearnedIdentityBaselines, DAY_MS};
 use super::collectors::{
     arg_missing_sql_firewall_rules, arm_firewall_rules_to_rows, build_app_inventory,
     build_arg_security_snapshots, build_metrics_path, build_table_health_24h_kql,
     derive_caller_attributions, kudu_metadata_only, last_complete_quarter_window,
     map_activity_rows_to_arm_events, map_aoai_rows, map_app_service_audit_rows, map_audit_rows,
-    map_defender_rows, map_egress_rows, map_http_log_counts, map_keyvault_rows,
+    map_defender_rows, map_directory_audit_rows, map_egress_rows, map_http_log_counts, map_keyvault_rows,
     map_risk_event_rows, map_signin_rows, map_sp_signin_rows, map_table_health_rows,
     parse_metrics_totals, app_metric_names, app_requests_from_metrics, AppInventoryEntry, ArgFastLaneRows, ARG_DEFENDER_PRICINGS_KQL,
     ARG_SQL_SERVERS_KQL, ARG_WEB_SITES_HOSTS_KQL, LA_AOAI_15M_KQL, LA_APPSVC_HTTP_15M_KQL,
@@ -489,7 +491,7 @@ impl MandatoryMonitoringObserverState {
         if !cached.is_empty() {
             return cached;
         }
-        let subs = self.collection.subscriptions.clone();
+        let subs = self.monitored_subscriptions(current_unix_ms()).await;
         if subs.is_empty() {
             run.need("subscriptions");
             return Vec::new();
@@ -532,7 +534,7 @@ impl MandatoryMonitoringObserverState {
         now_ms: i64,
     ) -> Option<MandatoryMonitoringReport> {
         let mut run = self.new_lane_run(LANE_FAST);
-        let subs = self.collection.subscriptions.clone();
+        let subs = self.monitored_subscriptions(current_unix_ms()).await;
         let mut arg_snapshots = Vec::new();
 
         if subs.is_empty() {
@@ -605,7 +607,9 @@ impl MandatoryMonitoringObserverState {
             }
         }
 
-        let mut arm_events = Vec::new();
+        let direct = self.read_direct_activity(src, &mut run, now_ms).await;
+        let activity_log_observed = direct.all_complete();
+        let mut activity_rows = direct.rows;
         let mut app_deployments = Vec::new();
         let workspaces = self.effective_workspace_ids().await;
         if workspaces.is_empty() {
@@ -615,14 +619,11 @@ impl MandatoryMonitoringObserverState {
                 .la_multi(&mut run, src, &workspaces, "la_azure_activity_10m", LA_AZURE_ACTIVITY_10M_KQL, "PT15M")
                 .await
             {
-                // One subscription may route to several workspaces: dedupe before mapping.
-                let (rows, dropped) = dedupe_activity_rows(rows);
-                if dropped > 0 {
-                    let mut m = self.lane_metrics.write().await;
-                    m.duplicate_activity_rows_dropped =
-                        m.duplicate_activity_rows_dropped.saturating_add(dropped as u64);
-                }
-                arm_events = map_activity_rows_to_arm_events(&rows, now_ms);
+                activity_rows.extend(rows);
+            }
+            if activity_log_observed {
+                // The cap only cost rows that the complete direct read already has.
+                run.truncated.remove("la_azure_activity_10m");
             }
             if let Some(rows) = self
                 .la_multi(&mut run, src, &workspaces, "la_app_service_audit_10m", LA_APP_SERVICE_AUDIT_10M_KQL, "PT15M")
@@ -631,6 +632,16 @@ impl MandatoryMonitoringObserverState {
                 app_deployments = map_app_service_audit_rows(&rows, now_ms);
             }
         }
+
+        // One event can arrive from ARM and from several workspaces: dedupe before mapping.
+        let (activity_rows, dropped) = dedupe_activity_rows(activity_rows);
+        if dropped > 0 {
+            let mut m = self.lane_metrics.write().await;
+            m.duplicate_activity_rows_dropped =
+                m.duplicate_activity_rows_dropped.saturating_add(dropped as u64);
+        }
+        let mut arm_events = map_activity_rows_to_arm_events(&activity_rows, now_ms);
+        dedupe_arm_events(&mut arm_events);
 
         // G6: resource -> (caller, ip) join from the current pull + rolling 65m ARM ring.
         let ring: Vec<_> = self.rolling_arm_events.read().await.iter().cloned().collect();
@@ -643,6 +654,7 @@ impl MandatoryMonitoringObserverState {
             arg_snapshots,
             caller_attributions,
             app_deployments,
+            activity_log_observed,
             lane_abstentions: run.lane_abstentions(),
             ..MandatoryEvaluationRequest::default()
         };
@@ -655,6 +667,37 @@ impl MandatoryMonitoringObserverState {
             .await;
         self.record_lane_status(LANE_FAST, &run, report.as_ref(), None).await;
         report
+    }
+
+    /// Reads the Activity Log of every monitored subscription from ARM, so detection does not
+    /// depend on a diagnostic setting that routes the log to a workspace.
+    async fn read_direct_activity(
+        &self,
+        src: &dyn MandatoryTelemetrySource,
+        run: &mut LaneRun,
+        now_ms: i64,
+    ) -> DirectActivityRead {
+        if !self.collection.activity_log_direct {
+            return DirectActivityRead::default();
+        }
+        let scopes = self.monitored_scopes(current_unix_ms()).await;
+        if scopes.is_empty() {
+            return DirectActivityRead::default();
+        }
+        let last_success =
+            self.activity_log_direct.read().await.as_ref().and_then(|r| r.status.last_success_ms);
+        // Half of what is left, so the workspace queries after this always get a turn.
+        let deadline = Instant::now() + run.remaining().unwrap_or_default() / 2;
+        let since = window_start_ms(now_ms, last_success);
+        let read = read_activity_log_direct(src, &scopes, since, run.per_call, deadline).await;
+        if let Some(e) = read.first_error() {
+            run.errors.insert(String::from(SOURCE_ACTIVITY_LOG_DIRECT), e);
+        }
+        if read.complete_count() > 0 {
+            run.ok.insert(String::from(SOURCE_ACTIVITY_LOG_DIRECT));
+        }
+        self.record_direct_read(&read, now_ms).await;
+        read
     }
 
     async fn observe_learned(&self, now_ms: i64, f: impl FnOnce(&mut LearnedIdentityBaselines)) {
@@ -683,7 +726,7 @@ impl MandatoryMonitoringObserverState {
         now_ms: i64,
     ) -> Option<MandatoryMonitoringReport> {
         let mut run = self.new_lane_run(LANE_BASELINE);
-        let subs = self.collection.subscriptions.clone();
+        let subs = self.monitored_subscriptions(current_unix_ms()).await;
         let workspaces = self.effective_workspace_ids().await;
         let (win_start, win_end) = last_complete_quarter_window(now_ms);
 
@@ -713,6 +756,7 @@ impl MandatoryMonitoringObserverState {
                 let (ca, sp) = map_audit_rows(&rows, now_ms);
                 req.entra_ca_policy_events = ca;
                 req.sp_audit_events = sp;
+                req.entra_directory_events = map_directory_audit_rows(&rows, now_ms);
             }
             if let Some(rows) = self.la_multi(&mut run, src, ws, "la_keyvault_15m", LA_KEYVAULT_15M_KQL, "PT20M").await {
                 req.kv_access_samples = map_keyvault_rows(&rows, now_ms);
@@ -898,7 +942,7 @@ impl MandatoryMonitoringObserverState {
         now_ms: i64,
     ) -> Option<MandatoryMonitoringReport> {
         let mut run = self.new_lane_run(LANE_WEEKLY);
-        let subs = self.collection.subscriptions.clone();
+        let subs = self.monitored_subscriptions(current_unix_ms()).await;
         if subs.is_empty() {
             run.need("subscriptions");
             self.record_lane_status(LANE_WEEKLY, &run, None, None).await;
@@ -1112,6 +1156,7 @@ impl MandatoryMonitoringObserverState {
             };
             let mut r = self.evaluate_cycle(req).await;
             append_abstained_findings(&mut r, abstained);
+            self.remember_control_results(&r).await;
             *self.last_report.write().await = Some(r.clone());
             Some(r)
         };
@@ -1284,11 +1329,14 @@ impl MandatoryMonitoringObserverState {
     /// Stores + persists the coverage snapshot; dispatches ONE Console-only (`Medium`) alert when
     /// the non-covered set changes (idempotent across restarts via the persisted digest).
     pub(crate) async fn store_activity_log_coverage(&self, report: ActivityLogCoverageReport, now_ms: i64) {
-        let digest = coverage_gap_digest(&report);
+        // Store the routing facts as they are, but alert only on what nobody can read: a
+        // subscription read directly from ARM is not a gap.
+        let gaps = self.effective_coverage(Some(report.clone()), now_ms).await.unwrap_or_else(|| report.clone());
+        let digest = coverage_gap_digest(&gaps);
         let previous = self.coverage.read().await.alerted_digest.clone();
         let should_alert = digest.is_some() && digest != previous;
         let blob = CoverageStateBlob {
-            report: Some(report.clone()),
+            report: Some(report),
             alerted_digest: digest.clone(),
         };
         *self.coverage.write().await = blob.clone();
@@ -1302,7 +1350,7 @@ impl MandatoryMonitoringObserverState {
             }
         }
         if let (true, Some(hex)) = (should_alert, digest) {
-            self.dispatch_coverage_alert(&report, &hex).await;
+            self.dispatch_coverage_alert(&gaps, &hex).await;
         }
     }
 

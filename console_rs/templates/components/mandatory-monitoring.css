@@ -1,0 +1,50 @@
+/* Mandatory monitoring: shared by the readiness card, the definitions pane and alert intake. */
+.mm-root { display: grid; gap: 16px; min-width: 0; }
+.mm-root[hidden] { display: none; }
+/* A linked card stops below the page's sticky header. */
+#mandatoryReadinessCard, #slAzureAlertIntakeCard { scroll-margin-top: 56px; }
+.mm-root p, .mm-root h3, .mm-root h4, .mm-root h5, .mm-root dl, .mm-root dd, .mm-root ul, .mm-root ol { margin: 0; }
+.mm-root ul, .mm-root ol { padding: 0; list-style: none; }
+.mm-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.mm-muted { color: var(--cs-text-soft); overflow-wrap: anywhere; }
+.mm-mono { font-family: var(--cs-font-mono, ui-monospace, monospace); overflow-wrap: anywhere; }
+.mm-notice {
+  display: grid; justify-items: start; gap: 8px; padding: 16px;
+  border: 1px solid var(--cs-border-strong); border-radius: 8px; background: var(--cs-surface);
+}
+.mm-tiers { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; }
+.mm-tiers dt { color: var(--cs-text-soft); }
+.mm-tiers dd strong { font-size: 1.6em; font-variant-numeric: tabular-nums; }
+.mm-list > li { display: grid; gap: 8px; padding: 14px 0; border-top: 1px solid var(--cs-hairline); min-width: 0; }
+.mm-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.mm-fix-link { justify-self: start; }
+.mm-instruction, .mm-stack { display: grid; gap: 8px; min-width: 0; }
+.mm-code { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; min-width: 0; }
+.mm-code pre { flex: 1 1 280px; min-width: 0; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.mm-root a:not(.cs-btn) { color: var(--cs-accent); text-decoration: underline; text-underline-offset: 2px; }
+.mm-controls { display: flex; flex-wrap: wrap; gap: 6px 12px; }
+.mm-root details > summary { cursor: pointer; padding: 6px 0; }
+.mm-root a:focus-visible, .mm-root button:focus-visible, .mm-root summary:focus-visible,
+.mm-root input:focus-visible, .mm-root pre:focus-visible {
+  outline: 2px solid var(--cs-accent); outline-offset: 2px;
+}
+.mm-facts { display: grid; grid-template-columns: minmax(120px, max-content) minmax(0, 1fr); gap: 8px 16px; }
+.mm-facts dt { color: var(--cs-text-soft); }
+.mm-facts dd { min-width: 0; overflow-wrap: anywhere; }
+.mm-def-toggle {
+  display: grid; grid-template-columns: 64px minmax(0, 1fr) auto auto; align-items: center; gap: 12px;
+  width: 100%; min-height: 44px; padding: 4px 0; border: 0; background: none; color: inherit;
+  font: inherit; text-align: left; cursor: pointer;
+}
+.mm-def-toggle:hover .mm-def-title { text-decoration: underline; }
+.mm-def-title { font-weight: 600; overflow-wrap: anywhere; }
+.mm-list > li.mm-def { padding: 4px 0; }
+.mm-def-body { padding: 4px 0 16px; }
+.mm-search { flex: 1 1 200px; max-width: 320px; }
+@media (max-width: 760px) {
+  .mm-facts { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .mm-facts dd { padding-bottom: 8px; }
+  .mm-def-toggle { grid-template-columns: 56px minmax(0, 1fr); }
+  .mm-def-toggle > .cs-badge { justify-self: start; }
+  .mm-root .cs-btn, .mm-root summary { min-height: 44px; }
+}

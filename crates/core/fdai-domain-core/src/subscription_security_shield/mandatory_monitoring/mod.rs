@@ -1,9 +1,16 @@
-//! Pure-Rust, zero-I/O Mandatory 35-Control Monitoring Engine (`fdai.mon.al-01`..`ex-11`).
+//! Pure-Rust, zero-I/O mandatory monitoring engine.
 //!
-//! Deterministic-first (T0) evaluator covering all 35 mandatory FDAI monitoring controls:
-//! - Section 1 (`al-01`..`al-21`): 21 Azure Activity Log controls
-//! - Section 2 (`pq-01`..`pq-03`): 3 Periodic execution & query controls
-//! - Section 3 (`ex-01`..`ex-11`): 11 Identity, network, cost, and Defender controls
+//! Deterministic-first (T0) evaluator for every mandatory FDAI monitoring control.
+//!
+//! Core tier ([`MANDATORY_CORE_CONTROL_IDS`]):
+//! - Section 1 (`al-01`..`al-21`): Azure Activity Log controls
+//! - Section 2 (`pq-01`..`pq-03`): periodic execution & query controls
+//! - Section 3 (`ex-01`..`ex-11`): identity, network, cost, and Defender controls
+//!
+//! Extended tier ([`MANDATORY_EXTENDED_CONTROL_IDS`]):
+//! - `al-22`..`al-32`: further Activity Log controls (`extended_control_rules`)
+//! - `ex-12`: mass deletion (`extended_control_rules`)
+//! - `ex-13`..`ex-15`: Entra directory audit controls (`entra_directory_rules`)
 //!
 //! Customer-agnostic: all allowlists, approved regions/subscriptions/models/capacities,
 //! KST business/off-hours boundaries, and dynamic thresholds are injected via
@@ -19,12 +26,19 @@ use serde::{Deserialize, Serialize};
 pub mod activity_log_coverage;
 pub mod activity_log_rules;
 pub mod cost_containment_runbook;
+pub mod entra_directory_rules;
+pub mod extended_control_rules;
 pub mod periodic_and_extended_rules;
 pub mod readiness;
+mod readiness_intake;
 #[cfg(test)]
 mod boundary_tests;
 #[cfg(test)]
 mod coverage_tests;
+#[cfg(test)]
+mod extended_control_tests;
+#[cfg(test)]
+mod extended_readiness_tests;
 #[cfg(test)]
 mod hardening_tests;
 #[cfg(test)]
@@ -36,7 +50,7 @@ pub use activity_log_coverage::{
     ABSTAIN_ACTIVITY_LOG_WORKSPACE_UNREADABLE, ABSTAIN_LA_RESULT_TRUNCATED,
     ACTIVITY_LOG_COVERAGE_ACTOR, ACTIVITY_LOG_COVERAGE_AFFECTED_CONTROLS,
     ACTIVITY_LOG_COVERAGE_CARRIER_CONTROL, ACTIVITY_LOG_COVERAGE_GAP_ADVISORY,
-    TELEMETRY_COVERAGE_CATEGORY,
+    AZURE_ACTIVITY_DEPENDENT_CONTROLS, TELEMETRY_COVERAGE_CATEGORY,
 };
 pub use activity_log_rules::{
     evaluate_mandatory_activity_log_rules, is_internet_open_sql_fw,
@@ -52,6 +66,13 @@ pub use cost_containment_runbook::{
     CostContainmentGateDecision, CostContainmentProposal, CostContainmentSevenSafeguards,
     GovernedRunbookDispatchPayload, MAX_COST_CONTAINMENT_BLAST_RADIUS,
 };
+pub use entra_directory_rules::{evaluate_entra_directory_rules, EntraDirectoryAuditEvent};
+pub use extended_control_rules::{
+    evaluate_extended_activity_log_rules, request_scalars_from_body, REQ_ACR_ADMIN_ENABLED,
+    REQ_ALLOW_BLOB_PUBLIC_ACCESS, REQ_FEDERATED_ISSUER, REQ_FEDERATED_SUBJECT,
+    REQ_RETENTION_IN_DAYS, REQ_SOFT_DELETE_STATE, REQ_THREAT_INTEL_MODE, REQ_VM_SIZE, REQ_WAF_MODE,
+    REQ_WAF_STATE,
+};
 pub use periodic_and_extended_rules::{
     evaluate_extended_controls, evaluate_periodic_controls, is_suspicious_i5_filename,
     is_suspicious_i5_filename_with_options, AoaiUsageWindowSample, AppDeploymentEvent,
@@ -62,17 +83,75 @@ pub use periodic_and_extended_rules::{
 };
 pub use readiness::{
     activity_log_coverage_gap_advisory, collect_policy_advisories, evaluate_mandatory_monitoring_readiness,
-    external_azure_policy_advisories, ControlOperationalState, ControlReadinessEntry,
+    external_azure_policy_advisories, ActivityLogDirectReadStatus, AlertIntakeMode,
+    AlertIntakeStatus, ControlOperationalState, ControlReadinessEntry,
     MandatoryMonitoringReadinessReport, MandatoryMonitoringRuntimeContext,
     PolicyReadinessAdvisory, ReadinessAdvisorySeverity,
 };
 
-pub const MANDATORY_CONTROL_COUNT: usize = 35;
+/// Core-tier control IDs in canonical order. These IDs never change.
+#[rustfmt::skip]
+pub const MANDATORY_CORE_CONTROL_IDS: [&str; 35] = [
+    "fdai.mon.al-01", "fdai.mon.al-02", "fdai.mon.al-03", "fdai.mon.al-04", "fdai.mon.al-05",
+    "fdai.mon.al-06", "fdai.mon.al-07", "fdai.mon.al-08", "fdai.mon.al-09", "fdai.mon.al-10",
+    "fdai.mon.al-11", "fdai.mon.al-12", "fdai.mon.al-13", "fdai.mon.al-14", "fdai.mon.al-15",
+    "fdai.mon.al-16", "fdai.mon.al-17", "fdai.mon.al-18", "fdai.mon.al-19", "fdai.mon.al-20",
+    "fdai.mon.al-21",
+    "fdai.mon.pq-01", "fdai.mon.pq-02", "fdai.mon.pq-03",
+    "fdai.mon.ex-01", "fdai.mon.ex-02", "fdai.mon.ex-03", "fdai.mon.ex-04", "fdai.mon.ex-05",
+    "fdai.mon.ex-06", "fdai.mon.ex-07", "fdai.mon.ex-08", "fdai.mon.ex-09", "fdai.mon.ex-10",
+    "fdai.mon.ex-11",
+];
+/// Extended-tier control IDs in canonical order (evaluated and listed after the core tier).
+#[rustfmt::skip]
+pub const MANDATORY_EXTENDED_CONTROL_IDS: [&str; 15] = [
+    "fdai.mon.al-22", "fdai.mon.al-23", "fdai.mon.al-24", "fdai.mon.al-25", "fdai.mon.al-26",
+    "fdai.mon.al-27", "fdai.mon.al-28", "fdai.mon.al-29", "fdai.mon.al-30", "fdai.mon.al-31",
+    "fdai.mon.al-32",
+    "fdai.mon.ex-12", "fdai.mon.ex-13", "fdai.mon.ex-14", "fdai.mon.ex-15",
+];
+pub const MANDATORY_CONTROL_COUNT: usize =
+    MANDATORY_CORE_CONTROL_IDS.len() + MANDATORY_EXTENDED_CONTROL_IDS.len();
 pub const KST_OFFSET_MS: i64 = 9 * 3_600 * 1_000;
 pub const TEN_MINUTES_MS: i64 = 10 * 60 * 1_000;
 pub const ONE_HOUR_MS: i64 = 60 * 60 * 1_000;
 pub const DEFAULT_BASELINE_MIN_DAYS: u16 = 14;
 pub const DEFAULT_OFF_HOURS_SPIKE_MULTIPLIER_X100: u32 = 300; // 3.00x
+/// Shortest accepted Log Analytics retention for `al-32`.
+pub const DEFAULT_MIN_LOG_RETENTION_DAYS: u32 = 30;
+/// Distinct deletions by one caller within 10 minutes that count as mass deletion for `ex-12`.
+pub const DEFAULT_MASS_DELETE_THRESHOLD_10M: usize = 20;
+/// VM size prefixes treated as GPU or high-cost for `al-31` (case-insensitive).
+pub const DEFAULT_HIGH_COST_VM_SIZE_PREFIXES: [&str; 5] =
+    ["standard_n", "standard_m", "standard_hb", "standard_hc", "standard_hx"];
+/// Entra directory roles whose assignment is always reviewed by `ex-13` (case-insensitive).
+pub const DEFAULT_PRIVILEGED_DIRECTORY_ROLES: [&str; 14] = [
+    "Global Administrator",
+    "Privileged Role Administrator",
+    "Privileged Authentication Administrator",
+    "Security Administrator",
+    "Application Administrator",
+    "Cloud Application Administrator",
+    "Conditional Access Administrator",
+    "Authentication Administrator",
+    "Hybrid Identity Administrator",
+    "User Administrator",
+    "Exchange Administrator",
+    "SharePoint Administrator",
+    "Intune Administrator",
+    "Partner Tier2 Support",
+];
+
+/// Catalog tier of a mandatory control. Both tiers are evaluated and reported the same way.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum MandatoryControlTier {
+    #[default]
+    Core,
+    Extended,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -119,10 +198,11 @@ pub enum MandatoryEvaluationStatus {
 /// capabilities start in shadow mode and change mode only through the promotion registry or an
 /// attributed operator override).
 ///
-/// - `Shadow`: findings are evaluated, recorded, and surfaced (Console / report / audit) but the
-///   FDAI layer never pages (no Teams/SMS escalation). The Azure-native Activity Log Alert path
-///   remains the independent paging path.
-/// - `Active`: findings are dispatched with their full priority/channel.
+/// - `Shadow`: findings are evaluated, recorded, surfaced (Console / report / audit), and still
+///   notified at their full priority with a `[shadow]` title tag, so operators can review false
+///   positives. Shadow mode does not silence notifications. The Azure-native Activity Log Alert
+///   path stays independent.
+/// - `Active`: findings are dispatched the same way without the `[shadow]` tag.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MandatoryRolloutMode {
@@ -150,7 +230,7 @@ pub struct MandatoryControlFinding {
     pub governance_proposal_hint: Option<String>,
 }
 
-/// Customer-agnostic externalized policy for evaluating the 35 mandatory controls.
+/// Customer-agnostic externalized policy for evaluating the mandatory controls.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MandatoryMonitoringPolicy {
@@ -258,9 +338,49 @@ pub struct MandatoryMonitoringPolicy {
     pub default_rollout_mode: MandatoryRolloutMode,
     /// Per-control rollout overrides keyed by control ID (e.g. `fdai.mon.al-04` -> `active`).
     pub control_rollout_modes: BTreeMap<String, MandatoryRolloutMode>,
+    /// Callers (e.g. backup automation) allowed to issue disk / snapshot export links (`al-22`).
+    pub allowed_disk_export_callers: Vec<String>,
+    /// VM size prefixes `al-31` treats as GPU or high-cost. Empty falls back to
+    /// [`DEFAULT_HIGH_COST_VM_SIZE_PREFIXES`] so a blank setting cannot switch the control off.
+    pub high_cost_vm_size_prefixes: Vec<String>,
+    /// Callers allowed to create GPU or high-cost compute (`al-31`).
+    pub approved_high_cost_compute_callers: Vec<String>,
+    /// Shortest accepted Log Analytics retention in days (`al-32`); `0` uses the default of 30.
+    pub min_log_retention_days: u32,
+    /// Distinct deletions by one caller within 10 minutes for `ex-12`; `0` uses the default of 20.
+    pub mass_delete_threshold_10m: usize,
+    /// Entra directory roles reviewed by `ex-13`. Empty falls back to
+    /// [`DEFAULT_PRIVILEGED_DIRECTORY_ROLES`].
+    pub privileged_directory_roles: Vec<String>,
+}
+
+/// Lowercased non-blank entries of `configured`, or `defaults` when nothing usable is configured.
+fn normalized_or_default(configured: &[String], defaults: &[&str]) -> Vec<String> {
+    let out: Vec<String> = configured
+        .iter()
+        .map(|v| v.trim().to_ascii_lowercase())
+        .filter(|v| !v.is_empty())
+        .collect();
+    if out.is_empty() {
+        defaults.iter().map(|v| v.to_ascii_lowercase()).collect()
+    } else {
+        out
+    }
 }
 
 impl MandatoryMonitoringPolicy {
+    /// Lowercase VM size prefixes `al-31` matches against.
+    #[must_use]
+    pub fn effective_high_cost_vm_size_prefixes(&self) -> Vec<String> {
+        normalized_or_default(&self.high_cost_vm_size_prefixes, &DEFAULT_HIGH_COST_VM_SIZE_PREFIXES)
+    }
+
+    /// Lowercase directory role names `ex-13` matches against.
+    #[must_use]
+    pub fn effective_privileged_directory_roles(&self) -> Vec<String> {
+        normalized_or_default(&self.privileged_directory_roles, &DEFAULT_PRIVILEGED_DIRECTORY_ROLES)
+    }
+
     /// Resolves the effective FDAI-layer rollout mode for `control_id`.
     #[must_use]
     pub fn rollout_mode_for(&self, control_id: &str) -> MandatoryRolloutMode {
@@ -352,11 +472,21 @@ impl Default for MandatoryMonitoringPolicy {
             budget_alert_percent_thresholds: vec![50, 80, 100],
             default_rollout_mode: MandatoryRolloutMode::Shadow,
             control_rollout_modes: BTreeMap::new(),
+            allowed_disk_export_callers: Vec::new(),
+            high_cost_vm_size_prefixes: DEFAULT_HIGH_COST_VM_SIZE_PREFIXES
+                .map(String::from)
+                .to_vec(),
+            approved_high_cost_compute_callers: Vec::new(),
+            min_log_retention_days: DEFAULT_MIN_LOG_RETENTION_DAYS,
+            mass_delete_threshold_10m: DEFAULT_MASS_DELETE_THRESHOLD_10M,
+            privileged_directory_roles: DEFAULT_PRIVILEGED_DIRECTORY_ROLES
+                .map(String::from)
+                .to_vec(),
         }
     }
 }
 
-/// Complete telemetry input bundle for evaluating all 35 mandatory controls.
+/// Complete telemetry input bundle for evaluating every mandatory control.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MandatoryMonitoringInput {
     pub now_ms: i64,
@@ -377,9 +507,20 @@ pub struct MandatoryMonitoringInput {
     pub cost_usage_spikes: Vec<CostUsageSpikeSample>,
     pub defender_postures: Vec<DefenderPlanPosture>,
     pub telemetry_table_health: Vec<TelemetryTableHealth>,
+    /// Entra `AuditLogs` directory events for `ex-13`..`ex-15`.
+    pub entra_directory_events: Vec<EntraDirectoryAuditEvent>,
+    /// At least one subscription's Activity Log was read directly from the ARM management API this
+    /// cycle, so a silent `AzureActivity` table is not a loss of Activity Log evidence.
+    pub activity_log_direct_read: bool,
+    /// The whole Activity Log window of every monitored subscription was read this cycle, so an
+    /// empty event list means "nothing happened" rather than "nothing was observed".
+    pub activity_log_observed: bool,
+    /// Every resource snapshot of this cycle was compared with an earlier one, so an empty delta
+    /// list means "nothing changed".
+    pub infra_drift_observed: bool,
 }
 
-/// Aggregated deterministic evaluation report across all 35 controls.
+/// Aggregated deterministic evaluation report across every mandatory control.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MandatoryMonitoringReport {
     pub evaluated_at_ms: i64,
@@ -400,12 +541,12 @@ pub struct MandatoryMonitoringReport {
     /// Effective FDAI-layer rollout mode per control (`shadow` = record only, `active` = dispatch).
     #[serde(default)]
     pub control_rollout_modes: BTreeMap<String, MandatoryRolloutMode>,
-    /// Number of `Violated` findings held back from paging because their control is in shadow mode.
+    /// Number of `Violated` findings whose control is in shadow mode (notified with `[shadow]`).
     #[serde(default)]
     pub shadow_violation_count: usize,
 }
 
-/// Evaluates all 35 mandatory controls deterministically with zero I/O.
+/// Evaluates every mandatory control deterministically with zero I/O.
 #[must_use]
 pub fn evaluate_mandatory_monitoring(
     input: &MandatoryMonitoringInput,
@@ -416,6 +557,10 @@ pub fn evaluate_mandatory_monitoring(
 
     // Section 1 (21 Activity Log controls) + Section 3 #3 (List key + RBAC correlation)
     evaluate_mandatory_activity_log_rules(&input.arm_events, policy, &mut findings);
+
+    // Extended tier: al-22..al-32, ex-12 (Activity Log) and ex-13..ex-15 (Entra directory audit)
+    evaluate_extended_activity_log_rules(&input.arm_events, policy, &mut findings);
+    evaluate_entra_directory_rules(&input.entra_directory_events, policy, &mut findings);
 
     // Section 2 (3 periodic execution/query controls)
     evaluate_periodic_controls(input, policy, &mut findings, &mut weekly_drift_apps);
@@ -465,7 +610,7 @@ pub fn evaluate_mandatory_monitoring(
     }
 
     let mut control_statuses: BTreeMap<String, MandatoryEvaluationStatus> =
-        mandatory_35_control_ids()
+        mandatory_control_ids()
             .into_iter()
             .map(|id| {
                 let initial = if is_control_input_observed(id, input) {
@@ -521,7 +666,7 @@ pub fn evaluate_mandatory_monitoring(
         .count();
 
     let policy_advisories = collect_policy_advisories(policy);
-    let control_rollout_modes: BTreeMap<String, MandatoryRolloutMode> = mandatory_35_control_ids()
+    let control_rollout_modes: BTreeMap<String, MandatoryRolloutMode> = mandatory_control_ids()
         .into_iter()
         .map(|id| (String::from(id), policy.rollout_mode_for(id)))
         .collect();
@@ -557,12 +702,13 @@ fn is_control_input_observed(control_id: &str, input: &MandatoryMonitoringInput)
     if control_id.starts_with("fdai.mon.al-")
         || control_id == "fdai.mon.ex-03"
         || control_id == "fdai.mon.ex-05"
+        || control_id == "fdai.mon.ex-12"
     {
-        return !input.arm_events.is_empty();
+        return input.activity_log_observed || !input.arm_events.is_empty();
     }
     match control_id {
         "fdai.mon.pq-01" => !input.app_traffic_samples.is_empty(),
-        "fdai.mon.pq-02" => !input.infra_drift_deltas.is_empty(),
+        "fdai.mon.pq-02" => input.infra_drift_observed || !input.infra_drift_deltas.is_empty(),
         "fdai.mon.pq-03" => {
             !input.app_deployments.is_empty()
                 || !input.weekly_app_config_samples.is_empty()
@@ -579,6 +725,9 @@ fn is_control_input_observed(control_id: &str, input: &MandatoryMonitoringInput)
         "fdai.mon.ex-09" => !input.kv_access_samples.is_empty(),
         "fdai.mon.ex-10" => !input.aoai_usage_samples.is_empty(),
         "fdai.mon.ex-11" => !input.defender_postures.is_empty(),
+        "fdai.mon.ex-13" | "fdai.mon.ex-14" | "fdai.mon.ex-15" => {
+            !input.entra_directory_events.is_empty()
+        }
         _ => false,
     }
 }
@@ -627,6 +776,12 @@ fn deduplicate_findings(
             if finding.event_time_ms > out[idx].event_time_ms {
                 out[idx].event_time_ms = finding.event_time_ms;
             }
+            // Different operations on one target (e.g. purge then delete) stay visible.
+            for op in finding.evidence {
+                if op.starts_with("op=") && !out[idx].evidence.contains(&op) {
+                    out[idx].evidence.push(op);
+                }
+            }
         } else {
             let idx = out.len();
             out.push(finding);
@@ -643,20 +798,26 @@ fn deduplicate_findings(
     (out, total_suppressed)
 }
 
-/// Returns the canonical 35 mandatory control IDs in deterministic order.
+/// Returns every mandatory control ID in canonical order: core first, then extended.
 #[must_use]
-pub fn mandatory_35_control_ids() -> Vec<&'static str> {
-    vec![
-        "fdai.mon.al-01", "fdai.mon.al-02", "fdai.mon.al-03", "fdai.mon.al-04", "fdai.mon.al-05",
-        "fdai.mon.al-06", "fdai.mon.al-07", "fdai.mon.al-08", "fdai.mon.al-09", "fdai.mon.al-10",
-        "fdai.mon.al-11", "fdai.mon.al-12", "fdai.mon.al-13", "fdai.mon.al-14", "fdai.mon.al-15",
-        "fdai.mon.al-16", "fdai.mon.al-17", "fdai.mon.al-18", "fdai.mon.al-19", "fdai.mon.al-20",
-        "fdai.mon.al-21",
-        "fdai.mon.pq-01", "fdai.mon.pq-02", "fdai.mon.pq-03",
-        "fdai.mon.ex-01", "fdai.mon.ex-02", "fdai.mon.ex-03", "fdai.mon.ex-04", "fdai.mon.ex-05",
-        "fdai.mon.ex-06", "fdai.mon.ex-07", "fdai.mon.ex-08", "fdai.mon.ex-09", "fdai.mon.ex-10",
-        "fdai.mon.ex-11",
-    ]
+pub fn mandatory_control_ids() -> Vec<&'static str> {
+    MANDATORY_CORE_CONTROL_IDS
+        .iter()
+        .chain(MANDATORY_EXTENDED_CONTROL_IDS.iter())
+        .copied()
+        .collect()
+}
+
+/// Tier of a mandatory control, or `None` for an unknown ID (exact, lowercase).
+#[must_use]
+pub fn mandatory_control_tier(control_id: &str) -> Option<MandatoryControlTier> {
+    if MANDATORY_CORE_CONTROL_IDS.contains(&control_id) {
+        Some(MandatoryControlTier::Core)
+    } else if MANDATORY_EXTENDED_CONTROL_IDS.contains(&control_id) {
+        Some(MandatoryControlTier::Extended)
+    } else {
+        None
+    }
 }
 
 /// Returns hour-of-day (0..23) in KST (UTC+09:00) for a UTC Unix epoch millisecond timestamp.

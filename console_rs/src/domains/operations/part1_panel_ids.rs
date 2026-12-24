@@ -165,6 +165,10 @@ pub fn router() -> Router<AppState> {
             get(api_operations_mandatory_monitoring_readiness),
         )
         .route(
+            "/api/v1/operations/mandatory-monitoring-alert-intake",
+            get(api_operations_mandatory_monitoring_alert_intake),
+        )
+        .route(
             "/api/v1/operations/observability-closed-loop",
             get(|State(state): State<AppState>| async move {
                 json_no_store_response(

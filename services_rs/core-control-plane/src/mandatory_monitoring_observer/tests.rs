@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use fdai_domain_core::subscription_security_shield::mandatory_monitoring::{
     MandatoryEvaluationStatus, MandatoryMonitoringPolicy, MandatoryPriority,
 };
-use fdai_http_runtime::serde_json::json;
+use fdai_http_runtime::serde_json::{self, json};
 
 use super::*;
 
@@ -284,6 +284,35 @@ async fn observer_evaluates_entra_signins_and_common_alert_schema_webhook_e2e() 
 }
 
 #[test]
+fn webhook_judges_extended_controls_from_the_request_body() {
+    let post = |body: serde_json::Value| {
+        let payload = json!({
+            "schemaId": "azureMonitorCommonAlertSchema",
+            "data": {
+                "essentials": { "alertRule": "fdai-al-30-contextual", "firedDateTime": "2026-06-01T02:00:00Z" },
+                "alertContext": {
+                    "operationName": "Microsoft.Network/frontDoorWebApplicationFirewallPolicies/write",
+                    "resourceId": "/subscriptions/sub-01/resourceGroups/rg/providers/Microsoft.Network/frontDoorWebApplicationFirewallPolicies/waf",
+                    "subscriptionId": "sub-01",
+                    "caller": "rogue@example.invalid",
+                    "status": "Succeeded",
+                    "properties": { "requestbody": body.to_string() }
+                }
+            }
+        });
+        evaluate_azure_alert_webhook(&payload, &MandatoryMonitoringPolicy::default(), &BTreeMap::new(), 1_780_279_200_000)
+    };
+    let waf = |mode: &str| json!({ "properties": { "policySettings": { "mode": mode } } });
+    let hit = post(waf("Detection"));
+    assert_eq!(hit.dispatch_action, "dispatch_teams_sms");
+    // `ex-05` is the routing summary added for every High Activity Log finding.
+    assert_eq!(hit.violated_control_ids, ["fdai.mon.al-30", "fdai.mon.ex-05"]);
+    // Proven benign and unproven writes never page.
+    assert_eq!(post(waf("Prevention")).dispatch_action, "suppressed");
+    assert_eq!(post(json!({})).dispatch_action, "suppressed");
+}
+
+#[test]
 fn arm_appsettings_extractor_discards_secrets_and_persistence_sql_is_safe() {
     assert!(build_arm_appsettings_list_url("/subscriptions/sub-1/resourceGroups/rg/providers/Microsoft.Web/sites/app-1").is_ok());
     assert!(build_arm_appsettings_list_url("https://evil.example/../../etc").is_err());
@@ -479,7 +508,7 @@ async fn audit_bug01_bug02_bug07_webhook_auth_rolling_correlation_diag_logs_and_
     // 6. OMISSION-15: Readiness report exposes policy-dependent non-operating advisories & never false-healthy
     let readiness = state.build_readiness_report().await;
     assert!(readiness.false_healthy_blocked);
-    assert_eq!(readiness.total_controls_registered, 35);
+    assert_eq!(readiness.total_controls_registered, MANDATORY_CONTROL_COUNT);
     assert_ne!(readiness.overall_status, "healthy");
     assert!(readiness
         .advisories

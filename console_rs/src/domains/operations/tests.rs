@@ -650,7 +650,7 @@ fn keyless_manual_incident_requests_get_distinct_incident_and_audit_identities()
 }
 
 mod incident_delivery;
-mod mandatory_35_readiness;
+mod mandatory_readiness;
 mod incident_lite_and_layout;
 
 #[tokio::test]

@@ -84,3 +84,26 @@ run "topic_retention_expires_transport_payloads" {
     error_message = "dead-letter transport payloads must expire after seven days"
   }
 }
+
+run "trusted_services_open_only_a_private_namespace" {
+  command = plan
+
+  variables {
+    name                           = "evhns-fdai-example"
+    location                       = "example-region"
+    resource_group_name            = "rg-example"
+    topics                         = ["fdai.change.events"]
+    auxiliary_topics               = ["mandatory-alerts"]
+    public_network_access_enabled  = false
+    trusted_service_access_enabled = true
+  }
+
+  assert {
+    condition = (
+      one(azurerm_eventhub_namespace.primary.network_rulesets).trusted_service_access_enabled &&
+      !one(azurerm_eventhub_namespace.primary.network_rulesets).public_network_access_enabled &&
+      one(azurerm_eventhub_namespace.primary.network_rulesets).default_action == "Deny"
+    )
+    error_message = "A private namespace must admit trusted Microsoft services and nothing else."
+  }
+}

@@ -9,7 +9,7 @@
 //! - Authenticated Webhook Ingress (`/api/v1/mandatory-monitoring/webhook/azure-alert`): Common Alert Schema
 //!   parser + rolling 65m ARM correlation buffer + ARG stopped-state enricher + `operational_alert_dispatcher`
 //!   forwarding so alerts persist to `state_kv` and surface in Console/Teams/SMS.
-//! - Operational Readiness Endpoint (`/api/v1/mandatory-monitoring/readiness`): surfaces all 35 controls'
+//! - Operational Readiness Endpoint (`/api/v1/mandatory-monitoring/readiness`): surfaces every control's
 //!   policy-dependent non-operating states, missing allowlists/baselines, 24h silence, and Azure prerequisites.
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
@@ -25,15 +25,17 @@ use fdai_contracts::subscription_security::AttackPathSeverity;
 use fdai_domain_core::subscription_security_shield::entra_signin_detector::EntraSignInRecord;
 use fdai_domain_core::subscription_security_shield::mandatory_monitoring::{
     apply_activity_log_coverage, evaluate_mandatory_monitoring,
-    evaluate_mandatory_monitoring_readiness, mandatory_35_control_ids, ActivityLogCoverageReport,
-    ActivityLogCoverageState, ACTIVITY_LOG_COVERAGE_ACTOR, AoaiUsageWindowSample, AppDeploymentEvent, AppServiceConfigDriftSample,
+    evaluate_mandatory_monitoring_readiness, mandatory_control_ids, mandatory_control_tier,
+    ActivityLogCoverageReport, ActivityLogCoverageState, ACTIVITY_LOG_COVERAGE_ACTOR,
+    AoaiUsageWindowSample, AppDeploymentEvent, AppServiceConfigDriftSample,
     AppServiceTrafficSample, CostUsageSpikeSample, DefenderPlanPosture, EgressFlowSample,
-    EntraCaPolicyAuditEvent, EntraRiskEventSample, EntraSpAuditEvent, InfraDriftDelta,
+    EntraCaPolicyAuditEvent, EntraDirectoryAuditEvent, EntraRiskEventSample, EntraSpAuditEvent, InfraDriftDelta,
     KeyVaultAccessSample, KuduArtifactProbeSnapshot, MandatoryArmEvent, MandatoryControlFinding,
-    MandatoryEvaluationStatus, MandatoryMonitoringInput, MandatoryMonitoringPolicy,
+    MandatoryControlTier, MandatoryEvaluationStatus, MandatoryMonitoringInput, MandatoryMonitoringPolicy,
     MandatoryMonitoringReadinessReport, MandatoryMonitoringReport,
     MandatoryMonitoringRuntimeContext, MandatoryNotificationChannel, MandatoryPriority,
     MandatoryRolloutMode, SpSignInSample, TelemetryTableHealth, MANDATORY_CONTROL_COUNT,
+    TEN_MINUTES_MS,
 };
 use fdai_http_runtime::axum::{
     extract::{DefaultBodyLimit, RawQuery, State},
@@ -48,6 +50,9 @@ use fdai_http_runtime::serde_json::{json, Value};
 use fdai_http_runtime::{format_utc_rfc3339_now, AuthError, OperatorAuthenticator, OperatorRole};
 use tokio::sync::RwLock;
 
+pub mod activity_log_direct;
+mod activity_log_lane;
+pub mod alert_intake;
 pub mod arg_and_kudu;
 pub mod baselines;
 pub mod collectors;
@@ -248,6 +253,11 @@ pub struct MandatoryEvaluationRequest {
     pub defender_postures: Vec<DefenderPlanPosture>,
     #[serde(default)]
     pub telemetry_table_health: Vec<TelemetryTableHealth>,
+    #[serde(default)]
+    pub entra_directory_events: Vec<EntraDirectoryAuditEvent>,
+    /// The fast lane read the complete Activity Log window (internal only, like coverage).
+    #[serde(skip)]
+    pub activity_log_observed: bool,
     /// Coverage snapshot computed by the weekly lane (internal only; external `/evaluate` pushes
     /// cannot assert coverage). `None` => the latest stored snapshot is applied.
     #[serde(skip)]
@@ -348,6 +358,13 @@ pub struct MandatoryMonitoringObserverState {
     workspace_failures: Arc<RwLock<BTreeMap<String, BTreeMap<String, String>>>>,
     /// Latest Activity Log coverage snapshot + alerted digest.
     coverage: Arc<RwLock<CoverageStateBlob>>,
+    /// Azure scope saved in Settings `(loaded_at_ms, scopes)`.
+    saved_scopes: Arc<RwLock<(i64, Vec<activity_log_lane::SavedScope>)>>,
+    activity_log_direct: Arc<RwLock<Option<activity_log_lane::DirectReadRecord>>>,
+    /// Latest result of each control, kept across lanes that do not evaluate it.
+    control_results: Arc<RwLock<activity_log_lane::ControlResults>>,
+    alert_intake: Arc<RwLock<alert_intake::AlertIntakeRuntime>>,
+    alert_intake_settings: Arc<alert_intake::AlertIntakeSettings>,
 }
 
 impl MandatoryMonitoringObserverState {
@@ -360,6 +377,14 @@ impl MandatoryMonitoringObserverState {
         )
         .with_collection_config(MandatoryCollectionConfig::from_env())
         .with_telemetry_source(Arc::new(LiveAzureTelemetrySource::from_env()))
+        .with_alert_intake(alert_intake::AlertIntakeSettings::from_env())
+    }
+
+    /// Overrides where Azure Monitor alerts are read from.
+    #[must_use]
+    pub fn with_alert_intake(mut self, settings: alert_intake::AlertIntakeSettings) -> Self {
+        self.alert_intake_settings = Arc::new(settings);
+        self
     }
 
     /// Overrides the read-only telemetry source (live Azure or a test mock).
@@ -414,6 +439,11 @@ impl MandatoryMonitoringObserverState {
             discovered_workspaces: Arc::new(RwLock::new((0, Vec::new()))),
             workspace_failures: Arc::new(RwLock::new(BTreeMap::new())),
             coverage: Arc::new(RwLock::new(CoverageStateBlob::default())),
+            saved_scopes: Arc::new(RwLock::new((0, Vec::new()))),
+            activity_log_direct: Arc::new(RwLock::new(None)),
+            control_results: Arc::new(RwLock::new(BTreeMap::new())),
+            alert_intake: Arc::new(RwLock::new(alert_intake::AlertIntakeRuntime::default())),
+            alert_intake_settings: Arc::new(alert_intake::AlertIntakeSettings::default()),
         }
     }
 
@@ -517,6 +547,9 @@ impl MandatoryMonitoringObserverState {
         }
         if !self.config.enabled || !self.config.scheduler_enabled {
             return;
+        }
+        if let Ok(Some(cfg)) = &self.alert_intake_settings.event_hub {
+            tokio::spawn(self.clone().run_alert_intake(cfg.clone()));
         }
         let lanes_cfg: [(&'static str, u64, u64, usize); 4] = [
             (lanes::LANE_FAST, self.config.fast_lane_interval_secs, 20, 0),
@@ -706,7 +739,7 @@ impl MandatoryMonitoringObserverState {
         }
     }
 
-    /// Evaluates submitted telemetry + optional ARG generation diff against all 35 controls,
+    /// Evaluates submitted telemetry + optional ARG generation diff against every mandatory control,
     /// enriches `al-05` Stopped-app state from cached ARG snapshots, merges non-expired rolling
     /// ARM history for cross-cycle correlation (`al-03`/`al-04`/`al-19`/`ex-03`) without
     /// re-emitting historical findings, falls back to cached `azure_log_observer` table health
@@ -721,6 +754,9 @@ impl MandatoryMonitoringObserverState {
             Some(c) => Some(c),
             None => self.coverage.read().await.report.clone(),
         };
+        let coverage = self.effective_coverage(coverage, now_ms).await;
+        let activity_log_direct_read =
+            self.current_direct_read().await.is_some_and(|r| r.status.any_ok());
         let lane_abstentions = std::mem::take(&mut req.lane_abstentions);
         let mut infra_deltas = req.infra_drift_deltas;
         let mut current_arm_events = req.arm_events;
@@ -784,6 +820,7 @@ impl MandatoryMonitoringObserverState {
             }
         }
 
+        let mut infra_drift_observed = !incoming_snapshots.is_empty();
         for curr_snap in incoming_snapshots {
             let sub_key = curr_snap.subscription_id.trim().to_ascii_lowercase();
             let mut guard = self.previous_arg_by_sub.write().await;
@@ -795,6 +832,8 @@ impl MandatoryMonitoringObserverState {
                     now_ms,
                 );
                 infra_deltas.append(&mut diffed);
+            } else {
+                infra_drift_observed = false;
             }
             guard.insert(sub_key, curr_snap.clone());
             drop(guard);
@@ -881,6 +920,11 @@ impl MandatoryMonitoringObserverState {
             cost_usage_spikes: req.cost_usage_spikes,
             defender_postures: req.defender_postures,
             telemetry_table_health: effective_table_health,
+            entra_directory_events: req.entra_directory_events,
+            activity_log_direct_read,
+            activity_log_observed: req.activity_log_observed,
+            infra_drift_observed,
+            ..MandatoryMonitoringInput::default()
         };
 
         // G5: operator seeds UNION learned rolling-14-day identity baselines.
@@ -903,6 +947,7 @@ impl MandatoryMonitoringObserverState {
         }
         self.emit_findings_to_operational_dispatcher(&report.findings)
             .await;
+        self.remember_control_results(&report).await;
         *self.last_report.write().await = Some(report.clone());
         report
     }
@@ -930,6 +975,11 @@ impl MandatoryMonitoringObserverState {
             let mut m = self.lane_metrics.write().await;
             m.webhook_alerts_received = m.webhook_alerts_received.saturating_add(1);
             m.webhook_alerts_suppressed = m.webhook_alerts_suppressed.saturating_add(1);
+            drop(m);
+            let mut intake = self.alert_intake.write().await;
+            intake.records_rejected = intake.records_rejected.saturating_add(1);
+            intake.last_error = Some(String::from("alert_is_not_in_the_common_alert_schema"));
+            drop(intake);
             return WebhookAlertDispatchResult {
                 schema_valid: false,
                 alert_rule: payload
@@ -979,6 +1029,11 @@ impl MandatoryMonitoringObserverState {
                 .await;
         }
 
+        self.alert_intake.write().await.record_alert(
+            now_ms,
+            &result.alert_rule,
+            result.dispatch_action != "suppressed",
+        );
         let mut m = self.lane_metrics.write().await;
         m.webhook_alerts_received = m.webhook_alerts_received.saturating_add(1);
         if result.dispatch_action == "suppressed" {
@@ -989,9 +1044,10 @@ impl MandatoryMonitoringObserverState {
         result
     }
 
-    /// Computes the deterministic 35-control Policy-Dependent Readiness Report (`false_healthy_blocked = true`).
+    /// Computes the deterministic Policy-Dependent Readiness Report (`false_healthy_blocked = true`).
     pub async fn build_readiness_report(&self) -> MandatoryMonitoringReadinessReport {
         let (live_observer_connected, _) = self.live_collection_state().await;
+        let stored_coverage = self.coverage.read().await.report.clone();
         let ctx = MandatoryMonitoringRuntimeContext {
             observer_enabled: self.config.enabled,
             scheduler_enabled: self.config.scheduler_enabled,
@@ -1004,8 +1060,10 @@ impl MandatoryMonitoringObserverState {
             live_observer_connected,
             log_observer_error: self.last_log_observer_error.read().await.clone(),
             observed_tables: self.last_table_health.read().await.clone(),
-            last_report: self.last_report.read().await.clone(),
-            activity_log_coverage: self.coverage.read().await.report.clone(),
+            last_report: self.current_report().await,
+            activity_log_coverage: self.effective_coverage(stored_coverage, current_unix_ms()).await,
+            activity_log_direct: self.current_direct_read().await.map(|r| r.status),
+            alert_intake: self.alert_intake_status().await,
         };
         evaluate_mandatory_monitoring_readiness(&self.config.policy, &ctx)
     }
@@ -1028,6 +1086,10 @@ pub fn build_mandatory_monitoring_routes(state: MandatoryMonitoringObserverState
         .route(
             "/api/v1/mandatory-monitoring/readiness",
             get(handle_readiness),
+        )
+        .route(
+            "/api/v1/mandatory-monitoring/alert-intake",
+            get(alert_intake::handle_alert_intake),
         )
         .route(
             "/api/v1/mandatory-monitoring/evaluate",
@@ -1186,7 +1248,9 @@ async fn handle_status(State(state): State<MandatoryMonitoringObserverState>) ->
     let lane_status = state.lane_status.read().await.clone();
     let workspaces = state.effective_workspace_ids().await;
     let workspace_query_failures = state.workspace_query_failures().await;
-    let coverage = state.coverage.read().await.report.clone();
+    let stored_coverage = state.coverage.read().await.report.clone();
+    let coverage = state.effective_coverage(stored_coverage, current_unix_ms()).await;
+    let activity_log_direct = state.current_direct_read().await.map(|r| r.status);
     let coverage_count = |st: ActivityLogCoverageState| coverage.as_ref().map(|c| c.count(st));
     let la_result_truncated = lane_metrics.la_result_truncated;
     (
@@ -1203,7 +1267,10 @@ async fn handle_status(State(state): State<MandatoryMonitoringObserverState>) ->
                 "workspace_query_failures": workspace_query_failures,
                 "la_group_size": state.collection.la_group_size,
                 "la_result_truncated": la_result_truncated,
-                "subscriptions_covered": coverage_count(ActivityLogCoverageState::Covered),
+                "subscriptions_covered": coverage.as_ref().map(|c| {
+                    c.count(ActivityLogCoverageState::Covered)
+                        + c.count(ActivityLogCoverageState::CoveredDirect)
+                }),
                 "subscriptions_unreadable": coverage_count(ActivityLogCoverageState::Unreadable),
                 "subscriptions_unrouted": coverage_count(ActivityLogCoverageState::Unrouted),
                 "activity_log_coverage_evaluated_at_ms": coverage.as_ref().map(|c| c.evaluated_at_ms),
@@ -1234,7 +1301,7 @@ async fn handle_status(State(state): State<MandatoryMonitoringObserverState>) ->
             },
             "execution_authority": false,
             "total_controls_registered": MANDATORY_CONTROL_COUNT,
-            "control_ids": mandatory_35_control_ids(),
+            "control_ids": mandatory_control_ids(),
             "kudu_artifact_probe_opt_in": state.config.policy.enable_kudu_artifact_probe,
             "lanes": {
                 "fast_security_secs": state.config.fast_lane_interval_secs,
@@ -1243,6 +1310,7 @@ async fn handle_status(State(state): State<MandatoryMonitoringObserverState>) ->
             },
             "lane_metrics": lane_metrics,
             "activity_log_coverage": coverage,
+            "activity_log_direct": activity_log_direct,
             "last_report": last_report,
         })),
     )
@@ -1329,6 +1397,22 @@ fn filter_report_to_current_arm_batch(
         if f.control_id == "fdai.mon.ex-05" && f.actor == "fdai-alert-router" {
             return false;
         }
+        // Extended controls abstain once for all unproven events in the window. The finding is never
+        // dispatched, so keep it: dropping it would turn missing evidence into `Compliant`.
+        if f.status == MandatoryEvaluationStatus::Abstained
+            && mandatory_control_tier(&f.control_id) == Some(MandatoryControlTier::Extended)
+        {
+            return true;
+        }
+        // Mass deletion is about a 10-minute window, not one event: any current event of the same
+        // caller inside that window (records can arrive out of order) makes it current.
+        if f.control_id == "fdai.mon.ex-12" {
+            let actor_lc = f.actor.trim().to_ascii_lowercase();
+            let window = f.event_time_ms.saturating_sub(TEN_MINUTES_MS)..=f.event_time_ms;
+            return current_arm_keys
+                .iter()
+                .any(|(ts, a, _)| window.contains(ts) && a == &actor_lc);
+        }
         let is_arm_finding = (f.control_id.starts_with("fdai.mon.al-")
             || f.control_id == "fdai.mon.ex-03")
             && f.actor != "telemetry-silence-watchdog"
@@ -1384,7 +1468,11 @@ fn filter_report_to_current_arm_batch(
     }
 
     for (cid, status) in &mut report.control_statuses {
-        if cid.starts_with("fdai.mon.al-") || cid == "fdai.mon.ex-03" || cid == "fdai.mon.ex-05" {
+        if cid.starts_with("fdai.mon.al-")
+            || cid == "fdai.mon.ex-03"
+            || cid == "fdai.mon.ex-05"
+            || cid == "fdai.mon.ex-12"
+        {
             *status = MandatoryEvaluationStatus::Compliant;
         }
     }

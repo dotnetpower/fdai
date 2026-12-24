@@ -176,6 +176,11 @@ locals {
       FDAI_MANDATORY_WORKSPACE_IDS = var.mandatory_workspace_ids
       FDAI_MANDATORY_LA_GROUP_SIZE = tostring(var.mandatory_la_group_size)
     },
+    !var.mandatory_monitoring_enabled || trimspace(var.mandatory_alert_eventhub_bootstrap) == "" ? {} : {
+      # Azure Monitor alert intake: Action Group -> Event Hub -> core over the Kafka endpoint.
+      FDAI_MANDATORY_ALERT_EVENTHUB_BOOTSTRAP = var.mandatory_alert_eventhub_bootstrap
+      FDAI_MANDATORY_ALERT_EVENTHUB_TOPIC     = var.mandatory_alert_eventhub_topic
+    },
   )
 }
 

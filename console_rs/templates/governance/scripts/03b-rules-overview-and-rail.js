@@ -82,6 +82,7 @@
 
       function getCurrentRulesSection(railKey) {
         if (railKey === "rules-overview") return "overview";
+        if (railKey === "mandatory-monitoring") return "mandatory";
         if (railKey.startsWith("fw-")) return "frameworks";
         if (railKey.startsWith("sec-")) return "security";
         if (railKey === "adv-waf") return "advisor";
@@ -148,6 +149,7 @@
         const titleMap = {
           overview: tr("운영 규칙 빠른 이동", "Quick Navigation"),
           rules: tr("탐지 규칙 탐색", "Detection Rules"),
+          mandatory: tr("필수 관제", "Mandatory Monitoring"),
           frameworks: tr("표준 기준 (12종)", "Frameworks (12)"),
           security: tr("취약점 · 사전 점검", "Vulnerabilities"),
           advisor: tr("Azure 권장 영역", "Advisor Pillars")
@@ -161,6 +163,7 @@
           const items = [
             makeRailItem(tr("통합 요약 홈", "Overview Home"), null, "", true, () => activateRulesRail("rules-overview")),
             makeRailItem(tr("탐지 규칙 카탈로그", "Detection Rules"), fmtNum(rulesTotal), "", false, () => activateRulesRail("rules-all", { resetFilters: true })),
+            makeRailItem(tr("필수 관제", "Mandatory Monitoring"), document.getElementById("govTabCountMandatory")?.textContent?.trim() || "-", "", false, () => activateRulesRail("mandatory-monitoring")),
             makeRailItem(
               tr("표준 기준 평가 12종", "Standard Frameworks"),
               totals.auto_violated > 0 ? tr(`위반 ${fmtNum(totals.auto_violated)}`, `${fmtNum(totals.auto_violated)} fail`) : "12",
@@ -183,7 +186,7 @@
               () => activateRulesRail("adv-waf", { resetFilters: true })
             )
           ];
-          rail.appendChild(makeRailGroup(tr("4대 영역 바로가기", "Core Areas"), true, items));
+          rail.appendChild(makeRailGroup(tr("영역 바로가기", "Core Areas"), true, items));
 
           const quickFocus = [
             makeRailItem(
@@ -224,6 +227,12 @@
             )
           ];
           rail.appendChild(makeRailGroup(tr("주요 점검 바로가기", "Focus Views"), true, quickFocus));
+          return;
+        }
+
+        if (section === "mandatory") {
+          const items = window.__govMandatoryMonitoring.railItems().map((it) => makeRailItem(it.label, it.count, "", it.active, it.select));
+          rail.appendChild(makeRailGroup(tr("구분별", "By Tier"), true, items));
           return;
         }
 
@@ -1157,7 +1166,7 @@
       const initParams = new URLSearchParams(window.location.search);
       const hasExplicitRulesFilter = Boolean(
         initParams.get("framework") || initParams.get("item") || initParams.get("cat")
-        || initParams.get("sev") || initParams.get("act") || initParams.get("q")
+        || initParams.get("view") === "mandatory" || initParams.get("sev") || initParams.get("act") || initParams.get("q")
       );
       if (!hasExplicitRulesFilter && (activeGovernancePanelId() === "rules" || window.location.pathname.endsWith("/governance/rules") || window.location.pathname.endsWith("/governance"))) {
         activateRulesRail("rules-overview");

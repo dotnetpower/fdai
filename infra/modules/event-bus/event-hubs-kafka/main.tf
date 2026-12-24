@@ -9,6 +9,17 @@ resource "azurerm_eventhub_namespace" "primary" {
   public_network_access_enabled = var.public_network_access_enabled
   tags                          = var.tags
 
+  # Private namespace only: lets trusted Microsoft services in the same tenant (Azure Monitor Action
+  # Groups) publish while every other public path stays closed. Authentication is still enforced.
+  dynamic "network_rulesets" {
+    for_each = var.trusted_service_access_enabled && !var.public_network_access_enabled ? [1] : []
+    content {
+      default_action                 = "Deny"
+      public_network_access_enabled  = false
+      trusted_service_access_enabled = true
+    }
+  }
+
   lifecycle {
     precondition {
       condition     = !contains(["Basic", "Standard"], var.sku) || length(var.topics) * 2 + length(var.auxiliary_topics) <= 10

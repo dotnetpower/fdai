@@ -1,9 +1,10 @@
 ---
-title: Mandatory 35-Control Security Monitoring
+title: Mandatory Security Monitoring
 ---
-# Mandatory 35-Control Security Monitoring
+# Mandatory Security Monitoring
 
-This document specifies FDAI's mandatory 35-control Azure security monitoring baseline across
+This document specifies FDAI's mandatory Azure security monitoring baseline, 35 core controls plus
+15 extended controls, across
 real-time Activity Log alerts, periodic execution and drift queries, and extended identity,
 network, cost, and Defender for Cloud controls. All controls run deterministic-first (T0),
 stay customer-agnostic, and route state changes through FDAI RiskGate with Human approval or
@@ -25,25 +26,25 @@ deletes), while Log Analytics Scheduled Query Rules and FDAI's Pure-Rust
 correlation, 14-day same-hour 15-minute normalized dynamic baselines with zero-baseline
 floors, telemetry-silence `abstained` healthchecks, and anti-over-alerting deduplication).
 Every control maps 1:1 to the SSOT catalog at
-[`rule-catalog/subscription-security/mandatory-35-controls.json`](../../../rule-catalog/subscription-security/mandatory-35-controls.json)
+[`rule-catalog/subscription-security/mandatory-controls.json`](../../../rule-catalog/subscription-security/mandatory-controls.json)
 and is wired into root [`infra/main.tf`](../../../infra/main.tf) behind the opt-in
 `enable_mandatory_35_monitoring` toggle.
 
 ```mermaid
 flowchart LR
-    AL["Azure Activity Log (21 controls / 56 ops)"] --> ALA["Activity Log Alerts (IaC / Policy DINE)"]
+    AL["Azure Activity Log (32 controls / 102 operations)"] --> ALA["Activity Log Alerts (IaC / Policy DINE)"]
     LA["Log Analytics + Metrics + ARG"] --> SQR["Scheduled Queries v2 + Dynamic Metric Alerts"]
     ALA -->|"Unconditional High"| AG_CRIT["Action Group: Teams + SMS + Webhook"]
     ALA -->|"Contextual High/Medium"| WH["FDAI Common Alert Schema Webhook + Enricher"]
     SQR --> OBS["FDAI Core Control Plane Observer (3-Lane + PG Store)"]
     WH --> OBS
-    OBS --> ENG["Pure-Rust Mandatory 35 Engine + Dedup (T0)"]
+    OBS --> ENG["Pure-Rust Mandatory Engine + Dedup (T0)"]
     ENG --> GATE["Finding -> RiskGate (Shadow / Human Approval / A3-E)"]
     GATE --> AG_CRIT
     GATE --> RUN["EX-06 Governed Cost Containment Runbook"]
 ```
 
-## Control families (35 mandatory controls)
+## Control families (35 core + 15 extended controls)
 
 ### Section 1: Subscription Activity Log alerts (`fdai.mon.al-01` .. `al-21`)
 
@@ -164,6 +165,44 @@ endpoint (`/api/v1/mandatory-monitoring/health`), and PostgreSQL snapshot/baseli
   High/Medium alerts into Log Analytics in
   [`infra/modules/security/defender-for-cloud/main.tf`](../../../infra/modules/security/defender-for-cloud/main.tf).
 
+### Extended tier (`al-22` .. `al-32`, `ex-12` .. `ex-15`)
+
+The core tier keeps its 35 IDs and meanings. The extended tier adds 15 controls that close gaps in
+data exfiltration, recovery, trust, and log integrity. Both tiers run through the same engine,
+start in `shadow`, and are listed in the catalog with a `tier` field.
+
+| Control | Detects |
+|---|---|
+| `al-22` | Disk, snapshot, or restore point export link |
+| `al-23` | AKS admin credential read or remote container command |
+| `al-24` | Backup deleted, or backup protection weakened |
+| `al-25` | Key Vault access policy change, delete, or purge |
+| `al-26` | Federated credential added to a managed identity |
+| `al-27` | Subscription management delegated to another tenant (Lighthouse) |
+| `al-28` | Automation runbook, webhook, or deployment script change |
+| `al-29` | Data store, messaging, or registry key lookup |
+| `al-30` | WAF or firewall policy weakened or deleted |
+| `al-31` | Unapproved GPU or high-cost compute |
+| `al-32` | Log store deleted, purged, or shortened |
+| `ex-12` | Many deletions by one caller within 10 minutes |
+| `ex-13` | Entra privileged directory role assigned |
+| `ex-14` | MFA method or Temporary Access Pass registered by an admin |
+| `ex-15` | Domain federation or cross-tenant trust changed |
+
+`al-10` also covers `allowBlobPublicAccess = true`. A rule that depends on the request body abstains
+when Azure omits the body. `ex-13` to `ex-15` need the tenant's `AuditLogs` in a readable workspace.
+
+| Terraform variable | Default | Used by |
+|---|---|---|
+| `mandatory_allowed_disk_export_callers` | `[]` | `al-22` |
+| `mandatory_high_cost_vm_size_prefixes` | GPU, M, and HPC sizes | `al-31` |
+| `mandatory_approved_high_cost_compute_callers` | `[]` | `al-31` |
+| `mandatory_min_log_retention_days` | `30` | `al-32` |
+| `mandatory_mass_delete_threshold_10m` | `20` | `ex-12` |
+
+An empty size list, or `0` for a number, falls back to the default, so a blank setting never turns a
+control off.
+
 ## Rule evaluation semantics
 
 The engine fails closed on missing evidence and abstains explicitly instead of reporting a silent
@@ -221,7 +260,7 @@ the process. `execution_authority` stays `false`.
 
 | Lane | Default interval (env, clamp) | Sources and controls |
 |---|---|---|
-| Fast | `5m` (`FDAI_MANDATORY_FAST_INTERVAL_SECS`, `60..3600`) | ARG snapshot diff with Activity Log caller attribution and a bounded SQL firewall ARM fallback (`pq-02`, `al-*`) |
+| Fast | `5m` (`FDAI_MANDATORY_FAST_INTERVAL_SECS`, `60..3600`) | Direct Activity Log read, ARG snapshot diff with caller attribution, and a bounded SQL firewall ARM fallback (`pq-02`, `al-*`) |
 | Baseline | `15m` (`FDAI_MANDATORY_BASELINE_INTERVAL_SECS`, `300..7200`) | Metrics and Log Analytics for `pq-01` and `ex-*` against 14-day baselines |
 | Weekly | `7d` (`FDAI_MANDATORY_WEEKLY_DRIFT_SECS`, `3600..30d`) | ARM `config/appsettings/list` (`WEBSITE_RUN_FROM_PACKAGE`) and Basic Auth inventory (`pq-03`) |
 | Kudu (opt-in) | `3600` (`FDAI_MANDATORY_KUDU_INTERVAL_SECS`, `300..604800`) | Metadata-only Kudu probe (`pq-03(3)`); Terraform `mandatory_monitoring.kudu_interval_secs` |
@@ -232,7 +271,9 @@ the process. `execution_authority` stays `false`.
   `FDAI_MONITOR_WORKSPACE_ID`, then the first valid entry of `FDAI_MONITOR_WORKSPACE_IDS`.
   `FDAI_MANDATORY_WORKSPACE_IDS` adds every customer workspace for Log Analytics reads; see
   [Multi-workspace coverage](#multi-workspace-coverage).
-  `FDAI_MANDATORY_SCHEDULER_ENABLED` defaults to `false`, so lanes run only when enabled.
+  `FDAI_MANDATORY_SCHEDULER_ENABLED` defaults to `false`, so lanes run only when enabled. The
+  console deployment script enables monitoring and the scheduler; opt out with
+  `--no-mandatory-monitoring` or `FDAI_MANDATORY_MONITORING=0`.
 - **Failure isolation:** a failing source never drops the others. Its error is recorded per
   source, its inputs stay empty, and the engine reports those controls `unobserved` or
   `abstained`, never `compliant`. A missing subscription list or workspace records
@@ -258,6 +299,49 @@ the process. `execution_authority` stays `false`.
   violated, abstained, and shadow counts), a `collection` block (subscriptions, workspace, Kudu
   interval, and per-lane caps), and counters `shadow_findings_recorded`,
   `duplicate_dispatch_suppressed`, `duplicate_arm_events_dropped`, and `lane_collect_errors`.
+
+## Reading the Activity Log directly
+
+The fast lane reads each monitored subscription's Activity Log from the ARM API, so the Activity Log
+controls work without a diagnostic setting that routes the log to a workspace. Workspace rows are
+merged in, and an event that arrives through both paths is evaluated once.
+
+- **Scope:** the environment subscriptions plus the scope saved in Settings > monitoring scope. A
+  resource-group scope (`FDAI_AZURE_RESOURCE_GROUP_SCOPES` or saved) is never widened.
+- **Permission:** `Microsoft.Insights/eventtypes/management/read` on the subscription, included in
+  `Reader` and `Monitoring Reader`. An installation with a resource-group scope cannot read
+  subscription-level operations and reports that gap.
+- **Window:** 20 minutes of overlap per run, and up to 60 minutes after a restart or failure.
+- **Result:** when every subscription was read completely, no matching event means `compliant`. A
+  failed, truncated, or resource-group-only read does not count as coverage.
+- **Off switch:** `FDAI_MANDATORY_ACTIVITY_LOG_DIRECT=false` (default on).
+
+`/status` and `/readiness` report the outcome as `activity_log_direct`, with the advisories
+`activity_log_direct_read`, `activity_log_direct_read_partial`, and
+`activity_log_direct_read_failed`. Readiness shows the latest result of each control for two
+intervals of the lane that produces it; an older result returns to `unobserved`.
+
+## Azure Monitor alert intake through Event Hubs
+
+A default deployment gives the core no public address, so an Action Group cannot call its webhook.
+Alerts can go to an event hub that the core reads over the Kafka endpoint with its managed identity.
+Polling already detects the same events; the intake only shortens the delay.
+
+1. Set `enable_mandatory_alert_eventhub_intake = true` (default `false`). Terraform adds the hub
+   `mandatory-alerts`, a separate Action Group `<name>-fdai-eh` with a system-assigned identity, the
+   `Azure Event Hubs Data Sender` role for it, and `Azure Event Hubs Data Receiver` for the core.
+   Existing notification groups keep every alert they receive today.
+2. Test that Action Group and confirm the receipt in Settings > integrations > Azure alert intake.
+3. Set `mandatory_alert_eventhub_verified = true` (default `false`). Contextual High alerts then go
+   to FDAI first instead of directly to the primary email group.
+
+The core reads `FDAI_MANDATORY_ALERT_EVENTHUB_BOOTSTRAP` (an Event Hubs host on port 9093) and
+`FDAI_MANDATORY_ALERT_EVENTHUB_TOPIC` (default `mandatory-alerts`). Offsets are stored in PostgreSQL
+after handling, so a restart does not lose alerts. `GET /api/v1/mandatory-monitoring/alert-intake`
+reports the state. A core that runs locally reports the intake as not applicable.
+
+> **Note:** a managed identity on an Action Group is an Azure preview feature. Alert rules that the
+> DINE policy creates in other subscriptions do not use the intake group.
 
 ## Multi-workspace coverage
 
@@ -309,6 +393,7 @@ settings through ARM and classifies the subscription:
 | State | Meaning | Effect |
 |---|---|---|
 | covered | Activity Log routes to a listed, readable workspace | Evaluated normally |
+| covered_direct | The latest fast lane read the whole subscription from ARM | Evaluated normally |
 | unreadable | Diagnostic settings or the target workspace cannot be read | Abstain with `activity_log_workspace_unreadable` |
 | unrouted | No Activity Log diagnostic setting targets a listed workspace | Abstain with `activity_log_not_routed` |
 
@@ -322,7 +407,7 @@ consume. If a result is still truncated (Query API limit 500,000 records or abou
 cycle sets `la_result_truncated` and abstains with `la_result_truncated`. It never reports
 compliant from a partial result. Lower `FDAI_MANDATORY_LA_GROUP_SIZE` when truncation repeats.
 
-**Per-workspace rule sets.** The `mandatory-scheduled-queries` module creates all 18 Scheduled
+**Per-workspace rule sets.** The `mandatory-scheduled-queries` module creates all 22 Scheduled
 Query Rules once per workspace. The primary rule set keeps its original addresses
 (`mandatory["<rule>"]`) and names (`<prefix>-<rule>`), so existing deployments plan no
 destroy or recreate. Additional workspaces use `mandatory["<key>/<rule>"]`, the name
@@ -339,13 +424,13 @@ result limits. Verified Azure limits (checked 2026-12):
 | Cross-resource query | <= 100 workspaces per query; explicit, non-parameterized references in alerts | [Query across resources](https://learn.microsoft.com/azure/azure-monitor/logs/cross-workspace-query) |
 | Activity Log alert rules | 100 per subscription (cannot be increased) | [Azure Monitor service limits](https://learn.microsoft.com/azure/azure-monitor/fundamentals/service-limits) |
 
-The rules are deployed into the FDAI subscription, so its count is 18 × (1 + N). The worst case
-of 64 additional workspaces is 1,170 rules, well below 5,000. Terraform output
+The rules are deployed into the FDAI subscription, so its count is 22 × (1 + N). The worst case
+of 64 additional workspaces is 1,430 rules, well below 5,000. Terraform output
 `mandatory_35_monitoring_readiness_warnings` prints the computed count. It also prints an `INFO`
 line when only the primary workspace is configured while mandatory monitoring is enabled.
 
 **Sizing for 50+ subscriptions.** List each central workspace once, not each subscription. Ten
-customer workspaces plus the primary, serving 50 to 500 subscriptions, need 18 × 11 = 198 rules and
+customer workspaces plus the primary, serving 50 to 500 subscriptions, need 22 × 11 = 242 rules and
 two query groups. Keep
 `mandatory_la_workspace_group_size` at `10` unless truncation or throttling appears (the user
 Query API allows 200 requests per 30 seconds). Use the weekly coverage result to find subscriptions
@@ -379,13 +464,13 @@ Example: `AOAI GeneratedTokens > 250k/15m -> EX-06 Metric Alert -> FDAI RiskGate
 Zero-input controls never report false-green (`Compliant`): controls without observed telemetry
 report `unobserved`, and both Control Plane (`/api/v1/mandatory-monitoring/readiness`,
 `/api/v1/mandatory-monitoring/health`) and Console BFF
-(`/api/v1/operations/mandatory-monitoring-readiness`, rendered directly in the Operations
-`detection-readiness` Console panel, which reads the live Control Plane report and shows the offline
-catalog when that report is unavailable) expose `false_healthy_blocked = true` alongside per-control
+(`/api/v1/operations/mandatory-monitoring-readiness`, summarized in the Operations
+`detection-readiness` Console panel; definitions are in Governance > Rules, and a report that is not
+live is labelled as such) expose `false_healthy_blocked = true` alongside per-control
 `operational_state` (`active`, `active_with_caveats`, `warming_up`, `needs_configuration`,
 `degraded_telemetry_silence`, `disabled_by_policy`, `unobserved`), `overall_status` (including
 `blocked_by_configuration` whenever any `Blocker` advisory is active), and bilingual
-`policy_advisories` plus bilingual Azure prerequisites on all 35 controls. When PostgreSQL is
+`policy_advisories` plus bilingual Azure prerequisites on every control. When PostgreSQL is
 configured (invalid DSNs surface explicitly as `pg_persistence_error` / `degraded_persistence`),
 the observer automatically syncs live active table counts and query errors from
 `azure_log_observer` (`state_kv` `observation-campaign:source:logs`, never fabricating 24h
@@ -415,13 +500,13 @@ for tenant-root privilege elevation. Defender Continuous Export uses separate `r
 
 | Policy / environment condition | Affected controls | Runtime effect if unmet | How operators recognize & resolve |
 |---|---|---|---|
-| `FDAI_MANDATORY_MONITORING_ENABLED=false` or `FDAI_MANDATORY_SCHEDULER_ENABLED=false` | All 35 / periodic lanes | Observer or 3-lane scheduler inactive; only manual `/evaluate` or webhooks ingest data | `/readiness` and `/health` report `disabled_by_policy` or `background_scheduler_disabled_by_policy` |
-| `FDAI_MANDATORY_POLICY_PATH` / `FDAI_MANDATORY_POLICY_JSON` unreadable or invalid JSON | All 35 | Falls back to empty default policy | `/readiness` and `/health` report `policy_load_failed` blocker and mark all 35 controls `needs_policy_configuration` |
+| `FDAI_MANDATORY_MONITORING_ENABLED=false` or `FDAI_MANDATORY_SCHEDULER_ENABLED=false` | All / periodic lanes | Observer or 3-lane scheduler inactive; only manual `/evaluate` or webhooks ingest data | `/readiness` and `/health` report `disabled_by_policy` or `background_scheduler_disabled_by_policy` |
+| `FDAI_MANDATORY_POLICY_PATH` / `FDAI_MANDATORY_POLICY_JSON` unreadable or invalid JSON | All | Falls back to empty default policy | `/readiness` and `/health` report `policy_load_failed` blocker and mark every control `needs_policy_configuration` |
 | `enable_kudu_artifact_probe=false` (Opt-in default) or Private SCM | `pq-03` (3) | New `.py`/`.ps1`/`.sh`, `^i[0-9a-z]{5}\b`, WebJobs, processes, and stopped traces are not scanned | Surfaced as `kudu_artifact_probe_disabled_by_policy` (and `empty_approved_webjobs` when enabled without allowlist); requires Entra Bearer SCM access |
 | Missing `Microsoft.Web/sites/config/list/action` RBAC | `pq-03` (2) | Weekly `WEBSITE_RUN_FROM_PACKAGE != 1` audit cannot query ARM `appsettings/list` | Surfaced in `pq-03` external prerequisites; grant read-only custom role and add MI to `allowed_observer_principals` |
-| Empty allowlists (`cicd_principals`, `allowed_key_callers`, `allowed_rbac_callers`, `approved_ai_*`, `allowed_egress_*`) | `al-01..21`, `pq-02`, `pq-03`, `ex-03`, `ex-04` | Routine CI/CD or operator calls trigger false positives | `/readiness` marks controls `needs_configuration` and Terraform output lists missing variables |
+| Empty allowlists (`cicd_principals`, `allowed_key_callers`, `allowed_rbac_callers`, `approved_ai_*`, `allowed_egress_*`) | `al-01..32`, `pq-02`, `pq-03`, `ex-03`, `ex-04` | Routine CI/CD or operator calls trigger false positives | `/readiness` marks controls `needs_configuration` and Terraform output lists missing variables |
 | Azure Monitor Log Alerts v2 `P2D` (48h) ceiling or empty 14-day baselines | `al-04`, `al-19`, `pq-01`, `ex-03`, `ex-08`, `ex-09`, `ex-10` | Native Azure Monitor KQL alerts compare against a 48h baseline (`P2D` max); full 14-day baselines and >48h stopped-app tracking require FDAI PostgreSQL observer or Microsoft Sentinel (`P14D`) | Surfaced via `prereq_azure_monitor_log_alert_p2d_limit`, `baseline_warmup` advisories, and `warming_up` control state |
-| Missing Entra ID P2 license or Tenant-level Entra Diagnostic Settings | `al-12`, `ex-01`, `ex-02`, `ex-07`, `ex-08` | `AADUserRiskEvents`, `SigninLogs`, `AuditLogs` (including tenant-root `elevateAccess`), and SP/MI sign-in tables stay empty (cannot be deployed by subscription Policy) | 24h table silence marks controls `degraded_telemetry_silence`; tenant prerequisites listed in `/readiness` and Terraform outputs |
+| Missing Entra ID P2 license or Tenant-level Entra Diagnostic Settings | `al-12`, `ex-01`, `ex-02`, `ex-07`, `ex-08`, `ex-13..15` | `AADUserRiskEvents`, `SigninLogs`, `AuditLogs` (including tenant-root `elevateAccess`), and SP/MI sign-in tables stay empty (cannot be deployed by subscription Policy) | 24h table silence marks controls `degraded_telemetry_silence`; tenant prerequisites listed in `/readiness` and Terraform outputs |
 | Entra Conditional Access MFA policy disabled | `ex-02` | Single-factor logins are detected, not preventively blocked | Listed in `ex-02` external prerequisites |
 | Pre-existing resources not remediated by Azure Policy DINE (6 policies) | `pq-01`, `pq-03`, `ex-09`, `ex-10` | DINE attaches diagnostics only to new resources until Remediation Tasks run | DINE MI receives `Monitoring Contributor` + `Log Analytics Contributor`; run one-time Remediation Task per policy (Activity Log, App Service, Slots, Function Apps, Key Vault, AOAI) |
 | Azure Firewall diagnostics / VNet Flow Logs (`NTANetAnalytics`) not enabled | `ex-04` | Outbound egress tables empty (`AZFW*`, legacy `AzureDiagnostics`, `NTANetAnalytics`) | 24h table silence watchdog + `prereq_network_egress_telemetry` advisory |
@@ -429,23 +514,26 @@ for tenant-root privilege elevation. Defender Continuous Export uses separate `r
 | `EX-06` Shadow/DryRun, `enable_mandatory_cost_runbook_rbac=false`, private Automation PE/DNS, or budget lag | `ex-06` | Runbook validates dry-run only until RiskGate approval + Custom RBAC + separate Webhook/`DSCAndHybridWorker` PEs (`privatelink.azure-automation.net`) or Hybrid Worker are enabled; billing lags hours | Surfaced in Terraform outputs and `/readiness`; rely on 5m usage metrics for immediate spikes |
 | `mandatory_policy_enforcement_mode = "Audit"` (vs `"Deny"`) | `al-08`, `al-10`, `al-18`, `ex-04` | Non-compliance is recorded in Azure Policy without blocking resource creation (`Deny` on `GuardWebAppVnetRouteAll` also blocks non-VNet-integrated sites) | Surfaced in Terraform outputs; promote to `"Deny"` after audit soak |
 | `FDAI_DATABASE_URL` / `FDAI_STATE_STORE_DSN` unset, invalid DSN, or both webhook auth paths unset | `al-05`, `pq-01`, `pq-02`, `al-01..20` | ARG snapshots and baselines reset on restart; invalid PG DSN degrades persistence; if neither `FDAI_MANDATORY_WEBHOOK_TOKEN` nor Entra `OperatorAuthenticator` JWT is configured, webhooks fail with HTTP `503` | Live missing webhook auth escalates to a `Blocker` (`overall_status = blocked_by_configuration`) and elevates affected controls in `/readiness` and Console UI; wire `mandatory_monitoring_core_service_config` into `infra/services/core-control-plane` |
-| Subscription Activity Log not routed to a listed workspace, or workspace / diagnostic settings unreadable | All Activity Log-driven controls | The affected subscriptions abstain (`activity_log_not_routed`, `activity_log_workspace_unreadable`); a truncated Log Analytics result abstains the cycle (`la_result_truncated`) | `/status` coverage counters and the `activity_log_coverage_gap` `Warning` advisory; list the workspace in `mandatory_log_analytics_workspaces`, grant `Log Analytics Reader` and subscription `Reader`/`Monitoring Reader`, or fix routing in the customer landing zone |
-| Azure subscription Activity Log Alert hard quota (100 rules max) | `al-01..21` | Baseline deploys 58 rules (plus 1 EX-06 autoscale scale-up alert when the cost runbook module is enabled); subscriptions with >= 41 pre-existing Activity Log Alerts fail `terraform apply` with `QuotaExceeded` (limit cannot be increased), and the DINE policy deploys the same 58 rules into every other subscription in scope | Surfaced via `prereq_activity_log_100_rule_quota` in `/readiness` and `mandatory_35_monitoring_readiness_warnings`; verify existing rule count `< 41` before applying |
+| Subscription Activity Log not readable directly, and not routed to a readable listed workspace | All Activity Log-driven controls | The affected subscriptions abstain (`activity_log_not_routed`, `activity_log_workspace_unreadable`); a truncated Log Analytics result abstains the cycle (`la_result_truncated`) | `/status` coverage counters and the `activity_log_coverage_gap` `Warning` advisory; list the workspace in `mandatory_log_analytics_workspaces`, grant `Log Analytics Reader` and subscription `Reader`/`Monitoring Reader`, or fix routing in the customer landing zone |
+| Azure subscription Activity Log Alert hard quota (100 rules max) | `al-01..32` | Baseline deploys 36 rules covering 102 operations (plus 1 EX-06 autoscale scale-up alert when the cost runbook module is enabled); a subscription with more than 63 other Activity Log Alerts fails `terraform apply` with `QuotaExceeded` (limit cannot be increased), and the DINE policy deploys the same 36 rules into every other subscription in scope. Moving from the earlier 58-rule set can need up to 94 slots at once, so free capacity first when more than 6 other rules exist | Surfaced via `prereq_activity_log_100_rule_quota` in `/readiness` and `mandatory_35_monitoring_readiness_warnings`; verify that at most 63 other rules exist before applying |
 
 ## IaC routing, guardrails, and cost alerts
 
 | Area | Terraform surface | Behavior |
 |---|---|---|
-| Activity Log Alert DINE | `enable_mandatory_activity_log_alert_dine` (default `true`, requires `enable_monitoring`), `mandatory_dine_alert_resource_group_name` | `DineMandatoryActivityLogAlerts` deploys the 21-control alert set into every subscription in scope. Rules, `al-NN` naming, and routing are single-sourced from the `mandatory-activity-log-alerts` module (`dine_baseline` output with a digest tag, so Terraform-managed alerts count as compliant). The resource group (default this deployment's name) must already exist in every target subscription. |
+| Activity Log Alert DINE | `enable_mandatory_activity_log_alert_dine` (default `true`, requires `enable_monitoring`), `mandatory_dine_alert_resource_group_name` | `DineMandatoryActivityLogAlerts` deploys the Activity Log alert set into every subscription in scope. It never deletes rules that an earlier version created there; remove those by hand (current rules carry the `fdai_rules_digest` tag). Rules, `al-NN` naming, and routing are single-sourced from the `mandatory-activity-log-alerts` module (`dine_baseline` output with a digest tag, so Terraform-managed alerts count as compliant). The resource group (default this deployment's name) must already exist in every target subscription. |
 | NSG inbound guardrail | `mandatory_nsg_open_inbound_policy_effect` (`Audit` default, `Deny`, `Disabled`) | Flags inbound Allow rules from `*`, `Any`, `Internet`, or `0.0.0.0/0` (child and inline rules). |
 | Management Group rollout | `mandatory_policy_management_group_id` (default `null`) | Assigns the initiative at Management Group scope for every descendant subscription; `null` keeps the subscription assignment. |
 | Event Hub export | `mandatory_activity_log_event_hub_authorization_rule_id`, `mandatory_activity_log_event_hub_name` | Optional second Activity Log DINE destination beside Log Analytics. |
 | Hard-deny guardrails | `mandatory_enforce_hard_deny_guardrails` (default `true`) | Keeps the public IP, Storage shared key, `publicNetworkAccess`, and Key Vault purge-protection Deny assignments enforced; `false` is an explicit opt-out to `DoNotEnforce` and raises an `INFO [al-10]` warning. |
 | AL-17 / AL-18 routing | `mandatory_native_unfiltered_al17_al18_to_critical` (default `true`) | Native alerts cannot filter `requestbody`, so `false` demotes them to the medium group while filtered KQL rules (`pricingTier == Free`, `allow == true`) keep paging critical. |
-| Scheduled queries | `mandatory-scheduled-queries`, `mandatory_log_analytics_workspaces` | Filtered `al-17` / `al-18` KQL, an `ex-10` dynamic `AzureOpenAIRequests` alert on `StatusCode` 401/429, and the `PQ-02` / `PQ-02b` CI/non-CI split; one 18-rule set per listed workspace ([Multi-workspace coverage](#multi-workspace-coverage)). |
+| Scheduled queries | `mandatory-scheduled-queries`, `mandatory_log_analytics_workspaces` | Filtered `al-17` / `al-18` KQL, an `ex-10` dynamic `AzureOpenAIRequests` alert on `StatusCode` 401/429, and the `PQ-02` / `PQ-02b` CI/non-CI split; one 22-rule set per listed workspace ([Multi-workspace coverage](#multi-workspace-coverage)). |
 | Action Groups | `security_medium_action_group_id` output; `mandatory_logic_app_receiver_resource_id`, `mandatory_logic_app_receiver_callback_url` | A dedicated `security_medium` group (Teams + FDAI webhook, no SMS) replaces the generic group for medium alerts. An optional Logic App receiver attaches to critical and medium groups; both values are set together. |
 | Budgets | `mandatory_budget_forecast_thresholds` (default `[50, 80, 100]`), `budget_forecasted_alert_thresholds` | The EX-06 subscription budget sends Forecasted notifications per threshold plus a fixed 100% Actual one (Azure max 5). The resource-group budget adds the same forecast ladder to its 90% / 100% Actual alerts. |
 | EX-06 usage spikes | `mandatory_monitored_vm_ids`, `usage_spike_alert_sensitivity`, `enable_app_service_scale_out_alert` | Dynamic AOAI `AzureOpenAIRequests` surge, optional VM `Percentage CPU` surge, and an Autoscale `Scaleup/Action` Activity Log alert, all routed to FDAI RiskGate. |
+
+Alert rules use the `azapi` provider for grouped conditions, so run `terraform init` again after
+upgrading.
 
 `tftest` suites cover the policy initiative, Activity Log Alert routing, scheduled query routing,
 security Action Groups, budgets and usage alerts, and Defender plans.
@@ -455,7 +543,7 @@ security Action Groups, budgets and usage alerts, and Defender plans.
 For multi-subscription Landing Zones, set `mandatory_policy_management_group_id` to assign the
 `mandatory_monitoring_baseline` Azure Policy Initiative at Management Group scope (starting with
 `mandatory_policy_enforcement_mode = "Audit"` and promoting to `"Deny"` after soak). The Activity
-Log Alert DINE policy then deploys the 21-control alert set into each subscription, pointing at
+Log Alert DINE policy then deploys the alert set into each subscription, pointing at
 the central security Log Analytics workspace and FDAI Action Groups; pre-create the alert resource
 group and run a Remediation Task for existing subscriptions. Register target subscriptions in the
 Hub Control Plane observer. When subscriptions already send Activity Log to existing central
@@ -464,8 +552,9 @@ diagnostic settings ([Multi-workspace coverage](#multi-workspace-coverage)).
 
 ## Known limitations
 
-- **Live paths not smoke-tested:** live KQL and ARM collection paths have not yet run against real
-  Azure; verify table column names before relying on them.
+- **Paths not yet proven on real Azure:** Event Hub delivery, the grouped `anyOf` alert rules, and the
+  KQL for the extended tier. Verify them in a test subscription first.
+- **PQ-02 peering and routes:** VNet peering and route table drift are not collected.
 - **EX-06 cost spikes:** cost-tier evaluation receives budget percentages only through budget
   alert webhooks; the lanes do not poll Cost Management.
 - **EX-04 `vnetRouteAllEnabled`:** the App Service route-all flag is not collected by the live

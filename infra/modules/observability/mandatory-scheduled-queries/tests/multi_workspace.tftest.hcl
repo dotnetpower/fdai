@@ -16,8 +16,8 @@ run "primary_only_keeps_addresses_and_names" {
   command = plan
 
   assert {
-    condition     = length(azurerm_monitor_scheduled_query_rules_alert_v2.mandatory) == 18
-    error_message = "Primary-only deployments must keep exactly the 18 mandatory scheduled query rules."
+    condition     = length(azurerm_monitor_scheduled_query_rules_alert_v2.mandatory) == 22
+    error_message = "Primary-only deployments must keep exactly the 22 mandatory scheduled query rules."
   }
 
   # Addresses stay keyed by the bare rule key and names stay <name_prefix>-<rule>, so an existing
@@ -46,8 +46,8 @@ run "primary_only_keeps_addresses_and_names" {
   }
 
   assert {
-    condition     = output.scheduled_query_workspace_count == 1 && output.scheduled_query_rule_count_per_workspace == 18
-    error_message = "Primary-only deployments report one workspace and 18 rules per workspace."
+    condition     = output.scheduled_query_workspace_count == 1 && output.scheduled_query_rule_count_per_workspace == 22
+    error_message = "Primary-only deployments report one workspace and 22 rules per workspace."
   }
 }
 
@@ -62,12 +62,12 @@ run "three_workspaces_create_one_rule_set_each" {
   }
 
   assert {
-    condition     = length(azurerm_monitor_scheduled_query_rules_alert_v2.mandatory) == 18 * 3
-    error_message = "Three workspaces must produce 18 x 3 scheduled query rules."
+    condition     = length(azurerm_monitor_scheduled_query_rules_alert_v2.mandatory) == 22 * 3
+    error_message = "Three workspaces must produce 22 x 3 scheduled query rules."
   }
 
   assert {
-    condition     = length(distinct([for r in azurerm_monitor_scheduled_query_rules_alert_v2.mandatory : r.name])) == 18 * 3
+    condition     = length(distinct([for r in azurerm_monitor_scheduled_query_rules_alert_v2.mandatory : r.name])) == 22 * 3
     error_message = "Every per-workspace rule name must be unique."
   }
 

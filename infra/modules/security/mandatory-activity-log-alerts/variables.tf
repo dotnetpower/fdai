@@ -31,18 +31,24 @@ variable "medium_action_group_id" {
 }
 
 variable "fdai_webhook_action_group_id" {
-  description = "Action Group ID forwarding contextual alerts to FDAI ingress for allowlist/KST/baseline filtering before SMS dispatch."
+  description = "Action Group ID forwarding contextual alerts to FDAI (Event Hub and/or webhook intake) for allowlist/KST/baseline/request-body filtering before SMS dispatch."
   type        = string
 }
 
+variable "additional_action_group_ids" {
+  description = "Action Groups attached to every rule next to its notifying group (for example the FDAI Event Hub intake)."
+  type        = list(string)
+  default     = []
+}
+
 variable "direct_sms_for_contextual_high" {
-  description = "If true, also route contextual High-priority alerts (#1,#2,#4,#6,#8,#10,#19,#20) directly to critical_action_group_id (SMS). Defaults to false to avoid CI/CD SMS noise."
+  description = "If true, also route contextual High-priority alerts (every *-contextual rule) directly to critical_action_group_id (SMS). Defaults to false to avoid CI/CD SMS noise."
   type        = bool
   default     = false
 }
 
 variable "enabled" {
-  description = "Master toggle to enable or disable all 21 mandatory Activity Log Alert rules."
+  description = "Master toggle to enable or disable every mandatory Activity Log Alert rule."
   type        = bool
   default     = true
 }

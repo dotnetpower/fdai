@@ -234,6 +234,8 @@
     function syncRulesTopSectionTabs(railKey) {
       const section = railKey === "rules-overview"
         ? "overview"
+        : railKey === "mandatory-monitoring"
+        ? "mandatory"
         : railKey.startsWith("fw-")
           ? "frameworks"
           : railKey.startsWith("sec-")
@@ -308,6 +310,7 @@
     function rulesSectionOfRail(railKey) {
       const rk = String(railKey || "");
       if (rk === "rules-overview") return "overview";
+      if (rk === "mandatory-monitoring") return "mandatory";
       if (rk.startsWith("fw-")) return "frameworks";
       if (rk.startsWith("sec-")) return "security";
       if (rk === "adv-waf") return "advisor";
@@ -413,10 +416,13 @@
       const isFw = railKey.startsWith("fw-");
       const isSec = railKey.startsWith("sec-");
       const isAdv = railKey === "adv-waf";
+      const isMon = railKey === "mandatory-monitoring";
+      const monPane = document.getElementById("govMandatoryPane");
+      if (monPane) monPane.hidden = !isMon;
       const policyBanner = document.getElementById("govMandatoryPolicyBanner");
-      if (policyBanner) policyBanner.hidden = isOverview || isFw || isSec || isAdv;
+      if (policyBanner) policyBanner.hidden = isOverview || isFw || isSec || isAdv || isMon;
       if (overviewPane) overviewPane.hidden = !isOverview;
-      if (catPane) catPane.hidden = isOverview || isFw || isSec || isAdv;
+      if (catPane) catPane.hidden = isOverview || isFw || isSec || isAdv || isMon;
       if (typeof window.__syncGovSubShieldHostVisibility === "function") {
         window.__syncGovSubShieldHostVisibility(railKey);
       }
@@ -425,21 +431,23 @@
       if (advPane) advPane.hidden = !isAdv;
       if (!isAdv && window.fdaiAdvisor && typeof window.fdaiAdvisor.closeDrawer === "function") window.fdaiAdvisor.closeDrawer();
       const railUrlPatch = { framework: isOverview ? null : (isFw ? railKey.replace(/^fw-/, "") : (railKey === "rules-all" ? "rules-all" : railKey)) };
+      railUrlPatch.view = null;
+      if (!isMon) railUrlPatch.control = null;
       if (!isAdv || resetFilters) Object.assign(railUrlPatch, { adv_pillar: null, adv_rule: null, adv_viewing: null, adv_sort: null, advisor_view: null });
       if (!isSec || resetFilters) Object.assign(railUrlPatch, { sec_q: null, sec_sev: null, sec_exp: null, sec_pri: null, sec_rt: null, sec_page: null, sec_limit: null });
       else if (railKey !== "sec-cves") Object.assign(railUrlPatch, { sec_page: null, sec_limit: null });
       if (!isFw || resetFilters) Object.assign(railUrlPatch, { fw_q: null, fw_domain: null, fw_tier: null });
-      if (isOverview || isFw || isSec || isAdv || resetFilters) {
+      if (isOverview || isFw || isSec || isAdv || isMon || resetFilters) {
         Object.assign(railUrlPatch, { q: null, cat: null, sev: null, src: null, mode: null, act: null, shield_family: null });
       }
-      if (isOverview || isFw || isSec || isAdv) {
+      if (isOverview || isFw || isSec || isAdv || isMon) {
         if (!applyingGovernanceUrlState && window.FdaiUrlState && activeGovernancePanelId() === "rules") {
           applyingGovernanceUrlState = true;
           try { window.FdaiUrlState.set(railUrlPatch); } finally { applyingGovernanceUrlState = false; }
         }
       }
       if (typeof window.__renderGovRulesSideRail === "function") {
-        const secName = isOverview ? "overview" : (isFw ? "frameworks" : (isSec ? "security" : (isAdv ? "advisor" : "rules")));
+        const secName = isOverview ? "overview" : (isFw ? "frameworks" : (isSec ? "security" : (isAdv ? "advisor" : (isMon ? "mandatory" : "rules"))));
         window.__renderGovRulesSideRail(secName, railKey);
       }
       if (isOverview) {
@@ -458,6 +466,8 @@
             preserveItem: Boolean(applyingGovernanceUrlState)
           });
         }
+      } else if (isMon) {
+        window.__govMandatoryMonitoring.show();
       } else if (isAdv) {
         if (loadAdvisor && window.fdaiAdvisor && typeof window.fdaiAdvisor.loadRulesPane === "function" && advPane) {
           window.fdaiAdvisor.loadRulesPane(advPane);
@@ -511,6 +521,8 @@
         selSetItem(null);
         if (sec === "overview") {
           activateRulesRail("rules-overview");
+        } else if (sec === "mandatory") {
+          activateRulesRail("mandatory-monitoring");
         } else if (sec === "frameworks") {
           activateRulesRail(lastFwRail || "fw-mcsb", { resetFilters: true });
         } else if (sec === "security") {

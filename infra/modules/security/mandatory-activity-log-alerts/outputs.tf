@@ -1,11 +1,11 @@
 output "alert_rule_ids" {
   description = "Map of mandatory Activity Log Alert keys to ARM resource IDs."
-  value       = { for k, v in azurerm_monitor_activity_log_alert.mandatory : k => v.id }
+  value       = { for k, v in azapi_resource.mandatory : k => v.id }
 }
 
 output "alert_rule_count" {
   description = "Total number of subscription-scoped mandatory Activity Log Alert rules provisioned."
-  value       = length(azurerm_monitor_activity_log_alert.mandatory)
+  value       = length(azapi_resource.mandatory)
 }
 
 output "action_group_routes" {
@@ -14,7 +14,7 @@ output "action_group_routes" {
 }
 
 output "dine_baseline" {
-  description = "Single-source rule set (operation, priority, routing class) and digest consumed by the Azure Policy DeployIfNotExists Activity Log Alert definition so subscription-wide rollout never drifts from this module."
+  description = "Single-source rule set (control, operations, priority, routing class) and digest consumed by the Azure Policy DeployIfNotExists Activity Log Alert definition so subscription-wide rollout never drifts from this module."
   value = {
     rules       = local.dine_rules
     digest      = local.rules_digest

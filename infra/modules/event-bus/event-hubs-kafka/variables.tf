@@ -52,6 +52,12 @@ variable "public_network_access_enabled" {
   default     = true
 }
 
+variable "trusted_service_access_enabled" {
+  description = "Let trusted Microsoft services (for example Azure Monitor Action Groups) bypass the closed public endpoint. Applies only when public_network_access_enabled = false."
+  type        = bool
+  default     = false
+}
+
 variable "tags" {
   description = "Tags."
   type        = map(string)

@@ -2,6 +2,7 @@
 # responses are synthetic; these plans call no Azure API.
 # Run: terraform -chdir=infra test -filter=tests/postgres_sku.tftest.hcl
 
+mock_provider "azapi" {}
 mock_provider "azurerm" {}
 mock_provider "archive" {}
 mock_provider "random" {}
