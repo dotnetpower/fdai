@@ -7,16 +7,28 @@ WORKDIR /src
 ARG CARGO_PROFILE_RELEASE_LTO=thin
 ARG CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
 ARG CARGO_PROFILE_RELEASE_OPT_LEVEL=3
+ARG SCCACHE_VERSION=0.23.0
+ARG SCCACHE_SHA256=14a7dbbc66390341a5107c442d01e2c79b384d9730eaa5e480c7fbb75133fecb
 ENV CC_x86_64_unknown_linux_musl=musl-gcc \
+    CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-C link-arg=-fuse-ld=lld" \
     CARGO_PROFILE_RELEASE_LTO=${CARGO_PROFILE_RELEASE_LTO} \
     CARGO_PROFILE_RELEASE_CODEGEN_UNITS=${CARGO_PROFILE_RELEASE_CODEGEN_UNITS} \
     CARGO_PROFILE_RELEASE_OPT_LEVEL=${CARGO_PROFILE_RELEASE_OPT_LEVEL}
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends musl-tools ca-certificates \
+    && apt-get install -y --no-install-recommends musl-tools lld ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
+    && curl --proto '=https' --tlsv1.2 -fsSL \
+         "https://github.com/mozilla/sccache/releases/download/v${SCCACHE_VERSION}/sccache-v${SCCACHE_VERSION}-x86_64-unknown-linux-musl.tar.gz" \
+         -o /tmp/sccache.tar.gz \
+    && echo "${SCCACHE_SHA256}  /tmp/sccache.tar.gz" | sha256sum --check --strict \
+    && tar -xzf /tmp/sccache.tar.gz --strip-components=1 -C /usr/local/bin "sccache-v${SCCACHE_VERSION}-x86_64-unknown-linux-musl/sccache" \
+    && chmod 0755 /usr/local/bin/sccache \
+    && rm -f /tmp/sccache.tar.gz \
     && rustup target add x86_64-unknown-linux-musl \
     && printf 'nonroot:x:65532:65532:nonroot:/nonexistent:/sbin/nologin\n' > /tmp/passwd \
-    && printf 'nonroot:x:65532:\n' > /tmp/group
+    && printf 'nonroot:x:65532:\n' > /tmp/group \
+    && install -d /out-tmp \
+    && chmod 1777 /out-tmp
 COPY Cargo.toml Cargo.lock deny.toml ./
 COPY crates/contracts/fdai-contracts/Cargo.toml crates/contracts/fdai-contracts/Cargo.toml
 COPY crates/contracts/fdai-diagnostics/Cargo.toml crates/contracts/fdai-diagnostics/Cargo.toml
@@ -99,19 +111,20 @@ ENV FDAI_STENCIL_ID=${FDAI_STENCIL_ID} \
     FDAI_STENCIL_ENABLED_PANELS=${FDAI_STENCIL_ENABLED_PANELS} \
     FDAI_STENCIL_DISABLED_PANELS=${FDAI_STENCIL_DISABLED_PANELS} \
     FDAI_STENCIL_ENFORCE_INACTIVE_MENUS=${FDAI_STENCIL_ENFORCE_INACTIVE_MENUS}
+# Copy only compile-time inputs for the 7 service/console binaries. Non-built workspace
+# dirs (lifecycle_rs, extensions_rs, benchmarks_rs, tools_rs) remain stubbed from `deps`,
+# and runtime-only assets (policies, docs/roadmap, full migrations, architecture-diagrams)
+# are copied directly into the runtime stages so editing them never busts Cargo compilation.
 COPY crates ./crates
 COPY services_rs ./services_rs
-COPY lifecycle_rs ./lifecycle_rs
-COPY extensions_rs ./extensions_rs
-COPY benchmarks_rs ./benchmarks_rs
-COPY tools_rs ./tools_rs
 COPY console_rs ./console_rs
-COPY tools/architecture-diagrams/assets/azure ./tools/architecture-diagrams/assets/azure
 COPY rule-catalog ./rule-catalog
 COPY config ./config
-COPY policies ./policies
-COPY docs/roadmap ./docs/roadmap
-COPY migrations ./migrations
+COPY migrations/0002_temporal_causal_ontology.sql \
+     migrations/0004_temporal_ontology_hot_cold.sql \
+     migrations/0005_agent_deliberations.sql \
+     migrations/0007_hot_calibration_and_runtime_observation.sql \
+     ./migrations/
 COPY security/integrity/upstream-signing-key.pub ./security/integrity/upstream-signing-key.pub
 # Prune intermediate Cargo target artifacts at the end of the builder layer so
 # BuildKit mode=max cache exports do not re-upload gigabytes of ephemeral build
@@ -124,7 +137,13 @@ ARG FDAI_BUILD_BIN_ARGS="-p fdai-operator-service --bin fdai-operator-service -p
 # earlier runs are dropped first so only this build's --bin set is copied (cargo re-links fresh
 # units from deps/ without recompiling). Default 0 = previous behavior.
 ARG FDAI_TARGET_CACHE=0
+ARG SCCACHE_AZURE_STORAGE_ACCOUNT=""
+ARG SCCACHE_AZURE_BLOB_CONTAINER="sccache"
+ARG SCCACHE_AZURE_KEY_PREFIX="docker-distroless-musl"
+ARG AZURE_TENANT_ID=""
+ARG AZURE_CLIENT_ID=""
 RUN --mount=type=cache,id=fdai-distroless-target,target=/cargo-target,sharing=locked \
+    --mount=type=secret,id=azure_federated_token,target=/run/secrets/azure_federated_token,required=false \
     set -eu; \
     target_dir=/src/target; \
     if [ "${FDAI_TARGET_CACHE}" = "1" ]; then \
@@ -135,8 +154,29 @@ RUN --mount=type=cache,id=fdai-distroless-target,target=/cargo-target,sharing=lo
       fi; \
       rm -f "$target_dir"/x86_64-unknown-linux-musl/release/fdai-*; \
     fi; \
+    if [ -n "${SCCACHE_AZURE_STORAGE_ACCOUNT}" ] && [ -s /run/secrets/azure_federated_token ]; then \
+      if SCCACHE_AZURE_STORAGE_ACCOUNT="${SCCACHE_AZURE_STORAGE_ACCOUNT}" \
+         SCCACHE_AZURE_BLOB_CONTAINER="${SCCACHE_AZURE_BLOB_CONTAINER}" \
+         SCCACHE_AZURE_KEY_PREFIX="${SCCACHE_AZURE_KEY_PREFIX}" \
+         AZURE_TENANT_ID="${AZURE_TENANT_ID}" \
+         AZURE_CLIENT_ID="${AZURE_CLIENT_ID}" \
+         AZURE_FEDERATED_TOKEN_FILE=/run/secrets/azure_federated_token \
+         /usr/local/bin/sccache --start-server >/dev/null 2>&1; then \
+        export RUSTC_WRAPPER=/usr/local/bin/sccache \
+               CARGO_INCREMENTAL=0 \
+               SCCACHE_AZURE_STORAGE_ACCOUNT="${SCCACHE_AZURE_STORAGE_ACCOUNT}" \
+               SCCACHE_AZURE_BLOB_CONTAINER="${SCCACHE_AZURE_BLOB_CONTAINER}" \
+               SCCACHE_AZURE_KEY_PREFIX="${SCCACHE_AZURE_KEY_PREFIX}" \
+               AZURE_TENANT_ID="${AZURE_TENANT_ID}" \
+               AZURE_CLIENT_ID="${AZURE_CLIENT_ID}" \
+               AZURE_FEDERATED_TOKEN_FILE=/run/secrets/azure_federated_token; \
+      else \
+        echo "NOTICE: Azure Blob sccache (${SCCACHE_AZURE_STORAGE_ACCOUNT}) unreachable; continuing without sccache" >&2; \
+      fi; \
+    fi; \
     CARGO_TARGET_DIR="$target_dir" \
       cargo build --release --locked --target x86_64-unknown-linux-musl ${FDAI_BUILD_BIN_ARGS}; \
+    if [ -n "${RUSTC_WRAPPER:-}" ]; then /usr/local/bin/sccache --show-stats || true; fi; \
     install -d /out /out-tmp; \
     chmod 1777 /out-tmp; \
     copied=0; \
@@ -173,15 +213,15 @@ RUN --mount=type=cache,id=fdai-distroless-target,target=/cargo-target,sharing=lo
 
 FROM scratch AS runtime-base
 WORKDIR /app
-COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-COPY --from=builder /tmp/passwd /etc/passwd
-COPY --from=builder /tmp/group /etc/group
-COPY --from=builder --chown=65532:65532 /out-tmp /tmp
-COPY --from=builder /src/rule-catalog /app/rule-catalog
-COPY --from=builder /src/config /app/config
-COPY --from=builder /src/policies /app/policies
-COPY --from=builder /src/docs/roadmap /app/docs/roadmap
-COPY --from=builder /src/migrations /app/migrations
+COPY --from=deps /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY --from=deps /tmp/passwd /etc/passwd
+COPY --from=deps /tmp/group /etc/group
+COPY --from=deps --chown=65532:65532 /out-tmp /tmp
+COPY rule-catalog /app/rule-catalog
+COPY config /app/config
+COPY policies /app/policies
+COPY docs/roadmap /app/docs/roadmap
+COPY migrations /app/migrations
 ENV FDAI_REPO_ROOT=/app
 USER 65532:65532
 
@@ -230,11 +270,11 @@ RUN apt-get update \
     && useradd -u 65532 -g 65532 -d /tmp -s /usr/sbin/nologin nonroot \
     && install -d -m 1777 -o 65532 -g 65532 /tmp/fdai-site-login-captures /tmp/.config /tmp/.cache
 COPY --from=chrome-headless-fetcher /opt/chrome-headless-shell /opt/chrome-headless-shell
-COPY --from=builder /src/rule-catalog /app/rule-catalog
-COPY --from=builder /src/config /app/config
-COPY --from=builder /src/policies /app/policies
-COPY --from=builder /src/docs/roadmap /app/docs/roadmap
-COPY --from=builder /src/migrations /app/migrations
+COPY rule-catalog /app/rule-catalog
+COPY config /app/config
+COPY policies /app/policies
+COPY docs/roadmap /app/docs/roadmap
+COPY migrations /app/migrations
 ENV FDAI_REPO_ROOT=/app \
     HOME=/tmp \
     XDG_CONFIG_HOME=/tmp/.config \
@@ -245,7 +285,7 @@ ENV FDAI_REPO_ROOT=/app \
 USER 65532:65532
 
 FROM console-runtime-base AS console
-COPY --from=builder /src/tools/architecture-diagrams/assets/azure /app/tools/architecture-diagrams/assets/azure
+COPY tools/architecture-diagrams/assets/azure /app/tools/architecture-diagrams/assets/azure
 COPY --from=builder /src/console_rs/assets /app/console_rs/assets
 COPY --from=builder /out/fdai-console-v1 /app/fdai-console-v1
 ENV FDAI_CONSOLE_V1_HOST=0.0.0.0 FDAI_CONSOLE_V1_PORT=5290
@@ -308,6 +348,6 @@ COPY --from=builder /out/fdai-core-control-plane /app/fdai-core-control-plane
 COPY --from=builder /out/fdai-system-knowledge-service /app/fdai-system-knowledge-service
 COPY --from=builder /out/fdai-console-v1 /app/fdai-console-v1
 COPY --from=builder /src/console_rs/assets /app/console_rs/assets
-COPY --from=builder /src/tools/architecture-diagrams/assets/azure /app/tools/architecture-diagrams/assets/azure
+COPY tools/architecture-diagrams/assets/azure /app/tools/architecture-diagrams/assets/azure
 EXPOSE 8010 8011 8012 8013 8014 8016 5290
 ENTRYPOINT ["/app/fdai-console-v1", "--host", "0.0.0.0", "--port", "5290"]

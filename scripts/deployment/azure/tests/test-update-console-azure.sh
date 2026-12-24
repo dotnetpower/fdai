@@ -397,6 +397,14 @@ case "$*" in
   "acr list -o json"*) echo '[{"name":"custacr123","resourceGroup":"rg-fdai-mock"}]' ;;
   "acr list --query [?name=="*) echo "rg-fdai-mock" ;;
   "acr list -g "*) echo "custacr123" ;;
+  "acr repository show-tags "*"--repository fdai-lifecycle-agent"*)
+    if [[ "${MOCK_AGENT_CACHE_HIT:-0}" == "1" ]]; then
+      echo "true"
+    else
+      echo "false"
+    fi
+    exit 0
+    ;;
   "acr repository list "*)
     if [[ "${MOCK_ACR_PUBLIC:-Enabled}" == "Disabled" && "${MOCK_ACR_PRIVATE_REACHABLE:-0}" != "1" ]]; then
       exit 1
@@ -967,8 +975,25 @@ set -e
 grep -q "get --raw /api/v1/namespaces/fdai/services/fdai-core-control-plane:8080/proxy/healthz" "$MOCK_LOG"
 grep -q "set image deployment/fdai-core-control-plane core-control-plane=custacr123.azurecr.io/fdai-core-control-plane:1.2.0" "$MOCK_LOG"
 
-# --- Test 34: Dry-run detects corrupted 270-char Easy Auth secret, disabled ID token, missing redirect & IP CIDR ---
-echo "[test] 34. Dry-run preflight detects corrupted Easy Auth secret, enableIdTokenIssuance=false, missing redirect, and IP CIDR"
+# --- Test 34: publish-console-release.sh reuses cached fdai-lifecycle-agent via imagetools create ---
+echo "[test] 34. publish-console-release.sh reuses content-hashed fdai-lifecycle-agent without rebuilding"
+: > "$MOCK_LOG"
+MOCK_AGENT_CACHE_HIT=1 MOCK_PUBLISH_DIGEST="$DG_CORE" MOCK_PUBLISH_VERSION="1.13.0" \
+  bash "$SCRIPTS_DIR/publish-console-release.sh" \
+    --release-hub-url https://hub.msfdai.com \
+    --acr pubfdai \
+    --version 1.13.0 \
+    --source-commit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
+    --buildx-cache-ref ghcr.io/dotnetpower/fdai/buildcache:release-console-stack >/dev/null
+reused_buildx_calls="$(grep -c '^DOCKER: buildx build ' "$MOCK_LOG")"
+[[ "$reused_buildx_calls" -eq 3 ]] || { echo "FAIL: expected 3 console docker buildx build calls when lifecycle-agent is reused, got $reused_buildx_calls" >&2; exit 1; }
+grep -q '^DOCKER: buildx imagetools create -t pubfdai.azurecr.io/fdai-lifecycle-agent:1.13.0 pubfdai.azurecr.io/fdai-lifecycle-agent:agent-' "$MOCK_LOG" || {
+  echo "FAIL: expected docker buildx imagetools create reuse for fdai-lifecycle-agent" >&2
+  exit 1
+}
+
+# --- Test 35: Dry-run detects corrupted 270-char Easy Auth secret, disabled ID token, missing redirect & IP CIDR ---
+echo "[test] 35. Dry-run preflight detects corrupted Easy Auth secret, enableIdTokenIssuance=false, missing redirect, and IP CIDR"
 write_aca_list \
   "custacr123.azurecr.io/fdai-core-control-plane:1.2.0" \
   "custacr123.azurecr.io/fdai-operator-service:1.2.0" \
@@ -987,8 +1012,8 @@ grep -q "missing redirect URI" <<<"$dry_auth_out"
 grep -q "Ingress IP Rules : 203.0.113.5/32" <<<"$dry_auth_out"
 ! grep -q "AUTH_SECRET_PATCHED\|ENTRA_APP_PATCHED\|REV_RESTARTED" "$MOCK_LOG"
 
-# --- Test 35: Live upgrade auto-repairs corrupted Easy Auth secret + Entra app + verifies fail-closed boundary ---
-echo "[test] 35. Live upgrade auto-repairs corrupted Easy Auth secret (clean stdout only), patches Entra app, and verifies boundary"
+# --- Test 36: Live upgrade auto-repairs corrupted Easy Auth secret + Entra app + verifies fail-closed boundary ---
+echo "[test] 36. Live upgrade auto-repairs corrupted Easy Auth secret (clean stdout only), patches Entra app, and verifies boundary"
 write_aca_list \
   "custacr123.azurecr.io/fdai-core-control-plane:1.2.0" \
   "custacr123.azurecr.io/fdai-operator-service:1.2.0" \
@@ -1014,8 +1039,8 @@ jq -e '.web.redirectUris | index("https://console.example.invalid/.auth/login/aa
 # Ensure rotated secret value was never leaked to stdout
 ! grep -q "clean-rotated-secret-001" <<<"$live_auth_out"
 
-# --- Test 36: Already-current images + broken Easy Auth still repairs auth without re-importing/migrating ---
-echo "[test] 36. Already-current images with broken Easy Auth trigger auth-only repair and skip redundant import/migration"
+# --- Test 37: Already-current images + broken Easy Auth still repairs auth without re-importing/migrating ---
+echo "[test] 37. Already-current images with broken Easy Auth trigger auth-only repair and skip redundant import/migration"
 write_aca_list \
   "custacr123.azurecr.io/fdai-core-control-plane@${DG_CORE}" \
   "custacr123.azurecr.io/fdai-operator-service@${DG_OP}" \
@@ -1031,8 +1056,8 @@ grep -q "REV_RESTARTED" "$MOCK_LOG"
 ! grep -q "containerapp job start" "$MOCK_LOG"
 grep -q "skipping ACR import and proceeding to auth repair" <<<"$auth_only_out"
 
-# --- Test 37: Broken Easy Auth boundary after rollout triggers automatic rollback ---
-echo "[test] 37. Easy Auth boundary violation after rollout (unauth meta=200 or root=500) rolls back updated apps"
+# --- Test 38: Broken Easy Auth boundary after rollout triggers automatic rollback ---
+echo "[test] 38. Easy Auth boundary violation after rollout (unauth meta=200 or root=500) rolls back updated apps"
 write_aca_list \
   "custacr123.azurecr.io/fdai-core-control-plane:1.2.0" \
   "custacr123.azurecr.io/fdai-operator-service:1.2.0" \
@@ -1047,8 +1072,8 @@ set -e
 [[ "$ab_rc" -ne 0 ]] || { echo "FAIL: broken Easy Auth redirect must fail and trigger rollback" >&2; exit 1; }
 grep -q "ca-custom-web --image custacr123.azurecr.io/fdai-console-v1:1.2.0" "$MOCK_LOG"
 
-# --- Test 38: Cross-component assertion key mismatch & 0-Owner warning surfaced without leaking secrets ---
-echo "[test] 38. Cross-component easy-auth-assertion-key mismatch and 0-Owner warning surfaced with zero secret leakage"
+# --- Test 39: Cross-component assertion key mismatch & 0-Owner warning surfaced without leaking secrets ---
+echo "[test] 39. Cross-component easy-auth-assertion-key mismatch and 0-Owner warning surfaced with zero secret leakage"
 mismatch_out="$(MOCK_EASY_AUTH=1 MOCK_ENTRA_SECRET="valid-entra-secret" \
   MOCK_CON_ASSERT_KEY="secret-alpha-xyz" MOCK_OP_ASSERT_KEY="secret-beta-999" MOCK_OWNER_ASSIGNED_COUNT=0 \
   bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --dry-run)"
@@ -1056,8 +1081,8 @@ grep -q "easy-auth-assertion-key mismatch" <<<"$mismatch_out"
 grep -q "0 users assigned to the 'Owner' appRole" <<<"$mismatch_out"
 ! grep -q "secret-alpha-xyz\|secret-beta-999" <<<"$mismatch_out"
 
-# --- Test 39: fdai_validate_entra_client_secret fast-rejects warning/newline contamination offline ---
-echo "[test] 39. fdai_validate_entra_client_secret fast-rejects warning/newline corruption offline"
+# --- Test 40: fdai_validate_entra_client_secret fast-rejects warning/newline contamination offline ---
+echo "[test] 40. fdai_validate_entra_client_secret fast-rejects warning/newline corruption offline"
 (
   # shellcheck source=../lib/az-common.sh
   source "$SCRIPTS_DIR/lib/az-common.sh"
@@ -1066,4 +1091,4 @@ echo "[test] 39. fdai_validate_entra_client_secret fast-rejects warning/newline 
   [[ "$rc" -eq 1 ]] || { echo "FAIL: corrupted warning secret must return rc=1 (got $rc)" >&2; exit 1; }
 )
 
-echo "[test] PASS: all 39 synthetic update-console-azure and publish-console-release checks passed."
+echo "[test] PASS: all 40 synthetic update-console-azure and publish-console-release checks passed."

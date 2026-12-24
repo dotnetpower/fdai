@@ -125,28 +125,62 @@ jobs:
           name: fdai-ci-buildx
           driver: docker-container
           keep-state: true
+          buildkitd-config-inline: |
+            [worker.oci]
+              gc = true
+              reservedSpace = "20GB"
+              maxUsedSpace = "120GB"
+              minFreeSpace = "40GB"
 
       - name: Build lifecycle-hub image at the exact commit
         id: build
         env:
           ACR_NAME: ${{ vars.LIFECYCLE_HUB_ACR_NAME }}
+          SCCACHE_STORAGE_ACCOUNT: ${{ vars.SCCACHE_AZURE_STORAGE_ACCOUNT }}
+          SCCACHE_BLOB_CONTAINER: ${{ vars.SCCACHE_AZURE_BLOB_CONTAINER || 'sccache' }}
+          SCCACHE_CLIENT_ID: ${{ vars.SCCACHE_AZURE_CLIENT_ID }}
+          SCCACHE_TENANT_ID: ${{ vars.SCCACHE_AZURE_TENANT_ID }}
         run: |
           set -euo pipefail
           ACR_LOGIN="$(az acr show -n "$ACR_NAME" --query loginServer -o tsv)"
           [[ -n "$ACR_LOGIN" ]] || { echo "ERROR: cannot resolve ACR login server for ${ACR_NAME}" >&2; exit 1; }
           az acr login -n "$ACR_NAME" >/dev/null
           image="${ACR_LOGIN}/fdai-lifecycle-hub:sha-${TARGET_COMMIT_SHA}"
-          docker buildx build \
-            --file deploy_rs/Dockerfile.hubs.rust \
-            --target lifecycle-hub \
-            --build-arg "FDAI_BUILD_SHA=${TARGET_COMMIT_SHA}" \
-            --build-arg "FDAI_BUILD_TIME=$(git show -s --format=%cI HEAD)" \
-            --build-arg "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16" \
-            --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
-            --label "org.opencontainers.image.revision=${TARGET_COMMIT_SHA}" \
-            --tag "$image" \
-            --load \
-            .
+          cache_ref="${ACR_LOGIN}/buildcache:release-lifecycle-hub"
+          build_args=(
+            --file deploy_rs/Dockerfile.hubs.rust
+            --target lifecycle-hub
+            --build-arg "FDAI_BUILD_SHA=${TARGET_COMMIT_SHA}"
+            --build-arg "FDAI_BUILD_TIME=$(git show -s --format=%cI HEAD)"
+            --build-arg "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16"
+            --cache-from "type=registry,ref=${cache_ref}"
+            --cache-to "type=registry,ref=${cache_ref},mode=max,image-manifest=true,oci-mediatypes=true"
+            --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
+            --label "org.opencontainers.image.revision=${TARGET_COMMIT_SHA}"
+            --tag "$image"
+            --load
+          )
+          if [[ -n "$SCCACHE_STORAGE_ACCOUNT" && -n "$SCCACHE_CLIENT_ID" && -n "$SCCACHE_TENANT_ID" && -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]]; then
+            set +x
+            token_file="${RUNNER_TEMP}/azure-oidc-sccache.jwt"
+            oidc_token="$(curl --proto '=https' --tlsv1.2 -fsS \
+              -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+              "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=api://AzureADTokenExchange" \
+              | jq -r '.value // empty')"
+            if [[ -n "$oidc_token" ]]; then
+              echo "::add-mask::${oidc_token}"
+              install -m 0600 /dev/null "$token_file"
+              printf '%s' "$oidc_token" > "$token_file"
+              build_args+=(
+                --build-arg "SCCACHE_AZURE_STORAGE_ACCOUNT=${SCCACHE_STORAGE_ACCOUNT}"
+                --build-arg "SCCACHE_AZURE_BLOB_CONTAINER=${SCCACHE_BLOB_CONTAINER}"
+                --build-arg "AZURE_TENANT_ID=${SCCACHE_TENANT_ID}"
+                --build-arg "AZURE_CLIENT_ID=${SCCACHE_CLIENT_ID}"
+                --secret "id=azure_federated_token,src=${token_file}"
+              )
+            fi
+          fi
+          docker buildx build "${build_args[@]}" .
           echo "acr_login=${ACR_LOGIN}" >> "$GITHUB_OUTPUT"
           echo "image=${image}" >> "$GITHUB_OUTPUT"
 
