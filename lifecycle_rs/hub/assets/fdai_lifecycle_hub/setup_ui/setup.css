@@ -505,7 +505,7 @@ body[data-theme="dark"] .setup-wizard-root button:not(.secondary):not(.quiet):no
 .setup-wizard-root legend { padding: 0; }
 .setup-wizard-root label, .setup-wizard-root .field-label, .setup-wizard-root .artifact-options legend { display: block; font-weight: 600; font-size: 13px; }
 .field { display: grid; gap: 6px; margin-bottom: 16px; min-width: 0; }
-.field-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.field-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; align-items: start; }
 .field-grid > .field--full { grid-column: 1 / -1; }
 .setup-wizard-root .hint { display: block; font-weight: 400; }
 .checkbox-option { display: flex; align-items: flex-start; gap: 10px; margin-top: 10px; font-weight: 400; font-size: 12.5px; color: var(--setup-muted); cursor: pointer; min-height: 32px; }
@@ -638,6 +638,7 @@ fieldset#configuration-fields:disabled { opacity: 0.68; transition: opacity 0.16
 .setup-disclosure[open] > summary::before { transform: rotate(90deg); }
 .setup-disclosure--card { margin-top: 0; background: var(--setup-surface); border: 1px solid var(--setup-rule); border-radius: 8px; padding: 4px 16px; }
 .setup-disclosure--card[open] { padding-bottom: 14px; }
+.setup-disclosure--card + .setup-disclosure--card { margin-top: 10px; }
 /* Organization (Prefix) Top-Level Naming Card in Step 2 */
 .setup-wizard-root .org-prefix-card { display: flex; flex-direction: column; gap: 10px; margin-bottom: 16px; padding: 13px 15px; border: 1px solid var(--setup-rule-strong); border-radius: 8px; background: var(--setup-shade); }
 .setup-wizard-root .org-prefix-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; }
@@ -658,7 +659,11 @@ fieldset#configuration-fields:disabled { opacity: 0.68; transition: opacity 0.16
 .naming-mode-opt { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; cursor: pointer; }
 .setup-wizard-root .naming-toolbar { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-left: auto; }
 .setup-wizard-root button.naming-tool-btn { min-height: 28px; height: 28px; padding: 3px 10px; font-size: 11.5px; border-radius: 6px; }
-.naming-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+.naming-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 8px 10px; align-items: end; }
+.setup-wizard-root .naming-builder .field { gap: 4px; }
+.setup-wizard-root .naming-builder .field-label { font-size: 12px; }
+/* These fields hold short codes. The 44px touch height returns on small screens below. */
+.setup-wizard-root .naming-builder input:not([type="radio"]):not([type="file"]), .setup-wizard-root .naming-builder select { min-height: 32px; height: 32px; padding-block: 4px; font-size: 12.5px; }
 .naming-grid .field { margin-bottom: 0; }
 .setup-wizard-root .naming-templates-box { display: flex; flex-direction: column; gap: 10px; margin-top: 6px; padding: 10px 12px; border: 1px solid var(--setup-rule); border-radius: 6px; background: var(--setup-shade); }
 .setup-wizard-root .naming-token-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
@@ -666,7 +671,7 @@ fieldset#configuration-fields:disabled { opacity: 0.68; transition: opacity 0.16
 .setup-wizard-root button.naming-token-chip { min-height: 24px; padding: 2px 7px; border: 1px solid var(--setup-rule-strong); border-radius: 999px; background: var(--setup-surface); color: var(--setup-accent); font-family: var(--setup-mono); font-size: 11px; font-weight: 600; cursor: pointer; }
 .setup-wizard-root button.naming-token-chip:hover:not(:disabled) { border-color: var(--setup-accent); background: var(--setup-active); }
 .setup-wizard-root .naming-templates-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.setup-wizard-root .naming-templates-grid input { font-family: var(--setup-mono); font-size: 12px; }
+.setup-wizard-root .naming-templates-grid input { font-family: var(--setup-mono); }
 .naming-tc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(125px, 1fr)); gap: 8px; margin-top: 8px; }
 .naming-tc-grid label { display: flex; flex-direction: column; gap: 3px; font-size: 11.5px; color: var(--setup-subtle); }
 .naming-tc-grid input { padding: 5px 8px; font-size: 12.5px; font-family: var(--setup-mono, monospace); }
@@ -789,6 +794,7 @@ button.link-btn.rail-summary-toggle { display: none; }
   .setup-wizard-root .back-hub-link, .setup-wizard-root .back-deploy-link { min-height: 44px; padding-inline: 12px; }
   /* Inline disclosure controls reach the 44px touch height on tablet and phone layouts. */
   .setup-wizard-root button.link-btn, .setup-wizard-root .setup-disclosure > summary { min-height: 44px; }
+  .setup-wizard-root .naming-builder input:not([type="radio"]):not([type="file"]), .setup-wizard-root .naming-builder select { min-height: 44px; height: 44px; }
   .signin-options { margin-top: 0; }
   .signin-options summary { min-height: 44px; padding-block: 12px; }
   .signin-options[open] summary { margin-bottom: 0; }
@@ -925,6 +931,7 @@ button.link-btn.rail-summary-toggle { display: none; }
 }
 .private-net-grid {
   display: grid;
+  align-items: start;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
 }
@@ -968,6 +975,7 @@ button.link-btn.rail-summary-toggle { display: none; }
 }
 .wl-disclosure-title { font-weight: 600; color: var(--setup-text); }
 .wl-summary-pills {
+  margin-left: auto;
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
@@ -1001,6 +1009,14 @@ button.link-btn.rail-summary-toggle { display: none; }
   padding-bottom: 12px;
   border-bottom: 1px solid var(--setup-rule);
 }
+.wl-diagram-scroll { overflow: auto; border: 1px solid var(--setup-rule); border-radius: 8px; background: #ffffff; }
+.wl-diagram svg { display: block; width: 100%; min-width: 960px; height: auto; }
+.wl-diagram-dialog { width: min(96vw, 1800px); max-width: none; height: 94vh; max-height: none; padding: 12px; border: 1px solid var(--setup-rule); border-radius: 10px; background: var(--setup-surface); }
+.wl-diagram-dialog[open] { display: flex; flex-direction: column; gap: 10px; }
+.wl-diagram-dialog > button { align-self: flex-end; }
+.wl-diagram-dialog > .wl-diagram-scroll { flex: 1; min-height: 0; }
+.wl-diagram-dialog svg { display: block; width: 100%; min-width: 1200px; height: auto; }
+.wl-diagram-dialog::backdrop { background: rgba(15, 23, 42, 0.55); }
 .wl-header-main {
   display: flex;
   flex-direction: column;

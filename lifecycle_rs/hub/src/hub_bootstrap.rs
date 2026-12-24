@@ -45,6 +45,7 @@ use std::sync::{Arc, RwLock};
 const SETUP_INDEX_HTML: &str = include_str!("../assets/fdai_lifecycle_hub/setup_ui/index.html");
 const SETUP_CSS: &str = include_str!("../assets/fdai_lifecycle_hub/setup_ui/setup.css");
 const SETUP_JS: &str = include_str!("../assets/fdai_lifecycle_hub/setup_ui/setup.js");
+const SETUP_DIAGRAM_JS: &str = include_str!("../assets/fdai_lifecycle_hub/setup_ui/network-diagram.js");
 const MAX_SETUP_BODY_BYTES: usize = 32 * 1024;
 const MAX_STENCIL_UPLOAD_BYTES: usize = 256 * 1024;
 const MAX_STENCIL_ACTION_BODY_BYTES: usize = 300 * 1024;
@@ -878,6 +879,15 @@ async fn handle_setup_js() -> Response {
         StatusCode::OK,
         "application/javascript; charset=utf-8",
         SETUP_JS.as_bytes().to_vec(),
+        &[],
+    )
+}
+
+async fn handle_setup_diagram_js() -> Response {
+    build_response(
+        StatusCode::OK,
+        "application/javascript; charset=utf-8",
+        SETUP_DIAGRAM_JS.as_bytes().to_vec(),
         &[],
     )
 }
@@ -1750,6 +1760,8 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
 
 #[path = "hub_bootstrap_always_on.rs"]
 mod always_on;
+#[path = "hub_bootstrap_console_owner.rs"]
+mod console_owner;
 #[path = "hub_bootstrap_diagnostics.rs"]
 mod diagnostics;
 #[path = "hub_bootstrap_hub_discovery.rs"]
@@ -1819,11 +1831,13 @@ fn build_bootstrap_routes_inner(
         .route("/setup/", get(handle_setup_index))
         .route("/setup/setup.css", get(handle_setup_css))
         .route("/setup/setup.js", get(handle_setup_js))
+        .route("/setup/network-diagram.js", get(handle_setup_diagram_js))
         .route("/setup/api/session", post(handle_setup_api_session))
         .route("/setup/api/status", get(handle_setup_api_status))
         .route("/setup/api/releases", get(diagnostics::handle_setup_api_releases))
         .route("/setup/api/naming/preview", post(diagnostics::handle_setup_api_naming_preview))
         .route("/setup/api/preflight", get(diagnostics::handle_setup_api_preflight))
+        .route("/setup/api/console-owner", post(console_owner::handle_setup_api_console_owner))
         .route("/setup/api/hub-networks", get(hub_discovery::handle_setup_api_hub_networks))
         .route("/setup/api/logs", get(diagnostics::handle_setup_api_logs))
         .route("/setup/api/support-log", get(support_log::handle_setup_api_support_log))

@@ -2417,10 +2417,18 @@ if [[ -n "${CONSOLE_OWNER:-}" ]]; then
   if [[ "$CONSOLE_OWNER" =~ ^[0-9a-fA-F-]{36}$ ]]; then
     FDAI_DEPLOYER_OID="$CONSOLE_OWNER"
   else
-    _resolved_owner_oid="$(az ad user show --id "$CONSOLE_OWNER" --query id -o tsv </dev/null 2>/dev/null || true)"
+    _resolved_owner_oid="$(fdai_entra_user_id "$CONSOLE_OWNER" || true)"
+    if [[ -z "$_resolved_owner_oid" && "$DEPLOYER_IS_MANAGED_IDENTITY" -eq 0 && "${CONSOLE_OWNER,,}" == "${ACTIVE_AZ_USER,,}" ]]; then
+      _resolved_owner_oid="$(az ad signed-in-user show --query id -o tsv </dev/null 2>/dev/null || true)"
+    fi
     if [[ -n "$_resolved_owner_oid" && "$_resolved_owner_oid" =~ ^[0-9a-fA-F-]{36}$ ]]; then
       FDAI_DEPLOYER_OID="$_resolved_owner_oid"
       echo "[deploy-console-azure] Resolved --console-owner '${CONSOLE_OWNER}' -> Entra Object ID ${FDAI_DEPLOYER_OID}."
+    elif [[ "$DEPLOYER_IS_MANAGED_IDENTITY" -eq 0 ]]; then
+      # Continuing would make the deployer the Owner instead of the person who was named.
+      echo "ERROR: --console-owner '${CONSOLE_OWNER}' does not match exactly one Microsoft Entra user that this account can read." >&2
+      echo "       Check the address, or pass the user's Entra Object ID. Leave the option out to make the signed-in user the Owner." >&2
+      exit 2
     else
       echo "[deploy-console-azure] WARN: Could not resolve --console-owner '${CONSOLE_OWNER}' via Microsoft Graph (likely Managed Identity without User.Read.All). Pass the user's Entra Object ID (UUID) directly or grant the Owner App Role after deployment." >&2
     fi

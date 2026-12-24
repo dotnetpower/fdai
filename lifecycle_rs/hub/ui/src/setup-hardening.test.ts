@@ -21,9 +21,14 @@ const DEPLOY_TSX = readFileSync(resolve(import.meta.dirname, "routes/deploy.tsx"
 const INSTALLATIONS_TSX = readFileSync(resolve(import.meta.dirname, "routes/installations.tsx"), "utf8");
 const MODAL_TSX = readFileSync(resolve(import.meta.dirname, "components/setup-wizard-modal.tsx"), "utf8");
 
+interface Sheet { name: string; headers: string[]; widths: number[]; rows: string[][] }
+
 interface SetupHelpers {
   wlCsvEscape(value: unknown): string;
   wlTsvEscape(value: unknown): string;
+  whitelistExportSheets(wl: unknown, isKo: boolean): Sheet[];
+  sheetHtml(sheet: unknown): string;
+  buildXlsx(sheets: unknown[]): Uint8Array;
   renderLogStream(stream: FakeStream, previousText: string, nextText: string, emptyText: string): string;
   bootstrapErrorMessage(code: unknown, lang: string): string | null;
   failureCategoryHint(category: unknown, lang: string): string | null;
@@ -52,7 +57,7 @@ interface FakeStream {
 
 /** Evaluate the real setup.js bundle (no DOM) and return its pure helpers. */
 function loadSetupHelpers(): SetupHelpers {
-  const sandbox: { window: { __fdaiMountSetupWizard?: { helpers: SetupHelpers } } } = { window: {} };
+  const sandbox: { window: { __fdaiMountSetupWizard?: { helpers: SetupHelpers } }; TextEncoder: typeof TextEncoder } = { window: {}, TextEncoder };
   runInNewContext(SETUP_JS, sandbox);
   const helpers = sandbox.window.__fdaiMountSetupWizard?.helpers;
   if (!helpers) throw new Error("setup.js did not register its helpers");
@@ -71,6 +76,70 @@ function fakeStream(): FakeStream {
   };
   return stream;
 }
+
+describe("Network whitelist export", () => {
+  const { whitelistExportSheets, sheetHtml, buildXlsx } = loadSetupHelpers();
+  const rule = (over: Record<string, unknown>) => ({
+    direction: "outbound", source: "ACA subnet", target_resource: "target", purpose: "Purpose", fqdns: [], ip_or_cidr: "Microsoft Cloud IPs",
+    service_tag: "Internet", protocol_ports: "TCP 443", lifecycle: "always-on", notes: "Note", ...over,
+  });
+  const whitelist = {
+    resource_group: "rg-test", region: "koreacentral", network_access_mode: "private-backends",
+    rules: [
+      rule({ lifecycle: "optional", fqdns: ["<account>.openai.azure.com"] }),
+      rule({ fqdns: ["login.example.com", "graph.example.com"] }),
+      rule({
+        direction: "inbound", fqdns: ["ca-console.<random>.region.example.io", "*.region.example.io"],
+        ip_or_cidr: "<VNet>/26 (.0-.63) (ACA internal staticIp)", protocol_ports: "TCP 443 -> 5290",
+      }),
+      rule({
+        direction: "internal", fqdns: ["https://ca-core.internal.<aca-default-domain> (target :8014)"], ip_or_cidr: "10.20.0.0/26",
+        protocol_ports: "TCP 443 -> 8010, TCP 443 -> 8014 (TLS)",
+      }),
+      rule({
+        direction: "internal", fqdns: ["168.63.129.16 (DNS/Wireserver)", "169.254.169.254 (IMDS)"],
+        ip_or_cidr: "168.63.129.16/32, 169.254.169.254/32", protocol_ports: "UDP/TCP 53, TCP 80",
+      }),
+      rule({ fqdns: ["hub.example.com"], ip_or_cidr: "0.0.0.0/0 -> next hop (10.0.0.4)" }),
+    ],
+    private_endpoints: [{ pe_name: "pep-acr", target_resource: "acr", target_type: "ACR", ports: "TCP 443", ip_count: 2, fqdns: ["a", "b"] }],
+    subnet_plan: { vnet_enabled: true, vnet_name: "vnet", vnet_cidr: "10.20.0.0/24", subnets: [] },
+  };
+
+  it("lists one destination per row, grouped by direction, without internal placeholders", () => {
+    const [firewall, endpoints, network] = whitelistExportSheets(whitelist, false) as [Sheet, Sheet, Sheet];
+    expect(firewall.rows.map(r => [r[0], r[1], r[4], r[5], r[6]])).toEqual([
+      ["1", "Inbound", "*.region.example.io", "set at deployment .0-.63", "TCP 443"],
+      ["2", "Outbound", "login.example.com", "", "TCP 443"],
+      ["2", "Outbound", "graph.example.com", "", "TCP 443"],
+      ["3", "Outbound", "hub.example.com", "", "TCP 443"],
+      ["4", "Outbound", "*.openai.azure.com", "", "TCP 443"],
+      ["5", "Internal", "ca-core.internal", "10.20.0.0/26", "TCP 443"],
+      ["6", "Internal", "DNS/Wireserver", "168.63.129.16", "UDP/TCP 53, TCP 80"],
+      ["6", "Internal", "IMDS", "169.254.169.254", "UDP/TCP 53, TCP 80"],
+    ]);
+    // The note belongs to the rule, so it is not repeated for each destination.
+    expect(firewall.rows.slice(1, 3).map(r => r[9])).toEqual(["Note", ""]);
+    expect(endpoints.rows[0]?.[4]).toBe("set at deployment (2)");
+    expect(network.rows.map(r => r[0])).toEqual(["Resource group", "Network mode", "VNet"]);
+    expect(JSON.stringify([firewall, endpoints, network])).not.toMatch(/<[a-zA-Z]/);
+    for (const sheet of [firewall, endpoints, network]) {
+      expect(sheet.widths).toHaveLength(sheet.headers.length);
+      for (const row of sheet.rows) expect(row).toHaveLength(sheet.headers.length);
+    }
+  });
+
+  it("escapes markup and formulas in the copied table, and stores readable parts in the Excel file", () => {
+    const sheet = { name: "S&S", headers: ["A"], widths: [10], rows: [["=1+1"], ["<b>&\"x\u0001"]] };
+    const html = sheetHtml(sheet);
+    expect(html).toContain("'=1+1");
+    expect(html).toContain("&lt;b&gt;&amp;&quot;x");
+    const bytes = Buffer.from(buildXlsx([sheet]));
+    expect(bytes.subarray(0, 4).toString("latin1")).toBe("PK\u0003\u0004");
+    expect(bytes.toString("utf8")).toContain('<sheet name="S&amp;S" sheetId="1" r:id="rId1"/>');
+    expect(bytes.toString("utf8")).toContain("&lt;b&gt;&amp;&quot;x</t>");
+  });
+});
 
 describe("Setup wizard behaviour (real setup.js helpers)", () => {
   const helpers = loadSetupHelpers();

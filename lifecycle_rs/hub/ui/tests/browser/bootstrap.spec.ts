@@ -43,6 +43,7 @@ async function fixture(
 ) {
   let state = initial;
   let hubNetworks: Record<string, unknown> = { state: "empty", truncated: false, hub_vnets: [] };
+  let ownerLookup: Record<string, unknown> = { state: "unknown" };
   let statusFails = false;
   let actionFails = false;
   let rejection = "";
@@ -64,6 +65,7 @@ async function fixture(
     if (request.method() === "POST") {
       posts.push({ path: url.pathname, body: request.postDataJSON(), headers: request.headers(), pageUrl: page.url() });
       if (actionFails) return route.abort("connectionfailed");
+      if (url.pathname === "/setup/api/console-owner") return route.fulfill({ json: ownerLookup });
       if (rejection) return route.fulfill({ status: 409, json: { error: rejection } });
       return route.fulfill({ json: { authenticated: true } });
     }
@@ -85,16 +87,19 @@ async function fixture(
       return route.fulfill({ json: { entries: [] } });
     }
     const file = url.pathname === "/setup" || url.pathname === "/setup/" ? "index.html" : url.pathname.split("/").pop();
-    expect(["index.html", "setup.css", "setup.js"]).toContain(file);
+    // The product page policy allows images, so the browser also asks for the logo.
+    if (file === "fdai-logo.png") return route.fulfill({ status: 204 });
+    expect(["index.html", "setup.css", "setup.js", "network-diagram.js"]).toContain(file);
     return route.fulfill({
       body: await readFile(resolve(assets, file!)),
       contentType: file!.endsWith(".js") ? "text/javascript" : file!.endsWith(".css") ? "text/css" : "text/html",
-      headers: { "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'" },
+      headers: { "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'" },
     });
   });
   return {
     posts, requests, set: (value: Record<string, unknown>) => { state = value; },
     setHubNetworks: (value: Record<string, unknown>) => { hubNetworks = value; },
+    setOwnerLookup: (value: Record<string, unknown>) => { ownerLookup = value; },
     failStatus: () => { statusFails = true; }, failAction: () => { actionFails = true; },
     reject: (message: string) => { rejection = message; },
     open: async (fragment = "") => {
@@ -1068,6 +1073,21 @@ test("network whitelist UI renders PE table, subnet/overlay tiles, filters, and 
   expect(copiedTexts[1]).toContain("\t");
   expect(copiedTexts[1]).toContain("hub.msfdai.com");
 
+  // The architecture diagram follows the network preview, and its large view closes on its own.
+  const diagram = page.locator("#step2-whitelist-card .wl-diagram svg[role=img]");
+  await expect(diagram).toBeVisible();
+  await expect(diagram).toContainText("Azure Container Apps");
+  expect(await diagram.locator("image").count()).toBeGreaterThan(5);
+  await page.locator('#step2-whitelist-card button[data-wl-action="enlarge-diagram"]').click();
+  await expect(page.locator(".wl-diagram-dialog svg[role=img]")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".wl-diagram-dialog")).toHaveCount(0);
+  const [picture] = await Promise.all([
+    page.waitForEvent("download"),
+    page.locator('#step2-whitelist-card button[data-wl-action="save-diagram"]').click(),
+  ]);
+  expect(picture.suggestedFilename()).toMatch(/^fdai-architecture-.*\.png$/);
+
   // Step 4: post-deploy observed IPs rendered in #ready-whitelist-card
   app.set({
     ...baseState,
@@ -1083,6 +1103,60 @@ test("network whitelist UI renders PE table, subnet/overlay tiles, filters, and 
   await expect(page.locator("#ready-whitelist-card")).toBeVisible();
   await expect(page.locator("#ready-whitelist-card")).toContainText("최종 확정본");
   await expect(page.locator("#ready-whitelist-card .wl-mono-chip--observed").first()).toContainText("10.20.0.68");
+});
+
+test("the initial Console Owner shows the signed-in account, stays editable, and is checked before a plan", async ({ page }) => {
+  const signedIn = { ...account, user: "me@example.com" };
+  const app = await fixture(page, { ...idle(), accounts: [signedIn] });
+  await app.open();
+  const owner = page.locator("#console-owner-id");
+  const installs = () => app.posts.filter(post => post.body.action === "install").map(post => (post.body.payload as Record<string, unknown>).console_owner_id);
+  await expect(owner).toHaveValue("me@example.com");
+
+  // An operator edit survives a status refresh, also when the field is cleared.
+  await owner.fill("");
+  await app.refresh();
+  await expect(owner).toHaveValue("");
+
+  app.setOwnerLookup({ state: "not_found" });
+  await owner.fill("nobody@example.com");
+  await page.locator("#install-form").evaluate((form: HTMLFormElement) => form.requestSubmit());
+  await expect(page.locator("#console-owner-id-error")).toContainText("not in the tenant");
+  expect(installs()).toEqual([]);
+
+  app.setOwnerLookup({ state: "found", display_name: "Ops Lead" });
+  await owner.fill("lead@example.com");
+  await owner.blur();
+  await expect(page.locator("#console-owner-id-status")).toHaveText("Found: Ops Lead");
+  await expect(page.locator("#console-owner-id-error")).toBeHidden();
+  await page.locator("#install-form").evaluate((form: HTMLFormElement) => form.requestSubmit());
+  await expect.poll(installs).toEqual(["lead@example.com"]);
+});
+
+test("a managed identity is never suggested as the Console Owner", async ({ page }) => {
+  const app = await fixture(page, { ...idle(), accounts: [{ ...account, user: "systemAssignedIdentity", is_managed_identity: true }] });
+  await app.open();
+  await expect(page.locator("#console-owner-id")).toHaveValue("");
+  await expect(page.locator("#console-owner-id-help")).toContainText("VM managed identity");
+});
+
+test("short naming codes use compact fields, and side-by-side fields do not stretch", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  const app = await fixture(page);
+  await app.open();
+  await page.locator("#naming-disclosure > summary").click();
+  await page.locator('input[name="naming-mode"][value="custom"]').check();
+  const height = async (id: string) => (await page.locator(id).boundingBox())!.height;
+  for (const id of ["#naming-workload", "#naming-delimiter"]) expect(await height(id)).toBe(32);
+  await page.locator('input[name="network-access-mode"][value="private-backends"]').evaluate((el: HTMLInputElement) => el.click());
+  await page.locator("#egress-mode").selectOption("existing");
+  await expect(page.locator("#console-allowed-cidrs")).toBeVisible();
+  expect(await height("#private-dns-mode")).toBe(await height("#console-allowed-cidrs"));
+  const gap = async () => (await page.locator("#step2-whitelist-disclosure").boundingBox())!.y -
+    await page.locator("#naming-disclosure").evaluate(el => el.getBoundingClientRect().bottom);
+  expect(await gap()).toBeGreaterThanOrEqual(8);
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await height("#naming-workload")).toBe(44);
 });
 
 test("vnet cidr persists on blur and setup UI layout/validation stay consistent", async ({ page }) => {

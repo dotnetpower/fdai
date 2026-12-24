@@ -264,4 +264,29 @@ _v2_agent="$(printf '%s' "$_v2_rel" | jq -r '((.manifest | fromjson?) // {}) as 
 [[ "$_v2_agent" == "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" ]] \
   || fail "v2 object manifest lifecycle-agent digest parse failed: $_v2_agent"
 
+echo "[test] an unknown initial Console Owner stops the deployment instead of falling back to the deployer"
+cat > "$T/bin/az" <<'EOS'
+#!/usr/bin/env bash
+case "$*" in
+  *"ad user list"*one@example.com*) echo 22222222-2222-2222-2222-222222222222 ;;
+  *"ad user list"*two@example.com*) printf '%s\n' 22222222-2222-2222-2222-222222222222 33333333-3333-3333-3333-333333333333 ;;
+  *"ad user list"*denied@example.com*) echo "ERROR: Insufficient privileges" >&2; exit 1 ;;
+  *"ad signed-in-user show"*) echo 44444444-4444-4444-4444-444444444444 ;;
+esac
+EOS
+chmod +x "$T/bin/az"
+owner_block="$(sed -n '/^if \[\[ -n "${CONSOLE_OWNER:-}" \]\]; then$/,/^fi$/p' "$SD/deploy-console-azure.sh")"
+[[ -n "$owner_block" ]] || fail "owner resolution block not found"
+resolve_owner() {
+  PATH="$T/bin:$PATH" CONSOLE_OWNER="$1" ACTIVE_AZ_USER="$2" DEPLOYER_IS_MANAGED_IDENTITY="$3" \
+    bash -c "set -euo pipefail; source '$LIB'; $owner_block"$'\n''echo "oid=${FDAI_DEPLOYER_OID:-}"' 2>&1
+}
+[[ "$(resolve_owner one@example.com me@example.com 0)" == *"oid=22222222-2222-2222-2222-222222222222" ]] || fail "a single match must become the Owner"
+[[ "$(resolve_owner Denied@example.com denied@example.com 0)" == *"oid=44444444-4444-4444-4444-444444444444" ]] || fail "the signed-in user's own address must resolve"
+for owner in nobody@example.com two@example.com denied@example.com; do
+  rc=0; out="$(resolve_owner "$owner" me@example.com 0)" || rc=$?
+  [[ "$rc" -eq 2 && "$out" == *"does not match exactly one"* ]] || fail "$owner must stop the deployment (rc=$rc out=$out)"
+done
+[[ "$(resolve_owner denied@example.com systemAssignedIdentity 1)" == *"oid=" ]] || fail "a managed identity continues to the manual Owner step"
+
 echo "[test] PASS: all lib/az-common, deploy hardening, verify-azure-context, and infra-down checks passed."

@@ -7,6 +7,7 @@
   <title>FDAI Setup Wizard · Lifecycle Hub</title>
   <link rel="icon" type="image/svg+xml" href="/brand/fdai-favicon.svg">
   <link rel="stylesheet" href="/setup/setup.css">
+  <script src="/setup/network-diagram.js" defer></script>
   <script src="/setup/setup.js" defer></script>
 </head>
 <body class="setup-wizard-root" data-setup-standalone="true">
@@ -521,9 +522,10 @@
                     <p id="console-entra-app-id-error" class="field-error" role="alert" hidden></p>
                   </div>
                   <div class="field field--full" id="console-owner-id-field">
-                    <label class="field-label" for="console-owner-id" data-i18n="consoleOwnerIdLabel">Initial Console Owner (Object ID or email · recommended for VM Managed Identity)</label>
-                    <input id="console-owner-id" name="console_owner_id" type="text" maxlength="128" placeholder="admin@contoso.com or 00000000-0000-0000-0000-000000000000" autocomplete="off" spellcheck="false" aria-describedby="console-owner-id-help">
-                    <p id="console-owner-id-help" class="hint" data-i18n="consoleOwnerIdHelp">Leave empty when signed in as a human user (assigned automatically). When deploying from a VM Managed Identity, enter the human operator's Entra Object ID (UUID) or email so the Console Owner App Role is assigned automatically without landing on Access Required.</p>
+                    <label class="field-label" for="console-owner-id" data-i18n="consoleOwnerIdLabel">Initial Console Owner</label>
+                    <input id="console-owner-id" name="console_owner_id" type="text" maxlength="128" placeholder="admin@contoso.com or 00000000-0000-0000-0000-000000000000" autocomplete="off" spellcheck="false" aria-describedby="console-owner-id-help console-owner-id-status console-owner-id-error">
+                    <p id="console-owner-id-help" class="hint" data-i18n="consoleOwnerIdHelp">Your signed-in account is assigned automatically. To assign someone else, enter their email or Entra Object ID.</p>
+                    <p id="console-owner-id-status" class="hint" role="status"></p>
                     <p id="console-owner-id-error" class="field-error" role="alert" hidden></p>
                   </div>
                 </div>
