@@ -2318,7 +2318,6 @@
       "id": "lifecycle-hub-bootstrap",
       "paths": [
         "lifecycle_rs/hub/src/hub_bootstrap*.rs",
-        "lifecycle_rs/hub/src/migrated/setup_*.rs",
         "lifecycle_rs/hub/assets/fdai_lifecycle_hub/setup_ui/**",
         "docs/roadmap/deployment/lifecycle-hub-bootstrap*.md",
         "docs/roadmap-implementation/deployment/lifecycle-hub-bootstrap.md"

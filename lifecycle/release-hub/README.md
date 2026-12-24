@@ -14,7 +14,7 @@ It does not deploy FDAI, build images, publish to a registry, or grant installat
 | `lifecycle_rs/release-hub/src` | Loopback API, development signing and transactional local metadata (`fdai-release-hub`) |
 | `lifecycle_rs/release-hub/ui` | Independent Preact UI using shared Calm Slate tokens and primitives |
 | `lifecycle_rs/release-hub/src/*_tests.rs` | API, persistence and Lifecycle Hub consumer regression tests |
-| `lifecycle_rs/hub/src/migrated/catalog_import.rs` | Opt-in pinned export admission into the existing catalog |
+| `lifecycle_rs/hub/src/hub_catalog.rs` | Opt-in pinned export admission into the existing catalog |
 
 ## Local design, critique, and revised boundary
 

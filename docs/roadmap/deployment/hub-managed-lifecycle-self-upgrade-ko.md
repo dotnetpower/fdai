@@ -35,8 +35,8 @@ translation_revised: 2026-11-30
 두 슬롯을 요구하지만 동작하는 인계 제어기를 제공하지는 않습니다.
 [수명 주기 에이전트](../../../lifecycle_rs/agent/src/reconciler.rs)는 준비/적용/복구
 상태를 이미 보존하지만, 워크로드 롤백은 구성 요소 자체 교체와 다릅니다.
-[Hub 마이그레이션](../../../lifecycle_rs/hub/src/migrated/migrations.rs)은 스키마 호환성을
-검사하며 [Hub 저장소](../../../lifecycle_rs/hub/src/migrated/store.rs)는 Plan과 구성 신뢰를
+[Hub 저장소](../../../lifecycle_rs/hub/src/hub_store.rs)와
+[Hub 상태](../../../lifecycle_rs/hub/src/hub_state.rs)는 스키마 상태, Plan, 구성 신뢰를
 보존합니다. 이는 향후 제어기의 입력이지, 제어기 구현의 증거가 아닙니다.
 
 워크로드 적용 테스트로 인프라 에이전트나 Target Hub의 자체 업그레이드 결과를 추론하지 않습니다.
