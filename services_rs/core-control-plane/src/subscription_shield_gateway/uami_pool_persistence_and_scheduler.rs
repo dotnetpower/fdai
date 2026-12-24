@@ -236,6 +236,9 @@ pub struct ArgPoolSchedulerConfig {
     pub pool: ArgUamiPoolConfig,
     pub max_pages_per_worker: usize,
     pub allowed_regions: Vec<String>,
+    /// True unless `FDAI_ARG_TARGET_SUBSCRIPTIONS` names the targets: each cycle then covers every
+    /// monitored subscription, including those that became readable after Core started.
+    pub follow_monitored: bool,
 }
 
 impl ArgPoolSchedulerConfig {
@@ -271,8 +274,9 @@ impl ArgPoolSchedulerConfig {
                     .collect()
             })
             .unwrap_or_default();
-        let target_raw = lookup("FDAI_ARG_TARGET_SUBSCRIPTIONS")
-            .filter(|s| !s.trim().is_empty())
+        let explicit_targets = lookup("FDAI_ARG_TARGET_SUBSCRIPTIONS").filter(|s| !s.trim().is_empty());
+        let follow_monitored = explicit_targets.is_none();
+        let target_raw = explicit_targets
             .or_else(|| lookup("FDAI_AZURE_SUBSCRIPTION_IDS"))?;
         let mut target_subscriptions = Vec::new();
         for tok in target_raw.split(',') {
@@ -311,6 +315,7 @@ impl ArgPoolSchedulerConfig {
             pool,
             max_pages_per_worker,
             allowed_regions,
+            follow_monitored,
         })
     }
 }
@@ -319,7 +324,7 @@ impl ArgPoolSchedulerConfig {
 /// is explicitly configured via env vars and a Tokio runtime is active. Default off so tests and
 /// air-gapped deployments never emit unsolicited outbound Azure traffic.
 pub fn spawn_arg_uami_pool_scheduler_if_enabled(state: SubscriptionShieldGatewayState) {
-    let Some(cfg) = ArgPoolSchedulerConfig::from_env() else {
+    let Some(mut cfg) = ArgPoolSchedulerConfig::from_env() else {
         return;
     };
     if tokio::runtime::Handle::try_current().is_err() {
@@ -334,10 +339,17 @@ pub fn spawn_arg_uami_pool_scheduler_if_enabled(state: SubscriptionShieldGateway
         t.uami_count = uami_count;
         t.target_subscriptions_count = target_subs_count;
     });
+    let configured_targets = cfg.pool.target_subscriptions.clone();
     tokio::spawn(async move {
         let mut ticker = tokio::time::interval(Duration::from_secs(interval_secs));
         loop {
             ticker.tick().await;
+            if cfg.follow_monitored {
+                let mut targets = crate::observed_subscriptions::monitored(&configured_targets);
+                targets.retain(|s| is_valid_subscription_id(s));
+                update_scheduler_telemetry(|t| t.target_subscriptions_count = targets.len());
+                cfg.pool.target_subscriptions = targets;
+            }
             // Auto-discover known AOAI & GPU resource IDs from ledger snapshots so scheduled
             // ARG pool cycles monitor existing AI/GPU workloads instead of passing empty lists.
             let (discovered_aoai_ids, discovered_gpu_ids) = state
@@ -428,8 +440,8 @@ pub fn spawn_live_shield_observer_if_enabled(state: SubscriptionShieldGatewaySta
     if !enabled || tokio::runtime::Handle::try_current().is_err() {
         return;
     }
-    let subs = crate::azure_log_observer_telemetry::parse_all_configured_subscriptions();
-    if subs.is_empty() {
+    let configured = crate::azure_log_observer_telemetry::parse_all_configured_subscriptions();
+    if configured.is_empty() {
         return;
     }
     let interval_secs = std::env::var("FDAI_SHIELD_LIVE_OBSERVER_INTERVAL_SECS")
@@ -443,6 +455,7 @@ pub fn spawn_live_shield_observer_if_enabled(state: SubscriptionShieldGatewaySta
         let mut ticker = tokio::time::interval(Duration::from_secs(interval_secs));
         loop {
             ticker.tick().await;
+            let subs = crate::observed_subscriptions::monitored(&configured);
             for sub_id in subs.iter().take(super::MAX_TRACKED_SUBSCRIPTIONS) {
                 if !is_valid_subscription_id(sub_id) {
                     continue;
@@ -562,10 +575,19 @@ mod tests {
 
         let cfg = ArgPoolSchedulerConfig::from_lookup(|k| env.get(k).cloned())
             .expect("valid 20-UAMI 40-sub scheduler config should parse");
+        assert!(!cfg.follow_monitored, "named targets stay fixed");
         assert_eq!(cfg.pool.identities.len(), 20);
         assert_eq!(cfg.pool.target_subscriptions.len(), 40);
         assert_eq!(cfg.pool.delta_poll_interval_secs, 15);
         assert_eq!(cfg.max_pages_per_worker, DEFAULT_ARG_POOL_MAX_PAGES_PER_WORKER);
         assert_eq!(cfg.allowed_regions, vec!["koreacentral", "eastus2"]);
+
+        env.remove("FDAI_ARG_TARGET_SUBSCRIPTIONS");
+        env.insert(
+            String::from("FDAI_AZURE_SUBSCRIPTION_IDS"),
+            String::from("22222222-2222-2222-2222-000000000001"),
+        );
+        let cfg = ArgPoolSchedulerConfig::from_lookup(|k| env.get(k).cloned()).expect("installer config should parse");
+        assert!(cfg.follow_monitored, "without named targets the pool follows the monitored subscriptions");
     }
 }

@@ -2,8 +2,8 @@
 title: Azure에 FDAI 관리 콘솔 배포
 description: Pure-Rust FDAI 관리 콘솔의 5가지 Azure 호스팅 구성을 비교하고, Entra ID 및 Azure PostgreSQL 연동 배포 방법과 구독 환경 제약 대응법을 안내합니다.
 translation_of: azure-console-deployment.md
-translation_source_sha: e610127b71916c7f9c5f1e3f294bf191c131b875
-translation_revised: 2026-12-23
+translation_source_sha: 88a6c3c5ff97b0bcc105c912a9071fb83b0b914c
+translation_revised: 2026-12-24
 ---
 
 # Azure에 FDAI 관리 콘솔 배포
@@ -43,14 +43,14 @@ flowchart LR
   Operator -->|풀링된 TLS| PG
   Core -->|풀링된 TLS| PG
   Operator -->|Managed Identity<br/>(키 없음)| OpenAI["Azure OpenAI"]
-  Core -->|Managed Identity<br/>(구독 Reader)| ARM["Azure Resource Manager"]
+  Core -->|Managed Identity<br/>(Reader)| ARM["Azure Resource Manager"]
 ```
 
 | 서비스 컨테이너 | 포트 및 노출 범위 | 최소 권한 Managed Identity | 주요 역할 |
 |-----------------|-------------------|----------------------------|-----------|
 | `fdai-console-v1` | `5290`, 외부 HTTPS | `AcrPull` 전용 | 콘솔 UI 및 `/api/v1/*` 라우트 제공, Easy Auth 세션 검증 및 브리지, Azure 리소스 변경 권한 없음 |
 | `fdai-operator-service` | `8010`, 내부 HTTP 전용 | `AcrPull`, `Cognitive Services OpenAI User` | Entra ID RS256 JWKS(및 선택적 내부 HS256 어설션) 기본 차단(fail-closed) 인증 강제, 운영 API 제공, 키 없는 Azure OpenAI 스트리밍 채팅 처리 |
-| `fdai-core-control-plane` | `8014`, 내부 HTTP 전용 | `AcrPull`, 구독 `Reader` | 시작 시 저장소 운영 규칙, 기능 카탈로그, 워크플로우, 담당 체계, 온톨로지 카탈로그 자동 적재, 읽기 전용 실시간 Azure 인벤토리 관측 수행 |
+| `fdai-core-control-plane` | `8014`, 내부 HTTP 전용 | `AcrPull`, 관리 그룹 또는 구독별 읽기 전용 역할 | 시작 시 저장소 운영 규칙, 기능 카탈로그, 워크플로우, 담당 체계, 온톨로지 카탈로그 자동 적재, 읽기 전용 실시간 Azure 인벤토리 관측 수행 |
 
 ## 5가지 Azure 호스팅 구성 비교
 
@@ -121,7 +121,7 @@ FDAI의 간소화 Azure 설치 스크립트는 컴퓨팅과 PostgreSQL을 항상
 - 대상 구독에 로그인된 Azure CLI 세션(`az login`).
 - 아래 세 가지 권한 영역(단일 전체 관리자 계정이 모두 보유하거나, 1회성 CLI 핸드오프로 계정을 분리해 수행 가능):
   - **리소스 프로비저닝 (Azure `Contributor` 또는 `Owner`):** 대상 구독에서 리소스 그룹, Azure Container Registry(ACR), User-Assigned Managed Identity(UAMI), 선택한 런타임(ACA는 `Microsoft.App`, AKS는 `Microsoft.ContainerService` 및 로컬 `kubectl`), 데이터베이스(`managed` 선택 시 `Microsoft.DBforPostgreSQL`) 생성 권한.
-  - **UAMI RBAC 역할 할당 (Azure `Owner` 또는 `User Access Administrator`):** `Microsoft.Authorization/roleAssignments/write`(`az role assignment create`) 권한으로 콘솔 및 Core UAMI에 `AcrPull`, 구독 `Reader` 및 선택 관측 읽기 역할을 부여할 권한.
+  - **UAMI RBAC 역할 할당 (Azure `Owner` 또는 `User Access Administrator`):** `Microsoft.Authorization/roleAssignments/write`(`az role assignment create`) 권한으로 콘솔 및 Core UAMI에 `AcrPull`과 관측용 읽기 역할을 부여할 권한. 이후에 만드는 구독까지 모두 관측하려면 관리 그룹에서 이 권한이 필요합니다.
   - **Entra ID 앱 등록 (Entra `Cloud Application Administrator`, `Application Administrator` 또는 `Global Administrator`):** Microsoft Entra ID에서 앱 등록을 생성하고 운영자 계정에 `Owner` 앱 역할을 할당할 권한.
 - 선택 사항: `console.example.com` 같은 사용자 지정 도메인을 연결할 경우 해당 Azure DNS 영역.
 
@@ -182,7 +182,8 @@ scripts/deployment/azure/deploy-console-azure.sh \
    생성합니다(`--acr-name`으로 기존 ACR 재사용 가능).
 2. 역할이 분리된 2개의 Managed Identity를 생성합니다. 콘솔/Operator 신원에는 `AcrPull`(키 없는
    채팅 시 Azure OpenAI 리소스의 `Cognitive Services OpenAI User` 추가)을, Core 관측 신원에는
-   `AcrPull`과 구독 `Reader` 권한을 부여합니다.
+   `AcrPull`과 읽기 전용 역할을 부여합니다. 자세한 내용은 [모든 구독 관측](#모든-구독-관측)을
+   참고하세요.
 3. 선택한 방식에 따라 동일 리전에 PostgreSQL을 구성하고 저장소의 모든 SQL 마이그레이션을
    적용합니다(`--database managed`는 SSL 필수 Azure PostgreSQL Flexible Server 또는 `--pg-server`
    재사용, `--runtime aca --database self-hosted`는 ACA 내부 TCP 컨테이너, `--runtime aks
@@ -195,6 +196,27 @@ scripts/deployment/azure/deploy-console-azure.sh \
    이미지를 빌드하고(기존 태그 재사용 시 `--skip-build` 사용) `fdai-core-control-plane`,
    `fdai-operator-service`, `fdai-console-v1`를 ACA(Easy Auth v2 포함) 또는 AKS(Azure Workload
    Identity 연합 자격 증명 포함)에 배포합니다.
+
+### 모든 구독 관측
+
+스크립트는 기본적으로 Core가 설치된 구독뿐 아니라 모든 구독을 읽을 수 있게 구성합니다.
+
+- **관리 그룹 우선:** Core에 테넌트 루트 관리 그룹의 읽기 전용 역할을 부여하므로, 이후에 만드는
+  구독도 다시 배포하지 않고 관측합니다. 범위를 제한하려면 `--observe-management-group <id>`를
+  지정하세요.
+- **권한이 없으면 구독별 부여:** 관리 그룹에 역할을 부여할 수 없는 계정이면, 부여할 수 있는
+  구독마다 역할을 부여합니다. 이 경우 새 구독은 스크립트나 업데이트를 다시 실행해야 포함됩니다.
+- **권한이 부족해도 배포는 계속:** 관리자가 실행할 명령을 출력합니다. 실행하기 전까지
+  **설정** > **Azure 범위**에서 해당 구독이 **권한 필요**로 표시됩니다.
+- **읽기 전용 신원:** `Reader` 역할만 가진 사용자 할당 신원을 구독 수만큼 최대 20개
+  (`id-fdai-arg-reader-00`부터 `-19`까지) 만듭니다. Azure Resource Graph는 신원별로 조회 횟수를
+  제한하므로, Core가 변경 감지를 여러 신원에 나누어 처리합니다.
+
+쓰기 역할은 부여하지 않습니다. 설치된 구독만 관측하려면 `--observe-scope subscription`을, 해당
+리소스 그룹만 관측하려면 `--observe-scope rg`를 지정하세요.
+
+**설정** > **Azure 범위**의 **모든 구독을 자동으로 관제** 옵션은 선택하지 않은 구독까지 포함할지
+정합니다. 직접 저장한 범위는 이 옵션을 켜기 전까지 그대로 유지됩니다.
 
 ## 대안: App Service Linux B1 Sidecar
 
@@ -335,7 +357,11 @@ fdai-hub update-console --resource-group <resource-group> --yes
 주요 안전 동작:
 
 - 리소스 그룹에서 기존 ACA Container Apps 또는 AKS Deployment, 대상 ACR, 현재 이미지를 자동
-  역조회하므로 VNet, Entra ID, RBAC, 시크릿 정의를 건드리지 않습니다.
+  역조회하므로 VNet, Entra ID 앱, 시크릿 정의를 건드리지 않습니다.
+- Core가 모든 구독을 관측하도록 부족한 읽기 전용 신원과 역할 할당을 만듭니다([모든 구독
+  관측](#모든-구독-관측) 참고). `--dry-run`에서는 `Observer Access` 항목으로 표시됩니다.
+  `--observe-scope rg` 또는 `--observe-scope subscription`을 직접 지정해 배포한 설치는 범위를
+  넓히지 않습니다. 이 단계를 건너뛰려면 `--skip-observer-access`를 사용하세요.
 - `https://hub.msfdai.com`에서 만료되지 않고 회수되지 않은(`recalled_at == null`) 최신 SemVer
   릴리스를 자동 선택합니다(기본 `--channel RELEASE`, 특정 버전 지정은 `--version <semver>`).
   향후 `--hub-public-key <path-or-b64>` 또는 `FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64`를 제공하면

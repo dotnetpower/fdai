@@ -1269,8 +1269,6 @@ pub async fn materialize_authoritative_catalogs_to_postgres(
     })
 }
 
-const AZURE_SCOPE_KV_KEY: &str = "settings:onboarding:azure-scope:v1";
-
 async fn seed_curated_rego_rules_in_ontology_resource(
     cfg: &PgConnectionConfig,
     rule_doc: &Value,
@@ -1656,13 +1654,16 @@ async fn seed_initial_azure_scope_if_absent(cfg: &PgConnectionConfig) -> Result<
             })
         })
         .collect();
-    let payload = json!({
+    let mut payload = json!({
         "version": 1,
         "scopes": scopes
     });
+    if crate::observed_subscriptions::follows_management_group_from_env() {
+        payload["autoInclude"] = Value::Bool(true);
+    }
     let sql = format!(
         "INSERT INTO state_kv (key, value, updated_at) VALUES ({}, {}::jsonb, NOW()) ON CONFLICT (key) DO NOTHING",
-        pg_quote_literal(AZURE_SCOPE_KV_KEY),
+        pg_quote_literal(crate::observed_subscriptions::AZURE_SCOPE_KV_KEY),
         pg_quote_literal(&payload.to_string()),
     );
     PgWireClient::query_once(cfg, &sql)

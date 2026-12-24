@@ -71,6 +71,9 @@ pub(super) struct AzureScopeEntry {
 #[serde(deny_unknown_fields)]
 pub(super) struct AzureScopeSaveRequest {
     pub(super) scopes: Vec<AzureScopeEntry>,
+    /// Also observe every other subscription Core can read, including ones created later.
+    #[serde(rename = "autoInclude", default)]
+    pub(super) auto_include: bool,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -234,6 +237,16 @@ pub(super) fn parse_stored_azure_scopes(stored: &Value) -> Option<Vec<AzureScope
     normalize_azure_scopes(entries).ok()
 }
 
+/// The record written by a save. `autoInclude` is always present, so Core can tell an operator's
+/// choice from the scope it wrote itself at first start.
+pub(super) fn azure_scope_record(scopes: &[AzureScopeEntry], auto_include: bool) -> Value {
+    json!({ "version": 1, "scopes": scopes, "autoInclude": auto_include })
+}
+
+pub(super) fn stored_auto_include(stored: &Value) -> bool {
+    stored.get("autoInclude").and_then(Value::as_bool) == Some(true)
+}
+
 /// The record written by a disconnect: an explicit marker plus an empty scope list.
 ///
 /// It is a tombstone rather than a row delete so the audit trail keeps the transition and a
@@ -255,6 +268,7 @@ fn scope_state_response(
     source: &str,
     measurement_status: &str,
     scopes: &[AzureScopeEntry],
+    auto_include: bool,
     updated_at: Option<&str>,
     writes_enabled: bool,
 ) -> Response {
@@ -267,6 +281,7 @@ fn scope_state_response(
             "measurement_status": measurement_status,
             "connected": !scopes.is_empty(),
             "scopes": scopes,
+            "auto_include": auto_include,
             "summary": azure_scope_summary(scopes),
             "updated_at": updated_at,
             "writes_enabled": writes_enabled,
@@ -278,7 +293,7 @@ fn scope_state_response(
 pub(super) async fn api_settings_azure_scope_get(State(state): State<AppState>) -> Response {
     let writes_enabled = state.db.settings_mutations_allowed();
     if !state.db.is_configured() {
-        return scope_state_response("unconfigured", "not-measured", &[], None, writes_enabled);
+        return scope_state_response("unconfigured", "not-measured", &[], false, None, writes_enabled);
     }
     match repos::settings::fetch_kv_exact(&state.db, AZURE_SCOPE_KV_KEY).await {
         Ok(Some((stored, updated_at))) => match parse_stored_azure_scopes(&stored) {
@@ -286,6 +301,7 @@ pub(super) async fn api_settings_azure_scope_get(State(state): State<AppState>) 
                 "state_kv",
                 "measured",
                 &scopes,
+                stored_auto_include(&stored),
                 Some(&updated_at),
                 writes_enabled,
             ),
@@ -293,6 +309,7 @@ pub(super) async fn api_settings_azure_scope_get(State(state): State<AppState>) 
                 "state_kv",
                 "measured",
                 &[],
+                false,
                 Some(&updated_at),
                 writes_enabled,
             ),
@@ -300,6 +317,7 @@ pub(super) async fn api_settings_azure_scope_get(State(state): State<AppState>) 
                 "state_kv",
                 "invalid-record",
                 &[],
+                false,
                 Some(&updated_at),
                 writes_enabled,
             ),
@@ -322,12 +340,12 @@ pub(super) async fn api_settings_azure_scope_get(State(state): State<AppState>) 
                 .filter(|v| !v.is_empty())
                 .unwrap_or_default();
             if env_scopes.is_empty() {
-                scope_state_response("state_kv", "measured", &[], None, writes_enabled)
+                scope_state_response("state_kv", "measured", &[], false, None, writes_enabled)
             } else {
-                scope_state_response("env-default", "measured", &env_scopes, None, writes_enabled)
+                scope_state_response("env-default", "measured", &env_scopes, false, None, writes_enabled)
             }
         }
-        Err(_) => scope_state_response("state_kv", "unavailable", &[], None, writes_enabled),
+        Err(_) => scope_state_response("state_kv", "unavailable", &[], false, None, writes_enabled),
     }
 }
 
@@ -358,6 +376,7 @@ pub(super) async fn api_settings_azure_scope_put(
         Ok(request) => request,
         Err(_) => return scope_rejection("malformed_scope_request"),
     };
+    let auto_include = request.auto_include;
     let scopes = match normalize_azure_scopes(request.scopes) {
         Ok(scopes) => scopes,
         Err(error) => return scope_rejection(error.code()),
@@ -365,7 +384,7 @@ pub(super) async fn api_settings_azure_scope_put(
     let summary = azure_scope_summary(&scopes);
 
     if state.db.settings_mutations_allowed() {
-        let record = json!({ "version": 1, "scopes": scopes });
+        let record = azure_scope_record(&scopes, auto_include);
         let idem = extract_idempotency_key(&headers, "settings-azure-scope-put");
         return match state
             .db
@@ -390,6 +409,7 @@ pub(super) async fn api_settings_azure_scope_put(
                         "persisted": true,
                         "connected": true,
                         "scopes": scopes,
+                        "auto_include": auto_include,
                         "summary": summary,
                         "receipt": receipt,
                         "execution_authority": false
@@ -410,6 +430,7 @@ pub(super) async fn api_settings_azure_scope_put(
             "persisted": false,
             "connected": false,
             "scopes": scopes,
+            "auto_include": auto_include,
             "summary": summary,
             "execution_authority": false
         }),
@@ -1450,6 +1471,21 @@ mod azure_scope_tests {
             mode,
             resource_groups: groups.iter().map(|g| (*g).to_string()).collect(),
         }
+    }
+
+    #[test]
+    fn auto_include_is_optional_on_input_and_always_recorded() {
+        let read = |body| serde_json::from_value::<AzureScopeSaveRequest>(body).map(|r| r.auto_include);
+        assert_eq!(read(json!({"scopes": []})).ok(), Some(false));
+        assert_eq!(read(json!({"scopes": [], "autoInclude": true})).ok(), Some(true));
+        assert!(read(json!({"scopes": [], "auto_include": true})).is_err());
+
+        for choice in [true, false] {
+            let record = azure_scope_record(&[], choice);
+            assert_eq!(record["autoInclude"], json!(choice));
+            assert_eq!(stored_auto_include(&record), choice);
+        }
+        assert!(!stored_auto_include(&json!({"version": 1, "scopes": []})));
     }
 
     #[test]
