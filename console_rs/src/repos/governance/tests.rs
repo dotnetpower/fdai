@@ -260,17 +260,17 @@ fn expand_ontology_search_terms_maps_korean_resource_aliases() {
 
 #[test]
 fn ontology_structured_search_tokens_and_redacted_tags_behave_safely() {
-    let vm_clause = crate::repos::overview::parse_structured_search_token("type:vm");
+    let vm_clause = crate::repos::overview::structured_search_clause("type:vm");
     assert!(vm_clause
         .as_deref()
         .is_some_and(|s| s.contains("virtualmachines") && s.contains("NOT ILIKE '%/extensions%'")));
 
-    let rg_clause = crate::repos::overview::parse_structured_search_token("rg:rg-bench-cybergym");
+    let rg_clause = crate::repos::overview::structured_search_clause("rg:rg-bench-cybergym");
     assert!(rg_clause
         .as_deref()
         .is_some_and(|s| s.contains("rg-bench-cybergym")));
 
-    let bad_tag = crate::repos::overview::parse_structured_search_token("tag:=");
+    let bad_tag = crate::repos::overview::structured_search_clause("tag:=");
     assert_eq!(bad_tag.as_deref(), Some("(1 = 0)"));
 
     let redacted = crate::repos::overview::sanitize_resource_tags(&serde_json::json!({

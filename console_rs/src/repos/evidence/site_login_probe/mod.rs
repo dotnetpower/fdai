@@ -1019,7 +1019,10 @@ pub async fn load_captured_site_png_bytes(
     }
 
     if let Some(key) = png_kv_key(site_id) {
-        let sql = format!("SELECT value::text FROM state_kv WHERE key = '{key}' LIMIT 1");
+        let sql = format!(
+            "SELECT value::text FROM state_kv WHERE key = {} LIMIT 1",
+            fdai_adapter_postgres::pg_quote_literal(&key)
+        );
         if let Ok(qr) = db.query_single_readonly(&sql).await {
             if let Some(row) = qr.rows.first() {
                 let raw = cell_str(row, 0);

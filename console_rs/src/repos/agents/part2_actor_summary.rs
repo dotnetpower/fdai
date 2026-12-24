@@ -1096,9 +1096,10 @@ pub async fn fetch_activity(db: &DbHandle, scope: ActivityScope<'_>) -> Value {
         format!("WHERE {}", clauses.join(" AND "))
     };
 
-    let list_where = window_ms.map_or_else(
-        || where_sql.clone(),
-        |(from, to)| {
+    let list_where = match window_ms {
+        None => where_sql.clone(),
+        Some(window) => {
+            let (from, to): (i64, i64) = window;
             let slot = format!(
                 "created_at >= to_timestamp({from} / 1000.0) AND created_at < to_timestamp({to} / 1000.0)"
             );
@@ -1107,8 +1108,8 @@ pub async fn fetch_activity(db: &DbHandle, scope: ActivityScope<'_>) -> Value {
             } else {
                 format!("{where_sql} AND {slot}")
             }
-        },
-    );
+        }
+    };
     let list_sql = format!(
         "SELECT seq, COALESCE(correlation_id, ''), actor, action_kind, mode, \
          COALESCE(entry_hash, ''), \

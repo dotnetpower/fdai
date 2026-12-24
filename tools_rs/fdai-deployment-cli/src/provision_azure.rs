@@ -410,11 +410,28 @@ pub fn parse_provision_azure_args(
 }
 
 fn check_binary_on_path(bin: &str) -> bool {
-    Command::new("sh")
-        .arg("-c")
-        .arg(format!("command -v {bin} >/dev/null 2>&1"))
-        .status()
-        .is_ok_and(|s| s.success())
+    std::env::var_os("PATH").is_some_and(|path| is_binary_in(&path, bin))
+}
+
+fn is_binary_in(path: &std::ffi::OsStr, bin: &str) -> bool {
+    // Windows finds `az.cmd` and `terraform.exe` when the caller only names `az` or `terraform`.
+    let suffixes: &[&str] = if cfg!(windows) { &["", ".exe", ".cmd", ".bat"] } else { &[""] };
+    std::env::split_paths(path).any(|dir| {
+        suffixes
+            .iter()
+            .any(|suffix| is_executable_file(&dir.join(format!("{bin}{suffix}"))))
+    })
+}
+
+#[cfg(unix)]
+fn is_executable_file(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(not(unix))]
+fn is_executable_file(path: &Path) -> bool {
+    path.is_file()
 }
 
 fn check_az_login_active() -> Option<String> {
@@ -787,6 +804,24 @@ mod tests {
 
     fn s(v: &str) -> String {
         String::from(v)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn binary_lookup_needs_an_executable_file_and_never_runs_a_shell() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("fdai-binary-lookup-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, mode) in [("runnable", 0o755), ("plain", 0o644)] {
+            let file = dir.join(name);
+            std::fs::write(&file, "").unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
+        }
+        let path = std::env::join_paths([dir.join("absent"), dir.clone()]).unwrap();
+        assert!(is_binary_in(&path, "runnable"));
+        assert!(!is_binary_in(&path, "plain"));
+        assert!(!is_binary_in(&path, "missing; true"));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

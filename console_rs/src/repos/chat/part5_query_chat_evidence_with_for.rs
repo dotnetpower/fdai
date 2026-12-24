@@ -602,7 +602,7 @@ pub async fn query_chat_evidence_with_form(
             .take(5)
             .map(|t| {
                 let pat = quote_like_contains(t);
-                format!("(text ILIKE {pat} ESCAPE '\\\\' OR metadata::text ILIKE {pat} ESCAPE '\\\\' OR doc_id ILIKE {pat} ESCAPE '\\\\')")
+                format!("(text ILIKE {pat} ESCAPE '\\' OR metadata::text ILIKE {pat} ESCAPE '\\' OR doc_id ILIKE {pat} ESCAPE '\\')")
             })
             .collect();
         let dv_or: Vec<String> = rag_terms
@@ -610,7 +610,7 @@ pub async fn query_chat_evidence_with_form(
             .take(5)
             .map(|t| {
                 let pat = quote_like_contains(t);
-                format!("(payload::text ILIKE {pat} ESCAPE '\\\\' OR document_id::text ILIKE {pat} ESCAPE '\\\\')")
+                format!("(payload::text ILIKE {pat} ESCAPE '\\' OR document_id::text ILIKE {pat} ESCAPE '\\')")
             })
             .collect();
         let cd_or: Vec<String> = rag_terms
@@ -618,7 +618,7 @@ pub async fn query_chat_evidence_with_form(
             .take(5)
             .map(|t| {
                 let pat = quote_like_contains(t);
-                format!("(text ILIKE {pat} ESCAPE '\\\\' OR rule_id ILIKE {pat} ESCAPE '\\\\')")
+                format!("(text ILIKE {pat} ESCAPE '\\' OR rule_id ILIKE {pat} ESCAPE '\\')")
             })
             .collect();
         let kc_or_expr = kc_or.join(" OR ");

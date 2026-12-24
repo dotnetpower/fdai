@@ -26,7 +26,7 @@ use part1_resourcefilter::{
     status_label_ko, vertical_label_ko,
 };
 pub(crate) use part1_resourcefilter::{
-    extract_rg_from_arm_id, is_unattributed_subscription_key, parse_structured_search_token,
+    extract_rg_from_arm_id, is_unattributed_subscription_key, structured_search_clause,
     resource_freetext_clause, sanitize_resource_tags, subscription_scope_hash, MAX_SEARCH_TOKENS,
 };
 /// Authoritative count of undecided human-approval requests: `hil_park:*` entries whose status

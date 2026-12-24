@@ -31,6 +31,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::{RwLock, Semaphore};
 
 use crate::db::{cell_str, DbHandle};
+use fdai_adapter_postgres::pg_quote_literal;
 
 pub const EXECUTOR_IDENTITY: &str = "fdai-model-provision-executor";
 pub const T1_ROUTING_STATE_KEY: &str = "conversation:t1-mini-routing:v1";
@@ -260,8 +261,10 @@ async fn read_state_kv_json(db: &DbHandle, key: &str) -> Option<Value> {
     if !db.is_configured() {
         return None;
     }
-    let escaped = key.replace('\'', "''");
-    let sql = format!("SELECT value FROM state_kv WHERE key = '{escaped}' LIMIT 1");
+    let sql = format!(
+        "SELECT value FROM state_kv WHERE key = {} LIMIT 1",
+        pg_quote_literal(key)
+    );
     let res = db.query_single_readonly(&sql).await.ok()?;
     let raw = res.rows.first().map(|r| cell_str(r, 0))?;
     serde_json::from_str::<Value>(&raw).ok()

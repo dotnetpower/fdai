@@ -183,7 +183,10 @@ pub(super) const MAX_BITEMPORAL_NAME_CHARS: usize = 180;
 /// operational importance (`0` core workloads/data/gateways, `1` core networking
 /// & observability, `2` structural/identity, `3` sub-resources, `4` RBAC/change noise).
 /// When traversing from a `subscription`, child `resource-group` nodes are promoted to `0`.
-pub(super) fn ontology_peer_priority_sql(peer_alias: &str, src_alias: &str) -> String {
+pub(super) fn ontology_peer_priority_sql(
+    peer_alias: &'static str,
+    src_alias: &'static str,
+) -> String {
     let pt = format!(
         "LOWER(COALESCE(NULLIF({peer_alias}.properties->>'type', ''), {peer_alias}.object_type, ''))"
     );
@@ -219,6 +222,7 @@ pub(super) fn build_multihop_graph_walk_sql(seed_list: &str, hops: usize) -> Str
                         WHEN 'peered_with' THEN 2 WHEN 'routes_to' THEN 3 WHEN 'contains' THEN 9 ELSE 5 END";
     let link_prio_gw = "CASE gw.link_type WHEN 'attached_to' THEN 0 WHEN 'depends_on' THEN 1 \
                         WHEN 'peered_with' THEN 2 WHEN 'routes_to' THEN 3 WHEN 'contains' THEN 9 ELSE 5 END";
+    // fdai-ignore: fdai.rust.sql-format-string reason=seed_list is a list of pg_quote_literal values
     format!(
         "WITH RECURSIVE seed_edges (root_id, cur_id, from_id, to_id, link_type, direction, hop_depth, path_ids) AS ( \
              SELECT l.from_id AS root_id, l.to_id AS cur_id, l.from_id, l.to_id, l.link_type, \

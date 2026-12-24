@@ -124,6 +124,7 @@ fn group_sql(source: &Source, correlation_id: Option<&str>) -> Option<String> {
         mode,
         ..
     } = source;
+    // fdai-ignore: fdai.rust.sql-format-string reason=columns come from the constant SOURCES table
     Some(format!(
         "SELECT {actor}, {action}, {mode}, \
          to_char(date_trunc('hour', {at} AT TIME ZONE 'UTC'), 'YYYY-MM-DD\"T\"HH24:00:00\"Z\"'), \

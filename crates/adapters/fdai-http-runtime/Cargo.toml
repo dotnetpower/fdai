@@ -19,7 +19,7 @@ fdai-pdf-extract = { path = "../fdai-pdf-extract" }
 fdai-table-vision = { path = "../fdai-table-vision" }
 axum = { workspace = true }
 base64 = { workspace = true }
-curve25519-dalek = { version = "4.1", default-features = false, features = ["zeroize"] }
+curve25519-dalek = { version = "5.1", default-features = false, features = ["zeroize"] }
 flate2 = { workspace = true }
 futures-util = { workspace = true }
 http-body-util = { workspace = true }

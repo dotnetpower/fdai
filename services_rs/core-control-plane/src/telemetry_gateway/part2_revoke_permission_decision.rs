@@ -232,8 +232,8 @@ pub(super) async fn handle_schema_refresh(
                                 .get(&table_name.to_ascii_lowercase())
                                 .cloned()
                                 .unwrap_or_else(|| (String::from("Analytics"), None, None));
-                            let ret_sql = ret_opt.map(|d| d.to_string()).unwrap_or_else(|| String::from("NULL"));
-                            let tot_sql = tot_opt.map(|d| d.to_string()).unwrap_or_else(|| String::from("NULL"));
+                            let ret_sql = ret_opt.map(|d: i32| d.to_string()).unwrap_or_else(|| String::from("NULL"));
+                            let tot_sql = tot_opt.map(|d: i32| d.to_string()).unwrap_or_else(|| String::from("NULL"));
                             let sql = format!(
                                 "INSERT INTO telemetry_workspace_schema_cache \
                                  (workspace_id, table_name, plan_tier, retention_days, total_retention_days, \
@@ -597,6 +597,8 @@ pub(super) async fn record_and_return(
                     "recorded_at": format_utc_rfc3339_now(),
                 })
                 .to_string();
+                let (row_count, redactions, duration_ms): (usize, usize, u64) =
+                    (resp.row_count, resp.redactions_applied, resp.duration_ms);
                 let sql = format!(
                     "INSERT INTO telemetry_query_receipt \
                      (receipt_id, principal_id, tenant_id, query_mode, backend, target_scope, \
@@ -613,11 +615,11 @@ pub(super) async fn record_and_return(
                     pg_quote_literal(&resp.outcome_code),
                     pg_quote_literal(&digest_hex),
                     pg_quote_literal(&format!("PT{}M", lookback_minutes)),
-                    resp.row_count,
+                    row_count,
                     if resp.partial_error { "TRUE" } else { "FALSE" },
                     if resp.truncated { "TRUE" } else { "FALSE" },
-                    resp.redactions_applied,
-                    resp.duration_ms,
+                    redactions,
+                    duration_ms,
                     pg_quote_literal(&detail_json),
                 );
                 if client.simple_query(&sql).await.is_ok() {

@@ -305,6 +305,7 @@ pub(super) async fn query_empirical_causal_edges(
              FROM ontology_topology_bitemporal WHERE {bitemporal_window_filter} ORDER BY recorded_at DESC NULLS LAST LIMIT 32"
         )
     } else {
+        // fdai-ignore: fdai.rust.sql-format-string reason=like_lit is already a quoted literal
         format!(
             "SELECT COALESCE(source_ref,''), COALESCE(relation_type,'depends_on'), COALESCE(target_ref,''), \
                     COALESCE(weight, 0.75), COALESCE(unless_inhibitors::text, '[]') \

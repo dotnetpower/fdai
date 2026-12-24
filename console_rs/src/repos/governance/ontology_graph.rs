@@ -95,7 +95,7 @@ pub async fn fetch_ontology_instances(
             .split_whitespace()
             .take(crate::repos::overview::MAX_SEARCH_TOKENS)
         {
-            if let Some(clause) = crate::repos::overview::parse_structured_search_token(tok) {
+            if let Some(clause) = crate::repos::overview::structured_search_clause(tok) {
                 clauses.push(clause);
             } else {
                 free_tokens.push(tok);
