@@ -234,6 +234,10 @@ pub(super) async fn handle_accounts_or_login_action(
     if action == "login" && guard.is_busy() {
         return json_resp(StatusCode::CONFLICT, &json!({"error": "execution_already_running"}));
     }
+    if action == "login" && (guard.phase == "ready" || guard.deployment_ready) {
+        guard.clear_completed_session_if_ready();
+        guard.requested_subscription_id = None;
+    }
     guard.accounts = probed;
     guard.synced_from_entra = false;
     guard.permissions_probe = perm_probe;
@@ -265,6 +269,10 @@ fn start_interactive_login(
     };
     if guard.is_busy() {
         return json_resp(StatusCode::CONFLICT, &json!({"error": "execution_already_running"}));
+    }
+    if guard.phase == "ready" || guard.deployment_ready {
+        guard.clear_completed_session_if_ready();
+        guard.requested_subscription_id = None;
     }
     let restore_phase = if matches!(guard.phase.as_str(), "failed" | "blocked" | "interrupted") {
         guard.phase.clone()

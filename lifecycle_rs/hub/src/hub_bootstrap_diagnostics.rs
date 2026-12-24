@@ -1619,6 +1619,10 @@ pub(super) async fn handle_managed_identity_login_action(
                 &json!({"error": "execution_already_running"}),
             );
         }
+        if guard.phase == "ready" || guard.deployment_ready {
+            guard.clear_completed_session_if_ready();
+            guard.requested_subscription_id = None;
+        }
         let prev = if matches!(guard.phase.as_str(), "failed" | "blocked" | "interrupted") {
             guard.phase.clone()
         } else {

@@ -984,8 +984,6 @@ const e=`<!doctype html>
                 <div class="button-row">
                   <a id="next-direct-update" href="/deploy?mode=upgrade" target="_top" class="button-link secondary-link" data-i18n="nextDirectUpdate">Update This Environment (/deploy)</a>
                   <a id="next-enroll-agent" href="/deploy?mode=enroll" target="_top" class="button-link secondary-link" data-i18n="nextEnrollAgent">Connect AKS Agent (/deploy)</a>
-                  <a href="/installations" target="_top" class="button-link secondary-link" data-i18n="nextInstallations">View Installations</a>
-                  <button id="ready-new-install" type="button" class="secondary" data-i18n="readyNewInstall">Install Another Environment</button>
                 </div>
               </div>
               <section id="hub-entra-handoff-section" class="hub-handoff-card" hidden aria-labelledby="hub-handoff-heading">
@@ -1022,6 +1020,10 @@ const e=`<!doctype html>
                   </div>
                 </form>
               </section>
+              <div class="button-row ready-shared-actions">
+                <a href="/installations" target="_top" class="button-link secondary-link" data-i18n="nextInstallations">View Installations</a>
+                <button id="ready-new-install" type="button" class="secondary" data-i18n="readyNewInstall">Install Another Environment</button>
+              </div>
               <section id="ready-whitelist-card" class="wl-host wl-host--ready" hidden aria-label="Confirmed network & firewall whitelist"></section>
               <p id="console-unavailable" class="warning" hidden data-i18n="consoleUnavailable">A safe HTTPS Console destination is unavailable. Inspect the deployment before continuing.</p>
             </section>

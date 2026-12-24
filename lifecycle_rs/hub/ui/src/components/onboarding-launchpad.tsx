@@ -211,14 +211,14 @@ export function OnboardingLaunchpad({
           {bootstrapAvailable ? (
             <div class="lc-action-cta">
               <a
-                href={buildSetupWizardHref({ lang: locale })}
+                href={buildSetupWizardHref({ lang: locale, fresh: true })}
                 class="btn primary"
                 onClick={(event) => {
                   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
                     return;
                   }
                   event.preventDefault();
-                  openSetupWizardModal({ lang: locale });
+                  openSetupWizardModal({ lang: locale, fresh: true });
                 }}
               >
                 {tr(locale, "Start FDAI Setup Wizard", "FDAI 설치 마법사 시작")}
