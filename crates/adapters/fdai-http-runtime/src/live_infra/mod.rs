@@ -27,6 +27,7 @@ pub use part1_caller_role_rank::{caller_role_rank, access_scope_for_rank, LiveIn
 use part1_caller_role_rank::{MAX_ONTOLOGY_FILTER_LEN, MAX_CONCURRENT_LIVE_PG_QUERIES, LIVE_PG_QUERY_TIMEOUT, clamp_filter_query, effective_rule_enabled, quote_like_contains, RULE_ACTIVATIONS_KV_KEY, KAFKA_POLL_INTERVAL, KAFKA_MAX_FETCH_BYTES, RulesSummaryCache, RulesCatalogSnapshot, top_n_counts, build_rules_catalog_snapshot, rule_matches_query_filters, InfraStatusState};
 mod incidents_query;
 mod part2;
+pub(crate) use part2::event_broker_from_env;
 mod part3_map_action_kind_to_stage;
 #[allow(unused_imports)]
 use part3_map_action_kind_to_stage::{map_action_kind_to_stage, normalize_kafka_record_to_stage_event, parse_query_params, url_decode_param, cell_str, cell_u64, cell_i64, cell_rfc3339, opt_non_empty, non_empty_or, normalize_mode, utc_rfc3339_now};
