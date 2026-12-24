@@ -1241,7 +1241,7 @@
       }
 
       set("inspCodeTitle", "3. 권장 조치 및 기준 평가 방식");
-      renderGovCodeHost("inspRuleCondition", `control_id: ${ctrl.id}\ndomain: ${dispDomain}\ncoverage: ${ctrl.cov}\nassessment: ${ctrl.status}\nrecommended_action: "${dispGuidance}"`, "yaml", "권장 조치 및 기준 평가 방식");
+      renderGovCodeHost("inspRuleCondition", `control_id: ${ctrl.id}\ndomain: ${dispDomain}\ncoverage: ${ctrl.cov}\nassessment: ${ctrl.status}\nrecommended_action: "${dispGuidance}"`, "yaml", "권장 조치 및 기준 평가 방식", undefined, { prose: true });
 
       const actBlock = document.getElementById("inspActivationBlock");
       if (actBlock) actBlock.hidden = true;

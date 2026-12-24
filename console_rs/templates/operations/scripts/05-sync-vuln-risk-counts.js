@@ -774,8 +774,8 @@
           ["확인 시각", opsFormatTime(cur.time)],
           cur.valuesCollected === false && !cur.isRuleGroup ? ["설정 값 비교", "설정 값 미수집 (비교 불가)"] : null,
         ].filter(Boolean)),
-        domEl("div", { className: "insp-card" }, createOpsCodeBlock(cur.before, "yaml", beforeTitle)),
-        domEl("div", { className: "insp-card" }, createOpsCodeBlock(cur.after, "yaml", afterTitle)),
+        domEl("div", { className: "insp-card" }, createOpsCodeBlock(cur.before, "yaml", beforeTitle, { prose: true })),
+        domEl("div", { className: "insp-card" }, createOpsCodeBlock(cur.after, "yaml", afterTitle, { prose: true })),
         mkTechDetails([
           cur.rawRuleRef ? ["규칙 ID", cur.rawRuleRef] : null,
           cur.rawResourceRef ? ["대상 리소스 ID", cur.rawResourceRef] : null,

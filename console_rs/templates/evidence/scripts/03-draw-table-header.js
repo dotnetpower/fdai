@@ -1137,6 +1137,7 @@
         var diffCodeWrap = mk("div", { className: "ev-code-host ev-diff-code-span" }, [
           createHighlightedCodeBlock(diffTextLines.join("\n"), "diff", {
             title: "변경 전 · 후 Diff 비교",
+            prose: true,
             maxHeight: "200px"
           })
         ]);

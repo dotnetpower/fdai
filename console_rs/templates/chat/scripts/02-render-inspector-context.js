@@ -745,6 +745,7 @@
       btn.title = rawFullTitle;
       btn.setAttribute("data-ut-tip", rawFullTitle);
       const titleSpan = el("span", "cd-session-title");
+      titleSpan.setAttribute("data-i18n-skip", "");
       titleSpan.title = rawFullTitle;
       titleSpan.setAttribute("data-ut-tip", rawFullTitle);
       if (state.searchQuery) applySafeHighlightToNode(titleSpan, titleText, state.searchQuery);

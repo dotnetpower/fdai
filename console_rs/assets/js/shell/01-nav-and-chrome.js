@@ -1518,7 +1518,7 @@
       : "일치하는 대화가 없습니다.";
     list.innerHTML = filtered.map((t) => `
       <button type="button" class="chat-hist-item${t.id === curId ? " is-active" : ""}" data-thread-id="${escapeShellHtml(t.id)}">
-        <strong>${escapeShellHtml(t.title)}</strong>
+        <strong data-i18n-skip>${escapeShellHtml(t.title)}</strong>
         <span class="chat-hist-sub">${escapeShellHtml(t.sub)}${t.unread ? " · 안 읽음" : ""}</span>
       </button>
     `).join("") || `<div class="chat-hist-sub">${emptyMsg}</div>`;

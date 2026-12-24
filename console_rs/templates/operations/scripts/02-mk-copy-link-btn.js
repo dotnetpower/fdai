@@ -172,6 +172,8 @@
       if (cb?.paint || cb?.highlightElement) {
         root.querySelectorAll("pre, .cs-source-code, .diff-line-del, .diff-line-add").forEach((node) => {
           if (node.closest(".cs-code-block") && (node.dataset.hlDone === "1" || node.classList.contains("ed-hl"))) return;
+          // Already painted. The translator may have changed the text since, and painting that would lose the Korean original.
+          if (node.matches(".diff-line-del, .diff-line-add") && node.querySelector(':scope > span[class^="hl-"]')) return;
           const source = node.textContent || "";
           if (!source || opsPaintedCode.get(node) === source) return;
           if (node.dataset.hlDone === "1" && node.dataset.hlSourceLen === String(source.length) && node.querySelector('span[class^="hl-"]')) {

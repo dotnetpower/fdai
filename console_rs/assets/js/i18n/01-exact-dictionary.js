@@ -15,6 +15,7 @@
   const TRANSLATABLE_ATTRS = [
     "placeholder",
     "title",
+    "alt",
     "aria-label",
     "aria-description",
     "data-panel-title",

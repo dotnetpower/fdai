@@ -989,6 +989,25 @@
     return foot;
   }
 
+  // The translator skips code. A block of `key: value` lines that the console itself wrote sets
+  // `prose: true`, so its Korean values are translated line by line and painted again on a switch.
+  const fdaiProsePainters = new WeakMap();
+
+  function fdaiTranslateProse(src) {
+    const t = window.fdaiV1I18n?.t;
+    if (typeof t !== "function") return src;
+    return src.split("\n").map((line) => {
+      const quoted = line.match(/^(\s*[\w.-]+: ")(.*)(")$/);
+      return quoted ? quoted[1] + t(quoted[2]) + quoted[3] : t(line);
+    }).join("\n");
+  }
+
+  function fdaiRepaintProse() {
+    document.querySelectorAll("code[data-code-prose]").forEach((code) => fdaiProsePainters.get(code)?.());
+  }
+  window.addEventListener?.("fdai:locale-change", fdaiRepaintProse);
+  window.addEventListener?.("fdai:i18n-ready", fdaiRepaintProse);
+
   function fdaiCreateCodeBlock(text, langHint, opts) {
     const o = opts && typeof opts === "object" ? opts : {};
     const unwrapped = fdaiUnwrapCodeFence(text);
@@ -1047,7 +1066,7 @@
       const lblCopied = fdaiHlT("복사됨 ✓", "Copied ✓");
       const lblFailed = fdaiHlT("복사 실패", "Copy failed");
       copyBtn.textContent = lblCopy;
-      copyBtn.setAttribute("aria-label", `${o.title || resolved.label} ${lblCopy}`);
+      copyBtn.setAttribute("aria-label", `${o.title || resolved.label} 복사`);
       copyBtn.addEventListener("click", async (ev) => {
         ev.stopPropagation();
         try {
@@ -1067,7 +1086,12 @@
     if (actions.childNodes.length > 0) head.appendChild(actions);
 
     const code = document.createElement("code");
-    fdaiPaintHighlight(code, src, resolved.key, { lineNumbers: showLineNumbers });
+    const paint = () => fdaiPaintHighlight(code, o.prose ? fdaiTranslateProse(src) : src, resolved.key, { lineNumbers: showLineNumbers });
+    if (o.prose) {
+      code.setAttribute("data-code-prose", "");
+      fdaiProsePainters.set(code, paint);
+    }
+    paint();
     pre.appendChild(code);
 
     wrap.append(head, pre);
@@ -1776,7 +1800,7 @@
       const lblCopied = fdaiHlT("복사됨 ✓", "Copied ✓");
       const lblFailed = fdaiHlT("복사 실패", "Copy failed");
       copyBtn.textContent = lblCopy;
-      copyBtn.setAttribute("aria-label", `${o.title || badgeLabel} ${lblCopy}`);
+      copyBtn.setAttribute("aria-label", `${o.title || badgeLabel} 복사`);
       copyBtn.addEventListener("click", async (ev) => {
         ev.stopPropagation();
         try {
