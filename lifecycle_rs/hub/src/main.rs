@@ -86,6 +86,9 @@ fn print_hub_help() {
     );
 }
 
+/// `start` options that the shared HTTP runtime reads.
+const SERVER_OPTIONS: &[&str] = &["--host", "--port", "--static-dir"];
+
 #[tokio::main]
 async fn main() {
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
@@ -287,6 +290,11 @@ async fn main() {
                 std::process::exit(2);
             }
             other => {
+                // An ignored typo in `--network-mode` would start a public installation.
+                if is_bootstrap_start && other.starts_with('-') && !SERVER_OPTIONS.contains(&other) {
+                    eprintln!("fdai-hub: unknown option '{other}'. Run 'fdai-hub --help' for the supported options.");
+                    std::process::exit(2);
+                }
                 args.push(other.to_string());
                 idx += 1;
             }
