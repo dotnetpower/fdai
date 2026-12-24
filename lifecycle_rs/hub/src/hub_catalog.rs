@@ -1306,6 +1306,8 @@ mod tests {
             database_mode: None,
             entitlement_status: None,
             observed_workloads: vec![String::from("core-control-plane")],
+            applied_command_ids: Vec::new(),
+            command_block_reason: None,
         }
     }
 

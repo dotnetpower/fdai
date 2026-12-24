@@ -8,6 +8,20 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub const PLAN_SIGNATURE_DOMAIN_V2: &str = "fdai.lifecycle.plan.v2";
+pub const HANDOFF_SIGNATURE_DOMAIN_V2: &str = "fdai.lifecycle.handoff.v2";
+
+/// Prefixes canonical payload bytes with an explicit null-terminated domain tag so signatures
+/// cannot be replayed across different object types (C-2).
+#[must_use]
+pub fn domain_tagged_signing_input(domain: &str, canonical_bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(domain.len() + 1 + canonical_bytes.len());
+    out.extend_from_slice(domain.as_bytes());
+    out.push(0);
+    out.extend_from_slice(canonical_bytes);
+    out
+}
+
 pub const ALLOWED_STENCIL_ENV_KEYS: &[&str] = &[
     "FDAI_STENCIL_EDITION",
     "FDAI_STENCIL_ID",
@@ -40,7 +54,11 @@ pub struct SignedUpgradePlan {
     pub configuration_digest: String,
     pub hub_key_id: String,
     pub entity_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_before: Option<String>,
     pub expires_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature_domain: Option<String>,
     pub exact_plan_digest: String,
     pub signature: String,
 }
@@ -103,8 +121,11 @@ pub struct LocalEffectBoundary {
     /// Additional trusted Hub signing keys (`key_id` -> base64 Ed25519 public key), e.g. the
     /// current + next key during Hub key rotation. The pinned key is always trusted.
     pub additional_trusted_hub_keys: BTreeMap<String, String>,
-    /// Tolerated clock skew (seconds) when evaluating plan expiry.
+    /// Tolerated clock skew (seconds) when evaluating plan expiry and `not_before`.
     pub clock_skew_secs: u64,
+    /// Stage 3 switch (`FDAI_AGENT_REQUIRE_SIGNATURE_V2=1`): when true, reject legacy untagged
+    /// v1 signatures on Plans and entitlement handoffs. Defaults to false during Stage 1 rollout.
+    pub require_domain_tagged_signatures: bool,
 }
 
 pub const DEFAULT_CLOCK_SKEW_SECS: u64 = 120;
@@ -307,6 +328,12 @@ pub fn canonical_unsigned_plan_bytes(plan: &SignedUpgradePlan) -> Vec<u8> {
     if let (Some(ref handoff), Some(obj)) = (&plan.entitlement_carrier_handoff, payload.as_object_mut()) {
         obj.insert(String::from("entitlement_carrier_handoff"), handoff.clone());
     }
+    if let (Some(ref nbf), Some(obj)) = (&plan.not_before, payload.as_object_mut()) {
+        obj.insert(String::from("not_before"), Value::String(nbf.clone()));
+    }
+    if let (Some(ref dom), Some(obj)) = (&plan.signature_domain, payload.as_object_mut()) {
+        obj.insert(String::from("signature_domain"), Value::String(dom.clone()));
+    }
     canonical_json_bytes(&payload)
 }
 
@@ -370,6 +397,26 @@ pub fn verify_signed_plan(
         ));
     };
     let skew = boundary.clock_skew_secs.min(MAX_CLOCK_SKEW_SECS);
+    if let Some(ref nbf_str) = plan.not_before {
+        let Some(nbf_unix) = parse_rfc3339_to_unix(nbf_str) else {
+            return Err(PlanRejection::new(
+                "plan_not_before_invalid",
+                format!("Unparseable not_before '{nbf_str}'"),
+            ));
+        };
+        if nbf_unix >= exp_unix {
+            return Err(PlanRejection::new(
+                "plan_not_before_after_expiry",
+                format!("Plan not_before '{nbf_str}' must precede expires_at '{}'", plan.expires_at),
+            ));
+        }
+        if now_unix.saturating_add(skew) < nbf_unix {
+            return Err(PlanRejection::new(
+                "plan_not_yet_valid",
+                format!("Plan is not valid before {nbf_str}"),
+            ));
+        }
+    }
     if exp_unix.saturating_add(skew) <= now_unix {
         return Err(PlanRejection::new(
             "plan_expired",
@@ -478,11 +525,134 @@ pub fn verify_signed_plan(
             ),
         ));
     }
-    if !verify_ed25519_b64(trusted_pub_b64, &canonical, &plan.signature) {
+    match plan.signature_domain.as_deref() {
+        Some(PLAN_SIGNATURE_DOMAIN_V2) => {
+            let tagged = domain_tagged_signing_input(PLAN_SIGNATURE_DOMAIN_V2, &canonical);
+            if !verify_ed25519_b64(trusted_pub_b64, &tagged, &plan.signature) {
+                return Err(PlanRejection::new(
+                    "plan_signature_invalid",
+                    "Hub Ed25519 v2 domain-tagged signature verification failed",
+                ));
+            }
+        }
+        Some(other) => {
+            return Err(PlanRejection::new(
+                "plan_signature_domain_invalid",
+                format!("Unsupported plan signature_domain '{other}'"),
+            ));
+        }
+        None => {
+            if boundary.require_domain_tagged_signatures {
+                return Err(PlanRejection::new(
+                    "plan_signature_domain_required",
+                    "Legacy untagged v1 plan signatures are disabled by local policy",
+                ));
+            }
+            if !verify_ed25519_b64(trusted_pub_b64, &canonical, &plan.signature) {
+                return Err(PlanRejection::new(
+                    "plan_signature_invalid",
+                    "Hub Ed25519 signature verification failed",
+                ));
+            }
+        }
+    }
+    if let Some(ref handoff) = plan.entitlement_carrier_handoff {
+        verify_entitlement_handoff_signature(handoff, boundary, now_unix)?;
+    }
+    Ok(())
+}
+
+/// Verifies a Hub-signed entitlement carrier handoff object embedded inside a Plan (C-2).
+/// Supports both v2 domain-tagged (`fdai.lifecycle.handoff.v2`) and Stage 1 legacy untagged
+/// handoffs unless `boundary.require_domain_tagged_signatures` is enabled.
+pub fn verify_entitlement_handoff_signature(
+    handoff: &Value,
+    boundary: &LocalEffectBoundary,
+    now_unix: u64,
+) -> Result<(), PlanRejection> {
+    let Some(obj) = handoff.as_object() else {
         return Err(PlanRejection::new(
-            "plan_signature_invalid",
-            "Hub Ed25519 signature verification failed",
+            "handoff_invalid",
+            "entitlement_carrier_handoff must be a JSON object",
         ));
+    };
+    let req_str = |k: &str| -> Result<&str, PlanRejection> {
+        obj.get(k)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| PlanRejection::new("handoff_invalid", format!("handoff missing '{k}'")))
+    };
+    let inst_id = req_str("installation_id")?;
+    if inst_id != boundary.installation_id {
+        return Err(PlanRejection::new(
+            "handoff_installation_mismatch",
+            format!("Handoff targets '{inst_id}' but local installation is '{}'", boundary.installation_id),
+        ));
+    }
+    let tier = req_str("tier")?;
+    let carrier_b64 = req_str("carrier_b64")?;
+    let issued_at = req_str("issued_at")?;
+    let expires_at = req_str("expires_at")?;
+    let hub_key_id = req_str("hub_key_id")?;
+    let sig = req_str("signature")?;
+
+    let Some(exp_u) = parse_rfc3339_to_unix(expires_at) else {
+        return Err(PlanRejection::new("handoff_expiry_invalid", "Unparseable handoff expires_at"));
+    };
+    let skew = boundary.clock_skew_secs.min(MAX_CLOCK_SKEW_SECS);
+    if exp_u.saturating_add(skew) <= now_unix {
+        return Err(PlanRejection::new("handoff_expired", format!("Handoff expired at {expires_at}")));
+    }
+    let Some(pub_b64) = boundary.trusted_key_for(hub_key_id) else {
+        return Err(PlanRejection::new(
+            "handoff_key_id_mismatch",
+            format!("Handoff hub_key_id '{hub_key_id}' is not trusted"),
+        ));
+    };
+    let dom = obj.get("signature_domain").and_then(Value::as_str);
+    let mut unsigned = json!({
+        "installation_id": inst_id,
+        "tier": tier,
+        "carrier_b64": carrier_b64,
+        "issued_at": issued_at,
+        "expires_at": expires_at,
+        "hub_key_id": hub_key_id,
+    });
+    if let (Some(d), Some(map)) = (dom, unsigned.as_object_mut()) {
+        map.insert(String::from("signature_domain"), Value::String(d.to_string()));
+    }
+    let canonical = canonical_json_bytes(&unsigned);
+    match dom {
+        Some(HANDOFF_SIGNATURE_DOMAIN_V2) => {
+            let tagged = domain_tagged_signing_input(HANDOFF_SIGNATURE_DOMAIN_V2, &canonical);
+            if !verify_ed25519_b64(pub_b64, &tagged, sig) {
+                return Err(PlanRejection::new(
+                    "handoff_signature_invalid",
+                    "Entitlement handoff v2 domain-tagged signature verification failed",
+                ));
+            }
+        }
+        Some(other) => {
+            return Err(PlanRejection::new(
+                "handoff_signature_domain_invalid",
+                format!("Unsupported handoff signature_domain '{other}'"),
+            ));
+        }
+        None => {
+            if boundary.require_domain_tagged_signatures {
+                return Err(PlanRejection::new(
+                    "handoff_signature_domain_required",
+                    "Legacy untagged v1 handoff signatures are disabled by local policy",
+                ));
+            }
+            if !verify_ed25519_b64(pub_b64, &canonical, sig) {
+                return Err(PlanRejection::new(
+                    "handoff_signature_invalid",
+                    "Entitlement handoff signature verification failed",
+                ));
+            }
+        }
     }
     Ok(())
 }
@@ -516,7 +686,9 @@ mod keyset_tests {
             configuration_digest: "a".repeat(64),
             hub_key_id: kid.into(),
             entity_ids: vec!["inst-1-core".into()],
+            not_before: None,
             expires_at: expires_at.into(),
+            signature_domain: None,
             exact_plan_digest: String::new(),
             signature: String::new(),
         };
@@ -538,6 +710,7 @@ mod keyset_tests {
             require_target_images: true,
             additional_trusted_hub_keys: extra,
             clock_skew_secs: DEFAULT_CLOCK_SKEW_SECS,
+            require_domain_tagged_signatures: false,
         }
     }
 
@@ -575,6 +748,97 @@ mod keyset_tests {
             verify_signed_plan(&plan, &b, exp + MAX_CLOCK_SKEW_SECS + 1).err().map(|r| r.reason_code),
             Some("plan_expired"),
             "skew is capped"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn v2_domain_tagged_plan_and_not_before_enforced_with_skew() -> Result<(), String> {
+        let kp = keypair()?;
+        let nbf = "2026-01-01T00:10:00Z";
+        let exp = "2026-01-01T01:00:00Z";
+        let nbf_u = parse_rfc3339_to_unix(nbf).ok_or("parse nbf")?;
+        let mut plan = signed_plan(&kp, "hub-k1", exp);
+        plan.not_before = Some(nbf.into());
+        plan.signature_domain = Some(PLAN_SIGNATURE_DOMAIN_V2.into());
+        let canon = canonical_unsigned_plan_bytes(&plan);
+        plan.exact_plan_digest = sha256_hex(&canon);
+        let tagged = domain_tagged_signing_input(PLAN_SIGNATURE_DOMAIN_V2, &canon);
+        plan.signature = B64.encode(kp.sign(&tagged).as_ref());
+
+        let mut b = boundary(&kp, BTreeMap::new());
+        // Within default 120s skew before nbf -> accepted
+        assert!(verify_signed_plan(&plan, &b, nbf_u - 60).is_ok());
+        // Outside 120s skew before nbf -> rejected
+        assert_eq!(
+            verify_signed_plan(&plan, &b, nbf_u - 121).err().map(|r| r.reason_code),
+            Some("plan_not_yet_valid")
+        );
+        // Domain tag cannot be downgraded to an untagged signature
+        let mut untagged_sig = plan.clone();
+        untagged_sig.signature = B64.encode(kp.sign(&canon).as_ref());
+        assert_eq!(
+            verify_signed_plan(&untagged_sig, &b, nbf_u).err().map(|r| r.reason_code),
+            Some("plan_signature_invalid")
+        );
+        // Stage 3 policy: require_domain_tagged_signatures rejects legacy v1 plans
+        b.require_domain_tagged_signatures = true;
+        assert!(verify_signed_plan(&plan, &b, nbf_u).is_ok());
+        let legacy = signed_plan(&kp, "hub-k1", exp);
+        assert_eq!(
+            verify_signed_plan(&legacy, &b, nbf_u).err().map(|r| r.reason_code),
+            Some("plan_signature_domain_required")
+        );
+        // Malformed or inverted not_before rejected
+        let mut bad_nbf = plan.clone();
+        bad_nbf.not_before = Some("2026-01-01T02:00:00Z".into());
+        assert_eq!(
+            verify_signed_plan(&bad_nbf, &b, nbf_u).err().map(|r| r.reason_code),
+            Some("plan_not_before_after_expiry")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn entitlement_handoff_verifies_v2_domain_tag_and_rejects_legacy_when_required() -> Result<(), String> {
+        let kp = keypair()?;
+        let now_u = parse_rfc3339_to_unix("2026-01-01T00:30:00Z").ok_or("parse now")?;
+        let unsigned_v2 = json!({
+            "installation_id": "inst-1",
+            "tier": "enterprise",
+            "carrier_b64": "QUFBQQ==",
+            "issued_at": "2026-01-01T00:00:00Z",
+            "expires_at": "2026-02-01T00:00:00Z",
+            "hub_key_id": "hub-k1",
+            "signature_domain": HANDOFF_SIGNATURE_DOMAIN_V2,
+        });
+        let canon = canonical_json_bytes(&unsigned_v2);
+        let sig = B64.encode(kp.sign(&domain_tagged_signing_input(HANDOFF_SIGNATURE_DOMAIN_V2, &canon)).as_ref());
+        let mut handoff_v2 = unsigned_v2.clone();
+        handoff_v2["signature"] = json!(sig);
+
+        let mut b = boundary(&kp, BTreeMap::new());
+        assert!(verify_entitlement_handoff_signature(&handoff_v2, &b, now_u).is_ok());
+
+        // Legacy v1 untagged handoff accepted in Stage 1, rejected in Stage 3
+        let unsigned_v1 = json!({
+            "installation_id": "inst-1",
+            "tier": "enterprise",
+            "carrier_b64": "QUFBQQ==",
+            "issued_at": "2026-01-01T00:00:00Z",
+            "expires_at": "2026-02-01T00:00:00Z",
+            "hub_key_id": "hub-k1",
+        });
+        let canon_v1 = canonical_json_bytes(&unsigned_v1);
+        let mut handoff_v1 = unsigned_v1.clone();
+        handoff_v1["signature"] = json!(B64.encode(kp.sign(&canon_v1).as_ref()));
+        assert!(verify_entitlement_handoff_signature(&handoff_v1, &b, now_u).is_ok());
+
+        b.require_domain_tagged_signatures = true;
+        assert!(verify_entitlement_handoff_signature(&handoff_v2, &b, now_u).is_ok());
+        assert_eq!(
+            verify_entitlement_handoff_signature(&handoff_v1, &b, now_u).err().map(|r| r.reason_code),
+            Some("handoff_signature_domain_required")
         );
         Ok(())
     }

@@ -21,6 +21,28 @@ pub fn maintenance_window_open(w: &MaintenanceWindow, now_u: u64) -> bool {
     })
 }
 
+pub const PLAN_SIGNATURE_DOMAIN_V2: &str = "fdai.lifecycle.plan.v2";
+pub const HANDOFF_SIGNATURE_DOMAIN_V2: &str = "fdai.lifecycle.handoff.v2";
+
+/// Stage 2 toggle (`FDAI_LIFECYCLE_HUB_SIGNATURE_V2=1`): emits domain-tagged v2 signatures and
+/// `not_before` (`nbf`) on issued Plans and entitlement handoffs (C-2, C-3). Defaults to `false`
+/// during Stage 1 rollout so already-deployed v1 Agents continue verifying Plans cleanly.
+#[must_use]
+pub fn signature_v2_enabled() -> bool {
+    std::env::var("FDAI_LIFECYCLE_HUB_SIGNATURE_V2")
+        .ok()
+        .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+}
+
+#[must_use]
+pub fn domain_tagged_signing_input(domain: &str, canonical_bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(domain.len() + 1 + canonical_bytes.len());
+    out.extend_from_slice(domain.as_bytes());
+    out.push(0);
+    out.extend_from_slice(canonical_bytes);
+    out
+}
+
 impl LifecycleHubState {
     /// Deterministically evaluate eligible releases and issue or withdraw plans for an installation.
     pub fn evaluate_and_plan_locked(
@@ -242,12 +264,25 @@ impl LifecycleHubState {
             "entity_ids": managed_ids,
             "expires_at": expires_at,
         });
+        let v2 = signature_v2_enabled();
+        let not_before = v2.then(|| now_s.clone());
+        let signature_domain = v2.then(|| String::from(PLAN_SIGNATURE_DOMAIN_V2));
         if let (Some(ref src_reg), Some(obj)) = (&target_source_registry, plan_payload.as_object_mut()) {
             obj.insert(String::from("target_source_registry"), Value::String(src_reg.clone()));
         }
+        if let (Some(ref nbf), Some(obj)) = (&not_before, plan_payload.as_object_mut()) {
+            obj.insert(String::from("not_before"), Value::String(nbf.clone()));
+        }
+        if let (Some(ref dom), Some(obj)) = (&signature_domain, plan_payload.as_object_mut()) {
+            obj.insert(String::from("signature_domain"), Value::String(dom.clone()));
+        }
         let canonical = canonical_json_bytes(&plan_payload);
         let exact_plan_digest = sha256_hex(&canonical);
-        let sig = self.sign_b64(&canonical);
+        let sig = if v2 {
+            self.sign_b64(&domain_tagged_signing_input(PLAN_SIGNATURE_DOMAIN_V2, &canonical))
+        } else {
+            self.sign_b64(&canonical)
+        };
         let eval = EvaluationRecord {
             outcome: String::from("issued"),
             target_release_id: Some(target.release_id.clone()),
@@ -272,7 +307,9 @@ impl LifecycleHubState {
             configuration_digest: inst.configuration_digest,
             hub_key_id: self.hub_key_id.clone(),
             entity_ids: managed_ids,
+            not_before,
             expires_at,
+            signature_domain,
             exact_plan_digest,
             signature: sig,
             events: vec![PlanEventRecord { kind: String::from("ISSUED"), recorded_at: now_s }],
@@ -456,12 +493,25 @@ impl LifecycleHubState {
             "entity_ids": managed_ids,
             "expires_at": expires_at,
         });
+        let v2 = signature_v2_enabled();
+        let not_before = v2.then(|| now_s.to_string());
+        let signature_domain = v2.then(|| String::from(PLAN_SIGNATURE_DOMAIN_V2));
         if let (Some(ref handoff), Some(obj)) = (&carrier, plan_payload.as_object_mut()) {
             obj.insert(String::from("entitlement_carrier_handoff"), handoff.clone());
         }
+        if let (Some(ref nbf), Some(obj)) = (&not_before, plan_payload.as_object_mut()) {
+            obj.insert(String::from("not_before"), Value::String(nbf.clone()));
+        }
+        if let (Some(ref dom), Some(obj)) = (&signature_domain, plan_payload.as_object_mut()) {
+            obj.insert(String::from("signature_domain"), Value::String(dom.clone()));
+        }
         let canonical = canonical_json_bytes(&plan_payload);
         let exact_plan_digest = sha256_hex(&canonical);
-        let sig = self.sign_b64(&canonical);
+        let sig = if v2 {
+            self.sign_b64(&domain_tagged_signing_input(PLAN_SIGNATURE_DOMAIN_V2, &canonical))
+        } else {
+            self.sign_b64(&canonical)
+        };
         let eval = EvaluationRecord {
             outcome: String::from("issued"),
             target_release_id: Some(target_release_id.clone()),
@@ -486,7 +536,9 @@ impl LifecycleHubState {
             configuration_digest: inst.configuration_digest.clone(),
             hub_key_id: self.hub_key_id.clone(),
             entity_ids: managed_ids.to_vec(),
+            not_before,
             expires_at,
+            signature_domain,
             exact_plan_digest,
             signature: sig,
             events: vec![PlanEventRecord { kind: String::from("ISSUED"), recorded_at: now_s.to_string() }],

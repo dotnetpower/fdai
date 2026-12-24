@@ -751,6 +751,8 @@ async fn handle_approve_enrollment(
                 String::from("operator-service"),
                 String::from("console-v1"),
             ],
+            applied_command_ids: Vec::new(),
+            command_block_reason: None,
         });
         LifecycleHubState::append_audit(draft, "enrollment_approved", &inst_id, key_id);
         let _ = st.evaluate_and_plan_locked(draft, &inst_id);
@@ -841,6 +843,12 @@ fn build_plan_payload(plan: &crate::hub_state::PlanRecord, include_history: bool
     }
     if let Some(ref handoff) = plan.entitlement_carrier_handoff {
         obj.insert(String::from("entitlement_carrier_handoff"), handoff.clone());
+    }
+    if let Some(ref nbf) = plan.not_before {
+        obj.insert(String::from("not_before"), Value::String(nbf.clone()));
+    }
+    if let Some(ref dom) = plan.signature_domain {
+        obj.insert(String::from("signature_domain"), Value::String(dom.clone()));
     }
     payload
 }

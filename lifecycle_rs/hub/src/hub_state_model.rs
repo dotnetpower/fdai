@@ -105,7 +105,11 @@ pub struct PlanRecord {
     pub configuration_digest: String,
     pub hub_key_id: String,
     pub entity_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_before: Option<String>,
     pub expires_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature_domain: Option<String>,
     pub exact_plan_digest: String,
     pub signature: String,
     pub events: Vec<PlanEventRecord>,
@@ -200,6 +204,10 @@ pub struct InstallationRecord {
     pub entitlement_status: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub observed_workloads: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub applied_command_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command_block_reason: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

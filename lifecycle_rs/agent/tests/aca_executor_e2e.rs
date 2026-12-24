@@ -325,6 +325,8 @@ async fn spawn_hub_with_release_and_source(
                     String::from("operator-service"),
                     String::from("console-v1"),
                 ],
+                applied_command_ids: Vec::new(),
+                command_block_reason: None,
             },
         );
         hub_state
