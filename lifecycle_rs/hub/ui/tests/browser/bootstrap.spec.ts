@@ -1440,4 +1440,109 @@ test("UAMI vs User Entra ID cards, live progress indicators, and read-only step 
   await expect(page.locator("#working-readonly-banner")).toBeHidden();
 });
 
+test("reinstalling after a completed deployment works from Step 2, ready CTA (console & hub), and ?fresh=1", async ({ page }) => {
+  const readyState = {
+    ...idle(),
+    phase: "ready",
+    request_id: "req-done-1",
+    deployment_ready: true,
+    console_url: "https://old-console.example.invalid/",
+    guided_profile: {
+      ...guidedProfile,
+      install_target: "lifecycle-hub",
+      region: "koreacentral",
+      resource_group: "rg-fdai-hub-old",
+      resource_group_mode: "custom",
+      console_allowed_cidrs: "203.0.113.10/32",
+    },
+  };
+  const app = await fixture(page, readyState);
+  await app.open();
+
+  // 1. Even for an Always-on Lifecycle Hub completion, "Install Another Environment" is visible.
+  await expect(page.locator("#wizard-layout")).toHaveAttribute("data-active-step", "4");
+  await expect(page.locator("#console-ready-handoff")).toBeHidden();
+  await expect(page.locator("#ready-new-install")).toBeVisible();
+  await expect(page.locator("#ready-new-install")).toBeEnabled();
+
+  // 2. Navigating directly to Step 2 while `phase === "ready"` keeps form controls & #install enabled,
+  //    allows switching region + target back to Console, and submits a new install plan.
+  await page.locator('#step-2 .step-trigger').click();
+  await expect(page.locator("#wizard-layout")).toHaveAttribute("data-active-step", "2");
+  await expect(page.locator("#configuration-fields")).toBeEnabled();
+  await expect(page.locator("#install")).toBeEnabled();
+  await page.locator("#card-target-console").click();
+  await page.locator("#region").selectOption("japaneast");
+  await expect(page.locator("#region")).toHaveValue("japaneast");
+  await page.locator("#install").click();
+  await expect.poll(() => app.posts.length).toBe(1);
+  expect(app.posts[0].body.action).toBe("install");
+  expect((app.posts[0].body.payload as Record<string, unknown>).install_target).toBe("console");
+  expect((app.posts[0].body.payload as Record<string, unknown>).region).toBe("japaneast");
+
+  // 3. Clicking #ready-new-install sends reset with clear_target: true and transitions to Step 2.
+  await page.locator('#step-4 .step-trigger').click();
+  await expect(page.locator("#ready-new-install")).toBeVisible();
+  app.set({
+    ...idle(),
+    guided_profile: { ...guidedProfile, install_target: "console", region: "koreacentral" },
+  });
+  await page.locator("#ready-new-install").click();
+  await expect.poll(() => app.posts.length).toBe(2);
+  expect(app.posts[1].body).toEqual({ action: "reset", payload: { clear_target: true } });
+  await expect(page.locator("#wizard-layout")).toHaveAttribute("data-active-step", "2");
+  await expect(page.locator("#configuration-fields")).toBeEnabled();
+
+  // 4. Opening /setup?fresh=1&runtime=aks&database=managed&region=japaneast when server is `ready`
+  //    auto-resets into Step 2 while preserving the requested launch defaults.
+  let freshResetSeen = false;
+  await page.unroute("**/*");
+  await page.route("**/*", async route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.pathname === "/setup/api/naming/preview") {
+      return route.fulfill({ json: { valid: true, invalid_count: 0, planned_resources: [], fixed_resources: [] } });
+    }
+    if (url.pathname === "/setup/api/releases") {
+      return route.fulfill({ json: { releases: [] } });
+    }
+    if (url.pathname === "/setup/api/preflight") {
+      return route.fulfill({ json: { schema_version: "fdai.bootstrap-preflight.v1", toolchain: {}, checks: [] } });
+    }
+    if (url.pathname === "/setup/api/logs") {
+      return route.fulfill({ json: { entries: [] } });
+    }
+    if (request.method() === "POST" && url.pathname === "/setup/api/actions") {
+      const body = request.postDataJSON();
+      if (body.action === "reset") {
+        freshResetSeen = true;
+      }
+      return route.fulfill({ json: idle() });
+    }
+    if (url.pathname === "/setup/api/status") {
+      return route.fulfill({
+        json: freshResetSeen
+          ? { ...idle(), guided_profile: { ...guidedProfile, install_target: "console", region: "koreacentral" } }
+          : readyState,
+      });
+    }
+    if (url.pathname.startsWith("/brand/")) {
+      return route.fulfill({ status: 204, body: "" });
+    }
+    const file = url.pathname === "/setup" || url.pathname === "/setup/" ? "index.html" : url.pathname.split("/").pop();
+    return route.fulfill({
+      body: await readFile(resolve(assets, file!)),
+      contentType: file!.endsWith(".js") ? "text/javascript" : file!.endsWith(".css") ? "text/css" : "text/html",
+    });
+  });
+  await page.goto(`${origin}/setup?fresh=1&runtime=aks&database=managed&region=japaneast`);
+  await expect.poll(() => freshResetSeen).toBe(true);
+  await expect(page.locator("#wizard-layout")).toHaveAttribute("data-active-step", "2");
+  await expect(page.locator("#configuration-fields")).toBeEnabled();
+  await expect(page.locator('input[name="runtime-platform"][value="aks"]')).toBeChecked();
+  await expect(page.locator('input[name="database-mode"][value="managed"]')).toBeChecked();
+  await expect(page.locator("#region")).toHaveValue("japaneast");
+});
+
+
 

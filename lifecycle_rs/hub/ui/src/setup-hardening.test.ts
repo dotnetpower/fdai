@@ -272,4 +272,21 @@ describe("Setup wizard & Hub UI deep-audit hardening regressions", () => {
     const ko = formatTimestamp("2026-12-23T09:00:00Z", undefined, "ko");
     expect(en).not.toBe(ko);
   });
+
+  it("allows starting a fresh installation after a completed (ready) deployment", () => {
+    expect(SETUP_JS).toContain('(!status?.request_id || status?.phase === "ready")');
+    expect(SETUP_JS).toContain('initialQuery.get("fresh") === "1"');
+    expect(SETUP_JS).toContain('action("reset", { clear_target: true })');
+    expect(MODAL_TSX).toContain('if (opts.fresh) qs.set("fresh", "1");');
+    expect(DEPLOY_TSX).toContain("fresh: true");
+    expect(INSTALLATIONS_TSX).toContain("fresh: true");
+    // #ready-new-install sits in the shared ready footer outside #console-ready-handoff so
+    // Always-on Lifecycle Hub completions also expose "Install Another Environment".
+    const consoleHandoffIdx = SETUP_HTML.indexOf('id="console-ready-handoff"');
+    const hubHandoffIdx = SETUP_HTML.indexOf('id="hub-entra-handoff-section"');
+    const readyNewInstallIdx = SETUP_HTML.indexOf('id="ready-new-install"');
+    expect(consoleHandoffIdx).toBeGreaterThan(-1);
+    expect(hubHandoffIdx).toBeGreaterThan(consoleHandoffIdx);
+    expect(readyNewInstallIdx).toBeGreaterThan(hubHandoffIdx);
+  });
 });

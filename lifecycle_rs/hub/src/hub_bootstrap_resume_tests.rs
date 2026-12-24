@@ -1265,3 +1265,129 @@ fn completed_and_skipped_events_normalize_earlier_active_and_later_unverified_st
     assert_eq!(exec.stage_timings[3].status, "pending");
     assert_eq!(exec.current_stage.as_deref(), Some("identities_rbac"));
 }
+
+#[tokio::test]
+async fn ready_session_allows_fresh_reset_and_direct_reinstall_without_stale_state() {
+    use super::{handle_setup_api_actions, new_bootstrap_session, BootstrapContext, RwLock};
+    use fdai_http_runtime::axum::body::Body;
+    use fdai_http_runtime::axum::extract::State;
+    use fdai_http_runtime::axum::http::Request;
+
+    let hub = LifecycleHubState::open_ephemeral("http://127.0.0.1:8022");
+    let mut initial = new_bootstrap_session(BootstrapDefaults::from_env());
+    initial.phase = String::from("ready");
+    initial.deployment_ready = true;
+    initial.request_id = Some(String::from("req-finished-001"));
+    initial.console_url = Some(String::from("https://old-console.example.invalid"));
+    initial.install_target = String::from("lifecycle-hub");
+    initial.hub_app_name = Some(String::from("ca-fdai-hub-old"));
+    initial.hub_entra_bound = true;
+    initial.resource_group = Some(String::from("rg-fdai-old-custom"));
+    initial.console_allowed_cidrs = Some(String::from("203.0.113.10/32"));
+    initial.console_entra_app_id = Some(String::from("11111111-1111-1111-1111-111111111111"));
+    initial.console_owner_id = Some(String::from("22222222-2222-2222-2222-222222222222"));
+    initial.network_access_mode = String::from("private-backends");
+    initial.naming.mode = String::from("custom");
+    initial.naming.org_code = String::from("acme");
+    initial.last_decision = Some(json!({ "approved": true, "resource_group": "rg-fdai-old-custom" }));
+    initial.accounts = vec![json!({
+        "id": "635f8861-9d50-4b05-b1f9-1ae35cf98389",
+        "name": "Demo Sub",
+        "tenant_id": "11111111-1111-1111-1111-111111111111",
+        "user": "ops@example.com"
+    })];
+    let csrf = initial.csrf_token.clone();
+
+    let ctx = Arc::new(BootstrapContext {
+        hub: Arc::clone(&hub),
+        session: RwLock::new(initial),
+        active_task_seq: std::sync::atomic::AtomicU64::new(0),
+        active_task: std::sync::Mutex::new(None),
+        checkpoint_path: None,
+        checkpoint_io_lock: Arc::new(std::sync::Mutex::new(())),
+        test_script_override: None,
+    });
+
+    let post_action = |body: Value| {
+        let ctx = Arc::clone(&ctx);
+        let csrf = csrf.clone();
+        async move {
+            let req = Request::builder()
+                .method("POST")
+                .uri("/setup/api/actions")
+                .header("host", "127.0.0.1:8021")
+                .header("origin", "http://127.0.0.1:8021")
+                .header("content-type", "application/json")
+                .header("x-fdai-csrf", csrf)
+                .body(Body::from(body.to_string()))
+                .unwrap();
+            let resp = handle_setup_api_actions(State(ctx), req).await;
+            let status = resp.status();
+            let bytes = fdai_http_runtime::axum::body::to_bytes(resp.into_body(), 1024 * 1024)
+                .await
+                .unwrap();
+            let val: Value = serde_json::from_slice(&bytes).unwrap();
+            (status, val)
+        }
+    };
+
+    // 1. Direct install from `ready` (e.g. navigating back to Step 2) clears stale completion
+    //    state and creates a fresh review switching back from lifecycle-hub to console.
+    let (st_install, install_json) = post_action(json!({
+        "action": "install",
+        "payload": {
+            "install_target": "console",
+            "runtime_platform": "aks",
+            "database_placement": "postgres-flex",
+            "region": "japaneast",
+            "resource_group": "rg-fdai-second-jp"
+        }
+    }))
+    .await;
+    assert_eq!(st_install, StatusCode::OK, "install from ready must succeed: {install_json}");
+    assert_eq!(install_json["phase"], "review");
+    assert_eq!(install_json["deployment_ready"], false);
+    assert!(install_json["console_url"].is_null());
+    assert!(install_json["execution"].is_null());
+    assert_eq!(install_json["review"]["target"]["install_target"], "console");
+    assert_eq!(install_json["review"]["target"]["runtime_platform"], "aks");
+    assert_eq!(install_json["review"]["target"]["region"], "japaneast");
+    assert_eq!(install_json["review"]["target"]["resource_group"], "rg-fdai-second-jp");
+    assert_ne!(install_json["request_id"], "req-finished-001");
+
+    // 2. Restore `ready` and verify `reset` from `ready` clears per-environment overrides
+    //    while preserving the signed-in Azure account.
+    {
+        let mut g = ctx.session.write().unwrap();
+        g.phase = String::from("ready");
+        g.deployment_ready = true;
+        g.request_id = Some(String::from("req-finished-002"));
+        g.console_url = Some(String::from("https://second-console.example.invalid"));
+        g.install_target = String::from("lifecycle-hub");
+        g.resource_group = Some(String::from("rg-fdai-old-custom"));
+        g.console_allowed_cidrs = Some(String::from("203.0.113.10/32"));
+        g.console_entra_app_id = Some(String::from("11111111-1111-1111-1111-111111111111"));
+        g.console_owner_id = Some(String::from("22222222-2222-2222-2222-222222222222"));
+        g.network_access_mode = String::from("private-backends");
+        g.naming.mode = String::from("custom");
+        g.naming.org_code = String::from("acme");
+        g.hub_entra_bound = true;
+    }
+
+    let (st_reset, reset_json) = post_action(json!({ "action": "reset", "payload": {} })).await;
+    assert_eq!(st_reset, StatusCode::OK);
+    assert_eq!(reset_json["phase"], "idle");
+    assert_eq!(reset_json["deployment_ready"], false);
+    assert!(reset_json["request_id"].is_null());
+    assert!(reset_json["console_url"].is_null());
+    assert!(reset_json["last_decision"].is_null());
+    assert_eq!(reset_json["accounts"].as_array().map(Vec::len), Some(1));
+    assert_eq!(reset_json["guided_profile"]["install_target"], "console");
+    assert_eq!(reset_json["guided_profile"]["resource_group_mode"], "auto");
+    assert_eq!(reset_json["guided_profile"]["network_access_mode"], "public");
+    assert!(reset_json["guided_profile"]["console_allowed_cidrs"].is_null());
+    assert!(reset_json["guided_profile"]["console_entra_app_id"].is_null());
+    assert!(reset_json["guided_profile"]["console_owner_id"].is_null());
+    assert_eq!(reset_json["guided_profile"]["naming"]["mode"], "caf");
+    assert_eq!(reset_json["guided_profile"]["naming"]["org_code"], "");
+}

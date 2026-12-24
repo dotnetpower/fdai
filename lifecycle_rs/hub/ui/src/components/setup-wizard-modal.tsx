@@ -12,6 +12,7 @@ export interface SetupWizardLaunchOptions {
   channel?: string;
   release?: string;
   lang?: HubLocale;
+  fresh?: boolean;
 }
 
 interface MountedSetupWizard {
@@ -68,6 +69,7 @@ export function buildSetupWizardSearch(opts?: SetupWizardLaunchOptions): string 
   if (opts.lang) qs.set("lang", opts.lang);
   if (opts.channel) qs.set("channel", opts.channel);
   if (opts.release) qs.set("release", opts.release);
+  if (opts.fresh) qs.set("fresh", "1");
   const str = qs.toString();
   return str ? `?${str}` : "";
 }

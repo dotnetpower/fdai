@@ -909,11 +909,15 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
         return resp;
     }
     if matches!(action, "reset" | "cancel") {
+        let clear_target = payload
+            .get("clear_target")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         let (resp, ckpt_op) = {
             let Ok(guard) = ctx.session.write() else {
                 return json_resp(StatusCode::SERVICE_UNAVAILABLE, &json!({"error": "bootstrap_state_unavailable"}));
             };
-            resume::handle_reset_or_cancel_action(&ctx, guard, action)
+            resume::handle_reset_or_cancel_action_with_options(&ctx, guard, action, clear_target)
         };
         ckpt_op.execute(&ctx).await;
         return resp;
@@ -959,6 +963,15 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     return json_resp(StatusCode::CONFLICT, &json!({"error": "review_already_pending"}));
                 }
                 next.last_failure_diagnosis = None;
+                next.deployment_ready = false;
+                next.console_url = None;
+                next.error_code = None;
+                next.execution = None;
+                next.bind_execution = None;
+                next.retained_plan = None;
+                next.handoff_verification = None;
+                next.restored_checkpoint = None;
+                next.hub_entra_bound = false;
             } else {
                 next.review = None;
                 next.review_id = None;

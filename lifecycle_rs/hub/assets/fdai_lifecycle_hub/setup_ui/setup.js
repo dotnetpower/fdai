@@ -1020,9 +1020,10 @@
       }
     }
   };
+  let pendingFreshLaunchReset = initialQuery.get("fresh") === "1";
   const resolveActiveRegion = () => {
     const phase = status?.phase || "";
-    const hasActiveDeployment = phase === "working" || phase === "review" || phase === "ready";
+    const hasActiveDeployment = phase === "working" || phase === "review";
     if (hasActiveDeployment) {
       const reviewRegion = status?.review?.target?.region;
       if (reviewRegion) return reviewRegion;
@@ -1031,7 +1032,7 @@
     }
     const selVal = ($("region")?.value || "").trim().toLowerCase();
     if (regionManuallyEdited && selVal) return selVal;
-    if (qRegion) return qRegion;
+    if (qRegion && phase !== "ready") return qRegion;
     return status?.review?.target?.region || status?.telemetry?.region || status?.guided_profile?.region || selVal || "koreacentral";
   };
   const updateThemeToggleUi = () => {
@@ -3736,7 +3737,7 @@
   function controls() {
     const available = connected && !pending && !authenticating;
     const active = status?.phase === "working" || status?.phase === "review";
-    const fresh = available && !active && !status?.request_id;
+    const fresh = available && !active && (!status?.request_id || status?.phase === "ready");
     const recovery = ["failed", "blocked", "interrupted", "unverified"].includes(status?.phase);
     const abortable = ["working", "review", "unverified", "failed", "blocked"].includes(status?.phase);
     const hasAccounts = Array.isArray(status?.accounts) && status.accounts.length > 0;
@@ -3804,7 +3805,8 @@
     $("resume").disabled = !available || active || status?.phase === "ready" || orphan.stillRunning;
     if ($("apply-recovery-continue")) $("apply-recovery-continue").disabled = !available || active || status?.phase === "ready" || orphan.stillRunning;
     $("inspect").disabled = !available || active;
-    if ($("reset")) $("reset").disabled = !available || active || status?.phase === "ready" || orphan.stillRunning;
+    if ($("reset")) $("reset").disabled = !available || active || orphan.stillRunning;
+    if ($("ready-new-install")) $("ready-new-install").disabled = !available || active || orphan.stillRunning;
     if ($("kill-orphan")) $("kill-orphan").disabled = !available || !orphan.canKill;
     if ($("kill-orphan-confirm-submit")) {
       $("kill-orphan-confirm-submit").disabled = !available || !orphan.canKill ||
@@ -6149,6 +6151,9 @@
       console_owner_id: consoleOwnerId || "",
       resource_tags: tagsInputVal,
     };
+    if (status?.guided_profile?.install_target === "lifecycle-hub") {
+      payload.install_target = "console";
+    }
     if (relChoice.version) payload.release_version = relChoice.version;
     if (relChoice.channel) payload.release_channel = relChoice.channel;
     if (regionVal) payload.region = regionVal;
@@ -6232,8 +6237,41 @@
       copyWithFeedback("copy-console-url", safeConsole(status?.console_url), "copiedConsoleUrl", isHub ? "copyLifecycleHubUrl" : "copyConsoleUrl");
     });
   }
-  function resetClientFormState({ clearAllowedCidrs = false } = {}) {
+  function clearPerEnvironmentTargetInputs({ clearAllowedCidrs = true } = {}) {
     if (clearAllowedCidrs) {
+      preservedConsoleAllowedCidrs = "";
+      if ($("console-allowed-cidrs")) $("console-allowed-cidrs").value = "";
+    }
+    for (const id of [
+      "resource-group", "vnet-name", "vnet-cidr", "private-dns-rg",
+      "console-entra-app-id", "console-owner-id",
+      "hub-app-name", "hub-image", "hub-entra-tenant-id", "hub-entra-client-id", "hub-entra-operator-ids",
+      "naming-org", "naming-system-short", "naming-env", "naming-workload",
+      "naming-mgmt", "naming-zone", "naming-prefix", "naming-postfix",
+    ]) {
+      if ($(id)) $(id).value = "";
+    }
+    if ($("naming-system")) $("naming-system").value = "fdai";
+    if ($("naming-delimiter")) $("naming-delimiter").value = "-";
+    const rCaf = qs('input[name="naming-mode"][value="caf"]');
+    if (rCaf) rCaf.checked = true;
+    namingPresetState = "caf";
+    qsa("input[data-tpl]").forEach(el => { el.value = ""; });
+    qsa("input[data-tc]").forEach(el => {
+      const k = el.getAttribute("data-tc");
+      if (k && DEFAULT_TYPE_CODES[k]) el.value = DEFAULT_TYPE_CODES[k];
+    });
+    for (const k of Object.keys(namingOverrides)) delete namingOverrides[k];
+    const pubNet = qs('input[name="network-access-mode"][value="public"]');
+    if (pubNet) pubNet.checked = true;
+    if ($("private-dns-mode")) $("private-dns-mode").value = "auto";
+  }
+  function resetClientFormState({ clearAllowedCidrs = false, clearTargetInputs = false } = {}) {
+    if (clearTargetInputs) {
+      clearPerEnvironmentTargetInputs({ clearAllowedCidrs });
+      const consoleTarget = qs('input[name="install-target"][value="console"]');
+      if (consoleTarget) consoleTarget.checked = true;
+    } else if (clearAllowedCidrs) {
       preservedConsoleAllowedCidrs = "";
       if ($("console-allowed-cidrs")) $("console-allowed-cidrs").value = "";
     } else {
@@ -6269,9 +6307,9 @@
   }
   if ($("ready-new-install")) {
     $("ready-new-install").addEventListener("click", () => {
-      resetClientFormState({ clearAllowedCidrs: true });
+      resetClientFormState({ clearAllowedCidrs: true, clearTargetInputs: true });
       pendingBackTarget = 2;
-      action("reset");
+      action("reset", { clear_target: true });
     });
   }
   if ($("copy-console-ip-allowlist-cli")) {
@@ -6617,6 +6655,42 @@
       } finally { token = null; authenticating = false; controls(); }
     }
     if (!destroyed) await loadStatus();
+    if (!destroyed && pendingFreshLaunchReset) {
+      pendingFreshLaunchReset = false;
+      if (connected && status?.phase === "ready") {
+        const hasAccounts = Array.isArray(status.accounts) && status.accounts.length > 0;
+        clearPerEnvironmentTargetInputs({ clearAllowedCidrs: true });
+        const nextTarget = qTarget === "lifecycle-hub" ? "lifecycle-hub" : "console";
+        const targetInput = qs(`input[name="install-target"][value="${escapeAttrValue(nextTarget)}"]`);
+        if (targetInput) targetInput.checked = true;
+        installTargetManuallyEdited = Boolean(qTarget);
+        if (qRuntime === "aks" || qRuntime === "container-apps") {
+          applyRuntimePlatform(qRuntime);
+          runtimeManuallyEdited = true;
+        }
+        if (qDb === "managed" || qDb === "self-hosted") {
+          applyDatabaseMode(qDb);
+          dbManuallyEdited = true;
+        } else if (qRuntime === "aks" || qRuntime === "container-apps") {
+          applyDatabaseMode(defaultDbModeForRuntime(qRuntime));
+        }
+        if (qEdition && $("edition-select") && Array.from($("edition-select").options).some(opt => opt.value === qEdition)) {
+          $("edition-select").value = qEdition;
+          editionManuallyEdited = true;
+        }
+        syncInstallTargetUi();
+        namingTouched = false;
+        namingSyncedFromServer = false;
+        networkModeTouched = false;
+        rgManuallyEdited = false;
+        rgResetToAuto = false;
+        vnetManuallyEdited = false;
+        vnetCidrManuallyEdited = false;
+        vnetResetToAuto = false;
+        pendingBackTarget = hasAccounts ? 2 : 1;
+        await action("reset", { clear_target: true });
+      }
+    }
   }
   if (!embedded) {
     window.addEventListener("hashchange", () => {
