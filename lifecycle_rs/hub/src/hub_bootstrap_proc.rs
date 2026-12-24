@@ -767,6 +767,11 @@ mod tests {
         let mut child = child;
         let _ = child.wait();
         assert!(started.elapsed() >= Duration::from_millis(500), "TERM-ignoring group waits for grace");
+        // The killed `sleep` stays visible until init reaps it, which can lag on a busy host.
+        let reap_deadline = Instant::now() + Duration::from_secs(5);
+        while process_group_alive(pid) && Instant::now() < reap_deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
         assert!(!process_group_alive(pid));
         assert!(!process_group_alive(std::process::id()), "never signal own group");
     }

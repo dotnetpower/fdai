@@ -376,12 +376,7 @@ async fn main() {
             .ok()
             .is_some_and(|v| !v.trim().is_empty());
     let mut _spa_guard: Option<TempSpaDirGuard> = None;
-    if !explicit_static_dir {
-        if let Some(embedded_guard) = materialize_embedded_spa_dir() {
-            cfg.static_dir = Some(embedded_guard.path.clone());
-            _spa_guard = Some(embedded_guard);
-        }
-    } else if cfg.static_dir.is_none() {
+    if !explicit_static_dir || cfg.static_dir.is_none() {
         if let Some(embedded_guard) = materialize_embedded_spa_dir() {
             cfg.static_dir = Some(embedded_guard.path.clone());
             _spa_guard = Some(embedded_guard);

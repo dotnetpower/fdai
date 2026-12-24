@@ -697,6 +697,7 @@ pub fn default_lifecycle_hub_app_name(region: &str, subscription_id: Option<&str
 }
 
 #[must_use]
+#[allow(clippy::too_many_arguments)]
 pub fn build_lifecycle_hub_plan_details(
     region: &str,
     database_placement: &str,
@@ -762,6 +763,7 @@ pub fn build_lifecycle_hub_plan_details(
 }
 
 #[must_use]
+#[allow(clippy::too_many_arguments)]
 pub fn build_hub_entra_handoff_payload(
     hub_url: Option<&str>,
     resource_group: &str,

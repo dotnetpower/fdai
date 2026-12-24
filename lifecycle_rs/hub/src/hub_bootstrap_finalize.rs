@@ -36,7 +36,7 @@ pub(super) struct JobOutcome {
 pub(super) enum PostCheckpointOp {
     None,
     Clear,
-    Persist(Option<(checkpoint::PersistedBootstrapCheckpoint, std::path::PathBuf)>),
+    Persist(Option<Box<(checkpoint::PersistedBootstrapCheckpoint, std::path::PathBuf)>>),
 }
 
 async fn sync_live_identity(ctx: &Arc<BootstrapContext>) {
@@ -120,7 +120,7 @@ async fn run_dry_run_policy_checks(
             let effective_tags = crate::hub_bootstrap_tags::merge_fdai_base_tags(&base_tags, Some(&plan.resource_tags))
                 .unwrap_or_else(|_| plan.resource_tags.clone());
             match pi::validate_rg_arm_policy_readonly_outcome(sub, &plan.resource_group, &plan.region, &effective_tags).await {
-                pi::ArmPolicyValidation::Conflict(diag) => conflict = Some(diag),
+                pi::ArmPolicyValidation::Conflict(diag) => conflict = Some(*diag),
                 pi::ArmPolicyValidation::NotMeasured(reason) => {
                     notes.push(format!("arm_policy_validation: not_measured ({reason})"));
                 }
@@ -215,7 +215,7 @@ pub(super) async fn run_execution_job(ctx: Arc<BootstrapContext>, inp: JobInputs
                 checkpoint::clear_persisted_async(ctx.checkpoint_path.clone(), Arc::clone(&ctx.checkpoint_io_lock)).await;
             }
             PostCheckpointOp::Persist(snap) => {
-                checkpoint::persist_checkpoint_async(snap, Arc::clone(&ctx.checkpoint_io_lock)).await;
+                checkpoint::persist_checkpoint_async(snap.map(|s| *s), Arc::clone(&ctx.checkpoint_io_lock)).await;
             }
         }
         if let Ok(mut live) = ctx.session.write() {
@@ -388,7 +388,7 @@ pub(super) fn apply_job_outcome(
             return PostCheckpointOp::None;
         }
         s.message = String::from("Deployment finished without an independently verified HTTPS Console URL. Inspect retained state before opening Console.");
-        return PostCheckpointOp::Persist(checkpoint::snapshot_for_persist(s, ctx.checkpoint_path.as_deref()));
+        return PostCheckpointOp::Persist(checkpoint::snapshot_for_persist(s, ctx.checkpoint_path.as_deref()).map(Box::new));
     }
 
     s.phase = String::from(if is_handoff_pause || is_dryrun_policy_pause { "blocked" } else { "failed" });
@@ -453,6 +453,6 @@ pub(super) fn apply_job_outcome(
     if dry_run {
         PostCheckpointOp::None
     } else {
-        PostCheckpointOp::Persist(checkpoint::snapshot_for_persist(s, ctx.checkpoint_path.as_deref()))
+        PostCheckpointOp::Persist(checkpoint::snapshot_for_persist(s, ctx.checkpoint_path.as_deref()).map(Box::new))
     }
 }

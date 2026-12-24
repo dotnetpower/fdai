@@ -359,7 +359,7 @@ pub(super) fn prune_corrupt_quarantine(path: &Path, keep: usize) {
             Some((ts, e.path()))
         })
         .collect();
-    found.sort_by(|a, b| b.0.cmp(&a.0));
+    found.sort_by_key(|entry| std::cmp::Reverse(entry.0));
     for (_, old) in found.into_iter().skip(keep) {
         let _ = std::fs::remove_file(old);
     }

@@ -97,7 +97,7 @@ impl Default for RetainedExecutionPlan {
 pub(super) enum CheckpointIoOp {
     None,
     Clear,
-    Persist(Option<(checkpoint::PersistedBootstrapCheckpoint, std::path::PathBuf)>),
+    Persist(Option<Box<(checkpoint::PersistedBootstrapCheckpoint, std::path::PathBuf)>>),
 }
 
 impl CheckpointIoOp {
@@ -112,7 +112,7 @@ impl CheckpointIoOp {
                 .await;
             }
             Self::Persist(snap) => {
-                checkpoint::persist_checkpoint_async(snap, Arc::clone(&ctx.checkpoint_io_lock))
+                checkpoint::persist_checkpoint_async(snap.map(|s| *s), Arc::clone(&ctx.checkpoint_io_lock))
                     .await;
             }
         }
@@ -165,7 +165,7 @@ pub(super) fn handle_reset_or_cancel_action_with_options(
             stop::stop_summary_json(&guard, in_flight.as_deref(), "operator_cancelled");
         return (
             json_resp(StatusCode::OK, &resp_val),
-            CheckpointIoOp::Persist(ckpt_snap),
+            CheckpointIoOp::Persist(ckpt_snap.map(Box::new)),
         );
     }
 
@@ -1276,7 +1276,7 @@ pub(super) fn launch_retained_execution(
             drop(guard);
             (
                 json_resp(StatusCode::OK, &payload_resp),
-                CheckpointIoOp::Persist(start_ckpt_snap),
+                CheckpointIoOp::Persist(start_ckpt_snap.map(Box::new)),
             )
         }
         Err(code) => {

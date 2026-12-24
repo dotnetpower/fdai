@@ -511,7 +511,7 @@ pub(crate) fn parse_retry_after_secs(lower: &str) -> Option<u64> {
     let idx = lower.find("retry-after").or_else(|| lower.find("retry after"))?;
     let tail = &lower[idx + "retry-after".len()..];
     let digits: String = tail
-        .trim_start_matches(|c: char| matches!(c, ':' | '=' | ' ' | '"' | '\'' | '\t'))
+        .trim_start_matches([':', '=', ' ', '"', '\'', '\t'])
         .chars()
         .take_while(char::is_ascii_digit)
         .collect();

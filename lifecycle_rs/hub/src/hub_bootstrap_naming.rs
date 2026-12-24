@@ -325,9 +325,9 @@ fn validate_template_string(raw: &str) -> Result<String, &'static str> {
             if !closed || !KNOWN_TEMPLATE_TOKENS.contains(&token.as_str()) {
                 return Err("unknown_naming_template_token");
             }
-        } else if c == '}' {
-            return Err("invalid_naming_template");
-        } else if !c.is_ascii_lowercase() && !c.is_ascii_digit() && !matches!(c, '-' | '_' | '.') {
+        } else if c == '}'
+            || (!c.is_ascii_lowercase() && !c.is_ascii_digit() && !matches!(c, '-' | '_' | '.'))
+        {
             return Err("invalid_naming_template");
         }
     }
@@ -1046,8 +1046,8 @@ pub fn resolve_planned_resources_with_network(
     let has_vnet = is_private
         || !is_aca
         || is_self_hosted_pg
-        || explicit_vnet_name.map_or(false, |s| !s.trim().is_empty())
-        || explicit_vnet_cidr.map_or(false, |s| !s.trim().is_empty())
+        || explicit_vnet_name.is_some_and(|s| !s.trim().is_empty())
+        || explicit_vnet_cidr.is_some_and(|s| !s.trim().is_empty())
         || naming.overrides.contains_key("vnet");
 
     let caf_acr = if sub_hash.is_empty() {
