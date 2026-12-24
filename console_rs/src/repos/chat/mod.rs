@@ -40,7 +40,7 @@ pub use part1_cachedchatsnapshot::{
     human_object_type_ko, human_remediation_ko, human_rule_ko, human_severity_ko, human_state_ko,
     human_vertical_ko, is_change_or_freshness_prompt, is_clean_conversational_or_meta_prompt,
     is_governance_rag_prompt, is_handover_prompt, is_iam_identity_prompt,
-    is_inventory_summary_prompt, is_operational_alert_prompt,
+    is_inventory_summary_prompt, is_open_incident_state, is_operational_alert_prompt,
     is_resource_group_prompt, is_resource_state_prompt, is_rule_prompt, is_security_prompt,
     short_resource_id, ChatAuditRow, ChatChangeSummaryRow, ChatCodeSecurityRow, ChatDbEvidence,
     ChatExecutedQuery, ChatIncidentRow, ChatKnowledgeDocRow, ChatLinkRow, ChatRbacIdentityEvidence,

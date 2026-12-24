@@ -938,7 +938,10 @@ pub async fn fetch_scope(db: &DbHandle, axis_filter: Option<&str>) -> Value {
     let obs_sql = "SELECT split_part(id, '/', 1) AS scope_prefix, count(*) \
                    FROM ontology_resource WHERE object_type = 'Resource' AND id LIKE 'scope-%' \
                    GROUP BY 1 ORDER BY 2 DESC LIMIT 20";
-    let rg_sql = "SELECT split_part(id, '/', 3) AS rg, count(*) \
+    let rg_sql = "SELECT split_part(id, '/', 3) AS rg, count(*), \
+                    COALESCE(string_agg(DISTINCT lower(COALESCE( \
+                      properties->'properties'->'tags'->>'environment', properties->'properties'->'tags'->>'env', \
+                      properties->'tags'->>'environment', properties->'tags'->>'env')), ','), '') \
                   FROM ontology_resource \
                   WHERE object_type = 'Resource' AND split_part(id, '/', 2) = 'resource-group' \
                   GROUP BY 1 ORDER BY 2 DESC LIMIT 30";
@@ -988,7 +991,11 @@ pub async fn fetch_scope(db: &DbHandle, axis_filter: Option<&str>) -> Value {
                 .map(|row| {
                     json!({
                         "resource_group": cell_str(row, 0),
-                        "resource_count": cell_i64(row, 1)
+                        "resource_count": cell_i64(row, 1),
+                        "environments": cell_str(row, 2)
+                            .split(',')
+                            .filter(|tag| !tag.trim().is_empty() && !tag.contains("[redacted]"))
+                            .collect::<Vec<_>>()
                     })
                 })
                 .collect()

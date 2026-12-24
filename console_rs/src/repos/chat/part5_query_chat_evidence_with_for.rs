@@ -572,7 +572,7 @@ pub async fn query_chat_evidence_with_form(
                    COALESCE(canonical_incident_number, correlation_id), \
                    COALESCE(search_document, '') \
                    FROM operator_incident_projection \
-                   WHERE valid_to_seq IS NULL \
+                   WHERE valid_to_seq IS NULL AND has_canonical_incident \
                    ORDER BY last_seq DESC LIMIT 25";
 
     let rules_sql = "SELECT id, \
@@ -661,10 +661,11 @@ pub async fn query_chat_evidence_with_form(
     let rag_unified_sql = build_rag_unified_sql(&kc_hybrid_order, true);
     let rag_unified_fallback_sql = build_rag_unified_sql(&kc_fallback_order, false);
 
-    let (match_q, counts_q, inc_q, initial_rag_q_raw) = tokio::join!(
+    let (match_q, counts_q, inc_q, inc_cnt_q, initial_rag_q_raw) = tokio::join!(
         db.query_single_readonly(&match_res_sql),
         db.query_single_readonly(counts_and_freshness_sql),
         db.query_single_readonly(inc_sql),
+        db.query_single_readonly(crate::repos::overview::INCIDENT_COUNTS_SQL),
         async {
             if prompt.trim().is_empty() {
                 None
@@ -1423,7 +1424,19 @@ pub async fn query_chat_evidence_with_form(
                 .collect()
         })
         .unwrap_or_default();
-    let incidents_total = i64::try_from(incidents.len()).unwrap_or(0);
+    // The list above holds at most 25 rows, so its length is not the total.
+    let incident_counts = inc_cnt_q
+        .ok()
+        .and_then(|res| res.rows.into_iter().next())
+        .unwrap_or_default();
+    let listed = |open_only: bool| {
+        incidents
+            .iter()
+            .filter(|i| !open_only || is_open_incident_state(&i.state))
+            .count() as i64
+    };
+    let incidents_total = cell_i64(&incident_counts, 0).unwrap_or_else(|| listed(false));
+    let incidents_open_total = cell_i64(&incident_counts, 1).unwrap_or_else(|| listed(true));
     let step1_ms = u64::try_from(t1.elapsed().as_millis()).unwrap_or(1).max(1);
 
     // Stage 2 + Stage 3 DB queries run concurrently (Stage 3 has no dependency on Stage 2)

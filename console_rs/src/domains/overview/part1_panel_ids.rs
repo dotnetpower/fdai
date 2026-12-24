@@ -84,6 +84,8 @@ pub(super) struct ResourcesQuery {
     pub(super) lens: Option<String>,
     pub(super) limit: Option<usize>,
     pub(super) offset: Option<usize>,
+    pub(super) sort: Option<String>,
+    pub(super) dir: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -959,7 +961,14 @@ pub(super) async fn api_overview_dashboard(
         missing.push("promotion_gates");
     }
 
-    let incident_count = incidents.payload.as_ref().and_then(|v| {
+    // The upstream list is one page and can hold several rows per incident, so the projection count
+    // is used whenever the database is available. Null lets the enrichment fill it in.
+    let incident_page = if state.db.is_configured() {
+        None
+    } else {
+        incidents.payload.as_ref()
+    };
+    let incident_count = incident_page.and_then(|v| {
         v.get("items").and_then(Value::as_array).map(|arr| {
             arr.iter()
                 .filter(|item| {
@@ -1121,6 +1130,11 @@ pub(super) async fn api_overview_resources(
     let tag_filter = sanitize_search_query(query.tag.as_deref());
     let limit = query.limit.unwrap_or(100).clamp(1, 200);
     let offset = query.offset.map(|o| o.min(100_000));
+    let sort = query
+        .sort
+        .as_deref()
+        .filter(|key| matches!(*key, "name" | "scope" | "rg" | "tags" | "axis" | "status"))
+        .map(|key| (key, query.dir.as_deref() == Some("descending")));
     let search = sanitize_search_query(query.search.as_deref().or(query.q.as_deref()));
 
     let states_path = match &search {
@@ -1155,7 +1169,7 @@ pub(super) async fn api_overview_resources(
                 limit: Some(limit),
                 offset,
             };
-            let db_val = overview_repo::fetch_resources(&state.db, &filter).await;
+            let db_val = overview_repo::fetch_resources(&state.db, &filter, sort).await;
             return build_db_envelope(
                 &state,
                 "resources",
@@ -1224,7 +1238,8 @@ pub(super) async fn api_overview_resources(
         || !status_filter.eq_ignore_ascii_case("all")
         || env_filter.is_some()
         || tag_filter.is_some()
-        || search.is_some();
+        || search.is_some()
+        || sort.is_some();
 
     let mut payload = json!({
         "filters": {
@@ -1263,7 +1278,7 @@ pub(super) async fn api_overview_resources(
             limit: Some(limit),
             offset,
         };
-        let db_val = overview_repo::fetch_resources(&state.db, &filter).await;
+        let db_val = overview_repo::fetch_resources(&state.db, &filter, sort).await;
         let upstream_lacks_enriched_items = payload
             .get("resources")
             .and_then(Value::as_array)

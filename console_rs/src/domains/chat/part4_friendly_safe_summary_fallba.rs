@@ -1366,6 +1366,9 @@ pub(super) fn extract_done_fields(
         .get("model")
         .and_then(Value::as_str)
         .map(String::from);
+    if model.as_deref().is_some_and(is_runtime_placeholder_model) {
+        return no_model_answer_result(status);
+    }
     let source = done_val
         .get("source")
         .and_then(Value::as_str)

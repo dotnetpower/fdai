@@ -838,10 +838,12 @@
     }
 
     document.getElementById("agObsOpenLiveLogBtn")?.addEventListener("click", () => {
-      actState.view = "livelog";
       actState.includeScans = true;
       writeSessionPref("fdai:agents:actView", "livelog");
       jumpToTab("agent-activity");
+      // Opening the panel resets the view from the URL, so choose the log after it, in both places.
+      actState.view = "livelog";
+      syncAgentUrlParams({ view: "livelog" }, { pathname: "/agents/agent-activity" });
       renderActivityPanel();
     });
 
@@ -1642,20 +1644,86 @@
       }
     }
 
+    // <act-heatmap>
+    /* The heatmap shows today and the six days before it. Rows are weekdays, Monday first. */
+    function actSlotWindow(nowMs, di, si) {
+      const now = new Date(nowMs);
+      const back = ((now.getDay() + 6) % 7 - di + 7) % 7;
+      const at = (hour) => new Date(now.getFullYear(), now.getMonth(), now.getDate() - back, hour).getTime();
+      return { fromMs: at(si * 2), toMs: at(si * 2 + 2) };
+    }
+
+    /* "future" and "before-first" slots have no data. Only a "measured" slot can hold a real 0. */
+    function actSlotState(slot, nowMs, firstRecordMs) {
+      if (slot.fromMs > nowMs) return "future";
+      if (!(firstRecordMs > 0) || slot.toMs <= firstRecordMs) return "before-first";
+      return "measured";
+    }
+
+    function actBucketGrid(buckets, nowMs) {
+      const grid = Array.from({ length: 7 }, () => Array(12).fill(0));
+      buckets.forEach((b) => {
+        const ms = b && b.bucket_utc ? new Date(b.bucket_utc).getTime() : NaN;
+        if (Number.isNaN(ms)) return;
+        const d = new Date(ms);
+        const di = (d.getDay() + 6) % 7;
+        const si = Math.floor(d.getHours() / 2);
+        const slot = actSlotWindow(nowMs, di, si);
+        // The same weekday one week ago is not on the grid.
+        if (ms < slot.fromMs || ms >= slot.toMs) return;
+        grid[di][si] += Number(b.count || 0);
+      });
+      return grid;
+    }
+
+    /* How much of the matching history the loaded records cover. */
+    function actCoverage(loaded, total, max) {
+      const all = Math.max(Number(total) || 0, loaded);
+      return { loaded, total: all, partial: loaded < all, canLoadMore: loaded < all && loaded < max, max };
+    }
+    // </act-heatmap>
+
+    function actCurrentCoverage() {
+      const loaded = Number(actState.returnedRecordCount) || 0;
+      const slot = actState.hmSlotFilter;
+      const total = slot && slot.count != null ? slot.count : actState.totalRecordCount;
+      return actCoverage(loaded, total, Number(actState.recordMax) || loaded);
+    }
+
+    function actCoverageText(cov) {
+      const n = (v) => v.toLocaleString();
+      return cov.partial ? `최신 ${n(cov.loaded)}건 / 전체 ${n(cov.total)}건` : `${n(cov.total)}건`;
+    }
+
+    function reloadActivityRecords() {
+      if (window.fdaiV1Live && isLiveModeNow() && typeof probeActivityWithFilters === "function") {
+        probeActivityWithFilters();
+      }
+    }
+
+    function createActLoadMoreEl(cov) {
+      if (!cov.partial) return null;
+      if (!cov.canLoadMore) {
+        return createEl("p", { className: "card-desc", style: "margin:6px 8px", text: `한 번에 최신 ${cov.max.toLocaleString()}건까지 표시합니다. 더 오래된 기록은 히트맵에서 시간대를 선택하거나 감사 로그에서 확인하세요.` });
+      }
+      return createEl("button", {
+        type: "button",
+        className: "cs-btn cs-btn-sm",
+        id: "actLoadOlderBtn",
+        style: "width:calc(100% - 8px);margin:4px;justify-content:center",
+        attrs: { "data-no-float-open": "true" },
+        text: `이전 기록 더 불러오기 (${actCoverageText(cov)})`,
+        onClick: () => {
+          actState.fetchLimit = Math.min(cov.max, (Number(actState.fetchLimit) || 120) * 3);
+          actState.visibleLimit += 12;
+          reloadActivityRecords();
+        }
+      });
+    }
+
     function buildLiveHeatmap(data) {
       if (Array.isArray(data.heatmap_buckets)) {
-        const grid = Array.from({ length: 7 }, () => Array(12).fill(0));
-        data.heatmap_buckets.forEach((b) => {
-          if (!b || !b.bucket_utc) return;
-          const d = new Date(b.bucket_utc);
-          if (Number.isNaN(d.getTime())) return;
-          const di = (d.getDay() + 6) % 7;
-          const si = Math.floor(d.getHours() / 2);
-          if (di >= 0 && di < 7 && si >= 0 && si < 12) {
-            grid[di][si] += Number(b.count || 0);
-          }
-        });
-        return { grid, tz: getLocalTzLabel() };
+        return { grid: actBucketGrid(data.heatmap_buckets, Date.now()), tz: getLocalTzLabel() };
       }
       if (Array.isArray(data.heatmap) && data.heatmap.length === 7) {
         // Shift UTC 7x12 buckets into browser local timezone so KST/local clock matches

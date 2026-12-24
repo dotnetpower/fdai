@@ -1321,7 +1321,8 @@
           renderActivityPanel();
           const selected = markDeepLinkSelection("#actSwimLanes [data-pick-step]", "data-pick-step", actState.selectedStepId);
           if (match) renderPayloadInspector(match.steps.find((s) => s.id === actState.selectedStepId), match);
-          else if (canAutoOpen) {
+          else if (canAutoOpen && new URLSearchParams(location.search).get("item")) {
+            // `?agent=` is only a filter. Open the drawer for an agent that was linked as the item.
             autoOpenedDeepLinkKeys.add(dlKey);
             openSafeAgentDrawer(agMatch, { auto: true, source: "deeplink" });
           }

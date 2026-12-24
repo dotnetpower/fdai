@@ -204,6 +204,19 @@
       if (typeof window.fdaiReflowChartSvg === "function") window.fdaiReflowChartSvg(svg);
     }
 
+    // <fdai-op-alert-order>
+    // Every alert stays listed; work that still needs a person comes first, then by severity.
+    function orderOperationalAlerts(alerts) {
+      const stateRank = { open: 0, acknowledged: 1, resolved: 2 };
+      const sevRank = { critical: 0, high: 1, medium: 2, low: 3 };
+      const rank = (map, v, fallback) => map[String(v || fallback).toLowerCase()] ?? 9;
+      return (alerts || []).map((al, i) => ({ al, i })).sort((a, b) =>
+        rank(stateRank, a.al.state, "open") - rank(stateRank, b.al.state, "open")
+        || rank(sevRank, a.al.severity, "high") - rank(sevRank, b.al.severity, "high")
+        || a.i - b.i
+      ).map((x) => x.al);
+    }
+    // </fdai-op-alert-order>
     function hydrateAlertQualityPanel(d) {
       opsAlertQualityData = d;
       syncLiveScopeSelects(d?.effective_scope);
@@ -317,13 +330,13 @@
           );
         } else {
           const lfrag = document.createDocumentFragment();
-          opAlerts.slice(0, 25).forEach((al) => {
+          orderOperationalAlerts(opAlerts).forEach((al) => {
             const aid = String(al.alert_id || "");
             const st = String(al.state || "open").toLowerCase();
             const sev = String(al.severity || "high").toLowerCase();
             const stTone = st === "resolved" ? "live" : st === "acknowledged" ? "neutral" : "sre";
             const stLabel = st === "resolved" ? "해결됨" : st === "acknowledged" ? "확인됨 (Ack)" : "열림";
-            const sevTone = sev === "critical" || sev === "high" ? "sre" : "neutral";
+            const sevTone = { critical: "sec", high: "sre" }[sev] || "neutral";
             const actionCell = st === "open"
               ? domEl("button", {
                   type: "button",
@@ -375,16 +388,63 @@
                 cost_anomaly: "비용 이상 급증",
                 policy_noncompliant: "정책 미준수",
               };
-              return map[k] || (rawCat ? hRes(rawCat) : "-");
+              return map[k] || opsAlertKindKo(k) || (rawCat ? hRes(rawCat) : "-");
             };
             const catKo = humanizeAlertCategory(al.category);
-            const srcKo = al.source ? hRes(al.source) : "";
+            const srcKo = al.source ? (opsAlertSourceKo(al.source) || hRes(al.source)) : "";
+            const rawAlertTitle = maskSubscriptionIds(al.title || al.observation || aid);
+            const alertTitleKo = opsAlertTitleKo(al.title) || humanizeIncidentText(rawAlertTitle);
+            const alertTarget = leafResourceName(String(al.resource || "").replace(/^resource:/i, ""));
+            const alertAt = al.detected_at || al.updated_at;
+            const alertMeta = [
+              alertTarget ? `대상 ${alertTarget}` : "대상 기록 없음",
+              alertAt ? `발생 ${formatEventClockWithDate(alertAt)}` : "발생 시각 미측정",
+            ].join(" · ");
+            const openAlertDetail = () => openDetailDrawer(
+              window.fdaiV1I18n?.isEn?.() ? rawAlertTitle : alertTitleKo,
+              `${catKo} · ${stLabel}`,
+              [
+                ["대상 리소스", alertTarget || "기록 없음"],
+                ["발생 시각", alertAt ? formatEventClockWithDate(alertAt) : "미측정"],
+                ["심각도", hSev(sev)],
+                ["분류", catKo],
+                srcKo ? ["출처", srcKo] : null,
+                al.acknowledged_by ? ["확인한 사람", al.acknowledged_by] : null,
+              ].filter(Boolean),
+              maskSubscriptionIds(al.observation) || "저장된 관측 내용이 없습니다.",
+              {
+                badgeText: hSev(sev),
+                badgeTone: sevTone,
+                rawReason: String(al.category || ""),
+                techFacts: [["알림 ID", aid], al.resource ? ["리소스 ID", maskSubscriptionIds(al.resource)] : null].filter(Boolean),
+                footerLinks: [buildSafeAuditLink("", alertTarget)],
+              }
+            );
             lfrag.appendChild(
               domEl(
                 "tr",
-                { attrs: { "data-alert-id": aid } },
+                {
+                  style: "cursor:pointer",
+                  attrs: { "data-alert-id": aid, tabindex: "0", "data-no-float-open": "true" },
+                  on: {
+                    click: (ev) => {
+                      if (ev.target instanceof Element && ev.target.closest("button")) return;
+                      openAlertDetail();
+                    },
+                    keydown: (ev) => {
+                      if (ev.target !== ev.currentTarget || (ev.key !== "Enter" && ev.key !== " ")) return;
+                      ev.preventDefault();
+                      openAlertDetail();
+                    },
+                  },
+                },
                 domEl("td", null, domEl("span", { className: `cs-badge tone-${sevTone}` }, domEl("span", { className: "cs-dot" }), document.createTextNode(hSev(sev)))),
-                domEl("td", { className: "cell-strong", text: String(al.title || al.observation || aid).slice(0, 120) }),
+                domEl(
+                  "td",
+                  { className: "cell-strong", attrs: { title: maskSubscriptionIds(al.observation || al.title) } },
+                  domEl("div", { text: alertTitleKo, attrs: { "data-i18n-ko": alertTitleKo, "data-i18n-en": rawAlertTitle } }),
+                  domEl("div", { className: "ops-muted", style: "font-weight:400;font-size:12px;margin-top:2px", text: alertMeta })
+                ),
                 domEl("td", { text: srcKo ? `${catKo} · ${srcKo}` : catKo, attrs: { title: `${al.category || "-"} · ${al.source || "-"}` } }),
                 domEl("td", null, domEl("span", { className: `cs-badge tone-${stTone}` }, domEl("span", { className: "cs-dot" }), document.createTextNode(stLabel))),
                 domEl("td", null, actionCell)
@@ -398,12 +458,6 @@
       renderLiveAlertQualityChart(reports, analyzerFindings);
 
       if (!tbody) return;
-      const shortMachineTarget = (raw) => {
-        const s = String(raw || "").trim();
-        if (!s) return "";
-        const leaf = s.split("/").pop() || s;
-        return leaf.length > 12 ? `${leaf.slice(0, 8)}…` : leaf;
-      };
       const TAG_LABEL_KO = {
         owner: "소유자(owner)",
         cost_center: "비용부서(cost_center)",
@@ -418,7 +472,7 @@
         if (tagMatch) {
           const tagKey = tagMatch[3];
           const tagLabel = TAG_LABEL_KO[tagKey.toLowerCase()] || TAG_LABEL_KO[tagMatch[1].toLowerCase()] || `${tagKey}`;
-          const targetShort = shortMachineTarget(tagMatch[2]);
+          const targetShort = leafResourceName(tagMatch[2]);
           return `스토리지 ${tagLabel} 태그 누락 · 대상 ${targetShort} (${sevKo})`;
         }
         const missTagMatch = txt.match(/missing_required_tag:([a-z0-9_-]+)/i);
@@ -439,7 +493,7 @@
         if (/resource-group|scope[-:\s]/i.test(ref)) {
           return "리소스 그룹 알림 평가 주기 점검";
         }
-        const tgtScope = hShortRes(ref.replace(/^scope-[0-9a-f]+/i, "모니터링 범위"));
+        const tgtScope = /^\/subscriptions\//i.test(ref) ? leafResourceName(ref) : hShortRes(ref.replace(/^scope-[0-9a-f]+/i, "모니터링 범위"));
         return tgtScope && !/scope[-:\s][0-9a-f]{8,}/i.test(tgtScope)
           ? `${tgtScope} 평가 창 점검`
           : "리소스 그룹 알림 평가 주기 점검";
@@ -506,6 +560,7 @@
           kind: "signal",
           rule: `analyzer:${f.signal || "signal"}`,
           filterFacts: { severity: f.severity, status: f.status || f.state, scope: f.subscription || f.scope_ref },
+          resourceLeaf: leafResourceName(String(f.resource_ref || "").replace(/^resource:/i, "")),
           reason: humanizeAqAnalyzerObservation(f.observation, sigKo, sevKo),
           rawObservation: String(f.observation || ""),
           rawResourceRef: String(f.resource_ref || ""),
@@ -518,16 +573,18 @@
       const seen = new Set();
       opsAlertQualityRows = rows;
       const allMatched = rows.filter((r) => {
-        const k = `${r.rule}|${r.reason}|${r.rawObservation}`;
+        const k = `${r.rule}|${r.reason}|${r.rawObservation}|${r.rawResourceRef}`;
         if (seen.has(k)) return false;
         seen.add(k);
         return matchesOpsQuery("alert-quality", r);
       });
       const coreMatched = allMatched.filter((r) => r.kind === "core");
       const signalMatched = allMatched.filter((r) => r.kind === "signal");
-      if (aqViewMode === "core" && coreMatched.length === 0 && signalMatched.length > 0) {
+      // Open on a view that has rows; a view the operator picked stays, even when it is empty.
+      if (!aqViewChosen && aqViewMode === "core" && coreMatched.length === 0 && signalMatched.length > 0) {
         aqViewMode = "all";
       }
+      syncOpsFilterControls("alert-quality");
       syncAqViewChips(coreMatched.length, signalMatched.length);
       const deduped = aqViewMode === "core"
         ? coreMatched
@@ -536,8 +593,15 @@
           : allMatched;
 
       if (!deduped.length) {
+        const emptyText = !rows.length
+          ? "수집된 알림 품질 진단 항목이 없습니다 (0건)."
+          : aqViewMode === "core" && signalMatched.length
+            ? `핵심 알림 규칙 진단이 없습니다 (0건). 분석기 세부 신호 ${signalMatched.length}건은 '분석기 세부 신호'에서 볼 수 있습니다.`
+            : aqViewMode === "signals" && coreMatched.length
+              ? `분석기 세부 신호가 없습니다 (0건). 핵심 알림 규칙 ${coreMatched.length}건은 '핵심 알림 규칙만'에서 볼 수 있습니다.`
+              : "현재 보기 조건에 일치하는 알림 품질 항목이 없습니다. 상단 보기 칩이나 상세 필터를 조정하세요.";
         tbody.replaceChildren(
-          domEl("tr", null, domEl("td", { attrs: { colspan: "5" }, style: "text-align:center;padding:18px;color:var(--cs-text-soft)", text: rows.length ? "현재 보기 조건에 일치하는 알림 품질 항목이 없습니다. 상단 보기 칩이나 상세 필터를 조정하세요." : "수집된 알림 품질 진단 항목이 없습니다 (0건)." }))
+          domEl("tr", null, domEl("td", { attrs: { colspan: "5" }, style: "text-align:center;padding:18px;color:var(--cs-text-soft)", text: emptyText }))
         );
         const sel = document.getElementById("aqRuleSelect");
         if (sel) setSelectOptions(sel, [], "선택 가능한 규칙 없음");
@@ -568,10 +632,11 @@
                     ruleKo,
                     `알림 품질 진단 · ${r.count}`,
                     [
+                      r.resourceLeaf ? ["대상 리소스", r.resourceLeaf] : null,
                       ["원인 분류", r.reason],
                       ["관측 / 억제 현황", r.count],
                       ["권장 조정", r.rec],
-                    ],
+                    ].filter(Boolean),
                     `${ruleKo} 규칙의 알림 품질 진단 결과입니다. 우측 초안 폼에 반영해 관찰 모드 기준으로 임계치·억제 조정을 검토할 수 있습니다.`,
                     {
                       itemId: r.rule,
@@ -593,7 +658,12 @@
                 },
               },
             },
-            domEl("td", { className: "cell-strong", text: hRule(r.rule) }),
+            domEl(
+              "td",
+              { className: "cell-strong" },
+              domEl("div", { text: hRule(r.rule) }),
+              r.resourceLeaf ? domEl("div", { className: "ops-muted ops-mono", style: "font-weight:400;font-size:12px;margin-top:2px", text: r.resourceLeaf, attrs: { title: maskSubscriptionIds(r.rawResourceRef) } }) : null
+            ),
             domEl("td", { text: r.reason }),
             domEl("td", { text: r.count }),
             domEl("td", { text: r.rec }),
@@ -710,12 +780,15 @@
           pct,
           pctLabel: pct === null ? "미측정" : `${pct}%`,
           count: `완전 ${comp.toLocaleString()} / 총 ${tot.toLocaleString()}건`,
+          stateTone: comp === tot && tot > 0 ? "live" : "sre",
+          stateLabel: comp > 0 ? (comp === tot ? "완전" : "부분") : "미완료",
+          limitationLabel: limKo,
           cells: [
-            ["연결됨", "live"],
-            [hasLim ? "제한 있음" : "정상", hasLim ? "sre" : "live"],
             [comp > 0 ? (comp === tot ? "완전" : "부분") : "미완료", comp === tot && tot > 0 ? "live" : "sre"],
-            ["활성", "live"],
-            ["추적 중", "neutral"],
+            [`${comp.toLocaleString()} / ${tot.toLocaleString()}건`, comp === tot && tot > 0 ? "live" : "sre"],
+            [g.last_recorded_at ? hTime(g.last_recorded_at) : "미측정", g.last_recorded_at ? "live" : "neutral"],
+            ["기록 없음", "neutral"],
+            [hasLim ? limKo : "없음", hasLim ? "sre" : "live"],
           ],
           detail: `${srcKo}의 ${stKo} 실측 커버리지: 완전 ${comp.toLocaleString()} / 총 ${tot.toLocaleString()}건, 최신 기록 ${hTime(g.last_recorded_at)}${limKo ? ` · 관측 한계: ${limKo}` : ""}.`,
         });
@@ -732,27 +805,33 @@
         const stKo = isExpired ? "만료됨" : (isStale ? "지연" : detStateKo(s.status));
         const covKo = detStateKo(s.coverage);
         const freshKo = detStateKo(s.freshness_state || s.freshness);
-        const pctVal = ok ? 100 : (covLower === "partial" || covLower === "partial_session_only" ? 50 : null);
+        const reasonCodes = Array.isArray(s.reason_codes) ? s.reason_codes : [];
+        const reasonsKo = reasonCodes.map((code) => opsReasonKo(code) || hRes(code)).join(", ");
+        const ownerKo = s.owner_agent ? hActor(s.owner_agent) : "기록 없음";
         nextRows.push({
           rawId: s.source_id || s.domain || "",
-          rawLimitation: (s.reason_codes || []).join(", "),
+          rawLimitation: reasonCodes.join(", "),
+          limitationLabel: reasonsKo,
+          stateTone: stTone,
+          stateLabel: stKo,
           type: `수집 캠페인 · ${srcKo}`,
           icon: iconForResourceType(s.domain),
-          pct: pctVal,
-          pctLabel: pctVal != null ? `${pctVal}% (${covKo})` : `미측정 (${freshKo})`,
+          pct: null,
+          pctLabel: "미측정",
+          pctNote: "수집기는 평가율을 보고하지 않습니다. 수집 상태와 범위로 확인하세요.",
           count: covKo,
           cells: [
             [stKo, stTone],
             [covKo, stTone],
             [freshKo, ok ? "live" : (isExpired ? "sec" : "sre")],
-            [hActor(s.owner_agent || "Heimdall"), "live"],
-            ["관측 전용", "neutral"],
+            [ownerKo, s.owner_agent ? "live" : "neutral"],
+            [reasonsKo || "없음", reasonsKo ? "sre" : "live"],
           ],
-          detail: `담당 ${hActor(s.owner_agent || "Heimdall")} · 상태 ${stKo} · 커버리지 ${covKo} · 신선도 ${freshKo}${typeof s.age_seconds === "number" && s.age_seconds > 0 ? ` (${Math.round(s.age_seconds / 3600)}시간 경과)` : ""} · 사유 ${(s.reason_codes || []).join(", ") || "없음"}.`,
+          detail: `담당 ${ownerKo} · 상태 ${stKo} · 커버리지 ${covKo} · 신선도 ${freshKo}${typeof s.age_seconds === "number" && s.age_seconds > 0 ? ` (${Math.round(s.age_seconds / 3600)}시간 경과)` : ""} · 사유 ${reasonsKo || "없음"}.`,
         });
       });
       replaceArray(DET_ROWS, nextRows);
-      detSel = { row: 0, col: "메트릭" };
+      detSel = { row: 0, col: DET_COLS[0] };
       renderDetectionMatrix();
     }
 

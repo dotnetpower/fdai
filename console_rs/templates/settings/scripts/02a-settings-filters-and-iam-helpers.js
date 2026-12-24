@@ -67,7 +67,7 @@
       try {
         const ts = nowTime();
         const el = document.getElementById("slEnvCheckedAt");
-        if (el) el.textContent = `${ts} KST · 방금 확인`;
+        if (el) el.textContent = `${ts} · 방금 확인`;
         if (!isLiveMode()) {
           toast(`Sample 모드 수집기 점검 시각 갱신 · ${ts}`);
           return;
@@ -513,7 +513,7 @@
       runWithSubmitLock(testBtn, async () => {
         const ch = testBtn.getAttribute("data-sl-webhook-test") || "Webhook";
         const isoNow = new Date().toISOString();
-        const ts = `${nowTime()} KST`;
+        const ts = nowTime();
         const renderWebhookFeedback = (prefix, suffix, isErr) => {
           if (!res) return;
           res.classList.toggle("sl-hint-err", Boolean(isErr));
@@ -606,7 +606,7 @@
     webhookProbeBtn?.addEventListener("click", () => runWithSubmitLock(webhookProbeBtn, async () => {
       const rawUrl = (document.getElementById("slWebhookProbeInput")?.value || "").trim();
       const resEl = document.getElementById("slWebhookLastResult");
-      const ts = `${nowTime()} KST`;
+      const ts = nowTime();
       if (!rawUrl) {
         if (resEl) {
           resEl.classList.add("sl-hint-err");

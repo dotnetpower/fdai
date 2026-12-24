@@ -324,6 +324,9 @@
     .ag-cnode.is-idle-node text,
     .ag-cnode.is-idle-node image,
     .ag-cnode.is-idle-node circle { opacity: 0.78; }
+    .ag-cnode.is-idle-node.is-dimmed text,
+    .ag-cnode.is-idle-node.is-dimmed image,
+    .ag-cnode.is-idle-node.is-dimmed circle { opacity: 0.32; }
     .ag-cnode.is-idle-node.is-selected text,
     .ag-cnode.is-idle-node.is-selected image,
     .ag-cnode.is-idle-node.is-selected circle,
@@ -2503,6 +2506,9 @@
         transition: none !important;
       }
     }
+
+    /* Row labels carry the date ("수 어제 12/23"), which the shared 52px column cuts off. */
+    #actHeatmapGrid { grid-template-columns: max-content repeat(12, minmax(0, 1fr)); }
 
     @media (max-width: 1320px) {
       .ag-act-3pane { grid-template-columns: 272px minmax(0, 1fr); }

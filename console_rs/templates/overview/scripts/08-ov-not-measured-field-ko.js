@@ -831,15 +831,18 @@
         if (!sec) return;
         const cards = sec.querySelectorAll(".kpi-grid > .kpi-card");
 
+        // Pulse figures cover the whole estate. With a scope selected, the resource and incident
+        // cards keep the scoped values from the dashboard API.
+        const scoped = Boolean(resState.sub && resState.sub !== "all");
         if (typeof payload.azure_resources_total === "number" && cards[0]) {
-          const valEl = cards[0].querySelector('[data-ov-kpi="resources"]');
+          const valEl = scoped ? null : cards[0].querySelector('[data-ov-kpi="resources"]');
           const nextTxt = `${payload.azure_resources_total.toLocaleString()}개`;
           if (valEl && valEl.textContent !== nextTxt) {
             valEl.textContent = nextTxt;
             ovShimmer.pulse(cards[0], 1150);
           }
         }
-        if (typeof payload.open_incidents === "number" && cards[1]) {
+        if (typeof payload.open_incidents === "number" && cards[1] && !scoped) {
           const valEl = cards[1].querySelector('[data-ov-kpi="risks"]');
           const nextTxt = `${payload.open_incidents.toLocaleString()}건`;
           if (valEl && valEl.textContent !== nextTxt) {
@@ -867,7 +870,7 @@
           if (foots[1]) {
             const parts = foots[1].textContent.split("·");
             const prefix = parts.length > 1 ? `${parts[0].trim()} · ` : "";
-            const nextAudit = `${prefix}감사 ${payload.audit_total.toLocaleString()}건`;
+            const nextAudit = `${prefix}감사 ${payload.audit_total.toLocaleString()}건${scoped ? " (전체 범위)" : ""}`;
             if (foots[1].textContent !== nextAudit) {
               foots[1].textContent = nextAudit;
               ovShimmer.pulse(cards[3], 1150);

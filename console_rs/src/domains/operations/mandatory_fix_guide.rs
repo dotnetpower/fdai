@@ -56,6 +56,8 @@ const ENTRA_CENTER: Bilingual = (
     "Microsoft Entra 관리 센터에서 열기",
 );
 
+const ENTRA_CENTER_HREF: &str = "https://entra.microsoft.com/";
+
 const fn guide(code: &'static str, title: Bilingual, fix: Fix) -> CauseGuide {
     CauseGuide { code, title, fix }
 }
@@ -400,6 +402,7 @@ pub(super) fn describe(code: &str, advisory: &Value, first_control: Option<&str>
             "kind": "instruction",
             "label_en": place.0,
             "label_ko": place.1,
+            "href": if place == ENTRA_CENTER { ENTRA_CENTER_HREF } else { "" },
             "copy_en": copy,
             "copy_ko": copy,
         }),

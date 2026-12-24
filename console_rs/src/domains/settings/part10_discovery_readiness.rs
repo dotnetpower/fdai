@@ -72,7 +72,7 @@ fn classify_campaign_status(entry: Option<&Value>, sub_reason_match: Option<&str
     }
     match status.as_str() {
         "healthy" | "ok" | "ready" if coverage != "partial" => ("ready", None),
-        "partial" | "partial_degraded" => (
+        "healthy" | "ok" | "ready" | "partial" | "partial_degraded" => (
             "partial",
             reason_codes
                 .first()
@@ -109,7 +109,8 @@ pub(super) fn build_discovery_readiness_matrix(
 ) -> Value {
     let inv = kv_entries.get("observation-campaign:source:inventory");
     let activity = kv_entries.get("observation-campaign:source:activity-log");
-    let log_analytics = kv_entries.get("observation-campaign:source:log-analytics");
+    // `azure_log_observer` records the Log Analytics outcome under the `logs` source id.
+    let log_analytics = kv_entries.get("observation-campaign:source:logs");
     let metrics = kv_entries.get("observation-campaign:source:metrics");
     let cost = kv_entries.get("observation-campaign:source:cost");
 
@@ -136,8 +137,10 @@ pub(super) fn build_discovery_readiness_matrix(
                 private_aks_clusters.len()
             )),
         )
-    } else if inv.is_some() {
-        ("ready", None)
+    } else if inv_st == "ready" {
+        // The inventory proves that no private AKS cluster exists. No collector records whether the
+        // Graph permissions are granted, so this domain is never reported as ready.
+        ("partial", Some(String::from("graph_permission_not_checked")))
     } else {
         ("not_configured", Some(String::from("entra_or_aks_not_measured")))
     };
@@ -253,6 +256,8 @@ pub(super) fn build_discovery_readiness_matrix(
         "partial"
     } else if ready_cnt == domains.len() {
         "ready"
+    } else if ready_cnt > 0 {
+        "partial"
     } else {
         "not_configured"
     };
@@ -439,5 +444,35 @@ mod tests {
             .map_or(&[][..], Vec::as_slice);
         assert_eq!(aks_list.len(), 1);
         assert_eq!(aks_list[0]["recommendedConnector"], json!("fdai-aks-observer"));
+    }
+
+    #[test]
+    fn readiness_reads_the_log_collector_and_never_claims_an_unchecked_graph_permission() {
+        let healthy = json!({ "status": "healthy", "coverage": "ready" });
+        let kv: BTreeMap<String, Value> = ["inventory", "activity-log", "logs", "metrics", "cost"]
+            .into_iter()
+            .map(|id| (format!("observation-campaign:source:{id}"), healthy.clone()))
+            .collect();
+        let matrix = build_discovery_readiness_matrix(&kv, &[], 0);
+        let find = |id: &str| -> Value {
+            matrix["domains"]
+                .as_array()
+                .and_then(|domains| domains.iter().find(|d| d["domain"] == id).cloned())
+                .unwrap_or(Value::Null)
+        };
+        assert_eq!(find("log-analytics")["status"], json!("ready"));
+        assert_eq!(find("entra-aks")["status"], json!("partial"));
+        assert_eq!(find("entra-aks")["reasonCode"], json!("graph_permission_not_checked"));
+        assert_eq!(matrix["summary"]["ready"], json!(8));
+        assert_eq!(matrix["overallStatus"], json!("partial"));
+
+        let empty = build_discovery_readiness_matrix(&BTreeMap::new(), &[], 0);
+        assert_eq!(empty["overallStatus"], json!("not_configured"));
+    }
+
+    #[test]
+    fn healthy_collector_with_partial_coverage_is_partial_not_unmeasured() {
+        let entry = json!({ "status": "healthy", "coverage": "partial" });
+        assert_eq!(classify_campaign_status(Some(&entry), None).0, "partial");
     }
 }

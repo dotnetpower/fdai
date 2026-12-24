@@ -312,8 +312,8 @@ pub(super) async fn chat_stream_relays_upstream_and_local_session_header() -> Re
                         "request_id": "req-live-1",
                         "status": "answered",
                         "answer": "Verified live operator-service reply for prod-aks-02.",
-                        "model": "rust-axum-runtime",
-                        "source": "server-clock",
+                        "model": "stub-model",
+                        "source": "azure-openai-keyless",
                         "verification": {
                             "status": "verified",
                             "authority": "server-clock",
@@ -356,6 +356,9 @@ pub(super) async fn chat_stream_relays_upstream_and_local_session_header() -> Re
         serde_json::from_str(&read_body_text(h_resp).await?).map_err(|e| e.to_string())?;
     assert_eq!(h_val["measurement_state"], "measured");
     assert_eq!(h_val["source"], "operator-service");
+    // The stub reports `available: true` without a model binding.
+    assert_eq!(h_val["model_connected"], false);
+    assert_eq!(h_val["data"]["available"], false);
 
     // 2. Stream relay + x-fdai-local-session header forwarding
     let s_req = HttpRequest::builder()

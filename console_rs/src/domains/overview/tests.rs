@@ -688,6 +688,12 @@ fn overview_repo_resource_filter_sql_guards_injection_and_escapes_wildcards() {
     };
     assert_eq!(overview_repo::build_resource_where_sql(&empty), "");
 
+    let default_order = overview_repo::resource_order_sql(None, false);
+    assert!(default_order.contains("updated_at DESC"));
+    assert_eq!(overview_repo::resource_order_sql(Some("id; DROP TABLE x"), true), default_order);
+    let by_name = overview_repo::resource_order_sql(Some("name"), true);
+    assert!(by_name.contains("->>'name'") && by_name.ends_with("DESC, id ASC"));
+
     let malicious = overview_repo::ResourceFilter {
         subscription: "sub'; DROP TABLE audit_log; --",
         resource_group: None,
@@ -809,11 +815,21 @@ fn overview_repo_effective_resource_state_stateless_and_failed_stopped_filters()
 
     let uncollected_filter = overview_repo::ResourceFilter {
         status: "uncollected",
-        ..failed_filter
+        ..failed_filter.clone()
     };
     let uncollected_sql = overview_repo::build_resource_where_sql(&uncollected_filter);
     assert!(uncollected_sql.contains("authorization.role-assignment"));
     assert!(uncollected_sql.contains("AND NOT"));
+
+    // A type that never reports a state is listed on its own, not under the healthy filter.
+    let by_status = |status| {
+        overview_repo::build_resource_where_sql(&overview_repo::ResourceFilter {
+            status,
+            ..failed_filter.clone()
+        })
+    };
+    assert!(by_status("stateless").contains("authorization.role-assignment"));
+    assert!(!by_status("live").contains("authorization.role-assignment"));
 
     assert_eq!(
         overview_repo::classify_resource_status("Resource", "postgresql-server", "Stopped"),

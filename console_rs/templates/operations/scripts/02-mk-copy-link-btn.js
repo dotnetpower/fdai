@@ -572,14 +572,18 @@
           const lv = isFutureCell ? 0 : computeGhLevel(total, maxTotal);
           const slotRangeTxt = `${fmtDayDow(slotMs)} ${fmtClock(slotMs)}–${fmtClock(slotMs + stepMs)}`;
           const nowPrefix = isNowCell ? "[현재 구간] " : "";
+          // Lite has no approval flow, so its counts do not name one.
+          const splitTxt = isLiteOpsMode() && !hil
+            ? `자동 점검 ${auto} · 차단 ${deny}`
+            : `자동 점검 ${auto} · 승인 ${hil} · 차단 ${deny}`;
           const label = isFutureCell
             ? `${slotRangeTxt} (${tzLabel}) · 예정 구간`
-            : `${nowPrefix}${slotRangeTxt} (${tzLabel}) · 총 ${total.toLocaleString()}건 (자동 점검 ${auto} · 승인 ${hil} · 차단 ${deny})`;
+            : `${nowPrefix}${slotRangeTxt} (${tzLabel}) · 총 ${total.toLocaleString()}건 (${splitTxt})`;
           const utTitle = `${nowPrefix}${slotRangeTxt} (${tzLabel})`;
           const utVal = isFutureCell ? "예정 구간" : `총 ${total.toLocaleString()}건`;
           const utMeta = isFutureCell
             ? "아직 도달하지 않은 시간대입니다."
-            : `자동 점검 ${auto} · 승인 ${hil} · 차단 ${deny}${peakTarget && peakTarget !== "-" ? ` · ${peakTarget}` : ""}`;
+            : `${splitTxt}${peakTarget && peakTarget !== "-" ? ` · ${peakTarget}` : ""}`;
           const utTone = isFutureCell ? "neutral" : (deny > 0 ? "sec" : (hil > 0 ? "human" : (total > 0 || isNowCell ? "live" : "neutral")));
 
           if (!isFutureCell && (!bestReadout || total > bestReadout.total)) {
@@ -622,7 +626,9 @@
         hmKpiEl.replaceChildren(
           mkHmKpi(usingLastActiveDay ? "마지막 활동일" : (range === "day" ? "최근 24시간" : "최근 7일 활동"), `${sumTotal.toLocaleString()}건`, `활성 ${activeCells}구간`),
           mkHmKpi("자동 점검", `${autoTotal.toLocaleString()}건`, "수집·정기 정책 점검"),
-          mkHmKpi("승인 · 차단", `${sumHil.toLocaleString()} / ${sumDeny.toLocaleString()}`, "기간 내 승인 요청·차단"),
+          isLiteOpsMode() && !sumHil
+            ? mkHmKpi("정책 차단", `${sumDeny.toLocaleString()}건`, "기간 내 정책 차단")
+            : mkHmKpi("승인 · 차단", `${sumHil.toLocaleString()} / ${sumDeny.toLocaleString()}`, "기간 내 승인 요청·차단"),
           mkHmKpi("최대 집중 구간", bestReadout && bestReadout.total > 0 ? `${bestReadout.total.toLocaleString()}건` : "0건", bestReadout && bestReadout.total > 0 ? (bestReadout.slotShort || "-") : "최근 활동 없음")
         );
       }
@@ -870,6 +876,9 @@
                 click: () => {
                   liveFilter = "all";
                   liveHealthFilter = "all";
+                  liveTileQuery = "";
+                  const tileSearch = document.getElementById("liveTileSearchInput");
+                  if (tileSearch) tileSearch.value = "";
                   currentSub = "all";
                   const subSel = document.getElementById("opsSubFilter");
                   if (subSel) subSel.value = "all";
@@ -1073,6 +1082,16 @@
     document.getElementById("liveFocusModeBtn")?.addEventListener("click", (ev) => {
       opsToggleFocusMode(ev.currentTarget);
     });
+    // Focus mode can also end from the shell (Esc), which emits no event.
+    const focusRoot = document.getElementById("fdaiShellRoot");
+    if (focusRoot && typeof MutationObserver === "function") {
+      new MutationObserver(() => {
+        const on = focusRoot.getAttribute("data-focus-mode") === "1";
+        const focusBtn = document.getElementById("liveFocusModeBtn");
+        focusBtn?.classList.toggle("is-active", on);
+        focusBtn?.setAttribute("aria-pressed", String(on));
+      }).observe(focusRoot, { attributes: true, attributeFilter: ["data-focus-mode"] });
+    }
     const savedLiveView = loadOpsViewPref("liveTileView", "flow");
     if (savedLiveView === "queue") {
       document.getElementById("liveTileWall")?.setAttribute("data-view", "queue");

@@ -706,7 +706,7 @@ pub(super) async fn api_chat_stream(
                 let active_inc_line = ev
                     .incidents
                     .iter()
-                    .find(|i| i.state.eq_ignore_ascii_case("in_progress"))
+                    .find(|i| crate::repos::chat::is_open_incident_state(&i.state))
                     .or_else(|| ev.incidents.first())
                     .map(|i| {
                         if i.target_resource.is_empty() {

@@ -48,7 +48,7 @@
       pendingDtab: "",
       streamEs: null,
       selectedPreset: "recommended",
-      selectedSessionCap: 6000,
+      selectedSessionCap: 0,
       selectedMaxMentions: 4,
       policyDirty: false,
       detailReqSeq: 0,

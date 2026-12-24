@@ -623,6 +623,36 @@ pub async fn fetch_security_with_root(db: &DbHandle, workspace_root: &std::path:
     })
 }
 
+/// First non-empty top-level text field of a stored record.
+fn first_text(record: &Value, keys: &[&str]) -> String {
+    keys.iter()
+        .map(|key| str_field(record, &[key]))
+        .find(|text| !text.trim().is_empty())
+        .unwrap_or_default()
+}
+
+/// Console row of a stored `runtime:operational-alert:*` record. The dispatcher stores the alert title
+/// as `vector`.
+fn operational_alert_item(kv_key: &str, record: &Value, state: &str, updated_at: &str) -> Value {
+    let alert_id = first_text(record, &["alert_id"]);
+    let key_id = kv_key
+        .strip_prefix("runtime:operational-alert:")
+        .unwrap_or("");
+    json!({
+        "alert_id": if alert_id.is_empty() { key_id } else { &alert_id },
+        "category": str_field(record, &["category"]),
+        "severity": str_field(record, &["severity"]),
+        "state": state,
+        "title": first_text(record, &["vector", "title"]),
+        "observation": str_field(record, &["observation"]),
+        "resource": first_text(record, &["resource", "resource_ref"]),
+        "source": first_text(record, &["source_table", "surface"]),
+        "acknowledged_by": str_field(record, &["acknowledged_by"]),
+        "detected_at": str_field(record, &["detected_at"]),
+        "updated_at": updated_at
+    })
+}
+
 pub async fn fetch_alert_quality(db: &DbHandle) -> Value {
     let aq_sql = "SELECT key, value::text, \
                   to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
@@ -635,7 +665,7 @@ pub async fn fetch_alert_quality(db: &DbHandle) -> Value {
     let op_alert_sql = "SELECT key, value::text, \
                         to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                         FROM state_kv WHERE key LIKE 'runtime:operational-alert:%' \
-                        ORDER BY updated_at DESC LIMIT 60";
+                        ORDER BY updated_at DESC LIMIT 500";
     let scope_sql = "SELECT value::text FROM state_kv WHERE key = 'operator-projection:operations:scope.effective' LIMIT 1";
     let (Ok(aq), Ok(find), op_alerts_res, scope_res) = tokio::join!(
         db.query_single_readonly(aq_sql),
@@ -677,18 +707,21 @@ pub async fn fetch_alert_quality(db: &DbHandle) -> Value {
         }
     }
 
+    let subscriptions = readable_refs::subscriptions_by_scope_hash(&effective_scope);
     let findings: Vec<Value> = find
         .rows
         .iter()
         .map(|r| {
             let v = parse_json_cell(r, 1);
+            let resource_ref = str_field(&v, &["resource_ref"]);
             json!({
+                "subscription": readable_refs::subscription_of_resource(&resource_ref, &subscriptions),
                 "finding_id": str_field(&v, &["finding_id"]),
                 "signal": str_field(&v, &["signal"]),
                 "severity": str_field(&v, &["severity"]),
                 "status": str_field(&v, &["status"]),
                 "observation": str_field(&v, &["observation"]),
-                "resource_ref": str_field(&v, &["resource_ref"]),
+                "resource_ref": resource_ref,
                 "updated_at": cell_str(r, 2)
             })
         })
@@ -697,7 +730,7 @@ pub async fn fetch_alert_quality(db: &DbHandle) -> Value {
     let mut open_alerts: usize = 0;
     let mut acked_alerts: usize = 0;
     let mut resolved_alerts: usize = 0;
-    let operational_alerts: Vec<Value> = op_alerts_res
+    let mut operational_alerts: Vec<Value> = op_alerts_res
         .ok()
         .map(|qr| {
             qr.rows
@@ -715,28 +748,12 @@ pub async fn fetch_alert_quality(db: &DbHandle) -> Value {
                         "resolved" => resolved_alerts += 1,
                         _ => open_alerts += 1,
                     }
-                    let alert_id = str_field(&v, &["alert_id"]);
-                    let key_id = cell_str(r, 0)
-                        .strip_prefix("runtime:operational-alert:")
-                        .unwrap_or("")
-                        .to_string();
-                    json!({
-                        "alert_id": if alert_id.is_empty() { key_id } else { alert_id },
-                        "category": str_field(&v, &["category"]),
-                        "severity": str_field(&v, &["severity"]),
-                        "state": norm_st,
-                        "title": str_field(&v, &["vector", "title"]),
-                        "observation": str_field(&v, &["observation"]),
-                        "resource": str_field(&v, &["resource", "resource_ref"]),
-                        "source": str_field(&v, &["source_table", "surface"]),
-                        "acknowledged_by": str_field(&v, &["acknowledged_by"]),
-                        "detected_at": str_field(&v, &["detected_at"]),
-                        "updated_at": cell_str(r, 2)
-                    })
+                    operational_alert_item(&cell_str(r, 0), &v, &norm_st, &cell_str(r, 2))
                 })
                 .collect()
         })
         .unwrap_or_default();
+    readable_refs::name_azure_policies(db, &mut operational_alerts).await;
     let total_op_alerts = open_alerts + acked_alerts + resolved_alerts;
     let handled_op_alerts = acked_alerts + resolved_alerts;
     let ack_rate_pct = if total_op_alerts > 0 {
@@ -1690,4 +1707,32 @@ pub async fn fetch_onboarding(db: &DbHandle) -> Value {
         "stewardship": stewardship,
         "startup_readiness": readiness
     })
+}
+
+#[cfg(test)]
+mod operational_alert_tests {
+    use super::*;
+
+    #[test]
+    fn alert_row_carries_the_stored_title_resource_and_time() {
+        let record = json!({
+            "alert_id": "a1", "category": "unauthorized_change", "severity": "high",
+            "vector": "Unauthorized change on app-1", "observation": "update on scope-1/app/app-1",
+            "resource": "scope-1/app/app-1", "resource_ref": "scope-1/app/app-1",
+            "source_table": "azure_inventory_observer", "detected_at": "2026-12-24T01:00:00Z"
+        });
+        let row = operational_alert_item(
+            "runtime:operational-alert:a1",
+            &record,
+            "open",
+            "2026-12-24T01:01:00Z",
+        );
+        assert_eq!(row["title"], "Unauthorized change on app-1");
+        assert_eq!(row["resource"], "scope-1/app/app-1");
+        assert_eq!(row["source"], "azure_inventory_observer");
+        assert_eq!(row["detected_at"], "2026-12-24T01:00:00Z");
+        let bare = operational_alert_item("runtime:operational-alert:k9", &json!({}), "open", "");
+        assert_eq!(bare["alert_id"], "k9");
+        assert_eq!(bare["title"], "");
+    }
 }

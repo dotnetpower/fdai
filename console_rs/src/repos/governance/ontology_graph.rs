@@ -1675,6 +1675,27 @@ pub(crate) fn humanize_rule_title_ko(
     let combined = format!("{low_title} {}", id_clean.to_ascii_lowercase());
     let res_ko = humanize_doc_resource_ko(resource_type);
 
+    // Name a required tag by the tag itself. "cost center" would otherwise read as a cost rule and
+    // "lock" would claim a resource lock the rule does not check.
+    let words: Vec<&str> = combined
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .collect();
+    let has_word = |list: &[&str]| words.iter().any(|w| list.contains(w));
+    if has_word(&["tag", "tags"]) {
+        let tag_ko = if combined.contains("cost center") || combined.contains("cost_center") {
+            Some("비용 센터")
+        } else if has_word(&["owner"]) {
+            Some("소유자")
+        } else if has_word(&["environment", "env"]) {
+            Some("환경")
+        } else {
+            None
+        };
+        if let Some(tag_ko) = tag_ko {
+            return format!("{res_ko} {tag_ko} 태그 필수");
+        }
+    }
+
     if combined.contains("privileged") && combined.contains("subscription") {
         return format!("{res_ko} 구독 범위 특권 역할 할당 제한");
     }
@@ -1804,8 +1825,11 @@ pub(crate) fn humanize_rule_title_ko(
     {
         return format!("{res_ko} 컨테이너 · Kubernetes 런타임 보안 기준");
     }
-    if combined.contains("tag") || combined.contains("naming") || combined.contains("lock") {
-        return format!("{res_ko} 거버넌스 태그 · 리소스 잠금 정책");
+    if has_word(&["tag", "tags"]) || combined.contains("naming") {
+        return format!("{res_ko} 거버넌스 태그 · 명명 규칙");
+    }
+    if has_word(&["lock", "locks"]) {
+        return format!("{res_ko} 리소스 잠금 정책");
     }
 
     if combined.contains("outside of the allowlist") || combined.contains("allowlist") {
@@ -1906,4 +1930,33 @@ pub(super) struct DbRuleMeta {
     pub(super) trigger_signals: String,
     pub(super) source_url: String,
     pub(super) params: Value,
+}
+
+#[cfg(test)]
+mod doc_title_tests {
+    use super::humanize_rule_title_ko as title;
+
+    #[test]
+    fn a_required_tag_is_named_by_the_tag_and_never_as_a_lock() {
+        for (rule, raw, want) in [
+            (
+                "resource-group.cost-center-tag.required",
+                "",
+                "비용 센터 태그 필수",
+            ),
+            ("resource-group.owner-tag.required", "", "소유자 태그 필수"),
+            (
+                "resource-group.environment-tag.required",
+                "",
+                "환경 태그 필수",
+            ),
+        ] {
+            let got = title(raw, rule, "resource-group");
+            assert!(got.ends_with(want), "{rule}: {got}");
+        }
+        let lock = title("", "resource-group.delete-lock.required", "resource-group");
+        assert!(lock.contains("잠금") && !lock.contains("태그"), "{lock}");
+        let block = title("", "resource-group.block-legacy-names", "resource-group");
+        assert!(!block.contains("잠금"), "{block}");
+    }
 }

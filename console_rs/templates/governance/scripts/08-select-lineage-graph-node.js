@@ -740,6 +740,8 @@
             window.__govScopePage = 1;
           }
           const scopePageSize = Number(window.__govScopePageSize || 25);
+          const scopeAllBtn = document.getElementById("scopeToggleAllBtn");
+          if (scopeAllBtn) scopeAllBtn.hidden = filteredRgs.length <= 25 && scopeAllBtn.getAttribute("aria-expanded") !== "true";
           const scopeTotalPages = Math.max(1, Math.ceil(filteredRgs.length / scopePageSize));
           const scopePage = Math.max(1, Math.min(scopeTotalPages, Number(window.__govScopePage || 1)));
           window.__govScopePage = scopePage;
@@ -780,7 +782,12 @@
               }
               td1.appendChild(wrap);
               tr.appendChild(td1);
-              tr.appendChild(mkEl("td", { className: "cell-muted" }, `관측 리소스 ${Number(rg.resource_count || 0).toLocaleString("ko-KR")}건`));
+              const envNames = Array.isArray(rg.environments) ? rg.environments : [];
+              tr.appendChild(mkEl(
+                "td",
+                { className: "cell-muted" },
+                `${envNames.length ? envNames.join(", ") : (isGovEnglishLocale() ? "No environment tag" : "환경 태그 없음")} · ${isGovEnglishLocale() ? "resources" : "리소스"} ${Number(rg.resource_count || 0).toLocaleString("ko-KR")}`
+              ));
               const td3 = mkEl("td");
               td3.appendChild(mkStatusInline("live", "허용"));
               tr.appendChild(td3);
@@ -901,8 +908,8 @@
             const expanded = btn.getAttribute("aria-expanded") !== "true";
             btn.setAttribute("aria-expanded", String(expanded));
             btn.textContent = expanded ? "전체 접기" : "전체 펼치기";
-            panel.querySelectorAll("details").forEach((d) => { d.open = expanded; });
-            window.__govScopeLimit = expanded ? 500 : 12;
+            window.__govScopePageSize = expanded ? 500 : 25;
+            window.__govScopePage = 1;
             window.__govRenderScopeRows?.();
             govPushActivity({ domain: "governance", panel: "scope", action: expanded ? "expand_all" : "collapse_all" });
           });

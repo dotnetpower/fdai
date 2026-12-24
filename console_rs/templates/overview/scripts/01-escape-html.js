@@ -217,7 +217,9 @@
           return /sregym|cybergym|benchmark|sandbox|\blab\b/.test(hay);
         }
         if (low === "prod" || low === "production") {
-          return !/sregym|cybergym|benchmark|sandbox/.test(hay);
+          // Same rule as the server: production needs a mark of its own.
+          return /(^|[^a-z])(prod|prd|production)([^a-z]|$)/.test(hay)
+            && !/sregym|cybergym|benchmark|sandbox/.test(hay);
         }
         return hay.includes(low);
       }
@@ -478,7 +480,27 @@
       const resBandLimitState = new Map();
       const RES_BAND_INITIAL_LIMIT = 12;
 
+      // <ov-resource-category>
+      const OV_CATEGORY_ALIAS = {
+        compute: "vm", vmss: "vm", "virtual-machine": "vm", virtualmachine: "vm",
+        kubernetes: "aks", k8s: "aks", monitor: "telemetry",
+        "ai-agent": "agent", "workload-agent": "agent", "llm-agent": "agent",
+        "self-hosted-llm": "agent", "self-hosted-llm-endpoint": "agent",
+      };
+      const OV_CATEGORY_KEYS = ["agent", "vm", "aks", "db", "network", "security", "storage", "telemetry", "other"];
+      /* The server puts every resource in exactly one category. Trust it, so the list holds the same
+         resources as the chip count. Any other value names a concrete resource type. */
+      function ovMatchesResourceCategory(r, want) {
+        const low = String(want || "all").trim().toLowerCase();
+        if (!low || low === "all") return true;
+        const key = OV_CATEGORY_ALIAS[low] || low;
+        if (OV_CATEGORY_KEYS.includes(key)) return String(r.category || "").toLowerCase() === key;
+        return `${r.type || ""} ${r.resource_type || ""} ${r.provider_type || ""}`.toLowerCase().includes(low);
+      }
+      // </ov-resource-category>
+
       const liveResState = {
+        linkedItem: null,
         active: false,
         items: [],
         totalCount: 0,
@@ -487,6 +509,7 @@
         lastObservedAt: null,
         limit: 50,
         offset: 0,
+        sort: null,
         statusCounts: null,
         facets: null,
         serverQuery: "",
@@ -517,18 +540,7 @@
               if (rRg !== rgWant && !String(r.id || "").toLowerCase().includes(rgWant)) return false;
             }
             if (resState.type && resState.type !== "all") {
-              const rCat = String(r.category || r.resource_type || "").toLowerCase();
-              const rType = `${r.type || ""} ${r.resource_type || ""}`.toLowerCase();
-              const wantType = String(resState.type).toLowerCase();
-              if (wantType === "vm" || wantType === "compute") {
-                if (rCat !== "vm" && !rType.includes("virtualmachine") && !rType.includes("virtual-machine") && !rType.includes("compute.vm")) return false;
-              } else if (wantType === "aks" || wantType === "kubernetes" || wantType === "k8s") {
-                if (rCat !== "aks" && !rType.includes("aks") && !rType.includes("kubernetes") && !rType.includes("managedcluster") && !rType.includes("container")) return false;
-              } else if (wantType === "agent" || wantType === "ai-agent" || wantType === "self-hosted-llm" || wantType === "self-hosted-llm-endpoint") {
-                if (rCat !== "agent" && !r.is_ai_agent && !r.agent_profile && !r.self_hosted_llm_profile && !rType.includes("agent") && !rType.includes("self-hosted-llm")) return false;
-              } else if (rCat !== wantType && !rType.includes(wantType)) {
-                return false;
-              }
+              if (!ovMatchesResourceCategory(r, resState.type)) return false;
             }
             if (!serverMatchedEnv && !matchesResourceEnvLocal(r, envWant)) return false;
             if (q && !serverMatchedQ && !matchesResourceQueryLocal(r, q)) return false;
@@ -657,6 +669,51 @@
         return ovHumanize.clean(String(raw).replace(/\b(?:compute|network|authorization|observability|workflow)\.[a-z0-9._-]+\b/gi, (m) => ovHumanize.resourceType(m)));
       }
 
+      // <ov-agent-profile>
+      const OV_AGENT_CONFIDENCE = {
+        confirmed: ["확정", "Confirmed"], high: ["높음", "High"],
+        suspected: ["의심", "Suspected"], abstain: ["판정 보류", "Undecided"],
+      };
+      const OV_AGENT_ROLLOUT = {
+        shadow: ["관찰 단계", "Observe only"], promoted: ["운영 적용", "Applied"],
+        overridden_false_positive: ["오탐으로 제외", "Excluded as false positive"],
+        approved_internal_endpoint: ["승인된 내부 엔드포인트", "Approved internal endpoint"],
+      };
+      function ovAgentConfidenceLabel(raw, isEn) {
+        const hit = OV_AGENT_CONFIDENCE[String(raw || "abstain").toLowerCase()];
+        return hit ? hit[isEn ? 1 : 0] : String(raw);
+      }
+      function ovAgentRolloutLabel(raw, isEn) {
+        const hit = OV_AGENT_ROLLOUT[String(raw || "shadow").toLowerCase()];
+        return hit ? hit[isEn ? 1 : 0] : String(raw);
+      }
+      /* Calls and loops come from Log Analytics. Without that telemetry the profile stores 0, which
+         means nobody measured it, not that the agent was idle. */
+      function ovAgentBehaviorMeasured(ap) {
+        const calls = ap && ap.behavior && typeof ap.behavior === "object" ? ap.behavior.call_count : undefined;
+        if (typeof calls !== "number") return false;
+        if (calls > 0) return true;
+        const gaps = Array.isArray(ap.blind_spots) ? ap.blind_spots.map(String) : [];
+        return !gaps.some((g) => g === "inventory_only_awaiting_log_analytics_delta"
+          || g === "stale_telemetry_delta_expired" || g === "unobserved_surface:app_dependencies");
+      }
+      function ovAgentBehaviorText(ap, isEn) {
+        if (!ovAgentBehaviorMeasured(ap)) return isEn ? "Not measured (no call telemetry)" : "미측정 (호출 기록 미수집)";
+        const beh = ap.behavior;
+        const calls = beh.call_count.toLocaleString();
+        const loop = typeof beh.max_loop_depth === "number" ? beh.max_loop_depth : null;
+        const saw = beh.sawtooth_detected ? (isEn ? " · sawtooth detected" : " · 톱니파 감지") : "";
+        return isEn
+          ? `${calls} calls · max loop ${loop === null ? "not measured" : loop}${saw}`
+          : `${calls}호출 · 최대 루프 ${loop === null ? "미측정" : `${loop}회`}${saw}`;
+      }
+      function ovAgentNoFindingText(ap, isEn) {
+        const undecided = String((ap && ap.confidence) || "abstain").toLowerCase() === "abstain";
+        if (undecided || !ovAgentBehaviorMeasured(ap)) return isEn ? "Not assessed" : "미판정";
+        return isEn ? "No active findings (observed)" : "이상 없음 (관측 유지)";
+      }
+      // </ov-agent-profile>
+
       function updateResourceInspector(item, syncUrl) {
         if (!item) {
           if (isLiveModeActive()) clearResourceInspector();
@@ -724,13 +781,11 @@
           const isEn = String((document.documentElement && document.documentElement.lang) || "").toLowerCase().startsWith("en");
           if (ap) {
             agentPanel.hidden = false;
-            const conf = String(ap.confidence || "abstain").toUpperCase();
             const scoreVal = typeof ap.score === "number" ? ` (${ap.score})` : "";
-            const modeVal = String(ap.rollout_mode || "shadow");
             const gpHead = gp
               ? ` | GPU: ${String(gp.serving_engine || "unknown")} (${String(gp.provider_sku || "-")})`
               : "";
-            set("ovInspAgentConfidence", `${conf}${scoreVal} · ${modeVal}${gpHead}`);
+            set("ovInspAgentConfidence", `${ovAgentConfidenceLabel(ap.confidence, isEn)}${scoreVal} · ${ovAgentRolloutLabel(ap.rollout_mode, isEn)}${gpHead}`);
             const eps = Array.isArray(ap.target_endpoints) ? ap.target_endpoints : [];
             const epText = eps.length > 0
               ? eps.slice(0, 3).map((e) => {
@@ -747,10 +802,6 @@
               ? ` | GPU Open-Weight (port ${(Array.isArray(gp.exposed_ports) ? gp.exposed_ports.join(", ") : "-") || "-"})`
               : "";
             set("ovInspAgentEndpoints", `${epText}${gpEpTail}`);
-            const beh = ap.behavior && typeof ap.behavior === "object" ? ap.behavior : {};
-            const calls = typeof beh.call_count === "number" ? beh.call_count.toLocaleString() : "0";
-            const maxLoop = typeof beh.max_loop_depth === "number" ? beh.max_loop_depth : 0;
-            const saw = beh.sawtooth_detected ? (isEn ? " · sawtooth detected" : " · 톱니파 감지") : "";
             const gpBehTail = gp
               ? (isEn
                   ? ` | ${typeof gp.dependent_agent_count === "number" ? gp.dependent_agent_count : 0} dep agents`
@@ -758,9 +809,7 @@
               : "";
             set(
               "ovInspAgentBehavior",
-              (isEn
-                ? `${calls} calls · max loop ${maxLoop}${saw}`
-                : `${calls}호출 · 최대 루프 ${maxLoop}회${saw}`) + gpBehTail
+              ovAgentBehaviorText(ap, isEn) + gpBehTail
             );
             const fnds = [
               ...(Array.isArray(ap.findings) ? ap.findings : []),
@@ -768,7 +817,7 @@
             ];
             const govText = fnds.length > 0
               ? fnds.slice(0, 4).map((f) => String((f && f.code) || "")).filter(Boolean).join(", ")
-              : (isEn ? "No active findings (observed)" : "이상 없음 (관측 유지)");
+              : ovAgentNoFindingText(ap, isEn);
             set("ovInspAgentGovernance", govText);
           } else if (gp) {
             agentPanel.hidden = false;
@@ -780,13 +829,16 @@
             const models = Array.isArray(gp.model_hints) && gp.model_hints.length > 0 ? ` · ${gp.model_hints.slice(0, 3).join(", ")}` : "";
             set("ovInspAgentEndpoints", `GPU Open-Weight (port ${ports || "-"})${models}`);
             const depAgents = typeof gp.dependent_agent_count === "number" ? gp.dependent_agent_count : 0;
-            const calls = typeof gp.call_count_24h === "number" ? gp.call_count_24h.toLocaleString() : "0";
+            const gpCalls = typeof gp.call_count_24h === "number" && gp.call_count_24h > 0;
+            const calls = gpCalls
+              ? (isEn ? `${gp.call_count_24h.toLocaleString()} calls` : `${gp.call_count_24h.toLocaleString()}호출`)
+              : (isEn ? "calls not measured" : "호출 미측정");
             const flags = [gp.is_spof ? "SPOF" : "", gp.is_idle_gpu ? (isEn ? "IDLE GPU" : "유휴 GPU") : ""].filter(Boolean).join(" · ");
             set(
               "ovInspAgentBehavior",
               isEn
-                ? `${depAgents} dependent agents · ${calls} calls${flags ? ` · ${flags}` : ""}`
-                : `연결 에이전트 ${depAgents}개 · ${calls}호출${flags ? ` · ${flags}` : ""}`
+                ? `${depAgents} dependent agents · ${calls}${flags ? ` · ${flags}` : ""}`
+                : `연결 에이전트 ${depAgents}개 · ${calls}${flags ? ` · ${flags}` : ""}`
             );
             const fnds = Array.isArray(gp.findings) ? gp.findings : [];
             const govText = fnds.length > 0
@@ -807,13 +859,15 @@
         }
         const actLink = document.getElementById("ovInspActionLink");
         if (actLink) {
-          const targetPanel = item.status === "sre" || item.status === "sec" ? "incidents" : "ontology";
-          actLink.setAttribute("href", item.id ? ovBuildItemUrl(targetPanel, item.id) : safeRouteHref(item.actionHref, "/operations/incidents"));
+          // The incident list is searched by resource name; a resource id is not an incident id.
+          actLink.setAttribute("href", item.name ? ovBuildItemUrl("incidents", "", { q: item.name }) : "/operations/incidents");
         }
         const drawerBtn = document.getElementById("ovInspOpenDrawerBtn");
         if (drawerBtn) {
           const targetPanel = item.status === "sre" || item.status === "sec" ? "incidents" : "ontology";
-          const dlHref = item.id ? ovBuildItemUrl(targetPanel, item.id) : "/governance/ontology";
+          const dlHref = targetPanel === "incidents"
+            ? ovBuildItemUrl("incidents", "", { q: item.name || item.id || "" })
+            : item.id ? ovBuildItemUrl("ontology", item.id) : "/governance/ontology";
           const noteClean = item.note ? String(item.note).replace(/\b(?:compute|network|authorization|observability|workflow)\.[a-z0-9._-]+\b/gi, (m) => ovHumanize.resourceType(m)) : "선택한 리소스의 6축 기록 상태입니다.";
           setDrawerAttrs(drawerBtn, {
             title: `${item.name || item.id}: ${typeKo || "운영 리소스"}`,
@@ -904,6 +958,15 @@
         });
       }
 
+      function ovResourceGroupTotal(name) {
+        const rgs = liveResState.facets && Array.isArray(liveResState.facets.resource_groups)
+          ? liveResState.facets.resource_groups
+          : [];
+        const low = String(name || "").toLowerCase();
+        const hit = rgs.find((g) => g && String(g.name || "").toLowerCase() === low);
+        return hit && typeof hit.count === "number" ? hit.count : null;
+      }
+
       function renderResourceViews(liveReason) {
         const isLive = isLiveModeActive();
         const isLiveMeasured = isLive && liveResState.active;
@@ -971,9 +1034,11 @@
         const lensBadge = document.getElementById("ovResLensBadge");
         setInlineStatus(lensBadge, "live", `표시 기준: ${LENS_NAMES[resState.lens] || "리소스 종합 상태"}`);
 
-        if (items.length && !items.some((r) => r.id === resState.selectedId)) {
+        const linked = liveResState.linkedItem;
+        const showsLinked = Boolean(isLive && linked && linked.id === resState.selectedId);
+        if (items.length && !showsLinked && !items.some((r) => r.id === resState.selectedId)) {
           updateResourceInspector(items[0]);
-        } else if (!items.length && isLive) {
+        } else if (!items.length && isLive && !showsLinked) {
           clearResourceInspector(liveReason || (isLiveMeasured ? "필터 조건과 일치하는 실측 리소스가 없습니다." : "실측 리소스 데이터를 조회 중이거나 수집기가 미측정 상태입니다."));
         }
 
@@ -1001,7 +1066,9 @@
           } else {
             const grouped = new Map();
             items.forEach((r) => {
-              const key = r.sub || r.rg || "default";
+              const rawKey = r.sub || r.rg || "default";
+              // Azure treats group names as case-insensitive, so differently cased names share one band.
+              const key = [...grouped.keys()].find((k) => k.toLowerCase() === String(rawKey).toLowerCase()) || rawKey;
               if (!grouped.has(key)) grouped.set(key, []);
               grouped.get(key).push(r);
             });
@@ -1018,8 +1085,8 @@
               visibleGroup.forEach((r) => {
                 const axisVal = humanizeResourceAxis(resState.lens, r);
                 const isSel = r.id === resState.selectedId;
-                const utTone = r.status === "sre" ? "sre" : r.status === "sec" ? "sec" : r.status === "delayed" ? "human" : (r.status === "uncollected" || r.status === "neutral") ? "auto" : "live";
-                const chip = createEl("button", `ov-res-chip${isSel ? " is-selected" : ""}${(r.status === "uncollected" || r.status === "neutral") ? " is-uncollected" : ""}`);
+                const utTone = r.status === "sre" ? "sre" : r.status === "sec" ? "sec" : r.status === "delayed" ? "human" : ["uncollected", "neutral", "stateless"].includes(r.status) ? "auto" : "live";
+                const chip = createEl("button", `ov-res-chip${isSel ? " is-selected" : ""}${["uncollected", "neutral", "stateless"].includes(r.status) ? " is-uncollected" : ""}`);
                 chip.type = "button";
                 chip.setAttribute("aria-pressed", isSel ? "true" : "false");
                 chip.setAttribute("data-res-select", r.id);
@@ -1053,13 +1120,13 @@
                 const isIssue = r.status === "sre" || r.status === "sec" || r.status === "delayed";
                 if (isIssue) {
                   const bdg = createEl("span", `cs-badge ${r.tone || "tone-sre"}`);
-                  setBadgeWithDot(bdg, `cs-badge ${r.tone || "tone-sre"}`, (r.statusLabel || "주의").split(" ")[0]);
+                  setBadgeWithDot(bdg, `cs-badge ${r.tone || "tone-sre"}`, (r.statusLabel || "주의").replace(/^상태 /, "").split(" ")[0]);
                   chip.appendChild(bdg);
                 } else {
                   const dotWrap = createEl("span", "ov-res-status-dot");
                   const dot = createEl("span", "cs-dot");
-                  dot.style.background = r.status === "live" ? "var(--sig-live)" : "var(--sig-auto)";
-                  dotWrap.append(dot, document.createTextNode((r.statusLabel || "정상").split(" ")[0]));
+                  dot.style.background = r.status === "live" && r.tone !== "tone-neutral" ? "var(--sig-live)" : "var(--sig-auto)";
+                  dotWrap.append(dot, document.createTextNode((r.statusLabel || "정상").replace(/^상태 /, "").split(" ")[0]));
                   chip.appendChild(dotWrap);
                 }
                 grid.appendChild(chip);
@@ -1129,7 +1196,11 @@
                 setBadgeWithDot(warnBdg, "cs-badge tone-sre", `주의·이상 ${issueCount}건`);
                 headRight.appendChild(warnBdg);
               }
-              headRight.appendChild(createEl("span", "ov-num-cell", `${group.length}개`));
+              const groupTotal = isLive ? ovResourceGroupTotal(sampleItem.rg || subKey) : null;
+              const partOfGroup = groupTotal !== null && groupTotal > group.length;
+              headRight.appendChild(createEl("span", "ov-num-cell", partOfGroup
+                ? `이 목록 ${group.length}개 · 그룹 전체 ${fmtNum(groupTotal)}개`
+                : `${group.length}개`));
               head.appendChild(headRight);
               band.appendChild(head);
 
@@ -1224,10 +1295,10 @@
               const pt = coords[i];
               if (!pt) return;
               const isSel = r.id === resState.selectedId;
-              const dotColor = r.status === "sre" ? "var(--sig-sre)" : r.status === "sec" ? "var(--sig-sec)" : r.status === "delayed" ? "var(--sig-human)" : (r.status === "uncollected" || r.status === "neutral") ? "var(--sig-auto)" : "var(--sig-live)";
-              const utTone = r.status === "sre" ? "sre" : r.status === "sec" ? "sec" : r.status === "delayed" ? "human" : (r.status === "uncollected" || r.status === "neutral") ? "auto" : "live";
+              const dotColor = r.status === "sre" ? "var(--sig-sre)" : r.status === "sec" ? "var(--sig-sec)" : r.status === "delayed" ? "var(--sig-human)" : ["uncollected", "neutral", "stateless"].includes(r.status) ? "var(--sig-auto)" : "var(--sig-live)";
+              const utTone = r.status === "sre" ? "sre" : r.status === "sec" ? "sec" : r.status === "delayed" ? "human" : ["uncollected", "neutral", "stateless"].includes(r.status) ? "auto" : "live";
               const axisVal = humanizeResourceAxis(resState.lens, r);
-              const tile = createEl("button", `ov-hex-tile${isSel ? " is-selected" : ""}${(r.status === "uncollected" || r.status === "neutral") ? " is-uncollected" : ""}`);
+              const tile = createEl("button", `ov-hex-tile${isSel ? " is-selected" : ""}${["uncollected", "neutral", "stateless"].includes(r.status) ? " is-uncollected" : ""}`);
               tile.type = "button";
               tile.style.left = `${Math.round(pt.x - minX)}px`;
               tile.style.top = `${Math.round(pt.y - minY)}px`;
@@ -1261,7 +1332,7 @@
               const dot = createEl("span", "cs-dot");
               dot.style.background = dotColor;
               stRow.appendChild(dot);
-              stRow.appendChild(createEl("span", "", (r.statusLabel || "관측").split(" ")[0]));
+              stRow.appendChild(createEl("span", "", (r.statusLabel || "관측").replace(/^상태 /, "").split(" ")[0]));
               tile.appendChild(stRow);
               stage.appendChild(tile);
             });
@@ -1293,10 +1364,18 @@
               const th = createEl("th", "", h);
               th.setAttribute("scope", "col");
               th.setAttribute("data-sort-key", key);
+              if (isLiveModeActive() && liveResState.sort?.key === key) th.setAttribute("aria-sort", liveResState.sort.dir);
               htr.appendChild(th);
             });
             thead.appendChild(htr);
             tbl.appendChild(thead);
+            // The table shows one page, so the server orders the whole list and returns the first page.
+            tbl.addEventListener("fdai:sort", (ev) => {
+              if (!isLiveModeActive()) return;
+              ev.preventDefault();
+              liveResState.sort = { key: ev.detail.key, dir: ev.detail.dir };
+              triggerLiveResourceRefresh(true);
+            });
 
             const tbody = document.createElement("tbody");
             orderedList.forEach((r) => {
@@ -1434,6 +1513,7 @@
         }
         if (typeof window.fdaiCloseFloatingDrawer === "function") {
           window.fdaiCloseFloatingDrawer(false);
+          handleResInspectorClosed();
         }
       });
 
@@ -1607,7 +1687,7 @@
         if (low === "stopped" || low === "disabled" || low === "deallocated" || low === "중지") {
           return "stopped";
         }
-        if (["live", "sre", "sec", "delayed", "stopped"].includes(low)) return low;
+        if (["live", "stateless", "sre", "sec", "delayed", "stopped"].includes(low)) return low;
         return "all";
       }
 

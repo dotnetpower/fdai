@@ -24,8 +24,11 @@ pub(super) async fn api_governance_rule_detail(
     } else {
         None
     };
-    let data =
+    let mut data =
         gov_repo::fetch_rule_detail_with_outcomes(&state.db, trimmed, live_outcomes.as_ref()).await;
+    if state.stencil.is_watermark_free_lite() {
+        gov_repo::apply_observe_only_modes(&mut data);
+    }
     let mstate = data
         .get("measurement_status")
         .and_then(Value::as_str)

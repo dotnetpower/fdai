@@ -195,7 +195,7 @@
       <div class="ag-filter-row">
         <span class="cs-status-inline"><span class="cs-dot" style="background:var(--sig-live)"></span>● 낮음~보통</span>
         <span class="cs-status-inline"><span class="cs-dot" style="background:var(--sig-sre)"></span>▲ 높음</span>
-        <span class="cs-status-inline"><span class="cs-dot" style="background:var(--sig-human)"></span>★ 승인 집중</span>
+        <span class="cs-status-inline"><span class="cs-dot" style="background:var(--sig-human)"></span>★ 가장 많음</span>
         <span class="cs-status-inline" style="color:var(--cs-text-soft)">· 0건(측정됨)</span>
         <span class="cs-status-inline" style="color:var(--cs-text-soft)">◌ 미수집(미측정)</span>
       </div>
@@ -443,10 +443,11 @@
                   <div class="delib-cadence-row delib-cadence-situational">
                     <label class="delib-switch-label"><input type="checkbox" id="delibCadSitEn" checked aria-label="상황 대응 토론 활성화"><strong>상황 대응 토론</strong></label>
                     <label class="delib-inline-num"><span>알림 미응답</span><input type="number" class="cs-input delib-num-input" id="delibCadSitWait" min="5" max="120" maxlength="3" value="15" aria-label="알림 미응답 대기 시간(분)"><span>분 경과 시</span></label>
-                    <label class="delib-inline-num"><span>쿨다운</span><input type="number" class="cs-input delib-num-input" id="delibCadSitCooldown" min="15" max="360" maxlength="3" value="60" aria-label="상황 대응 쿨다운(분)"><span>분</span></label>
+                    <label class="delib-inline-num"><span>같은 대상 재토론 간격</span><input type="number" class="cs-input delib-num-input" id="delibCadSitCooldown" min="15" max="360" maxlength="3" value="60" aria-label="같은 규칙·대상의 상황 대응 토론을 다시 여는 최소 간격(분)"><span>분</span></label>
                   </div>
                 </div>
                 <p class="delib-help-note">원칙: 알림 미응답(무응답)은 어떠한 실행 권한도 부여하지 않습니다. 상황 대응 토론은 원인·영향·복구 초안을 준비해 운영자 응답 즉시 판단할 수 있게 돕는 읽기 전용 활동입니다.</p>
+                <p class="delib-help-note">재토론 간격은 규칙과 대상 단위로 적용됩니다. 대상이 다르면 같은 제목의 토론이 이 간격 안에도 다시 열릴 수 있습니다.</p>
               </div>
 
               <div class="delib-policy-section">
@@ -510,11 +511,11 @@
               <div class="delib-custom-inputs">
                 <label class="delib-inline-field">
                   <span>일간 한도 (토큰)</span>
-                  <input type="number" class="cs-input" id="delibDailyLimitInput" min="4000" max="30000000" step="1000" maxlength="8" value="18000" aria-label="일간 토큰 한도">
+                  <input type="number" class="cs-input" id="delibDailyLimitInput" min="4000" max="30000000" step="1000" maxlength="8" value="" aria-label="일간 토큰 한도">
                 </label>
                 <label class="delib-inline-field">
                   <span>월간 한도 (토큰)</span>
-                  <input type="number" class="cs-input" id="delibMonthlyLimitInput" min="40000" max="30000000" step="5000" maxlength="8" value="195000" aria-label="월간 토큰 한도">
+                  <input type="number" class="cs-input" id="delibMonthlyLimitInput" min="40000" max="30000000" step="5000" maxlength="8" value="" aria-label="월간 토큰 한도">
                 </label>
                 <label class="delib-inline-field">
                   <span>상황 대응 비상 예비율 (%)</span>

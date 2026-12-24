@@ -436,6 +436,7 @@ pub(super) fn payload_is_empty_conversations_or_stub(payload: &Value) -> bool {
 }
 
 pub(super) fn normalize_upstream_audit_payload(payload: &mut Value) {
+    crate::repos::evidence::adopt_upstream_audit_paging(payload);
     if let Some(items) = payload.get_mut("items").and_then(Value::as_array_mut) {
         for item in items.iter_mut() {
             if let Some(obj) = item.as_object_mut() {

@@ -80,7 +80,10 @@
         domSel.appendChild(mkEl("option", { value: "all" }, isEn ? "Domain: All" : "도메인: 전체"));
         domains.forEach((d) => domSel.appendChild(mkEl("option", { value: d }, d)));
         domSel.setAttribute("data-fw-loaded", domCacheKey);
-        if (tierSel) tierSel.value = "all";
+        // A shortcut or link may ask for a status before this framework has loaded.
+        const wanted = window.__govFwWantedTier;
+        if (tierSel) tierSel.value = wanted?.rail === fwKey ? wanted.tier : "all";
+        window.__govFwWantedTier = null;
       }
       const domVal = domSel?.value || "all";
       const tierVal = (hasObsOrIv && tierSel) ? (tierSel.value || "all") : "all";
@@ -88,7 +91,7 @@
       {
         const fwChips = [];
         if (domVal !== "all") fwChips.push({ label: `도메인: ${domVal}`, onRemove: () => { if (domSel) domSel.value = "all"; renderFrameworkMatrix(fwKey); } });
-        if (tierVal !== "all") fwChips.push({ label: `방식/상태: ${tierVal}`, onRemove: () => { if (tierSel) tierSel.value = "all"; renderFrameworkMatrix(fwKey); } });
+        if (tierVal !== "all") fwChips.push({ label: `방식/상태: ${tierSel?.selectedOptions?.[0]?.textContent || tierVal}`, onRemove: () => { if (tierSel) tierSel.value = "all"; renderFrameworkMatrix(fwKey); } });
         if (q) fwChips.push({ label: `검색: ${q}`, onRemove: () => { const i = document.getElementById("govFwSearch"); if (i) i.value = ""; renderFrameworkMatrix(fwKey); } });
         renderActiveFilterBar("govFwActiveFilters", fwChips, () => {
           if (domSel) domSel.value = "all";
@@ -100,14 +103,7 @@
       const rows = fw.items.filter((it) => {
         const dLbl = fwDisplayDomain(it);
         if (domVal !== "all" && dLbl !== domVal) return false;
-        if (tierVal === "auto_violated" && it.assessmentState !== "auto_violated") return false;
-        if (tierVal === "interview_required" && it.assessmentState !== "interview_required" && it.assessmentState !== "awaiting_evidence") return false;
-        if (tierVal === "operator_interviewed" && it.assessmentState !== "operator_interviewed") return false;
-        if (tierVal === "automated" && it.automationTier !== "automated") return false;
-        if (tierVal === "semi_automated" && it.automationTier !== "semi_automated") return false;
-        if (tierVal === "manual_evidence" && it.automationTier !== "manual_evidence") return false;
-        if (tierVal === "in_scope" && it.inScope === false) return false;
-        if (tierVal === "not_in_scope" && it.assessmentState !== "not_in_scope") return false;
+        if (!govFrameworkTierMatches(tierVal, it)) return false;
         if (tierVal !== "not_in_scope" && typeof window.__govShouldHideOutOfScope === "function" && window.__govShouldHideOutOfScope() && it.assessmentState === "not_in_scope") return false;
         if (q && !(it.id + " " + (it.titleKo || it.title || "") + " " + (it.titleEn || "") + " " + dLbl).toLowerCase().includes(q)) return false;
         return true;
@@ -115,7 +111,7 @@
       if (typeof window.__renderGovFrameworkVisualSummary === "function") {
         window.__renderGovFrameworkVisualSummary(fwKey, fw);
       }
-      set("govFwCount", fw.notMeasured ? "미측정" : `기준 ${rows.length}건`);
+      set("govFwCount", fw.notMeasured ? "미측정" : govFrameworkCountText(rows.length, fw));
       if (!tbody) return;
       if (window.__govFwLastKey !== `${domCacheKey}|${domVal}|${tierVal}|${q}`) {
         window.__govFwLastKey = `${domCacheKey}|${domVal}|${tierVal}|${q}`;
@@ -128,7 +124,7 @@
       clearEl(tbody);
       if (!rows.length) {
         const tr = mkEl("tr");
-        tr.appendChild(mkEl("td", { colspan: "5", style: "text-align:center;color:var(--cs-text-soft);padding:20px" }, fw.emptyMessage || "일치하는 기준 항목이 없습니다."));
+        tr.appendChild(mkEl("td", { colspan: "5", style: "text-align:center;color:var(--cs-text-soft);padding:20px" }, (fw.items.length ? "" : fw.emptyMessage) || "일치하는 기준 항목이 없습니다."));
         tbody.appendChild(tr);
         const fwPager = document.getElementById("govFwPager");
         if (fwPager) fwPager.hidden = true;
@@ -163,7 +159,7 @@
             chipWrap.appendChild(mkEl("button", { type: "button", className: "gov-chip-btn", "data-jump-rule": rid }, rid));
           });
         } else {
-          chipWrap.appendChild(mkEl("span", { className: "cell-muted" }, "수동 검토"));
+          chipWrap.appendChild(mkEl("span", { className: "cell-muted" }, govControlLinkNote(it)));
         }
         td5.appendChild(chipWrap);
         tr.appendChild(td5);
@@ -501,19 +497,29 @@
         if (isGovernanceLiveMode() && typeof fetchLiveRulesPage === "function"
           && (railChanged || resetFilters || wasNonRulesPane || resetSecurityCategory || resetSubShieldSource || legacyApplied || (RULES.length === 0 && !rulesInfLoading))) {
           fetchLiveRulesPage({
-            reset: true,
-            origin: "",
-            category: (railKey === "rules-security" || railKey === "rules-subscription-shield") ? "security" : "",
-            framework: railKey === "rules-subscription-shield" ? "subscription-shield" : ""
+            reset: true
           });
         }
         renderRulesTable();
       }
+      // A notice about one link or framework does not belong to the next view.
+      if (railChanged) setGovPanelInlineNotice("rules", "clear");
       if (railChanged && !applyingGovernanceUrlState) {
         const panel = document.querySelector('.panel-view[data-panel-id="rules"]');
         const main = document.getElementById("fdaiMain") || document.querySelector(".main-canvas");
         if (panel && panel.scrollTop > 0) panel.scrollTop = 0;
         if (main && main.scrollTop > 0) main.scrollTop = 0;
+      }
+    }
+
+    // Opens one framework with a status filter, whether or not its controls have loaded.
+    function openFrameworkStatus(rail, tier) {
+      window.__govFwWantedTier = { rail, tier };
+      activateRulesRail(rail);
+      const tierSel = document.getElementById("govFwTierFilter");
+      if (tierSel && loadedLiveFrameworks.has(rail)) {
+        tierSel.value = tier;
+        renderFrameworkMatrix(rail);
       }
     }
 
@@ -695,10 +701,7 @@
       renderRulesTable();
       if (isGovernanceLiveMode() && typeof fetchLiveRulesPage === "function") {
         fetchLiveRulesPage({
-          reset: true,
-          origin: "",
-          category: "",
-          framework: ""
+          reset: true
         });
       }
     });

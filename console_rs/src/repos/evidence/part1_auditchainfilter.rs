@@ -12,6 +12,7 @@ pub struct AuditChainFilter<'a> {
     pub action_kind: Option<&'a str>,
     pub agent: Option<&'a str>,
     pub window: Option<&'a str>,
+    pub severity: Option<&'a str>,
     pub from_seq: Option<i64>,
     pub through_seq: Option<i64>,
     pub before_seq: Option<i64>,
@@ -264,6 +265,7 @@ pub(super) fn humanize_action_ko(raw: &str) -> &'static str {
         "observation-campaign.source-transition" => "관측 캠페인 상태 전이",
         "risk_gate.unified" => "통합 위험 게이트 평가",
         "rca.hypothesis" => "원인 분석 가설 도출",
+        "chat_session_save" => "채팅 대화 저장",
         "control_loop.abstain" => "근거 부족으로 조치 보류",
         "control_loop.compliant" => "정책 준수 확인 완료",
         "control_loop.t0_evaluate" => "규칙 기반 정책 점검",
@@ -284,6 +286,7 @@ pub(super) fn humanize_action_ko(raw: &str) -> &'static str {
         "action.rolled_back" => "자동 롤백 복구 완료",
         "policy.evaluated" => "운영 정책 평가",
         "policy.violation" => "운영 정책 위반 감지",
+        "incident.open" => "장애 등록",
         "incident.opened" | "incident.detected" => "운영 이상(인시던트) 감지",
         "incident.resolved" => "운영 이상 해결 완료",
         "inventory.observed" | "inventory.upsert" => "리소스 상태 정보 갱신",
@@ -603,6 +606,16 @@ pub(crate) fn classify_audit_entry(
         } else {
             action_ko
         };
+        if mode.eq_ignore_ascii_case("shadow") {
+            return (
+                "action",
+                "neutral",
+                "감시 전용 기록",
+                format!("{subj}: {act_label} (실행 안 함)"),
+                format!("{target_phrase} '{act_label}' 조치를 감시 전용으로 기록했습니다. 실제로 실행하지 않았습니다."),
+                "close",
+            );
+        }
         return (
             "action",
             "sre",
@@ -642,7 +655,7 @@ pub(crate) fn classify_audit_entry(
             String::from("일치 규칙 없음")
         };
         return (
-            "shadow",
+            "observe",
             "neutral",
             "판단 보류 (정보 부족)",
             format!("{subj}: {why}으로 조치 보류"),
@@ -684,7 +697,7 @@ pub(crate) fn classify_audit_entry(
             String::from("유사 사례 평가")
         };
         return (
-            "shadow",
+            "observe",
             "neutral",
             "유사 사례 평가",
             format!("{subj}: 과거 사례 대조 결과 {why}"),
@@ -720,11 +733,7 @@ pub(crate) fn classify_audit_entry(
         );
     }
     (
-        if mode.eq_ignore_ascii_case("shadow") {
-            "shadow"
-        } else {
-            "observe"
-        },
+        super::audit_scope::category_of(&ak),
         "live",
         "원장 기록 완료",
         format!("{subj}: {action_ko}"),
@@ -1073,6 +1082,10 @@ pub(crate) fn normalize_and_humanize_audit_item(obj: &mut serde_json::Map<String
 }
 
 pub(crate) async fn enrich_upstream_audit_payload(db: &DbHandle, payload: &mut Value) {
+    audit_scope::adopt_upstream_audit_paging(payload);
+    if db.is_configured() {
+        audit_scope::add_ledger_overview(db, payload).await;
+    }
     let Some(items) = payload.get_mut("items").and_then(Value::as_array_mut) else {
         return;
     };
@@ -1109,6 +1122,7 @@ pub(crate) async fn enrich_upstream_audit_payload(db: &DbHandle, payload: &mut V
         severity: String,
         approval_id: String,
         incident_number: String,
+        severity_bucket: String,
     }
 
     let mut by_seq: HashMap<i64, DbAuditEnrichRow> = HashMap::new();
@@ -1130,8 +1144,10 @@ pub(crate) async fn enrich_upstream_audit_payload(db: &DbHandle, payload: &mut V
              COALESCE(entry->>'action_type', ''), \
              COALESCE(entry->>'idempotency_key', ''), \
              COALESCE(entry->>'severity', ''), \
-             COALESCE(entry->>'approval_id', entry->>'request_id', '') \
-             FROM audit_log WHERE seq IN ({seq_in})"
+             COALESCE(entry->>'approval_id', entry->>'request_id', ''), \
+             {severity_bucket} \
+             FROM audit_log WHERE seq IN ({seq_in})",
+            severity_bucket = audit_scope::severity_bucket_sql()
         );
         let hil_sql = "SELECT \
             COALESCE(value->>'correlation_id', ''), \
@@ -1249,6 +1265,7 @@ pub(crate) async fn enrich_upstream_audit_payload(db: &DbHandle, payload: &mut V
                         severity,
                         approval_id,
                         incident_number,
+                        severity_bucket: cell_str(r, 18),
                     },
                 );
             }
@@ -1284,6 +1301,7 @@ pub(crate) async fn enrich_upstream_audit_payload(db: &DbHandle, payload: &mut V
                 json_set_if_empty(obj, "severity", &row.severity);
                 json_set_if_empty(obj, "approval_id", &row.approval_id);
                 json_set_if_empty(obj, "incident_number", &row.incident_number);
+                json_set_if_empty(obj, "severity_bucket", &row.severity_bucket);
             }
         }
         normalize_and_humanize_audit_item(obj);
@@ -1314,6 +1332,13 @@ pub async fn fetch_audit_chain_filtered(db: &DbHandle, f: &AuditChainFilter<'_>)
     let lim = clamp_limit(f.limit, 25, 100);
     let mut clauses: Vec<String> = Vec::new();
     let mut has_non_seq_filter = false;
+    // Later pages keep the totals of the first page, so they skip the ledger-wide queries.
+    let skip_kpi = f.before_seq.is_some();
+    let actor_counts = if !skip_kpi || f.agent.is_some() {
+        audit_scope::fetch_actor_counts(db).await
+    } else {
+        None
+    };
 
     if let Some(cid) = f.correlation_id.map(str::trim).filter(|s| !s.is_empty()) {
         clauses.push(format!("correlation_id = {}", pg_quote_literal(cid)));
@@ -1367,33 +1392,14 @@ pub async fn fetch_audit_chain_filtered(db: &DbHandle, f: &AuditChainFilter<'_>)
         .map(str::trim)
         .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all"))
     {
-        match cat.to_ascii_lowercase().as_str() {
-            "approval" => {
-                clauses.push(String::from(
-                    "(action_kind LIKE 'hil.%' OR action_kind LIKE 'risk_gate%' OR action_kind LIKE 'policy.%')",
-                ));
-                has_non_seq_filter = true;
-            }
-            "action" => {
-                clauses.push(String::from(
-                    "(action_kind LIKE 'action.%' OR action_kind LIKE 'executor.%' OR action_kind LIKE '%rollback%' OR action_kind LIKE '%remediate%')",
-                ));
-                has_non_seq_filter = true;
-            }
-            "observe" => {
-                clauses.push(String::from(
-                    "(action_kind LIKE 'measurement.%' OR action_kind LIKE 'observation%' OR action_kind LIKE 'runtime.%' OR action_kind LIKE 'mimir.%' OR action_kind LIKE 'handover.%' OR action_kind = 'rca.hypothesis' OR action_kind = 'control_loop.compliant')",
-                ));
-                has_non_seq_filter = true;
-            }
-            "shadow" => {
-                clauses.push(String::from(
-                    "(action_kind = 'control_loop.abstain' OR action_kind = 'control_loop.t1_evaluate' OR (mode = 'shadow' AND action_kind = 'audit.record'))",
-                ));
-                has_non_seq_filter = true;
-            }
-            _ => {}
+        if let Some(cond) = audit_scope::category_sql(cat) {
+            clauses.push(cond);
+            has_non_seq_filter = true;
         }
+    }
+    if let Some(cond) = f.severity.and_then(audit_scope::severity_filter_sql) {
+        clauses.push(cond);
+        has_non_seq_filter = true;
     }
     if let Some(m) = f
         .mode
@@ -1428,81 +1434,88 @@ pub async fn fetch_audit_chain_filtered(db: &DbHandle, f: &AuditChainFilter<'_>)
         .map(str::trim)
         .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all"))
     {
-        let pat = quote_like_contains(ag);
-        let mut agent_ors = vec![format!("actor ILIKE {pat} ESCAPE '\\'")];
-        let low = ag.to_ascii_lowercase();
-        let aliases: &[(&[&str], &str)] = &[
-            (
-                &["odin", "제어 루프", "오케스트"],
-                "actor ILIKE '%odin%' OR actor ILIKE '%control_loop%'",
-            ),
-            (
-                &["heimdall", "관측", "측정"],
-                "actor ILIKE '%heimdall%' OR actor ILIKE '%measurement%' OR actor ILIKE '%observ%'",
-            ),
-            (
-                &["huginn", "이벤트 수집"],
-                "actor ILIKE '%huginn%' OR actor ILIKE '%event_collector%'",
-            ),
-            (
-                &["mimir", "원인 분석", "rca"],
-                "actor ILIKE '%mimir%' OR actor ILIKE '%rca%'",
-            ),
-            (
-                &["saga", "운영 이력", "운영 이력"],
-                "actor ILIKE '%saga%' OR actor ILIKE '%audit%'",
-            ),
-            (
-                &["var", "위험 평가", "승인 절차", "hil"],
-                "actor ILIKE '%var%' OR actor ILIKE '%hil%' OR actor ILIKE '%risk%'",
-            ),
-            (
-                &["thor", "안전 실행", "실행"],
-                "actor ILIKE '%thor%' OR actor ILIKE '%executor%'",
-            ),
-            (
-                &["vidar", "효과 검증"],
-                "actor ILIKE '%vidar%' OR actor ILIKE '%verif%'",
-            ),
-            (
-                &["forseti", "정책", "규칙"],
-                "actor ILIKE '%forseti%' OR actor ILIKE '%policy%'",
-            ),
-            (
-                &["bragi", "대화", "내레이터", "알림"],
-                "actor ILIKE '%bragi%' OR actor ILIKE '%conversation%' OR actor ILIKE '%handover%'",
-            ),
-            (
-                &["muninn", "온톨로지", "메모리"],
-                "actor ILIKE '%muninn%' OR actor ILIKE '%ontology%'",
-            ),
-            (
-                &["norns", "학습"],
-                "actor ILIKE '%norns%' OR actor ILIKE '%learner%'",
-            ),
-            (
-                &["njord", "비용"],
-                "actor ILIKE '%njord%' OR actor ILIKE '%finops%' OR actor ILIKE '%cost%'",
-            ),
-            (
-                &["freyr", "용량", "예측"],
-                "actor ILIKE '%freyr%' OR actor ILIKE '%capacity%' OR actor ILIKE '%forecast%'",
-            ),
-            (
-                &["loki", "카오스"],
-                "actor ILIKE '%loki%' OR actor ILIKE '%chaos%'",
-            ),
-            (
-                &["human", "운영자", "승인자"],
-                "actor ILIKE '%human%' OR actor ILIKE '%operator%'",
-            ),
-        ];
-        for (keys, cond) in aliases {
-            if keys.iter().any(|k| low.contains(*k) || ag.contains(*k)) {
-                agent_ors.push((*cond).to_string());
+        if let Some(cond) = actor_counts
+            .as_deref()
+            .and_then(|a| audit_scope::actor_filter_sql(a, ag))
+        {
+            clauses.push(cond);
+        } else {
+            let pat = quote_like_contains(ag);
+            let mut agent_ors = vec![format!("actor ILIKE {pat} ESCAPE '\\'")];
+            let low = ag.to_ascii_lowercase();
+            let aliases: &[(&[&str], &str)] = &[
+                (
+                    &["odin", "제어 루프", "오케스트"],
+                    "actor ILIKE '%odin%' OR actor ILIKE '%control_loop%'",
+                ),
+                (
+                    &["heimdall", "관측", "측정"],
+                    "actor ILIKE '%heimdall%' OR actor ILIKE '%measurement%' OR actor ILIKE '%observ%'",
+                ),
+                (
+                    &["huginn", "이벤트 수집"],
+                    "actor ILIKE '%huginn%' OR actor ILIKE '%event_collector%'",
+                ),
+                (
+                    &["mimir", "원인 분석", "rca"],
+                    "actor ILIKE '%mimir%' OR actor ILIKE '%rca%'",
+                ),
+                (
+                    &["saga", "운영 이력", "운영 이력"],
+                    "actor ILIKE '%saga%' OR actor ILIKE '%audit%'",
+                ),
+                (
+                    &["var", "위험 평가", "승인 절차", "hil"],
+                    "actor ILIKE '%var%' OR actor ILIKE '%hil%' OR actor ILIKE '%risk%'",
+                ),
+                (
+                    &["thor", "안전 실행", "실행"],
+                    "actor ILIKE '%thor%' OR actor ILIKE '%executor%'",
+                ),
+                (
+                    &["vidar", "효과 검증"],
+                    "actor ILIKE '%vidar%' OR actor ILIKE '%verif%'",
+                ),
+                (
+                    &["forseti", "정책", "규칙"],
+                    "actor ILIKE '%forseti%' OR actor ILIKE '%policy%'",
+                ),
+                (
+                    &["bragi", "대화", "내레이터", "알림"],
+                    "actor ILIKE '%bragi%' OR actor ILIKE '%conversation%' OR actor ILIKE '%handover%'",
+                ),
+                (
+                    &["muninn", "온톨로지", "메모리"],
+                    "actor ILIKE '%muninn%' OR actor ILIKE '%ontology%'",
+                ),
+                (
+                    &["norns", "학습"],
+                    "actor ILIKE '%norns%' OR actor ILIKE '%learner%'",
+                ),
+                (
+                    &["njord", "비용"],
+                    "actor ILIKE '%njord%' OR actor ILIKE '%finops%' OR actor ILIKE '%cost%'",
+                ),
+                (
+                    &["freyr", "용량", "예측"],
+                    "actor ILIKE '%freyr%' OR actor ILIKE '%capacity%' OR actor ILIKE '%forecast%'",
+                ),
+                (
+                    &["loki", "카오스"],
+                    "actor ILIKE '%loki%' OR actor ILIKE '%chaos%'",
+                ),
+                (
+                    &["human", "운영자", "승인자"],
+                    "actor ILIKE '%human%' OR actor ILIKE '%operator%'",
+                ),
+            ];
+            for (keys, cond) in aliases {
+                if keys.iter().any(|k| low.contains(*k) || ag.contains(*k)) {
+                    agent_ors.push((*cond).to_string());
+                }
             }
+            clauses.push(format!("({})", agent_ors.join(" OR ")));
         }
-        clauses.push(format!("({})", agent_ors.join(" OR ")));
         has_non_seq_filter = true;
     }
     if let Some(w) = f
@@ -1557,15 +1570,11 @@ pub async fn fetch_audit_chain_filtered(db: &DbHandle, f: &AuditChainFilter<'_>)
          COALESCE(entry->>'idempotency_key', ''), \
          COALESCE(entry->>'tier', entry->>'rca_tier', ''), \
          COALESCE(entry->>'severity', ''), \
-         COALESCE(entry->>'approval_id', entry->>'request_id', '') \
-         FROM audit_log {where_sql} ORDER BY seq DESC LIMIT {fetch_lim}"
+         COALESCE(entry->>'approval_id', entry->>'request_id', ''), \
+         {severity_bucket} \
+         FROM audit_log {where_sql} ORDER BY seq DESC LIMIT {fetch_lim}",
+        severity_bucket = audit_scope::severity_bucket_sql()
     );
-    let kpi_sql = "SELECT \
-        count(*), \
-        count(*) FILTER (WHERE action_kind LIKE 'hil.%' OR action_kind LIKE 'risk_gate%' OR action_kind LIKE 'policy.%'), \
-        count(*) FILTER (WHERE action_kind LIKE 'action.%' OR action_kind LIKE 'executor.%' OR action_kind LIKE '%rollback%' OR action_kind LIKE '%remediate%'), \
-        count(*) FILTER (WHERE mode = 'shadow') \
-        FROM audit_log";
     let hil_park_sql = "SELECT \
         COALESCE(value->>'correlation_id', ''), \
         COALESCE(value->'action'->>'target_resource_ref', value->>'target_resource_ref', ''), \
@@ -1581,7 +1590,6 @@ pub async fn fetch_audit_chain_filtered(db: &DbHandle, f: &AuditChainFilter<'_>)
         COALESCE(history->0->'entry'->>'target', history->0->'entry'->>'resource_id', '') \
         FROM operator_incident_projection ORDER BY last_seq DESC LIMIT 40";
 
-    let skip_kpi = f.before_seq.is_some();
     let match_count_sql = if !skip_kpi && !filter_where_sql.is_empty() {
         Some(format!("SELECT count(*) FROM audit_log {filter_where_sql}"))
     } else {
@@ -1593,7 +1601,7 @@ pub async fn fetch_audit_chain_filtered(db: &DbHandle, f: &AuditChainFilter<'_>)
             if skip_kpi {
                 None
             } else {
-                Some(db.query_single_readonly(kpi_sql).await)
+                audit_scope::fetch_ledger_totals(db).await
             }
         },
         async {
@@ -1866,6 +1874,7 @@ pub async fn fetch_audit_chain_filtered(db: &DbHandle, f: &AuditChainFilter<'_>)
             "rule_label_ko": rule_label_ko,
             "severity": severity,
             "severity_label_ko": severity_label_ko,
+            "severity_bucket": cell_str(r, 19),
             "approval_id": approval_id,
             "incident_number": incident_number,
             "risk_label": risk_label,
@@ -1896,29 +1905,12 @@ pub async fn fetch_audit_chain_filtered(db: &DbHandle, f: &AuditChainFilter<'_>)
         (link_gaps, window_verified)
     };
 
-    let (total_count, approval_count, action_count, shadow_count) = match kpi_opt {
-        Some(Ok(kr)) => {
-            if let Some(row) = kr.rows.first() {
-                (
-                    cell_i64(row, 0).unwrap_or(0),
-                    cell_i64(row, 1).unwrap_or(0),
-                    cell_i64(row, 2).unwrap_or(0),
-                    cell_i64(row, 3).unwrap_or(0),
-                )
-            } else {
-                (items.len() as i64, 0, 0, 0)
-            }
-        }
-        _ => (items.len() as i64, 0, 0, 0),
-    };
-
+    // A count that was not read stays null; the number of rows on this page is not a total.
+    let total_count = kpi_opt.map(|t| t.total);
     let matching_record_count = match match_count_opt {
-        Some(Ok(mr)) => mr
-            .rows
-            .first()
-            .and_then(|row| cell_i64(row, 0))
-            .unwrap_or(items.len() as i64),
-        Some(Err(_)) => items.len() as i64,
+        Some(res) => res
+            .ok()
+            .and_then(|mr| mr.rows.first().and_then(|row| cell_i64(row, 0))),
         None => total_count,
     };
 
@@ -1931,38 +1923,18 @@ pub async fn fetch_audit_chain_filtered(db: &DbHandle, f: &AuditChainFilter<'_>)
     };
     let next_cursor = next_before_seq.map(|v| v.to_string());
     let integrity_verified = final_gaps == 0;
-    let integrity_status = if integrity_verified {
-        "verified"
-    } else {
-        "tampered"
-    };
+    let integrity = audit_scope::integrity_json(final_gaps, checked_window, total_count);
 
     json!({
         "measurement_status": "measured",
         "source": "postgres-direct",
         "progressive_disclosure": true,
-        "audit_integrity": {
-            "status": integrity_status,
-            "reason": if integrity_verified { Value::Null } else { json!("hash_chain_gap_detected") },
-            "current_record_count": total_count,
-            "current_link_gap_count": final_gaps,
-            "checked_window": checked_window
-        },
+        "audit_integrity": integrity.clone(),
         "summary": {
             "matching_record_count": matching_record_count,
-            "kpis": {
-                "total": total_count,
-                "approval": approval_count,
-                "action": action_count,
-                "shadow": shadow_count,
-                "observe": total_count.saturating_sub(approval_count).saturating_sub(action_count)
-            },
-            "integrity": {
-                "status": integrity_status,
-                "current_record_count": total_count,
-                "current_link_gap_count": final_gaps,
-                "checked_window": checked_window
-            }
+            "kpis": kpi_opt.map(audit_scope::LedgerTotals::kpis),
+            "actors": actor_counts.as_deref().map(audit_scope::actor_options),
+            "integrity": integrity
         },
         "integrity_verified": integrity_verified,
         "integrity_alert": !integrity_verified,

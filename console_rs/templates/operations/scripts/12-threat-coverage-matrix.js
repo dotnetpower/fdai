@@ -66,6 +66,19 @@
             sensor_heartbeats: tr("센서 하트비트", "Sensor Heartbeats"),
             "nsg+egress_telemetry": tr("NSG·송신 텔레메트리", "NSG & Egress Telemetry"),
             ai_agent_telemetry_delta: tr("AI 에이전트 텔레메트리", "AI Agent Telemetry"),
+            cleanroom_dr_ledger: tr("클린룸 DR 검증 기록", "Cleanroom DR Ledger"),
+            ai_mlbom_redteam_gate: tr("AI ML-BOM·레드팀 점검", "AI ML-BOM & Red Team Gate"),
+            cicd_edge_federation: tr("CI/CD 경계 점검", "CI/CD Edge"),
+            dataplane_dlp_purview: tr("데이터 유출 방지 (Purview)", "Data Loss Prevention (Purview)"),
+            defender_edr_heartbeat: tr("Defender EDR 하트비트", "Defender EDR Heartbeat"),
+            "defender_xdr+arg": tr("Defender XDR·리소스 그래프", "Defender XDR & Resource Graph"),
+            edge_waf_ddos_federation: tr("엣지 WAF·DDoS", "Edge WAF & DDoS"),
+            entra_ca_mfa_graph: tr("Entra 조건부 액세스·MFA", "Entra Conditional Access & MFA"),
+            "entra_graph+la": tr("Entra·로그 분석", "Entra & Log Analytics"),
+            entra_oauth_graph: tr("Entra OAuth 앱", "Entra OAuth Apps"),
+            living_dynamic_rules: tr("동적 규칙", "Dynamic Rules"),
+            updater_supply_chain: tr("업데이트 공급망", "Update Supply Chain"),
+            "xdr+identity_rotation": tr("XDR·자격 증명 교체", "XDR & Identity Rotation"),
           };
           const tailLbl = tailMap[tail] || tail.replace(/[+_]+/g, " ");
           return tr(`온톨로지 커버리지 (${tailLbl})`, `Ontology Coverage (${tailLbl})`);
@@ -163,6 +176,7 @@
           tcFilter = String(btn.getAttribute("data-tc-filter") || "all");
           wrap.querySelectorAll("[data-tc-filter]").forEach((el) => {
             el.classList.toggle("is-active", el === btn);
+            el.setAttribute("aria-pressed", String(el === btn));
           });
           renderThreatCoverageRows();
         });
