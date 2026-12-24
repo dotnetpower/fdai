@@ -51,10 +51,13 @@ pub fn xml_esc(raw: &str) -> String {
     out
 }
 
+/// Escapes text for Typst markup, so that it can neither run code nor start a comment.
 pub fn typst_esc(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len() + 16);
-    for ch in raw.chars() {
+    let mut chars = raw.chars().peekable();
+    while let Some(ch) = chars.next() {
         match ch {
+            '/' if chars.peek().is_some_and(|next| matches!(next, '/' | '*')) => out.push_str("\\/"),
             '\\' | '#' | '$' | '[' | ']' | '*' | '_' | '<' | '>' | '@' | '`' | '~' => {
                 out.push('\\');
                 out.push(ch);
