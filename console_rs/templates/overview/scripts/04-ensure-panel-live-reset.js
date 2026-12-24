@@ -941,7 +941,7 @@
 
             ctx.fillStyle = pal.textSoftStr;
             ctx.textAlign = "right";
-            ctx.fillText(labels[i], g.xLeft - 8, y);
+            ctx.fillText(labels[i], g.xLeft - 8, y, g.xLeft - 10);
           });
 
           // Time-anchored sliding vertical gridlines & KST labels (glides smoothly left with particles at 60fps)
@@ -1061,7 +1061,7 @@
             ctx.font = '600 12.5px "Pretendard", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
             ctx.fillText(ovCanvasTr("예측 데이터 없음", "No forecast data"), fMid, midY - 6);
             ctx.font = '12px "Pretendard", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-            ctx.fillText(ovCanvasTr("예측 모델 연결 대기", "Waiting for forecast model"), fMid, midY + 13);
+            ctx.fillText(ovCanvasTr("예측 모델 연결 대기", "Waiting for model"), fMid, midY + 13, g.xRight - g.xDiv - 6);
           }
           ctx.fillStyle = pal.textSoftStr;
           ctx.font = '12px "Pretendard", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
