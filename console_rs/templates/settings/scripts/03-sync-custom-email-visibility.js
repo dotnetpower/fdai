@@ -38,11 +38,9 @@
 
     function renderDiagnosticsUnmeasured(reasonText) {
       const reason = reasonText || "진단 API 미연결 (미수집)";
-      const obsNow = `${nowTime()} KST`;
+      const obsNow = nowTime();
       const healthyCnt = document.getElementById("slDiagHealthyCount");
       if (healthyCnt) healthyCnt.textContent = "미연결 (로컬 서비스 6종 미기동)";
-      const pyCnt = document.getElementById("slDiagPythonCount");
-      if (pyCnt) pyCnt.textContent = "미수집";
       const tsEl = document.getElementById("slDiagTimestamp");
       if (tsEl) tsEl.textContent = "-";
       const diagPulse = document.getElementById("slDiagLivePulse");
@@ -94,7 +92,7 @@
           ["postgres", "PostgreSQL 상태 저장소", "/azure-icons/postgresql.svg"],
           ["event-bus", "이벤트 버스 (Redpanda)", "/azure-icons/monitor.svg"],
           ["ontology-cache", "온톨로지 · 카탈로그 런타임", "/azure-icons/cache-redis.svg"],
-          ["identity-keyvault", "인증 · 감사 무결성 체인", "/azure-icons/key-vault.svg"]
+          ["identity-keyvault", "로그인 인증 설정 · 운영 이력", "/azure-icons/key-vault.svg"]
         ];
         const frag = document.createDocumentFragment();
         defaults.forEach(([id, name, ico]) => {
@@ -206,17 +204,9 @@
       lastDiagnosticsPayload = res.data;
       const tsEl = document.getElementById("slDiagTimestamp");
       if (tsEl) tsEl.textContent = ts;
-      const pyCnt = document.getElementById("slDiagPythonCount");
-      if (pyCnt) {
-        pyCnt.textContent = res.data.python_processes != null ? `${res.data.python_processes}개` : "미측정";
-      }
       if (Array.isArray(res.data.services)) {
         const healthyCnt = document.getElementById("slDiagHealthyCount");
-        if (healthyCnt) {
-          healthyCnt.textContent = res.data.services_measured > 0
-            ? `${res.data.services_healthy} / ${res.data.services_total} 정상 (실측 ${res.data.services_measured}개)`
-            : `미측정 (${res.data.services_total}개 서비스 미연결)`;
-        }
+        if (healthyCnt) healthyCnt.textContent = window.fdaiSettingsFacts.serviceHealthText(res.data);
         res.data.services.forEach((svc) => {
           const svcKey = String(svc.service || "");
           const tr = document.querySelector(`#slDiagServiceTable tr[data-diag-service="${svcKey}"]`);
@@ -234,6 +224,7 @@
           const upCell = tr.querySelector("[data-diag-uptime]");
           const statusCell = tr.querySelector("[data-diag-status]");
           const measured = svc.measurement_state === "measured";
+          const outsideInstall = !measured && svc.expected === false;
           if (measured) {
             if (httpCell) httpCell.textContent = svc.http_status === 200 ? "정상 (200)" : `HTTP ${svc.http_status}`;
             if (p95Cell) {
@@ -277,39 +268,43 @@
             renderStatusBadge(
               statusCell,
               "neutral",
-              "- 미연결",
-              "미수집 상태",
-              "로컬 대상 포트가 비활성 상태입니다."
+              outsideInstall ? "- 주소 미설정" : "- 미연결",
+              outsideInstall ? "점검 대상 아님" : "미수집 상태",
+              outsideInstall
+                ? "이 설치에 서비스 주소가 없어 상태를 확인하지 않습니다."
+                : "로컬 대상 포트가 비활성 상태입니다."
             );
           }
           const portLabel = svc.port != null ? `:${svc.port}` : "포트 미지정";
           const healthPath = String(svc.healthz_path || "/healthz");
           const connSummary = measured
             ? `${svc.status === "healthy" ? "정상" : "저하"} (HTTP ${svc.http_status ?? 200} · ${svc.latency_ms} ms)`
-            : `미응답 (로컬 ${portLabel} 포트 비활성)`;
+            : (outsideInstall ? "주소 미설정 (확인하지 않음)" : `미응답 (로컬 ${portLabel} 포트 비활성)`);
           const runtimeDetail = measured
             ? ((svc.rss_mb != null || svc.uptime)
                 ? `${svc.rss_mb != null ? `RSS ${svc.rss_mb} MB` : "RSS 미수집"} · ${svc.uptime ? `가동 ${String(svc.uptime)}` : "가동시간 미수집"}`
                 : "경량 /healthz 응답 확인")
-            : "로컬 서비스 미기동 (기동 후 자동 측정)";
+            : (outsideInstall ? "이 설치에 서비스 주소가 없습니다" : "로컬 서비스 미기동 (기동 후 자동 측정)");
           const actionGuide = measured
             ? (svc.status === "healthy"
-                ? `정상 응답 중 (최근 확인 ${ts} KST)`
+                ? `정상 응답 중 (최근 확인 ${ts})`
                 : "지연 또는 비정상 응답 감지 · 서비스 로그와 저장소·이벤트 버스 연결을 점검하세요.")
-            : (svcKey === "fdai-core-control-plane"
+            : outsideInstall
+              ? "이 설치에서 쓰는 서비스라면 주소를 설정한 뒤 다시 진단하세요."
+              : (svcKey === "fdai-core-control-plane"
               ? "저장소(:5432)·이벤트 버스 기동 확인 후 make rust-fullstack-up으로 제어 플레인을 시작하세요."
               : "make rust-fullstack-up 또는 해당 서비스 기동 후 [지금 다시 진단]을 실행하세요.");
           slItemRegistry.set(itemId, {
             itemId,
             title: koName,
             subtitle: `시스템 상태 진단 · ${portLabel}`,
-            badgeText: measured ? (svc.status === "healthy" ? "정상 응답" : "응답 주의") : "미연결",
+            badgeText: measured ? (svc.status === "healthy" ? "정상 응답" : "응답 주의") : (outsideInstall ? "주소 미설정" : "미연결"),
             badgeTone: measured ? (svc.status === "healthy" ? "live" : "sre") : "neutral",
             body: slHumanize.serviceDesc(svcKey),
             facts: [
               ["포트 · 헬스 경로", `${portLabel} ${healthPath}`],
               ["응답 · 지연", connSummary],
-              ["리소스 · 가동", runtimeDetail],
+              ["리소스 · 가동 (응답한 복제본)", runtimeDetail],
               ["재기동 · 조치 가이드", actionGuide]
             ],
             techFacts: [],
@@ -390,7 +385,7 @@
               }
             }
             const infraGuide = measured && c.status === "healthy"
-              ? `정상 동작 중 (최근 확인 ${ts} KST)`
+              ? `정상 동작 중 (최근 확인 ${ts})`
               : (measured
                 ? "점검 실패 또는 지연 항목의 서비스 로그와 연결 설정을 확인하세요."
                 : (cid === "postgres" ? ".fdai/local-runtime.env 및 localhost:5432 기동 상태를 확인하세요." : "인프라 기동 후 [지금 다시 진단]으로 재확인하세요."));
@@ -477,9 +472,9 @@
       }
       if (!silent) {
         const tsElNow = document.getElementById("slDiagTimestamp");
-        if (tsElNow) tsElNow.textContent = `${ts} KST · 방금 확인`;
+        if (tsElNow) tsElNow.textContent = `${ts} · 방금 확인`;
         shimmerActivePanel("settings-diagnostics", true);
-        toast(`핵심 6개 서비스 및 주요 인프라 4종 실시간 진단 완료 · ${ts} KST`);
+        toast(`핵심 6개 서비스 및 주요 인프라 4종 실시간 진단 완료 · ${ts}`);
       }
     }
     const diagRefreshBtn = document.getElementById("slDiagRefreshBtn");
@@ -492,7 +487,7 @@
         await refreshDiagnosticsProbe(false);
         if (fb) {
           const healthyTxt = document.getElementById("slDiagHealthyCount")?.textContent || "확인 완료";
-          fb.textContent = `일괄 재측정 완료 (${healthyTxt}) · ${nowTime()} KST`;
+          fb.textContent = `일괄 재측정 완료 (${healthyTxt}) · ${nowTime()}`;
         }
       } finally {
         diagRefreshBtn.textContent = origLabel;
@@ -504,7 +499,6 @@
         : {
             checked_at: document.getElementById("slDiagTimestamp")?.textContent,
             engine: "pure-rust-axum",
-            python_processes: 0,
             redacted: true,
             secrets_included: false,
             dsn_included: false
@@ -865,7 +859,6 @@
       "slOcrLocalSub",
       "slOcrAzureSub",
       "slDiagHealthyCount",
-      "slDiagPythonCount",
       "slDiagTimestamp",
       "slDiagLivePulse",
       "slDiagServiceTbody",
@@ -1270,7 +1263,7 @@
       const envName = slHumanize.env(d.environment);
       const briefCnt = typeof d.briefing_subscription_count === "number" ? d.briefing_subscription_count : 0;
       const storedLabel = d.has_persisted_preference ? "계정 선호 저장됨" : "저장 행 0건 · 기본값";
-      setBadgeElement(badge, "live", `운영 데이터 연결 · ${envName} · ${storedLabel} · 브리핑 ${briefCnt}건`);
+      setBadgeElement(badge, "live", `운영 데이터 연결 · 환경 ${envName} · ${storedLabel} · 브리핑 ${briefCnt}건`);
       if (isFormPanelDirty("settings-general")) return res.data;
       const localPrefs = window.fdaiV1Prefs?.get?.() || {};
       if (!localPrefs.lang && (d.locale === "ko" || d.locale === "en")) {
@@ -1357,7 +1350,7 @@
             const isLive = c.status === "live";
             const rawId = String(c.id || "collector");
             const itemId = `collector:${rawId}`;
-            const koName = slHumanize.probeName(rawId);
+            const koName = slHumanize.probeName(rawId, c);
             const statusKo = slHumanize.probeStatus(c.probe_status || c.status);
             const failKo = slHumanize.failureClass(c.failure_class);
             const lat = typeof c.latency_ms === "number" ? `${c.latency_ms.toFixed(1)} ms` : "미측정";
@@ -1369,7 +1362,7 @@
             box.setAttribute("data-collector-status", isLive ? "live" : "unmeasured");
             box.setAttribute("data-sl-item-id", itemId);
             box.setAttribute("data-ut-title", `${koName} (${isLive ? "정상" : "미수집"})`);
-            box.setAttribute("data-ut-body", isLive ? `${slHumanize.probeDesc(rawId)} 최근 응답 ${lat}.` : `${slHumanize.probeDesc(rawId)} 누락 사유: ${failKo}`);
+            box.setAttribute("data-ut-body", isLive ? `${slHumanize.probeDesc(rawId, c)} 최근 응답 ${lat}.` : `${slHumanize.probeDesc(rawId, c)} 누락 사유: ${failKo}`);
             box.setAttribute("data-ut-tone", isLive ? "live" : "neutral");
             box.tabIndex = 0;
 
@@ -1404,7 +1397,7 @@
             const note = document.createElement("div");
             note.className = "wb-item-sub";
             note.textContent = isLive
-              ? slHumanize.probeDesc(rawId)
+              ? slHumanize.probeDesc(rawId, c)
               : `누락 사유: ${failKo} · 클릭하여 원인 · 조치 확인`;
             box.appendChild(note);
             frag.appendChild(box);
@@ -1421,11 +1414,13 @@
             const collectorGuide = isLive
               ? "정상 수집 중 · 추가 조치 불필요"
               : (rawId.startsWith("audit.")
-                ? "영속 저장소 연결 및 감사 체인 쓰기 권한을 점검한 뒤 [상태 다시 확인]을 실행하세요."
+                ? "PostgreSQL 연결을 확인하고, 운영 이력 화면에서 끊어진 기록을 확인하세요."
                 : (rawId.startsWith("identity.")
-                  ? "Azure 로그인 세션 또는 관리 ID 토큰 발급 상태를 확인한 뒤 재점검하세요."
+                  ? "로그인 인증 환경변수(테넌트, 앱 ID)를 확인한 뒤 재점검하세요."
                   : (rawId.startsWith("kafka.")
-                    ? "Redpanda 이벤트 버스 기동 및 브로커 연결을 확인하세요."
+                    ? (c.backend === "pg-outbox"
+                      ? "PostgreSQL 연결과 쓰기 권한을 확인하세요."
+                      : "Redpanda 이벤트 버스 기동 및 브로커 연결을 확인하세요.")
                     : "수집기 자격 증명 · 환경변수 및 기동 상태를 확인한 뒤 [상태 다시 확인]을 실행하세요.")));
             slItemRegistry.set(itemId, {
               itemId,
@@ -1433,7 +1428,7 @@
               subtitle: "실행 환경 · 수집기 점검",
               badgeText: isLive ? "정상" : "미수집",
               badgeTone: isLive ? "live" : "neutral",
-              body: slHumanize.probeDesc(rawId),
+              body: slHumanize.probeDesc(rawId, c),
               facts: [
                 ["점검 결과 · 응답", isLive ? `${statusKo} · ${envLatDesc}` : `${statusKo} · 사유: ${failKo}`],
                 ["최근 관측 시각", envObsDesc],
@@ -1463,12 +1458,14 @@
           ? (d.db_active_connections != null ? `${d.db_size} · 활성 연결 ${d.db_active_connections}개` : d.db_size)
           : "미측정";
         const rows = [
+          ["에디션", window.fdaiSettingsFacts.editionText(res.data.installation?.edition)[0]],
+          ["배포 리비전", res.data.installation?.revision || "미측정"],
           ["실행 환경", slHumanize.env(d.venue)],
           ["환경 프로필 리비전", d.environment_profile?.revision != null ? `리비전 ${d.environment_profile.revision}` : "미측정"],
           ["저장소 용량 · 연결", dbConnTxt],
           ["운영 보존 정책", `${d.retention_policy_count ?? 0}건`],
           ["MCP 카탈로그", d.mcp_catalog?.revision != null ? `리비전 ${d.mcp_catalog.revision}` : "미측정"],
-          ["라이선스 상태", d.licensing?.notice && d.licensing.notice !== "none" ? String(d.licensing.notice) : "정상 (특이사항 없음)"]
+          ["라이선스 상태", window.fdaiSettingsFacts.licenseText(d.licensing)[0]]
         ];
         rows.forEach(([k, v]) => {
           const fullVal = String(v == null ? "미측정" : v);

@@ -291,6 +291,9 @@ pub(super) struct ActivityQuery {
     pub(super) agent: Option<String>,
     pub(super) correlation_id: Option<String>,
     pub(super) limit: Option<u16>,
+    /// Heatmap slot as `[from_ms, to_ms)`.
+    pub(super) from_ms: Option<i64>,
+    pub(super) to_ms: Option<i64>,
 }
 
 pub fn panel_ids() -> &'static [&'static str] {
@@ -1143,7 +1146,11 @@ pub(super) async fn api_agents_activity(
     headers: HeaderMap,
 ) -> Response {
     let auth = extract_auth(&headers);
-    let limit = query.limit.unwrap_or(50).clamp(1, 500);
+    let limit = usize::from(query.limit.unwrap_or(50)).clamp(1, repos::agents::ACTIVITY_MAX_ROWS);
+    let window_ms = match (query.from_ms, query.to_ms) {
+        (Some(from), Some(to)) if from >= 0 && from < to => Some((from, to)),
+        _ => None,
+    };
 
     let agent_clean = match query.agent.as_deref().map(str::trim) {
         None | Some("") => None,
@@ -1173,7 +1180,7 @@ pub(super) async fn api_agents_activity(
         .map(sanitize_query_token)
         .filter(|s| !s.is_empty());
 
-    let mut upstream_path = format!("/agents/activity?limit={limit}");
+    let mut upstream_path = format!("/agents/activity?limit={}", limit.min(500));
     if let Some(ref ag) = agent_clean {
         upstream_path.push_str("&agent=");
         upstream_path.push_str(ag);
@@ -1186,8 +1193,15 @@ pub(super) async fn api_agents_activity(
     let filters = json!({
         "agent": agent_clean,
         "correlation_id": corr_clean,
-        "limit": limit
+        "limit": limit,
+        "window_ms": window_ms
     });
+    let scope = repos::agents::ActivityScope {
+        agent: agent_clean.as_deref(),
+        correlation_id: corr_clean.as_deref(),
+        limit: Some(limit),
+        window_ms,
+    };
 
     let up = state.upstream.get_json(&upstream_path, auth).await;
     if up.reachable && up.status == 200 {
@@ -1197,13 +1211,7 @@ pub(super) async fn api_agents_activity(
                 && (upstream_activity_needs_db_enrichment(&payload)
                     || payload_missing_inventory_telemetry(&payload))
             {
-                let db_val = repos::agents::fetch_activity(
-                    &state.db,
-                    agent_clean.as_deref(),
-                    corr_clean.as_deref(),
-                    Some(usize::from(limit)),
-                )
-                .await;
+                let db_val = repos::agents::fetch_activity(&state.db, scope).await;
                 if merge_agents_db_enrichment(&mut payload, &db_val) {
                     source = "operator-service+postgres";
                 }
@@ -1228,13 +1236,7 @@ pub(super) async fn api_agents_activity(
     }
 
     if state.db.is_configured() {
-        let db_val = repos::agents::fetch_activity(
-            &state.db,
-            agent_clean.as_deref(),
-            corr_clean.as_deref(),
-            Some(usize::from(limit)),
-        )
-        .await;
+        let db_val = repos::agents::fetch_activity(&state.db, scope).await;
         if is_db_measured(&db_val) {
             return json_no_store(
                 StatusCode::OK,

@@ -254,7 +254,7 @@
                       <option value="mandatory">필수 잠금 (긴급·높음)</option>
                       <option value="optional|enabled">선택 활성 (보통·낮음 ON)</option>
                       <option value="optional">선택 제어 가능 (보통·낮음 전체)</option>
-                      <option value="locked_constitutional_floor">절대 잠금 (예외 불가 · 44종)</option>
+                      <option value="locked_constitutional_floor">절대 잠금 (예외 불가)</option>
                       <option value="disabled">비활성화됨 (OFF)</option>
                     </select>
                   </label>
@@ -286,7 +286,7 @@
                 <th scope="col">심각도</th>
                 <th scope="col">활성화 제어</th>
                 <th scope="col">모드</th>
-                <th scope="col" data-sort-type="num">24h 탐지</th>
+                <th scope="col" data-sort-type="num">최근 평가 위반</th>
               </tr>
             </thead>
             <tbody id="govRulesTbody"></tbody>
@@ -359,7 +359,9 @@
             <select class="cs-select" id="govFwTierFilter" aria-label="평가 방식 및 인터뷰 상태 필터" style="height:32px;min-height:32px;font-size:12.5px" hidden>
               <option value="all">방식/상태: 전체</option>
               <option value="auto_violated">실측 탐지 · 조치 필요</option>
+              <option value="compliant">준수 · 완료</option>
               <option value="interview_required">인터뷰 필요 (미식별)</option>
+              <option value="awaiting_evidence">증적 대기</option>
               <option value="operator_interviewed">인터뷰 응답 완료</option>
               <option value="automated">자동 관측 가능</option>
               <option value="semi_automated">반자동 (CI/CD·관측)</option>

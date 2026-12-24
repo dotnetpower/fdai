@@ -333,7 +333,7 @@ rule's shipped behavior does not match this environment.
 ### Feedback Loop
 
 - Overrides are inputs to the discovery loop
-  ([rule-catalog-collection.md](rule-catalog-collection.md#override-feedback)). When a rule
+  ([rule-catalog-autonomous-discovery.md](rule-catalog-autonomous-discovery.md#override-feedback)). When a rule
   accumulates recurring or long-lived overrides across scopes, the loop proposes a
   **revision** (narrow the rule) or a **retirement** (rule is a systemic poor fit); either
   proposal still passes the quality gate before it can enter the catalog.

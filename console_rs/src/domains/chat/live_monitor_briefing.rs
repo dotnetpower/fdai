@@ -251,13 +251,7 @@ pub(super) fn build_live_monitor_summary_reply(
     incident_summary: &str,
 ) -> String {
     let obs_stats = parse_observer_ledger_stats(focus_ev);
-    let active_inc_count = ev
-        .incidents
-        .iter()
-        .filter(|i| {
-            !i.state.eq_ignore_ascii_case("resolved") && !i.state.eq_ignore_ascii_case("closed")
-        })
-        .count();
+    let active_inc_count = ev.incidents_open_total;
 
     if is_en {
         let obs_line = match &obs_stats {

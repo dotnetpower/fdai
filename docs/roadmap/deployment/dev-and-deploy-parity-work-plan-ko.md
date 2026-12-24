@@ -1,6 +1,6 @@
 ---
 translation_of: dev-and-deploy-parity-work-plan.md
-translation_source_sha: 50b7bbd2bd1cf8f40550dddfd44c0d5cceaedeed
+translation_source_sha: 7d63b03ac4c63546d23a9554e6aba7a6f1ef75c8
 translation_revised: 2026-11-30
 ---
 
@@ -15,7 +15,7 @@ translation_revised: 2026-11-30
 ## 작업 계획 (phased, 가산)
 
 각 단계는 헤드에서 빌드/테스트 가능한 상태 유지. 멀티 클라우드는 **TBD**
-([copilot-instructions § 구현 Focus](../../../.github/copilot-instructions.md#implementation-focus-must)).
+([copilot-instructions § 구현 Focus](../../../.github/copilot-instructions.md#fdai-core-principles-must)).
 
 **2026-07-21 기준 상태**: W-A에서 W-G까지 **배포됨**; W-H (문서 동기화)는
 이 문서 초안과 함께 배포된 상태; W-I (매주 조정기 작업)는 연기. 각 작업 항목은
@@ -54,7 +54,7 @@ translation_revised: 2026-11-30
 - `--use-azure-cli` 모드는 기존 `az login` 맥락과 선택적 `AZURE_CONFIG_DIR`을 사용해
   모델 카탈로그, 역할 배정, 사용량/할당량, 프로비저닝된 용량을 읽기 전용 조회합니다.
 - `resolved-models.json` 발행 (또는 `--dry-run` 은 stdout).
-- [배포자-스코프 LLM 프로비저닝](#배포자-스코프-llm-프로비저닝) 의 모든 체크 강제.
+- [배포자-스코프 LLM 프로비저닝](dev-and-deploy-parity-ko.md#배포자-스코프-llm-프로비저닝) 의 모든 체크 강제.
 - 테스트: 두 SDK 클라이언트 mock; precedence + mixed-model 불변식 + `hil-only` 대체 경로 +
   동일 입력 멱등적 출력 assert.
 
@@ -76,7 +76,7 @@ translation_revised: 2026-11-30
 - `crates/adapters/fdai-adapter-cloud/src/llm/cross_check.py` - `CrossCheckModel` 구현
   `AzureOpenAICrossCheckModel`.
 - 타임아웃, retry-after honouring, 구조화된 출력 (`response_format={"type":"json_object"}`)
-  - [llm-strategy.md § 프로바이더 Abstraction](../architecture/llm-strategy-ko.md#provider-abstraction) 참조.
+  - [llm-strategy.md § 프로바이더 Abstraction](../architecture/llm-strategy-ko.md#프로바이더-추상화) 참조.
 - 테스트: `httpx.MockTransport` + 녹화 고정본 - 라이브 네트워크 없음.
 
 ### W-F: Composition-root 배선 ✅ *(연결, 배포)*
@@ -101,19 +101,19 @@ translation_revised: 2026-11-30
 ### W-H: 문서 동기화  *(이 단계)*
 
 - ✅ 이 문서 자체.
-- [deploy-and-onboard.md § 런타임 구성 매트릭스](deploy-and-onboard-ko.md#runtime-configuration-matrix)
+- [deploy-and-onboard.md § 런타임 구성 매트릭스](deploy-and-onboard-ko.md#런타임-설정-매트릭스)
   에 `LLM_MODE`, `LLM_RESOLVED_MODELS_PATH` 추가.
-- [deploy-and-onboard.md § Azure Resource 인벤토리](deploy-and-onboard-ko.md#azure-resource-inventory-minimum-set)
+- [deploy-and-onboard.md § Azure Resource 인벤토리](deploy-and-onboard-ko.md#azure-리소스-인벤토리-최소-세트)
   에 행 11 (Azure OpenAI, 명시적 선택) 추가.
-- [tech-stack.md § 로컬 개발](../architecture/tech-stack-ko.md#local-development) 에서
+- [tech-stack.md § 로컬 개발](../architecture/tech-stack-ko.md#로컬-개발) 에서
   권위 있는 interactive 어댑터와 명시적 고정본을 구분합니다.
-- [llm-strategy.md § 초기화 Provisioner](../architecture/llm-strategy-ko.md#bootstrap-provisioner) 를
+- [llm-strategy.md § 초기화 Provisioner](../architecture/llm-strategy-ko.md#부트스트랩-provisioner) 를
   배포자-권한 게이트에 대해 이 문서 참조로.
 
 ### W-I: 조정기 weekly 작업  *(later 단계 - deferred)*
 
 Future 작업으로 유지. 전체 설계는 이미
-[llm-strategy.md § 조정기 작업](../architecture/llm-strategy-ko.md#reconciler-job) 에 있음;
+[llm-strategy.md § 조정기 작업](../architecture/llm-strategy-ko.md#조정기-작업) 에 있음;
 `infra/modules/compute/container-apps-job/` 재사용 + Python 엔트리로 shipping.
 
 ## 관련 문서

@@ -33,7 +33,7 @@ tests, fixtures, sample data, commit messages, branch names, PR titles, or git h
 - customer, company, project, or team names
 - cloud account identifiers: Azure tenant IDs, subscription IDs, resource IDs (non-Azure
   identifiers such as AWS account IDs or GCP project IDs are TBD; see
-  [Implementation Focus](../copilot-instructions.md#implementation-focus-must))
+  [FDAI Core Principles](../copilot-instructions.md#fdai-core-principles-must))
 - resource group, resource, cluster, storage account, or container-registry names
 - endpoints, hostnames, IP addresses, resource URLs, connection strings, credentials, secrets,
   tokens, or SAS URLs

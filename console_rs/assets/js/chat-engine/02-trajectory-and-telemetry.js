@@ -491,6 +491,7 @@
       return el("div", { className: "ed-src-detail-inner" }, children);
     };
 
+    // <verify-status>
     const humanizeVerifyStatus = (rawStatus) => {
       if (rawStatus === "v_claim_passed" || rawStatus === "verified") return tx("vfPassed");
       if (rawStatus === "v_claim_retried_passed") return tx("vfRetriedPassed");
@@ -498,8 +499,10 @@
       if (rawStatus === "denied_read_only") return tx("vfDenied");
       if (rawStatus === "not-measured" || rawStatus === "not_measured") return tx("notMeasured");
       if (rawStatus === "l0_meta_grounded_ops_unavailable") return tx("vfL0Offline");
+      if (rawStatus === "unverified") return uiLocale() === "en" ? "Not checked" : "대조하지 않음";
       return rawStatus ? tx("vfMeasured") : tx("notRecorded");
     };
+    // </verify-status>
 
     const humanizeVerifyAuthority = (rawAuth) => {
       const a = String(rawAuth || "").trim().toLowerCase();
@@ -522,6 +525,14 @@
 
     const humanizeVerifyReason = (rawStatus, rawReason, violations) => {
       if (rawReason === "soft_disclosure_annotated") return tx("vfReasonSoft");
+      if (rawReason === "no_model_answer") {
+        return uiLocale() === "en" ? "No AI model answered this question" : "이 질문에 답한 AI 모델이 없습니다";
+      }
+      if (rawStatus === "unverified") {
+        return uiLocale() === "en"
+          ? "The answer was not checked against operational data"
+          : "답변을 운영 데이터와 대조하지 않았습니다";
+      }
       if (
         rawStatus === "v_claim_retried_passed"
         || rawReason === "v_claim_repaired_on_retry"

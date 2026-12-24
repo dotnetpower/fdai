@@ -577,7 +577,7 @@
           "data-action-surface": "chat",
           text: "이 항목 채팅으로 질문",
           "data-ut-title": "이 항목 채팅으로 질문",
-          "data-ut-body": "현재 선택된 원인 분석 항목의 실측 근거와 권장 조치를 AI 채팅으로 바로 질의합니다. (읽기 전용)",
+          "data-ut-body": "현재 선택된 원인 분석 항목의 실측 근거와 권장 조치를 묻는 질문을 채팅 입력칸에 채웁니다. 내용을 확인한 뒤 전송하세요.",
           "data-ut-tone": "auto",
           onClick: function (ev) {
             ev.preventDefault();

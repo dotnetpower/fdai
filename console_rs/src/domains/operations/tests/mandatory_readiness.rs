@@ -280,6 +280,12 @@ fn fixes_follow_the_agreed_destinations() {
     );
     assert_eq!(unknown["fix"]["kind"], "instruction");
     assert_eq!(unknown["fix"]["copy_ko"], "X 하기");
+    assert!(unknown["fix"]["href"]
+        .as_str()
+        .unwrap_or_default()
+        .is_empty());
+    let entra = describe("telemetry_silence_auditlogs", &json!({}), None);
+    assert_eq!(entra["fix"]["href"], "https://entra.microsoft.com/");
     assert_eq!(
         definition_href("fdai.mon.al-24"),
         "/governance/rules?framework=mandatory-monitoring&control=fdai.mon.al-24"

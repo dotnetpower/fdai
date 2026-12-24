@@ -1,7 +1,7 @@
 ---
 title: 배포와 온보딩(Deploy and Onboard)
 translation_of: deploy-and-onboard.md
-translation_source_sha: 9c33cd9f960b1a776c4dba0c87682aee7c392e60
+translation_source_sha: 978b44c124bb55afff9f092f95b5e45db9408d83
 translation_revised: 2026-12-24
 ---
 # 배포와 온보딩(Deploy and Onboard)
@@ -9,7 +9,7 @@ translation_revised: 2026-12-24
 준비를 합니다. 이 문서는 **구체적인 배포 인벤토리, 부트스트랩 순서, 배포판과 설치 환경의
 책임 분리**를 정의하는 기준 원본입니다. 배포 수명 주기(CI/CD, 점진적 전달, 롤백, DR)는
 [deployment-ko.md](deployment-ko.md)에서 다룹니다.
-이 문서는 Azure 구독을 대상으로 합니다. 비-Azure 공급자는 추후 검토 대상입니다 ([구현 Focus](../../../.github/copilot-instructions.md#implementation-focus-must)). 모든 식별자는 [generic-scope.instructions.md](../../../.github/instructions/generic-scope.instructions.md)에 따른 합성 값입니다.
+이 문서는 Azure 구독을 대상으로 합니다. 비-Azure 공급자는 추후 검토 대상입니다 ([FDAI 핵심 원칙](../../../.github/copilot-instructions.md#fdai-core-principles-must)). 모든 식별자는 [generic-scope.instructions.md](../../../.github/instructions/generic-scope.instructions.md)에 따른 합성 값입니다.
 > Day-zero 서비스 계층과 수량은 [최소 Azure 리소스 인벤토리](#azure-리소스-인벤토리-최소-세트)에서 결정되어 있습니다. 배포 소유자는 배포 전에 지역, 할당량, 보존, 복제본 상한, 운영 계층 재정의를 확인합니다.
 > **실행 엔진**은 `infra/`의 `terraform apply`로 결정되어 있습니다. 운영자 진입점은
 > `fdaictl provision azure`입니다. 이 명령은 정확한 계획을 로컬에서 조정하고 비공개 데이터
@@ -353,8 +353,8 @@ CAF 접두사, 결정론적 길이 처리, `fdai:` 태그 네임스페이스, �
 | 4 | **Event Hubs 이름 공간 샤드** | Standard 2개 (각 1 TU, auto-inflate off) | Kafka-와이어 이벤트 버스 (`:9093` 엔드포인트) | 기본은 통제된 유입, DLQ, HIL 및 단계를 소유합니다. Operational은 canary + DLQ, 전용 synthetic 시작 round-trip, raw 인벤토리, 실행기 명령 + DLQ 및 실행기 증적 개체를 소유합니다. Core는 배포 구성을 통해 operational 초기화 엔드포인트와 시작 토픽을 받습니다. |
 | 5 | **Event Grid 인벤토리 system 토픽 + 구독 + Diagnostic Settings** | global 구독 이벤트 전달 / Log Analytics | Resource 쓰기/삭제를 `fdai.inventory.raw`로 보내고 플랫폼 진단을 workspace로 보냄 | Terraform은 Azure 정본 lowercase 타입으로 tracked 토픽 하나를 adopt하고 send-only 인벤토리 UAMI를 할당하며 dedicated system-topic 구독 API를 사용합니다. 발견이 모호하면 계획을 차단합니다. |
 | 6 | **PostgreSQL Flexible Server** | Dev: Burstable **B1ms**, HA 비활성, 7일 백업; prod: zone-redundant HA, 35일 geo 백업 | 감사 + KPI + 패턴 라이브러리 + **pgvector** T1 임베딩, 단일 저장 | Terraform은 `vector`와 `pg_trgm`을 허용 목록하고 운영은 `ZoneRedundant` HA를 요구하며, 로컬 Compose는 별도 bind-mounted initializer 없이 같은 Alembic-owned `vector` 확장을 사용합니다. |
-| 7 | **Key Vault** | Standard | **관리형 Key Vault CSI 공급자 + 워크로드 신원**으로 동기화하는 시크릿 백엔드 - [시크릿 계약](../architecture/csp-neutrality-ko.md#3-시크릿-계약--환경변수--k8s-secret) 구현 | Premium(HSM)은 필요하지 않으며 앱은 시크릿 SDK를 호출하지 않습니다. |
-| 8 | **User-assigned Managed Identity** | - | 실행기와 별도 범위의 읽기 신원, [워크로드 아이덴티티 계약](../architecture/csp-neutrality-ko.md#4-워크로드-아이덴티티-계약--oidc-토큰) 구현 | 실행기는 작업 허용 목록을 유지합니다. 인벤토리와 RCA는 서로 다른 읽기 전용 신원을 사용합니다. Split 서비스 hydration은 선택적 platform 출력이 없으면 비활성 기본값을 유지하고, 값이 있으면 platform이 내보낸 RCA reader만 허용합니다. |
+| 7 | **Key Vault** | Standard | **관리형 Key Vault CSI 공급자 + 워크로드 신원**으로 동기화하는 시크릿 백엔드 - [시크릿 계약](../architecture/csp-neutrality-ko.md#3-시크릿-계약---환경변수--k8s-시크릿) 구현 | Premium(HSM)은 필요하지 않으며 앱은 시크릿 SDK를 호출하지 않습니다. |
+| 8 | **User-assigned Managed Identity** | - | 실행기와 별도 범위의 읽기 신원, [워크로드 아이덴티티 계약](../architecture/csp-neutrality-ko.md#4-워크로드-아이덴티티-계약---oidc-토큰) 구현 | 실행기는 작업 허용 목록을 유지합니다. 인벤토리와 RCA는 서로 다른 읽기 전용 신원을 사용합니다. Split 서비스 hydration은 선택적 platform 출력이 없으면 비활성 기본값을 유지하고, 값이 있으면 platform이 내보낸 RCA reader만 허용합니다. |
 | 9 | **Log Analytics workspace + Application Insights** | Pay-as-you-go, **기본 30일 보존** | traces / metrics / logs / audit-forward | `appi-*` 리소스가 workspace에 바인딩되며 보존은 배포 후 **UI에서 설정 가능** |
 | 10 | **Container Registry (ACR)** | 공개 기본 구성은 Basic, Private Link 또는 네트워크 격리 선택 시 Premium | 미리 빌드하고 서명한 이미지 + 출처 | 테넌트 배포는 변경 없는 digest를 미러링하거나 반입하며 이미지를 빌드하지 않습니다. |
 | 11 | **Azure OpenAI 계정 + Foundry 계정/project** (**명시적 선택**, `var.enable_llm`) | Standard | T1 임베딩 + T2 mixed-model 배포 및 100K TPM의 전용 GPT-4.1-nano 웹 검색 프롬프트 에이전트 | 프로비저닝에는 deployer 권한과 리전 계열 용량이 필요하며, 그렇지 않으면 해당 기능이 **`hil-only`**로 강등됩니다. [dev-and-deploy-parity-ko.md § 배포자-스코프 LLM 프로비저닝](dev-and-deploy-parity-ko.md#배포자-스코프-llm-프로비저닝)을 참조하세요. Terraform은 OpenAI 기능이 하나 이상 해석될 때만 Azure OpenAI 계정을 만들며 파트너 전용 해석은 사용할 수 없는 OpenAI 계정 할당량을 요청하지 않고 Foundry를 유지합니다. Foundry project 호출자에는 `Azure AI Developer`를 부여합니다. 보호된 웹 검색 단계는 정확한 도메인 허용 목록과 실제 도구 준비 상태 확인을 유지합니다. 비공개 모드는 `privatelink.services.ai.azure.com`을 추가하며 테넌트 정책이 소유하는 거부 ACL 세부 정보는 Terraform이 보존합니다. |
@@ -385,7 +385,7 @@ Event Hubs Kafka를 계속 요구합니다.
 추가 신원/채널/콘솔 요소는 배포 또는 명시적 선택 기능이 소유합니다:
 
 - **App 등록 × 3** - 오디언스 분리
-  ([user-rbac-and-identity-ko.md#41-app-registrations](../interfaces/user-rbac-and-identity-ko.md#41-app-registrations)):
+  ([user-rbac-and-identity-ko.md § 4.1](../interfaces/user-rbac-and-identity-ko.md#41-목표-app-registration)):
   `fdai-console-spa` (SPA 사인인, PKCE), `fdai-api` (콘솔 + ChatOps 백엔드용
   Web API 오디언스), `fdai-approval-bot` (Teams SSO).   어느 것도 실행기 신원을
     보유하지 않습니다. 단계별 `az` 생성:
@@ -396,11 +396,11 @@ Event Hubs Kafka를 계속 요구합니다.
   배포를 차단합니다.
 - **Entra 보안 그룹 × 5** - `aw-readers`, `aw-contributors`, `aw-approvers`, `aw-owners`,
   `aw-break-glass`. 배포 소유이며 objectId는 구성으로 주입되고 시작 시 검증
-  ([user-rbac-and-identity-ko.md#42-security-groups-slots](../interfaces/user-rbac-and-identity-ko.md#42-security-groups-slots)).
+  ([user-rbac-and-identity-ko.md § 4.2](../interfaces/user-rbac-and-identity-ko.md#42-보안-그룹-slots)).
 - **Conditional 접근 정책** - `aw-approvers`/`aw-owners`에 phishing-resistant MFA,
   `aw-owners`에 compliant-device, `aw-break-glass`에 전용 하드웨어 토큰 + 사인인 알림.
   Entra ID P1에서 이용 가능
-  ([user-rbac-and-identity-ko.md#43-conditional-access](../interfaces/user-rbac-and-identity-ko.md#43-conditional-access)).
+  ([user-rbac-and-identity-ko.md § 4.3](../interfaces/user-rbac-and-identity-ko.md#43-conditional-접근)).
 - **Azure Bot:** 승인 봇은 배포 소유로 유지합니다. 독립 시스템 지식 서비스 root는 보호된 workflow를 통해 항상 UAMI, 비공개 Blob claim container 및 HTTPS endpoint를 만들며 Bot Framework는 F0 Bot과 Teams channel을 추가합니다.
   Outgoing Webhook은 Bot 또는 Graph resource를 추가하지 않고 endpoint bootstrap 후에만 Teams가 발급한 HMAC key를 Key Vault에서 결속합니다.
   플랫폼 `document_blob` 진단 설정은 재사용하는 claim storage account에도 계속 적용됩니다.
@@ -472,14 +472,14 @@ Identity를 사용하며 연결 문자열 또는 Storage 계정 키를 만들지
 첫날에 **프로비저닝되지 않음** (측정된 필요가 정당화할 때 후속 단계로 연기):
 
 - **Service Bus 이름 공간과 Event Grid 커스텀 토픽** - 이벤트 버스는 Event Hubs의 Kafka
-  엔드포인트 ([csp-neutrality-ko.md § 이벤트버스 계약](../architecture/csp-neutrality-ko.md#1-이벤트버스-계약--kafka-와이어-프로토콜));
+  엔드포인트 ([csp-neutrality-ko.md § 이벤트버스 계약](../architecture/csp-neutrality-ko.md#1-이벤트버스-계약---kafka-와이어-프로토콜));
   인벤토리 쓰기/삭제용 subscription-scoped Event Grid 구독은 기본 배포되지만
   별도 custom 토픽은 만들지 않습니다.
 - 전용 vector 데이터베이스 (PostgreSQL 내부 pgvector가 초기 스케일에서 충분).
 - Front Door, 애플리케이션 게이트웨이, API 관리 (공개 인바운드 엔드포인트 없음; 콘솔은
   읽기 전용 정적 호스팅).
 - DR용 secondary-region 리소스 (단계 4 - TBD;
-  [구현 Focus](../../../.github/copilot-instructions.md#implementation-focus-must) 참조).
+  [FDAI 핵심 원칙](../../../.github/copilot-instructions.md#fdai-core-principles-must) 참조).
 
 ### Compute 형태 (현재 Core와 5개 서비스 목표)
 현재 control-loop Core는 서명된 이미지와 Python 프로세스 하나로 배포됩니다. 5개 서비스 목표는 내부 Isolated 실행기를 추가하고 전환에서 Core의 실행기 역할을 제거합니다. Operator, 인제스트 API, 인제스트 워커는 별도이며 이전 토폴로지는 롤백 산출물입니다. 모든 게이트는 [실행 계획](../architecture/service-decomposition-execution-plan-ko.md)에서 추적합니다.
@@ -565,7 +565,7 @@ Incident 자동 열기 설정도 시작 시 적용됩니다. 구체화 과정은
 | `AZURE_TENANT_ID` | env | 배포 | 비-시크릿 |
 | `AZURE_SUBSCRIPTION_ID` | env | 배포 | 비-시크릿 |
 | `AZURE_RESOURCE_GROUP` | env | 배포 | 대상 리소스 그룹 |
-| `KAFKA_BOOTSTRAP_SERVERS` | env | 배포 | Event Hubs Kafka 엔드포인트 (`<ns>.servicebus.windows.net:9093`); [이벤트버스 계약](../architecture/csp-neutrality-ko.md#1-이벤트버스-계약--kafka-와이어-프로토콜) 구현 |
+| `KAFKA_BOOTSTRAP_SERVERS` | env | 배포 | Event Hubs Kafka 엔드포인트 (`<ns>.servicebus.windows.net:9093`); [이벤트버스 계약](../architecture/csp-neutrality-ko.md#1-이벤트버스-계약---kafka-와이어-프로토콜) 구현 |
 | `FDAI_AUXILIARY_KAFKA_BOOTSTRAP_SERVERS` | env | 배포 | Core의 canary 및 raw 인벤토리 소비자만 사용하는 operational Event Hubs Kafka 엔드포인트입니다. 설정하지 않으면 비-Azure 어댑터에서 기본 엔드포인트로 대체합니다. |
 | `KAFKA_SECURITY_PROTOCOL` | env | 배포 | Azure 에서 `SASL_SSL`; 다른 곳에서는 프로바이더별 값 |
 | `KAFKA_SASL_MECHANISM` | env | 배포 | Azure 에서 `OAUTHBEARER` |
@@ -594,7 +594,7 @@ Incident 자동 열기 설정도 시작 시 적용됩니다. 구체화 과정은
 | `FDAI_ISOLATED_EXECUTOR_MI_CLIENT_ID` / `FDAI_ISOLATED_EXECUTOR_AUTHORITY_CUTOVER` | env | 배포 | 전용 isolated 신원과 정확한 default-off 전환 표시입니다. Shadow에서는 전송 계층/상태 접근만 가지며 전환 후에는 유일한 development-gateway 호출자가 되고 Core는 전송 계층/읽기 접근만 유지합니다. |
 | `FDAI_ISOLATED_EXECUTOR_DEPLOYED` | env | 업스트림 / 배포 | 독립 배포 프로세스의 exact 명시적 선택 표시입니다. `1`일 때만 이 entrypoint를 시작하며 환경 이름은 배포 venue 또는 권한을 의미하지 않습니다. |
 | `FDAI_ISOLATED_EXECUTOR_HEALTH_PORT` / `FDAI_ISOLATED_EXECUTOR_INSTANCE_ID` | env | 업스트림 / 배포 | 내부 상태 포트(기본 `8000`)와 증적 귀속용 범위가 제한된 인스턴스 id입니다. 명시적 인스턴스 id가 없으면 Container Apps의 `HOSTNAME`을 사용합니다. |
-| `LLM_MODE` | env | 배포 | 명시적 테스트/mock용 `local-fake` 또는 권위 있는 프로파일용 `azure`. 환경은 연결을 선택하지 않습니다. [dev-and-deploy-parity-ko.md § 동등성 컨트랙트](dev-and-deploy-parity-ko.md#parity-컨트랙트-must) 참조. |
+| `LLM_MODE` | env | 배포 | 명시적 테스트/mock용 `local-fake` 또는 권위 있는 프로파일용 `azure`. 환경은 연결을 선택하지 않습니다. [dev-and-deploy-parity-ko.md § 동등성 계약](dev-and-deploy-parity-ko.md#동등성-계약-must) 참조. |
 | `LLM_RESOLVED_MODELS_PATH` | KV 참조 | 배포 | `LLM_MODE=azure` 시 필수; 부트스트랩 해석기가 쓴 `resolved-models.json`을 가리킴 |
 | `T1_SIMILARITY_THRESHOLD` / `T1_MIN_SUCCESS_RATE` | env | 배포 | Learned-action reuse 전 유사도와 historical 성공에 적용하는 검증된 `[0,1]` 하한입니다. 기본값은 `0.8`, `0.9`입니다. |
 | `QUALITY_GATE_CONFIDENCE_THRESHOLD` / `QUALITY_GATE_QUORUM` | env | 배포 | T2에 적용하는 검증된 확신도 하한과 independent-model agreement 정족수입니다. 기본값은 `0.7`, `2`이며 정족수는 2보다 작을 수 없습니다. |
@@ -697,7 +697,7 @@ migration은 URL로 인코딩된 자격 증명을 안전하게 보존하고 격�
 프로비저닝 후 검증은 어댑터 도달성, canary 왕복, shadow 정확성, 활성화된 Inventory Job 재확인을 포함합니다.
 [배포 후 smoke 테스트 계약](../operations/operating-and-verification-ko.md#post-deploy-smoke-테스트-계약)은 인벤토리 컨테이너가 계획의 정확한 다이제스트로 고정된 Core 이미지를 사용하지 않으면 적용을 중단하여
 오래된 수집을 방지합니다. 검증에 실패하면 승격을 중단하고 [트래픽을
-롤백합니다](deployment-ko.md#release-and-rollback).
+롤백합니다](deployment-ko.md#릴리스와-롤백release-and-rollback).
 
 ## 비용 효율 원칙
 

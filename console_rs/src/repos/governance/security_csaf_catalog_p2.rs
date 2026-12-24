@@ -36,6 +36,7 @@ pub async fn fetch_security_unknown_vulns(db: &DbHandle) -> Value {
         conf_counts.insert(k.to_string(), 0);
     }
     let db_available = conf_res.is_ok();
+    let scanner_recorded = conf_res.as_ref().is_ok_and(|q| !q.rows.is_empty());
     if let Ok(cq) = conf_res {
         for row in &cq.rows {
             if let Ok(Value::Array(issues)) = serde_json::from_str::<Value>(&cell_str(row, 0)) {
@@ -97,12 +98,14 @@ pub async fn fetch_security_unknown_vulns(db: &DbHandle) -> Value {
     let engine_wilson_lb95 =
         wilson_assurance_lb95(active_components as u64, total_components as u64);
     let active_ratio = security_coverage_ratio(active_components as u64, total_components as u64);
-    let gate_ready = promotion_gate_margin_passed(active_ratio, 0.50, 0.10) && cs.lens_quorum >= 2;
-
     let worker_recorded = worker_status
         .get("recorded")
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    // A gate is met by results, so it cannot be ready before the first run.
+    let gate_ready = worker_recorded
+        && promotion_gate_margin_passed(active_ratio, 0.50, 0.10)
+        && cs.lens_quorum >= 2;
     let mut unknown_open_interviews = 0usize;
     let lenses_json: Vec<Value> = cs
         .lenses
@@ -145,7 +148,12 @@ pub async fn fetch_security_unknown_vulns(db: &DbHandle) -> Value {
                 "mode": l.mode,
                 "mode_ko": "관찰 전용 (자동 변경 금지)",
                 "promotion_gate_ready": gate_ready,
-                "live_hypothesis_count": hypothesis_cnt,
+                // Stored signals do not name their lens, so only "none at all" is known per lens.
+                "live_hypothesis_count": if worker_recorded && hypothesis_cnt == 0 {
+                    json!(0)
+                } else {
+                    Value::Null
+                },
                 "interview": interview,
                 "interview_request": iv_req
             })
@@ -204,6 +212,21 @@ pub async fn fetch_security_unknown_vulns(db: &DbHandle) -> Value {
             Value::Null
         }
     };
+    // Zero is a result only after the worker or a scanner ran.
+    let worker_i64 = |v: i64| {
+        if worker_recorded || v > 0 {
+            opt_db_i64(v)
+        } else {
+            Value::Null
+        }
+    };
+    let scanner_i64 = |v: i64| {
+        if scanner_recorded || v > 0 {
+            opt_db_i64(v)
+        } else {
+            Value::Null
+        }
+    };
 
     json!({
         "measurement_status": "measured",
@@ -221,41 +244,41 @@ pub async fn fetch_security_unknown_vulns(db: &DbHandle) -> Value {
             "execution_authority": false
         },
         "confidence_ladder": {
-            "confirmed_or_scanner_total": opt_db_i64(reported_cnt + corroborated_cnt + verified_cnt + proven_cnt),
-            "unknown_hypothesis_separate_total": opt_db_i64(hypothesis_cnt),
+            "confirmed_or_scanner_total": scanner_i64(reported_cnt + corroborated_cnt + verified_cnt + proven_cnt),
+            "unknown_hypothesis_separate_total": worker_i64(hypothesis_cnt),
             "stages": [
                 {
                     "stage": "hypothesis",
                     "label_ko": "① 사전 점검 신호 (AI 분석)",
-                    "count": opt_db_i64(hypothesis_cnt),
+                    "count": worker_i64(hypothesis_cnt),
                     "separate_from_confirmed": true,
                     "gate_ko": "복수 AI 모델 교차 검토(2종 합의) · 자동 변경 금지"
                 },
                 {
                     "stage": "reported",
                     "label_ko": "② 스캐너 보고 (SAST/SCA)",
-                    "count": opt_db_i64(reported_cnt),
+                    "count": scanner_i64(reported_cnt),
                     "separate_from_confirmed": false,
                     "gate_ko": "Trivy · OSV-Scanner · Gitleaks 규칙 기반 보고"
                 },
                 {
                     "stage": "corroborated",
                     "label_ko": "③ 교차 확인 (다중 근거)",
-                    "count": opt_db_i64(corroborated_cnt),
+                    "count": worker_i64(corroborated_cnt),
                     "separate_from_confirmed": false,
                     "gate_ko": "복수 분석기/규칙 교차 일치"
                 },
                 {
                     "stage": "verified",
                     "label_ko": "④ 규칙 기반 검증 (코드 그래프)",
-                    "count": opt_db_i64(verified_cnt),
+                    "count": worker_i64(verified_cnt),
                     "separate_from_confirmed": false,
                     "gate_ko": "함수 간 데이터흐름(Taint) · AST/컴파일러 검증"
                 },
                 {
                     "stage": "proven",
                     "label_ko": "⑤ 동적 재현 검증 (격리 환경)",
-                    "count": opt_db_i64(proven_cnt),
+                    "count": worker_i64(proven_cnt),
                     "separate_from_confirmed": false,
                     "gate_ko": "격리 샌드박스에서 실제 재현 여부 확인"
                 }

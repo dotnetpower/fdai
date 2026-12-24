@@ -775,6 +775,9 @@
           if (fqi) fqi.value = params.fw_q != null ? params.fw_q : "";
           setSel("govFwDomainFilter", params.fw_domain || "all");
           setSel("govFwTierFilter", params.fw_tier || "all");
+          if (params.fw_tier && params.framework) {
+            window.__govFwWantedTier = { rail: governanceRulesRailKey(params.framework), tier: params.fw_tier };
+          }
           const sinp = document.getElementById("govSecCveSearch");
           if (sinp) sinp.value = params.sec_q || "";
           setSel("govSecCveSev", params.sec_sev || "all");
@@ -812,14 +815,23 @@
               if (params.src) setSel("govRuleSrc", params.src);
               if (params.mode) setSel("govRuleMode", params.mode);
               if (params.act) setSel("govRuleActState", params.act);
-              if (rail.startsWith("rules-")) renderRulesTable();
+              if (rail.startsWith("rules-")) {
+                renderRulesTable();
+                if (rail !== "rules-overview") ensureLiveRulesQuery();
+              }
             } else if (rail.startsWith("rules-")) {
               renderRulesTable();
+              if (rail !== "rules-overview") ensureLiveRulesQuery();
             } else if (rail === "sec-cves") {
               loadAndRenderSecurityCves(false, { preserveItem: Boolean(selItem) });
             }
           } else {
-            setGovPanelInlineNotice("rules", "degraded", "Unsupported governance framework", "Select a registered framework from the rules rail.");
+            setGovPanelInlineNotice(
+              "rules",
+              "notfound",
+              isGovEnglishLocale() ? "This framework is not registered" : "등록되지 않은 표준 기준입니다",
+              isGovEnglishLocale() ? "Pick a framework from the menu on the left." : "왼쪽 메뉴에서 표준 기준을 선택하세요."
+            );
           }
         } else if (pid === "blast-radius") {
           const hopNum = Number(params.hop || "1");

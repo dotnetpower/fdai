@@ -786,8 +786,15 @@ pub(crate) fn humanize_governance_doc_title_ko(
     if low.contains("secret") || low.contains("key rotation") || low.contains("expir") {
         return format!("{res_ko} 자격 증명 수명·순환 정책");
     }
-    if low.contains("tag") || low.contains("naming") || low.contains("lock") {
-        return format!("{res_ko} 거버넌스 태그 · 리소스 잠금 기준");
+    let has_word = |list: &[&str]| {
+        low.split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|w| list.contains(&w))
+    };
+    if has_word(&["tag", "tags"]) || low.contains("naming") {
+        return format!("{res_ko} 거버넌스 태그 · 명명 규칙 기준");
+    }
+    if has_word(&["lock", "locks"]) {
+        return format!("{res_ko} 리소스 잠금 기준");
     }
     let action_ko = if low.starts_with("require ")
         || low.starts_with("enforce ")

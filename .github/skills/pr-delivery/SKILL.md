@@ -20,11 +20,11 @@ authorizes the normal repository path through:
 3. creation or update of the pull request;
 4. handling of deterministic CI failures and actionable review findings within the original scope;
 5. protected merge when every required check and review permits it; and
-6. cleanup of the merged local topic branch.
+6. cleanup of the merged task worktree and local topic branch.
 
-A delivery request includes creating and switching to a task-owned PR branch in the active
-checkout without a separate approval prompt. Creating or reusing another worktree still requires
-explicit approval.
+A delivery request includes creating a task-owned worktree and PR branch without a separate approval
+prompt. Never create or switch branches in the primary checkout; see
+[Parallel Sessions and Git](../../copilot-instructions.md#parallel-sessions-and-git-must).
 
 A request explicitly limited to `commit only`, `push only`, `open a PR`, or `do not merge` stops at
 that boundary. Delivery authorization never implies deployment, release, live Azure access, secret
@@ -35,9 +35,9 @@ access, an admin bypass, or a force-push.
 GitHub Actions is final exact-SHA integration evidence, not an edit-loop test runner. One coherent
 delivery should normally consume one workflow attempt.
 
-- Before the first push, fetch the intended base and integrate any base movement locally. Do not
-  knowingly publish a behind branch and spend a workflow attempt discovering an avoidable merge
-  conflict.
+- Before the first push, fetch the intended base and rebase onto it. After the first push, merge the
+  base instead, because a rebase would require a force-push. Do not knowingly publish a behind branch
+  and spend a workflow attempt discovering an avoidable merge conflict.
 - Build the local validation plan from the final committed diff and its design routes. Run the
   owning focused tests, every required official generator and artifact-equality check, and
   `make test-changed DIFF=<base>...HEAD` only when the already-passing focused tests do not cover
@@ -91,8 +91,11 @@ delivery should normally consume one workflow attempt.
 6. **Verify integration.** Treat the PR as delivered only after GitHub reports it merged and the
    remote base branch contains the resulting merge or squash revision. Do not claim completion
    from a successful branch push or from non-terminal checks.
-7. **Clean up the local topic branch.** Fetch the base branch, confirm the exact PR head was merged,
-   and inspect `git worktree list --porcelain`. Delete only the named local topic branch when it is
+7. **Clean up the task worktree and branch.** Fetch the base branch, confirm the exact PR head was
+   merged, and inspect `git worktree list --porcelain`. Remove the task-owned worktree with
+   `git worktree remove <path>`, never `--force`; keep it when it has uncommitted changes or another
+   session uses it. Removal silently deletes ignored files, so check `git status --short --ignored`
+   first and keep a worktree that holds Terraform state, credentials, or a local database. Delete only the named local topic branch when it is
    not checked out anywhere and has no unpublished commits or task-owned recovery value. A squash
    merge may require explicit branch deletion after GitHub proves the exact head was merged. Never
    delete the current branch, a branch attached to another worktree, or a branch with ambiguous
@@ -137,6 +140,6 @@ indefinitely. Do not create a replacement PR or silently switch revisions.
 
 - **Right:** `commit and push` commits only task-owned paths, publishes the topic branch, creates
   or updates its PR, lets the watcher wait for CI before requesting a protected merge, verifies
-  the merge, and removes the now-unused local topic branch.
+  the merge, and removes the now-unused task worktree and local topic branch.
 - **Wrong:** push the branch, report the task complete, leave no PR, or delete the local branch
   before GitHub proves that its exact head was merged.

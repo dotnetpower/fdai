@@ -28,7 +28,7 @@ pub async fn fetch_actor_summary(db: &DbHandle) -> Value {
                              FROM audit_log \
                              ORDER BY seq DESC LIMIT 40";
 
-    let (totals_q, actors_q, latest_q, (supp_events, supp_total_7d, inv_telemetry)) = tokio::join!(
+    let (totals_q, actors_q, latest_q, (supp_events, _, inv_telemetry)) = tokio::join!(
         db.query_single_readonly(totals_sql),
         db.query_single_readonly(actors_sql),
         db.query_single_readonly(latest_events_sql),
@@ -109,37 +109,42 @@ pub async fn fetch_actor_summary(db: &DbHandle) -> Value {
 
     // Merge real operational activity from console-audit, inventory observer, and ontology projections.
     let now_ms = now_epoch_ms();
+    let supp_groups = fetch_supplementary_groups(db, &supp_events, None).await;
     let mut supp_events_7d = 0_i64;
     let mut supp_top_counts: BTreeMap<(&'static str, String), i64> = BTreeMap::new();
-    for ev in &supp_events {
-        let is_within_7d =
-            ev.created_at_ms > 0 && now_ms.saturating_sub(ev.created_at_ms) <= WINDOW_7D_MS;
-        if is_within_7d {
-            supp_events_7d = supp_events_7d.saturating_add(1);
-        }
-        if ev.mode == "enforce" {
-            enforce_events = enforce_events.saturating_add(1);
+    for group in &supp_groups {
+        supp_events_7d = supp_events_7d.saturating_add(group.count);
+        if group.mode == "enforce" {
+            enforce_events = enforce_events.saturating_add(group.count);
         } else {
-            shadow_events = shadow_events.saturating_add(1);
+            shadow_events = shadow_events.saturating_add(group.count);
         }
-        if ev.created_at > latest_audit_at {
-            latest_audit_at = ev.created_at.clone();
+        if group.last_seen_at > latest_audit_at {
+            latest_audit_at = group.last_seen_at.clone();
         }
         let raw_entry = raw_actor_totals
-            .entry(ev.actor.clone())
+            .entry(group.actor.clone())
             .or_insert_with(|| (0_i64, String::new(), BTreeSet::new()));
-        raw_entry.0 = raw_entry.0.saturating_add(1);
-        if ev.created_at > raw_entry.1 {
-            raw_entry.1 = ev.created_at.clone();
+        raw_entry.0 = raw_entry.0.saturating_add(group.count);
+        if group.last_seen_at > raw_entry.1 {
+            raw_entry.1 = group.last_seen_at.clone();
         }
-        if !ev.mode.is_empty() {
-            raw_entry.2.insert(ev.mode.clone());
+        if !group.mode.is_empty() {
+            raw_entry.2.insert(group.mode.clone());
         }
-        if let Some(agg) = pantheon_map.get_mut(ev.canonical_agent) {
-            agg.attributed_count = agg.attributed_count.saturating_add(1);
-            if is_within_7d {
-                agg.count_7d = agg.count_7d.saturating_add(1);
+        if let Some(agg) = pantheon_map.get_mut(group.canonical_agent) {
+            agg.attributed_count = agg.attributed_count.saturating_add(group.count);
+            agg.count_7d = agg.count_7d.saturating_add(group.count);
+            if !group.mode.is_empty() {
+                agg.modes.insert(group.mode.clone());
             }
+        }
+        *supp_top_counts
+            .entry((group.canonical_agent, group.action_kind.clone()))
+            .or_insert(0) += group.count;
+    }
+    for ev in &supp_events {
+        if let Some(agg) = pantheon_map.get_mut(ev.canonical_agent) {
             if ev.created_at > agg.last_seen_at || ev.created_at_ms > agg.last_seen_epoch_ms {
                 agg.last_seen_at = ev.created_at.clone();
                 agg.last_seen_epoch_ms = ev.created_at_ms;
@@ -149,12 +154,15 @@ pub async fn fetch_actor_summary(db: &DbHandle) -> Value {
                 agg.latest_severity = ev.severity.clone();
                 agg.latest_remediation_action.clear();
             }
-            if !ev.mode.is_empty() {
-                agg.modes.insert(ev.mode.clone());
+        }
+    }
+    for group in &supp_groups {
+        if let Some(agg) = pantheon_map.get_mut(group.canonical_agent) {
+            if group.last_seen_ms > agg.last_seen_epoch_ms {
+                agg.last_seen_at = group.last_seen_at.clone();
+                agg.last_seen_epoch_ms = group.last_seen_ms;
+                agg.latest_action_kind = group.action_kind.clone();
             }
-            *supp_top_counts
-                .entry((ev.canonical_agent, ev.action_kind.clone()))
-                .or_insert(0) += 1;
         }
     }
     for ((canon, kind), cnt) in supp_top_counts {
@@ -166,8 +174,7 @@ pub async fn fetch_actor_summary(db: &DbHandle) -> Value {
             }
         }
     }
-    let loaded_supp = i64::try_from(supp_events.len()).unwrap_or(0);
-    total_events = total_events.saturating_add(loaded_supp);
+    total_events = total_events.saturating_add(supp_events_7d);
     audit_7d_total = audit_7d_total.saturating_add(supp_events_7d);
 
     let mut actors: Vec<Value> = raw_actor_totals
@@ -297,7 +304,7 @@ pub async fn fetch_actor_summary(db: &DbHandle) -> Value {
         "window_days": 7,
         "audit_total": total_events,
         "audit_7d_total": audit_7d_total,
-        "supplementary_7d_total": supp_total_7d,
+        "supplementary_7d_total": supp_events_7d,
         "audit_shadow": shadow_events,
         "audit_enforce": enforce_events,
         "latest_seq": latest_seq,
@@ -409,23 +416,27 @@ pub async fn fetch_agent_detail(db: &DbHandle, agent_name: &str, limit: Option<u
         .collect();
 
     let now_ms = now_epoch_ms();
-    for ev in supp_events
+    for group in fetch_supplementary_groups(db, &supp_events, None)
+        .await
         .iter()
-        .filter(|e| e.canonical_agent.eq_ignore_ascii_case(agent_name))
+        .filter(|g| g.canonical_agent.eq_ignore_ascii_case(agent_name))
     {
-        event_count = event_count.saturating_add(1);
-        if ev.created_at_ms > 0 && now_ms.saturating_sub(ev.created_at_ms) <= WINDOW_7D_MS {
-            event_count_7d = event_count_7d.saturating_add(1);
+        event_count = event_count.saturating_add(group.count);
+        event_count_7d = event_count_7d.saturating_add(group.count);
+        if group.last_seen_ms > last_seen_epoch_ms {
+            last_seen_at = group.last_seen_at.clone();
+            last_seen_epoch_ms = group.last_seen_ms;
         }
-        if ev.created_at > last_seen_at || ev.created_at_ms > last_seen_epoch_ms {
-            last_seen_at = ev.created_at.clone();
-            last_seen_epoch_ms = ev.created_at_ms;
+        if !group.mode.is_empty() {
+            modes_set.insert(group.mode.clone());
         }
-        if !ev.mode.is_empty() {
-            modes_set.insert(ev.mode.clone());
-        }
-        items.push(ev.to_activity_json());
     }
+    items.extend(
+        supp_events
+            .iter()
+            .filter(|e| e.canonical_agent.eq_ignore_ascii_case(agent_name))
+            .map(SupplementaryActivity::to_activity_json),
+    );
     items.sort_by(|a, b| {
         let ta = a["created_at_ms"].as_i64().unwrap_or(0);
         let tb = b["created_at_ms"].as_i64().unwrap_or(0);
@@ -1051,13 +1062,27 @@ pub async fn upsert_handover_steward_assignment(
     }
 }
 
-pub async fn fetch_activity(
-    db: &DbHandle,
-    agent: Option<&str>,
-    correlation_id: Option<&str>,
-    limit: Option<usize>,
-) -> Value {
-    let lim = clamp_limit(limit, 120, 250);
+/// Most activity records one request returns.
+pub const ACTIVITY_MAX_ROWS: usize = 1000;
+
+/// What the activity list shows. Totals and the heatmap ignore `window_ms` and `limit`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ActivityScope<'a> {
+    pub agent: Option<&'a str>,
+    pub correlation_id: Option<&'a str>,
+    pub limit: Option<usize>,
+    /// `[from, to)` in epoch milliseconds: the time slot chosen on the heatmap.
+    pub window_ms: Option<(i64, i64)>,
+}
+
+pub async fn fetch_activity(db: &DbHandle, scope: ActivityScope<'_>) -> Value {
+    let ActivityScope {
+        agent,
+        correlation_id,
+        limit,
+        window_ms,
+    } = scope;
+    let lim = clamp_limit(limit, 120, ACTIVITY_MAX_ROWS);
     let mut clauses: Vec<String> = Vec::new();
     if let Some(ag) = agent.map(str::trim).filter(|s| !s.is_empty()) {
         clauses.push(build_agent_where_clause(ag));
@@ -1071,6 +1096,19 @@ pub async fn fetch_activity(
         format!("WHERE {}", clauses.join(" AND "))
     };
 
+    let list_where = window_ms.map_or_else(
+        || where_sql.clone(),
+        |(from, to)| {
+            let slot = format!(
+                "created_at >= to_timestamp({from} / 1000.0) AND created_at < to_timestamp({to} / 1000.0)"
+            );
+            if where_sql.is_empty() {
+                format!("WHERE {slot}")
+            } else {
+                format!("{where_sql} AND {slot}")
+            }
+        },
+    );
     let list_sql = format!(
         "SELECT seq, COALESCE(correlation_id, ''), actor, action_kind, mode, \
          COALESCE(entry_hash, ''), \
@@ -1083,11 +1121,13 @@ pub async fn fetch_activity(
          to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
          (EXTRACT(EPOCH FROM created_at) * 1000)::bigint, \
          COALESCE(entry::text, '{{}}') \
-         FROM audit_log {where_sql} \
+         FROM audit_log {list_where} \
          ORDER BY seq DESC LIMIT {lim}"
     );
     let total_sql = format!(
-        "SELECT count(*), count(*) FILTER (WHERE created_at >= now() - interval '7 days') FROM audit_log {where_sql}"
+        "SELECT count(*), count(*) FILTER (WHERE created_at >= now() - interval '7 days'), \
+         (SELECT (EXTRACT(EPOCH FROM created_at) * 1000)::bigint FROM audit_log ORDER BY seq ASC LIMIT 1) \
+         FROM audit_log {where_sql}"
     );
     let corr_sql = "SELECT correlation_id, count(*), \
                     max(to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')), \
@@ -1121,7 +1161,7 @@ pub async fn fetch_activity(
          {heatmap_where} \
          GROUP BY 1 \
          ORDER BY 1 ASC \
-         LIMIT 168"
+         LIMIT 200"
     );
 
     let (list_q, total_q, corr_q, hm_q, hm_buckets_q, (supp_events, _, inv_telemetry)) = tokio::join!(
@@ -1130,7 +1170,7 @@ pub async fn fetch_activity(
         db.query_single_readonly(corr_sql),
         db.query_single_readonly(&heatmap_sql),
         db.query_single_readonly(&heatmap_buckets_sql),
-        fetch_supplementary_activities(db),
+        fetch_supplementary_activities_in(db, lim, None),
     );
     let (Ok(list_res), Ok(total_res)) = (list_q, total_q) else {
         return db.not_measured("agents", "/api/v1/agents/activity", "postgres_unreachable");
@@ -1327,8 +1367,45 @@ pub async fn fetch_activity(
         }
     }
 
-    let now_ms = now_epoch_ms();
-    for ev in &supp_events {
+    let supp_groups = fetch_supplementary_groups(db, &supp_events, corr_filter_norm).await;
+    let mut first_record_ms = total_res
+        .rows
+        .first()
+        .and_then(|r| cell_i64(r, 2))
+        .unwrap_or(i64::MAX);
+    for ms in supp_events.iter().map(|e| e.created_at_ms) {
+        if ms > 0 {
+            first_record_ms = first_record_ms.min(ms);
+        }
+    }
+    for group in &supp_groups {
+        if group.first_seen_ms > 0 {
+            first_record_ms = first_record_ms.min(group.first_seen_ms);
+        }
+        if agent_filter_norm.is_some_and(|ag| !group.canonical_agent.eq_ignore_ascii_case(ag)) {
+            continue;
+        }
+        total_matching = total_matching.saturating_add(group.count);
+        total_7d_matching = total_7d_matching.saturating_add(group.count);
+        if !group.hour_bucket_utc.is_empty() {
+            *bucket_map.entry(group.hour_bucket_utc.clone()).or_insert(0) += group.count;
+        }
+        if (1..=7).contains(&group.dow) && (0..12).contains(&group.slot) {
+            if let (Ok(di), Ok(si)) = (usize::try_from(group.dow - 1), usize::try_from(group.slot))
+            {
+                grid[di][si] = grid[di][si].saturating_add(group.count);
+            }
+        }
+    }
+    let list_events = match window_ms {
+        Some(window) => {
+            fetch_supplementary_activities_in(db, lim, Some(window))
+                .await
+                .0
+        }
+        None => supp_events,
+    };
+    for ev in &list_events {
         if !ev.correlation_id.is_empty() {
             let entry = corr_map
                 .entry(ev.correlation_id.clone())
@@ -1351,20 +1428,8 @@ pub async fn fetch_activity(
                 continue;
             }
         }
-        total_matching = total_matching.saturating_add(1);
-        if ev.created_at_ms > 0 && now_ms.saturating_sub(ev.created_at_ms) <= WINDOW_7D_MS {
-            total_7d_matching = total_7d_matching.saturating_add(1);
-        }
         if ev.correlation_id.is_empty() {
             uncorrelated_count += 1;
-        }
-        if (1..=7).contains(&ev.dow) && (0..12).contains(&ev.slot) {
-            if let (Ok(di), Ok(si)) = (usize::try_from(ev.dow - 1), usize::try_from(ev.slot)) {
-                grid[di][si] = grid[di][si].saturating_add(1);
-            }
-        }
-        if !ev.hour_bucket_utc.is_empty() {
-            *bucket_map.entry(ev.hour_bucket_utc.clone()).or_insert(0) += 1;
         }
         items.push(ev.to_activity_json());
     }
@@ -1427,6 +1492,8 @@ pub async fn fetch_activity(
         "uncorrelated_count": uncorrelated_count,
         "activity_label": activity_label_7d(total_7d_matching),
         "returned": items.len(),
+        "list_max": ACTIVITY_MAX_ROWS,
+        "first_record_at_ms": if first_record_ms == i64::MAX { Value::Null } else { json!(first_record_ms) },
         "items": items,
         "correlations": correlations,
         "heatmap_active_slots": active_slots,

@@ -9,6 +9,7 @@
       auditState.corr = "";
       auditState.collapseRepeats = true;
       auditLiveMeta.serverAgent = "";
+      auditLiveMeta.serverSev = "";
       setPanelDeepLinkNotice("audit", null);
       document.getElementById("evAuditSearch").value = "";
       document.getElementById("evAuditWindow").value = "all";
@@ -43,6 +44,7 @@
     auditSearchInput.addEventListener("keydown", function (e) {
       if (e.key === "Enter") {
         e.preventDefault();
+        window.fdaiCloseAllResourceAutocompletes?.();
         auditState.q = auditSearchInput.value;
         if (activeEvidencePanelId() === "audit") {
           syncEvidenceUrlParams({ q: auditState.q.trim() || null });
@@ -77,6 +79,9 @@
         syncEvidenceUrlParams({ severity: auditState.sev === "all" ? null : auditState.sev });
         saveEvidenceUiPrefs();
         renderAuditList();
+        if (isEvidenceLiveMode()) {
+          fetchLiveAudit({ append: false });
+        }
       });
     }
     var auditPageSizeSel = document.getElementById("evAuditPageSize");
@@ -347,8 +352,9 @@
           integrity_status: liveBridgeState.integrity || "not-measured",
           integrity_alert: !!liveBridgeState.integrityAlert,
           verified_at_kst: lastAuditVerifiedAt || "미측정",
-          total_records: isEvidenceLiveMode() && auditLiveMeta.totalCount > 0 ? auditLiveMeta.totalCount : AUDIT_RECORDS.length,
-          filtered_records: rows.length,
+          total_records: isEvidenceLiveMode() ? auditLiveMeta.totalCount : AUDIT_RECORDS.length,
+          matching_records: isEvidenceLiveMode() ? auditLiveMeta.matchingCount : rows.length,
+          loaded_records: rows.length,
           page_size: auditState.pageSize || 25,
           head_seq: head ? head.seq : null,
           head_entry_hash: head ? head.entryHash : null,
@@ -365,28 +371,37 @@
       downloadText("audit-" + rec.seq + ".json", JSON.stringify(payload, null, 2), "application/json", "감사 증적 단건 JSON을 내보냈습니다.");
       flashButtonFeedback(document.getElementById("evAuditDownloadSingleJson"), "저장됨 ✓", 1600);
     }
-    document.getElementById("evAuditExportJson").addEventListener("click", function () {
-      var rows = filteredAuditRecords();
+    /* Says how much of the filtered set a file holds, in the file and in its name. */
+    function auditExportCoverage(rows, info) {
+      return { exported_count: rows.length, matching_count: info.matching, export_complete: info.complete };
+    }
+    function auditExportName(base, ext, rows, info) {
+      if (info.complete) return base + "." + ext;
+      return base + "-latest-" + rows.length + (info.matching ? "-of-" + info.matching : "") + "." + ext;
+    }
+    function auditExportNote(rows, info) {
+      if (info.complete) return rows.length + "건";
+      return "최신 " + rows.length + "건 (조건 일치 " + (info.matching ? fmtNum(info.matching) + "건" : "건수 미측정") + " 중 일부)";
+    }
+    document.getElementById("evAuditExportJson").addEventListener("click", function () { collectAuditExport(function (rows, info) {
       if (!rows.length) { showToast("내보낼 감사 기록이 없습니다."); return; }
-      var payload = Object.assign({}, currentExportBoundaryMeta(), {
-        exported_count: rows.length,
+      var payload = Object.assign({}, currentExportBoundaryMeta(), auditExportCoverage(rows, info), {
         records: rows.map(function (r) { return Object.assign({}, r.raw, { title: r.title, entry_hash: r.entryHash, previous_hash: r.prevHash }); })
       });
-      downloadText("audit-evidence-bundle.json", JSON.stringify(payload, null, 2), "application/json", "필터링된 감사 증적 번들(" + rows.length + "건 · SHA-256 포함)을 JSON으로 내보냈습니다.");
+      downloadText(auditExportName("audit-evidence-bundle", "json", rows, info), JSON.stringify(payload, null, 2), "application/json", "필터링된 감사 증적 번들(" + auditExportNote(rows, info) + " · SHA-256 포함)을 JSON으로 내보냈습니다.");
       flashButtonFeedback(document.getElementById("evAuditExportMenuBtn"), "저장됨 ✓", 1800);
-    });
+    }); });
     var auditExportJsonlBtn = document.getElementById("evAuditExportJsonl");
     if (auditExportJsonlBtn) {
-      auditExportJsonlBtn.addEventListener("click", function () {
-        var rows = filteredAuditRecords();
+      auditExportJsonlBtn.addEventListener("click", function () { collectAuditExport(function (rows, info) {
         if (!rows.length) { showToast("내보낼 감사 기록이 없습니다."); return; }
         var head = rows[0] || null;
         var tail = rows[rows.length - 1] || null;
         var metaLine = Object.assign({ _record_type: "hash_chain_verification_meta" }, currentExportBoundaryMeta(), {
           integrity_status: liveBridgeState.integrity || "not-measured",
           integrity_alert: !!liveBridgeState.integrityAlert,
-          verified_at_kst: lastAuditVerifiedAt || "미측정",
-          exported_count: rows.length,
+          verified_at_kst: lastAuditVerifiedAt || "미측정"
+        }, auditExportCoverage(rows, info), {
           head_seq: head ? head.seq : null,
           head_entry_hash: head ? head.entryHash : null,
           tail_seq: tail ? tail.seq : null,
@@ -408,15 +423,14 @@
         }));
         safeExportJsonl(
           lines,
-          "audit-ledger-export.jsonl",
-          "필터링된 운영 이력 " + rows.length + "건(해시 체인 검증 메타 포함)을 JSONL로 내보냈습니다.",
+          auditExportName("audit-ledger-export", "jsonl", rows, info),
+          "필터링된 운영 이력 " + auditExportNote(rows, info) + "(해시 체인 검증 메타 포함)을 JSONL로 내보냈습니다.",
           document.getElementById("evAuditExportMenuBtn")
         );
-      });
+      }); });
     }
     document.getElementById("evAuditDownloadSingleJson").addEventListener("click", exportSingleAuditJson);
-    document.getElementById("evAuditExportCsv").addEventListener("click", function () {
-      var rows = filteredAuditRecords();
+    document.getElementById("evAuditExportCsv").addEventListener("click", function () { collectAuditExport(function (rows, info) {
       if (!rows.length) { showToast("내보낼 감사 기록이 없습니다."); return; }
       var cols = ["seq", "recorded_at", "actor", "title", "target", "authority_mode", "status", "correlation_id", "action_kind", "entry_hash"];
       var csvRows = rows.map(function (r) {
@@ -425,21 +439,33 @@
       safeExportCsvRows(
         cols,
         csvRows,
-        "audit-ledger-export.csv",
-        "필터링된 감사 로그 " + rows.length + "건(SHA-256 증적 포함)을 CSV로 내보냈습니다.",
+        auditExportName("audit-ledger-export", "csv", rows, info),
+        "필터링된 감사 로그 " + auditExportNote(rows, info) + "(SHA-256 증적 포함)을 CSV로 내보냈습니다.",
         document.getElementById("evAuditExportMenuBtn")
       );
-    });
+    }); });
+    /* Clears the filters for a record outside them, then reloads: the loaded rows were still the
+       filtered set. The record stays pinned until the drawer closes. */
+    function showAuditRecordUnfiltered(target) {
+      var wasFiltered = activeAuditFilterCount() > 0;
+      resetAuditFilters(true);
+      syncEvidenceUrlParams({ q: null, window: null, agent: null, mode: null, severity: null, category: null, corr: null, status: null });
+      auditState.selectedSeq = target.seq;
+      setAuditDrawerOpen(true);
+      setUrlSelectedItem("audit:" + target.seq);
+      renderAuditList();
+      if (wasFiltered && isEvidenceLiveMode()) {
+        pinnedDeepLinkAuditRecord = target;
+        fetchLiveAudit({ append: false });
+      }
+    }
     document.getElementById("evAuditJumpPrev").addEventListener("click", function () {
       var btn = this;
       var rec = AUDIT_RECORDS.find(function (r) { return r.seq === auditState.selectedSeq; });
       if (!rec || !rec.prevSeq) return;
-      if (AUDIT_RECORDS.some(function (x) { return x.seq === rec.prevSeq; })) {
-        resetAuditFilters(true);
-        auditState.selectedSeq = rec.prevSeq;
-        setAuditDrawerOpen(true);
-        setUrlSelectedItem("audit:" + rec.prevSeq);
-        renderAuditList();
+      var loadedPrev = AUDIT_RECORDS.find(function (x) { return x.seq === rec.prevSeq; });
+      if (loadedPrev) {
+        showAuditRecordUnfiltered(loadedPrev);
         flashButtonFeedback(btn, "이동됨 ✓", 1200);
         showToast("이전 연결 감사 기록(#" + rec.prevSeq + ")으로 이동했습니다.");
         return;
@@ -469,11 +495,7 @@
             if (!AUDIT_RECORDS.some(function (x) { return x.seq === mapped.seq; })) {
               AUDIT_RECORDS.push(mapped);
             }
-            resetAuditFilters(true);
-            auditState.selectedSeq = mapped.seq;
-            setAuditDrawerOpen(true);
-            setUrlSelectedItem("audit:" + mapped.seq);
-            renderAuditList();
+            showAuditRecordUnfiltered(mapped);
             showToast("이전 체인 감사 기록(#" + mapped.seq + ")을 불러왔습니다.");
           });
       }
@@ -495,16 +517,14 @@
       }
     });
     function openRcaForCorr(corr) {
+      if (window.fdaiIsPanelDisabled?.("rca")) return;
       var keys = Object.keys(RCA_CASES);
       var targetCase = keys.find(function (k) {
         return k === corr || (RCA_CASES[k] && RCA_CASES[k].corr === corr);
       });
-      if (!targetCase) {
-        if (!isEvidenceLiveMode()) {
-          targetCase = (corr === "corr-8a81d" && RCA_CASES["rca-439"]) ? "rca-439" : (RCA_CASES["rca-441"] ? "rca-441" : keys[0]);
-        } else {
-          targetCase = keys[0];
-        }
+      /* Live: an incident without a case keeps its own number, never another incident's case. */
+      if (!targetCase && !isEvidenceLiveMode()) {
+        targetCase = (corr === "corr-8a81d" && RCA_CASES["rca-439"]) ? "rca-439" : (RCA_CASES["rca-441"] ? "rca-441" : keys[0]);
       }
       var sel = document.getElementById("evRcaCaseSelect");
       if (sel && targetCase && RCA_CASES[targetCase]) {
@@ -519,6 +539,7 @@
     }
     document.getElementById("evAuditOpenRca").addEventListener("click", function () {
       var rec = AUDIT_RECORDS.find(function (r) { return r.seq === auditState.selectedSeq; }) || AUDIT_RECORDS[0];
+      if (window.fdaiIsPanelDisabled?.("rca")) return;
       setAuditDrawerOpen(false);
       openRcaForCorr(rec ? rec.corr : "");
     });

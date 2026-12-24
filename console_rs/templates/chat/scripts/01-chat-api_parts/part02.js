@@ -176,24 +176,24 @@
       return false;
     }
 
+    // <welcome-metrics>
+    /* The start card is labelled "open incidents", so only an open count may fill it. */
     function mergeWelcomeMetrics(base, patch) {
       const merged = base && typeof base === "object" ? Object.assign({}, base) : {};
       if (!patch || typeof patch !== "object") return merged;
       const pickFinite = (val) => (val != null && val !== "" && Number.isFinite(Number(val)) ? Number(val) : null);
       const res = pickFinite(patch.ontology_resources_total);
-      const incs = pickFinite(patch.incidents_total ?? patch.open_incidents);
+      const incs = pickFinite(patch.open_incidents);
       const hil = pickFinite(patch.hil_pending);
       const audits = pickFinite(patch.audits_total);
       if (res != null) merged.ontology_resources_total = res;
-      if (incs != null) {
-        merged.incidents_total = incs;
-        merged.open_incidents = incs;
-      }
+      if (incs != null) merged.open_incidents = incs;
       if (hil != null) merged.hil_pending = hil;
       if (audits != null) merged.audits_total = audits;
       if (patch.measurement_status) merged.measurement_status = patch.measurement_status;
       return merged;
     }
+    // </welcome-metrics>
 
     function applyMetricsToWelcome(summary, opts) {
       if (!summary) return;
@@ -203,7 +203,7 @@
       const loc = chatNumberLocale();
       const en = chatIsEn();
       const res = merged.ontology_resources_total;
-      const incs = merged.incidents_total ?? merged.open_incidents;
+      const incs = merged.open_incidents;
       const hil = merged.hil_pending;
       const audits = merged.audits_total;
       if (res == null && incs == null && hil == null && audits == null) return;
@@ -470,6 +470,22 @@
       inputEl.focus();
     }
 
+    // <focus-resource>
+    /* Citations also point at incidents, audit rows and rules; only a resource belongs in this card. */
+    const isRecordId = (id) => /^(inc|corr|hil|chg|apr|cve|hyp)-/i.test(String(id || "").trim());
+
+    function isResourceCitation(c) {
+      const id = String((c && c.item_id) || "").trim();
+      if (!id || id === "active-scope" || isRecordId(id)) return false;
+      const panel = String(c.panel_id || "").toLowerCase();
+      return panel === "resources" || panel === "ontology" || id.includes("/providers/") || id.includes("/resource-group/");
+    }
+
+    function firstResourceCitation(cites) {
+      return (Array.isArray(cites) ? cites : []).find(isResourceCitation) || null;
+    }
+    // </focus-resource>
+
     function syncInspectorFocusResource(cites) {
       const nameEl = document.getElementById("inspFocusResourceName");
       const kindEl = document.getElementById("inspFocusResourceKind");
@@ -478,9 +494,8 @@
       if (!nameEl) return;
 
       const citeArr = Array.isArray(cites) ? cites : Array.isArray(state.lastEvidence?.citations) ? state.lastEvidence.citations : [];
-      const firstCitedItem = citeArr.find((c) => c && c.item_id && String(c.item_id).trim() && String(c.item_id) !== "active-scope");
+      const firstCitedItem = firstResourceCitation(citeArr);
       const hasExplicitScope = Boolean(state.selectedNode && state.selectedNode !== "active-scope" && state.selectedNode !== "dashboard");
-      const ctxGrounded = Array.isArray(state.lastContext?.grounded_resources) ? state.lastContext.grounded_resources[0] : null;
 
       let targetId = "";
       let targetLabel = chatT("전체 관측 범위", "Full observation scope");
@@ -494,10 +509,6 @@
         targetId = String(firstCitedItem.item_id);
         targetLabel = compactCitationTitle(firstCitedItem.title || firstCitedItem.label || targetId);
         targetKind = classifyCitationBadge(firstCitedItem).text;
-      } else if (isLiveMode() && ctxGrounded && ctxGrounded.id) {
-        targetId = String(ctxGrounded.id);
-        targetLabel = compactCitationTitle(ctxGrounded.short_name || ctxGrounded.name || targetId);
-        targetKind = chatT("최근 관측", "Latest observed");
       }
 
       nameEl.textContent = targetLabel;
@@ -507,7 +518,7 @@
         ontoLinkEl.href = buildCrossUrl("ontology", targetId, "/governance/ontology");
       }
       if (resLinkEl) {
-        resLinkEl.href = targetId ? "/overview/resources?item=" + encodeURIComponent(targetId) : "/overview/resources";
+        resLinkEl.href = targetId && !isRecordId(targetId) ? "/overview/resources?item=" + encodeURIComponent(targetId) : "/overview/resources";
       }
     }
 

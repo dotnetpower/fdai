@@ -73,7 +73,16 @@
     return arr;
   }
 
-  function syncModelsRoutingChips(routing) {
+  function boundT1Reason(active, routing) {
+    if (!active.isProbePick) {
+      return t("서버 설정으로 지정됨 (속도 점검의 선택과 다름)", "Set in the server configuration (differs from the speed check's pick)");
+    }
+    return active.measured
+      ? formatPolicyReason(routing?.selection_reason)
+      : t("우선순위로 선택됨 · 속도 미측정", "Picked by priority · Speed not measured");
+  }
+
+  function syncModelsRoutingChips(payload) {
     const chipT0 = document.getElementById("slModelsChipT0");
     const chipT1 = document.getElementById("slModelsChipT1");
     const chipT2 = document.getElementById("slModelsChipT2");
@@ -85,9 +94,11 @@
         document.createTextNode(detOn ? t("T0 규칙 우선 활성", "T0 Deterministic Active") : t("T0 규칙 우선 해제", "T0 Deterministic Off"))
       );
     }
+    const activeT1 = window.fdaiSettingsFacts.activeT1Model(payload).deployment;
+    document.getElementById("slModelsDeploymentCopyBtn")?.setAttribute("data-copy-value", activeT1 || "");
     if (chipT1) {
-      const sel = routing?.selected_deployment || document.getElementById("slNarratorSelect")?.value || "auto";
-      chipT1.className = `cs-badge ${routing?.selected_deployment ? "tone-live" : "tone-neutral"}`;
+      const sel = activeT1 || document.getElementById("slNarratorSelect")?.value || "auto";
+      chipT1.className = `cs-badge ${activeT1 ? "tone-live" : "tone-neutral"}`;
       chipT1.replaceChildren(
         Object.assign(document.createElement("span"), { className: "cs-dot" }),
         document.createTextNode(sel === "auto" ? t("T1 자동 선택", "T1 Auto-Pick") : `T1 ${sel}`)
@@ -268,25 +279,25 @@
       }
     }
 
-    if (routing && routing.selected_deployment) {
-      const p50Txt = routing.selected_p50_ms != null ? ` (${routing.selected_p50_ms}ms)` : "";
-      const reasonLabel = formatPolicyReason(routing.selection_reason);
-      const isPrimary = String(routing.selection_reason || "").includes("primary_slo_ok")
-        || String(routing.selection_reason || "").includes("hysteresis_recovered")
-        || routing.selection_reason === "latency";
+    const active = window.fdaiSettingsFacts.activeT1Model(payload);
+    const activeP50 = active.candidate?.total_p50_ms ?? null;
+    const activeTtft = active.candidate?.ttft_p50_ms ?? null;
+    if (active.deployment) {
+      const p50Txt = activeP50 != null ? ` (${activeP50}ms)` : "";
+      const reasonLabel = boundT1Reason(active, routing);
       setStatusChip(
         chip,
-        isPrimary ? "tone-live" : "tone-human",
+        active.measured ? "tone-live" : "tone-neutral",
         t(
-          `활성: ${routing.selected_deployment}${p50Txt}`,
-          `Active: ${routing.selected_deployment}${p50Txt}`
+          `활성: ${active.deployment}${p50Txt}`,
+          `Active: ${active.deployment}${p50Txt}`
         )
       );
       if (summaryEl) {
-        const ttftTxt = routing.selected_ttft_p50_ms != null ? ` · TTFT p50 ${routing.selected_ttft_p50_ms}ms` : "";
+        const ttftTxt = activeTtft != null ? ` · TTFT p50 ${activeTtft}ms` : "";
         summaryEl.textContent = t(
-          `현재 활성 T1 모델: ${routing.selected_deployment}${p50Txt}${ttftTxt} · ${reasonLabel} · 배포된 후보 ${(routing.candidates || []).length}개`,
-          `Active T1 model: ${routing.selected_deployment}${p50Txt}${ttftTxt} · ${reasonLabel} · ${(routing.candidates || []).length} deployed candidates`
+          `현재 활성 T1 모델: ${active.deployment}${p50Txt}${ttftTxt} · ${reasonLabel} · 배포된 후보 ${(routing?.candidates || []).length}개`,
+          `Active T1 model: ${active.deployment}${p50Txt}${ttftTxt} · ${reasonLabel} · ${(routing?.candidates || []).length} deployed candidates`
         );
       }
     } else if (chip) {
@@ -320,40 +331,40 @@
     const mTtft = document.getElementById("slT1MetricTtft");
     const mPool = document.getElementById("slT1MetricPool");
     if (mActiveModel) {
-      mActiveModel.textContent = routing?.selected_deployment || t("미측정", "Unmeasured");
+      mActiveModel.textContent = active.deployment || t("미측정", "Unmeasured");
     }
     if (mActiveReason) {
-      mActiveReason.textContent = routing?.selected_deployment
-        ? formatPolicyReason(routing.selection_reason)
+      mActiveReason.textContent = active.deployment
+        ? boundT1Reason(active, routing)
         : t("측정 대기", "Awaiting probe");
     }
     if (mLatency) {
-      const selDur = routing?.selected_p50_ms != null ? fmtDurShort(routing.selected_p50_ms) : "-";
+      const selDur = activeP50 != null ? fmtDurShort(activeP50) : "-";
       mLatency.textContent = `${selDur} / ${(maxLatMs / 1000).toFixed(1)}s`;
     }
     if (mTtft) {
-      if (routing?.selected_ttft_p50_ms != null && routing?.selected_p50_ms != null) {
-        const headroom = Math.max(0, Math.round((1 - Number(routing.selected_p50_ms) / maxLatMs) * 100));
+      if (activeTtft != null && activeP50 != null) {
+        const headroom = Math.max(0, Math.round((1 - Number(activeP50) / maxLatMs) * 100));
         mTtft.textContent = t(
-          `TTFT ${fmtDurShort(routing.selected_ttft_p50_ms)} · 기준 여유 ${headroom}%`,
-          `TTFT ${fmtDurShort(routing.selected_ttft_p50_ms)} · ${headroom}% headroom`
+          `TTFT ${fmtDurShort(activeTtft)} · 기준 여유 ${headroom}%`,
+          `TTFT ${fmtDurShort(activeTtft)} · ${headroom}% headroom`
         );
       } else {
         mTtft.textContent = t("TTFT 측정 대기", "TTFT unmeasured");
       }
     }
     if (mPool) {
-      const healthyCnt = rawCandidates.filter(
-        (c) => c.status !== "unhealthy" && Number(c.circuit_open_remaining_secs || 0) === 0
-      ).length;
-      mPool.textContent = rawCandidates.length > 0
-        ? t(`${healthyCnt} / ${rawCandidates.length} 정상`, `${healthyCnt} / ${rawCandidates.length} healthy`)
+      const pool = window.fdaiSettingsFacts.t1PoolCounts(rawCandidates);
+      const waitKo = pool.unmeasured > 0 ? ` · 미측정 ${pool.unmeasured}` : "";
+      const waitEn = pool.unmeasured > 0 ? ` · ${pool.unmeasured} unmeasured` : "";
+      mPool.textContent = pool.total > 0
+        ? t(`${pool.healthy} / ${pool.total} 정상${waitKo}`, `${pool.healthy} / ${pool.total} healthy${waitEn}`)
         : t("0개", "0");
     }
 
     if (!tbody) return;
-    lastT1ProbeData = { config: cfg, routing, transitions };
-    syncModelsRoutingChips(routing);
+    lastT1ProbeData = Object.assign({}, payload, { config: cfg, routing, transitions });
+    syncModelsRoutingChips(lastT1ProbeData);
     tbody.textContent = "";
     const candidates = sortT1Candidates(rawCandidates);
     const fb = document.getElementById("slT1ProbeFeedback");
@@ -405,7 +416,8 @@
     const totalCount = rawCandidates.length;
     candidates.forEach((c) => {
       const tr = document.createElement("tr");
-      if (c.selected) {
+      const isActive = c.deployment === active.deployment;
+      if (isActive) {
         tr.className = "cs-table-row-active";
       }
       const rank = c.priority_rank != null ? Number(c.priority_rank) : null;
@@ -456,7 +468,7 @@
       depMain.className = "sl-t1-model-name";
       depMain.textContent = c.deployment || "-";
       modelHead.appendChild(depMain);
-      if (c.selected) {
+      if (isActive) {
         const pill = document.createElement("span");
         pill.className = "sl-t1-active-pill";
         pill.textContent = t("활성", "Active");
@@ -521,13 +533,16 @@
         st.append(d, document.createTextNode(t(`일시 차단 (${circuitRem}초)`, `Blocked (${circuitRem}s)`)));
       } else if (c.selected) {
         const isFirst = rank === 1;
-        st.className = `cs-status-inline ${isFirst ? "tone-live" : "tone-human"}`;
+        const measuredPick = window.fdaiSettingsFacts.isMeasuredT1(c);
+        st.className = `cs-status-inline ${!measuredPick ? "tone-neutral" : isFirst ? "tone-live" : "tone-human"}`;
         const d = document.createElement("span");
         d.className = "cs-dot";
         st.append(
           d,
           document.createTextNode(
-            isFirst
+            !measuredPick
+              ? t("1순위 · 미측정", "First choice · Not measured")
+              : isFirst
               ? t("1순위 고정", "Primary pinned")
               : formatPolicyReason(routing?.selection_reason)
           )
@@ -546,7 +561,7 @@
         st.className = "cs-status-inline tone-neutral";
         const d = document.createElement("span");
         d.className = "cs-dot";
-        st.append(d, document.createTextNode(c.status === "stale" ? t("오래된 표본", "Stale") : t("대기", "Standby")));
+        st.append(d, document.createTextNode(c.status === "stale" ? t("오래된 표본", "Stale") : t("미측정", "Not measured")));
       }
       tdStatus.appendChild(st);
 
@@ -1192,11 +1207,11 @@
     });
 
     document.getElementById("slDeterministicFirstSwitch")?.addEventListener("click", () => {
-      window.setTimeout(() => syncModelsRoutingChips(lastT1ProbeData?.routing), 20);
+      window.setTimeout(() => syncModelsRoutingChips(lastT1ProbeData), 20);
     });
-    document.getElementById("slNarratorSelect")?.addEventListener("change", () => syncModelsRoutingChips(lastT1ProbeData?.routing));
-    document.getElementById("slT2Primary")?.addEventListener("change", () => syncModelsRoutingChips(lastT1ProbeData?.routing));
-    document.getElementById("slT2Secondary")?.addEventListener("change", () => syncModelsRoutingChips(lastT1ProbeData?.routing));
+    document.getElementById("slNarratorSelect")?.addEventListener("change", () => syncModelsRoutingChips(lastT1ProbeData));
+    document.getElementById("slT2Primary")?.addEventListener("change", () => syncModelsRoutingChips(lastT1ProbeData));
+    document.getElementById("slT2Secondary")?.addEventListener("change", () => syncModelsRoutingChips(lastT1ProbeData));
     window.addEventListener("fdai:timezone-change", () => {
       if (lastT1ProbeData) renderT1ProbeState(lastT1ProbeData);
       if (lastT1MeasuredAt) {

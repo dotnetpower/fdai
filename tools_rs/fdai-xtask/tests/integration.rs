@@ -1,3 +1,4 @@
+use fdai_xtask::doc_anchors::{find_broken_anchors, section_ids, slugify, BrokenAnchor};
 use fdai_xtask::issue_ops::{
     issue_fingerprint, label_for_hostname, select_next_issues, Issue,
 };
@@ -424,5 +425,67 @@ fn broker_group_selector_identifies_only_empty_dead_pid_groups() {
         Ok(vec![String::from(
             "fdai-agent-introspection-server.local-1234.abcdef012345"
         )])
+    );
+}
+
+#[test]
+fn primary_checkout_guard_blocks_unsafe_git_and_allows_worktrees() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let output = std::process::Command::new("bash")
+        .arg(root.join("scripts/agent/tests/test-guard-primary-checkout.sh"))
+        .output()
+        .expect("bash must be available");
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn section_ids_match_github_heading_anchors() {
+    // Expected values were read from GitHub's rendered HTML for the same headings.
+    assert_eq!(slugify("Seven Autonomous-Action Safeguards"), "seven-autonomous-action-safeguards");
+    assert_eq!(slugify("LLM Quality Gate (required for T2)"), "llm-quality-gate-required-for-t2");
+    assert_eq!(slugify("3. 시크릿 계약 - 환경변수 / K8s 시크릿"), "3-시크릿-계약---환경변수--k8s-시크릿");
+    assert_eq!(slugify("Shadow \u{2192} Enforce Promotion"), "shadow--enforce-promotion");
+
+    let ids = section_ids(
+        "---\ntitle: x\n# not a heading\n---\n# A\n## A\n## `tool_call` and [link](x.md#y)\n\
+         ## _Early_ snake_case ##\n```sh\n# comment\n```\n<!--\n## hidden\n-->\n<a id=\"kept\"></a>\n#tag\n",
+    );
+    let expected = ["a", "a-1", "early-snake_case", "kept", "tool_call-and-link"];
+    assert_eq!(ids.iter().map(String::as_str).collect::<Vec<_>>(), expected);
+}
+
+#[test]
+fn doc_anchor_check_reports_only_missing_sections() {
+    let docs: BTreeMap<String, String> = [
+        (
+            "docs/a.md",
+            "# Top\n[ok](#top) [ok](sub/b.md#절-하나) [ok](sub/b.md#%EC%A0%88-%ED%95%98%EB%82%98)\n\
+             [web](https://example.com/x.md#none) [code](../src/x.rs#L1) `[sample](#none)`\n\
+             ```\n[fenced](#none)\n```\n[a long\nlabel](sub/b.md#old-name)\n[ref]: #gone\n",
+        ),
+        ("docs/sub/b.md", "## 절 하나\n[up](../a.md#top) [bad](../a.md#Top)\n"),
+    ]
+    .into_iter()
+    .map(|(path, text)| (path.to_owned(), text.to_owned()))
+    .collect();
+    let (checked, broken) = find_broken_anchors(&docs);
+    let entry = |file: &str, line, target: &str| BrokenAnchor {
+        file: file.to_owned(),
+        line,
+        target: target.to_owned(),
+    };
+    assert_eq!(checked, 7);
+    assert_eq!(
+        broken,
+        vec![
+            entry("docs/a.md", 8, "sub/b.md#old-name"),
+            entry("docs/a.md", 9, "#gone"),
+            entry("docs/sub/b.md", 2, "../a.md#Top"),
+        ]
     );
 }

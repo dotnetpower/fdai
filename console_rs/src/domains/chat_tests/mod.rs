@@ -42,6 +42,7 @@ use part1_offline_test_state::{
     chat_wave9_responsive_dark_mode_a11y_reduced_motion_and_print_invariants, offline_test_state,
     oneshot_ok, read_body_text,
 };
+mod no_model_answer_tests;
 mod part2_chat_sre_agent_parity_routes;
 #[allow(unused_imports)]
 use part2_chat_sre_agent_parity_routes::{

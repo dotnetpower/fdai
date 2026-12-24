@@ -57,7 +57,7 @@
           const pub = String(entry.publisher || "unknown").toLowerCase();
           const tag = entry.catalog_status === "registered"
             ? " (등록됨)"
-            : (entry.catalog_status === "approved-catalog" ? " (승인 카탈로그)" : "");
+            : (entry.catalog_status === "not-deployed" ? " (배포 안 됨)" : "");
           return {
             value: `${pub}:${entry.family}`,
             label: `${entry.publisher || "Unknown"} · ${entry.family}${tag}`
@@ -640,13 +640,12 @@
       }
 
       const lp = d.live_preview || {};
+      const signedInAccount = typeof res.data.signed_in_account === "string" ? res.data.signed_in_account.trim() : "";
       const loginSub = document.getElementById("slEmailLoginSub");
-      if (loginSub) {
-        loginSub.textContent = lp.login_actor ? slHumanize.actor(lp.login_actor) : "미측정";
-      }
+      if (loginSub) loginSub.textContent = signedInAccount || "로그인 계정 미확인";
       const selfSlackEmail = document.getElementById("slA1SlackSelfEmailInput");
-      if (selfSlackEmail && !selfSlackEmail.value.trim() && typeof lp.login_actor === "string" && lp.login_actor.includes("@")) {
-        selfSlackEmail.value = lp.login_actor.trim();
+      if (selfSlackEmail && !selfSlackEmail.value.trim() && signedInAccount.includes("@")) {
+        selfSlackEmail.value = signedInAccount;
       }
       syncEmailRecipientPreview();
 
@@ -751,7 +750,7 @@
           : null;
         const verifiedTs = latestTest?.recorded_at
           ? slHumanize.ts(latestTest.recorded_at)
-          : (lp.observed_at ? slHumanize.ts(lp.observed_at) : `${nowTime()} KST`);
+          : (lp.observed_at ? slHumanize.ts(lp.observed_at) : nowTime());
         if (asideUpdated) asideUpdated.textContent = `마지막 검증: ${verifiedTs}`;
 
         const slLiveState = String(sl?.gateway_status?.live_connection_state || "");
@@ -918,16 +917,21 @@
         const easmConfiguredCount = Number(easm?.configured_byok_count || 0);
         const easmTotalCount = Number(easm?.total_byok_providers || 5);
         const easmDomainCount = Number(easm?.tier1_passive_osint?.monitored_domains_count || 0);
+        const emailRecipient = d.preferences?.values?.email_mode === "custom"
+          ? String(d.preferences.values.custom_email || "").trim()
+          : signedInAccount;
+        const ocrKnown = Boolean(ocr && typeof ocr === "object");
         const rows = [
           teamsRow,
           slackRow,
           auxWebhookRow,
           {
+            // Nothing reports whether an email transport exists, so a known recipient is not "ready".
             name: "이메일 알림 · 브리핑",
-            tone: lp.login_actor ? "live" : "neutral",
-            status: lp.login_actor ? "수신 준비" : "확인 필요",
-            meta: lp.login_actor
-              ? `수신자 ${slHumanize.actor(lp.login_actor)}`
+            tone: "neutral",
+            status: "전송 미측정",
+            meta: emailRecipient
+              ? `수신자 ${emailRecipient}`
               : "로그인 계정 또는 사용자 지정 이메일 수신자를 확인하세요."
           },
           {
@@ -935,10 +939,12 @@
             tone: ocr?.available ? "live" : "neutral",
             status: ocr?.effective_provider === "azure_doc_intel"
               ? "Azure OCR"
-              : (ocr?.available ? "로컬 OCR 정상" : "미측정"),
+              : (ocr?.available ? "로컬 OCR 정상" : (ocrKnown ? "사용 불가" : "미측정")),
             meta: ocr?.available
               ? `${ocr.engine_version || "로컬 Rust 엔진"}${ocr.probe_latency_ms != null ? ` · ${ocr.probe_latency_ms}ms` : ""} · Azure ${ocr.azure_available ? "사용 가능" : "미생성"}`
-              : "OCR 엔진 상태 수집 대기 중"
+              : (ocrKnown
+                ? "문자 인식 엔진이 설치되지 않아 문서 OCR을 쓸 수 없습니다"
+                : "OCR 엔진 상태 수집 대기 중")
           },
           {
             name: "외부 공격표면 (EASM)",

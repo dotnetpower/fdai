@@ -178,7 +178,7 @@ Do these before your first `git commit` on the fork.
    to import from this module instead of upstream's `__main__`.
 9. **Set up upstream sync**: `git remote add upstream
    https://github.com/dotnetpower/fdai.git`. Rehearse the
-   [Upstream sync procedure](#upstream-sync-procedure) once before
+   [Upstream sync procedure](#6-upstream-sync-procedure) once before
    the first divergence.
 
 ## 3. The one hard rule
@@ -273,9 +273,9 @@ focused owner documents linked by each recipe.
 | [5.6](downstream-fork-seam-recipes.md#56-scoperesolver-arm-id---operatorscope) | `ScopeResolver` (ARM id → `OperatorScope`) |
 | [5.7](downstream-fork-seam-recipes.md#57-criticmodel--judgemodel-debate-activation) | `CriticModel` + `JudgeModel` (debate activation) |
 | [5.8](downstream-fork-seam-recipes.md#58-rule-catalog-additions) | Rule catalog additions |
-| [5.8a](downstream-fork-seam-recipes.md#58a-ontology-object-type--link-type-additions) | Ontology `ObjectType` / `LinkType` additions |
+| [5.8a](downstream-fork-seam-recipes.md#58a-ontology-objecttype--linktype-additions) | Ontology `ObjectType` / `LinkType` additions |
 | [5.9](downstream-fork-seam-recipes.md#59-risk-overlays-rego) | Risk overlays (Rego) |
-| [5.10](downstream-fork-seam-recipes.md#510-runtime-failure-modes-and-abstain-contracts) | Runtime failure modes and abstain contracts |
+| [5.10](downstream-fork-seam-recipes.md#510-runtime-failure-modes-and-hold-for-review-contracts) | Runtime failure modes and abstain contracts |
 | [5.11](downstream-fork-seam-recipes.md#511-testing-your-fork-end-to-end) | Testing your fork end-to-end |
 | [5.12](downstream-fork-seam-recipes.md#512-actiontype-catalog-additions) | `ActionType` catalog additions |
 | [5.13](downstream-fork-seam-recipes.md#513-delivery-adapter-custom-publisher) | Delivery, incident-platform, and on-call provider bindings |

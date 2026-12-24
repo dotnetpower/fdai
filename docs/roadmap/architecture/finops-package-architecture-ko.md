@@ -549,7 +549,7 @@ Rule 카탈로그 스냅샷 저장소와 초안 검토 전달은 공유 Core pla
 | 온톨로지와 15개 에이전트 자율 운영 | [FinOps 자율 운영](finops-autonomous-operations-ko.md) |
 | 이 설계의 구현 상태 | [FinOps Package Architecture implementation ledger](../../roadmap-implementation/architecture/finops-package-architecture.md) |
 | 기존 확장 trust와 기능 수명 주기 | [기능 번들 수명 주기](capability-bundle-lifecycle-ko.md) |
-| 현재 vertical 온보딩 연결부 | [범위 확장](../fork-and-sequencing/scope-expansion-ko.md#38-vertical-registry-new-domain-onboarding-seam) |
+| 현재 vertical 온보딩 연결부 | [범위 확장](../fork-and-sequencing/scope-expansion-ko.md#38-버티컬-레지스트리-new-domain-온보딩-경계) |
 | 비용 권한 입력 | [실행 모델](../decisioning/execution-model-ko.md) |
 | 고정 에이전트 소유권 | [에이전트 Pantheon](../agents/agent-pantheon-ko.md) |
 | 비용 이미지 및 패키지 핀 드리프트 처리 | [개발자 워크플로 보증](../deployment/developer-workflow-assurance-ko.md) |

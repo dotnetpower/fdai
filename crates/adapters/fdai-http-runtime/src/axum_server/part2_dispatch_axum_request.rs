@@ -173,21 +173,7 @@ pub(super) async fn dispatch_axum_request(State(state): State<AppState>, req: Re
             json_api_response(StatusCode::OK, &body, entitlement, &[], head_only)
         }
         ("GET", "/chat/health") => {
-            let body = if let Some(az) = crate::AzureOpenAiConfig::from_env() {
-                serde_json::json!({
-                    "available": true,
-                    "mode": "azure-openai-keyless",
-                    "model": az.deployment,
-                    "endpoint": az.endpoint
-                })
-            } else {
-                serde_json::json!({
-                    "available": true,
-                    "mode": "rust-axum-native",
-                    "model": "deterministic-runtime",
-                    "endpoint": null
-                })
-            };
+            let body = crate::measured_claims::chat_health(crate::AzureOpenAiConfig::from_env().as_ref());
             json_api_response(StatusCode::OK, &body, entitlement, &[], head_only)
         }
         ("POST", "/chat/question-form") => {
@@ -566,13 +552,9 @@ pub(super) async fn dispatch_axum_request(State(state): State<AppState>, req: Re
                 .chars()
                 .take(64)
                 .collect();
-            let pl = prompt_text.to_ascii_lowercase();
-            let audit_cnt = state.store.audit_count().await;
 
             let mut usage_json = serde_json::Value::Null;
             let mut model_calls: Vec<serde_json::Value> = Vec::new();
-            let v_claim_status = String::from("verified");
-            let v_claim_reason = String::from("server_clock_verified");
             let mut v_claim_epistemic = String::from("observed_fact");
             let mut v_claim_retries: u32 = 0;
             let mut v_claim_violations: Vec<String> = Vec::new();
@@ -586,7 +568,7 @@ pub(super) async fn dispatch_axum_request(State(state): State<AppState>, req: Re
             } else {
                 "t1.standard"
             };
-            let (answer, model_name, source_tag) = if let Some(az_cfg) =
+            if let Some(az_cfg) =
                 crate::AzureOpenAiConfig::from_env_for_profile(chat_profile)
                     .or_else(crate::AzureOpenAiConfig::from_env)
             {
@@ -1162,50 +1144,9 @@ You are Bragi, FDAI's autonomous cloud-operations, resilience (SRE/SLO), change-
                     }
                 });
                 return resp;
-            } else if pl.contains("time") || prompt_text.contains("시간") || prompt_text.is_empty() {
-                (format!("The current time is {now_iso} (UTC)."), String::from("rust-axum-runtime"), "server-clock")
-            } else if pl.contains("audit") || pl.contains("incident") || prompt_text.contains("감사") {
-                (
-                    format!("Verified operator state: {audit_cnt} recorded audit events as of {now_iso} (UTC)."),
-                    String::from("rust-axum-runtime"),
-                    "server-clock",
-                )
-            } else {
-                (
-                    format!(
-                        "Verified Rust Axum runtime ({}) observed {audit_cnt} audit events and {} registered route bindings at {now_iso} (UTC).",
-                        state.cfg.service_id,
-                        state.compat_router.total_method_bindings()
-                    ),
-                    String::from("rust-axum-runtime"),
-                    "server-clock",
-                )
-            };
-            let done_payload = serde_json::json!({
-                "seq": 1,
-                "revision": 0,
-                "request_id": req_id,
-                "status": "answered",
-                "answer": answer,
-                "model": model_name,
-                "source": source_tag,
-                "usage": usage_json,
-                "model_calls": model_calls,
-                "verification": {
-                    "status": v_claim_status,
-                    "epistemic_mode": v_claim_epistemic,
-                    "authority": source_tag,
-                    "checks_completed": 6,
-                    "checks_total": 6,
-                    "retries_used": v_claim_retries,
-                    "violations_caught": v_claim_violations,
-                    "evidence_refs": ["postgres:ontology", "v_claim:deterministic"],
-                    "reason_code": v_claim_reason,
-                    "execution_authority": false,
-                    "claims": [],
-                    "failed_claim_ids": v_claim_violations
-                }
-            });
+            }
+            let done_payload =
+                crate::measured_claims::reply_without_model(prompt_text, &now_iso, req_id.as_deref());
             let data = serde_json::to_string(&done_payload).unwrap_or_else(|_| String::from("{}"));
             let event = Event::default().event("done").data(data);
             build_single_shot_sse_response(state.active_sse_leases, vec![event], entitlement)

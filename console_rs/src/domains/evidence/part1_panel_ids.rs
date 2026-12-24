@@ -23,7 +23,7 @@ pub(super) const MAX_AUTH_HEADER_BYTES: usize = 4096;
 pub(super) const MIN_LIMIT: u64 = 1;
 pub(super) const MAX_LIMIT: u64 = 100;
 
-pub(super) const AUDIT_QUERY_KEYS: [&str; 16] = [
+pub(super) const AUDIT_QUERY_KEYS: [&str; 17] = [
     "limit",
     "cursor",
     "before_seq",
@@ -40,11 +40,13 @@ pub(super) const AUDIT_QUERY_KEYS: [&str; 16] = [
     "vertical",
     "from_seq",
     "through_seq",
+    "severity",
 ];
 
 pub(super) const AUDIT_ALLOWED_MODES: [&str; 4] = ["shadow", "enforce", "auto", "all"];
 pub(super) const AUDIT_ALLOWED_CATEGORIES: [&str; 5] =
     ["all", "approval", "action", "observe", "shadow"];
+pub(super) const AUDIT_ALLOWED_SEVERITIES: [&str; 4] = ["all", "critical", "attention", "normal"];
 pub(super) const AUDIT_ALLOWED_WINDOWS: [&str; 5] = ["24h", "7d", "30d", "90d", "all"];
 pub(super) const RCA_QUERY_KEYS: [&str; 2] = ["correlation_id", "case_id"];
 pub(super) const BROWSER_QUERY_KEYS: [&str; 5] = ["retention", "finding", "cursor", "limit", "q"];
@@ -462,7 +464,7 @@ pub(super) async fn api_evidence_audit(
     headers: HeaderMap,
     uri: Uri,
 ) -> Response {
-    let pairs = parse_query_pairs(uri.query());
+    let mut pairs = parse_query_pairs(uri.query());
     if let Err(err) = validate_limit_param(&pairs) {
         return err.into_response();
     }
@@ -473,6 +475,9 @@ pub(super) async fn api_evidence_audit(
         return err.into_response();
     }
     if let Err(err) = validate_enum_param(&pairs, "window", &AUDIT_ALLOWED_WINDOWS) {
+        return err.into_response();
+    }
+    if let Err(err) = validate_enum_param(&pairs, "severity", &AUDIT_ALLOWED_SEVERITIES) {
         return err.into_response();
     }
     if let Err(err) = validate_search_query(&pairs, "q") {
@@ -519,6 +524,11 @@ pub(super) async fn api_evidence_audit(
         }
     }
 
+    // The operator service names the same position `cursor` and ignores `before_seq`.
+    if let (Some(seq), None) = (before_seq, find_query(&pairs, "cursor")) {
+        pairs.push((String::from("cursor"), seq.to_string()));
+    }
+
     let auth = extract_auth(&headers);
     let path = build_forwarded_path("/audit", &pairs, &AUDIT_QUERY_KEYS);
     let mut up = state.upstream.get_json(&path, auth).await;
@@ -529,6 +539,7 @@ pub(super) async fn api_evidence_audit(
         || find_query(&pairs, "category").is_some_and(|s| !s.trim().is_empty())
         || find_query(&pairs, "mode").is_some_and(|s| !s.trim().is_empty())
         || find_query(&pairs, "window").is_some_and(|s| !s.trim().is_empty())
+        || find_query(&pairs, "severity").is_some_and(|s| !s.trim().is_empty())
         || from_seq.is_some()
         || through_seq.is_some()
         || before_seq.is_some();
@@ -555,6 +566,8 @@ pub(super) async fn api_evidence_audit(
                 } else {
                     normalize_upstream_audit_payload(&mut payload);
                 }
+                let audit_integrity = extract_audit_integrity(&payload);
+                let (integrity_verified, integrity_alert) = audit_integrity_flags(&audit_integrity);
                 return json_api_response(
                     StatusCode::OK,
                     json!({
@@ -595,6 +608,7 @@ pub(super) async fn api_evidence_audit(
             action_kind: find_query(&pairs, "action_kind"),
             agent: find_query(&pairs, "agent"),
             window: find_query(&pairs, "window"),
+            severity: find_query(&pairs, "severity"),
             from_seq: from_seq.and_then(|v| i64::try_from(v).ok()),
             through_seq: through_seq.and_then(|v| i64::try_from(v).ok()),
             before_seq: effective_before,

@@ -1366,6 +1366,25 @@
       }
     }
 
+    // <delib-budget-form>
+    /* Budget to save. A field that is empty or invalid keeps the stored limit, so saving without an
+       edit can never lower one. */
+    function delibBudgetFromForm(raw, stored, picked) {
+      const keep = (text, prev) => {
+        const s = String(text == null ? "" : text).trim();
+        const n = Number(s);
+        return s && Number.isFinite(n) && n > 0 ? Math.round(n) : prev;
+      };
+      return {
+        preset: picked.preset || stored.preset || "recommended",
+        daily_token_cap: keep(raw.daily, stored.daily_token_cap),
+        monthly_token_cap: keep(raw.monthly, stored.monthly_token_cap),
+        session_token_cap: picked.sessionCap || stored.session_token_cap,
+        emergency_reserve_pct: keep(raw.reserve, stored.emergency_reserve_pct)
+      };
+    }
+    // </delib-budget-form>
+
     function collectDelibPolicyForm() {
       const getChk = (id) => { const el = document.getElementById(id); return !!(el && el.checked); };
       const getStr = (id, def) => { const el = document.getElementById(id); return el ? String(el.value || def) : def; };
@@ -1402,13 +1421,11 @@
           }
         },
         categories: cats,
-        budget: {
-          preset: delibState.selectedPreset || "recommended",
-          daily_token_cap: getNum("delibDailyLimitInput", 18000),
-          monthly_token_cap: getNum("delibMonthlyLimitInput", 195000),
-          session_token_cap: delibState.selectedSessionCap || prevBudget.session_token_cap || 6000,
-          emergency_reserve_pct: getNum("delibReservePctInput", 20)
-        },
+        budget: delibBudgetFromForm(
+          { daily: getStr("delibDailyLimitInput", ""), monthly: getStr("delibMonthlyLimitInput", ""), reserve: getStr("delibReservePctInput", "") },
+          prevBudget,
+          { preset: delibState.selectedPreset, sessionCap: delibState.selectedSessionCap }
+        ),
         mentions: {
           enabled: getChk("delibPolMentionsEn"),
           max_mentions_per_session: delibState.selectedMaxMentions || prevMentions.max_mentions_per_session || 4,

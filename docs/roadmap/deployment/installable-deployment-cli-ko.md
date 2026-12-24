@@ -1,7 +1,7 @@
 ---
 title: 설치형 배포 CLI
 translation_of: installable-deployment-cli.md
-translation_source_sha: a3df6e7c365f97f2382a0458793da8e10a9bcea0
+translation_source_sha: 7d2ab7f1adeec3431fc98259d51512ec31803061
 translation_revised: 2026-11-30
 ---
 
@@ -50,7 +50,7 @@ Host에서 실행됩니다.
 스키마 Job 선언을 검증합니다. 이 엄격한 메타데이터는 Hub 수명 주기 경로에서만 사용하며, 공개
 소스·오프라인 명령, 마이그레이션 권한 또는 로컬 데이터베이스 우회를 추가하지 않습니다.
 
-GitHub Actions는 소스를 검증하고 이미지를 빌드하며 선택적으로 서명된 release를 게시할 수 있지만, 게시는 배포 검증의 필수 조건이 아닙니다. GitHub Actions는 대상 환경을 계획, 적용, 재개 또는 제거할 수 없습니다. 읽기 전용 [관측 산출물 사전 점검](../architecture/aks-outbound-connector-ko.md#산출물-사전-점검)은 정확한 Core 이미지에 같은 고정 신뢰 루트의 오프라인 키트·OCI 검증기를 재사용하며, 제한된 프로세스 결과로 새 release 신뢰나 승인·설치 권한을 만들지 않습니다. 같은 키트는 경로, profile id, source timestamp, 파일 digest 및 전체 manifest digest에 결속된 선택적 기본 Rule 활성화 profile도 포함할 수 있습니다. 준비 단계는 결정론적 Core 환경 바인딩만 출력하며 세대를 적용하거나 대상 환경 workload를 배포하지 않습니다.
+GitHub Actions는 소스를 검증하고 이미지를 빌드하며 선택적으로 서명된 release를 게시할 수 있지만, 게시는 배포 검증의 필수 조건이 아닙니다. GitHub Actions는 대상 환경을 계획, 적용, 재개 또는 제거할 수 없습니다. 읽기 전용 [관측 산출물 사전 점검](../architecture/aks-outbound-connector-deployment-proposals-ko.md#산출물-사전-점검)은 정확한 Core 이미지에 같은 고정 신뢰 루트의 오프라인 키트·OCI 검증기를 재사용하며, 제한된 프로세스 결과로 새 release 신뢰나 승인·설치 권한을 만들지 않습니다. 같은 키트는 경로, profile id, source timestamp, 파일 digest 및 전체 manifest digest에 결속된 선택적 기본 Rule 활성화 profile도 포함할 수 있습니다. 준비 단계는 결정론적 Core 환경 바인딩만 출력하며 세대를 적용하거나 대상 환경 workload를 배포하지 않습니다.
 
 ## 연결된 이미지 초기 설치
 
@@ -744,7 +744,7 @@ Git 상태가 깨끗하다는 사실만으로 소스 신원을 입증하지 않�
 신규 및 재개 완전 산출물 수락을 대신하지 않습니다. 전체 산출물 신뢰 경계는
 [연결이 끊긴 배포](disconnected-deployment-ko.md)를 참조하세요.
 
-새 번들 서명은 [정식 릴리스 채널](lifecycle-releases-and-channels-ko.md#릴리스-채널)을 사용합니다.
+새 번들 서명은 [정식 릴리스 채널](lifecycle-releases-and-channels-ko.md#release-channel)을 사용합니다.
 검증기는 원래 서명된 바이트나 해시를 바꾸지 않고 인증된 기존 이름을 매핑합니다.
 패키지가 허용하는 채널은 기존 `development`를 포함한 `DEV`뿐입니다. 이름 이전으로 릴리스
 후보나 릴리스를 신뢰하거나 프로덕션 신뢰 루트를 추가하지 않습니다.

@@ -673,7 +673,7 @@ shipped된 서브시스템을 OWASP + `app-shape` 관점에서 체계적으로
 
 - [operator-console.md](operator-console-ko.md) - 이 리포트들이
   렌더되는 pull 표면.
-- [project-structure.md](../architecture/project-structure-ko.md#customization-via-dependency-injection) -
+- [project-structure.md](../architecture/project-structure-ko.md#의존성-주입을-통한-커스터마이제이션) -
   모든 포크가 wire하는 DI 경계 카탈로그.
 - [docs/internals/datadog-visualization-surface.md](../../internals/datadog-visualization-surface.md) -
   이 서브시스템이 참조하는 산업 참고 viz 카탈로그.

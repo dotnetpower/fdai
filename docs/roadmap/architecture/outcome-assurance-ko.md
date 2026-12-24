@@ -201,7 +201,7 @@ fixture 값을 입증하지 않는다는 이름 있는 안내를 제공하며, �
 추론하지 않습니다. 실행과 승격은 모두 0건입니다. 선행 기록과의 귀속이 없는 버전 `1.0.0`
 응답 정정은 검토 후 재구축할 때까지 challenger를 보류합니다.
 [피드백 신뢰성 계약](../operations/assurance-twin-ko.md#스칼라-피드백의-신뢰성)과
-[영문 구현 이력](outcome-assurance.md#implementation-history)을 참조하세요.
+[영문 구현 이력](../../roadmap-implementation/architecture/outcome-assurance.md#implementation-history)을 참조하세요.
 
 버전이 있는 스칼라 피드백은 실행 허용, 효과 검증, 예측 정확도를 별도 사실로 보존합니다.
 효과 허용 범위로 동결된 점 예측을 대신하지 않습니다. 최신 원본/불변 seed 확인, holdout

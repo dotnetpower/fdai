@@ -258,6 +258,9 @@
           return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
         },
         ruleId(raw) {
+          // Azure Policy definitions have a GUID for a name. Show the first block, enough to look it up.
+          const policy = String(raw || "").match(/azure[-_ ]?policy[^0-9a-f]+([0-9a-f]{8})/i);
+          if (policy) return `Azure 정책 (${policy[1].toLowerCase()})`;
           if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.ruleId === "function") {
             return window.fdaiV1Humanize.ruleId(raw);
           }
@@ -405,9 +408,57 @@
         }
       }
 
+      // <ov-linked-resource>
+      function ovFindLinkedResource(items, targetId) {
+        const norm = (v) => String(v || "").replace(/^\/+/, "").toLowerCase();
+        const want = norm(targetId);
+        const list = Array.isArray(items) ? items.filter((r) => r && typeof r === "object") : [];
+        return list.find((r) => norm(r.id) === want) || list.find((r) => norm(r.name) === want) || null;
+      }
+      /* Search by the last path segment: the API limits the search text, and a full id can exceed it. */
+      function ovLinkedResourceSearchUrl(targetId) {
+        const last = String(targetId || "").split("/").filter(Boolean).pop() || "";
+        return `/api/v1/overview/resources?limit=50&search=${encodeURIComponent(last)}`;
+      }
+      // </ov-linked-resource>
+      let linkedResourceLookup = "";
+
+      function setResLinkNotice(text) {
+        const box = document.getElementById("ovResLinkNotice");
+        if (!box) return;
+        box.textContent = text;
+        box.hidden = !text;
+      }
+
+      /* The linked resource is not in the loaded page or the current filter: fetch it by id. */
+      async function openLinkedResource(targetId, dedupKey, byUser) {
+        if (linkedResourceLookup === targetId) return;
+        linkedResourceLookup = targetId;
+        const res = await fetchOverviewJson(ovLinkedResourceSearchUrl(targetId));
+        linkedResourceLookup = "";
+        if (resolveActivePanelId() !== "resources" || ovGetSelectedItem() !== targetId) return;
+        const payload = res.ok && res.data ? (res.data.data || res.data) : null;
+        const found = ovFindLinkedResource(payload && (payload.items || payload.resources), targetId);
+        // A failed request leaves the key unset, so the next refresh tries again.
+        if (payload) lastAppliedDeepLinkKey = dedupKey;
+        if (!found) {
+          setResLinkNotice(payload
+            ? `링크한 리소스를 찾을 수 없습니다: ${targetId}. 삭제되었거나 관측 범위에 없습니다.`
+            : `링크한 리소스를 불러오지 못했습니다: ${targetId}. 새로고침하면 다시 시도합니다.`);
+          return;
+        }
+        setResLinkNotice("");
+        liveResState.linkedItem = found;
+        updateResourceInspector(found, false);
+        openResourceInspectorFloat(null, byUser ? { userGesture: true } : { auto: true, source: "deeplink" });
+      }
+
       function applyDeepLinkSelection(panelId, opts) {
         const targetId = ovGetSelectedItem();
-        if (!targetId) return false;
+        if (!targetId) {
+          setResLinkNotice("");
+          return false;
+        }
         const activePanel = panelId || resolveActivePanelId();
         const fromHydration = Boolean(opts && opts.fromHydration);
         const fromPulse = Boolean((opts && opts.fromPulse) || currentHydrationFromPulse);
@@ -462,8 +513,11 @@
           }
           if (!matched) {
             if (fromHydration && explicitJump && !keepPending) pendingJumpResource = null;
+            if (liveMode && liveResState.active && !suppressOverlay) openLinkedResource(targetId, dedupKey, explicitJump);
             return false;
           }
+          liveResState.linkedItem = null;
+          setResLinkNotice("");
           const grpKey = matched.sub || matched.rg || "default";
           resBandOpenState.set(grpKey, true);
           resBandLimitState.set(grpKey, Number.MAX_SAFE_INTEGER);

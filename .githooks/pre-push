@@ -1,12 +1,12 @@
 #!/usr/bin/env -S LC_ALL=C LANG=C bash
-# Pre-push hook - lightweight gate for trunk-based (no-branch) collaboration.
+# Pre-push hook - lightweight gate for topic branches published as pull requests.
 #
-# Purpose: several people push straight to `main`, so this hook keeps that
-# safe by (1) refusing to push when the local branch is behind the remote
-# (pull --rebase first, so conflicts surface locally instead of as a
-# rejected non-fast-forward push), (2) blocking leftover merge-conflict
-# markers, and (3) running a fast ruff lint on only the changed Python
-# files. It is intentionally light - no full test suite, no mypy, no build.
+# Purpose: `main` changes only through pull requests, so this hook checks a
+# topic branch before it is published by (1) refusing to push when the local
+# branch is behind its own remote branch (pull --rebase first, so conflicts
+# surface locally instead of as a rejected non-fast-forward push), (2) blocking
+# leftover merge-conflict markers, and (3) running the integrity, translation,
+# and affected-crate gates on the committed content.
 #
 # Install:  git config core.hooksPath .githooks   (or: make hooks-install)
 # Bypass:   git push --no-verify        (git-native, one-off)

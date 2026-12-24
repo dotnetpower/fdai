@@ -79,7 +79,7 @@
     // W2-101: Provision summary JSON copy & Onboarding incomplete-only filter toggle
     document.getElementById("slProvCopyJsonBtn")?.addEventListener("click", () => {
       const selectedPath = document.querySelector("#slProvPathGrid [data-prov-path].is-selected")?.getAttribute("data-prov-path") || "hub";
-      const rows = isLiveMode() ? (liveProvTabRows[provTab] || []) : (SAMPLE_PROV_TABS[provTab] || []);
+      const rows = provTabRows() || [];
       const payload = {
         panel: "settings-provision",
         mode: isLiveMode() ? "live" : "sample",
@@ -374,7 +374,7 @@
 
     // W4-101: Provision / Onboarding checklist JSONL export
     document.getElementById("slProvExportJsonlBtn")?.addEventListener("click", () => {
-      const stageRows = (isLiveMode() ? (liveProvTabRows[provTab] || []) : (SAMPLE_PROV_TABS[provTab] || []))
+      const stageRows = (provTabRows() || [])
         .map((r) => ({ kind: `provision:${provTab}`, id: r.id, label: r.label, tone: r.tone, badge: r.badge, detail: r.detail || "" }));
       const onbRows = (isLiveMode() ? (liveOnbItems || []) : SAMPLE_ONBOARDING_ITEMS)
         .map((it) => ({ kind: "onboarding", id: it.id, done: Boolean(it.done), title: it.title, detail: it.detail || "" }));
@@ -604,7 +604,7 @@
         const rawVal = targetId
           ? (document.getElementById(targetId)?.textContent || "").trim()
           : (chip.getAttribute("data-copy-value") || "").trim();
-        if (!rawVal || rawVal === "-" || rawVal === "미측정") {
+        if (!rawVal || ["-", "미측정", "기록 없음"].includes(rawVal)) {
           const emptyMsg = "복사할 식별자가 아직 수집되지 않았습니다.";
           window.fdaiAnnounce?.(emptyMsg);
           showToast(emptyMsg);
@@ -618,10 +618,15 @@
           showToast(okMsg);
           window.setTimeout(() => { chip.textContent = origLabel; }, 1400);
         };
+        const failed = () => {
+          const failMsg = "클립보드 복사에 실패했습니다. 브라우저 권한을 확인하세요.";
+          window.fdaiAnnounce?.(failMsg);
+          showToast(failMsg);
+        };
         if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-          navigator.clipboard.writeText(rawVal).then(done).catch(done);
+          navigator.clipboard.writeText(rawVal).then(done, failed);
         } else {
-          done();
+          failed();
         }
       });
     });
@@ -634,7 +639,7 @@
         try {
           const info = window.fdaiStorageDoctor.inspect();
           if (info && typeof info === "object") {
-            elSum.textContent = `로컬 스토리지 ${fmtNumber(info.localKeys ?? 0)}개 키 (${fmtBytes(info.localBytes ?? 0)}) · 세션 ${fmtNumber(info.sessionKeys ?? 0)}개 키`;
+            elSum.textContent = `로컬 스토리지 ${fmtNumber(info.local.count)}개 키 (${fmtBytes(info.local.bytes)}) · 세션 ${fmtNumber(info.session.count)}개 키`;
             return;
           }
         } catch (_e) {
@@ -661,10 +666,9 @@
     });
     document.getElementById("slStorageDoctorCleanBtn")?.addEventListener("click", () => {
       let removed = 0;
-      if (window.fdaiStorageDoctor && typeof window.fdaiStorageDoctor.cleanTemp === "function") {
+      if (window.fdaiStorageDoctor && typeof window.fdaiStorageDoctor.clearTransientCaches === "function") {
         try {
-          const res = window.fdaiStorageDoctor.cleanTemp();
-          removed = typeof res === "number" ? res : Number(res?.removed || 0);
+          removed = Number(window.fdaiStorageDoctor.clearTransientCaches() || 0);
         } catch (_e) {
           window.__fdaiReportDiag?.("settings", _e);
         }

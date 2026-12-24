@@ -87,9 +87,10 @@
       const values = {
         severity: facts.severity || row.rawSeverity || row.sev || row.sevCode || row.severity,
         status: facts.status || row.status || row.state || row.label,
-        scope: facts.scope || row.rawSub || row.sub,
       };
-      for (const key of ["severity", "status", "scope"]) {
+      const scopeValues = [facts.scope, row.rawSub, row.sub, row.rawResourceRef, row.rawResource, row.rawTarget, row.resource];
+      if (normalizeOpsFilter(filters.scope, "scope") !== "all" && !matchesOpsScope(filters.scope, scopeValues)) return false;
+      for (const key of ["severity", "status"]) {
         const wanted = normalizeOpsFilter(filters[key], key);
         if (wanted && wanted !== "all" && normalizeOpsFilter(values[key], key) !== wanted) return false;
       }
@@ -149,6 +150,33 @@
         ["suppressed", "억제됨"],
       ],
     };
+
+    /** Panels whose rows carry their own severity and status values. */
+    const OPS_ROW_FILTER_LABELS = {
+      severity: { critical: "치명 (Critical)", high: "높음 (High)", medium: "보통 (Medium)", low: "낮음 (Low)" },
+      status: {
+        violated: "기준 이탈", compliant: "기준 일치", abstained: "보류 (미확인)",
+        open: "진행 중 / 미해결", pending: "조치 대기", resolved: "해결 완료", suppressed: "억제됨",
+      },
+    };
+
+    /** Offers only the values the loaded rows have, and no filter at all when they have none. */
+    function syncOpsRowFilterOptions(panelId, panel) {
+      const rows = { "configuration-baselines": BASELINES, "alert-quality": opsAlertQualityRows }[panelId];
+      if (!rows || !isLiveDataMode() || !hydratedPanels.has(panelId)) return;
+      for (const key of ["severity", "status"]) {
+        const select = panel.querySelector(`select[data-ops-query-key="${key}"]`);
+        if (!select) continue;
+        const present = opsPresentFilterOptions(rows.map((r) => normalizeOpsFilter(r.filterFacts?.[key], key)), OPS_ROW_FILTER_LABELS[key]);
+        const options = [["", OPS_FILTER_SELECT_OPTIONS[key][0][1]], ...present.map(([v, label]) => [v, label === v ? hRes(v) : label])];
+        if (select.dataset.opsOptions !== JSON.stringify(options)) {
+          select.dataset.opsOptions = JSON.stringify(options);
+          select.replaceChildren(...options.map(([val, txt]) => domEl("option", { attrs: { value: val }, text: txt })));
+        }
+        const field = select.closest(".cs-filter-field");
+        if (field) field.style.display = present.length || opsQueryFilters.get(panelId)?.[key] ? "" : "none";
+      }
+    }
 
     function syncOpsFilterControls(panelId) {
       const panel = document.querySelector(`.panel-view[data-panel-id="${panelId}"]`);
@@ -305,11 +333,12 @@
           if (foldCaret) foldCaret.textContent = "▴";
         }
       }
+      syncOpsRowFilterOptions(panelId, panel);
       panel.querySelectorAll("[data-ops-query-key]").forEach((input) => {
         const k = input.getAttribute("data-ops-query-key");
         const val = filters[k] || "";
         if (input.tagName === "SELECT" && val && !Array.from(input.options).some((opt) => opt.value === val)) {
-          input.appendChild(domEl("option", { attrs: { value: val }, text: val }));
+          input.appendChild(domEl("option", { attrs: { value: val }, text: OPS_ROW_FILTER_LABELS[k]?.[val] || val }));
         }
         input.value = val;
       });
@@ -551,7 +580,8 @@
             matched = true;
             prepareOpsDeepLink(panelId, hit);
             blFilter = "all";
-            blPage = Math.floor(BASELINES.filter((it) => matchesOpsQuery(panelId, it)).indexOf(hit) / BL_PAGE_SIZE) + 1;
+            if (blView === "baseline") document.querySelector('[data-bl-view="drift"]')?.click();
+            blPage = Math.floor(Math.max(0, baselineVisibleRows().indexOf(hit)) / BL_PAGE_SIZE) + 1;
             selectedBlId = hit.id;
             renderBaselines();
             const sel = `[data-bl-id="${CSS.escape(hit.id)}"]`;
@@ -584,7 +614,7 @@
           const idx = DET_ROWS.findIndex((r) => matchesDeepLinkToken(targetId, [r.rawId, r.type, r.rawLimitation]));
           if (idx >= 0) {
             matched = true;
-            detSel = { row: idx, col: "메트릭" };
+            detSel = { row: idx, col: DET_COLS[0] };
             renderDetectionMatrix();
             const sel = `#detMatrixBody tr:nth-child(${idx + 1})`;
             focusAfter(sel);
@@ -1537,8 +1567,8 @@
       if (pid === "detection-readiness" && Array.isArray(DET_ROWS) && DET_ROWS[detSel?.row ?? 0]) {
         const it = DET_ROWS[detSel.row] || DET_ROWS[0];
         return {
-          prompt: explicitPrompt || `[탐지 커버리지 · ${it.type}] (${detSel?.col || "메트릭"}) 항목의 평가율(${typeof it.pct === "number" ? `${it.pct}%` : (it.count || "미측정")})과 공백 보완 방안을 설명해 줘.`,
-          focusContext: { ...baseCtx, entity_id: it.rawId || it.type, display_title: `${it.type} · ${detSel?.col || "메트릭"}` },
+          prompt: explicitPrompt || `[탐지 커버리지 · ${it.type}] (${detSel?.col || DET_COLS[0]}) 항목의 평가율(${typeof it.pct === "number" ? `${it.pct}%` : (it.count || "미측정")})과 공백 보완 방안을 설명해 줘.`,
+          focusContext: { ...baseCtx, entity_id: it.rawId || it.type, display_title: `${it.type} · ${detSel?.col || DET_COLS[0]}` },
         };
       }
       if (pid === "gpu" && selectedGpuId) {

@@ -46,7 +46,7 @@ control loop live in
 ## 3. Structural changes (design contract)
 
 Every subsystem below MUST honor the standing invariants in
-[architecture.instructions.md § Safety Invariants](../../../.github/instructions/architecture.instructions.md#safety-invariants):
+[architecture.instructions.md § Seven Autonomous-Action Safeguards](../../../.github/instructions/architecture.instructions.md#seven-autonomous-action-safeguards):
 every autonomous action carries a stop-condition, a rollback path, a
 blast-radius limit, and an audit entry, and new capabilities ship in
 shadow mode first.
@@ -390,7 +390,7 @@ seam for a fork to onboard a fourth.
 ## 4. Rollout order and safety mode
 
 Every subsystem above ships in **shadow mode** first
-([architecture.instructions.md § Safety Invariants](../../../.github/instructions/architecture.instructions.md#safety-invariants)).
+([architecture.instructions.md § Seven Autonomous-Action Safeguards](../../../.github/instructions/architecture.instructions.md#seven-autonomous-action-safeguards)).
 Promotion to enforce is a separate change, gated on the shadow
 accuracy the module's `promotion_gate` declares (mirroring the rule /
 ActionType promotion contract).

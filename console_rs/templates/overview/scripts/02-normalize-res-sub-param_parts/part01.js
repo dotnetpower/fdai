@@ -65,7 +65,6 @@
           window.FdaiUrlState.set(patch);
           return;
         }
-        const curPage = Math.floor(liveResState.offset / Math.max(1, liveResState.limit)) + 1;
         const patch = {
           status: resState.status && resState.status !== "all" ? resState.status : null,
           sub: resState.sub && resState.sub !== "all" ? resState.sub : null,
@@ -74,8 +73,13 @@
           env: resState.env && resState.env !== "all" ? resState.env : null,
           q: resState.query && resState.query.trim() ? resState.query.trim() : null,
           view: resState.view && resState.view !== "cluster" ? resState.view : null,
-          page: curPage > 1 ? String(curPage) : null,
         };
+        // A different filter means a different result set, so an old page number no longer applies.
+        // Without this the stale page is written back and the shorter result looks empty.
+        const filterChanged = ["status", "sub", "rg", "type", "env", "q"].some((k) => (sp.get(k) || null) !== patch[k]);
+        if (filterChanged) liveResState.offset = 0;
+        const curPage = Math.floor(liveResState.offset / Math.max(1, liveResState.limit)) + 1;
+        patch.page = curPage > 1 ? String(curPage) : null;
         if (sp.has("subscription")) patch.subscription = null;
         if (sp.has("scope")) patch.scope = null;
         if (sp.has("resource_group")) patch.resource_group = null;

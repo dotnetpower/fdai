@@ -1,7 +1,7 @@
 ---
 title: 제한된 네트워크의 Azure 인벤토리
 translation_of: azure-inventory-network-paths.md
-translation_source_sha: 2410d58dfc04cf2766870f6492bcd1460e757766
+translation_source_sha: 950da22afb977c5c4fe2d51387d2963a9c32545d
 translation_revised: 2026-11-30
 ---
 # 제한된 네트워크의 Azure 인벤토리
@@ -30,7 +30,7 @@ FDAI는 네트워크 도달성, 아이덴티티, 수집, 프로젝션을 별도 
 |------|------|------|------|
 | 제한된 네트워크 발견 및 순서가 지정된 출처 대체 경로 | in-progress | `delivery/azure/` 아래 Azure 인벤토리 어댑터, 배포 preflight 및 연결 계약 | 범위가 제한된 어댑터와 실패 분류가 있습니다. 이 문서는 모든 대체 단계를 입증하는 exact-revision 보호 배포를 하나로 보존하지 않습니다. |
 | 격리된 대체 경로 인증 | implemented | `inventory_network_certification.py`, `infra/inventory-network-certification/`, 정확한 생성, migration 복구 및 정리 계획 검증기, 집중 검사 | 작업 전용 샌드박스는 기존 개발 네트워크를 변경하지 않고 토큰, DNS, TLS, 범위가 제한된 ARG, 비공개 변환 결과, ARG에서 ARM으로 한 번 전환, 활성 세대 유지, 복구, 독립적인 비공개 증적 조회, 정확한 정리를 입증할 수 있습니다. migration 작업은 수집 전에 기존 스키마와 서비스 소유 스키마 분기를 모두 전진시킵니다. 관리되는 실행은 아직 남아 있습니다. |
-| 스냅샷 권위 및 stale 상태 처리 | implemented | [CSP-중립성 계약](csp-neutrality-ko.md#구현-상태)이 인용하는 인벤토리 동기화, 프로젝션 및 재조정 테스트 | 부분 수집은 마지막 완전 승격 세대를 교체하거나 부재 주장을 승인할 수 없습니다. |
+| 스냅샷 권위 및 stale 상태 처리 | implemented | [CSP-중립성 계약](../../roadmap-implementation/architecture/csp-neutrality.md#implementation-status)이 인용하는 인벤토리 동기화, 프로젝션 및 재조정 테스트 | 부분 수집은 마지막 완전 승격 세대를 교체하거나 부재 주장을 승인할 수 없습니다. |
 | 서브넷별 네트워크 제어 | implemented | `infra/modules/network/main.tf`, `infra/bootstrap/main.tf`, 집중 네트워크 강화 테스트 | VM이 있는 서브넷은 명시적인 NSG로 Internet inbound를 거부합니다. Azure 관리형 delegated 및 private-endpoint 서브넷은 서비스 소유 네트워크 정책 계약을 유지합니다. |
 | AKS fleet 관측 연결 | implemented | `infra/main.tf`, `infra/scenario-lab/aks.tf`, Container Apps Inventory Job, 집중 AKS 신원 및 시나리오 검사 | 정확한 workload-identity 연결은 읽기 전용으로 유지됩니다. 폐기 가능한 시나리오는 Microsoft Entra와 Azure RBAC로 보호되고 로컬 계정이 비활성화된 공개 API 하나를 사용할 수 있으며, Trivy 및 Checkov 공개 접근 예외는 해당 리소스에만 적용됩니다. |
 

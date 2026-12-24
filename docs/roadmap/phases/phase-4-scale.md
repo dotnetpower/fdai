@@ -10,7 +10,7 @@ multiplier is claimed here; Phase 4 keeps the Phase 0 evidence current as the sy
 **Multi-cloud expansion is deferred (TBD)**; the sections below marked *TBD (deferred)* are
 retained as forward-looking design and are not built in this roadmap until a non-Azure target
 is explicitly scoped (see
-[Always-On Rules](../../../.github/copilot-instructions.md#always-on-rules-must)).
+[FDAI Core Principles](../../../.github/copilot-instructions.md#fdai-core-principles-must)).
 
 This phase builds on the Phase 0-3 core and does not change it. It realizes the CSP-neutral
 principles in
@@ -91,7 +91,7 @@ customer-agnostic and Azure-only in intent (multi-cloud deliverables below stay 
 
 > This section is retained as **design invariant** for a future non-Azure target. It is
 > **not built in this phase**; see
-> [Always-On Rules](../../../.github/copilot-instructions.md#always-on-rules-must).
+> [FDAI Core Principles](../../../.github/copilot-instructions.md#fdai-core-principles-must).
 
 The core engine stays CSP-neutral; a new cloud would be added by implementing adapters, never
 by forking the core. The adapter surface is fixed and each adapter is added behind an existing
@@ -153,7 +153,7 @@ Rigor requirements (apply when a non-Azure adapter is eventually scoped):
 ## Event Bus Portability (TBD - deferred)
 
 > Deferred; on Azure the bus is Event Hubs through its Kafka endpoint (see
-> [tech-stack.md](../architecture/tech-stack.md#od-3-multi-cloud-event-bus-phase-4--tbd)).
+> [tech-stack.md](../architecture/tech-stack.md#od-3-multi-cloud-event-bus-phase-4---tbd)).
 
 - Decide OD-3 only when a non-Azure target is scoped. Validate which managed Kafka or other
   log implementation preserves the existing Kafka-wire ordering, replay, and DLQ contract.
@@ -282,7 +282,7 @@ Crossing a trigger creates a reviewed migration proposal; it does not authorize 
   temporal holdout.
 - **Multi-cloud portability is not an exit criterion for this phase** - it is deferred (TBD)
   and will be scoped in a future phase (see
-  [Always-On Rules](../../../.github/copilot-instructions.md#always-on-rules-must)).
+  [FDAI Core Principles](../../../.github/copilot-instructions.md#fdai-core-principles-must)).
 
 ## Open Questions
 

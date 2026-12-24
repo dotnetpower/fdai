@@ -263,6 +263,8 @@
         setBadge(badgeEl, "tone-sec", "직접 변경 차단 · 조회 전용", true);
       } else if (isConversational && !isMeasured) {
         setBadge(badgeEl, "tone-neutral", "일반 대화", true);
+      } else if (payload.verification && payload.verification.reason_code === "no_model_answer") {
+        setBadge(badgeEl, "tone-human", uiLocale() === "en" ? "No AI model answer" : "AI 모델 답변 없음", true);
       } else if (isMeasured && isPgDirect) {
         setBadge(badgeEl, "tone-live", "로컬 DB 실측", true);
       } else if (isMeasured) {

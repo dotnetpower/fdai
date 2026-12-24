@@ -1,7 +1,7 @@
 ---
 title: AKS 진단 근거 플레인
 translation_of: aks-diagnostic-evidence-plane.md
-translation_source_sha: 3cf5fac1ac6996eb79d8a4890441a4ef8100195d
+translation_source_sha: e7fa218ef8f071370a19720fe81f603239b4aad9
 translation_revised: 2026-11-04
 ---
 # AKS 진단 근거 플레인
@@ -54,7 +54,7 @@ Job 구성과 인벤토리 읽기 DSN을 사용하며 Core 쓰기 DSN으로 대�
 인벤토리만으로 사라진 옛 Pod를 복원하거나 UID가 다른 Pod 교체 이력이 완전함을 입증할 수 없습니다.
 
 재사용 가능한 수량 변환과 일반 Pod CPU·메모리 계산은
-[커넥터 사전 점검 경계](aks-outbound-connector-ko.md#용량-및-저장소-사전-점검)에 정의합니다.
+[커넥터 사전 점검 경계](aks-outbound-connector-deployment-proposals-ko.md#용량-및-저장소-사전-점검)에 정의합니다.
 이 순수 함수들은 완전한 Pod 레코드를 입력받으며 기존 정규화된 진단 수량 문자열은 바꾸지
 않습니다. 산술 계산만으로 출처의 완전성이나 스케줄링 가능성을 입증하지는 않습니다. 명시적으로 호출하는 서명된 사전 점검은 완전한 Node·Pod 목록과 정확한 PVC·PV 연결을 별도로 수집합니다. 진단 정규화 범위를 넓히거나 배치, 마운트·쓰기 효과 또는 출처 승격을 입증하지는 않습니다.
 집중 테스트 하네스는 임시 읽기 probe 대체 전에 실제 리소스 사전 점검 클래스를 고정합니다. 따라서 테스트 묶음 순서가 정확한 네임스페이스 UID 경계나 진단 근거를 바꿀 수 없습니다.
@@ -65,7 +65,7 @@ Job 구성과 인벤토리 읽기 DSN을 사용하며 Core 쓰기 DSN으로 대�
 커넥터의 Event 이력과 보호된 private 클러스터 검증은 구현 원장에 남은 작업으로 기록합니다.
 
 구독 자동 발견은 자격 증명 조회 가능 여부와 별개로 명시적인 불리언 private 사실도 보존합니다.
-이 사실로 Core 소유의 [관측 배포 제안](aks-outbound-connector-ko.md#구현된-제안-범위)을 만들지만 새 소스 연결이나 승인을 만들지는 않습니다.
+이 사실로 Core 소유의 [관측 배포 제안](aks-outbound-connector-deployment-proposals-ko.md#구현된-제안-범위)을 만들지만 새 소스 연결이나 승인을 만들지는 않습니다.
 사전 점검 근거가 없으면 알 수 없음으로 유지하고 반복 발견은 중복 제거합니다. 관측 워커 설치,
 진단 범위 확대, API 연결 실패를 근거로 한 private 판정은 하지 않습니다.
 구성된 제안 경로는 이제 서명된 대상별 사전 점검 증적을 읽고 검증 주체 철회를 다시 확인합니다.

@@ -273,6 +273,14 @@
     }
     let vrPage = 1;
     let vrKevOnly = false;
+    let vrSort = null;
+    // The table shows one page, so a column sort has to order the whole list before paging.
+    document.getElementById("vrTable")?.addEventListener("fdai:sort", (ev) => {
+      ev.preventDefault();
+      vrSort = ev.detail;
+      vrPage = 1;
+      renderVulnRisk();
+    });
     const VR_PAGE_SIZE = 15;
     function renderVulnRisk() {
       syncVulnRiskCounts();
@@ -292,6 +300,7 @@
         const qOk = !q || `${it.id} ${it.title} ${it.resource} ${it.tierLabel} ${it.confLabel}`.toLowerCase().includes(q);
         return tOk && eOk && cOk && kevOk && qOk && matchesOpsQuery("vulnerability-risk", it);
       });
+      if (vrSort) rows.sort((a, b) => compareVulnRiskRows(a, b, vrSort));
       if (!rows.length) {
         if (sum) sum.textContent = `표시 0 / 전체 ${VR_ITEMS.length}건 · 필터 조건을 조정하거나 검색어를 초기화하세요.`;
         if (pagerHost) pagerHost.replaceChildren();
@@ -605,13 +614,7 @@
       }
     });
     document.getElementById("blExportJsonlBtn")?.addEventListener("click", (ev) => {
-      const bq = blQuery.trim().toLowerCase();
-      const rows = BASELINES.filter((b) => {
-        const fOk = blFilter === "all" || b.tone === blFilter;
-        const qOk = !bq || `${b.id} ${b.humanTitle || ""} ${b.ver || ""} ${b.label || ""} ${b.note || ""}`.toLowerCase().includes(bq);
-        return fOk && qOk && matchesOpsQuery("configuration-baselines", b);
-      });
-      opsExportJsonl(rows, "fdai-configuration-baselines.jsonl", ev.currentTarget);
+      opsExportJsonl(baselineVisibleRows(), "fdai-configuration-baselines.jsonl", ev.currentTarget);
     });
     /* deferred via registerPanelRenderer("vulnerability-risk") (Wave 4 R040) */
 
@@ -624,12 +627,26 @@
     ];
     let blFilter = "all", selectedBlId = BASELINES[0].id;
     let baselineCoverageFromDb = null;
+    let blView = "drift";
+    let blSort = null;
+    /** The list behind the current tab: one row per rule for the baselines tab, else one per check. */
+    function baselineViewRows() {
+      const rows = BASELINES.filter((b) => matchesOpsQuery("configuration-baselines", b));
+      return blView === "baseline" ? groupBaselinesByRule(rows) : rows;
+    }
+    function baselineVisibleRows() {
+      const bq = blQuery.trim().toLowerCase();
+      const rows = baselineViewRows().filter((b) => (blFilter === "all" || b.tone === blFilter)
+        && (!bq || `${b.id} ${b.humanTitle || ""} ${b.ver || ""} ${b.label || ""} ${b.note || ""}`.toLowerCase().includes(bq)));
+      return blSort ? rows.sort((a, b) => compareBaselineRows(a, b, blSort)) : rows;
+    }
     function syncBaselineCounts() {
+      const viewRows = baselineViewRows();
       const counts = {
-        all: BASELINES.length,
-        sec: BASELINES.filter((b) => b.tone === "sec").length,
-        sre: BASELINES.filter((b) => b.tone === "sre").length,
-        live: BASELINES.filter((b) => b.tone === "live").length,
+        all: viewRows.length,
+        sec: viewRows.filter((b) => b.tone === "sec").length,
+        sre: viewRows.filter((b) => b.tone === "sre").length,
+        live: viewRows.filter((b) => b.tone === "live").length,
       };
       document.querySelectorAll("[data-bl-filter]").forEach((b) => {
         const k = b.getAttribute("data-bl-filter") || "all";
@@ -642,15 +659,22 @@
       if (driftTab) {
         const driftCnt = baselineCoverageFromDb && typeof baselineCoverageFromDb.violated_count === "number"
           ? baselineCoverageFromDb.violated_count
-          : (counts.sec + counts.sre);
-        driftTab.textContent = `변경 감지 (Drift · ${driftCnt})`;
+          : BASELINES.filter((b) => b.tone === "sec" || b.tone === "sre").length;
+        driftTab.textContent = `기준 평가 (이탈 ${driftCnt})`;
       }
       const baseTab = document.querySelector('[data-bl-view="baseline"]');
       if (baseTab && isLiveDataMode()) {
-        const gen = baselineCoverageFromDb && baselineCoverageFromDb.generation_id
-          ? String(baselineCoverageFromDb.generation_id).slice(0, 12)
-          : "미측정";
-        baseTab.textContent = `활성 기준선 (${gen})`;
+        baseTab.textContent = hydratedPanels.has("configuration-baselines")
+          ? `활성 기준선 (규칙 ${groupBaselinesByRule(BASELINES).length}개)`
+          : "활성 기준선";
+      }
+      const heading = document.getElementById("blViewHeading");
+      if (heading && (!isLiveDataMode() || hydratedPanels.has("configuration-baselines"))) {
+        const days = baselineCoverageFromDb?.window_days;
+        const evalHeading = !isLiveDataMode()
+          ? "설정 변경 감지 목록"
+          : (baselineCoverageFromDb ? `설정 기준 평가${days ? ` (최근 ${days}일)` : ""}` : "설정 기준 평가 (커버리지 미측정)");
+        heading.textContent = { baseline: "규칙별 기준선 평가", review: "운영 기준 이탈 검토 목록" }[blView] || evalHeading;
       }
     }
     function renderBaselineInspector(cur) {
@@ -674,18 +698,21 @@
         );
         return;
       }
+      // Live checks store a verdict and a reason, not the expected and actual setting values.
+      const beforeTitle = cur.valuesCollected === false ? "적용 규칙" : "기준 설정";
+      const afterTitle = cur.isRuleGroup ? "리소스별 판정" : (cur.valuesCollected === false ? "평가 결과" : "현재 상태");
       const copyDiffBtn = domEl("button", {
         type: "button",
         className: "cs-btn cs-btn-sm",
-        text: "비교 내용 복사",
+        text: cur.valuesCollected === false ? "평가 내용 복사" : "비교 내용 복사",
         attrs: { "data-no-float-open": "true", "data-action-surface": "copy" },
         on: {
           click: async (ev) => {
             const diffText = [
               `# ${cur.humanTitle || cur.id} (${cur.label})`,
-              `--- 기준 설정 (${cur.ver || "baseline"})`,
+              `--- ${beforeTitle} (${cur.ver || "baseline"})`,
               String(cur.before || ""),
-              "+++ 현재 상태",
+              `+++ ${afterTitle}`,
               String(cur.after || ""),
             ].join("\n");
             try {
@@ -693,7 +720,7 @@
                 await navigator.clipboard.writeText(diffText);
               }
               flashBtnFeedback(ev.currentTarget, "복사됨 ✓", 1600);
-              showToast("설정 비교 내용을 클립보드에 복사했습니다.");
+              showToast(cur.valuesCollected === false ? "설정 평가 내용을 클립보드에 복사했습니다." : "설정 비교 내용을 클립보드에 복사했습니다.");
             } catch (_e) {
               window.__fdaiReportDiag?.("operations", _e);
             }
@@ -737,17 +764,18 @@
         domEl(
           "div",
           { className: "insp-card" },
-          domEl("div", { className: "ops-tile-head" }, domEl("span", { className: "ops-inline-flex" }, mkIcon(cur.icon, "ops-ico-sm", "/azure-icons/key-vault.svg"), domEl("strong", { text: cur.humanTitle || cur.id, attrs: { title: cur.humanTitle || cur.id, "data-ut-tip": cur.humanTitle || cur.id } })), domEl("div", { className: "toolbar-inline" }, mkBadge(cur.tone, cur.label, false), copyDiffBtn, copyBaselineJsonBtn, chkBaselineBtn, mkCopyLinkBtn("configuration-baselines", cur.id)))
+          domEl("div", { className: "ops-tile-head" }, domEl("span", { className: "ops-inline-flex" }, mkIcon(cur.icon, "ops-ico-sm", "/azure-icons/key-vault.svg"), domEl("strong", { text: cur.humanTitle || cur.id, attrs: { title: cur.humanTitle || cur.id, "data-ut-tip": cur.humanTitle || cur.id } })), domEl("div", { className: "toolbar-inline" }, mkBadge(cur.tone, cur.label, false), copyDiffBtn, copyBaselineJsonBtn, chkBaselineBtn, cur.isRuleGroup ? null : mkCopyLinkBtn("configuration-baselines", cur.id)))
         ),
         mkSummaryCard(cur.note),
         mkKvGrid([
           ["평가 판정", cur.label],
-          ["변경 건수", cur.count],
+          [cur.isRuleGroup ? "평가 결과" : "변경 건수", cur.count],
           ["기준 버전", cur.ver],
           ["확인 시각", opsFormatTime(cur.time)],
-        ]),
-        domEl("div", { className: "insp-card" }, createOpsCodeBlock(cur.before, "yaml", "기준 설정")),
-        domEl("div", { className: "insp-card" }, createOpsCodeBlock(cur.after, "yaml", "현재 상태")),
+          cur.valuesCollected === false && !cur.isRuleGroup ? ["설정 값 비교", "설정 값 미수집 (비교 불가)"] : null,
+        ].filter(Boolean)),
+        domEl("div", { className: "insp-card" }, createOpsCodeBlock(cur.before, "yaml", beforeTitle, { prose: true })),
+        domEl("div", { className: "insp-card" }, createOpsCodeBlock(cur.after, "yaml", afterTitle, { prose: true })),
         mkTechDetails([
           cur.rawRuleRef ? ["규칙 ID", cur.rawRuleRef] : null,
           cur.rawResourceRef ? ["대상 리소스 ID", cur.rawResourceRef] : null,
@@ -786,11 +814,7 @@
         const filterLbl = { all: "전체", sec: "보안 이탈", sre: "운영 이탈", live: "기준 일치" }[blFilter] || blFilter;
         blSummaryEl.textContent = bq ? `필터: ${filterLbl} · 검색 '${blQuery.trim()}'` : `필터: ${filterLbl}`;
       }
-      const rows = BASELINES.filter((b) => {
-        const fOk = blFilter === "all" || b.tone === blFilter;
-        const qOk = !bq || `${b.id} ${b.humanTitle || ""} ${b.ver || ""} ${b.label || ""} ${b.note || ""}`.toLowerCase().includes(bq);
-        return fOk && qOk && matchesOpsQuery("configuration-baselines", b);
-      });
+      const rows = baselineVisibleRows();
       if (!rows.length) {
         if (pagerHost) pagerHost.replaceChildren();
         tbody.replaceChildren(
@@ -824,7 +848,7 @@
           });
           renderBaselineInspector(b);
           clearDeepLinkNotFound("configuration-baselines");
-          reflectSelectedItemUrl(b.id);
+          if (!b.isRuleGroup) reflectSelectedItemUrl(b.id);
           openInlineInspectorPane(insp, triggerEl, { userGesture: true });
         };
         frag.appendChild(
@@ -918,22 +942,26 @@
     document.querySelectorAll("[data-bl-view]").forEach((b) => b.addEventListener("click", (ev) => {
       ev.stopPropagation();
       const v = b.getAttribute("data-bl-view");
+      blView = v || "drift";
       document.querySelectorAll("[data-bl-view]").forEach((x) => { const on = x === b; x.classList.toggle("is-active", on); x.setAttribute("aria-selected", String(on)); });
-      const h = document.getElementById("blViewHeading");
-      const genTag = isLiveDataMode()
-        ? (baselineCoverageFromDb?.generation_id ? String(baselineCoverageFromDb.generation_id).slice(0, 12) : "미측정")
-        : "v2026.11.24";
-      if (h) h.textContent = v === "baseline" ? `활성 기준선 (${genTag})` : v === "review" ? "운영 기준 이탈 검토 목록" : "설정 변경 감지 목록";
       const nextFilter = v === "review" ? "sre" : "all";
       blFilter = nextFilter;
       blPage = 1;
       document.querySelectorAll("[data-bl-filter]").forEach((x) => x.classList.toggle("is-active", (x.getAttribute("data-bl-filter") || "all") === nextFilter));
       renderBaselines();
     }));
+    // The table shows one page, so a column sort has to order the whole list before paging.
+    document.getElementById("blTable")?.addEventListener("fdai:sort", (ev) => {
+      ev.preventDefault();
+      blSort = ev.detail;
+      blPage = 1;
+      renderBaselines();
+    });
     /* deferred via registerPanelRenderer("configuration-baselines") (Wave 4 R040) */
 
     /* ---------------- 7. ALERT-QUALITY PROPOSAL FORM ---------------- */
     let aqViewMode = "core";
+    let aqViewChosen = false;
     const AQ_AXIS_HINTS = {
       evaluation: {
         hint: "예: 15분 내 5회 이상 재시작 시 알림 (또는 임계치 180ms)",
@@ -965,6 +993,7 @@
     document.querySelectorAll("[data-aq-view]").forEach((btn) => {
       btn.addEventListener("click", () => {
         aqViewMode = btn.getAttribute("data-aq-view") || "core";
+        aqViewChosen = true;
         syncAqViewChips();
         if (isLiveDataMode() && opsAlertQualityData) {
           hydrateAlertQualityPanel(opsAlertQualityData);
@@ -1008,7 +1037,7 @@
         if (aEl && axis) aEl.value = axis;
         if (vEl && val) vEl.value = val;
         updateAqPreview();
-        showToast(`${rule} 항목을 개선 제안 폼에 불러왔습니다.`);
+        showToast(`${hRule(rule)} 항목을 개선 제안 폼에 불러왔습니다.`);
       });
     });
     ["aqRuleSelect", "aqAxisSelect", "aqValueInput"].forEach((id) => {
@@ -1049,8 +1078,14 @@
     ];
     let detSel = { row: 3, col: "진단 설정" };
     let detQuery = "";
-    const DET_COLS = ["메트릭", "활동 로그", "진단 설정", "규칙 연결", "복구 검증"];
+    const DET_SAMPLE_COLS = ["메트릭", "활동 로그", "진단 설정", "규칙 연결", "복구 검증"];
+    // What the API reports per source. It has no per-signal coverage, so no column claims one.
+    const DET_LIVE_COLS = ["수집 상태", "수집 범위", "최신 기록", "담당", "제한 사항"];
+    let DET_COLS = DET_LIVE_COLS;
     function renderDetectionMatrix() {
+      DET_COLS = isLiveDataMode() ? DET_LIVE_COLS : DET_SAMPLE_COLS;
+      document.querySelectorAll("#detMatrixTable thead th[data-det-col]").forEach((th, i) => { th.textContent = DET_COLS[i]; });
+      if (!DET_COLS.includes(detSel.col)) detSel.col = DET_COLS[0];
       const body = document.getElementById("detMatrixBody");
       const pane = document.getElementById("detDetailPane");
       if (!body || !pane) return;
@@ -1085,7 +1120,7 @@
         const pct = hasPct ? Math.max(0, Math.min(100, r.pct)) : null;
         const isRowActive = detSel.row === ri;
         const selectDetRow = (colOverride) => {
-          const nextCol = colOverride || detSel.col || "메트릭";
+          const nextCol = colOverride || detSel.col || DET_COLS[0];
           detSel = { row: ri, col: nextCol };
           clearDeepLinkNotFound("detection-readiness");
           reflectSelectedItemUrl(r.rawId || r.type);
@@ -1121,7 +1156,8 @@
         (r.cells || []).forEach(([lbl, tone], ci) => {
           const st = safeTone(tone);
           const colName = DET_COLS[ci] || "";
-          const isUnm = /미측정|미수집|공백|누락|없음/.test(String(lbl || "")) || st === "neutral";
+          // In live data "없음" under the limitation column is a known good value, not missing data.
+          const isUnm = st === "neutral" || (st !== "live" && /미측정|미수집|공백|누락|없음/.test(String(lbl || "")));
           const sym = isUnm ? "○" : (st === "live" ? "✓" : st === "sec" ? "×" : "!");
           const btn = domEl(
             "div",
@@ -1140,13 +1176,13 @@
               on: {
                 click: (e) => {
                   e.stopPropagation();
-                  selectDetRow(colName || "메트릭");
+                  selectDetRow(colName || DET_COLS[0]);
                 },
                 keydown: (e) => {
                   if (e.key === "Enter" || e.key === " ") {
                     e.preventDefault();
                     e.stopPropagation();
-                    selectDetRow(colName || "메트릭");
+                    selectDetRow(colName || DET_COLS[0]);
                   }
                 },
               },
@@ -1169,7 +1205,7 @@
                 )
               : domEl(
                   "div",
-                  { className: "ops-inline-flex", attrs: { "data-ut-title": `${r.type} · 평가율 미측정`, "data-ut-val": "미수집 (0% 아님)", "data-ut-meta": "관측 소스가 연결되지 않아 0%로 대체하지 않았습니다.", "data-ut-tone": "neutral" } },
+                  { className: "ops-inline-flex", attrs: { "data-ut-title": `${r.type} · 평가율 미측정`, "data-ut-val": r.pctNote ? "미측정 (0% 아님)" : "미수집 (0% 아님)", "data-ut-meta": r.pctNote || "관측 소스가 연결되지 않아 0%로 대체하지 않았습니다.", "data-ut-tone": "neutral" } },
                   domEl("div", { className: "ops-meter-track cs-track-unmeasured", style: "width:68px" }),
                   domEl("span", { className: "ops-muted", text: r.pctLabel || "미수집" })
                 )
@@ -1182,8 +1218,8 @@
       if (!cur) return;
       const hasCurPct = typeof cur.pct === "number" && Number.isFinite(cur.pct);
       const curPct = hasCurPct ? Math.max(0, Math.min(100, cur.pct)) : null;
-      const badgeTone = !hasCurPct ? "neutral" : (curPct === 100 ? "live" : curPct >= 80 ? "sre" : "sec");
-      const badgeLabel = !hasCurPct ? (cur.pctLabel || "미측정") : (curPct === 100 ? "준비됨" : "공백 확인");
+      const badgeTone = !hasCurPct ? (cur.stateTone || "neutral") : (curPct === 100 ? "live" : curPct >= 80 ? "sre" : "sec");
+      const badgeLabel = !hasCurPct ? (cur.stateLabel || cur.pctLabel || "미측정") : (curPct === 100 ? "준비됨" : "공백 확인");
       const signalSummary = (cur.cells || [])
         .map(([lbl], ci) => `${DET_COLS[ci] || `신호 ${ci + 1}`}: ${lbl}`)
         .join(" · ");
@@ -1195,12 +1231,12 @@
           domEl("div", null, domEl("h3", { className: "card-title", text: `${cur.type} · ${detSel.col}` }), domEl("p", { className: "card-desc", text: hasCurPct ? `평가율 ${curPct}% (${cur.count})` : `상태: ${cur.count || "미측정"}` })),
           domEl("div", { className: "toolbar-inline" }, mkBadge(badgeTone, badgeLabel, true), mkCopyLinkBtn("detection-readiness", cur.rawId || cur.type))
         ),
-        mkSummaryCard(cur.detail || `${cur.type} 대상의 ${detSel.col} 신호 커버리지를 실측 기준으로 점검합니다.`),
+        mkSummaryCard(cur.detail || `${cur.type} 대상의 ${detSel.col} 항목을 실측 기준으로 점검합니다.`),
         mkKvGrid([
-          ["선택 신호 원천", detSel.col || "메트릭"],
+          ["선택 항목", detSel.col || DET_COLS[0]],
           ["평가율 · 커버리지", hasCurPct ? `${curPct}% (${cur.count})` : (cur.pctLabel || cur.count || "미측정")],
-          ["신호별 실측 상태", signalSummary || "미측정"],
-          ["복구 · 점검 포인트", cur.rawLimitation ? `${cur.rawLimitation} · 수집 권한·규칙 연결 점검 필요` : "수집 파이프라인 정상 · 정기 커버리지 유지"],
+          ["항목별 실측 값", signalSummary || "미측정"],
+          ["복구 · 점검 포인트", cur.rawLimitation ? `${cur.limitationLabel || cur.rawLimitation} · 수집 권한·규칙 연결 점검 필요` : "보고된 제한 없음"],
         ]),
         domEl(
           "div",

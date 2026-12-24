@@ -176,7 +176,7 @@ uses them or does not.
 Values are always **references**, never raw secrets: any `*_ref` field points at a Key Vault
 secret or an env-var name whose value the app resolves at runtime via the injected
 `SecretProvider` - see
-[csp-neutrality.md § Secret Contract](../docs/roadmap/architecture/csp-neutrality.md#3-secret-contract--environment--k8s-secret).
+[csp-neutrality.md § Secret Contract](../docs/roadmap/architecture/csp-neutrality.md#3-secret-contract---environment--k8s-secret).
 
 ## Metric analyzer tick and Prometheus
 

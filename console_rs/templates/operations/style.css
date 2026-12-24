@@ -1432,6 +1432,7 @@
     .ops-inc-sort-select {
       height: 24px !important;
       min-height: 24px !important;
+      line-height: 22px !important;
       padding: 0 22px 0 7px !important;
       font-size: 12px !important;
       max-width: 116px;

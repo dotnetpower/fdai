@@ -3,7 +3,7 @@ title: Deploy and Onboard
 ---
 # Deploy and Onboard
 Use this guide to provision and onboard FDAI in Azure so it is ready to observe. This file owns **the concrete deployment inventory, bootstrap sequence, and distribution/deployment responsibility split**; the deployment lifecycle (CI/CD, progressive delivery, rollback, DR) remains in [deployment.md](deployment.md).
-Azure focus: this document targets an Azure subscription. Non-Azure providers are TBD (see [Implementation Focus](../../../.github/copilot-instructions.md#implementation-focus-must)). All identifiers are synthetic per [generic-scope.instructions.md](../../../.github/instructions/generic-scope.instructions.md).
+Azure focus: this document targets an Azure subscription. Non-Azure providers are TBD (see [FDAI Core Principles](../../../.github/copilot-instructions.md#fdai-core-principles-must)). All identifiers are synthetic per [generic-scope.instructions.md](../../../.github/instructions/generic-scope.instructions.md).
 > The day-zero service tiers and counts are decided in [minimum Azure resource inventory](#azure-resource-inventory-minimum-set). A deployment owner confirms the region, quota, retention, replica caps, and production tier overrides before deployment.
 > The **execution engine is decided**: `terraform apply` against `infra/` (Terraform HCL). The
 > operator entry point is `fdaictl provision azure`, which coordinates exact plans locally and
@@ -334,8 +334,8 @@ replica caps are still **deployment-specific** and tuned per environment; the sh
 | 4 | **Event Hubs namespace shards** | 2 x Standard (1 TU, auto-inflate off) | Kafka-wire event bus (endpoints on `:9093`) | Primary owns governed ingress, DLQs, HIL, and stages. Operational owns canary + DLQ, the dedicated synthetic startup round-trip, raw inventory, Executor command + DLQ, and Executor receipt entities. Core receives the operational bootstrap endpoint and startup topic through deployment configuration. |
 | 5 | **Event Grid inventory system topic + subscription + Diagnostic Settings** | global subscription event delivery / Log Analytics | send resource writes/deletes to `fdai.inventory.raw` and platform diagnostics to the workspace | Terraform adopts one tracked topic with Azure's canonical lowercase type, assigns the send-only inventory UAMI, and uses the dedicated system-topic subscription API; ambiguous discovery blocks the plan |
 | 6 | **PostgreSQL Flexible Server** | Dev: Burstable **B1ms**, HA disabled, 7-day backup; prod: zone-redundant HA, 35-day geo backup | audit + KPI + pattern library + **pgvector** T1 embeddings, single store | Terraform allowlists `vector` and `pg_trgm`; production requires `ZoneRedundant` HA; local Compose uses the same Alembic-owned `vector` extension without a separate bind-mounted initializer |
-| 7 | **Key Vault** | Standard | secret backend synchronized through the **managed Key Vault CSI provider + workload identity** - realizes the [Secret contract](../architecture/csp-neutrality.md#3-secret-contract--environment--k8s-secret) | Premium (HSM) not required; app never calls a secret SDK |
-| 8 | **User-assigned Managed Identity** | - | executor and separately scoped read identities; realizes the [Workload Identity contract](../architecture/csp-neutrality.md#4-workload-identity-contract--oidc-token) | The executor stays action-whitelisted; inventory and RCA use distinct read-only identities. Split-service hydration preserves the disabled default when the optional platform output is absent and otherwise accepts only the platform-exported RCA reader. |
+| 7 | **Key Vault** | Standard | secret backend synchronized through the **managed Key Vault CSI provider + workload identity** - realizes the [Secret contract](../architecture/csp-neutrality.md#3-secret-contract---environment--k8s-secret) | Premium (HSM) not required; app never calls a secret SDK |
+| 8 | **User-assigned Managed Identity** | - | executor and separately scoped read identities; realizes the [Workload Identity contract](../architecture/csp-neutrality.md#4-workload-identity-contract---oidc-token) | The executor stays action-whitelisted; inventory and RCA use distinct read-only identities. Split-service hydration preserves the disabled default when the optional platform output is absent and otherwise accepts only the platform-exported RCA reader. |
 | 9 | **Log Analytics workspace + Application Insights** | Pay-as-you-go, **30-day default retention** | traces / metrics / logs / audit-forward | an `appi-*` resource binds to the workspace; retention is **UI-configurable** post-deploy |
 | 10 | **Container Registry (ACR)** | Basic for the public baseline; Premium when private link or network isolation is selected | prebuilt signed images + provenance | tenant deployment mirrors or imports unchanged digests and never builds an image |
 | 11 | **Azure OpenAI accounts + Foundry account/project** (**opt-in**, `var.enable_llm`) | Standard | T1 embedding + T2 mixed-model deployments, plus a dedicated GPT-4.1-nano web-search prompt agent at 100K TPM | Provisioning requires deployer permission and regional family capacity; otherwise the affected capability degrades to **`hil-only`** (see [dev-and-deploy-parity.md § Deployer-Scoped LLM Provisioning](dev-and-deploy-parity.md#deployer-scoped-llm-provisioning)). Terraform creates an Azure OpenAI account only when at least one OpenAI capability resolves; partner-only resolution keeps Foundry without requesting unavailable OpenAI account quota. Foundry project callers receive `Azure AI Developer`. The protected web-search stage keeps its exact domain allowlist and real-tool readiness probe. Private mode adds `privatelink.services.ai.azure.com`; tenant policy owns deny ACL details, which Terraform preserves. |
@@ -365,7 +365,7 @@ resource inventory above.
 Additional identity, channel, and console elements are deployment-owned or opt-in:
 
 - **App registrations × 3** - split audiences per
-  [user-rbac-and-identity.md#41-app-registrations](../interfaces/user-rbac-and-identity.md#41-app-registrations):
+  [user-rbac-and-identity.md#41-app-registrations](../interfaces/user-rbac-and-identity.md#41-target-app-registrations):
   `fdai-console-spa` (SPA sign-in, PKCE), `fdai-api` (Web API audience for
   console + ChatOps backend), and `fdai-approval-bot` (Teams SSO). None hold the
   executor identity. Step-by-step `az` creation:
@@ -453,14 +453,14 @@ Explicitly **not provisioned** on day zero (deferred to a later phase when a mea
 justifies them):
 
 - **Service Bus namespace and Event Grid custom topics** - the event bus is the Kafka
-  endpoint on Event Hubs ([csp-neutrality.md § Event Bus Contract](../architecture/csp-neutrality.md#1-event-bus-contract--kafka-wire-protocol));
+  endpoint on Event Hubs ([csp-neutrality.md § Event Bus Contract](../architecture/csp-neutrality.md#1-event-bus-contract---kafka-wire-protocol));
   a subscription-scoped Event Grid subscription for inventory writes/deletes is enabled by
   default, but no separate custom topic is created.
 - Dedicated vector database (pgvector inside PostgreSQL suffices at initial scale).
 - Front Door, Application Gateway, API Management (no public inbound endpoint; console is
   read-only static hosting).
 - Secondary-region resources for DR (Phase 4 - TBD; see
-  [Implementation Focus](../../../.github/copilot-instructions.md#implementation-focus-must)).
+  [FDAI Core Principles](../../../.github/copilot-instructions.md#fdai-core-principles-must)).
 
 ### Compute Shape (current core and five-service target)
 The current control-loop Core deploys as one signed image and one Python process. The five-service target adds an internal Isolated Executor and removes executor roles from Core at cutover; Operator, ingestion API, and ingestion worker remain separate. The prior topology is the rollback artifact, and the [execution plan](../architecture/service-decomposition-execution-plan.md) tracks every gate.
@@ -544,7 +544,7 @@ correlation, evidence, deduplication, and downstream authority gates remain inde
 | `AZURE_TENANT_ID` | env | deployment | non-secret |
 | `AZURE_SUBSCRIPTION_ID` | env | deployment | non-secret |
 | `AZURE_RESOURCE_GROUP` | env | deployment | target resource group |
-| `KAFKA_BOOTSTRAP_SERVERS` | env | deployment | Event Hubs Kafka endpoint (`<ns>.servicebus.windows.net:9093`); realizes the [Event Bus contract](../architecture/csp-neutrality.md#1-event-bus-contract--kafka-wire-protocol) |
+| `KAFKA_BOOTSTRAP_SERVERS` | env | deployment | Event Hubs Kafka endpoint (`<ns>.servicebus.windows.net:9093`); realizes the [Event Bus contract](../architecture/csp-neutrality.md#1-event-bus-contract---kafka-wire-protocol) |
 | `FDAI_AUXILIARY_KAFKA_BOOTSTRAP_SERVERS` | env | deployment | Operational Event Hubs Kafka endpoint used only by the core canary and raw inventory consumers; unset falls back to the primary endpoint for non-Azure adapters. |
 | `KAFKA_SECURITY_PROTOCOL` | env | deployment | `SASL_SSL` on Azure; provider-specific value elsewhere |
 | `KAFKA_SASL_MECHANISM` | env | deployment | `OAUTHBEARER` on Azure |

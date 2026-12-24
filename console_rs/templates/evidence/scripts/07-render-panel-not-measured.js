@@ -343,8 +343,9 @@
     function syncLiveAuditKpis(d) {
       var data = d.data || {};
       var kpis = (data.summary && data.summary.kpis) || {};
-      var total = typeof data.total_count === "number" ? data.total_count : (typeof kpis.total === "number" ? kpis.total : AUDIT_RECORDS.length);
-      var allLoaded = AUDIT_RECORDS.length >= total;
+      var total = auditPageTotal(data);
+      var allLoaded = total !== null && AUDIT_RECORDS.length >= total;
+      var totalText = total === null ? "미측정" : (fmtNum(total) + "건");
       var approval = typeof kpis.approval === "number"
         ? kpis.approval
         : (allLoaded ? AUDIT_RECORDS.filter(function (r) { return r.cat === "approval"; }).length : null);
@@ -353,19 +354,18 @@
         : (allLoaded ? AUDIT_RECORDS.filter(function (r) { return r.cat === "action"; }).length : null);
       var integrity = d.audit_integrity || data.audit_integrity || {};
       var intStatus = integrity.status || "not-measured";
-      var gaps = typeof integrity.current_link_gap_count === "number" ? integrity.current_link_gap_count : null;
+      // A gap count next to "unavailable" was never counted.
+      var gaps = intStatus !== "unavailable" && typeof integrity.current_link_gap_count === "number" ? integrity.current_link_gap_count : null;
       var verified = intStatus === "verified" && gaps === 0 && !d.integrity_alert;
       lastAuditVerifiedAt = hzLocalClock(new Date().toISOString());
-      var winLabelMap = { all: "전체 누적", "24h": "최근 24시간", "7d": "최근 7일", "30d": "최근 30일" };
-      var winLabel = winLabelMap[auditState.win] || "전체 누적";
-
+      /* These totals count the whole log. The window and the other filters do not narrow them. */
       applyAuditKpiCard(
         "evAuditKpiAll",
-        fmtNum(total) + "건",
-        winLabel + " 운영 이력 " + AUDIT_RECORDS.length + "건 로드 · 클릭하여 전체 보기",
-        "전체 감사 기록 (" + winLabel + " 실측 원장)",
-        fmtNum(total) + "건",
-        "PostgreSQL 운영 이력 실측 집계 (" + winLabel + " " + fmtNum(total) + "건). 클릭하면 전체 보기로 전환합니다."
+        totalText,
+        "전체 누적 운영 이력 " + AUDIT_RECORDS.length + "건 로드 · 클릭하여 전체 보기",
+        "전체 감사 기록 (전체 누적 실측 원장)",
+        totalText,
+        "PostgreSQL 운영 이력 실측 집계 (전체 누적 " + totalText + "). 클릭하면 전체 보기로 전환합니다."
       );
       applyAuditKpiCard(
         "evAuditKpiApproval",
@@ -385,7 +385,7 @@
       );
       var intLabel = intStatus === "not-measured" || gaps === null
         ? "미측정"
-        : (verified ? ("검증됨 · 결손 0건") : ("경고 · 결손 " + gaps + "건"));
+        : (verified ? (auditIntegrityScope(integrity) + "검증됨 · 결손 0건") : ("경고 · 결손 " + gaps + "건"));
       var intSub = intStatus === "not-measured" || gaps === null
         ? "무결성 검사 미수행 (0으로 대체하지 않음)"
         : ("점검 시각 " + (String(lastAuditVerifiedAt || "").includes("KST") ? lastAuditVerifiedAt : (lastAuditVerifiedAt + " KST")) + " · 결손 " + gaps + "건");
@@ -395,9 +395,11 @@
         intSub,
         "원장 무결성 자동 검증 (실측)",
         intLabel,
-        "변경 불가 운영 이력의 위변조 방지 연결 검증 결과입니다."
+        auditIntegrityScope(integrity)
+          ? ("가장 최근 기록 " + integrity.checked_window + "건의 해시 연결만 다시 계산한 결과입니다. 그 이전 기록은 이 점검에 포함되지 않습니다.")
+          : "변경 불가 운영 이력의 위변조 방지 연결 검증 결과입니다."
       );
-      if (approval !== null && action !== null) {
+      if (total !== null && approval !== null && action !== null) {
         var observeCnt = typeof kpis.observe === "number" ? kpis.observe : Math.max(0, total - approval - action);
         renderAuditRatioBar({ total: total, approval: approval, action: action, observe: observeCnt }, true);
       } else {
@@ -407,10 +409,14 @@
 
     var knownLiveAuditAgents = {};
 
-    function syncLiveAuditAgentsDropdown() {
+    function syncLiveAuditAgentsDropdown(actors) {
       var sel = document.getElementById("evAuditAgent");
       if (!sel) return;
       var cur = auditState.agent || sel.value || "all";
+      /* The server lists every writer of the log; the loaded rows alone hold only the latest few. */
+      (Array.isArray(actors) ? actors : []).forEach(function (a) {
+        if (a && a.label) knownLiveAuditAgents[hzClean(a.label)] = hzClean(a.role || a.label);
+      });
       AUDIT_RECORDS.forEach(function (r) {
         if (r.actor && !knownLiveAuditAgents[r.actor]) {
           knownLiveAuditAgents[r.actor] = r.actorRole || r.actor;
@@ -432,6 +438,101 @@
       if (label === "자동 조치") return "auto";
       if (label === "감시 전용") return "shadow";
       return "";
+    }
+
+    // <audit-query>
+    /* One request builder for the first load, paging, live refresh and export, so all of them
+       read the same filtered set. */
+    function auditQueryUrl(st, modeParam, opts) {
+      opts = opts || {};
+      var limit = opts.limit || (([25, 50, 100].indexOf(Number(st.pageSize)) !== -1) ? Number(st.pageSize) : 25);
+      var params = ["limit=" + limit];
+      function add(key, value) {
+        var v = String(value == null ? "" : value).trim();
+        if (v && v !== "all") params.push(key + "=" + encodeURIComponent(v));
+      }
+      add("before_seq", opts.beforeSeq);
+      add("correlation_id", opts.correlationId || st.corr);
+      add("q", st.q);
+      add("category", st.cat);
+      add("agent", st.agent);
+      add("mode", modeParam);
+      add("window", st.win);
+      add("severity", st.sev);
+      return "/api/v1/evidence/audit?" + params.join("&");
+    }
+    /* Total of the whole log, or null when the server did not send one. */
+    function auditPageTotal(data) {
+      var kpis = (data && data.summary && data.summary.kpis) || {};
+      if (data && typeof data.total_count === "number") return data.total_count;
+      return typeof kpis.total === "number" ? kpis.total : null;
+    }
+    /* Paging fields of a page. The operator service calls the next position `next_cursor`. */
+    function auditPagePaging(data) {
+      var next = Number((data && (data.next_before_seq || data.next_cursor)) || 0);
+      if (!Number.isFinite(next) || next <= 0) return { next: null, hasMore: false };
+      return { next: next, hasMore: data.has_more !== false };
+    }
+    /* A live refresh returns only the newest page. When it overlaps what is loaded, the new rows are
+       put in front and the older pages stay. */
+    function mergeAuditRefresh(existing, incoming) {
+      var seen = {};
+      existing.forEach(function (r) { seen[r.seq] = true; });
+      if (!incoming.some(function (r) { return seen[r.seq]; })) return null;
+      return incoming.filter(function (r) { return !seen[r.seq]; }).concat(existing);
+    }
+    /* "최신 N건 " when the integrity check covered only the newest records, otherwise "". */
+    function auditIntegrityScope(integrity) {
+      var checked = Number(integrity && integrity.checked_window);
+      var total = Number(integrity && integrity.current_record_count);
+      if (!Number.isFinite(checked) || checked <= 0) return "";
+      return Number.isFinite(total) && total > 0 && total <= checked ? "" : "최신 " + checked + "건 ";
+    }
+    function auditCountText(loaded, matching, total, fmt) {
+      var all = typeof total === "number" ? fmt(total) + "건" : "미측정";
+      if (typeof matching === "number" && matching !== total) {
+        return "현재 " + fmt(loaded) + " / 조건 일치 " + fmt(matching) + "건 (전체 " + all + ")";
+      }
+      return "현재 " + fmt(loaded) + " / 전체 " + all;
+    }
+    // </audit-query>
+
+    /* Collects the filtered set for an export, page by page. Stops at AUDIT_EXPORT_MAX records and
+       reports whether anything was left out. */
+    var AUDIT_EXPORT_MAX = 2000;
+    function collectAuditExport(done) {
+      var matching = typeof auditLiveMeta.matchingCount === "number" ? auditLiveMeta.matchingCount : null;
+      if (!isEvidenceLiveMode() || !auditLiveMeta.hasMore) {
+        var shown = filteredAuditRecords();
+        done(shown, { complete: true, matching: isEvidenceLiveMode() ? matching : shown.length });
+        return;
+      }
+      var bySeq = {};
+      var all = [];
+      function addRows(rows) {
+        rows.forEach(function (r) {
+          if (!bySeq[r.seq]) { bySeq[r.seq] = true; all.push(r); }
+        });
+      }
+      addRows(AUDIT_RECORDS);
+      showToast("내보낼 감사 기록을 불러오는 중입니다.");
+      function finish(complete) {
+        done(filteredAuditRecords(all), { complete: complete, matching: matching });
+      }
+      function next(beforeSeq) {
+        var url = auditQueryUrl(auditState, auditModeParamValue(auditState.mode), { limit: 100, beforeSeq: beforeSeq });
+        liveFetchJson(url, "audit-export").then(function (res) {
+          var data = res && res.ok && res.data && res.data.measurement_state === "measured" && res.data.data;
+          if (!data || !Array.isArray(data.items)) { finish(false); return; }
+          var before = all.length;
+          addRows(data.items.map(mapLiveAuditItem));
+          var paging = auditPagePaging(data);
+          if (!paging.hasMore) { finish(true); return; }
+          if (all.length >= AUDIT_EXPORT_MAX || all.length === before) { finish(false); return; }
+          next(paging.next);
+        }).catch(function () { finish(false); });
+      }
+      next(auditLiveMeta.nextBeforeSeq);
     }
 
     var auditFetchSeq = 0;
@@ -469,18 +570,8 @@
       if (opts.append && auditLiveMeta.loading) return;
       auditLiveMeta.loading = true;
       var mySeq = ++auditFetchSeq;
-      var qTrim = (auditState.q || "").trim();
       var reqLimit = ([25, 50, 100].indexOf(Number(auditState.pageSize)) !== -1) ? Number(auditState.pageSize) : 25;
-      var params = ["limit=" + reqLimit];
-      if (opts.beforeSeq) params.push("before_seq=" + encodeURIComponent(String(opts.beforeSeq)));
-      if (opts.correlationId || auditState.corr) params.push("correlation_id=" + encodeURIComponent(String(opts.correlationId || auditState.corr)));
-      if (qTrim) params.push("q=" + encodeURIComponent(qTrim));
-      if (auditState.cat && auditState.cat !== "all") params.push("category=" + encodeURIComponent(auditState.cat));
-      if (auditState.agent && auditState.agent !== "all") params.push("agent=" + encodeURIComponent(auditState.agent));
-      var modeParam = auditModeParamValue(auditState.mode);
-      if (modeParam) params.push("mode=" + encodeURIComponent(modeParam));
-      if (auditState.win && auditState.win !== "all") params.push("window=" + encodeURIComponent(auditState.win));
-      var url = "/api/v1/evidence/audit?" + params.join("&");
+      var url = auditQueryUrl(auditState, auditModeParamValue(auditState.mode), opts);
       var moreBtnStart = document.getElementById("evAuditLoadMore");
       if (opts.append && moreBtnStart) {
         moreBtnStart.disabled = true;
@@ -527,9 +618,6 @@
           return;
         }
         setAuditPartialRetryBanner("", null);
-        var isDbFiltered = res.data.source === "postgres-direct";
-        auditLiveMeta.serverQuery = isDbFiltered ? qTrim.toLowerCase() : "";
-        auditLiveMeta.serverAgent = (isDbFiltered && auditState.agent && auditState.agent !== "all") ? auditState.agent : "";
         hydrateAuditFromLive(res.data, !!opts.append, !!opts.fromPulse);
       });
     }
@@ -537,6 +625,10 @@
     function hydrateAuditFromLive(d, append, fromPulse) {
       if (!isEvidenceLiveMode()) return;
       var items = (d.data && Array.isArray(d.data.items)) ? d.data.items : [];
+      var isDbFiltered = d.source === "postgres-direct";
+      auditLiveMeta.serverQuery = isDbFiltered ? (auditState.q || "").trim().toLowerCase() : "";
+      auditLiveMeta.serverAgent = (isDbFiltered && auditState.agent && auditState.agent !== "all") ? auditState.agent : "";
+      auditLiveMeta.serverSev = (isDbFiltered && auditState.sev !== "all") ? auditState.sev : "";
       var mapped = items.map(mapLiveAuditItem);
       var prevSeqMap = {};
       AUDIT_RECORDS.forEach(function (r) { prevSeqMap[r.seq] = true; });
@@ -545,13 +637,14 @@
         mapped.forEach(function (r) {
           if (!prevSeqMap[r.seq]) newSeqs.push(r.seq);
         });
-        var incomingTotal = typeof d.data.total_count === "number" ? d.data.total_count : mapped.length;
+        var incomingTotal = auditPageTotal(d.data);
         if (newSeqs.length === 0 && incomingTotal === auditLiveMeta.totalCount && AUDIT_RECORDS.length > 0) {
           syncLiveAuditKpis(d);
           return;
         }
       }
       var appendedSeqs = [];
+      var refreshed = fromPulse && !append ? mergeAuditRefresh(AUDIT_RECORDS, mapped) : null;
       if (append) {
         mapped.forEach(function (r) {
           if (!prevSeqMap[r.seq]) {
@@ -561,7 +654,7 @@
         });
       } else {
         var prevSelected = auditState.selectedSeq;
-        AUDIT_RECORDS = mapped;
+        AUDIT_RECORDS = refreshed || mapped;
         var deepLinkRaw = parseDeepLinkItem("audit", getUrlSelectedItem());
         var deepLinkSeq = deepLinkRaw ? Number(deepLinkRaw.replace(/^#/, "")) : NaN;
         if (pinnedDeepLinkAuditRecord && Number.isFinite(deepLinkSeq) && pinnedDeepLinkAuditRecord.seq === deepLinkSeq) {
@@ -594,32 +687,29 @@
       livePanelStatus.audit = "measured";
       stalePanels.audit = false;
       if (lastPulseAuditSeq > 0) lastSyncedSeqByPanel.audit = lastPulseAuditSeq;
-      auditLiveMeta.nextBeforeSeq = d.data.next_before_seq || null;
-      auditLiveMeta.hasMore = !!d.data.has_more;
+      if (!refreshed) {
+        var paging = auditPagePaging(d.data);
+        auditLiveMeta.nextBeforeSeq = paging.next;
+        auditLiveMeta.hasMore = paging.hasMore;
+      }
       if (!append) {
-        var kpiTotal = d.data.summary && d.data.summary.kpis && typeof d.data.summary.kpis.total === "number"
-          ? d.data.summary.kpis.total
-          : null;
-        auditLiveMeta.totalCount = typeof d.data.total_count === "number"
-          ? d.data.total_count
-          : (kpiTotal !== null ? kpiTotal : AUDIT_RECORDS.length);
-        var matchCnt = d.data.summary && typeof d.data.summary.matching_record_count === "number"
+        auditLiveMeta.totalCount = auditPageTotal(d.data);
+        auditLiveMeta.matchingCount = d.data.summary && typeof d.data.summary.matching_record_count === "number"
           ? d.data.summary.matching_record_count
           : auditLiveMeta.totalCount;
-        auditLiveMeta.matchingCount = matchCnt;
+        var pageIntegrity = d.audit_integrity || d.data.audit_integrity || {};
+        auditLiveMeta.integrityScope = auditIntegrityScope(pageIntegrity);
         syncLiveAuditKpis(d);
       }
-      syncLiveAuditAgentsDropdown();
+      syncLiveAuditAgentsDropdown(d.data.summary && d.data.summary.actors);
       var moreBar = document.getElementById("evAuditMoreBar");
       var moreInfo = document.getElementById("evAuditMoreInfo");
       var moreBtn = document.getElementById("evAuditLoadMore");
       if (moreBar && moreInfo && moreBtn) {
         moreBar.hidden = false;
-        var hasFilteredSubset = typeof auditLiveMeta.matchingCount === "number"
-          && auditLiveMeta.matchingCount < auditLiveMeta.totalCount;
-        moreInfo.textContent = hasFilteredSubset
-          ? ("실시간 운영 이력 · 현재 " + fmtNum(AUDIT_RECORDS.length) + " / 조건 일치 " + fmtNum(auditLiveMeta.matchingCount) + "건 (전체 " + fmtNum(auditLiveMeta.totalCount) + "건)")
-          : ("실시간 운영 이력 · 현재 " + fmtNum(AUDIT_RECORDS.length) + " / 전체 " + fmtNum(auditLiveMeta.totalCount) + "건");
+        moreInfo.textContent = "실시간 운영 이력 · "
+          + auditCountText(AUDIT_RECORDS.length, auditLiveMeta.matchingCount, auditLiveMeta.totalCount, fmtNum)
+          + (auditState.status ? " · 상태 조건은 불러온 기록에만 적용" : "");
         moreBtn.hidden = !auditLiveMeta.hasMore || !auditLiveMeta.nextBeforeSeq;
         moreBtn.disabled = !auditLiveMeta.hasMore || !auditLiveMeta.nextBeforeSeq;
       }
@@ -652,6 +742,23 @@
       }
       if (!append && !fromPulse) applyDeepLinkForPanel("audit");
     }
+
+    // <trace-list>
+    /* The incident list is bounded, so the count names the total when it is known. */
+    function traceCountText(listed, total, fmt) {
+      if (typeof total !== "number") return "최근 " + fmt(listed) + "개 사건";
+      return fmt(total) + "개 사건";
+    }
+    function traceListNote(listed, total, fmt) {
+      if (typeof total !== "number" || total <= listed) return "";
+      return "최근 " + fmt(listed) + "개만 표시 · 전체 " + fmt(total) + "개 (이전 사건은 추적 번호로 찾기)";
+    }
+    /* Many incidents share a name, so each entry ends with its last record time. */
+    function traceOptionLabel(item, timeText) {
+      var label = String(item.label || item.correlation_id || "");
+      return timeText ? label + " · " + timeText : label;
+    }
+    // </trace-list>
 
     function hydrateTraceFromLive(d, fromPulse) {
       if (!isEvidenceLiveMode()) return;
@@ -730,14 +837,20 @@
 
       if (sel) {
         var opts = avail.map(function (x) {
-          var rawLbl = x.label || x.correlation_id;
-          return { value: x.correlation_id, label: rawLbl };
+          return { value: x.correlation_id, label: traceOptionLabel(x, x.ended_at ? hzTimestamp(x.ended_at) : "") };
         });
         var hasCid = avail.some(function (x) { return x.correlation_id === cid; });
         if (cid && !hasCid) {
           opts.unshift({ value: cid, label: cid + " (직접 조회)" });
         }
         setSelectOptions(sel, opts, cid);
+        var listNote = traceListNote(avail.length, data.correlation_total, fmtNum);
+        if (listNote) {
+          var noteOpt = document.createElement("option");
+          noteOpt.disabled = true;
+          noteOpt.textContent = listNote;
+          sel.appendChild(noteOpt);
+        }
       }
 
       function formatTraceDurationKo(ms) {
@@ -962,14 +1075,18 @@
 
       window.__evLiveTraceCorrelations = avail.slice(0, 12);
       var cntEl = document.getElementById("evTraceStatCount");
-      if (cntEl) cntEl.textContent = fmtNum(avail.length) + "개 사건 (" + fmtNum(spans.length) + "단계)";
+      var spanTotal = typeof data.span_total === "number" ? data.span_total : spans.length;
+      var spanText = spanTotal > spans.length
+        ? ("앞 " + fmtNum(spans.length) + " / 전체 " + fmtNum(spanTotal) + "단계")
+        : (fmtNum(spans.length) + "단계");
+      if (cntEl) cntEl.textContent = traceCountText(avail.length, data.correlation_total, fmtNum) + " (" + spanText + ")";
       var bnSpan = mappedSpans.reduce(function (best, sp) {
         var curMs = typeof sp.durationMs === "number" ? sp.durationMs : 0;
         var bestMs = best && typeof best.durationMs === "number" ? best.durationMs : -1;
         return curMs > bestMs ? sp : best;
       }, null);
       var bnLabel = bnSpan ? (bnSpan.name + " (" + (typeof bnSpan.durationMs === "number" ? formatTraceDurationKo(bnSpan.durationMs) : (bnSpan.dur || "-")) + ")") : "단일 단계";
-      setPillDrawerAttrs("evTraceStatCount", "실시간 실행 추적 집계", "식별된 추적 사건|" + fmtNum(avail.length) + "개;현재 선택 사건|" + traceTargetDisplay + ";단계 수|" + fmtNum(spans.length) + "개", "사건 추적 번호|" + cid);
+      setPillDrawerAttrs("evTraceStatCount", "실시간 실행 추적 집계", "식별된 추적 사건|" + (typeof data.correlation_total === "number" ? fmtNum(data.correlation_total) + "개" : "미측정") + ";목록 표시|최근 " + fmtNum(avail.length) + "개;현재 선택 사건|" + traceTargetDisplay + ";단계 수|" + spanText, "사건 추적 번호|" + cid);
       setPillDrawerAttrs("evTraceStatDuration", "실시간 실행 추적 집계", "총 소요 시간|" + durLabel + ";단계 수|" + fmtNum(spans.length) + "개;최장 구간|" + bnLabel, "사건 추적 번호|" + cid);
       setPillDrawerAttrs("evTraceStatComplete", "실시간 실행 추적 집계", "무결성 상태|" + TRACES[cid].complete + ";권한 경계|조회 전용 (재실행 불가);대상|" + traceTargetDisplay, "사건 추적 번호|" + cid);
 
@@ -1167,7 +1284,7 @@
             );
 
         var humanizeHypText = function (rawText) {
-          var s = String(rawText || "");
+          var s = hzCausalConcepts(rawText);
           if (!s) return s;
           s = s.replace(/\(([a-z_]+)\s*(?:→|->)\s*([a-z_]+)\)/gi, function (_, a, b) {
             return "(" + hzMode(a) + " → " + hzMode(b) + ")";

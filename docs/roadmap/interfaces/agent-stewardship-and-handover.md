@@ -527,4 +527,4 @@ injected; `core/` holds neither a cloud SDK nor an HTTP client.
 ## 12. Out of scope (tracked separately)
 
 - Non-Azure identity providers (TBD per
-  [Implementation Focus](../../../.github/copilot-instructions.md#implementation-focus-must)).
+  [FDAI Core Principles](../../../.github/copilot-instructions.md#fdai-core-principles-must)).

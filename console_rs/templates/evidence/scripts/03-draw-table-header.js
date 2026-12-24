@@ -885,19 +885,48 @@
 
     function auditSeverityBucket(r) {
       if (!r) return "normal";
+      if (r.raw && r.raw.severity_bucket) return r.raw.severity_bucket;
       if (r.tone === "sec" || /긴급|높음|차단|실패/.test(String(r.risk || "") + " " + String(r.status || ""))) return "critical";
       if (r.tone === "human" || r.tone === "sre" || /승인|주의|보류|대기/.test(String(r.status || ""))) return "attention";
       return "normal";
     }
 
-    function filteredAuditRecords() {
+    // <audit-category>
+    /* "감시 전용" is a mode, so it selects by mode like the authority filter does. The other
+       categories split the log by what was recorded. */
+    function auditRowInCategory(r, cat) {
+      if (!cat || cat === "all") return true;
+      if (cat === "shadow") return r.mode === "감시 전용" || r.cat === "shadow";
+      if (cat === "observe") return r.cat !== "approval" && r.cat !== "action";
+      return r.cat === cat;
+    }
+    /* State text of the four recording phases. A record without authority to act never shows an
+       executed or independently observed step. */
+    function auditPhaseStates(rec) {
+      var order = ["intent", "dispatch", "observe", "close"];
+      var cur = order.indexOf(rec.recordedPhase);
+      var acted = rec.cat === "action" && rec.mode !== "감시 전용";
+      return order.map(function (id, i) {
+        if (i === cur) return { state: "current", text: "현재 단계" };
+        if (id === "dispatch" && !acted) {
+          return { state: "none", text: rec.mode === "감시 전용" ? "실행 안 함 (감시 전용)" : "실행 기록 없음" };
+        }
+        if (id === "observe" && !acted) return { state: "none", text: "해당 없음" };
+        if (id === "intent" && !acted && rec.cat !== "approval") return { state: "none", text: "해당 없음" };
+        return i < cur ? { state: "done", text: "완료됨" } : { state: "next", text: "" };
+      });
+    }
+    // </audit-category>
+
+    function filteredAuditRecords(source) {
       var q = auditState.q.trim().toLowerCase();
       var serverMatched = !!(auditLiveMeta && auditLiveMeta.serverQuery && auditLiveMeta.serverQuery === q);
       var serverAgentMatched = !!(auditLiveMeta && auditLiveMeta.serverAgent && auditLiveMeta.serverAgent === auditState.agent);
-      var rows = AUDIT_RECORDS.filter(function (r) {
-        if (auditState.cat !== "all" && r.cat !== auditState.cat) return false;
+      var serverSevMatched = !!(auditLiveMeta && auditLiveMeta.serverSev && auditLiveMeta.serverSev === auditState.sev);
+      var rows = (source || AUDIT_RECORDS).filter(function (r) {
+        if (!auditRowInCategory(r, auditState.cat)) return false;
         if (auditState.corr && r.corr !== auditState.corr) return false;
-        if (auditState.sev !== "all" && auditSeverityBucket(r) !== auditState.sev) return false;
+        if (auditState.sev !== "all" && !serverSevMatched && auditSeverityBucket(r) !== auditState.sev) return false;
         if (auditState.win !== "all" && !liveHydrationFlags.audit) {
           if (auditState.win === "24h" && r.window !== "24h") return false;
           if (auditState.win === "7d" && r.window === "30d") return false;
@@ -1042,6 +1071,8 @@
           hilLink.href = buildPanelItemUrl("hil-queue", rec.approvalId ? ("hil:" + rec.approvalId) : "");
         }
       }
+      var rcaBtn = document.getElementById("evAuditOpenRca");
+      if (rcaBtn) rcaBtn.hidden = !!window.fdaiIsPanelDisabled?.("rca");
       var incLink = document.getElementById("evAuditOpenIncident");
       if (incLink) {
         var showInc = !!rec.incidentNumber;
@@ -1051,8 +1082,7 @@
         }
       }
 
-      var phaseOrder = ["intent", "dispatch", "observe", "close"];
-      var curIdx = phaseOrder.indexOf(rec.recordedPhase);
+      var phaseStates = auditPhaseStates(rec);
       var phases = [
         { id: "intent", label: "① 의도 기록", hint: "계획·잠금" },
         { id: "dispatch", label: "② 실행", hint: "안전 전달" },
@@ -1062,10 +1092,10 @@
       document.getElementById("evAuditPhases").replaceChildren.apply(
         document.getElementById("evAuditPhases"),
         phases.map(function (p, i) {
-          var isCur = i === curIdx;
-          var isDone = i < curIdx;
+          var isCur = phaseStates[i].state === "current";
+          var isDone = phaseStates[i].state === "done";
           var cls = "aud-step" + (isCur ? " is-current" : isDone ? " is-done" : "");
-          var stText = isCur ? "현재 단계" : isDone ? "완료됨" : p.hint;
+          var stText = phaseStates[i].text || p.hint;
           return mk("li", {
             className: cls,
             "data-ut-title": p.label,
@@ -1107,6 +1137,7 @@
         var diffCodeWrap = mk("div", { className: "ev-code-host ev-diff-code-span" }, [
           createHighlightedCodeBlock(diffTextLines.join("\n"), "diff", {
             title: "변경 전 · 후 Diff 비교",
+            prose: true,
             maxHeight: "200px"
           })
         ]);
@@ -1384,16 +1415,16 @@
         } else if (liveBridgeState.integrityAlert) {
           setBadge(chainBadgeEl, "sec", "해시 체인 점검 필요");
         } else {
-          setBadge(chainBadgeEl, "live", "해시 체인 무결성 검증됨");
+          setBadge(chainBadgeEl, "live", "해시 체인 " + (isEvidenceLiveMode() && auditLiveMeta.integrityScope || "") + "무결성 검증됨");
         }
       }
       if (leadMetaEl) {
-        var totalAll = isEvidenceLiveMode() && auditLiveMeta.totalCount > 0 ? auditLiveMeta.totalCount : AUDIT_RECORDS.length;
+        var totalAll = isEvidenceLiveMode() ? auditLiveMeta.totalCount : AUDIT_RECORDS.length;
         var verClock = lastAuditVerifiedAt ? ("점검 " + (String(lastAuditVerifiedAt).includes(getActiveEvidenceTz()) ? lastAuditVerifiedAt : (lastAuditVerifiedAt + " (" + getActiveEvidenceTz() + ")")) + " · ") : "";
         var intTxt = liveBridgeState.integrity === "not-measured"
           ? "무결성 미측정"
-          : (liveBridgeState.integrityAlert ? "무결성 점검 필요" : "결손 0건");
-        leadMetaEl.textContent = verClock + "표시 " + fmtNum(list.length) + (foldedCount > 0 ? ("건 (반복 " + fmtNum(foldedCount) + "건 접힘)") : "") + " / 전체 " + fmtNum(totalAll) + "건 · " + intTxt;
+          : (liveBridgeState.integrityAlert ? "무결성 점검 필요" : ((isEvidenceLiveMode() && auditLiveMeta.integrityScope || "") + "결손 0건"));
+        leadMetaEl.textContent = verClock + "표시 " + fmtNum(list.length) + (foldedCount > 0 ? ("건 (반복 " + fmtNum(foldedCount) + "건 접힘)") : "") + " / 전체 " + (typeof totalAll === "number" ? fmtNum(totalAll) + "건" : "미측정") + " · " + intTxt;
       }
       if (list.length === 0) {
         var isLiveZero = AUDIT_RECORDS.length === 0 && isEvidenceLiveMode() && activeAuditFilterCount() === 0;

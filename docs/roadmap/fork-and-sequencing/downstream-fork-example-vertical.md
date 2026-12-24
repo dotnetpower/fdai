@@ -101,7 +101,7 @@ published" - autonomously where safe, with HIL where not.
 ## 2. Ontology (ObjectType + LinkType)
 
 Recipe reference:
-[seam-recipes 5.8a](downstream-fork-seam-recipes.md#58a-ontology-object-type--link-type-additions).
+[seam-recipes 5.8a](downstream-fork-seam-recipes.md#58a-ontology-objecttype--linktype-additions).
 
 **New ObjectTypes** under `fork/vocabulary/object-types/`:
 

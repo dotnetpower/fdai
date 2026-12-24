@@ -401,7 +401,7 @@
       var raw = String(rawItem || "").trim();
       if (!raw) return "";
       var prefixes = {
-        audit: ["audit:", "seq:"],
+        audit: ["audit:", "audit-seq-", "audit-", "seq:", "seq-"],
         trace: ["trace:", "corr:", "correlation:"],
         rca: ["rca:", "case:", "incident:"],
         "browser-evidence": ["artifact:", "browser:", "capture:", "be:"],
@@ -676,11 +676,19 @@
             : (isResourceRefValue
               ? ("/api/v1/evidence/audit?q=" + encodeURIComponent(shortResName) + "&limit=25")
               : ("/api/v1/evidence/audit?correlation_id=" + encodeURIComponent(value) + "&limit=1"));
-          liveFetchJson(singleUrl, "audit-deeplink").then(function (res) {
-            if (!isEvidenceLiveMode() || (res && res.aborted)) return;
-            var items = res && res.ok && res.data && res.data.measurement_state === "measured" && res.data.data && Array.isArray(res.data.data.items)
+          var auditItemsOf = function (res) {
+            return res && res.ok && res.data && res.data.measurement_state === "measured" && res.data.data && Array.isArray(res.data.data.items)
               ? res.data.data.items
               : [];
+          };
+          liveFetchJson(singleUrl, "audit-deeplink").then(function (res) {
+            /* A value that is no correlation number may be a plain resource name. */
+            if (isNumericSeq || isResourceRefValue || (res && res.aborted) || auditItemsOf(res).length > 0) return res;
+            isResourceRefValue = true;
+            return liveFetchJson("/api/v1/evidence/audit?q=" + encodeURIComponent(value) + "&limit=25", "audit-deeplink");
+          }).then(function (res) {
+            if (!isEvidenceLiveMode() || (res && res.aborted)) return;
+            var items = auditItemsOf(res);
             if (items.length === 0) {
               setPanelDeepLinkNotice("audit", {
                 tone: "human",
@@ -1026,15 +1034,7 @@
 
     function evidenceApiForPanel(panelId, corrId) {
       if (panelId === "audit") {
-        var params = ["limit=25"];
-        if (corrId || auditState.corr) params.push("correlation_id=" + encodeURIComponent(corrId || auditState.corr));
-        if (auditState.q && auditState.q.trim()) params.push("q=" + encodeURIComponent(auditState.q.trim()));
-        if (auditState.cat && auditState.cat !== "all") params.push("category=" + encodeURIComponent(auditState.cat));
-        if (auditState.agent && auditState.agent !== "all") params.push("agent=" + encodeURIComponent(auditState.agent));
-        var modeParam = auditModeParamValue(auditState.mode);
-        if (modeParam) params.push("mode=" + encodeURIComponent(modeParam));
-        if (auditState.win && auditState.win !== "all") params.push("window=" + encodeURIComponent(auditState.win));
-        return "/api/v1/evidence/audit?" + params.join("&");
+        return auditQueryUrl(auditState, auditModeParamValue(auditState.mode), { correlationId: corrId });
       }
       if (panelId === "trace") {
         var effectiveCid = corrId || parseDeepLinkItem("trace", getUrlSelectedItem());
@@ -1834,7 +1834,7 @@
             },
             text: "운영 이력에서 상세 확인"
           }),
-          mk("button", {
+          window.fdaiIsPanelDisabled?.("rca") ? null : mk("button", {
             type: "button",
             className: "cs-btn cs-btn-sm",
             "data-action-surface": "navigate",

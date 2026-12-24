@@ -1,7 +1,7 @@
 ---
 title: 위험 분류 (자동 실행 vs 사람 승인 vs 차단)
 translation_of: risk-classification.md
-translation_source_sha: 6a614de451e5bf6e0de8cac6a5f1c366b1072eae
+translation_source_sha: c6b560e6c725043934296322b9e8f449554056cb
 translation_revised: 2026-12-24
 ---
 
@@ -12,7 +12,7 @@ translation_revised: 2026-12-24
 모든 후보 액션의 기준선을 `auto`, `hil`, `deny` 중 하나로 분류합니다. 통합 RiskGate는
 6-axis 상한을 적용해 최종 결과를 `shadow`까지 낮출 수 있습니다. 이 문서는 **기준선
 분류 규칙**의 기준 원본이며, 규칙 형태, 초기 규칙 테이블, 담당 체계, 갱신 절차를 정의합니다.
-[security-and-identity-ko.md](../architecture/security-and-identity-ko.md#open-decisions)의 P0 열림
+[security-and-identity-ko.md](../architecture/security-and-identity-ko.md#열림-decisions)의 P0 열림
 결정 *"Risk-classification 정책 (auto vs HIL) and initial 정책 승인자"*를 해결합니다.
 
 > 고객 비종속: 아래의 모든 값(비용 임계값, 태그 키, 리소스 그룹 이름)은 업스트림
@@ -23,7 +23,7 @@ translation_revised: 2026-12-24
 - **런타임 경로**: `rule-catalog/risk-classification.yaml` - catalog-as-code, 규칙/할당/예외/
   오버라이드처럼 PR로 리뷰. 저장소 CODEOWNERS는 GitHub `fdai-owners` team을 지정합니다.
   `aw-approvers` 2인 정족수는 배포의 브랜치 보호 및 CI가 적용하는 거버넌스 계약입니다
-  ([user-rbac-and-identity-ko.md § 5.1](../interfaces/user-rbac-and-identity-ko.md#51-codeowners-single-approver-group-path-based-reviewer-count)).
+  ([user-rbac-and-identity-ko.md § 5.1](../interfaces/user-rbac-and-identity-ko.md#51-목표-codeowners-단일-승인자-그룹-경로-기반-리뷰어-카운트)).
 - **정책 소유자**: `aw-owners` Entra 보안 그룹입니다. 테이블이 자율성 전체를 통제하므로
   Owner 계층이 담당합니다.
 - **평가**: 처음 일치한 규칙을 적용합니다. 규칙은 가장 엄격한 `deny`부터 가장 관대한
@@ -108,7 +108,7 @@ revision도 바뀌지 않아야 합니다. 다른 모든 거부와 프로필 또
 
 리스크 게이트는 기존 온톨로지 신호로 모든 후보 액션의 **특성 벡터**를
 구성합니다
-([llm-strategy-ko.md § Rule-to-Decision 조회 파이프라인](../architecture/llm-strategy-ko.md#rule-to-decision-lookup-pipeline)).
+([llm-strategy-ko.md § Rule-to-Decision 조회 파이프라인](../architecture/llm-strategy-ko.md#rule-to-decision-조회-파이프라인)).
 새로운 데이터 수집은 도입되지 않습니다.
 
 | 차원 | 타입 | 소스 |
@@ -269,7 +269,7 @@ rules:
 - 데이터 평면 노출 없는 리소스의 NSG allow-any-source 규칙 제거.
 
 **모든 허용 목록 엔트리는 별도 승격된 할당** 이며 표준 shadow → 강제 적용 게이트를 통과합니다
-([architecture.instructions.md § Shadow → 강제 적용 승격](../../../.github/instructions/architecture.instructions.md#safety-invariants)).
+([architecture.instructions.md § Shadow → 강제 적용 승격](../../../.github/instructions/architecture.instructions.md#seven-autonomous-action-safeguards)).
 허용 목록은 우회 경로가 아니라, 명시적으로 선택한 경우에만 prod 기본 제한을 줄이는 방식입니다.
 
 ## 변경 프로세스
@@ -283,7 +283,7 @@ rules:
   있습니다. 안전성을 높이는 변경에는 Owner 승인이 필요하지 않습니다.
 - 모든 변경에서 테이블 버전을 올리고 카탈로그 버전에 기록하므로, 과거 액션을 분류한 위험
   결정도 재구성할 수 있습니다
-  ([llm-strategy-ko.md § 서명 조립](../architecture/llm-strategy-ko.md#signature-composition)).
+  ([llm-strategy-ko.md § 서명 조립](../architecture/llm-strategy-ko.md#서명-구성)).
 
 ### 커밋 게이트가 증명하는 것
 

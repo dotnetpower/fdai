@@ -13,7 +13,7 @@
         ? {
             ontology_resources_total: ctxData.counts.ontology_resources,
             ontology_links_total: ctxData.counts.ontology_links,
-            incidents_total: ctxData.counts.incident_projections ?? ctxData.counts.active_incidents,
+            open_incidents: ctxData.counts.active_incidents,
             hil_pending: ctxData.counts.hil_pending,
             audits_total: ctxData.counts.audit_log,
           }
@@ -85,7 +85,7 @@
         }
       };
       setKpi("inspKpiRes", counts ? (counts.resource_instances ?? counts.ontology_resources) : null, chatIsEn() ? "" : "개");
-      setKpi("inspKpiInc", counts ? (counts.active_incidents ?? counts.incident_projections) : null, chatIsEn() ? "" : "건");
+      setKpi("inspKpiInc", counts ? counts.active_incidents : null, chatIsEn() ? "" : "건");
       setKpi("inspKpiHil", counts ? counts.hil_pending : null, chatIsEn() ? "" : "건");
       const connNode = document.getElementById("inspKpiConn");
       if (connNode) {
@@ -745,6 +745,7 @@
       btn.title = rawFullTitle;
       btn.setAttribute("data-ut-tip", rawFullTitle);
       const titleSpan = el("span", "cd-session-title");
+      titleSpan.setAttribute("data-i18n-skip", "");
       titleSpan.title = rawFullTitle;
       titleSpan.setAttribute("data-ut-tip", rawFullTitle);
       if (state.searchQuery) applySafeHighlightToNode(titleSpan, titleText, state.searchQuery);
@@ -892,7 +893,7 @@
           appendDateGrouped(userItems, true);
         }
         if (refItems.length) {
-          frag.appendChild(el("div", "cd-session-group-label", "활성 인시던트 · 운영 참조"));
+          frag.appendChild(el("div", "cd-session-group-label", "최근 인시던트 · 운영 참조"));
           const maxVisible = state.showAllRefSessions ? refItems.length : 5;
           refItems.slice(0, maxVisible).forEach((s) => frag.appendChild(buildSessionRowNode(s, true)));
           if (refItems.length > 5) {
@@ -1157,14 +1158,14 @@
         const lastTurn = turns[turns.length - 1];
         if (lastTurn) {
           state.citesSignature = "";
-          renderInspectorEvidence(
-            {
-              citations: lastTurn.citations || [],
-              proposal_draft: lastTurn.proposal_draft || null,
-              elapsed_ms: lastTurn.elapsed_ms,
-            },
-            lastTurn.trajectory || [],
-          );
+          // The saved answer is now the current one: the trace receipt and links read it from here.
+          state.lastEvidence = {
+            citations: lastTurn.citations || [],
+            proposal_draft: lastTurn.proposal_draft || null,
+            elapsed_ms: lastTurn.elapsed_ms,
+          };
+          state.lastTrajectory = lastTurn.trajectory || [];
+          renderInspectorEvidence(state.lastEvidence, state.lastTrajectory);
         }
         const focusedTurn = scrollToTurnHashIfPresent();
         if (!focusedTurn) {

@@ -3,6 +3,23 @@
 #[allow(unused_imports)]
 use super::*;
 
+/// Marks which services this installation is expected to reach: those with a configured address and
+/// those that answered. The others were tried at the local default address only, so their silence
+/// is no sign of a fault. Returns the number of expected services.
+fn mark_expected_services(services: &mut [Value], address_configured: &[bool]) -> usize {
+    let mut expected_count = 0;
+    for (service, configured) in services.iter_mut().zip(address_configured) {
+        let measured = service.get("measurement_state").and_then(Value::as_str) == Some("measured");
+        let expected = *configured || measured;
+        expected_count += usize::from(expected);
+        if let Some(obj) = service.as_object_mut() {
+            obj.insert(String::from("address_configured"), json!(*configured));
+            obj.insert(String::from("expected"), json!(expected));
+        }
+    }
+    expected_count
+}
+
 pub(super) async fn api_settings_diagnostics(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -39,6 +56,17 @@ pub(super) async fn api_settings_diagnostics(
                     .unwrap_or_else(|| String::from(fallback))
             };
             let op_url = state_clone.operator_url.clone();
+            let configured = |primary: &str, alias: &str| {
+                [primary, alias].iter().any(|key| std::env::var(key).is_ok_and(|v| !v.trim().is_empty()))
+            };
+            let address_configured = [
+                true,
+                configured("FDAI_INGESTION_URL", "FDAI_DOCUMENT_INGESTION_API_URL"),
+                configured("FDAI_WORKER_URL", "FDAI_DOCUMENT_PROCESSING_WORKER_URL"),
+                configured("FDAI_EXECUTOR_URL", "FDAI_ISOLATED_EXECUTOR_URL"),
+                configured("FDAI_CORE_URL", "FDAI_CORE_CONTROL_PLANE_URL"),
+                configured("FDAI_KNOWLEDGE_URL", "FDAI_SYSTEM_KNOWLEDGE_SERVICE_URL"),
+            ];
             let ingestion_url = resolve_probe_url(
                 "FDAI_INGESTION_URL",
                 "FDAI_DOCUMENT_INGESTION_API_URL",
@@ -75,7 +103,8 @@ pub(super) async fn api_settings_diagnostics(
                 state_clone.upstream.get_json("/system/data-sources", auth_ref),
             );
 
-            let services = vec![s8010, s8011, s8012, s8013, s8014, s8016];
+            let mut services = vec![s8010, s8011, s8012, s8013, s8014, s8016];
+            let expected_count = mark_expected_services(&mut services, &address_configured);
             let healthy_count = services
                 .iter()
                 .filter(|s| s.get("status").and_then(Value::as_str) == Some("healthy"))
@@ -144,8 +173,8 @@ pub(super) async fn api_settings_diagnostics(
 
             let redacted_summary = json!({
                 "engine": "pure-rust-axum",
-                "python_processes": 0,
                 "services_total": services.len(),
+                "services_expected": expected_count,
                 "services_measured": measured_count,
                 "services_healthy": healthy_count,
                 "infra_state": infra.get("measurement_state").cloned().unwrap_or(json!("not-measured")),
@@ -161,10 +190,10 @@ pub(super) async fn api_settings_diagnostics(
                 "read_only": true,
                 "editable_switches": 0,
                 "dirty_bar": false,
-                "python_processes": 0,
                 "measurement_status": overall_state,
                 "measurement_state": overall_state,
                 "services_total": services.len(),
+                "services_expected": expected_count,
                 "services_measured": measured_count,
                 "services_healthy": healthy_count,
                 "services": services,
@@ -840,4 +869,21 @@ pub(super) async fn api_settings_memory_delete(
             "execution_authority": false
         }),
     )
+}
+
+#[cfg(test)]
+mod expected_service_tests {
+    use super::*;
+
+    #[test]
+    fn an_unconfigured_silent_service_is_not_counted_as_a_fault() {
+        let mut services = vec![
+            json!({ "service": "a", "measurement_state": "measured" }),
+            json!({ "service": "b", "measurement_state": "not-measured" }),
+            json!({ "service": "c", "measurement_state": "not-measured" }),
+        ];
+        assert_eq!(mark_expected_services(&mut services, &[false, true, false]), 2);
+        assert_eq!(services[1]["expected"], json!(true));
+        assert_eq!(services[2]["expected"], json!(false));
+    }
 }

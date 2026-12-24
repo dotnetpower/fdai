@@ -1164,6 +1164,35 @@
         }
       }
 
+      // <ov-time-buckets>
+      function ovBucketUnitText(seconds) {
+        const s = Number(seconds);
+        if (!(s > 0)) return "";
+        if (s % 86400 === 0) return `${s / 86400}일`;
+        if (s % 3600 === 0) return `${s / 3600}시간`;
+        if (s % 60 === 0) return `${s / 60}분`;
+        return `${s}초`;
+      }
+      /* Server labels are Korean time: "HH:MM:SS", "MM/DD HH:MM" or "MM/DD" by bucket width. Buckets
+         under an hour drop the date on the axis; the tooltip keeps the full label. */
+      function ovBucketAxisLabel(b) {
+        const label = String((b && b.label) || "");
+        const s = Number(b && b.bucket_seconds);
+        return s >= 60 && s < 3600 ? label.split(" ").pop() : label;
+      }
+      /* Audit records inside the selected window. The chart holds the newest 2,000 points, so a full
+         set only gives a lower bound. */
+      function ovWindowAuditText(points, meta, live, nowMs) {
+        if (!Array.isArray(points) || !meta || !(Number(meta.window_seconds) > 0)) return "미측정";
+        const end = live ? nowMs : Number(meta.window_end_epoch_ms);
+        if (!Number.isFinite(end)) return "미측정";
+        const start = end - Number(meta.window_seconds) * 1000;
+        const n = points.filter((p) => p && p.source_table === "audit_log"
+          && Number(p.recorded_epoch_ms) >= start && Number(p.recorded_epoch_ms) <= end).length;
+        return points.length >= 2000 ? `${n.toLocaleString()}건 이상` : `${n.toLocaleString()}건`;
+      }
+      // </ov-time-buckets>
+
       function updateDashboardChartSummary() {
         const sec = document.querySelector('.panel-view[data-panel-id="dashboard"]');
         if (!sec || !isLiveModeActive() || !liveDashData) return;
@@ -1172,7 +1201,6 @@
         const evCount = liveDashData.posture && typeof liveDashData.posture.event_count === "number" ? liveDashData.posture.event_count : null;
         const policyEsc = liveDashData.posture && typeof liveDashData.posture.policy_escape_count === "number" ? liveDashData.posture.policy_escape_count : 0;
         const byOut = (liveDashData.routing && liveDashData.routing.by_outcome) || {};
-        const scatterCnt = Array.isArray(liveDashData.scatter_points) ? liveDashData.scatter_points.length : 0;
         if (activeDashChartMode === "domain") {
           const doms = Array.isArray(liveDashData.domain_breakdown) ? liveDashData.domain_breakdown : [];
           const parts = doms.map((d) => `${String(d.label || d.key).split(" ")[0]} ${fmtNum(d.total)}건`);
@@ -1181,12 +1209,13 @@
           const bkts = Array.isArray(liveDashData.time_buckets) ? liveDashData.time_buckets : [];
           const bSum = bkts.reduce((acc, b) => acc + Number(b.total || 0), 0);
           chartSum.textContent = bkts.length
-            ? `누적 막대 (실측 · ${activeDashWindow} · ${bkts.length}개 구간): 합계 ${bSum.toLocaleString()}건`
+            ? `누적 막대 (실측 · ${activeDashWindow} · ${ovBucketUnitText(bkts[0].bucket_seconds)} 단위 ${bkts.length}개 구간 · ${bkts[0].label}부터, 한국 시각): 합계 ${bSum.toLocaleString()}건`
             : `누적 막대 (실측 · ${activeDashWindow}): 구간 데이터 없음`;
         } else {
           const evTxt = evCount !== null ? `${evCount.toLocaleString()}건` : "미측정";
           const modeNote = dashTimelineMode === "last-recorded" ? "마지막 기록 구간" : `실시간 ${activeDashWindow}`;
-          chartSum.textContent = `${modeNote} (로컬 시각): 누적 감사 ${evTxt} · 준수 ${fmtNum(byOut.auto)} · 승인 ${fmtNum(byOut.approval)} · 보류 ${fmtNum(byOut.deferred)} · 정책위반 ${policyEsc}`;
+          const winTxt = ovWindowAuditText(liveDashData.scatter_points, liveDashData.timeline_meta, dashTimelineMode !== "last-recorded", Date.now());
+          chartSum.textContent = `${modeNote} (로컬 시각): 이 구간 감사 기록 ${winTxt} · 전체 누계: 감사 ${evTxt} · 준수 ${fmtNum(byOut.auto)} · 승인 ${fmtNum(byOut.approval)} · 보류 ${fmtNum(byOut.deferred)} · 정책 이탈 ${policyEsc}`;
         }
       }
 
@@ -1197,13 +1226,11 @@
         const foot = document.getElementById("ovDashObsFooter");
         const meta = document.getElementById("ovDashObsCountMeta");
         const btn = document.getElementById("ovDashObsMoreBtn");
-        const tbody = document.querySelector("#tbl-dashboard tbody");
-        if (tbody) {
-          tbody.querySelectorAll("tr[data-obs-idx]").forEach((tr) => {
-            const idx = Number(tr.getAttribute("data-obs-idx") || "0");
-            tr.hidden = !dashObsExpanded && idx >= DASH_OBS_LIMIT;
-          });
-        }
+        const rows = Array.from(document.querySelectorAll("#tbl-dashboard tbody tr[data-obs-idx]"));
+        const query = String(document.querySelector('[data-table-search="tbl-dashboard"]')?.value || "").trim();
+        // While searching, the shell decides which rows match. Otherwise the first rows in the current
+        // order stay visible, so a sorted table shows the top of that order.
+        if (!query) rows.forEach((tr, pos) => { tr.hidden = !dashObsExpanded && pos >= DASH_OBS_LIMIT; });
         if (!foot) return;
         const n = Number(totalCount || 0);
         if (n <= DASH_OBS_LIMIT) {
@@ -1211,10 +1238,44 @@
           return;
         }
         foot.hidden = false;
+        if (btn) btn.hidden = Boolean(query);
+        if (query) {
+          if (meta) meta.textContent = `검색 결과 ${rows.filter((tr) => !tr.hidden).length} / ${n}건`;
+          return;
+        }
         const shown = dashObsExpanded ? n : Math.min(n, DASH_OBS_LIMIT);
         if (meta) meta.textContent = dashObsExpanded ? `전체 ${n}건 표시 중` : `상위 ${shown} / ${n}건 표시`;
         if (btn) btn.textContent = dashObsExpanded ? "접기 (상위 5건)" : `더보기 (+${n - DASH_OBS_LIMIT}건)`;
       }
+
+      function resyncDashObsRows() {
+        syncDashObsFooter(document.querySelectorAll("#tbl-dashboard tbody tr[data-obs-idx]").length);
+      }
+
+      /* A refresh rebuilds the rows in server order. Replay the shell's sort (it toggles direction, so
+         start from the opposite one) and its search filter, so headers and rows keep agreeing. */
+      function replayTableSort(tableId) {
+        const th = document.querySelector(`#${tableId} thead th[aria-sort]`);
+        const dir = th && th.getAttribute("aria-sort");
+        if (dir !== "ascending" && dir !== "descending") return;
+        th.setAttribute("aria-sort", dir === "ascending" ? "descending" : "ascending");
+        th.dispatchEvent(new Event("click"));
+      }
+
+      function restoreDashObsView() {
+        replayTableSort("tbl-dashboard");
+        const search = document.querySelector('[data-table-search="tbl-dashboard"]');
+        if (search && search.value.trim()) search.dispatchEvent(new Event("change"));
+        resyncDashObsRows();
+      }
+
+      // These run after the shell's own handlers on the same event.
+      ["click", "keydown"].forEach((type) => {
+        document.querySelector("#tbl-dashboard thead")?.addEventListener(type, () => window.requestAnimationFrame(resyncDashObsRows));
+      });
+      ["input", "change"].forEach((type) => {
+        document.querySelector('[data-table-search="tbl-dashboard"]')?.addEventListener(type, () => window.requestAnimationFrame(resyncDashObsRows));
+      });
 
       document.getElementById("ovDashObsMoreBtn")?.addEventListener("click", () => {
         dashObsExpanded = !dashObsExpanded;

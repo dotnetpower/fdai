@@ -238,7 +238,7 @@
       hideRevealedWebhookUrls();
       const views = document.querySelectorAll(".panel-view[data-panel-id]");
       if (!views.length) return "settings-general";
-      let target = SETTINGS_IDS.has(pid)
+      let target = SETTINGS_IDS.has(pid) && !window.fdaiIsPanelDisabled?.(pid)
         ? document.querySelector(`.panel-view[data-panel-id="${pid}"]`)
         : null;
       if (!target) {
@@ -451,7 +451,7 @@
       const nav = document.getElementById("slUnifiedNav");
       if (!nav) return;
       const q = (navFilterInput?.value || "").trim().toLowerCase();
-      const btns = Array.from(nav.querySelectorAll("[data-sl-nav]"));
+      const btns = Array.from(nav.querySelectorAll("[data-sl-nav]:not([data-edition-hidden])"));
       const visibleGroups = new Set();
       let visCount = 0;
       btns.forEach((btn) => {

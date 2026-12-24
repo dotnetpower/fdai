@@ -15,7 +15,7 @@ evaluation gates, and failed-query feedback loop.
 > **Safety boundary:** Rule discovery and policy evaluation are separate operations. OPA evaluates
 > only an exact active Rule against schema-valid, current evidence through the existing T0 path.
 >
-> **Implementation evidence:** The [ledger below](#implementation-status) records shipped
+> **Implementation evidence:** The [ledger below](../../roadmap-implementation/rules-and-detection/rule-semantic-retrieval.md#implementation-status) records shipped
 > manifests, held-out evaluation, strict promoted-surface loading, corpus-isolated indexes,
 > receipt-backed Operator projections, and the accountable build, validation, and activation pipeline.
 > Core registers `catalog.search_rules` only with a supplied semantic index and matching catalog,

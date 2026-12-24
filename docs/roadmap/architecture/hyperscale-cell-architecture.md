@@ -21,7 +21,7 @@ queries at hyperscale without breaking any safety invariant.
 > **Implementation focus:** Azure is the only implemented target. The design
 > stays behind the eight wire-level contracts in
 > [csp-neutrality.md](csp-neutrality.md) so nothing here forks `core/`
-> ([Implementation Focus](../../../.github/copilot-instructions.md#implementation-focus-must)).
+> ([FDAI Core Principles](../../../.github/copilot-instructions.md#fdai-core-principles-must)).
 
 > **Runtime:** Container Apps is the default runtime (min-cost day-zero and the
 > `standard` hyperscale profile). **AKS is deferred** - required only by the

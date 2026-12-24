@@ -1,7 +1,7 @@
 ---
 title: 채널과 알림(Channels and Notifications)
 translation_of: channels-and-notifications.md
-translation_source_sha: 047486b42ffdc6ebcf9e9ee8a7e58df856758930
+translation_source_sha: fdc0df6994132501c7830fce5ff1f31b67ca5ca1
 translation_revised: 2026-11-30
 ---
 
@@ -16,7 +16,7 @@ FDAI가 Teams, Slack, 이메일, 웹훅, 페이징 서비스, SMS, Direct Line �
 [tech-stack-ko.md](../architecture/tech-stack-ko.md)의 "notifier 인터페이스" 자리 표시자를 구체화하고
 [경보 라우팅 계약](../operations/operating-and-verification-ko.md#경보-라우팅)의 경보
 라우팅 조각들과
-[user-rbac-and-identity-ko.md](user-rbac-and-identity-ko.md#7-chatops-hil-flow)의 Teams-특이
+[user-rbac-and-identity-ko.md](user-rbac-and-identity-ko.md#7-chatops-사람-승인-흐름)의 Teams-특이
 흐름을 통합합니다.
 
 읽기 전용 콘솔의 신원 및 상호 작용 흐름은 이 문서 범위 밖이며, 아웃바운드 브라우저
@@ -73,7 +73,7 @@ Teams Workflows 웹훅 바인딩은
   선택하는 얇은 코어 모듈입니다. 벤더별 지식은 보유하지 않습니다.
 - **모든 어댑터의 승인 콜백은 `fdai-api`에 도달**하며, API는 액션 전에 사람의 Entra
   신원을 다시 검증합니다
-  ([user-rbac-and-identity-ko.md](user-rbac-and-identity-ko.md#102-api-token-validation)).
+  ([user-rbac-and-identity-ko.md](user-rbac-and-identity-ko.md#102-api-토큰-검증)).
   어댑터 자체는 결정 권한을 부여하지 않습니다. 채널 승인은 전권 개발 프로필의 확인이 될 수
   없습니다. FDAI Console 결정 경로만 토큰을 담지 않은 새 로그인 증명을 첨부할 수 있으며, HIL 결정
   페이로드가 이를 Core로 전달해 다시 검증합니다. Slack과 Teams 결정은 이 증명을 담지 않습니다.
@@ -119,7 +119,7 @@ Teams Workflows 웹훅 바인딩은
   검증합니다. [Operator 승인 콜백 wire 계약](operator-console-wire-contracts-ko.md#133-operator-api-승인-콜백-주-1)을 참조하세요.
 - **A3 쓰기 명령은 절대 라이브 카탈로그를 직접 변형하지 않음** - 콘솔과 같은 방식으로 초안
   PR을 생산
-  ([user-rbac-and-identity-ko.md](user-rbac-and-identity-ko.md#6-identity-flow-console--draft-pr--audit)
+  ([user-rbac-and-identity-ko.md](user-rbac-and-identity-ko.md#6-목표-아이덴티티-흐름-콘솔--초안-pr--감사)
   §6), invoker의 Entra OID를 PR trailer에 운반. PR은 이후 표준 정족수 + 자기승인 없음 규칙을
   따름.
 - **A2/A4 메시지는 절대 승인 버튼이나 실행 링크를 포함하지 않음.** 예약된 exemption 수명주기 점검은 만료 전 다이제스트를 이 라우터로 A2 알림 하나로 보내며, 정확한 exemption 개정에서 파생한 감사 id로 반복 전송을 막습니다([규칙 거버넌스](../rules-and-detection/rule-governance-ko.md#exemption)).

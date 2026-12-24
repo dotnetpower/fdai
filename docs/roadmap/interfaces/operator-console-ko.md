@@ -352,7 +352,7 @@ intent-graph 도구보다 정본 glossary를 먼저 사용합니다. 이 우선�
   `[UPSTREAM OUTPUT TRUNCATED]`로, vendor-limit clipping을 `[CHANNEL OUTPUT TRUNCATED]`로
   구분합니다.
   Full-workspace 표현, 작성기 배치, 이력 복원, 헤더 컨트롤 및 내부 화면 근거는
-  [점진적 대화](operator-console-progressive-conversations-ko.md#command-deck-workspace-lifecycle)에서 소유합니다. 전송된 이미지는 운영자 턴 안에 표시되며 검증된 이미지 첨부는 prompt-only semantic 도구 계획 수립과
+  [점진적 대화](operator-console-progressive-conversations-ko.md#command-deck-작업-영역-수명-주기)에서 소유합니다. 전송된 이미지는 운영자 턴 안에 표시되며 검증된 이미지 첨부는 prompt-only semantic 도구 계획 수립과
   주어가 생략된 LLM 사용량 구체화를 우회하여 현재 이미지를 vision 서술에 전달합니다. 최종 검증은 해당 해석을 screen-verified로 취급하지 않고 현재 `conversation-image` 참조가 있는 검증되지 않은 답변으로 보존합니다. 측정된 LLM 사용량을 명시한 요청은 결정론적 도구 요청으로 유지합니다. 브라우저 대화 기록 캐시에는 이미지 서술자만 유지하고 인증된 이력 읽기가
   principal 범위 대화 이미지 저장소에서 바이트를 부하합니다. 복원된 대화 기록에는 마지막 기록 시각과
   새 대화 작업을 표시합니다. 표 cell의 `<br>` 변형만 안전한 줄바꿈으로 바꾸고 다른 raw HTML은 텍스트로 유지합니다. 좁은 화면에서도 Markdown 표는 native 표 의미 규칙을 유지합니다.
@@ -436,7 +436,7 @@ focused 소유자 문서로 이동했습니다: [operator-console-runtime-model-
 
 ### 6. 세션 모델 + 기억
 
-[operator-console-runtime-model-ko.md#6-세션-모델--memory](operator-console-runtime-model-ko.md#6-세션-모델--memory) 참조.
+[operator-console-runtime-model-ko.md#6-세션-모델--memory](operator-console-runtime-model-ko.md#6-세션-모델--기억) 참조.
 ## 7. 안전 invariant (chat은 이를 약화시키지 않음)
 
 [coding-conventions.instructions.md § 안전성](../../../.github/instructions/coding-conventions.instructions.md#safety)
@@ -482,9 +482,9 @@ focused 소유자 문서로 이동했습니다: [operator-console-runtime-model-
   않습니다. 실제 session-scoped 권한 부여 저장소와 전달 통합이 추가되기 전에는 권한 상승이
   발생하지 않는 fail-safe 상태입니다. 향후 권한 부여도 `auto`를 절대 반환하거나 자기 요청 승인을
   허용하면 안 됩니다(safeguard 9 유지). 정확한 자격 의미는
-   [user-rbac-and-identity.md § 2](user-rbac-and-identity-ko.md#2-롤-모델-4-tier--break-glass)
+   [user-rbac-and-identity.md § 2](user-rbac-and-identity-ko.md#2-롤-모델-4티어--break-glass)
    에 정의되고 RiskGate 역할 축
-   ([execution-model.md § 2.5](../decisioning/execution-model-ko.md#25-axis-f---role-rbac))가 mirror.
+   ([execution-model.md § 2.5](../decisioning/execution-model-ko.md#25-축-f---역할-rbac))가 mirror.
 
 컴파일된 속성 답변은 검토된 Property 값만 보여 줍니다. 구조화된 값은 중첩된 비밀, 자격 증명, 연결,
 키 정보와 주소를 답변과 기술 상세 모두에서 가린 채로 유지합니다.

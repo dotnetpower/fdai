@@ -483,6 +483,8 @@
     let rulesLiveEnabledTotal = null;
     let rulesLiveDisabledTotal = null;
     let rulesLoadedRail = "rules-all";
+    let rulesRequestedQuery = "";
+    let rulesLoadedQuery = "";
     let rulesSourceMode = "sample";
     let rulesLiveStatusText = "";
 
@@ -767,7 +769,11 @@
       headerLi.appendChild(mkEl(
         "span",
         { className: "cell-muted" },
-        `위반 ${Number(sum.violated_count || 0)}건 · 준수 ${Number(sum.compliant_count || 0)}건 · 보류 ${Number(sum.abstained_count || 0)}건 · ${checkedTxt}`
+        [["위반", sum.violated_count], ["준수", sum.compliant_count], ["보류", sum.abstained_count]]
+          .filter(([, n]) => n !== undefined && n !== null)
+          .map(([label, n]) => `${label} ${Number(n)}건`)
+          .concat(checkedTxt)
+          .join(" · ")
       ));
       const scopeReason = String(obsEv.scope_reason_ko || "").trim();
       if (scopeReason) {
@@ -855,9 +861,22 @@
       return true;
     }
 
+    /* <fdai-inspector-rule> */
+    // The rule the detail pane shows, or "" while it shows a CVE, control or policy document.
+    let inspectorRuleId = "";
+    function setInspectorRule(id) {
+      inspectorRuleId = id || "";
+      ["inspRuleCopyJsonBtn", "inspRuleChecklistBtn"].forEach((btnId) => {
+        const btn = document.getElementById(btnId);
+        if (btn) btn.hidden = !inspectorRuleId;
+      });
+    }
+    /* </fdai-inspector-rule> */
+
     function renderInspectorRule(rule) {
       if (!rule) return;
       selectedRuleId = rule.id;
+      setInspectorRule(rule.id);
       const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
       const setRich = (id, text) => {
         const el = document.getElementById(id);
@@ -902,9 +921,10 @@
       }
       setRich("inspRuleSummary", rule.descriptionKo || rule.summary);
       const resKoLabel = hResourceType(rule.resLabel);
-      set("inspRuleObjType", rule.category || resKoLabel);
+      // The category is in the badge line above and the resource type in the next row.
+      set("inspRuleObjType", resKoLabel);
       const objTypeRow = document.getElementById("inspRuleObjTypeRow");
-      if (objTypeRow) objTypeRow.hidden = (rule.category || resKoLabel) === resKoLabel;
+      if (objTypeRow) objTypeRow.hidden = true;
       const resEl = document.getElementById("inspRuleResource");
       if (resEl) {
         clearEl(resEl);
@@ -940,6 +960,8 @@
       const benCard = document.getElementById("inspRuleBenefitCard");
       if (guideCard) guideCard.hidden = false;
       if (benCard) benCard.hidden = false;
+      const activationTitle = document.querySelector("#inspActivationBlock > .insp-title");
+      if (activationTitle) activationTitle.textContent = "5. 규칙 활성화 제어 (긴급·높음 필수 활성)";
       set("inspRuleGuidanceTitle", "2. 위반 사유 · 수정 방향 (Before → After)");
       set("inspRuleCurrentStateLabel", "현재 상태 (위반 조건 · 운영 평가)");
       set("inspRuleRecommendedLabel", "권장 설정 (목표 구성 · 교정 템플릿)");
@@ -1107,6 +1129,7 @@
     }
 
     function renderInspectorControl(fwKey, ctrl) {
+      setInspectorRule("");
       const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
       const isEn = isGovEnglishLocale();
       const dispTitle = isEn ? (ctrl.titleEn || ctrl.title || ctrl.id) : (ctrl.titleKo || ctrl.title || ctrl.id);
@@ -1129,6 +1152,8 @@
       }
       set("inspRuleSummary", dispGuidance);
       set("inspRuleObjType", "프레임워크 통제 기준 · " + fwKey.replace("fw-", "").toUpperCase());
+      const ctrlTypeRow = document.getElementById("inspRuleObjTypeRow");
+      if (ctrlTypeRow) ctrlTypeRow.hidden = false;
       const cveDet = ctrl.cveDetail || null;
       const obsMatched = Array.isArray(ctrl.observationEvidence?.matched_resources)
         ? ctrl.observationEvidence.matched_resources
@@ -1168,7 +1193,9 @@
             : `${cvssTxt} · ${slaTxt}`
         );
       } else {
-        set("inspRuleBeforeAfter", isEn ? `${ctrl.citing.length} linked rules` : "인용 규칙 " + ctrl.citing.length + "건 연계");
+        set("inspRuleBeforeAfter", ctrl.citing.length
+          ? (isEn ? `Check the ${ctrl.citing.length} linked rules below` : `아래 연결된 탐지 규칙 ${ctrl.citing.length}건 확인`)
+          : (isEn ? "See the official document for the fix" : "공식 문서에서 조치 방법 확인"));
       }
       const srcRow = document.getElementById("inspRuleSourceRow");
       const srcLink = document.getElementById("inspRuleSourceLink");
@@ -1213,12 +1240,13 @@
         evalPropsEl.hidden = true;
       }
 
-      set("inspCodeTitle", "4. 권장 조치 및 기준 평가 방식");
-      renderGovCodeHost("inspRuleCondition", `control_id: ${ctrl.id}\ndomain: ${dispDomain}\ncoverage: ${ctrl.cov}\nassessment: ${ctrl.status}\nrecommended_action: "${dispGuidance}"`, "yaml", "권장 조치 및 기준 평가 방식");
+      set("inspCodeTitle", "3. 권장 조치 및 기준 평가 방식");
+      renderGovCodeHost("inspRuleCondition", `control_id: ${ctrl.id}\ndomain: ${dispDomain}\ncoverage: ${ctrl.cov}\nassessment: ${ctrl.status}\nrecommended_action: "${dispGuidance}"`, "yaml", "권장 조치 및 기준 평가 방식", undefined, { prose: true });
 
       const actBlock = document.getElementById("inspActivationBlock");
       if (actBlock) actBlock.hidden = true;
 
+      let citeSection = 4;
       const ivCard = document.getElementById("inspAssessmentInterviewCard");
       if (ivCard) {
         const ivReq = ctrl.interviewRequest || null;
@@ -1227,6 +1255,9 @@
           : (Array.isArray(ivReq?.choices) ? ivReq.choices : []);
         const showInterview = Boolean((ctrl.isCsaAssessment || ivReq || ctrl.interview) && effectiveChoices.length);
         ivCard.hidden = !showInterview;
+        citeSection = showInterview ? 5 : 4;
+        const ivTitle = ivCard.querySelector(".insp-title");
+        if (ivTitle) ivTitle.textContent = "4. 운영자 · 에이전트 인터뷰 수집 (미식별 정보)";
         if (showInterview) {
           const ivBadge = document.getElementById("inspInterviewStatusBadge");
           const ivGuide = document.getElementById("inspInterviewGuide");
@@ -1388,7 +1419,7 @@
         }
       }
 
-      set("inspCiteTitle", "6. 연결된 탐지 규칙 · 에이전트 관측 리소스");
+      set("inspCiteTitle", `${citeSection}. 연결된 탐지 규칙 · 에이전트 관측 리소스`);
       const citeEl = document.getElementById("inspRuleCitations");
       if (citeEl) {
         clearEl(citeEl);
@@ -1397,7 +1428,7 @@
             citeEl.appendChild(mkEl("button", { type: "button", className: "gov-chip-btn", "data-jump-rule": String(rid) }, String(rid)));
           });
         } else {
-          citeEl.appendChild(mkEl("span", { className: "cell-muted", style: "font-size:12.5px" }, "자동 매핑된 탐지 규칙 없음 (수동 검토 항목)"));
+          citeEl.appendChild(mkEl("span", { className: "cell-muted", style: "font-size:12.5px" }, govControlLinkNote(ctrl)));
         }
       }
       const findEl = document.getElementById("inspRuleFindings");
@@ -1423,6 +1454,8 @@
       const mode = document.getElementById("govRuleMode")?.value || "all";
       const actState = document.getElementById("govRuleActState")?.value || "all";
 
+      // The server already applied these filters over the full list, on more fields than a row holds.
+      const servedFiltered = rulesSourceMode === "live" && rulesLoadedQuery === buildLiveRulesQuery().toString();
       const filtered = RULES.filter((r) => {
         if (rulesSourceMode !== "live" || rulesLoadedRail !== activeRail) {
           if (activeRail === "rules-active" && !r.enabled) return false;
@@ -1445,6 +1478,7 @@
             return false;
           }
         }
+        if (servedFiltered) return true;
         if (cat !== "all" && r.category !== cat) return false;
         if (sev !== "all" && r.severity !== sev) return false;
         if (src !== "all" && r.source !== src) return false;
@@ -1506,7 +1540,7 @@
       if (copyJsonBtn && !copyJsonBtn.dataset.govJsonWired) {
         copyJsonBtn.dataset.govJsonWired = "1";
         copyJsonBtn.addEventListener("click", () => {
-          const curRule = RULES.find((r) => r.id === selectedRuleId) || RULES[0] || null;
+          const curRule = RULES.find((r) => r.id === inspectorRuleId) || null;
           if (!curRule) return;
           govCopyJsonSafe({
             rule_id: curRule.id,
@@ -1526,7 +1560,7 @@
       if (ruleChkBtn && !ruleChkBtn.dataset.govChkWired) {
         ruleChkBtn.dataset.govChkWired = "1";
         ruleChkBtn.addEventListener("click", () => {
-          const curRule = RULES.find((r) => r.id === selectedRuleId) || RULES[0] || null;
+          const curRule = RULES.find((r) => r.id === inspectorRuleId) || null;
           if (!curRule) return;
           govAddChecklistItem(
             `[규칙 점검] ${curRule.id} · ${curRule.titleKo || curRule.title}`,
@@ -1596,7 +1630,7 @@
       const subShieldRailCount = rulesSourceMode === "live"
         ? (rulesLiveSubShield != null ? rulesLiveSubShield : filtered.length)
         : filtered.length;
-      const lockedFloorCnt = rulesLiveLockedMandatory != null ? rulesLiveLockedMandatory : 44;
+      const lockedFloorCnt = rulesLiveLockedMandatory != null ? rulesLiveLockedMandatory : (rulesSourceMode === "live" ? null : 44);
       const rulesAllLabel = actState === "mandatory"
         ? `필수 잠금 (${Number(scopeTotalDisplay).toLocaleString("ko-KR")}건)`
         : actState === "optional|enabled"
@@ -1619,7 +1653,7 @@
         "rules-security": rulesSourceMode === "live" && rulesLiveTotal == null
           ? "탐지 규칙 카탈로그 · 보안 규칙 (미측정)"
           : `탐지 규칙 카탈로그 · 보안 규칙 (${Number(securityRailCount).toLocaleString("ko-KR")}건)`,
-        "rules-subscription-shield": `탐지 규칙 카탈로그 · 구독 보안 가드 (${Number(subShieldRailCount).toLocaleString("ko-KR")}건 · 절대 잠금 ${Number(lockedFloorCnt).toLocaleString("ko-KR")}종)`
+        "rules-subscription-shield": `탐지 규칙 카탈로그 · 구독 보안 가드 (${Number(subShieldRailCount).toLocaleString("ko-KR")}건 · 절대 잠금 ${lockedFloorCnt == null ? "수 미측정" : `${Number(lockedFloorCnt).toLocaleString("ko-KR")}종`})`
       };
       const titleEl = document.getElementById("govRulesCenterTitle");
       if (titleEl && titleMap[activeRail]) titleEl.textContent = titleMap[activeRail];
@@ -1632,27 +1666,55 @@
         }
       }
 
+      {
+        const chips = [];
+        const qVal = (document.getElementById("govRuleSearch")?.value || "").trim();
+        const cVal = document.getElementById("govRuleCat")?.value || "all";
+        const sVal = document.getElementById("govRuleSev")?.value || "all";
+        const rVal = document.getElementById("govRuleSrc")?.value || "all";
+        const mVal = document.getElementById("govRuleMode")?.value || "all";
+        const aVal = document.getElementById("govRuleActState")?.value || "all";
+        const triggerRefetchOrRender = () => {
+          syncRulesFacetUrl();
+          if (isGovernanceLiveMode() && typeof fetchLiveRulesPage === "function") {
+            fetchLiveRulesPage({ reset: true });
+          } else {
+            renderRulesTable();
+          }
+        };
+        if (qVal) chips.push({ label: `검색: ${qVal}`, onRemove: () => { const el = document.getElementById("govRuleSearch"); if (el) el.value = ""; triggerRefetchOrRender(); } });
+        if (cVal !== "all") chips.push({ label: `분류: ${cVal}`, onRemove: () => { const el = document.getElementById("govRuleCat"); if (el) el.value = "all"; triggerRefetchOrRender(); } });
+        if (sVal !== "all") chips.push({ label: `심각도: ${sVal}`, onRemove: () => { const el = document.getElementById("govRuleSev"); if (el) el.value = "all"; triggerRefetchOrRender(); } });
+        if (rVal !== "all") chips.push({ label: `출처: ${rVal}`, onRemove: () => { const el = document.getElementById("govRuleSrc"); if (el) el.value = "all"; triggerRefetchOrRender(); } });
+        if (mVal !== "all") chips.push({ label: `모드: ${mVal}`, onRemove: () => { const el = document.getElementById("govRuleMode"); if (el) el.value = "all"; triggerRefetchOrRender(); } });
+        if (aVal !== "all") {
+          const actLabelMap = {
+            enabled: "활성화됨 (ON 전체)",
+            disabled: "비활성화됨 (OFF)",
+            mandatory: "필수 잠금 (긴급·높음)",
+            "optional|enabled": "선택 활성 (보통·낮음 ON)",
+            optional: "선택 제어 가능 (보통·낮음 전체)",
+            locked_constitutional_floor: "절대 잠금 (예외 불가)"
+          };
+          chips.push({ label: `활성: ${actLabelMap[aVal] || aVal}`, onRemove: () => { const el = document.getElementById("govRuleActState"); if (el) el.value = "all"; triggerRefetchOrRender(); } });
+        }
+        renderActiveFilterBar("govRuleActiveFilters", chips, () => document.getElementById("govRuleReset")?.click());
+      }
+
       if (!filtered.length) {
         clearEl(tbody);
         const tr = mkEl("tr");
-        const isUnloaded = rulesSourceMode === "live" && !RULES.length;
+        const isUnloaded = rulesSourceMode === "live" && !RULES.length && (rulesLiveTotal == null || !hasActiveRuleFilters);
         const msg = isUnloaded
           ? (rulesLiveStatusText || "수집된 운영 규칙이 없습니다.")
           : "검색 · 필터 조건에 일치하는 탐지 규칙이 없습니다.";
         const resetRules = isUnloaded ? null : () => {
-          const si = document.getElementById("govRuleSearch"); if (si) si.value = "";
-          ["govRuleCat", "govRuleSev", "govRuleSrc", "govRuleMode", "govRuleActState"].forEach((id) => {
-            const el = document.getElementById(id); if (el) el.value = "all";
-          });
-          if (window.FdaiUrlState && activeGovernancePanelId() === "rules") {
-            window.FdaiUrlState.set({ q: null, cat: null, sev: null, src: null, mode: null });
-          }
+          document.getElementById("govRuleReset")?.click();
           window.fdaiAnnounce?.("규칙 검색 필터가 초기화되었습니다.");
-          renderRulesTable();
         };
         tr.appendChild(mkFilterEmptyTd(7, msg, resetRules, "필터 초기화"));
         tbody.appendChild(tr);
-        if (isUnloaded) {
+        if (!RULES.length) {
           clearRuleInspector("선택된 규칙 없음", msg);
         }
         return;
@@ -1769,41 +1831,6 @@
         frag.appendChild(tr);
       });
       tbody.appendChild(frag);
-      {
-        const chips = [];
-        const qVal = (document.getElementById("govRuleSearch")?.value || "").trim();
-        const cVal = document.getElementById("govRuleCat")?.value || "all";
-        const sVal = document.getElementById("govRuleSev")?.value || "all";
-        const rVal = document.getElementById("govRuleSrc")?.value || "all";
-        const mVal = document.getElementById("govRuleMode")?.value || "all";
-        const aVal = document.getElementById("govRuleActState")?.value || "all";
-        const triggerRefetchOrRender = () => {
-          syncRulesFacetUrl();
-          if (isGovernanceLiveMode() && typeof fetchLiveRulesPage === "function") {
-            fetchLiveRulesPage({ reset: true });
-          } else {
-            renderRulesTable();
-          }
-        };
-        if (qVal) chips.push({ label: `검색: ${qVal}`, onRemove: () => { const el = document.getElementById("govRuleSearch"); if (el) el.value = ""; triggerRefetchOrRender(); } });
-        if (cVal !== "all") chips.push({ label: `분류: ${cVal}`, onRemove: () => { const el = document.getElementById("govRuleCat"); if (el) el.value = "all"; triggerRefetchOrRender(); } });
-        if (sVal !== "all") chips.push({ label: `심각도: ${sVal}`, onRemove: () => { const el = document.getElementById("govRuleSev"); if (el) el.value = "all"; triggerRefetchOrRender(); } });
-        if (rVal !== "all") chips.push({ label: `출처: ${rVal}`, onRemove: () => { const el = document.getElementById("govRuleSrc"); if (el) el.value = "all"; triggerRefetchOrRender(); } });
-        if (mVal !== "all") chips.push({ label: `모드: ${mVal}`, onRemove: () => { const el = document.getElementById("govRuleMode"); if (el) el.value = "all"; triggerRefetchOrRender(); } });
-        if (aVal !== "all") {
-          const actLabelMap = {
-            enabled: "활성화됨 (ON 전체)",
-            disabled: "비활성화됨 (OFF)",
-            mandatory: "필수 잠금 (긴급·높음)",
-            "optional|enabled": "선택 활성 (보통·낮음 ON)",
-            optional: "선택 제어 가능 (보통·낮음 전체)",
-            locked_constitutional_floor: "절대 잠금 (예외 불가)"
-          };
-          chips.push({ label: `활성: ${actLabelMap[aVal] || aVal}`, onRemove: () => { const el = document.getElementById("govRuleActState"); if (el) el.value = "all"; triggerRefetchOrRender(); } });
-        }
-        renderActiveFilterBar("govRuleActiveFilters", chips, () => document.getElementById("govRuleReset")?.click());
-      }
-
       const currentRule = filtered.find((r) => r.id === selectedRuleId) || filtered[0];
       renderInspectorRule(currentRule);
     }

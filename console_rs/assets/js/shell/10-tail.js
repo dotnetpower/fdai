@@ -1093,7 +1093,6 @@
       '[data-resource-autocomplete="1"]',
       // Overview
       "#ovResSearch",
-      '[data-table-search="tbl-dashboard"]',
       '[data-table-search="tbl-cost-eff"]',
       "#ovOutcomeRuleSearch",
       // Operations (search + direct resource target inputs)

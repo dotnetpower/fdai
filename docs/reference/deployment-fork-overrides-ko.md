@@ -18,7 +18,7 @@ translation_revised: 2026-09-07
 - 포크 구독을 가리키는 `AZURE_TENANT_ID` 및 `AZURE_SUBSCRIPTION_ID` 환경 값을 제공합니다.
   업스트림 저장소는 해당 값을 저장하지 않습니다.
 - 포크 소유 `CrossCheckModel` 구현을 조립 루트에 바인딩하여 추가 LLM 프로바이더를 등록합니다.
-  [혼합 모델 계열 전략](../roadmap/architecture/llm-strategy-ko.md#mixed-model-family-strategies)에
+  [혼합 모델 계열 전략](../roadmap/architecture/llm-strategy-ko.md#mixed-model-계열-전략)에
   설명된 `azure-foundry`, `external` 또는 `hil-only` 전략을 사용합니다.
 
 ## 관련 문서

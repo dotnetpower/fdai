@@ -1,7 +1,7 @@
 ---
 title: Operator Console - Narrator, DI Seams, and Session Model
 translation_of: operator-console-runtime-model.md
-translation_source_sha: 88cfaefa3fd5aa923f0407fe90fcf75f1a2b7c3d
+translation_source_sha: 238a871d5fb31035ceb20b2938d3bbddc360ef01
 translation_revised: 2026-11-30
 ---
 
@@ -425,7 +425,7 @@ class ConversationSession:
   의 임베딩 벡터. 감사 항목은 도구 호출과 서술기가 반환한
   *요약*을 포함; 모델의 내부 체인은 지속되지 않음.
 - 채널 경계에서 redact 된 시크릿. Redactor는 채널 어댑터에 살음
-  ([channels-and-notifications.md § 8 - 민감정보 제거](channels-and-notifications-ko.md#8-redaction)과 동일 정책).
+  ([channels-and-notifications.md § 1 - 민감정보 제거](channels-and-notifications-ko.md#1-설계-원칙)과 동일 정책).
 
 ### 6.4 Working 맥락 조립 (턴 수 제한 없음)
 

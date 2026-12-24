@@ -1,6 +1,6 @@
 ---
 translation_of: rule-semantic-retrieval.md
-translation_source_sha: 177077d79fdeecc8cf6e7f4a2d63e60a240f1376
+translation_source_sha: e3f934514103e5b55b302f474535801be6f87090
 translation_revised: 2026-11-30
 ---
 # Rule 의미 검색
@@ -16,7 +16,7 @@ translation_revised: 2026-11-30
 > **안전 경계:** Rule 발견과 정책 평가는 별개의 작업입니다. OPA는 기존 T0 경로를 통해
 > 스키마에 맞고 현재 상태인 근거를 사용하는 정확한 활성 Rule만 평가합니다.
 >
-> **구현 근거:** [아래 원장](#구현-상태)은 제공되는 매니페스트, 평가 전용 자료를 사용한 검증,
+> **구현 근거:** [아래 원장](../../roadmap-implementation/rules-and-detection/rule-semantic-retrieval.md#implementation-status)은 제공되는 매니페스트, 평가 전용 자료를 사용한 검증,
 > 엄격한 승격 표면 로딩, 코퍼스별로 격리된 인덱스, 증적 기반 Operator 변환 결과와
 > 책임 담당이 정해진 빌드, 검증, 활성화 파이프라인을 기록합니다.
 > Core는 의미 인덱스가 제공되고 카탈로그, 스키마, 온톨로지, 임베딩 식별자가 일치할 때만

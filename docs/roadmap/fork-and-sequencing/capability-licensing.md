@@ -450,7 +450,7 @@ The enforceable part is therefore the distribution channel, not the binary:
 |----------------|------|
 | Delivery status and remaining work | [Implementation ledger](../../roadmap-implementation/fork-and-sequencing/capability-licensing.md) |
 | What a fork may edit and what it must inject | [downstream-fork-guide.md](downstream-fork-guide.md) |
-| Capability bundles, extensions, and their trust checks | [project-structure.md](../architecture/project-structure.md#capability-bundles) |
+| Capability bundles, extensions, and their trust checks | [project-structure-dependency-injection.md](../architecture/project-structure-dependency-injection.md#capability-bundles) |
 | Secret handling and network boundaries | [security-and-identity.md](../architecture/security-and-identity.md) |
 | Delivering an image and kit into a closed network | [disconnected-deployment.md](../deployment/disconnected-deployment.md) |
 | How a deployment selects Trial or full entitlement | [source-deployment.md](../deployment/source-deployment.md) |

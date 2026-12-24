@@ -12,7 +12,7 @@ and resumable work while the roadmap owner remains focused on normative design.
 > consumer are implemented. The runtime supplies the repository checklist and evidence provider when
 > a complete posture and report-publisher pair activates the shadow workflow. Concrete production
 > providers and a governed runtime receipt remain open. See
-> [Implementation status](../../roadmap/operations/operational-readiness.md#implementation-status) for the evidence and remaining integration work.
+> [Implementation status](#implementation-status) for the evidence and remaining integration work.
 
 The repository implements the deterministic review, injected application service, and optional
 runtime consumer. A complete posture and report-publisher pair activates the shadow workflow; the

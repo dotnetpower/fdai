@@ -64,7 +64,7 @@ invariants, not visualization hints.
 | `overrides` | Override → Rule (M:1) | - | the override targets this rule (see [rule-governance.md](../rules-and-detection/rule-governance.md#overrides)) |
 | `causes` / `prevents` | Rule → Outcome (M:M, causal) | - | causal metadata that T2 may reason over (rare) |
 | `precedes` / `follows` | Finding → Finding (M:M, temporal) | - | correlation of related findings on one incident |
-| `contains` | Resource -> Resource (1:M, parent -> child) | ✓ | ownership / scope containment: subscription -> resource-group -> resource, VNet -> subnet, cluster -> node-pool. Recursive traversal follows the stored parent-to-child direction. Populated by the [inventory adapter](csp-neutrality.md#5-inventory-contract--resource-graph). |
+| `contains` | Resource -> Resource (1:M, parent -> child) | ✓ | ownership / scope containment: subscription -> resource-group -> resource, VNet -> subnet, cluster -> node-pool. Recursive traversal follows the stored parent-to-child direction. Populated by the [inventory adapter](csp-neutrality.md#5-inventory-contract---resource-graph). |
 | `attached_to` | Resource → Resource (M:1) | - | lifetime-bound attachment: NIC→VM, disk→VM, private-endpoint→target. Removing the parent breaks the child. |
 | `depends_on` | Resource → Resource (M:M) | - | logical reference required for correct operation: ContainerApp→Key-Vault / ACR / Postgres, managed-identity→app. Broken edges degrade the dependent, not the target. |
 | `peered_with` | Resource ↔ Resource (M:M, symmetric) | - | network peer represented by two independently supported directed records; one record never implies its reverse. |
@@ -79,7 +79,7 @@ The Resource→Resource links (`contains`, `attached_to`, `depends_on`, `peered_
 instead of the three-value enum in [risk-classification.md](../decisioning/risk-classification.md), and
 what let T2 be prompted with a **depth-2 neighborhood subgraph** around the target
 resource - grounded, cited context instead of a bare resource id. Their authoritative
-source is the [inventory contract](csp-neutrality.md#5-inventory-contract--resource-graph);
+source is the [inventory contract](csp-neutrality.md#5-inventory-contract---resource-graph);
 `core/` never queries a cloud SDK for them. New link kinds MUST be added to
 `shared/contracts/ontology/link-type.json` before an adapter can emit them - an
 unrecognized link, like an unrecognized `ResourceType`, opens an issue rather than
@@ -253,7 +253,7 @@ ActionType whose interface set does not cover the safety-invariant requirements 
 | `DataPlaneMutating` | Touches user data. **HIL by default** regardless of blast radius. |
 | `IdempotentByKey` | Safe to retry with the same idempotency key; the executor's dedup uses this key. |
 | `RateLimited` | Must respect a bucket cap (per-resource, per-tier, or global); overflow degrades to HIL. |
-| `RequiresInventoryFresh` | MUST NOT fire if the target Resource's inventory record is stale beyond `freshness_ttl`. Prevents acting on ghost resources - the inventory contract ([csp-neutrality.md § 5](csp-neutrality.md#5-inventory-contract--resource-graph)) supplies the freshness cursor. |
+| `RequiresInventoryFresh` | MUST NOT fire if the target Resource's inventory record is stale beyond `freshness_ttl`. Prevents acting on ghost resources - the inventory contract ([csp-neutrality.md § 5](csp-neutrality.md#5-inventory-contract---resource-graph)) supplies the freshness cursor. |
 | `GraphTraversalRequired` | Blast-radius calculation depends on Resource → Resource links (`contains` / `attached_to` / `depends_on`). If the graph is unavailable, the ActionType abstains. |
 | `CrossResource` | Mutation touches multiple Resources; the executor acquires N per-resource locks in a deterministic order to stay deadlock-free. |
 | `AsymmetricRollback` | Rollback path is not the exact inverse (e.g. PITR may lose Δ-data). Forces auto → HIL demotion; auto is never selected regardless of other dimensions. |

@@ -262,7 +262,7 @@ Cardinality, causal direction, temporal 정렬, allowed 엔드포인트 combinat
 
 `predicts_breach_of`와 `learned_as`는 의도적으로 빠져 있습니다. 두 엔드포인트 ObjectType은 이제 모두
 제공되지만 어느 쌍도 생산할 수 없으므로,
-[보류된 관계](../rules-and-detection/operational-learning-ontology-ko.md#보류된-관계)에 각 차단 사유와
+[폐기된 관계 계획](../rules-and-detection/operational-learning-ontology-ko.md#폐기된-관계-계획)에 각 차단 사유와
 복원 조건을 기록합니다.
 
 ## 신원과 시간
@@ -683,7 +683,7 @@ O0 이후 첫 코드 구획은 semantic-spine 선언, 링크 제약, 조회 고�
 |-------------|-----------|
 | 구현 상태 및 남은 작업 | [구현 원장](../../roadmap-implementation/architecture/operating-ontology.md) |
 | 선언 종류, operational 관점, 상태 및 맥락 경계 | [운영 온톨로지 메타모델](operating-ontology-metamodel-ko.md) |
-| 현재 리소스, 룰, 신호, 발견 사항 기반 | [LLM strategy](llm-strategy-ko.md#ontology-foundation) |
+| 현재 리소스, 룰, 신호, 발견 사항 기반 | [LLM strategy](llm-strategy-ko.md#온톨로지-기반) |
 | 런타임 온톨로지 저장소 | [Rule 조회 온톨로지 저장소](rule-lookup-ontology-storage-ko.md) |
 | 액션 안전성 계약 | [액션 온톨로지](../decisioning/action-ontology-ko.md) |
 | 에이전트 역할 및 중재 | [에이전트 pantheon](../agents/agent-pantheon-ko.md) |

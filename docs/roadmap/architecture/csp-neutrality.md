@@ -4,7 +4,7 @@ title: CSP-Neutrality Contracts
 # CSP-Neutrality Contracts
 
 Names the concrete **contracts** that keep the core CSP-neutral even though
-[Azure is the only implemented target](../../../.github/copilot-instructions.md#implementation-focus-must).
+[Azure is the only implemented target](../../../.github/copilot-instructions.md#fdai-core-principles-must).
 The contracts are wire-level (protocols, artifacts, token formats) so that a future non-Azure
 adapter is **additive configuration**, not a core rewrite.
 
@@ -25,7 +25,7 @@ Postgres asyncpg, Key Vault HTTP, OIDC token exchange, inventory-graph queries, 
 three telemetry-ingestion queries in § 6-8 are all I/O-bound). Sync is reserved for CPU /
 startup-only seams - `SchemaRegistry`, `ContractValidator`, `ConfigProvider` - so they do
 not block the event loop. See
-[project-structure.md § Injectable Seams](project-structure.md#injectable-seams) for the
+[project-structure-dependency-injection.md § Injectable Seams](project-structure-dependency-injection.md#injectable-seams) for the
 canonical seam list.
 
 Eight contracts govern the CSP-touching surface (five wire-level foundations plus three
@@ -43,7 +43,7 @@ telemetry-ingestion seams added per [scope-expansion.md § 3.2](../fork-and-sequ
 | 8 | **Trace ingestion** | `TraceQueryProvider.query(TraceQuery) -> AsyncIterator[Span]` (`trace_id`, `service`, `operation`, `min_duration`) | Application Insights - upstream ships `NoopTraceQueryProvider` |
 
 Every one of the eight MUST NOT leak provider specifics into `core/`. See
-[Anti-Patterns](#anti-patterns) for the concrete violations to reject.
+[Anti-Patterns](#anti-patterns-concise) for the concrete violations to reject.
 
 ## 1. Event Bus Contract - Kafka Wire Protocol
 
@@ -202,7 +202,7 @@ CSP secret backend to the container's environment.
 **Rules (MUST):**
 
 - The core reads secrets **only** through the injected `SecretProvider` interface in
-  `shared/providers/` ([project-structure.md](project-structure.md#injectable-seams)); no
+  `shared/providers/` ([project-structure-dependency-injection.md](project-structure-dependency-injection.md#injectable-seams)); no
   `SecretClient` from any vendor SDK appears in `core/`.
 - **Secret names follow a stable schema** (upper-snake env var names) across all providers so
   the app is provider-blind.
@@ -339,7 +339,7 @@ use the same view-classification rules so local and deployed consoles keep the s
 
 | CSP / substrate | Inventory source | Delta source | Wire |
 |---|---|---|---|
-| Azure | **Azure Resource Graph** (Kusto over ARM) | Activity Log resource changes through the [event-bus](#1-event-bus-contract--kafka-wire-protocol), normalized by Huginn and projected as an ordered overlay | HTTPS + `Authorization: Bearer <OIDC>` |
+| Azure | **Azure Resource Graph** (Kusto over ARM) | Activity Log resource changes through the [event-bus](#1-event-bus-contract---kafka-wire-protocol), normalized by Huginn and projected as an ordered overlay | HTTPS + `Authorization: Bearer <OIDC>` |
 | AWS *(TBD)* | AWS Config + Resource Explorer | Config configuration-item stream forwarded to Kafka | HTTPS + SigV4 |
 | GCP *(TBD)* | Cloud Asset Inventory | Asset feed forwarded to Kafka | HTTPS + Google IAM |
 | Any K8s | `apiserver` list-watch through a resource-model translator | `watch` stream forwarded to Kafka | HTTPS + service-account token |
@@ -347,7 +347,7 @@ use the same view-classification rules so local and deployed consoles keep the s
 **Rules (MUST):**
 
 - The core reads inventory only through the injected `Inventory` interface in
-  `shared/providers/` ([project-structure.md § Injectable Seams](project-structure.md#injectable-seams)).
+  `shared/providers/` ([project-structure-dependency-injection.md § Injectable Seams](project-structure-dependency-injection.md#injectable-seams)).
   No `ResourceManagementClient`, `ArmClient`, `boto3.client("config")`,
   `google.cloud.asset` - no cloud-inventory SDK appears in `core/`.
 - Records are **CSP-neutral** at the wire: `Resource.type` is the canonical `resource_type`
@@ -470,7 +470,7 @@ hint on a best-effort basis. Upstream ships `NoopMetricProvider` (empty result) 
   the event loop, matching § 1 / § 3 / § 4 / § 5).
 - Empty result IS a valid answer (no samples in the window ≠ error).
 - The caller MUST NOT auto-remediate on a partial result; abstain and route to HIL
-  per [architecture.instructions.md § Safety Invariants](../../../.github/instructions/architecture.instructions.md#safety-invariants).
+  per [architecture.instructions.md § Seven Autonomous-Action Safeguards](../../../.github/instructions/architecture.instructions.md#seven-autonomous-action-safeguards).
 
 ## 7. Log Query Contract - Structured Log Records
 
@@ -540,11 +540,11 @@ Adding another CSP is a **fork-level configuration exercise**, not a core change
 2. Point `bootstrap.servers`, `SecretProvider`, `RuntimeAdapter`, `WorkloadIdentity`,
   `Inventory`, `MetricProvider`, `LogQueryProvider`, and `TraceQueryProvider` at the new CSP.
 3. Render the same OCI image + Knative-compatible manifest into the target runtime.
-4. Ship in **shadow mode** ([architecture.instructions.md](../../../.github/instructions/architecture.instructions.md#safety-invariants))
+4. Ship in **shadow mode** ([architecture.instructions.md](../../../.github/instructions/architecture.instructions.md#seven-autonomous-action-safeguards))
    until parity with the Azure implementation is measured.
 
 **Non-Azure targets remain TBD**
-([Implementation Focus](../../../.github/copilot-instructions.md#implementation-focus-must));
+([FDAI Core Principles](../../../.github/copilot-instructions.md#fdai-core-principles-must));
 the contract exists so a future adapter is additive.
 
 ## Anti-Patterns (concise)
@@ -567,4 +567,4 @@ the contract exists so a future adapter is additive.
 | The concrete stack that realizes these contracts | [tech-stack.md](tech-stack.md) |
 | The Azure resource inventory rendered from the contracts | [deploy-and-onboard.md#azure-resource-inventory-minimum-set](../deployment/deploy-and-onboard.md#azure-resource-inventory-minimum-set) |
 | The identity model and secret handling in depth | [security-and-identity.md](security-and-identity.md) |
-| The DI seams that expose each contract to the composition root | [project-structure.md#injectable-seams](project-structure.md#injectable-seams) |
+| The DI seams that expose each contract to the composition root | [project-structure-dependency-injection.md#injectable-seams](project-structure-dependency-injection.md#injectable-seams) |

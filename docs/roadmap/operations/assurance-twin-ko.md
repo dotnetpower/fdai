@@ -1,7 +1,7 @@
 ---
 title: 어슈어런스 트윈 (질의가능하고 선제적이며 검증가능한 리뷰)
 translation_of: assurance-twin.md
-translation_source_sha: 3000e82fe6a16782b82c98768dcbe1125dfac33a
+translation_source_sha: 08b26ad6e271518ebfb34e93c7a82857b339f488
 translation_revised: 2026-11-04
 ---
 # 어슈어런스 트윈 (질의가능하고 선제적이며 검증가능한 리뷰)
@@ -284,7 +284,7 @@ challenger 예측을 동결하고, 이후 `DynamicRuntimeCoordinator`로 저장�
 
 2026-10-17의 집중 회귀 검사에서는 합성 사례의 다음 예측 오차가 10에서 0으로 줄었습니다.
 baseline 오차는 10이었고, 검토 가드는 유지됐으며, 실행과 승격은 모두 0건이었습니다.
-검증 이력은 [영문 구현 기록](assurance-twin.md#implementation-history)에 남깁니다.
+검증 이력은 [영문 구현 기록](../../roadmap-implementation/operations/assurance-twin.md#implementation-history)에 남깁니다.
 구성된 스칼라 시뮬레이션은 요청과 모든 모델 I/O에 하나의 협력적 전체 기한을 적용합니다.
 시작 시 같은 리비전의 전체 모델 본문을 대조하고, 갱신된 challenger의 구성 원본을 보관된
 불변 seed와 결속합니다. 출처 장애로 계보 검증을 건너뛸 수 없으며 근거가 없는 기존 계보는

@@ -1,7 +1,7 @@
 ---
 title: 규칙 거버넌스(Rule Governance)
 translation_of: rule-governance.md
-translation_source_sha: 4a64538460ecc40966c713942224f3da39fe3ce8
+translation_source_sha: 9d90b0deb289392f3b05d9e7911927327460ecc5
 translation_revised: 2026-11-09
 ---
 
@@ -125,7 +125,7 @@ Azure Policy는 *정의* 를 *할당* 과 *예외* 에서 분리. FDAI가 이를
 - **스코프 우선순위**: 중첩된 스코프가 같은 규칙을 바인드할 때, 파라미터는 **가장 구체적인
   스코프가 승리** ; 충돌하는 *effects* 는 **가장 엄격한 효과가 승리**
   (`deny` > `remediate` > `audit` > `disabled`), 진짜 동점은 HIL로 escalate -
-  [phase-1-rule-catalog-t0-ko.md](../phases/phase-1-rule-catalog-t0-ko.md#deduplication-conflict-and-precedence)
+  [phase-1-rule-catalog-t0-ko.md](../phases/phase-1-rule-catalog-t0-ko.md#중복제거-충돌-우선순위)
   의 결정론 순서와 일관.
 - **같은 룰+범위의 충돌 할당** 은 같은 strictest-effect-wins 규칙으로 해결; 지는 할당은
   감사 트레일에 기록되어 해결이 리뷰 가능하며, time-boxed exemption이 엄격한 결과를 완화하는
@@ -196,7 +196,7 @@ Rule 신원이나 의미를 변경할 수 없습니다.
 - 커스텀 규칙은 같은 스키마 사용, `source: custom` + shipped 전체 `provenance`
   (`source_url`, 변경할 수 없는 참조/해시, license/redistribution, 수집 시간, 선택적 mapper).
 - 커스텀과 built-in 규칙이 겹칠 때의 **우선순위** 는
-  [phase-1-rule-catalog-t0-ko.md](../phases/phase-1-rule-catalog-t0-ko.md#deduplication-conflict-and-precedence)
+  [phase-1-rule-catalog-t0-ko.md](../phases/phase-1-rule-catalog-t0-ko.md#중복제거-충돌-우선순위)
   의 결정론 순서 (심각도, 출처 priority, ties → HIL) 따름. 커스텀 소스는 명시적
   `priority_rank` 을 부여받아 오버라이드가 의도적·감사 가능, 우발 아님. 커스텀은 built-in을
   자동으로 능가하지 **않음** : built-in `deny` 를 *약화* 시킬 커스텀 규칙은 CI에서 플래그되고
@@ -309,7 +309,7 @@ Exemption은 Azure Policy exemption처럼 스코프의 할당을 waive:
   [security-and-identity-ko.md](../architecture/security-and-identity-ko.md) 의 승인≠실행 경계 미러링.
 - **Shadow는 계속 실행**: 재정의는 스코프의 *실행* 을 비활성화, 감지 아님. 평가기는 규칙이
   플래그했을 것을 계속 기록하고 그 발견 사항을
-  [rule-catalog-collection-ko.md](rule-catalog-collection-ko.md#autonomous-rule-discovery) 의
+  [rule-catalog-collection-ko.md](rule-catalog-collection-ko.md#자율-규칙-발견자율-rule-발견) 의
   자율 발견 루프에 공급.
 - **Audit-first**: 모든 재정의 생성/수정/제거 이벤트는 추가 전용 감사 엔트리(행위자,
   사유, 대상 룰, 범위, 모드). 재정의는 기저 발견 사항의 감사 기록을 절대 억제하지 않음
@@ -320,7 +320,7 @@ Exemption은 Azure Policy exemption처럼 스코프의 할당을 waive:
 - 재정의는 자신이 커버하는 스코프에서 할당의 효과보다 승리. 규칙이 승격 승인에서
   `effect: deny` 를 갖지만 resource-group `R` 의 재정의가 `mode: disabled` 를 설정하면
   규칙은 `R` 에서 inert이고 다른 곳에서 강제 적용.
-- 재정의 스코프 밖에서는 [범위](#스코프scope) 의 표준 스코프 우선순위가 변경 없이 적용
+- 재정의 스코프 밖에서는 [범위](#스코프범위) 의 표준 스코프 우선순위가 변경 없이 적용
   (most-specific 범위 wins, strictest 효과 wins, ties → HIL).
 - 재정의는 **stack 되지 않음**: (룰, 범위) 쌍마다 최대 하나의 활성 재정의. 같은 쌍의
   두 번째 재정의는 첫 번째를 대체, 생성과 대체 이벤트 모두 감사.
@@ -328,7 +328,7 @@ Exemption은 Azure Policy exemption처럼 스코프의 할당을 waive:
 ### 피드백 루프
 
 - 재정의는 발견 루프에 입력
-  ([rule-catalog-collection-ko.md](rule-catalog-collection-ko.md#override-feedback)). 규칙이
+  ([rule-catalog-autonomous-discovery-ko.md](rule-catalog-autonomous-discovery-ko.md#재정의-피드백)). 규칙이
   스코프에 걸쳐 반복되거나 수명이 긴 재정의를 누적하면 루프는 **개정 번호** (규칙 좁힘)
   또는 **retirement** (규칙이 체계적 poor fit) 제안; 어느 제안이든 카탈로그에 진입 전 quality
   게이트 통과 필요.
@@ -426,7 +426,7 @@ A1 채널 라우팅)은 `aw-approvers`의 **정족수 2**를 요구합니다.
 거버넌스 행위이며 `aw-approvers` 와 `aw-owners` 에 대한 Conditional 접근을 통해 강제되는
 MFA / phishing-resistant, 액션-바인딩 승인 필요
 ([security-and-identity-ko.md](../architecture/security-and-identity-ko.md),
-[user-rbac-and-identity-ko.md#conditional-access](../interfaces/user-rbac-and-identity-ko.md#43-conditional-access)).
+[user-rbac-and-identity-ko.md#conditional-access](../interfaces/user-rbac-and-identity-ko.md#43-conditional-접근)).
 
 **Risk-classification 테이블** ([risk-classification-ko.md](../decisioning/risk-classification-ko.md)) 은
 각 매칭을 어떻게 라우팅(`auto` / `hil` / `deny`) 할지 결정하는 형제 거버넌스 아티팩트. 규칙과

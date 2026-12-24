@@ -33,6 +33,11 @@
       overflow: hidden;
     }
 
+    /* The three panes fill the window; the shared reading width would leave a blank strip. */
+    body[data-domain="chat"] .main-canvas .panel-view.cd-workspace-panel:not([hidden]) {
+      max-width: none;
+    }
+
     .cd-workspace-panel {
       flex: 1 1 auto;
       display: flex !important;

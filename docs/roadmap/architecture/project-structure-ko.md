@@ -1144,7 +1144,7 @@ risk-gate를 호출합니다. 리포트는 정확한 소유권 이전 신원을 
   생산자와 Huginn은 동일한 유한 바이트 크기, 깊이, 객체 키 수, 목록 길이 및 문자열 길이
   상한을 검증합니다. 따라서 완전한 속성은 잘리지 않고 이벤트 버스를 통과하며, 크기 상한을
   넘는 관찰은 브로커가 수락하기 전에 실패합니다. 조회된 공급자 변경 피드도 `validate_inventory_change_event`로 같은 상한을 적용합니다. 이들 타입의 런타임 인스턴스 저장은
-  [llm-strategy-ko.md § 온톨로지 Storage 배치](llm-strategy-ko.md#ontology-storage-layout)
+  [llm-strategy-ko.md § 온톨로지 Storage 배치](llm-strategy-ko.md#온톨로지-저장-레이아웃)
   에서 다룹니다.
 - `crates/core/fdai-domain-core/src/tiers/t0_deterministic` (deterministic-engine)과
   `crates/core/fdai-domain-core/src/risk_gate`의 테스트는 안전 코어입니다. >= 90% 커버리지 게이트를

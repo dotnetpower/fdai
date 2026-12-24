@@ -790,7 +790,8 @@
           const resp = await window.fdaiV1Live.fetchJson(`/api/v1/governance/rules?limit=200${fwQ}&search=${encodeURIComponent(search)}`);
           const curSel = selGetItem();
           if (seq !== governanceSelectionSeq || epoch !== governanceDataEpoch || pid !== activeGovernancePanelId() || (curSel && curSel !== itemId) || !isGovernanceLiveMode()) return;
-          if (resp && resp.ok && resp.data?.measurement_state === "measured" && resp.data?.data) {
+          const found = resp?.data?.data?.rules || resp?.data?.data?.items || [];
+          if (resp && resp.ok && resp.data?.measurement_state === "measured" && found.length) {
             hydrateLiveRulesFromApi(resp.data.data);
             rule = findRuleByDeepLink(itemId);
           }
@@ -798,6 +799,11 @@
             const detailResp = await window.fdaiV1Live.fetchJson(`/api/v1/governance/rules/${encodeURIComponent(search)}`);
             const curSel2 = selGetItem();
             if (seq !== governanceSelectionSeq || epoch !== governanceDataEpoch || pid !== activeGovernancePanelId() || (curSel2 && curSel2 !== itemId) || !isGovernanceLiveMode()) return;
+            const finding = detailResp?.ok && !detailResp.data?.data?.rule ? detailResp.data?.data?.uncatalogued_finding : null;
+            if (finding?.rule_id) {
+              showUncataloguedFinding(finding, { pid, itemId, allowAutoOpen });
+              return;
+            }
             const dObj = detailResp?.ok ? (detailResp.data?.data?.rule || detailResp.data?.data) : null;
             if (dObj && (dObj.rule_id || dObj.id)) {
               const synth = {
@@ -815,7 +821,7 @@
                 lockedMandatory: Boolean(dObj.locked_mandatory),
                 activationPolicy: String(dObj.activation_policy || ""),
                 summary: String(dObj.summary_ko || dObj.description_ko || dObj.description || ""),
-                findings24h: Number(dObj.findings_24h || 0),
+                findings24h: govRuleViolations(dObj, null),
                 observationEvidence: dObj.observation_evidence || null,
                 interviewRequest: dObj.interview_request || null
               };
@@ -827,6 +833,7 @@
           }
         }
         if (rule) {
+          setGovPanelInlineNotice("rules", "clear");
           const input = document.getElementById("govRuleSearch");
           const q = (input?.value || "").trim().toLowerCase();
           const text = [rule.id, rule.title, rule.resLabel, rule.category, rule.source].join(" ").toLowerCase();
@@ -868,7 +875,14 @@
             window.fdaiOpenInlineInspector(insp, row || null, { source: "deeplink" });
           }
         } else {
-          setGovPanelInlineNotice("rules", "degraded", "Rule deep link has no unique match", "Use a canonical rule ID or a unique catalog name.");
+          setGovPanelInlineNotice(
+            "rules",
+            "notfound",
+            isGovEnglishLocale() ? "No rule or finding matches this link" : "이 링크에 맞는 규칙이나 탐지 결과가 없습니다",
+            isGovEnglishLocale()
+              ? `${itemId} is not in the catalog and has no stored finding. The full rule list is shown.`
+              : `${itemId}은(는) 규칙 카탈로그에도, 저장된 탐지 결과에도 없습니다. 전체 규칙 목록을 표시합니다.`
+          );
         }
         return;
       }
@@ -1433,11 +1447,14 @@
       govPanelProbeSeq.set(panelId, reqSeq);
       const panel = document.querySelector(`.panel-view[data-panel-id="${panelId}"]`);
       let url = PANEL_API_MAP[panelId];
+      let rulesProbeQuery = "";
       if (panelId === "rules") {
         const qParam = window.FdaiUrlState ? window.FdaiUrlState.getParam("q", "") : "";
-        url = qParam
-          ? `/api/v1/governance/rules?limit=${RULES_PAGE_SIZE}&offset=0&view=summary&search=${encodeURIComponent(qParam)}`
-          : `/api/v1/governance/rules?limit=${RULES_PAGE_SIZE}&offset=0&view=summary`;
+        // The filters on screen apply here too, so a refresh keeps the filtered list.
+        const rulesQs = buildLiveRulesQuery(qParam ? { search: qParam } : {});
+        rulesProbeQuery = rulesQs.toString();
+        rulesQs.set("offset", "0");
+        url = `/api/v1/governance/rules?${rulesQs.toString()}`;
       } else if (panelId === "architecture") {
         const urlScope = window.FdaiUrlState ? window.FdaiUrlState.getParam("scope", "") : "";
         const scopeParam = urlScope || (archCurrentScope && archCurrentScope !== "all" ? archCurrentScope : "all");
@@ -1512,8 +1529,9 @@
           setGovPanelInlineNotice(panelId, "clear");
           const payload = effectivePayload;
           if (panelId === "rules") {
+            rulesLoadedQuery = rulesProbeQuery;
             hydrateLiveRulesFromApi(payload);
-            if (typeof activeRail === "string" && activeRail === "overview" && typeof window.__loadAndRenderGovRulesOverview === "function") {
+            if (typeof activeRail === "string" && activeRail === "rules-overview" && typeof window.__loadAndRenderGovRulesOverview === "function") {
               window.__loadAndRenderGovRulesOverview(false);
             }
           }

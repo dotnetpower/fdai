@@ -1,7 +1,7 @@
 ---
 title: 규칙 카탈로그 수집(Rule Catalog Collection)
 translation_of: rule-catalog-collection.md
-translation_source_sha: 73dac309ae9c2d5d7111f1c1cc93c0b1b8d88b06
+translation_source_sha: 035c774c767d3b690aae0b9e3cb86a9b2fa9c82f
 translation_revised: 2026-11-30
 ---
 
@@ -74,14 +74,14 @@ null 참조 21개를 프레임워크 메타데이터와 구분하여 모두 기�
 | FinOps / 비용 | Advisor 비용 권고, 비용-이상 휴리스틱, FOCUS-정렬 tagging/예산 컨트롤 | JSON / authored | REST API, authored |
 | DR / 복원력 | resiliency-review checklist, 백업/replication 컨트롤, chaos-experiment 템플릿 | JSON / YAML / docs | REST API, git clone, docs repo |
 | Detection / signals | 이상 베이스라인과 임계, 예보 대상, 상관관계 키(observability-and-detection의 감지기에 공급) | authored / JSON | authored |
-| AWS / GCP (TBD) | AWS Well-Architected / 구성 managed 룰, GCP Recommender / Policy Controller | JSON | REST API, git - **연기**, 비-Azure 대상은 TBD ([Always-On 룰](../../../.github/copilot-instructions.md#always-on-rules-must) 참조) |
+| AWS / GCP (TBD) | AWS Well-Architected / 구성 managed 룰, GCP Recommender / Policy Controller | JSON | REST API, git - **연기**, 비-Azure 대상은 TBD ([FDAI 핵심 원칙](../../../.github/copilot-instructions.md#fdai-core-principles-must) 참조) |
 
 FinOps와 DR/복원력 행은 컨트롤 플레인이 복원력, 변경 안전성, 비용 거버넌스에
 걸쳐 있기 때문에 존재;
 security/구성만 커버하는 소스 테이블은 세 버티컬 중 둘을 미수집 상태로 남김. Detection/signals
 행은 [observability-and-detection-ko.md](observability-and-detection-ko.md) (이상, 예보,
 상관관계, RCA) 가 소비하는 베이스라인, 임계, 상관관계 키를 공급. 컨트롤을 규제 프레임워크
-(NIST/PCI/ISO) 에 매핑하는 것은 연기 - [열림 Decisions](#open-decisions) 참조.
+(NIST/PCI/ISO) 에 매핑하는 것은 연기 - [열림 Decisions](#열림-decisions) 참조.
 
 ### MCSB 컨트롤 및 구현 커버리지
 
@@ -167,7 +167,7 @@ MCSB v1과 v2는 독립 버전으로 유지되며, v1 매핑을 v2 커버리지�
   영향으로만 유지하고, KEV는 대신 우선순위와 조치 기한을 높입니다.
   [코드 보안 점검 결과](../operations/code-security-findings-ko.md#심각도-모델)를 참조하세요.
 - **위협 매핑**: MITRE ATT&CK technique id와 D3FEND 컨트롤 id는 컴플라이언스/위협 crosswalk
-  ([열림 Decisions](#open-decisions) 참조) 를 통해 매핑 태그로 규칙에 부착, 절대 실행 가능한
+  ([열림 Decisions](#열림-decisions) 참조) 를 통해 매핑 태그로 규칙에 부착, 절대 실행 가능한
   `check_logic` 이 아님.
 - **표준 라이선스는 소스마다 다름**: 일부는 public-domain 및 재배포 가능(예: NIST SP 800-53),
   다른 것은 텍스트가 라이선스됐기 때문에 **reference-only** (예: CIS, ISO 27001, PCI-DSS).
@@ -312,7 +312,7 @@ source manifest ─► fetch ─► verify ─► parse ─► map to schema ─
   실패(실패 시 차단) - 부분 랜딩이 아니라.
 - **dedupe**: `id` 로 접기, 동일한 authored 로직에 대해 `provenance` 병합. 이것은 **수집 시점**
   dedup; 서로 다른 규칙 간 **평가 시점** 충돌/우선순위는
-  [phase-1-rule-catalog-t0-ko.md](../phases/phase-1-rule-catalog-t0-ko.md#deduplication-conflict-and-precedence)
+  [phase-1-rule-catalog-t0-ko.md](../phases/phase-1-rule-catalog-t0-ko.md#중복제거-충돌-우선순위)
   의 별개 스테이지.
 - **collect 모드**: 기본 incremental (`content_hash` 가 변경된 컨트롤만); 상류에서 제거된 컨트롤은
   버전 bump로 **tombstone/retire** , 절대 조용히 드롭되지 않음. 처음부터 재빌드를 위한 전체
@@ -365,7 +365,7 @@ YAML 키는 **snake_case** ;
 - **온톨로지 전달 필드** 는 추가적이고 로드 시 CI-검증: `applies_to`, `triggered_by`,
   `evaluates`, `remediates`, `required_interfaces`, `submission_criteria`. 이들은 런타임이
   `Signal` 에서 정확한 매칭 규칙으로 스캔 대신 두 인덱스 교집합으로 traverse 가능하게 함; 전체
-  파이프라인은 [llm-strategy-ko.md § Rule-to-Decision 조회 파이프라인](../architecture/llm-strategy-ko.md#rule-to-decision-lookup-pipeline)
+  파이프라인은 [llm-strategy-ko.md § Rule-to-Decision 조회 파이프라인](../architecture/llm-strategy-ko.md#rule-to-decision-조회-파이프라인)
   에 있음.
   `applies_to`는 resource-type 목록이며 이전 방식 정본 `resource_type`을 반드시 포함함;
   라벨/tag 필터는 `scope_predicates`로 분리함. 더 좁은 신호/속성 메타데이터가 없는 출처는
@@ -606,7 +606,7 @@ Authored Rego는 `rule-catalog/` 아래에 **중첩되지 않음** ; T0와 검�
   스캔, T2 quality 게이트 통해서만 LLM에 도달
   ([architecture.instructions.md](../../../.github/instructions/architecture.instructions.md)).
 - 중복제거, 충돌, 우선순위는 결정론적이며
-  [phase-1-rule-catalog-t0-ko.md](../phases/phase-1-rule-catalog-t0-ko.md#deduplication-conflict-and-precedence)
+  [phase-1-rule-catalog-t0-ko.md](../phases/phase-1-rule-catalog-t0-ko.md#중복제거-충돌-우선순위)
   에 정의; 지속적 collect → shadow-eval → 회귀 → promote/롤백 게이트는
   [phase-2-quality-and-t1-ko.md](../phases/phase-2-quality-and-t1-ko.md).
 - 시크릿 스캔과 고객-비종속 정규식 검사가 모든 수집된 픽스처와 카탈로그 출력에 실행
