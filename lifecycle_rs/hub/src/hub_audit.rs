@@ -21,8 +21,10 @@ use crate::hub_state::{canonical_json_bytes, sha256_hex, HubError, LifecycleHubS
 
 pub const AUDIT_HASH_LEGACY: u32 = 0;
 pub const AUDIT_HASH_V2: u32 = 2;
+pub const AUDIT_CHECKPOINT_SCHEMA: &str = "fdai.lifecycle.audit-checkpoint.v1";
 const AUDIT_MAC_KEY_DOMAIN: &[u8] = b"fdai-lifecycle-hub/audit-mac-key/v1";
 const AUDIT_MAC_RECORD_DOMAIN: &str = "fdai-lifecycle-hub/audit-record/v2|";
+const AUDIT_MAC_CHECKPOINT_DOMAIN: &str = "fdai-lifecycle-hub/audit-checkpoint/v1|";
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct AuditRecord {
@@ -59,6 +61,20 @@ pub struct AuditChainAnchor {
     pub keyed_seen: bool,
 }
 
+/// Externally persisted, HMAC-sealed head of the audit MAC chain (C-4).
+/// Defeats full-chain legacy downgrade, truncation, and history-fork attacks by an adversary
+/// who can rewrite the state file/database without possessing the Hub signing/MAC key.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AuditChainCheckpoint {
+    pub schema_version: String,
+    pub hub_key_id: String,
+    pub sequence: u64,
+    pub record_hash: String,
+    pub keyed_seen: bool,
+    pub recorded_at: String,
+    pub mac: String,
+}
+
 /// Domain-separated HMAC key derived from the Hub signing key. `Debug` never prints key bytes.
 #[derive(Clone)]
 pub struct AuditMacKey(Arc<hmac::Key>);
@@ -87,6 +103,34 @@ impl AuditMacKey {
     pub fn verify(&self, record_hash: &str, mac_hex: &str) -> bool {
         let Some(tag) = hex_decode(mac_hex) else { return false };
         hmac::verify(&self.0, format!("{AUDIT_MAC_RECORD_DOMAIN}{record_hash}").as_bytes(), &tag).is_ok()
+    }
+
+    #[must_use]
+    pub fn seal_checkpoint(
+        &self,
+        hub_key_id: &str,
+        sequence: u64,
+        record_hash: &str,
+        keyed_seen: bool,
+        recorded_at: &str,
+    ) -> String {
+        let material = format!(
+            "{AUDIT_MAC_CHECKPOINT_DOMAIN}{AUDIT_CHECKPOINT_SCHEMA}|{hub_key_id}|{sequence}|{record_hash}|{keyed_seen}|{recorded_at}"
+        );
+        hex_lower(hmac::sign(&self.0, material.as_bytes()).as_ref())
+    }
+
+    #[must_use]
+    pub fn verify_checkpoint(&self, cp: &AuditChainCheckpoint) -> bool {
+        if cp.schema_version != AUDIT_CHECKPOINT_SCHEMA || cp.sequence == 0 || cp.record_hash.len() != 64 {
+            return false;
+        }
+        let Some(tag) = hex_decode(&cp.mac) else { return false };
+        let material = format!(
+            "{AUDIT_MAC_CHECKPOINT_DOMAIN}{}|{}|{}|{}|{}|{}",
+            cp.schema_version, cp.hub_key_id, cp.sequence, cp.record_hash, cp.keyed_seen, cp.recorded_at
+        );
+        hmac::verify(&self.0, material.as_bytes(), &tag).is_ok()
     }
 }
 
@@ -308,10 +352,43 @@ impl LifecycleHubState {
         verify_audit_segment(records, None, None)
     }
 
-    /// Full keyed verification of the in-state segment against its archive anchor.
+    /// Resolves the external audit checkpoint file path (`FDAI_LIFECYCLE_HUB_AUDIT_CHECKPOINT_FILE`
+    /// or `<state_path>.audit-checkpoint.json`). Returns `None` for ephemeral in-memory states.
+    #[must_use]
+    pub fn audit_checkpoint_path(&self) -> Option<PathBuf> {
+        resolve_audit_checkpoint_path(self.state_path.as_deref())
+    }
+
+    /// Builds an HMAC-sealed checkpoint of the current audit chain head.
+    #[must_use]
+    pub fn current_audit_checkpoint(&self, data: &PersistedLifecycleHubData) -> Option<AuditChainCheckpoint> {
+        build_audit_checkpoint(data, &self.hub_key_id, &self.audit_mac_key)
+    }
+
+    /// Full keyed verification of the in-state segment against its archive anchor and external
+    /// checkpoint (if configured and present).
     #[must_use]
     pub fn verify_state_audit_chain(&self, data: &PersistedLifecycleHubData) -> bool {
-        verify_audit_segment(&data.audit_records, data.audit_anchor.as_ref(), Some(&self.audit_mac_key))
+        if !verify_audit_segment(&data.audit_records, data.audit_anchor.as_ref(), Some(&self.audit_mac_key)) {
+            return false;
+        }
+        if let Some(cp_path) = self.audit_checkpoint_path() {
+            match read_audit_checkpoint_file(&cp_path) {
+                Ok(Some(cp)) => {
+                    if !verify_audit_against_checkpoint(
+                        &data.audit_records,
+                        data.audit_anchor.as_ref(),
+                        &cp,
+                        &self.audit_mac_key,
+                    ) {
+                        return false;
+                    }
+                }
+                Ok(None) => {}
+                Err(_) => return false,
+            }
+        }
+        true
     }
 
     /// Cached keyed verification keyed by (record count, last hash, anchor hash).
@@ -430,8 +507,152 @@ impl LifecycleHubState {
         }
         let mut full = archived;
         full.extend(records);
-        Ok(verify_audit_segment(&full, None, Some(&self.audit_mac_key)))
+        if !verify_audit_segment(&full, None, Some(&self.audit_mac_key)) {
+            return Ok(false);
+        }
+        if let Some(cp_path) = self.audit_checkpoint_path() {
+            match read_audit_checkpoint_file(&cp_path) {
+                Ok(Some(cp)) => {
+                    if !verify_audit_against_checkpoint(&full, None, &cp, &self.audit_mac_key) {
+                        return Ok(false);
+                    }
+                }
+                Ok(None) => {}
+                Err(_) => return Ok(false),
+            }
+        }
+        Ok(true)
     }
+}
+
+/// Builds an HMAC-sealed checkpoint of the latest persisted audit head (in-state or archived).
+#[must_use]
+pub fn build_audit_checkpoint(
+    data: &PersistedLifecycleHubData,
+    hub_key_id: &str,
+    mac_key: &AuditMacKey,
+) -> Option<AuditChainCheckpoint> {
+    let keyed_seen = data.audit_anchor.as_ref().is_some_and(|a| a.keyed_seen)
+        || data.audit_records.iter().any(|r| r.hash_version == AUDIT_HASH_V2);
+    let (sequence, record_hash, recorded_at) = if let Some(last) = data.audit_records.last() {
+        (last.sequence, last.record_hash.clone(), last.recorded_at.clone())
+    } else if let Some(a) = data.audit_anchor.as_ref().filter(|a| a.last_archived_sequence > 0) {
+        (a.last_archived_sequence, a.last_archived_hash.clone(), format_utc_rfc3339_now())
+    } else {
+        return None;
+    };
+    let mac = mac_key.seal_checkpoint(hub_key_id, sequence, &record_hash, keyed_seen, &recorded_at);
+    Some(AuditChainCheckpoint {
+        schema_version: String::from(AUDIT_CHECKPOINT_SCHEMA),
+        hub_key_id: hub_key_id.to_string(),
+        sequence,
+        record_hash,
+        keyed_seen,
+        recorded_at,
+        mac,
+    })
+}
+
+/// Verifies an audit chain segment (and optional archive anchor) against an externally persisted
+/// MAC-sealed checkpoint, defeating full-chain legacy downgrade, truncation, and history forks.
+#[must_use]
+pub fn verify_audit_against_checkpoint(
+    records: &[AuditRecord],
+    anchor: Option<&AuditChainAnchor>,
+    cp: &AuditChainCheckpoint,
+    mac_key: &AuditMacKey,
+) -> bool {
+    if !mac_key.verify_checkpoint(cp) {
+        return false;
+    }
+    let head_seq = records
+        .last()
+        .map(|r| r.sequence)
+        .or_else(|| anchor.filter(|a| a.last_archived_sequence > 0).map(|a| a.last_archived_sequence))
+        .unwrap_or(0);
+    // Reject truncation / rewind below the last external checkpoint.
+    if head_seq < cp.sequence {
+        return false;
+    }
+    // Reject full-chain downgrade to legacy unsigned hash_version == 0 once keyed records existed.
+    let chain_keyed = anchor.is_some_and(|a| a.keyed_seen)
+        || records.iter().any(|r| r.hash_version == AUDIT_HASH_V2);
+    if cp.keyed_seen && !chain_keyed {
+        return false;
+    }
+    // Bind exact sequence -> record_hash when within the visible segment or at the archive boundary.
+    if let Some(found) = records.iter().find(|r| r.sequence == cp.sequence) {
+        return found.record_hash == cp.record_hash;
+    }
+    if let Some(a) = anchor.filter(|a| a.last_archived_sequence > 0) {
+        if a.last_archived_sequence == cp.sequence {
+            return a.last_archived_hash == cp.record_hash;
+        }
+        if a.last_archived_sequence > cp.sequence {
+            // Checkpoint predates the archive cut; full archive verification checks it directly.
+            return !cp.keyed_seen || a.keyed_seen;
+        }
+    }
+    false
+}
+
+#[must_use]
+pub fn resolve_audit_checkpoint_path(state_path: Option<&Path>) -> Option<PathBuf> {
+    if let Ok(raw) = std::env::var("FDAI_LIFECYCLE_HUB_AUDIT_CHECKPOINT_FILE") {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            return Some(PathBuf::from(trimmed));
+        }
+    }
+    state_path.map(|p| {
+        let mut os = p.as_os_str().to_os_string();
+        os.push(".audit-checkpoint.json");
+        PathBuf::from(os)
+    })
+}
+
+pub fn read_audit_checkpoint_file(path: &Path) -> Result<Option<AuditChainCheckpoint>, String> {
+    let raw = match std::fs::read_to_string(path) {
+        Ok(s) => s,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("audit_checkpoint_read: {e}")),
+    };
+    let cp: AuditChainCheckpoint =
+        serde_json::from_str(&raw).map_err(|e| format!("audit_checkpoint_decode: {e}"))?;
+    Ok(Some(cp))
+}
+
+/// Atomically persists a monotonic MAC-sealed audit checkpoint (0600). Refuses to overwrite a
+/// verified checkpoint with an older sequence or a downgrade from `keyed_seen=true` to `false`.
+pub fn write_audit_checkpoint_monotonic(
+    path: &Path,
+    cp: &AuditChainCheckpoint,
+    mac_key: &AuditMacKey,
+) -> Result<(), String> {
+    if !mac_key.verify_checkpoint(cp) {
+        return Err(String::from("audit_checkpoint_invalid_mac"));
+    }
+    if let Some(existing) = read_audit_checkpoint_file(path)? {
+        if mac_key.verify_checkpoint(&existing) {
+            if cp.sequence < existing.sequence {
+                return Err(format!(
+                    "audit_checkpoint_regression: {} < {}",
+                    cp.sequence, existing.sequence
+                ));
+            }
+            if existing.keyed_seen && !cp.keyed_seen {
+                return Err(String::from("audit_checkpoint_downgrade_blocked"));
+            }
+            if cp.sequence == existing.sequence && cp.record_hash == existing.record_hash {
+                return Ok(());
+            }
+            if cp.sequence == existing.sequence && cp.record_hash != existing.record_hash {
+                return Err(String::from("audit_checkpoint_fork_detected"));
+            }
+        }
+    }
+    let bytes = serde_json::to_vec_pretty(cp).map_err(|e| format!("audit_checkpoint_encode: {e}"))?;
+    crate::hub_security_helpers::write_file_atomic_0600(path, &bytes, false)
 }
 
 /// Moves the oldest in-state audit records into an archive segment once the list exceeds
@@ -509,4 +730,96 @@ pub fn read_audit_archive_file(path: &Path) -> Result<Vec<AuditRecord>, String> 
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod checkpoint_tests {
+    use super::*;
+    use fdai_http_runtime::ring::rand::SystemRandom;
+    use fdai_http_runtime::ring::signature::Ed25519KeyPair;
+
+    fn test_mac_key() -> AuditMacKey {
+        let doc = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).expect("pkcs8");
+        AuditMacKey::derive_from_signing_key(doc.as_ref())
+    }
+
+    fn build_keyed_data(mac_key: &AuditMacKey, count: usize) -> PersistedLifecycleHubData {
+        let mut data = PersistedLifecycleHubData::fresh(String::from("http://127.0.0.1:8022"), String::from("test"));
+        data.audit_mac_key = Some(mac_key.clone());
+        for i in 1..=count {
+            LifecycleHubState::append_audit(&mut data, "test_action", "inst-1", &format!("sub-{i}"));
+        }
+        data
+    }
+
+    #[test]
+    fn c4_checkpoint_blocks_full_chain_legacy_downgrade_truncation_and_fork() -> Result<(), String> {
+        let mac_key = test_mac_key();
+        let data = build_keyed_data(&mac_key, 3);
+        let cp = build_audit_checkpoint(&data, "hub-k1", &mac_key).ok_or("checkpoint missing")?;
+        assert_eq!(cp.sequence, 3);
+        assert!(cp.keyed_seen);
+        assert!(verify_audit_against_checkpoint(&data.audit_records, None, &cp, &mac_key));
+
+        // Appending record 4 continues to satisfy the seq-3 checkpoint.
+        let mut extended = data.clone();
+        LifecycleHubState::append_audit(&mut extended, "test_action", "inst-1", "sub-4");
+        assert!(verify_audit_against_checkpoint(&extended.audit_records, None, &cp, &mac_key));
+
+        // Attack 1: Full-chain rewrite as legacy unsigned hash_version == 0 (no MAC key needed).
+        let mut legacy_chain = Vec::new();
+        let mut prev = genesis_hash();
+        for seq in 1..=3u64 {
+            let mut rec = AuditRecord {
+                sequence: seq,
+                recorded_at: String::from("2026-12-24T00:00:00Z"),
+                action: String::from("forged"),
+                installation_id: String::from("inst-1"),
+                subject: format!("forged-{seq}"),
+                previous_hash: prev,
+                record_hash: String::new(),
+                actor: String::new(),
+                principal_kind: String::new(),
+                correlation_id: String::new(),
+                detail: Value::Null,
+                hash_version: AUDIT_HASH_LEGACY,
+                mac: None,
+            };
+            rec.record_hash = legacy_audit_hash(&rec);
+            prev = rec.record_hash.clone();
+            legacy_chain.push(rec);
+        }
+        assert!(verify_audit_segment(&legacy_chain, None, Some(&mac_key)), "without checkpoint, legacy chain alone verifies");
+        assert!(
+            !verify_audit_against_checkpoint(&legacy_chain, None, &cp, &mac_key),
+            "C-4 checkpoint MUST reject full-chain legacy downgrade"
+        );
+
+        // Attack 2: Truncation / rewind back to sequence 2.
+        assert!(!verify_audit_against_checkpoint(&data.audit_records[..2], None, &cp, &mac_key));
+
+        // Attack 3: History fork at sequence 3 (valid keyed chain with different hash).
+        let mut forked = build_keyed_data(&mac_key, 2);
+        LifecycleHubState::append_audit(&mut forked, "test_action", "inst-1", "forked-sub-3");
+        assert!(!verify_audit_against_checkpoint(&forked.audit_records, None, &cp, &mac_key));
+
+        // Attack 4: Tampered checkpoint (attacker tries clearing keyed_seen without MAC key).
+        let mut forged_cp = cp.clone();
+        forged_cp.keyed_seen = false;
+        assert!(!verify_audit_against_checkpoint(&data.audit_records, None, &forged_cp, &mac_key));
+
+        // Monotonic file persistence rejects rewind and fork.
+        let tmp = std::env::temp_dir().join(format!("fdai-c4-cp-{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&tmp);
+        write_audit_checkpoint_monotonic(&tmp, &cp, &mac_key)?;
+        let cp_older = build_audit_checkpoint(&build_keyed_data(&mac_key, 2), "hub-k1", &mac_key).ok_or("cp2")?;
+        assert!(write_audit_checkpoint_monotonic(&tmp, &cp_older, &mac_key).is_err());
+        let cp_fork = build_audit_checkpoint(&forked, "hub-k1", &mac_key).ok_or("cp_fork")?;
+        assert!(write_audit_checkpoint_monotonic(&tmp, &cp_fork, &mac_key).is_err());
+        let cp_next = build_audit_checkpoint(&extended, "hub-k1", &mac_key).ok_or("cp4")?;
+        write_audit_checkpoint_monotonic(&tmp, &cp_next, &mac_key)?;
+        assert_eq!(read_audit_checkpoint_file(&tmp)?, Some(cp_next));
+        let _ = std::fs::remove_file(&tmp);
+        Ok(())
+    }
 }

@@ -15,8 +15,9 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use crate::hub_audit::{
-    append_audit_archive_file, audit_archive_path, seal_unsealed_audit_records,
-    split_audit_archive_segment, AuditContext, AuditRecord,
+    append_audit_archive_file, audit_archive_path, build_audit_checkpoint,
+    seal_unsealed_audit_records, split_audit_archive_segment, write_audit_checkpoint_monotonic,
+    AuditContext, AuditRecord,
 };
 use crate::hub_state::{
     command_window_state, now_unix_secs, parse_rfc3339_to_unix, sha256_hex, HubError,
@@ -486,6 +487,15 @@ impl LifecycleHubState {
         writer.candidate_sha = encoded.candidate.map(|(s, _)| s);
         if !archived.is_empty() {
             self.storage_metrics.audit_archive_records_total.fetch_add(archived.len() as u64, Ordering::Relaxed);
+        }
+        if let (Some(cp_path), Some(cp)) = (
+            self.audit_checkpoint_path(),
+            build_audit_checkpoint(draft, &self.hub_key_id, &self.audit_mac_key),
+        ) {
+            let mac_key = self.audit_mac_key.clone();
+            if let Err(e) = run_blocking_section(move || write_audit_checkpoint_monotonic(&cp_path, &cp, &mac_key)) {
+                fdai_http_runtime::log_structured_hub_event("hub", "warn", "audit_checkpoint_save_failed", "state-writer", &e);
+            }
         }
         Ok(())
     }
