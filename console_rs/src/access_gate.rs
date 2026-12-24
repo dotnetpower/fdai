@@ -37,6 +37,9 @@ const ACCESS_REQUIRED_HTML: &str = include_str!("../templates/access_required.ht
 const ACCESS_REQUIRED_CSS: &str = include_str!("../templates/access_required.css");
 const SIGN_IN_URL: &str = "/.auth/login/aad?post_login_redirect_uri=/";
 const SIGN_OUT_URL: &str = "/.auth/logout?post_logout_redirect_uri=/";
+/// Signs out and stays on the platform's signed-out page; `SIGN_OUT_URL` returns to sign-in instead.
+const END_SESSION_URL: &str = "/.auth/logout";
+const MAX_DISPLAY_CLAIM_CHARS: usize = 160;
 const DEFAULT_SELF_REQUEST_REASON: &str =
     "Self-service Reader access request submitted from Console sign-in gate.";
 const MAX_SELF_REASON_CHARS: usize = 500;
@@ -173,6 +176,30 @@ fn extract_bearer_token(headers: &HeaderMap) -> Option<&str> {
         .or_else(|| raw.strip_prefix("bearer "))
         .map(str::trim)
         .filter(|t| !t.is_empty())
+}
+
+/// Reads one display-only claim from the bearer token. Callers MUST have verified the token first;
+/// the value never takes part in an authorization decision.
+fn verified_display_claim(headers: &HeaderMap, claim: &str) -> Option<String> {
+    use fdai_http_runtime::base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use fdai_http_runtime::base64::Engine as _;
+    let payload = extract_bearer_token(headers)?.split('.').nth(1)?;
+    let claims: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).ok()?).ok()?;
+    let value = claims.get(claim)?.as_str()?.trim();
+    let usable = !value.is_empty()
+        && value.chars().count() <= MAX_DISPLAY_CLAIM_CHARS
+        && !value.chars().any(char::is_control);
+    usable.then(|| value.to_string())
+}
+
+/// Describes how the current session signed in. Sign-out links exist only behind platform sign-in.
+fn session_payload(source: &str, interactive: bool) -> Value {
+    json!({
+        "source": source,
+        "interactive": interactive,
+        "switch_account_url": interactive.then_some(SIGN_OUT_URL),
+        "end_session_url": interactive.then_some(END_SESSION_URL)
+    })
 }
 
 fn jwt_header_alg(token: &str) -> Option<String> {
@@ -405,8 +432,14 @@ async fn build_auth_self_payload(state: &AppState, headers: &HeaderMap) -> Value
             "principal": {
                 "subject_id": subject_id,
                 "username": username,
+                "display_name": local_az.as_ref().and_then(|az| az.display_name.as_deref()),
+                "tenant_id": local_az.as_ref().and_then(|az| az.tenant_id.as_deref()),
                 "roles": ["Owner"]
             },
+            "session": session_payload(
+                local_az.as_ref().map_or("local-dev", |az| az.auth_source),
+                false
+            ),
             "request": null,
             "persistence_available": state.db.settings_mutations_allowed(),
             "login_url": SIGN_IN_URL,
@@ -424,6 +457,8 @@ async fn build_auth_self_payload(state: &AppState, headers: &HeaderMap) -> Value
             } else {
                 find_latest_self_request(state, &identity.principal.subject_id).await
             };
+            let display_name = verified_display_claim(headers, "name")
+                .filter(|name| identity.username.as_deref() != Some(name.as_str()));
             json!({
                 "authenticated": true,
                 "can_access_console": can_access,
@@ -431,8 +466,11 @@ async fn build_auth_self_payload(state: &AppState, headers: &HeaderMap) -> Value
                 "principal": {
                     "subject_id": identity.principal.subject_id,
                     "username": identity.username,
+                    "display_name": display_name,
+                    "tenant_id": verified_display_claim(headers, "tid"),
                     "roles": roles
                 },
+                "session": session_payload("entra", state.trust_easy_auth),
                 "request": request,
                 "persistence_available": state.db.settings_mutations_allowed(),
                 "login_url": SIGN_IN_URL,
@@ -445,6 +483,7 @@ async fn build_auth_self_payload(state: &AppState, headers: &HeaderMap) -> Value
             "can_access_console": false,
             "enforcement_active": true,
             "principal": null,
+            "session": session_payload("entra", state.trust_easy_auth),
             "request": null,
             "persistence_available": state.db.settings_mutations_allowed(),
             "login_url": SIGN_IN_URL,
@@ -786,6 +825,82 @@ mod tests {
         assert_eq!(v["can_access_console"], false);
         assert_eq!(v["principal"]["subject_id"], "oid-guest-2");
         assert_eq!(v["principal"]["username"], "moonchoi@contoso.com");
+    }
+
+    async fn auth_self(app: &Router, principal: Option<String>) -> Value {
+        let mut req = Request::builder().uri("/api/v1/auth/self");
+        if let Some(hdr) = principal {
+            req = req.header("x-ms-client-principal", hdr);
+        }
+        let resp = app
+            .clone()
+            .oneshot(req.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(
+            resp.headers().get(header::CACHE_CONTROL),
+            Some(&HeaderValue::from_static("no-store"))
+        );
+        let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    fn named_principal(name: &str) -> String {
+        let payload = json!({
+            "auth_typ": "aad",
+            "claims": [
+                {"typ": "http://schemas.microsoft.com/identity/claims/objectidentifier", "val": "oid-named-1"},
+                {"typ": "http://schemas.microsoft.com/identity/claims/tenantid", "val": "tenant-1"},
+                {"typ": "preferred_username", "val": "reader@contoso.com"},
+                {"typ": "name", "val": name},
+                {"typ": "roles", "val": "Reader"}
+            ]
+        });
+        STANDARD.encode(payload.to_string().as_bytes())
+    }
+
+    #[tokio::test]
+    async fn self_status_carries_display_identity_and_platform_sign_out() {
+        let app = test_app(true);
+        let v = auth_self(&app, Some(named_principal("홍길동 Reader"))).await;
+        assert_eq!(v["principal"]["display_name"], "홍길동 Reader");
+        assert_eq!(v["principal"]["tenant_id"], "tenant-1");
+        assert_eq!(v["principal"]["roles"], json!(["Reader"]));
+        assert_eq!(v["session"]["source"], "entra");
+        assert_eq!(v["session"]["interactive"], true);
+        assert_eq!(v["session"]["end_session_url"], END_SESSION_URL);
+        assert_eq!(v["session"]["switch_account_url"], SIGN_OUT_URL);
+    }
+
+    #[tokio::test]
+    async fn self_status_drops_unusable_display_names() {
+        let app = test_app(true);
+        for name in ["reader@contoso.com", "line\nbreak", &"n".repeat(200)] {
+            let v = auth_self(&app, Some(named_principal(name))).await;
+            assert_eq!(v["authenticated"], true);
+            assert_eq!(v["principal"]["display_name"], Value::Null, "{name:?}");
+        }
+        let missing = auth_self(
+            &app,
+            Some(easy_auth_header("oid-r", "reader@contoso.com", &["Reader"])),
+        )
+        .await;
+        assert_eq!(missing["principal"]["display_name"], Value::Null);
+        assert_eq!(missing["principal"]["tenant_id"], Value::Null);
+    }
+
+    #[tokio::test]
+    async fn unauthenticated_self_status_has_no_principal() {
+        let v = auth_self(&test_app(true), None).await;
+        assert_eq!(v["authenticated"], false);
+        assert_eq!(v["principal"], Value::Null);
+    }
+
+    #[test]
+    fn sign_out_links_require_platform_sign_in() {
+        let local = session_payload("local-dev", false);
+        assert_eq!(local["end_session_url"], Value::Null);
+        assert_eq!(local["switch_account_url"], Value::Null);
     }
 
     #[tokio::test]
