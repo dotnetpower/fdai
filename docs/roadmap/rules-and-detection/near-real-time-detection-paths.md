@@ -125,7 +125,7 @@ publication delay, analyzer cadence, and the Console's 15-second polling interva
 The three `RoutedMetricProvider` routes are set up automatically by
 [`wire_azure_container`](../../../services_rs/core-control-plane/src/migrated/fdai/composition/wire_azure.rs)
 when their respective env vars are supplied - see
-[`infra/README.md § Opt-in variables`](../../../infra/README.md#opt-in-variables-metric-analyzer-tick--prometheus).
+[`infra/README.md § Opt-in variables`](../../../infra/README.md#metric-analyzer-tick-and-prometheus).
 When routes overlap on one provider-neutral metric name, an optional provider compatibility check
 selects the first route that accepts the exact query target before dispatch. The Metrics API route
 uses this boundary to serve VM `Percentage CPU` without taking the same metric from a route that

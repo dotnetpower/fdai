@@ -23,7 +23,7 @@ directive까지 14개 계층으로 조립합니다. Charter는 bilingual 라우�
 
 기준선은 프롬프트 전체가 아니라 조립의 바닥면입니다. 각 턴은 기준선에 그 턴이 선택한
 situational 계층을 더해 자신의 프롬프트를 조립합니다.
-[상황별 프롬프트 조립](#상황별-prompt-조립)을 참조하세요.
+[상황별 프롬프트 조립](#상황별-프롬프트-조립)을 참조하세요.
 
 `PantheonRuntime.deliberate`는 명시적인 discussion API를 제공합니다. 턴의 검증된 의미 경로를
 재사용하고, 검증된 운영자 로케일을 각 participant에 전달하며, 기본 position 하나와 peer 비평을

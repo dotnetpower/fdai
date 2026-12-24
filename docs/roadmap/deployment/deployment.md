@@ -16,7 +16,7 @@ in [Release and Rollback](#release-and-rollback).
 
 The core is **CSP-neutral by design**: cloud access sits behind provider adapters, so the
 Azure mapping below is the one implemented target. **Non-Azure providers are TBD** (see
-[Implementation Focus](../../../.github/copilot-instructions.md#implementation-focus-must)); the
+[FDAI Core Principles](../../../.github/copilot-instructions.md#fdai-core-principles-must)); the
 adapter surface is preserved so a future target is additive. A downstream distribution may supply
 provider implementations without editing core; each deployment supplies identities and state
 bindings through configuration (see
@@ -149,7 +149,7 @@ prod topology so shadow evaluation is representative.
   - **Container Apps environment** (Consumption) running **one control-loop core Container
     App** for `event-ingest` + `trust-router` + `executor` +
     `audit-writer`, deployed from an **OCI image + Knative-compatible manifest subset** so
-    the runtime is portable ([csp-neutrality.md § Runtime contract](../architecture/csp-neutrality.md#2-runtime-contract--oci-image--knative-compatible-manifest)).
+    the runtime is portable ([csp-neutrality.md § Runtime contract](../architecture/csp-neutrality.md#2-runtime-contract---oci-image--knative-compatible-manifest)).
     The core has no sidecar or ingress. The opt-in Operator API, public ingestion API, internal
     ingestion worker with its ClamAV sidecar, and Isolated Executor are separate Container Apps.
     The Executor has no ingress; default deployment remains shadow-only, and the explicit SD-08
@@ -162,7 +162,7 @@ prod topology so shadow evaluation is representative.
     is not a scheduler or control-loop runtime.
   - **Event Hubs** (two Standard 1-TU namespace shards, auto-inflate off) consumed **only via
     Kafka endpoints on `:9093`** - the CSP-neutral event bus contract
-    ([csp-neutrality.md § Event bus contract](../architecture/csp-neutrality.md#1-event-bus-contract--kafka-wire-protocol)).
+    ([csp-neutrality.md § Event bus contract](../architecture/csp-neutrality.md#1-event-bus-contract---kafka-wire-protocol)).
     The primary shard owns governed ingress, its DLQs, HIL, and pipeline stages. The operational
     shard owns canary + DLQ, startup round-trip, raw inventory, Executor command + DLQ, and
     Executor receipt entities. This stays within the Standard tier's ten-entity namespace limit.
@@ -175,11 +175,11 @@ prod topology so shadow evaluation is representative.
     It stores content-addressed case revisions; PostgreSQL keeps only the rebuildable hot index.
   - **Key Vault** as the secret backend, consumed by the app via **Container Apps native
     secret + Key Vault reference** - the app reads env vars only and never imports a secret
-    SDK ([csp-neutrality.md § Secret contract](../architecture/csp-neutrality.md#3-secret-contract--environment--k8s-secret)).
+    SDK ([csp-neutrality.md § Secret contract](../architecture/csp-neutrality.md#3-secret-contract---environment--k8s-secret)).
   - **Multiple User-assigned Managed Identities** with scoped role assignments, exposed as
     the `WorkloadIdentity` interface (OIDC token) - see
     [security-and-identity.md](../architecture/security-and-identity.md) and
-    [csp-neutrality.md § Workload identity contract](../architecture/csp-neutrality.md#4-workload-identity-contract--oidc-token).
+    [csp-neutrality.md § Workload identity contract](../architecture/csp-neutrality.md#4-workload-identity-contract---oidc-token).
     Executor, inventory, canary, and three vertical identities ship by default; read, command,
     isolated-Executor shadow transport, ingestion API, ingestion worker, ingestion migration, and
     notification identities are opt-ins. The shadow transport identity has no effect roles.
@@ -368,7 +368,7 @@ All cost claims below are **directional targets to validate against a measured b
 - [ ] Canary step function and automated-rollback thresholds for enforce promotion.
 - [x] Azure remote state and identity - **resolved: private Storage backend + stable deploy UAMI
   attached to a VNet managed deployment host**, with a state key per environment. Per-CSP identity for non-Azure targets is TBD; see
-      [Implementation Focus](../../../.github/copilot-instructions.md#implementation-focus-must)
+      [FDAI Core Principles](../../../.github/copilot-instructions.md#fdai-core-principles-must)
       and [security-and-identity.md](../architecture/security-and-identity.md)).
 
 ## Related docs

@@ -1,7 +1,7 @@
 ---
 title: 모델 기능 수명 주기
 translation_of: model-capability-lifecycle.md
-translation_source_sha: 2c6b1a081e542502bc342e6f678439a315cb42cc
+translation_source_sha: 9fb925b6b7fc266c98c07b5439cd54d3f831ee74
 translation_revised: 2026-11-30
 ---
 # 모델 기능 수명 주기
@@ -289,7 +289,7 @@ return quorum_result(cand_a, cand_b)
 ```
 
 - `core/` 에 모델 id가 나타나지 않음.
-- 누락 배포는 장애로 취급: 요청은 HIL로 라우팅되고 운영 알림 발행(A2, [channels-and-notifications-ko.md](../interfaces/channels-and-notifications-ko.md#3-categories-a1a4)
+- 누락 배포는 장애로 취급: 요청은 HIL로 라우팅되고 운영 알림 발행(A2, [channels-and-notifications-ko.md](../interfaces/channels-and-notifications-ko.md#3-카테고리-a1-a4)
   에 따라). 다른 기능로의 조용한 스위치는 금지.
 
 ### 에스컬레이션 단계 구조 정책

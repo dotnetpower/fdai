@@ -7,7 +7,7 @@ translation_revised: 2026-11-01
 
 # 비용 모델 (예시)
 
-[deploy-and-onboard-ko.md](../deployment/deploy-and-onboard-ko.md#azure-resource-inventory-minimum-set) 에
+[deploy-and-onboard-ko.md](../deployment/deploy-and-onboard-ko.md#azure-리소스-인벤토리-최소-세트) 에
 정의된 최소 Azure 리소스 인벤토리의 월간 예상 비용을, 고정 vs 변동 지출과 트래픽 시나리오로
 분해하며, 아래 [비용 효율 원칙](#비용-효율-원칙)을 따릅니다.
 
@@ -46,7 +46,7 @@ translation_revised: 2026-11-01
    관리 없음; 유입은 이벤트 버스, egress는 allow-list.
 10. **연기된 DR 리소스** - secondary-region 리소스는 초기에 **프로비저닝되지 않음** ;
     컨트롤 플레인 DR은 IaC + 상태 백업을 통해 계획됨
-    ([deployment-ko.md](../deployment/deployment-ko.md#control-plane-disaster-recovery)).
+    ([deployment-ko.md](../deployment/deployment-ko.md#컨트롤-플레인-재해-복구disaster-복구)).
 
 ## 가정(Assumptions)
 
@@ -58,11 +58,11 @@ translation_revised: 2026-11-01
   Event Hubs lag scaler가 없으므로 `min_replicas = 1`입니다. Scheduled 작업만 실행 사이에 0으로
   내려갑니다.
 - **보존**: Log Analytics 기본 30일
-  ([deploy-and-onboard-ko.md](../deployment/deploy-and-onboard-ko.md#azure-resource-inventory-minimum-set)).
+  ([deploy-and-onboard-ko.md](../deployment/deploy-and-onboard-ko.md#azure-리소스-인벤토리-최소-세트)).
 - **무료 티어**: Container Apps 월간 컴퓨트와 Log Analytics 첫 GB 인제스트 무료 부여가 관련
   없는 워크로드에 소비되지 **않는다고** 가정.
 - **모델 비용 (T1/T2 추론)**: `enable_llm=true`일 때 Azure OpenAI/Foundry 배포의
-  토큰 또는 provisioned-capacity 비용이 추가되며 [T2 LLM 비용](#t2-llm-cost) 에 별도 보고합니다.
+  토큰 또는 provisioned-capacity 비용이 추가되며 [T2 LLM 비용](#t2-llm-비용) 에 별도 보고합니다.
   모델 지출은 [llm-strategy-ko.md](../architecture/llm-strategy-ko.md) 의 모델 예산 상한에 의해
   범위가 제한된; 초과분은 uncapped inference가 아니라 HIL로 강등.
 - **비-Azure 대상**: 현재 구현 대상은 Azure이며 다른 CSP 비용은 이 문서에서 모델링하지 않습니다.
@@ -79,7 +79,7 @@ translation_revised: 2026-11-01
 ## 리소스별 추정
 
 모든 행은
-[deploy-and-onboard-ko.md](../deployment/deploy-and-onboard-ko.md#azure-resource-inventory-minimum-set) 의
+[deploy-and-onboard-ko.md](../deployment/deploy-and-onboard-ko.md#azure-리소스-인벤토리-최소-세트) 의
 리소스를 인용합니다. 범위는 베이스라인 트래픽 하에 예상되는 월간 밴드; 상한은 다소 바쁜 달을
 반영합니다.
 
@@ -97,7 +97,7 @@ translation_revised: 2026-11-01
 | 10 | Azure Container Registry (Basic) | 고정 일 요금(~$0.167) + 10 GB 저장소 포함 | **≈ $5** | fixed | 후에 geo-replication이나 더 많은 저장소 필요 시 Standard ≈$20 |
 
 배포에 포함된 비-과금 요소
-([deploy-and-onboard-ko.md](../deployment/deploy-and-onboard-ko.md#azure-resource-inventory-minimum-set) 참조):
+([deploy-and-onboard-ko.md](../deployment/deploy-and-onboard-ko.md#azure-리소스-인벤토리-최소-세트) 참조):
 
 - Azure Bot Free 계층은 다운스트림에서 Teams 채널을 선택할 때 별도 제공하며 업스트림
   Terraform 기본 배포에는 포함되지 않습니다.
@@ -167,7 +167,7 @@ Reasoning-tier (T2) 추론은 고정 인프라 합계와 분리하는 **사용�
 `LlmCostPanel`은 호환 경로 `GET /kpi/llm-cost`를 유지하지만 운영자 변환 결과에는 토큰만
 노출합니다. 워크로드 범위, 모델, 호출, 대화, 일, 월별로 확인할 수 있습니다.
 설정된 가격은 내부 예산 게이트에 계속 사용할 수 있지만, 리전 및 협상 요율이 다르므로 콘솔은
-이를 실제 지출로 표시하지 않습니다 ([operator-console-ko.md § 4.4](operator-console-runtime-model-ko.md#44-cost와-rate-limit) 참조).
+이를 실제 지출로 표시하지 않습니다 ([operator-console-ko.md § 4.4](operator-console-runtime-model-ko.md#44-비용과-비율-한도) 참조).
 
 ## 트래픽 스케일링
 
@@ -182,7 +182,7 @@ Reasoning-tier (T2) 추론은 고정 인프라 합계와 분리하는 **사용�
 | **≥ 1 M 이벤트/월** | 재모델링 | 대부분 행 | 인벤토리 리뷰 재실행; Event Hubs 추가 TU 또는 Dedicated, PostgreSQL General 용도, 전용 vector 저장소 평가 |
 
 승격 트리거(코어 복제본/리소스 sizing, PostgreSQL 티어 업, Log Analytics 분리)는
-[열림 Decisions](#open-decisions) 에 있습니다.
+[열림 Decisions](#열림-decisions) 에 있습니다.
 
 ## 최적화 옵션
 
@@ -197,7 +197,7 @@ Reasoning-tier (T2) 추론은 고정 인프라 합계와 분리하는 **사용�
 | 태그되지 않은 매니페스트에 **ACR 보존 정책** | 작은 저장소 절감 | 오래된 디버그 이미지가 정리됨; 서명된 릴리스 다이제스트는 명시적으로 유지 |
 | **복제본 하한을 워크로드별로 설정** | Scheduled 작업은 실행 사이 0; 코어는 기본 1 | Core를 0으로 내리려면 Event Hubs lag scaler와 wake-up 검증 필요 |
 | **MCAPS / Founder 허브 / free trial 크레딧** | 초기 몇 달을 완전히 상쇄 | 자격은 시간 제한; 지속적 레버 아님 |
-| 콘솔 이미지를 GHCR로 이동 | ACR Basic (~$5/월) 절감 | 레지스트리 혼합 - 포크가 Azure에 밀접 통합되어 있지 않을 때만 가치 (포크는 ACR 선택 - [deploy-and-onboard-ko.md](../deployment/deploy-and-onboard-ko.md#azure-resource-inventory-minimum-set) 참조) |
+| 콘솔 이미지를 GHCR로 이동 | ACR Basic (~$5/월) 절감 | 레지스트리 혼합 - 포크가 Azure에 밀접 통합되어 있지 않을 때만 가치 (포크는 ACR 선택 - [deploy-and-onboard-ko.md](../deployment/deploy-and-onboard-ko.md#azure-리소스-인벤토리-최소-세트) 참조) |
 
 ### Warm-capacity 정책 (cold-start vs MTTR)
 
@@ -217,10 +217,10 @@ off-hours(콘솔에 이미 warm 한 사람이 없어 자율 복구 가 유일한
 
 이 문서 밖의 의도적 비용:
 
-- **T1/T2 모델 사용량 또는 프로비저닝된 용량** - [T2 LLM 비용](#t2-llm-cost) 에 별도 보고.
+- **T1/T2 모델 사용량 또는 프로비저닝된 용량** - [T2 LLM 비용](#t2-llm-비용) 에 별도 보고.
 - **인간 노동** - 운영자 on-call 시간, HIL 승인자 시간.
 - **GitHub / Azure DevOps** - GitOps 호스트는 비-Azure 비용
-  ([deploy-and-onboard-ko.md](../deployment/deploy-and-onboard-ko.md#prerequisites) 의 같은 카테고리 노트).
+  ([deploy-and-onboard-ko.md](../deployment/deploy-and-onboard-ko.md#전제조건prerequisites) 의 같은 카테고리 노트).
 - **DR / secondary-region 리소스** - 현재 최소 인벤토리 밖이며 별도 배포 토폴로지와
   계획으로 산정합니다.
 - **스케일에서의 네트워크 egress** - 베이스라인에서 무시 가능하다고 가정; 트래픽이

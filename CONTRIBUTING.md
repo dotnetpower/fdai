@@ -127,6 +127,8 @@ doc in the same PR. Bilingual pairs (`foo.md` + `foo-ko.md` under
 `docs/**/` and root `README.md`) keep matching `translation_source_sha`
 (`git hash-object <en.md>`) and `translation_revised` metadata in the Korean sibling, and every
 relative Markdown link must pass [`scripts/quality/repository/check-doc-links.sh`](scripts/quality/repository/check-doc-links.sh).
+That script also runs `fdai-xtask check-doc-anchors`, which fails when a `#section` does not exist in
+the target document. The `pre-push` gate and CI run the same section check.
 
 ### Optional: dev stack
 

@@ -278,7 +278,7 @@ fn matches_surface(rel: &str, entries: &[String]) -> bool {
     })
 }
 
-fn list_git_tracked_files(workspace_root: &Path) -> Result<Vec<String>, String> {
+pub(crate) fn list_git_tracked_files(workspace_root: &Path) -> Result<Vec<String>, String> {
     let out = Command::new("git")
         .args(["ls-files", "-z"])
         .current_dir(workspace_root)

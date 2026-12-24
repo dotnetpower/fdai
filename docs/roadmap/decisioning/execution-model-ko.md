@@ -29,7 +29,7 @@ FDAI 이 액션 실행 **여부** 와 **방법** 을 결정하는 방식. 이 �
 
 > 고객-무관: 아래의 모든 상한 기본값, 탐색 표현식, 역할 배정
 > 는 자리 표시자. 포크 는
-> [action-ontology.md § 7](action-ontology-ko.md#7-fork-override-seam)
+> [action-ontology.md § 7](action-ontology-ko.md#7-포크-재정의-경계)
 > 에 문서화된 재정의 경계 으로 tune.
 ## 1. 여기서 "execute" 의 의미
 
@@ -62,7 +62,7 @@ RiskGate 는 **6개 직교 상한 축** 와 권위적 risk-classification 표를
 하나의 결정으로 collapse. 각 축 와 표는 독립적으로 자율성 를 낮춤;
 최종 결정은 각 입력이 permit 하는 것의 **최소**. 여기서 어느 것도
 자율성 를 raise 하지 않음 - 업그레이드 는 승격 파이프라인
-([phase-2-quality-and-t1.md § 승격](../phases/phase-2-quality-and-t1-ko.md#promotion-shadow--enforce))
+([phase-2-quality-and-t1.md § 승격](../phases/phase-2-quality-and-t1-ko.md#승격-shadow--강제-적용))
 을 통해, 전달 시간 의 RiskGate 가 아님.
 
 ```
@@ -175,7 +175,7 @@ resolved 역할 ([user-rbac-and-identity.md](../interfaces/user-rbac-and-identit
 - principal 이 `min_role` 미달 -> 축 가 `deny` 반환.
 - **BreakGlass 는 off-ladder 이며 최상위 rung 이 아님.** BreakGlass 는
   Owner 안에 중첩된 되지 *않은* 별도 Entra 그룹
-  ([user-rbac-and-identity.md § 2](../interfaces/user-rbac-and-identity-ko.md#2-롤-모델-4-tier--break-glass)).
+  ([user-rbac-and-identity.md § 2](../interfaces/user-rbac-and-identity-ko.md#2-롤-모델-4티어--break-glass)).
   활성이고 time-box 된 BreakGlass 권한 부여 는 호출자 가 원래 under-
   privileged 여서 approve 못 했을 HIL 항목 을 *approve 할 자격* 을 얻게
   하지만, `enforce_auto` 를 절대 반환 안 함 - BreakGlass-eligible 호출자
@@ -190,7 +190,7 @@ resolved 역할 ([user-rbac-and-identity.md](../interfaces/user-rbac-and-identit
 
 `ActionType.prod_downgrade.detection_ref` 가 env-detector 를 이름. "prod"
 의 정의를 둘로 만들지 않기 위해, detector 참조 는
-[risk-classification.md § 환경 Detection](risk-classification-ko.md#environment-detection)
+[risk-classification.md § 환경 Detection](risk-classification-ko.md#환경-감지환경-detection)
 에 정의된 **동일** env classifier (resource-group `environment` tag; 누락/
 미인식 tag -> `prod`, fail-safe) 로 해석. Detector 가 대상 리소스에
 대해 "prod" 반환 시, 축 는 `prod_downgrade.mode` (전형적으로
@@ -254,7 +254,7 @@ ActionType 은 그것을 참조만 함.
 RiskGate 는
 [`services/core-control-plane/src/fdai/core/risk_gate/`](../../../crates/core/fdai-domain-core/src/migrated/risk_gate/)
 에 살고 **두** 트리거 표면 (룰-발화와 오퍼레이터-요청; see
-[action-ontology.md § 4](action-ontology-ko.md#4-트리거-surface))
+[action-ontology.md § 4](action-ontology-ko.md#4-트리거-표면))
 의 단일 결정 지점.
 
 > 구현 상태: 순수 combinator 는

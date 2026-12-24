@@ -1,3 +1,4 @@
+pub mod doc_anchors;
 pub mod issue_ops;
 pub mod ops;
 pub mod repo_ops;

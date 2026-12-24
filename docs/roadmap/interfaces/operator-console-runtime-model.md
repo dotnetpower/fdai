@@ -446,7 +446,7 @@ class ConversationSession:
   chain is not persisted.
 - Any secret redacted at the channel boundary. The redactor lives in the
   channel adapter (same policy as
-  [channels-and-notifications.md § 8 - redaction](channels-and-notifications.md#8-redaction)).
+  [channels-and-notifications.md § 1 - redaction](channels-and-notifications.md#1-design-principles)).
 
 ### 6.4 Working context assembly (no turn limit)
 

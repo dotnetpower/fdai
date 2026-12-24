@@ -99,7 +99,7 @@ Observer setup uses a separate `observer-proposal-projection` schema and
 ordered local projection and authenticated GET route; its one-minute lease grants no approval or
 Incident creation authority. The shared Kafka allowlist adds only this subscription and its
 sanitized DLQ, never a proposal, approval or mutation publisher. See the
-[observer delivery contract](../architecture/aks-outbound-connector.md#operator-delivery-contract).
+[observer delivery contract](../architecture/aks-outbound-connector-deployment-proposals.md#operator-delivery-contract).
 
 ### 13.1 Audit entry - `console.turn` action_kind
 

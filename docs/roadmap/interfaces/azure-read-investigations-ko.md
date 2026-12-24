@@ -636,4 +636,4 @@ Resource Health에서 확인합니다. FDAI는 보안이 적용된 하나의 Res
 | Detached 조사 수명 주기 | [영속 Background 작업 Sessions](background-task-sessions-ko.md) |
 | Isolated 도구 attenuation | [범위가 제한된 작업 Workers](../agents/bounded-task-workers-ko.md) |
 | Azure 인벤토리 경계 | [Cloud 프로바이더 Neutrality](../architecture/csp-neutrality-ko.md) |
-| 워크로드 신원 separation 및 실제 운영 release 근거 | [Security and 신원](../architecture/security-and-identity-ko.md), [운영 및 검증](../operations/operating-and-verification-ko.md#azure-read-investigation-release-evidence) |
+| 워크로드 신원 separation 및 실제 운영 release 근거 | [Security and 신원](../architecture/security-and-identity-ko.md), [운영 및 검증](../operations/operating-and-verification-ko.md#azure-read-investigation-release-근거) |

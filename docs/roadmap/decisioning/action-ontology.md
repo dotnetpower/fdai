@@ -487,7 +487,7 @@ Three orthogonal labels describe an action; they are not synonyms:
 |------|-----------|--------|---------|
 | `category` | this doc (§3) | remediation / ops / governance | *what kind of change* |
 | `trigger_kind` | this doc (§1) | rule_violation / operator_request / both | *who initiates* |
-| `side_effect_class` | [operator-console.md § 3.4](../interfaces/operator-console.md#34-tool-discovery-contract) | read / simulate / approve / execute / breakglass | *what the console tool does* |
+| `side_effect_class` | [operator-console-tool-catalog.md § 3.4](../interfaces/operator-console-tool-catalog.md#34-tool-discovery-contract) | read / simulate / approve / execute / breakglass | *what the console tool does* |
 
 Typical combinations: a `remediation` ActionType is
 `trigger_kind=rule_violation` and, when surfaced as a console tool, its

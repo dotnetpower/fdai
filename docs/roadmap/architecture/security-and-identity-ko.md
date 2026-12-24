@@ -1,7 +1,7 @@
 ---
 title: 보안과 아이덴티티
 translation_of: security-and-identity.md
-translation_source_sha: 0542fa270e90f95d4ba46b5de3c1cf0e3840c9d8
+translation_source_sha: 1c12cd5e27ed3087f186aeed5e90eef1c9fb975b
 translation_revised: 2026-11-04
 ---
 
@@ -21,7 +21,7 @@ Core는 ORR 교정 게시자를 레버 맵과 함께 있을 때만 받습니다.
 공유 릴리스 채널 계약은 원래 서명을 검증한 뒤에만 인증된 메타데이터를 정규화합니다.
 신뢰 루트나 승격 권한을 제공하지 않습니다. 정식 `DEV`와 기존 `development`는 같은 패키지
 허용 범위를 유지하며, 릴리스 후보나 릴리스의 어느 이름도 그 범위를 넓히지 않습니다.
-[릴리스 채널](../deployment/lifecycle-releases-and-channels-ko.md#릴리스-채널)을 참조하세요.
+[릴리스 채널](../deployment/lifecycle-releases-and-channels-ko.md#release-channel)을 참조하세요.
 
 ## 심각도 어휘
 
@@ -47,7 +47,7 @@ Reader`를 파생합니다. 역할을 직접 선택하거나 묶을 수 없습�
 애플리케이션 권한 및 모든 쓰기 역할은 기본 프로필 밖에 있습니다.
 
 - 실행기 는 "짧은 수명의, audience-scoped OIDC 토큰을 가져와" 만 노출하는 **`WorkloadIdentity`
-  인터페이스** 를 통해 인증해야 합니다. 이것이 [워크로드 신원 계약](csp-neutrality-ko.md#4-워크로드-아이덴티티-계약--oidc-토큰)
+  인터페이스** 를 통해 인증해야 합니다. 이것이 [워크로드 신원 계약](csp-neutrality-ko.md#4-워크로드-아이덴티티-계약---oidc-토큰)
   의 구현입니다; 구체적 발급자 (Azure 의 Managed Identity, AWS 의 IRSA, GCP 의 워크로드
   신원 Federation, 어떤 K8s 위의 SPIFFE/SPIRE) 는 그 인터페이스 뒤에 위치하지 `core/`
   에는 없습니다.
@@ -61,7 +61,7 @@ Reader`를 파생합니다. 역할을 직접 선택하거나 묶을 수 없습�
   인터페이스 뒤의 Azure 프로바이더 어댑터 내부에서만 등장.
 - **버티컬별 신원은 집계 라우터 신원과 함께 프로비저닝됩니다.** Terraform은
   `id-<workload><suffix>-executor`, `-change`, `-resilience`, `-finops` 신원을 생성합니다.
-  Fork-owned 정책 모듈이 버티컬 액션 whitelist를 연결합니다. 아래 [신원 대응](#identity-mapping)을
+  Fork-owned 정책 모듈이 버티컬 액션 whitelist를 연결합니다. 아래 [신원 대응](#신원-대응)을
   참조하세요.
 - 사람 승인 아이덴티티(HIL)는 실행 아이덴티티와 별개; 승인과 실행은 절대 동일 principal이
   아니며, 어떤 아이덴티티도 다른 도메인의 아이덴티티를 assume할 수 없음(cross-domain assumption은
@@ -154,7 +154,7 @@ fresh effective-access 근거가 있어야 액션을 처음부터 다시 평가�
   ([coding-conventions.instructions.md](../../../.github/instructions/coding-conventions.instructions.md)).
 - **앱은 환경변수 (또는 K8s 시크릿 마운트) 만 읽습니다.** CSP 시크릿 SDK (`SecretClient`,
   `SecretsManagerClient`, `SecretManagerServiceClient` 등) 를 호출해서는 안 됩니다; 이것이
-  [시크릿 계약](csp-neutrality-ko.md#3-시크릿-계약--환경변수--k8s-secret) 의 구현입니다.
+  [시크릿 계약](csp-neutrality-ko.md#3-시크릿-계약---환경변수--k8s-시크릿) 의 구현입니다.
   AKS 기본 구성의 주입 계층은 **관리형 Key Vault CSI 공급자 + 워크로드 신원**이며, 고정된 참조를
   namespace별 Kubernetes Secret으로 동기화합니다. 기존 Container Apps 설치는 호환 경로로만
   native Key Vault 참조를 유지합니다.
@@ -431,7 +431,7 @@ Resource 상태로 저장하거나 Console에 반환하지 않습니다.
 
 | 우선순위 | 결정 | 소유자 | 목표 |
 |----------|------|--------|------|
-| ~~P0~~ | ~~Executor-side 신원 대응~~ - **해결** in [신원 대응](#identity-mapping) | - | - |
+| ~~P0~~ | ~~Executor-side 신원 대응~~ - **해결** in [신원 대응](#신원-대응) | - | - |
 | ~~P0~~ | ~~Risk-classification 정책 (auto vs HIL) and initial 정책 승인자~~ - **해결** in [risk-classification-ko.md](../decisioning/risk-classification-ko.md) | - | - |
 | P1 | 정책 예외 워크플로 소유자와 SLA | TBD | 프로덕션 전 |
 | P1 | 감사 앵커 주기, WORM 바인딩 및 운영 검증 | TBD | 프로덕션 전 |

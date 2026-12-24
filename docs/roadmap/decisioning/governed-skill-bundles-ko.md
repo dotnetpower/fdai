@@ -122,6 +122,6 @@ reproducibility 검사, 승인 경계를 보존해야 하며 산출물 전송 �
 | To learn about | 읽기 |
 |----------------|------|
 | 구현 상태 및 남은 작업 | [구현 원장](../../roadmap-implementation/decisioning/governed-skill-bundles.md) |
-| Progressive single-skill 공개 | [프롬프트 조립](prompt-composition-ko.md#reviewed-runtime-skill) |
+| Progressive single-skill 공개 | [프롬프트 조립](prompt-composition-ko.md#검토된-런타임-스킬) |
 | 영속 trusted 산출물과 조립 | [Project Structure](../architecture/project-structure-ko.md) |
 | 읽기 전용 운영자 점검 | [Operator Console](../interfaces/operator-console-ko.md) |

@@ -255,7 +255,7 @@ az ad app permission admin-consent --id "$APPROVAL_BOT_APPID"
 
 실제 배포에서는 App Roles를 개별 사용자가 아니라 다섯 개의 `aw-*` Entra 보안
 그룹에 할당하세요
-([user-rbac-and-identity-ko.md § 4.4](../roadmap/interfaces/user-rbac-and-identity-ko.md#44-app-roles-token-surface)).
+([user-rbac-and-identity-ko.md § 4.4](../roadmap/interfaces/user-rbac-and-identity-ko.md#44-app-roles-토큰-표면)).
 
 전용 Operator channel-edge Managed Identity가 생성되면 해당 서비스 principal에는
 애플리케이션 전용 첨부 역할만 할당합니다. 이 신원에 사람용 FDAI 역할을 할당하지 마세요.

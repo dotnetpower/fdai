@@ -19,7 +19,7 @@ maintainer's local VS Code state.
   contains path-free WSL remote machine settings that VS Code Profile sync does not carry.
 - [../../../scripts/automation/configure-vscode-profile.py](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/automation/configure-vscode-profile.py)
   validates drift and safely merges remote machine settings.
-- [../../../DEVELOPING.md](../../../DEVELOPING.md#1-vs-code-profile-recommended) is the human
+- [../../../DEVELOPING.md](../../../DEVELOPING.md#2-vs-code-profile-and-tasks-recommended) is the human
   onboarding checklist.
 
 ## Procedure

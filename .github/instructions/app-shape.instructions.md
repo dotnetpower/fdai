@@ -21,7 +21,7 @@ The layers communicate through the event bus and git, not direct in-process call
 
 - **Brain = core engine (1); hands = action delivery (2); human touchpoints = console (3) + ChatOps (4); memory = rule catalog (5).**
 - The core is **CSP-neutral by design**: cloud access sits behind adapters (policy in OPA, IaC in Terraform).
-  **Azure is the only implemented target**; non-Azure providers are TBD (see [Implementation Focus](../copilot-instructions.md#implementation-focus-must)), and the neutral abstractions let a future adapter
+  **Azure is the only implemented target**; non-Azure providers are TBD (see [FDAI Core Principles](../copilot-instructions.md#fdai-core-principles-must)), and the neutral abstractions let a future adapter
   be added without a core rewrite.
   See [../../docs/roadmap/architecture/tech-stack.md](../../docs/roadmap/architecture/tech-stack.md).
 
@@ -187,7 +187,7 @@ The layers communicate through the event bus and git, not direct in-process call
 ## Azure Mapping (draft - reconfirm preview services at adoption time)
 
 Azure is the implemented target (see
-[Implementation Focus](../copilot-instructions.md#implementation-focus-must)); the shape stays
+[FDAI Core Principles](../copilot-instructions.md#fdai-core-principles-must)); the shape stays
 CSP-neutral in design by rendering five wire-level contracts (event bus, runtime, secret,
 workload identity, inventory) into Azure resources - see
 [../../docs/roadmap/architecture/csp-neutrality.md](../../docs/roadmap/architecture/csp-neutrality.md). The mapping is

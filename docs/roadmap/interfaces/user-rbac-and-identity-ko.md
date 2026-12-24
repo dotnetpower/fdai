@@ -17,7 +17,7 @@ Console, ChatOps 및 catalog-as-code 저장소에서 인증, 인가 및 감사�
 부여하거나 실행 보호 조건을 해제할 수 없습니다.
 
 *사람* 측면의 P0 blocker "최종 아이덴티티 매핑 (외부 IdP ↔ Entra ↔ Managed Identity)"
-([security-and-identity-ko.md#open-decisions](../architecture/security-and-identity-ko.md#open-decisions))
+([security-and-identity-ko.md#open-decisions](../architecture/security-and-identity-ko.md#열림-decisions))
 을 해결; executor-측 매핑은 거기 선언된 대로 유지.
 
 > RBAC는 사람이 어떤 작업을 할 수 있는지 정의합니다. 별도의 [담당 체계](agent-stewardship-and-handover-ko.md)는
@@ -684,7 +684,7 @@ Owner는 ID 및 액세스에서 요청자, 공급자 주체, 역할, 감사 상�
 - [ ] `fdai-owners` 와 `fdai-break-glass` 멤버십 로테이션 주기(수동 접근 리뷰 vs P2 Entra 접근
    Reviews).
 - [ ] 콘솔의 "초안 변경" UI가 P1(변경 안전성만)에 실릴지 P3(3개 버티컬 모두)에 실릴지
-   - [rule-governance-ko.md](../rules-and-detection/rule-governance-ko.md#open-decisions) 저작-UI 결정에 의존.
+   - [rule-governance-ko.md](../rules-and-detection/rule-governance-ko.md#열림-decisions) 저작-UI 결정에 의존.
 - [ ] 게스트 사용자가 `Contributor` 로 할당될 수 있는지 아니면 `Reader` 전용에만 머물러야
    하는지(§10.5 기본은 justification과 함께 기여자 허용).
 - [ ] 콘솔 세션 최대 수명 값(Conditional 접근 설정); 기본 권장: idle 8시간, 절대 24시간.

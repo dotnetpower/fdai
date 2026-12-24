@@ -193,7 +193,7 @@ ORR 은 새로운 특권 표면을 도입하지 않고 최소한의 새 코드�
 | 전달 의도 | 포크는 `ReadinessReportPublisher`를 Checks API 주석 또는 Console `ReadPanel`에 연결합니다. Core는 업스트림 `RemediationProposalPublisher`를 기계적으로 선택하지만, 배포는 이 선택을 통해 승인, 승격 또는 실행 권한을 제공하지 않습니다. |
 
 조정기는 다른 모든 코어 하위 시스템처럼 `shared/` 계약과 프로바이더만
-가져옵니다([project-structure.md](../architecture/project-structure-ko.md#module-boundaries)).
+가져옵니다([project-structure.md](../architecture/project-structure-ko.md#모듈-경계모듈-boundaries)).
 클라우드 SDK나 특권 신원은 보유하지 않습니다.
 ## 안전 자세
 

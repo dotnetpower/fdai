@@ -16,7 +16,7 @@ translation_revised: 2026-12-24
 ([`rust_cutover_manifest.json`](../../../../rust_cutover_manifest.json),
 [`Cargo.toml`](../../../../Cargo.toml)).
 
-[기술 스택(`OD-1`)](../tech-stack-ko.md#od-1-핵심-런타임-언어)의 Python 3.12 런타임 언어
+[기술 스택(`OD-1`)](../tech-stack-ko.md#od-1-core-런타임-언어)의 Python 3.12 런타임 언어
 결정과 [다중 서비스 저장소 구조](../multi-service-repository-layout-ko.md)의 기존 Python
 패키징 구성을 대체합니다.
 

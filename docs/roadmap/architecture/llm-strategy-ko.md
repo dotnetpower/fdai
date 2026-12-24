@@ -1,7 +1,7 @@
 ---
 title: LLM 전략(LLM Strategy)
 translation_of: llm-strategy.md
-translation_source_sha: ac408e30d99f5c49edceb70fcc38238f14706598
+translation_source_sha: 6d44d988852f9d5e3a75a317efb86bf45b57d6a9
 translation_revised: 2026-11-30
 ---
 # LLM 전략(LLM Strategy)
@@ -26,7 +26,7 @@ translation_revised: 2026-11-30
 - 유사도 임계와 abstain 조건은 **설정** , 하드코딩 아님.
 ## T1 - 경량 티어
 - **임베딩**: 작은 임베딩 모델이 인시던트를 벡터화하고 과거 패턴과 대응시킵니다. 비용 효율이 높은 호스팅 모델을 우선 사용하고, 데이터 잔류지나 비용이 요구하면 로컬 sentence-transformer를
-  사용합니다([데이터 프라이버시](#data-privacy-and-residency) 참조). 벡터는 상태 옆에 저장합니다(예: pgvector).
+  사용합니다([데이터 프라이버시](#데이터-프라이버시와-잔류지) 참조). 벡터는 상태 옆에 저장합니다(예: pgvector).
 - **후보 전용 의미 판단**: 소형 지시 모델이 범위가 제한된 문맥과 주체 범위로 제한된 기능을 사용해 타입이 지정된 의도, 대상, 요청 정보, 신뢰도, 모호성 및 액션 자세를 제안합니다.
   스키마가 잘못되면 범위가 제한되고 민감정보가 제거된 복구 정보만 전달하며 같은 바인딩에서 최대 3회 시도한 후 선택적으로 T2 바인딩으로 전환합니다. 호출자는 전환을 비활성화할 수 있습니다.
 - **검증된 계획 입력**: 수락된 판단은 신뢰할 수 없는 입력 묶음 안에서 의미 계획으로 전달됩니다. 결정론적 코드는 `advise_only`를 `action_subject: none`으로 정규화하고, `draft_only`에는 타입이 지정된
@@ -461,10 +461,10 @@ O(인덱스 조회). 각 선언은 `is_transitive`, `is_causal`, `temporal_order
 | `evaluates` | Rule → Property (M:M) | - | 규칙이 읽는 리소스 속성 |
 | `remediates` | Rule → ActionType (M:1) | - | 매칭 시 규칙이 제안하는 온톨로지 액션 |
 | `resource_of` | 신호 → Resource (M:1) | - | 신호가 관한 리소스 |
-| `overrides` | 재정의 → Rule (M:1) | - | 재정의가 이 규칙 대상([rule-governance-ko.md](../rules-and-detection/rule-governance-ko.md#override) 참조) |
+| `overrides` | 재정의 → Rule (M:1) | - | 재정의가 이 규칙 대상([rule-governance-ko.md](../rules-and-detection/rule-governance-ko.md#재정의-1) 참조) |
 | `causes` / `prevents` | Rule → 결과 (M:M, causal) | - | T2가 추론할 수 있는 causal 메타데이터(드묾) |
 | `precedes` / `follows` | 발견 사항 → 발견 사항 (M:M, temporal) | - | 하나의 인시던트에 대한 관련 발견 사항 상관관계 |
-| `contains` | Resource -> Resource (1:M, 부모 -> 자식) | ✓ | 소유/스코프 포함: 구독 -> resource-group -> 리소스, VNet -> 서브넷, 클러스터 -> node-pool입니다. 재귀 탐색은 저장된 parent-to-child direction을 따릅니다. [인벤토리 어댑터](csp-neutrality-ko.md#5-인벤토리-계약--리소스-그래프)가 채웁니다. |
+| `contains` | Resource -> Resource (1:M, 부모 -> 자식) | ✓ | 소유/스코프 포함: 구독 -> resource-group -> 리소스, VNet -> 서브넷, 클러스터 -> node-pool입니다. 재귀 탐색은 저장된 parent-to-child direction을 따릅니다. [인벤토리 어댑터](csp-neutrality-ko.md#5-인벤토리-계약---리소스-그래프)가 채웁니다. |
 | `attached_to` | Resource → Resource (M:1) | - | 수명 결합 첨부: NIC→VM, disk→VM, private-endpoint→대상. 부모 삭제 시 자식이 깨짐. |
 | `depends_on` | Resource → Resource (M:M) | - | 정상 동작에 필요한 논리적 참조: ContainerApp→Key-Vault / ACR / Postgres, managed-identity→앱. 끊긴 엣지는 대상 이 아니라 dependent 를 degrade. |
 | `peered_with` | Resource ↔ Resource (M:M, symmetric) | - | Independently supported directed 기록 두 개로 표현하는 네트워크 peer이며 기록 하나는 reverse를 imply하지 않습니다. |
@@ -479,7 +479,7 @@ risk-gate가 [risk-classification-ko.md](../decisioning/risk-classification-ko.m
 enum 대신 *실제* 영향 범위 를 계산할 수 있게 하고, T2 가 대상 리소스 주변 **depth-2 이웃
 서브그래프** 를 프롬프트로 받을 수 있게 하는 것 - 벌거벗은 리소스 id 가 아니라 근거 있고
 인용 가능한 컨텍스트. 권위 있는 출처 는
-[인벤토리 계약](csp-neutrality-ko.md#5-인벤토리-계약--리소스-그래프); `core/` 는 절대 클라우드
+[인벤토리 계약](csp-neutrality-ko.md#5-인벤토리-계약---리소스-그래프); `core/` 는 절대 클라우드
 SDK 로 조회하지 않음. 새 링크 종류는 어댑터가 발행 하기 전에
 `shared/contracts/ontology/link-type.json` 에 먼저 추가해야 함 - 미인식 `ResourceType` 과
 동일하게, 미인식 링크는 자동 등록이 아니라 이슈 오픈 (self-extending 온톨로지,
@@ -644,7 +644,7 @@ ActionType 의 `interfaces` 집합은 실행기 가 지켜야 하는 런타임 �
 | `DataPlaneMutating` | 사용자 데이터 건드림. **영향 범위 무관하게 기본 HIL**. |
 | `IdempotentByKey` | 동일 멱등성 키로 재시도 안전; 실행기 의 dedup 이 이 키 사용. |
 | `RateLimited` | 버킷 상한(per-resource, per-tier, global) 준수 필수; 오버플로우는 HIL 로 degrade. |
-| `RequiresInventoryFresh` | 대상 Resource 의 인벤토리 레코드가 `freshness_ttl` 초과 stale 이면 실행 금지. 유령 리소스 액션 방지 - 인벤토리 계약 ([csp-neutrality-ko.md § 5](csp-neutrality-ko.md#5-인벤토리-계약--리소스-그래프)) 이 최신성 커서 공급. |
+| `RequiresInventoryFresh` | 대상 Resource 의 인벤토리 레코드가 `freshness_ttl` 초과 stale 이면 실행 금지. 유령 리소스 액션 방지 - 인벤토리 계약 ([csp-neutrality-ko.md § 5](csp-neutrality-ko.md#5-인벤토리-계약---리소스-그래프)) 이 최신성 커서 공급. |
 | `GraphTraversalRequired` | blast-radius 계산이 Resource → Resource 링크 (`contains` / `attached_to` / `depends_on`) 트래버설에 의존. 그래프 없으면 ActionType abstain. |
 | `CrossResource` | 여러 Resource 를 변경; 실행기 가 deadlock-free 결정론적 순서로 N 개 per-resource 락 획득. |
 | `AsymmetricRollback` | 롤백 경로 가 정확한 역이 아님 (예: PITR 이 Δ-data 유실). auto → HIL demotion 강제; 다른 차원 무관하게 auto 선택 안 됨. |
@@ -695,7 +695,7 @@ signature = sha256(
 - **민감정보 제거가 해시 전 실행** - 그래서 시크릿이 절대 서명에 진입 못함.
 - **`evaluates` 에 명명된 속성만** 참여, 그래서 관련 없는 리소스 churn이 재사용을 무효화하지 않음.
 - **카탈로그 / 모델 버전 bump** 와 **shadow ↔ 강제 적용 전이** 는 새 서명 강제, 별도 cache-flush
-  스텝 없이 [비용 통제 수단](#비용-컨트롤cost-controls) 의 무효화 규칙 적용 보장.
+  스텝 없이 [비용 통제 수단](#비용-컨트롤비용-통제-수단) 의 무효화 규칙 적용 보장.
 
 ### 재사용 감사 (모든 레이어, 적중 포함)
 

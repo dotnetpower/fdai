@@ -1,7 +1,7 @@
 ---
 title: Near-real-time detection paths
 translation_of: near-real-time-detection-paths.md
-translation_source_sha: 3a497593da7624b4b8dd963812ba3e97f306e14d
+translation_source_sha: 957d80e48ceb25b9ec06554af133c38ec135160b
 translation_revised: 2026-11-30
 ---
 
@@ -126,7 +126,7 @@ ARG 변경은 최신성 힌트로 유지하며 평가 전에 현재 상태를 �
 세 개의 `RoutedMetricProvider` 경로는 해당 env-var가 공급되면
 [`wire_azure_container`](../../../services_rs/core-control-plane/src/migrated/fdai/composition/wire_azure.rs)가
 자동으로 조립함 -
-[`infra/README.md § Opt-in variables`](../../../infra/README.md#opt-in-variables-metric-analyzer-tick--prometheus)
+[`infra/README.md § Opt-in variables`](../../../infra/README.md#metric-analyzer-tick-and-prometheus)
 참조. 두 push 경로는 포크가 리소스별로 인스턴스화하는 Terraform 모듈;
 여러 경로가 하나의 공급자 중립 메트릭 이름을 공유하면 선택적 프로바이더 호환성 검사가
 dispatch 전에 정확한 조회 대상을 수락하는 첫 경로를 선택합니다. Metrics API 경로는 이 경계를

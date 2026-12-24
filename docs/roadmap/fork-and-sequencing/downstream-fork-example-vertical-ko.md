@@ -1,7 +1,7 @@
 ---
 title: Fork Example Vertical - 새 비즈니스 오브젝트 end-to-end
 translation_of: downstream-fork-example-vertical.md
-translation_source_sha: 5bf43e3a1655dca1dee44c1ff2c0558203bdcc69
+translation_source_sha: e319eefb87eb0108e65f7ca396f410c0041e94eb
 translation_revised: 2026-11-30
 ---
 
@@ -50,13 +50,13 @@ single-shot: 오퍼레이터가 이름으로 요청하는 on-demand `resource-gr
 **Contents**
 
 1. [개요와 설계 제약](#1-개요와-설계-제약)
-2. [온톨로지 (ObjectType + LinkType)](#2-ontology-objecttype--linktype)
-3. [신호 소스](#3-signal-소스)
+2. [온톨로지 (ObjectType + LinkType)](#2-온톨로지-objecttype--linktype)
+3. [신호 소스](#3-신호-소스)
 4. [ActionType 카탈로그](#4-actiontype-카탈로그)
 5. [Rule 카탈로그](#5-rule-카탈로그)
-6. [전달 어댑터 (결정 발행기)](#6-delivery-adapter-결정-publisher)
-7. [읽기 패널](#7-read-panel)
-8. [`entry.py`에서 배선](#8-entrypy에서-wiring)
+6. [전달 어댑터 (결정 발행기)](#6-전달-어댑터-결정-발행기)
+7. [읽기 패널](#7-읽기-패널)
+8. [`entry.py`에서 배선](#8-entrypy에서-배선)
 9. [Shadow-first 승격 경로](#9-shadow-first-승격-경로)
 10. [Anti-pattern](#10-anti-pattern)
 
@@ -97,7 +97,7 @@ single-shot: 오퍼레이터가 이름으로 요청하는 on-demand `resource-gr
 ## 2. 온톨로지 (ObjectType + LinkType)
 
 Recipe 참조:
-[seam-recipes 5.8a](downstream-fork-seam-recipes-ko.md#58a-ontology-objecttype--linktype-추가).
+[seam-recipes 5.8a](downstream-fork-seam-recipes-ko.md#58a-온톨로지-objecttype--linktype-추가).
 
 **새 ObjectType** (`fork/vocabulary/object-types/` 아래):
 
@@ -260,7 +260,7 @@ Word 문서)에 publish 하는 포크는 대신 `state_forward_only`를 사용�
 ## 5. Rule 카탈로그
 
 Recipe 참조:
-[seam-recipes 5.8](downstream-fork-seam-recipes-ko.md#58-rule-catalog-추가).
+[seam-recipes 5.8](downstream-fork-seam-recipes-ko.md#58-rule-카탈로그-추가).
 
 두 룰이 작업 흐름을 driven.
 
@@ -336,7 +336,7 @@ provenance:
 ## 6. 전달 어댑터 (결정 발행기)
 
 Recipe 참조:
-[seam-recipes 5.13](downstream-fork-seam-recipes-ko.md#513-delivery-adapter-커스텀-publisher).
+[seam-recipes 5.13](downstream-fork-seam-recipes-ko.md#513-전달-어댑터-커스텀-발행기).
 
 `governance.publish-decision` ActionType이 렌더된 결정 페이로드를
 포크의 발행기에 전달. 최소 Confluence 페이지 발행기는
@@ -380,7 +380,7 @@ N개 제안을 다음과 함께 리스트:
 ## 8. `entry.py`에서 배선
 
 Recipe 참조:
-[seam-recipes 5.15](downstream-fork-seam-recipes-ko.md#515-fork-진입점-entrypy).
+[seam-recipes 5.15](downstream-fork-seam-recipes-ko.md#515-포크-진입점-entrypy).
 
 포크의 `entry.py`가 조립:
 

@@ -22,7 +22,7 @@ Design documents govern published architecture and behavior, not contract-preser
 - **Documentation updates**: update documentation when changing documented behavior, public interfaces,
   supported DI seams, operator config, or schemas; internal repairs do not require roadmap edits.
 - **Bilingual docs (MUST)**: user-facing docs (root `README.md` and everything under
-  `docs/**/*.md`) ship as canonical `foo.md` plus Korean `foo-ko.md`; editing either MUST update both in the same PR. New docs add both files. `check-translations.sh` requires the pair and matching `translation_source_sha`; `.github/**` stays English canonical. See the [full rules](language.instructions.md#user-facing-doc-translations-ko).
+  `docs/**/*.md`) ship as canonical `foo.md` plus Korean `foo-ko.md`; editing either MUST update both in the same PR. New docs add both files. `check-translations.sh` requires the pair and matching `translation_source_sha`; `.github/**` stays English canonical. See the [full rules](language.instructions.md#user-facing-doc-translations--komd).
 - Reflect architecture and public contracts in relevant design documents. Private helpers and internal
   module moves do not require roadmap updates.
 
@@ -45,7 +45,7 @@ Design documents govern published architecture and behavior, not contract-preser
   were removed in the Rust cutover on 2026-12-08.
 - Favor CSP-neutral abstractions (OPA for policy, Terraform for IaC) over vendor-specific APIs.
   Vendor SDK calls MUST sit behind a provider interface. **Azure is the only implemented
-  target** (see [Implementation Focus](../copilot-instructions.md#implementation-focus-must));
+  target** (see [FDAI Core Principles](../copilot-instructions.md#fdai-core-principles-must));
   the interface is preserved so a future non-Azure adapter is additive, but no other adapter
   is built until it is scoped in a future phase.
 - Keep environment-specific behavior configurable. Validate external deployment/runtime configuration

@@ -121,7 +121,7 @@ These apply to **every** tier:
   Korean. Use `Decision`, `Human approval`, and `Ownership` instead of bare `verdict`, `HIL`, and
   `stewardship`. Preserve canonical contract terms in code, schemas, serialized examples, and the
   first technical gloss when readers need to correlate the two layers. Use the terminology table in
-  the [documentation-writing skill](../skills/documentation-writing/SKILL.md#separate-contract-vocabulary-from-display-vocabulary).
+  the [documentation-writing skill](../skills/documentation-writing/SKILL.md#5-separate-contract-vocabulary-from-display-vocabulary).
 - **Bold lead-ins**: bulleted lists in Tier A / B docs use a `**Bold key**:`
   lead-in when practical, so the eye can scan.
 - **Concrete examples**: any capability described in prose SHOULD have an
@@ -140,7 +140,7 @@ These apply to **every** tier:
   substitute for real prose in the body.
 - **Bilingual pair**: a change to `foo.md` MUST update `foo-ko.md` in the
   same PR and refresh `translation_source_sha`
-  ([language.instructions.md](language.instructions.md#user-facing-doc-translations-ko)).
+  ([language.instructions.md](language.instructions.md#user-facing-doc-translations--komd)).
   After semantic review of the changed Korean translation, pass only that file to
   `python3 scripts/quality/localization/refresh-translation-sha.py <changed-reviewed-ko.md>`.
   Never stamp unrelated translations current. Use changed-path checks and result reuse from

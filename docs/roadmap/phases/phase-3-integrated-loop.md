@@ -30,7 +30,7 @@ package that carries the deliverable in
   [core/risk_gate/precedence.py](../../../crates/core/fdai-domain-core/src/migrated/risk_gate/precedence.rs).
 - **DR/Chaos scheduler** with window-based test failover / game days, deep DB-DR handling, and
   measured RPO/RTO reporting
-  ([#dr--chaos--scheduled-periodic-testing](#dr--chaos--scheduled-periodic-testing)).
+  ([#dr--chaos--scheduled-periodic-testing](#dr--chaos---scheduled-periodic-testing)).
   Module: [core/verticals/resilience.py](../../../crates/core/fdai-domain-core/src/migrated/verticals/resilience/orchestrator.rs).
 - **FinOps auto-actions** with risk-gated autonomy delivered as remediation PRs
   ([FinOps](#finops)).
@@ -225,7 +225,7 @@ Each criterion is measurable on the fixed scenario set and measurement window
 - Feeds **P4** ([phase-4-scale.md](phase-4-scale.md)): the integrated autonomous MVP is P4's
   starting point for continuous measurement, pattern-library growth, and model tracking on
   the Azure baseline. **Multi-cloud expansion is TBD** (see
-  [Always-On Rules](../../../.github/copilot-instructions.md#always-on-rules-must)).
+  [FDAI Core Principles](../../../.github/copilot-instructions.md#fdai-core-principles-must)).
 
 ## Related docs
 

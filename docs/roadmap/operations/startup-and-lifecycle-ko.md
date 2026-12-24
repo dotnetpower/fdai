@@ -1,7 +1,7 @@
 ---
 title: 시작과 라이프사이클(Startup and Lifecycle)
 translation_of: startup-and-lifecycle.md
-translation_source_sha: d65aa52fb606e5fc466239f5dc2c50b79643faf2
+translation_source_sha: fe3c3e01dc630a519b4b7f9e68daac9ed22082a3
 translation_revised: 2026-11-30
 ---
 
@@ -17,7 +17,7 @@ FDAI가 새로 프로비저닝된 Azure 구독에서 **콜드로 시작해 정�
 [architecture.instructions.md](../../../.github/instructions/architecture.instructions.md) 에서.
 
 Azure 초점: 비-Azure 프로바이더는 TBD
-([Always-On 룰](../../../.github/copilot-instructions.md#always-on-rules-must)).
+([FDAI 핵심 원칙](../../../.github/copilot-instructions.md#fdai-core-principles-must)).
 아래 타임라인 제안은 방향성이지 하드 규칙 아님; **게이트는 하드**.
 
 > **구현 상태**: 현재 참조 Terraform은 KEDA 규모 룰 없이 `min_replicas = 1`인 단일
@@ -303,7 +303,7 @@ stopped/deallocated 상태로 되돌렸습니다.
 1. **Diagnostic Settings** - 대상 구독과 각 in-scope 리소스 그룹에서, Activity Log(과 리소스별
    로그)을 **Event Hubs Kafka 토픽** 으로 forward 하는 Diagnostic Settings 활성화 - 이것이
    CSP-중립 이벤트 버스 계약
-   ([csp-neutrality-ko.md § 이벤트버스 계약](../architecture/csp-neutrality-ko.md#1-이벤트버스-계약--kafka-와이어-프로토콜)).
+   ([csp-neutrality-ko.md § 이벤트버스 계약](../architecture/csp-neutrality-ko.md#1-이벤트버스-계약---kafka-와이어-프로토콜)).
 2. **Kafka 토픽 + 컨슈머 그룹** - Event Hubs 네임스페이스에 첫날 토픽들을 생성
    (`fdai.change.events`, `fdai.dr.events`, `fdai.finops.events`, 그리고 그들의 `<topic>.dlq`
    형제) 하고 `event-ingest` 를 위한 컨슈머 그룹 등록.
@@ -313,7 +313,7 @@ stopped/deallocated 상태로 되돌렸습니다.
    강제 적용이 활성화되기 전에 실행됨 (poison-pill 프로브).
 
 구체적 이벤트 타입과 필터 표현식은 **TBD** 이며
-[deploy-and-onboard-ko.md#event-source-subscription](../deployment/deploy-and-onboard-ko.md#event-source-subscription)
+[deploy-and-onboard-ko.md#event-source-subscription](../deployment/deploy-and-onboard-ko.md#이벤트-소스-구독)
 에 캡처.
 
 ## 모델 프로비저닝 부트스트랩
@@ -337,7 +337,7 @@ materialize하고 런타임/Operator API는 구성된 파일 시스템 경로를
    전에는 명시적인 레지스트리 PR로 모델 변경을 검토합니다. 조정기는 새 계열과 폐기
    공지를 감시하고 초안 PR을 열지만 실제 운영 대응을 자동 교체하지 않습니다.
 
-전체 설계: [llm-strategy-ko.md § 모델 프로비저닝 and 수명 주기](../architecture/llm-strategy-ko.md#model-provisioning-and-lifecycle).
+전체 설계: [llm-strategy-ko.md § 모델 프로비저닝 and 수명 주기](../architecture/llm-strategy-ko.md#모델-프로비저닝과-라이프사이클).
 
 ## Shadow-First 롤아웃 레시피
 
@@ -355,7 +355,7 @@ materialize하고 런타임/Operator API는 구성된 파일 시스템 경로를
 
 - 어떤 회귀는 승격된 규칙을 **자동으로 shadow로 강등** - 강등은 승격 승인자를 절대 필요로 하지
   않아 안전 방향 저하는 항상 빠름
-  ([rule-governance-ko.md](../rules-and-detection/rule-governance-ko.md#effects-mode)).
+  ([rule-governance-ko.md](../rules-and-detection/rule-governance-ko.md#effects-모드)).
 - 강제 적용 승격은 제안한 운영자와 **별도 승인** 필요
   ([security-and-identity-ko.md](../architecture/security-and-identity-ko.md)).
 - 비상 정지는 D+7 종료 전에 도달 가능성 검증.
@@ -376,16 +376,16 @@ materialize하고 런타임/Operator API는 구성된 파일 시스템 경로를
 
 1. HIL A1 트래픽과 다이제스트를 위해 `aw-approvers` 로 백업된 Teams **그룹-연결 팀** 생성;
    멤버십은 이후 Entra 그룹을 자동 추종
-   ([channels-and-notifications-ko.md#51-audience-derivation-channel-as-audience](../interfaces/channels-and-notifications-ko.md#51-audience-derivation-channel-as-audience)).
+   ([channels-and-notifications-ko.md#51-audience-derivation-channel-as-audience](../interfaces/channels-and-notifications-ko.md#51-오디언스-파생-channel-as-audience)).
 2. 5개 Entra 보안 그룹 (`aw-readers`, `aw-contributors`, `aw-approvers`, `aw-owners`,
    `aw-break-glass`) 프로비저닝, 구성 자리에 objectId 주입
-   ([user-rbac-and-identity-ko.md#42-security-groups-slots](../interfaces/user-rbac-and-identity-ko.md#42-security-groups-slots)).
+   ([user-rbac-and-identity-ko.md#42-security-groups-slots](../interfaces/user-rbac-and-identity-ko.md#42-보안-그룹-slots)).
 3. `aw-approvers`/`aw-owners` 에 Conditional 접근 적용: phishing-resistant MFA 필수,
    이전 방식 auth 블록; `aw-owners` 에 compliant-device 추가
-   ([user-rbac-and-identity-ko.md#43-conditional-access](../interfaces/user-rbac-and-identity-ko.md#43-conditional-access)).
+   ([user-rbac-and-identity-ko.md#43-conditional-access](../interfaces/user-rbac-and-identity-ko.md#43-conditional-접근)).
 4. 강제 적용 승격, 예외, 재정의에 **quorum-2** 규칙을 유지하는 데 필요한 최소 멤버 수로
    `aw-approvers` 채움
-   ([user-rbac-and-identity-ko.md#51-codeowners-single-approver-group-path-based-reviewer-count](../interfaces/user-rbac-and-identity-ko.md#51-codeowners-single-approver-group-path-based-reviewer-count)).
+   ([user-rbac-and-identity-ko.md#51-codeowners-single-approver-group-path-based-reviewer-count](../interfaces/user-rbac-and-identity-ko.md#51-목표-codeowners-단일-승인자-그룹-경로-기반-리뷰어-카운트)).
 5. Core와 Operator에 같은 `FDAI_TEAMS_APPROVAL_TEAM_ID` 및
    `FDAI_TEAMS_APPROVAL_CHANNEL_ID`를 제공하고 Core에 `FDAI_TEAMS_APPROVAL_ACTIVITY_URL`과
    채널 주체 매핑을 제공합니다. 5개 Entra 그룹 id는 역할
@@ -395,7 +395,7 @@ materialize하고 런타임/Operator API는 구성된 파일 시스템 경로를
 6. **Slack 워크스페이스 프로비저닝** (P1 A1 채널): FDAI Slack 앱 설치, `chat:write`
    부여, 필수 Slack userId ↔ Entra OID 매핑 저장소 채움; 매핑이 비어 있지 않을 때까지 Slack
    어댑터는 A1 트래픽 거부
-   ([channels-and-notifications-ko.md#7-channel-specific-notes](../interfaces/channels-and-notifications-ko.md#7-channel-specific-notes)).
+   ([channels-and-notifications-ko.md#7-channel-specific-notes](../interfaces/channels-and-notifications-ko.md#7-채널-특이-노트)).
 7. `config/notifications-matrix.yaml`의 A1 기본 및 대체 경로 변경을 재정의와 같은 검토
    엄격도로 커밋합니다. 거버넌스 CI는 서로 다른 권한 보유 검토자 2명을 요구하고 제안자,
    공동 작성자 또는 커미터의 승인을 차단합니다.
@@ -411,7 +411,7 @@ materialize하고 런타임/Operator API는 구성된 파일 시스템 경로를
 
 ## 자율 발견 루프 시동
 
-[자율 규칙 발견 루프](../rules-and-detection/rule-catalog-collection-ko.md#autonomous-rule-discovery)는
+[자율 규칙 발견 루프](../rules-and-detection/rule-catalog-collection-ko.md#자율-규칙-발견자율-rule-발견)는
 **첫날에 비활성화됩니다**. `discovery.enabled`는 기본값이 `false`인 감사 가능한 런타임 정책
 설정이고, `discovery.shadow_decision_threshold`는 구성된 최소 결정 수입니다. 이 선호 설정을
 활성화하는 것만으로 루프가 활성화되지는 않습니다. 순수 활성화 집약기는 다음의 최신 근거가 모두
@@ -448,14 +448,14 @@ materialize하고 런타임/Operator API는 구성된 파일 시스템 경로를
 
 - **Rule / rule-set** - `draft → audit(shadow) ⇄ enforce(deny/remediate) → deprecated`,
   `disabled` 은 어떤 활성 상태에서도 도달 가능
-  ([rule-governance-ko.md#lifecycle-and-versioning](../rules-and-detection/rule-governance-ko.md#lifecycle-and-versioning)).
+  ([rule-governance-ko.md#lifecycle-and-versioning](../rules-and-detection/rule-governance-ko.md#라이프사이클과-버전-관리)).
 - **배정** - 스코프, `effect`, `enforcement` 플래그에 바인딩. Effects는 승격 게이트 하에
   전이; 회귀는 자동 강등.
 - **Exemption** - `active → expired` (time-boxed; auto-renew 없음)
-  ([rule-governance-ko.md#exemptions](../rules-and-detection/rule-governance-ko.md#exemptions)).
+  ([rule-governance-ko.md#exemptions](../rules-and-detection/rule-governance-ko.md#exemption)).
 - **재정의** - `active → removed`; 수명이 긴 가능(강제 만료 없음), 스코프는 resource-group-
   equivalent 이하이어야 함
-  ([rule-governance-ko.md#overrides](../rules-and-detection/rule-governance-ko.md#overrides)).
+  ([rule-governance-ko.md#overrides](../rules-and-detection/rule-governance-ko.md#재정의)).
 - **액션** - `proposed → risk-gated → executed | rejected → rolled-back (해당 시)`. 모든
   상태가 멱등성 키를 운반하여 리플레이는 no-op.
 
@@ -466,7 +466,7 @@ materialize하고 런타임/Operator API는 구성된 파일 시스템 경로를
 - [ ] Discovery-루프 시동 임계 `N` (shadow-decision 카운트) 과 그 회귀-안전 근거.
 - [ ] Kafka 토픽 레이아웃 + Diagnostic-Settings 포워더 필터 형상과 소스별 속도 상한.
 - [ ] 부트스트랩 런북: 포크가 D+0에 도달하기 위한 정확한 명령 시퀀스 (
-      [operating-and-verification-ko.md](operating-and-verification-ko.md#runbook-set) 소유).
+      [operating-and-verification-ko.md](operating-and-verification-ko.md#런북-세트) 소유).
 - [x] 예행 실행 HIL 절차: `scripts/operations/run-hil-bootstrap-canary.py`가 범위가 제한된
       합성 페이로드로 조립된 Teams 액티비티 수신기, 서명된 내부 콜백, 공유 결정 서비스, 영속
       보낼 편지함, 리스 펜싱 재구동 작업자를 구동하고, 종단 결과, 감사 개수, 잔존 레코드 없는

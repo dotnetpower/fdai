@@ -93,7 +93,7 @@ anti_scope: >-                          # 선택적; 워크플로가 의도적�
   로드 시 실패한다 - [`rule.py`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/rule.rs) 의
   `remediates` 링크가 쓰는 동일한 cross-reference 규율.
 - `compensated_by` 는 설정 시 역시 `ActionType` 이름 으로 해석 MUST. 그 스텝의
-  saga 롤백 액션이다 ([5절](#5-saga-보상saga-compensation) 참조).
+  saga 롤백 액션이다 ([5절](#5-saga-보상saga-보상) 참조).
 - `on_failure` 는 설정 시 같은 워크플로 내 스텝 리스트에서 **뒤에 오는** 기존 단계
   `id` 를 참조 MUST (자기 자신이나 앞 스텝은 불가), 정확히
   [`Runbook`](../../../crates/core/fdai-domain-core/src/migrated/runbook/models.rs) 스텝처럼. 역방향 대체 경로 은

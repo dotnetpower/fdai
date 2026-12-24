@@ -1,7 +1,7 @@
 ---
 title: Operator Console - Data and Wire Contracts
 translation_of: operator-console-wire-contracts.md
-translation_source_sha: 7aad9ee06b113952f69fe786200c0f60a7ec6374
+translation_source_sha: 394d1183efa9e27cc91e31bf48e8d1cfc5620f71
 translation_revised: 2026-11-30
 ---
 
@@ -100,7 +100,7 @@ Core 초기화는 조립된 런타임 데이터 모델과 사람 승인 레지�
 자체 표시 데이터와 인증된 GET 경로를 소유하며 1분 유효기간은 승인이나 Incident 생성 권한을
 부여하지 않습니다. 공용 Kafka 허용 목록에는 이 구독과 정제된 DLQ만 추가하며 제안, 승인,
 변경 발행자를 추가하지 않습니다.
-[관측 전달 계약](../architecture/aks-outbound-connector-ko.md#operator-전달-계약)을 참조하세요.
+[관측 전달 계약](../architecture/aks-outbound-connector-deployment-proposals-ko.md#operator-전달-계약)을 참조하세요.
 
 ### 13.1 감사 항목 - `console.turn` action_kind
 

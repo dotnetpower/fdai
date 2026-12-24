@@ -1,7 +1,7 @@
 ---
 title: Phase 4 - 스케일 (Azure); 멀티 클라우드 (TBD)
 translation_of: phase-4-scale.md
-translation_source_sha: 8fa2dd49eb4b9dcb86069cb2378335dc4099fa8b
+translation_source_sha: 3c834fcd8058e02d4fb4a4513ec0d68bb1b8433b
 translation_revised: 2026-11-30
 ---
 
@@ -12,7 +12,7 @@ translation_revised: 2026-11-30
 대비 검증** 유지. 여기서 어떤 배수도 주장되지 않음; 단계 4는 시스템이 스케일할 때 단계 0 증거를
 현재하게 유지. **멀티 클라우드 확장은 연기(TBD)** ; 아래 *TBD (deferred)* 표시된 섹션은
 전방-지향 설계로 보존되며 비-Azure 대상이 명시적으로 스코프될 때까지 이 로드맵에서 구축되지 않음
-([Always-On 룰](../../../.github/copilot-instructions.md#always-on-rules-must)
+([FDAI 핵심 원칙](../../../.github/copilot-instructions.md#fdai-core-principles-must)
 참조).
 
 이 단계는 단계 0-3 코어 위에 구축되고 변경하지 않음.
@@ -87,7 +87,7 @@ CSP-중립 원칙을 **설계 불변식**(어댑터 표면, 정규화 스키마)
 ## 프로바이더 어댑터 경계 (TBD - deferred)
 
 > 이 섹션은 향후 비-Azure 대상을 위한 **설계 불변식** 으로 보존. 이 단계에서 **구축되지 않음** ;
-> [Always-On 룰](../../../.github/copilot-instructions.md#always-on-rules-must)
+> [FDAI 핵심 원칙](../../../.github/copilot-instructions.md#fdai-core-principles-must)
 > 참조.
 
 코어 엔진은 CSP-중립 유지; 새 클라우드는 어댑터 구현으로 추가되지 절대 코어 포크로 추가되지
@@ -147,7 +147,7 @@ CSP-중립 원칙을 **설계 불변식**(어댑터 표면, 정규화 스키마)
 ## 이벤트 버스 이식성 (TBD - deferred)
 
 > 연기; Azure에서 버스는 Event Hubs의 Kafka 엔드포인트
-> ([tech-stack-ko.md](../architecture/tech-stack-ko.md#od-3-멀티-클라우드-이벤트-버스-phase-4--tbd) 참조).
+> ([tech-stack-ko.md](../architecture/tech-stack-ko.md#od-3-멀티-클라우드-이벤트-버스-단계-4---tbd) 참조).
 
 - 비-Azure 대상을 범위에 포함할 때만 OD-3을 결정합니다. 어떤 managed Kafka 또는 다른 로그
   구현이 기존 Kafka wire 순서, 재생, DLQ 계약을 보존하는지 검증합니다.
@@ -241,7 +241,7 @@ CSP-중립 원칙을 **설계 불변식**(어댑터 표면, 정규화 스키마)
 > confidential 노드)이나 Container Apps 한계를 압박하는 heavy 셀에서만 채택. 이식성은
 > 런타임 계약(OCI 이미지 + Knative-호환 매니페스트 subset, Dapr 없음 / Envoy-specific
 > 유입 없음,
-> [csp-neutrality-ko.md](../architecture/csp-neutrality-ko.md#2-런타임-계약--oci-이미지--knative-호환-매니페스트))
+> [csp-neutrality-ko.md](../architecture/csp-neutrality-ko.md#2-런타임-계약---oci-이미지--knative-호환-매니페스트))
 > 으로 보장되므로, AKS 이동은 `infra/modules/runtime/aks/` 렌더이지 `core/` 리라이트가 아니다.
 
 - **언제 AKS:** `sovereign` 프로파일이 요구하거나(LGTM / ClickHouse / 리전 내 LLM 이 AKS
@@ -267,7 +267,7 @@ CSP-중립 원칙을 **설계 불변식**(어댑터 표면, 정규화 스키마)
   을 올림.
 - **멀티 클라우드 이식성은 이 단계의 exit 기준이 아님** - 연기(TBD) 되며 향후 단계에서
   스코프될 예정
-  ([Always-On 룰](../../../.github/copilot-instructions.md#always-on-rules-must)
+  ([FDAI 핵심 원칙](../../../.github/copilot-instructions.md#fdai-core-principles-must)
   참조).
 
 ## 열림 Questions

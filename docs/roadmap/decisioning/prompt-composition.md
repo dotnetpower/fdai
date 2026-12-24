@@ -48,7 +48,7 @@ output is used when configured; otherwise the exact schema accompanies the reque
 application validates returned JSON against it. This does not relax evidence verification or the
 separate mixed-publisher operational T2 quality gate.
 
-The [Core mini latency router](../interfaces/narrator-routing-and-latency.md#core-owned-mini-candidate-selection)
+The [Core mini latency router](../interfaces/narrator-routing-and-latency.md#core-owned-lightweight-nano--mini-candidate-selection)
 freezes the author/reviewer pair once per turn, including deferred stages. Its opt-in probes contain
 only synthetic `OK` requests, never these prompt packs or operator content. Routing changes neither
 the optional T2 refinement nor judge/critic bindings; implementation and validation status belong

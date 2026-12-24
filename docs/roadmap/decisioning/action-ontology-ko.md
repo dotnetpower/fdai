@@ -1,7 +1,7 @@
 ---
 title: Action 온톨로지
 translation_of: action-ontology.md
-translation_source_sha: 86e050650352426d6bccd93cd31d79aeafc3795f
+translation_source_sha: 0b132ac23a29dcbc459284503b2e0b04cd2f3c8b
 translation_revised: 2026-11-30
 ---
 
@@ -422,7 +422,7 @@ MCP 서버 도구 하나를 `tool.*` ActionType 하나에 매핑한다. `tool.*`
 은 측정 가능한 `promotion_gate` 를 가진 shadow-first 이고 임의의 변경
 ActionType 과 동일한 7개 안전조건을 carry 하므로, 워크플로 스텝이
 `action_type_ref` 로 참조하며 이를 상속 MAY.
-[execution-model-ko.md § 5.6](execution-model-ko.md#56-tool-call-tool_call) 참조.
+[execution-model-ko.md § 5.6](execution-model-ko.md#56-도구-호출-tool_call) 참조.
 
 `tool.*` ActionType 은 `ceiling_by_tier` 를 declare SHOULD. reversible,
 resource-scoped, control-plane, low-cost 인 도구 은 risk-classification
@@ -474,7 +474,7 @@ ActionType 은 자신의 호출 을 어느 트리거가 생성했는지 모름 -
 |------|-----------|------|------|
 | `category` | 이 doc (§3) | 교정 / ops / 거버넌스 | *어떤 종류의 변경* |
 | `trigger_kind` | 이 doc (§1) | rule_violation / operator_request / both | *누가 시작* |
-| `side_effect_class` | [operator-console.md § 3.4](../interfaces/operator-console-ko.md#34-tool-discovery-계약) | 읽기 / simulate / approve / execute / breakglass | *콘솔 도구 이 뭐를 함* |
+| `side_effect_class` | [operator-console-tool-catalog-ko.md § 3.4](../interfaces/operator-console-tool-catalog-ko.md#34-도구-발견-계약) | 읽기 / simulate / approve / execute / breakglass | *콘솔 도구 이 뭐를 함* |
 
 전형적 조합: `remediation` ActionType 은 `trigger_kind=rule_violation`
 이고 콘솔 도구 로 표면 될 때 그 도구 은 `side_effect_class=execute`;
@@ -581,7 +581,7 @@ live_probe_ref: probes/vm_traffic_last_5m
   메트릭 API / ARG), interpretation 함수 (`quiet | active | overloaded`)
   를 declare.
 - 목표 `RiskGate` 통합은 탐색을 호출하고 답변을 static 상한과 결합합니다(see
-  [execution-model.md § 4](execution-model-ko.md#4-live-blast-probe)).
+  [execution-model.md § 4](execution-model-ko.md#4-실제-운영-영향-탐색)).
 
 탐색 는 ActionType 및 환경 별로 명시적 선택. 포크 가 자체 탐색 를 ship;
 업스트림 카탈로그는 small starter 집합 을 ship (VM 트래픽, 저장소
@@ -775,7 +775,7 @@ ActionType 을 조용히 shadow 할 수 없다 (shadowing 은 7.1 오버레이 �
 
 `resolved_ceiling` 블록은 risk-classification 표 + 6 축 가 결정에 도달한
 방식의 readable 증명; 그 정확한 형태 (risk_table 축 와 정족수 포함) 은
-[execution-model.md § 8](execution-model-ko.md#8-resolved_ceiling-audit-블록)
+[execution-model.md § 8](execution-model-ko.md#8-resolved_ceiling-감사-블록)
 에서 권위적. 향후 오버레이 변경은 전달 시점에 in 효과 였던 상한 이
 verbatim 기록되므로 과거 감사 항목 를 절대 break 하지 않음.
 ## 10. 설계 경계와 라이프사이클

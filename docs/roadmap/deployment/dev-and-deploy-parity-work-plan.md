@@ -9,7 +9,7 @@ This focused owner preserves the detailed contract formerly embedded in [dev-and
 ## Work Plan (phased, additive)
 
 Every phase leaves the tree buildable + testable at `head`. Multi-cloud is **TBD**
-throughout ([copilot-instructions § Implementation Focus](../../../.github/copilot-instructions.md#implementation-focus-must)).
+throughout ([copilot-instructions § Implementation Focus](../../../.github/copilot-instructions.md#fdai-core-principles-must)).
 
 **Status as of 2026-07-21**: W-A through W-G are **shipped**; W-H (docs sync) shipped
 alongside the initial draft of this document; W-I (reconciler weekly job) remains deferred.
@@ -48,7 +48,7 @@ Each work item below reflects what actually landed - code, tests, and gate cover
 - `--use-azure-cli` uses the existing `az login` context and optional `AZURE_CONFIG_DIR`
   to query model catalogs, role assignments, usage/quota, and provisioned capacity read-only.
 - Emits `resolved-models.json` (or `--dry-run` prints to stdout).
-- Enforces every check in [Deployer-Scoped LLM Provisioning](#deployer-scoped-llm-provisioning).
+- Enforces every check in [Deployer-Scoped LLM Provisioning](dev-and-deploy-parity.md#deployer-scoped-llm-provisioning).
 - Tests: mock the two SDK clients; assert precedence + mixed-model invariant + `hil-only`
   fallback + idempotent output on same inputs.
 

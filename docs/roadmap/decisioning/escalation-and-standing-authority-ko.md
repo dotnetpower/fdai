@@ -1,7 +1,7 @@
 ---
 title: 에스컬레이션과 상시 권한(감독형 OODA 루프)
 translation_of: escalation-and-standing-authority.md
-translation_source_sha: bb5d24344f3b0b985b157a2989e79fe298097d72
+translation_source_sha: da6dbf867d2e816f0f4260a6ed7ff4c40a83fe9f
 translation_revised: 2026-10-22
 ---
 
@@ -22,7 +22,7 @@ translation_revised: 2026-10-22
 > 않습니다. 상시 권한은 **미리 부여된 사람 승인**이며, 허용 묶음으로 범위를 제한하고 실행
 > 시점에 결정론적으로 다시 검증합니다. 실패해도 실행을 허용하는 경로가 아니며 LLM은 실행 권한을
 > 부여할 수 없습니다. 이 문서의 모든 새 기능은 **shadow 우선**으로 출시합니다
-> ([architecture.instructions.md § 안전성 Invariants](../../../.github/instructions/architecture.instructions.md#safety-invariants)).
+> ([architecture.instructions.md § 자율 작업의 7개 안전조건](../../../.github/instructions/architecture.instructions.md#seven-autonomous-action-safeguards)).
 
 사람 보고 원본 고정값 갱신은 설명에만 사용되며 승인이나 실행 권한을 부여하지 않습니다.
 ## 이 문서가 다루는 것

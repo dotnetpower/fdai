@@ -1,7 +1,7 @@
 ---
 title: Workflow Control-Loop Integration
 translation_of: workflow-control-loop-integration.md
-translation_source_sha: c477b042621f5068fc9b51ed721c2158b51c73a4
+translation_source_sha: cb9f13d9ec1124e07b62647aa3b4ad0d02c49c22
 translation_revised: 2026-11-30
 ---
 
@@ -27,7 +27,7 @@ risk-gate 우회도 없다. 이는 행동 요청은 타입이 지정된 파이�
 ### 4.1 거버넌스가 적용되는 shadow 및 강제 적용 오케스트레이터
 
 [`WorkflowOrchestrator`](../../../crates/core/fdai-domain-core/src/migrated/workflow/orchestrator.rs) 가 첫
-라이브 소비자다. 승인을 계획하고 ([6.1절](#61-승인자-할당approver-assignment)),
+라이브 소비자다. 승인을 계획하고 ([프로세스 자동화 6.1절](process-automation-ko.md#61-승인자-할당승인자-배정)),
 `(workflow, target_resource_id, trigger_ts)` 에서 멱등적 `Process` id 를
 파생하고, 워크플로를 컴파일한 뒤
 [`ShadowWorkflowStepExecutor`](../../../crates/core/fdai-domain-core/src/migrated/workflow/orchestrator.rs) 로

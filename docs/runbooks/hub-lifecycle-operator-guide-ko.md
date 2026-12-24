@@ -1,7 +1,7 @@
 ---
 title: Hub 수명 주기 운영자 가이드
 translation_of: hub-lifecycle-operator-guide.md
-translation_source_sha: f80813bc1a3f2c7ee24382c6cc14b5af7760a2b7
+translation_source_sha: 5877e5a00e748b8911021d7bc092a290bdcdcbf8
 translation_revised: 2026-11-30
 ---
 # Hub 수명 주기 운영자 가이드
@@ -320,7 +320,7 @@ fdai-lifecycle-agent stage-input --kind release \
 
 #### 단일 Owner 개발 프로필과 14일 유효기간
 
-[헌법 제8조](../roadmap/architecture/fdai-constitution-ko.md#article-8-safely-autonomous)에 따라
+[헌법 제8조](../roadmap/architecture/fdai-constitution-ko.md#제8조-자율성과-사전승인-권한)에 따라
 명시적으로 선언한 전체 권한 개발 프로필(`full-authority-development`)을 일회성 개발 범위
 (`rg-fdai-dev-wus3` 등)에 적용하면, 인증된 단일 Owner 한 명이 해당 범위 안에서 Hub
 카탈로그 내보내기 고정값, 등록, 네이티브 소유권, 애플리케이션 고정, Plan 승인 단계를 모두

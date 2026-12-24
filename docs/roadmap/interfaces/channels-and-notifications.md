@@ -14,7 +14,7 @@ resolves the placeholder "notifier interface" hinted at in
 [tech-stack.md](../architecture/tech-stack.md) and consolidates the Alert Routing fragments from
 [alert-routing contract](../operations/operating-and-verification.md#alert-routing) and the
 Teams-specific flows in
-[user-rbac-and-identity.md](user-rbac-and-identity.md#7-chatops-hil-flow).
+[user-rbac-and-identity.md](user-rbac-and-identity.md#7-chatops-human-approval-flow).
 
 The read-only console's identity and interaction flows remain out of scope; this document owns
 only its outbound browser-notification boundary. Console identity lives in
@@ -118,7 +118,7 @@ equivalence or conversion between the enum families.
   revalidates the exact card contract. See [Operator approval callback wire contract](operator-console-wire-contracts.md#133-operator-api-approval-callback-week-1).
 - **A3 write commands never mutate the live catalog directly** - they produce a draft
   PR the same way the console does (§6 in
-  [user-rbac-and-identity.md](user-rbac-and-identity.md#6-identity-flow-console--draft-pr--audit)),
+  [user-rbac-and-identity.md](user-rbac-and-identity.md#6-target-identity-flow-console--draft-pr--audit)),
   carrying the invoker's Entra OID in the PR trailer. The PR then follows the standard
   quorum + no-self-approval rules.
 - **A2/A4 messages never contain approval buttons or executable links.** The scheduled exemption lifecycle sweep sends its ahead-of-expiry digest as one A2 alert through this router, with an audit id derived from the exact exemption revisions so a repeat is suppressed ([Rule Governance](../rules-and-detection/rule-governance.md#exemptions)).
