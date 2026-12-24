@@ -83,16 +83,16 @@
       ko: "아웃바운드 경로는 허브 경유(UDR) 또는 NAT 게이트웨이여야 합니다.",
     },
     hub_vnet_id_required: {
-      en: "Enter the resource ID of the hub VNet.",
-      ko: "허브 VNet의 리소스 ID를 입력하세요.",
+      en: "Select the hub VNet, or enter its resource ID.",
+      ko: "허브 VNet을 선택하거나 리소스 ID를 입력하세요.",
     },
     invalid_hub_vnet_id: {
       en: "The hub VNet resource ID is not valid.",
       ko: "허브 VNet 리소스 ID가 올바르지 않습니다.",
     },
     egress_next_hop_ip_required: {
-      en: "Enter the private IP address of the hub load balancer or firewall.",
-      ko: "허브 로드 밸런서 또는 방화벽의 사설 IP 주소를 입력하세요.",
+      en: "Select the next hop, or enter the private IP address of the hub load balancer or firewall.",
+      ko: "다음 홉을 선택하거나 허브 로드 밸런서 또는 방화벽의 사설 IP 주소를 입력하세요.",
     },
     invalid_egress_next_hop_ip: {
       en: "The next hop must be one private IPv4 address.",
@@ -147,6 +147,12 @@
       ko: "이 서버는 리소스를 만들 수 없습니다. 네트워크를 테스트하려면 FDAI_BOOTSTRAP_EXECUTE=1로 다시 시작하세요.",
     },
   });
+  // The candidate to preselect: the only hub VNet that fits, or null. It never guesses.
+  function onlyHubCandidate(vnets, nextHopIp, truncated) {
+    if (truncated) return null;
+    const fits = vnets.filter(v => nextHopIp ? v.next_hops.some(h => h.ip === nextHopIp) : v.next_hops.length > 0);
+    return fits.length === 1 ? fits[0] : null;
+  }
   // Mirrors the deploy script rules. Returns the message key of the first problem, or "".
   function egressInputError(networkMode, egress) {
     if (networkMode === "public") return "";
@@ -417,13 +423,36 @@
     egressHelpExisting: "Only for updating an installation that already runs. A new installation is refused.",
     egressNextHopLabel: "Hub load balancer or firewall IP",
     egressNextHopHelp: "Private IPv4 address of the internal load balancer (ILB) or firewall that forwards outbound traffic.",
+    hubVnetLabel: "Hub VNet",
+    hubVnetLabelOptional: "Hub VNet (optional)",
+    nextHopLabel: "Next hop",
+    hubSearchAgain: "Search again",
+    hubEnterManually: "Enter manually",
+    hubNone: "No hub",
+    hubChoose: "Select a hub VNet",
+    hubSearching: "Searching...",
+    hubGateway: "gateway subnet",
+    hubNoNextHop: "no next hop",
+    hubNotFound: "not in the search results",
+    nextHopChoose: "Select a next hop",
+    nextHopChooseHub: "Select a hub VNet first",
+    nextHopFirewall: "Azure Firewall",
+    nextHopLoadBalancer: "internal load balancer",
+    nextHopNoneFound: "No next hop found in this VNet. It must be an Azure Firewall, or a Standard internal load balancer with an HA ports rule. Enter the IP address if you know it.",
+    hubSearchBusy: "Searching the subscriptions of your account for hub VNets. This reads Azure and changes nothing.",
+    hubSearchReady: "VNets found: {count}. VNets with a next hop: {usable}.",
+    hubSearchPartial: "Azure returned only a part of the result. If your hub is missing, select Enter manually.",
+    hubSearchEmpty: "No VNet found that your account can read. Search again, or enter the values manually.",
+    hubSearchSignIn: "Azure needs a new sign-in. Sign in again in Step 1, or enter the values manually.",
+    hubSearchDenied: "Your account has no permission to read these subscriptions. Ask for the Reader role, or enter the values manually.",
+    hubSearchFailed: "The search did not finish. Search again, or enter the values manually.",
     hubVnetIdLabel: "Hub VNet resource ID",
     hubVnetIdLabelOptional: "Hub VNet resource ID (optional)",
     hubVnetIdHelp: "The hub can be in another subscription. Setup creates the peering on both sides if your account may; otherwise it shows the command for the hub administrator.",
     egressRequired: "Choose an outbound path for the private network.",
-    egressHubVnetRequired: "Enter the resource ID of the hub VNet.",
+    egressHubVnetRequired: "Select the hub VNet, or enter its resource ID.",
     invalidHubVnetId: "Enter a full VNet resource ID: /subscriptions/<id>/resourceGroups/<name>/providers/Microsoft.Network/virtualNetworks/<name>.",
-    egressNextHopRequired: "Enter the private IP address of the hub load balancer or firewall.",
+    egressNextHopRequired: "Select the next hop, or enter the private IP address of the hub load balancer or firewall.",
     invalidEgressNextHop: "Enter one private IPv4 address (10.x, 172.16-31.x or 192.168.x) without a prefix length.",
     checkNetwork: "Check hub connection",
     checkNetworkBusy: "Checking...",
@@ -792,13 +821,36 @@
     egressHelpExisting: "이미 실행 중인 설치를 업데이트할 때만 사용합니다. 새 설치에는 사용할 수 없습니다.",
     egressNextHopLabel: "허브 로드 밸런서 또는 방화벽 IP",
     egressNextHopHelp: "아웃바운드 트래픽을 전달하는 내부 로드 밸런서(ILB) 또는 방화벽의 사설 IPv4 주소입니다.",
+    hubVnetLabel: "허브 VNet",
+    hubVnetLabelOptional: "허브 VNet (선택)",
+    nextHopLabel: "다음 홉",
+    hubSearchAgain: "다시 검색",
+    hubEnterManually: "직접 입력",
+    hubNone: "허브 없음",
+    hubChoose: "허브 VNet 선택",
+    hubSearching: "검색 중...",
+    hubGateway: "게이트웨이 서브넷 있음",
+    hubNoNextHop: "다음 홉 없음",
+    hubNotFound: "검색 결과에 없음",
+    nextHopChoose: "다음 홉 선택",
+    nextHopChooseHub: "허브 VNet을 먼저 선택하세요",
+    nextHopFirewall: "Azure Firewall",
+    nextHopLoadBalancer: "내부 로드 밸런서",
+    nextHopNoneFound: "이 VNet에서 다음 홉을 찾지 못했습니다. Azure Firewall 또는 HA 포트 규칙이 있는 Standard 내부 로드 밸런서여야 합니다. IP 주소를 알고 있으면 직접 입력하세요.",
+    hubSearchBusy: "계정의 구독에서 허브 VNet을 검색하고 있습니다. Azure를 조회만 하며 아무것도 바꾸지 않습니다.",
+    hubSearchReady: "찾은 VNet: {count}개, 다음 홉이 있는 VNet: {usable}개",
+    hubSearchPartial: "Azure가 결과의 일부만 반환했습니다. 허브가 목록에 없으면 직접 입력을 선택하세요.",
+    hubSearchEmpty: "계정으로 조회할 수 있는 VNet이 없습니다. 다시 검색하거나 값을 직접 입력하세요.",
+    hubSearchSignIn: "Azure에 다시 로그인해야 합니다. 1단계에서 다시 로그인하거나 값을 직접 입력하세요.",
+    hubSearchDenied: "계정에 이 구독을 조회할 권한이 없습니다. Reader 역할을 요청하거나 값을 직접 입력하세요.",
+    hubSearchFailed: "검색을 마치지 못했습니다. 다시 검색하거나 값을 직접 입력하세요.",
     hubVnetIdLabel: "허브 VNet 리소스 ID",
     hubVnetIdLabelOptional: "허브 VNet 리소스 ID (선택)",
     hubVnetIdHelp: "허브는 다른 구독에 있어도 됩니다. 권한이 있으면 양쪽 피어링을 자동으로 만들고, 없으면 허브 관리자가 실행할 명령을 보여 줍니다.",
     egressRequired: "사설 네트워크의 아웃바운드 경로를 선택하세요.",
-    egressHubVnetRequired: "허브 VNet의 리소스 ID를 입력하세요.",
+    egressHubVnetRequired: "허브 VNet을 선택하거나 리소스 ID를 입력하세요.",
     invalidHubVnetId: "전체 VNet 리소스 ID를 입력하세요: /subscriptions/<id>/resourceGroups/<이름>/providers/Microsoft.Network/virtualNetworks/<이름>",
-    egressNextHopRequired: "허브 로드 밸런서 또는 방화벽의 사설 IP 주소를 입력하세요.",
+    egressNextHopRequired: "다음 홉을 선택하거나 허브 로드 밸런서 또는 방화벽의 사설 IP 주소를 입력하세요.",
     invalidEgressNextHop: "접두사 길이 없이 사설 IPv4 주소 하나를 입력하세요 (10.x, 172.16-31.x, 192.168.x).",
     checkNetwork: "허브 연결 확인",
     checkNetworkBusy: "확인 중...",
@@ -1882,6 +1934,131 @@
       egress_next_hop_ip: mode === "udr" ? ($("egress-next-hop-ip")?.value || "").trim() : "",
     };
   }
+  // Hub VNets and next hops that the server found in Azure. The pickers write to the same text
+  // inputs that manual entry uses, so validation, checks and the plan see no difference.
+  const HUB_MANUAL = "manual";
+  let hubSearch = { state: "", key: "", vnets: [], truncated: false };
+  const hubManual = { vnet: false, hop: false };
+  const sameText = (a, b) => String(a || "").toLowerCase() === String(b || "").toLowerCase();
+  function hubSearchKey() {
+    const accounts = Array.isArray(status?.accounts) ? status.accounts : [];
+    return JSON.stringify([targetSubscription()?.id, accounts[0]?.tenant_id, accounts[0]?.user, subscriptionOptions().map(item => item.id)]);
+  }
+  // The server leaves out the saved target VNet. This also covers names that are not saved yet.
+  function hubCandidates() {
+    const shown = id => ($(id)?.value || $(id)?.placeholder || "").trim();
+    return hubSearch.vnets.filter(v => !(sameText(v.subscription_id, targetSubscription()?.id) &&
+      sameText(v.resource_group, shown("resource-group")) && sameText(v.name, shown("vnet-name"))));
+  }
+  function selectedHub() {
+    const id = ($("hub-vnet-id")?.value || "").trim();
+    return id ? hubCandidates().find(v => sameText(v.id, id)) : undefined;
+  }
+  function onlyNextHop(hub) {
+    return hub && !hubSearch.truncated && hub.next_hops.length === 1 ? hub.next_hops[0].ip : "";
+  }
+  function egressEdited() {
+    networkModeTouched = true;
+    syncNetworkAccessUi();
+    renderTelemetryAndArch();
+    controls();
+  }
+  // Fills empty fields when Azure has exactly one match. Returns true when it changed a field.
+  function preselectHub() {
+    if (getEgressInputs().egress_mode !== "udr" || !["ready", "empty"].includes(hubSearch.state)) return false;
+    if (["working", "review"].includes(status?.phase)) return false;
+    const vnetInput = $("hub-vnet-id");
+    const hopInput = $("egress-next-hop-ip");
+    let changed = false;
+    if (!vnetInput.value.trim() && !hubManual.vnet) {
+      const only = onlyHubCandidate(hubCandidates(), hopInput.value.trim(), hubSearch.truncated);
+      if (only) { vnetInput.value = only.id; changed = true; }
+    }
+    const hop = onlyNextHop(selectedHub());
+    if (hop && !hopInput.value.trim() && !hubManual.hop) { hopInput.value = hop; changed = true; }
+    return changed;
+  }
+  async function searchHubNetworks(force = false) {
+    const key = hubSearchKey();
+    if (!connected || hubSearch.state === "searching" || (!force && hubSearch.key === key)) return;
+    hubSearch = { ...hubSearch, state: "searching", key, vnets: hubSearch.key === key ? hubSearch.vnets : [] };
+    syncHubPickers();
+    let found;
+    try { found = await request("hub-networks", undefined, 60000); }
+    catch { found = null; }
+    const vnets = Array.isArray(found?.hub_vnets)
+      ? found.hub_vnets.filter(v => typeof v?.id === "string" && Array.isArray(v.next_hops))
+      : [];
+    hubSearch = { state: typeof found?.state === "string" ? found.state : "failed", key, vnets, truncated: found?.truncated === true };
+    // Another subscription or account starts a new search in syncHubPickers.
+    if (hubSearchKey() === key && preselectHub()) egressEdited();
+    else syncNetworkAccessUi();
+  }
+  function setPickerOptions(select, options, value) {
+    const key = JSON.stringify(options);
+    if (select.dataset.options !== key) {
+      select.replaceChildren(...options.map(([optionValue, label]) => {
+        const option = document.createElement("option");
+        option.value = optionValue;
+        option.textContent = label;
+        return option;
+      }));
+      select.dataset.options = key;
+    }
+    select.value = value;
+  }
+  function hubSearchMessage(vnets) {
+    const key = {
+      searching: "hubSearchBusy", empty: "hubSearchEmpty", not_signed_in: "hubSearchSignIn", no_permission: "hubSearchDenied",
+    }[hubSearch.state];
+    if (key || !hubSearch.state) return key ? text(key) : "";
+    if (hubSearch.state !== "ready") return text("hubSearchFailed");
+    if (vnets.length === 0) return text("hubSearchEmpty");
+    const usable = vnets.filter(v => v.next_hops.length > 0).length;
+    const count = text("hubSearchReady").replace("{count}", vnets.length).replace("{usable}", usable);
+    return hubSearch.truncated ? `${count} ${text("hubSearchPartial")}` : count;
+  }
+  function syncHubPickers() {
+    const vnetPicker = $("hub-vnet-picker");
+    const hopPicker = $("next-hop-picker");
+    const { egress_mode: mode, hub_vnet_id: hubId, egress_next_hop_ip: hopIp } = getEgressInputs();
+    if (!vnetPicker || !hopPicker || !["udr", "nat"].includes(mode)) return;
+    searchHubNetworks();
+    const udr = mode === "udr";
+    const searching = hubSearch.state === "searching";
+    const settled = Boolean(hubSearch.state) && !searching;
+    const vnets = hubCandidates();
+    const hub = selectedHub();
+    const manualVnet = hubManual.vnet || (udr && !hubId && settled && vnets.length === 0);
+    const vnetOptions = [["", text(!udr ? "hubNone" : searching && vnets.length === 0 ? "hubSearching" : "hubChoose")]];
+    for (const v of vnets) {
+      vnetOptions.push([v.id, [
+        v.name, v.resource_group, v.subscription_name || v.subscription_id, v.region,
+        v.has_gateway ? text("hubGateway") : "", v.next_hops.length ? "" : text("hubNoNextHop"),
+      ].filter(Boolean).join(" · ")]);
+    }
+    // A value from the start options stays selected although the search does not list it.
+    if (hubId && !hub && !manualVnet) vnetOptions.push([hubId, settled ? `${hubId.split("/").pop()} · ${text("hubNotFound")}` : hubId.split("/").pop()]);
+    vnetOptions.push([HUB_MANUAL, text("hubEnterManually")]);
+    setPickerOptions(vnetPicker, vnetOptions, manualVnet ? HUB_MANUAL : hub ? hub.id : hubId);
+    $("hub-vnet-manual").hidden = !manualVnet;
+    setText("hub-search-status", hubSearchMessage(vnets));
+    $("hub-search-again").setAttribute("aria-disabled", String(searching));
+
+    const hops = hub ? hub.next_hops : [];
+    const listed = hops.some(h => h.ip === hopIp);
+    const noneFound = settled && Boolean(hubId) && hops.length === 0;
+    const manualHop = hubManual.hop || (!hopIp && (noneFound || (manualVnet && !hub)));
+    const hopOptions = [["", text(hubId || manualVnet ? "nextHopChoose" : "nextHopChooseHub")]];
+    for (const h of hops) {
+      hopOptions.push([h.ip, `${h.ip} · ${h.name} · ${text(h.kind === "firewall" ? "nextHopFirewall" : "nextHopLoadBalancer")}`]);
+    }
+    if (hopIp && !listed && !manualHop) hopOptions.push([hopIp, settled ? `${hopIp} · ${text("hubNotFound")}` : hopIp]);
+    hopOptions.push([HUB_MANUAL, text("hubEnterManually")]);
+    setPickerOptions(hopPicker, hopOptions, manualHop ? HUB_MANUAL : hopIp);
+    $("next-hop-manual").hidden = !manualHop;
+    setText("next-hop-status", hub && settled && hops.length === 0 ? text("nextHopNoneFound") : "");
+  }
   // Only an installation that predates internal ingress still has a public Console to restrict.
   function acceptsAllowedCidrs() {
     return getSelectedNetworkMode() === "private-backends" && $("egress-mode")?.value === "existing";
@@ -2058,10 +2235,12 @@
     if ($("egress-next-hop-field")) $("egress-next-hop-field").hidden = egressMode !== "udr";
     const helpKey = { udr: "egressHelpUdr", nat: "egressHelpNat", existing: "egressHelpExisting" }[egressMode] || "egressHelpNone";
     setText("egress-mode-help", text(helpKey));
-    if ($("hub-vnet-id-label")) {
-      $("hub-vnet-id-label").dataset.i18n = egressMode === "nat" ? "hubVnetIdLabelOptional" : "hubVnetIdLabel";
-      setText("hub-vnet-id-label", text($("hub-vnet-id-label").dataset.i18n));
+    for (const [id, key] of [["hub-vnet-id-label", "hubVnetIdLabel"], ["hub-vnet-picker-label", "hubVnetLabel"]]) {
+      if (!$(id)) continue;
+      $(id).dataset.i18n = egressMode === "nat" ? `${key}Optional` : key;
+      setText(id, text($(id).dataset.i18n));
     }
+    syncHubPickers();
     const egressErr = egressInputError(mode, egress);
     if ($("hub-vnet-id")) $("hub-vnet-id").setAttribute("aria-invalid", String(egressErr === "invalidHubVnetId"));
     if ($("egress-next-hop-ip")) $("egress-next-hop-ip").setAttribute("aria-invalid", String(egressErr === "invalidEgressNextHop"));
@@ -6167,13 +6346,31 @@
       controls();
     }, listenerOpts);
   }
-  for (const [id, event] of [["egress-mode", "change"], ["hub-vnet-id", "input"], ["egress-next-hop-ip", "input"]]) {
-    if ($(id)) $(id).addEventListener(event, () => {
-      networkModeTouched = true;
-      syncNetworkAccessUi();
-      renderTelemetryAndArch();
-      controls();
+  if ($("egress-mode")) $("egress-mode").addEventListener("change", () => { preselectHub(); egressEdited(); }, listenerOpts);
+  for (const [id, part] of [["hub-vnet-id", "vnet"], ["egress-next-hop-ip", "hop"]]) {
+    if ($(id)) $(id).addEventListener("input", () => { hubManual[part] = true; egressEdited(); }, listenerOpts);
+  }
+  if ($("hub-vnet-picker")) {
+    $("hub-vnet-picker").addEventListener("change", () => {
+      const chosen = $("hub-vnet-picker").value;
+      hubManual.vnet = chosen === HUB_MANUAL;
+      if (!hubManual.vnet && !sameText(chosen, $("hub-vnet-id").value.trim())) {
+        $("hub-vnet-id").value = chosen;
+        hubManual.hop = false;
+        // The old next hop belongs to the old VNet.
+        const hopInput = $("egress-next-hop-ip");
+        const hub = selectedHub();
+        if (!hub?.next_hops.some(h => h.ip === hopInput.value.trim())) hopInput.value = onlyNextHop(hub);
+      }
+      egressEdited();
     }, listenerOpts);
+    $("next-hop-picker").addEventListener("change", () => {
+      const chosen = $("next-hop-picker").value;
+      hubManual.hop = chosen === HUB_MANUAL;
+      if (!hubManual.hop) $("egress-next-hop-ip").value = chosen;
+      egressEdited();
+    }, listenerOpts);
+    $("hub-search-again").addEventListener("click", () => searchHubNetworks(true), listenerOpts);
   }
   if ($("target-subscription")) {
     $("target-subscription").addEventListener("change", async () => {
@@ -6499,7 +6696,9 @@
       const egressErr = egressInputError(networkAccessMode, getEgressInputs());
       if (egressErr) {
         if (privateNetErr) { privateNetErr.hidden = false; privateNetErr.textContent = text(egressErr); }
-        $(/HubVnet/.test(egressErr) ? "hub-vnet-id" : /NextHop/.test(egressErr) ? "egress-next-hop-ip" : "egress-mode")?.focus();
+        const [input, picker] = /HubVnet/.test(egressErr) ? ["hub-vnet-id", "hub-vnet-picker"]
+          : /NextHop/.test(egressErr) ? ["egress-next-hop-ip", "next-hop-picker"] : ["egress-mode", "egress-mode"];
+        ($(input)?.closest("[hidden]") ? $(picker) : $(input))?.focus();
         abortSubmit();
         return;
       }
@@ -6740,6 +6939,7 @@
     editionManuallyEdited = false;
     regionManuallyEdited = false;
     networkModeTouched = false;
+    hubManual.vnet = hubManual.hop = false;
     tagsManuallyEdited = false;
     rgManuallyEdited = false;
     rgResetToAuto = false;
@@ -7222,7 +7422,7 @@
   mountSetupWizard.helpers = Object.freeze({
     wlCsvEscape, wlTsvEscape, renderLogStream, bootstrapErrorMessage, failureCategoryHint,
     describeStopSummary, describeExecutionNotes, orphanDeploymentState, bindExecutionView,
-    egressInputError, networkTestView, formatDurationSeconds, formatIsoHms, formatElapsedBetween,
+    egressInputError, onlyHubCandidate, networkTestView, formatDurationSeconds, formatIsoHms, formatElapsedBetween,
   });
   if (typeof window !== "undefined") {
     window.__fdaiMountSetupWizard = mountSetupWizard;

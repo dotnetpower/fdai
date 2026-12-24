@@ -81,7 +81,7 @@ fn print_bootstrap_banner(host: &str, port: u16, defaults: &BootstrapDefaults) {
 
 fn print_hub_help() {
     println!(
-        "fdai-hub {}\n\nUsage:\n  fdai-hub [start] [--runtime aks|aca] [--database managed|self-hosted] [--region <azure-region>] [--resource-group <name>] [--network-mode public|private-backends|full-private]\n           [--egress-mode udr|nat] [--hub-vnet-id <vnet-resource-id>] [--egress-next-hop-ip <private-ip>] [--edition <lite|standard|enterprise|role-*>] [--lang en|ko]\n           [--mode production|test] [--release-hub <url>] [--host <ip>] [--port <port>] [--check]\n  fdai-hub enroll-serial <tenant-id> <subscription-id> [release-hub-origin]\n           Read the customer serial from standard input. Enrollment isn't license activation.",
+        "fdai-hub {}\n\nUsage:\n  fdai-hub [start] [--runtime aks|aca] [--database managed|self-hosted] [--region <azure-region>] [--resource-group <name>] [--network-mode public|private-backends|full-private]\n           [--egress-mode udr|nat] [--hub-vnet-id <vnet-resource-id>] [--egress-next-hop-ip <private-ip>] [--edition <lite|standard|enterprise|role-*>] [--lang en|ko]\n           [--mode production|test] [--release-hub <url>] [--host <ip>] [--port <port>] [--check]\n           With --egress-mode udr you can leave out the hub VNet and the next hop, and select them in Step 2.\n  fdai-hub enroll-serial <tenant-id> <subscription-id> [release-hub-origin]\n           Read the customer serial from standard input. Enrollment isn't license activation.",
         env!("CARGO_PKG_VERSION")
     );
 }
@@ -321,7 +321,7 @@ async fn main() {
         }
     }
     let [egress_mode, hub_vnet_id, next_hop] = &egress_args;
-    match EgressProfile::parse(egress_mode.as_deref(), hub_vnet_id.as_deref(), next_hop.as_deref()) {
+    match EgressProfile::parse_launcher(egress_mode.as_deref(), hub_vnet_id.as_deref(), next_hop.as_deref()) {
         Ok(egress) if defaults.network_access_mode == "public" && egress != EgressProfile::default() => {
             eprintln!("fdai-hub: egress options need --network-mode private-backends or full-private");
             std::process::exit(2);

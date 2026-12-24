@@ -198,6 +198,14 @@ pub(super) fn known_subscriptions(s: &BootstrapSessionState) -> &[Value] {
     if s.subscriptions.is_empty() { &s.accounts } else { &s.subscriptions }
 }
 
+/// Registers every listed subscription, so the support log masks its ID and name.
+pub(super) fn register_subscription_names(s: &BootstrapSessionState, masker: &mut support_log::SupportLogMasker) {
+    for row in s.accounts.iter().chain(&s.subscriptions) {
+        masker.register_identifier("sub", row_text(row, &["/id"]), "uuids");
+        masker.register_identifier("sub-name", row_text(row, &["/name"]), "identifiers");
+    }
+}
+
 /// Finds a listed subscription and returns its ID as Azure spells it, and its name.
 pub(super) fn find_subscription(s: &BootstrapSessionState, subscription_id: &str) -> Option<(String, Option<String>)> {
     let row = find_row(known_subscriptions(s), subscription_id)?;

@@ -1,7 +1,7 @@
 ---
 title: Lifecycle Hub Bootstrap
 translation_of: lifecycle-hub-bootstrap.md
-translation_source_sha: f8e51348db913ca7d3d347b9f8dbb0d50d5acde4
+translation_source_sha: e9e9608084b6fd74fc9c0fd402812bc208ea2001
 translation_revised: 2026-12-24
 ---
 # Lifecycle Hub Bootstrap
@@ -77,13 +77,22 @@ Console과 상시 실행 Hub에는 내부 인그레스만 제공합니다. 두 �
 
 사설 VNet에는 기본 아웃바운드 경로가 없으므로 새 사설 설치에서는 경로를 반드시 선택해야 합니다.
 
-| `--egress-mode` | 아웃바운드 트래픽 | 생성되는 공인 IP | 필수 입력 |
+| `--egress-mode` | 아웃바운드 트래픽 | 생성되는 공인 IP | 계획에 필요한 입력 |
 |-----------------|-------------------|------------------|-----------|
 | `udr` | 경로 테이블이 모든 트래픽을 허브 로드 밸런서 또는 방화벽으로 전달 | 없음 | `--hub-vnet-id`, `--egress-next-hop-ip` |
 | `nat` | FDAI 리소스 그룹의 NAT 게이트웨이 | 1개(아웃바운드 전용) | 없음. `--hub-vnet-id`를 지정하면 피어링도 생성 |
 
 허브 VNet은 다른 구독에 있어도 됩니다. 로그인한 계정이 허브 쪽 피어링을 만들 수 없으면 실행을 멈추고
 허브 VNet의 Network Contributor가 실행할 명령을 보여 줍니다.
+
+두 `udr` 값은 2단계에서 찾을 수 있습니다. 사설 모드에서 `udr` 또는 `nat`를 선택하면 서버가 로그인한 계정의
+구독을 대상으로 Azure Resource Graph 검색을 한 번 실행하며, 조회만 합니다. **허브 VNet** 목록에는 다음
+홉과 게이트웨이 서브넷이 모두 있는 VNet이 먼저 나오고, 이 설정이 만드는 VNet은 나오지 않습니다. **다음 홉**
+목록에는 허브 확인을 통과할 수 있는 항목만 나옵니다. 선택한 VNet에 서브넷이 있는 Azure Firewall, 또는
+해당 프런트엔드에 HA 포트 규칙이 있는 Standard 내부 로드 밸런서입니다. 맞는 값이 정확히 하나일 때만 미리
+선택합니다. 검색 결과가 없거나 권한이 없어도 **직접 입력**으로 값을 입력할 수 있습니다. 따라서
+`fdai-hub start --egress-mode udr`에서는 `--hub-vnet-id`와 `--egress-next-hop-ip`를 생략할 수 있지만, 형식이
+잘못된 값은 거부합니다. 계획, 허브 확인과 이후의 모든 단계에는 두 값이 모두 필요합니다.
 
 이 선택 항목이 생기기 전에 설치한 환경은 기존 인그레스와 아웃바운드 경로를 유지합니다. 이런 환경을
 업데이트할 때는 **기존 설치 구성을 그대로 유지**를 선택하세요. Console 허용 CIDR은 이런

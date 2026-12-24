@@ -34,6 +34,7 @@ interface SetupHelpers {
   orphanDeploymentState(status: unknown): { stillRunning: boolean; locked: boolean; canKill: boolean };
   bindExecutionView(bind: unknown, lang: string): { status: string; phase: string; label: string; meta: string; errorCode: string } | null;
   egressInputError(networkMode: string, egress: Record<string, string>): string;
+  onlyHubCandidate(vnets: unknown[], nextHopIp: string, truncated: boolean): { id: string } | null;
   networkTestView(test: unknown, acknowledged?: boolean): {
     visible: boolean; running: boolean; canRun: boolean; canAck: boolean; blocked: boolean; labelKey: string; phase: string; checks: unknown[];
   };
@@ -303,7 +304,7 @@ describe("Setup wizard & Hub UI deep-audit hardening regressions", () => {
 });
 
 describe("private network setup", () => {
-  const { egressInputError, networkTestView, bootstrapErrorMessage } = loadSetupHelpers();
+  const { egressInputError, onlyHubCandidate, networkTestView, bootstrapErrorMessage } = loadSetupHelpers();
   const hub = "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-hub/providers/Microsoft.Network/virtualNetworks/vnet-hub";
 
   it("checks the outbound path like the deploy script", () => {
@@ -320,6 +321,19 @@ describe("private network setup", () => {
     for (const ip of ["20.1.2.3", "172.32.0.4", "10.9.0.0/24", "10.9.0.256", "010.9.0.4"]) {
       expect(egressInputError("full-private", { ...udr, egress_next_hop_ip: ip })).toBe("invalidEgressNextHop");
     }
+  });
+
+  it("preselects a hub only when exactly one fits", () => {
+    const vnet = (id: string, ...ips: string[]) => ({ id, next_hops: ips.map(ip => ({ ip })) });
+    const plain = vnet("plain");
+    const first = vnet("first", "10.9.0.4");
+    const second = vnet("second", "10.8.0.4", "10.8.0.5");
+    expect(onlyHubCandidate([plain], "", false)).toBeNull();
+    expect(onlyHubCandidate([plain, first], "", false)).toBe(first);
+    expect(onlyHubCandidate([first, second], "", false)).toBeNull();
+    expect(onlyHubCandidate([first, second], "10.8.0.5", false)).toBe(second);
+    expect(onlyHubCandidate([first], "10.7.0.4", false)).toBeNull();
+    expect(onlyHubCandidate([plain, first], "", true)).toBeNull();
   });
 
   it("opens the Dry Run only for a pass or an acknowledged unverified result", () => {

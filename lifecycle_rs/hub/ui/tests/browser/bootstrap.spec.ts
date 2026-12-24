@@ -42,6 +42,7 @@ async function fixture(
   preflightData: Record<string, unknown> = { schema_version: "fdai.bootstrap-preflight.v1", toolchain: {}, checks: [] },
 ) {
   let state = initial;
+  let hubNetworks: Record<string, unknown> = { state: "empty", truncated: false, hub_vnets: [] };
   let statusFails = false;
   let actionFails = false;
   let rejection = "";
@@ -70,6 +71,10 @@ async function fixture(
       if (statusFails) return route.abort("connectionfailed");
       return route.fulfill({ json: state });
     }
+    if (url.pathname === "/setup/api/hub-networks") {
+      if (statusFails) return route.abort("connectionfailed");
+      return route.fulfill({ json: hubNetworks });
+    }
     // Read-only diagnostics the wizard reads beside status: preflight checklist and bounded logs.
     if (url.pathname === "/setup/api/preflight") {
       if (statusFails) return route.abort("connectionfailed");
@@ -89,6 +94,7 @@ async function fixture(
   });
   return {
     posts, requests, set: (value: Record<string, unknown>) => { state = value; },
+    setHubNetworks: (value: Record<string, unknown>) => { hubNetworks = value; },
     failStatus: () => { statusFails = true; }, failAction: () => { actionFails = true; },
     reject: (message: string) => { rejection = message; },
     open: async (fragment = "") => {
@@ -1693,6 +1699,103 @@ test("private network setup needs an outbound path and sends only the fields of 
     action: "install",
     payload: { network_access_mode: "private-backends", egress_mode: "nat", hub_vnet_id: "", egress_next_hop_ip: "", console_allowed_cidrs: "" },
   });
+});
+
+const foundHub = {
+  id: hubVnetId, name: "vnet-hub", resource_group: "rg-hub", subscription_id: "22222222-2222-2222-2222-222222222222",
+  subscription_name: "Hub subscription", region: "koreacentral", has_gateway: true,
+  next_hops: [{ ip: "10.9.0.4", kind: "load_balancer", name: "lbi-hub" }],
+};
+const twoHopHub = {
+  ...foundHub, id: hubVnetId.replace("vnet-hub", "vnet-second"), name: "vnet-second", has_gateway: false,
+  next_hops: [{ ip: "10.8.0.4", kind: "firewall", name: "afw-a" }, { ip: "10.8.0.5", kind: "firewall", name: "afw-b" }],
+};
+const plainVnet = { ...foundHub, id: hubVnetId.replace("vnet-hub", "vnet-plain"), name: "vnet-plain", has_gateway: false, next_hops: [] };
+
+test("operator picks the hub VNet and next hop that the search found", async ({ page }) => {
+  const app = await fixture(page);
+  app.setHubNetworks({ state: "ready", truncated: false, hub_vnets: [foundHub, plainVnet] });
+  await app.open();
+  await page.locator('.net-card:has(input[value="private-backends"])').click();
+  await page.locator("#egress-mode").selectOption("udr");
+  const vnet = page.getByLabel("Hub VNet", { exact: true });
+  const hop = page.getByLabel("Next hop", { exact: true });
+
+  // Only one VNet has a next hop, so both values are filled in and nothing has to be typed.
+  await expect(vnet).toHaveValue(hubVnetId);
+  await expect(hop).toHaveValue("10.9.0.4");
+  await expect(vnet.locator("option")).toHaveText([
+    "Select a hub VNet",
+    "vnet-hub · rg-hub · Hub subscription · koreacentral · gateway subnet",
+    "vnet-plain · rg-hub · Hub subscription · koreacentral · no next hop",
+    "Enter manually",
+  ]);
+  await expect(page.locator("#hub-vnet-id")).toBeHidden();
+  await expect(page.locator("#egress-next-hop-ip")).toBeHidden();
+  await expect(page.locator("#install")).toBeEnabled();
+
+  // A new search keeps the choice, and the page never guesses between two next hops.
+  app.setHubNetworks({ state: "ready", truncated: false, hub_vnets: [foundHub, twoHopHub] });
+  await page.getByRole("button", { name: "Search again" }).click();
+  await expect(vnet.locator("option").nth(2)).toContainText("vnet-second");
+  await expect(vnet).toHaveValue(hubVnetId);
+  await vnet.selectOption(twoHopHub.id);
+  await expect(hop).toHaveValue("");
+  await expect(hop.locator("option")).toHaveText([
+    "Select a next hop", "10.8.0.4 · afw-a · Azure Firewall", "10.8.0.5 · afw-b · Azure Firewall", "Enter manually",
+  ]);
+  await expect(page.locator("#install")).toBeDisabled();
+  await hop.selectOption("10.8.0.5");
+  await page.locator("#install").click();
+  await expect.poll(() => app.posts.length).toBe(1);
+  expect(app.posts[0].body).toMatchObject({
+    action: "install",
+    payload: { egress_mode: "udr", hub_vnet_id: twoHopHub.id, egress_next_hop_ip: "10.8.0.5" },
+  });
+});
+
+test("manual entry works when the search finds nothing, and start options stay selected", async ({ page }) => {
+  const app = await fixture(page, {
+    ...idle(), guided_profile: { ...guidedProfile, network_access_mode: "private-backends", ...udr },
+  });
+  app.setHubNetworks({ state: "ready", truncated: false, hub_vnets: [twoHopHub] });
+  await app.open();
+  const vnet = page.getByLabel("Hub VNet", { exact: true });
+  const hop = page.getByLabel("Next hop", { exact: true });
+  await expect(vnet).toHaveValue(hubVnetId);
+  await expect(vnet.locator("option:checked")).toHaveText("vnet-hub · not in the search results");
+  await expect(hop).toHaveValue("10.9.0.4");
+
+  // Manual entry keeps the value for editing.
+  await vnet.selectOption({ label: "Enter manually" });
+  await expect(page.getByLabel("Hub VNet resource ID", { exact: true })).toHaveValue(hubVnetId);
+  await vnet.selectOption({ label: "Select a hub VNet" });
+  await expect(hop).toHaveValue("");
+
+  for (const [state, message] of [
+    ["empty", "No VNet found that your account can read."],
+    ["no_permission", "Your account has no permission to read these subscriptions."],
+    ["not_signed_in", "Azure needs a new sign-in."],
+    ["failed", "The search did not finish."],
+  ]) {
+    app.setHubNetworks({ state, truncated: false, hub_vnets: [] });
+    await page.getByRole("button", { name: "Search again" }).click();
+    await expect(page.locator("#hub-search-status")).toContainText(message);
+    await expect(page.locator("#hub-vnet-id")).toBeVisible();
+    await expect(page.locator("#egress-next-hop-ip")).toBeVisible();
+  }
+  await page.locator("#hub-vnet-id").fill(hubVnetId);
+  await page.locator("#egress-next-hop-ip").fill("10.9.0.9");
+  // NAT works without a hub, and the hub route keeps the typed values.
+  await page.locator("#egress-mode").selectOption("nat");
+  await page.getByLabel("Hub VNet (optional)", { exact: true }).selectOption({ label: "No hub" });
+  await expect(page.locator("#install")).toBeEnabled();
+  await page.locator("#egress-mode").selectOption("udr");
+  await page.locator("#hub-vnet-id").fill(hubVnetId);
+  await page.locator("#egress-next-hop-ip").fill("10.9.0.9");
+  await page.locator("#install").click();
+  await expect.poll(() => app.posts.length).toBe(1);
+  expect(app.posts[0].body).toMatchObject({ payload: { hub_vnet_id: hubVnetId, egress_next_hop_ip: "10.9.0.9" } });
 });
 
 test("operator selects another subscription before planning and a retained plan locks it", async ({ page }) => {

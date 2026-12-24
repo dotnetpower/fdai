@@ -157,6 +157,11 @@ pub(super) fn preflight_rows(s: &BootstrapSessionState) -> (Vec<Value>, bool) {
             "unverified",
             "The existing network is kept and is not checked here.",
         )],
+        Some(_) if s.egress.cli_args(&s.network_access_mode).is_err() => vec![NetworkCheck::new(
+            "egress",
+            "fail",
+            "Select the hub VNet and the next hop for the hub route (UDR).",
+        )],
         Some(_) => match preflight_args(s) {
             None => vec![NetworkCheck::new(
                 "network-check",

@@ -189,6 +189,39 @@ async fn udr_dry_run_needs_a_passing_test_for_the_same_plan() {
 }
 
 #[tokio::test]
+async fn incomplete_launcher_values_cannot_be_planned() {
+    let setup = Setup::new("", true);
+    for (hub, hop, code) in [
+        (None, None, "hub_vnet_id_required"),
+        (Some(HUB_ID), None, "egress_next_hop_ip_required"),
+        (None, Some("10.9.0.4"), "hub_vnet_id_required"),
+    ] {
+        {
+            let mut s = setup.ctx.session.write().unwrap();
+            s.network_access_mode = String::from("private-backends");
+            s.egress = EgressProfile::parse_launcher(Some("udr"), hub, hop).unwrap();
+            let (rows, ok) = preflight_rows(&s);
+            assert!(!ok && preflight_args(&s).is_none());
+            assert_eq!((&rows[0]["id"], &rows[0]["status"]), (&json!("network:egress"), &json!("fail")));
+        }
+        // Neither the saved profile nor the same values in the request make a plan.
+        let mut saved = install_payload(json!({}));
+        for key in ["egress_mode", "hub_vnet_id", "egress_next_hop_ip"] {
+            saved.as_object_mut().unwrap().remove(key);
+        }
+        let sent = install_payload(json!({"hub_vnet_id": hub, "egress_next_hop_ip": hop}));
+        for payload in [saved, sent] {
+            let (status, refused) = setup.action("install", payload).await;
+            assert_eq!((status, &refused["error"]), (StatusCode::UNPROCESSABLE_ENTITY, &json!(code)));
+        }
+        assert!(setup.ctx.session.read().unwrap().review.is_none());
+    }
+    // The values that the operator picks in Step 2 complete the same session.
+    let plan = setup.plan(json!({})).await;
+    assert_eq!(plan["review"]["target"]["hub_vnet_id"], HUB_ID);
+}
+
+#[tokio::test]
 async fn failed_and_unproven_tests_are_not_a_pass() {
     let setup = Setup::new(&(line("channel:mcr.microsoft.com", "fail") + "exit 1"), true);
     let plan = setup.plan(json!({})).await;

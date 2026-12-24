@@ -17,3 +17,25 @@ fn start_rejects_unknown_and_misspelled_options() {
         assert!(stderr.contains(&format!("unknown option '{option}'")), "{stderr}");
     }
 }
+
+/// The invalid `--lang` stops the process after the egress options are checked, so no server starts.
+#[test]
+fn start_leaves_missing_udr_values_for_setup_and_rejects_malformed_ones() {
+    let hub = std::env::var("CARGO_BIN_EXE_fdai-hub").expect("Cargo sets the fdai-hub binary path");
+    let cases: [(&[&str], &str); 4] = [
+        (&[], "invalid --lang value"),
+        (&["--egress-next-hop-ip", "10.9.0.4"], "invalid --lang value"),
+        (&["--egress-next-hop-ip", "20.1.2.3"], "invalid egress options (invalid_egress_next_hop_ip)"),
+        (&["--hub-vnet-id", "vnet-hub"], "invalid egress options (invalid_hub_vnet_id)"),
+    ];
+    for (extra, expected) in cases {
+        let out = Command::new(&hub)
+            .args(["start", "--network-mode", "private-backends", "--egress-mode", "udr", "--lang", "xx"])
+            .args(extra)
+            .output()
+            .expect("run fdai-hub");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{extra:?}: {stderr}");
+        assert!(stderr.contains(expected), "{extra:?}: {stderr}");
+    }
+}

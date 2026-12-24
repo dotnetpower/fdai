@@ -37,12 +37,12 @@ fn clean(raw: Option<&str>) -> Option<String> {
 }
 
 impl EgressProfile {
-    /// Reads launcher defaults from the environment. An invalid combination is ignored, so
+    /// Reads launcher defaults from the environment. A malformed combination is ignored, so
     /// `/setup` asks for the values instead.
     #[must_use]
     pub fn from_env() -> Self {
         let var = |name: &str| std::env::var(name).ok();
-        Self::parse(
+        Self::parse_launcher(
             var("FDAI_BOOTSTRAP_EGRESS_MODE").as_deref(),
             var("FDAI_BOOTSTRAP_HUB_VNET_ID").as_deref(),
             var("FDAI_BOOTSTRAP_EGRESS_NEXT_HOP_IP").as_deref(),
@@ -52,6 +52,23 @@ impl EgressProfile {
 
     /// Validates the option combination for a non-public network mode.
     pub fn parse(
+        mode: Option<&str>,
+        hub_vnet_id: Option<&str>,
+        next_hop: Option<&str>,
+    ) -> Result<Self, &'static str> {
+        let profile = Self::parse_launcher(mode, hub_vnet_id, next_hop)?;
+        if profile.is_udr() && profile.hub_vnet_id.is_none() {
+            return Err("hub_vnet_id_required");
+        }
+        if profile.is_udr() && profile.egress_next_hop_ip.is_none() {
+            return Err("egress_next_hop_ip_required");
+        }
+        Ok(profile)
+    }
+
+    /// Validates the launcher options. `udr` may leave out the hub VNet or the next hop, because
+    /// Step 2 of `/setup` finds them. Planning and every script call use [`Self::parse`] instead.
+    pub fn parse_launcher(
         mode: Option<&str>,
         hub_vnet_id: Option<&str>,
         next_hop: Option<&str>,
@@ -71,13 +88,8 @@ impl EgressProfile {
                 }
             }
             Some("udr") => {
-                if hub_vnet_id.is_none() {
-                    return Err("hub_vnet_id_required");
-                }
-                match egress_next_hop_ip.as_deref() {
-                    None => return Err("egress_next_hop_ip_required"),
-                    Some(ip) if !is_private_ipv4(ip) => return Err("invalid_egress_next_hop_ip"),
-                    Some(_) => {}
+                if egress_next_hop_ip.as_deref().is_some_and(|ip| !is_private_ipv4(ip)) {
+                    return Err("invalid_egress_next_hop_ip");
                 }
             }
             Some(_) => return Err("invalid_egress_mode"),
@@ -273,7 +285,7 @@ pub fn parse_hub_vnet_id(raw: &str) -> Option<HubVnetRef<'_>> {
     valid.then_some(HubVnetRef { subscription_id: sub, resource_group: rg, name })
 }
 
-fn is_private_ipv4(raw: &str) -> bool {
+pub(crate) fn is_private_ipv4(raw: &str) -> bool {
     raw.parse::<std::net::Ipv4Addr>().is_ok_and(|ip| ip.is_private())
 }
 

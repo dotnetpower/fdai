@@ -917,6 +917,9 @@ button.link-btn.rail-summary-toggle { display: none; }
   background: color-mix(in srgb, var(--setup-surface) 92%, var(--setup-shade));
 }
 .private-net-grid > .field--full { grid-column: 1 / -1; }
+.hub-picker-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.hub-picker-row > select { flex: 1 1 260px; min-width: 0; }
+.hub-manual-entry { margin-top: 8px; }
 .private-net-notice {
   margin: 0 0 10px;
 }

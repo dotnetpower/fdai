@@ -446,15 +446,28 @@
                           </select>
                           <p id="egress-mode-help" class="hint"></p>
                         </div>
-                        <div class="field" id="egress-next-hop-field" hidden>
-                          <label class="field-label" for="egress-next-hop-ip" data-i18n="egressNextHopLabel">Hub load balancer or firewall IP</label>
-                          <input id="egress-next-hop-ip" name="egress_next_hop_ip" type="text" maxlength="15" placeholder="10.0.0.4" autocomplete="off" spellcheck="false" aria-describedby="egress-next-hop-help">
-                          <p id="egress-next-hop-help" class="hint" data-i18n="egressNextHopHelp">Private IPv4 address of the internal load balancer (ILB) or firewall that forwards outbound traffic.</p>
-                        </div>
                         <div class="field field--full" id="hub-vnet-id-field" hidden>
-                          <label class="field-label" for="hub-vnet-id" id="hub-vnet-id-label" data-i18n="hubVnetIdLabel">Hub VNet resource ID</label>
-                          <input id="hub-vnet-id" name="hub_vnet_id" type="text" maxlength="300" placeholder="/subscriptions/.../resourceGroups/.../providers/Microsoft.Network/virtualNetworks/..." autocomplete="off" spellcheck="false" aria-describedby="hub-vnet-id-help">
+                          <label class="field-label" for="hub-vnet-picker" id="hub-vnet-picker-label" data-i18n="hubVnetLabel">Hub VNet</label>
+                          <div class="hub-picker-row">
+                            <select id="hub-vnet-picker" aria-describedby="hub-search-status hub-vnet-id-help"></select>
+                            <button id="hub-search-again" type="button" class="link-btn" data-i18n="hubSearchAgain">Search again</button>
+                          </div>
+                          <p id="hub-search-status" class="hint" role="status"></p>
+                          <div id="hub-vnet-manual" class="hub-manual-entry" hidden>
+                            <label class="field-label" for="hub-vnet-id" id="hub-vnet-id-label" data-i18n="hubVnetIdLabel">Hub VNet resource ID</label>
+                            <input id="hub-vnet-id" name="hub_vnet_id" type="text" maxlength="300" placeholder="/subscriptions/.../resourceGroups/.../providers/Microsoft.Network/virtualNetworks/..." autocomplete="off" spellcheck="false" aria-describedby="hub-vnet-id-help">
+                          </div>
                           <p id="hub-vnet-id-help" class="hint" data-i18n="hubVnetIdHelp">The hub can be in another subscription. Setup creates the peering on both sides if your account may; otherwise it shows the command for the hub administrator.</p>
+                        </div>
+                        <div class="field field--full" id="egress-next-hop-field" hidden>
+                          <label class="field-label" for="next-hop-picker" data-i18n="nextHopLabel">Next hop</label>
+                          <select id="next-hop-picker" aria-describedby="next-hop-status egress-next-hop-help"></select>
+                          <p id="next-hop-status" class="hint" role="status"></p>
+                          <div id="next-hop-manual" class="hub-manual-entry" hidden>
+                            <label class="field-label" for="egress-next-hop-ip" data-i18n="egressNextHopLabel">Hub load balancer or firewall IP</label>
+                            <input id="egress-next-hop-ip" name="egress_next_hop_ip" type="text" maxlength="15" placeholder="10.0.0.4" autocomplete="off" spellcheck="false" aria-describedby="egress-next-hop-help">
+                          </div>
+                          <p id="egress-next-hop-help" class="hint" data-i18n="egressNextHopHelp">Private IPv4 address of the internal load balancer (ILB) or firewall that forwards outbound traffic.</p>
                         </div>
                         <div class="field">
                           <label class="field-label" for="private-dns-mode" data-i18n="privateDnsModeLabel">Private DNS Zones</label>

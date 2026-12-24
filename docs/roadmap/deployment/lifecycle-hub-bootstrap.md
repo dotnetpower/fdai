@@ -75,13 +75,23 @@ group (`--private-dns-mode existing`).
 
 A private VNet has no default outbound access, so every new private installation must choose a path:
 
-| `--egress-mode` | Outbound traffic | Public IPs created | Required input |
+| `--egress-mode` | Outbound traffic | Public IPs created | Required for a plan |
 |-----------------|------------------|--------------------|----------------|
 | `udr` | A route table sends all traffic to the hub load balancer or firewall | None | `--hub-vnet-id`, `--egress-next-hop-ip` |
 | `nat` | A NAT gateway in the FDAI resource group | One, for outbound traffic only | None; `--hub-vnet-id` optionally adds the peering |
 
 The hub VNet can be in another subscription. If the signed-in account cannot create the hub side of
 the peering, the run stops and shows the command for a Network Contributor on the hub VNet.
+
+Step 2 finds both `udr` values. With a private mode and `udr` or `nat`, the server runs one read-only
+Azure Resource Graph search over the subscriptions of the signed-in account. **Hub VNet** lists the
+VNets, those with a next hop and a gateway subnet first, without the VNet that this setup creates.
+**Next hop** lists only what the hub check accepts: an Azure Firewall, or a Standard internal load
+balancer with an HA ports rule on that frontend, with a subnet in the selected VNet. The page
+preselects a value only when exactly one fits. **Enter manually** always accepts typed values, also
+when the search finds nothing or has no permission. `fdai-hub start --egress-mode udr` can therefore
+leave out `--hub-vnet-id` and `--egress-next-hop-ip`, but it rejects a malformed value. A plan, the
+hub check and every later step need both values.
 
 An installation that predates this choice keeps its ingress and outbound path. Select
 **Keep an existing installation unchanged** to update it. Only such a `private-backends`

@@ -55,6 +55,29 @@ fn option_rules_match_the_deploy_script() {
     }
 }
 
+/// The launcher leaves missing `udr` values for Step 2. It still refuses a malformed value, and an
+/// incomplete profile never reaches a script.
+#[test]
+fn launcher_may_leave_udr_values_out_but_scripts_get_none_of_it() {
+    let launcher = |hub: Option<&str>, hop: Option<&str>| EgressProfile::parse_launcher(Some("udr"), hub, hop);
+    for (hub, hop, code) in [
+        (None, None, "hub_vnet_id_required"),
+        (None, Some("10.9.0.4"), "hub_vnet_id_required"),
+        (Some(HUB_ID), None, "egress_next_hop_ip_required"),
+    ] {
+        let partial = launcher(hub, hop).unwrap();
+        assert_eq!((partial.hub_vnet_id.as_deref(), partial.egress_next_hop_ip.as_deref()), (hub, hop));
+        assert_eq!(partial.cli_args("private-backends"), Err(code));
+        assert_eq!(partial.cli_suffix("private-backends"), "");
+        assert_eq!(EgressProfile::parse(Some("udr"), hub, hop), Err(code));
+    }
+    assert_eq!(launcher(Some(HUB_ID), Some("10.9.0.4")).unwrap(), udr());
+    assert_eq!(launcher(None, Some("20.1.2.3")), Err("invalid_egress_next_hop_ip"));
+    assert_eq!(launcher(Some("vnet-hub"), None), Err("invalid_hub_vnet_id"));
+    assert_eq!(EgressProfile::parse_launcher(None, Some(HUB_ID), None), Err("egress_mode_required"));
+    assert_eq!(EgressProfile::parse_launcher(Some("nat"), None, Some("10.9.0.4")), Err("egress_next_hop_requires_udr"));
+}
+
 #[test]
 fn arguments_ingress_and_allowed_cidrs_follow_the_mode() {
     let existing = EgressProfile::parse(Some("existing"), None, None).unwrap();

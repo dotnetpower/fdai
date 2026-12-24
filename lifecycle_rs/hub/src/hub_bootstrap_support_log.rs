@@ -1109,13 +1109,8 @@ pub(super) fn build_bootstrap_support_log(
     if let Some(ref id) = sub_id {
         masker.register_identifier("sub", id, "uuids");
     }
-    for row in guard.accounts.iter().chain(&guard.subscriptions) {
-        for (key, label, kind) in [("id", "sub", "uuids"), ("name", "sub-name", "identifiers")] {
-            if let Some(v) = row.get(key).and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty()) {
-                masker.register_identifier(label, v, kind);
-            }
-        }
-    }
+    accounts::register_subscription_names(guard, &mut masker);
+    hub_discovery::register_found_names(guard, &mut masker);
     if let Some(ref t) = tenant_id {
         masker.register_identifier("tenant", t, "uuids");
     }

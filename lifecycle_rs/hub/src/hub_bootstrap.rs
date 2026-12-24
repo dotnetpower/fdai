@@ -333,6 +333,8 @@ struct BootstrapSessionState {
     accounts: Vec<Value>,
     /// Enabled subscriptions of the signed-in identity in the active tenant. The active one is first.
     subscriptions: Vec<Value>,
+    /// VNets of the last hub search. The support log masks their names.
+    found_hub_vnets: Vec<hub_discovery::HubVnet>,
     synced_from_entra: bool,
     message: String,
     install_target: String,
@@ -628,6 +630,7 @@ fn new_bootstrap_session(defaults: BootstrapDefaults) -> BootstrapSessionState {
         deployment_ready: false,
         accounts: Vec::new(),
         subscriptions: Vec::new(),
+        found_hub_vnets: Vec::new(),
         synced_from_entra: false,
         message: String::from("Select runtime (AKS or ACA) and same-region PostgreSQL placement (Managed or Self-hosted) to review an exact deployment plan."),
         install_target: String::from("console"),
@@ -1217,8 +1220,16 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
             if let Err(code) = network::apply_network_target_fields(&mut next, &payload, &sel.runtime_platform) {
                 return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code}));
             }
-            if action == "install" && next.network_access_mode != "public" && next.egress.egress_mode.is_none() {
-                return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": "egress_mode_required"}));
+            if action == "install" && next.network_access_mode != "public" {
+                // The launcher may leave egress values for Step 2. A plan needs all of them.
+                let code = if next.egress.egress_mode.is_none() {
+                    Some("egress_mode_required")
+                } else {
+                    next.egress.cli_args(&next.network_access_mode).err()
+                };
+                if let Some(code) = code {
+                    return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code}));
+                }
             }
             if let Some(raw_naming) = payload.get("naming") {
                 if raw_naming.is_null() {
@@ -1736,6 +1747,8 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
 mod always_on;
 #[path = "hub_bootstrap_diagnostics.rs"]
 mod diagnostics;
+#[path = "hub_bootstrap_hub_discovery.rs"]
+mod hub_discovery;
 #[path = "hub_bootstrap_network.rs"]
 mod network;
 #[path = "hub_bootstrap_network_test.rs"]
@@ -1806,6 +1819,7 @@ fn build_bootstrap_routes_inner(
         .route("/setup/api/releases", get(diagnostics::handle_setup_api_releases))
         .route("/setup/api/naming/preview", post(diagnostics::handle_setup_api_naming_preview))
         .route("/setup/api/preflight", get(diagnostics::handle_setup_api_preflight))
+        .route("/setup/api/hub-networks", get(hub_discovery::handle_setup_api_hub_networks))
         .route("/setup/api/logs", get(diagnostics::handle_setup_api_logs))
         .route("/setup/api/support-log", get(support_log::handle_setup_api_support_log))
         .route("/setup/api/rollback-plan", get(diagnostics::handle_setup_api_rollback_plan))
