@@ -7,6 +7,11 @@
             "type": "command",
             "command": "bash \"$CLAUDE_PROJECT_DIR/scripts/automation/branch-freshness.sh\" --session-hook",
             "timeout": 20
+          },
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/scripts/agent/verify-before-stop.sh\" || true",
+            "timeout": 20
           }
         ]
       }
@@ -19,6 +24,29 @@
             "type": "command",
             "command": "bash \"$CLAUDE_PROJECT_DIR/scripts/agent/guard-primary-checkout.sh\"",
             "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash|Edit|Write|MultiEdit|mcp__.*test_run",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/scripts/agent/verify-before-stop.sh\" || true",
+            "timeout": 20
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/scripts/agent/verify-before-stop.sh\" || true",
+            "timeout": 20
           }
         ]
       }
