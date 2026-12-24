@@ -297,6 +297,9 @@ jobs:
             echo "Affected workspace crates for PR: ${affected//$'\n'/, }"
             run_scope="$affected"
           fi
+          if [ "$run_scope" = "ALL" ] || grep -Fxq fdai-hub <<<"$run_scope"; then
+            echo "hub_in_scope=true" >> "$GITHUB_OUTPUT"
+          fi
 
           if [ "$run_scope" = "ALL" ]; then
             echo "Running full workspace tests (--lib --bins --tests)..."
@@ -355,6 +358,18 @@ jobs:
             fi
             echo "full_build=false" >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Run Clippy on the Lifecycle Hub crate
+        if: steps.workspace-tests.outputs.hub_in_scope == 'true'
+        env:
+          CARGO_INCREMENTAL: "0"
+        run: |
+          set -euo pipefail
+          export CARGO_BUILD_JOBS="$(nproc 2>/dev/null || echo 4)"
+          # The minimal toolchain installed on a bare runner does not include Clippy.
+          cargo clippy --version || rustup component add clippy
+          # Only the Hub crate is kept free of Clippy findings so far.
+          cargo clippy --locked -p fdai-hub --all-targets --no-deps
 
       - name: Show sccache statistics
         if: always() && env.RUSTC_WRAPPER != ''
