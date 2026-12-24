@@ -270,6 +270,14 @@ case "$*" in
   "acr list -o json"*) echo '[{"name":"custacr123","resourceGroup":"rg-fdai-mock"}]' ;;
   "acr list --query [?name=="*) echo "rg-fdai-mock" ;;
   "acr list -g "*) echo "custacr123" ;;
+  "acr repository show-tags "*"--repository fdai-lifecycle-agent"*)
+    if [[ "${MOCK_AGENT_CACHE_HIT:-0}" == "1" ]]; then
+      echo "true"
+    else
+      echo "false"
+    fi
+    exit 0
+    ;;
   "acr repository list "*)
     if [[ "${MOCK_ACR_PUBLIC:-Enabled}" == "Disabled" && "${MOCK_ACR_PRIVATE_REACHABLE:-0}" != "1" ]]; then
       exit 1
@@ -840,4 +848,21 @@ set -e
 grep -q "get --raw /api/v1/namespaces/fdai/services/fdai-core-control-plane:8080/proxy/healthz" "$MOCK_LOG"
 grep -q "set image deployment/fdai-core-control-plane core-control-plane=custacr123.azurecr.io/fdai-core-control-plane:1.2.0" "$MOCK_LOG"
 
-echo "[test] PASS: all 33 synthetic update-console-azure and publish-console-release checks passed."
+# --- Test 34: publish-console-release.sh reuses cached fdai-lifecycle-agent via imagetools create ---
+echo "[test] 34. publish-console-release.sh reuses content-hashed fdai-lifecycle-agent without rebuilding"
+: > "$MOCK_LOG"
+MOCK_AGENT_CACHE_HIT=1 MOCK_PUBLISH_DIGEST="$DG_CORE" MOCK_PUBLISH_VERSION="1.13.0" \
+  bash "$SCRIPTS_DIR/publish-console-release.sh" \
+    --release-hub-url https://hub.msfdai.com \
+    --acr pubfdai \
+    --version 1.13.0 \
+    --source-commit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
+    --buildx-cache-ref ghcr.io/dotnetpower/fdai/buildcache:release-console-stack >/dev/null
+reused_buildx_calls="$(grep -c '^DOCKER: buildx build ' "$MOCK_LOG")"
+[[ "$reused_buildx_calls" -eq 3 ]] || { echo "FAIL: expected 3 console docker buildx build calls when lifecycle-agent is reused, got $reused_buildx_calls" >&2; exit 1; }
+grep -q '^DOCKER: buildx imagetools create -t pubfdai.azurecr.io/fdai-lifecycle-agent:1.13.0 pubfdai.azurecr.io/fdai-lifecycle-agent:agent-' "$MOCK_LOG" || {
+  echo "FAIL: expected docker buildx imagetools create reuse for fdai-lifecycle-agent" >&2
+  exit 1
+}
+
+echo "[test] PASS: all 34 synthetic update-console-azure and publish-console-release checks passed."

@@ -388,6 +388,7 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -527,14 +528,18 @@ jobs:
               lifecycle-hub|release-hub|lifecycle-agent|hubs-all) stage="$MATRIX_TARGET" ;;
               *) echo "Unknown Dockerfile.hubs.rust target: $MATRIX_TARGET" >&2; exit 1 ;;
             esac
-            bin_arg="FDAI_BUILD_SHA=${TARGET_COMMIT_SHA}"
+            bin_arg="$(printf 'FDAI_BUILD_SHA=%s\nFDAI_SKIP_WIN_DOWNLOADS=1' "$TARGET_COMMIT_SHA")"
           fi
           repo_lower="$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
           cache_slug="$(printf '%s' "$MATRIX_DOCKERFILE" | sed 's/[^a-zA-Z0-9._-]/-/g' | tr '[:upper:]' '[:lower:]')"
           pr_cache_ref="${REGISTRY}/${repo_lower}/buildcache:pr-${cache_slug}"
           release_cache_ref="${REGISTRY}/${repo_lower}/buildcache:release-${cache_slug}"
           echo "stage=${stage}" >> "$GITHUB_OUTPUT"
-          echo "bin_arg=${bin_arg}" >> "$GITHUB_OUTPUT"
+          {
+            echo "bin_arg<<EOF"
+            echo "${bin_arg}"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
           echo "pr_cache_ref=${pr_cache_ref}" >> "$GITHUB_OUTPUT"
           echo "release_cache_ref=${release_cache_ref}" >> "$GITHUB_OUTPUT"
           echo "write_cache=${SAME_REPO_PR}" >> "$GITHUB_OUTPUT"
@@ -558,6 +563,52 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Prepare optional Azure Blob sccache OIDC token
+        id: sccache
+        env:
+          SAME_REPO_PR: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+          STORAGE_ACCOUNT: ${{ vars.SCCACHE_AZURE_STORAGE_ACCOUNT }}
+          BLOB_CONTAINER: ${{ vars.SCCACHE_AZURE_BLOB_CONTAINER || 'sccache' }}
+          CLIENT_ID: ${{ vars.SCCACHE_AZURE_CLIENT_ID }}
+          TENANT_ID: ${{ vars.SCCACHE_AZURE_TENANT_ID }}
+        run: |
+          set -euo pipefail
+          set +x
+          if [[ "$SAME_REPO_PR" != "true" || -z "$STORAGE_ACCOUNT" || -z "$CLIENT_ID" || -z "$TENANT_ID" || -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]]; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "token_file=" >> "$GITHUB_OUTPUT"
+            echo "build_args=" >> "$GITHUB_OUTPUT"
+            echo "secrets=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          token_file="${RUNNER_TEMP}/azure-oidc-sccache.jwt"
+          oidc_token="$(curl --proto '=https' --tlsv1.2 -fsS \
+            -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=api://AzureADTokenExchange" \
+            | jq -r '.value // empty')"
+          if [[ -z "$oidc_token" ]]; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "token_file=" >> "$GITHUB_OUTPUT"
+            echo "build_args=" >> "$GITHUB_OUTPUT"
+            echo "secrets=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "::add-mask::${oidc_token}"
+          install -m 0600 /dev/null "$token_file"
+          printf '%s' "$oidc_token" > "$token_file"
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+          echo "token_file=${token_file}" >> "$GITHUB_OUTPUT"
+          {
+            echo "build_args<<EOF"
+            echo "SCCACHE_AZURE_STORAGE_ACCOUNT=${STORAGE_ACCOUNT}"
+            echo "SCCACHE_AZURE_BLOB_CONTAINER=${BLOB_CONTAINER}"
+            echo "AZURE_TENANT_ID=${TENANT_ID}"
+            echo "AZURE_CLIENT_ID=${CLIENT_ID}"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+          echo "secrets=azure_federated_token=${oidc_token}" >> "$GITHUB_OUTPUT"
+          echo "Enabled Azure Blob sccache (account=${STORAGE_ACCOUNT}, container=${BLOB_CONTAINER})."
+
       - name: Build image for verification
         if: matrix.target != 'hubs-all'
         uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0, Node 24
@@ -573,6 +624,8 @@ jobs:
             CARGO_PROFILE_RELEASE_OPT_LEVEL=1
             FDAI_TARGET_CACHE=1
             ${{ steps.docker-target.outputs.bin_arg }}
+            ${{ steps.sccache.outputs.build_args }}
+          secrets: ${{ steps.sccache.outputs.secrets }}
           cache-from: ${{ steps.docker-target.outputs.cache_from }}
           cache-to: ${{ steps.docker-target.outputs.cache_to }}
           tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}/${{ matrix.image }}:${{ env.IMAGE_TAG }}
@@ -587,6 +640,12 @@ jobs:
           PR_CACHE_REF: ${{ steps.docker-target.outputs.pr_cache_ref }}
           RELEASE_CACHE_REF: ${{ steps.docker-target.outputs.release_cache_ref }}
           WRITE_CACHE: ${{ steps.docker-target.outputs.write_cache }}
+          SCCACHE_ENABLED: ${{ steps.sccache.outputs.enabled }}
+          SCCACHE_TOKEN_FILE: ${{ steps.sccache.outputs.token_file }}
+          SCCACHE_STORAGE_ACCOUNT: ${{ vars.SCCACHE_AZURE_STORAGE_ACCOUNT }}
+          SCCACHE_BLOB_CONTAINER: ${{ vars.SCCACHE_AZURE_BLOB_CONTAINER || 'sccache' }}
+          SCCACHE_CLIENT_ID: ${{ vars.SCCACHE_AZURE_CLIENT_ID }}
+          SCCACHE_TENANT_ID: ${{ vars.SCCACHE_AZURE_TENANT_ID }}
         run: |
           set -euo pipefail
           IFS=',' read -r -a stages <<<"$HUB_STAGES"
@@ -605,6 +664,7 @@ jobs:
               --build-arg CARGO_PROFILE_RELEASE_LTO=off
               --build-arg CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
               --build-arg CARGO_PROFILE_RELEASE_OPT_LEVEL=1
+              --build-arg FDAI_SKIP_WIN_DOWNLOADS=1
               --build-arg "FDAI_BUILD_SHA=${TARGET_COMMIT_SHA}"
               --cache-from "type=registry,ref=${PR_CACHE_REF}"
               --cache-from "type=registry,ref=${RELEASE_CACHE_REF}"
@@ -612,6 +672,15 @@ jobs:
               --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
               --label "org.opencontainers.image.revision=${TARGET_COMMIT_SHA}"
             )
+            if [[ "$SCCACHE_ENABLED" == "true" && -s "$SCCACHE_TOKEN_FILE" ]]; then
+              args+=(
+                --build-arg "SCCACHE_AZURE_STORAGE_ACCOUNT=${SCCACHE_STORAGE_ACCOUNT}"
+                --build-arg "SCCACHE_AZURE_BLOB_CONTAINER=${SCCACHE_BLOB_CONTAINER}"
+                --build-arg "AZURE_TENANT_ID=${SCCACHE_TENANT_ID}"
+                --build-arg "AZURE_CLIENT_ID=${SCCACHE_CLIENT_ID}"
+                --secret "id=azure_federated_token,src=${SCCACHE_TOKEN_FILE}"
+              )
+            fi
             if [[ "$WRITE_CACHE" == "true" && "$idx" -eq "$last_idx" ]]; then
               args+=(--cache-to "type=registry,ref=${PR_CACHE_REF},mode=max,image-manifest=true,oci-mediatypes=true")
             fi
@@ -827,6 +896,42 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Prepare optional Azure Blob sccache OIDC token
+        id: sccache
+        env:
+          STORAGE_ACCOUNT: ${{ vars.SCCACHE_AZURE_STORAGE_ACCOUNT }}
+          BLOB_CONTAINER: ${{ vars.SCCACHE_AZURE_BLOB_CONTAINER || 'sccache' }}
+          CLIENT_ID: ${{ vars.SCCACHE_AZURE_CLIENT_ID }}
+          TENANT_ID: ${{ vars.SCCACHE_AZURE_TENANT_ID }}
+        run: |
+          set -euo pipefail
+          set +x
+          if [[ -z "$STORAGE_ACCOUNT" || -z "$CLIENT_ID" || -z "$TENANT_ID" || -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]]; then
+            echo "build_args=" >> "$GITHUB_OUTPUT"
+            echo "secrets=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          oidc_token="$(curl --proto '=https' --tlsv1.2 -fsS \
+            -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=api://AzureADTokenExchange" \
+            | jq -r '.value // empty')"
+          if [[ -z "$oidc_token" ]]; then
+            echo "build_args=" >> "$GITHUB_OUTPUT"
+            echo "secrets=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "::add-mask::${oidc_token}"
+          {
+            echo "build_args<<EOF"
+            echo "SCCACHE_AZURE_STORAGE_ACCOUNT=${STORAGE_ACCOUNT}"
+            echo "SCCACHE_AZURE_BLOB_CONTAINER=${BLOB_CONTAINER}"
+            echo "AZURE_TENANT_ID=${TENANT_ID}"
+            echo "AZURE_CLIENT_ID=${CLIENT_ID}"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+          echo "secrets=azure_federated_token=${oidc_token}" >> "$GITHUB_OUTPUT"
+          echo "Enabled Azure Blob sccache (account=${STORAGE_ACCOUNT}, container=${BLOB_CONTAINER})."
+
       - name: Build image for verification
         uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0, Node 24
         with:
@@ -837,6 +942,10 @@ jobs:
           push: false
           build-args: |
             FDAI_BUILD_SHA=${{ env.TARGET_COMMIT_SHA }}
+            CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
+            FDAI_TARGET_CACHE=1
+            ${{ steps.sccache.outputs.build_args }}
+          secrets: ${{ steps.sccache.outputs.secrets }}
           cache-from: ${{ steps.docker-cache.outputs.cache_from }}
           cache-to: ${{ steps.docker-cache.outputs.cache_to }}
           tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}/${{ matrix.image }}:${{ env.IMAGE_TAG }}
