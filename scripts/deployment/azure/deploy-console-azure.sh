@@ -7272,6 +7272,7 @@ metadata:
     fdai.io/managed: "true"
   annotations:
     azure.workload.identity/client-id: "${UAMI_CONSOLE_CLIENT_ID}"
+automountServiceAccountToken: false
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -7283,6 +7284,7 @@ metadata:
     fdai.io/managed: "true"
   annotations:
     azure.workload.identity/client-id: "${UAMI_OPERATOR_CLIENT_ID}"
+automountServiceAccountToken: false
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -7294,6 +7296,7 @@ metadata:
     fdai.io/managed: "true"
   annotations:
     azure.workload.identity/client-id: "${UAMI_CORE_CLIENT_ID}"
+automountServiceAccountToken: false
 SA_EOF
 
 if [[ "$DATABASE_MODE" == "self-hosted" ]]; then

@@ -541,6 +541,7 @@ metadata:
   name: fdai-executor-sa
   annotations:
     azure.workload.identity/client-id: "${UAMI_EXEC_CLIENT}"
+automountServiceAccountToken: false
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -696,6 +697,7 @@ metadata:
   name: fdai-ingestion-sa
   annotations:
     azure.workload.identity/client-id: "${UAMI_ING_CLIENT}"
+automountServiceAccountToken: false
 ---
 apiVersion: apps/v1
 kind: Deployment
