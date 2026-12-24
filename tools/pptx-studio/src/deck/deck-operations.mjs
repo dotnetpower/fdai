@@ -2,6 +2,7 @@
 import { mkdir, readFile, readdir, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import vm from "node:vm";
 
 const DEFAULT_SNIPPETS_DIR = resolve(homedir(), ".fdai", "pptx-studio", "snippets");
 
@@ -52,61 +53,72 @@ export function switchSlideArchetype(slide, targetArchetype) {
   return next;
 }
 
+const SEARCH_TIMEOUT_MS = 1000;
+
 /** Item 57: Deck-wide Find & Replace with optional RegExp and case sensitivity. */
-function buildSearchRegex(query, opts = {}) {
-  const flags = opts.caseSensitive ? "g" : "gi";
-  if (opts.regex) return new RegExp(query, flags);
-  const escaped = String(query).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(escaped, flags);
+function buildSearch(query, opts = {}) {
+  const source = opts.regex ? String(query) : String(query).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return { source, flags: opts.caseSensitive ? "g" : "gi" };
+}
+
+/** Runs a user-supplied pattern with a time limit, so a slow pattern cannot block the server. */
+function runSearch(code, context) {
+  try {
+    return JSON.parse(vm.runInNewContext(`JSON.stringify(${code})`, context, { timeout: SEARCH_TIMEOUT_MS }));
+  } catch (err) {
+    if (err?.code === "ERR_SCRIPT_EXECUTION_TIMEOUT") {
+      throw new Error("The search pattern takes too long. Use a simpler pattern.");
+    }
+    throw new Error(`The search pattern is not valid: ${err?.message ?? err}`);
+  }
+}
+
+/** Collects every searchable string of the deck with the place it came from. */
+function collectText(slides) {
+  const found = [];
+  const walk = (parent, key, slideIndex, path) => {
+    const val = parent[key];
+    if (typeof val === "string") {
+      found.push({ parent, key, slideIndex, path, text: val });
+    } else if (Array.isArray(val)) {
+      val.forEach((_, i) => walk(val, i, slideIndex, `${path}[${i}]`));
+    } else if (val && typeof val === "object") {
+      for (const k of Object.keys(val)) {
+        if (k === "id" || k === "archetype") continue;
+        walk(val, k, slideIndex, path ? `${path}.${k}` : k);
+      }
+    }
+  };
+  slides.forEach((_, idx) => walk(slides, idx, idx, ""));
+  return found;
 }
 
 export function findInDeck(ir, query, opts = {}) {
   if (!query) return [];
-  const re = buildSearchRegex(query, opts);
-  const hits = [];
-  const walk = (val, slideIndex, path) => {
-    if (typeof val === "string") {
-      re.lastIndex = 0;
-      let m;
-      while ((m = re.exec(val)) !== null) {
-        hits.push({ slideIndex, path, match: m[0], index: m.index, preview: val.slice(Math.max(0, m.index - 20), m.index + m[0].length + 20) });
-        if (m[0].length === 0) break;
-      }
-    } else if (Array.isArray(val)) {
-      val.forEach((v, i) => walk(v, slideIndex, `${path}[${i}]`));
-    } else if (val && typeof val === "object") {
-      for (const [k, v] of Object.entries(val)) {
-        if (k === "id" || k === "archetype") continue;
-        walk(v, slideIndex, path ? `${path}.${k}` : k);
-      }
-    }
-  };
-  (ir?.slides ?? []).forEach((s, idx) => walk(s, idx, ""));
-  return hits;
+  const places = collectText(ir?.slides ?? []);
+  const matches = runSearch(
+    "texts.map((t) => [...t.matchAll(new RegExp(source, flags))].map((m) => [m[0], m.index]))",
+    { ...buildSearch(query, opts), texts: places.map((p) => p.text) },
+  );
+  return places.flatMap(({ slideIndex, path, text }, i) => matches[i].map(([match, index]) => ({
+    slideIndex, path, match, index, preview: text.slice(Math.max(0, index - 20), index + match.length + 20),
+  })));
 }
 
 export function replaceInDeck(ir, query, replacement, opts = {}) {
   if (!query) return { ir, replacedCount: 0 };
-  const re = buildSearchRegex(query, opts);
-  let replacedCount = 0;
   const clone = JSON.parse(JSON.stringify(ir));
-  const walk = (val) => {
-    if (typeof val === "string") {
-      let local = 0;
-      const out = val.replace(re, () => { local += 1; return replacement; });
-      replacedCount += local;
-      return out;
-    }
-    if (Array.isArray(val)) return val.map(walk);
-    if (val && typeof val === "object") {
-      for (const k of Object.keys(val)) {
-        if (k === "id" || k === "archetype") continue;
-        val[k] = walk(val[k]);
-      }
-    }
-    return val;
-  };
-  clone.slides = (clone.slides ?? []).map(walk);
+  clone.slides = clone.slides ?? [];
+  const places = collectText(clone.slides);
+  const results = runSearch(
+    "texts.map((t) => { let n = 0; const out = t.replace(new RegExp(source, flags), () => { n += 1; return replacement; }); return [out, n]; })",
+    { ...buildSearch(query, opts), texts: places.map((p) => p.text), replacement: String(replacement) },
+  );
+  let replacedCount = 0;
+  places.forEach(({ parent, key }, i) => {
+    parent[key] = results[i][0];
+    replacedCount += results[i][1];
+  });
   return { ir: clone, replacedCount };
 }
 
