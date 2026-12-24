@@ -5001,9 +5001,9 @@
     "tools_rs/fdai-xtask/src/ops.rs": "b6ee6544c5378bd7b5a1caf495a2e768108c37c07428e533973c218a6249ee0b",
     "tools_rs/fdai-xtask/src/pr_delivery.rs": "0ebd0a0f0686ecb0fe3107f56110d65cb6914bd39cf5711e986f8ff9e630c382",
     "tools_rs/fdai-xtask/src/repo_ops.rs": "ab46d50193b79be33a3e5963757c724c9990696e3f7313185d99900fe9ddd475",
-    "tools_rs/fdai-xtask/tests/integration.rs": "8760bb6bd6cf3fc5ce73364ffd81f006c25e5f112cdfa9030be6269ca3d2ff9d"
+    "tools_rs/fdai-xtask/tests/integration.rs": "35085b27519f3758304636df942f72a39163c30147d274ada8faa1f81a0c9c6f"
   },
-  "generated_at": "2026-12-24T14:50:56Z",
+  "generated_at": "2026-12-24T14:57:23Z",
   "surface": [
     "crates/core/fdai-domain-core/",
     "crates/contracts/fdai-contracts/",
