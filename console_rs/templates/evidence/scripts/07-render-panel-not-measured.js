@@ -354,7 +354,8 @@
         : (allLoaded ? AUDIT_RECORDS.filter(function (r) { return r.cat === "action"; }).length : null);
       var integrity = d.audit_integrity || data.audit_integrity || {};
       var intStatus = integrity.status || "not-measured";
-      var gaps = typeof integrity.current_link_gap_count === "number" ? integrity.current_link_gap_count : null;
+      // A gap count next to "unavailable" was never counted.
+      var gaps = intStatus !== "unavailable" && typeof integrity.current_link_gap_count === "number" ? integrity.current_link_gap_count : null;
       var verified = intStatus === "verified" && gaps === 0 && !d.integrity_alert;
       lastAuditVerifiedAt = hzLocalClock(new Date().toISOString());
       /* These totals count the whole log. The window and the other filters do not narrow them. */

@@ -336,7 +336,9 @@
     if (!container) return;
     container.replaceChildren();
     const verified = auditIntegrity && auditIntegrity.status === "verified";
-    const gaps = auditIntegrity && typeof auditIntegrity.current_link_gap_count === "number" ? auditIntegrity.current_link_gap_count : null;
+    // A gap count next to "unavailable" was never counted.
+    const checked = auditIntegrity && auditIntegrity.status !== "unavailable" && auditIntegrity.status !== "not-measured";
+    const gaps = checked && typeof auditIntegrity.current_link_gap_count === "number" ? auditIntegrity.current_link_gap_count : null;
     const text = verified
       ? tUi(
           "운영 이력 무결성: 검증됨 · 결손 " + (gaps == null ? 0 : gaps) + "건",

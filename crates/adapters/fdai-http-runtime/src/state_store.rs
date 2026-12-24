@@ -334,13 +334,7 @@ impl RuntimeStateStore {
                 "terminal_record_count": count,
                 "human_review_record_count": 0,
                 "rollback_record_count": 0,
-                "integrity": {
-                    "status": "verified",
-                    "reason": null,
-                    "verified_at": now_iso,
-                    "current_record_count": count,
-                    "current_link_gap_count": 0
-                },
+                "integrity": crate::measured_claims::integrity_unavailable("in_memory_records_have_no_hash_links", count as u64),
                 "redaction_applied": false
             }
         })
