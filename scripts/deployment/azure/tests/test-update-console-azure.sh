@@ -1366,7 +1366,7 @@ echo "[test] 48. Unconnected apps and unknown endpoints are reported and never g
 current_images; add_openai "https://gateway.example" "" ""
 oai_run 0 --yes
 oai_has "Not connected to Azure OpenAI: operator-service console-v1."
-oai_has "core-control-plane: no account you can read serves https://gateway.example"
+oai_has "core-control-plane: could not find the account behind https://gateway.example"
 [[ -z "$(created)" ]] || oai_fail "must not grant on an unrelated account"
 ! grep -q "set-env-vars" "$MOCK_LOG" || oai_fail "update must not connect an account by itself"
 

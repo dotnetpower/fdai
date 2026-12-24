@@ -35,7 +35,10 @@ case "$1 $2 $3" in
       plain) echo '[{"name":"HOST","value":"0.0.0.0"},{"name":"S","secretRef":"x"}]' ;;
       *) printf '[{"name":"S","secretRef":"x"},{"name":"AZURE_OPENAI_ENDPOINT","value":"%s"},{"name":"AZURE_OPENAI_DEPLOYMENT_NAME","value":"kept"},{"name":"AZURE_OPENAI_API_VERSION","value":"2099-01-01"}]\n' "$MOCK_APPS" ;;
     esac ;;
-  "aks show -g") echo "${MOCK_AKS_STATE:-Succeeded}" ;;
+  "aks show -g")
+    [[ "${MOCK_AKS:-ok}" != "missing" ]] || { echo "ERROR: (ResourceNotFound) aks-1 was not found" >&2; exit 3; }
+    [[ "${MOCK_AKS:-ok}" == "ok" ]] || { echo "ERROR: (AuthorizationFailed) denied" >&2; exit 1; }
+    echo "/subscriptions/sub-1/aks-1" ;;
   "aks get-credentials -g") [[ "${MOCK_AKS_CREDS:-ok}" == "ok" ]] ;;
   "cognitiveservices account list")
     [[ "${MOCK_ACCOUNTS:-one}" != "error" ]] || exit 1
@@ -58,7 +61,9 @@ esac
 EOF_AZ
 cat > "$T/bin/kubectl" <<'EOF_KUBECTL'
 #!/usr/bin/env bash
-[[ "${MOCK_KUBECTL:-ok}" == "ok" ]] || exit 1
+[[ "${MOCK_KUBECTL:-ok}" != "fail" ]] || exit 1
+# "late": the cluster only answers from the second attempt on, like one that this run starts first
+[[ "${MOCK_KUBECTL:-ok}" != "late" || -e "$AZ_LOG.up" ]] || { : > "$AZ_LOG.up"; exit 1; }
 [[ "$*" == *"deployment fdai-operator-service"* ]] || exit 0
 echo '{"spec":{"template":{"spec":{"containers":[{"env":[{"name":"AZURE_OPENAI_ENDPOINT","value":"https://remote.openai.azure.com"},{"name":"AZURE_OPENAI_DEPLOYMENT_NAME","value":"kept"}]}]}}}}'
 EOF_KUBECTL
@@ -85,8 +90,10 @@ EOF_HEAD
   ' "$SCRIPT"
   cat <<'EOF_TAIL'
 bind_openai_rbac
+resolve_deferred_openai_settings
 echo "BOUND endpoint=${OAI_ENDPOINT} deployment=${OAI_DEPLOYMENT}"
 echo "API=${OAI_API_VERSION}"
+[[ -z "${T_APPS:-}" ]] || { mapfile -t apps <<<"$T_APPS"; aca_apps_match_openai_settings "${apps[@]}" && echo "APPS=match" || echo "APPS=differ"; }
 echo "--- recap"
 print_openai_warnings
 EOF_TAIL
@@ -95,7 +102,7 @@ EOF_TAIL
 # run <expected-rc> [ENV=value ...]
 run() {
   local want="$1" rc=0; shift
-  : > "$T/roles"; : > "$T/az.log"
+  : > "$T/roles"; : > "$T/az.log"; rm -f "$T/az.log.up"
   [[ -z "${PRESET_ROLES:-}" ]] || printf '%s\n' $PRESET_ROLES > "$T/roles"
   env -u AZURE_OPENAI_ENDPOINT -u AZURE_OPENAI_DEPLOYMENT_NAME -u AZURE_OPENAI_API_VERSION \
     PATH="$T/bin:$PATH" ROLES="$T/roles" AZ_LOG="$T/az.log" COMMON_LIB="$ROOT/scripts/deployment/azure/lib/az-common.sh" "$@" bash "$T/harness.sh" > "$T/out" 2>&1 || rc=$?
@@ -179,17 +186,45 @@ run 0 MOCK_APPS=plain; has "BOUND endpoint=https://oai-1.example deployment=dep-
 run 0 T_FRESH=1 MOCK_APPS=error; has "BOUND endpoint=https://oai-1.example deployment=dep-1" "a new resource group has no apps to read"
 run 1 MOCK_APPS=error; has "refusing to overwrite them" "unreadable apps must fail closed"
 
-echo "[test] 9. AKS redeploy keeps settings; an unreadable cluster warns and stays repairable"
+echo "[test] 8b. an explicit endpoint alone never changes the installed model or disconnects the apps"
+run 0 MOCK_APPS="$REMOTE" AZURE_OPENAI_ENDPOINT="$REMOTE/"; has "BOUND endpoint=$REMOTE/ deployment=kept" "same endpoint keeps the installed deployment"
+has "API=2099-01-01" "same endpoint keeps the installed API version"
+run 0 MOCK_APPS="$REMOTE" AZURE_OPENAI_ENDPOINT=https://oai-1.example; has "BOUND endpoint=https://oai-1.example deployment=dep-1" "a new endpoint must use its own deployment"
+has "API=2024-10-21" "a new endpoint must not inherit the old API version"
+run 1 MOCK_APPS="$REMOTE" AZURE_OPENAI_ENDPOINT=https://gateway.example; has "refusing to disconnect the installed apps from $REMOTE" "must not drop working settings"
+run 0 MOCK_APPS="$REMOTE" AZURE_OPENAI_DEPLOYMENT_NAME=new; has "BOUND endpoint=$REMOTE deployment=new" "a deployment alone changes only the model"
+
+echo "[test] 9. AKS redeploy keeps settings; a cluster that is not up yet is read again before the apps change"
 run 0 T_RUNTIME=aks; has "BOUND endpoint=$REMOTE deployment=kept" "AKS settings must be kept"
-run 0 T_RUNTIME=aks MOCK_KUBECTL=fail; has "Could not read the current Azure OpenAI settings from AKS cluster 'aks-1'" "must warn"
-sed -n '/^--- recap$/,$p' "$T/out" | grep -Fq "Could not read the current" || fail "recap must repeat the AKS warning"
-run 0 T_RUNTIME=aks MOCK_AKS_STATE=Failed; hasnt "Could not read" "a cluster that never finished has no settings"
+run 0 T_RUNTIME=aks MOCK_KUBECTL=late; has "are read again before the apps are updated" "must say that the read is deferred"
+has "BOUND endpoint=$REMOTE deployment=kept" "deferred settings must be kept"
+hasnt "WARNING" "a deferred read must not be reported as unconnected"
+[[ "$(roles)" == "p-console,p-core,p-operator" ]] || fail "granted roles: $(roles)"
+! grep "role assignment create" "$T/az.log" | grep -vq "oai-remote" || fail "must not grant access to an account the apps do not use"
+run 1 T_RUNTIME=aks MOCK_KUBECTL=fail; has "refusing to overwrite them" "settings that stay unreadable must fail closed"
+run 1 T_RUNTIME=aks MOCK_AKS=error; has "refusing to overwrite them" "an unreadable cluster must not look like a missing one"
+run 0 T_RUNTIME=aks MOCK_AKS=missing; has "BOUND endpoint=https://oai-1.example deployment=dep-1" "without a cluster, discovery applies"
+hasnt "read again" "a missing cluster has nothing to defer"
+run 0 T_RUNTIME=aks MOCK_KUBECTL=fail AZURE_OPENAI_ENDPOINT="$REMOTE" AZURE_OPENAI_DEPLOYMENT_NAME=chat; has "BOUND endpoint=$REMOTE deployment=chat" "explicit settings need no cluster read"
+
+echo "[test] 9b. ACA apps count as current only when all of them run with the resolved settings"
+app() { printf '{"properties":{"template":{"containers":[{"env":[{"name":"S","secretRef":"x"},{"name":"AZURE_OPENAI_ENDPOINT","value":"%s"},{"name":"AZURE_OPENAI_DEPLOYMENT_NAME","value":"%s"},{"name":"AZURE_OPENAI_API_VERSION","value":"2024-10-21"}]}]}}}' "$1" "$2"; }
+bare='{"properties":{"template":{"containers":[{"env":null}]}}}'
+good="$(app https://oai-1.example dep-1)"
+match() { run 0 T_APPS="$2"$'\n'"$3"$'\n'"$4" "${@:5}"; has "APPS=$1" "settings comparison"; }
+match match "$good" "$good" "$good"
+match differ "$good" "$bare" "$good"
+match differ "$good" "$good" "$(app https://oai-1.example other)"
+match differ "$(app https://old.example dep-1)" "$good" "$good"
+match match "$bare" "$bare" "$bare" MOCK_ACCOUNTS=none
 
 echo "[test] 10. a private-only account is detected on private networks"
 run 0 T_NETWORK=private MOCK_PUBLIC_ACCESS=Disabled; has "has publicNetworkAccess=Disabled" "must warn about missing private DNS"
 
 echo "[test] 7. wiring: both identity paths bind, and every completion marker follows the recap"
-[[ "$(grep -cE '^ *bind_openai_rbac$' "$SCRIPT")" -eq 2 ]] || fail "skip and repair paths must both call bind_openai_rbac"
+[[ "$(grep -cE '^ *bind_openai_rbac$' "$SCRIPT")" -eq 3 ]] || fail "the skip, repair and deferred AKS paths must all call bind_openai_rbac"
+grep -qE '^ *elif ! aca_apps_match_openai_settings "\$_CORE_APP_JSON" "\$_OP_APP_JSON" "\$_CON_APP_JSON"; then$' "$SCRIPT" || fail "the ACA skip check must compare the Azure OpenAI settings"
+sed -n '/^_AKS_WORKLOADS_EXISTED_BEFORE=0$/,/^K8S_CORE_LLM_ENVS=()$/p' "$SCRIPT" | grep -qx resolve_deferred_openai_settings || fail "AKS must resolve deferred settings before rendering the apps"
 [[ "$(grep -cE '^ *emit_deploy_complete "' "$SCRIPT")" -eq "$(grep -B1 -E '^ *emit_deploy_complete "' "$SCRIPT" | grep -cE '^ *print_openai_warnings$')" ]] \
   || fail "each emit_deploy_complete must be preceded by print_openai_warnings"
 

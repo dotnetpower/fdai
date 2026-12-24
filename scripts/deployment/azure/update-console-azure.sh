@@ -1473,7 +1473,7 @@ inspect_openai_access() {
     fi
     account="${accounts[$endpoint]}"
     if [[ -z "$account" ]]; then
-      OPENAI_WARNINGS+=("${comp}: no account you can read serves ${endpoint}, so access was not checked. AI features fail unless identity ${principal} holds '${FDAI_OPENAI_ROLE}' on it.")
+      OPENAI_WARNINGS+=("${comp}: could not find the account behind ${endpoint} in the subscriptions you can read, so access was not checked. AI features fail unless identity ${principal} holds '${FDAI_OPENAI_ROLE}' on it.")
       continue
     fi
     case "$(fdai_openai_role_state "$principal" "$account")" in
@@ -1483,7 +1483,7 @@ inspect_openai_access() {
     esac
   done
   if [[ "${#unbound[@]}" -gt 0 ]]; then
-    OPENAI_WARNINGS+=("Not connected to Azure OpenAI: ${unbound[*]}. AI chat returns only a fixed status message when operator-service is not connected. Set AZURE_OPENAI_ENDPOINT and AZURE_OPENAI_DEPLOYMENT_NAME, then run deploy-console-azure.sh with --force-reconcile.")
+    OPENAI_WARNINGS+=("Not connected to Azure OpenAI: ${unbound[*]}. AI chat returns only a fixed status message when operator-service is not connected. Set AZURE_OPENAI_ENDPOINT and AZURE_OPENAI_DEPLOYMENT_NAME, then rerun deploy-console-azure.sh.")
   fi
 }
 

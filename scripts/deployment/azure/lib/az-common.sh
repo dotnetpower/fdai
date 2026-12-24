@@ -311,7 +311,9 @@ fdai_openai_role_state() {
     return 0
   fi
   jq -r --arg role "$FDAI_OPENAI_ROLE" '
-    if any(.[]; . == $role or . == "Cognitive Services OpenAI Contributor" or . == "Cognitive Services User")
+    # Built-in roles whose data actions cover model inference. "Azure AI ..." are earlier names of "Foundry ...".
+    if any(.[]; IN($role, "Cognitive Services OpenAI Contributor", "Cognitive Services User", "Azure AI Developer",
+      "Foundry User", "Foundry Owner", "Foundry Project Manager", "Azure AI User", "Azure AI Project Manager"))
     then "present" else "missing" end' <<<"${roles:-[]}" 2>/dev/null || echo unknown
 }
 

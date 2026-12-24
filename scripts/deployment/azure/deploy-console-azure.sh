@@ -3616,6 +3616,8 @@ OAI_DEPLOYMENT="${AZURE_OPENAI_DEPLOYMENT_NAME:-}"
 OAI_API_VERSION="${AZURE_OPENAI_API_VERSION:-2024-10-21}"
 OAI_EXPLICIT=0
 OAI_EXISTING=0
+OAI_EXISTING_JSON=""
+OAI_DEFERRED=0
 OAI_UNBOUND_REASON=""
 
 # The operator identity serves chat, so it needs the same OpenAI role as console and core.
@@ -3627,7 +3629,7 @@ record_openai_warning() {
 }
 
 warn_openai_unbound() {
-  record_openai_warning "Azure OpenAI was not connected in this run: ${OAI_UNBOUND_REASON:-no endpoint or chat deployment is configured}. Unless the apps are already configured, AI chat returns only a fixed status message. To connect it, create an account with a chat model in this subscription, or set AZURE_OPENAI_ENDPOINT and AZURE_OPENAI_DEPLOYMENT_NAME, then rerun with --force-reconcile."
+  record_openai_warning "Azure OpenAI was not connected in this run: ${OAI_UNBOUND_REASON:-no endpoint or chat deployment is configured}. Unless the apps are already configured, AI chat returns only a fixed status message. To connect it, create an account with a chat model in this subscription, or set AZURE_OPENAI_ENDPOINT and AZURE_OPENAI_DEPLOYMENT_NAME, then rerun this script."
 }
 
 print_openai_warnings() {
@@ -3662,7 +3664,7 @@ read_installed_app_env() {
   if [[ "$RUNTIME" == "aca" ]]; then
     out="$(az_read containerapp show -g "$RG" -n "$aca_name" --query "properties.template.containers[0].env" -o json)" || rc=$?
   else
-    out="$(kubectl --kubeconfig "$OAI_KUBECONFIG" -n "$K8S_NAMESPACE" get deployment "fdai-${component}" --ignore-not-found -o json 2>/dev/null \
+    out="$(kubectl --kubeconfig "$OAI_KUBECONFIG" --request-timeout=15s -n "$K8S_NAMESPACE" get deployment "fdai-${component}" --ignore-not-found -o json 2>/dev/null \
       | jq -c '.spec.template.spec.containers[0].env // []')" || rc=1
   fi
   [[ "$rc" -ne 3 ]] || return 0
@@ -3673,10 +3675,12 @@ read_installed_app_env() {
 # Sets OAI_EXISTING_JSON to the Azure OpenAI settings of the installed apps ("" when there are none).
 # Workloads are re-rendered from scratch, so settings that are not carried over here would be lost.
 load_existing_openai_settings() {
-  local pair env_json
+  local pair env_json rc=0
   OAI_EXISTING_JSON=""
   if [[ "$RUNTIME" == "aks" ]]; then
-    [[ "$(az aks show -g "$RG" -n "$AKS_CLUSTER" --query provisioningState -o tsv 2>/dev/null || true)" == "Succeeded" ]] || return 0
+    az_read aks show -g "$RG" -n "$AKS_CLUSTER" --query id -o tsv >/dev/null || rc=$?
+    [[ "$rc" -ne 3 ]] || return 0
+    [[ "$rc" -eq 0 ]] || return 1
     OAI_KUBECONFIG="$(mktemp)"
     TEMP_FILES+=("$OAI_KUBECONFIG")
     az aks get-credentials -g "$RG" -n "$AKS_CLUSTER" --file "$OAI_KUBECONFIG" --overwrite-existing >/dev/null 2>&1 || return 1
@@ -3692,42 +3696,71 @@ load_existing_openai_settings() {
   done
 }
 
-if [[ -n "$OAI_ENDPOINT" ]]; then
-  OAI_EXPLICIT=1
-elif [[ "$_RG_FRESHLY_CREATED" -eq 0 ]]; then
-  if ! load_existing_openai_settings; then
-    if [[ "$RUNTIME" == "aca" ]]; then
-      echo "ERROR: could not read the Azure OpenAI settings of the installed apps in '${RG}'; refusing to overwrite them. Retry, or set AZURE_OPENAI_ENDPOINT and AZURE_OPENAI_DEPLOYMENT_NAME." >&2
-      exit 1
+# True when the installed ACA apps already run with the resolved settings. Without this check the
+# workload stage would be skipped as healthy and newly configured settings would never reach the apps.
+aca_apps_match_openai_settings() {
+  local app
+  [[ -n "$OAI_ENDPOINT" && -n "$OAI_DEPLOYMENT" ]] || return 0
+  for app in "$@"; do
+    jq -e --arg ep "$OAI_ENDPOINT" --arg dep "$OAI_DEPLOYMENT" --arg ver "$OAI_API_VERSION" '
+      (.properties.template.containers[0].env // []) | map({key: .name, value: (.value // "")}) | from_entries
+      | .AZURE_OPENAI_ENDPOINT == $ep and .AZURE_OPENAI_DEPLOYMENT_NAME == $dep and .AZURE_OPENAI_API_VERSION == $ver
+    ' <<<"$app" >/dev/null 2>&1 || return 1
+  done
+}
+
+# Settings come from the environment, then the installed apps, then discovery in this subscription.
+# Installed settings are never dropped by accident: when they can't be read, ACA stops here, and AKS
+# defers to resolve_deferred_openai_settings, because this run may first start or repair the cluster.
+resolve_openai_settings() {
+  local account installed_endpoint
+  if [[ "$_RG_FRESHLY_CREATED" -eq 0 && ( "$OAI_EXPLICIT" -eq 0 || -z "$OAI_DEPLOYMENT" ) ]] && ! load_existing_openai_settings; then
+    if [[ "$RUNTIME" == "aks" && "${1:-}" != "final" ]]; then
+      OAI_DEFERRED=1
+      echo "[deploy-console-azure] The Azure OpenAI settings in AKS cluster '${AKS_CLUSTER}' can't be read yet; they are read again before the apps are updated."
+      return 0
     fi
-    # A broken cluster must stay repairable, so this is only a warning on AKS.
-    record_openai_warning "Could not read the current Azure OpenAI settings from AKS cluster '${AKS_CLUSTER}', so this run may have replaced them. To keep a specific account, set AZURE_OPENAI_ENDPOINT and AZURE_OPENAI_DEPLOYMENT_NAME."
+    echo "ERROR: could not read the Azure OpenAI settings of the installed apps in '${RG}'; refusing to overwrite them. Retry, or set AZURE_OPENAI_ENDPOINT and AZURE_OPENAI_DEPLOYMENT_NAME." >&2
+    exit 1
   fi
   if [[ -n "$OAI_EXISTING_JSON" ]]; then
-    OAI_EXISTING=1
-    OAI_ENDPOINT="$(jq -r '.endpoint' <<<"$OAI_EXISTING_JSON")"
-    OAI_DEPLOYMENT="${OAI_DEPLOYMENT:-$(jq -r '.deployment' <<<"$OAI_EXISTING_JSON")}"
-    if [[ -z "${AZURE_OPENAI_API_VERSION:-}" ]]; then
-      OAI_API_VERSION="$(jq -r --arg d "$OAI_API_VERSION" 'if .api_version == "" then $d else .api_version end' <<<"$OAI_EXISTING_JSON")"
+    installed_endpoint="$(jq -r '.endpoint' <<<"$OAI_EXISTING_JSON")"
+    if [[ "$OAI_EXPLICIT" -eq 0 ]]; then
+      OAI_EXISTING=1
+      OAI_ENDPOINT="$installed_endpoint"
     fi
-    echo "[deploy-console-azure] Keeping the Azure OpenAI settings of the installed apps (${OAI_ENDPOINT}, deployment=${OAI_DEPLOYMENT})."
+    if [[ "${OAI_ENDPOINT%/}" == "${installed_endpoint%/}" ]]; then
+      OAI_DEPLOYMENT="${OAI_DEPLOYMENT:-$(jq -r '.deployment' <<<"$OAI_EXISTING_JSON")}"
+      if [[ -z "${AZURE_OPENAI_API_VERSION:-}" ]]; then
+        OAI_API_VERSION="$(jq -r --arg d "$OAI_API_VERSION" 'if .api_version == "" then $d else .api_version end' <<<"$OAI_EXISTING_JSON")"
+      fi
+      echo "[deploy-console-azure] Keeping the Azure OpenAI settings of the installed apps (${OAI_ENDPOINT}, deployment=${OAI_DEPLOYMENT})."
+    fi
   fi
-fi
 
-if [[ -n "$OAI_ENDPOINT" ]]; then
+  if [[ -z "$OAI_ENDPOINT" ]]; then
+    discover_openai_account
+    return 0
+  fi
   # A configured endpoint names its account, possibly in another subscription.
-  if _oai_account="$(fdai_openai_account_for_endpoint "$OAI_ENDPOINT" "$SUB_ID")"; then
-    OAI_ID="$(jq -r '.id' <<<"$_oai_account")"
-    OAI_NAME="$(jq -r '.name' <<<"$_oai_account")"
-    OAI_RG="$(jq -r '.resourceGroup' <<<"$_oai_account")"
+  if account="$(fdai_openai_account_for_endpoint "$OAI_ENDPOINT" "$SUB_ID")"; then
+    OAI_ID="$(jq -r '.id' <<<"$account")"
+    OAI_NAME="$(jq -r '.name' <<<"$account")"
+    OAI_RG="$(jq -r '.resourceGroup' <<<"$account")"
     if [[ -z "$OAI_DEPLOYMENT" ]]; then
       OAI_DEPLOYMENT="$( (az cognitiveservices account deployment list -g "$OAI_RG" -n "$OAI_NAME" --subscription "$(cut -d/ -f3 <<<"$OAI_ID")" -o json 2>/dev/null || echo '[]') | pick_openai_chat_deployment)"
     fi
   fi
   if [[ -z "$OAI_DEPLOYMENT" ]]; then
     OAI_UNBOUND_REASON="no usable chat model deployment was found for the configured endpoint ${OAI_ENDPOINT}"
+    if [[ -n "$OAI_EXISTING_JSON" ]]; then
+      echo "ERROR: ${OAI_UNBOUND_REASON}; refusing to disconnect the installed apps from ${installed_endpoint}. Set AZURE_OPENAI_DEPLOYMENT_NAME and retry." >&2
+      exit 1
+    fi
   fi
-else
+}
+
+discover_openai_account() {
   if ! OAI_ACCOUNTS_JSON="$(az cognitiveservices account list -o json 2>/dev/null)"; then
     OAI_ACCOUNTS_JSON='[]'
     OAI_UNBOUND_REASON="could not list Azure OpenAI accounts in subscription ${SUB_ID}"
@@ -3767,7 +3800,10 @@ else
       OAI_UNBOUND_REASON="subscription ${SUB_ID} has no Azure OpenAI or AI Services account"
     fi
   fi
-fi
+}
+
+[[ -z "$OAI_ENDPOINT" ]] || OAI_EXPLICIT=1
+resolve_openai_settings
 
 try_openai_role() {
   local principal_id="$1" label="$2"
@@ -3781,12 +3817,13 @@ try_openai_role() {
 #   discovered - bind only if Console and Core can use the account, otherwise warn and continue
 bind_openai_rbac() {
   local _oai_dns_rg _oai_zone_ok _cog_zone_ok _pair _principal _label
+  [[ "$OAI_DEFERRED" -eq 0 ]] || return 0
   if [[ -z "$OAI_ENDPOINT" || -z "$OAI_DEPLOYMENT" ]]; then
     warn_openai_unbound
     return 0
   fi
   if [[ -z "$OAI_ID" ]]; then
-    record_openai_warning "Azure OpenAI access was not checked: no account you can read serves the configured endpoint ${OAI_ENDPOINT}. AI features fail unless ${UAMI_CONSOLE}, ${UAMI_OPERATOR} and ${UAMI_CORE} hold '${FDAI_OPENAI_ROLE}' on that account."
+    record_openai_warning "Azure OpenAI access was not checked: could not find the account behind the configured endpoint ${OAI_ENDPOINT} in the subscriptions you can read. AI features fail unless ${UAMI_CONSOLE}, ${UAMI_OPERATOR} and ${UAMI_CORE} hold '${FDAI_OPENAI_ROLE}' on that account."
     return 0
   fi
   if [[ "$OAI_EXPLICIT" -eq 1 || "$OAI_EXISTING" -eq 1 ]]; then
@@ -3837,6 +3874,14 @@ bind_openai_rbac() {
       fi
     fi
   fi
+}
+
+# Second attempt for AKS, once the cluster is known to be up and before any app is changed.
+resolve_deferred_openai_settings() {
+  [[ "$OAI_DEFERRED" -eq 1 ]] || return 0
+  OAI_DEFERRED=0
+  resolve_openai_settings final
+  bind_openai_rbac
 }
 
 _UAMI_STAGE_SKIPPED=0
@@ -5867,6 +5912,9 @@ MIG_PRIV_DOCKER_EOF
         and ((.properties.template.containers[0].env // []) | any(.name == "FDAI_STENCIL_ID" and .value == $st))
       ' <<<"$_CON_APP_JSON" >/dev/null 2>&1; then
         _WL_OK=0
+      elif ! aca_apps_match_openai_settings "$_CORE_APP_JSON" "$_OP_APP_JSON" "$_CON_APP_JSON"; then
+        echo "[deploy-console-azure] Azure OpenAI settings of the installed apps differ from this run; updating the apps."
+        _WL_OK=0
       fi
       if [[ "$_WL_OK" -eq 1 ]]; then
         _AUTH_CLIENT_CUR="$(az rest --method GET \
@@ -7137,6 +7185,7 @@ if kubectl -n "$K8S_NAMESPACE" get deployment fdai-console-v1 >/dev/null 2>&1; t
   _AKS_WORKLOADS_EXISTED_BEFORE=1
 fi
 emit_stage_start workloads_verify
+resolve_deferred_openai_settings
 
 AKS_LB_SOURCE_RANGES_YAML=""
 if [[ "$AKS_SERVICE_TYPE" == "LoadBalancer" && "$NETWORK_MODE" != "full-private" && -n "$CONSOLE_ALLOWED_CIDRS" ]]; then

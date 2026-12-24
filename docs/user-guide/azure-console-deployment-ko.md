@@ -2,7 +2,7 @@
 title: Azure에 FDAI 관리 콘솔 배포
 description: Pure-Rust FDAI 관리 콘솔의 5가지 Azure 호스팅 구성을 비교하고, Entra ID 및 Azure PostgreSQL 연동 배포 방법과 구독 환경 제약 대응법을 안내합니다.
 translation_of: azure-console-deployment.md
-translation_source_sha: 117eba056bead1866fd14563d0ff9eb6926311ff
+translation_source_sha: c3a670bc847d93132902b9561a78dbef9b8fcbb3
 translation_revised: 2026-12-24
 ---
 
@@ -266,7 +266,7 @@ FDAI는 기본 차단 보안 모델을 유지하면서 브라우저 로그인을
 대상 구독에 채팅 모델이 배포된 Azure OpenAI 계정이 있으면 `deploy-console-azure.sh`가 이 작업을
 자동으로 수행합니다. 없으면 설치는 그대로 완료되고, 스크립트가 마지막 `READY` 줄 옆에 원인을 담은
 `WARNING`을 출력합니다. Azure OpenAI를 연결하기 전까지 채팅은 고정된 상태 문구만 반환합니다.
-원인을 해결한 뒤 `--force-reconcile`을 붙여 다시 실행하세요.
+원인을 해결한 뒤 스크립트를 다시 실행하세요.
 
 다른 구독의 계정을 쓰려면 스크립트를 실행하기 전에 `AZURE_OPENAI_ENDPOINT`를 설정하세요(필요하면
 `AZURE_OPENAI_DEPLOYMENT_NAME`도 설정합니다). 스크립트는 읽을 수 있는 모든 구독에서 해당 계정을
@@ -274,7 +274,8 @@ FDAI는 기본 차단 보안 모델을 유지하면서 브라우저 로그인을
 중단하고 Azure RBAC 관리자가 실행할 명령을 출력합니다.
 
 기존 설치에서 스크립트를 다시 실행하면 `AZURE_OPENAI_ENDPOINT`를 따로 설정하지 않는 한 설치된 앱의
-Azure OpenAI 설정을 그대로 유지합니다.
+Azure OpenAI 설정을 그대로 유지합니다. 설정이 바뀌었으면 이미지가 이미 최신이어도 앱을 업데이트합니다.
+설치된 설정을 읽을 수 없으면 덮어쓰지 않고 중단합니다.
 
 ### 카탈로그 자동 적재와 단일 기록자 인벤토리 관측
 

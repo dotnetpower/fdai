@@ -267,7 +267,7 @@ environment variables or secrets.
 `deploy-console-azure.sh` does this automatically when the target subscription has an Azure OpenAI
 account with a chat model. Otherwise the installation still completes, and the script prints a
 `WARNING` with the cause next to the final `READY` line. Until Azure OpenAI is connected, chat
-returns only a fixed status message. After you fix the cause, rerun with `--force-reconcile`.
+returns only a fixed status message. After you fix the cause, rerun the script.
 
 To use an account in another subscription, set `AZURE_OPENAI_ENDPOINT` (and optionally
 `AZURE_OPENAI_DEPLOYMENT_NAME`) before you run the script. The script finds the account across the
@@ -275,7 +275,9 @@ subscriptions you can read and verifies or grants the role for all three identit
 missing and you can't grant it, the installation stops with the commands for an Azure RBAC admin.
 
 When you rerun the script on an existing installation, it keeps the Azure OpenAI settings of the
-installed apps unless you set `AZURE_OPENAI_ENDPOINT`.
+installed apps unless you set `AZURE_OPENAI_ENDPOINT`. If the settings changed, the apps are updated
+even when their images are already current. If the script can't read the installed settings, it stops
+instead of overwriting them.
 
 ### Automatic catalog materialization and single-writer inventory
 
