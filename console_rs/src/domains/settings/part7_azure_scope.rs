@@ -657,13 +657,20 @@ pub(super) enum AzureRoleLookup {
 /// Reduces the role-definition names assigned on one subscription to the strongest level.
 ///
 /// `Owner`, `Contributor`, and `Reader` are matched exactly; any other name ending in
-/// ` Reader` is read-only too. Ties keep the alphabetically first name so the result is stable.
+/// ` Reader` and the versioned `FDAI Reader v<N>` roles are read-only too. `AcrPull` only pulls
+/// registry images, so it is reported only when no other role is assigned and never hides one.
+/// Ties keep the alphabetically first name so the result is stable.
 pub(super) fn classify_role_names<'a>(names: impl IntoIterator<Item = &'a str>) -> AzureRoleLookup {
     let mut best_level = AzureScopeRoleLevel::None;
     let mut best_role: Option<String> = None;
+    let mut has_registry_pull = false;
     for raw in names {
         let name = raw.trim();
         if name.is_empty() || has_control_chars(name) {
+            continue;
+        }
+        if name.eq_ignore_ascii_case("AcrPull") {
+            has_registry_pull = true;
             continue;
         }
         let (level, label) = if name.eq_ignore_ascii_case("Owner") {
@@ -677,7 +684,8 @@ pub(super) fn classify_role_names<'a>(names: impl IntoIterator<Item = &'a str>) 
             (AzureScopeRoleLevel::Reader, String::from("Reader"))
         } else {
             let label: String = name.chars().take(MAX_ROLE_NAME_CHARS).collect();
-            if name.to_ascii_lowercase().ends_with(" reader") {
+            let lower = name.to_ascii_lowercase();
+            if lower.ends_with(" reader") || is_versioned_fdai_reader(&lower) {
                 (AzureScopeRoleLevel::Reader, label)
             } else {
                 (AzureScopeRoleLevel::Other, label)
@@ -690,10 +698,21 @@ pub(super) fn classify_role_names<'a>(names: impl IntoIterator<Item = &'a str>) 
             best_role = Some(label);
         }
     }
+    if best_role.is_none() && has_registry_pull {
+        best_level = AzureScopeRoleLevel::Other;
+        best_role = Some(String::from("AcrPull"));
+    }
     AzureRoleLookup::Measured {
         level: best_level,
         role: best_role,
     }
+}
+
+/// `FDAI Reader v1`, optionally with an environment suffix; expects a lowercased name.
+fn is_versioned_fdai_reader(lower: &str) -> bool {
+    lower
+        .strip_prefix("fdai reader v")
+        .is_some_and(|version| version.starts_with(|c: char| c.is_ascii_digit()))
 }
 
 /// Whether `value` is safe to pass as the single `--assignee` argument: a bounded sign-in name
@@ -1692,6 +1711,32 @@ mod azure_scope_tests {
             AzureScopeRoleLevel::Owner,
         ] {
             assert_eq!(level.insufficient_reason(), None);
+        }
+    }
+
+    #[test]
+    fn versioned_fdai_reader_is_a_reader_and_not_hidden_by_registry_pull() {
+        use AzureScopeRoleLevel::{Other, Reader};
+        let cases: [(&[&str], AzureScopeRoleLevel, &str); 9] = [
+            (&["AcrPull", "FDAI Reader v1"], Reader, "FDAI Reader v1"),
+            (&["FDAI Reader v1", "AcrPull"], Reader, "FDAI Reader v1"),
+            (&["fdai reader V2 prod"], Reader, "fdai reader V2 prod"),
+            (&["AcrPull", "Reader"], Reader, "Reader"),
+            (&["AcrPull"], Other, "AcrPull"),
+            (&["AcrPull", "Custom"], Other, "Custom"),
+            (&["Reader and Data Access"], Other, "Reader and Data Access"),
+            (&["FDAI Reader vNext"], Other, "FDAI Reader vNext"),
+            // A role the Console cannot rank still outranks a reader role.
+            (
+                &["FDAI Reader v1", "FDAI Operator v1"],
+                Other,
+                "FDAI Operator v1",
+            ),
+        ];
+        for (names, level, role) in cases {
+            let role = Some(role.to_string());
+            let expected = AzureRoleLookup::Measured { level, role };
+            assert_eq!(classify_role_names(names.iter().copied()), expected);
         }
     }
 

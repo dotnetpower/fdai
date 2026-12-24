@@ -157,30 +157,39 @@ mod tests {
         const SUB_A: &str = "00000000-0000-0000-0000-000000000001";
         const SUB_B: &str = "00000000-0000-0000-0000-000000000002";
         const SUB_C: &str = "00000000-0000-0000-0000-000000000003";
+        const SUB_D: &str = "00000000-0000-0000-0000-000000000004";
         let payload = json!({
             "source": "core-control-plane-uami",
             "subscriptions": [
                 { "id": SUB_A, "displayName": "example-reader", "state": "Enabled" },
                 { "id": SUB_B, "displayName": "example-custom-reader", "state": "Enabled" },
-                { "id": SUB_C, "displayName": "example-no-role", "state": "Enabled" }
+                { "id": SUB_C, "displayName": "example-no-role", "state": "Enabled" },
+                { "id": SUB_D, "displayName": "example-pull-and-reader", "state": "Enabled" }
             ],
             "rolesBySubscription": {
                 SUB_A: { "status": "measured", "roleNames": ["Reader"] },
                 SUB_B: { "status": "measured", "roleNames": ["FDAI Reader v1"] },
-                SUB_C: { "status": "measured", "roleNames": [] }
+                SUB_C: { "status": "measured", "roleNames": [] },
+                SUB_D: { "status": "measured", "roleNames": ["AcrPull", "FDAI Reader v1"] }
             }
         });
         let res = project_core_proxy_subscriptions(&payload);
         assert!(res.is_ok());
         let projected = res.unwrap_or_default();
-        assert_eq!(projected.len(), 3);
+        assert_eq!(projected.len(), 4);
         assert_eq!(projected[0]["selectable"], json!(true));
         assert_eq!(projected[0]["unavailableReason"], Value::Null);
         assert_eq!(projected[0]["readOnlyObservation"], json!(true));
         assert_eq!(projected[1]["selectable"], json!(true));
         assert_eq!(projected[1]["unavailableReason"], Value::Null);
+        assert_eq!(projected[1]["roleLevel"], json!("reader"));
+        assert_eq!(projected[1]["readOnlyObservation"], json!(true));
         assert_eq!(projected[2]["selectable"], json!(false));
         assert_eq!(projected[2]["unavailableReason"], json!("no_role_assignment"));
+        assert_eq!(projected[3]["role"], json!("FDAI Reader v1"));
+        assert_eq!(projected[3]["roleLevel"], json!("reader"));
+        assert_eq!(projected[3]["readOnlyObservation"], json!(true));
+        assert_eq!(projected[3]["remediationCapability"], json!("read-only"));
     }
 
     #[tokio::test]
