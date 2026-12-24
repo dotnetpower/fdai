@@ -6,8 +6,9 @@
 //! resource-group discovery to `core-control-plane` first before falling back to local ARM/CLI.
 #![deny(clippy::all)]
 
-use super::part7_azure_scope::{
-    classify_role_names, project_resource_groups, project_subscriptions, AzureRoleLookup,
+use super::part7_azure_scope::{project_resource_groups, project_subscriptions};
+use super::part7d_azure_role_lookup::{
+    classify_role_names, limit_to_resource_groups, AzureRoleLookup, AzureScopeRoleLevel,
 };
 use super::*;
 use std::collections::BTreeMap;
@@ -102,12 +103,22 @@ pub(super) fn project_core_proxy_subscriptions(payload: &Value) -> Result<Vec<Va
                 .and_then(Value::as_str)
                 .unwrap_or("not-measured");
             if status == "measured" {
-                let names: Vec<&str> = entry
-                    .get("roleNames")
-                    .and_then(Value::as_array)
-                    .map(|arr| arr.iter().filter_map(Value::as_str).collect())
-                    .unwrap_or_default();
-                roles.insert(sub_id.to_ascii_lowercase(), classify_role_names(names));
+                let classify = |field: &str| {
+                    let names: Vec<&str> = entry
+                        .get(field)
+                        .and_then(Value::as_array)
+                        .map(|arr| arr.iter().filter_map(Value::as_str).collect())
+                        .unwrap_or_default();
+                    classify_role_names(names)
+                };
+                let lookup = match classify("roleNames") {
+                    AzureRoleLookup::Measured {
+                        level: AzureScopeRoleLevel::None,
+                        ..
+                    } => limit_to_resource_groups(classify("resourceGroupRoleNames")),
+                    whole => whole,
+                };
+                roles.insert(sub_id.to_ascii_lowercase(), lookup);
             } else {
                 let reason = entry
                     .get("reason")
@@ -158,25 +169,28 @@ mod tests {
         const SUB_B: &str = "00000000-0000-0000-0000-000000000002";
         const SUB_C: &str = "00000000-0000-0000-0000-000000000003";
         const SUB_D: &str = "00000000-0000-0000-0000-000000000004";
+        const SUB_E: &str = "00000000-0000-0000-0000-000000000005";
         let payload = json!({
             "source": "core-control-plane-uami",
             "subscriptions": [
                 { "id": SUB_A, "displayName": "example-reader", "state": "Enabled" },
                 { "id": SUB_B, "displayName": "example-custom-reader", "state": "Enabled" },
                 { "id": SUB_C, "displayName": "example-no-role", "state": "Enabled" },
-                { "id": SUB_D, "displayName": "example-pull-and-reader", "state": "Enabled" }
+                { "id": SUB_D, "displayName": "example-pull-and-reader", "state": "Enabled" },
+                { "id": SUB_E, "displayName": "example-group-reader", "state": "Enabled" }
             ],
             "rolesBySubscription": {
                 SUB_A: { "status": "measured", "roleNames": ["Reader"] },
                 SUB_B: { "status": "measured", "roleNames": ["FDAI Reader v1"] },
                 SUB_C: { "status": "measured", "roleNames": [] },
-                SUB_D: { "status": "measured", "roleNames": ["AcrPull", "FDAI Reader v1"] }
+                SUB_D: { "status": "measured", "roleNames": ["AcrPull", "FDAI Reader v1"], "resourceGroupRoleNames": ["Owner"] },
+                SUB_E: { "status": "measured", "roleNames": [], "resourceGroupRoleNames": ["Reader"] }
             }
         });
         let res = project_core_proxy_subscriptions(&payload);
         assert!(res.is_ok());
         let projected = res.unwrap_or_default();
-        assert_eq!(projected.len(), 4);
+        assert_eq!(projected.len(), 5);
         assert_eq!(projected[0]["selectable"], json!(true));
         assert_eq!(projected[0]["unavailableReason"], Value::Null);
         assert_eq!(projected[0]["readOnlyObservation"], json!(true));
@@ -190,6 +204,11 @@ mod tests {
         assert_eq!(projected[3]["roleLevel"], json!("reader"));
         assert_eq!(projected[3]["readOnlyObservation"], json!(true));
         assert_eq!(projected[3]["remediationCapability"], json!("read-only"));
+        assert_eq!(projected[2]["roleScope"], Value::Null);
+        assert_eq!(projected[3]["roleScope"], json!("subscription"));
+        assert_eq!(projected[4]["role"], json!("Reader"));
+        assert_eq!(projected[4]["roleScope"], json!("resource-group"));
+        assert_eq!(projected[4]["selectable"], json!(true));
     }
 
     #[tokio::test]

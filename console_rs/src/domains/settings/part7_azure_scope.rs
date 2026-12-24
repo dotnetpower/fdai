@@ -18,8 +18,11 @@ use super::part7c_azure_scope_record::{
     azure_scope_disconnect_record, azure_scope_record, is_azure_scope_disconnect_record,
     parse_stored_azure_scopes, stored_auto_include,
 };
+use super::part7d_azure_role_lookup::{
+    lookup_subscription_roles, lookup_subscription_roles_via_arm, AzureRoleLookup,
+    AzureScopeRoleLevel,
+};
 use super::*;
-use futures_util::stream::{FuturesUnordered, StreamExt};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -30,12 +33,6 @@ pub(super) const MAX_SCOPE_RESOURCE_GROUPS: usize = 200;
 pub(super) const MAX_RESOURCE_GROUP_NAME_CHARS: usize = 90;
 pub(super) const MAX_SCOPE_PAYLOAD_BYTES: usize = 1_048_576;
 const AZ_LIST_TIMEOUT: Duration = Duration::from_secs(20);
-const AZ_PRINCIPAL_TIMEOUT: Duration = Duration::from_secs(6);
-const AZ_ROLE_TIMEOUT: Duration = Duration::from_secs(8);
-const AZ_ROLE_TOTAL_BUDGET: Duration = Duration::from_secs(20);
-const MAX_ROLE_LOOKUPS: usize = 64;
-const MAX_ROLE_NAME_CHARS: usize = 64;
-const MAX_ASSIGNEE_CHARS: usize = 256;
 const MAX_AZ_STDOUT_BYTES: usize = 4 * 1_048_576;
 const MAX_CONCURRENT_AZ_LISTS: usize = 3;
 const ARM_SCOPE_CACHE_TTL: Duration = Duration::from_secs(60);
@@ -47,8 +44,6 @@ static ARM_SCOPE_ADAPTER: OnceLock<Result<fdai_adapter_cloud::KeylessAzureAdapte
 static AZURE_SCOPE_SUBS_CACHE: OnceLock<tokio::sync::RwLock<Option<(Instant, Value)>>> =
     OnceLock::new();
 static AZURE_SCOPE_RG_CACHE: OnceLock<tokio::sync::RwLock<BTreeMap<String, (Instant, Value)>>> =
-    OnceLock::new();
-static AZURE_ROLE_DEF_CACHE: OnceLock<tokio::sync::RwLock<BTreeMap<String, String>>> =
     OnceLock::new();
 
 /// Whether a subscription is covered entirely or only through named resource groups.
@@ -556,7 +551,7 @@ fn azure_listing_unavailable(reason: &str) -> Response {
 ///
 /// Every call shares one small semaphore, is killed when its deadline passes, and reports a
 /// stable machine reason instead of the CLI's stderr, which can carry tenant details.
-async fn run_az_json(args: &[&str], limit: Duration) -> Result<Value, &'static str> {
+pub(super) async fn run_az_json(args: &[&str], limit: Duration) -> Result<Value, &'static str> {
     let semaphore = AZ_LIST_SEMAPHORE.get_or_init(|| Semaphore::new(MAX_CONCURRENT_AZ_LISTS));
     let _permit = semaphore
         .acquire()
@@ -587,253 +582,6 @@ pub(super) async fn run_az_list(args: &[&str]) -> Result<Vec<Value>, &'static st
         Value::Array(rows) => Ok(rows),
         _ => Err("azure_cli_output_invalid"),
     }
-}
-
-/// Privilege of the signed-in principal on one subscription, ordered weakest first.
-///
-/// `Other` covers custom and specialised built-in roles whose reach the Console cannot rank;
-/// it is reported as-is and never treated as insufficient on a guess.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum AzureScopeRoleLevel {
-    None,
-    Reader,
-    Other,
-    Contributor,
-    Owner,
-}
-
-impl AzureScopeRoleLevel {
-    pub(super) fn code(self) -> &'static str {
-        match self {
-            Self::None => "none",
-            Self::Reader => "reader",
-            Self::Other => "other",
-            Self::Contributor => "contributor",
-            Self::Owner => "owner",
-        }
-    }
-
-    /// Stable reason a measured level blocks observation onboarding, or `None` when it is sufficient.
-    ///
-    /// Least-privilege `Reader` (including custom `* Reader` roles such as `FDAI Reader v1`)
-    /// is sufficient for read-only discovery and diagnostics onboarding; write/remediation
-    /// capability is tracked separately via `remediation_capability()`.
-    pub(super) fn insufficient_reason(self) -> Option<&'static str> {
-        match self {
-            Self::None => Some("no_role_assignment"),
-            Self::Reader | Self::Other | Self::Contributor | Self::Owner => None,
-        }
-    }
-
-    pub(super) fn remediation_capability(self) -> &'static str {
-        match self {
-            Self::Owner | Self::Contributor => "write-capable",
-            Self::Reader => "read-only",
-            Self::Other => "custom",
-            Self::None => "none",
-        }
-    }
-}
-
-/// Outcome of one subscription's role lookup. A failed lookup is never turned into a role.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum AzureRoleLookup {
-    Measured {
-        level: AzureScopeRoleLevel,
-        role: Option<String>,
-    },
-    NotMeasured(&'static str),
-}
-
-/// Reduces the role-definition names assigned on one subscription to the strongest level.
-///
-/// `Owner`, `Contributor`, and `Reader` are matched exactly; any other name ending in
-/// ` Reader` and the versioned `FDAI Reader v<N>` roles are read-only too. `AcrPull` only pulls
-/// registry images, so it is reported only when no other role is assigned and never hides one.
-/// Ties keep the alphabetically first name so the result is stable.
-pub(super) fn classify_role_names<'a>(names: impl IntoIterator<Item = &'a str>) -> AzureRoleLookup {
-    let mut best_level = AzureScopeRoleLevel::None;
-    let mut best_role: Option<String> = None;
-    let mut has_registry_pull = false;
-    for raw in names {
-        let name = raw.trim();
-        if name.is_empty() || has_control_chars(name) {
-            continue;
-        }
-        if name.eq_ignore_ascii_case("AcrPull") {
-            has_registry_pull = true;
-            continue;
-        }
-        let (level, label) = if name.eq_ignore_ascii_case("Owner") {
-            (AzureScopeRoleLevel::Owner, String::from("Owner"))
-        } else if name.eq_ignore_ascii_case("Contributor") {
-            (
-                AzureScopeRoleLevel::Contributor,
-                String::from("Contributor"),
-            )
-        } else if name.eq_ignore_ascii_case("Reader") {
-            (AzureScopeRoleLevel::Reader, String::from("Reader"))
-        } else {
-            let label: String = name.chars().take(MAX_ROLE_NAME_CHARS).collect();
-            let lower = name.to_ascii_lowercase();
-            if lower.ends_with(" reader") || is_versioned_fdai_reader(&lower) {
-                (AzureScopeRoleLevel::Reader, label)
-            } else {
-                (AzureScopeRoleLevel::Other, label)
-            }
-        };
-        let replaces = level > best_level
-            || (level == best_level && best_role.as_ref().is_none_or(|current| label < *current));
-        if replaces {
-            best_level = level;
-            best_role = Some(label);
-        }
-    }
-    if best_role.is_none() && has_registry_pull {
-        best_level = AzureScopeRoleLevel::Other;
-        best_role = Some(String::from("AcrPull"));
-    }
-    AzureRoleLookup::Measured {
-        level: best_level,
-        role: best_role,
-    }
-}
-
-/// `FDAI Reader v1`, optionally with an environment suffix; expects a lowercased name.
-fn is_versioned_fdai_reader(lower: &str) -> bool {
-    lower
-        .strip_prefix("fdai reader v")
-        .is_some_and(|version| version.starts_with(|c: char| c.is_ascii_digit()))
-}
-
-/// Whether `value` is safe to pass as the single `--assignee` argument: a bounded sign-in name
-/// or application id that cannot be read as another CLI option.
-pub(super) fn is_safe_assignee(value: &str) -> bool {
-    let count = value.chars().count();
-    count > 0
-        && count <= MAX_ASSIGNEE_CHARS
-        && value.chars().next().is_some_and(char::is_alphanumeric)
-        && value
-            .chars()
-            .all(|c| c.is_alphanumeric() || matches!(c, '@' | '.' | '_' | '-' | '#'))
-}
-
-/// Resolves the principal behind the server's Azure CLI session: the directory object id when
-/// Microsoft Graph answers, otherwise the account's sign-in name or application id.
-async fn resolve_signed_in_principal() -> Result<String, &'static str> {
-    if let Ok(Value::String(object_id)) = run_az_json(
-        &[
-            "ad",
-            "signed-in-user",
-            "show",
-            "--query",
-            "id",
-            "--only-show-errors",
-            "-o",
-            "json",
-        ],
-        AZ_PRINCIPAL_TIMEOUT,
-    )
-    .await
-    {
-        // Object ids share the subscription id's GUID shape, so the same strict check applies.
-        if let Some(object_id) = normalize_subscription_id(&object_id) {
-            return Ok(object_id);
-        }
-    }
-    match run_az_json(
-        &[
-            "account",
-            "show",
-            "--query",
-            "user.name",
-            "--only-show-errors",
-            "-o",
-            "json",
-        ],
-        AZ_PRINCIPAL_TIMEOUT,
-    )
-    .await
-    {
-        Ok(Value::String(name)) if is_safe_assignee(name.trim()) => Ok(name.trim().to_string()),
-        Ok(_) => Err("azure_principal_unresolved"),
-        Err(reason) => Err(reason),
-    }
-}
-
-/// Looks up the signed-in principal's subscription-level role for each id, read-only.
-///
-/// Each call has its own deadline and the whole batch shares one budget. A subscription whose
-/// lookup fails, times out, or exceeds the batch limit is reported as not measured.
-async fn lookup_subscription_roles(
-    subscription_ids: &[String],
-) -> BTreeMap<String, AzureRoleLookup> {
-    let mut out: BTreeMap<String, AzureRoleLookup> = BTreeMap::new();
-    if subscription_ids.is_empty() {
-        return out;
-    }
-    let principal = match resolve_signed_in_principal().await {
-        Ok(principal) => principal,
-        Err(reason) => {
-            for id in subscription_ids {
-                out.insert(id.clone(), AzureRoleLookup::NotMeasured(reason));
-            }
-            return out;
-        }
-    };
-    let measured_count = subscription_ids.len().min(MAX_ROLE_LOOKUPS);
-    let (measured_ids, skipped_ids) = subscription_ids.split_at(measured_count);
-    for id in skipped_ids {
-        out.insert(
-            id.clone(),
-            AzureRoleLookup::NotMeasured("role_lookup_limit"),
-        );
-    }
-    let principal = principal.as_str();
-    let mut pending: FuturesUnordered<_> = measured_ids
-        .iter()
-        .map(|id| async move {
-            let result = run_az_json(
-                &[
-                    "role",
-                    "assignment",
-                    "list",
-                    "--assignee",
-                    principal,
-                    "--subscription",
-                    id.as_str(),
-                    "--include-inherited",
-                    "--include-groups",
-                    "--query",
-                    "[].roleDefinitionName",
-                    "--only-show-errors",
-                    "-o",
-                    "json",
-                ],
-                AZ_ROLE_TIMEOUT,
-            )
-            .await;
-            let lookup = match result {
-                Ok(Value::Array(rows)) => {
-                    classify_role_names(rows.iter().filter_map(Value::as_str))
-                }
-                Ok(_) => AzureRoleLookup::NotMeasured("azure_cli_output_invalid"),
-                Err(reason) => AzureRoleLookup::NotMeasured(reason),
-            };
-            (id.clone(), lookup)
-        })
-        .collect();
-    let deadline = tokio::time::Instant::now() + AZ_ROLE_TOTAL_BUDGET;
-    while let Ok(Some((id, lookup))) = tokio::time::timeout_at(deadline, pending.next()).await {
-        out.insert(id, lookup);
-    }
-    // Dropping the unfinished lookups kills their child processes (`kill_on_drop`).
-    drop(pending);
-    for id in measured_ids {
-        out.entry(id.clone())
-            .or_insert(AzureRoleLookup::NotMeasured("azure_cli_timeout"));
-    }
-    out
 }
 
 /// Projects `az account list` rows into the Console contract, joined with the measured roles.
@@ -878,7 +626,7 @@ pub(super) fn project_subscriptions(
         let enabled = state == "Enabled";
         let lookup = roles.get(&id);
         let (role, role_level, role_status, role_reason) = match lookup {
-            Some(AzureRoleLookup::Measured { level, role }) => {
+            Some(AzureRoleLookup::Measured { level, role, .. }) => {
                 (json!(role), json!(level.code()), "measured", Value::Null)
             }
             Some(AzureRoleLookup::NotMeasured(reason)) => {
@@ -911,6 +659,18 @@ pub(super) fn project_subscriptions(
             ),
             _ => (false, Value::Null),
         };
+        let role_scope = match lookup {
+            Some(AzureRoleLookup::Measured {
+                role: Some(_),
+                resource_groups_only,
+                ..
+            }) => json!(if *resource_groups_only {
+                "resource-group"
+            } else {
+                "subscription"
+            }),
+            _ => Value::Null,
+        };
         out.push(json!({
             "subscriptionId": id,
             "displayName": name,
@@ -919,6 +679,7 @@ pub(super) fn project_subscriptions(
             "unavailableReason": unavailable_reason,
             "role": role,
             "roleLevel": role_level,
+            "roleScope": role_scope,
             "roleStatus": role_status,
             "roleReason": role_reason,
             "readOnlyObservation": read_only_observation,
@@ -1120,102 +881,6 @@ pub(super) fn normalize_arm_subscription_row(row: &Value) -> Option<Value> {
         "name": name,
         "state": state
     }))
-}
-
-async fn resolve_role_definition_name_via_arm(
-    adapter: &'static fdai_adapter_cloud::KeylessAzureAdapter,
-    bearer: &str,
-    role_def_id: &str,
-) -> Option<String> {
-    if let Some(builtin) = builtin_azure_role_name(role_def_id) {
-        return Some(builtin.to_string());
-    }
-    let clean_path = role_def_id.trim();
-    if !clean_path.starts_with('/') || clean_path.contains("..") || clean_path.contains('?') {
-        return None;
-    }
-    let cache = AZURE_ROLE_DEF_CACHE.get_or_init(|| tokio::sync::RwLock::new(BTreeMap::new()));
-    if let Some(cached) = cache.read().await.get(clean_path).cloned() {
-        return Some(cached);
-    }
-    let path = format!("{clean_path}?api-version=2022-04-01");
-    let obj = adapter
-        .arm_get_object_with_bearer(&path, bearer)
-        .await
-        .ok()?;
-    let role_name = obj
-        .pointer("/properties/roleName")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && !has_control_chars(s))?
-        .chars()
-        .take(MAX_ROLE_NAME_CHARS)
-        .collect::<String>();
-    let mut guard = cache.write().await;
-    if guard.len() < 256 {
-        guard.insert(clean_path.to_string(), role_name.clone());
-    }
-    Some(role_name)
-}
-
-async fn lookup_subscription_roles_via_arm(
-    adapter: &'static fdai_adapter_cloud::KeylessAzureAdapter,
-    bearer: &str,
-    oid: &str,
-    subscription_ids: &[String],
-) -> BTreeMap<String, AzureRoleLookup> {
-    let mut out = BTreeMap::new();
-    let measured_ids = &subscription_ids[..subscription_ids.len().min(MAX_ROLE_LOOKUPS)];
-    let mut pending: FuturesUnordered<_> = measured_ids
-        .iter()
-        .map(|id| {
-            let sub_id = id.clone();
-            let bearer = bearer.to_string();
-            let oid = oid.to_string();
-            async move {
-                let path = format!(
-                    "/subscriptions/{sub_id}/providers/Microsoft.Authorization/roleAssignments?api-version=2022-04-01&$filter=assignedTo('{oid}')"
-                );
-                let lookup = match timeout(
-                    AZ_ROLE_TIMEOUT,
-                    adapter.arm_get_paginated_with_bearer(&path, &bearer, 4),
-                )
-                .await
-                {
-                    Ok(Ok(rows)) => {
-                        let mut role_names: Vec<String> = Vec::new();
-                        for row in &rows {
-                            if let Some(def_id) = row
-                                .pointer("/properties/roleDefinitionId")
-                                .and_then(Value::as_str)
-                            {
-                                if let Some(name) =
-                                    resolve_role_definition_name_via_arm(adapter, &bearer, def_id)
-                                        .await
-                                {
-                                    role_names.push(name);
-                                }
-                            }
-                        }
-                        classify_role_names(role_names.iter().map(String::as_str))
-                    }
-                    Ok(Err(_)) => AzureRoleLookup::NotMeasured("azure_arm_role_lookup_failed"),
-                    Err(_) => AzureRoleLookup::NotMeasured("azure_cli_timeout"),
-                };
-                (sub_id, lookup)
-            }
-        })
-        .collect();
-    let deadline = tokio::time::Instant::now() + AZ_ROLE_TOTAL_BUDGET;
-    while let Ok(Some((id, lookup))) = tokio::time::timeout_at(deadline, pending.next()).await {
-        out.insert(id, lookup);
-    }
-    drop(pending);
-    for id in measured_ids {
-        out.entry(id.clone())
-            .or_insert(AzureRoleLookup::NotMeasured("azure_cli_timeout"));
-    }
-    out
 }
 
 async fn fetch_subscriptions_via_arm() -> Result<Vec<Value>, String> {
@@ -1449,6 +1114,7 @@ pub(super) async fn api_settings_azure_scope_resource_groups(
 
 #[cfg(test)]
 mod azure_scope_tests {
+    use super::super::part7d_azure_role_lookup::classify_role_names;
     use super::*;
 
     const SUB_A: &str = "00000000-0000-0000-0000-00000000000a";
@@ -1603,119 +1269,6 @@ mod azure_scope_tests {
             normalize_azure_scopes(too_many),
             Err(AzureScopeError::TooManySubscriptions)
         );
-    }
-
-    #[test]
-    fn role_names_reduce_to_the_strongest_level_without_guessing() {
-        let measured = |level, role: Option<&str>| AzureRoleLookup::Measured {
-            level,
-            role: role.map(str::to_string),
-        };
-        assert_eq!(
-            classify_role_names(["Reader", "owner", "Contributor"]),
-            measured(AzureScopeRoleLevel::Owner, Some("Owner"))
-        );
-        assert_eq!(
-            classify_role_names(["Reader", "Contributor"]),
-            measured(AzureScopeRoleLevel::Contributor, Some("Contributor"))
-        );
-        assert_eq!(
-            classify_role_names(["Monitoring Reader", "Reader"]),
-            measured(AzureScopeRoleLevel::Reader, Some("Monitoring Reader"))
-        );
-        assert_eq!(
-            classify_role_names(["Reader"]),
-            measured(AzureScopeRoleLevel::Reader, Some("Reader"))
-        );
-        assert_eq!(
-            classify_role_names(["Reader", "User Access Administrator"]),
-            measured(
-                AzureScopeRoleLevel::Other,
-                Some("User Access Administrator")
-            )
-        );
-        assert_eq!(
-            classify_role_names(["", "  ", "bad\u{0007}name"]),
-            measured(AzureScopeRoleLevel::None, None)
-        );
-        assert_eq!(
-            classify_role_names([]),
-            measured(AzureScopeRoleLevel::None, None)
-        );
-        let long = "x".repeat(MAX_ROLE_NAME_CHARS + 20);
-        match classify_role_names([long.as_str()]) {
-            AzureRoleLookup::Measured { level, role } => {
-                assert_eq!(level, AzureScopeRoleLevel::Other);
-                assert_eq!(role.map(|r| r.chars().count()), Some(MAX_ROLE_NAME_CHARS));
-            }
-            AzureRoleLookup::NotMeasured(_) => panic!("a role list is always measured"),
-        }
-        assert_eq!(AzureScopeRoleLevel::Reader.insufficient_reason(), None);
-        assert_eq!(
-            AzureScopeRoleLevel::Reader.remediation_capability(),
-            "read-only"
-        );
-        assert_eq!(
-            AzureScopeRoleLevel::None.insufficient_reason(),
-            Some("no_role_assignment")
-        );
-        for level in [
-            AzureScopeRoleLevel::Reader,
-            AzureScopeRoleLevel::Other,
-            AzureScopeRoleLevel::Contributor,
-            AzureScopeRoleLevel::Owner,
-        ] {
-            assert_eq!(level.insufficient_reason(), None);
-        }
-    }
-
-    #[test]
-    fn versioned_fdai_reader_is_a_reader_and_not_hidden_by_registry_pull() {
-        use AzureScopeRoleLevel::{Other, Reader};
-        let cases: [(&[&str], AzureScopeRoleLevel, &str); 9] = [
-            (&["AcrPull", "FDAI Reader v1"], Reader, "FDAI Reader v1"),
-            (&["FDAI Reader v1", "AcrPull"], Reader, "FDAI Reader v1"),
-            (&["fdai reader V2 prod"], Reader, "fdai reader V2 prod"),
-            (&["AcrPull", "Reader"], Reader, "Reader"),
-            (&["AcrPull"], Other, "AcrPull"),
-            (&["AcrPull", "Custom"], Other, "Custom"),
-            (&["Reader and Data Access"], Other, "Reader and Data Access"),
-            (&["FDAI Reader vNext"], Other, "FDAI Reader vNext"),
-            // A role the Console cannot rank still outranks a reader role.
-            (
-                &["FDAI Reader v1", "FDAI Operator v1"],
-                Other,
-                "FDAI Operator v1",
-            ),
-        ];
-        for (names, level, role) in cases {
-            let role = Some(role.to_string());
-            let expected = AzureRoleLookup::Measured { level, role };
-            assert_eq!(classify_role_names(names.iter().copied()), expected);
-        }
-    }
-
-    #[test]
-    fn assignee_argument_cannot_be_read_as_a_cli_option() {
-        for good in [
-            "user@example.com",
-            "00000000-0000-0000-0000-00000000000a",
-            "user_name#EXT#@example.com",
-        ] {
-            assert!(is_safe_assignee(good), "{good}");
-        }
-        let long = "a".repeat(MAX_ASSIGNEE_CHARS + 1);
-        for bad in [
-            "",
-            "--help",
-            "-o",
-            "user name@example.com",
-            "user;rm@example.com",
-            "a\nb",
-            long.as_str(),
-        ] {
-            assert!(!is_safe_assignee(bad), "{bad}");
-        }
     }
 
     #[test]
