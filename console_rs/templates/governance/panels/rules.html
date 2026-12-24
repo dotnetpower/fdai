@@ -187,23 +187,6 @@
           </div>
         </div>
 
-        <section id="govMandatoryPane" class="gov-overview-pane mm-root" aria-labelledby="govMandatoryTitle" data-i18n-skip hidden>
-          <div class="gov-overview-head">
-            <div>
-              <h3 class="gov-overview-title" id="govMandatoryTitle">필수 관제</h3>
-              <p class="gov-overview-sub" id="govMandatoryDesc"></p>
-            </div>
-            <a class="cs-btn cs-btn-sm" id="govMandatoryReadinessLink" href="/operations/detection-readiness">탐지 준비 상태 보기</a>
-          </div>
-          <div id="govMandatoryLive"></div>
-          <div class="mm-row">
-            <div class="mm-row" id="govMandatoryChips" role="group"></div>
-            <input type="search" class="cs-input mm-search" id="govMandatorySearch" maxlength="200" autocomplete="off" spellcheck="false">
-            <span class="mm-muted" id="govMandatoryCount" role="status"></span>
-          </div>
-          <div class="mm-stack" id="govMandatoryList"></div>
-        </section>
-
         <div id="govRulesCatalogPane">
           <h3 class="sr-only" id="govRulesCenterTitle">탐지 규칙 카탈로그 · 전체 규칙</h3>
           <section class="gov-visual-summary" id="govRulesVisualSummary" aria-label="탐지 규칙 분포 요약"></section>
@@ -316,6 +299,48 @@
           </div>
         </div>
         <div id="govRulesInfiniteSentinel" aria-hidden="true" style="height:2px;width:100%;"></div>
+      </div>
+
+      <div id="govMandatoryPane" class="mm-pane" role="region" aria-labelledby="govMandatoryTitle" data-i18n-skip hidden>
+        <div class="card-head gov-pane-compact-head">
+          <div>
+            <h3 class="card-title" id="govMandatoryTitle">필수 관제</h3>
+            <div class="card-desc" id="govMandatoryDesc"></div>
+          </div>
+          <div class="toolbar-inline">
+            <span class="cs-badge tone-neutral" id="govMandatoryCount" role="status"></span>
+            <a class="cs-btn cs-btn-sm" id="govMandatoryReadinessLink" href="/operations/detection-readiness">탐지 준비 상태 보기</a>
+          </div>
+        </div>
+        <div id="govMandatoryLive" class="mm-live"></div>
+        <section class="gov-visual-summary" id="govMandatoryVisualSummary" hidden></section>
+        <div class="gov-fw-banner gov-pane-compact-bar" id="govMandatoryBar">
+          <span id="govMandatorySummaryText"></span>
+          <div class="toolbar-inline">
+            <select class="cs-select" id="govMandatoryTierFilter" style="height:32px;min-height:32px;font-size:12.5px"></select>
+            <select class="cs-select" id="govMandatorySectionFilter" style="height:32px;min-height:32px;font-size:12.5px"></select>
+            <select class="cs-select" id="govMandatoryStateFilter" style="height:32px;min-height:32px;font-size:12.5px" hidden></select>
+            <select class="cs-select" id="govMandatoryPriorityFilter" style="height:32px;min-height:32px;font-size:12.5px"></select>
+            <input type="search" class="cs-input" id="govMandatorySearch" maxlength="200" autocomplete="off" spellcheck="false" style="height:32px;min-height:32px;width:220px;font-size:12.5px">
+          </div>
+        </div>
+        <div id="govMandatoryActiveFilters" class="cs-active-filters" hidden></div>
+        <div class="table-wrap">
+          <table class="cs-table" id="tbl-mandatory-controls">
+            <thead>
+              <tr>
+                <th scope="col" data-mm-col="title"></th>
+                <th scope="col" data-mm-col="tier"></th>
+                <th scope="col" data-mm-col="section"></th>
+                <th scope="col" data-mm-col="priority"></th>
+                <th scope="col" data-mm-col="state"></th>
+                <th scope="col" data-mm-col="mode"></th>
+                <th scope="col" data-mm-col="det"></th>
+              </tr>
+            </thead>
+            <tbody id="govMandatoryTbody"></tbody>
+          </table>
+        </div>
       </div>
 
       <div id="govFrameworkPane" hidden>
@@ -450,6 +475,7 @@
     </div>
 
     <aside class="gov-inspector" id="govRuleInspector" aria-label="선택 규칙 상세 및 활성화 심사 패널">
+      <div id="govMandatoryInspector" class="mm-root mm-inspector" data-i18n-skip></div>
       <div class="card-head" style="margin:0">
         <div style="min-width:0">
           <span class="gov-rule-id" id="inspRuleId">RULE-SRE-014</span>

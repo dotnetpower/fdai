@@ -1,6 +1,6 @@
 //! Mandatory monitoring definitions: catalog contract, API and Rules screen wiring.
 
-use super::mandatory_catalog::{mandatory_definitions, Tier};
+use super::mandatory_catalog::{criteria_ko, mandatory_definitions, Tier};
 use super::part1_ruleslistcacheentry::TEMPLATE;
 use axum::body::{to_bytes, Body};
 use axum::http::{Request, StatusCode};
@@ -48,7 +48,28 @@ fn every_definition_is_complete_in_both_languages() -> Result<(), String> {
             "{} criteria_en is not English",
             d.id
         );
+        assert!(
+            !criteria_ko(&d.id).is_empty(),
+            "{} has no plain Korean criteria",
+            d.id
+        );
         assert!(!d.data_sources.is_empty(), "{} has no data source", d.id);
+        assert_eq!(
+            d.detections.len(),
+            d.existing_det_refs.len(),
+            "{} refers to a detection without a name",
+            d.id
+        );
+        assert!(d
+            .detections
+            .iter()
+            .all(|x| x.rule_id.starts_with("sub-shield.") && !x.title_ko.is_empty()));
+        // The Rules screen has a label and a filter for exactly these areas.
+        assert!(
+            ["activity_log", "periodic_query", "extended"].contains(&d.section.as_str()),
+            "{} has an unknown section",
+            d.id
+        );
     }
     Ok(())
 }
@@ -80,6 +101,8 @@ async fn definitions_api_derives_counts_and_stays_out_of_the_rule_list() -> Resu
         .and_then(|list| list.iter().find(|c| c["id"] == "fdai.mon.al-24"))
         .ok_or("al-24 missing")?;
     assert_eq!(al24["tier"], "extended");
+    assert_eq!(al24["section"], "activity_log");
+    assert_eq!(al24["detections"][0]["id"], "DET-075");
     assert!(al24.get("total_rules").is_none());
     Ok(())
 }
