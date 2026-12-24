@@ -1,3 +1,4 @@
+use super::metrics::parse_azure_metric_sample;
 use super::*;
 
 #[test]
