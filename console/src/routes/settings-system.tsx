@@ -62,6 +62,7 @@ import { TeamsA1OnboardingGuide } from "./settings-teams-a1-onboarding";
 import { DocumentOcrSettingsPanel } from "./document-ocr-settings";
 import { useAdministrationRead } from "./settings-administration-read";
 import { authenticationMode } from "./settings-diagnostics";
+import { TeamsWorkflowTestPanel } from "./settings-system-teams-panel";
 export {
   SettingsDiagnosticsRoute, authenticationMode, isCurrentDiagnosticCheck, isHealthy,
 } from "./settings-diagnostics";
@@ -119,7 +120,7 @@ export const TEAMS_WORKFLOW_ACCOUNT_HINT = normalizeTeamsWorkflowAccountHint(
   import.meta.env.VITE_TEAMS_WORKFLOW_ACCOUNT_HINT,
 );
 
-function isEmailStyleUserPrincipalName(value: string): boolean {
+export function isEmailStyleUserPrincipalName(value: string): boolean {
   return (
     value.length > 0
     && value.length <= 254
@@ -377,7 +378,7 @@ function IntegrationReadFeedback({ read }: {
   </div>;
 }
 
-export { TeamsWorkflowTestPanel } from "./settings-system-teams-panel";
+export { TeamsWorkflowTestPanel };
 
 const SLACK_SAVED_CHANNELS_STORAGE_KEY = "fdai.slackSavedChannels.v1";
 
@@ -385,6 +386,13 @@ function maskSlackWebhookUrl(url: string): string {
   const trimmed = url.trim();
   const suffix = trimmed.length >= 6 ? trimmed.slice(-6) : "••••••";
   return `https://hooks.slack.com/services/••••••••/••••••••/...${suffix}`;
+}
+
+interface SavedSlackChannelItem {
+  readonly channelId: string;
+  readonly label: string;
+  readonly maskedUrl: string;
+  readonly enabled: boolean;
 }
 
 function loadSavedSlackChannels(): readonly SavedSlackChannelItem[] {
