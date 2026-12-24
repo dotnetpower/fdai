@@ -17,6 +17,8 @@
 #   fdai_init_cloud_endpoints          - FDAI_ARM_ENDPOINT / FDAI_PG_DNS_SUFFIX / FDAI_AAD_ENDPOINT / FDAI_GRAPH_ENDPOINT
 #   fdai_validate_entra_client_secret  - OAuth2 validation + warning/newline corruption check (zero argv secrets)
 #   fdai_verify_easy_auth_boundary     - live /healthz, /readyz, unauth API block & Entra login redirect check
+#   fdai_openai_account_for_endpoint / fdai_openai_role_state / fdai_ensure_openai_role /
+#   fdai_openai_grant_command          - keyless Azure OpenAI access checks shared by deploy and update
 #   fdai_version_ge / fdai_require_tool_versions - minimum tool versions
 #   fdai_require_pg_dump_compatible <server_major> - pg_dump major >= server major
 #   fdai_ledger_migrator_script / fdai_ledger_migrator_cmd [bundle] - apply each migration file
@@ -256,6 +258,82 @@ fdai_init_cloud_endpoints() {
     exit 2
   fi
   export FDAI_ARM_ENDPOINT FDAI_PG_DNS_SUFFIX FDAI_AAD_ENDPOINT FDAI_GRAPH_ENDPOINT FDAI_CLOUD_NAME
+}
+
+# ---------------------------------------------------------------------------
+# Keyless Azure OpenAI access: every app identity needs a data-plane role on the account
+# ---------------------------------------------------------------------------
+FDAI_OPENAI_ROLE="Cognitive Services OpenAI User"
+
+# fdai_openai_account_for_endpoint <endpoint> <subscription_id>
+# Prints {id,name,resourceGroup} of the account that serves <endpoint>, looking in <subscription_id>
+# first and then in every subscription the caller can read. Shared regional and non-Azure endpoints
+# never match, so a role is only ever granted on the account the apps really call.
+# Returns: 0 = found, 3 = no such account is visible, 1 = lookup failed.
+fdai_openai_account_for_endpoint() {
+  local endpoint="${1,,}" sub="$2" host subdomain="" accounts match query
+  [[ "$endpoint" =~ ^https://([a-z0-9.-]+)(/.*)?$ ]] || return 3
+  host="${BASH_REMATCH[1]}"
+  [[ "$host" != *.api.cognitive.microsoft.* ]] || return 3
+  if [[ "$host" =~ ^([a-z0-9-]+)\.(openai|cognitiveservices|services\.ai)\.azure\.(com|us|cn)$ ]]; then
+    subdomain="${BASH_REMATCH[1]}"
+  fi
+  match='[ .[]
+    | select((((.properties.customSubDomainName // "") | ascii_downcase) as $d | $subdomain != "" and $d == $subdomain)
+        or ((.properties.endpoint // "") | ascii_downcase | rtrimstr("/")) == ("https://" + $host))
+    | {id, name, resourceGroup} ] | if length == 1 then .[0] else empty end'
+  accounts="$(az cognitiveservices account list --subscription "$sub" -o json 2>/dev/null || true)"
+  accounts="$(jq -c --arg host "$host" --arg subdomain "$subdomain" "$match" <<<"${accounts:-[]}" 2>/dev/null || true)"
+  if [[ -z "$accounts" ]]; then
+    # One Resource Graph call covers all other subscriptions. host/subdomain are limited to [a-z0-9.-] above.
+    query="Resources | where type =~ 'microsoft.cognitiveservices/accounts' | where tostring(properties.endpoint) startswith 'https://${host}'"
+    [[ -z "$subdomain" ]] || query+=" or tostring(properties.customSubDomainName) =~ '${subdomain}'"
+    accounts="$(az rest --method POST \
+      --uri "${FDAI_ARM_ENDPOINT:-https://management.azure.com}/providers/Microsoft.ResourceGraph/resources?api-version=2021-03-01" \
+      --headers "Content-Type=application/json" \
+      --body "$(jq -cn --arg q "${query} | project id, name, resourceGroup, properties" '{query:$q}')" -o json 2>/dev/null)" || return 1
+    accounts="$(jq -c '.data | arrays' <<<"$accounts" 2>/dev/null)" || return 1
+    [[ -n "$accounts" ]] || return 1
+    accounts="$(jq -c --arg host "$host" --arg subdomain "$subdomain" "$match" <<<"$accounts" 2>/dev/null)" || return 1
+  fi
+  [[ -n "$accounts" ]] || return 3
+  printf '%s\n' "$accounts"
+}
+
+# fdai_openai_role_state <principal_id> <account_id>
+# Prints present, missing, or unknown (assignments could not be read). Inherited grants count.
+fdai_openai_role_state() {
+  local principal="$1" account="$2" sub roles
+  sub="$(cut -d/ -f3 <<<"$account")"
+  if ! roles="$(az role assignment list --assignee "$principal" --scope "$account" --include-inherited \
+    --subscription "$sub" --query "[].roleDefinitionName" -o json 2>/dev/null)"; then
+    echo unknown
+    return 0
+  fi
+  jq -r --arg role "$FDAI_OPENAI_ROLE" '
+    if any(.[]; . == $role or . == "Cognitive Services OpenAI Contributor" or . == "Cognitive Services User")
+    then "present" else "missing" end' <<<"${roles:-[]}" 2>/dev/null || echo unknown
+}
+
+# fdai_ensure_openai_role <principal_id> <account_id>
+# Returns: 0 = already held or granted now, 1 = the grant failed (first error line on stderr).
+fdai_ensure_openai_role() {
+  local principal="$1" account="$2" sub err
+  [[ "$(fdai_openai_role_state "$principal" "$account")" != "present" ]] || return 0
+  sub="$(cut -d/ -f3 <<<"$account")"
+  if err="$(az role assignment create --assignee-object-id "$principal" --assignee-principal-type ServicePrincipal \
+    --role "$FDAI_OPENAI_ROLE" --scope "$account" --subscription "$sub" -o none 2>&1)" \
+    || grep -qi "RoleAssignmentExists" <<<"$err"; then
+    return 0
+  fi
+  grep -v '^WARNING' <<<"$err" | head -n 1 >&2
+  return 1
+}
+
+# fdai_openai_grant_command <principal_id> <account_id> - the command an Azure RBAC admin can run instead.
+fdai_openai_grant_command() {
+  printf 'az role assignment create --assignee-object-id "%s" --assignee-principal-type ServicePrincipal --role "%s" --scope "%s" --subscription "%s"\n' \
+    "$1" "$FDAI_OPENAI_ROLE" "$2" "$(cut -d/ -f3 <<<"$2")"
 }
 
 # ---------------------------------------------------------------------------

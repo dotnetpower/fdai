@@ -269,6 +269,14 @@ account with a chat model. Otherwise the installation still completes, and the s
 `WARNING` with the cause next to the final `READY` line. Until Azure OpenAI is connected, chat
 returns only a fixed status message. After you fix the cause, rerun with `--force-reconcile`.
 
+To use an account in another subscription, set `AZURE_OPENAI_ENDPOINT` (and optionally
+`AZURE_OPENAI_DEPLOYMENT_NAME`) before you run the script. The script finds the account across the
+subscriptions you can read and verifies or grants the role for all three identities. If a role is
+missing and you can't grant it, the installation stops with the commands for an Azure RBAC admin.
+
+When you rerun the script on an existing installation, it keeps the Azure OpenAI settings of the
+installed apps unless you set `AZURE_OPENAI_ENDPOINT`.
+
 ### Automatic catalog materialization and single-writer inventory
 
 On startup, `fdai-core-control-plane` automatically runs catalog materialization (also available
@@ -337,7 +345,13 @@ fdai-hub update-console --resource-group <resource-group> --yes
 Key safety behaviors built into [`scripts/deployment/azure/update-console-azure.sh`](../../scripts/deployment/azure/update-console-azure.sh):
 
 - Discovers existing ACA Container Apps or AKS Deployments, target ACR, and current images from
-  the resource group without mutating VNet, Entra ID, RBAC, or secret definitions.
+  the resource group without mutating VNet, Entra ID, RBAC, or secret definitions, except for the
+  repairs that the plan lists.
+- Checks that each app configured for Azure OpenAI holds a role that allows keyless access to that
+  account. The plan lists missing `Cognitive Services OpenAI User` roles, and they are granted after
+  you approve it, even if the images are already current. If you can't grant roles, the update
+  continues and prints the command for an Azure RBAC admin. Use `--skip-openai-access` to skip this
+  check. The updater never connects an app that has no Azure OpenAI settings; it only warns.
 - Selects the latest published, non-recalled SemVer release on `https://hub.msfdai.com`
   (`--channel RELEASE` by default, or pin `--version <semver>`). Optional Ed25519 signature
   verification activates automatically whenever `--hub-public-key <path-or-b64>` or
