@@ -6139,6 +6139,7 @@ MIG_PRIV_DOCKER_EOF
       ENTRA_SECRET="$(az ad app credential reset --id "$APP_ID" --append --display-name "aca-easy-auth-${REGION}" --years 1 --query password -o tsv 2>"$_cred_err_file")"
       ENTRA_SECRET_RC=$?
       set -e
+      ENTRA_SECRET="${ENTRA_SECRET%$'\r'}"
       if [[ "$ENTRA_SECRET_RC" -eq 0 && -n "$ENTRA_SECRET" ]]; then
         break
       fi

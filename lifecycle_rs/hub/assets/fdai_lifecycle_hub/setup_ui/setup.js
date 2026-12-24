@@ -1102,6 +1102,8 @@
   }
   function updateLiveIndicators() {
     const working = connected && status?.phase === "working";
+    const orphanRunning = connected && status?.execution?.status === "still_running";
+    const liveTicking = working || orphanRunning;
     const hb = $("live-heartbeat");
     if (hb) {
       hb.hidden = !working;
@@ -1113,7 +1115,7 @@
         setText("live-heartbeat-text", hbText);
       }
     }
-    if (working) {
+    if (liveTicking) {
       const execStarted = status?.execution?.started_at;
       if (typeof execStarted === "string" && execStarted && !status?.execution?.finished_at) {
         const liveStr = formatElapsedBetween(execStarted, null);
@@ -1138,7 +1140,7 @@
     }
   }
   function syncLiveTicker() {
-    const shouldRun = !destroyed && connected && status?.phase === "working" && !isDocumentHidden();
+    const shouldRun = !destroyed && connected && (status?.phase === "working" || status?.execution?.status === "still_running") && !isDocumentHidden();
     if (shouldRun && !liveTickerTimer) {
       liveTickerTimer = setInterval(updateLiveIndicators, 1000);
     } else if (!shouldRun && liveTickerTimer) {
@@ -1432,7 +1434,10 @@
         const t = timingById.get(st.id);
         if (!t) return null;
         const stState = states[idx];
-        const isLiveActive = stState === "active" && !t.finished_at && Boolean(t.started_at);
+        const isLiveActive = (phase === "working" || exec.status === "still_running")
+          && stState === "active"
+          && !t.finished_at
+          && Boolean(t.started_at);
         const dur = t.started_at
           ? formatElapsedBetween(t.started_at, t.finished_at || (isLiveActive ? null : t.started_at))
           : "";
@@ -3426,8 +3431,31 @@
       duration: t.live_started_at ? "" : t.duration,
       live_started_at: t.live_started_at || "",
     } : null));
-    const stableProg = { ...prog, timings: stableTimings, elapsed: status?.phase === "working" ? "" : prog.elapsed };
-    const nextStageKey = JSON.stringify([locale, status?.phase, stableProg, tel?.total_duration, tel?.region, tel?.ops_rg, tel?.dev_rg, tel?.runtime_platform, tel?.started_at, tel?.completed_at]);
+    const isLiveElapsed = (status?.phase === "working" || status?.execution?.status === "still_running")
+      && Boolean(status?.execution?.started_at)
+      && !status?.execution?.finished_at;
+    const stableProg = { ...prog, timings: stableTimings, elapsed: isLiveElapsed ? "" : prog.elapsed };
+    const effectiveRuntime = tel?.runtime_platform || status?.execution?.runtime_platform || status?.guided_profile?.runtime_platform || "";
+    const effectiveRegion = tel?.region || status?.execution?.region || status?.guided_profile?.region || "";
+    const runStartIso = tel?.started_at || status?.execution?.started_at || "";
+    const runEndIso = tel?.completed_at || status?.execution?.finished_at || "";
+    const nextStageKey = JSON.stringify([
+      locale,
+      status?.phase,
+      Boolean(status?.deployment_ready),
+      stableProg,
+      tel?.total_duration,
+      effectiveRegion,
+      tel?.ops_rg,
+      tel?.dev_rg,
+      status?.execution?.resource_group,
+      effectiveRuntime,
+      status?.target_subscription_id,
+      runStartIso,
+      runEndIso,
+      status?.last_failure_diagnosis?.is_handoff,
+      status?.last_failure_diagnosis?.category,
+    ]);
     if (stageRenderKey === nextStageKey) return;
     stageRenderKey = nextStageKey;
     const bar = $("provision-progress");
@@ -3443,16 +3471,16 @@
           : `Stage ${curNum} of ${total} (${curTitle})`);
         setText("stage-progress-percent", `${pct.toFixed(1)}%`);
         if ($("deploy-sub-meta")) {
-          const runtimeLabel = (tel?.runtime_platform === "container-apps") ? "ACA" : "AKS";
+          const runtimeLabel = effectiveRuntime === "aks" ? "AKS" : "ACA";
           const metaParts = [];
-          if (tel?.region) metaParts.push(tel.region);
+          if (effectiveRegion) metaParts.push(effectiveRegion);
           if (tel?.ops_rg && tel?.dev_rg) metaParts.push(`${tel.ops_rg} / ${tel.dev_rg}`);
           else if (status?.execution?.resource_group) metaParts.push(status.execution.resource_group);
-          metaParts.push(runtimeLabel);
+          if (effectiveRuntime) metaParts.push(runtimeLabel);
           if (typeof status?.target_subscription_id === "string" && status.target_subscription_id) {
             metaParts.push(`${text("targetSubscription")}: ${status.target_subscription_id}`);
           }
-          if (tel?.started_at && tel?.completed_at) metaParts.push(`${formatIsoHms(tel.started_at)} ~ ${formatIsoHms(tel.completed_at)}`);
+          if (runStartIso && runEndIso) metaParts.push(`${formatIsoHms(runStartIso)} ~ ${formatIsoHms(runEndIso)}`);
           setText("deploy-sub-meta", metaParts.join(" · "));
         }
         const meter = $("provision-meter");
@@ -3493,7 +3521,7 @@
         $("fact-queued").replaceChildren();
         const qStrong = document.createElement("strong"); qStrong.textContent = String(prog.queuedCount);
         $("fact-queued").append(qStrong, locale === "ko" ? " 남은 단계" : " remaining");
-        const elapsedStr = tel?.total_duration || prog.elapsed;
+        const elapsedStr = isLiveElapsed ? prog.elapsed : (tel?.total_duration || prog.elapsed);
         baseElapsedSeconds = parseDurationToSeconds(elapsedStr);
         baseElapsedObservedMs = observedAt ? observedAt.getTime() : Date.now();
         setText("fact-elapsed", elapsedStr ? (locale === "ko" ? `총 소요 ${elapsedStr}` : `elapsed ${elapsedStr}`) : "");
@@ -5213,7 +5241,7 @@
       if (destroyed || reqSeq !== preflightRequestSeq) return;
       lastLogs = Array.isArray(data.entries) ? data.entries : [];
       const nextText = lastLogs
-        .map(e => `[${e.timestamp}] [${String(e.level || "info").toUpperCase()}] [${e.stage}] ${e.message}`)
+        .map(e => `[${formatIsoHms(e.timestamp) || e.timestamp}] [${String(e.level || "info").toUpperCase()}] [${e.stage}] ${e.message}`)
         .join("\n");
       const stream = $("bootstrap-log-stream");
       if (stream) {

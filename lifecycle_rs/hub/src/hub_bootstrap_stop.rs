@@ -15,20 +15,32 @@ use crate::hub_bootstrap_exec::{
 /// Recommended wait before resuming after a stop (ARM operations may still be settling).
 pub(super) const WAIT_BEFORE_RESUME_SECS: u64 = 60;
 
-/// Marks the failed/blocked stage and resets every other `active` timing back to `pending`.
+/// Marks the failed/blocked stage, resets every other `active` timing back to `pending`,
+/// and clears any unverified (`started_at: None`) `"completed"` rows that sit after the
+/// stopped/failed stage (e.g. legacy checkpoints saved before sequential resume tracking).
 pub(super) fn reset_stage_timings_after_stop(
     timings: &mut [crate::hub_bootstrap_exec::BootstrapStageTiming],
     failed_stage: Option<&str>,
     failed_status: &str,
     now: &str,
 ) {
+    let mut past_stopped_stage = false;
     for t in timings.iter_mut() {
         if failed_stage == Some(t.id.as_str()) {
             t.status = failed_status.to_string();
+            if t.started_at.is_none() {
+                t.started_at = Some(now.to_string());
+            }
             t.finished_at = Some(now.to_string());
+            past_stopped_stage = true;
         } else if t.status == "active" {
             t.status = String::from("pending");
             t.started_at = None;
+            t.finished_at = None;
+        } else if t.status == "failed" || t.status == "blocked" {
+            past_stopped_stage = true;
+        } else if past_stopped_stage && t.status == "completed" && t.started_at.is_none() {
+            t.status = String::from("pending");
             t.finished_at = None;
         }
     }
@@ -342,5 +354,30 @@ mod tests {
         assert_eq!(stage_for_planned_resource("ca_console", "aca"), "workloads_verify");
         assert_eq!(stage_for_planned_resource("caj_pg_migrate", "aca"), "db_migrations");
         assert_eq!(stage_for_planned_resource("vnet", "network"), "runtime_infra");
+    }
+
+    #[test]
+    fn stop_backfills_failed_started_at_and_clears_unverified_completed_stages_below_it() {
+        let mut timings = init_stage_timings(
+            "console",
+            &[
+                String::from("providers_rg"),
+                String::from("identities_rbac"),
+                String::from("database"),
+            ],
+        );
+        // providers_rg has verified timestamps; identities_rbac & database are legacy unverified completed rows.
+        timings[0].started_at = Some(String::from("2026-12-24T06:00:00Z"));
+        timings[0].finished_at = Some(String::from("2026-12-24T06:00:05Z"));
+
+        reset_stage_timings_after_stop(&mut timings, Some("acr_images"), "failed", "2026-12-24T06:01:00Z");
+
+        assert_eq!(timings[0].status, "completed");
+        assert_eq!(timings[1].id, "acr_images");
+        assert_eq!(timings[1].status, "failed");
+        assert_eq!(timings[1].started_at.as_deref(), Some("2026-12-24T06:01:00Z"));
+        assert_eq!(timings[1].finished_at.as_deref(), Some("2026-12-24T06:01:00Z"));
+        assert_eq!(timings[2].status, "pending", "unverified completed row below failed stage must reset");
+        assert_eq!(timings[3].status, "pending", "unverified completed row below failed stage must reset");
     }
 }

@@ -195,9 +195,14 @@ describe("Setup wizard behaviour (real setup.js helpers)", () => {
     expect(helpers.formatElapsedBetween("2026-12-24T06:48:50Z", null, t0 - 2000)).toBe("0s");
     expect(helpers.formatElapsedBetween("2026-12-24T06:48:50Z", null, t0 + 25_000)).toBe("25s");
 
-    // Live 1-second timer updates active stage durations via data-started-at.
+    // Live 1-second timer updates active stage durations via data-started-at (including still_running orphans).
     expect(SETUP_JS).toContain('dSpan.dataset.startedAt = timing.live_started_at;');
     expect(SETUP_JS).toContain('stageList.querySelectorAll(".stage-dur[data-started-at]")');
+    expect(SETUP_JS).toContain('status?.execution?.status === "still_running"');
+    // Event log lines and deploy-sub-meta use local timezone and execution fallbacks.
+    expect(SETUP_JS).toContain('formatIsoHms(e.timestamp) || e.timestamp');
+    expect(SETUP_JS).toContain('tel?.runtime_platform || status?.execution?.runtime_platform || status?.guided_profile?.runtime_platform');
+    expect(SETUP_JS).toContain('tel?.started_at || status?.execution?.started_at');
   });
 });
 

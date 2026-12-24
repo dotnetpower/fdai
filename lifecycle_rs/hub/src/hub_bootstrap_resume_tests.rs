@@ -1207,3 +1207,61 @@ exit 0
     srv.abort();
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn completed_and_skipped_events_normalize_earlier_active_and_later_unverified_stages() {
+    let mut s = new_bootstrap_session(BootstrapDefaults::from_env());
+    let mut timings = init_stage_timings(
+        "console",
+        &[String::from("identities_rbac"), String::from("database")],
+    );
+    timings[0].status = String::from("active");
+    timings[0].started_at = Some(String::from("2026-12-24T06:00:00Z"));
+    s.execution = Some(BootstrapExecutionRecord {
+        job_id: String::from("job-mono-skip"),
+        request_id: String::from("req-1"),
+        review_id: String::from("rev-1"),
+        status: String::from("running"),
+        dry_run: false,
+        install_target: String::from("console"),
+        runtime_platform: String::from("container-apps"),
+        database_placement: String::from("postgres-aca"),
+        region: String::from("koreacentral"),
+        resource_group: Some(String::from("rg-test")),
+        started_at: String::from("2026-12-24T06:00:00Z"),
+        finished_at: None,
+        exit_code: None,
+        command_preview: String::new(),
+        console_url: None,
+        error_code: None,
+        log_tail: String::new(),
+        current_stage: Some(String::from("providers_rg")),
+        completed_stages: vec![String::from("identities_rbac"), String::from("database")],
+        skipped_stages: Vec::new(),
+        repaired_stages: Vec::new(),
+        failed_stage: None,
+        resume_from_stage: None,
+        stage_timings: timings,
+        job_kind: String::from("deploy"),
+        child_process: None,
+        notes: Vec::new(),
+    });
+
+    // If stage 2 emits Skipped directly while stage 1 was still active and stages 3-4 had
+    // unverified completed rows, stage 1 completes (never reverts to pending), stage 2 is
+    // skipped, stage 3 becomes active, and stage 4 resets to pending.
+    apply_stage_progress_event(
+        &mut s,
+        "job-mono-skip",
+        StageProgressEvent::Skipped(String::from("acr_images")),
+    );
+    let exec = s.execution.as_ref().unwrap();
+    assert_eq!(exec.stage_timings[0].status, "completed");
+    assert!(exec.stage_timings[0].finished_at.is_some());
+    assert_eq!(exec.stage_timings[1].status, "skipped");
+    assert_eq!(exec.stage_timings[2].id, "identities_rbac");
+    assert_eq!(exec.stage_timings[2].status, "active");
+    assert_eq!(exec.stage_timings[3].id, "database");
+    assert_eq!(exec.stage_timings[3].status, "pending");
+    assert_eq!(exec.current_stage.as_deref(), Some("identities_rbac"));
+}

@@ -619,11 +619,29 @@ fn advance_to_next_pending_stage(
     let install_target = exec.install_target.clone();
     let stages = deploy_stages_for_target(&install_target);
     let total = stages.len();
-    let start_search = stages
-        .iter()
-        .position(|st| st.id == after_stage_id)
-        .map(|i| i + 1)
-        .unwrap_or(0);
+    let after_idx = stages.iter().position(|st| st.id == after_stage_id);
+    let start_search = after_idx.map(|i| i + 1).unwrap_or(0);
+    // Normalize stage timings monotonically around `after_stage_id`: any earlier stage still
+    // marked `active` finished implicitly, and any later unverified (`started_at: None`)
+    // `completed` stage resets to `pending` so sequential advancement never skips over it.
+    if let Some(ai) = after_idx {
+        for t in &mut exec.stage_timings {
+            if let Some(ti) = stages.iter().position(|st| st.id == t.id) {
+                if ti < ai && t.status == "active" {
+                    t.status = String::from("completed");
+                    if t.started_at.is_none() {
+                        t.started_at = Some(now.to_string());
+                    }
+                    if t.finished_at.is_none() {
+                        t.finished_at = Some(now.to_string());
+                    }
+                } else if ti > ai && t.status == "completed" && t.started_at.is_none() {
+                    t.status = String::from("pending");
+                    t.finished_at = None;
+                }
+            }
+        }
+    }
     // If an already-active stage sits ahead of `after_stage_id` (e.g., `resume_from_stage`
     // while earlier stages emit `FDAI_STAGE_SKIPPED`), keep that active stage focused rather
     // than jumping past it to a later `pending` stage.
