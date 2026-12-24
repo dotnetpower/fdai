@@ -30,19 +30,7 @@ Every control maps 1:1 to the SSOT catalog at
 and is wired into root [`infra/main.tf`](../../../infra/main.tf) behind the opt-in
 `enable_mandatory_35_monitoring` toggle.
 
-```mermaid
-flowchart LR
-    AL["Azure Activity Log (32 controls / 102 operations)"] --> ALA["Activity Log Alerts (IaC / Policy DINE)"]
-    LA["Log Analytics + Metrics + ARG"] --> SQR["Scheduled Queries v2 + Dynamic Metric Alerts"]
-    ALA -->|"Unconditional High"| AG_CRIT["Action Group: Teams + SMS + Webhook"]
-    ALA -->|"Contextual High/Medium"| WH["FDAI Common Alert Schema Webhook + Enricher"]
-    SQR --> OBS["FDAI Core Control Plane Observer (3-Lane + PG Store)"]
-    WH --> OBS
-    OBS --> ENG["Pure-Rust Mandatory Engine + Dedup (T0)"]
-    ENG --> GATE["Finding -> RiskGate (Shadow / Human Approval / A3-E)"]
-    GATE --> AG_CRIT
-    GATE --> RUN["EX-06 Governed Cost Containment Runbook"]
-```
+![Design at a glance. The main stages are Azure Activity Log (32 controls / 102 operations), Activity Log Alerts (IaC / Policy DINE), Log Analytics + Metrics + ARG, Scheduled Queries v2 + Dynamic Metric Alerts, Action Group: Teams + SMS + Webhook, FDAI Common Alert Schema Webhook + Enricher, FDAI Core Control Plane Observer (3-Lane + PG Store), Pure-Rust Mandatory Engine + Dedup (T0), Finding -> RiskGate (Shadow / Human Approval / A3-E), EX-06 Governed Cost Containment Runbook.](../../diagrams/generated/fdai-roadmap-rules-and-detection-mandatory-security-monitoring-01.en.svg)
 
 ## Control families (35 core + 15 extended controls)
 
