@@ -1,7 +1,7 @@
 ---
 translation_of: developer-workflow-assurance.md
-translation_source_sha: 963a5089b96ce001bb0ef3692f57aba668493c36
-translation_revised: 2026-11-30
+translation_source_sha: bef861a28f0a8fb337686237ecdb2daf22b62eee
+translation_revised: 2026-12-24
 ---
 
 # 개발 워크플로 보증
@@ -39,8 +39,8 @@ Console 스택을 시작하거나 서명 키를 초기화하지 않으며, 진�
 
 작업 영역을 열 때 hook 설치는 Git 인자와 작업 디렉터리를 명시한 프로세스 작업으로
 실행합니다. 실행 권한을 변경하거나 성공 메시지로 실패를 가리지 않고 Git의 성공 또는 실패
-종료 코드를 그대로 반환합니다. 폴더를 열 때 자동 실행하는 작업은 hook 설치와 깨끗한
-작업 트리의 Git 자동 pull뿐이며, VPN 설정과 서버 시작은 명시적으로 실행합니다.
+종료 코드를 그대로 반환합니다. 폴더를 열 때 자동 실행하는 작업은 hook 설치와
+fast-forward 전용 Git 자동 pull뿐이며, VPN 설정과 서버 시작은 명시적으로 실행합니다.
 디자인 목 작업은 관리형 실행기가 출력한 최초 시작 및 확인된 재사용 준비 신호를 모두
 인식합니다. Console 스택을 시작하거나 개발 진단 권한을 변경하지 않습니다.
 

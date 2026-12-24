@@ -29,7 +29,7 @@ endif
 	check-modules lint-fast test-modules \
 	console-v1-up release-hub-up lifecycle-hub-up lint format test test-timings xtask check-migrations gates check \
 	leaderboard-list leaderboard-scaffold leaderboard-validate leaderboard-probe leaderboard-eval-all \
-	pre-commit-install hooks-install azd-up genesis-up
+	pre-commit-install hooks-install auto-pull-install auto-pull-uninstall azd-up genesis-up
 
 help: ## show this help
 	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z0-9_-]+:.*?## / {printf "  %-22s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -170,3 +170,9 @@ hooks-install: ## enable the shared tracked git hooks (git config core.hooksPath
 	git config core.hooksPath .githooks
 	chmod +x .githooks/* scripts/automation/git-auto-pull.sh 2>/dev/null || true
 	@echo "Pure-Rust pre-commit and pre-push hooks enabled (core.hooksPath=.githooks)."
+
+auto-pull-install: ## keep the primary checkout on origin/main with a systemd user timer
+	bash scripts/automation/git-auto-pull.sh --install
+
+auto-pull-uninstall: ## remove the auto-pull systemd user timer
+	bash scripts/automation/git-auto-pull.sh --uninstall
