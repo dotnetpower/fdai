@@ -411,6 +411,28 @@ pub fn deobfuscate_code_snippet(raw: &str) -> DeobfuscationResult {
     }
 }
 
+/// `exec(` anywhere but on a regular expression literal, as in `/^a:/g.exec(text)`, which only matches.
+fn calls_exec(compact: &str) -> bool {
+    compact.match_indices("exec(").any(|(at, _)| !ends_with_regex_literal(&compact[..at]))
+}
+
+/// The text ends with `/pattern/flags.`, where the first slash cannot be a division.
+fn ends_with_regex_literal(text: &str) -> bool {
+    let Some(pattern) = text
+        .strip_suffix('.')
+        .and_then(|t| t.trim_end_matches(|c| "dgimsuvy".contains(c)).strip_suffix('/'))
+    else {
+        return false;
+    };
+    pattern.match_indices('/').any(|(open, _)| {
+        let before = &pattern[..open];
+        let body = &pattern[open + 1..];
+        (before.is_empty() || before.ends_with(['=', '(', ',', ':', '[', '!', '&', '|', '?', '{', ';']))
+            && !body.starts_with(['*', '/'])
+            && !body.is_empty()
+    })
+}
+
 /// Detects dynamic-dispatch / reflection / obfuscated code execution patterns on the normalized snippet
 /// that attempt to evade direct `eval(` / `exec(` / `system(` AST sinks (`WB-05` & `WB-11`).
 #[must_use]
@@ -516,7 +538,7 @@ pub fn detect_dynamic_evasion_sink(
     // 4. Obfuscated direct dangerous sink uncovered ONLY after de-obfuscation (e.g., `\u0065val(x)`, `eval/*x*/(x)`)
     if deobf.was_obfuscated
         && (compact.contains("eval(")
-            || compact.contains("exec(")
+            || calls_exec(&compact)
             || compact.contains("system(")
             || compact.contains("popen(")
             || compact.contains("cursor.execute(")
@@ -571,5 +593,18 @@ mod tests {
         assert!(d4.was_obfuscated);
         assert_eq!(d4.normalized, r#"getattr(__builtins__, "eval")(cmd)"#);
         assert!(detect_dynamic_evasion_sink("getattr(__builtins__, chr(101)+chr(118)+chr(97)+chr(108))(cmd)", &d4.normalized, &d4).is_some());
+    }
+
+    #[test]
+    fn matching_a_regular_expression_is_not_an_obfuscated_call() {
+        let found = |raw: &str| {
+            let d = deobfuscate_code_snippet(raw);
+            assert!(d.was_obfuscated, "{raw}");
+            detect_dynamic_evasion_sink(raw, &d.normalized, &d).is_some()
+        };
+        assert!(!found(r"const m = /^\u0061:/g.exec(text)"));
+        for raw in ["\\u0065xec(cmd)", "child_process.\\u0065xec(cmd)", "a/b.\\u0065xec(cmd)"] {
+            assert!(found(raw), "{raw}");
+        }
     }
 }

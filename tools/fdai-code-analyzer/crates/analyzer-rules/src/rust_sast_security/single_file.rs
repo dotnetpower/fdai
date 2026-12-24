@@ -1423,6 +1423,30 @@ pub(super) fn eval_rust_single_file<'e>(
             }
         }
 
+        // The number checks above look for a test anywhere in the file; a value parsed from a request
+        // needs one in its own function.
+        if !file_has_harness {
+            let reported: BTreeSet<u32> = hits[first_hit..].iter().filter(|h| h.1.ends_with("rust-integer-overflow")).map(|h| h.0).collect();
+            for &nid in &active_nodes {
+                let Some(n) = edb.nodes.get(nid as usize) else {
+                    continue;
+                };
+                if edb.sym(n.type_name) != "Binary" || reported.contains(&nid) {
+                    continue;
+                }
+                let code = edb.sym(n.code_snippet);
+                if fn_text(n.enclosing_fn).is_some_and(|f| f.overflows_on_request_number(code)) {
+                    hits.push((
+                        nid,
+                        "fdai-ql/rust-integer-overflow",
+                        "CWE-190",
+                        "Arithmetic on a number parsed from a request can overflow",
+                        "warning",
+                    ));
+                }
+            }
+        }
+
         // Outside the single-file harness a name match is only a lead; the source decides.
         if !file_has_harness {
             let mut from_request: BTreeMap<&str, BTreeSet<u32>> = BTreeMap::new();

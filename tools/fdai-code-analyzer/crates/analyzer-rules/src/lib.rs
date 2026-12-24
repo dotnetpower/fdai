@@ -12,6 +12,7 @@ pub mod go_realworld_oracle;
 pub mod rust_realworld_oracle;
 pub mod rust_source_judge;
 mod js_source_judge;
+mod finding_context_judge;
 mod credential_literal;
 mod matched_literal;
 mod shell_source_judge;

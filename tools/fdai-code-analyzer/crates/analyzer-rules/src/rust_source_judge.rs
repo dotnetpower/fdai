@@ -51,10 +51,15 @@ pub fn is_confirmed(finding: &Finding<'_>, scope: Option<&FnText<'_>>) -> bool {
     match rule {
         "rust-path-traversal" => path_arguments(&code)
             .iter()
-            .any(|arg| finding.from_request || scope.caller_chooses_text(arg)),
+            .any(|arg| (finding.from_request || scope.caller_chooses_text(arg)) && !scope.is_validated_path(arg)),
         "rust-xss-format" => scope.formats_unescaped_html(&code),
         "rust-command-injection" => finding.from_request || scope.runs_caller_command(&code),
         "rust-ssrf" => last_call_arguments(&code).is_none_or(|args| {
+            // `post(&self.http, "POST", &url, body)`: the request goes where the address argument says.
+            let addresses: Vec<&str> = args.iter().copied().filter(|a| names_an_address(a)).collect();
+            if !addresses.is_empty() && addresses.iter().all(|a| scope.is_own_address(a, &code)) {
+                return false;
+            }
             args.iter().any(|a| scope.caller_chooses_text(a))
                 // The request mark goes by parameter names; visible callers know better.
                 || (finding.from_request && !args.iter().any(|a| scope.callers_choose_text_safely(a)))
@@ -67,9 +72,66 @@ pub fn is_confirmed(finding: &Finding<'_>, scope: Option<&FnText<'_>>) -> bool {
         "rust-toctou-race" => scope.changes_checked_path(&code),
         "rust-mutex-toctou" => scope.decides_across_locks(),
         "rust-unsync-shared-state" => scope.shares_state_without_sync(),
-        "rust-csrf-missing-or-weak" => scope.is_http_handler(),
+        "rust-csrf-missing-or-weak" => scope.is_http_handler() && !scope.refuses_foreign_writes(&code),
+        "rust-info-disclosure" => scope.answers_requests() || prints(scope.body()),
+        "rust-sensitive-log-exposure" => !code.contains("format!(") || prints(scope.body()) || scope.answers_requests(),
         _ => true,
     }
+}
+
+/// Writes to the log or to the console.
+fn prints(code: &str) -> bool {
+    ["print!(", "println!(", "dbg!(", "trace!(", "debug!(", "info!(", "warn!(", "error!(", "log!(", "log::", ".log(", "logger",
+        "write!(", "writeln!(", "write_all("]
+    .iter()
+    .any(|k| code.contains(k))
+        || code.match_indices(['(', '.']).any(|(open, _)| {
+            // `log_info(..)`, `audit.write(..)`: a helper or a value named after the log.
+            let from = word_start(&code[..open]);
+            let named = words(&code[from..open]);
+            if code[open..].starts_with('.') {
+                return named.last().is_some_and(|w| matches!(w.as_str(), "log" | "audit"));
+            }
+            !code[..from].ends_with("fn ") && named.iter().any(|w| matches!(w.as_str(), "log" | "print" | "trace" | "debug"))
+        })
+}
+
+/// `&target_url`, `endpoint`, `&format!("{hub}/v1")`: the argument that says where a request goes.
+fn names_an_address(arg: &str) -> bool {
+    let a = arg.trim_start_matches('&');
+    if a.starts_with("format!(\"") {
+        return true;
+    }
+    let last = a.rsplit(['.', ':']).next().unwrap_or(a);
+    last.bytes().all(is_word) && words(last).iter().any(|w| matches!(w.as_str(), "url" | "uri" | "endpoint" | "host" | "address"))
+}
+
+/// `require_mutation_auth`, `validate_same_origin_write_request`, `check_doc_mutation_guards`,
+/// `verify_csrf_token`: a check of who sends a write.
+fn names_a_write_guard(name: &str) -> bool {
+    let w = words(name);
+    let checks = w.iter().any(|w| matches!(w.as_str(), "require" | "validate" | "verify" | "check" | "enforce" | "ensure" | "assert" | "authorize"));
+    let csrf = w.iter().any(|w| matches!(w.as_str(), "csrf" | "origin"));
+    let writes = w.iter().any(|w| matches!(w.as_str(), "mutation" | "mutations" | "write" | "writes"));
+    let auth = w.iter().any(|w| matches!(w.as_str(), "auth" | "authz" | "guard" | "guards" | "authorization" | "bearer"));
+    checks && (csrf || (writes && auth))
+}
+
+/// A guard that finds the session by the cookie alone: a browser sends it with a foreign page's write too.
+fn trusts_the_cookie(body: &str) -> bool {
+    let low = body.to_ascii_lowercase();
+    let calls_a_guard = || {
+        body.match_indices('(').any(|(open, _)| {
+            let from = word_start(&body[..open]);
+            !body[..from].ends_with("fn ") && names_a_write_guard(&body[from..open])
+        })
+    };
+    low.contains("cookie") && !["origin", "sec-fetch", "csrf", "authorization", "bearer", "samesite"].iter().any(|k| low.contains(k)) && !calls_a_guard()
+}
+
+/// Where the name at the end of `text` begins.
+pub(crate) fn word_start(text: &str) -> usize {
+    text.trim_end_matches(|c: char| c.is_ascii_alphanumeric() || c == '_').len()
 }
 
 fn words(name: &str) -> Vec<String> {
@@ -112,7 +174,7 @@ fn is_credential_text(value: &str) -> bool {
     let low = v.to_ascii_lowercase();
     if v.len() < 6
         || v.contains([' ', '^', '$', '{', '<', '*', '\\'])
-        || ["redacted", "placeholder", "example", "changeme-in", "your-", "xxxx"].iter().any(|k| low.contains(k))
+        || ["redacted", "placeholder", "example", "changeme-in", "your-", "xxxx", "not-a-secret", "not_a_secret"].iter().any(|k| low.contains(k))
     {
         return false;
     }
@@ -125,6 +187,11 @@ fn is_credential_text(value: &str) -> bool {
         })
     };
     if segments.len() > 1 && segments.iter().all(|s| is_plain(s)) {
+        return false;
+    }
+    // `ephemeral-local-canary-key`: two of its words say that it is made up.
+    let made_up = |w: &str| matches!(w, "synthetic" | "ephemeral" | "canary" | "dummy" | "fake" | "fixture");
+    if low.split(['-', '_']).filter(|w| made_up(w)).count() >= 2 && is_plain(v) {
         return false;
     }
     // `FDAI_DB_PASSWORD` and `x-api-key` name a variable and a header.
@@ -217,6 +284,18 @@ fn holds_credential(code: &str, name: &str) -> bool {
             | "param" | "url" | "uri" | "scope" | "kind" | "type" | "pattern" | "file" | "mount" | "ref" | "marker"
             | "purpose" | "context" | "domain" | "schema" | "reason" | "error" | "message" | "status" | "policy")
     });
+    // `STAGED_LICENSE_SECRET = "app-staged-license"` names the stored secret after its content.
+    let plain = value.bytes().all(|c| c.is_ascii_lowercase() || c == b'-');
+    let of: Vec<&String> = w.iter().take(w.len().saturating_sub(1)).collect();
+    let segments: Vec<&str> = value.split('-').collect();
+    if plain
+        && w.last().is_some_and(|l| l == "secret")
+        && of.len() >= 2
+        && of.iter().all(|n| segments.contains(&n.as_str()))
+        && !segments.iter().any(|v| matches!(*v, "secret" | "key" | "password" | "token" | "pass"))
+    {
+        return false;
+    }
     let compared: String = value.bytes().filter(u8::is_ascii_alphanumeric).map(|c| c.to_ascii_lowercase() as char).collect();
     looks_generated(value) || (names_a_secret(name) && !describes && compared != w.concat())
 }
@@ -356,7 +435,8 @@ impl FnText<'_> {
             // The `let` or `for` this name belongs to, with patterns such as `Some((name,_))`.
             let start = before.rfind(['=', ';', '{', '}']).map_or(0, |i| i + 1);
             let head = &before[start..];
-            let in_let = head.strip_prefix("let ").or_else(|| head.split_once("let ").map(|(_, r)| r));
+            // `let (name, _) = ..` has no space after compaction.
+            let in_let = ["let ", "let("].iter().find_map(|l| head.strip_prefix(l).or_else(|| head.split_once(l).map(|(_, r)| r)));
             if let Some(pattern) = in_let {
                 if !pattern.contains(':') || pattern.contains("::") {
                     let eq = after.find('=').filter(|&i| !after[..i].contains([';', '{']));
@@ -424,6 +504,10 @@ impl FnText<'_> {
         let program = &rest[..expr_len(rest, &[])];
         if literal_at(program, 0) != Some(program.len()) {
             return self.caller_chooses_text(program);
+        }
+        // Git reads what follows as a revision, never as an option.
+        if program == "\"git\"" && rest.contains("\"--end-of-options\",") {
+            return false;
         }
         [".arg(", ".args("].iter().any(|m| {
             rest.match_indices(m).any(|(at, _)| {
@@ -545,7 +629,7 @@ impl FnText<'_> {
                 // The operand next to the operator, without `let sum=` or `f(` before it.
                 let left = left.rsplit(['=', '(', ',', '{', ';']).next().unwrap_or(left);
                 let right = &right[..expr_len(right, b",;")];
-                return self.is_caller_number(left, 0) || self.is_caller_number(right, 0);
+                return [left, right].iter().any(|n| self.is_caller_number(n, 0) && !self.is_bounded_by_arm(n.trim_matches(['(', ')']), code));
             }
         }
         code.strip_prefix('-').is_some_and(|v| self.is_caller_number(v, 0))
@@ -589,7 +673,14 @@ impl FnText<'_> {
         body.match_indices("let ").any(|(at, _)| {
             let rest = body[at + 4..].trim_start_matches("mut ");
             let bound: String = rest.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
-            names_a_secret(&bound) && from_clock(self.values_of(&bound), &bound)
+            let values = self.values_of(&bound);
+            // `let token = line.split_whitespace().next()`: a piece of a text that is being read.
+            let is_read = !values.is_empty()
+                && values.iter().all(|v| [".split_whitespace()", ".split(", ".split_once(", ".strip_prefix("].iter().any(|k| v.contains(k)));
+            // A temporary file that must not exist yet fails on a guessed name.
+            let is_new = body.contains(".create_new(true)") || (body.contains("DirBuilder::new()") && !body.contains(".recursive(true)"));
+            let names_new_file = bound == "nonce" && is_new && body.contains("temp_dir");
+            names_a_secret(&bound) && !is_read && !names_new_file && from_clock(values, &bound)
         })
     }
 
@@ -624,6 +715,12 @@ impl FnText<'_> {
         let body = self.body();
         let at = body.find(code).unwrap_or(body.len());
         let before = &body[..at];
+        // `if path.exists() { remove_file(path); } rename(tmp, path)`: making room for a file that is
+        // moved in as a whole. Whatever is there by then is meant to go.
+        let after = body.get(at + code.len()..).unwrap_or("");
+        if code.contains("remove_file(") && after.find("rename(").is_some_and(|i| after[i..].split(';').next().is_some_and(|c| c.contains(&format!(",{path})")) || c.contains(&format!(",&{path})")))) {
+            return false;
+        }
         let tested = |t: &str| {
             [format!("{path}{t}"), format!("Path::new({path}){t}"), format!("Path::new(&{path}){t}")].iter().any(|k| before.contains(k))
         };
@@ -632,7 +729,8 @@ impl FnText<'_> {
         let looked_up = ["symlink_metadata(", "metadata("].iter().any(|m| {
             before.contains(&format!("{m}{path})")) || before.contains(&format!("{m}&{path})"))
         }) || tested(".symlink_metadata(") || tested(".metadata(");
-        let trusts = ["symlink", ".permissions(", ".mode(", ".uid(", ".gid(", ".readonly("].iter().any(|k| before.contains(k));
+        // `symlink_metadata` by itself only avoids following a link.
+        let trusts = ["is_symlink", ".permissions(", ".mode(", ".uid(", ".gid(", ".readonly("].iter().any(|k| before.contains(k));
         let inspected = looked_up && (trusts || code.contains("remove_") || code.contains("write("));
         let changes = ["fs::write(", "remove_file(", "remove_dir", "rename(", "copy(", "File::create(", "set_permissions("]
             .iter()
@@ -685,6 +783,151 @@ impl FnText<'_> {
                 let head = &body[..from];
                 (head.ends_with("if ") || head.ends_with("if!")) && body[at + m.len()..].contains(&format!("{flag}.store("))
             })
+    }
+
+    /// The function hands its text to a client.
+    fn answers_requests(&self) -> bool {
+        self.is_http_handler()
+            || ["Json(", "HttpResponse", "Response::", "StatusCode", "into_response", "Resp::", "Html(", "json!("].iter().any(|k| self.body().contains(k))
+    }
+
+    /// The sender of the write at `code` is checked first: a guard refuses the request, or the write
+    /// runs as the verified caller of a bearer token, which a browser does not attach by itself.
+    fn refuses_foreign_writes(&self, code: &str) -> bool {
+        let body = self.body();
+        let at = body.find(code).unwrap_or(body.len());
+        let before = &body[..at];
+        let guarded = before.match_indices('(').any(|(open, _)| {
+            let from = word_start(&before[..open]);
+            let name = &before[from..open];
+            if !names_a_write_guard(name) || before[..from].ends_with("fn ") || self.bodies_of(name).iter().any(|b| trusts_the_cookie(b)) {
+                return false;
+            }
+            // The answer is used: `if let Err(..) = guard(..)`, `match guard(..)`, `guard(..)?`.
+            let head = &before[before[..from].rfind([';', '{', '}']).map_or(0, |i| i + 1)..from];
+            let args = &before[open + 1..];
+            let rest = args.get(expr_len(args, &[]) + 1..).unwrap_or("");
+            let rest = rest.strip_prefix(".await").unwrap_or(rest);
+            head.contains("if let Err") || head.contains("if let Some") || head.contains("match ") || head.contains("Ok(") || rest.starts_with('?')
+                || (head.contains("if ") && rest.starts_with('{'))
+        });
+        let as_caller = code.contains("identity.principal") && !before.contains("let identity=Identity");
+        // `let auth = extract_auth(headers)` passed on: the service behind decides with the caller's token.
+        let forwards = code.contains("_with_headers(") && self.values_of("auth").iter().any(|v| v.contains("auth") && v.contains("headers"));
+        guarded || as_caller || forwards
+    }
+
+    /// The path went through a check that can refuse it: `let clean = validate_rel_path(rel)?`.
+    fn is_validated_path(&self, expr: &str) -> bool {
+        let mut open = identifiers(expr);
+        let mut seen = BTreeSet::new();
+        while let Some(name) = open.pop() {
+            if seen.len() > 16 || !seen.insert(name.clone()) {
+                continue;
+            }
+            for v in self.values_of(&name) {
+                let checked = v.split_once('(').is_some_and(|(f, _)| {
+                    let w = words(f.rsplit("::").next().unwrap_or(f));
+                    w.first().is_some_and(|w| matches!(w.as_str(), "validate" | "validated" | "check" | "checked" | "ensure"))
+                        && w.iter().any(|w| matches!(w.as_str(), "path" | "rel" | "relative" | "filename"))
+                });
+                if checked && v.ends_with('?') {
+                    return true;
+                }
+                open.extend(identifiers(&v));
+            }
+        }
+        false
+    }
+
+    /// The address comes from the settings of this service, or an authority check accepted it.
+    fn is_own_address(&self, expr: &str, code: &str) -> bool {
+        let body = self.body();
+        let before = &body[..body.find(code).unwrap_or(body.len())];
+        let name = expr.trim_start_matches('&');
+        if name.bytes().all(is_word) {
+            let checked = before.match_indices(&format!("(&{name},")).chain(before.match_indices(&format!("(&{name})"))).any(|(i, _)| {
+                let from = word_start(&before[..i]);
+                let w = words(&before[from..i]);
+                w.first().is_some_and(|w| matches!(w.as_str(), "validate" | "verify" | "check" | "ensure"))
+                    && w.iter().any(|w| matches!(w.as_str(), "authority" | "host" | "allowlist" | "allowed" | "ssrf" | "egress"))
+            });
+            if checked {
+                return true;
+            }
+        }
+        let mut origins = Vec::new();
+        self.reaches_parameter(expr, &|_| true, &mut origins);
+        let owned = |t: &str| ["State", "Config", "Settings", "Options"].iter().any(|k| t.contains(k)) && !is_request_type(t);
+        let mut text = expr.to_owned();
+        let mut open = identifiers(expr);
+        let mut seen = BTreeSet::new();
+        while let Some(name) = open.pop() {
+            if seen.len() < 32 && seen.insert(name.clone()) {
+                for v in self.values_of(&name) {
+                    open.extend(identifiers(&v));
+                    text.push_str(&v);
+                }
+            }
+        }
+        // A setting has to be seen on the way; an address of unknown origin stays reported.
+        let configured = ["self.config.", "self.settings.", ".config.", "connection.endpoint", "settings."].iter().any(|k| text.contains(k));
+        configured && origins.iter().all(|n| self.parameter_type(n).is_some_and(|t| owned(&t)))
+    }
+
+    /// `now - ts` where `ts` was parsed from a request in this function and nothing tested it before:
+    /// the smallest and the largest number overflow the operation.
+    #[must_use]
+    pub fn overflows_on_request_number(&self, code: &str) -> bool {
+        let code = compact_rust(code);
+        let body = self.body();
+        let Some(at) = body.find(&code) else {
+            return false;
+        };
+        let operator = [" - ", "-", "+", "*"].iter().find_map(|op| code.split_once(op));
+        let Some((left, right)) = operator.filter(|(l, r)| [l, r].iter().all(|x| !x.is_empty() && x.bytes().all(is_word))) else {
+            return false;
+        };
+        [left, right].iter().any(|name| {
+            let parsed = self.values_of(name).iter().any(|v| {
+                let mut origins = Vec::new();
+                let wide = !["f64", "f32", "u8", "u16", "i8", "i16", "u32", "i32"].iter().any(|t| v.contains(&format!("::<{t}>")));
+                if wide && v.contains(".parse") {
+                    self.reaches_parameter(v, &is_request_type, &mut origins);
+                }
+                !origins.is_empty()
+            });
+            let tested = [">", "<", ".clamp(", ".min(", ".max(", ".abs(", ".checked_", ".unsigned_abs("].iter().any(|t| {
+                let uses = format!("{name}{t}");
+                body[..at].contains(&uses)
+            }) || ["<", ">", "<=", ">=", ".contains(&"].iter().any(|t| {
+                body[..at].match_indices(&format!("{t}{name}")).any(|(i, m)| !body.as_bytes().get(i + m.len()).is_some_and(|&c| is_word(c)))
+            });
+            parsed && !tested
+        })
+    }
+
+    /// `0..=9 => b'0' + n`: the arm of `match n` bounds the number it computes with.
+    fn is_bounded_by_arm(&self, name: &str, code: &str) -> bool {
+        let body = self.body();
+        // Of a whole `match`, the arm that computes with the number.
+        let computes = |s: &&str| ["+", "-", "*", "<<"].iter().any(|op| s.contains(&format!("{op}{name}")) || s.contains(&format!("{name}{op}")));
+        let expr = code.split("=>").skip(1).find(computes).or_else(|| code.rsplit("=>").next()).unwrap_or(code);
+        // The node text writes `<lit>` for a character.
+        let expr = expr.rsplit("<lit>").next().unwrap_or(expr);
+        let mut uses = body
+            .match_indices(expr)
+            .filter(|(at, m)| !(expr.ends_with(name) && body.as_bytes().get(at + m.len()).is_some_and(|&c| is_word(c))))
+            .peekable();
+        uses.peek().is_some() && uses.all(|(at, _)| {
+            let before = &body[..at];
+            let Some(arrow) = before.rfind("=>") else { return false };
+            let pattern = &before[before[..arrow].rfind([',', '{', '}']).map_or(0, |i| i + 1)..arrow];
+            let bounded = pattern.split_once("..=").is_some_and(|(a, b)| {
+                [a, b].iter().all(|x| !x.is_empty() && x.bytes().all(|c| c.is_ascii_digit() || c == b'_'))
+            });
+            bounded && before.contains(&format!("match {name}{{"))
+        })
     }
 
     /// Serves requests: it takes what a web framework extracts from one.
@@ -762,6 +1005,15 @@ mod tests {
         let facts = RustFacts::of_files(vec![src]);
         let scope = FnText::at_line(&facts, src, 1);
         is_confirmed(&Finding { rule, code, name, from_request: false }, Some(&scope))
+    }
+
+    #[test]
+    fn a_name_after_a_wide_character_is_cut_at_its_start() {
+        assert_eq!(word_start("스log"), 3);
+        assert_eq!(word_start("a.b_1"), 2);
+        assert_eq!(word_start("log"), 0);
+        assert_eq!(word_start("log스"), 6);
+        assert!(prints("스log(x)"));
     }
 
     #[test]

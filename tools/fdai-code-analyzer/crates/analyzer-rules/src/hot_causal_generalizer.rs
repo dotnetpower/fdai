@@ -996,7 +996,9 @@ pub fn discover_hot_causal_unseen_findings(
             }
         }
         if steps.len() >= 2 {
-            if crate::interproc_sink_summary::rust_sink_is_inert(edb, &rust_facts, node, pillar, sink_args.as_deref()) {
+            if crate::interproc_sink_summary::rust_sink_is_inert(edb, &rust_facts, node, pillar, sink_args.as_deref())
+                || (matched_wrapper.is_none() && crate::interproc_sink_summary::rust_name_is_own_code(edb, &rust_facts, node, pillar))
+            {
                 continue;
             }
             // Suppress Rust zero-shot SQLi on provably parameterized SQL builders (`= ?` + `bindings.push`/`.bind`)

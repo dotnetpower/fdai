@@ -804,7 +804,7 @@ pub(super) fn has_nested_quantifier_regex(snip: &str) -> bool {
 
 /// Evaluates all `Language::Rust` files in `edb` with generic Rust semantic & taint checks.
 #[must_use]
-pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
+pub fn evaluate_rust_sast_security(edb: &CodeEdb, lost: &mut Vec<CoverageLimit>) -> Vec<RustSecurityHit> {
     let mut by_file: BTreeMap<SymId, Vec<u32>> = BTreeMap::new();
     for n in &edb.nodes {
         if n.language == Language::Rust {
@@ -965,8 +965,12 @@ pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
             }));
         }
         for h in handles {
-            if let Ok(mut part) = h.join() {
-                by_item.append(&mut part);
+            match h.join() {
+                Ok(mut part) => by_item.append(&mut part),
+                Err(_) => lost.push(CoverageLimit::new(
+                    "engine.worker_panic",
+                    String::from("Rust rules worker panicked; findings of its files are missing"),
+                )),
             }
         }
     });

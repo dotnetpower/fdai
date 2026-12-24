@@ -133,6 +133,35 @@ fn heredoc_delimiter(line: &str) -> Option<&str> {
     (n > 0 && !rest.as_bytes()[0].is_ascii_digit()).then(|| &rest[..n])
 }
 
+/// `name() {` at the start of a line.
+fn is_function_header(line: &str) -> bool {
+    let n = line.bytes().take_while(|&c| is_word(c)).count();
+    n > 0 && line[n..].starts_with("()") && line[n + 2..].trim_start().starts_with('{')
+}
+
+/// Updates the open quotes and command substitutions by one line.
+fn follow_quotes(line: &str, open: &mut Vec<u8>) {
+    let b = line.as_bytes();
+    let mut i = 0usize;
+    while i < b.len() {
+        let top = open.last().copied();
+        match (b[i], top) {
+            (b'\'', Some(b'\'')) | (b'"', Some(b'"')) | (b')', Some(b'(')) => {
+                open.pop();
+            }
+            (_, Some(b'\'')) => {}
+            (b'\\', _) => i += 1,
+            (b'(', _) if i > 0 && b[i - 1] == b'$' => open.push(b'('),
+            (_, Some(b'"')) if b[i] != b'"' => {}
+            (b'"' | b'\'', _) => open.push(b[i]),
+            (b'(', Some(b'(')) => open.push(b'('),
+            (b'#', _) if i == 0 || b[i - 1].is_ascii_whitespace() => return,
+            _ => {}
+        }
+        i += 1;
+    }
+}
+
 /// Names looked at so far while a value is followed to where it comes from.
 #[derive(Default)]
 struct Trace {
@@ -149,7 +178,8 @@ impl<'s> ShellText<'s> {
         let mut functions: Vec<Function> = Vec::new();
         let mut open_functions: Vec<(usize, usize)> = Vec::new();
         let mut heredoc: Option<(&str, bool)> = None;
-        let mut in_single = false;
+        // Open quotes and `$(`, which go on over the end of a line.
+        let mut open: Vec<u8> = Vec::new();
         for (i, &line) in lines.iter().enumerate() {
             if let Some((end, is_shell)) = heredoc {
                 data[i] = !is_shell;
@@ -158,20 +188,11 @@ impl<'s> ShellText<'s> {
                 }
                 continue;
             }
-            data[i] = in_single;
-            let (mut double, mut skip) = (false, false);
-            let mut before = ' ';
-            for c in line.chars() {
-                match c {
-                    _ if skip => skip = false,
-                    '\\' if !in_single => skip = true,
-                    '\'' if !double => in_single = !in_single,
-                    '"' if !in_single => double = !double,
-                    '#' if !in_single && !double && before.is_whitespace() => break,
-                    _ => {}
-                }
-                before = c;
+            if is_function_header(line) {
+                open.clear();
             }
+            data[i] = open.last() == Some(&b'\'');
+            follow_quotes(line, &mut open);
             if data[i] {
                 continue;
             }
@@ -180,7 +201,7 @@ impl<'s> ShellText<'s> {
                 let is_shell = line.split(|c: char| !(c.is_ascii_alphanumeric() || c == '.' || c == '_'))
                     .any(|w| matches!(w, "bash" | "sh" | "ssh" | "eval") || w.ends_with(".sh"));
                 heredoc = Some((end, is_shell));
-                in_single = false;
+                open.retain(|&c| c != b'\'');
             }
             let code = line.trim();
             let indent = line.len() - line.trim_start().len();
@@ -251,6 +272,15 @@ impl<'s> ShellText<'s> {
     /// True when `text` holds a value from outside the script: a request, standard input, or an
     /// argument nobody in this file supplies.
     fn is_external(&self, text: &str, scope: Option<usize>, seen: &mut Trace) -> bool {
+        // `$(printf .. | sha1sum | awk '{print $1}')` is hex whatever went in.
+        let digest = ["sha1sum", "sha256sum", "sha512sum", "md5sum"].iter().find_map(|d| text.split_once(&format!("| {d} | ")));
+        if digest.is_some_and(|(_, last)| {
+            ["awk '{print $1}'", "cut -d' ' -f1", "cut -d ' ' -f1", "cut -d' ' -f 1"].iter().any(|c| {
+                last.trim_start().strip_prefix(c).is_some_and(|r| r.chars().all(|c| matches!(c, ')' | '"' | ' ' | '}' | ';')))
+            })
+        }) {
+            return false;
+        }
         if snippet_references_untrusted_bash_env(text)
             || ["get_query_param", "get_header", "json_get", "$(cat)", "read_body"].iter().any(|k| text.contains(k))
         {
@@ -339,7 +369,13 @@ impl<'s> ShellText<'s> {
             "shell-unbounded-loop" => self.is_unbounded(line, at),
             "shell-path-traversal" => self.names_external_path(line, at),
             "shell-code-injection" => self.runs_external_code(line, at),
-            "shell-weak-crypto" => runs_weak_crypto(line),
+            "shell-weak-crypto" => runs_weak_crypto(line) && !self.names_or_checks(line, at),
+            "shell-privesc" => !gives_up_rights(line),
+            "shell-ssrf" => !self.requests_fixed_address(at),
+            "shell-hardcoded-creds" => !reads_secret_at_run_time(line),
+            "shell-arg-injection" => !self.passes_fixed_arguments(line, at),
+            "shell-insecure-perms" => !sets_sticky_only(line),
+            "shell-secret-echo" | "shell-secret-log-cwe532" => !self.feeds_captured_pipe(line, at),
             "shell-info-leak-cwe200" | "shell-info-leak-cwe532" => self.prints_secrets(line, at),
             _ => true,
         }
@@ -364,6 +400,7 @@ impl<'s> ShellText<'s> {
             // `mkdir x; chmod 700 x` leaves the directory open for a moment.
             let restricts = ["700", "0700", "600", "0600", "go-", "u=rwx,go="].iter().any(|m| trimmed.contains(m));
             return restricts
+                && paths.iter().any(|p| self.may_be_shared(p, at))
                 && !self.lines.iter().any(|l| l.contains("umask 077") || l.contains("umask 0077"))
                 && paths.iter().any(|p| {
                     before().any(|l| {
@@ -385,7 +422,29 @@ impl<'s> ShellText<'s> {
         if !creates {
             return trimmed.starts_with("start_daemon") || code.contains("--daemon");
         }
+        // `mkdir -m 700 x` creates it with its rights, or fails when it is there already.
+        if trimmed.starts_with("mkdir -m ") && !trimmed.contains(" -p") {
+            return false;
+        }
+        // Only what the command changes counts, not a file that it reads.
+        let changes_operand = ["source ", "nc ", "touch ", "mkdir ", "cp ", "rm "].iter().any(|c| trimmed.starts_with(c));
+        let paths: Vec<&str> = if changes_operand {
+            paths
+        } else {
+            let targets: Vec<&str> = trimmed.split('>').skip(1).map(|t| t.trim_start_matches(['"', ' ', '|'])).collect();
+            paths.into_iter().filter(|p| targets.iter().any(|t| t.starts_with(p))).collect()
+        };
+        // Deleting a file, `touch` and `mkdir` do no harm where nobody else can put a link.
+        let is_mild = trimmed.starts_with("rm ") || trimmed.starts_with("touch ") || (trimmed.starts_with("mkdir ") && !trimmed.contains(" -p"));
+        let is_private = before().any(|l| matches!(l.trim(), "umask 077" | "umask 0077"))
+            || self.visible(None).take_while(|(i, _)| *i < at).any(|(_, l)| matches!(l.trim(), "umask 077" | "umask 0077"));
         paths.iter().any(|p| {
+            if is_mild && !self.may_be_shared(p, at) {
+                return false;
+            }
+            if is_private && !self.is_lock(p, scope) && !self.is_world_writable(p, scope, 0) {
+                return false;
+            }
             let tested = before().any(|l| {
                 let l = expanded_part(l);
                 let by_test = ["-e ", "-f ", "-s ", "-d ", "-L "].iter().any(|t| {
@@ -409,16 +468,79 @@ impl<'s> ShellText<'s> {
         })
     }
 
-    /// In a directory everyone can write to, or a file whose existence is the lock.
-    fn is_shared_or_lock(&self, path: &str, scope: Option<usize>) -> bool {
-        let is_shared = |t: &str| ["/tmp/", "/var/", "/dev/shm/", "/etc/", "/run/"].iter().any(|d| t.contains(d));
+    /// In a directory where every user can create files.
+    fn is_world_writable(&self, path: &str, scope: Option<usize>, depth: u8) -> bool {
+        let is_open = |t: &str| ["/tmp/", "/var/tmp/", "/dev/shm/", "/run/lock/", "/var/lock/"].iter().any(|d| t.contains(d)) || t == "/tmp";
+        is_open(path)
+            || depth < 4
+                && expansions(path).iter().any(|n| {
+                    *n == "TMPDIR"
+                        || self.values_of(n, scope).into_iter().flatten().any(|v| {
+                            !v.contains("mktemp") && self.is_world_writable(v.trim_matches('"'), scope, depth + 1)
+                        })
+                })
+    }
+
+    /// A caller names the path, or it is where services of several users keep their files.
+    fn may_be_shared(&self, path: &str, at: usize) -> bool {
+        let scope = self.function_at(at);
+        if self.is_in_a_home(path, scope, 0) {
+            return false;
+        }
+        let is_service = |t: &str| ["/var/", "/run/"].iter().any(|d| t.trim_start_matches('"').starts_with(d));
+        self.is_world_writable(path, scope, 0)
+            || is_service(path)
+            || expansions(path).iter().any(|n| self.values_of(n, scope).into_iter().flatten().any(is_service))
+            || self.any_external(&expansions(path), at)
+    }
+
+    /// Below the home directory of one user, where nobody else can create files.
+    fn is_in_a_home(&self, path: &str, scope: Option<usize>, depth: u8) -> bool {
+        let path = path.trim_start_matches(['"', ' ']);
+        if path.contains("..") || depth > 6 {
+            return false;
+        }
+        if ["/home/", "$HOME/", "${HOME}/", "~/"].iter().any(|h| path.starts_with(h)) {
+            return true;
+        }
+        // `${STATE_HOME:-${HOME:-/tmp}/.app}`: unless the user says otherwise.
+        if let Some((_, default)) = path.strip_prefix("${").and_then(|p| p.split_once(":-")).filter(|(n, _)| n.bytes().all(is_word)) {
+            return default.starts_with("${HOME:-") || self.is_in_a_home(default, scope, depth + 1);
+        }
+        let Some(name) = path.strip_prefix('$').map(|p| p.trim_start_matches('{')) else {
+            return false;
+        };
+        let name = name.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).next().unwrap_or("");
+        let values = self.values_of(name, scope);
+        !name.is_empty()
+            && !values.is_empty()
+            && values.iter().all(|v| v.is_some_and(|v| self.is_in_a_home(v.trim_start().strip_prefix("in ").unwrap_or(v), scope, depth + 1)))
+    }
+
+    /// The script stopped before when `name` is the root directory or a relative path.
+    fn refuses_root(&self, name: &str, at: usize) -> bool {
+        let bare = format!("\"${name}\"");
+        self.lines[..at].iter().enumerate().any(|(i, l)| {
+            l.contains(&format!("{bare} != /*"))
+                && l.contains(&format!("{bare} == \"/\""))
+                && self.lines[i + 1..at].iter().take(4).any(|n| n.trim_start().starts_with("exit ") || n.trim_start().starts_with("return "))
+        })
+    }
+
+    fn is_lock(&self, path: &str, scope: Option<usize>) -> bool {
         let is_lock = |t: &str| {
             t.to_ascii_lowercase().split(|c: char| !c.is_ascii_alphanumeric()).any(|w| matches!(w, "lock" | "lockfile" | "pid" | "pidfile"))
         };
+        is_lock(path) || expansions(path).iter().any(|n| self.values_of(n, scope).into_iter().flatten().any(is_lock))
+    }
+
+    /// In a directory everyone can write to, or a file whose existence is the lock.
+    fn is_shared_or_lock(&self, path: &str, scope: Option<usize>) -> bool {
+        let is_shared = |t: &str| ["/tmp/", "/var/", "/dev/shm/", "/etc/", "/run/"].iter().any(|d| t.contains(d));
         is_shared(path)
-            || is_lock(path)
+            || self.is_lock(path, scope)
             || expansions(path).iter().any(|n| {
-                self.values_of(n, scope).into_iter().flatten().any(|v| (is_shared(v) && !v.contains("mktemp")) || is_lock(v))
+                self.values_of(n, scope).into_iter().flatten().any(|v| is_shared(v) && !v.contains("mktemp"))
             })
     }
 
@@ -468,6 +590,27 @@ impl<'s> ShellText<'s> {
                 .chain(expansions(bound))
                 .collect();
             return self.any_external(&names, at);
+        }
+        // A walk over files ends with the files, unless a caller chooses where it starts.
+        if code.starts_with("find ") {
+            let words = shell_words(code);
+            let start = words.get(1).map_or("", |w| w.trim_matches('"'));
+            if start.strip_prefix('$').is_some_and(|n| n.bytes().all(is_word) && self.refuses_root(n, at)) {
+                return false;
+            }
+            return !code.contains("-maxdepth") && (start == "/" || self.any_external(&expansions(start), at));
+        }
+        if code.starts_with("tar ") {
+            // The archive is the one that the script itself loaded.
+            let words = shell_words(code);
+            return !words.iter().skip(1).any(|w| {
+                w.contains('$')
+                    && (0..at).any(|i| {
+                        let load = self.whole_command(i);
+                        let l = shell_words(load.trim());
+                        l.first() == Some(&"curl") && l.windows(2).any(|p| matches!(p[0], "-o" | "--output") && p[1] == *w)
+                    })
+            });
         }
         let indent = line.len() - line.trim_start().len();
         if code.starts_with("while ") {
@@ -527,7 +670,13 @@ impl<'s> ShellText<'s> {
                 })
             })
         });
-        from_environment || self.any_external(&expansions(&text), at)
+        // An operator names a whole directory, and the script refuses the root and relative paths.
+        let is_guarded = |name: &str| {
+            let bare = format!("\"${name}\"");
+            words.contains(&bare.as_str()) && self.refuses_root(name, at)
+        };
+        let names: Vec<&str> = expansions(&text).into_iter().filter(|n| !is_guarded(n)).collect();
+        from_environment || self.any_external(&names, at)
     }
 
     fn runs_external_code(&self, line: &str, at: usize) -> bool {
@@ -535,13 +684,124 @@ impl<'s> ShellText<'s> {
         let sourced = code.strip_prefix("source ").or_else(|| code.strip_prefix(". "));
         sourced.is_none_or(|path| {
             let path = expanded_part(path);
-            let names = expansions(&path);
             let scope = self.function_at(at);
+            if self.is_own_default(&path, scope) {
+                return false;
+            }
+            let mut names = expansions(&path);
+            names.retain(|n| {
+                let values = self.values_of(n, scope);
+                values.is_empty() || !values.iter().all(|v| v.is_some_and(|v| self.is_own_default(v, scope)))
+            });
             let downloaded = self.lines[..at].iter().any(|l| {
                 (l.contains("curl ") || l.contains("wget ")) && names.iter().any(|n| word_positions(l, n).next().is_some())
             });
             downloaded || names.iter().any(|n| self.name_is_external(n, scope, &mut Trace { strict: true, ..Trace::default() }))
         })
+    }
+
+    /// `${LIB:-$(dirname "${BASH_SOURCE[0]}")/lib.sh}`: the file next to the script, which whoever
+    /// runs the script may replace by one of their own.
+    fn is_own_default(&self, text: &str, scope: Option<usize>) -> bool {
+        let text = text.trim().trim_matches('"');
+        let Some(rest) = text.strip_prefix("${") else {
+            return false;
+        };
+        let name = &rest[..rest.bytes().take_while(|&c| is_word(c)).count()];
+        let Some(default) = rest[name.len()..].strip_prefix(":-").and_then(|d| d.strip_suffix('}')) else {
+            return false;
+        };
+        let is_beside = |t: &str| t.contains("$(dirname \"${BASH_SOURCE[0]}\")") || t.contains("$(dirname \"$0\")");
+        !name.is_empty()
+            && self.values_of(name, scope).is_empty()
+            && (is_beside(default)
+                || default.starts_with('$')
+                    && expansions(default).iter().all(|n| {
+                        let values = self.values_of(n, scope);
+                        !values.is_empty() && values.iter().all(|v| v.is_some_and(is_beside))
+                    }))
+    }
+
+    /// The digest makes a name that a standard fixes, or a checksum where no better tool exists.
+    fn names_or_checks(&self, line: &str, at: usize) -> bool {
+        // The namespaces of RFC 4122, whose version 5 is defined over SHA-1.
+        if line.contains("sha1sum") && line.contains("\\x6b\\xa7\\xb8\\x1") {
+            return true;
+        }
+        line.contains("cksum")
+            && !line.contains("md5sum")
+            && self.function_at(at).is_some_and(|f| {
+                self.lines[self.functions[f].from..at].iter().any(|l| l.contains("command -v sha256sum"))
+            })
+    }
+
+    /// The command of line `at` with the lines it goes on over.
+    fn whole_command(&self, at: usize) -> String {
+        let mut out = String::new();
+        for l in self.lines[at..].iter().take(20) {
+            out.push_str(l.trim_end().trim_end_matches('\\'));
+            out.push(' ');
+            if !l.trim_end().ends_with('\\') {
+                break;
+            }
+        }
+        out
+    }
+
+    /// Every address of the request is written in the script.
+    fn requests_fixed_address(&self, at: usize) -> bool {
+        let command = self.whole_command(at);
+        let scope = self.function_at(at);
+        let mut found = false;
+        // The proxy sees the request and answers it.
+        let words = shell_words(command.trim());
+        if words.windows(2).any(|p| matches!(p[0], "--proxy" | "-x" | "--preproxy") && self.any_external(&expansions(p[1]), at)) {
+            return false;
+        }
+        for w in words {
+            let text = expanded_part(w);
+            let names = expansions(&text);
+            let holds_address = w.contains("://")
+                || names.iter().any(|n| self.values_of(n, scope).iter().flatten().any(|v| v.contains("://")));
+            if !holds_address {
+                continue;
+            }
+            found = true;
+            let is_open = |n: &&str| {
+                self.values_of(n, scope).iter().any(|v| v.is_none_or(|v| v.contains("$(") || v.contains('`')))
+                    || self.name_is_external(n, scope, &mut Trace { strict: true, ..Trace::default() })
+            };
+            if text.contains("$(") || names.iter().any(is_open) {
+                return false;
+            }
+        }
+        found
+    }
+
+    /// `grep -Fx "$name" <<<"$list"` with a name that the script sets itself.
+    fn passes_fixed_arguments(&self, line: &str, at: usize) -> bool {
+        let scope = self.function_at(at);
+        let Some((command, _)) = line.split_once("<<<") else {
+            return false;
+        };
+        let command = expanded_part(command);
+        let names = expansions(&command);
+        command.trim_start().starts_with("grep ")
+            && !command.contains("$(")
+            && !names.is_empty()
+            && !names.iter().any(|n| self.name_is_external(n, scope, &mut Trace { strict: true, ..Trace::default() }))
+    }
+
+    /// `x="$(` on the line before, and the text goes into a tool that decodes or reads it.
+    fn feeds_captured_pipe(&self, line: &str, at: usize) -> bool {
+        let code = line.trim();
+        let next = self.lines.get(at + 1).map_or("", |l| l.trim_start()).split(' ').next().unwrap_or("");
+        code.ends_with('|')
+            && code.matches('|').count() == 1
+            && matches!(next, "tr" | "base64" | "jq" | "openssl" | "sha256sum" | "cut" | "sed")
+            && at > 0
+            && self.lines[at - 1].trim_end().ends_with("$(")
+            && !self.lines[at..].iter().take(8).take_while(|l| !l.trim_start().starts_with(')')).any(|l| l.contains("tee ") || l.contains("logger ") || l.contains(">&2"))
     }
 
     fn prints_secrets(&self, line: &str, at: usize) -> bool {
@@ -623,11 +883,54 @@ fn holds_bypass_flag(line: &str) -> bool {
     })
 }
 
+/// `sudo -u service ./tool`: a fixed program runs with the rights of a named, lesser account.
+fn gives_up_rights(line: &str) -> bool {
+    let code = line.trim();
+    let words = shell_words(code);
+    let [sudo, user_flag, user, program, ..] = words.as_slice() else {
+        return false;
+    };
+    *sudo == "sudo"
+        && matches!(*user_flag, "-u" | "--user")
+        && !matches!(user.trim_matches('"'), "root" | "#0" | "0")
+        && !program.contains(['$', '`'])
+        && !program.starts_with('-')
+        && !matches!(*program, "bash" | "sh" | "env" | "eval")
+}
+
+/// The name of a secret stands before a read from standard input, or before a value joined at run time.
+fn reads_secret_at_run_time(line: &str) -> bool {
+    let low = line.to_ascii_lowercase();
+    let mut found = false;
+    for name in ["secret", "password", "token", "passwd", "api_key", "apikey"] {
+        for (i, _) in low.match_indices(name) {
+            let rest = low[i + name.len()..].trim_start();
+            let Some(value) = rest.strip_prefix('=').filter(|v| !v.starts_with('=')) else {
+                continue;
+            };
+            let value = value.trim_start();
+            let is_read = ["sys.stdin", "getpass.getpass(", "input("].iter().any(|k| value.starts_with(k));
+            let is_joined = value.strip_prefix('"').is_some_and(|v| v.trim_start().starts_with("+ ($"));
+            if !is_read && !is_joined {
+                return false;
+            }
+            found = true;
+        }
+    }
+    found
+}
+
+/// `1777` lets everyone create files and only the owner of a file remove it, as `/tmp` does.
+fn sets_sticky_only(line: &str) -> bool {
+    let mut modes = shell_words(line.trim()).into_iter().skip(1).filter(|w| w.len() >= 3 && w.bytes().all(|c| c.is_ascii_digit())).peekable();
+    line.trim_start().starts_with("chmod ") && modes.peek().is_some() && modes.all(|m| m == "1777")
+}
+
 /// The weak algorithm runs here; it is not looked up, listed, or mentioned.
 fn runs_weak_crypto(line: &str) -> bool {
     let low = line.to_ascii_lowercase();
     let tools = ["md5sum", "sha1sum", "cksum"];
-    if !tools.iter().any(|t| low.contains(t)) || ["openssl dgst", "openssl enc", "openssl md5", "openssl sha1"].iter().any(|k| low.contains(k)) || low.contains("hashlib") {
+    if !tools.iter().any(|t| low.contains(t)) || ["openssl dgst", "openssl enc", "openssl md5", "openssl sha1"].iter().any(|k| word_positions(&low, k).next().is_some()) || low.contains("hashlib") {
         return true;
     }
     let code = low.trim();

@@ -36,16 +36,14 @@ fn contains_whole_ident(haystack: &str, ident: &str) -> bool {
         if left_ok && right_ok {
             return true;
         }
-        start = abs + 1;
+        start = abs + ident.chars().next().map_or(1, char::len_utf8);
     }
     false
 }
 
 fn extract_ident_before_paren(line: &str, paren_pos: usize) -> Option<&str> {
     let prefix = line[..paren_pos].trim_end();
-    let start = prefix
-        .rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '.' || c == ':' || c == '-'))
-        .map_or(0, |i| i + 1);
+    let start = prefix.trim_end_matches(|c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | ':' | '-')).len();
     let cand = prefix[start..].trim_matches(':');
     if cand.is_empty()
         || matches!(
@@ -570,6 +568,12 @@ fn extract_four_new_languages(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_next_to_wide_characters_are_read() {
+        assert_eq!(extract_ident_before_paren("스run(x)", 6), Some("run"));
+        assert_eq!(extract_ident_before_paren("스(x)", 3), None);
+    }
 
     #[test]
     fn extracts_kotlin_php_ruby_swift_and_native_hcl_dockerfile_sql() {

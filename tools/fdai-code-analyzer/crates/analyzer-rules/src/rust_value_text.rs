@@ -121,6 +121,12 @@ pub(crate) fn expr_len(s: &str, stops: &[u8]) -> usize {
             i = end;
             continue;
         }
+        // A bracket or a quote in a comment, `// 1) the caller's id`, is not code.
+        if b[i] == b'/' && matches!(b.get(i + 1), Some(b'/' | b'*')) {
+            let end = if b[i + 1] == b'/' { s[i..].find('\n') } else { s[i..].find("*/").map(|n| n + 2) };
+            i = end.map_or(b.len(), |n| i + n);
+            continue;
+        }
         match b[i] {
             c if depth == 0 && stops.contains(&c) => return i,
             b'(' | b'[' | b'{' => depth += 1,
@@ -365,6 +371,8 @@ struct FactIndex {
     inert_fields: BTreeSet<String>,
     /// Every other declared struct field.
     text_fields: BTreeSet<String>,
+    /// Whether each `Type.field` holds only numbers and constant text, in every struct of that name.
+    typed_fields: BTreeMap<String, bool>,
 }
 
 impl<'s> RustFacts<'s> {
@@ -405,11 +413,15 @@ impl<'s> RustFacts<'s> {
                         continue;
                     };
                     let body = compact_rust(&rest[open + 1..open + 1 + expr_len(&rest[open + 1..], &[])]);
+                    let owner: String =
+                        rest["struct ".len()..].chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
                     for field in split_top(&body, b',') {
                         // Attributes end in `]`, visibility in a space or `)`.
                         let Some((head, ty)) = field.split_once(':') else { continue };
                         let name = head.rsplit(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).next().unwrap_or("");
-                        if is_inert_type(ty) {
+                        let inert = is_inert_type(ty);
+                        out.typed_fields.entry(format!("{owner}.{name}")).and_modify(|v| *v &= inert).or_insert(inert);
+                        if inert {
                             out.inert_fields.insert(name.to_owned());
                         } else {
                             text_fields.insert(name.to_owned());
@@ -421,6 +433,11 @@ impl<'s> RustFacts<'s> {
             out.text_fields = text_fields;
             out
         })
+    }
+
+    /// The scan holds a function of this name.
+    pub(crate) fn defines(&self, name: &str) -> bool {
+        self.index().functions.contains_key(name)
     }
 
     /// Definitions a plain call `name(..)` in `file` can mean: the file's own function hides any
@@ -451,6 +468,15 @@ impl<'s> RustFacts<'s> {
             }
         }
         (None, all.to_vec())
+    }
+
+    /// `is_guid(x)`: every function of this name accepts only text made of digits, letters and dashes.
+    fn accepts_only_words(&self, file: Option<usize>, name: &str) -> bool {
+        let (_, all) = self.definitions(file, name);
+        !all.is_empty() && all.iter().all(|&(f, at)| {
+            let text = FnText::at_offset(self, self.files[f], at).body;
+            text.split_once('{').is_some_and(|(head, block)| head.ends_with("->bool") && !block.contains("||") && allows_only_words(block))
+        })
     }
 
     fn returned_by(&self, html: bool, file: Option<usize>, name: &str) -> Returned {
@@ -605,6 +631,8 @@ pub struct FnText<'s> {
     open: RefCell<Vec<String>>,
     /// Names whose outer meaning is an unquoted parameter while a shadowing `let` is resolved.
     raw: RefCell<Vec<String>>,
+    /// Offset of the judged statement in `body`. A `let` after it binds another variable.
+    use_at: Cell<usize>,
 }
 
 impl<'s> FnText<'s> {
@@ -634,7 +662,22 @@ impl<'s> FnText<'s> {
             html: Cell::new(false),
             open: RefCell::new(Vec::new()),
             raw: RefCell::new(Vec::new()),
+            use_at: Cell::new(usize::MAX),
         }
+    }
+
+    /// Runs `judge` for a statement at offset `at` of the body.
+    fn seen_from<R>(&self, at: Option<usize>, judge: impl FnOnce() -> R) -> R {
+        self.use_at.set(at.unwrap_or(usize::MAX));
+        let out = judge();
+        self.use_at.set(usize::MAX);
+        out
+    }
+
+    /// Offset of `part` when it is a slice of the body.
+    fn offset_in_body(&self, part: &str) -> Option<usize> {
+        let from = (part.as_ptr() as usize).checked_sub(self.body.as_ptr() as usize)?;
+        (from + part.len() <= self.body.len()).then_some(from)
     }
 
     /// The function around offset `at`.
@@ -653,7 +696,8 @@ impl<'s> FnText<'s> {
         let code = compact_rust(code);
         self.format_calls(&code).into_iter().any(|call| {
             let args = split_top(call, b',');
-            args.first().is_some_and(|f| is_sql_text(literal_body(f))) && !self.format_is_inert(&args, 0)
+            args.first().is_some_and(|f| is_sql_text(literal_body(f)))
+                && !self.seen_from(self.offset_in_body(call), || self.format_is_inert(&args, 0))
         })
     }
 
@@ -668,7 +712,11 @@ impl<'s> FnText<'s> {
         };
         let args = member.split_once('(').and_then(|(_, a)| a.strip_suffix(')')).unwrap_or("");
         let mut statements = split_top(args, b',').into_iter().filter(|a| matches!(a.trim_start_matches('&'), "sql" | "query")).peekable();
-        statements.peek().is_some() && statements.all(|s| self.is_inert(s))
+        let once = self.body.find(call).filter(|&i| self.body.rfind(call) == Some(i));
+        statements.peek().is_some()
+            && statements.all(|s| {
+                self.seen_from(once, || self.is_inert(s)) || self.is_validated_before(s.trim_start_matches('&'), once)
+            })
     }
 
     /// True when `code` contains a `format!` whose literal is SQL.
@@ -707,6 +755,19 @@ impl<'s> FnText<'s> {
         }
     }
 
+    /// `validate_dml_sql(sql)?;` stands before the use: the function stops when the text is refused.
+    fn is_validated_before(&self, name: &str, at: Option<usize>) -> bool {
+        let before = &self.body[..at.unwrap_or(0)];
+        [format!("({name})?;"), format!("(&{name})?;")].iter().any(|call| {
+            before.match_indices(call.as_str()).any(|(i, _)| {
+                let from = crate::rust_source_judge::word_start(&before[..i]);
+                let check = &before[from..i];
+                ["validate_", "check_", "ensure_", "verify_", "assert_"].iter().any(|v| check.starts_with(v))
+                    && ["sql", "statement", "query", "identifier"].iter().any(|v| check.contains(v))
+            })
+        })
+    }
+
     fn is_escaping(&self, name: &str) -> bool {
         if self.html.get() {
             let low = name.to_ascii_lowercase();
@@ -721,6 +782,14 @@ impl<'s> FnText<'s> {
     pub fn is_inert(&self, expr: &str) -> bool {
         self.steps.set(0);
         self.inert(&compact_rust(expr), 0)
+    }
+
+    /// `is_inert` for an argument of a call: bindings that follow the call do not reach it.
+    #[must_use]
+    pub fn is_inert_argument(&self, arg: &str) -> bool {
+        let compact = compact_rust(arg);
+        let once = self.body.find(&compact).filter(|&i| compact.len() > 12 && !self.body[i + 1..].contains(&compact));
+        self.seen_from(once, || self.is_inert(arg))
     }
 
     fn format_is_inert(&self, args: &[&str], depth: u8) -> bool {
@@ -757,7 +826,7 @@ impl<'s> FnText<'s> {
         let mut e = expr.trim().trim_start_matches(['&', '*']);
         e = e.strip_prefix("mut ").unwrap_or(e);
         e = e.strip_prefix("return ").unwrap_or(e).trim_end_matches('?');
-        if e.is_empty() || matches!(e, "true" | "false" | "None") {
+        if e.is_empty() || matches!(e, "true" | "false" | "None" | "return" | "continue" | "break") {
             return true;
         }
         self.steps.set(self.steps.get() + 1);
@@ -793,10 +862,14 @@ impl<'s> FnText<'s> {
                 }
             }
         }
-        if e.starts_with("if ") || e.starts_with("if(") || e.starts_with("if!") || e.starts_with("match ") || b[0] == b'{' {
+        if e.starts_with("if ") || e.starts_with("if(") || e.starts_with("if!") || e.starts_with("match ") || e.starts_with("match(") || b[0] == b'{' {
             if let Some(tails) = branch_values(e) {
                 return tails.iter().all(|t| self.inert(t, d));
             }
+        }
+        // A comparison or a test is a yes or no.
+        if ["&&", "||", "==", "!="].iter().any(|op| splits_at_top(e, op)) || b[0] == b'!' {
+            return true;
         }
         for op in *b"+-*/%" {
             let terms = split_top(e, op);
@@ -842,7 +915,22 @@ impl<'s> FnText<'s> {
                 return self.mapper_is_inert(&closure, args_inert, depth);
             }
         }
-        self.call_result_is_inert(owner.is_empty().then_some(self.file).flatten(), name, args, depth)
+        if self.call_result_is_inert(owner.is_empty().then_some(self.file).flatten(), name, args, depth) {
+            return true;
+        }
+        // `clamp_limit(limit, 50, 100)` of another crate: nothing the caller wrote goes in, and the
+        // name does not say that it reads something.
+        self.facts.definitions(self.file, name).1.is_empty()
+            && !owner.ends_with(|c: char| c.is_ascii_uppercase())
+            && name.starts_with(|c: char| c.is_ascii_lowercase())
+            && !owner.rsplit("::").next().is_some_and(|o| o.starts_with(|c: char| c.is_ascii_uppercase()))
+            && name.contains('_')
+            && !name.split('_').any(|w| {
+                matches!(w, "read" | "input" | "get" | "arg" | "args" | "env" | "var" | "recv" | "receive" | "fetch" | "load"
+                    | "param" | "params" | "body" | "request" | "header" | "headers" | "query" | "prompt" | "line" | "cookie"
+                    | "user" | "raw" | "next" | "ask" | "download" | "path" | "url" | "file" | "stdin" | "payload" | "message")
+            })
+            && split_top(args, b',').iter().all(|a| self.inert(a, depth))
     }
 
     fn call_result_is_inert(&self, file: Option<usize>, name: &str, args: &str, depth: u8) -> bool {
@@ -863,6 +951,7 @@ impl<'s> FnText<'s> {
             } else {
                 // A table name fixed when the object was built is not input of this call.
                 self.facts.index().inert_fields.contains(tail)
+                    || self.declared_type(recv).is_some_and(|t| self.is_inert_field_of(&t, tail))
                     || (recv == "self" && (tail.contains("table") || tail.contains("schema")))
             };
         };
@@ -875,14 +964,19 @@ impl<'s> FnText<'s> {
         match name {
             "len" | "count" | "timestamp" | "timestamp_millis" | "timestamp_micros" | "as_secs" | "as_millis"
             | "to_rfc3339" | "to_rfc3339_opts" | "num_seconds" | "num_minutes" | "num_hours" | "num_days"
-            | "as_i64" | "as_u64" | "as_f64" | "as_bool" | "is_empty" | "is_some" | "is_none" => true,
-            "clamp" => true,
+            | "as_i64" | "as_u64" | "as_f64" | "as_bool" | "is_empty" | "is_some" | "is_none" | "is_some_and" | "is_none_or"
+            | "is_ok" | "is_err" | "contains" | "contains_key" | "starts_with" | "ends_with" | "eq_ignore_ascii_case" | "any"
+            | "all" | "exists" | "is_file" | "is_dir" => true,
+            // Only number types have these.
+            "clamp" | "saturating_add" | "saturating_sub" | "saturating_mul" | "wrapping_add" | "wrapping_sub"
+            | "checked_add" | "checked_sub" | "checked_mul" | "div_ceil" => true,
+            "filter" if self.keeps_only_words(args) => true,
             "unwrap_or" | "min" | "max" if numeric_arg => true,
             "replace" => (!self.html.get() && doubles_quotes(tail)) || self.inert(recv, depth),
             "unwrap_or" | "or" | "unwrap_or_else" | "or_else" | "chain" | "min" | "max" => {
                 self.inert(recv, depth) && self.inert(args.strip_prefix("||").unwrap_or(args), depth)
             }
-            "map" | "filter_map" | "flat_map" | "and_then" | "map_or" | "map_or_else" | "then" | "then_some" => {
+            "map" | "filter_map" | "find_map" | "flat_map" | "and_then" | "map_or" | "map_or_else" | "then" | "then_some" => {
                 let mapped = split_top_closures(args);
                 let recv_inert = name.starts_with("then") || self.inert(recv, depth);
                 mapped.iter().all(|f| self.mapper_is_inert(f, recv_inert, depth))
@@ -897,6 +991,39 @@ impl<'s> FnText<'s> {
             // `status.pill_class()`: every method of that name returns fixed text or a number.
             _ => name.contains('_') && self.facts.returned_by(self.html.get(), None, name) == Returned::Inert,
         }
+    }
+
+    /// `|id| is_guid(id)`: what passes the filter cannot leave a quoted string.
+    fn keeps_only_words(&self, closure: &str) -> bool {
+        let Some((param, test)) = closure.strip_prefix('|').and_then(|r| r.split_once('|')) else {
+            return !closure.contains('(') && self.facts.accepts_only_words(self.file, closure);
+        };
+        let param = param.trim_start_matches('&');
+        test.split_once('(').is_some_and(|(name, rest)| {
+            name.bytes().all(is_word)
+                && expr_len(rest, &[]) + 1 == rest.len()
+                && rest[..rest.len() - 1].split(',').next().is_some_and(|a| a.trim_start_matches(['&', '*']) == param)
+                && self.facts.accepts_only_words(self.file, name)
+        })
+    }
+
+    /// The type written for a parameter or a `let` of this name, without borrows.
+    fn declared_type(&self, name: &str) -> Option<String> {
+        if name.is_empty() || !name.bytes().all(is_word) {
+            return None;
+        }
+        self.body.match_indices(&format!("{name}:")).find_map(|(at, m)| {
+            let before = &self.body[..at];
+            let ty = &self.body[at + m.len()..];
+            (before.ends_with(['(', ',']) || before.ends_with("let ") || before.ends_with("let mut "))
+                .then(|| &ty[..type_len(ty)])
+                .filter(|t| !t.is_empty() && !t.starts_with(':'))
+                .map(|t| t.trim_start_matches('&').rsplit("::").next().unwrap_or(t).to_owned())
+        })
+    }
+
+    fn is_inert_field_of(&self, ty: &str, field: &str) -> bool {
+        self.facts.index().typed_fields.get(&format!("{ty}.{field}")) == Some(&true)
     }
 
     fn mapper_is_inert(&self, f: &str, recv_inert: bool, depth: u8) -> bool {
@@ -964,6 +1091,10 @@ impl<'s> FnText<'s> {
             let before = &body[..at];
             let after = &body[end..];
             let bound = before.ends_with("let ") || before.ends_with("let mut ");
+            // Bindings are lexical: only a change of the same variable in a loop reaches back.
+            if at > self.use_at.get() && (bound || !after.starts_with(['=', '+', '.', ','])) {
+                continue;
+            }
             if after.starts_with(':') && !after.starts_with("::") && (bound || at < header_end) {
                 if is_inert_type(&after[1..][..type_len(&after[1..])]) {
                     defined = true;
@@ -1002,6 +1133,12 @@ impl<'s> FnText<'s> {
                     return false;
                 }
                 None
+            } else if let Some((ty, v)) = unpacked_with_type(before, after) {
+                defined = true;
+                if !is_inert_type(ty) && !self.inert(v, depth) {
+                    return false;
+                }
+                None
             } else if let Some(v) = unpacked_from(before, after) {
                 defined = true;
                 if !self.inert(v, depth) {
@@ -1027,10 +1164,16 @@ impl<'s> FnText<'s> {
                     return false;
                 }
                 None
-            } else if let Some(field) = destructured_field(before, after, name) {
+            } else if let Some((ty, field)) = destructured_field(before, after, name) {
                 // `let Row { id, time: at, .. } = row`: as good as the field it is taken from.
                 defined = true;
-                if !self.is_number_field(field) {
+                if !self.is_number_field(field) && !self.is_inert_field_of(ty, field) {
+                    return false;
+                }
+                None
+            } else if let Some(taken) = matched_from(before, after).or_else(|| matched_result(before, after)) {
+                defined = true;
+                if !self.inert(taken, depth) {
                     return false;
                 }
                 None
@@ -1104,6 +1247,12 @@ impl<'s> FnText<'s> {
             })
     }
 
+    /// The compacted text of every function that a plain call `name(..)` here can mean.
+    pub(crate) fn bodies_of(&self, name: &str) -> Vec<String> {
+        let (_, all) = self.facts.definitions(self.file, name);
+        all.into_iter().take(8).map(|(f, at)| FnText::at_offset(self.facts, self.facts.files[f], at).body).collect()
+    }
+
     /// The compacted text, from `fn` to the closing brace.
     pub(crate) fn body(&self) -> &str {
         &self.body
@@ -1167,6 +1316,16 @@ fn unpacked_from<'n>(before: &str, after: &'n str) -> Option<&'n str> {
     (names(bound) && names(rest)).then(|| let_else_value(&value[..expr_len(value, b";")]))
 }
 
+/// The type and the value for the name at `before | name | after` in `let (a, b): (A, B) = VALUE;`.
+fn unpacked_with_type<'n>(before: &str, after: &'n str) -> Option<(&'n str, &'n str)> {
+    let bound = &before[before.rfind("let(").map(|i| i + 4).or_else(|| before.rfind("let (").map(|i| i + 5))?..];
+    let names = |s: &str| s.bytes().all(|c| is_word(c) || matches!(c, b',' | b' '));
+    let (rest, typed) = after.split_once("):(")?;
+    let (types, value) = typed.split_once(")=")?;
+    let ty = split_types(types).into_iter().nth(bound.matches(',').count())?;
+    (names(bound) && names(rest)).then(|| (ty, let_else_value(&value[..expr_len(value, b";")])))
+}
+
 /// What `for (i, x) in LIST {` runs over when a name of its pattern is at `before | name | after`.
 /// Tells also when the name is only the position given by `enumerate`.
 fn looped_over<'n>(before: &str, after: &'n str) -> Option<(&'n str, bool)> {
@@ -1215,7 +1374,7 @@ fn closure_receiver<'n>(before: &'n str, after: &str) -> Option<(&'n str, bool)>
 }
 
 /// The field that `name` is bound to in `let Type { field, field: name, .. } = value`.
-fn destructured_field<'n>(before: &'n str, after: &str, name: &'n str) -> Option<&'n str> {
+fn destructured_field<'n>(before: &'n str, after: &str, name: &'n str) -> Option<(&'n str, &'n str)> {
     let (head, inside) = before.rsplit_once('{')?;
     let ty = head.rsplit_once("let ")?.1;
     let is_type = ty.starts_with(|c: char| c.is_ascii_uppercase()) && ty.bytes().all(|c| is_word(c) || c == b':');
@@ -1224,7 +1383,61 @@ fn destructured_field<'n>(before: &'n str, after: &str, name: &'n str) -> Option
         return None;
     }
     let own = inside.rsplit(',').next().unwrap_or("");
-    Some(own.strip_suffix(':').unwrap_or(name))
+    Some((ty.rsplit("::").next().unwrap_or(ty), own.strip_suffix(':').unwrap_or(name)))
+}
+
+/// `f(x)` for the name in `match f(x) { Ok(name) => .., Err(e) => .. }`.
+fn matched_result<'n>(before: &'n str, after: &str) -> Option<&'n str> {
+    let head = ["Ok(", "Some("].iter().find_map(|p| before.strip_suffix(p)).filter(|_| after.starts_with(")=>"))?;
+    // Back to the brace that opens the `match`.
+    let mut depth = 0_i32;
+    let open = head.bytes().enumerate().rev().find(|&(_, c)| {
+        depth += i32::from(c == b'}') - i32::from(c == b'{');
+        depth < 0
+    })?.0;
+    let value = &head[head[..open].rfind("match ")? + 6..open];
+    (expr_len(value, b"{;") == value.len()).then_some(value)
+}
+
+/// `b` for the name in `match (a, b) { (Some(x), Some(name)) => .. }`.
+fn matched_from<'n>(before: &'n str, after: &str) -> Option<&'n str> {
+    let arm = &before[before.rfind(['{', ';']).map_or(0, |i| i + 1)..];
+    let open = before.rfind("match(")?;
+    let (list, block) = before[open + 6..].split_at(expr_len(&before[open + 6..], &[]));
+    // Still inside the block of that `match`, in a pattern and not in the value of an arm.
+    if !block.starts_with("){") || expr_len(&block[2..], &[]) != block.len() - 2 || !after.starts_with(')') {
+        return None;
+    }
+    let pattern = arm.rsplit("=>").next().unwrap_or(arm);
+    let pattern = &pattern[pattern.rfind("(Some(").filter(|_| pattern.matches("(Some(").count() == 1).unwrap_or(pattern.rfind(",(").map_or(0, |i| i + 1))..];
+    let inside = pattern.strip_prefix('(')?;
+    let tail = after.split_once("=>")?.0;
+    let simple = |s: &str| s.bytes().all(|c| is_word(c) || matches!(c, b'(' | b')' | b',' | b' ' | b'&'));
+    if !simple(inside) || !simple(tail) {
+        return None;
+    }
+    let position = inside.matches(',').count();
+    split_top(list, b',').get(position).copied()
+}
+
+/// `op` stands in `e` outside of every bracket and literal.
+fn splits_at_top(e: &str, op: &str) -> bool {
+    let b = e.as_bytes();
+    let (mut i, mut depth) = (0usize, 0i32);
+    while i < b.len() {
+        if let Some(end) = literal_at(e, i) {
+            i = end;
+            continue;
+        }
+        match b[i] {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth -= 1,
+            _ if depth == 0 && i > 0 && b[i..].starts_with(op.as_bytes()) => return true,
+            _ => {}
+        }
+        i += 1;
+    }
+    false
 }
 
 /// The initializer of `let PATTERN = VALUE else { .. }`.
@@ -1321,7 +1534,7 @@ fn after_block_statements(mut tail: &str) -> &str {
 /// Values an `if`/`match`/block expression can produce; `None` when its shape is not understood.
 pub(crate) fn branch_values(e: &str) -> Option<Vec<&str>> {
     let mut out = Vec::new();
-    if let Some(rest) = e.strip_prefix("match ") {
+    if let Some(rest) = e.strip_prefix("match").filter(|r| r.starts_with([' ', '('])) {
         let open = expr_len(rest, b"{");
         let arms = rest.get(open + 1..)?;
         let mut arms = &arms[..expr_len(arms, &[])];
@@ -1332,7 +1545,15 @@ pub(crate) fn branch_values(e: &str) -> Option<Vec<&str>> {
             } else {
                 expr_len(value, b",")
             };
-            out.push(&value[..n.min(value.len())]);
+            let arm = &value[..n.min(value.len())];
+            // An arm that leaves the function gives the variable no value.
+            let leaves = ["return ", "unreachable!(", "panic!(", "todo!(", "unimplemented!("].iter().any(|k| arm.starts_with(k))
+                || matches!(arm, "return" | "continue" | "break");
+            // `Ok(s) => s` is what the `match` looks at.
+            let passes_on = ["Ok(", "Some("].iter().any(|p| arms[..arrow].strip_prefix(p).and_then(|a| a.strip_suffix(')')) == Some(arm));
+            if !leaves {
+                out.push(if passes_on { rest[..open].trim() } else { arm });
+            }
             arms = value.get(n..)?.trim_start_matches(',');
         }
         return Some(out);
@@ -1343,7 +1564,7 @@ pub(crate) fn branch_values(e: &str) -> Option<Vec<&str>> {
         let block = rest.get(open + 1..)?;
         let n = expr_len(block, &[]);
         let tail = after_block_statements(split_top(&block[..n], b';').last().copied().unwrap_or(""));
-        let exits = ["return", "continue", "break"].iter().any(|k| tail.starts_with(k));
+        let exits = ["return", "continue", "break", "unreachable!(", "panic!("].iter().any(|k| tail.starts_with(k));
         if !block[..n].ends_with(';') && !exits {
             out.push(tail);
         }
@@ -1473,6 +1694,15 @@ fn wrap(text: &str) -> String { format!("<b>{text}</b>") }
         on(src, |t| {
             assert!(!t.formats_unquoted_sql(r#"format!("SELECT a FROM t WHERE at >= {from} AND at < {to}")"#));
             assert!(t.formats_unquoted_sql(r#"format!("SELECT a FROM t WHERE at >= {raw}")"#));
+        });
+    }
+
+    #[test]
+    fn unpacked_values_go_by_their_own_type() {
+        let src = "fn f(r: &Reply) { let (rows, name): (usize, String) = (r.rows, r.name.clone()); let s = format!(\"{rows}\"); }";
+        on(src, |t| {
+            assert!(t.is_inert("rows"));
+            assert!(!t.is_inert("name"));
         });
     }
 

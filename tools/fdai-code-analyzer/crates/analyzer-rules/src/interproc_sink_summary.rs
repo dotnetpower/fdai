@@ -281,10 +281,14 @@ pub fn classify_primitive_sink_callee(
     }
 
     // 3. Dynamic Code / Template / Expression / Reflection / JNDI Evaluation primitives
-    if matches!(
-        bare.as_str(),
-        "eval" | "execfile" | "runinthiscontext" | "runinnewcontext" | "runincontext" | "from_string"
-    ) || (bare == "function" && sl.contains("new function("))
+    //    `script.runInNewContext({..})` gets data for code that `new vm.Script(code)` compiled before.
+    let runs_in_context = matches!(bare.as_str(), "runinthiscontext" | "runinnewcontext" | "runincontext")
+        && !split_call_args(snippet, bare_callee(name))
+            .is_some_and(|a| a.first().is_some_and(|a| a.trim_start().starts_with('{')));
+    if matches!(bare.as_str(), "eval" | "execfile" | "from_string")
+        || runs_in_context
+        || (bare == "script" && sl.contains("vm.script("))
+        || (bare == "function" && sl.contains("new function("))
         || (bare == "lookup" && (ql.contains("initialcontext") || ql.contains("jndi") || sl.contains("initialcontext")))
         || (bare == "forname" && (ql.contains("class") || sl.contains("class.forname")))
         || (bare == "import_module" && (ql.contains("importlib") || sl.contains("importlib")))
@@ -334,25 +338,61 @@ pub fn classify_primitive_sink_callee(
 const RUNS_ITS_ARGUMENTS: &[&str] = &[
     "sh", "bash", "zsh", "dash", "ksh", "fish", "cmd", "cmd.exe", "powershell", "powershell.exe", "pwsh", "python",
     "python3", "perl", "ruby", "node", "php", "lua", "awk", "env", "xargs", "find", "sudo", "su", "ssh", "eval", "exec",
-    "nohup", "timeout", "nice", "watch", "docker", "kubectl", "make", "osascript",
+    "nohup", "timeout", "nice", "watch", "docker", "podman", "kubectl", "make", "osascript",
 ];
 
 /// `run("git", &["log", rev])`: the program is fixed and takes its arguments as a list, so text in one
 /// of them cannot start another command.
-fn runs_fixed_program(args: &[&str]) -> bool {
+fn runs_fixed_program(args: &[&str], text: &crate::rust_value_text::FnText<'_>, src: &str) -> bool {
     let bare = |a: &'_ str| a.trim_start_matches(['&', ' ']).trim_end().to_owned();
     let [program, list, ..] = args else {
         return false;
     };
     let (program, list) = (bare(program), bare(list));
     let Some(path) = program.strip_prefix('"').and_then(|r| r.strip_suffix('"')) else {
-        return false;
+        return !list.contains(['"', '(']) && is_located_program(&program, text, src);
     };
     let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
     !name.is_empty()
         && !name.contains([' ', '{', ';', '|', '"'])
-        && !RUNS_ITS_ARGUMENTS.contains(&name)
+        && (!RUNS_ITS_ARGUMENTS.contains(&name) || (matches!(name, "docker" | "podman") && starts_no_caller_command(&list, text)))
         && (list.starts_with('[') || list.starts_with("vec!") || list.starts_with("vec !"))
+}
+
+/// `docker build -t <tag> <dir>` runs no argument of its own. `docker run` and `docker exec` do, so
+/// there every argument has to be a constant or a number.
+fn starts_no_caller_command(list: &str, text: &crate::rust_value_text::FnText<'_>) -> bool {
+    let Some(items) = list.trim_start_matches("vec!").strip_prefix('[').and_then(|l| l.strip_suffix(']')) else {
+        return false;
+    };
+    let items = crate::rust_value_text::split_top(items, b',');
+    let runs = items.iter().any(|i| matches!(i.trim_matches('"'), "run" | "exec" | "create" | "compose" | "start"));
+    !runs || items.iter().all(|i| text.is_inert(i))
+}
+
+/// `&bin` of `let Some(bin) = find_bin("pdftoppm")`, `ctx.tesseract_bin` declared as a `Path`: the
+/// program was looked up in the file system, and this file names no program that runs its arguments.
+fn is_located_program(program: &str, text: &crate::rust_value_text::FnText<'_>, src: &str) -> bool {
+    if RUNS_ITS_ARGUMENTS.iter().any(|p| src.contains(&format!("\"{p}\"")) || src.contains(&format!("/{p}\""))) {
+        return false;
+    }
+    let is_word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    if let Some((owner, field)) = program.split_once('.') {
+        return owner.chars().all(is_word)
+            && field.chars().all(is_word)
+            && [": &'a Path,", ": PathBuf,"].iter().any(|t| src.contains(&format!(" {field}{t}")));
+    }
+    if program.is_empty() || !program.chars().all(is_word) {
+        return false;
+    }
+    let body = crate::rust_value_text::compact_rust(src);
+    [format!("{program}=find_"), format!("{program})=find_"), format!("{program})=detect_"), format!("{program}))=detect_"), format!("{program}))=find_")]
+        .iter()
+        .any(|bound| text.body().contains(bound.as_str()) && {
+            let from = text.body().find(bound.as_str()).map_or(0, |i| i + bound.find('=').unwrap_or(0) + 1);
+            let finder: String = text.body()[from..].chars().take_while(|c| is_word(*c)).collect();
+            body.split_once(&format!("fn {finder}(")).is_some_and(|(_, f)| f.split('{').next().is_some_and(|head| head.contains("PathBuf")))
+        })
 }
 
 /// True when nothing that a caller passes to this Rust call can change what it runs: a query call
@@ -369,11 +409,7 @@ pub fn rust_sink_is_inert(
     if call.language != Language::Rust {
         return false;
     }
-    if pillar == UniversalSinkPillar::CommandExec {
-        let snippet = edb.sym(call.code_snippet);
-        return split_call_args(snippet, bare_callee(edb.sym(call.name))).is_some_and(|a| runs_fixed_program(&a));
-    }
-    if pillar != UniversalSinkPillar::SqlQuery {
+    if !matches!(pillar, UniversalSinkPillar::CommandExec | UniversalSinkPillar::SqlQuery) {
         return false;
     }
     let (Some(src), Some(func)) = (
@@ -383,6 +419,15 @@ pub fn rust_sink_is_inert(
         return false;
     };
     let snippet = edb.sym(call.code_snippet);
+    if pillar == UniversalSinkPillar::CommandExec {
+        let text = crate::rust_value_text::FnText::at_line(facts, src, func.span.start_line);
+        return split_call_args(snippet, bare_callee(edb.sym(call.name))).is_some_and(|a| runs_fixed_program(&a, &text, src));
+    }
+    // `store.query(&text, 4)`: a driver takes its parameters as a list, never as a bare number.
+    let written = split_call_args(snippet, bare_callee(edb.sym(call.name)));
+    if written.is_some_and(|w| w.len() == 2 && !w[1].is_empty() && w[1].trim().bytes().all(|c| c.is_ascii_digit())) {
+        return true;
+    }
     let all;
     let args = match args {
         Some(a) => a,
@@ -398,13 +443,28 @@ pub fn rust_sink_is_inert(
     let is_statement = |a: &&str| {
         let name = a.trim_start_matches(['&', ' ']).to_ascii_lowercase();
         crate::rust_value_text::holds_sql(a)
+            || a.trim_start().starts_with("include_str!(")
             || (name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
                 && ["sql", "query", "stmt", "statement"].iter().any(|k| name.contains(k)))
     };
     let statements: Vec<&str> = args.iter().copied().filter(|a| is_statement(a)).collect();
     let judged = if statements.is_empty() { args } else { &statements[..] };
     let text = crate::rust_value_text::FnText::at_line(facts, src, func.span.start_line);
-    !judged.is_empty() && judged.iter().all(|a| text.is_inert(a))
+    !judged.is_empty() && judged.iter().all(|a| text.is_inert_argument(a))
+}
+
+/// `self.eval_expr(node)`: a function of the scanned code whose name suggests that it runs text. Its
+/// body is at hand and is judged by what it calls, so the name alone says nothing.
+#[must_use]
+pub fn rust_name_is_own_code(edb: &CodeEdb, facts: &RustFacts<'_>, call: &EdbNode, pillar: UniversalSinkPillar) -> bool {
+    if call.language != Language::Rust || pillar != UniversalSinkPillar::CodeEval {
+        return false;
+    }
+    let name = bare_callee(edb.sym(call.name));
+    let snippet = edb.sym(call.code_snippet);
+    let before = snippet.find(&format!("{name}(")).map_or("", |i| &snippet[..i]);
+    // `engine.eval(text)` belongs to the type of `engine`, which can come from a library.
+    (!before.ends_with('.') || before.ends_with("self.")) && facts.defines(name)
 }
 
 /// Checks whether a call snippet carries dynamic SQL assembly morphology (SQL DDL/DML keyword +
@@ -544,7 +604,7 @@ pub fn infer_structural_sink_pillar(
 
     // 4. Dynamic RegExp compilation (`new RegExp(var)` / `re.compile(var)`) without literal pattern or escape barrier
     if matches!(node.kind, NodeKind::CallSite | NodeKind::Expr | NodeKind::Var)
-        && (sl.contains("new regexp(")
+        && ((node.language != Language::Rust && sl.contains("new regexp("))
             || (node.kind == NodeKind::CallSite
                 && bare_low == "compile"
                 && (qual.to_ascii_lowercase().contains("re.") || sl.contains("re.compile("))))
@@ -567,7 +627,9 @@ pub fn infer_structural_sink_pillar(
 
     // 5. Dynamic NoSQL `$where` / LDAP `search_s` filter injection without escape barrier
     //    Exclude PHP local variable `$where` (PHP variables start with `$`, not MongoDB `$where` operators).
+    //    `text.contains("$where")` in Rust looks for the operator and queries nothing.
     if node.kind == NodeKind::CallSite
+        && !(node.language == Language::Rust && matches!(bare_low.as_str(), "contains" | "starts_with" | "ends_with" | "strip_prefix" | "strip_suffix"))
         && ((node.language != Language::Php
             && sl.contains("$where")
             && (sl.contains('+') || sl.contains("${") || !sl.contains("\"$where\": \"")))
@@ -861,7 +923,7 @@ pub fn compute_interproc_sink_summaries(
             } else {
                 infer_structural_sink_pillar(edb, cn)
             };
-            if let Some(p) = pillar.filter(|p| !rust_sink_is_inert(edb, &facts, cn, *p, None)) {
+            if let Some(p) = pillar.filter(|p| !rust_sink_is_inert(edb, &facts, cn, *p, None) && !rust_name_is_own_code(edb, &facts, cn, *p)) {
                 if let Some(sink_params) =
                     params_reaching_sink(edb, cid, fn_id, declared_of(fn_id), pset, p.cwe_id(), None)
                 {
@@ -952,14 +1014,18 @@ mod tests {
 
     #[test]
     fn a_fixed_program_with_an_argument_list_runs_nothing_else() {
-        assert!(runs_fixed_program(&[r#""git""#, r#"&["log", rev]"#]));
-        assert!(runs_fixed_program(&[r#""/usr/bin/az""#, r#"&["group", "show", "-n", name]"#, "None"]));
-        assert!(!runs_fixed_program(&[r#""sh""#, r#"&["-c", script]"#]));
-        assert!(!runs_fixed_program(&[r#""/bin/bash""#, r#"&["-c", script]"#]));
-        assert!(!runs_fixed_program(&["program", r#"&["log"]"#]));
-        assert!(!runs_fixed_program(&[r#""git log ""#, r#"&[rev]"#]));
-        assert!(!runs_fixed_program(&[r#""git""#, "command_line"]));
-        assert!(!runs_fixed_program(&["command_line"]));
+        let src = "fn call(rev: &str, name: &str, script: &str, program: &str, command_line: &str) {\n}\n";
+        let facts = RustFacts::of_files(vec![src]);
+        let text = crate::rust_value_text::FnText::at_line(&facts, src, 1);
+        let runs_fixed = |args: &[&str]| runs_fixed_program(args, &text, src);
+        assert!(runs_fixed(&[r#""git""#, r#"&["log", rev]"#]));
+        assert!(runs_fixed(&[r#""/usr/bin/az""#, r#"&["group", "show", "-n", name]"#, "None"]));
+        assert!(!runs_fixed(&[r#""sh""#, r#"&["-c", script]"#]));
+        assert!(!runs_fixed(&[r#""/bin/bash""#, r#"&["-c", script]"#]));
+        assert!(!runs_fixed(&["program", r#"&["log"]"#]));
+        assert!(!runs_fixed(&[r#""git log ""#, r#"&[rev]"#]));
+        assert!(!runs_fixed(&[r#""git""#, "command_line"]));
+        assert!(!runs_fixed(&["command_line"]));
     }
 
     #[test]

@@ -365,7 +365,10 @@ fn run_scan(args: &[String]) -> ExitCode {
         return ExitCode::from(2);
     }
 
-    let collected = scanner::collect_repo_units_with_options(&target_path, max_files, exclude_tests);
+    let mut collected = scanner::collect_repo_units_with_options(&target_path, max_files, exclude_tests);
+    if exclude_tests {
+        scanner::blank_rust_test_items(&mut collected);
+    }
     let (project_props, prop_limits) = if target_path.is_dir() {
         scanner::collect_project_properties_with_audit(&target_path)
     } else {

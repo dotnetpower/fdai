@@ -5,55 +5,15 @@ use std::fs;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
-use analyzer_edb::{CoverageLimit, Language};
+use analyzer_edb::{open_no_follow, CoverageLimit, Language, LinkedWorktrees};
 use analyzer_frontends::SourceUnit;
+
+use crate::rust_test_items::without_test_items;
 
 const MAX_FILE_BYTES: u64 = 1024 * 1024; // 1 MiB per source file
 const MAX_DEPTH: usize = 20;
 const SCOPED_READ_THRESHOLD: usize = 16;
 const DEFAULT_SCOPED_WORKERS: usize = 8;
-
-#[cfg(unix)]
-const fn platform_o_nofollow() -> i32 {
-    #[cfg(all(
-        target_os = "linux",
-        any(target_arch = "aarch64", target_arch = "arm", target_arch = "powerpc", target_arch = "powerpc64")
-    ))]
-    {
-        0o100_000
-    }
-    #[cfg(all(
-        target_os = "linux",
-        not(any(target_arch = "aarch64", target_arch = "arm", target_arch = "powerpc", target_arch = "powerpc64"))
-    ))]
-    {
-        0o400_000
-    }
-    #[cfg(any(target_os = "macos", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd"))]
-    {
-        0x0100
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd")))]
-    {
-        0
-    }
-}
-
-#[cfg(unix)]
-const fn platform_o_nonblock() -> i32 {
-    #[cfg(target_os = "linux")]
-    {
-        0o4_000
-    }
-    #[cfg(any(target_os = "macos", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd"))]
-    {
-        0x0004
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd")))]
-    {
-        0
-    }
-}
 
 /// Standard CACHEDIR.TAG signature required to prove a genuine Cargo/build cache directory (`R2A-02`).
 const CACHEDIR_TAG_SIGNATURE: &str = "Signature: 8a477f597d28d172789f06886806bc55";
@@ -190,14 +150,7 @@ fn read_source_lossy_with_audit(
     path: &Path,
     rel: &str,
 ) -> Result<(String, Option<CoverageLimit>), CoverageLimit> {
-    let mut opts = fs::OpenOptions::new();
-    opts.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        opts.custom_flags(platform_o_nofollow() | platform_o_nonblock());
-    }
-    let file = opts.open(path).map_err(|e| {
+    let file = open_no_follow(path).map_err(|e| {
         CoverageLimit::new(
             "scanner.unreadable_file",
             format!("failed to open {rel} safely: {e}"),
@@ -333,7 +286,9 @@ fn collect_referenced_module_tokens(units: &[SourceUnit]) -> BTreeSet<String> {
     for u in units {
         let mut in_paren_import = false;
         let mut in_backslash_cont = false;
-        for line in u.content.lines() {
+        // `#[cfg(test)] mod helpers;` does not make `helpers` production code.
+        let blanked = (u.language == Language::Rust).then(|| without_test_items(&u.content)).flatten();
+        for line in blanked.as_deref().unwrap_or(&u.content).lines() {
             let trimmed = line.trim();
             if trimmed.is_empty()
                 || trimmed.starts_with("//")
@@ -378,8 +333,30 @@ fn collect_referenced_module_tokens(units: &[SourceUnit]) -> BTreeSet<String> {
     stems
 }
 
-fn candidate_matches_module_refs(rel_path: &str, refs: &BTreeSet<String>) -> bool {
+/// `tests.rs` and `test.rs` exist beside many modules, so the word alone says nothing: the module next
+/// to the file has to declare it outside `#[cfg(test)]`, or name the file.
+fn declares_rust_module(units: &[SourceUnit], rel_path: &str) -> bool {
+    let (dir, file) = rel_path.rsplit_once('/').unwrap_or(("", rel_path));
+    let stem = file.trim_end_matches(".rs");
+    let parent_module = format!("{dir}.rs");
+    units.iter().filter(|u| u.language == Language::Rust).any(|u| {
+        let unit_dir = u.path.rsplit_once('/').map_or("", |(d, _)| d);
+        if unit_dir != dir && u.path != parent_module {
+            return false;
+        }
+        let blanked = without_test_items(&u.content);
+        blanked.as_deref().unwrap_or(&u.content).lines().map(str::trim).any(|l| {
+            l.contains(&format!("{file}\""))
+                || l.strip_suffix(';').and_then(|l| l.strip_suffix(stem)).is_some_and(|l| l.ends_with("mod "))
+        })
+    })
+}
+
+fn candidate_matches_module_refs(rel_path: &str, refs: &BTreeSet<String>, units: &[SourceUnit]) -> bool {
     let p = Path::new(rel_path);
+    if matches!(p.file_name().and_then(|n| n.to_str()), Some("tests.rs" | "test.rs")) {
+        return declares_rust_module(units, rel_path);
+    }
     let stem = p
         .file_stem()
         .and_then(|s| s.to_str())
@@ -405,6 +382,7 @@ fn candidate_matches_module_refs(rel_path: &str, refs: &BTreeSet<String>) -> boo
 
 fn walk(
     root: &Path,
+    worktrees: &LinkedWorktrees,
     dir: &Path,
     depth: usize,
     max_files: usize,
@@ -496,7 +474,8 @@ fn walk(
 
         if meta.is_dir() {
             let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
-            if should_ignore_dir(&path, name, depth) {
+            let is_worktree = worktrees.contains(&path);
+            if is_worktree || should_ignore_dir(&path, name, depth) {
                 let rel = path
                     .strip_prefix(root)
                     .unwrap_or(&path)
@@ -504,14 +483,15 @@ fn walk(
                     .replace('\\', "/");
                 out.skipped_ignored_dirs.push(rel.clone());
                 if name != ".git" {
+                    let kind = if is_worktree { "linked worktree of this repository" } else { "ignored artifact directory" };
                     out.coverage_limits.push(CoverageLimit::new(
                         "scanner.ignored_dir_skipped",
-                        format!("skipped ignored artifact directory: {rel}"),
+                        format!("skipped {kind}: {rel}"),
                     ));
                 }
                 continue;
             }
-            walk(root, &path, depth + 1, max_files, candidates, out);
+            walk(root, worktrees, &path, depth + 1, max_files, candidates, out);
         } else if meta.is_file() {
             let rel = path
                 .strip_prefix(root)
@@ -560,6 +540,8 @@ pub fn is_test_or_example_path(rel_path: &str) -> bool {
     }
     let fname = segs.last().copied().unwrap_or("");
     fname == "test.c"
+        || matches!(fname, "test.rs" | "tests.rs")
+        || fname.ends_with("_tests.rs")
         || fname.starts_with("test_")
         || fname.ends_with("_test.go")
         || fname.ends_with("_test.rs")
@@ -578,6 +560,24 @@ pub fn is_test_or_example_path(rel_path: &str) -> bool {
 #[must_use]
 pub fn collect_repo_units(root: &Path, max_files: usize) -> CollectionResult {
     collect_repo_units_with_options(root, max_files, false)
+}
+
+/// Blanks what is compiled for tests only inside the collected Rust files. For analysis alone: the
+/// text no longer equals the file, so nothing may write it back.
+pub fn blank_rust_test_items(collected: &mut CollectionResult) {
+    let mut files = 0_usize;
+    for unit in collected.units.iter_mut().filter(|u| u.language == Language::Rust) {
+        if let Some(rest) = without_test_items(&unit.content) {
+            unit.content = rest;
+            files += 1;
+        }
+    }
+    if files > 0 {
+        collected.coverage_limits.push(CoverageLimit::new(
+            "scanner.tests_excluded",
+            format!("left out #[cfg(test)] items inside {files} Rust file(s) via --exclude-tests"),
+        ));
+    }
 }
 
 /// Collects supported source units under `root` with optional `--exclude-tests` production filtering.
@@ -639,7 +639,7 @@ pub fn collect_repo_units_with_options(
         return out;
     }
     let mut candidates = Vec::new();
-    walk(root, root, 0, max_files, &mut candidates, &mut out);
+    walk(root, &LinkedWorktrees::of(root), root, 0, max_files, &mut candidates, &mut out);
     if exclude_tests {
         // Transitive Import-Graph Protection (`WB-10` + `R2A-06`):
         // Read production units first, iteratively promote any test-named file or package entry
@@ -661,7 +661,7 @@ pub fn collect_repo_units_with_options(
             let mut promoted_wave = Vec::new();
             let mut still_excluded = Vec::new();
             for cand in remaining_tests {
-                if candidate_matches_module_refs(&cand.1, &active_refs) {
+                if candidate_matches_module_refs(&cand.1, &active_refs, &out.units) {
                     promoted_wave.push(cand);
                 } else {
                     still_excluded.push(cand);
@@ -724,6 +724,9 @@ pub fn collect_project_properties_with_audit(
     }
     let mut files_read = 0_usize;
     let mut max_files_notified = false;
+    let worktrees = LinkedWorktrees::of(root);
+    let mut too_deep = 0_usize;
+    let mut too_deep_sample = String::new();
     let mut stack: Vec<(PathBuf, usize)> = vec![(root.to_path_buf(), 0)];
     while let Some((dir, depth)) = stack.pop() {
         if files_read >= 64 {
@@ -736,15 +739,10 @@ pub fn collect_project_properties_with_audit(
             break;
         }
         if depth > 8 {
-            let rel = dir
-                .strip_prefix(root)
-                .unwrap_or(&dir)
-                .to_string_lossy()
-                .replace('\\', "/");
-            limits.push(CoverageLimit::new(
-                "scanner.properties_max_depth_reached",
-                format!("stopped descending for .properties at depth={depth} (> 8): {rel}"),
-            ));
+            too_deep += 1;
+            if too_deep == 1 {
+                too_deep_sample = dir.strip_prefix(root).unwrap_or(&dir).to_string_lossy().replace('\\', "/");
+            }
             continue;
         }
         let Ok(meta) = fs::symlink_metadata(&dir) else {
@@ -778,7 +776,7 @@ pub fn collect_project_properties_with_audit(
             }
             if em.is_dir() {
                 let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
-                if !should_ignore_dir(&p, name, depth) {
+                if !worktrees.contains(&p) && !should_ignore_dir(&p, name, depth) {
                     stack.push((p, depth + 1));
                 }
             } else if em.is_file()
@@ -826,6 +824,12 @@ pub fn collect_project_properties_with_audit(
                 }
             }
         }
+    }
+    if too_deep > 0 {
+        limits.push(CoverageLimit::new(
+            "scanner.properties_max_depth_reached",
+            format!("did not search {too_deep} directories below depth 8 for .properties, such as {too_deep_sample}"),
+        ));
     }
     (props, limits)
 }
@@ -877,6 +881,89 @@ mod tests {
         let props = collect_project_properties(&dir);
         assert_eq!(props.get("cryptoAlg1").map(String::as_str), Some("AES/GCM/NoPadding"));
         assert_eq!(props.get("cryptoAlg2").map(String::as_str), Some("DES/ECB/PKCS5Padding"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Writes `files` below a new directory named after `name`.
+    fn tree(name: &str, files: &[(&str, String)]) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("fdai_{name}_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        for (rel, text) in files {
+            let path = dir.join(rel);
+            assert!(path.parent().is_some_and(|p| fs::create_dir_all(p).is_ok()));
+            assert!(fs::write(&path, text).is_ok());
+        }
+        dir
+    }
+
+    fn paths(found: &CollectionResult) -> Vec<&str> {
+        found.units.iter().map(|u| u.path.as_str()).collect()
+    }
+
+    #[test]
+    fn a_linked_worktree_is_skipped_and_a_planted_one_is_read() {
+        let base = std::env::temp_dir().join(format!("fdai_scan_worktree_{}", std::process::id()));
+        let entry = base.join(".git/worktrees/side");
+        let text = |s: &str| s.to_owned();
+        let dir = tree("scan_worktree", &[
+            ("src/main.py", text("x = 1\n")),
+            (".git/worktrees/side/HEAD", text("ref: refs/heads/side\n")),
+            (".git/worktrees/side/commondir", text("../..\n")),
+            (".git/worktrees/side/gitdir", format!("{}\n", base.join(".work/side/.git").display())),
+            (".work/side/.git", format!("gitdir: {}\n", entry.display())),
+            (".work/side/copy.py", text("x = 1\n")),
+            (".work/side/copy.properties", text("fromCopy = 1\n")),
+            ("planted/.git", format!("gitdir: {}\n", entry.display())),
+            ("planted/hidden.py", text("x = 1\n")),
+            ("planted/hidden.properties", text("fromPlanted = 1\n")),
+        ]);
+        assert_eq!(dir, base);
+        let found = collect_repo_units(&dir, 100);
+        assert_eq!(paths(&found), ["planted/hidden.py", "src/main.py"]);
+        let skipped: Vec<_> = found.coverage_limits.iter().filter(|l| l.code == "scanner.ignored_dir_skipped").collect();
+        assert!(matches!(skipped.as_slice(), [l] if l.detail.contains(".work/side")), "{skipped:?}");
+        let props = collect_project_properties(&dir);
+        assert!(props.contains_key("fromPlanted") && !props.contains_key("fromCopy"), "{props:?}");
+        // The worktree itself can be scanned.
+        assert_eq!(paths(&collect_repo_units(&dir.join(".work/side"), 100)), ["copy.py"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn directories_too_deep_for_properties_are_reported_once() {
+        let files: Vec<(String, String)> =
+            (0..40).map(|n| (format!("1/2/3/4/5/6/7/8/d{n}/a.properties"), String::from("k = v\n"))).collect();
+        let files: Vec<(&str, String)> = files.iter().map(|(p, t)| (p.as_str(), t.clone())).collect();
+        let dir = tree("props_deep", &files);
+        let (_, limits) = collect_project_properties_with_audit(&dir);
+        assert!(
+            matches!(limits.as_slice(), [l] if l.code == "scanner.properties_max_depth_reached"
+                && l.detail.contains("40 directories") && l.detail.contains("1/2/3/4/5/6/7/8/d")),
+            "{limits:?}"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn excluding_tests_covers_rust_test_modules_and_files() {
+        let text = |s: &str| s.to_owned();
+        let dir = tree("rust_tests", &[
+            ("src/a/mod.rs", text("pub fn a() {}\n#[cfg(test)]\nmod tests;\n#[cfg(test)]\nmod probe_tests;\n")),
+            ("src/a/tests.rs", text("fn only_test() {}\n")),
+            ("src/a/probe_tests.rs", text("fn only_test() {}\n")),
+            ("src/b.rs", text("pub mod tests;\n")),
+            ("src/b/tests.rs", text("pub fn ships() {}\n")),
+            ("src/c.rs", text("fn above() {}\n#[cfg(test)]\nmod tests {\n    fn inside() {}\n}\nfn below() {}\n")),
+        ]);
+        let mut found = collect_repo_units_with_options(&dir, 100, true);
+        assert_eq!(paths(&found), ["src/a/mod.rs", "src/b.rs", "src/b/tests.rs", "src/c.rs"]);
+        let on_disk = found.units.iter().find(|u| u.path == "src/c.rs").map(|u| u.content.clone()).unwrap_or_default();
+        assert!(on_disk.contains("inside"), "what may be written back equals the file");
+        blank_rust_test_items(&mut found);
+        let c = found.units.iter().find(|u| u.path == "src/c.rs").map(|u| u.content.clone()).unwrap_or_default();
+        assert!(!c.contains("inside"));
+        assert_eq!(c.lines().nth(5), Some("fn below() {}"));
+        assert!(collect_repo_units(&dir, 100).units.len() == 6);
         let _ = fs::remove_dir_all(&dir);
     }
 }

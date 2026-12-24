@@ -1078,7 +1078,7 @@ fn split_script_fn_scopes(edb: &CodeEdb, kind: u8, nodes: &[u32]) -> Vec<Vec<u32
 
 /// Evaluates Bash/Shell (`.sh`/`.bash`), PHP, and Ruby files in `edb`.
 #[must_use]
-pub fn evaluate_polyglot_script_security(edb: &CodeEdb) -> Vec<ScriptSecurityHit> {
+pub fn evaluate_polyglot_script_security(edb: &CodeEdb, lost: &mut Vec<CoverageLimit>) -> Vec<ScriptSecurityHit> {
     let mut bash_by_file: BTreeMap<SymId, Vec<u32>> = BTreeMap::new();
     let mut php_by_file: BTreeMap<SymId, Vec<u32>> = BTreeMap::new();
     let mut ruby_by_file: BTreeMap<SymId, Vec<u32>> = BTreeMap::new();
@@ -1146,8 +1146,12 @@ pub fn evaluate_polyglot_script_security(edb: &CodeEdb) -> Vec<ScriptSecurityHit
             handles.push(s.spawn(move || eval_chunk(chunk)));
         }
         for h in handles {
-            if let Ok(mut part) = h.join() {
-                hits.append(&mut part);
+            match h.join() {
+                Ok(mut part) => hits.append(&mut part),
+                Err(_) => lost.push(CoverageLimit::new(
+                    "engine.worker_panic",
+                    String::from("shell, PHP and Ruby rules worker panicked; findings of its files are missing"),
+                )),
             }
         }
     });
@@ -1195,7 +1199,7 @@ function wp_safe($req) {
             SourceUnit { path: "wp.php".to_owned(), content: php_src.to_owned(), language: Language::Php },
         ];
         let edb = extract_units_to_edb(&units);
-        let hits = evaluate_polyglot_script_security(&edb);
+        let hits = evaluate_polyglot_script_security(&edb, &mut Vec::new());
         let ruby_ssrf_lines: Vec<u32> = hits
             .iter()
             .filter(|(_, _, cwe, _, _)| *cwe == "CWE-918")

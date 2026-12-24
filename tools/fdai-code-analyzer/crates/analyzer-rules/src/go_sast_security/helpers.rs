@@ -505,7 +505,7 @@ pub(super) fn build_go_pkg_fn_summaries(edb: &CodeEdb) -> BTreeMap<String, GoPkg
 
 /// Evaluates all `Language::Go` files in `edb` with generic Go 25-CWE semantic & taint rules.
 #[must_use]
-pub fn evaluate_go_sast_security(edb: &CodeEdb) -> Vec<GoSecurityHit> {
+pub fn evaluate_go_sast_security(edb: &CodeEdb, lost: &mut Vec<CoverageLimit>) -> Vec<GoSecurityHit> {
     let mut by_file: BTreeMap<SymId, Vec<u32>> = BTreeMap::new();
     for n in &edb.nodes {
         if n.language == Language::Go {
@@ -583,8 +583,12 @@ pub fn evaluate_go_sast_security(edb: &CodeEdb) -> Vec<GoSecurityHit> {
             handles.push(s.spawn(move || eval_chunk(chunk)));
         }
         for h in handles {
-            if let Ok(mut part) = h.join() {
-                hits.append(&mut part);
+            match h.join() {
+                Ok(mut part) => hits.append(&mut part),
+                Err(_) => lost.push(CoverageLimit::new(
+                    "engine.worker_panic",
+                    String::from("Go rules worker panicked; findings of its files are missing"),
+                )),
             }
         }
     });

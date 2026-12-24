@@ -12,4 +12,5 @@ pub mod lsp_client_validate;
 pub mod path_slice;
 pub mod pipeline_audit;
 pub mod prove_stage_sandbox;
+pub mod rust_test_items;
 pub mod scanner;

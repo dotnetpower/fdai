@@ -629,7 +629,7 @@ pub fn analyze_edb_with_rules_and_fdql(
     // Pure-Rust generic semantic & interprocedural 25-CWE security pass
     if has_rust && clock.allows("rust") {
         for (nid, rule_id, cwe_id, title, severity) in
-            crate::rust_sast_security::evaluate_rust_sast_security(edb)
+            crate::rust_sast_security::evaluate_rust_sast_security(edb, &mut coverage_limits)
         {
             if let Some(node) = edb.nodes.get(nid as usize) {
                 push_structural_finding(
@@ -687,7 +687,7 @@ pub fn analyze_edb_with_rules_and_fdql(
 
     // Pure-Rust generic Go 25-CWE semantic & dataflow security pass
     if has_go && clock.allows("go") {
-        let go_hits = crate::go_sast_security::evaluate_go_sast_security(edb);
+        let go_hits = crate::go_sast_security::evaluate_go_sast_security(edb, &mut coverage_limits);
         let mut filtered_go_hits = Vec::with_capacity(go_hits.len());
         for (nid, rule_id, cwe_id, title, severity) in go_hits {
             if let Some(node) = edb.nodes.get(nid as usize) {
@@ -759,7 +759,7 @@ pub fn analyze_edb_with_rules_and_fdql(
         let mut scripts: std::collections::BTreeMap<analyzer_edb::SymId, crate::shell_source_judge::ShellText<'_>> =
             std::collections::BTreeMap::new();
         for (nid, rule_id, cwe_id, title, severity) in
-            crate::polyglot_script_sast_security::evaluate_polyglot_script_security(edb)
+            crate::polyglot_script_sast_security::evaluate_polyglot_script_security(edb, &mut coverage_limits)
         {
             if let Some(node) = edb.nodes.get(nid as usize) {
                 if node.language == Language::IaCWorkflow
@@ -955,6 +955,14 @@ pub fn analyze_edb_with_rules_and_fdql(
     //     where first-order rule catalogs have no entry, strictly gated by PN == 1.0 & zero dominating barrier!)
     if clock.allows("zero-shot") {
         crate::hot_causal_generalizer::append_hot_causal_unseen_findings(edb, &mut seen_ids, &mut findings);
+    }
+    // The pattern rules see one node; the block around it can show that the finding is not one.
+    if !findings.is_empty() {
+        let contexts = crate::finding_context_judge::Contexts::new(
+            edb.file_sources.iter().map(|(fid, src)| (edb.sym(*fid), src.as_str())),
+        );
+        findings.retain(|f| !contexts.refutes(&f.rule_id, &f.file, f.line));
+        contexts.settle(&mut findings);
     }
     coverage_limits.extend(clock.coverage_limit());
 
