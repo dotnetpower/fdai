@@ -36,16 +36,13 @@ Design documents govern published architecture and behavior, not contract-preser
 - Keep units cohesive. Split unrelated concerns when it improves ownership, testing, or safety;
   do not block a focused repair solely because an existing unit has multiple responsibilities.
 - Keep modules small and single-purpose; the core engine MUST stay UI-agnostic and portable.
-  Prefer files under ~400 lines and functions with a single clear responsibility. Three
-  CI-enforced structural gates back this rule:
-  [scripts/quality/architecture/check-file-loc.sh](../../scripts/quality/architecture/check-file-loc.sh) (warn > 400 LOC, fail > 800
-  in enforce mode),
-  [scripts/quality/architecture/check-agents-imports.sh](../../scripts/quality/architecture/check-agents-imports.sh) (mirror of the
-  `core/` boundary applied to `agents/`), and
-  [scripts/quality/architecture/check-subsystem-fanout.sh](../../scripts/quality/architecture/check-subsystem-fanout.sh)
-  (warn >= 8 sibling `core.*` subsystems imported by one file, fail >= 15 in enforce mode).
-  All three ship warn-only; each G-series refactor tracked in issue #14 flips its target
-  file's threshold to `enforce`.
+  Prefer files under ~400 lines and functions with a single clear responsibility.
+  [`fdai-xtask`](../../tools_rs/fdai-xtask/src/lib.rs) enforces a 2,000-line limit on Rust source
+  files and keeps I/O dependencies out of `crates/core/`. The earlier script gates
+  ([file length](https://github.com/dotnetpower/fdai/blob/92f450e5a9aa276093335c798f5a5079013e84ec/scripts/quality/architecture/check-file-loc.sh),
+  [agent imports](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/scripts/quality/architecture/check-agents-imports.sh), and
+  [subsystem fan-out](https://github.com/dotnetpower/fdai/blob/92f450e5a9aa276093335c798f5a5079013e84ec/scripts/quality/architecture/check-subsystem-fanout.sh))
+  were removed in the Rust cutover on 2026-12-08.
 - Favor CSP-neutral abstractions (OPA for policy, Terraform for IaC) over vendor-specific APIs.
   Vendor SDK calls MUST sit behind a provider interface. **Azure is the only implemented
   target** (see [Implementation Focus](../copilot-instructions.md#implementation-focus-must));
@@ -123,7 +120,7 @@ Design documents govern published architecture and behavior, not contract-preser
   block the event loop otherwise. The three CPU / startup-only seams (`SchemaRegistry`,
   `ContractValidator`, `ConfigProvider`) stay sync. Tests rely on `pytest-asyncio` with
   `asyncio_mode = "auto"` (see
-  [../../pyproject.toml](../../pyproject.toml)); no per-test marker required.
+  [../../pyproject.toml](https://github.com/dotnetpower/fdai/blob/92f450e5a9aa276093335c798f5a5079013e84ec/pyproject.toml)); no per-test marker required.
 - Secrets MUST NOT be written to logs, audit entries, error messages, test fixtures, or
   committed config. Access secrets through an injected provider, never a global read at import.
 - Keep the repo customer-agnostic; customer-specific values and logic belong in a fork

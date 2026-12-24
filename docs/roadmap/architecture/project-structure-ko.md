@@ -1,7 +1,7 @@
 ---
 title: 프로젝트 구조
 translation_of: project-structure.md
-translation_source_sha: c8e88371232b0c0da09cf0de7104cfb756b77d61
+translation_source_sha: c6cdefb841707bf1cd86f3b360d0eb27fbc7291e
 translation_revised: 2026-11-30
 ---
 # 프로젝트 구조
@@ -903,18 +903,23 @@ FDAI 자체 분석 엔진도 같은 경계 안에 유지합니다. `analysis_con
 
 ## 구조 CI 게이트
 
+> **상태:** 아래 네 스크립트는 2026-12-08 Rust 전환 때 제거되어 지금은 실행되지 않습니다. 현재는
+> [`fdai-xtask`](../../../tools_rs/fdai-xtask/src/lib.rs)가 `crates/core/`에 I/O 의존성이 들어오지
+> 못하게 막고 Rust 소스 파일을 2,000줄로 제한합니다. 에이전트 가져오기 규칙과 하위 시스템 fan-out
+> 규칙을 대신하는 검사는 없습니다. 이 절의 나머지는 이전 설계를 설명합니다.
+
 위 경계 규칙을 CI에서 강제하는 네 개의 스크립트가 있으며, 리팩터가 랜딩된 뒤에 드리프트가
 슬금슬금 돌아오는 것을 막습니다. 전부 `scripts/quality/architecture/` 아래에 있고 CI 파이프라인과 로컬 pre-push
 훅에서 모두 실행됩니다. 상응 문서는
 [coding-conventions.instructions.md](../../../.github/instructions/coding-conventions.instructions.md)
 에 있습니다.
 
-| 게이트 | 규칙 | 현재 모드 |
+| 게이트 | 규칙 | 제거 전 모드 |
 |--------|------|-----------|
-| [check-core-imports.sh](../../../scripts/quality/architecture/check-core-imports.sh) | `core/` 는 클라우드 SDK, HTTP 클라이언트, `fdai.delivery.*` 를 가져오기 금지 | 강제 적용 |
-| [check-agents-imports.sh](../../../scripts/quality/architecture/check-agents-imports.sh) | `agents/` 도 같은 집합 금지 | 강제 적용 |
-| [check-file-loc.sh](../../../_archive/python/scripts/quality/architecture/check-file-loc.sh) | 400 LOC 초과 시 warn, 강제 적용 모드에서 800 초과 시 fail | warn-only |
-| [check-subsystem-fanout.sh](../../../_archive/python/scripts/quality/architecture/check-subsystem-fanout.sh) | 한 파일이 `core.*` 형제 subsystem 을 8개 이상 가져오기 하면 warn, 15개 이상이면 강제 적용 모드에서 fail | warn-only |
+| [check-core-imports.sh](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/scripts/quality/architecture/check-core-imports.sh) | `core/` 는 클라우드 SDK, HTTP 클라이언트, `fdai.delivery.*` 를 가져오기 금지 | 강제 적용 |
+| [check-agents-imports.sh](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/scripts/quality/architecture/check-agents-imports.sh) | `agents/` 도 같은 집합 금지 | 강제 적용 |
+| [check-file-loc.sh](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/quality/architecture/check-file-loc.sh) | 400 LOC 초과 시 warn, 강제 적용 모드에서 800 초과 시 fail | warn-only |
+| [check-subsystem-fanout.sh](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/quality/architecture/check-subsystem-fanout.sh) | 한 파일이 `core.*` 형제 subsystem 을 8개 이상 가져오기 하면 warn, 15개 이상이면 강제 적용 모드에서 fail | warn-only |
 
 ### 새 게이트 추가
 

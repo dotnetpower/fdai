@@ -1,7 +1,7 @@
 ---
 title: Operator Console Module Map and Boundaries
 translation_of: operator-console-module-map.md
-translation_source_sha: f1d30deaba10d5eadbf382c7195b833cb30f05bf
+translation_source_sha: 83fc64b47befbdb538c3fef5ff194dc56ee1196c
 translation_revised: 2026-11-30
 ---
 # Operator Console 모듈 지도 and Boundaries
@@ -633,7 +633,7 @@ typed-pipeline 결정을 변경하지 않습니다.
 제출, 재시도, 취소, 정리, execute 또는 승인 컨트롤이 없습니다. 자격 증명 및 Thor 신원을
 제외하고 명령을 SPA 밖에 유지합니다.
 
-[`tools/chat.py`](../../../_archive/python/tools/chat.py)는 코어 조정기용 headless JSONL 개발 실행 장치이며 별도
+[`tools/chat.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/tools/chat.py)는 코어 조정기용 headless JSONL 개발 실행 장치이며 별도
 정책 구현이 아닙니다.
 
 ## 설정, 컴포넌트 및 계정 신원 표현 경계

@@ -89,7 +89,7 @@ requires_hardware: false
 
 ## Compiled artifact
 
-[`scripts/catalog/build-symptom-index.py`](../../_archive/python/scripts/catalog/build-symptom-index.py) builds
+[`scripts/catalog/build-symptom-index.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/catalog/build-symptom-index.py) builds
 the committed `chaos-scenarios.index.json` snapshot from `load_all()` by
 default. Pass `--promoted-only` for a runtime-only snapshot. Runtime callers
 can also rebuild the index in memory from `load_promoted()` or load a snapshot.
@@ -129,7 +129,7 @@ its replay and evidence checks:
 ```
 
 The canonical execution path remains
-[`scripts/catalog/run-catalog-scenario.py`](../../_archive/python/scripts/catalog/run-catalog-scenario.py).
+[`scripts/catalog/run-catalog-scenario.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/catalog/run-catalog-scenario.py).
 Its `--run`, `--run-sweep`, and `--run-all` modes delegate only through the
 injected `GovernedChaosExecutionAdapter` and refuse with a structured report when
 no deployment provider is installed. The command still calls the adapter directly

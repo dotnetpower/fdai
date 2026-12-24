@@ -1,6 +1,6 @@
 ---
 translation_of: ontology-retrieval-diagnostics.md
-translation_source_sha: 45240bd0aec18ea870ef4dcd01f9b83ba4fc8acb
+translation_source_sha: 05210a142aebe00542c5b2669d96fb2870a3a5dc
 translation_revised: 2026-11-30
 ---
 
@@ -362,7 +362,7 @@ v3에서 1번, 홀드아웃 v5b에서 2번), 같은 자리의 재실행은 모�
 
 ## 런타임 shadow 캠페인 실행
 
-[typed_selection_runtime_campaign.py](../../_archive/python/scripts/evaluation/typed_selection_runtime_campaign.py)는
+[typed_selection_runtime_campaign.py](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/evaluation/typed_selection_runtime_campaign.py)는
 정확한 런타임 `shadow` 경로에서 사전 등록한 프로토콜 `typed-selection-runtime-latency.v1`과
 `typed-selection-runtime-window.v1`을 판정합니다. 두 프로토콜은
 [온톨로지 조회 커버리지 설계](../roadmap/interfaces/ontology-query-coverage-implementation-plan-ko.md#런타임-타입-인스턴스-선택)에

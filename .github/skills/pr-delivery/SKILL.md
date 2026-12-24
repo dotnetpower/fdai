@@ -46,8 +46,6 @@ delivery should normally consume one workflow attempt.
 
   ```bash
   bash scripts/verify.sh --fast --diff <base>...HEAD
-  FILE_LOC_MODE=enforce bash scripts/quality/architecture/check-file-loc.sh
-  SUBSYSTEM_FANOUT_MODE=enforce bash scripts/quality/architecture/check-subsystem-fanout.sh
   bash scripts/quality/repository/check-doc-links.sh
   ```
 

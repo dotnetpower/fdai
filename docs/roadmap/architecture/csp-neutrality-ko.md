@@ -1,7 +1,7 @@
 ---
 title: CSP-중립성 계약
 translation_of: csp-neutrality.md
-translation_source_sha: adf7ef6a13fe6ad1af2a54e2aa84f4f24d81dc15
+translation_source_sha: 21dea6d5efa8beaea3f9bbe2d8c3c277b6cd2e59
 translation_revised: 2026-11-30
 ---
 
@@ -502,7 +502,7 @@ CSP-neutral 필터 와 vendor-specific tail 을 compose 할 수 있도록 분리
 - 업스트림 기본값 는 no-op 프로바이더 - 어떤 구체적인 어댑터 도 wire 되기 전에
   다운스트림 소비자 가 안정된 인터페이스 로 작성자 가능.
 - 벤더 SDK 가져오기 는 `delivery/<vendor>/` 에 confined; `core/` 는 프로토콜 만 가져오기 -
-  [`scripts/quality/architecture/check-core-imports.sh`](../../../scripts/quality/architecture/check-core-imports.sh) 에 의해 강제.
+  [`fdai-xtask`](../../../tools_rs/fdai-xtask/src/lib.rs)가 강제.
 
 ## Azure-Phase 실현 (요약)
 

@@ -60,7 +60,7 @@ and resumable work while the roadmap owner remains focused on normative design.
 > in `promotions_approved`. The **enforcement** `do-not-enforce` -> `enforce` activation - the go-live
 > flip that takes an enforce-tier effect out of shadow - needs the same approval, so a two-step
 > `deny(shadow)` then `deny(enforce)` cannot reach production unreviewed. A thin `git`-diff CI script
-> ([`check-governance-transitions.py`](../../../_archive/python/scripts/governance/check-governance-transitions.py)) wraps the
+> ([`check-governance-transitions.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/governance/check-governance-transitions.py)) wraps the
 > validator: it materializes the catalog at the base ref and the working tree and fails the build on
 > a rejected transition. The gate governs **effect + enforcement** transitions; it does not flag a
 > scope / blast-radius **widening** (a lower-specificity scope can be offset by a tighter `selector`, so a

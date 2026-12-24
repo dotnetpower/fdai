@@ -128,12 +128,12 @@ p99, queue, restart/OOM log, driver 버전, 최근 배포 변경 등이 필요�
 
 | 파일 | 역할 |
 |------|------|
-| [models.py](../../_archive/python/eval/gpu_monitoring/models.py) | 엄격한 입력 검증, 논리적 identity, 범위가 제한된 정책 |
-| [providers.py](../../_archive/python/eval/gpu_monitoring/providers.py) | 시간과 GPU가 정렬된 지표 snapshot. percent/MiB/Celsius 사용 |
-| [pipeline.py](../../_archive/python/eval/gpu_monitoring/pipeline.py) | window 탐지, evidence/policy digest, replay-stable FDAI Event |
-| [reporting.py](../../_archive/python/eval/gpu_monitoring/reporting.py) | 알람형 권고 리포트와 후속 관측 비교 |
-| [demo.py](../../_archive/python/eval/gpu_monitoring/demo.py) | 54개 합성 시나리오와 JSON 출력 |
-| [tests/test_pipeline.py](../../_archive/python/eval/gpu_monitoring/tests/test_pipeline.py) | threshold, 입력, replay, publish, follow-up 검증 |
+| [models.py](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/eval/gpu_monitoring/models.py) | 엄격한 입력 검증, 논리적 identity, 범위가 제한된 정책 |
+| [providers.py](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/eval/gpu_monitoring/providers.py) | 시간과 GPU가 정렬된 지표 snapshot. percent/MiB/Celsius 사용 |
+| [pipeline.py](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/eval/gpu_monitoring/pipeline.py) | window 탐지, evidence/policy digest, replay-stable FDAI Event |
+| [reporting.py](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/eval/gpu_monitoring/reporting.py) | 알람형 권고 리포트와 후속 관측 비교 |
+| [demo.py](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/eval/gpu_monitoring/demo.py) | 54개 합성 시나리오와 JSON 출력 |
+| [tests/test_pipeline.py](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/eval/gpu_monitoring/tests/test_pipeline.py) | threshold, 입력, replay, publish, follow-up 검증 |
 
 Normalizer는 raw Prometheus query response나 Datadog webhook parser가 아닙니다.
 시간, GPU, 논리적 리소스가 정렬되고 단위가 확인된 point를 받습니다. 정수 값인

@@ -1,7 +1,7 @@
 ---
 title: 규칙 카탈로그 수집(Rule Catalog Collection)
 translation_of: rule-catalog-collection.md
-translation_source_sha: 771e02a5afaa944bf7db414885789176a313fc93
+translation_source_sha: 73dac309ae9c2d5d7111f1c1cc93c0b1b8d88b06
 translation_revised: 2026-11-30
 ---
 
@@ -511,7 +511,7 @@ provenance:
   mapped_by: catalog-team
 ```
 
-배포된 검토 완료 예시는 [`kubernetes-cluster.hardening.baseline.yaml`](../../../rule-catalog/baselines/configuration/kubernetes-cluster.hardening.baseline.yaml)이며, `rule-catalog/catalog/`에 이미 존재하는 룰 id 4개로 구성되어 있습니다. `controls`는 인라인 check 로직이 아니라 룰 id를 나열하므로, 이 아티팩트는 저장 레이아웃에서 설명하는 런타임 리소스-속성 drift 스냅샷(`FrozenConfigurationBaseline`)이 **아닙니다**. 이 카탈로그 아티팩트에 맞는 결정론적 T0 소비자는 [`evaluate_configuration_baseline_control_set`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/baseline_catalog.rs)이며, `controls`의 모든 항목을 로드된 룰 카탈로그와 대조해 해석합니다. [`validate-catalog-full.py`](../../../_archive/python/scripts/catalog/validate-catalog-full.py)의 `baseline_deep` 단계는 배포된 모든 기준선에 대해 이를 실행합니다.
+배포된 검토 완료 예시는 [`kubernetes-cluster.hardening.baseline.yaml`](../../../rule-catalog/baselines/configuration/kubernetes-cluster.hardening.baseline.yaml)이며, `rule-catalog/catalog/`에 이미 존재하는 룰 id 4개로 구성되어 있습니다. `controls`는 인라인 check 로직이 아니라 룰 id를 나열하므로, 이 아티팩트는 저장 레이아웃에서 설명하는 런타임 리소스-속성 drift 스냅샷(`FrozenConfigurationBaseline`)이 **아닙니다**. 이 카탈로그 아티팩트에 맞는 결정론적 T0 소비자는 [`evaluate_configuration_baseline_control_set`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/baseline_catalog.rs)이며, `controls`의 모든 항목을 로드된 룰 카탈로그와 대조해 해석합니다. [`validate-catalog-full.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/catalog/validate-catalog-full.py)의 `baseline_deep` 단계는 배포된 모든 기준선에 대해 이를 실행합니다.
 
 ### 측정 기준선 (성능 참조 - 별도 저장)
 

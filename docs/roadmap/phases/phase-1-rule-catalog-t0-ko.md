@@ -1,7 +1,7 @@
 ---
 title: Phase 1 - 규칙 카탈로그와 T0 결정론적 엔진
 translation_of: phase-1-rule-catalog-t0.md
-translation_source_sha: 16dc8451ea0788727a1e2fd2a9c74d1d50f52666
+translation_source_sha: 3bca4ed685bb565725b51e2c2b643abc1c4fd552
 translation_revised: 2026-11-30
 ---
 
@@ -113,7 +113,7 @@ translation_revised: 2026-11-30
   결과 (`DEDUPED` / `ABSTAINED_ROUTING` / `ABSTAINED_T0` / `EXECUTED` /
   `ABSTAINED_ACTION_BUILD`) 이 추가 전용 감사 기록 를 쓰기; 배송된 룰 + Rego +
   IaC 템플릿이
-  [`services/core-control-plane/tests/pipeline/test_control_loop_e2e.py`](../../../_archive/python/services/core-control-plane/tests/pipeline/test_control_loop_e2e.py)
+  [`services/core-control-plane/tests/pipeline/test_control_loop_e2e.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/pipeline/test_control_loop_e2e.py)
   에서 실제 OPA 로 e2e fire (opa 없으면 우아하게 건너뜀).
 - **Out-of-band 변경 감지** - 콘솔/수동 변경, 명시적 false-positive 억제 전략과 함께.
 - **인벤토리 어댑터 (Azure)** -
@@ -139,11 +139,11 @@ translation_revised: 2026-11-30
   제공합니다.
 - **픽스처와 회귀 스위트** - 초기 규칙 세트와 감지 경로 커버.
 - **프로즌 시나리오 재생 실행 장치** -
-  [`services/core-control-plane/tests/scenarios/test_v2026_07_replay.py`](../../../_archive/python/services/core-control-plane/tests/scenarios/test_v2026_07_replay.py)
-  가 [`services/core-control-plane/tests/scenarios/v2026.07/`](../../../_archive/python/services/core-control-plane/tests/scenarios/v2026.07) 아래의 모든
+  [`services/core-control-plane/tests/scenarios/test_v2026_07_replay.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/scenarios/test_v2026_07_replay.py)
+  가 [`services/core-control-plane/tests/scenarios/v2026.07/`](https://github.com/dotnetpower/fdai/tree/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/scenarios/v2026.07) 아래의 모든
   시나리오를 실제 `ControlLoop.process(...)` 로 shipped 카탈로그 + Rego + IaC 템플릿과
   함께 파라미터화 재생 실행. 각 프로즌 시나리오는
-  [`services/core-control-plane/tests/scenarios/enrichment/v2026.07/`](../../../_archive/python/services/core-control-plane/tests/scenarios/enrichment/v2026.07)
+  [`services/core-control-plane/tests/scenarios/enrichment/v2026.07/`](https://github.com/dotnetpower/fdai/tree/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/scenarios/enrichment/v2026.07)
   아래의 concrete-payload 오버레이와 페어(P1-replayable) 이거나, 코드 안에 사유
   기재된 `xfail` (T1/T2 또는 risk-gate 미배선). 가드 테스트가 사유 없이 조용히
   스킵되는 시나리오가 없도록 강제.

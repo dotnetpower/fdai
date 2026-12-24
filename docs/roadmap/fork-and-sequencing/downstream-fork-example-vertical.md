@@ -32,7 +32,7 @@ pattern (a proposal flow with reviewers and a decision). The
 on-demand `resource-group` **change summary** the operator asks for
 by name. Its complete set of artifacts is already in the upstream
 tree and is exercised by
-[`services/core-control-plane/tests/verticals/test_change_summary_example.py`](../../../_archive/python/services/core-control-plane/tests/verticals/test_change_summary_example.py):
+[`services/core-control-plane/tests/verticals/test_change_summary_example.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/verticals/test_change_summary_example.py):
 
 | Piece | Where it lives |
 |-------|----------------|

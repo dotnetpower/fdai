@@ -73,7 +73,12 @@ to delivered content as described in the
 
 ### Prepare a release version
 
-Run [automatic-version.yml](.github/workflows/automatic-version.yml) manually
+> **Status:** `automatic-version.yml` was removed on 2026-12-08, so the steps below can't be run
+> today. [release-hub-publish.yml](.github/workflows/release-hub-publish.yml) publishes console
+> releases, and [cli-release.yml](.github/workflows/cli-release.yml) builds CLI releases from
+> `cli-v*` tags.
+
+Run [automatic-version.yml](https://github.com/dotnetpower/fdai/blob/2799a7cb7dbc4146ba5ed5d7ebc3d1eb2290adeb/.github/workflows/automatic-version.yml) manually
 from the `main` branch when you intend to prepare a release. Supply the exact
 protected `origin/main` commit as `commit_sha`. With no existing semantic-version
 tag, the workflow starts at `v0.1.1`; later runs increment the highest `vX.Y.Z`
