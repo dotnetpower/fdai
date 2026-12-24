@@ -236,7 +236,7 @@ impl SupportLogMasker {
         });
         // Longest first so composite identifiers match before substrings.
         self.registered
-            .sort_by(|a, b| b.raw_lower.len().cmp(&a.raw_lower.len()));
+            .sort_by_key(|entry| std::cmp::Reverse(entry.raw_lower.len()));
     }
 
     pub(crate) fn register_url_host(&mut self, url: &str) {
@@ -493,7 +493,7 @@ impl SupportLogMasker {
                     }
                 }
                 let host_len = host_port
-                    .find(|c: char| matches!(c, ':' | ']'))
+                    .find([':', ']'])
                     .unwrap_or(host_port.len());
                 let host = &host_port[..host_len];
                 let host_end = host_start + host_len;

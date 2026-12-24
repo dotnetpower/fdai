@@ -1,3 +1,6 @@
+// Tests may stop on the first broken assumption; production code keeps the workspace deny rules.
+#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
+
 pub mod customer_enrollment;
 pub mod customer_installation_release;
 pub mod issuer_carrier;

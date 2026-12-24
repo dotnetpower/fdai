@@ -1634,7 +1634,7 @@ pub fn append_policy_argv_overrides(argv: &mut Vec<String>, overrides: &[String]
         let has_value = POLICY_ARGV_OVERRIDE_ALLOWLIST
             .iter()
             .any(|(f, v)| *f == flag && v.is_some());
-        let present = argv.iter().any(|a| *a == flag);
+        let present = argv.contains(&flag);
         if has_value {
             if !present {
                 argv.push(flag);

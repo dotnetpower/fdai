@@ -229,7 +229,7 @@ pub(super) fn handle_kill_orphan_action(
     let snap = checkpoint::snapshot_for_persist(&guard, ctx.checkpoint_path.as_deref());
     let mut payload = render_status_payload(&guard, &ctx.hub);
     payload["stop_summary"] = summary;
-    (json_resp(StatusCode::OK, &payload), resume::CheckpointIoOp::Persist(snap))
+    (json_resp(StatusCode::OK, &payload), resume::CheckpointIoOp::Persist(snap.map(Box::new)))
 }
 
 /// Installs a one-time `SIGTERM`/`SIGINT` handler that terminates every running deploy script

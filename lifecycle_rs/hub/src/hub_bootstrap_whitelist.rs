@@ -354,10 +354,11 @@ pub fn build_network_whitelist_manifest_for_cloud(
             });
         let hub_inbound_src_tag = if is_internal {
             "VirtualNetwork / Corporate VPN / Bastion"
-        } else if let Some(cidrs) = input.console_allowed_cidrs.filter(|s| !s.trim().is_empty()) {
-            cidrs
         } else {
-            "Internet / Corporate IP"
+            input
+                .console_allowed_cidrs
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or("Internet / Corporate IP")
         };
         rules.push(rule_row(
             "hub-inbound-https",

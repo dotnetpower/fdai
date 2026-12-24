@@ -183,8 +183,10 @@ fn high_privilege_routes_require_approver_and_unknown_mutations_are_denied() {
 
 #[test]
 fn scope_only_principals_are_capped_at_contributor_and_operator_ids_grant_approver() {
-    let mut policy = HubRemotePolicy::default();
-    policy.operator_scope = Some(String::from("api://app/Hub.Access"));
+    let mut policy = HubRemotePolicy {
+        operator_scope: Some(String::from("api://app/Hub.Access")),
+        ..Default::default()
+    };
     let scoped = human(&[], &["Hub.Access"]);
     assert!(enforce_route_rbac(&Method::POST, "/v1/installations/i1/recompute", &scoped, &policy).is_ok());
     assert_eq!(

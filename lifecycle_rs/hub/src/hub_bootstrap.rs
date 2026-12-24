@@ -606,6 +606,8 @@ impl BootstrapContext {
     }
 }
 
+// Without a secure random source there is no safe token, so setup must not continue.
+#[allow(clippy::panic)]
 fn generate_hex_random(num_bytes: usize) -> String {
     let mut bytes = vec![0u8; num_bytes];
     let rng = SystemRandom::new();
@@ -765,6 +767,8 @@ pub fn validate_bootstrap_matrix(
 
 
 
+// The error is the finished HTTP response, returned once per rejected request.
+#[allow(clippy::result_large_err)]
 fn require_csrf(headers: &HeaderMap, expected: &str, is_remote_mode: bool) -> Result<(), Response> {
     if let Err((status, code)) = check_bootstrap_request_origin(headers, is_remote_mode) {
         return Err(json_resp(status, &json!({"error": code})));
@@ -783,6 +787,8 @@ fn require_csrf(headers: &HeaderMap, expected: &str, is_remote_mode: bool) -> Re
     Ok(())
 }
 
+// The error is the finished HTTP response, returned once per rejected request.
+#[allow(clippy::result_large_err)]
 async fn read_setup_json_with_limit(
     req: Request,
     max_bytes: usize,
@@ -817,6 +823,8 @@ async fn read_setup_json_with_limit(
     Ok((headers, obj.clone(), bytes.len()))
 }
 
+// The error is the finished HTTP response, returned once per rejected request.
+#[allow(clippy::result_large_err)]
 async fn read_setup_json(req: Request) -> Result<(HeaderMap, Map<String, Value>), Response> {
     let (headers, obj, _) = read_setup_json_with_limit(req, MAX_SETUP_BODY_BYTES).await?;
     Ok((headers, obj))
@@ -1457,7 +1465,7 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     }
                 }
                 let digest_input = format!(
-                    "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+                    "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
                     next.install_target,
                     sel.runtime_platform,
                     sel.database_placement,
@@ -1487,15 +1495,12 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     next.private_dns_resource_group.as_deref().unwrap_or(""),
                     next.console_allowed_cidrs.as_deref().unwrap_or(""),
                     next.console_owner_id.as_deref().unwrap_or(""),
-                    format!(
-                        "{}|{}|{}|{}|{}|{}",
-                        next.naming.digest_fragment(),
-                        planned_digest_part,
-                        next.console_entra_app_id.as_deref().unwrap_or(""),
-                        crate::hub_bootstrap_tags::resource_tags_digest_fragment(&effective_tags),
-                        policy_argv_overrides.join(" "),
-                        next.egress.cli_suffix(&next.network_access_mode)
-                    )
+                    next.naming.digest_fragment(),
+                    planned_digest_part,
+                    next.console_entra_app_id.as_deref().unwrap_or(""),
+                    crate::hub_bootstrap_tags::resource_tags_digest_fragment(&effective_tags),
+                    policy_argv_overrides.join(" "),
+                    next.egress.cli_suffix(&next.network_access_mode)
                 );
                 let digest = format!("sha256:{}", sha256_hex(digest_input.as_bytes()));
                 let req_id = format!("req-{}", &sha256_hex(digest.as_bytes())[..12]);

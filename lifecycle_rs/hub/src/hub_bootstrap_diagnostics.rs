@@ -79,11 +79,11 @@ pub(super) async fn handle_setup_api_preflight(
     let vnet_name_ok = guard
         .vnet_name
         .as_deref()
-        .map_or(true, |v| validate_vnet_name(v).is_ok());
+        .is_none_or(|v| validate_vnet_name(v).is_ok());
     let vnet_cidr_ok = guard
         .vnet_cidr
         .as_deref()
-        .map_or(true, |v| validate_vnet_cidr(v).is_ok());
+        .is_none_or(|v| validate_vnet_cidr(v).is_ok());
     let sel_pf = BootstrapMatrixSelection {
         runtime_platform: guard.runtime_platform.clone(),
         database_placement: guard.database_placement.clone(),
@@ -130,7 +130,7 @@ pub(super) async fn handle_setup_api_preflight(
         && pf_planned
             .iter()
             .find(|r| r.key == "vnet")
-            .map_or(true, |r| r.valid);
+            .is_none_or(|r| r.valid);
     let naming_ok = pf_planned.iter().all(|r| r.valid);
     let (sub_status, sub_detail, sub_detail_ko) = accounts::subscription_check(&guard);
     let is_lite_free = guard.edition == "lite-observe-alert"

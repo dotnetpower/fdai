@@ -289,7 +289,7 @@ pub(crate) fn extract_compact_exec_excerpt(
             if idx > prev + 1 {
                 let skipped = idx - prev - 1;
                 let marker = format!("... ({skipped} lines omitted)");
-                if bytes_used + marker.len() + 1 <= max_bytes {
+                if bytes_used + marker.len() < max_bytes {
                     bytes_used += marker.len() + 1;
                     result.push(marker);
                 }
@@ -297,7 +297,7 @@ pub(crate) fn extract_compact_exec_excerpt(
             }
         } else if idx > 0 {
             let marker = format!("... ({idx} earlier lines omitted)");
-            if bytes_used + marker.len() + 1 <= max_bytes {
+            if bytes_used + marker.len() < max_bytes {
                 bytes_used += marker.len() + 1;
                 result.push(marker);
             }

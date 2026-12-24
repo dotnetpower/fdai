@@ -63,7 +63,7 @@ pub async fn validate_rg_arm_policy_readonly(
     match validate_rg_arm_policy_readonly_outcome(subscription_id, rg_name, region, effective_tags)
         .await
     {
-        ArmPolicyValidation::Conflict(diag) => Some(diag),
+        ArmPolicyValidation::Conflict(diag) => Some(*diag),
         ArmPolicyValidation::Passed | ArmPolicyValidation::NotMeasured(_) => None,
     }
 }
@@ -72,7 +72,7 @@ pub async fn validate_rg_arm_policy_readonly(
 #[derive(Clone, Debug)]
 pub enum ArmPolicyValidation {
     Passed,
-    Conflict(crate::hub_bootstrap_exec::FailureClassification),
+    Conflict(Box<crate::hub_bootstrap_exec::FailureClassification>),
     NotMeasured(String),
 }
 
@@ -194,7 +194,7 @@ pub async fn validate_rg_arm_policy_readonly_outcome(
     {
         let mut diag = crate::hub_bootstrap_exec::classify_bootstrap_failure(&combined);
         diag.retryable = true;
-        return ArmPolicyValidation::Conflict(diag);
+        return ArmPolicyValidation::Conflict(Box::new(diag));
     }
     if lower.contains("authorizationfailed") || lower.contains("forbidden") {
         return nm("arm_validate_forbidden");

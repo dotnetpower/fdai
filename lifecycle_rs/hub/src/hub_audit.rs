@@ -536,10 +536,9 @@ pub fn build_audit_checkpoint(
         || data.audit_records.iter().any(|r| r.hash_version == AUDIT_HASH_V2);
     let (sequence, record_hash, recorded_at) = if let Some(last) = data.audit_records.last() {
         (last.sequence, last.record_hash.clone(), last.recorded_at.clone())
-    } else if let Some(a) = data.audit_anchor.as_ref().filter(|a| a.last_archived_sequence > 0) {
-        (a.last_archived_sequence, a.last_archived_hash.clone(), format_utc_rfc3339_now())
     } else {
-        return None;
+        let a = data.audit_anchor.as_ref().filter(|a| a.last_archived_sequence > 0)?;
+        (a.last_archived_sequence, a.last_archived_hash.clone(), format_utc_rfc3339_now())
     };
     let mac = mac_key.seal_checkpoint(hub_key_id, sequence, &record_hash, keyed_seen, &recorded_at);
     Some(AuditChainCheckpoint {
