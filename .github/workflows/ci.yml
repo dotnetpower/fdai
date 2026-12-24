@@ -650,6 +650,97 @@ jobs:
           fi
           bash "$runner"
 
+  docs-site:
+    needs: ci-admission
+    name: Docs site diagrams, tests & built-site validation
+    if: github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    runs-on: >-
+      ${{ vars.FDAI_CI_POOLS_ENABLED == 'true' && fromJSON('["self-hosted","Linux","X64","fdai-ci-general"]') || fromJSON('["ubuntu-24.04"]') }}
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+          persist-credentials: false
+
+      - name: Verify manual CI revision matches this run
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          REQUESTED_SHA: ${{ inputs.commit_sha }}
+          RUN_SHA: ${{ github.sha }}
+        run: |
+          test "$REQUESTED_SHA" = "$RUN_SHA" || {
+            echo "::error::Manual CI must select the exact commit of this workflow run."
+            exit 1
+          }
+
+      - name: Classify docs site change scope
+        id: scope
+        env:
+          CI_EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [ "$CI_EVENT_NAME" != "pull_request" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # The pages.yml push paths, plus the assets and package those checks read.
+          changed="$(git diff --name-only HEAD^1 HEAD)"
+          if printf '%s\n' "$changed" | grep -Eq '^(site/|docs/|tools/architecture-diagrams/|tools/agent-visualizer/|packages/network-topology-contracts/|console/public/(agent-icons|brand)/|README\.md$|\.github/workflows/(ci|pages)\.yml$)'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "No docs site inputs changed; docs site gate intentionally skipped."
+          fi
+
+      - name: Set up Node.js
+        if: steps.scope.outputs.run == 'true'
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: |
+            site/package-lock.json
+            tools/architecture-diagrams/package-lock.json
+            tools/agent-visualizer/package-lock.json
+
+      - name: Install documentation build dependencies
+        if: steps.scope.outputs.run == 'true'
+        run: |
+          npm --prefix tools/architecture-diagrams ci --prefer-offline --no-audit --no-fund
+          npm --prefix tools/agent-visualizer ci --prefer-offline --no-audit --no-fund
+          npm --prefix site ci --prefer-offline --no-audit --no-fund
+
+      # Keep the next two steps in step with pages.yml: a check that runs only there
+      # fails after merge and silently stops docs publication.
+      - name: Validate documentation sources
+        if: steps.scope.outputs.run == 'true'
+        run: |
+          npm --prefix tools/architecture-diagrams test
+          npm --prefix tools/architecture-diagrams run typecheck
+          npm --prefix tools/architecture-diagrams run check
+          npm --prefix tools/architecture-diagrams run check-public-migration
+          npm --prefix tools/architecture-diagrams run check-repository-migration
+          npm --prefix tools/agent-visualizer run graph
+          npm --prefix tools/agent-visualizer test
+          npm --prefix site test
+
+      - name: Build and verify site
+        if: steps.scope.outputs.run == 'true'
+        working-directory: site
+        env:
+          SITE_URL: https://dotnetpower.github.io
+          BASE_PATH: /fdai
+        run: |
+          npm run build
+          npm --prefix ../tools/agent-visualizer run build:public
+          mkdir -p dist/neural-view
+          cp -R ../tools/agent-visualizer/dist/. dist/neural-view/
+          test -f dist/neural-view/index.html
+          npm run check:built
+          git diff --exit-code -- src/data/publication-routes.json
+
   required:
     name: required
     if: always()
@@ -658,6 +749,7 @@ jobs:
       - rust-workspace-gates
       - lifecycle-hub-ui
       - azure-deployment-scripts
+      - docs-site
     runs-on: >-
       ${{ vars.FDAI_CI_POOLS_ENABLED == 'true' && fromJSON('["self-hosted","Linux","X64","fdai-ci-control"]') || fromJSON('["ubuntu-24.04"]') }}
     timeout-minutes: 5
