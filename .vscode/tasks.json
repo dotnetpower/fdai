@@ -1,11 +1,10 @@
 {
-  // FDAI developer tasks. The folderOpen tasks make trunk-based
-  // (no-branch) collaboration safe out of the box and restore optional WSL
-  // private DNS. Start the complete local Console topology explicitly:
+  // FDAI developer tasks. The folderOpen tasks install the shared Git hooks,
+  // keep local `main` current, and restore optional WSL private DNS. Start the complete local Console topology explicitly:
   //   - "hooks: install" wires the shared gates without depending on a shell.
   //     Git tracks executable permissions for the hooks and auto-pull script.
   //   - "git: auto-pull" keeps local `main` close to the remote so
-  //     conflicts surface early. It only rebases a clean working tree.
+  //     conflicts surface early. It only fast-forwards a clean working tree.
   // Trust the workspace so its committed automatic-task policy can run.
   "version": "2.0.0",
   "tasks": [
@@ -45,9 +44,9 @@
       }
     },
     {
-      "label": "git: pull now (rebase, autostash)",
+      "label": "git: pull now (fast-forward only)",
       "type": "shell",
-      "command": "git pull --rebase --autostash",
+      "command": "git pull --ff-only",
       "problemMatcher": [],
       "presentation": {
         "reveal": "always",

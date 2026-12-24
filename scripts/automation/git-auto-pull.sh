@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
-# git-auto-pull.sh - periodically fetch and, when safe, rebase the current
-# branch onto its remote. Backs the VS Code "git: auto-pull" background task
-# so trunk-based (no-branch) collaboration stays conflict-light: everyone
-# keeps their local `main` close to the remote instead of diverging.
+# git-auto-pull.sh - periodically fetch and, when safe, fast-forward the current
+# branch to its remote. Backs the VS Code "git: auto-pull" background task so
+# the primary checkout follows `main` while changes are made in linked worktrees.
 #
-# Safe by design: it NEVER rebases a dirty working tree or one that is
+# Safe by design: it NEVER advances a dirty working tree or one that is
 # mid-rebase - in those cases it only reports and waits, so it cannot
 # clobber in-progress work. Only a clean tree that is strictly behind is
 # fast-forwarded onto the ref this loop already fetched.
