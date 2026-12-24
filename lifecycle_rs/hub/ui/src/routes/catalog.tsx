@@ -4,37 +4,123 @@ import { Link } from "../components/link";
 import { tr, useHubLocale } from "../locale";
 import { deployPath } from "../router";
 import { LocalChannelsPanel } from "./local-channels";
-import { hasCatalogTrustSource, ReleaseConnectionPanel } from "./release-connection";
+import {
+  hasCatalogTrustSource,
+  ReleaseConnectionPanel,
+  type ReleaseCatalogPreview,
+  type ReleaseConnection,
+} from "./release-connection";
 
 type Trust = {
-  approved_revision: number; approved_sha256: string | null;
-  minimum_revision: number; accepted_sha256: string | null; imported: boolean; mode: string;
+  approved_revision: number;
+  approved_sha256: string | null;
+  minimum_revision: number;
+  accepted_sha256: string | null;
+  imported: boolean;
+  mode: string;
+  trusted_key_id?: string | null;
+  trusted_public_key_b64?: string | null;
+  env_public_key_configured?: boolean;
+  env_key_id?: string | null;
+  env_public_key_b64?: string | null;
+  signing_key_ready?: boolean;
+  trust?: {
+    trusted_key_id?: string | null;
+    trusted_public_key_b64?: string | null;
+    approved_by?: string | null;
+    approved_at?: string | null;
+    approval_reason?: string | null;
+  };
 };
+
+export function signingKeyConfirmation(keyId: string): string {
+  return `approve-key ${keyId.trim()}`;
+}
+
+export function signingKeyApprovalPayload(params: {
+  keyId: string;
+  publicKeyB64: string;
+  reason: string;
+  confirmation: string;
+  existingKeyId?: string | null;
+  existingPublicKeyB64?: string | null;
+}): Record<string, unknown> {
+  const key_id = params.keyId.trim();
+  const public_key_b64 = params.publicKeyB64.trim();
+  const payload: Record<string, unknown> = {
+    key_id,
+    public_key_b64,
+    reason: params.reason.trim(),
+    confirmation: params.confirmation.trim(),
+  };
+  if (
+    params.existingPublicKeyB64
+    && params.existingPublicKeyB64 !== public_key_b64
+    && params.existingKeyId
+  ) {
+    payload.replace_existing = true;
+    payload.previous_key_id = params.existingKeyId;
+  }
+  return payload;
+}
 
 export function CatalogPage() {
   const [locale] = useHubLocale();
+  const [connection, setConnection] = useState<ReleaseConnection | null>(null);
+  const [preview, setPreview] = useState<ReleaseCatalogPreview | null>(null);
   const [trustAvailable, setTrustAvailable] = useState<boolean | null>(null);
   const [trust, setTrust] = useState<Trust | null>(null);
   const [error, setError] = useState("");
+  const [keyError, setKeyError] = useState("");
+  const [keySaved, setKeySaved] = useState("");
   const [busy, setBusy] = useState(false);
+  const [keyId, setKeyId] = useState("");
+  const [publicKeyB64, setPublicKeyB64] = useState("");
+  const [keyReason, setKeyReason] = useState("");
+  const [keyConfirmation, setKeyConfirmation] = useState("");
   const [revision, setRevision] = useState("");
   const [digest, setDigest] = useState("");
   const [reason, setReason] = useState("");
   const [confirmation, setConfirmation] = useState("");
   const [installation, setInstallation] = useState("");
   const [outcome, setOutcome] = useState("");
+
   useEffect(() => {
-    if (trustAvailable !== true) return;
-    void request<Trust>("/v1/catalog/trust").then(setTrust).catch(() => {
-      setError(
-        tr(
-          locale,
-          "Catalog import is unavailable. It requires the explicit remote development profile.",
-          "카탈로그 가져오기를 사용할 수 없습니다. 명시적 원격 개발 프로필이 필요합니다.",
-        ),
-      );
-    });
-  }, [trustAvailable]);
+    if (trustAvailable === null) return;
+    let active = true;
+    void request<Trust>("/v1/catalog/trust")
+      .then((next) => {
+        if (active) setTrust(next);
+      })
+      .catch(() => {
+        if (!active) return;
+        if (trustAvailable === true) {
+          setError(
+            tr(
+              locale,
+              "Catalog import is unavailable. It requires the explicit remote development profile.",
+              "카탈로그 가져오기를 사용할 수 없습니다. 명시적 원격 개발 프로필이 필요합니다.",
+            ),
+          );
+        }
+      });
+    return () => { active = false; };
+  }, [trustAvailable, connection?.endpoint]);
+
+  const pinnedKeyId = trust?.trusted_key_id ?? trust?.trust?.trusted_key_id ?? null;
+  const pinnedPublicKey = trust?.trusted_public_key_b64 ?? trust?.trust?.trusted_public_key_b64 ?? null;
+  const envConfigured = Boolean(trust?.env_public_key_configured);
+  const envKeyId = trust?.env_key_id ?? null;
+  const envPublicKey = trust?.env_public_key_b64 ?? null;
+  const signingKeyReady = Boolean(trust?.signing_key_ready ?? (pinnedPublicKey || envConfigured));
+  const advertisedKeyId = preview?.key_id?.trim() || null;
+  const advertisedPublicKey = preview?.public_key_b64?.trim() || null;
+  const isRotatingExistingKey = Boolean(
+    pinnedPublicKey && publicKeyB64.trim() && pinnedPublicKey !== publicKeyB64.trim() && pinnedKeyId,
+  );
+  const releaseHubTrustUrl = connection?.endpoint
+    ? `${connection.endpoint.replace(/\/$/, "")}/#/trust`
+    : null;
 
   async function act(path: string, body: object) {
     setBusy(true); setError(""); setOutcome("");
@@ -56,17 +142,191 @@ export function CatalogPage() {
     } finally { setBusy(false); }
   }
 
+  async function approveSigningKey() {
+    setBusy(true);
+    setKeyError("");
+    setKeySaved("");
+    try {
+      const result = await request<Trust>("/v1/catalog/trust/approve", {
+        method: "POST",
+        body: JSON.stringify(signingKeyApprovalPayload({
+          keyId,
+          publicKeyB64,
+          reason: keyReason,
+          confirmation: keyConfirmation,
+          existingKeyId: pinnedKeyId,
+          existingPublicKeyB64: pinnedPublicKey,
+        })),
+      });
+      setTrust(result);
+      setKeyReason("");
+      setKeyConfirmation("");
+      setKeySaved(
+        tr(
+          locale,
+          `Release Hub signing key ${result.trusted_key_id ?? keyId.trim()} is now pinned for Azure Direct Update and signed catalog verification.`,
+          `Release Hub 서명 공개 키(${result.trusted_key_id ?? keyId.trim()})가 등록되었습니다. 이제 Azure 직접 업데이트와 서명 카탈로그 검증에 사용할 수 있습니다.`,
+        ),
+      );
+    } catch (failure) {
+      const detail = failure instanceof Error && failure.message ? ` (${failure.message})` : "";
+      setKeyError(
+        tr(
+          locale,
+          `Signing key approval rejected${detail}. Verify that key_id matches the 16-hex SHA-256 fingerprint of the 32-byte Ed25519 Base64 public key and confirmation is "approve-key <key_id>".`,
+          `서명 공개 키 등록이 거부되었습니다${detail}. 키 ID가 32바이트 Ed25519 Base64 공개 키의 16자리 SHA-256 지문과 일치하고 확인 문구가 "approve-key <키 ID>"인지 확인하세요.`,
+        ),
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function prefillFromPreview() {
+    if (!advertisedKeyId || !advertisedPublicKey) return;
+    setKeyId(advertisedKeyId);
+    setPublicKeyB64(advertisedPublicKey);
+    setKeyConfirmation(signingKeyConfirmation(advertisedKeyId));
+    setKeyError("");
+    setKeySaved("");
+  }
+
   return <div class="catalog-page">
     <div class="m-head"><div>
       <h1>{tr(locale, "Release Hub & Trust", "Release Hub · 신뢰")}</h1>
       <p class="sub">{tr(
         locale,
-        "Connect to Release Hub, inspect published channel rings, or approve trust for unsigned and offline exports. Signed vendor catalogs are kept current in Release Catalog.",
-        "Release Hub 연결 상태를 관리하고 채널별 릴리스를 확인하거나 미서명·오프라인 내보내기의 신뢰를 승인합니다. 서명된 공급자 카탈로그 동기화는 버전 카탈로그에서 유지합니다.",
+        "Connect to Release Hub, register its Ed25519 signing public key for Azure Direct Update, or approve trust for offline exports.",
+        "Release Hub 연결 상태를 관리하고 Azure 직접 업데이트 검증용 Ed25519 서명 공개 키를 등록하거나 오프라인 내보내기 신뢰를 승인합니다.",
       )}</p>
     </div><span class="badge warn">{tr(locale, "Development only", "개발 전용")}</span></div>
-    <ReleaseConnectionPanel onConnection={(state) => setTrustAvailable(hasCatalogTrustSource(state))} />
-    {trustAvailable !== false && <div class="callout">
+    <ReleaseConnectionPanel
+      onConnection={(state) => {
+        setConnection(state);
+        setTrustAvailable(hasCatalogTrustSource(state));
+      }}
+      onPreview={setPreview}
+    />
+    {trust && <section class="catalog-panel" aria-labelledby="signing-key-trust-title">
+      <h2 id="signing-key-trust-title" class="panel-title">
+        {tr(locale, "Release Hub signing public key (Ed25519)", "Release Hub 서명 공개 키 (Ed25519)")}
+      </h2>
+      <p class="note">{tr(
+        locale,
+        "Azure Direct Update and signed catalog verification require a trusted Ed25519 signing public key. Verify the key ID and Base64 public key out-of-band on the Release Hub Trust page before approving.",
+        "Azure 직접 업데이트와 서명 카탈로그 검증에는 신뢰된 Ed25519 서명 공개 키가 필요합니다. 등록 전에 Release Hub의 신뢰·이력 화면 등 별도 경로에서 키 ID와 Base64 공개 키를 대조하세요.",
+      )}</p>
+      {pinnedPublicKey ? (
+        <div class="banner ok" role="status">
+          <strong>
+            ✓ {tr(
+              locale,
+              `Signing public key pinned (${pinnedKeyId ?? "registered"}) — ready for Azure Direct Update.`,
+              `서명 공개 키 등록 완료 (${pinnedKeyId ?? "등록됨"}) — Azure 직접 업데이트를 실행할 수 있습니다.`,
+            )}
+          </strong>
+        </div>
+      ) : envConfigured ? (
+        <div class="banner ok" role="status">
+          <strong>
+            ✓ {tr(
+              locale,
+              `Signing public key supplied by environment variable FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64${envKeyId ? ` (${envKeyId})` : ""} — ready for Azure Direct Update.`,
+              `환경 변수(FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64${envKeyId ? `, ${envKeyId}` : ""})로 서명 공개 키가 설정되어 있어 Azure 직접 업데이트를 실행할 수 있습니다.`,
+            )}
+          </strong>
+        </div>
+      ) : (
+        <div class="callout">
+          <strong>{tr(locale, "Signing public key not yet configured", "서명 공개 키가 아직 등록되지 않았습니다")}</strong>
+          <p class="note">{tr(
+            locale,
+            "Register the Release Hub Ed25519 signing public key below before running Azure Direct Update, or start fdai-hub with FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64.",
+            "Azure 직접 업데이트를 실행하기 전에 아래에서 Release Hub Ed25519 서명 공개 키를 등록하거나, FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64 환경 변수로 fdai-hub를 실행하세요.",
+          )}</p>
+        </div>
+      )}
+      {(pinnedPublicKey || envPublicKey) && <dl class="catalog-trust">
+        <dt>{tr(locale, "Active signing key ID", "활성 서명 키 ID")}</dt>
+        <dd class="mono">{pinnedKeyId ?? envKeyId ?? tr(locale, "Environment configured", "환경 변수 구성됨")}</dd>
+        <dt>{tr(locale, "Active signing public key (Base64)", "활성 서명 공개 키 (Base64)")}</dt>
+        <dd class="mono wrap-anywhere">{pinnedPublicKey ?? envPublicKey}</dd>
+        <dt>{tr(locale, "Trust source", "신뢰 구성 출처")}</dt>
+        <dd>{pinnedPublicKey
+          ? tr(locale, "Hub persisted trust state", "Hub 저장 신뢰 상태")
+          : tr(locale, "Environment variable (FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64)", "환경 변수 (FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64)")}</dd>
+      </dl>}
+      {advertisedKeyId && advertisedPublicKey && (
+        <div class="callout">
+          <strong>{tr(
+            locale,
+            "Connected Release Hub advertised key (unverified preview)",
+            "연결된 Release Hub 응답 키 (검증 전 미리보기)",
+          )}</strong>
+          <dl class="catalog-trust">
+            <dt>{tr(locale, "Advertised key ID", "응답 키 ID")}</dt>
+            <dd class="mono">{advertisedKeyId}</dd>
+            <dt>{tr(locale, "Advertised public key (Base64)", "응답 공개 키 (Base64)")}</dt>
+            <dd class="mono wrap-anywhere">{advertisedPublicKey}</dd>
+          </dl>
+          <div class="acts stack-xs">
+            <button type="button" class="btn" disabled={busy} onClick={prefillFromPreview}>
+              {tr(locale, "Fill form for review", "검토용으로 입력란 채우기")}
+            </button>
+            {releaseHubTrustUrl && (
+              <a class="btn" href={releaseHubTrustUrl} target="_blank" rel="noreferrer">
+                {tr(locale, "Open Release Hub Trust page ↗", "Release Hub 신뢰 화면 열기 ↗")}
+              </a>
+            )}
+          </div>
+        </div>
+      )}
+      {keySaved && <p class="banner ok" role="status">{keySaved}</p>}
+      {keyError && <p class="banner fail" role="alert">{keyError}</p>}
+      <form onSubmit={(event) => {
+        event.preventDefault();
+        void approveSigningKey();
+      }}>
+        <label>{tr(locale, "Signing key ID", "서명 키 ID")}
+          <input class="input mono" required value={keyId}
+            placeholder="f5628e0ef8b19d29"
+            onInput={(e) => setKeyId(e.currentTarget.value)} /></label>
+        <label>{tr(locale, "Signing public key (Base64)", "서명 공개 키 (Base64)")}
+          <input class="input mono" required value={publicKeyB64}
+            placeholder="jT2wdTLfB1nXCKVoythUVr0vk1hga6iGmS/3sfMX5YU="
+            onInput={(e) => setPublicKeyB64(e.currentTarget.value)} /></label>
+        <label>{tr(locale, "Signing key reason", "서명 키 등록 사유")}
+          <input class="input" required minLength={3} maxLength={500} value={keyReason}
+            placeholder={tr(locale, "Verified on Release Hub Trust page", "Release Hub 신뢰 화면에서 공개 키 대조 완료")}
+            onInput={(e) => setKeyReason(e.currentTarget.value)} /></label>
+        <label>{tr(
+          locale,
+          "Type approve-key <key_id> to confirm",
+          "확인을 위해 approve-key <키 ID> 입력",
+        )}
+          <input class="input mono" required value={keyConfirmation}
+            placeholder={keyId.trim() ? signingKeyConfirmation(keyId) : "approve-key <key_id>"}
+            onInput={(e) => setKeyConfirmation(e.currentTarget.value)} /></label>
+        {isRotatingExistingKey && <p class="note">{tr(
+          locale,
+          `This will replace the currently pinned signing key (${pinnedKeyId}).`,
+          `현재 등록된 서명 키(${pinnedKeyId})를 새 키로 교체합니다.`,
+        )}</p>}
+        <div class="acts stack-xs">
+          <button class="btn primary" disabled={busy} type="submit">
+            {isRotatingExistingKey
+              ? tr(locale, "Rotate signing public key", "서명 공개 키 교체")
+              : tr(locale, "Approve signing public key", "서명 공개 키 승인 및 등록")}
+          </button>
+          {signingKeyReady && (
+            <Link href={deployPath({ mode: "upgrade" })} class="btn">
+              {tr(locale, "Open Azure Direct Update →", "Azure 직접 업데이트 열기 →")}
+            </Link>
+          )}
+        </div>
+      </form>
+    </section>}
+    {trustAvailable === true && <div class="callout">
       <strong>{tr(locale, "Independent approval is required", "독립적인 신뢰 승인이 필요합니다")}</strong>
       <p>{tr(
         locale,
@@ -81,20 +341,15 @@ export function CatalogPage() {
     </div>}
     {trustAvailable === false && <div class="callout">
       <p class="note">{tr(locale,
-        "Trusted catalog import requires an independently configured remote catalog profile. The connection preview does not grant import authority.",
-        "신뢰 검증 후 카탈로그를 가져오려면 원격 카탈로그 프로필을 별도로 구성해야 합니다. 연결 조회 결과는 가져오기 권한을 부여하지 않습니다.")}</p>
+        "Offline or remote catalog import into this Hub's planner requires an independently configured deployment catalog profile. The connection preview does not grant planner import authority.",
+        "이 Hub의 플래너로 원격 카탈로그를 가져오려면 배포 수준의 원격 카탈로그 프로필을 별도로 구성해야 합니다. 연결 조회 결과는 가져오기 권한을 부여하지 않습니다.")}</p>
       <p class="note">{tr(locale,
-        "Updating an existing local Azure ACA/AKS deployment? You do not need a remote trust profile here — go directly to Azure Direct Update.",
-        "이미 설치된 Azure ACA/AKS 환경을 업데이트하려는 경우 이 화면의 원격 신뢰 설정 없이 바로 Azure 직접 업데이트를 사용할 수 있습니다.")}</p>
-      <div class="acts stack-xs">
-        <Link href={deployPath({ mode: "upgrade" })} class="btn primary">
-          {tr(locale, "Open Azure Direct Update →", "Azure 직접 업데이트 열기 →")}
-        </Link>
-      </div>
+        "For Azure ACA/AKS direct updates, register the Release Hub Ed25519 signing public key above, then proceed to Azure Direct Update.",
+        "Azure ACA/AKS 직접 업데이트를 사용하려면 위에서 Release Hub Ed25519 서명 공개 키를 등록한 뒤 Azure 직접 업데이트로 이동하세요.")}</p>
     </div>}
     {error && <p class="banner fail" role="alert">{error}</p>}
     {trustAvailable === true && !trust && !error && <section class="skeleton" role="status" aria-busy="true" aria-label={tr(locale, "Loading catalog trust", "카탈로그 신뢰 설정 불러오는 중")} />}
-    {trust && <>
+    {trustAvailable === true && trust && <>
       {trust.mode === "tuf-catalog-roles" && trust.imported && (
         <div class="banner ok" role="status">
           <strong>

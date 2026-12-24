@@ -991,6 +991,7 @@ export function App() {
   const [error, setError] = useState("");
   const [actionError, setActionError] = useState("");
   const [exportError, setExportError] = useState("");
+  const [publicKeyCopyState, setPublicKeyCopyState] = useState<"idle" | "copied" | "failed">("idle");
   const [loading, setLoading] = useState(true);
   const [quickCreating, setQuickCreating] = useState(false);
   const [pending, setPending] = useState<Pending | null>(null);
@@ -1403,7 +1404,12 @@ export function App() {
       {(route === "/stencils" || route === "/releases") && <a class="rh-legacy-return" href="#/edition">{t("← Release lineage", "← 릴리스 계통")}</a>}
       {route === "/deployment-requests" && <DeploymentRequests catalog={catalog} locale={locale} refreshGeneration={refreshGeneration} />}
       {route === "/customer-installations" && (source.mode === "local" && window.location.protocol === "http:"
-        ? <StorageInstallations locale={locale} /> : <CustomerInstallations locale={locale} />)}
+        ? <StorageInstallations locale={locale} />
+        : <CustomerInstallations
+            locale={locale}
+            authenticated={Boolean(entraStatus?.authenticated)}
+            onSignIn={() => setEntraDialogOpen(true)}
+          />)}
       {!catalog && !error && <p role="status" class="empty">{t("Loading release catalog...", "릴리스 카탈로그 불러오는 중...")}</p>}
       {catalog && <>
         {isInitialCatalog(catalog) && <p class="note" role="status">{t(
@@ -1553,7 +1559,38 @@ export function App() {
           : route === "/trust" ? <>
             <h1>{t("Catalog trust", "서명 신뢰 및 긴급 기능 리콜 (Catalog Trust)")}</h1><p>{t("Verify exact export bytes and every published manifest before Lifecycle planning.", "카탈로그 Export 서명 핀 검증, 유효기간 갱신, 그리고 특정 결함 기능만 정밀 차단하는 Apollo Surgical Recall을 관리합니다.")}</p>
             <section><h2>{t("Development verification boundary", "카탈로그 전자서명 및 Export 핀 정보")}</h2><p>{t("Published Release signatures are verified against the active development key on every read. Drafts are unsigned. Channels and recalls are development metadata, not signed production catalog roles.", "발행된 릴리스는 읽을 때마다 현재 개발용 키로 서명을 검증합니다. 초안에는 서명이 없습니다. 채널과 리콜은 개발용 메타데이터이며 프로덕션용 서명 카탈로그 역할이 아닙니다.")}</p>
-              <dl><dt>{t("Key id", "서명 키 ID")}</dt><dd><code>{catalog.key_id}</code></dd><dt>{t("Revision", "카탈로그 리비전")}</dt><dd>{catalog.revision}</dd><dt>{t("Export expiry", "Export 만료 시각")}</dt><dd>{time(catalog.expires_at)}</dd><dt>{t("Export SHA-256 pin", "Export SHA-256 고정 핀")}</dt><dd><code class="digest">{catalog.export_sha256 || "Refresh to obtain the current pin."}</code></dd></dl>
+              <dl>
+                <dt>{t("Key id", "서명 키 ID")}</dt><dd><code>{catalog.key_id}</code></dd>
+                {catalog.public_key_b64 && <>
+                  <dt>{t("Ed25519 public key (Base64)", "서명 공개 키 (Ed25519 Base64)")}</dt>
+                  <dd>
+                    <code class="digest">{catalog.public_key_b64}</code>{" "}
+                    <button
+                      type="button"
+                      class="chip-btn"
+                      onClick={() => {
+                        if (!navigator.clipboard || !catalog.public_key_b64) {
+                          setPublicKeyCopyState("failed");
+                          return;
+                        }
+                        void navigator.clipboard.writeText(catalog.public_key_b64).then(
+                          () => setPublicKeyCopyState("copied"),
+                          () => setPublicKeyCopyState("failed"),
+                        );
+                      }}
+                    >
+                      {t("Copy public key", "공개 키 복사")}
+                    </button>
+                    {publicKeyCopyState === "copied" && <span>{" "}{t("Copied.", "복사했습니다.")}</span>}
+                    {publicKeyCopyState === "failed" && <span>{" "}{t("Clipboard unavailable. Select and copy manually.", "클립보드를 사용할 수 없습니다. 직접 선택해 복사하세요.")}</span>}
+                  </dd>
+                </>}
+                <dt>{t("Public key API", "공개 키 조회 API")}</dt>
+                <dd><a href="/v1/catalog/public-key" target="_blank" rel="noreferrer"><code>GET /v1/catalog/public-key</code></a></dd>
+                <dt>{t("Revision", "카탈로그 리비전")}</dt><dd>{catalog.revision}</dd>
+                <dt>{t("Export expiry", "Export 만료 시각")}</dt><dd>{time(catalog.expires_at)}</dd>
+                <dt>{t("Export SHA-256 pin", "Export SHA-256 고정 핀")}</dt><dd><code class="digest">{catalog.export_sha256 || "Refresh to obtain the current pin."}</code></dd>
+              </dl>
               <button type="button" class="chip-btn" onClick={() => void downloadCatalogExport()}>
                 {t("Download authenticated JSON export", "인증된 카탈로그 JSON 원본 다운로드")}
               </button>

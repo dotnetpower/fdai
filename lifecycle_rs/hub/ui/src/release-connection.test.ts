@@ -5,6 +5,7 @@ import {
   provisionFromReleaseHub,
   releaseHubConfirmation,
 } from "./routes/release-connection";
+import { signingKeyApprovalPayload, signingKeyConfirmation } from "./routes/catalog";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -105,5 +106,36 @@ describe("Release Hub connection approval", () => {
     "https://example.com?token=value", "https://example.com#fragment", "not a URL",
   ])("does not silently remove unsafe endpoint input: %s", (endpoint) => {
     expect(() => connectionChange(endpoint, 0, "Reviewed source")).toThrow();
+  });
+
+  it("builds signing public key approval and rotation payloads explicitly", () => {
+    expect(signingKeyConfirmation(" f5628e0ef8b19d29 ")).toBe("approve-key f5628e0ef8b19d29");
+    expect(signingKeyApprovalPayload({
+      keyId: " f5628e0ef8b19d29 ",
+      publicKeyB64: " jT2wdTLfB1nXCKVoythUVr0vk1hga6iGmS/3sfMX5YU= ",
+      reason: " Verified on Release Hub Trust page ",
+      confirmation: " approve-key f5628e0ef8b19d29 ",
+    })).toEqual({
+      key_id: "f5628e0ef8b19d29",
+      public_key_b64: "jT2wdTLfB1nXCKVoythUVr0vk1hga6iGmS/3sfMX5YU=",
+      reason: "Verified on Release Hub Trust page",
+      confirmation: "approve-key f5628e0ef8b19d29",
+    });
+
+    expect(signingKeyApprovalPayload({
+      keyId: "1111222233334444",
+      publicKeyB64: "new-public-key-b64",
+      reason: "Scheduled rotation",
+      confirmation: "approve-key 1111222233334444",
+      existingKeyId: "f5628e0ef8b19d29",
+      existingPublicKeyB64: "old-public-key-b64",
+    })).toEqual({
+      key_id: "1111222233334444",
+      public_key_b64: "new-public-key-b64",
+      reason: "Scheduled rotation",
+      confirmation: "approve-key 1111222233334444",
+      replace_existing: true,
+      previous_key_id: "f5628e0ef8b19d29",
+    });
   });
 });

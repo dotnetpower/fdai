@@ -2,7 +2,7 @@ import { useEffect, useState } from "preact/hooks";
 import { authenticatedFetch } from "../../../hub/ui/src/auth";
 
 const endpoint = "/v1/customer-installations/storage";
-type Installation = {
+export type StorageInstallation = {
   installation_id: string;
   customer_principal: string;
   allowed_stencil_ids: string[];
@@ -10,17 +10,17 @@ type Installation = {
   expires_at: string;
   registered_at: string;
 };
-type Readback = {
+export type StorageReadback = {
   schema_version: string;
   source_origin: string;
   storage_backend: string;
   revision: number;
   etag: string;
-  installations: Installation[];
+  installations: StorageInstallation[];
   has_more: boolean;
 };
 
-class StorageReadError extends Error {
+export class StorageReadError extends Error {
   constructor(readonly status: number) {
     super(`Production installation storage: HTTP ${status}.`);
   }
@@ -32,7 +32,7 @@ function record(value: unknown): value is Record<string, unknown> {
 function strings(value: unknown): value is string[] {
   return Array.isArray(value) && value.every(item => typeof item === "string");
 }
-function isInstallation(value: unknown): value is Installation {
+function isInstallation(value: unknown): value is StorageInstallation {
   return record(value) && typeof value.installation_id === "string" && value.installation_id.length > 0
     && typeof value.customer_principal === "string" && value.customer_principal.length > 0
     && strings(value.allowed_stencil_ids) && strings(value.allowed_channels)
@@ -40,7 +40,32 @@ function isInstallation(value: unknown): value is Installation {
     && typeof value.registered_at === "string" && Number.isFinite(Date.parse(value.registered_at));
 }
 
-export async function readStorageInstallations(offset: number): Promise<Readback> {
+function parseReadback(body: unknown, expectedOrigin?: string): StorageReadback {
+  if (!record(body) || body.schema_version !== "fdai.release.installation-storage.v1"
+    || typeof body.source_origin !== "string" || !body.source_origin.startsWith("https://")
+    || (expectedOrigin !== undefined && body.source_origin !== expectedOrigin)
+    || body.storage_backend !== "blob"
+    || !Number.isSafeInteger(body.revision) || typeof body.revision !== "number" || body.revision < 0
+    || typeof body.etag !== "string" || !body.etag || typeof body.has_more !== "boolean"
+    || !Array.isArray(body.installations) || body.installations.length > 20
+    || !body.installations.every(isInstallation)) {
+    throw new Error("Invalid production installation storage response.");
+  }
+  return {
+    schema_version: body.schema_version, source_origin: body.source_origin, storage_backend: body.storage_backend,
+    revision: body.revision, etag: body.etag, installations: body.installations, has_more: body.has_more,
+  };
+}
+
+export async function readDirectStorageInstallations(offset: number): Promise<StorageReadback> {
+  const response = await authenticatedFetch(`${endpoint}?offset=${offset}`, {
+    cache: "no-store", signal: AbortSignal.timeout(35_000),
+  });
+  if (!response.ok) throw new StorageReadError(response.status);
+  return parseReadback(await response.json());
+}
+
+export async function readStorageInstallations(offset: number): Promise<StorageReadback> {
   const session = await authenticatedFetch(`${endpoint}/session`, {
     method: "POST", headers: { "content-type": "application/json" },
     body: "{}", signal: AbortSignal.timeout(10_000),
@@ -55,26 +80,14 @@ export async function readStorageInstallations(offset: number): Promise<Readback
     cache: "no-store", signal: AbortSignal.timeout(35_000),
   });
   if (!response.ok) throw new StorageReadError(response.status);
-  const body: unknown = await response.json();
-  if (!record(body) || body.schema_version !== "fdai.release.installation-storage.v1"
-    || body.source_origin !== "https://hub.msfdai.com" || body.storage_backend !== "blob"
-    || !Number.isSafeInteger(body.revision) || typeof body.revision !== "number" || body.revision < 0
-    || typeof body.etag !== "string" || !body.etag || typeof body.has_more !== "boolean"
-    || !Array.isArray(body.installations) || body.installations.length > 20
-    || !body.installations.every(isInstallation)) {
-    throw new Error("Invalid production installation storage response.");
-  }
-  return {
-    schema_version: body.schema_version, source_origin: body.source_origin, storage_backend: body.storage_backend,
-    revision: body.revision, etag: body.etag, installations: body.installations, has_more: body.has_more,
-  };
+  return parseReadback(await response.json(), "https://hub.msfdai.com");
 }
 
 export function StorageInstallations({ locale }: { locale: "en" | "ko" }) {
   const t = (en: string, ko: string) => locale === "ko" ? ko : en;
   const [offset, setOffset] = useState(0);
   const [revision, setRevision] = useState(0);
-  const [readback, setReadback] = useState<Readback | null>(null);
+  const [readback, setReadback] = useState<StorageReadback | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const [loading, setLoading] = useState(true);
   useEffect(() => {

@@ -13,7 +13,7 @@ export type Event = {
 };
 export type Catalog = {
   revision: number; updated_at: string; expires_at: string; expired: boolean;
-  key_id: string; mode: string; releases: Release[];
+  key_id: string; public_key_b64?: string; mode: string; releases: Release[];
   channels: Record<string, string[]>; events: Event[]; export_sha256?: string;
 };
 
@@ -1090,6 +1090,7 @@ function parseCatalog(value: unknown): Catalog {
     || !date(candidate.expires_at)
     || typeof candidate.expired !== "boolean"
     || typeof candidate.key_id !== "string"
+    || (candidate.public_key_b64 !== undefined && typeof candidate.public_key_b64 !== "string")
     || typeof candidate.mode !== "string"
     || (candidate.export_sha256 !== undefined && typeof candidate.export_sha256 !== "string")
     || !Array.isArray(candidate.releases)
