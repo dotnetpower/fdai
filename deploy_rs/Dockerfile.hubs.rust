@@ -23,15 +23,24 @@ COPY lifecycle_rs/hub/ui ./lifecycle_rs/hub/ui
 RUN npm --prefix /work/lifecycle_rs/release-hub/ui run build \
     && npm --prefix /work/lifecycle_rs/hub/ui run build
 
-FROM ${RUST_BASE_IMAGE} AS rust-builder
+FROM ${RUST_BASE_IMAGE} AS rust-common
 WORKDIR /src
-ENV CC_x86_64_unknown_linux_musl=musl-gcc
+ARG CARGO_PROFILE_RELEASE_LTO=thin
+ARG CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
+ARG CARGO_PROFILE_RELEASE_OPT_LEVEL=3
+ENV CC_x86_64_unknown_linux_musl=musl-gcc \
+    CARGO_PROFILE_RELEASE_LTO=${CARGO_PROFILE_RELEASE_LTO} \
+    CARGO_PROFILE_RELEASE_CODEGEN_UNITS=${CARGO_PROFILE_RELEASE_CODEGEN_UNITS} \
+    CARGO_PROFILE_RELEASE_OPT_LEVEL=${CARGO_PROFILE_RELEASE_OPT_LEVEL}
 RUN apt-get update \
     && apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 binutils musl-tools ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
     && rustup target add x86_64-pc-windows-gnu x86_64-unknown-linux-musl \
     && printf 'nonroot:x:65532:65532:nonroot:/nonexistent:/sbin/nologin\n' > /tmp/passwd \
-    && printf 'nonroot:x:65532:\n' > /tmp/group
+    && printf 'nonroot:x:65532:\n' > /tmp/group \
+    && install -d /out-state /out-tmp \
+    && chmod 0755 /out-state \
+    && chmod 1777 /out-tmp
 COPY Cargo.toml Cargo.lock deny.toml ./
 COPY crates ./crates
 COPY config ./config
@@ -50,6 +59,18 @@ COPY scripts/deployment/azure/update-console-azure.sh ./scripts/deployment/azure
 COPY scripts/deployment/azure/lib ./scripts/deployment/azure/lib
 COPY deploy_rs/k8s-postgres-statefulset.yaml deploy_rs/k8s-core-deployment.yaml deploy_rs/k8s-operator-deployment.yaml deploy_rs/k8s-console-v1-deployment.yaml ./deploy_rs/
 COPY migrations ./migrations
+
+FROM rust-common AS agent-builder
+RUN --mount=type=cache,id=fdai-cargo-registry,target=/usr/local/cargo/registry \
+    --mount=type=cache,id=fdai-cargo-git,target=/usr/local/cargo/git \
+    --mount=type=cache,id=fdai-hubs-target-static,target=/src/target,sharing=locked \
+    cargo build --release --locked --target x86_64-unknown-linux-musl \
+      -p fdai-agent --bin fdai-agent \
+    && install -d /out \
+    && cp /src/target/x86_64-unknown-linux-musl/release/fdai-agent /out/fdai-agent \
+    && if readelf -l /out/fdai-agent | grep -q INTERP; then echo "ERROR: /out/fdai-agent is dynamically linked" >&2; exit 1; fi
+
+FROM rust-common AS hub-builder
 COPY --from=ui-builder /work/lifecycle_rs/hub/ui/dist ./lifecycle_rs/hub/ui/dist
 ARG FDAI_HUB_BUILD_VERSION=""
 ARG FDAI_BUILD_SHA=""
@@ -59,11 +80,26 @@ ENV FDAI_HUB_BUILD_VERSION=${FDAI_HUB_BUILD_VERSION} \
     FDAI_BUILD_TIME=${FDAI_BUILD_TIME}
 RUN --mount=type=cache,id=fdai-cargo-registry,target=/usr/local/cargo/registry \
     --mount=type=cache,id=fdai-cargo-git,target=/usr/local/cargo/git \
-    --mount=type=cache,id=fdai-hubs-target-static,target=/src/target \
+    --mount=type=cache,id=fdai-hubs-target-static,target=/src/target,sharing=locked \
+    cargo build --release --locked --target x86_64-unknown-linux-musl \
+      -p fdai-hub --bin fdai-hub \
+    && install -d /out \
+    && cp /src/target/x86_64-unknown-linux-musl/release/fdai-hub /out/fdai-hub \
+    && if readelf -l /out/fdai-hub | grep -q INTERP; then echo "ERROR: /out/fdai-hub is dynamically linked" >&2; exit 1; fi
+
+FROM rust-common AS release-hub-builder
+COPY --from=ui-builder /work/lifecycle_rs/hub/ui/dist ./lifecycle_rs/hub/ui/dist
+ARG FDAI_HUB_BUILD_VERSION=""
+ARG FDAI_BUILD_SHA=""
+ARG FDAI_BUILD_TIME=""
+ENV FDAI_HUB_BUILD_VERSION=${FDAI_HUB_BUILD_VERSION} \
+    FDAI_BUILD_SHA=${FDAI_BUILD_SHA} \
+    FDAI_BUILD_TIME=${FDAI_BUILD_TIME}
+RUN --mount=type=cache,id=fdai-cargo-registry,target=/usr/local/cargo/registry \
+    --mount=type=cache,id=fdai-cargo-git,target=/usr/local/cargo/git \
+    --mount=type=cache,id=fdai-hubs-target-static,target=/src/target,sharing=locked \
     cargo build --release --locked --target x86_64-unknown-linux-musl \
       -p fdai-release-hub --bin fdai-release-hub \
-      -p fdai-hub --bin fdai-hub \
-      -p fdai-agent --bin fdai-agent \
     && cargo build --release --locked \
       -p fdai-hub --bin fdai-hub \
       -p fdai-release-hub --bin fdai-release-hub \
@@ -76,15 +112,10 @@ RUN --mount=type=cache,id=fdai-cargo-registry,target=/usr/local/cargo/registry \
          -p fdai-deployment-cli --bin fdaictl \
          -p fdai-log --bin fdai-log \
          -p fdai-log-win --bin fdai-log-win \
-    && install -d /out /out-downloads /out-state /out-tmp \
-    && chmod 0755 /out-downloads /out-state \
-    && chmod 1777 /out-tmp \
+    && install -d /out /out-downloads \
+    && chmod 0755 /out-downloads \
     && cp /src/target/x86_64-unknown-linux-musl/release/fdai-release-hub /out/fdai-release-hub \
-    && cp /src/target/x86_64-unknown-linux-musl/release/fdai-hub /out/fdai-hub \
-    && cp /src/target/x86_64-unknown-linux-musl/release/fdai-agent /out/fdai-agent \
-    && for bin in /out/fdai-release-hub /out/fdai-hub /out/fdai-agent; do \
-         if readelf -l "$bin" | grep -q INTERP; then echo "ERROR: $bin is dynamically linked" >&2; exit 1; fi; \
-       done \
+    && if readelf -l /out/fdai-release-hub | grep -q INTERP; then echo "ERROR: /out/fdai-release-hub is dynamically linked" >&2; exit 1; fi \
     && arch="$(uname -m)" \
     && case "$arch" in x86_64|amd64) arch=x86_64 ;; aarch64|arm64) arch=aarch64 ;; *) echo "Unsupported arch: $arch" >&2; exit 1 ;; esac \
     && cp /src/target/release/fdai-hub "/out-downloads/fdai-hub-linux-${arch}" \
@@ -107,14 +138,14 @@ RUN --mount=type=cache,id=fdai-cargo-registry,target=/usr/local/cargo/registry \
 
 FROM scratch AS release-hub
 WORKDIR /app
-COPY --from=rust-builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-COPY --from=rust-builder /tmp/passwd /etc/passwd
-COPY --from=rust-builder /tmp/group /etc/group
-COPY --from=rust-builder --chown=65532:65532 /out-state /state
-COPY --from=rust-builder --chown=65532:65532 /out-tmp /tmp
+COPY --from=release-hub-builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY --from=release-hub-builder /tmp/passwd /etc/passwd
+COPY --from=release-hub-builder /tmp/group /etc/group
+COPY --from=release-hub-builder --chown=65532:65532 /out-state /state
+COPY --from=release-hub-builder --chown=65532:65532 /out-tmp /tmp
 COPY --from=ui-builder /work/lifecycle_rs/release-hub/ui/dist /app/ui
-COPY --from=rust-builder /out-downloads /app/downloads
-COPY --from=rust-builder /out/fdai-release-hub /usr/local/bin/fdai-release-hub
+COPY --from=release-hub-builder /out-downloads /app/downloads
+COPY --from=release-hub-builder /out/fdai-release-hub /usr/local/bin/fdai-release-hub
 ENV FDAI_RELEASE_HUB_HOST=0.0.0.0 \
     FDAI_RELEASE_HUB_PORT=8080 \
     FDAI_RELEASE_HUB_STATIC_DIR=/app/ui \
@@ -127,13 +158,13 @@ ENTRYPOINT ["/usr/local/bin/fdai-release-hub"]
 
 FROM scratch AS lifecycle-hub
 WORKDIR /app
-COPY --from=rust-builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-COPY --from=rust-builder /tmp/passwd /etc/passwd
-COPY --from=rust-builder /tmp/group /etc/group
-COPY --from=rust-builder --chown=65532:65532 /out-state /state
-COPY --from=rust-builder --chown=65532:65532 /out-tmp /tmp
+COPY --from=hub-builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY --from=hub-builder /tmp/passwd /etc/passwd
+COPY --from=hub-builder /tmp/group /etc/group
+COPY --from=hub-builder --chown=65532:65532 /out-state /state
+COPY --from=hub-builder --chown=65532:65532 /out-tmp /tmp
 COPY --from=ui-builder /work/lifecycle_rs/hub/ui/dist /app/ui
-COPY --from=rust-builder /out/fdai-hub /usr/local/bin/fdai-hub
+COPY --from=hub-builder /out/fdai-hub /usr/local/bin/fdai-hub
 ENV FDAI_LIFECYCLE_HUB_HOST=0.0.0.0 \
     FDAI_LIFECYCLE_HUB_PORT=8080 \
     FDAI_LIFECYCLE_HUB_STATIC_DIR=/app/ui \
@@ -145,12 +176,12 @@ ENTRYPOINT ["/usr/local/bin/fdai-hub"]
 
 FROM scratch AS lifecycle-agent
 WORKDIR /app
-COPY --from=rust-builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-COPY --from=rust-builder /tmp/passwd /etc/passwd
-COPY --from=rust-builder /tmp/group /etc/group
-COPY --from=rust-builder --chown=65532:65532 /out-state /state
-COPY --from=rust-builder --chown=65532:65532 /out-tmp /tmp
-COPY --from=rust-builder /out/fdai-agent /usr/local/bin/fdai-agent
+COPY --from=agent-builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY --from=agent-builder /tmp/passwd /etc/passwd
+COPY --from=agent-builder /tmp/group /etc/group
+COPY --from=agent-builder --chown=65532:65532 /out-state /state
+COPY --from=agent-builder --chown=65532:65532 /out-tmp /tmp
+COPY --from=agent-builder /out/fdai-agent /usr/local/bin/fdai-agent
 ENV FDAI_AGENT_KEY_FILE=/state/agent-ed25519.pkcs8 \
     FDAI_AGENT_JOURNAL_FILE=/state/agent-journal.json
 USER 65532:65532

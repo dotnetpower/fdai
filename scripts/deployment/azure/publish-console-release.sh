@@ -402,12 +402,32 @@ MIG_DOCKER_EOF
     # (manifest component `lifecycle-agent`) instead of guessing a mutable tag.
     agent_tag="${ACR_LOGIN}/fdai-lifecycle-agent:${IMAGE_TAG}"
     echo "[publish-console-release] Building fdai-lifecycle-agent (Dockerfile.hubs.rust target lifecycle-agent)..."
-    docker build -f "$ROOT/deploy_rs/Dockerfile.hubs.rust" \
-      --target lifecycle-agent \
-      --build-arg "FDAI_BUILD_SHA=${SOURCE_COMMIT}" \
-      --label "org.opencontainers.image.revision=${SOURCE_COMMIT}" \
-      --label "org.opencontainers.image.version=${VERSION}" \
-      -t "$agent_tag" "$ROOT"
+    agent_build_args=(
+      -f "$ROOT/deploy_rs/Dockerfile.hubs.rust"
+      --target lifecycle-agent
+      --build-arg "FDAI_BUILD_SHA=${SOURCE_COMMIT}"
+      --build-arg "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=${release_codegen_units}"
+      --label "org.opencontainers.image.revision=${SOURCE_COMMIT}"
+      --label "org.opencontainers.image.version=${VERSION}"
+    )
+    if [[ -n "$BUILDX_CACHE_REF" ]]; then
+      agent_cache_ref="${BUILDX_CACHE_REF}-lifecycle-agent"
+      docker buildx build "${agent_build_args[@]}" \
+        --cache-from "type=registry,ref=${agent_cache_ref}" \
+        --cache-to "type=registry,ref=${agent_cache_ref},mode=max,image-manifest=true,oci-mediatypes=true" \
+        --load \
+        -t "$agent_tag" "$ROOT"
+    elif [[ -n "$BUILDX_CACHE_SCOPE" ]]; then
+      agent_cache_scope="${BUILDX_CACHE_SCOPE}-lifecycle-agent"
+      docker buildx build "${agent_build_args[@]}" \
+        --cache-from "type=gha,scope=${agent_cache_scope}" \
+        --cache-to "type=gha,mode=max,scope=${agent_cache_scope}" \
+        --load \
+        -t "$agent_tag" "$ROOT"
+    else
+      docker build "${agent_build_args[@]}" \
+        -t "$agent_tag" "$ROOT"
+    fi
     if [[ "$TRIVY_SCAN" -eq 1 ]]; then
       trivy image --exit-code 1 --severity MEDIUM,HIGH,CRITICAL --ignore-unfixed --skip-version-check \
         "${trivy_db_args[@]}" --ignorefile "$ROOT/.trivyignore.yaml" "$agent_tag"

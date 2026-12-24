@@ -616,8 +616,8 @@ _ledger_b64="$(grep -oE 'printf %s [A-Za-z0-9+/=]+ \| base64 -d' "$STATE_DIR/las
 printf %s "$_ledger_b64" | base64 -d | grep -q "fdai_schema_migrations"
 printf %s "$_ledger_b64" | base64 -d | grep -q "public_tables="
 
-# --- Test 18: publish-console-release.sh --buildx-cache-ref uses registry cache and exports once ---
-echo "[test] 18. publish-console-release.sh --buildx-cache-ref reads 3x and exports cache once"
+# --- Test 18: publish-console-release.sh --buildx-cache-ref uses registry cache and exports once per stack ---
+echo "[test] 18. publish-console-release.sh --buildx-cache-ref reads 3x/exports 1x for console stack + 1x for lifecycle-agent"
 cat > "$MOCK_BIN/docker" <<'MOCK_DOCKER'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -635,9 +635,14 @@ MOCK_PUBLISH_DIGEST="$DG_CORE" MOCK_PUBLISH_VERSION="1.12.0" \
 buildx_calls="$(grep -c '^DOCKER: buildx build ' "$MOCK_LOG")"
 cache_from_calls="$(grep -c ' --cache-from type=registry,ref=ghcr.io/dotnetpower/fdai/buildcache:release-console-stack ' "$MOCK_LOG")"
 cache_to_calls="$(grep -c ' --cache-to type=registry,ref=ghcr.io/dotnetpower/fdai/buildcache:release-console-stack,mode=max,image-manifest=true,oci-mediatypes=true ' "$MOCK_LOG")"
-[[ "$buildx_calls" -eq 3 ]] || { echo "FAIL: expected 3 docker buildx build calls, got $buildx_calls" >&2; exit 1; }
-[[ "$cache_from_calls" -eq 3 ]] || { echo "FAIL: expected 3 registry --cache-from calls, got $cache_from_calls" >&2; exit 1; }
-[[ "$cache_to_calls" -eq 1 ]] || { echo "FAIL: expected exactly 1 registry --cache-to export, got $cache_to_calls" >&2; exit 1; }
+agent_cache_from_calls="$(grep -c ' --cache-from type=registry,ref=ghcr.io/dotnetpower/fdai/buildcache:release-console-stack-lifecycle-agent ' "$MOCK_LOG")"
+agent_cache_to_calls="$(grep -c ' --cache-to type=registry,ref=ghcr.io/dotnetpower/fdai/buildcache:release-console-stack-lifecycle-agent,mode=max,image-manifest=true,oci-mediatypes=true ' "$MOCK_LOG")"
+[[ "$buildx_calls" -eq 4 ]] || { echo "FAIL: expected 4 docker buildx build calls (3 console + 1 lifecycle-agent), got $buildx_calls" >&2; exit 1; }
+[[ "$cache_from_calls" -eq 3 ]] || { echo "FAIL: expected 3 console registry --cache-from calls, got $cache_from_calls" >&2; exit 1; }
+[[ "$cache_to_calls" -eq 1 ]] || { echo "FAIL: expected exactly 1 console registry --cache-to export, got $cache_to_calls" >&2; exit 1; }
+[[ "$agent_cache_from_calls" -eq 1 ]] || { echo "FAIL: expected 1 lifecycle-agent registry --cache-from call, got $agent_cache_from_calls" >&2; exit 1; }
+[[ "$agent_cache_to_calls" -eq 1 ]] || { echo "FAIL: expected 1 lifecycle-agent registry --cache-to export, got $agent_cache_to_calls" >&2; exit 1; }
+grep -q -- '--target lifecycle-agent .*CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16' "$MOCK_LOG" || { echo "FAIL: lifecycle-agent buildx call missing CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16" >&2; exit 1; }
 
 # --- Test 19: ACA async revision readiness lag waits and succeeds without spurious rollback ---
 echo "[test] 19. ACA readback polls while latestReadyRevisionName catches up to latestRevisionName"
