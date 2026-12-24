@@ -2306,9 +2306,10 @@ variable "app_vnet_aks_address_space" {
 # -----------------------------------------------------------------------
 
 variable "enable_mandatory_35_monitoring" {
-  description = "Provision FDAI's mandatory Azure security monitoring baseline (Activity Log alerts, Scheduled Query Rules v2, optional EX-06 runbook/Defender/Policy). Requires enable_monitoring = true."
+  description = "Provision FDAI's mandatory Azure security monitoring baseline (35 core and 15 extended controls: Activity Log alerts, Scheduled Query Rules v2, optional EX-06 runbook/Defender/Policy) and run it in Core. Requires enable_monitoring = true. Off by default because the alert rules are billable and count against the subscription's alert quota; the mandatory_35_monitoring_readiness_warnings output reports when it is off."
   type        = bool
   default     = false
+  nullable    = false
 }
 
 variable "teams_webhook_url" {

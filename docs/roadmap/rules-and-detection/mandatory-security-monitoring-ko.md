@@ -1,8 +1,8 @@
 ---
 title: 필수 보안 관제 기준
 translation_of: mandatory-security-monitoring.md
-translation_source_sha: 761ec3d764b5ce59a30f995f422c1a059fe9bf58
-translation_revised: 2026-12-24
+translation_source_sha: e7c39581ef92033dacabe75ecb085dd40b4d884a
+translation_revised: 2026-12-25
 ---
 # 필수 보안 관제 기준
 
@@ -240,7 +240,9 @@ Azure Monitor Metrics. Activity Log 요청 본문은 KQL 단계에서 허용된 
   Analytics 조회 대상에 모든 고객 워크스페이스를 추가합니다([다중 워크스페이스 커버리지](#다중-워크스페이스-커버리지) 참고).
   `FDAI_MANDATORY_SCHEDULER_ENABLED`의 기본값은 `false`이므로 활성화해야 레인이 실행됩니다. 콘솔
   배포 스크립트는 관제와 스케줄러를 켜며, `--no-mandatory-monitoring` 또는 `FDAI_MANDATORY_MONITORING=0`으로
-  끌 수 있습니다.
+  끌 수 있습니다. 업데이트 스크립트는 이 설정을 표시만 하며, `--enable-mandatory-monitoring`을 지정할 때만
+  바꿉니다. [배포 방식별 기본값](../../user-guide/azure-console-deployment-ko.md#배포-방식별-시작-재시작-및-필수-보안-관제)을
+  참고하세요.
 - **장애 격리:** 한 데이터 원본이 실패해도 다른 원본은 계속 수집합니다. 오류는 원본별로 기록되고 해당
   입력은 비어 있으므로 엔진은 관련 통제를 `compliant`가 아닌 `unobserved` 또는 `abstained`로
   보고합니다. 구독 목록이나 워크스페이스가 없으면 레인에 `needs_configuration`을 기록합니다.
