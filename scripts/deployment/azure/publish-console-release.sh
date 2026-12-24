@@ -497,7 +497,7 @@ if [[ "$SKIP_BUILD" -eq 0 ]]; then
       source "$ROOT/scripts/deployment/azure/lib/az-common.sh"
       fdai_ledger_migrator_script > "$mig_work/run-migrations.sh"
       chmod 0755 "$mig_work/run-migrations.sh"
-      mig_content_hash="$(cat "$mig_work/migrations.sql" "$mig_work/run-migrations.sh" | sha256sum | cut -c1-12)"
+      mig_content_hash="$({ printf 'apk-upgrade-v1\n'; cat "$mig_work/migrations.sql" "$mig_work/run-migrations.sh"; } | sha256sum | cut -c1-12)"
       mig_cache_tag="mig-${mig_content_hash}"
       mig_tag="${ACR_LOGIN}/fdai-pg-migrator:${IMAGE_TAG}"
       mig_cache_full_tag="${ACR_LOGIN}/fdai-pg-migrator:${mig_cache_tag}"
