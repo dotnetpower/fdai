@@ -522,7 +522,7 @@ if [[ "$SKIP_BUILD" -eq 0 ]]; then
       if [[ "$mig_reused" -eq 0 ]]; then
         cat > "$mig_work/Dockerfile" <<MIG_DOCKER_EOF
 FROM ${migrator_base_image}
-RUN apk add --no-cache postgresql16-client
+RUN apk upgrade --no-cache && apk add --no-cache postgresql16-client
 COPY migrations.sql /tmp/fdai-migrations.sql
 COPY run-migrations.sh /usr/local/bin/fdai-run-migrations.sh
 ENTRYPOINT ["/usr/local/bin/fdai-run-migrations.sh"]

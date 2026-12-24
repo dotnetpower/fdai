@@ -1253,4 +1253,6 @@ if FDAI_RELEASE_LTO=bogus bash "$SCRIPTS_DIR/publish-console-release.sh" --print
   exit 1
 fi
 
+grep -q 'RUN apk upgrade --no-cache && apk add --no-cache postgresql16-client' "$SCRIPTS_DIR/publish-console-release.sh" \
+  || { echo "FAIL: fdai-pg-migrator Dockerfile must run apk upgrade --no-cache before installing postgresql16-client" >&2; exit 1; }
 echo "[test] PASS: all 43 synthetic update-console-azure and publish-console-release checks passed."
