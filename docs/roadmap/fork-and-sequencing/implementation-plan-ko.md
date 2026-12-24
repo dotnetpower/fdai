@@ -44,7 +44,7 @@ translation_revised: 2026-12-24
 | R2 | 채택되지 않음 | `ConversationCoordinator`는 명시적 `SystemConsoleTool` 레지스트리를 받습니다. ActionType은 write-tool 자동 projection이 아니라 discovery 근거를 제공합니다. [Operator Console](../interfaces/operator-console-ko.md)이 표면을 소유합니다. |
 | R3 | 채택되지 않음 | `LlmBindings`는 역할별 프로토콜과 어댑터를 집계합니다. [Prompt Composition](../decisioning/prompt-composition-ko.md)이 현재 조립을 소유합니다. |
 | R4 | 이 기록 밖에서 부분 구현 | `ScratchProjection`과 Assurance Twin consumer가 존재합니다. Deployment Preflight는 `FeasibilityProbe`와 `PreflightAnalyzer`를 유지합니다. |
-| R6 | 채택되지 않음 | `operator_memory`는 독립적인 append-and-supersede 저장소로 유지됩니다. [Prompt Composition](../decisioning/prompt-composition-ko.md#operator-memory-pipeline)이 현재 계약을 소유합니다. |
+| R6 | 채택되지 않음 | `operator_memory`는 독립적인 append-and-supersede 저장소로 유지됩니다. [Prompt Composition](../decisioning/prompt-composition-ko.md#operator-기억-파이프라인)이 현재 계약을 소유합니다. |
 | R7 | 채택되지 않음 | `ExecutionPath`는 `pr_manual`, `pr_native`, `direct_api` 및 `tool_call`을 유지하며 `require_manual_merge` 필드는 없습니다. [실행 모델](../decisioning/execution-model-ko.md)이 authority를 소유합니다. |
 
 ## 과거 standard set 식별자

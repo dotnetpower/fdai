@@ -54,7 +54,7 @@ are not operational candidates. Current inventory alone cannot recover a vanishe
 complete distinct-UID replacement history.
 
 Reusable quantity conversion and ordinary Pod CPU/memory accounting are defined in the
-[connector preflight boundary](aks-outbound-connector.md#capacity-and-storage-preflight).
+[connector preflight boundary](aks-outbound-connector-deployment-proposals.md#capacity-and-storage-preflight).
 These pure helpers consume complete Pod records; existing normalized diagnostic quantity text
 is unchanged. Arithmetic alone proves neither source completeness nor schedulability. Explicit signed preflight now collects complete Node/Pod lists and exact PVC/PV binding separately; it neither expands diagnostic normalization nor proves placement, mount/write effects or source promotion.
 The focused test harness fixes the concrete resource-preflight class before any temporary read-probe substitution, so suite order cannot alter the exact namespace UID boundary or diagnostic evidence.
@@ -66,7 +66,7 @@ Direct collection remains the default; Event history and protected private-clust
 the connector remain open in its implementation ledger.
 
 Subscription discovery also preserves an explicit boolean private-cluster fact independently of
-credential availability. It creates a Core-owned [observer deployment proposal](aks-outbound-connector.md#implemented-proposal-boundary), not a new source binding or approval.
+credential availability. It creates a Core-owned [observer deployment proposal](aks-outbound-connector-deployment-proposals.md#implemented-proposal-boundary), not a new source binding or approval.
 Missing preflight evidence remains unknown; repeated discovery is deduplicated and cannot install
 an observer, increase diagnostic coverage, or turn an unreachable API into a private-mode finding.
 When configured, the proposal path now reads signed, target-scoped preflight receipts and rechecks

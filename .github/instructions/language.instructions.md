@@ -60,7 +60,7 @@ structured bilingual delivery; none of them forbids Korean anywhere:
 
 | Surface | Recommended mechanism |
 |---------|-----------------------|
-| **Developer docs** (root `README.md`, `docs/**/*.md`) | `foo.md` + `foo-ko.md` sibling pairs, kept in sync by `check-translations.sh` (see [-ko.md](#user-facing-doc-translations-ko)). |
+| **Developer docs** (root `README.md`, `docs/**/*.md`) | `foo.md` + `foo-ko.md` sibling pairs, kept in sync by `check-translations.sh` (see [-ko.md](#user-facing-doc-translations--komd)). |
 | **Product surfaces** (console, CLI, ChatOps, notifications, site) | English-source message catalogs + `ko` overlay with English fallback, parity-gated by `check-catalog-parity.sh` (see [Product i18n](#product-i18n-l2)). Inline Korean is also fine. |
 | **Bragi narrator** | Renders in the operator's locale; inline Korean is fine. |
 

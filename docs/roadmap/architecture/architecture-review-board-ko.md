@@ -28,7 +28,7 @@ FDAI는 권한이 없는 Console과 GitOps/ChatOps 전달 경로를 사용하는
 T2 근거 기반 추론으로 보냅니다. 모든 변경은 risk-gate를 통과하고 중지, 롤백, 영향, 감사,
 독립적인 효과 검증 계약을 갖추며 shadow mode에서 시작합니다.
 
-FDAI는 이를 **[Outcome-Driven Token Economics](llm-strategy-ko.md#비용-컨트롤cost-controls)**라고
+FDAI는 이를 **[Outcome-Driven Token Economics](llm-strategy-ko.md#비용-컨트롤비용-통제-수단)**라고
 부릅니다. 온톨로지 기반 T0/T1 경로를 기본으로 사용하고, 남은 모호성이나 위험에만 원문
 검색, 더 강한 모델, 검증, 사람 승인을 사용하여 모델 호출, 토큰, 지연 시간, 비용은
 최소화하고 검증된 운영 가치는 최대화합니다. 정확도와 안전성은 비용보다 우선하는 제약입니다.

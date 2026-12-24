@@ -1,7 +1,7 @@
 ---
 title: 진화하는 시스템 프롬프트
 translation_of: prompt-composition.md
-translation_source_sha: 19a217560cce0962f7944f1b138377071fec3403
+translation_source_sha: ec41b970c025e39f2d59b773f1a5933400a12dc3
 translation_revised: 2026-11-30
 ---
 
@@ -11,7 +11,7 @@ T2 계층과 quality 게이트는 하드코딩된 단일 문자열이 아니라 
 catalog-as-code 프롬프트**를 소비합니다. 이 문서는 설계의 원본입니다. 레이어가 어떻게
 조립되고, 각 아티팩트가 어디에 살며, 조립 루트가 어떤 경계를 배선하고, 모델이
 우리가 보낸 것을 실제로 읽었는지 어떻게 측정하는지를 다룹니다.
-[llm-strategy-ko.md](../architecture/llm-strategy-ko.md#t2---reasoning-tier-quality-gate-required)의
+[llm-strategy-ko.md](../architecture/llm-strategy-ko.md#t2---추론-티어-quality-게이트-필수)의
 LLM 계약과
 [architecture.instructions.md](../../../.github/instructions/architecture.instructions.md)의
 trust 라우팅을 확장합니다.
@@ -49,7 +49,7 @@ no-T2 요청 프로필은 기존 비적응형 경로를 유지합니다. 모든 
 스키마를 요청에 첨부한 뒤 반환된 JSON을 애플리케이션에서 검증합니다. 근거 검증과 별도의 운영
 T2 다중 공급자 품질 검사는 완화하지 않습니다.
 
-[Core mini 지연 시간 라우터](../interfaces/narrator-routing-and-latency-ko.md#core-소유-mini-후보-선택)는
+[Core mini 지연 시간 라우터](../interfaces/narrator-routing-and-latency-ko.md#core-소유-경량nano--mini-후보-선택)는
 지연 실행 단계를 포함해 턴마다 작성/검토 모델 쌍을 한 번만 고정합니다. 명시적으로 활성화한 탐색에는
 합성 `OK` 요청만 넣고, 이 프롬프트 팩이나 운영자 내용은 넣지 않습니다. 라우팅은 선택적 T2 보강이나
 판정자/비평자 연결을 바꾸지 않습니다. 구현 및 검증 상태는 해당 라우팅 문서에서 관리합니다.
@@ -240,12 +240,12 @@ rollback 대상으로 유지합니다. 별도의 이중 언어 적응형 집합�
   선언하는 이유는 base를 짧고 캐시 친화적으로 유지하기 위함입니다.
 - **도메인 맥락 (RAG)** - 이벤트별로 선택된 룰 발췌와 과거 인시던트 참조.
   프롬프트 옆에 영구 저장하지 않고, 감사에는 인용된 id와 vector-hit 점수만 기록.
-- **Web Snippets** - [웹 검색 정책](#web-search-policy) 하에서만 가져옵니다.
+- **Web Snippets** - [웹 검색 정책](#웹-검색-정책) 하에서만 가져옵니다.
   `<web_snippet trusted="false" url="..." hash="...">...</web_snippet>`로 wrap.
 - **Operator Memory** - 운영자 피드백(HIL 거부, 재정의 사유,
   ChatOps 선호 설정, PR 리뷰)에서 나온 범위 제한, HIL-승인된 노트.
   Resource Group 및 Resource 읽기는 독립적으로 실행한 뒤 안정적인 Resource Group 우선 순서로
-  병합합니다. 절대 global 아님. [Operator 기억 파이프라인](#operator-memory-pipeline) 참조.
+  병합합니다. 절대 global 아님. [Operator 기억 파이프라인](#operator-기억-파이프라인) 참조.
 - **토론 대화 기록** - 이전 역할들의 출력이 다음 역할에게 읽기 전용 컨텍스트로 전달.
 
 ## 저장
@@ -471,7 +471,7 @@ Judge     -- decision in {accept, revise_and_retry (<=1), escalate_hil}
 이벤트당 하드 리밋: `debate.max_rounds <= 2`, `debate.max_wall_seconds`,
 `debate.max_cost_usd`. 초과 시 HIL로 abort. 비평자는 제안자와 다른 발행기
 모델이어야 합니다 (mixed-model distinctness 규칙 확장,
-[llm-strategy-ko.md](../architecture/llm-strategy-ko.md#t2---reasoning-tier-quality-gate-required)).
+[llm-strategy-ko.md](../architecture/llm-strategy-ko.md#t2---추론-티어-quality-게이트-필수)).
 Judge는 더 작고 저렴한 모델이어도 됩니다.
 
 비평자의 역할은 "다른 의견"이 아니라, 7개 안전조건(stop-condition, 롤백, blast-radius,

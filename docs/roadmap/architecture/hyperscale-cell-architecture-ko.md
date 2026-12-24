@@ -1,7 +1,7 @@
 ---
 title: 초대규모 셀 아키텍처 (B안)
 translation_of: hyperscale-cell-architecture.md
-translation_source_sha: a95104dd30b69c5b7bacc07bea620ce7652f2d56
+translation_source_sha: ce4654a24697456804322c5e3e9fe797f07a7fb3
 translation_revised: 2026-08-20
 ---
 # 초대규모 셀 아키텍처 (B안)
@@ -23,7 +23,7 @@ deterministic-first 제어 루프는 그대로 두고, **셀 기반 스트리밍
 > **구현 초점:** Azure 가 유일한 구현 타깃이다. 설계는
 > [csp-neutrality-ko.md](csp-neutrality-ko.md) 의 8개 wire-level 계약 뒤에
 > 머무르므로 여기 어떤 것도 `core/` 를 포크하지 않는다
-> ([구현 Focus](../../../.github/copilot-instructions.md#implementation-focus-must)).
+> ([FDAI 핵심 원칙](../../../.github/copilot-instructions.md#fdai-core-principles-must)).
 
 > **런타임:** Container Apps 가 기본 런타임이다(최소비용 day-zero 와 `standard`
 > 초대규모 프로파일). **AKS 는 연기**된다 - `sovereign` 프로파일(self-host
@@ -53,7 +53,7 @@ deterministic-first 제어 루프는 그대로 두고, **셀 기반 스트리밍
 |------|------|------|------|
 | 셀 토폴로지와 결정론적 라우팅 | not-started | [Phase 4 확장 계획](../phases/phase-4-scale-ko.md#확장성과-성능); 현재 소스에는 `CellRouter`, 셀 토폴로지 매니페스트 또는 셀별 인프라 모듈이 없습니다. | 최소 비용 배포는 하나의 논리적 셀로 유지됩니다. 측정된 초대규모 트리거를 넘는 것이 이 토폴로지 구현의 선행 조건입니다. |
 | CQRS 감사 원장과 비동기 인덱스 평면 | not-started | [감사 원장 CQRS](#감사-원장-cqrs-쓰기-평면--인덱스-평면); 현재 감사 영속성은 `services/core-control-plane/src/fdai/delivery/persistence/postgres.py`에 있습니다. | 현재 경로는 PostgreSQL 감사 계약을 유지합니다. `AuditLedger`, `AuditQueryStore`, 파티션 감사 토픽, Merkle 앵커 또는 감사 인덱서 구현은 아직 없습니다. |
-| ADX 텔레메트리 계층화와 셀 범위 성능 저하 | not-started | [초대규모 인덱싱과 조회](#초대규모-인덱싱과-조회); [Phase 4 확장 계획](../phases/phase-4-scale-ko.md#런타임-스케일아웃-aks---연기됨) | 기존 텔레메트리 프로바이더 연결부와 시스템 수준 성능 저하는 선행 기반일 뿐, B안의 ADX, 셀별 또는 소버린 런타임 구현 근거는 아닙니다. |
+| ADX 텔레메트리 계층화와 셀 범위 성능 저하 | not-started | [초대규모 인덱싱과 조회](#대규모-인덱싱과-조회); [Phase 4 확장 계획](../phases/phase-4-scale-ko.md#런타임-확장-aks---연기) | 기존 텔레메트리 프로바이더 연결부와 시스템 수준 성능 저하는 선행 기반일 뿐, B안의 ADX, 셀별 또는 소버린 런타임 구현 근거는 아닙니다. |
 | 정책 fan-in과 배포 프로파일 | not-started | [Fan-in 설계](#fan-in-코드가-아니라-정책-기반); [배포 프로파일](#배포-프로파일-standard-vs-sovereign) | 관리 그룹 `DeployIfNotExists` 패키지, `deployment.profile` 바인딩, 소버린 AKS 렌더 또는 프로파일별 Terraform 구성이 아직 구현되지 않았습니다. |
 
 ### 구현 이력
@@ -130,7 +130,7 @@ B안은 배포 시점에 선택되는 **두 프로파일**로 출하된다(코�
 | **텔레메트리 (구조화 로그 + 추적 + 메트릭)** | `event_processed`, 단계 프레임, 티어별 메트릭, 구간 | *리소스* 수 (큼) | ADX / Log Analytics | **가능.** tail-sampling, 롤업, TTL 허용 |
 
 - **상관관계 이 감사 평면을 줄인다.** `EventCorrelator`
-  ([observability-and-detection-ko.md § 1](../rules-and-detection/observability-and-detection-ko.md#1-이벤트-상관관계event-correlation))
+  ([observability-and-detection-ko.md § 1](../rules-and-detection/observability-and-detection-ko.md#1-이벤트-상관관계event-상관관계))
   가 이벤트 폭풍을 인시던트 하나로 접으므로, 감사 원장은 raw 알람이 아니라
   *결정*에 비례해 커진다.
 - **탄력적인 것은 텔레메트리뿐이다.** 티어링, 샘플링, 롤업은 텔레메트리
@@ -168,7 +168,7 @@ B안은 배포 시점에 선택되는 **두 프로파일**로 출하된다(코�
   결정적이고 config-기반(셀 토폴로지 매니페스트)이며, 모델이 추론하지 않는다.
 - **블라스트-반경 격리:** 실패하거나 포화된 셀은 자기 랜딩존 그룹만 저하시킨다.
   `DegradationController`
-  ([csp-neutrality-ko.md § 이벤트 버스 계약](csp-neutrality-ko.md#1-이벤트버스-계약--kafka-와이어-프로토콜))
+  ([csp-neutrality-ko.md § 이벤트 버스 계약](csp-neutrality-ko.md#1-이벤트버스-계약---kafka-와이어-프로토콜))
   가 다른 셀을 건드리지 않고 그 셀만 shadow 로 캡한다.
 - **수평 성장:** 구독이 늘면 더 큰 단일 런타임이 아니라 더 많은 셀이 된다. KEDA
   가 셀의 워크로드를 유휴 시 0으로 스케일한다(Container Apps 는 0까지; AKS 셀은
@@ -367,7 +367,7 @@ Envoy-specific 유입 없음)로 보장되므로, AKS 이동은 `infra/modules/r
 > 수치는 커밋 전
 > [Azure Pricing Calculator](https://azure.microsoft.com/pricing/calculator/)
 > 로 재확인해야 한다. T2 LLM 추론은 여기서 **제외**되며
-> [cost-model-ko.md § T2 LLM 비용](../interfaces/cost-model-ko.md#t2-llm-cost) 에 별도 보고된다.
+> [cost-model-ko.md § T2 LLM 비용](../interfaces/cost-model-ko.md#t2-llm-비용) 에 별도 보고된다.
 
 **가정:** 구독 300개, 셀 3개, `standard` 프로파일, Container Apps 런타임,
 텔레메트리는 Diagnostic Settings 로 포워딩, 감사 원장은 절대 샘플링 안 함, 유휴

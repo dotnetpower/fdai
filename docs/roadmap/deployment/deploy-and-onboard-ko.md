@@ -1,7 +1,7 @@
 ---
 title: 배포와 온보딩(Deploy and Onboard)
 translation_of: deploy-and-onboard.md
-translation_source_sha: 9c33cd9f960b1a776c4dba0c87682aee7c392e60
+translation_source_sha: 978b44c124bb55afff9f092f95b5e45db9408d83
 translation_revised: 2026-12-24
 ---
 # 배포와 온보딩(Deploy and Onboard)

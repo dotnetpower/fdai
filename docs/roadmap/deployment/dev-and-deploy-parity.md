@@ -58,7 +58,7 @@ Snapshot as of 2026-07-21. "Automated test" means pytest or a committed mock inv
 | Audit + T2 recovery state | `InMemoryStateStore` (hash-chain verified) | prod backend = Postgres; the same receipt and route keys feed deterministic chat reads |
 | Event ingest + trust router | in-process | no bus wired |
 | Verticals (Resilience / FinOps / Change Safety) | pure decision modules | no cloud |
-| Quality gate | `StaticVerifier` + `MatchTypeCrossCheckModel` + `InMemoryGroundingSource` | see [llm-strategy.md § T2](../architecture/llm-strategy.md#t2--reasoning-tier-quality-gate-required) |
+| Quality gate | `StaticVerifier` + `MatchTypeCrossCheckModel` + `InMemoryGroundingSource` | see [llm-strategy.md § T2](../architecture/llm-strategy.md#t2---reasoning-tier-quality-gate-required) |
 | T1 similarity | `DeterministicEmbeddingModel` + `InMemoryPatternLibrary` | hash-based, no real embeddings |
 Operator browser E2E tests use Playwright against the real Vite SPA with an explicit dev-test
 profile. Route interception supplies a declared synthetic read-source manifest, incidents, agent

@@ -9,7 +9,7 @@ translation_revised: 2026-10-30
 
 이 문서는 규칙-결정 조회 온톨로지의 저장소, 관계형 스키마, 부트/리로드 설계를 관리합니다.
 계층 조회 파이프라인은
-[llm-strategy-ko.md](llm-strategy-ko.md#rule-to-decision-lookup-파이프라인)에서 계속 관리합니다.
+[llm-strategy-ko.md](llm-strategy-ko.md#rule-to-decision-조회-파이프라인)에서 계속 관리합니다.
 
 ## 구현 상태
 
@@ -44,7 +44,7 @@ T2 캐시 용량 개선의 최신 검증 이력은
 ## 온톨로지 저장 레이아웃
 
 온톨로지는 **새 datastore 추가 안 함**. 모든 아티팩트가 최소 인벤토리가 이미 프로비저닝한 세
-기존 표면([deploy-and-onboard-ko.md](../deployment/deploy-and-onboard-ko.md#azure-resource-inventory-minimum-set))
+기존 표면([deploy-and-onboard-ko.md](../deployment/deploy-and-onboard-ko.md#azure-리소스-인벤토리-최소-세트))
 중 하나에 랜딩: **Git** (catalog-as-code), **PostgreSQL + pgvector**, **Key Vault**.
 
 | 아티팩트 | 성격 | 저장 | 경로 / 테이블 |

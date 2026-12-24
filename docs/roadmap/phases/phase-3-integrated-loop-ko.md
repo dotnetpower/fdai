@@ -1,7 +1,7 @@
 ---
 title: Phase 3 - 통합 컨트롤 루프 (Resilience · Change Safety · Cost Governance)
 translation_of: phase-3-integrated-loop.md
-translation_source_sha: 4c645a011705d563a041a3dcae9b4ce147f3038d
+translation_source_sha: ec1eab291c298bfcfa21314166f6b3b5b5736405
 translation_revised: 2026-11-30
 ---
 
@@ -30,13 +30,13 @@ P2에서 딜리버리된 T0/T1/T2 라우터, quality 게이트, 리스크 게이
   모듈: [core/control_loop.py](../../../crates/core/fdai-domain-core/src/migrated/control_loop/orchestrator.rs),
   [core/risk_gate/precedence.py](../../../crates/core/fdai-domain-core/src/migrated/risk_gate/precedence.rs).
 - 윈도우-기반 테스트 장애 조치 / game 일, 딥 DB-DR 처리, 측정된 RPO/RTO 보고 있는 **DR/Chaos
-  스케줄러** ([#dr--chaos--스케줄된-주기-테스트](#dr--chaos--스케줄된-주기-테스트)).
+  스케줄러** ([#dr--chaos--스케줄된-주기-테스트](#dr--chaos---스케줄된-주기-테스트)).
   모듈: [core/verticals/resilience.py](../../../crates/core/fdai-domain-core/src/migrated/verticals/resilience/orchestrator.rs).
 - 교정 PR로 딜리버리되는 리스크-게이팅 자율성 있는 **FinOps auto-actions**
   ([FinOps](#finops)).
   모듈: [core/verticals/finops.py](../../../crates/core/fdai-domain-core/src/migrated/verticals/cost_governance/finops.rs).
 - 저위험 auto-merge/조정, 고위험 HIL 로의 **통합 변경 안전성**
-  ([변경 안전성](#change-safety-integrated)).
+  ([변경 안전성](#변경-관리-통합)).
   모듈:
   [core/verticals/change_safety.py](../../../crates/core/fdai-domain-core/src/migrated/verticals/change_safety/orchestrator.rs).
 - **어슈어런스 트윈 (주변 + 시뮬레이션)** - 변경 이벤트에서의 선제적 변경별 리뷰,
@@ -207,7 +207,7 @@ Stateful 서비스는 stateless처럼 "kill and revive" 될 수 없으므로, DB
 - **P4** ([phase-4-scale-ko.md](phase-4-scale-ko.md)) 로 공급: 통합 자율 MVP가 Azure 베이스라인
   에서 지속 측정, 패턴-라이브러리 성장, 모델 추적을 위한 P4의 시작점. **멀티 클라우드 확장은
   TBD**
-  ([Always-On 룰](../../../.github/copilot-instructions.md#always-on-rules-must)
+  ([FDAI 핵심 원칙](../../../.github/copilot-instructions.md#fdai-core-principles-must)
   참조).
 
 ## 관련 문서

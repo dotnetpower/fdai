@@ -1,7 +1,7 @@
 ---
 title: 배포(Deployment)
 translation_of: deployment.md
-translation_source_sha: d238d764c51bf35f29f0502e7ee5028ba72d9384
+translation_source_sha: 4ec27d6cac356716b645bed28a0c912d1bbd3ed8
 translation_revised: 2026-10-01
 ---
 
@@ -10,7 +10,7 @@ translation_revised: 2026-10-01
 배포는 앱 형상을 따릅니다: 기본 1 복제본의 **headless 이벤트-기반 코어**, 명시적 선택
 **얇은 콘솔 + Operator API**, 그리고 **PR-네이티브 + ChatOps** 딜리버리
 ([app-shape.instructions.md](../../../.github/instructions/app-shape.instructions.md) 참조).
-인프라는 코드이며, 모든 릴리스는 [release and Rollback](#release-and-rollback) 에 정의된
+인프라는 코드이며, 모든 릴리스는 [release and Rollback](#릴리스와-롤백release-and-rollback) 에 정의된
 계층화된 롤백 경로로 되돌릴 수 있습니다.
 
 > **대상 환경 배포 실행:** 연결 및 아티팩트 오프라인 대상 환경 배포는
@@ -20,7 +20,7 @@ translation_revised: 2026-10-01
 
 코어는 **CSP-중립 설계** 입니다: 클라우드 접근은 프로바이더 어댑터 뒤에 있으므로, 아래 Azure
 매핑이 유일한 구현 대상입니다. **비-Azure 프로바이더는 TBD** 입니다
-([구현 Focus](../../../.github/copilot-instructions.md#implementation-focus-must)).
+([FDAI 핵심 원칙](../../../.github/copilot-instructions.md#fdai-core-principles-must)).
 어댑터 표면은 보존되어 향후 대상은 추가적입니다. 다운스트림 분포는 코어를 편집하지
 않고 프로바이더 구현을 제공할 수 있으며, 각 배포는 구성으로 신원과
 상태 연결을 제공합니다.
@@ -146,12 +146,12 @@ Staging은 prod 토폴로지를 미러링하여 shadow 평가가 대표성을 �
   이미지를 해석하므로 대역 외 이미지 변경도 드러납니다. 상태나 입력이 없거나 근거를 읽을 수
   없거나 표류가 발견되면 실행이 실패합니다. 표류는 자동으로 적용되지 않습니다.
 - 프로비저닝 리소스 - **최소 비용 효율 세트** (전체 인벤토리 + 티어 결정은
-  [deploy-and-onboard-ko.md](deploy-and-onboard-ko.md#azure-resource-inventory-minimum-set);
+  [deploy-and-onboard-ko.md](deploy-and-onboard-ko.md#azure-리소스-인벤토리-최소-세트);
   인벤토리는 [csp-neutrality-ko.md](../architecture/csp-neutrality-ko.md) 의 CSP-중립 계약을 렌더링):
   - **Container Apps 환경** (Consumption) 에서 실행되는 **하나의 control-loop 코어
     Container App** 으로 `event-ingest` + `trust-router` + `executor`
     + `audit-writer`, 런타임이 이식 가능하도록 **OCI 이미지 + Knative 호환 매니페스트 서브셋**
-    에서 배포 ([csp-neutrality-ko.md § 런타임 계약](../architecture/csp-neutrality-ko.md#2-런타임-계약--oci-이미지--knative-호환-매니페스트)).
+    에서 배포 ([csp-neutrality-ko.md § 런타임 계약](../architecture/csp-neutrality-ko.md#2-런타임-계약---oci-이미지--knative-호환-매니페스트)).
     Core에는 sidecar/유입이 없습니다. 명시적 선택 Operator API, 공개 인제스트 API, ClamAV
     sidecar를 가진 내부 인제스트 워커 및 Isolated 실행기는 별도 Container App입니다.
     실행기 앱은 유입이 없고 기본 배포는 shadow-only를 유지합니다. 명시적 SD-08
@@ -164,7 +164,7 @@ Staging은 prod 토폴로지를 미러링하여 shadow 평가가 대표성을 �
     아닙니다.
   - **Event Hubs** (Standard 1-TU 이름 공간 샤드 2개, auto-inflate off) 를 **`:9093` 의
     Kafka 엔드포인트 로만** 소비 - CSP-중립 이벤트 버스 계약
-    ([csp-neutrality-ko.md § 이벤트버스 계약](../architecture/csp-neutrality-ko.md#1-이벤트버스-계약--kafka-와이어-프로토콜)).
+    ([csp-neutrality-ko.md § 이벤트버스 계약](../architecture/csp-neutrality-ko.md#1-이벤트버스-계약---kafka-와이어-프로토콜)).
     기본 샤드는 통제된 유입, 해당 DLQ, HIL, 파이프라인 단계를 소유합니다. Operational
     샤드는 canary + DLQ, 시작 round-trip, raw 인벤토리, 실행기 명령 + DLQ 및 실행기
     증적 개체를 소유하며 Standard 계층의 이름 공간당 개체 10개 제한을 지킵니다.
@@ -178,10 +178,10 @@ Staging은 prod 토폴로지를 미러링하여 shadow 평가가 대표성을 �
     인덱스만 유지합니다.
   - **Key Vault** 를 시크릿 백엔드 로, 앱은 **Container Apps native 시크릿 + Key Vault
     참조** 를 통해 소비 - 앱은 env vars 만 읽고 시크릿 SDK 를 가져오기 하지 않음
-    ([csp-neutrality-ko.md § 시크릿 계약](../architecture/csp-neutrality-ko.md#3-시크릿-계약--환경변수--k8s-secret)).
+    ([csp-neutrality-ko.md § 시크릿 계약](../architecture/csp-neutrality-ko.md#3-시크릿-계약---환경변수--k8s-시크릿)).
   - **여러 User-assigned Managed Identity** + 범위된 롤 할당, `WorkloadIdentity` 인터페이스
     (OIDC 토큰) 로 코어에 노출 - [security-and-identity-ko.md](../architecture/security-and-identity-ko.md)
-    및 [csp-neutrality-ko.md § 워크로드 아이덴티티 계약](../architecture/csp-neutrality-ko.md#4-워크로드-아이덴티티-계약--oidc-토큰) 참조.
+    및 [csp-neutrality-ko.md § 워크로드 아이덴티티 계약](../architecture/csp-neutrality-ko.md#4-워크로드-아이덴티티-계약---oidc-토큰) 참조.
     실행기, 인벤토리, canary, 세 버티컬 신원이 기본 배포되고 읽기/명령/isolated-
     실행기 shadow 전송 계층/인제스트 API/인제스트 워커/인제스트 이행/알림
     신원은 기능별 명시적 선택입니다. Shadow 전송 계층 신원에는 효과 역할이 없습니다.
@@ -366,7 +366,7 @@ point-in-time 복원이 아닙니다. 각 운영 배포는 명시적 이벤트 �
 - [ ] 강제 적용 승격을 위한 canary 스텝 함수와 자동 롤백 임계값.
 - [x] Azure 원격 상태와 신원 - **해결: 비공개 Storage 백엔드 + VNet Managed Host에
   연결된 안정적인 배포 UAMI**, 환경별 상태 키. 비-Azure 대상의 per-CSP 신원은 TBD;
-      [구현 Focus](../../../.github/copilot-instructions.md#implementation-focus-must)
+      [FDAI 핵심 원칙](../../../.github/copilot-instructions.md#fdai-core-principles-must)
       와 [security-and-identity-ko.md](../architecture/security-and-identity-ko.md) 참조).
 
 ## 관련 문서

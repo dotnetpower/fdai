@@ -1,6 +1,6 @@
 ---
 translation_of: agent-stewardship-and-handover.md
-translation_source_sha: 680781c9d1c3af3e72084ef0fab1aee5f5fb73bc
+translation_source_sha: 142abcca9b99c6598781108a2de011667d71b592
 translation_revised: 2026-11-04
 title: 에이전트 스튜어드십과 인수인계
 ---
@@ -492,4 +492,4 @@ Graph 애플리케이션 권한인 `User.Read.All`과 `Group.Read.All`만 할당
 ## 12. 범위 밖 (별도 추적)
 
 - 비-Azure 신원 공급자(TBD,
-  [구현 Focus](../../../.github/copilot-instructions.md#implementation-focus-must) 참조).
+  [FDAI 핵심 원칙](../../../.github/copilot-instructions.md#fdai-core-principles-must) 참조).

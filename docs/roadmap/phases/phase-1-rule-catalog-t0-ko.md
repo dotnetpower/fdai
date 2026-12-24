@@ -1,7 +1,7 @@
 ---
 title: Phase 1 - 규칙 카탈로그와 T0 결정론적 엔진
 translation_of: phase-1-rule-catalog-t0.md
-translation_source_sha: 3bca4ed685bb565725b51e2c2b643abc1c4fd552
+translation_source_sha: c25ac225e30bed3cf62ec2c8f7a194bedd8106d1
 translation_revised: 2026-11-30
 ---
 
@@ -117,7 +117,7 @@ translation_revised: 2026-11-30
   에서 실제 OPA 로 e2e fire (opa 없으면 우아하게 건너뜀).
 - **Out-of-band 변경 감지** - 콘솔/수동 변경, 명시적 false-positive 억제 전략과 함께.
 - **인벤토리 어댑터 (Azure)** -
-  [인벤토리 계약](../architecture/csp-neutrality-ko.md#5-인벤토리-계약--리소스-그래프) 의 Azure 구현:
+  [인벤토리 계약](../architecture/csp-neutrality-ko.md#5-인벤토리-계약---리소스-그래프) 의 Azure 구현:
   Azure Resource Graph 에 대한 **병렬화된 초기 full-scan** (`resource_type` 으로 샤딩, 바운드된
   동시성) + 이벤트 버스에서 소비하는 **Activity-Log 구동 delta**. `ontology_resource` +
   `ontology_link` (`contains`, `attached_to`, `depends_on`) 을 채워서 T0 가 CSP-중립 리소스

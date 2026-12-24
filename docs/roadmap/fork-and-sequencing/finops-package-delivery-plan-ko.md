@@ -292,4 +292,4 @@ revision에서 입증되면 이 계획이 완료됩니다. 적용 모드는 계�
 | 자율 운영 | [FinOps 자율 운영](../architecture/finops-autonomous-operations-ko.md) |
 | 전달 구현 상태 | [FinOps Package Delivery Plan implementation ledger](../../roadmap-implementation/fork-and-sequencing/finops-package-delivery-plan.md) |
 | 기존 통합 루프 범위 | [Phase 3 통합 컨트롤 루프](../phases/phase-3-integrated-loop-ko.md) |
-| 기존 교차 에이전트 비용 흐름 | [에이전트 Workflow](../agents/agent-workflows-ko.md#1-cost-aware-fix) |
+| 기존 교차 에이전트 비용 흐름 | [에이전트 Workflow](../agents/agent-workflows-ko.md#1-비용을-고려한-수정) |

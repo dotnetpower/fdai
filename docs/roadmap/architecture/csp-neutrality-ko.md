@@ -1,13 +1,13 @@
 ---
 title: CSP-중립성 계약
 translation_of: csp-neutrality.md
-translation_source_sha: 21dea6d5efa8beaea3f9bbe2d8c3c277b6cd2e59
+translation_source_sha: 39119e19de53f6f145a7686839e407caf93d2b51
 translation_revised: 2026-11-30
 ---
 
 # CSP-중립성 계약
 
-[Azure 가 유일한 구현 대상](../../../.github/copilot-instructions.md#implementation-focus-must)
+[Azure 가 유일한 구현 대상](../../../.github/copilot-instructions.md#fdai-core-principles-must)
 임에도 코어를 CSP-중립으로 유지하는 구체적인 **계약(contracts)** 을 명명합니다. 계약은
 와이어 수준(프로토콜, 아티팩트, 토큰 포맷)이므로 미래의 비-Azure 어댑터는 코어 재작성이 아니라
 **추가 구성** 으로 붙습니다.
@@ -27,7 +27,7 @@ translation_revised: 2026-11-30
 § 6-8 의 세 telemetry-ingestion 쿼리는 모두 I/O 한계). Sync 는 이벤트 루프 를 블록하지
 않도록 CPU / 시작 전용 경계 - `SchemaRegistry`, `ContractValidator`, `ConfigProvider` -
 에만 남겨둡니다. 정본 경계 리스트는
-[project-structure-ko.md § 주입 가능한 Seams](project-structure-ko.md#주입-가능한-seams)
+[project-structure-dependency-injection-ko.md § 주입 가능한 Seams](project-structure-dependency-injection-ko.md#주입-가능한-seams)
 참조.
 
 CSP 접촉면을 지배하는 여덟 개의 계약 (다섯 wire-level 기반 +
@@ -46,7 +46,7 @@ CSP 접촉면을 지배하는 여덟 개의 계약 (다섯 wire-level 기반 +
 | 8 | **추적 인제스트** | `TraceQueryProvider.query(TraceQuery) -> AsyncIterator[Span]` (`trace_id`, `service`, `operation`, `min_duration`) | Application Insights - 업스트림 은 `NoopTraceQueryProvider` ship |
 
 여덟 개 모두 `core/` 에 프로바이더 특이를 누출하지 MUST NOT.
-거부해야 하는 구체적 위반은 [Anti-Patterns](#anti-patterns) 참조.
+거부해야 하는 구체적 위반은 [Anti-Patterns](#anti-patterns-간결) 참조.
 
 ## 1. 이벤트버스 계약 - Kafka 와이어 프로토콜
 
@@ -194,13 +194,13 @@ CSP 접촉면을 지배하는 여덟 개의 계약 (다섯 wire-level 기반 +
 **규칙 (MUST):**
 
 - 코어는 `shared/providers/` 의 주입된 `SecretProvider` 인터페이스 **를 통해서만** 시크릿
-  을 읽음 ([project-structure-ko.md](project-structure-ko.md#주입-가능한-seams));
+  을 읽음 ([project-structure-dependency-injection-ko.md](project-structure-dependency-injection-ko.md#주입-가능한-seams));
   어떤 벤더 SDK 의 `SecretClient` 도 `core/` 에 나타나지 않음.
 - **시크릿 이름은 프로바이더 전체에서 안정적 스키마** 를 따름 (upper-snake env var 이름) -
   앱이 프로바이더를 모르게.
 - **실패 시 차단**: 주입 레이어가 부팅 시 필수 시크릿 을 해결하지 못하면 프로세스가 fail
   fast - 캐시된 값이나 임베디드 값으로 대체 경로 하지 않음
-  ([security-and-identity-ko.md](security-and-identity-ko.md#secrets-and-config)).
+  ([security-and-identity-ko.md](security-and-identity-ko.md#시크릿과-설정)).
 - **로테이션** 은 주입 레이어의 일; 앱은 프로세스 재시작 시 env 를 다시 읽어서 롤된 시크릿 을
   수용. 복호화된 시크릿 자재의 장기 캐시는 금지.
 
@@ -228,7 +228,7 @@ CSP 접촉면을 지배하는 여덟 개의 계약 (다섯 wire-level 기반 +
 
 - 코어는 "X 로 audience-scoped 된 토큰을 가져와"를 노출하는 `WorkloadIdentity` 인터페이스만
   봄; 구체적 토큰 발급자 는 프로바이더 어댑터의 관심사.
-- **승인 신원 ≠ 실행 신원** ([security-and-identity-ko.md](security-and-identity-ko.md#execution-identity)).
+- **승인 신원 ≠ 실행 신원** ([security-and-identity-ko.md](security-and-identity-ko.md#실행-아이덴티티)).
   위 모든 CSP 매핑에서 유지.
 - 실행기 프로세스, 구성, 시크릿 저장소 어디에도 **장기 키 없음**. CSP-side 자격증명이
   불가피한 경우 (예: 이전 방식 서비스) 짧은 수명과 자동 로테이션 필수이며 사용은 감사 로그 에 기록.
@@ -331,7 +331,7 @@ Console은 [네트워크 토폴로지 시각화](../interfaces/network-topology-
 
 | CSP / 서브스트레이트 | 인벤토리 소스 | Delta 소스 | 와이어 |
 |---|---|---|---|
-| Azure | **Azure Resource Graph** (ARM 위 Kusto) | [이벤트버스](#1-이벤트버스-계약--kafka-와이어-프로토콜)를 통한 Activity Log 리소스 변경, Huginn 정규화, ordered 오버레이 변환 결과 | HTTPS + `Authorization: Bearer <OIDC>` |
+| Azure | **Azure Resource Graph** (ARM 위 Kusto) | [이벤트버스](#1-이벤트버스-계약---kafka-와이어-프로토콜)를 통한 Activity Log 리소스 변경, Huginn 정규화, ordered 오버레이 변환 결과 | HTTPS + `Authorization: Bearer <OIDC>` |
 | AWS *(TBD)* | AWS 구성 + Resource Explorer | 구성 configuration-item 스트림이 Kafka 로 포워드 | HTTPS + SigV4 |
 | GCP *(TBD)* | Cloud Asset 인벤토리 | Asset 피드 가 Kafka 로 포워드 | HTTPS + Google IAM |
 | Any K8s | 리소스-모델 번역기를 통한 `apiserver` list-watch | `watch` 스트림이 Kafka 로 포워드 | HTTPS + service-account 토큰 |
@@ -339,7 +339,7 @@ Console은 [네트워크 토폴로지 시각화](../interfaces/network-topology-
 **규칙 (MUST):**
 
 - 코어는 `shared/providers/` 에 주입된 `Inventory` 인터페이스를 통해서만 인벤토리를 읽음
-  ([project-structure-ko.md § 주입 가능한 Seams](project-structure-ko.md#주입-가능한-seams)).
+  ([project-structure-dependency-injection-ko.md § 주입 가능한 Seams](project-structure-dependency-injection-ko.md#주입-가능한-seams)).
   `ResourceManagementClient`, `ArmClient`, `boto3.client("config")`, `google.cloud.asset`
   - 클라우드-인벤토리 SDK 는 `core/` 에 생김 안 함.
 - 레코드는 와이어에서 **CSP-중립**: `Resource.type` 은 정본 `resource_type`
@@ -473,7 +473,7 @@ Console은 [네트워크 토폴로지 시각화](../interfaces/network-topology-
   § 1 / § 3 / § 4 / § 5 와 동일한 discipline).
 - 빈 결과는 valid 답 (구간 내 샘플 없음 ≠ 오류).
 - 호출자 는 부분 결과 로 auto-remediate MUST NOT; abstain 하고 HIL 로 경로 -
-  [architecture.instructions.md § 안전성 Invariants](../../../.github/instructions/architecture.instructions.md#safety-invariants)
+  [architecture.instructions.md § 자율 작업의 7개 안전조건](../../../.github/instructions/architecture.instructions.md#seven-autonomous-action-safeguards)
   per.
 
 ## 7. 로그 조회 계약 - 구조화된 로그 Records
@@ -537,15 +537,15 @@ Azure 내부 대안은 `core/`를 바꾸지 않고 인프라 모듈 또는 조�
 다른 CSP 를 추가하는 것은 **포크 수준 구성 작업** 이며 코어 변경이 아닙니다:
 
 1. 조립 루트 에서 `shared/providers/` 의 여덟 프로바이더 인터페이스 새 구현을
-   등록 ([project-structure-ko.md](project-structure-ko.md#customization-via-dependency-injection)).
+   등록 ([project-structure-ko.md](project-structure-ko.md#의존성-주입을-통한-커스터마이제이션)).
 2. `bootstrap.servers`, `SecretProvider`, `RuntimeAdapter`, `WorkloadIdentity`, `Inventory`,
    `MetricProvider`, `LogQueryProvider`, `TraceQueryProvider` 바인딩을 새 CSP로 지시.
 3. 같은 OCI 이미지 + Knative 호환 매니페스트를 대상 런타임으로 렌더링.
 4. Azure 구현과의 동등성 가 측정될 때까지 **shadow 모드** 로 배송
-   ([architecture.instructions.md](../../../.github/instructions/architecture.instructions.md#safety-invariants)).
+   ([architecture.instructions.md](../../../.github/instructions/architecture.instructions.md#seven-autonomous-action-safeguards)).
 
 **비-Azure 대상은 TBD 로 남아있음**
-([구현 Focus](../../../.github/copilot-instructions.md#implementation-focus-must));
+([FDAI 핵심 원칙](../../../.github/copilot-instructions.md#fdai-core-principles-must));
 계약은 미래 어댑터가 가산 하도록 존재.
 
 ## Anti-Patterns (간결)
@@ -566,6 +566,6 @@ Azure 내부 대안은 `core/`를 바꾸지 않고 인프라 모듈 또는 조�
 |-----------|------|
 | 구현 상태 및 남은 작업 | [구현 원장](../../roadmap-implementation/architecture/csp-neutrality.md) |
 | 이 계약을 실현하는 구체 스택 | [tech-stack-ko.md](tech-stack-ko.md) |
-| 계약에서 렌더링되는 Azure 리소스 인벤토리 | [deploy-and-onboard-ko.md#azure-resource-inventory-minimum-set](../deployment/deploy-and-onboard-ko.md#azure-resource-inventory-minimum-set) |
+| 계약에서 렌더링되는 Azure 리소스 인벤토리 | [deploy-and-onboard-ko.md#azure-resource-inventory-minimum-set](../deployment/deploy-and-onboard-ko.md#azure-리소스-인벤토리-최소-세트) |
 | 신원 모델과 시크릿 취급 심층 | [security-and-identity-ko.md](security-and-identity-ko.md) |
-| 각 계약을 조립 루트에 노출하는 DI 경계 | [project-structure-ko.md#주입-가능한-seams](project-structure-ko.md#주입-가능한-seams) |
+| 각 계약을 조립 루트에 노출하는 DI 경계 | [project-structure-dependency-injection-ko.md#주입-가능한-seams](project-structure-dependency-injection-ko.md#주입-가능한-seams) |

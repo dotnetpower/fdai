@@ -268,4 +268,4 @@ digest를 공유하면서 대상별 report digest, 검토자 신원, 결정, 근
 | 구현 상태 | [FinOps Autonomous Operations implementation ledger](../../roadmap-implementation/architecture/finops-autonomous-operations.md) |
 | 공유 운영 의미 | [FDAI 운영 온톨로지](operating-ontology-ko.md) |
 | 고정 에이전트 소유권 | [에이전트 Pantheon](../agents/agent-pantheon-ko.md) |
-| 기존 비용 인식 에이전트 흐름 | [에이전트 Workflow](../agents/agent-workflows-ko.md#1-cost-aware-fix) |
+| 기존 비용 인식 에이전트 흐름 | [에이전트 Workflow](../agents/agent-workflows-ko.md#1-비용을-고려한-수정) |

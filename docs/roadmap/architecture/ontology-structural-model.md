@@ -15,7 +15,7 @@ or a second source of provider truth. Optional source admission fences reads wit
 > mode or grant A3-E authority, and `operator-override-promotion` is the same kind of change-control metadata for one governed promotion request;
 > an active single-operator production profile lets its named human meet installation governance
 > review requirements with effective quorum one, while retaining required roles and authentication.
-> This does not select repository review policy or change ontology authority. The Operator promotion-gate view is read-only registry metadata outside ontology identity and classification. [Observer setup projections](aks-outbound-connector.md#operator-delivery-contract) likewise reference an existing neutral cluster identity without creating Resource, ObjectType, LinkType or installation authority.
+> This does not select repository review policy or change ontology authority. The Operator promotion-gate view is read-only registry metadata outside ontology identity and classification. [Observer setup projections](aks-outbound-connector-deployment-proposals.md#operator-delivery-contract) likewise reference an existing neutral cluster identity without creating Resource, ObjectType, LinkType or installation authority.
 > Additive non-ontology Operator routes, including the code-security worker heartbeat, remain
 > operational projections. Registering them in the shared route manifest creates no ontology type,
 > relationship, query authority, or structural-model dependency.

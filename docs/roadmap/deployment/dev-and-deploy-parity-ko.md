@@ -1,7 +1,7 @@
 ---
 title: 런타임 동등성 - 권위 있는 로컬 개발 및 테스트 고정본
 translation_of: dev-and-deploy-parity.md
-translation_source_sha: 32c1319ed956e5c7b3cec42ae77329c21b3e1b8e
+translation_source_sha: 26f5c1a7fab7581f072afd2766f634cdb63176fa
 translation_revised: 2026-12-24
 ---
 # 런타임 동등성 - 권위 있는 로컬 개발 및 테스트 고정본

@@ -69,7 +69,7 @@ schema and stamps `provenance`. `resource-type` is normalized to a CSP-neutral v
 | FinOps / cost | Advisor cost recommendations, cost-anomaly heuristics, FOCUS-aligned tagging/budget controls | JSON / authored | REST API, authored |
 | DR / resilience | resiliency-review checklists, backup/replication controls, chaos-experiment templates | JSON / YAML / docs | REST API, git clone, docs repo |
 | Detection / signals | anomaly baselines and thresholds, forecast targets, correlation keys (feed the detectors in observability-and-detection) | authored / JSON | authored |
-| AWS / GCP (TBD) | AWS Well-Architected / Config managed rules, GCP Recommender / Policy Controller | JSON | REST API, git - **deferred**, non-Azure targets are TBD (see [Always-On Rules](../../../.github/copilot-instructions.md#always-on-rules-must)) |
+| AWS / GCP (TBD) | AWS Well-Architected / Config managed rules, GCP Recommender / Policy Controller | JSON | REST API, git - **deferred**, non-Azure targets are TBD (see [FDAI Core Principles](../../../.github/copilot-instructions.md#fdai-core-principles-must)) |
 
 The FinOps and DR/resilience rows exist because the control plane spans Resilience, Change
 Safety, and Cost Governance; a sources table covering only security/config would leave two of

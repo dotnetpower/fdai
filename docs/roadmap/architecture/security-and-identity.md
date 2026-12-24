@@ -43,7 +43,7 @@ Administrator`, Graph application permissions, and every write role remain outsi
 
 - The executor MUST authenticate through a **`WorkloadIdentity` interface** that exposes only
   "get a short-lived, audience-scoped OIDC token." This realizes the
-  [Workload Identity contract](csp-neutrality.md#4-workload-identity-contract--oidc-token);
+  [Workload Identity contract](csp-neutrality.md#4-workload-identity-contract---oidc-token);
   concrete issuers (Managed Identity on Azure, IRSA on AWS, Workload Identity Federation on
   GCP, SPIFFE/SPIRE on any K8s) sit behind that interface, never in `core/`.
 - On Azure the interface is backed by a **User-assigned Managed Identity**, scoped to an
@@ -151,7 +151,7 @@ create a separate exact-plan `AccessGrantRequest`; a distinct protected deployer
   ([coding-conventions.instructions.md](../../../.github/instructions/coding-conventions.instructions.md)).
 - **The app reads only environment variables (or K8s Secret mounts).** It MUST NOT call a CSP
   secret SDK (`SecretClient`, `SecretsManagerClient`, `SecretManagerServiceClient`, ...); this
-  realizes the [Secret contract](csp-neutrality.md#3-secret-contract--environment--k8s-secret).
+  realizes the [Secret contract](csp-neutrality.md#3-secret-contract---environment--k8s-secret).
   On the AKS baseline, the injection layer is the **managed Key Vault CSI provider + workload
   identity**, which synchronizes fixed references into namespaced Kubernetes Secrets. Existing
   Container Apps installations retain native Key Vault references only as a compatibility path.

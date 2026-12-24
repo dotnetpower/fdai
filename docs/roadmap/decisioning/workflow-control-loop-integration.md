@@ -24,7 +24,7 @@ runner adds one aggregate `runbook.terminal` audit row for reconstruction.
 ### 4.1 Governed shadow and enforce orchestrator
 
 The [`WorkflowOrchestrator`](../../../crates/core/fdai-domain-core/src/migrated/workflow/orchestrator.rs) plans
-approvals ([section 6.1](#61-approver-assignment)),
+approvals ([process automation section 6.1](process-automation.md#61-approver-assignment)),
 derives an idempotent `Process` id from `(workflow, target_resource_id,
 trigger_ts)`, compiles the workflow, and walks it with the
 [`ShadowWorkflowStepExecutor`](../../../crates/core/fdai-domain-core/src/migrated/workflow/orchestrator.rs) - a

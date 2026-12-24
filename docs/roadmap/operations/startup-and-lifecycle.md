@@ -14,7 +14,7 @@ observation). Design invariants come from
 [architecture.instructions.md](../../../.github/instructions/architecture.instructions.md).
 
 Azure focus: non-Azure providers are TBD (see
-[Always-On Rules](../../../.github/copilot-instructions.md#always-on-rules-must)).
+[FDAI Core Principles](../../../.github/copilot-instructions.md#fdai-core-principles-must)).
 Timeline suggestions below are directional, not hard rules; **the gates are hard**.
 
 > **Implementation status**: The current reference Terraform deploys one `core` container with
@@ -307,7 +307,7 @@ Before any event can be judged, ingress must be attached to Azure signals:
 1. **Diagnostic Settings** - on the target subscription and each in-scope resource group,
    enable Diagnostic Settings that forward Activity Log (and any resource-specific logs) into
    an **Event Hubs Kafka topic** - this is the CSP-neutral event bus contract
-   ([csp-neutrality.md § Event bus contract](../architecture/csp-neutrality.md#1-event-bus-contract--kafka-wire-protocol)).
+   ([csp-neutrality.md § Event bus contract](../architecture/csp-neutrality.md#1-event-bus-contract---kafka-wire-protocol)).
 2. **Kafka topics + consumer groups** - create the day-zero topics on the Event Hubs
    namespace (`fdai.change.events`, `fdai.dr.events`, `fdai.finops.events`, and their `<topic>.dlq`
    siblings) and register the consumer group for `event-ingest`.
@@ -391,7 +391,7 @@ Steps (fork responsibility):
    ([user-rbac-and-identity.md#43-conditional-access](../interfaces/user-rbac-and-identity.md#43-conditional-access)).
 4. Populate `aw-approvers` with at least the number of members needed to sustain the
    **quorum-2** rule for enforce promotions, exemptions, and overrides
-   ([user-rbac-and-identity.md#51-codeowners-single-approver-group-path-based-reviewer-count](../interfaces/user-rbac-and-identity.md#51-codeowners-single-approver-group-path-based-reviewer-count)).
+   ([user-rbac-and-identity.md#51-codeowners-single-approver-group-path-based-reviewer-count](../interfaces/user-rbac-and-identity.md#51-target-codeowners-single-approver-group-path-based-reviewer-count)).
 5. Supply the same `FDAI_TEAMS_APPROVAL_TEAM_ID` and `FDAI_TEAMS_APPROVAL_CHANNEL_ID` to Core and
    Operator, plus `FDAI_TEAMS_APPROVAL_ACTIVITY_URL` to Core and the channel principal maps. The
    five Entra group ids remain role slots only.

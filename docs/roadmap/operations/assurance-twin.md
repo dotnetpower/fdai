@@ -383,7 +383,7 @@ whole subscription. Each entry keeps the same three required parts - grounded
 evidence (a cited rule), a severity, and a resolution mapped to a concrete lever -
 so the report is actionable, not just a score. The console renders it through a
 read-only `ReadPanel` route
-([project-structure.md](../architecture/project-structure.md#injectable-seams)); it issues no
+([project-structure-dependency-injection.md](../architecture/project-structure-dependency-injection.md#injectable-seams)); it issues no
 privileged calls.
 
 ### Deep security assessment

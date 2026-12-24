@@ -120,7 +120,7 @@ package boundary and requires explicit package composition for cost replay.
 - **Out-of-band change detection** for console/manual changes, with an explicit
   false-positive-suppression strategy.
 - **Inventory adapter (Azure)** - the Azure implementation of the
-  [inventory contract](../architecture/csp-neutrality.md#5-inventory-contract--resource-graph): an initial
+  [inventory contract](../architecture/csp-neutrality.md#5-inventory-contract---resource-graph): an initial
   **parallelized full-scan** against Azure Resource Graph (sharded by `resource_type` with
   bounded concurrency) plus an **Activity-Log-driven delta** consumed off the event bus.
   Populates `ontology_resource` + `ontology_link` (`contains`, `attached_to`, `depends_on`) so
