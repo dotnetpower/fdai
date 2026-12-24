@@ -1,7 +1,7 @@
 ---
 title: 다중 채널 알림 전달
 translation_of: multi-channel-notification-delivery.md
-translation_source_sha: e75601bd789ac9fcff69aaf0773d495f3f231ecd
+translation_source_sha: 697f038696ced1ddfe9f93ac75e8c0e1c4cda858
 translation_revised: 2026-12-19
 ---
 # 다중 채널 알림 전달
@@ -527,7 +527,10 @@ Microsoft Bot Framework Direct Line 환경을 프로비저닝하거나 요구하
 
 ### 9.5 업스트림 예제 검증
 
-[`direct_line_relay.py`](../../../examples/direct_line_relay/direct_line_relay.py)는 Terraform이나
+> **상태:** 릴레이 스크립트와 통합 테스트는 Rust 전환 때 제거되어 지금은 이 검증을 실행할 수
+> 없습니다. 링크는 마지막 버전을 가리킵니다.
+
+[`direct_line_relay.py`](https://github.com/dotnetpower/fdai/blob/92f450e5a9aa276093335c798f5a5079013e84ec/examples/direct_line_relay/direct_line_relay.py)는 Terraform이나
 외부 공급자 환경 없이 업스트림 계약을 검증하는 작은 loopback 전용 CLI입니다. 범위가 제한된
 A2/A4 읽기 전용 activity만 수락하고 bearer 값을 인증합니다. activity를 수락하기 전에 멱등성
 키를 저장하며, 중복 요청에는 같은 activity id를 반환하고 게시 증적을 다시 보내지 않습니다.

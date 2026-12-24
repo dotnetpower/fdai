@@ -535,7 +535,10 @@ Response bodies are always discarded.
 
 ### 9.5 Upstream example validation
 
-[`direct_line_relay.py`](../../../examples/direct_line_relay/direct_line_relay.py) is a small
+> **Status:** The relay script and its integration check were removed in the Rust cutover, so this
+> validation can't be run today. The links point to the last versions.
+
+[`direct_line_relay.py`](https://github.com/dotnetpower/fdai/blob/92f450e5a9aa276093335c798f5a5079013e84ec/examples/direct_line_relay/direct_line_relay.py) is a small
 loopback-only CLI that validates the upstream contract without Terraform or an external provider
 environment. It accepts only bounded A2/A4 read-only activities, authenticates the bearer value,
 persists the idempotency key before acknowledgement, returns the same activity id for a duplicate,

@@ -354,7 +354,8 @@ A catalog directory contains `releases/<release-id>.json` runtime release manife
 
 ## Operator UI
 
-[`ui/`](ui) is a small Preact, Vite, and TypeScript single-page app for Hub operators. It calls
+[`lifecycle_rs/hub/ui/`](../../lifecycle_rs/hub/ui) is a small Preact, Vite, and TypeScript
+single-page app for Hub operators. It calls
 only the [Operator UI API](#operator-ui-api) above, and the Hub serves it as a static build from
 `ui/dist/` - there's no separate frontend server in production. It shares the Console's
 `ui/calm-slate-tokens.css` and `ui/calm-slate-primitives.css` foundation but keeps its own accent
