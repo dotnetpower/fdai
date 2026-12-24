@@ -1,5 +1,6 @@
 //! Pure-Rust PostgreSQL v3 Wire Protocol + TLS + SCRAM-SHA-256 (RFC 5802) + pgvector Adapter.
 pub mod effect_observation_pg;
+mod host_lookup;
 pub mod ontology_catalog_pg;
 pub mod retention_pg;
 pub mod temporal_causal_pg;
@@ -480,10 +481,17 @@ impl PgWireClient {
         } else {
             format!("{}:{}", cfg.host, cfg.port)
         };
-        let mut tcp = tokio::time::timeout(PG_IO_TIMEOUT, TcpStream::connect(&addr))
+        let started = Instant::now();
+        let resolved = tokio::time::timeout(PG_IO_TIMEOUT, host_lookup::lookup(&cfg.host, cfg.port))
+            .await
+            .map_err(|_| format!("postgres name lookup timeout ({addr})"))?
+            .map_err(|e| format!("postgres tcp connect failed ({addr}): {e}"))?;
+        let lookup_took = started.elapsed();
+        let mut tcp = tokio::time::timeout(PG_IO_TIMEOUT, TcpStream::connect(resolved.as_slice()))
             .await
             .map_err(|_| format!("postgres tcp connect timeout ({addr})"))?
             .map_err(|e| format!("postgres tcp connect failed ({addr}): {e}"))?;
+        let tcp_took = started.elapsed().saturating_sub(lookup_took);
         let _ = tcp.set_nodelay(true);
         let mut stream = if cfg.ssl_mode != PgSslMode::Disable {
             let ssl_req: [u8; 8] = [0, 0, 0, 8, 0x04, 0xd2, 0x16, 0x2f];
@@ -528,6 +536,7 @@ impl PgWireClient {
             tx_status: b'I',
         };
         client.complete_handshake(cfg).await?;
+        host_lookup::log_if_slow(started, lookup_took, tcp_took);
         Ok(client)
     }
 

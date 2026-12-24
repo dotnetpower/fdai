@@ -9,6 +9,7 @@ pub mod patch_semantic_dedupe;
 pub mod security_pipeline_orchestrator;
 pub mod unified_vuln_ontology_causality;
 pub mod specialist_auditor_ensemble;
+pub mod audit_hash_chain;
 pub mod chat_focus_grounding;
 pub mod code_security_enterprise;
 pub mod code_security_rules;

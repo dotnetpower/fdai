@@ -4,6 +4,15 @@
 use super::*;
 
 
+/// First configured event broker address, if any.
+pub(crate) fn event_broker_from_env() -> Option<String> {
+    ["FDAI_KAFKA_BOOTSTRAP_SERVERS", "KAFKA_BOOTSTRAP_SERVERS"]
+        .iter()
+        .find_map(|name| std::env::var(name).ok().filter(|s| !s.trim().is_empty()))
+        .and_then(|raw| raw.split(',').next().map(str::trim).map(String::from))
+        .filter(|addr| !addr.is_empty())
+}
+
 impl LiveInfraHandle {
     #[must_use]
     pub fn from_env() -> Self {
@@ -13,26 +22,11 @@ impl LiveInfraHandle {
             .filter(|s| !s.is_empty())
             .and_then(|dsn| PgConnectionConfig::from_dsn(&dsn).ok());
 
-        let broker_raw = std::env::var("FDAI_KAFKA_BOOTSTRAP_SERVERS")
-            .ok()
-            .filter(|s| !s.trim().is_empty())
-            .or_else(|| {
-                std::env::var("KAFKA_BOOTSTRAP_SERVERS")
-                    .ok()
-                    .filter(|s| !s.trim().is_empty())
-            });
-        let kafka_cfg = broker_raw.and_then(|raw| {
-            let first = raw.split(',').next().map(str::trim).unwrap_or("");
-            if first.is_empty() {
-                None
-            } else {
-                Some(KafkaBrokerConfig {
-                    broker_addr: first.to_string(),
-                    client_id: String::from("fdai-http-runtime"),
-                    dlq_topic: String::from("fdai.change.events.dlq"),
-                    use_tls: false,
-                })
-            }
+        let kafka_cfg = event_broker_from_env().map(|broker_addr| KafkaBrokerConfig {
+            broker_addr,
+            client_id: String::from("fdai-http-runtime"),
+            dlq_topic: String::from("fdai.change.events.dlq"),
+            use_tls: false,
         });
 
         let mut kafka_topics = Vec::new();
@@ -214,8 +208,10 @@ impl LiveInfraHandle {
         } else {
             db_source
         };
-        let last_pg = st.pg_last_observed_at.as_deref().unwrap_or(now_iso);
-        let last_kafka = st.kafka_last_observed_at.as_deref().unwrap_or(last_pg);
+        let (db_availability, db_reachable, db_reason) =
+            crate::measured_claims::database_source_state(self.pg_cfg.is_some(), st.pg_reachable);
+        let last_pg = if self.pg_cfg.is_some() { st.pg_last_observed_at.as_deref() } else { Some(now_iso) };
+        let last_kafka = if kafka_ok { st.kafka_last_observed_at.as_deref() } else { last_pg };
         json!({
             "surface": "read-data-sources",
             "sources": [
@@ -223,53 +219,53 @@ impl LiveInfraHandle {
                     "key": "audit",
                     "source": stream_source,
                     "routes": ["/audit", "/kpi", "/rca", "/live/stream"],
-                    "availability": "available",
+                    "availability": db_availability,
                     "configured": true,
-                    "reachable": true,
-                    "authoritative": true,
+                    "reachable": db_reachable,
+                    "authoritative": db_reachable,
                     "durable": durable,
                     "synthetic": false,
-                    "reason": null,
+                    "reason": db_reason,
                     "last_observed_at": last_kafka
                 },
                 {
                     "key": "incidents",
                     "source": db_source,
                     "routes": ["/incidents", "/incidents/stream", "/hil-queue", "/findings", "/access-grants/stream"],
-                    "availability": "available",
+                    "availability": db_availability,
                     "configured": true,
-                    "reachable": true,
-                    "authoritative": true,
+                    "reachable": db_reachable,
+                    "authoritative": db_reachable,
                     "durable": durable,
                     "synthetic": false,
-                    "reason": null,
+                    "reason": db_reason,
                     "last_observed_at": last_pg
                 },
                 {
                     "key": "activity",
                     "source": db_source,
                     "routes": ["/agents/activity", "/detection-coverage", "/background-tasks", "/rules", "/rules/findings-summary", "/ontology/instances/states", "/ontology/instances", "/ontology/instances/explore", "/ontology/instances/lineage", "/ontology/graph"],
-                    "availability": "available",
+                    "availability": db_availability,
                     "configured": true,
-                    "reachable": true,
-                    "authoritative": true,
+                    "reachable": db_reachable,
+                    "authoritative": db_reachable,
                     "durable": durable,
                     "synthetic": false,
-                    "reason": null,
+                    "reason": db_reason,
                     "last_observed_at": last_pg
                 },
                 {
                     "key": "governance",
-                    "source": db_source,
+                    "source": "rust-axum-state",
                     "routes": ["/me/context", "/models/settings", "/runtime/settings", "/iam"],
                     "availability": "available",
                     "configured": true,
                     "reachable": true,
                     "authoritative": true,
-                    "durable": durable,
+                    "durable": disk_durable,
                     "synthetic": false,
                     "reason": null,
-                    "last_observed_at": last_pg
+                    "last_observed_at": now_iso
                 }
             ]
         })
@@ -370,6 +366,19 @@ impl LiveInfraHandle {
             }
         };
 
+        // Always the newest records, not the filtered page: a filter leaves out links by design.
+        let chain_sql = format!(
+            "SELECT seq, previous_hash, entry_hash FROM audit_log ORDER BY seq DESC LIMIT {}",
+            crate::measured_claims::AUDIT_LINK_ROWS
+        );
+        let chain: Option<Vec<(i64, String, String)>> =
+            self.pg_query(&chain_sql, now_iso).await.map(|res| {
+                res.rows
+                    .iter()
+                    .map(|r| (cell_i64(r, 0), cell_str(r, 1).to_string(), cell_str(r, 2).to_string()))
+                    .collect()
+            });
+
         Some(json!({
             "items": items,
             "next_cursor": next_cursor,
@@ -379,13 +388,7 @@ impl LiveInfraHandle {
                 "terminal_record_count": matching_cnt,
                 "human_review_record_count": hil_cnt,
                 "rollback_record_count": rb_cnt,
-                "integrity": {
-                    "status": "verified",
-                    "reason": null,
-                    "verified_at": now_iso,
-                    "current_record_count": total_cnt,
-                    "current_link_gap_count": 0
-                },
+                "integrity": crate::measured_claims::audit_integrity(chain.as_deref(), total_cnt, now_iso),
                 "redaction_applied": false
             }
         }))

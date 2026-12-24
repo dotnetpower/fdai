@@ -320,7 +320,7 @@ function AuditRecordDetail({ item, summary }: {
           <h4 id="audit-properties-title">{w("guarantees")}</h4>
           <ul>
             {([
-              ["ordering", summary === null
+              ["ordering", summary === null || summary.integrity.status === "unavailable"
                 ? w("notVerified")
                 : summary.integrity.current_link_gap_count === 0
                   ? w("orderingLinked")

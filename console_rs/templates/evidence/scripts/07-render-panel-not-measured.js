@@ -353,7 +353,8 @@
         : (allLoaded ? AUDIT_RECORDS.filter(function (r) { return r.cat === "action"; }).length : null);
       var integrity = d.audit_integrity || data.audit_integrity || {};
       var intStatus = integrity.status || "not-measured";
-      var gaps = typeof integrity.current_link_gap_count === "number" ? integrity.current_link_gap_count : null;
+      // A gap count next to "unavailable" was never counted.
+      var gaps = intStatus !== "unavailable" && typeof integrity.current_link_gap_count === "number" ? integrity.current_link_gap_count : null;
       var verified = intStatus === "verified" && gaps === 0 && !d.integrity_alert;
       lastAuditVerifiedAt = hzLocalClock(new Date().toISOString());
       var winLabelMap = { all: "전체 누적", "24h": "최근 24시간", "7d": "최근 7일", "30d": "최근 30일" };

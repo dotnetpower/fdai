@@ -862,6 +862,15 @@ pub(super) async fn dispatch_axum_request_tail(
         ("GET", "/kpi") => {
             let body = match state.infra.query_kpi(&now_iso).await {
                 Some(live) => live,
+                // An unreadable ledger is not an empty one.
+                None if state.infra.pg_configured() => {
+                    let err = serde_json::json!({
+                        "reason": "audit_ledger_unavailable",
+                        "measurement_status": "not-measured",
+                        "execution_authority": false,
+                    });
+                    return json_api_response(StatusCode::SERVICE_UNAVAILABLE, &err, entitlement, &[], head_only);
+                }
                 None => state.store.kpi_snapshot().await,
             };
             json_api_response(StatusCode::OK, &body, entitlement, &[], head_only)
@@ -869,6 +878,15 @@ pub(super) async fn dispatch_axum_request_tail(
         ("GET", "/audit") => {
             let body = match state.infra.query_audit(&query_str, &now_iso).await {
                 Some(live) => live,
+                // An unreadable ledger is not an empty one.
+                None if state.infra.pg_configured() => {
+                    let err = serde_json::json!({
+                        "reason": "audit_ledger_unavailable",
+                        "measurement_status": "not-measured",
+                        "execution_authority": false,
+                    });
+                    return json_api_response(StatusCode::SERVICE_UNAVAILABLE, &err, entitlement, &[], head_only);
+                }
                 None => state.store.audit_snapshot(&now_iso).await,
             };
             json_api_response(StatusCode::OK, &body, entitlement, &[], head_only)

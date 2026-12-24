@@ -229,7 +229,7 @@ pub async fn build_console_get_projection(
                 },
                 "provisioning": {
                     "automatic": false,
-                    "status": "ready",
+                    "status": "not-configured",
                     "resolved_count": 0,
                     "hil_only_count": 0
                 },
@@ -240,7 +240,7 @@ pub async fn build_console_get_projection(
                     "revision": 1,
                     "requested": "auto",
                     "effective": "rust-axum-runtime",
-                    "fallback_reason": null,
+                    "fallback_reason": "no_model_candidates",
                     "current_auto_pick": "rust-axum-runtime",
                     "candidates": []
                 },
@@ -549,7 +549,7 @@ pub fn build_runtime_settings_json(
             "autonomy_default": autonomy_effective,
             "pantheon_enabled": false,
             "workflow_observation_enabled": true,
-            "primary_transport_configured": true,
+            "primary_transport_configured": crate::live_infra::event_broker_from_env().is_some(),
             "auxiliary_transport_configured": false,
             "case_history_configured": durable_store
         },
