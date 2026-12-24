@@ -39,7 +39,7 @@ pub const HEADER_CLIENT_CERT_SHA256: &str = "x-fdai-client-cert-sha256";
 pub const HEADER_EDGE_ATTESTATION: &str = "x-fdai-edge-attestation";
 pub const HEADER_EDGE_TIMESTAMP: &str = "x-fdai-edge-timestamp";
 pub const HEADER_OPERATOR_TOKEN: &str = "x-fdai-operator-token";
-pub const EDGE_ATTESTATION_MAX_SKEW_SECONDS: i64 = 60;
+pub const EDGE_ATTESTATION_MAX_SKEW_SECONDS: u64 = 60;
 pub const DEFAULT_LEASE_DURATION_SECONDS: i64 = 60;
 pub const MAX_CONNECTOR_BODY_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_ENROLLMENTS: usize = 1_024;
@@ -164,7 +164,7 @@ pub fn extract_authenticated_principal(
             "missing or invalid x-fdai-edge-timestamp header",
         ));
     };
-    if (now_epoch_s - timestamp_epoch_s).abs() > EDGE_ATTESTATION_MAX_SKEW_SECONDS {
+    if now_epoch_s.abs_diff(timestamp_epoch_s) > EDGE_ATTESTATION_MAX_SKEW_SECONDS {
         return Err((
             StatusCode::UNAUTHORIZED,
             "edge attestation timestamp outside +-60s replay window",
@@ -1241,6 +1241,35 @@ mod tests {
             1_000
         )
         .is_err());
+
+        // A signed timestamp half the i64 range away must not wrap into the replay window.
+        for far in [1_000_i64.wrapping_add(i64::MIN), i64::MIN, i64::MAX] {
+            let tag = compute_edge_attestation_hex(
+                TEST_EDGE_KEY,
+                far,
+                "POST",
+                "/v1/connector/events",
+                "entra:tenant-001:client-002",
+            );
+            let mut far_headers = spoofed_headers.clone();
+            for (name, value) in [
+                (HEADER_EDGE_TIMESTAMP, far.to_string()),
+                (HEADER_EDGE_ATTESTATION, tag),
+            ] {
+                far_headers.insert(
+                    name,
+                    HeaderValue::from_str(&value).map_err(|e| e.to_string())?,
+                );
+            }
+            assert!(extract_authenticated_principal(
+                &far_headers,
+                Some(TEST_EDGE_KEY),
+                "POST",
+                "/v1/connector/events",
+                1_000
+            )
+            .is_err());
+        }
 
         // Cross-endpoint HMAC replay (cursor tag replayed to events) MUST be rejected (RT-46)
         let cursor_tag = compute_edge_attestation_hex(

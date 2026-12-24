@@ -29,6 +29,13 @@ fn slack_signature_verifies_hmac_and_rejects_replay() {
     assert!(!verify_slack_signature(secret, &ts, &sig, body, now + 600));
     assert!(!verify_slack_signature("wrong-secret", &ts, &sig, body, now));
     assert!(!verify_slack_signature(secret, &ts, "v0=deadbeef", body, now));
+
+    // A timestamp half the i64 range away must not wrap into the replay window.
+    for far in [now.wrapping_add(i64::MIN), i64::MIN, i64::MAX] {
+        let ts = far.to_string();
+        let sig = compute_test_sig(secret, &ts, body);
+        assert!(!verify_slack_signature(secret, &ts, &sig, body, now));
+    }
 }
 
 #[tokio::test]

@@ -41,7 +41,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 
 const MAX_SLACK_BODY_BYTES: usize = 512 * 1024;
-const SLACK_REPLAY_WINDOW_SECS: i64 = 300;
+const SLACK_REPLAY_WINDOW_SECS: u64 = 300;
 const MAX_SEEN_EVENT_IDS: usize = 256;
 const MAX_AUDIT_DECISIONS: usize = 128;
 const SECURITY_ALERT_COOLDOWN_SECS: i64 = 300;
@@ -508,7 +508,7 @@ pub fn verify_slack_signature(
     let Ok(ts) = timestamp_hdr.trim().parse::<i64>() else {
         return false;
     };
-    if (now_secs - ts).abs() > SLACK_REPLAY_WINDOW_SECS {
+    if now_secs.abs_diff(ts) > SLACK_REPLAY_WINDOW_SECS {
         return false;
     }
     let Some(sig_hex) = signature_hdr.trim().strip_prefix("v0=") else {
