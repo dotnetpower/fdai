@@ -107,7 +107,22 @@ pub fn parse_saved_azure_scope_specs(raw: &str) -> Vec<AuthorizedScopeSpec> {
             break;
         }
     }
+    if crate::observed_subscriptions::is_auto_include(&val) {
+        append_automatic(&mut out, crate::observed_subscriptions::automatic());
+    }
     out
+}
+
+/// Adds whole subscriptions that were found automatically; an existing entry keeps its own limit.
+fn append_automatic(specs: &mut Vec<AuthorizedScopeSpec>, automatic: Vec<String>) {
+    for subscription_id in automatic {
+        if specs.len() >= crate::observed_subscriptions::MAX_OBSERVED {
+            break;
+        }
+        if !specs.iter().any(|s| s.subscription_id.eq_ignore_ascii_case(&subscription_id)) {
+            specs.push(AuthorizedScopeSpec { subscription_id, resource_groups: None });
+        }
+    }
 }
 
 /// Builds a map of lowercase `subscription_id -> Vec<rg_name>` for RG-scoped subscriptions only.
@@ -303,6 +318,20 @@ mod tests {
         assert!(kql.contains("resourceGroup in~ ('rg-app', 'rg-data')"));
         assert!(kql.contains("(subscriptionId =~ '00000000-0000-0000-0000-000000000002')"));
         assert!(!kql.contains("drop"));
+    }
+
+    #[test]
+    fn automatic_subscriptions_are_added_once_and_keep_existing_limits() {
+        const LIMITED: &str = "00000000-0000-0000-0000-00000000000a";
+        const NEW: &str = "00000000-0000-0000-0000-00000000000b";
+        let mut specs = vec![AuthorizedScopeSpec {
+            subscription_id: LIMITED.to_string(),
+            resource_groups: Some(vec![String::from("rg-app")]),
+        }];
+        append_automatic(&mut specs, vec![LIMITED.to_uppercase(), NEW.to_string(), NEW.to_string()]);
+        assert_eq!(specs.len(), 2);
+        assert!(specs[0].resource_groups.is_some());
+        assert_eq!((specs[1].subscription_id.as_str(), &specs[1].resource_groups), (NEW, &None));
     }
 
     #[test]

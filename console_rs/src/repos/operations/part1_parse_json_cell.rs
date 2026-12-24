@@ -1389,9 +1389,7 @@ pub async fn fetch_incidents(db: &DbHandle, limit: Option<usize>) -> Value {
 
 pub(super) async fn merge_saved_azure_scope_into_effective(db: &DbHandle, mut eff: Value) -> Value {
     let saved_q = db
-        .query_single_readonly(
-            "SELECT value::text FROM state_kv WHERE key = 'settings:onboarding:azure-scope:v1' LIMIT 1",
-        )
+        .query_single_readonly(crate::db::EFFECTIVE_AZURE_SCOPE_SELECT)
         .await;
     let Ok(sq) = saved_q else {
         return eff;

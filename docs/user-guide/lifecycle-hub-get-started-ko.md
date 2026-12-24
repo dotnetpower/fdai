@@ -2,7 +2,7 @@
 title: Lifecycle Hub 시작하기
 description: 로컬 PC, SSH/Bastion 터널을 통한 Azure Linux VM, 또는 Azure 상시 서비스로 FDAI Lifecycle Hub를 설치하고 실행합니다.
 translation_of: lifecycle-hub-get-started.md
-translation_source_sha: b1b078f5a66618f30a66e6d8a7d28ef9840d2a4a
+translation_source_sha: d68d2f26fc74bb4b2df9b3a3be3e313fe5cf9745
 translation_revised: 2026-12-24
 ---
 
@@ -430,6 +430,7 @@ fdai-hub update-console --resource-group <resource-group> \
 | `--acr-name <name>` | 자동 감지 | digest 고정 이미지를 가져올 대상 고객 ACR(소문자 영숫자 5-50자). 자동 감지를 대신합니다. |
 | `--direct-pull` | 꺼짐 | 고객 ACR로 import하지 않고 원본 레지스트리에서 익명으로 pull합니다. |
 | `--skip-migrations` | 꺼짐 | `fdai-pg-migrator` DB 마이그레이션 단계를 건너뜁니다. |
+| `--skip-observer-access` | 꺼짐 | 부족한 읽기 전용 신원과 역할 할당을 만들지 않습니다. [모든 구독 관측](azure-console-deployment-ko.md#모든-구독-관측)을 참고하세요. |
 | `--no-verify-live` | 꺼짐 | 배포 후 ACA 콘솔의 외부 HTTPS `/healthz`, `/readyz` 확인을 건너뜁니다. ARM 재조회 검증은 계속 수행합니다. |
 | `--allow-rollback` | 꺼짐 | 현재보다 오래된 대상 릴리스(다운그레이드)를 허용합니다. |
 | `--override-lifecycle-agent` | 꺼짐 | Lifecycle Agent가 관리하는 리소스 그룹이어도 계속 진행합니다. |

@@ -36,6 +36,7 @@ const SUB_B = "00000000-0000-0000-0000-000000000002";
 const SUB_C = "00000000-0000-0000-0000-000000000003";
 const SUB_D = "00000000-0000-0000-0000-000000000004";
 const SUB_E = "00000000-0000-0000-0000-000000000005";
+const SUB_F = "00000000-0000-0000-0000-000000000006";
 // Role fields mirror the backend projection: a measured role carries its level, an unmeasured
 // one stays null, and a read-only or not-enabled subscription is returned as not selectable.
 const SUBSCRIPTIONS = [
@@ -128,14 +129,14 @@ async function openPage(browser, origin, viewport, fx) {
       const url = new URL(request.url());
       if (url.pathname === "/api/v1/settings/azure-scope" && request.method() === "GET") {
         const scopes = fx.saved || [];
-        return json(route, 200, { source: scopes.length ? "state_kv" : "unconfigured", measurement_status: fx.savedStatus || "measured", connected: scopes.length > 0, scopes, writes_enabled: true, execution_authority: false });
+        return json(route, 200, { source: scopes.length ? "state_kv" : "unconfigured", measurement_status: fx.savedStatus || "measured", connected: scopes.length > 0, scopes, auto_include: fx.autoInclude === true, writes_enabled: true, execution_authority: false });
       }
       if (url.pathname === "/api/v1/settings/azure-scope" && request.method() === "PUT") {
         const body = JSON.parse(request.postData() || "{}");
         seen.puts.push({ body, key: request.headers()["idempotency-key"] || "" });
         if (fx.put === "disabled") return json(route, 200, { source: "local-validator", validated: true, persisted: false, connected: false, scopes: body.scopes });
         if (fx.put === "fail") return json(route, 503, { error: "settings_persistence_failed", reason: "db_unconfigured", persisted: false });
-        return json(route, 200, { source: "state_kv", validated: true, persisted: true, connected: true, scopes: body.scopes });
+        return json(route, 200, { source: "state_kv", validated: true, persisted: true, connected: true, scopes: body.scopes, auto_include: body.autoInclude });
       }
       if (url.pathname === "/api/v1/settings/azure-scope" && request.method() === "DELETE") {
         seen.deletes.push({ key: request.headers()["idempotency-key"] || "" });
@@ -147,7 +148,7 @@ async function openPage(browser, origin, viewport, fx) {
       if (url.pathname === "/api/v1/settings/azure-scope/subscriptions") {
         if (fx.subDelay) await wait(fx.subDelay);
         if (fx.subs === "fail") return json(route, 503, { measurement_status: "not-measured", error: "azure_listing_unavailable", reason: "azure_cli_unavailable" });
-        return json(route, 200, { source: "azure-cli", measurement_status: "measured", role_measurement_status: "partial", total: SUBSCRIPTIONS.length, subscriptions: SUBSCRIPTIONS });
+        return json(route, 200, { source: "azure-cli", measurement_status: "measured", role_measurement_status: "partial", total: SUBSCRIPTIONS.length + (fx.extraSubs || []).length, subscriptions: SUBSCRIPTIONS.concat(fx.extraSubs || []) });
       }
       if (url.pathname === "/api/v1/settings/azure-scope/resource-groups") {
         const sub = url.searchParams.get("subscription_id");
@@ -175,8 +176,11 @@ async function shot(page, name, selector) {
   await target.screenshot({ path: path.join(SHOTS, name + ".png") });
 }
 
+// Measures the settled layout: the step entrance animation briefly shifts content sideways.
 const overflow = (page) =>
-  page.evaluate(() => {
+  page.evaluate(async () => {
+    const entering = document.getAnimations().filter((a) => a.effect?.getComputedTiming().endTime !== Infinity);
+    await Promise.allSettled(entering.map((a) => a.finished));
     const dialog = document.getElementById("slAzScopeDialog");
     const body = document.getElementById("slAzScopeBody");
     const rect = dialog.getBoundingClientRect();
@@ -285,7 +289,7 @@ async function desktopFlow(browser, origin) {
   check("saved model keeps the agreed shape", JSON.stringify(seen.puts[0]?.body) === JSON.stringify({ scopes: [
     { subscriptionId: SUB_A, mode: "resourceGroups", resourceGroups: ["rg-app", "rg-data"] },
     { subscriptionId: SUB_B, mode: "all", resourceGroups: [] },
-  ] }), seen.puts[0]?.body);
+  ], autoInclude: false }), seen.puts[0]?.body);
   check("save carries an idempotency key", (seen.puts[0]?.key || "").startsWith("az-scope-"));
   check("save result is announced", (await page.locator("#slAzScopeLive").textContent()).includes("저장했습니다"));
   await shot(page, "09-step3-saved-1440");
@@ -312,6 +316,34 @@ async function desktopFlow(browser, origin) {
   await page.setViewportSize({ width: 1440, height: 900 });
   await shot(page, "10-card-connected-details-1440", "#slAzScopeCard");
   check("no page errors in the desktop flow", seen.errors.length === 0, seen.errors);
+  await context.close();
+}
+
+// A subscription FDAI cannot read is listed with guidance, and new subscriptions can be included.
+async function automaticScope(browser, origin) {
+  const locked = { subscriptionId: SUB_F, displayName: "example-restricted", state: "Enabled", selectable: false, unavailableReason: "no_role_assignment", role: null, roleLevel: "none", roleStatus: "measured", roleReason: null };
+  const saved = [{ subscriptionId: SUB_A, mode: "all", resourceGroups: [] }];
+  const { context, page, seen } = await openPage(browser, origin, { width: 1440, height: 900 }, { saved, autoInclude: true, extraSubs: [locked] });
+  check("card states automatic observation", (await text(page, "#slAzScopeSummary")).endsWith("모든 구독을 자동으로 관제"), await text(page, "#slAzScopeSummary"));
+  await page.click("#slAzScopeOpenBtn");
+  await page.waitForSelector(subRow(SUB_F));
+  check("unreadable subscription says permission needed", (await text(page, `${subRow(SUB_F)} .az-scope-cell-state`)).includes("권한 필요"));
+  check("unreadable subscription explains how to grant it", (await text(page, `${subRow(SUB_F)} .az-scope-reason`)).includes("Reader"));
+  check("unreadable subscription cannot be selected", await page.locator(`[data-az-sub-check="${SUB_F}"]`).isDisabled());
+  check("automatic option is prefilled", await page.locator("#slAzScopeAuto").isChecked());
+  check("step 1 fits with the automatic option", await overflow(page).then((o) => o.doc <= 0 && o.body <= 0 && o.inViewport), await overflow(page));
+  await page.locator("#slAzScopeAuto").scrollIntoViewIfNeeded();
+  await shot(page, "17-step1-automatic-1440");
+  await page.uncheck("#slAzScopeAuto");
+  await page.click("#slAzScopeCancelBtn");
+  await page.click("#slAzScopeOpenBtn");
+  check("cancel discards the automatic choice", await page.locator("#slAzScopeAuto").isChecked());
+  await page.uncheck("#slAzScopeAuto");
+  for (let i = 0; i < 3; i += 1) await page.click("#slAzScopeNextBtn");
+  await page.waitForSelector("#slAzScopeResult:not([hidden])");
+  check("turning automatic off is saved", seen.puts.length === 1 && seen.puts[0].body.autoInclude === false, seen.puts);
+  check("card drops the automatic note", !(await page.locator("#slAzScopeSummary").textContent()).includes("자동"));
+  check("no page errors in the automatic flow", seen.errors.length === 0, seen.errors);
   await context.close();
 }
 
@@ -606,7 +638,7 @@ async function stepNavigationAndValidation(browser, origin) {
   const server = LIVE_ORIGIN ? null : await startServer();
   const origin = LIVE_ORIGIN || "http://127.0.0.1:" + server.address().port;
   try {
-    for (const scenario of [desktopFlow, savedAndKeyboard, mobileAndFailures, rolesDisconnectAndLocale, staticMarkupLocale, stepNavigationAndValidation]) {
+    for (const scenario of [desktopFlow, automaticScope, savedAndKeyboard, mobileAndFailures, rolesDisconnectAndLocale, staticMarkupLocale, stepNavigationAndValidation]) {
       try {
         await scenario(browser, origin);
       } catch (error) {

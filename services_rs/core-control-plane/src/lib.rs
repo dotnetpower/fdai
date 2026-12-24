@@ -9,6 +9,7 @@ pub mod azure_log_observer;
 pub mod azure_log_observer_telemetry;
 pub mod gpu_driver_telemetry_sync;
 pub mod observation_campaign_collectors;
+pub mod observed_subscriptions;
 pub mod catalog_materializer;
 pub mod effect_observation_gateway;
 pub mod llm_budget_lease;

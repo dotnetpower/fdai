@@ -935,47 +935,14 @@ pub(super) fn sha256_hex(bytes: &[u8]) -> String {
     fdai_contracts::digest::sha256_hex_raw(bytes)
 }
 
-/// Parse active subscription IDs from `settings:onboarding:azure-scope:v1` JSON payload.
+/// Parse active subscription IDs from `settings:onboarding:azure-scope:v1` JSON payload, including
+/// the ones an `autoInclude` scope adds.
 #[must_use]
 pub fn parse_saved_azure_scope_subscription_ids(raw: &str) -> Vec<String> {
-    let Ok(val) = serde_json::from_str::<Value>(raw) else {
-        return Vec::new();
-    };
-    if val
-        .get("disconnected")
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
-    {
-        return Vec::new();
-    }
-    let Some(scopes) = val.get("scopes").and_then(Value::as_array) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    let mut seen = BTreeSet::new();
-    for entry in scopes {
-        let Some(sub) = entry
-            .get("subscriptionId")
-            .or_else(|| entry.get("subscription_id"))
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| {
-                !s.is_empty()
-                    && s.len() <= 128
-                    && s.chars()
-                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
-            })
-        else {
-            continue;
-        };
-        if seen.insert(sub.to_ascii_lowercase()) {
-            out.push(sub.to_string());
-            if out.len() >= 64 {
-                break;
-            }
-        }
-    }
-    out
+    super::parse_saved_azure_scope_specs(raw)
+        .into_iter()
+        .map(|spec| spec.subscription_id)
+        .collect()
 }
 
 #[must_use]

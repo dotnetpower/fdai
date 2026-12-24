@@ -27,6 +27,7 @@
 #     [--private-dns-mode auto|existing --private-dns-rg <rg>] \
 #     [--console-allowed-cidrs <cidr1,cidr2,...>] \
 #     [--no-mandatory-monitoring] \
+#     [--observe-scope management-group|subscription|rg] [--observe-management-group <id>] \
 #     [--pe-acr-name <n> --pe-acr-psc-name <n> --dns-link-acr-name <n> --pe-pg-name <n> --pe-pg-psc-name <n> --dns-link-pg-name <n>] \
 #     [--allow-custom-naming --naming-org <code> --naming-system <code> --naming-workload <code> --naming-mgmt <code> --naming-zone <code> --naming-prefix <p> --naming-postfix <p> --naming-type-codes <k=v,...>] \
 #     [--env-name <n> --law-name <n> --subnet-aca-name <n> --subnet-pe-name <n> --subnet-aks-name <n> --pg-server-name <n> --uami-console-name <n> --uami-core-name <n> --ca-console-name <n> --ca-operator-name <n> --ca-core-name <n> --ca-postgres-name <n> --caj-migrate-name <n> --pe-file-name <n> --pe-psc-name <n> --dns-link-name <n> --aks-node-rg <n> --aks-nodepool-name <n>] \
@@ -49,6 +50,8 @@ if [[ ! -r "$_FDAI_AZ_COMMON_LIB" ]]; then
 fi
 # shellcheck source=lib/az-common.sh
 source "$_FDAI_AZ_COMMON_LIB"
+# shellcheck source=lib/observer-access.sh
+source "$(dirname "$_FDAI_AZ_COMMON_LIB")/observer-access.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/console-installation-licensing.sh"
 RUNTIME="aca"
 DATABASE_MODE="managed"
@@ -74,7 +77,9 @@ VNET_NAME_OVERRIDE=""
 VNET_CIDR=""
 VNET_CIDR_EXPLICIT=0
 NETWORK_MODE="public"
-OBSERVE_SCOPE="${FDAI_OBSERVE_SCOPE:-subscription}"
+# management-group (default): read-only access to every subscription in the tenant, later ones included.
+OBSERVE_SCOPE="${FDAI_OBSERVE_SCOPE:-management-group}"
+OBSERVE_MANAGEMENT_GROUP="${FDAI_OBSERVE_MANAGEMENT_GROUP:-}"
 OBSERVE_RGS="${FDAI_OBSERVE_RGS:-}"
 # Read-only mandatory monitoring in Core (on by default): 0 or --no-mandatory-monitoring turns it off.
 MANDATORY_MONITORING="${FDAI_MANDATORY_MONITORING:-1}"
@@ -1069,6 +1074,7 @@ while [[ $# -gt 0 ]]; do
     --vnet-cidr) VNET_CIDR="$2"; VNET_CIDR_EXPLICIT=1; shift 2 ;;
     --network-mode) NETWORK_MODE="${2,,}"; shift 2 ;;
     --observe-scope) OBSERVE_SCOPE="${2,,}"; shift 2 ;;
+    --observe-management-group) OBSERVE_MANAGEMENT_GROUP="$2"; shift 2 ;;
     --observe-rgs) OBSERVE_RGS="$2"; shift 2 ;;
     --no-mandatory-monitoring) MANDATORY_MONITORING=0; shift ;;
     --private-dns-mode) PRIVATE_DNS_MODE="${2,,}"; shift 2 ;;
@@ -1368,12 +1374,18 @@ case "$NETWORK_MODE" in
     ;;
 esac
 case "$OBSERVE_SCOPE" in
-  subscription|rg) ;;
+  management-group|subscription|rg) ;;
   *)
-    echo "ERROR: --observe-scope must be 'subscription' or 'rg', got '${OBSERVE_SCOPE}'" >&2
+    echo "ERROR: --observe-scope must be 'management-group', 'subscription' or 'rg', got '${OBSERVE_SCOPE}'" >&2
     exit 2
     ;;
 esac
+if [[ -n "$OBSERVE_MANAGEMENT_GROUP" ]]; then
+  if [[ "$OBSERVE_SCOPE" != "management-group" || ! "$OBSERVE_MANAGEMENT_GROUP" =~ ^[A-Za-z0-9_.()-]{1,90}$ ]]; then
+    echo "ERROR: --observe-management-group needs a management group ID and --observe-scope management-group." >&2
+    exit 2
+  fi
+fi
 # Passed to Core on ACA and AKS. An explicit "false" is needed: the observer defaults to enabled when unset.
 # The observer reads the workspace from FDAI_MONITOR_WORKSPACE_ID and uses the roles Core already holds.
 case "$MANDATORY_MONITORING" in
@@ -3942,7 +3954,8 @@ for console_ro_role in "Log Analytics Reader"; do
     || echo "[deploy-console-azure] NOTE: optional read-only role '${console_ro_role}' skipped for ${UAMI_CONSOLE} (insufficient privilege or already inherited)" >&2
 done
 ensure_role_assignment_with_readback "$UAMI_CORE_PRINCIPAL" "AcrPull" "$ACR_ID" "$UAMI_CORE"
-# C2: Support both subscription-wide and RG-scoped least-privilege observation (`--observe-scope subscription|rg`).
+# C2: The installation subscription (or its named resource groups) must be readable. Wider access for
+# `--observe-scope management-group` follows in step 4c and never blocks the installation.
 if [[ "$OBSERVE_SCOPE" == "rg" ]]; then
   echo "[deploy-console-azure] RG-scoped observation enabled (--observe-scope rg): assigning Reader on ${#_OBSERVE_TARGET_SCOPES[@]} resource group(s)."
   for _obs_scope in "${_OBSERVE_TARGET_SCOPES[@]}"; do
@@ -3998,6 +4011,28 @@ if [[ "$_UAMI_EXISTED_BEFORE" -eq 1 ]]; then
 else
   emit_stage_done identities_rbac
 fi
+fi
+
+# 4c. Observe every subscription of the management group and give Core its Resource Graph reader pool.
+CORE_OBSERVER_ENV_ARGS=("FDAI_OBSERVE_SCOPE=${OBSERVE_SCOPE}")
+CORE_EXTRA_UAMI_IDS=()
+if [[ "$OBSERVE_SCOPE" == "subscription" ]]; then
+  # Chosen explicitly (it is not the default), so a later update must not widen it.
+  CORE_OBSERVER_ENV_ARGS+=("FDAI_OBSERVE_SCOPE_PINNED=1")
+elif [[ "$OBSERVE_SCOPE" == "management-group" ]]; then
+  OA_RG="$RG"; OA_SUB_ID="$SUB_ID"; OA_TENANT_ID="$TENANT_ID"; OA_REGION="$REGION"
+  OA_CORE_PRINCIPAL="$UAMI_CORE_PRINCIPAL"; OA_MANAGEMENT_GROUP="$OBSERVE_MANAGEMENT_GROUP"; OA_LOG="deploy-console-azure"
+  az_tag_args_for_component "core"
+  OA_TAG_ARGS=("${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}")
+  if fdai_oa_apply; then
+    CORE_OBSERVER_ENV_ARGS=("${OA_CORE_ENV[@]}")
+    CORE_EXTRA_UAMI_IDS=("${OA_POOL_IDS[@]}")
+  else
+    echo "[deploy-console-azure] WARN: could not read the tenant's subscriptions; FDAI observes ${SUB_ID} only. Re-run the installer or update from Lifecycle Hub to retry." >&2
+  fi
+  if [[ -n "$OBSERVE_MANAGEMENT_GROUP" ]]; then
+    CORE_OBSERVER_ENV_ARGS+=("FDAI_OBSERVE_MANAGEMENT_GROUP=${OBSERVE_MANAGEMENT_GROUP}")
+  fi
 fi
 
 # Helper: emit ordered migration SQL stream using pure Bash + jq
@@ -5776,13 +5811,15 @@ MIG_PRIV_DOCKER_EOF
       _T_CORE_IMG="$(application_image core-control-plane)"
       _T_OP_IMG="$(application_image operator-service)"
       _T_CON_IMG="$(application_image console-v1)"
-      if ! jq -e --arg img "$_T_CORE_IMG" --arg net "$NETWORK_MODE" --arg obs "$OBSERVE_SCOPE" --arg aud "api://${APP_ID}" --arg mm "$MANDATORY_MONITORING_FLAG" '
+      if ! jq -e --arg img "$_T_CORE_IMG" --arg net "$NETWORK_MODE" --arg obs "$OBSERVE_SCOPE" --arg aud "api://${APP_ID}" --arg mm "$MANDATORY_MONITORING_FLAG" \
+        --arg pool "$(printf '%s\n' "${CORE_OBSERVER_ENV_ARGS[@]}" | sed -n 's/^FDAI_ARG_UAMI_CLIENT_IDS=//p')" '
         .properties.provisioningState == "Succeeded"
         and (.properties.latestReadyRevisionName | type == "string" and length > 0)
         and .properties.latestRevisionName == .properties.latestReadyRevisionName
         and (.properties.template.containers[0].image // "") == $img
         and ((.properties.template.containers[0].env // []) | any(.name == "FDAI_NETWORK_MODE" and .value == $net))
         and ((.properties.template.containers[0].env // []) | any(.name == "FDAI_OBSERVE_SCOPE" and .value == $obs))
+        and ([(.properties.template.containers[0].env // [])[] | select(.name == "FDAI_ARG_UAMI_CLIENT_IDS") | .value][0] // "") == $pool
         and ((.properties.template.containers[0].env // []) | any(.name == "FDAI_MANDATORY_MONITORING_ENABLED" and .value == $mm))
         and ((.properties.template.containers[0].env // []) | any(.name == "FDAI_MANDATORY_SCHEDULER_ENABLED" and .value == $mm))
         and ((.properties.template.containers[0].env // []) | any(.name == "FDAI_API_AUDIENCE" and .value == $aud))
@@ -5935,7 +5972,7 @@ MIG_PRIV_DOCKER_EOF
     APPI_ENV_ARGS=("APPLICATIONINSIGHTS_CONNECTION_STRING=${APPI_CONN_STR}")
   fi
 
-  CORE_PRIVATE_ENV_ARGS=("FDAI_NETWORK_MODE=${NETWORK_MODE}" "FDAI_OBSERVE_SCOPE=${OBSERVE_SCOPE}")
+  CORE_PRIVATE_ENV_ARGS=("FDAI_NETWORK_MODE=${NETWORK_MODE}" "${CORE_OBSERVER_ENV_ARGS[@]}")
   if [[ "$NETWORK_MODE" != "public" ]]; then
     CORE_PRIVATE_ENV_ARGS+=("FDAI_ALLOW_PRIVATE_LOG_WORKSPACES=1")
   fi
@@ -5965,6 +6002,8 @@ MIG_PRIV_DOCKER_EOF
       min_rep="$6" max_rep="$7" cpu="$8" mem="$9" comp_tag="${10}"
     shift 10
     local -a env_pairs=("$@")
+    local extra_uami_json='{}'
+    if [[ "$comp_tag" == "core" ]]; then extra_uami_json="$(core_extra_uami_json)"; fi
     local app_uri="${ARM_ENDPOINT}/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${app_name}?api-version=2025-01-01"
     local list_secrets_uri="${ARM_ENDPOINT}/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${app_name}/listSecrets?api-version=2025-01-01"
     local existing_secrets='[]'
@@ -5985,6 +6024,7 @@ MIG_PRIV_DOCKER_EOF
       --arg loc "$REGION" \
       --arg envId "$ENV_ID" \
       --arg uamiId "$uami_id" \
+      --argjson extraUami "$extra_uami_json" \
       --arg reg "$ACR_LOGIN" \
       --arg appName "$app_name" \
       --arg img "$image" \
@@ -6002,7 +6042,7 @@ MIG_PRIV_DOCKER_EOF
       | ($existingSecrets | map(select(.name as $n | ($replaceNames | index($n)) == null))) as $preserved
       | ({
         location: $loc,
-        identity: { type: "UserAssigned", userAssignedIdentities: { ($uamiId): {} } },
+        identity: { type: "UserAssigned", userAssignedIdentities: ({ ($uamiId): {} } + $extraUami) },
         properties: {
           managedEnvironmentId: $envId,
           configuration: {
@@ -6820,6 +6860,10 @@ az identity federated-credential create -g "$RG" --identity-name "$UAMI_CORE" \
   --issuer "$AKS_OIDC_ISSUER" \
   --subject "system:serviceaccount:${K8S_NAMESPACE}:fdai-core-sa" \
   --audience "api://AzureADTokenExchange" -o none 2>/dev/null || true
+if [[ "${#CORE_EXTRA_UAMI_IDS[@]}" -gt 0 ]]; then
+  fdai_oa_federate_pool "$AKS_OIDC_ISSUER" "system:serviceaccount:${K8S_NAMESPACE}:fdai-core-sa" "aks-${K8S_NAMESPACE}-core" \
+    || echo "[deploy-console-azure] WARN: some Resource Graph reader identities are not linked to the Core service account; re-run to retry." >&2
+fi
 
 kubectl -n "$K8S_NAMESPACE" apply -f - <<SA_EOF
 apiVersion: v1
@@ -7208,6 +7252,7 @@ render_and_apply_aks_deployment \
   FDAI_KUBERNETES_SUBSCRIPTION_DISCOVERY=1 \
   "${MANDATORY_MONITORING_ENV_ARGS[@]}" \
   "${K8S_PRIVATE_ENVS[@]}" \
+  "${CORE_OBSERVER_ENV_ARGS[@]}" \
   "${K8S_LAW_ENVS[@]}" \
   "${K8S_APPI_ENVS[@]}" \
   "${K8S_CORE_LLM_ENVS[@]}" \
