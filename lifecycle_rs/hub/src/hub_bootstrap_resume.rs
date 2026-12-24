@@ -1033,7 +1033,7 @@ pub(super) fn exec_spec_for_plan(
             release_channel: plan.release_channel.as_deref(),
             edition: Some(&plan.edition),
             default_lang: Some(&plan.default_lang),
-            stencil_profile_path: stencil_profile_path,
+            stencil_profile_path,
             live_apply_requested: plan.live_apply_requested,
         })
     }

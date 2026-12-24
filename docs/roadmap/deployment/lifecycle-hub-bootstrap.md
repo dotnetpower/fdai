@@ -52,14 +52,60 @@ never replaces that trust root.
 The launcher accepts `--runtime aks|aca`, `--database managed|self-hosted`, `--region <region>`,
 `--network-mode public|private-backends|full-private`, and `--mode production|test`, keeping
 compute and PostgreSQL co-located in the same Azure region.
-In `/setup`, operators can also select the network isolation profile before plan approval:
-`public` (default compatibility), `private-backends` (ACR Premium, PostgreSQL, and Storage over
-Private Endpoints with `publicNetworkAccess` disabled and VNet-internal DB migrations, while
-keeping Console HTTPS + Entra Easy Auth with optional CIDR allowlisting), or `full-private`
-(backend Private Endpoints plus internal-only ACA with Private DNS or AKS private cluster,
-requiring VPN/Bastion/VNet access). Both private profiles support automatic Private DNS Zone
-creation or reusing an existing central Private DNS resource group (`--private-dns-mode existing`).
+In `/setup`, operators can also select the
+[network isolation profile](#private-network-profiles) before plan approval.
 `/setup` and `/setup/api/*` remain fail-closed when remote Hub mode is active.
+
+## Private network profiles
+
+`public` is the default. The two private profiles place ACR Premium, PostgreSQL and Storage behind
+Private Endpoints, disable `publicNetworkAccess`, run DB migrations inside the VNet, and give the
+Console and the always-on Hub internal ingress only. They differ only in the AKS control plane:
+
+| Profile | Console and Hub ingress | AKS API server |
+|---------|-------------------------|----------------|
+| `private-backends` | Internal ACA environment or internal load balancer | Public |
+| `full-private` | Internal ACA environment or internal load balancer | Private cluster |
+
+Browsers reach a private installation through a VPN, Bastion or a peered VNet that resolves its
+private DNS zone. Both profiles create Private DNS Zones or reuse a central Private DNS resource
+group (`--private-dns-mode existing`).
+
+### Outbound path
+
+A private VNet has no default outbound access, so every new private installation must choose a path:
+
+| `--egress-mode` | Outbound traffic | Public IPs created | Required input |
+|-----------------|------------------|--------------------|----------------|
+| `udr` | A route table sends all traffic to the hub load balancer or firewall | None | `--hub-vnet-id`, `--egress-next-hop-ip` |
+| `nat` | A NAT gateway in the FDAI resource group | One, for outbound traffic only | None; `--hub-vnet-id` optionally adds the peering |
+
+The hub VNet can be in another subscription. If the signed-in account cannot create the hub side of
+the peering, the run stops and shows the command for a Network Contributor on the hub VNet.
+
+An installation that predates this choice keeps its ingress and outbound path. Select
+**Keep an existing installation unchanged** to update it. Only such a `private-backends`
+installation still accepts Console allowlist CIDRs, because the others have no public ingress.
+
+### Prove the network before the Dry Run
+
+1. **Check hub connection** in Step 2 reads the hub VNet, peering, address ranges and next hop. It
+   creates nothing. The same results appear in the preflight list, where a failed check means that
+   the setup is not ready for a plan.
+2. **Prepare and test network** in Step 3 creates the resource group, VNet, peering and route or NAT
+   gateway, then reaches every required address from a temporary container inside the VNet. It needs
+   live execution and an explicit confirmation that it creates resources. The deployment reuses the
+   network. When the test ends, the 15-minute review window starts again.
+3. The Dry Run and the live deployment of a `udr` plan require a passing test for the same
+   subscription, resource group, region, VNet and outbound inputs. A changed input needs a new test.
+
+A result is `pass`, `warn`, `fail` or `unverified`, and only `pass` is proof. An `unverified` result,
+or a server without live execution, needs an explicit acknowledgment before the Dry Run. A failed
+test cannot be acknowledged. The test is optional for `nat`, because the temporary container cannot
+prove the NAT path. The firewall whitelist in the review lists every address that the test contacts.
+
+Example: a spoke deployment with `udr` fails on `mcr.microsoft.com`. The operator adds the firewall
+rule from the whitelist, tests again, gets `pass` for every channel, and starts the Dry Run.
 
 ## Complete installation
 
@@ -110,8 +156,8 @@ serializes jobs and publishes a current-process heartbeat.
 An expired review, dead executor, missing private state, failed verification or uncertain effect
 is not success. Restarting preserves the request and original engine records without automatically
 replaying effects. Explicit resume uses the retained configuration and existing readback/recovery
-path; it cannot change the installation target or artifact source. A changed plan requires its own
-current decision.
+path; it cannot change the installation target, the artifact source or the outbound path, or switch
+a public plan to a private profile. A changed plan requires its own current decision.
 
 Do not delete the state directory to clear a failure. It contains installation evidence and
 executor-private authentication material. It should remain outside source control, readable only

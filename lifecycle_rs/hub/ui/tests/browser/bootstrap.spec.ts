@@ -1115,7 +1115,11 @@ test("vnet cidr persists on blur and setup UI layout/validation stay consistent"
   await expect(netCards.nth(1)).toHaveClass(/is-selected/);
   await expect(page.locator("#private-network-options")).toBeVisible();
 
+  // The allowlist applies only to an existing installation that still has a public Console.
   const cidrsInput = page.locator("#console-allowed-cidrs");
+  await expect(cidrsInput).toBeHidden();
+  await expect(page.locator("#install")).toBeDisabled();
+  await page.locator("#egress-mode").selectOption("existing");
   await cidrsInput.fill("not-a-cidr");
   await expect(cidrsInput).toHaveAttribute("aria-invalid", "true");
   await expect(page.locator("#private-net-error")).toBeVisible();
@@ -1141,11 +1145,11 @@ test("vnet cidr persists on blur and setup UI layout/validation stay consistent"
   await expect(cidrInput).toHaveAttribute("aria-invalid", "false");
   await expect(page.locator("#install")).toBeEnabled();
 
-  // 4. Always-on Lifecycle Hub hides console-only VNet/network/naming fields and preserves rg-fdai-hub-* across refresh
+  // 4. Always-on Lifecycle Hub keeps the network fields, hides naming, and preserves rg-fdai-hub-* across refresh
   await page.locator("#card-target-hub").click();
-  await expect(page.locator("#vnet-name-field")).toBeHidden();
-  await expect(page.locator("#vnet-cidr-field")).toBeHidden();
-  await expect(page.locator("#network-access-field")).toBeHidden();
+  await expect(page.locator("#vnet-name-field")).toBeVisible();
+  await expect(page.locator("#vnet-cidr-field")).toBeVisible();
+  await expect(page.locator("#network-access-field")).toBeVisible();
   await expect(page.locator("#org-prefix-card")).toBeHidden();
   await app.refresh();
   await expect(page.locator("#resource-group")).toHaveValue(/^rg-fdai-hub-/);
@@ -1169,6 +1173,8 @@ test("vnet cidr persists on blur and setup UI layout/validation stay consistent"
         vnet_name: "vnet-fdai-aca-krc",
         vnet_cidr: "10.20.0.0/24",
         network_access_mode: "private-backends",
+        egress_mode: "udr",
+        egress_next_hop_ip: "10.9.0.4",
       },
     },
   });
@@ -1644,5 +1650,129 @@ test("reinstalling after a completed deployment works from Step 2, ready CTA (co
   await expect(page.locator("#region")).toHaveValue("eastus");
 });
 
+const hubVnetId = "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-hub/providers/Microsoft.Network/virtualNetworks/vnet-hub";
+const udr = { egress_mode: "udr", hub_vnet_id: hubVnetId, egress_next_hop_ip: "10.9.0.4" };
 
+test("private network setup needs an outbound path and sends only the fields of the selected path", async ({ page }) => {
+  const checks = [
+    { id: "network:hub-vnet", label: "Hub VNet", label_ko: "허브 VNet", status: "pass", detail: "Found." },
+    { id: "network:next-hop", label: "Next hop", label_ko: "다음 홉", status: "unverified", detail: "Cannot read it." },
+  ];
+  const app = await fixture(page, idle(), { schema_version: "fdai.bootstrap-preflight.v1", toolchain: {}, checks });
+  await app.open();
+  await page.locator('.net-card:has(input[value="private-backends"])').click();
+  await expect(page.locator("#install")).toBeDisabled();
+  await expect(page.locator("#private-net-error")).toHaveText("Choose an outbound path for the private network.");
+  await expect(page.locator("#hub-vnet-id-field")).toBeHidden();
 
+  await page.locator("#egress-mode").selectOption("udr");
+  await page.locator("#hub-vnet-id").fill(hubVnetId);
+  await page.locator("#egress-next-hop-ip").fill("20.1.2.3");
+  await expect(page.locator("#egress-next-hop-ip")).toHaveAttribute("aria-invalid", "true");
+  await expect(page.locator("#check-network")).toBeDisabled();
+  await page.locator("#egress-next-hop-ip").fill("10.9.0.4");
+  await expect(page.locator("#install")).toBeEnabled();
+  await expect(page.locator("#network-check-list li")).toHaveCount(0);
+
+  app.set({ ...idle(), guided_profile: { ...guidedProfile, network_access_mode: "private-backends", ...udr } });
+  await page.locator("#check-network").click();
+  await expect.poll(() => app.posts.length).toBe(1);
+  expect(app.posts[0].body).toMatchObject({ action: "configure", payload: { network_access_mode: "private-backends", ...udr } });
+  await expect(page.locator("#network-check-list li")).toHaveText([/Hub VNet · Passed/, /Next hop · Not verified/]);
+  // An edited value no longer matches the checked one.
+  await page.locator("#egress-next-hop-ip").fill("10.9.0.5");
+  await expect(page.locator("#network-check-list li")).toHaveCount(0);
+
+  await page.locator("#egress-mode").selectOption("nat");
+  await expect(page.locator("#egress-next-hop-field")).toBeHidden();
+  await expect(page.locator("#hub-vnet-id-label")).toHaveText("Hub VNet resource ID (optional)");
+  await page.locator("#hub-vnet-id").fill("");
+  await page.locator("#install").click();
+  await expect.poll(() => app.posts.length).toBe(2);
+  expect(app.posts[1].body).toMatchObject({
+    action: "install",
+    payload: { network_access_mode: "private-backends", egress_mode: "nat", hub_vnet_id: "", egress_next_hop_ip: "", console_allowed_cidrs: "" },
+  });
+});
+
+test("network test creates resources only after confirmation and gates the Dry Run", async ({ page }) => {
+  const review = { ...exactReview(), target: { resource_group: "rg-spoke", subscription_name: "Spoke", network_access_mode: "private-backends", ...udr } };
+  const network = { applies: true, required: true, can_run: true, job: null, result: null, diagnosis: null } as Record<string, unknown>;
+  const state = (networkTest: Record<string, unknown>) => ({
+    ...idle(), phase: "review", request_id: "req-net", review, network_test: { ...network, ...networkTest },
+    guided_profile: { ...guidedProfile, network_access_mode: "private-backends", ...udr },
+  });
+  const app = await fixture(page, state({}));
+  await app.open();
+  const approve = page.locator("#approve");
+  const badge = page.locator("#network-test-badge");
+  const run = page.locator("#network-test-run");
+  await expect(page.locator("#review-target-network")).toContainText("10.9.0.4");
+  await expect(badge).toHaveText("Not tested");
+  await expect(approve).toBeDisabled();
+  await expect(run).toBeDisabled();
+  await expect(page.locator("#network-test-confirm-text")).toContainText("rg-spoke");
+  await page.locator("#network-test-confirm").check();
+  app.set(state({ job: { status: "running" } }));
+  await run.click();
+  await expect.poll(() => app.posts.length).toBe(1);
+  expect(app.posts[0].body).toEqual({ action: "prepare_network", payload: { review_id: "review-foundation", confirm_create_resources: true } });
+  await expect(badge).toHaveText("Testing");
+  await expect(approve).toBeDisabled();
+  await expect(page.locator("#decline")).toBeDisabled();
+  await expect(page.locator("#network-test-stop")).toBeVisible();
+
+  // The page polls while the test runs, so the result appears without a refresh.
+  const failed = { id: "network:channel:mcr.microsoft.com", label: "Outbound channel: mcr.microsoft.com", label_ko: "아웃바운드 채널: mcr.microsoft.com", status: "fail", detail: "timeout" };
+  app.set(state({
+    job: { status: "failed" }, result: { status: "fail", matches_plan: true, checks: [failed] },
+    diagnosis: { category: "azure_network_handoff_required", remediation: "The hub side is missing.", remediation_ko: "허브 쪽이 없습니다.", handoff_role: "Network Contributor (hub VNet)", handoff_commands: "az network vnet peering create" },
+  }));
+  await expect(badge).toHaveText("Failed");
+  await expect(page.locator("#network-test-list li")).toHaveText([/mcr\.microsoft\.com · Failed/]);
+  await expect(page.locator("#network-test-handoff-code")).toHaveText("az network vnet peering create");
+  await expect(page.locator("#network-ack-row")).toBeHidden();
+  await expect(approve).toBeDisabled();
+
+  app.set(state({ result: { status: "unverified", matches_plan: true, checks: [{ ...failed, status: "unverified" }] } }));
+  await app.refresh();
+  await expect(badge).toHaveText("Not verified");
+  await expect(approve).toBeDisabled();
+  await page.locator("#network-ack").check();
+  await expect(approve).toBeEnabled();
+  await page.locator("#locale").selectOption("ko");
+  await expect(page.locator("#network-test-heading")).toHaveText("네트워크 준비 및 테스트");
+  await expect(page.locator("#network-test-list li")).toHaveText([/아웃바운드 채널: mcr\.microsoft\.com · 미검증/]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+  await page.locator("#network-ack").check();
+  await approve.click();
+  await expect.poll(() => app.posts.length).toBe(2);
+  expect(app.posts[1].body).toMatchObject({ approved: true, acknowledge_unverified_network: true });
+
+  app.set(state({ result: { status: "pass", matches_plan: true, checks: [] } }));
+  await app.refresh();
+  await expect(approve).toBeEnabled();
+  await approve.click();
+  await expect.poll(() => app.posts.length).toBe(3);
+  expect(app.posts[2].body.acknowledge_unverified_network).toBeUndefined();
+});
+
+test("policy recovery to a private network opens setup for a new plan instead of resuming", async ({ page }) => {
+  const app = await fixture(page, {
+    ...idle(), phase: "failed", request_id: "req-policy", action: "install", error_code: "executor_exit_1",
+    guided_profile: { ...guidedProfile, network_access_mode: "public" },
+    last_failure_diagnosis: { category: "azure_policy_denied", retryable: true, remediation: "Policy blocks public access.", recommended_network_mode: "private-backends" },
+  });
+  await app.open();
+  const apply = page.locator("#apply-recovery-continue");
+  await expect(apply).toHaveText("Open setup with this network mode");
+  app.set(idle());
+  await apply.click();
+  await expect.poll(() => app.posts.length).toBe(1);
+  expect(app.posts[0].body.action).toBe("reset");
+  await expect(page.locator("#wizard-layout")).toHaveAttribute("data-active-step", "2");
+  await expect(page.locator('input[name="network-access-mode"][value="private-backends"]')).toBeChecked();
+  await expect(page.locator("#egress-mode")).toBeFocused();
+  await expect(page.locator("#notice")).toHaveText("Choose an outbound path, then create a new plan.");
+  await expect(page.locator("#install")).toBeDisabled();
+});

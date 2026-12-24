@@ -49,7 +49,7 @@ const MAX_SETUP_BODY_BYTES: usize = 32 * 1024;
 const MAX_STENCIL_UPLOAD_BYTES: usize = 256 * 1024;
 const MAX_STENCIL_ACTION_BODY_BYTES: usize = 300 * 1024;
 const MAX_LOG_RING_ENTRIES: usize = 500;
-const REVIEW_TTL_SECS: u64 = 900;
+pub(super) const REVIEW_TTL_SECS: u64 = 900;
 
 /// Redacts sensitive credentials, bearer tokens, SAS signatures, passwords, and PEM keys
 /// from bootstrap diagnostic logs before persisting to the in-memory ring buffer.

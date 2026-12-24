@@ -744,7 +744,22 @@ async fn dry_run_policy_conflict_blocks_and_inline_resume_updates_tags_region_an
         json!(["prd", "dev", "qas", "poc", "com"])
     );
 
-    // 3. Inline modify tags + region + network_access_mode via resume WITHOUT resetting!
+    // 3. A switch to a private network needs a reviewed outbound path, so resume refuses it and
+    //    leaves the retained plan as it was.
+    let (net_code, net_json) = send(
+        "POST",
+        "/setup/api/actions",
+        vec![("origin", origin.clone()), ("x-fdai-csrf", csrf.clone())],
+        Some(json!({"action": "resume", "payload": {"network_access_mode": "private-backends"}}).to_string()),
+    )
+    .await;
+    assert_eq!(net_code, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(net_json["error"], "network_change_needs_new_plan");
+    let (_, kept) = send("GET", "/setup/api/status", vec![], None).await;
+    assert_eq!(kept["phase"], "blocked");
+    assert_eq!(kept["guided_profile"]["network_access_mode"], "public");
+
+    // 4. Inline modify tags + region via resume WITHOUT resetting!
     let (res_code, _) = send(
         "POST",
         "/setup/api/actions",
@@ -754,8 +769,7 @@ async fn dry_run_policy_conflict_blocks_and_inline_resume_updates_tags_region_an
                 "action": "resume",
                 "payload": {
                     "resource_tags": "env=prd, service=fdai",
-                    "region": "koreacentral",
-                    "network_access_mode": "private-backends"
+                    "region": "koreacentral"
                 }
             })
             .to_string(),
@@ -777,13 +791,13 @@ async fn dry_run_policy_conflict_blocks_and_inline_resume_updates_tags_region_an
     assert_eq!(passed_status["execution"]["dry_run"], true);
     assert_eq!(passed_status["execution"]["status"], "succeeded");
     assert_eq!(passed_status["guided_profile"]["region"], "koreacentral");
-    assert_eq!(passed_status["guided_profile"]["network_access_mode"], "private-backends");
+    assert_eq!(passed_status["guided_profile"]["network_access_mode"], "public");
     assert_eq!(passed_status["guided_profile"]["resource_tags"]["env"], "prd");
 
     let logged = std::fs::read_to_string(&argv_log).unwrap_or_default();
     let last_line = logged.lines().last().unwrap_or("");
     assert!(last_line.contains("--region koreacentral"), "last_line={last_line}");
-    assert!(last_line.contains("--network-mode private-backends"), "last_line={last_line}");
+    assert!(!last_line.contains("--network-mode"), "last_line={last_line}");
     assert!(last_line.contains("env=prd"), "last_line={last_line}");
 
     srv.abort();
@@ -1287,6 +1301,7 @@ async fn ready_session_allows_fresh_reset_and_direct_reinstall_without_stale_sta
     initial.console_entra_app_id = Some(String::from("11111111-1111-1111-1111-111111111111"));
     initial.console_owner_id = Some(String::from("22222222-2222-2222-2222-222222222222"));
     initial.network_access_mode = String::from("private-backends");
+    initial.egress = crate::hub_bootstrap_egress::EgressProfile::parse(Some("existing"), None, None).unwrap();
     initial.naming.mode = String::from("custom");
     initial.naming.org_code = String::from("acme");
     initial.stencil_profile_json = Some(String::from("{\"stencil_id\":\"custom-1\"}"));

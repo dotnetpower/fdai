@@ -1,7 +1,7 @@
 ---
 title: Lifecycle Hub Bootstrap
 translation_of: lifecycle-hub-bootstrap.md
-translation_source_sha: 158906aa056b420de7674310d20bb1d6beeb367f
+translation_source_sha: 7bee7364b1a660cdbe258f3984548a97b17aefad
 translation_revised: 2026-12-24
 ---
 # Lifecycle Hub Bootstrap
@@ -55,14 +55,60 @@ fdai-hub start \
 시작 명령은 `--runtime aks|aca`, `--database managed|self-hosted`, `--region <region>`,
 `--network-mode public|private-backends|full-private`, `--mode production|test` 옵션을 지원하며
 컴퓨팅과 PostgreSQL을 같은 Azure 리전에 배치합니다.
-`/setup` 화면에서도 계획 승인 전에 네트워크 격리 프로필을 선택할 수 있습니다:
-`public`(기본 호환 모드), `private-backends`(ACR Premium·PostgreSQL·스토리지를 Private
-Endpoint로 연결하고 `publicNetworkAccess`를 비활성화하며 VNet 내부 Job으로 DB 마이그레이션을 실행하되,
-콘솔은 HTTPS + Entra Easy Auth 및 선택적 허용 CIDR 유지), `full-private`(백엔드 Private
-Endpoint에 더해 ACA 내부 전용 환경 + Private DNS 또는 AKS Private Cluster로 구성, VPN·Bastion·VNet
-접속 필요). 두 Private 프로필 모두 Private DNS 영역 자동 생성 또는 기존 중앙 Private DNS 리소스
-그룹 재사용(`--private-dns-mode existing`)을 지원합니다.
+`/setup` 화면에서도 계획 승인 전에 [네트워크 격리 프로필](#사설-네트워크-프로필)을 선택할 수 있습니다.
 원격 Hub 모드가 활성화되면 `/setup`과 `/setup/api/*`는 기본 차단(fail-closed) 상태를 유지합니다.
+
+## 사설 네트워크 프로필
+
+기본값은 `public`입니다. 두 사설 프로필은 ACR Premium, PostgreSQL, 스토리지를 Private Endpoint로
+연결하고 `publicNetworkAccess`를 비활성화하며 DB 마이그레이션을 VNet 안에서 실행합니다.
+Console과 상시 실행 Hub에는 내부 인그레스만 제공합니다. 두 프로필은 AKS 제어 평면만 다릅니다.
+
+| 프로필 | Console과 Hub 인그레스 | AKS API 서버 |
+|--------|------------------------|--------------|
+| `private-backends` | 내부 ACA 환경 또는 내부 로드 밸런서 | 공개 |
+| `full-private` | 내부 ACA 환경 또는 내부 로드 밸런서 | Private Cluster |
+
+브라우저는 VPN, Bastion 또는 Private DNS 영역을 조회할 수 있는 피어링된 VNet을 통해 접속합니다.
+두 프로필 모두 Private DNS 영역을 새로 만들거나 기존 중앙 Private DNS 리소스 그룹을 재사용할 수
+있습니다(`--private-dns-mode existing`).
+
+### 아웃바운드 경로
+
+사설 VNet에는 기본 아웃바운드 경로가 없으므로 새 사설 설치에서는 경로를 반드시 선택해야 합니다.
+
+| `--egress-mode` | 아웃바운드 트래픽 | 생성되는 공인 IP | 필수 입력 |
+|-----------------|-------------------|------------------|-----------|
+| `udr` | 경로 테이블이 모든 트래픽을 허브 로드 밸런서 또는 방화벽으로 전달 | 없음 | `--hub-vnet-id`, `--egress-next-hop-ip` |
+| `nat` | FDAI 리소스 그룹의 NAT 게이트웨이 | 1개(아웃바운드 전용) | 없음. `--hub-vnet-id`를 지정하면 피어링도 생성 |
+
+허브 VNet은 다른 구독에 있어도 됩니다. 로그인한 계정이 허브 쪽 피어링을 만들 수 없으면 실행을 멈추고
+허브 VNet의 Network Contributor가 실행할 명령을 보여 줍니다.
+
+이 선택 항목이 생기기 전에 설치한 환경은 기존 인그레스와 아웃바운드 경로를 유지합니다. 이런 환경을
+업데이트할 때는 **기존 설치 구성을 그대로 유지**를 선택하세요. Console 허용 CIDR은 이런
+`private-backends` 설치에서만 사용할 수 있습니다. 그 밖의 사설 설치에는 공개 인그레스가 없습니다.
+
+### 드라이런 전에 네트워크 검증
+
+1. 2단계의 **허브 연결 확인**은 허브 VNet, 피어링, 주소 대역, 다음 홉을 조회합니다. 리소스는 만들지
+   않습니다. 같은 결과가 사전 점검 목록에도 나타나며, 실패한 항목이 있으면 계획을 만들 준비가 되지
+   않은 상태로 표시합니다.
+2. 3단계의 **네트워크 준비 및 테스트**는 리소스 그룹, VNet, 피어링과 경로 또는 NAT 게이트웨이를 만든 뒤
+   VNet 안의 임시 컨테이너에서 필요한 모든 주소에 접속해 봅니다. 실제 실행 모드여야 하고, 리소스를
+   만든다는 점을 명시적으로 확인해야 합니다. 배포에서는 이 네트워크를 다시 사용합니다. 테스트가
+   끝나면 15분 검토 기한이 새로 시작됩니다.
+3. `udr` 계획의 드라이런과 실제 배포에는 구독, 리소스 그룹, 리전, VNet, 아웃바운드 입력이 모두 같은
+   테스트의 통과 결과가 필요합니다. 입력을 바꾸면 다시 테스트해야 합니다.
+
+결과는 `pass`, `warn`, `fail`, `unverified` 중 하나이며 `pass`만 검증된 것으로 봅니다. 결과가
+`unverified`이거나 서버가 실제 실행 모드가 아니면, 검증되지 않았음을 명시적으로 확인해야 드라이런을
+시작할 수 있습니다. 실패한 테스트는 이 방법으로 넘어갈 수 없습니다. 임시 컨테이너로는 NAT 경로를
+입증할 수 없으므로 `nat`에서는 테스트가 선택 사항입니다. 검토 화면의 방화벽 허용 목록에는 테스트가
+접속하는 모든 주소가 들어 있습니다.
+
+예시: `udr` 배포의 테스트가 `mcr.microsoft.com`에서 실패합니다. 운영자는 허용 목록에 있는 규칙을
+방화벽에 추가하고 다시 테스트해 모든 채널이 `pass`인지 확인한 뒤 드라이런을 시작합니다.
 
 ## 설치 완료
 
@@ -109,8 +155,9 @@ Hub 이미지 설치는 기존의 최소한의 자체 보고형 Release Hub 배�
 
 검토 만료, 실행기 종료, 비공개 상태 누락, 검증 실패, 불확실한 외부 변경 결과는 성공이 아닙니다.
 재시작하면 요청과 원래 엔진 기록을 보존하되 외부 변경을 자동으로 반복하지 않습니다.
-명시적 재개는 저장된 구성과 기존 재조회 및 복구 경로를 사용하며 설치 대상이나 아티팩트 공급원을
-바꿀 수 없습니다. 계획이 바뀌면 현재 계획에 대한 결정이 필요합니다.
+명시적 재개는 저장된 구성과 기존 재조회 및 복구 경로를 사용합니다. 재개할 때는 설치 대상, 아티팩트
+공급원, 아웃바운드 경로를 바꾸거나 공개 계획을 사설 프로필로 전환할 수 없습니다. 변경된 계획에는 해당
+계획에 대한 새 결정이 필요합니다.
 
 실패를 지우기 위해 상태 디렉터리를 삭제하지 마세요. 설치 증적과 실행기 전용 인증 자료가
 들어 있습니다. 소스 관리 대상에서 제외하고 소유자만 읽을 수 있도록 유지하는 것이 좋습니다.

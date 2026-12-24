@@ -287,6 +287,7 @@ pub(super) fn handle_prepare_network(
     let task_id = ctx.next_task_id();
     let ctx_bg = Arc::clone(ctx);
     let egress = plan.egress;
+    let review_id = plan.review_id;
     let handle = tokio::spawn(async move {
         let _lease = lease;
         let (code, log_tail, err_code) = run_exec_spec_with_serial(&spec, DEFAULT_EXEC_TIMEOUT_SECS, None).await;
@@ -306,6 +307,14 @@ pub(super) fn handle_prepare_network(
                     job.error_code = err_code;
                 }
                 s.network_test.diagnosis = diagnosis;
+                // The test can outlast the review window, so the operator gets a full window to decide.
+                if s.review_id.as_deref() == Some(review_id.as_str()) {
+                    let expires = now_unix_secs().saturating_add(REVIEW_TTL_SECS);
+                    s.review_expires_at_unix = Some(expires);
+                    if let Some(review) = s.review.as_mut() {
+                        review["expires_at"] = json!(format_unix_rfc3339(expires));
+                    }
+                }
                 s.network_test.record = Some(NetworkTestRecord {
                     fingerprint,
                     status: status.to_string(),

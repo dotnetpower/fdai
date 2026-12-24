@@ -74,7 +74,103 @@
       en: "This action requires the Approver role.",
       ko: "이 작업에는 Approver 역할이 필요합니다.",
     },
+    egress_mode_required: {
+      en: "Choose an outbound path for the private network: hub route (UDR) or NAT gateway.",
+      ko: "사설 네트워크의 아웃바운드 경로를 선택하세요: 허브 경유(UDR) 또는 NAT 게이트웨이.",
+    },
+    invalid_egress_mode: {
+      en: "The outbound path must be a hub route (UDR) or a NAT gateway.",
+      ko: "아웃바운드 경로는 허브 경유(UDR) 또는 NAT 게이트웨이여야 합니다.",
+    },
+    hub_vnet_id_required: {
+      en: "Enter the resource ID of the hub VNet.",
+      ko: "허브 VNet의 리소스 ID를 입력하세요.",
+    },
+    invalid_hub_vnet_id: {
+      en: "The hub VNet resource ID is not valid.",
+      ko: "허브 VNet 리소스 ID가 올바르지 않습니다.",
+    },
+    egress_next_hop_ip_required: {
+      en: "Enter the private IP address of the hub load balancer or firewall.",
+      ko: "허브 로드 밸런서 또는 방화벽의 사설 IP 주소를 입력하세요.",
+    },
+    invalid_egress_next_hop_ip: {
+      en: "The next hop must be one private IPv4 address.",
+      ko: "다음 홉은 사설 IPv4 주소 하나여야 합니다.",
+    },
+    egress_next_hop_requires_udr: {
+      en: "A next hop IP applies only to the hub route (UDR).",
+      ko: "다음 홉 IP는 허브 경유(UDR)에서만 사용합니다.",
+    },
+    egress_immutable_on_resume: {
+      en: "Resume cannot change the outbound path. Edit the setup and create a new plan.",
+      ko: "재개할 때는 아웃바운드 경로를 바꿀 수 없습니다. 설정을 수정해 새 계획을 만드세요.",
+    },
+    network_change_needs_new_plan: {
+      en: "A switch to a private network needs a new plan. Edit the setup, choose an outbound path and create the plan again.",
+      ko: "사설 네트워크로 바꾸려면 새 계획이 필요합니다. 설정에서 아웃바운드 경로를 선택하고 계획을 다시 만드세요.",
+    },
+    network_test_required: {
+      en: "Prepare and test the network for this plan first.",
+      ko: "먼저 이 계획의 네트워크를 준비하고 테스트하세요.",
+    },
+    network_test_failed: {
+      en: "The network test failed. Fix the failed checks and test again.",
+      ko: "네트워크 테스트에 실패했습니다. 실패한 항목을 해결한 뒤 다시 테스트하세요.",
+    },
+    network_unverified_ack_required: {
+      en: "The outbound network is not proven. Confirm that you want to continue without proof.",
+      ko: "아웃바운드 네트워크가 검증되지 않았습니다. 검증 없이 계속하려면 확인란을 선택하세요.",
+    },
+    network_confirmation_required: {
+      en: "Confirm that the network test creates Azure resources.",
+      ko: "네트워크 테스트가 Azure 리소스를 만든다는 점을 확인하세요.",
+    },
+    network_test_not_applicable: {
+      en: "This plan has no outbound path to test.",
+      ko: "이 계획에는 테스트할 아웃바운드 경로가 없습니다.",
+    },
+    network_test_needs_live_execution: {
+      en: "This server cannot create resources. Restart it with FDAI_BOOTSTRAP_EXECUTE=1 to test the network.",
+      ko: "이 서버는 리소스를 만들 수 없습니다. 네트워크를 테스트하려면 FDAI_BOOTSTRAP_EXECUTE=1로 다시 시작하세요.",
+    },
   });
+  // Mirrors the deploy script rules. Returns the message key of the first problem, or "".
+  function egressInputError(networkMode, egress) {
+    if (networkMode === "public") return "";
+    const { egress_mode: mode = "", hub_vnet_id: hub = "", egress_next_hop_ip: hop = "" } = egress || {};
+    if (!["udr", "nat", "existing"].includes(mode)) return "egressRequired";
+    if (mode === "existing") return "";
+    if (mode === "udr" && !hub) return "egressHubVnetRequired";
+    if (hub && !/^\/subscriptions\/[0-9a-f-]{36}\/resourceGroups\/[\w.()-]{1,90}\/providers\/Microsoft\.Network\/virtualNetworks\/[\w.-]{2,64}$/i.test(hub)) return "invalidHubVnetId";
+    if (mode === "nat") return "";
+    if (!hop) return "egressNextHopRequired";
+    const octets = /^(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})$/.exec(hop)?.slice(1).map(Number);
+    const [a, b] = octets || [];
+    const isPrivate = Boolean(octets) && octets.every(o => o < 256) &&
+      (a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168));
+    return isPrivate ? "" : "invalidEgressNextHop";
+  }
+  // View of the `network_test` status object. The server enforces the same gate.
+  function networkTestView(test, acknowledged) {
+    const t = test && typeof test === "object" ? test : {};
+    const running = t.job?.status === "running";
+    const result = t.result?.matches_plan === true ? t.result : null;
+    const outcome = !result ? "" : ["pass", "fail"].includes(result.status) ? result.status : "unverified";
+    const canAck = t.required === true && !running && (outcome === "unverified" || (!result && t.can_run !== true));
+    const [labelKey, phase] = running ? ["networkTestRunning", "working"]
+      : outcome === "pass" ? ["networkTestPassed", "ready"]
+      : outcome === "fail" ? ["networkTestFailed", "failed"]
+      : outcome === "unverified" ? ["networkTestUnverified", "interrupted"]
+      : t.result ? ["networkTestStale", "interrupted"]
+      : t.job?.status === "cancelled" ? ["networkTestCancelled", "interrupted"]
+      : ["networkTestNone", "idle"];
+    return {
+      visible: t.applies === true, running, canRun: t.can_run === true, required: t.required === true, canAck, labelKey, phase,
+      blocked: running || (t.required === true && outcome !== "pass" && !(canAck && acknowledged === true)),
+      checks: result && Array.isArray(result.checks) ? result.checks : [],
+    };
+  }
   function bootstrapErrorMessage(code, lang) {
     const entry = typeof code === "string" && Object.prototype.hasOwnProperty.call(BOOTSTRAP_ERROR_MESSAGES, code)
       ? BOOTSTRAP_ERROR_MESSAGES[code]
@@ -287,15 +383,50 @@
     netModePublicTitle: "Public (default)",
     netModePublicDesc: "Standard quick setup. Only ACA self-hosted NFS storage uses a Private Endpoint.",
     netModePrivateBackendsTitle: "Private Backends (PE)",
-    netModePrivateBackendsDesc: "ACR Premium, PostgreSQL & Storage via Private Endpoints (public access disabled); Console HTTPS + Easy Auth.",
+    netModePrivateBackendsDesc: "Private Endpoints for ACR, PostgreSQL and Storage, and an internal-only Console. An AKS API server stays public.",
     netModeFullPrivateTitle: "Full Private (Closed Network)",
-    netModeFullPrivateDesc: "All backend PEs + Private Console Ingress (ACA internal-only / AKS private cluster). Requires VPN/Bastion/VNet.",
-    privateNetBackendsNotice: "Uses ACR Premium SKU + Private Endpoints (ACR, PostgreSQL/Storage) and runs DB migrations inside the VNet with no public DB firewall.",
+    netModeFullPrivateDesc: "Private Backends plus a private AKS API server. Requires VPN, Bastion or a peered VNet.",
+    privateNetBackendsNotice: "Uses ACR Premium and Private Endpoints, and runs DB migrations inside the VNet. The Console has no public address, so browsers need a VPN, Bastion or a peered VNet that resolves its private DNS zone.",
     privateNetFullNotice: "Full Private mode deploys Console inside the VNet (ACA internal-only or AKS private cluster). Browser access requires VPN, Bastion, or VNet peering with Private DNS resolution.",
     privateDnsModeLabel: "Private DNS Zones",
     privateDnsAuto: "Auto-create in target resource group",
     privateDnsExisting: "Reuse existing central Private DNS RG",
     privateDnsRgLabel: "Existing Private DNS resource group",
+    egressModeLabel: "Outbound path",
+    egressChoose: "Choose an outbound path",
+    egressUdr: "Hub route (UDR), no public IP",
+    egressNat: "NAT gateway, one egress public IP",
+    egressExisting: "Keep an existing installation unchanged",
+    egressHelpNone: "A private network has no default way out. Choose how it reaches Azure and the Release Hub.",
+    egressHelpUdr: "All outbound traffic goes through the hub. No public IP is created.",
+    egressHelpNat: "Creates a NAT gateway with one public IP for outbound traffic only. Nothing can connect in through it.",
+    egressHelpExisting: "Only for updating an installation that already runs. A new installation is refused.",
+    egressNextHopLabel: "Hub load balancer or firewall IP",
+    egressNextHopHelp: "Private IPv4 address of the internal load balancer (ILB) or firewall that forwards outbound traffic.",
+    hubVnetIdLabel: "Hub VNet resource ID",
+    hubVnetIdLabelOptional: "Hub VNet resource ID (optional)",
+    hubVnetIdHelp: "The hub can be in another subscription. Setup creates the peering on both sides if your account may; otherwise it shows the command for the hub administrator.",
+    egressRequired: "Choose an outbound path for the private network.",
+    egressHubVnetRequired: "Enter the resource ID of the hub VNet.",
+    invalidHubVnetId: "Enter a full VNet resource ID: /subscriptions/<id>/resourceGroups/<name>/providers/Microsoft.Network/virtualNetworks/<name>.",
+    egressNextHopRequired: "Enter the private IP address of the hub load balancer or firewall.",
+    invalidEgressNextHop: "Enter one private IPv4 address (10.x, 172.16-31.x or 192.168.x) without a prefix length.",
+    checkNetwork: "Check hub connection",
+    checkNetworkBusy: "Checking...",
+    checkNetworkHelp: "Reads the hub, peering, address ranges and next hop. It creates nothing. Step 3 tests the live channels.",
+    checkFail: "Failed", checkWarn: "Warning", checkUnverified: "Not verified", checkPass: "Passed",
+    networkTestHeading: "Prepare and test the network",
+    networkTestHelpRequired: "The hub route must pass this test before the Dry Run. It creates the VNet, peering and route, then reaches every required address from a temporary container inside the VNet.",
+    networkTestHelpOptional: "Optional for a NAT gateway. It creates the VNet and NAT gateway, then tests from a temporary container. The result cannot prove the NAT path itself.",
+    networkTestNeedsLive: "This server cannot create resources, so the network cannot be tested here. Restart it with FDAI_BOOTSTRAP_EXECUTE=1 to run the test.",
+    networkTestRun: "Prepare and test network",
+    networkTestAgain: "Test again",
+    networkTestStop: "Stop the test",
+    networkTestNone: "Not tested", networkTestStale: "Test again: inputs changed", networkTestRunning: "Testing", networkTestPassed: "Passed",
+    networkTestFailed: "Failed", networkTestUnverified: "Not verified", networkTestCancelled: "Stopped",
+    networkAckText: "I understand that the outbound network is not proven, and I want to continue.",
+    applyNewNetworkPlan: "Open setup with this network mode",
+    privatePlanNeeded: "Choose an outbound path, then create a new plan.",
     consoleAllowedCidrsLabel: "Console HTTPS allowlist CIDRs (optional)",
     consoleAllowedCidrsHelp: "Leave empty unless strict IP allowlisting is required (Console is already protected by Entra ID). If set, enter your browser/office public egress IP — never a Jumpbox VM IP or private VNet CIDR, or outside browsers will see HTTP 403 RBAC: access denied.",
     consoleIpAllowlistTitle: "Console HTTPS IP allowlist active",
@@ -428,7 +559,7 @@
     recoveryRegionLabel: "Allowed Azure region",
     recoveryRegionHelp: "Choose an Azure region permitted by policy, then continue without resetting your setup.",
     recoveryNetworkLabel: "Network isolation mode",
-    recoveryNetworkHelp: "Switch to Private Endpoints to comply with Public Network Access policy, then continue without resetting.",
+    recoveryNetworkHelp: "A private network needs an outbound path, so choosing one opens the setup form for a new plan.",
     applyContinueResume: "Apply changes & continue",
     applyContinueDryRun: "Apply changes & re-run dry-run",
     dryRunPolicyPhase: "Dry-run policy adjustment needed",
@@ -625,15 +756,50 @@
     netModePublicTitle: "공개 기본 (Public)",
     netModePublicDesc: "기존 기본 구성. ACA 자체 호스팅 NFS 스토리지에만 Private Endpoint를 생성합니다.",
     netModePrivateBackendsTitle: "백엔드 Private Endpoint (권장)",
-    netModePrivateBackendsDesc: "ACR Premium·PostgreSQL·스토리지를 Private Endpoint로 잠그고(공개 차단), 콘솔은 HTTPS + Easy Auth로 접속합니다.",
+    netModePrivateBackendsDesc: "ACR·PostgreSQL·스토리지를 Private Endpoint로 연결하고 콘솔은 내부 전용으로 배포합니다. AKS API 서버는 공개로 유지됩니다.",
     netModeFullPrivateTitle: "완전 폐쇄망 (Full Private)",
-    netModeFullPrivateDesc: "백엔드 PE + 콘솔 내부 전용 진입점(ACA internal-only / AKS Private Cluster). VPN·Bastion·VNet 접속이 필요합니다.",
-    privateNetBackendsNotice: "ACR Premium SKU + Private Endpoint(ACR, PostgreSQL/스토리지)가 활성화되며, DB 마이그레이션은 공개 방화벽 없이 VNet 내부 Job으로 실행됩니다.",
+    netModeFullPrivateDesc: "백엔드 Private Endpoint 구성에 더해 AKS API 서버도 비공개로 만듭니다. VPN·Bastion·VNet 피어링 접속이 필요합니다.",
+    privateNetBackendsNotice: "ACR Premium과 Private Endpoint를 사용하고 DB 마이그레이션은 VNet 안에서 실행합니다. 콘솔에는 공인 주소가 없으므로 VPN, Bastion 또는 Private DNS 영역을 조회할 수 있는 피어링된 VNet에서 접속해야 합니다.",
     privateNetFullNotice: "완전 폐쇄망 모드는 콘솔까지 VNet 내부 전용으로 배포합니다. 배포 후 브라우저 접속에는 VPN, Bastion 또는 VNet 피어링 및 Private DNS 연동이 필요합니다.",
     privateDnsModeLabel: "Private DNS 영역 정책",
     privateDnsAuto: "대상 리소스 그룹에 자동 생성",
     privateDnsExisting: "기존 중앙 Private DNS 리소스 그룹 재사용",
     privateDnsRgLabel: "기존 Private DNS 리소스 그룹",
+    egressModeLabel: "아웃바운드 경로",
+    egressChoose: "아웃바운드 경로 선택",
+    egressUdr: "허브 경유(UDR), 공인 IP 없음",
+    egressNat: "NAT 게이트웨이, 아웃바운드 공인 IP 1개",
+    egressExisting: "기존 설치 구성을 그대로 유지",
+    egressHelpNone: "사설 네트워크에는 기본 아웃바운드 경로가 없습니다. Azure와 Release Hub에 연결할 방법을 선택하세요.",
+    egressHelpUdr: "모든 아웃바운드 트래픽이 허브를 거칩니다. 공인 IP를 만들지 않습니다.",
+    egressHelpNat: "아웃바운드 전용 공인 IP 1개와 NAT 게이트웨이를 만듭니다. 이 IP로는 외부에서 접속할 수 없습니다.",
+    egressHelpExisting: "이미 실행 중인 설치를 업데이트할 때만 사용합니다. 새 설치에는 사용할 수 없습니다.",
+    egressNextHopLabel: "허브 로드 밸런서 또는 방화벽 IP",
+    egressNextHopHelp: "아웃바운드 트래픽을 전달하는 내부 로드 밸런서(ILB) 또는 방화벽의 사설 IPv4 주소입니다.",
+    hubVnetIdLabel: "허브 VNet 리소스 ID",
+    hubVnetIdLabelOptional: "허브 VNet 리소스 ID (선택)",
+    hubVnetIdHelp: "허브는 다른 구독에 있어도 됩니다. 권한이 있으면 양쪽 피어링을 자동으로 만들고, 없으면 허브 관리자가 실행할 명령을 보여 줍니다.",
+    egressRequired: "사설 네트워크의 아웃바운드 경로를 선택하세요.",
+    egressHubVnetRequired: "허브 VNet의 리소스 ID를 입력하세요.",
+    invalidHubVnetId: "전체 VNet 리소스 ID를 입력하세요: /subscriptions/<id>/resourceGroups/<이름>/providers/Microsoft.Network/virtualNetworks/<이름>",
+    egressNextHopRequired: "허브 로드 밸런서 또는 방화벽의 사설 IP 주소를 입력하세요.",
+    invalidEgressNextHop: "접두사 길이 없이 사설 IPv4 주소 하나를 입력하세요 (10.x, 172.16-31.x, 192.168.x).",
+    checkNetwork: "허브 연결 확인",
+    checkNetworkBusy: "확인 중...",
+    checkNetworkHelp: "허브, 피어링, 주소 대역, 다음 홉을 조회만 합니다. 리소스를 만들지 않습니다. 실제 통신 채널은 3단계에서 테스트합니다.",
+    checkFail: "실패", checkWarn: "주의", checkUnverified: "미검증", checkPass: "통과",
+    networkTestHeading: "네트워크 준비 및 테스트",
+    networkTestHelpRequired: "허브 경유 구성은 드라이런 전에 이 테스트를 통과해야 합니다. VNet, 피어링, 경로를 만든 뒤 VNet 안의 임시 컨테이너에서 필요한 모든 주소에 접속해 봅니다.",
+    networkTestHelpOptional: "NAT 게이트웨이에서는 선택 사항입니다. VNet과 NAT 게이트웨이를 만든 뒤 임시 컨테이너에서 테스트합니다. NAT 경로 자체는 이 결과로 입증되지 않습니다.",
+    networkTestNeedsLive: "이 서버는 리소스를 만들 수 없어 여기서 네트워크를 테스트할 수 없습니다. 테스트하려면 FDAI_BOOTSTRAP_EXECUTE=1로 다시 시작하세요.",
+    networkTestRun: "네트워크 준비 및 테스트",
+    networkTestAgain: "다시 테스트",
+    networkTestStop: "테스트 중지",
+    networkTestNone: "테스트 전", networkTestStale: "입력 변경됨: 다시 테스트 필요", networkTestRunning: "테스트 중", networkTestPassed: "통과",
+    networkTestFailed: "실패", networkTestUnverified: "미검증", networkTestCancelled: "중지됨",
+    networkAckText: "아웃바운드 네트워크가 검증되지 않았음을 이해했으며 계속 진행합니다.",
+    applyNewNetworkPlan: "이 네트워크 모드로 설정 화면 열기",
+    privatePlanNeeded: "아웃바운드 경로를 선택한 뒤 새 계획을 만드세요.",
     consoleAllowedCidrsLabel: "콘솔 HTTPS 허용 IP CIDR (선택)",
     consoleAllowedCidrsHelp: "엄격한 IP 제한이 필요하지 않으면 비워 두세요 (콘솔은 이미 Entra ID 로그인으로 보호됩니다). 입력 시 반드시 브라우저/사내 공인 출구 IP를 입력하고, Jumpbox VM IP나 사설 VNet CIDR은 넣지 마세요 (허용 외 브라우저는 HTTP 403 RBAC: access denied 발생).",
     consoleIpAllowlistTitle: "콘솔 HTTPS IP 허용 목록 적용됨",
@@ -731,7 +897,7 @@
     recoveryRegionLabel: "허용 Azure 리전 선택",
     recoveryRegionHelp: "정책이 허용하는 Azure 리전을 선택한 뒤 초기화 없이 바로 이어서 진행합니다.",
     recoveryNetworkLabel: "네트워크 격리 모드 선택",
-    recoveryNetworkHelp: "Public Network Access 차단 정책에 맞춰 Private Endpoint 모드로 변경한 뒤 초기화 없이 바로 이어서 진행합니다.",
+    recoveryNetworkHelp: "사설 네트워크에는 아웃바운드 경로가 필요하므로, 선택하면 새 계획을 만들 수 있도록 설정 화면이 열립니다.",
     applyContinueResume: "변경 적용 후 이어서 진행",
     applyContinueDryRun: "변경 적용 후 드라이런 재검증",
     dryRunPolicyPhase: "드라이런 정책 확인 필요",
@@ -1156,6 +1322,9 @@
     "Lifecycle Hub local bootstrap session initialized.": "Lifecycle Hub 로컬 부트스트랩 세션을 초기화했습니다.",
     "Sign in to Azure to begin first installation.": "1단계에서 'Azure 로그인' 또는 '구독 목록 조회'를 눌러 시작하세요.",
     "Signed in. Review the active subscription and choose AKS or ACA.": "Azure 연결이 완료되었습니다. 현재 구독을 검토하고 AKS 또는 ACA를 선택하세요.",
+    "The network is ready and every required channel works. Continue with the Dry Run.": "네트워크가 준비되었고 필요한 모든 채널이 동작합니다. 드라이런을 진행하세요.",
+    "The network is ready, but the test could not prove every channel.": "네트워크는 준비되었지만 일부 채널은 테스트로 검증하지 못했습니다.",
+    "The network test failed. Fix the failed checks and run the test again.": "네트워크 테스트에 실패했습니다. 실패한 항목을 해결한 뒤 다시 테스트하세요.",
     "Active Azure subscription refreshed.": "현재 Azure 기본 구독을 새로 고쳤습니다.",
     "Request queued for the local customer executor.": "요청을 로컬 실행기에 전달했습니다. 사전 점검 및 계획 생성을 준비하고 있습니다...",
     "Decision submitted to the exact checkpoint.": "승인 결정을 전달했습니다. 승인된 단계를 실행하고 있습니다...",
@@ -1251,6 +1420,11 @@
     if (detail.startsWith("Artifact origin: ")) {
       return `아티팩트 출처: ${detail.slice(17).replace("global Release Hub", "공식 Release Hub")}`;
     }
+    const udrPath = detail.match(/^Outbound path: route to (\S+) through hub VNet (\S+) in subscription (\S+); no public IP is created$/);
+    if (udrPath) return `아웃바운드 경로: 구독 ${udrPath[3]}의 허브 VNet ${udrPath[2]}에 있는 ${udrPath[1]} 경유 (공인 IP 없음)`;
+    const natPath = detail.match(/^Outbound path: NAT gateway in the FDAI resource group; one egress public IP is created(?:; peered with hub VNet (\S+) in subscription (\S+))?$/);
+    if (natPath) return `아웃바운드 경로: FDAI 리소스 그룹의 NAT 게이트웨이 (아웃바운드 공인 IP 1개 생성)${natPath[1] ? `, 구독 ${natPath[2]}의 허브 VNet ${natPath[1]}과 피어링` : ""}`;
+    if (detail.startsWith("Outbound path: unchanged")) return "아웃바운드 경로: 기존 설치 구성 유지";
     if (detail.startsWith("Equivalent CLI: ")) return `동등 CLI 명령: ${detail.slice(16)}`;
     if (detail.startsWith("Azure Policy-derived deploy options: ")) {
       return `Azure Policy 기반 배포 옵션: ${detail.slice("Azure Policy-derived deploy options: ".length)}`;
@@ -1260,6 +1434,15 @@
   function localizeMessage(value) {
     if (!value || locale !== "ko") return value;
     if (koMessages[value]) return koMessages[value];
+    const accessNote = " It has no public address: ";
+    if (value.includes(accessNote)) {
+      return `${localizeMessage(value.slice(0, value.indexOf(accessNote)))} 공인 주소가 없으므로 허브 VPN처럼 이 VNet으로 연결되는 네트워크에서 접속하고, Private DNS 영역을 조회할 수 있는 DNS를 사용하세요.`;
+    }
+    const networkRun = value.match(/^Preparing and testing the network in (.+) \((job-[0-9a-f]+)\)\.$/);
+    if (networkRun) return `리소스 그룹 ${networkRun[1]}에서 네트워크를 준비하고 테스트하는 중입니다 (${networkRun[2]}).`;
+    if (value.startsWith("Network test stopped.")) {
+      return "네트워크 테스트를 중지했습니다. 이미 만든 네트워크는 남아 있으며, 리소스 그룹에 ci-fdai-probe-* 임시 컨테이너가 남아 있을 수 있습니다. 마무리하려면 다시 테스트하세요.";
+    }
     if (value.startsWith("Select runtime (AKS or ACA)")) {
       return "런타임(ACA 또는 AKS), 데이터베이스, 설치 리소스 그룹을 선택한 뒤 배포 계획을 검토하세요.";
     }
@@ -1626,6 +1809,7 @@
     postgres: 63, entra_app: 120,
   };
   let networkModeTouched = false;
+  let checkingNetwork = false;
   let preservedConsoleAllowedCidrs = "";
   function getSelectedNetworkMode() {
     return qs('input[name="network-access-mode"]:checked')?.value || status?.guided_profile?.network_access_mode || "public";
@@ -1634,6 +1818,97 @@
     if (mode === "private-backends") return text("netModePrivateBackendsTitle");
     if (mode === "full-private") return text("netModeFullPrivateTitle");
     return text("netModePublicTitle");
+  }
+  // Fields hidden for the selected mode are not sent, so switching modes cannot leak an old value.
+  function getEgressInputs() {
+    const isPrivate = getSelectedNetworkMode() !== "public";
+    const mode = isPrivate ? ($("egress-mode")?.value || "") : "";
+    return {
+      egress_mode: mode,
+      hub_vnet_id: mode === "udr" || mode === "nat" ? ($("hub-vnet-id")?.value || "").trim() : "",
+      egress_next_hop_ip: mode === "udr" ? ($("egress-next-hop-ip")?.value || "").trim() : "",
+    };
+  }
+  // Only an installation that predates internal ingress still has a public Console to restrict.
+  function acceptsAllowedCidrs() {
+    return getSelectedNetworkMode() === "private-backends" && $("egress-mode")?.value === "existing";
+  }
+  function sameEgressAsServer() {
+    const srv = status?.guided_profile || {};
+    return getSelectedNetworkMode() === (srv.network_access_mode || "public") &&
+      Object.entries(getEgressInputs()).every(([key, value]) => value === (srv[key] || ""));
+  }
+  function checkStatusLabel(value) {
+    const keys = { pass: "checkPass", warn: "checkWarn", fail: "checkFail" };
+    return text(keys[value] || "checkUnverified");
+  }
+  function renderNetworkChecks(list, checks) {
+    if (!list) return;
+    list.replaceChildren(...checks.map(chk => {
+      const li = document.createElement("li");
+      li.className = "preflight-item";
+      const dot = document.createElement("span");
+      dot.className = "pf-dot";
+      dot.dataset.status = chk.status || "unverified";
+      dot.setAttribute("aria-hidden", "true");
+      const body = document.createElement("div");
+      const title = document.createElement("strong");
+      title.textContent = `${(locale === "ko" && chk.label_ko) ? chk.label_ko : (chk.label || chk.id)} · ${checkStatusLabel(chk.status)}`;
+      const detail = document.createElement("div");
+      detail.className = "muted";
+      detail.textContent = (locale === "ko" && chk.detail_ko) ? chk.detail_ko : (chk.detail || "");
+      body.append(title, detail);
+      li.append(dot, body);
+      return li;
+    }));
+  }
+  function syncNetworkCheckUi() {
+    const box = $("network-check-box");
+    if (!box) return;
+    const egress = getEgressInputs();
+    const checkable = ["udr", "nat"].includes(egress.egress_mode);
+    box.hidden = !checkable;
+    const btn = $("check-network");
+    if (btn) {
+      btn.disabled = checkingNetwork || !connected || pending || Boolean(egressInputError(getSelectedNetworkMode(), egress));
+      btn.textContent = text(checkingNetwork ? "checkNetworkBusy" : "checkNetwork");
+    }
+    const rows = checkable && !checkingNetwork && sameEgressAsServer() && Array.isArray(lastPreflight?.checks)
+      ? lastPreflight.checks.filter(chk => String(chk?.id || "").startsWith("network:"))
+      : [];
+    renderNetworkChecks($("network-check-list"), rows);
+  }
+  function renderNetworkTest(review) {
+    const card = $("network-test-card");
+    if (!card) return;
+    const test = status?.network_test;
+    const view = networkTestView(test, $("network-ack")?.checked);
+    card.hidden = !review || !view.visible;
+    if (card.hidden) return;
+    $("network-test-badge").dataset.phase = view.phase;
+    setText("network-test-badge", text(view.labelKey));
+    setText("network-test-help", text(!view.canRun ? "networkTestNeedsLive" : view.required ? "networkTestHelpRequired" : "networkTestHelpOptional"));
+    renderNetworkChecks($("network-test-list"), view.checks);
+    const diag = view.running ? null : test.diagnosis;
+    const diagText = diag ? ((locale === "ko" && diag.remediation_ko) || diag.remediation || "") : "";
+    const commands = typeof diag?.handoff_commands === "string" ? diag.handoff_commands.trim() : "";
+    $("network-test-diagnosis").hidden = !diagText && !commands;
+    setText("network-test-diagnosis-text", diagText);
+    $("network-test-handoff").hidden = !commands;
+    setText("network-test-handoff-role", (locale === "ko" && diag?.handoff_role_ko) || diag?.handoff_role || text("failureHandoffTitle"));
+    setText("network-test-handoff-code", commands);
+    $("network-test-confirm-row").hidden = !view.canRun || view.running;
+    const rg = review.target?.resource_group || "-";
+    const sub = review.target?.subscription_name || review.target?.subscription_id || "-";
+    setText("network-test-confirm-text", locale === "ko"
+      ? `구독 ${sub}의 리소스 그룹 ${rg}에 네트워크 리소스와 임시 컨테이너를 만들고 비용이 발생할 수 있음을 확인했습니다. 네트워크는 배포에서 다시 사용합니다.`
+      : `I confirm that this creates network resources and a temporary container in ${rg} under ${sub}, which can incur cost. The deployment reuses the network.`);
+    $("network-test-run").hidden = !view.canRun || view.running;
+    const runKey = test.result || test.job ? "networkTestAgain" : "networkTestRun";
+    $("network-test-run").dataset.i18n = runKey;
+    setText("network-test-run", text(runKey));
+    $("network-test-stop").hidden = !view.running;
+    $("network-ack-row").hidden = !view.canAck;
   }
   function isValidCidrListClient(raw) {
     const t = String(raw || "").trim();
@@ -1671,7 +1946,8 @@
     if (dnsMode === "existing" && !isValidResourceGroup(($("private-dns-rg")?.value || "").trim())) {
       return false;
     }
-    if (mode === "private-backends") {
+    if (egressInputError(mode, getEgressInputs())) return false;
+    if (acceptsAllowedCidrs()) {
       const cidrs = ($("console-allowed-cidrs")?.value || "").trim();
       if (cidrs && !isValidCidrListClient(cidrs)) return false;
     }
@@ -1689,6 +1965,9 @@
       const dnsRgInp = $("private-dns-rg");
       if (dnsRgInp && document.activeElement !== dnsRgInp) {
         dnsRgInp.value = status?.guided_profile?.private_dns_resource_group || "";
+      }
+      for (const [id, key] of [["egress-mode", "egress_mode"], ["hub-vnet-id", "hub_vnet_id"], ["egress-next-hop-ip", "egress_next_hop_ip"]]) {
+        if ($(id) && document.activeElement !== $(id)) $(id).value = status?.guided_profile?.[key] || "";
       }
       const cidrsInp = $("console-allowed-cidrs");
       if (cidrsInp && document.activeElement !== cidrsInp) {
@@ -1719,14 +1998,28 @@
     }
     const dnsMode = $("private-dns-mode")?.value || "auto";
     if ($("private-dns-rg-field")) $("private-dns-rg-field").hidden = !isPrivate || dnsMode !== "existing";
-    if ($("console-allowed-cidrs-field")) $("console-allowed-cidrs-field").hidden = mode !== "private-backends";
+    if ($("console-allowed-cidrs-field")) $("console-allowed-cidrs-field").hidden = !acceptsAllowedCidrs();
+    const egress = getEgressInputs();
+    const egressMode = egress.egress_mode;
+    if ($("hub-vnet-id-field")) $("hub-vnet-id-field").hidden = egressMode !== "udr" && egressMode !== "nat";
+    if ($("egress-next-hop-field")) $("egress-next-hop-field").hidden = egressMode !== "udr";
+    const helpKey = { udr: "egressHelpUdr", nat: "egressHelpNat", existing: "egressHelpExisting" }[egressMode] || "egressHelpNone";
+    setText("egress-mode-help", text(helpKey));
+    if ($("hub-vnet-id-label")) {
+      $("hub-vnet-id-label").dataset.i18n = egressMode === "nat" ? "hubVnetIdLabelOptional" : "hubVnetIdLabel";
+      setText("hub-vnet-id-label", text($("hub-vnet-id-label").dataset.i18n));
+    }
+    const egressErr = egressInputError(mode, egress);
+    if ($("hub-vnet-id")) $("hub-vnet-id").setAttribute("aria-invalid", String(egressErr === "invalidHubVnetId"));
+    if ($("egress-next-hop-ip")) $("egress-next-hop-ip").setAttribute("aria-invalid", String(egressErr === "invalidEgressNextHop"));
+    syncNetworkCheckUi();
     const dnsRgEl = $("private-dns-rg");
     const cidrsEl = $("console-allowed-cidrs");
     const errEl = $("private-net-error");
     const dnsRgVal = (dnsRgEl?.value || "").trim();
     const cidrsVal = (cidrsEl?.value || "").trim();
     const dnsRgInvalid = isPrivate && dnsMode === "existing" && (!dnsRgVal || !isValidResourceGroup(dnsRgVal));
-    const cidrsInvalid = mode === "private-backends" && Boolean(cidrsVal) && !isValidCidrListClient(cidrsVal);
+    const cidrsInvalid = acceptsAllowedCidrs() && Boolean(cidrsVal) && !isValidCidrListClient(cidrsVal);
     if (dnsRgEl) dnsRgEl.setAttribute("aria-invalid", dnsRgInvalid ? "true" : "false");
     if (cidrsEl) cidrsEl.setAttribute("aria-invalid", cidrsInvalid ? "true" : "false");
     if (errEl) {
@@ -1736,6 +2029,9 @@
       } else if (cidrsInvalid) {
         errEl.hidden = false;
         errEl.textContent = text("invalidAllowedCidrs");
+      } else if (egressErr && networkModeTouched) {
+        errEl.hidden = false;
+        errEl.textContent = text(egressErr);
       } else {
         errEl.hidden = true;
         errEl.textContent = "";
@@ -2073,7 +2369,8 @@
       network_access_mode: getSelectedNetworkMode(),
       private_dns_mode: $("private-dns-mode")?.value || "auto",
       private_dns_resource_group: ($("private-dns-rg")?.value || "").trim() || null,
-      console_allowed_cidrs: ($("console-allowed-cidrs")?.value || "").trim() || null,
+      console_allowed_cidrs: acceptsAllowedCidrs() ? (($("console-allowed-cidrs")?.value || "").trim() || null) : null,
+      ...(egressInputError(getSelectedNetworkMode(), getEgressInputs()) ? {} : getEgressInputs()),
       hub_app_name: ($("hub-app-name")?.value || "").trim() || null,
       naming: cfg,
     };
@@ -3798,9 +4095,15 @@
       $("install").disabled = !fresh || !hasAccounts || !rgOk || !vnetOk || !namingOk || !privateNetOk;
     }
     $("refresh").disabled = loading;
-    $("approve").disabled = !available || !reviewCurrent() ||
+    const netTest = networkTestView(status?.network_test, $("network-ack")?.checked);
+    $("approve").disabled = !available || !reviewCurrent() || netTest.blocked ||
       (isLiveModeSelected() && !Boolean($("live-confirm-check")?.checked));
-    $("decline").disabled = !available || !reviewCurrent();
+    $("decline").disabled = !available || !reviewCurrent() || netTest.running;
+    if ($("network-test-run")) {
+      $("network-test-run").disabled = !available || !reviewCurrent() || netTest.running || !$("network-test-confirm").checked;
+      $("network-test-stop").disabled = !available;
+    }
+    syncNetworkCheckUi();
     const orphan = orphanDeploymentState(status);
     $("resume").disabled = !available || active || status?.phase === "ready" || orphan.stillRunning;
     if ($("apply-recovery-continue")) $("apply-recovery-continue").disabled = !available || active || status?.phase === "ready" || orphan.stillRunning;
@@ -3820,6 +4123,7 @@
   let userNavStep = null;
   let pendingBackTarget = null;
   let pendingLiveIntent = false;
+  let afterResetNotice = "";
   let lastRenderedPhase = "";
   function isDryRunSuccess(st) {
     if (!st || st.phase !== "unverified") return false;
@@ -3911,6 +4215,7 @@
     const hasAccounts = Array.isArray(status.accounts) && status.accounts.length > 0;
     if (!isStepReachable(targetStep, phase, hasAccounts)) return false;
     if (phase === "review" && targetStep < 3) {
+      if (status.network_test?.job?.status === "running") return false;
       pendingBackTarget = targetStep;
       decide(false);
       return true;
@@ -3972,7 +4277,8 @@
     const reviewNetSummary = reviewNetMode === "private-backends" && reviewCidrs
       ? `${formatNetworkModeLabel(reviewNetMode)} · ${locale === "ko" ? "IP 허용" : "IP allowlist"}: ${reviewCidrs}`
       : formatNetworkModeLabel(reviewNetMode);
-    setText("review-target-network", reviewNetSummary);
+    const reviewEgress = { udr: `${text("egressUdr")} (${target.egress_next_hop_ip || "-"})`, nat: text("egressNat"), existing: text("egressExisting") }[target.egress_mode];
+    setText("review-target-network", reviewNetMode !== "public" && reviewEgress ? `${reviewNetSummary} · ${reviewEgress}` : reviewNetSummary);
     setText("review-target-region", regionVal);
     setText("review-target-runtime", `${formatRuntimeShort(runtimeVal)} · ${formatDbShort(dbVal, locale)}`);
     const revVer = target.release_version || profile.release_version || getSelectedReleaseInfo().version || "";
@@ -4302,7 +4608,7 @@
       }));
       renderReviewTargetBlueprint(review);
       if (!reviewKey.startsWith(JSON.stringify([status.request_id, review]).slice(0, -1))) {
-        if ($("live-confirm-check")) $("live-confirm-check").checked = false;
+        for (const id of ["live-confirm-check", "network-test-confirm", "network-ack"]) if ($(id)) $(id).checked = false;
         if (pendingLiveIntent && status?.telemetry?.execute_live_enabled === true && $("exec-mode-live")) {
           $("exec-mode-live").checked = true;
         }
@@ -4314,6 +4620,7 @@
       $("expired").hidden = Boolean(reviewCurrent());
       syncExecutionModeUi();
     }
+    renderNetworkTest(review);
     reviewKey = nextKey;
     const recovery = ["failed", "blocked", "interrupted"].includes(phase) || (phase === "unverified" && !isDryRunResult);
     const ready = connected && phase === "ready" && status.deployment_ready === true;
@@ -4726,7 +5033,9 @@
           inlineActions.hidden = !hasInlineAdjustable;
           const btn = $("apply-recovery-continue");
           if (btn) {
-            if (isDryRunPolicyPause) {
+            if (recoveryNeedsNewPlan()) {
+              btn.textContent = text("applyNewNetworkPlan");
+            } else if (isDryRunPolicyPause) {
               btn.textContent = text("applyContinueDryRun");
             } else {
               const stageLabel = (locale === "ko" ? ckpt?.resume_from_stage_title_ko : ckpt?.resume_from_stage_title)
@@ -4825,7 +5134,10 @@
       review.details.every(detail => typeof detail === "string") && Boolean(value.request_id));
   }
   function resolveRequestTimeoutMs(path, body) {
-    if (typeof path === "string" && path.startsWith("preflight")) return 45000;
+    if (typeof path === "string" && path.startsWith("preflight")) {
+      // The read-only hub check may take up to two minutes.
+      return (status?.guided_profile?.network_access_mode || "public") === "public" ? 45000 : 150000;
+    }
     if (path === "actions") {
       const act = body && typeof body.action === "string" ? body.action : "";
       if (["refresh", "accounts", "login", "sign_in", "register_providers", "verify_handoff"].includes(act)) return 60000;
@@ -4890,7 +5202,7 @@
     const pageHidden = isDocumentHidden();
     const needsPoll = status?.phase === "working" || status?.phase === "review";
     if (!pageHidden && needsPoll && !pending && !authenticating) {
-      timer = setTimeout(() => { if (!destroyed) loadStatus(false); }, status?.phase === "working" ? 1500 : 5000);
+      timer = setTimeout(() => { if (!destroyed) loadStatus(false); }, status?.phase === "working" || status?.network_test?.job?.status === "running" ? 1500 : 5000);
     }
   }
   function loadStatus(isManual = false) {
@@ -4960,6 +5272,13 @@
     finally {
       pending = false;
       await loadStatus(false);
+      if (afterResetNotice) {
+        if (status?.phase === "idle") {
+          notice(afterResetNotice);
+          $("egress-mode")?.focus();
+        }
+        afterResetNotice = "";
+      }
       if (timedOutReadOnly && !connected) {
         notice("network", text("network"));
       }
@@ -4984,7 +5303,9 @@
       status?.guided_profile?.database_placement, status?.guided_profile?.edition,
       status?.guided_profile?.resource_group, status?.guided_profile?.effective_vnet_name,
       status?.guided_profile?.vnet_cidr, status?.guided_profile?.console_entra_app_id || "",
-      status?.guided_profile?.naming || null,
+      status?.guided_profile?.naming || null, status?.target_subscription_id || "",
+      status?.guided_profile?.network_access_mode, status?.guided_profile?.egress_mode,
+      status?.guided_profile?.hub_vnet_id, status?.guided_profile?.egress_next_hop_ip,
       lvl, locale,
     ]);
     if (!force && queryKey === lastPfLogQueryKey) return;
@@ -4994,6 +5315,7 @@
       const pf = await request(force ? "preflight?refresh=1" : "preflight");
       if (destroyed || reqSeq !== preflightRequestSeq) return;
       lastPreflight = pf;
+      syncNetworkCheckUi();
       const pfKey = JSON.stringify([locale, pf.toolchain, pf.toolchain_meta || null, pf.checks]);
       if (pfKey !== lastPfRenderKey) {
         lastPfRenderKey = pfKey;
@@ -5057,6 +5379,7 @@
             const body = document.createElement("div");
             const title = document.createElement("strong");
             title.textContent = (locale === "ko" && chk.label_ko) ? chk.label_ko : (chk.label || chk.id);
+            if (chk.status === "unverified") title.textContent += ` · ${text("checkUnverified")}`;
             const detail = document.createElement("div");
             detail.className = "muted";
             detail.textContent = (locale === "ko" && chk.detail_ko) ? chk.detail_ko : (chk.detail || "");
@@ -5788,6 +6111,42 @@
       controls();
     }, listenerOpts);
   }
+  for (const [id, event] of [["egress-mode", "change"], ["hub-vnet-id", "input"], ["egress-next-hop-ip", "input"]]) {
+    if ($(id)) $(id).addEventListener(event, () => {
+      networkModeTouched = true;
+      syncNetworkAccessUi();
+      renderTelemetryAndArch();
+      controls();
+    }, listenerOpts);
+  }
+  if ($("check-network")) {
+    $("check-network").addEventListener("click", async () => {
+      if (checkingNetwork) return;
+      const patch = { network_access_mode: getSelectedNetworkMode(), vnet_cidr: ($("vnet-cidr")?.value || "").trim(), ...getEgressInputs() };
+      checkingNetwork = true;
+      syncNetworkCheckUi();
+      try {
+        await action("configure", patch);
+        if (sameEgressAsServer()) await refreshPreflightAndLogs(true);
+      } finally {
+        checkingNetwork = false;
+        syncNetworkCheckUi();
+      }
+    }, listenerOpts);
+  }
+  if ($("network-test-run")) {
+    for (const id of ["network-test-confirm", "network-ack"]) $(id).addEventListener("change", controls, listenerOpts);
+    $("network-test-run").addEventListener("click", () => {
+      if (!reviewCurrent() || !$("network-test-confirm").checked) return;
+      $("network-test-confirm").checked = false;
+      $("network-ack").checked = false;
+      action("prepare_network", { review_id: status.review.id, confirm_create_resources: true });
+    }, listenerOpts);
+    $("network-test-stop").addEventListener("click", () => action("cancel"), listenerOpts);
+    $("copy-network-handoff").addEventListener("click", () => {
+      copyWithFeedback("copy-network-handoff", $("network-test-handoff-code").textContent);
+    }, listenerOpts);
+  }
   if ($("console-allowed-cidrs")) {
     $("console-allowed-cidrs").addEventListener("input", () => {
       networkModeTouched = true;
@@ -6062,7 +6421,14 @@
         abortSubmit();
         return;
       }
-      if (networkAccessMode === "private-backends" && consoleAllowedCidrs && !isValidCidrListClient(consoleAllowedCidrs)) {
+      const egressErr = egressInputError(networkAccessMode, getEgressInputs());
+      if (egressErr) {
+        if (privateNetErr) { privateNetErr.hidden = false; privateNetErr.textContent = text(egressErr); }
+        $(/HubVnet/.test(egressErr) ? "hub-vnet-id" : /NextHop/.test(egressErr) ? "egress-next-hop-ip" : "egress-mode")?.focus();
+        abortSubmit();
+        return;
+      }
+      if (acceptsAllowedCidrs() && consoleAllowedCidrs && !isValidCidrListClient(consoleAllowedCidrs)) {
         if (privateNetErr) { privateNetErr.hidden = false; privateNetErr.textContent = text("invalidAllowedCidrs"); }
         if ($("console-allowed-cidrs")) $("console-allowed-cidrs").focus();
         abortSubmit();
@@ -6076,7 +6442,8 @@
       network_access_mode: networkAccessMode,
       private_dns_mode: privateDnsMode,
       private_dns_resource_group: privateDnsMode === "existing" ? privateDnsRg : "",
-      console_allowed_cidrs: networkAccessMode === "private-backends" ? consoleAllowedCidrs : "",
+      console_allowed_cidrs: acceptsAllowedCidrs() ? consoleAllowedCidrs : "",
+      ...getEgressInputs(),
     };
     if (isHubTarget) {
       const hubPayload = {
@@ -6253,7 +6620,7 @@
       if ($("console-allowed-cidrs")) $("console-allowed-cidrs").value = "";
     }
     for (const id of [
-      "resource-group", "vnet-name", "vnet-cidr", "private-dns-rg",
+      "resource-group", "vnet-name", "vnet-cidr", "private-dns-rg", "egress-mode", "hub-vnet-id", "egress-next-hop-ip",
       "console-entra-app-id", "console-owner-id",
       "hub-app-name", "hub-image", "hub-entra-tenant-id", "hub-entra-client-id", "hub-entra-operator-ids",
       "hub-bind-tenant-id", "hub-bind-client-id", "hub-bind-operator-ids",
@@ -6417,6 +6784,9 @@
       approved, confirmation: approved ? (review.confirmation_required || "") : "",
     };
     if (approved && isLiveModeSelected()) body.execute_live = true;
+    if (approved && networkTestView(status.network_test, false).canAck && $("network-ack")?.checked) {
+      body.acknowledge_unverified_network = true;
+    }
     const serial = $("installation-serial");
     if (body.execute_live && serial.value.trim()) body.installation_serial = serial.value.trim();
     serial.value = "";
@@ -6549,7 +6919,14 @@
   if ($("recovery-network-mode")) {
     $("recovery-network-mode").addEventListener("change", () => {
       recoveryNetworkManuallyEdited = true;
+      if (status) render();
     }, listenerOpts);
+  }
+  // A private network needs a reviewed outbound path, which a resume cannot add.
+  function recoveryNeedsNewPlan() {
+    const box = $("failure-network-recovery-box");
+    const mode = $("recovery-network-mode")?.value || "public";
+    return Boolean(box && !box.hidden) && mode !== "public" && mode !== (status?.guided_profile?.network_access_mode || "public");
   }
   function submitResumeWithInlineAdjustments() {
     const entraAppId = $("console-entra-app-id")?.value?.trim() || "";
@@ -6611,6 +6988,16 @@
       }
     }
     const netRecBox = $("failure-network-recovery-box");
+    if (recoveryNeedsNewPlan()) {
+      const mode = $("recovery-network-mode").value;
+      if (!navigateToStep(2)) return;
+      const radio = qs(`input[name="network-access-mode"][value="${escapeAttrValue(mode)}"]`);
+      if (radio) radio.checked = true;
+      networkModeTouched = true;
+      afterResetNotice = "privatePlanNeeded";
+      syncNetworkAccessUi();
+      return;
+    }
     if (netRecBox && !netRecBox.hidden && $("recovery-network-mode")) {
       const recNet = $("recovery-network-mode").value.trim();
       if (recNet) {
@@ -6760,7 +7147,7 @@
   mountSetupWizard.helpers = Object.freeze({
     wlCsvEscape, wlTsvEscape, renderLogStream, bootstrapErrorMessage, failureCategoryHint,
     describeStopSummary, describeExecutionNotes, orphanDeploymentState, bindExecutionView,
-    formatDurationSeconds, formatIsoHms, formatElapsedBetween,
+    egressInputError, networkTestView, formatDurationSeconds, formatIsoHms, formatElapsedBetween,
   });
   if (typeof window !== "undefined") {
     window.__fdaiMountSetupWizard = mountSetupWizard;
