@@ -33,6 +33,8 @@ pub(super) struct AnalyzerReport {
     pub osv_loaded: bool,
     /// One row per kind of limit, with how often it was reached.
     pub limits: Vec<Value>,
+    /// Findings that an `fdai-ignore` comment with a reason accepted, as `rule path:line`.
+    pub accepted: BTreeSet<String>,
 }
 
 /// Whether a limit means that some code was not checked, so the scan is partial.
@@ -40,6 +42,7 @@ pub(super) fn leaves_code_unchecked(code: &str) -> bool {
     code.contains("corrupted")
         || code.contains("osv_db_load_failed")
         || code.starts_with("budget.")
+        || code.ends_with(".worker_panic")
         || matches!(
             code,
             "scanner.max_files_reached"
@@ -121,6 +124,7 @@ async fn run_analyzer(
     dir: &Path,
     budget: &Budget,
 ) -> Result<Value, String> {
+    // fdai-ignore: fdai-ql/rust-command-injection reason=the server picks the program from fixed places and starts it without a shell
     let mut cmd = Command::new(bin_path);
     cmd.args(["scan", "--format", "sarif", "--exclude-tests"])
         .args(["--max-files", "60000"])
@@ -236,7 +240,19 @@ fn read_report(
                     .pointer("/locations/0/physicalLocation/artifactLocation/uri")
                     .and_then(Value::as_str)
                     .unwrap_or("");
-                is_sca || !is_left_out(path)
+                if is_sca {
+                    return true;
+                }
+                if is_left_out(path) {
+                    return false;
+                }
+                let accepted = is_accepted_in_source(result);
+                if accepted {
+                    let rule = result["ruleId"].as_str().unwrap_or("");
+                    let line = &result["locations"][0]["physicalLocation"]["region"]["startLine"];
+                    report.accepted.insert(format!("{rule} {path}:{line}"));
+                }
+                !accepted
             });
             kept += results.len();
         }
@@ -272,6 +288,19 @@ fn read_report(
         }
     }
     Ok(report)
+}
+
+/// The analyzer found a comment in the code that accepts this finding and says why.
+fn is_accepted_in_source(result: &Value) -> bool {
+    result["suppressions"].as_array().is_some_and(|all| {
+        all.iter().any(|s| {
+            s["kind"] == "inSource"
+                && s["status"] == "accepted"
+                && s["justification"]
+                    .as_str()
+                    .is_some_and(|why| !why.trim().is_empty())
+        })
+    })
 }
 
 fn in_folder(folder: &str, detail: &str) -> String {
@@ -322,6 +351,7 @@ fn add_folder_reports(
                     .sast
                     .extend(part.sast.into_iter().filter(|f| seen.insert(place(f))));
                 report.limits.extend(part.limits);
+                report.accepted.extend(part.accepted);
             }
             Err(reason) => report.limits.push(json!({
                 "tool": "fdai-code-analyzer",
@@ -368,6 +398,7 @@ mod tests {
         assert!(codes(&report).into_iter().any(leaves_code_unchecked));
         assert!(!leaves_code_unchecked("frontend.ambiguous_dispatch"));
         assert!(leaves_code_unchecked("scanner.max_files_reached"));
+        assert!(leaves_code_unchecked("engine.worker_panic"));
     }
 
     #[test]
@@ -390,6 +421,28 @@ mod tests {
         assert_eq!(report.sast[0].file_path, ".github/workflows/ci.yml");
         assert_eq!(codes(&report), ["scanner.file_too_large"]);
         assert_eq!(report.limits[0]["count"], 1);
+    }
+
+    #[test]
+    fn a_finding_accepted_in_the_code_is_counted_and_not_open() {
+        let with = |suppressions: Value| {
+            let mut found = result("fdai-ql/a", "src/a.rs");
+            found["suppressions"] = suppressions;
+            read_report(&sarif(vec![found], vec![]), "svc", "repo", "commit").expect("report")
+        };
+        let accepted = with(json!([
+            {"kind": "inSource", "status": "accepted", "justification": "fixed text"}
+        ]));
+        assert!(accepted.sast.is_empty());
+        assert!(accepted.accepted.contains("fdai-ql/a svc/src/a.rs:3"));
+        for open in [
+            json!([]),
+            json!([{"kind": "inSource", "status": "accepted", "justification": " "}]),
+            json!([{"kind": "inSource", "status": "rejected", "justification": "fixed text"}]),
+        ] {
+            let report = with(open);
+            assert_eq!((report.sast.len(), report.accepted.len()), (1, 0));
+        }
     }
 
     #[test]

@@ -93,6 +93,11 @@ impl SourceTreeScan {
                 .all(|gap| gap.count == 0)
     }
 
+    /// Counts what the deep analyzer found and a comment in the code accepted.
+    pub(super) fn add_accepted(&mut self, places: &BTreeSet<String>) {
+        places.iter().for_each(|place| self.accepted.add(place));
+    }
+
     pub(super) fn coverage(&self) -> Value {
         json!({
             "files_scanned": self.files_scanned,

@@ -135,7 +135,7 @@ pub async fn run_deterministic_scan(
     // The walk reads thousands of files, so it runs off the async worker threads.
     let SourceLaneOutput {
         sbom: rust_sbom,
-        source,
+        mut source,
     } = {
         let (dir, repo, commit) = (scan_dir.clone(), repo_id.to_owned(), commit_sha.clone());
         let licenses = forbidden_licenses.clone();
@@ -145,9 +145,7 @@ pub async fn run_deterministic_scan(
         .await
         .map_err(|_| String::from("source_scan_failed"))?
     };
-    let source_coverage = source.coverage();
-    let source_coverage_complete = source.is_complete();
-    let rust_findings = source.findings;
+    let rust_findings = std::mem::take(&mut source.findings);
     secrets_count += rust_findings
         .iter()
         .filter(|f| f.category == "secret")
@@ -207,8 +205,10 @@ pub async fn run_deterministic_scan(
                 sbom: sca_sbom,
                 osv_loaded,
                 limits,
+                accepted,
             }) => {
                 analyzer_coverage_limits = limits;
+                source.add_accepted(&accepted);
                 lane_statuses.push(ScannerLaneStatus {
                     scanner_id: String::from("fdai-code-analyzer"),
                     installed: true,
@@ -516,12 +516,13 @@ pub async fn run_deterministic_scan(
 
     let diff_cov = compute_scan_diff_and_coverage(&prev_fps, &curr_fps, &lane_statuses);
     let duration_ms = started.elapsed().as_millis() as i64;
+    let source_coverage = source.coverage();
     let has_critical_analyzer_limit = analyzer_coverage_limits.iter().any(|cl| {
         let code = cl.get("code").and_then(Value::as_str).unwrap_or("");
         leaves_code_unchecked(code)
     });
     let effective_coverage_complete = diff_cov.coverage_complete
-        && source_coverage_complete
+        && source.is_complete()
         && truncated_findings_count == 0
         && !has_critical_analyzer_limit;
     let status = if effective_coverage_complete {
