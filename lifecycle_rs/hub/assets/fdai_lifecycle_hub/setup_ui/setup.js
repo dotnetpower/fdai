@@ -6100,10 +6100,15 @@
       const hubCid = $("hub-entra-client-id")?.value?.trim() || "";
       const hubOids = $("hub-entra-operator-ids")?.value?.trim() || "";
       if (appName) hubPayload.hub_app_name = appName;
+      else if (status?.guided_profile?.install_target === "lifecycle-hub") hubPayload.hub_app_name = "";
       if (hubImg) hubPayload.hub_image = hubImg;
+      else if (status?.guided_profile?.hub_image) hubPayload.hub_image = "";
       if (hubTid) hubPayload.hub_entra_tenant_id = hubTid;
+      else if (status?.guided_profile?.hub_entra?.tenant_id) hubPayload.hub_entra_tenant_id = "";
       if (hubCid) hubPayload.hub_entra_client_id = hubCid;
+      else if (status?.guided_profile?.hub_entra?.client_id) hubPayload.hub_entra_client_id = "";
       if (hubOids) hubPayload.hub_entra_operator_ids = hubOids;
+      else if (status?.guided_profile?.hub_entra?.operator_ids) hubPayload.hub_entra_operator_ids = "";
       return action("install", hubPayload);
     }
     const namingCfg = readNamingConfigFromUi();
@@ -6246,11 +6251,15 @@
       "resource-group", "vnet-name", "vnet-cidr", "private-dns-rg",
       "console-entra-app-id", "console-owner-id",
       "hub-app-name", "hub-image", "hub-entra-tenant-id", "hub-entra-client-id", "hub-entra-operator-ids",
+      "hub-bind-tenant-id", "hub-bind-client-id", "hub-bind-operator-ids",
       "naming-org", "naming-system-short", "naming-env", "naming-workload",
       "naming-mgmt", "naming-zone", "naming-prefix", "naming-postfix",
     ]) {
       if ($(id)) $(id).value = "";
     }
+    loadedStencilProfileJson = null;
+    if ($("stencil-profile-file")) $("stencil-profile-file").value = "";
+    if ($("stencil-file-status")) $("stencil-file-status").textContent = "";
     if ($("naming-system")) $("naming-system").value = "fdai";
     if ($("naming-delimiter")) $("naming-delimiter").value = "-";
     const rCaf = qs('input[name="naming-mode"][value="caf"]');
@@ -6307,8 +6316,9 @@
   }
   if ($("ready-new-install")) {
     $("ready-new-install").addEventListener("click", () => {
+      const hasAccounts = Array.isArray(status?.accounts) && status.accounts.length > 0;
       resetClientFormState({ clearAllowedCidrs: true, clearTargetInputs: true });
-      pendingBackTarget = 2;
+      pendingBackTarget = hasAccounts ? 2 : 1;
       action("reset", { clear_target: true });
     });
   }
@@ -6613,7 +6623,14 @@
     if ($(name)) $(name).addEventListener("click", () => {
       if (name === "reset") {
         if (!confirmDestructiveReset()) return;
-        resetClientFormState({ clearAllowedCidrs: false });
+        const wasReady = status?.phase === "ready" || status?.deployment_ready === true;
+        const hasAccounts = Array.isArray(status?.accounts) && status.accounts.length > 0;
+        resetClientFormState({ clearAllowedCidrs: wasReady, clearTargetInputs: wasReady });
+        if (wasReady) {
+          pendingBackTarget = hasAccounts ? 2 : 1;
+          action("reset", { clear_target: true });
+          return;
+        }
       }
       action(name);
     });
@@ -6659,7 +6676,7 @@
       pendingFreshLaunchReset = false;
       if (connected && status?.phase === "ready") {
         const hasAccounts = Array.isArray(status.accounts) && status.accounts.length > 0;
-        clearPerEnvironmentTargetInputs({ clearAllowedCidrs: true });
+        resetClientFormState({ clearAllowedCidrs: true, clearTargetInputs: true });
         const nextTarget = qTarget === "lifecycle-hub" ? "lifecycle-hub" : "console";
         const targetInput = qs(`input[name="install-target"][value="${escapeAttrValue(nextTarget)}"]`);
         if (targetInput) targetInput.checked = true;
@@ -6679,14 +6696,6 @@
           editionManuallyEdited = true;
         }
         syncInstallTargetUi();
-        namingTouched = false;
-        namingSyncedFromServer = false;
-        networkModeTouched = false;
-        rgManuallyEdited = false;
-        rgResetToAuto = false;
-        vnetManuallyEdited = false;
-        vnetCidrManuallyEdited = false;
-        vnetResetToAuto = false;
         pendingBackTarget = hasAccounts ? 2 : 1;
         await action("reset", { clear_target: true });
       }

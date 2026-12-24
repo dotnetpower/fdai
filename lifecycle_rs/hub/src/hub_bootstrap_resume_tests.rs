@@ -1289,6 +1289,8 @@ async fn ready_session_allows_fresh_reset_and_direct_reinstall_without_stale_sta
     initial.network_access_mode = String::from("private-backends");
     initial.naming.mode = String::from("custom");
     initial.naming.org_code = String::from("acme");
+    initial.stencil_profile_json = Some(String::from("{\"stencil_id\":\"custom-1\"}"));
+    initial.stencil_profile_summary = Some(json!({ "watermark_free": true }));
     initial.last_decision = Some(json!({ "approved": true, "resource_group": "rg-fdai-old-custom" }));
     initial.accounts = vec![json!({
         "id": "635f8861-9d50-4b05-b1f9-1ae35cf98389",
@@ -1349,14 +1351,16 @@ async fn ready_session_allows_fresh_reset_and_direct_reinstall_without_stale_sta
     assert_eq!(install_json["deployment_ready"], false);
     assert!(install_json["console_url"].is_null());
     assert!(install_json["execution"].is_null());
+    assert!(install_json["last_decision"].is_null());
     assert_eq!(install_json["review"]["target"]["install_target"], "console");
+    assert!(install_json["guided_profile"]["hub_image"].is_null());
     assert_eq!(install_json["review"]["target"]["runtime_platform"], "aks");
     assert_eq!(install_json["review"]["target"]["region"], "japaneast");
     assert_eq!(install_json["review"]["target"]["resource_group"], "rg-fdai-second-jp");
     assert_ne!(install_json["request_id"], "req-finished-001");
 
     // 2. Restore `ready` and verify `reset` from `ready` clears per-environment overrides
-    //    while preserving the signed-in Azure account.
+    //    (including stencil profile) while preserving the signed-in Azure account.
     {
         let mut g = ctx.session.write().unwrap();
         g.phase = String::from("ready");
@@ -1371,6 +1375,8 @@ async fn ready_session_allows_fresh_reset_and_direct_reinstall_without_stale_sta
         g.network_access_mode = String::from("private-backends");
         g.naming.mode = String::from("custom");
         g.naming.org_code = String::from("acme");
+        g.stencil_profile_json = Some(String::from("{\"stencil_id\":\"custom-1\"}"));
+        g.stencil_profile_summary = Some(json!({ "watermark_free": true }));
         g.hub_entra_bound = true;
     }
 
@@ -1388,6 +1394,27 @@ async fn ready_session_allows_fresh_reset_and_direct_reinstall_without_stale_sta
     assert!(reset_json["guided_profile"]["console_allowed_cidrs"].is_null());
     assert!(reset_json["guided_profile"]["console_entra_app_id"].is_null());
     assert!(reset_json["guided_profile"]["console_owner_id"].is_null());
+    assert_eq!(reset_json["guided_profile"]["stencil_profile_loaded"], false);
+    assert!(reset_json["guided_profile"]["stencil_profile_summary"].is_null());
     assert_eq!(reset_json["guided_profile"]["naming"]["mode"], "caf");
     assert_eq!(reset_json["guided_profile"]["naming"]["org_code"], "");
+
+    // 3. Switching accounts / re-signing in from `ready` must clear stale `request_id` and
+    //    `deployment_ready` so the returned `idle` session never locks Step 2 controls.
+    {
+        let mut g = ctx.session.write().unwrap();
+        g.phase = String::from("ready");
+        g.deployment_ready = true;
+        g.request_id = Some(String::from("req-finished-003"));
+        g.console_url = Some(String::from("https://third-console.example.invalid"));
+        g.hub_entra_bound = true;
+        g.last_decision = Some(json!({ "approved": true }));
+        g.clear_completed_session_if_ready();
+        assert_eq!(g.phase, "idle");
+        assert!(!g.deployment_ready);
+        assert!(g.request_id.is_none());
+        assert!(g.console_url.is_none());
+        assert!(!g.hub_entra_bound);
+        assert!(g.last_decision.is_none());
+    }
 }

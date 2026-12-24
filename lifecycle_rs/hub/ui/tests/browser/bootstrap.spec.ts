@@ -1492,6 +1492,24 @@ test("reinstalling after a completed deployment works from Step 2, ready CTA (co
   expect(app.posts[1].body).toEqual({ action: "reset", payload: { clear_target: true } });
   await expect(page.locator("#wizard-layout")).toHaveAttribute("data-active-step", "2");
   await expect(page.locator("#configuration-fields")).toBeEnabled();
+  await expect(page.locator("#console-allowed-cidrs")).toHaveValue("");
+
+  // 3b. Clicking #reset while `phase === "ready"` (Step 3 recovery box when console_url is absent)
+  //     also sends `clear_target: true` and clears stale target inputs.
+  app.set({ ...readyState, console_url: null });
+  await page.locator("#refresh").click();
+  await page.locator('#step-3 .step-trigger').click();
+  await expect(page.locator("#reset")).toBeVisible();
+  await expect(page.locator("#reset")).toBeEnabled();
+  app.set({
+    ...idle(),
+    guided_profile: { ...guidedProfile, install_target: "console", region: "koreacentral" },
+  });
+  await page.locator("#reset").click();
+  await expect.poll(() => app.posts.length).toBe(3);
+  expect(app.posts[2].body).toEqual({ action: "reset", payload: { clear_target: true } });
+  await expect(page.locator("#wizard-layout")).toHaveAttribute("data-active-step", "2");
+  await expect(page.locator("#console-allowed-cidrs")).toHaveValue("");
 
   // 4. Opening /setup?fresh=1&runtime=aks&database=managed&region=japaneast when server is `ready`
   //    auto-resets into Step 2 while preserving the requested launch defaults.

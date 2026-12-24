@@ -206,6 +206,8 @@ pub(super) fn handle_reset_or_cancel_action_with_options(
         guard.hub_entra_client_id = None;
         guard.hub_entra_operator_scope = None;
         guard.hub_entra_operator_ids = None;
+        guard.stencil_profile_json = None;
+        guard.stencil_profile_summary = None;
     }
     guard.message = String::from(
         "Bootstrap setup reset. Select your runtime and database placement to begin.",

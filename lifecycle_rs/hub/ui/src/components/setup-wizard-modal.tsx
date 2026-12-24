@@ -356,7 +356,8 @@ export function SetupWizardModal({
     wizardRef.current?.setTheme(theme);
   }, [open, theme]);
 
-  const standaloneHref = buildSetupWizardHref({ ...launchOptions, lang: locale });
+  const { fresh: _discardFresh, ...standaloneLaunchOptions } = launchOptions;
+  const standaloneHref = buildSetupWizardHref({ ...standaloneLaunchOptions, lang: locale });
   const phaseLabel = phaseBadgeLabel(wizardPhase, locale, dryRunVerified);
   const pillPhase = dryRunVerified ? "ready" : wizardPhase;
 

@@ -395,6 +395,31 @@ impl BootstrapSessionState {
             || self.bind_execution.as_ref().is_some_and(|e| e.status == "running")
     }
 
+    /// Clears completed-deployment artifacts when transitioning out of `phase == "ready"`
+    /// into a fresh sign-in so stale `request_id`/`deployment_ready` never lock Step 2.
+    fn clear_completed_session_if_ready(&mut self) {
+        if self.phase != "ready" && !self.deployment_ready {
+            return;
+        }
+        self.phase = String::from("idle");
+        self.request_id = None;
+        self.deployment_ready = false;
+        self.console_url = None;
+        self.hub_entra_bound = false;
+        self.error_code = None;
+        self.review = None;
+        self.review_id = None;
+        self.review_nonce = None;
+        self.review_expires_at_unix = None;
+        self.last_decision = None;
+        self.last_failure_diagnosis = None;
+        self.handoff_verification = None;
+        self.retained_plan = None;
+        self.execution = None;
+        self.bind_execution = None;
+        self.restored_checkpoint = None;
+    }
+
     /// Subscription requested for the retained plan or the pending configuration, if any.
     fn requested_or_plan_subscription(&self) -> Option<String> {
         self.retained_plan
@@ -962,6 +987,7 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                 if has_active_review {
                     return json_resp(StatusCode::CONFLICT, &json!({"error": "review_already_pending"}));
                 }
+                next.last_decision = None;
                 next.last_failure_diagnosis = None;
                 next.deployment_ready = false;
                 next.console_url = None;
@@ -987,6 +1013,14 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                 },
                 None => next.install_target.clone(),
             };
+            if install_target == "console" && next.install_target == "lifecycle-hub" {
+                next.hub_app_name = None;
+                next.hub_image = None;
+                next.hub_entra_tenant_id = None;
+                next.hub_entra_client_id = None;
+                next.hub_entra_operator_scope = None;
+                next.hub_entra_operator_ids = None;
+            }
             let runtime = if install_target == "lifecycle-hub" {
                 "container-apps"
             } else {
