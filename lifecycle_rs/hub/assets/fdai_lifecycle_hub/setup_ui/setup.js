@@ -146,6 +146,33 @@
       errorCode: typeof bind.error_code === "string" ? bind.error_code : "",
     };
   }
+  function formatDurationSeconds(totalSecs) {
+    const secs = Math.max(0, Math.floor(totalSecs));
+    const hrs = Math.floor(secs / 3600);
+    const mins = Math.floor((secs % 3600) / 60);
+    const rem = secs % 60;
+    if (hrs > 0) return `${hrs}h ${mins}m ${rem}s`;
+    if (mins > 0) return `${mins}m ${rem}s`;
+    return `${rem}s`;
+  }
+  function formatIsoHms(iso) {
+    if (typeof iso !== "string" || !iso) return "";
+    const ms = Date.parse(iso);
+    if (Number.isFinite(ms)) {
+      const d = new Date(ms);
+      const pad = n => String(n).padStart(2, "0");
+      return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+    }
+    const match = iso.match(/T(\d{2}:\d{2}:\d{2})/);
+    return match ? match[1] : iso;
+  }
+  function formatElapsedBetween(startedIso, finishedIso, nowMs = Date.now()) {
+    if (typeof startedIso !== "string" || !startedIso) return "";
+    const s = Date.parse(startedIso);
+    const e = (typeof finishedIso === "string" && finishedIso) ? Date.parse(finishedIso) : nowMs;
+    if (!Number.isFinite(s) || !Number.isFinite(e)) return "";
+    return formatDurationSeconds(Math.max(0, Math.floor((e - s) / 1000)));
+  }
 
   function mountSetupWizard(options = {}) {
   const root = options.root || document;
@@ -1073,15 +1100,6 @@
     if (!h && !m && !s) return null;
     return (h ? Number(h[1]) * 3600 : 0) + (m ? Number(m[1]) * 60 : 0) + (s ? Number(s[1]) : 0);
   }
-  function formatDurationSeconds(totalSecs) {
-    const secs = Math.max(0, Math.floor(totalSecs));
-    const hrs = Math.floor(secs / 3600);
-    const mins = Math.floor((secs % 3600) / 60);
-    const rem = secs % 60;
-    if (hrs > 0) return `${hrs}h ${mins}m ${rem}s`;
-    if (mins > 0) return `${mins}m ${rem}s`;
-    return `${rem}s`;
-  }
   function updateLiveIndicators() {
     const working = connected && status?.phase === "working";
     const hb = $("live-heartbeat");
@@ -1095,10 +1113,28 @@
         setText("live-heartbeat-text", hbText);
       }
     }
-    if (working && baseElapsedSeconds !== null && baseElapsedObservedMs > 0) {
-      const delta = Math.max(0, Math.floor((Date.now() - baseElapsedObservedMs) / 1000));
-      const liveStr = formatDurationSeconds(baseElapsedSeconds + delta);
-      setText("fact-elapsed", locale === "ko" ? `총 소요 ${liveStr}` : `elapsed ${liveStr}`);
+    if (working) {
+      const execStarted = status?.execution?.started_at;
+      if (typeof execStarted === "string" && execStarted && !status?.execution?.finished_at) {
+        const liveStr = formatElapsedBetween(execStarted, null);
+        if (liveStr) setText("fact-elapsed", locale === "ko" ? `총 소요 ${liveStr}` : `elapsed ${liveStr}`);
+      } else if (baseElapsedSeconds !== null && baseElapsedObservedMs > 0) {
+        const delta = Math.max(0, Math.floor((Date.now() - baseElapsedObservedMs) / 1000));
+        const liveStr = formatDurationSeconds(baseElapsedSeconds + delta);
+        setText("fact-elapsed", locale === "ko" ? `총 소요 ${liveStr}` : `elapsed ${liveStr}`);
+      }
+      const stageList = $("provision-stages");
+      if (stageList) {
+        const liveDurs = stageList.querySelectorAll(".stage-dur[data-started-at]");
+        for (const dEl of liveDurs) {
+          const iso = dEl.dataset.startedAt;
+          if (!iso) continue;
+          const nextDur = formatElapsedBetween(iso, null);
+          if (nextDur && dEl.textContent !== nextDur) {
+            dEl.textContent = nextDur;
+          }
+        }
+      }
     }
   }
   function syncLiveTicker() {
@@ -1336,22 +1372,6 @@
     en: { completed: "Completed", skipped: "Skipped", repaired: "Repaired", active: "In progress", waiting: "Approval required", failed: "Failed", blocked: "Blocked", pending: "Pending" },
     ko: { completed: "완료", skipped: "건너뜀", repaired: "보정 완료", active: "진행 중", waiting: "승인 필요", failed: "실패", blocked: "차단됨", pending: "대기 중" },
   };
-  function formatIsoHms(iso) {
-    if (typeof iso !== "string" || !iso) return "";
-    const match = iso.match(/T(\d{2}:\d{2}:\d{2})/);
-    return match ? match[1] : iso;
-  }
-  function formatElapsedBetween(startedIso, finishedIso) {
-    if (typeof startedIso !== "string" || !startedIso) return "";
-    const s = Date.parse(startedIso);
-    const e = (typeof finishedIso === "string" && finishedIso) ? Date.parse(finishedIso) : Date.now();
-    if (!Number.isFinite(s) || !Number.isFinite(e) || e < s) return "";
-    const secs = Math.floor((e - s) / 1000);
-    if (secs < 60) return `${secs}s`;
-    const mins = Math.floor(secs / 60);
-    const rem = secs % 60;
-    return `${mins}m ${rem}s`;
-  }
   function getCanonicalStageCatalog() {
     const dynamicDefs = Array.isArray(status?.telemetry?.deploy_stages) ? status.telemetry.deploy_stages : [];
     if (dynamicDefs.length > 0) {
@@ -1412,13 +1432,15 @@
         const t = timingById.get(st.id);
         if (!t) return null;
         const stState = states[idx];
+        const isLiveActive = stState === "active" && !t.finished_at && Boolean(t.started_at);
         const dur = t.started_at
-          ? formatElapsedBetween(t.started_at, t.finished_at || (stState === "active" ? null : t.started_at))
+          ? formatElapsedBetween(t.started_at, t.finished_at || (isLiveActive ? null : t.started_at))
           : "";
         return {
           start_time: formatIsoHms(t.started_at),
           end_time: formatIsoHms(t.finished_at),
           duration: dur,
+          live_started_at: isLiveActive ? t.started_at : "",
         };
       });
       let currentIdx = -1;
@@ -3398,7 +3420,14 @@
     if (stagesSec) stagesSec.hidden = !hasRun;
     const preapplyNote = $("review-preapply-note");
     if (preapplyNote) preapplyNote.hidden = !(status?.phase === "review" && !hasRun);
-    const nextStageKey = JSON.stringify([locale, status?.phase, prog, timings, tel?.total_duration, tel?.region, tel?.ops_rg, tel?.dev_rg, tel?.runtime_platform, tel?.started_at, tel?.completed_at]);
+    const stableTimings = timings.map(t => (t ? {
+      start_time: t.start_time,
+      end_time: t.end_time,
+      duration: t.live_started_at ? "" : t.duration,
+      live_started_at: t.live_started_at || "",
+    } : null));
+    const stableProg = { ...prog, timings: stableTimings, elapsed: status?.phase === "working" ? "" : prog.elapsed };
+    const nextStageKey = JSON.stringify([locale, status?.phase, stableProg, tel?.total_duration, tel?.region, tel?.ops_rg, tel?.dev_rg, tel?.runtime_platform, tel?.started_at, tel?.completed_at]);
     if (stageRenderKey === nextStageKey) return;
     stageRenderKey = nextStageKey;
     const bar = $("provision-progress");
@@ -3423,7 +3452,7 @@
           if (typeof status?.target_subscription_id === "string" && status.target_subscription_id) {
             metaParts.push(`${text("targetSubscription")}: ${status.target_subscription_id}`);
           }
-          if (tel?.started_at && tel?.completed_at) metaParts.push(`${tel.started_at} ~ ${tel.completed_at}`);
+          if (tel?.started_at && tel?.completed_at) metaParts.push(`${formatIsoHms(tel.started_at)} ~ ${formatIsoHms(tel.completed_at)}`);
           setText("deploy-sub-meta", metaParts.join(" · "));
         }
         const meter = $("provision-meter");
@@ -3618,10 +3647,13 @@
         }
         right.append(tSpan);
       }
-      if (timing && timing.duration) {
+      if (timing && (timing.duration || timing.live_started_at)) {
         const dSpan = document.createElement("span");
         dSpan.className = "stage-dur";
-        dSpan.textContent = timing.duration;
+        dSpan.textContent = timing.duration || "0s";
+        if (timing.live_started_at) {
+          dSpan.dataset.startedAt = timing.live_started_at;
+        }
         right.append(dSpan);
       }
       const pill = document.createElement("span");
@@ -6594,6 +6626,7 @@
   mountSetupWizard.helpers = Object.freeze({
     wlCsvEscape, wlTsvEscape, renderLogStream, bootstrapErrorMessage, failureCategoryHint,
     describeStopSummary, describeExecutionNotes, orphanDeploymentState, bindExecutionView,
+    formatDurationSeconds, formatIsoHms, formatElapsedBetween,
   });
   if (typeof window !== "undefined") {
     window.__fdaiMountSetupWizard = mountSetupWizard;

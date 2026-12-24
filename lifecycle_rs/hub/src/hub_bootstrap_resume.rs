@@ -695,20 +695,40 @@ pub(super) fn apply_stage_progress_event(
             exec.skipped_stages.retain(|c| c != &st_id);
             exec.repaired_stages.retain(|c| c != &st_id);
             exec.current_stage = Some(st_id.clone());
+            let target_idx = stages.iter().position(|st| st.id == st_id);
             for t in &mut exec.stage_timings {
+                let t_idx = stages.iter().position(|st| st.id == t.id);
                 if t.id == st_id {
                     t.status = String::from("active");
                     if t.started_at.is_none() {
                         t.started_at = Some(now.clone());
                     }
                     t.finished_at = None;
+                } else if let (Some(ti), Some(cur_i)) = (target_idx, t_idx) {
+                    if cur_i < ti && t.status == "active" {
+                        // Earlier stage finished implicitly when a later stage started.
+                        t.status = String::from("completed");
+                        if t.started_at.is_none() {
+                            t.started_at = Some(now.clone());
+                        }
+                        if t.finished_at.is_none() {
+                            t.finished_at = Some(now.clone());
+                        }
+                    } else if t.status == "active"
+                        || (cur_i > ti && t.status == "completed" && t.started_at.is_none())
+                    {
+                        // Never leave a later stage active or unverified-completed below an active stage.
+                        t.status = String::from("pending");
+                        t.started_at = None;
+                        t.finished_at = None;
+                    }
                 } else if t.status == "active" {
                     t.status = String::from("pending");
                     t.started_at = None;
                     t.finished_at = None;
                 }
             }
-            let idx = stages.iter().position(|st| st.id == st_id).map(|i| i + 1).unwrap_or(1);
+            let idx = target_idx.map(|i| i + 1).unwrap_or(1);
             let title = find_deploy_stage(&install_target, &st_id)
                 .map(|m| m.title)
                 .unwrap_or(st_id.as_str());
@@ -986,13 +1006,14 @@ pub(super) fn launch_retained_execution(
                     plan.runtime_platform, plan.database_placement, plan.region, plan.resource_group
                 )
             };
-            let initial_stage_id = resume_from_stage.clone().or_else(|| {
-                deploy_stages_for_target(&plan.install_target)
-                    .iter()
-                    .find(|st| !prior_completed.iter().any(|c| c == st.id))
-                    .map(|st| st.id.to_string())
-            });
-            let mut initial_stage_timings = init_stage_timings(&plan.install_target, &prior_completed);
+            // Deploy scripts always walk stages sequentially from stage 1 even on `--resume-from`,
+            // emitting `FDAI_STAGE_SKIPPED` for healthy prior stages or `FDAI_STAGE_START` if drift
+            // requires repair. Initialize live stage timings sequentially from stage 1 so the UI
+            // never falsely shows a later stage active during earlier prechecks or jumps backward.
+            let initial_stage_id = deploy_stages_for_target(&plan.install_target)
+                .first()
+                .map(|st| st.id.to_string());
+            let mut initial_stage_timings = init_stage_timings(&plan.install_target, &[]);
             if let Some(ref st_id) = initial_stage_id {
                 if let Some(t) = initial_stage_timings.iter_mut().find(|t| t.id == *st_id) {
                     t.status = String::from("active");

@@ -299,6 +299,9 @@ pub(super) fn apply_job_outcome(
                 for t in &mut exec.stage_timings {
                     if t.status != "skipped" && t.status != "repaired" {
                         t.status = String::from("completed");
+                        if t.started_at.is_none() {
+                            t.started_at = Some(finished_at.clone());
+                        }
                         if t.finished_at.is_none() {
                             t.finished_at = Some(finished_at.clone());
                         }
