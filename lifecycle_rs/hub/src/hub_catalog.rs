@@ -829,7 +829,21 @@ pub fn provision_from_release_catalog(
 
 #[must_use]
 pub fn build_catalog_trust_json(guard: &PersistedLifecycleHubData) -> Value {
+    use fdai_http_runtime::base64::engine::general_purpose::STANDARD as B64;
+    use fdai_http_runtime::base64::Engine as _;
+
     let accepted = guard.accepted_catalog.as_ref();
+    let env_pk = std::env::var("FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let env_key_id = env_pk.as_deref().and_then(|pk| {
+        let bytes = B64.decode(pk).ok()?;
+        (bytes.len() == 32).then(|| sha256_hex(&bytes)[..16].to_string())
+    });
+    let env_public_key_configured = env_pk.is_some();
+    let signing_key_ready =
+        guard.catalog_trust.trusted_public_key_b64.is_some() || env_public_key_configured;
     let mode = if guard.catalog_trust.trusted_key_id.is_some() {
         "tuf-catalog-roles"
     } else {
@@ -839,6 +853,12 @@ pub fn build_catalog_trust_json(guard: &PersistedLifecycleHubData) -> Value {
         "configured": guard.catalog_trust.trusted_key_id.is_some() || guard.catalog_trust.approved_sha256.is_some(),
         "trust": guard.catalog_trust,
         "endpoint": guard.release_connection.endpoint,
+        "trusted_key_id": guard.catalog_trust.trusted_key_id,
+        "trusted_public_key_b64": guard.catalog_trust.trusted_public_key_b64,
+        "env_public_key_configured": env_public_key_configured,
+        "env_key_id": env_key_id,
+        "env_public_key_b64": env_pk,
+        "signing_key_ready": signing_key_ready,
         "approved_revision": guard.catalog_trust.approved_revision,
         "approved_sha256": guard.catalog_trust.approved_sha256,
         "minimum_revision": accepted.map_or(guard.catalog_trust.approved_revision, |c| c.revision),
@@ -1048,6 +1068,45 @@ mod tests {
 
         pin_body.insert(String::from("confirmation"), json!("wrong"));
         assert!(apply_catalog_trust_approval(&mut data, &pin_body, "operator@example.com").is_err());
+
+        // Ed25519 signing public key approval + explicit key rotation
+        use fdai_http_runtime::base64::engine::general_purpose::STANDARD as B64;
+        use fdai_http_runtime::base64::Engine as _;
+        let pk1 = B64.encode([7u8; 32]);
+        let kid1 = sha256_hex(&[7u8; 32])[..16].to_string();
+        let mut key_body = Map::new();
+        key_body.insert(String::from("key_id"), json!(kid1));
+        key_body.insert(String::from("public_key_b64"), json!(pk1));
+        key_body.insert(String::from("reason"), json!("Verified Release Hub key out of band"));
+        key_body.insert(String::from("confirmation"), json!(format!("approve-key {kid1}")));
+
+        let key_approved =
+            apply_catalog_trust_approval(&mut data, &key_body, "operator@example.com").unwrap();
+        assert_eq!(key_approved["trusted_key_id"], kid1);
+        assert_eq!(key_approved["trusted_public_key_b64"], pk1);
+        assert_eq!(key_approved["signing_key_ready"], true);
+        assert_eq!(key_approved["mode"], "tuf-catalog-roles");
+
+        // Rotating to a new key requires explicit replace_existing + previous_key_id
+        let pk2 = B64.encode([9u8; 32]);
+        let kid2 = sha256_hex(&[9u8; 32])[..16].to_string();
+        let mut rot_body = Map::new();
+        rot_body.insert(String::from("key_id"), json!(kid2));
+        rot_body.insert(String::from("public_key_b64"), json!(pk2));
+        rot_body.insert(String::from("reason"), json!("Scheduled Release Hub key rotation"));
+        rot_body.insert(String::from("confirmation"), json!(format!("approve-key {kid2}")));
+        assert_eq!(
+            apply_catalog_trust_approval(&mut data, &rot_body, "operator@example.com")
+                .unwrap_err()
+                .code,
+            "trust_key_already_pinned"
+        );
+        rot_body.insert(String::from("replace_existing"), json!(true));
+        rot_body.insert(String::from("previous_key_id"), json!(kid1));
+        let rotated =
+            apply_catalog_trust_approval(&mut data, &rot_body, "operator@example.com").unwrap();
+        assert_eq!(rotated["trusted_key_id"], kid2);
+        assert_eq!(rotated["trusted_public_key_b64"], pk2);
     }
 
     #[test]

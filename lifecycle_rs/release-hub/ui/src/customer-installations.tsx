@@ -1,5 +1,10 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { authenticatedFetch } from "../../../hub/ui/src/auth";
+import {
+  readDirectStorageInstallations,
+  StorageReadError,
+  type StorageReadback,
+} from "./storage-installations";
 
 const endpoint = "/v1/customer-installations";
 const pageSize = 20;
@@ -19,6 +24,12 @@ type EntitlementRecipient = TextFields<"installation_binding" | "deployment_bind
 
 class InvalidEntitlementCarrier extends Error {}
 
+export class CustomerInstallationsError extends Error {
+  constructor(readonly status: number, readonly detail: string) {
+    super(detail ? `Customer installations: ${status} (${detail})` : `Customer installations: ${status}`);
+  }
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
@@ -35,7 +46,16 @@ function isInstallation(value: unknown): value is Installation {
 
 async function request(path: string, init?: RequestInit): Promise<unknown> {
   const response = await authenticatedFetch(path, { ...init, signal: AbortSignal.timeout(10_000) });
-  if (!response.ok) throw new Error(`Customer installations: ${response.status}`);
+  if (!response.ok) {
+    let detail = "";
+    try {
+      const payload: unknown = await response.json();
+      if (isRecord(payload) && typeof payload.error === "string") detail = payload.error.trim();
+    } catch {
+      // Ignore non-JSON error bodies and preserve the HTTP status code.
+    }
+    throw new CustomerInstallationsError(response.status, detail);
+  }
   return response.json();
 }
 
@@ -222,18 +242,30 @@ function EntitlementDelivery({ row, t, busy, setBusy, onClose }: {
   </section>;
 }
 
-export function CustomerInstallations({ locale }: { locale: "en" | "ko" }) {
+export function CustomerInstallations({
+  locale,
+  authenticated = false,
+  onSignIn,
+}: {
+  locale: "en" | "ko";
+  authenticated?: boolean;
+  onSignIn?: () => void;
+}) {
   const t = (en: string, ko: string) => locale === "ko" ? ko : en;
   const [offset, setOffset] = useState(0);
   const [revision, setRevision] = useState(0);
   const [records, setRecords] = useState<Installation[] | null>(null);
+  const [storageFallback, setStorageFallback] = useState<StorageReadback | null>(null);
   const [customer, setCustomer] = useState("");
   const [label, setLabel] = useState("");
   const [issued, setIssued] = useState<Awaited<ReturnType<typeof issueCustomerSerial>> | null>(null);
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<"list" | "issue" | "revoke" | null>(null);
+  const [error, setError] = useState<
+    "auth" | "forbidden" | "list" | "issue" | "revoke" | null
+  >(null);
+  const [errorDetail, setErrorDetail] = useState("");
   const [confirmation, setConfirmation] = useState<Installation | null>(null);
   const [deliveryId, setDeliveryId] = useState<string | null>(null);
   const deliveryTrigger = useRef<HTMLButtonElement | null>(null);
@@ -243,16 +275,57 @@ export function CustomerInstallations({ locale }: { locale: "en" | "ko" }) {
   useEffect(() => {
     let active = true;
     setLoading(true);
+    setError(null);
+    setErrorDetail("");
     listCustomerInstallations(offset).then(rows => {
-      if (active) setRecords(rows);
-    }).catch(() => {
       if (active) {
-        setError("list");
-        setRecords(null);
+        setStorageFallback(null);
+        setRecords(rows);
       }
+    }).catch(async (failure: unknown) => {
+      if (!active) return;
+      setRecords(null);
+      if (failure instanceof CustomerInstallationsError && failure.status === 401) {
+        setStorageFallback(null);
+        setError("auth");
+        return;
+      }
+      if (failure instanceof CustomerInstallationsError && failure.status === 403) {
+        setStorageFallback(null);
+        setError("forbidden");
+        setErrorDetail(failure.detail);
+        return;
+      }
+      if (failure instanceof CustomerInstallationsError && failure.status === 503) {
+        try {
+          const readback = await readDirectStorageInstallations(offset);
+          if (active) {
+            setStorageFallback(readback);
+            setError(null);
+          }
+          return;
+        } catch (storageFailure: unknown) {
+          if (!active) return;
+          setStorageFallback(null);
+          if (storageFailure instanceof StorageReadError && storageFailure.status === 401) {
+            setError("auth");
+            return;
+          }
+          if (storageFailure instanceof StorageReadError && storageFailure.status === 403) {
+            setError("forbidden");
+            return;
+          }
+          setError("list");
+          setErrorDetail(failure.detail);
+          return;
+        }
+      }
+      setStorageFallback(null);
+      setError("list");
+      setErrorDetail(failure instanceof CustomerInstallationsError ? failure.detail : "");
     }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [offset, revision]);
+  }, [offset, revision, authenticated]);
 
   useEffect(() => {
     setHistory(null);
@@ -309,9 +382,53 @@ export function CustomerInstallations({ locale }: { locale: "en" | "ko" }) {
       <p>{t("Issue enrollment serials and review versions reported by customer installations.", "설치 시리얼을 발급하고 고객 설치본이 보고한 버전을 확인합니다.")}</p></div>
       <button disabled={busy || loading} onClick={refresh}>{t("Refresh", "새로고침")}</button>
     </div>
-    {error && <p role="alert" class="error">{error === "list"
-      ? t("Customer installations unavailable. Check issuer access and registry configuration.", "고객 설치본을 불러올 수 없습니다. 발급 권한과 레지스트리 설정을 확인하세요.")
-      : t("The change wasn't confirmed. Refresh and review the registry before trying again.", "변경 결과를 확인하지 못했습니다. 다시 시도하기 전에 목록을 새로고침해 결과를 확인하세요.")}</p>}
+    {error === "auth" && <div role="alert" class="note">
+      <p>{t(
+        "Sign in with Microsoft Entra ID to view customer installations.",
+        "고객 설치본을 조회하려면 Microsoft Entra ID로 로그인해야 합니다.",
+      )}</p>
+      {onSignIn && <button type="button" class="primary" onClick={onSignIn}>
+        {t("Sign in with Entra ID", "Entra ID 로그인")}
+      </button>}
+    </div>}
+    {error && error !== "auth" && <p role="alert" class="error">{error === "forbidden"
+      ? t(
+        "Your signed-in account does not have customer installation issuer permissions (requires Contributor/Owner role and FDAI_CUSTOMER_REGISTRY_ISSUER_IDS).",
+        "현재 로그인한 계정에 고객 설치본 발급 권한이 없습니다. Contributor/Owner 역할 및 발급자 허용 목록(FDAI_CUSTOMER_REGISTRY_ISSUER_IDS)을 확인하세요.",
+      )
+      : error === "list"
+        ? t(
+          `Customer installations unavailable. Check issuer access and registry configuration.${errorDetail ? ` (${errorDetail})` : ""}`,
+          `고객 설치본을 불러올 수 없습니다. 발급 권한과 레지스트리 설정을 확인하세요.${errorDetail ? ` (${errorDetail})` : ""}`,
+        )
+        : t(
+          "The change wasn't confirmed. Refresh and review the registry before trying again.",
+          "변경 결과를 확인하지 못했습니다. 다시 시도하기 전에 목록을 새로고침해 결과를 확인하세요.",
+        )}</p>}
+    {storageFallback && <>
+      <p class="note">{t(
+        "This Release Hub runs in Blob storage mode (PostgreSQL serial issuance registry is not configured). Showing registered installation distribution grants from production Blob storage (read-only).",
+        "이 Release Hub는 Blob 스토리지 모드로 운영 중입니다(시리얼 발급용 PostgreSQL 레지스트리 미구성). 운영 Blob 스토리지에 등록된 설치본 배포 권한(읽기 전용)을 표시합니다.",
+      )}</p>
+      <p role="status">{t("Source:", "데이터 출처:")} {storageFallback.source_origin} / Blob · {t("Revision", "리비전")} {storageFallback.revision}</p>
+      {storageFallback.installations.length === 0
+        ? <p>{t("No registered installation grants on this page in production storage.", "운영 스토리지의 이 페이지에 등록된 설치본 배포 권한이 없습니다.")}</p>
+        : <div class="request-table" role="region" aria-label={t("Production installation records", "운영 설치본 기록")} tabIndex={0}>
+          <table><caption>{t("Registered distribution grants, not verified deployments", "등록된 배포 권한이며 확인된 배포 결과가 아닙니다.")}</caption>
+            <thead><tr>{[t("Installation", "설치본"), t("Customer principal", "고객 주체"), t("Allowed Stencils", "허용된 Stencil"),
+              t("Channels", "채널"), t("Registered", "등록 시각"), t("Expires", "만료 시각")].map(title => <th scope="col" key={title}>{title}</th>)}</tr></thead>
+            <tbody>{storageFallback.installations.map(row => <tr key={row.installation_id}>
+              <th scope="row">{row.installation_id}</th><td>{row.customer_principal}</td>
+              <td>{row.allowed_stencil_ids.join(", ")}</td><td>{row.allowed_channels.join(", ")}</td>
+              <td>{date(row.registered_at)}</td><td>{date(row.expires_at)}</td>
+            </tr>)}</tbody>
+          </table>
+        </div>}
+      <nav aria-label={t("Installation pages", "설치본 목록 페이지")}>
+        <button disabled={loading || offset === 0} onClick={() => setOffset(offset - pageSize)}>{t("Previous", "이전")}</button>{" "}
+        <button disabled={loading || !storageFallback.has_more} onClick={() => setOffset(offset + pageSize)}>{t("Next", "다음")}</button>
+      </nav>
+    </>}
     {records && <section>
       <h2>{t("Issue installation serial", "설치 시리얼 발급")}</h2>
       <p>{t("You can issue a serial before the Azure target is known. Enrollment does not activate a license.", "Azure 대상이 정해지기 전에 발급할 수 있습니다. 설치본 등록만으로 사용권이 활성화되지는 않습니다.")}</p>

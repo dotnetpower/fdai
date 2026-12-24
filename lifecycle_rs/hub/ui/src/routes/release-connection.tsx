@@ -49,6 +49,8 @@ export type ReleaseCatalogPreview = {
   endpoint: string;
   revision: number;
   mode: string;
+  key_id?: string | null;
+  public_key_b64?: string | null;
   dev_channel_enabled?: boolean;
   allowed_channels?: string[];
   expired: boolean;
@@ -100,7 +102,13 @@ export function hasCatalogTrustSource(connection: ReleaseConnection): boolean {
 }
 
 export function ReleaseConnectionPanel(
-  { onConnection }: { onConnection: (connection: ReleaseConnection) => void },
+  {
+    onConnection,
+    onPreview,
+  }: {
+    onConnection: (connection: ReleaseConnection) => void;
+    onPreview?: (preview: ReleaseCatalogPreview | null) => void;
+  },
 ) {
   const [locale] = useHubLocale();
   const [connection, setConnection] = useState<ReleaseConnection | null>(null);
@@ -127,7 +135,13 @@ export function ReleaseConnectionPanel(
         signal: AbortSignal.timeout(10_000),
       });
       const safeReleases = sortReleasesDesc(Array.isArray(data.releases) ? data.releases : []);
-      setPreview({ ...data, releases: safeReleases, release_count: Number(data.release_count ?? safeReleases.length) });
+      const nextPreview: ReleaseCatalogPreview = {
+        ...data,
+        releases: safeReleases,
+        release_count: Number(data.release_count ?? safeReleases.length),
+      };
+      setPreview(nextPreview);
+      onPreview?.(nextPreview);
       if (data.error) setPreviewError(`Release Hub preview unavailable (${data.error}).`);
       const publishedIds = new Set(
         safeReleases.filter((item) => item.state === "published").map((item) => item.id),
@@ -138,6 +152,7 @@ export function ReleaseConnectionPanel(
       const firstInst = enrolled[0] ?? "";
       setSelectedInstallationId((current) => (current && enrolled.includes(current) ? current : firstInst));
     } catch (failure) {
+      onPreview?.(null);
       setPreviewError(failure instanceof Error ? failure.message : "Catalog read failed.");
     } finally {
       setPreviewLoading(false);
@@ -188,6 +203,7 @@ export function ReleaseConnectionPanel(
     setError("");
     setSaved(false);
     setPreview(null);
+    onPreview?.(null);
     setPreviewError("");
     try {
       const state = await request<ReleaseConnection>("/v1/release-hub/connection", {

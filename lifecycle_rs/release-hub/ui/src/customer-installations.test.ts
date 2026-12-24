@@ -1,6 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { authenticatedFetch } from "../../../hub/ui/src/auth";
-import { getCustomerEntitlementRecipient, stageCustomerEntitlement } from "./customer-installations";
+import {
+  CustomerInstallationsError,
+  getCustomerEntitlementRecipient,
+  listCustomerInstallations,
+  stageCustomerEntitlement,
+} from "./customer-installations";
 
 vi.mock("../../../hub/ui/src/auth", () => ({ authenticatedFetch: vi.fn() }));
 const fetch = vi.mocked(authenticatedFetch);
@@ -84,5 +89,27 @@ describe("customer entitlement delivery", () => {
     await expect(stageCustomerEntitlement("example", file, recipient)).rejects.toThrow();
     expect(read).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("preserves HTTP status and server error detail for list failures", async () => {
+    fetch.mockResolvedValueOnce(Response.json({ error: "Authorization header missing" }, { status: 401 }));
+    await expect(listCustomerInstallations(0)).rejects.toMatchObject({
+      status: 401,
+      detail: "Authorization header missing",
+    });
+
+    fetch.mockResolvedValueOnce(Response.json(
+      { error: "Customer installations require PostgreSQL." },
+      { status: 503 },
+    ));
+    let caught: unknown;
+    try {
+      await listCustomerInstallations(0);
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(CustomerInstallationsError);
+    expect((caught as CustomerInstallationsError).status).toBe(503);
+    expect((caught as CustomerInstallationsError).detail).toBe("Customer installations require PostgreSQL.");
   });
 });

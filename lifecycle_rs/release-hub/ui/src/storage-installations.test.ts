@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { authenticatedFetch } from "../../../hub/ui/src/auth";
-import { readStorageInstallations } from "./storage-installations";
+import {
+  readDirectStorageInstallations,
+  readStorageInstallations,
+  StorageReadError,
+} from "./storage-installations";
 
 vi.mock("../../../hub/ui/src/auth", () => ({ authenticatedFetch: vi.fn() }));
 const fetch = vi.mocked(authenticatedFetch);
@@ -36,5 +40,24 @@ describe("production installation storage reads", () => {
     fetch.mockResolvedValueOnce(Response.json({ session_token: "example-capability" }));
     fetch.mockResolvedValueOnce(Response.json(invalid));
     await expect(readStorageInstallations(0)).rejects.toThrow("Invalid production installation storage response.");
+  });
+
+  it("reads production storage directly with the active Entra session without local /session", async () => {
+    fetch.mockResolvedValueOnce(Response.json(readback));
+    await expect(readDirectStorageInstallations(0)).resolves.toEqual(readback);
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      "/v1/customer-installations/storage?offset=0",
+      expect.objectContaining({ cache: "no-store" }),
+    );
+
+    fetch.mockResolvedValueOnce(Response.json({ error: "Authorization header missing" }, { status: 401 }));
+    let caught: unknown;
+    try {
+      await readDirectStorageInstallations(0);
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(StorageReadError);
+    expect((caught as StorageReadError).status).toBe(401);
   });
 });

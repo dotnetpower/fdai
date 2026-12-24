@@ -781,6 +781,9 @@
   .app.lc-unified-shell {
     grid-template-columns: minmax(0, 1fr);
   }
+  .app.lc-unified-shell .btn {
+    min-height: 44px;
+  }
   .app.lc-unified-shell .side .side-note {
     display: none;
   }
