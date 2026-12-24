@@ -1259,3 +1259,48 @@ fn merges_custom_policy_definition_rule_allowed_tag_values_and_evaluates_plan() 
         Some("private-backends")
     );
 }
+
+/// Issue #3258: an explicit handoff tag wins over keywords on earlier lines, for every tag.
+#[test]
+fn classify_bootstrap_failure_explicit_handoff_tag_wins_over_earlier_keywords() {
+    let earlier = [
+        "WARNING: previous attempt: executor_timeout",
+        "WARNING: RequestDisallowedByPolicy on an optional resource, continuing",
+        "WARNING: SkuNotAvailable, trying the next size",
+        "ERROR: QuotaExceeded in koreacentral, trying the next region",
+        "WARNING: LocationIsOfferRestricted for PostgreSQL",
+        "WARNING: Authorization_RequestDenied",
+        "WARNING: another operation is in progress",
+    ];
+    let tags = [
+        ("entra_app_admin", "entra_app_permission_denied"),
+        ("azure_rbac_admin", "rbac_role_assignment_denied"),
+        ("azure_provider_admin", "azure_provider_registration_denied"),
+        ("azure_dns_admin", "azure_private_dns_handoff_required"),
+        ("azure_network_admin", "azure_network_handoff_required"),
+        ("azure_rg_admin", "azure_rg_creation_denied"),
+    ];
+    for (tag, category) in tags {
+        for line in earlier {
+            let log = format!(
+                "{line}\n--- FDAI_PRIVILEGED_HANDOFF_BEGIN ({tag}) ---\naz example command\n--- FDAI_PRIVILEGED_HANDOFF_END ---\n"
+            );
+            let diag = classify_bootstrap_failure(&log);
+            assert_eq!(diag.category, category, "tag {tag} after: {line}");
+            assert!(diag.is_handoff);
+            assert!(diag.handoff_commands.as_deref().unwrap_or("").contains("az example command"));
+        }
+    }
+}
+
+#[test]
+fn classify_bootstrap_failure_still_reports_a_new_failure_after_a_handoff() {
+    let handoff = "--- FDAI_PRIVILEGED_HANDOFF_BEGIN (entra_app_admin) ---\naz example command\n--- FDAI_PRIVILEGED_HANDOFF_END ---\n";
+    for (line, category) in [
+        ("executor_timeout", "executor_timeout"),
+        ("ERROR: SkuNotAvailable in koreacentral", "quota_or_sku_unavailable"),
+    ] {
+        let diag = classify_bootstrap_failure(&format!("{handoff}{line}\n"));
+        assert_eq!(diag.category, category);
+    }
+}

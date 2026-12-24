@@ -246,11 +246,13 @@ pub fn evaluate_private_network_permissions_json(json: &Value) -> (bool, bool, b
     (can_write_pe, can_join_subnet, can_link_private_dns)
 }
 
+/// Starts the line that closes a privileged handoff block, with or without a tag.
+pub(crate) const HANDOFF_END_PREFIX: &str = "--- FDAI_PRIVILEGED_HANDOFF_END ";
+
 /// Extracts the last privileged handoff block (`--- FDAI_PRIVILEGED_HANDOFF_BEGIN (<tag>) ---`).
 #[must_use]
 pub fn extract_privileged_handoff_block(log_text: &str) -> Option<(String, String)> {
     const BEGIN_PREFIX: &str = "--- FDAI_PRIVILEGED_HANDOFF_BEGIN (";
-    const END_MARKER: &str = "--- FDAI_PRIVILEGED_HANDOFF_END ---";
     let mut active_tag: Option<String> = None;
     let mut active_lines: Vec<&str> = Vec::new();
     let mut last_found: Option<(String, String)> = None;
@@ -263,7 +265,7 @@ pub fn extract_privileged_handoff_block(log_text: &str) -> Option<(String, Strin
                 continue;
             }
         }
-        if trimmed == END_MARKER || trimmed.starts_with("--- FDAI_PRIVILEGED_HANDOFF_END (") {
+        if trimmed == "--- FDAI_PRIVILEGED_HANDOFF_END ---" || trimmed.starts_with("--- FDAI_PRIVILEGED_HANDOFF_END (") {
             if let Some(tag) = active_tag.take() {
                 let body = active_lines.join("\n").trim().to_string();
                 if !body.is_empty() {
