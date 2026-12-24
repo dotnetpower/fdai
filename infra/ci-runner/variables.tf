@@ -66,3 +66,44 @@ variable "egress_ip_tags" {
   default     = {}
   description = "Exact policy-owned IP tags observed on the approved outbound address."
 }
+
+variable "runners" {
+  type = map(object({
+    tier    = string
+    vm_size = optional(string)
+  }))
+  default     = { "1" = { tier = "baseline" } }
+  description = "Runner VMs by slot number. Baseline runners stay on; demand runners start only for waiting jobs."
+
+  validation {
+    condition     = alltrue([for r in values(var.runners) : contains(["baseline", "demand"], r.tier)])
+    error_message = "Each runner tier must be baseline or demand."
+  }
+
+  validation {
+    condition     = alltrue([for slot in keys(var.runners) : can(regex("^[1-9][0-9]?$", slot))])
+    error_message = "Runner slots must be numbers from 1 to 99."
+  }
+}
+
+variable "demand_idle_stop_minutes" {
+  type        = number
+  default     = 15
+  description = "Minutes without a job before a demand runner powers itself off."
+
+  validation {
+    condition     = var.demand_idle_stop_minutes >= 5
+    error_message = "Keep demand runners for at least 5 idle minutes."
+  }
+}
+
+variable "os_disk_storage_account_type" {
+  type    = string
+  default = "Premium_LRS"
+}
+
+variable "extra_address_spaces" {
+  type        = list(string)
+  default     = []
+  description = "Additional VNet ranges for sibling CI roots such as infra/ci-runner-scaler."
+}

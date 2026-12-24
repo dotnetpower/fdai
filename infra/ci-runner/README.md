@@ -1,18 +1,19 @@
 # SSD-backed CI runner
 
-This standalone Terraform root provisions one CI-only Azure VM. It supports repository
+This standalone Terraform root provisions one or more CI-only Azure VMs. It supports repository
 validation, not FDAI deployment or managed-resource execution.
 
 ## Files
 
 | File | Purpose |
 |---|---|
-| `main.tf` | Separate resource group, unpeered network, outbound NAT, and VM |
+| `main.tf` | Separate resource group, unpeered network, outbound NAT, and VMs |
 | `cloud-init.yaml.tftpl` | Checked runner download, Linux dependencies, and SSD storage guard |
 | `toolchain.json` | Single declared source for packages, libraries, and pinned tools every runner needs |
 | `provision-toolchain.sh` | Idempotent root provisioner for new VMs (cloud-init) and existing VMs (Run Command) |
 | `verify-toolchain.py` | Fail-closed conformance check run before registration and at the start of each self-hosted regression job |
-| `register.py` | Short-lived GitHub registration over protected Azure Run Command parameters |
+| `register.sh`, `register-guest.sh` | Short-lived GitHub registration over protected Azure Run Command parameters |
+| `idle-stop.sh` | Powers off a demand runner that has had no job for a while |
 
 ## Isolation and storage
 
@@ -47,6 +48,17 @@ that binary and copies it under each job's `RUNNER_TEMP` before exporting it thr
 hosted runners retain the bounded official download fallback. The action needs no sudo permission
 and does not race over a shared `/tmp/opa` file when several listeners run together.
 
+## Baseline and demand runners
+
+`runners` declares the VMs by slot number. Slot `1` keeps the bare name stem; other slots add their
+number. A `baseline` runner stays on. A `demand` runner powers itself off after
+`demand_idle_stop_minutes` and starts again only for waiting jobs. The sibling root
+[`infra/ci-runner-scaler`](../ci-runner-scaler/README.md) restarts evicted baseline VMs and starts
+demand VMs. Without it, nothing restarts a stopped VM.
+
+Changes to `custom_data` or the SSH key do not replace existing VMs, because that would drop their
+runner registration. Converge existing hosts through Run Command.
+
 ## Keep runners conformant
 
 Add a package, library, or pinned tool to `toolchain.json` only; never to a single VM by hand.
@@ -71,26 +83,16 @@ runner, and the regression job fails in seconds instead of midway through the su
    VM Run Command. A VM provisioning success alone does not prove bootstrap completion.
 4. For this public repository, require approval for **all external contributors** in GitHub
    Actions settings before enrollment. This is stronger than first-time-contributor approval.
-5. Run the registration helper with the approved coordinates:
+5. Register each new VM with the approved coordinates:
 
    ```bash
-   python3 infra/ci-runner/register.py \
-     --repository example-owner/example-repository \
-     --subscription "$APPROVED_SUBSCRIPTION" \
-     --resource-group "$APPROVED_CI_RESOURCE_GROUP" \
-     --vm-name "$APPROVED_CI_VM" \
-     --parallelism 5
+   infra/ci-runner/register.sh example-owner/example-repository "$APPROVED_SUBSCRIPTION" \
+     "$APPROVED_CI_RESOURCE_GROUP" "$APPROVED_CI_VM" fdai-ci-docker
    ```
 
-The helper keeps the registration token in memory and sends it only as an Azure protected
-parameter. It does not print the token or put it in a subprocess argument. Existing idle CI
-registrations are preserved when their names, labels, and local repository binding match.
-A busy runner or a mismatched registration stops the operation. New slots copy distribution
-files only, never registration credentials or mutable state. The helper starts missing services
-without stopping or replacing active registrations. Reducing `--parallelism` does not remove extra
-slots; removal requires an explicit idle-runner operation. The limit of five is a bounded host
-configuration, not a GitHub platform maximum.
-After a timeout, inspect Azure and GitHub state before attempting registration again.
+The helper waits for cloud-init, sends the token through standard input and an Azure protected
+parameter, and never prints it. It refuses a VM that already holds a registration. After a timeout,
+inspect Azure and GitHub state before attempting registration again.
 
 ## Enable optional CI routing
 
@@ -130,5 +132,6 @@ Destroying this standalone Terraform root needs separate destructive-action appr
 
 | To learn about | Read |
 |---|---|
+| Automatic restart and demand scaling | [Runner scaler](../ci-runner-scaler/README.md) |
 | Deployment runner boundary | [Bootstrap runner](../bootstrap/README.md) |
 | Resource naming and ownership | [Resource conventions](../../docs/roadmap/deployment/deployment-resource-conventions.md) |

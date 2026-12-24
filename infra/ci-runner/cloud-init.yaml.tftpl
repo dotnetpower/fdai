@@ -149,6 +149,41 @@ write_files:
       [Install]
       WantedBy=timers.target
 
+%{ if idle_stop_minutes > 0 ~}
+  - path: /usr/local/sbin/fdai-ci-idle-stop
+    owner: root:root
+    permissions: "0755"
+    content: |
+      ${indent(6, idle_stop_script)}
+
+  - path: /etc/systemd/system/fdai-ci-idle-stop.service
+    owner: root:root
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=Power off an idle on-demand CI runner
+
+      [Service]
+      Type=oneshot
+      Environment=IDLE_STOP_MINUTES=${idle_stop_minutes}
+      ExecStart=/usr/local/sbin/fdai-ci-idle-stop
+
+  - path: /etc/systemd/system/fdai-ci-idle-stop.timer
+    owner: root:root
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=Check every minute for an idle on-demand CI runner
+
+      [Timer]
+      OnBootSec=2min
+      OnUnitActiveSec=1min
+      AccuracySec=5s
+
+      [Install]
+      WantedBy=timers.target
+
+%{ endif ~}
   - path: /etc/sysctl.d/99-fdai-ci.conf
     owner: root:root
     permissions: "0644"
@@ -191,6 +226,9 @@ write_files:
       systemctl enable --now docker
       systemctl restart docker
       systemctl enable --now fdai-ci-cleanup.timer
+%{ if idle_stop_minutes > 0 ~}
+      systemctl enable --now fdai-ci-idle-stop.timer
+%{ endif ~}
       touch /var/lib/fdai-ci-bootstrap-ready
 
 runcmd:
