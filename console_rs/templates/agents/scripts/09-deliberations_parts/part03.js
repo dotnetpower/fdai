@@ -228,6 +228,10 @@
         return;
       }
       if (delibState.saving) return;
+      if (!delibState.policy || !delibState.policy.budget) {
+        if (statusEl) statusEl.textContent = delibT("현재 설정을 불러오지 못해 저장하지 않았습니다.", "Not saved: the current policy is not loaded.");
+        return;
+      }
       delibState.saving = true;
       btn.disabled = true;
       if (statusEl) statusEl.textContent = delibT("저장 중...", "Saving...");

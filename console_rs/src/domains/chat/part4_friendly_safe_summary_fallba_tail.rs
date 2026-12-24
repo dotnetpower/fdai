@@ -152,3 +152,88 @@ pub(super) fn derive_ontology_iql(
         )
     }
 }
+
+/// Names the operator service reports when no model is bound. Its `/chat/stream` then returns a
+/// fixed English sentence, unrelated to the question, and marks it as verified.
+pub(super) fn is_runtime_placeholder_model(model: &str) -> bool {
+    matches!(
+        model.trim(),
+        "rust-axum-runtime" | "deterministic-runtime" | "rust-axum-native"
+    )
+}
+
+/// The service was reached, but nothing it sent answers the question.
+pub(super) fn no_model_answer_result(status: u16) -> UpstreamStreamResult {
+    UpstreamStreamResult {
+        reachable: true,
+        status,
+        answer: None,
+        model: None,
+        source: None,
+        usage: None,
+        verification: None,
+        prompt: None,
+        elapsed_ms: 0,
+    }
+}
+
+/// True only when the operator service reports a real model binding.
+pub(super) fn chat_model_connected(health: &Value) -> bool {
+    let text = |key: &str| health.get(key).and_then(Value::as_str).unwrap_or("").trim();
+    health.get("available").and_then(Value::as_bool) == Some(true)
+        && !text("model").is_empty()
+        && !is_runtime_placeholder_model(text("model"))
+        && !is_runtime_placeholder_model(text("mode"))
+}
+
+pub(super) const NO_MODEL_ANSWER_REASON: &str = "no_model_answer";
+
+/// Plain statement that no model answered. `has_records` tells whether ledger records follow it.
+pub(super) fn no_model_answer_notice(english: bool, has_records: bool) -> &'static str {
+    match (english, has_records) {
+        (true, true) => "> **[No AI model answer]** No AI model answered this question. The text below only lists records read from the operational ledger, without model analysis.",
+        (true, false) => "> **[No AI model answer]** No AI model answered this question.",
+        (false, true) => "> **[AI 모델 답변 없음]** 이 질문에 답한 AI 모델이 없습니다. 아래는 모델 분석 없이 운영 원장에서 읽은 기록만 정리한 내용입니다.",
+        (false, false) => "> **[AI 모델 답변 없음]** 이 질문에 답한 AI 모델이 없습니다.",
+    }
+}
+
+/// Saved turns may still hold the runtime's fixed sentence as a measured answer. Show them as
+/// unanswered; the stored record itself is not changed.
+pub(super) fn mark_turns_without_model_answer(session: &mut Value) {
+    let Some(turns) = session.get_mut("turns").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for turn in turns.iter_mut().filter_map(Value::as_object_mut) {
+        if !turn
+            .get("model")
+            .and_then(Value::as_str)
+            .is_some_and(is_runtime_placeholder_model)
+        {
+            continue;
+        }
+        let english = turn
+            .get("user_message")
+            .and_then(Value::as_str)
+            .is_some_and(is_english_dominant_prompt);
+        turn.insert(
+            String::from("assistant_answer"),
+            json!(no_model_answer_notice(english, false)),
+        );
+        turn.insert(String::from("measurement_status"), json!("not-measured"));
+        turn.insert(String::from("source"), json!("console-v1-rust"));
+        turn.insert(String::from("citations"), json!([]));
+        turn.insert(String::from("trajectory"), json!([]));
+        for key in [
+            "model",
+            "proposal_draft",
+            "session_insight",
+            "constitutional",
+            "verification",
+        ] {
+            if turn.contains_key(key) {
+                turn.insert(String::from(key), Value::Null);
+            }
+        }
+    }
+}

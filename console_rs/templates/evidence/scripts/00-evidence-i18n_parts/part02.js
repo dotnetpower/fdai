@@ -283,7 +283,22 @@
     "체크리스트에 추가할 원인 분석 사건이 없습니다.": "No RCA case available to add to checklist.",
     "체크리스트에 등록할 웹 수집 아티팩트가 없습니다.": "No browser artifact available to register to checklist.",
     "체크리스트에 추가할 대화 이력이 없습니다.": "No conversation record available to add to checklist.",
-    "체크리스트에 추가할 보고서가 없습니다.": "No report available to add to checklist."
+    "체크리스트에 추가할 보고서가 없습니다.": "No report available to add to checklist.",
+    "실행 기록 없음": "No execution recorded",
+    "실행 안 함 (감시 전용)": "Not executed (monitor-only)",
+    "목록 표시": "Listed",
+    "현재 선택 사건": "Selected incident",
+    "내보낼 감사 기록을 불러오는 중입니다.": "Loading audit records to export.",
+    "채팅 대화 저장": "Chat session saved",
+    "CPU 포화": "CPU saturation",
+    "메모리 부족": "Memory pressure",
+    "오류율 급증": "Error rate spike",
+    "응답 지연 증가": "Latency degradation",
+    "가용성 저하": "Availability drop",
+    "구성 변경": "Configuration change",
+    "비용 급증": "Cost spike",
+    "트래픽 급증": "Traffic surge",
+    "복구 준비 부족": "Recovery readiness gap"
   };
 
   var EN_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -295,6 +310,35 @@
 
   /* Dynamic pattern rules: never hardcode individual counts/IDs/variables */
   var RULES = [
+    /* Audit paging, export scope and integrity window */
+    [/^최신 (\d[\d,]*)건 결손 0건$/, function (_m, n) { return "Newest " + n + " · 0 gaps"; }],
+    [/^최신 (\d[\d,]*)건 검증됨 · 결손 0건$/, function (_m, n) { return "Newest " + n + " verified · 0 gaps"; }],
+    [/^해시 체인 최신 (\d[\d,]*)건 무결성 검증됨$/, function (_m, n) { return "Hash chain verified for the newest " + n; }],
+    [/^가장 최근 기록 (\d[\d,]*)건의 해시 연결만 다시 계산한 결과입니다\. 그 이전 기록은 이 점검에 포함되지 않습니다\.$/, function (_m, n) {
+      return "Only the hash links of the newest " + n + " records were recomputed. Older records are not part of this check.";
+    }],
+    [/^(.*)표시 (\d[\d,]*)(?:건 \(반복 (\d[\d,]*)건 접힘\))? \/ 전체 (미측정|[\d,]+건) · (.+)$/, function (_m, clock, n, folded, all, rest) {
+      return (clock ? subTr(clock.replace(/ · $/, "")) + " · " : "") + "Showing " + n + (folded ? " (" + folded + " repeats folded)" : "")
+        + " / " + (all === "미측정" ? "total not measured" : all.slice(0, -1) + " total") + " · " + subTr(rest);
+    }],
+    [/^(필터링된 감사 증적 번들\(|필터링된 운영 이력 |필터링된 감사 로그 )최신 (\d[\d,]*)건 \(조건 일치 (건수 미측정|[\d,]+건) 중 일부\)(?: · SHA-256 포함\)|\(.+\))을 (JSON|JSONL|CSV)(?:으)?로 내보냈습니다\.$/, function (_m, _k, n, all, fmt) {
+      return "Exported the newest " + n + " of " + (all === "건수 미측정" ? "an unmeasured number of" : all.slice(0, -1)) + " matching audit records as " + fmt + ".";
+    }],
+    [/^전체 누적 운영 이력 (\d[\d,]*)건 로드 · 클릭하여 전체 보기$/, function (_m, n) { return n + " audit records loaded · Click to view all"; }],
+    [/^PostgreSQL 운영 이력 실측 집계 \(전체 누적 (미측정|[\d,]+건)\)\. 클릭하면 전체 보기로 전환합니다\.$/, function (_m, n) {
+      return "Live PostgreSQL ledger count (" + (n === "미측정" ? "not measured" : n.slice(0, -1) + " in total") + "). Click to view all.";
+    }],
+    [/^실시간 운영 이력 · 현재 (\d[\d,]*) \/ (조건 일치 (\d[\d,]*)건 \()?전체 (미측정|[\d,]+건)\)?( · 상태 조건은 불러온 기록에만 적용)?$/, function (_m, a, _s, match, all, st) {
+      return "Live Operational Ledger · " + a + " / " + (match ? match + " matching / " : "")
+        + (all === "미측정" ? "total not measured" : all.slice(0, -1) + " total") + (st ? " · Status filter covers loaded records only" : "");
+    }],
+    [/^(최근 )?(\d[\d,]*)개 사건$/, function (_m, recent, n) { return (recent ? "Latest " : "") + n + " incidents"; }],
+    [/^최근 (\d[\d,]*)개만 표시 · 전체 (\d[\d,]*)개 \(이전 사건은 추적 번호로 찾기\)$/, function (_m, a, b) {
+      return "Showing the latest " + a + " of " + b + " (find older ones by trace number)";
+    }],
+    [/^최근 (\d[\d,]*)개$/, function (_m, n) { return "Latest " + n; }],
+    [/^앞 (\d[\d,]*) \/ 전체 (\d[\d,]*)단계$/, function (_m, a, b) { return "First " + a + " of " + b + " steps"; }],
+    [/^Defender 권장 사항 · (.+)$/, function (_m, r) { return "Defender recommendation · " + r; }],
     /* Subscriptions & Scopes */
     [/^필터링된 운영 이력 (\d+)건\(해시 체인 검증 메타 포함\)을 JSONL로 내보냈습니다\.$/, function (_m, n) { return "Exported " + n + " filtered audit ledger entries (with hash-chain metadata) as JSONL."; }],
     [/^실행 추적 스팬 (\d+)건을 JSONL로 내보냈습니다\.$/, function (_m, n) { return "Exported " + n + " execution trace spans as JSONL."; }],

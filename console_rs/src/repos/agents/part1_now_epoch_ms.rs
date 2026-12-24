@@ -777,6 +777,40 @@ impl SupplementaryActivity {
     }
 }
 
+/// Newest rows read from each supplementary source. Totals come from `supplementary_totals`.
+pub(super) const SUPP_CONSOLE_AUDIT_ROWS: usize = 120;
+pub(super) const SUPP_ANALYZER_ROWS: usize = 60;
+pub(super) const SUPP_JOURNAL_ROWS: usize = 250;
+pub(super) const SUPP_ONTOLOGY_ROWS: usize = 200;
+pub(super) const SUPP_FINDING_ROWS: usize = 80;
+
+/// Mode of a console audit record, which does not store one.
+pub(super) fn console_audit_mode(action_kind: &str) -> &'static str {
+    if action_kind.starts_with("settings.")
+        || action_kind.starts_with("hil.")
+        || action_kind.contains("execute")
+    {
+        "enforce"
+    } else {
+        "shadow"
+    }
+}
+
+/// SQL that limits `column` to an optional `[from, to)` window in epoch milliseconds.
+fn window_sql(column: &str, window: Option<(i64, i64)>) -> String {
+    window.map_or_else(String::new, |(from, to)| {
+        format!(
+            " AND {column} >= to_timestamp({from} / 1000.0) AND {column} < to_timestamp({to} / 1000.0)"
+        )
+    })
+}
+
+pub(super) async fn fetch_supplementary_activities(
+    db: &DbHandle,
+) -> (Vec<SupplementaryActivity>, i64, Value) {
+    fetch_supplementary_activities_in(db, 0, None).await
+}
+
 /// Fetch real operational activity recorded outside `audit_log` during the last 7 days:
 /// - `state_kv` (`console-audit:%`, `inventory-observer:latest-status`,
 ///   `observation-campaign:source:%`, `runtime:analyzer-finding-current:%`)
@@ -784,11 +818,15 @@ impl SupplementaryActivity {
 /// - `ontology_resource` (recent ontology graph projections)
 /// - `ontology_finding` (recent open rule detections)
 /// Each query degrades gracefully when a table/row is absent in minimal test databases.
-pub(super) async fn fetch_supplementary_activities(
+/// `min_rows` raises the newest-row limit of each source; `window` narrows the time range.
+pub(super) async fn fetch_supplementary_activities_in(
     db: &DbHandle,
+    min_rows: usize,
+    window: Option<(i64, i64)>,
 ) -> (Vec<SupplementaryActivity>, i64, Value) {
-    let console_audit_sql = "SELECT key, \
-                             COALESCE(value::text, '{}'), \
+    let updated_window = window_sql("updated_at", window);
+    let console_audit_sql = format!("SELECT key, \
+                             COALESCE(value::text, '{{}}'), \
                              to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
                              (EXTRACT(EPOCH FROM updated_at) * 1000)::bigint, \
                              EXTRACT(ISODOW FROM updated_at AT TIME ZONE 'UTC')::int, \
@@ -796,10 +834,10 @@ pub(super) async fn fetch_supplementary_activities(
                              to_char(date_trunc('hour', updated_at AT TIME ZONE 'UTC'), 'YYYY-MM-DD\"T\"HH24:00:00\"Z\"') \
                              FROM state_kv \
                              WHERE key LIKE 'console-audit:%' \
-                               AND updated_at >= now() - interval '7 days' \
+                               AND updated_at >= now() - interval '7 days'{updated_window} \
                              ORDER BY updated_at DESC \
-                             LIMIT 120";
-    let inv_status_sql = "SELECT COALESCE(value::text, '{}'), \
+                             LIMIT {}", SUPP_CONSOLE_AUDIT_ROWS.max(min_rows));
+    let inv_status_sql = format!("SELECT COALESCE(value::text, '{{}}'), \
                           to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
                           (EXTRACT(EPOCH FROM updated_at) * 1000)::bigint, \
                           EXTRACT(ISODOW FROM updated_at AT TIME ZONE 'UTC')::int, \
@@ -807,10 +845,10 @@ pub(super) async fn fetch_supplementary_activities(
                           to_char(date_trunc('hour', updated_at AT TIME ZONE 'UTC'), 'YYYY-MM-DD\"T\"HH24:00:00\"Z\"') \
                           FROM state_kv \
                           WHERE key = 'inventory-observer:latest-status' \
-                            AND updated_at >= now() - interval '7 days' \
-                          LIMIT 1";
-    let campaign_sql = "SELECT key, \
-                        COALESCE(value::text, '{}'), \
+                            AND updated_at >= now() - interval '7 days'{updated_window} \
+                          LIMIT 1");
+    let campaign_sql = format!("SELECT key, \
+                        COALESCE(value::text, '{{}}'), \
                         to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
                         (EXTRACT(EPOCH FROM updated_at) * 1000)::bigint, \
                         EXTRACT(ISODOW FROM updated_at AT TIME ZONE 'UTC')::int, \
@@ -818,11 +856,11 @@ pub(super) async fn fetch_supplementary_activities(
                         to_char(date_trunc('hour', updated_at AT TIME ZONE 'UTC'), 'YYYY-MM-DD\"T\"HH24:00:00\"Z\"') \
                         FROM state_kv \
                         WHERE key LIKE 'observation-campaign:source:%' \
-                          AND updated_at >= now() - interval '7 days' \
+                          AND updated_at >= now() - interval '7 days'{updated_window} \
                         ORDER BY updated_at DESC \
-                        LIMIT 20";
-    let analyzer_sql = "SELECT key, \
-                        COALESCE(value::text, '{}'), \
+                        LIMIT 20");
+    let analyzer_sql = format!("SELECT key, \
+                        COALESCE(value::text, '{{}}'), \
                         to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
                         (EXTRACT(EPOCH FROM updated_at) * 1000)::bigint, \
                         EXTRACT(ISODOW FROM updated_at AT TIME ZONE 'UTC')::int, \
@@ -830,10 +868,11 @@ pub(super) async fn fetch_supplementary_activities(
                         to_char(date_trunc('hour', updated_at AT TIME ZONE 'UTC'), 'YYYY-MM-DD\"T\"HH24:00:00\"Z\"') \
                         FROM state_kv \
                         WHERE key LIKE 'runtime:analyzer-finding-current:%' \
-                          AND updated_at >= now() - interval '7 days' \
+                          AND updated_at >= now() - interval '7 days'{updated_window} \
                         ORDER BY updated_at DESC \
-                        LIMIT 60";
-    let journal_sql = "SELECT watermark, \
+                        LIMIT {}", SUPP_ANALYZER_ROWS.max(min_rows));
+    let journal_window = window_sql("effective_at", window);
+    let journal_sql = format!("SELECT watermark, \
                        COALESCE(source_identity, 'fdai.delivery.azure_inventory_observer'), \
                        COALESCE(operation, 'azure.resource_graph.observe'), \
                        COALESCE(subject_type, ''), \
@@ -847,12 +886,12 @@ pub(super) async fn fetch_supplementary_activities(
                        (EXTRACT(HOUR FROM effective_at AT TIME ZONE 'UTC')::int / 2), \
                        to_char(date_trunc('hour', effective_at AT TIME ZONE 'UTC'), 'YYYY-MM-DD\"T\"HH24:00:00\"Z\"') \
                        FROM inventory_observation_journal \
-                       WHERE effective_at >= now() - interval '7 days' \
+                       WHERE effective_at >= now() - interval '7 days'{journal_window} \
                        ORDER BY effective_at DESC, watermark DESC \
-                       LIMIT 250";
+                       LIMIT {}", SUPP_JOURNAL_ROWS.max(min_rows));
     let journal_cnt_sql = "SELECT count(*) FROM inventory_observation_journal \
                            WHERE effective_at >= now() - interval '7 days'";
-    let ontology_sql = "SELECT id, \
+    let ontology_sql = format!("SELECT id, \
                         COALESCE(object_type, 'Resource'), \
                         COALESCE(revision, 0), \
                         COALESCE(properties->>'name', ''), \
@@ -862,37 +901,38 @@ pub(super) async fn fetch_supplementary_activities(
                         (EXTRACT(HOUR FROM updated_at AT TIME ZONE 'UTC')::int / 2), \
                         to_char(date_trunc('hour', updated_at AT TIME ZONE 'UTC'), 'YYYY-MM-DD\"T\"HH24:00:00\"Z\"') \
                         FROM ontology_resource \
-                        WHERE updated_at >= now() - interval '7 days' \
+                        WHERE updated_at >= now() - interval '7 days'{updated_window} \
                         ORDER BY updated_at DESC \
-                        LIMIT 200";
+                        LIMIT {}", SUPP_ONTOLOGY_ROWS.max(min_rows));
     let ontology_cnt_sql = "SELECT count(*) FROM ontology_resource \
                             WHERE updated_at >= now() - interval '7 days'";
-    let finding_sql = "SELECT id::text, \
+    let finding_window = window_sql("detected_at", window);
+    let finding_sql = format!("SELECT id::text, \
                        COALESCE(rule_id, ''), \
                        COALESCE(resource_ref, ''), \
                        COALESCE(severity, ''), \
                        COALESCE(state, 'open'), \
-                       COALESCE(details::text, '{}'), \
+                       COALESCE(details::text, '{{}}'), \
                        to_char(detected_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
                        (EXTRACT(EPOCH FROM detected_at) * 1000)::bigint, \
                        EXTRACT(ISODOW FROM detected_at AT TIME ZONE 'UTC')::int, \
                        (EXTRACT(HOUR FROM detected_at AT TIME ZONE 'UTC')::int / 2), \
                        to_char(date_trunc('hour', detected_at AT TIME ZONE 'UTC'), 'YYYY-MM-DD\"T\"HH24:00:00\"Z\"') \
                        FROM ontology_finding \
-                       WHERE detected_at >= now() - interval '7 days' \
+                       WHERE detected_at >= now() - interval '7 days'{finding_window} \
                        ORDER BY detected_at DESC \
-                       LIMIT 80";
+                       LIMIT {}", SUPP_FINDING_ROWS.max(min_rows));
 
     let (ca_q, inv_q, camp_q, an_q, j_q, j_cnt_q, ont_q, ont_cnt_q, find_q) = tokio::join!(
-        db.query_single_readonly(console_audit_sql),
-        db.query_single_readonly(inv_status_sql),
-        db.query_single_readonly(campaign_sql),
-        db.query_single_readonly(analyzer_sql),
-        db.query_single_readonly(journal_sql),
+        db.query_single_readonly(&console_audit_sql),
+        db.query_single_readonly(&inv_status_sql),
+        db.query_single_readonly(&campaign_sql),
+        db.query_single_readonly(&analyzer_sql),
+        db.query_single_readonly(&journal_sql),
         db.query_single_readonly(journal_cnt_sql),
-        db.query_single_readonly(ontology_sql),
+        db.query_single_readonly(&ontology_sql),
         db.query_single_readonly(ontology_cnt_sql),
-        db.query_single_readonly(finding_sql),
+        db.query_single_readonly(&finding_sql),
     );
 
     let mut events: Vec<SupplementaryActivity> = Vec::new();
@@ -932,14 +972,7 @@ pub(super) async fn fetch_supplementary_activities(
             let target_name = extract_kv_target_name(&target_ref);
             let idem = first_json_str(&parsed, &[&["idempotency_key"]]);
             let canonical_agent = attribute_pantheon_agent(&actor, &action_kind).unwrap_or("Saga");
-            let mode = if action_kind.starts_with("settings.")
-                || action_kind.starts_with("hil.")
-                || action_kind.contains("execute")
-            {
-                "enforce".to_string()
-            } else {
-                "shadow".to_string()
-            };
+            let mode = console_audit_mode(&action_kind).to_string();
             let cid = derive_console_audit_correlation(&idem, &action_kind, &created_at);
             ca_count += 1;
             events.push(SupplementaryActivity {

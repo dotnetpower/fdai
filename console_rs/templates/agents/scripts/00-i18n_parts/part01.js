@@ -498,7 +498,18 @@
     "상황 대응 토론": "Situational Deliberation",
     "알림 미응답": "Unanswered alert",
     "분 경과 시": "min elapsed",
-    "쿨다운": "Cooldown",
+    "같은 대상 재토론 간격": "Same-target interval",
+    "같은 규칙·대상의 상황 대응 토론을 다시 여는 최소 간격(분)":
+      "Minimum minutes before a situational deliberation on the same rule and target reopens",
+    "재토론 간격은 규칙과 대상 단위로 적용됩니다. 대상이 다르면 같은 제목의 토론이 이 간격 안에도 다시 열릴 수 있습니다.":
+      "The interval applies per rule and target. A deliberation with the same title can reopen sooner for a different target.",
+    "일치하는 에이전트가 없습니다.": "No matching agent.",
+    "보존된 운영 이력": "Retained history:",
+    "에서 구성한 작업 흐름": "grouped into workflows:",
+    "아직 오지 않은 시간대": "This time has not come yet",
+    "첫 기록 이전 시간대": "Before the first record",
+    "아직 오지 않은 시간대라 데이터가 없습니다.": "No data because this time has not come yet.",
+    "첫 운영 기록 이전이라 데이터가 없습니다.": "No data because this is before the first operational record.",
     "분": "min",
     "원칙: 알림 미응답(무응답)은 어떠한 실행 권한도 부여하지 않습니다. 상황 대응 토론은 원인·영향·복구 초안을 준비해 운영자 응답 즉시 판단할 수 있게 돕는 읽기 전용 활동입니다.":
       "Invariant: Unanswered alerts (silence) never grant execution authority. Situational deliberations prepare read-only root-cause, impact, and recovery drafts for human review.",
@@ -668,7 +679,7 @@
       "Click an active time slot to inspect and filter activity for that window.",
     "● 낮음~보통": "● Low–Medium",
     "▲ 높음": "▲ High",
-    "★ 승인 집중": "★ Approval-heavy",
+    "★ 가장 많음": "★ Busiest",
     "· 0건(측정됨)": "· 0 (Measured)",
     "◌ 미수집(미측정)": "◌ Uncollected (N/M)",
     "0건 (측정됨)": "0 (Measured)",
@@ -1616,6 +1627,10 @@
   };
 
   const DAY_EN = { "월": "Mon", "화": "Tue", "수": "Wed", "목": "Thu", "금": "Fri", "토": "Sat", "일": "Sun" };
+  /* "수 어제 12/23" -> "Wed yesterday 12/23" */
+  function dayEn(raw) {
+    return String(raw).replace(/^[월화수목금토일]/, (d) => DAY_EN[d]).replace("오늘", "today").replace("어제", "yesterday");
+  }
   const MONTH_EN = ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   function fmtEnMonthDay(m, d) {
     const mon = MONTH_EN[Number(m)] || `M${m}`;

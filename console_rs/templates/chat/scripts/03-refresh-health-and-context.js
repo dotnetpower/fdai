@@ -72,15 +72,18 @@
         if (hRes) {
           const measured = hRes.measurement_state === "measured";
           const label =
-            hRes.source === "operator-service"
+            hRes.model_connected === true
               ? "운영 AI 연결됨"
+              : hRes.model_connected === false && measured
+              ? "AI 모델 미연결 · 기록 조회만 가능"
               : measured
               ? "실측 연결됨"
               : "연결 대기 중";
+          const tone = measured && hRes.model_connected !== false ? "tone-live" : "tone-neutral";
           if (!state.streaming) {
-            setStageStatus(label, measured ? "tone-live" : "tone-neutral");
+            setStageStatus(label, tone);
           } else {
-            state.prevStageStatus = { label, tone: measured ? "tone-live" : "tone-neutral" };
+            state.prevStageStatus = { label, tone };
           }
           if (inspCtxSourceEl && !cRes) {
             inspCtxSourceEl.textContent = formatSourceScopeKo(hRes.source, measured);
@@ -89,7 +92,7 @@
             applyMetricsToWelcome({
               ontology_resources_total: hRes.counts.ontology_resources,
               ontology_links_total: hRes.counts.ontology_links,
-              incidents_total: hRes.counts.incident_projections,
+              open_incidents: hRes.counts.active_incidents,
               hil_pending: hRes.counts.hil_pending,
               audits_total: hRes.counts.audit_log,
             });
@@ -475,6 +478,12 @@
       focusModeBtnEl?.setAttribute("aria-pressed", String(Boolean(active)));
       focusModeBtnEl?.classList.toggle("is-active", Boolean(active));
     };
+    // Focus mode also ends from outside this screen (Esc, the exit button), so follow the shell state.
+    const focusModeRoot = document.getElementById("fdaiShellRoot");
+    if (focusModeRoot && typeof MutationObserver === "function") {
+      new MutationObserver(syncFocusModeButtonState)
+        .observe(focusModeRoot, { attributes: true, attributeFilter: ["data-focus-mode"] });
+    }
     focusModeBtnEl?.addEventListener("click", () => {
       try {
         if (window.fdaiFocusMode && typeof window.fdaiFocusMode.toggle === "function") {
@@ -1429,7 +1438,7 @@
 
       const kpiSig = JSON.stringify([
         merged.ontology_resources_total ?? null,
-        merged.incidents_total ?? merged.open_incidents ?? null,
+        merged.open_incidents ?? null,
         merged.hil_pending ?? null,
         merged.audits_total ?? null,
       ]);

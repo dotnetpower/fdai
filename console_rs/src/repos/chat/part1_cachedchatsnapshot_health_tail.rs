@@ -8,10 +8,12 @@ pub async fn fetch_chat_health(db: &DbHandle) -> Value {
         (SELECT count(*) FROM audit_log), \
         (SELECT max(seq) FROM audit_log), \
         (SELECT max(to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) FROM audit_log), \
-        (SELECT count(*) FROM operator_incident_projection), \
+        (SELECT count(*) FROM operator_incident_projection WHERE valid_to_seq IS NULL AND has_canonical_incident), \
         (SELECT count(*) FROM conversation_outbound_delivery), \
         (SELECT count(*) FROM llm_invocation), \
-        (SELECT count(*) FROM state_kv WHERE key LIKE 'hil_park:%')";
+        (SELECT count(*) FROM state_kv WHERE key LIKE 'hil_park:%'), \
+        (SELECT count(*) FROM operator_incident_projection WHERE valid_to_seq IS NULL AND has_canonical_incident \
+           AND projected_state NOT IN ('resolved', 'closed'))";
 
     match db.query_single_readonly(consolidated_sql).await {
         Ok(res) => {
@@ -31,6 +33,7 @@ pub async fn fetch_chat_health(db: &DbHandle) -> Value {
                     "ontology_links": cell_i64(row, 2),
                     "audit_log": cell_i64(row, 3),
                     "incident_projections": cell_i64(row, 6),
+                    "active_incidents": cell_i64(row, 10),
                     "outbound_deliveries": cell_i64(row, 7),
                     "llm_invocations": cell_i64(row, 8),
                     "hil_pending": cell_i64(row, 9)
@@ -42,6 +45,15 @@ pub async fn fetch_chat_health(db: &DbHandle) -> Value {
         }
         Err(_) => db.not_measured("chat", "/api/v1/chat/health", "postgres_unreachable"),
     }
+}
+
+/// Same rule as `INCIDENT_COUNTS_SQL`: everything but a resolved or closed incident is open.
+#[must_use]
+pub fn is_open_incident_state(raw: &str) -> bool {
+    !matches!(
+        raw.trim().to_ascii_lowercase().as_str(),
+        "resolved" | "closed"
+    )
 }
 
 #[must_use]
@@ -194,6 +206,7 @@ pub fn human_action_ko(raw: &str) -> &'static str {
         "inventory.observer.sync" => "인벤토리 동기화",
         "risk_gate.unified" => "위험 등급 심사",
         "rca.hypothesis" => "근본 원인 가설 도출",
+        "chat_session_save" => "채팅 대화 저장",
         _ if k.starts_with("observation_campaign.") => "정기 관측 캠페인",
         _ if k.starts_with("analyzer.") => "정책·이상 항목 탐지",
         _ if k.starts_with("hil.") => "담당자 승인 절차 처리",
@@ -241,6 +254,10 @@ pub fn human_rule_ko(raw: &str) -> String {
         _ if normalized.contains("public-access") => "공용 접근 차단 기준".to_string(),
         _ if normalized.contains("ddos") => "DDoS 보호 정책 기준".to_string(),
         _ if normalized.contains("tag") => "리소스 태그 정책 기준".to_string(),
+        _ if normalized.starts_with("defender.assessment.") => format!(
+            "Defender 권장 사항 · {}",
+            normalized["defender.assessment.".len()..].replace(['.', '_', '-'], " ")
+        ),
         _ => s.replace(" · ", " ").replace(['.', '_', '-'], " "),
     }
 }

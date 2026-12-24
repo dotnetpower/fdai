@@ -716,41 +716,68 @@ pub(crate) fn build_trace_from_audit_items(
     })
 }
 
+/// Incidents listed in the trace selector. Older ones open by their number.
+const TRACE_LIST_LIMIT: usize = 100;
+/// Steps read per source for one incident.
+const TRACE_SPAN_LIMIT: usize = 100;
+
 pub async fn fetch_trace(
     db: &DbHandle,
     correlation_id: Option<&str>,
     limit: Option<usize>,
 ) -> Value {
-    let lim = clamp_limit(limit, 40, 100);
-    let proc_list_sql = "SELECT correlation_id, count(*), \
+    let lim = clamp_limit(limit, TRACE_SPAN_LIMIT, TRACE_SPAN_LIMIT);
+    let proc_list_sql = format!("SELECT correlation_id, count(*), \
         to_char(min(recorded_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
         to_char(max(recorded_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
         COALESCE(max(NULLIF(COALESCE(payload->>'target_resource_ref', payload->>'resource_id', ''), '')), '') \
         FROM process_event \
         WHERE correlation_id IS NOT NULL AND correlation_id <> '' \
         GROUP BY correlation_id \
-        ORDER BY max(recorded_at) DESC, max(seq) DESC LIMIT 10";
-    let audit_list_sql = "SELECT correlation_id, count(*), \
+        ORDER BY max(recorded_at) DESC, max(seq) DESC LIMIT {TRACE_LIST_LIMIT}");
+    let audit_list_sql = format!("WITH recent AS (SELECT correlation_id, max(seq) AS last_seq FROM audit_log \
+        WHERE correlation_id IS NOT NULL AND correlation_id <> '' \
+        GROUP BY correlation_id ORDER BY 2 DESC LIMIT {TRACE_LIST_LIMIT}) \
+        SELECT correlation_id, count(*), \
         to_char(min(created_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
         to_char(max(created_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
         max(action_kind), \
         COALESCE(max(NULLIF(COALESCE(entry->'payload'->>'resource_id', entry->>'resource_id', entry->>'target_resource_ref', entry->>'subject_ref', ''), '')), '') \
-        FROM (SELECT correlation_id, created_at, action_kind, entry, seq FROM audit_log ORDER BY seq DESC LIMIT 240) recent \
-        WHERE correlation_id IS NOT NULL AND correlation_id <> '' \
+        FROM audit_log JOIN recent USING (correlation_id) \
         GROUP BY correlation_id \
-        ORDER BY max(created_at) DESC, max(seq) DESC LIMIT 16";
+        ORDER BY max(last_seq) DESC");
+    // The list is bounded; these are the numbers behind it.
+    let span_total_sql = correlation_id.map(str::trim).filter(|s| !s.is_empty()).map_or_else(
+        || String::from("NULL::bigint"),
+        |cid| {
+            let q = pg_quote_literal(cid);
+            format!(
+                "(SELECT count(*) FROM audit_log WHERE correlation_id = {q}) \
+                 + (SELECT count(*) FROM process_event WHERE correlation_id = {q})"
+            )
+        },
+    );
+    let totals_sql = format!(
+        "SELECT (SELECT count(*) FROM (\
+         SELECT correlation_id FROM audit_log WHERE correlation_id <> '' \
+         UNION SELECT correlation_id FROM process_event WHERE correlation_id <> '') t), \
+         {span_total_sql}"
+    );
 
     let hil_map_sql = "SELECT COALESCE(value->>'correlation_id', ''), \
         COALESCE(value->'action'->>'target_resource_ref', value->>'target_resource_ref', ''), \
         COALESCE(value->>'rule_id', '') \
         FROM state_kv WHERE key LIKE 'hil_park:%' ORDER BY updated_at DESC LIMIT 80";
 
-    let (proc_list_res, audit_list_res, head_integrity, hil_map_res) = tokio::join!(
-        db.query_single_readonly(proc_list_sql),
-        db.query_single_readonly(audit_list_sql),
+    let (proc_list_res, audit_list_res, head_integrity, hil_map_res, totals_res) = tokio::join!(
+        db.query_single_readonly(&proc_list_sql),
+        db.query_single_readonly(&audit_list_sql),
         check_head_integrity(db, 25),
         db.query_single_readonly(hil_map_sql),
+        db.query_single_readonly(&totals_sql),
     );
+    let totals_row = totals_res.ok().and_then(|t| t.rows.into_iter().next());
+    let correlation_total = totals_row.as_deref().and_then(|r| cell_i64(r, 0));
     let (Ok(pl), Ok(al)) = (proc_list_res, audit_list_res) else {
         return db.not_measured("evidence", "/api/v1/evidence/trace", "postgres_unreachable");
     };
@@ -898,7 +925,7 @@ pub async fn fetch_trace(
             cb.cmp(&ca)
         })
     });
-    available.truncate(20);
+    available.truncate(TRACE_LIST_LIMIT);
 
     let selected_cid = correlation_id
         .map(str::trim)
@@ -1091,7 +1118,15 @@ pub async fn fetch_trace(
         spans = merged.into_iter().map(|(_, _, v)| v).collect();
 
         if spans.is_empty() {
-            let act_payload = crate::repos::agents::fetch_activity(db, None, Some(cid), Some(lim)).await;
+            let act_payload = crate::repos::agents::fetch_activity(
+                db,
+                crate::repos::agents::ActivityScope {
+                    correlation_id: Some(cid),
+                    limit: Some(lim),
+                    ..Default::default()
+                },
+            )
+            .await;
             if let Some(items) = act_payload.get("items").and_then(Value::as_array) {
                 let mut fallback_merged: Vec<(i64, i64, Value)> = Vec::new();
                 for item in items {
@@ -1212,10 +1247,23 @@ pub async fn fetch_trace(
         };
 
     let lifecycle_summary = build_honest_lifecycle_summary(&spans, integrity_status);
+    // Without a requested incident the newest one is shown, and its count comes from the list.
+    let span_total = totals_row
+        .as_deref()
+        .and_then(|r| cell_i64(r, 1))
+        .or_else(|| {
+            available
+                .iter()
+                .find(|v| v.get("correlation_id").and_then(Value::as_str) == selected_cid.as_deref())
+                .and_then(|v| v.get("span_count").and_then(Value::as_i64))
+        })
+        .map(|n| n.max(i64::try_from(spans.len()).unwrap_or(0)));
 
     json!({
         "measurement_status": "measured",
         "source": "postgres-direct",
+        "correlation_total": correlation_total,
+        "span_total": span_total,
         "correlation_id": selected_cid,
         "target_resource_ref": trace_target_ref,
         "target_label_ko": target_label_ko,

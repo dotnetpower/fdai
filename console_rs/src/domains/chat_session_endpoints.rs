@@ -53,9 +53,17 @@ pub(super) async fn api_chat_health(State(state): State<AppState>, headers: Head
         .await;
     if up.reachable && up.status == 200 {
         if let Some(payload) = up.payload {
+            let model_connected = chat_model_connected(&payload);
+            let mut payload = payload;
+            if let Some(obj) = payload.as_object_mut() {
+                // The service reports `available: true` even without a model binding.
+                obj.insert("available".to_string(), json!(model_connected));
+            }
             let mut out = json!({
                 "source": "operator-service",
                 "domain": "chat",
+                "available": model_connected,
+                "model_connected": model_connected,
                 "measurement_status": "measured",
                 "measurement_state": "measured",
                 "read_only_boundary": true,
@@ -92,6 +100,8 @@ pub(super) async fn api_chat_health(State(state): State<AppState>, headers: Head
             if let Some(obj) = db_payload.as_object_mut() {
                 obj.insert("upstream_status".to_string(), json!(up.status));
                 obj.insert("upstream_reachable".to_string(), json!(up.reachable));
+                obj.insert("available".to_string(), json!(false));
+                obj.insert("model_connected".to_string(), json!(false));
                 obj.insert(
                     "answer_verification_metrics".to_string(),
                     snapshot_answer_verification_metrics(),
@@ -109,6 +119,7 @@ pub(super) async fn api_chat_health(State(state): State<AppState>, headers: Head
     if let Some(obj) = envelope.as_object_mut() {
         obj.insert("measurement_status".to_string(), json!("not-measured"));
         obj.insert("available".to_string(), json!(false));
+        obj.insert("model_connected".to_string(), json!(false));
         obj.insert("mode".to_string(), json!("offline-not-measured"));
         obj.insert("read_only_boundary".to_string(), json!(true));
         obj.insert("unmeasured_never_zero".to_string(), json!(true));
@@ -291,12 +302,15 @@ pub(super) async fn api_chat_session_turns(
     {
         let guard = store.read().await;
         if let Some(sess) = guard.sessions.iter().find(|s| s.id == clean_id) {
-            return secure_json_response(StatusCode::OK, serialize_stored_session(sess));
+            let mut session = serialize_stored_session(sess);
+            mark_turns_without_model_answer(&mut session);
+            return secure_json_response(StatusCode::OK, session);
         }
     }
     if state.db.is_configured() {
         if let Some(mut persisted) = load_persisted_chat_session(&state.db, &clean_id).await {
             redact_db_session_turns(&mut persisted);
+            mark_turns_without_model_answer(&mut persisted);
             return secure_json_response(StatusCode::OK, persisted);
         }
         if let Some(mut db_session) = fetch_chat_session_turns_from_db(&state.db, &clean_id).await {

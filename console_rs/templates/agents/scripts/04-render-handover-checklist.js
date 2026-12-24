@@ -762,6 +762,10 @@
       heatmapMeasured: false,
       liveHeatmap: null,
       liveHeatmapTz: null,
+      fetchLimit: 120,
+      totalRecordCount: null,
+      recordMax: null,
+      firstRecordMs: null,
       selectedLogRow: null
     };
 

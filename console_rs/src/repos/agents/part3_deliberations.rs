@@ -12,6 +12,13 @@ pub const DELIBERATION_FEEDBACK_KV_KEY: &str = "operator-state:agents:deliberati
 pub const DELIBERATION_HOT_CALIBRATION_KV_KEY: &str =
     "operator-state:agents:deliberation-hot-calibration";
 
+// Limits the deliberation engine applies while no policy is stored. The engine
+// (`services_rs/core-control-plane/src/pantheon_deliberation`) owns them and this crate cannot
+// depend on that service, so a test below compares these copies with the engine source.
+const ENGINE_DAILY_TOKEN_CAP: u64 = 120_000;
+const ENGINE_MONTHLY_TOKEN_CAP: u64 = 1_800_000;
+const ENGINE_SESSION_TOKEN_CAP: u64 = 18_000;
+
 fn default_deliberation_policy() -> Value {
     json!({
         "enabled": true,
@@ -41,9 +48,9 @@ fn default_deliberation_policy() -> Value {
         },
         "budget": {
             "preset": "recommended",
-            "daily_token_cap": 18000,
-            "monthly_token_cap": 195000,
-            "session_token_cap": 6000,
+            "daily_token_cap": ENGINE_DAILY_TOKEN_CAP,
+            "monthly_token_cap": ENGINE_MONTHLY_TOKEN_CAP,
+            "session_token_cap": ENGINE_SESSION_TOKEN_CAP,
             "emergency_reserve_pct": 20
         },
         "mentions": {
@@ -54,6 +61,7 @@ fn default_deliberation_policy() -> Value {
         "escalation": {
             "enabled": true,
             "prefer_mixed_model_critic": true,
+            "escalate_on_weekly_monthly_situational": true,
             "escalate_on_conflict": true,
             "max_escalation_budget_pct": 35
         }
@@ -517,4 +525,34 @@ pub async fn fetch_deliberation_calibration(db: &DbHandle) -> Option<Value> {
             }
         }
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Reads `fn default_<name>() -> u64 { 120_000 }` from the engine source.
+    fn engine_default(source: &str, name: &str) -> u64 {
+        let marker = format!("fn default_{name}() -> u64 {{");
+        source
+            .split_once(&marker)
+            .and_then(|(_, rest)| rest.split_once('}'))
+            .and_then(|(value, _)| value.trim().replace('_', "").parse().ok())
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn unsaved_policy_shows_the_limits_the_engine_applies() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../services_rs/core-control-plane/src/pantheon_deliberation/part1_is_deployment_recently_faile.rs"
+        );
+        let source = std::fs::read_to_string(path).unwrap_or_default();
+        let policy = default_deliberation_policy();
+        for name in ["daily_token_cap", "monthly_token_cap", "session_token_cap"] {
+            let engine = engine_default(&source, name);
+            assert!(engine > 0, "engine default for {name} not found");
+            assert_eq!(policy["budget"][name], engine, "{name}");
+        }
+    }
 }

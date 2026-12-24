@@ -47,6 +47,7 @@ pub(super) fn live_monitor_screen_ask_never_misroutes_to_focus_cost_and_grounds_
         latest_audit_seq: Some(97808),
         latest_audit_at: String::from("2026-12-03T21:56:47Z"),
         incidents_total: 2,
+        incidents_open_total: 1,
         hil_pending_total: 20,
         failed_resources_total: 1,
         stopped_or_deallocated_total: 7,

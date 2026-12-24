@@ -2,6 +2,7 @@
 
 #[allow(unused_imports)]
 use super::*;
+use crate::repos::overview::{CURRENT_INCIDENT_PREDICATE_SQL, INCIDENT_COUNTS_SQL};
 
 /// Append/merge a learning entry into Safe Versioned Chat Memory (`chat:memory:versioned`).
 /// Always reads existing entries first and preserves prior revisions when updating an existing topic.
@@ -985,11 +986,12 @@ pub async fn fetch_chat_context_for_node(db: &DbHandle, selected_node: Option<&s
                             COALESCE(entry->>'remediation_action', entry->>'action_type', ''), \
                             COALESCE(entry->>'severity', '') \
                             FROM audit_log ORDER BY seq DESC LIMIT 5";
-    let inc_sql =
+    let inc_sql = format!(
         "SELECT correlation_id, projected_state, projected_vertical, projected_severity, \
-                   COALESCE(canonical_incident_number, correlation_id), \
-                   COALESCE(search_document, '') \
-                   FROM operator_incident_projection ORDER BY last_seq DESC LIMIT 10";
+         COALESCE(canonical_incident_number, correlation_id), COALESCE(search_document, '') \
+         FROM operator_incident_projection WHERE {CURRENT_INCIDENT_PREDICATE_SQL} \
+         ORDER BY last_seq DESC LIMIT 10"
+    );
     let meta_sql = "SELECT (SELECT count(*) FROM conversation_outbound_delivery), \
                     (SELECT count(*) FROM llm_invocation), \
                     (SELECT count(*) FROM state_kv WHERE key LIKE 'hil_park:%')";
@@ -1020,20 +1022,23 @@ pub async fn fetch_chat_context_for_node(db: &DbHandle, selected_node: Option<&s
              LIMIT 20"
         )
     } else {
+        // Role assignments have no display name, so an unscoped list would show bare GUIDs.
         format!(
             "SELECT id, object_type, {ENTITY_DISPLAY_NAME_SQL}, \
              COALESCE(properties->>'location', ''), revision, \
              to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-             FROM ontology_resource WHERE object_type = 'Resource' ORDER BY updated_at DESC LIMIT 20"
+             FROM ontology_resource WHERE object_type = 'Resource' \
+             AND id NOT ILIKE '%/roleassignments/%' ORDER BY updated_at DESC LIMIT 20"
         )
     };
 
-    let (cnt_q, link_q, audit_q, latest_a_q, inc_q, meta_q, res_q, subs_q, rules_q) = tokio::join!(
+    let (cnt_q, link_q, audit_q, latest_a_q, inc_q, inc_cnt_q, meta_q, res_q, subs_q, rules_q) = tokio::join!(
         db.query_single_readonly(counts_sql),
         db.query_single_readonly(link_cnt_sql),
         db.query_single_readonly(audit_sql),
         db.query_single_readonly(latest_audit_sql),
-        db.query_single_readonly(inc_sql),
+        db.query_single_readonly(&inc_sql),
+        db.query_single_readonly(INCIDENT_COUNTS_SQL),
         db.query_single_readonly(meta_sql),
         db.query_single_readonly(&resources_sql),
         db.query_single_readonly(subs_sql),
@@ -1156,14 +1161,16 @@ pub async fn fetch_chat_context_for_node(db: &DbHandle, selected_node: Option<&s
         })
         .unwrap_or_default();
 
-    let active_incidents = incidents
-        .iter()
-        .filter(|i| {
-            i.get("projected_state")
-                .and_then(Value::as_str)
-                .is_some_and(|s| s.eq_ignore_ascii_case("in_progress"))
-        })
-        .count();
+    // Counted over all incidents, never over the ten rows listed above. Unread counts stay null.
+    let incident_counts = inc_cnt_q
+        .ok()
+        .and_then(|res| res.rows.into_iter().next())
+        .unwrap_or_default();
+    let incidents_total = cell_i64(&incident_counts, 0);
+    let active_incidents = cell_i64(&incident_counts, 1);
+    let count_text = |count: Option<i64>, unknown: &str| {
+        count.map_or_else(|| unknown.to_string(), |n| n.to_string())
+    };
 
     let recent_audits: Vec<Value> = latest_a_q
         .ok()
@@ -1259,12 +1266,14 @@ pub async fn fetch_chat_context_for_node(db: &DbHandle, selected_node: Option<&s
             "status": "ready",
             "healthy": true,
             "detail": format!(
-                "Local DB measured · {} incidents ({active_incidents} active) · {hil_pending} pending approvals",
-                incidents.len()
+                "Local DB measured · {} incidents ({} active) · {hil_pending} pending approvals",
+                count_text(incidents_total, "not measured"),
+                count_text(active_incidents, "not measured")
             ),
             "detail_ko": format!(
-                "로컬 DB 실측 · 인시던트 {}건 (진행 중 {active_incidents}건) · 승인 대기 {hil_pending}건",
-                incidents.len()
+                "로컬 DB 실측 · 인시던트 {}건 (진행 중 {}건) · 승인 대기 {hil_pending}건",
+                count_text(incidents_total, "미측정 "),
+                count_text(active_incidents, "미측정 ")
             )
         }),
         json!({
@@ -1423,7 +1432,7 @@ pub async fn fetch_chat_context_for_node(db: &DbHandle, selected_node: Option<&s
         "summary": {
             "ontology_resources_total": res_total,
             "ontology_links_total": links_total,
-            "incidents_total": incidents.len(),
+            "incidents_total": incidents_total,
             "open_incidents": active_incidents,
             "hil_pending": hil_pending,
             "audits_total": audits_total
@@ -1441,7 +1450,7 @@ pub async fn fetch_chat_context_for_node(db: &DbHandle, selected_node: Option<&s
             "policy_artifacts": policies_total,
             "action_types": actions_total,
             "audit_log": audits_total,
-            "incident_projections": incidents.len(),
+            "incident_projections": incidents_total,
             "active_incidents": active_incidents,
             "hil_pending": hil_pending,
             "outbound_deliveries": deliveries_total,

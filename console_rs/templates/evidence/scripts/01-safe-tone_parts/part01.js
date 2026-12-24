@@ -319,21 +319,8 @@
       var btnEl = document.getElementById(opts.btnId);
       var popEl = document.getElementById(opts.popId);
       if (!tableEl) return null;
-      if (typeof window.fdaiAttachColumnPicker === "function") {
-        try {
-          var ext = window.fdaiAttachColumnPicker(tableEl, {
-            storageKey: opts.storageKey,
-            button: btnEl,
-            popover: popEl
-          });
-          if (ext) {
-            evColPickerInstances[opts.tableId] = ext;
-            return ext;
-          }
-        } catch (_e) {
-          window.__fdaiReportDiag?.("evidence", _e);
-        }
-      }
+      /* The panel owns the button and the list, so the shared picker, which builds its own button
+         and list, does not apply here. */
       if (!btnEl || !popEl) return null;
       var hiddenMap = {};
       try {
@@ -688,6 +675,7 @@
       "observation_campaign.rules": "정기 관측 캠페인",
       "risk_gate.unified": "통합 위험 게이트 평가",
       "rca.hypothesis": "원인 분석 가설 도출",
+      "chat_session_save": "채팅 대화 저장",
       "observation-campaign.source-transition": "관측 캠페인 상태 전이"
     };
     function hzClean(raw) {
@@ -967,9 +955,30 @@
       }
       return String(raw);
     }
+    // <causal-concepts>
+    /* Canonical concepts written by the temporal causal worker (telemetry_concept_map.rs). */
+    var CAUSAL_CONCEPT_KO = {
+      cpu_saturation: "CPU 포화",
+      memory_pressure: "메모리 부족",
+      error_rate_spike: "오류율 급증",
+      latency_degradation: "응답 지연 증가",
+      availability_drop: "가용성 저하",
+      config_change_event: "구성 변경",
+      cost_anomaly_spike: "비용 급증",
+      traffic_load_surge: "트래픽 급증",
+      recovery_readiness_gap: "복구 준비 부족"
+    };
+    function hzCausalConcepts(raw) {
+      return String(raw || "").replace(/\b([a-z0-9_]+)\s*(?:->|→)\s*([a-z0-9_]+)\b/g, function (whole, a, b) {
+        return CAUSAL_CONCEPT_KO[a] && CAUSAL_CONCEPT_KO[b] ? CAUSAL_CONCEPT_KO[a] + " → " + CAUSAL_CONCEPT_KO[b] : whole;
+      });
+    }
+    // </causal-concepts>
     function hzRuleId(raw) {
       var s = String(raw || "").trim();
       if (!s) return "";
+      var causal = hzCausalConcepts(s);
+      if (causal !== s) return causal;
       var low = s.toLowerCase();
       if (low === "compute.vm.environment-tag.required") return "가상 머신 필수 environment 태그 기준";
       if (low === "postgresql-server.direct-query-tool-access") return "PostgreSQL 직접 쿼리 도구 접속 금지 기준";
@@ -988,6 +997,9 @@
       if (low.indexOf("zone-redundancy") !== -1) return "가용성 영역 이중화 기준";
       if (low.indexOf("ddos") !== -1) return "DDoS 보호 정책 기준";
       if (low.indexOf("public-access") !== -1) return "공용 접근 차단 기준";
+      if (low.indexOf("defender.assessment.") === 0) {
+        return "Defender 권장 사항 · " + s.slice("defender.assessment.".length).replace(/[._-]+/g, " ");
+      }
       var api = hzApi();
       if (api && typeof api.ruleId === "function") return api.ruleId(s);
       return s.replace(/[._-]+/g, " ");

@@ -188,15 +188,17 @@ pub async fn fetch_chat_sessions_filtered(db: &DbHandle, filter: &str, search: &
                      COALESCE(response->>'summary', ''), COALESCE(scope_ref, ''), \
                      to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                      FROM conversation_outbound_delivery ORDER BY created_at DESC LIMIT 24";
-    let inc_sql =
+    let inc_sql = format!(
         "SELECT correlation_id, projected_state, projected_vertical, projected_severity, \
-                   COALESCE(canonical_incident_number, correlation_id), \
-                   COALESCE(search_document, '') \
-                   FROM operator_incident_projection ORDER BY last_seq DESC LIMIT 20";
+         COALESCE(canonical_incident_number, correlation_id), COALESCE(search_document, '') \
+         FROM operator_incident_projection WHERE {} \
+         ORDER BY last_seq DESC LIMIT 20",
+        crate::repos::overview::CURRENT_INCIDENT_PREDICATE_SQL
+    );
 
     let (deliv_res, inc_res) = tokio::join!(
         db.query_single_readonly(deliv_sql),
-        db.query_single_readonly(inc_sql),
+        db.query_single_readonly(&inc_sql),
     );
     let Ok(d_res) = deliv_res else {
         return db.not_measured("chat", "/api/v1/chat/sessions", "postgres_unreachable");
@@ -215,7 +217,7 @@ pub async fn fetch_chat_sessions_filtered(db: &DbHandle, filter: &str, search: &
         let severity = cell_str(r, 3);
         let inc_no = cell_str(r, 4);
         let doc = cell_str(r, 5);
-        let unread = p_state.eq_ignore_ascii_case("in_progress");
+        let unread = is_open_incident_state(&p_state);
         let starred =
             severity.eq_ignore_ascii_case("high") || severity.eq_ignore_ascii_case("critical");
         let state_ko = human_state_ko(&p_state);
