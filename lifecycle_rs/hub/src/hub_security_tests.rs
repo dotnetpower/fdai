@@ -623,17 +623,7 @@ fn p1_21_p1_25_p2_01_p2_03_p2_04_p3_06_security_invariants() -> Result<(), Strin
     assert!(validate_console_url("http://127.0.0.1:3000").is_ok());
     assert!(validate_console_url("https://console.example.com").is_ok());
 
-    // P3-06 migrated fail-open stubs now fail closed
-    assert!(!crate::migrated::signing::verify_key_proof(Vec::new(), Vec::new(), Vec::new()));
-    assert!(!crate::migrated::signing::verify_key_proof(vec![1; 32], b"m".to_vec(), vec![2; 64]));
-    assert!(crate::migrated::remote_auth::EntraVerifier::default().verify(String::from("jwt")).is_err());
-    let assess = crate::migrated::catalog_integrity::assess_roles(
-        String::new(),
-        String::new(),
-        crate::migrated::catalog_integrity::IntegrityFloors::default(),
-        String::new(),
-    );
-    assert!(!assess.verified);
+    // P3-06 migrated stubs removed (C-8); `/migrated/routes` 404 is verified in hub_w2_tests.rs.
     Ok(())
 }
 

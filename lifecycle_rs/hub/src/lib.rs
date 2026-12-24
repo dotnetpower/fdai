@@ -1,4 +1,3 @@
-pub mod migrated;
 pub mod customer_enrollment;
 pub mod customer_installation_release;
 pub mod issuer_carrier;
@@ -91,7 +90,7 @@ pub fn build_service_descriptor() -> fdai_contracts::ServiceDescriptor {
 
 #[must_use]
 pub fn build_service_http_router() -> fdai_contracts::http_compat::Router {
-    migrated::build_migrated_router()
+    fdai_contracts::http_compat::Router::new()
 }
 
 pub fn build_service_axum_routes() -> fdai_http_runtime::axum::Router {
@@ -114,12 +113,6 @@ pub fn build_service_axum_routes_with_state_and_bootstrap(
 
 #[must_use]
 pub fn probe_healthz() -> Vec<u8> { fdai_diagnostics::healthz_json("hub") }
-
-
-#[must_use]
-pub fn build_migrated_service_router() -> fdai_contracts::http_compat::Router {
-    migrated::build_migrated_router()
-}
 #[cfg(test)]
 mod tests {
     use super::*;

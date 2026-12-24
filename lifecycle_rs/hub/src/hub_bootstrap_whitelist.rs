@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::hub_bootstrap_cloud::{cached_cloud_endpoints, CloudEndpoints};
 use crate::hub_bootstrap_naming::PlannedResourceName;
 
 /// Observed network metadata emitted by `deploy-console-azure.sh` or
@@ -270,6 +271,18 @@ fn rule_row(
 /// Build the complete pre-deploy or post-deploy network & firewall whitelist manifest.
 #[must_use]
 pub fn build_network_whitelist_manifest(input: &NetworkWhitelistInput<'_>) -> Value {
+    build_network_whitelist_manifest_for_cloud(input, &cached_cloud_endpoints())
+}
+
+/// Build the complete pre-deploy or post-deploy network & firewall whitelist manifest for an explicit Azure cloud.
+#[must_use]
+pub fn build_network_whitelist_manifest_for_cloud(
+    input: &NetworkWhitelistInput<'_>,
+    cloud: &CloudEndpoints,
+) -> Value {
+    let arm_host = cloud.arm_host();
+    let graph_host = cloud.graph_host();
+    let aad_host = cloud.active_directory_host();
     let is_hub_target = input.install_target == "lifecycle-hub";
     let is_aca = is_hub_target || input.runtime_platform == "container-apps";
     let is_self_pg = input.database_placement != "postgres-flex";
@@ -506,8 +519,8 @@ pub fn build_network_whitelist_manifest(input: &NetworkWhitelistInput<'_>) -> Va
             "Operator OIDC sign-in & JWKS validation",
             "운영자 Entra OIDC 로그인 및 JWKS 토큰 검증",
             vec![
-                String::from("login.microsoftonline.com"),
-                String::from("graph.microsoft.com"),
+                String::from(aad_host),
+                String::from(graph_host),
             ],
             "Azure Entra global IPs",
             "AzureActiveDirectory",
@@ -527,8 +540,8 @@ pub fn build_network_whitelist_manifest(input: &NetworkWhitelistInput<'_>) -> Va
             "Provision ACA, ACR, Storage/PG, Private Endpoints and verify readiness",
             "ACA·ACR·스토리지/PG·Private Endpoint 프로비저닝 및 준비 상태 검증",
             vec![
-                String::from("management.azure.com"),
-                String::from("login.microsoftonline.com"),
+                String::from(arm_host),
+                String::from(aad_host),
                 release_hub_host.clone(),
             ],
             "Azure Control Plane",
@@ -1250,8 +1263,8 @@ pub fn build_network_whitelist_manifest(input: &NetworkWhitelistInput<'_>) -> Va
         "Easy Auth OIDC login, token issuance, and JWKS validation",
         "Entra Easy Auth OIDC 로그인, 토큰 발급 및 JWKS 서명 검증",
         vec![
-            String::from("login.microsoftonline.com"),
-            String::from("graph.microsoft.com"),
+            String::from(aad_host),
+            String::from(graph_host),
             String::from("sts.windows.net"),
         ],
         "Microsoft Entra global IPs",
@@ -1272,7 +1285,7 @@ pub fn build_network_whitelist_manifest(input: &NetworkWhitelistInput<'_>) -> Va
         "Live Azure inventory/metrics observation and container telemetry",
         "라이브 Azure 리소스 관측(ARM), KQL 조회 및 컨테이너 로그·메트릭 전송",
         vec![
-            String::from("management.azure.com"),
+            String::from(arm_host),
             String::from("api.loganalytics.io"),
             String::from("*.ods.opinsights.azure.com"),
             String::from("*.oms.opinsights.azure.com"),
@@ -1320,7 +1333,7 @@ pub fn build_network_whitelist_manifest(input: &NetworkWhitelistInput<'_>) -> Va
             "Azure NAT Gateway (Fixed Outbound IP for Conditional Access)",
             "Deterministic static egress IP when Entra Workload Identity Conditional Access enforces IP allowlists",
             "Entra Workload Identity 조건부 액세스(IP 제한) 정책 환경에서 고정 Outbound IP 제공",
-            vec![String::from("login.microsoftonline.com"), String::from("management.azure.com")],
+            vec![String::from(aad_host), String::from(arm_host)],
             "Customer NAT Gateway Public IP (/32)",
             "AzureActiveDirectory, AzureResourceManager",
             "TCP 443",
@@ -1366,9 +1379,9 @@ pub fn build_network_whitelist_manifest(input: &NetworkWhitelistInput<'_>) -> Va
         "Provision Azure resources, RBAC, and Entra App registration",
         "Azure 리소스 생성, RBAC 할당 및 Entra 앱 등록",
         vec![
-            String::from("management.azure.com"),
-            String::from("login.microsoftonline.com"),
-            String::from("graph.microsoft.com"),
+            String::from(arm_host),
+            String::from(aad_host),
+            String::from(graph_host),
         ],
         "Azure Control Plane",
         "AzureResourceManager, AzureActiveDirectory",
@@ -1722,5 +1735,57 @@ READY"#;
             .collect();
         assert!(pe_keys.contains(&"pe_postgres"));
         assert!(pe_keys.contains(&"pe_acr"));
+    }
+
+    #[test]
+    fn sovereign_cloud_endpoints_override_public_arm_graph_and_aad_hosts() {
+        let cn = crate::hub_bootstrap_cloud::parse_cloud_show(&json!({
+            "name": "AzureChinaCloud",
+            "endpoints": {
+                "resourceManager": "https://management.chinacloudapi.cn/",
+                "microsoftGraphResourceId": "https://microsoftgraph.chinacloudapi.cn/",
+                "activeDirectory": "https://login.partner.microsoftonline.cn/"
+            }
+        }));
+        let sel = validate_bootstrap_matrix("container-apps", "postgres-aca", "production", "koreacentral").unwrap();
+        let naming = NamingConvention::default();
+        let planned = resolve_planned_resources_with_network(
+            &sel,
+            Some("635f8861-9d50-4b05-b1f9-1ae35cf98389"),
+            None,
+            None,
+            None,
+            "private-backends",
+            &naming,
+        );
+        for target in ["console", "lifecycle-hub"] {
+            let m = build_network_whitelist_manifest_for_cloud(
+                &NetworkWhitelistInput {
+                    install_target: target,
+                    runtime_platform: "container-apps",
+                    database_placement: "postgres-aca",
+                    region: "koreacentral",
+                    resource_group: "rg-fdai-cn",
+                    network_access_mode: "private-backends",
+                    private_dns_mode: "auto",
+                    private_dns_rg: None,
+                    vnet_name: Some("vnet-fdai-cn"),
+                    vnet_cidr: None,
+                    console_allowed_cidrs: None,
+                    release_hub_url: "https://hub.msfdai.com",
+                    hub_app_name: Some("ca-fdai-hub-cn"),
+                    planned_resources: &planned,
+                    actuals: None,
+                },
+                &cn,
+            );
+            let body = serde_json::to_string(&m).unwrap();
+            assert!(body.contains("management.chinacloudapi.cn"), "missing sovereign ARM host for {target}");
+            assert!(body.contains("microsoftgraph.chinacloudapi.cn"), "missing sovereign Graph host for {target}");
+            assert!(body.contains("login.partner.microsoftonline.cn"), "missing sovereign AAD host for {target}");
+            assert!(!body.contains("management.azure.com"), "public ARM host leaked for {target}");
+            assert!(!body.contains("graph.microsoft.com"), "public Graph host leaked for {target}");
+            assert!(!body.contains("login.microsoftonline.com"), "public AAD host leaked for {target}");
+        }
     }
 }

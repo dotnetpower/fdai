@@ -205,22 +205,16 @@ newer than the current one, include every managed Entity, and name only known En
 
 | Path | Purpose |
 |------|---------|
-| `lifecycle_rs/hub/src/migrated/domain.rs` | Installation aggregate, reported state, and planning outcomes |
-| `lifecycle_rs/hub/src/migrated/entity.rs` | Entities, ownership evidence, and settings |
-| `lifecycle_rs/hub/src/migrated/enrollment.rs` | Enrollment requests, key proof, and enrollment status |
-| `lifecycle_rs/hub/src/migrated/catalog.rs` | Release catalog and its development directory loader |
-| `lifecycle_rs/hub/src/migrated/planning.rs` | `plan_next`: chooses the target Release and signs the Plan |
-| `lifecycle_rs/hub/src/migrated/signing.rs` | Ed25519 development Hub keys |
-| `lifecycle_rs/hub/src/migrated/models.rs` | Persistence models for the Hub data model |
-| `lifecycle_rs/hub/src/migrated/store.rs` | Repository: one transaction per public method |
-| `lifecycle_rs/hub/src/migrated/rows.rs` | Row lookups, locks, and small row writes the transactions share |
-| `lifecycle_rs/hub/src/migrated/mapping.rs` | Mapping between ORM rows and domain records |
-| `lifecycle_rs/hub/src/migrated/reports.rs` | Report outcomes, their reason codes, and failure holds |
-| `lifecycle_rs/hub/src/migrated/errors.rs` | Requests the Hub refuses |
-| `lifecycle_rs/hub/src/migrated/audit.rs` | Hash-chained audit records and chain verification |
-| `lifecycle_rs/hub/src/migrated/schemas.rs` | JSON boundary: request bodies, operator input files, and the UI's read-only view records |
-| `lifecycle_rs/hub/src/migrated/api.rs` | The agent HTTP API, the operator UI's read-only and approval routes, and serving the built UI |
-| `lifecycle_rs/hub/src/migrated/cli.rs` | Hub command-line verbs (the binary entrypoint is `lifecycle_rs/hub/src/main.rs`, `fdai-hub`) |
+| `lifecycle_rs/hub/src/hub_routes.rs` | Agent HTTP API, operator API routes, and embedded UI asset serving |
+| `lifecycle_rs/hub/src/hub_route_policy.rs` | Per-route authorization tiers (`Public`, `Operator`, `Approver`, `Agent`) |
+| `lifecycle_rs/hub/src/hub_state.rs` & `hub_state_model.rs` | Installation state, enrollment, ownership, and lifecycle domain records |
+| `lifecycle_rs/hub/src/hub_store.rs` | Transactional Hub persistence (PostgreSQL / local state store) |
+| `lifecycle_rs/hub/src/hub_planner.rs` | Target release selection, Ed25519 signing, and plan issuance |
+| `lifecycle_rs/hub/src/hub_catalog.rs` & `hub_catalog_tuf.rs` | Release catalog, TUF trust roots, and Release Hub import |
+| `lifecycle_rs/hub/src/hub_audit.rs` | Hash/MAC-chained audit records and verification |
+| `lifecycle_rs/hub/src/hub_bootstrap*.rs` | Interactive Azure `/setup` bootstrap wizard, cloud endpoints, and firewall whitelist |
+| `lifecycle_rs/hub/src/hub_azure_update.rs` & `hub_lifecycle_commands.rs` | Direct Azure updates and agent lifecycle command dispatch |
+| `lifecycle_rs/hub/src/main.rs` | Binary entrypoint (`fdai-hub`) |
 | `lifecycle_rs/hub/src/*_tests.rs` | Hub-owned Rust tests (`cargo test -p fdai-hub`) |
 | `lifecycle_rs/hub/ui/` | The operator UI: a Preact and Vite single-page app. See [Operator UI](#operator-ui) |
 
