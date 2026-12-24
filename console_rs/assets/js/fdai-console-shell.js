@@ -1,5 +1,6 @@
 /* SRP bundle manifest for fdai-console-shell.js — assembled from shell/*.js */
 /* @include: js/shell/01-nav-and-chrome.js */
+/* @include: js/shell/01b-account-menu.js */
 /* @include: js/shell/02-chat-drawer.js */
 /* @include: js/shell/03-ontology-graph.js */
 /* @include: js/shell/04-panels-and-settings.js */

@@ -1496,6 +1496,8 @@ pub fn mint_easy_auth_assertion_jwt(
     }
     let mut oid: Option<String> = None;
     let mut username: Option<String> = None;
+    let mut display_name: Option<String> = None;
+    let mut tenant_id: Option<String> = None;
     let mut roles: BTreeSet<String> = BTreeSet::new();
     let mut groups: BTreeSet<String> = BTreeSet::new();
     if let Some(claims) = doc.get("claims").and_then(Value::as_array) {
@@ -1529,6 +1531,10 @@ pub fn mint_easy_auth_assertion_jwt(
                     if username.is_none() {
                         username = Some(val.to_string());
                     }
+                }
+                "name" => display_name = Some(val.to_string()),
+                "tid" | "http://schemas.microsoft.com/identity/claims/tenantid" => {
+                    tenant_id = Some(val.to_string());
                 }
                 _ => {}
             }
@@ -1588,6 +1594,12 @@ pub fn mint_easy_auth_assertion_jwt(
     }
     if let Some(u) = username {
         payload_obj.insert(String::from("preferred_username"), Value::String(u));
+    }
+    // Display-only claims for the Console account menu; no verifier uses them for authorization.
+    for (claim, value) in [("name", display_name), ("tid", tenant_id)] {
+        if let Some(v) = value.filter(|v| v.len() <= 320 && !v.chars().any(char::is_control)) {
+            payload_obj.insert(String::from(claim), Value::String(v));
+        }
     }
     let payload_bytes = serde_json::to_vec(&Value::Object(payload_obj)).ok()?;
     let payload_b64 = URL_SAFE_NO_PAD.encode(payload_bytes);

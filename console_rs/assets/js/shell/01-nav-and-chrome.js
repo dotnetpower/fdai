@@ -1089,6 +1089,8 @@
         </section>
         <button type="button" class="top-pill fdai-lang-toggle" id="fdaiLangToggle" aria-label="${tUi("언어 전환 (한국어 / English)", "Switch language (Korean / English)")}" title="${tUi("언어 전환 (한국어 / English)", "Switch language (Korean / English)")}">${String(document.documentElement.lang || "ko").toLowerCase().startsWith("en") ? "EN" : "KO"}</button>
         <button type="button" class="icon-btn" id="fdaiThemeToggle" aria-label="라이트 다크 테마 전환">${ICONS.theme}</button>
+        <button type="button" class="fdai-account-trigger" id="fdaiAccountTrigger" popovertarget="fdaiAccountPanel"></button>
+        <section class="fdai-account-panel" id="fdaiAccountPanel" popover="auto" aria-labelledby="fdaiAccountTitle"></section>
       </div>
     `;
     document.getElementById("fdaiQuickJumpBtn")?.addEventListener("click", () => openCommandPalette());

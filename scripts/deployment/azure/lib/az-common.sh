@@ -339,6 +339,69 @@ fdai_openai_grant_command() {
 }
 
 # ---------------------------------------------------------------------------
+# Account menu photo (optional): the Console identity reads profile photos through Microsoft Graph
+# ---------------------------------------------------------------------------
+FDAI_GRAPH_APP_ID="00000003-0000-0000-c000-000000000000"
+FDAI_PHOTO_PERMISSION="ProfilePhoto.Read.All"
+
+# Prints "<Graph service principal ID> <app role ID>" of the photo permission; rc 1 when unreadable.
+_fdai_photo_role() {
+  local sp
+  sp="$(az rest --method GET \
+    --uri "${FDAI_GRAPH_ENDPOINT:-https://graph.microsoft.com}/v1.0/servicePrincipals(appId='${FDAI_GRAPH_APP_ID}')?\$select=id,appRoles" \
+    -o json 2>/dev/null)" || return 1
+  jq -er --arg p "$FDAI_PHOTO_PERMISSION" '
+    (.appRoles[] | select(.value == $p and (.allowedMemberTypes | index("Application"))) | .id) as $role
+    | "\(.id) \($role)"' <<<"$sp" 2>/dev/null
+}
+
+# fdai_photo_access_state <principal_id> - prints present, missing, or unknown (could not be read).
+fdai_photo_access_state() {
+  local role assigned
+  if ! role="$(_fdai_photo_role)" || ! assigned="$(az rest --method GET \
+    --uri "${FDAI_GRAPH_ENDPOINT:-https://graph.microsoft.com}/v1.0/servicePrincipals/$1/appRoleAssignments" \
+    -o json 2>/dev/null)"; then
+    echo unknown
+    return 0
+  fi
+  jq -r --arg sp "${role% *}" --arg role "${role#* }" '
+    if (.value | type) != "array" then "unknown"
+    elif any(.value[]; .resourceId == $sp and .appRoleId == $role) then "present"
+    else "missing" end' <<<"$assigned" 2>/dev/null || echo unknown
+}
+
+# fdai_ensure_photo_access <principal_id>
+# Returns: 0 = already held or granted now, 1 = not granted (first error line on stderr).
+fdai_ensure_photo_access() {
+  local principal="$1" role body err
+  [[ "$(fdai_photo_access_state "$principal")" != "present" ]] || return 0
+  if ! role="$(_fdai_photo_role)"; then
+    echo "Microsoft Graph permissions could not be read." >&2
+    return 1
+  fi
+  body="$(jq -cn --arg p "$principal" --arg sp "${role% *}" --arg r "${role#* }" \
+    '{principalId:$p, resourceId:$sp, appRoleId:$r}')"
+  if err="$(az rest --method POST \
+    --uri "${FDAI_GRAPH_ENDPOINT:-https://graph.microsoft.com}/v1.0/servicePrincipals/${principal}/appRoleAssignments" \
+    --headers "Content-Type=application/json" --body "$body" -o none 2>&1)" \
+    || grep -qi "already exist" <<<"$err"; then
+    return 0
+  fi
+  grep -v '^WARNING' <<<"$err" | head -n 1 >&2
+  return 1
+}
+
+# fdai_photo_grant_command <principal_id> - what an administrator who can consent to Graph runs instead.
+fdai_photo_grant_command() {
+  local graph="${FDAI_GRAPH_ENDPOINT:-https://graph.microsoft.com}"
+  cat <<PHOTO_GRANT_EOF
+GRAPH_SP_ID=\$(az ad sp show --id ${FDAI_GRAPH_APP_ID} --query id -o tsv)
+ROLE_ID=\$(az ad sp show --id ${FDAI_GRAPH_APP_ID} --query "appRoles[?value=='${FDAI_PHOTO_PERMISSION}' && contains(allowedMemberTypes, 'Application')].id | [0]" -o tsv)
+az rest --method POST --uri "${graph}/v1.0/servicePrincipals/$1/appRoleAssignments" --headers "Content-Type=application/json" --body "{\"principalId\":\"$1\",\"resourceId\":\"\${GRAPH_SP_ID}\",\"appRoleId\":\"\${ROLE_ID}\"}"
+PHOTO_GRANT_EOF
+}
+
+# ---------------------------------------------------------------------------
 # Shared Entra ID / Easy Auth verification helpers (zero argv secrets)
 # ---------------------------------------------------------------------------
 # fdai_validate_entra_client_secret <app_id> <tenant_id> <secret_val>

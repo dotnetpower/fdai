@@ -3,6 +3,7 @@
 #![recursion_limit = "256"]
 
 pub mod access_gate;
+mod account_profile;
 pub mod assets;
 pub mod code_security_context;
 pub mod code_security_snapshot;

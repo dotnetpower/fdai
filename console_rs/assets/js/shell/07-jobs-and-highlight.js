@@ -339,6 +339,7 @@
   }
 
   renderTopbar();
+  initAccountMenu();
   initGlobalAsyncJobMonitor();
   renderRailAndExplorer();
   renderChatSidebar();
