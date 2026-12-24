@@ -28,6 +28,7 @@
 #     [--private-dns-mode auto|existing --private-dns-rg <rg>] \
 #     [--console-allowed-cidrs <cidr1,cidr2,...>] \
 #     [--no-mandatory-monitoring] \
+#     [--account-photo] [--account-org-name] \
 #     [--observe-scope management-group|subscription|rg] [--observe-management-group <id>] \
 #     [--pe-acr-name <n> --pe-acr-psc-name <n> --dns-link-acr-name <n> --pe-pg-name <n> --pe-pg-psc-name <n> --dns-link-pg-name <n>] \
 #     [--allow-custom-naming --naming-org <code> --naming-system <code> --naming-workload <code> --naming-mgmt <code> --naming-zone <code> --naming-prefix <p> --naming-postfix <p> --naming-type-codes <k=v,...>] \
@@ -86,6 +87,9 @@ OBSERVE_MANAGEMENT_GROUP="${FDAI_OBSERVE_MANAGEMENT_GROUP:-}"
 OBSERVE_RGS="${FDAI_OBSERVE_RGS:-}"
 # Read-only mandatory monitoring in Core (on by default): 0 or --no-mandatory-monitoring turns it off.
 MANDATORY_MONITORING="${FDAI_MANDATORY_MONITORING:-1}"
+# Account menu extras (off by default): profile photo through Microsoft Graph, organization name through ARM.
+ACCOUNT_PHOTO="${FDAI_CONSOLE_ACCOUNT_PHOTO:-}"
+ACCOUNT_ORG_NAME="${FDAI_CONSOLE_ORG_NAME:-}"
 PRIVATE_DNS_MODE="auto"
 PRIVATE_DNS_RG=""
 SKIP_DNS_VNET_LINK="${FDAI_SKIP_DNS_VNET_LINK:-0}"
@@ -1084,6 +1088,8 @@ while [[ $# -gt 0 ]]; do
     --observe-management-group) OBSERVE_MANAGEMENT_GROUP="$2"; shift 2 ;;
     --observe-rgs) OBSERVE_RGS="$2"; shift 2 ;;
     --no-mandatory-monitoring) MANDATORY_MONITORING=0; shift ;;
+    --account-photo) ACCOUNT_PHOTO="graph"; shift ;;
+    --account-org-name) ACCOUNT_ORG_NAME="arm"; shift ;;
     --private-dns-mode) PRIVATE_DNS_MODE="${2,,}"; shift 2 ;;
     --private-dns-rg) PRIVATE_DNS_RG="$2"; shift 2 ;;
     --skip-dns-vnet-link) SKIP_DNS_VNET_LINK=1; shift ;;
@@ -1174,7 +1180,7 @@ while [[ $# -gt 0 ]]; do
     --tags) append_azure_tags_list "${2:-}"; shift 2 ;;
     --dry-run) DRY_RUN=1; shift ;;
     -h|--help)
-      sed -n '2,28p' "$0"
+      sed -n '2,29p' "$0"
       exit 0
       ;;
     *) echo "Unknown argument: $1" >&2; exit 2 ;;
@@ -1393,6 +1399,10 @@ if [[ -n "$OBSERVE_MANAGEMENT_GROUP" ]]; then
     echo "ERROR: --observe-management-group needs a management group ID and --observe-scope management-group." >&2
     exit 2
   fi
+fi
+if [[ ! "$ACCOUNT_PHOTO" =~ ^(graph)?$ || ! "$ACCOUNT_ORG_NAME" =~ ^(arm)?$ ]]; then
+  echo "ERROR: FDAI_CONSOLE_ACCOUNT_PHOTO accepts only 'graph' and FDAI_CONSOLE_ORG_NAME only 'arm'." >&2
+  exit 2
 fi
 # Passed to Core on ACA and AKS. An explicit "false" is needed: the observer defaults to enabled when unset.
 # The observer reads the workspace from FDAI_MONITOR_WORKSPACE_ID and uses the roles Core already holds.
@@ -4172,6 +4182,24 @@ else
 fi
 fi
 
+# 4b. Optional account menu extras. A missing Graph permission never blocks the installation: the menu
+# shows initials until an administrator grants it.
+CONSOLE_ACCOUNT_ENV_ARGS=()
+[[ -z "$ACCOUNT_ORG_NAME" ]] || CONSOLE_ACCOUNT_ENV_ARGS+=("FDAI_CONSOLE_ORG_NAME=${ACCOUNT_ORG_NAME}")
+if [[ -n "$ACCOUNT_PHOTO" ]]; then
+  CONSOLE_ACCOUNT_ENV_ARGS+=("FDAI_CONSOLE_ACCOUNT_PHOTO=${ACCOUNT_PHOTO}")
+  if fdai_ensure_photo_access "$UAMI_CONSOLE_PRINCIPAL"; then
+    echo "[deploy-console-azure] Account photo: ${UAMI_CONSOLE} holds ${FDAI_PHOTO_PERMISSION} (a new grant can take up to 24 hours to apply)."
+  else
+    echo "[deploy-console-azure] WARNING: ${UAMI_CONSOLE} has no ${FDAI_PHOTO_PERMISSION} permission, so the account menu shows initials. An administrator who can consent to Microsoft Graph application permissions can run:" >&2
+    fdai_photo_grant_command "$UAMI_CONSOLE_PRINCIPAL" >&2
+  fi
+fi
+if [[ "${#CONSOLE_ACCOUNT_ENV_ARGS[@]}" -gt 0 && "$FDAI_AAD_ENDPOINT" != "https://login.microsoftonline.com" ]]; then
+  # Selects the Microsoft Graph and Resource Manager hosts of a sovereign cloud.
+  CONSOLE_ACCOUNT_ENV_ARGS+=("AZURE_AUTHORITY_HOST=${FDAI_AAD_ENDPOINT}")
+fi
+
 # 4c. Observe every subscription of the management group and give Core its Resource Graph reader pool.
 CORE_OBSERVER_ENV_ARGS=("FDAI_OBSERVE_SCOPE=${OBSERVE_SCOPE}")
 CORE_EXTRA_UAMI_IDS=()
@@ -5994,13 +6022,16 @@ MIG_PRIV_DOCKER_EOF
         and ((.properties.template.containers[0].env // []) | any(.name == "FDAI_STENCIL_ID" and .value == $st))
       ' <<<"$_OP_APP_JSON" >/dev/null 2>&1; then
         _WL_OK=0
-      elif ! jq -e --arg img "$_T_CON_IMG" --arg net "$NETWORK_MODE" --arg lang "$DEFAULT_LANG" --arg aud "api://${APP_ID}" --arg st "${STENCIL_ID_PARSED:-$EDITION}" '
+      elif ! jq -e --arg img "$_T_CON_IMG" --arg net "$NETWORK_MODE" --arg lang "$DEFAULT_LANG" --arg aud "api://${APP_ID}" --arg st "${STENCIL_ID_PARSED:-$EDITION}" \
+        --arg photo "$ACCOUNT_PHOTO" --arg org "$ACCOUNT_ORG_NAME" '
         .properties.provisioningState == "Succeeded"
         and (.properties.latestReadyRevisionName | type == "string" and length > 0)
         and .properties.latestRevisionName == .properties.latestReadyRevisionName
         and (.properties.template.containers[0].image // "") == $img
         and ((.properties.template.containers[0].env // []) | any(.name == "FDAI_NETWORK_MODE" and .value == $net))
         and ((.properties.template.containers[0].env // []) | any(.name == "FDAI_CONSOLE_V1_DEFAULT_LANG" and .value == $lang))
+        and ([(.properties.template.containers[0].env // [])[] | select(.name == "FDAI_CONSOLE_ACCOUNT_PHOTO") | .value][0] // "") == $photo
+        and ([(.properties.template.containers[0].env // [])[] | select(.name == "FDAI_CONSOLE_ORG_NAME") | .value][0] // "") == $org
         and ((.properties.template.containers[0].env // []) | any(.name == "FDAI_API_AUDIENCE" and .value == $aud))
         and ((.properties.template.containers[0].env // []) | any(.name == "FDAI_STENCIL_ID" and .value == $st))
       ' <<<"$_CON_APP_JSON" >/dev/null 2>&1; then
@@ -6298,6 +6329,7 @@ MIG_PRIV_DOCKER_EOF
     FDAI_EASY_AUTH_ASSERTION_KEY=secretref:easy-auth-assertion-key
     FDAI_OPERATOR_CONTROL_TOKEN=secretref:operator-control-token
     "FDAI_NETWORK_MODE=${NETWORK_MODE}"
+    "${CONSOLE_ACCOUNT_ENV_ARGS[@]}"
     "${APPI_ENV_ARGS[@]}"
     "${CONSOLE_LAW_ENV_ARGS[@]}"
     "${STENCIL_ENV_ARGS[@]}"
@@ -7370,6 +7402,7 @@ K8S_CORE_LLM_ENVS=()
 K8S_CONSOLE_LLM_ENVS=(
   "AZURE_CLIENT_ID=${UAMI_CONSOLE_CLIENT_ID}"
   "FDAI_AZURE_CLIENT_ID=${UAMI_CONSOLE_CLIENT_ID}"
+  "${CONSOLE_ACCOUNT_ENV_ARGS[@]}"
 )
 K8S_OPERATOR_LLM_ENVS=(
   "AZURE_CLIENT_ID=${UAMI_OPERATOR_CLIENT_ID}"

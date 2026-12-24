@@ -28,14 +28,24 @@ const LOCAL_DEV = {
   principal: { subject_id: "local-dev-operator", username: "local-dev@localhost", display_name: null, tenant_id: null, roles: ["Owner"] },
 };
 
-async function open(browser, origin, { self, lang = "ko", dark = false, width = 1440, height = 900 }) {
+const PHOTO = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+const PROFILE = {
+  ...ENTRA,
+  principal: { ...ENTRA.principal, tenant_name: "Contoso & Partners", photo_url: "/api/v1/auth/self/photo" },
+};
+
+async function open(browser, origin, { self, photo = null, lang = "ko", dark = false, width = 1440, height = 900 }) {
   const page = await browser.newPage({ viewport: { width, height } });
   page.setDefaultTimeout(7500);
   await page.addInitScript(([l, d]) => {
     localStorage.setItem("fdai-console-browser-prefs", JSON.stringify({ lang: l }));
     if (d) localStorage.setItem("fdai-mockup-theme", "dark");
   }, [lang, dark]);
-  const state = { self };
+  const state = { self, photo, photoRequests: 0 };
+  await page.route("**/api/v1/auth/self/photo", (route) => {
+    state.photoRequests += 1;
+    return state.photo ? route.fulfill({ contentType: "image/png", body: state.photo }) : route.fulfill({ status: 204 });
+  });
   await page.route("**/api/v1/auth/self", (route) => (state.self
     ? route.fulfill({ json: state.self })
     : route.fulfill({ status: 503, json: { error: "fixture_unavailable" } })));
@@ -103,9 +113,51 @@ async function checkLocal(browser, origin) {
   await dev.page.close();
 }
 
+async function checkProfile(browser, origin) {
+  const { page, state, trigger, panel } = await open(browser, origin, { self: PROFILE, photo: PHOTO, lang: "en" });
+  await trigger.locator("img").waitFor();
+  await trigger.click();
+  assert.match(await panel.innerText(), /Organization\s+Contoso & Partners\s+Tenant ID/);
+  const photo = await panel.locator(".fdai-account-avatar img").boundingBox();
+  assert.ok(photo.width >= 54 && photo.width === photo.height, `large photo fills its circle: ${photo.width}x${photo.height}`);
+  await shot(page, "profile-light-en");
+  await page.locator("#fdaiLangToggle").click();
+  await panel.waitFor({ state: "attached" });
+  assert.equal(await trigger.locator("img").count(), 1);
+  assert.equal(state.photoRequests, 1, "a redraw does not request the photo again");
+
+  // Another account must never keep the earlier photo.
+  state.self = structuredClone(PROFILE);
+  Object.assign(state.self.principal, { subject_id: "oid-2", display_name: "Other Person" });
+  state.photo = null;
+  await page.waitForTimeout(4200); // shell GET dedup window
+  await page.evaluate(() => { const p = document.getElementById("fdaiAccountPanel"); p.hidePopover(); p.showPopover(); });
+  await page.waitForFunction(() => /Other Person/.test(document.getElementById("fdaiAccountTrigger").textContent));
+  assert.equal(await page.locator(".fdai-account-avatar img").count(), 0);
+  await page.close();
+
+  // No photo, or bytes that are not an image, keep the initials.
+  await Promise.all([null, Buffer.from("not an image")].map(async (body) => {
+    const none = await open(browser, origin, { self: PROFILE, photo: body });
+    await none.page.waitForTimeout(400);
+    assert.equal(none.state.photoRequests, 1);
+    assert.match(await none.trigger.innerText(), /SO$/);
+    assert.equal(await none.page.locator(".fdai-account-avatar img").count(), 0);
+    await none.page.close();
+  }));
+
+  // Off by default: no photo address means no request.
+  const off = await open(browser, origin, { self: ENTRA, photo: PHOTO });
+  await off.page.waitForTimeout(400);
+  assert.equal(off.state.photoRequests, 0);
+  await off.page.close();
+}
+
 async function checkUntrusted(browser, origin) {
   const hostile = structuredClone(ENTRA);
   hostile.principal.display_name = '<img src=x onerror="window.__pwned=1">';
+  hostile.principal.tenant_name = '<img src=x onerror="window.__pwned=1">';
+  hostile.principal.photo_url = "https://evil.example/photo";
   hostile.session.end_session_url = "javascript:window.__pwned=1";
   hostile.session.switch_account_url = "//evil.example/.auth/logout";
   const { page, trigger, panel } = await open(browser, origin, { self: hostile, lang: "en" });
@@ -147,7 +199,7 @@ async function main() {
   const origin = `http://127.0.0.1:${server.address().port}`;
   try {
     // Every scenario owns its pages, so they run side by side.
-    await Promise.all([checkSignedIn, checkLocal, checkUntrusted, checkBounds].map((check) => check(browser, origin)));
+    await Promise.all([checkSignedIn, checkLocal, checkProfile, checkUntrusted, checkBounds].map((check) => check(browser, origin)));
     console.log("Account menu browser check passed.");
   } finally {
     await browser.close();

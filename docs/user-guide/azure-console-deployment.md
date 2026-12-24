@@ -222,6 +222,21 @@ In **Settings** > **Azure scope**, **Observe all subscriptions automatically** c
 subscriptions you did not select are included. A scope you saved yourself stays as it is until you
 turn this option on.
 
+### Show the organization name and profile photo
+
+The account menu shows the name, roles, and tenant ID of the signed-in user without extra setup. Two
+optional flags of `deploy-console-azure.sh` add more:
+
+| Flag | Shows | Permission |
+|------|-------|------------|
+| `--account-org-name` | The organization name next to the tenant ID | None |
+| `--account-photo` | The user's Microsoft profile photo instead of initials | Microsoft Graph application permission `ProfilePhoto.Read.All` on the Console managed identity |
+
+When you may not grant the Graph permission, the installation continues and prints the command for an
+administrator. Until then, the menu shows initials. A new grant can take up to 24 hours to apply. Pass
+the flags again on every later run of the installer; a run without them turns the features off. Updates
+keep them. See [Console Account Menu](../roadmap/interfaces/console-account-menu.md).
+
 ## Alternative: App Service Linux B1 Sidecars
 
 When you want a single fixed-cost deployment (~13 USD/month compute) with native Easy Auth

@@ -2,8 +2,8 @@
 title: Azure에 FDAI 관리 콘솔 배포
 description: Pure-Rust FDAI 관리 콘솔의 5가지 Azure 호스팅 구성을 비교하고, Entra ID 및 Azure PostgreSQL 연동 배포 방법과 구독 환경 제약 대응법을 안내합니다.
 translation_of: azure-console-deployment.md
-translation_source_sha: 2c7d5c4635b939317bf5d9bfafce2b1f123f64e6
-translation_revised: 2026-12-24
+translation_source_sha: b2c13aa310394205d0645f3e1deb7c6467c9a258
+translation_revised: 2026-12-25
 ---
 
 # Azure에 FDAI 관리 콘솔 배포
@@ -217,6 +217,21 @@ scripts/deployment/azure/deploy-console-azure.sh \
 
 **설정** > **Azure 범위**의 **모든 구독을 자동으로 관제** 옵션은 선택하지 않은 구독까지 포함할지
 정합니다. 직접 저장한 범위는 이 옵션을 켜기 전까지 그대로 유지됩니다.
+
+### 조직명과 프로필 사진 표시
+
+계정 메뉴는 추가 설정 없이 로그인한 사용자의 이름, 역할, 테넌트 ID를 표시합니다.
+`deploy-console-azure.sh`의 선택 플래그 두 개로 정보를 더 표시할 수 있습니다.
+
+| 플래그 | 표시 내용 | 권한 |
+|--------|-----------|------|
+| `--account-org-name` | 테넌트 ID와 함께 조직명 표시 | 없음 |
+| `--account-photo` | 이니셜 대신 사용자의 Microsoft 프로필 사진 표시 | Console 관리 ID의 Microsoft Graph 애플리케이션 권한 `ProfilePhoto.Read.All` |
+
+Graph 권한을 부여할 수 없으면 설치는 계속 진행되고 관리자용 명령이 출력됩니다. 권한을 받을 때까지 메뉴는
+이니셜을 표시합니다. 새 권한이 적용되기까지 최대 24시간이 걸릴 수 있습니다. 설치 스크립트를 다시 실행할
+때마다 플래그를 함께 지정하세요. 플래그 없이 실행하면 기능이 꺼집니다. 업데이트는 설정을 유지합니다.
+자세한 내용은 [Console 계정 메뉴](../roadmap/interfaces/console-account-menu-ko.md)를 참고하세요.
 
 ## 대안: App Service Linux B1 Sidecar
 

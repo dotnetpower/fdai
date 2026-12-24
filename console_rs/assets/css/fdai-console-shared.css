@@ -16259,6 +16259,7 @@ mark.fdai-hl {
   font-size: 12px;
   font-weight: 600;
 }
+.fdai-account-avatar img { width: 100%; height: 100%; border-radius: inherit; object-fit: cover; }
 .fdai-account-avatar.is-large { width: 56px; height: 56px; font-size: 20px; }
 .fdai-account-panel {
   position: fixed;

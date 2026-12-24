@@ -31,6 +31,8 @@ display fields without changing the existing ones:
 |-------|--------|-------------|
 | `principal.display_name` | `name` claim of the verified token, or the local Azure CLI user | The claim is missing, too long, contains control characters, or repeats the username |
 | `principal.tenant_id` | `tid` claim of the verified token, or the local Azure CLI user | The claim is missing |
+| `principal.tenant_name` | Organization name lookup, described later | The lookup is off, has no answer yet, or failed |
+| `principal.photo_url` | Fixed same-origin path | The photo is off, or the caller has no FDAI role |
 | `session.source` | `entra`, `azure-cli`, or `local-dev` | Never |
 | `session.interactive` | `true` only when the platform sign-in endpoints are in front of the Console | Never |
 | `session.switch_account_url`, `session.end_session_url` | Fixed same-origin paths | `session.interactive` is `false` |
@@ -55,8 +57,10 @@ Rules:
 | A. Azure Resource Manager `GET /tenants` | No Microsoft Graph permission. The response documents `displayName` and `defaultDomain`. | **Selected.** It needs no admin consent. Microsoft does not state how it behaves for a managed identity, so one live check is required first. |
 | B. Microsoft Graph `GET /organization` | Application permission `Organization.Read.All` with admin consent | Fallback when A returns no name for the managed identity |
 
-The Console reads the entry whose tenant ID equals the verified `tid`, keeps it in memory for 24
-hours, and shows the tenant ID when no name is available.
+The Console reads the entry whose tenant ID equals the verified `tid`, keeps the name in memory for
+24 hours and a failure for ten minutes, and always shows the tenant ID as well. An account request
+waits at most 1.5 seconds for a new lookup. The lookup then finishes in the background, and the name
+appears the next time the menu opens.
 
 ## Profile photo
 
@@ -74,13 +78,17 @@ hours, and shows the tenant ID when no name is available.
 
 `GET /api/v1/auth/self/photo` accepts no user, tenant, or size parameter.
 
-- It requires a verified human identity with an FDAI role. It stays outside the public path list.
+- It requires a verified identity with an FDAI role. It stays outside the public path list.
+- A local Console without sign-in uses the developer's own `az login` session and that same user's
+  object ID. A deployed Console uses only its managed identity.
 - The Graph path uses only the caller's verified object ID, after a UUID format check.
-- It requests the fixed `96x96` size, with a 3-second timeout and a 256 KiB limit.
+- It requests the fixed `96x96` size, with a 3-second timeout and a 256 KiB limit,
+  and follows no redirect.
 - It returns only JPEG or PNG, checked by file signature, with `nosniff` and `private, no-store`.
 - It keeps at most 256 entries in memory: one hour for a photo, ten minutes for "no photo" or a
   failure. It writes nothing to the database, log, or audit record.
-- Every failure returns `204`, and the menu keeps the initials.
+- Every failure returns `204`, and the menu keeps the initials. The browser drops the photo as soon
+  as the account changes or can no longer be checked.
 
 ## Deployment change
 
@@ -91,10 +99,13 @@ the Easy Auth configuration.
 |------|--------|
 | Setting | `FDAI_CONSOLE_ACCOUNT_PHOTO=graph` and `FDAI_CONSOLE_ORG_NAME=arm` on the Console workload |
 | Entra | One app role assignment of `ProfilePhoto.Read.All` to the Console managed identity |
-| `deploy-console-azure.sh` | Opt-in flag that checks the assignment, creates it when the deployer is allowed to, and otherwise prints the existing privileged handoff block |
-| `update-console-azure.sh` | Keeps both settings and reports a missing assignment as drift |
+| `deploy-console-azure.sh` | `--account-photo` and `--account-org-name`. The photo flag checks the assignment, creates it when the deployer is allowed to, and otherwise prints the administrator command and continues. |
+| `update-console-azure.sh` | Keeps both settings, reports a missing assignment in the update plan with the administrator command, and never grants it |
 | Network | Outbound HTTPS to Microsoft Graph and Azure Resource Manager. A blocked route keeps initials and the tenant ID. |
-| Sovereign clouds | Graph and Resource Manager hosts come from the active Azure cloud, never from a request |
+| Sovereign clouds | The installer passes the active cloud's sign-in host as `AZURE_AUTHORITY_HOST`. The Console maps it to fixed Graph and Resource Manager hosts, never to a value from a request. |
+
+A missing photo permission is optional, so the installer does not print it as a privileged handoff
+block. Lifecycle Hub reads such a block as the reason for a failed deployment.
 
 An administrator who can consent to Graph application permissions runs the assignment once:
 
@@ -109,16 +120,16 @@ az rest --method POST \
 
 Managed identity tokens are cached, so a new or removed permission can take up to 24 hours to apply.
 
-**Rollback:** remove the two settings, then delete the app role assignment. The menu returns to
+**Rollback:** run the installer again without the two flags, then delete the app role assignment. The menu returns to
 initials and the tenant ID without a new image.
 
 ## Rollout
 
 1. Ship the menu with the claims that sign-in already provides. No new permission is needed.
-2. After approval, check on the development installation that `GET /tenants` returns a name for the
-   Console managed identity. Choose option B only if it does not.
-3. Add the photo and organization adapters, off by default, with tests that use a local HTTP fixture.
-4. Add the deployment flag and the handoff text. Then enable both on the development installation.
+2. Ship the photo and organization lookups and the deployment flags, off by default.
+3. After approval, turn on `--account-org-name` on the development installation and check that
+   `GET /tenants` returns a name for the Console managed identity. Choose option B only if it does not.
+4. After an administrator grants `ProfilePhoto.Read.All`, turn on `--account-photo` there.
 
 ## Related docs
 

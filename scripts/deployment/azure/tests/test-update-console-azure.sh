@@ -173,7 +173,11 @@ case "$*" in
   "acr repository show-tags "*"--repository fdai-pg-migrator "*) echo "${MOCK_MIG_CACHED:-false}" ;;
   "cognitiveservices account list "*) echo '[]' ;;
   "identity list "*)
-    echo '[{"id":"/uami/core","clientId":"cid-fdai-core-control-plane","principalId":"p-core"},{"id":"/uami/ops","clientId":"cid-fdai-operator-service","principalId":"p-ops"}]' ;;
+    echo '[{"id":"/uami/core","clientId":"cid-fdai-core-control-plane","principalId":"p-core"},{"id":"/uami/ops","clientId":"cid-fdai-operator-service","principalId":"p-ops"},{"id":"/uami/web","clientId":"cid-web","principalId":"p-web"}]' ;;
+  "rest --method GET "*"servicePrincipals(appId="*)
+    echo '{"id":"graph-sp","appRoles":[{"id":"role-photo","value":"ProfilePhoto.Read.All","allowedMemberTypes":["Application"]}]}' ;;
+  "rest --method GET "*"/servicePrincipals/p-web/appRoleAssignments"*)
+    if [[ "${MOCK_PHOTO_HELD:-0}" == "1" ]]; then echo '{"value":[{"resourceId":"graph-sp","appRoleId":"role-photo"}]}'; else echo '{"value":[]}'; fi ;;
   "rest --method POST "*"Microsoft.ResourceGraph"*)
     echo '{"data":[{"id":"/subscriptions/sub-ai/accounts/oai-1","name":"oai-1","resourceGroup":"rg-ai","properties":{"customSubDomainName":"oai-1","endpoint":"https://oai-1.openai.azure.com/"}}]}' ;;
   "role assignment list "*)
@@ -1368,6 +1372,21 @@ oai_run 0 --skip-openai-access --yes
 # Both early exits must wait for pending observer access, or a role grant alone would end the update first.
 [[ "$(grep -cE '^if \[\[ "\$ALL_ALREADY_CURRENT" -eq 1 && "\$AUTH_REPAIR_PENDING" -eq 0 && "\$OBSERVER_ACCESS_PENDING" -eq 0( &&|  *\]\])' "$SCRIPTS_DIR/update-console-azure.sh")" -eq 2 ]] \
   || oai_fail "an early exit ignores pending observer access"
+
+echo "[test] 47b. The account photo permission is checked only when the photo is on, and never granted"
+old_images; add_openai "" "" ""
+oai_run 0 --dry-run
+! grep -q "Account Photo" "$TMPDIR_TEST/oai.out" || oai_fail "photo is off by default"
+jq 'map(if (.name | test("core|ops") | not) then .properties.template.containers[0].env += [{name:"FDAI_CONSOLE_ACCOUNT_PHOTO", value:"graph"}] else . end)' \
+  "$MOCK_ACA_LIST" > "$MOCK_ACA_LIST.tmp" && mv "$MOCK_ACA_LIST.tmp" "$MOCK_ACA_LIST"
+oai_run 0 --dry-run
+oai_has "Account Photo    : PERMISSION MISSING (ProfilePhoto.Read.All)"
+oai_has "/v1.0/servicePrincipals/p-web/appRoleAssignments"
+MOCK_PHOTO_HELD=1 oai_run 0 --yes
+oai_has "Account Photo    : up to date"
+oai_has "READY: updated"
+! grep -q "rest --method POST .*appRoleAssignments" "$MOCK_LOG" || oai_fail "the updater must not grant Graph permissions"
+! grep -qE "FDAI_CONSOLE_ACCOUNT_PHOTO|--(remove|replace)-env-vars" "$MOCK_LOG" || oai_fail "the update must leave the setting alone"
 
 echo "[test] 48. Unconnected apps and unknown endpoints are reported and never granted or connected"
 current_images; add_openai "https://gateway.example" "" ""

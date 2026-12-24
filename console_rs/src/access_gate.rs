@@ -29,6 +29,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::account_profile::{self, ProfileCredential};
 use crate::mutation_auth::{constant_time_eq_str, HEADER_OPERATOR_TOKEN};
 use crate::repos;
 use crate::AppState;
@@ -48,6 +49,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/access-required", get(page_access_required))
         .route("/api/v1/auth/self", get(api_auth_self))
+        .route(account_profile::PHOTO_URL, get(api_auth_self_photo))
         .route(
             "/api/v1/auth/access-requests/self",
             post(api_auth_self_access_request_create),
@@ -200,6 +202,10 @@ fn session_payload(source: &str, interactive: bool) -> Value {
         "switch_account_url": interactive.then_some(SIGN_OUT_URL),
         "end_session_url": interactive.then_some(END_SESSION_URL)
     })
+}
+
+fn photo_url(readable: bool) -> Option<&'static str> {
+    (readable && account_profile::photo_enabled()).then_some(account_profile::PHOTO_URL)
 }
 
 fn jwt_header_alg(token: &str) -> Option<String> {
@@ -425,6 +431,9 @@ async fn build_auth_self_payload(state: &AppState, headers: &HeaderMap) -> Value
             Some(ref az) => (az.subject_id.as_str(), az.username.as_str()),
             None => ("local-dev-operator", "local-dev@localhost"),
         };
+        let tenant_id = local_az.as_ref().and_then(|az| az.tenant_id.as_deref());
+        let tenant_name =
+            account_profile::organization_name(tenant_id, ProfileCredential::LocalAzureCli).await;
         return json!({
             "authenticated": true,
             "can_access_console": true,
@@ -433,7 +442,9 @@ async fn build_auth_self_payload(state: &AppState, headers: &HeaderMap) -> Value
                 "subject_id": subject_id,
                 "username": username,
                 "display_name": local_az.as_ref().and_then(|az| az.display_name.as_deref()),
-                "tenant_id": local_az.as_ref().and_then(|az| az.tenant_id.as_deref()),
+                "tenant_id": tenant_id,
+                "tenant_name": tenant_name,
+                "photo_url": photo_url(local_az.is_some()),
                 "roles": ["Owner"]
             },
             "session": session_payload(
@@ -459,6 +470,16 @@ async fn build_auth_self_payload(state: &AppState, headers: &HeaderMap) -> Value
             };
             let display_name = verified_display_claim(headers, "name")
                 .filter(|name| identity.username.as_deref() != Some(name.as_str()));
+            let tenant_id = verified_display_claim(headers, "tid");
+            let tenant_name = if can_access {
+                account_profile::organization_name(
+                    tenant_id.as_deref(),
+                    ProfileCredential::ConsoleIdentity,
+                )
+                .await
+            } else {
+                None
+            };
             json!({
                 "authenticated": true,
                 "can_access_console": can_access,
@@ -467,7 +488,9 @@ async fn build_auth_self_payload(state: &AppState, headers: &HeaderMap) -> Value
                     "subject_id": identity.principal.subject_id,
                     "username": identity.username,
                     "display_name": display_name,
-                    "tenant_id": verified_display_claim(headers, "tid"),
+                    "tenant_id": tenant_id,
+                    "tenant_name": tenant_name,
+                    "photo_url": photo_url(can_access),
                     "roles": roles
                 },
                 "session": session_payload("entra", state.trust_easy_auth),
@@ -525,6 +548,29 @@ async fn page_access_required(State(state): State<AppState>, headers: HeaderMap)
 async fn api_auth_self(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let payload = build_auth_self_payload(&state, &headers).await;
     no_store_json(StatusCode::OK, payload)
+}
+
+/// Serves the caller's own photo. The object ID comes only from the verified sign-in, or from the
+/// local Azure CLI user in local mode; the route takes no parameter.
+async fn api_auth_self_photo(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if !account_profile::photo_enabled() {
+        return account_profile::photo_response(None);
+    }
+    let caller = if is_console_access_gate_enforced(&state) {
+        resolve_console_identity(&state, &headers)
+            .await
+            .ok()
+            .filter(has_console_role)
+            .map(|id| (id.principal.subject_id, ProfileCredential::ConsoleIdentity))
+    } else {
+        crate::domains::settings::resolve_cached_local_azure_principal()
+            .await
+            .map(|az| (az.subject_id, ProfileCredential::LocalAzureCli))
+    };
+    account_profile::photo_response(match caller {
+        Some((object_id, credential)) => account_profile::photo(&object_id, credential).await,
+        None => None,
+    })
 }
 
 #[derive(Debug, Deserialize)]
@@ -894,6 +940,30 @@ mod tests {
         let v = auth_self(&test_app(true), None).await;
         assert_eq!(v["authenticated"], false);
         assert_eq!(v["principal"], Value::Null);
+    }
+
+    #[tokio::test]
+    async fn profile_lookups_are_off_by_default_and_the_photo_route_needs_a_role() {
+        let app = test_app(true);
+        let v = auth_self(&app, Some(named_principal("Sample Reader"))).await;
+        assert_eq!(v["principal"]["tenant_name"], Value::Null);
+        assert_eq!(v["principal"]["photo_url"], Value::Null);
+        for (principal, expected) in [
+            (None, StatusCode::UNAUTHORIZED),
+            (Some(easy_auth_header("oid-guest", "guest@contoso.com", &[])), StatusCode::FORBIDDEN),
+            (Some(named_principal("Sample Reader")), StatusCode::NO_CONTENT),
+        ] {
+            let mut req = Request::builder().uri(account_profile::PHOTO_URL);
+            if let Some(hdr) = principal {
+                req = req.header("x-ms-client-principal", hdr);
+            }
+            let resp = app
+                .clone()
+                .oneshot(req.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), expected);
+        }
     }
 
     #[test]

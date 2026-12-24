@@ -1494,6 +1494,40 @@ inspect_observer_access() {
 inspect_observer_access
 
 # ---------------------------------------------------------------------------
+# Step 2.65: Read-only check of the optional account menu photo permission
+# ---------------------------------------------------------------------------
+# An update changes images only, so the Console keeps its account menu settings. The updater reports a
+# missing Microsoft Graph permission and never grants it.
+ACCOUNT_PHOTO_STATUS=""
+ACCOUNT_PHOTO_PRINCIPAL=""
+inspect_account_photo_access() {
+  local console="${APP_NAMES[console-v1]:-}" env_json client
+  [[ -n "$console" ]] || return 0
+  if [[ "$RUNTIME" == "aca" ]]; then
+    env_json="$(jq -c --arg n "$console" '[.[] | select(.name == $n) | .properties.template.containers[0].env // [] | .[]]' <<<"$ACA_APPS_JSON" 2>/dev/null)" || return 0
+  else
+    env_json="$(kubectl -n "$K8S_NAMESPACE" get "deployment/${console}" -o json 2>/dev/null | jq -c '.spec.template.spec.containers[0].env // []' 2>/dev/null)" || return 0
+  fi
+  jq -e 'any(.[]; .name == "FDAI_CONSOLE_ACCOUNT_PHOTO" and .value == "graph")' <<<"${env_json:-[]}" >/dev/null 2>&1 || return 0
+  client="$(jq -r '[.[] | select(.name == "AZURE_CLIENT_ID") | .value][0] // empty' <<<"$env_json")"
+  if [[ -n "$client" ]]; then
+    ACCOUNT_PHOTO_PRINCIPAL="$(az_retry identity list -g "$RG" -o json 2>/dev/null \
+      | jq -r --arg c "${client,,}" '[.[] | select((.clientId // "" | ascii_downcase) == $c) | .principalId][0] // empty' 2>/dev/null || true)"
+  fi
+  if [[ -z "$ACCOUNT_PHOTO_PRINCIPAL" ]]; then
+    ACCOUNT_PHOTO_STATUS="not checked (the Console managed identity was not found in '${RG}')"
+    return 0
+  fi
+  case "$(fdai_photo_access_state "$ACCOUNT_PHOTO_PRINCIPAL")" in
+    present) ACCOUNT_PHOTO_STATUS="up to date" ;;
+    missing) ACCOUNT_PHOTO_STATUS="PERMISSION MISSING (${FDAI_PHOTO_PERMISSION}); the menu shows initials" ;;
+    *) ACCOUNT_PHOTO_STATUS="not checked (Microsoft Graph permissions could not be read)" ;;
+  esac
+}
+
+inspect_account_photo_access
+
+# ---------------------------------------------------------------------------
 # Step 2.7: Read-only Azure OpenAI access preflight
 # ---------------------------------------------------------------------------
 # Prints {endpoint, deployment, client_id, principal_id} for one installed app.
@@ -1617,6 +1651,13 @@ fi
 echo "  Observer Access  : ${OBSERVER_ACCESS_STATUS}"
 if [[ "$OBSERVER_ACCESS_PENDING" -eq 1 ]]; then
   for _op in "${OA_PLAN[@]}"; do echo "    - ${_op}"; done
+fi
+if [[ -n "$ACCOUNT_PHOTO_STATUS" ]]; then
+  echo "  Account Photo    : ${ACCOUNT_PHOTO_STATUS}"
+  if [[ "$ACCOUNT_PHOTO_STATUS" == "PERMISSION MISSING"* ]]; then
+    echo "    An administrator who can consent to Microsoft Graph application permissions can run:"
+    fdai_photo_grant_command "$ACCOUNT_PHOTO_PRINCIPAL" | sed 's/^/      /'
+  fi
 fi
 if [[ "$CONSOLE_INGRESS_IP_RESTRICTED" -eq 1 ]]; then
   echo "  Ingress IP Rules : ${CONSOLE_ALLOWED_IP_CIDRS:-<configured>} (clients outside these CIDRs receive HTTP 403)"
