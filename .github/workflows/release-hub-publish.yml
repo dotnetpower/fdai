@@ -93,12 +93,23 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           AUTO_PUBLISH: ${{ vars.RELEASE_HUB_AUTO_PUBLISH }}
+          RELEASE_HUB_URL: ${{ vars.RELEASE_HUB_URL }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_SKIP_BUILD: ${{ inputs.skip_build }}
           GIT_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
         run: |
           set -euo pipefail
           echo "git_sha=${GIT_SHA}" >> "$GITHUB_OUTPUT"
           echo "short_sha=${GIT_SHA:0:10}" >> "$GITHUB_OUTPUT"
           if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            # Fail fast before launching image builds if an explicit SemVer is already registered.
+            if [[ "${INPUT_SKIP_BUILD:-false}" != "true" && -n "${INPUT_VERSION:-}" && "$INPUT_VERSION" != "auto" && -n "${RELEASE_HUB_URL:-}" ]]; then
+              export_json="$(curl --proto '=https' --tlsv1.2 -fsS -m 15 "${RELEASE_HUB_URL%/}/v1/catalog/export" 2>/dev/null || true)"
+              if [[ -n "$export_json" ]] && printf '%s' "$export_json" | jq -e --arg v "$INPUT_VERSION" '[.releases[]? | select(.id == $v)] | length > 0' >/dev/null 2>&1; then
+                echo "ERROR: release '${INPUT_VERSION}' is already registered on Release Hub (releases are immutable). Re-run with skip_build=true to promote an existing release or choose a new SemVer." >&2
+                exit 1
+              fi
+            fi
             echo "should_run=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi

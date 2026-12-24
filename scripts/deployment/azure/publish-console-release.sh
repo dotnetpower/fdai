@@ -65,7 +65,7 @@ DIGEST_OUTPUT_FILE=""
 COMPONENT_DIGEST_ARGS=()
 DRY_RUN=0
 PGVECTOR_PINNED_IMAGE="pgvector/pgvector:pg16@sha256:e838cd233b5941791bc946b55c6bfc7daa2eaab344941e33345e734908a940d5"
-ALPINE_PINNED_IMAGE="alpine:3.21@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab"
+ALPINE_PINNED_IMAGE="alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -436,9 +436,9 @@ if [[ "$SKIP_BUILD" -eq 0 ]]; then
       ) &
       probe_debian_pid=$!
       (
-        if az acr repository show-tags -n "$ACR_NAME" --repository docker-hub/library/alpine --query "contains(@, '3.21')" -o tsv 2>/dev/null | grep -qx 'true' \
+        if az acr repository show-tags -n "$ACR_NAME" --repository docker-hub/library/alpine --query "contains(@, '3.23')" -o tsv 2>/dev/null | grep -qx 'true' \
           || az acr cache show -r "$ACR_NAME" -n cache-alpine -o none 2>/dev/null; then
-          printf '%s' "${ACR_LOGIN}/docker-hub/library/alpine:3.21" > "$WORK_TMP/base-alpine"
+          printf '%s' "${ACR_LOGIN}/docker-hub/library/alpine:3.23" > "$WORK_TMP/base-alpine"
         fi
       ) &
       probe_alpine_pid=$!
@@ -497,12 +497,14 @@ if [[ "$SKIP_BUILD" -eq 0 ]]; then
       source "$ROOT/scripts/deployment/azure/lib/az-common.sh"
       fdai_ledger_migrator_script > "$mig_work/run-migrations.sh"
       chmod 0755 "$mig_work/run-migrations.sh"
-      mig_content_hash="$({ printf 'apk-upgrade-v1\n'; cat "$mig_work/migrations.sql" "$mig_work/run-migrations.sh"; } | sha256sum | cut -c1-12)"
+      mig_content_hash="$({ printf 'alpine-3.23-apk-upgrade-v1\n'; cat "$mig_work/migrations.sql" "$mig_work/run-migrations.sh"; } | sha256sum | cut -c1-12)"
       mig_cache_tag="mig-${mig_content_hash}"
       mig_tag="${ACR_LOGIN}/fdai-pg-migrator:${IMAGE_TAG}"
       mig_cache_full_tag="${ACR_LOGIN}/fdai-pg-migrator:${mig_cache_tag}"
       mig_reused=0
-      mig_build_args=()
+      # Always bypass local Docker layer cache on fresh migrator builds (~2-3s) so
+      # `apk upgrade --no-cache` never reuses a weeks-old runner layer when migrations change.
+      mig_build_args=(--no-cache)
       if az acr repository show-tags -n "$ACR_NAME" --repository fdai-pg-migrator --query "contains(@, '${mig_cache_tag}')" -o tsv 2>/dev/null | grep -qx 'true'; then
         # A cached image can predate a newly fixable vulnerability: rescan it before reuse and
         # rebuild without layer cache when it no longer passes.
@@ -772,6 +774,10 @@ elif [[ "$ONLY_AGENT" -eq 1 ]]; then
 fi
 
 if [[ "${#COMPONENT_DIGEST_ARGS[@]}" -gt 0 ]]; then
+  if [[ "$ALREADY_REGISTERED" -gt 0 ]]; then
+    echo "ERROR: release '${VERSION}' is already registered on Release Hub (releases are immutable). Use --skip-build without --component-digest to promote an existing release or choose a new SemVer." >&2
+    exit 1
+  fi
   for entry in "${COMPONENT_DIGEST_ARGS[@]}"; do
     comp="${entry%%=*}"
     dg="${entry#*=}"
@@ -812,6 +818,32 @@ if [[ "${#COMPONENT_DIGEST_ARGS[@]}" -gt 0 ]]; then
     done
     if [[ "$verify_failed" -ne 0 ]]; then
       exit 1
+    fi
+    # Attach canonical SemVer tags in the source ACR so installers and operators referencing
+    # :<version> alongside @sha256:... find the exact verified digests.
+    if [[ -n "$IMAGE_TAG" ]] && command -v docker >/dev/null 2>&1; then
+      az acr login -n "$ACR_NAME" >/dev/null
+      retag_pids=()
+      retag_names=()
+      for comp in "${RESOLVE_COMPS[@]}"; do
+        repo="${COMP_REPOS[$comp]}"
+        dg="${COMP_DIGESTS[$comp]}"
+        (
+          docker buildx imagetools create -t "${ACR_LOGIN}/${repo}:${IMAGE_TAG}" "${ACR_LOGIN}/${repo}@${dg}" >/dev/null
+        ) &
+        retag_pids+=("$!")
+        retag_names+=("${repo}:${IMAGE_TAG}")
+      done
+      retag_failed=0
+      for idx in "${!retag_pids[@]}"; do
+        if ! wait "${retag_pids[$idx]}"; then
+          echo "ERROR: failed to attach canonical tag ${retag_names[$idx]} in ACR '${ACR_NAME}'" >&2
+          retag_failed=1
+        fi
+      done
+      if [[ "$retag_failed" -ne 0 ]]; then
+        exit 1
+      fi
     fi
   fi
   for comp in "${RESOLVE_COMPS[@]}"; do

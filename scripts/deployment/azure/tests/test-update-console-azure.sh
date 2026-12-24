@@ -125,7 +125,11 @@ if [[ "$url" == *"/v1/catalog/export" ]]; then
   exit 0
 fi
 if [[ "$url" == *"/v1/catalog" ]]; then
-  echo '{"revision":1,"releases":[]}'
+  if [[ -n "${MOCK_CATALOG_ALREADY_REGISTERED:-}" ]]; then
+    printf '{"revision":1,"releases":[{"id":"%s"}]}\n' "$MOCK_CATALOG_ALREADY_REGISTERED"
+  else
+    echo '{"revision":1,"releases":[]}'
+  fi
   exit 0
 fi
 if [[ "$url" == *"/v1/releases/"*"/publish" && -n "${MOCK_PUBLISH_VERSION:-}" ]]; then
@@ -1204,7 +1208,8 @@ grep -qx "lifecycle-agent=${DG_OP}" "$agent_dg_file" || { echo "FAIL: missing li
 grep -q "^TRIVY: image .*fdai-lifecycle-agent:agent-${hash_off}" "$MOCK_LOG" \
   || { echo "FAIL: --only-agent cache hit must rescan with Trivy" >&2; exit 1; }
 
-# --skip-build --component-digest skips redundant acr import when mirror already holds digests, fails when source lacks digest
+# --skip-build --component-digest skips redundant acr import when mirror already holds digests,
+# attaches canonical SemVer tags in source ACR, fails when source lacks digest, and rejects already-registered versions.
 : > "$MOCK_LOG"
 PATH="$SPLIT_BIN:$PATH" MOCK_MIRROR_HAS_DIGEST=1 MOCK_PUBLISH_VERSION="1.20.0" \
   bash "$SCRIPTS_DIR/publish-console-release.sh" \
@@ -1217,6 +1222,12 @@ PATH="$SPLIT_BIN:$PATH" MOCK_MIRROR_HAS_DIGEST=1 MOCK_PUBLISH_VERSION="1.20.0" \
     --component-digest "pg-migrator=${DG_MIG}" \
     --component-digest "lifecycle-agent=${DG_OLD}" >/dev/null
 ! grep -q '^AZ: acr import ' "$MOCK_LOG" || { echo "FAIL: must skip acr import when mirror already contains digest" >&2; exit 1; }
+for repo_pair in "fdai-core-control-plane:${DG_CORE}" "fdai-operator-service:${DG_OP}" "fdai-console-v1:${DG_WEB}" "fdai-pg-migrator:${DG_MIG}" "fdai-lifecycle-agent:${DG_OLD}"; do
+  r="${repo_pair%%:*}"
+  d="${repo_pair#*:}"
+  grep -q "^DOCKER: buildx imagetools create -t pubfdai\.azurecr\.io/${r}:1\.20\.0 pubfdai\.azurecr\.io/${r}@${d}$" "$MOCK_LOG" \
+    || { echo "FAIL: missing canonical SemVer retag for ${r}:1.20.0" >&2; exit 1; }
+done
 if PATH="$SPLIT_BIN:$PATH" MOCK_SRC_MISSING_DIGEST=1 MOCK_PUBLISH_VERSION="1.21.0" \
   bash "$SCRIPTS_DIR/publish-console-release.sh" \
     --release-hub-url https://hub.msfdai.com --acr pubfdai \
@@ -1230,6 +1241,19 @@ if PATH="$SPLIT_BIN:$PATH" MOCK_SRC_MISSING_DIGEST=1 MOCK_PUBLISH_VERSION="1.21.
   echo "FAIL: --component-digest missing from source ACR must fail closed" >&2
   exit 1
 fi
+if PATH="$SPLIT_BIN:$PATH" MOCK_CATALOG_ALREADY_REGISTERED="1.3.0" MOCK_PUBLISH_VERSION="1.3.0" \
+  bash "$SCRIPTS_DIR/publish-console-release.sh" \
+    --release-hub-url https://hub.msfdai.com --acr pubfdai \
+    --version 1.3.0 --source-commit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
+    --skip-build \
+    --component-digest "core-control-plane=${DG_CORE}" \
+    --component-digest "operator-service=${DG_OP}" \
+    --component-digest "console-v1=${DG_WEB}" \
+    --component-digest "pg-migrator=${DG_MIG}" \
+    --component-digest "lifecycle-agent=${DG_OLD}" >/dev/null 2>&1; then
+  echo "FAIL: --component-digest against an already-registered release must fail closed" >&2
+  exit 1
+fi
 
 # --- Test 43: FDAI_RELEASE_LTO defaults to off, honors thin override, and rejects invalid values ---
 echo "[test] 43. publish-console-release.sh passes CARGO_PROFILE_RELEASE_LTO=off by default and validates overrides"
@@ -1241,6 +1265,7 @@ MOCK_PUBLISH_DIGEST="$DG_CORE" MOCK_PUBLISH_VERSION="1.22.0" \
     --buildx-cache-ref pubfdai.azurecr.io/buildcache:release-console-stack >/dev/null
 grep -q -- 'CARGO_PROFILE_RELEASE_LTO=off .*--target console ' "$MOCK_LOG" || { echo "FAIL: console build missing CARGO_PROFILE_RELEASE_LTO=off" >&2; exit 1; }
 grep -q -- '--target lifecycle-agent .*CARGO_PROFILE_RELEASE_LTO=off' "$MOCK_LOG" || { echo "FAIL: lifecycle-agent build missing CARGO_PROFILE_RELEASE_LTO=off" >&2; exit 1; }
+grep -qE '^DOCKER: build --no-cache .*fdai-pg-migrator:1\.22\.0' "$MOCK_LOG" || { echo "FAIL: fresh fdai-pg-migrator build must pass --no-cache so apk upgrade never uses a stale runner layer" >&2; exit 1; }
 : > "$MOCK_LOG"
 FDAI_RELEASE_LTO=thin MOCK_PUBLISH_DIGEST="$DG_CORE" MOCK_PUBLISH_VERSION="1.23.0" \
   bash "$SCRIPTS_DIR/publish-console-release.sh" \
@@ -1255,4 +1280,8 @@ fi
 
 grep -q 'RUN apk upgrade --no-cache && apk add --no-cache postgresql16-client' "$SCRIPTS_DIR/publish-console-release.sh" \
   || { echo "FAIL: fdai-pg-migrator Dockerfile must run apk upgrade --no-cache before installing postgresql16-client" >&2; exit 1; }
+grep -q '^ALPINE_PINNED_IMAGE="alpine:3\.23@sha256:' "$SCRIPTS_DIR/publish-console-release.sh" \
+  || { echo "FAIL: fdai-pg-migrator must pin supported Alpine 3.23 instead of EOL 3.21" >&2; exit 1; }
+! grep -q 'alpine:3\.21' "$SCRIPTS_DIR/publish-console-release.sh" \
+  || { echo "FAIL: publish-console-release.sh must not reference EOL alpine:3.21" >&2; exit 1; }
 echo "[test] PASS: all 43 synthetic update-console-azure and publish-console-release checks passed."
