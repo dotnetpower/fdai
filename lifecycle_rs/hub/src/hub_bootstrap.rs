@@ -395,12 +395,9 @@ impl BootstrapSessionState {
             || self.bind_execution.as_ref().is_some_and(|e| e.status == "running")
     }
 
-    /// Clears completed-deployment artifacts when transitioning out of `phase == "ready"`
-    /// into a fresh sign-in so stale `request_id`/`deployment_ready` never lock Step 2.
-    fn clear_completed_session_if_ready(&mut self) {
-        if self.phase != "ready" && !self.deployment_ready {
-            return;
-        }
+    /// Clears completed-deployment run artifacts (phase, request_id, console_url, execution,
+    /// review, decision) while keeping the current target configuration intact.
+    fn clear_completed_run_state(&mut self) {
         self.phase = String::from("idle");
         self.request_id = None;
         self.deployment_ready = false;
@@ -418,6 +415,43 @@ impl BootstrapSessionState {
         self.execution = None;
         self.bind_execution = None;
         self.restored_checkpoint = None;
+    }
+
+    /// Clears per-environment target overrides so a fresh installation or account switch never
+    /// inherits the previous environment's RG, VNet, Entra IDs, naming, Hub settings, or stencil.
+    fn clear_per_environment_target_overrides(&mut self) {
+        self.last_decision = None;
+        self.install_target = String::from("console");
+        self.resource_group = None;
+        self.vnet_name = None;
+        self.vnet_cidr = None;
+        self.network_access_mode = String::from("public");
+        self.private_dns_mode = String::from("auto");
+        self.private_dns_resource_group = None;
+        self.console_allowed_cidrs = None;
+        self.console_entra_app_id = None;
+        self.console_owner_id = None;
+        self.naming = NamingConvention::default();
+        self.hub_app_name = None;
+        self.hub_image = None;
+        self.hub_entra_tenant_id = None;
+        self.hub_entra_client_id = None;
+        self.hub_entra_operator_scope = None;
+        self.hub_entra_operator_ids = None;
+        self.stencil_profile_json = None;
+        self.stencil_profile_summary = None;
+    }
+
+    /// Clears completed-deployment artifacts and per-environment overrides when transitioning
+    /// out of `phase == "ready"` into a fresh sign-in so stale state never leaks across tenants
+    /// or locks Step 2.
+    fn clear_completed_session_if_ready(&mut self) {
+        if self.phase != "ready" && !self.deployment_ready {
+            return;
+        }
+        self.clear_completed_run_state();
+        self.clear_per_environment_target_overrides();
+        self.requested_subscription_id = None;
     }
 
     /// Subscription requested for the retained plan or the pending configuration, if any.
@@ -968,59 +1002,67 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
         _ => None,
     };
 
-    let Ok(mut guard) = ctx.session.write() else {
-        return json_resp(StatusCode::SERVICE_UNAVAILABLE, &json!({"error": "bootstrap_state_unavailable"}));
-    };
+    let (resp, ckpt_op) = {
+        let Ok(mut guard) = ctx.session.write() else {
+            return json_resp(StatusCode::SERVICE_UNAVAILABLE, &json!({"error": "bootstrap_state_unavailable"}));
+        };
 
-    match action {
-        "configure" | "install" => {
-            if guard.is_busy() {
-                return json_resp(
-                    StatusCode::CONFLICT,
-                    &json!({"error": "execution_already_running"}),
-                );
-            }
-            let mut next = guard.clone();
-            if action == "install" {
-                let has_active_review = next.review.is_some()
-                    && next.review_expires_at_unix.is_some_and(|exp| now_unix_secs() <= exp);
-                if has_active_review {
-                    return json_resp(StatusCode::CONFLICT, &json!({"error": "review_already_pending"}));
+        match action {
+            "configure" | "install" => {
+                if guard.is_busy() {
+                    return json_resp(
+                        StatusCode::CONFLICT,
+                        &json!({"error": "execution_already_running"}),
+                    );
                 }
-                next.last_decision = None;
-                next.last_failure_diagnosis = None;
-                next.deployment_ready = false;
-                next.console_url = None;
-                next.error_code = None;
-                next.execution = None;
-                next.bind_execution = None;
-                next.retained_plan = None;
-                next.handoff_verification = None;
-                next.restored_checkpoint = None;
-                next.hub_entra_bound = false;
-            } else {
-                next.review = None;
-                next.review_id = None;
-                next.review_nonce = None;
-                next.review_expires_at_unix = None;
-            }
-            let install_target = match payload.get("install_target").and_then(Value::as_str) {
-                Some(raw_target) => match validate_install_target(raw_target) {
-                    Ok(valid) => valid,
-                    Err(code) => {
-                        return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code}));
+                let mut next = guard.clone();
+                if action == "install" {
+                    let has_active_review = next.review.is_some()
+                        && next.review_expires_at_unix.is_some_and(|exp| now_unix_secs() <= exp);
+                    if has_active_review {
+                        return json_resp(StatusCode::CONFLICT, &json!({"error": "review_already_pending"}));
                     }
-                },
-                None => next.install_target.clone(),
-            };
-            if install_target == "console" && next.install_target == "lifecycle-hub" {
-                next.hub_app_name = None;
-                next.hub_image = None;
-                next.hub_entra_tenant_id = None;
-                next.hub_entra_client_id = None;
-                next.hub_entra_operator_scope = None;
-                next.hub_entra_operator_ids = None;
-            }
+                    next.last_decision = None;
+                    next.last_failure_diagnosis = None;
+                    next.deployment_ready = false;
+                    next.console_url = None;
+                    next.error_code = None;
+                    next.execution = None;
+                    next.bind_execution = None;
+                    next.retained_plan = None;
+                    next.handoff_verification = None;
+                    next.restored_checkpoint = None;
+                    next.hub_entra_bound = false;
+                } else {
+                    if next.phase == "ready" || next.deployment_ready {
+                        next.clear_completed_run_state();
+                    } else {
+                        next.review = None;
+                        next.review_id = None;
+                        next.review_nonce = None;
+                        next.review_expires_at_unix = None;
+                    }
+                }
+                let install_target = match payload.get("install_target").and_then(Value::as_str) {
+                    Some(raw_target) => match validate_install_target(raw_target) {
+                        Ok(valid) => valid,
+                        Err(code) => {
+                            return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code}));
+                        }
+                    },
+                    None => next.install_target.clone(),
+                };
+                if install_target == "console" && next.install_target == "lifecycle-hub" {
+                    next.hub_app_name = None;
+                    next.hub_image = None;
+                    next.hub_entra_tenant_id = None;
+                    next.hub_entra_client_id = None;
+                    next.hub_entra_operator_scope = None;
+                    next.hub_entra_operator_ids = None;
+                } else if install_target == "lifecycle-hub" && next.install_target == "console" {
+                    next.stencil_profile_json = None;
+                    next.stencil_profile_summary = None;
+                }
             let runtime = if install_target == "lifecycle-hub" {
                 "container-apps"
             } else {
@@ -1532,16 +1574,24 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                 );
             }
             *guard = next;
-            json_resp(StatusCode::OK, &render_status_payload(&guard, &ctx.hub))
+            let ckpt_op = if action == "install" {
+                resume::CheckpointIoOp::Clear
+            } else {
+                resume::CheckpointIoOp::None
+            };
+            (json_resp(StatusCode::OK, &render_status_payload(&guard, &ctx.hub)), ckpt_op)
         }
         "inspect" => {
             let summary = build_inspect_summary(&guard.phase, &guard.runtime_platform, &guard.database_placement, &guard.region, guard.accounts.len(), guard.execution.as_ref());
             guard.action = Some(String::from("inspect")); guard.message = summary.clone(); guard.push_log("info", "inspect", &summary);
-            json_resp(StatusCode::OK, &render_status_payload(&guard, &ctx.hub))
+            (json_resp(StatusCode::OK, &render_status_payload(&guard, &ctx.hub)), resume::CheckpointIoOp::None)
         }
-        "bind_hub_entra" => always_on::handle_bind_hub_entra(&ctx, guard, &payload),
-        _ => json_resp(StatusCode::BAD_REQUEST, &json!({"error": "unsupported_setup_action"})),
-    }
+        "bind_hub_entra" => (always_on::handle_bind_hub_entra(&ctx, guard, &payload), resume::CheckpointIoOp::None),
+        _ => (json_resp(StatusCode::BAD_REQUEST, &json!({"error": "unsupported_setup_action"})), resume::CheckpointIoOp::None),
+        }
+    };
+    ckpt_op.execute(&ctx).await;
+    resp
 }
 
 async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, req: Request) -> Response {

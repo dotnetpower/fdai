@@ -283,6 +283,10 @@ describe("Setup wizard & Hub UI deep-audit hardening regressions", () => {
     expect(INSTALLATIONS_TSX).toContain("fresh: true");
     expect(SETUP_JS).toContain("loadedStencilProfileJson = null;");
     expect(SETUP_JS).toContain('"hub-bind-tenant-id", "hub-bind-client-id", "hub-bind-operator-ids"');
+    expect(SETUP_JS).toContain('urlParams.delete("fresh")');
+    expect(SETUP_JS).toContain("status?.phase === \"ready\" || status?.deployment_ready === true || isDryRunSuccess(status)");
+    expect(SETUP_JS).toContain("resetIfReady();");
+    expect(SETUP_JS).toContain('status?.guided_profile?.resource_group_mode === "custom" && (!rgInputVal || rgInputVal === autoDefaultRg)');
     // #ready-new-install sits in the shared ready footer outside #console-ready-handoff so
     // Always-on Lifecycle Hub completions also expose "Install Another Environment".
     const consoleHandoffIdx = SETUP_HTML.indexOf('id="console-ready-handoff"');

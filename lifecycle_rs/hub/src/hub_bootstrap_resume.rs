@@ -188,26 +188,7 @@ pub(super) fn handle_reset_or_cancel_action_with_options(
     guard.execution = None;
     guard.restored_checkpoint = None;
     if was_ready || clear_target {
-        guard.last_decision = None;
-        guard.install_target = String::from("console");
-        guard.resource_group = None;
-        guard.vnet_name = None;
-        guard.vnet_cidr = None;
-        guard.network_access_mode = String::from("public");
-        guard.private_dns_mode = String::from("auto");
-        guard.private_dns_resource_group = None;
-        guard.console_allowed_cidrs = None;
-        guard.console_entra_app_id = None;
-        guard.console_owner_id = None;
-        guard.naming = NamingConvention::default();
-        guard.hub_app_name = None;
-        guard.hub_image = None;
-        guard.hub_entra_tenant_id = None;
-        guard.hub_entra_client_id = None;
-        guard.hub_entra_operator_scope = None;
-        guard.hub_entra_operator_ids = None;
-        guard.stencil_profile_json = None;
-        guard.stencil_profile_summary = None;
+        guard.clear_per_environment_target_overrides();
     }
     guard.message = String::from(
         "Bootstrap setup reset. Select your runtime and database placement to begin.",

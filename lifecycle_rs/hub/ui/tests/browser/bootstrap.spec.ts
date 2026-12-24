@@ -1560,6 +1560,88 @@ test("reinstalling after a completed deployment works from Step 2, ready CTA (co
   await expect(page.locator('input[name="runtime-platform"][value="aks"]')).toBeChecked();
   await expect(page.locator('input[name="database-mode"][value="managed"]')).toBeChecked();
   await expect(page.locator("#region")).toHaveValue("japaneast");
+  // One-shot `fresh=1` must be stripped from standalone URL so a later browser reload
+  // after completing the new install never wipes Step 4.
+  const strippedSearch = await page.evaluate(() => window.location.search);
+  expect(strippedSearch).not.toContain("fresh=1");
+  expect(strippedSearch).toContain("region=japaneast");
+
+  // 5. Verified dry-run (`phase: "unverified"`, `execution.dry_run: true`):
+  //    (a) clicking #dryrun-proceed-live must preserve a custom RG instead of sending ""
+  //    (b) opening /setup?fresh=1 also resets a finished dry-run cleanly into Step 2.
+  const dryRunCustomRgState = {
+    ...idle(),
+    phase: "unverified",
+    request_id: "req-dryrun-1",
+    deployment_ready: false,
+    message: "Dry-run plan verified (container-apps + postgres-aca in koreacentral).",
+    telemetry: { ...idle().telemetry, execute_live_enabled: true },
+    execution: {
+      job_id: "job-dry-1",
+      status: "succeeded",
+      dry_run: true,
+      runtime_platform: "container-apps",
+      database_placement: "postgres-aca",
+      region: "koreacentral",
+      resource_group: "rg-corp-custom-prod",
+    },
+    guided_profile: {
+      ...guidedProfile,
+      install_target: "console",
+      region: "koreacentral",
+      resource_group: "rg-corp-custom-prod",
+      resource_group_mode: "custom",
+    },
+  };
+  const dryRunActions: Array<Record<string, unknown>> = [];
+  let dryRunFreshResetSeen = false;
+  await page.unroute("**/*");
+  await page.route("**/*", async route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.pathname === "/setup/api/naming/preview") {
+      return route.fulfill({ json: { valid: true, invalid_count: 0, planned_resources: [], fixed_resources: [] } });
+    }
+    if (url.pathname === "/setup/api/releases") {
+      return route.fulfill({ json: { releases: [] } });
+    }
+    if (url.pathname === "/setup/api/preflight") {
+      return route.fulfill({ json: { schema_version: "fdai.bootstrap-preflight.v1", toolchain: {}, checks: [] } });
+    }
+    if (url.pathname === "/setup/api/logs") {
+      return route.fulfill({ json: { entries: [] } });
+    }
+    if (request.method() === "POST" && url.pathname === "/setup/api/actions") {
+      const body = request.postDataJSON();
+      dryRunActions.push(body);
+      if (body.action === "reset") {
+        dryRunFreshResetSeen = true;
+      }
+      return route.fulfill({ json: idle() });
+    }
+    if (url.pathname === "/setup/api/status") {
+      return route.fulfill({ json: dryRunFreshResetSeen ? idle() : dryRunCustomRgState });
+    }
+    if (url.pathname.startsWith("/brand/")) {
+      return route.fulfill({ status: 204, body: "" });
+    }
+    const file = url.pathname === "/setup" || url.pathname === "/setup/" ? "index.html" : url.pathname.split("/").pop();
+    return route.fulfill({
+      body: await readFile(resolve(assets, file!)),
+      contentType: file!.endsWith(".js") ? "text/javascript" : file!.endsWith(".css") ? "text/css" : "text/html",
+    });
+  });
+  await page.goto(`${origin}/setup`);
+  await expect(page.locator("#dryrun-proceed-live")).toBeVisible();
+  await page.locator("#dryrun-proceed-live").click();
+  await expect.poll(() => dryRunActions.length).toBe(1);
+  expect(dryRunActions[0].action).toBe("install");
+  expect((dryRunActions[0].payload as Record<string, unknown>).resource_group).not.toBe("");
+
+  await page.goto(`${origin}/setup?fresh=1&region=eastus`);
+  await expect.poll(() => dryRunFreshResetSeen).toBe(true);
+  await expect(page.locator("#wizard-layout")).toHaveAttribute("data-active-step", "2");
+  await expect(page.locator("#region")).toHaveValue("eastus");
 });
 
 

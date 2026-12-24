@@ -1300,12 +1300,18 @@ async fn ready_session_allows_fresh_reset_and_direct_reinstall_without_stale_sta
     })];
     let csrf = initial.csrf_token.clone();
 
+    let ckpt_path = std::env::temp_dir().join(format!(
+        "fdai-hub-ready-reinstall-ckpt-{}.json",
+        super::generate_hex_random(8)
+    ));
+    std::fs::write(&ckpt_path, b"{\"stale\":true}").unwrap();
+
     let ctx = Arc::new(BootstrapContext {
         hub: Arc::clone(&hub),
         session: RwLock::new(initial),
         active_task_seq: std::sync::atomic::AtomicU64::new(0),
         active_task: std::sync::Mutex::new(None),
-        checkpoint_path: None,
+        checkpoint_path: Some(ckpt_path.clone()),
         checkpoint_io_lock: Arc::new(std::sync::Mutex::new(())),
         test_script_override: None,
     });
@@ -1358,6 +1364,7 @@ async fn ready_session_allows_fresh_reset_and_direct_reinstall_without_stale_sta
     assert_eq!(install_json["review"]["target"]["region"], "japaneast");
     assert_eq!(install_json["review"]["target"]["resource_group"], "rg-fdai-second-jp");
     assert_ne!(install_json["request_id"], "req-finished-001");
+    assert!(!ckpt_path.exists(), "starting a fresh install must clear any stale on-disk checkpoint");
 
     // 2. Restore `ready` and verify `reset` from `ready` clears per-environment overrides
     //    (including stencil profile) while preserving the signed-in Azure account.
@@ -1399,8 +1406,8 @@ async fn ready_session_allows_fresh_reset_and_direct_reinstall_without_stale_sta
     assert_eq!(reset_json["guided_profile"]["naming"]["mode"], "caf");
     assert_eq!(reset_json["guided_profile"]["naming"]["org_code"], "");
 
-    // 3. Switching accounts / re-signing in from `ready` must clear stale `request_id` and
-    //    `deployment_ready` so the returned `idle` session never locks Step 2 controls.
+    // 3. Switching accounts / re-signing in from `ready` must clear stale `request_id`,
+    //    `deployment_ready`, and per-environment overrides so tenant-specific settings never leak.
     {
         let mut g = ctx.session.write().unwrap();
         g.phase = String::from("ready");
@@ -1409,6 +1416,13 @@ async fn ready_session_allows_fresh_reset_and_direct_reinstall_without_stale_sta
         g.console_url = Some(String::from("https://third-console.example.invalid"));
         g.hub_entra_bound = true;
         g.last_decision = Some(json!({ "approved": true }));
+        g.requested_subscription_id = Some(String::from("635f8861-9d50-4b05-b1f9-1ae35cf98389"));
+        g.resource_group = Some(String::from("rg-tenant-a-custom"));
+        g.console_entra_app_id = Some(String::from("11111111-1111-1111-1111-111111111111"));
+        g.console_owner_id = Some(String::from("22222222-2222-2222-2222-222222222222"));
+        g.stencil_profile_json = Some(String::from("{\"stencil_id\":\"tenant-a\"}"));
+        g.naming.mode = String::from("custom");
+        g.naming.org_code = String::from("tenanta");
         g.clear_completed_session_if_ready();
         assert_eq!(g.phase, "idle");
         assert!(!g.deployment_ready);
@@ -1416,5 +1430,37 @@ async fn ready_session_allows_fresh_reset_and_direct_reinstall_without_stale_sta
         assert!(g.console_url.is_none());
         assert!(!g.hub_entra_bound);
         assert!(g.last_decision.is_none());
+        assert!(g.requested_subscription_id.is_none());
+        assert!(g.resource_group.is_none());
+        assert!(g.console_entra_app_id.is_none());
+        assert!(g.console_owner_id.is_none());
+        assert!(g.stencil_profile_json.is_none());
+        assert_eq!(g.naming.mode, "caf");
+        assert_eq!(g.naming.org_code, "");
     }
+
+    // 4. Applying a Step-2 `configure` patch (e.g. policy override) while `phase == "ready"`
+    //    must transition out of `ready` cleanly without keeping stale `console_url`/`request_id`.
+    {
+        let mut g = ctx.session.write().unwrap();
+        g.phase = String::from("ready");
+        g.deployment_ready = true;
+        g.request_id = Some(String::from("req-finished-004"));
+        g.console_url = Some(String::from("https://fourth-console.example.invalid"));
+    }
+    let (st_cfg, cfg_json) = post_action(json!({
+        "action": "configure",
+        "payload": {
+            "region": "westus3",
+            "network_access_mode": "private-backends"
+        }
+    }))
+    .await;
+    assert_eq!(st_cfg, StatusCode::OK, "configure from ready must succeed: {cfg_json}");
+    assert_eq!(cfg_json["phase"], "idle");
+    assert_eq!(cfg_json["deployment_ready"], false);
+    assert!(cfg_json["request_id"].is_null());
+    assert!(cfg_json["console_url"].is_null());
+    assert_eq!(cfg_json["guided_profile"]["region"], "westus3");
+    assert_eq!(cfg_json["guided_profile"]["network_access_mode"], "private-backends");
 }

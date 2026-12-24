@@ -6089,10 +6089,10 @@
         ...commonNetworkPayload,
       };
       if (regionVal) hubPayload.region = regionVal;
-      if (rgManuallyEdited && rgInputVal && rgInputVal !== autoDefaultRg) {
-        hubPayload.resource_group = rgInputVal;
-      } else if (rgResetToAuto || (!rgManuallyEdited && status?.guided_profile?.resource_group_mode === "custom")) {
+      if (rgResetToAuto || (status?.guided_profile?.resource_group_mode === "custom" && (!rgInputVal || rgInputVal === autoDefaultRg))) {
         hubPayload.resource_group = "";
+      } else if (rgManuallyEdited && rgInputVal && rgInputVal !== autoDefaultRg) {
+        hubPayload.resource_group = rgInputVal;
       }
       const appName = $("hub-app-name")?.value?.trim() || "";
       const hubImg = $("hub-image")?.value?.trim() || "";
@@ -6165,13 +6165,15 @@
     if (namingTouched || namingCfg.mode === "custom" || Object.keys(namingCfg.overrides).length > 0 || Object.keys(namingCfg.templates).length > 0) {
       payload.naming = namingCfg;
     }
-    if (rgManuallyEdited && rgInputVal && rgInputVal !== autoDefaultRg) {
-      payload.resource_group = rgInputVal;
-    } else if (rgResetToAuto || (!rgManuallyEdited && status?.guided_profile?.resource_group_mode === "custom")) {
+    if (rgResetToAuto || (status?.guided_profile?.resource_group_mode === "custom" && (!rgInputVal || rgInputVal === autoDefaultRg))) {
       payload.resource_group = "";
+    } else if (rgManuallyEdited && rgInputVal && rgInputVal !== autoDefaultRg) {
+      payload.resource_group = rgInputVal;
     }
     if (loadedStencilProfileJson) {
       payload.stencil_profile_json = loadedStencilProfileJson;
+    } else if (status?.guided_profile?.stencil_profile_loaded && (status?.phase === "ready" || editionManuallyEdited)) {
+      payload.stencil_profile_json = "";
     }
     if (dbMode === "self-hosted") {
       payload.database_placement = runtimePlatform === "container-apps" ? "postgres-aca" : "postgres-aks";
@@ -6188,7 +6190,10 @@
     el.addEventListener("change", () => {
       installTargetManuallyEdited = true;
       rgManuallyEdited = false;
-      rgResetToAuto = false;
+      rgResetToAuto = Boolean(
+        status?.guided_profile?.resource_group_mode === "custom" &&
+        getSelectedInstallTarget() !== status?.guided_profile?.install_target
+      );
       syncInstallTargetUi();
       renderTelemetryAndArch();
       controls();
@@ -6473,6 +6478,11 @@
     const useManagedIdentity = Boolean($("managed-identity")?.checked);
     const managedIdentityId = ($("managed-identity-id")?.value || "").trim();
     const payload = {};
+    const resetIfReady = () => {
+      if (status?.phase === "ready" || status?.deployment_ready === true) {
+        resetClientFormState({ clearAllowedCidrs: true, clearTargetInputs: true });
+      }
+    };
     if (useManagedIdentity) {
       payload.use_managed_identity = true;
       if (managedIdentityId) {
@@ -6481,6 +6491,7 @@
         if (!isUuid && !isArm) return notice("invalidManagedIdentityId");
         payload.managed_identity_id = managedIdentityId;
       }
+      resetIfReady();
       action("login", payload);
       return;
     }
@@ -6489,6 +6500,7 @@
       payload.tenant_id = tenant;
     }
     if (useDeviceCode) payload.use_device_code = true;
+    resetIfReady();
     action("login", payload);
   });
   if ($("resource-tags")) {
@@ -6674,7 +6686,18 @@
     if (!destroyed) await loadStatus();
     if (!destroyed && pendingFreshLaunchReset) {
       pendingFreshLaunchReset = false;
-      if (connected && status?.phase === "ready") {
+      if (!embedded) {
+        try {
+          const urlParams = new URLSearchParams(location.search);
+          if (urlParams.has("fresh")) {
+            urlParams.delete("fresh");
+            const nextQs = urlParams.toString();
+            history.replaceState(null, "", location.pathname + (nextQs ? `?${nextQs}` : ""));
+          }
+        } catch { /* ignore */ }
+      }
+      const canFreshReset = status?.phase === "ready" || status?.deployment_ready === true || isDryRunSuccess(status);
+      if (connected && canFreshReset) {
         const hasAccounts = Array.isArray(status.accounts) && status.accounts.length > 0;
         resetClientFormState({ clearAllowedCidrs: true, clearTargetInputs: true });
         const nextTarget = qTarget === "lifecycle-hub" ? "lifecycle-hub" : "console";
