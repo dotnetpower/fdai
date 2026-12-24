@@ -182,6 +182,9 @@ npm run preview
 
 ## Deployment
 
+Pull requests that change the site's inputs run the same checks in the `docs-site` job of
+`.github/workflows/ci.yml`. Keep that job in step with `pages.yml`.
+
 `main` → `.github/workflows/pages.yml` → `actions/deploy-pages@v5`. Fork owners can
 override the target URL without editing config:
 
