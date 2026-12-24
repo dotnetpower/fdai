@@ -145,6 +145,7 @@ use part5c_teams_setup::{
 };
 mod part7_azure_scope;
 mod part7b_azure_subscription_listing;
+mod part7c_azure_scope_record;
 mod part8_azure_scope_proxy;
 #[allow(unused_imports)]
 use part7_azure_scope::{

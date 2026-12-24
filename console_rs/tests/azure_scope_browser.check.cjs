@@ -176,8 +176,11 @@ async function shot(page, name, selector) {
   await target.screenshot({ path: path.join(SHOTS, name + ".png") });
 }
 
+// Measures the settled layout: the step entrance animation briefly shifts content sideways.
 const overflow = (page) =>
-  page.evaluate(() => {
+  page.evaluate(async () => {
+    const entering = document.getAnimations().filter((a) => a.effect?.getComputedTiming().endTime !== Infinity);
+    await Promise.allSettled(entering.map((a) => a.finished));
     const dialog = document.getElementById("slAzScopeDialog");
     const body = document.getElementById("slAzScopeBody");
     const rect = dialog.getBoundingClientRect();
