@@ -3477,6 +3477,9 @@ print_azure_rbac_handoff() {
     echo "az role assignment create --assignee-object-id \"${UAMI_CORE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Reader\" --scope \"/subscriptions/${SUB_ID}\""
     if [[ -n "${OAI_ID:-}" && "${OAI_EXPLICIT:-0}" -eq 1 ]]; then
       echo "az role assignment create --assignee-object-id \"${UAMI_CONSOLE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Cognitive Services OpenAI User\" --scope \"${OAI_ID}\""
+      if [[ -n "${UAMI_OPERATOR_PRINCIPAL:-}" ]]; then
+        echo "az role assignment create --assignee-object-id \"${UAMI_OPERATOR_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Cognitive Services OpenAI User\" --scope \"${OAI_ID}\""
+      fi
       echo "az role assignment create --assignee-object-id \"${UAMI_CORE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Cognitive Services OpenAI User\" --scope \"${OAI_ID}\""
     fi
     if [[ -n "$extra_principal" && -n "$extra_role" && -n "$extra_scope" ]]; then
@@ -3485,7 +3488,7 @@ print_azure_rbac_handoff() {
         already_listed=1
       elif [[ "$extra_role" == "Reader" && "$extra_scope" == "/subscriptions/${SUB_ID}" && "$extra_principal" == "${UAMI_CORE_PRINCIPAL}" ]]; then
         already_listed=1
-      elif [[ -n "${OAI_ID:-}" && "${OAI_EXPLICIT:-0}" -eq 1 && "$extra_role" == "Cognitive Services OpenAI User" && "$extra_scope" == "${OAI_ID}" && ( "$extra_principal" == "${UAMI_CONSOLE_PRINCIPAL}" || "$extra_principal" == "${UAMI_CORE_PRINCIPAL}" ) ]]; then
+      elif [[ -n "${OAI_ID:-}" && "${OAI_EXPLICIT:-0}" -eq 1 && "$extra_role" == "Cognitive Services OpenAI User" && "$extra_scope" == "${OAI_ID}" && ( "$extra_principal" == "${UAMI_CONSOLE_PRINCIPAL}" || "$extra_principal" == "${UAMI_OPERATOR_PRINCIPAL:-}" || "$extra_principal" == "${UAMI_CORE_PRINCIPAL}" ) ]]; then
         already_listed=1
       fi
       if [[ "$already_listed" -eq 0 ]]; then
@@ -3501,6 +3504,9 @@ print_azure_rbac_handoff() {
     if [[ -n "${OAI_ID:-}" && "${OAI_EXPLICIT:-0}" -eq 0 ]]; then
       echo "# Optional Azure OpenAI keyless binding (auto-discovered account; grant if you want built-in AI chat bound during install):"
       echo "az role assignment create --assignee-object-id \"${UAMI_CONSOLE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Cognitive Services OpenAI User\" --scope \"${OAI_ID}\""
+      if [[ -n "${UAMI_OPERATOR_PRINCIPAL:-}" ]]; then
+        echo "az role assignment create --assignee-object-id \"${UAMI_OPERATOR_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Cognitive Services OpenAI User\" --scope \"${OAI_ID}\""
+      fi
       echo "az role assignment create --assignee-object-id \"${UAMI_CORE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Cognitive Services OpenAI User\" --scope \"${OAI_ID}\""
     fi
     echo "--- FDAI_PRIVILEGED_HANDOFF_END ---"
@@ -3609,11 +3615,15 @@ OAI_ENDPOINT="${AZURE_OPENAI_ENDPOINT:-}"
 OAI_DEPLOYMENT="${AZURE_OPENAI_DEPLOYMENT_NAME:-}"
 OAI_API_VERSION="${AZURE_OPENAI_API_VERSION:-2024-10-21}"
 OAI_EXPLICIT=0
+OAI_UNBOUND_REASON=""
 if [[ -n "$OAI_ENDPOINT" ]]; then
   OAI_EXPLICIT=1
 fi
 if [[ -z "$OAI_ENDPOINT" || -z "$OAI_DEPLOYMENT" ]]; then
-  OAI_ACCOUNTS_JSON="$(az cognitiveservices account list -o json 2>/dev/null || echo '[]')"
+  if ! OAI_ACCOUNTS_JSON="$(az cognitiveservices account list -o json 2>/dev/null)"; then
+    OAI_ACCOUNTS_JSON='[]'
+    OAI_UNBOUND_REASON="could not list Azure OpenAI accounts in subscription ${SUB_ID}"
+  fi
   while IFS=$'\t' read -r cand_rg cand_name cand_id cand_ep; do
     [[ -n "$cand_rg" && -n "$cand_name" && -n "$cand_ep" ]] || continue
     cand_deps="$(az cognitiveservices account deployment list -g "$cand_rg" -n "$cand_name" -o json 2>/dev/null || echo '[]')"
@@ -3654,7 +3664,121 @@ if [[ -z "$OAI_ENDPOINT" || -z "$OAI_DEPLOYMENT" ]]; then
       | select(.ep != "")
     ] | sort_by(-.prio) | .[] | [.rg, .name, .id, .ep] | @tsv
   ' 2>/dev/null || true)
+  if [[ -z "$OAI_UNBOUND_REASON" && ( -z "$OAI_ENDPOINT" || -z "$OAI_DEPLOYMENT" ) ]]; then
+    if printf '%s' "$OAI_ACCOUNTS_JSON" | jq -e 'any(.[]; .kind == "OpenAI" or .kind == "AIServices")' >/dev/null 2>&1; then
+      OAI_UNBOUND_REASON="no usable chat model deployment was found in the Azure OpenAI accounts of subscription ${SUB_ID}"
+    else
+      OAI_UNBOUND_REASON="subscription ${SUB_ID} has no Azure OpenAI or AI Services account"
+    fi
+  fi
 fi
+
+# The operator identity serves chat, so it needs the same OpenAI role as console and core.
+# Warnings are kept and repeated next to the READY line, where an installer will see them.
+OAI_WARNINGS=()
+record_openai_warning() {
+  OAI_WARNINGS+=("$1")
+  echo "[deploy-console-azure] WARNING: $1" >&2
+}
+
+warn_openai_unbound() {
+  record_openai_warning "Azure OpenAI was not connected in this run: ${OAI_UNBOUND_REASON:-no endpoint or chat deployment is configured}. Unless the apps are already configured, AI chat returns only a fixed status message. To connect it, create an account with a chat model in this subscription, or set AZURE_OPENAI_ENDPOINT and AZURE_OPENAI_DEPLOYMENT_NAME, then rerun with --force-reconcile."
+}
+
+print_openai_warnings() {
+  local msg
+  [[ ${#OAI_WARNINGS[@]} -gt 0 ]] || return 0
+  for msg in "${OAI_WARNINGS[@]}"; do
+    echo "[deploy-console-azure] WARNING: ${msg}" >&2
+  done
+}
+
+try_optional_openai_role_assignment() {
+  local principal_id="$1"
+  local scope="$2"
+  local label="$3"
+  if az role assignment list \
+    --assignee "$principal_id" \
+    --role "Cognitive Services OpenAI User" \
+    --scope "$scope" \
+    --query "[0].id" -o tsv 2>/dev/null | grep -q '/roleAssignments/'; then
+    echo "[deploy-console-azure] RBAC verified: ${label} -> Cognitive Services OpenAI User @ ${scope}"
+    return 0
+  fi
+  local err_out rc
+  set +e
+  err_out="$(az role assignment create \
+    --assignee-object-id "$principal_id" \
+    --assignee-principal-type ServicePrincipal \
+    --role "Cognitive Services OpenAI User" \
+    --scope "$scope" -o none 2>&1)"
+  rc=$?
+  set -e
+  if [[ "$rc" -eq 0 ]] || echo "$err_out" | grep -qi "RoleAssignmentExists"; then
+    echo "[deploy-console-azure] RBAC verified: ${label} -> Cognitive Services OpenAI User @ ${scope}"
+    return 0
+  fi
+  return 1
+}
+
+# When auto-discovered (OAI_EXPLICIT=0), a missing grant on a cross-RG/shared OpenAI account never blocks
+# the installation: bind if the roles exist or can be granted, otherwise warn and continue.
+bind_openai_rbac() {
+  local _oai_dns_rg _oai_zone_ok _cog_zone_ok
+  if [[ -z "$OAI_ENDPOINT" || -z "$OAI_DEPLOYMENT" ]]; then
+    warn_openai_unbound
+    return 0
+  fi
+  if [[ -z "$OAI_ID" ]]; then
+    record_openai_warning "Azure OpenAI access was not checked for the configured endpoint ${OAI_ENDPOINT}. AI features fail unless ${UAMI_CONSOLE}, ${UAMI_OPERATOR} and ${UAMI_CORE} hold 'Cognitive Services OpenAI User' on that account."
+    return 0
+  fi
+  if [[ "$OAI_EXPLICIT" -eq 1 ]]; then
+    ensure_role_assignment_with_readback "$UAMI_CONSOLE_PRINCIPAL" "Cognitive Services OpenAI User" "$OAI_ID" "$UAMI_CONSOLE"
+    ensure_role_assignment_with_readback "$UAMI_OPERATOR_PRINCIPAL" "Cognitive Services OpenAI User" "$OAI_ID" "$UAMI_OPERATOR"
+    ensure_role_assignment_with_readback "$UAMI_CORE_PRINCIPAL" "Cognitive Services OpenAI User" "$OAI_ID" "$UAMI_CORE"
+    echo "[deploy-console-azure] Selected Azure OpenAI account ${OAI_RG}/${OAI_NAME} (${OAI_ENDPOINT}, deployment=${OAI_DEPLOYMENT})"
+  else
+    if try_optional_openai_role_assignment "$UAMI_CONSOLE_PRINCIPAL" "$OAI_ID" "$UAMI_CONSOLE" \
+      && try_optional_openai_role_assignment "$UAMI_CORE_PRINCIPAL" "$OAI_ID" "$UAMI_CORE"; then
+      echo "[deploy-console-azure] Selected Azure OpenAI account ${OAI_RG}/${OAI_NAME} (${OAI_ENDPOINT}, deployment=${OAI_DEPLOYMENT})"
+      # Console and Core stay bound even when only the operator grant is missing: chat then reports the
+      # upstream denial, and starts working once an admin grants the role, without a redeploy.
+      if ! try_optional_openai_role_assignment "$UAMI_OPERATOR_PRINCIPAL" "$OAI_ID" "$UAMI_OPERATOR"; then
+        record_openai_warning "AI chat will fail until an Azure RBAC Admin grants the operator identity access: az role assignment create --assignee-object-id \"${UAMI_OPERATOR_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Cognitive Services OpenAI User\" --scope \"${OAI_ID}\""
+      fi
+    else
+      OAI_UNBOUND_REASON="the deployer cannot grant access to the auto-discovered account ${OAI_RG}/${OAI_NAME}; have an Azure RBAC Admin assign 'Cognitive Services OpenAI User' to ${UAMI_CONSOLE}, ${UAMI_OPERATOR} and ${UAMI_CORE} on ${OAI_ID}"
+      warn_openai_unbound
+      OAI_ENDPOINT=""
+      OAI_DEPLOYMENT=""
+    fi
+  fi
+  if [[ -n "$OAI_ENDPOINT" && "$NETWORK_MODE" != "public" ]]; then
+    OAI_PUB_ACCESS="$(az cognitiveservices account show --ids "$OAI_ID" --query properties.publicNetworkAccess -o tsv 2>/dev/null || echo Enabled)"
+    OAI_DISABLE_LOCAL_AUTH="$(az cognitiveservices account show --ids "$OAI_ID" --query properties.disableLocalAuth -o tsv 2>/dev/null || echo false)"
+    if [[ "${OAI_DISABLE_LOCAL_AUTH,,}" == "true" ]]; then
+      echo "[deploy-console-azure] Azure OpenAI (${OAI_NAME}) enforces disableLocalAuth=true; FDAI runtime uses keyless UAMI token authentication."
+    fi
+    if [[ "${OAI_PUB_ACCESS,,}" == "disabled" ]]; then
+      _oai_dns_rg="$RG"
+      [[ "$PRIVATE_DNS_MODE" == "existing" && -n "$PRIVATE_DNS_RG" ]] && _oai_dns_rg="$PRIVATE_DNS_RG"
+      _oai_zone_ok=0
+      if az network private-dns zone show -g "$_oai_dns_rg" -n "privatelink.openai.azure.com" >/dev/null 2>&1; then
+        _oai_zone_ok=1
+      fi
+      _cog_zone_ok=0
+      if az network private-dns zone show -g "$_oai_dns_rg" -n "privatelink.cognitiveservices.azure.com" >/dev/null 2>&1; then
+        _cog_zone_ok=1
+      fi
+      if [[ "$_oai_zone_ok" -eq 1 || "$_cog_zone_ok" -eq 1 ]]; then
+        echo "[deploy-console-azure] Private-Only Azure OpenAI (${OAI_NAME}, publicNetworkAccess=Disabled) detected; private DNS zone found in RG '${_oai_dns_rg}' (openai=${_oai_zone_ok}, cognitiveservices=${_cog_zone_ok}). Ensure the spoke VNet is linked to that Private DNS Zone and can route to the OpenAI Private Endpoint."
+      else
+        echo "[deploy-console-azure] WARNING: Azure OpenAI account '${OAI_RG}/${OAI_NAME}' has publicNetworkAccess=Disabled, and neither 'privatelink.openai.azure.com' nor 'privatelink.cognitiveservices.azure.com' was found in RG '${_oai_dns_rg}'. Link a Private Endpoint + Private DNS Zone to the spoke VNet for keyless LLM calls to succeed." >&2
+      fi
+    fi
+  fi
+}
 
 _UAMI_STAGE_SKIPPED=0
 _UAMI_EXISTED_BEFORE=0
@@ -3726,6 +3850,7 @@ if [[ "$_RG_FRESHLY_CREATED" -eq 0 ]]; then
     fi
     if [[ "$_UAMI_OK" -eq 1 && -n "$OAI_ID" && "$OAI_EXPLICIT" -eq 1 ]]; then
       if ! has_role_assignment_with_rg_fallback "$UAMI_CONSOLE_PRINCIPAL" "Cognitive Services OpenAI User" "$OAI_ID" \
+        || ! has_role_assignment_with_rg_fallback "$UAMI_OPERATOR_PRINCIPAL" "Cognitive Services OpenAI User" "$OAI_ID" \
         || ! has_role_assignment_with_rg_fallback "$UAMI_CORE_PRINCIPAL" "Cognitive Services OpenAI User" "$OAI_ID"; then
         _UAMI_OK=0; STAGE_DRIFT_REASON="missing Cognitive Services OpenAI User RBAC on explicit OpenAI account"
       fi
@@ -3749,6 +3874,8 @@ fi
 
 if [[ "$_UAMI_STAGE_SKIPPED" -eq 1 ]]; then
   echo "[deploy-console-azure] Skipping stage identities_rbac (verified: UAMIs, AcrPull/Reader RBAC, tags, and least-privilege boundary healthy)."
+  # The skip check does not cover an auto-discovered account, so earlier installs get the missing grant here.
+  bind_openai_rbac
   emit_stage_skipped identities_rbac
 else
   if [[ "$_UAMI_EXISTED_BEFORE" -eq 1 && -n "$STAGE_DRIFT_REASON" ]]; then
@@ -3864,78 +3991,8 @@ if [[ -n "$CORE_SUB_WRITE" ]]; then
 fi
 echo "[deploy-console-azure] Least-privilege RBAC separation verified (${UAMI_CONSOLE}=AcrPull-only, ${UAMI_CORE}=AcrPull+Reader+ReadOnlyObservability)"
 
-# 4b. Assign Cognitive Services OpenAI User to discovered Azure OpenAI / AI Services account (if present).
-# When auto-discovered (OAI_EXPLICIT=0), treat missing roleAssignments/write on a cross-RG/shared OpenAI
-# account as non-blocking: bind keyless OpenAI if the role already exists or can be granted, otherwise skip
-# OpenAI auto-binding with a clear remediation note so split-privilege / RG-scoped installations never deadlock.
-try_optional_openai_role_assignment() {
-  local principal_id="$1"
-  local scope="$2"
-  local label="$3"
-  if az role assignment list \
-    --assignee "$principal_id" \
-    --role "Cognitive Services OpenAI User" \
-    --scope "$scope" \
-    --query "[0].id" -o tsv 2>/dev/null | grep -q '/roleAssignments/'; then
-    echo "[deploy-console-azure] RBAC verified: ${label} -> Cognitive Services OpenAI User @ ${scope}"
-    return 0
-  fi
-  local err_out rc
-  set +e
-  err_out="$(az role assignment create \
-    --assignee-object-id "$principal_id" \
-    --assignee-principal-type ServicePrincipal \
-    --role "Cognitive Services OpenAI User" \
-    --scope "$scope" -o none 2>&1)"
-  rc=$?
-  set -e
-  if [[ "$rc" -eq 0 ]] || echo "$err_out" | grep -qi "RoleAssignmentExists"; then
-    echo "[deploy-console-azure] RBAC verified: ${label} -> Cognitive Services OpenAI User @ ${scope}"
-    return 0
-  fi
-  return 1
-}
-
-if [[ -n "$OAI_ID" && -n "$OAI_ENDPOINT" && -n "$OAI_DEPLOYMENT" ]]; then
-  if [[ "$OAI_EXPLICIT" -eq 1 ]]; then
-    ensure_role_assignment_with_readback "$UAMI_CONSOLE_PRINCIPAL" "Cognitive Services OpenAI User" "$OAI_ID" "$UAMI_CONSOLE"
-    ensure_role_assignment_with_readback "$UAMI_CORE_PRINCIPAL" "Cognitive Services OpenAI User" "$OAI_ID" "$UAMI_CORE"
-    echo "[deploy-console-azure] Selected Azure OpenAI account ${OAI_RG}/${OAI_NAME} (${OAI_ENDPOINT}, deployment=${OAI_DEPLOYMENT})"
-  else
-    if try_optional_openai_role_assignment "$UAMI_CONSOLE_PRINCIPAL" "$OAI_ID" "$UAMI_CONSOLE" \
-      && try_optional_openai_role_assignment "$UAMI_CORE_PRINCIPAL" "$OAI_ID" "$UAMI_CORE"; then
-      echo "[deploy-console-azure] Selected Azure OpenAI account ${OAI_RG}/${OAI_NAME} (${OAI_ENDPOINT}, deployment=${OAI_DEPLOYMENT})"
-    else
-      echo "[deploy-console-azure] NOTE: skipped optional auto-discovered Azure OpenAI binding for ${OAI_RG}/${OAI_NAME} (lacks roleAssignments/write on ${OAI_ID}; continuing installation without binding OpenAI). To enable keyless OpenAI later, have an Azure RBAC Admin assign 'Cognitive Services OpenAI User' to ${UAMI_CONSOLE} and ${UAMI_CORE} on ${OAI_ID}." >&2
-      OAI_ENDPOINT=""
-      OAI_DEPLOYMENT=""
-    fi
-  fi
-  if [[ -n "$OAI_ENDPOINT" && "$NETWORK_MODE" != "public" ]]; then
-    OAI_PUB_ACCESS="$(az cognitiveservices account show --ids "$OAI_ID" --query properties.publicNetworkAccess -o tsv 2>/dev/null || echo Enabled)"
-    OAI_DISABLE_LOCAL_AUTH="$(az cognitiveservices account show --ids "$OAI_ID" --query properties.disableLocalAuth -o tsv 2>/dev/null || echo false)"
-    if [[ "${OAI_DISABLE_LOCAL_AUTH,,}" == "true" ]]; then
-      echo "[deploy-console-azure] Azure OpenAI (${OAI_NAME}) enforces disableLocalAuth=true; FDAI runtime uses keyless UAMI token authentication."
-    fi
-    if [[ "${OAI_PUB_ACCESS,,}" == "disabled" ]]; then
-      _oai_dns_rg="$RG"
-      [[ "$PRIVATE_DNS_MODE" == "existing" && -n "$PRIVATE_DNS_RG" ]] && _oai_dns_rg="$PRIVATE_DNS_RG"
-      _oai_zone_ok=0
-      if az network private-dns zone show -g "$_oai_dns_rg" -n "privatelink.openai.azure.com" >/dev/null 2>&1; then
-        _oai_zone_ok=1
-      fi
-      _cog_zone_ok=0
-      if az network private-dns zone show -g "$_oai_dns_rg" -n "privatelink.cognitiveservices.azure.com" >/dev/null 2>&1; then
-        _cog_zone_ok=1
-      fi
-      if [[ "$_oai_zone_ok" -eq 1 || "$_cog_zone_ok" -eq 1 ]]; then
-        echo "[deploy-console-azure] Private-Only Azure OpenAI (${OAI_NAME}, publicNetworkAccess=Disabled) detected; private DNS zone found in RG '${_oai_dns_rg}' (openai=${_oai_zone_ok}, cognitiveservices=${_cog_zone_ok}). Ensure the spoke VNet is linked to that Private DNS Zone and can route to the OpenAI Private Endpoint."
-      else
-        echo "[deploy-console-azure] WARNING: Azure OpenAI account '${OAI_RG}/${OAI_NAME}' has publicNetworkAccess=Disabled, and neither 'privatelink.openai.azure.com' nor 'privatelink.cognitiveservices.azure.com' was found in RG '${_oai_dns_rg}'. Link a Private Endpoint + Private DNS Zone to the spoke VNet for keyless LLM calls to succeed." >&2
-      fi
-    fi
-  fi
-fi
+# 4b. Assign Cognitive Services OpenAI User to the bound Azure OpenAI account (if any).
+bind_openai_rbac
 if [[ "$_UAMI_EXISTED_BEFORE" -eq 1 ]]; then
   emit_stage_repaired identities_rbac
 else
@@ -5852,6 +5909,7 @@ MIG_PRIV_DOCKER_EOF
         echo "FDAI_NETWORK_ACTUALS_JSON=${_act_json}"
         emit_stage_skipped workloads_verify
         echo "[deploy-console-azure] READY (ACA, db=${DATABASE_MODE}, network=${NETWORK_MODE}): https://${CUSTOM_DOMAIN:-$CONSOLE_FQDN} (default=https://${CONSOLE_FQDN}, region=${REGION}, rg=${RG}, entra_app_id=${APP_ID})"
+        print_openai_warnings
         emit_deploy_complete "$(_fdai_console_url_aca)" aca
         exit 0
       fi
@@ -6466,6 +6524,7 @@ AUTH_EOF
     emit_stage_done workloads_verify
   fi
   echo "[deploy-console-azure] READY (ACA, db=${DATABASE_MODE}, network=${NETWORK_MODE}): https://${CUSTOM_DOMAIN:-$CONSOLE_FQDN} (default=https://${CONSOLE_FQDN}, region=${REGION}, rg=${RG}, entra_app_id=${APP_ID})"
+  print_openai_warnings
   emit_deploy_complete "$(_fdai_console_url_aca)" aca
   exit 0
 fi
@@ -7407,4 +7466,5 @@ else
 fi
 echo "[deploy-console-azure] READY (AKS, db=${DATABASE_MODE}, network=${NETWORK_MODE}, service_type=${AKS_SERVICE_TYPE}): cluster=${AKS_CLUSTER} namespace=${K8S_NAMESPACE} region=${REGION}"
 echo "[deploy-console-azure] NOTE: Expose fdai-console-v1 only through an HTTPS Ingress/Gateway with Entra OIDC/Easy Auth before public browser access."
+print_openai_warnings
 emit_deploy_complete "$([[ -n "${CUSTOM_DOMAIN:-}" ]] && printf 'https://%s' "$CUSTOM_DOMAIN")" aks
