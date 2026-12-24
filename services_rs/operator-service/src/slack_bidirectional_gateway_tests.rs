@@ -67,6 +67,22 @@ async fn slack_a1_interaction_denies_unmapped_and_records_mapped_principal() {
     let (st2, body2) = process_slack_interaction_payload(&state, &mapped_payload).await;
     assert_eq!(st2, StatusCode::OK);
     assert_eq!(body2.get("decision").and_then(Value::as_str), Some("approved"));
+
+    // An edition without the approval queue refuses decisions but still accepts alert ack.
+    let lite = state.with_approvals_enabled(false);
+    let (st3, body3) = process_slack_interaction_payload(&lite, &mapped_payload).await;
+    assert_eq!(st3, StatusCode::FORBIDDEN);
+    assert_eq!(
+        body3.get("error").and_then(Value::as_str),
+        Some("stencil_panel_disabled")
+    );
+    let ack_payload = json!({
+        "user": { "id": "U0MAPPED01" },
+        "channel": { "id": "C0C02MQB9J7" },
+        "actions": [{ "action_id": "fdai_alert_ack", "value": "alert-1" }]
+    });
+    let (st4, body4) = process_slack_interaction_payload(&lite, &ack_payload).await;
+    assert_eq!(st4, StatusCode::OK, "{body4}");
 }
 
 #[tokio::test]

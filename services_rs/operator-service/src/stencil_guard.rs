@@ -6,11 +6,81 @@ use fdai_contracts::console_menu_catalog::{
 use fdai_http_runtime::axum::body::Body;
 use fdai_http_runtime::axum::extract::{Request, State};
 use fdai_http_runtime::axum::http::header::{self, HeaderName};
-use fdai_http_runtime::axum::http::StatusCode;
+use fdai_http_runtime::axum::http::{Method, StatusCode};
 use fdai_http_runtime::axum::middleware::Next;
-use fdai_http_runtime::axum::response::Response;
+use fdai_http_runtime::axum::response::{IntoResponse, Response};
 use std::collections::BTreeSet;
 use std::sync::Arc;
+
+/// Exact paths every edition serves although a longer sibling path belongs to a panel.
+const SHARED_PATHS: &[&str] = &[
+    "",
+    "/healthz",
+    "/readyz",
+    "/metrics",
+    "/iam/self",
+    "/ontology/instances",
+    "/ontology/instances/states",
+    "/ontology/instances/stream",
+    "/runtime/settings",
+];
+
+const SHARED_PREFIXES: &[&str] = &[
+    "/internal/integrations/slack",
+    "/licensing",
+    "/audit",
+    "/dashboard",
+    "/incidents",
+    "/alerts",
+    "/resources",
+    "/settings",
+    "/notifications",
+];
+
+/// First matching prefix wins, so a longer prefix precedes the shorter one it overlaps.
+const PANEL_BY_PREFIX: &[(&str, &str)] = &[
+    // Standard SRE / Governed Execution routes
+    ("/approvals", "hil-queue"),
+    ("/hil", "hil-queue"),
+    ("/changes/calendar", "change-calendar"),
+    ("/changes", "change-requests"),
+    ("/change-requests", "change-requests"),
+    ("/change-calendar", "change-calendar"),
+    ("/change-policies", "change-policies"),
+    ("/rca", "rca"),
+    ("/blast-radius", "blast-radius"),
+    ("/promotion-gates", "promotion-gates"),
+    ("/kpi/promotion-gates", "promotion-gates"),
+    ("/workflows", "workflow-builder"),
+    ("/workflow-builder", "workflow-builder"),
+    ("/views/workflow-apps", "workflow-apps"),
+    ("/scheduled-continuations", "workflow-apps"),
+    ("/processes", "processes"),
+    ("/remediation", "processes"),
+    ("/scheduler", "scheduler-runs"),
+    ("/background-tasks", "background-tasks"),
+    ("/handover", "handover"),
+    ("/ontology", "ontology"),
+    ("/iam", "settings-iam"),
+    ("/access-grants", "settings-iam"),
+    // Full Enterprise / Role-specific routes
+    ("/security/subscription-shield", "code-security"),
+    ("/code-security", "code-security"),
+    ("/vulnerability-risk", "vulnerability-risk"),
+    ("/cost", "cost-governance"),
+    ("/finops", "cost-governance"),
+    ("/llm-cost", "llm-cost"),
+    ("/kpi/llm-cost", "llm-cost"),
+    ("/browser-evidence", "browser-evidence"),
+    ("/documents", "documents"),
+    ("/ingestion", "documents"),
+    ("/ocr", "documents"),
+    ("/knowledge", "knowledge"),
+    ("/policy/revisions", "settings-runtime"),
+    ("/gpu", "gpu"),
+    ("/labs", "labs"),
+    ("/chaos", "labs"),
+];
 
 #[derive(Clone, Debug)]
 pub struct OperatorStencilGuard {
@@ -125,113 +195,76 @@ impl OperatorStencilGuard {
     }
 
     /// Maps an Operator API path to its owning Console panel ID when gated by an edition/stencil.
-    /// Normalizes `/api/v1/operator/...`, `/api/v1/...`, `/v1/...`, and `/internal/...` prefixes.
-    /// Returns `None` for always-allowed operational/health/licensing/Lite-core endpoints.
+    /// Normalizes `/api/v1/operator/...`, `/api/v1/...`, `/v1/...`, and `/api/...` prefixes plus
+    /// repeated slashes, matching how the runtime dispatcher resolves the path.
+    /// Returns `None` for operational, licensing, and sign-in endpoints and for sources that
+    /// observation-only (Lite) pages share.
     #[must_use]
     pub fn required_panel_for_path(path: &str) -> Option<&'static str> {
-        let normalized = path.trim_end_matches('/');
-        if normalized.is_empty()
-            || normalized == "/healthz"
-            || normalized == "/readyz"
-            || normalized == "/metrics"
-            || normalized.starts_with("/v1/licensing")
-            || normalized.starts_with("/api/v1/licensing")
-            || normalized.starts_with("/internal/integrations/slack")
-        {
-            return None;
-        }
+        let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+        let normalized = format!("/{}", segments.join("/"));
         if normalized.starts_with("/internal/document-ingestion") {
             return Some("documents");
         }
         let is_operator_api = normalized.starts_with("/api/v1/operator/");
-        let sub = normalized
-            .strip_prefix("/api/v1/operator")
-            .or_else(|| normalized.strip_prefix("/api/v1"))
-            .or_else(|| normalized.strip_prefix("/v1"))
-            .unwrap_or(normalized);
-        if sub.starts_with("/audit")
-            || sub.starts_with("/dashboard")
-            || sub.starts_with("/incidents")
-            || sub.starts_with("/alerts")
-            || sub.starts_with("/resources")
-            || sub.starts_with("/settings")
-            || sub.starts_with("/notifications")
-            || sub.starts_with("/licensing")
-        {
+        let sub = ["/api/v1/operator", "/api/v1", "/v1", "/api"]
+            .iter()
+            .find_map(|prefix| {
+                normalized
+                    .strip_prefix(prefix)
+                    .filter(|rest| rest.is_empty() || rest.starts_with('/'))
+            })
+            .unwrap_or(&normalized);
+        if SHARED_PATHS.contains(&sub) || SHARED_PREFIXES.iter().any(|p| sub.starts_with(p)) {
             return None;
         }
-        // Standard SRE / Governed Execution routes
-        if sub.starts_with("/approvals") || sub.starts_with("/hil") {
-            return Some("hil-queue");
-        }
-        if sub.starts_with("/changes") || sub.starts_with("/change-requests") {
-            return Some("change-requests");
-        }
-        if sub.starts_with("/change-calendar") {
-            return Some("change-calendar");
-        }
-        if sub.starts_with("/change-policies") {
-            return Some("change-policies");
-        }
-        if sub.starts_with("/rca") {
-            return Some("rca");
-        }
-        if sub.starts_with("/blast-radius") {
-            return Some("blast-radius");
-        }
-        if sub.starts_with("/promotion-gates") {
-            return Some("promotion-gates");
-        }
-        if sub.starts_with("/workflows") || sub.starts_with("/workflow-builder") {
-            return Some("workflow-builder");
-        }
-        if sub.starts_with("/processes") || sub.starts_with("/remediation") {
-            return Some("processes");
-        }
-        // Full Enterprise / Role-specific routes (Security Shield, FinOps, Knowledge/Documents, GPU, Labs)
-        if sub.starts_with("/security/subscription-shield")
-            || sub.starts_with("/code-security")
-        {
-            return Some("code-security");
-        }
-        if sub.starts_with("/vulnerability-risk") {
-            return Some("vulnerability-risk");
-        }
-        if sub.starts_with("/cost") || sub.starts_with("/finops") {
-            return Some("cost-governance");
-        }
-        if sub.starts_with("/llm-cost") {
-            return Some("llm-cost");
-        }
-        if sub.starts_with("/documents") || sub.starts_with("/ingestion") {
-            return Some("documents");
-        }
-        if sub.starts_with("/knowledge") {
-            return Some("knowledge");
-        }
-        if sub.starts_with("/gpu") {
-            return Some("gpu");
-        }
-        if sub.starts_with("/labs") || sub.starts_with("/chaos") {
-            return Some("labs-overview");
-        }
-        // Fail-closed for any unmapped `/api/v1/operator/*` endpoints under Lite scope.
-        if is_operator_api {
-            return Some("hil-queue");
-        }
-        None
+        PANEL_BY_PREFIX
+            .iter()
+            .find(|(prefix, _)| sub.starts_with(prefix))
+            .map(|(_, panel)| *panel)
+            // Fail-closed for any unmapped `/api/v1/operator/*` endpoints under Lite scope.
+            .or(is_operator_api.then_some("hil-queue"))
     }
 
     pub fn check_path(&self, path: &str) -> Result<(), &'static str> {
-        if !self.active {
-            return Ok(());
+        self.check(Self::required_panel_for_path(path))
+    }
+
+    /// Method-aware check: several Lite settings pages read `/runtime/settings`, but only the
+    /// runtime settings panel may change it.
+    pub fn check_request(&self, method: &Method, path: &str) -> Result<(), &'static str> {
+        let is_read = matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS);
+        if !is_read && path.trim_matches('/').ends_with("runtime/settings") {
+            return self.check(Some("settings-runtime"));
         }
-        if let Some(panel) = Self::required_panel_for_path(path) {
-            if !self.enabled_panels.contains(panel) {
-                return Err(panel);
-            }
+        self.check_path(path)
+    }
+
+    fn check(&self, required: Option<&'static str>) -> Result<(), &'static str> {
+        match required {
+            Some(panel) if self.active && !self.enabled_panels.contains(panel) => Err(panel),
+            _ => Ok(()),
         }
-        Ok(())
+    }
+
+    /// Returns the fail-closed 403 when this edition excludes the panel that owns the request.
+    #[must_use]
+    pub fn refusal(&self, method: &Method, path: &str) -> Option<Response> {
+        let panel = self.check_request(method, path).err()?;
+        let edition = self.edition.as_deref().unwrap_or("stencil");
+        let body = format!(
+            "{{\"error\":\"stencil_panel_disabled\",\"panel\":\"{panel}\",\"edition\":\"{edition}\"}}"
+        );
+        Some(
+            Response::builder()
+                .status(StatusCode::FORBIDDEN)
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::CACHE_CONTROL, "no-store")
+                .header(HeaderName::from_static("x-content-type-options"), "nosniff")
+                .header(HeaderName::from_static("x-fdai-stencil-enforcement"), "fail-closed")
+                .body(Body::from(body))
+                .unwrap_or_else(|_| StatusCode::FORBIDDEN.into_response()),
+        )
     }
 
     /// Returns `true` iff this Operator instance actively enforces a strictly-Lite
@@ -250,20 +283,8 @@ pub async fn stencil_guard_middleware(
     req: Request,
     next: Next,
 ) -> Response {
-    let path = req.uri().path();
-    if let Err(panel) = guard.check_path(path) {
-        let edition = guard.edition.as_deref().unwrap_or("stencil");
-        let body = format!(
-            "{{\"error\":\"stencil_panel_disabled\",\"panel\":\"{panel}\",\"edition\":\"{edition}\"}}"
-        );
-        return Response::builder()
-            .status(StatusCode::FORBIDDEN)
-            .header(header::CONTENT_TYPE, "application/json")
-            .header(header::CACHE_CONTROL, "no-store")
-            .header(HeaderName::from_static("x-content-type-options"), "nosniff")
-            .header(HeaderName::from_static("x-fdai-stencil-enforcement"), "fail-closed")
-            .body(Body::from(body))
-            .unwrap_or_else(|_| Response::new(Body::empty()));
+    if let Some(refused) = guard.refusal(req.method(), req.uri().path()) {
+        return refused;
     }
     next.run(req).await
 }
@@ -319,6 +340,32 @@ mod tests {
         let unscoped = OperatorStencilGuard::from_env_values(None, None, None);
         assert!(!unscoped.active);
         assert_eq!(unscoped.check_path("/v1/cost/summary"), Ok(()));
+    }
+
+    #[test]
+    fn every_mapped_panel_exists_in_the_menu_catalog() {
+        let known = all_catalog_panel_ids();
+        for (prefix, panel) in PANEL_BY_PREFIX {
+            assert!(known.contains(panel), "{prefix} maps to unknown panel {panel}");
+        }
+        assert!(known.contains(&"settings-runtime"));
+    }
+
+    #[test]
+    fn equivalent_spellings_of_a_path_share_one_decision() {
+        let lite = OperatorStencilGuard::from_env_values(Some("lite-observe-alert"), None, None);
+        for path in ["/hil-queue", "/api/hil-queue", "/api//hil-queue", "//hil-queue/", "/v1/hil-queue"] {
+            assert_eq!(lite.check_path(path), Err("hil-queue"), "{path}");
+        }
+    }
+
+    #[test]
+    fn lite_reads_runtime_settings_but_cannot_change_them() {
+        let lite = OperatorStencilGuard::from_env_values(Some("lite-observe-alert"), None, None);
+        assert_eq!(lite.check_request(&Method::GET, "/runtime/settings"), Ok(()));
+        for path in ["/runtime/settings", "/api/runtime/settings", "/api//runtime/settings/"] {
+            assert_eq!(lite.check_request(&Method::PUT, path), Err("settings-runtime"), "{path}");
+        }
     }
 
     #[test]

@@ -398,9 +398,14 @@ impl UpstreamClient {
         };
         let raw = collected.to_bytes();
         let payload = serde_json::from_slice::<Value>(&raw).ok();
+        // The Operator refuses sources outside the installed edition with 403. Report those as an
+        // absent source: a 401/403 outcome means "sign in again" and disables database fallbacks.
+        let edition_refusal = status == 403
+            && payload.as_ref().and_then(|p| p.get("error")).and_then(Value::as_str)
+                == Some("stencil_panel_disabled");
         UpstreamOutcome {
             reachable: true,
-            status,
+            status: if edition_refusal { 404 } else { status },
             payload,
         }
     }
@@ -447,6 +452,27 @@ mod tests {
         assert!(!is_loopback_base_url("http://localhost.evil.example:8010"));
         assert!(!is_loopback_base_url("http://10.0.0.5:8010"));
         assert!(!is_loopback_base_url("https://operator.fdai.internal"));
+    }
+
+    #[tokio::test]
+    async fn edition_refusal_is_an_absent_source_while_other_403s_stay_auth_errors() {
+        let app = Router::new()
+            .route(
+                "/hil-queue",
+                get(|| async {
+                    (StatusCode::FORBIDDEN, r#"{"error":"stencil_panel_disabled","panel":"hil-queue"}"#)
+                }),
+            )
+            .route("/audit", get(|| async { (StatusCode::FORBIDDEN, r#"{"error":"forbidden"}"#) }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let base = format!("http://{}", listener.local_addr().expect("addr"));
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        let client = UpstreamClient::new(base);
+        assert_eq!(client.get_json("/hil-queue", Some("Bearer t")).await.status, 404);
+        assert_eq!(client.get_json("/audit", Some("Bearer t")).await.status, 403);
+        server.abort();
     }
 
     #[tokio::test]

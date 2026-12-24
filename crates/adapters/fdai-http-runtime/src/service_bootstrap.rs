@@ -15,7 +15,7 @@ use axum::{
 use serde_json::{json, Value};
 
 use crate::{
-    axum_server::{serve_axum_http_with_routes, ServerRuntimeConfig},
+    axum_server::{serve_axum_http_with_routes_and_guard, RouteGuard, ServerRuntimeConfig},
     CompatRouter, OperatorAuthenticator,
 };
 
@@ -84,6 +84,32 @@ pub async fn run_standard_service_main(
     default_port: u16,
     require_auth: bool,
 ) {
+    run_guarded_service_main(
+        desc,
+        health,
+        router,
+        service_routes,
+        default_service_name,
+        default_port,
+        require_auth,
+        None,
+    )
+    .await;
+}
+
+/// [`run_standard_service_main`] with a [`RouteGuard`] applied to the generic dispatcher, for
+/// services that restrict which built-in console routes they serve.
+#[allow(clippy::too_many_arguments)]
+pub async fn run_guarded_service_main(
+    desc: fdai_contracts::ServiceDescriptor,
+    health: Vec<u8>,
+    router: CompatRouter,
+    service_routes: Router,
+    default_service_name: &'static str,
+    default_port: u16,
+    require_auth: bool,
+    route_guard: Option<RouteGuard>,
+) {
     if desc.validate().is_err() {
         std::process::exit(1);
     }
@@ -107,7 +133,9 @@ pub async fn run_standard_service_main(
         require_auth,
         &args,
     );
-    if let Err(err) = serve_axum_http_with_routes(cfg, router, service_routes).await {
+    if let Err(err) =
+        serve_axum_http_with_routes_and_guard(cfg, router, service_routes, route_guard).await
+    {
         eprintln!("axum server error ({}): {err}", desc.service_id);
         std::process::exit(1);
     }

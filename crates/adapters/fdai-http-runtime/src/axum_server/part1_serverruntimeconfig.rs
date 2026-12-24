@@ -289,8 +289,13 @@ pub(super) fn canonical_causal_graph_digest(g: &crate::causal_ontology::CausalGr
     fdai_domain_core::ontology_catalog::canonical_json_digest(&serde_json::Value::Array(edges))
 }
 
+/// Service-supplied check for the generic dispatcher. It runs after the caller is authenticated and
+/// before any handler, receives the method and path, and returns a response to refuse the request.
+pub type RouteGuard = Arc<dyn Fn(&Method, &str) -> Option<Response> + Send + Sync>;
+
 #[derive(Clone)]
 pub(super) struct AppState {
+    pub(super) route_guard: Option<RouteGuard>,
     pub(super) cfg: ServerRuntimeConfig,
     pub(super) compat_router: CompatRouter,
     pub(super) authenticator: OperatorAuthenticator,
@@ -426,6 +431,16 @@ pub fn build_axum_router_with_routes(
     authenticator: OperatorAuthenticator,
     service_routes: Router,
 ) -> Router {
+    build_axum_router_with_routes_and_guard(cfg, compat_router, authenticator, service_routes, None)
+}
+
+pub fn build_axum_router_with_routes_and_guard(
+    cfg: ServerRuntimeConfig,
+    compat_router: CompatRouter,
+    authenticator: OperatorAuthenticator,
+    service_routes: Router,
+    route_guard: Option<RouteGuard>,
+) -> Router {
     let store = RuntimeStateStore::open_from_env();
     let infra = crate::live_infra::LiveInfraHandle::from_env();
     build_axum_router_with_store_infra_and_routes(
@@ -435,6 +450,7 @@ pub fn build_axum_router_with_routes(
         store,
         infra,
         Some(service_routes),
+        route_guard,
     )
 }
 
@@ -452,6 +468,7 @@ pub(super) fn build_axum_router_with_store_and_infra(
         store,
         infra,
         None,
+        None,
     )
 }
 
@@ -462,9 +479,11 @@ pub(super) fn build_axum_router_with_store_infra_and_routes(
     store: RuntimeStateStore,
     infra: crate::live_infra::LiveInfraHandle,
     service_routes: Option<Router>,
+    route_guard: Option<RouteGuard>,
 ) -> Router {
     let cors_layer = build_cors_layer(&cfg.cors_allow_origins);
     let state = AppState {
+        route_guard,
         cfg,
         compat_router,
         authenticator,
@@ -525,7 +544,16 @@ pub async fn serve_axum_http_with_routes(
     compat_router: CompatRouter,
     service_routes: Router,
 ) -> Result<u16, String> {
-    serve_axum_http_inner(cfg, compat_router, Some(service_routes)).await
+    serve_axum_http_with_routes_and_guard(cfg, compat_router, service_routes, None).await
+}
+
+pub async fn serve_axum_http_with_routes_and_guard(
+    cfg: ServerRuntimeConfig,
+    compat_router: CompatRouter,
+    service_routes: Router,
+    route_guard: Option<RouteGuard>,
+) -> Result<u16, String> {
+    serve_axum_http_inner(cfg, compat_router, Some(service_routes), route_guard).await
 }
 
 pub(super) fn build_cors_layer(origins: &[String]) -> CorsLayer {
@@ -580,13 +608,14 @@ pub async fn serve_axum_http(
     cfg: ServerRuntimeConfig,
     compat_router: CompatRouter,
 ) -> Result<u16, String> {
-    serve_axum_http_inner(cfg, compat_router, None).await
+    serve_axum_http_inner(cfg, compat_router, None, None).await
 }
 
 pub(super) async fn serve_axum_http_inner(
     cfg: ServerRuntimeConfig,
     compat_router: CompatRouter,
     service_routes: Option<Router>,
+    route_guard: Option<RouteGuard>,
 ) -> Result<u16, String> {
     cfg.validate()?;
     let authenticator = OperatorAuthenticator::from_env()?;
@@ -623,6 +652,7 @@ pub(super) async fn serve_axum_http_inner(
         store,
         infra,
         service_routes,
+        route_guard,
     );
     axum::serve(
         listener,

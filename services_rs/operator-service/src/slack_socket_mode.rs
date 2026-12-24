@@ -298,6 +298,7 @@ pub fn spawn_slack_socket_mode_worker(state: SlackBidirectionalState) {
                     socket_mode_connected: state.socket_mode_connected.clone(),
                     projection_sink: state.projection_sink.clone(),
                     reload_notify: state.reload_notify.clone(),
+                    approvals_enabled: state.approvals_enabled,
                 }
             } else {
                 state.clone()

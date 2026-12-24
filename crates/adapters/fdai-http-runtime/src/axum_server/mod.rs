@@ -31,7 +31,7 @@ use tower_http::cors::{AllowOrigin, CorsLayer};
 
 mod part1_serverruntimeconfig;
 #[allow(unused_imports)]
-pub use part1_serverruntimeconfig::{ServerRuntimeConfig, build_axum_router, build_axum_router_with_store, build_axum_router_with_routes, serve_axum_http_with_routes, serve_axum_http};
+pub use part1_serverruntimeconfig::{ServerRuntimeConfig, build_axum_router, build_axum_router_with_store, build_axum_router_with_routes, build_axum_router_with_routes_and_guard, serve_axum_http_with_routes, serve_axum_http_with_routes_and_guard, RouteGuard, serve_axum_http};
 #[allow(unused_imports)]
 use part1_serverruntimeconfig::{MAX_INTERVENTION_BODY_BYTES, MAX_CHAT_BODY_BYTES, MAX_QUESTION_FORM_CONCURRENCY, MAX_GENERAL_BODY_BYTES, MAX_CONCURRENT_SSE_STREAMS, DEFAULT_LOOPBACK_ORIGINS, locate_default_spa_dist, canonical_causal_graph_digest, read_process_rss_mb, AppState, SseLeaseGuard, build_axum_router_with_store_and_infra, build_axum_router_with_store_infra_and_routes, build_cors_layer, serve_axum_http_inner, shutdown_signal};
 mod part2_dispatch_axum_request;

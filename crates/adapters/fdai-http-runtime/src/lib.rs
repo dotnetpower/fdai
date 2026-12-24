@@ -35,7 +35,7 @@ pub use fdai_adapter_cloud::{
     KeylessAzureAdapter,
 };
 pub use auth::{AuthError, AuthMode, EntraJwtConfig, LocalAzureCliProfile, OperatorAuthenticator, OperatorPrincipal, OperatorPrincipalKind, OperatorRole, VerifiedHubPrincipal, VerifiedOperatorIdentity, APPROVAL_ROLES, CONTRIBUTOR_ROLES, READER_ROLES};
-pub use axum_server::{build_axum_router, build_axum_router_with_routes, build_axum_router_with_store, format_utc_rfc3339_now, serve_axum_http, serve_axum_http_with_routes, ServerRuntimeConfig};
+pub use axum_server::{build_axum_router, build_axum_router_with_routes, build_axum_router_with_routes_and_guard, build_axum_router_with_store, format_utc_rfc3339_now, serve_axum_http, serve_axum_http_with_routes, serve_axum_http_with_routes_and_guard, RouteGuard, ServerRuntimeConfig};
 pub use hub_security::{check_metrics_bearer, check_trusted_host, constant_time_eq_str, enforce_hub_remote_auth, log_structured_hub_event, resolve_or_generate_correlation_id, HostCheckOutcome, HubPgLedger, HubRemotePolicy, HubStorageMetrics, PgAuditArchiveRow, PgCasOutcome};
 pub use live_infra::LiveInfraHandle;
 pub use local_ocr::{
@@ -43,7 +43,7 @@ pub use local_ocr::{
     probe_local_rust_ocr, probe_local_rust_ocr_cached, run_local_ocr_isolated, LocalOcrConfig,
     LocalOcrLine, LocalOcrReadiness, ENGINE_RUST_TESSERACT, PROVIDER_LOCAL_RUST,
 };
-pub use service_bootstrap::{build_migrated_routes_router, json_no_store, run_standard_service_main};
+pub use service_bootstrap::{build_migrated_routes_router, json_no_store, run_guarded_service_main, run_standard_service_main};
 pub use state_store::{IdempotencyOutcome, LiveStreamEvent, RuntimeStateStore};
 
 /// Shared TLS-capable HTTP/HTTPS connector for internal service-to-service traffic
