@@ -712,25 +712,7 @@ temporarily_allow_acr_public_for_ops() {
 }
 
 validate_entra_client_secret() {
-  local app_id="$1" tenant_id="$2" secret_val="$3"
-  [[ -n "$app_id" && -n "$tenant_id" && -n "$secret_val" ]] || return 1
-  local resp="" err_code="" has_invalid_code=""
-  # Pass form body via stdin so client_secret never appears in curl CLI argv / ps.
-  resp="$(jq -rn --arg cid "$app_id" --arg sec "$secret_val" --arg scp "api://${app_id}/.default" \
-    '"grant_type=client_credentials&client_id=" + ($cid | @uri) + "&client_secret=" + ($sec | @uri) + "&scope=" + ($scp | @uri)' \
-    | curl --proto '=https' --tlsv1.2 -sS -m 15 -X POST \
-      -H "Content-Type: application/x-www-form-urlencoded" \
-      --data-binary @- \
-      "https://login.microsoftonline.com/${tenant_id}/oauth2/v2.0/token" 2>/dev/null || true)"
-  if [[ -z "$resp" ]] || ! jq -e 'type == "object"' <<<"$resp" >/dev/null 2>&1; then
-    return 2
-  fi
-  err_code="$(jq -r '.error // empty' <<<"$resp" 2>/dev/null || true)"
-  has_invalid_code="$(jq -r 'if ((.error_codes // []) | any(. == 7000215 or . == 7000222)) then "yes" else "no" end' <<<"$resp" 2>/dev/null || echo no)"
-  if [[ "$err_code" == "invalid_client" || "$has_invalid_code" == "yes" ]]; then
-    return 1
-  fi
-  return 0
+  fdai_validate_entra_client_secret "$@"
 }
 
 restore_acr_private_if_temporarily_opened() {

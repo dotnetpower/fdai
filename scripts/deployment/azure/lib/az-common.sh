@@ -14,11 +14,13 @@
 #   fdai_install_az_subscription_wrapper <sub>  - scope every ARM `az` call to <sub>
 #   az_retry <az args...>              - retry on 429/5xx/Conflict/AnotherOperationInProgress
 #   az_read <az args...>               - rc 0 found, rc 3 not found, rc 1 read failure
-#   fdai_init_cloud_endpoints          - FDAI_ARM_ENDPOINT / FDAI_PG_DNS_SUFFIX from `az cloud show`
+#   fdai_init_cloud_endpoints          - FDAI_ARM_ENDPOINT / FDAI_PG_DNS_SUFFIX / FDAI_AAD_ENDPOINT / FDAI_GRAPH_ENDPOINT
+#   fdai_validate_entra_client_secret  - OAuth2 validation + warning/newline corruption check (zero argv secrets)
+#   fdai_verify_easy_auth_boundary     - live /healthz, /readyz, unauth API block & Entra login redirect check
 #   fdai_version_ge / fdai_require_tool_versions - minimum tool versions
 #   fdai_require_pg_dump_compatible <server_major> - pg_dump major >= server major
 #   fdai_ledger_migrator_script / fdai_ledger_migrator_cmd [bundle] - apply each migration file
-#                                      once, recorded in public.fdai_schema_migrations
+#                                      once, recorded in public.fdai_schema_migrations, with role/grant verification
 #
 # This file must stay parseable by bash 3.2 up to (and including) the version guard.
 
@@ -211,23 +213,31 @@ az_read() {
 # ---------------------------------------------------------------------------
 FDAI_ARM_ENDPOINT="${FDAI_ARM_ENDPOINT:-}"
 FDAI_PG_DNS_SUFFIX="${FDAI_PG_DNS_SUFFIX:-}"
+FDAI_AAD_ENDPOINT="${FDAI_AAD_ENDPOINT:-}"
+FDAI_GRAPH_ENDPOINT="${FDAI_GRAPH_ENDPOINT:-}"
 FDAI_CLOUD_NAME="${FDAI_CLOUD_NAME:-}"
 
 fdai_init_cloud_endpoints() {
-  if [[ -n "$FDAI_ARM_ENDPOINT" && -n "$FDAI_PG_DNS_SUFFIX" ]]; then
+  if [[ -n "$FDAI_ARM_ENDPOINT" && -n "$FDAI_PG_DNS_SUFFIX" && -n "$FDAI_AAD_ENDPOINT" && -n "$FDAI_GRAPH_ENDPOINT" ]]; then
     return 0
   fi
-  local cj arm pg name
+  local cj arm pg aad graph name
   cj="$(command az cloud show -o json 2>/dev/null || true)"
   if [[ -n "$cj" ]] && jq -e 'type == "object"' <<<"$cj" >/dev/null 2>&1; then
     arm="$(jq -r '.endpoints.resourceManager // empty' <<<"$cj")"
     pg="$(jq -r '.suffixes.postgresqlServerEndpoint // empty' <<<"$cj")"
+    aad="$(jq -r '.endpoints.activeDirectory // empty' <<<"$cj")"
+    graph="$(jq -r '.endpoints.microsoftGraphResourceId // empty' <<<"$cj")"
     name="$(jq -r '.name // empty' <<<"$cj")"
   fi
   arm="${arm:-https://management.azure.com/}"
   pg="${pg:-.postgres.database.azure.com}"
+  aad="${aad:-https://login.microsoftonline.com/}"
+  graph="${graph:-https://graph.microsoft.com/}"
   FDAI_ARM_ENDPOINT="${FDAI_ARM_ENDPOINT:-${arm%/}}"
   FDAI_PG_DNS_SUFFIX="${FDAI_PG_DNS_SUFFIX:-${pg#.}}"
+  FDAI_AAD_ENDPOINT="${FDAI_AAD_ENDPOINT:-${aad%/}}"
+  FDAI_GRAPH_ENDPOINT="${FDAI_GRAPH_ENDPOINT:-${graph%/}}"
   FDAI_CLOUD_NAME="${FDAI_CLOUD_NAME:-${name:-AzureCloud}}"
   if [[ ! "$FDAI_ARM_ENDPOINT" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?$ ]]; then
     echo "ERROR: invalid ARM endpoint '${FDAI_ARM_ENDPOINT}' from 'az cloud show'." >&2
@@ -237,7 +247,127 @@ fdai_init_cloud_endpoints() {
     echo "ERROR: invalid PostgreSQL DNS suffix '${FDAI_PG_DNS_SUFFIX}' from 'az cloud show'." >&2
     exit 2
   fi
-  export FDAI_ARM_ENDPOINT FDAI_PG_DNS_SUFFIX FDAI_CLOUD_NAME
+  if [[ ! "$FDAI_AAD_ENDPOINT" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?$ ]]; then
+    echo "ERROR: invalid Active Directory endpoint '${FDAI_AAD_ENDPOINT}' from 'az cloud show'." >&2
+    exit 2
+  fi
+  if [[ ! "$FDAI_GRAPH_ENDPOINT" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?$ ]]; then
+    echo "ERROR: invalid Microsoft Graph endpoint '${FDAI_GRAPH_ENDPOINT}' from 'az cloud show'." >&2
+    exit 2
+  fi
+  export FDAI_ARM_ENDPOINT FDAI_PG_DNS_SUFFIX FDAI_AAD_ENDPOINT FDAI_GRAPH_ENDPOINT FDAI_CLOUD_NAME
+}
+
+# ---------------------------------------------------------------------------
+# Shared Entra ID / Easy Auth verification helpers (zero argv secrets)
+# ---------------------------------------------------------------------------
+# fdai_validate_entra_client_secret <app_id> <tenant_id> <secret_val>
+# Returns: 0 = valid, 1 = invalid/expired/corrupted (AADSTS7000215/7000222 or warning text), 2 = network error
+fdai_validate_entra_client_secret() {
+  local app_id="$1" tenant_id="$2" secret_val="$3"
+  [[ -n "$app_id" && -n "$tenant_id" && -n "$secret_val" ]] || return 1
+  # Fast-reject secrets contaminated by Azure CLI stderr warnings or newlines (e.g. 2>&1 capture).
+  if [[ "$secret_val" == *$'\n'* || "$secret_val" == *$'\r'* \
+     || "$secret_val" == *"WARNING:"* || "$secret_val" == *"credentials that you must protect"* ]]; then
+    return 1
+  fi
+  local aad_base="${FDAI_AAD_ENDPOINT:-https://login.microsoftonline.com}"
+  aad_base="${aad_base%/}"
+  local resp="" err_code="" has_invalid_code=""
+  # Pass form body via stdin so client_secret never appears in curl CLI argv / ps.
+  resp="$(jq -rn --arg cid "$app_id" --arg sec "$secret_val" --arg scp "api://${app_id}/.default" \
+    '"grant_type=client_credentials&client_id=" + ($cid | @uri) + "&client_secret=" + ($sec | @uri) + "&scope=" + ($scp | @uri)' \
+    | curl --proto '=https' --tlsv1.2 -sS -m 15 -X POST \
+      -H "Content-Type: application/x-www-form-urlencoded" \
+      --data-binary @- \
+      "${aad_base}/${tenant_id}/oauth2/v2.0/token" 2>/dev/null || true)"
+  if [[ -z "$resp" ]] || ! jq -e 'type == "object"' <<<"$resp" >/dev/null 2>&1; then
+    return 2
+  fi
+  err_code="$(jq -r '.error // empty' <<<"$resp" 2>/dev/null || true)"
+  has_invalid_code="$(jq -r 'if ((.error_codes // []) | any(. == 7000215 or . == 7000222)) then "yes" else "no" end' <<<"$resp" 2>/dev/null || echo no)"
+  if [[ "$err_code" == "invalid_client" || "$has_invalid_code" == "yes" ]]; then
+    return 1
+  fi
+  return 0
+}
+
+# fdai_verify_easy_auth_boundary <console_fqdn> [ip_restricted=0] [attempts=12] [interval=5]
+# Verifies /healthz=200, /readyz=200, unauthenticated /api/v1/meta & mutation blocked (401/302, never 200),
+# and unauthenticated root '/' redirects to Entra login (302, 401 Bearer challenge, or Easy Auth JS redirect).
+# Prints diagnostic status summary on success or actionable error on stderr on failure.
+fdai_verify_easy_auth_boundary() {
+  local fqdn="$1"
+  local ip_restricted="${2:-0}"
+  local attempts="${3:-${FDAI_LIVE_PROBE_ATTEMPTS:-12}}"
+  local interval="${4:-${FDAI_LIVE_PROBE_INTERVAL:-5}}"
+  local aad_base="${FDAI_AAD_ENDPOINT:-https://login.microsoftonline.com}"
+  aad_base="${aad_base%/}"
+  local aad_host="${aad_base#https://}"
+  aad_host="${aad_host%%/*}"
+
+  local attempt qh="000" qr="000" health_ok=0
+  for attempt in $(seq 1 "$attempts"); do
+    qh="$(curl --proto '=https' --tlsv1.2 -sS -m 10 -o /dev/null -w '%{http_code}' "https://${fqdn}/healthz" 2>/dev/null || echo 000)"
+    qr="$(curl --proto '=https' --tlsv1.2 -sS -m 10 -o /dev/null -w '%{http_code}' "https://${fqdn}/readyz" 2>/dev/null || echo 000)"
+    if [[ "$qh" == "200" && "$qr" == "200" ]]; then
+      health_ok=1
+      break
+    fi
+    if [[ "$qh" == "403" && "$ip_restricted" == "1" ]]; then
+      echo "ip_restricted_403"
+      return 0
+    fi
+    sleep "$interval"
+  done
+  if [[ "$health_ok" -ne 1 ]]; then
+    echo "ERROR: Console live health check failed (https://${fqdn}: /healthz=${qh}, /readyz=${qr})." >&2
+    return 1
+  fi
+
+  local unauth_meta="000" unauth_mut="000" root_code="000" root_loc="" auth_ok=0
+  local root_hdr="" root_challenge="" root_body=""
+  for attempt in $(seq 1 "$attempts"); do
+    unauth_meta="$(curl --proto '=https' --tlsv1.2 -sS -m 10 -o /dev/null -w '%{http_code}' "https://${fqdn}/api/v1/meta" 2>/dev/null || echo 000)"
+    unauth_mut="$(curl --proto '=https' --tlsv1.2 -sS -m 10 -X POST -H 'Content-Type: application/json' -d '{"alert_key":"inv:probe","action":"ack"}' -o /dev/null -w '%{http_code}' "https://${fqdn}/api/v1/subscription-shield/inbox-alerts/action" 2>/dev/null || echo 000)"
+    root_hdr="$(curl --proto '=https' --tlsv1.2 -sS -m 10 -D - -o /dev/null -H 'Accept: text/html' "https://${fqdn}/" 2>/dev/null || true)"
+    root_code="$(printf '%s' "$root_hdr" | awk 'toupper($1) ~ /^HTTP\// {c=$2} END{print c+0}')"
+    root_loc="$(printf '%s' "$root_hdr" | awk -F': ' 'tolower($1)=="location"{sub(/\r$/,"",$2); print $2; exit}')"
+    if [[ "$root_code" == "401" ]]; then
+      root_challenge="$(printf '%s' "$root_hdr" | awk 'tolower($1)=="www-authenticate:"{print; exit}')"
+      if [[ "$root_challenge" == *"authorization_uri=\"${aad_base}/"* || "$root_challenge" == *'authorization_uri="https://login.microsoftonline.com/'* ]]; then
+        root_code="302"
+        root_loc="${aad_base}/ (401 Bearer challenge)"
+      fi
+    fi
+    if [[ "$root_code" != "302" ]]; then
+      root_body="$(curl --proto '=https' --tlsv1.2 -sS -m 10 \
+        -A 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36' \
+        -H 'Accept: text/html,application/xhtml+xml' "https://${fqdn}/" 2>/dev/null | head -c 4096 || true)"
+      if [[ "$root_body" == *"window.location.replace('${aad_base}/"* || "$root_body" == *"window.location.replace('https://login.microsoftonline.com/"* ]]; then
+        root_code="302"
+        root_loc="${aad_base}/ (Easy Auth fragment-preserving redirect page)"
+      fi
+    fi
+    if [[ "$unauth_meta" == "200" || "$unauth_mut" == "200" ]]; then
+      echo "ERROR: fail-closed Easy Auth boundary violated on https://${fqdn}: unauthenticated request succeeded (meta=${unauth_meta}, mut=${unauth_mut})." >&2
+      return 1
+    fi
+    if [[ ("$unauth_meta" == "302" || "$unauth_meta" == "401") \
+       && ("$unauth_mut" == "302" || "$unauth_mut" == "401") \
+       && "$root_code" == "302" \
+       && ("$root_loc" == *"$aad_host"* || "$root_loc" == *"login.microsoftonline.com"* || "$root_loc" == *"/.auth/login/aad"*) ]]; then
+      auth_ok=1
+      break
+    fi
+    sleep "$interval"
+  done
+  if [[ "$auth_ok" -ne 1 ]]; then
+    echo "ERROR: fail-closed Easy Auth boundary did not converge on https://${fqdn} (meta=${unauth_meta}, mut=${unauth_mut}, root_http=${root_code}, root_location=${root_loc:-none}; expected redirect to ${aad_host})." >&2
+    return 1
+  fi
+  echo "healthz=200, readyz=200, unauth_meta=${unauth_meta}, unauth_mut=${unauth_mut}, root_redirect=302->entra"
+  return 0
 }
 
 # ---------------------------------------------------------------------------
@@ -375,6 +505,33 @@ awk -v d="$W" 'BEGIN { n = 0; out = d "/0.sql"; printf "" > out }
   { print >> out }' "$SQL"
 [ -s "$W/index" ] || { echo "[fdai-pg-migrator] ERROR: no '-- <file>.sql' headers found in '$SQL'." >&2; exit 2; }
 q -f "$W/0.sql"
+# Pre-create FDAI NOLOGIN runtime roles idempotently so fresh clusters never skip
+# conditional `IF EXISTS (SELECT 1 FROM pg_roles ...)` GRANT blocks in earlier files.
+q -c "DO \$fdai_roles\$
+DECLARE
+  r text;
+BEGIN
+  FOREACH r IN ARRAY ARRAY[
+    'fdai_ingestion_api',
+    'fdai_ingestion_worker',
+    'fdai_ingestion_cohost',
+    'fdai_core',
+    'fdai_operational_evidence_verifier',
+    'fdai_operational_evidence_reader',
+    'fdai_code_security_worker',
+    'fdai_executor',
+    'fdai_operator'
+  ] LOOP
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
+      BEGIN
+        EXECUTE format('CREATE ROLE %I NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS', r);
+      EXCEPTION WHEN insufficient_privilege THEN
+        RAISE WARNING 'insufficient_privilege creating role %', r;
+      END;
+    END IF;
+  END LOOP;
+END
+\$fdai_roles\$;"
 q -c "CREATE TABLE IF NOT EXISTS public.fdai_schema_migrations (name text PRIMARY KEY, sha256 text NOT NULL, mode text NOT NULL DEFAULT 'applied', applied_at timestamptz NOT NULL DEFAULT now());"
 LEDGER_N="$(q -tAc "SELECT count(*) FROM public.fdai_schema_migrations;")"
 PRE_TABLES="$(q -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name <> 'fdai_schema_migrations';")"
@@ -443,8 +600,28 @@ while read -r n name; do
   fi
   APPLIED=$((APPLIED + 1))
 done < "$W/index"
+# Verify every bundle file is recorded in the ledger and core runtime roles have schema USAGE.
+INDEX_COUNT="$(wc -l < "$W/index" | tr -d ' ')"
+RECORDED_COUNT="$(q -tAc "SELECT count(*) FROM public.fdai_schema_migrations;")"
+if [ "${RECORDED_COUNT:-0}" -lt "${INDEX_COUNT:-1}" ]; then
+  echo "[fdai-pg-migrator] ERROR: ledger count (${RECORDED_COUNT:-0}) is less than bundle files (${INDEX_COUNT:-0})." >&2
+  exit 3
+fi
+q -c "DO \$fdai_grants\$
+DECLARE
+  r text;
+BEGIN
+  FOREACH r IN ARRAY ARRAY['fdai_core', 'fdai_operator', 'fdai_executor'] LOOP
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
+      IF NOT has_schema_privilege(r, 'public', 'USAGE') THEN
+        EXECUTE format('GRANT USAGE ON SCHEMA public TO %I', r);
+      END IF;
+    END IF;
+  END LOOP;
+END
+\$fdai_grants\$;"
 TABLE_COUNT="$(q -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public';")"
-echo "[fdai-pg-migrator] applied=${APPLIED} already_recorded=${SKIPPED} public_tables=${TABLE_COUNT}"
+echo "[fdai-pg-migrator] applied=${APPLIED} already_recorded=${SKIPPED} public_tables=${TABLE_COUNT} ledger_total=${RECORDED_COUNT}"
 echo "$TABLE_COUNT" | grep -Eq '^[1-9][0-9]*$'
 FDAI_LEDGER_MIGRATOR_EOF
 }

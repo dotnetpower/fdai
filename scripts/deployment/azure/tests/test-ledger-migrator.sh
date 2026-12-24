@@ -93,9 +93,12 @@ schema() { pg "$1" pg_dump -s --no-owner | grep -vE '^(--|\\restrict|\\unrestric
 mkdb fresh
 out="$(run fresh /w/full.sql)" || fail "fresh install failed: ${out}"
 grep -q "applied=${expected} already_recorded=0" <<<"$out" || fail "fresh install did not apply every file: ${out}"
+grep -q "ledger_total=${expected}" <<<"$out" || fail "fresh install did not verify ledger_total=${expected}: ${out}"
+[[ "$(pg fresh psql -tAc "SELECT has_schema_privilege('fdai_core', 'public', 'USAGE') AND has_schema_privilege('fdai_operator', 'public', 'USAGE') AND has_schema_privilege('fdai_executor', 'public', 'USAGE');")" == "t" ]] \
+  || fail "core runtime roles missing USAGE on schema public after fresh install"
 out="$(run fresh /w/full.sql)" || fail "re-run failed: ${out}"
 grep -q "applied=0 already_recorded=${expected}" <<<"$out" || fail "re-run re-applied files: ${out}"
-echo "PASS fresh install + idempotent re-run"
+echo "PASS fresh install + runtime role grants + idempotent re-run"
 
 last="$(grep -nE '^-- [A-Za-z0-9_./-]+\.sql$' "$WORK/full.sql" | tail -1 | cut -d: -f1)"
 head -n "$((last - 1))" "$WORK/full.sql" > "$WORK/older.sql"
@@ -108,12 +111,10 @@ grep -q "applied=1 already_recorded=$((expected - 1)) " <<<"$out" || fail "legac
 newest="$(grep -E '^-- [A-Za-z0-9_./-]+\.sql$' "$WORK/full.sql" | tail -1 | cut -c4-)"
 [[ "$(pg legacy psql -tAc "SELECT mode FROM fdai_schema_migrations WHERE name = '${newest}'")" == "applied" ]] \
   || fail "the file missing from the legacy database was not applied"
-# Roles are cluster-wide and some migrations GRANT only to roles that already exist, so compare
-# against a second fresh install made after the roles exist (as they do for any legacy cluster).
-mkdb fresh2
-out="$(run fresh2 /w/full.sql)" || fail "second fresh install failed: ${out}"
-diff <(schema fresh2) <(schema legacy) >"$WORK/schema.diff" || fail "adopted schema differs from a fresh install: $(head -20 "$WORK/schema.diff")"
-echo "PASS legacy adoption (schema identical to fresh install)"
+# Role pre-creation ensures even the first fresh install on a brand-new cluster has identical
+# schema & GRANTs to an adopted legacy database.
+diff <(schema fresh) <(schema legacy) >"$WORK/schema.diff" || fail "adopted schema differs from brand-new fresh install: $(head -20 "$WORK/schema.diff")"
+echo "PASS legacy adoption (schema & grants identical to brand-new fresh install)"
 
 mkdb legacyfull
 pg legacyfull psql -q -v ON_ERROR_STOP=1 -f /w/full.sql >/dev/null 2>&1 || fail "legacy full-bundle replay of the full bundle failed"
