@@ -5447,6 +5447,10 @@ if [[ "$RUNTIME" == "aca" ]]; then
     if [[ "$PREBUILT_MIGRATOR_AVAILABLE" == "1" ]]; then
       echo "[deploy-console-azure] Reusing prebuilt ACA PostgreSQL migrator image ${ACR_LOGIN}/fdai-pg-migrator:${IMAGE_TAG} (zero local Docker required)..."
     else
+      if ! command -v docker >/dev/null 2>&1; then
+        echo "ERROR: Prebuilt migrator image 'fdai-pg-migrator:${IMAGE_TAG}' was not available in '${SOURCE_REGISTRY:-$ACR_NAME}' and local 'docker' is not installed. Select a Release Hub version with published prebuilt migrator images." >&2
+        exit 1
+      fi
       MIG_WORK="$(mktemp -d /tmp/fdai-pg-migrator-XXXXXX)"
       TEMP_FILES+=("$MIG_WORK")
       build_migration_sql > "$MIG_WORK/migrations.sql"

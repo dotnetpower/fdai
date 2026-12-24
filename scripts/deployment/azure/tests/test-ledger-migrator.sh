@@ -100,6 +100,30 @@ out="$(run fresh /w/full.sql)" || fail "re-run failed: ${out}"
 grep -q "applied=0 already_recorded=${expected}" <<<"$out" || fail "re-run re-applied files: ${out}"
 echo "PASS fresh install + runtime role grants + idempotent re-run"
 
+# Legacy prebuilt migrator images (e.g. 0.5.12..0.5.20) placed services/0104 before services/0107.
+# Verify the runtime ledger migrator reorders 0107 before 0104 so fresh installs succeed identically.
+awk '
+  /^-- [A-Za-z0-9_.\/-]+\.sql$/ {
+    if (cur == "107") { s107 = buf }
+    else if (cur == "104") { s104 = buf; printf "%s", s104; printf "%s", s107; s104 = ""; s107 = "" }
+    else if (buf != "") { printf "%s", buf }
+    buf = $0 "\n"
+    if ($0 == "-- services/0107_branches__document-ingestion-api__versions__20260905_sharepoint_delta_state.sql") cur = "107"
+    else if ($0 == "-- services/0104_branches__document-ingestion-api__versions__20260905_native_sharepoint_connector_state.sql") cur = "104"
+    else cur = ""
+    next
+  }
+  { buf = buf $0 "\n" }
+  END { if (buf != "") printf "%s", buf }
+' "$WORK/full.sql" > "$WORK/legacy-order.sql"
+chmod 0644 "$WORK/legacy-order.sql"
+mkdb legacyorder
+out="$(run legacyorder /w/legacy-order.sql)" || fail "legacy-ordered (0104 before 0107) fresh install failed: ${out}"
+grep -q "normalized legacy bundle order (services/0107 before services/0104)" <<<"$out" || fail "legacy bundle order normalization was not triggered: ${out}"
+grep -q "applied=${expected} already_recorded=0" <<<"$out" || fail "legacy-ordered fresh install did not apply all files: ${out}"
+diff <(schema fresh) <(schema legacyorder) >"$WORK/legacyorder.diff" || fail "normalized legacy-order schema differs from fresh install: $(head -20 "$WORK/legacyorder.diff")"
+echo "PASS legacy-ordered bundle (0104 before 0107, e.g. 0.5.20) healed on fresh install"
+
 last="$(grep -nE '^-- [A-Za-z0-9_./-]+\.sql$' "$WORK/full.sql" | tail -1 | cut -d: -f1)"
 head -n "$((last - 1))" "$WORK/full.sql" > "$WORK/older.sql"
 chmod 0644 "$WORK/older.sql"

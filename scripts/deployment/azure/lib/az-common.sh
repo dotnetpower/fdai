@@ -504,6 +504,40 @@ awk -v d="$W" 'BEGIN { n = 0; out = d "/0.sql"; printf "" > out }
   /^-- [A-Za-z0-9_.\/-]+\.sql$/ { n++; out = d "/" n ".sql"; printf "" > out; print n, substr($0, 4) >> (d "/index"); next }
   { print >> out }' "$SQL"
 [ -s "$W/index" ] || { echo "[fdai-pg-migrator] ERROR: no '-- <file>.sql' headers found in '$SQL'." >&2; exit 2; }
+# Heal prebuilt older migrator bundles (e.g. 0.5.12..0.5.20) where services/0104 altered
+# document_connector_item before services/0107 created it, keeping 1..N numbering monotonic.
+if awk '
+  BEGIN { i104 = 0; i107 = 0 }
+  $2 == "services/0104_branches__document-ingestion-api__versions__20260905_native_sharepoint_connector_state.sql" { i104 = NR }
+  $2 == "services/0107_branches__document-ingestion-api__versions__20260905_sharepoint_delta_state.sql" { i107 = NR }
+  END { exit !(i104 > 0 && i107 > i104) }
+' "$W/index"; then
+  mkdir -p "$W/ord"
+  awk '
+    BEGIN { i104 = 0; i107 = 0; tot = 0 }
+    { tot++; num[tot] = $1; name[tot] = $2
+      if ($2 == "services/0104_branches__document-ingestion-api__versions__20260905_native_sharepoint_connector_state.sql") i104 = tot
+      if ($2 == "services/0107_branches__document-ingestion-api__versions__20260905_sharepoint_delta_state.sql") i107 = tot
+    }
+    END {
+      k = 0
+      for (i = 1; i <= tot; i++) {
+        if (i == i107) continue
+        if (i == i104) { k++; print k, num[i107], name[i107] }
+        k++; print k, num[i], name[i]
+      }
+    }
+  ' "$W/index" > "$W/remap"
+  : > "$W/index"
+  while read -r new_n old_n name; do
+    mv "$W/$old_n.sql" "$W/ord/$new_n.sql"
+    printf '%s %s\n' "$new_n" "$name" >> "$W/index"
+  done < "$W/remap"
+  mv "$W/ord/"*.sql "$W/"
+  rmdir "$W/ord"
+  rm -f "$W/remap"
+  echo "[fdai-pg-migrator] NOTE: normalized legacy bundle order (services/0107 before services/0104)."
+fi
 q -f "$W/0.sql"
 # Pre-create FDAI NOLOGIN runtime roles idempotently so fresh clusters never skip
 # conditional `IF EXISTS (SELECT 1 FROM pg_roles ...)` GRANT blocks in earlier files.
