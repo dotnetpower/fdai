@@ -1,6 +1,7 @@
 //! Submodule `catalog_documents` split from `repos::governance` for SRP compliance.
 
 #[allow(unused_imports)]
+use super::rules_evaluation::resolve_shield_outcomes;
 use super::*;
 
 pub(super) struct RuleEnrichCacheEntry {
@@ -674,13 +675,7 @@ pub async fn fetch_subscription_shield_rules_fast(
         })
         .collect();
 
-    let fallback_outcomes;
-    let shield_outcomes = if let Some(m) = injected_shield_outcomes {
-        m
-    } else {
-        fallback_outcomes = load_subscription_shield_live_outcomes(db).await;
-        &fallback_outcomes
-    };
+    let shield_outcomes = resolve_shield_outcomes(db, injected_shield_outcomes).await;
 
     let filtered_total = matched.len() as u64;
     let rules: Vec<Value> = matched
@@ -1056,7 +1051,7 @@ pub(super) async fn load_governance_ontology_index(db: &DbHandle) -> Arc<Governa
                  'object-storage','secret-store','postgresql-server','kubernetes-cluster','kubernetes-node-pool',\
                  'container-registry','compute.vm','compute.function','compute.container-app',\
                  'network.nsg','network.vnet','network.load-balancer','network.public-ip',\
-                 'disk','log-workspace','action-group','managed-identity'\
+                 'disk','log-workspace','action-group','managed-identity','llm-endpoint'\
                ) THEN COALESCE(properties->'properties', '{}'::jsonb)::text ELSE '' END \
                FROM ontology_resource \
                WHERE object_type = 'Resource' \
@@ -1430,7 +1425,11 @@ pub(super) fn build_observation_evidence_json(
                     }
                     total_matched += 1;
                     if matched.len() < max_items {
-                        let (verdict, reason_ko) = if evaluated && violated_count == 0 {
+                        let (verdict, reason_ko) = if evaluated
+                            && violated_count == 0
+                            && abstained_count == 0
+                            && compliant_count > 0
+                        {
                             ("compliant", "인벤토리 실측 확인 · 기준 준수")
                         } else if evaluated {
                             ("observed", "에이전트 관측 범위 내 리소스")

@@ -709,5 +709,10 @@ fn locked_constitutional_floor_protects_ap25_ap30_and_rule_outcomes_track_ap27_t
             Some(1),
             "expected violated=1 for {sig} in rule-outcomes payload"
         );
+        // The nine other resources were never judged against this rule.
+        assert_eq!(
+            payload.pointer(&format!("/outcomes_by_signature/{sig}/compliant")).and_then(Value::as_u64),
+            Some(0),
+        );
     }
 }

@@ -1,6 +1,9 @@
 //! Submodule `rules_evaluation` split from `repos::governance` for SRP compliance.
 
 #[allow(unused_imports)]
+use super::shield_live_evaluator::{
+    load_inventory_shield_outcomes, not_evaluated_reason_ko, overlay_shield_outcomes, ShieldOutcomes,
+};
 use super::*;
 
 pub(super) static SUB_SHIELD_RULES_CACHE: OnceLock<Vec<SubscriptionShieldOperationalRule>> =
@@ -131,6 +134,8 @@ pub struct SubscriptionShieldLiveRuleOutcome {
     pub observed_at_ms: i64,
 }
 
+/// Reads the outcomes the operator service reported. A signature it did not report stays absent:
+/// having looked at the subscription does not mean every rule was judged.
 #[must_use]
 pub fn parse_operator_shield_outcomes(
     payload: &Value,
@@ -146,38 +151,11 @@ pub fn parse_operator_shield_outcomes(
         .get("evaluated")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let global_total = payload
-        .get("total_evaluated_resources")
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
-    let global_abstained = u64::from(
-        payload
-            .get("stale_evidence_abstained")
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
-    );
     let global_obs = payload
         .get("observed_at_ms")
         .and_then(Value::as_i64)
         .unwrap_or(0)
         .max(0);
-
-    if global_evaluated {
-        for r in load_subscription_security_operational_rules() {
-            out.insert(
-                r.signature_id.clone(),
-                SubscriptionShieldLiveRuleOutcome {
-                    evaluated: true,
-                    violated: 0,
-                    compliant: global_total,
-                    abstained: global_abstained,
-                    total_evaluated: global_total,
-                    sample_violated_resources: Vec::new(),
-                    observed_at_ms: global_obs,
-                },
-            );
-        }
-    }
 
     for (sig_id, val) in map {
         let evaluated = val
@@ -251,26 +229,49 @@ pub async fn load_subscription_shield_live_outcomes(
             }
         }
     }
-    let Ok(qr) = db
-        .query_single_readonly(
+    let (reported, mut outcomes) = tokio::join!(
+        db.query_single_readonly(
             "SELECT value::text FROM state_kv WHERE key = 'operator-state:security:subscription-shield:rule-outcomes' LIMIT 1",
-        )
-        .await
-    else {
-        return std::collections::HashMap::new();
-    };
-    let parsed = qr
-        .rows
-        .first()
-        .map(|row| cell_str(row, 0))
+        ),
+        load_inventory_shield_outcomes(db),
+    );
+    let reported = reported
+        .ok()
+        .and_then(|qr| qr.rows.first().map(|row| cell_str(row, 0)))
         .filter(|s| !s.is_empty())
         .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
         .map(|val| parse_operator_shield_outcomes(&val))
         .unwrap_or_default();
-    if let Ok(mut w) = cache.write() {
-        *w = Some((scope_key, Instant::now(), parsed.clone()));
+    overlay_shield_outcomes(&mut outcomes, &reported);
+    if outcomes.is_empty() {
+        return outcomes;
     }
-    parsed
+    if let Ok(mut w) = cache.write() {
+        *w = Some((scope_key, Instant::now(), outcomes.clone()));
+    }
+    outcomes
+}
+
+/// The outcomes of the live inventory with the ones the operator service reported on top.
+pub(super) async fn resolve_shield_outcomes(
+    db: &DbHandle,
+    reported: Option<&ShieldOutcomes>,
+) -> ShieldOutcomes {
+    let mut outcomes = load_subscription_shield_live_outcomes(db).await;
+    if let Some(reported) = reported {
+        overlay_shield_outcomes(&mut outcomes, reported);
+    }
+    outcomes
+}
+
+/// Why a catalog rule has no outcome. An `expression` rule names an Azure Policy definition that
+/// only Azure evaluates, so waiting for the next cycle will not change it.
+pub(super) fn catalog_rule_not_evaluated_reason_ko(check_logic_kind: &str) -> &'static str {
+    if check_logic_kind.eq_ignore_ascii_case("expression") {
+        "FDAI에 이 조건을 직접 판정하는 평가기가 없습니다. Azure Policy에 할당해야 준수 여부를 확인할 수 있습니다."
+    } else {
+        "최근 평가에서 이 규칙의 결과가 나오지 않았습니다. 대상 리소스가 없거나 평가가 실행되지 않았습니다."
+    }
 }
 
 pub(super) fn render_subscription_shield_rule_json(
@@ -322,7 +323,8 @@ pub(super) fn render_subscription_shield_rule_json(
                 "compliant": 0,
                 "abstained": 0,
                 "total_evaluated": 0,
-                "sample_violated_resources": []
+                "sample_violated_resources": [],
+                "not_evaluated_reason_ko": not_evaluated_reason_ko(&r.signature_id)
             }),
             Value::Null,
         ),
@@ -520,13 +522,7 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
         .collect();
     let sub_shield_matched_cnt = sub_shield_matched.len() as u64;
 
-    let fallback_outcomes;
-    let shield_outcomes = if let Some(m) = injected_shield_outcomes {
-        m
-    } else {
-        fallback_outcomes = load_subscription_shield_live_outcomes(db).await;
-        &fallback_outcomes
-    };
+    let shield_outcomes = resolve_shield_outcomes(db, injected_shield_outcomes).await;
 
     let Ok(snap) = snap_res else {
         // If PostgreSQL is offline, still allow inspecting subscription-security catalog rules
@@ -898,7 +894,8 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
                 "compliant": 0,
                 "abstained": 0,
                 "total_evaluated": 0,
-                "sample_violated_resources": []
+                "sample_violated_resources": [],
+                "not_evaluated_reason_ko": catalog_rule_not_evaluated_reason_ko(check_logic_kind)
             }),
         };
 
@@ -1105,17 +1102,10 @@ pub async fn fetch_rule_detail_with_outcomes(
     >,
 ) -> Value {
     if let Some(shield_rule) = find_subscription_shield_rule(rule_id) {
-        let fallback_outcomes;
-        let (shield_outcomes, onto_index) = if let Some(m) = injected_shield_outcomes {
-            (m, load_governance_ontology_index(db).await)
-        } else {
-            let (so, oi) = tokio::join!(
-                load_subscription_shield_live_outcomes(db),
-                load_governance_ontology_index(db),
-            );
-            fallback_outcomes = so;
-            (&fallback_outcomes, oi)
-        };
+        let (shield_outcomes, onto_index) = tokio::join!(
+            resolve_shield_outcomes(db, injected_shield_outcomes),
+            load_governance_ontology_index(db),
+        );
         let so_opt = shield_outcomes.get(&shield_rule.signature_id);
         let mut rule_val = render_subscription_shield_rule_json(shield_rule, false, so_opt);
         let hints = vec![shield_rule.resource_type.clone()];

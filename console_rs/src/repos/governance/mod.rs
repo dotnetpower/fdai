@@ -55,6 +55,7 @@ pub use ontology_instances_states::fetch_ontology_instances_states;
 mod catalog_documents;
 mod framework_live_evaluator;
 mod finding_facts;
+mod shield_live_evaluator;
 mod framework_property_check;
 pub use finding_facts::{apply_observe_only_modes, observe_only_activation_filter};
 #[allow(unused_imports)]
