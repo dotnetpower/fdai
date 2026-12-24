@@ -398,7 +398,7 @@ recorder MUST do the same (an upsert keyed on `record_id`). `send` also rejects 
 comparable with every other timezone-aware timestamp this service records.
 
 Focused coverage in
-[`test_channel_foundation.py`](../../../_archive/python/services/core-control-plane/tests/notifications/test_channel_foundation.py)
+[`test_channel_foundation.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/notifications/test_channel_foundation.py)
 proves: an unavailable provider still reaches a deterministic fallback with exactly one audit
 entry; a shadowed provider satisfies dispatch without any network call; a rejected presentation
 falls back deterministically instead of sending partial content; a repeated fan-out `dispatch()`

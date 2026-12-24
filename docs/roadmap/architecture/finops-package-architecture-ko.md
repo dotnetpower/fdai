@@ -1,7 +1,7 @@
 ---
 title: 온톨로지 기반 FinOps 패키지 아키텍처
 translation_of: finops-package-architecture.md
-translation_source_sha: 54cc68b08b7031b3d05be04ad270ee1dd1d12456
+translation_source_sha: 45ef2dbf5d259c5e76c8a3faa78e07a20bf39d59
 translation_revised: 2026-11-30
 ---
 
@@ -174,7 +174,7 @@ exact release, 프로필 버전, principal, 목적 및 기준 시점에 고정�
 검증되지 않은 링크는 자율성만 낮출 수 있습니다. 그래프는 조정 저장소, 정책 엔진, 승인 기록
 또는 실행 표면이 되지 않습니다.
 
-검토된 온톨로지 release가 바뀌면 [release 참조 생성기](../../../_archive/python/scripts/catalog/refresh-release-derived-pins.py)를
+검토된 온톨로지 release가 바뀌면 [release 참조 생성기](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/catalog/refresh-release-derived-pins.py)를
 [기본 검사와 검토 자격에 따른 쓰기 절차](../rules-and-detection/rule-semantic-retrieval-ko.md#소스-전용-release-갱신)에 따라 사용합니다.
 검토된 선언 집합은 보존하면서 semantic profile의 모든 선언을 정확한 active 참조에 다시
 결속합니다. 정확한 release와 정본 프로필 다이제스트, 패키지에 포함된 프로필 바이트의

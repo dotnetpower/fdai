@@ -14,9 +14,9 @@ Schemas stay with their owning contract when another package or catalog surface 
 format. Examples include:
 
 - Rule contracts under
-	[`shared/contracts/rule/`](../../services/core-control-plane/src/fdai/shared/contracts/rule/).
+	[`shared/contracts/rule/`](https://github.com/dotnetpower/fdai/tree/92f450e5a9aa276093335c798f5a5079013e84ec/services/core-control-plane/src/fdai/shared/contracts/rule).
 - Ontology ObjectType, LinkType, and ActionType contracts under
-	[`shared/contracts/ontology/`](../../services/core-control-plane/src/fdai/shared/contracts/ontology/).
+	[`shared/contracts/ontology/`](https://github.com/dotnetpower/fdai/tree/92f450e5a9aa276093335c798f5a5079013e84ec/services/core-control-plane/src/fdai/shared/contracts/ontology).
 - Probe manifests under [`../probes/probe.schema.json`](../probes/probe.schema.json).
 - Chaos scenarios under [`../chaos-scenarios/schema/`](../chaos-scenarios/schema/).
 - Prompt scenarios and tools under their respective [`../prompts/`](../prompts/) subdirectories.

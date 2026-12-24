@@ -372,7 +372,7 @@ are unchanged.
 
 ## Run the runtime shadow campaign
 
-[typed_selection_runtime_campaign.py](../../_archive/python/scripts/evaluation/typed_selection_runtime_campaign.py)
+[typed_selection_runtime_campaign.py](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/evaluation/typed_selection_runtime_campaign.py)
 judges the pre-registered protocols `typed-selection-runtime-latency.v1` and
 `typed-selection-runtime-window.v1` on the exact runtime shadow path. The
 [ontology query coverage design](../roadmap/interfaces/ontology-query-coverage-implementation-plan.md#runtime-typed-instance-selection)

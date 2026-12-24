@@ -94,7 +94,7 @@ use `example-*` prefixes, per
 
 - [index.html](index.html) - shell (canvas + overlay + HUD).
 - [app.js](app.js) - state machine, layout, WebGL2 renderer, 2D overlay, interactions.
-- [server.py](../../_archive/python/mocks/ui-cells/server.py) - stdlib-only HTTP + SSE simulator.
+- [server.py](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/mocks/ui-cells/server.py) - stdlib-only HTTP + SSE simulator.
 - [data/](data/) - skeleton, palettes, discovery stream.
 
 ## Vendoring

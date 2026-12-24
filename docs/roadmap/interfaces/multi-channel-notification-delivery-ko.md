@@ -1,7 +1,7 @@
 ---
 title: 다중 채널 알림 전달
 translation_of: multi-channel-notification-delivery.md
-translation_source_sha: 995ba61597be90a9524f4db28380823e02f24442
+translation_source_sha: e75601bd789ac9fcff69aaf0773d495f3f231ecd
 translation_revised: 2026-12-19
 ---
 # 다중 채널 알림 전달
@@ -394,7 +394,7 @@ renderer가 생성 이후 경계 artifact를 변경할 수 없습니다.
 결과를 기록 전에 `ValueError`로 거부하므로, `recorded_at`은 이 서비스가 기록하는 다른 모든
 timezone-aware timestamp와 항상 비교 가능한 상태를 유지합니다.
 
-[`test_channel_foundation.py`](../../../_archive/python/services/core-control-plane/tests/notifications/test_channel_foundation.py)의
+[`test_channel_foundation.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/notifications/test_channel_foundation.py)의
 집중 테스트는 다음을 증명합니다: 사용할 수 없는 provider도 여전히 정확히 하나의 감사 항목과 함께
 결정론적 fallback에 도달함, shadow 상태의 provider가 네트워크 호출 없이 dispatch를 충족함, 거부된
 presentation이 부분 콘텐츠를 전송하는 대신 결정론적으로 fallback함, 동일한 `audit_id`에 대한

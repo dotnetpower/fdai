@@ -1,7 +1,7 @@
 ---
 title: 운영 배포 강화
 translation_of: production-deployment-hardening.md
-translation_source_sha: a907ffba3f61eb365b226cb746f581af81ba6df0
+translation_source_sha: 01f10c3007ddb43a7205b91159732bc24ddc4883
 translation_revised: 2026-10-30
 ---
 # 운영 배포 강화
@@ -144,7 +144,11 @@ ACA CI 실행기 루트는 `infra/ci-runner-aca/.terraform.lock.hcl`을 커밋�
 작업은 인프라 또는 해당 CI 제어가 변경될 때만 이어서 Trivy와 Checkov를 실행합니다. 스캐너는 리포지토리
 전체 finding baseline을 사용하지 않습니다. 의도적 예외는 정확한 리소스 옆에서 운영 gate,
 구현된 제어, provider 제한 또는 관리형 서비스 제약을 설명합니다.
-[`infra-drift.yml`](../../../.github/workflows/infra-drift.yml)은 실행기에서 이전 방식, 독립 서비스
+
+> **상태:** `infra-drift.yml`과 `infra-drift-reconcile.yml`은 2026-12-08에 제거되어 지금은 예약된
+> drift 검사가 실행되지 않습니다. 다음 내용은 이전 workflow에 대한 설명입니다.
+
+[`infra-drift.yml`](https://github.com/dotnetpower/fdai/blob/2799a7cb7dbc4146ba5ed5d7ebc3d1eb2290adeb/.github/workflows/infra-drift.yml)은 실행기에서 이전 방식, 독립 서비스
 다섯 개 및 bootstrap 상태 루트에 대해 scheduled `plan -detailed-exitcode`를 실행합니다. 루트가
 없거나 읽을 수 없거나 변경되면 실패 시 차단하므로 green은 일곱 루트를 모두 다룹니다.
 Operator Service 계획은 배포와 마찬가지로 저장된 플랫폼 상태에서 읽은 플랫폼 소유 Cost 가명 키를
@@ -158,7 +162,7 @@ Operator Service 계획은 배포와 마찬가지로 저장된 플랫폼 상태�
 이유와 함께 근거를 실패로 처리합니다. Cost Governance 관측 내보내기도 같은 창을 열고, 두 작업은 하나의
 동시성 그룹을 공유하므로 어느 쪽도 다른 쪽이 사용하는 중에 서버를 중지하지 않습니다.
 검토된 외부 변경을 수용할 때는 별도의
-[`infra-drift-reconcile.yml`](../../../.github/workflows/infra-drift-reconcile.yml) workflow를
+[`infra-drift-reconcile.yml`](https://github.com/dotnetpower/fdai/blob/2799a7cb7dbc4146ba5ed5d7ebc3d1eb2290adeb/.github/workflows/infra-drift-reconcile.yml) workflow를
 사용합니다. 미리 보기 실행은 모든 루트의 refresh-only 계획을 다시 계산하고, 변경된 주소, 속성 경로,
 이동, 출력을 값 해시로 묶는 digest 하나를 게시합니다. 값은 로그에 나타나지 않습니다. 보호된
 `drift-reconcile` 환경의 적용 실행은 같은 계획을 다시 계산해 검토된 digest를 재현할 때만 저장된

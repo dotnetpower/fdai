@@ -635,7 +635,7 @@ Scheduler Runs, Automation Blueprints, Scheduled Continuations,
 enable, submit, retry, cancel, cleanup, execute, or approval controls. They omit credentials and
 Thor's identity and keep commands outside the SPA.
 
-[`tools/chat.py`](../../../_archive/python/tools/chat.py) is the headless JSONL development harness for the core
+[`tools/chat.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/tools/chat.py) is the headless JSONL development harness for the core
 coordinator, not a second policy implementation.
 
 ## Settings, components, and account identity presentation boundary

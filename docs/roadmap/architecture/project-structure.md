@@ -901,17 +901,22 @@ The independent-service plan guard keeps transition orchestration in its facade,
 
 ## Structural CI Gates
 
+> **Status:** The four scripts below were removed in the Rust cutover on 2026-12-08, and nothing
+> runs them today. [`fdai-xtask`](../../../tools_rs/fdai-xtask/src/lib.rs) now keeps I/O dependencies
+> out of `crates/core/` and limits Rust source files to 2,000 lines. It has no equivalent for the
+> agent import and subsystem fan-out rules. The rest of this section describes the earlier design.
+
 Four CI-enforced scripts back the boundary rules above so drift cannot creep
 back once a refactor lands. They live under `scripts/quality/architecture/` and run in every
 CI pipeline plus the local pre-push hook. Corresponding docs in
 [coding-conventions.instructions.md](../../../.github/instructions/coding-conventions.instructions.md).
 
-| Gate | Rule | Mode today |
+| Gate | Rule | Mode before removal |
 |------|------|------------|
-| [check-core-imports.sh](../../../scripts/quality/architecture/check-core-imports.sh) | `core/` forbids cloud SDKs, HTTP clients, and `fdai.delivery.*` | enforce |
-| [check-agents-imports.sh](../../../scripts/quality/architecture/check-agents-imports.sh) | `agents/` forbids the same set | enforce |
-| [check-file-loc.sh](../../../_archive/python/scripts/quality/architecture/check-file-loc.sh) | warn > 400 LOC, fail > 800 in enforce mode | warn-only |
-| [check-subsystem-fanout.sh](../../../_archive/python/scripts/quality/architecture/check-subsystem-fanout.sh) | warn >= 8 sibling `core.*` subsystems in one file, fail >= 15 | warn-only |
+| [check-core-imports.sh](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/scripts/quality/architecture/check-core-imports.sh) | `core/` forbids cloud SDKs, HTTP clients, and `fdai.delivery.*` | enforce |
+| [check-agents-imports.sh](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/scripts/quality/architecture/check-agents-imports.sh) | `agents/` forbids the same set | enforce |
+| [check-file-loc.sh](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/quality/architecture/check-file-loc.sh) | warn > 400 LOC, fail > 800 in enforce mode | warn-only |
+| [check-subsystem-fanout.sh](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/quality/architecture/check-subsystem-fanout.sh) | warn >= 8 sibling `core.*` subsystems in one file, fail >= 15 | warn-only |
 
 ### Adding a new gate
 

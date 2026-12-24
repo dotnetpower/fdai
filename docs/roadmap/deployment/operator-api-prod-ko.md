@@ -1,7 +1,7 @@
 ---
 title: 콘솔 Operator API 프로덕션 배포
 translation_of: operator-api-prod.md
-translation_source_sha: 4f19bb464795762d8b0b002ec6f626fbac79f8de
+translation_source_sha: d80ac2caf41a74543b60372d7cc2904ea1b0514d
 translation_revised: 2026-11-30
 ---
 # 콘솔 Operator API 프로덕션 배포
@@ -134,7 +134,7 @@ cargo run --locked -p fdai-operator-service
 - [`services_rs/operator-service/src/main.rs`](../../../services_rs/operator-service/src/main.rs) - Axum 바이너리 진입점 및 라이브 서버 연결.
 - [`services_rs/operator-service/src/lib.rs`](../../../services_rs/operator-service/src/lib.rs) - 서비스 라우터 조립, 이관 핸들러 바인딩, 상태/메트릭 표면.
 - [`services_rs/operator-service/src/subscription_shield_projection.rs`](../../../services_rs/operator-service/src/subscription_shield_projection.rs) - 읽기 전용 구독 보안 투영.
-- [`crates/adapters/fdai-http-runtime/src/axum_server.rs`](../../../crates/adapters/fdai-http-runtime/src/axum_server.rs) 및 [`auth.rs`](../../../crates/adapters/fdai-http-runtime/src/auth.rs) - 검증된 Axum 서버 수명 주기, CORS 정책, Entra JWT 인증 및 SSE 스트리밍.
+- [`crates/adapters/fdai-http-runtime/src/axum_server/`](../../../crates/adapters/fdai-http-runtime/src/axum_server/) 및 [`auth.rs`](../../../crates/adapters/fdai-http-runtime/src/auth.rs) - 검증된 Axum 서버 수명 주기, CORS 정책, Entra JWT 인증 및 SSE 스트리밍.
 - [`crates/adapters/fdai-adapter-postgres/src/lib.rs`](../../../crates/adapters/fdai-adapter-postgres/src/lib.rs) - TLS(`tokio-rustls`) 및 타임아웃이 적용된 실제 비동기 PostgreSQL 드라이버.
 - [`crates/adapters/fdai-adapter-kafka/src/lib.rs`](../../../crates/adapters/fdai-adapter-kafka/src/lib.rs) - 실시간 단계/에이전트 중계를 위한 실제 비동기 Kafka 와이어 프로토콜 전송 계층.
 - [`services_rs/operator-service/src/migrated/`](../../../services_rs/operator-service/src/migrated/) - 이관된 운영자 경로 기능군, 스트리밍 프레임 및 투영 핸들러.

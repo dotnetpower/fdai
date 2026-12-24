@@ -28,7 +28,7 @@ pantheon file, plus the traps that trip up cross-agent edits.
 2. Would your change move a pantheon member out of the flat top-level
    layout of `services_rs/core-control-plane/src/`, or move a framework helper INTO the
    flat layout? If yes, STOP. The layout is enforced by
-   [`services/core-control-plane/tests/agents/test_framework_layout.py`](../../../_archive/python/services/core-control-plane/tests/agents/test_framework_layout.py):
+   [`services/core-control-plane/tests/agents/test_framework_layout.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/agents/test_framework_layout.py):
    pantheon members flat, framework code under `_framework/`.
 3. Is your change ambiguous about which agent is the executor / judge /
    approver / auditor / initiator for an ActionType? If yes, STOP.
@@ -41,7 +41,7 @@ pantheon file, plus the traps that trip up cross-agent edits.
 ## The 15 Agents (canonical)
 
 Machine-readable source of truth: `PANTHEON_SPECS` in
-[`services/core-control-plane/src/fdai/agents/_framework/pantheon.py`](../../../services_rs/core-control-plane/src/pantheon_control_loop.rs).
+[`services/core-control-plane/src/fdai/agents/_framework/pantheon.py`](https://github.com/dotnetpower/fdai/blob/92f450e5a9aa276093335c798f5a5079013e84ec/services/core-control-plane/src/fdai/agents/_framework/pantheon.py).
 `services_rs/core-control-plane/tests/agents/test_pantheon_doc_parity.py` pins the docs to this list.
 
 | Agent | Layer | Role summary |
@@ -155,4 +155,4 @@ Each `AgentSpec` in `pantheon.py` carries:
 - Full design:
   [docs/roadmap/agents/agent-pantheon.md](../../../docs/roadmap/agents/agent-pantheon.md).
 - Parity regression:
-  [services/core-control-plane/tests/agents/test_pantheon_doc_parity.py](../../../_archive/python/services/core-control-plane/tests/agents/test_pantheon_doc_parity.py).
+  [services/core-control-plane/tests/agents/test_pantheon_doc_parity.py](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/agents/test_pantheon_doc_parity.py).

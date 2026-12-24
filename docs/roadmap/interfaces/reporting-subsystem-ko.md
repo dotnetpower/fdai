@@ -1,7 +1,7 @@
 ---
 title: 리포팅 서브시스템
 translation_of: reporting-subsystem.md
-translation_source_sha: 620fd8e01ac52c6918e5ac95fd2314202b997fcd
+translation_source_sha: f87f36be4611271740a4bdfa3e377ef919eeae71
 translation_revised: 2026-11-30
 ---
 # 리포팅 서브시스템
@@ -546,16 +546,17 @@ validate합니다.
 - **`core/`는 절대로 `delivery/`를 가져오기하지 않음**. 감사
   어댑터는 좁은 duck-typed 프로토콜을 받아 조립 wire-up을
   한 방향으로 유지합니다
-  ([`scripts/quality/architecture/check-core-imports.sh`](../../../scripts/quality/architecture/check-core-imports.sh)가 강제).
+  (2026-12-08까지 [`scripts/quality/architecture/check-core-imports.sh`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/scripts/quality/architecture/check-core-imports.sh)가
+  강제했으며, 이 스크립트는 Rust 전환 때 제거되었습니다).
 - **ASCII-only markdown / 감사 표면**. Markdown encoder는 smart
   quotes / em-dash / NBSP를 방출하지 않으며;
-  [`scripts/quality/repository/check-punctuation.sh`](../../../_archive/python/scripts/quality/repository/check-punctuation.sh)가 강제.
+  [`scripts/quality/repository/check-punctuation.sh`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/quality/repository/check-punctuation.sh)가 강제.
 
 ### 강화 (batch-5 비평 기반 통과)
 
 shipped된 서브시스템을 OWASP + `app-shape` 관점에서 체계적으로
 비평해 10개의 안전장치를 추가했습니다. 각 항목은
-[`services/core-control-plane/tests/core/reporting/`](../../../_archive/python/services/core-control-plane/tests/core/reporting)의
+[`services/core-control-plane/tests/core/reporting/`](https://github.com/dotnetpower/fdai/tree/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/core/reporting)의
 전용 테스트로 커버됩니다:
 
 1. **CSV formula 주입** - `=` / `+` / `-` / `@` / 탭 / CR로
@@ -589,7 +590,7 @@ shipped된 서브시스템을 OWASP + `app-shape` 관점에서 체계적으로
 두 번째 비평은 확장된 위젯 빌더 카탈로그를 겨냥했다: 빌더는 신뢰할 수
 없는 데이터소스 값을 변환하므로, 악의적/버그성 값이 직렬화를 깨거나 차트
 순서를 뒤엎어서는 안 된다. 각 항목은
-[`services/core-control-plane/tests/core/reporting/test_widgets_hardening.py`](../../../_archive/python/services/core-control-plane/tests/core/reporting/test_widgets_hardening.py)
+[`services/core-control-plane/tests/core/reporting/test_widgets_hardening.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/core/reporting/test_widgets_hardening.py)
 가 커버한다:
 
 1. **JSON 비유한 안전성** - `JsonFormatEncoder`가 `NaN` / `+-Inf`를

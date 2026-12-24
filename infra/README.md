@@ -9,7 +9,7 @@ identity) into Azure resources. Entry command: `terraform apply` per
 ## Direct development path (`azd`)
 
 For a public-network development environment, [`azure.yaml`](../azure.yaml) drives this Terraform
-through the Azure Developer CLI. [`scripts/deployment/azure/azd-up.sh`](../_archive/python/scripts/deployment/azure/azd-up.sh)
+through the Azure Developer CLI. [`scripts/deployment/azure/azd-up.sh`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/deployment/azure/azd-up.sh)
 (or `make azd-up`) reads the active `az login` context in a terminal, displays its subscription and
 tenant, and asks whether to deploy in `koreacentral` or another available region. Empty input and
 `n` cancel without mutation. An explicit `y` or alternate region runs the confirmed flow:
