@@ -1,13 +1,17 @@
 ---
 title: 서술기 라우팅과 지연 시간
 translation_of: narrator-routing-and-latency.md
-translation_source_sha: 8cac354d94fcd559662aadb698cb72139e502d10
-translation_revised: 2026-11-10
+translation_source_sha: 5c982508cbe13cc56582f35ac39ca0c32e366a64
+translation_revised: 2026-12-24
 ---
 # 서술기 라우팅과 지연 시간
 
 이 문서는 대화 표현을 위한 배포 선택, 지연 시간 측정, 운영자 선호 설정, 공개 웹 검색 풀의
 동작을 정의합니다. T1 경량 모델의 작성과 독립 검토를 시스템이 통제하는 T2 추론과 구분합니다.
+
+> **제공 상태:** Core 소유 mini 라우팅은 구현됐으며 집중 검사를 통과했습니다. 로컬 합성 탐색과
+> 인증된 Console DOM 근거는 아래에 기록합니다. 통합 런타임, 시각적 상호작용, 전체 턴 지연 시간
+> 검증은 아직 일부만 완료됐습니다. 탐색 시간만으로 대화가 더 빨라졌다고 입증할 수는 없습니다.
 
 ## 서술기 지연 시간 라우팅
 
