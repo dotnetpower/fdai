@@ -46,6 +46,17 @@ const SUBSCRIPTIONS = [
   { subscriptionId: SUB_D, displayName: "example-retired", state: "Disabled", selectable: false, unavailableReason: "subscription_not_enabled", role: null, roleLevel: null, roleStatus: "not-measured", roleReason: "subscription_not_enabled" },
   { subscriptionId: SUB_E, displayName: "example-audit", state: "Enabled", selectable: true, unavailableReason: null, role: "Reader", roleLevel: "reader", roleStatus: "measured", roleReason: null, readOnlyObservation: true, remediationCapability: "read-only" },
 ];
+// Readiness domains use the ko/en label pairs shipped by the Rust handler, so a new domain label
+// is covered without editing this file. Statuses cycle through every state the card can render.
+const READINESS = (() => {
+  const source = fs.readFileSync(path.join(ROOT, "src/domains/settings/part10_discovery_readiness.rs"), "utf8");
+  const statuses = ["ready", "partial", "degraded", "not_configured"];
+  const domains = Array.from(source.matchAll(/"domain": "([^"]+)",\s*"label": "([^"]+)",\s*"labelKo": "([^"]+)"/g)).map(([, domain, label, labelKo], index) => {
+    const status = statuses[index % statuses.length];
+    return { domain, label, labelKo, status, reasonCode: status === "ready" ? null : "collector_not_yet_observed", requiredRole: "Reader", adminHandoffCli: "az example --scope <SUBSCRIPTION_ID>" };
+  });
+  return { overallStatus: "degraded", domains, privateAksClusters: [{ neutralId: "aks-example", name: "aks-example" }] };
+})();
 const GROUPS_A = ["rg-app", "rg-data", "rg-network", "rg-shared"].map((name) => ({ name, location: "koreacentral" }));
 
 function expand(file, base, depth) {
@@ -114,7 +125,7 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function openPage(browser, origin, viewport, fx) {
   const context = await browser.newContext({ viewport, reducedMotion: fx.reduced ? "reduce" : "no-preference" });
   const page = await context.newPage();
-  const seen = { puts: [], deletes: [], rgCalls: {}, errors: [], shellErrors: [] };
+  const seen = { puts: [], deletes: [], rgCalls: {}, readinessCalls: 0, errors: [], shellErrors: [] };
   // The shared shell's `pagehide` handler reads an undeclared `w8RelTimeIntervalId`
   // (assets/js/shell/10-tail.js). It fires on reload/teardown only, is unrelated to this
   // feature and is owned by the shell, so it is recorded separately instead of hidden.
@@ -159,6 +170,10 @@ async function openPage(browser, origin, viewport, fx) {
         if (sub === SUB_B && seen.rgCalls[sub] === 1) return json(route, 503, { measurement_status: "not-measured", error: "azure_listing_unavailable", reason: "azure_cli_timeout" });
         const groups = sub === SUB_A ? GROUPS_A : [];
         return json(route, 200, { source: "azure-cli", measurement_status: "measured", subscriptionId: sub, total: groups.length, resourceGroups: groups });
+      }
+      if (url.pathname === "/api/v1/settings/discovery-readiness" && fx.readiness) {
+        seen.readinessCalls += 1;
+        return json(route, 200, fx.readiness);
       }
       return json(route, 503, { error: "harness" });
     }
@@ -638,6 +653,43 @@ async function staticMarkupLocale(browser, origin) {
   await context.close();
 }
 
+// The readiness card is rendered from one API read, so every string in it (static heading, badge,
+// banner, domain labels, status pills and copy buttons) must be redrawn on a language change.
+async function readinessCardLocale(browser, origin) {
+  const { context, page, seen } = await openPage(browser, origin, { width: 1440, height: 900 }, { saved: [], readiness: READINESS, i18n: true });
+  await page.waitForSelector("#slAzReadinessGrid [data-readiness-domain]");
+  const copy = {
+    ko: { title: "리소스 탐지 준비 상태 · 접근 권한 매트릭스 (9개 도메인)", badge: "조치 필요", button: "Admin CLI 복사", label: "labelKo" },
+    en: { title: "Resource discovery readiness · Access matrix (9 domains)", badge: "Action needed", button: "Copy Admin CLI", label: "label" },
+  };
+  // The heading style uppercases the title visually, so compare its DOM text.
+  const title = async () => ((await page.locator("#slAzReadinessTitle").textContent()) || "").trim();
+  check("readiness fixture covers the nine shipped domains", READINESS.domains.length === 9, READINESS.domains.length);
+  for (const [step, lang] of [["initial", "ko"], ["switch to English", "en"], ["switch back to Korean", "ko"], ["second switch to English", "en"]]) {
+    await setLang(page, lang);
+    const c = copy[lang];
+    const tag = `readiness card, ${step}`;
+    const labels = await page.locator("#slAzReadinessGrid [data-readiness-domain] strong").allInnerTexts();
+    const buttons = await page.locator("#slAzReadinessGrid button").allInnerTexts();
+    check(`[${tag}] title`, (await title()) === c.title, await title());
+    check(`[${tag}] badge`, (await text(page, "#slAzReadinessBadgeText")) === c.badge, await text(page, "#slAzReadinessBadgeText"));
+    check(`[${tag}] domain labels`, JSON.stringify(labels) === JSON.stringify(READINESS.domains.map((d) => d[c.label])), labels);
+    check(`[${tag}] copy buttons`, buttons.length === READINESS.domains.filter((d) => d.status !== "ready").length && buttons.every((b) => b === c.button), buttons);
+    const whole = await text(page, "#slAzReadinessCard");
+    if (lang === "en") check(`[${tag}] no Korean left`, !HANGUL.test(whole), whole.split("\n").filter((line) => HANGUL.test(line)));
+    else check(`[${tag}] description and banner are Korean`, HANGUL.test(await text(page, "#slAzReadinessDesc")) && HANGUL.test(await text(page, "#slAzReadinessPrivateAksBanner")));
+    await shot(page, `30-readiness-${step.replace(/ /g, "-")}-${lang}`, "#slAzReadinessCard");
+  }
+  check("language changes redraw the readiness card without another read", seen.readinessCalls === 1, seen.readinessCalls);
+
+  await page.reload({ waitUntil: "load" });
+  await page.waitForSelector("#slAzReadinessGrid [data-readiness-domain]");
+  const reloaded = await text(page, "#slAzReadinessCard");
+  check("readiness card loads in English when English is saved", (await title()) === copy.en.title && !HANGUL.test(reloaded), reloaded.split("\n").filter((line) => HANGUL.test(line)));
+  check("readiness card raised no page errors", seen.errors.length === 0, seen.errors);
+  await context.close();
+}
+
 async function stepNavigationAndValidation(browser, origin) {
   const { context, page, seen } = await openPage(browser, origin, { width: 1440, height: 900 }, { saved: [], subDelay: 1400, rgDelay: 300 });
   await page.click("#slAzScopeOpenBtn");
@@ -693,7 +745,7 @@ async function stepNavigationAndValidation(browser, origin) {
   const server = LIVE_ORIGIN ? null : await startServer();
   const origin = LIVE_ORIGIN || "http://127.0.0.1:" + server.address().port;
   try {
-    for (const scenario of [desktopFlow, automaticScope, savedAndKeyboard, mobileAndFailures, refusedChanges, rolesDisconnectAndLocale, staticMarkupLocale, stepNavigationAndValidation]) {
+    for (const scenario of [desktopFlow, automaticScope, savedAndKeyboard, mobileAndFailures, refusedChanges, rolesDisconnectAndLocale, staticMarkupLocale, readinessCardLocale, stepNavigationAndValidation]) {
       try {
         await scenario(browser, origin);
       } catch (error) {

@@ -104,6 +104,8 @@ test("style keeps console visual rules and a reduced-motion guard", () => {
 const SCOPE_PANEL = read("templates/settings/panels/settings-scope.html");
 const CARD_START = SCOPE_PANEL.indexOf('<section class="settings-group az-scope-card"');
 const CARD = SCOPE_PANEL.slice(CARD_START, SCOPE_PANEL.indexOf("</section>", CARD_START));
+const READINESS_START = SCOPE_PANEL.indexOf('<section class="settings-group" id="slAzReadinessCard"');
+const READINESS_CARD = SCOPE_PANEL.slice(READINESS_START, SCOPE_PANEL.indexOf("</section>", READINESS_START));
 const HANGUL = /[\uac00-\ud7a3]/;
 const KEYED_ATTRS = ["aria-label", "placeholder", "title"];
 
@@ -115,11 +117,12 @@ function staticCatalog() {
   return Function('"use strict"; return (' + SCRIPT.slice(start + open.length, end + 4) + ");")();
 }
 
-test("every static string of the card and dialog is keyed into the ko/en catalog", () => {
+test("every static string of the cards and dialog is keyed into the ko/en catalog", () => {
   assert.ok(CARD.includes('id="slAzScopeCard"') && CARD.length > 500, "card fragment located");
+  assert.ok(READINESS_START >= 0 && READINESS_CARD.includes('id="slAzReadinessGrid"'), "readiness card fragment located");
   const catalog = staticCatalog();
   const used = new Set();
-  for (const [name, html] of [["card", CARD], ["dialog", DIALOG]]) {
+  for (const [name, html] of [["card", CARD], ["readiness card", READINESS_CARD], ["dialog", DIALOG]]) {
     for (const m of html.matchAll(/<([a-zA-Z0-9]+)([^<>]*)>([^<>]*)/g)) {
       const [, , attrs, body] = m;
       const key = (attrs.match(/\sdata-i18n="([^"]+)"/) || [])[1];
@@ -154,6 +157,7 @@ test("every static string of the card and dialog is keyed into the ko/en catalog
   }
   assert.ok(used.size >= 25, "keyed node coverage");
   assert.match(CARD, /id="slAzScopeCard"[^>]*data-i18n-skip/);
+  assert.match(READINESS_CARD, /id="slAzReadinessCard"[^>]*data-i18n-skip/);
   assert.match(DIALOG, /id="slAzScopeModal"[^>]*data-i18n-skip/);
   for (const marker of ['"fdai:locale-change"', "registerCatalog", "applyStaticText"]) {
     assert.ok(SCRIPT.includes(marker), "script i18n hook " + marker);
