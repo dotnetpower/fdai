@@ -414,7 +414,7 @@ pub(super) struct DeliberationsListQuery {
     pub(super) limit: Option<u16>,
 }
 
-pub(super) fn resolve_core_base_url(operator_url: &str) -> Option<String> {
+pub(crate) fn resolve_core_base_url(operator_url: &str) -> Option<String> {
     if let Ok(raw) = std::env::var("FDAI_CORE_URL") {
         let trimmed = raw.trim().trim_end_matches('/');
         if trimmed.starts_with("http://") || trimmed.starts_with("https://") {

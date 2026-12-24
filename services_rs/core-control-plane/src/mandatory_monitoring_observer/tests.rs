@@ -954,3 +954,19 @@ async fn pass5_audit_arg_basic_auth_child_join_evaluate_correlation_webhook_rout
         .iter()
         .any(|id| id == "fdai.mon.al-05"));
 }
+
+#[test]
+fn observer_tables_are_provisioned_by_migration_not_runtime_ddl() {
+    let migration = include_str!(
+        "../../../../migrations/services/0168_branches__core-control-plane__versions__20261224_core_mandatory_monitoring_state.sql"
+    );
+    let order = include_str!("../../../../migrations/0000_execution_order.json");
+    assert!(order.contains("20261224_core_mandatory_monitoring_state.sql"));
+    let check = super::persistence::build_missing_tables_sql();
+    for table in super::MANDATORY_OBSERVER_TABLES {
+        assert!(migration.contains(&format!("CREATE TABLE IF NOT EXISTS {table} (")));
+        assert!(check.contains(&format!("'{table}'")));
+    }
+    assert!(migration.contains("TO fdai_core;"));
+    assert!(!check.contains("CREATE"), "runtime role must not issue DDL");
+}
