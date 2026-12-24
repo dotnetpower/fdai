@@ -604,14 +604,17 @@ fi
 bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --version 1.2.0 --allow-rollback --dry-run >/dev/null
 
 # --- Test 17: AKS migration Job manifest enforces restricted Pod securityContext & table check ---
-echo "[test] 17. AKS migration Job YAML enforces securityContext and fdai-run-migrations.sh"
+echo "[test] 17. AKS migration Job YAML enforces securityContext and the ledger migrator"
 grep -q "runAsNonRoot: true" "$STATE_DIR/last_k8s_apply.yaml"
 grep -q "allowPrivilegeEscalation: false" "$STATE_DIR/last_k8s_apply.yaml"
 grep -q "RuntimeDefault" "$STATE_DIR/last_k8s_apply.yaml"
-grep -q "fdai-run-migrations.sh" "$STATE_DIR/last_k8s_apply.yaml"
-grep -q "public_tables=" "$STATE_DIR/last_k8s_apply.yaml"
+grep -q "fdai-ledger-migrate" "$STATE_DIR/last_k8s_apply.yaml"
+grep -q "base64 -d" "$STATE_DIR/last_k8s_apply.yaml"
 grep -q "app: fdai-pg-migrator" "$STATE_DIR/last_k8s_apply.yaml"
-grep -q "ON_ERROR_STOP=1" "$STATE_DIR/last_k8s_apply.yaml"
+# The embedded runner records each file in the ledger and checks the public table count.
+_ledger_b64="$(grep -oE 'printf %s [A-Za-z0-9+/=]+ \| base64 -d' "$STATE_DIR/last_k8s_apply.yaml" | head -1 | cut -d' ' -f3)"
+printf %s "$_ledger_b64" | base64 -d | grep -q "fdai_schema_migrations"
+printf %s "$_ledger_b64" | base64 -d | grep -q "public_tables="
 
 # --- Test 18: publish-console-release.sh --buildx-cache-ref uses registry cache and exports once ---
 echo "[test] 18. publish-console-release.sh --buildx-cache-ref reads 3x and exports cache once"
@@ -743,7 +746,7 @@ jq -e '.schema == "fdai.update-snapshot.v1" and (.entries | length) == 3 and (.p
 grep -q "Rollback snapshot saved: ${snap}" <<<"$upd_out"
 ! grep -q "BODY_FILE_USED" "$MOCK_LOG"
 jq -e '.properties.configuration.secrets[0].value == "postgresql://user:pass@pg:5432/fdai"' "$STATE_DIR/last_job.json" >/dev/null
-grep -q -- "--single-transaction" "$STATE_DIR/last_job.json"
+grep -q "fdai-ledger-migrate" "$STATE_DIR/last_job.json"
 
 # --- Test 27: --rollback <snapshot> restores previous images and verifies them ---
 echo "[test] 27. --rollback restores snapshot images with readback verification"

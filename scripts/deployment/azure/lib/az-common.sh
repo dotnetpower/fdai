@@ -17,6 +17,8 @@
 #   fdai_init_cloud_endpoints          - FDAI_ARM_ENDPOINT / FDAI_PG_DNS_SUFFIX from `az cloud show`
 #   fdai_version_ge / fdai_require_tool_versions - minimum tool versions
 #   fdai_require_pg_dump_compatible <server_major> - pg_dump major >= server major
+#   fdai_ledger_migrator_script / fdai_ledger_migrator_cmd [bundle] - apply each migration file
+#                                      once, recorded in public.fdai_schema_migrations
 #
 # This file must stay parseable by bash 3.2 up to (and including) the version guard.
 
@@ -331,4 +333,94 @@ fdai_secure_state_dir() {
   mkdir -p "$d"
   chmod 700 "$base" "$d" 2>/dev/null || true
   printf '%s' "$d"
+}
+
+# --- Ledger-aware PostgreSQL migrator -------------------------------------------------------
+# The migrator SQL bundle concatenates every migration file behind a "-- <relative path>.sql"
+# header. Replaying the whole bundle on an existing database fails on the first non-idempotent
+# DDL (for example a plain CREATE INDEX), so this runner applies each file at most once, in its
+# own transaction, and records it in public.fdai_schema_migrations inside that transaction.
+#
+# Legacy databases migrated before the ledger existed (public tables present, ledger empty) were
+# built by exactly one successful full replay of an older bundle, because every later replay
+# failed. They are adopted without re-running old files: each file is probed in a transaction
+# that always rolls back, the last file whose probe fails is the newest file the old bundle
+# already applied, every file up to it is recorded as mode='adopted', and only the files after
+# it run for real. Re-running old files is wrong: an older CREATE OR REPLACE FUNCTION or GRANT
+# would silently override the newer definition a later file had already applied. Once the
+# ledger is populated, only unrecorded files run and any error fails closed.
+#
+# The runner is POSIX sh and needs only psql, awk, grep, sha256sum, and mktemp, so it runs in
+# both the Debian pgvector image and the Alpine migrator image.
+fdai_ledger_migrator_script() {
+  cat <<'FDAI_LEDGER_MIGRATOR_EOF'
+#!/bin/sh
+set -eu
+SQL="${1:-/tmp/fdai-migrations.sql}"
+[ -r "$SQL" ] || { echo "[fdai-pg-migrator] ERROR: migration bundle '$SQL' is not readable." >&2; exit 2; }
+CONN=""
+if [ -n "${FDAI_DATABASE_URL:-}" ] && [ -z "${PGHOST:-}" ]; then CONN="$FDAI_DATABASE_URL"; fi
+export PGOPTIONS="${PGOPTIONS:-} -c client_min_messages=warning"
+W="$(mktemp -d /tmp/fdai-mig-XXXXXX)"
+trap 'rm -rf "$W"' EXIT INT TERM
+q() { psql ${CONN:+"$CONN"} -X -q -v ON_ERROR_STOP=1 "$@"; }
+NONTX='CONCURRENTLY|ADD VALUE|VACUUM'
+# Split the bundle: $W/0.sql is the preamble, $W/<n>.sql is file n, $W/index lists "<n> <name>".
+awk -v d="$W" 'BEGIN { n = 0; out = d "/0.sql"; printf "" > out }
+  /^-- [A-Za-z0-9_.\/-]+\.sql$/ { n++; out = d "/" n ".sql"; printf "" > out; print n, substr($0, 4) >> (d "/index"); next }
+  { print >> out }' "$SQL"
+[ -s "$W/index" ] || { echo "[fdai-pg-migrator] ERROR: no '-- <file>.sql' headers found in '$SQL'." >&2; exit 2; }
+q -f "$W/0.sql"
+q -c "CREATE TABLE IF NOT EXISTS public.fdai_schema_migrations (name text PRIMARY KEY, sha256 text NOT NULL, mode text NOT NULL DEFAULT 'applied', applied_at timestamptz NOT NULL DEFAULT now());"
+LEDGER_N="$(q -tAc "SELECT count(*) FROM public.fdai_schema_migrations;")"
+PRE_TABLES="$(q -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name <> 'fdai_schema_migrations';")"
+if [ "$LEDGER_N" = "0" ] && [ "$PRE_TABLES" != "0" ]; then
+  echo "[fdai-pg-migrator] Existing schema without a migration ledger (${PRE_TABLES} public tables): probing which files are already applied."
+  LAST=0
+  while read -r n name; do
+    grep -qiE "$NONTX" "$W/$n.sql" && continue
+    if ! { cat "$W/$n.sql"; printf '\nDO $fdai$ BEGIN RAISE EXCEPTION %s; END $fdai$;\n' "'fdai_probe_rollback'"; } \
+      | q --single-transaction -f - > "$W/probe.log" 2>&1 && ! grep -q 'fdai_probe_rollback' "$W/probe.log"; then
+      LAST="$n"
+    fi
+  done < "$W/index"
+  awk -v last="$LAST" '$1 <= last { print $1, $2 }' "$W/index" | while read -r n name; do
+    printf "INSERT INTO public.fdai_schema_migrations (name, sha256, mode) VALUES ('%s', '%s', 'adopted') ON CONFLICT (name) DO NOTHING;\n" "$name" "$(sha256sum "$W/$n.sql" | cut -d' ' -f1)"
+  done > "$W/adopt.sql"
+  q --single-transaction -f "$W/adopt.sql"
+  echo "[fdai-pg-migrator] Adopted files 1..${LAST} of $(wc -l < "$W/index") as already applied; applying the rest."
+fi
+q -tAc "SELECT name FROM public.fdai_schema_migrations;" > "$W/applied"
+APPLIED=0 SKIPPED=0
+while read -r n name; do
+  f="$W/$n.sql"
+  if grep -qxF "$name" "$W/applied"; then SKIPPED=$((SKIPPED + 1)); continue; fi
+  sha="$(sha256sum "$f" | cut -d' ' -f1)"
+  rec="INSERT INTO public.fdai_schema_migrations (name, sha256, mode) VALUES ('$name', '$sha', 'applied') ON CONFLICT (name) DO NOTHING;"
+  rc=0
+  if grep -qiE "$NONTX" "$f"; then
+    { q -f "$f" && q -c "$rec"; } > "$W/log" 2>&1 || rc=$?
+  else
+    { cat "$f"; printf '\n%s\n' "$rec"; } | q --single-transaction -f - > "$W/log" 2>&1 || rc=$?
+  fi
+  if [ "$rc" -ne 0 ]; then
+    echo "[fdai-pg-migrator] ERROR: migration '$name' failed (exit=$rc):" >&2
+    tail -n 20 "$W/log" >&2
+    exit 3
+  fi
+  APPLIED=$((APPLIED + 1))
+done < "$W/index"
+TABLE_COUNT="$(q -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public';")"
+echo "[fdai-pg-migrator] applied=${APPLIED} already_recorded=${SKIPPED} public_tables=${TABLE_COUNT}"
+echo "$TABLE_COUNT" | grep -Eq '^[1-9][0-9]*$'
+FDAI_LEDGER_MIGRATOR_EOF
+}
+
+# Prints a /bin/sh -c command that materializes the ledger migrator and runs it against $1
+# (default /tmp/fdai-migrations.sql). Use it to override the entrypoint of prebuilt migrator
+# images whose baked fdai-run-migrations.sh still replays the whole bundle.
+fdai_ledger_migrator_cmd() {
+  local sql="${1:-/tmp/fdai-migrations.sql}" b64
+  b64="$(fdai_ledger_migrator_script | base64 | tr -d '\n')"
+  printf '_fdai_m="$(mktemp /tmp/fdai-ledger-migrate-XXXXXX)"; printf %%s %s | base64 -d > "$_fdai_m"; exec /bin/sh "$_fdai_m" %s' "$b64" "$sql"
 }

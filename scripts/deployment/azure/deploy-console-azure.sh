@@ -4298,7 +4298,13 @@ run_public_managed_pg_migration() {
   PG_MIGRATE_LOG="$(mktemp /tmp/.fdai-pg-migrate-XXXXXX.log)"
   TEMP_FILES+=("$PG_MIGRATE_LOG")
   set +e
-  build_migration_sql | PGPASSWORD="$PUBLIC_PG_PW" PGSSLMODE=require psql -h "$PG_HOST" -U "$PG_USER" -d "$PG_DB" -q -v ON_ERROR_STOP=1 >"$PG_MIGRATE_LOG" 2>&1
+  PG_MIGRATE_SQL="$(mktemp /tmp/.fdai-pg-migrate-XXXXXX.sql)"
+  PG_MIGRATE_RUNNER="$(mktemp /tmp/.fdai-pg-migrate-XXXXXX.sh)"
+  TEMP_FILES+=("$PG_MIGRATE_SQL" "$PG_MIGRATE_RUNNER")
+  build_migration_sql > "$PG_MIGRATE_SQL"
+  fdai_ledger_migrator_script > "$PG_MIGRATE_RUNNER"
+  PGPASSWORD="$PUBLIC_PG_PW" PGSSLMODE=require PGHOST="$PG_HOST" PGPORT=5432 PGUSER="$PG_USER" PGDATABASE="$PG_DB" \
+    /bin/sh "$PG_MIGRATE_RUNNER" "$PG_MIGRATE_SQL" >"$PG_MIGRATE_LOG" 2>&1
   PG_EXIT=$?
   set -e
   unset PUBLIC_PG_PW
@@ -5422,26 +5428,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
       MIG_WORK="$(mktemp -d /tmp/fdai-pg-migrator-XXXXXX)"
       TEMP_FILES+=("$MIG_WORK")
       build_migration_sql > "$MIG_WORK/migrations.sql"
-      cat > "$MIG_WORK/run-migrations.sh" <<'MIG_SH_EOF'
-#!/bin/sh
-set -eu
-if [ -n "${FDAI_DATABASE_URL:-}" ] && [ -z "${PGHOST:-}" ]; then
-  psql "$FDAI_DATABASE_URL" -q -v ON_ERROR_STOP=1 -f /tmp/fdai-migrations.sql
-  TABLE_COUNT="$(psql "$FDAI_DATABASE_URL" -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public';")"
-else
-  for _ in $(seq 1 40); do
-    if pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" >/dev/null 2>&1; then
-      break
-    fi
-    sleep 3
-  done
-  pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE"
-  psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -q -v ON_ERROR_STOP=1 -f /tmp/fdai-migrations.sql
-  TABLE_COUNT="$(psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public';")"
-fi
-echo "[fdai-pg-migrator] public_tables=${TABLE_COUNT}"
-echo "$TABLE_COUNT" | grep -Eq '^[1-9][0-9]*$'
-MIG_SH_EOF
+      fdai_ledger_migrator_script > "$MIG_WORK/run-migrations.sh"
       chmod 0755 "$MIG_WORK/run-migrations.sh"
       cat > "$MIG_WORK/Dockerfile" <<'MIG_DOCKER_EOF'
 FROM pgvector/pgvector:pg16@sha256:e838cd233b5941791bc946b55c6bfc7daa2eaab344941e33345e734908a940d5
@@ -5462,7 +5449,7 @@ MIG_DOCKER_EOF
     fi
 
     echo "[deploy-console-azure] Running one-shot ACA migration job (${CAJ_MIGRATE_NAME}) against ${CA_POSTGRES_NAME}:5432..."
-    MIG_ENSURE_DB_CMD='set -eu; for _ in $(seq 1 30); do pg_isready -t 5 -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres >/dev/null 2>&1 && break; sleep 3; done; if ! pg_isready -t 5 -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres; then echo "[fdai-pg-migrator] ERROR: PostgreSQL ${PGHOST}:${PGPORT} did not respond to pg_isready after 30 retries." >&2; exit 2; fi; DB_EXISTS=""; AUTH_OK=0; for _ in $(seq 1 15); do if DB_EXISTS="$(printf "SELECT 1 FROM pg_database WHERE datname = :'\''dbname'\'';\n" | psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -v ON_ERROR_STOP=1 -v dbname="$PGDATABASE" -tA 2>/dev/null)"; then AUTH_OK=1; break; fi; sleep 2; done; if [ "$AUTH_OK" != "1" ]; then echo "[fdai-pg-migrator] ERROR: psql failed connecting or authenticating to ${PGHOST}:${PGPORT} as ${PGUSER} after 15 retries." >&2; exit 2; fi; if [ "$DB_EXISTS" != "1" ]; then printf '\''CREATE DATABASE :"dbname";\n'\'' | psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -v ON_ERROR_STOP=1 -v dbname="$PGDATABASE"; fi; exec /usr/local/bin/fdai-run-migrations.sh'
+    MIG_ENSURE_DB_CMD='set -eu; for _ in $(seq 1 30); do pg_isready -t 5 -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres >/dev/null 2>&1 && break; sleep 3; done; if ! pg_isready -t 5 -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres; then echo "[fdai-pg-migrator] ERROR: PostgreSQL ${PGHOST}:${PGPORT} did not respond to pg_isready after 30 retries." >&2; exit 2; fi; DB_EXISTS=""; AUTH_OK=0; for _ in $(seq 1 15); do if DB_EXISTS="$(printf "SELECT 1 FROM pg_database WHERE datname = :'\''dbname'\'';\n" | psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -v ON_ERROR_STOP=1 -v dbname="$PGDATABASE" -tA 2>/dev/null)"; then AUTH_OK=1; break; fi; sleep 2; done; if [ "$AUTH_OK" != "1" ]; then echo "[fdai-pg-migrator] ERROR: psql failed connecting or authenticating to ${PGHOST}:${PGPORT} as ${PGUSER} after 15 retries." >&2; exit 2; fi; if [ "$DB_EXISTS" != "1" ]; then printf '\''CREATE DATABASE :"dbname";\n'\'' | psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -v ON_ERROR_STOP=1 -v dbname="$PGDATABASE"; fi; '"$(fdai_ledger_migrator_cmd)"
     az containerapp job delete -g "$RG" -n "$CAJ_MIGRATE_NAME" --yes >/dev/null 2>&1 || true
     for _ in $(seq 1 15); do
       az containerapp job show -g "$RG" -n "$CAJ_MIGRATE_NAME" --query id -o tsv </dev/null >/dev/null 2>&1 || break
@@ -5555,26 +5542,7 @@ MIG_DOCKER_EOF
       MIG_WORK="$(mktemp -d /tmp/fdai-pg-migrator-XXXXXX)"
       TEMP_FILES+=("$MIG_WORK")
       build_migration_sql > "$MIG_WORK/migrations.sql"
-      cat > "$MIG_WORK/run-migrations.sh" <<'MIG_PRIV_EOF'
-#!/bin/sh
-set -eu
-if [ -n "${FDAI_DATABASE_URL:-}" ] && [ -z "${PGHOST:-}" ]; then
-  psql "$FDAI_DATABASE_URL" -q -v ON_ERROR_STOP=1 -f /tmp/fdai-migrations.sql
-  TABLE_COUNT="$(psql "$FDAI_DATABASE_URL" -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public';")"
-else
-  for _ in $(seq 1 40); do
-    if pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" >/dev/null 2>&1; then
-      break
-    fi
-    sleep 3
-  done
-  pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE"
-  psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -q -v ON_ERROR_STOP=1 -f /tmp/fdai-migrations.sql
-  TABLE_COUNT="$(psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public';")"
-fi
-echo "[fdai-pg-migrator] public_tables=${TABLE_COUNT}"
-echo "$TABLE_COUNT" | grep -Eq '^[1-9][0-9]*$'
-MIG_PRIV_EOF
+      fdai_ledger_migrator_script > "$MIG_WORK/run-migrations.sh"
       chmod 0755 "$MIG_WORK/run-migrations.sh"
       cat > "$MIG_WORK/Dockerfile" <<'MIG_PRIV_DOCKER_EOF'
 FROM pgvector/pgvector:pg16@sha256:e838cd233b5941791bc946b55c6bfc7daa2eaab344941e33345e734908a940d5
@@ -5594,7 +5562,7 @@ MIG_PRIV_DOCKER_EOF
       az containerapp job show -g "$RG" -n "$CAJ_MIGRATE_NAME" --query id -o tsv </dev/null >/dev/null 2>&1 || break
       sleep 3
     done
-    MIG_ENSURE_DB_CMD='set -eu; for _ in $(seq 1 30); do pg_isready -t 5 -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres >/dev/null 2>&1 && break; sleep 3; done; if ! pg_isready -t 5 -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres; then echo "[fdai-pg-migrator] ERROR: PostgreSQL ${PGHOST}:${PGPORT} did not respond to pg_isready after 30 retries." >&2; exit 2; fi; DB_EXISTS=""; AUTH_OK=0; for _ in $(seq 1 15); do if DB_EXISTS="$(printf "SELECT 1 FROM pg_database WHERE datname = :'\''dbname'\'';\n" | psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -v ON_ERROR_STOP=1 -v dbname="$PGDATABASE" -tA 2>/dev/null)"; then AUTH_OK=1; break; fi; sleep 2; done; if [ "$AUTH_OK" != "1" ]; then echo "[fdai-pg-migrator] ERROR: psql failed connecting or authenticating to ${PGHOST}:${PGPORT} as ${PGUSER} after 15 retries." >&2; exit 2; fi; if [ "$DB_EXISTS" != "1" ]; then printf '\''CREATE DATABASE :"dbname";\n'\'' | psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -v ON_ERROR_STOP=1 -v dbname="$PGDATABASE"; fi; exec /usr/local/bin/fdai-run-migrations.sh'
+    MIG_ENSURE_DB_CMD='set -eu; for _ in $(seq 1 30); do pg_isready -t 5 -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres >/dev/null 2>&1 && break; sleep 3; done; if ! pg_isready -t 5 -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres; then echo "[fdai-pg-migrator] ERROR: PostgreSQL ${PGHOST}:${PGPORT} did not respond to pg_isready after 30 retries." >&2; exit 2; fi; DB_EXISTS=""; AUTH_OK=0; for _ in $(seq 1 15); do if DB_EXISTS="$(printf "SELECT 1 FROM pg_database WHERE datname = :'\''dbname'\'';\n" | psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -v ON_ERROR_STOP=1 -v dbname="$PGDATABASE" -tA 2>/dev/null)"; then AUTH_OK=1; break; fi; sleep 2; done; if [ "$AUTH_OK" != "1" ]; then echo "[fdai-pg-migrator] ERROR: psql failed connecting or authenticating to ${PGHOST}:${PGPORT} as ${PGUSER} after 15 retries." >&2; exit 2; fi; if [ "$DB_EXISTS" != "1" ]; then printf '\''CREATE DATABASE :"dbname";\n'\'' | psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -v ON_ERROR_STOP=1 -v dbname="$PGDATABASE"; fi; '"$(fdai_ledger_migrator_cmd)"
     MIG_JOB_JSON="$(mktemp /tmp/.fdai-aca-mig-job-XXXXXX.json)"
     TEMP_FILES+=("$MIG_JOB_JSON")
     jq -n \
@@ -6877,8 +6845,9 @@ if [[ "$DATABASE_MODE" == "self-hosted" ]]; then
   PG_MIGRATE_LOG="$(mktemp /tmp/.fdai-aks-pg-migrate-XXXXXX.log)"
   TEMP_FILES+=("$PG_MIGRATE_LOG")
   set +e
+  # The pod receives the bundle on stdin and the ledger runner inline; it applies only unrecorded files.
   build_migration_sql | kubectl -n "$K8S_NAMESPACE" exec -i fdai-postgres-0 -- \
-    psql -U "$PG_USER" -d "$PG_DB" -q -v ON_ERROR_STOP=1 >"$PG_MIGRATE_LOG" 2>&1
+    env PGUSER="$PG_USER" PGDATABASE="$PG_DB" /bin/sh -c 'cat > /tmp/fdai-migrations.sql; '"$(fdai_ledger_migrator_cmd)" >"$PG_MIGRATE_LOG" 2>&1
   PG_EXIT=$?
   set -e
   if [[ "$PG_EXIT" -ne 0 ]] || grep -qiE "FATAL:|could not connect" "$PG_MIGRATE_LOG"; then
@@ -6911,6 +6880,8 @@ type: Opaque
 stringData:
   PGPASSWORD: "${PRIVATE_PG_PW}"
 MIGSEC_EOF
+  # JSON string literal == valid YAML flow scalar; the ledger runner applies only unrecorded files.
+  AKS_MIG_CMD_JSON="$(jq -cn --arg c "$(fdai_ledger_migrator_cmd /migrations/migrations.sql)" '$c')"
   kubectl -n "$K8S_NAMESPACE" apply -f - <<MIGJOB_EOF >/dev/null
 apiVersion: batch/v1
 kind: Job
@@ -6939,7 +6910,7 @@ spec:
       containers:
         - name: migrate
           image: ${AKS_MIG_IMG}
-          command: ["sh", "-eu", "-c", "psql -h \"\$PGHOST\" -p 5432 -U \"\$PGUSER\" -d \"\$PGDATABASE\" -q -v ON_ERROR_STOP=1 -f /migrations/migrations.sql"]
+          command: ["/bin/sh", "-c", ${AKS_MIG_CMD_JSON}]
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:

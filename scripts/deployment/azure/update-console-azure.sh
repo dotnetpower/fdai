@@ -1506,10 +1506,10 @@ record_db_restore_point() {
   unset db_url
 }
 
-# Fallback migrator command (prebuilt images run /usr/local/bin/fdai-run-migrations.sh). The
-# concatenated SQL runs in ONE transaction unless it contains statements that cannot run inside
-# a transaction block (CREATE/DROP INDEX CONCURRENTLY, ALTER TYPE ... ADD VALUE, VACUUM).
-MIG_SQL_CMD='if grep -qiE "CONCURRENTLY|ADD VALUE|VACUUM" /tmp/fdai-migrations.sql; then psql "$FDAI_DATABASE_URL" -v ON_ERROR_STOP=1 -q -f /tmp/fdai-migrations.sql; else psql "$FDAI_DATABASE_URL" --single-transaction -v ON_ERROR_STOP=1 -q -f /tmp/fdai-migrations.sql; fi'
+# Migrator command: prebuilt images bake /tmp/fdai-migrations.sql plus an older entrypoint that
+# replays the whole bundle (which fails on any existing database), so every job overrides the
+# entrypoint with the ledger runner from lib/az-common.sh. It applies each migration file at most
+# once, in its own transaction, recorded in public.fdai_schema_migrations.
 
 run_aca_migration_job() {
   local mig_img="$1"
@@ -1546,7 +1546,7 @@ run_aca_migration_job() {
   fi
 
   local mig_cmd
-  mig_cmd='set -eu; if [ -x /usr/local/bin/fdai-run-migrations.sh ]; then exec /usr/local/bin/fdai-run-migrations.sh; fi; '"${MIG_SQL_CMD}"'; TABLE_COUNT="$(psql "$FDAI_DATABASE_URL" -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema = '\''public'\'';")"; echo "[fdai-pg-migrator] public_tables=${TABLE_COUNT}"; echo "$TABLE_COUNT" | grep -Eq "^[1-9][0-9]*$"'
+  mig_cmd="set -eu; $(fdai_ledger_migrator_cmd)"
 
   local job_loc="${ACA_REGION:-$RG_LOCATION}"
   # The DB URL reaches jq via stdin (--rawfile /dev/stdin) and ARM via stdin: never argv or a temp file.
@@ -1638,6 +1638,9 @@ run_aks_migration_job() {
     fi
     kubectl -n "$K8S_NAMESPACE" delete job "$job" --ignore-not-found >/dev/null
   fi
+  # JSON string literal == valid YAML flow scalar.
+  local AKS_MIG_CMD_JSON
+  AKS_MIG_CMD_JSON="$(jq -cn --arg c "set -eu; $(fdai_ledger_migrator_cmd)" '$c')"
   kubectl -n "$K8S_NAMESPACE" apply -f - >/dev/null <<EOF
 apiVersion: batch/v1
 kind: Job
@@ -1666,7 +1669,7 @@ spec:
           command:
             - /bin/sh
             - -c
-            - 'set -eu; if [ -x /usr/local/bin/fdai-run-migrations.sh ]; then exec /usr/local/bin/fdai-run-migrations.sh; fi; if grep -qiE "CONCURRENTLY|ADD VALUE|VACUUM" /tmp/fdai-migrations.sql; then psql "\$FDAI_DATABASE_URL" -v ON_ERROR_STOP=1 -q -f /tmp/fdai-migrations.sql; else psql "\$FDAI_DATABASE_URL" --single-transaction -v ON_ERROR_STOP=1 -q -f /tmp/fdai-migrations.sql; fi; TABLE_COUNT="\$(psql "\$FDAI_DATABASE_URL" -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema = '\''public'\'';")"; echo "[fdai-pg-migrator] public_tables=\${TABLE_COUNT}"; echo "\$TABLE_COUNT" | grep -Eq "^[1-9][0-9]*\$"'
+            - ${AKS_MIG_CMD_JSON}
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:

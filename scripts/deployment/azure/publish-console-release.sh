@@ -361,26 +361,10 @@ if [[ "$SKIP_BUILD" -eq 0 ]]; then
     mig_work="$(mktemp -d /tmp/fdai-publish-migrator-XXXXXX)"
     trap 'rm -rf "${mig_work:-}"' EXIT
     build_migrator_sql > "$mig_work/migrations.sql"
-    cat > "$mig_work/run-migrations.sh" <<'MIG_SH_EOF'
-#!/bin/sh
-set -eu
-if [ -n "${FDAI_DATABASE_URL:-}" ]; then
-  psql "$FDAI_DATABASE_URL" -q -v ON_ERROR_STOP=1 -f /tmp/fdai-migrations.sql
-  TABLE_COUNT="$(psql "$FDAI_DATABASE_URL" -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public';")"
-else
-  for _ in $(seq 1 40); do
-    if pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" >/dev/null 2>&1; then
-      break
-    fi
-    sleep 3
-  done
-  pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE"
-  psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -q -v ON_ERROR_STOP=1 -f /tmp/fdai-migrations.sql
-  TABLE_COUNT="$(psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public';")"
-fi
-echo "[fdai-pg-migrator] public_tables=${TABLE_COUNT}"
-echo "$TABLE_COUNT" | grep -Eq '^[1-9][0-9]*$'
-MIG_SH_EOF
+    # Ledger runner: applies each migration file at most once (public.fdai_schema_migrations).
+    # shellcheck source=lib/az-common.sh
+    source "$ROOT/scripts/deployment/azure/lib/az-common.sh"
+    fdai_ledger_migrator_script > "$mig_work/run-migrations.sh"
     chmod 0755 "$mig_work/run-migrations.sh"
     mig_content_hash="$(cat "$mig_work/migrations.sql" "$mig_work/run-migrations.sh" | sha256sum | cut -c1-12)"
     mig_cache_tag="mig-${mig_content_hash}"
