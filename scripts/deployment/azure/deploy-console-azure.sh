@@ -6309,9 +6309,29 @@ AUTH_EOF
         for _ in $(seq 1 18); do
           UNAUTH_META="$(curl --proto '=https' --tlsv1.2 -sS -m 10 -o /dev/null -w '%{http_code}' "https://${CONSOLE_FQDN}/api/v1/meta" 2>/dev/null || echo 000)"
           UNAUTH_MUT="$(curl --proto '=https' --tlsv1.2 -sS -m 10 -X POST -H 'Content-Type: application/json' -d '{"alert_key":"inv:probe","action":"ack"}' -o /dev/null -w '%{http_code}' "https://${CONSOLE_FQDN}/api/v1/subscription-shield/inbox-alerts/action" 2>/dev/null || echo 000)"
+          # Easy Auth answers an unauthenticated browser root with a 302 to Entra, or (with
+          # preserveUrlFragmentsForLogins) a 200 "Redirecting to login page" document whose script
+          # calls window.location.replace('<entra authorize URL>'); non-browser clients get a 401
+          # Bearer challenge whose authorization_uri is Entra. Normalize all three to 302 + location.
           _root_hdr="$(curl --proto '=https' --tlsv1.2 -sS -m 10 -D - -o /dev/null -H 'Accept: text/html' "https://${CONSOLE_FQDN}/" 2>/dev/null || true)"
           UNAUTH_ROOT_CODE="$(printf '%s' "$_root_hdr" | awk 'toupper($1) ~ /^HTTP\// {c=$2} END{print c+0}')"
           UNAUTH_ROOT_LOC="$(printf '%s' "$_root_hdr" | awk -F': ' 'tolower($1)=="location"{sub(/\r$/,"",$2); print $2; exit}')"
+          if [[ "$UNAUTH_ROOT_CODE" == "401" ]]; then
+            _root_challenge="$(printf '%s' "$_root_hdr" | awk 'tolower($1)=="www-authenticate:"{print; exit}')"
+            if [[ "$_root_challenge" == *'authorization_uri="https://login.microsoftonline.com/'* ]]; then
+              UNAUTH_ROOT_CODE="302"
+              UNAUTH_ROOT_LOC="https://login.microsoftonline.com/ (401 Bearer challenge)"
+            fi
+          fi
+          if [[ "$UNAUTH_ROOT_CODE" != "302" ]]; then
+            _root_body="$(curl --proto '=https' --tlsv1.2 -sS -m 10 \
+              -A 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36' \
+              -H 'Accept: text/html,application/xhtml+xml' "https://${CONSOLE_FQDN}/" 2>/dev/null | head -c 4096 || true)"
+            if [[ "$_root_body" == *"window.location.replace('https://login.microsoftonline.com/"* ]]; then
+              UNAUTH_ROOT_CODE="302"
+              UNAUTH_ROOT_LOC="https://login.microsoftonline.com/ (Easy Auth fragment-preserving redirect page)"
+            fi
+          fi
           if [[ "$UNAUTH_META" == "200" || "$UNAUTH_MUT" == "200" ]]; then
             echo "ERROR: fail-closed auth boundary violated: unauthenticated request succeeded (meta=${UNAUTH_META}, mut=${UNAUTH_MUT})" >&2
             exit 1
