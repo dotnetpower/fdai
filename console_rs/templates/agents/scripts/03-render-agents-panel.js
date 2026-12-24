@@ -509,6 +509,16 @@
       pushAgentsActivity("agents.briefing.open", `${list.length}명`);
       askInChat(prompt);
     });
+    // Focus mode also ends from outside this panel (Esc, the exit button), so follow the shell state.
+    const focusModeRoot = document.getElementById("fdaiShellRoot");
+    if (focusModeRoot && typeof MutationObserver === "function") {
+      new MutationObserver(() => {
+        const btn = document.getElementById("orgFocusModeBtn");
+        const on = focusModeRoot.getAttribute("data-focus-mode") === "1";
+        btn?.classList.toggle("is-active", on);
+        btn?.setAttribute("aria-pressed", String(on));
+      }).observe(focusModeRoot, { attributes: true, attributeFilter: ["data-focus-mode"] });
+    }
     document.getElementById("orgFocusModeBtn")?.addEventListener("click", (ev) => {
       const btn = ev.currentTarget;
       let nextOn = btn.getAttribute("aria-pressed") !== "true";
@@ -561,6 +571,38 @@
       if (agClear) agClear.hidden = !agState.q;
       debouncedAgSearch();
     });
+    /* This box filters the 15 agents, so it suggests agents instead of Azure resources. */
+    function mountAgentSearchSuggestions() {
+      if (!agSearch || typeof window.fdaiMountResourceAutocomplete !== "function") return;
+      window.fdaiMountResourceAutocomplete({
+        input: agSearch,
+        emptyText: i18nText("일치하는 에이전트가 없습니다."),
+        autoSelectFirstOnEnter: false,
+        fetchSync: (rawQ) => ({
+          items: agentSuggestions(AGENTS, rawQ).map((a) => ({
+            id: a.name,
+            name: a.name,
+            typeLabel: i18nText(a.shortRole),
+            subHint: i18nText(a.layerLabel),
+            icon: `/agent-icons/${safeAgentSlug(a.name)}.svg`
+          })),
+          needsRemote: false
+        }),
+        onSelect: (it) => {
+          agSearch.value = it.name;
+          agState.q = it.name;
+          if (agClear) agClear.hidden = false;
+          syncAgentUrlParams({ q: it.name });
+          renderAgentsPanel();
+        }
+      });
+    }
+    // <agent-suggest>
+    function agentSuggestions(agents, rawQ) {
+      const q = String(rawQ || "").trim().toLowerCase();
+      return agents.filter((a) => !q || `${a.name} ${a.role} ${a.shortRole} ${a.owns.join(" ")}`.toLowerCase().includes(q));
+    }
+    // </agent-suggest>
     agClear?.addEventListener("click", () => {
       if (agSearch) { agSearch.value = ""; agState.q = ""; agClear.hidden = true; agSearch.focus(); }
       syncAgentUrlParams({ q: null });
@@ -660,7 +702,7 @@
             Sel.set(a.id);
           }
         }),
-        createEl("button", {
+        window.fdaiIsPanelDisabled?.("handover") ? null : createEl("button", {
           type: "button", className: "cs-btn cs-btn-sm", attrs: { "data-action-surface": "navigate" }, text: "담당자 · 인수인계",
           onClick: () => {
             hoState.target = a.name;
@@ -787,10 +829,12 @@
           actionChips.appendChild(createEl("span", { style: "font-size:12px;color:var(--cs-text-soft);font-variant-numeric:tabular-nums", text: `외 ${boundActionSkills.length - 5}건` }));
         }
       }
-      const skillsCountTxt = skillsMeasured ? `${boundActionSkills.length}건` : "집계 전";
+      const skillsCountTxt = skillsMeasured
+        ? ` · 허용 도구 (${boundActionSkills.length}건)`
+        : (window.fdaiIsPanelDisabled?.("skills") ? "" : " · 허용 도구 (집계 전)");
       const domainScopeCard = createEl("div", { className: "ag-dr-section cs-dr-section" },
         createEl("div", { className: "ag-dr-sec-head" },
-          createEl("span", { className: "cs-dr-section-title", text: `전담 영역 (${a.owns.length}종) · 허용 도구 (${skillsCountTxt})` })
+          createEl("span", { className: "cs-dr-section-title", text: `전담 영역 (${a.owns.length}종)${skillsCountTxt}` })
         ),
         scopeChips,
         boundActionSkills.length > 0 ? actionChips : null
@@ -813,7 +857,7 @@
         }
       });
 
-      const secHoBtn = createEl("button", {
+      const secHoBtn = window.fdaiIsPanelDisabled?.("handover") ? null : createEl("button", {
         type: "button", className: "cs-btn cs-btn-sm",
         attrs: { "data-action-surface": "navigate" },
         text: "담당자 · 인수인계",

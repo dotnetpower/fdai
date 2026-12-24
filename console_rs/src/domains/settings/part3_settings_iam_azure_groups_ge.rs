@@ -1163,15 +1163,33 @@ fn filter_auxiliary_webhooks(webhooks: Vec<Value>, a1_bidirectional: &Value) -> 
         .collect()
 }
 
+/// Account that is signed in to this request. Falls back to nothing, never to another actor.
+pub(super) fn signed_in_account(iam_self: &crate::upstream::UpstreamOutcome) -> Option<String> {
+    if !iam_self.reachable || iam_self.status != 200 {
+        return None;
+    }
+    let principal = iam_self.payload.as_ref()?.get("principal")?;
+    let text = |key: &str| {
+        principal.get(key).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())
+    };
+    let account = text("username").or_else(|| text("subject_id"))?;
+    if is_placeholder_dev_principal(text("subject_id").unwrap_or(""), account) {
+        return None;
+    }
+    Some(String::from(account))
+}
+
 pub(super) async fn api_settings_integrations_get(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Response {
     let auth = extract_auth(&headers);
-    let (rt_up, inbox_up) = tokio::join!(
+    let (rt_up, inbox_up, iam_up) = tokio::join!(
         state.upstream.get_json("/runtime/settings", auth),
         state.upstream.get_json("/notifications/inbox", auth),
+        state.upstream.get_json("/iam/self", auth),
     );
+    let signed_in = signed_in_account(&iam_up);
     let email_preview = json!({
         "scripts_blocked": true,
         "boundary": "notification_only",
@@ -1263,6 +1281,7 @@ pub(super) async fn api_settings_integrations_get(
             "measurement_status": "measured",
             "measurement_state": "measured",
             "secrets_exposed": false,
+            "signed_in_account": signed_in,
             "channels_boundary": channels_boundary,
             "slack_oauth": slack_oauth,
             "a1_bidirectional": a1_bidirectional,
@@ -1354,6 +1373,7 @@ pub(super) async fn api_settings_integrations_get(
                     "measurement_status": "measured",
                     "measurement_state": "measured",
                     "secrets_exposed": false,
+                    "signed_in_account": signed_in,
                     "channels_boundary": db_channels_boundary,
                     "slack_oauth": slack_oauth,
                     "a1_bidirectional": a1_bidirectional,
@@ -1874,5 +1894,23 @@ pub(super) async fn probe_service_healthz(name: &'static str, port: u16, base_ur
             "latency_ms": Value::Null,
             "measurement_state": "not-measured"
         }),
+    }
+}
+
+#[cfg(test)]
+mod signed_in_account_tests {
+    use super::*;
+
+    #[test]
+    fn only_the_requests_own_account_is_returned() {
+        let outcome = |status: u16, payload: Value| crate::upstream::UpstreamOutcome {
+            reachable: true,
+            status,
+            payload: Some(payload),
+        };
+        let user = json!({ "principal": { "subject_id": "abc", "username": "op@example.com" } });
+        assert_eq!(signed_in_account(&outcome(200, user.clone())).as_deref(), Some("op@example.com"));
+        assert_eq!(signed_in_account(&outcome(401, user)), None);
+        assert_eq!(signed_in_account(&outcome(200, json!({ "principal": Value::Null }))), None);
     }
 }

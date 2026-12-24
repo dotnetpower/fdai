@@ -724,6 +724,12 @@ pub(super) fn collect_runtime_cve_rows_from_ops_security(
         if !seen_rt_cves.insert(cve_id.clone()) {
             continue;
         }
+        let defender = finding_facts::describe_defender_cve(
+            &cve_id,
+            ops_sec
+                .get("defender_cve_findings")
+                .and_then(|m| m.get(&cve_id)),
+        );
         let (title_ko, title_en, sev, kev, cvss_val, pri) =
             if let Some(msrc_hit) = msrc_title_by_cve.get(cve_id.as_str()) {
                 (
@@ -736,9 +742,9 @@ pub(super) fn collect_runtime_cve_rows_from_ops_security(
                 )
             } else {
                 (
-                    format!("Defender for Cloud 실측 취약점 ({cve_id})"),
-                    format!("Defender for Cloud observed vulnerability ({cve_id})"),
-                    "high".to_string(),
+                    defender.title_ko.clone(),
+                    defender.title_en.clone(),
+                    defender.severity.clone(),
                     false,
                     0.0,
                     "P1".to_string(),
@@ -768,7 +774,8 @@ pub(super) fn collect_runtime_cve_rows_from_ops_security(
             "title_en": title_en,
             "severity": sev,
             "confidence": "measured",
-            "repo": "Azure Defender for Cloud",
+            "repo": "",
+            "target": defender.target,
             "file_path": "",
             "package": "",
             "language": "",
@@ -837,6 +844,10 @@ pub(super) fn build_extra_runtime_cve_entries(
                 continue;
             }
         }
+        let (ksla, kslako) = match finding_facts::deadline_for_priority(&rc_pri) {
+            Some(deadline) if rc_pri != ptier => deadline,
+            _ => (ksla, kslako),
+        };
         let sev_ko = match sev {
             "critical" => "긴급",
             "high" => "높음",
@@ -855,6 +866,9 @@ pub(super) fn build_extra_runtime_cve_entries(
             format!("{repo} · {fpath}")
         } else if !fpath.is_empty() {
             fpath.to_string()
+        } else if repo.is_empty() {
+            let target = rc.get("target").and_then(Value::as_str).unwrap_or("");
+            target.to_string()
         } else {
             repo.to_string()
         };
@@ -877,7 +891,12 @@ pub(super) fn build_extra_runtime_cve_entries(
             .get("producer")
             .and_then(Value::as_str)
             .unwrap_or("Trivy");
-        let rem_text = if !pkg.is_empty() {
+        let from_defender = rc.get("source").and_then(Value::as_str) == Some("defender-for-cloud");
+        let rem_text = if from_defender {
+            format!(
+                "Defender for Cloud가 {prod_label}에서 이 취약점을 탐지했습니다. Azure Portal의 Defender for Cloud 권장 사항에서 영향받는 구성 요소와 고정 버전을 확인한 뒤 업데이트하세요."
+            )
+        } else if !pkg.is_empty() {
             format!(
                 "운영 코드 보안 스캔({producer})이 {repo} 저장소({fpath})의 {pkg} 패키지에서 실측 탐지했습니다.{} 최신 보안 패치 버전으로 업그레이드하고 회귀 검증하세요.",
                 if rationale.is_empty() {
@@ -899,8 +918,8 @@ pub(super) fn build_extra_runtime_cve_entries(
             "title_en": title_en,
             "severity": sev,
             "severity_ko": sev_ko,
-            "cvss_base_score": cvss,
-            "cvss_temporal_score": cvss,
+            "cvss_base_score": finding_facts::known_cvss(cvss),
+            "cvss_temporal_score": finding_facts::known_cvss(cvss),
             "cvss_vector": "",
             "exploit_status": exploit_st,
             "exploit_status_ko": if kev { "실제 악용 확인 (KEV)" } else { "런타임 스캐너 탐지" },
@@ -919,7 +938,7 @@ pub(super) fn build_extra_runtime_cve_entries(
             "remediation_summary": rem_text,
             "recommended_actions": [],
             "operations_link": rc.get("operations_link").and_then(Value::as_str).unwrap_or("/operations/code-security"),
-            "source": "runtime-code-security"
+            "source": rc.get("source").and_then(Value::as_str).unwrap_or("runtime-code-security")
         }));
     }
 

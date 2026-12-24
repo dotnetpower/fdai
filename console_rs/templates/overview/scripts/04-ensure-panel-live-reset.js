@@ -37,6 +37,10 @@
             p.set("lens", resState.lens || "resource");
             p.set("limit", String(liveResState.limit));
             p.set("offset", String(liveResState.offset));
+            if (liveResState.sort) {
+              p.set("sort", liveResState.sort.key);
+              p.set("dir", liveResState.sort.dir);
+            }
             if (resState.query && resState.query.trim()) {
               p.set("search", resState.query.trim());
             }
@@ -164,6 +168,8 @@
         if (win === "1m") return 60 * 1000;
         if (win === "1h") return 60 * 60 * 1000;
         if (win === "24h") return 24 * 60 * 60 * 1000;
+        if (win === "7d") return 7 * 24 * 60 * 60 * 1000;
+        if (win === "30d") return 30 * 24 * 60 * 60 * 1000;
         return 15 * 60 * 1000;
       }
 
@@ -845,7 +851,8 @@
           if (badge) {
             badge.textContent = st.zoom >= 10 ? `${Math.round(st.zoom)}×` : `${st.zoom.toFixed(1)}×`;
           }
-          if (resetBtn) resetBtn.hidden = st.zoom <= 1.02;
+          // Keep the button's space: "+" must not move under the pointer after the first click.
+          if (resetBtn) resetBtn.style.visibility = st.zoom <= 1.02 ? "hidden" : "visible";
           if (glCanvas) {
             glCanvas.classList.toggle("is-zoomed", st.zoom > 1.02);
             glCanvas.classList.toggle("is-panning", st.dragging);

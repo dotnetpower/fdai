@@ -481,6 +481,9 @@ pub(super) async fn load_session_history_context(
                 s.turns
                     .iter()
                     .map(|t| {
+                        if t.model.as_deref().is_some_and(is_runtime_placeholder_model) {
+                            return (t.user_message.clone(), String::new(), false);
+                        }
                         let is_verified_turn_for_whitelist = t.measurement_status == "measured"
                             && t.policy_guard != "read_only_mutation_blocked"
                             && t.policy_guard != "fail_closed_verified_evidence"
@@ -506,9 +509,14 @@ pub(super) async fn load_session_history_context(
                         .and_then(Value::as_str)
                         .unwrap_or("")
                         .trim();
+                    let is_placeholder = t
+                        .get("model")
+                        .and_then(Value::as_str)
+                        .is_some_and(is_runtime_placeholder_model);
                     let a = t
                         .get("assistant_answer")
                         .and_then(Value::as_str)
+                        .filter(|_| !is_placeholder)
                         .unwrap_or("")
                         .trim();
                     let ms = t

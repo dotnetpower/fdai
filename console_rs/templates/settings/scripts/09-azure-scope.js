@@ -1334,7 +1334,9 @@
       const row = el("div", { class: "insp-kv", "data-readiness-domain": d.domain });
       const left = el("div", {}, [
         el("strong", { text: isEn() ? d.label : d.labelKo || d.label }),
-        d.reasonCode ? el("div", { class: "sl-hint", text: `${d.reasonCode} · ${d.requiredRole || ""}` }) : el("div", { class: "sl-hint", text: d.requiredRole || "" }),
+        d.reasonCode
+          ? el("div", { class: "sl-hint", title: d.reasonCode, text: `${t(...window.fdaiSettingsFacts.readinessReason(d.reasonCode))} · ${d.requiredRole || ""}` })
+          : el("div", { class: "sl-hint", text: d.requiredRole || "" }),
       ]);
       const right = el("div", { class: "toolbar-inline" }, [
         el("span", { class: "cs-badge " + tone }, [el("span", { class: "cs-dot" }), el("span", { text: stLabel })]),

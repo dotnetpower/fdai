@@ -548,7 +548,10 @@ pub(super) fn build_chat_turn_bundle_with_timings_and_focus(
     let has_grounded_evidence = is_l0_meta
         || db_evidence.is_some()
         || (upstream_measured && !upstream_explicitly_unverified);
-    let is_measured = (upstream_measured && has_grounded_evidence) || db_measured;
+    // Tier t1 reads the ledger on purpose; every other turn that gets here asked a model.
+    let no_model_answer = is_no_model_answer_turn(req, upstream, conv_kind);
+    let is_measured =
+        !no_model_answer && ((upstream_measured && has_grounded_evidence) || db_measured);
 
     let measurement_state = if is_measured {
         "measured"
@@ -601,6 +604,12 @@ pub(super) fn build_chat_turn_bundle_with_timings_and_focus(
 
     let is_en_ans =
         is_english_dominant_prompt(&req.prompt) || is_english_dominant_prompt(&req.raw_prompt);
+    let answer_text = if no_model_answer {
+        let notice = no_model_answer_notice(is_en_ans, db_measured);
+        format!("{notice}\n\n{answer_text}")
+    } else {
+        answer_text
+    };
     let mut answer_text = redact_sensitive_text(&answer_text)
         .replace(
             "V-CLAIM",
@@ -822,6 +831,18 @@ pub(super) fn build_chat_turn_bundle_with_timings_and_focus(
         trajectory,
         elapsed_ms,
     }
+}
+
+/// A question was meant for the model, but the operator service returned no model answer.
+pub(super) fn is_no_model_answer_turn(
+    req: &ParsedStreamRequest,
+    upstream: &UpstreamStreamResult,
+    kind: ConversationalKind,
+) -> bool {
+    !req.mutation_blocked
+        && upstream.answer.is_none()
+        && req.tier != "t1"
+        && !kind.skips_db_lookup()
 }
 
 #[cfg(test)]
@@ -1102,6 +1123,17 @@ pub(super) fn build_chat_sse_events_from_bundle_with_opts(
             "checks_total": 3,
             "evidence_refs": ["boundary:read-only", "guard:mutation-blocked", "guard:seven-safeguards"],
             "reason_code": "read_only_mutation_blocked",
+            "claims": [],
+            "failed_claim_ids": []
+        })
+    } else if is_no_model_answer_turn(req, upstream, classify_conversational_kind(&req.prompt)) {
+        // No check ran against an answer, so none is reported as completed.
+        json!({
+            "status": "not-measured",
+            "authority": source_name,
+            "evidence_refs": [],
+            "reason_code": NO_MODEL_ANSWER_REASON,
+            "execution_authority": false,
             "claims": [],
             "failed_claim_ids": []
         })

@@ -894,8 +894,12 @@ fn agents_supplementary_attribution_and_recency_status_are_honest() {
         "idle"
     );
     assert_eq!(
-        repos::agents::classify_agent_status_with_recency(5, now_ms - 2 * 3_600_000, now_ms),
+        repos::agents::classify_agent_status_with_recency(5, now_ms - 30 * 60_000, now_ms),
         "working"
+    );
+    assert_eq!(
+        repos::agents::classify_agent_status_with_recency(5, now_ms - 2 * 3_600_000, now_ms),
+        "watching"
     );
     assert_eq!(
         repos::agents::classify_agent_status_with_recency(156, now_ms - 72 * 3_600_000, now_ms),

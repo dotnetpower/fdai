@@ -219,7 +219,9 @@ pub struct ChatDbEvidence {
     pub rules_total: i64,
     pub policies_total: i64,
     pub audits_total: i64,
+    /// Current incidents, in any state, and the unresolved ones among them.
     pub incidents_total: i64,
+    pub incidents_open_total: i64,
     pub hil_pending_total: i64,
     pub deliveries_total: i64,
     pub llm_invocations_total: i64,

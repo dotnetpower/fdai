@@ -85,6 +85,18 @@ pub fn spawn_warmup(db: DbHandle) {
     });
 }
 
+/// Search offers Azure resources. Internal objects (rules, controls, agents) and role assignments,
+/// whose only name is a GUID, open nothing on the screens that use it.
+fn is_searchable_resource(object_type: &str, resource_type: &str, provider_type: &str) -> bool {
+    let is_role_assignment = |t: &str| {
+        let low = t.to_ascii_lowercase();
+        low.contains("role-assignment") || low.contains("roleassignments")
+    };
+    object_type == "Resource"
+        && !is_role_assignment(resource_type)
+        && !is_role_assignment(provider_type)
+}
+
 fn infer_category(resource_type: &str, provider_type: &str, object_type: &str) -> &'static str {
     let low = format!(
         "{} {} {}",
@@ -256,14 +268,19 @@ async fn load_from_db(db: &DbHandle) -> Result<CachedIndex, String> {
          {eff_state}, \
          COALESCE((properties->'properties'->'tags')::text, (properties->'tags')::text, '{{}}') \
          FROM ontology_resource \
-         ORDER BY CASE WHEN object_type = 'Resource' THEN 0 ELSE 1 END, updated_at DESC, id ASC \
+         WHERE object_type = 'Resource' \
+           AND COALESCE(properties->>'type', '') NOT ILIKE '%role-assignment%' \
+           AND COALESCE(properties->'properties'->>'providerType', properties->>'provider_type', '') NOT ILIKE '%roleassignments%' \
+         ORDER BY updated_at DESC, id ASC \
          LIMIT {fetch_lim}"
     );
     let res = db.query_single_readonly(&sql).await?;
     let truncated = res.rows.len() > MAX_INDEX_ENTRIES;
-    let total_in_db = res.rows.len().min(MAX_INDEX_ENTRIES);
-    let mut entries = Vec::with_capacity(total_in_db);
+    let mut entries = Vec::with_capacity(res.rows.len().min(MAX_INDEX_ENTRIES));
     for row in res.rows.into_iter().take(MAX_INDEX_ENTRIES) {
+        if !is_searchable_resource(&cell_str(&row, 1), &cell_str(&row, 3), &cell_str(&row, 4)) {
+            continue;
+        }
         entries.push(build_entry(
             cell_str(&row, 0),
             cell_str(&row, 1),
@@ -278,8 +295,8 @@ async fn load_from_db(db: &DbHandle) -> Result<CachedIndex, String> {
         ));
     }
     Ok(CachedIndex {
+        total_in_db: entries.len(),
         entries: Arc::new(entries),
-        total_in_db,
         truncated,
         loaded_at: Instant::now(),
     })
@@ -575,6 +592,19 @@ mod tests {
                 "{}".to_string(),
             ),
         ]
+    }
+
+    #[test]
+    fn search_offers_azure_resources_only() {
+        let vm = "Microsoft.Compute/virtualMachines";
+        assert!(is_searchable_resource("Resource", "compute.vm", vm));
+        assert!(!is_searchable_resource("PolicyArtifact", "policy", "policy"));
+        assert!(!is_searchable_resource("Resource", "authorization.role-assignment", ""));
+        assert!(!is_searchable_resource(
+            "Resource",
+            "authorization",
+            "Microsoft.Authorization/roleAssignments"
+        ));
     }
 
     #[test]

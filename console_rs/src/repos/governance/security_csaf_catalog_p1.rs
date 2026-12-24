@@ -958,13 +958,17 @@ pub(super) async fn fetch_msrc_projection_and_runtime_cves_with_ops_sec(
         FROM state_kv sk \
         WHERE sk.key = 'runtime:cloud-defender-cves:v1' \
         LIMIT 1";
-    let (proj_res, rt_res, art_res, cloud_cve_res, ops_sec_val) = tokio::join!(
+    let (proj_res, rt_res, art_res, cloud_cve_res, mut ops_sec_val, defender_findings) = tokio::join!(
         db.query_single_readonly(proj_sql),
         db.query_single_readonly(runtime_cve_sql),
         db.query_single_readonly(art_cve_sql),
         db.query_single_readonly(cloud_cve_sql),
         crate::repos::operations::fetch_security(db),
+        finding_facts::load_defender_cve_findings(db),
     );
+    if let Some(obj) = ops_sec_val.as_object_mut() {
+        obj.insert("defender_cve_findings".to_string(), Value::Object(defender_findings));
+    }
     let ops_sec_ok = ops_sec_val
         .get("measurement_status")
         .and_then(Value::as_str)
@@ -1337,8 +1341,8 @@ pub(super) fn cve_entry_to_json(c: &MsrcCveEntry, runtime_detected: bool) -> Val
         "title_en": c.title,
         "severity": c.severity,
         "severity_ko": sev_ko,
-        "cvss_base_score": c.cvss_base_score,
-        "cvss_temporal_score": c.cvss_temporal_score,
+        "cvss_base_score": finding_facts::known_cvss(c.cvss_base_score),
+        "cvss_temporal_score": finding_facts::known_cvss(c.cvss_temporal_score),
         "cvss_vector": c.cvss_vector,
         "exploit_status": c.exploit_status,
         "exploit_status_ko": exploit_ko,

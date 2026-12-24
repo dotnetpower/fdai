@@ -11,7 +11,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 mod part1_resourcefilter;
 pub use part1_resourcefilter::{
-    build_resource_where_sql, classify_audit_series, classify_resource_status,
+    build_resource_where_sql, resource_order_sql, classify_audit_series, classify_resource_status,
     collector_status_label_ko, effective_resource_state_sql, extract_resource_from_idempotency_key,
     fetch_summary, infer_resource_type_from_ref, is_stateless_arm_resource_type,
     normalize_event_severity, resolve_audit_deep_link, resource_icon_for, resource_type_label_ko,
@@ -21,8 +21,8 @@ pub use part1_resourcefilter::{
 use part1_resourcefilter::{
     cell_bool, cell_f64, classify_rule_domain, classify_rule_domain_with_meta,
     classify_rule_vertical, dashboard_window_default_axis, dashboard_window_interval_sql,
-    dashboard_window_seconds, encode_item_param, llm_range_interval_sql, pct_rounded,
-    period_interval_sql, ratio_opt, resource_category_for, severity_label_ko, short_utc_axis_label,
+    dashboard_window_seconds, decided_pass_pct, encode_item_param, llm_range_interval_sql,
+    pct_rounded, period_interval_sql, ratio_opt, severity_label_ko, short_utc_axis_label,
     status_label_ko, vertical_label_ko,
 };
 pub(crate) use part1_resourcefilter::{
@@ -41,6 +41,13 @@ pub(crate) const HIL_PARK_PENDING_COUNT_SQL: &str = "SELECT count(*) FROM state_
          WHERE dec.key = 'console_v1:operations:hil_decision:' || COALESCE(NULLIF(kv.value->>'approval_id', ''), substring(kv.key from 10)) \
        )";
 
+mod scope_sql;
+use scope_sql::{
+    dashboard_bucket_step_sql, resource_category_key, resource_category_sql,
+    resource_group_counts_sql, resource_group_match_sql, resource_scope_match_sql,
+    RESOURCE_GROUP_EXPR_SQL,
+};
+pub(crate) use scope_sql::{CURRENT_INCIDENT_PREDICATE_SQL, INCIDENT_COUNTS_SQL};
 mod part2_dashboard;
 pub use part2_dashboard::{fetch_dashboard, fetch_resources};
 mod part3_outcomes;

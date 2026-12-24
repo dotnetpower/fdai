@@ -3,6 +3,23 @@
 #[allow(unused_imports)]
 use super::*;
 
+/// Names what the audit probe verified. Only a probe that followed hash links may say so; an older
+/// core counted rows, which proves that the table is readable and nothing about its integrity.
+fn audit_probe_text(probe: Option<&Value>, status_ko: &str) -> (String, String) {
+    let links = probe.is_some_and(|p| p.get("check").and_then(Value::as_str) == Some("hash_links"));
+    if !links {
+        return (String::from("audit table read"), format!("운영 이력 표 읽기 {status_ko}"));
+    }
+    let checked = probe
+        .and_then(|p| p.get("records_checked"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    (
+        format!("hash links of the latest {checked} audit records"),
+        format!("최근 운영 이력 {checked}건의 해시 연결 {status_ko}"),
+    )
+}
+
 pub async fn fetch_settings_diagnostics_db(db: &DbHandle) -> Option<Value> {
     let started = std::time::Instant::now();
     let pg_sql = "SELECT pg_size_pretty(pg_database_size(current_database())), \
@@ -94,14 +111,20 @@ pub async fn fetch_settings_diagnostics_db(db: &DbHandle) -> Option<Value> {
                     .and_then(Value::as_f64)
                     .map(|v| format!("{v:.1} ms"))
                     .unwrap_or_else(|| "—".to_string());
+                let on_postgres = p.get("backend").and_then(Value::as_str) == Some("pg-outbox");
+                let (name, check, check_ko) = if on_postgres {
+                    ("이벤트 전달 저장소 (PostgreSQL)", "No event bus here. PostgreSQL write", "이벤트 버스 없음 · PostgreSQL 쓰기")
+                } else {
+                    ("이벤트 버스 (Redpanda)", "Round-trip check", "왕복 점검")
+                };
                 json!({
                     "id": "event-bus",
-                    "name": "이벤트 버스 (Redpanda)",
+                    "name": name,
                     "measurement_status": "measured",
                     "measurement_state": "measured",
                     "status": if st == "passed" { "healthy" } else { "degraded" },
-                    "detail": format!("Round-trip check {st} · latency {ms}"),
-                "detail_ko": format!("왕복 점검 {} · 응답 {ms}", status_ko(st)),
+                    "detail": format!("{check} {st} · latency {ms}"),
+                    "detail_ko": format!("{check_ko} {} · 응답 {ms}", status_ko(st)),
                     "tech": {
                         "probe_id": "kafka.round-trip",
                         "probe_status": st,
@@ -125,12 +148,12 @@ pub async fn fetch_settings_diagnostics_db(db: &DbHandle) -> Option<Value> {
                 let st = p.get("status").and_then(Value::as_str).unwrap_or("unknown");
                 json!({
                     "id": "ontology-cache",
-                    "name": "온톨로지 · 카탈로그 런타임",
+                    "name": "보존 정책 · MCP 카탈로그 표",
                     "measurement_status": "measured",
                     "measurement_state": "measured",
                     "status": if st == "passed" { "healthy" } else { "degraded" },
-                    "detail": format!("Catalog load {st} · {retention_count} retention policies"),
-                "detail_ko": format!("카탈로그 로드 {} · 보존 정책 {retention_count}건", status_ko(st)),
+                    "detail": format!("Table read {st} · {retention_count} retention policies"),
+                    "detail_ko": format!("표 읽기 {} · 보존 정책 {retention_count}건", status_ko(st)),
                     "tech": {
                         "probe_id": "catalog.load",
                         "probe_status": st,
@@ -141,7 +164,7 @@ pub async fn fetch_settings_diagnostics_db(db: &DbHandle) -> Option<Value> {
             }
             None => json!({
                 "id": "ontology-cache",
-                "name": "온톨로지 · 카탈로그 런타임",
+                "name": "보존 정책 · MCP 카탈로그 표",
                 "measurement_status": "not-measured",
                 "measurement_state": "not-measured",
                 "status": "not-measured",
@@ -157,14 +180,15 @@ pub async fn fetch_settings_diagnostics_db(db: &DbHandle) -> Option<Value> {
                     .and_then(|a| a.get("status"))
                     .and_then(Value::as_str)
                     .unwrap_or("not-measured");
+                let (audit_en, audit_ko) = audit_probe_text(audit_chain_probe, status_ko(audit_st));
                 json!({
                     "id": "identity-keyvault",
-                    "name": "인증 · 감사 무결성 체인",
+                    "name": "로그인 인증 설정 · 운영 이력",
                     "measurement_status": "measured",
                     "measurement_state": "measured",
-                    "status": if st == "passed" { "healthy" } else { "degraded" },
-                    "detail": format!("Auth token {st} · audit chain {audit_st} · {llm_count} AI calls"),
-                "detail_ko": format!("인증 토큰 {} · 감사 체인 {} · AI 호출 {llm_count}건", status_ko(st), status_ko(audit_st)),
+                    "status": if st == "passed" && audit_st != "failed" { "healthy" } else { "degraded" },
+                    "detail": format!("Auth configuration {st} · {audit_en} {audit_st} · {llm_count} AI calls"),
+                    "detail_ko": format!("인증 설정 {} · {audit_ko} · AI 호출 {llm_count}건", status_ko(st)),
                     "tech": {
                         "identity_probe": "identity.token",
                         "identity_status": st,
@@ -176,7 +200,7 @@ pub async fn fetch_settings_diagnostics_db(db: &DbHandle) -> Option<Value> {
             }
             None => json!({
                 "id": "identity-keyvault",
-                "name": "인증 · 감사 무결성 체인",
+                "name": "로그인 인증 설정 · 운영 이력",
                 "measurement_status": "not-measured",
                 "measurement_state": "not-measured",
                 "status": "not-measured",
@@ -474,4 +498,17 @@ pub async fn fetch_settings_memory(
         "available_scopes": available_scopes,
         "recent_actions": recent_actions
     }))
+}
+
+#[cfg(test)]
+mod probe_text_tests {
+    use super::*;
+
+    #[test]
+    fn audit_text_claims_links_only_when_the_probe_followed_them() {
+        let old = json!({ "probe_id": "audit.chain", "status": "passed" });
+        assert_eq!(audit_probe_text(Some(&old), "정상 통과").1, "운영 이력 표 읽기 정상 통과");
+        let new = json!({ "status": "passed", "check": "hash_links", "records_checked": 200 });
+        assert_eq!(audit_probe_text(Some(&new), "정상 통과").1, "최근 운영 이력 200건의 해시 연결 정상 통과");
+    }
 }

@@ -101,7 +101,7 @@ pub(super) fn merge_models_catalog_and_verifiers(payload: &mut Value) {
         }
     }
 
-    // 2. Merge custom T2 deployments and approved distinct-publisher verifier catalog into t2_model_policy.
+    // 2. Merge custom T2 deployments and distinct-publisher draft options into t2_model_policy.
     let policy = obj
         .entry("t2_model_policy".to_string())
         .or_insert_with(|| json!({ "primary_candidates": [], "secondary_candidates": [] }));
@@ -148,7 +148,8 @@ pub(super) fn merge_models_catalog_and_verifiers(payload: &mut Value) {
             }
         }
 
-        // Approved cross-provider catalog options so operators can select a valid distinct-publisher T2 verifier draft.
+        // Options for a T2 change-request draft with distinct publishers. None of them is known to be
+        // deployed or approved here, and the status says so.
         for (pub_name, fam) in [
             ("OpenAI", "gpt-5.4"),
             ("OpenAI", "o3"),
@@ -156,8 +157,8 @@ pub(super) fn merge_models_catalog_and_verifiers(payload: &mut Value) {
             ("Anthropic", "claude-opus-4.5"),
             ("Google", "gemini-2.5-pro"),
         ] {
-            add_t2("primary_candidates", pub_name, fam, "approved-catalog");
-            add_t2("secondary_candidates", pub_name, fam, "approved-catalog");
+            add_t2("primary_candidates", pub_name, fam, "not-deployed");
+            add_t2("secondary_candidates", pub_name, fam, "not-deployed");
         }
     }
 }
@@ -1107,6 +1108,12 @@ pub(super) async fn api_settings_models_provision_cancel(
     )
 }
 
+/// Deployment that answers T1 calls in this process: the same resolution the chat uses. The probe's
+/// own pick only takes effect once the resolved-models manifest carries it.
+fn bound_t1_deployment() -> Option<String> {
+    fdai_adapter_cloud::AzureOpenAiConfig::from_env().map(|cfg| cfg.deployment)
+}
+
 pub(super) async fn api_settings_models_t1_probe_get(State(state): State<AppState>) -> Response {
     let config = crate::repos::model_provision_executor::load_t1_probe_config(&state.db).await;
     let snapshot = crate::repos::model_provision_executor::recompute_t1_routing_snapshot(
@@ -1128,6 +1135,7 @@ pub(super) async fn api_settings_models_t1_probe_get(State(state): State<AppStat
             "execution_authority": false,
             "config": config,
             "candidate_count": snapshot.candidates.len(),
+            "bound_deployment": bound_t1_deployment(),
             "routing": snapshot,
             "transitions": transitions
         }),

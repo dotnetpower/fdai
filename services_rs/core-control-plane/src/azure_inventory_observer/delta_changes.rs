@@ -763,6 +763,80 @@ fn extract_cve_ids_from_text(raw: &str) -> Vec<String> {
     out.into_iter().collect()
 }
 
+fn is_guid(text: &str) -> bool {
+    text.len() == 36
+        && text.char_indices().all(|(i, c)| {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                c == '-'
+            } else {
+                c.is_ascii_hexdigit()
+            }
+        })
+}
+
+const AZURE_POLICY_TITLE_PREFIX: &str = "Azure Policy NonCompliant: ";
+
+/// Finding title from the most readable policy name in the row. A built-in definition name is a GUID,
+/// so a display name or the reference name inside the initiative wins over it.
+fn azure_policy_title(props: &Value, policy_name: &str) -> String {
+    let readable = [
+        "policyDefinitionDisplayName",
+        "policyDefinitionName",
+        "policyDefinitionReferenceId",
+    ]
+    .iter()
+    .filter_map(|key| props.get(*key).and_then(Value::as_str))
+    .map(str::trim)
+    .find(|name| !name.is_empty() && !is_guid(name) && name.parse::<u64>().is_err());
+    format!(
+        "{AZURE_POLICY_TITLE_PREFIX}{}",
+        readable.unwrap_or(policy_name)
+    )
+}
+
+/// The definition GUID of an `azure-policy.<guid>` rule, when its name can be looked up in the catalog.
+fn azure_policy_rule_guid(rule_id: &str) -> Option<&str> {
+    rule_id
+        .strip_prefix("azure-policy.")
+        .filter(|id| is_guid(id))
+}
+
+/// Display names of the given built-in policy definitions from the materialized rule catalog, keyed by
+/// lowercase GUID. A missing catalog or definition only means the title keeps what the row offered.
+async fn load_policy_display_names(
+    client: &mut PgWireClient,
+    guids: &BTreeSet<String>,
+) -> BTreeMap<String, String> {
+    if guids.is_empty() {
+        return BTreeMap::new();
+    }
+    let in_list = guids
+        .iter()
+        .map(|g| pg_quote_literal(g))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let sql = format!(
+        "SELECT lower(d.value->'parameters'->>'azure_policy_name'), \
+                d.value->'parameters'->>'azure_policy_display_name' \
+         FROM state_kv kv, jsonb_each(kv.value->'details') d \
+         WHERE kv.key = {} AND lower(d.value->'parameters'->>'azure_policy_name') IN ({in_list})",
+        pg_quote_literal(crate::catalog_materializer::RULE_LIST_KEY),
+    );
+    let Ok(result) = client.simple_query(&sql).await else {
+        eprintln!("azure_policy_display_name_lookup_failed");
+        return BTreeMap::new();
+    };
+    result
+        .rows
+        .iter()
+        .filter_map(|row| {
+            let guid = row.first()?.as_deref()?.trim().to_string();
+            let name = row.get(1)?.as_deref()?.trim().to_string();
+            (!guid.is_empty() && !name.is_empty()).then_some((guid, name))
+        })
+        .collect()
+}
+
 /// Normalizes live ARG `securityresources` (Defender for Cloud assessments & CVE sub-assessments)
 /// and `policyresources` (Azure Policy NonCompliant states) into deterministic `ontology_finding`
 /// candidates plus a deduplicated live cloud CVE catalog list.
@@ -883,7 +957,7 @@ pub(super) fn parse_defender_and_policy_findings(
                 resource_ref,
                 severity: String::from("high"),
                 source_provider: "azure_policy",
-                title: format!("Azure Policy NonCompliant: {policy_name}"),
+                title: azure_policy_title(props, policy_name),
                 cve_ids: Vec::new(),
             });
         }
@@ -903,7 +977,7 @@ pub(super) async fn persist_cloud_security_posture_findings(
     policy_complete: bool,
     now_iso: &str,
 ) -> (usize, usize) {
-    let (findings, live_cves) = parse_defender_and_policy_findings(defender_rows, policy_rows);
+    let (mut findings, live_cves) = parse_defender_and_policy_findings(defender_rows, policy_rows);
     if findings.is_empty() && live_cves.is_empty() && !defender_complete && !policy_complete {
         return (0, 0);
     }
@@ -927,6 +1001,20 @@ pub(super) async fn persist_cloud_security_posture_findings(
             if !r.is_empty() && !t.is_empty() {
                 existing_open.insert((r.to_string(), t.to_string()));
             }
+        }
+    }
+
+    let new_policy_guids: BTreeSet<String> = findings
+        .iter()
+        .filter(|f| !existing_open.contains(&(f.rule_id.clone(), f.resource_ref.clone())))
+        .filter_map(|f| azure_policy_rule_guid(&f.rule_id).map(str::to_string))
+        .collect();
+    let policy_names = load_policy_display_names(&mut client, &new_policy_guids).await;
+    for f in &mut findings {
+        if let Some(name) =
+            azure_policy_rule_guid(&f.rule_id).and_then(|guid| policy_names.get(guid))
+        {
+            f.title = format!("{AZURE_POLICY_TITLE_PREFIX}{name}");
         }
     }
 
@@ -1485,6 +1573,38 @@ use super::*;
         assert_eq!(findings[0].severity, "critical");
         assert_eq!(findings[1].rule_id, "azure-policy.keyvault-purge-protection-required");
         assert_eq!(cves, vec![String::from("CVE-2025-9911"), String::from("CVE-2026-4410")]);
+    }
+
+    #[test]
+    fn azure_policy_titles_prefer_a_readable_name_over_a_guid() {
+        let guid = "404c3081-a854-4457-ae30-26a93ef643f9";
+        let title = |props: Value| {
+            azure_policy_title(&props, props["policyDefinitionName"].as_str().unwrap())
+        };
+        assert_eq!(
+            title(
+                json!({ "policyDefinitionName": guid, "policyDefinitionReferenceId": "secureTransferToStorageAccountMonitoring" })
+            ),
+            "Azure Policy NonCompliant: secureTransferToStorageAccountMonitoring"
+        );
+        assert_eq!(
+            title(
+                json!({ "policyDefinitionName": "deny-public-blob", "policyDefinitionReferenceId": "other" })
+            ),
+            "Azure Policy NonCompliant: deny-public-blob"
+        );
+        assert_eq!(
+            title(json!({ "policyDefinitionName": guid })),
+            format!("Azure Policy NonCompliant: {guid}")
+        );
+        assert_eq!(
+            azure_policy_rule_guid(&format!("azure-policy.{}", sanitize_rule_slug(guid))),
+            Some(guid)
+        );
+        assert_eq!(
+            azure_policy_rule_guid("azure-policy.deny-public-blob"),
+            None
+        );
     }
 
     #[test]

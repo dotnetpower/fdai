@@ -1475,10 +1475,7 @@ async fn sample_live_pulse(
              to_char(observed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
              FROM inventory_observation_journal ORDER BY watermark DESC LIMIT 20"
         ),
-        db.query_single_readonly(
-            "SELECT count(*) FILTER (WHERE projected_state NOT IN ('resolved', 'closed')), count(*) \
-             FROM operator_incident_projection"
-        ),
+        db.query_single_readonly(crate::repos::overview::INCIDENT_COUNTS_SQL),
         db.query_single_readonly(crate::repos::overview::HIL_PARK_PENDING_COUNT_SQL),
     );
     let db_latency_ms = t0.elapsed().as_millis() as u64;
@@ -1581,8 +1578,8 @@ async fn sample_live_pulse(
             "observed_at": cell_str(&lr, 6)
         },
         "recent_journal_events": recent_journal_events,
-        "open_incidents": cell_i64(&ir, 0).unwrap_or(0),
-        "total_incidents": cell_i64(&ir, 1).unwrap_or(0),
+        "open_incidents": cell_i64(&ir, 1),
+        "total_incidents": cell_i64(&ir, 0),
         "hil_pending": hil_pending
     })
 }

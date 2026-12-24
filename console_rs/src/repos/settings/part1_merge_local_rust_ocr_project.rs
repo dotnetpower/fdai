@@ -644,6 +644,9 @@ pub async fn fetch_settings_environment(db: &DbHandle) -> Option<Value> {
                 "id": probe_id,
                 "status": normalized_status,
                 "probe_status": status_raw,
+                "backend": p.get("backend").cloned().unwrap_or(Value::Null),
+                "check": p.get("check").cloned().unwrap_or(Value::Null),
+                "records_checked": p.get("records_checked").cloned().unwrap_or(Value::Null),
                 "latency_ms": latency_ms,
                 "observed_at": observed_at,
                 "failure_class": failure_class
@@ -706,7 +709,8 @@ pub async fn fetch_settings_environment(db: &DbHandle) -> Option<Value> {
         "retention_policies": retention,
         "retention_policy_count": retention.len(),
         "licensing": {
-            "notice": lic_res.rows.first().map(|r| cell_str(r, 0)).unwrap_or_else(|| "none".to_string()),
+            // No row means that nothing recorded the entitlement yet, which is not a clean license.
+            "notice": lic_res.rows.first().map(|r| cell_str(r, 0)).filter(|s| !s.is_empty()),
             "observed_at": lic_res.rows.first().map(|r| cell_str(r, 1)).unwrap_or_default()
         },
         "mcp_catalog": {
@@ -1717,9 +1721,20 @@ pub(super) fn is_opaque_scope_hash(s: &str) -> bool {
         .is_some_and(|rest| rest.len() >= 8 && rest.chars().all(|c| c.is_ascii_hexdigit()))
 }
 
+/// Role assignments and similar objects are named by a GUID, which says nothing to a reader.
+fn is_guid(s: &str) -> bool {
+    s.len() == 36
+        && s.bytes().enumerate().all(|(i, b)| match i {
+            8 | 13 | 18 | 23 => b == b'-',
+            _ => b.is_ascii_hexdigit(),
+        })
+}
+
 pub(super) fn humanize_scope_segment(s: &str) -> String {
     if is_opaque_scope_hash(s) {
         "연결된 Azure 구독".to_string()
+    } else if is_guid(s) {
+        "관측 리소스".to_string()
     } else {
         s.to_string()
     }
@@ -1758,13 +1773,11 @@ pub async fn fetch_settings_integrations(db: &DbHandle) -> Option<Value> {
                           to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                           FROM ontology_resource WHERE object_type = 'Resource' \
                           ORDER BY updated_at DESC, id ASC LIMIT 1";
-    let actor_sql = "SELECT actor FROM audit_log ORDER BY seq DESC LIMIT 1";
 
     let (
         Ok(mcp_res),
         Ok(cnt_res),
         Ok(sample_res),
-        Ok(actor_res),
         Ok(model_kv),
         Ok(rt_kv),
         Ok(prefs_kv),
@@ -1776,7 +1789,6 @@ pub async fn fetch_settings_integrations(db: &DbHandle) -> Option<Value> {
         db.query_single_readonly(mcp_sql),
         db.query_single_readonly(counts_sql),
         db.query_single_readonly(sample_res_sql),
-        db.query_single_readonly(actor_sql),
         fetch_kv_exact(db, "operator-projection:iam:model-settings"),
         fetch_kv_exact(db, "operator-projection:iam:runtime-settings"),
         fetch_kv_exact(db, "settings:integrations:v1"),
@@ -1811,11 +1823,6 @@ pub async fn fetch_settings_integrations(db: &DbHandle) -> Option<Value> {
     let onto_max_rev = cnt_row.and_then(|r| cell_i64(r, 4)).unwrap_or(0);
     let audit_count = cnt_row.and_then(|r| cell_i64(r, 5)).unwrap_or(0);
 
-    let login_actor = actor_res
-        .rows
-        .first()
-        .map(|r| cell_str(r, 0))
-        .filter(|s| !s.is_empty());
     let env_name = runtime_obj.get("environment").and_then(Value::as_str);
     let env_tag = env_name.unwrap_or("unknown");
     let mcp_rev_num = mcp_rev.unwrap_or(0);
@@ -1849,7 +1856,6 @@ pub async fn fetch_settings_integrations(db: &DbHandle) -> Option<Value> {
                     "Subject: [FDAI] {display_name} operational advisory ({env_tag})\nScope: {display_scope}\nEvidence: resources={onto_count}, rev=#{onto_max_rev}, mcp_rev=#{mcp_rev_num}, audit_log={audit_count}\nAction boundary: Notification only (approval required in Console)"
                 ),
                 "observed_at": sample_updated,
-                "login_actor": login_actor,
                 "ontology_resources_count": onto_count,
                 "ontology_max_revision": onto_max_rev
             })
@@ -1860,7 +1866,6 @@ pub async fn fetch_settings_integrations(db: &DbHandle) -> Option<Value> {
             "evidence": Value::Null,
             "text": Value::Null,
             "observed_at": Value::Null,
-            "login_actor": login_actor,
             "ontology_resources_count": onto_count,
             "ontology_max_revision": onto_max_rev
         }),

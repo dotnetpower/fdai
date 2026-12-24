@@ -152,11 +152,13 @@ mod part4_friendly_safe_summary_fallba;
 #[allow(unused_imports)]
 use part4_friendly_safe_summary_fallba::{
     attach_humanized_fallback_note, build_conversational_reply,
-    build_friendly_safe_summary_fallback, classify_conversational_kind, derive_ontology_iql,
-    extract_done_fields, intent_label_for_topic, iql_quote_literal, is_ascii_english_prompt,
-    parse_upstream_sse_payload, record_safe_summary_fallback_metrics,
-    relay_upstream_chat_stream_live, run_console_secondary_grounding_guard, ChatTurnBundle,
-    ConversationalKind,
+    build_friendly_safe_summary_fallback, chat_model_connected, classify_conversational_kind,
+    derive_ontology_iql, extract_done_fields, intent_label_for_topic, iql_quote_literal,
+    is_ascii_english_prompt, is_runtime_placeholder_model, mark_turns_without_model_answer,
+    no_model_answer_notice, no_model_answer_result, parse_upstream_sse_payload,
+    record_safe_summary_fallback_metrics, relay_upstream_chat_stream_live,
+    run_console_secondary_grounding_guard, ChatTurnBundle, ConversationalKind,
+    NO_MODEL_ANSWER_REASON,
 };
 mod part5_executed_query_buckets;
 #[cfg(test)]

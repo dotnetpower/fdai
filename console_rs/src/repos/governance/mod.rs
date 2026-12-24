@@ -54,6 +54,9 @@ pub use ontology_graph::{
 pub use ontology_instances_states::fetch_ontology_instances_states;
 mod catalog_documents;
 mod framework_live_evaluator;
+mod finding_facts;
+mod framework_property_check;
+pub use finding_facts::{apply_observe_only_modes, observe_only_activation_filter};
 #[allow(unused_imports)]
 use catalog_documents::{
     build_observation_evidence_json, build_rule_guidance_ko, compute_hint_canon_mask,

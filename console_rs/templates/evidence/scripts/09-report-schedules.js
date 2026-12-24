@@ -407,6 +407,7 @@
       }
 
       function loadSchedules() {
+        if (window.fdaiIsPanelDisabled?.("reports")) return;
         fetch("/api/v1/evidence/reports/schedules", {
           method: "GET",
           credentials: "same-origin",

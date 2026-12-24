@@ -203,16 +203,8 @@
         display_title: t,
         raw_reason: structuredReason,
       };
-      // Close drawer cleanly WITHOUT triggering history.back() and clear stale input text
-      const wasSidebarClosed = !chatOpen;
-      closeDrawer({ viaUi: false });
-      const chatInp = document.getElementById("chatInput");
-      if (chatInp) {
-        chatInp.value = "";
-        chatInp.dispatchEvent(new Event("input", { bubbles: true }));
-      }
-      toggleChatSidebar(true);
-      appendUserAndAgentTurn(prompt, { focusContext, freshSession: wasSidebarClosed });
+      // Closes the drawer without history.back() and drafts the question; the operator sends it.
+      window.fdaiOpenChatWithPrompt(prompt, { focusContext });
     });
     document.querySelectorAll("[data-open-chat-context]").forEach((b) => b.addEventListener("click", (ev) => {
       const wasSidebarClosed = !chatOpen;

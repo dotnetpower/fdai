@@ -14,6 +14,8 @@ use super::catalog_documents::{
     compute_hint_canon_mask, compute_resource_canon_mask, BaselineRuleOutcome,
     GovernanceOntologyIndex,
 };
+use super::cve_scope_precision::contains_word_token;
+use super::framework_property_check::{select_property_check, PropertyCheck};
 use super::rules_evaluation::SubscriptionShieldLiveRuleOutcome;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -146,20 +148,20 @@ fn add_keyword_hints(text: &str, add: &mut impl FnMut(&str)) {
                 "virtual desktop",
                 "host pool",
                 "fslogix",
-                "avd ",
+                "avd",
                 "session host",
             ],
             "avd-hostpool",
         ),
         (&["databricks"], "databricks"),
         (&["cosmos db", "cosmosdb", "documentdb"], "cosmos-db"),
-        (&["mysql"], "mysql-server"),
+        (&["mysql", "dbformysql"], "mysql-server"),
         (&["mariadb"], "mysql-server"),
         (
             &["azure sql", "sql database", "sql managed instance", "mssql"],
             "sql-database",
         ),
-        (&["postgresql", "postgres"], "postgresql-server"),
+        (&["postgresql", "postgres", "dbforpostgresql"], "postgresql-server"),
         (
             &[
                 "kubernetes",
@@ -171,7 +173,7 @@ fn add_keyword_hints(text: &str, add: &mut impl FnMut(&str)) {
             "kubernetes-cluster",
         ),
         (
-            &["container registry", "acr ", "anonymous pull"],
+            &["container registry", "container registries", "containerregistry", "acr", "anonymous pull"],
             "container-registry",
         ),
         (&["container app", "containerapps"], "compute.container-app"),
@@ -198,12 +200,29 @@ fn add_keyword_hints(text: &str, add: &mut impl FnMut(&str)) {
             &["openai", "aoai", "cognitive services", "ai foundry"],
             "llm-endpoint",
         ),
-        (&["front door", "frontdoor", "azure cdn", "cdn profile"], "cdn-frontdoor"),
+        (
+            &[
+                "front door",
+                "frontdoor",
+                "frontdoorwebapplicationfirewallpolicies",
+                "azure cdn",
+                "cdn profile",
+            ],
+            "cdn-frontdoor",
+        ),
         (&["application gateway", "app gateway"], "application-gateway"),
         (&["azure firewall"], "azure-firewall"),
         (&["bastion"], "bastion"),
         (
-            &["vpn gateway", "vpn site", "expressroute", "virtual wan"],
+            &[
+                "vpn gateway",
+                "vpn site",
+                "expressroute",
+                "expressroutecircuit",
+                "expressroutegateway",
+                "expressrouteport",
+                "virtual wan",
+            ],
             "vpn-gateway",
         ),
         (&["load balancer", "loadbalancer"], "network.load-balancer"),
@@ -214,7 +233,7 @@ fn add_keyword_hints(text: &str, add: &mut impl FnMut(&str)) {
             "network.nsg",
         ),
         (&["ddos protection", "virtual network", "vnet"], "network.vnet"),
-        (&["public ip", "publicip"], "network.public-ip"),
+        (&["public ip", "publicip", "publicipaddresses"], "network.public-ip"),
         (
             &["scale set", "vmss", "virtualmachinescaleset"],
             "vm-scale-set",
@@ -236,10 +255,25 @@ fn add_keyword_hints(text: &str, add: &mut impl FnMut(&str)) {
     ];
 
     for (needles, canon) in patterns {
-        if needles.iter().any(|n| text.contains(n)) {
+        if needles.iter().any(|n| names_service(text, n)) {
             add(canon);
         }
     }
+}
+
+/// Matches a service name as a whole word, singular or plural. "acr" never matches "across".
+fn names_service(text: &str, name: &str) -> bool {
+    contains_word_token(text, name) || contains_word_token(text, &format!("{name}s"))
+}
+
+/// Compares a declared Azure type with an inventory type by whole path segments, so `disk` does
+/// not match `disk-snapshot` and `vm` does not match `compute.vm-extension`.
+fn is_same_service_type(resource_type_low: &str, declared_low: &str) -> bool {
+    resource_type_low == declared_low
+        || (!declared_low.contains(['/', '.'])
+            && resource_type_low
+                .split(['/', '.'])
+                .any(|segment| segment == declared_low))
 }
 
 /// Checks whether a Go-Live / CSA `azure_service_types` list matches any live resource in
@@ -271,11 +305,9 @@ pub(super) fn service_types_match_inventory(
             .copied()
             .unwrap_or_else(|| compute_resource_canon_mask(&res.resource_type_low));
         (hint_mask != 0 && (res_mask & hint_mask) != 0)
-            || clean_types.iter().any(|st| {
-                res.resource_type_low == *st
-                    || res.resource_type_low.contains(st.as_str())
-                    || st.contains(res.resource_type_low.as_str())
-            })
+            || clean_types
+                .iter()
+                .any(|st| is_same_service_type(&res.resource_type_low, st))
     });
     Some(matched)
 }
@@ -368,7 +400,6 @@ pub(super) struct LiveEvalContext<'a> {
     pub(super) control_id: &'a str,
     pub(super) title: &'a str,
     pub(super) area: &'a str,
-    pub(super) linked_rules: &'a [String],
     pub(super) onto_index: &'a GovernanceOntologyIndex,
     pub(super) baseline_outcomes: &'a HashMap<String, BaselineRuleOutcome>,
     pub(super) shield_outcomes: &'a HashMap<String, SubscriptionShieldLiveRuleOutcome>,
@@ -388,13 +419,6 @@ pub(super) fn evaluate_framework_control_live(
 
     let fw = ctx.framework_key.to_ascii_lowercase();
     let cid = ctx.control_id.to_ascii_lowercase();
-    let blob = format!(
-        "{cid} {} {} {}",
-        ctx.area,
-        ctx.title,
-        ctx.linked_rules.join(" ")
-    )
-    .to_ascii_lowercase();
 
     // 1. Direct MCSB control evaluators backed by live ARM properties & findings
     if fw == "mcsb" {
@@ -412,14 +436,13 @@ pub(super) fn evaluate_framework_control_live(
 
     // 3. Direct WAF / ALZ / Go-Live / Mission-Critical technical control evaluators
     if matches!(fw.as_str(), "waf" | "alz-review" | "golive" | "mission-critical") {
-        if let Some(ev) = evaluate_architecture_control(&fw, &cid, &blob, onto_index, baseline_outcomes) {
+        if let Some(ev) = evaluate_architecture_control(&fw, &cid, onto_index, baseline_outcomes) {
             return Some(ev);
         }
     }
 
-    // 4. General property-driven technical evaluators (especially effective for WARA 456 controls
-    //    and any cross-framework resource check with live ARM properties in `onto_index`)
-    evaluate_resource_property_check(&blob, onto_index, baseline_outcomes)
+    // 4. Property checks selected by the exact service and property the control names
+    evaluate_resource_property_check(ctx.area, ctx.title, onto_index, baseline_outcomes)
 }
 
 fn arm_props<'a>(onto_index: &'a GovernanceOntologyIndex, idx: usize) -> Option<&'a Value> {
@@ -439,7 +462,7 @@ fn resources_of_type<'a>(
         .resources
         .iter()
         .enumerate()
-        .filter(|(_, r)| rt_needles.iter().any(|n| r.resource_type_low == *n || r.resource_type_low.contains(n)))
+        .filter(|(_, r)| rt_needles.contains(&r.resource_type_low.as_str()))
         .collect()
 }
 
@@ -957,13 +980,22 @@ fn eval_aks_autoscaling(onto_index: &GovernanceOntologyIndex) -> Option<LiveCont
     )
 }
 
-fn eval_aks_nodepool_count(onto_index: &GovernanceOntologyIndex) -> Option<LiveControlEvaluation> {
+fn eval_aks_nodepool_count(
+    onto_index: &GovernanceOntologyIndex,
+    pool_mode: Option<&str>,
+) -> Option<LiveControlEvaluation> {
     eval_predicate_over_resources(
         onto_index,
         &["kubernetes-node-pool"],
         "fdai.pantheon.freyja",
         "AKS 노드 풀 최소 노드 수(2대 이상 이중화) 실측 평가",
         |_, _, inner| {
+            if let Some(wanted) = pool_mode {
+                let mode = inner.get("mode").and_then(Value::as_str)?;
+                if !mode.eq_ignore_ascii_case(wanted) {
+                    return None;
+                }
+            }
             let cnt = inner.get("count").and_then(Value::as_i64);
             let min_cnt = inner.get("minCount").and_then(Value::as_i64);
             if cnt.is_none() && min_cnt.is_none() {
@@ -1259,7 +1291,6 @@ fn evaluate_mcsb_control(
             "구독·리소스 그룹 실시간 온톨로지 자산 인벤토리 수집 확인",
         ),
         "br-1" => eval_pg_backup(onto_index),
-        "br-2" => eval_pg_geo_backup(onto_index),
         "dp-3" => merge_evals(
             vec![eval_storage_https_and_tls(onto_index), eval_function_https(onto_index)],
             "fdai.pantheon.tyr",
@@ -1274,12 +1305,11 @@ fn evaluate_mcsb_control(
             "fdai.pantheon.tyr",
             "저장 데이터 기본 암호화(Storage · Disk · AKS Host) 실측 평가",
         ),
-        "dp-6" | "dp-8" => merge_evals(
+        "dp-8" => merge_evals(
             vec![eval_kv_soft_delete(onto_index), eval_kv_purge_protection(onto_index)],
             "fdai.pantheon.tyr",
             "Key Vault Soft Delete · Purge Protection 실측 평가",
         ),
-        "es-2" => eval_vm_trusted_launch(onto_index),
         "im-1" => merge_evals(
             vec![eval_pg_entra_auth(onto_index), eval_acr_admin_user(onto_index)],
             "fdai.pantheon.tyr",
@@ -1291,26 +1321,18 @@ fn evaluate_mcsb_control(
             "fdai.pantheon.tyr",
             "VM 관리 ID(Managed Identity) 할당 실측 평가",
         ),
-        "lt-4" => merge_evals(
-            vec![
-                eval_log_workspace_retention(onto_index),
-                eval_from_findings(
-                    baseline_outcomes,
-                    &[
-                        "secret-store.diagnostic-settings-required",
-                        "object-storage.diagnostic-settings-required",
-                        "postgresql-server.diagnostic-settings-required",
-                    ],
-                    "fdai.pantheon.forseti",
-                    "진단 로그 설정 실측 평가",
-                ),
+        "lt-3" => eval_from_findings(
+            baseline_outcomes,
+            &[
+                "secret-store.diagnostic-settings-required",
+                "object-storage.diagnostic-settings-required",
+                "postgresql-server.diagnostic-settings-required",
             ],
             "fdai.pantheon.forseti",
-            "중앙 Log Analytics 작업 영역 및 진단 로그 활성화 실측 평가",
+            "진단 로그 설정 실측 평가",
         ),
-        "lt-5" => eval_action_groups_present(onto_index),
         "lt-6" => eval_log_workspace_retention(onto_index),
-        "ns-1" | "ns-7" => eval_nsg_perimeter(onto_index),
+        "ns-1" => eval_nsg_perimeter(onto_index),
         "ns-2" => merge_evals(
             vec![
                 eval_storage_public_network(onto_index),
@@ -1323,13 +1345,13 @@ fn evaluate_mcsb_control(
             "fdai.pantheon.tyr",
             "PaaS/스토리지/DB/KV/ACR/디스크 공용 네트워크 차단 및 Private Endpoint 실측 평가",
         ),
-        "ns-6" => eval_vnet_ddos(onto_index),
+        "ns-5" => eval_vnet_ddos(onto_index),
         "pa-7" => merge_evals(
             vec![eval_kv_rbac(onto_index), eval_acr_admin_user(onto_index)],
             "fdai.pantheon.tyr",
             "최소 권한(Key Vault RBAC · ACR 관리자 비활성화) 실측 평가",
         ),
-        "pv-1" | "gs-1" => eval_shield_aggregate(
+        "pv-2" => eval_shield_aggregate(
             shield_outcomes,
             "구독 보안 가드 및 MCSB 기준선 실시간 평가 결과 집계",
         ),
@@ -1371,12 +1393,6 @@ fn evaluate_caf_control(
                     "VM 관리 ID 실측 평가",
                 ),
                 eval_kv_rbac(onto_index),
-                eval_inventory_presence(
-                    onto_index,
-                    &["managed-identity", "authorization.role-assignment"],
-                    "fdai.pantheon.tyr",
-                    "RBAC 및 관리 ID 구성 실측 확인",
-                ),
             ],
             "fdai.pantheon.tyr",
             "Entra RBAC 및 관리 ID 접근 제어 실측 평가",
@@ -1401,12 +1417,6 @@ fn evaluate_caf_control(
             "fdai.pantheon.forseti",
             "Log Analytics·Action Group·진단 모니터링 체계 실측 평가",
         ),
-        "ready" => eval_inventory_presence(
-            onto_index,
-            &["subscription", "resource-group", "network.vnet"],
-            "fdai.pantheon.huginn",
-            "랜딩 존 구독·리소스 그룹·VNet 기반 계층 실측 확인",
-        ),
         _ => None,
     }
 }
@@ -1414,7 +1424,6 @@ fn evaluate_caf_control(
 fn evaluate_architecture_control(
     fw: &str,
     cid: &str,
-    blob: &str,
     onto_index: &GovernanceOntologyIndex,
     baseline_outcomes: &HashMap<String, BaselineRuleOutcome>,
 ) -> Option<LiveControlEvaluation> {
@@ -1425,7 +1434,7 @@ fn evaluate_architecture_control(
                     vec![
                         eval_aks_availability_zones(onto_index),
                         eval_aks_autoscaling(onto_index),
-                        eval_aks_nodepool_count(onto_index),
+                        eval_aks_nodepool_count(onto_index, None),
                     ],
                     "fdai.pantheon.freyja",
                     "AKS 노드 풀 가용성 영역·자동 확장·이중화 노드 수 실측 평가",
@@ -1441,33 +1450,7 @@ fn evaluate_architecture_control(
                     "AKS 노드 공용 IP 차단 및 호스트 암호화 보안 실측 평가",
                 );
             }
-            "golive:12" => return eval_function_https(onto_index),
-            _ => {}
-        }
-    }
-    if fw == "alz-review" {
-        match cid {
-            "alz:07" => {
-                return merge_evals(
-                    vec![
-                        eval_kv_rbac(onto_index),
-                        eval_pg_entra_auth(onto_index),
-                        eval_acr_admin_user(onto_index),
-                    ],
-                    "fdai.pantheon.tyr",
-                    "Entra ID 인증·Key Vault RBAC·로컬 관리자 차단 실측 평가",
-                );
-            }
-            "alz:10" => {
-                return merge_evals(
-                    vec![
-                        eval_log_workspace_retention(onto_index),
-                        eval_action_groups_present(onto_index),
-                    ],
-                    "fdai.pantheon.forseti",
-                    "중앙 모니터링(Log Analytics · Action Group) 실측 평가",
-                );
-            }
+            "golive:45" => return eval_function_https(onto_index),
             _ => {}
         }
     }
@@ -1523,13 +1506,6 @@ fn evaluate_architecture_control(
                     "핵심 리소스 이중화(AKS AZ · PostgreSQL HA · Storage/ACR Redundancy) 실측 평가",
                 );
             }
-            "re:09" => {
-                return merge_evals(
-                    vec![eval_pg_backup(onto_index), eval_pg_geo_backup(onto_index)],
-                    "fdai.pantheon.freyja",
-                    "백업 및 복구 구성 실측 평가",
-                );
-            }
             "oe:07" => {
                 return merge_evals(
                     vec![
@@ -1543,165 +1519,60 @@ fn evaluate_architecture_control(
             _ => {}
         }
     }
-    if blob.contains("availability zone") && blob.contains("kubernetes") {
-        return eval_aks_availability_zones(onto_index);
-    }
     None
 }
 
+/// Runs the one live check that measures exactly what the control asks. A control that no check
+/// answers stays not evaluated.
 fn evaluate_resource_property_check(
-    blob: &str,
+    area: &str,
+    title: &str,
     onto_index: &GovernanceOntologyIndex,
     baseline_outcomes: &HashMap<String, BaselineRuleOutcome>,
 ) -> Option<LiveControlEvaluation> {
-    // Key Vault checks
-    if blob.contains("key vault") || blob.contains("keyvault") || blob.contains("secret-store") {
-        if blob.contains("private endpoint") || blob.contains("public network") || blob.contains("firewall") {
-            return eval_kv_private_endpoint(onto_index);
-        }
-        if blob.contains("purge protection") {
-            return eval_kv_purge_protection(onto_index);
-        }
-        if blob.contains("soft delete") {
-            return eval_kv_soft_delete(onto_index);
-        }
-        if blob.contains("rbac") {
-            return eval_kv_rbac(onto_index);
-        }
-        if blob.contains("diagnostic") || blob.contains("logging") {
-            return eval_from_findings(
-                baseline_outcomes,
-                &["secret-store.diagnostic-settings-required"],
-                "fdai.pantheon.forseti",
-                "Key Vault 진단 로그 설정 실측 평가",
-            );
-        }
+    match select_property_check(area, title)? {
+        PropertyCheck::KeyVaultPrivateNetwork => eval_kv_private_endpoint(onto_index),
+        PropertyCheck::KeyVaultPurgeProtection => eval_kv_purge_protection(onto_index),
+        PropertyCheck::KeyVaultSoftDelete => eval_kv_soft_delete(onto_index),
+        PropertyCheck::KeyVaultRbac => eval_kv_rbac(onto_index),
+        PropertyCheck::KeyVaultDiagnostics => eval_from_findings(
+            baseline_outcomes,
+            &["secret-store.diagnostic-settings-required"],
+            "fdai.pantheon.forseti",
+            "Key Vault 진단 로그 설정 실측 평가",
+        ),
+        PropertyCheck::RegistryAnonymousPull => eval_acr_anonymous_pull(onto_index),
+        PropertyCheck::RegistryZoneRedundancy => eval_acr_zone_redundancy(onto_index),
+        PropertyCheck::RegistryAdminUser => eval_acr_admin_user(onto_index),
+        PropertyCheck::RegistryPrivateNetwork => eval_acr_private_network(onto_index),
+        PropertyCheck::AksAvailabilityZones => eval_aks_availability_zones(onto_index),
+        PropertyCheck::AksAutoscaling => eval_aks_autoscaling(onto_index),
+        PropertyCheck::AksSystemPoolCount => eval_aks_nodepool_count(onto_index, Some("System")),
+        PropertyCheck::AksUserPoolCount => eval_aks_nodepool_count(onto_index, Some("User")),
+        PropertyCheck::AksNoPublicIp => eval_aks_no_public_ip(onto_index),
+        PropertyCheck::AksEphemeralOsDisk => eval_aks_ephemeral_os_disk(onto_index),
+        PropertyCheck::AksHostEncryption => eval_aks_host_encryption(onto_index),
+        PropertyCheck::PostgresHighAvailability => eval_pg_ha(onto_index),
+        PropertyCheck::PostgresGeoBackup => eval_pg_geo_backup(onto_index),
+        PropertyCheck::PostgresBackupRetention => eval_pg_backup(onto_index),
+        PropertyCheck::PostgresPrivateNetwork => eval_pg_private_network(onto_index),
+        PropertyCheck::PostgresEntraAuth => eval_pg_entra_auth(onto_index),
+        PropertyCheck::StorageHttpsAndTls => eval_storage_https_and_tls(onto_index),
+        PropertyCheck::StoragePublicNetwork => eval_storage_public_network(onto_index),
+        PropertyCheck::StorageRedundancy => eval_storage_redundancy(onto_index),
+        PropertyCheck::StorageEncryption => eval_storage_encryption(onto_index),
+        PropertyCheck::LoadBalancerStandardSku => eval_lb_standard_sku(onto_index),
+        PropertyCheck::LoadBalancerHealthProbe => eval_lb_health_probes(onto_index),
+        PropertyCheck::PublicIpStandardSku => eval_pip_standard_sku(onto_index),
+        PropertyCheck::VnetDdosProtection => eval_vnet_ddos(onto_index),
+        PropertyCheck::NsgManagementPorts => eval_nsg_perimeter(onto_index),
+        PropertyCheck::VmBootDiagnostics => eval_vm_boot_diagnostics(onto_index),
+        PropertyCheck::VmTrustedLaunch => eval_vm_trusted_launch(onto_index),
+        PropertyCheck::DiskNetworkAccess => eval_disk_network_restricted(onto_index),
+        PropertyCheck::ContainerAppReplicas => eval_container_app_replicas(onto_index),
+        PropertyCheck::FunctionHttpsOnly => eval_function_https(onto_index),
+        PropertyCheck::LogWorkspaceRetention => eval_log_workspace_retention(onto_index),
     }
-
-    // Soft delete generic (Key Vault)
-    if blob.contains("enable soft delete") {
-        return eval_kv_soft_delete(onto_index);
-    }
-
-    // Container Registry checks
-    if blob.contains("anonymous pull") {
-        return eval_acr_anonymous_pull(onto_index);
-    }
-    if blob.contains("container registry") || blob.contains("acr") {
-        if blob.contains("zone redundan") || blob.contains("availability zone") || blob.contains("geo-replic") {
-            return eval_acr_zone_redundancy(onto_index);
-        }
-        if blob.contains("admin") {
-            return eval_acr_admin_user(onto_index);
-        }
-        if blob.contains("private endpoint") || blob.contains("public network") {
-            return eval_acr_private_network(onto_index);
-        }
-    }
-
-    // AKS / Node pool checks
-    if blob.contains("kubernetes") || blob.contains("aks") || blob.contains("nodepool") || blob.contains("node pool") {
-        if blob.contains("availability zone") || blob.contains("multi-zone") || blob.contains("zone redundan") {
-            return eval_aks_availability_zones(onto_index);
-        }
-        if blob.contains("autoscale") || blob.contains("autoscaler") || blob.contains("auto-scal") {
-            return eval_aks_autoscaling(onto_index);
-        }
-        if blob.contains("nodepool count") || blob.contains("node pool count") || blob.contains("minimum node") {
-            return eval_aks_nodepool_count(onto_index);
-        }
-        if blob.contains("public ip") {
-            return eval_aks_no_public_ip(onto_index);
-        }
-        if blob.contains("ephemeral") {
-            return eval_aks_ephemeral_os_disk(onto_index);
-        }
-        if blob.contains("encryption") {
-            return eval_aks_host_encryption(onto_index);
-        }
-    }
-
-    // PostgreSQL checks
-    if blob.contains("postgres") {
-        if blob.contains("high availability") || blob.contains("zone-redundant") || blob.contains("zone redundan") || blob.contains("availability zone") {
-            return eval_pg_ha(onto_index);
-        }
-        if blob.contains("geo-redundant") || blob.contains("geo redundan") {
-            return eval_pg_geo_backup(onto_index);
-        }
-        if blob.contains("backup") || blob.contains("retention") {
-            return eval_pg_backup(onto_index);
-        }
-        if blob.contains("private") || blob.contains("public network") {
-            return eval_pg_private_network(onto_index);
-        }
-        if blob.contains("entra") || blob.contains("active directory") {
-            return eval_pg_entra_auth(onto_index);
-        }
-    }
-
-    // Storage checks
-    if (blob.contains("storage account") || blob.contains("object-storage") || blob.contains("blob"))
-        && !blob.contains("fslogix")
-    {
-        if blob.contains("https") || blob.contains("tls") {
-            return eval_storage_https_and_tls(onto_index);
-        }
-        if blob.contains("private endpoint") || blob.contains("public access") || blob.contains("public network") {
-            return eval_storage_public_network(onto_index);
-        }
-        if blob.contains("redundan") || blob.contains("zrs") || blob.contains("grs") || blob.contains("availability zone") {
-            return eval_storage_redundancy(onto_index);
-        }
-        if blob.contains("encrypt") {
-            return eval_storage_encryption(onto_index);
-        }
-    }
-
-    // Load Balancer & Public IP & VNet & NSG checks
-    if blob.contains("load balancer") || blob.contains("loadbalancer") {
-        if blob.contains("standard sku") || blob.contains("standard load balancer") || blob.contains("upgrade from basic") {
-            return eval_lb_standard_sku(onto_index);
-        }
-        if blob.contains("health probe") || blob.contains("probe") {
-            return eval_lb_health_probes(onto_index);
-        }
-    }
-    if blob.contains("public ip") && (blob.contains("standard") || blob.contains("zone")) {
-        return eval_pip_standard_sku(onto_index);
-    }
-    if blob.contains("ddos") {
-        return eval_vnet_ddos(onto_index);
-    }
-    if blob.contains("network security group") || blob.contains("nsg") {
-        return eval_nsg_perimeter(onto_index);
-    }
-
-    // VM & Disk checks
-    if blob.contains("boot diagnostics") {
-        return eval_vm_boot_diagnostics(onto_index);
-    }
-    if blob.contains("trusted launch") {
-        return eval_vm_trusted_launch(onto_index);
-    }
-    if blob.contains("managed disk") && blob.contains("public") {
-        return eval_disk_network_restricted(onto_index);
-    }
-
-    // Container App & Function checks
-    if blob.contains("container app") && (blob.contains("replica") || blob.contains("redundan") || blob.contains("scale")) {
-        return eval_container_app_replicas(onto_index);
-    }
-    if (blob.contains("function app") || blob.contains("azure functions")) && blob.contains("https") {
-        return eval_function_https(onto_index);
-    }
-
-    // Log Analytics retention
-    if blob.contains("log analytics") && blob.contains("retention") {
-        return eval_log_workspace_retention(onto_index);
-    }
-
-    None
 }
 
 #[cfg(test)]
@@ -1818,7 +1689,6 @@ mod tests {
             control_id: "DP-3",
             title: "Encrypt sensitive data in transit",
             area: "dp",
-            linked_rules: &[],
             onto_index: &idx,
             baseline_outcomes: &empty_bo,
             shield_outcomes: &empty_so,
@@ -1832,7 +1702,6 @@ mod tests {
             control_id: "00c3d2b0",
             title: "Private endpoint should be configured for Key Vault",
             area: "Medium",
-            linked_rules: &[],
             onto_index: &idx,
             baseline_outcomes: &empty_bo,
             shield_outcomes: &empty_so,
@@ -1847,12 +1716,89 @@ mod tests {
             control_id: "strategy",
             title: "Strategy",
             area: "methodology",
-            linked_rules: &[],
             onto_index: &idx,
             baseline_outcomes: &empty_bo,
             shield_outcomes: &empty_so,
         });
         assert!(strat.is_none());
+    }
+
+    fn evaluate(
+        idx: &GovernanceOntologyIndex,
+        framework_key: &str,
+        control_id: &str,
+        area: &str,
+        title: &str,
+    ) -> Option<LiveControlEvaluation> {
+        evaluate_framework_control_live(&LiveEvalContext {
+            framework_key,
+            control_id,
+            title,
+            area,
+            onto_index: idx,
+            baseline_outcomes: &HashMap::new(),
+            shield_outcomes: &HashMap::new(),
+        })
+    }
+
+    #[test]
+    fn a_control_is_never_judged_by_a_check_on_another_service_or_property() {
+        let idx = make_index(vec![
+            ("acr-1", "container-registry", json!({ "properties": { "zoneRedundancy": "Disabled" } })),
+            ("vnet-1", "network.vnet", json!({ "properties": { "enableDdosProtection": false } })),
+            ("ag-1", "action-group", json!({ "properties": {} })),
+            ("nsg-1", "network.nsg", json!({ "properties": { "securityRules": [] } })),
+            (
+                "pip-1",
+                "network.public-ip",
+                json!({ "sku": { "name": "Standard" }, "properties": {} }),
+            ),
+        ]);
+        for (framework, id, area, title) in [
+            // "across" used to read as "acr", so the registry's zone setting failed these.
+            ("wara", "2bd0be95", "azure-resources.compute.virtualmachines", "Deploy VMs across Availability Zones"),
+            ("wara", "c72b7fee", "azure-resources.network.azurefirewalls", "Deploy Azure Firewall across multiple availability zones"),
+            ("mission-critical", "MC:02", "Reliability", "Have you distributed the application globally across multiple Azure regions and availability zones?"),
+            // The open-port check does not answer diagnostics, locks or change monitoring.
+            ("wara", "d2976d3e", "azure-resources.network.networksecuritygroups", "Configure Diagnostic Settings for all network security groups"),
+            ("wara", "52ac35e8", "azure-resources.network.networksecuritygroups", "Configure locks for Network Security Groups to avoid accidental changes and/or deletion"),
+            // There is no VPN gateway: the public IP SKU says nothing about it.
+            ("wara", "5b1933a6", "azure-resources.network.virtualnetworkgateways", "Deploy VPN gateways with zone-redundant Public IPs"),
+            // A web application firewall is not DDoS protection, and an action group is not a log store.
+            ("mcsb", "NS-6", "NS", "Deploy web application firewall"),
+            ("mcsb", "LT-5", "LT", "Centralize security log management and analysis"),
+            ("mcsb", "GS-1", "GS", "Align organization roles, responsibilities and accountabilities"),
+        ] {
+            assert!(evaluate(&idx, framework, id, area, title).is_none(), "{id} {title}");
+        }
+        let ddos = evaluate(&idx, "mcsb", "NS-5", "NS", "Deploy DDOS protection")
+            .expect("NS-5 reads the VNet DDoS setting");
+        assert_eq!((ddos.violated, ddos.compliant), (1, 0));
+        let registry = evaluate(
+            &idx,
+            "wara",
+            "63491f70",
+            "azure-resources.containerregistry.registries",
+            "Enable zone redundancy",
+        )
+        .expect("the registry control reads the registry");
+        assert_eq!(registry.sample_violated, vec!["acr-1".to_string()]);
+    }
+
+    #[test]
+    fn resource_types_match_exactly_when_a_check_collects_its_targets() {
+        let idx = make_index(vec![
+            ("vm-1", "compute.vm", json!({})),
+            ("ext-1", "compute.vm-extension", json!({})),
+            ("snap-1", "disk-snapshot", json!({})),
+        ]);
+        let ids = |types: &[&str]| -> Vec<String> {
+            resources_of_type(&idx, types).into_iter().map(|(_, r)| r.id.clone()).collect()
+        };
+        assert_eq!(ids(&["compute.vm"]), vec!["vm-1".to_string()]);
+        assert!(ids(&["disk"]).is_empty());
+        assert!(!is_same_service_type("compute.vm-extension", "vm"));
+        assert!(is_same_service_type("compute.vm", "vm"));
     }
 
     #[test]

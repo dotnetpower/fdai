@@ -238,14 +238,14 @@ pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str) -> Value 
            FROM audit_log \
          ), bucketed AS ( \
            SELECT CASE \
-             WHEN anchor.span < INTERVAL '1 hour' THEN date_trunc('second', created_at AT TIME ZONE 'UTC') \
-             WHEN anchor.span < INTERVAL '2 days' THEN date_trunc('hour', created_at AT TIME ZONE 'UTC') \
-             ELSE date_trunc('day', created_at AT TIME ZONE 'UTC') \
+             WHEN anchor.span < INTERVAL '1 hour' THEN date_trunc('minute', created_at AT TIME ZONE 'Asia/Seoul') \
+             WHEN anchor.span < INTERVAL '2 days' THEN date_trunc('hour', created_at AT TIME ZONE 'Asia/Seoul') \
+             ELSE date_trunc('day', created_at AT TIME ZONE 'Asia/Seoul') \
            END AS bkt_ts, \
            CASE \
-             WHEN anchor.span < INTERVAL '1 hour' THEN to_char(created_at AT TIME ZONE 'UTC', 'HH24:MI:SS') \
-             WHEN anchor.span < INTERVAL '2 days' THEN to_char(created_at AT TIME ZONE 'UTC', 'MM/DD HH24:00') \
-             ELSE to_char(created_at AT TIME ZONE 'UTC', 'MM/DD') \
+             WHEN anchor.span < INTERVAL '1 hour' THEN to_char(created_at AT TIME ZONE 'Asia/Seoul', 'HH24:MI') \
+             WHEN anchor.span < INTERVAL '2 days' THEN to_char(created_at AT TIME ZONE 'Asia/Seoul', 'MM/DD HH24:00') \
+             ELSE to_char(created_at AT TIME ZONE 'Asia/Seoul', 'MM/DD') \
            END AS bkt, \
            action_kind \
            FROM audit_log, anchor \
@@ -255,7 +255,7 @@ pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str) -> Value 
          count(*) FILTER (WHERE action_kind IN ('risk_gate.unified', 'control_loop.abstain', 'rca.hypothesis', 'control_loop.compliant', 'control_loop.t0_evaluate', 'control_loop.t1_evaluate', 'control_loop.t2_evaluate', 'analyzer.finding.detected')), \
          count(*) FILTER (WHERE action_kind = 'hil.requested') \
          FROM bucketed \
-         GROUP BY bkt_ts, bkt ORDER BY bkt_ts DESC LIMIT 7"
+         GROUP BY bkt_ts, bkt ORDER BY bkt_ts DESC LIMIT 92"
     );
 
     let rules_sql = format!(
@@ -455,7 +455,7 @@ pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str) -> Value 
                 .get(&norm_key)
                 .map(|(t, rt, c)| (t.as_str(), rt.as_str(), c.as_str()));
             let disp = resolve_baseline_outcome_display(&rule_ref, &sample_res, cat_meta, ont_meta);
-            let suppress_pct = pct_rounded(comp + abst, evaluated).unwrap_or(0.0);
+            let suppress_pct = decided_pass_pct(comp, violated);
             rule_outcomes.push(json!({
                 "id": rule_ref,
                 "name": disp.name,
@@ -488,7 +488,7 @@ pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str) -> Value 
                 total_rule_violated += hil_cnt;
                 total_rule_evaluated += evaluated;
                 let domain = classify_rule_domain(&rtype);
-                let suppress_pct = pct_rounded(comp + abst, evaluated).unwrap_or(0.0);
+                let suppress_pct = decided_pass_pct(comp, hil_cnt);
                 let cl_id = format!("control-loop:{rtype}");
                 let rtype_ko = resource_type_label_ko(&rtype);
                 let ev_ko = match ev_type.trim().to_ascii_lowercase().as_str() {
@@ -545,7 +545,7 @@ pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str) -> Value 
                         "violated": 0,
                         "compliant": 0,
                         "abstained": 0,
-                        "suppress_pct": 100.0,
+                        "suppress_pct": Value::Null,
                         "href": format!("/governance/rules?item={}", encode_item_param(&rid))
                     }));
                 }
@@ -707,6 +707,7 @@ pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str) -> Value 
         },
         "rule_outcomes": rule_outcomes,
         "trend_series": trend_series,
+        "trend_timezone": "Asia/Seoul",
         "coverage_by_state": coverage_by_state,
         "unmeasured_boundaries": {
             "cost_per_event": {
@@ -1066,7 +1067,8 @@ pub async fn fetch_verticals(db: &DbHandle, period: &str) -> Value {
             "SELECT COALESCE(projected_vertical, 'unattributed'), \
              count(*), \
              count(*) FILTER (WHERE projected_state NOT IN ('resolved', 'closed')) \
-             FROM operator_incident_projection GROUP BY 1 ORDER BY count(*) DESC LIMIT 16"
+             FROM operator_incident_projection \
+             WHERE valid_to_seq IS NULL AND has_canonical_incident GROUP BY 1 ORDER BY count(*) DESC LIMIT 16"
         ),
         db.query_single_readonly(
             "SELECT COALESCE(value->>'rule_ref', ''), \
@@ -1094,9 +1096,10 @@ pub async fn fetch_verticals(db: &DbHandle, period: &str) -> Value {
         db.query_single_readonly(
             "SELECT COALESCE(SUM(CASE WHEN LOWER(COALESCE(elem->>'severity', '')) IN ('critical', 'high', 'p0', 'p1') THEN 1 ELSE 0 END), 0), \
              count(*) \
-             FROM state_kv, LATERAL jsonb_array_elements(value->'issues') AS elem \
-             WHERE key LIKE 'runtime:code-security-issues:%' \
-             AND jsonb_typeof(value->'issues') = 'array'"
+             FROM state_kv, LATERAL jsonb_array_elements( \
+                 CASE WHEN jsonb_typeof(state_kv.value->'issues') = 'array' THEN state_kv.value->'issues' ELSE '[]'::jsonb END \
+             ) AS issue(elem) \
+             WHERE state_kv.key LIKE 'runtime:code-security-issues:%'"
         ),
     );
 

@@ -961,7 +961,7 @@
         } else if (usage && budget) {
           const cap = Number(budget.monthly_token_cap) || 0;
           const used = Number(usage.monthly_tokens) || 0;
-          const pct = cap > 0 ? Math.min(100, Math.round((used / cap) * 100)) : 0;
+          const pct = cap > 0 ? Math.round((used / cap) * 100) : 0;
           pill.className = pct >= 85 ? "cs-badge tone-human" : "cs-badge tone-live";
           pill.appendChild(document.createTextNode(
             delibT(
@@ -1016,7 +1016,7 @@
           setVal("delibMonthlyLimitInput", budget.monthly_token_cap);
           setVal("delibReservePctInput", budget.emergency_reserve_pct);
           delibState.selectedPreset = budget.preset || "recommended";
-          delibState.selectedSessionCap = Number(budget.session_token_cap) || 6000;
+          delibState.selectedSessionCap = Number(budget.session_token_cap) || 0;
         }
         if (policy.mentions && policy.mentions.max_mentions_per_session != null) {
           delibState.selectedMaxMentions = Number(policy.mentions.max_mentions_per_session) || 4;
@@ -1078,12 +1078,12 @@
         const mCap = Number(budget.monthly_token_cap) || 0;
         const dUsed = Number(usage.daily_tokens) || 0;
         const mUsed = Number(usage.monthly_tokens) || 0;
-        const dPct = dCap > 0 ? Math.min(100, Math.round((dUsed / dCap) * 100)) : 0;
-        const mPct = mCap > 0 ? Math.min(100, Math.round((mUsed / mCap) * 100)) : 0;
+        const dPct = dCap > 0 ? Math.round((dUsed / dCap) * 100) : 0;
+        const mPct = mCap > 0 ? Math.round((mUsed / mCap) * 100) : 0;
         if (dTxt) dTxt.textContent = `${delibFmtNum(dUsed)} / ${delibFmtNum(dCap)} (${dPct}%)`;
         if (mTxt) mTxt.textContent = `${delibFmtNum(mUsed)} / ${delibFmtNum(mCap)} (${mPct}%)`;
-        if (dBar) dBar.style.width = `${dPct}%`;
-        if (mBar) mBar.style.width = `${mPct}%`;
+        if (dBar) dBar.style.width = `${Math.min(100, dPct)}%`;
+        if (mBar) mBar.style.width = `${Math.min(100, mPct)}%`;
       }
 
       if (presets) {

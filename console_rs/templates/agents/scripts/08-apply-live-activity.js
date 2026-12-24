@@ -9,7 +9,7 @@
         applyNotMeasuredPanel("agent-activity", "activity_payload_missing");
         return;
       }
-      const nextSig = `${data.total_matching || rawItems.length}|${rawItems.slice(0, 6).map((x) => `${x.seq || x.id || ""}:${x.timestamp || ""}`).join(",")}`;
+      const nextSig = `${data.total_matching || rawItems.length}|${rawItems.length}|${rawItems.slice(0, 6).map((x) => `${x.seq || x.id || ""}:${x.timestamp || ""}`).join(",")}`;
       if (fromPulse && panelLastDataSig.get("agent-activity") === nextSig) return;
       panelLastDataSig.set("agent-activity", nextSig);
 
@@ -370,6 +370,9 @@
       });
 
       actState.returnedRecordCount = items.length;
+      actState.totalRecordCount = Number(data.total_matching) || items.length;
+      actState.recordMax = Number(data.list_max) || items.length;
+      actState.firstRecordMs = Number(data.first_record_at_ms) || null;
       actState.uncorrelatedCount = Number(data.uncorrelated_count != null ? data.uncorrelated_count : items.filter((x) => !x.correlation_id).length);
 
       const prevSelected = actState.selectedCorr;
@@ -433,7 +436,11 @@
       activityAbortCtrl = ctrl;
       const mySeq = ++activityReqSeq;
       const myHydrate = liveHydrateSeq;
-      const params = new URLSearchParams({ limit: "120" });
+      const params = new URLSearchParams({ limit: String(actState.fetchLimit || 120) });
+      if (actState.hmSlotFilter && actState.hmSlotFilter.fromMs) {
+        params.set("from_ms", String(actState.hmSlotFilter.fromMs));
+        params.set("to_ms", String(actState.hmSlotFilter.toMs));
+      }
       if (actState.agent && actState.agent !== "all") params.set("agent", actState.agent);
       if (actState.corrFilter && actState.corrFilter !== "all" && !actState.corrFilter.startsWith("audit-seq-")) {
         params.set("correlation_id", actState.corrFilter);
@@ -709,6 +716,7 @@
       const live = window.fdaiV1Live;
       const url = PANEL_API_MAP[panelId];
       if (!live || typeof live.fetchJson !== "function" || !url) return;
+      if (window.fdaiIsPanelDisabled?.(panelId)) return;
       if (!isLiveModeNow()) return;
       const fromPulse = Boolean(opts && opts.fromPulse);
       if (fromPulse && isInteractiveOverlayOrInputBusy()) return;
@@ -976,17 +984,18 @@
       hydrateAgentNodeTooltips();
       bindLivePulseSubscription();
       hydrateAgentsV1Live();
+      mountAgentSearchSuggestions();
       if (typeof window.fdaiAttachColumnPicker === "function") {
         try {
           const agTbl = document.querySelector(".ag-roster-table");
           const agSlot = document.getElementById("agTableColPickerSlot");
-          if (agTbl && agSlot) window.fdaiAttachColumnPicker(agTbl, agSlot, { storageKey: "fdai:agents:roster:cols" });
+          if (agTbl && agSlot) window.fdaiAttachColumnPicker(agTbl, "fdai:agents:roster:cols", agSlot);
           const logTbl = document.querySelector(".ag-log-table");
           const logSlot = document.getElementById("actLogColPickerSlot");
-          if (logTbl && logSlot) window.fdaiAttachColumnPicker(logTbl, logSlot, { storageKey: "fdai:agents:log:cols" });
+          if (logTbl && logSlot) window.fdaiAttachColumnPicker(logTbl, "fdai:agents:log:cols", logSlot);
           const hoTbl = document.querySelector(".ag-ho-table");
           const orgSlot = document.getElementById("orgColPickerSlot");
-          if (hoTbl && orgSlot) window.fdaiAttachColumnPicker(hoTbl, orgSlot, { storageKey: "fdai:agents:pantheon:cols" });
+          if (hoTbl && orgSlot) window.fdaiAttachColumnPicker(hoTbl, "fdai:agents:pantheon:cols", orgSlot);
         } catch (_e) { window.__fdaiReportDiag?.("agents", _e); }
       }
     });

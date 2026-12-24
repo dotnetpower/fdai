@@ -207,6 +207,16 @@ pub fn evaluate_resource_guards_from_json(
     (active_guards, inhibitors)
 }
 
+/// True when a value in `0..=1` is known to be a fraction of a whole (ratio, utilization, rate) or a
+/// change-event presence flag. Any other metric is a count, so `1` means one item, not 100%.
+fn is_unit_interval_metric(low_concept: &str) -> bool {
+    ["ratio", "fraction", "utilization", "_rate"]
+        .iter()
+        .any(|unit| low_concept.contains(unit))
+        || low_concept.starts_with("arm_change_")
+        || low_concept.starts_with("activity_")
+}
+
 /// Directional, domain-aware stress normalization in `[0.0, 1.0]` avoiding `x/(1+x)` saturation:
 /// - Higher is worse for CPU/DTU/RU/errors/latency/degraded counts.
 /// - Lower is worse for Availability (%) and Available Memory Bytes.
@@ -256,7 +266,7 @@ pub fn normalize_metric_stress(concept: &str, raw: f64) -> f64 {
         let c = raw.max(0.0);
         return ((1.0 + c).ln() / (1.0 + 150.0_f64).ln()).clamp(0.0, 1.0);
     }
-    if (0.0..=1.0).contains(&raw) {
+    if (0.0..=1.0).contains(&raw) && is_unit_interval_metric(&low) {
         return raw;
     }
     ((1.0 + raw.abs()).log10() / 6.0).clamp(0.0, 1.0)
@@ -314,6 +324,43 @@ mod tests {
         let err_1 = normalize_metric_stress("Http5xx", 1.0);
         let err_100 = normalize_metric_stress("Http5xx", 100.0);
         assert!(err_1 < err_100 && err_1 < 0.25 && err_100 > 0.80);
+    }
+
+    #[test]
+    fn a_count_of_one_is_not_read_as_a_full_ratio() {
+        for count_metric in [
+            "Transactions",
+            "SuccessfulPullCount",
+            "Requests",
+            "TotalRequests",
+            "ServiceApiHit",
+        ] {
+            let one = normalize_metric_stress(count_metric, 1.0);
+            let two = normalize_metric_stress(count_metric, 2.0);
+            assert!(
+                one < 0.65 && one < two,
+                "{count_metric}=1 must not alert: {one}"
+            );
+        }
+    }
+
+    #[test]
+    fn ratio_and_percentage_metrics_still_reach_the_critical_threshold() {
+        for (metric, raw) in [
+            ("Percentage CPU", 95.0),
+            ("cpu_percent", 100.0),
+            ("MemoryPercentage", 92.0),
+            ("resource_log_error_rate_AppRequests", 1.0),
+            ("EnvCoresQuotaUtilization", 0.95),
+            ("disk_used_ratio", 0.97),
+        ] {
+            let stress = normalize_metric_stress(metric, raw);
+            assert!(
+                stress >= 0.90,
+                "{metric}={raw} must stay critical: {stress}"
+            );
+        }
+        assert_eq!(normalize_metric_stress("arm_change_update", 1.0), 1.0);
     }
 
     #[test]

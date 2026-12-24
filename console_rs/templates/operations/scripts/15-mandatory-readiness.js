@@ -1,4 +1,4 @@
-    /* ---------------- MANDATORY MONITORING READINESS (what works, what stops the rest) ---------------- */
+    /* ---------------- MANDATORY MONITORING READINESS (what works, and why the rest do not) ---------------- */
     (() => {
       const mm = window.fdaiMandatoryMonitoring;
       const { el, tr, pick } = mm;
@@ -13,7 +13,8 @@
         ["core", () => mm.tierLabel("core"), (c) => c.tier !== "extended"],
         ["extended", () => mm.tierLabel("extended"), (c) => c.tier === "extended"],
         ["working", () => tr("동작", "Working"), (c) => mm.isWorking(c.operational_state)],
-        ["stopped", () => tr("멈춤", "Not working"), (c) => !mm.isWorking(c.operational_state)],
+        ["setup", () => tr("설정 필요", "Needs setup"), (c) => mm.needsSetup(c.operational_state)],
+        ["stopped", () => tr("미동작", "Not running"), (c) => mm.isStopped(c.operational_state)],
       ];
 
       function controlLink(id) {
@@ -26,8 +27,10 @@
         return el("details", null, el("summary", { text: tr(`관련 통제 ${ids.length}개 보기`, `Show ${ids.length} controls`) }), list);
       }
 
-      function causeItem(cause, isNote) {
+      function causeItem(cause, isNote, stateById = new Map()) {
         const ids = Array.isArray(cause.controls) ? cause.controls : [];
+        const counts = isNote ? { setup: 0, stopped: 0 } : mm.causeCounts(ids, stateById);
+        const tone = cause.severity === "blocker" ? "sec" : "sre";
         return el(
           "li",
           null,
@@ -35,7 +38,8 @@
             "div",
             { cls: "mm-row" },
             el("h4", { text: pick(cause, "title") }),
-            isNote || !ids.length ? null : mm.badge(cause.severity === "blocker" ? "sec" : "sre", tr(`${ids.length}개 멈춤`, `Stops ${ids.length}`))
+            counts.stopped ? mm.badge(tone, tr(`${counts.stopped}개 미동작`, `${counts.stopped} not running`)) : null,
+            counts.setup ? mm.badge(tone, tr(`${counts.setup}개 설정 필요`, `${counts.setup} need setup`)) : null
           ),
           el("p", { cls: "mm-muted", text: pick(cause, "summary") }),
           mm.fixNode(cause.fix),
@@ -109,6 +113,7 @@
 
       function liveView(data) {
         const { tiers = [], causes = [], notes = [] } = data.console_summary;
+        const stateById = new Map((data.controls || []).map((c) => [c.control_id, c.operational_state]));
         return [
           data.live_observer_connected ? null : el("p", { cls: "mm-muted", text: tr("관제 서비스는 응답했지만 로그 수집기가 연결되지 않았습니다.", "The monitoring service answered, but its log collector is not connected.") }),
           el("dl", { cls: "mm-tiers" }, tiers.map(tierBlock)),
@@ -116,11 +121,11 @@
             ? el(
               "section",
               { "aria-labelledby": "mandatoryCausesTitle" },
-              el("h4", { id: "mandatoryCausesTitle", text: tr("멈춘 이유와 조치", "What is stopping the rest") }),
+              el("h4", { id: "mandatoryCausesTitle", text: tr("나머지의 이유와 조치", "Why the rest need attention") }),
               el("p", { cls: "mm-muted", text: tr("영향이 큰 순서입니다. 한 통제에 이유가 둘 이상일 수 있습니다.", "Largest impact first. A control can have more than one cause.") }),
-              el("ol", { cls: "mm-list" }, causes.map((c) => causeItem(c, false)))
+              el("ol", { cls: "mm-list" }, causes.map((c) => causeItem(c, false, stateById)))
             )
-            : el("p", { text: tr("멈춘 통제가 없습니다.", "No control is stopped.") }),
+            : el("p", { text: tr("조치가 필요한 통제가 없습니다.", "No control needs attention.") }),
           controlsTable(Array.isArray(data.controls) ? data.controls : []),
           notes.length
             ? el(
@@ -146,7 +151,7 @@
 
       function render() {
         $("mandatoryReadinessTitle").textContent = tr("필수 관제 준비 상태", "Mandatory monitoring readiness");
-        $("mandatoryReadinessDesc").textContent = tr("동작하는 통제 수와 나머지가 멈춘 이유, 고칠 곳을 보여 줍니다.", "How many controls work, what stops the rest, and where to fix it.");
+        $("mandatoryReadinessDesc").textContent = tr("동작하는 통제 수, 나머지의 이유와 고칠 곳을 보여 줍니다. '설정 필요'는 점검은 동작하지만 허용 목록이나 기준값이 비어 있어 정상 작업도 탐지될 수 있는 상태입니다.", "How many controls work, why the rest do not, and where to fix it. \"Needs setup\" means the check runs, but its allowlist or baseline is empty, so normal work can be reported too.");
         $("mandatoryReadinessRefresh").textContent = tr("새로고침", "Refresh");
         const body = $("mandatoryReadinessBody");
         const retryHadFocus = document.activeElement?.hasAttribute?.("data-mm-retry");

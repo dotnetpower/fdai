@@ -6,6 +6,8 @@ use fdai_adapter_postgres::pg_quote_literal;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
+mod audit_scope;
+pub(crate) use audit_scope::adopt_upstream_audit_paging;
 mod part1_auditchainfilter;
 #[allow(unused_imports)]
 use part1_auditchainfilter::{

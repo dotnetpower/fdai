@@ -131,6 +131,9 @@
 
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; }
+/* Controls whose target panel is turned off by the running edition (see wireEditionAvailability). */
+[data-edition-hidden] { display: none !important; }
+[data-edition-unlinked] { cursor: default; }
 html, body { height: 100%; margin: 0; }
 body {
   background: var(--cs-bg);
@@ -8089,11 +8092,13 @@ th[data-sort-key][aria-sort="descending"]::after {
 
 .cs-step-guide {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
 }
 
 .cs-step-row {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
 }
 

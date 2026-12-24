@@ -232,6 +232,9 @@
         if (!actState.hmSlotFilter) return true;
         const ms = parseEventEpochMs(step && step.payload ? step.payload : step);
         if (ms == null) return true;
+        if (liveMode && actState.hmSlotFilter.fromMs) {
+          return ms >= actState.hmSlotFilter.fromMs && ms < actState.hmSlotFilter.toMs;
+        }
         const d = new Date(ms);
         const di = (d.getDay() + 6) % 7;
         const si = Math.floor(d.getHours() / 2);
@@ -299,7 +302,7 @@
           const uncorr = actState.uncorrelatedCount || TRAJECTORIES.filter((t) => String(t.id || "").startsWith("audit-seq-")).length;
           const srcNodes = [
             document.createTextNode("보존된 운영 이력 "),
-            createEl("strong", { text: `${totalRecs.toLocaleString()}건` }),
+            createEl("strong", { text: liveMode ? actCoverageText(actCurrentCoverage()) : `${totalRecs.toLocaleString()}건` }),
             document.createTextNode("에서 구성한 작업 흐름 "),
             createEl("strong", { text: `${filteredTrajs.length}건` }),
             document.createTextNode(` (유형별 ${groupedTrajs.length}개 묶음)`)
@@ -428,6 +431,10 @@
                 }
               }));
             }
+          }
+          if (liveMode && measured && groupedTrajs.length <= visibleGroups.length) {
+            const older = createActLoadMoreEl(actCurrentCoverage());
+            if (older) frag.appendChild(older);
           }
           trajListEl.replaceChildren(frag);
         }
@@ -1320,6 +1327,7 @@
         ];
         const hasLiveHm = liveMode && actState.heatmapMeasured && Array.isArray(actState.liveHeatmap) && actState.liveHeatmap.length === 7;
         const tzLabel = actState.liveHeatmapTz || getLocalTzLabel();
+        const hmNowMs = Date.now();
         let maxLive = 0;
         if (hasLiveHm) {
           for (const row of actState.liveHeatmap) {
@@ -1349,8 +1357,15 @@
             let tip;
             let bodyTxt;
             let hasActivity = false;
+            const slotWindow = actSlotWindow(hmNowMs, di, si);
+            const slotState = liveMode ? actSlotState(slotWindow, hmNowMs, actState.firstRecordMs) : "measured";
             if (liveMode) {
-              if (!hasLiveHm) {
+              if (hasLiveHm && slotState !== "measured") {
+                lv = -1;
+                count = "미수집";
+                bodyTxt = slotState === "future" ? "아직 오지 않은 시간대" : "첫 기록 이전 시간대";
+                tip = `${dayLbl} ${s} 구간 (${tzLabel}): ${slotState === "future" ? "아직 오지 않은 시간대라 데이터가 없습니다." : "첫 운영 기록 이전이라 데이터가 없습니다."}`;
+              } else if (!hasLiveHm) {
                 lv = -1;
                 count = "미측정";
                 tip = `${dayLbl} ${s} 구간 (${tzLabel}): 운영 이력 미측정 (수집된 데이터 없음 · 0건 대체 금지)`;
@@ -1410,10 +1425,18 @@
                     actState.hmSlotFilter = null;
                     showLocalToast("시간대 필터를 해제했습니다.");
                   } else {
-                    actState.hmSlotFilter = { di, si, label: `${dayLbl} ${s}` };
+                    actState.hmSlotFilter = {
+                      di,
+                      si,
+                      label: `${dayLbl} ${s}`,
+                      fromMs: slotWindow.fromMs,
+                      toMs: slotWindow.toMs,
+                      count: liveMode ? Number(actState.liveHeatmap[di][si]) || 0 : null
+                    };
                     showLocalToast(`${dayLbl} ${s} 구간 작업으로 필터링했습니다.`);
                   }
                   renderActivityPanel();
+                  reloadActivityRecords();
                 }
               }
             });
@@ -1443,7 +1466,9 @@
       if (viewStatusEl) {
         const viewLabels = {
           swimlane: measured ? `${filteredTrajs.length}건` : "미측정",
-          livelog: measured ? `로그 ${TRAJECTORIES.reduce((acc, tr) => acc + tr.steps.length, 0)}건` : "미측정",
+          livelog: measured
+            ? `로그 ${liveMode ? actCoverageText(actCurrentCoverage()) : `${TRAJECTORIES.reduce((acc, tr) => acc + tr.steps.length, 0)}건`}`
+            : "미측정",
           heatmap: (() => {
             if (liveMode) {
               if (!actState.heatmapMeasured || !Array.isArray(actState.liveHeatmap)) return "히트맵 미측정";
@@ -1540,6 +1565,7 @@
       actState.hmSlotFilter = null;
       actState.visibleLimit = 20;
       renderActivityPanel();
+      reloadActivityRecords();
     });
     document.getElementById("actOpenStepDetailBtn")?.addEventListener("click", (ev) => {
       openDomainInspector("actPayloadInspector", ev.currentTarget);

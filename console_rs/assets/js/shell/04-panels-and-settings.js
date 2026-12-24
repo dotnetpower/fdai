@@ -271,9 +271,7 @@
               display_title: opts.title || "",
               raw_reason: opts.rawReason || "",
             };
-        closeFloatingDrawer(false);
-        toggleChatSidebar(true);
-        appendUserAndAgentTurn(askPrompt, { focusContext });
+        window.fdaiOpenChatWithPrompt(askPrompt, { focusContext });
       });
     }
     scrim.hidden = false;
@@ -321,9 +319,9 @@
       promptText = String(promptOrOpts || "").trim();
     }
     if (!promptText) return;
-    const wasSidebarClosed = !chatOpen;
-    toggleChatSidebar(true);
-    appendUserAndAgentTurn(promptText, { focusContext, freshSession: wasSidebarClosed });
+    // Ask buttons only draft the question: sending costs a model call and saves a conversation, so the
+    // operator reviews the text and presses send.
+    window.fdaiOpenChatWithPrompt(promptText, { focusContext });
   };
 
   // Shared Table Sorting & Formula-Safe UTF-8 BOM CSV Export
@@ -359,6 +357,12 @@
         const nextDir = cur === "ascending" ? "descending" : "ascending";
         headers.forEach((h) => h.removeAttribute("aria-sort"));
         th.setAttribute("aria-sort", nextDir);
+        // A table that shows one page of a longer list handles this event and sorts the whole list.
+        const sortEvent = new CustomEvent("fdai:sort", {
+          cancelable: true,
+          detail: { key: th.getAttribute("data-sort-key"), dir: nextDir },
+        });
+        if (!tableEl.dispatchEvent(sortEvent)) return;
         const rows = Array.from(tbody.rows);
         rows.sort((ra, rb) => {
           const a = parseSortableValue(ra.cells[colIdx]);

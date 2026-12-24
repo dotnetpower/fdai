@@ -74,6 +74,20 @@
       function isWorking(state) {
         return state === "active" || state === "active_with_caveats";
       }
+      // <fdai-mandatory-counts>
+      /** A control that needs setup still runs and raises alerts, so it is neither working nor stopped. */
+      function needsSetup(state) {
+        return state === "needs_policy_configuration";
+      }
+      function isStopped(state) {
+        return state !== "active" && state !== "active_with_caveats" && !needsSetup(state);
+      }
+      /** How many of a cause's controls need setup and how many do not run. */
+      function causeCounts(controlIds, stateById) {
+        const states = controlIds.map((id) => stateById.get(id));
+        return { setup: states.filter(needsSetup).length, stopped: states.filter(isStopped).length };
+      }
+      // </fdai-mandatory-counts>
       function tierLabel(tier) {
         return tier === "extended" ? tr("확장", "Extended") : tr("기본", "Core");
       }
@@ -126,7 +140,7 @@
         return el("div", { cls: "mm-code" }, el("pre", { cls: "cs-code-pre", tabindex: "0", text }), copyButton(text));
       }
 
-      /** The one next action of a cause. Only same-origin paths become links. */
+      /** The one next action of a cause. Only same-origin paths and the Entra admin center become links. */
       function fixNode(fix) {
         if (!fix) return null;
         const label = pick(fix, "label");
@@ -136,7 +150,10 @@
         }
         const text = pick(fix, "copy");
         if (fix.kind === "instruction" && text) {
-          return el("div", { cls: "mm-instruction" }, el("p", { cls: "mm-muted", text: label }), codeBlock(text));
+          const place = /^https:\/\/entra\.microsoft\.com(?:\/|$)/.test(href)
+            ? el("a", { href, target: "_blank", rel: "noopener noreferrer", text: label })
+            : el("p", { cls: "mm-muted", text: label });
+          return el("div", { cls: "mm-instruction" }, place, codeBlock(text));
         }
         return el("p", { cls: "mm-muted", text: label });
       }
@@ -215,7 +232,7 @@
       }
 
       return {
-        DEFINITIONS_HREF, badge, codeBlock, copyButton, definitionHref, el, evaluationMeta, fixNode, getJson, isEn, isWorking,
-        linkedCard, loadReadiness, notice, onReady, pick, setBadge, shortId, stateMeta, tierLabel, tr, unavailableText,
+        DEFINITIONS_HREF, badge, codeBlock, copyButton, definitionHref, el, evaluationMeta, fixNode, getJson, isEn, isStopped, isWorking,
+        causeCounts, linkedCard, loadReadiness, needsSetup, notice, onReady, pick, setBadge, shortId, stateMeta, tierLabel, tr, unavailableText,
       };
     })();

@@ -95,6 +95,48 @@
     return false;
   };
 
+  // Keep controls that lead to a panel this edition turned off out of reach. Links rendered later by
+  // live hydration are covered by the observer. A link that carries information of its own (KPI card,
+  // table row) keeps its content and only stops being a link; a plain action is hidden.
+  function wireEditionAvailability() {
+    const PANEL_ATTRS = ["data-sl-nav", "data-jump-panel", "data-hub-trigger", "data-panel-tab"];
+    const CONTROL_SELECTOR = PANEL_ATTRS.map((a) => `[${a}]`).join(",");
+    const isInformative = (a) => Boolean(a.querySelector("strong, b, .kpi-value, [data-ov-kpi], .kpi-foot, td, h2, h3"));
+    const gate = (el) => {
+      if (el.matches("a[href]")) {
+        if (!window.fdaiIsHrefDisabled(el.getAttribute("href"))) {
+          el.removeAttribute("data-edition-hidden");
+          return;
+        }
+        if (!isInformative(el)) {
+          el.setAttribute("data-edition-hidden", "");
+          return;
+        }
+        el.removeAttribute("href");
+        el.setAttribute("data-edition-unlinked", "");
+        return;
+      }
+      const pid = PANEL_ATTRS.map((a) => el.getAttribute(a)).find(Boolean);
+      if (pid && window.fdaiIsPanelDisabled(pid)) el.setAttribute("data-edition-hidden", "");
+      else el.removeAttribute("data-edition-hidden");
+    };
+    const selector = `a[href],${CONTROL_SELECTOR}`;
+    const sweep = (root) => {
+      if (root.matches?.(selector)) gate(root);
+      root.querySelectorAll?.(selector).forEach(gate);
+    };
+    sweep(document);
+    new MutationObserver((records) => {
+      records.forEach((rec) => {
+        if (rec.type === "attributes") {
+          if (rec.target.matches(selector)) gate(rec.target);
+          return;
+        }
+        rec.addedNodes.forEach((n) => { if (n.nodeType === 1) sweep(n); });
+      });
+    }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["href", ...PANEL_ATTRS] });
+  }
+
   window.activatePanel = activatePanel;
   if (STENCIL_ACTIVE) {
     document.querySelectorAll(".panel-view[data-panel-id]").forEach((el) => {
@@ -105,6 +147,7 @@
       const pid = el.getAttribute("data-tab") || el.getAttribute("data-panel") || el.getAttribute("data-target-panel");
       if (pid && !isStencilPanelEnabled(pid)) el.hidden = true;
     });
+    wireEditionAvailability();
   }
   const initialPanel = panelFromLocation();
   if (initialPanel && isStencilPanelEnabled(initialPanel) && document.querySelector(`.panel-view[data-panel-id="${initialPanel}"]`)) {

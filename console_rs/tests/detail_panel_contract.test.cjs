@@ -227,12 +227,12 @@ test("shared drawer close paths separate UI close, history close and programmati
   assert.match(open, /drawerBodyEl\.scrollTop = 0/);
 
   // Programmatic callers (panel navigation, chat hand-off) must keep the replace behaviour.
-  // Panel navigation and the auto-close link handler call it bare; the two chat hand-off callers
-  // spell the same non-UI path out as `{ viaUi: false }`, which never reaches history.back().
+  // Panel navigation and the auto-close link handler call it bare; every chat hand-off goes through
+  // fdaiOpenChatWithPrompt, which spells the same non-UI path out as `{ viaUi: false }`.
   const bare = SHELL.match(/\bcloseDrawer\(\);/g) || [];
   assert.equal(bare.length, 2, "panel navigation and auto-close stay bare programmatic closes");
   const explicitProgrammatic = SHELL.match(/\bcloseDrawer\(\{ viaUi: false \}\);/g) || [];
-  assert.equal(explicitProgrammatic.length, 2, "chat hand-off closes are explicit non-UI closes");
+  assert.equal(explicitProgrammatic.length, 1, "the shared chat hand-off closes the drawer without Back");
   assert.equal((close.match(/history\.back\(\)/g) || []).length, 1, "only the viaUi === true branch may trigger Back");
   assert.ok(SHELL.includes("closeDrawer({ fromHistory: true })"), "popstate closes the drawer without a URL write");
 });

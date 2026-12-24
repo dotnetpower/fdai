@@ -425,9 +425,10 @@
         ["최근 7일 활동", `${active7dText}${shareLabel}`],
         ["권한 경계", createBadgeEl(auth.tone, auth.label)],
         ["실행 모드 · 최근 관측", `${modeVal} · ${a.observed && a.since ? a.since : "미측정"}`],
-        ["주 / 백업 담당자", isStewardAtRisk
+        // Stewards are never read when the handover panel is disabled.
+        ...(window.fdaiIsPanelDisabled?.("handover") ? [] : [["주 / 백업 담당자", isStewardAtRisk
           ? createBadgeEl("sre", `주 ${stewardPrimary} · 백업 ${stewardBackup}`)
-          : `주 ${stewardPrimary} · 백업 ${stewardBackup}`]
+          : `주 ${stewardPrimary} · 백업 ${stewardBackup}`]])
       ]);
       blocks.push(createEl("div", { className: "ag-dr-section cs-dr-section" },
         createSummaryCallout(`${a.work} (${auth.desc})`),

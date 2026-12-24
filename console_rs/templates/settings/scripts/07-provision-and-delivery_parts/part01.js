@@ -443,11 +443,12 @@
     return map[k] || String(code || "-");
   }
 
-  function humanProbeName(id) {
+  function humanProbeName(id, probe) {
     const k = String(id || "").trim();
+    const fact = window.fdaiSettingsFacts.probeText(k, probe);
+    if (fact) return fact[0][0];
     const map = {
       "audit.append": "감사 로그 기록 점검",
-      "audit.chain": "운영 이력 해시 무결성 점검",
       "db.connection": "PostgreSQL 원장 연결 점검",
       "ontology.ready": "온톨로지 스키마 준비 점검",
       "policy.bundle": "정책 번들 무결성 점검",
@@ -543,6 +544,8 @@
 
   let provSection = "provision";
   let provTab = "stages";
+  let provPath = "hub";
+  let provHasRun = false;
   let provStageStep = 0;
   let onbIncompleteOnly = false;
   let liveProvTabRows = { stages: null, readiness: null, resources: null };
@@ -583,6 +586,13 @@
     setProvSection("provision", { skipUrlSync: true });
   }
 
+  // The selected path decides only the image stage; the other rows describe this installation now.
+  function provTabRows() {
+    const rows = isLiveMode() ? liveProvTabRows[provTab] : (SAMPLE_PROV_TABS[provTab] || []);
+    if (!Array.isArray(rows) || provTab !== "stages") return rows;
+    return rows.map((r) => (r.id === "stage-3-signature" ? { ...r, ...window.fdaiSettingsFacts.signatureStage(provPath) } : r));
+  }
+
   function renderProvisionTab() {
     const body = document.getElementById("slProvTabBody");
     const statusBadge = document.getElementById("slProvStageStatus");
@@ -590,9 +600,7 @@
     const progFill = document.getElementById("slProvProgressFill");
     if (!body) return;
 
-    const rows = isLiveMode()
-      ? liveProvTabRows[provTab]
-      : (SAMPLE_PROV_TABS[provTab] || []);
+    const rows = provTabRows();
 
     if (!Array.isArray(rows) || rows.length === 0) {
       body.replaceChildren(
@@ -610,12 +618,18 @@
     }
 
     if (provTab === "stages") {
+      // Without a deployment run there is no progress to show, only what is in place now.
+      const hasRun = !isLiveMode() || provHasRun;
       const doneCnt = rows.filter((r) => r.tone === "live").length;
-      const pct = Math.round((doneCnt / rows.length) * 100);
+      const pct = hasRun ? Math.round((doneCnt / rows.length) * 100) : 0;
       if (progTrack) progTrack.setAttribute("aria-valuenow", String(pct));
       if (progFill) progFill.style.width = `${pct}%`;
       const sumEl = document.getElementById("slProvProgressSummary");
-      if (sumEl) sumEl.textContent = `${fmtPercent(pct)} (${fmtNumber(doneCnt)} / ${fmtNumber(rows.length)} 단계)`;
+      if (sumEl) {
+        sumEl.textContent = hasRun
+          ? `${fmtPercent(pct)} (${fmtNumber(doneCnt)} / ${fmtNumber(rows.length)} 단계)`
+          : `실행 기록 없음 · 현재 확인 ${fmtNumber(doneCnt)} / ${fmtNumber(rows.length)}`;
+      }
     }
 
     const frag = document.createDocumentFragment();
@@ -681,9 +695,14 @@
 
     const items = isLiveMode() ? liveOnbItems : SAMPLE_ONBOARDING_ITEMS;
     if (!Array.isArray(items) || items.length === 0) {
+      const answered = Array.isArray(items);
       box.replaceChildren(
-        mkEmptyBox("초기 설정 점검 데이터 없음 (미측정)", "상위 운영 API 또는 PostgreSQL에서 온보딩 프로젝션이 아직 수집되지 않았습니다.")
+        mkEmptyBox("초기 설정 점검 데이터 없음 (미측정)", answered
+          ? "초기 설정 점검 결과를 기록하는 기능이 아직 없습니다. 위의 준비 상태 카드에서 수집 상태를 확인하세요."
+          : "운영 API 응답을 받지 못해 초기 설정 점검 결과를 확인하지 못했습니다.")
       );
+      const probeModeEl = document.getElementById("slOnbProbeModeDesc");
+      if (probeModeEl && answered) probeModeEl.textContent = "점검 상태: 미측정 (기록 기능 없음)";
       if (badge) {
         badge.className = "cs-badge tone-neutral";
         badge.replaceChildren(el("span", "cs-dot"), document.createTextNode("미측정"));
@@ -846,10 +865,10 @@
       const approvedCnt = payload.approved_count || 0;
       const pendingCnt = payload.pending_hil_count || 0;
       if (statusBadge) {
-        const tone = clusters.length === 0 || approvedCnt === clusters.length ? "live" : "sre";
+        const tone = clusters.length === 0 ? "neutral" : (approvedCnt === clusters.length ? "live" : "sre");
         const label = clusters.length > 0
           ? `${clusters.length}개 발견 · 준비 ${approvedCnt}건 · 대기 ${pendingCnt}건`
-          : "모두 연결됨";
+          : "비공개 클러스터 없음";
         statusBadge.className = `cs-badge tone-${tone}`;
         statusBadge.replaceChildren(el("span", "cs-dot"), document.createTextNode(label));
       }
@@ -1027,6 +1046,9 @@
       const runId = progRun?.id || progRun?.run_id || "";
       const runLabel = progRun?.name || runId || "미측정";
       const pfRev = pf[0]?.payload?.revision ?? null;
+      const auditProbe = probes.find((p) => p.probe_id === "audit.chain") || null;
+      const auditLinked = auditProbe?.check === "hash_links" && auditProbe.status === "passed";
+      provHasRun = Boolean(progRun);
 
       const streamEl = document.getElementById("slProvStreamState");
       const runIdEl = document.getElementById("slProvRunId");
@@ -1061,7 +1083,7 @@
         const lat = typeof p.latency_ms === "number" ? `${p.latency_ms.toFixed(1)}ms` : "미측정";
         return {
           id: p.probe_id || `probe-${idx + 1}`,
-          label: humanProbeName(p.probe_id),
+          label: humanProbeName(p.probe_id, p),
           tone: ok ? "live" : "sre",
           badge: `${ok ? "통과" : humanMode(p.status || "점검 필요")} · ${lat}`,
         };
@@ -1115,9 +1137,11 @@
         {
           id: "stage-7-effect-verify",
           label: "7단계 · 독립 효과 검증 · 운영 이력 봉인",
-          detail: "2단계 해시 체인 무결성 및 조회 전용 재생 근거 기록",
-          tone: totalProbes > 0 && passedProbes === totalProbes ? "live" : "neutral",
-          badge: totalProbes > 0 && passedProbes === totalProbes ? "감사 체인 정상" : "검증 대기",
+          detail: "최근 운영 이력의 해시 연결만 확인합니다. 배포 효과 검증 기록은 아직 없습니다.",
+          tone: auditLinked ? "live" : (auditProbe?.status === "failed" ? "sre" : "neutral"),
+          badge: auditLinked
+            ? `최근 ${fmtNumber(auditProbe.records_checked)}건 해시 연결 확인`
+            : (auditProbe?.status === "failed" ? "운영 이력 점검 실패" : "미측정"),
         },
       ];
 
@@ -1228,7 +1252,7 @@
         ];
       }
     } else {
-      liveOnbItems = [];
+      liveOnbItems = null;
       const probeDesc = document.getElementById("slOnbProbeModeDesc");
       if (probeDesc) probeDesc.textContent = "프로브 상태: 미측정 (상위 API 미연결)";
       const tupleCard = document.getElementById("slOnbMissingTupleCard");
@@ -1559,6 +1583,8 @@
         x.tabIndex = on ? 0 : -1;
       });
       if (focusBtn) btn.focus();
+      provPath = PROV_PATHS[key] ? key : "hub";
+      renderProvisionTab();
       const meta = PROV_PATHS[key];
       if (meta) {
         const t = document.getElementById("slProvPathTitle");

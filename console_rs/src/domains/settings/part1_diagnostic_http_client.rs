@@ -1382,6 +1382,13 @@ pub(super) async fn api_settings_general_patch(
     )
 }
 
+/// Edition and deployed revision of this console. The binary carries no product version, so none is
+/// reported.
+fn installation_facts(state: &AppState) -> Value {
+    let revision = std::env::var("CONTAINER_APP_REVISION").ok().filter(|v| !v.trim().is_empty());
+    json!({ "edition": state.stencil.stencil_id, "revision": revision })
+}
+
 pub(super) async fn api_settings_environment(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1416,6 +1423,7 @@ pub(super) async fn api_settings_environment(
                 "db_connected": db_connected,
                 "db_degraded": db_configured && !db_connected,
                 "no_zero_for_unmeasured": true,
+                "installation": installation_facts(&state),
                 "data": data
             }),
         );
@@ -1432,6 +1440,7 @@ pub(super) async fn api_settings_environment(
                     "measurement_status": "measured",
                     "measurement_state": "measured",
                     "no_zero_for_unmeasured": true,
+                    "installation": installation_facts(&state),
                     "data": db_data
                 }),
             );

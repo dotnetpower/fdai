@@ -734,12 +734,15 @@
   }
 
   async function refreshAll() {
+    // These reads belong to the vulnerability panel; an edition without it answers 403 every time.
+    const shieldOff = Boolean(window.fdaiIsPanelDisabled?.("vulnerability-risk"));
+    const readShield = (url, key) => (shieldOff ? Promise.resolve(null) : fetchJson(url, key));
     const [cat, ov, cp, al, hc, dr] = await Promise.all([
-      st.catalog ? Promise.resolve(st.catalog) : fetchJson("/api/v1/subscription-shield/catalog", "cat"),
-      fetchJson("/api/v1/subscription-shield/overview", "ov"),
-      fetchJson("/api/v1/subscription-shield/choke-points", "cp"),
+      st.catalog ? Promise.resolve(st.catalog) : readShield("/api/v1/subscription-shield/catalog", "cat"),
+      readShield("/api/v1/subscription-shield/overview", "ov"),
+      readShield("/api/v1/subscription-shield/choke-points", "cp"),
       fetchJson("/api/v1/subscription-shield/inbox-alerts", "al"),
-      fetchJson("/api/v1/subscription-shield/hot-causal", "hc"),
+      readShield("/api/v1/subscription-shield/hot-causal", "hc"),
       fetchJson("/api/v1/subscription-shield/threat-intel/dynamic-rules", "ti"),
     ]);
     if (cat) st.catalog = cat;

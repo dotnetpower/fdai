@@ -536,6 +536,11 @@ pub fn resolve_route_target(raw_path: &str) -> Option<RouteStencilTarget> {
                 default_panel: "labs",
             });
         }
+        "/components" | "/components-v2" => {
+            return Some(RouteStencilTarget::PanelPage {
+                panel_id: String::from("components-overview"),
+            });
+        }
         "/chat" => {
             return Some(RouteStencilTarget::PanelPage {
                 panel_id: String::from("command-deck-chat"),
@@ -971,6 +976,14 @@ mod tests {
 
     #[test]
     fn route_resolution_maps_pages_and_apis() {
+        for path in ["/components", "/components-v2"] {
+            assert_eq!(
+                resolve_route_target(path),
+                Some(RouteStencilTarget::PanelPage {
+                    panel_id: String::from("components-overview")
+                })
+            );
+        }
         assert_eq!(
             resolve_route_target("/operations/hil-queue"),
             Some(RouteStencilTarget::PanelPage {
