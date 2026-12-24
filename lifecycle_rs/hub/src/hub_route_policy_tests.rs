@@ -144,6 +144,7 @@ fn high_privilege_routes_require_approver_and_unknown_mutations_are_denied() {
         (Method::POST, "/v1/installations/i1/suppressions"),
         (Method::POST, "/v1/installations/i1/plans/p1/confirmations"),
         (Method::POST, "/v1/catalog/updates/check"),
+        (Method::POST, "/v1/azure-installations/update/dry-run"),
     ] {
         assert!(enforce_route_rbac(&m, p, &contributor, &policy).is_ok(), "{m} {p}");
     }

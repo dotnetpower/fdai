@@ -70,9 +70,10 @@ async fn p0_01_azure_update_routes_enforce_csrf_origin_content_type_and_remote_m
         let _ = fdai_http_runtime::axum::serve(listener, app).await;
     });
 
-    // Missing Content-Type -> 415 on discover, update, abort
+    // Missing Content-Type -> 415 on discover, update/dry-run, update, abort
     for path in [
         "/v1/azure-installations/discover",
+        "/v1/azure-installations/update/dry-run",
         "/v1/azure-installations/update",
         "/v1/azure-installations/update/abort",
     ] {

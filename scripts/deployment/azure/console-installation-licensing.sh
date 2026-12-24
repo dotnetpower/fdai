@@ -539,10 +539,23 @@ metadata:
     azure.workload.identity/client-id: "${agent_uami_client_id}"
 automountServiceAccountToken: true
 ---
+# Pre-create the empty staged-entitlement Secret without data/stringData so re-applies preserve
+# any carrier already staged by fdai-lifecycle-agent. Because the Secret exists before the agent
+# starts, the Role below needs no unnamed secrets create verb (C-6).
+apiVersion: v1
+kind: Secret
+metadata:
+  name: fdai-staged-entitlement
+  labels:
+    app.kubernetes.io/name: fdai-lifecycle-agent
+    app.kubernetes.io/part-of: fdai
+    app.kubernetes.io/component: lifecycle-agent
+    fdai.io/managed: "true"
+type: Opaque
+---
 # Least privilege for the in-cluster Kubernetes API client: rollouts of the FDAI
-# deployments (get/list/watch/patch/update + replicaset/pod status) and only the staged
-# entitlement Secret. Kubernetes cannot scope the create verb by resourceNames, so it stays
-# unnamed while read/update/patch are pinned to the single Secret the agent manages.
+# deployments (get/list/watch/patch/update + replicaset/pod status) and only the pre-created
+# staged entitlement Secret (get/update/patch scoped by resourceNames, no unnamed create).
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -562,9 +575,6 @@ rules:
   - apiGroups: [""]
     resources: ["pods"]
     verbs: ["get", "list", "watch"]
-  - apiGroups: [""]
-    resources: ["secrets"]
-    verbs: ["create"]
   - apiGroups: [""]
     resources: ["secrets"]
     resourceNames: ["fdai-staged-entitlement"]

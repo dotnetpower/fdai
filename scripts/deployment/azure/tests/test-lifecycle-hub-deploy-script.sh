@@ -261,7 +261,10 @@ grep -q 'automountServiceAccountToken: true' "$m" || fail "SA token must be auto
 grep -q 'livenessProbe:' "$m" && grep -q 'path: /healthz' "$m" || fail "agent probes missing"
 grep -q 'FDAI_AGENT_HEALTH_ADDR, value: "0.0.0.0:8086"' "$m" || fail "health addr env missing"
 grep -q "image: \"cr.example.io/fdai-lifecycle-agent@${dg}\"" "$m" || fail "agent must deploy by signed digest"
+grep -q 'kind: Secret' "$m" && grep -q 'name: fdai-staged-entitlement' "$m" || fail "staged entitlement Secret must be pre-created"
+awk '/kind: Secret/,/^---$/' "$m" | grep -Eq '^[[:space:]]*(data|stringData):' && fail "pre-created Secret must omit data/stringData so re-applies preserve staged carriers"
 grep -q 'resourceNames: \["fdai-staged-entitlement"\]' "$m" || fail "secret access must be resourceName-scoped"
+awk '/kind: Role/,/^---$/' "$m" | grep -q '"create"' && fail "agent Role must not grant unnamed secrets create verb"
 grep -q 'configmaps' "$m" && fail "configmaps access must be removed"
 grep -q '"jobs"' "$m" && fail "jobs access must be removed"
 for v in '"deployments"' '"replicasets"' '"pods"'; do grep -q "$v" "$m" || fail "RBAC missing $v"; done
