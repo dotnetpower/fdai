@@ -177,7 +177,7 @@ make console-v1-up
 # Run Release Hub (Pure-Rust server + prebuilt UI) -> http://127.0.0.1:8022
 make release-hub-up
 
-# Run Lifecycle Hub (Azure Setup Wizard + fleet UI) -> http://127.0.0.1:8021
+# Run Lifecycle Hub (FDAI Setup Wizard + fleet UI) -> http://127.0.0.1:8021
 make lifecycle-hub-up
 
 # Or start all 9 Pure-Rust services together (Core + Operator + Hubs + Console v1)

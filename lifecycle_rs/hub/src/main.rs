@@ -57,7 +57,7 @@ fn print_bootstrap_banner(host: &str, port: u16, defaults: &BootstrapDefaults) {
         println!();
         println!("FDAI Lifecycle Hub 실행 중 ({})", build.build_label);
         println!("  Lifecycle Hub UI      : {ui_url}");
-        println!("  Azure 배포 마법사     : {setup_url}");
+        println!("  FDAI 설치 마법사      : {setup_url}");
         println!("  Release Hub           : {}", defaults.release_hub_url);
         if !az_installed {
             println!("  참고: Azure 배포를 진행하려면 Azure CLI(az) 설치 및 'az login'이 필요합니다.");

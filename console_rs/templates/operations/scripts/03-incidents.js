@@ -1912,6 +1912,8 @@ fi`,
       const incInterveneOpen = Boolean(window._opsIncInterveneOpen);
 
       const liteOps = isLiteOpsMode();
+      // Lite has no approval queue: a stored approval link must not surface approval controls.
+      const linkedApproval = liteOps ? null : cur.linkedHil;
       const isResolved = cur.tone === "live" || cur.status === "해결됨";
       const hypUnconfirmed = !cur.hypothesis || /대기|미확정|추정|가능성|1차|진행 중|분석 중|조사 중|추적|초기 관측|in progress|pending|investigating/i.test(String(cur.hypothesis));
       const cleanSummarySentence = String(cur.summary || cleanTitle).trim().replace(/\.$/, "");
@@ -2012,8 +2014,8 @@ fi`,
             "div",
             { className: "cs-wb-actions" },
             domEl("span", { className: `cs-badge tone-${safeTone(cur.tone)}` }, domEl("span", { className: "cs-dot" }), String(cur.status ?? "")),
-            cur.linkedHil
-              ? domEl("button", { type: "button", className: "cs-btn cs-btn-sm cs-btn-accent", attrs: { "data-jump-hil": cur.linkedHil, "data-no-float-open": "true", "data-action-surface": "navigate" }, text: `연결 승인(${cur.linkedHil})` })
+            linkedApproval
+              ? domEl("button", { type: "button", className: "cs-btn cs-btn-sm cs-btn-accent", attrs: { "data-jump-hil": linkedApproval, "data-no-float-open": "true", "data-action-surface": "navigate" }, text: `연결 승인(${linkedApproval})` })
               : null,
             domEl("button", {
               type: "button",
@@ -2209,8 +2211,8 @@ fi`,
         domEl(
           "div",
           { className: "cs-bluf-aside ops-inc-bluf-actions" },
-          cur.linkedHil
-            ? domEl("button", { type: "button", className: "cs-btn cs-btn-sm ops-inc-btn-primary", id: "incPrimaryCtaBtn", attrs: { "data-jump-hil": cur.linkedHil, "data-no-float-open": "true", "data-action-surface": "navigate" }, text: `승인 결정하러 가기 (${cur.linkedHil})` })
+          linkedApproval
+            ? domEl("button", { type: "button", className: "cs-btn cs-btn-sm ops-inc-btn-primary", id: "incPrimaryCtaBtn", attrs: { "data-jump-hil": linkedApproval, "data-no-float-open": "true", "data-action-surface": "navigate" }, text: `승인 결정하러 가기 (${linkedApproval})` })
             : (!isResolved
               ? domEl("button", { type: "button", className: "cs-btn cs-btn-sm ops-inc-btn-primary", id: "incPrimaryCtaBtn", attrs: { "data-no-float-open": "true" }, text: "조치안 · Dry-Run 보기" })
               : domEl("button", { type: "button", className: "cs-btn cs-btn-sm ops-inc-btn-primary", id: "incPrimaryCtaBtn", attrs: { "data-no-float-open": "true" }, text: "해결 여부 재검증" })),
@@ -2451,8 +2453,8 @@ fi`,
                     { className: "ops-inc-action-foot" },
                     liteOps
                       ? domEl("button", { type: "button", className: "cs-btn cs-btn-sm ops-inc-btn-primary", id: "incCopyPlanCodeBtn", attrs: { "data-no-float-open": "true", "data-action-surface": "copy" }, text: incActionTab === "terraform" ? "Terraform 복사" : "az CLI 복사" })
-                      : (cur.linkedHil
-                        ? domEl("button", { type: "button", className: "cs-btn cs-btn-sm ops-inc-btn-primary", attrs: { "data-jump-hil": cur.linkedHil, "data-no-float-open": "true", "data-action-surface": "navigate" }, text: `연결된 승인 요청 열기 (${cur.linkedHil})` })
+                      : (linkedApproval
+                        ? domEl("button", { type: "button", className: "cs-btn cs-btn-sm ops-inc-btn-primary", attrs: { "data-jump-hil": linkedApproval, "data-no-float-open": "true", "data-action-surface": "navigate" }, text: `연결된 승인 요청 열기 (${linkedApproval})` })
                         : domEl("button", { type: "button", className: "cs-btn cs-btn-sm ops-inc-btn-primary", id: "incCreateHilBtn", attrs: { "data-no-float-open": "true", "data-action-risk": "write" }, text: "승인 요청 생성" })),
                     liteOps
                       ? domEl("button", { type: "button", className: "cs-btn cs-btn-sm", id: "incCardReprobeBtn", attrs: { "data-no-float-open": "true" }, text: "상태 재검증" })
@@ -3042,7 +3044,7 @@ fi`,
         domEl("div", { className: "insp-title", text: "권장 조치 · 즉시 연계" }),
         domEl("p", { className: "insp-summary", text: cur.recommendedAction || "근거 타임라인을 확인하고 필요 시 승인 요청으로 진행합니다." }),
       ];
-      if (cur.linkedHil) {
+      if (linkedApproval) {
         incActionChildren.push(
           domEl(
             "button",
@@ -3051,7 +3053,7 @@ fi`,
               className: "insp-action-item",
               on: {
                 click: () => {
-                  const dstId = cur.linkedHil || selectedHilId;
+                  const dstId = linkedApproval;
                   selectedHilId = dstId;
                   if (window.fdaiNavigatePanel) window.fdaiNavigatePanel("hil-queue");
                   else location.hash = "tab=hil-queue";

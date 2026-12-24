@@ -463,7 +463,7 @@ pub(crate) fn remote_setup_notice_response() -> Response {
 <style>body{font-family:system-ui,-apple-system,sans-serif;max-width:680px;margin:48px auto;padding:0 20px;line-height:1.5;color:#111827}\
 code,pre{background:#f3f4f6;padding:2px 6px;border-radius:4px;font-family:ui-monospace,monospace}\
 pre{padding:12px 14px;overflow:auto}.card{border:1px solid #e5e7eb;border-radius:10px;padding:24px}</style>\
-</head><body><div class=\"card\"><h1>Azure Setup Wizard Runs Locally</h1>\
+</head><body><div class=\"card\"><h1>FDAI Setup Wizard Runs Locally</h1>\
 <p>This Lifecycle Hub is running in <strong>remote mode</strong>. For security, the interactive Azure bootstrap wizard is disabled on remote servers and must be executed from a local operator workstation with Azure CLI.</p>\
 <pre>fdai-hub start</pre>\
 <p>To manage already-deployed installations, return to the <a href=\"/\">Lifecycle Hub Console</a>.</p>\
