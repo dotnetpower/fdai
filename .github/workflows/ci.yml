@@ -600,7 +600,7 @@ jobs:
             exit 0
           fi
           changed="$(git diff --name-only HEAD^1 HEAD)"
-          if printf '%s\n' "$changed" | grep -Eq '^(scripts/deployment/azure/|deploy_rs/k8s-|\.github/workflows/ci\.yml$)'; then
+          if printf '%s\n' "$changed" | grep -Eq '^(scripts/deployment/azure/|deploy_rs/k8s-|deploy_rs/Dockerfile\.hubs\.rust$|\.github/workflows/ci\.yml$)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"

@@ -84,6 +84,11 @@ For `fdai-log-win`, preserve the original ZIP bytes and the latest
 `fdai-log-win.version` marker. Don't rebuild old binaries or change the marker
 when restoring a historical link.
 
+The Release Hub image doesn't include `fdai-log-win`, because a binary built with the
+image is unsigned and isn't scanned. To publish it, stage a qualified, signed build in
+`FDAI_RELEASE_HUB_BIN_DIR` as described in the
+[`fdai-log-win` README](../../tools_rs/fdai-log-win/README.md#4-initial-release-signpath-application--deploying-to-hubmsfdaicom).
+
 ## Developing the Release Hub UI
 
 Pre-built static assets live in `lifecycle_rs/release-hub/ui/dist`, so you don't need Node.js just

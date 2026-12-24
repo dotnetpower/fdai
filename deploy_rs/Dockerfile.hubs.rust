@@ -305,7 +305,9 @@ RUN --mount=type=cache,id=fdai-cargo-registry,target=/usr/local/cargo/registry \
 FROM rust-common AS win-downloads-builder
 # Runs in parallel with release-hub-builder during production builds. PR packaging verification
 # sets FDAI_SKIP_WIN_DOWNLOADS=1 to skip the 2-minute mingw-w64 cross-compile (production
-# defaults to 0 so all Windows download binaries are always bundled in release images).
+# defaults to 0 so the Windows fdaictl and fdai-log downloads are always bundled in release images).
+# fdai-log-win is left out on purpose: a build made here is unsigned and skips the binary string
+# audit and the Windows Defender scan, and the unsigned 0.1.3 build is withdrawn (issue 3177).
 ARG FDAI_SKIP_WIN_DOWNLOADS=0
 ARG SCCACHE_AZURE_STORAGE_ACCOUNT=""
 ARG SCCACHE_AZURE_BLOB_CONTAINER="sccache"
@@ -350,20 +352,16 @@ RUN --mount=type=cache,id=fdai-cargo-registry,target=/usr/local/cargo/registry \
     AR_x86_64_pc_windows_gnu=x86_64-w64-mingw32-ar \
       cargo build --release --locked --target x86_64-pc-windows-gnu \
         -p fdai-deployment-cli --bin fdaictl \
-        -p fdai-log --bin fdai-log \
-        -p fdai-log-win --bin fdai-log-win; \
+        -p fdai-log --bin fdai-log; \
     if [ -n "${RUSTC_WRAPPER:-}" ]; then /usr/local/bin/sccache --show-stats || true; fi; \
     cp /cargo-target-win/x86_64-pc-windows-gnu/release/fdaictl.exe /out-win-downloads/fdaictl-windows-x86_64.exe; \
     cp /cargo-target-win/x86_64-pc-windows-gnu/release/fdai-log.exe /out-win-downloads/fdai-log-windows-x86_64.exe; \
-    cp /cargo-target-win/x86_64-pc-windows-gnu/release/fdai-log-win.exe /out-win-downloads/fdai-log-win-windows-x86_64.exe; \
     x86_64-w64-mingw32-strip \
       /out-win-downloads/fdaictl-windows-x86_64.exe \
-      /out-win-downloads/fdai-log-windows-x86_64.exe \
-      /out-win-downloads/fdai-log-win-windows-x86_64.exe; \
+      /out-win-downloads/fdai-log-windows-x86_64.exe; \
     chmod 0644 \
       /out-win-downloads/fdaictl-windows-x86_64.exe \
-      /out-win-downloads/fdai-log-windows-x86_64.exe \
-      /out-win-downloads/fdai-log-win-windows-x86_64.exe; \
+      /out-win-downloads/fdai-log-windows-x86_64.exe; \
     rm -rf /src/target
 
 FROM scratch AS release-hub
