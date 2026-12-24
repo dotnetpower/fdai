@@ -1,6 +1,6 @@
 //! Mandatory monitoring definitions: catalog contract, API and Rules screen wiring.
 
-use super::mandatory_catalog::{mandatory_definitions, Tier};
+use super::mandatory_catalog::{criteria_ko, mandatory_definitions, Tier};
 use super::part1_ruleslistcacheentry::TEMPLATE;
 use axum::body::{to_bytes, Body};
 use axum::http::{Request, StatusCode};
@@ -46,6 +46,11 @@ fn every_definition_is_complete_in_both_languages() -> Result<(), String> {
         assert!(
             d.criteria_en.is_ascii(),
             "{} criteria_en is not English",
+            d.id
+        );
+        assert!(
+            !criteria_ko(&d.id).is_empty(),
+            "{} has no plain Korean criteria",
             d.id
         );
         assert!(!d.data_sources.is_empty(), "{} has no data source", d.id);

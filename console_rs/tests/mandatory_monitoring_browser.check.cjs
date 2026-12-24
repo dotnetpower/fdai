@@ -185,11 +185,11 @@ async function definitions(browser, origin) {
     await p.waitForSelector(`${DRAWER} .insp-card`);
     check(`deep link opens the definition: ${url}`, await p.locator("#govMandatoryPane").isVisible() && await p.locator("#govRulesCatalogPane").isHidden());
     check("50 definitions", (await p.locator(ROWS).count()) === 50);
-    await p.waitForFunction(() => document.querySelector("#govMandatoryInspector")?.innerText.includes("먼저 해결할 일"));
+    await p.waitForFunction(() => document.querySelector("#govMandatoryInspector")?.innerText.includes("먼저 조치해 주세요"));
     const body = await p.innerText(DRAWER);
     check("definition shows operations, DET and the setting", /recoveryservices/i.test(body) && body.includes("DET-075") && body.includes("cicd_principals"), body.slice(0, 300));
     check("deep link moves focus to the row", await p.evaluate(() => document.activeElement?.id === "mandatory-row-fdai.mon.al-24"), await p.evaluate(() => document.activeElement?.id));
-    check("drawer says what the state means and the last result", body.includes("정책에 필요한 값이 비어 있습니다") && body.includes("위반 탐지") && body.includes("진단 설정 필요"), body.slice(0, 400));
+    check("drawer says what the state means and the last result", body.includes("정책에 필요한 값이 아직 비어 있습니다") && body.includes("위반 탐지") && body.includes("진단 설정 필요"), body.slice(0, 400));
     check("related settings show their titles and open in place", (await p.locator(`${DRAWER} .mm-notes summary`).allInnerTexts()).join() === "규칙 한도");
     await p.click(`${DRAWER} .mm-notes summary`);
     check("names in service text are shown as code", (await p.innerText(`${DRAWER} .mm-notes code`)) === "100");
@@ -248,6 +248,31 @@ async function definitions(browser, origin) {
     check("coming back starts without filters", (await p.locator(ROWS).count()) === 50 && (await p.inputValue("#govMandatoryTierFilter")) === "all");
     check("rules has no page error from this feature", !p.errors.some((e) => /mandatory/i.test(e)), p.errors);
     await p.context().close();
+  }
+  for (const [lang, words] of [["ko", ["필수 관제", "설정 필요", "확인된 원인"]], ["en", ["Mandatory monitoring", "Known causes"]]]) {
+    const c = await open(browser, origin, "/governance/rules?framework=mandatory-monitoring&control=fdai.mon.al-24", { lang });
+    await c.waitForSelector(`${DRAWER} .mm-list li`);
+    const sent = [];
+    c.on("request", (r) => { if (r.method() === "POST" && /chat/.test(r.url())) sent.push(r.url()); });
+    await c.click(`${DRAWER} [data-open-chat-context]`);
+    await c.waitForFunction(() => document.querySelector("#chatInput")?.value, null, { timeout: 5000 }).catch(() => {});
+    const draft = await c.evaluate(() => document.querySelector("#chatInput")?.value || "");
+    check(`chat button opens the chat with a question (${lang})`, await c.locator("#chatInput").isVisible() && ["fdai.mon.al-24", ...words].every((w) => draft.includes(w)), draft);
+    check(`the question waits for the operator (${lang})`, sent.length === 0, sent);
+    if (lang === "en") check("the English question has no Korean", !HANGUL.test(draft), draft);
+    await c.context().close();
+
+    // The rules API is not a fixture here, so the test names the item the drawer would show.
+    const r = await open(browser, origin, "/governance/rules?framework=rules-all", { lang });
+    await r.evaluate(() => {
+      document.querySelector("#inspRuleId").textContent = "sub-shield.test-1";
+      document.querySelector("#inspRuleTitle").textContent = "Test rule";
+      document.querySelector("#govRuleInspector > .insp-card [data-open-chat-context]").click();
+    });
+    await r.waitForFunction(() => document.querySelector("#chatInput")?.value, null, { timeout: 5000 }).catch(() => {});
+    const ask = await r.evaluate(() => document.querySelector("#chatInput")?.value || "");
+    check(`rule chat button drafts a question about the rule (${lang})`, await r.locator("#chatInput").isVisible() && ask.includes("'Test rule'") && ask.includes("(sub-shield.test-1)") && HANGUL.test(ask) === (lang === "ko"), ask);
+    await r.context().close();
   }
   const source = fs.readFileSync(path.join(ROOT, "templates/governance/scripts/02b-mandatory-monitoring.js"), "utf8");
   const unnamed = [...new Set(CATALOG.flatMap((c) => c.mitre_techniques))].filter((id) => !source.includes(`"${id}": "`));

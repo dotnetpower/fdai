@@ -89,19 +89,19 @@
       function stateText(state) {
         switch (state) {
           case "active":
-            return tr("필요한 로그와 설정이 갖춰져 정상적으로 감시하고 있습니다.", "The logs and settings it needs are in place, so it is watching normally.");
+            return tr("필요한 로그와 설정이 모두 준비되어 정상적으로 지켜보고 있습니다.", "The logs and settings it needs are in place, so it is watching normally.");
           case "active_with_caveats":
-            return tr("감시는 동작하고 있습니다. 아래 설정에 따라 범위나 정확도가 달라질 수 있습니다.", "It is watching. The settings below can change its coverage or accuracy.");
+            return tr("정상적으로 지켜보고 있습니다. 다만 아래 설정에 따라 살펴보는 범위나 정확도가 달라질 수 있습니다.", "It is watching. The settings below can change its coverage or accuracy.");
           case "warming_up":
-            return tr("비교 기준이 될 자료를 모으는 중입니다. 다 모일 때까지 일부 탐지가 제한됩니다.", "It is collecting the data it compares against. Some detections are limited until then.");
+            return tr("평소와 비교할 자료를 모으고 있습니다. 자료가 충분히 모일 때까지는 일부 이상 징후를 찾지 못할 수 있습니다.", "It is collecting the data it compares against. Some detections are limited until then.");
           case "needs_policy_configuration":
-            return tr("정책에 필요한 값이 비어 있습니다. 아래 값을 채워야 제대로 동작합니다.", "A value it needs is missing from the policy. Fill in the value below to make it work properly.");
+            return tr("정책에 필요한 값이 아직 비어 있습니다. 아래 값을 채워 주시면 제대로 동작합니다.", "A value it needs is missing from the policy. Fill in the value below to make it work properly.");
           case "degraded_telemetry_silence":
-            return tr("필요한 로그가 들어오지 않아 지금은 이 이벤트를 놓칠 수 있습니다.", "The logs it needs are not arriving, so this event can be missed right now.");
+            return tr("필요한 로그가 들어오지 않고 있어, 지금은 이런 일이 생겨도 놓칠 수 있습니다.", "The logs it needs are not arriving, so this event can be missed right now.");
           case "disabled_by_policy":
-            return tr("정책에서 꺼져 있어 감시하지 않습니다.", "It is turned off in the policy, so nothing is watched.");
+            return tr("정책에서 꺼 두어 지금은 지켜보지 않고 있습니다.", "It is turned off in the policy, so nothing is watched.");
           default:
-            return tr("아직 수집된 자료가 없어 동작 여부를 판단할 수 없습니다.", "No data has been collected yet, so it is not known whether it works.");
+            return tr("아직 들어온 자료가 없어 잘 동작하는지 확인하지 못했습니다.", "No data has been collected yet, so it is not known whether it works.");
         }
       }
       function stateFilterLabel(key) {
@@ -227,10 +227,10 @@
         );
       }
       function causeColumn() {
-        const title = tr("3. 먼저 해결할 원인", "3. Causes to Fix First");
+        const title = tr("3. 먼저 확인할 원인", "3. Causes to Fix First");
         if (!readiness) return column(title, summaryText(tr("상태 확인 중", "Checking state")));
         const causes = readiness.data.console_summary.causes || [];
-        if (!causes.length) return column(title, summaryText(tr("멈춘 원인이 없습니다.", "Nothing is stopping a control.")));
+        if (!causes.length) return column(title, summaryText(tr("지금 확인할 원인이 없습니다.", "Nothing is stopping a control.")));
         return column(title, el("div", { cls: "gov-vsum-kv-list" }, causes.slice(0, 5).map((cause) => {
           const count = (cause.controls || []).length;
           return el("div", { cls: "gov-vsum-kv" }, el("span", { text: pick(cause, "title") }), el("strong", { text: tr(`통제 ${count}건`, `${count} controls`) }));
@@ -418,7 +418,7 @@
         ];
         if (stopping.length) {
           out.push(
-            el("h5", { text: tr(`먼저 해결할 일 ${stopping.length}건`, `Fix first: ${stopping.length}`) }),
+            el("h5", { text: tr(`먼저 조치해 주세요 (${stopping.length}건)`, `Fix first: ${stopping.length}`) }),
             el("ul", { cls: "mm-list" }, stopping.map((e) => el(
               "li",
               null,
@@ -430,7 +430,7 @@
         }
         if (related.length) {
           out.push(
-            el("h5", { text: tr(`함께 확인할 설정 ${related.length}건`, `Related settings: ${related.length}`) }),
+            el("h5", { text: tr(`함께 살펴볼 설정 (${related.length}건)`, `Related settings: ${related.length}`) }),
             el("div", { cls: "mm-notes" }, related.map((e) => el(
               "details",
               null,
@@ -440,6 +440,31 @@
           );
         }
         return out;
+      }
+
+      /** The shell wires only the chat buttons that exist at page load, so this one opens the chat
+          itself. The question is a draft; the operator sends it. */
+      function askChat(c) {
+        const title = pick(c, "title");
+        const causes = (readiness?.live ? readiness.data.console_summary.causes || [] : [])
+          .filter((e) => (e.controls || []).includes(c.id)).map((e) => pick(e, "title"));
+        const state = stateLabel(c.id)[1];
+        window.fdaiOpenChatWithPrompt?.(
+          tr(
+            `필수 관제 '${title}'(${c.id})의 현재 상태는 '${state}'입니다.${causes.length ? ` 확인된 원인: ${causes.join(", ")}.` : ""} 이 상태의 의미와 필요한 조치를 알려 주세요.`,
+            `Mandatory monitoring '${title}' (${c.id}) is currently '${state}'.${causes.length ? ` Known causes: ${causes.join(", ")}.` : ""} Explain what this means and what to do next.`
+          ),
+          {
+            focusContext: {
+              source_domain: "governance",
+              source_panel: "rules",
+              entity_kind: "policy_evaluation",
+              entity_id: c.id,
+              display_title: title,
+              raw_reason: [state, ...causes].join(" · "),
+            },
+          }
+        );
       }
 
       /** The rules tabs share one drawer. Its other content comes back when this view is left. */
@@ -459,7 +484,7 @@
           shellTitle.after(title);
         }
         if (!title) return;
-        title.textContent = tr("필수 관제 정의 상세", "Mandatory monitoring definition");
+        title.textContent = tr("필수 관제 상세 정보", "Mandatory monitoring definition");
         aside.setAttribute("aria-labelledby", title.id);
       }
       /** The chosen control, or the first visible one, like the first row of the other tabs. */
@@ -501,37 +526,37 @@
               text: [`${mm.tierLabel(c.tier)} ${tr("통제", "control")}`, sectionLabel(c.section), `${tr("우선순위", "Priority")} ${priorityLabel(c.priority)}`].join(" · "),
             })
           ),
-          card(tr("1. 현재 상태 · 할 일", "1. Current state and next step"), ...stateNodes(c)),
+          card(tr("1. 지금 상태와 필요한 조치", "1. Current state and next step"), ...stateNodes(c)),
           card(
-            tr("2. 언제 알리나", "2. When it alerts"),
+            tr("2. 이럴 때 알려 드립니다", "2. When it alerts"),
             el("p", { cls: "insp-summary", text: pick(c, "criteria") }),
             el("p", {
               cls: "mm-muted",
               text: c.rollout_mode === "shadow"
-                ? tr("모드: 관찰 전용. 알림은 보내고 제목에 [shadow]를 표시합니다.", "Mode: observe only. Alerts are still sent, with a [shadow] tag in the title.")
-                : tr(`모드: ${rolloutLabel(c.rollout_mode)}`, `Mode: ${rolloutLabel(c.rollout_mode)}`),
+                ? tr("기본값은 관찰 전용 모드입니다. 알림은 그대로 보내 드리며, 제목에 [shadow]가 함께 표시됩니다.", "Mode: observe only. Alerts are still sent, with a [shadow] tag in the title.")
+                : tr(`기본값은 ${rolloutLabel(c.rollout_mode)} 모드입니다.`, `Mode: ${rolloutLabel(c.rollout_mode)}`),
             })
           ),
           card(
-            tr("3. 무엇을 보고 판단하나", "3. What it watches"),
+            tr("3. 이런 정보를 살펴봅니다", "3. What it watches"),
             c.azure_operations.length
-              ? wideFact(tr(`Azure 작업 ${c.azure_operations.length}개`, `Azure operations: ${c.azure_operations.length}`), valueList(c.azure_operations, true))
-              : el("p", { cls: "insp-summary", text: tr("특정 Azure 작업이 아니라 아래 로그와 측정값의 내용으로 판단합니다.", "It judges by the content of the logs and metrics below, not by a specific Azure operation.") }),
-            wideFact(tr("데이터 원천", "Data sources"), valueList(c.data_sources)),
-            prerequisites.length ? wideFact(tr("미리 갖춰야 할 것", "What must be in place"), valueList(prerequisites)) : null
+              ? wideFact(tr(`살펴보는 Azure 작업 (${c.azure_operations.length}개)`, `Azure operations: ${c.azure_operations.length}`), valueList(c.azure_operations, true))
+              : el("p", { cls: "insp-summary", text: tr("특정 Azure 작업 하나만 보지 않고, 아래 로그와 측정값의 내용을 살펴봅니다.", "It judges by the content of the logs and metrics below, not by a specific Azure operation.") }),
+            wideFact(tr("사용하는 데이터", "Data sources"), valueList(c.data_sources)),
+            prerequisites.length ? wideFact(tr("미리 준비할 사항", "What must be in place"), valueList(prerequisites)) : null
           ),
           card(
-            tr("4. 연결된 탐지 규칙 · 공격 기법", "4. Linked rules and attack techniques"),
+            tr("4. 함께 보면 좋은 규칙과 공격 기법", "4. Linked rules and attack techniques"),
             wideFact(tr("탐지 규칙", "Detection rules"), detectionLinks(c)),
             wideFact("MITRE ATT&CK", mitreLinks(c.mitre_techniques))
           ),
           card(
-            tr("5. 바로가기", "5. Next actions"),
+            tr("5. 더 알아보기", "5. Next actions"),
             el(
               "div",
               { cls: "mm-stack" },
-              el("button", { type: "button", cls: "insp-action-item", "data-open-chat-context": true, "data-action-surface": "chat" }, el("span", { text: tr("이 통제 AI 채팅에 질문하기", "Ask the AI chat about this control") })),
-              el("a", { cls: "insp-action-item", href: "/operations/detection-readiness#mandatoryReadinessCard", "data-action-surface": "navigate" }, el("span", { text: tr("전체 통제의 준비 상태 보기", "View readiness of all controls") }))
+              el("button", { type: "button", cls: "insp-action-item", "data-open-chat-context": true, "data-action-surface": "chat", on: { click: () => askChat(c) } }, el("span", { text: tr("이 통제에 대해 AI 채팅으로 물어보기", "Ask the AI chat about this control") })),
+              el("a", { cls: "insp-action-item", href: "/operations/detection-readiness#mandatoryReadinessCard", "data-action-surface": "navigate" }, el("span", { text: tr("전체 통제의 준비 상태 살펴보기", "View readiness of all controls") }))
             )
           )
         );
@@ -549,7 +574,7 @@
           return;
         }
         host.replaceChildren(mm.notice(
-          tr("실시간 상태 없이 정의만 표시합니다", "Definitions only, without live state"),
+          tr("지금은 실시간 상태 없이 목록만 보여 드립니다", "Definitions only, without live state"),
           mm.unavailableText(readiness.reason),
           () => load(true)
         ));
@@ -559,7 +584,7 @@
         if (!$("govMandatoryPane")) return;
         $("govMandatoryTitle").textContent = tr("필수 관제", "Mandatory monitoring");
         $("govMandatoryDesc").textContent = tr(
-          "FDAI가 항상 감시하는 Azure 보안 이벤트의 정의입니다. 규칙을 끄지 못하게 하는 '필수 잠금'과는 다른 목록입니다.",
+          "FDAI가 항상 지켜보는 Azure 보안 이벤트 목록입니다. 규칙을 끌 수 없게 하는 '필수 잠금'과는 다른 목록입니다.",
           "Definitions of the Azure security events FDAI always watches. This list is separate from the \"Mandatory Lock\" on rules."
         );
         $("govMandatoryReadinessLink").textContent = tr("탐지 준비 상태 보기", "View detection readiness");
@@ -663,8 +688,8 @@
       function railNote() {
         if (!readiness) return tr("관제 서비스에서 운영 상태를 확인하고 있습니다.", "Checking the state with the monitoring service.");
         return readiness.live
-          ? tr("운영 상태는 관제 서비스가 방금 보고한 값입니다.", "States are what the monitoring service reported just now.")
-          : tr("관제 서비스가 응답하지 않아 운영 상태별 건수를 표시하지 않습니다.", "The monitoring service did not answer, so counts by state are not shown.");
+          ? tr("운영 상태는 관제 서비스에서 방금 받아 온 값입니다.", "States are what the monitoring service reported just now.")
+          : tr("관제 서비스가 응답하지 않아 지금은 운영 상태별 건수를 보여 드리지 못합니다.", "The monitoring service did not answer, so counts by state are not shown.");
       }
 
       mm.onReady(() => {

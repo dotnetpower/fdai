@@ -519,6 +519,28 @@
       });
     }
 
+    /** The rules drawer shows a rule, an assessment question or a CVE. The shell only opens the
+        chat, so this drafts a question about the item on screen; the operator sends it. */
+    function draftRuleDrawerQuestion() {
+      const id = document.getElementById("inspRuleId")?.textContent?.trim() || "";
+      const title = document.getElementById("inspRuleTitle")?.textContent?.trim() || "";
+      if (!title || !id || id === "-") return;
+      window.fdaiOpenChatWithPrompt?.(
+        isGovEnglishLocale()
+          ? `Tell me about '${title}' (${id}) on the Rules screen. Explain what it checks, the current result for my subscriptions, and what to do next.`
+          : `운영 규칙 화면의 '${title}'(${id})에 대해 알려 주세요. 무엇을 확인하는 항목인지, 내 구독의 현재 평가 결과는 어떤지, 어떤 조치가 필요한지 설명해 주세요.`,
+        {
+          focusContext: {
+            source_domain: "governance",
+            source_panel: "rules",
+            entity_kind: "policy_evaluation",
+            entity_id: id,
+            display_title: title,
+          },
+        }
+      );
+    }
+
     (function wireWave6GovernanceJourneys() {
       let lastGovDrawerTrigger = null;
 
@@ -538,6 +560,8 @@
         const chatBtn = ev.target.closest("[data-open-chat-context]");
         if (chatBtn) {
           syncGovernanceChatContext();
+          // A mandatory control in the same drawer drafts its own question.
+          if (chatBtn.closest("#govRuleInspector") && !chatBtn.closest("#govMandatoryInspector")) draftRuleDrawerQuestion();
           return;
         }
         const copyChip = ev.target.closest(".fdai-copy-chip[data-copy-value]");
