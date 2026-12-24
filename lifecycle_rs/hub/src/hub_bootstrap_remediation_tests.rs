@@ -195,7 +195,14 @@ async fn restart_with_live_orphan_blocks_resume_until_kill_and_foreign_lease_is_
     assert_eq!(body["stop_summary"]["termination"]["signal"], "SIGTERM");
     assert_eq!(body["execution"]["status"], "interrupted");
     let _ = orphan.wait();
-    assert!(!crate::hub_bootstrap_exec::process_group_alive(pid));
+    // `wait` reaps only the shell. The `sleep` it forked stays in the group until init reaps it,
+    // so the group disappears shortly after. The limit stays below the SIGKILL grace period and
+    // the 30s sleep, so only SIGTERM reaching the whole group can satisfy it.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while crate::hub_bootstrap_exec::process_group_alive(pid) {
+        assert!(std::time::Instant::now() < deadline, "orphan process group survived SIGTERM");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
 
     // W4-8: a checkpoint owned by another live Hub is neither promoted nor rewritten.
     let mut working = sample_exec("running", &[]);

@@ -6,7 +6,7 @@ title: Technology Stack
 Choices favor **CSP-neutral, OSS-first** components so the control plane stays portable and
 free of vendor lock-in. **Azure is the only implemented target** in this stack; any non-Azure
 managed service listed as an alternative is **TBD** (see
-[Implementation Focus](../../../.github/copilot-instructions.md#implementation-focus-must)).
+[FDAI Core Principles](../../../.github/copilot-instructions.md#fdai-core-principles-must)).
 Where a specific managed service is named, it is a **recommendation to confirm at adoption
 time** (managed offerings and preview features change), not a hard dependency. This stack
 realizes the topology in
@@ -36,7 +36,7 @@ and the threat model in [security-and-identity.md](security-and-identity.md).
 - **Two implementations behind one interface**: for every proprietary choice, keep a documented
   neutral substitute so a future non-Azure adapter is additive. Azure is the only implemented
   target today; other CSPs are TBD (see
-  [Implementation Focus](../../../.github/copilot-instructions.md#implementation-focus-must)).
+  [FDAI Core Principles](../../../.github/copilot-instructions.md#fdai-core-principles-must)).
 
 ## Recommended Stack
 
@@ -45,14 +45,14 @@ and the threat model in [security-and-identity.md](security-and-identity.md).
 | Core engine runtime | **Rust (stable)** - 28-crate hexagonal Cargo workspace (`crates/`, `services_rs/`, `console_rs/`, `lifecycle_rs/`, `extensions_rs/`, `tools_rs/`, `benchmarks_rs/`) with **Axum 0.8 + Tokio + hyper-rustls + ring + serde** | compile-time memory safety, strict hexagonal core isolation (`crates/core/fdai-domain-core` I/O-free), `unsafe_code = "forbid"`, single distroless binary packaging, and unified workspace verification ([ADR-0005](decisions/0005-pure-rust-runtime-cutover.md), [OD-1](#od-1-core-runtime-language)) | Go, .NET, TypeScript (Node) - legacy Python 3.12 prototype archived read-only under `_archive/python/` |
 | Policy engine | **OPA / Rego** | CSP-neutral policy-as-code; reused by T0 and the T2 verifier | Gatekeeper (K8s), Cloud Custodian |
 | IaC | **Terraform** (Azure targeting, HCL) | resolves the OD; Terraform is the entry-command target (`terraform apply`) and renders the eight CSP-neutral contracts in [csp-neutrality.md](csp-neutrality.md); Bicep and OpenTofu remain compatible fallbacks | **OpenTofu** (MPL-2.0 fork) if a strictly OSS toolchain is required; Bicep for Azure-only convenience; Pulumi if a general-purpose language is preferred |
-| Event bus | **Event Hubs** consumed **only via its Kafka endpoint on `:9093`** (Kafka wire protocol is the CSP-neutral contract - see [csp-neutrality.md](csp-neutrality.md#1-event-bus-contract--kafka-wire-protocol)) | one wire protocol serves every managed target (MSK, GCP Managed Kafka, Confluent, Redpanda), so a non-Azure adapter is a config swap | MSK Serverless / GCP Managed Kafka / Confluent / Redpanda / self-hosted Strimzi - non-Azure options are TBD |
+| Event bus | **Event Hubs** consumed **only via its Kafka endpoint on `:9093`** (Kafka wire protocol is the CSP-neutral contract - see [csp-neutrality.md](csp-neutrality.md#1-event-bus-contract---kafka-wire-protocol)) | one wire protocol serves every managed target (MSK, GCP Managed Kafka, Confluent, Redpanda), so a non-Azure adapter is a config swap | MSK Serverless / GCP Managed Kafka / Confluent / Redpanda / self-hosted Strimzi - non-Azure options are TBD |
 | Event/message schema | JSON Schema (or CloudEvents envelope) in a versioned registry | typed, versioned event contracts; enables safe evolution and validation at ingress | Avro/Protobuf + Confluent-compatible registry |
 | Dead-letter handling | Kafka **dead-letter topic** convention (e.g. `<topic>.dlq`) + a replay/redrive worker | no event is silently dropped; poison messages are quarantined and re-processable; identical across providers | vendor-native DLQ **not used** (behavior diverges per provider) |
-| Compute | **Azure Container Apps** (Consumption) - five independently packaged runtime services plus bounded Jobs, rendered from **OCI images + a Knative-compatible manifest subset** (see [csp-neutrality.md](csp-neutrality.md#2-runtime-contract--oci-image--knative-compatible-manifest)) | independent service scaling and bounded jobs without changing the headless core contract; manifests also render to Cloud Run / App Runner / Knative on K8s | Cloud Run (native Knative), App Runner, Knative on AKS/EKS/GKE; AKS when custom networking/DaemonSets/GPU are needed |
+| Compute | **Azure Container Apps** (Consumption) - five independently packaged runtime services plus bounded Jobs, rendered from **OCI images + a Knative-compatible manifest subset** (see [csp-neutrality.md](csp-neutrality.md#2-runtime-contract---oci-image--knative-compatible-manifest)) | independent service scaling and bounded jobs without changing the headless core contract; manifests also render to Cloud Run / App Runner / Knative on K8s | Cloud Run (native Knative), App Runner, Knative on AKS/EKS/GKE; AKS when custom networking/DaemonSets/GPU are needed |
 | Light triggers | **Container Apps Jobs** (same environment as Compute); renders to K8s `CronJob` / Cloud Run Job / EventBridge on other targets | out-of-band change detection, cost-anomaly hooks, scheduled probes - avoids provisioning a separate Functions plan | Azure Functions if a native binding is required; Knative eventing |
 | State / audit / KPI | **PostgreSQL** (default) or **Cosmos DB** | append-only audit log, pattern library, KPI store; also hosts the runtime ontology instance state ([llm-strategy.md § Ontology Storage Layout](llm-strategy.md#ontology-storage-layout)) | see [Data Store Selection](#data-store-selection-criteria) |
 | Vector search (T1) | pgvector (co-located with PostgreSQL) | keep embeddings next to audit/state; one datastore to operate | dedicated vector DB (Qdrant/Milvus) at higher scale - see [Vector Search Rationale](#vector-search-rationale) |
-| Secret store | **Container Apps native secret + Key Vault reference** on Azure; app reads env vars only via the injected `SecretProvider` - see [csp-neutrality.md](csp-neutrality.md#3-secret-contract--environment--k8s-secret) | app never imports a secret SDK; on non-Azure targets **External Secrets Operator (ESO)** bridges AWS Secrets Manager / GCP Secret Manager / HashiCorp Vault to the same env contract | ESO + Secrets Manager / GCP Secret Manager / Vault; SOPS + age for dev/local only |
+| Secret store | **Container Apps native secret + Key Vault reference** on Azure; app reads env vars only via the injected `SecretProvider` - see [csp-neutrality.md](csp-neutrality.md#3-secret-contract---environment--k8s-secret) | app never imports a secret SDK; on non-Azure targets **External Secrets Operator (ESO)** bridges AWS Secrets Manager / GCP Secret Manager / HashiCorp Vault to the same env contract | ESO + Secrets Manager / GCP Secret Manager / Vault; SOPS + age for dev/local only |
 | Feature flags / shadow toggles | OSS flag service (OpenFeature + flagd) | gate shadow-vs-enforce promotion per action without redeploy | config-driven flags in the state store |
 | DB migrations | ordered plain SQL files under `migrations/` tracked by `migrations/0000_execution_order.json` and verified by `fdai-xtask check-migrations` | schema changes are deterministic, reviewable, ordered, and free of interpreter runtime dependencies | Flyway / Prisma Migrate (if an external migration runner is preferred) |
 | Operator Console | **Pure-Rust `console_rs/` (`fdai-console-v1`)** - Axum SSR + embedded templates + modular vanilla JS/CSS + Typst PDF | zero Node runtime required for local/deployed Console operation, live PostgreSQL read projections, SSE chat streaming, and deterministic PDF reports | Legacy Vite/React SPA under `console/` (optional UI editing surface) |
@@ -176,7 +176,7 @@ land under the project structure defined in
 ### OD-3: Multi-cloud event bus (Phase 4 - TBD)
 
 - **Context**: portability beyond Azure's event services. Non-Azure targets are TBD (see
-  [Implementation Focus](../../../.github/copilot-instructions.md#implementation-focus-must));
+  [FDAI Core Principles](../../../.github/copilot-instructions.md#fdai-core-principles-must));
   revisit only when a non-Azure adapter is scoped.
 - **Options**: extend the current Kafka wire contract to another managed Kafka target · NATS
   JetStream · another log implementation that preserves ordering, replay, and DLQ semantics.

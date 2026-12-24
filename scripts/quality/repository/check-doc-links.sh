@@ -10,9 +10,10 @@
 #
 # What is NOT checked:
 #   - Absolute URLs (http, https, mailto, etc.).
-#   - Anchor-only targets (#section).
+#   - Anchor-only targets (#section), except in that last check.
 #   - Targets that resolve outside the repo root.
-#   - Fragment (#anchor) validity - only the file part is verified.
+#   - Fragment (#anchor) validity - `fdai-xtask check-doc-anchors` verifies it, and this script
+#     runs that check last.
 #   - Targets that are git-ignored (e.g. ``docs/internals/`` and
 #     ``examples/`` are intentionally local-only, so a tracked doc may
 #     reference them without the file ever being committed). Checking
@@ -27,7 +28,7 @@
 # without a gate, that class of drift silently accumulates. This
 # script catches it at CI time.
 #
-# Exit codes: 0 on clean, 1 on any broken link.
+# Exit codes: 0 on clean, 1 on any broken link or section.
 
 set -euo pipefail
 
@@ -118,3 +119,9 @@ if broken:
 
 print(f"check-doc-links: OK ({scanned} tracked/untracked *.md file(s) scanned, 0 broken)")
 PY
+
+if [ -n "${FDAI_XTASK_BIN:-}" ] && [ -x "${FDAI_XTASK_BIN}" ]; then
+  "${FDAI_XTASK_BIN}" check-doc-anchors
+else
+  cargo run --offline -q -p fdai-xtask -- check-doc-anchors
+fi

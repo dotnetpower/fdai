@@ -101,7 +101,7 @@ projection with the authoritative `/kpi.hil_pending` total so a queue larger
 than the display cap is labeled as truncated instead of silently undercounted.
 
 The Approvals route also enforces the visibility split in
-[`operator-console.md` section 3.2](../docs/roadmap/interfaces/operator-console.md#32-week-1-additions-write--approve--runbook).
+[`operator-console-tool-catalog.md` section 3.2](../docs/roadmap/interfaces/operator-console-tool-catalog.md#32-week-1-additions-write--approve--runbook).
 A Reader receives `detail_level=count_only`, an empty item array, and the
 authoritative queue total. A principal with the `approve-runtime-hil`
 capability receives `detail_level=full` plus the action's recorded target,

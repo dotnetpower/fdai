@@ -1,7 +1,7 @@
 ---
 title: Downstream Fork 가이드
 translation_of: downstream-fork-guide.md
-translation_source_sha: 8d1e0ec90c2ea8786527d0218999905fe3c63665
+translation_source_sha: cdaa5ed2e90d923e5c518cbe6b9200aa1472dc65
 translation_revised: 2026-11-30
 ---
 
@@ -26,7 +26,7 @@ CI 러너 선택은 운영자가 별도로 결정합니다. 포크 표시만으�
 검증합니다. [CI 풀 설계](../deployment/deployment-resource-conventions-ko.md#명시적-ci-경로-전환과-독립-canary-검증)를 참조하세요.
 
 전제 조건: DI 경계 카탈로그를 먼저
-[project-structure.md § Customization via 의존성 주입](../architecture/project-structure-ko.md#customization-via-dependency-injection)에서
+[project-structure.md § Customization via 의존성 주입](../architecture/project-structure-ko.md#의존성-주입을-통한-커스터마이제이션)에서
 읽고, 이 가이드 전반에서 참조하는 T0/T1/T2 trust 라우터와 quality-
 게이트 개념은
 [architecture.instructions.md](../../../.github/instructions/architecture.instructions.md)를
@@ -38,15 +38,15 @@ CI 러너 선택은 운영자가 별도로 결정합니다. 포크 표시만으�
 
 **목차**
 
-1. [포크 모델 한눈에](#1-fork-모델-한눈에)
+1. [포크 모델 한눈에](#1-포크-모델-한눈에)
 2. [Day-1 체크리스트](#2-day-1-체크리스트)
 3. [유일한 강한 규칙](#3-유일한-강한-규칙)
-4. [포크를 위한 저장소 레이아웃](#4-fork를-위한-저장소-레이아웃)
-5. [경계 recipe](#5-seam-recipe)
+4. [포크를 위한 저장소 레이아웃](#4-포크를-위한-저장소-레이아웃)
+5. [경계 recipe](#5-경계-recipe)
    (LLM · OperatorMemoryStore · HilRejectMaterializer · WebSearch ·
    HilChannel · ScopeResolver · 비평자+Judge · Rule 카탈로그 · Rego
    오버레이 · 런타임 실패 모드 · 종단 간 테스트)
-6. [업스트림 sync + 버전 pinning 전략](#6-upstream-sync-절차)
+6. [업스트림 sync + 버전 pinning 전략](#6-업스트림-sync-절차)
 7. [Anti-pattern](#7-anti-pattern)
 8. [다음 단계](#8-다음-단계)
 
@@ -181,7 +181,7 @@ promotion 또는 실행 권한을 선택할 수 없습니다.
    대신 이 모듈에서 가져오기하도록 이름 변경.
 9. **업스트림 sync 설정**: `git 원격 add 업스트림
    https://github.com/dotnetpower/fdai.git`. 첫 divergence 전에
-   [업스트림 sync 절차](#upstream-sync-절차)를 한 번 예행 연습.
+   [업스트림 sync 절차](#6-업스트림-sync-절차)를 한 번 예행 연습.
 
 ## 3. 유일한 강한 규칙
 
@@ -268,18 +268,18 @@ focused owner 문서를 사용하세요.
 | [5.4](downstream-fork-seam-recipes-ko.md#54-websearchprovider) | `WebSearchProvider` |
 | [5.5](downstream-fork-seam-recipes-ko.md#55-hilchannel-teams--slack--custom) | `HilChannel` (Teams / Slack / custom) |
 | [5.6](downstream-fork-seam-recipes-ko.md#56-scoperesolver-arm-id---operatorscope) | `ScopeResolver` (ARM id -> `OperatorScope`) |
-| [5.7](downstream-fork-seam-recipes-ko.md#57-criticmodel--judgemodel-debate-활성화) | `CriticModel` + `JudgeModel` (토론 활성화) |
-| [5.8](downstream-fork-seam-recipes-ko.md#58-rule-catalog-추가) | Rule 카탈로그 추가 |
-| [5.8a](downstream-fork-seam-recipes-ko.md#58a-ontology-objecttype--linktype-추가) | 온톨로지 `ObjectType` / `LinkType` 추가 |
-| [5.9](downstream-fork-seam-recipes-ko.md#59-risk-overlay-rego) | Risk 오버레이 (Rego) |
-| [5.10](downstream-fork-seam-recipes-ko.md#510-런타임-실패-모드와-abstain-계약) | 런타임 실패 모드와 abstain 계약 |
-| [5.11](downstream-fork-seam-recipes-ko.md#511-fork-end-to-end-테스트) | 포크 종단 간 테스트 |
+| [5.7](downstream-fork-seam-recipes-ko.md#57-criticmodel--judgemodel-토론-활성화) | `CriticModel` + `JudgeModel` (토론 활성화) |
+| [5.8](downstream-fork-seam-recipes-ko.md#58-rule-카탈로그-추가) | Rule 카탈로그 추가 |
+| [5.8a](downstream-fork-seam-recipes-ko.md#58a-온톨로지-objecttype--linktype-추가) | 온톨로지 `ObjectType` / `LinkType` 추가 |
+| [5.9](downstream-fork-seam-recipes-ko.md#59-risk-오버레이-rego) | Risk 오버레이 (Rego) |
+| [5.10](downstream-fork-seam-recipes-ko.md#510-런타임-실패-모드와-판단-보류-계약) | 런타임 실패 모드와 abstain 계약 |
+| [5.11](downstream-fork-seam-recipes-ko.md#511-포크-종단-간-테스트) | 포크 종단 간 테스트 |
 | [5.12](downstream-fork-seam-recipes-ko.md#512-actiontype-카탈로그-추가) | `ActionType` 카탈로그 추가 |
-| [5.13](downstream-fork-seam-recipes-ko.md#513-delivery-adapter-커스텀-publisher) | 전달, incident-platform, on-call 프로바이더 연결 |
+| [5.13](downstream-fork-seam-recipes-ko.md#513-전달-어댑터-커스텀-발행기) | 전달, incident-platform, on-call 프로바이더 연결 |
 | [5.14](downstream-fork-seam-recipes-ko.md#514-console-readpanel-추가) | Console `ReadPanel` 추가 |
-| [5.15](downstream-fork-seam-recipes-ko.md#515-fork-진입점-entrypy) | 포크 진입점 (`entry.py`) |
+| [5.15](downstream-fork-seam-recipes-ko.md#515-포크-진입점-entrypy) | 포크 진입점 (`entry.py`) |
 | [5.16](downstream-fork-seam-recipes-ko.md#516-매뉴얼-증류-manualsource--manualclassifier--distiller) | 매뉴얼 증류 (`ManualSource` / `ManualClassifier` / `Distiller`) |
-| [5.17](downstream-fork-seam-recipes-ko.md#517-capability-bundle-등록) | `CapabilityBundle` 등록과 시작 시 cross-validation |
+| [5.17](downstream-fork-seam-recipes-ko.md#517-기능-번들-등록) | `CapabilityBundle` 등록과 시작 시 cross-validation |
 
 **독립 업스트림 vertical 패키지**는 포크 overlay나 새 seam recipe가 아닙니다. 검토된
 `fdai-cost-governance` 배포판은 테넌트 값, 배포 상태, 사용자 접근 또는 자율성을 선택하지 않고
@@ -413,7 +413,7 @@ git push origin main
 
 ## 8. 다음 단계
 
-- [project-structure-ko.md § Customization via 의존성 주입](../architecture/project-structure-ko.md#customization-via-dependency-injection) -
+- [project-structure-ko.md § Customization via 의존성 주입](../architecture/project-structure-ko.md#의존성-주입을-통한-커스터마이제이션) -
   이 가이드가 operational 화하는 DI 경계 카탈로그.
 - [architecture.instructions.md](../../../.github/instructions/architecture.instructions.md) -
   T0/T1/T2 trust 라우터, quality 게이트, risk 게이트, 포크의 룰이 흘러

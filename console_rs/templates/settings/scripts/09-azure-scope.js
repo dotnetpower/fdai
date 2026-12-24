@@ -21,7 +21,7 @@
   };
   const byId = (id) => document.getElementById(id);
 
-  /* Static markup catalog: every `data-i18n*` key used by the Azure scope card and dialog.
+  /* Static markup catalog: every `data-i18n*` key used by the Azure scope card, readiness card and dialog.
    * Each entry is [ko, en]. Keys are applied on load and on every locale change, and the
    * same pairs are registered with the Console i18n catalog. */
   const STATIC_TEXT = {
@@ -36,6 +36,11 @@
     "azureScope.card.disconnect": ["연결 해제", "Disconnect"],
     "azureScope.card.loading": ["Azure 범위 불러오는 중", "Loading Azure scope"],
     "azureScope.card.showDetails": ["세부 정보 표시", "Show details"],
+    "azureScope.readiness.title": ["리소스 탐지 준비 상태 · 접근 권한 매트릭스 (9개 도메인)", "Resource discovery readiness · Access matrix (9 domains)"],
+    "azureScope.readiness.desc": [
+      "도메인별 실제 수집기 상태와 누락 권한·정책 차단 시 1-클릭 관리자 CLI를 제공합니다.",
+      "Shows the actual collector status for each domain, with a one-click admin CLI when a permission is missing or a policy blocks access.",
+    ],
     "azureScope.disconnect.title": ["Azure 범위 연결을 해제할까요?", "Disconnect the Azure scope?"],
     "azureScope.disconnect.body": [
       "저장된 구독과 리소스 그룹 선택이 지워지고 미연결 상태로 돌아갑니다. Azure 역할 할당이나 리소스는 변경되지 않습니다.",
@@ -81,7 +86,7 @@
     return t(pair[0], pair[1]);
   }
 
-  /* Resolves every keyed node under the Azure scope card and dialog for the active locale. */
+  /* Resolves every keyed node of the Azure scope card, readiness card and dialog for the active locale. */
   function applyStaticText(root) {
     const scope = root && typeof root.querySelectorAll === "function" ? root : document;
     scope.querySelectorAll("[data-i18n]").forEach((node) => {
@@ -133,6 +138,7 @@
     detailsOpen: false,
     lastFocus: null,
     disconnect: { confirming: false, busy: false, tone: "", message: null },
+    readiness: null,
   };
 
   function el(tag, attrs, children) {
@@ -508,6 +514,7 @@
     registerStaticCatalog();
     applyStaticText();
     renderCard();
+    renderDiscoveryReadiness();
     if (state.open) render();
   }
 
@@ -1284,18 +1291,25 @@
   }
 
   async function hydrateDiscoveryReadiness() {
+    if (!byId("slAzReadinessCard")) return;
+    const res = await fetchJson("/api/v1/settings/discovery-readiness", { method: "GET" });
+    state.readiness = res.ok && res.data && Array.isArray(res.data.domains) ? res.data : null;
+    renderDiscoveryReadiness();
+  }
+
+  /* Draws the last readiness read in the active locale; a language change redraws it without a new read. */
+  function renderDiscoveryReadiness() {
     const card = byId("slAzReadinessCard");
     const grid = byId("slAzReadinessGrid");
     const badge = byId("slAzReadinessBadge");
     const badgeText = byId("slAzReadinessBadgeText");
     const aksBanner = byId("slAzReadinessPrivateAksBanner");
     if (!card || !grid) return;
-    const res = await fetchJson("/api/v1/settings/discovery-readiness", { method: "GET" });
-    if (!res.ok || !res.data || !Array.isArray(res.data.domains)) {
+    const data = state.readiness;
+    if (!data) {
       card.hidden = true;
       return;
     }
-    const data = res.data;
     card.hidden = false;
     if (badge && badgeText) {
       const ov = data.overallStatus || "not_configured";

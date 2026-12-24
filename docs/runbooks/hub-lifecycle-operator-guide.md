@@ -326,7 +326,7 @@ from a bundled key, mirror registry images or make a target eligible.
 
 #### Single-Owner development profile and 14-day expiry
 
-Under [Constitution Article 8](../roadmap/architecture/fdai-constitution.md#article-8-safely-autonomous),
+Under [Constitution Article 8](../roadmap/architecture/fdai-constitution.md#article-8-autonomy-and-standing-authority),
 an explicitly declared full-authority development profile (`full-authority-development`) in a
 disposable development scope (such as `rg-fdai-dev-wus3`) lets one authenticated Owner satisfy the
 Hub catalog export-pin, enrollment, native-ownership, application-binding and Plan approval steps

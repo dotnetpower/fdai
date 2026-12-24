@@ -19,7 +19,7 @@ policy (auto vs HIL) and initial policy approver"* from
 - **Runtime path**: `rule-catalog/risk-classification.yaml` - catalog-as-code, reviewed via
   PR like rules/assignments/exemptions/overrides. Repository CODEOWNERS names the GitHub
   `fdai-owners` team. The deployment's branch protection/CI applies the two-person
-  `aw-approvers` governance contract ([user-rbac-and-identity.md § 5.1](../interfaces/user-rbac-and-identity.md#51-codeowners-single-approver-group-path-based-reviewer-count)).
+  `aw-approvers` governance contract ([user-rbac-and-identity.md § 5.1](../interfaces/user-rbac-and-identity.md#51-target-codeowners-single-approver-group-path-based-reviewer-count)).
 - **Policy owner**: the `aw-owners` Entra security group. Ownership sits with Owner-tier
   because the table gates the entire autonomy surface.
 - **Evaluation**: first-match wins. Rules are ordered from strictest (`deny`) to most
@@ -281,7 +281,7 @@ before promotion):
 - NSG allow-any-source rule removal on resources with no data-plane exposure.
 
 **Every allowlist entry is a separately promoted assignment** and passes the standard
-shadow → enforce gate ([architecture.instructions.md § Shadow → Enforce Promotion](../../../.github/instructions/architecture.instructions.md#safety-invariants)).
+shadow → enforce gate ([architecture.instructions.md § Shadow → Enforce Promotion](../../../.github/instructions/architecture.instructions.md#seven-autonomous-action-safeguards)).
 The allowlist is not a bypass; it is an opt-in reduction of the prod default.
 
 ## Change Process

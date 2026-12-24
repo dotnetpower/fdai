@@ -1,7 +1,7 @@
 ---
 title: Phase 0 - 계측과 언블록
 translation_of: phase-0-instrumentation.md
-translation_source_sha: 2fdd3cad187ad1c3969c9f1120704e8b66d56671
+translation_source_sha: cfa1772eb8dc19fc368d3da3be64523b670b6b85
 translation_revised: 2026-11-30
 ---
 
@@ -27,7 +27,7 @@ translation_revised: 2026-11-30
 
 ## 산출물
 
-각 산출물은 수용 검사 있는 커밋·버전된 아티팩트. 산출물과 [작업 Items](#work-items) 은 번호로
+각 산출물은 수용 검사 있는 커밋·버전된 아티팩트. 산출물과 [작업 Items](#작업-items) 은 번호로
 1:1 매핑.
 
 | # | 산출물 | 수용 검사 |
@@ -35,9 +35,9 @@ translation_revised: 2026-11-30
 | 1 | **원격측정 백본** - OpenTelemetry 배선 + 감사/상태/KPI 저장소 + `shared/contracts/` 의 버전된 이벤트 스키마 ([project-structure-ko.md](../architecture/project-structure-ko.md)). | 스키마가 CI에서 검증; 잘못된 입력에 구성이 fail fast; golden-fixture 테스트가 기록된 원격측정에서 모든 대시보드 메트릭을 재현. |
 | 2 | **KPI 대시보드** - 성공 메트릭 1-4, 모든 가드 메트릭, 선행 지표 렌더링 ([goals-and-metrics-ko.md#선행-vs-후행-지표leading-vs-lagging-indicators](../architecture/goals-and-metrics-ko.md#선행-vs-후행-지표leading-vs-lagging-indicators)), 각각 이름 있는 원격측정 소스로 추적. | 모든 패널이 소스(추적, 감사 로그, 비용 기록)에 매핑; 어떤 패널도 수동으로 채워지지 않음. |
 | 3 | **베이스라인 리포트** - 고정된 시나리오 세트에서 측정된 pinned 참조 에이전트, 방법론과 원시 카운트 있는 커밋된 아티팩트로 기록. | 재현 가능: 같은 시나리오 세트 버전에서 pinned 에이전트 재실행이 보고된 신뢰구간 내 수치 산출. |
-| 4 | **아이덴티티 매핑** - 프로비저닝된 외부 IdP ↔ Entra ↔ Managed Identity 경로 ([security-and-identity-ko.md#인가-모델authorization-model](../architecture/security-and-identity-ko.md#인가-모델authorization-model)). | 종단 경로가 자동 최소권한 프로브 통과; deny-by-default 검증; 접근 재인증 스케줄. |
+| 4 | **아이덴티티 매핑** - 프로비저닝된 외부 IdP ↔ Entra ↔ Managed Identity 경로 ([security-and-identity-ko.md#인가-모델권한-확인-모델](../architecture/security-and-identity-ko.md#인가-모델권한-확인-모델)). | 종단 경로가 자동 최소권한 프로브 통과; deny-by-default 검증; 접근 재인증 스케줄. |
 | 5 | **정책 예외 워크플로** - 준수하는 자율 배포를 위한 요청 가능, time-boxed, 감사, 소유자 승인된 예외 경로. | 워크플로가 소유자와 SLA로 문서화; 예행 실행 요청이 감사 하에 부여·만료, 어떤 컨트롤도 우회하지 않음. |
-| 6 | **로컬 개발 프리셋** - `crates/ports/fdai-ports/src/` 의 저장소 / event-bus / 시크릿 / workload-identity 프로바이더 인터페이스, 오프라인 유닛 테스트 + 디버그 용 in-memory 페이크 페어, 리어-레벨 통합 테스트용 **pgvector + Redpanda** Docker Compose (`infra/local/`) 프리셋. [tech-stack-ko.md § 로컬 개발](../architecture/tech-stack-ko.md#로컬-개발) 의 로컬-개발 계약과 [project-structure-ko.md § 주입 가능한-seams](../architecture/project-structure-ko.md#주입-가능한-seams) 의 DI 경계 을 실현. | Docker 없이 `pytest` 가 in-memory 페이크로 green; `scripts/deployment/local/dev-up.sh` 가 `pgvector/pgvector:pg16` + `redpandadata/redpanda` 컨테이너를 건강하게 울림; **동일 계약-테스트 스위트** 가 페이크와 Compose 스택 모두에 대해 통과. |
+| 6 | **로컬 개발 프리셋** - `crates/ports/fdai-ports/src/` 의 저장소 / event-bus / 시크릿 / workload-identity 프로바이더 인터페이스, 오프라인 유닛 테스트 + 디버그 용 in-memory 페이크 페어, 리어-레벨 통합 테스트용 **pgvector + Redpanda** Docker Compose (`infra/local/`) 프리셋. [tech-stack-ko.md § 로컬 개발](../architecture/tech-stack-ko.md#로컬-개발) 의 로컬-개발 계약과 [project-structure-dependency-injection-ko.md § 주입 가능한-seams](../architecture/project-structure-dependency-injection-ko.md#주입-가능한-seams) 의 DI 경계 을 실현. | Docker 없이 `pytest` 가 in-memory 페이크로 green; `scripts/deployment/local/dev-up.sh` 가 `pgvector/pgvector:pg16` + `redpandadata/redpanda` 컨테이너를 건강하게 울림; **동일 계약-테스트 스위트** 가 페이크와 Compose 스택 모두에 대해 통과. |
 
 ### KPI 의존성 결정
 
@@ -81,7 +81,7 @@ Phase 1 또는 Phase 2 결과가 필요한 메트릭은 명시적인 사용 불�
   policy-violation escape 발생 중 하나라도 있으면 release를 차단합니다.
 4. **아이덴티티 블로커**: 외부 IdP ↔ Entra ↔ Managed Identity 매핑 프로비저닝 및 테스트;
    최소권한 프로브로 검증 및 재인증 스케줄. 완료를
-   [security-and-identity-ko.md#open-decisions](../architecture/security-and-identity-ko.md#open-decisions)
+   [security-and-identity-ko.md#open-decisions](../architecture/security-and-identity-ko.md#열림-decisions)
    의 P0 행에 연결.
 5. **정책 블로커**: 정책 예외 워크플로(요청 가능, time-boxed, 감사, 소유자 승인) 정의 -
    자율 배포가 플랫폼 정책을 우회하지 않고 준수 유지; 소유자와 SLA 할당.
@@ -98,7 +98,7 @@ Phase 1 또는 Phase 2 결과가 필요한 메트릭은 명시적인 사용 불�
 **L** 1-2주); 실제 경과 시간은 병렬성에 따라 다름.
 
 모든 태스크는 **shadow-first** 로 랜딩
-([architecture.instructions.md § Shadow → 강제 적용 승격](../../../.github/instructions/architecture.instructions.md#safety-invariants));
+([architecture.instructions.md § Shadow → 강제 적용 승격](../../../.github/instructions/architecture.instructions.md#seven-autonomous-action-safeguards));
 P0에는 enforce-mode 능력이 범위에 없음.
 
 ### W1.2 생성 계약 결정
@@ -133,7 +133,7 @@ Console이 지원 언어 계약에서 제외됩니다.
 | **W1.2** | 온톨로지 + 이벤트 계약 | W1.1 | 기준 Draft 2020-12 스키마, 서비스 5개용 생성 Python 타입, Console용 생성 TypeScript 타입 | CI가 생성 결과 표류와 같은 메이저 버전의 호환성을 깨는 N/N-1 변경을 차단하며, 새 메이저 버전에는 명시적 호환성 및 이행 근거가 필요 | M |
 | **W1.3** | 구성 스키마 + fail-fast 로더 | W1.1 | `services_rs/core-control-plane/src/shared/config/schema.json` + Python 로더; env + 파일 프로바이더 | 잘못되거나 누락된 필수 필드가 구조화된 에러로 시작 중단 | S |
 | **W1.4** | OpenTelemetry 배선 | W1.1 | `services_rs/core-control-plane/src/shared/telemetry/` traces, metrics, logs; `correlation_id` 있는 JSON-구조화 로그; `infra/` 의 수집기 구성 | 합성 이벤트가 하나의 상관관계 id로 종단 추적 (ingest → 계층 → 게이트 → 감사) | M |
-| **W1.5** | PostgreSQL DDL - 인스턴스 + 감사 | W1.2 | `ontology_object_type`, `ontology_link_type`, `ontology_resource`, `ontology_finding`, `ontology_link`, `audit_log`(hash-chain) 마이그레이션 | `flyway`/`alembic` 마이그레이션이 빈 DB에서 클린 실행; DDL이 [llm-strategy-ko.md § 온톨로지 Storage 배치](../architecture/llm-strategy-ko.md#ontology-storage-layout) 와 매칭 | M |
+| **W1.5** | PostgreSQL DDL - 인스턴스 + 감사 | W1.2 | `ontology_object_type`, `ontology_link_type`, `ontology_resource`, `ontology_finding`, `ontology_link`, `audit_log`(hash-chain) 마이그레이션 | `flyway`/`alembic` 마이그레이션이 빈 DB에서 클린 실행; DDL이 [llm-strategy-ko.md § 온톨로지 Storage 배치](../architecture/llm-strategy-ko.md#온톨로지-저장-레이아웃) 와 매칭 | M |
 | **W1.6** | PostgreSQL DDL - 계층 캐시 | W1.5 | `learned_action`, `ontology_embedding`(pgvector), TTL, 카탈로그 상태, 레지스트리 및 로테이션 증적을 포함한 명시적 `t2_cache` 파티션 마이그레이션 | pgvector와 HNSW가 계속 활성화되고 로컬 PostgreSQL에서 승격, 만료, 롤백, 중복, 실패, 동시성 및 범위가 제한된 인덱스 적중/누락 검사가 통과 | S |
 | **W1.7** | CI 기준선 파이프라인 | W1.1 | `.github/workflows/`: format, lint, ASCII 식별자/경로 및 punctuation 검사, translation/카탈로그 동등성, 시크릿 검사, 커버리지 게이트, 의존성 감사 | 실패한 검사가 머지 블록; 한국어와 영어 natural-language 텍스트는 모두 허용 | M |
 | **W1.8** | Golden-fixture 메트릭 테스트 | W1.4, W1.5 | `services_rs/core-control-plane/tests/telemetry/` - 기록된 합성-이벤트 추적 + 픽스처가 모든 대시보드 메트릭이 원격측정에서 재현되는지 단언 | CI에서 green; 추적 속성 제거가 특정 메트릭 단언 실패 | M |
@@ -161,12 +161,12 @@ Console이 지원 언어 계약에서 제외됩니다.
 
 | 작업 | 제목 | Deps | 산출물 | 수용 | 크기 |
 |------|------|------|--------|------|------|
-| **W4.1** | Terraform 부트스트랩 모듈 | - | Container Apps env, PostgreSQL Flexible + pgvector, Event Hubs Kafka, Key Vault, Log Analytics, ACR, 명시적 선택 Azure OpenAI ([deploy-and-onboard-ko.md](../deployment/deploy-and-onboard-ko.md#azure-resource-inventory-minimum-set)) 을 위한 `infra/` 모듈 | `terraform apply`가 dev 구독에 최소 인벤토리를 프로비저닝 | L |
-| **W4.2** | 실행기 MI (단계 1 형상) | W4.1 | [security-and-identity-ko.md § 신원 대응 (Phased)](../architecture/security-and-identity-ko.md#identity-mapping-phased) 에 따른 RG-스코프 built-in 롤 구성의 `mi-aw-executor` | Terraform이 롤 할당 발행; `az role assignment list` 가 선언 세트와 매칭 | M |
+| **W4.1** | Terraform 부트스트랩 모듈 | - | Container Apps env, PostgreSQL Flexible + pgvector, Event Hubs Kafka, Key Vault, Log Analytics, ACR, 명시적 선택 Azure OpenAI ([deploy-and-onboard-ko.md](../deployment/deploy-and-onboard-ko.md#azure-리소스-인벤토리-최소-세트)) 을 위한 `infra/` 모듈 | `terraform apply`가 dev 구독에 최소 인벤토리를 프로비저닝 | L |
+| **W4.2** | 실행기 MI (단계 1 형상) | W4.1 | [security-and-identity-ko.md § 신원 대응](../architecture/security-and-identity-ko.md#신원-대응) 에 따른 RG-스코프 built-in 롤 구성의 `mi-aw-executor` | Terraform이 롤 할당 발행; `az role assignment list` 가 선언 세트와 매칭 | M |
 | **W4.3** | Azure Policy deny-by-default | W4.2 | 단계 1 변경 허용 목록 밖의 실행기 MI 액션을 거부하는 정책 할당 | non-allowlisted 액션 시도하는 프로브가 ARM 레이어에서 거부됨 | M |
 | **W4.4** | 최소권한 프로브 | W4.2, W4.3 | `tools/lpp-probe` - 허용 액션 성공, 거부 액션 실패 단언; CI에 기록된 실행 | 프로브 업데이트 없이 새 권한 추가하면 CI 실패 | S |
-| **W4.5** | App 등록 (dev) | W4.1 | dev 테넌트의 `fdai-console-spa`, `fdai-api`, `fdai-approval-bot` + [user-rbac-and-identity-ko.md § 4.4](../interfaces/user-rbac-and-identity-ko.md#44-app-roles-token-surface) 에 따라 선언된 App Roles | `Contributor` 에 할당된 dev 사용자가 `roles: ["Contributor"]` 토큰 받음 | M |
-| **W4.6** | Entra 보안 그룹 + App 역할 바인딩 | W4.5 | 5 그룹 (`aw-readers/contributors/approvers/owners/break-glass`), 각각 Enterprise Applications에서 매칭 App 역할에 바인딩 | 미할당 dev 사용자는 protected 경로에서 거부되고 role-optional self-service 변환 결과만 사용 가능 ([user-rbac-and-identity-ko.md § 10.3](../interfaces/user-rbac-and-identity-ko.md#103-first-sign-in-unassigned-users)) | S |
+| **W4.5** | App 등록 (dev) | W4.1 | dev 테넌트의 `fdai-console-spa`, `fdai-api`, `fdai-approval-bot` + [user-rbac-and-identity-ko.md § 4.4](../interfaces/user-rbac-and-identity-ko.md#44-app-roles-토큰-표면) 에 따라 선언된 App Roles | `Contributor` 에 할당된 dev 사용자가 `roles: ["Contributor"]` 토큰 받음 | M |
+| **W4.6** | Entra 보안 그룹 + App 역할 바인딩 | W4.5 | 5 그룹 (`aw-readers/contributors/approvers/owners/break-glass`), 각각 Enterprise Applications에서 매칭 App 역할에 바인딩 | 미할당 dev 사용자는 protected 경로에서 거부되고 role-optional self-service 변환 결과만 사용 가능 ([user-rbac-and-identity-ko.md § 10.3](../interfaces/user-rbac-and-identity-ko.md#103-첫-사인인-미할당-사용자)) | S |
 | **W4.7** | Conditional 접근 정책 | W4.6 | `aw-approvers`/`aw-owners` 에 phishing-resistant MFA; `aw-owners` 에 compliant 장치; `aw-break-glass` 에 named-location | FIDO2 없이 사인인하는 테스트 승인자가 블록됨 | S |
 | **W4.8** | 재인증 스케줄 | W4.6 | 문서화된 주기(`docs/runbooks/` 의 수동 분기 체크리스트, 또는 P2 라이선스된 경우 Entra 접근 검토) | 소유자 할당; 다음 리뷰 날짜가 감사 로그에 캡처됨 | S |
 
@@ -183,7 +183,7 @@ Console이 지원 언어 계약에서 제외됩니다.
 ### WI6 - 로컬 개발 프리셋 (오프라인 페이크 + Docker Compose)
 
 [tech-stack-ko.md § 로컬 개발](../architecture/tech-stack-ko.md#로컬-개발) 의 로컬-개발 계약을
-[project-structure-ko.md § 주입 가능한-seams](../architecture/project-structure-ko.md#주입-가능한-seams)
+[project-structure-dependency-injection-ko.md § 주입 가능한-seams](../architecture/project-structure-dependency-injection-ko.md#주입-가능한-seams)
 의 주입 경계 으로 실현. In-memory 페이크는 개발자가 `pytest` 와 디버거에서 실행하는
 것; Compose 프리셋은 통합 테스트, `event-ingest` 스모크 런, pgvector 유사도 체크가 실행되는 대상.
 

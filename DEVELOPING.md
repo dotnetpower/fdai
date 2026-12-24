@@ -173,7 +173,7 @@ Common local environment variables for Console Web, Release Hub, and the full st
 
 For optional Browser Entra sign-in against Operator API (`8010`), create the git-ignored
 `console/.env.local` using values from the
-[Entra app registration runbook](docs/runbooks/entra-app-registration.md#4-map-ids-to-configuration)
+[Entra app registration runbook](docs/runbooks/entra-app-registration.md#5-map-ids-to-configuration)
 (`VITE_MSAL_CLIENT_ID`, `VITE_MSAL_TENANT_ID`, `VITE_MSAL_API_SCOPE`,
 `VITE_OPERATOR_API_BASE_URL`, `VITE_INGESTION_API_BASE_URL`). When present,
 `deploy_rs/start-fullstack-rust.sh` loads the tenant and audience automatically.

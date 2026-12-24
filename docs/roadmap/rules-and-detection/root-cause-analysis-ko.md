@@ -254,7 +254,7 @@ Shadow `rca.hypothesis` 감사 항목은
 감사 스트림에서 티어별 가설, 인용, 구조화된 T1 사슬, grounding 상태 및 연결된 대응 계획을
 표시합니다. 판단을 보류한 가설은 신뢰할 수 있는 원인이 아니라 근거 부족으로 표시됩니다. 이
 화면은 읽기 전용이며 새 진실 원천을 추가하지 않습니다. [운영자 콘솔 인시던트
-명단](../interfaces/operator-console-incident-roster-ko.md#1351-rca-view-root-cause-analysis)을
+명단](../interfaces/operator-console-incident-roster-ko.md#1351-rca-뷰-근본-원인-분석)을
 참조하세요.
 
 ## 관련 문서
@@ -264,4 +264,4 @@ Shadow `rca.hypothesis` 감사 항목은
 | 구현 상태 및 남은 작업 | [구현 원장](../../roadmap-implementation/rules-and-detection/root-cause-analysis.md) |
 | 상관관계, 이상 감지 및 예측 | [관측성과 감지](observability-and-detection-ko.md) |
 | 모델 출력 및 근거 경계 | [보안 및 신원](../architecture/security-and-identity-ko.md) |
-| 읽기 전용 인시던트 표시 | [운영자 콘솔 인시던트 명단](../interfaces/operator-console-incident-roster-ko.md#1351-rca-view-root-cause-analysis) |
+| 읽기 전용 인시던트 표시 | [운영자 콘솔 인시던트 명단](../interfaces/operator-console-incident-roster-ko.md#1351-rca-뷰-근본-원인-분석) |

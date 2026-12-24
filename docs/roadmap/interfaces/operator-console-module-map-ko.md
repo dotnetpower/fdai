@@ -1,7 +1,7 @@
 ---
 title: Operator Console Module Map and Boundaries
 translation_of: operator-console-module-map.md
-translation_source_sha: 83fc64b47befbdb538c3fef5ff194dc56ee1196c
+translation_source_sha: 214fa81bcdc049c82bba2323a1959058432f4c2c
 translation_revised: 2026-11-30
 ---
 # Operator Console 모듈 지도 and Boundaries
@@ -34,7 +34,7 @@ Console 패널 레지스트리는 모든 경로 모듈을 지연 가져오기 �
 태세 및 검토 목록은 각 영속 `state_kv` 키도 선택하고 키 접미사가 본문의 불투명한 `scope` 또는 `review_key`와 바이트 단위로 일치하도록 요구합니다. 주장된 식별자가 중복되면 근거 다이제스트가 같아도 보류합니다. 콘솔은 사용할 수 있는 자세 범위를 모두 표시하며 실제로 빈
 원장과 근거 공백 때문에 보류된 행에 서로 다른 문구를 사용합니다. 좁은 화면에서는 불투명한 출처 정보와 보류된 식별자 값이 기본 콘텐츠 너비 안에서 줄바꿈되고 테이블 넘침은 자체 스크롤 컨테이너 안에
 유지됩니다. 모바일의 목록 복귀 링크와 검토 상세 링크는 높이 44픽셀의 터치 대상을 제공합니다.
-`assurance_twin.review_detail`은 경로 조각이 아니라 `GET /assurance-twin/review?review_key=` 입니다. 검토 키는 `/`를 포함할 수 있는 불투명한 Twin 식별자이므로 정확한 질의 값으로 전달되고 바이트 단위로 비교하며, 다듬거나 정규화하거나 소문자로 바꾸지 않습니다. 콘솔도 `/assurance-twin?review=`로 같은 방식을 씁니다. 현재 이 행을 쓰는 구성 요소는 없습니다. Twin 발견 사항을 계산하는 신뢰된 생산자가 생길 때까지 레코더는 연결되지 않으므로 ([assurance-twin-ko.md](../operations/assurance-twin-ko.md#구현-상태) 참고) 패널은 명시적인 사용 불가 상태를 렌더링합니다.
+`assurance_twin.review_detail`은 경로 조각이 아니라 `GET /assurance-twin/review?review_key=` 입니다. 검토 키는 `/`를 포함할 수 있는 불투명한 Twin 식별자이므로 정확한 질의 값으로 전달되고 바이트 단위로 비교하며, 다듬거나 정규화하거나 소문자로 바꾸지 않습니다. 콘솔도 `/assurance-twin?review=`로 같은 방식을 씁니다. 현재 이 행을 쓰는 구성 요소는 없습니다. Twin 발견 사항을 계산하는 신뢰된 생산자가 생길 때까지 레코더는 연결되지 않으므로 ([assurance-twin-ko.md](../../roadmap-implementation/operations/assurance-twin.md#implementation-status) 참고) 패널은 명시적인 사용 불가 상태를 렌더링합니다.
 ## Dependency-direction 게이트
 
 `check-operator-api-boundaries.py`는 애플리케이션 코드를 로드하지 않고 가져오기를 파싱합니다. 정리된

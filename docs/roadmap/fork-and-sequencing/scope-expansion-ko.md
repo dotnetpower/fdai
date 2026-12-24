@@ -1,7 +1,7 @@
 ---
 title: 스코프 개선 및 구조적 갭
 translation_of: scope-expansion.md
-translation_source_sha: d29ec0e15fd626f271b1803596bc9f0839ab7da2
+translation_source_sha: c840eb168266e0c6ead03451a7d64428ea4f8416
 translation_revised: 2026-11-30
 ---
 # 스코프 개선 및 구조적 갭
@@ -49,7 +49,7 @@ CSP-neutral wire 계약 는
 ## 3. 구조적 변경 (design 계약)
 
 아래 모든 subsystem 은
-[architecture.instructions.md § 안전성 Invariants](../../../.github/instructions/architecture.instructions.md#safety-invariants)
+[architecture.instructions.md § 자율 작업의 7개 안전조건](../../../.github/instructions/architecture.instructions.md#seven-autonomous-action-safeguards)
 의 standing 불변식 를 honor MUST: 모든 자율 액션은 stop-condition,
 롤백 경로, blast-radius 한도, 감사 항목 를 carry; 새 기능
 는 shadow 모드 로 먼저 ship.
@@ -382,7 +382,7 @@ security 자세, compliance, patch 관리 로 커져야 함을 의미한다. 오
 ## 4. 롤아웃 순서 및 안전성 모드
 
 위 모든 subsystem 은 **shadow 모드** 로 먼저 ship
-([architecture.instructions.md § 안전성 Invariants](../../../.github/instructions/architecture.instructions.md#safety-invariants)).
+([architecture.instructions.md § 자율 작업의 7개 안전조건](../../../.github/instructions/architecture.instructions.md#seven-autonomous-action-safeguards)).
 강제 적용 로의 승격 은 모듈 의 `promotion_gate` 가 선언하는
 shadow accuracy 로 gated 된 별도 변경 (룰 / ActionType 승격
 계약을 mirror).

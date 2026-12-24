@@ -1,7 +1,7 @@
 ---
 title: 에이전트 판테온
 translation_of: agent-pantheon.md
-translation_source_sha: 5b0cf0163bf1054adc4e40082733aca73eeb0ae3
+translation_source_sha: d90690af3f09e34fa497a81bc20fda06792c1e1c
 translation_revised: 2026-11-30
 ---
 # 에이전트 판테온
@@ -10,7 +10,7 @@ FDAI의 고정된 15개 명명 에이전트 조직이 cloud-operations 런타임
 
 > **범위:** 판테온은 고객-무관이다. 아래에 언급된 모든 에이전트 이름, 객체 타입, 액션 은 범용 이다. 고객별 바인딩은 포크 에서 관리 ([generic-scope.instructions.md](../../../.github/instructions/generic-scope.instructions.md)).
 >
-> **구현 초점:** Azure 가 유일한 구현 타깃이다; 판테온은 [app-shape.instructions.md](../../../.github/instructions/app-shape.instructions.md) 에 이미 선언된 Kafka wire (Event Hubs `:9093`) 를 사용한다 ([구현 Focus](../../../.github/copilot-instructions.md#implementation-focus-must)).
+> **구현 초점:** Azure 가 유일한 구현 타깃이다; 판테온은 [app-shape.instructions.md](../../../.github/instructions/app-shape.instructions.md) 에 이미 선언된 Kafka wire (Event Hubs `:9093`) 를 사용한다 ([FDAI 핵심 원칙](../../../.github/copilot-instructions.md#fdai-core-principles-must)).
 
 이 문서의 소비자:
 
@@ -214,7 +214,7 @@ Loki에 판단, 승인 또는 실행 권한을 부여하지 않습니다.
 ### 3.2 발견 루프 학습기 (Norns)
 
 Norns는 inert `RuleCandidate` 제안의 sole 쓰기 담당으로 유지됩니다. Three-perspective 합의, balanced 집단 한도, pending 큐, Mimir 검토 및 카탈로그 activation 경계는
-[Operational Learning 온톨로지](../rules-and-detection/operational-learning-ontology-ko.md#norns-consensus-및-catalog-boundary)가 소유합니다. 비공개 `norns_deployment_learning.py` 보조 로직은 범위가 제한된 scenario-gap 및 preflight-blocker 집계 상태만 보유합니다. 모든 후보 생성과 publish는 계속 Norns가 합의 및 rate-limit 경계를 통해 수행합니다. Caller-supplied recurring preflight 수동 차단 요인은 scope-deduplicate된 inert `preflight-toggle-gap` 후보가 되며 토글을 만들거나 배포 권한을 변경하지 않습니다. 재현된 Rule 수집 실패는 Huginn-owned 이벤트로 들어옵니다. Heimdall은 exact 실패를 독립적으로 validate하고 `object.retrieval-validation`을 publish하며, Saga는 해당 근거를 감사하고 Muninn은 `object.context-index`로 materialize합니다. Norns는 raw 텍스트, 검증되지 않은 실패, 수집 외 원인 및 exact Rule 버전이 없는 대상을 strict하게 거부합니다. 남은 challenger를 영속하게 기록한 뒤 동일한 합의 및 `object.rule-candidate` 경로를 사용합니다. 적응형 인과 조사에서는 Muninn이 `object.context-index`로 범위가 제한된 전송 안전 활성 및 도전 선택기 비교를 제공하며, Norns가 생산자와 균형 잡힌 개선 및 대조 근거를 검증하고 실행 중인 선택기를 바꾸지 않는 비활성 shadow 전용 `revision`을 같은 Mimir 대기열로 보냅니다. 영속 싱크가 없으면 이벤트를 폐기하지 않고 backpressure합니다. 운영 런타임은 이 최종 게시 경계에 기본적으로 닫힌 상한도 주입합니다. 닫힌 게이트는 범위가 제한된 대기 큐와 합의 근거를 보존하고, 열린 게이트도 카탈로그, 승격, 승인 또는 실행 권한을 부여하지 않으며 Mimir와 검토된 catalog-as-code pull request를 다음 경계로 유지합니다.
+[Operational Learning 온톨로지](../rules-and-detection/operational-learning-ontology-ko.md#norns-합의-및-카탈로그-경계)가 소유합니다. 비공개 `norns_deployment_learning.py` 보조 로직은 범위가 제한된 scenario-gap 및 preflight-blocker 집계 상태만 보유합니다. 모든 후보 생성과 publish는 계속 Norns가 합의 및 rate-limit 경계를 통해 수행합니다. Caller-supplied recurring preflight 수동 차단 요인은 scope-deduplicate된 inert `preflight-toggle-gap` 후보가 되며 토글을 만들거나 배포 권한을 변경하지 않습니다. 재현된 Rule 수집 실패는 Huginn-owned 이벤트로 들어옵니다. Heimdall은 exact 실패를 독립적으로 validate하고 `object.retrieval-validation`을 publish하며, Saga는 해당 근거를 감사하고 Muninn은 `object.context-index`로 materialize합니다. Norns는 raw 텍스트, 검증되지 않은 실패, 수집 외 원인 및 exact Rule 버전이 없는 대상을 strict하게 거부합니다. 남은 challenger를 영속하게 기록한 뒤 동일한 합의 및 `object.rule-candidate` 경로를 사용합니다. 적응형 인과 조사에서는 Muninn이 `object.context-index`로 범위가 제한된 전송 안전 활성 및 도전 선택기 비교를 제공하며, Norns가 생산자와 균형 잡힌 개선 및 대조 근거를 검증하고 실행 중인 선택기를 바꾸지 않는 비활성 shadow 전용 `revision`을 같은 Mimir 대기열로 보냅니다. 영속 싱크가 없으면 이벤트를 폐기하지 않고 backpressure합니다. 운영 런타임은 이 최종 게시 경계에 기본적으로 닫힌 상한도 주입합니다. 닫힌 게이트는 범위가 제한된 대기 큐와 합의 근거를 보존하고, 열린 게이트도 카탈로그, 승격, 승인 또는 실행 권한을 부여하지 않으며 Mimir와 검토된 catalog-as-code pull request를 다음 경계로 유지합니다.
 
 Norns는 원본과 예산을 기다린 뒤, 대기 후보 사이, Pattern의 수락 응답 이후에 연결된 발견 게시
 상한을 다시 확인하고 연결된 후보를 전송합니다. 활성화 근거가 만료되거나 Settings가 철회되면
@@ -983,7 +983,7 @@ Conversational 포트는 기본적으로 읽기 전용입니다. `allow_action_p
 파일, Rego, 구성, 런타임 오버레이는 기존 ActionType의 자율성을 낮추거나 사전 조건/정지 조건 및 승격 게이트를 강화하거나 영향 범위를 줄일 수만 있습니다. 모든 오버레이는 권한을 낮추기만 하며 감사됩니다.
 Shadow에서 enforce로 승격하려면 승격 게이트를 통과한 뒤 별도 통제된 ActionType과 검토된 PR을 사용합니다.
 
-역할 연결(`executor`, `judge`, `approver`, `auditor`, `initiators`)과 롤백 계약은 고정됩니다. 새 ActionType은 오버레이가 아닌 `rule-catalog/action-types-custom/`에 둡니다. 권위 있는 우선순위와 채널은 [action-ontology.md § 7](../decisioning/action-ontology-ko.md#7-fork-override-seam)을 참조하세요.
+역할 연결(`executor`, `judge`, `approver`, `auditor`, `initiators`)과 롤백 계약은 고정됩니다. 새 ActionType은 오버레이가 아닌 `rule-catalog/action-types-custom/`에 둡니다. 권위 있는 우선순위와 채널은 [action-ontology.md § 7](../decisioning/action-ontology-ko.md#7-포크-재정의-경계)을 참조하세요.
 
 ### 7.9 에이전트 별 비율 한도
 
@@ -1048,7 +1048,7 @@ LLM 호출은 기본값이 아닌 기능입니다. 모든 에이전트가 자체
 
 ## 11. Anti-patterns
 
-금지된 우회 방식은 [Anti-patterns](README-ko.md#anti-patterns)에서 관리합니다.
+금지된 우회 방식은 [Anti-patterns](README-ko.md#안티패턴)에서 관리합니다.
 
 ## Next 단계
 

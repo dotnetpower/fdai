@@ -34,7 +34,7 @@ Each deliverable is a committed, versioned artifact with an acceptance check. De
 | 3 | **Baseline report** - the pinned reference agent measured on the frozen scenario set, recorded as a committed artifact with methodology and raw counts. | Reproducible: re-running the pinned agent on the same scenario-set version yields figures within the reported confidence interval. |
 | 4 | **Identity mapping** - provisioned external IdP ↔ Entra ↔ Managed Identity path ([security-and-identity.md#authorization-model](../architecture/security-and-identity.md#authorization-model)). | End-to-end path passes an automated least-privilege probe; deny-by-default verified; access recertification scheduled. |
 | 5 | **Policy-exemption workflow** - a requestable, time-boxed, audited, owner-approved exemption path for compliant autonomous deploys. | Workflow is documented with an owner and SLA; a dry-run request is granted and expires under audit, bypassing no control. |
-| 6 | **Local dev preset** - storage / event-bus / secret / workload-identity provider interfaces in `crates/ports/fdai-ports/src/`, an in-memory fake pair for offline unit tests + debug, and a Docker Compose (`infra/local/`) preset that stands up **pgvector + Redpanda** for wire-level integration tests. Realizes the local-development contract in [tech-stack.md § Local Development](../architecture/tech-stack.md#local-development) and the DI seams in [project-structure.md § Injectable Seams](../architecture/project-structure.md#injectable-seams). | `pytest` runs green with the in-memory fake and requires no Docker; `scripts/deployment/local/dev-up.sh` brings up healthy `pgvector/pgvector:pg16` + `redpandadata/redpanda` containers; the **same contract-test suite** passes against both the fake and the Compose stack. |
+| 6 | **Local dev preset** - storage / event-bus / secret / workload-identity provider interfaces in `crates/ports/fdai-ports/src/`, an in-memory fake pair for offline unit tests + debug, and a Docker Compose (`infra/local/`) preset that stands up **pgvector + Redpanda** for wire-level integration tests. Realizes the local-development contract in [tech-stack.md § Local Development](../architecture/tech-stack.md#local-development) and the DI seams in [project-structure-dependency-injection.md § Injectable Seams](../architecture/project-structure-dependency-injection.md#injectable-seams). | `pytest` runs green with the in-memory fake and requires no Docker; `scripts/deployment/local/dev-up.sh` brings up healthy `pgvector/pgvector:pg16` + `redpandadata/redpanda` containers; the **same contract-test suite** passes against both the fake and the Compose stack. |
 
 ### KPI dependency decision
 
@@ -98,7 +98,7 @@ are a rough capacity signal (**S** ≤ 1 day, **M** 2-5 days, **L** 1-2 weeks); 
 elapsed time depends on parallelism.
 
 Every task lands **shadow-first** ([architecture.instructions.md § Shadow → Enforce
-Promotion](../../../.github/instructions/architecture.instructions.md#safety-invariants)); no
+Promotion](../../../.github/instructions/architecture.instructions.md#seven-autonomous-action-safeguards)); no
 enforce-mode capability is in scope for P0.
 
 ### W1.2 generated contract decision
@@ -162,7 +162,7 @@ to be classified. Generated types carry no validation, approval, mutation, or ex
 | Task | Title | Deps | Deliverable | Acceptance | Size |
 |------|-------|------|-------------|------------|------|
 | **W4.1** | Terraform bootstrap modules | - | `infra/` modules for Container Apps env, PostgreSQL Flexible + pgvector, Event Hubs Kafka, Key Vault, Log Analytics, ACR, and opt-in Azure OpenAI (per [deploy-and-onboard.md](../deployment/deploy-and-onboard.md#azure-resource-inventory-minimum-set)) | `terraform apply` provisions the minimum inventory in a dev subscription | L |
-| **W4.2** | Executor MI (Phase 1 shape) | W4.1 | `mi-aw-executor` with RG-scoped built-in role composition per [security-and-identity.md § Identity Mapping (Phased)](../architecture/security-and-identity.md#identity-mapping-phased) | Terraform emits the role assignments; `az role assignment list` matches the declared set | M |
+| **W4.2** | Executor MI (Phase 1 shape) | W4.1 | `mi-aw-executor` with RG-scoped built-in role composition per [security-and-identity.md § Identity Mapping](../architecture/security-and-identity.md#identity-mapping) | Terraform emits the role assignments; `az role assignment list` matches the declared set | M |
 | **W4.3** | Azure Policy deny-by-default | W4.2 | Policy assignment that denies any executor MI action outside the Phase 1 Change allowlist | A probe attempting a non-allowlisted action is denied at the ARM layer | M |
 | **W4.4** | Least-privilege probe | W4.2, W4.3 | `tools/lpp-probe` - asserts allowed actions succeed and denied actions fail; recorded run in CI | Adding a new permission without updating the probe fails CI | S |
 | **W4.5** | App registrations (dev) | W4.1 | `fdai-console-spa`, `fdai-api`, `fdai-approval-bot` in the dev tenant with App Roles declared per [user-rbac-and-identity.md § 4.4](../interfaces/user-rbac-and-identity.md#44-app-roles-token-surface) | A dev user assigned to `Contributor` receives a `roles: ["Contributor"]` token | M |
@@ -184,7 +184,7 @@ to be classified. Generated types carry no validation, approval, mutation, or ex
 
 Realizes the local-development contract in
 [tech-stack.md § Local Development](../architecture/tech-stack.md#local-development) using the injectable
-seams in [project-structure.md § Injectable Seams](../architecture/project-structure.md#injectable-seams).
+seams in [project-structure-dependency-injection.md § Injectable Seams](../architecture/project-structure-dependency-injection.md#injectable-seams).
 The in-memory fake is what a developer runs under `pytest` and in the debugger; the Compose
 preset is what integration tests, `event-ingest` smoke runs, and pgvector similarity checks
 run against.

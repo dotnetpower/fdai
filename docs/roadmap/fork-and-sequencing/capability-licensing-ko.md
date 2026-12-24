@@ -1,7 +1,7 @@
 ---
 title: Capability 라이선싱
 translation_of: capability-licensing.md
-translation_source_sha: 328da3c0f3987d0fddca53c46f909cc363b9f253
+translation_source_sha: e7fc7607bd56ad34b43c99343dd6080d3a3ae931
 translation_revised: 2026-12-23
 ---
 # 기능 라이선싱
@@ -365,7 +365,7 @@ PR 기반, 직접 API 및 도구 호출 작업 경로는 모두 카탈로그 기
 
 이 분리는 확장 및 스킬 trust 경계와 같습니다. `core/`는 `LicenseVerifier` 프로토콜만 선언하고
 crypto 백엔드, 전송 계층, `fdai.delivery`를 가져오기하지 않습니다
-([project-structure-ko.md](../architecture/project-structure-ko.md#module-boundaries)).
+([project-structure-ko.md](../architecture/project-structure-ko.md#모듈-경계모듈-boundaries)).
 
 Core와 배포 CLI는 각각 `security/integrity/upstream-signing-key.pub`와 바이트까지 같은 사본을
 패키지에 포함하며, 테스트가 두 사본을 모두 원본에 고정합니다. 런타임 라이선싱 연결, 영속 Trial
@@ -426,7 +426,7 @@ Trial과 워터마크에도 같은 한계가 있습니다. Trial 검사나 워�
 |---------------|-----------|
 | 구현 상태 및 남은 작업 | [구현 원장](../../roadmap-implementation/fork-and-sequencing/capability-licensing.md) |
 | 포크가 편집할 수 있는 것과 주입해야 하는 것 | [downstream-fork-guide-ko.md](downstream-fork-guide-ko.md) |
-| 기능 번들, 확장, 신뢰 검사 | [project-structure-ko.md](../architecture/project-structure-ko.md#capability-bundles) |
+| 기능 번들, 확장, 신뢰 검사 | [project-structure-dependency-injection-ko.md](../architecture/project-structure-dependency-injection-ko.md#기능-번들) |
 | 시크릿 처리와 네트워크 경계 | [security-and-identity-ko.md](../architecture/security-and-identity-ko.md) |
 | 폐쇄망으로 이미지와 키트 전달 | [disconnected-deployment-ko.md](../deployment/disconnected-deployment-ko.md) |
 | 배포가 Trial과 전체 사용권 중 하나를 선택하는 방식 | [source-deployment-ko.md](../deployment/source-deployment-ko.md) |

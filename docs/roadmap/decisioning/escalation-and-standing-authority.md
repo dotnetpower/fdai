@@ -19,8 +19,8 @@ existing single-pass control loop.
 > authorization is a **human approval given in advance**, bounded by an
 > envelope and re-verified deterministically at execution time - it is never a
 > fail-open path and never lets an LLM grant execution. Every new capability in
-> this doc ships **shadow-first** ([architecture.instructions.md § Safety
-> Invariants](../../../.github/instructions/architecture.instructions.md#safety-invariants)).
+> this doc ships **shadow-first** ([architecture.instructions.md § Seven Autonomous-Action
+> Safeguards](../../../.github/instructions/architecture.instructions.md#seven-autonomous-action-safeguards)).
 
 Human reporting source-pin refreshes remain descriptive and grant no approval or execution authority.
 ## What this doc covers

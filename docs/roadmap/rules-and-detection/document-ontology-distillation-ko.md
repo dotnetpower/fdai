@@ -1,6 +1,6 @@
 ---
 translation_of: document-ontology-distillation.md
-translation_source_sha: 479d93ff06e03f47b565956cd975b314148763dd
+translation_source_sha: b3356723c706f965cd81b249b093594ac13b8561
 translation_revised: 2026-11-30
 ---
 # 문서 온톨로지 증류
@@ -133,7 +133,7 @@ review-package 다이제스트 및 재생 다이제스트가 이 튜플을 모�
 
 브리지는 이전 묶음과 독립 작업자의 서비스 계약을 모두 수락하며 더 좁은 모델로 다시
 해석하지 않습니다. 배치 정규화는 유효한 JSON 문자열 값 안의 의미 있는 공백을 보존합니다.
-[수락된 인수인계 연결](manual-distillation-ko.md#수락된-인수인계-원본-연결)은 이제 현재 Core
+[수락된 인수인계 연결](manual-distillation-ko.md#수락된-담당자-인수인계-원본-연결)은 이제 현재 Core
 목표, 검토자, 원본 허용, 검색 확인을 Norns 컴파일과 내용보다 원본을 먼저 확인하는 독립 Mimir
 검토에 연결합니다. 비공개 패키지는 이 브리지와 기존 온톨로지 컴파일러를 사용하며 연결된
 보존 수명 주기는 그래프, 카탈로그 또는 실행 권한을 부여하지 않습니다.
@@ -398,7 +398,7 @@ stale 또는 말뭉치 임계값 미달이면 false를 유지합니다.
   모든 연결 원본에 정확한 현재 `legal_hold: false` 근거가 있을 때만 내용을 제거합니다.
   알 수 없거나 누락된 정책과 원본 장애는 삭제 권한이 아니며 예약, 증적, 다이제스트, 감사는
   보존합니다. 이는 비공개 패키지 관리이며 그래프 변경이나 카탈로그 폐기 권한이 아닙니다.
-  [매뉴얼 증류](manual-distillation-ko.md#수락된-인수인계-원본-연결)가 이 계약을 소유합니다.
+  [매뉴얼 증류](manual-distillation-ko.md#수락된-담당자-인수인계-원본-연결)가 이 계약을 소유합니다.
 
 변환 결과와 조정은 별개입니다. Declared 의도를 수락하면 통제된 의도 변환 결과를
 갱신할 수 있습니다. Provider-observed 구문은 fresh 외부 관측과 일치한 뒤에만 현재

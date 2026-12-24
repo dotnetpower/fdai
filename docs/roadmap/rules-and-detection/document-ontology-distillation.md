@@ -134,7 +134,7 @@ shape, table cell, page block, or speaker note.
 
 The bridge accepts both the legacy envelope and the independent worker's service contract without
 reparsing either through a narrower model. Layout normalization preserves significant whitespace
-inside valid JSON string values. The [accepted handover integration](manual-distillation.md#accepted-handover-source-integration)
+inside valid JSON string values. The [accepted handover integration](manual-distillation.md#accepted-ownership-handover-source-integration)
 now binds current Core goal, reviewer, admission, and retrieval checks to Norns compilation and
 independent, source-before-content Mimir review. Private packages use this bridge and the existing
 ontology compiler; their connected retention lifecycle grants no graph, catalog, or execution authority.
@@ -401,7 +401,7 @@ Document and graph lifecycles stay linked by immutable digests:
   scrubs only with exact current `legal_hold: false` evidence for every bound source. Unknown or
   missing policy and source outages never authorize erasure; claims, receipts, digests, and audit
   survive. This is private-package maintenance, not graph mutation or catalog retirement authority;
-  [manual distillation](manual-distillation.md#accepted-handover-source-integration) owns the contract.
+  [manual distillation](manual-distillation.md#accepted-ownership-handover-source-integration) owns the contract.
 
 Projection and reconciliation are separate. Accepting declared intent can update the governed
 intent projection. A provider-observed statement becomes current truth only after fresh external
