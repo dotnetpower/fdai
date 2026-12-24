@@ -244,8 +244,18 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
     let handoff_tag = handoff.as_ref().map(|(t, _)| t.as_str()).unwrap_or("");
     let handoff_cmds = handoff.as_ref().map(|(_, c)| c.clone());
     let error_detail = extract_error_detail(log_text);
+    // An explicit handoff tag names the cause, so keywords on earlier lines never override it. A
+    // timeout, policy denial or quota error after the handoff block is a new failure and still counts.
+    let recent = if handoff_tag.is_empty() {
+        lower.clone()
+    } else {
+        log_text
+            .rsplit_once(crate::hub_bootstrap_permissions::HANDOFF_END_PREFIX)
+            .map(|(_, tail)| tail.to_ascii_lowercase())
+            .unwrap_or_default()
+    };
 
-    if lower.contains("exceeded bounded wall-clock timeout") || lower.contains("executor_timeout") {
+    if recent.contains("exceeded bounded wall-clock timeout") || recent.contains("executor_timeout") {
         return simple_failure(
             "executor_timeout",
             true,
@@ -255,37 +265,41 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
             None,
         );
     }
-    if lower.contains("requestdisallowedbypolicy")
-        || lower.contains("disallowedbypolicy")
-        || lower.contains("policyviolation")
+    if recent.contains("requestdisallowedbypolicy")
+        || recent.contains("disallowedbypolicy")
+        || recent.contains("policyviolation")
     {
         return crate::hub_bootstrap_tags::classify_policy_denial(log_text, error_detail);
     }
-    let error_lower = error_detail.as_deref().unwrap_or("").to_ascii_lowercase();
+    let error_lower = if handoff_tag.is_empty() {
+        error_detail.as_deref().unwrap_or("").to_ascii_lowercase()
+    } else {
+        String::new()
+    };
     let err_lower = error_detail
         .as_deref()
         .map(str::to_ascii_lowercase)
         .unwrap_or_else(|| lower.clone());
-    let has_pg_flex_quota = lower.contains("failed to provision postgresql flexible server")
-        || lower.contains("locationisofferrestricted")
-        || lower.contains("provisioningdisabled")
-        || lower.contains("regioncapacityexceeded")
-        || lower.contains("capacityexceeded")
-        || lower.contains("insufficient capacity")
-        || ((lower.contains("flexibleserver") || lower.contains("dbforpostgresql") || lower.contains("postgresql flexible"))
-            && (lower.contains("offer restricted")
-                || lower.contains("restricted in this region")
-                || lower.contains("provisioning is restricted")
-                || lower.contains("not available in region")
-                || lower.contains("cannot be provisioned")
-                || lower.contains("capacity")));
-    let has_quota_error = lower.contains("skunotavailable")
-        || lower.contains("quotaexceeded")
-        || lower.contains("quota exceeded")
-        || lower.contains("operation results in exceeding quota")
-        || lower.contains("exceeding approved")
-        || lower.contains("insufficient quota")
-        || lower.contains("publicipcountlimitreached")
+    let has_pg_flex_quota = recent.contains("failed to provision postgresql flexible server")
+        || recent.contains("locationisofferrestricted")
+        || recent.contains("provisioningdisabled")
+        || recent.contains("regioncapacityexceeded")
+        || recent.contains("capacityexceeded")
+        || recent.contains("insufficient capacity")
+        || ((recent.contains("flexibleserver") || recent.contains("dbforpostgresql") || recent.contains("postgresql flexible"))
+            && (recent.contains("offer restricted")
+                || recent.contains("restricted in this region")
+                || recent.contains("provisioning is restricted")
+                || recent.contains("not available in region")
+                || recent.contains("cannot be provisioned")
+                || recent.contains("capacity")));
+    let has_quota_error = recent.contains("skunotavailable")
+        || recent.contains("quotaexceeded")
+        || recent.contains("quota exceeded")
+        || recent.contains("operation results in exceeding quota")
+        || recent.contains("exceeding approved")
+        || recent.contains("insufficient quota")
+        || recent.contains("publicipcountlimitreached")
         || has_pg_flex_quota
         || (error_lower.contains("quota")
             && !error_lower.contains("--law-daily-quota-gb")
@@ -299,6 +313,11 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
         handoff_tag, &lower, error_detail.clone(), handoff_cmds.clone(),
     ) {
         return rg_diag;
+    }
+    if let Some(net_diag) = crate::hub_bootstrap_permissions::classify_private_network_handoff(
+        handoff_tag, error_detail.clone(), handoff_cmds.clone(),
+    ) {
+        return net_diag;
     }
     if handoff_tag == "azure_provider_admin"
         || (handoff_tag.is_empty()
@@ -480,11 +499,6 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
             error_detail,
             None,
         );
-    }
-    if let Some(net_diag) = crate::hub_bootstrap_permissions::classify_private_network_handoff(
-        handoff_tag, error_detail.clone(), handoff_cmds.clone(),
-    ) {
-        return net_diag;
     }
     if let Some((cat, rem_en, rem_ko)) = stages::classify_aca_managed_env_network_failure(&lower) {
         return simple_failure(cat, true, rem_en, rem_ko, error_detail, None);
