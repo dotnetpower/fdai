@@ -72,6 +72,7 @@ LAW_DAILY_QUOTA_GB="1"
 HUB_APP_NAME=""
 ENV_NAME=""
 LAW_NAME=""
+APPI_NAME=""
 UAMI_HUB_NAME=""
 STORAGE_ACCOUNT=""
 STORAGE_SHARE="fdai-hub-state"
@@ -729,6 +730,37 @@ emit_stage_done() { printf 'FDAI_STAGE_DONE=%s\n' "$1"; }
 emit_stage_skipped() { printf 'FDAI_STAGE_SKIPPED=%s\n' "$1"; }
 emit_stage_repaired() { printf 'FDAI_STAGE_REPAIRED=%s\n' "$1"; }
 
+# Creates the workspace-based Application Insights component when it is missing and sets
+# HUB_APPI_CONN_STR. It never blocks the installation: Hub logs still reach Log Analytics.
+# The Hub binary does not export telemetry to this component yet.
+ensure_hub_app_insights() {
+  local law_id out rc=0
+  local -a net_args=()
+  HUB_APPI_CONN_STR="$(az monitor app-insights component show -g "$RG" --app "$APPI_NAME" --query connectionString -o tsv 2>/dev/null || true)"
+  [[ -z "$HUB_APPI_CONN_STR" ]] || return 0
+  law_id="$(az monitor log-analytics workspace show -g "$RG" -n "$LAW_NAME" --query id -o tsv 2>/dev/null || true)"
+  if [[ -z "$law_id" ]]; then
+    log_info "WARN: Application Insights '${APPI_NAME}' was not created: Log Analytics workspace '${LAW_NAME}' could not be read."
+    return 0
+  fi
+  if [[ "${PRIVATE_LAW_ACCESS:-0}" == "1" ]]; then
+    net_args=(--ingestion-access Disabled --query-access Disabled)
+  fi
+  az_tag_args_for_component "observability"
+  out="$(az monitor app-insights component create -g "$RG" --app "$APPI_NAME" -l "$REGION" \
+    --workspace "$law_id" "${net_args[@]}" "${AZ_COMP_TAG_CLI_ARGS[@]}" \
+    --query connectionString -o tsv 2>&1)" || rc=$?
+  # Extension notices can precede the value, so accept only the connection string itself.
+  if [[ "$rc" -eq 0 ]]; then
+    HUB_APPI_CONN_STR="$(grep -E '^InstrumentationKey=' <<<"$out" | tail -1 || true)"
+  fi
+  if [[ -z "$HUB_APPI_CONN_STR" ]]; then
+    log_info "WARN: Application Insights '${APPI_NAME}' is not available (${out%%$'\n'*}); continuing without it. Rerun this script to retry."
+  else
+    log_info "Created Application Insights '${APPI_NAME}' on workspace '${LAW_NAME}'."
+  fi
+}
+
 normalize_azure_region() {
   printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]'
 }
@@ -1164,6 +1196,7 @@ while [[ $# -gt 0 ]]; do
     --allow-custom-naming) ALLOW_CUSTOM_NAMING=1; shift ;;
     --build-from-source) BUILD_FROM_SOURCE=1; shift ;;
     --law-name) LAW_NAME="${2:-}"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
+    --appi-name) APPI_NAME="${2:-}"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
     --law-retention-days) LAW_RETENTION_DAYS="${2:-}"; shift 2 ;;
     --law-daily-quota-gb) LAW_DAILY_QUOTA_GB="${2:-}"; shift 2 ;;
     --uami-hub-name) UAMI_HUB_NAME="${2:-}"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
@@ -1284,6 +1317,7 @@ fi
 [[ -z "$HUB_APP_NAME" ]] && HUB_APP_NAME="ca-fdai-hub-${RSHORT}-${SUB_HASH}"
 [[ -z "$ENV_NAME" ]] && ENV_NAME="cae-fdai-hub-${RSHORT}-${SUB_HASH}"
 [[ -z "$LAW_NAME" ]] && LAW_NAME="log-fdai-hub-${RSHORT}-${SUB_HASH}"
+[[ -z "$APPI_NAME" ]] && APPI_NAME="appi-fdai-hub-${RSHORT}-${SUB_HASH}"
 [[ -z "$UAMI_HUB_NAME" ]] && UAMI_HUB_NAME="id-fdai-hub-${RSHORT}-${SUB_HASH}"
 [[ -z "$VNET_NAME" ]] && VNET_NAME="vnet-fdai-hub-${RSHORT}"
 [[ -z "$STORAGE_ACCOUNT" ]] && STORAGE_ACCOUNT="$(printf 'stfdaihub%s%s' "$RSHORT" "$SUB_HASH" | tr -cd 'a-z0-9' | cut -c1-24)"
@@ -1304,6 +1338,7 @@ if [[ "$ALLOW_CUSTOM_NAMING" != "1" && "$BIND_ENTRA_ONLY" -ne 1 ]]; then
   [[ "${HUB_APP_NAME,,}" =~ ^ca- ]] || die "--hub-app-name '${HUB_APP_NAME}' must follow Microsoft CAF prefix 'ca-' (or pass --allow-custom-naming)"
   [[ "${ENV_NAME,,}" =~ ^cae- ]] || die "--env-name '${ENV_NAME}' must follow Microsoft CAF prefix 'cae-' (or pass --allow-custom-naming)"
   [[ "${LAW_NAME,,}" =~ ^log- ]] || die "--law-name '${LAW_NAME}' must follow Microsoft CAF prefix 'log-' (or pass --allow-custom-naming)"
+  [[ "${APPI_NAME,,}" =~ ^appi- ]] || die "--appi-name '${APPI_NAME}' must follow Microsoft CAF prefix 'appi-' (or pass --allow-custom-naming)"
   [[ "${UAMI_HUB_NAME,,}" =~ ^id- ]] || die "--uami-hub-name '${UAMI_HUB_NAME}' must follow Microsoft CAF prefix 'id-' (or pass --allow-custom-naming)"
   [[ "${STORAGE_ACCOUNT}" =~ ^st[a-z0-9]{1,22}$ ]] || die "--storage-account '${STORAGE_ACCOUNT}' must follow Microsoft CAF prefix 'st' (3..24 lowercase alnum)"
   [[ "${PG_SERVER,,}" =~ ^(psql|pgsql)- ]] || die "--pg-server-name '${PG_SERVER}' must follow Microsoft CAF prefix 'psql-' (or pass --allow-custom-naming)"
@@ -1441,6 +1476,7 @@ log_info "  Network Mode    : ${NETWORK_MODE} (private_dns=${PRIVATE_DNS_MODE}${
 [[ "$NETWORK_MODE" != "public" ]] && log_info "  Egress          : $(fdai_net_describe)"
 log_info "  ACA Environment : ${ENV_NAME}"
 log_info "  Log Analytics   : ${LAW_NAME} (retention=${LAW_RETENTION_DAYS}d, quota=${LAW_DAILY_QUOTA_GB}GB/day)"
+log_info "  App Insights    : ${APPI_NAME}"
 log_info "  Hub Identity    : ${UAMI_HUB_NAME}"
 log_info "  Container App   : ${HUB_APP_NAME}"
 if [[ "$DATABASE_MODE" == "embedded-files" ]]; then
@@ -2090,6 +2126,12 @@ APP_ENV_VARS=(
   "FDAI_LIFECYCLE_HUB_KEY_FILE=/state/lifecycle-hub-ed25519.pkcs8"
   "FDAI_RELEASE_HUB_ENDPOINT=${RELEASE_HUB_URL}"
 )
+# Outside the skippable stage, so rerunning the script also adds it to an existing Hub.
+HUB_APPI_CONN_STR=""
+ensure_hub_app_insights
+if [[ -n "$HUB_APPI_CONN_STR" ]]; then
+  APP_ENV_VARS+=("APPLICATIONINSIGHTS_CONNECTION_STRING=${HUB_APPI_CONN_STR}")
+fi
 MAX_REPLICAS="1"
 MOUNT_AZURE_FILES=0
 
