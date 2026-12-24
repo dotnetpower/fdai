@@ -1969,7 +1969,7 @@
     try {
       return JSON.stringify(value);
     } catch (_e) {
-      return String(Math.random());
+      return crypto.getRandomValues(new Uint32Array(2)).join("-");
     }
   }
 

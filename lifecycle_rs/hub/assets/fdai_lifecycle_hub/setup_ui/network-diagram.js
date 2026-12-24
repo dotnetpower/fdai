@@ -134,6 +134,7 @@
       ? `${t("관리 그룹", "MG")} ${read.observe_management_group}` : t("기본값: 루트 관리 그룹", "Default: root management group");
   }
 
+  // fdai-ignore: fdai.js.inner-html reason=every part comes from label, icon, frame, node or arrow, and label escapes
   function networkDiagramSvg(wl, { isKo = false, plain = String, nextHop = null } = {}) {
     if (!wl || !Array.isArray(wl.rules)) return "";
     const t = (ko, en) => (isKo ? ko : en);

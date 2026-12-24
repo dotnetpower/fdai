@@ -111,7 +111,7 @@
           const head = document.createElement("div");
           head.className = "cs-float-inline-head";
           const label = aside.getAttribute("aria-label") || `${panelTitle} 상세`;
-          head.innerHTML = `<span class="cs-float-inline-title">${label}</span><div class="cs-float-inline-actions"><button type="button" class="cs-btn cs-btn-sm cs-pin-btn" data-float-pin aria-pressed="false">핀 고정</button><button type="button" class="icon-btn" data-float-close aria-label="상세 패널 닫기">${ICONS.close}</button></div>`;
+          head.innerHTML = `<span class="cs-float-inline-title">${escapeShellHtml(label)}</span><div class="cs-float-inline-actions"><button type="button" class="cs-btn cs-btn-sm cs-pin-btn" data-float-pin aria-pressed="false">핀 고정</button><button type="button" class="icon-btn" data-float-close aria-label="상세 패널 닫기">${ICONS.close}</button></div>`;
           head.querySelector("[data-float-pin]")?.addEventListener("click", toggleInspectorPin);
           head.querySelector("[data-float-close]")?.addEventListener("click", () => closeFloatingDrawer(false, { viaUi: true }));
           aside.prepend(head);
@@ -223,25 +223,21 @@
       } else b.hidden = true;
     }
     if (bodyEl) {
-      if (opts.bodyHtml) {
-        bodyEl.innerHTML = opts.bodyHtml;
-      } else {
-        const escD = escapeShellHtml;
-        const proseHtml = opts.body ? `<div class="drawer-summary-card">${escD(opts.body)}</div>` : "";
-        const factsHtml = Array.isArray(opts.facts) && opts.facts.length
-          ? `<div class="drawer-kv-grid">${opts.facts.map(([k, v]) => `<div class="drawer-kv-cell"><dt>${escD(k)}</dt><dd>${escD(v)}</dd></div>`).join("")}</div>`
-          : "";
-        const validTechFacts = Array.isArray(opts.techFacts)
-          ? opts.techFacts.filter(([k, v]) => {
-              const sv = String(v ?? "").trim();
-              return Boolean(String(k || "").trim()) && Boolean(sv) && sv !== "-" && sv !== "null" && sv !== "undefined" && sv !== "N/A";
-            })
-          : [];
-        const techHtml = validTechFacts.length
-          ? `<details class="drawer-tech-details"><summary><span>추적 참조 ID (${validTechFacts.length}건)</span><span class="drawer-tech-hint">펼쳐서 확인</span></summary><div class="drawer-tech-list">${validTechFacts.map(([k, v]) => `<div class="drawer-tech-row"><span>${escD(k)}</span><code class="cell-mono">${escD(v)}</code></div>`).join("")}</div></details>`
-          : "";
-        bodyEl.innerHTML = `${proseHtml}${factsHtml}${techHtml}`;
-      }
+      const escD = escapeShellHtml;
+      const proseHtml = opts.body ? `<div class="drawer-summary-card">${escD(opts.body)}</div>` : "";
+      const factsHtml = Array.isArray(opts.facts) && opts.facts.length
+        ? `<div class="drawer-kv-grid">${opts.facts.map(([k, v]) => `<div class="drawer-kv-cell"><dt>${escD(k)}</dt><dd>${escD(v)}</dd></div>`).join("")}</div>`
+        : "";
+      const validTechFacts = Array.isArray(opts.techFacts)
+        ? opts.techFacts.filter(([k, v]) => {
+            const sv = String(v ?? "").trim();
+            return Boolean(String(k || "").trim()) && Boolean(sv) && sv !== "-" && sv !== "null" && sv !== "undefined" && sv !== "N/A";
+          })
+        : [];
+      const techHtml = validTechFacts.length
+        ? `<details class="drawer-tech-details"><summary><span>추적 참조 ID (${validTechFacts.length}건)</span><span class="drawer-tech-hint">펼쳐서 확인</span></summary><div class="drawer-tech-list">${validTechFacts.map(([k, v]) => `<div class="drawer-tech-row"><span>${escD(k)}</span><code class="cell-mono">${escD(v)}</code></div>`).join("")}</div></details>`
+        : "";
+      bodyEl.innerHTML = `${proseHtml}${factsHtml}${techHtml}`;
     }
     const floatActions = planFloatDrawerActions(opts);
     const actionsEl = document.getElementById("fdaiFloatDrawerActions");
@@ -439,7 +435,7 @@
         const label = rail.getAttribute("aria-label") || rail.querySelector("strong")?.textContent?.trim() || "탐색 · 필터";
         const bar = document.createElement("div");
         bar.className = "cs-rail-collapse-bar";
-        bar.innerHTML = `<span>${label}</span><button type="button" class="cs-rail-collapse-btn" data-rail-collapse aria-label="좌측 탐색 패널 접기">◀ 접기</button>`;
+        bar.innerHTML = `<span>${escapeShellHtml(label)}</span><button type="button" class="cs-rail-collapse-btn" data-rail-collapse aria-label="좌측 탐색 패널 접기">◀ 접기</button>`;
         rail.prepend(bar);
 
         const host = grid.closest(".graph-wb")?.querySelector(".graph-toolbar")

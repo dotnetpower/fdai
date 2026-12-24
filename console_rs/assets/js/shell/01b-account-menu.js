@@ -51,7 +51,7 @@
     const content = view.photo ? `<img src="${escapeShellHtml(view.photo)}" alt="">` : view.initials
       ? escapeShellHtml(view.initials)
       : `<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="10" cy="7" r="3.2"/><path d="M4 16.5c.8-3 3-4.5 6-4.5s5.2 1.5 6 4.5"/></svg>`;
-    return `<span class="fdai-account-avatar ${extraClass}" aria-hidden="true" data-i18n-skip>${content}</span>`;
+    return `<span class="fdai-account-avatar ${escapeShellHtml(extraClass)}" aria-hidden="true" data-i18n-skip>${content}</span>`;
   }
 
   function accountSessionLabel(source) {

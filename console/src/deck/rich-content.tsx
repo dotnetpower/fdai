@@ -360,6 +360,7 @@ export function CodeBlock({
             </code>
           ) : (
             // hljs escapes the input; its output HTML is safe to inject.
+            // fdai-ignore: fdai.js.unsafe-dom-sink reason=highlight.js escapes its input
             <code class="hljs cs-deck-code-text" dangerouslySetInnerHTML={{ __html: html }} />
           )}
         </pre>

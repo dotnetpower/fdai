@@ -240,7 +240,7 @@
   function progressHtml(pct, active, total) {
     const p = Math.max(0, Math.min(100, Number(pct || 0)));
     const tone = p >= 75 ? "" : p >= 40 ? "is-warn" : "is-risk";
-    return `<div class="adv-progress" data-ut-title="준수 진행률" data-ut-body="${total - active}/${total} 준수 (${p}%)"><div class="adv-progress-track"><div class="adv-progress-fill ${tone}" style="width:${p}%"></div></div><span class="adv-progress-label">${Math.round(p)}%</span></div>`;
+    return `<div class="adv-progress" data-ut-title="준수 진행률" data-ut-body="${Number(total - active)}/${Number(total)} 준수 (${p}%)"><div class="adv-progress-track"><div class="adv-progress-fill ${tone}" style="width:${p}%"></div></div><span class="adv-progress-label">${Math.round(p)}%</span></div>`;
   }
 
   function ensureDrawerDom() {
@@ -291,7 +291,7 @@
     document.getElementById("advSharedAskBragiBtn")?.addEventListener("click", () => {
       const r = st.activeRule;
       const prompt = r
-        ? `Advisor 규칙 ${r.id}(${r.title_ko}) 활성 리소스 ${r.active_count}건의 비용·신뢰성 트레이드오프와 안전한 Fix PR 순서를 분석해줘.`
+        ? `Advisor 규칙 ${r.id}(${r.title_ko}) 활성 리소스 ${esc(r.active_count)}건의 비용·신뢰성 트레이드오프와 안전한 Fix PR 순서를 분석해줘.`
         : "";
       close();
       if (typeof window.fdaiOpenChatWithPrompt === "function") {
@@ -367,14 +367,14 @@
     return `
       <div class="adv-tradeoff-box" id="advReviewFixBox" tabindex="-1">
         <div class="adv-tradeoff-head">
-          <strong>15-에이전트 결정론적 사전 검증 · Fix PR 초안 (${plan.target_count}개 대상 · 읽기 전용)</strong>
+          <strong>15-에이전트 결정론적 사전 검증 · Fix PR 초안 (${esc(plan.target_count)}개 대상 · 읽기 전용)</strong>
           <span class="adv-pill ${plan.execution_blocked ? "is-high" : "is-human"}">${plan.execution_blocked ? "Fail-Closed 차단됨 (7대 안전장치 미충족)" : "사전 검증 완료 · 실제 리소스 미변경"}</span>
         </div>
         <div style="font-size:12px;color:var(--cs-text-soft);">${esc(plan.execution_authority_notice)}</div>
         <div style="display:flex;flex-direction:column;gap:6px;">
           ${(plan.pantheon_pipeline || []).map((s) => `
             <div class="adv-step-row">
-              <span class="adv-step-num">${s.step}</span>
+              <span class="adv-step-num">${esc(s.step)}</span>
               <strong>${esc(s.agent)}</strong>
               <span>${esc(s.role)}: <span style="color:var(--cs-text-soft);">${esc(s.detail)}</span></span>
               <span class="adv-pill ${s.status === "blocked" ? "is-high" : s.status === "pending_approval" ? "is-human" : "is-low"}">${esc(s.status)}</span>
@@ -402,7 +402,7 @@
       ${impactPill(r.impact)}
       <span class="adv-pill"><span>${esc(advLabel(r.pillar))}</span> · <span>${esc(advLabel(r.subcategory))}</span></span>
       <span class="adv-pill is-human">담당: ${esc(r.owner_agent)} · 위험 ${esc(r.risk_tier)}</span>
-      <span class="adv-score-delta-pill">+${r.potential_score_increase_pct}%p</span>
+      <span class="adv-score-delta-pill">+${esc(r.potential_score_increase_pct)}%p</span>
       ${r.retirement_days_left !== null && r.retirement_days_left !== undefined ? `<span class="adv-dday-pill ${r.retirement_days_left <= 45 ? "is-urgent" : "is-soon"}">${retirementLabel(r.retirement_days_left)} (${esc(r.retirement_date)})</span>` : ""}
     `;
     document.getElementById("advSharedDrawerTitle").textContent = r.title_ko;
@@ -444,7 +444,7 @@
           <div class="adv-tradeoff-box">
             <div class="adv-tradeoff-head"><strong>비용 파급 · 절감 (Njord)</strong>${r.total_yearly_savings_usd > 0 ? `<span class="adv-carbon-pill">추정 연 ${fmtUsd(r.total_yearly_savings_usd)}</span>` : costPill(r.cost_implication_tier)}</div>
             <ul class="adv-tradeoff-list">${(r.cost_factors || []).map((f) => `<li>${esc(f)}</li>`).join("")}</ul>
-            ${r.total_yearly_carbon_kg_co2e > 0 ? `<div><span class="adv-carbon-pill">탄소 감축: ${r.total_yearly_carbon_kg_co2e} kgCO2e/년</span></div>` : ""}
+            ${r.total_yearly_carbon_kg_co2e > 0 ? `<div><span class="adv-carbon-pill">탄소 감축: ${Number(r.total_yearly_carbon_kg_co2e)} kgCO2e/년</span></div>` : ""}
           </div>
           <div class="adv-tradeoff-box">
             <div class="adv-tradeoff-head"><strong>트레이드오프 &amp; Odin 중재</strong><span class="adv-pill is-human">Odin</span></div>
@@ -457,7 +457,7 @@
       ${(r.cluster_hints || []).length ? `
         <div class="adv-tradeoff-box">
           <div class="adv-tradeoff-head"><strong>온톨로지 동일 패턴 클러스터링</strong><span class="adv-pill is-human">상위 템플릿 1곳 수정 권고</span></div>
-          ${r.cluster_hints.map((h) => `<div style="font-size:12.5px;color:var(--cs-text-soft);">• <strong>${esc(h.pattern)}</strong> (${h.count}개): ${esc(h.suggestion)}</div>`).join("")}
+          ${r.cluster_hints.map((h) => `<div style="font-size:12.5px;color:var(--cs-text-soft);">• <strong>${esc(h.pattern)}</strong> (${esc(h.count)}개): ${esc(h.suggestion)}</div>`).join("")}
         </div>
       ` : ""}
 
@@ -474,7 +474,7 @@
             ["completed", "완료·준수", r.completed_count],
             ["postponed", "연기됨", r.postponed_count],
             ["dismissed", "예외 처리", r.dismissed_count],
-          ].map(([k, lbl, cnt]) => `<button type="button" role="tab" class="adv-state-tab ${st.detailTab === k ? "is-active" : ""}" aria-selected="${st.detailTab === k}" data-adv-dtab="${k}">${lbl} <span class="adv-state-count">${cnt}</span></button>`).join("")}
+          ].map(([k, lbl, cnt]) => `<button type="button" role="tab" class="adv-state-tab ${st.detailTab === k ? "is-active" : ""}" aria-selected="${st.detailTab === k}" data-adv-dtab="${esc(k)}">${esc(lbl)} <span class="adv-state-count">${esc(cnt)}</span></button>`).join("")}
         </div>
         <div class="adv-bulk-bar">
           <span id="advSharedSelCnt">선택 ${st.selectedResIds.size}개</span>
@@ -530,14 +530,14 @@
                     <td><strong>${esc(inst.resource_name)}</strong><div style="font-size:12px;color:var(--cs-text-soft);">${esc(inst.resource_type)} · env:${esc(inst.environment)}</div></td>
                     <td>${badge}</td>
                     <td>${esc(inst.resource_group)} (${esc(inst.location)})</td>
-                    <td><span class="adv-pill">${inst.neighbors_count}개</span></td>
+                    <td><span class="adv-pill">${esc(inst.neighbors_count)}개</span></td>
                     <td data-adv-stop-prop="1"><button type="button" class="cs-btn cs-btn-sm" data-adv-sfix="${esc(inst.resource_id)}" ${st.reviewFixLoading ? "disabled" : ""} data-ut-title="단일 리소스 사전 검증 (읽기 전용)" data-ut-body="실제 Azure 리소스를 변경하지 않습니다. '${esc(inst.resource_name)}' 대상 7대 안전장치 검증 및 IaC Fix PR 초안을 생성합니다.">사전 검증</button></td>
                   </tr>
                   ${exp ? `
                     <tr><td colspan="6" style="background:var(--cs-shade);">
                       <div class="adv-two-col">
                         <div><div style="font-size:12px;font-weight:700;margin-bottom:4px;">실측 JSONB 근거</div><pre class="adv-code-box" data-code-lang="json" data-code-title="${esc(inst.resource_name)} · 실측 JSONB 근거">${esc(JSON.stringify(inst.evidence, null, 2))}</pre></div>
-                        <div><div style="font-size:12px;font-weight:700;margin-bottom:4px;">온톨로지 이웃 (${inst.neighbors_count}건)</div>
+                        <div><div style="font-size:12px;font-weight:700;margin-bottom:4px;">온톨로지 이웃 (${esc(inst.neighbors_count)}건)</div>
                           ${(inst.neighbors || []).length ? `<ul class="adv-tradeoff-list">${inst.neighbors.map((n) => `<li><code>${esc(n.direction)}:${esc(n.link_type)}</code> → ${esc(n.target.split("/").slice(-2).join("/"))}</li>`).join("")}</ul>` : `<div style="font-size:12px;color:var(--cs-text-soft);">직접 연결된 이웃 링크 없음</div>`}
                         </div>
                       </div>
@@ -603,7 +603,7 @@
       st.reviewFixLoading = false;
       if (plan) {
         st.reviewFixPlan = plan;
-        st.statusBanner = `사전 검증 완료 (${plan.target_count}개 대상 · 실제 Azure 리소스 미변경 · IaC Fix PR 초안 생성됨)`;
+        st.statusBanner = `사전 검증 완료 (${esc(plan.target_count)}개 대상 · 실제 Azure 리소스 미변경 · IaC Fix PR 초안 생성됨)`;
         renderDrawerBody();
         const box = document.getElementById("advReviewFixBox");
         if (box) {
@@ -710,7 +710,7 @@
     const foots = govCard.querySelectorAll(".kpi-foot span");
     if (foots[1]) {
       const rawNextText = data.measured
-        ? `포스처 ${data.overall_score_pct}% · 은퇴 ${s.active_retirements ?? 0}건`
+        ? `포스처 ${esc(data.overall_score_pct)}% · 은퇴 ${esc(s.active_retirements ?? 0)}건`
         : "포스처 미측정";
       const nextText =
         window.fdaiV1I18n && typeof window.fdaiV1I18n.t === "function"
@@ -723,7 +723,7 @@
       foots[1].setAttribute(
         "data-ut-body",
         data.measured
-          ? `종합 ${data.overall_score_pct}% · 활성 권장 ${s.active_recommendations}/${s.total_rules_evaluated} · 서비스 은퇴 ${s.active_retirements}건 · 연 추정 절감 ${fmtUsd(s.total_yearly_savings_usd)}`
+          ? `종합 ${esc(data.overall_score_pct)}% · 활성 권장 ${esc(s.active_recommendations)}/${s.total_rules_evaluated} · 서비스 은퇴 ${s.active_retirements}건 · 연 추정 절감 ${fmtUsd(s.total_yearly_savings_usd)}`
           : "PostgreSQL 실제 자산 목록 미연결 (미측정 유지)"
       );
     }
@@ -734,11 +734,11 @@
       .filter((p) => p && !p.startsWith("Advisor 포스처|") && !p.startsWith("개선 권장 · 은퇴|"));
     if (data.measured) {
       const pText = (data.pillars || [])
-        .map((p) => `${p.label_ko} ${p.measured ? `${p.score_pct}%` : "미측정"}`)
+        .map((p) => `${p.label_ko} ${p.measured ? `${esc(p.score_pct)}%` : "미측정"}`)
         .join(" · ");
-      baseFacts.push(`Advisor 포스처|${data.overall_score_pct}% (${pText})`);
+      baseFacts.push(`Advisor 포스처|${esc(data.overall_score_pct)}% (${pText})`);
       baseFacts.push(
-        `개선 권장 · 은퇴|활성 ${s.active_recommendations}/${s.total_rules_evaluated}규칙 · 은퇴 ${s.active_retirements}건 · 연 추정 절감 ${fmtUsd(s.total_yearly_savings_usd)}`
+        `개선 권장 · 은퇴|활성 ${esc(s.active_recommendations)}/${s.total_rules_evaluated}규칙 · 은퇴 ${s.active_retirements}건 · 연 추정 절감 ${fmtUsd(s.total_yearly_savings_usd)}`
       );
     } else {
       baseFacts.push("Advisor 포스처|미측정 (not-measured)");
@@ -771,14 +771,14 @@
     const pillarsHtml = (data.pillars || [])
       .map(
         (p) =>
-          `<a class="adv-pill" href="/governance/rules?framework=adv-waf&adv_pillar=${encodeURIComponent(p.pillar)}">${esc(p.label_ko)} <strong>${p.measured ? `${p.score_pct}%` : "미측정"}</strong></a>`
+          `<a class="adv-pill" href="/governance/rules?framework=adv-waf&adv_pillar=${encodeURIComponent(p.pillar)}">${esc(p.label_ko)} <strong>${p.measured ? `${esc(p.score_pct)}%` : "미측정"}</strong></a>`
       )
       .join("");
     const qw = (data.quick_wins || []).slice(0, 3);
     sec.innerHTML = `
       <div class="adv-tradeoff-head">
-        <strong>Well-Architected Advisor 포스처 (${data.measured ? `${data.overall_score_pct}%` : "미측정"})</strong>
-        <span class="adv-pill ${data.measured ? "is-low" : ""}">활성 ${s.active_recommendations ?? "-"}/${s.total_rules_evaluated ?? "-"} · 은퇴 ${s.active_retirements ?? 0}건</span>
+        <strong>Well-Architected Advisor 포스처 (${data.measured ? `${esc(data.overall_score_pct)}%` : "미측정"})</strong>
+        <span class="adv-pill ${data.measured ? "is-low" : ""}">활성 ${esc(s.active_recommendations ?? "-")}/${esc(s.total_rules_evaluated ?? "-")} · 은퇴 ${esc(s.active_retirements ?? 0)}건</span>
       </div>
       <div class="adv-inline-bar">${pillarsHtml}</div>
       ${qw.length ? `
@@ -787,7 +787,7 @@
           ${qw.map((r) => `
             <button type="button" class="adv-rec-btn" data-adv-drawer-jump="${esc(r.id)}" style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border:1px solid var(--cs-hairline);border-radius:6px;background:var(--cs-card);width:100%;">
               <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(r.title_ko)}</span>
-              <span class="adv-score-delta-pill">+${r.potential_score_increase_pct}%p</span>
+              <span class="adv-score-delta-pill">+${esc(r.potential_score_increase_pct)}%p</span>
             </button>
           `).join("")}
         </div>
@@ -878,7 +878,7 @@
     }
     const s = data.summary || {};
     const pills = (data.pillars || [])
-      .map((p) => `<a class="adv-pill" href="/governance/rules?framework=adv-waf&adv_pillar=${encodeURIComponent(p.pillar)}" data-adv-stop-prop="1"><span>${esc(p.label_ko)}</span><strong>${p.measured ? `${p.score_pct}%` : "미측정"}</strong></a>`)
+      .map((p) => `<a class="adv-pill" href="/governance/rules?framework=adv-waf&adv_pillar=${encodeURIComponent(p.pillar)}" data-adv-stop-prop="1"><span>${esc(p.label_ko)}</span><strong>${p.measured ? `${esc(p.score_pct)}%` : "미측정"}</strong></a>`)
       .join(" ");
     const qw = (data.quick_wins || []).slice(0, railSlot ? 3 : 4);
     const shNote = data.service_health_status?.state === "not-measured"
@@ -906,12 +906,12 @@
               ? "var(--sig-auto)"
               : "var(--sig-sre)";
         const centerTxt = measured ? `${Math.round(pct)}%` : "—";
-        const valText = measured ? `${scorePct}%` : "미측정";
+        const valText = measured ? `${esc(scorePct)}%` : "미측정";
         const defaultBody = measured
-          ? `${fullTitle} 실측 포스처 점수 ${scorePct}%${typeof activeCnt === "number" ? ` · 개선 권장 ${activeCnt}건` : ""}${typeof evalCnt === "number" ? ` (평가 ${evalCnt}건)` : ""}`
+          ? `${fullTitle} 실측 포스처 점수 ${esc(scorePct)}%${typeof activeCnt === "number" ? ` · 개선 권장 ${esc(activeCnt)}건` : ""}${typeof evalCnt === "number" ? ` (평가 ${esc(evalCnt)}건)` : ""}`
           : (bodyText || "연결된 실측 수집기가 없어 미측정 상태로 표시합니다 (0 대체 금지).");
         const tag = href ? "a" : "div";
-        const hrefAttr = href ? ` href="${href}" data-adv-stop-prop="1"` : ` tabindex="0" role="note"`;
+        const hrefAttr = href ? ` href="${esc(href)}" data-adv-stop-prop="1"` : ` tabindex="0" role="note"`;
         return `<${tag} class="adv-ring-item${measured ? "" : " is-unmeasured"}"${hrefAttr} data-ut-title="${esc(fullTitle)}" data-ut-val="${esc(valText)}" data-ut-body="${esc(bodyText || defaultBody)}" data-ut-meta="${esc(metaText || (href ? "클릭하여 해당 필러 규칙 보기" : "미측정 항목 · 0 대체 금지"))}" data-ut-tone="${esc(tone || (measured ? (pct >= 70 ? "live" : pct >= 40 ? "auto" : "sre") : "auto"))}">
           <svg class="adv-ring-svg" viewBox="0 0 44 44" aria-hidden="true">
             <circle cx="22" cy="22" r="16" fill="none" stroke="${measured ? "var(--cs-hairline-soft)" : "var(--cs-hairline)"}" stroke-width="${measured ? "3.2" : "1.6"}"${measured ? "" : ' stroke-dasharray="2.5 3.5" stroke-linecap="round"'} />
@@ -945,7 +945,7 @@
       box.innerHTML = `
         <summary>
           <span>Well-Architected 개선 권장</span>
-          <span class="disc-meta">${data.measured ? `${data.overall_score_pct}% · 활성 ${s.active_recommendations}건 · 추정 연 ${fmtUsd(s.total_yearly_savings_usd)}` : "미측정"}</span>
+          <span class="disc-meta">${data.measured ? `${esc(data.overall_score_pct)}% · 활성 ${esc(s.active_recommendations)}건 · 추정 연 ${fmtUsd(s.total_yearly_savings_usd)}` : "미측정"}</span>
         </summary>
         <div class="adv-inline-body">
           <div class="adv-rail-ring-row" role="list" aria-label="Well-Architected 6대 영역 원형 점수">${pillarRings.join("")}</div>
@@ -954,8 +954,8 @@
               <button type="button" class="adv-rail-qw-item" data-adv-open="${esc(r.id)}" data-action-surface="sidebar">
                 <span class="adv-rail-qw-title">${esc(r.title_ko)}</span>
                 <span class="adv-rail-qw-meta">
-                  <span>${esc(r.pillar_label_ko)} · ${r.active_count}/${r.total_evaluated}</span>
-                  <span class="adv-score-delta-pill">+${r.potential_score_increase_pct}%p</span>
+                  <span>${esc(r.pillar_label_ko)} · ${esc(r.active_count)}/${esc(r.total_evaluated)}</span>
+                  <span class="adv-score-delta-pill">+${esc(r.potential_score_increase_pct)}%p</span>
                 </span>
               </button>
             `).join("") : `<div style="font-size:12px;color:var(--cs-text-soft);padding:6px 2px;">활성 Quick-Win 없음 또는 미측정 상태</div>`}
@@ -973,7 +973,7 @@
     } else {
       box.innerHTML = `
         <summary>
-          <span>Well-Architected 개선 권장 · 포스처 요약 (${data.measured ? `${data.overall_score_pct}% · 활성 ${s.active_recommendations}건 · 연 추정 절감 ${fmtUsd(s.total_yearly_savings_usd)}` : "미측정"})</span>
+          <span>Well-Architected 개선 권장 · 포스처 요약 (${data.measured ? `${esc(data.overall_score_pct)}% · 활성 ${esc(s.active_recommendations)}건 · 연 추정 절감 ${fmtUsd(s.total_yearly_savings_usd)}` : "미측정"})</span>
           <span class="adv-inline-bar">${pills} ${shNote}</span>
         </summary>
         <div class="adv-inline-body">
@@ -994,8 +994,8 @@
                   <tr class="adv-click-row" data-adv-open="${esc(r.id)}">
                     <td><button type="button" class="adv-rec-btn" data-adv-open="${esc(r.id)}">${esc(r.title_ko)}</button></td>
                     <td><span class="adv-pill">${esc(r.pillar_label_ko)} · ${esc(r.owner_agent)}</span></td>
-                    <td><strong>${r.active_count}</strong> / ${r.total_evaluated}</td>
-                    <td><span class="adv-score-delta-pill">+${r.potential_score_increase_pct}%p</span></td>
+                    <td><strong>${esc(r.active_count)}</strong> / ${esc(r.total_evaluated)}</td>
+                    <td><span class="adv-score-delta-pill">+${esc(r.potential_score_increase_pct)}%p</span></td>
                     <td>${r.total_yearly_savings_usd > 0 ? `<span class="adv-carbon-pill">추정 연 ${fmtUsd(r.total_yearly_savings_usd)}</span>` : costPill(r.cost_implication_tier)}</td>
                   </tr>
                 `).join("") : `<tr><td colspan="5" style="text-align:center;color:var(--cs-text-soft);padding:12px;">활성 Quick-Win 없음 또는 미측정 상태</td></tr>`}
@@ -1032,16 +1032,16 @@
     const ft = data.formula_transparency || {};
     box.innerHTML = `
       <summary>
-        <span>Advisor 5대 필러 점수 · What-If 시뮬레이터 (종합 ${data.measured ? `${data.overall_score_pct}%` : "미측정"} · 실측 앵커)</span>
+        <span>Advisor 5대 필러 점수 · What-If 시뮬레이터 (종합 ${data.measured ? `${esc(data.overall_score_pct)}%` : "미측정"} · 실측 앵커)</span>
         <span class="adv-inline-bar">
-          ${(data.pillars || []).map((p) => `<span class="adv-pill">${esc(p.label_ko)} <strong>${p.measured ? `${p.score_pct}%` : "미측정"}</strong></span>`).join("")}
+          ${(data.pillars || []).map((p) => `<span class="adv-pill">${esc(p.label_ko)} <strong>${p.measured ? `${esc(p.score_pct)}%` : "미측정"}</strong></span>`).join("")}
         </span>
       </summary>
       <div class="adv-inline-body">
         <div class="adv-inline-bar" style="justify-content:space-between;align-items:center;">
           <div class="cs-meta-strip is-compact" aria-label="점수 산식 및 범위 요약">
             <span class="cs-meta-item tone-live"><span class="cs-dot" aria-hidden="true"></span><span class="cs-meta-item-v">실측 가중 점수</span></span>
-            <span class="cs-meta-item"><span class="cs-meta-item-k">제외 리소스</span><span class="cs-meta-item-v">${ft.excluded_resources_count ?? 0}개</span></span>
+            <span class="cs-meta-item"><span class="cs-meta-item-k">제외 리소스</span><span class="cs-meta-item-v">${esc(ft.excluded_resources_count ?? 0)}개</span></span>
             <details class="cs-meta-details">
               <summary>산식 상세 ▾</summary>
               <div class="cs-meta-popover" role="region" aria-label="Advisor 점수 산식 상세">
@@ -1049,7 +1049,7 @@
                 <dl class="cs-meta-kv">
                   <dt>산식 버전</dt><dd class="is-mono">${esc(data.formula_version || "-")}</dd>
                   <dt>심각도 가중치</dt><dd>High 3 · Medium 2 · Low 1</dd>
-                  <dt>제외 리소스</dt><dd>${ft.excluded_resources_count ?? 0}개</dd>
+                  <dt>제외 리소스</dt><dd>${esc(ft.excluded_resources_count ?? 0)}개</dd>
                   ${data.history_notice ? `<dt>이력 안내</dt><dd>${esc(data.history_notice)}</dd>` : ""}
                 </dl>
               </div>
@@ -1066,8 +1066,8 @@
                   <td data-adv-stop-prop="1"><input type="checkbox" class="adv-vsim-cb" value="${esc(r.id)}" ${st.simSelected.has(r.id) ? "checked" : ""}></td>
                   <td><button type="button" class="adv-rec-btn" data-adv-open="${esc(r.id)}">${esc(r.title_ko)}</button></td>
                   <td><span class="adv-pill">${esc(r.pillar_label_ko)}</span></td>
-                  <td><span class="adv-score-delta-pill">+${r.potential_score_increase_pct}%p</span></td>
-                  <td>${r.active_count} / ${r.total_evaluated}</td>
+                  <td><span class="adv-score-delta-pill">+${esc(r.potential_score_increase_pct)}%p</span></td>
+                  <td>${esc(r.active_count)} / ${esc(r.total_evaluated)}</td>
                   <td>${r.total_yearly_savings_usd > 0 ? `<span class="adv-carbon-pill">추정 연 ${fmtUsd(r.total_yearly_savings_usd)}</span>` : costPill(r.cost_implication_tier)}</td>
                 </tr>
               `).join("")}
@@ -1127,7 +1127,7 @@
     const k = data.kpi || {};
     box.innerHTML = `
       <summary>
-        <span>${panelId === "llm-cost" ? "LLM 용량 · 라우팅 최적화 권장사항" : `Advisor 비용 · 탄소 최적화 권장사항 (${items.length}건 · 추정 연 ${fmtUsd(k.total_yearly_savings_usd)} · ${k.total_yearly_carbon_kg_co2e ?? 0} kgCO2e)`}</span>
+        <span>${panelId === "llm-cost" ? "LLM 용량 · 라우팅 최적화 권장사항" : `Advisor 비용 · 탄소 최적화 권장사항 (${items.length}건 · 추정 연 ${fmtUsd(k.total_yearly_savings_usd)} · ${Number(k.total_yearly_carbon_kg_co2e ?? 0)} kgCO2e)`}</span>
         <span class="adv-inline-bar" data-adv-stop-prop="1">
           ${panelId === "cost-governance" ? `
             <select class="cs-select" id="advCostRiSel" aria-label="RI 약정 기간" style="height:28px;font-size:12px;">
@@ -1151,9 +1151,9 @@
                 <tr class="adv-click-row" data-adv-open="${esc(r.id)}">
                   <td><button type="button" class="adv-rec-btn" data-adv-open="${esc(r.id)}">${esc(r.title_ko)}</button></td>
                   <td>${impactPill(r.impact)}</td>
-                  <td><strong>${r.active_count}</strong> / ${r.total_evaluated}</td>
+                  <td><strong>${esc(r.active_count)}</strong> / ${esc(r.total_evaluated)}</td>
                   <td><strong style="color:var(--sig-live-text);">${fmtUsd(r.total_yearly_savings_usd)}/년</strong></td>
-                  <td><span class="adv-pill" title="${esc(r.pricing_basis || "Retail")}">${esc(r.pricing_basis === "Contractual" ? "참고 단가 (약정)" : (r.pricing_basis === "Retail" || !r.pricing_basis ? "참고 단가 (정가)" : r.pricing_basis))}</span> ${r.total_yearly_carbon_kg_co2e > 0 ? `<span class="adv-carbon-pill">${r.total_yearly_carbon_kg_co2e} kgCO2e</span>` : ""}</td>
+                  <td><span class="adv-pill" title="${esc(r.pricing_basis || "Retail")}">${esc(r.pricing_basis === "Contractual" ? "참고 단가 (약정)" : (r.pricing_basis === "Retail" || !r.pricing_basis ? "참고 단가 (정가)" : r.pricing_basis))}</span> ${r.total_yearly_carbon_kg_co2e > 0 ? `<span class="adv-carbon-pill">${Number(r.total_yearly_carbon_kg_co2e)} kgCO2e</span>` : ""}</td>
                 </tr>
               `).join("")}
             </tbody>
@@ -1232,8 +1232,8 @@
     const retirementsCount = typeof ovSum.active_retirements === "number"
       ? ovSum.active_retirements
       : rawItems.filter((r) => r.retirement_days_left !== null && r.retirement_days_left !== undefined).length;
-    const savingsRecsCount = (ov.pillars || []).find((p) => p.pillar === "cost")?.active_recommendations
-      ?? rawItems.filter((r) => Number(r.total_yearly_savings_usd || 0) > 0).length;
+    const savingsRecsCount = Number((ov.pillars || []).find((p) => p.pillar === "cost")?.active_recommendations
+      ?? rawItems.filter((r) => Number(r.total_yearly_savings_usd || 0) > 0).length);
 
     window.__govAdvisorSummaryCache = {
       overview: ov,
@@ -1263,7 +1263,7 @@
         <button type="button" class="cs-bar-btn${isAct ? " is-active" : ""}" data-adv-pillar-btn="${esc(p.pillar)}" aria-pressed="${isAct}">
           <span class="cs-bar-label">${esc(p.label_ko || p.pillar)}</span>
           <span class="cs-bar-track"><span class="cs-bar-fill ${tone}" style="width:${Math.max(4, Math.round(pct))}%"></span></span>
-          <span class="cs-bar-num">${pct.toFixed(1)}% · ${cnt}건</span>
+          <span class="cs-bar-num">${pct.toFixed(1)}% · ${esc(cnt)}건</span>
         </button>`;
     }).join("");
 
@@ -1442,9 +1442,9 @@
                   </div>
                 </td>
                 <td>${impactPill(r.impact)}</td>
-                <td class="cell-mono"><strong>${r.active_count}</strong> / ${r.total_evaluated}</td>
+                <td class="cell-mono"><strong>${esc(r.active_count)}</strong> / ${esc(r.total_evaluated)}</td>
                 <td>${progressHtml(r.completion_pct, r.active_count, r.total_evaluated)}</td>
-                <td><span class="adv-score-delta-pill">+${r.potential_score_increase_pct}%p</span></td>
+                <td><span class="adv-score-delta-pill">+${esc(r.potential_score_increase_pct)}%p</span></td>
                 <td>${r.total_yearly_savings_usd > 0 ? `<span class="adv-carbon-pill">추정 연 ${fmtUsd(r.total_yearly_savings_usd)}</span>` : costPill(r.cost_implication_tier)}</td>
               </tr>
             `).join("") : `<tr><td colspan="6" class="cell-muted" style="text-align:center;padding:16px;">일치하는 권장사항이 없습니다.</td></tr>`}
@@ -1461,7 +1461,7 @@
             <label class="adv-field-inline">워크로드<input type="text" name="workload" value="fdai-core-control-plane" required></label>
             <button type="submit" class="cs-btn cs-btn-sm cs-btn-primary">새 평가 생성</button>
           </form>
-          ${assessList.length ? `<div class="table-wrap"><table class="cs-table"><thead><tr><th>평가명</th><th>프레임워크</th><th>워크로드</th><th>자동 검증</th><th>실측 점수</th></tr></thead><tbody>${assessList.map((a) => `<tr><td><strong>${esc(a.name)}</strong></td><td><code>${esc(a.framework)}</code></td><td>${esc(a.workload)}</td><td>${a.auto_checked}규칙 / 탐지 ${a.recommendations_found}건</td><td><strong>${a.score_pct !== null && a.score_pct !== undefined ? `${a.score_pct}%` : "미측정"}</strong></td></tr>`).join("")}</tbody></table></div>` : `<div class="cell-muted" style="font-size:12.5px;">아직 생성된 워크로드 평가가 없습니다 (가짜 시드 점수를 표시하지 않습니다).</div>`}
+          ${assessList.length ? `<div class="table-wrap"><table class="cs-table"><thead><tr><th>평가명</th><th>프레임워크</th><th>워크로드</th><th>자동 검증</th><th>실측 점수</th></tr></thead><tbody>${assessList.map((a) => `<tr><td><strong>${esc(a.name)}</strong></td><td><code>${esc(a.framework)}</code></td><td>${esc(a.workload)}</td><td>${esc(a.auto_checked)}규칙 / 탐지 ${esc(a.recommendations_found)}건</td><td><strong>${a.score_pct !== null && a.score_pct !== undefined ? `${esc(a.score_pct)}%` : "미측정"}</strong></td></tr>`).join("")}</tbody></table></div>` : `<div class="cell-muted" style="font-size:12.5px;">아직 생성된 워크로드 평가가 없습니다 (가짜 시드 점수를 표시하지 않습니다).</div>`}
         </div>
       </details>
     `;
@@ -1597,8 +1597,8 @@
               <td><button type="button" class="adv-rec-btn" data-adv-open="${esc(r.id)}">${esc(r.title_ko)}</button></td>
               <td><span class="cs-badge tone-neutral">${esc(r.pillar_label_ko)}</span></td>
               <td>${impactPill(r.impact)}</td>
-              <td>${r.active_count} / ${r.total_evaluated}</td>
-              <td><span class="adv-score-delta-pill">+${r.potential_score_increase_pct}%p</span></td>
+              <td>${esc(r.active_count)} / ${esc(r.total_evaluated)}</td>
+              <td><span class="adv-score-delta-pill">+${esc(r.potential_score_increase_pct)}%p</span></td>
             </tr>
           `).join("") || `<tr><td colspan="5" class="cell-muted" style="text-align:center;padding:12px;">일치하는 결과 없음</td></tr>`;
           bindOpenTriggers(tb);
@@ -1636,7 +1636,7 @@
         body.innerHTML = `
           <div class="table-wrap" style="max-height:240px;overflow-y:auto;">
             <table class="cs-table"><thead><tr><th style="width:48px;">포함</th><th>리소스 그룹</th><th>실측 리소스</th></tr></thead>
-              <tbody>${(cfgData.resource_groups || []).map((g) => `<tr><td><input type="checkbox" class="adv-scope-rg-cb" value="${esc(g.name)}" ${g.included ? "checked" : ""}></td><td><strong>${esc(g.name)}</strong></td><td>${g.resource_count}개</td></tr>`).join("")}</tbody>
+              <tbody>${(cfgData.resource_groups || []).map((g) => `<tr><td><input type="checkbox" class="adv-scope-rg-cb" value="${esc(g.name)}" ${g.included ? "checked" : ""}></td><td><strong>${esc(g.name)}</strong></td><td>${esc(g.resource_count)}개</td></tr>`).join("")}</tbody>
             </table>
           </div>
           <div class="adv-inline-bar">
@@ -1682,10 +1682,10 @@
     const tabBadge = document.getElementById("vrViewBadgeAdvisor");
     if (tabBadge) tabBadge.textContent = String(items.length);
     box.innerHTML = `
-      <summary><span>Advisor 보안 하드닝 권장사항 (${items.length}건 · 활성 ${data.kpi?.active_resources ?? 0}/${data.kpi?.evaluated_resources ?? 0})</span><span class="adv-pill is-human">Forseti · Fix PR</span></summary>
+      <summary><span>Advisor 보안 하드닝 권장사항 (${items.length}건 · 활성 ${esc(data.kpi?.active_resources ?? 0)}/${esc(data.kpi?.evaluated_resources ?? 0)})</span><span class="adv-pill is-human">Forseti · Fix PR</span></summary>
       <div class="adv-inline-body">
         <div class="adv-inline-table-wrap"><table class="adv-inline-table"><thead><tr><th>보안 권장사항</th><th>영향도</th><th>활성 리소스</th><th>준수율</th></tr></thead><tbody>
-          ${items.map((r) => `<tr class="adv-click-row" data-adv-open="${esc(r.id)}" tabindex="0"><td><button type="button" class="adv-rec-btn" data-adv-open="${esc(r.id)}">${esc(r.title_ko)}</button></td><td>${impactPill(r.impact)}</td><td><strong>${r.active_count}</strong> / ${r.total_evaluated}</td><td>${progressHtml(r.completion_pct, r.active_count, r.total_evaluated)}</td></tr>`).join("")}
+          ${items.map((r) => `<tr class="adv-click-row" data-adv-open="${esc(r.id)}" tabindex="0"><td><button type="button" class="adv-rec-btn" data-adv-open="${esc(r.id)}">${esc(r.title_ko)}</button></td><td>${impactPill(r.impact)}</td><td><strong>${esc(r.active_count)}</strong> / ${esc(r.total_evaluated)}</td><td>${progressHtml(r.completion_pct, r.active_count, r.total_evaluated)}</td></tr>`).join("")}
         </tbody></table></div>
       </div>
     `;
@@ -1846,7 +1846,7 @@
       panel.appendChild(box);
     }
     box.innerHTML = `
-      <summary><span>Advisor 평가 임계치 · Right-sizing 정책 (저CPU ${c.low_cpu_threshold_p95 ?? 5}% · ${c.ri_term || "P3Y"})</span><span class="adv-pill">즉시 반영</span></summary>
+      <summary><span>Advisor 평가 임계치 · Right-sizing 정책 (저CPU ${esc(c.low_cpu_threshold_p95 ?? 5)}% · ${esc(c.ri_term || "P3Y")})</span><span class="adv-pill">즉시 반영</span></summary>
       <div class="adv-inline-body">
         <form id="advSetCfgForm" class="adv-form-inline">
           <label class="adv-field-inline">VM 저CPU P95 임계치<select id="advSetLowCpu"><option value="5" ${c.low_cpu_threshold_p95 === 5 ? "selected" : ""}>5%</option><option value="10" ${c.low_cpu_threshold_p95 === 10 ? "selected" : ""}>10%</option><option value="15" ${c.low_cpu_threshold_p95 === 15 ? "selected" : ""}>15%</option><option value="20" ${c.low_cpu_threshold_p95 === 20 ? "selected" : ""}>20%</option></select></label>

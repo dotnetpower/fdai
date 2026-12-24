@@ -478,7 +478,7 @@
     renderCard();
     const result = await fetchJson(API, {
       method: "DELETE",
-      headers: { "Idempotency-Key": `az-scope-disconnect-${Date.now()}-${Math.random().toString(36).slice(2, 10)}` },
+      headers: { "Idempotency-Key": `az-scope-disconnect-${Date.now()}-${crypto.getRandomValues(new Uint32Array(2)).join("-")}` },
     });
     const data = result.data;
     if (result.ok && data && data.persisted === true && data.connected === false) {
@@ -1065,7 +1065,7 @@
     const scopes = draftScopes();
     const result = await fetchJson(API, {
       method: "PUT",
-      headers: { "Content-Type": "application/json", "Idempotency-Key": `az-scope-${Date.now()}-${Math.random().toString(36).slice(2, 10)}` },
+      headers: { "Content-Type": "application/json", "Idempotency-Key": `az-scope-${Date.now()}-${crypto.getRandomValues(new Uint32Array(2)).join("-")}` },
       body: JSON.stringify({ scopes, autoInclude: state.autoInclude }),
     });
     state.saving = false;

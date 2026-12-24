@@ -1275,14 +1275,14 @@ stream::iter(arm_inventory_pages) // 2,213+ Azure Resources
             <span class="cs-dot" style="background:var(--sig-live)"></span>
           </button></div>`);
         } else if (row.kind === "group") {
-          parts.push(`<div class="lin-vrow"><div class="lin-type-head"><span>${esc(row.label)}</span><span>${row.count.toLocaleString()}</span></div></div>`);
+          parts.push(`<div class="lin-vrow"><div class="lin-type-head"><span>${esc(row.label)}</span><span>${Number(row.count).toLocaleString()}</span></div></div>`);
         } else {
           const it = row.item;
           const on = it.id === activeId;
           parts.push(`<div class="lin-vrow"><button type="button" class="lin-inst-btn${on ? " is-active" : ""}" role="option" aria-selected="${on}" data-lin-pick="${esc(it.id)}">
             <img src="${esc(it.icon)}" alt="" aria-hidden="true">
             <span style="display:grid;min-width:0"><span class="lin-inst-name">${esc(it.name)}</span><span class="lin-inst-sub">${esc(it.sub)} · ${esc(it.state)}</span></span>
-            <span class="cs-dot" style="background:var(--sig-${it.tone === "neutral" ? "auto" : it.tone})"></span>
+            <span class="cs-dot" style="background:var(--sig-${esc(it.tone === "neutral" ? "auto" : it.tone)})"></span>
           </button></div>`);
         }
       }
@@ -1344,7 +1344,7 @@ stream::iter(arm_inventory_pages) // 2,213+ Azure Resources
         if (n.owner === "Saga" || n.owner === "Forseti") return "var(--sig-sec)";
         return "var(--sig-auto)";
       }
-      return n.missing ? "var(--sig-sec)" : n.tone ? `var(--sig-${n.tone === "neutral" ? "auto" : n.tone})` : n.fresh === "warn" ? "var(--sig-sre)" : "var(--sig-live)";
+      return n.missing ? "var(--sig-sec)" : n.tone ? `var(--sig-${esc(n.tone === "neutral" ? "auto" : n.tone)})` : n.fresh === "warn" ? "var(--sig-sre)" : "var(--sig-live)";
     }
 
     function renderStageSvg() {
@@ -1432,13 +1432,13 @@ stream::iter(arm_inventory_pages) // 2,213+ Azure Resources
           || (activeScope === "state" && (e.dashed || e.kind === "downstream"));
         let d;
         if (e.vertical) {
-          const vx = e.from.x + nodeW / 2;
-          d = `M${vx} ${e.from.y + nodeH} L${vx} ${e.to.y - 8}`;
+          const vx = Number(e.from.x) + nodeW / 2;
+          d = `M${vx} ${Number(e.from.y) + nodeH} L${vx} ${e.to.y - 8}`;
         } else {
-          const x1 = e.from.x + nodeW;
-          const y1 = e.from.cy;
+          const x1 = Number(e.from.x) + nodeW;
+          const y1 = Number(e.from.cy);
           const x2 = e.to.x - 8;
-          const y2 = e.to.cy;
+          const y2 = Number(e.to.cy);
           const midX = (x1 + x2) / 2;
           d = Math.abs(y1 - y2) < 2 ? `M${x1} ${y1} L${x2} ${y2}` : `M${x1} ${y1} C${midX} ${y1}, ${midX} ${y2}, ${x2} ${y2}`;
         }
@@ -1448,7 +1448,9 @@ stream::iter(arm_inventory_pages) // 2,213+ Azure Resources
       }).join("");
 
       const nodesHtml = allNodes.map((n) => {
-        const h = n.h || nodeH;
+        const h = Number(n.h || nodeH);
+        const nx = Number(n.x);
+        const ny = Number(n.y);
         const accent = nodeAccentColor(n);
         const sel = selectedStageNode ? n.id === selectedStageNode : n.isCenter;
         const isDim = (selectedStageNode && n.id !== selectedStageNode && !edges.some((e) => (e.from.id === selectedStageNode && e.to.id === n.id) || (e.to.id === selectedStageNode && e.from.id === n.id)))
@@ -1456,12 +1458,12 @@ stream::iter(arm_inventory_pages) // 2,213+ Azure Resources
         const bgTint = colorMode !== "default" ? `fill="${accent}" fill-opacity="0.06"` : `fill="var(--cs-card)"`;
         const strokeAttr = colorMode !== "default" ? `stroke="${accent}"` : (sel ? `stroke="var(--sig-live)"` : `stroke="var(--cs-hairline)"`);
         return `<g class="lin-node graph-node${sel ? " is-selected" : ""}${n.missing ? " is-missing" : ""}${isDim ? " is-dim" : ""}" tabindex="0" role="button" data-lin-node="${esc(n.id)}"${n.filterType ? ` data-lin-filter-type="${esc(n.filterType)}"` : ""} data-ut-title="${esc(n.title)}" data-ut-val="${esc(n.owner || "")}" data-ut-body="${esc(n.detail || n.sub)}" data-ut-meta="${n.filterType ? "클릭하여 해당 유형 리소스 필터링" : "클릭하여 우측 포렌식 상세 고정"}">
-          <rect x="${n.x}" y="${n.y}" width="${nodeW}" height="${h}" rx="5" ${bgTint} ${strokeAttr} stroke-width="${sel ? "1.6" : "1"}"/>
-          <circle cx="${n.x + nodeW - 11}" cy="${n.y + 12}" r="3.4" fill="${accent}"/>
-          <image href="${esc(n.icon)}" x="${n.x + 10}" y="${n.y + Math.round((h - 24) / 2)}" width="24" height="24"/>
-          <text x="${n.x + 42}" y="${n.y + (h > 70 ? 32 : 26)}" font-size="12.5" font-weight="700" fill="var(--cs-text)">${esc(n.title.length > 18 ? `${n.title.slice(0, 17)}…` : n.title)}</text>
-          <text x="${n.x + 42}" y="${n.y + (h > 70 ? 52 : 46)}" font-size="12" fill="${n.missing ? "var(--sig-sec-text)" : "var(--cs-text-soft)"}">${esc(n.sub.length > 20 ? `${n.sub.slice(0, 19)}…` : n.sub)}</text>
-          ${h > 70 ? `<text x="${n.x + 42}" y="${n.y + 72}" font-size="12" font-weight="600" fill="var(--sig-live-text)">${esc(inst.rev)} · ${esc(inst.sub)}</text>` : ""}
+          <rect x="${nx}" y="${ny}" width="${nodeW}" height="${h}" rx="5" ${bgTint} ${strokeAttr} stroke-width="${sel ? "1.6" : "1"}"/>
+          <circle cx="${nx + nodeW - 11}" cy="${ny + 12}" r="3.4" fill="${accent}"/>
+          <image href="${esc(n.icon)}" x="${nx + 10}" y="${ny + Math.round((h - 24) / 2)}" width="24" height="24"/>
+          <text x="${nx + 42}" y="${ny + (h > 70 ? 32 : 26)}" font-size="12.5" font-weight="700" fill="var(--cs-text)">${esc(n.title.length > 18 ? `${n.title.slice(0, 17)}…` : n.title)}</text>
+          <text x="${nx + 42}" y="${ny + (h > 70 ? 52 : 46)}" font-size="12" fill="${n.missing ? "var(--sig-sec-text)" : "var(--cs-text-soft)"}">${esc(n.sub.length > 20 ? `${n.sub.slice(0, 19)}…` : n.sub)}</text>
+          ${h > 70 ? `<text x="${nx + 42}" y="${ny + 72}" font-size="12" font-weight="600" fill="var(--sig-live-text)">${esc(inst.rev)} · ${esc(inst.sub)}</text>` : ""}
         </g>`;
       }).join("");
 
@@ -1523,7 +1525,7 @@ stream::iter(arm_inventory_pages) // 2,213+ Azure Resources
           <strong style="font-size:12.5px">연결된 Activity Log · 탐지 · 알림 이벤트 (${inst.events.length}건)</strong>
           ${inst.events.map((ev) => `
             <div class="lin-tl-item">
-              <div class="lin-tl-head"><span class="cs-badge tone-${ev.tone}">${esc(ev.kind)}</span><span class="cell-mono">${esc(ev.ts)}</span></div>
+              <div class="lin-tl-head"><span class="cs-badge tone-${esc(ev.tone)}">${esc(ev.kind)}</span><span class="cell-mono">${esc(ev.ts)}</span></div>
               <strong>${esc(ev.title)}</strong>
               <span class="cell-mono" style="color:var(--cs-text-soft)">${esc(ev.meta)}</span>
             </div>

@@ -13,6 +13,7 @@ import {
   type DraftHistory,
 } from "./draft-history";
 import type { CommandDeckSubmitOptions } from "./use-command-deck-submit";
+import { randomId } from "../random-id";
 
 type StateSetter<T> = (value: T | ((current: T) => T)) => void;
 interface MutableValueRef<T> {
@@ -42,7 +43,7 @@ function shortTime(): string {
 }
 
 function newId(): string {
-  return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  return `${Date.now()}-${randomId()}`;
 }
 
 export function regenerationSubmission(

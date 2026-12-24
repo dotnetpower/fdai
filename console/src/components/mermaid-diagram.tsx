@@ -126,6 +126,7 @@ export function MermaidDiagram({ source, ariaLabel, className }: Props) {
       // securityLevel: 'strict' is set at init (documented behaviour).
       // We render it via dangerouslySetInnerHTML so the outer container
       // is a plain div and the SVG's own viewport handles sizing.
+      // fdai-ignore: fdai.js.unsafe-dom-sink reason=mermaid strict mode returns sanitized SVG
       dangerouslySetInnerHTML={{ __html: state.svg }}
     />
   );

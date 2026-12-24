@@ -608,7 +608,7 @@
         var y = 24 - ((v - min) / span) * 18;
         return x.toFixed(1) + "," + y.toFixed(1);
       });
-      svg.innerHTML = '<path d="M' + pts[0] + ' L' + pts.join(" L") + ' L176,27 L4,27 Z" fill="var(' + colorVar + ')" fill-opacity="0.14"/><polyline fill="none" stroke="var(' + colorVar + ')" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" points="' + pts.join(" ") + '"/>';
+      svg.innerHTML = '<path d="M' + pts[0] + ' L' + pts.join(" L") + ' L176,27 L4,27 Z" fill="var(' + escHtml(colorVar) + ')" fill-opacity="0.14"/><polyline fill="none" stroke="var(' + escHtml(colorVar) + ')" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" points="' + pts.join(" ") + '"/>';
     }
 
     function syncOverlayState() {
@@ -789,7 +789,7 @@
               return "<tr data-tm-ev-id=\"" + escHtml(ev.id) + "\" data-no-float-open=\"true\" tabindex=\"0\"" + cls + ">" +
                 "<td class=\"ops-mono\" style=\"white-space:nowrap;color:var(--cs-text-soft)\">" + escHtml(ev.ts) + "</td>" +
                 "<td><span class=\"tm-feed-target\" title=\"" + escHtml(ev.vector) + "\">" + escHtml(ev.vector) + "</span><span class=\"tm-feed-sub\" title=\"" + escHtml(routeText) + "\">" + escHtml(routeText) + "</span></td>" +
-                "<td style=\"white-space:nowrap\"><span class=\"cs-badge tone-" + ev.tone + "\"><span class=\"cs-dot\"></span>" + escHtml(tUi(ev.actionKo, ev.actionEn)) + "</span></td>" +
+                "<td style=\"white-space:nowrap\"><span class=\"cs-badge tone-" + escHtml(ev.tone) + "\"><span class=\"cs-dot\"></span>" + escHtml(tUi(ev.actionKo, ev.actionEn)) + "</span></td>" +
                 "</tr>";
             }).join("");
           }
@@ -829,7 +829,7 @@
             rankHost.innerHTML = entries.map(function (e) {
               var pct = Math.round((e.val / maxVal) * 100);
               var share = ((e.val / sumVal) * 100).toFixed(1);
-              return '<div class="tm-rank-row"><span class="tm-rank-name"><span class="tm-rank-code">' + escHtml(e.badge) + "</span><span>" + escHtml(e.label) + '</span></span><span class="tm-rank-val">' + e.val.toLocaleString() + " (" + share + '%)</span><div class="tm-bar-track"><div class="tm-bar-fill" style="width:' + pct + "%;background:" + barColor + '"></div></div></div>';
+              return '<div class="tm-rank-row"><span class="tm-rank-name"><span class="tm-rank-code">' + escHtml(e.badge) + "</span><span>" + escHtml(e.label) + '</span></span><span class="tm-rank-val">' + Number(e.val).toLocaleString() + " (" + share + '%)</span><div class="tm-bar-track"><div class="tm-bar-fill" style="width:' + pct + "%;background:" + barColor + '"></div></div></div>';
             }).join("");
           }
         }
@@ -851,7 +851,7 @@
               var srcLabel = ev.srcIp ? (ev.originCode ? (ev.srcIp + " (" + ev.originCode + ")") : ev.srcIp) : tUi("내부 노출 관측 (IP 없음)", "Exposure scan (no ext IP)");
               return "<tr data-tm-ev-id=\"" + escHtml(ev.id) + "\" data-no-float-open=\"true\" tabindex=\"0\">" +
                 "<td class=\"ops-mono\">" + escHtml(ev.ts) + "</td>" +
-                "<td><span class=\"cs-badge tone-" + ev.tone + "\"><span class=\"cs-dot\"></span>" + escHtml(ev.cat.toUpperCase()) + "</span></td>" +
+                "<td><span class=\"cs-badge tone-" + escHtml(ev.tone) + "\"><span class=\"cs-dot\"></span>" + escHtml(ev.cat.toUpperCase()) + "</span></td>" +
                 "<td><strong>" + escHtml(ev.vector) + "</strong><span class=\"tm-feed-sub\">" + escHtml(ev.mitre) + "</span></td>" +
                 "<td class=\"ops-mono\">" + escHtml(srcLabel) + "</td>" +
                 "<td><strong>" + escHtml(ev.resource) + "</strong><span class=\"tm-feed-sub\" title=\"" + escHtml(ev.subscription || "") + "\">" + escHtml(((window.fdaiV1Humanize && typeof window.fdaiV1Humanize.shortSubscription === "function") ? window.fdaiV1Humanize.shortSubscription(ev.subscription) : ev.subscription) + " · " + ev.hubName) + "</span></td>" +
@@ -1296,7 +1296,7 @@
         var hub = hit.hub;
         var provLabel = hub.provider || "Cloud";
         var extraRow = (typeof hub.resourceCount === "number" && hub.resourceCount > 0)
-          ? ("<span>" + escHtml(tUi("리소스 · 탐지", "Resources · Findings")) + "</span><strong>" + hub.resourceCount.toLocaleString() + " / " + Number(hub.findingCount || 0) + "</strong>")
+          ? ("<span>" + escHtml(tUi("리소스 · 탐지", "Resources · Findings")) + "</span><strong>" + Number(hub.resourceCount).toLocaleString() + " / " + Number(hub.findingCount || 0) + "</strong>")
           : ("<span>" + escHtml(tUi("관제 리소스", "Resources")) + "</span><strong>" + escHtml(hub.resources.join(", ")) + "</strong>");
         tooltipEl.innerHTML = '<div class="tm-tooltip-head"><span>' + escHtml(provLabel + " · " + hub.name) + '</span><span class="cs-badge ' + (Number(hub.findingCount || 0) > 0 ? "tone-sec" : "tone-live") + '"><span class="cs-dot"></span>' + escHtml(hub.code) + '</span></div>' +
           '<div class="tm-tooltip-grid"><span>' + escHtml(tUi("구독/범위", "Scope")) + "</span><strong>" + escHtml(hub.sub) + "</strong>" + extraRow + "</div>";
@@ -1308,7 +1308,7 @@
       } else {
         var ev = hit.ev;
         var origTip = ev.srcIp ? ((ev.originCountry ? (ev.originCountry + " ") : "") + "(" + ev.srcIp + ")") : tUi("내부 보안 노출", "Internal exposure");
-        tooltipEl.innerHTML = '<div class="tm-tooltip-head"><span>' + escHtml(ev.vector) + '</span><span class="cs-badge tone-' + ev.tone + '"><span class="cs-dot"></span>' + escHtml(ev.tier) + '</span></div>' +
+        tooltipEl.innerHTML = '<div class="tm-tooltip-head"><span>' + escHtml(ev.vector) + '</span><span class="cs-badge tone-' + escHtml(ev.tone) + '"><span class="cs-dot"></span>' + escHtml(ev.tier) + '</span></div>' +
           '<div class="tm-tooltip-grid"><span>' + escHtml(tUi("출발지", "Origin")) + "</span><strong>" + escHtml(origTip) + "</strong><span>" + escHtml(tUi("대상", "Target")) + "</span><strong>" + escHtml(ev.resource + " · " + ev.hubCode) + "</strong></div>";
       }
       tooltipEl.style.left = Math.min(st.stageW - 270, Math.max(12, mx + 14)) + "px";

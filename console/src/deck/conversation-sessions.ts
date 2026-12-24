@@ -1,5 +1,6 @@
 import type { DeckContextMode, IncidentConversationBinding } from "./open-deck";
 import { PANTHEON_NAME_SET } from "../pantheon-names";
+import { randomId } from "../random-id";
 import type { ConversationSummaryPayload } from "../user-context-client";
 
 /**
@@ -17,7 +18,7 @@ export const MAX_CONVERSATION_INDEX_ENTRIES = 1000;
 export const CONVERSATION_HISTORY_PAGE_SIZE = 20;
 
 function newId(): string {
-  return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  return `${Date.now()}-${randomId()}`;
 }
 
 /** Produce a stable, non-identifying browser scope for one signed-in user. */
