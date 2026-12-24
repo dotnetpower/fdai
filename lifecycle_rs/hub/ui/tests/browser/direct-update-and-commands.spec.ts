@@ -78,16 +78,19 @@ function job(overrides: Record<string, unknown>) {
 
 test("direct update requires a reviewed dry-run, replays its parameters, and confirms aborts by stage", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  const updates: Record<string, unknown>[] = [];
+  const updates: { path: string; body: Record<string, unknown> }[] = [];
   let aborts = 0;
   let liveStage = "migrate";
   await serveHub(page, async (route, path, method) => {
     if (path === "/v1/azure-installations" && method === "GET") return ({ json: azureInstallations });
-    if (path === "/v1/azure-installations/update" && method === "POST") {
+    if (
+      (path === "/v1/azure-installations/update/dry-run" || path === "/v1/azure-installations/update")
+      && method === "POST"
+    ) {
       const body = route.request().postDataJSON() as Record<string, unknown>;
-      updates.push(body);
+      updates.push({ path, body });
       return ({
-        json: body.dry_run
+        json: path.endsWith("/dry-run")
           ? job({})
           : job({ job_id: "azupd-live", dry_run: false, phase: "running", stage: "migrate", stage_index: 5 }),
       });
@@ -120,7 +123,10 @@ test("direct update requires a reviewed dry-run, replays its parameters, and con
 
   await page.getByRole("button", { name: "Preview Plan (Dry-Run)" }).click();
   await expect(page.getByText("Preflight Ready")).toBeVisible();
-  expect(updates[0]).toMatchObject({ resource_group: "rg-prod", dry_run: true });
+  expect(updates[0]).toMatchObject({
+    path: "/v1/azure-installations/update/dry-run",
+    body: { resource_group: "rg-prod", dry_run: true },
+  });
 
   const proceed = page.getByRole("button", { name: "Proceed with Live Update" });
   const confirmInput = page.getByLabel(/Type the resource group name \(rg-prod\)/);
@@ -143,16 +149,19 @@ test("direct update requires a reviewed dry-run, replays its parameters, and con
   await proceed.click();
   await expect.poll(() => updates.length).toBe(2);
   expect(updates[1]).toEqual({
-    resource_group: "rg-prod",
-    subscription_id: "sub-1",
-    runtime: "aca",
-    channel: "RELEASE",
-    target_version: "0.5.8",
-    components: ["core-control-plane", "operator-service", "console-v1"],
-    dry_run: false,
-    skip_migrations: false,
-    allow_rollback: false,
-    override_lifecycle_agent: false,
+    path: "/v1/azure-installations/update",
+    body: {
+      resource_group: "rg-prod",
+      subscription_id: "sub-1",
+      runtime: "aca",
+      channel: "RELEASE",
+      target_version: "0.5.8",
+      components: ["core-control-plane", "operator-service", "console-v1"],
+      dry_run: false,
+      skip_migrations: false,
+      allow_rollback: false,
+      override_lifecycle_agent: false,
+    },
   });
 
   // Abort is unavailable during DB migration.
@@ -176,7 +185,7 @@ test("catalog trust rejection is localized and the CLI fallback carries the sign
   await page.setViewportSize({ width: 1440, height: 900 });
   await serveHub(page, async (route, path, method) => {
     if (path === "/v1/azure-installations" && method === "GET") return ({ json: azureInstallations });
-    if (path === "/v1/azure-installations/update" && method === "POST") {
+    if (path === "/v1/azure-installations/update/dry-run" && method === "POST") {
       return ({ status: 409, json: { error: "catalog_trust_not_configured" } });
     }
     return undefined;

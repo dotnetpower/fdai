@@ -1102,11 +1102,14 @@ export const hubApi = {
       signal: AbortSignal.timeout(55_000),
     }),
   startAzureDirectUpdate: (body: AzureDirectUpdateRequest) =>
-    request<AzureDirectUpdateJob>("/v1/azure-installations/update", {
-      method: "POST",
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(15_000),
-    }),
+    request<AzureDirectUpdateJob>(
+      body.dry_run ? "/v1/azure-installations/update/dry-run" : "/v1/azure-installations/update",
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(15_000),
+      },
+    ),
   getAzureDirectUpdateStatus: () =>
     request<{
       remote_mode: boolean;

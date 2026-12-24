@@ -1287,6 +1287,21 @@ pub async fn handle_start_azure_update(
     State(st): State<Arc<LifecycleHubState>>,
     req: Request,
 ) -> Response {
+    start_azure_update_inner(st, req, false).await
+}
+
+pub async fn handle_start_azure_update_dry_run(
+    State(st): State<Arc<LifecycleHubState>>,
+    req: Request,
+) -> Response {
+    start_azure_update_inner(st, req, true).await
+}
+
+async fn start_azure_update_inner(
+    st: Arc<LifecycleHubState>,
+    req: Request,
+    force_dry_run: bool,
+) -> Response {
     if st.remote_policy.is_remote_mode() {
         return err_resp(&HubError::new(403, "remote_direct_update_disabled"));
     }
@@ -1294,10 +1309,15 @@ pub async fn handle_start_azure_update(
         Ok(v) => v,
         Err(e) => return err_resp(&e),
     };
-    let parsed_req: AzureDirectUpdateRequest = match serde_json::from_value(Value::Object(body_map)) {
+    let mut parsed_req: AzureDirectUpdateRequest = match serde_json::from_value(Value::Object(body_map)) {
         Ok(v) => v,
         Err(_) => return err_resp(&HubError::unprocessable("invalid_update_request")),
     };
+    // C-5 defense in depth: the Contributor-accessible `/dry-run` route can never execute live,
+    // regardless of the client-supplied `dry_run` boolean.
+    if force_dry_run {
+        parsed_req.dry_run = true;
+    }
     let hub_url = resolve_https_release_hub_url(&st);
     let trusted_pk = st
         .data
