@@ -115,10 +115,20 @@ impl CheckpointIoOp {
     }
 }
 
+#[cfg(test)]
 pub(super) fn handle_reset_or_cancel_action(
+    ctx: &Arc<BootstrapContext>,
+    guard: std::sync::RwLockWriteGuard<'_, BootstrapSessionState>,
+    action: &str,
+) -> (Response, CheckpointIoOp) {
+    handle_reset_or_cancel_action_with_options(ctx, guard, action, false)
+}
+
+pub(super) fn handle_reset_or_cancel_action_with_options(
     ctx: &Arc<BootstrapContext>,
     mut guard: std::sync::RwLockWriteGuard<'_, BootstrapSessionState>,
     action: &str,
+    clear_target: bool,
 ) -> (Response, CheckpointIoOp) {
     if action == "cancel" {
         if !guard.is_busy() && matches!(guard.phase.as_str(), "ready" | "idle" | "review") {
@@ -157,6 +167,7 @@ pub(super) fn handle_reset_or_cancel_action(
             CheckpointIoOp::None,
         );
     }
+    let was_ready = guard.phase == "ready" || guard.deployment_ready;
     ctx.abort_active_task();
     guard.bump_generation();
     guard.phase = String::from("idle");
@@ -166,6 +177,7 @@ pub(super) fn handle_reset_or_cancel_action(
     guard.error_code = None;
     guard.console_url = None;
     guard.deployment_ready = false;
+    guard.hub_entra_bound = false;
     guard.review = None;
     guard.review_id = None;
     guard.review_nonce = None;
@@ -175,6 +187,9 @@ pub(super) fn handle_reset_or_cancel_action(
     guard.retained_plan = None;
     guard.execution = None;
     guard.restored_checkpoint = None;
+    if was_ready || clear_target {
+        guard.clear_per_environment_target_overrides();
+    }
     guard.message = String::from(
         "Bootstrap setup reset. Select your runtime and database placement to begin.",
     );

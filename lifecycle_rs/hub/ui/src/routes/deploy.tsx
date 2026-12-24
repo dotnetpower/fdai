@@ -399,6 +399,7 @@ export function DeployPage() {
       region: bsRegion,
       edition: bsEdition,
       lang: locale,
+      fresh: true,
     };
     if (bsChannel) opts.channel = bsChannel;
     if (bsReleaseId) opts.release = bsReleaseId;
