@@ -43,8 +43,12 @@ find a subscription by name or ID.
 
 | Column | What it tells you |
 |--------|-------------------|
-| Role | One role that FDAI's identity holds on the subscription. If it holds several, only one is shown |
+| Role | One role that FDAI's identity holds on the whole subscription. If it holds several, only one is shown. A role on a single resource isn't shown |
 | Status | **Enabled** means you can select the subscription. **Permission needed** means FDAI can't read it yet. **Unavailable** comes with the reason |
+
+If FDAI's identity holds a role only on some resource groups, that role is shown and
+**Resource group only** appears under the subscription name. You can still select the subscription,
+but FDAI can observe only those groups, so choose **Specific resource groups** in step 2.
 
 To cover everything, select **Observe all subscriptions automatically** below the list. FDAI then
 also observes the subscriptions you didn't select, including ones created later, as soon as its
@@ -87,6 +91,8 @@ console asks you to confirm first. Azure roles and resources stay as they are.
 |--------------|------------|
 | A subscription isn't in the list | Check that FDAI's identity has at least `Reader` on it, then open the dialog again |
 | **Permission needed** next to a subscription | Ask an Azure administrator to grant FDAI's identity `Reader` on that subscription, or on the management group to include later subscriptions too |
+| **Resource group only** under a subscription name | To observe the whole subscription, ask an Azure administrator to grant FDAI's identity `Reader` on the subscription. Otherwise, select only the resource groups it can read |
+| **Role not measured** in the **Role** column | FDAI couldn't check the role this time. It doesn't mean that no role is assigned. Open the dialog again later |
 | **Unavailable** next to a subscription | Read the reason under its name. It's usually a disabled subscription |
 | **Next** is unavailable in step 2 | Select at least one resource group, or switch to **Whole subscription** |
 
