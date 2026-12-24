@@ -303,3 +303,28 @@ fn direct_update_state_write_failure_is_surfaced() -> Result<(), String> {
     let _ = std::fs::remove_dir_all(&dir);
     Ok(())
 }
+
+#[test]
+fn direct_installation_record_always_serializes_workloads_array() -> Result<(), String> {
+    let rec = sample_record("sub-1", "rg-setup");
+    let serialized = serde_json::to_value(&rec).map_err(|e| e.to_string())?;
+    assert_eq!(
+        serialized.get("workloads"),
+        Some(&json!([])),
+        "empty workloads must serialize as [] so UI clients never read undefined.length"
+    );
+
+    // Deserializing legacy persisted records without `workloads` must still default to [].
+    let legacy = json!({
+        "resource_group": "rg-legacy",
+        "subscription_id": "sub-1",
+        "region": "koreacentral",
+        "runtime": "aca",
+        "channel": "RELEASE",
+        "source": "setup"
+    });
+    let parsed: AzureDirectInstallationRecord =
+        serde_json::from_value(legacy).map_err(|e| e.to_string())?;
+    assert!(parsed.workloads.is_empty());
+    Ok(())
+}

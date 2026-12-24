@@ -85,4 +85,25 @@ describe("AzureDirectUpdatePanel helpers", () => {
     expect(resolveDirectUpdateChannel("all", ["RELEASE", "RC"])).toBe("RELEASE");
     expect(resolveDirectUpdateChannel("rc", ["RELEASE", "RC"])).toBe("RC");
   });
+
+  it("normalizes legacy persisted setup records whose workloads field was omitted", () => {
+    const merged = mergeBootstrapDirectInstallations(
+      [
+        {
+          resource_group: "rg-setup-without-workloads",
+          subscription_id: "sub-1",
+          region: "koreacentral",
+          runtime: "aca",
+          channel: "RELEASE",
+          lifecycle_agent_detected: false,
+          source: "setup",
+          last_seen_at: "2026-12-24T00:00:00Z",
+        },
+      ],
+      null,
+    );
+
+    expect(merged).toHaveLength(1);
+    expect(merged[0]?.workloads).toEqual([]);
+  });
 });

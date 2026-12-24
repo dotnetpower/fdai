@@ -209,7 +209,7 @@ export function EntraSignInDialog({
   useLayoutEffect(() => {
     if (!open) return;
     const dialog = dialogRef.current;
-    if (dialog && !dialog.open) dialog.showModal();
+    if (dialog && dialog.isConnected && !dialog.open) dialog.showModal();
     void refreshEntraSession().then((latest) => {
       const def = latest?.detected_accounts?.find((acct) => {
         const p = (acct.principal ?? "").trim().toLowerCase();

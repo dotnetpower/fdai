@@ -231,7 +231,10 @@ export function InstallationsPage({
   const azureDirectItems = useMemo<readonly AzureDirectInstallation[]>(() => {
     const byRg = new Map<string, AzureDirectInstallation>();
     for (const item of azureDirect) {
-      byRg.set(item.resource_group, item);
+      byRg.set(item.resource_group, {
+        ...item,
+        workloads: Array.isArray(item.workloads) ? item.workloads : [],
+      });
     }
     const lastRg = bootstrapStatus?.last_decision?.resource_group?.trim();
     if (bootstrapStatus?.deployment_ready && lastRg && !byRg.has(lastRg)) {
@@ -471,7 +474,7 @@ export function InstallationsPage({
                   </div>
                   <div class="lc-azure-card-foot">
                     <span class="soft">
-                      {item.workloads.length > 0
+                      {Array.isArray(item.workloads) && item.workloads.length > 0
                         ? item.workloads
                             .map((w) => `${w.component}${w.current_version ? ` v${w.current_version}` : ""}`)
                             .join(" · ")
