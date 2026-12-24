@@ -16,6 +16,11 @@ pub const OFFLINE_KIT_ASSEMBLY_ON_DEMAND: &str = "on-demand";
 pub const EDITION_LITE_ID: &str = "lite-observe-alert";
 pub const EDITION_STANDARD_ID: &str = "standard-sre";
 pub const EDITION_ENTERPRISE_ID: &str = "full-enterprise";
+/// Users & permissions panel. Every built-in edition and role template includes it in full, because the
+/// sign-in gate accepts access requests in every edition and only this panel lets an Owner review them.
+pub const IDENTITY_ACCESS_PANEL_ID: &str = "settings-iam";
+/// Add-on declared by [`IDENTITY_ACCESS_PANEL_ID`].
+pub const IDENTITY_GOVERNANCE_ADDON_ID: &str = "enterprise-identity-governance";
 pub const ROLE_SRE_AGENT_ID: &str = "role-sre-agent";
 pub const ROLE_CHANGE_MANAGEMENT_ID: &str = "role-change-management";
 pub const ROLE_SECURITY_WATCH_ID: &str = "role-security-watch";
@@ -458,6 +463,21 @@ pub fn validate_catalog_integrity() -> Result<(), Vec<String>> {
             errs.push(format!("deprecated panel '{dep}' conflicts with active/alias entry"));
         }
     }
+    let has_identity_panel = |ids: &[&str]| ids.contains(&IDENTITY_ACCESS_PANEL_ID);
+    // Higher tiers contain Lite, so checking Lite covers the three built-in editions.
+    if !has_identity_panel(&panel_ids_for_edition(EDITION_LITE_ID).unwrap_or_default()) {
+        errs.push(format!("edition '{EDITION_LITE_ID}' must include '{IDENTITY_ACCESS_PANEL_ID}'"));
+    }
+    for tpl in &cat.edition_templates {
+        if !tpl.panels.iter().any(|p| p == IDENTITY_ACCESS_PANEL_ID)
+            || !tpl.addons.iter().any(|a| a == IDENTITY_GOVERNANCE_ADDON_ID)
+        {
+            errs.push(format!(
+                "template '{}' must include '{IDENTITY_ACCESS_PANEL_ID}' and '{IDENTITY_GOVERNANCE_ADDON_ID}'",
+                tpl.id
+            ));
+        }
+    }
     if errs.is_empty() {
         Ok(())
     } else {
@@ -709,13 +729,13 @@ mod tests {
     fn catalog_integrity_and_all_seven_edition_panel_counts() -> Result<(), String> {
         validate_catalog_integrity().map_err(|errs| errs.join("; "))?;
         let expected: [(&str, usize); 7] = [
-            (EDITION_LITE_ID, 23),
+            (EDITION_LITE_ID, 24),
             (EDITION_STANDARD_ID, 48),
             (EDITION_ENTERPRISE_ID, 74),
-            (ROLE_SRE_AGENT_ID, 26),
+            (ROLE_SRE_AGENT_ID, 27),
             (ROLE_CHANGE_MANAGEMENT_ID, 18),
-            (ROLE_SECURITY_WATCH_ID, 16),
-            (ROLE_FINOPS_COST_ID, 13),
+            (ROLE_SECURITY_WATCH_ID, 17),
+            (ROLE_FINOPS_COST_ID, 14),
         ];
         for (ed, count) in expected {
             let panels = panel_ids_for_edition(ed)

@@ -589,6 +589,64 @@ async fn stencil_policy_enforces_fail_closed_routes_apis_redirects_and_html_inje
 }
 
 #[tokio::test]
+async fn every_builtin_edition_serves_the_full_users_and_permissions_surface(
+) -> Result<(), Box<dyn std::error::Error>> {
+    for edition in [
+        "lite-observe-alert",
+        "standard-sre",
+        "full-enterprise",
+        "role-sre-agent",
+        "role-change-management",
+        "role-security-watch",
+        "role-finops-cost",
+    ] {
+        let policy = stencil::StencilPolicy::from_layers(
+            stencil::StencilLayerInput::default(),
+            stencil::StencilLayerInput {
+                edition: Some(edition),
+                enforce: Some("1"),
+                ..stencil::StencilLayerInput::default()
+            },
+        )?;
+        let app = build_router(test_state().with_stencil(policy));
+        for (method, path) in [
+            ("GET", "/settings/iam"),
+            ("GET", "/api/v1/settings/iam"),
+            ("GET", "/api/v1/settings/iam/azure-groups"),
+            ("GET", "/api/v1/settings/iam/identities?mode=blueprint"),
+            ("GET", "/api/v1/settings/iam/vm-forensic-danger-zone"),
+            ("POST", "/api/v1/settings/iam/users"),
+            ("POST", "/api/v1/settings/iam/users/revoke"),
+            ("POST", "/api/v1/settings/iam/requests"),
+            ("POST", "/api/v1/settings/iam/decisions"),
+            ("POST", "/api/v1/settings/iam/assignments"),
+            ("POST", "/api/v1/settings/iam/assignments/revoke"),
+        ] {
+            let resp = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method(method)
+                        .uri(path)
+                        .header(header::CONTENT_TYPE, "application/json")
+                        .body(Body::from(if method == "GET" { "" } else { "{}" }))?,
+                )
+                .await?;
+            // An empty POST body is refused by the handler; the edition itself must never refuse it.
+            assert!(
+                !resp.headers().contains_key("x-fdai-stencil-blocked"),
+                "{edition}: {method} {path} is blocked by the edition"
+            );
+            assert_ne!(resp.status(), StatusCode::NOT_FOUND, "{edition}: {method} {path}");
+            if method == "GET" {
+                assert_eq!(resp.status(), StatusCode::OK, "{edition}: {method} {path}");
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn topbar_live_pulse_uses_heartbeat_graph_and_seconds_ago_tooltip(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let app = build_router(test_state());
