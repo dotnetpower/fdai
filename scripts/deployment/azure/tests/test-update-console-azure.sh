@@ -1133,6 +1133,9 @@ for repo in fdai-core-control-plane fdai-operator-service fdai-console-v1 fdai-p
   [[ -n "$scan_at" && -n "$push_at" && "$scan_at" -lt "$push_at" ]] \
     || { echo "FAIL: ${repo} is not scanned before push (scan=${scan_at:-none} push=${push_at:-none})" >&2; exit 1; }
 done
+# The stack images are scanned in parallel, and the default file cache allows one process at a time.
+! grep '^TRIVY: image ' "$MOCK_LOG" | grep -qv -- ' --cache-backend memory ' \
+  || { echo "FAIL: parallel Trivy scans must not share the locked file cache" >&2; exit 1; }
 if MOCK_TRIVY_FAIL=fdai-pg-migrator publish_scanned --trivy-scan; then
   echo "FAIL: a vulnerable fdai-pg-migrator image must fail the release" >&2; exit 1
 fi
