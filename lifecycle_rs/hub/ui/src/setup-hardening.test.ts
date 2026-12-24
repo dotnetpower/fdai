@@ -33,6 +33,9 @@ interface SetupHelpers {
   describeExecutionNotes(notes: unknown, lang: string): string[];
   orphanDeploymentState(status: unknown): { stillRunning: boolean; locked: boolean; canKill: boolean };
   bindExecutionView(bind: unknown, lang: string): { status: string; phase: string; label: string; meta: string; errorCode: string } | null;
+  formatDurationSeconds(totalSecs: number): string;
+  formatIsoHms(iso: unknown): string;
+  formatElapsedBetween(startedIso: unknown, finishedIso: unknown, nowMs?: number): string;
 }
 
 interface FakeStream {
@@ -172,6 +175,29 @@ describe("Setup wizard behaviour (real setup.js helpers)", () => {
   it("reads page visibility from document.hidden with an injectable override", () => {
     expect(SETUP_JS).not.toContain('hasOwnProperty.call(document, "hidden")');
     expect(SETUP_JS).toContain('typeof options.isHidden === "function"');
+  });
+
+  it("formats stage timestamps in local timezone and ticks active stage durations cleanly", () => {
+    const iso = "2026-12-24T06:48:50Z";
+    const d = new Date(iso);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const expectedLocal = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+    expect(helpers.formatIsoHms(iso)).toBe(expectedLocal);
+    expect(helpers.formatIsoHms("15:48:50")).toBe("15:48:50");
+    expect(helpers.formatIsoHms("")).toBe("");
+    expect(helpers.formatIsoHms(null)).toBe("");
+
+    const t0 = Date.parse("2026-12-24T06:48:50Z");
+    expect(helpers.formatElapsedBetween("2026-12-24T06:48:50Z", "2026-12-24T06:49:12Z")).toBe("22s");
+    expect(helpers.formatElapsedBetween("2026-12-24T06:48:50Z", "2026-12-24T06:50:02Z")).toBe("1m 12s");
+    expect(helpers.formatElapsedBetween("2026-12-24T06:48:50Z", "2026-12-24T07:50:02Z")).toBe("1h 1m 12s");
+    // Minor server/browser clock skew must clamp to 0s rather than rendering blank.
+    expect(helpers.formatElapsedBetween("2026-12-24T06:48:50Z", null, t0 - 2000)).toBe("0s");
+    expect(helpers.formatElapsedBetween("2026-12-24T06:48:50Z", null, t0 + 25_000)).toBe("25s");
+
+    // Live 1-second timer updates active stage durations via data-started-at.
+    expect(SETUP_JS).toContain('dSpan.dataset.startedAt = timing.live_started_at;');
+    expect(SETUP_JS).toContain('stageList.querySelectorAll(".stage-dur[data-started-at]")');
   });
 });
 

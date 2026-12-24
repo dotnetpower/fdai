@@ -935,3 +935,275 @@ fn audit_regression_utf8_redaction_cidr_classification_stage_and_scripts() {
     assert!(hub_sh.contains("if [[ \"$h_code\" == \"403\" && \"$effective_mode\" != \"full-private\" && -n \"$ALLOWED_CIDRS\" ]]"));
     assert!(hub_sh.contains("Cleared ${_h_removed} stale Lifecycle Hub HTTPS ingress IP restriction rule(s)"));
 }
+
+#[test]
+fn stage_started_keeps_monotonic_order_and_clears_unverified_completed_below_active() {
+    let mut sess = new_bootstrap_session(BootstrapDefaults::from_env());
+    let prior = vec![
+        String::from("providers_rg"),
+        String::from("acr_images"),
+        String::from("identities_rbac"),
+        String::from("database"),
+    ];
+    let mut timings = init_stage_timings("console", &prior);
+    if let Some(t) = timings.iter_mut().find(|t| t.id == "entra_app") {
+        t.status = String::from("active");
+        t.started_at = Some(String::from("2026-12-24T06:47:00Z"));
+    }
+    sess.execution = Some(BootstrapExecutionRecord {
+        job_id: String::from("job-monotonic"),
+        request_id: String::from("req-1"),
+        review_id: String::from("rev-1"),
+        status: String::from("running"),
+        dry_run: false,
+        install_target: String::from("console"),
+        runtime_platform: String::from("container-apps"),
+        database_placement: String::from("postgres-aca"),
+        region: String::from("koreacentral"),
+        resource_group: Some(String::from("rg-test")),
+        started_at: String::from("2026-12-24T06:47:00Z"),
+        finished_at: None,
+        exit_code: None,
+        command_preview: String::from("deploy"),
+        console_url: None,
+        error_code: None,
+        log_tail: String::new(),
+        current_stage: Some(String::from("entra_app")),
+        completed_stages: prior,
+        skipped_stages: Vec::new(),
+        repaired_stages: Vec::new(),
+        failed_stage: None,
+        resume_from_stage: Some(String::from("entra_app")),
+        stage_timings: timings,
+        job_kind: String::from("deploy"),
+        child_process: None,
+        notes: Vec::new(),
+    });
+
+    // If stage 2 drifts and starts, unverified completed rows below it (3, 4) and active stage 5
+    // must reset to pending so the UI never displays completed stages below an active stage.
+    apply_stage_progress_event(
+        &mut sess,
+        "job-monotonic",
+        StageProgressEvent::Skipped(String::from("providers_rg")),
+    );
+    apply_stage_progress_event(
+        &mut sess,
+        "job-monotonic",
+        StageProgressEvent::Started(String::from("acr_images")),
+    );
+    let exec = sess.execution.as_ref().unwrap();
+    assert_eq!(exec.current_stage.as_deref(), Some("acr_images"));
+    let status_of = |id: &str| {
+        exec.stage_timings
+            .iter()
+            .find(|t| t.id == id)
+            .unwrap()
+            .status
+            .as_str()
+    };
+    assert_eq!(status_of("providers_rg"), "skipped");
+    assert_eq!(status_of("acr_images"), "active");
+    assert_eq!(status_of("identities_rbac"), "pending");
+    assert_eq!(status_of("database"), "pending");
+    assert_eq!(status_of("entra_app"), "pending");
+
+    // If a later stage starts directly while an earlier stage is still active, complete the
+    // earlier stage rather than resetting it backward to pending.
+    apply_stage_progress_event(
+        &mut sess,
+        "job-monotonic",
+        StageProgressEvent::Started(String::from("identities_rbac")),
+    );
+    let exec = sess.execution.as_ref().unwrap();
+    let st_acr = exec.stage_timings.iter().find(|t| t.id == "acr_images").unwrap();
+    assert_eq!(st_acr.status, "completed");
+    assert!(st_acr.finished_at.is_some());
+    assert_eq!(
+        exec.stage_timings
+            .iter()
+            .find(|t| t.id == "identities_rbac")
+            .unwrap()
+            .status,
+        "active"
+    );
+}
+
+#[tokio::test]
+async fn resume_starts_live_stage_timings_sequentially_from_stage_one() {
+    let tmp = std::env::temp_dir().join(format!(
+        "fdai-resume-seq-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&tmp).unwrap();
+    let script = tmp.join("mock-deploy.sh");
+    let flag = tmp.join("failed-once");
+    let body = format!(
+        r#"#!/usr/bin/env bash
+set -euo pipefail
+if [[ ! -f "{flag}" ]]; then
+  touch "{flag}"
+  for st in providers_rg acr_images identities_rbac database; do
+    echo "FDAI_STAGE_START=$st"
+    echo "FDAI_STAGE_DONE=$st"
+  done
+  echo "FDAI_STAGE_START=entra_app"
+  echo "ERROR: transient entra failure" >&2
+  exit 2
+fi
+sleep 0.6
+echo "FDAI_STAGE_SKIPPED=providers_rg"
+echo "FDAI_STAGE_START=acr_images"
+echo "FDAI_STAGE_REPAIRED=acr_images"
+echo "FDAI_STAGE_SKIPPED=identities_rbac"
+echo "FDAI_STAGE_SKIPPED=database"
+for st in entra_app runtime_infra db_migrations workloads_verify; do
+  echo "FDAI_STAGE_START=$st"
+  echo "FDAI_STAGE_DONE=$st"
+done
+echo "[deploy-console-azure] READY (ACA, db=self-hosted, network=private-backends): https://console-seq.example.invalid"
+exit 0
+"#,
+        flag = flag.display()
+    );
+    std::fs::write(&script, body).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    let hub = LifecycleHubState::open_ephemeral("http://127.0.0.1:8022");
+    let app = build_bootstrap_routes_with_test_executor(
+        Arc::clone(&hub),
+        BootstrapDefaults::from_env(),
+        script,
+        true,
+    )
+    .with_state(hub);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let srv = tokio::spawn(async move {
+        let _ = fdai_http_runtime::axum::serve(listener, app).await;
+    });
+
+    let client = Client::builder(TokioExecutor::new()).build_http::<Full<Bytes>>();
+    let send = |method: &'static str, path: &'static str, csrf: Option<&str>, body: Option<Value>| {
+        let client = client.clone();
+        let uri = format!("http://127.0.0.1:{port}{path}");
+        let csrf = csrf.map(str::to_string);
+        async move {
+            let mut req = HyperRequest::builder()
+                .method(method)
+                .uri(&uri)
+                .header("host", format!("127.0.0.1:{port}"))
+                .header("origin", format!("http://127.0.0.1:{port}"))
+                .header("sec-fetch-site", "same-origin");
+            if let Some(c) = csrf {
+                req = req.header("x-fdai-csrf", c);
+            }
+            let payload = match body {
+                Some(v) => {
+                    req = req.header("content-type", "application/json");
+                    Bytes::from(serde_json::to_vec(&v).unwrap())
+                }
+                None => Bytes::new(),
+            };
+            let resp = client.request(req.body(Full::new(payload)).unwrap()).await.unwrap();
+            let status = resp.status();
+            let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+            let val: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+            (status, val)
+        }
+    };
+
+    let (_, st0) = send("GET", "/setup/api/status", None, None).await;
+    let csrf = st0["csrf_token"].as_str().unwrap().to_string();
+    let (code, plan_resp) = send(
+        "POST",
+        "/setup/api/actions",
+        Some(&csrf),
+        Some(json!({
+            "action": "install",
+            "payload": {
+                "runtime_platform": "container-apps",
+                "database_placement": "postgres-aca",
+                "region": "koreacentral",
+                "resource_group": "rg-seq-test"
+            }
+        })),
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK, "install plan failed: {plan_resp}");
+    let rev = &plan_resp["review"];
+    let (dcode, dec_resp) = send(
+        "POST",
+        "/setup/api/decisions",
+        Some(&csrf),
+        Some(json!({
+            "approved": true,
+            "request_id": plan_resp["request_id"],
+            "review_id": rev["id"],
+            "digest": rev["digest"],
+            "confirmation": rev["confirmation_required"],
+            "execute_live": true
+        })),
+    )
+    .await;
+    assert_eq!(dcode, StatusCode::OK, "decision failed: {dec_resp}");
+
+    // Wait for first run to fail at entra_app.
+    let mut failed = Value::Null;
+    for _ in 0..80 {
+        let (_, cur) = send("GET", "/setup/api/status", None, None).await;
+        if cur["phase"] == "failed" {
+            failed = cur;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(failed["phase"], "failed");
+    assert_eq!(
+        failed["telemetry"]["resume_checkpoint"]["resume_from_stage"],
+        "entra_app"
+    );
+
+    // Resume: initial live state must start sequentially at providers_rg (not optimistically at
+    // entra_app with stages 2..4 marked completed and empty timestamps).
+    let (rcode, resumed) = send(
+        "POST",
+        "/setup/api/actions",
+        Some(&csrf),
+        Some(json!({ "action": "resume", "payload": {} })),
+    )
+    .await;
+    assert_eq!(rcode, StatusCode::OK);
+    assert_eq!(resumed["execution"]["resume_from_stage"], "entra_app");
+    assert_eq!(resumed["execution"]["current_stage"], "providers_rg");
+    let initial_timings = resumed["execution"]["stage_timings"].as_array().unwrap();
+    assert_eq!(initial_timings[0]["id"], "providers_rg");
+    assert_eq!(initial_timings[0]["status"], "active");
+    assert!(initial_timings[0]["started_at"].as_str().is_some());
+    for row in &initial_timings[1..] {
+        assert_eq!(row["status"], "pending", "later stage must start pending: {row}");
+    }
+
+    // Wait for completion and confirm every stage has non-empty start and finish timestamps.
+    let mut ready = Value::Null;
+    for _ in 0..80 {
+        let (_, cur) = send("GET", "/setup/api/status", None, None).await;
+        if cur["phase"] == "ready" {
+            ready = cur;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(ready["phase"], "ready");
+    let final_timings = ready["execution"]["stage_timings"].as_array().unwrap();
+    for row in final_timings {
+        assert!(row["started_at"].as_str().is_some(), "missing started_at: {row}");
+        assert!(row["finished_at"].as_str().is_some(), "missing finished_at: {row}");
+    }
+
+    srv.abort();
+    let _ = std::fs::remove_dir_all(&tmp);
+}
