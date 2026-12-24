@@ -25,3 +25,7 @@ output "oidc_principal_id" {
 output "oidc_tenant_id" {
   value = azurerm_user_assigned_identity.sccache.tenant_id
 }
+
+output "private_endpoint_ip" {
+  value = var.enable_private_endpoint ? azurerm_private_endpoint.sccache_blob[0].private_service_connection[0].private_ip_address : null
+}

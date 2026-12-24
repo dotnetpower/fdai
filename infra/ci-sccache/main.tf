@@ -29,9 +29,10 @@ resource "azurerm_resource_group" "sccache" {
   tags     = local.tags
 }
 
-# Passwordless shared Rust compilation cache for GitHub Actions & fdai-ci-docker builders.
-# Shared key access is disabled so only short-lived Entra OIDC / Managed Identity tokens
-# scoped to the `sccache` container can read or write compiled crate objects.
+# Passwordless shared Rust compilation cache for VNet-attached CI & fdai-ci-docker builders.
+# Shared key access and public network access are disabled so only short-lived Entra OIDC
+# tokens scoped to the `sccache` container over the VNet Private Endpoint can read or write
+# compiled crate objects.
 #trivy:ignore:AZU-0010
 #trivy:ignore:AZU-0012
 resource "azurerm_storage_account" "sccache" {
@@ -47,7 +48,7 @@ resource "azurerm_storage_account" "sccache" {
   allow_nested_items_to_be_public = false
   shared_access_key_enabled       = false
   default_to_oauth_authentication = true
-  public_network_access_enabled   = true
+  public_network_access_enabled   = false
   tags                            = local.tags
 
   blob_properties {
@@ -111,4 +112,72 @@ resource "azurerm_role_assignment" "sccache_blob_contributor" {
   role_definition_name             = "Storage Blob Data Contributor"
   principal_id                     = each.value
   skip_service_principal_aad_check = true
+}
+
+data "azurerm_virtual_network" "ci" {
+  count               = var.enable_private_endpoint ? 1 : 0
+  name                = var.vnet_name
+  resource_group_name = local.resource_group_name
+}
+
+data "azurerm_subnet" "ci" {
+  count                = var.enable_private_endpoint ? 1 : 0
+  name                 = var.subnet_name
+  virtual_network_name = var.vnet_name
+  resource_group_name  = local.resource_group_name
+}
+
+resource "azurerm_private_dns_zone" "blob" {
+  count               = var.enable_private_endpoint ? 1 : 0
+  name                = "privatelink.blob.core.windows.net"
+  resource_group_name = local.resource_group_name
+  tags                = local.tags
+}
+
+resource "azurerm_private_dns_zone_virtual_network_link" "blob" {
+  count                 = var.enable_private_endpoint ? 1 : 0
+  name                  = "pdnslink-${var.vnet_name}-blob"
+  resource_group_name   = local.resource_group_name
+  private_dns_zone_name = azurerm_private_dns_zone.blob[0].name
+  virtual_network_id    = data.azurerm_virtual_network.ci[0].id
+  registration_enabled  = false
+  tags                  = local.tags
+}
+
+resource "azurerm_private_endpoint" "sccache_blob" {
+  count               = var.enable_private_endpoint ? 1 : 0
+  name                = "pep-${var.storage_account_name}-blob"
+  location            = var.location
+  resource_group_name = local.resource_group_name
+  subnet_id           = data.azurerm_subnet.ci[0].id
+  tags                = local.tags
+
+  private_service_connection {
+    name                           = "psc-${var.storage_account_name}-blob"
+    private_connection_resource_id = azurerm_storage_account.sccache.id
+    subresource_names              = ["blob"]
+    is_manual_connection           = false
+  }
+
+  private_dns_zone_group {
+    name                 = "default"
+    private_dns_zone_ids = [azurerm_private_dns_zone.blob[0].id]
+  }
+}
+
+# Preserve DenyVirtualNetworkOutbound (priority 200) while allowing TCP/443 strictly to
+# this single Private Endpoint IP so CI VMs can reach sccache with zero lateral VNet access.
+resource "azurerm_network_security_rule" "allow_sccache_private_endpoint" {
+  count                       = var.enable_private_endpoint ? 1 : 0
+  name                        = "AllowSccachePrivateEndpointHttps"
+  priority                    = 110
+  direction                   = "Outbound"
+  access                      = "Allow"
+  protocol                    = "Tcp"
+  source_port_range           = "*"
+  destination_port_range      = "443"
+  source_address_prefix       = "*"
+  destination_address_prefix  = "${azurerm_private_endpoint.sccache_blob[0].private_service_connection[0].private_ip_address}/32"
+  resource_group_name         = local.resource_group_name
+  network_security_group_name = var.nsg_name
 }

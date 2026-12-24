@@ -183,16 +183,26 @@ jobs:
           token_file="${RUNNER_TEMP}/azure-oidc-sccache.jwt"
           install -m 0600 /dev/null "$token_file"
           printf '%s' "$oidc_token" > "$token_file"
-          {
-            echo "RUSTC_WRAPPER=$HOME/.local/fdai-ci-tools/bin/sccache"
-            echo "SCCACHE_AZURE_STORAGE_ACCOUNT=${STORAGE_ACCOUNT}"
-            echo "SCCACHE_AZURE_BLOB_CONTAINER=${BLOB_CONTAINER}"
-            echo "SCCACHE_AZURE_KEY_PREFIX=ci-linux-x86_64"
-            echo "AZURE_TENANT_ID=${TENANT_ID}"
-            echo "AZURE_CLIENT_ID=${CLIENT_ID}"
-            echo "AZURE_FEDERATED_TOKEN_FILE=${token_file}"
-          } >> "$GITHUB_ENV"
-          echo "Enabled Azure Blob sccache (account=${STORAGE_ACCOUNT}, container=${BLOB_CONTAINER})."
+          if SCCACHE_AZURE_STORAGE_ACCOUNT="${STORAGE_ACCOUNT}" \
+             SCCACHE_AZURE_BLOB_CONTAINER="${BLOB_CONTAINER}" \
+             SCCACHE_AZURE_KEY_PREFIX="ci-linux-x86_64" \
+             AZURE_TENANT_ID="${TENANT_ID}" \
+             AZURE_CLIENT_ID="${CLIENT_ID}" \
+             AZURE_FEDERATED_TOKEN_FILE="${token_file}" \
+             "$HOME/.local/fdai-ci-tools/bin/sccache" --start-server >/dev/null 2>&1; then
+            {
+              echo "RUSTC_WRAPPER=$HOME/.local/fdai-ci-tools/bin/sccache"
+              echo "SCCACHE_AZURE_STORAGE_ACCOUNT=${STORAGE_ACCOUNT}"
+              echo "SCCACHE_AZURE_BLOB_CONTAINER=${BLOB_CONTAINER}"
+              echo "SCCACHE_AZURE_KEY_PREFIX=ci-linux-x86_64"
+              echo "AZURE_TENANT_ID=${TENANT_ID}"
+              echo "AZURE_CLIENT_ID=${CLIENT_ID}"
+              echo "AZURE_FEDERATED_TOKEN_FILE=${token_file}"
+            } >> "$GITHUB_ENV"
+            echo "Enabled Azure Blob sccache (account=${STORAGE_ACCOUNT}, container=${BLOB_CONTAINER})."
+          else
+            echo "::notice::Azure Blob sccache (${STORAGE_ACCOUNT}/${BLOB_CONTAINER}) is not reachable from this runner; continuing with local Cargo cache."
+          fi
 
       - name: Classify Rust cache requirement
         id: cache-scope

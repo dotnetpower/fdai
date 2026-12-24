@@ -158,14 +158,24 @@ RUN --mount=type=cache,id=fdai-cargo-registry,target=/usr/local/cargo/registry \
       cp -a /src/target/. /cargo-target/; \
     fi; \
     if [ -n "${SCCACHE_AZURE_STORAGE_ACCOUNT}" ] && [ -s /run/secrets/azure_federated_token ]; then \
-      export RUSTC_WRAPPER=/usr/local/bin/sccache \
-             CARGO_INCREMENTAL=0 \
-             SCCACHE_AZURE_STORAGE_ACCOUNT="${SCCACHE_AZURE_STORAGE_ACCOUNT}" \
-             SCCACHE_AZURE_BLOB_CONTAINER="${SCCACHE_AZURE_BLOB_CONTAINER}" \
-             SCCACHE_AZURE_KEY_PREFIX="${SCCACHE_AZURE_KEY_PREFIX}" \
-             AZURE_TENANT_ID="${AZURE_TENANT_ID}" \
-             AZURE_CLIENT_ID="${AZURE_CLIENT_ID}" \
-             AZURE_FEDERATED_TOKEN_FILE=/run/secrets/azure_federated_token; \
+      if SCCACHE_AZURE_STORAGE_ACCOUNT="${SCCACHE_AZURE_STORAGE_ACCOUNT}" \
+         SCCACHE_AZURE_BLOB_CONTAINER="${SCCACHE_AZURE_BLOB_CONTAINER}" \
+         SCCACHE_AZURE_KEY_PREFIX="${SCCACHE_AZURE_KEY_PREFIX}" \
+         AZURE_TENANT_ID="${AZURE_TENANT_ID}" \
+         AZURE_CLIENT_ID="${AZURE_CLIENT_ID}" \
+         AZURE_FEDERATED_TOKEN_FILE=/run/secrets/azure_federated_token \
+         /usr/local/bin/sccache --start-server >/dev/null 2>&1; then \
+        export RUSTC_WRAPPER=/usr/local/bin/sccache \
+               CARGO_INCREMENTAL=0 \
+               SCCACHE_AZURE_STORAGE_ACCOUNT="${SCCACHE_AZURE_STORAGE_ACCOUNT}" \
+               SCCACHE_AZURE_BLOB_CONTAINER="${SCCACHE_AZURE_BLOB_CONTAINER}" \
+               SCCACHE_AZURE_KEY_PREFIX="${SCCACHE_AZURE_KEY_PREFIX}" \
+               AZURE_TENANT_ID="${AZURE_TENANT_ID}" \
+               AZURE_CLIENT_ID="${AZURE_CLIENT_ID}" \
+               AZURE_FEDERATED_TOKEN_FILE=/run/secrets/azure_federated_token; \
+      else \
+        echo "NOTICE: Azure Blob sccache (${SCCACHE_AZURE_STORAGE_ACCOUNT}) unreachable; continuing without sccache" >&2; \
+      fi; \
     fi; \
     CARGO_TARGET_DIR=/cargo-target \
       cargo build --release --locked --target x86_64-unknown-linux-musl \
@@ -199,14 +209,24 @@ RUN --mount=type=cache,id=fdai-cargo-registry,target=/usr/local/cargo/registry \
       cp -a /src/target/. /cargo-target/; \
     fi; \
     if [ -n "${SCCACHE_AZURE_STORAGE_ACCOUNT}" ] && [ -s /run/secrets/azure_federated_token ]; then \
-      export RUSTC_WRAPPER=/usr/local/bin/sccache \
-             CARGO_INCREMENTAL=0 \
-             SCCACHE_AZURE_STORAGE_ACCOUNT="${SCCACHE_AZURE_STORAGE_ACCOUNT}" \
-             SCCACHE_AZURE_BLOB_CONTAINER="${SCCACHE_AZURE_BLOB_CONTAINER}" \
-             SCCACHE_AZURE_KEY_PREFIX="${SCCACHE_AZURE_KEY_PREFIX}" \
-             AZURE_TENANT_ID="${AZURE_TENANT_ID}" \
-             AZURE_CLIENT_ID="${AZURE_CLIENT_ID}" \
-             AZURE_FEDERATED_TOKEN_FILE=/run/secrets/azure_federated_token; \
+      if SCCACHE_AZURE_STORAGE_ACCOUNT="${SCCACHE_AZURE_STORAGE_ACCOUNT}" \
+         SCCACHE_AZURE_BLOB_CONTAINER="${SCCACHE_AZURE_BLOB_CONTAINER}" \
+         SCCACHE_AZURE_KEY_PREFIX="${SCCACHE_AZURE_KEY_PREFIX}" \
+         AZURE_TENANT_ID="${AZURE_TENANT_ID}" \
+         AZURE_CLIENT_ID="${AZURE_CLIENT_ID}" \
+         AZURE_FEDERATED_TOKEN_FILE=/run/secrets/azure_federated_token \
+         /usr/local/bin/sccache --start-server >/dev/null 2>&1; then \
+        export RUSTC_WRAPPER=/usr/local/bin/sccache \
+               CARGO_INCREMENTAL=0 \
+               SCCACHE_AZURE_STORAGE_ACCOUNT="${SCCACHE_AZURE_STORAGE_ACCOUNT}" \
+               SCCACHE_AZURE_BLOB_CONTAINER="${SCCACHE_AZURE_BLOB_CONTAINER}" \
+               SCCACHE_AZURE_KEY_PREFIX="${SCCACHE_AZURE_KEY_PREFIX}" \
+               AZURE_TENANT_ID="${AZURE_TENANT_ID}" \
+               AZURE_CLIENT_ID="${AZURE_CLIENT_ID}" \
+               AZURE_FEDERATED_TOKEN_FILE=/run/secrets/azure_federated_token; \
+      else \
+        echo "NOTICE: Azure Blob sccache (${SCCACHE_AZURE_STORAGE_ACCOUNT}) unreachable; continuing without sccache" >&2; \
+      fi; \
     fi; \
     CARGO_TARGET_DIR=/cargo-target \
       cargo build --release --locked --target x86_64-unknown-linux-musl \
@@ -242,14 +262,24 @@ RUN --mount=type=cache,id=fdai-cargo-registry,target=/usr/local/cargo/registry \
       cp -a /src/target/. /cargo-target/; \
     fi; \
     if [ -n "${SCCACHE_AZURE_STORAGE_ACCOUNT}" ] && [ -s /run/secrets/azure_federated_token ]; then \
-      export RUSTC_WRAPPER=/usr/local/bin/sccache \
-             CARGO_INCREMENTAL=0 \
-             SCCACHE_AZURE_STORAGE_ACCOUNT="${SCCACHE_AZURE_STORAGE_ACCOUNT}" \
-             SCCACHE_AZURE_BLOB_CONTAINER="${SCCACHE_AZURE_BLOB_CONTAINER}" \
-             SCCACHE_AZURE_KEY_PREFIX="${SCCACHE_AZURE_KEY_PREFIX}" \
-             AZURE_TENANT_ID="${AZURE_TENANT_ID}" \
-             AZURE_CLIENT_ID="${AZURE_CLIENT_ID}" \
-             AZURE_FEDERATED_TOKEN_FILE=/run/secrets/azure_federated_token; \
+      if SCCACHE_AZURE_STORAGE_ACCOUNT="${SCCACHE_AZURE_STORAGE_ACCOUNT}" \
+         SCCACHE_AZURE_BLOB_CONTAINER="${SCCACHE_AZURE_BLOB_CONTAINER}" \
+         SCCACHE_AZURE_KEY_PREFIX="${SCCACHE_AZURE_KEY_PREFIX}" \
+         AZURE_TENANT_ID="${AZURE_TENANT_ID}" \
+         AZURE_CLIENT_ID="${AZURE_CLIENT_ID}" \
+         AZURE_FEDERATED_TOKEN_FILE=/run/secrets/azure_federated_token \
+         /usr/local/bin/sccache --start-server >/dev/null 2>&1; then \
+        export RUSTC_WRAPPER=/usr/local/bin/sccache \
+               CARGO_INCREMENTAL=0 \
+               SCCACHE_AZURE_STORAGE_ACCOUNT="${SCCACHE_AZURE_STORAGE_ACCOUNT}" \
+               SCCACHE_AZURE_BLOB_CONTAINER="${SCCACHE_AZURE_BLOB_CONTAINER}" \
+               SCCACHE_AZURE_KEY_PREFIX="${SCCACHE_AZURE_KEY_PREFIX}" \
+               AZURE_TENANT_ID="${AZURE_TENANT_ID}" \
+               AZURE_CLIENT_ID="${AZURE_CLIENT_ID}" \
+               AZURE_FEDERATED_TOKEN_FILE=/run/secrets/azure_federated_token; \
+      else \
+        echo "NOTICE: Azure Blob sccache (${SCCACHE_AZURE_STORAGE_ACCOUNT}) unreachable; continuing without sccache" >&2; \
+      fi; \
     fi; \
     CARGO_TARGET_DIR=/cargo-target \
       cargo build --release --locked --target x86_64-unknown-linux-musl \
@@ -294,14 +324,24 @@ RUN --mount=type=cache,id=fdai-cargo-registry,target=/usr/local/cargo/registry \
       exit 0; \
     fi; \
     if [ -n "${SCCACHE_AZURE_STORAGE_ACCOUNT}" ] && [ -s /run/secrets/azure_federated_token ]; then \
-      export RUSTC_WRAPPER=/usr/local/bin/sccache \
-             CARGO_INCREMENTAL=0 \
-             SCCACHE_AZURE_STORAGE_ACCOUNT="${SCCACHE_AZURE_STORAGE_ACCOUNT}" \
-             SCCACHE_AZURE_BLOB_CONTAINER="${SCCACHE_AZURE_BLOB_CONTAINER}" \
-             SCCACHE_AZURE_KEY_PREFIX="${SCCACHE_AZURE_KEY_PREFIX}" \
-             AZURE_TENANT_ID="${AZURE_TENANT_ID}" \
-             AZURE_CLIENT_ID="${AZURE_CLIENT_ID}" \
-             AZURE_FEDERATED_TOKEN_FILE=/run/secrets/azure_federated_token; \
+      if SCCACHE_AZURE_STORAGE_ACCOUNT="${SCCACHE_AZURE_STORAGE_ACCOUNT}" \
+         SCCACHE_AZURE_BLOB_CONTAINER="${SCCACHE_AZURE_BLOB_CONTAINER}" \
+         SCCACHE_AZURE_KEY_PREFIX="${SCCACHE_AZURE_KEY_PREFIX}" \
+         AZURE_TENANT_ID="${AZURE_TENANT_ID}" \
+         AZURE_CLIENT_ID="${AZURE_CLIENT_ID}" \
+         AZURE_FEDERATED_TOKEN_FILE=/run/secrets/azure_federated_token \
+         /usr/local/bin/sccache --start-server >/dev/null 2>&1; then \
+        export RUSTC_WRAPPER=/usr/local/bin/sccache \
+               CARGO_INCREMENTAL=0 \
+               SCCACHE_AZURE_STORAGE_ACCOUNT="${SCCACHE_AZURE_STORAGE_ACCOUNT}" \
+               SCCACHE_AZURE_BLOB_CONTAINER="${SCCACHE_AZURE_BLOB_CONTAINER}" \
+               SCCACHE_AZURE_KEY_PREFIX="${SCCACHE_AZURE_KEY_PREFIX}" \
+               AZURE_TENANT_ID="${AZURE_TENANT_ID}" \
+               AZURE_CLIENT_ID="${AZURE_CLIENT_ID}" \
+               AZURE_FEDERATED_TOKEN_FILE=/run/secrets/azure_federated_token; \
+      else \
+        echo "NOTICE: Azure Blob sccache (${SCCACHE_AZURE_STORAGE_ACCOUNT}) unreachable; continuing without sccache" >&2; \
+      fi; \
     fi; \
     CARGO_TARGET_DIR=/cargo-target-win \
     CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc \

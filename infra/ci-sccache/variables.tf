@@ -67,6 +67,30 @@ variable "uami_name" {
   }
 }
 
+variable "vnet_name" {
+  type        = string
+  default     = "vnet-fdai-ci-docker-wus3"
+  description = "Existing CI runner VNet to attach the sccache Private Endpoint and Private DNS Zone."
+}
+
+variable "subnet_name" {
+  type        = string
+  default     = "snet-ci"
+  description = "Existing CI runner subnet inside vnet_name hosting the sccache Private Endpoint."
+}
+
+variable "nsg_name" {
+  type        = string
+  default     = "nsg-fdai-ci-docker-wus3"
+  description = "Existing CI runner NSG receiving a narrow TCP/443 outbound rule to the single sccache Private Endpoint IP."
+}
+
+variable "enable_private_endpoint" {
+  type        = bool
+  default     = true
+  description = "Attach a Blob Private Endpoint + Private DNS Zone + narrow TCP/443 NSG rule to vnet_name (required when Azure Policy disables storage publicNetworkAccess)."
+}
+
 variable "contributor_principal_ids" {
   type        = list(string)
   default     = []
