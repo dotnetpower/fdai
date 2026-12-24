@@ -29,6 +29,9 @@
 #     [--buildx-cache-scope <scope>] \
 #     [--no-anonymous-pull] \
 #     [--skip-build] \
+#     [--only-stack | --only-agent | --print-agent-hash] \
+#     [--digest-output-file <path>] \
+#     [--component-digest <component=sha256:...>] \
 #     [--dry-run]
 
 set -euo pipefail
@@ -55,9 +58,14 @@ BUILDX_CACHE_REF=""
 BUILDX_CACHE_SCOPE=""
 ENABLE_ANONYMOUS_PULL=1
 SKIP_BUILD=0
+ONLY_STACK=0
+ONLY_AGENT=0
+PRINT_AGENT_HASH=0
+DIGEST_OUTPUT_FILE=""
+COMPONENT_DIGEST_ARGS=()
 DRY_RUN=0
 PGVECTOR_PINNED_IMAGE="pgvector/pgvector:pg16@sha256:e838cd233b5941791bc946b55c6bfc7daa2eaab344941e33345e734908a940d5"
-ALPINE_PINNED_IMAGE="alpine:3.21@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab"
+ALPINE_PINNED_IMAGE="alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -80,18 +88,100 @@ while [[ $# -gt 0 ]]; do
     --buildx-cache-scope) BUILDX_CACHE_SCOPE="$2"; shift 2 ;;
     --no-anonymous-pull) ENABLE_ANONYMOUS_PULL=0; shift ;;
     --skip-build) SKIP_BUILD=1; shift ;;
+    --only-stack) ONLY_STACK=1; shift ;;
+    --only-agent) ONLY_AGENT=1; shift ;;
+    --print-agent-hash) PRINT_AGENT_HASH=1; shift ;;
+    --digest-output-file) DIGEST_OUTPUT_FILE="$2"; shift 2 ;;
+    --component-digest) COMPONENT_DIGEST_ARGS+=("$2"); shift 2 ;;
     --dry-run) DRY_RUN=1; shift ;;
     -h|--help)
-      sed -n '2,32p' "$0"
+      sed -n '2,36p' "$0"
       exit 0
       ;;
     *) echo "ERROR: unknown argument '$1'" >&2; exit 2 ;;
   esac
 done
 
-if [[ -z "$RELEASE_HUB_URL" || -z "$ACR_NAME" || -z "$VERSION" ]]; then
-  echo "ERROR: --release-hub-url, --acr, and --version are required" >&2
+mode_count=$((ONLY_STACK + ONLY_AGENT + PRINT_AGENT_HASH))
+if [[ "$mode_count" -gt 1 ]]; then
+  echo "ERROR: --only-stack, --only-agent, and --print-agent-hash are mutually exclusive" >&2
   exit 2
+fi
+if [[ "$SKIP_BUILD" -eq 1 && "$mode_count" -gt 0 ]]; then
+  echo "ERROR: --skip-build cannot be combined with --only-stack, --only-agent, or --print-agent-hash" >&2
+  exit 2
+fi
+if [[ "${#COMPONENT_DIGEST_ARGS[@]}" -gt 0 && "$SKIP_BUILD" -eq 0 ]]; then
+  echo "ERROR: --component-digest requires --skip-build" >&2
+  exit 2
+fi
+
+# codegen-units=1 serialises LLVM codegen of the three large leaf crates onto ~3 cores
+# (~9 of ~10.5 build minutes on an 8-vCPU runner). 16 units use all cores; override with
+# FDAI_RELEASE_CODEGEN_UNITS=1 for a maximally optimised build.
+release_codegen_units="${FDAI_RELEASE_CODEGEN_UNITS:-16}"
+if [[ ! "$release_codegen_units" =~ ^[1-9][0-9]*$ ]]; then
+  echo "ERROR: FDAI_RELEASE_CODEGEN_UNITS must be a positive integer (got '${release_codegen_units}')" >&2
+  exit 1
+fi
+# Cross-crate thin LTO runs uncacheable LLVM optimization on final binary links (~4m14s on
+# the 3-binary stack even at 100% sccache hit). Default to off (keeps opt-level=3 and strip);
+# override with FDAI_RELEASE_LTO=thin for maximally optimised binaries.
+release_lto="${FDAI_RELEASE_LTO:-off}"
+if [[ ! "$release_lto" =~ ^(off|false|true|thin|fat)$ ]]; then
+  echo "ERROR: FDAI_RELEASE_LTO must be one of off, false, true, thin, fat (got '${release_lto}')" >&2
+  exit 1
+fi
+
+compute_agent_content_hash() {
+  (
+    cd "$ROOT"
+    printf 'cgu=%s\nlto=%s\n' "${release_codegen_units}" "${release_lto}"
+    {
+      for p in \
+        Cargo.toml Cargo.lock deny.toml deploy_rs/Dockerfile.hubs.rust \
+        scripts/deployment/azure/deploy-console-azure.sh \
+        scripts/deployment/azure/deploy-lifecycle-hub-azure.sh \
+        scripts/deployment/azure/console-installation-licensing.sh \
+        scripts/deployment/azure/update-console-azure.sh \
+        deploy_rs/k8s-postgres-statefulset.yaml \
+        deploy_rs/k8s-core-deployment.yaml \
+        deploy_rs/k8s-operator-deployment.yaml \
+        deploy_rs/k8s-console-v1-deployment.yaml; do
+        [[ -f "$p" ]] && printf '%s\0' "$p"
+      done
+      for d in crates config lifecycle_rs scripts/deployment/azure/lib migrations; do
+        [[ -d "$d" ]] && find "$d" \( -name node_modules -o -name target \) -prune -o -type f -print0
+      done
+    } | LC_ALL=C sort -z -u | xargs -0 -r sha256sum
+  ) | sha256sum | cut -c1-12
+}
+
+if [[ "$PRINT_AGENT_HASH" -eq 1 ]]; then
+  compute_agent_content_hash
+  exit 0
+fi
+
+BUILD_ONLY=0
+if [[ "$ONLY_STACK" -eq 1 || "$ONLY_AGENT" -eq 1 ]]; then
+  BUILD_ONLY=1
+fi
+
+if [[ "$BUILD_ONLY" -eq 0 ]]; then
+  if [[ -z "$RELEASE_HUB_URL" || -z "$ACR_NAME" || -z "$VERSION" ]]; then
+    echo "ERROR: --release-hub-url, --acr, and --version are required" >&2
+    exit 2
+  fi
+else
+  if [[ -z "$ACR_NAME" ]]; then
+    echo "ERROR: --acr is required" >&2
+    exit 2
+  fi
+  if [[ "$ONLY_STACK" -eq 1 && -z "$IMAGE_TAG" ]]; then
+    echo "ERROR: --only-stack requires --image-tag (or --version)" >&2
+    [[ -n "$VERSION" ]] || exit 2
+  fi
+  VERSION="${VERSION:-0.0.0-ci}"
 fi
 if [[ -n "$VERSION_TRACK" && ! "$VERSION_TRACK" =~ ^[0-9]+\.[0-9]+$ ]]; then
   echo "ERROR: --version-track must be <major>.<minor> (got '$VERSION_TRACK')" >&2
@@ -135,26 +225,6 @@ for cmd in az jq curl; do
   command -v "$cmd" >/dev/null 2>&1 || { echo "ERROR: required command '$cmd' not found" >&2; exit 1; }
 done
 
-# Acquire Entra Bearer token up front when Release Hub is in remote-auth mode (used for both auto-version and API calls).
-AUTH_CFG="$(curl --proto '=https' --tlsv1.2 -fsS -m 15 "${RELEASE_HUB_URL}/auth/config" 2>/dev/null || echo '{}')"
-RH_PROFILE="$(printf '%s' "$AUTH_CFG" | jq -r '.profile // "local-development"')"
-RH_AUDIENCE="$(printf '%s' "$AUTH_CFG" | jq -r '.audience // empty')"
-AUTH_HEADER=()
-if [[ -n "${FDAI_RELEASE_HUB_BEARER_TOKEN:-}" ]]; then
-  AUTH_HEADER=(-H "Authorization: Bearer ${FDAI_RELEASE_HUB_BEARER_TOKEN}")
-elif [[ "$RH_PROFILE" != "local-development" && -n "$RH_AUDIENCE" ]]; then
-  ACCOUNT_TYPE="$(az account show --query user.type -o tsv 2>/dev/null || echo 'user')"
-  if [[ "$ACCOUNT_TYPE" == "servicePrincipal" ]]; then
-    RH_TOKEN="$(az account get-access-token --scope "api://${RH_AUDIENCE}/.default" --query accessToken -o tsv 2>/dev/null \
-      || az account get-access-token --resource "api://${RH_AUDIENCE}" --query accessToken -o tsv)"
-  else
-    RH_TOKEN="$(az account get-access-token --scope "api://${RH_AUDIENCE}/Hub.Access" --query accessToken -o tsv 2>/dev/null \
-      || az account get-access-token --scope "api://${RH_AUDIENCE}/.default" --query accessToken -o tsv 2>/dev/null \
-      || az account get-access-token --resource "api://${RH_AUDIENCE}" --query accessToken -o tsv)"
-  fi
-  AUTH_HEADER=(-H "Authorization: Bearer ${RH_TOKEN}")
-fi
-
 rh_api() {
   local method="$1" path="$2" body="${3:-}"
   if [[ -n "$body" ]]; then
@@ -172,40 +242,66 @@ rh_api() {
   fi
 }
 
-if [[ "$VERSION" == "auto" ]]; then
-  CAT_PROBE="$(rh_api GET "/v1/catalog" 2>/dev/null || curl --proto '=https' --tlsv1.2 -fsS -m 15 "${RELEASE_HUB_URL}/v1/catalog/export")"
-  NEXT_VER="$(printf '%s' "$CAT_PROBE" | jq -r --arg track "$VERSION_TRACK" '
-    [.releases[]?.id | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) | split(".") | map(tonumber)]
-    | if ($track != "") then
-        ($track | split(".") | map(tonumber)) as $t
-        | map(select(.[0] == $t[0] and .[1] == $t[1]))
-        | if length == 0 then "\($t[0]).\($t[1]).0"
+AUTH_HEADER=()
+ALREADY_REGISTERED=0
+if [[ "$BUILD_ONLY" -eq 0 ]]; then
+  # Acquire Entra Bearer token up front when Release Hub is in remote-auth mode (used for both auto-version and API calls).
+  AUTH_CFG="$(curl --proto '=https' --tlsv1.2 -fsS -m 15 "${RELEASE_HUB_URL}/auth/config" 2>/dev/null || echo '{}')"
+  RH_PROFILE="$(printf '%s' "$AUTH_CFG" | jq -r '.profile // "local-development"')"
+  RH_AUDIENCE="$(printf '%s' "$AUTH_CFG" | jq -r '.audience // empty')"
+  if [[ -n "${FDAI_RELEASE_HUB_BEARER_TOKEN:-}" ]]; then
+    AUTH_HEADER=(-H "Authorization: Bearer ${FDAI_RELEASE_HUB_BEARER_TOKEN}")
+  elif [[ "$RH_PROFILE" != "local-development" && -n "$RH_AUDIENCE" ]]; then
+    ACCOUNT_TYPE="$(az account show --query user.type -o tsv 2>/dev/null || echo 'user')"
+    if [[ "$ACCOUNT_TYPE" == "servicePrincipal" ]]; then
+      RH_TOKEN="$(az account get-access-token --scope "api://${RH_AUDIENCE}/.default" --query accessToken -o tsv 2>/dev/null \
+        || az account get-access-token --resource "api://${RH_AUDIENCE}" --query accessToken -o tsv)"
+    else
+      RH_TOKEN="$(az account get-access-token --scope "api://${RH_AUDIENCE}/Hub.Access" --query accessToken -o tsv 2>/dev/null \
+        || az account get-access-token --scope "api://${RH_AUDIENCE}/.default" --query accessToken -o tsv 2>/dev/null \
+        || az account get-access-token --resource "api://${RH_AUDIENCE}" --query accessToken -o tsv)"
+    fi
+    AUTH_HEADER=(-H "Authorization: Bearer ${RH_TOKEN}")
+  fi
+
+  if [[ "$VERSION" == "auto" ]]; then
+    CAT_PROBE="$(rh_api GET "/v1/catalog" 2>/dev/null || curl --proto '=https' --tlsv1.2 -fsS -m 15 "${RELEASE_HUB_URL}/v1/catalog/export")"
+    NEXT_VER="$(printf '%s' "$CAT_PROBE" | jq -r --arg track "$VERSION_TRACK" '
+      [.releases[]?.id | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) | split(".") | map(tonumber)]
+      | if ($track != "") then
+          ($track | split(".") | map(tonumber)) as $t
+          | map(select(.[0] == $t[0] and .[1] == $t[1]))
+          | if length == 0 then "\($t[0]).\($t[1]).0"
+            else (max | "\(.[0]).\(.[1]).\(.[2] + 1)")
+            end
+        else
+          if length == 0 then "0.1.0"
           else (max | "\(.[0]).\(.[1]).\(.[2] + 1)")
           end
-      else
-        if length == 0 then "0.1.0"
-        else (max | "\(.[0]).\(.[1]).\(.[2] + 1)")
         end
-      end
-  ')"
-  if [[ -z "$NEXT_VER" || ! "$NEXT_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-    echo "ERROR: unable to compute next patch version from Release Hub catalog" >&2
-    exit 1
+    ')"
+    if [[ -z "$NEXT_VER" || ! "$NEXT_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+      echo "ERROR: unable to compute next patch version from Release Hub catalog" >&2
+      exit 1
+    fi
+    VERSION="$NEXT_VER"
+    echo "[publish-console-release] Auto-selected next patch version: ${VERSION} (track=${VERSION_TRACK:-latest})"
   fi
-  VERSION="$NEXT_VER"
-  echo "[publish-console-release] Auto-selected next patch version: ${VERSION} (track=${VERSION_TRACK:-latest})"
-fi
 
-if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]; then
-  echo "ERROR: --version must be canonical SemVer or 'auto' (got '$VERSION')" >&2
-  exit 2
-fi
-IMAGE_TAG="${IMAGE_TAG:-$VERSION}"
-LABEL="${LABEL:-FDAI Console Stack ${VERSION}}"
+  if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]; then
+    echo "ERROR: --version must be canonical SemVer or 'auto' (got '$VERSION')" >&2
+    exit 2
+  fi
+  IMAGE_TAG="${IMAGE_TAG:-$VERSION}"
+  LABEL="${LABEL:-FDAI Console Stack ${VERSION}}"
 
-# Check whether this release already exists on Release Hub (supports Build Once, Promote Many).
-CAT_PREFLIGHT="$(rh_api GET "/v1/catalog" 2>/dev/null || echo '{"releases":[]}')"
-ALREADY_REGISTERED="$(printf '%s' "$CAT_PREFLIGHT" | jq -r --arg v "$VERSION" '[.releases[] | select(.id == $v)] | length')"
+  # Check whether this release already exists on Release Hub (supports Build Once, Promote Many).
+  CAT_PREFLIGHT="$(rh_api GET "/v1/catalog" 2>/dev/null || echo '{"releases":[]}')"
+  ALREADY_REGISTERED="$(printf '%s' "$CAT_PREFLIGHT" | jq -r --arg v "$VERSION" '[.releases[] | select(.id == $v)] | length')"
+else
+  IMAGE_TAG="${IMAGE_TAG:-$VERSION}"
+  LABEL="${LABEL:-FDAI Console Stack ${VERSION}}"
+fi
 
 ACR_LOGIN="$(az acr show -n "$ACR_NAME" --query loginServer -o tsv)"
 if [[ -z "$ACR_LOGIN" ]]; then
@@ -253,6 +349,59 @@ build_migrator_sql() {
 
 ensure_acr_anonymous_pull "$ACR_NAME"
 
+declare -A COMP_DIGESTS=()
+declare -A COMP_REPOS=(
+  ["console-v1"]="fdai-console-v1"
+  ["operator-service"]="fdai-operator-service"
+  ["core-control-plane"]="fdai-core-control-plane"
+  ["pg-migrator"]="fdai-pg-migrator"
+  ["lifecycle-agent"]="fdai-lifecycle-agent"
+)
+
+# Resolve the sha256 digest of ${ACR_LOGIN}/<repo>:<tag>. ARM metadata can lag
+# a fresh push (geo-replicated Premium registries), so retry, then ask the registry
+# directly with the push credentials. Prints the digest, or nothing.
+resolve_tag_digest() {
+  local repo="$1" max="${2:-6}" tag="${3:-$IMAGE_TAG}" dg="" attempt
+  for ((attempt = 1; attempt <= max; attempt++)); do
+    dg="$(az acr manifest list-metadata -r "$ACR_NAME" -n "$repo" \
+      --query "[?tags != null && contains(tags, '${tag}')].digest | [0]" -o tsv 2>/dev/null || true)"
+    [[ "$dg" =~ ^sha256:[0-9a-f]{64}$ ]] && { printf '%s' "$dg"; return 0; }
+    if [[ "$DRY_RUN" -eq 0 ]]; then
+      dg="$(docker buildx imagetools inspect "${ACR_LOGIN}/${repo}:${tag}" \
+        --format '{{.Manifest.Digest}}' 2>/dev/null || true)"
+      [[ "$dg" =~ ^sha256:[0-9a-f]{64}$ ]] && { printf '%s' "$dg"; return 0; }
+    else
+      return 0
+    fi
+    [[ "$attempt" -lt "$max" ]] || break
+    echo "[publish-console-release] digest for ${repo}:${tag} not visible yet (attempt ${attempt}/${max}); retrying..." >&2
+    sleep $((attempt * 5))
+  done
+  return 0
+}
+
+mirror_single_image() {
+  local repo="$1" dg="$2" tag="${3:-$IMAGE_TAG}"
+  [[ -n "$MIRROR_ACR" && "$MIRROR_ACR" != "$ACR_NAME" && -n "$dg" ]] || return 0
+  if [[ "$DRY_RUN" -eq 1 ]]; then
+    echo "[publish-console-release] (dry-run) Would mirror ${repo}@${dg} -> ${MIRROR_ACR}"
+    return 0
+  fi
+  if az acr manifest show-metadata --registry "$MIRROR_ACR" --name "${repo}@${dg}" -o none 2>/dev/null; then
+    echo "[publish-console-release] Mirror ${MIRROR_ACR} already contains ${repo}@${dg}; skipping import."
+    return 0
+  fi
+  az acr import -n "$MIRROR_ACR" \
+    --source "${ACR_LOGIN}/${repo}@${dg}" \
+    -t "${repo}:${tag}" \
+    --force -o none
+  echo "[publish-console-release] Mirrored ${repo}@${dg} -> ${MIRROR_ACR}"
+}
+
+WORK_TMP="$(mktemp -d /tmp/fdai-publish-work-XXXXXX)"
+trap 'rm -rf "${WORK_TMP:-}" "${mig_work:-}"' EXIT
+
 if [[ "$SKIP_BUILD" -eq 0 ]]; then
   if [[ "$ALREADY_REGISTERED" -gt 0 ]]; then
     echo "ERROR: release '${VERSION}' is already registered on Release Hub (releases are immutable). Use --skip-build to promote an existing release or choose a new SemVer." >&2
@@ -261,33 +410,44 @@ if [[ "$SKIP_BUILD" -eq 0 ]]; then
   if [[ "$TRIVY_SCAN" -eq 1 ]]; then
     command -v trivy >/dev/null 2>&1 || { echo "ERROR: --trivy-scan requires 'trivy' on PATH" >&2; exit 1; }
   fi
-  echo "[publish-console-release] Building and pushing 3-service stack to ${ACR_LOGIN} (tag=${IMAGE_TAG}, commit=${SOURCE_COMMIT:0:10}, schema=${SCHEMA_TARGET})..."
+  if [[ "$ONLY_AGENT" -eq 1 ]]; then
+    echo "[publish-console-release] Building/verifying fdai-lifecycle-agent in ${ACR_LOGIN} (commit=${SOURCE_COMMIT:0:10}, cgu=${release_codegen_units}, lto=${release_lto})..."
+  else
+    echo "[publish-console-release] Building and pushing stack to ${ACR_LOGIN} (tag=${IMAGE_TAG}, commit=${SOURCE_COMMIT:0:10}, schema=${SCHEMA_TARGET}, cgu=${release_codegen_units}, lto=${release_lto})..."
+  fi
   if [[ "$DRY_RUN" -eq 0 ]]; then
     az acr login -n "$ACR_NAME" >/dev/null
     rust_base_image="rust:1-bookworm"
     debian_base_image="debian:bookworm-slim"
     migrator_base_image="${ALPINE_PINNED_IMAGE}"
-    if az acr repository show-tags -n "$ACR_NAME" --repository docker-hub/library/rust --query "contains(@, '1-bookworm')" -o tsv 2>/dev/null | grep -qx 'true' \
-      || az acr cache show -r "$ACR_NAME" -n cache-rust -o none 2>/dev/null; then
-      rust_base_image="${ACR_LOGIN}/docker-hub/library/rust:1-bookworm"
+    if [[ "$ONLY_AGENT" -eq 0 ]]; then
+      (
+        if az acr repository show-tags -n "$ACR_NAME" --repository docker-hub/library/rust --query "contains(@, '1-bookworm')" -o tsv 2>/dev/null | grep -qx 'true' \
+          || az acr cache show -r "$ACR_NAME" -n cache-rust -o none 2>/dev/null; then
+          printf '%s' "${ACR_LOGIN}/docker-hub/library/rust:1-bookworm" > "$WORK_TMP/base-rust"
+        fi
+      ) &
+      probe_rust_pid=$!
+      (
+        if az acr repository show-tags -n "$ACR_NAME" --repository docker-hub/library/debian --query "contains(@, 'bookworm-slim')" -o tsv 2>/dev/null | grep -qx 'true' \
+          || az acr cache show -r "$ACR_NAME" -n cache-debian -o none 2>/dev/null; then
+          printf '%s' "${ACR_LOGIN}/docker-hub/library/debian:bookworm-slim" > "$WORK_TMP/base-debian"
+        fi
+      ) &
+      probe_debian_pid=$!
+      (
+        if az acr repository show-tags -n "$ACR_NAME" --repository docker-hub/library/alpine --query "contains(@, '3.23')" -o tsv 2>/dev/null | grep -qx 'true' \
+          || az acr cache show -r "$ACR_NAME" -n cache-alpine -o none 2>/dev/null; then
+          printf '%s' "${ACR_LOGIN}/docker-hub/library/alpine:3.23" > "$WORK_TMP/base-alpine"
+        fi
+      ) &
+      probe_alpine_pid=$!
+      wait "$probe_rust_pid" "$probe_debian_pid" "$probe_alpine_pid"
+      [[ -s "$WORK_TMP/base-rust" ]] && rust_base_image="$(cat "$WORK_TMP/base-rust")"
+      [[ -s "$WORK_TMP/base-debian" ]] && debian_base_image="$(cat "$WORK_TMP/base-debian")"
+      [[ -s "$WORK_TMP/base-alpine" ]] && migrator_base_image="$(cat "$WORK_TMP/base-alpine")"
     fi
-    if az acr repository show-tags -n "$ACR_NAME" --repository docker-hub/library/debian --query "contains(@, 'bookworm-slim')" -o tsv 2>/dev/null | grep -qx 'true' \
-      || az acr cache show -r "$ACR_NAME" -n cache-debian -o none 2>/dev/null; then
-      debian_base_image="${ACR_LOGIN}/docker-hub/library/debian:bookworm-slim"
-    fi
-    if az acr repository show-tags -n "$ACR_NAME" --repository docker-hub/library/alpine --query "contains(@, '3.21')" -o tsv 2>/dev/null | grep -qx 'true' \
-      || az acr cache show -r "$ACR_NAME" -n cache-alpine -o none 2>/dev/null; then
-      migrator_base_image="${ACR_LOGIN}/docker-hub/library/alpine:3.21"
-    fi
-    console_stack_bin_args="-p fdai-console-v1 --bin fdai-console-v1 -p fdai-operator-service --bin fdai-operator-service -p fdai-core-control-plane --bin fdai-core-control-plane"
-    # codegen-units=1 serialises LLVM codegen of the three large leaf crates onto ~3 cores
-    # (~9 of ~10.5 build minutes on an 8-vCPU runner). 16 units keep thin LTO while using all
-    # cores; override with FDAI_RELEASE_CODEGEN_UNITS=1 for a maximally optimised build.
-    release_codegen_units="${FDAI_RELEASE_CODEGEN_UNITS:-16}"
-    if [[ ! "$release_codegen_units" =~ ^[1-9][0-9]*$ ]]; then
-      echo "ERROR: FDAI_RELEASE_CODEGEN_UNITS must be a positive integer (got '${release_codegen_units}')" >&2
-      exit 1
-    fi
+
     # Persistent BuildKit cache mount for the Cargo target dir: reuses unchanged workspace
     # crates across runs on persistent (keep-state) builders. Set FDAI_TARGET_CACHE=0 to disable.
     target_cache="${FDAI_TARGET_CACHE:-1}"
@@ -302,271 +462,394 @@ if [[ "$SKIP_BUILD" -eq 0 ]]; then
         --secret "id=azure_federated_token,src=${SCCACHE_AZURE_FEDERATED_TOKEN_FILE}"
       )
     fi
-    common_build_args=(
-      -f "$ROOT/deploy_rs/Dockerfile.distroless"
-      --build-arg "RUST_BASE_IMAGE=${rust_base_image}"
-      --build-arg "DEBIAN_BASE_IMAGE=${debian_base_image}"
-      --build-arg "FDAI_BUILD_BIN_ARGS=${console_stack_bin_args}"
-      --build-arg "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=${release_codegen_units}"
-      --build-arg "FDAI_TARGET_CACHE=${target_cache}"
-      "${sccache_build_args[@]}"
-      --label "org.opencontainers.image.revision=${SOURCE_COMMIT}"
-      --label "org.opencontainers.image.version=${VERSION}"
-    )
     trivy_db_args=()
     # Fail closed on any fixable MEDIUM/HIGH/CRITICAL vulnerability or secret while ignoring
     # upstream OS will_not_fix/fix_deferred entries (for example Debian bookworm-slim).
     scan_image() {
-      echo "[publish-console-release] Running Trivy vulnerability scan on $1..."
+      local img="$1"
+      shift
+      echo "[publish-console-release] Running Trivy vulnerability scan on ${img}..."
       trivy image --exit-code 1 --severity MEDIUM,HIGH,CRITICAL \
         --ignore-unfixed \
         --skip-version-check \
         "${trivy_db_args[@]}" \
+        "$@" \
         --ignorefile "$ROOT/.trivyignore.yaml" \
-        "$1" || return 1
+        "$img" || return 1
       # The first scan refreshed the vulnerability DB; later images in this run reuse it.
       trivy_db_args=(--skip-db-update --skip-java-db-update)
     }
-    cache_exported=0
-    stack_tags=()
-    for pair in "console:fdai-console-v1" "operator:fdai-operator-service" "core:fdai-core-control-plane"; do
-      target="${pair%%:*}"
-      repo="${pair##*:}"
-      full_tag="${ACR_LOGIN}/${repo}:${IMAGE_TAG}"
-      stack_tags+=("$full_tag")
-      if [[ -n "$BUILDX_CACHE_REF" ]]; then
-        buildx_args=(
-          "${common_build_args[@]}"
-          --target "$target"
-          --cache-from "type=registry,ref=${BUILDX_CACHE_REF}"
-          --load
-          -t "$full_tag"
-        )
-        # All 3 services share the exact same builder stage (same FDAI_BUILD_BIN_ARGS),
-        # so exporting the remote BuildKit cache once avoids 3x redundant registry uploads.
-        if [[ "$cache_exported" -eq 0 ]]; then
-          buildx_args+=(--cache-to "type=registry,ref=${BUILDX_CACHE_REF},mode=max,image-manifest=true,oci-mediatypes=true")
-          cache_exported=1
-        fi
-        docker buildx build "${buildx_args[@]}" "$ROOT"
-      elif [[ -n "$BUILDX_CACHE_SCOPE" ]]; then
-        buildx_args=(
-          "${common_build_args[@]}"
-          --target "$target"
-          --cache-from "type=gha,scope=${BUILDX_CACHE_SCOPE}"
-          --load
-          -t "$full_tag"
-        )
-        if [[ "$cache_exported" -eq 0 ]]; then
-          buildx_args+=(--cache-to "type=gha,mode=max,scope=${BUILDX_CACHE_SCOPE}")
-          cache_exported=1
-        fi
-        docker buildx build "${buildx_args[@]}" "$ROOT"
-      else
-        docker build "${common_build_args[@]}" \
-          --target "$target" \
-          -t "$full_tag" \
-          "$ROOT"
-      fi
-    done
-    if [[ "$TRIVY_SCAN" -eq 1 ]]; then
-      # Scan the first image serially to refresh the vulnerability DB once, then scan the
-      # remaining images in parallel with --skip-db-update so Trivy never serializes DB downloads.
-      scan_image "${stack_tags[0]}"
-      scan_pids=()
-      for full_tag in "${stack_tags[@]:1}"; do
-        scan_image "$full_tag" &
-        scan_pids+=("$!")
-      done
-      scan_failed=0
-      for pid in "${scan_pids[@]}"; do
-        wait "$pid" || scan_failed=1
-      done
-      if [[ "$scan_failed" -ne 0 ]]; then
-        echo "ERROR: one or more parallel Trivy scans failed" >&2
-        exit 1
-      fi
-    fi
-    push_pids=()
-    for full_tag in "${stack_tags[@]}"; do
-      docker push "$full_tag" &
-      push_pids+=("$!")
-    done
-    push_failed=0
-    for pid in "${push_pids[@]}"; do
-      wait "$pid" || push_failed=1
-    done
-    if [[ "$push_failed" -ne 0 ]]; then
-      echo "ERROR: one or more parallel docker push calls failed" >&2
-      exit 1
+
+    early_mirror_pids=()
+    early_mirror_names=()
+    if [[ -n "$MIRROR_ACR" && "$MIRROR_ACR" != "$ACR_NAME" ]]; then
+      ensure_acr_anonymous_pull "$MIRROR_ACR"
     fi
 
-    # Build and push fdai-pg-migrator so remote updates work without a local git checkout
-    mig_work="$(mktemp -d /tmp/fdai-publish-migrator-XXXXXX)"
-    trap 'rm -rf "${mig_work:-}"' EXIT
-    build_migrator_sql > "$mig_work/migrations.sql"
-    # Ledger runner: applies each migration file at most once (public.fdai_schema_migrations).
-    # shellcheck source=lib/az-common.sh
-    source "$ROOT/scripts/deployment/azure/lib/az-common.sh"
-    fdai_ledger_migrator_script > "$mig_work/run-migrations.sh"
-    chmod 0755 "$mig_work/run-migrations.sh"
-    mig_content_hash="$({ printf 'apk-upgrade-v1\n'; cat "$mig_work/migrations.sql" "$mig_work/run-migrations.sh"; } | sha256sum | cut -c1-12)"
-    mig_cache_tag="mig-${mig_content_hash}"
-    mig_tag="${ACR_LOGIN}/fdai-pg-migrator:${IMAGE_TAG}"
-    mig_cache_full_tag="${ACR_LOGIN}/fdai-pg-migrator:${mig_cache_tag}"
-    mig_reused=0
-    mig_build_args=()
-    if az acr repository show-tags -n "$ACR_NAME" --repository fdai-pg-migrator --query "contains(@, '${mig_cache_tag}')" -o tsv 2>/dev/null | grep -qx 'true'; then
-      # A cached image can predate a newly fixable vulnerability: rescan it before reuse and
-      # rebuild without layer cache when it no longer passes.
-      # Retag registry-side with the push credentials already in use. `az acr import`
-      # needs the importImage RBAC action, which the CI publisher identity lacks.
-      if [[ "$TRIVY_SCAN" -eq 1 ]] && ! scan_image "$mig_cache_full_tag"; then
-        echo "[publish-console-release] WARN: cached fdai-pg-migrator:${mig_cache_tag} failed its Trivy scan; rebuilding." >&2
-        mig_build_args=(--no-cache)
-      elif docker buildx imagetools create -t "$mig_tag" "$mig_cache_full_tag"; then
-        echo "[publish-console-release] Reused cached fdai-pg-migrator:${mig_cache_tag} -> ${IMAGE_TAG} (migrations unchanged)."
-        mig_reused=1
-      else
-        echo "[publish-console-release] WARN: could not retag cached fdai-pg-migrator:${mig_cache_tag}; rebuilding." >&2
+    if [[ "$ONLY_AGENT" -eq 0 ]]; then
+      # Check/build/scan/push fdai-pg-migrator FIRST: it takes only seconds, refreshes the
+      # Trivy DB once upfront for all parallel scans below, and fails fast on base-image
+      # CVEs before spending minutes compiling Rust services.
+      mig_work="$(mktemp -d /tmp/fdai-publish-migrator-XXXXXX)"
+      build_migrator_sql > "$mig_work/migrations.sql"
+      # Ledger runner: applies each migration file at most once (public.fdai_schema_migrations).
+      # shellcheck source=lib/az-common.sh
+      source "$ROOT/scripts/deployment/azure/lib/az-common.sh"
+      fdai_ledger_migrator_script > "$mig_work/run-migrations.sh"
+      chmod 0755 "$mig_work/run-migrations.sh"
+      mig_content_hash="$({ printf 'alpine-3.23-apk-upgrade-v1\n'; cat "$mig_work/migrations.sql" "$mig_work/run-migrations.sh"; } | sha256sum | cut -c1-12)"
+      mig_cache_tag="mig-${mig_content_hash}"
+      mig_tag="${ACR_LOGIN}/fdai-pg-migrator:${IMAGE_TAG}"
+      mig_cache_full_tag="${ACR_LOGIN}/fdai-pg-migrator:${mig_cache_tag}"
+      mig_reused=0
+      # Always bypass local Docker layer cache on fresh migrator builds (~2-3s) so
+      # `apk upgrade --no-cache` never reuses a weeks-old runner layer when migrations change.
+      mig_build_args=(--no-cache)
+      if az acr repository show-tags -n "$ACR_NAME" --repository fdai-pg-migrator --query "contains(@, '${mig_cache_tag}')" -o tsv 2>/dev/null | grep -qx 'true'; then
+        # A cached image can predate a newly fixable vulnerability: rescan it before reuse and
+        # rebuild without layer cache when it no longer passes.
+        # Retag registry-side with the push credentials already in use. `az acr import`
+        # needs the importImage RBAC action, which the CI publisher identity lacks.
+        if [[ "$TRIVY_SCAN" -eq 1 ]] && ! scan_image "$mig_cache_full_tag"; then
+          echo "[publish-console-release] WARN: cached fdai-pg-migrator:${mig_cache_tag} failed its Trivy scan; rebuilding." >&2
+          trivy_db_args=(--skip-db-update --skip-java-db-update)
+          mig_build_args=(--no-cache)
+        elif docker buildx imagetools create -t "$mig_tag" "$mig_cache_full_tag"; then
+          echo "[publish-console-release] Reused cached fdai-pg-migrator:${mig_cache_tag} -> ${IMAGE_TAG} (migrations unchanged)."
+          mig_reused=1
+        else
+          echo "[publish-console-release] WARN: could not retag cached fdai-pg-migrator:${mig_cache_tag}; rebuilding." >&2
+        fi
       fi
-    fi
-    if [[ "$mig_reused" -eq 0 ]]; then
-      cat > "$mig_work/Dockerfile" <<MIG_DOCKER_EOF
+      if [[ "$mig_reused" -eq 0 ]]; then
+        cat > "$mig_work/Dockerfile" <<MIG_DOCKER_EOF
 FROM ${migrator_base_image}
 RUN apk upgrade --no-cache && apk add --no-cache postgresql16-client
 COPY migrations.sql /tmp/fdai-migrations.sql
 COPY run-migrations.sh /usr/local/bin/fdai-run-migrations.sh
 ENTRYPOINT ["/usr/local/bin/fdai-run-migrations.sh"]
 MIG_DOCKER_EOF
-      docker build "${mig_build_args[@]}" -f "$mig_work/Dockerfile" \
-        --label "org.opencontainers.image.revision=${SOURCE_COMMIT}" \
-        --label "org.opencontainers.image.version=${VERSION}" \
-        -t "$mig_tag" -t "$mig_cache_full_tag" "$mig_work"
-      if [[ "$TRIVY_SCAN" -eq 1 ]]; then
-        scan_image "$mig_tag"
+        docker build "${mig_build_args[@]}" -f "$mig_work/Dockerfile" \
+          --label "org.opencontainers.image.revision=${SOURCE_COMMIT}" \
+          --label "org.opencontainers.image.version=${VERSION}" \
+          -t "$mig_tag" -t "$mig_cache_full_tag" "$mig_work"
+        if [[ "$TRIVY_SCAN" -eq 1 ]]; then
+          scan_image "$mig_tag"
+        fi
+        docker push "$mig_tag"
+        docker push "$mig_cache_full_tag"
       fi
-      docker push "$mig_tag"
-      docker push "$mig_cache_full_tag"
-    fi
-    rm -rf "$mig_work"
+      rm -rf "$mig_work"
+      mig_work=""
 
-    # Build and push the Lifecycle Agent so installers deploy it by signed digest
-    # (manifest component `lifecycle-agent`) instead of guessing a mutable tag.
-    # Reuse a content-hashed ACR tag (`agent-<sha256[:12]>`) when none of the
-    # agent's Dockerfile/Rust/bootstrap inputs changed (same pattern as fdai-pg-migrator).
-    agent_tag="${ACR_LOGIN}/fdai-lifecycle-agent:${IMAGE_TAG}"
-    agent_content_hash="$(
-      (
-        cd "$ROOT"
-        printf 'cgu=%s\n' "${release_codegen_units}"
-        {
-          for p in \
-            Cargo.toml Cargo.lock deny.toml deploy_rs/Dockerfile.hubs.rust \
-            scripts/deployment/azure/deploy-console-azure.sh \
-            scripts/deployment/azure/deploy-lifecycle-hub-azure.sh \
-            scripts/deployment/azure/console-installation-licensing.sh \
-            scripts/deployment/azure/update-console-azure.sh \
-            deploy_rs/k8s-postgres-statefulset.yaml \
-            deploy_rs/k8s-core-deployment.yaml \
-            deploy_rs/k8s-operator-deployment.yaml \
-            deploy_rs/k8s-console-v1-deployment.yaml; do
-            [[ -f "$p" ]] && printf '%s\0' "$p"
-          done
-          for d in crates config lifecycle_rs scripts/deployment/azure/lib migrations; do
-            [[ -d "$d" ]] && find "$d" \( -name node_modules -o -name target \) -prune -o -type f -print0
-          done
-        } | LC_ALL=C sort -z -u | xargs -0 -r sha256sum
-      ) | sha256sum | cut -c1-12
-    )"
-    agent_cache_tag="agent-${agent_content_hash}"
-    agent_cache_full_tag="${ACR_LOGIN}/fdai-lifecycle-agent:${agent_cache_tag}"
-    agent_reused=0
-    agent_no_cache_args=()
-    if az acr repository show-tags -n "$ACR_NAME" --repository fdai-lifecycle-agent --query "contains(@, '${agent_cache_tag}')" -o tsv 2>/dev/null | grep -qx 'true'; then
-      # Same rule as fdai-pg-migrator: a cached image must pass the current scan to be reused.
-      if [[ "$TRIVY_SCAN" -eq 1 ]] && ! scan_image "$agent_cache_full_tag"; then
-        echo "[publish-console-release] WARN: cached fdai-lifecycle-agent:${agent_cache_tag} failed its Trivy scan; rebuilding." >&2
-        agent_no_cache_args=(--no-cache)
-      elif docker buildx imagetools create -t "$agent_tag" "$agent_cache_full_tag"; then
-        echo "[publish-console-release] Reused cached fdai-lifecycle-agent:${agent_cache_tag} -> ${IMAGE_TAG} (agent inputs unchanged)."
-        agent_reused=1
-      else
-        echo "[publish-console-release] WARN: could not retag cached fdai-lifecycle-agent:${agent_cache_tag}; rebuilding." >&2
+      if [[ -n "$MIRROR_ACR" && "$MIRROR_ACR" != "$ACR_NAME" ]]; then
+        (
+          dg="$(resolve_tag_digest "fdai-pg-migrator")"
+          if [[ "$dg" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            printf '%s' "$dg" > "$WORK_TMP/digest-pg-migrator"
+            mirror_single_image "fdai-pg-migrator" "$dg" "$IMAGE_TAG"
+          fi
+        ) &
+        early_mirror_pids+=("$!")
+        early_mirror_names+=("fdai-pg-migrator")
       fi
-    fi
-    if [[ "$agent_reused" -eq 0 ]]; then
-      echo "[publish-console-release] Building fdai-lifecycle-agent (Dockerfile.hubs.rust target lifecycle-agent)..."
-      agent_build_args=(
-        "${agent_no_cache_args[@]}"
-        -f "$ROOT/deploy_rs/Dockerfile.hubs.rust"
-        --target lifecycle-agent
-        --build-arg "FDAI_BUILD_SHA=${SOURCE_COMMIT}"
+
+      console_stack_bin_args="-p fdai-console-v1 --bin fdai-console-v1 -p fdai-operator-service --bin fdai-operator-service -p fdai-core-control-plane --bin fdai-core-control-plane"
+      common_build_args=(
+        -f "$ROOT/deploy_rs/Dockerfile.distroless"
+        --build-arg "RUST_BASE_IMAGE=${rust_base_image}"
+        --build-arg "DEBIAN_BASE_IMAGE=${debian_base_image}"
+        --build-arg "FDAI_BUILD_BIN_ARGS=${console_stack_bin_args}"
         --build-arg "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=${release_codegen_units}"
+        --build-arg "CARGO_PROFILE_RELEASE_LTO=${release_lto}"
+        --build-arg "FDAI_TARGET_CACHE=${target_cache}"
         "${sccache_build_args[@]}"
         --label "org.opencontainers.image.revision=${SOURCE_COMMIT}"
         --label "org.opencontainers.image.version=${VERSION}"
       )
-      if [[ -n "$BUILDX_CACHE_REF" ]]; then
-        agent_cache_ref="${BUILDX_CACHE_REF}-lifecycle-agent"
-        docker buildx build "${agent_build_args[@]}" \
-          --cache-from "type=registry,ref=${agent_cache_ref}" \
-          --cache-to "type=registry,ref=${agent_cache_ref},mode=max,image-manifest=true,oci-mediatypes=true" \
-          --load \
-          -t "$agent_tag" -t "$agent_cache_full_tag" "$ROOT"
-      elif [[ -n "$BUILDX_CACHE_SCOPE" ]]; then
-        agent_cache_scope="${BUILDX_CACHE_SCOPE}-lifecycle-agent"
-        docker buildx build "${agent_build_args[@]}" \
-          --cache-from "type=gha,scope=${agent_cache_scope}" \
-          --cache-to "type=gha,mode=max,scope=${agent_cache_scope}" \
-          --load \
-          -t "$agent_tag" -t "$agent_cache_full_tag" "$ROOT"
+      build_stack_target() {
+        local target="$1" full_tag="$2" export_cache="$3"
+        if [[ -n "$BUILDX_CACHE_REF" ]]; then
+          local buildx_args=(
+            "${common_build_args[@]}"
+            --target "$target"
+            --cache-from "type=registry,ref=${BUILDX_CACHE_REF}"
+            --load
+            -t "$full_tag"
+          )
+          if [[ "$export_cache" -eq 1 ]]; then
+            buildx_args+=(--cache-to "type=registry,ref=${BUILDX_CACHE_REF},mode=max,image-manifest=true,oci-mediatypes=true")
+          fi
+          docker buildx build "${buildx_args[@]}" "$ROOT"
+        elif [[ -n "$BUILDX_CACHE_SCOPE" ]]; then
+          local buildx_args=(
+            "${common_build_args[@]}"
+            --target "$target"
+            --cache-from "type=gha,scope=${BUILDX_CACHE_SCOPE}"
+            --load
+            -t "$full_tag"
+          )
+          if [[ "$export_cache" -eq 1 ]]; then
+            buildx_args+=(--cache-to "type=gha,mode=max,scope=${BUILDX_CACHE_SCOPE}")
+          fi
+          docker buildx build "${buildx_args[@]}" "$ROOT"
+        else
+          docker build "${common_build_args[@]}" \
+            --target "$target" \
+            -t "$full_tag" \
+            "$ROOT"
+        fi
+      }
+
+      console_tag="${ACR_LOGIN}/fdai-console-v1:${IMAGE_TAG}"
+      operator_tag="${ACR_LOGIN}/fdai-operator-service:${IMAGE_TAG}"
+      core_tag="${ACR_LOGIN}/fdai-core-control-plane:${IMAGE_TAG}"
+
+      # Build console first so the shared builder stage runs once and exports the remote
+      # BuildKit cache once; then overlap console's scan+push(+mirror) with parallel
+      # operator/core builds+scans+pushes(+mirrors).
+      build_stack_target "console" "$console_tag" 1
+
+      # When --trivy-scan is active and pg-migrator was skipped/missing db refresh, ensure
+      # the DB is warm before launching parallel scans.
+      if [[ "$TRIVY_SCAN" -eq 1 && "${#trivy_db_args[@]}" -eq 0 ]]; then
+        scan_image "$console_tag"
+        console_already_scanned=1
       else
-        docker build "${agent_build_args[@]}" \
-          -t "$agent_tag" -t "$agent_cache_full_tag" "$ROOT"
+        console_already_scanned=0
       fi
-      if [[ "$TRIVY_SCAN" -eq 1 ]]; then
-        scan_image "$agent_tag"
+
+      stack_job_pids=()
+      (
+        if [[ "$TRIVY_SCAN" -eq 1 && "$console_already_scanned" -eq 0 ]]; then
+          scan_image "$console_tag"
+        fi
+        docker push "$console_tag"
+        if [[ -n "$MIRROR_ACR" && "$MIRROR_ACR" != "$ACR_NAME" ]]; then
+          dg="$(resolve_tag_digest "fdai-console-v1")"
+          if [[ "$dg" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            printf '%s' "$dg" > "$WORK_TMP/digest-console-v1"
+            mirror_single_image "fdai-console-v1" "$dg" "$IMAGE_TAG"
+          fi
+        fi
+      ) &
+      stack_job_pids+=("$!")
+
+      for pair in "operator:fdai-operator-service:${operator_tag}" "core:fdai-core-control-plane:${core_tag}"; do
+        IFS=: read -r target repo full_tag <<<"$pair"
+        (
+          build_stack_target "$target" "$full_tag" 0
+          if [[ "$TRIVY_SCAN" -eq 1 ]]; then
+            scan_image "$full_tag"
+          fi
+          docker push "$full_tag"
+          if [[ -n "$MIRROR_ACR" && "$MIRROR_ACR" != "$ACR_NAME" ]]; then
+            comp_name="${repo#fdai-}"
+            dg="$(resolve_tag_digest "$repo")"
+            if [[ "$dg" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              printf '%s' "$dg" > "$WORK_TMP/digest-${comp_name}"
+              mirror_single_image "$repo" "$dg" "$IMAGE_TAG"
+            fi
+          fi
+        ) &
+        stack_job_pids+=("$!")
+      done
+
+      stack_failed=0
+      for pid in "${stack_job_pids[@]}"; do
+        wait "$pid" || stack_failed=1
+      done
+      if [[ "$stack_failed" -ne 0 ]]; then
+        echo "ERROR: one or more console stack build/scan/push/mirror jobs failed" >&2
+        exit 1
       fi
-      docker push "$agent_tag"
-      docker push "$agent_cache_full_tag"
+    fi
+
+    if [[ "$ONLY_STACK" -eq 0 ]]; then
+      # Build and push the Lifecycle Agent so installers deploy it by signed digest
+      # (manifest component `lifecycle-agent`) instead of guessing a mutable tag.
+      # Reuse a content-hashed ACR tag (`agent-<sha256[:12]>`) when none of the
+      # agent's Dockerfile/Rust/bootstrap inputs changed (same pattern as fdai-pg-migrator).
+      agent_content_hash="$(compute_agent_content_hash)"
+      agent_cache_tag="agent-${agent_content_hash}"
+      agent_tag_name="${IMAGE_TAG}"
+      if [[ "$ONLY_AGENT" -eq 1 ]]; then
+        agent_tag_name="$agent_cache_tag"
+      fi
+      agent_tag="${ACR_LOGIN}/fdai-lifecycle-agent:${agent_tag_name}"
+      agent_cache_full_tag="${ACR_LOGIN}/fdai-lifecycle-agent:${agent_cache_tag}"
+      agent_reused=0
+      agent_no_cache_args=()
+      if az acr repository show-tags -n "$ACR_NAME" --repository fdai-lifecycle-agent --query "contains(@, '${agent_cache_tag}')" -o tsv 2>/dev/null | grep -qx 'true'; then
+        # Same rule as fdai-pg-migrator: a cached image must pass the current scan to be reused.
+        if [[ "$TRIVY_SCAN" -eq 1 ]] && ! scan_image "$agent_cache_full_tag"; then
+          echo "[publish-console-release] WARN: cached fdai-lifecycle-agent:${agent_cache_tag} failed its Trivy scan; rebuilding." >&2
+          trivy_db_args=(--skip-db-update --skip-java-db-update)
+          agent_no_cache_args=(--no-cache)
+        elif [[ "$ONLY_AGENT" -eq 1 ]]; then
+          echo "[publish-console-release] Reused cached fdai-lifecycle-agent:${agent_cache_tag} (agent inputs unchanged)."
+          agent_reused=1
+        elif docker buildx imagetools create -t "$agent_tag" "$agent_cache_full_tag"; then
+          echo "[publish-console-release] Reused cached fdai-lifecycle-agent:${agent_cache_tag} -> ${IMAGE_TAG} (agent inputs unchanged)."
+          agent_reused=1
+        else
+          echo "[publish-console-release] WARN: could not retag cached fdai-lifecycle-agent:${agent_cache_tag}; rebuilding." >&2
+        fi
+      fi
+      if [[ "$agent_reused" -eq 0 ]]; then
+        echo "[publish-console-release] Building fdai-lifecycle-agent (Dockerfile.hubs.rust target lifecycle-agent)..."
+        agent_build_args=(
+          "${agent_no_cache_args[@]}"
+          -f "$ROOT/deploy_rs/Dockerfile.hubs.rust"
+          --target lifecycle-agent
+          --build-arg "FDAI_BUILD_SHA=${SOURCE_COMMIT}"
+          --build-arg "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=${release_codegen_units}"
+          --build-arg "CARGO_PROFILE_RELEASE_LTO=${release_lto}"
+          "${sccache_build_args[@]}"
+          --label "org.opencontainers.image.revision=${SOURCE_COMMIT}"
+          --label "org.opencontainers.image.version=${VERSION}"
+        )
+        agent_tag_flags=(-t "$agent_tag")
+        if [[ "$agent_tag" != "$agent_cache_full_tag" ]]; then
+          agent_tag_flags+=(-t "$agent_cache_full_tag")
+        fi
+        if [[ -n "$BUILDX_CACHE_REF" ]]; then
+          agent_cache_ref="${BUILDX_CACHE_REF}-lifecycle-agent"
+          docker buildx build "${agent_build_args[@]}" \
+            --cache-from "type=registry,ref=${agent_cache_ref}" \
+            --cache-to "type=registry,ref=${agent_cache_ref},mode=max,image-manifest=true,oci-mediatypes=true" \
+            --load \
+            "${agent_tag_flags[@]}" "$ROOT"
+        elif [[ -n "$BUILDX_CACHE_SCOPE" ]]; then
+          agent_cache_scope="${BUILDX_CACHE_SCOPE}-lifecycle-agent"
+          docker buildx build "${agent_build_args[@]}" \
+            --cache-from "type=gha,scope=${agent_cache_scope}" \
+            --cache-to "type=gha,mode=max,scope=${agent_cache_scope}" \
+            --load \
+            "${agent_tag_flags[@]}" "$ROOT"
+        else
+          docker build "${agent_build_args[@]}" \
+            "${agent_tag_flags[@]}" "$ROOT"
+        fi
+        if [[ "$TRIVY_SCAN" -eq 1 ]]; then
+          scan_image "$agent_tag"
+        fi
+        docker push "$agent_tag"
+        if [[ "$agent_tag" != "$agent_cache_full_tag" ]]; then
+          docker push "$agent_cache_full_tag"
+        fi
+      fi
+      if [[ -n "$MIRROR_ACR" && "$MIRROR_ACR" != "$ACR_NAME" ]]; then
+        (
+          dg="$(resolve_tag_digest "fdai-lifecycle-agent" 6 "$agent_tag_name")"
+          if [[ "$dg" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            printf '%s' "$dg" > "$WORK_TMP/digest-lifecycle-agent"
+            mirror_single_image "fdai-lifecycle-agent" "$dg" "$agent_tag_name"
+          fi
+        ) &
+        early_mirror_pids+=("$!")
+        early_mirror_names+=("fdai-lifecycle-agent")
+      fi
+    fi
+
+    early_mirror_failed=0
+    for idx in "${!early_mirror_pids[@]}"; do
+      if ! wait "${early_mirror_pids[$idx]}"; then
+        echo "ERROR: failed to mirror ${early_mirror_names[$idx]} -> ${MIRROR_ACR}" >&2
+        early_mirror_failed=1
+      fi
+    done
+    if [[ "$early_mirror_failed" -ne 0 ]]; then
+      exit 1
     fi
   fi
 fi
 
-# Resolve the sha256 digest of ${ACR_LOGIN}/<repo>:${IMAGE_TAG}. ARM metadata can lag
-# a fresh push (geo-replicated Premium registries), so retry, then ask the registry
-# directly with the push credentials. Prints the digest, or nothing.
-resolve_tag_digest() {
-  local repo="$1" max="${2:-6}" dg="" attempt
-  for ((attempt = 1; attempt <= max; attempt++)); do
-    dg="$(az acr manifest list-metadata -r "$ACR_NAME" -n "$repo" \
-      --query "[?tags != null && contains(tags, '${IMAGE_TAG}')].digest | [0]" -o tsv 2>/dev/null || true)"
-    [[ "$dg" =~ ^sha256:[0-9a-f]{64}$ ]] && { printf '%s' "$dg"; return 0; }
-    if [[ "$DRY_RUN" -eq 0 ]]; then
-      dg="$(docker buildx imagetools inspect "${ACR_LOGIN}/${repo}:${IMAGE_TAG}" \
-        --format '{{.Manifest.Digest}}' 2>/dev/null || true)"
-      [[ "$dg" =~ ^sha256:[0-9a-f]{64}$ ]] && { printf '%s' "$dg"; return 0; }
-    else
-      return 0
+# Resolve digests in parallel (or validate explicitly provided --component-digest entries).
+RESOLVE_COMPS=(core-control-plane operator-service console-v1 pg-migrator lifecycle-agent)
+if [[ "$ONLY_STACK" -eq 1 ]]; then
+  RESOLVE_COMPS=(core-control-plane operator-service console-v1 pg-migrator)
+elif [[ "$ONLY_AGENT" -eq 1 ]]; then
+  RESOLVE_COMPS=(lifecycle-agent)
+fi
+
+if [[ "${#COMPONENT_DIGEST_ARGS[@]}" -gt 0 ]]; then
+  if [[ "$ALREADY_REGISTERED" -gt 0 ]]; then
+    echo "ERROR: release '${VERSION}' is already registered on Release Hub (releases are immutable). Use --skip-build without --component-digest to promote an existing release or choose a new SemVer." >&2
+    exit 1
+  fi
+  for entry in "${COMPONENT_DIGEST_ARGS[@]}"; do
+    comp="${entry%%=*}"
+    dg="${entry#*=}"
+    if [[ "$entry" != *=* || -z "${COMP_REPOS[$comp]:-}" ]]; then
+      echo "ERROR: invalid --component-digest '${entry}' (expected <component>=sha256:<64 hex>)" >&2
+      exit 2
     fi
-    [[ "$attempt" -lt "$max" ]] || break
-    echo "[publish-console-release] digest for ${repo}:${IMAGE_TAG} not visible yet (attempt ${attempt}/${max}); retrying..." >&2
-    sleep $((attempt * 5))
+    if [[ ! "$dg" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+      echo "ERROR: invalid digest for '${comp}': '${dg}'" >&2
+      exit 2
+    fi
+    COMP_DIGESTS["$comp"]="$dg"
   done
-  return 0
-}
-
-declare -A COMP_DIGESTS=()
-declare -A COMP_REPOS=(
-  ["console-v1"]="fdai-console-v1"
-  ["operator-service"]="fdai-operator-service"
-  ["core-control-plane"]="fdai-core-control-plane"
-  ["pg-migrator"]="fdai-pg-migrator"
-  ["lifecycle-agent"]="fdai-lifecycle-agent"
-)
-
-if [[ "$SKIP_BUILD" -eq 1 && "$ALREADY_REGISTERED" -gt 0 ]]; then
+  for req in core-control-plane operator-service console-v1 pg-migrator lifecycle-agent; do
+    if [[ -z "${COMP_DIGESTS[$req]:-}" ]]; then
+      echo "ERROR: --component-digest missing required component '${req}'" >&2
+      exit 2
+    fi
+  done
+  if [[ "$DRY_RUN" -eq 0 ]]; then
+    verify_pids=()
+    verify_names=()
+    for comp in "${RESOLVE_COMPS[@]}"; do
+      repo="${COMP_REPOS[$comp]}"
+      dg="${COMP_DIGESTS[$comp]}"
+      (
+        az acr manifest show-metadata --registry "$ACR_NAME" --name "${repo}@${dg}" -o none 2>/dev/null
+      ) &
+      verify_pids+=("$!")
+      verify_names+=("${repo}@${dg}")
+    done
+    verify_failed=0
+    for idx in "${!verify_pids[@]}"; do
+      if ! wait "${verify_pids[$idx]}"; then
+        echo "ERROR: ${verify_names[$idx]} is not present in source ACR '${ACR_NAME}'" >&2
+        verify_failed=1
+      fi
+    done
+    if [[ "$verify_failed" -ne 0 ]]; then
+      exit 1
+    fi
+    # Attach canonical SemVer tags in the source ACR so installers and operators referencing
+    # :<version> alongside @sha256:... find the exact verified digests.
+    if [[ -n "$IMAGE_TAG" ]] && command -v docker >/dev/null 2>&1; then
+      az acr login -n "$ACR_NAME" >/dev/null
+      retag_pids=()
+      retag_names=()
+      for comp in "${RESOLVE_COMPS[@]}"; do
+        repo="${COMP_REPOS[$comp]}"
+        dg="${COMP_DIGESTS[$comp]}"
+        (
+          docker buildx imagetools create -t "${ACR_LOGIN}/${repo}:${IMAGE_TAG}" "${ACR_LOGIN}/${repo}@${dg}" >/dev/null
+        ) &
+        retag_pids+=("$!")
+        retag_names+=("${repo}:${IMAGE_TAG}")
+      done
+      retag_failed=0
+      for idx in "${!retag_pids[@]}"; do
+        if ! wait "${retag_pids[$idx]}"; then
+          echo "ERROR: failed to attach canonical tag ${retag_names[$idx]} in ACR '${ACR_NAME}'" >&2
+          retag_failed=1
+        fi
+      done
+      if [[ "$retag_failed" -ne 0 ]]; then
+        exit 1
+      fi
+    fi
+  fi
+  for comp in "${RESOLVE_COMPS[@]}"; do
+    echo "[publish-console-release] Verified ${comp} -> ${ACR_LOGIN}/${COMP_REPOS[$comp]}@${COMP_DIGESTS[$comp]}"
+  done
+elif [[ "$SKIP_BUILD" -eq 1 && "$ALREADY_REGISTERED" -gt 0 ]]; then
   echo "[publish-console-release] Release ${VERSION} already registered (--skip-build); reusing existing signed digests for promotion..."
   EXISTING_MANIFEST="$(printf '%s' "$CAT_PREFLIGHT" | jq -r --arg v "$VERSION" '.releases[] | select(.id == $v) | .manifest')"
   for comp in core-control-plane operator-service console-v1 pg-migrator lifecycle-agent; do
@@ -576,66 +859,65 @@ if [[ "$SKIP_BUILD" -eq 1 && "$ALREADY_REGISTERED" -gt 0 ]]; then
     fi
   done
 else
-  for comp in core-control-plane operator-service console-v1; do
-    repo="${COMP_REPOS[$comp]}"
-    dg="$(resolve_tag_digest "$repo")"
-    if [[ ! "$dg" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-      if [[ "$DRY_RUN" -eq 1 ]]; then
-        dg="sha256:0000000000000000000000000000000000000000000000000000000000000000"
-      else
-        echo "ERROR: failed to resolve immutable sha256 digest for ${ACR_LOGIN}/${repo}:${IMAGE_TAG} (got '${dg}')" >&2
-        exit 1
-      fi
+  resolve_pids=()
+  for comp in "${RESOLVE_COMPS[@]}"; do
+    if [[ -s "$WORK_TMP/digest-${comp}" ]]; then
+      continue
     fi
-    COMP_DIGESTS["$comp"]="$dg"
-    echo "[publish-console-release] Resolved ${comp} -> ${ACR_LOGIN}/${repo}@${dg}"
+    repo="${COMP_REPOS[$comp]}"
+    tag_for_comp="$IMAGE_TAG"
+    if [[ "$comp" == "lifecycle-agent" && "$ONLY_AGENT" -eq 1 ]]; then
+      tag_for_comp="agent-$(compute_agent_content_hash)"
+    fi
+    max_attempts=6
+    if [[ "$comp" == "pg-migrator" && "$SKIP_BUILD" -eq 1 ]]; then
+      max_attempts=1
+    fi
+    (
+      dg="$(resolve_tag_digest "$repo" "$max_attempts" "$tag_for_comp")"
+      [[ -n "$dg" ]] && printf '%s' "$dg" > "$WORK_TMP/digest-${comp}"
+    ) &
+    resolve_pids+=("$!")
   done
-  # The migrator is only guaranteed to exist when this run built or retagged it.
-  mig_dg="$(resolve_tag_digest "fdai-pg-migrator" "$([[ "$SKIP_BUILD" -eq 0 ]] && echo 6 || echo 1)")"
-  if [[ "$mig_dg" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-    COMP_DIGESTS["pg-migrator"]="$mig_dg"
-    echo "[publish-console-release] Resolved pg-migrator -> ${ACR_LOGIN}/fdai-pg-migrator@${mig_dg}"
-  elif [[ "$DRY_RUN" -eq 1 ]]; then
-    COMP_DIGESTS["pg-migrator"]="sha256:0000000000000000000000000000000000000000000000000000000000000000"
-  elif [[ "$SKIP_BUILD" -eq 0 ]]; then
-    echo "ERROR: failed to resolve immutable sha256 digest for ${ACR_LOGIN}/fdai-pg-migrator:${IMAGE_TAG} (got '${mig_dg}')" >&2
-    exit 1
-  fi
-  agent_dg="$(az acr manifest list-metadata -r "$ACR_NAME" -n "fdai-lifecycle-agent" \
-    --query "[?tags != null && contains(tags, '${IMAGE_TAG}')].digest | [0]" -o tsv 2>/dev/null || true)"
-  if [[ "$agent_dg" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-    COMP_DIGESTS["lifecycle-agent"]="$agent_dg"
-    echo "[publish-console-release] Resolved lifecycle-agent -> ${ACR_LOGIN}/fdai-lifecycle-agent@${agent_dg}"
-  elif [[ "$DRY_RUN" -eq 1 ]]; then
-    COMP_DIGESTS["lifecycle-agent"]="sha256:0000000000000000000000000000000000000000000000000000000000000000"
-  elif [[ "$SKIP_BUILD" -eq 0 ]]; then
-    echo "ERROR: failed to resolve immutable sha256 digest for ${ACR_LOGIN}/fdai-lifecycle-agent:${IMAGE_TAG} (got '${agent_dg}')" >&2
-    exit 1
-  fi
+  for pid in "${resolve_pids[@]}"; do
+    wait "$pid" || true
+  done
+  for comp in "${RESOLVE_COMPS[@]}"; do
+    repo="${COMP_REPOS[$comp]}"
+    dg=""
+    [[ -f "$WORK_TMP/digest-${comp}" ]] && dg="$(cat "$WORK_TMP/digest-${comp}")"
+    if [[ "$dg" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+      COMP_DIGESTS["$comp"]="$dg"
+      echo "[publish-console-release] Resolved ${comp} -> ${ACR_LOGIN}/${repo}@${dg}"
+    elif [[ "$DRY_RUN" -eq 1 ]]; then
+      COMP_DIGESTS["$comp"]="sha256:0000000000000000000000000000000000000000000000000000000000000000"
+    elif [[ "$SKIP_BUILD" -eq 0 || ( "$comp" != "pg-migrator" && "$comp" != "lifecycle-agent" ) ]]; then
+      echo "ERROR: failed to resolve immutable sha256 digest for ${ACR_LOGIN}/${repo}:${IMAGE_TAG} (got '${dg}')" >&2
+      exit 1
+    fi
+  done
 fi
 
 if [[ -n "$MIRROR_ACR" && "$MIRROR_ACR" != "$ACR_NAME" ]]; then
-  ensure_acr_anonymous_pull "$MIRROR_ACR"
-  echo "[publish-console-release] Mirroring digest-pinned images in parallel into target ACR '${MIRROR_ACR}'..."
+  if [[ "$SKIP_BUILD" -eq 1 ]]; then
+    ensure_acr_anonymous_pull "$MIRROR_ACR"
+  fi
+  echo "[publish-console-release] Ensuring digest-pinned images are mirrored into target ACR '${MIRROR_ACR}'..."
   mirror_pids=()
   mirror_names=()
-  for comp in core-control-plane operator-service console-v1 pg-migrator lifecycle-agent; do
+  for comp in "${RESOLVE_COMPS[@]}"; do
     repo="${COMP_REPOS[$comp]}"
     dg="${COMP_DIGESTS[$comp]:-}"
     if [[ -z "$dg" ]]; then continue; fi
-    if [[ "$DRY_RUN" -eq 0 ]]; then
-      (
-        az acr import -n "$MIRROR_ACR" \
-          --source "${ACR_LOGIN}/${repo}@${dg}" \
-          -t "${repo}:${IMAGE_TAG}" \
-          --force -o none
-        echo "[publish-console-release] Mirrored ${repo}@${dg} -> ${MIRROR_ACR}"
-      ) &
-      mirror_pids+=("$!")
-      mirror_names+=("${repo}@${dg}")
-    else
-      echo "[publish-console-release] (dry-run) Would mirror ${repo}@${dg} -> ${MIRROR_ACR}"
+    if [[ "$DRY_RUN" -eq 0 && "$SKIP_BUILD" -eq 0 && -s "$WORK_TMP/digest-${comp}" && "$BUILD_ONLY" -eq 1 ]]; then
+      # Already mirrored in parallel inside build-only mode.
+      continue
     fi
+    (
+      mirror_single_image "$repo" "$dg" "$IMAGE_TAG"
+    ) &
+    mirror_pids+=("$!")
+    mirror_names+=("${repo}@${dg}")
   done
   mirror_failed=0
   for idx in "${!mirror_pids[@]}"; do
@@ -647,6 +929,19 @@ if [[ -n "$MIRROR_ACR" && "$MIRROR_ACR" != "$ACR_NAME" ]]; then
   if [[ "$mirror_failed" -ne 0 ]]; then
     exit 1
   fi
+fi
+
+if [[ "$BUILD_ONLY" -eq 1 ]]; then
+  if [[ -n "$DIGEST_OUTPUT_FILE" ]]; then
+    : > "$DIGEST_OUTPUT_FILE"
+    for comp in "${RESOLVE_COMPS[@]}"; do
+      printf '%s=%s\n' "$comp" "${COMP_DIGESTS[$comp]}" >> "$DIGEST_OUTPUT_FILE"
+    done
+  fi
+  for comp in "${RESOLVE_COMPS[@]}"; do
+    printf '%s=%s\n' "$comp" "${COMP_DIGESTS[$comp]}"
+  done
+  exit 0
 fi
 
 MANIFEST_JSON="$(jq -cn \

@@ -66,7 +66,9 @@ COPY tools_rs/fdai-xtask/Cargo.toml tools_rs/fdai-xtask/Cargo.toml
 COPY console_rs/Cargo.toml console_rs/Cargo.toml
 # Pre-compile all external crates into a BuildKit-cacheable layer (invalidated only when
 # Cargo.toml / Cargo.lock changes) so ephemeral CI VMs reuse compiled crates.io deps.
-RUN set -eu; \
+RUN --mount=type=cache,id=fdai-cargo-registry,target=/usr/local/cargo/registry \
+    --mount=type=cache,id=fdai-cargo-git,target=/usr/local/cargo/git \
+    set -eu; \
     for manifest in */Cargo.toml */*/Cargo.toml */*/*/Cargo.toml; do \
       [ -f "$manifest" ] || continue; \
       dir="$(dirname "$manifest")"; \
@@ -95,7 +97,6 @@ RUN set -eu; \
       -p fdai-system-knowledge-service --bin fdai-system-knowledge-service \
       -p fdai-console-v1 --bin fdai-console-v1; \
     rm -rf \
-      /usr/local/cargo/registry/cache \
       target/x86_64-unknown-linux-musl/release/.fingerprint/fdai-* \
       target/x86_64-unknown-linux-musl/release/deps/libfdai_* \
       target/x86_64-unknown-linux-musl/release/deps/fdai_* \
@@ -142,7 +143,9 @@ ARG SCCACHE_AZURE_BLOB_CONTAINER="sccache"
 ARG SCCACHE_AZURE_KEY_PREFIX="docker-distroless-musl"
 ARG AZURE_TENANT_ID=""
 ARG AZURE_CLIENT_ID=""
-RUN --mount=type=cache,id=fdai-distroless-target,target=/cargo-target,sharing=locked \
+RUN --mount=type=cache,id=fdai-cargo-registry,target=/usr/local/cargo/registry \
+    --mount=type=cache,id=fdai-cargo-git,target=/usr/local/cargo/git \
+    --mount=type=cache,id=fdai-distroless-target,target=/cargo-target,sharing=locked \
     --mount=type=secret,id=azure_federated_token,target=/run/secrets/azure_federated_token,required=false \
     set -eu; \
     target_dir=/src/target; \

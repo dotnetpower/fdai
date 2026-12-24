@@ -125,7 +125,11 @@ if [[ "$url" == *"/v1/catalog/export" ]]; then
   exit 0
 fi
 if [[ "$url" == *"/v1/catalog" ]]; then
-  echo '{"revision":1,"releases":[]}'
+  if [[ -n "${MOCK_CATALOG_ALREADY_REGISTERED:-}" ]]; then
+    printf '{"revision":1,"releases":[{"id":"%s"}]}\n' "$MOCK_CATALOG_ALREADY_REGISTERED"
+  else
+    echo '{"revision":1,"releases":[]}'
+  fi
   exit 0
 fi
 if [[ "$url" == *"/v1/releases/"*"/publish" && -n "${MOCK_PUBLISH_VERSION:-}" ]]; then
@@ -1137,4 +1141,147 @@ for cached in "fdai-pg-migrator mig" "fdai-lifecycle-agent agent"; do
     || { echo "FAIL: a rejected cached ${repo} image must be rebuilt without layer cache" >&2; exit 1; }
 done
 
-echo "[test] PASS: all 41 synthetic update-console-azure and publish-console-release checks passed."
+# --- Test 42: split CI modes (--print-agent-hash, --only-stack, --only-agent, --skip-build --component-digest) ---
+echo "[test] 42. publish-console-release.sh split modes enforce fail-fast migrator, digest verification, and idempotent mirroring"
+cat > "$MOCK_BIN/az_split" <<'MOCK_AZ_SPLIT'
+#!/usr/bin/env bash
+set -euo pipefail
+echo "AZ: $*" >> "$MOCK_LOG"
+case "$*" in
+  "acr manifest show-metadata "*"--registry mirroracr"*)
+    if [[ "${MOCK_MIRROR_HAS_DIGEST:-0}" == "1" ]]; then exit 0; else exit 1; fi
+    ;;
+  "acr manifest show-metadata "*"--registry pubfdai"*)
+    if [[ "${MOCK_SRC_MISSING_DIGEST:-0}" == "1" ]]; then exit 1; else exit 0; fi
+    ;;
+  "acr show -n "*" --query loginServer"*) echo "pubfdai.azurecr.io" ;;
+  "acr show -n "*" --query {sku:sku.name"*) echo '{"sku":"Standard","anon":true}' ;;
+  "acr repository show-tags "*"--repository fdai-pg-migrator"*) echo "${MOCK_MIG_CACHED:-false}" ;;
+  "acr repository show-tags "*"--repository fdai-lifecycle-agent"*)
+    [[ "${MOCK_AGENT_CACHE_HIT:-0}" == "1" ]] && echo "true" || echo "false"
+    ;;
+  "acr manifest list-metadata "*) echo "${MOCK_PUBLISH_DIGEST:-$DG_CORE}" ;;
+  "acr import "*) exit 0 ;;
+  *) exit 0 ;;
+esac
+MOCK_AZ_SPLIT
+chmod +x "$MOCK_BIN/az_split"
+SPLIT_BIN="$TMPDIR_TEST/split_bin"
+mkdir -p "$SPLIT_BIN"
+ln -sf "$MOCK_BIN/az_split" "$SPLIT_BIN/az"
+for tool in docker trivy curl; do ln -sf "$MOCK_BIN/$tool" "$SPLIT_BIN/$tool"; done
+
+hash_off="$(FDAI_RELEASE_LTO=off bash "$SCRIPTS_DIR/publish-console-release.sh" --print-agent-hash)"
+hash_thin="$(FDAI_RELEASE_LTO=thin bash "$SCRIPTS_DIR/publish-console-release.sh" --print-agent-hash)"
+[[ "$hash_off" =~ ^[0-9a-f]{12}$ && "$hash_thin" =~ ^[0-9a-f]{12}$ && "$hash_off" != "$hash_thin" ]] \
+  || { echo "FAIL: agent content hash must be 12-hex and change with FDAI_RELEASE_LTO (off=$hash_off thin=$hash_thin)" >&2; exit 1; }
+
+# --only-stack builds/scans migrator BEFORE console stack and writes 4 digests without calling Release Hub API
+: > "$MOCK_LOG"
+stack_dg_file="$TMPDIR_TEST/stack.digests"
+PATH="$SPLIT_BIN:$PATH" MOCK_PUBLISH_DIGEST="$DG_CORE" \
+  bash "$SCRIPTS_DIR/publish-console-release.sh" \
+    --only-stack --acr pubfdai --mirror-acr mirroracr --image-tag ci-aaaaaaaaaa \
+    --source-commit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
+    --trivy-scan --buildx-cache-ref pubfdai.azurecr.io/buildcache:release-console-stack \
+    --digest-output-file "$stack_dg_file" >/dev/null
+mig_scan_line="$(line_of "^TRIVY: image .*fdai-pg-migrator:ci-aaaaaaaaaa")"
+con_build_line="$(line_of "^DOCKER: buildx build .*--target console ")"
+[[ -n "$mig_scan_line" && -n "$con_build_line" && "$mig_scan_line" -lt "$con_build_line" ]] \
+  || { echo "FAIL: fdai-pg-migrator scan must run before console build (mig=$mig_scan_line con=$con_build_line)" >&2; exit 1; }
+for comp in core-control-plane operator-service console-v1 pg-migrator; do
+  grep -qx "${comp}=${DG_CORE}" "$stack_dg_file" || { echo "FAIL: missing ${comp} in stack digest output" >&2; exit 1; }
+done
+! grep -q "fdai-lifecycle-agent" "$MOCK_LOG" || { echo "FAIL: --only-stack must not build lifecycle-agent" >&2; exit 1; }
+
+# --only-agent writes lifecycle-agent digest and reuses cache when present + clean
+: > "$MOCK_LOG"
+agent_dg_file="$TMPDIR_TEST/agent.digests"
+PATH="$SPLIT_BIN:$PATH" MOCK_AGENT_CACHE_HIT=1 MOCK_PUBLISH_DIGEST="$DG_OP" \
+  bash "$SCRIPTS_DIR/publish-console-release.sh" \
+    --only-agent --acr pubfdai --mirror-acr mirroracr \
+    --source-commit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
+    --trivy-scan --buildx-cache-ref pubfdai.azurecr.io/buildcache:release-console-stack \
+    --digest-output-file "$agent_dg_file" >/dev/null
+grep -qx "lifecycle-agent=${DG_OP}" "$agent_dg_file" || { echo "FAIL: missing lifecycle-agent digest" >&2; exit 1; }
+! grep -q '^DOCKER: buildx build ' "$MOCK_LOG" || { echo "FAIL: --only-agent cache hit must not rebuild" >&2; exit 1; }
+grep -q "^TRIVY: image .*fdai-lifecycle-agent:agent-${hash_off}" "$MOCK_LOG" \
+  || { echo "FAIL: --only-agent cache hit must rescan with Trivy" >&2; exit 1; }
+
+# --skip-build --component-digest skips redundant acr import when mirror already holds digests,
+# attaches canonical SemVer tags in source ACR, fails when source lacks digest, and rejects already-registered versions.
+: > "$MOCK_LOG"
+PATH="$SPLIT_BIN:$PATH" MOCK_MIRROR_HAS_DIGEST=1 MOCK_PUBLISH_VERSION="1.20.0" \
+  bash "$SCRIPTS_DIR/publish-console-release.sh" \
+    --release-hub-url https://hub.msfdai.com --acr pubfdai --mirror-acr mirroracr \
+    --version 1.20.0 --source-commit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
+    --skip-build \
+    --component-digest "core-control-plane=${DG_CORE}" \
+    --component-digest "operator-service=${DG_OP}" \
+    --component-digest "console-v1=${DG_WEB}" \
+    --component-digest "pg-migrator=${DG_MIG}" \
+    --component-digest "lifecycle-agent=${DG_OLD}" >/dev/null
+! grep -q '^AZ: acr import ' "$MOCK_LOG" || { echo "FAIL: must skip acr import when mirror already contains digest" >&2; exit 1; }
+for repo_pair in "fdai-core-control-plane:${DG_CORE}" "fdai-operator-service:${DG_OP}" "fdai-console-v1:${DG_WEB}" "fdai-pg-migrator:${DG_MIG}" "fdai-lifecycle-agent:${DG_OLD}"; do
+  r="${repo_pair%%:*}"
+  d="${repo_pair#*:}"
+  grep -q "^DOCKER: buildx imagetools create -t pubfdai\.azurecr\.io/${r}:1\.20\.0 pubfdai\.azurecr\.io/${r}@${d}$" "$MOCK_LOG" \
+    || { echo "FAIL: missing canonical SemVer retag for ${r}:1.20.0" >&2; exit 1; }
+done
+if PATH="$SPLIT_BIN:$PATH" MOCK_SRC_MISSING_DIGEST=1 MOCK_PUBLISH_VERSION="1.21.0" \
+  bash "$SCRIPTS_DIR/publish-console-release.sh" \
+    --release-hub-url https://hub.msfdai.com --acr pubfdai \
+    --version 1.21.0 --source-commit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
+    --skip-build \
+    --component-digest "core-control-plane=${DG_CORE}" \
+    --component-digest "operator-service=${DG_OP}" \
+    --component-digest "console-v1=${DG_WEB}" \
+    --component-digest "pg-migrator=${DG_MIG}" \
+    --component-digest "lifecycle-agent=${DG_OLD}" >/dev/null 2>&1; then
+  echo "FAIL: --component-digest missing from source ACR must fail closed" >&2
+  exit 1
+fi
+if PATH="$SPLIT_BIN:$PATH" MOCK_CATALOG_ALREADY_REGISTERED="1.3.0" MOCK_PUBLISH_VERSION="1.3.0" \
+  bash "$SCRIPTS_DIR/publish-console-release.sh" \
+    --release-hub-url https://hub.msfdai.com --acr pubfdai \
+    --version 1.3.0 --source-commit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
+    --skip-build \
+    --component-digest "core-control-plane=${DG_CORE}" \
+    --component-digest "operator-service=${DG_OP}" \
+    --component-digest "console-v1=${DG_WEB}" \
+    --component-digest "pg-migrator=${DG_MIG}" \
+    --component-digest "lifecycle-agent=${DG_OLD}" >/dev/null 2>&1; then
+  echo "FAIL: --component-digest against an already-registered release must fail closed" >&2
+  exit 1
+fi
+
+# --- Test 43: FDAI_RELEASE_LTO defaults to off, honors thin override, and rejects invalid values ---
+echo "[test] 43. publish-console-release.sh passes CARGO_PROFILE_RELEASE_LTO=off by default and validates overrides"
+: > "$MOCK_LOG"
+MOCK_PUBLISH_DIGEST="$DG_CORE" MOCK_PUBLISH_VERSION="1.22.0" \
+  bash "$SCRIPTS_DIR/publish-console-release.sh" \
+    --release-hub-url https://hub.msfdai.com --acr pubfdai \
+    --version 1.22.0 --source-commit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
+    --buildx-cache-ref pubfdai.azurecr.io/buildcache:release-console-stack >/dev/null
+grep -q -- 'CARGO_PROFILE_RELEASE_LTO=off .*--target console ' "$MOCK_LOG" || { echo "FAIL: console build missing CARGO_PROFILE_RELEASE_LTO=off" >&2; exit 1; }
+grep -q -- '--target lifecycle-agent .*CARGO_PROFILE_RELEASE_LTO=off' "$MOCK_LOG" || { echo "FAIL: lifecycle-agent build missing CARGO_PROFILE_RELEASE_LTO=off" >&2; exit 1; }
+grep -qE '^DOCKER: build --no-cache .*fdai-pg-migrator:1\.22\.0' "$MOCK_LOG" || { echo "FAIL: fresh fdai-pg-migrator build must pass --no-cache so apk upgrade never uses a stale runner layer" >&2; exit 1; }
+: > "$MOCK_LOG"
+FDAI_RELEASE_LTO=thin MOCK_PUBLISH_DIGEST="$DG_CORE" MOCK_PUBLISH_VERSION="1.23.0" \
+  bash "$SCRIPTS_DIR/publish-console-release.sh" \
+    --release-hub-url https://hub.msfdai.com --acr pubfdai \
+    --version 1.23.0 --source-commit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
+    --buildx-cache-ref pubfdai.azurecr.io/buildcache:release-console-stack >/dev/null
+grep -q -- 'CARGO_PROFILE_RELEASE_LTO=thin .*--target console ' "$MOCK_LOG" || { echo "FAIL: console build did not honor FDAI_RELEASE_LTO=thin" >&2; exit 1; }
+if FDAI_RELEASE_LTO=bogus bash "$SCRIPTS_DIR/publish-console-release.sh" --print-agent-hash >/dev/null 2>&1; then
+  echo "FAIL: invalid FDAI_RELEASE_LTO must fail closed" >&2
+  exit 1
+fi
+
+grep -q 'RUN apk upgrade --no-cache && apk add --no-cache postgresql16-client' "$SCRIPTS_DIR/publish-console-release.sh" \
+  || { echo "FAIL: fdai-pg-migrator Dockerfile must run apk upgrade --no-cache before installing postgresql16-client" >&2; exit 1; }
+grep -q '^ALPINE_PINNED_IMAGE="alpine:3\.23@sha256:' "$SCRIPTS_DIR/publish-console-release.sh" \
+  || { echo "FAIL: fdai-pg-migrator must pin supported Alpine 3.23 instead of EOL 3.21" >&2; exit 1; }
+! grep -q 'alpine:3\.21' "$SCRIPTS_DIR/publish-console-release.sh" \
+  || { echo "FAIL: publish-console-release.sh must not reference EOL alpine:3.21" >&2; exit 1; }
+echo "[test] PASS: all 43 synthetic update-console-azure and publish-console-release checks passed."
