@@ -1650,7 +1650,7 @@ pub async fn fetch_live_subscription_shield_projection(db: &DbHandle) -> Value {
          WHERE object_type = 'Resource' \
          ORDER BY updated_at DESC LIMIT 2500";
     let link_sql = "SELECT from_id, to_id, link_type FROM ontology_link LIMIT 6000";
-    let saved_scope_sql = "SELECT value::text FROM state_kv WHERE key = 'settings:onboarding:azure-scope:v1' LIMIT 1";
+    let saved_scope_sql = crate::db::EFFECTIVE_AZURE_SCOPE_SELECT;
 
     let (res_q, link_q, saved_scope_q) = tokio::join!(
         db.query_single_readonly(res_sql),

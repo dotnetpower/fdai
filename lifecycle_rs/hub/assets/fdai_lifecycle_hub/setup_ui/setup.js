@@ -1020,9 +1020,10 @@
       }
     }
   };
+  let pendingFreshLaunchReset = initialQuery.get("fresh") === "1";
   const resolveActiveRegion = () => {
     const phase = status?.phase || "";
-    const hasActiveDeployment = phase === "working" || phase === "review" || phase === "ready";
+    const hasActiveDeployment = phase === "working" || phase === "review";
     if (hasActiveDeployment) {
       const reviewRegion = status?.review?.target?.region;
       if (reviewRegion) return reviewRegion;
@@ -1031,7 +1032,7 @@
     }
     const selVal = ($("region")?.value || "").trim().toLowerCase();
     if (regionManuallyEdited && selVal) return selVal;
-    if (qRegion) return qRegion;
+    if (qRegion && phase !== "ready") return qRegion;
     return status?.review?.target?.region || status?.telemetry?.region || status?.guided_profile?.region || selVal || "koreacentral";
   };
   const updateThemeToggleUi = () => {
@@ -3736,7 +3737,7 @@
   function controls() {
     const available = connected && !pending && !authenticating;
     const active = status?.phase === "working" || status?.phase === "review";
-    const fresh = available && !active && !status?.request_id;
+    const fresh = available && !active && (!status?.request_id || status?.phase === "ready");
     const recovery = ["failed", "blocked", "interrupted", "unverified"].includes(status?.phase);
     const abortable = ["working", "review", "unverified", "failed", "blocked"].includes(status?.phase);
     const hasAccounts = Array.isArray(status?.accounts) && status.accounts.length > 0;
@@ -3804,7 +3805,8 @@
     $("resume").disabled = !available || active || status?.phase === "ready" || orphan.stillRunning;
     if ($("apply-recovery-continue")) $("apply-recovery-continue").disabled = !available || active || status?.phase === "ready" || orphan.stillRunning;
     $("inspect").disabled = !available || active;
-    if ($("reset")) $("reset").disabled = !available || active || status?.phase === "ready" || orphan.stillRunning;
+    if ($("reset")) $("reset").disabled = !available || active || orphan.stillRunning;
+    if ($("ready-new-install")) $("ready-new-install").disabled = !available || active || orphan.stillRunning;
     if ($("kill-orphan")) $("kill-orphan").disabled = !available || !orphan.canKill;
     if ($("kill-orphan-confirm-submit")) {
       $("kill-orphan-confirm-submit").disabled = !available || !orphan.canKill ||
@@ -6087,10 +6089,10 @@
         ...commonNetworkPayload,
       };
       if (regionVal) hubPayload.region = regionVal;
-      if (rgManuallyEdited && rgInputVal && rgInputVal !== autoDefaultRg) {
-        hubPayload.resource_group = rgInputVal;
-      } else if (rgResetToAuto || (!rgManuallyEdited && status?.guided_profile?.resource_group_mode === "custom")) {
+      if (rgResetToAuto || (status?.guided_profile?.resource_group_mode === "custom" && (!rgInputVal || rgInputVal === autoDefaultRg))) {
         hubPayload.resource_group = "";
+      } else if (rgManuallyEdited && rgInputVal && rgInputVal !== autoDefaultRg) {
+        hubPayload.resource_group = rgInputVal;
       }
       const appName = $("hub-app-name")?.value?.trim() || "";
       const hubImg = $("hub-image")?.value?.trim() || "";
@@ -6098,10 +6100,15 @@
       const hubCid = $("hub-entra-client-id")?.value?.trim() || "";
       const hubOids = $("hub-entra-operator-ids")?.value?.trim() || "";
       if (appName) hubPayload.hub_app_name = appName;
+      else if (status?.guided_profile?.install_target === "lifecycle-hub") hubPayload.hub_app_name = "";
       if (hubImg) hubPayload.hub_image = hubImg;
+      else if (status?.guided_profile?.hub_image) hubPayload.hub_image = "";
       if (hubTid) hubPayload.hub_entra_tenant_id = hubTid;
+      else if (status?.guided_profile?.hub_entra?.tenant_id) hubPayload.hub_entra_tenant_id = "";
       if (hubCid) hubPayload.hub_entra_client_id = hubCid;
+      else if (status?.guided_profile?.hub_entra?.client_id) hubPayload.hub_entra_client_id = "";
       if (hubOids) hubPayload.hub_entra_operator_ids = hubOids;
+      else if (status?.guided_profile?.hub_entra?.operator_ids) hubPayload.hub_entra_operator_ids = "";
       return action("install", hubPayload);
     }
     const namingCfg = readNamingConfigFromUi();
@@ -6149,19 +6156,24 @@
       console_owner_id: consoleOwnerId || "",
       resource_tags: tagsInputVal,
     };
+    if (status?.guided_profile?.install_target === "lifecycle-hub") {
+      payload.install_target = "console";
+    }
     if (relChoice.version) payload.release_version = relChoice.version;
     if (relChoice.channel) payload.release_channel = relChoice.channel;
     if (regionVal) payload.region = regionVal;
     if (namingTouched || namingCfg.mode === "custom" || Object.keys(namingCfg.overrides).length > 0 || Object.keys(namingCfg.templates).length > 0) {
       payload.naming = namingCfg;
     }
-    if (rgManuallyEdited && rgInputVal && rgInputVal !== autoDefaultRg) {
-      payload.resource_group = rgInputVal;
-    } else if (rgResetToAuto || (!rgManuallyEdited && status?.guided_profile?.resource_group_mode === "custom")) {
+    if (rgResetToAuto || (status?.guided_profile?.resource_group_mode === "custom" && (!rgInputVal || rgInputVal === autoDefaultRg))) {
       payload.resource_group = "";
+    } else if (rgManuallyEdited && rgInputVal && rgInputVal !== autoDefaultRg) {
+      payload.resource_group = rgInputVal;
     }
     if (loadedStencilProfileJson) {
       payload.stencil_profile_json = loadedStencilProfileJson;
+    } else if (status?.guided_profile?.stencil_profile_loaded && (status?.phase === "ready" || editionManuallyEdited)) {
+      payload.stencil_profile_json = "";
     }
     if (dbMode === "self-hosted") {
       payload.database_placement = runtimePlatform === "container-apps" ? "postgres-aca" : "postgres-aks";
@@ -6178,7 +6190,10 @@
     el.addEventListener("change", () => {
       installTargetManuallyEdited = true;
       rgManuallyEdited = false;
-      rgResetToAuto = false;
+      rgResetToAuto = Boolean(
+        status?.guided_profile?.resource_group_mode === "custom" &&
+        getSelectedInstallTarget() !== status?.guided_profile?.install_target
+      );
       syncInstallTargetUi();
       renderTelemetryAndArch();
       controls();
@@ -6232,8 +6247,45 @@
       copyWithFeedback("copy-console-url", safeConsole(status?.console_url), "copiedConsoleUrl", isHub ? "copyLifecycleHubUrl" : "copyConsoleUrl");
     });
   }
-  function resetClientFormState({ clearAllowedCidrs = false } = {}) {
+  function clearPerEnvironmentTargetInputs({ clearAllowedCidrs = true } = {}) {
     if (clearAllowedCidrs) {
+      preservedConsoleAllowedCidrs = "";
+      if ($("console-allowed-cidrs")) $("console-allowed-cidrs").value = "";
+    }
+    for (const id of [
+      "resource-group", "vnet-name", "vnet-cidr", "private-dns-rg",
+      "console-entra-app-id", "console-owner-id",
+      "hub-app-name", "hub-image", "hub-entra-tenant-id", "hub-entra-client-id", "hub-entra-operator-ids",
+      "hub-bind-tenant-id", "hub-bind-client-id", "hub-bind-operator-ids",
+      "naming-org", "naming-system-short", "naming-env", "naming-workload",
+      "naming-mgmt", "naming-zone", "naming-prefix", "naming-postfix",
+    ]) {
+      if ($(id)) $(id).value = "";
+    }
+    loadedStencilProfileJson = null;
+    if ($("stencil-profile-file")) $("stencil-profile-file").value = "";
+    if ($("stencil-file-status")) $("stencil-file-status").textContent = "";
+    if ($("naming-system")) $("naming-system").value = "fdai";
+    if ($("naming-delimiter")) $("naming-delimiter").value = "-";
+    const rCaf = qs('input[name="naming-mode"][value="caf"]');
+    if (rCaf) rCaf.checked = true;
+    namingPresetState = "caf";
+    qsa("input[data-tpl]").forEach(el => { el.value = ""; });
+    qsa("input[data-tc]").forEach(el => {
+      const k = el.getAttribute("data-tc");
+      if (k && DEFAULT_TYPE_CODES[k]) el.value = DEFAULT_TYPE_CODES[k];
+    });
+    for (const k of Object.keys(namingOverrides)) delete namingOverrides[k];
+    const pubNet = qs('input[name="network-access-mode"][value="public"]');
+    if (pubNet) pubNet.checked = true;
+    if ($("private-dns-mode")) $("private-dns-mode").value = "auto";
+  }
+  function resetClientFormState({ clearAllowedCidrs = false, clearTargetInputs = false } = {}) {
+    if (clearTargetInputs) {
+      clearPerEnvironmentTargetInputs({ clearAllowedCidrs });
+      const consoleTarget = qs('input[name="install-target"][value="console"]');
+      if (consoleTarget) consoleTarget.checked = true;
+    } else if (clearAllowedCidrs) {
       preservedConsoleAllowedCidrs = "";
       if ($("console-allowed-cidrs")) $("console-allowed-cidrs").value = "";
     } else {
@@ -6269,9 +6321,10 @@
   }
   if ($("ready-new-install")) {
     $("ready-new-install").addEventListener("click", () => {
-      resetClientFormState({ clearAllowedCidrs: true });
-      pendingBackTarget = 2;
-      action("reset");
+      const hasAccounts = Array.isArray(status?.accounts) && status.accounts.length > 0;
+      resetClientFormState({ clearAllowedCidrs: true, clearTargetInputs: true });
+      pendingBackTarget = hasAccounts ? 2 : 1;
+      action("reset", { clear_target: true });
     });
   }
   if ($("copy-console-ip-allowlist-cli")) {
@@ -6425,6 +6478,11 @@
     const useManagedIdentity = Boolean($("managed-identity")?.checked);
     const managedIdentityId = ($("managed-identity-id")?.value || "").trim();
     const payload = {};
+    const resetIfReady = () => {
+      if (status?.phase === "ready" || status?.deployment_ready === true) {
+        resetClientFormState({ clearAllowedCidrs: true, clearTargetInputs: true });
+      }
+    };
     if (useManagedIdentity) {
       payload.use_managed_identity = true;
       if (managedIdentityId) {
@@ -6433,6 +6491,7 @@
         if (!isUuid && !isArm) return notice("invalidManagedIdentityId");
         payload.managed_identity_id = managedIdentityId;
       }
+      resetIfReady();
       action("login", payload);
       return;
     }
@@ -6441,6 +6500,7 @@
       payload.tenant_id = tenant;
     }
     if (useDeviceCode) payload.use_device_code = true;
+    resetIfReady();
     action("login", payload);
   });
   if ($("resource-tags")) {
@@ -6575,7 +6635,14 @@
     if ($(name)) $(name).addEventListener("click", () => {
       if (name === "reset") {
         if (!confirmDestructiveReset()) return;
-        resetClientFormState({ clearAllowedCidrs: false });
+        const wasReady = status?.phase === "ready" || status?.deployment_ready === true;
+        const hasAccounts = Array.isArray(status?.accounts) && status.accounts.length > 0;
+        resetClientFormState({ clearAllowedCidrs: wasReady, clearTargetInputs: wasReady });
+        if (wasReady) {
+          pendingBackTarget = hasAccounts ? 2 : 1;
+          action("reset", { clear_target: true });
+          return;
+        }
       }
       action(name);
     });
@@ -6617,6 +6684,45 @@
       } finally { token = null; authenticating = false; controls(); }
     }
     if (!destroyed) await loadStatus();
+    if (!destroyed && pendingFreshLaunchReset) {
+      pendingFreshLaunchReset = false;
+      if (!embedded) {
+        try {
+          const urlParams = new URLSearchParams(location.search);
+          if (urlParams.has("fresh")) {
+            urlParams.delete("fresh");
+            const nextQs = urlParams.toString();
+            history.replaceState(null, "", location.pathname + (nextQs ? `?${nextQs}` : ""));
+          }
+        } catch { /* ignore */ }
+      }
+      const canFreshReset = status?.phase === "ready" || status?.deployment_ready === true || isDryRunSuccess(status);
+      if (connected && canFreshReset) {
+        const hasAccounts = Array.isArray(status.accounts) && status.accounts.length > 0;
+        resetClientFormState({ clearAllowedCidrs: true, clearTargetInputs: true });
+        const nextTarget = qTarget === "lifecycle-hub" ? "lifecycle-hub" : "console";
+        const targetInput = qs(`input[name="install-target"][value="${escapeAttrValue(nextTarget)}"]`);
+        if (targetInput) targetInput.checked = true;
+        installTargetManuallyEdited = Boolean(qTarget);
+        if (qRuntime === "aks" || qRuntime === "container-apps") {
+          applyRuntimePlatform(qRuntime);
+          runtimeManuallyEdited = true;
+        }
+        if (qDb === "managed" || qDb === "self-hosted") {
+          applyDatabaseMode(qDb);
+          dbManuallyEdited = true;
+        } else if (qRuntime === "aks" || qRuntime === "container-apps") {
+          applyDatabaseMode(defaultDbModeForRuntime(qRuntime));
+        }
+        if (qEdition && $("edition-select") && Array.from($("edition-select").options).some(opt => opt.value === qEdition)) {
+          $("edition-select").value = qEdition;
+          editionManuallyEdited = true;
+        }
+        syncInstallTargetUi();
+        pendingBackTarget = hasAccounts ? 2 : 1;
+        await action("reset", { clear_target: true });
+      }
+    }
   }
   if (!embedded) {
     window.addEventListener("hashchange", () => {

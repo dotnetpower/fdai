@@ -119,6 +119,15 @@ impl DbHealthAtomic {
     }
 }
 
+/// The saved Azure scope as Core applies it: with `autoInclude`, the subscriptions Core found by
+/// itself (`observed_subscriptions.rs`) are appended. Editing in Settings reads the raw record.
+pub(crate) const EFFECTIVE_AZURE_SCOPE_SELECT: &str = "SELECT (CASE \
+     WHEN s.value->>'autoInclude' = 'true' AND s.value->>'disconnected' IS DISTINCT FROM 'true' \
+     THEN jsonb_set(s.value, '{scopes}', COALESCE(s.value->'scopes', '[]'::jsonb) || COALESCE(a.value->'scopes', '[]'::jsonb)) \
+     ELSE s.value END)::text, to_char(s.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+     FROM state_kv s LEFT JOIN state_kv a ON a.key = 'runtime:azure-scope:automatic:v1' \
+     WHERE s.key = 'settings:onboarding:azure-scope:v1' LIMIT 1";
+
 #[derive(Clone)]
 pub struct DbHandle {
     cfg: Option<PgConnectionConfig>,

@@ -12,6 +12,7 @@ export interface SetupWizardLaunchOptions {
   channel?: string;
   release?: string;
   lang?: HubLocale;
+  fresh?: boolean;
 }
 
 interface MountedSetupWizard {
@@ -68,6 +69,7 @@ export function buildSetupWizardSearch(opts?: SetupWizardLaunchOptions): string 
   if (opts.lang) qs.set("lang", opts.lang);
   if (opts.channel) qs.set("channel", opts.channel);
   if (opts.release) qs.set("release", opts.release);
+  if (opts.fresh) qs.set("fresh", "1");
   const str = qs.toString();
   return str ? `?${str}` : "";
 }
@@ -354,7 +356,8 @@ export function SetupWizardModal({
     wizardRef.current?.setTheme(theme);
   }, [open, theme]);
 
-  const standaloneHref = buildSetupWizardHref({ ...launchOptions, lang: locale });
+  const { fresh: _discardFresh, ...standaloneLaunchOptions } = launchOptions;
+  const standaloneHref = buildSetupWizardHref({ ...standaloneLaunchOptions, lang: locale });
   const phaseLabel = phaseBadgeLabel(wizardPhase, locale, dryRunVerified);
   const pillPhase = dryRunVerified ? "ready" : wizardPhase;
 

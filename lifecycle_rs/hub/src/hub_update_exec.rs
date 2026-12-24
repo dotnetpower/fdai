@@ -11,6 +11,10 @@ pub const EMBEDDED_UPDATE_SCRIPT: &str =
 pub const EMBEDDED_AZ_COMMON_LIB: &str =
     include_str!("../../../scripts/deployment/azure/lib/az-common.sh");
 
+/// Creates reader identities and read-only access for Core; sourced as `lib/observer-access.sh`.
+pub const EMBEDDED_OBSERVER_ACCESS_LIB: &str =
+    include_str!("../../../scripts/deployment/azure/lib/observer-access.sh");
+
 fn validate_script_file(path: &Path) -> Result<PathBuf, &'static str> {
     let meta = fs::symlink_metadata(path).map_err(|_| "update_script_not_found")?;
     if meta.file_type().is_symlink() || !meta.is_file() {
@@ -69,22 +73,27 @@ fn materialize_update_script_bytes(content: &[u8]) -> Result<ResolvedUpdateScrip
         dir_opts
             .create(&lib_dir)
             .map_err(|_| "update_script_materialize_failed")?;
-        let mut lib_opts = fs::OpenOptions::new();
-        lib_opts.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt as _;
-            lib_opts.mode(0o600);
+        for (name, body) in [
+            ("az-common.sh", EMBEDDED_AZ_COMMON_LIB),
+            ("observer-access.sh", EMBEDDED_OBSERVER_ACCESS_LIB),
+        ] {
+            let mut lib_opts = fs::OpenOptions::new();
+            lib_opts.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt as _;
+                lib_opts.mode(0o600);
+            }
+            let mut lib_file = lib_opts
+                .open(lib_dir.join(name))
+                .map_err(|_| "update_script_materialize_failed")?;
+            lib_file
+                .write_all(body.as_bytes())
+                .map_err(|_| "update_script_materialize_failed")?;
+            lib_file
+                .sync_all()
+                .map_err(|_| "update_script_materialize_failed")?;
         }
-        let mut lib_file = lib_opts
-            .open(lib_dir.join("az-common.sh"))
-            .map_err(|_| "update_script_materialize_failed")?;
-        lib_file
-            .write_all(EMBEDDED_AZ_COMMON_LIB.as_bytes())
-            .map_err(|_| "update_script_materialize_failed")?;
-        lib_file
-            .sync_all()
-            .map_err(|_| "update_script_materialize_failed")?;
         validate_script_file(&script_path)
     })();
     match write_res {
@@ -254,6 +263,9 @@ mod tests {
         let lib = resolved.path().parent().expect("dir").join("lib/az-common.sh");
         assert_eq!(fs::read_to_string(&lib).ok().as_deref(), Some(EMBEDDED_AZ_COMMON_LIB));
         assert!(EMBEDDED_UPDATE_SCRIPT.contains("lib/az-common.sh"));
+        let access = resolved.path().parent().expect("dir").join("lib/observer-access.sh");
+        assert_eq!(fs::read_to_string(&access).ok().as_deref(), Some(EMBEDDED_OBSERVER_ACCESS_LIB));
+        assert!(EMBEDDED_UPDATE_SCRIPT.contains("/observer-access.sh"));
         let status = std::process::Command::new("bash")
             .arg("-n")
             .arg(resolved.path())

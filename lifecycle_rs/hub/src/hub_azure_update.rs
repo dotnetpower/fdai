@@ -681,7 +681,7 @@ pub fn apply_update_output_line(job: &mut AzureDirectUpdateJob, stream: &str, ra
             .strip_prefix("[update-console-azure] ")
             .unwrap_or(trimmed)
             .to_string();
-    } else if trimmed.contains("Rolling out ") {
+    } else if trimmed.contains("Rolling out ") || trimmed.contains("Updating observer access") {
         job.stage = String::from("rollout");
         job.stage_index = job.stage_index.max(6);
         job.message = trimmed
@@ -737,6 +737,14 @@ pub fn apply_update_output_line(job: &mut AzureDirectUpdateJob, stream: &str, ra
             let v = val.trim();
             if !v.is_empty() && job.auth_warnings.len() < 16 {
                 job.auth_warnings.push(format!("Ingress IP Rules: {v}"));
+            }
+        }
+    } else if let Some(rest) = trimmed.strip_prefix("Observer Access") {
+        // Shown before a live run is confirmed: it creates identities and widens read-only access.
+        if let Some((_, val)) = rest.split_once(':') {
+            let v = val.trim();
+            if v.starts_with("UPDATE REQUIRED") && job.auth_warnings.len() < 16 {
+                job.auth_warnings.push(format!("Observer Access: {v}"));
             }
         }
     } else if let Some(rest) = trimmed.strip_prefix("Delivery Mode") {

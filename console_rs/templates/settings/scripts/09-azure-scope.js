@@ -61,6 +61,11 @@
     "azureScope.subs.colRole": ["역할", "Role"],
     "azureScope.subs.colState": ["상태", "Status"],
     "azureScope.subs.list": ["구독 목록", "Subscriptions"],
+    "azureScope.auto.label": ["모든 구독을 자동으로 관제", "Observe all subscriptions automatically"],
+    "azureScope.auto.hint": [
+      "새로 만든 구독을 포함해 FDAI가 읽을 수 있는 구독을 모두 관제합니다. 선택한 구독은 다음 단계에서 리소스 그룹으로 좁힐 수 있습니다.",
+      "Observes every subscription FDAI can read, including ones created later. You can narrow the selected subscriptions to resource groups in the next step.",
+    ],
     "azureScope.scope.title": ["구독별 범위 지정", "Scope per subscription"],
     "azureScope.scope.allWhole": ["모두 구독 전체로", "Set all to whole subscription"],
     "azureScope.scope.hint": [
@@ -114,7 +119,8 @@
   }
 
   const state = {
-    saved: { status: "loading", scopes: [] },
+    saved: { status: "loading", scopes: [], autoInclude: false },
+    autoInclude: false,
     subs: { status: "idle", items: [], reason: "" },
     rg: new Map(),
     draft: new Map(),
@@ -215,12 +221,13 @@
     return sub ? sub.displayName : t("구독", "Subscription");
   }
 
-  function summaryText(scopes) {
+  function summaryText(scopes, autoInclude) {
     const whole = scopes.filter((s) => s.mode === MODE_ALL).length;
     const groups = scopes.reduce((sum, s) => sum + s.resourceGroups.length, 0);
     const parts = [t(`구독 ${scopes.length}개`, `${scopes.length} ${scopes.length === 1 ? "subscription" : "subscriptions"}`)];
     if (whole > 0) parts.push(t(`구독 전체 ${whole}개`, `${whole} whole`));
     if (groups > 0) parts.push(t(`리소스 그룹 ${groups}개`, `${groups} ${groups === 1 ? "resource group" : "resource groups"}`));
+    if (autoInclude) parts.push(staticText("azureScope.auto.label"));
     return parts.join(" · ");
   }
 
@@ -329,10 +336,10 @@
     const result = await fetchJson(API);
     const data = result.data;
     if (!result.ok || !data) {
-      state.saved = { status: "unavailable", scopes: [] };
+      state.saved = { status: "unavailable", scopes: [], autoInclude: false };
     } else {
       const status = data.measurement_status === "measured" ? "ready" : String(data.measurement_status || "unavailable");
-      state.saved = { status, scopes: sanitizeScopes(data.scopes) };
+      state.saved = { status, scopes: sanitizeScopes(data.scopes), autoInclude: data.auto_include === true };
     }
     renderCard();
     if (state.subs.status === "idle") {
@@ -370,7 +377,7 @@
     if (summary) {
       summary.hidden = status === "loading";
       summary.textContent = connected
-        ? summaryText(scopes)
+        ? summaryText(scopes, state.saved.autoInclude)
         : status === "ready"
           ? t("연결된 Azure 범위가 없습니다.", "No Azure scope is connected.")
           : t("저장된 Azure 범위를 확인하지 못했습니다.", "The saved Azure scope could not be read.");
@@ -452,7 +459,8 @@
     });
     const data = result.data;
     if (result.ok && data && data.persisted === true && data.connected === false) {
-      state.saved = { status: "ready", scopes: [] };
+      state.saved = { status: "ready", scopes: [], autoInclude: false };
+      state.autoInclude = false;
       state.draft = new Map();
       state.detailsOpen = false;
       state.disconnect = {
@@ -566,6 +574,7 @@
           selectable: s.selectable === true,
           role: typeof s.role === "string" && s.role ? s.role : null,
           roleLevel: typeof s.roleLevel === "string" ? s.roleLevel : null,
+          roleScope: typeof s.roleScope === "string" ? s.roleScope : null,
           roleStatus: s.roleStatus === "measured" ? "measured" : "not-measured",
           unavailableReason: typeof s.unavailableReason === "string" ? s.unavailableReason : null,
         }));
@@ -610,6 +619,8 @@
     const list = byId("slAzScopeSubList");
     if (!list) return;
     clear(list);
+    const auto = byId("slAzScopeAuto");
+    if (auto) auto.checked = state.autoInclude;
     setCount(byId("slAzScopeSubCount"), t(`${state.draft.size}개 선택됨`, `${state.draft.size} selected`));
     const { status, items, reason } = state.subs;
     if (status === "idle" || status === "loading") {
@@ -644,13 +655,18 @@
     rows.forEach((sub) => list.appendChild(subscriptionRow(sub)));
   }
 
+  function needsPermission(sub) {
+    return !sub.orphan && !sub.selectable && sub.unavailableReason === "no_role_assignment";
+  }
+
   function unavailableText(sub) {
     const lead = t("선택할 수 없음", "Not selectable") + ": ";
+    if (needsPermission(sub)) {
+      return t("FDAI가 이 구독을 읽을 수 없습니다. 이 구독에 Reader 역할을 부여하면 선택할 수 있습니다.", "FDAI cannot read this subscription. Grant it the Reader role on this subscription to select it.");
+    }
     switch (sub.unavailableReason) {
       case "insufficient_role":
         return lead + t(`역할(${sub.role || "None"})이 관찰 권한 요건을 충족하지 않습니다.`, `role (${sub.role || "None"}) does not satisfy observation access requirements.`);
-      case "no_role_assignment":
-        return lead + t("이 구독에 할당된 역할이 없습니다. 최소 Reader 이상 역할이 필요합니다.", "no role is assigned on this subscription. At least Reader is required.");
       case "subscription_not_enabled":
         return lead + t("구독 상태가 사용 가능이 아닙니다", "the subscription is not enabled") + " (" + sub.state + ")";
       default:
@@ -682,6 +698,14 @@
       title.appendChild(el("span", { class: "az-scope-reason", text: t("찾을 수 없음: 현재 조회되는 구독 목록에 없습니다.", "Not found in the current subscription list.") }));
     } else if (!sub.selectable) {
       title.appendChild(el("span", { class: "az-scope-reason", "data-az-reason": sub.unavailableReason || "unavailable", text: unavailableText(sub) }));
+    } else if (sub.roleScope === "resource-group") {
+      title.appendChild(
+        el("span", {
+          class: "az-scope-reason",
+          "data-az-reason": "resource_group_role_only",
+          text: t("리소스 그룹 한정: 이 역할은 일부 리소스 그룹에만 부여되어 있어 해당 그룹만 관찰할 수 있습니다.", "Resource group only: this role is granted on some resource groups, so FDAI can observe only those groups."),
+        })
+      );
     } else if (sub.readOnlyObservation || sub.roleLevel === "reader") {
       title.appendChild(
         el("span", {
@@ -694,7 +718,7 @@
     const stateBadge = el("span", { class: "az-scope-cell-state" }, [
       el("span", { class: "cs-badge " + (sub.selectable ? "tone-live" : "tone-neutral") }, [
         el("span", { class: "cs-dot" }),
-        el("span", { text: sub.orphan ? t("찾을 수 없음", "Not found") : sub.selectable ? t("사용 가능", "Enabled") : t("사용 불가", "Unavailable") }),
+        el("span", { text: sub.orphan ? t("찾을 수 없음", "Not found") : sub.selectable ? t("사용 가능", "Enabled") : needsPermission(sub) ? t("권한 필요", "Permission needed") : t("사용 불가", "Unavailable") }),
       ]),
     ]);
     const row = el("label", { class: "az-scope-sub-row" + (selected ? " is-selected" : "") + (locked ? " is-disabled" : "") }, [
@@ -988,7 +1012,7 @@
     const total = byId("slAzScopeReviewTotal");
     if (total) {
       total.textContent =
-        scopes.length > 0 ? summaryText(scopes) : t("선택된 구독 없음", "No subscriptions selected");
+        scopes.length > 0 ? summaryText(scopes, state.autoInclude) : t("선택된 구독 없음", "No subscriptions selected");
     }
     const box = byId("slAzScopeResult");
     const text = byId("slAzScopeResultText");
@@ -1018,13 +1042,13 @@
     const result = await fetchJson(API, {
       method: "PUT",
       headers: { "Content-Type": "application/json", "Idempotency-Key": `az-scope-${Date.now()}-${Math.random().toString(36).slice(2, 10)}` },
-      body: JSON.stringify({ scopes }),
+      body: JSON.stringify({ scopes, autoInclude: state.autoInclude }),
     });
     state.saving = false;
     const data = result.data;
     if (result.ok && data && data.persisted === true) {
-      state.saved = { status: "ready", scopes: sanitizeScopes(data.scopes) };
-      state.result = { tone: "ok", done: true, text: () => t("Azure 범위를 저장했습니다.", "Azure scope saved.") + " " + summaryText(state.saved.scopes) };
+      state.saved = { status: "ready", scopes: sanitizeScopes(data.scopes), autoInclude: data.auto_include === true };
+      state.result = { tone: "ok", done: true, text: () => t("Azure 범위를 저장했습니다.", "Azure scope saved.") + " " + summaryText(state.saved.scopes, state.saved.autoInclude) };
       renderCard();
     } else if (result.ok && data && data.validated === true) {
       state.result = { tone: "warn", done: true, text: () => t("선택은 검증되었지만 저장되지 않았습니다. 이 환경에서는 설정 쓰기가 비활성화되어 있습니다.", "The selection is valid but was not saved. Settings writes are disabled in this environment.") };
@@ -1141,6 +1165,7 @@
     const modal = byId("slAzScopeModal");
     if (!modal) return;
     state.lastFocus = document.activeElement;
+    state.autoInclude = state.saved.autoInclude === true;
     state.draft = new Map(state.saved.scopes.map((s) => [s.subscriptionId, { mode: s.mode, groups: new Set(s.resourceGroups), query: "" }]));
     state.step = 1;
     state.validationVisited = false;
@@ -1211,6 +1236,9 @@
     byId("slAzScopeAllBtn")?.addEventListener("click", () => {
       Array.from(state.draft.keys()).forEach((subId) => setMode(subId, MODE_ALL));
       announce(t("모든 구독을 구독 전체로 설정했습니다.", "All subscriptions set to whole subscription."));
+    });
+    byId("slAzScopeAuto")?.addEventListener("change", (event) => {
+      state.autoInclude = event.target.checked;
     });
     byId("slAzScopeSubSearch")?.addEventListener("input", (event) => {
       state.subQuery = event.target.value;

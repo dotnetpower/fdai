@@ -373,6 +373,14 @@ fn ingest_update_log_tracks_auth_preflight_repair_and_boundary_verification() {
     assert_eq!(job.auth_warnings.len(), 1);
     assert!(job.auth_warnings[0].contains("1.2.3.4/32"));
 
+    // The review step must show pending identity and role changes; a current state is not a warning.
+    apply_update_output_line(&mut job, "stdout", "  Observer Access  : current");
+    assert_eq!(job.auth_warnings.len(), 1);
+    apply_update_output_line(&mut job, "stdout", "  Observer Access  : UPDATE REQUIRED (create 20 identities)");
+    assert_eq!(job.auth_warnings[1], "Observer Access: UPDATE REQUIRED (create 20 identities)");
+    apply_update_output_line(&mut job, "stdout", "[update-console-azure] Updating observer access...");
+    assert_eq!(job.stage, "rollout");
+
     apply_update_output_line(&mut job, "stdout", "[update-console-azure] Repairing Easy Auth / Entra ID login configuration for 'ca-web' (app=app-1)...");
     assert_eq!(job.stage, "auth_repair");
     assert_eq!(job.stage_index, 6);

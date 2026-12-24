@@ -18,6 +18,7 @@ use fdai_http_runtime::serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
 const MAX_ROLE_LOOKUPS_PER_CALL: usize = 64;
+const MAX_ROLE_DEFINITIONS_PER_REACH: usize = 24;
 
 #[derive(Debug, Default, Deserialize)]
 pub(super) struct ScopeResourceGroupsQuery {
@@ -115,6 +116,87 @@ pub(super) fn normalize_arm_subscription_for_proxy(row: &Value) -> Option<Value>
     }))
 }
 
+/// Subscriptions the installer saw but could not grant Core access to
+/// (`FDAI_PENDING_SUBSCRIPTIONS_B64`, base64url JSON `[{id, name}]`). One that Core can read by now
+/// is dropped, so the console shows "permission needed" only while it is true.
+fn pending_subscriptions(raw: Option<&str>, readable: &[Value]) -> Vec<Value> {
+    let Some(rows) = raw
+        .and_then(|r| decode_base64url_no_pad(r.trim()))
+        .and_then(|b| fdai_http_runtime::serde_json::from_slice::<Vec<Value>>(&b).ok())
+    else {
+        return Vec::new();
+    };
+    rows.iter()
+        .filter_map(|row| {
+            let id = normalize_guid(row.get("id")?.as_str()?)?;
+            if readable.iter().any(|s| s.get("subscriptionId").and_then(Value::as_str) == Some(&id)) {
+                return None;
+            }
+            normalize_arm_subscription_for_proxy(
+                &json!({"subscriptionId": id, "displayName": row.get("name"), "state": "Enabled"}),
+            )
+        })
+        .take(crate::observed_subscriptions::MAX_OBSERVED)
+        .collect()
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+struct RoleDefinitionIds {
+    /// Assigned on the subscription or inherited from above it.
+    subscription: Vec<String>,
+    resource_group: Vec<String>,
+}
+
+/// ARM also lists assignments below the subscription. A role on a single resource says nothing
+/// about access to the subscription, so it is dropped here.
+fn role_definition_ids_by_reach(rows: &[Value]) -> RoleDefinitionIds {
+    let mut out = RoleDefinitionIds::default();
+    for row in rows {
+        let text = |path| row.pointer(path).and_then(Value::as_str).map(str::trim);
+        let Some(def_id) = text("/properties/roleDefinitionId").filter(|s| s.starts_with('/'))
+        else {
+            continue;
+        };
+        let scope = text("/properties/scope").unwrap_or_default();
+        let segments: Vec<&str> = scope.split('/').filter(|part| !part.is_empty()).collect();
+        let below = segments
+            .first()
+            .is_some_and(|root| root.eq_ignore_ascii_case("subscriptions"))
+            && segments.len() > 2;
+        let target = if !below {
+            &mut out.subscription
+        } else if segments.len() == 4 && segments[2].eq_ignore_ascii_case("resourceGroups") {
+            &mut out.resource_group
+        } else {
+            continue;
+        };
+        if !target.iter().any(|seen| seen.eq_ignore_ascii_case(def_id)) {
+            target.push(def_id.to_string());
+        }
+    }
+    out
+}
+
+/// Role names for `def_ids`, and whether every one of them could be read.
+async fn read_role_names(arm_base: &str, token: &str, def_ids: &[String]) -> (Vec<String>, bool) {
+    let mut names = Vec::new();
+    for def_id in def_ids.iter().take(MAX_ROLE_DEFINITIONS_PER_REACH) {
+        let def_url = format!("{arm_base}{def_id}?api-version=2022-04-01");
+        if let Ok(def_val) = send_arm_json(Method::GET, &def_url, token, None).await {
+            if let Some(name) = def_val
+                .pointer("/properties/roleName")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                names.push(name.to_string());
+            }
+        }
+    }
+    let complete = names.len() == def_ids.len();
+    (names, complete)
+}
+
 async fn lookup_role_names_for_subscription(
     arm_base: &str,
     token: &str,
@@ -142,39 +224,26 @@ async fn lookup_role_names_for_subscription(
             });
         }
     };
-    let mut def_ids: Vec<String> = Vec::new();
-    for row in &assign_res.rows {
-        if let Some(def_id) = row
-            .get("properties")
-            .and_then(|p| p.get("roleDefinitionId"))
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| s.starts_with('/'))
-        {
-            if !def_ids.iter().any(|existing| existing.eq_ignore_ascii_case(def_id)) {
-                def_ids.push(def_id.to_string());
-            }
+    let ids = role_definition_ids_by_reach(&assign_res.rows);
+    let (role_names, read_all) = read_role_names(arm_base, token, &ids.subscription).await;
+    let mut group_names = Vec::new();
+    if role_names.is_empty() {
+        let (names, read_groups) = read_role_names(arm_base, token, &ids.resource_group).await;
+        // Reporting "no role" here would block a subscription whose role just could not be read.
+        if !assign_res.complete || !read_all || (names.is_empty() && !read_groups) {
+            return json!({
+                "status": "not-measured",
+                "reason": "arm_role_lookup_failed",
+                "roleNames": [],
+            });
         }
-    }
-    let mut role_names: Vec<String> = Vec::new();
-    for def_id in def_ids.iter().take(24) {
-        let def_url = format!("{arm_base}{def_id}?api-version=2022-04-01");
-        if let Ok(def_val) = send_arm_json(Method::GET, &def_url, token, None).await {
-            if let Some(rname) = def_val
-                .get("properties")
-                .and_then(|p| p.get("roleName"))
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                role_names.push(rname.to_string());
-            }
-        }
+        group_names = names;
     }
     json!({
         "status": "measured",
         "reason": Value::Null,
         "roleNames": role_names,
+        "resourceGroupRoleNames": group_names,
     })
 }
 
@@ -214,7 +283,7 @@ pub(super) async fn handle_azure_scope_subscriptions(
         }
     };
 
-    let subscriptions: Vec<Value> = page_res
+    let mut subscriptions: Vec<Value> = page_res
         .rows
         .iter()
         .filter_map(normalize_arm_subscription_for_proxy)
@@ -265,6 +334,20 @@ pub(super) async fn handle_azure_scope_subscriptions(
         for (k, v) in results {
             roles_by_sub.insert(k, v);
         }
+    }
+
+    let pending = pending_subscriptions(
+        std::env::var("FDAI_PENDING_SUBSCRIPTIONS_B64").ok().as_deref(),
+        &subscriptions,
+    );
+    for sub in pending {
+        if let Some(id) = sub.get("subscriptionId").and_then(Value::as_str) {
+            roles_by_sub.insert(
+                id.to_string(),
+                json!({ "status": "measured", "reason": "no_role_assignment", "roleNames": [] }),
+            );
+        }
+        subscriptions.push(sub);
     }
 
     (
@@ -388,6 +471,96 @@ mod tests {
             assert_eq!(norm["displayName"], json!("example-prod"));
             assert_eq!(norm["state"], json!("Enabled"));
             assert_eq!(norm["tenantId"], json!("00000000-0000-0000-0000-000000000099"));
+        }
+    }
+
+    #[test]
+    fn pending_subscriptions_disappear_once_core_can_read_them() {
+        // [{"id":"00000000-0000-0000-0000-00000000000A","name":"Sub A"},
+        //  {"id":"00000000-0000-0000-0000-00000000000b","name":"Sub B"},{"id":"bad","name":"x"}]
+        let raw = "W3siaWQiOiIwMDAwMDAwMC0wMDAwLTAwMDAtMDAwMC0wMDAwMDAwMDAwMEEiLCJuYW1lIjoiU3ViIEEifSx7ImlkIjoiMDAwMDAwMDAtMDAwMC0wMDAwLTAwMDAtMDAwMDAwMDAwMDBiIiwibmFtZSI6IlN1YiBCIn0seyJpZCI6ImJhZCIsIm5hbWUiOiJ4In1d";
+        let all = pending_subscriptions(Some(raw), &[]);
+        assert_eq!(all.len(), 2, "an invalid id is dropped");
+        assert_eq!(all[0]["displayName"], "Sub A");
+        let left = pending_subscriptions(Some(raw), &all[..1]);
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0]["displayName"], "Sub B");
+        for none in [None, Some(""), Some("%%%"), Some("e30")] {
+            assert!(pending_subscriptions(none, &[]).is_empty(), "{none:?}");
+        }
+    }
+
+    /// Serves one assignment list; role definitions named `unreadable` answer 404.
+    async fn lookup_against(assignments: Value) -> Value {
+        use fdai_http_runtime::axum::{extract::Path, routing::get, Router};
+        let app = Router::new()
+            .route(
+                "/subscriptions/{sub}/providers/Microsoft.Authorization/roleAssignments",
+                get(move || async move { Json(json!({ "value": assignments })) }),
+            )
+            .route(
+                "/defs/{name}",
+                get(|Path(name): Path<String>| async move {
+                    if name == "unreadable" {
+                        return (StatusCode::NOT_FOUND, Json(json!({})));
+                    }
+                    let role = json!({ "properties": { "roleName": name } });
+                    (StatusCode::OK, Json(role))
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let base = format!("http://{}", listener.local_addr().expect("addr"));
+        let server = tokio::spawn(async move {
+            let _ = fdai_http_runtime::axum::serve(listener, app).await;
+        });
+        let sub = "00000000-0000-0000-0000-000000000001";
+        let out = lookup_role_names_for_subscription(&base, "test", sub, sub, true).await;
+        server.abort();
+        out
+    }
+
+    fn assignment(role: &str, scope: &str) -> Value {
+        json!({ "properties": { "roleDefinitionId": format!("/defs/{role}"), "scope": scope } })
+    }
+
+    #[tokio::test]
+    async fn role_lookup_separates_subscription_group_and_resource_assignments() {
+        const SUB: &str = "/subscriptions/00000000-0000-0000-0000-000000000001";
+        const GROUP: &str = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg";
+        let acr = format!("{GROUP}/providers/Microsoft.ContainerRegistry/registries/acr");
+
+        let whole = lookup_against(json!([
+            assignment("AcrPull", &acr),
+            assignment("Owner", GROUP),
+            assignment("Reader", SUB),
+            assignment(
+                "Inherited",
+                "/providers/Microsoft.Management/managementGroups/mg"
+            ),
+        ]))
+        .await;
+        assert_eq!(whole["status"], "measured");
+        assert_eq!(whole["roleNames"], json!(["Reader", "Inherited"]));
+
+        let group = lookup_against(json!([
+            assignment("AcrPull", &acr),
+            assignment("Reader", GROUP)
+        ]))
+        .await;
+        assert_eq!(group["roleNames"], json!([]));
+        assert_eq!(group["resourceGroupRoleNames"], json!(["Reader"]));
+
+        let resource = lookup_against(json!([assignment("AcrPull", &acr)])).await;
+        assert_eq!(resource["status"], "measured");
+        assert_eq!(resource["roleNames"], json!([]));
+        assert_eq!(resource["resourceGroupRoleNames"], json!([]));
+
+        for scope in [SUB, GROUP] {
+            let unread = lookup_against(json!([assignment("unreadable", scope)])).await;
+            assert_eq!(unread["status"], "not-measured", "{scope}");
+            assert_eq!(unread["reason"], "arm_role_lookup_failed");
         }
     }
 }

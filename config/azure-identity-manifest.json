@@ -350,15 +350,15 @@
       "expected_roles": [
         {
           "role_name": "Reader",
-          "scope_kind": "target_subscriptions",
+          "scope_kind": "management_group_or_target_subscriptions",
           "optional_flag": null,
-          "purpose_ko": "할당된 고객 구독 샤드의 Resource Graph 실시간 조회",
-          "purpose_en": "Read-only Resource Graph polling on assigned customer subscription shards",
+          "purpose_ko": "관리 그룹 또는 할당된 고객 구독 샤드의 Resource Graph 실시간 조회",
+          "purpose_en": "Read-only Resource Graph polling at the management group or on assigned customer subscription shards",
           "abac_constrained": false
         }
       ],
       "forbidden_roles": ["Owner", "Contributor", "User Access Administrator"],
-      "separation_rationale_ko": "API 스로틀을 분산하면서도 각 UAMI에 대상 구독 Reader 역할 하나만 부여해 최소 권한을 유지합니다.",
+      "separation_rationale_ko": "API 스로틀을 분산하면서도 각 UAMI에 Reader 역할 하나만 부여해 최소 권한을 유지합니다.",
       "separation_rationale_en": "Distributes ARG rate limits while restricting each pooled UAMI strictly to Reader."
     },
     {

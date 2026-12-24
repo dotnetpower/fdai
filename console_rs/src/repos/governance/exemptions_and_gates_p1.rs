@@ -934,8 +934,7 @@ pub async fn fetch_trust_routing(db: &DbHandle, window: Option<&str>) -> Value {
 pub async fn fetch_scope(db: &DbHandle, axis_filter: Option<&str>) -> Value {
     let kv_sql = "SELECT value::text, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                   FROM state_kv WHERE key = 'operator-projection:operations:scope.effective' LIMIT 1";
-    let settings_scope_sql = "SELECT value::text, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                              FROM state_kv WHERE key = 'settings:onboarding:azure-scope:v1' LIMIT 1";
+    let settings_scope_sql = crate::db::EFFECTIVE_AZURE_SCOPE_SELECT;
     let obs_sql = "SELECT split_part(id, '/', 1) AS scope_prefix, count(*) \
                    FROM ontology_resource WHERE object_type = 'Resource' AND id LIKE 'scope-%' \
                    GROUP BY 1 ORDER BY 2 DESC LIMIT 20";

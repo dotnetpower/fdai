@@ -29,6 +29,8 @@
 #     [--aks-cluster <name>] [--k8s-namespace <ns>] \
 #     [--skip-migrations] \
 #     [--skip-auth-repair] \
+#     [--skip-openai-access] \
+#     [--skip-observer-access] \
 #     [--no-verify-live] \
 #     [--allow-rollback] \
 #     [--override-lifecycle-agent] \
@@ -43,7 +45,13 @@
 # Every FDAI workload/job built from release images (core/operator/console, enterprise
 # executor/ingestion/doc-worker, canary/cost-collector jobs, lifecycle-agent) is rolled out;
 # when --only or a missing manifest digest would leave version skew the update fails closed
-# unless --allow-skew. A rollback snapshot is persisted (0600) under ~/.fdai/update-snapshots/.
+# unless --allow-skew. After Core is updated, missing Resource Graph reader identities are created and
+# FDAI gets read-only access to every subscription (management group first, else per subscription);
+# --skip-observer-access keeps the current access. A rollback snapshot is persisted (0600) under ~/.fdai/update-snapshots/.
+#
+# Azure OpenAI: each app that is configured for Azure OpenAI is checked for the keyless data-plane role
+# on that account. Missing roles are listed in the plan and granted after approval; when the caller may
+# not grant them the update continues and prints the command for an Azure RBAC admin.
 #
 # Exit codes: 0 ok, 1 failure (auto-rolled back), 2 usage/precondition, 3 guard (downgrade /
 #             lifecycle agent / skew), 4 rollback verification failed (manual action required).
@@ -61,6 +69,8 @@ if [[ ! -r "$_FDAI_AZ_COMMON_LIB" ]]; then
 fi
 # shellcheck source=lib/az-common.sh
 source "$_FDAI_AZ_COMMON_LIB"
+# shellcheck source=lib/observer-access.sh
+source "$(dirname "$_FDAI_AZ_COMMON_LIB")/observer-access.sh"
 
 RG=""
 SUBSCRIPTION_ID=""
@@ -81,6 +91,8 @@ AKS_CLUSTER_OVERRIDE=""
 K8S_NAMESPACE="fdai"
 SKIP_MIGRATIONS=0
 SKIP_AUTH_REPAIR=0
+SKIP_OPENAI_ACCESS=0
+SKIP_OBSERVER_ACCESS="${FDAI_SKIP_OBSERVER_ACCESS:-0}"
 VERIFY_LIVE=1
 ALLOW_ROLLBACK=0
 OVERRIDE_LIFECYCLE_AGENT=0
@@ -151,6 +163,8 @@ while [[ $# -gt 0 ]]; do
     --k8s-namespace) require_opt_arg "$1" "$#"; K8S_NAMESPACE="$2"; shift 2 ;;
     --skip-migrations) SKIP_MIGRATIONS=1; shift ;;
     --skip-auth-repair) SKIP_AUTH_REPAIR=1; shift ;;
+    --skip-openai-access) SKIP_OPENAI_ACCESS=1; shift ;;
+    --skip-observer-access) SKIP_OBSERVER_ACCESS=1; shift ;;
     --no-verify-live) VERIFY_LIVE=0; shift ;;
     --allow-rollback) ALLOW_ROLLBACK=1; shift ;;
     --override-lifecycle-agent) OVERRIDE_LIFECYCLE_AGENT=1; shift ;;
@@ -689,6 +703,9 @@ AUTH_CONFIG_NEEDS_REPAIR=0
 AUTH_DRIFT_REASONS=()
 AUTH_WARNINGS=()
 AUTH_OWNER_HANDOFF_CLI=""
+OPENAI_GRANTS=()
+OPENAI_WARNINGS=()
+OPENAI_VERIFIED=0
 TARGET_ACR_NAME=""
 TARGET_ACR_RG=""
 TARGET_ACR_LOGIN=""
@@ -1408,6 +1425,167 @@ inspect_auth_and_config_preflight() {
 
 inspect_auth_and_config_preflight
 
+# ---------------------------------------------------------------------------
+# Step 2.6: Read-only preflight of Core's observation access (subscriptions, reader identities)
+# ---------------------------------------------------------------------------
+OBSERVER_ACCESS_PENDING=0
+OBSERVER_ACCESS_STATUS="skipped"
+OBSERVER_CORE_ENV_JSON='{}'
+OBSERVER_CORE_ATTACHED_JSON='[]'
+
+observer_core_env() { jq -r --arg k "$1" '.[$k] // empty' <<<"$OBSERVER_CORE_ENV_JSON"; }
+
+# Env values and identities that Core still lacks (one line each).
+observer_core_missing() {
+  local kv id
+  for kv in "${OA_CORE_ENV[@]}"; do
+    [[ "$(observer_core_env "${kv%%=*}")" == "${kv#*=}" ]] || echo "env ${kv%%=*}"
+  done
+  [[ "$RUNTIME" == "aca" ]] || return 0
+  for id in "${OA_POOL_IDS[@]}"; do
+    jq -e --arg i "${id,,}" 'index($i)' <<<"$OBSERVER_CORE_ATTACHED_JSON" >/dev/null || echo "identity ${id##*/}"
+  done
+}
+
+inspect_observer_access() {
+  local core="${APP_NAMES[core-control-plane]:-}" client principal="" obj
+  if [[ "$SKIP_OBSERVER_ACCESS" != "0" ]]; then OBSERVER_ACCESS_STATUS="skipped (--skip-observer-access)"; return 0; fi
+  if [[ -z "$core" || "${COMP_SELECTED[core-control-plane]:-0}" != "1" ]]; then
+    OBSERVER_ACCESS_STATUS="skipped (Core is not part of this update)"; return 0
+  fi
+  if [[ "$RUNTIME" == "aca" ]]; then
+    obj="$(jq -c --arg n "$core" '.[] | select(.name == $n)' <<<"$ACA_APPS_JSON")"
+    OBSERVER_CORE_ENV_JSON="$(jq -c '[(.properties.template.containers[0].env // [])[] | select(.value != null) | {(.name): .value}] | add // {}' <<<"$obj")"
+    OBSERVER_CORE_ATTACHED_JSON="$(jq -c '[(.identity.userAssignedIdentities // {}) | keys[] | ascii_downcase]' <<<"$obj")"
+  else
+    obj="$(kubectl -n "$K8S_NAMESPACE" get "deployment/${core}" -o json 2>/dev/null || echo '{}')"
+    OBSERVER_CORE_ENV_JSON="$(jq -c '[(.spec.template.spec.containers[0].env // [])[]? | select(.value != null) | {(.name): .value}] | add // {}' <<<"$obj" 2>/dev/null || echo '{}')"
+  fi
+  case "$(observer_core_env FDAI_OBSERVE_SCOPE):$(observer_core_env FDAI_OBSERVE_SCOPE_PINNED)" in
+    rg:*|subscription:1)
+      OBSERVER_ACCESS_STATUS="unchanged (this installation is limited to $(observer_core_env FDAI_OBSERVE_SCOPE) scope)"
+      return 0 ;;
+  esac
+  client="$(observer_core_env FDAI_AZURE_CLIENT_ID)"
+  client="${client:-$(observer_core_env AZURE_CLIENT_ID)}"
+  if [[ -n "$client" ]]; then
+    principal="$(az_retry identity list -g "$RG" -o json 2>/dev/null \
+      | jq -r --arg c "${client,,}" '[.[] | select((.clientId // "" | ascii_downcase) == $c) | .principalId][0] // empty' 2>/dev/null || true)"
+  fi
+  if [[ -z "$principal" ]]; then
+    OBSERVER_ACCESS_STATUS="not checked (Core's managed identity was not found in '${RG}')"; return 0
+  fi
+  OA_RG="$RG"; OA_SUB_ID="$SUB_ID"; OA_REGION="$RG_LOCATION"; OA_LOG="update-console-azure"
+  OA_CORE_PRINCIPAL="$principal"
+  OA_MANAGEMENT_GROUP="$(observer_core_env FDAI_OBSERVE_MANAGEMENT_GROUP)"
+  OA_TENANT_ID="$(command az account show --subscription "$SUB_ID" --query tenantId -o tsv 2>/dev/null || true)"
+  if ! fdai_is_guid "$OA_TENANT_ID" || ! fdai_oa_inspect; then
+    OBSERVER_ACCESS_STATUS="not checked (could not read the subscriptions of this tenant)"; return 0
+  fi
+  if [[ "$OA_STATE" == "ready" && -z "$(observer_core_missing)" ]]; then
+    OBSERVER_ACCESS_STATUS="up to date (${OA_SUBS_TOTAL} subscription(s), ${#OA_POOL_NAMES[@]} reader identity(ies))"
+    return 0
+  fi
+  OBSERVER_ACCESS_PENDING=1
+  OBSERVER_ACCESS_STATUS="UPDATE REQUIRED (${OA_SUBS_TOTAL} subscription(s) in this tenant)"
+  [[ -z "$(observer_core_missing)" ]] || OA_PLAN+=("connect the reader identities and subscription list to Core (${core})")
+}
+
+inspect_observer_access
+
+# ---------------------------------------------------------------------------
+# Step 2.7: Read-only Azure OpenAI access preflight
+# ---------------------------------------------------------------------------
+# Prints {endpoint, deployment, client_id, principal_id} for one installed app.
+app_openai_settings() {
+  local app="$1" doc
+  if [[ "$RUNTIME" == "aca" ]]; then
+    doc="$(jq -c --arg n "$app" '.[] | select(.name == $n)
+      | {env: (.properties.template.containers[0].env // []), identity: (.identity // {})}' <<<"$ACA_APPS_JSON")" || return 1
+  else
+    doc="$(kubectl -n "$K8S_NAMESPACE" get deployment "$app" -o json 2>/dev/null \
+      | jq -c --argjson ids "$AKS_IDENTITIES_JSON" '{env: (.spec.template.spec.containers[0].env // []), identity: {userAssignedIdentities: $ids}}')" || return 1
+  fi
+  jq -c '
+    (.env | map({key: .name, value: (.value // "")}) | from_entries) as $env
+    | (($env.AZURE_CLIENT_ID // $env.FDAI_AZURE_CLIENT_ID // "") | ascii_downcase) as $cid
+    | [.identity.userAssignedIdentities // {} | .[]] as $uami
+    | { endpoint: ($env.AZURE_OPENAI_ENDPOINT // ""), deployment: ($env.AZURE_OPENAI_DEPLOYMENT_NAME // ""), client_id: $cid,
+        principal_id: (
+          if $cid != "" then ([$uami[] | select(((.clientId // "") | ascii_downcase) == $cid) | .principalId][0] // "")
+          else (.identity.principalId // "") end) }' <<<"$doc"
+}
+
+inspect_openai_access() {
+  [[ "$SKIP_OPENAI_ACCESS" -eq 0 ]] || return 0
+  local comp app cfg endpoint principal account unbound=()
+  local -A accounts=()
+  AKS_IDENTITIES_JSON='{}'
+  if [[ "$RUNTIME" == "aks" ]]; then
+    AKS_IDENTITIES_JSON="$(az identity list -g "$RG" -o json 2>/dev/null | jq -c 'map({key: .id, value: {clientId, principalId}}) | from_entries' 2>/dev/null || true)"
+    [[ -n "$AKS_IDENTITIES_JSON" ]] || AKS_IDENTITIES_JSON='{}'
+  fi
+  for comp in "${ALL_COMPONENTS[@]}"; do
+    app="${APP_NAMES[$comp]:-}"
+    [[ -n "$app" ]] || continue
+    if ! cfg="$(app_openai_settings "$app")" || [[ -z "$cfg" ]]; then
+      OPENAI_WARNINGS+=("${comp}: could not read its Azure OpenAI settings, so access was not checked.")
+      continue
+    fi
+    endpoint="$(jq -r '.endpoint' <<<"$cfg")"
+    if [[ -z "$endpoint" || -z "$(jq -r '.deployment' <<<"$cfg")" ]]; then
+      unbound+=("$comp")
+      continue
+    fi
+    principal="$(jq -r '.principal_id' <<<"$cfg")"
+    if [[ -z "$principal" ]]; then
+      OPENAI_WARNINGS+=("${comp}: could not determine which managed identity it uses, so access to ${endpoint} was not checked.")
+      continue
+    fi
+    if [[ -z "${accounts[$endpoint]+set}" ]]; then
+      account="$(fdai_openai_account_for_endpoint "$endpoint" "$SUB_ID")" || true
+      accounts["$endpoint"]="$(jq -r '.id // empty' <<<"${account:-null}")"
+    fi
+    account="${accounts[$endpoint]}"
+    if [[ -z "$account" ]]; then
+      OPENAI_WARNINGS+=("${comp}: could not find the account behind ${endpoint} in the subscriptions you can read, so access was not checked. AI features fail unless identity ${principal} holds '${FDAI_OPENAI_ROLE}' on it.")
+      continue
+    fi
+    case "$(fdai_openai_role_state "$principal" "$account")" in
+      present) OPENAI_VERIFIED=$((OPENAI_VERIFIED + 1)) ;;
+      missing) OPENAI_GRANTS+=("${comp}|${principal}|${account}") ;;
+      *) OPENAI_WARNINGS+=("${comp}: role assignments on ${account##*/} could not be read. If AI features fail, an Azure RBAC admin can run: $(fdai_openai_grant_command "$principal" "$account")") ;;
+    esac
+  done
+  if [[ "${#unbound[@]}" -gt 0 ]]; then
+    OPENAI_WARNINGS+=("Not connected to Azure OpenAI: ${unbound[*]}. AI chat returns only a fixed status message when operator-service is not connected. Set AZURE_OPENAI_ENDPOINT and AZURE_OPENAI_DEPLOYMENT_NAME, then rerun deploy-console-azure.sh.")
+  fi
+}
+
+# Never fails the update: a missing AI role does not make the new release unhealthy.
+grant_openai_access() {
+  local item comp principal account err
+  for item in "${OPENAI_GRANTS[@]}"; do
+    IFS='|' read -r comp principal account <<<"$item"
+    if err="$(fdai_ensure_openai_role "$principal" "$account" 2>&1)"; then
+      echo "[update-console-azure] Granted '${FDAI_OPENAI_ROLE}' on ${account##*/} to ${comp} (identity ${principal}); it can take a few minutes to apply."
+    else
+      OPENAI_WARNINGS+=("${comp}: could not grant '${FDAI_OPENAI_ROLE}' on ${account##*/} (${err#ERROR: }). AI features fail until an Azure RBAC admin runs: $(fdai_openai_grant_command "$principal" "$account")")
+      echo "[update-console-azure] WARNING: Azure OpenAI: ${OPENAI_WARNINGS[-1]}" >&2
+    fi
+  done
+}
+
+print_openai_warnings() {
+  local msg
+  [[ "${#OPENAI_WARNINGS[@]}" -gt 0 ]] || return 0
+  for msg in "${OPENAI_WARNINGS[@]}"; do
+    echo "[update-console-azure] WARNING: Azure OpenAI: ${msg}" >&2
+  done
+}
+
+inspect_openai_access
+
 echo ""
 echo "=========================================================================="
 echo " FDAI Console Update Plan"
@@ -1435,6 +1613,10 @@ if [[ "$CONSOLE_AUTH_ENABLED" -eq 1 ]]; then
   fi
 elif [[ "${#AUTH_DRIFT_REASONS[@]}" -gt 0 ]]; then
   echo "  Auth / Easy Auth : REPAIR REQUIRED (${#AUTH_DRIFT_REASONS[@]} issue(s))"
+fi
+echo "  Observer Access  : ${OBSERVER_ACCESS_STATUS}"
+if [[ "$OBSERVER_ACCESS_PENDING" -eq 1 ]]; then
+  for _op in "${OA_PLAN[@]}"; do echo "    - ${_op}"; done
 fi
 if [[ "$CONSOLE_INGRESS_IP_RESTRICTED" -eq 1 ]]; then
   echo "  Ingress IP Rules : ${CONSOLE_ALLOWED_IP_CIDRS:-<configured>} (clients outside these CIDRs receive HTTP 403)"
@@ -1513,6 +1695,17 @@ if [[ "${#AUTH_WARNINGS[@]}" -gt 0 ]]; then
     echo "      ${AUTH_OWNER_HANDOFF_CLI}"
   fi
 fi
+if [[ "$SKIP_OPENAI_ACCESS" -eq 0 ]]; then
+  echo "--------------------------------------------------------------------------"
+  echo "  Azure OpenAI access: ${OPENAI_VERIFIED} app(s) verified, ${#OPENAI_GRANTS[@]} role(s) missing, ${#OPENAI_WARNINGS[@]} warning(s)"
+  for _og in "${OPENAI_GRANTS[@]}"; do
+    IFS='|' read -r _og_comp _og_principal _og_account <<<"$_og"
+    echo "    - ${_og_comp}: will grant '${FDAI_OPENAI_ROLE}' to identity ${_og_principal} on ${_og_account} (disable with --skip-openai-access)"
+  done
+  for _ow in "${OPENAI_WARNINGS[@]}"; do
+    echo "    - ${_ow}"
+  done
+fi
 if [[ "${#SKEW_ITEMS[@]}" -gt 0 ]]; then
   echo "--------------------------------------------------------------------------"
   echo "  Version skew after update:"
@@ -1542,7 +1735,7 @@ if [[ "$SKIP_AUTH_REPAIR" -eq 0 && ( "$AUTH_SECRET_NEEDS_REPAIR" -eq 1 || "$AUTH
   AUTH_REPAIR_PENDING=1
 fi
 
-if [[ "$ALL_ALREADY_CURRENT" -eq 1 && "$AUTH_REPAIR_PENDING" -eq 0 ]]; then
+if [[ "$ALL_ALREADY_CURRENT" -eq 1 && "$AUTH_REPAIR_PENDING" -eq 0 && "$OBSERVER_ACCESS_PENDING" -eq 0 && "${#OPENAI_GRANTS[@]}" -eq 0 ]]; then
   echo "[update-console-azure] All selected components are already running release '${RESOLVED_VERSION}'. No changes needed."
   exit 0
 fi
@@ -1550,6 +1743,8 @@ fi
 if [[ "$DRY_RUN" -eq 1 ]]; then
   if [[ "$ALL_ALREADY_CURRENT" -eq 1 && "$AUTH_REPAIR_PENDING" -eq 1 ]]; then
     echo "[update-console-azure] DRY-RUN complete (images already current; auth repair required). No Azure resources were modified."
+  elif [[ "$ALL_ALREADY_CURRENT" -eq 1 ]]; then
+    echo "[update-console-azure] DRY-RUN complete (images already current; $([[ "$OBSERVER_ACCESS_PENDING" -eq 1 ]] && echo "observer access update" || echo "Azure OpenAI access") required). No Azure resources were modified."
   else
     echo "[update-console-azure] DRY-RUN complete. No Azure resources were modified."
   fi
@@ -1570,7 +1765,15 @@ if [[ "$AUTO_YES" -ne 1 ]]; then
   fi
 fi
 
-# Persist the rollback snapshot (0600) BEFORE any mutation; `--rollback <file>` replays it later.
+# Role grants are independent of the rollout, so they come first and are kept if the rollout rolls back.
+grant_openai_access
+if [[ "$ALL_ALREADY_CURRENT" -eq 1 && "$AUTH_REPAIR_PENDING" -eq 0 && "$OBSERVER_ACCESS_PENDING" -eq 0 ]]; then
+  print_openai_warnings
+  echo "[update-console-azure] All selected components are already running release '${RESOLVED_VERSION}'. Only Azure OpenAI access was processed."
+  exit 0
+fi
+
+# Persist the rollback snapshot (0600) BEFORE any workload mutation; `--rollback <file>` replays it later.
 SNAPSHOT_TS="$(date -u +%Y%m%dT%H%M%SZ)"
 SNAPSHOT_FILE="${SNAPSHOT_DIR}/${SNAPSHOT_TS}.json"
 _sfx=1
@@ -2237,6 +2440,60 @@ verify_live_health() {
   fi
 }
 
+# set_core_env <core-app> <image> <KEY=VALUE...>: applies and verifies Core env values.
+set_core_env() {
+  local core="$1" img="$2"
+  shift 2
+  if [[ "$RUNTIME" == "aca" ]]; then
+    local c="${APP_CONTAINER_NAMES[core-control-plane]:-}" c_args=()
+    [[ -n "$c" ]] && c_args=(--container-name "$c")
+    az_retry containerapp update -g "$RG" -n "$core" "${c_args[@]}" --set-env-vars "$@" -o none >/dev/null || return 1
+    verify_workload_readback app "$core" "$img" core-control-plane
+  else
+    kubectl -n "$K8S_NAMESPACE" set env "deployment/${core}" "$@" >/dev/null || return 1
+    verify_workload_readback deploy "$core" "$img" core-control-plane
+  fi
+}
+
+# Creates missing reader identities, grants read-only access and connects both to Core. Missing
+# permission never fails the update: Core keeps observing what it can read, and the log says what to
+# grant. Only Core's settings are restored when the new ones do not start.
+apply_observer_access_if_needed() {
+  [[ "$OBSERVER_ACCESS_PENDING" -eq 1 ]] || return 0
+  local core="${APP_NAMES[core-control-plane]}" img="" i kv old=() missing
+  echo "[update-console-azure] Updating observer access for all subscriptions..."
+  if ! fdai_oa_apply; then
+    echo "[update-console-azure] WARNING: observer access could not be read again; nothing was changed. Re-run the update to retry." >&2
+    return 0
+  fi
+  missing="$(observer_core_missing)"
+  [[ -n "$missing" ]] || return 0
+  if [[ "$RUNTIME" == "aca" && "$missing" == *"identity "* ]]; then
+    if ! az_retry containerapp identity assign -g "$RG" -n "$core" --user-assigned "${OA_POOL_IDS[@]}" -o none >/dev/null; then
+      echo "[update-console-azure] WARNING: reader identities could not be attached to '${core}'; its settings are unchanged. Re-run the update to retry." >&2
+      return 0
+    fi
+  elif [[ "$RUNTIME" == "aks" && "${#OA_POOL_NAMES[@]}" -gt 0 ]]; then
+    local issuer
+    issuer="$(az aks show -g "$RG" -n "$AKS_CLUSTER" --query oidcIssuerProfile.issuerUrl -o tsv 2>/dev/null || true)"
+    if [[ -z "$issuer" ]] || ! fdai_oa_federate_pool "$issuer" "system:serviceaccount:${K8S_NAMESPACE}:fdai-core-sa" "aks-${K8S_NAMESPACE}-core"; then
+      echo "[update-console-azure] WARNING: reader identities could not be linked to the Core service account; its settings are unchanged. Re-run the update to retry." >&2
+      return 0
+    fi
+  fi
+  for i in "${!T_COMP[@]}"; do
+    [[ "${T_COMP[$i]}" == "core-control-plane" && "${T_NAME[$i]}" == "$core" ]] && img="${T_TGT_IMG[$i]}"
+  done
+  # An empty value reads as "not set" in Core, so restoring never needs a separate removal.
+  for kv in "${OA_CORE_ENV[@]}"; do old+=("${kv%%=*}=$(observer_core_env "${kv%%=*}")"); done
+  if set_core_env "$core" "$img" "${OA_CORE_ENV[@]}"; then
+    echo "[update-console-azure] Verified observer access settings on ${core}."
+    return 0
+  fi
+  echo "[update-console-azure] WARNING: Core did not become ready with the new observer settings; restoring the previous ones." >&2
+  set_core_env "$core" "$img" "${old[@]}"
+}
+
 for _i in "${!T_COMP[@]}"; do
   comp="${T_COMP[$_i]}"
   app="${T_NAME[$_i]}"
@@ -2266,12 +2523,18 @@ if ! repair_aca_auth_if_needed; then
   exit 1
 fi
 
+if ! apply_observer_access_if_needed; then
+  rollback_updated_components
+  exit 1
+fi
+
 if ! verify_live_health; then
   rollback_updated_components
   exit 1
 fi
 
 echo ""
+print_openai_warnings
 echo "[update-console-azure] READY: updated ${RG} (${RUNTIME^^}) -> release ${RESOLVED_VERSION} (${IMPORT_COMPONENTS[*]})."
 if [[ -n "$CONSOLE_FQDN" ]]; then
   echo "[update-console-azure] Console URL: https://${CONSOLE_FQDN}"

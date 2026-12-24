@@ -596,14 +596,14 @@ export function InstallationsPage({
           <div class="acts">
             {setupStatus?.bootstrap_setup_available === true ? (
               <a
-                href={buildSetupWizardHref({ lang: locale })}
+                href={buildSetupWizardHref({ lang: locale, fresh: true })}
                 class="btn primary"
                 onClick={(event) => {
                   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
                     return;
                   }
                   event.preventDefault();
-                  openSetupWizardModal({ lang: locale });
+                  openSetupWizardModal({ lang: locale, fresh: true });
                 }}
               >
                 {tr(locale, "Install in Azure", "Azure에 새로 설치")}
