@@ -59,3 +59,21 @@ fn incidents_lite_mode_review_status_and_layout_overflow_guards() {
         );
     }
 }
+
+#[test]
+fn incidents_lite_mode_hides_stored_approval_controls() {
+    assert!(TEMPLATE.contains("const linkedApproval = liteOps ? null : cur.linkedHil;"));
+    assert_eq!(
+        TEMPLATE
+            .matches("\"data-jump-hil\": linkedApproval")
+            .count(),
+        3
+    );
+    assert!(TEMPLATE.contains("if (linkedApproval) {"));
+    for ungated in ["\"data-jump-hil\": cur.linkedHil", "if (cur.linkedHil) {"] {
+        assert!(
+            !TEMPLATE.contains(ungated),
+            "approval control ignores Lite mode: {ungated}"
+        );
+    }
+}
