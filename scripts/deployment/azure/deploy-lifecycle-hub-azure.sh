@@ -1663,8 +1663,8 @@ fi
 
 # Build the private network first so that every later resource starts with a working outbound path.
 if [[ -n "$EGRESS_MODE" ]]; then
-  fdai_net_prepare_spoke "$RG" "$VNET_NAME" "$REGION" "$VNET_CIDR" "$SUBNET_ACA" "$VNET_ACA_PREFIX" "$SUBNET_PE" "$VNET_PE_PREFIX" \
-    "$(ensure_hub_subnet_nsg_id "$VNET_NAME" || true)"
+  _net_nsg="$(ensure_hub_subnet_nsg_id "$VNET_NAME")"
+  fdai_net_prepare_spoke "$RG" "$VNET_NAME" "$REGION" "$VNET_CIDR" "$SUBNET_ACA" "$VNET_ACA_PREFIX" "$SUBNET_PE" "$VNET_PE_PREFIX" "$_net_nsg"
   if [[ "$PREPARE_NETWORK" == "1" ]]; then
     fdai_net_probe "$RG" "$VNET_NAME" "$REGION" "$VNET_CIDR" aca "$RELEASE_HUB_URL" || exit $?
     log_info "NETWORK READY (${VNET_NAME}); no workload was created. Rerun without --prepare-network to deploy."

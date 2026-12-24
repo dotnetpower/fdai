@@ -69,3 +69,15 @@ done
 fdai_net_probe_verdict <<<"FDAI_PROBE|1|a.example|0|200|1.2.3.4" >/dev/null && fail "an unfinished probe must not pass"
 fdai_net_probe_verdict <<<"" >/dev/null && fail "an empty probe must not pass"
 echo "PASS probe verdicts"
+
+# A helper used before its definition fails only at run time, so compare line numbers.
+for pair in "deploy-console-azure.sh ensure_subnet_nsg_id" "deploy-lifecycle-hub-azure.sh ensure_hub_subnet_nsg_id"; do
+  read -r script helper <<<"$pair"
+  body="$(cat "$(dirname "${BASH_SOURCE[0]}")/../${script}")"
+  defined="$(grep -n "^${helper}()" <<<"$body" | head -1 | cut -d: -f1)"
+  prepared="$(grep -n "_net_nsg=\"\$(${helper} " <<<"$body" | head -1 | cut -d: -f1)"
+  [[ -n "$defined" && -n "$prepared" ]] || fail "${script}: ${helper} definition or network call not found"
+  (( defined < prepared )) || fail "${script}: ${helper} is called on line ${prepared} before line ${defined}"
+  grep -q "_net_nsg=.*|| true" <<<"$body" && fail "${script}: a security group failure is ignored"
+done
+echo "PASS security group before network"

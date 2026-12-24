@@ -371,6 +371,14 @@ fdai_net_prepare_spoke() {
     az network vnet subnet create -g "$rg" --vnet-name "$vnet" -n "$pe" --address-prefixes "$pe_prefix" \
       --private-endpoint-network-policies Disabled --default-outbound-access false ${nsg_args[@]+"${nsg_args[@]}"} -o none
   fi
+  # A subnet from an earlier run may lack the security group. Never replace one that is attached.
+  if [[ -n "$nsg" ]]; then
+    local subnet attached
+    for subnet in "$app" "$pe"; do
+      attached="$(az network vnet subnet show -g "$rg" --vnet-name "$vnet" -n "$subnet" --query networkSecurityGroup.id -o tsv)"
+      [[ -n "$attached" ]] || az network vnet subnet update -g "$rg" --vnet-name "$vnet" -n "$subnet" "${nsg_args[@]}" -o none
+    done
+  fi
   fdai_net_log "Spoke ${vnet} (${cidr}) is ready: $(fdai_net_describe)"
 }
 

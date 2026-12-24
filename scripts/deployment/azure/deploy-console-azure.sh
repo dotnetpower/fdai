@@ -2706,9 +2706,27 @@ if [[ "$_RG_FRESHLY_CREATED" -eq 0 ]]; then
   refresh_rg_inventory
 fi
 
+ensure_subnet_nsg_id() {
+  local vnet_name="$1"
+  if [[ -n "${SUBNET_NSG_ID:-}" ]]; then
+    printf '%s' "$SUBNET_NSG_ID"
+    return 0
+  fi
+  if [[ "${AUTO_SUBNET_NSG:-1}" != "1" ]]; then
+    return 0
+  fi
+  local nsg_name="nsg-${vnet_name}"
+  nsg_name="${nsg_name:0:80}"
+  if ! az network nsg show -g "$RG" -n "$nsg_name" >/dev/null 2>&1; then
+    az_tag_args_for_component "network"
+    az network nsg create -g "$RG" -n "$nsg_name" -l "$REGION" "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" -o none </dev/null >/dev/null
+  fi
+  az network nsg show -g "$RG" -n "$nsg_name" --query id -o tsv </dev/null
+}
+
 # Build the private network first so that every later resource starts with a working outbound path.
 if [[ -n "$EGRESS_MODE" ]]; then
-  _net_nsg="$(ensure_subnet_nsg_id "$RESOLVED_VNET_NAME" || true)"
+  _net_nsg="$(ensure_subnet_nsg_id "$RESOLVED_VNET_NAME")"
   if [[ "$RUNTIME" == "aks" ]]; then
     fdai_net_prepare_spoke "$RG" "$RESOLVED_VNET_NAME" "$REGION" "$VNET_CIDR" "$AKS_SUBNET_NAME" "$VNET_AKS_PREFIX" "$SUBNET_PE" "$VNET_AKS_PE_PREFIX" "$_net_nsg"
   else
@@ -2903,24 +2921,6 @@ verify_private_endpoint_and_dns() {
     return 1
   fi
   return 0
-}
-
-ensure_subnet_nsg_id() {
-  local vnet_name="$1"
-  if [[ -n "${SUBNET_NSG_ID:-}" ]]; then
-    printf '%s' "$SUBNET_NSG_ID"
-    return 0
-  fi
-  if [[ "${AUTO_SUBNET_NSG:-1}" != "1" ]]; then
-    return 0
-  fi
-  local nsg_name="nsg-${vnet_name}"
-  nsg_name="${nsg_name:0:80}"
-  if ! az network nsg show -g "$RG" -n "$nsg_name" >/dev/null 2>&1; then
-    az_tag_args_for_component "network"
-    az network nsg create -g "$RG" -n "$nsg_name" -l "$REGION" "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" -o none </dev/null >/dev/null
-  fi
-  az network nsg show -g "$RG" -n "$nsg_name" --query id -o tsv </dev/null
 }
 
 ensure_private_endpoint_and_dns() {
