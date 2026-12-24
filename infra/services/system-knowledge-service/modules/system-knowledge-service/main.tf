@@ -115,6 +115,7 @@ resource "azurerm_bot_service_azure_bot" "service" {
   sku                           = "F0"
   endpoint                      = "https://${module.container_app.fqdn}/api/teams/messages"
   local_authentication_enabled  = false
+  # fdai-ignore: fdai-ql/iac-azure-public-or-unprotected-data reason=Teams reaches the bot over its public channel endpoint
   public_network_access_enabled = true # fdai-ignore: fdai.iac.tf.public-network-access reason=Teams reaches the bot over its public channel endpoint
   streaming_endpoint_enabled    = false
   tags                          = merge(var.tags, { "fdai:component" = "system-knowledge-bot" })

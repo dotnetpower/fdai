@@ -38,6 +38,7 @@ resource "azurerm_api_management" "browser_gateway" {
   publisher_name                = var.publisher_name
   publisher_email               = var.publisher_email
   sku_name                      = "Consumption_0"
+  # fdai-ignore: fdai-ql/iac-azure-public-or-unprotected-data reason=browser entry point, Consumption tier has no private endpoint
   public_network_access_enabled = true # fdai-ignore: fdai.iac.tf.public-network-access reason=browser entry point, Consumption tier has no private endpoint
   min_api_version               = "2021-08-01"
   tags                          = local.tags

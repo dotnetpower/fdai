@@ -633,7 +633,8 @@ metadata:
     fdai.io/managed: "true"
   annotations:
     azure.workload.identity/client-id: "${agent_uami_client_id}"
-automountServiceAccountToken: true
+# fdai-ignore: fdai-ql/k8s-default-serviceaccount-automount reason=the agent changes its namespace through the Kubernetes API
+automountServiceAccountToken: true # fdai-ignore: fdai-ql/k8s-automount-sa-token reason=the agent changes its namespace through the Kubernetes API
 ---
 # Pre-create the empty staged-entitlement Secret without data/stringData so re-applies preserve
 # any carrier already staged by fdai-lifecycle-agent. Because the Secret exists before the agent
@@ -736,7 +737,8 @@ spec:
         azure.workload.identity/use: "true"
     spec:
       serviceAccountName: ${agent_sa}
-      automountServiceAccountToken: true
+      # fdai-ignore: fdai-ql/k8s-default-serviceaccount-automount reason=the agent changes its namespace through the Kubernetes API
+      automountServiceAccountToken: true # fdai-ignore: fdai-ql/k8s-automount-sa-token reason=the agent changes its namespace through the Kubernetes API
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532

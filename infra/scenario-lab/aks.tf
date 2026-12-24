@@ -24,6 +24,7 @@ resource "azurerm_kubernetes_cluster" "scenario_lab" {
   location                          = data.azurerm_resource_group.scenario_lab.location
   resource_group_name               = data.azurerm_resource_group.scenario_lab.name
   dns_prefix                        = "aks-store-demo"
+  # fdai-ignore: fdai-ql/iac-azure-aks-api-public-no-authorized-ip reason=lab cluster, sign-in needs Entra because local accounts are off
   private_cluster_enabled           = false
   local_account_disabled            = true
   oidc_issuer_enabled               = true
