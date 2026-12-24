@@ -105,6 +105,15 @@ impl SourceTreeScan {
     }
 }
 
+/// Hidden entries hold tool state, such as copies of the repository, not its own code.
+pub(super) fn is_hidden(name: &str) -> bool {
+    name.starts_with('.') && name != ".github" && !name.starts_with(".env")
+}
+
+pub(super) fn is_skipped_folder(name: &str) -> bool {
+    is_hidden(name) || SKIPPED_NAMES.contains(&name)
+}
+
 fn is_source_file(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     SOURCE_SUFFIXES.iter().any(|suffix| lower.ends_with(suffix))
@@ -138,8 +147,7 @@ pub(super) fn scan_source_tree(scan_dir: &Path, repo_id: &str, commit_sha: &str)
                 .file_name()
                 .map(|name| name.to_string_lossy().to_string())
                 .unwrap_or_default();
-            let hidden = name.starts_with('.') && name != ".github" && !name.starts_with(".env");
-            if hidden || SKIPPED_NAMES.contains(&name.as_str()) {
+            if is_skipped_folder(&name) {
                 continue;
             }
             let Ok(meta) = std::fs::symlink_metadata(&path) else {

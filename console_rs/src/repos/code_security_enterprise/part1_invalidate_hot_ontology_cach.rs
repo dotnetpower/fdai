@@ -6,7 +6,7 @@ use super::*;
 pub(super) const MAX_SBOM_COMPONENTS: usize = 300;
 pub(super) const MAX_SCAN_ISSUES: usize = 350;
 pub(super) const MAX_SARIF_IMPORT_BYTES: usize = 2 * 1024 * 1024;
-pub(super) const MAX_ANALYZER_OUTPUT_BYTES: usize = 5 * 1024 * 1024;
+pub(super) const MAX_ANALYZER_OUTPUT_BYTES: usize = 32 * 1024 * 1024;
 pub(super) const MAX_CONCURRENT_CODE_SCANS: usize = 2;
 
 pub(super) static CODE_SCAN_SEM: OnceLock<Semaphore> = OnceLock::new();

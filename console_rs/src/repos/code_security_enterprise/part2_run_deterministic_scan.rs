@@ -201,8 +201,14 @@ pub async fn run_deterministic_scan(
         )
         .await
         {
-            Ok((deep_findings, deep_sca, sca_sbom, osv_loaded, cov_limits)) => {
-                analyzer_coverage_limits = cov_limits;
+            Ok(AnalyzerReport {
+                sast: deep_findings,
+                sca: deep_sca,
+                sbom: sca_sbom,
+                osv_loaded,
+                limits,
+            }) => {
+                analyzer_coverage_limits = limits;
                 lane_statuses.push(ScannerLaneStatus {
                     scanner_id: String::from("fdai-code-analyzer"),
                     installed: true,
@@ -512,9 +518,7 @@ pub async fn run_deterministic_scan(
     let duration_ms = started.elapsed().as_millis() as i64;
     let has_critical_analyzer_limit = analyzer_coverage_limits.iter().any(|cl| {
         let code = cl.get("code").and_then(Value::as_str).unwrap_or("");
-        code.contains("corrupted")
-            || code.starts_with("budget.")
-            || code.contains("osv_db_load_failed")
+        leaves_code_unchecked(code)
     });
     let effective_coverage_complete = diff_cov.coverage_complete
         && source_coverage_complete
@@ -1094,137 +1098,6 @@ pub(super) fn run_pure_rust_deterministic_lane(
         sbom,
         source: scan_source_tree(scan_dir, repo_id, commit_sha),
     }
-}
-
-/// Runs the standalone Pure-Rust `fdai-code-analyzer` deep semantic IFDS/WCOJ/SMT engine
-/// PLUS integrated `fdai-sca` (6-ecosystem lockfiles, offline OSV.dev DB, CycloneDX SBOM,
-/// and code-graph Reachable SCA) in a single bounded read-only invocation.
-pub(super) async fn run_fdai_code_analyzer_lane(
-    bin_path: &str,
-    repo_root: &Path,
-    scan_dir: &Path,
-    repo_id: &str,
-    commit_sha: &str,
-    forbidden_licenses: &[String],
-) -> Result<
-    (
-        Vec<RuleFinding>,
-        Vec<RuleFinding>,
-        Vec<Value>,
-        bool,
-        Vec<Value>,
-    ),
-    String,
-> {
-    let mut cmd = Command::new(bin_path);
-    cmd.arg("scan")
-        .arg("--format")
-        .arg("sarif")
-        .arg("--sca")
-        .arg("--max-rss-mb")
-        .arg("1024")
-        .arg("--timeout-ms")
-        .arg("30000");
-
-    if !forbidden_licenses.is_empty() {
-        cmd.arg("--forbidden-licenses")
-            .arg(forbidden_licenses.join(","));
-    }
-
-    if let Some(osv_dir) = resolve_offline_osv_db_dir() {
-        cmd.arg("--osv-db").arg(&osv_dir);
-    }
-
-    let mad_path = repo_root.join("tools/fdai-code-analyzer/rules/default-mad.yml");
-    if std::fs::symlink_metadata(&mad_path)
-        .is_ok_and(|m| !m.file_type().is_symlink() && m.is_file())
-    {
-        cmd.arg("--mad").arg(&mad_path);
-    }
-    cmd.arg("--").arg(scan_dir);
-
-    let out = tokio::time::timeout(Duration::from_secs(60), cmd.output())
-        .await
-        .map_err(|_| String::from("fdai_code_analyzer_timeout"))?
-        .map_err(|_| String::from("fdai_code_analyzer_exec_failed"))?;
-
-    if !out.status.success() && out.stdout.is_empty() {
-        return Err(String::from("fdai_code_analyzer_nonzero_exit"));
-    }
-    if out.stdout.len() > MAX_ANALYZER_OUTPUT_BYTES {
-        return Err(String::from("fdai_code_analyzer_output_too_large"));
-    }
-    let sarif_text =
-        String::from_utf8(out.stdout).map_err(|_| String::from("fdai_code_analyzer_utf8_error"))?;
-
-    // Extract SBOM components, OSV DB status, and toolExecutionNotifications (coverage limits).
-    let mut sbom_rows: Vec<Value> = Vec::new();
-    let mut osv_db_loaded = false;
-    let mut coverage_limits: Vec<Value> = Vec::new();
-    if let Ok(doc) = serde_json::from_str::<Value>(&sarif_text) {
-        if let Some(runs) = doc.get("runs").and_then(Value::as_array) {
-            for run in runs {
-                let tool = run
-                    .pointer("/tool/driver/name")
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
-                if let Some(notifs) = run
-                    .pointer("/invocations/0/toolExecutionNotifications")
-                    .and_then(Value::as_array)
-                {
-                    for n in notifs.iter().take(64) {
-                        let code = n
-                            .pointer("/descriptor/id")
-                            .and_then(Value::as_str)
-                            .unwrap_or("analyzer.limit");
-                        let detail = n
-                            .pointer("/message/text")
-                            .and_then(Value::as_str)
-                            .unwrap_or("");
-                        coverage_limits.push(json!({
-                            "tool": tool,
-                            "code": code,
-                            "detail": detail
-                        }));
-                    }
-                }
-                if tool.eq_ignore_ascii_case("fdai-sca") {
-                    if let Some(props) = run.pointer("/invocations/0/properties") {
-                        osv_db_loaded = props
-                            .get("osvDbLoaded")
-                            .and_then(Value::as_bool)
-                            .unwrap_or(false);
-                        if let Some(arr) = props.get("sbomComponents").and_then(Value::as_array) {
-                            sbom_rows.extend(arr.iter().take(MAX_SBOM_COMPONENTS).cloned());
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    let summary = parse_sarif_2_1_0(&sarif_text, repo_id, commit_sha, 450)?;
-    let mut sast_findings: Vec<RuleFinding> = Vec::new();
-    let mut sca_findings: Vec<RuleFinding> = Vec::new();
-    for mut f in summary.findings {
-        if f.category == "sca"
-            || f.producers
-                .iter()
-                .any(|p| p.eq_ignore_ascii_case("fdai-sca"))
-        {
-            sca_findings.push(f);
-        } else if !is_skippable_scan_path(&f.file_path) {
-            f.category = String::from("sast");
-            sast_findings.push(f);
-        }
-    }
-    Ok((
-        sast_findings,
-        sca_findings,
-        sbom_rows,
-        osv_db_loaded,
-        coverage_limits,
-    ))
 }
 
 /// Imports an external SARIF 2.1.0 report (e.g., CodeQL, GitHub Actions, CI) into

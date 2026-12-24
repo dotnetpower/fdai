@@ -203,6 +203,16 @@ fn redteam_wave2_hardening_blocks_all_critical_and_high_bypasses() {
     assert!(!is_skippable_scan_path("src/attest_token.rs"));
     assert!(!is_skippable_scan_path("src/backtest_engine.py"));
     assert!(is_skippable_scan_path("src/test_auth.py"));
+    let analyzer = "tools/fdai-code-analyzer/crates";
+    for (file, skipped) in [
+        ("analyzer-rules/src/engine/mod.rs", true),
+        ("analyzer-cli/src/bench/part1.rs", true),
+        ("analyzer-cli/src/unseen_bench.rs", true),
+        ("analyzer-cli/src/scanner.rs", false),
+        ("analyzer-image/src/lib.rs", false),
+    ] {
+        assert_eq!(is_skippable_scan_path(&format!("{analyzer}/{file}")), skipped, "{file}");
+    }
 
     // CS-RT-32: mid-file #[cfg(test)] block does NOT hide production code below it
     let mid_cfg = "#[cfg(test)]\nmod helper {\n    const PEM: &str = \"-----BEGIN PRIVATE KEY-----\";\n}\npub fn prod() {\n    let _ = client.danger_accept_invalid_certs(true);\n}\n";

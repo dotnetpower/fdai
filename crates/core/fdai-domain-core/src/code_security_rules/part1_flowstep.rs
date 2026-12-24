@@ -514,6 +514,20 @@ pub fn is_skippable_scan_path(rel_path: &str) -> bool {
         || p.contains("/code_security_rules/")
         || p.ends_with("code_security_rules.rs")
         || p.ends_with("code_security_enterprise.rs")
+        || is_deep_analyzer_rule_file(p, stem)
+}
+
+/// Detection tables and vulnerable samples of the deep analyzer. Its other code, such as the
+/// file and image readers, stays in the scan.
+fn is_deep_analyzer_rule_file(path: &str, stem: &str) -> bool {
+    path.strip_prefix("tools/fdai-code-analyzer/crates/")
+        .is_some_and(|rest| {
+            rest.starts_with("analyzer-rules/")
+                || rest.starts_with("analyzer-frontends/")
+                || rest.contains("/bench/")
+                || stem.ends_with("_bench")
+                || matches!(stem, "bench" | "autofix" | "head_to_head")
+        })
 }
 
 /// Maps a relative file path to its canonical display language for the Console.

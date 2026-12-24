@@ -68,12 +68,14 @@ pub use part1_invalidate_hot_ontology_cach::{
     ScanContainerImageRequest, TriggerScanRequest, UpdatePolicyRequest,
 };
 mod source_tree_scan;
-use source_tree_scan::{scan_source_tree, SourceLaneOutput};
+use source_tree_scan::{is_hidden, is_skipped_folder, scan_source_tree, SourceLaneOutput};
+mod analyzer_lane;
+use analyzer_lane::{leaves_code_unchecked, run_fdai_code_analyzer_lane, AnalyzerReport};
 mod part2_run_deterministic_scan;
 #[allow(unused_imports)]
 use part2_run_deterministic_scan::{
     fetch_latest_run_fingerprints, promote_rescan_verified_claims, resolve_git_commit_sha,
-    run_fdai_code_analyzer_lane, run_pure_rust_deterministic_lane, run_trivy_fs_lane,
+    run_pure_rust_deterministic_lane, run_trivy_fs_lane,
     sanitize_container_image_target,
 };
 pub use part2_run_deterministic_scan::{import_sarif_report, run_deterministic_scan};
