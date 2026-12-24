@@ -244,7 +244,7 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
         String::new()
     };
     let incidents_sql = format!(
-        "SELECT correlation_id, COALESCE(projected_state, 'unknown'), COALESCE(projected_vertical, 'unattributed'), COALESCE(projected_severity, 'medium'), COALESCE(group_history_count, 0), COALESCE(canonical_opened_at, ''), COALESCE(canonical_incident_number, ''), COALESCE(search_document, '') FROM operator_incident_projection WHERE {CURRENT_INCIDENT_PREDICATE_SQL}{incident_scope} ORDER BY last_seq DESC LIMIT 20"
+        "SELECT correlation_id, COALESCE(projected_state, 'unknown'), COALESCE(projected_vertical, 'unattributed'), COALESCE(projected_severity, 'medium'), COALESCE(group_history_count, 0), COALESCE(canonical_opened_at, ''), COALESCE(canonical_incident_number, ''), COALESCE((history->0->'entry')::text, '') FROM operator_incident_projection WHERE {CURRENT_INCIDENT_PREDICATE_SQL}{incident_scope} ORDER BY last_seq DESC LIMIT 20"
     );
     // Counted over every row, not over the 20 most recent ones listed above.
     let incident_counts_sql = format!(
@@ -569,12 +569,7 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
             let hist_cnt = cell_i64(row, 4).unwrap_or(0);
             let opened = cell_str(row, 5);
             let inc_num = cell_str(row, 6);
-            let search_doc = cell_str(row, 7);
-            let affected_resource = search_doc
-                .split_whitespace()
-                .find_map(|tok| tok.strip_prefix("resource:"))
-                .unwrap_or("")
-                .to_string();
+            let entry: Value = serde_json::from_str(&cell_str(row, 7)).unwrap_or(Value::Null);
             if !cid.is_empty() {
                 inc_by_corr.insert(cid.clone(), (sev.clone(), st.clone(), vert.clone()));
             }
@@ -588,11 +583,10 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
                 ("live", "해결 완료".to_string())
             };
             let inc_href = format!("/operations/incidents?item={}", encode_item_param(&cid));
-            recent_observations.push(json!({
+            let mut observation = json!({
                 "id": cid,
                 "target": cid,
                 "incident_number": if inc_num.is_empty() { Value::Null } else { json!(inc_num) },
-                "affected_resource": if affected_resource.is_empty() { Value::Null } else { json!(affected_resource) },
                 "category": format!("운영 장애 · {vert_ko} · 기록 {hist_cnt}건"),
                 "status": st_ko,
                 "raw_status": st,
@@ -600,13 +594,17 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
                 "raw_severity": sev,
                 "badge_label": badge_label,
                 "tone": tone,
-                "icon": "/azure-icons/monitor.svg",
+                "history_count": hist_cnt,
                 "observed_at": opened,
                 "deep_link_panel": "incidents",
                 "deep_link_item": cid,
                 "href": inc_href,
                 "summary": format!("{vert_ko} 영역에서 '{sev_ko}' 수준 장애가 '{st_ko}' 상태로 추적 중입니다 (기록 {hist_cnt}건).")
-            }));
+            });
+            if let Some(fields) = observation.as_object_mut() {
+                fields.extend(incident_facts(&entry));
+            }
+            recent_observations.push(observation);
         }
     }
 

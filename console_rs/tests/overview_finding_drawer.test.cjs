@@ -1,0 +1,75 @@
+"use strict";
+// Title, status and evaluation logic of the incident and chart point drawer, run as shipped.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const ROOT = path.join(__dirname, "..");
+const read = (file) => fs.readFileSync(path.join(ROOT, file), "utf8");
+const block = (name, file) => {
+  const m = read(file).match(new RegExp(`// <${name}>([\\s\\S]*?)// </${name}>`));
+  assert.ok(m, `${name} block exists`);
+  return m[1];
+};
+const NAMES = [
+  "ovFindingTitleKo", "ovFindingProblemKo", "ovIncidentStatusKo", "ovCleanRuleText", "ovSameRuleViolations",
+  "ovApprovalState", "ovIsViolationPoint", "ovFindingFromPoint",
+];
+const code = block("fdai-rule-text", "templates/shared/rule-text.js") + block("ov-finding-text", "templates/overview/scripts/10-finding-drawer.js");
+const ov = vm.runInNewContext(`(() => {
+  const ovHumanize = { ruleId: (id) => "규칙:" + id };
+  const extractRgFromArmPath = () => "";
+  ${code}
+  return { ${NAMES.join(", ")} };
+})()`);
+const plain = (v) => JSON.parse(JSON.stringify(v));
+
+test("a title says what is wrong and where, for every kind of recorded incident", () => {
+  assert.equal(ov.ovFindingTitleKo({ rule_id: "object-storage.https-only.required", affected_resource: "stfdai", affected_count: 1 }).endsWith("미준수 · stfdai"), true);
+  assert.equal(ov.ovFindingTitleKo({ rule_id: "azure-policy.e71308d3-144b-4262-b144-efdc3cc90517", affected_resource: "workers", affected_count: 13 }), "서브넷 NSG 연결 미준수 · 리소스 13개");
+  assert.equal(ov.ovFindingTitleKo({ rule_id: "azure-policy.00000000-0000-0000-0000-000000000000", affected_resource: "vm-a", affected_count: 1 }), "Azure Policy (00000000) 미준수 · vm-a");
+  assert.equal(ov.ovFindingTitleKo({ statement: "Microsoft Defender for Key Vault should be enabled", resource_type: "subscription", affected_count: null }), "Key Vault용 Microsoft Defender 보호 플랜 비활성화 · Azure 구독 전체");
+});
+
+test("an incident without a rule or sentence says so and invents nothing", () => {
+  assert.equal(ov.ovFindingProblemKo({}), "");
+  assert.equal(ov.ovFindingTitleKo({}), "내용이 기록되지 않은 장애");
+  assert.equal(ov.ovFindingTitleKo({ affected_resource: "gpu-validation", affected_count: 1 }), "내용이 기록되지 않은 장애 · gpu-validation");
+});
+
+test("an open incident is unresolved, and any other state keeps its recorded name", () => {
+  assert.equal(ov.ovIncidentStatusKo({ raw_status: "open", status: "진행 중" }), "미해결");
+  assert.equal(ov.ovIncidentStatusKo({ raw_status: "resolved", status: "해결됨" }), "해결됨");
+});
+
+test("catalog text loses code marks, the evaluation snapshot and the template id", () => {
+  assert.equal(ov.ovCleanRuleText("`remediate.storage-https-only` 템플릿을 통해 HTTPS 전용으로 전환"), "HTTPS 전용으로 전환");
+  assert.equal(ov.ovCleanRuleText("HIL 승인을 거치는 `remediate.aks-private` 조치로 프라이빗 전환"), "프라이빗 전환");
+  assert.equal(ov.ovCleanRuleText("공용 API 서버 [실제 운영 평가 현황: 위반 2]"), "공용 API 서버");
+});
+
+test("a target missing from an incomplete sample is unknown, not compliant", () => {
+  const complete = { violated: 2, sample_violated_resources: ["resource:s/a", "resource:s/b"] };
+  assert.deepEqual(plain(ov.ovSameRuleViolations(complete, "s/a")), { others: ["resource:s/b"], violated: 2, complete: true, targetViolates: true });
+  assert.equal(ov.ovSameRuleViolations(complete, "s/c").targetViolates, false);
+  assert.equal(ov.ovSameRuleViolations({ violated: 9, sample_violated_resources: ["s/a"] }, "s/c").targetViolates, null);
+});
+
+test("an approval counts only while it waits, and a partial queue never proves there is none", () => {
+  const finding = { rule_id: "r", target_ref: "resource:s/a" };
+  const item = { rule_id: "r", target_resource_ref: "s/a", expired: false, status: "pending" };
+  assert.equal(ov.ovApprovalState({ items: [item], total_count: 1 }, finding), "pending");
+  assert.equal(ov.ovApprovalState({ items: [{ ...item, expired: true }], total_count: 1 }, finding), "none");
+  assert.equal(ov.ovApprovalState({ items: [{ ...item, expired: true }], total_count: 5 }, finding), "");
+  assert.equal(ov.ovApprovalState(null, finding), "");
+});
+
+test("only a rule evaluation with a violation reason opens as a violation", () => {
+  const pt = { rule_id: "r", reason: "missing_required_tag:owner", action_kind: "control_loop.t0_evaluate" };
+  assert.equal(ov.ovIsViolationPoint(pt), true);
+  assert.equal(ov.ovIsViolationPoint({ ...pt, reason: "resolved" }), false);
+  assert.equal(ov.ovIsViolationPoint({ ...pt, action_kind: "inventory.upsert" }), false);
+  assert.equal(ov.ovIsViolationPoint({ ...pt, rule_id: "" }), false);
+});

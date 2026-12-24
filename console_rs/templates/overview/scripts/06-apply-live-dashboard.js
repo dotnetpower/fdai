@@ -418,17 +418,7 @@
           if (!item) return "관측 대상";
           const rawTarget = String(item.target || item.id || "").trim();
           if (item.deep_link_panel === "incidents" || rawTarget.startsWith("corr-")) {
-            const vertKo = item.raw_vertical === "resilience"
-              ? "복원력"
-              : (item.raw_vertical === "change_safety" || item.raw_vertical === "change-safety")
-                ? "변경 안전"
-                : (item.raw_vertical === "cost_governance" || item.raw_vertical === "cost-governance")
-                  ? "비용 거버넌스"
-                  : "운영";
-            const sevKo = ovHumanize.severity(item.raw_severity || "medium");
-            const numMatch = rawTarget.match(/(\d+)$/);
-            const suffix = numMatch ? ` #${numMatch[1]}` : "";
-            return `${vertKo} ${sevKo} 장애${suffix}`;
+            return ovFindingTitleKo(item);
           }
           if (rawTarget.includes("vmss") || rawTarget.includes("aks-") || rawTarget.includes("rg-")) {
             return ovHumanize.shortResource(rawTarget);
@@ -445,7 +435,7 @@
             sigChips[1],
             topObs || (inc && inc > 0) ? "var(--sig-sre)" : "var(--sig-live)",
             topObs ? `최근 감지 · ${topName}` : (inc !== null ? `진행 장애 ${inc.toLocaleString()}건` : "진행 장애: 미측정"),
-            {
+            topPanel === "incidents" && topObs ? ovIncidentDrawerAttrs(topObs) : {
               title: topObs ? `${topName}${topObs.incident_number ? ` (${topObs.incident_number})` : ""}` : "운영 장애 실측 현황",
               badge: topObs ? (topObs.badge_label || "실측 관측") : "장애",
               tone: topObs ? (topObs.tone || "sre") : "live",
@@ -519,7 +509,7 @@
           setBadgeWithDot(tBadge, `cs-badge tone-${first.tone || "live"}`, first.badge_label || "최근 기록");
           if (tText) {
             const firstTarget = formatObservationLabel(first);
-            const fullLine = `${firstTarget}: ${first.summary || first.category}`;
+            const fullLine = first.deep_link_panel === "incidents" ? firstTarget : `${firstTarget}: ${first.summary || first.category}`;
             tText.textContent = fullLine;
             tText.title = fullLine;
             tText.setAttribute("data-ut-tip", fullLine);
@@ -545,7 +535,6 @@
               const timeKo = ovHumanize.timestamp(item.observed_at);
               const dlPanel = item.deep_link_panel || "audit";
               const dlHref = ovBuildItemUrl(dlPanel, itemId);
-              const dlHrefLabel = dlPanel === "incidents" ? "인시던트 상세 열기 →" : "운영 이력 기록 열기 →";
 
               const tdTarget = createEl("td", "cell-strong");
               const rowSpan = createEl("span", "ov-icon-row");
@@ -558,7 +547,7 @@
               targetSpan.title = targetKo;
               if (targetKo) targetSpan.setAttribute("data-ut-tip", targetKo);
               rowSpan.appendChild(targetSpan);
-              // Rows of the same incident class share a label; the incident number tells them apart.
+              // Incidents of the same rule and target share a title; the incident number tells them apart.
               const incRef = String(item.incident_number || "").trim();
               if (incRef && !targetKo.includes(incRef)) {
                 rowSpan.appendChild(createEl("span", "ov-row-ref", incRef));
@@ -579,19 +568,19 @@
                 tdTime.appendChild(age);
               }
               const tdAct = document.createElement("td");
-              tdAct.appendChild(makeDrawerButton("상세 보기", {
+              tdAct.appendChild(makeDrawerButton("상세 보기", dlPanel === "incidents" ? ovIncidentDrawerAttrs(item) : {
                 title: `${targetKo}${item.incident_number ? ` (${item.incident_number})` : ""}`,
                 badge: item.badge_label || item.status || "관측",
                 tone: item.tone || "live",
                 meta: `${item.category || "실측 관측"} · ${timeKo}`,
                 facts: "",
                 tech: itemId
-                  ? ovFormatKv([[dlPanel === "incidents" ? "연관 추적 ID" : "대상 리소스 ID", itemId]])
+                  ? ovFormatKv([["대상 리소스 ID", itemId]])
                   : "",
                 body: item.summary || "운영 DB에서 조회된 주요 관측 항목입니다.",
                 itemId,
                 href: dlHref,
-                hrefLabel: dlHrefLabel,
+                hrefLabel: "운영 이력 기록 열기 →",
               }));
 
               tr.append(tdTarget, tdCat, tdSt, tdTime, tdAct);
@@ -642,8 +631,8 @@
           ? `대상: ${bf.sample_resources.slice(0, 3).join(", ")}`
           : (bf.summary || "");
         return drItemLink({
-          icon: "/azure-icons/key-vault.svg",
-          title: ovHumanize.ruleId(bf.rule_id || "") || bf.rule_id || "규칙 위반",
+          icon: window.fdaiResolveAzureIcon("", bf.sample_resources?.[0]),
+          title: ovFindingProblemKo(bf) || "규칙 위반",
           sub: refs || `${bf.rule_id || ""}`,
           badge: `${ovHumanize.severity(sevRaw)} · ${fmtNum(bf.count)}건`,
           tone: sevRaw === "critical" || sevRaw === "high" ? "sec" : (sevRaw === "medium" ? "sre" : "neutral"),

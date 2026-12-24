@@ -18480,6 +18480,41 @@ button.ov-dr-action {
   padding-top: 12px;
   font-weight: 400;
 }
+/* Plain copy inside a drawer section (summary sentence, rule name, caption) */
+.ov-dr-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--cs-text);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.ov-dr-text.is-strong {
+  font-weight: 600;
+}
+.ov-dr-text.is-soft {
+  font-size: 12px;
+  color: var(--cs-text-soft);
+}
+.ov-dr-finding-stats,
+.ov-dr-finding-peers {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 10px;
+}
+.ov-dr-finding-stats:empty,
+.ov-dr-finding-peers:empty {
+  display: none;
+}
+.ov-dr-steps {
+  margin: 0;
+  padding: 0 0 0 16px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--cs-text);
+  word-break: keep-all;
+}
 .drawer-panel .drawer-desc[data-drawer-block="summary"] {
   margin: 0;
   font-size: 13px;

@@ -545,8 +545,9 @@ test("close labels use one term and the dashboard incident status is stated once
   for (const ko of ["상세 패널 닫기", "설정 화면으로 이동", "다음 행동", "현재 항목 링크 복사", "이 항목 채팅으로 질문"]) {
     assert.ok(I18N.includes(`["${ko}", "`), `English pair for ${ko}`);
   }
-  assert.ok(OV_09.includes('drSection("인시던트 핵심 정보", matchedObs.incident_number || "")'));
-  assert.ok(OV_09.includes('["진행 상태", matchedObs.status || "관측 중"]'), "the status fact itself is kept");
+  const OV_FINDING = read("templates/overview/scripts/10-finding-drawer.js");
+  assert.equal(OV_FINDING.split("ovIncidentStatusKo(item)}`").length - 1, 2, "the badge states the status: once in the head, once in a list row");
+  assert.ok(!OV_FINDING.includes('"진행 상태"'), "the body does not repeat the status");
 });
 
 test("subtab-only panels are discoverable from the explorer and the command palette", () => {

@@ -41,6 +41,8 @@ pub(crate) const HIL_PARK_PENDING_COUNT_SQL: &str = "SELECT count(*) FROM state_
          WHERE dec.key = 'console_v1:operations:hil_decision:' || COALESCE(NULLIF(kv.value->>'approval_id', ''), substring(kv.key from 10)) \
        )";
 
+mod incident_facts;
+use incident_facts::incident_facts;
 mod scope_sql;
 use scope_sql::{
     dashboard_bucket_step_sql, resource_category_key, resource_category_sql,

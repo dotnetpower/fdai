@@ -84,6 +84,35 @@ for (const [page, cases] of Object.entries(CASES)) {
   });
 }
 
+test("the incident and chart point drawer has no Korean left in English mode", () => {
+  const i18n = loadEngine("overview");
+  i18n.run(read(path.join(ROOT, "templates"), "shared/rule-text.js"));
+  i18n.run(read(path.join(ROOT, "templates"), "overview/scripts/10-finding-drawer.js"));
+  for (const ko of [
+    "AKS 비공개 클러스터 구성 기준 미준수 · aks-lab",
+    "서브넷 NSG 연결 미준수 · 리소스 13개",
+    "Azure Policy (00000000) 미준수 · vm-a",
+    "Key Vault용 Microsoft Defender 보호 플랜 비활성화 · Azure 구독 전체",
+    "내용이 기록되지 않은 장애 · gpu-validation",
+    "높음 · 미해결",
+    "높음 · 규칙 위반",
+    "12월 24일 22:39 감지 · 변경 안전",
+    "INC-71290 · 12월 24일 22:39 감지",
+    "실측 상세 · INC-71290",
+    "최근 감지 · AKS 비공개 클러스터 구성 기준 미준수 · aks-lab",
+    "이미 고쳐졌는지 먼저 확인",
+    "기록된 원문: Microsoft Defender for Key Vault should be enabled",
+    "심각도 높음 장애가 등록되었지만, 위반 규칙과 대상이 기록되지 않았습니다.",
+    "gpu-validation에 심각도 높음 장애가 등록되었지만, 위반 내용이 기록되지 않았습니다.",
+    "aks-lab에서 확인된 문제: 서브넷 NSG 연결 미준수.",
+    "같은 규칙을 위반한 다른 리소스 (전체 위반 9개 중 일부)",
+    "차트 구간에서 4번 감지됨 (11:03:22, 10:03:20, 09:03:19 …)",
+    "이 규칙으로 평가한 리소스 2개",
+    "관찰 전용: FDAI가 설정을 직접 바꾸지 않습니다.",
+  ]) assert.doesNotMatch(i18n.translate(ko), HANGUL, `${ko} => ${i18n.translate(ko)}`);
+  assert.equal(i18n.translate("최근 감지 · AKS 비공개 클러스터 구성 기준 미준수 · aks-lab"), "Latest: AKS private cluster not met · aks-lab");
+});
+
 test("a value that was not measured never becomes a number or a certain statement", () => {
   const i18n = loadEngine("agents");
   const out = i18n.translate("월 12/21 00시 구간 (KST): 운영 이력 미측정 (수집된 데이터 없음 · 0건 대체 금지)");

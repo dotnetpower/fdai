@@ -1019,7 +1019,6 @@
       const s = String(raw || "").trim();
       if (!s) return "";
       const exact = {
-        "Elevated container restart rate on monitored workload": "모니터링 대상 워크로드에서 컨테이너 반복 재시작 급증 감지",
         "Configuration baseline drift reconciled after inventory sync": "리소스 동기화 후 설정 기준선 이탈 자동 복구 완료",
         "Configuration drift verified and reconciled in shadow mode.": "관찰 모드에서 설정 기준선 이탈을 확인하고 정상화했습니다.",
         "change safety": "변경 안전",
@@ -1057,21 +1056,6 @@
         .replace(/\s*\((?:no_diagnostic_settings|no_private_endpoint|https_only_disabled)\)\s*(?:\([^)]+\))?\s*$/i, "")
         .trim();
 
-      const AZURE_POLICY_DEF_KO = {
-        "fc9b3da7-8347-4380-8e70-0a0361d8dedd": "Linux VM 컴퓨팅 보안 기준선 준수",
-        "fc4d8e41-e223-45ea-9bf5-eada37891d87": "VM·VMSS 호스트 기반 암호화(EncryptionAtHost)",
-        "fc5e4038-4584-4632-8c85-c0448d374b2c": "Azure Firewall 보호 구성",
-        "013e242c-8828-4970-87b3-ab247555486d": "VM Azure Backup 백업 활성화",
-        "090c7b07-b4ed-4561-ad20-e9075f3ccaff": "컨테이너 레지스트리(ACR) 취약점 평가",
-        "13a6c84f-49a5-410a-b5df-5b880c3fe009": "Linux VM 신뢰할 수 있는 부팅(Trusted Boot)",
-        "3ac7c827-eea2-4bde-acc7-9568cd320efa": "서버 시크릿 노출 점검",
-        "501541f7-f7e7-4cd6-868c-4190fdad3ac9": "서버 취약점 평가 적용",
-        "630c64f9-8b6b-4c64-b511-6544ceff6fd6": "Linux VM SSH 키 인증 강제",
-        "6ba6d016-e7c3-4842-b8f2-4992ebc0d72d": "VM 내 SQL Server 취약점 평가 조치",
-        "ae89ebca-1c92-4898-ac2c-9f63decb045c": "VM 게스트 구성(Guest Config) 확장 설치",
-        "ca88aadc-6e2b-416c-9de2-5a0f01d1693f": "Linux 디스크 암호화 구성",
-        "f85bf3e0-d513-442e-89c3-1784ad63382b": "VM 시스템 보안 업데이트 적용",
-      };
       if (!window._fdaiAzurePolicyDefKo) window._fdaiAzurePolicyDefKo = AZURE_POLICY_DEF_KO;
       const knownPolicy = AZURE_POLICY_DEF_KO[String(policyDefinitionId || "").toLowerCase()];
       if (knownPolicy && /^Azure Policy NonCompliant:/i.test(s)) return opsUnmetPolicyKo(knownPolicy);
@@ -1085,44 +1069,12 @@
         return mapped ? opsUnmetPolicyKo(mapped) : `Azure Policy 정책 비준수 (${shortId}…)`;
       }
 
-      // Common Microsoft Defender for Cloud & Azure security posture recommendations -> natural Korean
-      const defenderExact = [
-        [/^Microsoft Defender for Storage plan should be enabled with Malware Scanning and Sensitive Data Threat Detection/i, "스토리지용 Defender 플랜(악성코드 검사·민감 데이터 위협 탐지) 비활성화"],
-        [/^Microsoft Defender for Storage(?: plan)? should be enabled/i, "스토리지용 Microsoft Defender 보호 플랜 비활성화"],
-        [/^Microsoft Defender for servers should be enabled/i, "서버용 Microsoft Defender 보호 플랜 비활성화"],
-        [/^Microsoft Defender for open-source relational databases should be enabled/i, "오픈소스 관계형 DB용 Defender 보호 플랜 비활성화"],
-        [/^Microsoft Defender for Key Vault should be enabled/i, "Key Vault용 Microsoft Defender 보호 플랜 비활성화"],
-        [/^Microsoft Defender for Containers should be enabled/i, "컨테이너용 Microsoft Defender 보호 플랜 비활성화"],
-        [/^Microsoft Defender for App Service should be enabled/i, "App Service용 Microsoft Defender 보호 플랜 비활성화"],
-        [/^Microsoft Defender for Resource Manager should be enabled/i, "Resource Manager용 Microsoft Defender 보호 플랜 비활성화"],
-        [/^Microsoft Defender CSPM should be enabled/i, "Microsoft Defender CSPM(클라우드 보안 태세 관리) 비활성화"],
-        [/^Microsoft Defender for SQL should be enabled for unprotected PostgreSQL flexible servers/i, "PostgreSQL 유연한 서버용 SQL Defender 미적용"],
-        [/^Microsoft Defender for SQL should be enabled/i, "SQL용 Microsoft Defender 보호 플랜 비활성화"],
-        [/^Secure transfer to storage accounts should be enabled/i, "스토리지 계정 보안 전송(HTTPS) 비활성화"],
-        [/^Key Vault secrets should have an expiration date/i, "Key Vault 비밀 만료일 미설정"],
-        [/^Managed identity should be enabled on web apps/i, "웹 앱 관리 ID(Managed Identity) 비활성화"],
-        [/^Linux virtual machines should enable Azure Disk Encryption or EncryptionAtHost\.?/i, "Linux VM 디스크 암호화(ADE·호스트 암호화) 미적용"],
-        [/^postgresql-server\.high-availability\s*[\u2014-]\s*/i, "PostgreSQL 서버 고가용성(HA) 비활성화"],
-        [/^secret-store\.diagnostic-settings-required\s*[\u2014-]\s*/i, "Key Vault 진단 로그 설정 누락"],
-        [/^object-storage\.private-endpoint\.required\s*[\u2014-]\s*/i, "스토리지 계정 프라이빗 엔드포인트 미구성"],
-        [/^object-storage\.https-only\.required\s*[\u2014-]\s*/i, "스토리지 계정 HTTPS 전용 전송 비활성화"],
-      ];
-      const named = stripped.replace(/^Azure Policy NonCompliant:\s*/i, "");
-      for (const [rx, ko] of defenderExact) {
-        if (rx.test(named)) {
-          // Preserve trailing resource name if present like "(kv-fdairh2610-release)" on non-scope titles
-          const resTail = stripped.match(/\(([a-z0-9][a-z0-9._-]{2,})\)$/i);
-          if (resTail && !/^scope-/i.test(resTail[1]) && !/^\d+\s+resources?$/i.test(resTail[1])) {
-            return `${ko} · ${resTail[1]}`;
-          }
-          return ko;
-        }
-      }
-
-      // Generic "Microsoft Defender for <X> should be enabled" fallback
-      const defGen = stripped.match(/^Microsoft Defender for ([^|(]+?)(?:\s+plan)?\s+should be enabled/i);
-      if (defGen) {
-        return `${defGen[1].trim()}용 Microsoft Defender 보호 플랜 비활성화`;
+      // Defender for Cloud and Azure security recommendations
+      const postureKo = opsPostureTitleKo(stripped);
+      if (postureKo) {
+        // Preserve trailing resource name if present like "(kv-fdairh2610-release)" on non-scope titles
+        const resTail = stripped.match(/\(([a-z0-9][a-z0-9._-]{2,})\)$/i);
+        return resTail && !/^scope-/i.test(resTail[1]) ? `${postureKo} · ${resTail[1]}` : postureKo;
       }
 
       const ruleTitle = opsRuleTitleKo(s, AZURE_POLICY_DEF_KO);

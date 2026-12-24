@@ -1,4 +1,4 @@
-// Readable text and list rules of the operations screens (16-readable-text.js), run as shipped.
+// Readable text and list rules of the operations screens (16-readable-text.js and shared/rule-text.js), run as shipped.
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -6,6 +6,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const source = fs.readFileSync(path.join(__dirname, "../templates/operations/scripts/16-readable-text.js"), "utf8");
+const shared = fs.readFileSync(path.join(__dirname, "../templates/shared/rule-text.js"), "utf8");
 const block = (name, from = source) => {
   const m = from.match(new RegExp(`// <${name}>([\\s\\S]*?)// </${name}>`));
   assert.ok(m, `${name} block exists`);
@@ -17,7 +18,7 @@ const NAMES = [
   "compareBaselineRows", "compareVulnRiskRows", "matchesOpsScope", "opsPresentFilterOptions", "opsPolicyNameFromTitle", "isHashedResourceName",
   "opsPlanForLite", "opsInspectOnlyTexts", "isHiddenLinkedIncident", "opsUnmetPolicyKo",
 ];
-const code = ["fdai-ops-readable-text", "fdai-ops-list-logic", "fdai-ops-incident-plan"].map((n) => block(n)).join("\n");
+const code = [block("fdai-rule-text", shared), ...["fdai-ops-readable-text", "fdai-ops-list-logic", "fdai-ops-incident-plan"].map((n) => block(n))].join("\n");
 const ops = vm.runInNewContext(`(() => {${code}\nreturn { ${NAMES.join(", ")} };})()`);
 const plain = (v) => JSON.parse(JSON.stringify(v));
 const SUB = "11111111-2222-3333-4444-555555555555";

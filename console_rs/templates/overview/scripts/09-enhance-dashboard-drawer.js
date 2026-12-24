@@ -29,6 +29,8 @@
         lastDrawerTriggerEl = triggerEl;
         const resetSummaryEl = document.getElementById("fdaiDrawerBody");
         if (resetSummaryEl) resetSummaryEl.hidden = false;
+        const headNote = document.querySelector("#fdaiDrawerPanel .ov-drawer-boundary-note");
+        if (headNote) headNote.textContent = "실측 상세";
         const isDash = Boolean(triggerEl.closest('.panel-view[data-panel-id="dashboard"]'));
         const isCtrlGuard = Boolean(triggerEl.closest('.panel-view[data-panel-id="control-assurance"]') && triggerEl.hasAttribute("data-guard-code"));
         const panelEl = triggerEl.closest(".panel-view[data-panel-id]");
@@ -276,20 +278,12 @@
                 const openIncs = (Array.isArray(dashSnap.recent_observations) ? dashSnap.recent_observations : [])
                   .filter((o) => o && o.deep_link_panel === "incidents" && !["resolved", "closed"].includes(String(o.raw_status || "").toLowerCase()));
                 openIncs.slice(0, 2).forEach((o) => {
-                  const ticket = o.incident_number ? `${o.incident_number} · ` : "";
-                  frag.appendChild(drItemLink({
-                    icon: "/azure-icons/monitor.svg",
-                    title: `${ticket}${ovHumanize.severity(o.raw_severity || "high")} 장애 (${o.status || "진행 중"})`,
-                    sub: `${o.affected_resource ? `대상: ${o.affected_resource} · ` : ""}${ovHumanize.timestamp(o.observed_at)}`,
-                    badge: o.badge_label || "진행 중",
-                    tone: "sre",
-                    href: ovBuildItemUrl("incidents", o.deep_link_item || o.id || ""),
-                  }));
+                  frag.appendChild(drIncidentItem(o));
                 });
                 const failedS = Array.isArray(dashSnap.failed_resource_samples) ? dashSnap.failed_resource_samples : [];
                 failedS.slice(0, 3).forEach((fr) => {
                   frag.appendChild(drItemLink({
-                    icon: "/azure-icons/virtual-machine.svg",
+                    icon: window.fdaiResolveAzureIcon(fr.resource_type, fr.name),
                     title: `${fr.name || fr.id}${fr.resource_group ? ` (${fr.resource_group})` : ""}`,
                     sub: `${ovHumanize.resourceType(fr.resource_type || "")} · 프로비저닝 실패`,
                     badge: "실패",
@@ -725,7 +719,7 @@
               const typeKo = ovHumanize.resourceType(fr.resource_type || "") || "Azure 리소스";
               const subParts = [typeKo, fr.resource_group || ""].filter(Boolean);
               fList.appendChild(drItemLink({
-                icon: "/azure-icons/monitor.svg",
+                icon: window.fdaiResolveAzureIcon(fr.resource_type, fr.name),
                 parentPrefix: parsed.parent,
                 title: parsed.name,
                 sub: subParts.join(" · "),
@@ -760,7 +754,7 @@
               const typeKo = ovHumanize.resourceType(sr.resource_type || "") || "Azure 리소스";
               const subParts = [typeKo, sr.resource_group || ""].filter(Boolean);
               stList.appendChild(drItemLink({
-                icon: "/azure-icons/virtual-machine.svg",
+                icon: window.fdaiResolveAzureIcon(sr.resource_type, sr.name),
                 parentPrefix: parsed.parent,
                 title: parsed.name,
                 sub: subParts.join(" · "),
@@ -877,16 +871,7 @@
             });
             const iList = createEl("div", "ov-dr-list");
             openIncidents.slice(0, 3).forEach((o) => {
-              const ticket = o.incident_number ? `${o.incident_number} · ` : "";
-              const targetHint = o.affected_resource ? `대상: ${o.affected_resource} · ` : "";
-              iList.appendChild(drItemLink({
-                icon: "/azure-icons/monitor.svg",
-                title: `${ticket}${ovHumanize.severity(o.raw_severity || "high")} 장애 (${o.status || "진행 중"})`,
-                sub: `${targetHint}${o.category || "운영 장애"} · ${ovHumanize.timestamp(o.observed_at)}`,
-                badge: o.badge_label || "진행 중",
-                tone: "sre",
-                href: ovBuildItemUrl("incidents", o.deep_link_item || o.id || ""),
-              }));
+              iList.appendChild(drIncidentItem(o));
             });
             sInc.appendChild(iList);
             rich.appendChild(sInc);
@@ -1140,9 +1125,21 @@
         }
 
         // B-1 & B-2: Scatter Point Event
-        if (triggerEl.classList.contains("scatter-pt")) {
+        const isChartProxy = triggerEl.id === "ovGlDrawerProxy";
+        if (isChartProxy || triggerEl.classList.contains("scatter-pt")) {
           const pts = Array.isArray(d.scatter_points) ? d.scatter_points : [];
-          const pt = pts.find((p) => String(p.id || "") === itemId);
+          // The live pulse adds points that the last dashboard snapshot does not hold yet.
+          const pt = pts.find((p) => String(p.id || "") === itemId) || (isChartProxy ? triggerEl.ovPoint : null);
+          if (pt && ovIsViolationPoint(pt)) {
+            const finding = ovFindingFromPoint(pt);
+            const detections = pts
+              .filter((p) => ovIsViolationPoint(p) && p.rule_id === pt.rule_id && ovRefKey(p.resource_ref) === ovRefKey(pt.resource_ref))
+              .sort((x, y) => Number(y.recorded_epoch_ms || 0) - Number(x.recorded_epoch_ms || 0))
+              .map((p) => ovHumanize.localClock(p.recorded_epoch_ms));
+            syncDrawerAskChatPrompt(triggerEl, panelId, itemId, ovFindingLeadKo(finding));
+            await mountFindingDrawer(rich, finding, { reqId, signal, detections });
+            return;
+          }
           if (pt) {
             const ev = buildScatterEventView(pt, pt.series || "auto");
             const sInfo = drSection("사건 핵심 정보", ev.clockKo);
@@ -1178,34 +1175,10 @@
         // C-2, D-1, D-2: Recent Observations (Incidents & Analyzer Findings)
         const matchedObs = obs.find((o) => String(o.deep_link_item || o.id || "") === itemId);
         if (matchedObs) {
-          const isIncident = matchedObs.deep_link_panel === "incidents";
-          if (isIncident) {
-            const vertKo = matchedObs.raw_vertical === "resilience"
-              ? "복원력 (Resilience)"
-              : (matchedObs.raw_vertical === "change_safety" || matchedObs.raw_vertical === "change-safety")
-                ? "변경 안전 (Change Safety)"
-                : "운영 일반";
-            const sInc = drSection("인시던트 핵심 정보", matchedObs.incident_number || "");
-            const incPairs = [
-              ["영역 · 심각도", `${vertKo} · ${ovHumanize.severity(matchedObs.raw_severity || "medium")}`],
-              ["진행 상태", matchedObs.status || "관측 중"],
-              ["감지 시각", ovHumanize.timestamp(matchedObs.observed_at)],
-            ];
-            if (matchedObs.affected_resource) {
-              incPairs.push(["영향 리소스", matchedObs.affected_resource]);
-            }
-            sInc.appendChild(drStatGrid(incPairs));
-            rich.appendChild(sInc);
-
-            const incActs = [
-              { label: "실행 추적(Trace)에서 전후 판단 보기", href: ovBuildItemUrl("trace", itemId) },
-            ];
-            if (matchedObs.affected_resource) {
-              const shortRes = matchedObs.affected_resource.split("/").pop() || matchedObs.affected_resource;
-              incActs.unshift({ label: `${shortRes} 6축 상태 확인`, href: ovBuildItemUrl("resources", "", { q: shortRes }) });
-            }
-            rich.appendChild(drActionsSection(incActs.slice(0, 2)));
-            mountRichDrawerSlot(rich, false);
+          if (matchedObs.deep_link_panel === "incidents") {
+            if (headNote && matchedObs.incident_number) headNote.textContent = `실측 상세 · ${matchedObs.incident_number}`;
+            syncDrawerAskChatPrompt(triggerEl, panelId, itemId, ovFindingLeadKo(matchedObs));
+            await mountFindingDrawer(rich, matchedObs, { reqId, signal, moreHref: ovBuildItemUrl("incidents", itemId) });
             return;
           }
 
