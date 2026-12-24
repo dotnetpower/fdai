@@ -31,9 +31,19 @@ struct MockSource {
     la: Mutex<BTreeMap<String, Result<Vec<Value>, String>>>,
     kudu: Mutex<BTreeMap<String, Result<Value, String>>>,
     calls: Mutex<Vec<String>>,
+    /// Per-workspace LA failure injection (`workspace -> error`).
+    la_ws_fail: Mutex<BTreeMap<String, String>>,
+    /// ARM GET responses keyed by path prefix (default `{"value": []}`).
+    arm: Mutex<BTreeMap<String, Result<Value, String>>>,
 }
 
 impl MockSource {
+    fn fail_workspace(&self, ws: &str, err: &str) {
+        self.la_ws_fail.lock().unwrap().insert(ws.to_string(), err.to_string());
+    }
+    fn set_arm(&self, path_prefix: &str, v: Result<Value, String>) {
+        self.arm.lock().unwrap().insert(path_prefix.to_string(), v);
+    }
     fn set_arg(&self, kql: &str, rows: Result<Vec<Value>, String>) {
         self.arg.lock().unwrap().insert(kql.to_string(), rows);
     }
@@ -54,14 +64,25 @@ impl MandatoryTelemetrySource for MockSource {
         let r = self.arg.lock().unwrap().get(kql).cloned().unwrap_or(Ok(Vec::new()));
         Box::pin(async move { r })
     }
-    fn query_log_analytics<'a>(&'a self, _w: &'a str, kql: &'a str, _t: &'a str) -> SourceFuture<'a, Vec<Value>> {
+    fn query_log_analytics<'a>(&'a self, w: &'a str, kql: &'a str, _t: &'a str) -> SourceFuture<'a, Vec<Value>> {
         self.calls.lock().unwrap().push(String::from("la"));
-        let r = self.la.lock().unwrap().get(kql).cloned().unwrap_or(Ok(Vec::new()));
+        let r = match self.la_ws_fail.lock().unwrap().get(w).cloned() {
+            Some(e) => Err(e),
+            None => self.la.lock().unwrap().get(kql).cloned().unwrap_or(Ok(Vec::new())),
+        };
         Box::pin(async move { r })
     }
     fn arm_get<'a>(&'a self, p: &'a str) -> SourceFuture<'a, Value> {
         self.calls.lock().unwrap().push(format!("arm_get {p}"));
-        Box::pin(async move { Ok(json!({"value": []})) })
+        let r = self
+            .arm
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(k, _)| p.starts_with(k.as_str()))
+            .map(|(_, v)| v.clone())
+            .unwrap_or_else(|| Ok(json!({"value": []})));
+        Box::pin(async move { r })
     }
     fn arm_list_appsettings<'a>(&'a self, _r: &'a str) -> SourceFuture<'a, Value> {
         self.calls.lock().unwrap().push(String::from("arm_list"));
@@ -101,7 +122,7 @@ fn state_with(policy: MandatoryMonitoringPolicy, src: Arc<MockSource>) -> Mandat
     MandatoryMonitoringObserverState::new(cfg(policy))
         .with_collection_config(MandatoryCollectionConfig {
             subscriptions: vec![String::from("sub-1")],
-            workspace_id: Some(String::from("ws-1")),
+            workspace_ids: vec![String::from("ws-1")],
             ..MandatoryCollectionConfig::default()
         })
         .with_telemetry_source(src)
@@ -632,4 +653,357 @@ fn flex_consumption_apps_use_function_execution_metrics() {
     m.insert(String::from("Requests"), 99.0);
     assert_eq!(app_requests_from_metrics(flex, &m), 10);
     assert_eq!(app_requests_from_metrics(web, &m), 99);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Multi-workspace read-in-place (50+ subscriptions over several existing LA workspaces)
+// ---------------------------------------------------------------------------------------------
+
+mod multi_workspace {
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    use fdai_domain_core::subscription_security_shield::mandatory_monitoring::{
+        ActivityLogCoverageState, MandatoryEvaluationStatus, MandatoryMonitoringPolicy,
+        ABSTAIN_LA_RESULT_TRUNCATED, ACTIVITY_LOG_COVERAGE_ACTOR, ACTIVITY_LOG_COVERAGE_GAP_ADVISORY,
+        MANDATORY_ACTIVITY_LOG_OPERATIONS, MANDATORY_ACTIVITY_LOG_OPERATION_SUFFIXES,
+    };
+    use fdai_http_runtime::serde_json::{json, Value};
+
+    use super::super::collectors::{
+        classify_activity_log_coverage, clamp_la_group_size, dedupe_activity_rows,
+        diagnostic_settings_la_workspaces, format_iso_utc, la_query_row_cap,
+        resolve_workspace_ids, subscription_diagnostic_settings_path, workspace_customer_id_map,
+        ARG_LOG_ANALYTICS_WORKSPACES_KQL, LA_AZURE_ACTIVITY_10M_KQL, MAX_MANDATORY_WORKSPACES,
+    };
+    use super::super::lanes::{coverage_gap_digest, LANE_FAST};
+    use super::super::telemetry_source::{
+        build_la_multi_query_body, chunk_workspaces, classify_la_error_response,
+        run_multi_workspace_query, LaGroupError,
+    };
+    use super::super::*;
+    use super::{activity_row, cfg, MockSource, T0};
+
+    const SUB_A: &str = "00000000-0000-0000-0000-00000000000a";
+    const SUB_B: &str = "00000000-0000-0000-0000-00000000000b";
+    const LAW_1: &str = "/subscriptions/00000000-0000-0000-0000-0000000000f1/resourceGroups/rg/providers/Microsoft.OperationalInsights/workspaces/law-1";
+    const LAW_2: &str = "/subscriptions/00000000-0000-0000-0000-0000000000f2/resourceGroups/rg/providers/Microsoft.OperationalInsights/workspaces/law-2";
+
+    fn ws(n: usize) -> String {
+        format!("00000000-0000-0000-0000-{n:012}")
+    }
+
+    fn state(workspaces: &[&str], subs: &[&str], src: Arc<MockSource>) -> MandatoryMonitoringObserverState {
+        MandatoryMonitoringObserverState::new(cfg(MandatoryMonitoringPolicy::default()))
+            .with_collection_config(MandatoryCollectionConfig {
+                subscriptions: subs.iter().map(|s| (*s).to_string()).collect(),
+                workspace_ids: workspaces.iter().map(|s| (*s).to_string()).collect(),
+                ..MandatoryCollectionConfig::default()
+            })
+            .with_telemetry_source(src)
+    }
+
+    #[test]
+    fn workspace_resolution_unions_all_keys_dedupes_validates_and_caps() {
+        let env: BTreeMap<&str, String> = BTreeMap::from([
+            ("FDAI_MANDATORY_WORKSPACE_IDS", format!("{}, {};bad/id {}", ws(1), ws(2), ws(1).to_uppercase())),
+            ("FDAI_MANDATORY_WORKSPACE_ID", ws(3)),
+            ("FDAI_MONITOR_WORKSPACE_ID", ws(2)),
+            ("FDAI_MONITOR_WORKSPACE_IDS", format!("{} {}", ws(4), ws(5))),
+        ]);
+        let got = resolve_workspace_ids(|k| env.get(k).cloned());
+        assert_eq!(got, vec![ws(1), ws(2), ws(3), ws(4), ws(5)]);
+
+        let many: String = (0..100).map(ws).collect::<Vec<_>>().join(",");
+        let capped = resolve_workspace_ids(|k| (k == "FDAI_MONITOR_WORKSPACE_IDS").then(|| many.clone()));
+        assert_eq!(capped.len(), MAX_MANDATORY_WORKSPACES);
+        assert!(resolve_workspace_ids(|_| None).is_empty());
+
+        assert_eq!(clamp_la_group_size(None), 10);
+        assert_eq!(clamp_la_group_size(Some("0")), 1);
+        assert_eq!(clamp_la_group_size(Some("500")), 50);
+        assert_eq!(clamp_la_group_size(Some("x")), 10);
+    }
+
+    #[test]
+    fn groups_chunk_deduped_workspaces_and_body_lists_secondaries_only() {
+        let mut list: Vec<String> = (0..23).map(ws).collect();
+        list.push(ws(3).to_uppercase());
+        let groups = chunk_workspaces(&list, 10);
+        assert_eq!(groups.iter().map(Vec::len).collect::<Vec<_>>(), vec![10, 10, 3]);
+        assert_eq!(chunk_workspaces(&list, 0).len(), 23, "clamped to >= 1");
+
+        let body = build_la_multi_query_body(&groups[2], "AzureActivity | take 1", "PT15M");
+        assert_eq!(body["workspaces"], json!([ws(21), ws(22)]));
+        let single = build_la_multi_query_body(&[ws(1)], "q", "PT1H");
+        assert!(single.get("workspaces").is_none());
+    }
+
+    #[test]
+    fn la_errors_are_classified_and_sanitized() {
+        let body = json!({"error": {"code": "BadArgumentError", "message": "secret-ish detail",
+            "details": [{"code": "FailedToResolveResource", "message": format!("Identity '{}' could not be resolved", ws(7)),
+                "target": "workspaces", "value": ws(7)}]}});
+        assert_eq!(classify_la_error_response(400, &body), LaGroupError::Unresolvable(vec![ws(7)]));
+        let msg_only = json!({"error": {"code": "BadArgumentError", "details": [
+            {"code": "FailedToResolveResource", "message": format!("Identity '{}' could not be resolved", ws(8))}]}});
+        assert_eq!(classify_la_error_response(400, &msg_only), LaGroupError::Unresolvable(vec![ws(8)]));
+        let forbidden = json!({"error": {"code": "InsufficientAccessError", "message": "token eyJ.abc.def"}});
+        let LaGroupError::Other(reason) = classify_la_error_response(403, &forbidden) else {
+            panic!("403 is not unresolvable");
+        };
+        assert_eq!(reason, "http_403:InsufficientAccessError");
+        assert!(!reason.contains("eyJ"));
+        assert_eq!(classify_la_error_response(500, &Value::Null), LaGroupError::Other(String::from("http_500")));
+    }
+
+    #[tokio::test]
+    async fn unresolvable_workspace_is_dropped_and_remainder_retried_once() {
+        let calls: Arc<Mutex<Vec<Vec<String>>>> = Arc::default();
+        let bad = ws(2);
+        let list = vec![ws(1), ws(2), ws(3)];
+        let c = calls.clone();
+        let out = run_multi_workspace_query(&list, 10, 4, move |g: Vec<String>| {
+            let c = c.clone();
+            let bad = bad.clone();
+            async move {
+                c.lock().unwrap().push(g.clone());
+                if g.contains(&bad) {
+                    Err(LaGroupError::Unresolvable(vec![bad]))
+                } else {
+                    Ok(g.iter().map(|w| json!({"TenantId": w})).collect())
+                }
+            }
+        })
+        .await;
+        assert_eq!(out.failed_workspaces, BTreeMap::from([(ws(2), String::from("unresolvable"))]));
+        assert_eq!(out.ok_workspaces, vec![ws(1), ws(3)]);
+        assert_eq!(out.rows.len(), 2);
+        assert_eq!(out.requests, 2, "one group request + one retry of the remainder");
+        assert_eq!(calls.lock().unwrap()[1], vec![ws(1), ws(3)]);
+    }
+
+    #[tokio::test]
+    async fn other_group_failure_falls_back_per_workspace_with_bounded_concurrency() {
+        let in_flight = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let list: Vec<String> = (1..=12).map(ws).collect();
+        let forbidden = ws(5);
+        let (f, p) = (in_flight.clone(), peak.clone());
+        let out = run_multi_workspace_query(&list, 3, 2, move |g: Vec<String>| {
+            let (f, p, forbidden) = (f.clone(), p.clone(), forbidden.clone());
+            async move {
+                let now = f.fetch_add(1, Ordering::SeqCst) + 1;
+                p.fetch_max(now, Ordering::SeqCst);
+                tokio::task::yield_now().await;
+                f.fetch_sub(1, Ordering::SeqCst);
+                if g.contains(&forbidden) {
+                    Err(LaGroupError::Other(String::from("http_403:InsufficientAccessError")))
+                } else {
+                    Ok(vec![json!({"n": g.len()})])
+                }
+            }
+        })
+        .await;
+        assert_eq!(out.failed_workspaces.len(), 1);
+        assert_eq!(out.failed_workspaces.get(&ws(5)).map(String::as_str), Some("http_403:InsufficientAccessError"));
+        assert_eq!(out.ok_workspaces.len(), 11, "the other members of the failing group survive");
+        // 4 groups + 3 per-workspace fallbacks for the failing group.
+        assert_eq!(out.requests, 7);
+        assert!(peak.load(Ordering::SeqCst) <= 2, "group concurrency is bounded");
+    }
+
+    #[test]
+    fn activity_rows_dedupe_by_event_data_id_then_ring_key() {
+        let mut a = activity_row(&format_iso_utc(T0));
+        a["EventDataId"] = json!("evt-1");
+        a["TenantId"] = json!(ws(1));
+        let mut b = a.clone();
+        b["TenantId"] = json!(ws(2));
+        let no_id_1 = activity_row(&format_iso_utc(T0 + 1_000));
+        let no_id_2 = no_id_1.clone();
+        let (rows, dropped) = dedupe_activity_rows(vec![a, b, no_id_1, no_id_2]);
+        assert_eq!((rows.len(), dropped), (2, 2));
+    }
+
+    #[test]
+    fn activity_kql_prefilters_exactly_the_rule_operations_and_projects_dedupe_columns() {
+        for op in MANDATORY_ACTIVITY_LOG_OPERATIONS {
+            assert!(LA_AZURE_ACTIVITY_10M_KQL.contains(&format!("'{op}'")), "KQL pre-filter misses {op}");
+        }
+        for suffix in MANDATORY_ACTIVITY_LOG_OPERATION_SUFFIXES {
+            assert!(LA_AZURE_ACTIVITY_10M_KQL.contains(&format!("endswith '{suffix}'")), "KQL misses {suffix}");
+        }
+        let in_list = LA_AZURE_ACTIVITY_10M_KQL.matches("', '").count() + 1;
+        assert!(in_list >= MANDATORY_ACTIVITY_LOG_OPERATIONS.len());
+        assert!(LA_AZURE_ACTIVITY_10M_KQL.contains("EventDataId, TenantId"));
+        assert_eq!(la_query_row_cap(LA_AZURE_ACTIVITY_10M_KQL), 5_000);
+        assert_eq!(la_query_row_cap("T | take 100"), 100);
+        assert_eq!(la_query_row_cap("T | summarize count()"), 5_000);
+    }
+
+    #[tokio::test]
+    async fn truncated_activity_result_abstains_instead_of_compliant() {
+        let src = Arc::new(MockSource::default());
+        let benign = json!({"TimeGenerated": format_iso_utc(T0), "SubscriptionId": SUB_A,
+            "Caller": "ops@example.invalid", "OperationNameValue": "MICROSOFT.RESOURCES/TAGS/WRITE",
+            "ResourceId": "/subscriptions/x/resourceGroups/rg", "ActivityStatusValue": "Success"});
+        src.set_la(LA_AZURE_ACTIVITY_10M_KQL, Ok(vec![benign; 5_000]));
+        let st = state(&["ws-1"], &[], src.clone());
+        let r = st.run_fast_lane_with(src.as_ref(), T0 + 60_000).await.expect("report");
+        assert_eq!(st.lane_metrics.read().await.la_result_truncated, 1);
+        for cid in ["fdai.mon.al-01", "fdai.mon.al-21", "fdai.mon.ex-03"] {
+            assert_eq!(r.control_statuses.get(cid), Some(&MandatoryEvaluationStatus::Abstained), "{cid}");
+        }
+        let f = r.findings.iter().find(|f| f.evidence.iter().any(|e| e == &format!("abstain_reason={ABSTAIN_LA_RESULT_TRUNCATED}")));
+        assert!(f.is_some(), "one truncation abstention finding");
+        assert_eq!(st.lane_metrics.read().await.duplicate_activity_rows_dropped, 4_999);
+
+        // Below the cap => no abstention.
+        let src2 = Arc::new(MockSource::default());
+        src2.set_la(LA_AZURE_ACTIVITY_10M_KQL, Ok(vec![activity_row(&format_iso_utc(T0))]));
+        let st2 = state(&["ws-1"], &[], src2.clone());
+        let r2 = st2.run_fast_lane_with(src2.as_ref(), T0 + 60_000).await.expect("report");
+        assert_ne!(r2.control_statuses.get("fdai.mon.al-01"), Some(&MandatoryEvaluationStatus::Abstained));
+    }
+
+    #[tokio::test]
+    async fn one_failing_workspace_never_hides_the_others() {
+        let src = Arc::new(MockSource::default());
+        src.set_la(LA_AZURE_ACTIVITY_10M_KQL, Ok(vec![activity_row(&format_iso_utc(T0))]));
+        src.fail_workspace("ws-2", "http 403");
+        let st = state(&["ws-1", "ws-2", "WS-1"], &[], src.clone());
+        let r = st.run_fast_lane_with(src.as_ref(), T0 + 60_000).await.expect("report");
+        assert_ne!(r.control_statuses.get("fdai.mon.al-10"), Some(&MandatoryEvaluationStatus::Unobserved));
+        let failures = st.workspace_query_failures().await;
+        assert!(failures.get("ws-2").is_some_and(|r| r.starts_with("la_") && r.ends_with(": http_403")));
+        assert!(!failures.contains_key("ws-1"));
+        let lane = st.lane_status.read().await.get(LANE_FAST).cloned().unwrap();
+        assert!(lane.sources_ok.iter().any(|s| s == "la_azure_activity_10m"));
+        assert!(lane.source_errors.contains_key("la_azure_activity_10m_workspaces"));
+
+        // Every workspace failing => source error, inputs empty (never compliant).
+        src.fail_workspace("ws-1", "http 403");
+        let r2 = st.run_fast_lane_with(src.as_ref(), T0 + 120_000).await;
+        let lane2 = st.lane_status.read().await.get(LANE_FAST).cloned().unwrap();
+        assert!(lane2.source_errors.get("la_azure_activity_10m").is_some_and(|e| e.starts_with("all_workspaces_failed")));
+        if let Some(r2) = r2 {
+            assert_ne!(r2.control_statuses.get("fdai.mon.al-10"), Some(&MandatoryEvaluationStatus::Compliant));
+        }
+    }
+
+    #[test]
+    fn coverage_classification_covered_unreadable_unrouted() {
+        let map = workspace_customer_id_map(&[
+            json!({"id": LAW_1, "customerId": "WS-1"}),
+            json!({"id": LAW_2, "customerId": "ws-2"}),
+        ]);
+        let configured: BTreeSet<String> = ["ws-1", "ws-3"].iter().map(|s| (*s).to_string()).collect();
+        let readable: BTreeSet<String> = ["ws-1"].iter().map(|s| (*s).to_string()).collect();
+        let to = |id: &str| json!({"value": [{"properties": {"workspaceId": id, "logs": [{"category": "Administrative", "enabled": true}]}}]});
+        let classify = |v: Result<&Value, &str>| classify_activity_log_coverage(SUB_A, v, &map, &configured, &readable);
+
+        let c = classify(Ok(&to(LAW_1)));
+        assert_eq!(c.state, ActivityLogCoverageState::Covered);
+        let not_cfg = classify(Ok(&to(LAW_2)));
+        assert_eq!((not_cfg.state, not_cfg.detail.as_str()), (ActivityLogCoverageState::Unreadable, "workspace_not_configured"));
+        let invisible = classify(Ok(&to("/subscriptions/x/resourceGroups/r/providers/Microsoft.OperationalInsights/workspaces/hidden")));
+        assert_eq!((invisible.state, invisible.detail.as_str()), (ActivityLogCoverageState::Unreadable, "workspace_not_visible"));
+        let map3 = workspace_customer_id_map(&[json!({"id": LAW_2, "customerId": "ws-3"})]);
+        let failed = classify_activity_log_coverage(SUB_A, Ok(&to(LAW_2)), &map3, &configured, &readable);
+        assert_eq!((failed.state, failed.detail.as_str()), (ActivityLogCoverageState::Unreadable, "workspace_query_failed"));
+        let read_err = classify(Err("http 403"));
+        assert_eq!(read_err.state, ActivityLogCoverageState::Unreadable, "fail closed");
+
+        let event_hub_only = json!({"value": [{"properties": {"eventHubAuthorizationRuleId": "/x", "storageAccountId": "/y"}}]});
+        assert!(diagnostic_settings_la_workspaces(&event_hub_only).is_empty());
+        assert_eq!(classify(Ok(&event_hub_only)).state, ActivityLogCoverageState::Unrouted);
+        assert_eq!(classify(Ok(&json!({"value": []}))).state, ActivityLogCoverageState::Unrouted);
+        let disabled = json!({"value": [{"properties": {"workspaceId": LAW_1, "logs": [{"category": "Administrative", "enabled": false}]}}]});
+        assert_eq!(classify(Ok(&disabled)).state, ActivityLogCoverageState::Unrouted);
+        // Two destinations: any readable one covers.
+        let both = json!({"value": [{"properties": {"workspaceId": LAW_2}}, {"properties": {"workspaceId": LAW_1}}]});
+        assert_eq!(classify(Ok(&both)).state, ActivityLogCoverageState::Covered);
+
+        assert!(subscription_diagnostic_settings_path("../x").is_none());
+        assert!(subscription_diagnostic_settings_path(SUB_A)
+            .is_some_and(|p| p.ends_with("/providers/Microsoft.Insights/diagnosticSettings?api-version=2021-05-01-preview")));
+    }
+
+    #[tokio::test]
+    async fn weekly_coverage_feeds_engine_readiness_and_alerts_once_per_change() {
+        let src = Arc::new(MockSource::default());
+        src.set_arg(ARG_LOG_ANALYTICS_WORKSPACES_KQL, Ok(vec![json!({"id": LAW_1, "customerId": "ws-1"})]));
+        src.set_arm(
+            &format!("/subscriptions/{SUB_A}/providers/Microsoft.Insights/diagnosticSettings"),
+            Ok(json!({"value": [{"properties": {"workspaceId": LAW_1}}]})),
+        );
+        src.set_arm(
+            &format!("/subscriptions/{SUB_B}/providers/Microsoft.Insights/diagnosticSettings"),
+            Ok(json!({"value": [{"properties": {"eventHubAuthorizationRuleId": "/eh"}}]})),
+        );
+        let st = state(&["ws-1"], &[SUB_A, SUB_B], src.clone());
+        st.run_weekly_lane_with(src.as_ref(), T0).await;
+        let cov = st.coverage.read().await.report.clone().expect("coverage stored");
+        assert_eq!(cov.count(ActivityLogCoverageState::Covered), 1);
+        assert_eq!(cov.count(ActivityLogCoverageState::Unrouted), 1);
+        assert_eq!(st.lane_metrics.read().await.activity_log_coverage_alerts_emitted, 1);
+
+        // Same non-covered set => no second alert.
+        st.run_weekly_lane_with(src.as_ref(), T0 + 1_000).await;
+        assert_eq!(st.lane_metrics.read().await.activity_log_coverage_alerts_emitted, 1);
+
+        // Fast lane: exactly one abstained carrier finding for the unrouted subscription.
+        src.set_la(LA_AZURE_ACTIVITY_10M_KQL, Ok(vec![activity_row(&format_iso_utc(T0))]));
+        let r = st.run_fast_lane_with(src.as_ref(), T0 + 60_000).await.expect("report");
+        let carriers: Vec<_> = r.findings.iter().filter(|f| f.actor == ACTIVITY_LOG_COVERAGE_ACTOR).collect();
+        assert_eq!(carriers.len(), 1);
+        assert_eq!(carriers[0].subscription_id, SUB_B);
+        assert!(carriers[0].evidence.iter().any(|e| e == "abstain_reason=activity_log_not_routed"));
+        let readiness = st.build_readiness_report().await;
+        assert!(readiness.advisories.iter().any(|a| a.code == ACTIVITY_LOG_COVERAGE_GAP_ADVISORY));
+
+        // Set changes (B now routes to an unreadable workspace) => one more alert.
+        src.set_arm(
+            &format!("/subscriptions/{SUB_B}/providers/Microsoft.Insights/diagnosticSettings"),
+            Ok(json!({"value": [{"properties": {"workspaceId": LAW_2}}]})),
+        );
+        st.run_weekly_lane_with(src.as_ref(), T0 + 2_000).await;
+        assert_eq!(st.lane_metrics.read().await.activity_log_coverage_alerts_emitted, 2);
+        let cov2 = st.coverage.read().await.report.clone().unwrap();
+        assert_eq!(cov2.count(ActivityLogCoverageState::Unreadable), 1);
+        assert!(coverage_gap_digest(&cov2).is_some());
+
+        // Fully covered => no alert, no advisory, digest cleared.
+        src.set_arm(
+            &format!("/subscriptions/{SUB_B}/providers/Microsoft.Insights/diagnosticSettings"),
+            Ok(json!({"value": [{"properties": {"workspaceId": LAW_1}}]})),
+        );
+        st.run_weekly_lane_with(src.as_ref(), T0 + 3_000).await;
+        assert_eq!(st.lane_metrics.read().await.activity_log_coverage_alerts_emitted, 2);
+        assert!(st.coverage.read().await.alerted_digest.is_none());
+        assert!(!st
+            .build_readiness_report()
+            .await
+            .advisories
+            .iter()
+            .any(|a| a.code == ACTIVITY_LOG_COVERAGE_GAP_ADVISORY));
+    }
+
+    #[tokio::test]
+    async fn unreadable_probe_marks_routed_subscriptions_unreadable() {
+        let src = Arc::new(MockSource::default());
+        src.set_arg(ARG_LOG_ANALYTICS_WORKSPACES_KQL, Ok(vec![json!({"id": LAW_1, "customerId": "ws-1"})]));
+        src.set_arm(
+            &format!("/subscriptions/{SUB_A}/providers/Microsoft.Insights/diagnosticSettings"),
+            Ok(json!({"value": [{"properties": {"workspaceId": LAW_1}}]})),
+        );
+        src.fail_workspace("ws-1", "http 403");
+        let st = state(&["ws-1"], &[SUB_A], src.clone());
+        st.run_weekly_lane_with(src.as_ref(), T0).await;
+        let cov = st.coverage.read().await.report.clone().unwrap();
+        assert_eq!(cov.subscriptions[0].state, ActivityLogCoverageState::Unreadable);
+        assert_eq!(cov.subscriptions[0].detail, "workspace_query_failed");
+    }
 }

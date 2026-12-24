@@ -171,6 +171,11 @@ locals {
     trimspace(var.mandatory_policy_json) == "" ? {} : {
       FDAI_MANDATORY_POLICY_JSON = var.mandatory_policy_json
     },
+    !var.mandatory_monitoring_enabled || trimspace(var.mandatory_workspace_ids) == "" ? {} : {
+      # CSV of Log Analytics workspace customer ids (primary first) read in place by the observer.
+      FDAI_MANDATORY_WORKSPACE_IDS = var.mandatory_workspace_ids
+      FDAI_MANDATORY_LA_GROUP_SIZE = tostring(var.mandatory_la_group_size)
+    },
   )
 }
 

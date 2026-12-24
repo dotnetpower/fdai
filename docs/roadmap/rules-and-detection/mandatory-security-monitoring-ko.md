@@ -1,7 +1,7 @@
 ---
 title: 필수 35개 보안 관제 기준
 translation_of: mandatory-security-monitoring.md
-translation_source_sha: 092df59c40e1559811b5366a509a09b11aafc1a4
+translation_source_sha: daba124fb444a552b7149107c60f25da82b88981
 translation_revised: 2026-12-24
 ---
 # 필수 35개 보안 관제 기준
@@ -210,8 +210,9 @@ Azure Monitor Metrics. Activity Log 요청 본문은 KQL 단계에서 허용된 
 - **구성:** 구독은 `azure_log_observer` 해석기(`FDAI_AZURE_SUBSCRIPTION_IDS`,
   `FDAI_AZURE_SUBSCRIPTION_ID`, `AZURE_SUBSCRIPTION_ID`, `FDAI_AZURE_READER_SUBSCRIPTION_ID`)를 사용합니다.
   워크스페이스는 `FDAI_MANDATORY_WORKSPACE_ID`, `FDAI_MONITOR_WORKSPACE_ID`,
-  `FDAI_MONITOR_WORKSPACE_IDS`의 첫 유효 항목 순으로 결정합니다. `FDAI_MANDATORY_SCHEDULER_ENABLED`의
-  기본값은 `false`이므로 활성화해야 레인이 실행됩니다.
+  `FDAI_MONITOR_WORKSPACE_IDS`의 첫 유효 항목 순으로 결정합니다. `FDAI_MANDATORY_WORKSPACE_IDS`는 Log
+  Analytics 조회 대상에 모든 고객 워크스페이스를 추가합니다([다중 워크스페이스 커버리지](#다중-워크스페이스-커버리지) 참고).
+  `FDAI_MANDATORY_SCHEDULER_ENABLED`의 기본값은 `false`이므로 활성화해야 레인이 실행됩니다.
 - **장애 격리:** 한 데이터 원본이 실패해도 다른 원본은 계속 수집합니다. 오류는 원본별로 기록되고 해당
   입력은 비어 있으므로 엔진은 관련 통제를 `compliant`가 아닌 `unobserved` 또는 `abstained`로
   보고합니다. 구독 목록이나 워크스페이스가 없으면 레인에 `needs_configuration`을 기록합니다.
@@ -233,6 +234,91 @@ Azure Monitor Metrics. Activity Log 요청 본문은 KQL 단계에서 허용된 
   블록(구독, 워크스페이스, Kudu 주기, 레인별 상한), 그리고 `shadow_findings_recorded`,
   `duplicate_dispatch_suppressed`, `duplicate_arm_events_dropped`, `lane_collect_errors` 카운터를 추가로
   노출합니다.
+
+## 다중 워크스페이스 커버리지
+
+구독이 50개 이상인 대규모 고객은 보통 Activity Log와 리소스 진단 로그를 이미 여러 중앙 Log Analytics
+워크스페이스로 보내고 있습니다. FDAI는 이 워크스페이스를 있는 그대로 읽습니다. 진단 설정을 추가하지 않고
+FDAI 워크스페이스로 데이터를 복사하지도 않으므로, 수집 비용과 보존 책임은 고객에게 남고 로그의 두 번째
+사본도 생기지 않습니다.
+
+**워크스페이스 등록.** 루트 Terraform 변수 `mandatory_log_analytics_workspaces`를 설정합니다.
+
+```hcl
+mandatory_log_analytics_workspaces = [
+  { key = "hub-a", resource_id = "/subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.OperationalInsights/workspaces/<name>", customer_id = "<workspace-guid>" },
+]
+```
+
+| 변수 | 형식 / 기본값 | 의미 |
+|---|---|---|
+| `mandatory_log_analytics_workspaces` | `list(object({ key, resource_id, customer_id }))`, `[]` | 그대로 읽을 기존 워크스페이스입니다. 명시적 객체를 쓰므로 구독을 넘나드는 data source 조회가 필요 없습니다. `key`는 고유한 소문자 slug, `resource_id`는 ARM 워크스페이스 ID, `customer_id`는 워크스페이스 GUID이며 최대 64개입니다. `primary`는 예약어입니다. FDAI 워크스페이스는 항상 이 키로 맨 앞에 포함되며, 다시 나열하면 `check` 블록이 경고합니다. |
+| `mandatory_la_workspace_group_size` | `number`, `10`(`1..50`) | Log Analytics 쿼리 하나에 묶는 워크스페이스 수입니다. |
+| `mandatory_assign_workspace_reader` | `bool`, `false` | 코어 컨트롤 플레인 관리 ID에 추가 워크스페이스별 `Log Analytics Reader`를 부여합니다(워크스페이스 범위만). |
+
+Terraform은 코어 런타임에 `FDAI_MANDATORY_WORKSPACE_IDS`(customer id CSV, primary가 맨 앞)와
+`FDAI_MANDATORY_LA_GROUP_SIZE`를 전달합니다. 독립 `infra/services/core-control-plane` 스택은
+`mandatory_monitoring.workspace_ids`와 `mandatory_monitoring.la_group_size`로 같은 값을 받습니다.
+루트 출력 `mandatory_monitoring_core_service_config`에 이미 이 값이 들어 있습니다.
+
+**권한.** 코어 컨트롤 플레인 관리 ID에는 나열한 모든 워크스페이스에 대한 `Log Analytics Reader`
+(또는 `Microsoft.OperationalInsights/workspaces/query/*/read`를 가진 역할)가 필요합니다.
+`mandatory_assign_workspace_reader = true`로 Terraform이 부여하게 하거나, 고객이 직접 부여하고 기본값
+`false`를 유지합니다. 주간 커버리지 점검은 모니터링하는 모든 구독의 `Microsoft.Insights/diagnosticSettings`도
+읽으므로 구독 범위의 `Reader` 또는 `Monitoring Reader`가 필요합니다. 현재 루트 스택은 코어 ID에 이런 역할을
+부여하지 않습니다. 기존 구독 범위 `Reader`, `Monitoring Reader` 할당은 inventory, RCA reader,
+evidence-verifier ID용입니다. 고객이 이 읽기 역할을 명시적으로 부여해야 하며, 부여 전까지 해당 구독은
+`subscriptions_unreadable`로 보고됩니다.
+
+**그룹화와 격리.** 옵저버는 Log Analytics API `workspaces` 매개변수로 워크스페이스를
+`FDAI_MANDATORY_LA_GROUP_SIZE`개씩 묶어 조회합니다(Azure는 교차 리소스 쿼리 하나에 워크스페이스를 최대
+100개까지 허용). 읽을 수 없는 워크스페이스는 격리됩니다. 읽을 수 있는 워크스페이스의 결과는 그대로 반환되고,
+실패는 `workspace_query_failures`에 집계되며, 해당 워크스페이스가 담당하는 구독은 준수로 보고하지 않고
+`activity_log_workspace_unreadable`로 판정을 보류합니다.
+
+**커버리지 상태.** 주간 커버리지 점검은 ARM으로 구독별 Activity Log 진단 설정을 읽어 구독을 분류합니다.
+
+| 상태 | 의미 | 효과 |
+|---|---|---|
+| covered | Activity Log가 나열된, 읽을 수 있는 워크스페이스로 전송됨 | 정상 평가 |
+| unreadable | 진단 설정이나 대상 워크스페이스를 읽을 수 없음 | `activity_log_workspace_unreadable`로 보류 |
+| unrouted | 나열된 워크스페이스를 대상으로 하는 Activity Log 진단 설정이 없음 | `activity_log_not_routed`로 보류 |
+
+`/api/v1/mandatory-monitoring/status`는 `workspaces_configured`, `workspace_query_failures`,
+`subscriptions_covered`, `subscriptions_unreadable`, `subscriptions_unrouted`, `la_result_truncated`를
+보고합니다. 공백이 하나라도 있으면 `Warning` 준비도 권고 `activity_log_coverage_gap`이 표시됩니다.
+
+**잘림 처리.** 10분 Activity Log 쿼리는 규칙이 사용하는 오퍼레이션만 미리 걸러 조회합니다. 그래도 결과가
+잘리면(Query API 한도 500,000행 또는 약 100 MiB) 해당 주기는 `la_result_truncated`를 기록하고
+`la_result_truncated`로 판정을 보류합니다. 부분 결과로 준수를 보고하는 일은 없습니다. 잘림이 반복되면
+`FDAI_MANDATORY_LA_GROUP_SIZE`를 낮추세요.
+
+**워크스페이스별 규칙 세트.** `mandatory-scheduled-queries` 모듈은 18개 Scheduled Query Rule을
+워크스페이스마다 한 번씩 만듭니다. primary 규칙 세트는 기존 주소(`mandatory["<rule>"]`)와 이름
+(`<prefix>-<rule>`)을 그대로 유지하므로 기존 배포에서 삭제 후 재생성이 계획되지 않습니다. 추가
+워크스페이스는 `mandatory["<key>/<rule>"]` 주소, `<prefix>-<key>-<rule>` 이름, `[<key>]` 표시 이름 접미사,
+`fdai_workspace_key` 태그를 씁니다. 교차 워크스페이스 규칙 하나로 합치는 방식은 세 가지 이유로 채택하지
+않았습니다. 알람의 `workspace()` 참조는 명시적이어야 하고 규칙 생성 시 접근 권한이 검증됩니다. 워크스페이스
+하나만 읽을 수 없어도 규칙 전체가 실패합니다. union이 큰 KQL을 64 KB 규칙 속성 한도와 20 MB 결과 한도 쪽으로
+밀어 올립니다. 확인한 Azure 한도(2026-12 확인):
+
+| 한도 | 값 | 출처 |
+|---|---|---|
+| 로그 검색 알람 규칙 | 구독당 활성 5,000개, 리소스당 활성 1,000개 | [Azure Monitor service limits](https://learn.microsoft.com/azure/azure-monitor/fundamentals/service-limits) |
+| 로그 알람 규칙 크기 / 결과 | 속성 64 KB 이하, 쿼리 결과 20 MB 이하 | [Azure Monitor service limits](https://learn.microsoft.com/azure/azure-monitor/fundamentals/service-limits) |
+| 교차 리소스 쿼리 | 쿼리당 워크스페이스 100개 이하, 알람에서는 매개변수화되지 않은 명시적 참조 | [Query across resources](https://learn.microsoft.com/azure/azure-monitor/logs/cross-workspace-query) |
+| Activity Log 알람 규칙 | 구독당 100개(증설 불가) | [Azure Monitor service limits](https://learn.microsoft.com/azure/azure-monitor/fundamentals/service-limits) |
+
+규칙은 FDAI 구독에 배포되므로 그 구독의 규칙 수는 18 × (1 + N)입니다. 추가 워크스페이스 64개인 최악의
+경우에도 1,170개로 5,000개보다 훨씬 적습니다. Terraform 출력 `mandatory_35_monitoring_readiness_warnings`는
+계산된 규칙 수를 출력합니다. 필수 관제가 활성화된 상태에서 primary 워크스페이스만 구성되어 있으면 `INFO`
+줄도 출력합니다.
+
+**50개 이상 구독의 규모 산정.** 구독이 아니라 중앙 워크스페이스를 한 번씩만 나열합니다. 구독 50~500개를
+담당하는 고객 워크스페이스 10개와 primary를 합치면 규칙 18 × 11 = 198개와 쿼리 그룹 두 개가 필요합니다.
+잘림이나 스로틀링이 나타나지 않으면 `mandatory_la_workspace_group_size`는 `10`으로 유지합니다(사용자당
+Query API는 30초에 200건 허용). 주간 커버리지 결과로 Activity Log가 어떤 나열된 워크스페이스로도 전송되지
+않는 구독을 찾고, 고객 자체 Landing Zone 정책에서 전송 설정을 바로잡습니다. FDAI는 이 설정을 만들지 않습니다.
 
 ## 오탐(FP), 미탐(FN), 과탐(노이즈) 방지 통제
 
@@ -300,6 +386,7 @@ Azure Monitor Action Group 웹훅은 HTTPS `?code=`/`?token=` 또는 Entra `aad_
 | `EX-06` Shadow/DryRun, `enable_mandatory_cost_runbook_rbac=false`, 폐쇄망 Automation PE/DNS, 또는 비용 데이터 지연 | `ex-06` | RiskGate 승인, 최소 권한 RBAC, 분리된 Webhook/`DSCAndHybridWorker` PE(`privatelink.azure-automation.net`) 또는 Hybrid Worker 구성 전까지 DryRun만 수행, 비용 데이터는 수 시간 지연 | Terraform 출력 및 `/readiness`에 표시, 즉각 탐지는 5분 사용량 메트릭 활용 |
 | `mandatory_policy_enforcement_mode = "Audit"`(`"Deny"` 미전환) | `al-08`, `al-10`, `al-18`, `ex-04` | Azure Policy가 위반 기록만 남기고 리소스 생성을 차단하지 않음(`GuardWebAppVnetRouteAll`의 `"Deny"` 전환 시 VNet 미통합 사이트 생성도 차단됨) | Terraform 출력에 표시, 안정화 후 `"Deny"` 전환 |
 | `FDAI_DATABASE_URL`/`FDAI_STATE_STORE_DSN` 미설정·잘못된 DSN 또는 양쪽 웹훅 인증 경로 모두 미설정 | `al-05`, `pq-01`, `pq-02`, `al-01..20` | 재시작 시 ARG 스냅샷/기준선 초기화, 잘못된 PG DSN 시 영속성 저하, `FDAI_MANDATORY_WEBHOOK_TOKEN`과 Entra `OperatorAuthenticator` JWT가 모두 미설정이면 웹훅이 HTTP `503`으로 거부됨 | 라이브 옵저버의 웹훅 인증 부재는 `/readiness` 및 Console UI에서 `Blocker`(`overall_status = blocked_by_configuration`)로 승격 표시, `mandatory_monitoring_core_service_config`를 `infra/services/core-control-plane`에 배선 |
+| 구독 Activity Log가 나열된 워크스페이스로 전송되지 않음, 또는 워크스페이스 / 진단 설정 읽기 불가 | Activity Log 기반 전체 통제 | 해당 구독은 판정 보류(`activity_log_not_routed`, `activity_log_workspace_unreadable`), Log Analytics 결과가 잘리면 주기 전체 보류(`la_result_truncated`) | `/status` 커버리지 카운터와 `activity_log_coverage_gap` `Warning` 권고로 표시; 워크스페이스를 `mandatory_log_analytics_workspaces`에 등록하고 `Log Analytics Reader`와 구독 `Reader`/`Monitoring Reader`를 부여하거나 고객 Landing Zone에서 전송 설정 수정 |
 | Azure 구독당 Activity Log Alert 하드 한도(최대 100개) | `al-01..21` | 기본 배포가 58개(비용 런북 모듈 활성화 시 EX-06 Autoscale 확장 알람 1개 추가)를 사용하므로 기존 Activity Log Alert가 41개 이상인 구독에서는 `terraform apply` 시 `QuotaExceeded` 오류 발생(증설 불가), DINE 정책도 범위 내 다른 모든 구독에 동일한 58개를 배포 | `/readiness`의 `prereq_activity_log_100_rule_quota` 및 Terraform `mandatory_35_monitoring_readiness_warnings`에 표시; 적용 전 기존 규칙 수 `< 41` 확인 |
 
 ## IaC 라우팅, 가드레일, 비용 알람
@@ -312,7 +399,7 @@ Azure Monitor Action Group 웹훅은 HTTPS `?code=`/`?token=` 또는 Entra `aad_
 | Event Hub 내보내기 | `mandatory_activity_log_event_hub_authorization_rule_id`, `mandatory_activity_log_event_hub_name` | Log Analytics와 함께 쓰는 선택적 두 번째 Activity Log DINE 대상입니다. |
 | 강제 거부 가드레일 | `mandatory_enforce_hard_deny_guardrails`(기본 `true`) | Public IP, Storage 공유 키, `publicNetworkAccess`, Key Vault 제거 보호 Deny 할당을 강제 상태로 유지합니다. `false`는 `DoNotEnforce`로의 명시적 해제이며 `INFO [al-10]` 경고를 표시합니다. |
 | AL-17 / AL-18 라우팅 | `mandatory_native_unfiltered_al17_al18_to_critical`(기본 `true`) | 네이티브 알람은 `requestbody`를 필터링할 수 없으므로 `false`이면 medium 그룹으로 낮추고, 필터링된 KQL 규칙(`pricingTier == Free`, `allow == true`)은 계속 critical로 페이징합니다. |
-| Scheduled Query | `mandatory-scheduled-queries` | 필터링된 `al-17` / `al-18` KQL, `StatusCode` 401/429 기반 `ex-10` 동적 `AzureOpenAIRequests` 알람, `PQ-02` / `PQ-02b` CI/비-CI 분리를 제공합니다. |
+| Scheduled Query | `mandatory-scheduled-queries`, `mandatory_log_analytics_workspaces` | 필터링된 `al-17` / `al-18` KQL, `StatusCode` 401/429 기반 `ex-10` 동적 `AzureOpenAIRequests` 알람, `PQ-02` / `PQ-02b` CI/비-CI 분리를 제공하며, 나열된 워크스페이스마다 18개 규칙 세트를 만듭니다([다중 워크스페이스 커버리지](#다중-워크스페이스-커버리지)). |
 | Action Group | `security_medium_action_group_id` 출력; `mandatory_logic_app_receiver_resource_id`, `mandatory_logic_app_receiver_callback_url` | 중간 등급 알람은 범용 그룹 대신 전용 `security_medium` 그룹(Teams + FDAI 웹훅, SMS 없음)을 사용합니다. 선택적 Logic App 수신기는 critical 및 medium 그룹에 연결되며 두 값을 함께 설정해야 합니다. |
 | 예산 | `mandatory_budget_forecast_thresholds`(기본 `[50, 80, 100]`), `budget_forecasted_alert_thresholds` | EX-06 구독 예산은 임계값별 Forecasted 알림과 고정 100% Actual 알림을 보냅니다(Azure 최대 5개). 리소스 그룹 예산은 기존 90% / 100% Actual 알림에 같은 예측 단계를 추가합니다. |
 | EX-06 사용량 급증 | `mandatory_monitored_vm_ids`, `usage_spike_alert_sensitivity`, `enable_app_service_scale_out_alert` | AOAI `AzureOpenAIRequests` 동적 급증, 선택적 VM `Percentage CPU` 급증, Autoscale `Scaleup/Action` Activity Log 알람을 모두 FDAI RiskGate로 보냅니다. |
@@ -327,7 +414,9 @@ Azure Monitor Action Group 웹훅은 HTTPS `?code=`/`?token=` 또는 Entra `aad_
 (`mandatory_policy_enforcement_mode = "Audit"`으로 시작해 안정화 후 `"Deny"` 전환). 그러면 Activity Log
 Alert DINE 정책이 중앙 보안 Log Analytics 워크스페이스와 FDAI Action Group을 가리키는 21개 통제 알람
 세트를 각 구독에 배포합니다. 알람 리소스 그룹을 미리 만들고 기존 구독에는 Remediation Task를 실행하세요.
-대상 구독은 Hub Control Plane 옵저버에 등록합니다.
+대상 구독은 Hub Control Plane 옵저버에 등록합니다. 구독이 이미 기존 중앙 워크스페이스로 Activity Log를 보내고
+있다면 진단 설정을 추가하지 말고 해당 워크스페이스를 `mandatory_log_analytics_workspaces`에 나열합니다
+([다중 워크스페이스 커버리지](#다중-워크스페이스-커버리지)).
 
 ## 알려진 제약
 

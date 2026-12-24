@@ -133,6 +133,8 @@ pub const ARM_RING_BLOB_KEY: &str = "arm_ring";
 pub const LEARNED_IDENTITIES_BLOB_KEY: &str = "learned_identities";
 /// State-blob key prefix for per-app Kudu known artifact sets (`pq-03` ③ new-since-last-snapshot).
 pub const KUDU_KNOWN_BLOB_PREFIX: &str = "kudu_known:";
+/// State-blob key for the latest per-subscription Activity Log workspace coverage snapshot.
+pub const ACTIVITY_LOG_COVERAGE_BLOB_KEY: &str = "activity_log_coverage";
 
 fn validate_blob_key(key: &str) -> Result<&str, &'static str> {
     let k = key.trim();
@@ -300,6 +302,12 @@ impl MandatoryObserverPersistence {
     #[must_use]
     pub fn is_pg_configured(&self) -> bool {
         self.pg_config.is_some()
+    }
+
+    /// Parsed PostgreSQL config (workspace discovery reuse); never exposes the raw DSN.
+    #[must_use]
+    pub(crate) fn pg_config(&self) -> Option<&PgConnectionConfig> {
+        self.pg_config.as_ref()
     }
 
     #[must_use]

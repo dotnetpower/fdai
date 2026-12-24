@@ -3029,6 +3029,8 @@ module "compute" {
   mandatory_monitoring_enabled = var.enable_mandatory_35_monitoring
   mandatory_scheduler_enabled  = var.enable_mandatory_35_monitoring && var.mandatory_scheduler_enabled
   mandatory_policy_json        = local.mandatory_monitoring_policy_json
+  mandatory_workspace_ids      = var.enable_mandatory_35_monitoring ? local.mandatory_workspace_ids_csv : ""
+  mandatory_la_group_size      = var.mandatory_la_workspace_group_size
 
   # Persistence DSNs (KV-backed; executor MI reads at runtime).
   state_store_dsn_secret_id        = azurerm_key_vault_secret.state_store_dsn.id
@@ -3529,6 +3531,41 @@ locals {
     default_rollout_mode             = var.mandatory_default_rollout_mode
     control_rollout_modes            = var.mandatory_control_rollout_modes
   }) : ""
+
+  # Multi-workspace coverage: the FDAI primary workspace is always first under the reserved
+  # key "primary"; customer workspaces are read in place (no diagnostic setting, no data copy).
+  mandatory_additional_workspaces = {
+    for ws in var.mandatory_log_analytics_workspaces : ws.key => ws
+  }
+  mandatory_workspace_customer_ids = distinct(concat(
+    [module.log_analytics.workspace_customer_id],
+    [for ws in var.mandatory_log_analytics_workspaces : lower(ws.customer_id)],
+  ))
+  mandatory_workspace_ids_csv = join(",", local.mandatory_workspace_customer_ids)
+  mandatory_workspace_count   = 1 + length(var.mandatory_log_analytics_workspaces)
+}
+
+# The primary workspace is wired automatically; listing it again would duplicate its rule set.
+check "mandatory_workspaces_exclude_primary" {
+  assert {
+    condition = alltrue([
+      for ws in var.mandatory_log_analytics_workspaces :
+      lower(ws.resource_id) != lower(module.log_analytics.workspace_id)
+    ])
+    error_message = "mandatory_log_analytics_workspaces must not repeat the FDAI primary workspace; it is always included under the key \"primary\"."
+  }
+}
+
+# Optional least-privilege read on each customer workspace for the core control plane identity
+# (the executor managed identity that runs the mandatory observer). Customers may grant
+# Log Analytics Reader themselves instead and leave this false.
+resource "azurerm_role_assignment" "mandatory_workspace_reader" {
+  for_each = var.enable_mandatory_35_monitoring && var.mandatory_assign_workspace_reader ? local.mandatory_additional_workspaces : {}
+
+  scope                = each.value.resource_id
+  role_definition_name = "Log Analytics Reader"
+  principal_id         = module.identity.principal_id
+  principal_type       = "ServicePrincipal"
 }
 
 # -----------------------------------------------------------------------
@@ -3563,6 +3600,7 @@ module "mandatory_scheduled_queries" {
   resource_group_name            = module.resource_group.name
   location                       = var.region
   log_analytics_workspace_id     = module.log_analytics.workspace_id
+  log_analytics_workspaces       = { for k, ws in local.mandatory_additional_workspaces : k => ws.resource_id }
   critical_action_group_id       = module.monitoring[0].security_critical_action_group_id
   medium_action_group_id         = module.monitoring[0].security_medium_action_group_id
   cicd_caller_allowlist          = var.mandatory_cicd_caller_allowlist

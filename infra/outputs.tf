@@ -1010,6 +1010,8 @@ output "mandatory_35_monitoring" {
     fdai_webhook_only_configured      = module.monitoring[0].fdai_webhook_only_configured
     activity_log_alert_count          = module.mandatory_activity_log_alerts[0].alert_rule_count
     scheduled_query_rule_count        = length(module.mandatory_scheduled_queries[0].scheduled_query_rule_ids)
+    scheduled_query_workspace_count   = module.mandatory_scheduled_queries[0].scheduled_query_workspace_count
+    mandatory_workspace_keys          = concat(["primary"], [for ws in var.mandatory_log_analytics_workspaces : ws.key])
     cost_containment_runbook_id       = try(module.cost_spike_containment_runbook[0].containment_runbook_id, "")
     defender_enabled_plans            = try(module.mandatory_defender_for_cloud[0].enabled_standard_plans, [])
     defender_pending_cost_review      = try(module.mandatory_defender_for_cloud[0].pending_cost_review_mandatory_plans, ["AppServices", "AI"])
@@ -1025,6 +1027,8 @@ output "mandatory_monitoring_core_service_config" {
     kudu_probe_enabled      = false
     webhook_token_secret_id = var.mandatory_webhook_token_secret_id
     policy_json             = local.mandatory_monitoring_policy_json
+    workspace_ids           = var.enable_mandatory_35_monitoring ? local.mandatory_workspace_customer_ids : []
+    la_group_size           = var.mandatory_la_workspace_group_size
   }
 }
 
@@ -1059,6 +1063,10 @@ output "mandatory_35_monitoring_readiness_warnings" {
     "EXTERNAL_PREREQ [al-12/ex-01/ex-02/ex-07/ex-08]: Tenant-level Entra ID Diagnostic Settings (SigninLogs, AuditLogs incl. root ElevateAccess, NonInteractive, SP/MI logs) and Entra ID P2 (AADUserRiskEvents) cannot be deployed at subscription scope and must be verified manually.",
     "EXTERNAL_PREREQ [pq-01/pq-03/ex-09/ex-10]: After terraform apply, run Azure Policy Remediation Tasks for all 6 fdai-mon-baseline DINE policies (Activity Log, App Service, App Service Slots, Function Apps, Key Vault, AOAI) to attach diagnostics to pre-existing resources.",
     var.enable_mandatory_35_monitoring && var.enable_mandatory_azure_policy_baseline && var.enable_mandatory_activity_log_alert_dine && var.enable_monitoring ? "EXTERNAL_PREREQ [al-01..21]: The DineMandatoryActivityLogAlerts policy deploys into an existing resource group (mandatory_dine_alert_resource_group_name, default this deployment's resource group name) that must exist in every target subscription; run a Remediation Task for pre-existing subscriptions." : "",
+    var.enable_mandatory_35_monitoring ? "EXTERNAL_PREREQ [pq-01..03/ex-01..11]: Mandatory Scheduled Query Rules are created once per Log Analytics workspace: ${try(module.mandatory_scheduled_queries[0].scheduled_query_rule_count_per_workspace, 18)} x ${local.mandatory_workspace_count} workspace(s) = ${try(module.mandatory_scheduled_queries[0].scheduled_query_rule_count_per_workspace, 18) * local.mandatory_workspace_count} log search alert rules in this subscription (Azure limits: 5,000 active log search alert rules per subscription and 1,000 per resource; see https://learn.microsoft.com/azure/azure-monitor/fundamentals/service-limits)." : "",
+    var.enable_mandatory_35_monitoring && length(var.mandatory_log_analytics_workspaces) == 0 ? "INFO [all-35]: mandatory_log_analytics_workspaces is empty, so only the FDAI primary workspace is monitored; list every existing customer central workspace that already receives subscription Activity Log / diagnostics (read in place, no data copy) so the observer and per-workspace rules cover all subscriptions." : "",
+    var.enable_mandatory_35_monitoring && length(var.mandatory_log_analytics_workspaces) > 0 && !var.mandatory_assign_workspace_reader ? "EXTERNAL_PREREQ [all-35]: mandatory_assign_workspace_reader=false; grant the core control plane managed identity Log Analytics Reader on every workspace in mandatory_log_analytics_workspaces, or the observer reports activity_log_workspace_unreadable and abstains for those subscriptions." : "",
+    var.enable_mandatory_35_monitoring ? "EXTERNAL_PREREQ [all-35]: The weekly Activity Log coverage check reads Microsoft.Insights/diagnosticSettings on every monitored subscription; grant the core control plane managed identity Reader or Monitoring Reader on those subscriptions (FDAI does not assign it), otherwise they are reported as subscriptions_unreadable." : "",
     "EXTERNAL_PREREQ [pq-01/ex-03/ex-08/ex-09/ex-10]: Azure Monitor Scheduled Query Rules v2 enforce a P2D (48h) max lookback; full 14-day baselines and >48h stopped-app tracking require FDAI Control Plane PostgreSQL observer (/evaluate + mandatory_monitoring_core_service_config wired into infra/services/core-control-plane) or Microsoft Sentinel (P14D).",
     "EXTERNAL_PREREQ [ex-04]: Ensure Azure Firewall diagnostics and/or VNet Flow Logs (Traffic Analytics -> NTANetAnalytics) are enabled in the Log Analytics workspace.",
   ])

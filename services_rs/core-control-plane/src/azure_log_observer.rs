@@ -397,7 +397,10 @@ impl AzureLogObserverState {
     }
 
     async fn probe_log_analytics(&self, dsn: &str) -> Option<LogAnalyticsOutcome> {
-        let discovery = discover_approved_log_workspaces(dsn, self.config.workspace_id.as_deref()).await;
+        let discovery = match PgConnectionConfig::from_dsn(dsn) {
+            Ok(cfg) => discover_approved_log_workspaces_with_pg(&cfg, self.config.workspace_id.as_deref()).await,
+            Err(_) => crate::azure_log_observer_telemetry::WorkspaceDiscoveryReport::default(),
+        };
         let workspaces = discovery.queryable;
         let skipped_private_only = discovery.skipped_private_only_count;
         if workspaces.is_empty() {
@@ -1200,8 +1203,9 @@ fn parse_authorized_rg_scopes_for_subscription(sub_id: &str) -> Result<Option<Ve
 
 /// Discover approved Log Analytics workspace IDs (`customerId`) inside `AuthorizedScopeEnvelope`,
 /// skipping any workspace suppressed by `evaluate_permission_suppression` with policy/etag/backend checks.
-async fn discover_approved_log_workspaces(
-    dsn: &str,
+/// Also reused by `mandatory_monitoring_observer` (multi-workspace read-in-place).
+pub(crate) async fn discover_approved_log_workspaces_with_pg(
+    pg_cfg: &PgConnectionConfig,
     default_ws: Option<&str>,
 ) -> crate::azure_log_observer_telemetry::WorkspaceDiscoveryReport {
     use fdai_domain_core::telemetry_governance::{
@@ -1212,8 +1216,7 @@ async fn discover_approved_log_workspaces(
 
     let gw_cfg = crate::telemetry_gateway::TelemetryGatewayConfig::from_env();
     let mut envelope = gw_cfg.envelope.clone();
-    let Ok(pg_cfg) = PgConnectionConfig::from_dsn(dsn) else { return WorkspaceDiscoveryReport::default(); };
-    let Ok(mut client) = PgWireClient::checkout_pooled(&pg_cfg).await else { return WorkspaceDiscoveryReport::default(); };
+    let Ok(mut client) = PgWireClient::checkout_pooled(pg_cfg).await else { return WorkspaceDiscoveryReport::default(); };
     if let Ok(scope_q) = client
         .simple_query(
             "SELECT value::text FROM state_kv WHERE key = 'settings:onboarding:azure-scope:v1' LIMIT 1",
@@ -1360,7 +1363,7 @@ async fn discover_approved_log_workspaces(
             }
         }
     }
-    PgWireClient::checkin_pooled(&pg_cfg, client).await;
+    PgWireClient::checkin_pooled(pg_cfg, client).await;
     WorkspaceDiscoveryReport { queryable: out, skipped_private_only_count }
 }
 

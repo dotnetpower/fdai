@@ -235,6 +235,10 @@ module "container_app" {
     ], (!var.mandatory_monitoring.enabled
     || trimspace(var.mandatory_monitoring.policy_json) == "") ? [] : [
     { name = "FDAI_MANDATORY_POLICY_JSON", value = var.mandatory_monitoring.policy_json },
+    ], (!var.mandatory_monitoring.enabled
+    || length(var.mandatory_monitoring.workspace_ids) == 0) ? [] : [
+    { name = "FDAI_MANDATORY_WORKSPACE_IDS", value = join(",", var.mandatory_monitoring.workspace_ids) },
+    { name = "FDAI_MANDATORY_LA_GROUP_SIZE", value = tostring(var.mandatory_monitoring.la_group_size) },
     ], !local.mandatory_monitoring_webhook_secret_enabled ? [] : [
     { name = "FDAI_MANDATORY_WEBHOOK_TOKEN", secret_name = "mandatory-monitoring-webhook-token" },
   ])

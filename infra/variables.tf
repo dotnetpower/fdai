@@ -2652,3 +2652,79 @@ variable "mandatory_control_rollout_modes" {
     error_message = "mandatory_control_rollout_modes values must be 'shadow' or 'active'."
   }
 }
+
+variable "mandatory_log_analytics_workspaces" {
+  description = <<-EOT
+    Existing customer Log Analytics workspaces that already receive Activity Log / diagnostics
+    from customer subscriptions (for example central hub workspaces for 50+ subscriptions). FDAI
+    reads them in place: no diagnostic setting is added and no data is copied. Each entry is an
+    explicit object so no cross-subscription data-source lookup is needed. The FDAI primary
+    workspace (module.log_analytics) is always included first under the reserved key "primary".
+    Every mandatory Scheduled Query Rule is created once per listed workspace, and all customer
+    ids are emitted (primary first) as FDAI_MANDATORY_WORKSPACE_IDS for the observer.
+  EOT
+  type = list(object({
+    key         = string
+    resource_id = string
+    customer_id = string
+  }))
+  default = []
+
+  validation {
+    condition     = length(var.mandatory_log_analytics_workspaces) <= 64
+    error_message = "mandatory_log_analytics_workspaces supports at most 64 additional workspaces."
+  }
+
+  validation {
+    condition = alltrue([
+      for ws in var.mandatory_log_analytics_workspaces : can(regex("^[a-z0-9][a-z0-9-]{0,23}$", ws.key)) && ws.key != "primary"
+    ])
+    error_message = "mandatory_log_analytics_workspaces[*].key must be a lowercase slug (^[a-z0-9][a-z0-9-]{0,23}$); \"primary\" is reserved for the FDAI workspace."
+  }
+
+  validation {
+    condition     = length(distinct([for ws in var.mandatory_log_analytics_workspaces : ws.key])) == length(var.mandatory_log_analytics_workspaces)
+    error_message = "mandatory_log_analytics_workspaces[*].key values must be unique."
+  }
+
+  validation {
+    condition = alltrue([
+      for ws in var.mandatory_log_analytics_workspaces :
+      can(regex("(?i)^/subscriptions/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/resourceGroups/[^/]+/providers/Microsoft\\.OperationalInsights/workspaces/[^/]+$", ws.resource_id))
+    ])
+    error_message = "mandatory_log_analytics_workspaces[*].resource_id must be a Log Analytics workspace ARM resource ID."
+  }
+
+  validation {
+    condition = alltrue([
+      for ws in var.mandatory_log_analytics_workspaces :
+      can(regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", ws.customer_id))
+    ])
+    error_message = "mandatory_log_analytics_workspaces[*].customer_id must be the workspace customer id (GUID)."
+  }
+
+  validation {
+    condition = (
+      length(distinct([for ws in var.mandatory_log_analytics_workspaces : lower(ws.resource_id)])) == length(var.mandatory_log_analytics_workspaces) &&
+      length(distinct([for ws in var.mandatory_log_analytics_workspaces : lower(ws.customer_id)])) == length(var.mandatory_log_analytics_workspaces)
+    )
+    error_message = "mandatory_log_analytics_workspaces must not list the same workspace (resource_id or customer_id) twice."
+  }
+}
+
+variable "mandatory_la_workspace_group_size" {
+  description = "Number of workspaces the mandatory observer unions into one Log Analytics query (FDAI_MANDATORY_LA_GROUP_SIZE). The observer isolates an unreadable workspace so it cannot hide results from the readable ones."
+  type        = number
+  default     = 10
+
+  validation {
+    condition     = var.mandatory_la_workspace_group_size >= 1 && var.mandatory_la_workspace_group_size <= 50 && floor(var.mandatory_la_workspace_group_size) == var.mandatory_la_workspace_group_size
+    error_message = "mandatory_la_workspace_group_size must be a whole number between 1 and 50."
+  }
+}
+
+variable "mandatory_assign_workspace_reader" {
+  description = "When true, grant the core control plane managed identity the built-in Log Analytics Reader role on each additional workspace in mandatory_log_analytics_workspaces (least privilege; never on the subscription). Leave false when the customer grants the role themselves."
+  type        = bool
+  default     = false
+}

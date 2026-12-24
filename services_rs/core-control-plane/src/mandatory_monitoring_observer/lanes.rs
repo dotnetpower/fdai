@@ -14,9 +14,10 @@ use std::time::Duration;
 
 use fdai_contracts::subscription_security::AttackPathSeverity;
 use fdai_domain_core::subscription_security_shield::mandatory_monitoring::{
-    AppServiceTrafficSample, KuduArtifactProbeSnapshot, MandatoryControlFinding,
-    MandatoryEvaluationStatus, MandatoryMonitoringReport, MandatoryNotificationChannel,
-    MandatoryPriority,
+    ActivityLogCoverageReport, ActivityLogCoverageState, AppServiceTrafficSample,
+    KuduArtifactProbeSnapshot, MandatoryControlFinding, MandatoryEvaluationStatus,
+    MandatoryMonitoringReport, MandatoryNotificationChannel, MandatoryPriority,
+    ABSTAIN_LA_RESULT_TRUNCATED,
 };
 use fdai_http_runtime::serde::{Deserialize, Serialize};
 use fdai_http_runtime::serde_json::{json, Value};
@@ -41,10 +42,25 @@ use super::collectors::{
     ARG_SQL_SERVERS_KQL, ARG_WEB_SITES_HOSTS_KQL, LA_AOAI_15M_KQL, LA_APPSVC_HTTP_15M_KQL,
     LA_APP_SERVICE_AUDIT_10M_KQL, LA_AUDIT_15M_KQL, LA_AZURE_ACTIVITY_10M_KQL, LA_EGRESS_15M_KQL,
     LA_KEYVAULT_15M_KQL, LA_RISK_EVENTS_15M_KQL, LA_SIGNIN_15M_KQL, LA_SP_SIGNIN_15M_KQL,
+    classify_activity_log_coverage, dedupe_activity_rows, la_query_row_cap,
+    la_source_affected_controls, merge_workspace_ids, subscription_diagnostic_settings_path,
+    workspace_customer_id_map, ARG_LOG_ANALYTICS_WORKSPACES_KQL, COVERAGE_ARM_CONCURRENCY,
+    LA_AZURE_ACTIVITY_PROBE_KQL, MAX_COVERAGE_SUBSCRIPTIONS,
 };
-use super::persistence::{build_upsert_baseline_series_sql, KUDU_KNOWN_BLOB_PREFIX, LEARNED_IDENTITIES_BLOB_KEY};
+use super::persistence::{
+    build_upsert_baseline_series_sql, ACTIVITY_LOG_COVERAGE_BLOB_KEY, KUDU_KNOWN_BLOB_PREFIX,
+    LEARNED_IDENTITIES_BLOB_KEY,
+};
 use super::telemetry_source::{KuduGetRequest, MandatoryTelemetrySource};
-use super::{current_unix_ms, MandatoryEvaluationRequest, MandatoryMonitoringObserverState};
+use super::{
+    current_unix_ms, CoverageStateBlob, LaneAbstention, MandatoryEvaluationRequest,
+    MandatoryMonitoringObserverState,
+};
+
+/// Source key of the weekly `AzureActivity` readability probe.
+pub const LA_SOURCE_ACTIVITY_PROBE: &str = "la_azure_activity_probe";
+/// Workspace discovery cache TTL (`azure_log_observer` ontology/env discovery).
+const WORKSPACE_DISCOVERY_TTL_MS: i64 = 15 * 60 * 1_000;
 
 pub const LANE_FAST: &str = "fast_security";
 pub const LANE_BASELINE: &str = "baseline_anomaly";
@@ -91,6 +107,8 @@ pub(crate) struct LaneRun {
     pub(crate) errors: BTreeMap<String, String>,
     pub(crate) ok: BTreeSet<String>,
     pub(crate) needs_configuration: BTreeSet<String>,
+    /// LA sources whose result reached the row cap this cycle (affected controls abstain).
+    pub(crate) truncated: BTreeSet<String>,
 }
 
 impl LaneRun {
@@ -103,7 +121,30 @@ impl LaneRun {
             errors: BTreeMap::new(),
             ok: BTreeSet::new(),
             needs_configuration: BTreeSet::new(),
+            truncated: BTreeSet::new(),
         }
+    }
+
+    /// Remaining lane budget (multi-workspace queries fan out, so they get the lane deadline
+    /// rather than the single-call budget; each LA request is itself bounded).
+    fn remaining(&self) -> Option<Duration> {
+        let now = Instant::now();
+        (now < self.deadline).then(|| self.deadline - now)
+    }
+
+    /// `la_result_truncated` abstentions for every truncated source with affected controls.
+    pub(crate) fn lane_abstentions(&self) -> Vec<LaneAbstention> {
+        self.truncated
+            .iter()
+            .filter_map(|src| {
+                let controls = la_source_affected_controls(src);
+                (!controls.is_empty()).then(|| LaneAbstention {
+                    source: src.clone(),
+                    reason: String::from(ABSTAIN_LA_RESULT_TRUNCATED),
+                    controls: controls.iter().map(|c| (*c).to_string()).collect(),
+                })
+            })
+            .collect()
     }
 
     pub(crate) fn new_for_api() -> Self {
@@ -200,7 +241,160 @@ pub(crate) fn append_abstained_findings(report: &mut MandatoryMonitoringReport, 
         .count();
 }
 
+/// Applies one lane abstention: a single abstained finding (carrier = first control) and every
+/// listed control that is `Compliant` / `Unobserved` becomes `Abstained` (`Violated` is kept).
+pub(crate) fn abstain_controls(report: &mut MandatoryMonitoringReport, a: &LaneAbstention, now_ms: i64) {
+    let Some(carrier) = a.controls.first() else {
+        return;
+    };
+    for cid in &a.controls {
+        let entry = report
+            .control_statuses
+            .entry(cid.clone())
+            .or_insert(MandatoryEvaluationStatus::Unobserved);
+        if matches!(
+            *entry,
+            MandatoryEvaluationStatus::Compliant | MandatoryEvaluationStatus::Unobserved
+        ) {
+            *entry = MandatoryEvaluationStatus::Abstained;
+        }
+    }
+    report.findings.push(MandatoryControlFinding {
+        control_id: carrier.clone(),
+        priority: MandatoryPriority::Medium,
+        severity: AttackPathSeverity::High,
+        channel: MandatoryNotificationChannel::TeamsOnly,
+        direct_azure_alert_sms: false,
+        status: MandatoryEvaluationStatus::Abstained,
+        actor: String::from("la-result-cap-watchdog"),
+        source_ip: String::new(),
+        target_resource: format!("log-analytics/{}", a.source),
+        subscription_id: String::new(),
+        event_time_ms: now_ms,
+        title_en: format!(
+            "Log Analytics result for `{}` reached its row cap; affected controls abstain this cycle ({})",
+            a.source, a.reason
+        ),
+        title_ko: format!(
+            "Log Analytics 조회(`{}`) 결과가 최대 행 수에 도달해 이번 주기의 관련 관제를 판단 보류합니다 ({}).",
+            a.source, a.reason
+        ),
+        evidence: vec![
+            format!("abstain_reason={}", a.reason),
+            format!("source={}", a.source),
+            format!("affected_controls={}", a.controls.join(",")),
+        ],
+        governance_proposal_hint: None,
+    });
+    report.abstained_count = report
+        .findings
+        .iter()
+        .filter(|f| f.status == MandatoryEvaluationStatus::Abstained)
+        .count();
+    report.unobserved_count = report
+        .control_statuses
+        .values()
+        .filter(|&&s| s == MandatoryEvaluationStatus::Unobserved)
+        .count();
+}
+
 impl MandatoryMonitoringObserverState {
+    /// Configured workspaces plus `azure_log_observer` discovery (PostgreSQL only; cached 15m),
+    /// deduplicated case-insensitively and capped at 64.
+    pub(crate) async fn effective_workspace_ids(&self) -> Vec<String> {
+        let mut out = self.collection.workspace_ids.clone();
+        let Some(pg) = self.persistence.pg_config() else {
+            return out;
+        };
+        let now = current_unix_ms();
+        let cached = self.discovered_workspaces.read().await.clone();
+        let discovered = if cached.0 > 0 && now.saturating_sub(cached.0) < WORKSPACE_DISCOVERY_TTL_MS {
+            cached.1
+        } else {
+            let report =
+                crate::azure_log_observer::discover_approved_log_workspaces_with_pg(pg, None).await;
+            *self.discovered_workspaces.write().await = (now, report.queryable.clone());
+            report.queryable
+        };
+        merge_workspace_ids(&mut out, discovered.iter().map(String::as_str));
+        out
+    }
+
+    /// Flattened `workspace -> "source: reason"` (first failing source per workspace).
+    pub(crate) async fn workspace_query_failures(&self) -> BTreeMap<String, String> {
+        let mut out = BTreeMap::new();
+        for (source, failures) in self.workspace_failures.read().await.iter() {
+            for (ws, reason) in failures {
+                out.entry(ws.clone())
+                    .or_insert_with(|| format!("{source}: {reason}"));
+            }
+        }
+        out
+    }
+
+    /// One LA query read in place across `workspaces` with per-workspace failure isolation,
+    /// failure bookkeeping, and row-cap truncation detection.
+    async fn la_multi(
+        &self,
+        run: &mut LaneRun,
+        src: &dyn MandatoryTelemetrySource,
+        workspaces: &[String],
+        source: &str,
+        kql: &str,
+        timespan: &str,
+    ) -> Option<Vec<Value>> {
+        let Some(budget) = run.remaining() else {
+            run.errors
+                .insert(source.to_string(), String::from("lane_deadline_exceeded"));
+            return None;
+        };
+        let m = match tokio::time::timeout(budget, src.query_log_analytics_multi(workspaces, kql, timespan)).await {
+            Err(_) => {
+                run.errors
+                    .insert(source.to_string(), String::from("source_call_timeout"));
+                return None;
+            }
+            Ok(Err(e)) => {
+                run.errors.insert(source.to_string(), sanitize_error(&e));
+                return None;
+            }
+            Ok(Ok(m)) => m,
+        };
+        let failed: BTreeMap<String, String> = m
+            .failed_workspaces
+            .iter()
+            .map(|(w, r)| (w.clone(), sanitize_error(r)))
+            .collect();
+        let failed_n = failed.len();
+        self.workspace_failures
+            .write()
+            .await
+            .insert(source.to_string(), failed);
+        if m.ok_workspaces.is_empty() {
+            run.errors.insert(
+                source.to_string(),
+                format!("all_workspaces_failed: {failed_n} workspace(s)"),
+            );
+            return None;
+        }
+        run.ok.insert(source.to_string());
+        if failed_n > 0 {
+            run.errors.insert(
+                format!("{source}_workspaces"),
+                format!(
+                    "{failed_n} of {} workspace(s) unreadable",
+                    failed_n + m.ok_workspaces.len()
+                ),
+            );
+        }
+        if m.max_request_rows >= la_query_row_cap(kql) {
+            run.truncated.insert(source.to_string());
+            let mut lm = self.lane_metrics.write().await;
+            lm.la_result_truncated = lm.la_result_truncated.saturating_add(1);
+        }
+        Some(m.rows)
+    }
+
     fn lane_interval_secs(&self, lane: &str) -> u64 {
         match lane {
             LANE_FAST | LANE_EVALUATE_API => self.config.fast_lane_interval_secs,
@@ -413,15 +607,29 @@ impl MandatoryMonitoringObserverState {
 
         let mut arm_events = Vec::new();
         let mut app_deployments = Vec::new();
-        if let Some(ws) = self.collection.workspace_id.clone() {
-            if let Some(rows) = run.call("la_azure_activity_10m", src.query_log_analytics(&ws, LA_AZURE_ACTIVITY_10M_KQL, "PT15M")).await {
+        let workspaces = self.effective_workspace_ids().await;
+        if workspaces.is_empty() {
+            run.need("workspace_id");
+        } else {
+            if let Some(rows) = self
+                .la_multi(&mut run, src, &workspaces, "la_azure_activity_10m", LA_AZURE_ACTIVITY_10M_KQL, "PT15M")
+                .await
+            {
+                // One subscription may route to several workspaces: dedupe before mapping.
+                let (rows, dropped) = dedupe_activity_rows(rows);
+                if dropped > 0 {
+                    let mut m = self.lane_metrics.write().await;
+                    m.duplicate_activity_rows_dropped =
+                        m.duplicate_activity_rows_dropped.saturating_add(dropped as u64);
+                }
                 arm_events = map_activity_rows_to_arm_events(&rows, now_ms);
             }
-            if let Some(rows) = run.call("la_app_service_audit_10m", src.query_log_analytics(&ws, LA_APP_SERVICE_AUDIT_10M_KQL, "PT15M")).await {
+            if let Some(rows) = self
+                .la_multi(&mut run, src, &workspaces, "la_app_service_audit_10m", LA_APP_SERVICE_AUDIT_10M_KQL, "PT15M")
+                .await
+            {
                 app_deployments = map_app_service_audit_rows(&rows, now_ms);
             }
-        } else {
-            run.need("workspace_id");
         }
 
         // G6: resource -> (caller, ip) join from the current pull + rolling 65m ARM ring.
@@ -435,6 +643,7 @@ impl MandatoryMonitoringObserverState {
             arg_snapshots,
             caller_attributions,
             app_deployments,
+            lane_abstentions: run.lane_abstentions(),
             ..MandatoryEvaluationRequest::default()
         };
         let report = if run.ok.is_empty() {
@@ -475,7 +684,7 @@ impl MandatoryMonitoringObserverState {
     ) -> Option<MandatoryMonitoringReport> {
         let mut run = self.new_lane_run(LANE_BASELINE);
         let subs = self.collection.subscriptions.clone();
-        let ws = self.collection.workspace_id.clone();
+        let workspaces = self.effective_workspace_ids().await;
         let (win_start, win_end) = last_complete_quarter_window(now_ms);
 
         let mut http_counts = BTreeMap::new();
@@ -484,43 +693,44 @@ impl MandatoryMonitoringObserverState {
             ..MandatoryEvaluationRequest::default()
         };
         let mut aoai_usage = Vec::new();
-        if let Some(ws) = ws.as_deref() {
-            if let Some(rows) = run.call("la_appsvc_http_15m", src.query_log_analytics(ws, LA_APPSVC_HTTP_15M_KQL, "PT20M")).await {
+        if workspaces.is_empty() {
+            run.need("workspace_id");
+        } else {
+            let ws = workspaces.as_slice();
+            if let Some(rows) = self.la_multi(&mut run, src, ws, "la_appsvc_http_15m", LA_APPSVC_HTTP_15M_KQL, "PT20M").await {
                 http_counts = map_http_log_counts(&rows);
             }
-            if let Some(rows) = run.call("la_signin_15m", src.query_log_analytics(ws, LA_SIGNIN_15M_KQL, "PT20M")).await {
+            if let Some(rows) = self.la_multi(&mut run, src, ws, "la_signin_15m", LA_SIGNIN_15M_KQL, "PT20M").await {
                 req.entra_signins = map_signin_rows(&rows, now_ms);
             }
-            if let Some(rows) = run.call("la_risk_events_15m", src.query_log_analytics(ws, LA_RISK_EVENTS_15M_KQL, "PT20M")).await {
+            if let Some(rows) = self.la_multi(&mut run, src, ws, "la_risk_events_15m", LA_RISK_EVENTS_15M_KQL, "PT20M").await {
                 req.entra_risk_events = map_risk_event_rows(&rows, now_ms);
             }
-            if let Some(rows) = run.call("la_sp_signin_15m", src.query_log_analytics(ws, LA_SP_SIGNIN_15M_KQL, "PT20M")).await {
+            if let Some(rows) = self.la_multi(&mut run, src, ws, "la_sp_signin_15m", LA_SP_SIGNIN_15M_KQL, "PT20M").await {
                 req.sp_signin_samples = map_sp_signin_rows(&rows, now_ms);
             }
-            if let Some(rows) = run.call("la_audit_15m", src.query_log_analytics(ws, LA_AUDIT_15M_KQL, "PT20M")).await {
+            if let Some(rows) = self.la_multi(&mut run, src, ws, "la_audit_15m", LA_AUDIT_15M_KQL, "PT20M").await {
                 let (ca, sp) = map_audit_rows(&rows, now_ms);
                 req.entra_ca_policy_events = ca;
                 req.sp_audit_events = sp;
             }
-            if let Some(rows) = run.call("la_keyvault_15m", src.query_log_analytics(ws, LA_KEYVAULT_15M_KQL, "PT20M")).await {
+            if let Some(rows) = self.la_multi(&mut run, src, ws, "la_keyvault_15m", LA_KEYVAULT_15M_KQL, "PT20M").await {
                 req.kv_access_samples = map_keyvault_rows(&rows, now_ms);
             }
-            if let Some(rows) = run.call("la_aoai_15m", src.query_log_analytics(ws, LA_AOAI_15M_KQL, "PT20M")).await {
+            if let Some(rows) = self.la_multi(&mut run, src, ws, "la_aoai_15m", LA_AOAI_15M_KQL, "PT20M").await {
                 let (usage, per_caller) = map_aoai_rows(&rows, now_ms);
                 aoai_usage = usage;
                 req.aoai_usage_samples = per_caller;
             }
-            if let Some(rows) = run.call("la_egress_15m", src.query_log_analytics(ws, LA_EGRESS_15M_KQL, "PT20M")).await {
+            if let Some(rows) = self.la_multi(&mut run, src, ws, "la_egress_15m", LA_EGRESS_15M_KQL, "PT20M").await {
                 req.egress_flow_samples = map_egress_rows(&rows, now_ms);
             }
             if let Some(kql) = build_table_health_24h_kql(&self.config.policy.required_telemetry_tables) {
-                if let Some(rows) = run.call("la_table_health_24h", src.query_log_analytics(ws, &kql, "P1D")).await {
+                if let Some(rows) = self.la_multi(&mut run, src, ws, "la_table_health_24h", &kql, "P1D").await {
                     req.telemetry_table_health =
                         map_table_health_rows(&self.config.policy.required_telemetry_tables, &rows);
                 }
             }
-        } else {
-            run.need("workspace_id");
         }
 
         // App Service / slot metrics (pq-01) — bounded app count & concurrency.
@@ -632,6 +842,7 @@ impl MandatoryMonitoringObserverState {
             );
         }
 
+        req.lane_abstentions = run.lane_abstentions();
         let sp = req.sp_signin_samples.clone();
         let kv = req.kv_access_samples.clone();
         let aoai = req.aoai_usage_samples.clone();
@@ -693,6 +904,8 @@ impl MandatoryMonitoringObserverState {
             self.record_lane_status(LANE_WEEKLY, &run, None, None).await;
             return None;
         }
+        // Per-subscription Activity Log workspace coverage (read in place; stored + alerted on change).
+        let coverage = self.run_activity_log_coverage(src, &mut run, &subs, now_ms).await;
         let Some(site_rows) = run.call("arg_sites", src.query_resource_graph(&subs, ARG_WEB_SITES_AND_SLOTS_KQL)).await else {
             self.record_lane_status(LANE_WEEKLY, &run, None, None).await;
             return None;
@@ -764,6 +977,7 @@ impl MandatoryMonitoringObserverState {
         let req = MandatoryEvaluationRequest {
             now_ms: Some(now_ms),
             weekly_app_config_samples: samples,
+            activity_log_coverage: coverage,
             ..MandatoryEvaluationRequest::default()
         };
         let report = Some(self.evaluate_cycle(req).await);
@@ -922,6 +1136,18 @@ impl MandatoryMonitoringObserverState {
                 self.kudu_known.write().await.entry(app).or_insert(k);
             }
         }
+        for (_, blob) in self
+            .persistence
+            .load_state_blobs(ACTIVITY_LOG_COVERAGE_BLOB_KEY, false, now_ms)
+            .await?
+        {
+            if let Ok(c) = fdai_http_runtime::serde_json::from_value::<CoverageStateBlob>(blob) {
+                let mut guard = self.coverage.write().await;
+                if guard.report.is_none() {
+                    *guard = c;
+                }
+            }
+        }
         let series = self.persistence.load_baseline_series().await?;
         let mut store = self.baselines.write().await;
         let cutoff = super::baselines::kst_day_index(now_ms) - 15;
@@ -943,6 +1169,177 @@ impl MandatoryMonitoringObserverState {
         }
         let _ = DAY_MS;
         Ok(())
+    }
+}
+
+/// Stable digest of the non-covered subscription set (`None` when fully covered).
+#[must_use]
+pub fn coverage_gap_digest(report: &ActivityLogCoverageReport) -> Option<String> {
+    let mut lines: Vec<String> = report
+        .non_covered()
+        .map(|s| {
+            format!(
+                "{}|{}|{}",
+                s.subscription_id.trim().to_ascii_lowercase(),
+                s.state.as_str(),
+                s.detail
+            )
+        })
+        .collect();
+    if lines.is_empty() {
+        return None;
+    }
+    lines.sort();
+    lines.dedup();
+    let hash = fdai_http_runtime::ring::digest::digest(
+        &fdai_http_runtime::ring::digest::SHA256,
+        lines.join("\n").as_bytes(),
+    );
+    let mut hex = String::with_capacity(64);
+    for b in hash.as_ref() {
+        use std::fmt::Write as _;
+        let _ = write!(&mut hex, "{b:02x}");
+    }
+    Some(hex)
+}
+
+impl MandatoryMonitoringObserverState {
+    /// Weekly coverage check: workspace readability probe + ARG workspace map + bounded ARM
+    /// diagnostic-settings reads, classified per subscription (`covered` / `unreadable` /
+    /// `unrouted`). Stores, persists, and alerts (Console-only) when the non-covered set changes.
+    pub(crate) async fn run_activity_log_coverage(
+        &self,
+        src: &dyn MandatoryTelemetrySource,
+        run: &mut LaneRun,
+        subs: &[String],
+        now_ms: i64,
+    ) -> Option<ActivityLogCoverageReport> {
+        let workspaces = self.effective_workspace_ids().await;
+        let configured: BTreeSet<String> = workspaces.iter().map(|w| w.to_ascii_lowercase()).collect();
+        let mut readable: BTreeSet<String> = BTreeSet::new();
+        if workspaces.is_empty() {
+            run.need("workspace_id");
+        } else if self
+            .la_multi(run, src, &workspaces, LA_SOURCE_ACTIVITY_PROBE, LA_AZURE_ACTIVITY_PROBE_KQL, "PT1H")
+            .await
+            .is_some()
+        {
+            let failed: BTreeSet<String> = self
+                .workspace_failures
+                .read()
+                .await
+                .get(LA_SOURCE_ACTIVITY_PROBE)
+                .map(|f| f.keys().map(|w| w.to_ascii_lowercase()).collect())
+                .unwrap_or_default();
+            readable = configured.difference(&failed).cloned().collect();
+        }
+        let customer_ids = run
+            .call(
+                "arg_log_analytics_workspaces",
+                src.query_resource_graph(subs, ARG_LOG_ANALYTICS_WORKSPACES_KQL),
+            )
+            .await
+            .map(|rows| workspace_customer_id_map(&rows))
+            .unwrap_or_default();
+
+        let per_call = run.per_call;
+        let deadline = run.deadline;
+        let targets: Vec<String> = subs.iter().take(MAX_COVERAGE_SUBSCRIPTIONS).cloned().collect();
+        let results: Vec<(String, Result<Value, String>)> = stream::iter(targets)
+            .map(|sub| async move {
+                if Instant::now() >= deadline {
+                    return (sub, Err(String::from("lane_deadline_exceeded")));
+                }
+                let r = match subscription_diagnostic_settings_path(&sub) {
+                    Some(path) => bounded(per_call, src.arm_get(&path)).await,
+                    None => Err(String::from("invalid_subscription_id")),
+                };
+                (sub, r)
+            })
+            .buffered(COVERAGE_ARM_CONCURRENCY)
+            .collect()
+            .await;
+        let mut entries = Vec::with_capacity(results.len());
+        let mut diag_errors = 0_usize;
+        for (sub, r) in results {
+            if let Err(e) = &r {
+                diag_errors += 1;
+                run.errors
+                    .insert(String::from("arm_diagnostic_settings"), sanitize_error(e));
+            }
+            let diag = r.as_ref().map_err(String::as_str);
+            entries.push(classify_activity_log_coverage(&sub, diag, &customer_ids, &configured, &readable));
+        }
+        if diag_errors < entries.len() {
+            run.ok.insert(String::from("arm_diagnostic_settings"));
+        }
+        let report = ActivityLogCoverageReport {
+            evaluated_at_ms: now_ms,
+            subscriptions: entries,
+        };
+        self.store_activity_log_coverage(report.clone(), now_ms).await;
+        Some(report)
+    }
+
+    /// Stores + persists the coverage snapshot; dispatches ONE Console-only (`Medium`) alert when
+    /// the non-covered set changes (idempotent across restarts via the persisted digest).
+    pub(crate) async fn store_activity_log_coverage(&self, report: ActivityLogCoverageReport, now_ms: i64) {
+        let digest = coverage_gap_digest(&report);
+        let previous = self.coverage.read().await.alerted_digest.clone();
+        let should_alert = digest.is_some() && digest != previous;
+        let blob = CoverageStateBlob {
+            report: Some(report.clone()),
+            alerted_digest: digest.clone(),
+        };
+        *self.coverage.write().await = blob.clone();
+        if let Ok(v) = fdai_http_runtime::serde_json::to_value(&blob) {
+            if let Err(err) = self
+                .persistence
+                .persist_state_blob(ACTIVITY_LOG_COVERAGE_BLOB_KEY, &v, now_ms, None)
+                .await
+            {
+                *self.last_persistence_error.write().await = Some(err);
+            }
+        }
+        if let (true, Some(hex)) = (should_alert, digest) {
+            self.dispatch_coverage_alert(&report, &hex).await;
+        }
+    }
+
+    async fn dispatch_coverage_alert(&self, report: &ActivityLogCoverageReport, digest_hex: &str) {
+        use crate::operational_alert_dispatcher::{dispatch_operational_alert, AlertSeverity, OperationalAlertEvent};
+        let unreadable = report.count(ActivityLogCoverageState::Unreadable);
+        let unrouted = report.count(ActivityLogCoverageState::Unrouted);
+        let subs: Vec<&str> = report
+            .non_covered()
+            .take(10)
+            .map(|s| s.subscription_id.as_str())
+            .collect();
+        let event = OperationalAlertEvent {
+            source: String::from("mandatory_monitoring_observer"),
+            alert_kind: String::from("fdai.mon.activity_log_coverage_gap"),
+            // Medium = Console only (never paged / webhooked): a coverage gap is an
+            // operational configuration issue, not a security violation.
+            severity: AlertSeverity::Medium,
+            subscription_id: String::new(),
+            resource_id: String::from("mandatory-monitoring/activity-log-coverage"),
+            title: format!(
+                "Activity Log coverage gap: {unreadable} unreadable, {unrouted} unrouted subscription(s)"
+            ),
+            summary: format!(
+                "Activity Log 수집 범위 공백: 읽을 수 없는 작업 영역 {unreadable}개 구독, Log Analytics 미전송 {unrouted}개 구독 [{}]",
+                subs.join(", ")
+            ),
+            recommended_guard: Some(String::from(
+                "Grant Log Analytics Reader on the destination workspace and add it to FDAI_MANDATORY_WORKSPACE_IDS, or add a subscription diagnostic setting to an existing central workspace.",
+            )),
+            evidence_digest: format!("sha256:{digest_hex}"),
+            observed_at: fdai_http_runtime::format_utc_rfc3339_now(),
+        };
+        let mut pg_client = self.persistence.checkout_client().await;
+        let _ = dispatch_operational_alert(pg_client.as_mut(), event).await;
+        let mut m = self.lane_metrics.write().await;
+        m.activity_log_coverage_alerts_emitted = m.activity_log_coverage_alerts_emitted.saturating_add(1);
     }
 }
 

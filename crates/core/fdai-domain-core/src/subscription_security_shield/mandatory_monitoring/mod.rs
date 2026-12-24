@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use fdai_contracts::subscription_security::AttackPathSeverity;
 use serde::{Deserialize, Serialize};
 
+pub mod activity_log_coverage;
 pub mod activity_log_rules;
 pub mod cost_containment_runbook;
 pub mod periodic_and_extended_rules;
@@ -23,13 +24,25 @@ pub mod readiness;
 #[cfg(test)]
 mod boundary_tests;
 #[cfg(test)]
+mod coverage_tests;
+#[cfg(test)]
 mod hardening_tests;
 #[cfg(test)]
 mod tests;
 
+pub use activity_log_coverage::{
+    apply_activity_log_coverage, ActivityLogCoverageReport, ActivityLogCoverageState,
+    ActivityLogSubscriptionCoverage, ABSTAIN_ACTIVITY_LOG_NOT_ROUTED,
+    ABSTAIN_ACTIVITY_LOG_WORKSPACE_UNREADABLE, ABSTAIN_LA_RESULT_TRUNCATED,
+    ACTIVITY_LOG_COVERAGE_ACTOR, ACTIVITY_LOG_COVERAGE_AFFECTED_CONTROLS,
+    ACTIVITY_LOG_COVERAGE_CARRIER_CONTROL, ACTIVITY_LOG_COVERAGE_GAP_ADVISORY,
+    TELEMETRY_COVERAGE_CATEGORY,
+};
 pub use activity_log_rules::{
-    evaluate_mandatory_activity_log_rules, is_internet_open_sql_fw, ipv4_in_cidr,
-    MandatoryArmEvent, AOAI_CONTRIBUTOR_ROLE_DEF_GUID, CONTRIBUTOR_ROLE_DEF_GUID,
+    evaluate_mandatory_activity_log_rules, is_internet_open_sql_fw,
+    is_mandatory_activity_log_operation, ipv4_in_cidr, MandatoryArmEvent,
+    MANDATORY_ACTIVITY_LOG_OPERATIONS, MANDATORY_ACTIVITY_LOG_OPERATION_SUFFIXES,
+    AOAI_CONTRIBUTOR_ROLE_DEF_GUID, CONTRIBUTOR_ROLE_DEF_GUID,
     KEY_VAULT_ADMIN_ROLE_DEF_GUID, OWNER_ROLE_DEF_GUID, RBAC_ADMIN_ROLE_DEF_GUID,
     STORAGE_KEY_OPERATOR_ROLE_DEF_GUID, USER_ACCESS_ADMIN_ROLE_DEF_GUID,
     WEBSITE_CONTRIBUTOR_ROLE_DEF_GUID,
@@ -48,7 +61,7 @@ pub use periodic_and_extended_rules::{
     SpSignInSample, TelemetryTableHealth,
 };
 pub use readiness::{
-    collect_policy_advisories, evaluate_mandatory_monitoring_readiness,
+    activity_log_coverage_gap_advisory, collect_policy_advisories, evaluate_mandatory_monitoring_readiness,
     external_azure_policy_advisories, ControlOperationalState, ControlReadinessEntry,
     MandatoryMonitoringReadinessReport, MandatoryMonitoringRuntimeContext,
     PolicyReadinessAdvisory, ReadinessAdvisorySeverity,

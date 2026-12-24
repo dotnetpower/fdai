@@ -15,11 +15,13 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
 
-use fdai_http_runtime::http_body_util::{BodyExt as _, Empty, Limited};
+use fdai_http_runtime::http_body_util::{BodyExt as _, Empty, Full, Limited};
+use futures_util::stream::{self, StreamExt as _};
 use fdai_http_runtime::hyper::{body::Bytes, header, Method, Request};
 use fdai_http_runtime::hyper_rustls::HttpsConnectorBuilder;
 use fdai_http_runtime::hyper_util::{client::legacy::Client, rt::TokioExecutor};
@@ -99,6 +101,219 @@ impl KuduGetRequest {
     }
 }
 
+/// Result of one Log Analytics query read in place across several workspaces.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MultiWorkspaceRows {
+    /// Rows from every workspace that answered (cross-group union, not deduplicated).
+    pub rows: Vec<Value>,
+    /// Workspaces whose data is included in `rows`.
+    pub ok_workspaces: Vec<String>,
+    /// Workspaces that could not be read -> sanitized reason (`unresolvable`, `http_403:<code>`, ...).
+    pub failed_workspaces: BTreeMap<String, String>,
+    /// Largest row count returned by a single LA request (truncation detection vs. the row cap).
+    pub max_request_rows: usize,
+    /// Number of LA requests issued (groups, retries, and per-workspace fallbacks).
+    pub requests: usize,
+}
+
+/// Sanitized failure of one cross-workspace LA request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LaGroupError {
+    /// HTTP 400 `FailedToResolveResource`: these workspace ids could not be resolved.
+    Unresolvable(Vec<String>),
+    /// Any other failure (sanitized: status + error code only, never bodies or tokens).
+    Other(String),
+}
+
+const UNRESOLVABLE: &str = "unresolvable";
+
+fn sanitize_code(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+        .take(64)
+        .collect()
+}
+
+/// Classifies a non-2xx LA query response into a sanitized [`LaGroupError`]. Only the status, the
+/// error code and validated workspace ids from `FailedToResolveResource` details survive.
+#[must_use]
+pub fn classify_la_error_response(status: u16, body: &Value) -> LaGroupError {
+    let err = body.get("error").unwrap_or(&Value::Null);
+    let code = sanitize_code(err.get("code").and_then(Value::as_str).unwrap_or(""));
+    let mut details: Vec<&Value> = err
+        .get("details")
+        .and_then(Value::as_array)
+        .map(|d| d.iter().collect())
+        .unwrap_or_default();
+    if let Some(inner) = err.pointer("/innererror/details").and_then(Value::as_array) {
+        details.extend(inner.iter());
+    }
+    let mut unresolved: Vec<String> = Vec::new();
+    for d in details {
+        if !d
+            .get("code")
+            .and_then(Value::as_str)
+            .is_some_and(|c| c.eq_ignore_ascii_case("FailedToResolveResource"))
+        {
+            continue;
+        }
+        let from_value = d.get("value").and_then(Value::as_str).map(str::trim);
+        let from_message = d.get("message").and_then(Value::as_str).and_then(|m| {
+            let start = m.find('\'')? + 1;
+            let len = m[start..].find('\'')?;
+            Some(m[start..start + len].trim())
+        });
+        if let Some(id) = from_value.or(from_message) {
+            if super::collectors::is_valid_workspace_id(id)
+                && !unresolved.iter().any(|u| u.eq_ignore_ascii_case(id))
+            {
+                unresolved.push(id.to_string());
+            }
+        }
+    }
+    if status == 400 && !unresolved.is_empty() {
+        return LaGroupError::Unresolvable(unresolved);
+    }
+    LaGroupError::Other(if code.is_empty() {
+        format!("http_{status}")
+    } else {
+        format!("http_{status}:{code}")
+    })
+}
+
+/// Splits `workspaces` (deduplicated case-insensitively) into groups of `group_size`.
+#[must_use]
+pub fn chunk_workspaces(workspaces: &[String], group_size: usize) -> Vec<Vec<String>> {
+    let mut uniq: Vec<String> = Vec::new();
+    super::collectors::merge_workspace_ids(&mut uniq, workspaces.iter().map(String::as_str));
+    uniq.chunks(group_size.clamp(1, super::collectors::MAX_LA_GROUP_SIZE))
+        .map(<[String]>::to_vec)
+        .collect()
+}
+
+#[derive(Default)]
+struct GroupOutcome {
+    rows: Vec<Value>,
+    ok: Vec<String>,
+    failed: BTreeMap<String, String>,
+    max_rows: usize,
+    requests: usize,
+}
+
+impl GroupOutcome {
+    fn succeed(&mut self, group: &[String], rows: Vec<Value>) {
+        self.max_rows = self.max_rows.max(rows.len());
+        self.rows.extend(rows);
+        self.ok.extend(group.iter().cloned());
+    }
+}
+
+async fn run_one_group<F, Fut>(group: Vec<String>, exec: &F) -> GroupOutcome
+where
+    F: Fn(Vec<String>) -> Fut,
+    Fut: Future<Output = Result<Vec<Value>, LaGroupError>>,
+{
+    let mut out = GroupOutcome::default();
+    out.requests += 1;
+    let first = exec(group.clone()).await;
+    let remainder = match first {
+        Ok(rows) => {
+            out.succeed(&group, rows);
+            return out;
+        }
+        Err(LaGroupError::Unresolvable(ids)) => {
+            let bad: Vec<String> = group
+                .iter()
+                .filter(|w| ids.iter().any(|i| i.eq_ignore_ascii_case(w)))
+                .cloned()
+                .collect();
+            if bad.is_empty() {
+                // Unresolvable ids we cannot attribute: isolate per workspace.
+                group.clone()
+            } else {
+                for w in &bad {
+                    out.failed.insert(w.clone(), String::from(UNRESOLVABLE));
+                }
+                let rest: Vec<String> = group.iter().filter(|w| !bad.contains(w)).cloned().collect();
+                if rest.is_empty() {
+                    return out;
+                }
+                // Retry the remainder exactly once as a group.
+                out.requests += 1;
+                match exec(rest.clone()).await {
+                    Ok(rows) => {
+                        out.succeed(&rest, rows);
+                        return out;
+                    }
+                    Err(LaGroupError::Other(e)) if rest.len() == 1 => {
+                        out.failed.insert(rest[0].clone(), e);
+                        return out;
+                    }
+                    Err(LaGroupError::Unresolvable(_)) if rest.len() == 1 => {
+                        out.failed.insert(rest[0].clone(), String::from(UNRESOLVABLE));
+                        return out;
+                    }
+                    Err(_) => rest,
+                }
+            }
+        }
+        Err(LaGroupError::Other(e)) => {
+            if group.len() == 1 {
+                out.failed.insert(group[0].clone(), e);
+                return out;
+            }
+            group.clone()
+        }
+    };
+    // Per-workspace fallback isolates the failing workspace(s) without losing the others.
+    for ws in remainder {
+        out.requests += 1;
+        match exec(vec![ws.clone()]).await {
+            Ok(rows) => out.succeed(std::slice::from_ref(&ws), rows),
+            Err(LaGroupError::Unresolvable(_)) => {
+                out.failed.insert(ws, String::from(UNRESOLVABLE));
+            }
+            Err(LaGroupError::Other(e)) => {
+                out.failed.insert(ws, e);
+            }
+        }
+    }
+    out
+}
+
+/// Runs one KQL query across `workspaces` in place: groups of `group_size` (primary = first id,
+/// the rest in the request `workspaces` list), at most `concurrency` groups in flight. A
+/// `FailedToResolveResource` 400 drops the named ids (recorded `unresolvable`) and retries the
+/// remainder once; any other group failure falls back to per-workspace requests so one bad
+/// workspace never hides the others. `exec(group)` issues one LA request.
+pub async fn run_multi_workspace_query<F, Fut>(
+    workspaces: &[String],
+    group_size: usize,
+    concurrency: usize,
+    exec: F,
+) -> MultiWorkspaceRows
+where
+    F: Fn(Vec<String>) -> Fut,
+    Fut: Future<Output = Result<Vec<Value>, LaGroupError>>,
+{
+    let groups = chunk_workspaces(workspaces, group_size);
+    let exec_ref = &exec;
+    let outcomes: Vec<GroupOutcome> = stream::iter(groups)
+        .map(|g| run_one_group(g, exec_ref))
+        .buffered(concurrency.max(1))
+        .collect()
+        .await;
+    let mut out = MultiWorkspaceRows::default();
+    for o in outcomes {
+        out.rows.extend(o.rows);
+        out.ok_workspaces.extend(o.ok);
+        out.failed_workspaces.extend(o.failed);
+        out.max_request_rows = out.max_request_rows.max(o.max_rows);
+        out.requests += o.requests;
+    }
+    out
+}
+
 /// Read-only telemetry source consumed by the observer lanes.
 pub trait MandatoryTelemetrySource: Send + Sync {
     /// Azure Resource Graph query (read POST); returns flattened row objects (bounded).
@@ -115,6 +330,31 @@ pub trait MandatoryTelemetrySource: Send + Sync {
         kql: &'a str,
         timespan_iso: &'a str,
     ) -> SourceFuture<'a, Vec<Value>>;
+
+    /// Log Analytics query read in place across several workspaces with per-workspace failure
+    /// isolation. `Err` only for configuration/credential failures; per-workspace failures are
+    /// reported in [`MultiWorkspaceRows::failed_workspaces`]. The default implementation issues
+    /// one `query_log_analytics` per workspace (bounded concurrency); the live source overrides
+    /// it with cross-workspace groups.
+    fn query_log_analytics_multi<'a>(
+        &'a self,
+        workspace_ids: &'a [String],
+        kql: &'a str,
+        timespan_iso: &'a str,
+    ) -> SourceFuture<'a, MultiWorkspaceRows> {
+        Box::pin(async move {
+            if workspace_ids.is_empty() {
+                return Err(String::from("needs_configuration: no workspaces"));
+            }
+            Ok(run_multi_workspace_query(workspace_ids, 1, super::collectors::LA_GROUP_CONCURRENCY, |g| async move {
+                let ws = g.first().cloned().unwrap_or_default();
+                self.query_log_analytics(&ws, kql, timespan_iso)
+                    .await
+                    .map_err(|e| LaGroupError::Other(sanitize_code(&e.replace(' ', "_"))))
+            })
+            .await)
+        })
+    }
 
     /// ARM GET for a `/subscriptions/...` path + query (Metrics, firewallRules, policies).
     fn arm_get<'a>(&'a self, path_and_query: &'a str) -> SourceFuture<'a, Value>;
@@ -186,18 +426,49 @@ pub fn log_analytics_response_to_rows(resp: &Value, max_rows: usize) -> Vec<Valu
     out
 }
 
+/// Per-request timeout for a cross-workspace LA query.
+pub const LA_QUERY_TIMEOUT_SECS: u64 = 60;
+/// LA response body cap (5,000 projected rows fit comfortably).
+pub const LA_MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
+/// Attempts per LA request for 429/502/503/504 (bounded backoff via `Retry-After`).
+const LA_MAX_ATTEMPTS: usize = 3;
+
+/// Builds the cross-workspace query body: `group[0]` is the URL primary, the rest go in
+/// `workspaces` (omitted for a single workspace).
+#[must_use]
+pub fn build_la_multi_query_body(group: &[String], kql: &str, timespan_iso: &str) -> Value {
+    let mut body = json!({ "query": kql, "timespan": timespan_iso });
+    if group.len() > 1 {
+        body["workspaces"] = Value::from(group[1..].to_vec());
+    }
+    body
+}
+
 /// Live keyless Azure implementation (Managed Identity via `KeylessAzureAdapter`).
-#[derive(Default)]
 pub struct LiveAzureTelemetrySource {
     arm_token: RwLock<Option<CachedToken>>,
     la_token: RwLock<Option<CachedToken>>,
     kudu_token: RwLock<Option<CachedToken>>,
     kudu_scope: String,
+    la_group_size: usize,
+}
+
+impl Default for LiveAzureTelemetrySource {
+    fn default() -> Self {
+        Self {
+            arm_token: RwLock::new(None),
+            la_token: RwLock::new(None),
+            kudu_token: RwLock::new(None),
+            kudu_scope: String::from(ARM_SCOPE),
+            la_group_size: super::collectors::DEFAULT_LA_GROUP_SIZE,
+        }
+    }
 }
 
 impl LiveAzureTelemetrySource {
     /// `FDAI_MANDATORY_KUDU_TOKEN_SCOPE` overrides the Entra audience used for Kudu SCM
     /// (default: ARM audience, which App Service SCM accepts for Entra-authenticated Kudu calls).
+    /// `FDAI_MANDATORY_LA_GROUP_SIZE` sets workspaces per cross-workspace LA request (1..=50).
     #[must_use]
     pub fn from_env() -> Self {
         let kudu_scope = std::env::var("FDAI_MANDATORY_KUDU_TOKEN_SCOPE")
@@ -205,9 +476,49 @@ impl LiveAzureTelemetrySource {
             .map(|s| s.trim().to_string())
             .filter(|s| s.starts_with("https://") && !s.chars().any(char::is_whitespace))
             .unwrap_or_else(|| String::from(ARM_SCOPE));
+        let la_group_size = super::collectors::clamp_la_group_size(
+            std::env::var("FDAI_MANDATORY_LA_GROUP_SIZE").ok().as_deref(),
+        );
         Self {
             kudu_scope,
+            la_group_size,
             ..Self::default()
+        }
+    }
+
+    /// One cross-workspace LA POST. Returns rows, or a sanitized [`LaGroupError`] (status + error
+    /// code + unresolvable workspace ids only). Refreshes the token once on 401.
+    async fn la_group_request(&self, group: &[String], kql: &str, timespan_iso: &str) -> Result<Vec<Value>, LaGroupError> {
+        let Some(primary) = group.first() else {
+            return Err(LaGroupError::Other(String::from("empty_group")));
+        };
+        if !group.iter().all(|w| super::collectors::is_valid_workspace_id(w)) {
+            return Err(LaGroupError::Other(String::from("invalid_workspace_id")));
+        }
+        let url = format!("{LOG_ANALYTICS_BASE_URL}/v1/workspaces/{}/query", primary.trim());
+        let body = build_la_multi_query_body(group, kql, timespan_iso).to_string();
+        let mut refreshed = false;
+        let mut attempt = 0_usize;
+        loop {
+            let token = AzureLogObserverState::acquire_cached_token(&self.la_token, LOG_ANALYTICS_SCOPE, refreshed)
+                .await
+                .map_err(|_| LaGroupError::Other(String::from("la_token_unavailable")))?;
+            let (status, retry_after, bytes) = la_post(&url, &token, &body).await.map_err(LaGroupError::Other)?;
+            let parsed: Value = fdai_http_runtime::serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+            if (200..300).contains(&status) {
+                return Ok(log_analytics_response_to_rows(&parsed, MAX_LA_ROWS_PER_QUERY));
+            }
+            if status == 401 && !refreshed {
+                refreshed = true;
+                continue;
+            }
+            attempt += 1;
+            if crate::azure_log_observer_telemetry::is_retryable_azure_status(status) && attempt < LA_MAX_ATTEMPTS {
+                let wait = crate::azure_log_observer_telemetry::parse_retry_after_secs(retry_after.as_deref(), None, attempt);
+                tokio::time::sleep(Duration::from_secs(wait)).await;
+                continue;
+            }
+            return Err(classify_la_error_response(status, &parsed));
         }
     }
 
@@ -224,7 +535,69 @@ impl LiveAzureTelemetrySource {
     }
 }
 
+/// Bounded HTTPS POST to the fixed Log Analytics query host. Returns `(status, Retry-After, body)`;
+/// transport errors are sanitized (no URL, token, or body echo).
+async fn la_post(url: &str, token: &str, body: &str) -> Result<(u16, Option<String>, Bytes), String> {
+    if !url.starts_with(&format!("{LOG_ANALYTICS_BASE_URL}/v1/workspaces/")) {
+        return Err(String::from("blocked_non_allowlisted_url"));
+    }
+    let https = HttpsConnectorBuilder::new()
+        .with_webpki_roots()
+        .https_only()
+        .enable_http1()
+        .build();
+    let client: Client<_, Full<Bytes>> = Client::builder(TokioExecutor::new()).build(https);
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri(url)
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+        .header(header::ACCEPT, "application/json")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Full::new(Bytes::from(body.to_string())))
+        .map_err(|_| String::from("la_request_build_error"))?;
+    let resp = tokio::time::timeout(Duration::from_secs(LA_QUERY_TIMEOUT_SECS), client.request(req))
+        .await
+        .map_err(|_| String::from("la_request_timeout"))?
+        .map_err(|_| String::from("la_transport_error"))?;
+    let status = resp.status().as_u16();
+    let retry_after = resp
+        .headers()
+        .get("retry-after")
+        .and_then(|v| v.to_str().ok())
+        .map(String::from);
+    let bytes = Limited::new(resp.into_body(), LA_MAX_BODY_BYTES)
+        .collect()
+        .await
+        .map_err(|_| String::from("la_body_read_error"))?
+        .to_bytes();
+    Ok((status, retry_after, bytes))
+}
+
 impl MandatoryTelemetrySource for LiveAzureTelemetrySource {
+    fn query_log_analytics_multi<'a>(
+        &'a self,
+        workspace_ids: &'a [String],
+        kql: &'a str,
+        timespan_iso: &'a str,
+    ) -> SourceFuture<'a, MultiWorkspaceRows> {
+        Box::pin(async move {
+            if workspace_ids.is_empty() {
+                return Err(String::from("needs_configuration: no workspaces"));
+            }
+            // Fail fast on credentials (otherwise every workspace would look individually broken).
+            AzureLogObserverState::acquire_cached_token(&self.la_token, LOG_ANALYTICS_SCOPE, false)
+                .await
+                .map_err(|_| String::from("la_token_unavailable"))?;
+            Ok(run_multi_workspace_query(
+                workspace_ids,
+                self.la_group_size,
+                super::collectors::LA_GROUP_CONCURRENCY,
+                |group| async move { self.la_group_request(&group, kql, timespan_iso).await },
+            )
+            .await)
+        })
+    }
+
     fn query_resource_graph<'a>(
         &'a self,
         subscriptions: &'a [String],

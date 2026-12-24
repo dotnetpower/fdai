@@ -403,11 +403,26 @@ variable "mandatory_monitoring" {
     kudu_interval_secs      = optional(number, 3600)
     policy_json             = optional(string, "")
     webhook_token_secret_id = optional(string, "")
+    workspace_ids           = optional(list(string), [])
+    la_group_size           = optional(number, 10)
   })
   default = {}
 
   validation {
     condition     = var.mandatory_monitoring.kudu_interval_secs >= 300 && var.mandatory_monitoring.kudu_interval_secs <= 604800 && floor(var.mandatory_monitoring.kudu_interval_secs) == var.mandatory_monitoring.kudu_interval_secs
     error_message = "mandatory_monitoring.kudu_interval_secs must be a whole number of seconds between 300 and 604800."
+  }
+
+  validation {
+    condition = (
+      length(var.mandatory_monitoring.workspace_ids) <= 65 &&
+      alltrue([for id in var.mandatory_monitoring.workspace_ids : can(regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", id))])
+    )
+    error_message = "mandatory_monitoring.workspace_ids must hold at most 65 Log Analytics workspace customer ids (GUIDs), primary first."
+  }
+
+  validation {
+    condition     = var.mandatory_monitoring.la_group_size >= 1 && var.mandatory_monitoring.la_group_size <= 50 && floor(var.mandatory_monitoring.la_group_size) == var.mandatory_monitoring.la_group_size
+    error_message = "mandatory_monitoring.la_group_size must be a whole number between 1 and 50."
   }
 }

@@ -119,3 +119,37 @@ run "scheduled_jobs_use_complete_non_executor_bindings" {
     error_message = "DB-DR must receive the state DSN only through its Key Vault reference"
   }
 }
+
+run "mandatory_workspace_ids_render_only_when_enabled" {
+  command = plan
+
+  variables {
+    mandatory_monitoring_enabled = true
+    mandatory_workspace_ids      = "00000000-0000-0000-0000-00000000000a,00000000-0000-0000-0000-00000000000b"
+    mandatory_la_group_size      = 5
+  }
+
+  assert {
+    condition = (
+      local.optional_config_env["FDAI_MANDATORY_WORKSPACE_IDS"] == var.mandatory_workspace_ids &&
+      local.optional_config_env["FDAI_MANDATORY_LA_GROUP_SIZE"] == "5"
+    )
+    error_message = "Mandatory monitoring must emit the workspace CSV (primary first) and LA group size."
+  }
+}
+
+run "mandatory_workspace_ids_absent_when_disabled" {
+  command = plan
+
+  variables {
+    mandatory_workspace_ids = "00000000-0000-0000-0000-00000000000a"
+  }
+
+  assert {
+    condition = (
+      !contains(keys(local.optional_config_env), "FDAI_MANDATORY_WORKSPACE_IDS") &&
+      !contains(keys(local.optional_config_env), "FDAI_MANDATORY_LA_GROUP_SIZE")
+    )
+    error_message = "Workspace env must not be emitted while mandatory monitoring is disabled."
+  }
+}

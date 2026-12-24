@@ -33,6 +33,115 @@ pub const WEBSITE_CONTRIBUTOR_ROLE_DEF_GUID: &str = "de139f84-1756-47bf-9be6-808
 /// Built-in Storage Account Key Operator Service Role GUID.
 pub const STORAGE_KEY_OPERATOR_ROLE_DEF_GUID: &str = "81a9662b-bebf-436f-a333-f67b29880f12";
 
+/// Exact (lowercase) Activity Log `OperationNameValue`s consumed by `al-01`..`al-21`, `ex-03`, and
+/// the `pq-02` caller-attribution join. The live collector pre-filters `AzureActivity` server-side
+/// to this list (plus [`MANDATORY_ACTIVITY_LOG_OPERATION_SUFFIXES`]) so multi-workspace reads stay
+/// bounded; `is_mandatory_activity_log_operation` mirrors the same KQL semantics (`in~` / `endswith`).
+pub const MANDATORY_ACTIVITY_LOG_OPERATIONS: &[&str] = &[
+    // al-01
+    "microsoft.web/sites/publishxml/action",
+    "microsoft.web/sites/slots/publishxml/action",
+    // al-02
+    "microsoft.web/sites/listpublishingcredentials/action",
+    "microsoft.web/sites/slots/listpublishingcredentials/action",
+    // al-03
+    "microsoft.web/sites/config/list/action",
+    "microsoft.web/sites/slots/config/list/action",
+    "microsoft.web/sites/config/appsettings/list/action",
+    "microsoft.web/sites/slots/config/appsettings/list/action",
+    // al-04
+    "microsoft.web/sites/host/listkeys/action",
+    "microsoft.web/sites/host/default/listkeys/action",
+    "microsoft.web/sites/slots/host/listkeys/action",
+    "microsoft.web/sites/slots/host/default/listkeys/action",
+    // al-05
+    "microsoft.web/sites/start/action",
+    "microsoft.web/sites/slots/start/action",
+    // al-06 / ex-03 prior RBAC
+    "microsoft.authorization/roleassignments/write",
+    // al-07
+    "microsoft.compute/virtualmachines/runcommand/action",
+    "microsoft.compute/virtualmachines/extensions/write",
+    "microsoft.compute/virtualmachinescalesets/virtualmachines/runcommand/action",
+    // al-08 / al-10 (PaaS)
+    "microsoft.cognitiveservices/accounts/write",
+    // al-09
+    "microsoft.web/sites/write",
+    "microsoft.web/sites/slots/write",
+    // al-10
+    "microsoft.network/networksecuritygroups/securityrules/write",
+    "microsoft.network/networksecuritygroups/write",
+    "microsoft.network/publicipaddresses/write",
+    "microsoft.storage/storageaccounts/write",
+    "microsoft.keyvault/vaults/write",
+    "microsoft.documentdb/databaseaccounts/write",
+    "microsoft.sql/servers/write",
+    "microsoft.dbforpostgresql/flexibleservers/write",
+    "microsoft.dbformysql/flexibleservers/write",
+    // al-11
+    "microsoft.compute/virtualmachines/runcommands/write",
+    "microsoft.hybridcompute/machines/runcommands/write",
+    // al-12
+    "microsoft.authorization/elevateaccess/action",
+    // al-13
+    "microsoft.authorization/roledefinitions/write",
+    // al-14
+    "microsoft.insights/diagnosticsettings/delete",
+    "microsoft.insights/diagnosticsettings/write",
+    "microsoft.insights/activitylogalerts/delete",
+    "microsoft.insights/activitylogalerts/write",
+    "microsoft.insights/scheduledqueryrules/delete",
+    "microsoft.insights/scheduledqueryrules/write",
+    "microsoft.insights/actiongroups/delete",
+    "microsoft.insights/actiongroups/write",
+    // al-15
+    "microsoft.authorization/policyassignments/delete",
+    "microsoft.authorization/policyexemptions/write",
+    // al-16
+    "microsoft.authorization/locks/delete",
+    // al-17
+    "microsoft.security/pricings/write",
+    // al-18
+    "microsoft.web/sites/basicpublishingcredentialspolicies/write",
+    "microsoft.web/sites/slots/basicpublishingcredentialspolicies/write",
+    // al-19
+    "microsoft.cognitiveservices/accounts/listkeys/action",
+    "microsoft.cognitiveservices/accounts/regeneratekey/action",
+    // al-20
+    "microsoft.cognitiveservices/accounts/deployments/write",
+    // al-21
+    "microsoft.storage/storageaccounts/listkeys/action",
+    "microsoft.storage/storageaccounts/listaccountsas/action",
+    "microsoft.storage/storageaccounts/listservicesas/action",
+    "microsoft.storage/storageaccounts/regeneratekey/action",
+    // pq-02 caller attribution (subnet delegation drift)
+    "microsoft.network/virtualnetworks/subnets/write",
+    "microsoft.network/virtualnetworks/write",
+];
+
+/// Lowercase `OperationNameValue` suffixes consumed generically (`al-10` DB firewall rules on any
+/// SQL/PostgreSQL/MySQL provider, `ex-03` key/SAS enumeration on any provider).
+pub const MANDATORY_ACTIVITY_LOG_OPERATION_SUFFIXES: &[&str] = &[
+    "/firewallrules/write",
+    "/listkeys/action",
+    "/regeneratekey/action",
+    "/listaccountsas/action",
+    "/listservicesas/action",
+    "/listpublishingcredentials/action",
+];
+
+/// `true` when `operation` passes the server-side `AzureActivity` pre-filter (`in~` exact list or a
+/// case-insensitive `endswith` suffix), i.e. the live collector will deliver it to the rules.
+#[must_use]
+pub fn is_mandatory_activity_log_operation(operation: &str) -> bool {
+    let op = operation.trim().to_ascii_lowercase();
+    !op.is_empty()
+        && (MANDATORY_ACTIVITY_LOG_OPERATIONS.contains(&op.as_str())
+            || MANDATORY_ACTIVITY_LOG_OPERATION_SUFFIXES
+                .iter()
+                .any(|s| op.ends_with(s)))
+}
+
 /// Minimum IPv4 range span (`/8` = 16,777,216 addresses) treated as overly broad internet exposure.
 const WIDE_IPV4_EXPOSURE_SPAN: u64 = 16_777_216;
 

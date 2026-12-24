@@ -642,25 +642,66 @@ locals {
   }
 }
 
-resource "azurerm_monitor_scheduled_query_rules_alert_v2" "mandatory" {
-  for_each = local.scheduled_queries
+# Multi-workspace coverage: one full rule set per Log Analytics workspace (read in place).
+#
+# Verified Azure limits (https://learn.microsoft.com/azure/azure-monitor/fundamentals/service-limits,
+# https://learn.microsoft.com/azure/azure-monitor/logs/cross-workspace-query, checked 2026-12):
+#   - Log search alert rules: 5,000 active rules per subscription; 1,000 active rules per resource.
+#   - Log alert rule properties: combined size <= 64 KB; query results <= 20 MB.
+#   - Cross-resource query: <= 100 workspaces per query; workspace() references must be explicit
+#     (not parameterized) and are access-validated at rule creation time.
+# One cross-workspace rule would page nothing when any single workspace becomes unreadable, grows the
+# already-large KQL toward the 64 KB property limit, and shares the 20 MB result ceiling. Per-workspace
+# rule sets isolate failures and keep each query unchanged: 18 x (1 + 64) = 1,170 rules worst case,
+# well below 5,000 per subscription and 1,000 per workspace.
+#
+# The primary workspace keeps the original for_each keys (rule key only), so existing deployments
+# keep their resource addresses and names; no moved block is needed and nothing is recreated.
+# Additional workspaces use "<workspace_key>/<rule_key>" keys.
+locals {
+  primary_rule_instances = {
+    for rule_key, rule in local.scheduled_queries : rule_key => {
+      rule_key      = rule_key
+      workspace_key = "primary"
+      workspace_id  = var.log_analytics_workspace_id
+      name          = "${var.name_prefix}-${rule_key}"
+      display_name  = rule.display_name
+    }
+  }
 
-  name                      = "${var.name_prefix}-${each.key}"
+  additional_rule_instances = {
+    for pair in setproduct(sort(keys(var.log_analytics_workspaces)), sort(keys(local.scheduled_queries))) :
+    "${pair[0]}/${pair[1]}" => {
+      rule_key      = pair[1]
+      workspace_key = pair[0]
+      workspace_id  = var.log_analytics_workspaces[pair[0]]
+      name          = "${var.name_prefix}-${pair[0]}-${pair[1]}"
+      display_name  = "${local.scheduled_queries[pair[1]].display_name} [${pair[0]}]"
+    }
+  }
+
+  scheduled_rule_instances = merge(local.primary_rule_instances, local.additional_rule_instances)
+}
+
+resource "azurerm_monitor_scheduled_query_rules_alert_v2" "mandatory" {
+  for_each = local.scheduled_rule_instances
+
+  name                      = each.value.name
   resource_group_name       = var.resource_group_name
   location                  = var.location
-  evaluation_frequency      = each.value.evaluation_frequency
-  window_duration           = each.value.window_duration
-  query_time_range_override = try(each.value.query_time_range_override, null)
-  scopes                    = [var.log_analytics_workspace_id]
-  severity                  = each.value.severity
+  evaluation_frequency      = local.scheduled_queries[each.value.rule_key].evaluation_frequency
+  window_duration           = local.scheduled_queries[each.value.rule_key].window_duration
+  query_time_range_override = try(local.scheduled_queries[each.value.rule_key].query_time_range_override, null)
+  scopes                    = [each.value.workspace_id]
+  severity                  = local.scheduled_queries[each.value.rule_key].severity
   display_name              = each.value.display_name
-  description               = each.value.description
+  description               = local.scheduled_queries[each.value.rule_key].description
   enabled                   = var.enabled
   auto_mitigation_enabled   = true
   skip_query_validation     = true
 
   criteria {
-    query                   = each.value.query
+    query                   = local.scheduled_queries[each.value.rule_key].query
     time_aggregation_method = "Count"
     operator                = "GreaterThan"
     threshold               = 0
@@ -672,12 +713,16 @@ resource "azurerm_monitor_scheduled_query_rules_alert_v2" "mandatory" {
   }
 
   action {
-    action_groups = [each.value.action_group_id]
+    action_groups = [local.scheduled_queries[each.value.rule_key].action_group_id]
   }
 
+  # Primary tags stay byte-identical to the single-workspace layout; only additional
+  # workspaces gain the fdai_workspace_key tag.
   tags = merge(var.tags, {
     fdai_mandatory_monitoring = "true"
-    fdai_control_key          = each.key
+    fdai_control_key          = each.value.rule_key
+    }, each.value.workspace_key == "primary" ? {} : {
+    fdai_workspace_key = each.value.workspace_key
   })
 }
 

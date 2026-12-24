@@ -13,7 +13,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use fdai_domain_core::subscription_security_shield::entra_signin_detector::EntraSignInRecord;
 use fdai_domain_core::subscription_security_shield::mandatory_monitoring::{
-    is_internet_open_sql_fw, AoaiUsageWindowSample, AppDeploymentEvent, DefenderPlanPosture,
+    is_internet_open_sql_fw, ActivityLogCoverageState, ActivityLogSubscriptionCoverage,
+    AoaiUsageWindowSample, AppDeploymentEvent, DefenderPlanPosture,
     EgressFlowSample, EntraCaPolicyAuditEvent, EntraRiskEventSample, EntraSpAuditEvent,
     KeyVaultAccessSample, MandatoryArmEvent, SpSignInSample, TelemetryTableHealth,
 };
@@ -28,13 +29,28 @@ pub const DEFAULT_MAX_KUDU_APPS: usize = 32;
 pub const DEFAULT_MAX_SQL_FW_FALLBACK_SERVERS: usize = 32;
 pub const DEFAULT_MAX_AOAI_METRIC_RESOURCES: usize = 32;
 pub const DEFAULT_SOURCE_CALL_TIMEOUT_SECS: u64 = 45;
+/// Maximum Log Analytics workspaces read in place (same cap as `azure_log_observer` discovery).
+pub const MAX_MANDATORY_WORKSPACES: usize = 64;
+/// Default workspaces per cross-workspace LA request (`FDAI_MANDATORY_LA_GROUP_SIZE`).
+pub const DEFAULT_LA_GROUP_SIZE: usize = 10;
+/// Hard upper bound for `FDAI_MANDATORY_LA_GROUP_SIZE`.
+pub const MAX_LA_GROUP_SIZE: usize = 50;
+/// Concurrent cross-workspace LA group requests per query.
+pub const LA_GROUP_CONCURRENCY: usize = 4;
+/// Concurrent ARM diagnostic-settings reads in the weekly coverage check.
+pub const COVERAGE_ARM_CONCURRENCY: usize = 4;
+/// Maximum subscriptions checked per weekly coverage run.
+pub const MAX_COVERAGE_SUBSCRIPTIONS: usize = 512;
 
-/// Live-collection configuration (subscriptions / workspace resolved from existing env only).
+/// Live-collection configuration (subscriptions / workspaces resolved from existing env only).
 #[derive(Clone, Debug, PartialEq, Eq, fdai_http_runtime::serde::Serialize)]
 #[serde(crate = "fdai_http_runtime::serde")]
 pub struct MandatoryCollectionConfig {
     pub subscriptions: Vec<String>,
-    pub workspace_id: Option<String>,
+    /// Log Analytics workspace customerIds read in place (deduplicated, validated, capped at 64).
+    pub workspace_ids: Vec<String>,
+    /// Workspaces per cross-workspace LA request (`1..=50`, default 10).
+    pub la_group_size: usize,
     pub kudu_interval_secs: u64,
     pub max_metric_apps: usize,
     pub max_weekly_apps: usize,
@@ -48,7 +64,8 @@ impl Default for MandatoryCollectionConfig {
     fn default() -> Self {
         Self {
             subscriptions: Vec::new(),
-            workspace_id: None,
+            workspace_ids: Vec::new(),
+            la_group_size: DEFAULT_LA_GROUP_SIZE,
             kudu_interval_secs: DEFAULT_KUDU_LANE_SECS,
             max_metric_apps: DEFAULT_MAX_METRIC_APPS,
             max_weekly_apps: DEFAULT_MAX_WEEKLY_APPS,
@@ -60,7 +77,7 @@ impl Default for MandatoryCollectionConfig {
     }
 }
 
-fn is_valid_workspace_id(s: &str) -> bool {
+pub(crate) fn is_valid_workspace_id(s: &str) -> bool {
     let t = s.trim();
     !t.is_empty()
         && t.len() <= 64
@@ -75,32 +92,66 @@ pub fn clamp_kudu_interval_secs(raw: Option<&str>) -> u64 {
         .clamp(300, 604_800)
 }
 
+/// Clamps `FDAI_MANDATORY_LA_GROUP_SIZE` to `1..=50` (default 10).
+#[must_use]
+pub fn clamp_la_group_size(raw: Option<&str>) -> usize {
+    raw.and_then(|v| v.trim().parse::<usize>().ok())
+        .unwrap_or(DEFAULT_LA_GROUP_SIZE)
+        .clamp(1, MAX_LA_GROUP_SIZE)
+}
+
+/// Workspace env keys in resolution order (all valid IDs of every key are unioned).
+pub const WORKSPACE_ENV_KEYS: [&str; 4] = [
+    "FDAI_MANDATORY_WORKSPACE_IDS",
+    "FDAI_MANDATORY_WORKSPACE_ID",
+    "FDAI_MONITOR_WORKSPACE_ID",
+    "FDAI_MONITOR_WORKSPACE_IDS",
+];
+
+/// Appends valid, case-insensitively new workspace IDs from `candidates` to `out` (cap 64).
+pub fn merge_workspace_ids<'a>(out: &mut Vec<String>, candidates: impl IntoIterator<Item = &'a str>) {
+    for raw in candidates {
+        if out.len() >= MAX_MANDATORY_WORKSPACES {
+            return;
+        }
+        let ws = raw.trim();
+        if is_valid_workspace_id(ws) && !out.iter().any(|w| w.eq_ignore_ascii_case(ws)) {
+            out.push(ws.to_string());
+        }
+    }
+}
+
+/// Resolves the configured workspace set from `lookup(env_key)` over [`WORKSPACE_ENV_KEYS`]
+/// (CSV / `;` / whitespace separated, deduplicated case-insensitively, validated, capped at 64).
+#[must_use]
+pub fn resolve_workspace_ids(lookup: impl Fn(&str) -> Option<String>) -> Vec<String> {
+    let mut out = Vec::new();
+    for key in WORKSPACE_ENV_KEYS {
+        if let Some(raw) = lookup(key) {
+            merge_workspace_ids(&mut out, raw.split([',', ';', ' ', '\t', '\n']));
+        }
+    }
+    out
+}
+
 impl MandatoryCollectionConfig {
     /// Subscriptions: `FDAI_AZURE_SUBSCRIPTION_IDS` / `FDAI_AZURE_SUBSCRIPTION_ID` /
     /// `AZURE_SUBSCRIPTION_ID` / `FDAI_AZURE_READER_SUBSCRIPTION_ID` (same resolver as
-    /// `azure_log_observer`). Workspace: `FDAI_MANDATORY_WORKSPACE_ID` -> `FDAI_MONITOR_WORKSPACE_ID`
-    /// -> first valid of `FDAI_MONITOR_WORKSPACE_IDS`.
+    /// `azure_log_observer`). Workspaces: union of `FDAI_MANDATORY_WORKSPACE_IDS`,
+    /// `FDAI_MANDATORY_WORKSPACE_ID`, `FDAI_MONITOR_WORKSPACE_ID`, `FDAI_MONITOR_WORKSPACE_IDS`
+    /// (plus `azure_log_observer` discovery at runtime when PostgreSQL is configured).
     #[must_use]
     pub fn from_env() -> Self {
         let subscriptions = crate::azure_log_observer_telemetry::parse_all_configured_subscriptions();
-        let workspace_id = ["FDAI_MANDATORY_WORKSPACE_ID", "FDAI_MONITOR_WORKSPACE_ID"]
-            .iter()
-            .filter_map(|k| std::env::var(k).ok())
-            .map(|v| v.trim().to_string())
-            .find(|v| is_valid_workspace_id(v))
-            .or_else(|| {
-                std::env::var("FDAI_MONITOR_WORKSPACE_IDS").ok().and_then(|raw| {
-                    raw.split([',', ';', ' '])
-                        .map(str::trim)
-                        .find(|s| is_valid_workspace_id(s))
-                        .map(String::from)
-                })
-            });
+        let workspace_ids = resolve_workspace_ids(|k| std::env::var(k).ok());
         let kudu_interval_secs =
             clamp_kudu_interval_secs(std::env::var("FDAI_MANDATORY_KUDU_INTERVAL_SECS").ok().as_deref());
+        let la_group_size =
+            clamp_la_group_size(std::env::var("FDAI_MANDATORY_LA_GROUP_SIZE").ok().as_deref());
         Self {
             subscriptions,
-            workspace_id,
+            workspace_ids,
+            la_group_size,
             kudu_interval_secs,
             ..Self::default()
         }
@@ -133,12 +184,53 @@ securityresources \
 | project subscriptionId, name, tier = tostring(properties.pricingTier)";
 
 /// LA: last 10 minutes of Activity Log (fast lane), request bodies reduced to whitelisted scalars.
+/// Pre-filtered server-side to the operations the `al-*` / `ex-03` / `pq-02` rules consume
+/// (`MANDATORY_ACTIVITY_LOG_OPERATIONS` / `_SUFFIXES`; a unit test asserts the lists match) so
+/// cross-workspace reads over many subscriptions stay bounded. `EventDataId` dedupes events that
+/// land in more than one workspace; `TenantId` is the source workspace customerId.
 pub const LA_AZURE_ACTIVITY_10M_KQL: &str = "\
 AzureActivity \
 | where TimeGenerated > ago(10m) \
 | where ActivityStatusValue !in~ ('Start', 'Started', 'Accept', 'Accepted') \
+| where OperationNameValue in~ (\
+'microsoft.web/sites/publishxml/action', 'microsoft.web/sites/slots/publishxml/action', \
+'microsoft.web/sites/listpublishingcredentials/action', 'microsoft.web/sites/slots/listpublishingcredentials/action', \
+'microsoft.web/sites/config/list/action', 'microsoft.web/sites/slots/config/list/action', \
+'microsoft.web/sites/config/appsettings/list/action', 'microsoft.web/sites/slots/config/appsettings/list/action', \
+'microsoft.web/sites/host/listkeys/action', 'microsoft.web/sites/host/default/listkeys/action', \
+'microsoft.web/sites/slots/host/listkeys/action', 'microsoft.web/sites/slots/host/default/listkeys/action', \
+'microsoft.web/sites/start/action', 'microsoft.web/sites/slots/start/action', \
+'microsoft.authorization/roleassignments/write', \
+'microsoft.compute/virtualmachines/runcommand/action', 'microsoft.compute/virtualmachines/extensions/write', \
+'microsoft.compute/virtualmachinescalesets/virtualmachines/runcommand/action', \
+'microsoft.cognitiveservices/accounts/write', \
+'microsoft.web/sites/write', 'microsoft.web/sites/slots/write', \
+'microsoft.network/networksecuritygroups/securityrules/write', 'microsoft.network/networksecuritygroups/write', \
+'microsoft.network/publicipaddresses/write', 'microsoft.storage/storageaccounts/write', \
+'microsoft.keyvault/vaults/write', 'microsoft.documentdb/databaseaccounts/write', 'microsoft.sql/servers/write', \
+'microsoft.dbforpostgresql/flexibleservers/write', 'microsoft.dbformysql/flexibleservers/write', \
+'microsoft.compute/virtualmachines/runcommands/write', 'microsoft.hybridcompute/machines/runcommands/write', \
+'microsoft.authorization/elevateaccess/action', 'microsoft.authorization/roledefinitions/write', \
+'microsoft.insights/diagnosticsettings/delete', 'microsoft.insights/diagnosticsettings/write', \
+'microsoft.insights/activitylogalerts/delete', 'microsoft.insights/activitylogalerts/write', \
+'microsoft.insights/scheduledqueryrules/delete', 'microsoft.insights/scheduledqueryrules/write', \
+'microsoft.insights/actiongroups/delete', 'microsoft.insights/actiongroups/write', \
+'microsoft.authorization/policyassignments/delete', 'microsoft.authorization/policyexemptions/write', \
+'microsoft.authorization/locks/delete', 'microsoft.security/pricings/write', \
+'microsoft.web/sites/basicpublishingcredentialspolicies/write', 'microsoft.web/sites/slots/basicpublishingcredentialspolicies/write', \
+'microsoft.cognitiveservices/accounts/listkeys/action', 'microsoft.cognitiveservices/accounts/regeneratekey/action', \
+'microsoft.cognitiveservices/accounts/deployments/write', \
+'microsoft.storage/storageaccounts/listkeys/action', 'microsoft.storage/storageaccounts/listaccountsas/action', \
+'microsoft.storage/storageaccounts/listservicesas/action', 'microsoft.storage/storageaccounts/regeneratekey/action', \
+'microsoft.network/virtualnetworks/subnets/write', 'microsoft.network/virtualnetworks/write') \
+    or OperationNameValue endswith '/firewallrules/write' \
+    or OperationNameValue endswith '/listkeys/action' \
+    or OperationNameValue endswith '/regeneratekey/action' \
+    or OperationNameValue endswith '/listaccountsas/action' \
+    or OperationNameValue endswith '/listservicesas/action' \
+    or OperationNameValue endswith '/listpublishingcredentials/action' \
 | extend Req = parse_json(tostring(Properties_d.requestbody)) \
-| project TimeGenerated, SubscriptionId, Caller, CallerIpAddress, OperationNameValue, \
+| project TimeGenerated, EventDataId, TenantId, SubscriptionId, Caller, CallerIpAddress, OperationNameValue, \
     ResourceId = tostring(_ResourceId), ActivityStatusValue, \
     CallerOid = tostring(Claims_d['http://schemas.microsoft.com/identity/claims/objectidentifier']), \
     StatusCode = tostring(Properties_d.statusCode), \
@@ -161,14 +253,21 @@ AzureActivity \
     SqlFwEndIp = tostring(Req.properties.endIpAddress), \
     IsEnabledAfter = tostring(Req.properties.enabled) \
 | order by TimeGenerated asc \
-| take 2000";
+| take 5000";
+
+/// LA: cheap `AzureActivity` readability probe per workspace (weekly coverage lane).
+pub const LA_AZURE_ACTIVITY_PROBE_KQL: &str = "\
+AzureActivity \
+| where TimeGenerated > ago(1h) \
+| summarize Rows = count() by TenantId \
+| take 100";
 
 /// LA: App Service SCM/FTP publishing audit (pq-03 ① deployments).
 pub const LA_APP_SERVICE_AUDIT_10M_KQL: &str = "\
 AppServiceAuditLogs \
 | where TimeGenerated > ago(10m) \
 | project TimeGenerated, ResourceId = tostring(_ResourceId), User, UserAddress, Protocol, OperationName \
-| take 500";
+| take 2000";
 
 pub const LA_SIGNIN_15M_KQL: &str = "\
 SigninLogs \
@@ -176,13 +275,13 @@ SigninLogs \
 | project TimeGenerated, Id, UserPrincipalName, IPAddress, ResultType, ConditionalAccessStatus, \
     RiskState, RiskLevelDuringSignIn, RiskDetail, Location, UserAgent, ClientAppUsed, \
     AppDisplayName, AuthenticationRequirement, AppId, ResourceDisplayName \
-| take 3000";
+| take 5000";
 
 pub const LA_RISK_EVENTS_15M_KQL: &str = "\
 AADUserRiskEvents \
 | where TimeGenerated > ago(15m) \
 | project TimeGenerated, UserPrincipalName, IpAddress, RiskEventType, RiskLevel, RiskState \
-| take 1000";
+| take 5000";
 
 pub const LA_SP_SIGNIN_15M_KQL: &str = "\
 union isfuzzy=true \
@@ -190,7 +289,7 @@ union isfuzzy=true \
   (AADManagedIdentitySignInLogs | extend IsMi = true) \
 | where TimeGenerated > ago(15m) \
 | project TimeGenerated, ServicePrincipalId, IPAddress, ResourceDisplayName, IsMi \
-| take 3000";
+| take 5000";
 
 pub const LA_AUDIT_15M_KQL: &str = "\
 AuditLogs \
@@ -201,7 +300,7 @@ AuditLogs \
     ActorIp = tostring(InitiatedBy.user.ipAddress), \
     TargetId = tostring(TargetResources[0].id), \
     TargetName = tostring(TargetResources[0].displayName) \
-| take 1000";
+| take 5000";
 
 pub const LA_KEYVAULT_15M_KQL: &str = "\
 AzureDiagnostics \
@@ -214,7 +313,7 @@ AzureDiagnostics \
     tostring(column_ifexists('identity_claim_http_schemas_microsoft_com_identity_claims_objectidentifier_g', ''))) \
 | summarize Reads = count(), LastTime = max(TimeGenerated) \
     by ResourceId = tostring(_ResourceId), SubscriptionId, Caller, CallerIp = CallerIPAddress, OperationName \
-| take 2000";
+| take 5000";
 
 pub const LA_AOAI_15M_KQL: &str = "\
 AzureDiagnostics \
@@ -225,7 +324,7 @@ AzureDiagnostics \
 | summarize Requests = count(), E401 = countif(ResultSignature == '401'), \
     E429 = countif(ResultSignature == '429'), LastTime = max(TimeGenerated) \
     by ResourceId = tostring(_ResourceId), SubscriptionId, CallerIp = CallerIPAddress, Caller \
-| take 2000";
+| take 5000";
 
 pub const LA_EGRESS_15M_KQL: &str = "\
 union isfuzzy=true \
@@ -238,13 +337,13 @@ union isfuzzy=true \
   (NTANetAnalytics | where TimeGenerated > ago(15m) | where FlowDirection == 'O' and FlowType has 'External' \
      | summarize Bytes = sum(BytesSrcToDest), LastTime = max(TimeGenerated) by Source = SrcIp, Destination = DestIp, ResourceId = tostring(TargetResourceId) \
      | extend Telemetry = 'vnet_flow_log') \
-| take 3000";
+| take 5000";
 
 pub const LA_APPSVC_HTTP_15M_KQL: &str = "\
 AppServiceHTTPLogs \
 | where TimeGenerated > ago(15m) \
 | summarize Count = count() by ResourceId = tostring(_ResourceId) \
-| take 2000";
+| take 5000";
 
 /// Builds the 24h row-count health query for the policy's required tables (identifiers validated).
 #[must_use]
@@ -261,6 +360,198 @@ pub fn build_table_health_24h_kql(tables: &[String]) -> Option<String> {
         "union withsource=TableName isfuzzy=true {} | where TimeGenerated > ago(24h) | summarize Rows = count() by TableName",
         valid.join(", ")
     ))
+}
+
+/// Row cap a query can return: the trailing KQL `take N` bounded by the client-side cap.
+/// `rows >= cap` for any single request means the result may be truncated.
+#[must_use]
+pub fn la_query_row_cap(kql: &str) -> usize {
+    let lower = kql.to_ascii_lowercase();
+    lower
+        .rfind("| take ")
+        .and_then(|i| {
+            lower[i + 7..]
+                .trim_start()
+                .split(|c: char| !c.is_ascii_digit())
+                .next()
+                .and_then(|n| n.parse::<usize>().ok())
+        })
+        .unwrap_or(super::telemetry_source::MAX_LA_ROWS_PER_QUERY)
+        .clamp(1, super::telemetry_source::MAX_LA_ROWS_PER_QUERY)
+}
+
+/// Controls whose evidence comes from a given LA source (truncation => those controls abstain).
+#[must_use]
+pub fn la_source_affected_controls(source: &str) -> &'static [&'static str] {
+    use fdai_domain_core::subscription_security_shield::mandatory_monitoring::ACTIVITY_LOG_COVERAGE_AFFECTED_CONTROLS as AL;
+    const AL_EX03: [&str; 24] = [
+        AL[0], AL[1], AL[2], AL[3], AL[4], AL[5], AL[6], AL[7], AL[8], AL[9], AL[10], AL[11],
+        AL[12], AL[13], AL[14], AL[15], AL[16], AL[17], AL[18], AL[19], AL[20], AL[21],
+        "fdai.mon.ex-03", "fdai.mon.ex-05",
+    ];
+    match source {
+        "la_azure_activity_10m" => &AL_EX03,
+        "la_app_service_audit_10m" => &["fdai.mon.pq-03"],
+        "la_appsvc_http_15m" => &["fdai.mon.pq-01"],
+        "la_signin_15m" => &["fdai.mon.ex-01", "fdai.mon.ex-02"],
+        "la_risk_events_15m" => &["fdai.mon.ex-01"],
+        "la_sp_signin_15m" => &["fdai.mon.ex-08"],
+        "la_audit_15m" => &["fdai.mon.ex-02", "fdai.mon.ex-07"],
+        "la_keyvault_15m" => &["fdai.mon.ex-09"],
+        "la_aoai_15m" => &["fdai.mon.ex-10"],
+        "la_egress_15m" => &["fdai.mon.ex-04"],
+        _ => &[],
+    }
+}
+
+/// Deduplicates `AzureActivity` rows read from several workspaces (one subscription may route to
+/// more than one): `EventDataId` first, else the rolling-ring identity
+/// `(TimeGenerated, Caller, ResourceId, OperationNameValue)`. Returns `(rows, dropped)`.
+#[must_use]
+pub fn dedupe_activity_rows(rows: Vec<Value>) -> (Vec<Value>, usize) {
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut out = Vec::with_capacity(rows.len());
+    let mut dropped = 0_usize;
+    for r in rows {
+        let id = s(&r, "EventDataId").to_ascii_lowercase();
+        let key = if id.is_empty() {
+            format!(
+                "ring|{}|{}|{}|{}",
+                s(&r, "TimeGenerated"),
+                s(&r, "Caller").to_ascii_lowercase(),
+                lc_id(&s(&r, "ResourceId")),
+                s(&r, "OperationNameValue").to_ascii_lowercase()
+            )
+        } else {
+            format!("id|{id}")
+        };
+        if seen.insert(key) {
+            out.push(r);
+        } else {
+            dropped += 1;
+        }
+    }
+    (out, dropped)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Activity Log workspace coverage (weekly lane)
+// ---------------------------------------------------------------------------------------------
+
+/// ARG: Log Analytics workspace ARM id -> customerId (workspaces the identity can see).
+pub const ARG_LOG_ANALYTICS_WORKSPACES_KQL: &str = "\
+Resources \
+| where type =~ 'microsoft.operationalinsights/workspaces' \
+| project id, customerId = tostring(properties.customerId)";
+
+/// ARM path for a subscription's diagnostic settings (`None` for an invalid subscription id).
+#[must_use]
+pub fn subscription_diagnostic_settings_path(subscription_id: &str) -> Option<String> {
+    let sub = subscription_id.trim();
+    (!sub.is_empty() && sub.len() <= 64 && sub.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')).then(|| {
+        format!("/subscriptions/{sub}/providers/Microsoft.Insights/diagnosticSettings?api-version=2021-05-01-preview")
+    })
+}
+
+/// Lowercased Log Analytics destination ARM ids from a subscription diagnostic-settings list
+/// (settings without `workspaceId` — Event Hub / Storage only — or with every log disabled are
+/// ignored).
+#[must_use]
+pub fn diagnostic_settings_la_workspaces(resp: &Value) -> Vec<String> {
+    let mut out: BTreeSet<String> = BTreeSet::new();
+    for setting in resp.get("value").and_then(Value::as_array).into_iter().flatten() {
+        let props = setting.get("properties").unwrap_or(&Value::Null);
+        let ws = props
+            .get("workspaceId")
+            .and_then(Value::as_str)
+            .map(lc_id)
+            .unwrap_or_default();
+        if ws.is_empty() {
+            continue;
+        }
+        let any_log_enabled = match props.get("logs").and_then(Value::as_array) {
+            Some(logs) if !logs.is_empty() => logs
+                .iter()
+                .any(|l| l.get("enabled").and_then(Value::as_bool).unwrap_or(true)),
+            _ => true,
+        };
+        if any_log_enabled {
+            out.insert(ws);
+        }
+    }
+    out.into_iter().collect()
+}
+
+/// ARG workspace rows -> `arm_id_lc -> customer_id_lc`.
+#[must_use]
+pub fn workspace_customer_id_map(rows: &[Value]) -> BTreeMap<String, String> {
+    rows.iter()
+        .filter_map(|r| {
+            let id = lc_id(&s(r, "id"));
+            let cid = s(r, "customerId").to_ascii_lowercase();
+            (!id.is_empty() && is_valid_workspace_id(&cid)).then_some((id, cid))
+        })
+        .collect()
+}
+
+/// Classifies one subscription's Activity Log coverage.
+///
+/// - `diag`: diagnostic-settings list response, or the (sanitized) read error (fail closed =>
+///   `unreadable`).
+/// - `customer_ids`: ARG workspace ARM id -> customerId.
+/// - `configured`: lowercased workspace customerIds FDAI reads; `readable`: the subset that
+///   queried successfully.
+#[must_use]
+pub fn classify_activity_log_coverage(
+    subscription_id: &str,
+    diag: Result<&Value, &str>,
+    customer_ids: &BTreeMap<String, String>,
+    configured: &BTreeSet<String>,
+    readable: &BTreeSet<String>,
+) -> ActivityLogSubscriptionCoverage {
+    let sub = subscription_id.trim().to_ascii_lowercase();
+    let resp = match diag {
+        Ok(v) => v,
+        Err(_) => {
+            return ActivityLogSubscriptionCoverage {
+                subscription_id: sub,
+                state: ActivityLogCoverageState::Unreadable,
+                workspace_resource_ids: Vec::new(),
+                detail: String::from("diagnostic_settings_read_failed"),
+            };
+        }
+    };
+    let workspaces = diagnostic_settings_la_workspaces(resp);
+    if workspaces.is_empty() {
+        return ActivityLogSubscriptionCoverage {
+            subscription_id: sub,
+            state: ActivityLogCoverageState::Unrouted,
+            workspace_resource_ids: Vec::new(),
+            detail: String::from("no_log_analytics_destination"),
+        };
+    }
+    let mut detail = "workspace_not_visible";
+    for ws in &workspaces {
+        match customer_ids.get(ws) {
+            Some(cid) if readable.contains(cid) => {
+                return ActivityLogSubscriptionCoverage {
+                    subscription_id: sub,
+                    state: ActivityLogCoverageState::Covered,
+                    workspace_resource_ids: workspaces,
+                    detail: String::new(),
+                };
+            }
+            Some(cid) if configured.contains(cid) => detail = "workspace_query_failed",
+            Some(_) if detail != "workspace_query_failed" => detail = "workspace_not_configured",
+            _ => {}
+        }
+    }
+    ActivityLogSubscriptionCoverage {
+        subscription_id: sub,
+        state: ActivityLogCoverageState::Unreadable,
+        workspace_resource_ids: workspaces,
+        detail: String::from(detail),
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -879,10 +1170,12 @@ pub fn map_egress_rows(rows: &[Value], now_ms: i64) -> Vec<EgressFlowSample> {
 /// 24h table-health rows -> one entry per REQUIRED table (absent tables => 0 rows => silence).
 #[must_use]
 pub fn map_table_health_rows(required: &[String], rows: &[Value]) -> Vec<TelemetryTableHealth> {
-    let counts: BTreeMap<String, u64> = rows
-        .iter()
-        .map(|r| (s(r, "TableName").to_ascii_lowercase(), u(r, "Rows")))
-        .collect();
+    // Summed: each cross-workspace group returns its own per-table row.
+    let mut counts: BTreeMap<String, u64> = BTreeMap::new();
+    for r in rows {
+        let c = counts.entry(s(r, "TableName").to_ascii_lowercase()).or_insert(0);
+        *c = c.saturating_add(u(r, "Rows"));
+    }
     required
         .iter()
         .map(|t| TelemetryTableHealth {

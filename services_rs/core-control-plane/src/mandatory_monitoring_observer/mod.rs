@@ -24,8 +24,9 @@ use crate::operational_alert_dispatcher::{
 use fdai_contracts::subscription_security::AttackPathSeverity;
 use fdai_domain_core::subscription_security_shield::entra_signin_detector::EntraSignInRecord;
 use fdai_domain_core::subscription_security_shield::mandatory_monitoring::{
-    evaluate_mandatory_monitoring, evaluate_mandatory_monitoring_readiness, mandatory_35_control_ids,
-    AoaiUsageWindowSample, AppDeploymentEvent, AppServiceConfigDriftSample,
+    apply_activity_log_coverage, evaluate_mandatory_monitoring,
+    evaluate_mandatory_monitoring_readiness, mandatory_35_control_ids, ActivityLogCoverageReport,
+    ActivityLogCoverageState, ACTIVITY_LOG_COVERAGE_ACTOR, AoaiUsageWindowSample, AppDeploymentEvent, AppServiceConfigDriftSample,
     AppServiceTrafficSample, CostUsageSpikeSample, DefenderPlanPosture, EgressFlowSample,
     EntraCaPolicyAuditEvent, EntraRiskEventSample, EntraSpAuditEvent, InfraDriftDelta,
     KeyVaultAccessSample, KuduArtifactProbeSnapshot, MandatoryArmEvent, MandatoryControlFinding,
@@ -247,6 +248,21 @@ pub struct MandatoryEvaluationRequest {
     pub defender_postures: Vec<DefenderPlanPosture>,
     #[serde(default)]
     pub telemetry_table_health: Vec<TelemetryTableHealth>,
+    /// Coverage snapshot computed by the weekly lane (internal only; external `/evaluate` pushes
+    /// cannot assert coverage). `None` => the latest stored snapshot is applied.
+    #[serde(skip)]
+    pub activity_log_coverage: Option<ActivityLogCoverageReport>,
+    /// Lane-level abstentions (e.g. `la_result_truncated`) applied after evaluation.
+    #[serde(skip)]
+    pub lane_abstentions: Vec<LaneAbstention>,
+}
+
+/// Controls a lane could not evaluate completely this cycle (never reported `Compliant`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LaneAbstention {
+    pub source: String,
+    pub reason: String,
+    pub controls: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -284,6 +300,23 @@ pub struct ObserverLaneMetrics {
     pub lane_collect_errors: u64,
     #[serde(default)]
     pub pg_hydrated_arm_ring_events: usize,
+    /// LA queries whose single-request row count reached the row cap (affected controls abstain).
+    #[serde(default)]
+    pub la_result_truncated: u64,
+    /// Activity Log rows dropped because the same event was read from more than one workspace.
+    #[serde(default)]
+    pub duplicate_activity_rows_dropped: u64,
+    /// Console-only (Medium) alerts raised because the non-covered subscription set changed.
+    #[serde(default)]
+    pub activity_log_coverage_alerts_emitted: u64,
+}
+
+/// Persisted coverage snapshot + digest of the last alerted non-covered set.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CoverageStateBlob {
+    pub report: Option<ActivityLogCoverageReport>,
+    pub alerted_digest: Option<String>,
 }
 
 const MAX_DISPATCHED_DIGESTS: usize = 4_096;
@@ -309,6 +342,12 @@ pub struct MandatoryMonitoringObserverState {
     lane_status: Arc<RwLock<BTreeMap<String, LaneStatus>>>,
     dispatched_digests: Arc<RwLock<(VecDeque<String>, BTreeSet<String>)>>,
     lane_locks: Arc<[tokio::sync::Mutex<()>; 4]>,
+    /// `azure_log_observer` workspace discovery cache `(refreshed_at_ms, customerIds)`.
+    discovered_workspaces: Arc<RwLock<(i64, Vec<String>)>>,
+    /// Latest per-source workspace failures (`source -> workspace -> sanitized reason`).
+    workspace_failures: Arc<RwLock<BTreeMap<String, BTreeMap<String, String>>>>,
+    /// Latest Activity Log coverage snapshot + alerted digest.
+    coverage: Arc<RwLock<CoverageStateBlob>>,
 }
 
 impl MandatoryMonitoringObserverState {
@@ -372,6 +411,9 @@ impl MandatoryMonitoringObserverState {
                 tokio::sync::Mutex::new(()),
                 tokio::sync::Mutex::new(()),
             ]),
+            discovered_workspaces: Arc::new(RwLock::new((0, Vec::new()))),
+            workspace_failures: Arc::new(RwLock::new(BTreeMap::new())),
+            coverage: Arc::new(RwLock::new(CoverageStateBlob::default())),
         }
     }
 
@@ -672,9 +714,14 @@ impl MandatoryMonitoringObserverState {
     /// `operational_alert_dispatcher` (P5-05).
     pub async fn evaluate_cycle(
         &self,
-        req: MandatoryEvaluationRequest,
+        mut req: MandatoryEvaluationRequest,
     ) -> MandatoryMonitoringReport {
         let now_ms = req.now_ms.unwrap_or_else(current_unix_ms);
+        let coverage = match req.activity_log_coverage.take() {
+            Some(c) => Some(c),
+            None => self.coverage.read().await.report.clone(),
+        };
+        let lane_abstentions = std::mem::take(&mut req.lane_abstentions);
         let mut infra_deltas = req.infra_drift_deltas;
         let mut current_arm_events = req.arm_events;
         let mut incoming_snapshots: Vec<ArgSecuritySnapshot> = Vec::new();
@@ -846,6 +893,14 @@ impl MandatoryMonitoringObserverState {
         if has_prior_arm {
             filter_report_to_current_arm_batch(&mut report, &current_arm_keys);
         }
+        // Multi-workspace read-in-place: non-covered subscriptions and truncated LA results are
+        // abstentions, never `Compliant` (abstained findings are not dispatched).
+        if let Some(cov) = coverage.as_ref() {
+            apply_activity_log_coverage(&mut report, cov);
+        }
+        for a in &lane_abstentions {
+            lanes::abstain_controls(&mut report, a, now_ms);
+        }
         self.emit_findings_to_operational_dispatcher(&report.findings)
             .await;
         *self.last_report.write().await = Some(report.clone());
@@ -950,6 +1005,7 @@ impl MandatoryMonitoringObserverState {
             log_observer_error: self.last_log_observer_error.read().await.clone(),
             observed_tables: self.last_table_health.read().await.clone(),
             last_report: self.last_report.read().await.clone(),
+            activity_log_coverage: self.coverage.read().await.report.clone(),
         };
         evaluate_mandatory_monitoring_readiness(&self.config.policy, &ctx)
     }
@@ -1118,6 +1174,11 @@ async fn handle_status(State(state): State<MandatoryMonitoringObserverState>) ->
     let readiness = state.build_readiness_report().await;
     let (live_connected, last_collect_error) = state.live_collection_state().await;
     let lane_status = state.lane_status.read().await.clone();
+    let workspaces = state.effective_workspace_ids().await;
+    let workspace_query_failures = state.workspace_query_failures().await;
+    let coverage = state.coverage.read().await.report.clone();
+    let coverage_count = |st: ActivityLogCoverageState| coverage.as_ref().map(|c| c.count(st));
+    let la_result_truncated = lane_metrics.la_result_truncated;
     (
         StatusCode::OK,
         Json(json!({
@@ -1127,7 +1188,15 @@ async fn handle_status(State(state): State<MandatoryMonitoringObserverState>) ->
             "collection": {
                 "telemetry_source_configured": state.telemetry_source.is_some(),
                 "subscriptions_configured": state.collection.subscriptions.len(),
-                "workspace_configured": state.collection.workspace_id.is_some(),
+                "workspace_configured": !workspaces.is_empty(),
+                "workspaces_configured": workspaces.len(),
+                "workspace_query_failures": workspace_query_failures,
+                "la_group_size": state.collection.la_group_size,
+                "la_result_truncated": la_result_truncated,
+                "subscriptions_covered": coverage_count(ActivityLogCoverageState::Covered),
+                "subscriptions_unreadable": coverage_count(ActivityLogCoverageState::Unreadable),
+                "subscriptions_unrouted": coverage_count(ActivityLogCoverageState::Unrouted),
+                "activity_log_coverage_evaluated_at_ms": coverage.as_ref().map(|c| c.evaluated_at_ms),
                 "kudu_interval_secs": state.collection.kudu_interval_secs,
                 "max_metric_apps": state.collection.max_metric_apps,
                 "max_weekly_apps": state.collection.max_weekly_apps,
@@ -1163,6 +1232,7 @@ async fn handle_status(State(state): State<MandatoryMonitoringObserverState>) ->
                 "weekly_drift_secs": state.config.weekly_drift_interval_secs,
             },
             "lane_metrics": lane_metrics,
+            "activity_log_coverage": coverage,
             "last_report": last_report,
         })),
     )
@@ -1251,7 +1321,8 @@ fn filter_report_to_current_arm_batch(
         }
         let is_arm_finding = (f.control_id.starts_with("fdai.mon.al-")
             || f.control_id == "fdai.mon.ex-03")
-            && f.actor != "telemetry-silence-watchdog";
+            && f.actor != "telemetry-silence-watchdog"
+            && f.actor != ACTIVITY_LOG_COVERAGE_ACTOR;
         if !is_arm_finding {
             return true;
         }
