@@ -9,7 +9,9 @@
 #   3. legacy database built by the old full-bundle runner from an older bundle (missing the
 #      newest file): older files are adopted without replay, the newest file applies, and the
 #      resulting schema is identical to a fresh install;
-#   4. a broken new file after the ledger exists fails closed with exit 3.
+#   4. legacy database that already has every file: all are adopted and none runs again, even
+#      trailing idempotent files whose probe succeeds;
+#   5. a broken new file after the ledger exists fails closed with exit 3.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"
@@ -105,6 +107,7 @@ mkdb legacy
 pg legacy psql -q -v ON_ERROR_STOP=1 -f /w/older.sql >/dev/null 2>&1 || fail "legacy full-bundle replay of the older bundle failed"
 out="$(run legacy /w/full.sql)" || fail "legacy adoption failed: ${out}"
 grep -q 'probing which files are already applied' <<<"$out" || fail "legacy database was not adopted: ${out}"
+grep -q "applied=1 already_recorded=$((expected - 1)) " <<<"$out" || fail "legacy adoption re-ran files that were already applied: ${out}"
 newest="$(grep -E '^-- [A-Za-z0-9_./-]+\.sql$' "$WORK/full.sql" | tail -1 | cut -c4-)"
 [[ "$(pg legacy psql -tAc "SELECT mode FROM fdai_schema_migrations WHERE name = '${newest}'")" == "applied" ]] \
   || fail "the file missing from the legacy database was not applied"
@@ -112,6 +115,44 @@ newest="$(grep -E '^-- [A-Za-z0-9_./-]+\.sql$' "$WORK/full.sql" | tail -1 | cut 
 # schema & GRANTs to an adopted legacy database.
 diff <(schema fresh) <(schema legacy) >"$WORK/schema.diff" || fail "adopted schema differs from brand-new fresh install: $(head -20 "$WORK/schema.diff")"
 echo "PASS legacy adoption (schema & grants identical to brand-new fresh install)"
+
+mkdb legacyfull
+pg legacyfull psql -q -v ON_ERROR_STOP=1 -f /w/full.sql >/dev/null 2>&1 || fail "legacy full-bundle replay of the full bundle failed"
+out="$(run legacyfull /w/full.sql)" || fail "up-to-date legacy adoption failed: ${out}"
+grep -q "applied=0 already_recorded=${expected} " <<<"$out" || fail "an up-to-date legacy database re-ran applied files: ${out}"
+echo "PASS up-to-date legacy adoption re-runs nothing"
+
+# Idempotent files that do have an effect must never be adopted as already applied. A two-file
+# bundle keeps each case short; the second file recreates an identical trigger (no effect).
+mini() {
+  printf '%s\n' '-- services/0001_ledger_test_base.sql' \
+    'CREATE TABLE public.fdai_base (id int);' \
+    "CREATE FUNCTION public.fdai_base_fn() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END';" \
+    '-- services/0002_ledger_test_trigger.sql' \
+    'DROP TRIGGER IF EXISTS fdai_base_trg ON public.fdai_base;' \
+    'CREATE TRIGGER fdai_base_trg BEFORE UPDATE ON public.fdai_base FOR EACH ROW EXECUTE FUNCTION public.fdai_base_fn();'
+}
+mini > "$WORK/mini.sql"
+chmod 0644 "$WORK/mini.sql"
+i=0
+while IFS= read -r body; do
+  i=$((i + 1))
+  { mini; printf '%s\n%s\n' '-- services/0003_ledger_test_effect.sql' "$body"; } > "$WORK/effect${i}.sql"
+  chmod 0644 "$WORK/effect${i}.sql"
+  mkdb "effect${i}"
+  pg "effect${i}" psql -q -v ON_ERROR_STOP=1 -f /w/mini.sql >/dev/null 2>&1 || fail "mini bundle replay failed"
+  out="$(run "effect${i}" "/w/effect${i}.sql")" || fail "effect case ${i} failed: ${out}"
+  grep -q "applied=1 already_recorded=2 " <<<"$out" || fail "wrong adoption for a file with an effect (${body}): ${out}"
+done <<'EFFECTS'
+CREATE TABLE IF NOT EXISTS public.fdai_probe (id int);
+COMMENT ON TABLE public.fdai_base IS 'probe';
+CREATE SEQUENCE IF NOT EXISTS public.fdai_seq; SELECT setval('public.fdai_seq', 42);
+INSERT INTO public.fdai_base VALUES (1);
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO PUBLIC;
+CREATE OR REPLACE FUNCTION public.fdai_base_fn() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN OLD; END';
+DROP TRIGGER fdai_base_trg ON public.fdai_base; CREATE TRIGGER fdai_base_trg BEFORE DELETE ON public.fdai_base FOR EACH ROW EXECUTE FUNCTION public.fdai_base_fn();
+EFFECTS
+echo "PASS idempotent files with an effect still run"
 
 { cat "$WORK/full.sql"; printf '\n-- services/9999_ledger_test_broken.sql\nALTER TABLE fdai_missing_table ADD COLUMN x int;\n'; } > "$WORK/broken.sql"
 chmod 0644 "$WORK/broken.sql"

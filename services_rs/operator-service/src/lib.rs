@@ -22,6 +22,15 @@ pub fn build_service_http_router() -> fdai_contracts::http_compat::Router {
     migrated::build_migrated_router()
 }
 
+/// Applies the edition boundary to the shared console dispatcher, which serves every route that is
+/// not registered in [`build_service_axum_routes_with_stencil`].
+#[must_use]
+pub fn build_dispatcher_route_guard(
+    stencil: stencil_guard::OperatorStencilGuard,
+) -> fdai_http_runtime::RouteGuard {
+    std::sync::Arc::new(move |method, path| stencil.refusal(method, path))
+}
+
 pub fn build_service_axum_routes() -> fdai_http_runtime::axum::Router {
     build_service_axum_routes_with_stencil(stencil_guard::OperatorStencilGuard::from_current_env())
 }
@@ -32,7 +41,8 @@ pub fn build_service_axum_routes_with_stencil(
     let base_projection =
         subscription_shield_projection::SubscriptionShieldProjectionState::from_env();
     let slack_state = slack_bidirectional_gateway::SlackBidirectionalState::from_env()
-        .with_projection_sink(base_projection.clone());
+        .with_projection_sink(base_projection.clone())
+        .with_approvals_enabled(stencil.check_path("/hil-queue").is_ok());
     slack_bidirectional_gateway::spawn_slack_socket_mode_worker(slack_state.clone());
     let shield_projection = base_projection.with_slack_notifier(slack_state.clone());
     let stencil_guard = std::sync::Arc::new(stencil);

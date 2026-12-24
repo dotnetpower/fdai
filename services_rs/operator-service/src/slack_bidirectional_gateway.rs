@@ -221,6 +221,7 @@ pub struct SlackBidirectionalState {
     projection_sink:
         Option<Arc<crate::subscription_shield_projection::SubscriptionShieldProjectionState>>,
     reload_notify: Arc<tokio::sync::Notify>,
+    approvals_enabled: bool,
 }
 
 impl SlackBidirectionalState {
@@ -237,7 +238,16 @@ impl SlackBidirectionalState {
             socket_mode_connected: Arc::new(AtomicBool::new(false)),
             projection_sink: None,
             reload_notify: Arc::new(tokio::sync::Notify::new()),
+            approvals_enabled: true,
         }
+    }
+
+    /// Approve/reject and alert ack/snooze buttons share one endpoint and the Socket Mode channel,
+    /// so an edition without the approval queue is enforced here rather than by path.
+    #[must_use]
+    pub fn with_approvals_enabled(mut self, enabled: bool) -> Self {
+        self.approvals_enabled = enabled;
+        self
     }
 
     #[must_use]
@@ -1068,6 +1078,13 @@ pub(crate) async fn process_slack_interaction_payload(
                 "error": "unsupported_action_id",
                 "message": "Supported Slack actions are fdai_approve, fdai_reject, fdai_alert_ack, and fdai_alert_snooze."
             }),
+        );
+    }
+
+    if !is_alert_lifecycle && !state.approvals_enabled {
+        return (
+            StatusCode::FORBIDDEN,
+            json!({ "ok": false, "error": "stencil_panel_disabled", "panel": "hil-queue" }),
         );
     }
 

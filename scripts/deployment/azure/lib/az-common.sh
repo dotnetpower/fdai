@@ -475,8 +475,12 @@ fdai_secure_state_dir() {
 # built by exactly one successful full replay of an older bundle, because every later replay
 # failed. They are adopted without re-running old files: each file is probed in a transaction
 # that always rolls back, the last file whose probe fails is the newest file the old bundle
-# already applied, every file up to it is recorded as mode='adopted', and only the files after
-# it run for real. Re-running old files is wrong: an older CREATE OR REPLACE FUNCTION or GRANT
+# already applied, and every file up to it is recorded as mode='adopted'. Idempotent files right
+# after it succeed whether or not they were applied, so each is adopted only while a rolled-back
+# run proves it changes nothing: no system catalog row, no user row and no sequence. Own OIDs are
+# ignored, so dropping and recreating an identical trigger or policy is no change. The first
+# file with any effect, or whose effect cannot be measured, ends adoption; it and later files
+# run for real. Re-running old files is wrong: an older CREATE OR REPLACE FUNCTION or GRANT
 # would silently override the newer definition a later file had already applied. Once the
 # ledger is populated, only unrecorded files run and any error fails closed.
 #
@@ -540,6 +544,35 @@ if [ "$LEDGER_N" = "0" ] && [ "$PRE_TABLES" != "0" ]; then
       | q --single-transaction -f - > "$W/probe.log" 2>&1 && ! grep -q 'fdai_probe_rollback' "$W/probe.log"; then
       LAST="$n"
     fi
+  done < "$W/index"
+  cat > "$W/fp.sql" <<'FDAI_FP_EOF'
+CREATE FUNCTION pg_temp.fdai_fp() RETURNS text LANGUAGE plpgsql SET search_path = pg_catalog AS $fdai_fp$
+DECLARE r record; h text; acc text := '';
+BEGIN
+  IF current_setting('track_counts') <> 'on' THEN RAISE EXCEPTION 'fdai_fp needs track_counts'; END IF;
+  FOR r IN SELECT c.oid::regclass AS rel FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'pg_catalog' AND has_table_privilege(c.oid, 'SELECT')
+      AND ((c.relkind = 'r' AND c.relname NOT LIKE 'pg\_statistic%' AND c.relname NOT IN ('pg_database', 'pg_shdepend'))
+        OR c.relname IN ('pg_roles', 'pg_sequences', 'pg_stats_ext'))
+    ORDER BY c.relname
+  LOOP
+    EXECUTE format('SELECT md5(coalesce(string_agg(x, '''' ORDER BY x), '''')) FROM (SELECT md5((to_jsonb(t) - ''{oid,relpages,reltuples,relallvisible,relfrozenxid,relminmxid}''::text[])::text) AS x FROM %s t) s',
+      CASE r.rel::text WHEN 'pg_depend' THEN '(SELECT pg_describe_object(classid, objid, objsubid) AS o, pg_describe_object(refclassid, refobjid, refobjsubid) AS r, deptype FROM pg_depend)' ELSE r.rel::text END) INTO h;
+    acc := acc || h;
+  END LOOP;
+  SELECT coalesce(sum(n_tup_ins + n_tup_upd + n_tup_del), 0)::text INTO h FROM pg_stat_xact_all_tables
+    WHERE schemaname NOT IN ('pg_catalog', 'pg_toast', 'information_schema');
+  RETURN md5(acc || h);
+END $fdai_fp$;
+SELECT pg_temp.fdai_fp() AS fdai_before \gset
+FDAI_FP_EOF
+  while read -r n name; do
+    [ "$n" -gt "$LAST" ] || continue
+    grep -qiE "$NONTX" "$W/$n.sql" && break
+    { cat "$W/fp.sql" "$W/$n.sql"; printf "\nSELECT 'fdai_probe_noop' WHERE pg_temp.fdai_fp() = :'fdai_before';\nROLLBACK;\n"; } \
+      | q --single-transaction -tA -f - > "$W/probe.log" 2>/dev/null || break
+    grep -qx 'fdai_probe_noop' "$W/probe.log" || break
+    LAST="$n"
   done < "$W/index"
   awk -v last="$LAST" '$1 <= last { print $1, $2 }' "$W/index" | while read -r n name; do
     printf "INSERT INTO public.fdai_schema_migrations (name, sha256, mode) VALUES ('%s', '%s', 'adopted') ON CONFLICT (name) DO NOTHING;\n" "$name" "$(sha256sum "$W/$n.sql" | cut -d' ' -f1)"

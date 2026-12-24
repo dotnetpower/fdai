@@ -141,6 +141,10 @@ pub(super) async fn dispatch_axum_request(State(state): State<AppState>, req: Re
         }
     };
 
+    if let Some(refused) = state.route_guard.as_ref().and_then(|guard| guard(&method, norm_path)) {
+        return refused;
+    }
+
     let entitlement = if identity.authenticated_via_credential {
         Some(state.cfg.entitlement_notice.as_str())
     } else {

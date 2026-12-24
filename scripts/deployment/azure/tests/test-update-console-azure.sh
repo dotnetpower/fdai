@@ -166,6 +166,7 @@ set -euo pipefail
 echo "AZ: $*" >> "$MOCK_LOG"
 
 case "$*" in
+  "acr repository show-tags "*"--repository fdai-pg-migrator "*) echo "${MOCK_MIG_CACHED:-false}" ;;
   "account set "*) exit 0 ;;
   "version"*) echo '{"azure-cli":"2.67.0"}' ;;
   "account get-access-token "*) exit 0 ;;
@@ -1091,4 +1092,49 @@ echo "[test] 40. fdai_validate_entra_client_secret fast-rejects warning/newline 
   [[ "$rc" -eq 1 ]] || { echo "FAIL: corrupted warning secret must return rc=1 (got $rc)" >&2; exit 1; }
 )
 
-echo "[test] PASS: all 40 synthetic update-console-azure and publish-console-release checks passed."
+# --- Test 41: every released image, including pg-migrator, is scanned before it reaches the ACR ---
+echo "[test] 41. publish-console-release.sh scans fdai-pg-migrator before push and before cached retag"
+cat > "$MOCK_BIN/trivy" <<'MOCK_TRIVY'
+#!/usr/bin/env bash
+echo "TRIVY: $*" >> "$MOCK_LOG"
+if [[ -n "${MOCK_TRIVY_FAIL:-}" && "${*: -1}" == *"$MOCK_TRIVY_FAIL"* ]]; then exit 1; fi
+MOCK_TRIVY
+chmod +x "$MOCK_BIN/trivy"
+publish_scanned() {
+  : > "$MOCK_LOG"
+  MOCK_PUBLISH_DIGEST="$DG_CORE" MOCK_PUBLISH_VERSION="1.12.0" \
+    bash "$SCRIPTS_DIR/publish-console-release.sh" --release-hub-url https://hub.msfdai.com --acr pubfdai \
+    --version 1.12.0 --source-commit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa "$@" >"$TMPDIR_TEST/publish.out" 2>&1
+}
+line_of() { grep -nE -m1 -- "$1" "$MOCK_LOG" | cut -d: -f1; }
+publish_scanned --trivy-scan || { cat "$TMPDIR_TEST/publish.out" >&2; echo "FAIL: scanned publish failed" >&2; exit 1; }
+for repo in fdai-core-control-plane fdai-operator-service fdai-console-v1 fdai-pg-migrator fdai-lifecycle-agent; do
+  scan_at="$(line_of "^TRIVY: image --exit-code 1 .*/${repo}:")"
+  push_at="$(line_of "^DOCKER: (push .*/${repo}:|buildx imagetools create .*/${repo}:)")"
+  [[ -n "$scan_at" && -n "$push_at" && "$scan_at" -lt "$push_at" ]] \
+    || { echo "FAIL: ${repo} is not scanned before push (scan=${scan_at:-none} push=${push_at:-none})" >&2; exit 1; }
+done
+if MOCK_TRIVY_FAIL=fdai-pg-migrator publish_scanned --trivy-scan; then
+  echo "FAIL: a vulnerable fdai-pg-migrator image must fail the release" >&2; exit 1
+fi
+! grep -qE '^DOCKER: (push|buildx imagetools create) .*fdai-pg-migrator' "$MOCK_LOG" \
+  || { echo "FAIL: a vulnerable fdai-pg-migrator image reached the ACR" >&2; exit 1; }
+# Both content-hashed images may be reused only after the cached copy passes the current scan.
+for cached in "fdai-pg-migrator mig" "fdai-lifecycle-agent agent"; do
+  read -r repo prefix <<<"$cached"
+  MOCK_MIG_CACHED=true MOCK_AGENT_CACHE_HIT=1 publish_scanned --trivy-scan \
+    || { cat "$TMPDIR_TEST/publish.out" >&2; echo "FAIL: cached publish failed" >&2; exit 1; }
+  scan_at="$(line_of "^TRIVY: image .*/${repo}:${prefix}-")"
+  retag_at="$(line_of "^DOCKER: buildx imagetools create .*/${repo}:${prefix}-")"
+  [[ -n "$scan_at" && -n "$retag_at" && "$scan_at" -lt "$retag_at" ]] \
+    || { echo "FAIL: cached ${repo} is not scanned before retag (scan=${scan_at:-none} retag=${retag_at:-none})" >&2; exit 1; }
+  if MOCK_MIG_CACHED=true MOCK_AGENT_CACHE_HIT=1 MOCK_TRIVY_FAIL="$repo" publish_scanned --trivy-scan; then
+    echo "FAIL: a vulnerable cached ${repo} image must fail the release" >&2; exit 1
+  fi
+  ! grep -qE "^DOCKER: (push|buildx imagetools create) .*${repo}" "$MOCK_LOG" \
+    || { echo "FAIL: a vulnerable cached ${repo} image reached the ACR" >&2; exit 1; }
+  grep -qE "^DOCKER: (buildx )?build --no-cache .*${repo}" "$MOCK_LOG" \
+    || { echo "FAIL: a rejected cached ${repo} image must be rebuilt without layer cache" >&2; exit 1; }
+done
+
+echo "[test] PASS: all 41 synthetic update-console-azure and publish-console-release checks passed."
