@@ -144,6 +144,20 @@ unknown, no-op, denial, rollback, or human-review outcome with an audit record.
    HTTP `429`/`503`, provider timeout, or deadline expiry ends that attempt; capture bounded evidence
    and do not retry the same live request without a new hypothesis or explicit request.
 
+## Completion (MUST)
+
+The smallest coherent change still covers the whole request and its cause. Before reporting done:
+
+- Match every item of the request to evidence: a test, a command result, or an observed behavior.
+- Search for the same cause elsewhere and fix it in the same change, or name what you left.
+- For install, deployment, migration, and saved-state changes, check the first run, resume, rerun,
+  and upgrade paths.
+- Report first what is not done or not verified.
+
+In Claude Code, [`verify-before-stop.sh`](../scripts/agent/verify-before-stop.sh) reports code that
+changed after the last passing test, once per content. Answer it with the narrowest test, never a
+whole suite, or say what stays unverified.
+
 ## Parallel Sessions and Git (MUST)
 
 Several sessions work on this repository at once. Each change has one session, one linked worktree,

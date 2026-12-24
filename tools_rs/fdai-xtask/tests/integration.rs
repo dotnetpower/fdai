@@ -434,6 +434,11 @@ fn primary_checkout_guard_blocks_unsafe_git_and_allows_worktrees() {
 }
 
 #[test]
+fn stop_hook_reports_untested_code_once() {
+    run_shell_test("scripts/agent/tests/test-verify-before-stop.sh");
+}
+
+#[test]
 fn auto_pull_follows_origin_and_never_touches_local_work() {
     run_shell_test("scripts/automation/tests/test-git-auto-pull.sh");
 }
