@@ -1362,6 +1362,10 @@ oai_has "No changes needed"
 oai_run 0 --skip-openai-access --yes
 [[ -z "$(created)" ]] && ! grep -q "ResourceGraph" "$MOCK_LOG" || oai_fail "--skip-openai-access must skip the check"
 
+# Both early exits must wait for pending observer access, or a role grant alone would end the update first.
+[[ "$(grep -cE '^if \[\[ "\$ALL_ALREADY_CURRENT" -eq 1 && "\$AUTH_REPAIR_PENDING" -eq 0 && "\$OBSERVER_ACCESS_PENDING" -eq 0( &&|  *\]\])' "$SCRIPTS_DIR/update-console-azure.sh")" -eq 2 ]] \
+  || oai_fail "an early exit ignores pending observer access"
+
 echo "[test] 48. Unconnected apps and unknown endpoints are reported and never granted or connected"
 current_images; add_openai "https://gateway.example" "" ""
 oai_run 0 --yes

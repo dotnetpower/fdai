@@ -131,6 +131,11 @@ enroll_approved_installation() {
   echo "[deploy-console-azure] Customer installation enrolled. Only a verified issuer grant can activate its license."
 }
 
+# Resource Graph reader identities attached to Core next to its own identity (may be empty).
+core_extra_uami_json() {
+  printf '%s\n' "${CORE_EXTRA_UAMI_IDS[@]:-}" | jq -Rsc 'split("\n") | map(select(length > 0) | {(.): {}}) | add // {}'
+}
+
 create_profiled_core_aca() {
   local environment env_data image
   environment="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query id -o tsv)" || return 1
@@ -149,10 +154,10 @@ create_profiled_core_aca() {
   # ARM receives secret values on standard input, not in CLI arguments, files, or logs.
   jq -cn --arg location "$REGION" --arg identity "$UAMI_CORE_ID" --arg environment "$environment" \
     --arg image "$image" --arg registry "$ACR_LOGIN" --arg coreName "${CA_CORE_NAME:-ca-fdai-core}" --argjson vars "$env_data" \
-    --argjson tags "$tags_json" \
+    --argjson tags "$tags_json" --argjson extraUami "$(core_extra_uami_json)" \
     --rawfile database /dev/fd/3 --rawfile control /dev/fd/4 \
     --rawfile credential "$LICENSING_CREDENTIAL" --rawfile recipient "$LICENSING_RECIPIENT_KEY" '
-      ({location: $location, identity: {type:"UserAssigned",userAssignedIdentities:{($identity):{}}},
+      ({location: $location, identity: {type:"UserAssigned",userAssignedIdentities:({($identity):{}} + $extraUami)},
        properties: {environmentId:$environment, configuration:{
          activeRevisionsMode:"Single", ingress:{external:false,targetPort:8014,allowInsecure:false},
          registries:[{server:$registry,identity:$identity}],

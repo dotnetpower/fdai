@@ -425,6 +425,7 @@ refuses to fall back to the unsigned catalog. `fdai-hub update-console` sets the
 | `--acr-name <name>` | auto-discovered | Target customer ACR (5-50 lowercase alphanumeric) to import digest-pinned images into, overriding discovery. |
 | `--direct-pull` | off | Pull images anonymously from the source registry instead of importing them into a customer ACR. |
 | `--skip-migrations` | off | Skip the `fdai-pg-migrator` DB migration step. |
+| `--skip-observer-access` | off | Do not create missing reader identities or read-only role assignments. See [Observe every subscription](azure-console-deployment.md#observe-every-subscription). |
 | `--no-verify-live` | off | Skip the post-rollout external HTTPS `/healthz` and `/readyz` probe of the ACA console. ARM readback verification still runs. |
 | `--allow-rollback` | off | Permit a target release older than the running one (downgrade). |
 | `--override-lifecycle-agent` | off | Proceed even when a Lifecycle Agent manages the resource group. |

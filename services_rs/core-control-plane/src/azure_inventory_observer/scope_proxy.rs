@@ -115,6 +115,30 @@ pub(super) fn normalize_arm_subscription_for_proxy(row: &Value) -> Option<Value>
     }))
 }
 
+/// Subscriptions the installer saw but could not grant Core access to
+/// (`FDAI_PENDING_SUBSCRIPTIONS_B64`, base64url JSON `[{id, name}]`). One that Core can read by now
+/// is dropped, so the console shows "permission needed" only while it is true.
+fn pending_subscriptions(raw: Option<&str>, readable: &[Value]) -> Vec<Value> {
+    let Some(rows) = raw
+        .and_then(|r| decode_base64url_no_pad(r.trim()))
+        .and_then(|b| fdai_http_runtime::serde_json::from_slice::<Vec<Value>>(&b).ok())
+    else {
+        return Vec::new();
+    };
+    rows.iter()
+        .filter_map(|row| {
+            let id = normalize_guid(row.get("id")?.as_str()?)?;
+            if readable.iter().any(|s| s.get("subscriptionId").and_then(Value::as_str) == Some(&id)) {
+                return None;
+            }
+            normalize_arm_subscription_for_proxy(
+                &json!({"subscriptionId": id, "displayName": row.get("name"), "state": "Enabled"}),
+            )
+        })
+        .take(crate::observed_subscriptions::MAX_OBSERVED)
+        .collect()
+}
+
 async fn lookup_role_names_for_subscription(
     arm_base: &str,
     token: &str,
@@ -214,7 +238,7 @@ pub(super) async fn handle_azure_scope_subscriptions(
         }
     };
 
-    let subscriptions: Vec<Value> = page_res
+    let mut subscriptions: Vec<Value> = page_res
         .rows
         .iter()
         .filter_map(normalize_arm_subscription_for_proxy)
@@ -265,6 +289,20 @@ pub(super) async fn handle_azure_scope_subscriptions(
         for (k, v) in results {
             roles_by_sub.insert(k, v);
         }
+    }
+
+    let pending = pending_subscriptions(
+        std::env::var("FDAI_PENDING_SUBSCRIPTIONS_B64").ok().as_deref(),
+        &subscriptions,
+    );
+    for sub in pending {
+        if let Some(id) = sub.get("subscriptionId").and_then(Value::as_str) {
+            roles_by_sub.insert(
+                id.to_string(),
+                json!({ "status": "measured", "reason": "no_role_assignment", "roleNames": [] }),
+            );
+        }
+        subscriptions.push(sub);
     }
 
     (
@@ -388,6 +426,22 @@ mod tests {
             assert_eq!(norm["displayName"], json!("example-prod"));
             assert_eq!(norm["state"], json!("Enabled"));
             assert_eq!(norm["tenantId"], json!("00000000-0000-0000-0000-000000000099"));
+        }
+    }
+
+    #[test]
+    fn pending_subscriptions_disappear_once_core_can_read_them() {
+        // [{"id":"00000000-0000-0000-0000-00000000000A","name":"Sub A"},
+        //  {"id":"00000000-0000-0000-0000-00000000000b","name":"Sub B"},{"id":"bad","name":"x"}]
+        let raw = "W3siaWQiOiIwMDAwMDAwMC0wMDAwLTAwMDAtMDAwMC0wMDAwMDAwMDAwMEEiLCJuYW1lIjoiU3ViIEEifSx7ImlkIjoiMDAwMDAwMDAtMDAwMC0wMDAwLTAwMDAtMDAwMDAwMDAwMDBiIiwibmFtZSI6IlN1YiBCIn0seyJpZCI6ImJhZCIsIm5hbWUiOiJ4In1d";
+        let all = pending_subscriptions(Some(raw), &[]);
+        assert_eq!(all.len(), 2, "an invalid id is dropped");
+        assert_eq!(all[0]["displayName"], "Sub A");
+        let left = pending_subscriptions(Some(raw), &all[..1]);
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0]["displayName"], "Sub B");
+        for none in [None, Some(""), Some("%%%"), Some("e30")] {
+            assert!(pending_subscriptions(none, &[]).is_empty(), "{none:?}");
         }
     }
 }

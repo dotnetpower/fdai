@@ -64,5 +64,13 @@ pub use scope_spec::{
 #[allow(unused_imports)]
 use part3_topology_links::{discover_enabled_subscriptions, extract_effective_valid_from_iso, extract_observed_unless_inhibitors, extract_resource_topology_links, extract_subnet_topology_links, query_arg_paginated};
 
+/// Enabled subscriptions Core's own identity can read right now.
+pub(crate) async fn discover_readable_subscriptions() -> Result<Vec<String>, String> {
+    let state = AzureInventoryObserverState::from_env();
+    let token = state.acquire_cached_arm_token(false).await?;
+    let arm_base = state.config.arm_base_url.trim_end_matches('/');
+    discover_enabled_subscriptions(arm_base, &token, state.config.allow_loopback_test).await
+}
+
 #[cfg(test)]
 mod tests;

@@ -41,14 +41,14 @@ flowchart LR
   Operator -->|Pooled TLS| PG
   Core -->|Pooled TLS| PG
   Operator -->|Managed Identity<br/>(Keyless)| OpenAI["Azure OpenAI"]
-  Core -->|Managed Identity<br/>(Subscription Reader)| ARM["Azure Resource Manager"]
+  Core -->|Managed Identity<br/>(Reader)| ARM["Azure Resource Manager"]
 ```
 
 | Service container | Port and exposure | Minimum-permission Managed Identity | Primary responsibility |
 |-------------------|-------------------|-------------------------------------|------------------------|
 | `fdai-console-v1` | `5290`, external HTTPS | `AcrPull` only | Serves Console UI and `/api/v1/*` routes, validates or bridges Easy Auth sessions, holds zero Azure mutation authority |
 | `fdai-operator-service` | `8010`, internal HTTP only | `AcrPull`, `Cognitive Services OpenAI User` | Enforces Entra ID RS256 JWKS (and optional internal HS256 assertion) fail-closed auth, serves operational APIs, streams keyless Azure OpenAI chat |
-| `fdai-core-control-plane` | `8014`, internal HTTP only | `AcrPull`, subscription `Reader` | Materializes repository rules, capabilities, workflows, ownership, and ontology catalogs on startup; runs read-only live Azure inventory observation |
+| `fdai-core-control-plane` | `8014`, internal HTTP only | `AcrPull`, read-only roles at the management group or per subscription | Materializes repository rules, capabilities, workflows, ownership, and ontology catalogs on startup; runs read-only live Azure inventory observation |
 
 ## Compare the five Azure hosting topologies
 
@@ -124,7 +124,7 @@ Confirm the following prerequisites before running the script:
 - Azure CLI signed in to the target subscription (`az login`).
 - Required permissions across three distinct domains (held by one full-admin account, or split across separate accounts via one-time CLI handoffs):
   - **Resource provisioning (Azure `Contributor` or `Owner`):** Create resource groups, Azure Container Registry (ACR), User-Assigned Managed Identities (UAMIs), your chosen runtime (`Microsoft.App` for ACA or `Microsoft.ContainerService` plus `kubectl` for AKS), and database (`Microsoft.DBforPostgreSQL` for `managed`).
-  - **UAMI RBAC role assignment (Azure `Owner` or `User Access Administrator`):** Execute `Microsoft.Authorization/roleAssignments/write` (`az role assignment create`) to grant the Console and Core UAMIs `AcrPull`, subscription `Reader`, and optional read-only observability roles.
+  - **UAMI RBAC role assignment (Azure `Owner` or `User Access Administrator`):** Execute `Microsoft.Authorization/roleAssignments/write` (`az role assignment create`) to grant the Console and Core UAMIs `AcrPull` and read-only observation roles. To cover every subscription, including ones created later, hold this permission at the management group.
   - **Entra ID app registration (Entra `Cloud Application Administrator`, `Application Administrator`, or `Global Administrator`):** Create the Entra App Registration and assign its `Owner` app role to the operator account.
 - Optional: an Azure DNS zone if you want to bind a custom domain such as `console.example.com`.
 
@@ -184,7 +184,7 @@ If you omit `--region`:
    group and ACR (or reuses `--acr-name`).
 2. Creates two separated Managed Identities: a Console/Operator identity (`AcrPull` plus optional
    `Cognitive Services OpenAI User` for keyless chat) and a Core Observer identity (`AcrPull` plus
-   subscription `Reader`).
+   read-only roles). See [Observe every subscription](#observe-every-subscription).
 3. Provisions PostgreSQL in the same region: either Azure PostgreSQL Flexible Server with SSL
    required (`--database managed`, or reuses `--pg-server`), an ACA internal TCP container
    (`--runtime aca --database self-hosted`), or the AKS `StatefulSet` in
@@ -197,6 +197,30 @@ If you omit `--region`:
    (skip with `--skip-build` when reusing prebuilt tags) and deploys `fdai-core-control-plane`,
    `fdai-operator-service`, and `fdai-console-v1` to ACA (with Easy Auth v2) or AKS (with Azure
    Workload Identity federated credentials).
+
+### Observe every subscription
+
+By default the script lets Core read all subscriptions, not only the one it is installed in:
+
+- **Management group first:** Core receives read-only roles at the tenant root management group, so
+  subscriptions created later are observed without another deployment. To set a boundary, pass
+  `--observe-management-group <id>`.
+- **Per subscription otherwise:** If your account cannot grant roles at the management group, the
+  script grants them on each subscription where it can. New subscriptions then need another run of
+  the script or an update.
+- **Missing permission never stops the deployment:** The script prints the commands an administrator
+  can run. Until then, **Settings** > **Azure scope** lists those subscriptions as
+  **Permission needed**.
+- **Reader identities:** The script creates up to 20 user-assigned identities
+  (`id-fdai-arg-reader-00` to `-19`, one per subscription) with `Reader` only. Azure Resource Graph
+  limits queries per identity, so Core spreads its change detection across them.
+
+No write role is granted. To observe only the installation subscription, pass
+`--observe-scope subscription`; to observe only its resource group, pass `--observe-scope rg`.
+
+In **Settings** > **Azure scope**, **Observe all subscriptions automatically** controls whether
+subscriptions you did not select are included. A scope you saved yourself stays as it is until you
+turn this option on.
 
 ## Alternative: App Service Linux B1 Sidecars
 
@@ -347,8 +371,12 @@ fdai-hub update-console --resource-group <resource-group> --yes
 Key safety behaviors built into [`scripts/deployment/azure/update-console-azure.sh`](../../scripts/deployment/azure/update-console-azure.sh):
 
 - Discovers existing ACA Container Apps or AKS Deployments, target ACR, and current images from
-  the resource group without mutating VNet, Entra ID, RBAC, or secret definitions, except for the
-  repairs that the plan lists.
+  the resource group without mutating VNet, Entra ID app, or secret definitions, except
+  for the repairs that the plan lists.
+- Creates missing reader identities and read-only role assignments so Core can observe every
+  subscription (see [Observe every subscription](#observe-every-subscription)). `--dry-run` shows
+  this as `Observer Access`. An installation deployed with `--observe-scope rg` or an explicit
+  `--observe-scope subscription` is not widened. Skip the step with `--skip-observer-access`.
 - Checks that each app configured for Azure OpenAI holds a role that allows keyless access to that
   account. The plan lists missing `Cognitive Services OpenAI User` roles, and they are granted after
   you approve it, even if the images are already current. If you can't grant roles, the update

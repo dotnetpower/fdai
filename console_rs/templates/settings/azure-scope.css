@@ -422,6 +422,9 @@
 }
 .az-scope-sub-header { padding: 0 12px; font-size: 12px; font-weight: 600; color: var(--cs-text-soft); }
 .az-scope-list { display: grid; gap: 4px; }
+.az-scope-auto { display: flex; align-items: flex-start; gap: 10px; margin-top: 12px; cursor: pointer; }
+.az-scope-auto input { flex: none; margin-top: 3px; }
+.az-scope-auto-hint { display: block; font-size: 12px; color: var(--cs-text-soft); }
 .az-scope-sub-row,
 .az-scope-rg-row {
   padding: 8px 12px;
