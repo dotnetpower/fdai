@@ -68,7 +68,7 @@ Azure deployments and live FDAI observation rely on two groups of Azure Resource
 | `Microsoft.CostManagement` | Cost Management and FinOps queries |
 | `Microsoft.ResourceHealth` | Azure Resource Health status observation |
 | `Microsoft.RecoveryServices` | Recovery Services backup and vault posture |
-| `Microsoft.Insights` | Activity Log, metrics, diagnostic settings, and alerts |
+| `Microsoft.Insights` | Activity Log, metrics, diagnostic settings, alerts, and the Application Insights resource (installation continues without it) |
 
 Choose the target subscription. Paste a whole block at once. When a numbered menu appears, type the number and press Enter.
 
