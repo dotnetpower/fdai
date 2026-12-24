@@ -296,4 +296,7 @@ if grep -nE -- '((-p|--bin) +|release/|downloads/|for bin in .*)fdai-log-win([^d
   fail "an image build of fdai-log-win is unsigned and unscanned; stage only a qualified, signed build (issue 3177)"
 fi
 
+echo "[test] a client dry run of namespaced objects names its namespace (kubectl writes 'default' otherwise, and apply refuses it)"
+! grep -nE 'kubectl create .*--dry-run=client' "$SD"/*.sh "$SD"/lib/*.sh | grep -v 'create namespace' || fail "add -n <namespace> before create"
+
 echo "[test] PASS: all lib/az-common, deploy hardening, verify-azure-context, and infra-down checks passed."

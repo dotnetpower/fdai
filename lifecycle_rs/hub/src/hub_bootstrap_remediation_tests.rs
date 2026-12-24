@@ -378,3 +378,19 @@ async fn review_freezes_policy_argv_overrides_into_digest_payload_and_plan() {
     assert_eq!(without["review"]["policy_argv_overrides"], json!([]));
     assert_ne!(with_probe["review"]["digest"], without["review"]["digest"]);
 }
+
+#[test]
+fn redact_bootstrap_log_line_scrubs_secrets_tokens_and_private_keys() {
+    assert_eq!(
+        redact_bootstrap_log_line("Authorization: Bearer eyJhbGciOiJSUzI1NiJ9.secret.sig done"),
+        "Authorization: Bearer [REDACTED] done"
+    );
+    assert_eq!(
+        redact_bootstrap_log_line("url=https://x.blob.core.windows.net/c?sig=abc123&sv=2023"),
+        "url=https://x.blob.core.windows.net/c?sig=[REDACTED]&sv=2023"
+    );
+    assert_eq!(
+        redact_bootstrap_log_line("-----BEGIN PRIVATE KEY-----"),
+        "[REDACTED_PRIVATE_KEY_MATERIAL]"
+    );
+}

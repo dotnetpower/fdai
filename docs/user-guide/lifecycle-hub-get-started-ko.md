@@ -2,7 +2,7 @@
 title: Lifecycle Hub 시작하기
 description: 로컬 PC, SSH/Bastion 터널을 통한 Azure Linux VM, 또는 Azure 상시 서비스로 FDAI Lifecycle Hub를 설치하고 실행합니다.
 translation_of: lifecycle-hub-get-started.md
-translation_source_sha: 7b3bf4f77807cf6b5f3f60ebb9c0fd40b841a857
+translation_source_sha: 8b8359a83e764fdd665f4697a0d3cb2d177b0b4d
 translation_revised: 2026-12-25
 ---
 
@@ -35,8 +35,8 @@ FDAI Lifecycle Hub(`fdai-hub`)는 Pure-Rust 기반의 FDAI 설치기이자 플�
 
 | 권한 영역 | 필요한 역할 | 적용 범위 | 수행 작업 |
 |-----------|-------------|-----------|-----------|
-| **1. 리소스 프로비저닝** | Azure `Contributor` 또는 `Owner` | 대상 구독 | 리소스 그룹, VNet, ACR, ACA/AKS, PostgreSQL, 스토리지, Managed Identity 생성 |
-| **2. Managed Identity RBAC 위임** | Azure `Owner` 또는 `User Access Administrator` | 대상 구독 및 ACR | `az role assignment create`(`Microsoft.Authorization/roleAssignments/write`)로 워크로드 UAMI에 `AcrPull`, `Reader` 및 선택 관측 역할 할당 |
+| **1. 리소스 프로비저닝** | Azure `Contributor` 또는 `Owner` | 대상 구독 | 리소스 그룹, VNet, ACR, ACA/AKS, PostgreSQL, 스토리지, Key Vault, Managed Identity 생성 |
+| **2. Managed Identity RBAC 위임** | Azure `Owner` 또는 `User Access Administrator` | 대상 구독, ACR, Key Vault. 모든 구독을 관측하려면 관리 그룹도 포함 | `az role assignment create`(`Microsoft.Authorization/roleAssignments/write`)로 워크로드 UAMI에 `AcrPull`, 각자 사용하는 비밀의 `Key Vault Secrets User`, `Reader` 및 선택 관측 역할 할당 |
 | **3. Entra ID 앱 등록** | Entra `Cloud Application Administrator`, `Application Administrator` 또는 `Global Administrator` | Microsoft Entra 테넌트 | Entra 앱 등록(`az ad app create`), 리디렉션 URI 및 App Role 구성 |
 
 > **Entra 관리자와 Azure RBAC 관리자를 혼동하지 마세요:** Entra ID 전용 관리자(예: `Cloud Application Administrator`, `User Administrator`)에는 Azure 구독의 `Microsoft.Authorization/roleAssignments/write` 권한이 없으며, 순수 `Contributor` 역시 RBAC 역할을 할당할 수 없습니다. `/setup`이 **Azure RBAC 핸드오프(`az role assignment create`)**에서 일시 중지되면 Entra 전용 계정이 아니라 반드시 Azure 구독의 **`Owner`** 또는 **`User Access Administrator`** 계정으로 해당 명령을 실행하세요.
@@ -509,6 +509,7 @@ VPN을 연결한 상태에서 마법사 4단계에 표시된 Console 주소를 �
    - 배포할 대상(**FDAI 관리 콘솔** 또는 **상시 Lifecycle Hub (ACA)**)을 선택합니다.
    - 런타임(**ACA** 또는 **AKS**)과 동일 리전 저장소(**자체 호스팅 PostgreSQL 16** / **Azure Files 내구성 상태** 또는 **관리형 PostgreSQL Flexible Server**)를 선택합니다.
    - 네트워크 격리 모드를 선택합니다. 사설 모드에는 아웃바운드 경로도 필요합니다. [공인 IP 없이 사설망에 설치하기](#공인-ip-없이-사설망에-설치하기)를 참고하세요.
+   - **읽기 권한을 부여할 범위**를 선택합니다. 관리 그룹(기본값: 루트), 설치 구독만, 선택한 리소스 그룹 중 하나입니다. FDAI가 읽을 수 있는 최대 범위이며, 실제로 관제할 대상은 설치 후 콘솔의 **설정** > **관제 범위**에서 고릅니다. 역할을 부여할 수 없는 계정이어도 설치는 계속되고 관리자가 실행할 명령을 보여 줍니다.
    - 콘솔 배포 시 **조직(Prefix) · 리소스 명명 규칙** 카드에서 **기본 CAF**, **조직 표준**, 또는 **커스텀 템플릿**을 선택해 생성 전 리소스 이름을 검증합니다. 상시 Lifecycle Hub 배포 시에는 필요에 따라 **상시 Hub 세부 설정**을 열어 Container App 이름, 이미지, 또는 인라인 Entra 운영자 인증을 지정할 수 있습니다.
 3. **3단계 - 계획 검토 및 실행:** 계획 다이제스트에 잠긴 정확한 리소스 이름 목록을 검토합니다. 먼저 **드라이런 검증**으로 Azure 변경 없이 점검합니다(Azure Policy 필수 태그·허용 값·허용 리전·Public Network Access 충돌이 감지되면 초기화 없이 인라인으로 수정 후 재검증 가능). 이후 `FDAI_BOOTSTRAP_EXECUTE=1` 모드에서 **실제 Azure에 배포**를 실행합니다.
 4. **4단계 - 설치 완료:** 검증된 HTTPS 주소(FDAI Console 또는 상시 Lifecycle Hub)를 복사하거나 바로 엽니다. 인라인 Entra 인증 없이 배포한 상시 Lifecycle Hub라면 이 화면에서 바로 **2단계: Entra 운영자 인증 핸드오프**를 마무리할 수 있습니다.
@@ -822,8 +823,9 @@ az group delete --name "$FDAI_RG"
 
 > **경고:** `az group delete`는 PostgreSQL 데이터베이스와 데이터, Key Vault 비밀, ACR 이미지를 포함해
 > 그룹 안의 **모든** 리소스를 영구 삭제합니다. 그룹에 FDAI 리소스만 있는지, 필요한 백업이 있는지
-> 먼저 확인하세요. Key Vault 일시 삭제(soft-delete) 때문에 영구 삭제(purge) 전까지 볼트 이름이
-> 예약된 상태로 남을 수 있습니다.
+> 먼저 확인하세요. Azure는 삭제된 Key Vault를 7일 동안 보관합니다. 리소스 그룹, 리전, 볼트 이름을
+> 똑같이 지정해 다시 설치하면 그 볼트와 비밀을 복구해 사용합니다. 자세한 내용은
+> [Key Vault에 저장하는 애플리케이션 비밀](azure-console-deployment-ko.md#key-vault에-저장하는-애플리케이션-비밀)을 참고하세요.
 
 ## 주요 옵션 및 환경 변수
 

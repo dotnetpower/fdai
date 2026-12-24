@@ -515,6 +515,26 @@
                       <span id="stencil-file-status" class="muted"></span>
                     </div>
                   </div>
+                  <div class="field field--full" id="observe-scope-field">
+                    <label class="field-label" for="observe-scope" data-i18n="observeScopeLabel">Scope to grant read access</label>
+                    <select id="observe-scope" name="observe_scope" aria-describedby="observe-scope-help">
+                      <option value="management-group" data-i18n="observeScopeMg">Management group (default: root)</option>
+                      <option value="subscription" data-i18n="observeScopeSub">Installation subscription only</option>
+                      <option value="rg" data-i18n="observeScopeRg">Selected resource groups</option>
+                    </select>
+                    <div id="observe-management-group-field" class="observe-scope-detail">
+                      <label class="field-label" for="observe-management-group" data-i18n="observeMgLabel">Management group ID (optional)</label>
+                      <input id="observe-management-group" name="observe_management_group" type="text" maxlength="90" placeholder="mg-platform" autocomplete="off" spellcheck="false" aria-describedby="observe-management-group-help observe-scope-error">
+                      <p id="observe-management-group-help" class="hint" data-i18n="observeMgHelp">Leave empty for the root management group, which covers every subscription in the tenant.</p>
+                    </div>
+                    <div id="observe-resource-groups-field" class="observe-scope-detail" hidden>
+                      <label class="field-label" for="observe-resource-groups" data-i18n="observeRgsLabel">Resource groups (optional)</label>
+                      <input id="observe-resource-groups" name="observe_resource_groups" type="text" maxlength="4600" placeholder="rg-app, rg-data" autocomplete="off" spellcheck="false" aria-describedby="observe-resource-groups-help observe-scope-error">
+                      <p id="observe-resource-groups-help" class="hint" data-i18n="observeRgsHelp">Names in the installation subscription, separated by commas. Leave empty for the FDAI resource group only.</p>
+                    </div>
+                    <p id="observe-scope-help" class="hint" data-i18n="observeScopeHelp">This is the most that FDAI can read. What it monitors is chosen after setup in Console Settings &gt; Monitoring Scope. Only read roles are granted, never permission to change resources. If your account cannot grant a role, setup continues and prints the commands for your administrator.</p>
+                    <p id="observe-scope-error" class="field-error" role="alert" hidden></p>
+                  </div>
                   <div class="field field--full" id="console-entra-app-id-field">
                     <label class="field-label" for="console-entra-app-id" data-i18n="consoleEntraAppIdLabel">Pre-provisioned Entra App ID (optional · for split-privilege customers)</label>
                     <input id="console-entra-app-id" name="console_entra_app_id" type="text" maxlength="36" placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off" spellcheck="false" aria-describedby="console-entra-app-id-help">
@@ -621,6 +641,7 @@
                         <label><span>Private EP</span><input id="tc-pe" data-tc="pe" type="text" maxlength="10" value="pep" spellcheck="false"></label>
                         <label><span>PE Conn</span><input id="tc-psc" data-tc="psc" type="text" maxlength="10" value="psc" spellcheck="false"></label>
                         <label><span>DNS Link</span><input id="tc-dnslink" data-tc="dnslink" type="text" maxlength="10" value="link" spellcheck="false"></label>
+                        <label><span>Key Vault</span><input id="tc-kv" data-tc="kv" type="text" maxlength="10" value="kv" spellcheck="false"></label>
                       </div>
                     </details>
                     <p id="naming-error" class="field-error" role="alert" hidden></p>
@@ -717,6 +738,7 @@
                 <div class="rt-region"><dt data-i18n="reviewTargetRegion">Azure region</dt><dd id="review-target-region" class="mono-id">-</dd></div>
                 <div class="rt-runtime"><dt data-i18n="reviewTargetRuntime">Runtime &amp; database</dt><dd id="review-target-runtime">-</dd></div>
                 <div class="rt-edition"><dt data-i18n="reviewTargetEdition">Edition &amp; artifacts</dt><dd id="review-target-edition">-</dd></div>
+                <div id="review-observe-row" class="rt-observe" hidden><dt data-i18n="reviewTargetObserve">Read access</dt><dd id="review-target-observe">-</dd></div>
                 <div class="rt-resources"><dt data-i18n="reviewTargetResources">Azure resources</dt><dd id="review-target-resources" class="resource-chip-list">-</dd></div>
                 <div id="review-policy-overrides-row" hidden><dt data-i18n="reviewPolicyOverrides">Azure Policy-derived deploy options</dt><dd><code id="review-policy-overrides" class="mono-id"></code><span class="hint" data-i18n="reviewPolicyOverridesHelp">These options are appended to the deploy command because of your Azure Policy assignments. Approving the plan approves them.</span></dd></div>
               </dl>

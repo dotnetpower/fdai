@@ -20,7 +20,8 @@ const plan = (over: Record<string, unknown> = {}) => ({
   stage: "pre-deploy", install_target: "console", runtime_platform: "container-apps", database_placement: "postgres-container",
   region: "koreacentral", resource_group: "rg-spoke", network_access_mode: "private-backends", console_ingress: "internal",
   egress: { mode: "udr", hub_vnet_id: HUB, next_hop_ip: "10.0.0.4" },
-  resource_names: { ca_console: "ca-web", ca_operator: "ca-ops", ca_core: "ca-core", ca_postgres: "ca-pg", acr: "acrtest" },
+  resource_names: { ca_console: "ca-web", ca_operator: "ca-ops", ca_core: "ca-core", ca_postgres: "ca-pg", acr: "acrtest", key_vault: "kv-test" },
+  edition: "lite-observe-alert", read_access: { observe_scope: "management-group", observe_management_group: null, observe_resource_groups: [] },
   subnet_plan: {
     vnet_enabled: true, vnet_name: "vnet-spoke", vnet_cidr: "10.20.0.0/24",
     subnets: [{ key: "subnet_aca", name: "snet-app", cidr: "10.20.0.0/26" }, { key: "subnet_pe", name: "snet-pe", cidr: "10.20.0.64/26" }],
@@ -28,9 +29,13 @@ const plan = (over: Record<string, unknown> = {}) => ({
   private_endpoints: [{
     key: "pe_acr", kind: "private-endpoint", pe_name: "pep-acr", target_resource: "acrtest", ports: "TCP 443", ip_count: 2,
     dns_zone: "privatelink.azurecr.io", public_access_disabled: true,
+  }, {
+    key: "pe_key_vault", kind: "private-endpoint", pe_name: "pep-kv", target_resource: "kv-test", ports: "TCP 443", ip_count: 1,
+    dns_zone: "privatelink.vaultcore.azure.net", public_access_disabled: true,
   }],
   rules: [
     { id: "runtime-entra-oidc", direction: "outbound", lifecycle: "always-on", fqdns: ["login.example.com"] },
+    { id: "deploy-host-release-hub", direction: "outbound", lifecycle: "deploy-only", fqdns: ["release.example.com"] },
     { id: "deploy-host-arm", direction: "outbound", lifecycle: "deploy-only", fqdns: ["deploy-only.example.com"] },
   ],
   ...over,
@@ -42,9 +47,8 @@ describe("Network architecture diagram", () => {
   it("uses unchanged copies of the locked official icons", () => {
     expect(Object.keys(icons).length).toBeGreaterThan(10);
     for (const [name, svg] of Object.entries(icons)) {
-      const azure = resolve(ICON_DIR, `azure/${name}.svg`);
-      const file = existsSync(azure) ? azure : resolve(ICON_DIR, `kubernetes/${name}.svg`);
-      expect(svg, name).toBe(readFileSync(file, "utf8").trim());
+      const file = ["azure", "kubernetes", "brands"].map(dir => resolve(ICON_DIR, dir, `${name}.svg`)).find(existsSync);
+      expect(svg, name).toBe(readFileSync(file ?? name, "utf8").trim());
     }
   });
 
@@ -71,6 +75,51 @@ describe("Network architecture diagram", () => {
     expect(open).toContain("Public load balancer");
     expect(open).toContain("Azure default outbound");
     expect(open).toContain("Public endpoint");
+  });
+
+  it("opens Key Vault through a private endpoint, or through its public endpoint in public mode", () => {
+    const closed = networkDiagramSvg(plan());
+    expect(closed).toContain(">pep-kv<");
+    expect(closed).toContain("privatelink.vaultcore.azure.net");
+    expect(closed).toContain("App secrets · Public access off");
+    const open = networkDiagramSvg(plan({ network_access_mode: "public", console_ingress: "public", egress: { mode: "default" }, private_endpoints: [] }));
+    expect(open).toContain(">kv-test<");
+    expect(open).toContain("Public endpoint, RBAC");
+    expect(open).not.toContain("privatelink");
+  });
+
+  it("separates the read scope of setup from the monitoring scope and from changes", () => {
+    const scope = (observe_scope: string, more = {}) => networkDiagramSvg(plan({ read_access: { observe_scope, ...more } }));
+    for (const [svg, value] of [
+      [scope("management-group"), "Default: root management group"],
+      [scope("management-group", { observe_management_group: "mg-a" }), "MG mg-a"],
+      [scope("subscription"), "Installation subscription only"],
+      [scope("rg"), "FDAI resource group only"],
+      [scope("rg", { observe_resource_groups: ["rg-a", "rg-b"] }), "2 RGs: rg-a, rg-b"],
+    ]) {
+      expect(svg).toContain(`>${value}<`);
+      expect(svg).toMatch(/① Read access.*② Monitoring scope.*③ Action scope: none/);
+    }
+    expect(networkDiagramSvg(plan({ edition: "standard-sre" }))).toContain("③ Action scope: separate");
+    const ko = networkDiagramSvg(plan(), { isKo: true });
+    expect(ko).toMatch(/① 읽기 권한 \(설치 때\).*기본값: 루트 관리 그룹.*② 관제 범위 \(콘솔 설정\).*③ 조치 범위: 없음/);
+    expect(ko).not.toContain("관측 범위");
+  });
+
+  it("names the edition and shows the managed identities and the setup-only path", () => {
+    const svg = networkDiagramSvg(plan());
+    expect(svg).toContain("Lite · ACA · private-backends · koreacentral · Plan");
+    expect(svg.match(/Key Vault: own secrets/g)).toHaveLength(3);
+    expect(svg).toContain("Reader pool (max. 20)");
+    expect(svg.match(/>NSG</g)).toHaveLength(2);
+    expect(svg).toMatch(/Setup and upgrades only \(deploy host\).*release\.example\.com/);
+    // The console calls neither the Lifecycle Hub nor, while it runs, the Release Hub.
+    expect(svg).not.toContain("Lifecycle Hub");
+    expect(svg.match(/>Release Hub</g)).toHaveLength(1);
+    const aks = networkDiagramSvg(plan({ runtime_platform: "aks", private_endpoints: [{ key: "aks_private_api", kind: "private-cluster", dns_zone: "privatelink.koreacentral.azmk8s.io" }] }));
+    expect(aks).toMatch(/Azure Kubernetes Service.*Private API/);
+    const hub = networkDiagramSvg(plan({ install_target: "lifecycle-hub", rules: [] }));
+    expect(hub).not.toMatch(/Read access|Managed identities|Setup and upgrades/);
   });
 
   it("escapes names and uses no inline style, which the page policy blocks", () => {

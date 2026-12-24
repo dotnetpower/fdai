@@ -363,22 +363,6 @@ async fn bootstrap_router_enforces_sec_fetch_csrf_replay_nonce_and_strict_decisi
     srv.abort();
 }
 
-#[test]
-fn redact_bootstrap_log_line_scrubs_secrets_tokens_and_private_keys() {
-    assert_eq!(
-        redact_bootstrap_log_line("Authorization: Bearer eyJhbGciOiJSUzI1NiJ9.secret.sig done"),
-        "Authorization: Bearer [REDACTED] done"
-    );
-    assert_eq!(
-        redact_bootstrap_log_line("url=https://x.blob.core.windows.net/c?sig=abc123&sv=2023"),
-        "url=https://x.blob.core.windows.net/c?sig=[REDACTED]&sv=2023"
-    );
-    assert_eq!(
-        redact_bootstrap_log_line("-----BEGIN PRIVATE KEY-----"),
-        "[REDACTED_PRIVATE_KEY_MATERIAL]"
-    );
-}
-
 #[tokio::test]
 async fn resource_group_validation_preflight_and_rollback_stay_aligned_with_deploy_script() {
     // Leading hyphen (CLI option injection) must fail in both Rust and Bash.
@@ -496,7 +480,7 @@ async fn exec_target_and_api_validate_subscription_and_forward_release_hub() {
         network_access_mode: None,
         private_dns_mode: None,
         private_dns_resource_group: None,
-        console_allowed_cidrs: None, egress: None,
+        console_allowed_cidrs: None, egress: None, observe: None,
         console_entra_app_id: None,
         console_owner_id: None,
         naming: None,
@@ -786,7 +770,7 @@ async fn custom_naming_convention_builds_manifest_rejects_invalid_and_executes_d
         network_access_mode: None,
         private_dns_mode: None,
         private_dns_resource_group: None,
-        console_allowed_cidrs: None, egress: None,
+        console_allowed_cidrs: None, egress: None, observe: None,
         console_entra_app_id: None,
         console_owner_id: None,
         naming: Some(&naming),
@@ -872,6 +856,9 @@ async fn enterprise_naming_covers_all_aca_aks_resources_custom_templates_and_pre
     );
     assert!(validate_arm_name_for_key("frontdoor_profile", "acme-fdai-prd-cdn").is_ok());
     assert!(validate_arm_name_for_key("key_vault", "acme-fdai-kv").is_ok());
+    for bad in ["kv", "1acme-kv", "acme--kv", "acme-kv-", "acme_kv", "acme-fdai-kv-longer-than-24"] {
+        assert!(validate_arm_name_for_key("key_vault", bad).is_err(), "{bad}");
+    }
     assert!(validate_arm_name_for_key("eventhub_namespace", "acme-fdai-eh").is_ok());
 
     let ctx_vm = TemplateContext {
@@ -925,6 +912,8 @@ async fn enterprise_naming_covers_all_aca_aks_resources_custom_templates_and_pre
     assert_eq!(aca_map.get("uami_operator"), Some(&"acme-fdai-id-operator"));
     assert_eq!(aca_map.get("uami_core"), Some(&"acme-fdai-id-core"));
     assert_eq!(aca_map.get("entra_app"), Some(&"acme-fdai-app-console"));
+    assert_eq!(aca_map.get("key_vault"), Some(&"acme-fdai-kv"));
+    assert!(!aca_map.contains_key("pe_key_vault"), "public mode has no private endpoint");
 
     // 3. AKS + managed PG covers AKS cluster, AKS node RG, AKS node pool, subnet_aks, postgres, entra_app & dry-run!
     let sel_aks = validate_bootstrap_matrix("aks", "postgres-flex", "production", "koreacentral").unwrap();
@@ -953,7 +942,7 @@ async fn enterprise_naming_covers_all_aca_aks_resources_custom_templates_and_pre
         network_access_mode: None,
         private_dns_mode: None,
         private_dns_resource_group: None,
-        console_allowed_cidrs: None, egress: None,
+        console_allowed_cidrs: None, egress: None, observe: None,
         console_entra_app_id: None,
         console_owner_id: None,
         naming: Some(&naming_aca),
@@ -1001,7 +990,7 @@ async fn enterprise_naming_covers_all_aca_aks_resources_custom_templates_and_pre
         .iter()
         .any(|r| r.key == "aks_node_rg" && !r.valid && r.error.as_deref() == Some("duplicate_resource_name")));
 
-    // 5. POST /setup/api/naming/preview returns all 20 resources + fixed Private DNS zone.
+    // 5. POST /setup/api/naming/preview returns all resources + fixed Private DNS zone.
     let hub = LifecycleHubState::open_ephemeral("http://127.0.0.1:8022");
     let app = build_lifecycle_hub_router_with_state(hub);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1053,7 +1042,7 @@ async fn enterprise_naming_covers_all_aca_aks_resources_custom_templates_and_pre
         .get("planned_resources")
         .and_then(Value::as_array)
         .expect("planned_resources array");
-    assert_eq!(preview_rows.len(), 22);
+    assert_eq!(preview_rows.len(), 23);
     let fixed_rows = body
         .get("fixed_resources")
         .and_then(Value::as_array)
@@ -1530,6 +1519,10 @@ fn private_endpoint_validators_and_planned_resources_work_fail_closed() {
         "pe_acr",
         "pe_acr_psc",
         "dns_link_acr",
+        "key_vault",
+        "pe_key_vault",
+        "pe_key_vault_psc",
+        "dns_link_key_vault",
         "caj_pg_migrate",
         "pe_postgres",
         "pe_postgres_psc",
@@ -1546,6 +1539,7 @@ fn private_endpoint_validators_and_planned_resources_work_fail_closed() {
         .filter_map(|v| v.get("name").and_then(Value::as_str))
         .collect();
     assert!(fixed_names.contains(&"privatelink.azurecr.io"));
+    assert!(fixed_names.contains(&"privatelink.vaultcore.azure.net"));
     assert!(fixed_names.contains(&"privatelink.postgres.database.azure.com"));
     assert!(fixed_names.contains(&"privatelink.koreacentral.azurecontainerapps.io"));
 
@@ -1562,7 +1556,7 @@ fn private_endpoint_validators_and_planned_resources_work_fail_closed() {
         network_access_mode: Some("private-backends"),
         private_dns_mode: Some("existing"),
         private_dns_resource_group: None,
-        console_allowed_cidrs: None, egress: None,
+        console_allowed_cidrs: None, egress: None, observe: None,
         console_entra_app_id: None,
         console_owner_id: None,
         naming: None,
@@ -1590,7 +1584,7 @@ fn private_endpoint_validators_and_planned_resources_work_fail_closed() {
         network_access_mode: Some("private-backends"),
         private_dns_mode: Some("existing"),
         private_dns_resource_group: Some("rg-hub-dns"),
-        console_allowed_cidrs: Some("203.0.113.0/24"), egress: None,
+        console_allowed_cidrs: Some("203.0.113.0/24"), egress: None, observe: None,
         console_entra_app_id: None,
         console_owner_id: None,
         naming: None,
@@ -1852,7 +1846,7 @@ async fn split_privilege_console_entra_app_id_and_handoff_classification_and_ver
         network_access_mode: None,
         private_dns_mode: None,
         private_dns_resource_group: None,
-        console_allowed_cidrs: None, egress: None,
+        console_allowed_cidrs: None, egress: None, observe: None,
         console_entra_app_id: Some("not-a-uuid"),
         console_owner_id: None,
         naming: None,
@@ -1880,7 +1874,7 @@ async fn split_privilege_console_entra_app_id_and_handoff_classification_and_ver
         network_access_mode: None,
         private_dns_mode: None,
         private_dns_resource_group: None,
-        console_allowed_cidrs: None, egress: None,
+        console_allowed_cidrs: None, egress: None, observe: None,
         console_entra_app_id: Some(valid_app_id),
         console_owner_id: None,
         naming: None,

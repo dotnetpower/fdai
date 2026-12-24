@@ -193,6 +193,8 @@ fn manifest(target: &str, runtime: &str, net_mode: &str, egress: &EgressProfile)
             vnet_cidr: None,
             console_allowed_cidrs: None,
             egress,
+            edition: "lite-observe-alert",
+            observe: &crate::hub_bootstrap_observe::ObserveProfile::default(),
             release_hub_url: "https://hub.example.com:8443/x",
             hub_app_name: None,
             planned_resources: &planned,

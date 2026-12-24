@@ -1775,6 +1775,29 @@ test("private network setup needs an outbound path and sends only the fields of 
   });
 });
 
+test("read access scope defaults to the root management group and is checked before it is sent", async ({ page }) => {
+  const app = await fixture(page, idle());
+  await app.open();
+  await expect(page.locator("#observe-scope")).toHaveValue("management-group");
+  await expect(page.locator("#observe-resource-groups-field")).toBeHidden();
+  await page.locator("#observe-management-group").fill("mg;id");
+  await expect(page.locator("#observe-scope-error")).toBeVisible();
+  await expect(page.locator("#install")).toBeDisabled();
+  await page.locator("#observe-management-group").fill("mg-platform");
+  await expect(page.locator("#observe-scope-error")).toBeHidden();
+  await expect(page.locator("#install")).toBeEnabled();
+
+  await page.locator("#observe-scope").selectOption("rg");
+  await expect(page.locator("#observe-management-group-field")).toBeHidden();
+  await page.locator("#observe-resource-groups").fill("rg-app, rg-data");
+  await page.locator("#install").click();
+  await expect.poll(() => app.posts.length).toBe(1);
+  expect(app.posts[0].body).toMatchObject({
+    action: "install",
+    payload: { observe_scope: "rg", observe_management_group: "", observe_resource_groups: "rg-app,rg-data" },
+  });
+});
+
 const foundHub = {
   id: hubVnetId, name: "vnet-hub", resource_group: "rg-hub", subscription_id: "22222222-2222-2222-2222-222222222222",
   subscription_name: "Hub subscription", region: "koreacentral", has_gateway: true,

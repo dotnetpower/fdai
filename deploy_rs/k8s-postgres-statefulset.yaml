@@ -88,6 +88,8 @@ spec:
         app.kubernetes.io/name: fdai-postgres
         app.kubernetes.io/part-of: fdai
     spec:
+      # The Key Vault CSI driver signs in as this account; the pod itself gets no token.
+      serviceAccountName: fdai-postgres-sa
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
@@ -110,20 +112,14 @@ spec:
               containerPort: 5432
           env:
             - name: POSTGRES_USER
-              valueFrom:
-                secretKeyRef:
-                  name: fdai-postgres-auth
-                  key: POSTGRES_USER
+              value: fdaiadmin
             - name: POSTGRES_PASSWORD
               valueFrom:
                 secretKeyRef:
-                  name: fdai-postgres-auth
+                  name: fdai-kv-postgres
                   key: POSTGRES_PASSWORD
             - name: POSTGRES_DB
-              valueFrom:
-                secretKeyRef:
-                  name: fdai-postgres-auth
-                  key: POSTGRES_DB
+              value: fdai
             - name: PGDATA
               value: /var/lib/postgresql/data/pgdata
           volumeMounts:
@@ -133,6 +129,9 @@ spec:
               mountPath: /var/run/postgresql
             - name: pg-tmp
               mountPath: /tmp
+            - name: fdai-kv-postgres
+              mountPath: /mnt/fdai-kv-postgres
+              readOnly: true
           readinessProbe:
             exec:
               command:
@@ -168,6 +167,12 @@ spec:
           emptyDir: {}
         - name: pg-tmp
           emptyDir: {}
+        - name: fdai-kv-postgres
+          csi:
+            driver: secrets-store.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: fdai-kv-postgres
   volumeClaimTemplates:
     - metadata:
         name: postgres-data

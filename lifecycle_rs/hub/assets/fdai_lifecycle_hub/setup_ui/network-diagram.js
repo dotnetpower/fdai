@@ -27,21 +27,26 @@
     "subnet": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" viewBox=\"0 0 18 18\"><defs><linearGradient id=\"bceb60dd-8b8c-4098-94f8-aeb4db2edaef\" x1=\"9.033\" y1=\"10.305\" x2=\"9.033\" y2=\"7.695\" gradientUnits=\"userSpaceOnUse\"><stop offset=\"0\" stop-color=\"#5e9624\" /><stop offset=\"0.241\" stop-color=\"#6fb02a\" /><stop offset=\"0.501\" stop-color=\"#7cc52f\" /><stop offset=\"0.756\" stop-color=\"#83d232\" /><stop offset=\"1\" stop-color=\"#86d633\" /></linearGradient></defs><g id=\"ac75c21e-2a93-464f-8048-f1518dab8b75\"><g><path d=\"M9.031,7.7A1.305,1.305,0,1,0,10.338,9,1.305,1.305,0,0,0,9.031,7.7Z\" fill=\"url(#bceb60dd-8b8c-4098-94f8-aeb4db2edaef)\" /><g><path d=\"M2.961,7.374h.888a.284.284,0,0,1,.284.284v6.551a.568.568,0,0,1-.568.568H2.677a0,0,0,0,1,0,0V7.659A.284.284,0,0,1,2.961,7.374Z\" transform=\"translate(13.653 16.485) rotate(134.919)\" fill=\"#50e6ff\" /><path d=\"M2.913,3.244H3.8a.284.284,0,0,1,.284.284v7.015a0,0,0,0,1,0,0H3.2a.568.568,0,0,1-.568-.568V3.528a.284.284,0,0,1,.284-.284Z\" transform=\"translate(5.847 -0.358) rotate(44.919)\" fill=\"#1490df\" /><path d=\"M13.867,7.374h.888a.568.568,0,0,1,.568.568v6.551a.284.284,0,0,1-.284.284h-.888a.284.284,0,0,1-.284-.284V7.374a0,0,0,0,1,0,0Z\" transform=\"translate(12.132 -7.079) rotate(45.081)\" fill=\"#50e6ff\" /><path d=\"M14.483,3.244h.888a0,0,0,0,1,0,0v7.015a.284.284,0,0,1-.284.284H14.2a.284.284,0,0,1-.284-.284V3.812a.568.568,0,0,1,.568-.568Z\" transform=\"translate(29.879 1.435) rotate(135.081)\" fill=\"#1490df\" /></g></g></g></svg>",
     "resource-groups": "<svg id=\"a685cc8c-32ba-4d54-91da-3a125cb58ded\" xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" viewBox=\"0 0 18 18\"><title>Icon-general-7</title><g><g><path d=\"M.5,15.08a.16.16,0,0,0,.08.14l1.16.65L3.7,17a.17.17,0,0,0,.23-.06l.66-1.12a.16.16,0,0,0-.06-.21l-2.3-1.3a.17.17,0,0,1-.08-.14V3.85a.16.16,0,0,1,.08-.14l2.3-1.3a.16.16,0,0,0,.06-.21L3.93,1.08A.17.17,0,0,0,3.7,1L1.78,2.11l-1.2.67a.16.16,0,0,0-.08.14V15.08Z\" fill=\"#949494\" /><path d=\"M2.14,3.77l.06-.06,2.3-1.3a.14.14,0,0,0,.06-.21L3.9,1.08A.15.15,0,0,0,3.68,1L1.75,2.11.56,2.78s-.05,0-.06.06l.9.51Z\" fill=\"#a3a3a3\" /><path d=\"M4.5,15.59l-2.3-1.3a.22.22,0,0,1-.07-.09l-1.62,1,.05,0,1.15.65,2,1.11a.15.15,0,0,0,.22-.06l.66-1.12A.14.14,0,0,0,4.5,15.59Z\" fill=\"#a3a3a3\" /></g><path d=\"M17.5,15.08a.16.16,0,0,1-.08.14l-1.16.65L14.3,17a.17.17,0,0,1-.23-.06l-.66-1.12a.16.16,0,0,1,.06-.21l2.3-1.3a.17.17,0,0,0,.08-.14V3.85a.16.16,0,0,0-.08-.14l-2.3-1.3a.16.16,0,0,1-.06-.21l.66-1.12A.17.17,0,0,1,14.3,1l1.92,1.09,1.2.67a.16.16,0,0,1,.08.14V15.08Z\" fill=\"#949494\" /><path d=\"M15.86,3.77l-.06-.06-2.3-1.3a.14.14,0,0,1-.06-.21l.66-1.12A.15.15,0,0,1,14.32,1l1.93,1.09,1.19.67s0,0,.06.06l-.9.51Z\" fill=\"#a3a3a3\" /><path d=\"M13.5,15.59l2.3-1.3a.22.22,0,0,0,.07-.09l1.62,1,0,0-1.15.65-2,1.11a.15.15,0,0,1-.22-.06l-.66-1.12A.14.14,0,0,1,13.5,15.59Z\" fill=\"#a3a3a3\" /><polygon points=\"14.31 5.93 14.31 12.07 8.99 15.16 8.99 9.01 14.31 5.93\" fill=\"#32bedd\" /><polygon points=\"14.31 5.93 9 9.02 3.68 5.93 9 2.84 14.31 5.93\" fill=\"#9cebff\" /><polygon points=\"8.99 9.02 8.99 15.16 3.68 12.07 3.68 5.93 8.99 9.02\" fill=\"#50e6ff\" /><polygon points=\"3.68 12.07 8.99 9.01 8.99 15.16 3.68 12.07\" fill=\"#9cebff\" /><polygon points=\"14.31 12.07 8.99 9.01 8.99 15.16 14.31 12.07\" fill=\"#50e6ff\" /></g></svg>",
     "deploy": "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?>\n<!-- Created with Inkscape (http://www.inkscape.org/) -->\n\n<svg\n   xmlns:dc=\"http://purl.org/dc/elements/1.1/\"\n   xmlns:cc=\"http://creativecommons.org/ns#\"\n   xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"\n   xmlns:svg=\"http://www.w3.org/2000/svg\"\n   xmlns=\"http://www.w3.org/2000/svg\"\n   xmlns:sodipodi=\"http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd\"\n   xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\"\n   width=\"18.035334mm\"\n   height=\"17.500378mm\"\n   viewBox=\"0 0 18.035334 17.500378\"\n   version=\"1.1\"\n   id=\"svg13826\"\n   inkscape:version=\"0.91 r13725\"\n   sodipodi:docname=\"deploy.svg\">\n  <defs\n     id=\"defs13820\" />\n  <sodipodi:namedview\n     id=\"base\"\n     pagecolor=\"#ffffff\"\n     bordercolor=\"#666666\"\n     borderopacity=\"1.0\"\n     inkscape:pageopacity=\"0.0\"\n     inkscape:pageshadow=\"2\"\n     inkscape:zoom=\"8\"\n     inkscape:cx=\"-12.090004\"\n     inkscape:cy=\"33.752239\"\n     inkscape:document-units=\"mm\"\n     inkscape:current-layer=\"layer1\"\n     showgrid=\"false\"\n     inkscape:window-width=\"1440\"\n     inkscape:window-height=\"775\"\n     inkscape:window-x=\"0\"\n     inkscape:window-y=\"1\"\n     inkscape:window-maximized=\"1\"\n     fit-margin-top=\"0\"\n     fit-margin-left=\"0\"\n     fit-margin-right=\"0\"\n     fit-margin-bottom=\"0\" />\n  <metadata\n     id=\"metadata13823\">\n    <rdf:RDF>\n      <cc:Work\n         rdf:about=\"\">\n        <dc:format>image/svg+xml</dc:format>\n        <dc:type\n           rdf:resource=\"http://purl.org/dc/dcmitype/StillImage\" />\n        <dc:title />\n      </cc:Work>\n    </rdf:RDF>\n  </metadata>\n  <g\n     inkscape:label=\"Calque 1\"\n     inkscape:groupmode=\"layer\"\n     id=\"layer1\"\n     transform=\"translate(-0.99262638,-1.174181)\">\n    <g\n       id=\"g70\"\n       transform=\"matrix(1.0148887,0,0,1.0148887,16.902146,-2.698726)\">\n      <path\n         inkscape:export-ydpi=\"250.55\"\n         inkscape:export-xdpi=\"250.55\"\n         inkscape:export-filename=\"new.png\"\n         inkscape:connector-curvature=\"0\"\n         id=\"path3055\"\n         d=\"m -6.8492015,4.2724668 a 1.1191255,1.1099671 0 0 0 -0.4288818,0.1085303 l -5.8524037,2.7963394 a 1.1191255,1.1099671 0 0 0 -0.605524,0.7529759 l -1.443828,6.2812846 a 1.1191255,1.1099671 0 0 0 0.151943,0.851028 1.1191255,1.1099671 0 0 0 0.06362,0.08832 l 4.0508,5.036555 a 1.1191255,1.1099671 0 0 0 0.874979,0.417654 l 6.4961011,-0.0015 a 1.1191255,1.1099671 0 0 0 0.8749788,-0.416906 L 1.3818872,15.149453 A 1.1191255,1.1099671 0 0 0 1.5981986,14.210104 L 0.15212657,7.9288154 A 1.1191255,1.1099671 0 0 0 -0.45339794,7.1758396 L -6.3065496,4.3809971 A 1.1191255,1.1099671 0 0 0 -6.8492015,4.2724668 Z\"\n         style=\"fill:#326ce5;fill-opacity:1;stroke:none;stroke-width:0;stroke-miterlimit:4;stroke-dasharray:none;stroke-opacity:1\" />\n      <path\n         id=\"path3054-2-9\"\n         d=\"M -6.8523435,3.8176372 A 1.1814304,1.171762 0 0 0 -7.3044284,3.932904 l -6.1787426,2.9512758 a 1.1814304,1.171762 0 0 0 -0.639206,0.794891 l -1.523915,6.6308282 a 1.1814304,1.171762 0 0 0 0.160175,0.89893 1.1814304,1.171762 0 0 0 0.06736,0.09281 l 4.276094,5.317236 a 1.1814304,1.171762 0 0 0 0.92363,0.440858 l 6.8576188,-0.0015 a 1.1814304,1.171762 0 0 0 0.9236308,-0.44011 l 4.2745966,-5.317985 a 1.1814304,1.171762 0 0 0 0.228288,-0.990993 L 0.53894439,7.6775738 A 1.1814304,1.171762 0 0 0 -0.10026101,6.8834313 L -6.2790037,3.9321555 A 1.1814304,1.171762 0 0 0 -6.8523435,3.8176372 Z m 0.00299,0.4550789 a 1.1191255,1.1099671 0 0 1 0.5426517,0.1085303 l 5.85315169,2.7948425 A 1.1191255,1.1099671 0 0 1 0.15197811,7.9290648 L 1.598051,14.21035 a 1.1191255,1.1099671 0 0 1 -0.2163123,0.939348 l -4.0493032,5.037304 a 1.1191255,1.1099671 0 0 1 -0.8749789,0.416906 l -6.4961006,0.0015 a 1.1191255,1.1099671 0 0 1 -0.874979,-0.417652 l -4.0508,-5.036554 a 1.1191255,1.1099671 0 0 1 -0.06362,-0.08832 1.1191255,1.1099671 0 0 1 -0.151942,-0.851028 l 1.443827,-6.2812853 a 1.1191255,1.1099671 0 0 1 0.605524,-0.7529758 l 5.8524036,-2.7963395 a 1.1191255,1.1099671 0 0 1 0.4288819,-0.1085303 z\"\n         style=\"color:#000000;font-style:normal;font-variant:normal;font-weight:normal;font-stretch:normal;font-size:medium;line-height:normal;font-family:Sans;-inkscape-font-specification:Sans;text-indent:0;text-align:start;text-decoration:none;text-decoration-line:none;letter-spacing:normal;word-spacing:normal;text-transform:none;writing-mode:lr-tb;direction:ltr;baseline-shift:baseline;text-anchor:start;display:inline;overflow:visible;visibility:visible;fill:#ffffff;fill-opacity:1;fill-rule:nonzero;stroke:none;stroke-width:0;stroke-miterlimit:4;stroke-dasharray:none;marker:none;enable-background:accumulate\"\n         inkscape:connector-curvature=\"0\" />\n    </g>\n    <g\n       id=\"g3340\"\n       transform=\"translate(-0.65385546,0.63370063)\">\n      <path\n         style=\"fill:#ffffff;fill-rule:evenodd;stroke:none;stroke-width:0.26458332;stroke-linecap:square;stroke-miterlimit:10\"\n         inkscape:connector-curvature=\"0\"\n         d=\"m 10.225062,13.731632 0,0 C 7.7824218,13.847177 5.7050116,11.968386 5.5753417,9.5264634 5.4456516,7.0845405 7.3124018,4.9962905 9.7535318,4.8524795 c 2.4411202,-0.143811 4.5401412,1.71081 4.6980812,4.1510682 l -1.757081,0.1137208 c -0.0954,-1.473818 -1.36311,-2.593935 -2.8374602,-2.50708 -1.47434,0.08686 -2.60178,1.3480761 -2.52346,2.8228991 0.0783,1.4748224 1.333,2.6095384 2.8082502,2.5397534 z\"\n         id=\"path1222\" />\n      <path\n         style=\"fill:#ffffff;fill-rule:evenodd;stroke:none;stroke-width:0.26458332;stroke-linecap:square;stroke-miterlimit:10\"\n         inkscape:connector-curvature=\"0\"\n         d=\"m 11.135574,9.0088015 1.39745,3.4205085 3.2263,-3.4205085 z\"\n         id=\"path1224\" />\n    </g>\n  </g>\n</svg>",
+    "entra-id": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg id=\"uuid-f8d4d392-7c12-4bd9-baff-66fbf7814b91\" data-name=\"Layer 1\" xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" viewBox=\"0 0 18 18\">\n  <path d=\"m3.802,14.032c.388.242,1.033.511,1.715.511.621,0,1.198-.18,1.676-.487,0,0,.001,0,.002-.001l1.805-1.128v4.073c-.286,0-.574-.078-.824-.234l-4.374-2.734Z\" fill=\"#225086\"/>\n  <path d=\"m7.853,1.507L.353,9.967c-.579.654-.428,1.642.323,2.111,0,0,2.776,1.735,3.126,1.954.388.242,1.033.511,1.715.511.621,0,1.198-.18,1.676-.487,0,0,.001,0,.002-.001l1.805-1.128-4.364-2.728,4.365-4.924V1s0,0,0,0c-.424,0-.847.169-1.147.507Z\" fill=\"#6df\"/>\n  <polygon points=\"4.636 10.199 4.688 10.231 9 12.927 9.001 12.927 9.001 12.927 9.001 5.276 9 5.275 4.636 10.199\" fill=\"#cbf8ff\"/>\n  <path d=\"m17.324,12.078c.751-.469.902-1.457.323-2.111l-4.921-5.551c-.397-.185-.842-.291-1.313-.291-.925,0-1.752.399-2.302,1.026l-.109.123h0s4.364,4.924,4.364,4.924h0s0,0,0,0l-4.365,2.728v4.073c.287,0,.573-.078.823-.234l7.5-4.688Z\" fill=\"#074793\"/>\n  <path d=\"m9.001,1v4.275s.109-.123.109-.123c.55-.627,1.377-1.026,2.302-1.026.472,0,.916.107,1.313.291l-2.579-2.909c-.299-.338-.723-.507-1.146-.507Z\" fill=\"#0294e4\"/>\n  <polygon points=\"13.365 10.199 13.365 10.199 13.365 10.199 9.001 5.276 9.001 12.926 13.365 10.199\" fill=\"#96bcc2\"/>\n</svg>",
+    "managed-identity": "<svg id=\"uuid-fdd7680e-8ace-441a-8a3a-73410c3b1f21\" xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" viewBox=\"0 0 18 18\"><defs><linearGradient id=\"uuid-38c07977-ab9a-48eb-a668-cda3102bbd85\" x1=\"7.697\" y1=\"779.168\" x2=\"14.082\" y2=\"786.631\" gradientTransform=\"translate(0 791.516) scale(1 -1)\" gradientUnits=\"userSpaceOnUse\"><stop offset=\"0\" stop-color=\"#225086\" /><stop offset=\"1\" stop-color=\"#0055c5\" /></linearGradient><linearGradient id=\"uuid-aed4a7bc-b380-4c34-b841-2d0f34d24f17\" x1=\"6.364\" y1=\"778.164\" x2=\"6.364\" y2=\"794.412\" gradientTransform=\"translate(0 791.516) scale(1 -1)\" gradientUnits=\"userSpaceOnUse\"><stop offset=\"0\" stop-color=\"#6df\" /><stop offset=\"1\" stop-color=\"#0294e4\" /></linearGradient><linearGradient id=\"uuid-e2a7b7f2-bf16-4a76-ba27-7d149ab8a194\" x1=\"9.001\" y1=\"775.956\" x2=\"9.001\" y2=\"794.845\" gradientTransform=\"translate(0 791.516) scale(1 -1)\" gradientUnits=\"userSpaceOnUse\"><stop offset=\"0\" stop-color=\"#44dbf9\" /><stop offset=\"1\" stop-color=\"#cbf8ff\" /></linearGradient><linearGradient id=\"uuid-c67f3364-071c-41f9-a175-d3de1f837e0a\" x1=\"13.5\" y1=\"774.721\" x2=\"13.5\" y2=\"790.782\" gradientTransform=\"translate(0 791.516) scale(1 -1)\" gradientUnits=\"userSpaceOnUse\"><stop offset=\"0\" stop-color=\"#041642\" /><stop offset=\"1\" stop-color=\"#041642\" stop-opacity=\".25\" /></linearGradient></defs><g><path d=\"m17.647,9.906L10.147,1.445c-.599-.676-1.694-.676-2.294,0L.353,9.906c-.579.654-.428,1.641.323,2.111l7.499,4.688c.5.313,1.148.313,1.648,0l7.499-4.688c.751-.469.902-1.457.323-2.111h0Z\" fill=\"url(#uuid-38c07977-ab9a-48eb-a668-cda3102bbd85)\" stroke-width=\"0\" /><path d=\"m10.148,1.445c-.599-.676-1.694-.676-2.294,0L.354,9.906c-.579.654-.428,1.641.323,2.111,0,0,2.776,1.735,3.126,1.954.388.242,1.033.511,1.715.511.621,0,1.197-.18,1.676-.487,0,0,0,0,.002-.001l1.804-1.128-4.364-2.728,4.474-5.047c.55-.627,1.377-1.026,2.302-1.026.472,0,.917.107,1.314.292l-2.579-2.909v-.002Z\" fill=\"url(#uuid-aed4a7bc-b380-4c34-b841-2d0f34d24f17)\" stroke-width=\"0\" /><polygon points=\"4.636 10.138 4.688 10.17 9.001 12.866 9.001 12.866 13.365 10.138 13.366 10.138 13.365 10.138 9.001 5.214 4.636 10.138\" fill=\"url(#uuid-e2a7b7f2-bf16-4a76-ba27-7d149ab8a194)\" stroke-width=\"0\" /><path d=\"m9.001,16.939c.287,0,.574-.078.824-.234l7.499-4.688c.751-.469.902-1.457.323-2.111L10.148,1.445c-.3-.338-.723-.507-1.147-.507v16.001Z\" fill=\"url(#uuid-c67f3364-071c-41f9-a175-d3de1f837e0a)\" fill-opacity=\".5\" isolation=\"isolate\" opacity=\".5\" stroke-width=\"0\" /></g><g><path id=\"uuid-f6648d86-048a-4f40-a6df-7ce120116a98\" d=\"m16.512,10.831c.464-.458.468-1.206.01-1.67-.003-.003-.006-.006-.01-.01h0l-2.035-2.035c-.461-.461-1.208-.461-1.669,0h0l-2.035,2.035c-.456.467-.456,1.213,0,1.679l1.7,1.7c.061.063.094.147.092.234v3.155c-.003.108.041.213.122.285l.773.773c.095.104.255.112.359.017.006-.005.012-.011.017-.017l.743-.743h0l.448-.448c.058-.059.058-.154,0-.214l-.316-.315c-.067-.059-.074-.162-.014-.23.005-.005.009-.01.014-.014l.316-.316c.059-.063.059-.161,0-.224l-.316-.316c-.065-.054-.073-.15-.019-.215.006-.007.012-.013.019-.019l.316-.326c.058-.059.058-.154,0-.214l-.448-.448v-.163l1.934-1.944Zm-2.87-3.226c.371,0,.672.301.672.672s-.301.672-.672.672-.672-.301-.672-.672h0c0-.371.301-.672.672-.672Z\" fill=\"#ffca00\" stroke-width=\"0\" /><path id=\"uuid-e1697bf4-8e5d-4d62-90c9-6569d79d4944\" d=\"m13.133,16.042h0c.055.057.145.058.201.003.031-.03.047-.072.043-.115v-2.605c.002-.051-.021-.1-.061-.132h0c-.064-.045-.153-.03-.199.034-.02.029-.029.064-.025.098v2.555c-.02.058-.004.122.041.163Z\" fill=\"#ff9300\" isolation=\"isolate\" opacity=\".75\" stroke-width=\"0\" /><rect id=\"uuid-c930d4c2-9f41-48c7-adf7-acbd73af6fbf\" x=\"12.014\" y=\"9.834\" width=\"3.348\" height=\".397\" rx=\".183\" ry=\".183\" fill=\"#ff9300\" isolation=\"isolate\" opacity=\".75\" stroke-width=\"0\" /><rect id=\"uuid-755aaa46-8b89-45f5-9da0-8a42782c5ddd\" x=\"12.014\" y=\"10.475\" width=\"3.348\" height=\".397\" rx=\".183\" ry=\".183\" fill=\"#ff9300\" isolation=\"isolate\" opacity=\".75\" stroke-width=\"0\" /></g></svg>",
+    "key-vault": "<svg id=\"bc93169a-24c4-4686-9f37-c7e4f53b3d34\" xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" viewBox=\"0 0 18 18\"><defs><radialGradient id=\"fb114c93-7c16-4540-899a-0796041629e6\" cx=\"9\" cy=\"9\" r=\"8.5\" gradientUnits=\"userSpaceOnUse\"><stop offset=\"0.18\" stop-color=\"#5ea0ef\" /><stop offset=\"0.56\" stop-color=\"#5c9fee\" /><stop offset=\"0.69\" stop-color=\"#559ced\" /><stop offset=\"0.78\" stop-color=\"#4a97e9\" /><stop offset=\"0.86\" stop-color=\"#3990e4\" /><stop offset=\"0.93\" stop-color=\"#2387de\" /><stop offset=\"0.99\" stop-color=\"#087bd6\" /><stop offset=\"1\" stop-color=\"#0078d4\" /></radialGradient><radialGradient id=\"ec478bd3-5b38-4e7f-b661-11f355578bff\" cx=\"38.95\" cy=\"182.07\" r=\"9.88\" gradientTransform=\"translate(-28.71 -163.24) scale(0.94 0.94)\" gradientUnits=\"userSpaceOnUse\"><stop offset=\"0.27\" stop-color=\"#ffd70f\" /><stop offset=\"0.49\" stop-color=\"#ffcb12\" /><stop offset=\"0.88\" stop-color=\"#feac19\" /><stop offset=\"1\" stop-color=\"#fea11b\" /></radialGradient></defs><title>Icon-security-245</title><path id=\"aacf8311-a317-400f-b613-74bd00da5ce3\" d=\"M9,.5A8.5,8.5,0,1,0,17.5,9,8.51,8.51,0,0,0,9,.5ZM9,16.34A7.34,7.34,0,1,1,16.34,9,7.34,7.34,0,0,1,9,16.34Z\" fill=\"url(#fb114c93-7c16-4540-899a-0796041629e6)\" /><circle cx=\"9\" cy=\"9\" r=\"7.34\" fill=\"#fff\" /><g><path id=\"bd983c41-db73-40ec-a4f4-da1213fc9924\" d=\"M13.44,7.33a1.84,1.84,0,0,0,0-2.59h0L10.29,1.58a1.83,1.83,0,0,0-2.58,0h0L4.56,4.74a1.84,1.84,0,0,0,0,2.59L7.18,10a.51.51,0,0,1,.15.36v4.88a.63.63,0,0,0,.18.44l1.2,1.2a.41.41,0,0,0,.58,0l1.16-1.16h0l.68-.68a.25.25,0,0,0,0-.34l-.49-.49a.27.27,0,0,1,0-.37l.49-.49a.25.25,0,0,0,0-.34l-.49-.49a.27.27,0,0,1,0-.37l.49-.49a.25.25,0,0,0,0-.34l-.68-.69v-.25ZM9,2.35A1,1,0,0,1,9,4.42,1,1,0,1,1,9,2.35Z\" fill=\"url(#ec478bd3-5b38-4e7f-b661-11f355578bff)\" /><path id=\"ad2e7e44-9bfd-4775-8bf4-8ef26a544921\" d=\"M8.18,15.3h0a.23.23,0,0,0,.38-.17v-4a.24.24,0,0,0-.11-.2h0a.22.22,0,0,0-.34.2v4A.28.28,0,0,0,8.18,15.3Z\" fill=\"#ff9300\" opacity=\"0.75\" /><rect id=\"a996fbff-3936-4b24-b407-369336c143ba\" x=\"6.48\" y=\"5.79\" width=\"5.17\" height=\"0.61\" rx=\"0.28\" fill=\"#ff9300\" opacity=\"0.75\" /><rect id=\"bb12d31c-3352-4a18-87dd-a169a4a8721d\" x=\"6.48\" y=\"6.78\" width=\"5.17\" height=\"0.61\" rx=\"0.28\" fill=\"#ff9300\" opacity=\"0.75\" /></g></svg>",
+    "network-security-group": "<svg id=\"b75943ba-1a3f-485d-b45d-3fee00ed7e5e\" xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" viewBox=\"0 0 18 18\"><defs><linearGradient id=\"fe5ce43f-2823-4617-bb54-57df9e778372\" x1=\"9.01\" y1=\"0.75\" x2=\"9.01\" y2=\"17.25\" gradientUnits=\"userSpaceOnUse\"><stop offset=\"0\" stop-color=\"#5ea0ef\" /><stop offset=\"0.18\" stop-color=\"#559cec\" /><stop offset=\"0.47\" stop-color=\"#3c91e5\" /><stop offset=\"0.84\" stop-color=\"#1380da\" /><stop offset=\"1\" stop-color=\"#0078d4\" /></linearGradient></defs><title>Icon-networking-67</title><path d=\"M16.36,8.4c0,4.84-5.85,8.74-7.12,9.53a.46.46,0,0,1-.48,0c-1.27-.79-7.12-4.69-7.12-9.53V2.58a.46.46,0,0,1,.45-.46C6.64,2,5.59,0,9,0s2.36,2,6.91,2.12a.46.46,0,0,1,.45.46Z\" fill=\"#0078d4\" /><path d=\"M15.75,8.45c0,4.44-5.36,8-6.53,8.74a.43.43,0,0,1-.44,0c-1.17-.72-6.53-4.3-6.53-8.74V3.11a.42.42,0,0,1,.41-.42C6.83,2.58,5.87.75,9,.75s2.17,1.83,6.34,1.94a.42.42,0,0,1,.41.42Z\" fill=\"#6bb9f2\" /><path d=\"M9,9V.75c3.13,0,2.17,1.83,6.34,1.94a.43.43,0,0,1,.41.43V8.46a4.89,4.89,0,0,1,0,.54ZM9,9H2.28c.4,4.18,5.38,7.5,6.5,8.19a.39.39,0,0,0,.18.06H9Z\" fill=\"url(#fe5ce43f-2823-4617-bb54-57df9e778372)\" /><path d=\"M2.66,2.69C6.83,2.58,5.87.75,9,.75V9H2.28a4.89,4.89,0,0,1,0-.54V3.12A.43.43,0,0,1,2.66,2.69Z\" fill=\"#50e6ff\" /><path d=\"M15.72,9H9v8.25H9a.39.39,0,0,0,.18-.06C10.34,16.5,15.32,13.18,15.72,9Z\" fill=\"#50e6ff\" /></svg>",
+    "virtual-machine": "<svg id=\"fd454f1c-5506-44b8-874e-8814b8b2f70b\" xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" viewBox=\"0 0 18 18\"><defs><linearGradient id=\"f34d9569-2bd0-4002-8f16-3d01d8106cb5\" x1=\"8.88\" y1=\"12.21\" x2=\"8.88\" y2=\"0.21\" gradientUnits=\"userSpaceOnUse\"><stop offset=\"0\" stop-color=\"#0078d4\" /><stop offset=\"0.82\" stop-color=\"#5ea0ef\" /></linearGradient><linearGradient id=\"bdb45a0b-eb58-4970-a60a-fb2ce314f866\" x1=\"8.88\" y1=\"16.84\" x2=\"8.88\" y2=\"12.21\" gradientUnits=\"userSpaceOnUse\"><stop offset=\"0.15\" stop-color=\"#ccc\" /><stop offset=\"1\" stop-color=\"#707070\" /></linearGradient></defs><title>Icon-compute-21</title><rect x=\"-0.12\" y=\"0.21\" width=\"18\" height=\"12\" rx=\"0.6\" fill=\"url(#f34d9569-2bd0-4002-8f16-3d01d8106cb5)\" /><polygon points=\"11.88 4.46 11.88 7.95 8.88 9.71 8.88 6.21 11.88 4.46\" fill=\"#50e6ff\" /><polygon points=\"11.88 4.46 8.88 6.22 5.88 4.46 8.88 2.71 11.88 4.46\" fill=\"#c3f1ff\" /><polygon points=\"8.88 6.22 8.88 9.71 5.88 7.95 5.88 4.46 8.88 6.22\" fill=\"#9cebff\" /><polygon points=\"5.88 7.95 8.88 6.21 8.88 9.71 5.88 7.95\" fill=\"#c3f1ff\" /><polygon points=\"11.88 7.95 8.88 6.21 8.88 9.71 11.88 7.95\" fill=\"#9cebff\" /><path d=\"M12.49,15.84c-1.78-.28-1.85-1.56-1.85-3.63H7.11c0,2.07-.06,3.35-1.84,3.63a1,1,0,0,0-.89,1h9A1,1,0,0,0,12.49,15.84Z\" fill=\"url(#bdb45a0b-eb58-4970-a60a-fb2ce314f866)\" /></svg>",
+    "resource-graph": "<svg id=\"a5043521-e54b-4e71-96d7-f0f67d7a7413\" xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" viewBox=\"0 0 18 18\"><defs><linearGradient id=\"aaf70b12-8383-43d3-8674-d08878f903d1\" x1=\"2.63\" y1=\"5.99\" x2=\"2.63\" y2=\"1.75\" gradientUnits=\"userSpaceOnUse\"><stop offset=\"0\" stop-color=\"#773adc\" /><stop offset=\"1\" stop-color=\"#b77af4\" /></linearGradient><linearGradient id=\"ac810344-4e2d-4dad-99ba-9567b44e7523\" x1=\"14.76\" y1=\"6.31\" x2=\"14.76\" y2=\"0.85\" gradientUnits=\"userSpaceOnUse\"><stop offset=\"0\" stop-color=\"#773adc\" /><stop offset=\"1\" stop-color=\"#b77af4\" /></linearGradient><linearGradient id=\"b4b36432-ae36-466e-9abd-a30eb14585d3\" x1=\"11.92\" y1=\"17.27\" x2=\"11.92\" y2=\"7.71\" gradientUnits=\"userSpaceOnUse\"><stop offset=\"0\" stop-color=\"#773adc\" /><stop offset=\"1\" stop-color=\"#b77af4\" /></linearGradient></defs><path d=\"M11.56,14.24,1.79,4.35A.77.77,0,0,1,2.34,3H14.76V4.58H4.19l8.47,8.58Z\" fill=\"#b796f9\" /><ellipse cx=\"2.63\" cy=\"3.87\" rx=\"2.13\" ry=\"2.12\" fill=\"url(#aaf70b12-8383-43d3-8674-d08878f903d1)\" /><ellipse cx=\"14.76\" cy=\"3.58\" rx=\"2.74\" ry=\"2.73\" fill=\"url(#ac810344-4e2d-4dad-99ba-9567b44e7523)\" /><ellipse cx=\"11.92\" cy=\"13.69\" rx=\"3.47\" ry=\"3.46\" fill=\"url(#b4b36432-ae36-466e-9abd-a30eb14585d3)\" /></svg>",
   });
   // Neutral line symbols for things that are not an Azure service in the icon set.
   const SYMBOLS = {
-    key: '<circle cx="8" cy="16" r="4"/><path d="M11 13 20 4M16 8l3 3"/>',
     box: '<path d="M12 3 20 7.5v9L12 21 4 16.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/>',
     globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>',
     shield: '<path d="M12 3 20 6v6c0 5-3.5 7.5-8 9-4.500-1.500-8-4-8-9V6zM8.500 12l2.500 2.500 4.500-5"/>',
   };
-  const INK = "#1f2937", MUTED = "#64748b", LINE = "#64748b", INTERNET = "#d9480f", AZURE = "#2f7ed8";
+  const INK = "#1f2937", MUTED = "#64748b", LINE = "#64748b", INTERNET = "#d9480f", AZURE = "#2f7ed8", GRANT = "#7c3aed", SOFT = "#cbd5e1";
   const esc = value => String(value ?? "").replace(/[\x00-\x1F]/g, " ")
     .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
   function textWidth(value, size) {
     let units = 0;
-    for (const ch of String(value)) units += ch.charCodeAt(0) > 0x2000 ? 1 : /[A-Z@%&mwMW]/.test(ch) ? 0.72 : /[\s.,:;|ijl\/()'-]/.test(ch) ? 0.34 : 0.57;
+    for (const ch of String(value)) units += ch.charCodeAt(0) > 0x2000 ? 1 : /[A-Z@%&mwMW]/.test(ch) ? 0.72 : /[\s.,:;|fijlrt\/()'-]/.test(ch) ? 0.36 : 0.57;
     return units * size;
   }
   function label(x, y, value, { size = 11, weight = 400, fill = INK, max = 0, anchor = "start" } = {}) {
@@ -78,52 +83,88 @@
     return `<path d="${d}" fill="none" stroke="${internet ? INTERNET : LINE}" stroke-width="1.7"${internet ? ' stroke-dasharray="6 4"' : ""} marker-end="url(#fdai-arrow-${internet ? "internet" : "private"})"/>`;
   }
 
+  function grant(points, head = true) {
+    const d = points.map(([x, y], i) => `${i ? "L" : "M"}${x} ${y}`).join("");
+    return `<path d="${d}" fill="none" stroke="${GRANT}" stroke-width="1.6" stroke-dasharray="2 3"${head ? ' marker-end="url(#fdai-arrow-grant)"' : ""}/>`;
+  }
+  function card(x, y, w, h, { title, lines, stroke }) {
+    return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="6" fill="#ffffff" stroke="${stroke}" stroke-width="1.4"/>` +
+      label(x + 10, y + 19, title, { size: 12, weight: 700, max: w - 16 }) +
+      lines.map((line, i) => label(x + 10, y + 37 + i * 15, line, { size: 10.5, fill: MUTED, max: w - 16 })).join("");
+  }
+
   const list = value => (Array.isArray(value) ? value : []);
 
+  /** Addresses that the running system calls. Hosts that only the setup needs are drawn apart. */
   function internetTargets(wl, t) {
-    const rules = list(wl.rules);
-    const known = {
-      "runtime-entra-oidc": ["Microsoft Entra ID", "key"],
-      "runtime-arm-monitor": ["ARM · Azure Monitor", "monitor"],
-      "aca-platform-mcr": [t("Microsoft 이미지 (MCR)", "Microsoft images (MCR)"), "container-registry"],
-      "aks-node-os-images": [t("AKS 노드 이미지 · 업데이트", "AKS node images and updates"), "container-registry"],
-      "aks-node-control-plane-tunnel": [t("AKS 관리 플레인", "AKS control plane"), "kubernetes-services"],
-      "optional-ai-provider": ["Azure OpenAI", "azure-openai"],
-      "runtime-app-insights-ingestion": ["Application Insights", "monitor"],
-      "optional-lifecycle-agent-hub": ["Lifecycle Hub", "box"],
+    const rules = list(wl.rules).filter(r => r.direction === "outbound");
+    const clean = host => String(host || "").replace(/<[^>]+>/g, "*").replace(/^https?:\/\//, "").replace(/ \(.*\)$/, "");
+    const hosts = id => list(rules.find(r => r.id === id)?.fqdns).map(clean).filter(Boolean);
+    const items = [];
+    const push = (title, iconName, lines, optional = false) => {
+      const shown = lines.filter(Boolean).slice(0, 2);
+      if (shown.length) items.push({ title, iconName, optional, lines: optional ? [`${shown[0]} (${t("선택", "optional")})`] : shown });
     };
-    const host = rule => String(list(rule.fqdns)[0] || "").replace(/<[^>]+>/g, "*").replace(/^https?:\/\//, "").replace(/ \(.*\)$/, "");
-    const items = rules
-      .filter(r => r.direction === "outbound" && known[r.id])
-      .map(r => ({ title: known[r.id][0], iconName: known[r.id][1], host: host(r), optional: r.lifecycle === "optional" }));
-    const release = rules.find(r => r.id === "deploy-host-release-hub");
-    if (release && rules.some(r => r.id === "spoke-egress-channels")) {
-      items.push({ title: "Release Hub", iconName: "box", host: host(release), optional: false });
+    const entra = [...hosts("runtime-entra-oidc"), ...hosts("hub-entra-auth")];
+    push("Microsoft Entra ID", "entra-id", entra);
+    const [arm, ...monitor] = hosts("runtime-arm-monitor");
+    push("Azure Resource Manager", "resource-groups", arm ? [arm, t("관측 · 비용 · 보안 조회", "Inventory, cost, security")] : []);
+    push("Azure Monitor", "monitor", [monitor[0], hosts("runtime-app-insights-ingestion")[0] || monitor[1]]);
+    push(t("Microsoft 이미지 (MCR)", "Microsoft images (MCR)"), "container-registry", hosts("aca-platform-mcr"));
+    push(t("AKS 노드 이미지 · 업데이트", "AKS node images, updates"), "container-registry", hosts("aks-node-os-images"));
+    push(t("AKS 관리 플레인", "AKS control plane"), "kubernetes-services", hosts("aks-node-control-plane-tunnel").slice(0, 1));
+    push("Release Hub", "box", hosts("hub-release-hub").flatMap(host => [host, t("서명된 릴리스 조회", "Signed release catalog")]));
+    push("Azure OpenAI", "azure-openai", hosts("optional-ai-provider"), true);
+    return { items, release: hosts("deploy-host-release-hub")[0] || "" };
+  }
+
+  const EDITIONS = {
+    "lite-observe-alert": ["Lite", "Lite"], "standard-sre": ["표준 SRE", "Standard SRE"], "full-enterprise": ["풀 엔터프라이즈", "Full Enterprise"],
+    "role-sre-agent": ["SRE 에이전트", "SRE Agent"], "role-change-management": ["변경 관리", "Change Management"],
+    "role-security-watch": ["보안 감시", "Security Watch"], "role-finops-cost": ["FinOps · 비용", "FinOps & Cost"],
+  };
+  /** The scope that receives the read roles. It bounds what FDAI can read, not what it observes. */
+  function readScopeText(read, t) {
+    const names = list(read.observe_resource_groups);
+    if (read.observe_scope === "subscription") return t("설치 구독만", "Installation subscription only");
+    if (read.observe_scope === "rg") {
+      return names.length ? `${t(`그룹 ${names.length}개`, `${names.length} RG${names.length > 1 ? "s" : ""}`)}: ${names.join(", ")}` : t("FDAI 리소스 그룹만", "FDAI resource group only");
     }
-    return items.sort((a, b) => Number(a.optional) - Number(b.optional));
+    return read.observe_management_group
+      ? `${t("관리 그룹", "MG")} ${read.observe_management_group}` : t("기본값: 루트 관리 그룹", "Default: root management group");
   }
 
   function networkDiagramSvg(wl, { isKo = false, plain = String, nextHop = null } = {}) {
     if (!wl || !Array.isArray(wl.rules)) return "";
     const t = (ko, en) => (isKo ? ko : en);
+    const aks = wl.runtime_platform === "aks";
+    const hubOnly = wl.install_target === "lifecycle-hub";
     // The AKS workloads have fixed names, so the server plans no names for them.
     const names = {
-      ...(wl.runtime_platform === "aks"
-        ? { ca_console: "fdai-console-v1", ca_operator: "fdai-operator-service", ca_core: "fdai-core-control-plane", ca_postgres: "fdai-postgres" } : {}),
+      ...(aks ? { ca_console: "fdai-console-v1", ca_operator: "fdai-operator-service", ca_core: "fdai-core-control-plane", ca_postgres: "fdai-postgres" } : {}),
       ...wl.resource_names,
     };
     const plan = wl.subnet_plan || {};
     const egress = wl.egress || {};
     const internal = wl.console_ingress === "internal";
-    const aks = wl.runtime_platform === "aks";
-    const hubOnly = wl.install_target === "lifecycle-hub";
+    const lite = (wl.edition || "lite-observe-alert") === "lite-observe-alert";
     const subnet = key => list(plan.subnets).find(s => s.key === key);
     const appSubnet = subnet(aks ? "subnet_aks" : "subnet_aca");
     const peSubnet = subnet("subnet_pe");
     const endpoints = list(wl.private_endpoints);
+    const privateApi = endpoints.some(pe => pe.key === "aks_private_api");
     const ingressIp = list(endpoints.find(pe => pe.key === "aca_private_ingress")?.assigned_ips).join(", ");
     const out = [];
     const add = (...parts) => out.push(...parts);
+
+    // ---- Positions. The tenant row is on top, then the resource group with its identities.
+    const rgX = 176, envX = 224, envW = 268, rowH = 58, pitch = 76;
+    const peX = 536, peW = 206, svcX = 782, svcW = 272, svcPitch = 88, svcH = 68;
+    const rgRight = svcX + svcW + 16;
+    const topY = 12, tenantH = 154, rgY = topY + tenantH + 14, idY = rgY + 44;
+    const vnetY = hubOnly ? idY : idY + 108;
+    const subnetY = vnetY + 44, envY = subnetY + 46;
+    const boxX = envX + 14, boxW = envW - 28, mid = boxX + boxW / 2;
 
     // ---- Workload column: load balancer, then the apps from top to bottom.
     const kind = aks ? "deploy" : "container-apps";
@@ -139,70 +180,117 @@
     if (!hubOnly && wl.database_placement !== "postgres-flex") {
       apps.push({ title: "PostgreSQL 16", lines: [names.ca_postgres, `${inside} · 5432 · pgvector`], iconName: "postgresql" });
     }
-    const hasVnet = plan.vnet_enabled === true;
-    const rgX = 176, envX = 224, envW = 268, envY = 184, rowH = 58, pitch = 80;
-    const firstRow = envY + 50;
-    const rowY = i => firstRow + i * pitch;
+    const rowY = i => envY + 48 + i * pitch;
     const envBottom = rowY(apps.length) + rowH + 16;
-    const boxX = envX + 14, boxW = envW - 28, mid = boxX + boxW / 2;
 
     // ---- Services column: Private Endpoints on the left, the resource they open on the right.
-    const pes = endpoints.filter(pe => pe.kind === "private-endpoint");
+    const pes = endpoints.filter(pe => (pe.kind || "private-endpoint") === "private-endpoint");
+    const open = t("공용 엔드포인트", "Public endpoint");
     const resourceFor = {
-      pe_file: { iconName: "storage-account", title: "Azure Files", note: t("PostgreSQL 데이터", "PostgreSQL data") },
+      pe_file: { iconName: "storage-account", title: "Azure Files", note: hubOnly ? t("Hub 상태", "Hub state") : t("PostgreSQL 데이터", "PostgreSQL data") },
       pe_acr: { iconName: "container-registry", title: "Container Registry", note: "Premium" },
+      pe_key_vault: { iconName: "key-vault", title: "Key Vault", note: t("비밀값 보관", "App secrets") },
       pe_postgres: { iconName: "postgresql", title: "PostgreSQL Flexible Server", note: "pgvector" },
-      aks_private_api: { iconName: "kubernetes-services", title: t("AKS API 서버", "AKS API server"), note: t("비공개 클러스터", "Private cluster") },
     };
-    const services = pes.map(pe => {
-      const known = resourceFor[pe.key] || { iconName: "globe", title: isKo ? pe.target_type_ko || pe.target_type : pe.target_type, note: "" };
-      return { ...known, name: pe.target_resource, pe, closed: pe.public_access_disabled };
-    });
-    if (!hubOnly && !services.some(s => s.pe.key === "pe_acr") && names.acr) {
-      services.push({ iconName: "container-registry", title: "Container Registry", name: names.acr, note: t("공용 엔드포인트", "Public endpoint") });
-    }
-    if (!hubOnly && wl.database_placement === "postgres-flex" && !services.some(s => s.pe?.key === "pe_postgres")) {
-      services.push({ iconName: "postgresql", title: "PostgreSQL Flexible Server", name: names.postgres, note: t("공용 엔드포인트", "Public endpoint") });
-    }
+    const services = pes.map(pe => ({
+      ...(resourceFor[pe.key] || { iconName: "globe", title: isKo ? pe.target_type_ko || pe.target_type : pe.target_type, note: "" }),
+      name: pe.target_resource, pe,
+    }));
+    const addPublic = (key, name, note) => {
+      if (!hubOnly && name && !services.some(s => s.pe?.key === key)) services.push({ ...resourceFor[key], name, note });
+    };
+    addPublic("pe_acr", names.acr, open);
+    addPublic("pe_key_vault", names.key_vault, t("공용 엔드포인트 · RBAC", "Public endpoint, RBAC"));
+    if (wl.database_placement === "postgres-flex") addPublic("pe_postgres", names.postgres, open);
     const zones = [...new Set(endpoints.map(pe => String(pe.dns_zone || "").replace(/<[^>]+>/g, "*")).filter(Boolean))];
+    const hubName = String(egress.hub_vnet_id || "").split("/").pop();
+    const hubLinked = !hubOnly && hubName && zones.length && (aks ? privateApi : internal) && wl.private_dns_mode !== "existing";
     const extras = [];
-    if (zones.length) extras.push({ iconName: "dns-zones", title: t("Private DNS 영역", "Private DNS zones"), lines: zones.slice(0, 4) });
-    if (names.log_analytics) extras.push({ iconName: "monitor", title: names.app_insights ? "Log Analytics · App Insights" : "Log Analytics", lines: [names.log_analytics, names.app_insights, t("아웃바운드 경로로 수집", "Collected over the outbound path")] });
-    const peX = 536, peW = 206, svcX = 782, svcW = 258;
-    const svcPitch = 92, svcH = 68, svcTop = envY + 6;
+    if (zones.length) extras.push({ iconName: "dns-zones", title: t("Private DNS 영역", "Private DNS zones"), lines: [...zones, hubLinked ? t(`${aks ? "AKS" : "콘솔"} 영역은 허브 VNet에도 연결`, `${aks ? "AKS" : "Console"} zone also links to the hub`) : ""] });
+    if (names.log_analytics) extras.push({ iconName: "monitor", title: "Log Analytics · App Insights", lines: [names.log_analytics, names.app_insights, t("아웃바운드 경로로 수집", "Collected over the outbound path")] });
+    const svcTop = subnetY + 50;
     let cursor = svcTop + services.length * svcPitch;
     const extraRows = extras.map(item => {
-      const h = Math.max(svcH, 36 + item.lines.filter(Boolean).length * 14 + 8);
+      const h = Math.max(svcH, 36 + item.lines.filter(Boolean).length * 14);
       const row = { ...item, y: cursor, h };
-      cursor += h + 22;
+      cursor += h + 16;
       return row;
     });
-    const laneTop = Math.max(envBottom, cursor) + 14;
-    const laneH = 58, laneY = laneTop + laneH / 2;
-    const bottom = laneTop + laneH + 18;
+    const laneH = 58, laneTop = Math.max(envBottom + 24, cursor), laneY = laneTop + laneH / 2;
+    const vnetBottom = laneTop + laneH + 32, rgBottom = vnetBottom + 14;
+    const setupY = rgBottom + 14, setupH = 56, bottom = setupY + setupH + 12;
 
-    // ---- Frames, from the outside in.
-    const vnetRight = pes.length ? peX + peW + 14 : envX + envW + 30;
-    const rgRight = svcX + svcW + 16;
-    const hubName = String(egress.hub_vnet_id || "").split("/").pop();
-    add(frame(rgX, 52, rgRight - rgX, bottom + 32 - 52, {
+    // ---- Tenant: sign-in, and the three scopes that are easy to confuse.
+    const cardY = topY + 54, cardH = 84;
+    add(frame(rgX, topY, 254, tenantH, { title: t("Microsoft Entra 테넌트", "Microsoft Entra tenant"), iconName: "entra-id", stroke: GRANT, dash: "8 4", fill: "#fbfaff" }));
+    add(node(rgX + 12, cardY, 230, cardH, {
+      title: t("Entra ID 앱 등록", "Entra ID app"), iconName: "entra-id",
+      lines: hubOnly ? [t("운영자 로그인 (OIDC)", "Operator sign-in (OIDC)")] : [t("콘솔 로그인 (OIDC)", "Console sign-in (OIDC)"), t("사람의 권한은 앱 역할로 구분", "App roles set user access")],
+    }));
+    if (!hubOnly) {
+      const read = wl.read_access || {};
+      const scopeX = rgX + 266;
+      add(frame(scopeX, topY, rgRight - scopeX, tenantH, {
+        title: t("관측할 Azure 구독", "Azure subscriptions to observe"), sub: t("리소스 그룹 · 구독 · 관리 그룹 (Azure RBAC)", "Resource groups, subscriptions, management groups (Azure RBAC)"),
+        iconName: "resource-graph", stroke: GRANT, dash: "8 4", fill: "#fbfaff",
+      }));
+      add(card(scopeX + 12, cardY, 192, cardH, {
+        title: t("① 읽기 권한 (설치 때)", "① Read access (setup)"), stroke: GRANT,
+        lines: [t("읽을 수 있는 최대 범위", "The most FDAI can read"), readScopeText(read, t), t("읽기 역할만 부여", "Read roles only")],
+      }));
+      add(card(scopeX + 220, cardY, 190, cardH, {
+        title: t("② 관제 범위 (콘솔 설정)", "② Monitoring scope"), stroke: AZURE,
+        lines: [t("①에서 실제로 관측할 대상", "What FDAI observes within ①"), t("처음에는 읽을 수 있는 전체", "Starts with all it can read"), t("바꿔도 Azure 권한은 그대로", "Never changes Azure roles")],
+      }));
+      add(card(scopeX + 426, cardY, 190, cardH, lite ? {
+        title: t("③ 조치 범위: 없음", "③ Action scope: none"), stroke: MUTED,
+        lines: [t("변경 역할을 부여하지 않음", "No change role granted"), t("Lite는 관측과 알림만", "Lite observes and alerts"), t("①·②가 넓어도 그대로", "Even if ① and ② are wide")],
+      } : {
+        title: t("③ 조치 범위: 별도", "③ Action scope: separate"), stroke: MUTED,
+        lines: [t("설치 때 부여하지 않음", "Not granted by setup"), t("변경 역할은 따로 승인", "Change roles need approval"), t("①·②가 넓어도 그대로", "Even if ① and ② are wide")],
+      }));
+      add(arrow([[scopeX + 204, cardY + cardH / 2], [scopeX + 217, cardY + cardH / 2]]));
+    }
+
+    // ---- Resource group and identities.
+    add(frame(rgX, rgY, rgRight - rgX, rgBottom - rgY, {
       title: `${t("리소스 그룹", "Resource group")} ${wl.resource_group || ""}`, sub: wl.region || "", iconName: "resource-groups", stroke: AZURE, dash: "8 4",
     }));
-    if (hasVnet) {
-      add(frame(rgX + 14, 94, vnetRight - rgX - 14, bottom + 16 - 94, {
+    if (!hubOnly) {
+      add(`<rect x="${rgX + 14}" y="${idY}" width="${rgRight - rgX - 28}" height="94" rx="6" fill="#f8f5ff" stroke="#ddd6fe"/>`);
+      add(label(rgX + 26, idY + 17, t("Managed Identity · 비밀번호 없이 쓰는 앱별 최소 권한", "Managed identities: least privilege per app, no passwords"), { size: 11.5, weight: 700 }));
+      const secrets = t("Key Vault 비밀 읽기", "Key Vault: own secrets");
+      const idX = i => rgX + 24 + i * 210;
+      [
+        [t("콘솔 웹", "Console web"), t("이미지 pull · 로그 읽기", "Image pull, log read"), secrets],
+        [t("오퍼레이터 API", "Operator API"), t("이미지 pull", "Image pull"), secrets],
+        [t("코어 컨트롤 플레인", "Core control plane"), t("이미지 pull · ① 읽기 역할", "Image pull, ① roles"), secrets],
+        [t("조회용 ID (최대 20개)", "Reader pool (max. 20)"), "id-fdai-arg-reader-00 ~", t("① Reader만 · 조회 분산용", "① Reader only")],
+      ].forEach(([title, ...lines], i) => add(node(idX(i), idY + 26, 202, 60, { title, lines, iconName: "managed-identity" })));
+      const coreX = idX(2) + 101, poolX = idX(3) + 101, grantX = rgX + 372, grantY = rgY + 26;
+      add(grant([[coreX, idY + 26], [coreX, grantY], [grantX, grantY], [grantX, cardY + cardH + 3]]), grant([[poolX, idY + 26], [poolX, grantY], [coreX, grantY]], false));
+      add(label((coreX + poolX) / 2, grantY - 7, t("읽기 역할 부여 (변경 권한 없음)", "Read roles only, no change role"), { size: 10.5, fill: GRANT, anchor: "middle", weight: 700 }));
+    }
+
+    // ---- Network frames.
+    const nsg = (right, y) => icon("network-security-group", right - 48, y + 25, 14) + label(right - 31, y + 36, "NSG", { size: 10, fill: MUTED });
+    if (plan.vnet_enabled === true) {
+      const vnetRight = pes.length ? peX + peW + 14 : envX + envW + 30;
+      add(frame(rgX + 14, vnetY, vnetRight - rgX - 14, vnetBottom - vnetY, {
         title: `VNet ${plan.vnet_name || ""}`, sub: [plain(plan.vnet_cidr || ""), hubName ? `${t("피어링", "Peering")}: ${hubName}` : ""].filter(Boolean).join(" · "),
         iconName: "virtual-network", stroke: AZURE, dash: "4 3",
       }));
     }
     if (appSubnet) {
-      add(frame(envX - 12, 138, envW + 24, bottom - 138, { title: appSubnet.name, sub: plain(appSubnet.cidr), iconName: "subnet" }));
+      add(frame(envX - 12, subnetY, envW + 24, vnetBottom - 16 - subnetY, { title: appSubnet.name, sub: plain(appSubnet.cidr), iconName: "subnet" }), nsg(envX + envW + 12, subnetY));
     }
     if (pes.length && peSubnet) {
-      add(frame(peX - 10, 138, peW + 20, svcTop + services.filter(s => s.pe).length * svcPitch - 6 - 138, { title: peSubnet.name, sub: plain(peSubnet.cidr), iconName: "subnet" }));
+      add(frame(peX - 10, subnetY, peW + 20, 48 + services.filter(s => s.pe).length * svcPitch - 8, { title: peSubnet.name, sub: plain(peSubnet.cidr), iconName: "subnet" }), nsg(peX + peW + 10, subnetY));
     }
     add(frame(envX, envY, envW, envBottom - envY, {
       title: aks ? "Azure Kubernetes Service" : t("Azure Container Apps 환경", "Azure Container Apps environment"),
-      sub: aks ? names.aks_cluster : names.aca_env, iconName: aks ? "kubernetes-services" : "container-apps", stroke: "#cbd5e1", fill: "#eef4fb",
+      sub: aks ? [privateApi ? t("비공개 API", "Private API") : t("공용 API", "Public API"), names.aks_cluster].filter(Boolean).join(" · ") : names.aca_env,
+      iconName: aks ? "kubernetes-services" : "container-apps", stroke: SOFT, fill: "#eef4fb",
     }));
 
     // ---- Operator and ingress.
@@ -212,8 +300,10 @@
     const cidrs = String(wl.console_allowed_cidrs || "");
     const clientNote = internal
       ? [t("VPN · Bastion", "VPN or Bastion"), t("또는 피어링된 VNet", "or a peered VNet")]
-      : [t("공용 인터넷", "Public internet"), cidrs ? `${t("허용", "Allowed")} ${cidrs}` : t("Entra ID 로그인", "Entra ID sign-in")];
+      : [t("공용 인터넷", "Public internet"), cidrs ? `${t("허용", "Allowed")} ${cidrs}` : ""].filter(Boolean);
     clientNote.forEach((line, i) => add(label(80, lbY + 54 + i * 14, line, { size: 10.5, fill: MUTED, anchor: "middle", max: 140 })));
+    add(arrow([[80, lbY - 25], [80, cardY + cardH / 2], [rgX + 9, cardY + cardH / 2]], true));
+    add(label(88, cardY + cardH / 2 - 8, t("Entra 로그인", "Entra sign-in"), { size: 10.5, fill: INTERNET }));
     add(arrow([[104, lbY], [boxX - 3, lbY]], !internal));
     add(label(138, lbY - 7, "HTTPS 443", { size: 10, fill: internal ? MUTED : INTERNET, anchor: "middle" }));
     add(node(boxX, rowY(0), boxW, rowH, {
@@ -229,14 +319,15 @@
     services.forEach((service, i) => {
       const y = svcTop + i * svcPitch, cy = y + svcH / 2;
       if (service.pe) {
-        const ips = list(service.pe.assigned_ips).join(", ") || t(`사설 IP ${service.pe.ip_count || 1}개`, `${service.pe.ip_count || 1} private IP`);
+        const count = service.pe.ip_count || 1;
+        const ips = list(service.pe.assigned_ips).join(", ") || t(`사설 IP ${count}개`, `${count} private IP${count > 1 ? "s" : ""}`);
         add(arrow([[envX + envW, cy], [peX - 3, cy]]));
-        add(node(peX, y, peW, svcH, { title: "Private Endpoint", lines: [service.pe.pe_name, `${String(service.pe.ports || "").replace(/ *(->|\().*/, "")} · ${ips}`], iconName: "private-endpoint" }));
+        add(node(peX, y, peW, svcH, { title: "Private Endpoint", lines: [service.pe.pe_name, [String(service.pe.ports || "").replace(/ *(->|\().*/, ""), ips].filter(Boolean).join(" · ")], iconName: "private-endpoint" }));
         add(arrow([[peX + peW, cy], [svcX - 3, cy]]));
       } else {
         add(arrow([[envX + envW, cy], [svcX - 3, cy]], true));
       }
-      const access = service.pe && service.closed ? t("공용 접근 차단", "Public access off") : "";
+      const access = service.pe?.public_access_disabled ? t("공용 접근 차단", "Public access off") : "";
       add(node(svcX, y, svcW, svcH, { title: service.title, lines: [service.name, [service.note, access].filter(Boolean).join(" · ")], iconName: service.iconName }));
     });
     extraRows.forEach(item => add(node(svcX, item.y, svcW, item.h, item)));
@@ -255,7 +346,7 @@
       const hubW = 232, hubNodeX = farX + 14, hubNodeW = hubW - 28;
       const firewall = nextHop?.kind === "firewall";
       const vnetId = String(egress.hub_vnet_id || "").split("/");
-      add(frame(farX, 52, hubW, bottom + 32 - 52, {
+      add(frame(farX, topY, hubW, rgBottom - topY, {
         title: hubName ? `${t("허브", "Hub")} ${hubName}` : t("허브 VNet (선택 필요)", "Hub VNet (not selected yet)"),
         sub: vnetId[2] ? `${t("구독", "Subscription")} ${vnetId[2].slice(0, 8)}…` : "", iconName: "virtual-network", stroke: MUTED, dash: "6 4", fill: "#fafafa",
       }));
@@ -268,12 +359,12 @@
       add(label(svcX + svcW / 2, laneY - 8, t("VNet 피어링 · 공인 IP 없음", "VNet peering, no public IP"), { size: 10.5, fill: MUTED, anchor: "middle" }));
       internetX = farX + hubW + 48;
       if (firewall) {
-        exit = [farX + hubW - 14, laneY];
+        exit = [hubNodeX + hubNodeW, laneY];
       } else {
         const fwY = laneTop - 118;
         add(arrow([[hubNodeX + hubNodeW / 2, laneTop], [hubNodeX + hubNodeW / 2, fwY + laneH + 3]]));
-        add(node(hubNodeX, fwY, hubNodeW, laneH, { title: t("방화벽 · NVA", "Firewall or NVA"), lines: [t("허브 관리자가 운영", "Run by the hub administrator")], iconName: "shield", optional: true }));
-        exit = [farX + hubW - 14, fwY + laneH / 2];
+        add(node(hubNodeX, fwY, hubNodeW, laneH, { title: t("방화벽 · NVA", "Firewall or NVA"), lines: [t("허브 관리자가 운영", "Run by the hub team")], iconName: "shield", optional: true }));
+        exit = [hubNodeX + hubNodeW, fwY + laneH / 2];
       }
     } else {
       exit = [boxX + boxW, laneY];
@@ -285,31 +376,45 @@
     }
     add(arrow([exit, [internetX - 3, exit[1]]], true));
 
-    // ---- Internet.
-    const targets = internetTargets(wl, t);
-    const netW = 250, itemPitch = Math.min(84, (bottom + 32 - 106) / Math.max(targets.length, 1));
-    add(frame(internetX, 52, netW, bottom + 32 - 52, {
+    // ---- Internet. The bottom row is needed only while the deployment host installs or upgrades.
+    const { items, release } = internetTargets(wl, t);
+    const netW = 268, listTop = topY + 54, itemPitch = Math.min(88, (setupY - 32 - listTop) / Math.max(items.length, 1));
+    add(frame(internetX, topY, netW, bottom - topY, {
       title: t("공용 인터넷", "Public internet"), sub: udr ? t("허브 방화벽에서 허용할 주소", "Allow these in the hub firewall") : t("나가는 HTTPS 443", "Outbound HTTPS 443"),
       iconName: "globe", stroke: INTERNET, dash: "6 4",
     }));
-    targets.forEach((item, i) => {
-      add(node(internetX + 12, 100 + i * itemPitch, netW - 24, Math.min(56, itemPitch - 6), {
-        title: item.title, lines: [item.host + (item.optional ? ` (${t("선택", "optional")})` : "")], iconName: item.iconName, optional: item.optional, stroke: "#cbd5e1",
-      }));
-    });
+    items.forEach((item, i) => add(node(internetX + 12, listTop + i * itemPitch, netW - 24, Math.min(64, itemPitch - 8), { ...item, stroke: SOFT })));
+    if (release) {
+      const setupMid = setupY + setupH / 2;
+      add(`<path d="M${internetX + 12} ${setupY - 26}H${internetX + netW - 12}" stroke="${SOFT}"/>`);
+      add(label(internetX + 14, setupY - 9, t("설치 · 업그레이드 때만 (배포 호스트)", "Setup and upgrades only (deploy host)"), { size: 10.5, fill: MUTED, max: netW - 28 }));
+      add(node(internetX + 12, setupY, netW - 24, setupH, { title: "Release Hub", lines: [release, t("서명된 릴리스", "Signed releases")], iconName: "box", stroke: SOFT }));
+      add(icon("virtual-machine", 62, setupMid - 20, 36));
+      add(label(80, setupMid + 34, t("배포 호스트", "Deployment host"), { size: 12, weight: 700, anchor: "middle" }));
+      add(label(80, setupMid + 49, t("fdai-hub 실행 VM", "Runs fdai-hub"), { size: 10.5, fill: MUTED, anchor: "middle" }));
+      add(arrow([[104, setupMid], [internetX + 9, setupMid]], true));
+      add(label((rgX + rgRight) / 2, setupMid - 8, t("설치 · 업그레이드 때만: 서명된 릴리스 확인", "Setup and upgrades only: verify signed releases"), { size: 10.5, fill: INTERNET, anchor: "middle" }));
+    }
 
     // ---- Heading and legend.
-    const width = internetX + netW + 16, legendY = bottom + 62, height = legendY + 18;
-    const heading = `${aks ? "AKS" : "ACA"} · ${wl.network_access_mode || "public"} · ${wl.region || ""}`;
-    add(label(16, 30, t("FDAI 배포 아키텍처", "FDAI deployment architecture"), { size: 16, weight: 700 }));
-    add(label(width - 16, 30, `${heading} · ${wl.stage === "post-deploy" ? t("배포 결과", "Deployed") : t("배포 전 계획", "Plan")}`, { size: 11, fill: MUTED, anchor: "end" }));
-    add(arrow([[rgX, legendY], [rgX + 44, legendY]]), label(rgX + 54, legendY + 4, t("사설 경로", "Private path"), { fill: MUTED }));
-    add(arrow([[rgX + 160, legendY], [rgX + 204, legendY]], true), label(rgX + 214, legendY + 4, t("공용 인터넷 경로", "Public internet path"), { fill: MUTED }));
-    add(`<rect x="${rgX + 350}" y="${legendY - 8}" width="26" height="15" rx="3" fill="#fff" stroke="${LINE}" stroke-dasharray="4 3"/>`, label(rgX + 384, legendY + 4, t("선택 항목 또는 허브에서 관리", "Optional, or managed in the hub"), { fill: MUTED }));
+    const width = internetX + netW + 16, headY = -10, originY = -40, legendY = bottom + 40, height = legendY + 20 - originY;
+    const edition = hubOnly ? "Lifecycle Hub" : (EDITIONS[wl.edition || "lite-observe-alert"] || [wl.edition, wl.edition])[isKo ? 0 : 1];
+    const heading = [edition, aks ? "AKS" : "ACA", wl.network_access_mode || "public", wl.region, wl.stage === "post-deploy" ? t("배포 결과", "Deployed") : t("배포 전 계획", "Plan")];
+    add(label(16, headY, t("FDAI 배포 아키텍처", "FDAI deployment architecture"), { size: 16, weight: 700 }));
+    add(label(width - 16, headY, heading.filter(Boolean).join(" · "), { size: 12, weight: 700, fill: "#334155", anchor: "end" }));
+    let legendX = rgX;
+    const legend = (sample, value) => {
+      add(sample(legendX), label(legendX + 54, legendY + 4, value, { fill: MUTED }));
+      legendX += 54 + textWidth(value, 11) + 28;
+    };
+    legend(x => arrow([[x, legendY], [x + 44, legendY]]), t("사설 경로", "Private path"));
+    legend(x => arrow([[x, legendY], [x + 44, legendY]], true), t("공용 인터넷 경로", "Public internet path"));
+    if (!hubOnly) legend(x => grant([[x, legendY], [x + 44, legendY]]), t("읽기 역할 부여", "Read roles granted"));
+    legend(x => `<rect x="${x + 14}" y="${legendY - 8}" width="26" height="15" rx="3" fill="#fff" stroke="${LINE}" stroke-dasharray="4 3"/>`, t("선택 항목 또는 허브에서 관리", "Optional, or managed in the hub"));
     const marker = (id, color) => `<marker id="fdai-arrow-${id}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="${color}"/></marker>`;
     const title = t("왼쪽 운영자에서 오른쪽 공용 인터넷까지의 배포 아키텍처", "Deployment architecture from the operator on the left to the internet on the right");
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${esc(title)}" font-family="'Malgun Gothic','Apple SD Gothic Neo','Noto Sans KR','Segoe UI',sans-serif">` +
-      `<defs>${marker("private", LINE)}${marker("internet", INTERNET)}</defs><rect width="${width}" height="${height}" fill="#ffffff"/>${out.join("")}</svg>`;
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 ${originY} ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${esc(title)}" font-family="'Malgun Gothic','Apple SD Gothic Neo','Noto Sans KR','Segoe UI',sans-serif">` +
+      `<defs>${marker("private", LINE)}${marker("internet", INTERNET)}${marker("grant", GRANT)}</defs><rect y="${originY}" width="${width}" height="${height}" fill="#ffffff"/>${out.join("")}</svg>`;
   }
 
   globalThis.__fdaiNetworkDiagram = Object.freeze({ networkDiagramSvg, icons: ICONS });

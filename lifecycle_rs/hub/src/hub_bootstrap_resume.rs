@@ -26,6 +26,9 @@ pub(super) struct RetainedExecutionPlan {
     /// Absent in checkpoints saved before egress profiles existed; such plans keep their network.
     #[serde(default)]
     pub egress: EgressProfile,
+    /// Absent in checkpoints saved before the read scope was selectable; the default is unchanged.
+    #[serde(default)]
+    pub observe: ObserveProfile,
     pub console_entra_app_id: Option<String>,
     pub console_owner_id: Option<String>,
     pub naming: NamingConvention,
@@ -71,6 +74,7 @@ impl Default for RetainedExecutionPlan {
             private_dns_resource_group: None,
             console_allowed_cidrs: None,
             egress: EgressProfile::default(),
+            observe: ObserveProfile::default(),
             console_entra_app_id: None,
             console_owner_id: None,
             naming: NamingConvention::default(),
@@ -368,6 +372,25 @@ pub(super) fn handle_resume_action(
                     json_resp(
                         StatusCode::UNPROCESSABLE_ENTITY,
                         &json!({"error": "egress_immutable_on_resume"}),
+                    ),
+                    CheckpointIoOp::None,
+                );
+            }
+            Ok(_) => {}
+            Err(code) => {
+                return (
+                    json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code})),
+                    CheckpointIoOp::None,
+                );
+            }
+        }
+        match ObserveProfile::from_payload(payload) {
+            // The operator approved the read scope. Another scope needs another review.
+            Ok(Some(requested)) if requested != plan.observe => {
+                return (
+                    json_resp(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        &json!({"error": "observe_scope_immutable_on_resume"}),
                     ),
                     CheckpointIoOp::None,
                 );
@@ -941,6 +964,7 @@ pub(super) fn plan_from_review(
         private_dns_resource_group: net.private_dns_resource_group,
         console_allowed_cidrs: net.console_allowed_cidrs,
         egress: net.egress,
+        observe: ObserveProfile::from_review_target(review.get("target"), &guard.observe),
         console_entra_app_id: rev_str("console_entra_app_id").or_else(|| guard.console_entra_app_id.clone()),
         console_owner_id: rev_str("console_owner_id").or_else(|| guard.console_owner_id.clone()),
         naming: review
@@ -1024,6 +1048,7 @@ pub(super) fn exec_spec_for_plan(
             private_dns_resource_group: plan.private_dns_resource_group.as_deref(),
             console_allowed_cidrs: plan.console_allowed_cidrs.as_deref(),
             egress: Some(&plan.egress),
+            observe: Some(&plan.observe),
             console_entra_app_id: plan.console_entra_app_id.as_deref(),
             console_owner_id: plan.console_owner_id.as_deref(),
             naming: Some(&plan.naming),

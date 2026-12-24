@@ -679,6 +679,7 @@ pub struct BootstrapExecTarget<'a> {
     pub private_dns_resource_group: Option<&'a str>,
     pub console_allowed_cidrs: Option<&'a str>,
     pub egress: Option<&'a crate::hub_bootstrap_egress::EgressProfile>,
+    pub observe: Option<&'a crate::hub_bootstrap_observe::ObserveProfile>,
     pub console_entra_app_id: Option<&'a str>,
     pub console_owner_id: Option<&'a str>,
     pub naming: Option<&'a crate::hub_bootstrap_naming::NamingConvention>,
@@ -706,7 +707,7 @@ pub fn prepare_exec_spec_with_options(
         subscription_id: None, resource_group: None, resource_tags: None,
         vnet_name: None, vnet_cidr: None, network_access_mode: None,
         private_dns_mode: None, private_dns_resource_group: None,
-        console_allowed_cidrs: None, egress: None, console_entra_app_id: None, console_owner_id: None,
+        console_allowed_cidrs: None, egress: None, observe: None, console_entra_app_id: None, console_owner_id: None,
         naming: None, planned_resources: None,
         release_hub_url: None, release_version: None, release_channel: None,
         edition, default_lang, stencil_profile_path, live_apply_requested,
@@ -811,6 +812,9 @@ pub fn prepare_exec_spec_with_target(
                 }
             }
         }
+    }
+    if let Some(observe) = target.observe {
+        argv.extend(observe.cli_args()?);
     }
     if let Some(raw_app_id) = target.console_entra_app_id.map(str::trim).filter(|s| !s.is_empty()) {
         let valid_app_id = crate::hub_bootstrap_validation::validate_optional_uuid(raw_app_id, "invalid_console_entra_app_id")?;

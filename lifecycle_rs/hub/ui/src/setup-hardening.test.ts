@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { runInNewContext } from "node:vm";
@@ -39,6 +40,8 @@ interface SetupHelpers {
   orphanDeploymentState(status: unknown): { stillRunning: boolean; locked: boolean; canKill: boolean };
   bindExecutionView(bind: unknown, lang: string): { status: string; phase: string; label: string; meta: string; errorCode: string } | null;
   egressInputError(networkMode: string, egress: Record<string, string>): string;
+  observeInputError(observe: Record<string, string>): string;
+  shortenResourceName(name: string, maxLen: number, hyphens: boolean): string;
   onlyHubCandidate(vnets: unknown[], nextHopIp: string, truncated: boolean): { id: string } | null;
   networkTestView(test: unknown, acknowledged?: boolean): {
     visible: boolean; running: boolean; canRun: boolean; canAck: boolean; blocked: boolean; labelKey: string; phase: string; checks: unknown[];
@@ -439,6 +442,39 @@ describe("private network setup", () => {
     for (const key of SETUP_HTML.match(/data-i18n="(?:egress|hubVnet|checkNetwork|network)[A-Za-z]*"/g) ?? []) {
       const name = key.slice(11, -1);
       expect(SETUP_JS.match(new RegExp(`\\b${name}: "`, "g")), name).toHaveLength(2);
+    }
+  });
+});
+
+describe("read access scope and Key Vault name", () => {
+  const { observeInputError, shortenResourceName, bootstrapErrorMessage } = loadSetupHelpers();
+
+  it("accepts the same scope values as the backend and explains every error", () => {
+    const mg = (id: string) => observeInputError({ observe_scope: "management-group", observe_management_group: id });
+    const rg = (names: string) => observeInputError({ observe_scope: "rg", observe_resource_groups: names });
+    for (const ok of [mg(""), mg("mg-platform"), rg(""), rg("rg-a, rg_(b)"), observeInputError({ observe_scope: "subscription" })]) expect(ok).toBe("");
+    for (const id of ["-a", "a.", "a b", "a;b", "$(id)", "a".repeat(91)]) expect(mg(id)).toBe("invalid_observe_management_group");
+    for (const names of ["rg a", "rg;b", "rg.", "$(id)"]) expect(rg(names)).toBe("invalid_observe_resource_groups");
+    expect(rg(Array.from({ length: 51 }, (_, i) => `rg-${i}`).join(","))).toBe("too_many_observe_resource_groups");
+    for (const code of ["invalid_observe_management_group", "invalid_observe_resource_groups", "too_many_observe_resource_groups"]) {
+      expect(bootstrapErrorMessage(code, "en")).not.toBe(bootstrapErrorMessage(code, "ko"));
+    }
+  });
+
+  it("asks for the read access scope, not for an observation scope", () => {
+    expect(SETUP_JS).toContain('observeScopeLabel: "읽기 권한을 부여할 범위"');
+    expect(SETUP_HTML).toContain(">Scope to grant read access</label>");
+    expect(SETUP_JS + SETUP_HTML).not.toContain("관측 범위");
+  });
+
+  it("shortens long names like the backend", () => {
+    expect(shortenResourceName("acme1-fdai-kv-prd", 24, true)).toBe("acme1-fdai-kv-prd");
+    expect(shortenResourceName("contoso12-fdai-kv-prod-ab", 24, true)).toBe("contoso12-aip-kv-prod-ab");
+    // The first six characters of `printf %s <name> | sha256sum`.
+    for (const name of ["contosogroup-fdai-kv-production", "a".repeat(120)]) {
+      const hash = createHash("sha256").update(name).digest("hex").slice(0, 6);
+      expect(shortenResourceName(name, 24, true)).toBe(`${name.replace("fdai", "aip").slice(0, 17).replace(/-+$/, "")}-${hash}`);
+      expect(shortenResourceName(name, 24, false)).toBe(`${name.replace("fdai", "aip").slice(0, 18)}${hash}`);
     }
   });
 });

@@ -1,8 +1,8 @@
 ---
 title: Lifecycle Hub Bootstrap
 translation_of: lifecycle-hub-bootstrap.md
-translation_source_sha: e9e9608084b6fd74fc9c0fd402812bc208ea2001
-translation_revised: 2026-12-24
+translation_source_sha: 76972fff74b70af2122d6a5f265b63fecbd8d875
+translation_revised: 2026-12-25
 ---
 # Lifecycle Hub Bootstrap
 
@@ -60,7 +60,7 @@ fdai-hub start \
 
 ## 사설 네트워크 프로필
 
-기본값은 `public`입니다. 두 사설 프로필은 ACR Premium, PostgreSQL, 스토리지를 Private Endpoint로
+기본값은 `public`입니다. 두 사설 프로필은 ACR Premium, PostgreSQL, 스토리지, Key Vault를 Private Endpoint로
 연결하고 `publicNetworkAccess`를 비활성화하며 DB 마이그레이션을 VNet 안에서 실행합니다.
 Console과 상시 실행 Hub에는 내부 인그레스만 제공합니다. 두 프로필은 AKS 제어 평면만 다릅니다.
 
@@ -118,6 +118,24 @@ Console과 상시 실행 Hub에는 내부 인그레스만 제공합니다. 두 �
 
 예시: `udr` 배포의 테스트가 `mcr.microsoft.com`에서 실패합니다. 운영자는 허용 목록에 있는 규칙을
 방화벽에 추가하고 다시 테스트해 모든 채널이 `pass`인지 확인한 뒤 드라이런을 시작합니다.
+
+## 애플리케이션 비밀과 읽기 범위
+
+- **Key Vault:** Console을 설치할 때마다 볼트를 하나 만듭니다. 각 워크로드 관리 ID에는 자신이 사용하는
+  비밀에만 `Key Vault Secrets User` 역할을 부여합니다. Container Apps는 Key Vault 참조를, AKS는
+  Workload Identity와 Secrets Store CSI driver를 사용합니다. 설치 프로그램은 Azure Resource Manager로
+  값을 저장하므로 사설 볼트까지의 네트워크 경로가 필요하지 않습니다.
+- **제거 보호:** 같은 이름으로 다시 설치할 수 있도록 기본값은 꺼짐이고, 삭제된 볼트는 7일 동안
+  보관됩니다. 설치 프로그램은 같은 리소스 그룹과 리전에서 삭제된 볼트를 복구하며, 영구 삭제하지 않습니다.
+- **읽기 범위:** 2단계에서 Core에 읽기 역할을 부여할 위치를 관리 그룹(기본값: 루트), 설치 구독, 지정한
+  리소스 그룹 중에서 고릅니다. 이 선택은 계획 다이제스트에 포함되며 재개할 때 바꿀 수 없습니다.
+  권한이 부족해도 설치를 막지 않습니다.
+
+읽기 범위는 FDAI가 읽을 수 있는 최대 범위입니다. Console의 **관제 범위**는 그 안에서 관제할 대상을
+고를 뿐 Azure 역할을 바꾸지 않습니다. 두 설정 모두 쓰기 역할을 부여하지 않습니다.
+
+예: 운영자가 관리 그룹 하나를 선택하면 Core가 그 그룹의 읽기 역할을 받습니다. 이후 Console에서 그 안의
+구독 두 개를 고릅니다.
 
 ## 설치 완료
 

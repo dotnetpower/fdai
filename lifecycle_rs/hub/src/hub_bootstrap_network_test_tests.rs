@@ -189,6 +189,37 @@ async fn udr_dry_run_needs_a_passing_test_for_the_same_plan() {
 }
 
 #[tokio::test]
+async fn read_scope_is_validated_reviewed_and_part_of_the_digest() {
+    let setup = Setup::new("", true);
+    let nat = json!({"egress_mode": "nat", "hub_vnet_id": null, "egress_next_hop_ip": null});
+    let with = |extra: Value| {
+        let mut payload = nat.clone();
+        for (k, v) in extra.as_object().unwrap() {
+            payload[k] = v.clone();
+        }
+        payload
+    };
+    let (status, refused) = setup
+        .action("install", install_payload(with(json!({"observe_scope": "management-group", "observe_management_group": "mg;id"}))))
+        .await;
+    assert_eq!((status, &refused["error"]), (StatusCode::UNPROCESSABLE_ENTITY, &json!("invalid_observe_management_group")));
+
+    let root = setup.plan(nat.clone()).await;
+    assert_eq!(root["review"]["target"]["observe_scope"], "management-group");
+    assert_eq!(root["review"]["network_whitelist"]["read_access"]["observe_scope"], "management-group");
+    assert!(root["review"]["details"].to_string().contains("Read access: root management group"));
+
+    let narrow = setup.plan(with(json!({"observe_scope": "rg", "observe_resource_groups": "rg-app, rg-data"}))).await;
+    assert_eq!(narrow["review"]["target"]["observe_resource_groups"], json!(["rg-app", "rg-data"]));
+    let cli = narrow["review"]["details"].as_array().unwrap().last().unwrap().as_str().unwrap();
+    assert!(cli.starts_with("Equivalent CLI:") && cli.contains(" --observe-scope rg --observe-rgs rg-app,rg-data"), "{cli}");
+
+    let (code, started) = setup.dry_run(&narrow, true).await;
+    assert_eq!(code, StatusCode::OK, "{started}");
+    assert_eq!(started["last_decision"]["observe_scope"], "rg");
+}
+
+#[tokio::test]
 async fn incomplete_launcher_values_cannot_be_planned() {
     let setup = Setup::new("", true);
     for (hub, hop, code) in [

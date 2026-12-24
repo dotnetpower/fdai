@@ -38,6 +38,7 @@ pub const CONSOLE_REQUIRED_ASSETS: &[&str] = &[
     DEPLOY_CONSOLE_SCRIPT_REL,
     "scripts/deployment/azure/console-installation-licensing.sh",
     crate::hub_bootstrap_egress::NETWORK_EGRESS_LIB_REL,
+    "scripts/deployment/azure/lib/key-vault.sh",
     crate::hub_bootstrap_egress::NETWORK_CHECK_SCRIPT_REL,
 ];
 /// Kubernetes manifests applied by the AKS runtime path.

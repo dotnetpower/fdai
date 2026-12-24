@@ -155,7 +155,7 @@ fn required_providers_for_matrix_excludes_unused_aks_and_managed_pg_providers() 
         .contains(&"Microsoft.ContainerInstance"));
     assert!(!aca_self.contains(&"Microsoft.ContainerService"));
     assert!(!aca_self.contains(&"Microsoft.DBforPostgreSQL"));
-    assert!(!aca_self.contains(&"Microsoft.KeyVault"));
+    assert!(aca_self.contains(&"Microsoft.KeyVault"));
     assert!(!aca_self.contains(&"Microsoft.CognitiveServices"));
 
     let aks_flex =

@@ -77,6 +77,8 @@ fi
 source "$_FDAI_AZ_COMMON_LIB"
 # shellcheck source=lib/observer-access.sh
 source "$(dirname "$_FDAI_AZ_COMMON_LIB")/observer-access.sh"
+# shellcheck source=lib/key-vault.sh
+source "$(dirname "$_FDAI_AZ_COMMON_LIB")/key-vault.sh"
 
 RG=""
 SUBSCRIPTION_ID=""
@@ -1435,11 +1437,13 @@ inspect_auth_and_config_preflight() {
       fi
     fi
   elif [[ "$RUNTIME" == "aks" ]]; then
-    if ! kubectl -n "$K8S_NAMESPACE" get secret fdai-easy-auth-secret >/dev/null 2>&1; then
-      AUTH_WARNINGS+=("AKS secret 'fdai-easy-auth-secret' not found in namespace '${K8S_NAMESPACE}'")
+    if ! kubectl -n "$K8S_NAMESPACE" get secret fdai-kv-operator >/dev/null 2>&1 \
+      && ! kubectl -n "$K8S_NAMESPACE" get secret fdai-easy-auth-secret >/dev/null 2>&1; then
+      AUTH_WARNINGS+=("AKS secret 'fdai-kv-operator' (or 'fdai-easy-auth-secret' of an older installation) not found in namespace '${K8S_NAMESPACE}'")
     fi
-    if ! kubectl -n "$K8S_NAMESPACE" get secret fdai-control-token-secret >/dev/null 2>&1; then
-      AUTH_WARNINGS+=("AKS secret 'fdai-control-token-secret' not found in namespace '${K8S_NAMESPACE}'")
+    if ! kubectl -n "$K8S_NAMESPACE" get secret fdai-kv-core >/dev/null 2>&1 \
+      && ! kubectl -n "$K8S_NAMESPACE" get secret fdai-control-token-secret >/dev/null 2>&1; then
+      AUTH_WARNINGS+=("AKS secret 'fdai-kv-core' (or 'fdai-control-token-secret' of an older installation) not found in namespace '${K8S_NAMESPACE}'")
     fi
   fi
 }
@@ -2043,8 +2047,20 @@ read_db_url() {
     [[ -n "$ref_app" ]] || return 1
     az_read containerapp secret show -g "$RG" -n "$ref_app" --secret-name fdai-database-url --query value -o tsv
   else
-    kubectl -n "$K8S_NAMESPACE" get secret fdai-db-secret -o jsonpath='{.data.FDAI_DATABASE_URL}' | base64 -d
+    fdai_kv_aks_first_value "$K8S_NAMESPACE" FDAI_DATABASE_URL fdai-kv-core fdai-kv-operator fdai-kv-console fdai-db-secret
   fi
+}
+
+# Name of the Kubernetes Secret that holds the database URL. The running apps keep an fdai-kv-* Secret alive.
+aks_db_secret_name() {
+  local name
+  for name in fdai-kv-core fdai-kv-operator fdai-kv-console; do
+    if kubectl -n "$K8S_NAMESPACE" get secret "$name" >/dev/null 2>&1; then
+      printf '%s' "$name"
+      return 0
+    fi
+  done
+  printf 'fdai-db-secret'
 }
 
 pg_dump_from_dsn() {
@@ -2216,6 +2232,19 @@ run_aca_migration_job() {
   exit 1
 }
 
+# An installation from before Key Vault keeps working; the installer moves its secrets on the next run.
+print_key_vault_note() {
+  local uses=1
+  if [[ "$RUNTIME" == "aca" ]]; then
+    jq -e 'any(.[]?; any(.properties.configuration.secrets[]?; .name == "fdai-database-url" and (.keyVaultUrl // "") == ""))' \
+      <<<"${ACA_APPS_JSON:-[]}" >/dev/null 2>&1 && uses=0
+  else
+    [[ "$(aks_db_secret_name)" == "fdai-db-secret" ]] && uses=0
+  fi
+  [[ "$uses" -eq 1 ]] && return 0
+  echo "[update-console-azure] NOTE: this installation keeps its application secrets outside Azure Key Vault. Run deploy-console-azure.sh again with the same options to move them to a Key Vault."
+}
+
 run_aks_migration_job() {
   local mig_img="$1"
   local job="fdai-update-migrate" job_json active
@@ -2232,6 +2261,8 @@ run_aks_migration_job() {
   # JSON string literal == valid YAML flow scalar.
   local AKS_MIG_CMD_JSON
   AKS_MIG_CMD_JSON="$(jq -cn --arg c "set -eu; $(fdai_ledger_migrator_cmd)" '$c')"
+  local db_secret
+  db_secret="$(aks_db_secret_name)"
   kubectl -n "$K8S_NAMESPACE" apply -f - >/dev/null <<EOF
 apiVersion: batch/v1
 kind: Job
@@ -2270,7 +2301,7 @@ spec:
             - name: FDAI_DATABASE_URL
               valueFrom:
                 secretKeyRef:
-                  name: fdai-db-secret
+                  name: ${db_secret}
                   key: FDAI_DATABASE_URL
 EOF
   local deadline=$(( SECONDS + ${FDAI_MIGRATION_TIMEOUT_SECS:-1800} )) succeeded=0 failed=0
@@ -2450,12 +2481,26 @@ ENTRA_SECRET_HANDOFF_EOF
       echo "ERROR: could not read existing secrets on '${con_app}' via listSecrets before repairing Easy Auth secret." >&2
       return 1
     fi
-    jq -cn --argjson existing "$existing_secrets" --arg sname "$AUTH_SECRET_NAME" --rawfile esec /dev/fd/3 '
-      {properties: {configuration: {secrets: (
-        [$existing[] | select(.name != $sname)]
-        + [{name: $sname, value: $esec}]
-      )}}}' 3< <(printf '%s' "$new_secret") \
-      | az rest --method PATCH --uri "$con_app_url" --body @/dev/stdin --headers "Content-Type=application/json" -o none
+    local kv_ref
+    kv_ref="$(jq -c --arg sname "$AUTH_SECRET_NAME" '[.[] | select(.name == $sname and (.keyVaultUrl // "") != "")]' <<<"$existing_secrets")"
+    existing_secrets="$(fdai_kv_strip_ref_values <<<"$existing_secrets")"
+    if [[ "$kv_ref" != "[]" ]]; then
+      # Store the new secret in Key Vault; writing the same reference again makes the app read it now.
+      if ! fdai_kv_load_from_refs "$(jq -c '{properties:{configuration:{secrets:.}}}' <<<"$kv_ref")" \
+        || ! printf '%s' "$new_secret" | fdai_kv_put_secret "$(jq -r '.[0].keyVaultUrl | sub("^https://[^/]+/secrets/"; "") | sub("/.*$"; "")' <<<"$kv_ref")" \
+        || ! fdai_aca_patch_secrets "/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${con_app}" "$existing_secrets"; then
+        unset new_secret existing_secrets
+        echo "ERROR: could not store the new Easy Auth client secret of '${con_app}' in its Key Vault." >&2
+        return 1
+      fi
+    else
+      jq -cn --argjson existing "$existing_secrets" --arg sname "$AUTH_SECRET_NAME" --rawfile esec /dev/fd/3 '
+        {properties: {configuration: {secrets: (
+          [$existing[] | select(.name != $sname)]
+          + [{name: $sname, value: $esec}]
+        )}}}' 3< <(printf '%s' "$new_secret") \
+        | az rest --method PATCH --uri "$con_app_url" --body @/dev/stdin --headers "Content-Type=application/json" -o none
+    fi
     unset new_secret existing_secrets
 
     # Wait for provisioning and secret visibility, then restart active revision so Easy Auth picks up the clean secret
@@ -2690,6 +2735,7 @@ fi
 echo ""
 print_monitoring_warning
 print_openai_warnings
+print_key_vault_note
 echo "[update-console-azure] READY: updated ${RG} (${RUNTIME^^}) -> release ${RESOLVED_VERSION} (${IMPORT_COMPONENTS[*]})."
 if [[ -n "$CONSOLE_FQDN" ]]; then
   echo "[update-console-azure] Console URL: https://${CONSOLE_FQDN}"

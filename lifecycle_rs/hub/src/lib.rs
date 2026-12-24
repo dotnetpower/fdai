@@ -13,6 +13,7 @@ pub mod hub_bootstrap_exec;
 pub mod hub_update_exec;
 pub mod hub_bootstrap_identity;
 pub mod hub_bootstrap_naming;
+pub mod hub_bootstrap_observe;
 pub mod hub_bootstrap_permissions;
 pub mod hub_bootstrap_policy_inspector;
 pub mod hub_bootstrap_tags;

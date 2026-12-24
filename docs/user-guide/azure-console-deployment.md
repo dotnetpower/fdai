@@ -124,7 +124,7 @@ Confirm the following prerequisites before running the script:
 - Azure CLI signed in to the target subscription (`az login`).
 - Required permissions across three distinct domains (held by one full-admin account, or split across separate accounts via one-time CLI handoffs):
   - **Resource provisioning (Azure `Contributor` or `Owner`):** Create resource groups, Azure Container Registry (ACR), User-Assigned Managed Identities (UAMIs), your chosen runtime (`Microsoft.App` for ACA or `Microsoft.ContainerService` plus `kubectl` for AKS), and database (`Microsoft.DBforPostgreSQL` for `managed`).
-  - **UAMI RBAC role assignment (Azure `Owner` or `User Access Administrator`):** Execute `Microsoft.Authorization/roleAssignments/write` (`az role assignment create`) to grant the Console and Core UAMIs `AcrPull` and read-only observation roles. To cover every subscription, including ones created later, hold this permission at the management group.
+  - **UAMI RBAC role assignment (Azure `Owner` or `User Access Administrator`):** Execute `Microsoft.Authorization/roleAssignments/write` (`az role assignment create`) to grant the UAMIs `AcrPull`, read access to their own Key Vault secrets, and read-only observation roles. To cover every subscription, including ones created later, hold this permission at the management group.
   - **Entra ID app registration (Entra `Cloud Application Administrator`, `Application Administrator`, or `Global Administrator`):** Create the Entra App Registration and assign its `Owner` app role to the operator account.
 - Optional: an Azure DNS zone if you want to bind a custom domain such as `console.example.com`.
 
@@ -193,14 +193,53 @@ If you omit `--region`:
 4. Creates a tenant-bound Entra ID v2 App Registration (`Owner`, `Approver`, `Contributor`, and
    `Reader` roles), assigns `Owner` to the signed-in operator, and generates a 32+ byte
    `FDAI_EASY_AUTH_ASSERTION_KEY` secret.
+   Application secrets go to Azure Key Vault. See [Application secrets in Key Vault](#application-secrets-in-key-vault).
 5. Builds the distroless images from [`deploy_rs/Dockerfile.distroless`](../../deploy_rs/Dockerfile.distroless)
    (skip with `--skip-build` when reusing prebuilt tags) and deploys `fdai-core-control-plane`,
    `fdai-operator-service`, and `fdai-console-v1` to ACA (with Easy Auth v2) or AKS (with Azure
    Workload Identity federated credentials).
 
+### Application secrets in Key Vault
+
+Every installation gets its own Azure Key Vault. It holds the database connection string, the
+service tokens, the Entra ID client secret, the self-hosted PostgreSQL password, and the
+installation credential. The apps keep only a reference:
+
+- **Container Apps:** each app reads its secrets through a Key Vault reference with its own managed
+  identity.
+- **AKS:** the Azure Key Vault provider for Secrets Store CSI Driver mounts the secrets with
+  Workload Identity. It also fills one Kubernetes Secret per app, named `fdai-kv-<app>`.
+- **Least privilege:** each identity gets `Key Vault Secrets User` on the individual secrets that it
+  needs, not on the vault. If your account cannot grant roles, the script stops and prints the
+  commands for an administrator. Run it again afterwards.
+- **Private modes:** public access to the vault is disabled, and the apps use a Private Endpoint. With
+  `--private-dns-mode existing`, the central DNS resource group also needs the zone
+  `privatelink.vaultcore.azure.net`.
+
+| Flag | Effect |
+|------|--------|
+| `--key-vault-name <name>` | Sets the vault name (3-24 characters, unique across Azure) |
+| `--pe-kv-name`, `--pe-kv-psc-name`, `--dns-link-kv-name` | Set the names of the Private Endpoint, its connection, and the DNS link |
+| `--key-vault-purge-protection` | Turns on purge protection. Azure can never turn it off again for that vault |
+
+**Reinstall with the same name.** Azure keeps a deleted vault for 7 days. If you install again with the
+same resource group, region, and vault name, the script recovers that vault and uses it. If the
+deleted vault belongs to another resource group or region, the script stops and prints the
+`az keyvault purge` command. It never purges a vault itself, because that destroys the secrets.
+
+Purge protection is off by default, because it would block the name until the 7 days end. The FDAI
+rule `secret-store.purge-protection.enabled` therefore reports this vault. Turn it on for an
+installation that you do not plan to recreate, or when your Azure Policy requires it.
+
+**Installations without Key Vault** keep working, and an update leaves them as they are. To move the
+secrets, run `deploy-console-azure.sh` again with the same options. The script removes the old
+Kubernetes Secrets only after the apps run with the values from the vault.
+
 ### Observe every subscription
 
-By default the script lets Core read all subscriptions, not only the one it is installed in:
+By default the script lets Core read all subscriptions, not only the one it is installed in. This sets
+the most that FDAI can read. You choose what it monitors later, in
+**Settings** > **Monitoring Scope** (the **Azure scope** card):
 
 - **Management group first:** Core receives read-only roles at the tenant root management group, so
   subscriptions created later are observed without another deployment. To set a boundary, pass
@@ -216,7 +255,8 @@ By default the script lets Core read all subscriptions, not only the one it is i
   limits queries per identity, so Core spreads its change detection across them.
 
 No write role is granted. To observe only the installation subscription, pass
-`--observe-scope subscription`; to observe only its resource group, pass `--observe-scope rg`.
+`--observe-scope subscription`; to observe only its resource group, pass `--observe-scope rg`. Add
+`--observe-rgs <name>,<name>` to that option to observe other resource groups of the subscription.
 
 In **Settings** > **Azure scope**, **Observe all subscriptions automatically** controls whether
 subscriptions you did not select are included. A scope you saved yourself stays as it is until you

@@ -88,6 +88,7 @@ pub use crate::hub_bootstrap_naming::{
     PlannedResourceName,
 };
 pub use crate::hub_bootstrap_egress::EgressProfile;
+pub use crate::hub_bootstrap_observe::ObserveProfile;
 pub use crate::hub_bootstrap_validation::{
     build_bootstrap_plan_details, build_bootstrap_plan_details_with_network,
     build_bootstrap_plan_details_with_network_profile, build_bootstrap_plan_details_with_target,
@@ -359,6 +360,7 @@ struct BootstrapSessionState {
     private_dns_resource_group: Option<String>,
     console_allowed_cidrs: Option<String>,
     egress: EgressProfile,
+    observe: ObserveProfile,
     console_entra_app_id: Option<String>,
     console_owner_id: Option<String>,
     naming: NamingConvention,
@@ -444,6 +446,7 @@ impl BootstrapSessionState {
         self.private_dns_resource_group = None;
         self.console_allowed_cidrs = None;
         self.egress = EgressProfile::default();
+        self.observe = ObserveProfile::default();
         self.network_test = network_test::NetworkTestState::default();
         self.console_entra_app_id = None;
         self.console_owner_id = None;
@@ -657,6 +660,7 @@ fn new_bootstrap_session(defaults: BootstrapDefaults) -> BootstrapSessionState {
         private_dns_resource_group: defaults.private_dns_resource_group,
         console_allowed_cidrs: defaults.console_allowed_cidrs,
         egress: defaults.egress,
+        observe: ObserveProfile::default(),
         console_entra_app_id: None,
         console_owner_id: None,
         naming: NamingConvention::default(),
@@ -1238,6 +1242,11 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
             if let Err(code) = network::apply_network_target_fields(&mut next, &payload, &sel.runtime_platform) {
                 return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code}));
             }
+            match ObserveProfile::from_payload(&payload) {
+                Ok(Some(observe)) => next.observe = observe,
+                Ok(None) => {}
+                Err(code) => { return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code})); }
+            }
             if action == "install" && next.network_access_mode != "public" {
                 // The launcher may leave egress values for Step 2. A plan needs all of them.
                 let code = if next.egress.egress_mode.is_none() {
@@ -1408,9 +1417,12 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                         next.console_allowed_cidrs.as_deref(),
                         &next.egress,
                     );
+                    let insert_at = d.len().saturating_sub(1);
+                    d.insert(insert_at, next.observe.plan_summary());
                     let cli_naming_suffix = format_equivalent_cli_naming_suffix(&next.naming);
                     if let Some(last) = d.last_mut() {
                         if last.starts_with("Equivalent CLI:") {
+                            last.push_str(&next.observe.cli_suffix());
                             if let Some(ref rv) = next.release_version { last.push_str(&format!(" --release-version {rv}")); }
                             if let Some(ref rc) = next.release_channel { last.push_str(&format!(" --channel {rc}")); }
                             if !cli_naming_suffix.is_empty() { last.push_str(&cli_naming_suffix); }
@@ -1475,7 +1487,7 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     }
                 }
                 let digest_input = format!(
-                    "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+                    "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
                     next.install_target,
                     sel.runtime_platform,
                     sel.database_placement,
@@ -1510,7 +1522,8 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     next.console_entra_app_id.as_deref().unwrap_or(""),
                     crate::hub_bootstrap_tags::resource_tags_digest_fragment(&effective_tags),
                     policy_argv_overrides.join(" "),
-                    next.egress.cli_suffix(&next.network_access_mode)
+                    next.egress.cli_suffix(&next.network_access_mode),
+                    next.observe.cli_suffix()
                 );
                 let digest = format!("sha256:{}", sha256_hex(digest_input.as_bytes()));
                 let req_id = format!("req-{}", &sha256_hex(digest.as_bytes())[..12]);
@@ -1573,6 +1586,7 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     "console_owner_id": next.console_owner_id,
                 });
                 next.egress.insert_into(&mut review_target);
+                next.observe.insert_into(&mut review_target);
                 next.review = Some(json!({
                     "id": rev_id,
                     "digest": digest,
@@ -1736,6 +1750,7 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
             "release_channel": plan.release_channel,
         });
         plan.egress.insert_into(&mut decision_record);
+        plan.observe.insert_into(&mut decision_record);
         guard.last_decision = Some(decision_record);
         guard.review = None;
         guard.review_id = None;
