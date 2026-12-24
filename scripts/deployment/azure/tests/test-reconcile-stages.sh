@@ -56,6 +56,7 @@ AZ_COMP_TAG_CLI_ARGS=()
 DEPLOY_STAGE_ORDER=(providers_rg acr_images identities_rbac database entra_app runtime_infra db_migrations workloads_verify)
 az_tag_args_for_component() { AZ_COMP_TAG_CLI_ARGS=(); AZ_COMP_AAZ_TAG_CLI_ARGS=(); }
 EOF
+printf 'source %q\n' "$ROOT/scripts/deployment/azure/lib/az-common.sh" >> "$HARNESS"
 
 # Extract function definitions directly from deploy-console-azure.sh
 awk '

@@ -91,16 +91,27 @@ set -euo pipefail
 out_file=""
 url=""
 write_out=""
+dump_headers=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     -o) out_file="$2"; shift 2 ;;
     -w) write_out="$2"; shift 2 ;;
-    -H|-m|--connect-timeout|--max-time|--retry|--retry-delay|--proto|--data-binary|-X) shift 2 ;;
+    -D) dump_headers=1; shift 2 ;;
+    -H|-m|--connect-timeout|--max-time|--retry|--retry-delay|--proto|--data-binary|-X|-d|-A) shift 2 ;;
     -fsSL|-fsS|-sS|--http1.1|--tlsv1.2) shift ;;
     http://*|https://*) url="$1"; shift ;;
     *) shift ;;
   esac
 done
+if [[ "$url" == *"/oauth2/v2.0/token" ]]; then
+  body="$(cat || true)"
+  if [[ "$body" == *"clean-rotated-secret"* || "$body" == *"valid-entra-secret"* ]]; then
+    echo '{"token_type":"Bearer","access_token":"mock-tok"}'
+  else
+    echo '{"error":"invalid_client","error_codes":[7000215]}'
+  fi
+  exit 0
+fi
 if [[ "$url" == *"/auth/config" ]]; then
   echo '{}'
   exit 0
@@ -127,6 +138,22 @@ fi
 if [[ "$url" == *"/healthz" || "$url" == *"/readyz" ]]; then
   code="${MOCK_HEALTH_CODE:-200}"
   printf '%s' "$code"
+  exit 0
+fi
+if [[ "$url" == *"/api/v1/meta" ]]; then
+  printf '%s' "${MOCK_UNAUTH_META_CODE:-401}"
+  exit 0
+fi
+if [[ "$url" == *"/api/v1/subscription-shield/inbox-alerts/action" ]]; then
+  printf '%s' "${MOCK_UNAUTH_MUT_CODE:-401}"
+  exit 0
+fi
+if [[ "$dump_headers" -eq 1 ]]; then
+  if [[ "${MOCK_ROOT_REDIRECT_BROKEN:-0}" == "1" ]]; then
+    printf 'HTTP/2 500\r\ncontent-type: text/html\r\n\r\n'
+  else
+    printf 'HTTP/2 302\r\nlocation: https://login.microsoftonline.com/22222222-3333-4444-5555-666666666666/oauth2/v2.0/authorize\r\n\r\n'
+  fi
   exit 0
 fi
 exit 0
@@ -178,6 +205,14 @@ case "$*" in
     fi
     ;;
   "containerapp show "*)
+    if [[ "$*" == *"--query properties.provisioningState"* ]]; then
+      echo "Succeeded"
+      exit 0
+    fi
+    if [[ "$*" == *"--query properties.latestReadyRevisionName"* || "$*" == *"--query properties.latestRevisionName"* ]]; then
+      echo "rev-002"
+      exit 0
+    fi
     app=""
     args=("$@")
     for ((i=0; i<${#args[@]}; i++)); do
@@ -226,11 +261,103 @@ case "$*" in
     printf '%s' "$img" > "$STATE_DIR/img_${app}"
     ;;
   "containerapp secret show "*)
-    if [[ "${MOCK_EMPTY_DB_SECRET:-0}" == "1" ]]; then
+    if [[ "$*" == *"microsoft-provider-authentication-secret"* ]]; then
+      if [[ -n "${MOCK_ENTRA_SECRET_FILE:-}" && -f "$MOCK_ENTRA_SECRET_FILE" ]]; then
+        cat "$MOCK_ENTRA_SECRET_FILE"
+      else
+        printf '%s' "${MOCK_ENTRA_SECRET:-valid-entra-secret}"
+      fi
+    elif [[ "$*" == *"easy-auth-assertion-key"* ]]; then
+      if [[ "$*" == *"-n ca-custom-ops"* && -n "${MOCK_OP_ASSERT_KEY:-}" ]]; then
+        printf '%s' "$MOCK_OP_ASSERT_KEY"
+      else
+        printf '%s' "${MOCK_CON_ASSERT_KEY:-same-assert-key}"
+      fi
+    elif [[ "$*" == *"operator-control-token"* ]]; then
+      printf '%s' "same-control-token"
+    elif [[ "${MOCK_EMPTY_DB_SECRET:-0}" == "1" ]]; then
       echo ""
     else
       echo "postgresql://user:pass@pg:5432/fdai"
     fi
+    ;;
+  "containerapp revision restart "*)
+    echo "REV_RESTARTED" >> "$MOCK_LOG"
+    exit 0
+    ;;
+  "ad app show "*)
+    if [[ "${MOCK_EASY_AUTH:-0}" == "1" ]]; then
+      jq -cn \
+        --arg id "obj-app-001" \
+        --argjson idtok "${MOCK_ID_TOKEN_ISSUANCE:-true}" \
+        --argjson redirs "${MOCK_APP_REDIRECTS_JSON:-[\"https://console.example.invalid/.auth/login/aad/callback\"]}" \
+        '{
+          id: $id,
+          web: { redirectUris: $redirs, implicitGrantSettings: { enableIdTokenIssuance: $idtok } },
+          appRoles: [{ id: "role-owner-1", value: "Owner", isEnabled: true }]
+        }'
+    else
+      echo '{}'
+    fi
+    ;;
+  "ad sp show "*)
+    if [[ "${MOCK_EASY_AUTH:-0}" == "1" ]]; then
+      echo "sp-obj-001"
+    else
+      echo ""
+    fi
+    ;;
+  "ad app credential reset "*)
+    echo "WARNING: The output includes credentials that you must protect." >&2
+    printf '%s\n' "clean-rotated-secret-001"
+    exit 0
+    ;;
+  "rest --method GET "*"/authConfigs/current"*)
+    if [[ "${MOCK_EASY_AUTH:-0}" == "1" ]]; then
+      jq -cn '{
+        properties: {
+          platform: { enabled: true },
+          identityProviders: {
+            azureActiveDirectory: {
+              enabled: true,
+              registration: {
+                openIdIssuer: "https://login.microsoftonline.com/22222222-3333-4444-5555-666666666666/v2.0",
+                clientId: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+                clientSecretSettingName: "microsoft-provider-authentication-secret"
+              }
+            }
+          }
+        }
+      }'
+    else
+      exit 1
+    fi
+    ;;
+  "rest --method GET "*"/appRoleAssignedTo"*)
+    echo "${MOCK_OWNER_ASSIGNED_COUNT:-1}"
+    ;;
+  "rest --method POST "*"/listSecrets"*)
+    if [[ "$*" == *"value[].name"* ]]; then
+      printf 'fdai-database-url\nmicrosoft-provider-authentication-secret\n'
+    else
+      echo '[{"name":"fdai-database-url","value":"postgresql://user:pass@pg:5432/fdai"}]'
+    fi
+    ;;
+  "rest --method PATCH "*"/containerApps/"*)
+    cat > "$STATE_DIR/last_con_patch.json"
+    echo "AUTH_SECRET_PATCHED" >> "$MOCK_LOG"
+    exit 0
+    ;;
+  "rest --method PATCH "*"/applications/"*)
+    args=("$@")
+    for ((i=0; i<${#args[@]}; i++)); do
+      if [[ "${args[$i]}" == "--body" ]]; then
+        body_arg="${args[$((i+1))]#@}"
+        [[ -f "$body_arg" ]] && cp "$body_arg" "$STATE_DIR/last_app_patch.json"
+      fi
+    done
+    echo "ENTRA_APP_PATCHED" >> "$MOCK_LOG"
+    exit 0
     ;;
   "containerapp job delete "*)
     rm -f "$STATE_DIR/job_exists"
@@ -840,4 +967,103 @@ set -e
 grep -q "get --raw /api/v1/namespaces/fdai/services/fdai-core-control-plane:8080/proxy/healthz" "$MOCK_LOG"
 grep -q "set image deployment/fdai-core-control-plane core-control-plane=custacr123.azurecr.io/fdai-core-control-plane:1.2.0" "$MOCK_LOG"
 
-echo "[test] PASS: all 33 synthetic update-console-azure and publish-console-release checks passed."
+# --- Test 34: Dry-run detects corrupted 270-char Easy Auth secret, disabled ID token, missing redirect & IP CIDR ---
+echo "[test] 34. Dry-run preflight detects corrupted Easy Auth secret, enableIdTokenIssuance=false, missing redirect, and IP CIDR"
+write_aca_list \
+  "custacr123.azurecr.io/fdai-core-control-plane:1.2.0" \
+  "custacr123.azurecr.io/fdai-operator-service:1.2.0" \
+  "custacr123.azurecr.io/fdai-console-v1:1.2.0"
+jq '(.[2].properties.configuration.ingress.ipSecurityRestrictions) = [{"name":"allow-cidr-1","ipAddressRange":"203.0.113.5/32","action":"Allow"}]' "$MOCK_ACA_LIST" > "${MOCK_ACA_LIST}.ip"
+mv "${MOCK_ACA_LIST}.ip" "$MOCK_ACA_LIST"
+printf 'WARNING: The output includes credentials that you must protect.\ncorrupted-secret-value' > "$STATE_DIR/corrupted_secret.txt"
+: > "$MOCK_LOG"
+dry_auth_out="$(MOCK_EASY_AUTH=1 MOCK_ENTRA_SECRET_FILE="$STATE_DIR/corrupted_secret.txt" \
+  MOCK_ID_TOKEN_ISSUANCE=false MOCK_APP_REDIRECTS_JSON='[]' \
+  bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --dry-run)"
+grep -q "Auth / Easy Auth : REPAIR REQUIRED" <<<"$dry_auth_out"
+grep -q "corrupted or rejected by Entra" <<<"$dry_auth_out"
+grep -q "enableIdTokenIssuance=false" <<<"$dry_auth_out"
+grep -q "missing redirect URI" <<<"$dry_auth_out"
+grep -q "Ingress IP Rules : 203.0.113.5/32" <<<"$dry_auth_out"
+! grep -q "AUTH_SECRET_PATCHED\|ENTRA_APP_PATCHED\|REV_RESTARTED" "$MOCK_LOG"
+
+# --- Test 35: Live upgrade auto-repairs corrupted Easy Auth secret + Entra app + verifies fail-closed boundary ---
+echo "[test] 35. Live upgrade auto-repairs corrupted Easy Auth secret (clean stdout only), patches Entra app, and verifies boundary"
+write_aca_list \
+  "custacr123.azurecr.io/fdai-core-control-plane:1.2.0" \
+  "custacr123.azurecr.io/fdai-operator-service:1.2.0" \
+  "custacr123.azurecr.io/fdai-console-v1:1.2.0"
+rm -f "$STATE_DIR/last_con_patch.json" "$STATE_DIR/last_app_patch.json"
+: > "$MOCK_LOG"
+live_auth_out="$(MOCK_EASY_AUTH=1 MOCK_ENTRA_SECRET_FILE="$STATE_DIR/corrupted_secret.txt" \
+  MOCK_ID_TOKEN_ISSUANCE=false MOCK_APP_REDIRECTS_JSON='[]' \
+  FDAI_LIVE_PROBE_ATTEMPTS=1 FDAI_AUTH_SECRET_WAIT_ATTEMPTS=2 FDAI_AUTH_SECRET_WAIT_INTERVAL=0 \
+  FDAI_ENTRA_SECRET_PROPAGATION_ATTEMPTS=2 FDAI_ENTRA_SECRET_PROPAGATION_INTERVAL=0 \
+  bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --yes)"
+grep -q "ENTRA_APP_PATCHED" "$MOCK_LOG"
+grep -q "AUTH_SECRET_PATCHED" "$MOCK_LOG"
+grep -q "REV_RESTARTED" "$MOCK_LOG"
+grep -q "Console live health & fail-closed Easy Auth verified" <<<"$live_auth_out"
+# Verify the rotated secret written via PATCH stdin has ZERO warning contamination
+patched_sec="$(jq -r '.properties.configuration.secrets[] | select(.name=="microsoft-provider-authentication-secret") | .value' "$STATE_DIR/last_con_patch.json")"
+[[ "$patched_sec" == "clean-rotated-secret-001" ]] || { echo "FAIL: rotated secret contaminated or wrong: ${patched_sec}" >&2; exit 1; }
+[[ "$(jq -r '.web.implicitGrantSettings.enableIdTokenIssuance' "$STATE_DIR/last_app_patch.json")" == "true" ]] \
+  || { echo "FAIL: enableIdTokenIssuance was not patched to true" >&2; exit 1; }
+jq -e '.web.redirectUris | index("https://console.example.invalid/.auth/login/aad/callback") != null' "$STATE_DIR/last_app_patch.json" >/dev/null \
+  || { echo "FAIL: callback redirectUri was not merged" >&2; exit 1; }
+# Ensure rotated secret value was never leaked to stdout
+! grep -q "clean-rotated-secret-001" <<<"$live_auth_out"
+
+# --- Test 36: Already-current images + broken Easy Auth still repairs auth without re-importing/migrating ---
+echo "[test] 36. Already-current images with broken Easy Auth trigger auth-only repair and skip redundant import/migration"
+write_aca_list \
+  "custacr123.azurecr.io/fdai-core-control-plane@${DG_CORE}" \
+  "custacr123.azurecr.io/fdai-operator-service@${DG_OP}" \
+  "custacr123.azurecr.io/fdai-console-v1@${DG_WEB}"
+: > "$MOCK_LOG"
+auth_only_out="$(MOCK_EASY_AUTH=1 MOCK_ENTRA_SECRET_FILE="$STATE_DIR/corrupted_secret.txt" \
+  FDAI_LIVE_PROBE_ATTEMPTS=1 FDAI_AUTH_SECRET_WAIT_ATTEMPTS=2 FDAI_AUTH_SECRET_WAIT_INTERVAL=0 \
+  FDAI_ENTRA_SECRET_PROPAGATION_ATTEMPTS=2 FDAI_ENTRA_SECRET_PROPAGATION_INTERVAL=0 \
+  bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --yes)"
+grep -q "AUTH_SECRET_PATCHED" "$MOCK_LOG"
+grep -q "REV_RESTARTED" "$MOCK_LOG"
+! grep -q "acr import" "$MOCK_LOG"
+! grep -q "containerapp job start" "$MOCK_LOG"
+grep -q "skipping ACR import and proceeding to auth repair" <<<"$auth_only_out"
+
+# --- Test 37: Broken Easy Auth boundary after rollout triggers automatic rollback ---
+echo "[test] 37. Easy Auth boundary violation after rollout (unauth meta=200 or root=500) rolls back updated apps"
+write_aca_list \
+  "custacr123.azurecr.io/fdai-core-control-plane:1.2.0" \
+  "custacr123.azurecr.io/fdai-operator-service:1.2.0" \
+  "custacr123.azurecr.io/fdai-console-v1:1.2.0"
+: > "$MOCK_LOG"
+set +e
+MOCK_EASY_AUTH=1 MOCK_ENTRA_SECRET="valid-entra-secret" MOCK_ROOT_REDIRECT_BROKEN=1 \
+  FDAI_LIVE_PROBE_ATTEMPTS=1 FDAI_LIVE_PROBE_INTERVAL=0 \
+  bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --skip-migrations --yes >/dev/null 2>&1
+ab_rc=$?
+set -e
+[[ "$ab_rc" -ne 0 ]] || { echo "FAIL: broken Easy Auth redirect must fail and trigger rollback" >&2; exit 1; }
+grep -q "ca-custom-web --image custacr123.azurecr.io/fdai-console-v1:1.2.0" "$MOCK_LOG"
+
+# --- Test 38: Cross-component assertion key mismatch & 0-Owner warning surfaced without leaking secrets ---
+echo "[test] 38. Cross-component easy-auth-assertion-key mismatch and 0-Owner warning surfaced with zero secret leakage"
+mismatch_out="$(MOCK_EASY_AUTH=1 MOCK_ENTRA_SECRET="valid-entra-secret" \
+  MOCK_CON_ASSERT_KEY="secret-alpha-xyz" MOCK_OP_ASSERT_KEY="secret-beta-999" MOCK_OWNER_ASSIGNED_COUNT=0 \
+  bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --dry-run)"
+grep -q "easy-auth-assertion-key mismatch" <<<"$mismatch_out"
+grep -q "0 users assigned to the 'Owner' appRole" <<<"$mismatch_out"
+! grep -q "secret-alpha-xyz\|secret-beta-999" <<<"$mismatch_out"
+
+# --- Test 39: fdai_validate_entra_client_secret fast-rejects warning/newline contamination offline ---
+echo "[test] 39. fdai_validate_entra_client_secret fast-rejects warning/newline corruption offline"
+(
+  # shellcheck source=../lib/az-common.sh
+  source "$SCRIPTS_DIR/lib/az-common.sh"
+  rc=0
+  fdai_validate_entra_client_secret "app-1" "tenant-1" $'WARNING: The output includes credentials that you must protect.\nactual-secret' || rc=$?
+  [[ "$rc" -eq 1 ]] || { echo "FAIL: corrupted warning secret must return rc=1 (got $rc)" >&2; exit 1; }
+)
+
+echo "[test] PASS: all 39 synthetic update-console-azure and publish-console-release checks passed."
