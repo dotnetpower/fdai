@@ -4,7 +4,8 @@
   //   - "hooks: install" wires the shared gates without depending on a shell.
   //     Git tracks executable permissions for the hooks and auto-pull script.
   //   - "git: auto-pull" keeps local `main` close to the remote so
-  //     conflicts surface early. It only fast-forwards a clean working tree.
+  //     conflicts surface early. It only fast-forwards when no tracked file is modified, and exits
+  //     when the systemd timer from `make auto-pull-install` already does this.
   // Trust the workspace so its committed automatic-task policy can run.
   "version": "2.0.0",
   "tasks": [

@@ -336,7 +336,8 @@ indicator remains enabled so a developer can move long work to the recorded sess
 The workspace loads the canonical `.github/copilot-instructions.md` entry point and the repository
 `.github/hooks` directory. Nested `AGENTS.md` discovery and user-level Claude or Copilot hook
 directories remain disabled for FDAI, so the same instruction or tool hook cannot enter one request
-through multiple discovery paths. The dedicated `git: auto-pull` task owns background remote sync;
+through multiple discovery paths. The dedicated `git: auto-pull` task, or the systemd user timer that
+`make auto-pull-install` creates, owns background remote sync;
 VS Code built-in autofetch remains disabled in this workspace.
 
 The workspace treats `.github/workflows/deploy-dev.yml` and local composite action metadata as plain YAML and applies the GitHub Action JSON schema to local `action.yml` and `action.yaml` files.

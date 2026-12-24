@@ -34,7 +34,7 @@ starts the Console stack, initializes signing keys, or changes diagnostic or exe
 Workspace-open hook installation uses a process task with explicit Git arguments and the workspace
 working directory. It preserves Git's success or failure exit status without changing executable
 permissions or printing a success message over a failed command. Only hook installation and
-clean-tree Git auto-pull run on folder open; VPN setup and server starts remain explicit.
+fast-forward-only Git auto-pull run on folder open; VPN setup and server starts remain explicit.
 The design-mock task accepts both first-start and verified-reuse readiness markers from its managed
 launcher, without starting the Console stack or changing developer diagnostic authority.
 

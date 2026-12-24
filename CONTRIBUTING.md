@@ -48,11 +48,20 @@ the committed content. Do not bypass hooks; correct the owning failure instead.
 
 Opening the repo in VS Code also runs two folderOpen tasks (see
 [`.vscode/tasks.json`](.vscode/tasks.json)): `hooks: install` wires both
-tracked hooks automatically, and `git: auto-pull` fetches every 10
-minutes and fast-forwards the current branch **only when the working tree is
-clean** - keeping everyone close to the remote. Run `git: pull now`
+tracked hooks automatically, and `git: auto-pull` fetches every 3
+minutes and fast-forwards the current branch **only when no tracked file has
+uncommitted changes** - keeping everyone close to the remote. Run `git: pull now`
 (fast-forward only) from the task list any time you want to sync
 manually. Allow automatic tasks when VS Code prompts.
+
+That task stops when VS Code closes. On Linux or WSL with systemd, run `make auto-pull-install` once
+to keep the primary checkout current with a user timer instead. The task then exits by itself. Read
+the timer's log with `journalctl --user -u fdai-git-auto-pull`, and remove it with
+`make auto-pull-uninstall`.
+
+Linked worktrees are never updated automatically, because that would change code in the middle of a
+task. When one is behind `origin/main`, the start of a Claude Code session and the `pre-push` hook
+report how far, and which files both sides changed.
 
 ## Everyday workflow
 
