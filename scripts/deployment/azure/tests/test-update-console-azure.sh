@@ -271,6 +271,14 @@ case "$*" in
   "acr list -o json"*) echo '[{"name":"custacr123","resourceGroup":"rg-fdai-mock"}]' ;;
   "acr list --query [?name=="*) echo "rg-fdai-mock" ;;
   "acr list -g "*) echo "custacr123" ;;
+  "acr repository show-tags "*"--repository fdai-lifecycle-agent"*)
+    if [[ "${MOCK_AGENT_CACHE_HIT:-0}" == "1" ]]; then
+      echo "true"
+    else
+      echo "false"
+    fi
+    exit 0
+    ;;
   "acr repository list "*)
     if [[ "${MOCK_ACR_PUBLIC:-Enabled}" == "Disabled" && "${MOCK_ACR_PRIVATE_REACHABLE:-0}" != "1" ]]; then
       exit 1
@@ -841,8 +849,25 @@ set -e
 grep -q "get --raw /api/v1/namespaces/fdai/services/fdai-core-control-plane:8080/proxy/healthz" "$MOCK_LOG"
 grep -q "set image deployment/fdai-core-control-plane core-control-plane=custacr123.azurecr.io/fdai-core-control-plane:1.2.0" "$MOCK_LOG"
 
-# --- Test 34: every released image, including pg-migrator, is scanned before it reaches the ACR ---
-echo "[test] 34. publish-console-release.sh scans fdai-pg-migrator before push and before cached retag"
+# --- Test 34: publish-console-release.sh reuses cached fdai-lifecycle-agent via imagetools create ---
+echo "[test] 34. publish-console-release.sh reuses content-hashed fdai-lifecycle-agent without rebuilding"
+: > "$MOCK_LOG"
+MOCK_AGENT_CACHE_HIT=1 MOCK_PUBLISH_DIGEST="$DG_CORE" MOCK_PUBLISH_VERSION="1.13.0" \
+  bash "$SCRIPTS_DIR/publish-console-release.sh" \
+    --release-hub-url https://hub.msfdai.com \
+    --acr pubfdai \
+    --version 1.13.0 \
+    --source-commit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
+    --buildx-cache-ref ghcr.io/dotnetpower/fdai/buildcache:release-console-stack >/dev/null
+reused_buildx_calls="$(grep -c '^DOCKER: buildx build ' "$MOCK_LOG")"
+[[ "$reused_buildx_calls" -eq 3 ]] || { echo "FAIL: expected 3 console docker buildx build calls when lifecycle-agent is reused, got $reused_buildx_calls" >&2; exit 1; }
+grep -q '^DOCKER: buildx imagetools create -t pubfdai.azurecr.io/fdai-lifecycle-agent:1.13.0 pubfdai.azurecr.io/fdai-lifecycle-agent:agent-' "$MOCK_LOG" || {
+  echo "FAIL: expected docker buildx imagetools create reuse for fdai-lifecycle-agent" >&2
+  exit 1
+}
+
+# --- Test 35: every released image, including pg-migrator, is scanned before it reaches the ACR ---
+echo "[test] 35. publish-console-release.sh scans fdai-pg-migrator before push and before cached retag"
 cat > "$MOCK_BIN/trivy" <<'MOCK_TRIVY'
 #!/usr/bin/env bash
 echo "TRIVY: $*" >> "$MOCK_LOG"
@@ -868,17 +893,22 @@ if MOCK_TRIVY_FAIL=fdai-pg-migrator publish_scanned --trivy-scan; then
 fi
 ! grep -qE '^DOCKER: (push|buildx imagetools create) .*fdai-pg-migrator' "$MOCK_LOG" \
   || { echo "FAIL: a vulnerable fdai-pg-migrator image reached the ACR" >&2; exit 1; }
-MOCK_MIG_CACHED=true publish_scanned --trivy-scan || { cat "$TMPDIR_TEST/publish.out" >&2; echo "FAIL: cached publish failed" >&2; exit 1; }
-scan_at="$(line_of '^TRIVY: image .*/fdai-pg-migrator:mig-')"
-retag_at="$(line_of '^DOCKER: buildx imagetools create .*/fdai-pg-migrator:mig-')"
-[[ -n "$scan_at" && -n "$retag_at" && "$scan_at" -lt "$retag_at" ]] \
-  || { echo "FAIL: cached fdai-pg-migrator is not scanned before retag (scan=${scan_at:-none} retag=${retag_at:-none})" >&2; exit 1; }
-if MOCK_MIG_CACHED=true MOCK_TRIVY_FAIL=fdai-pg-migrator publish_scanned --trivy-scan; then
-  echo "FAIL: a vulnerable cached fdai-pg-migrator image must fail the release" >&2; exit 1
-fi
-! grep -qE '^DOCKER: (push|buildx imagetools create) .*fdai-pg-migrator' "$MOCK_LOG" \
-  || { echo "FAIL: a vulnerable cached fdai-pg-migrator image reached the ACR" >&2; exit 1; }
-grep -qE '^DOCKER: build --no-cache .*fdai-pg-migrator' "$MOCK_LOG" \
-  || { echo "FAIL: a rejected cached fdai-pg-migrator image must be rebuilt without layer cache" >&2; exit 1; }
+# Both content-hashed images may be reused only after the cached copy passes the current scan.
+for cached in "fdai-pg-migrator mig" "fdai-lifecycle-agent agent"; do
+  read -r repo prefix <<<"$cached"
+  MOCK_MIG_CACHED=true MOCK_AGENT_CACHE_HIT=1 publish_scanned --trivy-scan \
+    || { cat "$TMPDIR_TEST/publish.out" >&2; echo "FAIL: cached publish failed" >&2; exit 1; }
+  scan_at="$(line_of "^TRIVY: image .*/${repo}:${prefix}-")"
+  retag_at="$(line_of "^DOCKER: buildx imagetools create .*/${repo}:${prefix}-")"
+  [[ -n "$scan_at" && -n "$retag_at" && "$scan_at" -lt "$retag_at" ]] \
+    || { echo "FAIL: cached ${repo} is not scanned before retag (scan=${scan_at:-none} retag=${retag_at:-none})" >&2; exit 1; }
+  if MOCK_MIG_CACHED=true MOCK_AGENT_CACHE_HIT=1 MOCK_TRIVY_FAIL="$repo" publish_scanned --trivy-scan; then
+    echo "FAIL: a vulnerable cached ${repo} image must fail the release" >&2; exit 1
+  fi
+  ! grep -qE "^DOCKER: (push|buildx imagetools create) .*${repo}" "$MOCK_LOG" \
+    || { echo "FAIL: a vulnerable cached ${repo} image reached the ACR" >&2; exit 1; }
+  grep -qE "^DOCKER: (buildx )?build --no-cache .*${repo}" "$MOCK_LOG" \
+    || { echo "FAIL: a rejected cached ${repo} image must be rebuilt without layer cache" >&2; exit 1; }
+done
 
-echo "[test] PASS: all 34 synthetic update-console-azure and publish-console-release checks passed."
+echo "[test] PASS: all 35 synthetic update-console-azure and publish-console-release checks passed."

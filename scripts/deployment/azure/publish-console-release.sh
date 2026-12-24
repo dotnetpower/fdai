@@ -291,6 +291,17 @@ if [[ "$SKIP_BUILD" -eq 0 ]]; then
     # Persistent BuildKit cache mount for the Cargo target dir: reuses unchanged workspace
     # crates across runs on persistent (keep-state) builders. Set FDAI_TARGET_CACHE=0 to disable.
     target_cache="${FDAI_TARGET_CACHE:-1}"
+    # Optional shared Azure Blob sccache (passwordless Workload Identity via BuildKit secret).
+    sccache_build_args=()
+    if [[ -n "${SCCACHE_AZURE_STORAGE_ACCOUNT:-}" && -n "${SCCACHE_AZURE_FEDERATED_TOKEN_FILE:-}" && -s "${SCCACHE_AZURE_FEDERATED_TOKEN_FILE}" ]]; then
+      sccache_build_args=(
+        --build-arg "SCCACHE_AZURE_STORAGE_ACCOUNT=${SCCACHE_AZURE_STORAGE_ACCOUNT}"
+        --build-arg "SCCACHE_AZURE_BLOB_CONTAINER=${SCCACHE_AZURE_BLOB_CONTAINER:-sccache}"
+        --build-arg "AZURE_TENANT_ID=${AZURE_TENANT_ID:-}"
+        --build-arg "AZURE_CLIENT_ID=${AZURE_CLIENT_ID:-}"
+        --secret "id=azure_federated_token,src=${SCCACHE_AZURE_FEDERATED_TOKEN_FILE}"
+      )
+    fi
     common_build_args=(
       -f "$ROOT/deploy_rs/Dockerfile.distroless"
       --build-arg "RUST_BASE_IMAGE=${rust_base_image}"
@@ -298,6 +309,7 @@ if [[ "$SKIP_BUILD" -eq 0 ]]; then
       --build-arg "FDAI_BUILD_BIN_ARGS=${console_stack_bin_args}"
       --build-arg "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=${release_codegen_units}"
       --build-arg "FDAI_TARGET_CACHE=${target_cache}"
+      "${sccache_build_args[@]}"
       --label "org.opencontainers.image.revision=${SOURCE_COMMIT}"
       --label "org.opencontainers.image.version=${VERSION}"
     )
@@ -316,10 +328,12 @@ if [[ "$SKIP_BUILD" -eq 0 ]]; then
       trivy_db_args=(--skip-db-update --skip-java-db-update)
     }
     cache_exported=0
+    stack_tags=()
     for pair in "console:fdai-console-v1" "operator:fdai-operator-service" "core:fdai-core-control-plane"; do
       target="${pair%%:*}"
       repo="${pair##*:}"
       full_tag="${ACR_LOGIN}/${repo}:${IMAGE_TAG}"
+      stack_tags+=("$full_tag")
       if [[ -n "$BUILDX_CACHE_REF" ]]; then
         buildx_args=(
           "${common_build_args[@]}"
@@ -354,11 +368,38 @@ if [[ "$SKIP_BUILD" -eq 0 ]]; then
           -t "$full_tag" \
           "$ROOT"
       fi
-      if [[ "$TRIVY_SCAN" -eq 1 ]]; then
-        scan_image "$full_tag"
-      fi
-      docker push "$full_tag"
     done
+    if [[ "$TRIVY_SCAN" -eq 1 ]]; then
+      # Scan the first image serially to refresh the vulnerability DB once, then scan the
+      # remaining images in parallel with --skip-db-update so Trivy never serializes DB downloads.
+      scan_image "${stack_tags[0]}"
+      scan_pids=()
+      for full_tag in "${stack_tags[@]:1}"; do
+        scan_image "$full_tag" &
+        scan_pids+=("$!")
+      done
+      scan_failed=0
+      for pid in "${scan_pids[@]}"; do
+        wait "$pid" || scan_failed=1
+      done
+      if [[ "$scan_failed" -ne 0 ]]; then
+        echo "ERROR: one or more parallel Trivy scans failed" >&2
+        exit 1
+      fi
+    fi
+    push_pids=()
+    for full_tag in "${stack_tags[@]}"; do
+      docker push "$full_tag" &
+      push_pids+=("$!")
+    done
+    push_failed=0
+    for pid in "${push_pids[@]}"; do
+      wait "$pid" || push_failed=1
+    done
+    if [[ "$push_failed" -ne 0 ]]; then
+      echo "ERROR: one or more parallel docker push calls failed" >&2
+      exit 1
+    fi
 
     # Build and push fdai-pg-migrator so remote updates work without a local git checkout
     mig_work="$(mktemp -d /tmp/fdai-publish-migrator-XXXXXX)"
@@ -412,38 +453,84 @@ MIG_DOCKER_EOF
 
     # Build and push the Lifecycle Agent so installers deploy it by signed digest
     # (manifest component `lifecycle-agent`) instead of guessing a mutable tag.
+    # Reuse a content-hashed ACR tag (`agent-<sha256[:12]>`) when none of the
+    # agent's Dockerfile/Rust/bootstrap inputs changed (same pattern as fdai-pg-migrator).
     agent_tag="${ACR_LOGIN}/fdai-lifecycle-agent:${IMAGE_TAG}"
-    echo "[publish-console-release] Building fdai-lifecycle-agent (Dockerfile.hubs.rust target lifecycle-agent)..."
-    agent_build_args=(
-      -f "$ROOT/deploy_rs/Dockerfile.hubs.rust"
-      --target lifecycle-agent
-      --build-arg "FDAI_BUILD_SHA=${SOURCE_COMMIT}"
-      --build-arg "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=${release_codegen_units}"
-      --label "org.opencontainers.image.revision=${SOURCE_COMMIT}"
-      --label "org.opencontainers.image.version=${VERSION}"
-    )
-    if [[ -n "$BUILDX_CACHE_REF" ]]; then
-      agent_cache_ref="${BUILDX_CACHE_REF}-lifecycle-agent"
-      docker buildx build "${agent_build_args[@]}" \
-        --cache-from "type=registry,ref=${agent_cache_ref}" \
-        --cache-to "type=registry,ref=${agent_cache_ref},mode=max,image-manifest=true,oci-mediatypes=true" \
-        --load \
-        -t "$agent_tag" "$ROOT"
-    elif [[ -n "$BUILDX_CACHE_SCOPE" ]]; then
-      agent_cache_scope="${BUILDX_CACHE_SCOPE}-lifecycle-agent"
-      docker buildx build "${agent_build_args[@]}" \
-        --cache-from "type=gha,scope=${agent_cache_scope}" \
-        --cache-to "type=gha,mode=max,scope=${agent_cache_scope}" \
-        --load \
-        -t "$agent_tag" "$ROOT"
-    else
-      docker build "${agent_build_args[@]}" \
-        -t "$agent_tag" "$ROOT"
+    agent_content_hash="$(
+      (
+        cd "$ROOT"
+        printf 'cgu=%s\n' "${release_codegen_units}"
+        {
+          for p in \
+            Cargo.toml Cargo.lock deny.toml deploy_rs/Dockerfile.hubs.rust \
+            scripts/deployment/azure/deploy-console-azure.sh \
+            scripts/deployment/azure/deploy-lifecycle-hub-azure.sh \
+            scripts/deployment/azure/console-installation-licensing.sh \
+            scripts/deployment/azure/update-console-azure.sh \
+            deploy_rs/k8s-postgres-statefulset.yaml \
+            deploy_rs/k8s-core-deployment.yaml \
+            deploy_rs/k8s-operator-deployment.yaml \
+            deploy_rs/k8s-console-v1-deployment.yaml; do
+            [[ -f "$p" ]] && printf '%s\0' "$p"
+          done
+          for d in crates config lifecycle_rs scripts/deployment/azure/lib migrations; do
+            [[ -d "$d" ]] && find "$d" \( -name node_modules -o -name target \) -prune -o -type f -print0
+          done
+        } | LC_ALL=C sort -z -u | xargs -0 -r sha256sum
+      ) | sha256sum | cut -c1-12
+    )"
+    agent_cache_tag="agent-${agent_content_hash}"
+    agent_cache_full_tag="${ACR_LOGIN}/fdai-lifecycle-agent:${agent_cache_tag}"
+    agent_reused=0
+    agent_no_cache_args=()
+    if az acr repository show-tags -n "$ACR_NAME" --repository fdai-lifecycle-agent --query "contains(@, '${agent_cache_tag}')" -o tsv 2>/dev/null | grep -qx 'true'; then
+      # Same rule as fdai-pg-migrator: a cached image must pass the current scan to be reused.
+      if [[ "$TRIVY_SCAN" -eq 1 ]] && ! scan_image "$agent_cache_full_tag"; then
+        echo "[publish-console-release] WARN: cached fdai-lifecycle-agent:${agent_cache_tag} failed its Trivy scan; rebuilding." >&2
+        agent_no_cache_args=(--no-cache)
+      elif docker buildx imagetools create -t "$agent_tag" "$agent_cache_full_tag"; then
+        echo "[publish-console-release] Reused cached fdai-lifecycle-agent:${agent_cache_tag} -> ${IMAGE_TAG} (agent inputs unchanged)."
+        agent_reused=1
+      else
+        echo "[publish-console-release] WARN: could not retag cached fdai-lifecycle-agent:${agent_cache_tag}; rebuilding." >&2
+      fi
     fi
-    if [[ "$TRIVY_SCAN" -eq 1 ]]; then
-      scan_image "$agent_tag"
+    if [[ "$agent_reused" -eq 0 ]]; then
+      echo "[publish-console-release] Building fdai-lifecycle-agent (Dockerfile.hubs.rust target lifecycle-agent)..."
+      agent_build_args=(
+        "${agent_no_cache_args[@]}"
+        -f "$ROOT/deploy_rs/Dockerfile.hubs.rust"
+        --target lifecycle-agent
+        --build-arg "FDAI_BUILD_SHA=${SOURCE_COMMIT}"
+        --build-arg "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=${release_codegen_units}"
+        "${sccache_build_args[@]}"
+        --label "org.opencontainers.image.revision=${SOURCE_COMMIT}"
+        --label "org.opencontainers.image.version=${VERSION}"
+      )
+      if [[ -n "$BUILDX_CACHE_REF" ]]; then
+        agent_cache_ref="${BUILDX_CACHE_REF}-lifecycle-agent"
+        docker buildx build "${agent_build_args[@]}" \
+          --cache-from "type=registry,ref=${agent_cache_ref}" \
+          --cache-to "type=registry,ref=${agent_cache_ref},mode=max,image-manifest=true,oci-mediatypes=true" \
+          --load \
+          -t "$agent_tag" -t "$agent_cache_full_tag" "$ROOT"
+      elif [[ -n "$BUILDX_CACHE_SCOPE" ]]; then
+        agent_cache_scope="${BUILDX_CACHE_SCOPE}-lifecycle-agent"
+        docker buildx build "${agent_build_args[@]}" \
+          --cache-from "type=gha,scope=${agent_cache_scope}" \
+          --cache-to "type=gha,mode=max,scope=${agent_cache_scope}" \
+          --load \
+          -t "$agent_tag" -t "$agent_cache_full_tag" "$ROOT"
+      else
+        docker build "${agent_build_args[@]}" \
+          -t "$agent_tag" -t "$agent_cache_full_tag" "$ROOT"
+      fi
+      if [[ "$TRIVY_SCAN" -eq 1 ]]; then
+        scan_image "$agent_tag"
+      fi
+      docker push "$agent_tag"
+      docker push "$agent_cache_full_tag"
     fi
-    docker push "$agent_tag"
   fi
 fi
 

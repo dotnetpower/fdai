@@ -51,7 +51,7 @@ resource "azurerm_network_security_group" "ci" {
 
   security_rule {
     name                       = "DenyVirtualNetworkOutbound"
-    priority                   = 100
+    priority                   = 200
     direction                  = "Outbound"
     access                     = "Deny"
     protocol                   = "*"
