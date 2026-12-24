@@ -36,7 +36,7 @@ pub(super) const RESOURCE_CONTAINERS_KQL: &str = concat!(
 
 pub(super) const RESOURCES_KQL: &str = concat!(
     "Resources ",
-    "| project id, name, type, kind, location, subscriptionId, resourceGroup, properties, tags, sku, identity"
+    "| project id, name, type, kind, location, subscriptionId, resourceGroup, properties, tags, sku, identity, zones"
 );
 
 pub(super) const AUTHORIZATION_RESOURCES_KQL: &str = concat!(
@@ -1581,6 +1581,15 @@ pub fn project_arg_row(row: &Value) -> (Vec<ProjectedResource>, Vec<ProjectedLin
             inner.insert(String::from("identity_type"), Value::String(String::from(id_type)));
         }
     }
+    // The zone rules read `zones`, which ARM keeps outside `properties` and reports as null for a
+    // resource without zones.
+    let zones = matches!(neutral_type.as_str(), "compute.vm-scale-set" | "cache")
+        .then(|| row.get("zones"))
+        .flatten()
+        .map(|z| if z.is_array() { z.clone() } else { json!([]) });
+    if let Some(zones) = &zones {
+        inner.insert(String::from("zones"), zones.clone());
+    }
     if let Some(st) = &observed_state {
         inner.insert(String::from("state"), Value::String(st.clone()));
         inner.insert(String::from("status"), Value::String(st.clone()));
@@ -1592,10 +1601,14 @@ pub fn project_arg_row(row: &Value) -> (Vec<ProjectedResource>, Vec<ProjectedLin
         inner.entry(vk).or_insert(vv);
     }
 
-    let raw_props_sha256 = serde_json::to_vec(&raw_props)
-        .ok()
-        .map(|b| sha256_hex(&b))
-        .unwrap_or_default();
+    // Hash the zones too, so a stored row without them is refreshed.
+    let raw_props_sha256 = match &zones {
+        Some(zones) => serde_json::to_vec(&(&raw_props, zones)),
+        None => serde_json::to_vec(&raw_props),
+    }
+    .ok()
+    .map(|b| sha256_hex(&b))
+    .unwrap_or_default();
     if !raw_props_sha256.is_empty() {
         inner.insert(
             String::from("_raw_props_sha256"),

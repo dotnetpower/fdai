@@ -53,4 +53,6 @@ pub mod outbox_bridge;
 pub mod pantheon_roster_workers;
 
 #[cfg(test)]
+mod policy_proof_tests;
+#[cfg(test)]
 mod tests;
