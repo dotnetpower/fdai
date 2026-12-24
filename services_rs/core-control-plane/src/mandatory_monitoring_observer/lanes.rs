@@ -37,7 +37,7 @@ use super::collectors::{
     map_activity_rows_to_arm_events, map_aoai_rows, map_app_service_audit_rows, map_audit_rows,
     map_defender_rows, map_egress_rows, map_http_log_counts, map_keyvault_rows,
     map_risk_event_rows, map_signin_rows, map_sp_signin_rows, map_table_health_rows,
-    parse_metrics_totals, AppInventoryEntry, ArgFastLaneRows, ARG_DEFENDER_PRICINGS_KQL,
+    parse_metrics_totals, app_metric_names, app_requests_from_metrics, AppInventoryEntry, ArgFastLaneRows, ARG_DEFENDER_PRICINGS_KQL,
     ARG_SQL_SERVERS_KQL, ARG_WEB_SITES_HOSTS_KQL, LA_AOAI_15M_KQL, LA_APPSVC_HTTP_15M_KQL,
     LA_APP_SERVICE_AUDIT_10M_KQL, LA_AUDIT_15M_KQL, LA_AZURE_ACTIVITY_10M_KQL, LA_EGRESS_15M_KQL,
     LA_KEYVAULT_15M_KQL, LA_RISK_EVENTS_15M_KQL, LA_SIGNIN_15M_KQL, LA_SP_SIGNIN_15M_KQL,
@@ -530,10 +530,16 @@ impl MandatoryMonitoringObserverState {
             let per_call = run.per_call;
             let results: Vec<(AppInventoryEntry, Result<Value, String>, Result<Value, String>)> = stream::iter(apps)
                 .map(|app| async move {
-                    let a = build_metrics_path(&app.resource_id, "Requests,BytesSent", win_start, win_end);
-                    let b = build_metrics_path(&app.resource_id, "CpuTime,AppConnections", win_start, win_end);
+                    let (names_a, names_b) = app_metric_names(&app);
+                    let a = build_metrics_path(&app.resource_id, names_a, win_start, win_end);
                     let ra = bounded(per_call, src.arm_get(&a)).await;
-                    let rb = bounded(per_call, src.arm_get(&b)).await;
+                    let rb = match names_b {
+                        Some(nb) => {
+                            let b = build_metrics_path(&app.resource_id, nb, win_start, win_end);
+                            bounded(per_call, src.arm_get(&b)).await
+                        }
+                        None => Err(String::from("metric_set_not_applicable")),
+                    };
                     (app, ra, rb)
                 })
                 .buffer_unordered(METRICS_CONCURRENCY)
@@ -560,7 +566,7 @@ impl MandatoryMonitoringObserverState {
                     is_slot_or_staging: app.is_slot,
                     is_stopped: app.is_stopped,
                     timestamp_ms: win_start,
-                    requests_count: ma.get("Requests").copied().unwrap_or(0.0).round() as u64,
+                    requests_count: app_requests_from_metrics(&app, &ma),
                     http_log_count: http_counts
                         .get(&app.resource_id.trim_end_matches('/').to_ascii_lowercase())
                         .copied()

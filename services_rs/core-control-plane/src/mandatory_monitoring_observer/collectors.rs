@@ -123,6 +123,7 @@ Resources \
 | where type in~ ('microsoft.web/sites', 'microsoft.web/sites/slots') \
 | project id, name, type, subscriptionId, kind, \
     state = tostring(properties.state), \
+    sku = tostring(properties.sku), \
     enabledHostNames = properties.enabledHostNames";
 
 /// ARG: Defender for Cloud plan tiers (`ex-11`).
@@ -977,7 +978,34 @@ pub struct AppInventoryEntry {
     pub is_slot: bool,
     pub is_stopped: bool,
     pub is_linux: bool,
+    /// Flex Consumption function apps expose a different Azure Monitor metric set
+    /// (no `Requests`/`BytesSent`/`CpuTime`/`AppConnections`), so the baseline lane must query
+    /// function-execution counts instead.
+    pub is_flex_consumption: bool,
     pub scm_host: String,
+}
+
+/// Metric names (`Requests,BytesSent` and `CpuTime,AppConnections`) for the two App Service
+/// metric calls, or the function-execution counters (second call skipped) for Flex Consumption.
+#[must_use]
+pub fn app_metric_names(app: &AppInventoryEntry) -> (&'static str, Option<&'static str>) {
+    if app.is_flex_consumption {
+        ("OnDemandFunctionExecutionCount,AlwaysReadyFunctionExecutionCount", None)
+    } else {
+        ("Requests,BytesSent", Some("CpuTime,AppConnections"))
+    }
+}
+
+/// Request-equivalent count from a parsed metric map (Flex: sum of function executions).
+#[must_use]
+pub fn app_requests_from_metrics(app: &AppInventoryEntry, m: &BTreeMap<String, f64>) -> u64 {
+    let v = if app.is_flex_consumption {
+        m.get("OnDemandFunctionExecutionCount").copied().unwrap_or(0.0)
+            + m.get("AlwaysReadyFunctionExecutionCount").copied().unwrap_or(0.0)
+    } else {
+        m.get("Requests").copied().unwrap_or(0.0)
+    };
+    v.max(0.0).round() as u64
 }
 
 /// Builds App Service / slot inventory (with SCM host for Kudu) from `ARG_WEB_SITES_HOSTS_KQL` rows.
@@ -1013,6 +1041,7 @@ pub fn build_app_inventory(rows: &[Value]) -> Vec<AppInventoryEntry> {
             is_slot: ty.contains("/slots"),
             is_stopped: s(r, "state").eq_ignore_ascii_case("stopped"),
             is_linux: kind.contains("linux"),
+            is_flex_consumption: s(r, "sku").eq_ignore_ascii_case("flexconsumption"),
             scm_host,
         });
     }

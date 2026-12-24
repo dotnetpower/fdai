@@ -16,7 +16,7 @@ locals {
     let ciCallers = ${local.cicd_dynamic_list};
     AzureActivity
     | where TimeGenerated > ago(15m)
-    | where ActivityStatusValue =~ "Success"
+    | where ActivityStatusValue in~ ("Success", "Succeeded")
     | extend Props = tostring(Properties), ResLower = tolower(_ResourceId), CallerLower = tolower(Caller)
     | extend ReqBody = parse_json(tostring(parse_json(Properties).requestbody))
     | extend BasicAuthAllow = tobool(ReqBody.properties.allow)
@@ -61,7 +61,7 @@ locals {
               "Microsoft.Web/sites/slots/stop/action",
               "Microsoft.Web/sites/slots/start/action"
             )
-          | where ActivityStatusValue =~ "Success"
+          | where ActivityStatusValue in~ ("Success", "Succeeded")
           | summarize arg_max(TimeGenerated, OperationNameValue) by ResourceId = tolower(_ResourceId);
         let activityStoppedApps = latestLifecycle | where OperationNameValue endswith "/stop/action" | project ResourceId;
         let activityStartedApps = latestLifecycle | where OperationNameValue endswith "/start/action" | project ResourceId;
@@ -109,7 +109,8 @@ locals {
           | extend KstHour = hourofday(KstTime)
           | where KstHour between (0 .. 5)
           | extend MetricVal = iff(MetricName == "AppConnections", coalesce(Average, Total, 0.0), coalesce(Total, Average, 0.0))
-          | summarize BucketVal = iff(MetricName == "AppConnections", avg(MetricVal), sum(MetricVal)) by _ResourceId, MetricName, KstHour, Bucket15m = bin(KstTime, 15m)
+          | summarize SumVal = sum(MetricVal), AvgVal = avg(MetricVal) by _ResourceId, MetricName, KstHour, Bucket15m = bin(KstTime, 15m)
+          | extend BucketVal = iff(MetricName == "AppConnections", AvgVal, SumVal)
           | summarize BaselineAvg15m = avg(BucketVal), BaselineSamples = count() by _ResourceId, MetricName, KstHour;
         AzureMetrics
         | where TimeGenerated > ago(15m)
@@ -118,7 +119,8 @@ locals {
         | extend KstHour = hourofday(KstTime)
         | where KstHour between (0 .. 5)
         | extend MetricVal = iff(MetricName == "AppConnections", coalesce(Average, Total, 0.0), coalesce(Total, Average, 0.0))
-        | summarize Current15m = iff(MetricName == "AppConnections", avg(MetricVal), sum(MetricVal)) by _ResourceId, MetricName, KstHour
+        | summarize SumVal = sum(MetricVal), AvgVal = avg(MetricVal) by _ResourceId, MetricName, KstHour
+        | extend Current15m = iff(MetricName == "AppConnections", AvgVal, SumVal)
         | join kind=leftouter baseline on _ResourceId, MetricName, KstHour
         | join kind=leftouter appAge on _ResourceId
         | extend ZeroFloor = case(
@@ -169,7 +171,7 @@ locals {
       query                = <<-KQL
         AzureActivity
         | where TimeGenerated > ago(15m)
-        | where ActivityStatusValue =~ "Success"
+        | where ActivityStatusValue in~ ("Success", "Succeeded")
         | where OperationNameValue =~ "MICROSOFT.SECURITY/PRICINGS/WRITE"
         | extend ReqBody = parse_json(tostring(parse_json(Properties).requestbody))
         | extend PricingTier = tostring(ReqBody.properties.pricingTier)
@@ -188,7 +190,7 @@ locals {
       query                = <<-KQL
         AzureActivity
         | where TimeGenerated > ago(15m)
-        | where ActivityStatusValue =~ "Success"
+        | where ActivityStatusValue in~ ("Success", "Succeeded")
         | where OperationNameValue in~ ("Microsoft.Web/sites/basicPublishingCredentialsPolicies/write", "Microsoft.Web/sites/slots/basicPublishingCredentialsPolicies/write")
         | extend ReqBody = parse_json(tostring(parse_json(Properties).requestbody))
         | extend BasicAuthAllow = tobool(ReqBody.properties.allow)
@@ -218,7 +220,7 @@ locals {
         (
           AzureActivity
           | where TimeGenerated > ago(15m)
-          | where ActivityStatusValue =~ "Success"
+          | where ActivityStatusValue in~ ("Success", "Succeeded")
           | where OperationNameValue in~ (
               "Microsoft.Web/sites/extensions/write",
               "Microsoft.Web/sites/sourcecontrols/write",
@@ -252,7 +254,7 @@ locals {
         (
           AzureActivity
           | where TimeGenerated > ago(15m)
-          | where ActivityStatusValue =~ "Success"
+          | where ActivityStatusValue in~ ("Success", "Succeeded")
           | where OperationNameValue =~ "Microsoft.Authorization/elevateAccess/action"
           | project TimeGenerated, Source = "AzureActivity", Actor = Caller, OperationName = OperationNameValue
         )
@@ -383,12 +385,12 @@ locals {
         let ciCallers = ${local.cicd_dynamic_list};
         let baselineIps = AzureActivity
           | where TimeGenerated between (ago(48h) .. ago(10m))
-          | where ActivityStatusValue =~ "Success" and isnotempty(CallerIpAddress)
+          | where ActivityStatusValue in~ ("Success", "Succeeded") and isnotempty(CallerIpAddress)
           | summarize KnownIPs = make_set(CallerIpAddress) by CallerLower = tolower(Caller);
         let recentRbacRaw = AzureActivity
           | where TimeGenerated > ago(1h)
           | where OperationNameValue =~ "Microsoft.Authorization/roleAssignments/write"
-          | where ActivityStatusValue =~ "Success"
+          | where ActivityStatusValue in~ ("Success", "Succeeded")
           | extend ReqBody = parse_json(tostring(parse_json(Properties).requestbody))
           | extend TargetPrincipal = tolower(tostring(ReqBody.properties.principalId)), CallerLower = tolower(Caller);
         let recentRbacPrincipals = union
@@ -397,7 +399,7 @@ locals {
           | summarize RbacTime = max(RbacTime), Hops = make_set(Hop) by PrincipalKey;
         AzureActivity
         | where TimeGenerated > ago(10m)
-        | where ActivityStatusValue =~ "Success"
+        | where ActivityStatusValue in~ ("Success", "Succeeded")
         | where OperationNameValue has_any ("listKeys", "listpublishingcredentials", "host/listkeys", "host/default/listkeys", "regenerateKey", "listAccountSas", "listServiceSas")
         | extend CallerLower = tolower(Caller), CallerOid = tolower(tostring(parse_json(Claims)["http://schemas.microsoft.com/identity/claims/objectidentifier"]))
         | summarize KeyCalls10m = count(), ObservedIPs = make_set(CallerIpAddress), AnyOid = any(CallerOid) by CallerLower
@@ -626,14 +628,15 @@ locals {
       window_duration      = "PT15M"
       action_group_id      = var.critical_action_group_id
       query                = <<-KQL
+        // SecurityAlert only exists once Defender Continuous Export (or Sentinel) has written to the
+        // workspace; the empty typed datatable keeps the rule compilable (SEM0100) until then.
         union isfuzzy=true
-        (
-          SecurityAlert
-          | where TimeGenerated > ago(15m)
-          | where AlertSeverity in~ ("High", "Medium")
-          | where Status !in~ ("Dismissed", "Resolved")
-          | summarize AlertCount = count(), LatestTime = max(TimeGenerated) by AlertName, AlertSeverity, ProviderName, CompromisedEntity
-        )
+          SecurityAlert,
+          (datatable(TimeGenerated:datetime, AlertName:string, AlertSeverity:string, Status:string, ProviderName:string, CompromisedEntity:string)[])
+        | where TimeGenerated > ago(15m)
+        | where AlertSeverity in~ ("High", "Medium")
+        | where Status !in~ ("Dismissed", "Resolved")
+        | summarize AlertCount = count(), LatestTime = max(TimeGenerated) by AlertName, AlertSeverity, ProviderName, CompromisedEntity
       KQL
     }
   }

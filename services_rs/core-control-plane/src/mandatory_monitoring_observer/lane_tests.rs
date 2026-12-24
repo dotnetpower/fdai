@@ -608,3 +608,28 @@ async fn mock_baseline_lane_abstains_without_14_day_history() {
     // Learned after evaluation.
     assert!(state.learned.read().await.kv_callers.len() == 1);
 }
+
+#[test]
+fn flex_consumption_apps_use_function_execution_metrics() {
+    use super::collectors::{app_metric_names, app_requests_from_metrics, build_app_inventory};
+    let rows = vec![
+        json!({"id": "/subscriptions/s/resourceGroups/r/providers/Microsoft.Web/sites/flex",
+            "type": "microsoft.web/sites", "kind": "functionapp,linux", "sku": "FlexConsumption",
+            "subscriptionId": "s", "state": "Running", "enabledHostNames": []}),
+        json!({"id": "/subscriptions/s/resourceGroups/r/providers/Microsoft.Web/sites/web",
+            "type": "microsoft.web/sites", "kind": "app", "sku": "Standard",
+            "subscriptionId": "s", "state": "Running", "enabledHostNames": []}),
+    ];
+    let inv = build_app_inventory(&rows);
+    let flex = inv.iter().find(|a| a.resource_id.ends_with("/flex")).unwrap();
+    let web = inv.iter().find(|a| a.resource_id.ends_with("/web")).unwrap();
+    assert!(flex.is_flex_consumption && !web.is_flex_consumption);
+    assert_eq!(app_metric_names(flex), ("OnDemandFunctionExecutionCount,AlwaysReadyFunctionExecutionCount", None));
+    assert_eq!(app_metric_names(web), ("Requests,BytesSent", Some("CpuTime,AppConnections")));
+    let mut m = std::collections::BTreeMap::new();
+    m.insert(String::from("OnDemandFunctionExecutionCount"), 7.0);
+    m.insert(String::from("AlwaysReadyFunctionExecutionCount"), 3.0);
+    m.insert(String::from("Requests"), 99.0);
+    assert_eq!(app_requests_from_metrics(flex, &m), 10);
+    assert_eq!(app_requests_from_metrics(web, &m), 99);
+}
