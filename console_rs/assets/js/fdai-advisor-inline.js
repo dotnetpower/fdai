@@ -90,6 +90,18 @@
     });
   }
 
+  const ADV_DEFAULT_REASON = "다음 변경 창(ChangeWindow) 승인 반영 예정";
+
+  /** The server sends each rule name in Korean and English, so English mode never guesses one. */
+  function registerEnglishTitles(value, found) {
+    const pairs = found || {};
+    if (value && typeof value === "object") {
+      if (value.title_ko && value.title_en) pairs[value.title_ko] = value.title_en;
+      Object.values(value).forEach((v) => registerEnglishTitles(v, pairs));
+    }
+    if (!found && Object.keys(pairs).length) window.fdaiV1I18n?.registerCatalog?.(pairs);
+  }
+
   async function fetchJson(url, opts, slotKey) {
     const key = slotKey || url.split("?")[0];
     if (!opts || !opts.method || opts.method === "GET") {
@@ -109,6 +121,7 @@
         advShowError(msg);
         throw new Error(msg);
       }
+      registerEnglishTitles(data);
       return data;
     } catch (err) {
       if (err && err.name === "AbortError") return null;
@@ -466,7 +479,7 @@
         <div class="adv-bulk-bar">
           <span id="advSharedSelCnt">선택 ${st.selectedResIds.size}개</span>
           <div class="adv-inline-bar">
-            <input type="text" class="cs-input" id="advSharedReasonInput" value="${esc(st.pendingConfirm?.reason || "다음 변경 창(ChangeWindow) 승인 반영 예정")}" placeholder="연기/예외 사유 (최소 8자)" style="min-width:190px;height:30px;font-size:12px;">
+            <input type="text" class="cs-input" id="advSharedReasonInput" value="${esc(st.pendingConfirm?.reason || (window.fdaiV1I18n?.t?.(ADV_DEFAULT_REASON) ?? ADV_DEFAULT_REASON))}" placeholder="연기/예외 사유 (최소 8자)" style="min-width:190px;height:30px;font-size:12px;">
             <button type="button" class="cs-btn cs-btn-sm cs-btn-primary" id="advSharedReviewFixBtn" ${st.reviewFixLoading ? "disabled aria-busy=\"true\"" : ""} data-ut-title="안전 사전 검증 · Fix PR 초안 생성 (읽기 전용)" data-ut-body="실제 Azure 리소스를 즉시 변경하지 않습니다. 15-에이전트 7대 안전장치 검증 결과와 IaC Fix PR 초안만 생성해 아래에 표시합니다.">${st.reviewFixLoading ? "사전 검증 중…" : "사전 검증 · Fix PR 초안"}</button>
             <button type="button" class="cs-btn cs-btn-sm" data-adv-disp="complete" data-ut-title="거버넌스 완료 상태 기록" data-ut-body="Azure 리소스를 변경하지 않고 선택한 항목을 FDAI 거버넌스 원장에서 완료로 기록합니다 (2단계 확인 필요).">완료 표시</button>
             <button type="button" class="cs-btn cs-btn-sm" data-adv-disp="postpone" data-ut-title="14일 연기 기록" data-ut-body="Azure 리소스를 변경하지 않고 선택한 항목의 권장사항 알림을 14일간 연기합니다 (사유·2단계 확인 필요).">14일 연기</button>

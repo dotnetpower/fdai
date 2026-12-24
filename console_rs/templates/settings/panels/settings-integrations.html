@@ -98,9 +98,9 @@
                         <div class="insp-title">2단계 · Teams 채널 연결 정보 붙여넣기</div>
                         <div id="slTeamsWorkflowsGuide" style="display:grid;gap:8px">
                           <ol class="sl-step-checklist">
-                            <li>Teams에서 알림을 받을 채널 옆 <strong>··· (더보기) → Workflows</strong>를 클릭하세요.</li>
-                            <li><strong>"Webhook 요청을 받으면 채널에 게시 (Post to a channel when a webhook request is received)"</strong>를 선택해 생성된 URL을 복사하세요.</li>
-                            <li>복사한 URL을 아래에 붙여넣고 <strong>[저장 · 연결]</strong>을 누르면 끝납니다.</li>
+                            <li><span class="fdai-text-ko" data-i18n-skip>Teams에서 알림을 받을 채널 옆 <strong>··· (더보기) → Workflows</strong>를 클릭하세요.</span><span class="fdai-text-en">In Teams, next to the channel that should get alerts, click <strong>... (More) → Workflows</strong>.</span></li>
+                            <li><span class="fdai-text-ko" data-i18n-skip><strong>"Webhook 요청을 받으면 채널에 게시 (Post to a channel when a webhook request is received)"</strong>를 선택해 생성된 URL을 복사하세요.</span><span class="fdai-text-en">Choose <strong>"Post to a channel when a webhook request is received"</strong> and copy the URL it creates.</span></li>
+                            <li><span class="fdai-text-ko" data-i18n-skip>복사한 URL을 아래에 붙여넣고 <strong>[저장 · 연결]</strong>을 누르면 끝납니다.</span><span class="fdai-text-en">Paste the URL below and click <strong>[Save and connect]</strong>. That is all.</span></li>
                           </ol>
                           <label class="sl-field-stack" for="slA1TeamsWebhookInput">
                             <span>Teams Workflows 웹훅 URL (저장 즉시 화면에서 삭제 · 시크릿 미노출)</span>
@@ -109,7 +109,7 @@
                         </div>
                         <div class="sl-field-stack" style="gap:6px">
                           <label for="slA1TeamsChannelLinkInput"><span>Teams 채널 링크 붙여넣기 (채널명 · 팀 ID · 테넌트 ID 자동 인식)</span></label>
-                          <div class="wb-item-sub"><strong>어디서 복사하나요?</strong> Microsoft Teams → 팀 채널 이름 옆 <strong>[···]</strong> 클릭 → <strong>[채널 링크 가져오기]</strong> → <strong>[복사]</strong> 후 아래에 붙여넣으세요.</div>
+                          <div class="wb-item-sub"><span class="fdai-text-ko" data-i18n-skip><strong>어디서 복사하나요?</strong> Microsoft Teams → 팀 채널 이름 옆 <strong>[···]</strong> 클릭 → <strong>[채널 링크 가져오기]</strong> → <strong>[복사]</strong> 후 아래에 붙여넣으세요.</span><span class="fdai-text-en"><strong>Where do I copy it?</strong> In Microsoft Teams, next to the channel name, click <strong>[...]</strong> → <strong>[Get link to channel]</strong> → <strong>[Copy]</strong>, then paste it below.</span></div>
                           <input type="url" class="cs-input" id="slA1TeamsChannelLinkInput" maxlength="512" autocomplete="off" spellcheck="false" placeholder="https://teams.microsoft.com/l/channel/19%3A.../General?groupId=...&tenantId=..." aria-label="Teams 채널 링크">
                         </div>
                         <div class="wb-item-sub" id="slA1TeamsParsedPreview" role="status" aria-live="polite" hidden></div>
@@ -211,9 +211,9 @@
                       <div class="insp-card" id="slSlackStep1Panel" data-slack-step-panel="1" style="display:grid;gap:10px">
                         <div class="insp-title">1단계 · Slack 앱 만들기 및 워크스페이스 설치 (최초 1회)</div>
                         <ol class="sl-step-checklist">
-                          <li>아래 <strong>[Slack 앱 만들기 열기]</strong> 버튼을 클릭하고, Slack 화면에서 <strong>Create</strong>를 누르세요.</li>
-                          <li>생성된 앱의 좌측 메뉴에서 <strong>Install App → Install to Workspace</strong>를 누른 뒤 채널 1개를 선택하고 <strong>Allow(허용)</strong>를 누르세요.</li>
-                          <li>설치가 끝나야 2단계에서 복사할 <code>xoxb-...</code> 토큰이 생성됩니다.</li>
+                          <li><span class="fdai-text-ko" data-i18n-skip>아래 <strong>[Slack 앱 만들기 열기]</strong> 버튼을 클릭하고, Slack 화면에서 <strong>Create</strong>를 누르세요.</span><span class="fdai-text-en">Click <strong>[Open Slack App Creator]</strong> below, then click <strong>Create</strong> in Slack.</span></li>
+                          <li><span class="fdai-text-ko" data-i18n-skip>생성된 앱의 좌측 메뉴에서 <strong>Install App → Install to Workspace</strong>를 누른 뒤 채널 1개를 선택하고 <strong>Allow(허용)</strong>를 누르세요.</span><span class="fdai-text-en">In the left menu of the new app, click <strong>Install App → Install to Workspace</strong>, choose one channel and click <strong>Allow</strong>.</span></li>
+                          <li><span class="fdai-text-ko" data-i18n-skip>설치가 끝나야 2단계에서 복사할 <code>xoxb-...</code> 토큰이 생성됩니다.</span><span class="fdai-text-en">The <code>xoxb-...</code> token you copy in step 2 exists only after the install is done.</span></li>
                         </ol>
                         <div class="toolbar-inline">
                           <a class="cs-btn cs-btn-sm cs-btn-accent" id="slA1SlackManifestBtn" href="https://api.slack.com/apps?new_app=1" target="_blank" rel="noopener noreferrer" data-action-surface="external">Slack 앱 만들기 열기</a>
@@ -243,7 +243,7 @@
                             <label class="sl-field-stack" for="slA1SlackBotTokenInput">
                               <span>1. Bot Token (<code>xoxb-...</code>)</span>
                               <input type="password" class="cs-input" id="slA1SlackBotTokenInput" maxlength="256" autocomplete="off" spellcheck="false" placeholder="xoxb-..." aria-label="Slack Bot Token xoxb">
-                              <span class="wb-item-sub">위치: 좌측 <strong>OAuth &amp; Permissions</strong> 맨 위 (설치 후 표시됨)</span>
+                              <span class="wb-item-sub"><span class="fdai-text-ko" data-i18n-skip>위치: 좌측 <strong>OAuth &amp; Permissions</strong> 맨 위 (설치 후 표시됨)</span><span class="fdai-text-en">Where: top of <strong>OAuth &amp; Permissions</strong> on the left (shown after the install)</span></span>
                             </label>
                             <label class="sl-field-stack" for="slA1SlackAppTokenInput">
                               <span>2. App Token (<code>xapp-...</code>)</span>
@@ -340,8 +340,8 @@
                         <details class="cs-disclosure" id="slA1SlackGuideBox">
                           <summary><span>전체 설정 참고 가이드 (스레드 이어말하기 · 수동 환경변수)</span><span class="disc-meta">참고 문서</span></summary>
                           <div class="disc-body" style="display:grid;gap:6px">
-                            <div class="wb-item-sub">· <strong>스레드 자동 이어말하기:</strong> 봇이 답한 스레드에서는 <code>@봇이름</code> 없이 이어서 질문할 수 있으며, Slack 앱 <code>Event Subscriptions</code>에 <code>message.channels</code> / <code>message.groups</code>가 포함되어야 합니다.</div>
-                            <div class="wb-item-sub">· <strong>외부 접속 URL:</strong> 운영 환경에서 Slack 답변 내 콘솔 링크를 공용 HTTPS 주소로 열려면 <code>FDAI_CONSOLE_PUBLIC_URL</code> 환경변수를 설정하세요.</div>
+                            <div class="wb-item-sub"><span class="fdai-text-ko" data-i18n-skip>· <strong>스레드 자동 이어말하기:</strong> 봇이 답한 스레드에서는 <code>@봇이름</code> 없이 이어서 질문할 수 있으며, Slack 앱 <code>Event Subscriptions</code>에 <code>message.channels</code> / <code>message.groups</code>가 포함되어야 합니다.</span><span class="fdai-text-en">· <strong>Continue in a thread:</strong> In a thread the bot has answered, you can ask more without <code>@botname</code>. The <code>Event Subscriptions</code> of the Slack app must include <code>message.channels</code> / <code>message.groups</code>.</span></div>
+                            <div class="wb-item-sub"><span class="fdai-text-ko" data-i18n-skip>· <strong>외부 접속 URL:</strong> 운영 환경에서 Slack 답변 내 콘솔 링크를 공용 HTTPS 주소로 열려면 <code>FDAI_CONSOLE_PUBLIC_URL</code> 환경변수를 설정하세요.</span><span class="fdai-text-en">· <strong>Public URL:</strong> To open console links in Slack answers with a public HTTPS address in production, set the environment variable <code>FDAI_CONSOLE_PUBLIC_URL</code>.</span></div>
                           </div>
                         </details>
                       </div>
@@ -405,9 +405,9 @@
                     <details class="cs-disclosure" id="slWebhookGuideBox">
                       <summary><span>단방향 알림(A2/A4) vs 양방향 승인·채팅(A1/A3) 차이 및 30초 연결 가이드</span><span class="disc-meta">간단 안내</span></summary>
                       <div class="disc-body" style="display:grid;gap:6px">
-                        <div class="wb-item-sub"><strong>신뢰 경계 차이:</strong> 이 영역은 장애 경보·운영 요약 <strong>단방향 발송 전용</strong>(승인·실행 권한 없음)입니다. Slack에서 질문·채팅(A3)이나 승인 버튼 응답(A1)까지 받으려면 위쪽 <strong>승인 · 채팅 양방향 채널</strong>을 사용하세요.</div>
-                        <div class="wb-item-sub"><strong>30초 연결 순서:</strong> ① <strong>[1. Slack 앱 1-Click 생성 (Manifest)]</strong> 클릭 → <strong>Create</strong> → <strong>Install to Workspace</strong> → 채널 선택 → ② Slack <code>Incoming Webhooks</code>에서 <code>https://hooks.slack.com/services/...</code> 복사 → ③ 아래 입력창에 붙여넣고 <strong>[채널 등록 (마스킹)]</strong> 및 <strong>[환경변수 1줄 복사]</strong>로 <code>.fdai/local-runtime.env</code>에 추가합니다.</div>
-                        <div class="wb-item-sub"><strong>참고:</strong> 앱 최초 설치 직후 Slack이 개인 사용자 이름으로 "통합 앱을 추가했습니다" 시스템 안내를 1회 표시할 수 있으며, 실제 FDAI 경보 알림은 항상 <strong>봇/앱 이름</strong>으로 발송됩니다.</div>
+                        <div class="wb-item-sub"><span class="fdai-text-ko" data-i18n-skip><strong>신뢰 경계 차이:</strong> 이 영역은 장애 경보·운영 요약 <strong>단방향 발송 전용</strong>(승인·실행 권한 없음)입니다. Slack에서 질문·채팅(A3)이나 승인 버튼 응답(A1)까지 받으려면 위쪽 <strong>승인 · 채팅 양방향 채널</strong>을 사용하세요.</span><span class="fdai-text-en"><strong>What it can do:</strong> This section only <strong>sends one way</strong>: incident alerts and operations summaries, with no approval or execution rights. To get questions and chat (A3) or approval button answers (A1) in Slack, use the <strong>two-way approval and chat channel</strong> above.</span></div>
+                        <div class="wb-item-sub"><span class="fdai-text-ko" data-i18n-skip><strong>30초 연결 순서:</strong> ① <strong>[1. Slack 앱 1-Click 생성 (Manifest)]</strong> 클릭 → <strong>Create</strong> → <strong>Install to Workspace</strong> → 채널 선택 → ② Slack <code>Incoming Webhooks</code>에서 <code>https://hooks.slack.com/services/...</code> 복사 → ③ 아래 입력창에 붙여넣고 <strong>[채널 등록 (마스킹)]</strong> 및 <strong>[환경변수 1줄 복사]</strong>로 <code>.fdai/local-runtime.env</code>에 추가합니다.</span><span class="fdai-text-en"><strong>Connect in 30 seconds:</strong> ① Click <strong>[1. Create the Slack app in one click]</strong> → <strong>Create</strong> → <strong>Install to Workspace</strong> → choose a channel → ② copy <code>https://hooks.slack.com/services/...</code> from <code>Incoming Webhooks</code> in Slack → ③ paste it below, click <strong>[Register Channel (Masked)]</strong> and <strong>[Copy 1-Line Env Var]</strong>, and add the line to <code>.fdai/local-runtime.env</code>.</span></div>
+                        <div class="wb-item-sub"><span class="fdai-text-ko" data-i18n-skip><strong>참고:</strong> 앱 최초 설치 직후 Slack이 개인 사용자 이름으로 "통합 앱을 추가했습니다" 시스템 안내를 1회 표시할 수 있으며, 실제 FDAI 경보 알림은 항상 <strong>봇/앱 이름</strong>으로 발송됩니다.</span><span class="fdai-text-en"><strong>Note:</strong> Right after the first install, Slack may show one system message under your own name saying that an integration was added. FDAI alerts are always sent under the <strong>bot or app name</strong>.</span></div>
                       </div>
                     </details>
                     <details class="cs-disclosure" id="slSlackOauthSetupBox" hidden>

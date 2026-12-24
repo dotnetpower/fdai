@@ -825,6 +825,11 @@
 
   const origTextMap = new WeakMap();
   const origAttrMap = new WeakMap();
+  // What this engine last wrote into a node. Text that still equals it is our own output, so the
+  // kept original is translated again. A first pass runs before the English catalog has loaded and
+  // can leave part of a sentence in Korean.
+  const shownTextMap = new WeakMap();
+  const shownAttrMap = new WeakMap();
   let origDocTitle = "";
   let currentLang = readStoredLang();
   let isApplying = false;
@@ -838,7 +843,8 @@
     const parent = node.parentElement;
     if (!parent) return true;
     if (SKIP_TAGS.has(parent.tagName)) return true;
-    if (parent.closest("[data-i18n-skip], pre, .cs-code-pre, .ed-hl, .sl-url-code")) {
+    // Code stays as it is, except the one-line before and after notes, which the console writes.
+    if (parent.closest("[data-i18n-skip], pre, .cs-code-pre, .ed-hl:not(.diff-line-del, .diff-line-add), .sl-url-code")) {
       return true;
     }
     // Skip inline <code> unless it holds Korean operator prose (e.g., drawer-tech-row values).
@@ -873,8 +879,10 @@
         return;
       }
       if (KO_RE.test(cur)) {
-        origTextMap.set(node, cur);
-        const next = translateKoToEn(cur);
+        const own = origTextMap.has(node) && shownTextMap.get(node) === cur;
+        if (!own) origTextMap.set(node, cur);
+        const next = translateKoToEn(origTextMap.get(node));
+        shownTextMap.set(node, next);
         if (next !== cur) node.nodeValue = next;
       } else if (origTextMap.has(node)) {
         const orig = origTextMap.get(node);
@@ -915,8 +923,14 @@
             map = new Map();
             origAttrMap.set(el, map);
           }
-          map.set(attr, cur);
-          const next = translateKoToEn(cur);
+          let shown = shownAttrMap.get(el);
+          if (!shown) {
+            shown = new Map();
+            shownAttrMap.set(el, shown);
+          }
+          if (!(map.has(attr) && shown.get(attr) === cur)) map.set(attr, cur);
+          const next = translateKoToEn(map.get(attr));
+          shown.set(attr, next);
           if (next !== cur) el.setAttribute(attr, next);
         }
       } else if (map && map.has(attr)) {
@@ -978,7 +992,7 @@
     }
     const roots = Array.from(pendingRoots);
     pendingRoots.clear();
-    isApplying = true;
+    beginApplying();
     try {
       applyDocumentTitle("en");
       roots.forEach((r) => {
@@ -1001,6 +1015,27 @@
     }
   }
 
+  function queueRecords(records) {
+    if (isApplying || currentLang !== "en") return;
+    for (let i = 0; i < records.length; i += 1) {
+      const rec = records[i];
+      if (rec.type === "characterData") {
+        scheduleMutationFlush(rec.target);
+      } else if (rec.type === "attributes") {
+        scheduleMutationFlush(rec.target);
+      } else if (rec.type === "childList" && rec.addedNodes.length > 0) {
+        rec.addedNodes.forEach((n) => scheduleMutationFlush(n));
+      }
+    }
+  }
+
+  // Each pass drops the records of its own writes. A page script may have rendered new text just
+  // before the pass in the same task, so keep those records first.
+  function beginApplying() {
+    if (observer) queueRecords(observer.takeRecords());
+    isApplying = true;
+  }
+
   function ensureObserver(lang) {
     if (lang !== "en") {
       if (observer) {
@@ -1011,19 +1046,7 @@
     }
     if (!document.body) return;
     if (!observer) {
-      observer = new MutationObserver((records) => {
-        if (isApplying || currentLang !== "en") return;
-        for (let i = 0; i < records.length; i += 1) {
-          const rec = records[i];
-          if (rec.type === "characterData") {
-            scheduleMutationFlush(rec.target);
-          } else if (rec.type === "attributes") {
-            scheduleMutationFlush(rec.target);
-          } else if (rec.type === "childList" && rec.addedNodes.length > 0) {
-            rec.addedNodes.forEach((n) => scheduleMutationFlush(n));
-          }
-        }
-      });
+      observer = new MutationObserver(queueRecords);
     }
     observer.observe(document.body, {
       subtree: true,
@@ -1082,6 +1105,7 @@
         TRANSLATION_CACHE.clear();
         if (currentLang === "en" && document.body) {
           applyLocale("en", document);
+          window.dispatchEvent(new Event("fdai:i18n-ready"));
         }
         resolve(true);
       };
@@ -1106,7 +1130,7 @@
 
     if (!document.body) return resolved;
 
-    isApplying = true;
+    beginApplying();
     try {
       applyDocumentTitle(resolved);
       walkAndApply(root || document, resolved);
@@ -1142,10 +1166,18 @@
     return applyLocale(resolved, document);
   }
 
+  // Text built by a screen script. Before the catalog has loaded a sentence can come back half
+  // translated. Return the Korean text then: the observer translates it as a whole when the catalog
+  // arrives.
+  function translateWhole(raw) {
+    const out = translateKoToEn(raw);
+    return !window.__FDAI_I18N_CATALOG__ && KO_RE.test(out) ? String(raw ?? "") : out;
+  }
+
   function t(koText, enOverride) {
     if (currentLang !== "en") return String(koText ?? "");
     if (typeof enOverride === "string" && enOverride.length > 0) return enOverride;
-    return translateKoToEn(koText);
+    return translateWhole(koText);
   }
 
   function registerCatalog(entries) {
@@ -1168,15 +1200,13 @@
     return added;
   }
 
-  function registerRules(rules) {
+  /** `first` puts the rules ahead of the registered ones, for whole sentences that a broad rule would cut up. */
+  function registerRules(rules, first) {
     if (!Array.isArray(rules) || rules.length === 0) return 0;
-    let added = 0;
-    rules.forEach((entry) => {
-      if (Array.isArray(entry) && entry[0] instanceof RegExp && typeof entry[1] === "function") {
-        DOMAIN_RULES.push(entry);
-        added += 1;
-      }
-    });
+    const valid = rules.filter((entry) => Array.isArray(entry) && entry[0] instanceof RegExp && typeof entry[1] === "function");
+    const added = valid.length;
+    if (first) DOMAIN_RULES.unshift(...valid);
+    else DOMAIN_RULES.push(...valid);
     if (added > 0) {
       TRANSLATION_CACHE.clear();
       if (currentLang === "en" && document.body) {
@@ -1203,7 +1233,7 @@
     setLang,
     apply: applyLocale,
     t,
-    translate: translateKoToEn,
+    translate: translateWhole,
     registerCatalog,
     registerRules,
   };

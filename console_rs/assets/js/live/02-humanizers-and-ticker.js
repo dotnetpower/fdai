@@ -169,7 +169,8 @@
     if (globalPulsePaused) {
       setHeartbeatWaveState(pill, "paused");
       if (deltaDot) deltaDot.hidden = true;
-      const pausedAge = globalLastPulseRxAt ? (formatAgeKo(globalLastPulseRxAt) + " 마지막 갱신") : "일시정지";
+      const rxAge = formatAgeKo(globalLastPulseRxAt);
+      const pausedAge = globalLastPulseRxAt ? tUi(rxAge + " 마지막 갱신", "last updated " + rxAge) : tUi("일시정지", "Paused");
       const sr = "실시간 동기화 일시정지 · " + pausedAge;
       if (lbl) lbl.textContent = sr;
       pill.setAttribute("aria-label", sr);
@@ -178,7 +179,7 @@
       pill.setAttribute(
         "data-ut-body",
         globalLastPulseRxAt
-          ? (formatAgeKo(globalLastPulseRxAt) + "에 마지막으로 갱신되었습니다. 클릭하면 실시간 동기화를 재개합니다.")
+          ? tUi(rxAge + "에 마지막으로 갱신되었습니다. 클릭하면 실시간 동기화를 재개합니다.", "Last updated " + rxAge + ". Click to resume live sync.")
           : "실시간 감지가 일시정지되었습니다. 클릭하면 실시간 동기화를 재개합니다."
       );
       pill.setAttribute("data-ut-meta", "클릭 시 실시간 동기화 재개");
@@ -204,7 +205,8 @@
     if (!measured) {
       setHeartbeatWaveState(pill, "offline");
       if (deltaDot) deltaDot.hidden = true;
-      const offAge = globalLastPulseRxAt ? (formatAgeKo(globalLastPulseRxAt) + " 확인") : "미연결";
+      const rxAge = formatAgeKo(globalLastPulseRxAt);
+      const offAge = globalLastPulseRxAt ? tUi(rxAge + " 확인", "checked " + rxAge) : tUi("미연결", "not connected");
       const sr = "실시간 미연결 · " + offAge;
       if (lbl) lbl.textContent = sr;
       pill.setAttribute("aria-label", sr);
@@ -235,7 +237,7 @@
     const recentSseTxt = wave.recentEvents > 0
       ? (" · 최근 " + PULSE_WAVE_BUCKETS + "초 SSE " + wave.recentEvents.toLocaleString() + "건")
       : (" · 최근 " + PULSE_WAVE_BUCKETS + "초 SSE 0건(연결 핑 정상)");
-    const sr = "실시간 연결됨 · " + age + "에 갱신됨" + deltaTxt + recentSseTxt;
+    const sr = "실시간 연결됨 · " + tUi(age + "에 갱신됨", "updated " + age) + deltaTxt + recentSseTxt;
     const srOut =
       window.fdaiV1I18n && typeof window.fdaiV1I18n.t === "function"
         ? window.fdaiV1I18n.t(sr)
@@ -252,10 +254,10 @@
         ? window.fdaiV1I18n.t(String(v))
         : String(v);
     pill.setAttribute("data-ut-title", tLive("실시간 연결됨"));
-    pill.setAttribute("data-ut-val", tLive(age + " 갱신"));
+    pill.setAttribute("data-ut-val", tUi(age + " 갱신", "Updated " + age));
     pill.setAttribute(
       "data-ut-body",
-      tLive(age + "에 갱신되었습니다" + deltaTxt + recentSseTxt + " · 관측 리소스 " + resTotal + "개 · 승인 대기 " + hil + "건 · 최근 관측: " + targetKo)
+      tLive(tUi(age + "에 갱신되었습니다", "Updated " + age) + deltaTxt + recentSseTxt + " · 관측 리소스 " + resTotal + "개 · 승인 대기 " + hil + "건 · 최근 관측: " + targetKo)
     );
     pill.setAttribute("data-ut-meta", tLive("원장 #" + seq + " · DB 응답 " + lat + " · 클릭 시 일시정지/재개"));
     pill.setAttribute("data-ut-tone", "live");
