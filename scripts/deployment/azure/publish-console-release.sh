@@ -569,9 +569,12 @@ MIG_DOCKER_EOF
       )
       build_stack_target() {
         local target="$1" full_tag="$2" export_cache="$3"
+        shift 3
+        local extra_build_args=("$@")
         if [[ -n "$BUILDX_CACHE_REF" ]]; then
           local buildx_args=(
             "${common_build_args[@]}"
+            ${extra_build_args[@]+"${extra_build_args[@]}"}
             --target "$target"
             --cache-from "type=registry,ref=${BUILDX_CACHE_REF}"
             --load
@@ -584,6 +587,7 @@ MIG_DOCKER_EOF
         elif [[ -n "$BUILDX_CACHE_SCOPE" ]]; then
           local buildx_args=(
             "${common_build_args[@]}"
+            ${extra_build_args[@]+"${extra_build_args[@]}"}
             --target "$target"
             --cache-from "type=gha,scope=${BUILDX_CACHE_SCOPE}"
             --load
@@ -595,6 +599,7 @@ MIG_DOCKER_EOF
           docker buildx build "${buildx_args[@]}" "$ROOT"
         else
           docker build "${common_build_args[@]}" \
+            ${extra_build_args[@]+"${extra_build_args[@]}"} \
             --target "$target" \
             -t "$full_tag" \
             "$ROOT"
@@ -605,6 +610,20 @@ MIG_DOCKER_EOF
       operator_tag="${ACR_LOGIN}/fdai-operator-service:${IMAGE_TAG}"
       core_tag="${ACR_LOGIN}/fdai-core-control-plane:${IMAGE_TAG}"
 
+      scan_console_with_cache_retry() {
+        if scan_image "$console_tag"; then
+          return 0
+        fi
+        echo "[publish-console-release] WARN: fdai-console-v1 failed Trivy scan; rebuilding console-runtime-base without layer cache to pick up fresh Debian security patches..." >&2
+        trivy_db_args=(--skip-db-update --skip-java-db-update)
+        if [[ -n "$BUILDX_CACHE_REF" || -n "$BUILDX_CACHE_SCOPE" ]]; then
+          build_stack_target "console" "$console_tag" 1 --no-cache-filter console-runtime-base
+        else
+          build_stack_target "console" "$console_tag" 0 --no-cache
+        fi
+        scan_image "$console_tag"
+      }
+
       # Build console first so the shared builder stage runs once and exports the remote
       # BuildKit cache once; then overlap console's scan+push(+mirror) with parallel
       # operator/core builds+scans+pushes(+mirrors).
@@ -613,7 +632,7 @@ MIG_DOCKER_EOF
       # When --trivy-scan is active and pg-migrator was skipped/missing db refresh, ensure
       # the DB is warm before launching parallel scans.
       if [[ "$TRIVY_SCAN" -eq 1 && "${#trivy_db_args[@]}" -eq 0 ]]; then
-        scan_image "$console_tag"
+        scan_console_with_cache_retry
         console_already_scanned=1
       else
         console_already_scanned=0
@@ -622,7 +641,7 @@ MIG_DOCKER_EOF
       stack_job_pids=()
       (
         if [[ "$TRIVY_SCAN" -eq 1 && "$console_already_scanned" -eq 0 ]]; then
-          scan_image "$console_tag"
+          scan_console_with_cache_retry
         fi
         docker push "$console_tag"
         if [[ -n "$MIRROR_ACR" && "$MIRROR_ACR" != "$ACR_NAME" ]]; then

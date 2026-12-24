@@ -12,6 +12,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
     FDAI_EASM_EGRESS_DENY_CIDRS="169.254.0.0/16,127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,64:ff9b::/96"
 
 RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends \
         ca-certificates \
         chromium \

@@ -316,4 +316,14 @@ grep -Eq '^ARG (NODE|RUST)_BASE_IMAGE=.*@sha256:[0-9a-f]{64}$' "$ROOT/deploy_rs/
 grep -qx '\*\*/node_modules/' "$ROOT/.dockerignore" || fail ".dockerignore must exclude **/node_modules/"
 ok "Dockerfile.hubs.rust digest-pinned, agent stage de-duplicated, node_modules ignored"
 
+echo "[test] 12. Trivy Debian base-layer security hardening"
+awk '/AS console-runtime-base/{on=1} on && /^FROM /{if(seen++) exit} on' "$ROOT/deploy_rs/Dockerfile.distroless" \
+  | grep -Fq 'apt-get upgrade -y --no-install-recommends' \
+  || fail "console-runtime-base must run apt-get upgrade -y --no-install-recommends"
+grep -Fq 'apt-get upgrade -y --no-install-recommends' "$ROOT/deploy_rs/Dockerfile.easm-visual-probe" \
+  || fail "Dockerfile.easm-visual-probe must run apt-get upgrade -y --no-install-recommends"
+grep -Fq -- '--no-cache-filter console-runtime-base' "$PUB_SH" \
+  || fail "publish-console-release.sh must retry stale console-runtime-base layer on Trivy failure"
+ok "Debian runtime images run apt-get upgrade and publish retries stale console-runtime-base on Trivy failure"
+
 echo "ALL ${PASS} LIFECYCLE HUB INFRA CHECKS PASSED"

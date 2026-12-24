@@ -245,6 +245,7 @@ FROM ${DEBIAN_BASE_IMAGE} AS console-runtime-base
 WORKDIR /app
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends \
         ca-certificates \
         fontconfig \
