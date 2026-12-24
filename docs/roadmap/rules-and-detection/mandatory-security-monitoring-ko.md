@@ -1,7 +1,7 @@
 ---
 title: 필수 보안 관제 기준
 translation_of: mandatory-security-monitoring.md
-translation_source_sha: 9bad62ac5ad16c01dee1979f97617c4e385f5a4e
+translation_source_sha: 761ec3d764b5ce59a30f995f422c1a059fe9bf58
 translation_revised: 2026-12-24
 ---
 # 필수 보안 관제 기준
@@ -28,19 +28,7 @@ KST 심야 `00:00-06:00`, 10분 슬라이딩 반복, `Failed`/`Denied` 반복 �
 1:1로 매핑되며 루트 [`infra/main.tf`](../../../infra/main.tf)의 선택 토글
 `enable_mandatory_35_monitoring`으로 연결됩니다.
 
-```mermaid
-flowchart LR
-    AL["Azure Activity Log (32개 통제 / 102개 오퍼레이션)"] --> ALA["Activity Log Alerts (IaC / Policy DINE)"]
-    LA["Log Analytics + Metrics + ARG"] --> SQR["Scheduled Queries v2 + 동적 메트릭 알람"]
-    ALA -->|"무예외 상"| AG_CRIT["Action Group: Teams + SMS + Webhook"]
-    ALA -->|"문맥 필터 상/중"| WH["FDAI Common Alert Schema Webhook + 보강기"]
-    SQR --> OBS["FDAI Core Control Plane 옵저버 (3-Lane + PG 저장소)"]
-    WH --> OBS
-    OBS --> ENG["Pure-Rust 필수 탐지 엔진 + 중복 제거 (T0)"]
-    ENG --> GATE["Finding -> RiskGate (Shadow / 사람 승인 / A3-E)"]
-    GATE --> AG_CRIT
-    GATE --> RUN["EX-06 통제형 고비용 차단 런북"]
-```
+![설계 한눈에 보기. 주요 단계는 Azure Activity Log (32개 통제 / 102개 오퍼레이션), Activity Log Alerts (IaC / Policy DINE), Log Analytics + Metrics + ARG, Scheduled Queries v2 + 동적 메트릭 알람, Action Group: Teams + SMS + Webhook, FDAI Common Alert Schema Webhook + 보강기, FDAI Core Control Plane 옵저버 (3-Lane + PG 저장소), Pure-Rust 필수 탐지 엔진 + 중복 제거 (T0), Finding -> RiskGate (Shadow / 사람 승인 / A3-E), EX-06 통제형 고비용 차단 런북입니다.](../../diagrams/generated/fdai-roadmap-rules-and-detection-mandatory-security-monitoring-01.ko.svg)
 
 ## 관제 항목군 (기본 35개 + 확장 15개 통제)
 

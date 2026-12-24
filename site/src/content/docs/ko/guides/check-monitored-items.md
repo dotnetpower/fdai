@@ -1,0 +1,1 @@
+../../../../../../docs/user-guide/guides/check-monitored-items-ko.md
