@@ -224,18 +224,25 @@ turn this option on.
 
 ### Show the organization name and profile photo
 
-The account menu shows the name, roles, and tenant ID of the signed-in user without extra setup. Two
-optional flags of `deploy-console-azure.sh` add more:
+The account menu shows the name, roles, organization name, and tenant ID of the signed-in user
+without extra setup, on both Container Apps and AKS. These flags of `deploy-console-azure.sh` change
+that:
 
-| Flag | Shows | Permission |
-|------|-------|------------|
-| `--account-org-name` | The organization name next to the tenant ID | None |
-| `--account-photo` | The user's Microsoft profile photo instead of initials | Microsoft Graph application permission `ProfilePhoto.Read.All` on the Console managed identity |
+| Flag | Effect | Permission |
+|------|--------|------------|
+| `--org-display-name <name>` | Sets the organization name yourself | None |
+| `--no-account-org-name` | Hides the organization name and shows only the tenant ID | None |
+| `--account-photo` | Shows the user's Microsoft profile photo instead of initials | Microsoft Graph application permission `ProfilePhoto.Read.All` on the Console managed identity |
+
+The installer reads the organization name with your Azure sign-in and records it for the Console. A
+managed identity may not receive the name from Azure. If the installer reports that no name was
+returned, run it again with `--org-display-name`. To add the name to a Console installed earlier, run
+the installer again; an update alone does not add it.
 
 When you may not grant the Graph permission, the installation continues and prints the command for an
 administrator. Until then, the menu shows initials. A new grant can take up to 24 hours to apply. Pass
-the flags again on every later run of the installer; a run without them turns the features off. Updates
-keep them. See [Console Account Menu](../roadmap/interfaces/console-account-menu.md).
+`--account-photo` or `--no-account-org-name` again on every later run of the installer. Updates keep
+the current settings. See [Console Account Menu](../roadmap/interfaces/console-account-menu.md).
 
 ## Alternative: App Service Linux B1 Sidecars
 

@@ -350,6 +350,27 @@ fdai_openai_grant_command() {
 }
 
 # ---------------------------------------------------------------------------
+# Account menu organization name: recorded at installation, because Azure Resource Manager can omit the
+# name when the Console managed identity asks
+# ---------------------------------------------------------------------------
+# fdai_clean_org_name <name> - prints the trimmed name; rc 1 when the Console would not show it.
+fdai_clean_org_name() {
+  jq -ner --arg n "$1" '$n | gsub("^\\s+|\\s+$"; "")
+    | select(length > 0 and length <= 160 and (startswith("secretref:") | not)
+        and (explode | all(. >= 32 and (. < 127 or . > 159))))' 2>/dev/null
+}
+
+# fdai_tenant_display_name <tenant_id> - prints the name of the tenant as the signed-in account sees it.
+fdai_tenant_display_name() {
+  local rows name
+  rows="$(az rest --method GET \
+    --uri "${FDAI_ARM_ENDPOINT:-https://management.azure.com}/tenants?api-version=2022-12-01" -o json 2>/dev/null)" || return 1
+  name="$(jq -er --arg t "${1,,}" '[.value[] | select((.tenantId // "" | ascii_downcase) == $t) | .displayName // empty][0] // empty' \
+    <<<"$rows" 2>/dev/null)" || return 1
+  fdai_clean_org_name "$name"
+}
+
+# ---------------------------------------------------------------------------
 # Account menu photo (optional): the Console identity reads profile photos through Microsoft Graph
 # ---------------------------------------------------------------------------
 FDAI_GRAPH_APP_ID="00000003-0000-0000-c000-000000000000"

@@ -2,7 +2,7 @@
 title: Azure에 FDAI 관리 콘솔 배포
 description: Pure-Rust FDAI 관리 콘솔의 5가지 Azure 호스팅 구성을 비교하고, Entra ID 및 Azure PostgreSQL 연동 배포 방법과 구독 환경 제약 대응법을 안내합니다.
 translation_of: azure-console-deployment.md
-translation_source_sha: 069fb7a4dfccb1e0902db817c97d83a93c6fbaeb
+translation_source_sha: 5a3e1da5aefc27aab6f6e6e8cc7b5d4fbfc5c2b6
 translation_revised: 2026-12-25
 ---
 
@@ -220,17 +220,23 @@ scripts/deployment/azure/deploy-console-azure.sh \
 
 ### 조직명과 프로필 사진 표시
 
-계정 메뉴는 추가 설정 없이 로그인한 사용자의 이름, 역할, 테넌트 ID를 표시합니다.
-`deploy-console-azure.sh`의 선택 플래그 두 개로 정보를 더 표시할 수 있습니다.
+계정 메뉴는 Container Apps와 AKS 모두에서 추가 설정 없이 로그인한 사용자의 이름, 역할, 조직명, 테넌트
+ID를 표시합니다. `deploy-console-azure.sh`의 다음 플래그로 표시 내용을 바꿀 수 있습니다.
 
-| 플래그 | 표시 내용 | 권한 |
-|--------|-----------|------|
-| `--account-org-name` | 테넌트 ID와 함께 조직명 표시 | 없음 |
+| 플래그 | 효과 | 권한 |
+|--------|------|------|
+| `--org-display-name <이름>` | 조직명을 직접 지정 | 없음 |
+| `--no-account-org-name` | 조직명을 숨기고 테넌트 ID만 표시 | 없음 |
 | `--account-photo` | 이니셜 대신 사용자의 Microsoft 프로필 사진 표시 | Console 관리 ID의 Microsoft Graph 애플리케이션 권한 `ProfilePhoto.Read.All` |
+
+설치 스크립트는 현재 Azure 로그인으로 조직명을 읽어 Console 설정에 저장합니다. 관리 ID는 Azure에서
+이름을 받지 못할 수 있습니다. 이름을 받지 못했다는 안내가 나오면 `--org-display-name`을 지정해 다시
+실행하세요. 이전에 설치한 Console에 조직명을 추가하려면 설치 스크립트를 다시 실행하세요. 업데이트만으로는
+추가되지 않습니다.
 
 Graph 권한을 부여할 수 없으면 설치는 계속 진행되고 관리자용 명령이 출력됩니다. 권한을 받을 때까지 메뉴는
 이니셜을 표시합니다. 새 권한이 적용되기까지 최대 24시간이 걸릴 수 있습니다. 설치 스크립트를 다시 실행할
-때마다 플래그를 함께 지정하세요. 플래그 없이 실행하면 기능이 꺼집니다. 업데이트는 설정을 유지합니다.
+때마다 `--account-photo`나 `--no-account-org-name`을 함께 지정하세요. 업데이트는 현재 설정을 유지합니다.
 자세한 내용은 [Console 계정 메뉴](../roadmap/interfaces/console-account-menu-ko.md)를 참고하세요.
 
 ## 대안: App Service Linux B1 Sidecar

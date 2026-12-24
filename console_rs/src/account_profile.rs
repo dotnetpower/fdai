@@ -3,7 +3,8 @@
 //! Both lookups are off by default, display only, and never take part in an authorization decision.
 //! Contract: `docs/roadmap/interfaces/console-account-menu.md`.
 //! - Photo: Microsoft Graph, always for the verified caller, never for an object ID from a request.
-//! - Organization name: Azure Resource Manager `GET /tenants`, matched to the verified tenant ID.
+//! - Organization name: Azure Resource Manager `GET /tenants`, matched to the verified tenant ID, or
+//!   the name that the installer recorded when that answer has no name.
 //! - Every failure means "no value"; the menu then keeps the initials and the tenant ID.
 
 use axum::{
@@ -188,15 +189,27 @@ async fn fetch_org_name(arm: &str, tenant_id: &str, bearer: &str) -> Option<Stri
             .and_then(Value::as_str)
             .is_some_and(|id| id.eq_ignore_ascii_case(tenant_id))
     })?;
-    let name = tenant.get("displayName")?.as_str()?.trim();
+    usable_name(tenant.get("displayName")?.as_str()?)
+}
+
+fn usable_name(name: &str) -> Option<String> {
+    let name = name.trim();
     let usable = !name.is_empty()
         && name.chars().count() <= MAX_NAME_CHARS
         && !name.chars().any(char::is_control);
     usable.then(|| name.to_string())
 }
 
+/// Name recorded at installation, valid only for the tenant that the installation accepts. Azure
+/// Resource Manager can omit the name for a managed identity, and a private network can block it.
+fn recorded_org_name(name: Option<&str>, accepted_tenant: Option<&str>, tenant: &str) -> Option<String> {
+    accepted_tenant.filter(|id| id.trim().eq_ignore_ascii_case(tenant))?;
+    usable_name(name?)
+}
+
 /// Organization name of the verified tenant. A name that is not cached yet is looked up in the
-/// background, so a slow Azure answer delays the caller by at most [`ORG_NAME_WAIT`].
+/// background, so a slow Azure answer delays the caller by at most [`ORG_NAME_WAIT`], and not at all
+/// when the installer recorded a name.
 pub(crate) async fn organization_name(
     tenant_id: Option<&str>,
     credential: ProfileCredential,
@@ -205,8 +218,13 @@ pub(crate) async fn organization_name(
         return None;
     }
     let tenant = tenant_id.filter(|id| is_uuid(id))?.to_ascii_lowercase();
+    let recorded = recorded_org_name(
+        std::env::var("FDAI_CONSOLE_ORG_DISPLAY_NAME").ok().as_deref(),
+        std::env::var("FDAI_ENTRA_TENANT_ID").ok().as_deref(),
+        &tenant,
+    );
     if let Some(cached) = ORG_NAMES.get(&tenant) {
-        return cached;
+        return cached.or(recorded);
     }
     ORG_NAMES.put(&tenant, None, IN_FLIGHT_TTL);
     let lookup = tokio::spawn(async move {
@@ -219,6 +237,9 @@ pub(crate) async fn organization_name(
         ORG_NAMES.put(&tenant, name.clone(), ttl);
         name
     });
+    if recorded.is_some() {
+        return recorded;
+    }
     tokio::time::timeout(ORG_NAME_WAIT, lookup).await.ok()?.ok()?
 }
 
@@ -341,6 +362,19 @@ mod tests {
             json!({"error": "denied"}),
         ] {
             assert_eq!(org_name_from(payload.clone()).await, None, "{payload}");
+        }
+    }
+
+    #[test]
+    fn a_recorded_name_belongs_to_the_accepted_tenant() {
+        let recorded = |name, accepted| recorded_org_name(name, accepted, TENANT);
+        let upper = TENANT.to_uppercase();
+        assert_eq!(recorded(Some(" Contoso "), Some(&upper)).as_deref(), Some("Contoso"));
+        assert_eq!(recorded(Some("Contoso"), Some(OID)), None);
+        assert_eq!(recorded(Some("Contoso"), None), None);
+        assert_eq!(recorded(None, Some(TENANT)), None);
+        for bad in ["", "  ", "line\nbreak", &"n".repeat(MAX_NAME_CHARS + 1)] {
+            assert_eq!(recorded(Some(bad), Some(TENANT)), None, "{bad:?}");
         }
     }
 

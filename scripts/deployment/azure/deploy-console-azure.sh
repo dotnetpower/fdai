@@ -28,7 +28,7 @@
 #     [--private-dns-mode auto|existing --private-dns-rg <rg>] \
 #     [--console-allowed-cidrs <cidr1,cidr2,...>] \
 #     [--no-mandatory-monitoring] \
-#     [--account-photo] [--account-org-name] \
+#     [--account-photo] [--no-account-org-name | --org-display-name <name>] \
 #     [--observe-scope management-group|subscription|rg] [--observe-management-group <id>] \
 #     [--pe-acr-name <n> --pe-acr-psc-name <n> --dns-link-acr-name <n> --pe-pg-name <n> --pe-pg-psc-name <n> --dns-link-pg-name <n>] \
 #     [--allow-custom-naming --naming-org <code> --naming-system <code> --naming-workload <code> --naming-mgmt <code> --naming-zone <code> --naming-prefix <p> --naming-postfix <p> --naming-type-codes <k=v,...>] \
@@ -87,9 +87,11 @@ OBSERVE_MANAGEMENT_GROUP="${FDAI_OBSERVE_MANAGEMENT_GROUP:-}"
 OBSERVE_RGS="${FDAI_OBSERVE_RGS:-}"
 # Read-only mandatory monitoring in Core (on by default): 0 or --no-mandatory-monitoring turns it off.
 MANDATORY_MONITORING="${FDAI_MANDATORY_MONITORING:-1}"
-# Account menu extras (off by default): profile photo through Microsoft Graph, organization name through ARM.
+# Account menu extras: profile photo through Microsoft Graph (off by default) and organization name through
+# ARM (on by default, needs no permission; an empty value or --no-account-org-name turns it off).
 ACCOUNT_PHOTO="${FDAI_CONSOLE_ACCOUNT_PHOTO:-}"
-ACCOUNT_ORG_NAME="${FDAI_CONSOLE_ORG_NAME:-}"
+ACCOUNT_ORG_NAME="${FDAI_CONSOLE_ORG_NAME-arm}"
+ORG_DISPLAY_NAME="${FDAI_CONSOLE_ORG_DISPLAY_NAME:-}"
 PRIVATE_DNS_MODE="auto"
 PRIVATE_DNS_RG=""
 SKIP_DNS_VNET_LINK="${FDAI_SKIP_DNS_VNET_LINK:-0}"
@@ -1090,6 +1092,8 @@ while [[ $# -gt 0 ]]; do
     --no-mandatory-monitoring) MANDATORY_MONITORING=0; shift ;;
     --account-photo) ACCOUNT_PHOTO="graph"; shift ;;
     --account-org-name) ACCOUNT_ORG_NAME="arm"; shift ;;
+    --no-account-org-name) ACCOUNT_ORG_NAME=""; shift ;;
+    --org-display-name) ORG_DISPLAY_NAME="$2"; shift 2 ;;
     --private-dns-mode) PRIVATE_DNS_MODE="${2,,}"; shift 2 ;;
     --private-dns-rg) PRIVATE_DNS_RG="$2"; shift 2 ;;
     --skip-dns-vnet-link) SKIP_DNS_VNET_LINK=1; shift ;;
@@ -1402,6 +1406,10 @@ if [[ -n "$OBSERVE_MANAGEMENT_GROUP" ]]; then
 fi
 if [[ ! "$ACCOUNT_PHOTO" =~ ^(graph)?$ || ! "$ACCOUNT_ORG_NAME" =~ ^(arm)?$ ]]; then
   echo "ERROR: FDAI_CONSOLE_ACCOUNT_PHOTO accepts only 'graph' and FDAI_CONSOLE_ORG_NAME only 'arm'." >&2
+  exit 2
+fi
+if [[ -n "$ORG_DISPLAY_NAME" ]] && ! ORG_DISPLAY_NAME="$(fdai_clean_org_name "$ORG_DISPLAY_NAME")"; then
+  echo "ERROR: --org-display-name needs 1 to 160 characters without control characters." >&2
   exit 2
 fi
 # Passed to Core on ACA and AKS. An explicit "false" is needed: the observer defaults to enabled when unset.
@@ -4193,7 +4201,20 @@ fi
 # 4b. Optional account menu extras. A missing Graph permission never blocks the installation: the menu
 # shows initials until an administrator grants it.
 CONSOLE_ACCOUNT_ENV_ARGS=()
-[[ -z "$ACCOUNT_ORG_NAME" ]] || CONSOLE_ACCOUNT_ENV_ARGS+=("FDAI_CONSOLE_ORG_NAME=${ACCOUNT_ORG_NAME}")
+if [[ -n "$ACCOUNT_ORG_NAME" ]]; then
+  CONSOLE_ACCOUNT_ENV_ARGS+=("FDAI_CONSOLE_ORG_NAME=${ACCOUNT_ORG_NAME}")
+  [[ -n "$ORG_DISPLAY_NAME" ]] || ORG_DISPLAY_NAME="$(fdai_tenant_display_name "$TENANT_ID")" || ORG_DISPLAY_NAME=""
+  if [[ -z "$ORG_DISPLAY_NAME" && "$RUNTIME" == "aca" ]]; then
+    # An installer that cannot read the name keeps the one an earlier run recorded (AKS: see the manifest step).
+    ORG_DISPLAY_NAME="$(az containerapp show -g "$RG" -n "$CA_CONSOLE_NAME" \
+      --query "properties.template.containers[0].env[?name=='FDAI_CONSOLE_ORG_DISPLAY_NAME'].value | [0]" -o tsv 2>/dev/null || true)"
+  fi
+  if [[ -n "$ORG_DISPLAY_NAME" ]]; then
+    CONSOLE_ACCOUNT_ENV_ARGS+=("FDAI_CONSOLE_ORG_DISPLAY_NAME=${ORG_DISPLAY_NAME}")
+  else
+    echo "[deploy-console-azure] NOTE: Azure returned no organization name to this account. The account menu may show only the tenant ID; pass --org-display-name <name> to set it."
+  fi
+fi
 if [[ -n "$ACCOUNT_PHOTO" ]]; then
   CONSOLE_ACCOUNT_ENV_ARGS+=("FDAI_CONSOLE_ACCOUNT_PHOTO=${ACCOUNT_PHOTO}")
   if fdai_ensure_photo_access "$UAMI_CONSOLE_PRINCIPAL"; then
@@ -6031,7 +6052,7 @@ MIG_PRIV_DOCKER_EOF
       ' <<<"$_OP_APP_JSON" >/dev/null 2>&1; then
         _WL_OK=0
       elif ! jq -e --arg img "$_T_CON_IMG" --arg net "$NETWORK_MODE" --arg lang "$DEFAULT_LANG" --arg aud "api://${APP_ID}" --arg st "${STENCIL_ID_PARSED:-$EDITION}" \
-        --arg photo "$ACCOUNT_PHOTO" --arg org "$ACCOUNT_ORG_NAME" '
+        --arg photo "$ACCOUNT_PHOTO" --arg org "$ACCOUNT_ORG_NAME" --arg orgname "${ACCOUNT_ORG_NAME:+$ORG_DISPLAY_NAME}" '
         .properties.provisioningState == "Succeeded"
         and (.properties.latestReadyRevisionName | type == "string" and length > 0)
         and .properties.latestRevisionName == .properties.latestReadyRevisionName
@@ -6040,6 +6061,7 @@ MIG_PRIV_DOCKER_EOF
         and ((.properties.template.containers[0].env // []) | any(.name == "FDAI_CONSOLE_V1_DEFAULT_LANG" and .value == $lang))
         and ([(.properties.template.containers[0].env // [])[] | select(.name == "FDAI_CONSOLE_ACCOUNT_PHOTO") | .value][0] // "") == $photo
         and ([(.properties.template.containers[0].env // [])[] | select(.name == "FDAI_CONSOLE_ORG_NAME") | .value][0] // "") == $org
+        and ([(.properties.template.containers[0].env // [])[] | select(.name == "FDAI_CONSOLE_ORG_DISPLAY_NAME") | .value][0] // "") == $orgname
         and ((.properties.template.containers[0].env // []) | any(.name == "FDAI_API_AUDIENCE" and .value == $aud))
         and ((.properties.template.containers[0].env // []) | any(.name == "FDAI_STENCIL_ID" and .value == $st))
       ' <<<"$_CON_APP_JSON" >/dev/null 2>&1; then
@@ -7404,6 +7426,13 @@ if [[ "$NETWORK_MODE" != "public" ]]; then
 fi
 if [[ -n "${OBSERVE_RGS:-}" ]]; then
   K8S_PRIVATE_ENVS+=("FDAI_OBSERVE_RGS=${OBSERVE_RGS}")
+fi
+
+if [[ -n "$ACCOUNT_ORG_NAME" && -z "$ORG_DISPLAY_NAME" ]]; then
+  # Keeps the organization name that an earlier run recorded.
+  ORG_DISPLAY_NAME="$(kubectl -n "$K8S_NAMESPACE" get deployment/fdai-console-v1 -o json 2>/dev/null \
+    | jq -r '[.spec.template.spec.containers[0].env // [] | .[] | select(.name == "FDAI_CONSOLE_ORG_DISPLAY_NAME") | .value][0] // empty' 2>/dev/null || true)"
+  [[ -z "$ORG_DISPLAY_NAME" ]] || CONSOLE_ACCOUNT_ENV_ARGS+=("FDAI_CONSOLE_ORG_DISPLAY_NAME=${ORG_DISPLAY_NAME}")
 fi
 
 K8S_CORE_LLM_ENVS=()
