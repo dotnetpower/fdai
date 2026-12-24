@@ -56,6 +56,7 @@ pub(super) async fn handle_setup_api_preflight(
             }
         }
     }
+    network_test::refresh_preflight_checks(&ctx, force_refresh).await;
     let Ok(mut guard) = ctx.session.write() else {
         return json_resp(StatusCode::SERVICE_UNAVAILABLE, &json!({"error": "bootstrap_state_unavailable"}));
     };
@@ -111,6 +112,7 @@ pub(super) async fn handle_setup_api_preflight(
                 .private_dns_resource_group
                 .as_deref()
                 .is_some_and(|s| !s.trim().is_empty()));
+    let internal_ingress = guard.egress.internal_ingress(&guard.network_access_mode);
     let pf_effective_rg = pf_planned
         .iter()
         .find(|r| r.key == "resource_group")
@@ -238,14 +240,16 @@ pub(super) async fn handle_setup_api_preflight(
             "id": "private-endpoints",
             "label": "Network isolation & Private Endpoints",
             "label_ko": "네트워크 격리 및 Private Endpoint",
-            "status": if !net_mode_ok { "fail" } else if guard.network_access_mode == "full-private" { "warn" } else { "pass" },
+            "status": if !net_mode_ok { "fail" } else if internal_ingress { "warn" } else { "pass" },
             "detail": match guard.network_access_mode.as_str() {
-                "private-backends" => String::from("private-backends (ACR Premium PE + DB/Storage PE; public HTTPS Console + Easy Auth)"),
+                "private-backends" if internal_ingress => String::from("private-backends (ACR Premium PE + DB/Storage PE; internal Console, VPN or a connected network required)"),
+                "private-backends" => String::from("private-backends (ACR Premium PE + DB/Storage PE; existing Console HTTPS ingress kept + Easy Auth)"),
                 "full-private" => String::from("full-private (All backend PEs + Private Console Ingress; VPN/Bastion/VNet access required)"),
                 _ => String::from("public (default compatibility profile)"),
             },
             "detail_ko": match guard.network_access_mode.as_str() {
-                "private-backends" => String::from("백엔드 Private Endpoint (ACR Premium PE + DB/스토리지 PE · 콘솔 HTTPS + Easy Auth)"),
+                "private-backends" if internal_ingress => String::from("백엔드 Private Endpoint (ACR Premium PE + DB/스토리지 PE · 내부 전용 콘솔, VPN 또는 연결된 네트워크 필요)"),
+                "private-backends" => String::from("백엔드 Private Endpoint (ACR Premium PE + DB/스토리지 PE · 기존 콘솔 HTTPS 진입점 유지 + Easy Auth)"),
                 "full-private" => String::from("완전 폐쇄망 (백엔드 PE + 콘솔 내부 전용 진입점 · VPN/Bastion/VNet 접속 필요)"),
                 _ => String::from("공개 기본 프로필 (하위 호환)"),
             },
@@ -578,8 +582,16 @@ pub(super) async fn handle_setup_api_preflight(
             }));
         }
     }
-    let ready_for_plan =
-        matrix_ok && rg_ok && vnet_ok && net_mode_ok && naming_ok && hub_url_ok && edition_ok;
+    let (network_rows, network_ok) = network_test::preflight_rows(&guard);
+    checks.extend(network_rows);
+    let ready_for_plan = matrix_ok
+        && rg_ok
+        && vnet_ok
+        && net_mode_ok
+        && naming_ok
+        && hub_url_ok
+        && edition_ok
+        && network_ok;
     json_resp(
         StatusCode::OK,
         &json!({
@@ -807,6 +819,9 @@ pub(super) async fn handle_setup_api_abort(
                 std::time::Duration::from_secs(crate::hub_bootstrap_exec::TERMINATE_GRACE_SECS),
             );
         }
+        if network_test::cancel_running(ctx.as_ref(), &mut guard) {
+            return json_resp(StatusCode::OK, &json!({"aborted": true, "status": render_status_payload(&guard, &ctx.hub)}));
+        }
         ctx.abort_active_task();
         guard.bump_generation();
         let in_flight = stop::mark_execution_stopped(&mut guard, "cancelled", "operator_aborted");
@@ -935,6 +950,17 @@ pub(super) async fn handle_setup_api_naming_preview(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .or(guard.console_allowed_cidrs.as_deref());
+    // The preview runs while the operator types, so incomplete egress input falls back to the
+    // selected mode alone instead of failing the whole preview.
+    let egress = match EgressProfile::from_payload(&payload) {
+        Ok(Some(e)) => e,
+        Ok(None) => guard.egress.clone(),
+        Err(_) => EgressProfile {
+            egress_mode: payload.get("egress_mode").and_then(Value::as_str).map(str::to_string),
+            ..EgressProfile::default()
+        },
+    };
+    let console_allowed_cidrs = console_allowed_cidrs.filter(|_| egress.accepts_allowed_cidrs(&network_mode));
     let hub_app_name = payload
         .get("hub_app_name")
         .and_then(Value::as_str)
@@ -974,6 +1000,7 @@ pub(super) async fn handle_setup_api_naming_preview(
             vnet_name: explicit_vnet,
             vnet_cidr: explicit_cidr,
             console_allowed_cidrs,
+            egress: &egress,
             release_hub_url: &effective_release_hub,
             hub_app_name: Some(&hub_app_name),
             planned_resources: &planned,
@@ -1027,6 +1054,7 @@ pub(super) fn build_session_network_whitelist(
             vnet_name: effective_vnet_name,
             vnet_cidr: s.vnet_cidr.as_deref(),
             console_allowed_cidrs: s.console_allowed_cidrs.as_deref(),
+            egress: &s.egress,
             release_hub_url: &release_hub_url,
             hub_app_name: Some(effective_hub_app_name),
             planned_resources,
@@ -1394,7 +1422,7 @@ pub(super) fn render_status_payload_impl(s: &BootstrapSessionState, st: &Lifecyc
     let hub_entra_handoff = if s.install_target == "lifecycle-hub" {
         Some(build_hub_entra_handoff_payload(s.console_url.as_deref(), &effective_rg, &effective_hub_app_name, s.hub_entra_tenant_id.as_deref(), s.hub_entra_client_id.as_deref(), s.hub_entra_operator_scope.as_deref(), s.hub_entra_operator_ids.as_deref(), s.hub_entra_bound))
     } else { None };
-    let guided_profile = json!({
+    let mut guided_profile = json!({
         "install_target": s.install_target,
         "hub_app_name": effective_hub_app_name,
         "hub_image": s.hub_image,
@@ -1448,6 +1476,7 @@ pub(super) fn render_status_payload_impl(s: &BootstrapSessionState, st: &Lifecyc
         "trust_configured": true,
         "same_region_colocation": true
     });
+    s.egress.insert_into(&mut guided_profile);
     let supported_matrix = json!({
         "install_targets": ["console", "lifecycle-hub"],
         "runtimes": ["container-apps", "aks"],
@@ -1518,6 +1547,7 @@ pub(super) fn render_status_payload_impl(s: &BootstrapSessionState, st: &Lifecyc
         "console_owner_handoff": console_owner_handoff,
         "execution": s.execution,
         "bind_execution": s.bind_execution,
+        "network_test": network_test::status_json(s, st),
         "target_subscription_id": s.target_subscription().0,
     })
 }

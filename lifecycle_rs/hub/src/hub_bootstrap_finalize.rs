@@ -281,7 +281,7 @@ pub(super) fn apply_job_outcome(
     if completed_live && parsed_url.is_none() {
         let rt = completion.as_ref().and_then(|c| c.runtime.clone()).unwrap_or_else(|| String::from("aks"));
         result_notes.push(format!(
-            "deploy_complete_without_url: runtime={rt}; Console is not exposed on a public HTTPS ingress (reach it via cluster ingress / kubectl port-forward)."
+            "deploy_complete_without_url: runtime={rt}; the script reported no HTTPS Console URL (reach it via cluster ingress / kubectl port-forward)."
         ));
     }
     if let Some(ref mut exec) = s.execution {
@@ -369,6 +369,10 @@ pub(super) fn apply_job_outcome(
                     plan.release_channel.as_deref(),
                     s.console_url.as_deref(),
                 );
+            }
+            if plan.egress.internal_ingress(&plan.network_access_mode) {
+                s.message.push(' ');
+                s.message.push_str(crate::hub_bootstrap_egress::INTERNAL_ACCESS_NOTE);
             }
             return PostCheckpointOp::Clear;
         }

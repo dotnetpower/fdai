@@ -86,6 +86,7 @@ pub use crate::hub_bootstrap_naming::{
     resolve_planned_resources_with_network, validate_arm_name_for_key, NamingConvention,
     PlannedResourceName,
 };
+pub use crate::hub_bootstrap_egress::EgressProfile;
 pub use crate::hub_bootstrap_validation::{
     build_bootstrap_plan_details, build_bootstrap_plan_details_with_network,
     build_bootstrap_plan_details_with_network_profile, build_bootstrap_plan_details_with_target,
@@ -114,6 +115,7 @@ pub struct BootstrapDefaults {
     pub private_dns_mode: String,
     pub private_dns_resource_group: Option<String>,
     pub console_allowed_cidrs: Option<String>,
+    pub egress: EgressProfile,
     pub release_hub_url: String,
     pub release_version: Option<String>,
     pub release_channel: Option<String>,
@@ -223,6 +225,7 @@ impl BootstrapDefaults {
             private_dns_mode: net_defaults.private_dns_mode,
             private_dns_resource_group: net_defaults.private_dns_resource_group,
             console_allowed_cidrs: net_defaults.console_allowed_cidrs,
+            egress: net_defaults.egress,
             release_hub_url,
             release_version,
             release_channel,
@@ -350,6 +353,7 @@ struct BootstrapSessionState {
     private_dns_mode: String,
     private_dns_resource_group: Option<String>,
     console_allowed_cidrs: Option<String>,
+    egress: EgressProfile,
     console_entra_app_id: Option<String>,
     console_owner_id: Option<String>,
     naming: NamingConvention,
@@ -377,6 +381,8 @@ struct BootstrapSessionState {
     execution: Option<BootstrapExecutionRecord>,
     /// Phase-2 Entra bind job (own record; never replaces the deploy `execution`).
     bind_execution: Option<BootstrapExecutionRecord>,
+    /// "Prepare and test network" job and the last read-only and live network results.
+    network_test: network_test::NetworkTestState,
     /// Subscription explicitly requested for the plan (overrides the CLI default account).
     requested_subscription_id: Option<String>,
     /// Dedicated random salt for support-log pseudonyms (never the CSRF token).
@@ -393,6 +399,7 @@ impl BootstrapSessionState {
                 .as_ref()
                 .is_some_and(|e| matches!(e.status.as_str(), "running" | "still_running"))
             || self.bind_execution.as_ref().is_some_and(|e| e.status == "running")
+            || self.network_test.is_running()
     }
 
     /// Clears completed-deployment run artifacts (phase, request_id, console_url, execution,
@@ -414,6 +421,7 @@ impl BootstrapSessionState {
         self.retained_plan = None;
         self.execution = None;
         self.bind_execution = None;
+        self.network_test = network_test::NetworkTestState::default();
         self.restored_checkpoint = None;
     }
 
@@ -429,6 +437,8 @@ impl BootstrapSessionState {
         self.private_dns_mode = String::from("auto");
         self.private_dns_resource_group = None;
         self.console_allowed_cidrs = None;
+        self.egress = EgressProfile::default();
+        self.network_test = network_test::NetworkTestState::default();
         self.console_entra_app_id = None;
         self.console_owner_id = None;
         self.naming = NamingConvention::default();
@@ -644,6 +654,7 @@ fn new_bootstrap_session(defaults: BootstrapDefaults) -> BootstrapSessionState {
         private_dns_mode: defaults.private_dns_mode,
         private_dns_resource_group: defaults.private_dns_resource_group,
         console_allowed_cidrs: defaults.console_allowed_cidrs,
+        egress: defaults.egress,
         console_entra_app_id: None,
         console_owner_id: None,
         naming: NamingConvention::default(),
@@ -676,6 +687,7 @@ fn new_bootstrap_session(defaults: BootstrapDefaults) -> BootstrapSessionState {
         retained_plan: None,
         execution: None,
         bind_execution: None,
+        network_test: network_test::NetworkTestState::default(),
         requested_subscription_id: None,
         support_log_salt: generate_hex_random(32),
         restored_checkpoint: None,
@@ -1207,6 +1219,9 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
             if let Err(code) = network::apply_network_target_fields(&mut next, &payload, &sel.runtime_platform) {
                 return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code}));
             }
+            if action == "install" && next.network_access_mode != "public" && next.egress.egress_mode.is_none() {
+                return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": "egress_mode_required"}));
+            }
             if let Some(raw_naming) = payload.get("naming") {
                 if raw_naming.is_null() {
                     next.naming = NamingConvention::default();
@@ -1385,6 +1400,7 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                         &next.private_dns_mode,
                         next.private_dns_resource_group.as_deref(),
                         next.console_allowed_cidrs.as_deref(),
+                        &next.egress,
                     );
                     let cli_naming_suffix = format_equivalent_cli_naming_suffix(&next.naming);
                     if let Some(last) = d.last_mut() {
@@ -1408,13 +1424,16 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                         if last.starts_with("Equivalent CLI:") {
                             last.push_str(&format!(" --mode {}", sel.deployment_mode));
                             if is_hub_target && next.network_access_mode != "public" {
-                                last.push_str(&format!(" --network-mode {}", next.network_access_mode));
+                                last.push_str(&format!(" --network-mode {}{}", next.network_access_mode, next.egress.cli_suffix(&next.network_access_mode)));
                             }
                             last.push_str(&tags_cli);
                         }
                     }
                     let insert_at = details.len().saturating_sub(1);
                     details.insert(insert_at, format!("Azure resource tags: {tags_text}"));
+                    if is_hub_target {
+                        next.egress.describe_hub_plan(&next.network_access_mode, &mut details);
+                    }
                 }
                 let stencil_hash = next.stencil_profile_json.as_deref().map(|s| sha256_hex(s.as_bytes())).unwrap_or_else(|| String::from("none"));
                 let effective_tenant_id = effective_sub_id.as_deref().and_then(|id| {
@@ -1480,12 +1499,13 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     next.console_allowed_cidrs.as_deref().unwrap_or(""),
                     next.console_owner_id.as_deref().unwrap_or(""),
                     format!(
-                        "{}|{}|{}|{}|{}",
+                        "{}|{}|{}|{}|{}|{}",
                         next.naming.digest_fragment(),
                         planned_digest_part,
                         next.console_entra_app_id.as_deref().unwrap_or(""),
                         crate::hub_bootstrap_tags::resource_tags_digest_fragment(&effective_tags),
-                        policy_argv_overrides.join(" ")
+                        policy_argv_overrides.join(" "),
+                        next.egress.cli_suffix(&next.network_access_mode)
                     )
                 );
                 let digest = format!("sha256:{}", sha256_hex(digest_input.as_bytes()));
@@ -1514,7 +1534,7 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     format!("Review the exact same-region deployment plan ({} + {} in {} / {}) before approval.", sel.runtime_platform, sel.database_placement, sel.region, effective_rg)
                 };
                 next.review_expires_at_unix = Some(expires_unix);
-                let review_target = json!({
+                let mut review_target = json!({
                     "install_target": next.install_target,
                     "hub_app_name": effective_hub_app_name,
                     "hub_image": next.hub_image,
@@ -1548,6 +1568,7 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     "console_entra_app_id": next.console_entra_app_id,
                     "console_owner_id": next.console_owner_id,
                 });
+                next.egress.insert_into(&mut review_target);
                 next.review = Some(json!({
                     "id": rev_id,
                     "digest": digest,
@@ -1586,6 +1607,7 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
             guard.action = Some(String::from("inspect")); guard.message = summary.clone(); guard.push_log("info", "inspect", &summary);
             (json_resp(StatusCode::OK, &render_status_payload(&guard, &ctx.hub)), resume::CheckpointIoOp::None)
         }
+        "prepare_network" => (network_test::handle_prepare_network(&ctx, guard, &payload), resume::CheckpointIoOp::None),
         "bind_hub_entra" => (always_on::handle_bind_hub_entra(&ctx, guard, &payload), resume::CheckpointIoOp::None),
         _ => (json_resp(StatusCode::BAD_REQUEST, &json!({"error": "unsupported_setup_action"})), resume::CheckpointIoOp::None),
         }
@@ -1660,6 +1682,12 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
         if approved && !expected_conf.is_empty() && !constant_time_eq_str(supplied_conf, expected_conf) {
             return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": "confirmation_phrase_mismatch"}));
         }
+        if approved {
+            let acknowledged = body.get("acknowledge_unverified_network").and_then(Value::as_bool).unwrap_or(false);
+            if let Err(code) = network_test::check_decision_gate(&ctx, &guard, &review, acknowledged) {
+                return json_resp(StatusCode::CONFLICT, &json!({"error": code}));
+            }
+        }
         let enrollment = match body.get("installation_serial") {
             None => None,
             Some(Value::String(serial)) if approved && live_apply_requested && is_live_bootstrap_execute_enabled() => {
@@ -1681,56 +1709,30 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
         let decision_req_id = expected_req_id.to_string();
         let decision_rev_id = expected_rev_id.to_string();
         let decision_digest = expected_digest.to_string();
-        let rev_str = |k: &str| review.get("target").and_then(|t| t.get(k)).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
-        let decision_runtime = rev_str("runtime_platform").unwrap_or_else(|| guard.runtime_platform.clone());
-        let decision_db = rev_str("database_placement").unwrap_or_else(|| guard.database_placement.clone());
-        let decision_region = rev_str("region").unwrap_or_else(|| guard.region.clone());
-        let (active_sub_id, _) = guard.target_subscription();
-        let decision_sub_id = rev_str("subscription_id").or(active_sub_id);
-        let decision_policy_overrides: Vec<String> = review
-            .get("policy_argv_overrides")
-            .and_then(Value::as_array)
-            .map(|arr| arr.iter().filter_map(Value::as_str).map(str::to_string).collect())
-            .unwrap_or_default();
-        let decision_rg = rev_str("resource_group").unwrap_or_else(|| {
-            guard.effective_resource_group_for(&decision_runtime, &decision_region, decision_sub_id.as_deref()).0
-        });
-        let decision_vnet_name = review.pointer("/target/vnet_name").and_then(Value::as_str).map(str::to_string);
-        let decision_vnet_cidr = review.pointer("/target/vnet_cidr").and_then(Value::as_str).map(str::to_string);
-        let decision_net = network::extract_decision_network_fields(&review, &guard);
-        let decision_naming: NamingConvention = review.get("naming").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_else(|| guard.naming.clone());
-        let decision_planned: Vec<PlannedResourceName> = review.get("planned_resources").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
-        let decision_release_hub_url = rev_str("release_hub_url").unwrap_or_else(|| resolve_effective_release_hub_url(&guard, &ctx.hub));
-        let decision_release_version = rev_str("release_version").or_else(|| guard.release_version.clone());
-        let decision_release_channel = rev_str("release_channel").or_else(|| guard.release_channel.clone());
-        let decision_console_entra_app_id = rev_str("console_entra_app_id").or_else(|| guard.console_entra_app_id.clone());
-        let decision_console_owner_id = rev_str("console_owner_id").or_else(|| guard.console_owner_id.clone());
-        let decision_resource_tags: std::collections::BTreeMap<String, String> = review
-            .pointer("/target/resource_tags")
-            .and_then(|v| crate::hub_bootstrap_tags::parse_resource_tags_value(v).ok())
-            .unwrap_or_else(|| guard.resource_tags.clone());
-
-        guard.last_decision = Some(json!({
+        let plan = resume::plan_from_review(&guard, &ctx.hub, &review, live_apply_requested);
+        let mut decision_record = json!({
             "approved": approved,
             "request_id": decision_req_id,
             "review_id": decision_rev_id,
             "digest": decision_digest,
-            "runtime_platform": decision_runtime,
-            "database_placement": decision_db,
-            "region": decision_region,
-            "subscription_id": decision_sub_id,
-            "resource_group": decision_rg,
-            "resource_tags": decision_resource_tags,
-            "vnet_name": decision_vnet_name,
-            "vnet_cidr": decision_vnet_cidr,
-            "network_access_mode": decision_net.network_access_mode,
-            "private_dns_mode": decision_net.private_dns_mode,
-            "private_dns_resource_group": decision_net.private_dns_resource_group,
-            "console_allowed_cidrs": decision_net.console_allowed_cidrs,
-            "release_hub_url": decision_release_hub_url,
-            "release_version": decision_release_version,
-            "release_channel": decision_release_channel,
-        }));
+            "runtime_platform": plan.runtime_platform,
+            "database_placement": plan.database_placement,
+            "region": plan.region,
+            "subscription_id": plan.subscription_id,
+            "resource_group": plan.resource_group,
+            "resource_tags": plan.resource_tags,
+            "vnet_name": plan.vnet_name,
+            "vnet_cidr": plan.vnet_cidr,
+            "network_access_mode": plan.network_access_mode,
+            "private_dns_mode": plan.private_dns_mode,
+            "private_dns_resource_group": plan.private_dns_resource_group,
+            "console_allowed_cidrs": plan.console_allowed_cidrs,
+            "release_hub_url": plan.release_hub_url,
+            "release_version": plan.release_version,
+            "release_channel": plan.release_channel,
+        });
+        plan.egress.insert_into(&mut decision_record);
+        guard.last_decision = Some(decision_record);
         guard.review = None;
         guard.review_id = None;
         guard.review_nonce = None;
@@ -1745,57 +1747,6 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
             return json_resp(StatusCode::OK, &render_status_payload(&guard, &ctx.hub));
         }
 
-        let decision_deployment_mode = rev_str("deployment_mode").unwrap_or_else(|| guard.deployment_mode.clone());
-        let decision_edition = rev_str("edition").unwrap_or_else(|| guard.edition.clone());
-        let decision_lang = rev_str("default_lang").unwrap_or_else(|| guard.default_lang.clone());
-        let decision_rg_is_custom = review
-            .pointer("/target/resource_group_mode")
-            .and_then(Value::as_str)
-            .is_some_and(|m| m == "custom")
-            || guard.resource_group.as_deref().is_some_and(|s| !s.trim().is_empty());
-        let hub_fields = always_on::extract_decision_hub_fields(&review, &guard);
-        let plan = resume::RetainedExecutionPlan {
-            request_id: decision_req_id.clone(),
-            review_id: decision_rev_id.clone(),
-            install_target: hub_fields.install_target,
-            runtime_platform: decision_runtime,
-            database_placement: decision_db,
-            deployment_mode: decision_deployment_mode,
-            region: decision_region,
-            subscription_id: decision_sub_id,
-            resource_group: decision_rg,
-            resource_group_is_custom: decision_rg_is_custom,
-            resource_tags: decision_resource_tags,
-            vnet_name: decision_vnet_name,
-            vnet_cidr: decision_vnet_cidr,
-            network_access_mode: decision_net.network_access_mode,
-            private_dns_mode: decision_net.private_dns_mode,
-            private_dns_resource_group: decision_net.private_dns_resource_group,
-            console_allowed_cidrs: decision_net.console_allowed_cidrs,
-            console_entra_app_id: decision_console_entra_app_id,
-            console_owner_id: decision_console_owner_id,
-            naming: decision_naming,
-            planned_resources: decision_planned,
-            release_hub_url: decision_release_hub_url,
-            release_version: decision_release_version,
-            release_channel: decision_release_channel,
-            edition: decision_edition,
-            default_lang: decision_lang,
-            stencil_profile_json: guard.stencil_profile_json.clone(),
-            hub_app_name: hub_fields.hub_app_name,
-            hub_image: hub_fields.hub_image,
-            hub_entra_tenant_id: hub_fields.entra_tid,
-            hub_entra_client_id: hub_fields.entra_cid,
-            hub_entra_operator_scope: hub_fields.entra_scope,
-            hub_entra_operator_ids: hub_fields.entra_oids,
-            hub_entra_inline: hub_fields.entra_inline,
-            live_apply_requested,
-            policy_argv_overrides: Some(
-                crate::hub_bootstrap_policy_inspector::sanitize_policy_argv_overrides(
-                    &decision_policy_overrides,
-                ),
-            ),
-        };
         record_bootstrap_audit(&ctx.hub, "bootstrap_plan_approved", &decision_rev_id);
         resume::launch_retained_execution(&ctx, guard, plan, "install", None, Vec::new(), enrollment)
     };
@@ -1809,6 +1760,8 @@ mod always_on;
 mod diagnostics;
 #[path = "hub_bootstrap_network.rs"]
 mod network;
+#[path = "hub_bootstrap_network_test.rs"]
+mod network_test;
 #[path = "hub_bootstrap_checkpoint.rs"]
 mod checkpoint;
 #[path = "hub_bootstrap_resume.rs"]

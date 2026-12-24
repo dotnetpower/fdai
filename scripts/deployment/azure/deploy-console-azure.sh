@@ -24,6 +24,7 @@
 #     [--ephemeral-db] \
 #     [--vnet-name <name> --vnet-cidr <cidr, /16-/25; default: first free /24 from the reviewed pool>] \
 #     [--network-mode public|private-backends|full-private] \
+#     [--egress-mode udr|nat] [--hub-vnet-id <vnet-id>] [--egress-next-hop-ip <ip>] [--prepare-network] \
 #     [--private-dns-mode auto|existing --private-dns-rg <rg>] \
 #     [--console-allowed-cidrs <cidr1,cidr2,...>] \
 #     [--no-mandatory-monitoring] \
@@ -52,6 +53,8 @@ fi
 source "$_FDAI_AZ_COMMON_LIB"
 # shellcheck source=lib/observer-access.sh
 source "$(dirname "$_FDAI_AZ_COMMON_LIB")/observer-access.sh"
+# shellcheck source=lib/network-egress.sh
+source "$(dirname "$_FDAI_AZ_COMMON_LIB")/network-egress.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/console-installation-licensing.sh"
 RUNTIME="aca"
 DATABASE_MODE="managed"
@@ -1073,6 +1076,10 @@ while [[ $# -gt 0 ]]; do
     --vnet-name) VNET_NAME_OVERRIDE="$2"; shift 2 ;;
     --vnet-cidr) VNET_CIDR="$2"; VNET_CIDR_EXPLICIT=1; shift 2 ;;
     --network-mode) NETWORK_MODE="${2,,}"; shift 2 ;;
+    --egress-mode) EGRESS_MODE="${2,,}"; shift 2 ;;
+    --hub-vnet-id) NET_HUB_VNET_ID="$2"; shift 2 ;;
+    --egress-next-hop-ip) EGRESS_NEXT_HOP_IP="$2"; shift 2 ;;
+    --prepare-network) PREPARE_NETWORK=1; shift ;;
     --observe-scope) OBSERVE_SCOPE="${2,,}"; shift 2 ;;
     --observe-management-group) OBSERVE_MANAGEMENT_GROUP="$2"; shift 2 ;;
     --observe-rgs) OBSERVE_RGS="$2"; shift 2 ;;
@@ -1322,7 +1329,7 @@ resolve_vnet_cidr() {
       read -r s e <<<"$range"
       used_s+=("$s"); used_e+=("$e")
     fi
-  done < <(jq -r '.. | strings' <<<"$vnet_json"; jq -r '.. | strings' <<<"$rt_json")
+  done < <(jq -r '.. | strings' <<<"$vnet_json"; jq -r '.. | strings' <<<"$rt_json"; fdai_net_hub_ranges)
   if command -v ip >/dev/null 2>&1; then
     while IFS= read -r c; do
       [[ -z "$c" || "$c" == "default" || "$c" == "0.0.0.0/0" ]] && continue
@@ -1373,6 +1380,7 @@ case "$NETWORK_MODE" in
     exit 2
     ;;
 esac
+fdai_net_validate_options "$NETWORK_MODE" || exit 2
 case "$OBSERVE_SCOPE" in
   management-group|subscription|rg) ;;
   *)
@@ -1454,8 +1462,8 @@ validate_console_allowed_cidrs() {
   fi
 }
 validate_console_allowed_cidrs "$CONSOLE_ALLOWED_CIDRS"
-if [[ "$NETWORK_MODE" == "full-private" && -n "$CONSOLE_ALLOWED_CIDRS" ]]; then
-  echo "ERROR: --console-allowed-cidrs cannot be combined with --network-mode full-private (internal-only VNet ILB has no public ingress)." >&2
+if [[ ( "$NETWORK_MODE" == "full-private" || -n "$EGRESS_MODE" ) && -n "$CONSOLE_ALLOWED_CIDRS" ]]; then
+  echo "ERROR: --console-allowed-cidrs cannot be combined with --network-mode full-private or --egress-mode (the internal load balancer has no public ingress)." >&2
   exit 2
 fi
 if [[ -n "$OBSERVE_RGS" ]]; then
@@ -1467,7 +1475,7 @@ if [[ -n "$OBSERVE_RGS" ]]; then
     validate_azure_resource_group "--observe-rgs" "$_val_obs_rg"
   done
 fi
-if [[ "$RUNTIME" == "aks" && "$AKS_SERVICE_TYPE" == "LoadBalancer" && "$DEPLOYMENT_MODE" == "production" && "$NETWORK_MODE" != "full-private" && "${ALLOW_INSECURE_AKS_LB:-0}" != "1" ]]; then
+if [[ "$RUNTIME" == "aks" && "$AKS_SERVICE_TYPE" == "LoadBalancer" && "$DEPLOYMENT_MODE" == "production" && "$NETWORK_MODE" != "full-private" && -z "$EGRESS_MODE" && "${ALLOW_INSECURE_AKS_LB:-0}" != "1" ]]; then
   echo "ERROR: --aks-service-type LoadBalancer in production mode exposes HTTP port 80 without TLS/Entra Easy Auth. Use default --aks-service-type ClusterIP behind an HTTPS Ingress/Gateway (or pass --allow-insecure-aks-lb / FDAI_ALLOW_INSECURE_AKS_LB=1 to acknowledge explicitly)." >&2
   exit 2
 fi
@@ -2192,6 +2200,7 @@ if [[ "$DRY_RUN" == "1" || "$PREVIEW_NAMES" == "1" ]]; then
     echo "  vnet             : ${DRY_VNET_NAME} (auto-select first free /24 from reviewed pool; default ${VNET_POOL_DEFAULT%% *})"
   fi
   echo "  network_mode     : ${NETWORK_MODE} (private_dns=${PRIVATE_DNS_MODE}${PRIVATE_DNS_RG:+, dns_rg=${PRIVATE_DNS_RG}}, acr_sku=$([[ "$NETWORK_MODE" != "public" ]] && echo Premium || echo Basic))"
+  [[ "$NETWORK_MODE" != "public" ]] && echo "  egress           : $(fdai_net_describe)"
   [[ -n "$CONSOLE_ALLOWED_CIDRS" ]] && echo "  console_cidrs    : ${CONSOLE_ALLOWED_CIDRS}"
   echo "  image_tag        : ${IMAGE_TAG} (skip_build=${SKIP_BUILD})"
   [[ -n "$RESUME_FROM" ]] && echo "  resume_from      : ${RESUME_FROM} (checkpoint hint; all stages state-verified)"
@@ -2209,7 +2218,7 @@ if [[ "$DRY_RUN" == "1" || "$PREVIEW_NAMES" == "1" ]]; then
   fi
   [[ "$WITH_LIFECYCLE_AGENT" -eq 1 ]] && echo "  lifecycle_agent  : enabled (hub=${LIFECYCLE_HUB_URL}, key_id=${LIFECYCLE_HUB_KEY_ID})"
   if [[ "$RUNTIME" == "aca" ]]; then
-    local_console_ingress=$([[ "$NETWORK_MODE" == "full-private" ]] && echo "internal-only:5290 + Private DNS + Easy Auth v2" || echo "external:5290 + Easy Auth v2")
+    local_console_ingress=$([[ "$NETWORK_INTERNAL" == "1" ]] && echo "internal-only:5290 + Private DNS + Easy Auth v2" || echo "external:5290 + Easy Auth v2")
     echo "  compute_topology : ACA Environment (${ENV_NAME}) + ${CA_CORE_NAME} (internal:8014) + ${CA_OPERATOR_NAME} (internal:8010) + ${CA_CONSOLE_NAME} (${local_console_ingress})"
     if [[ "$DATABASE_MODE" == "self-hosted" ]]; then
       if [[ "$EPHEMERAL_DB" == "1" ]]; then
@@ -2547,6 +2556,37 @@ if [[ -n "$_RG_INFO_JSON" ]]; then
   fi
 fi
 
+# Private network gate: runs before the resource group or any billable resource is created.
+_NET_EXISTING=0
+_NET_EXISTING_INTERNAL=false
+if [[ "$NETWORK_MODE" != "public" ]]; then
+  if [[ "$RUNTIME" == "aca" ]]; then
+    _net_env="$(az containerapp env show -g "$RG" -n "$ENV_NAME" -o json 2>/dev/null || true)"
+    if [[ -n "$_net_env" ]]; then
+      _NET_EXISTING=1
+      _NET_EXISTING_INTERNAL="$(jq -r '.properties.vnetConfiguration.internal // false' <<<"$_net_env")"
+      _net_subnet="$(jq -r '.properties.vnetConfiguration.infrastructureSubnetId // empty' <<<"$_net_env")"
+      [[ -n "$_net_subnet" ]] && SUBNET_ACA="${_net_subnet##*/}"
+    fi
+  else
+    _net_aks="$(az aks show -g "$RG" -n "$AKS_CLUSTER" -o json 2>/dev/null || true)"
+    if [[ -n "$_net_aks" ]]; then
+      _NET_EXISTING=1
+      _net_outbound="$(jq -r '.networkProfile.outboundType // empty' <<<"$_net_aks")"
+      [[ "$_net_outbound" == "userDefinedRouting" || "$_net_outbound" == "userAssignedNATGateway" ]] && _NET_EXISTING_INTERNAL=true
+    fi
+  fi
+  if [[ -n "$EGRESS_MODE" ]]; then
+    resolve_vnet_cidr "$RESOLVED_VNET_NAME"
+    if [[ "$RUNTIME" == "aks" && -z "${VNET_AKS_PE_PREFIX:-}" ]]; then
+      echo "ERROR: AKS private mode requires VNet CIDR /24 or larger to carve AKS + PE subnets (got '${VNET_CIDR}')" >&2
+      exit 2
+    fi
+  fi
+  fdai_net_gate "$_NET_EXISTING" "$_NET_EXISTING_INTERNAL" "${VNET_CIDR:-}" \
+    "/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.Network/virtualNetworks/${RESOLVED_VNET_NAME}" || exit $?
+fi
+
 if [[ "$_PROVIDERS_RG_HEALTHY" -eq 1 ]]; then
   echo "[deploy-console-azure] Skipping stage providers_rg (verified: RG '${RG}', ${#UNIQUE_PROVIDERS[@]} required providers, CLI extensions, and tags healthy)."
   emit_stage_skipped providers_rg
@@ -2664,6 +2704,21 @@ fi
 
 if [[ "$_RG_FRESHLY_CREATED" -eq 0 ]]; then
   refresh_rg_inventory
+fi
+
+# Build the private network first so that every later resource starts with a working outbound path.
+if [[ -n "$EGRESS_MODE" ]]; then
+  _net_nsg="$(ensure_subnet_nsg_id "$RESOLVED_VNET_NAME" || true)"
+  if [[ "$RUNTIME" == "aks" ]]; then
+    fdai_net_prepare_spoke "$RG" "$RESOLVED_VNET_NAME" "$REGION" "$VNET_CIDR" "$AKS_SUBNET_NAME" "$VNET_AKS_PREFIX" "$SUBNET_PE" "$VNET_AKS_PE_PREFIX" "$_net_nsg"
+  else
+    fdai_net_prepare_spoke "$RG" "$RESOLVED_VNET_NAME" "$REGION" "$VNET_CIDR" "$SUBNET_ACA" "$VNET_ACA_PREFIX" "$SUBNET_PE" "$VNET_PE_PREFIX" "$_net_nsg"
+  fi
+  if [[ "$PREPARE_NETWORK" == "1" ]]; then
+    fdai_net_probe "$RG" "$RESOLVED_VNET_NAME" "$REGION" "$VNET_CIDR" "$RUNTIME" "${RELEASE_HUB_URL:-}" || exit $?
+    echo "[deploy-console-azure] NETWORK READY (${RESOLVED_VNET_NAME}); no workload was created. Rerun without --prepare-network to deploy."
+    exit 0
+  fi
 fi
 
 # 2. ACR (create if absent in subscription; Premium SKU required for Private Endpoint and production hardening)
@@ -4973,10 +5028,10 @@ if [[ "$RUNTIME" == "aca" ]]; then
       if [[ -n "$_ENV_LOC" && "$(normalize_azure_region "$_ENV_LOC")" != "$(normalize_azure_region "$REGION")" ]]; then
         fail_immutable_drift "ACA Environment '${ENV_NAME}'" "exists in region '${_ENV_LOC}', expected '${REGION}' (cannot move region in place)"
       fi
-      if [[ "$NETWORK_MODE" == "full-private" && "${_ENV_INTERNAL,,}" != "true" ]]; then
-        fail_immutable_drift "ACA Environment '${ENV_NAME}'" "is public (internal=false) and cannot be converted to --network-mode full-private in place; use a new environment name or resource group"
+      if [[ "$NETWORK_INTERNAL" == "1" && "${_ENV_INTERNAL,,}" != "true" ]]; then
+        fail_immutable_drift "ACA Environment '${ENV_NAME}'" "is public (internal=false) and cannot be converted to --network-mode ${NETWORK_MODE} in place; use a new environment name or resource group"
       fi
-      if [[ "$NETWORK_MODE" != "full-private" && "${_ENV_INTERNAL,,}" == "true" ]]; then
+      if [[ "$NETWORK_INTERNAL" != "1" && "${_ENV_INTERNAL,,}" == "true" ]]; then
         fail_immutable_drift "ACA Environment '${ENV_NAME}'" "is internal-only (internal=true) and cannot be converted to --network-mode ${NETWORK_MODE} in place; use a new environment name or resource group"
       fi
       if [[ "$NEED_ACA_VNET" == "1" && -z "$_ENV_SUBNET_CUR" ]]; then
@@ -5043,7 +5098,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
         _ACA_INFRA_OK=0
       fi
     fi
-    if [[ "$_ACA_INFRA_OK" -eq 1 && "$NETWORK_MODE" == "full-private" && -n "$ENV_DEFAULT_DOMAIN" && -n "$ENV_STATIC_IP" ]]; then
+    if [[ "$_ACA_INFRA_OK" -eq 1 && "$NETWORK_INTERNAL" == "1" && -n "$ENV_DEFAULT_DOMAIN" && -n "$ENV_STATIC_IP" ]]; then
       _aca_dns_rg="$RG"
       [[ "$PRIVATE_DNS_MODE" == "existing" ]] && _aca_dns_rg="$PRIVATE_DNS_RG"
       _aca_vnet_id="$(az network vnet show -g "$RG" -n "$VNET_NAME" --query id -o tsv 2>/dev/null || true)"
@@ -5273,7 +5328,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
     az_tag_args_for_component "aca-env"
     if [[ -n "$SUBNET_ACA_ID" ]]; then
       ACA_INTERNAL_ARGS=()
-      if [[ "$NETWORK_MODE" == "full-private" ]]; then
+      if [[ "$NETWORK_INTERNAL" == "1" ]]; then
         ACA_INTERNAL_ARGS=(--internal-only true)
       fi
       az containerapp env create -g "$RG" -n "$ENV_NAME" -l "$REGION" \
@@ -5285,10 +5340,10 @@ if [[ "$RUNTIME" == "aca" ]]; then
         "${LAW_ARGS[@]}" "${AZ_COMP_TAG_CLI_ARGS[@]}" -o none
     fi
     unset LAW_SHARED_KEY LAW_ARGS
-  elif [[ "$NETWORK_MODE" == "full-private" ]]; then
+  elif [[ "$NETWORK_INTERNAL" == "1" ]]; then
     EXISTING_ENV_INTERNAL="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query 'properties.vnetConfiguration.internal' -o tsv 2>/dev/null || echo false)"
     if [[ "${EXISTING_ENV_INTERNAL,,}" != "true" ]]; then
-      echo "ERROR: existing ACA environment '${ENV_NAME}' is public (internal=false) and cannot be converted to --network-mode full-private in place. Use a new environment name or resource group." >&2
+      echo "ERROR: existing ACA environment '${ENV_NAME}' is public (internal=false) and cannot be converted to --network-mode ${NETWORK_MODE} in place. Use a new environment name or resource group." >&2
       exit 2
     fi
   fi
@@ -5297,7 +5352,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
   if [[ -z "${APPI_CONN_STR:-}" && -n "${APPI_NAME:-}" ]]; then
     APPI_CONN_STR="$(az monitor app-insights component show -g "$RG" --app "$APPI_NAME" --query connectionString -o tsv 2>/dev/null || true)"
   fi
-  if [[ "$NETWORK_MODE" == "full-private" && -n "$ENV_DEFAULT_DOMAIN" ]]; then
+  if [[ "$NETWORK_INTERNAL" == "1" && -n "$ENV_DEFAULT_DOMAIN" ]]; then
     ENV_STATIC_IP="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query properties.staticIp -o tsv 2>/dev/null || true)"
     if [[ -n "$ENV_STATIC_IP" ]]; then
       ACA_DNS_RG="$RG"
@@ -5349,6 +5404,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
           az network private-dns record-set a add-record -g "$ACA_DNS_RG" -z "$ENV_DEFAULT_DOMAIN" -n "$_rec_name" -a "$ENV_STATIC_IP" -o none
         fi
       done
+      [[ "$PRIVATE_DNS_MODE" == "existing" ]] || fdai_net_link_zone_to_hub "$ACA_DNS_RG" "$ENV_DEFAULT_DOMAIN"
       echo "[deploy-console-azure] Bound ACA internal Private DNS (${ENV_DEFAULT_DOMAIN} -> ${ENV_STATIC_IP} in RG ${ACA_DNS_RG})."
     fi
   fi
@@ -5985,16 +6041,16 @@ MIG_PRIV_DOCKER_EOF
       if [[ "$_WL_OK" -eq 1 ]]; then
         _ACTUAL_CIDRS="$(printf '%s' "$_CON_APP_JSON" | jq -r '[.properties.configuration.ingress.ipSecurityRestrictions[]? | select((.name // "") | startswith("allow-cidr-")) | .ipAddressRange] | sort | join(",")' 2>/dev/null || true)"
         _DESIRED_CIDRS=""
-        if [[ "$NETWORK_MODE" != "full-private" && -n "$CONSOLE_ALLOWED_CIDRS" ]]; then
+        if [[ "$NETWORK_INTERNAL" != "1" && -n "$CONSOLE_ALLOWED_CIDRS" ]]; then
           _DESIRED_CIDRS="$(printf '%s' "$CONSOLE_ALLOWED_CIDRS" | tr ',' '\n' | sed 's/[[:space:]]//g' | awk 'NF' | sort | paste -sd, -)"
         fi
         [[ "$_ACTUAL_CIDRS" == "$_DESIRED_CIDRS" ]] || _WL_OK=0
       fi
       CONSOLE_FQDN="$(printf '%s' "$_CON_APP_JSON" | jq -r '.properties.configuration.ingress.fqdn // empty')"
-      if [[ "$_WL_OK" -eq 1 && -n "$CONSOLE_FQDN" && "$VERIFY_LIVE" == "1" && "$NETWORK_MODE" != "full-private" ]]; then
+      if [[ "$_WL_OK" -eq 1 && -n "$CONSOLE_FQDN" && "$VERIFY_LIVE" == "1" && "$NETWORK_INTERNAL" != "1" ]]; then
         _QH="$(curl --proto '=https' --tlsv1.2 -sS -m 8 -o /dev/null -w '%{http_code}' "https://${CONSOLE_FQDN}/healthz" 2>/dev/null || echo 000)"
         _QR="$(curl --proto '=https' --tlsv1.2 -sS -m 8 -o /dev/null -w '%{http_code}' "https://${CONSOLE_FQDN}/readyz" 2>/dev/null || echo 000)"
-        if [[ "$NETWORK_MODE" != "full-private" && -n "$CONSOLE_ALLOWED_CIDRS" && "$_QH" == "403" ]]; then
+        if [[ "$NETWORK_INTERNAL" != "1" && -n "$CONSOLE_ALLOWED_CIDRS" && "$_QH" == "403" ]]; then
           : # IP-restricted as expected
         elif [[ "$_QH" == "200" && "$_QR" == "200" ]]; then
           _QM="$(curl --proto '=https' --tlsv1.2 -sS -m 8 -o /dev/null -w '%{http_code}' "https://${CONSOLE_FQDN}/api/v1/meta" 2>/dev/null || echo 000)"
@@ -6262,7 +6318,7 @@ MIG_PRIV_DOCKER_EOF
   az containerapp update -g "$RG" -n "$CA_CONSOLE_NAME" \
     --set-env-vars "FDAI_CONSOLE_V1_CORS_ORIGINS=${CORS_ORIGINS}" "${STENCIL_ENV_ARGS[@]}" -o none
 
-  if [[ "$NETWORK_MODE" != "full-private" && -n "$CONSOLE_ALLOWED_CIDRS" ]]; then
+  if [[ "$NETWORK_INTERNAL" != "1" && -n "$CONSOLE_ALLOWED_CIDRS" ]]; then
     echo "[deploy-console-azure] Applying Console HTTPS ingress IP restrictions (${CONSOLE_ALLOWED_CIDRS})..."
     _cidr_idx=1
     _applied_rules=()
@@ -6526,7 +6582,7 @@ AUTH_EOF
   fi
 
   if [[ "$VERIFY_LIVE" == "1" ]]; then
-    if [[ "$NETWORK_MODE" == "full-private" ]]; then
+    if [[ "$NETWORK_INTERNAL" == "1" ]]; then
       echo "[deploy-console-azure] Verifying Full Private ACA readiness (internal-only env + active revision + direct VNet probe if reachable)..."
       PRIV_PROV="$(az containerapp show -g "$RG" -n "$CA_CONSOLE_NAME" --query properties.provisioningState -o tsv 2>/dev/null || true)"
       PRIV_READY="$(az containerapp show -g "$RG" -n "$CA_CONSOLE_NAME" --query properties.latestReadyRevisionName -o tsv 2>/dev/null || true)"
@@ -6552,7 +6608,7 @@ AUTH_EOF
           LIVE_OK=1
           break
         fi
-        if [[ "$NETWORK_MODE" != "full-private" && -n "$CONSOLE_ALLOWED_CIDRS" && "$H_CODE" == "403" ]]; then
+        if [[ "$NETWORK_INTERNAL" != "1" && -n "$CONSOLE_ALLOWED_CIDRS" && "$H_CODE" == "403" ]]; then
           PRIV_PROV="$(az containerapp show -g "$RG" -n "$CA_CONSOLE_NAME" --query properties.provisioningState -o tsv 2>/dev/null || true)"
           PRIV_READY="$(az containerapp show -g "$RG" -n "$CA_CONSOLE_NAME" --query properties.latestReadyRevisionName -o tsv 2>/dev/null || true)"
           if [[ "$PRIV_PROV" == "Succeeded" && -n "$PRIV_READY" ]]; then
@@ -6665,6 +6721,9 @@ AUTH_EOF
     --argjson owner_handoff "$_owner_handoff_json" \
     '{console_fqdn:(if $cfqdn=="" then null else $cfqdn end),aca_default_domain:(if $adom=="" then null else $adom end),aca_static_ip:(if $asip=="" then null else $asip end),vnet_cidr:(if $vcidr=="" then null else $vcidr end),subnet_cidrs:(({} + (if $saca!="" then {subnet_aca:$saca} else {} end) + (if $spe!="" then {subnet_pe:$spe} else {} end))),storage_type:$stype,private_endpoints:$pes,owner_role_handoff:$owner_handoff}')"
   echo "FDAI_NETWORK_ACTUALS_JSON=${_act_json}"
+  if [[ "$NETWORK_INTERNAL" == "1" && -n "$EGRESS_MODE" ]]; then
+    fdai_net_assert_public_ips "$RG" "$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query properties.infrastructureResourceGroup -o tsv 2>/dev/null || true)" || exit 1
+  fi
   if [[ "$_ACA_WORKLOADS_EXISTED_BEFORE" -eq 1 ]]; then
     emit_stage_repaired workloads_verify
   else
@@ -6850,6 +6909,10 @@ if ! az aks show -g "$RG" -n "$AKS_CLUSTER" >/dev/null 2>&1; then
       fi
     fi
   fi
+  case "$EGRESS_MODE" in
+    udr) AKS_PRIVATE_ARGS+=(--outbound-type userDefinedRouting) ;;
+    nat) AKS_PRIVATE_ARGS+=(--outbound-type userAssignedNATGateway) ;;
+  esac
   AKS_LAW_ID=""
   if [[ -n "${LAW_NAME:-}" ]]; then
     if ! az monitor log-analytics workspace show -g "$RG" -n "$LAW_NAME" >/dev/null 2>&1; then
@@ -6941,6 +7004,8 @@ fi
 AKS_OIDC_ISSUER="$(az aks show -g "$RG" -n "$AKS_CLUSTER" --query oidcIssuerProfile.issuerUrl -o tsv)"
 
 if [[ "$NETWORK_MODE" == "full-private" ]]; then
+  _aks_zone="$(az network private-dns zone list -g "$AKS_NODE_RG" --query "[?ends_with(name, '.azmk8s.io')].name | [0]" -o tsv 2>/dev/null || true)"
+  [[ -n "$_aks_zone" ]] && fdai_net_link_zone_to_hub "$AKS_NODE_RG" "$_aks_zone"
   if ! kubectl --request-timeout=10s get namespace default >/dev/null 2>&1; then
     echo "ERROR: Private AKS API server for '${AKS_CLUSTER}' is not reachable from this workstation. Run deploy-console-azure.sh from a VNet-connected jumpbox / VPN / Bastion (or use 'az aks command invoke') where privatelink.${REGION}.azmk8s.io resolves." >&2
     exit 1
@@ -7232,7 +7297,7 @@ emit_stage_start workloads_verify
 resolve_deferred_openai_settings
 
 AKS_LB_SOURCE_RANGES_YAML=""
-if [[ "$AKS_SERVICE_TYPE" == "LoadBalancer" && "$NETWORK_MODE" != "full-private" && -n "$CONSOLE_ALLOWED_CIDRS" ]]; then
+if [[ "$AKS_SERVICE_TYPE" == "LoadBalancer" && "$NETWORK_INTERNAL" != "1" && -n "$CONSOLE_ALLOWED_CIDRS" ]]; then
   AKS_LB_SOURCE_RANGES_YAML=$'  loadBalancerSourceRanges:\n'
   IFS=',' read -r -a _aks_cidr_arr <<<"$CONSOLE_ALLOWED_CIDRS"
   for _aks_cidr in "${_aks_cidr_arr[@]}"; do
@@ -7272,7 +7337,7 @@ kind: Service
 metadata:
   name: fdai-console-v1
   annotations:
-    service.beta.kubernetes.io/azure-load-balancer-internal: "$([[ "$NETWORK_MODE" == "full-private" && "$AKS_SERVICE_TYPE" == "LoadBalancer" ]] && echo true || echo false)"
+    service.beta.kubernetes.io/azure-load-balancer-internal: "$([[ "$NETWORK_INTERNAL" == "1" && "$AKS_SERVICE_TYPE" == "LoadBalancer" ]] && echo true || echo false)"
 spec:
   type: ${AKS_SERVICE_TYPE}
 ${AKS_LB_SOURCE_RANGES_YAML}  selector:
@@ -7612,6 +7677,9 @@ _aks_act_json="$(jq -cn \
   --argjson owner_handoff "$_aks_owner_handoff_json" \
   '{aks_fqdn:(if $fqdn=="" then null else $fqdn end),aks_private_fqdn:(if $pfqdn=="" then null else $pfqdn end),aks_console_lb_ip:(if $lbip=="" then null else $lbip end),vnet_cidr:(if $vcidr=="" then null else $vcidr end),subnet_cidrs:(({} + (if $saks!="" then {subnet_aks:$saks} else {} end) + (if $spe!="" then {subnet_pe:$spe} else {} end))),private_endpoints:$pes,owner_role_handoff:$owner_handoff}')"
 echo "FDAI_NETWORK_ACTUALS_JSON=${_aks_act_json}"
+if [[ "$NETWORK_INTERNAL" == "1" && -n "$EGRESS_MODE" ]]; then
+  fdai_net_assert_public_ips "$RG" "$(az aks show -g "$RG" -n "$AKS_CLUSTER" --query nodeResourceGroup -o tsv 2>/dev/null || true)" || exit 1
+fi
 if [[ "$_AKS_WORKLOADS_EXISTED_BEFORE" -eq 1 ]]; then
   emit_stage_repaired workloads_verify
 else

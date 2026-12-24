@@ -157,6 +157,7 @@ fn emit_build_metadata(manifest_dir: &Path) {
 const BOOTSTRAP_ASSET_SPECS: &[(&str, u32)] = &[
     ("scripts/deployment/azure/deploy-console-azure.sh", 0o700),
     ("scripts/deployment/azure/deploy-lifecycle-hub-azure.sh", 0o700),
+    ("scripts/deployment/azure/check-network-egress.sh", 0o700),
     ("scripts/deployment/azure/console-installation-licensing.sh", 0o600),
     ("scripts/deployment/azure/lib/*.sh", 0o600),
     ("deploy_rs/k8s-postgres-statefulset.yaml", 0o600),

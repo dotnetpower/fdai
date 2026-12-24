@@ -23,6 +23,9 @@ pub(super) struct RetainedExecutionPlan {
     pub private_dns_mode: String,
     pub private_dns_resource_group: Option<String>,
     pub console_allowed_cidrs: Option<String>,
+    /// Absent in checkpoints saved before egress profiles existed; such plans keep their network.
+    #[serde(default)]
+    pub egress: EgressProfile,
     pub console_entra_app_id: Option<String>,
     pub console_owner_id: Option<String>,
     pub naming: NamingConvention,
@@ -67,6 +70,7 @@ impl Default for RetainedExecutionPlan {
             private_dns_mode: String::from("auto"),
             private_dns_resource_group: None,
             console_allowed_cidrs: None,
+            egress: EgressProfile::default(),
             console_entra_app_id: None,
             console_owner_id: None,
             naming: NamingConvention::default(),
@@ -143,6 +147,10 @@ pub(super) fn handle_reset_or_cancel_action_with_options(
         if stop::live_orphan_child(&guard).is_some() {
             return stop::handle_kill_orphan_action(ctx, guard);
         }
+        if network_test::cancel_running(ctx, &mut guard) {
+            let resp_val = render_status_payload(&guard, &ctx.hub);
+            return (json_resp(StatusCode::OK, &resp_val), CheckpointIoOp::None);
+        }
         ctx.abort_active_task();
         guard.bump_generation();
         let in_flight = stop::mark_execution_stopped(&mut guard, "cancelled", "operator_cancelled");
@@ -173,6 +181,7 @@ pub(super) fn handle_reset_or_cancel_action_with_options(
     guard.phase = String::from("idle");
     guard.action = None;
     guard.bind_execution = None;
+    guard.network_test = network_test::NetworkTestState::default();
     guard.request_id = None;
     guard.error_code = None;
     guard.console_url = None;
@@ -352,6 +361,25 @@ pub(super) fn handle_resume_action(
         } else if plan.console_owner_id.is_none() && next.console_owner_id.is_some() {
             plan.console_owner_id = next.console_owner_id.clone();
         }
+        match EgressProfile::from_payload(payload) {
+            // The spoke, its route and its peering already follow the approved plan.
+            Ok(Some(requested)) if requested != plan.egress => {
+                return (
+                    json_resp(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        &json!({"error": "egress_immutable_on_resume"}),
+                    ),
+                    CheckpointIoOp::None,
+                );
+            }
+            Ok(_) => {}
+            Err(code) => {
+                return (
+                    json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code})),
+                    CheckpointIoOp::None,
+                );
+            }
+        }
         if let Some(raw_cidrs_val) = payload.get("console_allowed_cidrs") {
             if raw_cidrs_val.is_null() {
                 next.console_allowed_cidrs = None;
@@ -496,6 +524,17 @@ pub(super) fn handle_resume_action(
                                 CheckpointIoOp::None,
                             );
                         }
+                        // A private network needs an outbound path that this plan never reviewed
+                        // or tested, so the switch goes through a new plan.
+                        if plan.network_access_mode == "public" {
+                            return (
+                                json_resp(
+                                    StatusCode::UNPROCESSABLE_ENTITY,
+                                    &json!({"error": "network_change_needs_new_plan"}),
+                                ),
+                                CheckpointIoOp::None,
+                            );
+                        }
                         if let Err(code) = validate_vnet_cidr_for_network_mode(
                             plan.vnet_cidr.as_deref(),
                             &plan.runtime_platform,
@@ -523,9 +562,9 @@ pub(super) fn handle_resume_action(
                         }
                         next.network_access_mode = valid_net.clone();
                         plan.network_access_mode = valid_net.clone();
-                        if valid_net != "private-backends" {
-                            next.console_allowed_cidrs = None;
-                            plan.console_allowed_cidrs = None;
+                        if valid_net == "public" {
+                            next.egress = EgressProfile::default();
+                            plan.egress = EgressProfile::default();
                         }
                         plan_recompute_needed = true;
                         adjusted_fields.push("network_access_mode");
@@ -538,6 +577,10 @@ pub(super) fn handle_resume_action(
                     );
                 }
             }
+        }
+        if !plan.egress.accepts_allowed_cidrs(&plan.network_access_mode) {
+            next.console_allowed_cidrs = None;
+            plan.console_allowed_cidrs = None;
         }
         if plan_recompute_needed {
             if let Ok(sel) = validate_bootstrap_matrix(
@@ -845,6 +888,157 @@ pub(super) fn apply_stage_progress_event(
     }
 }
 
+/// Freezes the reviewed target as an execution plan. Values come from the review; the session only
+/// fills fields that an older review does not carry.
+pub(super) fn plan_from_review(
+    guard: &BootstrapSessionState,
+    hub: &LifecycleHubState,
+    review: &Value,
+    live_apply_requested: bool,
+) -> RetainedExecutionPlan {
+    let rev_str = |k: &str| {
+        review
+            .get("target")
+            .and_then(|t| t.get(k))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+    let runtime_platform = rev_str("runtime_platform").unwrap_or_else(|| guard.runtime_platform.clone());
+    let region = rev_str("region").unwrap_or_else(|| guard.region.clone());
+    let (active_sub_id, _) = guard.target_subscription();
+    let subscription_id = rev_str("subscription_id").or(active_sub_id);
+    let policy_overrides: Vec<String> = review
+        .get("policy_argv_overrides")
+        .and_then(Value::as_array)
+        .map(|arr| arr.iter().filter_map(Value::as_str).map(str::to_string).collect())
+        .unwrap_or_default();
+    let resource_group = rev_str("resource_group").unwrap_or_else(|| {
+        guard.effective_resource_group_for(&runtime_platform, &region, subscription_id.as_deref()).0
+    });
+    let net = network::extract_decision_network_fields(review, guard);
+    let hub_fields = always_on::extract_decision_hub_fields(review, guard);
+    RetainedExecutionPlan {
+        request_id: guard.request_id.clone().unwrap_or_default(),
+        review_id: guard.review_id.clone().unwrap_or_default(),
+        install_target: hub_fields.install_target,
+        database_placement: rev_str("database_placement").unwrap_or_else(|| guard.database_placement.clone()),
+        deployment_mode: rev_str("deployment_mode").unwrap_or_else(|| guard.deployment_mode.clone()),
+        resource_group_is_custom: review
+            .pointer("/target/resource_group_mode")
+            .and_then(Value::as_str)
+            .is_some_and(|m| m == "custom")
+            || guard.resource_group.as_deref().is_some_and(|s| !s.trim().is_empty()),
+        resource_tags: review
+            .pointer("/target/resource_tags")
+            .and_then(|v| crate::hub_bootstrap_tags::parse_resource_tags_value(v).ok())
+            .unwrap_or_else(|| guard.resource_tags.clone()),
+        vnet_name: review.pointer("/target/vnet_name").and_then(Value::as_str).map(str::to_string),
+        vnet_cidr: review.pointer("/target/vnet_cidr").and_then(Value::as_str).map(str::to_string),
+        network_access_mode: net.network_access_mode,
+        private_dns_mode: net.private_dns_mode,
+        private_dns_resource_group: net.private_dns_resource_group,
+        console_allowed_cidrs: net.console_allowed_cidrs,
+        egress: net.egress,
+        console_entra_app_id: rev_str("console_entra_app_id").or_else(|| guard.console_entra_app_id.clone()),
+        console_owner_id: rev_str("console_owner_id").or_else(|| guard.console_owner_id.clone()),
+        naming: review
+            .get("naming")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_else(|| guard.naming.clone()),
+        planned_resources: review
+            .get("planned_resources")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_default(),
+        release_hub_url: rev_str("release_hub_url").unwrap_or_else(|| resolve_effective_release_hub_url(guard, hub)),
+        release_version: rev_str("release_version").or_else(|| guard.release_version.clone()),
+        release_channel: rev_str("release_channel").or_else(|| guard.release_channel.clone()),
+        edition: rev_str("edition").unwrap_or_else(|| guard.edition.clone()),
+        default_lang: rev_str("default_lang").unwrap_or_else(|| guard.default_lang.clone()),
+        stencil_profile_json: guard.stencil_profile_json.clone(),
+        hub_app_name: hub_fields.hub_app_name,
+        hub_image: hub_fields.hub_image,
+        hub_entra_tenant_id: hub_fields.entra_tid,
+        hub_entra_client_id: hub_fields.entra_cid,
+        hub_entra_operator_scope: hub_fields.entra_scope,
+        hub_entra_operator_ids: hub_fields.entra_oids,
+        hub_entra_inline: hub_fields.entra_inline,
+        live_apply_requested,
+        policy_argv_overrides: Some(crate::hub_bootstrap_policy_inspector::sanitize_policy_argv_overrides(
+            &policy_overrides,
+        )),
+        runtime_platform,
+        region,
+        subscription_id,
+        resource_group,
+    }
+}
+
+/// Builds the deploy command of a plan. The network test and the deployment share it, so both act
+/// on the same names, region and subscription.
+pub(super) fn exec_spec_for_plan(
+    plan: &RetainedExecutionPlan,
+    stencil_profile_path: Option<&std::path::Path>,
+) -> Result<crate::hub_bootstrap_exec::ExecCommandSpec, &'static str> {
+    if plan.install_target == "lifecycle-hub" {
+        prepare_lifecycle_hub_exec_spec(&LifecycleHubExecTarget {
+            region: &plan.region,
+            database_placement: &plan.database_placement,
+            deployment_mode: Some(&plan.deployment_mode),
+            subscription_id: plan.subscription_id.as_deref(),
+            resource_group: Some(&plan.resource_group),
+            resource_tags: (!plan.resource_tags.is_empty()).then_some(&plan.resource_tags),
+            vnet_name: plan.vnet_name.as_deref(),
+            vnet_cidr: plan.vnet_cidr.as_deref(),
+            network_access_mode: Some(&plan.network_access_mode),
+            private_dns_mode: Some(&plan.private_dns_mode),
+            private_dns_resource_group: plan.private_dns_resource_group.as_deref(),
+            allowed_cidrs: plan.console_allowed_cidrs.as_deref(),
+            egress: Some(&plan.egress),
+            naming: Some(&plan.naming),
+            planned_resources: Some(&plan.planned_resources),
+            hub_app_name: plan.hub_app_name.as_deref(),
+            hub_image: plan.hub_image.as_deref(),
+            release_hub_url: Some(&plan.release_hub_url),
+            entra_tenant_id: plan.hub_entra_tenant_id.as_deref(),
+            entra_client_id: plan.hub_entra_client_id.as_deref(),
+            entra_operator_scope: plan.hub_entra_operator_scope.as_deref(),
+            entra_operator_ids: plan.hub_entra_operator_ids.as_deref(),
+            bind_entra_only: false,
+            live_apply_requested: plan.live_apply_requested,
+        })
+    } else {
+        prepare_exec_spec_with_target(&BootstrapExecTarget {
+            runtime_platform: &plan.runtime_platform,
+            database_placement: &plan.database_placement,
+            deployment_mode: Some(&plan.deployment_mode),
+            region: &plan.region,
+            subscription_id: plan.subscription_id.as_deref(),
+            resource_group: Some(&plan.resource_group),
+            resource_tags: (!plan.resource_tags.is_empty()).then_some(&plan.resource_tags),
+            vnet_name: plan.vnet_name.as_deref(),
+            vnet_cidr: plan.vnet_cidr.as_deref(),
+            network_access_mode: Some(&plan.network_access_mode),
+            private_dns_mode: Some(&plan.private_dns_mode),
+            private_dns_resource_group: plan.private_dns_resource_group.as_deref(),
+            console_allowed_cidrs: plan.console_allowed_cidrs.as_deref(),
+            egress: Some(&plan.egress),
+            console_entra_app_id: plan.console_entra_app_id.as_deref(),
+            console_owner_id: plan.console_owner_id.as_deref(),
+            naming: Some(&plan.naming),
+            planned_resources: Some(&plan.planned_resources),
+            release_hub_url: Some(&plan.release_hub_url),
+            release_version: plan.release_version.as_deref(),
+            release_channel: plan.release_channel.as_deref(),
+            edition: Some(&plan.edition),
+            default_lang: Some(&plan.default_lang),
+            stencil_profile_path: stencil_profile_path,
+            live_apply_requested: plan.live_apply_requested,
+        })
+    }
+}
+
 pub(super) fn launch_retained_execution(
     ctx: &Arc<BootstrapContext>,
     mut guard: std::sync::RwLockWriteGuard<'_, BootstrapSessionState>,
@@ -887,60 +1081,7 @@ pub(super) fn launch_retained_execution(
     guard.review_expires_at_unix = None;
     guard.retained_plan = Some(plan.clone());
 
-    let exec_spec_res = if plan.install_target == "lifecycle-hub" {
-        prepare_lifecycle_hub_exec_spec(&LifecycleHubExecTarget {
-            region: &plan.region,
-            database_placement: &plan.database_placement,
-            deployment_mode: Some(&plan.deployment_mode),
-            subscription_id: plan.subscription_id.as_deref(),
-            resource_group: Some(&plan.resource_group),
-            resource_tags: (!plan.resource_tags.is_empty()).then_some(&plan.resource_tags),
-            vnet_name: plan.vnet_name.as_deref(),
-            vnet_cidr: plan.vnet_cidr.as_deref(),
-            network_access_mode: Some(&plan.network_access_mode),
-            private_dns_mode: Some(&plan.private_dns_mode),
-            private_dns_resource_group: plan.private_dns_resource_group.as_deref(),
-            allowed_cidrs: plan.console_allowed_cidrs.as_deref(),
-            naming: Some(&plan.naming),
-            planned_resources: Some(&plan.planned_resources),
-            hub_app_name: plan.hub_app_name.as_deref(),
-            hub_image: plan.hub_image.as_deref(),
-            release_hub_url: Some(&plan.release_hub_url),
-            entra_tenant_id: plan.hub_entra_tenant_id.as_deref(),
-            entra_client_id: plan.hub_entra_client_id.as_deref(),
-            entra_operator_scope: plan.hub_entra_operator_scope.as_deref(),
-            entra_operator_ids: plan.hub_entra_operator_ids.as_deref(),
-            bind_entra_only: false,
-            live_apply_requested: plan.live_apply_requested,
-        })
-    } else {
-        prepare_exec_spec_with_target(&BootstrapExecTarget {
-            runtime_platform: &plan.runtime_platform,
-            database_placement: &plan.database_placement,
-            deployment_mode: Some(&plan.deployment_mode),
-            region: &plan.region,
-            subscription_id: plan.subscription_id.as_deref(),
-            resource_group: Some(&plan.resource_group),
-            resource_tags: (!plan.resource_tags.is_empty()).then_some(&plan.resource_tags),
-            vnet_name: plan.vnet_name.as_deref(),
-            vnet_cidr: plan.vnet_cidr.as_deref(),
-            network_access_mode: Some(&plan.network_access_mode),
-            private_dns_mode: Some(&plan.private_dns_mode),
-            private_dns_resource_group: plan.private_dns_resource_group.as_deref(),
-            console_allowed_cidrs: plan.console_allowed_cidrs.as_deref(),
-            console_entra_app_id: plan.console_entra_app_id.as_deref(),
-            console_owner_id: plan.console_owner_id.as_deref(),
-            naming: Some(&plan.naming),
-            planned_resources: Some(&plan.planned_resources),
-            release_hub_url: Some(&plan.release_hub_url),
-            release_version: plan.release_version.as_deref(),
-            release_channel: plan.release_channel.as_deref(),
-            edition: Some(&plan.edition),
-            default_lang: Some(&plan.default_lang),
-            stencil_profile_path: ephemeral_stencil_guard.as_ref().map(|g| g.path()),
-            live_apply_requested: plan.live_apply_requested,
-        })
-    };
+    let exec_spec_res = exec_spec_for_plan(&plan, ephemeral_stencil_guard.as_ref().map(|g| g.path()));
 
     let policy_inspection_opt = guard
         .permissions_probe

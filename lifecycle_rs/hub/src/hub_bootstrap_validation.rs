@@ -1,6 +1,7 @@
 //! Input validation and plan-detail builders for Lifecycle Hub `/setup` bootstrap.
 
 use crate::hub_bootstrap::BootstrapMatrixSelection;
+use crate::hub_bootstrap_egress::EgressProfile;
 use crate::hub_state::sha256_hex;
 
 pub fn validate_bootstrap_edition(raw: &str) -> Result<String, &'static str> {
@@ -148,7 +149,7 @@ pub fn validate_optional_cidr_list(raw: &str) -> Result<String, &'static str> {
         if (u32::from(ip) & host_mask) != 0 {
             return Err("invalid_console_allowed_cidrs");
         }
-        // Console HTTPS ingress is external in private-backends mode and only sees public
+        // Only an existing private-backends installation has external HTTPS ingress, which sees public
         // client IPs. Reject non-routable private/loopback/link-local/CGNAT CIDRs so operators
         // cannot accidentally lock themselves out with a VNet CIDR or Jumpbox private IP.
         let oct = ip.octets();
@@ -357,6 +358,7 @@ pub fn build_bootstrap_plan_details_with_network(
         "auto",
         None,
         None,
+        &EgressProfile::default(),
     )
 }
 
@@ -374,6 +376,7 @@ pub fn build_bootstrap_plan_details_with_network_profile(
     private_dns_mode: &str,
     private_dns_rg: Option<&str>,
     console_allowed_cidrs: Option<&str>,
+    egress: &EgressProfile,
 ) -> Vec<String> {
     let runtime_flag = if sel.runtime_platform == "container-apps" {
         "aca"
@@ -401,7 +404,9 @@ pub fn build_bootstrap_plan_details_with_network_profile(
         "auto"
     };
     let dns_rg_clean = private_dns_rg.map(str::trim).filter(|s| !s.is_empty());
-    let cidrs_clean = console_allowed_cidrs.map(str::trim).filter(|s| !s.is_empty());
+    let cidrs_clean = console_allowed_cidrs
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && egress.accepts_allowed_cidrs(net_mode));
     let vnet_name_clean = vnet_name.map(str::trim).filter(|s| !s.is_empty());
     let vnet_cidr_clean = vnet_cidr.map(str::trim).filter(|s| !s.is_empty());
     let vnet_summary = format!(
@@ -416,9 +421,12 @@ pub fn build_bootstrap_plan_details_with_network_profile(
             } else {
                 "Storage Files PE (publicNetworkAccess Disabled)"
             };
-            format!(
-                "Network isolation: private-backends (ACR Premium PE + {db_pe}; Console HTTPS public + Entra Easy Auth)"
-            )
+            let ingress_note = if egress.internal_ingress(net_mode) {
+                "Console internal only + Entra sign-in; VPN or a connected network required"
+            } else {
+                "existing Console HTTPS ingress kept + Entra Easy Auth"
+            };
+            format!("Network isolation: private-backends (ACR Premium PE + {db_pe}; {ingress_note})")
         }
         "full-private" => {
             let ingress_note = if sel.runtime_platform == "container-apps" {
@@ -485,6 +493,7 @@ pub fn build_bootstrap_plan_details_with_network_profile(
                 cli.push_str(&format!(" --private-dns-rg {drg}"));
             }
         }
+        cli.push_str(&egress.cli_suffix(net_mode));
         if let Some(cidrs) = cidrs_clean {
             cli.push_str(&format!(" --console-allowed-cidrs {cidrs}"));
         }
@@ -497,6 +506,7 @@ pub fn build_bootstrap_plan_details_with_network_profile(
     lines.push(vnet_summary);
     if net_mode != "public" {
         lines.push(isolation_summary);
+        lines.extend(egress.plan_summary(net_mode));
         let dns_line = if dns_mode == "existing" {
             format!(
                 "Private DNS: reuse existing Private DNS Zones in resource group {}",

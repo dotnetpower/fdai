@@ -506,6 +506,7 @@ pub(super) fn hydrate_from_disk_if_present(s: &mut BootstrapSessionState, path: 
     s.private_dns_mode = plan.private_dns_mode.clone();
     s.private_dns_resource_group = plan.private_dns_resource_group.clone();
     s.console_allowed_cidrs = plan.console_allowed_cidrs.clone();
+    s.egress = plan.egress.clone();
     s.console_entra_app_id = ckpt
         .console_entra_app_id
         .clone()

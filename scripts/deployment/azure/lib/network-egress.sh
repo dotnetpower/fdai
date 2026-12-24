@@ -1,0 +1,507 @@
+#!/usr/bin/env bash
+# Private-network egress for the FDAI deploy scripts: hub checks, spoke wiring, live probe, and the
+# public-IP check. Source it after az-common.sh:
+#
+#   source "$(dirname "${BASH_SOURCE[0]}")/lib/network-egress.sh"
+#
+# Non-public network modes create no public ingress. Outbound traffic uses one of:
+#   udr  default route to an internal load balancer (or firewall) in a hub VNet, which can be in
+#        another subscription. The deployment creates no public IP.
+#   nat  NAT gateway in the FDAI resource group. The deployment creates one egress public IP.
+#
+# Check functions print one JSON object per line: {id, status, detail}. Status is pass, warn, fail
+# or unverified. Callers must treat only "pass" as proof.
+
+EGRESS_MODE="${FDAI_EGRESS_MODE:-}"
+NET_HUB_VNET_ID="${FDAI_HUB_VNET_ID:-}"
+EGRESS_NEXT_HOP_IP="${FDAI_EGRESS_NEXT_HOP_IP:-}"
+PREPARE_NETWORK=0
+NETWORK_INTERNAL=0
+NET_HUB_SUB="" NET_HUB_RG="" NET_HUB_VNET=""
+
+fdai_net_log() { echo "[network-egress] $*"; }
+
+fdai_net_check() {
+  jq -cn --arg id "$1" --arg s "$2" --arg d "$3" '{id:$id,status:$s,detail:$d}'
+}
+
+fdai_net_range() {
+  local o1 o2 o3 o4 p v m
+  [[ "$1" =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})(/([0-9]{1,2}))?$ ]] || return 1
+  o1=$((10#${BASH_REMATCH[1]})) o2=$((10#${BASH_REMATCH[2]})) o3=$((10#${BASH_REMATCH[3]})) o4=$((10#${BASH_REMATCH[4]}))
+  p=$((10#${BASH_REMATCH[6]:-32}))
+  (( o1 <= 255 && o2 <= 255 && o3 <= 255 && o4 <= 255 && p <= 32 )) || return 1
+  v=$(( (o1 << 24) | (o2 << 16) | (o3 << 8) | o4 ))
+  m=$(( (0xFFFFFFFF << (32 - p)) & 0xFFFFFFFF ))
+  echo "$(( v & m )) $(( (v & m) | (~m & 0xFFFFFFFF) ))"
+}
+
+fdai_net_overlap() {
+  local a b s1 e1 s2 e2
+  a="$(fdai_net_range "$1")" && b="$(fdai_net_range "$2")" || return 1
+  read -r s1 e1 <<<"$a"; read -r s2 e2 <<<"$b"
+  (( s1 <= e2 && s2 <= e1 ))
+}
+
+fdai_net_is_private_ip() {
+  [[ "$1" != */* ]] || return 1
+  fdai_net_overlap "$1" 10.0.0.0/8 || fdai_net_overlap "$1" 172.16.0.0/12 || fdai_net_overlap "$1" 192.168.0.0/16
+}
+
+# Validate the option combination. Azure is not called.
+fdai_net_validate_options() {
+  local mode="$1"
+  if [[ "$mode" == "public" ]]; then
+    if [[ -n "$EGRESS_MODE$NET_HUB_VNET_ID$EGRESS_NEXT_HOP_IP" || "$PREPARE_NETWORK" == "1" ]]; then
+      echo "ERROR: egress options need --network-mode private-backends or full-private." >&2
+      return 2
+    fi
+    return 0
+  fi
+  NETWORK_INTERNAL=1
+  case "$EGRESS_MODE" in
+    "")
+      if [[ -n "$NET_HUB_VNET_ID$EGRESS_NEXT_HOP_IP" || "$PREPARE_NETWORK" == "1" ]]; then
+        echo "ERROR: --egress-mode udr or nat is required with the hub and --prepare-network options." >&2
+        return 2
+      fi
+      ;;
+    nat)
+      if [[ -n "$EGRESS_NEXT_HOP_IP" ]]; then
+        echo "ERROR: --egress-next-hop-ip applies only to --egress-mode udr." >&2
+        return 2
+      fi
+      ;;
+    udr)
+      if [[ -z "$NET_HUB_VNET_ID" || -z "$EGRESS_NEXT_HOP_IP" ]]; then
+        echo "ERROR: --egress-mode udr needs --hub-vnet-id and --egress-next-hop-ip." >&2
+        return 2
+      fi
+      if ! fdai_net_is_private_ip "$EGRESS_NEXT_HOP_IP"; then
+        echo "ERROR: --egress-next-hop-ip must be a private IPv4 address, got '${EGRESS_NEXT_HOP_IP}'." >&2
+        return 2
+      fi
+      ;;
+    *)
+      echo "ERROR: --egress-mode must be 'udr' or 'nat', got '${EGRESS_MODE}'." >&2
+      return 2
+      ;;
+  esac
+  if [[ -n "$NET_HUB_VNET_ID" ]]; then
+    if ! [[ "$NET_HUB_VNET_ID" =~ ^/subscriptions/([0-9a-fA-F-]{36})/resourceGroups/([A-Za-z0-9_.()-]{1,90})/providers/Microsoft\.Network/virtualNetworks/([A-Za-z0-9_.-]{2,64})$ ]]; then
+      echo "ERROR: --hub-vnet-id must be a complete VNet resource ID." >&2
+      return 2
+    fi
+    NET_HUB_SUB="${BASH_REMATCH[1]}" NET_HUB_RG="${BASH_REMATCH[2]}" NET_HUB_VNET="${BASH_REMATCH[3]}"
+  fi
+}
+
+fdai_net_describe() {
+  case "$EGRESS_MODE" in
+    udr) echo "udr (hub=${NET_HUB_VNET}, hub_subscription=${NET_HUB_SUB}, next_hop=${EGRESS_NEXT_HOP_IP}; 0 public IPs)" ;;
+    nat) echo "nat (NAT gateway in the FDAI resource group; 1 egress public IP)${NET_HUB_VNET:+, hub=${NET_HUB_VNET}}" ;;
+    *) echo "not configured (a new private deployment stops until --egress-mode udr or nat is set)" ;;
+  esac
+}
+
+fdai_net_hub_json() {
+  az network vnet show --ids "$NET_HUB_VNET_ID" --subscription "$NET_HUB_SUB" -o json --only-show-errors
+}
+
+# Ranges a new spoke must not use: hub, its peers, and VPN client pools.
+fdai_net_hub_ranges() {
+  [[ -n "$NET_HUB_VNET_ID" ]] || return 0
+  fdai_net_hub_json 2>/dev/null | jq -r '.addressSpace.addressPrefixes[], (.virtualNetworkPeerings[]?.remoteAddressSpace.addressPrefixes[]?)' || true
+  az network vnet-gateway list --subscription "$NET_HUB_SUB" -g "$NET_HUB_RG" -o json --only-show-errors 2>/dev/null \
+    | jq -r '.[].vpnClientConfiguration.vpnClientAddressPool.addressPrefixes[]?' || true
+}
+
+# Print none, pending, ready or unknown for the gateway in hub JSON $1.
+fdai_net_gateway_state() {
+  local states
+  if [[ "$(jq '[.subnets[]? | select(.name == "GatewaySubnet") | .ipConfigurations[]?] | length' <<<"$1")" -eq 0 ]]; then
+    echo none
+    return 0
+  fi
+  states="$(az network vnet-gateway list --subscription "$NET_HUB_SUB" -g "$NET_HUB_RG" -o json --only-show-errors 2>/dev/null \
+    | jq -r --arg v "${NET_HUB_VNET_ID,,}/subnets/gatewaysubnet" '.[] | select(any(.ipConfigurations[]?; (.subnet.id // "" | ascii_downcase) == $v)) | .provisioningState' || true)"
+  if [[ -z "$states" ]]; then echo unknown
+  elif grep -qvx Succeeded <<<"$states"; then echo pending
+  else echo ready; fi
+}
+
+# Read-only hub checks. $1 = planned or existing spoke CIDR (optional), $2 = spoke VNet ID (optional).
+fdai_net_static_checks() {
+  local spoke_cidr="${1:-}" spoke_id="${2:-}" hub hub_err lb lbs ranges c hit="" action missing="" perms
+  [[ "$EGRESS_MODE" == "udr" || -n "$NET_HUB_VNET_ID" ]] || {
+    fdai_net_check egress "$([[ "$EGRESS_MODE" == "nat" ]] && echo pass || echo fail)" "$(fdai_net_describe)"
+    return 0
+  }
+  hub_err="$(mktemp)"
+  if ! hub="$(fdai_net_hub_json 2>"$hub_err")"; then
+    fdai_net_check hub-vnet fail "Hub VNet cannot be read: $(tr '\n' ' ' <"$hub_err" | cut -c1-240)"
+    rm -f "$hub_err"
+    return 0
+  fi
+  rm -f "$hub_err"
+  fdai_net_check hub-vnet pass "${NET_HUB_VNET} in subscription ${NET_HUB_SUB} ($(jq -r '.addressSpace.addressPrefixes | join(", ")' <<<"$hub"))"
+
+  if [[ -n "$spoke_cidr" ]]; then
+    ranges="$(jq -r --arg self "${spoke_id,,}" '.addressSpace.addressPrefixes[], (.virtualNetworkPeerings[]? | select((.remoteVirtualNetwork.id // "" | ascii_downcase) != $self) | .remoteAddressSpace.addressPrefixes[]?)' <<<"$hub")"
+    while IFS= read -r c; do
+      if [[ -n "$c" ]] && fdai_net_overlap "$spoke_cidr" "$c"; then hit="$c"; break; fi
+    done <<<"$ranges"
+    if [[ -n "$hit" ]]; then
+      fdai_net_check address-overlap fail "${spoke_cidr} overlaps ${hit}, which the hub or one of its peers uses."
+    else
+      fdai_net_check address-overlap pass "${spoke_cidr} does not overlap the hub or its peers."
+    fi
+  fi
+
+  if perms="$(az rest --method get --url "${FDAI_ARM_ENDPOINT:-https://management.azure.com}${NET_HUB_VNET_ID}/providers/Microsoft.Authorization/permissions?api-version=2022-04-01" -o json 2>/dev/null)"; then
+    for action in Microsoft.Network/virtualNetworks/virtualNetworkPeerings/write Microsoft.Network/virtualNetworks/peer/action; do
+      fdai_net_has_action "$perms" "$action" || { missing="$action"; break; }
+    done
+    if [[ -n "$missing" ]]; then
+      fdai_net_check hub-peering-permission warn "This account cannot run ${missing} on the hub. A hub administrator must run the peering command that the deployment prints."
+    else
+      fdai_net_check hub-peering-permission pass "This account can create the hub side of the peering."
+    fi
+  else
+    fdai_net_check hub-peering-permission unverified "Permissions on the hub VNet cannot be read."
+  fi
+
+  case "$(fdai_net_gateway_state "$hub")" in
+    ready) fdai_net_check hub-gateway pass "The hub has a VPN or ExpressRoute gateway that the spoke can use." ;;
+    pending) fdai_net_check hub-gateway fail "The hub gateway is still being created or updated. Wait until it is Succeeded." ;;
+    unknown) fdai_net_check hub-gateway unverified "The hub has a gateway, but its state cannot be read." ;;
+    *) fdai_net_check hub-gateway warn "The hub has no gateway. The Console is reachable only from networks that can already route to the spoke." ;;
+  esac
+
+  [[ "$EGRESS_MODE" == "udr" ]] || return 0
+  if ! lbs="$(az network lb list --subscription "$NET_HUB_SUB" -o json --only-show-errors 2>/dev/null)"; then
+    fdai_net_check next-hop unverified "Load balancers in the hub subscription cannot be read."
+    return 0
+  fi
+  lb="$(jq -c --arg ip "$EGRESS_NEXT_HOP_IP" --arg v "${NET_HUB_VNET_ID,,}/subnets/" \
+    'first(.[] | select(any(.frontendIPConfigurations[]?; .privateIPAddress == $ip and ((.subnet.id // "" | ascii_downcase) | startswith($v))))) // empty' <<<"$lbs")"
+  if [[ -z "$lb" ]]; then
+    fdai_net_next_hop_without_lb
+    return 0
+  fi
+  fdai_net_lb_checks "$lb"
+}
+
+# True when an ARM permissions response allows action $2.
+fdai_net_has_action() {
+  jq -e --arg a "${2,,}" '
+    def hit: ("^" + (ascii_downcase | gsub("[.]"; "\\.") | gsub("[*]"; ".*")) + "$") as $re | $a | test($re);
+    any(.value[]; any(.actions[]?; hit) and (any(.notActions[]?; hit) | not))' <<<"$1" >/dev/null
+}
+
+fdai_net_next_hop_without_lb() {
+  local fw
+  fw="$(az resource list --subscription "$NET_HUB_SUB" --resource-type Microsoft.Network/azureFirewalls --query '[].id' -o tsv 2>/dev/null || true)"
+  if [[ -n "$fw" ]] && az network firewall list --subscription "$NET_HUB_SUB" --query '[].ipConfigurations[].privateIPAddress' -o tsv 2>/dev/null | grep -Fxq "$EGRESS_NEXT_HOP_IP"; then
+    fdai_net_check next-hop pass "${EGRESS_NEXT_HOP_IP} is an Azure Firewall in the hub subscription."
+  else
+    fdai_net_check next-hop fail "No internal load balancer or Azure Firewall in the hub VNet uses ${EGRESS_NEXT_HOP_IP}."
+  fi
+}
+
+fdai_net_lb_checks() {
+  local lb="$1" name id nic nic_id fwd bad=0 seen=0 health
+  name="$(jq -r .name <<<"$lb")"; id="$(jq -r .id <<<"$lb")"
+  if [[ "$(jq -r .sku.name <<<"$lb")" != "Standard" ]]; then
+    fdai_net_check next-hop fail "Load balancer ${name} is not Standard SKU, so it cannot forward all ports."
+  elif ! jq -e --arg ip "$EGRESS_NEXT_HOP_IP" '(first(.frontendIPConfigurations[] | select(.privateIPAddress == $ip)).id | ascii_downcase) as $f
+      | any(.loadBalancingRules[]?; .protocol == "All" and .frontendPort == 0 and .backendPort == 0 and ((.frontendIPConfiguration.id | ascii_downcase) == $f))' <<<"$lb" >/dev/null; then
+    fdai_net_check next-hop fail "Load balancer ${name} has no HA-ports rule for ${EGRESS_NEXT_HOP_IP}."
+  else
+    fdai_net_check next-hop pass "Load balancer ${name} forwards all ports on ${EGRESS_NEXT_HOP_IP}."
+  fi
+  while IFS= read -r nic; do
+    [[ "$nic" == */networkInterfaces/*/ipConfigurations/* && "$nic" != */virtualMachineScaleSets/* ]] || continue
+    nic_id="${nic%/ipConfigurations/*}"; seen=1
+    fwd="$(az network nic show --ids "$nic_id" --subscription "$NET_HUB_SUB" --query enableIPForwarding -o tsv 2>/dev/null || true)"
+    [[ "${fwd,,}" == "true" ]] || bad=1
+  done < <(jq -r '.backendAddressPools[]?.backendIPConfigurations[]?.id' <<<"$lb")
+  if (( seen == 0 )); then
+    fdai_net_check appliance-forwarding unverified "The backend of ${name} has no readable network interface."
+  elif (( bad )); then
+    fdai_net_check appliance-forwarding fail "IP forwarding is off on a firewall network interface behind ${name}."
+  else
+    fdai_net_check appliance-forwarding pass "IP forwarding is on for every firewall network interface behind ${name}."
+  fi
+  health="$(az monitor metrics list --resource "$id" --metric DipAvailability --aggregation Average --interval PT1M --offset 10m -o json 2>/dev/null \
+    | jq -r '[.value[0].timeseries[]?.data[]? | .average | select(. != null)] | last // empty' || true)"
+  if [[ -z "$health" ]]; then
+    fdai_net_check appliance-health unverified "No recent health metric for ${name}."
+  elif jq -en --argjson h "$health" '$h > 0' >/dev/null; then
+    fdai_net_check appliance-health pass "Health probe of ${name}: ${health}% available."
+  else
+    fdai_net_check appliance-health fail "Every firewall behind ${name} fails its health probe."
+  fi
+}
+
+# Decide whether this run may proceed, before anything is created.
+#   $1 = 1 when the ACA environment or AKS cluster already exists
+#   $2 = true when that existing workload is internal
+# An existing external private-backends installation keeps its ingress: Azure cannot convert it.
+fdai_net_gate() {
+  local existing="$1" internal="$2" line failed=0
+  if [[ "$existing" == "1" && "${internal,,}" != "true" && "$NETWORK_MODE" == "private-backends" ]]; then
+    if [[ -n "$EGRESS_MODE" ]]; then
+      echo "ERROR: the existing environment has public ingress and Azure cannot convert it. Use a new environment name or resource group for --egress-mode ${EGRESS_MODE}." >&2
+      return 2
+    fi
+    NETWORK_INTERNAL=0
+    echo "WARNING: this existing installation keeps its public ingress IP. To remove it, install into a new resource group with --egress-mode udr or nat." >&2
+    return 0
+  fi
+  if [[ -z "$EGRESS_MODE" ]]; then
+    [[ "$existing" == "1" ]] && return 0
+    echo "ERROR: a new --network-mode ${NETWORK_MODE} deployment needs an outbound path. Pass --egress-mode udr with --hub-vnet-id and --egress-next-hop-ip, or --egress-mode nat." >&2
+    return 2
+  fi
+  while IFS= read -r line; do
+    echo "FDAI_NETWORK_CHECK_JSON=${line}"
+    [[ "$(jq -r .status <<<"$line")" == "fail" ]] && failed=1
+  done < <(fdai_net_static_checks "${3:-}" "${4:-}")
+  if (( failed )); then
+    echo "ERROR: hub network checks failed. Nothing was created." >&2
+    return 2
+  fi
+}
+
+fdai_net_peering_handoff() {
+  local spoke_id="$1" name="$2" transit="$3"
+  {
+    echo "ERROR: this account cannot create the hub side of the VNet peering."
+    echo "--- FDAI_PRIVILEGED_HANDOFF_BEGIN (azure_network_admin) ---"
+    echo "# Run as Network Contributor on the hub VNet, then click Verify & Resume in /setup:"
+    echo "az network vnet peering create --subscription \"${NET_HUB_SUB}\" -g \"${NET_HUB_RG}\" --vnet-name \"${NET_HUB_VNET}\" -n \"${name}\" --remote-vnet \"${spoke_id}\" --allow-vnet-access true --allow-forwarded-traffic true --allow-gateway-transit ${transit}"
+    echo "--- FDAI_PRIVILEGED_HANDOFF_END ---"
+  } >&2
+}
+
+# Peer spoke $1/$2 with the hub in both directions. Existing peerings are kept.
+fdai_net_ensure_peering() {
+  local rg="$1" vnet="$2" spoke_id hub gw=false hub_side spoke_side name state remote_gw_args=()
+  [[ -n "$NET_HUB_VNET_ID" ]] || return 0
+  spoke_id="$(az network vnet show -g "$rg" -n "$vnet" --query id -o tsv)"
+  hub="$(fdai_net_hub_json)"
+  case "$(fdai_net_gateway_state "$hub")" in
+    none) ;;
+    pending) echo "ERROR: the hub gateway is still being created or updated; retry when it is Succeeded." >&2; return 1 ;;
+    *) gw=true; remote_gw_args=(--use-remote-gateways true) ;;
+  esac
+  hub_side="$(jq -r --arg id "${spoke_id,,}" 'first(.virtualNetworkPeerings[]? | select((.remoteVirtualNetwork.id | ascii_downcase) == $id) | .name) // empty' <<<"$hub")"
+  if [[ -z "$hub_side" ]]; then
+    name="peer-${vnet}-$(printf '%s' "${spoke_id,,}" | sha256sum | cut -c1-6)"
+    name="${name:0:80}"
+    if ! az network vnet peering create --subscription "$NET_HUB_SUB" -g "$NET_HUB_RG" --vnet-name "$NET_HUB_VNET" -n "$name" \
+      --remote-vnet "$spoke_id" --allow-vnet-access true --allow-forwarded-traffic true --allow-gateway-transit "$gw" -o none; then
+      fdai_net_peering_handoff "$spoke_id" "$name" "$gw"
+      return 1
+    fi
+  fi
+  spoke_side="$(az network vnet peering list -g "$rg" --vnet-name "$vnet" -o json | jq -r --arg id "${NET_HUB_VNET_ID,,}" 'first(.[] | select((.remoteVirtualNetwork.id | ascii_downcase) == $id) | .name) // empty')"
+  if [[ -z "$spoke_side" ]]; then
+    spoke_side="peer-hub"
+    az network vnet peering create -g "$rg" --vnet-name "$vnet" -n "$spoke_side" --remote-vnet "$NET_HUB_VNET_ID" \
+      --allow-vnet-access true --allow-forwarded-traffic true ${remote_gw_args[@]+"${remote_gw_args[@]}"} -o none
+  fi
+  for _ in $(seq 1 12); do
+    state="$(az network vnet peering show -g "$rg" --vnet-name "$vnet" -n "$spoke_side" --query peeringState -o tsv 2>/dev/null || true)"
+    [[ "$state" == "Connected" ]] && { fdai_net_log "Peering ${vnet} <-> ${NET_HUB_VNET} is Connected (gateway transit=${gw})."; return 0; }
+    sleep 5
+  done
+  echo "ERROR: peering '${spoke_side}' is '${state:-unknown}', expected Connected. If a peer was deleted and recreated, delete both sides and retry." >&2
+  return 1
+}
+
+# Create the egress path for VNet $2 and set EGRESS_SUBNET_ARGS for its workload subnets.
+fdai_net_ensure_egress() {
+  local rg="$1" vnet="$2" region="$3" rt="rt-$2" nat="ng-$2" pip="pip-ng-$2" current
+  EGRESS_SUBNET_ARGS=()
+  declare -F az_tag_args_for_component >/dev/null && az_tag_args_for_component "network"
+  case "$EGRESS_MODE" in
+    udr)
+      if ! az network route-table show -g "$rg" -n "$rt" >/dev/null 2>&1; then
+        az network route-table create -g "$rg" -n "$rt" -l "$region" ${AZ_COMP_AAZ_TAG_CLI_ARGS[@]+"${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}"} -o none
+      fi
+      current="$(az network route-table route show -g "$rg" --route-table-name "$rt" -n default-via-hub --query nextHopIpAddress -o tsv 2>/dev/null || true)"
+      if [[ "$current" != "$EGRESS_NEXT_HOP_IP" ]]; then
+        az network route-table route create -g "$rg" --route-table-name "$rt" -n default-via-hub \
+          --address-prefix 0.0.0.0/0 --next-hop-type VirtualAppliance --next-hop-ip-address "$EGRESS_NEXT_HOP_IP" -o none
+      fi
+      EGRESS_SUBNET_ARGS=(--route-table "$rt")
+      ;;
+    nat)
+      if ! az network nat gateway show -g "$rg" -n "$nat" >/dev/null 2>&1; then
+        az network public-ip create -g "$rg" -n "$pip" -l "$region" --sku Standard --allocation-method Static ${AZ_COMP_AAZ_TAG_CLI_ARGS[@]+"${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}"} -o none
+        az network nat gateway create -g "$rg" -n "$nat" -l "$region" --public-ip-addresses "$pip" ${AZ_COMP_AAZ_TAG_CLI_ARGS[@]+"${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}"} -o none
+      fi
+      EGRESS_SUBNET_ARGS=(--nat-gateway "$nat")
+      ;;
+  esac
+}
+
+# Build the spoke before any workload exists. Order matters: a workload created before its route
+# cannot reach the registry or Entra.
+#   fdai_net_prepare_spoke RG VNET REGION CIDR APP_SUBNET APP_PREFIX PE_SUBNET PE_PREFIX NSG_ID
+fdai_net_prepare_spoke() {
+  local rg="$1" vnet="$2" region="$3" cidr="$4" app="$5" app_prefix="$6" pe="$7" pe_prefix="$8" nsg="$9" nsg_args=()
+  [[ -n "$EGRESS_MODE" ]] || return 0
+  [[ -n "$nsg" ]] && nsg_args=(--nsg "$nsg")
+  if ! az network vnet show -g "$rg" -n "$vnet" >/dev/null 2>&1; then
+    declare -F az_tag_args_for_component >/dev/null && az_tag_args_for_component "network"
+    az network vnet create -g "$rg" -n "$vnet" -l "$region" --address-prefixes "$cidr" ${AZ_COMP_AAZ_TAG_CLI_ARGS[@]+"${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}"} -o none
+  fi
+  fdai_net_ensure_peering "$rg" "$vnet" || return 1
+  fdai_net_ensure_egress "$rg" "$vnet" "$region"
+  if az network vnet subnet show -g "$rg" --vnet-name "$vnet" -n "$app" >/dev/null 2>&1; then
+    az network vnet subnet update -g "$rg" --vnet-name "$vnet" -n "$app" "${EGRESS_SUBNET_ARGS[@]}" -o none
+  else
+    az network vnet subnet create -g "$rg" --vnet-name "$vnet" -n "$app" --address-prefixes "$app_prefix" \
+      --default-outbound-access false "${EGRESS_SUBNET_ARGS[@]}" ${nsg_args[@]+"${nsg_args[@]}"} -o none
+  fi
+  if ! az network vnet subnet show -g "$rg" --vnet-name "$vnet" -n "$pe" >/dev/null 2>&1; then
+    az network vnet subnet create -g "$rg" --vnet-name "$vnet" -n "$pe" --address-prefixes "$pe_prefix" \
+      --private-endpoint-network-policies Disabled --default-outbound-access false ${nsg_args[@]+"${nsg_args[@]}"} -o none
+  fi
+  fdai_net_log "Spoke ${vnet} (${cidr}) is ready: $(fdai_net_describe)"
+}
+
+# Let hub-connected clients (VPN users) resolve a zone that only this deployment owns. Shared
+# privatelink zones are left alone: a VNet accepts one link per zone name.
+fdai_net_link_zone_to_hub() {
+  local zone_rg="$1" zone="$2" link
+  [[ -n "$NET_HUB_VNET_ID" ]] || return 0
+  if az network private-dns link vnet list -g "$zone_rg" -z "$zone" --query '[].virtualNetwork.id' -o tsv 2>/dev/null | grep -Fxiq "$NET_HUB_VNET_ID"; then
+    return 0
+  fi
+  link="link-hub-$(printf '%s' "${NET_HUB_VNET_ID,,}" | sha256sum | cut -c1-6)"
+  if ! az network private-dns link vnet create -g "$zone_rg" -z "$zone" -n "$link" --virtual-network "$NET_HUB_VNET_ID" --registration-enabled false -o none; then
+    {
+      echo "WARNING: could not link '${zone}' to the hub VNet, so VPN users cannot resolve the Console name yet. A hub administrator can run:"
+      echo "  az network private-dns link vnet create --subscription \"${SUB_ID:-${SUBSCRIPTION_ID:-}}\" -g \"${zone_rg}\" -z \"${zone}\" -n \"${link}\" --virtual-network \"${NET_HUB_VNET_ID}\" --registration-enabled false"
+    } >&2
+  fi
+}
+
+# Fail when the deployment owns an unexpected public IP. Arguments: resource groups to inspect.
+fdai_net_assert_public_ips() {
+  local rg ids="" out count allowed=0
+  [[ "$EGRESS_MODE" == "nat" ]] && allowed=1
+  for rg in "$@"; do
+    if [[ -z "$rg" ]]; then
+      echo "ERROR: the managed resource group name is unknown, so the no-public-IP result is unverified." >&2
+      return 1
+    fi
+    if ! out="$(az network public-ip list -g "$rg" --query '[].id' -o tsv --only-show-errors 2>&1)"; then
+      echo "ERROR: public IPs in '${rg}' cannot be listed, so the no-public-IP result is unverified: ${out%%$'\n'*}" >&2
+      return 1
+    fi
+    [[ -n "$out" ]] && ids+="${out}"$'\n'
+  done
+  count="$(grep -c . <<<"$ids" || true)"
+  if (( count > allowed )); then
+    echo "ERROR: found ${count} public IP(s), expected ${allowed}:" >&2
+    printf '%s' "$ids" >&2
+    return 1
+  fi
+  fdai_net_log "Public IP check passed: ${count} found, ${allowed} allowed (egress=${EGRESS_MODE:-none}) in: $*"
+}
+
+# Outbound channels a spoke needs, one "required|host" per line. The Hub whitelist manifest lists
+# the same hosts for firewall requests (hub_bootstrap_whitelist.rs).
+fdai_net_channels() {
+  local runtime="$1" release_hub="${2:-}" host
+  for host in "${FDAI_AAD_ENDPOINT:-https://login.microsoftonline.com}" "${FDAI_ARM_ENDPOINT:-https://management.azure.com}" \
+    "${FDAI_GRAPH_ENDPOINT:-https://graph.microsoft.com}" https://mcr.microsoft.com "$release_hub"; do
+    host="${host#*://}"; host="${host%%/*}"; host="${host%%:*}"
+    [[ -n "$host" ]] && echo "1|${host}"
+  done
+  echo "0|global.handler.control.monitor.azure.com"
+  if [[ "$runtime" == "aks" ]]; then
+    printf '1|%s\n' packages.microsoft.com acs-mirror.azureedge.net packages.aks.azure.com
+  fi
+}
+
+# Script that runs inside the spoke. It prints "FDAI_PROBE|required|host|curl_exit|http|ip" lines.
+fdai_net_probe_script() {
+  echo 'p() { o="$(curl -sS -o /dev/null --connect-timeout 8 -m 15 -w "%{http_code}|%{remote_ip}" "https://$2/" 2>/dev/null)"; echo "FDAI_PROBE|$1|$2|$?|$o"; }'
+  fdai_net_channels "$@" | while IFS='|' read -r req host; do printf 'p %s %s &\n' "$req" "$host"; done
+  echo 'wait; echo FDAI_PROBE_DONE'
+}
+
+# Turn probe output on stdin into check lines. Returns 1 when a required channel is not proven.
+fdai_net_probe_verdict() {
+  local out tag req host rc http ip status detail failed=0
+  out="$(cat)"
+  while IFS='|' read -r tag req host rc http ip; do
+    [[ "$tag" == "FDAI_PROBE" ]] || continue
+    case "$rc" in
+      0) status=pass detail="${host}: DNS, TCP 443 and TLS work (HTTP ${http}, ${ip})." ;;
+      6) status=fail detail="${host}: DNS name does not resolve from the spoke." ;;
+      7|28) status=fail detail="${host}: TCP 443 is blocked or timed out from the spoke." ;;
+      35|51|58|60) status=fail detail="${host}: TLS failed. A firewall may be inspecting this traffic; exclude the host from TLS inspection." ;;
+      *) status=fail detail="${host}: HTTPS failed (curl exit ${rc})." ;;
+    esac
+    [[ "$status" == "fail" && "$req" != "1" ]] && { status=warn; detail+=" This channel is optional."; }
+    [[ "$status" == "fail" ]] && failed=1
+    echo "FDAI_NETWORK_CHECK_JSON=$(fdai_net_check "channel:${host}" "$status" "$detail")"
+  done <<<"${out//$'\r'/}"
+  if [[ "$out" != *FDAI_PROBE_DONE* ]]; then
+    echo "FDAI_NETWORK_CHECK_JSON=$(fdai_net_check channel-probe unverified "The probe did not finish, so outbound access is not proven.")"
+    failed=1
+  fi
+  return "$failed"
+}
+
+# Test every channel from inside the spoke with a temporary container that has no public IP.
+#   fdai_net_probe RG VNET REGION CIDR RUNTIME RELEASE_HUB_URL
+fdai_net_probe() {
+  local rg="$1" vnet="$2" region="$3" cidr="$4" runtime="$5" release_hub="$6" subnet="snet-fdai-probe" name script out="" rc=0 start prefix="${4##*/}" err
+  if (( prefix > 24 )); then
+    echo "FDAI_NETWORK_CHECK_JSON=$(fdai_net_check channel-probe unverified "The live probe needs a /24 or larger VNet; ${cidr} has no free range.")"
+    return 1
+  fi
+  read -r start _ <<<"$(fdai_net_range "$cidr")"
+  start=$(( start + 192 ))
+  name="ci-fdai-probe-$(date +%s)"
+  fdai_net_log "Testing outbound channels from inside ${vnet} (temporary container ${name}, no public IP)..."
+  if ! az network vnet subnet show -g "$rg" --vnet-name "$vnet" -n "$subnet" >/dev/null 2>&1; then
+    az network vnet subnet create -g "$rg" --vnet-name "$vnet" -n "$subnet" \
+      --address-prefixes "$(( start >> 24 & 255 )).$(( start >> 16 & 255 )).$(( start >> 8 & 255 )).$(( start & 255 ))/28" \
+      --default-outbound-access false --delegations Microsoft.ContainerInstance/containerGroups "${EGRESS_SUBNET_ARGS[@]}" -o none
+  fi
+  script="$(fdai_net_probe_script "$runtime" "$release_hub" | base64 | tr -d '\n')"
+  err="$(mktemp)"
+  if az container create -g "$rg" -n "$name" -l "$region" --image "${FDAI_PROBE_IMAGE:-mcr.microsoft.com/azurelinux/base/core:3.0}" \
+    --os-type Linux --cpu 0.5 --memory 0.5 --restart-policy Never --vnet "$vnet" --subnet "$subnet" \
+    --command-line "/bin/bash -c 'echo ${script} | base64 -d | bash'" -o none --only-show-errors 2>"$err"; then
+    for _ in $(seq 1 12); do
+      out="$(az container logs -g "$rg" -n "$name" 2>/dev/null || true)"
+      [[ "$out" == *FDAI_PROBE_DONE* ]] && break
+      sleep 5
+    done
+  else
+    echo "ERROR: the probe container could not start: $(tr '\n' ' ' <"$err" | cut -c1-400)" >&2
+  fi
+  rm -f "$err"
+  fdai_net_probe_verdict <<<"$out" || rc=1
+  if [[ "$EGRESS_MODE" == "nat" ]]; then
+    # Measured: a container in a subnet without any outbound path still reached the Internet
+    # through the platform, so only a udr route makes this probe conclusive.
+    echo "FDAI_NETWORK_CHECK_JSON=$(fdai_net_check nat-path unverified "The probe cannot show that traffic used the NAT gateway. Check it after deployment.")"
+  fi
+  az container delete -g "$rg" -n "$name" --yes -o none 2>/dev/null || true
+  for _ in 1 2 3 4 5 6; do
+    az network vnet subnet delete -g "$rg" --vnet-name "$vnet" -n "$subnet" -o none 2>/dev/null && break
+    sleep 10
+  done
+  return "$rc"
+}

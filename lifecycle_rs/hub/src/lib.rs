@@ -4,6 +4,7 @@ pub mod issuer_carrier;
 pub mod hub_bootstrap;
 pub mod hub_bootstrap_assets;
 pub mod hub_bootstrap_cloud;
+pub mod hub_bootstrap_egress;
 pub mod hub_azure_update;
 pub mod hub_bootstrap_exec;
 pub mod hub_update_exec;

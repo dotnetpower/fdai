@@ -1677,7 +1677,9 @@ pub fn append_lifecycle_hub_network_and_naming_args(
             argv.push(String::from("--private-dns-rg"));
             argv.push(valid_dns_rg);
         }
-        if net_mode != "full-private" {
+        let egress = target.egress.cloned().unwrap_or_default();
+        argv.extend(egress.cli_args(&net_mode)?);
+        if egress.accepts_allowed_cidrs(&net_mode) {
             if let Some(raw_cidrs) = target.allowed_cidrs.map(str::trim).filter(|s| !s.is_empty()) {
                 let valid_cidrs =
                     crate::hub_bootstrap_validation::validate_optional_cidr_list(raw_cidrs)?;
@@ -1720,16 +1722,16 @@ pub fn append_lifecycle_hub_bind_entra_network_args(
     argv: &mut Vec<String>,
     target: &crate::hub_bootstrap_exec::LifecycleHubExecTarget<'_>,
 ) -> Result<(), &'static str> {
-    let mut is_full_private = false;
+    let mut internal = false;
     if let Some(raw_net) = target.network_access_mode.map(str::trim).filter(|s| !s.is_empty()) {
         let valid_net = crate::hub_bootstrap_validation::validate_network_access_mode(raw_net)?;
-        is_full_private = valid_net == "full-private";
+        internal = target.egress.cloned().unwrap_or_default().internal_ingress(&valid_net);
         if valid_net != "public" {
             argv.push(String::from("--network-mode"));
             argv.push(valid_net);
         }
     }
-    if !is_full_private {
+    if !internal {
         if let Some(raw_cidrs) = target.allowed_cidrs.map(str::trim).filter(|s| !s.is_empty()) {
             let valid_cidrs = crate::hub_bootstrap_validation::validate_optional_cidr_list(raw_cidrs)?;
             if !valid_cidrs.is_empty() {

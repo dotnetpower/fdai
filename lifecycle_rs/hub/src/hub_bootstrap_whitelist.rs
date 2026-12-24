@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::hub_bootstrap_cloud::{cached_cloud_endpoints, CloudEndpoints};
+use crate::hub_bootstrap_egress::EgressProfile;
 use crate::hub_bootstrap_naming::PlannedResourceName;
 
 /// Observed network metadata emitted by `deploy-console-azure.sh` or
@@ -101,6 +102,7 @@ pub struct NetworkWhitelistInput<'a> {
     pub vnet_name: Option<&'a str>,
     pub vnet_cidr: Option<&'a str>,
     pub console_allowed_cidrs: Option<&'a str>,
+    pub egress: &'a EgressProfile,
     pub release_hub_url: &'a str,
     pub hub_app_name: Option<&'a str>,
     pub planned_resources: &'a [PlannedResourceName],
@@ -230,7 +232,7 @@ fn extract_host_from_url(url: &str) -> String {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn rule_row(
+pub(crate) fn rule_row(
     id: &str,
     direction: &str,
     source_group: &str,
@@ -289,6 +291,9 @@ pub fn build_network_whitelist_manifest_for_cloud(
     let is_private_backends = input.network_access_mode == "private-backends";
     let is_full_private = input.network_access_mode == "full-private";
     let is_private = is_private_backends || is_full_private;
+    // Ingress is internal for every new private installation. `full-private` also closes the AKS
+    // API server, so only the API rules below test `is_full_private` alone.
+    let is_internal = input.egress.internal_ingress(input.network_access_mode);
     let stage = if input.actuals.is_some() {
         "post-deploy"
     } else {
@@ -342,12 +347,12 @@ pub fn build_network_whitelist_manifest_for_cloud(
         let hub_ip = input
             .actuals
             .and_then(|a| a.aca_static_ip.as_deref())
-            .unwrap_or(if is_full_private {
+            .unwrap_or(if is_internal {
                 "ACA Internal VNet ILB Static IP"
             } else {
                 "Azure Managed ACA Ingress IP"
             });
-        let hub_inbound_src_tag = if is_full_private {
+        let hub_inbound_src_tag = if is_internal {
             "VirtualNetwork / Corporate VPN / Bastion"
         } else if let Some(cidrs) = input.console_allowed_cidrs.filter(|s| !s.trim().is_empty()) {
             cidrs
@@ -358,12 +363,12 @@ pub fn build_network_whitelist_manifest_for_cloud(
             "hub-inbound-https",
             "inbound",
             "operator",
-            if is_full_private {
+            if is_internal {
                 "Corporate VNet / VPN / Bastion operator browser"
             } else {
                 "Operator browser / corporate network"
             },
-            if is_full_private {
+            if is_internal {
                 "사내 VNet / VPN / Bastion 운영자 브라우저"
             } else {
                 "운영자 브라우저 / 사내망"
@@ -377,13 +382,13 @@ pub fn build_network_whitelist_manifest_for_cloud(
             "TCP 443 -> 8080",
             "always-on",
             hub_res,
-            if is_full_private {
-                "Full Private ACA ILB: reachable only inside VNet / peered VPN; Private DNS Zone for ACA defaultDomain required."
+            if is_internal {
+                "Internal ACA load balancer: reachable only inside VNet / peered VPN; Private DNS Zone for ACA defaultDomain required."
             } else {
                 "Deploy starts fail-closed until Entra Operator Auth is bound in Phase 2."
             },
-            if is_full_private {
-                "Full Private ACA 내부 부하분산기(ILB): VNet/VPN 내부에서만 접근 가능하며 ACA 기본 도메인 Private DNS Zone이 필요합니다."
+            if is_internal {
+                "ACA 내부 부하 분산 장치(ILB): VNet/VPN 내부에서만 접근 가능하며 ACA 기본 도메인 Private DNS Zone이 필요합니다."
             } else {
                 "2단계 Entra 운영자 인증 연결 전까지 안전 잠금(fail-closed) 대기 상태입니다."
             },
@@ -479,10 +484,10 @@ pub fn build_network_whitelist_manifest_for_cloud(
                 "en": format!("Private DNS Zones (privatelink.file.core.windows.net / privatelink.postgres.database.azure.com / privatelink.azurecr.io) are linked to Hub VNet '{vnet_name}' (DNS RG: {dns_rg})."),
                 "ko": format!("Private DNS Zone(privatelink.file.core.windows.net / privatelink.postgres.database.azure.com / privatelink.azurecr.io)이 상시 Hub VNet '{vnet_name}'에 연결됩니다(DNS RG: {dns_rg})."),
             }));
-            if is_full_private {
+            if is_internal {
                 dns_notes.push(json!({
-                    "en": format!("Full Private Hub creates/updates the ACA environment defaultDomain Private DNS Zone (* and @ -> ACA ILB static IP) in DNS RG '{dns_rg}'."),
-                    "ko": format!("Full Private 상시 Hub는 ACA 기본 도메인 Private DNS Zone(* 및 @ -> ACA ILB 사설 IP)을 DNS RG '{dns_rg}'에 등록합니다."),
+                    "en": format!("The internal Hub creates or updates the ACA environment defaultDomain Private DNS Zone (* and @ -> ACA ILB static IP) in DNS RG '{dns_rg}'."),
+                    "ko": format!("내부 전용 상시 Hub는 ACA 기본 도메인 Private DNS Zone(* 및 @ -> ACA ILB 사설 IP)을 DNS RG '{dns_rg}'에 등록합니다."),
                 }));
             }
         } else {
@@ -552,6 +557,8 @@ pub fn build_network_whitelist_manifest_for_cloud(
             "Only needed during initial deploy or Phase 2 Entra binding.",
             "초기 배포 및 2단계 Entra 바인딩 시점에만 필요합니다.",
         ));
+
+        rules.extend(crate::hub_bootstrap_egress::egress_rules(input, cloud, &release_hub_host));
 
         let hub_subnet_plan = if is_private {
             json!({
@@ -909,7 +916,7 @@ pub fn build_network_whitelist_manifest_for_cloud(
         } else {
             "dynamic-at-deploy"
         };
-        let inbound_src_en = if is_full_private {
+        let inbound_src_en = if is_internal {
             String::from("Corporate VPN / ExpressRoute / Peered VNet")
         } else if is_private_backends {
             input
@@ -920,7 +927,7 @@ pub fn build_network_whitelist_manifest_for_cloud(
         } else {
             String::from("Operator browser / corporate network")
         };
-        let inbound_src_ko = if is_full_private {
+        let inbound_src_ko = if is_internal {
             String::from("사내 VPN / ExpressRoute / 피어링 VNet")
         } else if is_private_backends {
             input
@@ -931,7 +938,7 @@ pub fn build_network_whitelist_manifest_for_cloud(
         } else {
             String::from("운영자 브라우저 / 사내망")
         };
-        let inbound_ip = if is_full_private {
+        let inbound_ip = if is_internal {
             input
                 .actuals
                 .and_then(|a| a.aca_static_ip.clone())
@@ -942,7 +949,7 @@ pub fn build_network_whitelist_manifest_for_cloud(
                 .and_then(|a| a.aca_static_ip.clone())
                 .unwrap_or_else(|| String::from("ACA external ingress IP (assigned at deploy)"))
         };
-        if is_full_private {
+        if is_internal {
             let env_domain = input
                 .actuals
                 .and_then(|a| a.aca_default_domain.clone())
@@ -958,8 +965,8 @@ pub fn build_network_whitelist_manifest_for_cloud(
                 "pe_name": format!("{}-ilb", find_planned(input.planned_resources, "aca_env").unwrap_or("cae-fdai")),
                 "psc_name": "internal-load-balancer",
                 "target_resource": ca_console,
-                "target_type": "ACA Internal Ingress (Full Private)",
-                "target_type_ko": "ACA 내부 전용 Ingress (Full Private)",
+                "target_type": "ACA Internal Ingress",
+                "target_type_ko": "ACA 내부 전용 Ingress",
                 "group_id": "managedEnvironments",
                 "subnet_name": subnet_aca,
                 "subnet_cidr": subnets.aca_subnet_cidr,
@@ -987,16 +994,16 @@ pub fn build_network_whitelist_manifest_for_cloud(
                 format!("*.{}.azurecontainerapps.io", input.region),
             ],
             &inbound_ip,
-            if is_full_private { "VirtualNetwork" } else { "Internet / Corporate IP" },
+            if is_internal { "VirtualNetwork" } else { "Internet / Corporate IP" },
             "TCP 443 -> 5290",
             "always-on",
             console_res,
-            if is_full_private {
+            if is_internal {
                 "Internal-only ACA environment; reachable only over VNet/VPN/ExpressRoute."
             } else {
                 "Exact ACA domain suffix is assigned by Azure on environment creation."
             },
-            if is_full_private {
+            if is_internal {
                 "내부 전용 ACA 환경입니다. VNet/VPN/ExpressRoute를 통해서만 접속 가능합니다."
             } else {
                 "ACA 랜덤 도메인 접미사는 환경 생성 시 Azure가 발급하며 4단계에서 확정됩니다."
@@ -1004,7 +1011,7 @@ pub fn build_network_whitelist_manifest_for_cloud(
         ));
         resource_endpoints.insert(
             String::from("ca_console"),
-            json!({ "fqdn": console_fqdn, "ports": "TCP 443 -> 5290", "via_pe": is_full_private }),
+            json!({ "fqdn": console_fqdn, "ports": "TCP 443 -> 5290", "via_pe": is_internal }),
         );
 
         // ACA East-West internal apps
@@ -1110,14 +1117,14 @@ pub fn build_network_whitelist_manifest_for_cloud(
             "aks-console-inbound",
             "inbound",
             "operator",
-            if is_full_private { "Corporate VPN / Internal Ingress" } else { "Operator browser via HTTPS Ingress / AppGW" },
-            if is_full_private { "사내 VPN / 내부 HTTPS Ingress" } else { "운영자 브라우저 (HTTPS Ingress / AppGW 경유)" },
+            if is_internal { "Corporate VPN / Internal Ingress" } else { "Operator browser via HTTPS Ingress / AppGW" },
+            if is_internal { "사내 VPN / 내부 HTTPS Ingress" } else { "운영자 브라우저 (HTTPS Ingress / AppGW 경유)" },
             "fdai-console-v1 (k8s Service)",
             "FDAI Console web UI & API behind HTTPS Ingress",
             "FDAI Console 웹/API 접속 (HTTPS Ingress 뒤 Service 80 -> 5290)",
             vec![String::from("fdai-console-v1.fdai.svc.cluster.local")],
             console_lb,
-            if is_full_private { "VirtualNetwork" } else { "Internet / Corporate IP" },
+            if is_internal { "VirtualNetwork" } else { "Internet / Corporate IP" },
             "TCP 443 (Ingress) -> 80 -> 5290",
             "always-on",
             if input.actuals.and_then(|a| a.aks_console_lb_ip.as_ref()).is_some() { "observed" } else { "dynamic-at-deploy" },
@@ -1215,6 +1222,7 @@ pub fn build_network_whitelist_manifest_for_cloud(
                 String::from("*.data.mcr.microsoft.com"),
                 String::from("acs-mirror.azureedge.net"),
                 String::from("packages.microsoft.com"),
+                String::from("packages.aks.azure.com"),
                 String::from("azure.archive.ubuntu.com"),
                 String::from("security.ubuntu.com"),
             ],
@@ -1324,24 +1332,26 @@ pub fn build_network_whitelist_manifest_for_cloud(
             "Required when customer Log Analytics workspaces enforce publicNetworkAccessForQuery=Disabled. If VNet uses custom DNS servers, add conditional forwarders for privatelink.* zones to 168.63.129.16 (Azure DNS Private Resolver).",
             "고객 Log Analytics 워크스페이스가 publicNetworkAccessForQuery=Disabled 정책일 때 필수입니다. VNet에 사내 커스텀 DNS가 설정되어 있으면 privatelink.* 영역을 Azure DNS Private Resolver(168.63.129.16)로 조건부 포워딩해야 합니다.",
         ));
-        rules.push(rule_row(
-            "optional-nat-gateway-fixed-egress",
-            "outbound",
-            "runtime-outbound",
-            &app_source_en,
-            &app_source_ko,
-            "Azure NAT Gateway (Fixed Outbound IP for Conditional Access)",
-            "Deterministic static egress IP when Entra Workload Identity Conditional Access enforces IP allowlists",
-            "Entra Workload Identity 조건부 액세스(IP 제한) 정책 환경에서 고정 Outbound IP 제공",
-            vec![String::from(aad_host), String::from(arm_host)],
-            "Customer NAT Gateway Public IP (/32)",
-            "AzureActiveDirectory, AzureResourceManager",
-            "TCP 443",
-            "optional",
-            "dynamic-at-deploy",
-            "Recommended when tenant enforces IP-based Conditional Access for Managed Identities; ACA dynamic egress IPs may otherwise be blocked.",
-            "테넌트에 관리 ID 대상 IP 기반 조건부 액세스가 설정된 경우 권장합니다(미적용 시 ACA 동적 아웃바운드 IP가 차단될 수 있음).",
-        ));
+        if input.egress.configured_mode().is_none() {
+            rules.push(rule_row(
+                "optional-nat-gateway-fixed-egress",
+                "outbound",
+                "runtime-outbound",
+                &app_source_en,
+                &app_source_ko,
+                "Azure NAT Gateway (Fixed Outbound IP for Conditional Access)",
+                "Deterministic static egress IP when Entra Workload Identity Conditional Access enforces IP allowlists",
+                "Entra Workload Identity 조건부 액세스(IP 제한) 정책 환경에서 고정 Outbound IP 제공",
+                vec![String::from(aad_host), String::from(arm_host)],
+                "Customer NAT Gateway Public IP (/32)",
+                "AzureActiveDirectory, AzureResourceManager",
+                "TCP 443",
+                "optional",
+                "dynamic-at-deploy",
+                "Recommended when tenant enforces IP-based Conditional Access for Managed Identities; ACA dynamic egress IPs may otherwise be blocked.",
+                "테넌트에 관리 ID 대상 IP 기반 조건부 액세스가 설정된 경우 권장합니다(미적용 시 ACA 동적 아웃바운드 IP가 차단될 수 있음).",
+            ));
+        }
     }
     if is_aca {
         rules.push(rule_row(
@@ -1498,6 +1508,8 @@ pub fn build_network_whitelist_manifest_for_cloud(
         "--with-lifecycle-agent 옵션을 활성화한 Spoke 배포에서만 필요합니다.",
     ));
 
+    rules.extend(crate::hub_bootstrap_egress::egress_rules(input, cloud, &release_hub_host));
+
     // Fill resource_endpoints hints for remaining resources
     if vnet_enabled {
         resource_endpoints.insert(
@@ -1533,7 +1545,7 @@ pub fn build_network_whitelist_manifest_for_cloud(
             .unwrap_or_else(|| format!("*.{}.azurecontainerapps.io", input.region));
         resource_endpoints.insert(
             String::from("aca_env"),
-            json!({ "fqdn": env_dom, "ports": if is_full_private { "Internal ILB 443" } else { "HTTPS 443" }, "via_pe": is_full_private }),
+            json!({ "fqdn": env_dom, "ports": if is_internal { "Internal ILB 443" } else { "HTTPS 443" }, "via_pe": is_internal }),
         );
     }
 
@@ -1613,6 +1625,18 @@ mod tests {
         cidr: Option<&str>,
         actuals: Option<&NetworkActuals>,
     ) -> Value {
+        make_manifest_with_egress(target, rt, db, net_mode, cidr, actuals, &EgressProfile::default())
+    }
+
+    fn make_manifest_with_egress(
+        target: &str,
+        rt: &str,
+        db: &str,
+        net_mode: &str,
+        cidr: Option<&str>,
+        actuals: Option<&NetworkActuals>,
+        egress: &EgressProfile,
+    ) -> Value {
         let sel = validate_bootstrap_matrix(rt, db, "production", "koreacentral").unwrap();
         let naming = NamingConvention {
             mode: String::from("custom"),
@@ -1641,7 +1665,8 @@ mod tests {
             private_dns_rg: None,
             vnet_name: Some("hictest-fdai-vnet-prd"),
             vnet_cidr: cidr,
-            console_allowed_cidrs: Some("203.0.113.0/24"),
+            console_allowed_cidrs: egress.accepts_allowed_cidrs(net_mode).then_some("203.0.113.0/24"),
+            egress,
             release_hub_url: "https://hub.msfdai.com",
             hub_app_name: Some("ca-fdai-hub-krc"),
             planned_resources: &planned,
@@ -1772,6 +1797,7 @@ READY"#;
                     vnet_name: Some("vnet-fdai-cn"),
                     vnet_cidr: None,
                     console_allowed_cidrs: None,
+                    egress: &EgressProfile::default(),
                     release_hub_url: "https://hub.msfdai.com",
                     hub_app_name: Some("ca-fdai-hub-cn"),
                     planned_resources: &planned,

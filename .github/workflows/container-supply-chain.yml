@@ -18,6 +18,7 @@ on:
       - "lifecycle_rs/**"
       - "scripts/deployment/azure/deploy-console-azure.sh"
       - "scripts/deployment/azure/deploy-lifecycle-hub-azure.sh"
+      - "scripts/deployment/azure/check-network-egress.sh"
       - "scripts/deployment/azure/console-installation-licensing.sh"
       - "scripts/deployment/azure/update-console-azure.sh"
       - "rule-catalog/**"
@@ -275,6 +276,7 @@ jobs:
                     (startswith("lifecycle_rs/") and test("(^|/)(Cargo\\.toml|package\\.json|package-lock\\.json)$")) or
                     . == "scripts/deployment/azure/deploy-console-azure.sh" or
                     . == "scripts/deployment/azure/deploy-lifecycle-hub-azure.sh" or
+                    . == "scripts/deployment/azure/check-network-egress.sh" or
                     . == "scripts/deployment/azure/console-installation-licensing.sh" or
                     . == "scripts/deployment/azure/update-console-azure.sh";
                   def targets: [
