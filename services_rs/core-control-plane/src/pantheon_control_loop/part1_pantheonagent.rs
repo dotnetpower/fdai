@@ -1057,6 +1057,7 @@ pub(super) fn required_observed_prop_for_rule(rule_id: &str) -> Option<&'static 
         "sql-database.geo-redundant-backup" => Some("geo_redundant_backup_enabled"),
         "disk.snapshot-policy.required" => Some("snapshot_policy_present"),
         r if r.ends_with(".diagnostic-settings-required") => Some("diagnostic_settings"),
+        "managed-identity.role-assignment.no-wildcard-action" => Some("role_assignment_actions"),
         r if r.contains("role-assignment") => Some("role_assignments"),
         "llm-endpoint.t2-proposer-unavailable" => Some("event_type"),
         "ops.change-summary" => Some("request_kind"),

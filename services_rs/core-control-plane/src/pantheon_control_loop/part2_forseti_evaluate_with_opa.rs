@@ -145,6 +145,7 @@ pub(super) async fn forseti_evaluate_with_opa(
         .map_err(|e| format!("load ontology_resource failed: {e}"))?;
 
     let mut candidates: Vec<ProjectedRegoInput> = Vec::new();
+    let mut role_subjects: Vec<(usize, RoleSubject)> = Vec::new();
     for row in &res_rows.rows {
         let id = row.first().and_then(|v| v.as_deref()).unwrap_or("").trim();
         let raw_props = row.get(1).and_then(|v| v.as_deref()).unwrap_or("{}");
@@ -166,7 +167,16 @@ pub(super) async fn forseti_evaluate_with_opa(
             .get(&proj.resource_type)
             .is_some_and(|rs| rs.iter().any(|r| r.enabled))
         {
+            if let Some(subject) = RoleSubject::from_envelope(&envelope) {
+                role_subjects.push((candidates.len(), subject));
+            }
             candidates.push(proj);
+        }
+    }
+    if !role_subjects.is_empty() {
+        let roles = RoleAssignmentEvidence::load(&mut client).await?;
+        for (index, subject) in &role_subjects {
+            roles.apply(subject, &mut candidates[*index]);
         }
     }
 

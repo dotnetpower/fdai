@@ -43,6 +43,8 @@ pub use part1_pantheonagent::{TOPIC_OBJECT_EVENT, TOPIC_OBJECT_CHANGE, TOPIC_OBJ
 #[allow(unused_imports)]
 use part1_pantheonagent::{SAGA_AUDIT_ADVISORY_LOCK_KEY, DEFAULT_SCAN_INTERVAL_SECS, MIN_SCAN_INTERVAL_SECS, MAX_SCAN_INTERVAL_SECS, MAX_STATE_KV_FINDINGS, MAX_SAGA_VERDICT_AUDITS_PER_SCAN, resolve_opa_binary, InFlightGuard, handle_pantheon_status, handle_pantheon_run, RuleMeta, ProjectedRegoInput, VerdictEvent, ForsetiEvalReport, policy_ref_to_package_key, required_observed_prop_for_rule, project_resource_for_rego, run_opa_batch_eval, RawRegoRuleRow, CachedRegoCatalog, REGO_RULE_CATALOG_CACHE, REGO_RULE_CATALOG_REFRESH_LOCK, parse_rego_rules_from_rules_json, load_rego_rules_cached};
 mod part2_forseti_evaluate_with_opa;
+mod role_assignment_evidence;
+use role_assignment_evidence::{RoleAssignmentEvidence, RoleSubject};
 #[allow(unused_imports)]
 pub use part2_forseti_evaluate_with_opa::{evaluate_forseti_verdict_hot};
 #[allow(unused_imports)]

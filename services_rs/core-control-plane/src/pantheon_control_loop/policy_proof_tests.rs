@@ -11,6 +11,12 @@ enum Proof {
         violating: Vec<Value>,
         compliant: Vec<Value>,
     },
+    /// Sets of collected role assignments the policy must deny and must accept.
+    Roles {
+        resource_type: &'static str,
+        violating: Vec<Vec<Value>>,
+        compliant: Vec<Vec<Value>>,
+    },
     /// The inventory holds no evidence for the rule, so it must abstain on every record.
     NotCollected { resource_type: &'static str },
 }
@@ -123,6 +129,53 @@ fn diagnostic_settings(resource_type: &'static str) -> Proof {
         vec![with(json!([]))],
         vec![with(json!([{ "name": "to-law" }]))],
     )
+}
+
+const SUB: &str = "/subscriptions/Sub-1";
+const RG: &str = "/subscriptions/sub-1/resourceGroups/Rg-1";
+const OWNER: &str = "8e3af657-a8ff-443c-a75c-2fe8c4bcb635";
+const CONTRIBUTOR: &str = "b24988ac-6180-42a0-ab88-20f7382dd24c";
+const RBAC_ADMIN: &str = "f58310d9-a9f6-439a-9e8d-f62e7b41a168";
+const READER: &str = "reader-id";
+
+fn role(principal: &str, definition: &str, scope: &str) -> Value {
+    json!({
+        "principalId": principal,
+        "roleDefinitionId": format!("/providers/Microsoft.Authorization/roleDefinitions/{definition}"),
+        "scope": scope,
+    })
+}
+
+/// The policy input of an identity or a group after its roles were joined.
+fn with_roles(resource_type: &str, assignments: &[Value]) -> ProjectedRegoInput {
+    let envelope = json!({ "name": "r", "type": resource_type, "properties": {
+        "subscriptionId": "sub-1", "resourceGroup": "rg-1", "properties": { "principalId": "p-1" } } });
+    let definitions = [(
+        format!("/providers/Microsoft.Authorization/roleDefinitions/{READER}"),
+        json!({ "roleName": "Reader", "permissions": [{ "actions": ["*/read"] }] }),
+    )];
+    let mut input = project_resource_for_rego("scope/r", &envelope).expect("projection");
+    let subject = RoleSubject::from_envelope(&envelope).expect("role subject");
+    RoleAssignmentEvidence::from_arm(assignments, &definitions).apply(&subject, &mut input);
+    input
+}
+
+#[test]
+fn role_rules_abstain_until_the_roles_are_known() {
+    let observer = role("observer", READER, SUB);
+    let observed = |assignments: &[Value], prop: &str| {
+        with_roles("managed-identity", assignments)
+            .observed_props
+            .contains(prop)
+    };
+    // Nothing collected at the subscription itself: the scan may not have seen its assignments.
+    assert!(!observed(&[], "role_assignments"));
+    assert!(!observed(&[role("p-1", OWNER, RG)], "role_assignments"));
+    assert!(observed(&[observer.clone()], "role_assignments"));
+    // A role whose definition was not collected may hold a wildcard.
+    let unknown = [observer, role("p-1", "unknown", RG)];
+    assert!(observed(&unknown, "role_assignments"));
+    assert!(!observed(&unknown, "role_assignment_actions"));
 }
 
 /// The proof for one catalog rule. A rule missing here fails the test below, so a new policy
@@ -319,13 +372,41 @@ fn proof_for(rule_id: &str) -> Option<Proof> {
         "sql-database.audit-enabled"
         | "sql-database.tde-required"
         | "sql-database.diagnostic-settings-required" => not_collected("sql-database"),
-        "managed-identity.role-assignment.no-privileged-subscription-scope"
-        | "managed-identity.role-assignment.no-wildcard-action" => {
-            not_collected("managed-identity")
-        }
-        "resource-group.role-assignment.owner-count-within-limit" | "ops.change-summary" => {
-            not_collected("resource-group")
-        }
+        "managed-identity.role-assignment.no-privileged-subscription-scope" => Proof::Roles {
+            resource_type: "managed-identity",
+            violating: vec![
+                vec![role("p-1", OWNER, SUB)],
+                vec![role(
+                    "P-1",
+                    RBAC_ADMIN,
+                    "/providers/Microsoft.Management/managementGroups/m",
+                )],
+            ],
+            compliant: vec![
+                vec![],
+                vec![role("p-1", READER, SUB)],
+                vec![role("p-1", OWNER, RG)],
+                vec![role("p-2", OWNER, SUB)],
+            ],
+        },
+        "managed-identity.role-assignment.no-wildcard-action" => Proof::Roles {
+            resource_type: "managed-identity",
+            violating: vec![
+                vec![role("p-1", OWNER, RG)],
+                // The wildcard decides even when another role is unknown.
+                vec![role("p-1", "unknown", SUB), role("p-1", CONTRIBUTOR, RG)],
+            ],
+            compliant: vec![vec![], vec![role("p-1", READER, SUB)]],
+        },
+        "resource-group.role-assignment.owner-count-within-limit" => Proof::Roles {
+            resource_type: "resource-group",
+            violating: vec![["a", "b", "c", "d"].map(|p| role(p, OWNER, RG)).to_vec()],
+            compliant: vec![
+                ["a", "b", "c"].map(|p| role(p, OWNER, RG)).to_vec(),
+                ["a", "b", "c", "d"].map(|p| role(p, READER, RG)).to_vec(),
+            ],
+        },
+        "ops.change-summary" => not_collected("resource-group"),
         "subscription.role-assignment.no-guest-privileged"
         | "subscription.role-assignment.no-standing-privileged-access" => {
             not_collected("subscription")
@@ -385,9 +466,9 @@ async fn every_policy_rule_denies_accepts_and_abstains_on_collected_records() {
             .unwrap_or_else(|| panic!("{rule_id} would pass without evidence"));
         let package = policy_ref_to_package_key(policy).expect("policy package");
         let resource_type = match &proof {
-            Proof::Records { resource_type, .. } | Proof::NotCollected { resource_type } => {
-                *resource_type
-            }
+            Proof::Records { resource_type, .. }
+            | Proof::Roles { resource_type, .. }
+            | Proof::NotCollected { resource_type } => *resource_type,
         };
         // A record cut to its size limit must never decide a rule. The VM identity survives the cut.
         let cut = project(resource_type, &json!({ "_truncated": true }));
@@ -405,6 +486,25 @@ async fn every_policy_rule_denies_accepts_and_abstains_on_collected_records() {
                     !full.observed_props.contains(required),
                     "{rule_id} is now collected: prove it with records"
                 );
+            }
+            Proof::Roles {
+                violating,
+                compliant,
+                ..
+            } => {
+                for (denied, roles) in violating
+                    .into_iter()
+                    .map(|r| (true, r))
+                    .chain(compliant.into_iter().map(|r| (false, r)))
+                {
+                    let roles = [vec![role("observer", READER, SUB)], roles].concat();
+                    let input = with_roles(resource_type, &roles);
+                    assert!(
+                        input.observed_props.contains(required),
+                        "{rule_id} abstains"
+                    );
+                    cases.push((rule_id.clone(), package.clone(), denied, input));
+                }
             }
             Proof::Records {
                 violating,
