@@ -1,7 +1,7 @@
 ---
 translation_of: exemption-workflow.md
-translation_source_sha: 1ad19fe08dc48b914d74aabe0760e530ca0cc8c6
-translation_revised: 2026-11-30
+translation_source_sha: c4342cab9070a7bb9c7abf427be8a51ee41b9199
+translation_revised: 2026-12-24
 title: 예외 워크플로
 owner: aw-owners (Owner-tier)
 sla: "PR 생성 후 1영업일 이내 승인 결정"

@@ -1,8 +1,8 @@
 ---
 title: 구현 호환성 기록 (2026-07-06 Standard Set)
 translation_of: implementation-plan.md
-translation_source_sha: d8b2d61323d5b59353b10b18eeeeedac8fecedc0
-translation_revised: 2026-11-30
+translation_source_sha: d87b23ebdb7cc2b9107f195131f30606061e3624
+translation_revised: 2026-12-24
 ---
 
 # 구현 호환성 기록 (2026-07-06 Standard Set)

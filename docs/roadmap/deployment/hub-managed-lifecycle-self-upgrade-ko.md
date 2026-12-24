@@ -1,8 +1,8 @@
 ---
 title: 수명 주기 자체 업그레이드 실패 분석
 translation_of: hub-managed-lifecycle-self-upgrade.md
-translation_source_sha: 1eda758dac1ac5ff87e4713cbae674d5cb8410ac
-translation_revised: 2026-11-30
+translation_source_sha: 03ed9a5764fc03fc152e895b7048f0a920c29350
+translation_revised: 2026-12-24
 ---
 # 수명 주기 자체 업그레이드 실패 분석
 

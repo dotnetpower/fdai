@@ -1,8 +1,8 @@
 ---
 title: 코드 맵
 translation_of: code-map.md
-translation_source_sha: f3d2c73e2e646e072c0f9aed5c277cf1b230c321
-translation_revised: 2026-11-30
+translation_source_sha: 438a4a136482585f5b0e10196184f0370dea22b0
+translation_revised: 2026-12-24
 ---
 # 코드 맵
 
@@ -29,7 +29,7 @@ translation_revised: 2026-11-30
 | Document Processing Worker | [services_rs/document-processing-worker](../../../services_rs/document-processing-worker/src/) | `cargo test -p fdai-document-processing-worker` | `fdai-document-processing-worker` |
 | Isolated Executor | [services_rs/isolated-executor](../../../services_rs/isolated-executor/src/) | `cargo test -p fdai-isolated-executor` | `fdai-isolated-executor` |
 | System Knowledge Service | [services_rs/system-knowledge-service](../../../services_rs/system-knowledge-service/src/) | `cargo test -p fdai-system-knowledge-service` | `fdai-system-knowledge-service` |
-| 운영자 콘솔 v4 | [console_rs](../../../console_rs/src/) | `cargo test -p fdai-console-v1` | `fdai-console-v1` |
+| 운영자 콘솔 v1 | [console_rs](../../../console_rs/src/) | `cargo test -p fdai-console-v1` | `fdai-console-v1` |
 | 도메인 코어 (I/O 금지) | [crates/core/fdai-domain-core](../../../crates/core/fdai-domain-core/src/) | `cargo test -p fdai-domain-core` | `fdai-domain-core` |
 | 공급자 포트 | [crates/ports/fdai-ports](../../../crates/ports/fdai-ports/src/) | `cargo test -p fdai-ports` | `fdai-ports` |
 | 서비스 계약 | [crates/contracts/fdai-contracts](../../../crates/contracts/fdai-contracts/src/) | `cargo test -p fdai-contracts` | `fdai-contracts` |
@@ -65,7 +65,7 @@ translation_revised: 2026-11-30
 | Document Processing Worker | 영속 추출, 로컬 Rust OCR, 인덱싱, 게시 | [services_rs/document-processing-worker](../../../services_rs/document-processing-worker/src/) 및 [설계](../interfaces/document-lifecycle-governance-ko.md) |
 | Isolated Executor | Thor 소유 명령 처리, 공급자 효과, 실행 증적 | [services_rs/isolated-executor](../../../services_rs/isolated-executor/src/) 및 [설계](../decisioning/execution-model-ko.md) |
 | System Knowledge Service | 상호 배타적인 Bot Framework 또는 HMAC 인증 Outgoing Webhook 멘션 유입을 통한 release 연결 저장소 지식 검색, 운영 권한 없음 | [services_rs/system-knowledge-service](../../../services_rs/system-knowledge-service/src/) 및 [설계](../interfaces/system-knowledge-service-ko.md) |
-| 운영자 콘솔 v4 | 8개 도메인 허브, 라이브 PostgreSQL 조회 투영, 스트리밍 채팅, Typst PDF 보고서를 제공하는 Pure-Rust Axum SSR 콘솔 | [console_rs](../../../console_rs/) 및 [설계](../interfaces/operator-console-ko.md) |
+| 운영자 콘솔 v1 | 8개 도메인 허브, 라이브 PostgreSQL 조회 투영, 스트리밍 채팅, Typst PDF 보고서를 제공하는 Pure-Rust Axum SSR 콘솔 | [console_rs](../../../console_rs/) 및 [설계](../interfaces/operator-console-ko.md) |
 | 수명 주기 허브 및 릴리스 허브 | 플릿 릴리스 카탈로그, 서명 번들 거버넌스, 관리형 업그레이드 컨트롤 플레인 | [lifecycle_rs/hub](../../../lifecycle_rs/hub/) 및 [lifecycle_rs/release-hub](../../../lifecycle_rs/release-hub/) |
 
 서비스는 다른 서비스 구현 크레이트가 아니라 [`fdai-contracts`](../../../crates/contracts/fdai-contracts/)와 [`fdai-ports`](../../../crates/ports/fdai-ports/)에 의존합니다. 로컬 및 배포 조립은 같은 논리 topic, 멱등성, 준비 상태, 증적 경계를 유지합니다.

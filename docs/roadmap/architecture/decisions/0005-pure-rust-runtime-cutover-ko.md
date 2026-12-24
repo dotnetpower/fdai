@@ -1,8 +1,8 @@
 ---
 title: ADR-0005 Pure-Rust 런타임 전환 및 헥사고널 워크스페이스
 translation_of: 0005-pure-rust-runtime-cutover.md
-translation_source_sha: 6def15b2fa0951e4580f99706ac712af6a39ca61
-translation_revised: 2026-11-30
+translation_source_sha: ec3f44fb2450819fe6b887b3b2e136c24977489d
+translation_revised: 2026-12-24
 ---
 # ADR-0005: Pure-Rust 런타임 전환 및 헥사고널 워크스페이스
 
@@ -60,7 +60,7 @@ Cargo 워크스페이스**(`Cargo.toml` + `Cargo.lock`)로 운영합니다.
      `services_rs/document-ingestion-api`, `services_rs/document-processing-worker`,
      `services_rs/isolated-executor`, `services_rs/system-knowledge-service`.
 3. **독립형 Pure-Rust 운영자 콘솔 (`console_rs/`):**
-   - `fdai-console-v1`는 내장 템플릿, 모듈화된 바닐라 JS/CSS 자산, 라이브 PostgreSQL 조회
+   - `fdai-console-v1`은 내장 템플릿, 모듈화된 바닐라 JS/CSS 자산, 라이브 PostgreSQL 조회
      데이터, 스트리밍 채팅, Typst 기반 PDF 보고서 생성을 포함한 운영자 UI를 Axum
      (`http://127.0.0.1:5290`)으로 직접 제공합니다.
 4. **수명 주기, 확장, 도구, 벤치마크:**

@@ -1,8 +1,8 @@
 ---
 title: Runtime Parity - Authoritative Local Development 및 Test Fixture
 translation_of: dev-and-deploy-parity.md
-translation_source_sha: e4a72766592127feaacacf334debfd47700532b2
-translation_revised: 2026-11-30
+translation_source_sha: 32c1319ed956e5c7b3cec42ae77329c21b3e1b8e
+translation_revised: 2026-12-24
 ---
 # 런타임 동등성 - 권위 있는 로컬 개발 및 테스트 고정본
 
@@ -23,10 +23,8 @@ Operator는 GitHub 자격 증명이나 광범위한 지식 접근 권한 없이 
 대체하지 않습니다. 소스 검증은 콘텐츠를 색인하거나 스캔을 활성화하지 않습니다.
 설치된 환경에서 인증된 수명 주기는 테스트 및 공개 공급자 근거와 구분합니다.
 
-Local profile과 deployed profile 모두 Core Bragi가 Pantheon topic을 쓰기 전에 `operator.post-turn-review.requests`를 통해 Operator post-turn review를 라우팅합니다.
-
-Post-turn review는 로컬과 semantic transport가 구성된 경우 모두 같은 logical `object.post-turn-review` 묶음을 사용합니다. Local mechanics 근거는 deployed restart 또는 transport receipt를 대체하지 않습니다.
-**목표**: 자동화 테스트는 결정론적이고 시크릿 없이 실행하며, 기본 로컬 및 배포 런타임은 같은 헤드리스 관찰 우선 SRE Agent입니다. 읽기 전용 Console과 엔터프라이즈 신원 추가 기능을 명시적으로 선택한 경우에만 대화형 Console이 권위 있는 Azure 상태를 표시합니다. Azure 배포는 **배포자 권한과 리전 카탈로그로 프로비저닝할 리소스를 선택**합니다. 별도 `docs site: serve (4321)` 작업은 루프백에서 공개 문서만 미리 보여 주며 런타임 권한을 부여하지 않습니다. 세 명제가 동시에 참입니다:
+로컬과 배포 프로필 모두 Core Bragi가 Pantheon 토픽에 쓰기 전에 `operator.post-turn-review.requests`를 통해 Operator의 턴 이후 검토를 라우팅합니다.
+**목표**: 자동화 테스트는 결정론적이고 시크릿 없이 실행하며, 기본 로컬 및 배포 런타임은 같은 헤드리스 관찰 우선 SRE Agent입니다. 읽기 전용 Console과 엔터프라이즈 신원 추가 기능을 명시적으로 선택한 경우에만 대화형 Console이 권위 있는 Azure 상태를 표시합니다. Azure 배포는 **배포자 권한과 리전 카탈로그로 프로비저닝할 리소스를 선택**합니다. 별도 `docs site: serve (4321)` 작업은 루프백에서 공개 문서만 미리 보여 주며, 백엔드나 채널 edge를 시작하지 않고 런타임 권한을 부여하지 않습니다. 세 명제가 동시에 참입니다:
 - **자동화 테스트 truth**: pytest와 committed mock은 결정론적 가짜를 사용할 수 있습니다. 명시적 test-fixture 빌더를 사용하며 Azure 관측 상태로 표현하지 않습니다.
 - **Full-stack 로컬 truth**: `Console Web: Full Stack`은 명시적 추가 기능 프로필이며 배포와 같은 App 역할 검사를 적용하는 브라우저 Entra sign-in을 사용합니다. 기본 헤드리스 프로필에는 테넌트 id, 브라우저 시크릿, Graph 권한, HIL 채널 또는 실행기 바인딩이 필요하지 않습니다. Azure CLI는 읽기 프로바이더 자격 증명만 제공합니다. 출처가 없으면 사용 불가 또는 명시적 빈으로 표시하며 생성 예제로 대체하지 않습니다.
 - **Deploy truth**: `terraform apply` 가 CSP-neutral 컨트랙트의 Azure 측 실현체를 생성. **LLM 부분은 배포자-스코프**: 초기화 해석기가 배포자 아이덴티티를 대상 리전 카탈로그와 대조해 **배포자가 만들 권한이 있는 것만** 프로비저닝하고, resolved `{capability → deployment}` 매핑과 해석기 입력 출처 이력을 산출물에 기록합니다. 독립 배포 service는 inactive revision 2개를 보존하므로 보호된 apply가 apply 이전 current revision과 exact last-ready rollback baseline을 모두 유지할 수 있습니다. Core 안전조건 근거는 정확한 배포 소스 revision을 결속하고, Isolated 실행은 기본값이 꺼진 명시적 권한 전환 transition에서만 기존 결속되지 않은 명령을 허용하며, 복구 효과 수신은 타입이 지정된 agent relay 이후 구성된 Heimdall observer 신원만 허용합니다. 격리된 공개 `dev` 경로는 검증된 Azure CLI 사람을 Terraform 관리 principal로 결합할 수 있지만, 보호된 경로는 안정 deploy UAMI를 유지하고 runtime 실행은 별도 신원에 남습니다. VS Code 터미널은 사용자 소유 `~/.local/bin`을 PATH 앞에 추가하여 시스템 경로나 권한을 변경하지 않고 checksum으로 고정된 `azd` bootstrap을 찾습니다.
@@ -39,12 +37,12 @@ Post-turn review는 로컬과 semantic transport가 구성된 경우 모두 같�
 `data_services_enabled = false`, `runner_vnet = null`,
 `SCENARIO_LAB_KUBELOGIN_LOGIN_MODE=azurecli` 설정으로 프라이빗 MySQL, Azure OpenAI,
 러너 VNet 피어링 의존성을 생략하는 경량 구성을 지원합니다.
-모든 프로파일은 **하나의 컨트롤 경로**를 공유하며 composition-root 어댑터와 자격 증명만 다릅니다([project-structure.md § Customization via 의존성 주입](../architecture/project-structure-ko.md#customization-via-dependency-injection)). 로컬과 배포 프로필은 LLM 라우팅 및 인시던트 탐지에 고정된 같은 의미 절대 범위를 불러옵니다. 활성 상태인 버전 지정 구성 값만 이 범위 안에서 달라질 수 있으며 어느 프로필도 선언에서 권한을 도출할 수 없습니다. 검토된 docstring은 기존 경계를 기록하며 별도 런타임을 만들거나 상태 소유권을 변경하거나 고정본을 허용하지 않습니다. 공유 인증기는 브라우저 Entra 및 로컬 Azure CLI 신원의 범위가 제한된 검증 사용자명을 IAM 표시 변환 결과로 전달합니다. 권한 부여는 계속 안정적인 `oid`와 검증된 App 역할만 사용합니다. 실제 Azure 클라이언트 추가는 fork-side 주입이며 `core/`를 편집하지 않습니다. Teams Workflows 엔드포인트 구성도 같은 동등성 규칙을 따릅니다. 로컬 Operator Service는 URL을 도메인이 분리된 키 자료로 암호화하고 루프백 데이터베이스에는 암호문만 저장하며, 배포 환경은 단일 시크릿으로 범위가 제한된 전용 Managed Identity를 통해 버전이 지정된 Key Vault 시크릿을 씁니다. 두 모드 모두 테스트 전에 저장된 버전을 확인하고 시크릿이 없는 메타데이터만 반환합니다. 저장은 로컬 또는 배포 A2/A4의 명시적 활성화와 분리됩니다. 표준 `console: prepare full stack` 작업은 `FDAI_LOCAL_TEAMS_NOTIFICATION_ACTIVATION=1`을 통해 로컬 프로필의 활성화 결정을 명시적으로 설정하며, 스크립트를 직접 실행하면 기본적으로 비활성 상태를 유지합니다. 런타임 환경 캐시는 이 값과 선택적 Kubernetes 수명 주기 플래그를 다이제스트에 결속하므로 두 입력 중 하나를 변경하면 항상 환경을 다시 생성합니다.
+모든 프로파일은 **하나의 컨트롤 경로**를 공유하며 composition-root 어댑터와 자격 증명만 다릅니다([project-structure.md § Customization via 의존성 주입](../architecture/project-structure-ko.md#customization-via-dependency-injection)). 로컬과 배포 프로필은 LLM 라우팅 및 인시던트 탐지에 고정된 같은 의미 절대 범위를 불러옵니다. 활성 상태인 버전 지정 구성 값만 이 범위 안에서 달라질 수 있으며 어느 프로필도 선언에서 권한을 도출할 수 없습니다. 검토된 docstring은 기존 경계를 기록하며 별도 런타임을 만들거나 상태 소유권을 변경하거나 고정본을 허용하지 않습니다. 공유 인증기는 브라우저 Entra 및 로컬 Azure CLI 신원의 범위가 제한된 검증 사용자명을 IAM 표시 변환 결과로 전달합니다. 권한 부여는 계속 안정적인 `oid`와 검증된 App 역할만 사용합니다. 실제 Azure 클라이언트 추가는 포크 측 주입이며 `core/`를 편집해서는 안 됩니다. Teams Workflows 엔드포인트 구성도 같은 동등성 규칙을 따릅니다. 로컬 Operator Service는 URL을 도메인이 분리된 키 자료로 암호화하고 루프백 데이터베이스에는 암호문만 저장하며, 배포 환경은 단일 시크릿으로 범위가 제한된 전용 Managed Identity를 통해 버전이 지정된 Key Vault 시크릿을 씁니다. 두 모드 모두 테스트 전에 저장된 버전을 확인하고 시크릿이 없는 메타데이터만 반환합니다. 저장은 로컬 또는 배포 A2/A4의 명시적 활성화와 분리됩니다. 표준 `console: prepare full stack` 작업은 `FDAI_LOCAL_TEAMS_NOTIFICATION_ACTIVATION=1`을 통해 로컬 프로필의 활성화 결정을 명시적으로 설정하며, 스크립트를 직접 실행하면 기본적으로 비활성 상태를 유지합니다. 런타임 환경 캐시는 이 값과 선택적 Kubernetes 수명 주기 플래그를 다이제스트에 결속하므로 두 입력 중 하나를 변경하면 항상 환경을 다시 생성합니다.
 독립 운영 근거 검증기도 같은 동등성 규칙을 따릅니다. 로컬 실행은 루프백 전용으로 유지하고, 배포는 시작 전에 전용 비실행기 신원, 호출자 인증, 실행기 앵커 사전 점검, 자체 역할 재확인을 갖춘 별도 내부 워크로드를 렌더링합니다.
 인벤토리 무효화는 두 프로필에서 같은 읽기 경로를 사용합니다. Core가 정규화된 관측을 커밋한 뒤 Operator 역할이 SELECT 전용 watermark를 읽습니다. 인증된 SSE에는 Resource 또는 프로바이더 payload가 없으며 Console은 같은 범위가 제한된 인스턴스 변환 결과를 다시 읽습니다. 로컬과 배포 프로필은 구성된 Azure 아이덴티티와 네트워크 경로만 다릅니다. 교차 출처 스트림 재현은 허용된 출처, 메서드 또는 자격 증명 범위를 넓히지 않고 인증된 `Authorization`과 범위가 제한된 `Last-Event-ID` 헤더를 허용합니다.
 공유 Operator 데이터 출처 매니페스트도 두 프로필에서 Assurance Twin 읽기 경로 3개를 같은 서비스 로컬 변환 결과에 할당합니다. 이 소유권은 PostgreSQL이 구성되지 않았을 때 명시적인 사용 불가 이유를 보고하며 WARA, 비용 거버넌스 또는 다른 경로의 권한을 바꾸지 않습니다. 두 프로필 모두 전용 보낼 편지함 수명 주기 facade를 사용하며 PostgreSQL과 이벤트 버스가 구성된 경우에만 재시도 가능한 Incident 개입 작업자를 시작합니다. 같은 준비 상태 검사는 해당 작업자가 중지되면 서비스 준비를 차단하며 Console 또는 Operator API에 실행 권한을 부여하지 않습니다. 신뢰된 복구 observer 신원은 조건 없는 Core 서비스 binding이며 선택적 Teams 승인 구성에 의존하지 않습니다.
-WAF 및 CAF 평가 소비자도 같은 동등성 규칙을 따릅니다. 로컬과 배포 Operator 프로필은 같은 논리 토픽을 사용하고 같은 변경 불가능한 스냅샷을 검증하며 같은 PostgreSQL 변환 결과를 씁니다. 배포 러너에는 평가 전송자 역할이 없으므로 보호된 실제 검증 워크플로는 의도적으로 감사 전용입니다. 해당 결과물은 Operator 변환 결과를 대신하지 않습니다. 두 프로필은 실행 위치 선택을 바꾸지 않고 자격 증명 생성에 기존 adapters 공개 모듈을 사용합니다.
-AKS fleet 인벤토리는 두 프로필에서 같은 정확한 managed cluster ARM 신원과 Core 소유 수명 주기 범위 마이그레이션을 사용하며, 배포는 해당 managed cluster 리소스에만 읽기 신원 권한을 부여합니다. 검토 목록은 각 영속 키를 본문의 정확하고 불투명한 검토 신원과 대조합니다. 통제된 코호트 반입도 같은 동등성 규칙을 따릅니다. 테스트는 정규화한 합성 고정본을 사용하고 배포 환경은 묶음당 관측값을 1,000개로 제한하며 각 관측 다이제스트를 묶음과 exporter workflow에 연결한 뒤 private PostgreSQL에서 멱등 재생을 검증합니다. 산출물은 군, 리비전, 프로토콜, 출처, 승인 또는 권한을 선택할 수 없고, 빈 군별 allowlist는 exporter workflow와 정책 항목이 함께 추가될 때까지 어떤 출처도 신뢰하지 않습니다.
+WAF 및 CAF 평가 소비자도 같은 동등성 규칙을 따릅니다. 로컬과 배포 Operator 프로필은 같은 논리 토픽을 사용하고 같은 변경 불가능한 스냅샷을 검증하며 같은 PostgreSQL 변환 결과를 씁니다. 배포 러너에는 평가 전송자 역할이 없으므로 보호된 실제 검증 워크플로는 의도적으로 감사 전용입니다. 해당 결과물은 Operator 변환 결과를 대신하지 않습니다. 두 프로필은 실행 위치 선택을 바꾸지 않고 자격 증명 생성에 기존 adapters 공개 모듈을 사용합니다. 턴 이후 검토는 로컬에서도, 의미 전송 계층이 구성된 경우에도 같은 논리 `object.post-turn-review` 묶음을 사용합니다. 로컬 동작 근거는 여전히 배포 환경의 재시작 또는 전송 증적을 대체하지 않습니다.
+AKS fleet 인벤토리는 두 프로필에서 같은 정확한 managed cluster ARM 신원과 Core 소유 수명 주기 범위 마이그레이션을 사용하며, 배포는 해당 managed cluster 리소스에만 읽기 신원 권한을 부여합니다. 검토 목록은 각 영속 키를 본문의 정확하고 불투명한 검토 신원과 대조합니다. Console은 사용할 수 있는 상태 범위를 모두 렌더링하고, 보류된 행은 빈 원장이 아니라 사용 불가로 표시합니다. 통제된 코호트 반입도 같은 동등성 규칙을 따릅니다. 테스트는 정규화한 합성 고정본을 사용하고 배포 환경은 묶음당 관측값을 1,000개로 제한하며 각 관측 다이제스트를 묶음과 exporter workflow에 연결한 뒤 private PostgreSQL에서 멱등 재생을 검증합니다. 산출물은 군, 리비전, 프로토콜, 출처, 승인 또는 권한을 선택할 수 없고, 빈 군별 allowlist는 exporter workflow와 정책 항목이 함께 추가될 때까지 어떤 출처도 신뢰하지 않습니다.
 Cost Governance 공개 전달도 같은 동등성 규칙을 따릅니다. 두 프로필은 비용 데이터를 반환하기 전에 내용이 없는 승인 증적을 하나 영속화하고 감사 영속화가 실패하면 응답을 차단하며, 변경할 수 없는 증적에 같은 400일 보존, 30일 삭제 유예, 법적 보존 및 tombstone 계약을 적용합니다. 비용 분석도 하나의 예약 실행 계약을 사용합니다. 로컬 실행은 원본을 명시적으로 활성화한 뒤 운영자의 기존 Azure CLI 읽기 신원만 사용하고 배포는 전용 읽기 전용 관리 ID를 사용합니다. 두 프로필은 동일한 범위가 제한된 실행 증적과 분석 스냅샷을 영속합니다. 현재 partial tick 또는 현재 snapshot을 보존한 refresh 실패는 degraded 프로세스 준비 상태를 충족하지만 누락된 facet과 실패는 명시적으로 유지합니다. snapshot이 없거나 오래되면 준비되지 않은 상태로 남고 Sample 데이터를 선택하지 않습니다. 예약 작업은 `DecisionCase`, 승인 또는 실행 요청을 만들지 않습니다. 로컬 고정본은 실제 W7 근거가 되지 않습니다.
 Console 관리형 담당 체계 후보는 로컬과 배포 환경에서 같은 영속 StateStore 레코드와 Saga 감사를 사용합니다. 선택적 GitOps 어댑터만 공급자 자격 증명이 필요합니다.
 
@@ -243,7 +241,7 @@ Narrator 엔드포인트가 없거나 올바르지 않으면 코어 런타임을
 프로바이더에 접근하기 전에 준비 단계를 중단합니다.
 선택적인 로컬 configuration-baseline 대화는 ignored 산출물 세 개를 `FDAI_CONFIGURATION_BASELINE_JSON`, `FDAI_CONFIGURATION_BASELINE_DOCX`, `FDAI_CONFIGURATION_OBSERVATION_JSON`으로 연결합니다. Full-stack preparation 이후 Operator API launch에 세 값을 모두 제공합니다. Preparation이 생성된 `.fdai/local-runtime.env`를 교체하므로 해당 파일을 직접 수정하지 않는 것이 좋습니다.
 일부 값만 구성하거나 기준선 무결성 또는 DOCX 다이제스트가 일치하지 않으면 Operator API 시작이 중단되며 호출자는 고정된 범위, 버전, 다이제스트 또는 문서를 바꿀 수 없습니다. 연결이 성공하면 로컬 조립은 같은 맥락을 결정론적 채팅과 GET-only 구성 기준선 패널에 등록합니다.
-패널은 요청마다 관측 출처를 실행하고 연결 부재를 사용 불가로 보고하며 고정본나 cached Azure 상태를 대체 근거로 사용하지 않습니다. 가능한 경우 캠페인 상태를 PostgreSQL에 연결합니다.
+패널은 요청마다 관측 출처를 실행하고 연결 부재를 사용 불가로 보고하며 고정본이나 캐시된 Azure 상태를 대체 근거로 사용하지 않습니다. 가능한 경우 캠페인 상태를 PostgreSQL에 연결합니다.
 캠페인 개정 번호와 감사 증적은 재시작 후에도 유지됩니다. 영속성이 없으면 검토는 not 구성된이고 in-memory 대체 경로를 사용하지 않으며, pinned 산출물만 활성 변경할 수 없는 레지스트리 항목이 되어 이력이 구성되지 않은 버전을 만들지 않습니다.
 배포는 absolute mounted 기준선 JSON/DOCX 경로와 읽기 담당 허용 목록의 `FDAI_CONFIGURATION_BASELINE_RESOURCE_GROUP`을 함께 요구하고 해당 읽기 담당의 Managed Identity와 범위가 제한된 HTTP 클라이언트를 재사용합니다.
 신원 누락, 범위 escape, malformed 파일 또는 무결성 mismatch는 시작을 차단하며 성공 시 읽기 근거, 영속 캠페인/보고 상태, independently 검토된 shadow 예약만 추가합니다.
@@ -369,11 +367,11 @@ Client를 한 번 열고 범위가 제한된 7초 유예 시간 동안 mirrored 
 
 런타임 policies는 배포와 로컬 PostgreSQL이 구성된 경우 동일한 StateStore 기록을
 사용합니다. 영속 로컬 상태가 없으면 출처 매니페스트는 영속성을 주장하지 않고 settings
-저장소를 사용 불가 또는 non-durable로 표시합니다. 읽기 담당은 정제된 환경, 영속 재정의 및
+저장소를 사용 불가 또는 비영속으로 표시합니다. Reader는 정제된 환경, 영속 재정의 및
 effective 값 변환 결과를 확인합니다. Owner는 optimistic 개정 번호 및 원자적 감사 검사를 통해
 허용 목록만 업데이트할 수 있습니다. IRP 변경은 다음 조건을 충족한 경보에 적용되고 analyzer, 인벤토리 및
 보존 cadence 변경은 다음 작업 또는 틱에 적용됩니다. 로깅 수준과 사례 보존/deletion 일
-변경은 재시작 필수로 표시되며 headless 런타임이 시작될 때 로드됩니다. 어떤 설정도 로컬 읽기
+변경은 재시작 필수로 표시되며 headless 런타임이 시작될 때 로드됩니다. 어떤 설정도 로컬 Operator
 API에 실행기 신원을 부여하거나 ActionType 및 작업 흐름 승격 상태를 변경하지 않습니다.
 
 인시던트 auto-open 활성화, 최소 심각도, repeat 임계값 및 repeat 구간도 startup-bound입니다.
@@ -389,11 +387,11 @@ Headless 런타임은 영속 effective 값을 로드합니다. Embedded 로컬 P
 일시적 출처 실패는 준비되지 않은 상태로 재시도하고 구성 및 프로그래밍 오류는 종료합니다.
 
 Standard full-stack launch는 서술기 엔드포인트 조정을 유지합니다. 독립 Operator 서비스는 `RUNTIME_ENV=dev`에서만 local-only 서술기 어댑터를 연결하고 `LLM_RESOLVED_MODELS_PATH`와
-수명이 짧은 Azure CLI 토큰을 사용하며 Core 가져오기 또는 실행기 권한 없이 Azure OpenAI 서술기를 시도합니다. Health는 엔드포인트를 민감정보 제거하고 모델 지식만 쓴 답변은 검증되지 않은으로 유지합니다. 시작 훅은 권한이
-있을 때 현재 공개 IP를 허용 목록할 수 있습니다. Automated 테스트는 `FDAI_NARRATOR_AUTO_OPEN_AOAI=0`을 설정하며 모델이 미구성, 승인되지 않은 또는 unreachable이면 해당 턴만 결정론적 answerer로
-안전하게 대체 경로합니다. Full-stack 준비는 명시적 재정의, 검증된 `.fdai/resolved-models-vision.json`, repository-local `resolved-models.json` 순서로
+수명이 짧은 Azure CLI 토큰을 사용하며 Core 가져오기 또는 실행기 권한 없이 Azure OpenAI 서술기를 시도합니다. 상태 정보에서는 엔드포인트를 가리고, 모델 지식만 쓴 답변은 검증되지 않은 상태로 유지합니다. 시작 훅은 권한이
+있을 때 현재 공개 IP를 허용 목록에 추가할 수 있습니다. 자동화 테스트는 `FDAI_NARRATOR_AUTO_OPEN_AOAI=0`을 설정하며 모델이 구성되지 않았거나 권한이 없거나 연결할 수 없으면 해당 턴만 결정론적 답변기로
+안전하게 대체합니다. Full-stack 준비는 명시적 재정의, 검증된 `.fdai/resolved-models-vision.json`, repository-local `resolved-models.json` 순서로
 `LLM_MODE=azure`와 `LLM_RESOLVED_MODELS_PATH`를 만들고 metering을 read-model PostgreSQL에 연결합니다. Vision 산출물은 연결 가능한 T1 임베딩과 연결 가능한 기본/보조 T2 쌍 또는
-명시적인 top-level `hil-only` 모드라는 코어 조립 하한도 충족할 때만 사용할 수 있습니다. 호환되지 않는 vision 산출물은 준비가 성공했다고 보고한 뒤 Core 런타임을 중지시키는 대신 정본 산출물로 대체 경로합니다. LLM 비용
+명시적인 top-level `hil-only` 모드라는 코어 조립 하한도 충족할 때만 사용할 수 있습니다. 호환되지 않는 vision 산출물은 준비가 성공했다고 보고한 뒤 Core 런타임을 중지시키는 대신 정본 산출물로 대체합니다. LLM 비용
 패널과 `query_llm_usage` 채팅 기능은 로컬 및 deployed 프로파일에서 이 measured 읽기 담당을 공유합니다. 비용은 명시적 deployment-to-family 연결만 사용하며 누락된 계열은 unpriced 상태로 둡니다.
 대화 Assurance는 배포와 같은 로컬 대화 및 평가 저장소를 사용하고 결정론적 최종 검사를 항상 실행합니다. 의미 검토는 서로 다른 resolved 모델 계열이 둘 이상일 때만 활성화되며 narrator-only 또는 `hil-only` 보조는
 단일 모델 대신 inconclusive를 유지합니다. 기본 산출물이 없으면 전체 스택 준비 과정에서 선택한 구독과 리소스 그룹의 기존 배포를 조회해 생성합니다. 조회는 120초, 계정 8개, 계정별 배포 100개로 제한합니다. 레지스트리와 일치하는 서술기와 임베딩을 제공하는 계정이 정확히 하나여야 하며, 대상이 모호하거나 조회에 실패하면 준비를 중단합니다. Git에서 제외한 소유자 전용 파일을 원자적으로 만들고 실제 배포 이름을 연결합니다. 명시적 선택과 기존 파일은 덮어쓰지 않습니다. 초기 설정은 T1과 관측된 기본 추론기만 연결하고 `hil-only`를 유지하며, 리소스 생성, 권한 부여, 추론 호출을 수행하지 않습니다. 실제 모델 추론은 별도로 검증합니다. 커밋된 VS Code 작업은 운영자의 명시적 명령이 있을 때만 Pantheon 캠페인을 운영합니다.
@@ -402,7 +400,7 @@ Supervisor 작업은 표준 loopback Operator URL과 소유자 전용 token 파�
 
 `FDAI_MONITOR_WORKSPACE_ID`가 설정되면 명시적 Command Deck `query_log` 명령은 두 프로파일에서 같은 범위가 제한된 Azure Monitor Logs 프로바이더를 사용합니다. Interactive 로컬은 현재
 Azure CLI 맥락에서 데이터 평면 토큰을 얻고 배포는 `FDAI_MI_CLIENT_ID`가 선택한 전용 Operator API managed 신원을 사용합니다. Workspace는 서버 구성으로 정하며 브라우저가 변경할 수 없습니다.
-Workspace, 신원, 권한 또는 텔레메트리를 사용할 수 없으면 고정본나 모델 대체 경로 없이 사용 불가로 보류합니다. 배포된 런타임 호출 근거는 명시적인 배포 인벤토리 플래그가 있을 때만 같은 프로바이더를 사용합니다. Operator는 브로커 수락을 기록하고 Core는 소비자 수신을 기록하며, Azure Monitor는 두 정확한 replica를 결속하고 인벤토리 기록기는 권한이 없는 일치 쌍만 결합합니다. 저장소 변수 `ENABLE_RUNTIME_CALL_EVIDENCE`는 기존 Operator 모듈과 독립적으로 Inventory Job 플래그를 보존하고 플랫폼 `plan-runtime-*` 또는 `apply-runtime-*` 요청은 해당 작업만 대상으로 하며 작업 밖의 의존성 드리프트를 거부합니다. 서비스 계획은 별도 전환으로 두 정확한 Resource ID 바인딩을 추가하거나 제거하며, 헤드리스 및 로컬 프로필은 `runtime_call_graph`를 사용 불가로 유지합니다. 두 서비스 루트는 서로 다른 두 정식 비공백 Container App ARM ID를 요구합니다. 이행된 플랫폼 출력이 없으면 Core는 독립 peer state의 정확한 Operator 이름을 권한 모드 0600의 임시 파일로 읽고 Azure에서 두 ID를 해석한 뒤 정제된 매니페스트에 이름을 남기지 않고 파일을 제거합니다.
+Workspace, 신원, 권한 또는 텔레메트리를 사용할 수 없으면 고정본이나 모델 대체 경로 없이 사용 불가로 보류합니다. 배포된 런타임 호출 근거는 명시적인 배포 인벤토리 플래그가 있을 때만 같은 프로바이더를 사용합니다. Operator는 브로커 수락을 기록하고 Core는 소비자 수신을 기록하며, Azure Monitor는 두 정확한 replica를 결속하고 인벤토리 기록기는 권한이 없는 일치 쌍만 결합합니다. 저장소 변수 `ENABLE_RUNTIME_CALL_EVIDENCE`는 기존 Operator 모듈과 독립적으로 Inventory Job 플래그를 보존하고 플랫폼 `plan-runtime-*` 또는 `apply-runtime-*` 요청은 해당 작업만 대상으로 하며 작업 밖의 의존성 드리프트를 거부합니다. 서비스 계획은 별도 전환으로 두 정확한 Resource ID 바인딩을 추가하거나 제거하며, 헤드리스 및 로컬 프로필은 `runtime_call_graph`를 사용 불가로 유지합니다. 두 서비스 루트는 앞뒤 공백이 없는 정식 Container App ARM ID 두 개를 서로 다르게 지정하도록 요구합니다. 이행된 플랫폼 출력이 없으면 Core는 독립 peer state의 정확한 Operator 이름을 권한 모드 0600의 임시 파일로 읽고 Azure에서 두 ID를 해석한 뒤 정제된 매니페스트에 이름을 남기지 않고 파일을 제거합니다.
 로컬 준비는 선택한 리소스 그룹 안의 Log Analytics workspace만 나열하고 정확히 하나가 있을 때만 customer GUID를 수락합니다.
 Workspace가 0개이면 프로바이더를 사용 불가로 유지하고 여러 개이면 암시적으로 하나를 선택하지 않고 준비를 중지합니다. 재생성할 때 stale 로컬 workspace id는 제거합니다.
 원격 Kubernetes 수명 주기 수집은 명시적인 로컬 실시간 데이터 선택 사항이며, 준비 과정은 기본적으로 상속된 `FDAI_KUBERNETES_*` 바인딩을 제거합니다.
@@ -416,7 +414,7 @@ URL과 대상은 headless 코어 Container App에만 전달합니다. 해당 런
 reader-identity ARM GET으로 대상을 확인하고 해당 증적을 비공개 Blob 저장소에 5분 동안 저장한 다음 target-scoped 리소스 임차 기간을 획득하여 ARM을 호출하기 전에 ETag compare-and-swap으로 한 번만
 소비합니다. 호출자가 주장한 증적, 변경된 페이로드, 만료되거나 재생된 증적은 변경 전에 실패합니다. ARM long-running 연산은 `submitted` 상태로 유지되며 실행기만 원래 멱등성 키를 통해 서버가 소유한 상태 URL을 조회할 수
 있습니다. Stale pending 점유는 계속 차단된 상태로 남지 않고 범위가 제한된 시간 초과 이후 ETag compare-and-swap으로 복구됩니다. 동일한 계획을 반복하면 소비되지 않은 같은 증적을 반환합니다. 소비되거나 만료된 계획은 새
-멱등성 키가 필요합니다. ARM throttling은 최대 3회까지 범위가 제한된 `Retry-After`를 따르며 변경 `5xx` 응답은 결과가 모호한할 수 있으므로 자동으로 반복하지 않습니다.
+멱등성 키가 필요합니다. ARM throttling은 최대 3회까지 범위가 제한된 `Retry-After`를 따르며 변경 `5xx` 응답은 결과가 모호할 수 있으므로 자동으로 반복하지 않습니다.
 
 배포 Key Vault binding이 없을 때 로컬 준비는 Core와 Operator용 mode-0600 local-only
 operator-request receipt signing seed도 만듭니다. 생성 값은 `.fdai/` 아래에 머무르며 docs나
@@ -438,7 +436,7 @@ Azure CLI 그래프와 읽기 담당 토큰으로 현재 상태 및 범위가 �
 promoted PostgreSQL 인벤토리와 전용 읽기 담당 managed 신원을 사용합니다. 두 프로파일 모두 조립에서
 구독/resource-group 범위를 고정하고 후속 조치 선택자를 다시 해석하며 동일한 30일 활동
 로그 규칙을 적용합니다. 브라우저/모델 입력은 범위를 넓힐 수 없고 이력 근거가 없거나 일치하지
-않으면 스냅샷 inference로 대체 경로하지 않고 사용 불가 상태를 유지합니다.
+않으면 스냅샷 추론으로 대체하지 않고 사용 불가 상태를 유지합니다.
 
 로컬 factory는 15개 에이전트를 기본으로 모두 시작합니다. `FDAI_START_PANTHEON`은 disable-only
 컨트롤입니다. 값이 없으면 활성화하고 `0`, `false`, `no`, `off`만 런타임을 비활성화합니다.
@@ -478,10 +476,10 @@ Thor는 developer 자격 증명을 받지 않으며 실행은 deployed Managed I
 종료 수명 주기를 등록하지 않습니다. Interactive 로컬 조립은 항상 실제 운영 Azure 프로바이더를 유지합니다.
 
 FDAI Azure PostgreSQL, Event Hubs, 런타임, 실행기 리소스가 없으면 해당 표면은 런타임
-점유 없이 사용 불가 또는 빈으로 표시됩니다. 저장소 카탈로그와 스키마는 관찰된 런타임
+상태를 주장하지 않고 사용 불가 또는 빈 상태로 표시됩니다. 저장소 카탈로그와 스키마는 관찰된 런타임
 근거가 아니라 configuration-as-code이므로 계속 표시합니다.
 로컬 및 deployed Operator API factory는 룰의 `Controls` 참조 화면을 위해 동일한 검증된
-Best Practice 정의를 로드합니다. 이 동등성은 런타임 점유를 만들지 않습니다. 권위 있는
+Best Practice 정의를 로드합니다. 이 동등성은 런타임 상태를 주장하는 것이 아닙니다. 권위 있는
 근거 프로바이더가 없으면 두 factory 모두 모든 컨트롤과 요구사항을 `Unknown`, 출처는
 `not_connected`로 노출합니다.
 두 factory는 같은 온톨로지 release에 읽기 전용 카탈로그 조회 함수도 등록하므로 로컬 및 deployed
@@ -501,7 +499,7 @@ Command Deck 턴은 동일한 타입이 지정된, 범위가 제한된, non-muta
 런타임 스킬 점검도 같은 규칙을 따릅니다. 운영은 트래픽을 받기 전에 signed
 PostgreSQL trusted-artifact 기록에서 활성화된 카탈로그를 재구성합니다. Interactive 로컬은 영속
 검증된 저장소가 명시적으로 compose되지 않으면 빈 실패 시 차단 스냅샷으로 같은 Reader-gated
-`/skills` 계약과 서술기 동사를 노출하며 installed 스킬이나 부하 결과를 만들지 않습니다.
+`/skills` 계약과 서술기 동사를 노출하며 설치된 스킬이나 불러오기 결과를 만들어 내지 않습니다.
 
 에이전트 활동은 실제 운영 런타임 프레임과 영속 원본 변환 결과를 분리합니다. 로컬 및 배포
 프로파일은 모두 `/agents/stream`을 적용하기 전에 `GET /agents/activity`를 불러오며 검사 또는 읽기
@@ -515,7 +513,7 @@ Headless Pantheon은 control-loop 진행 상황을 전달하는 동일한 `fdai.
 브라우저는 해당 탭이 열려 있는 동안 최근 100개 SSE 프레임도 보존하고 별도 실제 운영 저널로
 표시합니다. 런타임 하트비트는 연결을 증명하지만 작업으로 계산하지 않습니다. Collecting,
 analyzing, deciding, executing, approving, auditing, 인시던트 및 인계 프레임은 작업으로 계산합니다.
-이 저널은 범위가 제한된 및 non-durable이며 reload 시 초기화되고 각 프레임에 기록된 출처를
+이 저널은 범위가 제한되고 영속되지 않으며 다시 불러오면 초기화되고 각 프레임에 기록된 출처를
 보존합니다. 추가 전용 감사 로그를 대체하지 않습니다. 두 실행 장소 모두 새로 추가된 재생 이외의
 행에 동일한 3초 중립 배경 페이드를 적용하며 최초 이력과 재생 이력에는 이 표시를 적용하지
 않습니다. 모션 감소 모드에서는 제한된 시간 동안 정적 배경색을 유지하고, 공유 타이포그래피로
@@ -526,7 +524,7 @@ analyzing, deciding, executing, approving, auditing, 인시던트 및 인계 프
 않습니다. Deployed headless 런타임은 결정론적 ineligible/지원하지 않는 사유를 기록하고 서로 다른
 두 모델 계열이 해석된 경우에만 Azure 검토자를 사용합니다. PostgreSQL은 restart-safe 검토
 및 초안 상태를 보관하며 운영 Operator API는 프로세스 기억을 공유하거나 승인 엔드포인트를
-추가하지 않고 해당 행을 변환 결과합니다.
+추가하지 않고 해당 행을 변환해 보여 줍니다.
 
 로컬 semantic-turn 준비는 정식 checkout 루트에서 안정적인 outbox namespace를 파생합니다.
 따라서 여러 worktree가 같은 loopback PostgreSQL을 공유해도 서로의 Operator outbox 행을
@@ -543,10 +541,10 @@ Approval 결정 전달도 재시작 전후에 같은 형태를 유지합니다. 
 조정할 수 있습니다. 테스트는 in-memory 저장소 및 발행기와 같은 레지스트리 계약을 사용합니다.
 Interactive 로컬은 승인자를 만들어 내거나 signed 콜백 auth를 우회하지 않습니다.
 
-Headless Bragi 의미 라우팅은 T1과 같은 한계 임베딩 기능을 사용합니다. 배포는
+Headless Bragi 의미 라우팅은 T1에 연결된 것과 같은 임베딩 기능을 사용합니다. 배포는
 `FDAI_AGENT_SEMANTIC_COSINE_THRESHOLD`, `FDAI_AGENT_SEMANTIC_MARGIN_THRESHOLD`를 설정할 수 있으며
 잘못된 값은 시작을 실패시킵니다. 임베딩 연결이 없으면 명시적, read-intent, 도메인
-라우팅을 결정론적하게 유지합니다. 임베딩은 conversational 대체 경로이며 타입이 지정된 액션
+라우팅을 결정론적으로 유지합니다. 임베딩은 conversational 대체 경로이며 타입이 지정된 액션
 트래픽에 들어가지 않습니다.
 
 의미 질의 계획은 모든 실행 장소에서 같은 tier 계약을 따릅니다. Core는 해석된 narrator 또는
@@ -582,7 +580,7 @@ Resource 및 Service Health, 메트릭, Log Analytics, 게스트 로그, 네트�
 conflicting 중복 및 over-limit 링크는 count-only 경고와 함께 폐기합니다. 완전한 리소스
 스냅샷은 유지되고 `truncated=true`를 보고합니다.
 Resource Graph CLI 확장 또는 ARG 요청을 사용할 수 없으면 로컬 발견은 코어
-`az resource list`로 대체 경로합니다. 이 대체 경로는 등록된 리소스 커버리지를 보존하지만 해당
+`az resource list`로 대체합니다. 이 대체 경로는 등록된 리소스 커버리지를 보존하지만 해당
 명령이 모든 타입의 관계 속성을 반환하지 않으므로 부분 그래프를 보고할 수 있습니다.
 
 ## 동등성 컨트랙트 (MUST)
@@ -599,7 +597,7 @@ out-of-process 의존을 건드리는 모든 경계는 다음을 갖춰야:
   수 있습니다. Azure 어댑터는 `delivery/azure/` 하위에 두며 `core/`에는 두지 않습니다.
   어댑터 선택은 Pantheon을 활성화하거나 비활성화하지 않습니다.
 4. **Mismatch 시 fail-fast 또는 사용 불가** - interactive/deployed 런타임은 테스트 가짜로
-  대체 경로하지 않습니다. 필수 시작 출처는 시작을 실패시키고 선택적 읽기 패널은
+  대체하지 않습니다. 필수 시작 출처는 시작을 실패시키고 선택적 읽기 패널은
   사용 불가로 표시합니다. 조용한 대체 경로는 **금지**
    ([llm-strategy.md § 초기화 Provisioner](../architecture/llm-strategy-ko.md#bootstrap-provisioner) 의
    "no HIL-silent 대체 경로" 룰과 일치).

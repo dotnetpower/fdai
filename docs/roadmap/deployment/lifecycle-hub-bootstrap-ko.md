@@ -1,8 +1,8 @@
 ---
 title: Lifecycle Hub Bootstrap
 translation_of: lifecycle-hub-bootstrap.md
-translation_source_sha: 5f37b6f5c7265d9db9a44c2e2e0ae6843f74b66e
-translation_revised: 2026-12-22
+translation_source_sha: 158906aa056b420de7674310d20bb1d6beeb367f
+translation_revised: 2026-12-24
 ---
 # Lifecycle Hub Bootstrap
 
@@ -57,7 +57,7 @@ fdai-hub start \
 컴퓨팅과 PostgreSQL을 같은 Azure 리전에 배치합니다.
 `/setup` 화면에서도 계획 승인 전에 네트워크 격리 프로필을 선택할 수 있습니다:
 `public`(기본 호환 모드), `private-backends`(ACR Premium·PostgreSQL·스토리지를 Private
-Endpoint로 연결하고 공개 접근을 차단하며 VNet 내부 Job으로 DB 마이그레이션을 실행하되,
+Endpoint로 연결하고 `publicNetworkAccess`를 비활성화하며 VNet 내부 Job으로 DB 마이그레이션을 실행하되,
 콘솔은 HTTPS + Entra Easy Auth 및 선택적 허용 CIDR 유지), `full-private`(백엔드 Private
 Endpoint에 더해 ACA 내부 전용 환경 + Private DNS 또는 AKS Private Cluster로 구성, VPN·Bastion·VNet
 접속 필요). 두 Private 프로필 모두 Private DNS 영역 자동 생성 또는 기존 중앙 Private DNS 리소스
@@ -87,8 +87,8 @@ Endpoint에 더해 ACA 내부 전용 환경 + Private DNS 또는 AKS Private Clu
    진행 상태를 표시합니다.
 5. 필요한 승인 지점을 검토합니다. 기본 `continuous` 모드에서는 준비 작업 승인 이후 리소스 삭제·교체가 없는
    단계들이 자동으로 연속 실행되며, 삭제나 교체가 포함된 계획만 명시적 확인을 위해 일시 중지합니다.
-   Azure 리소스가 생성되기 전에는 `설정 초기화`로 사전 설정 상태를 지우고 다른 리전이나 대상을 다시 선택할 수 있습니다.
-6. 애플리케이션 초기화와 독립 검증을 기다립니다. 기존 엔진이 `deployment_ready=true`를 보고하고 게시 영수증
+   Azure 리소스가 변경되기 전에는 `설정 초기화`로 사전 설정 상태를 지우고 다른 리전이나 대상을 다시 선택할 수 있습니다.
+6. 애플리케이션 초기화와 독립 검증을 기다립니다. 기존 엔진이 `deployment_ready=true`를 보고하고 게시 증적
    다이제스트가 일치할 때만 준비 완료로 표시하고 검증된 HTTPS Console 링크를 활성화합니다.
 
 Azure CLI, 시작 명령에서 고정한 신뢰, 소스 도구, 권한, 용량, 아티팩트가 부족하면 차단 사유를
