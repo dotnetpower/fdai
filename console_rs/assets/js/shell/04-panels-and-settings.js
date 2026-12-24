@@ -271,9 +271,7 @@
               display_title: opts.title || "",
               raw_reason: opts.rawReason || "",
             };
-        closeFloatingDrawer(false);
-        toggleChatSidebar(true);
-        appendUserAndAgentTurn(askPrompt, { focusContext });
+        window.fdaiOpenChatWithPrompt(askPrompt, { focusContext });
       });
     }
     scrim.hidden = false;
@@ -321,9 +319,9 @@
       promptText = String(promptOrOpts || "").trim();
     }
     if (!promptText) return;
-    const wasSidebarClosed = !chatOpen;
-    toggleChatSidebar(true);
-    appendUserAndAgentTurn(promptText, { focusContext, freshSession: wasSidebarClosed });
+    // Ask buttons only draft the question: sending costs a model call and saves a conversation, so the
+    // operator reviews the text and presses send.
+    window.fdaiOpenChatWithPrompt(promptText, { focusContext });
   };
 
   // Shared Table Sorting & Formula-Safe UTF-8 BOM CSV Export

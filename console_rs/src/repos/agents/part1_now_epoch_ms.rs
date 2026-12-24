@@ -4,6 +4,7 @@
 use super::*;
 
 pub(super) const RECENT_ACTIVE_WINDOW_MS: i64 = 24 * 3600 * 1000;
+pub(super) const WORKING_WINDOW_MS: i64 = 3600 * 1000;
 pub(super) const WINDOW_7D_MS: i64 = 7 * 24 * 3600 * 1000;
 
 pub(super) fn now_epoch_ms() -> i64 {
@@ -627,8 +628,8 @@ pub(super) async fn fetch_correlation_enrichment_for(
 
 /// Classify an agent's live runtime status honestly using both activity count and recency:
 /// - `idle`: zero observed events in the window
-/// - `working`: real observed activity within the last 24 hours
-/// - `watching`: observed within the 7-day window, currently quiet (> 24 hours ago)
+/// - `working`: real observed activity within the last hour
+/// - `watching`: observed within the 7-day window, quiet for more than an hour
 #[must_use]
 pub fn classify_agent_status_with_recency(
     total_count: i64,
@@ -638,7 +639,7 @@ pub fn classify_agent_status_with_recency(
     if total_count <= 0 {
         "idle"
     } else if last_seen_epoch_ms > 0
-        && now_ms.saturating_sub(last_seen_epoch_ms) <= RECENT_ACTIVE_WINDOW_MS
+        && now_ms.saturating_sub(last_seen_epoch_ms) <= WORKING_WINDOW_MS
     {
         "working"
     } else if last_seen_epoch_ms <= 0 || now_ms.saturating_sub(last_seen_epoch_ms) <= WINDOW_7D_MS {

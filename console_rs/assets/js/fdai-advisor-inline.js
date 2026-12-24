@@ -926,7 +926,7 @@
       box.innerHTML = `
         <summary>
           <span>Well-Architected 개선 권장</span>
-          <span class="disc-meta">${data.measured ? `${data.overall_score_pct}% · 활성 ${s.active_recommendations}건 · 연 ${fmtUsd(s.total_yearly_savings_usd)}` : "미측정"}</span>
+          <span class="disc-meta">${data.measured ? `${data.overall_score_pct}% · 활성 ${s.active_recommendations}건 · 추정 연 ${fmtUsd(s.total_yearly_savings_usd)}` : "미측정"}</span>
         </summary>
         <div class="adv-inline-body">
           <div class="adv-rail-ring-row" role="list" aria-label="Well-Architected 6대 영역 원형 점수">${pillarRings.join("")}</div>
@@ -977,7 +977,7 @@
                     <td><span class="adv-pill">${esc(r.pillar_label_ko)} · ${esc(r.owner_agent)}</span></td>
                     <td><strong>${r.active_count}</strong> / ${r.total_evaluated}</td>
                     <td><span class="adv-score-delta-pill">+${r.potential_score_increase_pct}%p</span></td>
-                    <td>${r.total_yearly_savings_usd > 0 ? `<span class="adv-carbon-pill">연 ${fmtUsd(r.total_yearly_savings_usd)}</span>` : costPill(r.cost_implication_tier)}</td>
+                    <td>${r.total_yearly_savings_usd > 0 ? `<span class="adv-carbon-pill">추정 연 ${fmtUsd(r.total_yearly_savings_usd)}</span>` : costPill(r.cost_implication_tier)}</td>
                   </tr>
                 `).join("") : `<tr><td colspan="5" style="text-align:center;color:var(--cs-text-soft);padding:12px;">활성 Quick-Win 없음 또는 미측정 상태</td></tr>`}
               </tbody>
@@ -1049,7 +1049,7 @@
                   <td><span class="adv-pill">${esc(r.pillar_label_ko)}</span></td>
                   <td><span class="adv-score-delta-pill">+${r.potential_score_increase_pct}%p</span></td>
                   <td>${r.active_count} / ${r.total_evaluated}</td>
-                  <td>${r.total_yearly_savings_usd > 0 ? `<span class="adv-carbon-pill">연 ${fmtUsd(r.total_yearly_savings_usd)}</span>` : costPill(r.cost_implication_tier)}</td>
+                  <td>${r.total_yearly_savings_usd > 0 ? `<span class="adv-carbon-pill">추정 연 ${fmtUsd(r.total_yearly_savings_usd)}</span>` : costPill(r.cost_implication_tier)}</td>
                 </tr>
               `).join("")}
             </tbody>
@@ -1134,7 +1134,7 @@
                   <td>${impactPill(r.impact)}</td>
                   <td><strong>${r.active_count}</strong> / ${r.total_evaluated}</td>
                   <td><strong style="color:var(--sig-live-text);">${fmtUsd(r.total_yearly_savings_usd)}/년</strong></td>
-                  <td><span class="adv-pill" title="${esc(r.pricing_basis || "Retail")}">${esc(r.pricing_basis === "Contractual" ? "계약 단가" : (r.pricing_basis === "Retail" || !r.pricing_basis ? "표준 단가" : r.pricing_basis))}</span> ${r.total_yearly_carbon_kg_co2e > 0 ? `<span class="adv-carbon-pill">${r.total_yearly_carbon_kg_co2e} kgCO2e</span>` : ""}</td>
+                  <td><span class="adv-pill" title="${esc(r.pricing_basis || "Retail")}">${esc(r.pricing_basis === "Contractual" ? "참고 단가 (약정)" : (r.pricing_basis === "Retail" || !r.pricing_basis ? "참고 단가 (정가)" : r.pricing_basis))}</span> ${r.total_yearly_carbon_kg_co2e > 0 ? `<span class="adv-carbon-pill">${r.total_yearly_carbon_kg_co2e} kgCO2e</span>` : ""}</td>
                 </tr>
               `).join("")}
             </tbody>
@@ -1252,7 +1252,7 @@
     const qwHtml = quickWins.length
       ? quickWins.map((r) => {
           const sav = Number(r.total_yearly_savings_usd || 0);
-          const metric = sav > 0 ? `연 ${fmtUsd(sav)}` : `+${Number(r.potential_score_increase_pct || 0).toFixed(1)}%p`;
+          const metric = sav > 0 ? `추정 연 ${fmtUsd(sav)}` : `+${Number(r.potential_score_increase_pct || 0).toFixed(1)}%p`;
           return `
             <button type="button" class="gov-adv-qw-btn" data-adv-open="${esc(r.id)}">
               <span class="gov-adv-qw-title">${esc(r.title_ko)}</span>
@@ -1426,7 +1426,7 @@
                 <td class="cell-mono"><strong>${r.active_count}</strong> / ${r.total_evaluated}</td>
                 <td>${progressHtml(r.completion_pct, r.active_count, r.total_evaluated)}</td>
                 <td><span class="adv-score-delta-pill">+${r.potential_score_increase_pct}%p</span></td>
-                <td>${r.total_yearly_savings_usd > 0 ? `<span class="adv-carbon-pill">연 ${fmtUsd(r.total_yearly_savings_usd)}</span>` : costPill(r.cost_implication_tier)}</td>
+                <td>${r.total_yearly_savings_usd > 0 ? `<span class="adv-carbon-pill">추정 연 ${fmtUsd(r.total_yearly_savings_usd)}</span>` : costPill(r.cost_implication_tier)}</td>
               </tr>
             `).join("") : `<tr><td colspan="6" class="cell-muted" style="text-align:center;padding:16px;">일치하는 권장사항이 없습니다.</td></tr>`}
           </tbody>
