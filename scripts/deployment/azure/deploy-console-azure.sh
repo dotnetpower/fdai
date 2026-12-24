@@ -5736,6 +5736,29 @@ MIG_PRIV_DOCKER_EOF
         [[ "$_AUTH_CLIENT_CUR" == "$APP_ID" ]] || _WL_OK=0
       fi
       if [[ "$_WL_OK" -eq 1 ]]; then
+        # A bound clientId is not enough: an invalid stored client secret or disabled ID token
+        # issuance makes every Easy Auth login callback fail while all probes stay green.
+        _skip_auth_secret="$(az rest --method POST \
+          --uri "${ARM_ENDPOINT}/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${CA_CONSOLE_NAME}/listSecrets?api-version=2025-01-01" \
+          --query "value[?name=='microsoft-provider-authentication-secret'].value | [0]" -o tsv 2>/dev/null || true)"
+        _skip_sec_rc=0
+        if [[ -z "$_skip_auth_secret" || "$_skip_auth_secret" == "None" ]]; then
+          _skip_sec_rc=1
+        else
+          validate_entra_client_secret "$APP_ID" "$TENANT_ID" "$_skip_auth_secret" || _skip_sec_rc=$?
+        fi
+        unset _skip_auth_secret
+        if [[ "$_skip_sec_rc" -eq 1 ]]; then
+          STAGE_DRIFT_REASON="Easy Auth client secret on ${CA_CONSOLE_NAME} is missing or rejected by Entra"
+          _WL_OK=0
+        fi
+        _skip_id_tok="$(az ad app show --id "$APP_ID" --query 'web.implicitGrantSettings.enableIdTokenIssuance' -o tsv 2>/dev/null || true)"
+        if [[ "${_skip_id_tok,,}" != "true" ]]; then
+          STAGE_DRIFT_REASON="Entra app ${APP_ID} has ID token issuance disabled (required by Easy Auth)"
+          _WL_OK=0
+        fi
+      fi
+      if [[ "$_WL_OK" -eq 1 ]]; then
         _ACTUAL_CIDRS="$(printf '%s' "$_CON_APP_JSON" | jq -r '[.properties.configuration.ingress.ipSecurityRestrictions[]? | select((.name // "") | startswith("allow-cidr-")) | .ipAddressRange] | sort | join(",")' 2>/dev/null || true)"
         _DESIRED_CIDRS=""
         if [[ "$NETWORK_MODE" != "full-private" && -n "$CONSOLE_ALLOWED_CIDRS" ]]; then
