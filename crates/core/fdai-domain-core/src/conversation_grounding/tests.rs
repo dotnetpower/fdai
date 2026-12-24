@@ -758,3 +758,10 @@ fn semantic_question_form_static_prefix_is_byte_identical_across_turns_and_times
     assert!(user_a.contains("2026-12-06 08:00:00 KST"));
     assert!(user_b.contains("2026-12-06 09:45:12 KST"));
 }
+
+#[test]
+fn utc_z_followed_by_korean_text_does_not_panic() {
+    assert!(!has_utc_z_labeled_as_kst("2026-12-04T02:00:00Z에 재시작되었습니다."));
+    assert!(!has_utc_z_labeled_as_kst("2026-12-04T02:00:00Z (한국 시간 11시)"));
+    assert!(has_utc_z_labeled_as_kst("2026-12-04T02:00:00Z (KST)에 재시작되었습니다."));
+}

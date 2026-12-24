@@ -394,7 +394,7 @@ pub(super) fn has_utc_z_labeled_as_kst(text: &str) -> bool {
         if bytes[i].is_ascii_digit() && bytes[i + 1] == b'Z' {
             let rest = &text[i + 2..];
             let trimmed = rest.trim_start_matches([' ', '(']);
-            if trimmed.len() >= 3 && trimmed[..3].eq_ignore_ascii_case("kst") {
+            if trimmed.get(..3).is_some_and(|label| label.eq_ignore_ascii_case("kst")) {
                 return true;
             }
         }
