@@ -1,7 +1,7 @@
 ---
 title: 런타임 동등성 - 권위 있는 로컬 개발 및 테스트 고정본
 translation_of: dev-and-deploy-parity.md
-translation_source_sha: 26f5c1a7fab7581f072afd2766f634cdb63176fa
+translation_source_sha: 349d2310e3832882e91b70f9a3e0a9bca42bd75d
 translation_revised: 2026-12-24
 ---
 # 런타임 동등성 - 권위 있는 로컬 개발 및 테스트 고정본
@@ -339,7 +339,8 @@ Pylance 분석은 서비스 소스 루트 5개, 공유 패키지, 독립 패키�
 작업 영역은 정본 `.github/copilot-instructions.md` 진입점과 저장소의 `.github/hooks`
 디렉터리를 사용합니다. FDAI에서는 중첩 `AGENTS.md` 탐색과 사용자 수준 Claude 또는 Copilot
 훅 디렉터리를 비활성화하므로 같은 지침이나 도구 훅이 여러 탐색 경로를 통해 한 요청에
-중복으로 들어가지 않습니다. 백그라운드 원격 동기화는 전용 `git: auto-pull` 작업이 소유하며,
+중복으로 들어가지 않습니다. 백그라운드 원격 동기화는 전용 `git: auto-pull` 작업 또는
+`make auto-pull-install`이 만드는 systemd 사용자 타이머가 소유하며,
 이 작업 영역에서는 VS Code 기본 자동 가져오기(autofetch)를 비활성화합니다.
 
 작업 영역은 `.github/workflows/deploy-dev.yml`과 로컬 복합 액션 메타데이터를 일반 YAML로 처리하고 로컬 `action.yml` 및 `action.yaml` 파일에 GitHub Action JSON 스키마를 적용합니다.

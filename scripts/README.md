@@ -36,7 +36,7 @@ entry point; place other scripts in the domain directories below.
 - Keep shell scripts executable and cover behavior-bearing Python scripts with
   focused tests under `tests/integration/scripts/`.
 - The background Git auto-pull checks local dirty, rebase, and centralized-validation
-  state before contacting the remote. It fetches only when the checkout can safely rebase.
+  state before contacting the remote. It fetches only when the checkout can safely fast-forward.
 - The one-time PR delivery daemon is started only by the `pr-delivery` skill after explicit
   publication authorization. It owns one PR in a clean linked worktree, keeps every branch update
   local-first, and terminates on a completed merge or any bounded failure condition.

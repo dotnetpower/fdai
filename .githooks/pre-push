@@ -143,6 +143,11 @@ fi
 # ---------------------------------------------------------------------------
 # 1. Sync guard - use the remote ref Git already negotiated for this push.
 # ---------------------------------------------------------------------------
+# Being behind origin/main does not block a push; the notice names files both sides changed.
+freshness="${BASH_SOURCE[0]%/*}/../scripts/automation/branch-freshness.sh"
+if [[ -n "$local_sha" && -f "$freshness" ]]; then
+  bash "$freshness"
+fi
 range=""
 if [[ -n "$branch" && -n "$local_sha" && "$remote_sha" != "$zero_sha" ]]; then
   if ! git cat-file -e "${remote_sha}^{commit}" 2>/dev/null; then
