@@ -1,8 +1,8 @@
 ---
 title: 사용자 RBAC와 Entra 아이덴티티
 translation_of: user-rbac-and-identity.md
-translation_source_sha: a7207f76638043671e9e7ed08b9648a4feaace8d
-translation_revised: 2026-11-30
+translation_source_sha: 2578296b9145dd993d3b0dd0ab93a01b997ecf8b
+translation_revised: 2026-12-24
 ---
 
 # 사용자 RBAC와 Entra 아이덴티티
@@ -587,6 +587,19 @@ Settings 활동 bar 그룹은 콘솔의 클라우드 권한을 넓히지 않고 
 `/settings`는 `/settings/general`의 호환성 별칭으로 유지됩니다. Settings는 하단 탐색
 그룹이므로 선택하면 이전 도메인 메뉴를 남기지 않고 다른 운영자 도메인과 같은 Explorer
 패턴을 엽니다.
+
+### 11.0 에디션 간 동일 적용
+
+ID 및 액세스는 에디션별 기능이 아니라 공통 기반입니다. 모든 기본 에디션(`lite-observe-alert`,
+`standard-sre`, `full-enterprise`)과 모든 역할 템플릿은 `settings-iam`을 포함하며 화면, 경로, 역할
+규칙, 직무 분리, 감사가 모두 같습니다. 어떤 에디션도 이를 조회 전용이나 일부 기능으로 줄이지 않습니다.
+
+| 질문 | 규칙 |
+|------|------|
+| Lite에 필요한 이유 | 로그인 게이트는 모든 에디션에서 역할이 없는 사용자의 Reader 요청을 받습니다. IAM이 없으면 Owner가 제품 안에서 그 요청을 검토할 수 없습니다. |
+| Lite에서 계속 제외하는 것 | 통제된 실행, 런타임 HIL 대기열, 런타임 정책 관리와 해당 워크로드입니다. IAM은 FDAI의 역할, 담당자, 요청 기록을 바꿀 뿐 ActionType이나 실행기를 활성화하지 않습니다. |
+| 사용자 지정 Stencil | 명시적으로 선택하면 `settings-iam`을 뺄 수 있습니다. 셀프서비스 Reader 요청은 계속 사용할 수 있으며, 액세스 검토는 해당 Console 밖에서 진행합니다. |
+| 무료 Lite 안내 | `settings-iam`을 추가해도 Lite 허용 목록 안에 있으므로 Trial이나 워터마크가 생기지 않습니다. |
 
 ### 11.1 IAM 변환 결과
 

@@ -1107,11 +1107,11 @@
       const msg = reason || "IAM 데이터 미연결";
       setBadgeElement(document.getElementById("slIamBadge"), "neutral", `Live · 미수집 (${msg})`);
       const setTxt = (id, t) => { const e = document.getElementById(id); if (e) e.textContent = t; };
-      setTxt("slIamSelfPrincipal", "로컬 세션 (미인증)");
+      setTxt("slIamSelfPrincipal", "미수집");
       setTxt("slIamHumanAccess", "미수집");
-      setTxt("slIamManagedCount", "0명");
-      setTxt("slIamPendingSummary", "0건");
-      setTxt("slIamAuditTotal", "-");
+      setTxt("slIamManagedCount", "미수집");
+      setTxt("slIamPendingSummary", "미수집");
+      setTxt("slIamAuditTotal", "미수집");
       setTxt("slIamUsersTitle", "사용자 · 관측 주체 디렉터리 (미수집)");
       setTxt("slIamUserTableHeadCol3", "범위 · 활동");
       const tbody = document.getElementById("slIamUserTbody");

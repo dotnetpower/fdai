@@ -1,8 +1,8 @@
 ---
 title: Lifecycle Release와 채널
 translation_of: lifecycle-releases-and-channels.md
-translation_source_sha: e2f8d2c577fb80f7c827ef6c8b215c9b6b370fb3
-translation_revised: 2026-11-10
+translation_source_sha: 1af5832f2aebd6189647323f4a67fe840e61090b
+translation_revised: 2026-12-24
 ---
 # Lifecycle Release와 채널
 
@@ -50,6 +50,11 @@ Pantheon 작업 영역의 `/agents` 탭을 유지하고, 일반 대화 화면과
 `/models/settings`를 함께 사용합니다. 따라서 패널 차단 규칙과 API 의존성이 일치합니다.
 Stencil은 구성 화면만 노출합니다. 설치본이 소유하는 모델 바인딩, 엔드포인트, Managed Identity,
 용량은 Lifecycle 구성에서 계속 제공하며 Release Hub나 브라우저에 권한을 부여하지 않습니다.
+모든 기본 preset과 역할 템플릿에는 **사용자 · 권한**(`settings-iam`)과 `enterprise-identity-governance`
+추가 기능도 포함되며, 동작은 에디션마다 같습니다. 이 경계는
+[에디션 간 동일 적용 규칙](../interfaces/user-rbac-and-identity-ko.md#110-에디션-간-동일-적용)에서 정의합니다.
+이 추가 기능에는 별도 워크로드나 루프가 필요하지 않으므로 Lite는 핵심 워크로드만 유지하며
+`governed-execution`은 계속 거부합니다.
 Lifecycle Hub의 빠른 작업은 서명된 Lifecycle Plan 하나만 발급합니다. `apply-started` 또는
 `applied` 보고서를 직접 기록하거나, 보고된 Release나 상태를 변경하거나, 검증된 이미지
 다이제스트를 배포 성공으로 처리하지 않습니다. 설치 에이전트가 정확한 Plan을 적용하고 효과를

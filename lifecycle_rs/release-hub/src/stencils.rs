@@ -57,6 +57,12 @@ pub const ALL_ADDONS: &[&str] = &[
     "policy-administration",
     "read-only-console",
 ];
+/// Add-ons of the Lite preset: identity governance ships in every edition, governed execution does not.
+pub const LITE_ADDONS: &[&str] = &[
+    "enterprise-identity-governance",
+    "notifications",
+    "read-only-console",
+];
 pub const LOCKED_PANELS: &[&str] = &["audit", "dashboard", "settings-general"];
 
 struct PanelSpec {
@@ -421,7 +427,7 @@ pub fn stencil_catalog_payload(state: &ReleaseHubState) -> Value {
             workloads: LOCKED_WORKLOADS,
             jobs: LOCKED_JOBS,
             loops: LOCKED_LOOPS,
-            addons: LOCKED_ADDONS,
+            addons: LITE_ADDONS,
             panels: &lite_panels,
         }),
         build_preset(&PresetSpec {
@@ -815,7 +821,7 @@ pub fn stencil_decisions_payload() -> Value {
             "full-enterprise": { "topology_profile": "full-enterprise", "workloads": ALL_WORKLOADS },
         },
         "feature_mappings": {
-            "F01": {"title": "Core Identity & Scope", "panels": ["dashboard", "onboarding", "scope", "settings-general"]},
+            "F01": {"title": "Core Identity & Scope", "panels": ["dashboard", "onboarding", "scope", "settings-general", "settings-iam"]},
             "F02": {"title": "Ontology & Drift", "panels": ["live", "architecture", "ontology", "configuration-baselines"]},
             "F04": {"title": "Anomaly Detection & RCA", "panels": ["incidents", "rules", "trace", "rca"]},
             "F06": {"title": "Governed Autonomy & HIL", "panels": ["hil-queue", "blast-radius", "promotion-gates"]},
@@ -1061,13 +1067,13 @@ mod tests {
         assert_eq!(
             counts,
             vec![
-                ("lite-observe-alert", 23),
+                ("lite-observe-alert", 24),
                 ("standard-sre", 48),
                 ("full-enterprise", 74),
-                ("role-sre-agent", 26),
+                ("role-sre-agent", 27),
                 ("role-change-management", 18),
-                ("role-security-watch", 16),
-                ("role-finops-cost", 13),
+                ("role-security-watch", 17),
+                ("role-finops-cost", 14),
             ]
         );
     }

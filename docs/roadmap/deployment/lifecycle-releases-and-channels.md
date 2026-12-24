@@ -50,6 +50,11 @@ the Pantheon workspace's `/agents` tab navigable, while the global conversation 
 inventory share `/models/settings`. This keeps panel guards and their API dependencies aligned. The Stencil exposes the configuration surface only; the
 installation-owned model binding, endpoint, managed identity, and capacity still come from
 Lifecycle configuration and grant no authority to Release Hub or the browser.
+Every built-in preset and role template also includes **Users & permissions** (`settings-iam`) and its
+`enterprise-identity-governance` add-on, with the same behavior in each edition. The
+[edition parity rule](../interfaces/user-rbac-and-identity.md#110-edition-parity) owns this boundary.
+The add-on needs no extra workload or loop, so Lite keeps its core-only footprint and still rejects
+`governed-execution`.
 The Lifecycle Hub quick action issues one signed Lifecycle Plan only. It never writes
 `apply-started` or `applied` reports, advances reported Release or health, or treats verified image
 digests as deployment success. The installation agent must apply the exact Plan and independently

@@ -19,6 +19,8 @@ const SHARED_PATHS: &[&str] = &[
     "/readyz",
     "/metrics",
     "/iam/self",
+    // A signed-in user without a role can ask for Reader access whatever the edition includes.
+    "/iam/access-requests/self",
     "/ontology/instances",
     "/ontology/instances/states",
     "/ontology/instances/stream",
@@ -268,7 +270,7 @@ impl OperatorStencilGuard {
     }
 
     /// Returns `true` iff this Operator instance actively enforces a strictly-Lite
-    /// (`lite-observe-alert` or a strict subset of its canonical observation-only panels)
+    /// (`lite-observe-alert` or a strict subset of its canonical panel allowlist)
     /// stencil guard, excluding fail-closed invalid-config fallbacks.
     #[must_use]
     pub fn is_watermark_free_lite(&self) -> bool {
@@ -366,6 +368,42 @@ mod tests {
         for path in ["/runtime/settings", "/api/runtime/settings", "/api//runtime/settings/"] {
             assert_eq!(lite.check_request(&Method::PUT, path), Err("settings-runtime"), "{path}");
         }
+    }
+
+    #[test]
+    fn lite_serves_the_same_access_administration_as_enterprise() {
+        let lite = OperatorStencilGuard::from_env_values(Some("lite-observe-alert"), None, None);
+        let enterprise = OperatorStencilGuard::from_env_values(Some("full-enterprise"), None, None);
+        for (method, path) in [
+            (Method::GET, "/iam"),
+            (Method::GET, "/iam/self"),
+            (Method::GET, "/iam/directory/users"),
+            (Method::GET, "/iam/directory/roster"),
+            (Method::GET, "/iam/assignments"),
+            (Method::POST, "/iam/assignment-cases"),
+            (Method::POST, "/iam/assignment-cases/case-1/review"),
+            (Method::POST, "/iam/access-requests"),
+            (Method::POST, "/iam/access-requests/self"),
+            (Method::POST, "/iam/access-requests/req-1/decision"),
+            (Method::POST, "/access-grants/req-1/decision"),
+        ] {
+            assert_eq!(lite.check_request(&method, path), Ok(()), "{method} {path}");
+            assert_eq!(enterprise.check_request(&method, path), Ok(()), "{method} {path}");
+        }
+        assert_eq!(lite.check_path("/approvals/pending"), Err("hil-queue"));
+        assert!(lite.is_watermark_free_lite());
+    }
+
+    #[test]
+    fn a_stencil_without_iam_still_accepts_a_first_access_request() {
+        let custom = OperatorStencilGuard::from_env_values(
+            None,
+            Some("custom-ops"),
+            Some("audit,dashboard,settings-general"),
+        );
+        assert_eq!(custom.check_path("/iam"), Err("settings-iam"));
+        assert_eq!(custom.check_path("/iam/access-requests"), Err("settings-iam"));
+        assert_eq!(custom.check_path("/iam/access-requests/self"), Ok(()));
     }
 
     #[test]
