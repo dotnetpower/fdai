@@ -51,6 +51,17 @@ fdai_is_guid() {
   [[ "${1:-}" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]
 }
 
+# Prints the object ID when exactly one Entra user has this address. Guests are found by mail, because
+# their sign-in address is not their user principal name. The caller validates the address first.
+# `fdai-hub` uses the same filter in hub_bootstrap_console_owner.rs.
+fdai_entra_user_id() {
+  local ids
+  ids="$(az ad user list --filter "userPrincipalName eq '$1' or mail eq '$1' or otherMails/any(m:m eq '$1')" \
+    --query "[].id" -o tsv </dev/null 2>/dev/null)" || return 1
+  fdai_is_guid "$ids" || return 1
+  printf '%s\n' "$ids"
+}
+
 # ---------------------------------------------------------------------------
 # Portable digests
 # ---------------------------------------------------------------------------

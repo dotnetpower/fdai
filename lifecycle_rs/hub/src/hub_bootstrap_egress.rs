@@ -489,6 +489,18 @@ pub fn egress_channels(
 /// Added to the completion message of an installation without public ingress.
 pub const INTERNAL_ACCESS_NOTE: &str = "It has no public address: connect through the hub VPN or another network that routes to this VNet, and use DNS that resolves its private zone.";
 
+/// Outbound path for the architecture diagram. A public installation uses the Azure default path.
+#[must_use]
+pub fn egress_summary(egress: &EgressProfile, net_mode: &str) -> Value {
+    let mode = if net_mode == "public" { "default" } else { egress.configured_mode().unwrap_or("existing") };
+    let udr = mode == "udr";
+    json!({
+        "mode": mode,
+        "hub_vnet_id": egress.hub_vnet_id.as_deref().filter(|_| udr || mode == "nat"),
+        "next_hop_ip": egress.egress_next_hop_ip.as_deref().filter(|_| udr),
+    })
+}
+
 /// Firewall rules for the channels that the live probe tests, for every private installation.
 #[must_use]
 pub fn egress_rules(

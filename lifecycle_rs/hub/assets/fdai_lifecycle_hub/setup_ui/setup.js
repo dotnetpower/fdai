@@ -12,6 +12,181 @@
     const s = String(v ?? "").replace(/[\t\r\n]+/g, " ").trim();
     return /^[=+\-@]/.test(s) ? `'${s}` : s;
   }
+  function wlFormatDirection(dir, isKo) {
+    if (dir === "inbound") return isKo ? "Inbound" : "Inbound";
+    if (dir === "internal") return isKo ? "PE/내부" : "Internal";
+    return isKo ? "Outbound" : "Outbound";
+  }
+  function wlFormatLifecycle(life, isKo) {
+    if (life === "deploy-only") return isKo ? "배포 시점만" : "Deploy only";
+    if (life === "optional") return isKo ? "선택" : "Optional";
+    return isKo ? "상시 필수" : "Always-on";
+  }
+  function wlFormatResolution(res, isKo) {
+    if (res === "observed") return isKo ? "실측 확정" : "Observed";
+    if (res === "dynamic-at-deploy") return isKo ? "배포 시 확정" : "At deploy";
+    return isKo ? "사전 확정" : "Pre-known";
+  }
+  // Azure assigns some values during deployment. Exports name them instead of showing <placeholders>.
+  function wlPlain(value, isKo) {
+    return String(value ?? "")
+      .replace(/<VNet[^>]*>\/\d+(?: \(([^)]*)\))?/g, (_, range) => `${isKo ? "배포 시 확정" : "set at deployment"}${range ? ` ${range}` : ""}`)
+      .replace(/<[^>]+>/g, isKo ? "배포 시 확정" : "set at deployment")
+      .replace("auto /24 (selected at deploy)", isKo ? "/24 자동 선택 (배포 시 확정)" : "/24, selected at deployment");
+  }
+  function wlDestinations(rule, isKo) {
+    const ip = String(rule.ip_or_cidr || "");
+    const addresses = ip.includes("<VNet")
+      ? wlPlain(ip, isKo).replace(/ \([^)]*\)$/, "")
+      // "0.0.0.0/0 -> next hop (10.0.0.4)" describes the route, not a destination.
+      : ip.includes("->") ? "" : (ip.match(/\b\d{1,3}(?:\.\d{1,3}){3}(?:\/\d{1,2})?/g) || []).join(", ");
+    const seen = new Set();
+    const out = [];
+    for (const raw of Array.isArray(rule.fqdns) ? rule.fqdns : []) {
+      const [, host, note] = /^(?:https?:\/\/)?(.*?)(?: \((.*)\))?$/.exec(String(raw).trim());
+      const isIp = /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host);
+      const name = isIp ? (note || host)
+        : host.replace(/\.<aca-default-domain>$/, "").replace(/^.*<[^>]+>\./, "*.").replace(/:\d+$/, "");
+      if (seen.has(name)) continue;
+      seen.add(name);
+      out.push([name, isIp ? host : addresses]);
+    }
+    return out.length ? out : [[wlPlain(rule.target_resource, isKo), addresses]];
+  }
+  // A firewall needs the outside port only: "TCP 443 -> 5290" becomes "TCP 443".
+  function wlPorts(value) {
+    const ports = String(value || "").replace(/ *->[^,(]*/g, "").replace(/ *\([^)]*\)/g, "").split(",").map(v => v.trim());
+    return [...new Set(ports.filter(Boolean))].join(", ");
+  }
+  // One row for each destination, so the list can be sorted, filtered and copied into a firewall.
+  function whitelistExportSheets(wl, isKo) {
+    const list = value => (Array.isArray(value) ? value : []);
+    const pick = (row, key) => wlPlain((isKo ? row[`${key}_ko`] : "") || row[key] || "", isKo);
+    const order = (values, value) => { const i = values.indexOf(value); return i < 0 ? values.length : i; };
+    const rank = r => order(["inbound", "outbound", "internal"], r.direction) * 10 + order(["always-on", "deploy-only", "optional"], r.lifecycle);
+    const rules = list(wl?.rules).slice().sort((a, b) => rank(a) - rank(b));
+    const rows = [];
+    rules.forEach((r, i) => wlDestinations(r, isKo).forEach(([host, address], j) => rows.push([
+      String(i + 1), wlFormatDirection(r.direction, isKo), wlFormatLifecycle(r.lifecycle, isKo), pick(r, "source"),
+      host, address, wlPorts(r.protocol_ports), r.service_tag || "", pick(r, "purpose"), j === 0 ? pick(r, "notes") : "",
+    ])));
+    const firewall = {
+      name: isKo ? "방화벽 규칙" : "Firewall rules",
+      headers: isKo
+        ? ["규칙", "방향", "허용 시점", "출발지", "목적지", "목적지 IP", "포트", "Azure 서비스 태그", "용도", "비고"]
+        : ["Rule", "Direction", "When", "Source", "Destination", "Destination IP", "Port", "Azure service tag", "Purpose", "Notes"],
+      widths: [6, 11, 12, 34, 46, 26, 18, 28, 42, 60],
+      rows,
+    };
+    const endpoints = {
+      name: "Private Endpoint",
+      headers: isKo
+        ? ["이름", "대상 리소스", "유형", "서브넷", "사설 IP", "포트", "Private DNS 영역", "도메인"]
+        : ["Name", "Target resource", "Type", "Subnet", "Private IP", "Port", "Private DNS zone", "Domain"],
+      widths: [38, 28, 34, 30, 26, 14, 40, 56],
+      rows: list(wl?.private_endpoints).map(pe => [
+        pe.pe_name || "", pe.target_resource || "", pick(pe, "target_type"),
+        [pe.subnet_name, wlPlain(pe.subnet_cidr, isKo)].filter(Boolean).join(" "),
+        list(pe.assigned_ips).join(", ") || (isKo ? `배포 시 확정 (${pe.ip_count || 1}개)` : `set at deployment (${pe.ip_count || 1})`),
+        wlPorts(pe.ports), wlPlain(pe.dns_zone, isKo), list(pe.fqdns).map(v => wlPlain(v, isKo)).join("\n"),
+      ]),
+    };
+    const plan = wl?.subnet_plan || {};
+    const network = {
+      name: isKo ? "네트워크" : "Network",
+      headers: isKo ? ["항목", "값", "설명"] : ["Item", "Value", "Description"],
+      widths: [32, 44, 80],
+      rows: [
+        [isKo ? "리소스 그룹" : "Resource group", wl?.resource_group || "", wl?.region || ""],
+        [isKo ? "네트워크 모드" : "Network mode", wl?.network_access_mode || "public", ""],
+        ...(plan.vnet_enabled ? [["VNet", plan.vnet_name || "", wlPlain(plan.vnet_cidr, isKo)]] : []),
+        ...list(plan.vnet_enabled ? plan.subnets : []).map(sn => [sn.name || "", wlPlain(sn.cidr, isKo), pick(sn, "purpose")]),
+        ...(plan.aks_overlay ? [["AKS Overlay", `Pod ${plan.aks_overlay.pod_cidr}`, `Service ${plan.aks_overlay.service_cidr}, DNS ${plan.aks_overlay.dns_service_ip}`]] : []),
+        ...list(wl?.dns_notes).map(n => ["DNS", "", (isKo ? n.ko || n.en : n.en || n.ko) || ""]),
+      ],
+    };
+    return [firewall, endpoints, network].filter(sheet => sheet.rows.length > 0);
+  }
+  const xmlText = value => String(value ?? "").replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, "")
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  function sheetHtml(sheet) {
+    const cell = "border:1px solid #cbd5e1;vertical-align:top;padding:4px 6px;mso-number-format:'\\@'";
+    const cols = sheet.widths.map(w => `<col width="${w * 7}">`).join("");
+    const head = sheet.headers.map(h => `<th style="${cell};background:#0f766e;color:#ffffff;text-align:left">${xmlText(h)}</th>`).join("");
+    const body = sheet.rows.map(row => `<tr>${row.map(v => `<td style="${cell}">${xmlText(wlTsvEscape(v))}</td>`).join("")}</tr>`).join("");
+    return `<meta charset="utf-8"><table style="border-collapse:collapse;font-size:10pt"><colgroup>${cols}</colgroup><tr>${head}</tr>${body}</table>`;
+  }
+  // An .xlsx file is a ZIP of XML parts. The parts are stored without compression.
+  function zipStored(files) {
+    const table = Array.from({ length: 256 }, (_, n) => {
+      let c = n;
+      for (let k = 0; k < 8; k += 1) c = c & 1 ? (c >>> 1) ^ 0xedb88320 : c >>> 1;
+      return c >>> 0;
+    });
+    const encoder = new TextEncoder();
+    const parts = [];
+    const central = [];
+    let offset = 0;
+    const record = fields => {
+      const view = new DataView(new ArrayBuffer(fields.reduce((sum, [size]) => sum + size, 0)));
+      let at = 0;
+      for (const [size, value] of fields) {
+        if (size === 4) view.setUint32(at, value, true); else view.setUint16(at, value, true);
+        at += size;
+      }
+      return new Uint8Array(view.buffer);
+    };
+    for (const [path, xml] of files) {
+      const name = encoder.encode(path);
+      const data = encoder.encode(xml);
+      let crc = 0xffffffff;
+      for (const byte of data) crc = table[(crc ^ byte) & 0xff] ^ (crc >>> 8);
+      // Version, UTF-8 names, stored, 00:00 on 1980-01-01, checksum, sizes, name length, no extra field.
+      const common = [[2, 20], [2, 0x800], [2, 0], [2, 0], [2, 0x21], [4, (crc ^ 0xffffffff) >>> 0], [4, data.length], [4, data.length], [2, name.length], [2, 0]];
+      central.push(record([[4, 0x02014b50], [2, 20], ...common, [2, 0], [2, 0], [2, 0], [4, 0], [4, offset]]), name);
+      const header = record([[4, 0x04034b50], ...common]);
+      parts.push(header, name, data);
+      offset += header.length + name.length + data.length;
+    }
+    const size = central.reduce((sum, part) => sum + part.length, 0);
+    const end = record([[4, 0x06054b50], [2, 0], [2, 0], [2, files.length], [2, files.length], [4, size], [4, offset], [2, 0]]);
+    const all = [...parts, ...central, end];
+    const out = new Uint8Array(all.reduce((sum, part) => sum + part.length, 0));
+    let at = 0;
+    for (const part of all) { out.set(part, at); at += part.length; }
+    return out;
+  }
+  function buildXlsx(sheets) {
+    const column = i => String.fromCharCode(65 + i);
+    const xml = body => `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>${body}`;
+    const main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+    const rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    const pkg = "http://schemas.openxmlformats.org/package/2006";
+    const type = "application/vnd.openxmlformats-officedocument.spreadsheetml";
+    const worksheet = sheet => {
+      const last = `${column(sheet.headers.length - 1)}${sheet.rows.length + 1}`;
+      const row = (values, r, style) => `<row r="${r}">${values.map((v, i) => `<c r="${column(i)}${r}" s="${style}" t="inlineStr"><is><t xml:space="preserve">${xmlText(v)}</t></is></c>`).join("")}</row>`;
+      return xml(`<worksheet xmlns="${main}"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>` +
+        `<cols>${sheet.widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join("")}</cols>` +
+        `<sheetData>${row(sheet.headers, 1, 1)}${sheet.rows.map((v, i) => row(v, i + 2, 2)).join("")}</sheetData><autoFilter ref="A1:${last}"/>` +
+        `<pageSetup orientation="landscape" fitToHeight="0"/></worksheet>`);
+    };
+    const border = ["left", "right", "top", "bottom"].map(side => `<${side} style="thin"><color rgb="FFCBD5E1"/></${side}>`).join("");
+    const styles = xml(`<styleSheet xmlns="${main}"><fonts count="2"><font><sz val="10"/><name val="Malgun Gothic"/></font><font><b/><sz val="10"/><color rgb="FFFFFFFF"/><name val="Malgun Gothic"/></font></fonts>` +
+      `<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF0F766E"/></patternFill></fill></fills>` +
+      `<borders count="2"><border/><border>${border}<diagonal/></border></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="3"><xf xfId="0"/>` +
+      `<xf xfId="0" fontId="1" fillId="2" borderId="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>` +
+      `<xf xfId="0" fontId="0" fillId="0" borderId="1" applyBorder="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf></cellXfs></styleSheet>`);
+    const each = make => sheets.map((sheet, i) => make(i + 1, sheet)).join("");
+    return zipStored([
+      ["[Content_Types].xml", xml(`<Types xmlns="${pkg}/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="${type}.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="${type}.styles+xml"/>${each(n => `<Override PartName="/xl/worksheets/sheet${n}.xml" ContentType="${type}.worksheet+xml"/>`)}</Types>`)],
+      ["_rels/.rels", xml(`<Relationships xmlns="${pkg}/relationships"><Relationship Id="rId1" Type="${rel}/officeDocument" Target="xl/workbook.xml"/></Relationships>`)],
+      ["xl/workbook.xml", xml(`<workbook xmlns="${main}" xmlns:r="${rel}"><sheets>${each((n, sheet) => `<sheet name="${xmlText(sheet.name)}" sheetId="${n}" r:id="rId${n}"/>`)}</sheets></workbook>`)],
+      ["xl/_rels/workbook.xml.rels", xml(`<Relationships xmlns="${pkg}/relationships">${each(n => `<Relationship Id="rId${n}" Type="${rel}/worksheet" Target="worksheets/sheet${n}.xml"/>`)}<Relationship Id="rId${sheets.length + 1}" Type="${rel}/styles" Target="styles.xml"/></Relationships>`)],
+      ["xl/styles.xml", styles],
+      ...sheets.map((sheet, i) => [`xl/worksheets/sheet${i + 1}.xml`, worksheet(sheet)]),
+    ]);
+  }
   // Append only new log lines so the role="log" live region announces additions, not the
   // whole log on every poll. A non-append change (window rotation) replaces the content once.
   function renderLogStream(stream, previousText, nextText, emptyText) {
@@ -584,8 +759,14 @@
     consoleEntraAppIdLabel: "Pre-provisioned Entra App ID (optional · for split-privilege customers)",
     consoleEntraAppIdHelp: "Leave empty to create/reuse the Entra Easy Auth app automatically. If your Entra administrator pre-created an app and added you as owner, paste its Application (client) ID here to avoid an Entra handoff pause.",
     invalidConsoleEntraAppId: "Enter a valid UUID for the pre-provisioned Entra Application (client) ID.",
-    consoleOwnerIdLabel: "Initial Console Owner (Object ID or email · recommended for VM Managed Identity)",
-    consoleOwnerIdHelp: "Leave empty when signed in as a human user (assigned automatically). When deploying from a VM Managed Identity, enter the human operator's Entra Object ID (UUID) or email so the Console Owner App Role is assigned automatically without landing on Access Required.",
+    consoleOwnerIdLabel: "Initial Console Owner",
+    consoleOwnerIdHelp: "Your signed-in account is assigned automatically. To assign someone else, enter their email or Entra Object ID. If you clear this field, your signed-in account becomes the Owner.",
+    consoleOwnerIdHelpMi: "You are signed in with a VM managed identity. Enter the email or Entra Object ID of the person who will be the Owner. If you leave this field empty, you must grant the role after deployment.",
+    consoleOwnerChecking: "Checking the account...",
+    consoleOwnerFound: "Found: {name}",
+    consoleOwnerNotFound: "This account is not in the tenant. Check the email, or enter the Entra Object ID.",
+    consoleOwnerAmbiguous: "More than one account uses this email. Enter the Entra Object ID.",
+    consoleOwnerUnknown: "Your account cannot look up this user. The deployment checks it again.",
     invalidConsoleOwnerId: "Enter a valid Entra user Object ID (UUID) or email address (e.g. admin@contoso.com).",
     consoleOwnerHandoffTitle: "Grant initial Console Owner role",
     consoleOwnerHandoffBadge: "1-time role assignment",
@@ -727,8 +908,14 @@
     consoleEntraAppIdLabel: "사전 등록된 Entra App ID (선택 · 권한 분리 고객사용)",
     consoleEntraAppIdHelp: "비워 두면 Entra Easy Auth 앱을 자동으로 생성/재사용합니다. 고객사 Entra 관리자가 미리 앱을 등록하고 소유자로 지정해 준 경우 Application (client) ID를 입력하면 Entra 핸드오프 없이 진행됩니다.",
     invalidConsoleEntraAppId: "유효한 UUID 형식의 Entra Application (client) ID를 입력하세요.",
-    consoleOwnerIdLabel: "초기 Console 관리자(Owner) Object ID 또는 이메일 (선택 · VM Managed Identity 권장)",
-    consoleOwnerIdHelp: "사람 계정으로 로그인한 경우 비워 두면 자동으로 Owner 권한이 부여됩니다. VM Managed Identity로 배포할 때 관리자 계정의 Entra Object ID(UUID) 또는 이메일을 입력하면 배포 직후 Access Required 화면 없이 바로 로그인됩니다.",
+    consoleOwnerIdLabel: "초기 Console 관리자(Owner)",
+    consoleOwnerIdHelp: "로그인한 계정이 자동으로 지정됩니다. 다른 사람을 지정하려면 이메일 또는 Entra Object ID로 바꾸세요. 비워 두면 로그인한 계정이 관리자가 됩니다.",
+    consoleOwnerIdHelpMi: "VM 관리 ID로 로그인되어 있습니다. 관리자로 지정할 사람의 이메일 또는 Entra Object ID를 입력하세요. 비워 두면 배포 후 직접 권한을 부여해야 합니다.",
+    consoleOwnerChecking: "계정을 확인하는 중입니다...",
+    consoleOwnerFound: "확인됨: {name}",
+    consoleOwnerNotFound: "이 테넌트에서 계정을 찾을 수 없습니다. 이메일을 확인하거나 Entra Object ID를 입력하세요.",
+    consoleOwnerAmbiguous: "이 이메일을 쓰는 계정이 둘 이상입니다. Entra Object ID를 입력하세요.",
+    consoleOwnerUnknown: "현재 계정으로는 이 사용자를 조회할 수 없습니다. 배포할 때 다시 확인합니다.",
     invalidConsoleOwnerId: "유효한 Entra 사용자 Object ID(UUID) 또는 이메일(예: admin@contoso.com)을 입력하세요.",
     consoleOwnerHandoffTitle: "초기 Console 관리자(Owner) 역할 부여 안내",
     consoleOwnerHandoffBadge: "1회 권한 부여 필요",
@@ -1934,6 +2121,58 @@
       egress_next_hop_ip: mode === "udr" ? ($("egress-next-hop-ip")?.value || "").trim() : "",
     };
   }
+  // The field shows the signed-in person until the operator edits it. That default is not sent,
+  // because the deploy script already makes the signed-in user the Owner.
+  let consoleOwnerEdited = false;
+  let consoleOwnerCheck = { value: "", state: "", name: "" };
+  function signedInOwner() {
+    const account = status?.accounts?.[0];
+    if (!account || isManagedIdentityAccount(account)) return "";
+    const user = String(account.user || "").trim();
+    return isValidConsoleOwnerId(user) ? user : "";
+  }
+  function consoleOwnerValue() {
+    const value = ($("console-owner-id")?.value || "").trim();
+    return sameText(value, signedInOwner()) ? "" : value;
+  }
+  function syncConsoleOwner() {
+    const input = $("console-owner-id");
+    if (!input) return;
+    if (!consoleOwnerEdited && document.activeElement !== input) {
+      const next = status?.guided_profile?.console_owner_id || signedInOwner();
+      if (input.value !== next) input.value = next;
+    }
+    const help = $("console-owner-id-help");
+    help.dataset.i18n = isManagedIdentityAccount(status?.accounts?.[0]) ? "consoleOwnerIdHelpMi" : "consoleOwnerIdHelp";
+    setText("console-owner-id-help", text(help.dataset.i18n));
+    const value = consoleOwnerValue();
+    const state = value && sameText(value, consoleOwnerCheck.value) ? consoleOwnerCheck.state : "";
+    const statusKey = { checking: "consoleOwnerChecking", found: "consoleOwnerFound", unknown: "consoleOwnerUnknown" }[state];
+    setText("console-owner-id-status", statusKey ? text(statusKey).replace("{name}", consoleOwnerCheck.name || value) : "");
+    const errorKey = { not_found: "consoleOwnerNotFound", ambiguous: "consoleOwnerAmbiguous" }[state] ||
+      (isValidConsoleOwnerId(value) || document.activeElement === input ? "" : "invalidConsoleOwnerId");
+    $("console-owner-id-error").hidden = !errorKey;
+    setText("console-owner-id-error", errorKey ? text(errorKey) : "");
+    input.setAttribute("aria-invalid", String(Boolean(errorKey)));
+  }
+  // Resolves to false when the directory says that the entered person cannot be the Owner.
+  async function checkConsoleOwner() {
+    const value = consoleOwnerValue();
+    if (!value || !isValidConsoleOwnerId(value)) { syncConsoleOwner(); return !value; }
+    if (!sameText(value, consoleOwnerCheck.value) || ["", "unknown"].includes(consoleOwnerCheck.state)) {
+      const current = { value, state: "checking", name: "" };
+      consoleOwnerCheck = current;
+      current.done = request("console-owner", { console_owner_id: value }, 45000).catch(() => null).then(found => {
+        current.state = ["found", "not_found", "ambiguous"].includes(found?.state) ? found.state : "unknown";
+        current.name = typeof found?.display_name === "string" ? found.display_name : "";
+        if (consoleOwnerCheck === current) syncConsoleOwner();
+      });
+      syncConsoleOwner();
+    }
+    // A click on the plan button also ends the edit, so both wait for the same request.
+    await consoleOwnerCheck.done;
+    return sameText(value, consoleOwnerValue()) && !["not_found", "ambiguous"].includes(consoleOwnerCheck.state);
+  }
   // Hub VNets and next hops that the server found in Azure. The pickers write to the same text
   // inputs that manual entry uses, so validation, checks and the plan see no difference.
   const HUB_MANUAL = "manual";
@@ -2631,41 +2870,6 @@
     }, 180);
   }
   const whitelistFilterState = Object.create(null);
-  function wlFormatDirection(dir, isKo) {
-    if (dir === "inbound") return isKo ? "Inbound" : "Inbound";
-    if (dir === "internal") return isKo ? "PE/내부" : "Internal";
-    return isKo ? "Outbound" : "Outbound";
-  }
-  function wlFormatLifecycle(life, isKo) {
-    if (life === "deploy-only") return isKo ? "배포 시점만" : "Deploy only";
-    if (life === "optional") return isKo ? "선택" : "Optional";
-    return isKo ? "상시 필수" : "Always-on";
-  }
-  function wlFormatResolution(res, isKo) {
-    if (res === "observed") return isKo ? "실측 확정" : "Observed";
-    if (res === "dynamic-at-deploy") return isKo ? "배포 시 확정" : "At deploy";
-    return isKo ? "사전 확정" : "Pre-known";
-  }
-  function buildWhitelistRowsForExport(wl, isKo) {
-    const rules = Array.isArray(wl?.rules) ? wl.rules : [];
-    const headers = isKo
-      ? ["방향", "출발지", "목적지 리소스", "용도", "도메인(FQDN)", "IP / CIDR", "Azure Service Tag", "프로토콜 / 포트", "허용 시점", "확정 상태", "비고"]
-      : ["Direction", "Source", "Target Resource", "Purpose", "Domain (FQDN)", "IP / CIDR", "Azure Service Tag", "Protocol / Ports", "Lifecycle", "Resolution", "Notes"];
-    const rows = rules.map(r => [
-      wlFormatDirection(r.direction, isKo),
-      isKo ? (r.source_ko || r.source || "") : (r.source || ""),
-      r.target_resource || "",
-      isKo ? (r.purpose_ko || r.purpose || "") : (r.purpose || ""),
-      Array.isArray(r.fqdns) ? r.fqdns.join(", ") : "",
-      r.ip_or_cidr || "",
-      r.service_tag || "",
-      r.protocol_ports || "",
-      wlFormatLifecycle(r.lifecycle, isKo),
-      wlFormatResolution(r.resolution, isKo),
-      isKo ? (r.notes_ko || r.notes || "") : (r.notes || ""),
-    ]);
-    return { headers, rows };
-  }
   function buildWhitelistHandoffText(wl, isKo) {
     const isFinal = wl.stage === "post-deploy";
     const stageTag = isFinal
@@ -2702,12 +2906,12 @@
         lines.push(`    Subnet/IP: ${pe.subnet_name} / ${ips} | Public Access: ${pe.public_access_disabled ? "Disabled" : "Enabled"}`);
       }
     }
-    const { headers, rows } = buildWhitelistRowsForExport(wl, isKo);
+    const { headers, rows } = whitelistExportSheets(wl, isKo)[0];
     lines.push("", isKo ? "## 2. 방화벽 화이트리스트 규칙 (Inbound / PE·내부 / Outbound)" : "## 2. Firewall Whitelist Rules");
-    lines.push(`| ${headers.slice(0, 10).join(" | ")} |`);
-    lines.push(`| ${headers.slice(0, 10).map(() => "---").join(" | ")} |`);
+    lines.push(`| ${headers.slice(0, 9).join(" | ")} |`);
+    lines.push(`| ${headers.slice(0, 9).map(() => "---").join(" | ")} |`);
     for (const row of rows) {
-      lines.push(`| ${row.slice(0, 10).map(v => String(v).replace(/\|/g, "/")).join(" | ")} |`);
+      lines.push(`| ${row.slice(0, 9).map(v => String(v).replace(/\|/g, "/")).join(" | ")} |`);
     }
     if (notes.length > 0) {
       lines.push("", isKo ? "## 3. DNS · 네트워크 참고사항" : "## 3. DNS & Network Notes");
@@ -2732,6 +2936,87 @@
       try { document.execCommand("copy"); flashButtonLabel(btn, copiedText, originalText); } catch { /* ignore */ }
       ta.remove();
     }
+  }
+  function downloadFile(name, content, type) {
+    const url = URL.createObjectURL(new Blob([content], { type }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+  function appendNetworkDiagram(panel, wl, isKo) {
+    const egress = wl.egress || {};
+    const hub = hubSearch.vnets.find(v => sameText(v.id, egress.hub_vnet_id));
+    const hop = hub?.next_hops.find(h => h.ip === egress.next_hop_ip) || null;
+    const svg = globalThis.__fdaiNetworkDiagram?.networkDiagramSvg(wl, { isKo, plain: value => wlPlain(value, isKo), nextHop: hop });
+    if (!svg) return;
+    const parse = () => document.importNode(new DOMParser().parseFromString(svg, "image/svg+xml").documentElement, true);
+    const section = document.createElement("section");
+    const head = document.createElement("div");
+    head.className = "wl-subhead";
+    const title = document.createElement("span");
+    title.className = "wl-subhead-title";
+    title.textContent = isKo ? "아키텍처 다이어그램" : "Architecture diagram";
+    const actions = document.createElement("div");
+    actions.className = "wl-actions";
+    const button = (action, label, onClick) => {
+      const el = document.createElement("button");
+      el.type = "button";
+      el.className = "quiet";
+      el.dataset.wlAction = action;
+      el.textContent = label;
+      el.addEventListener("click", onClick);
+      actions.appendChild(el);
+    };
+    const closeLabel = isKo ? "닫기" : "Close";
+    button("enlarge-diagram", isKo ? "크게 보기" : "Enlarge", () => {
+      const dialog = document.createElement("dialog");
+      dialog.className = "wl-diagram-dialog";
+      dialog.setAttribute("aria-label", title.textContent);
+      const close = document.createElement("button");
+      close.type = "button";
+      close.className = "quiet";
+      close.textContent = closeLabel;
+      close.addEventListener("click", () => dialog.close());
+      const scroll = document.createElement("div");
+      scroll.className = "wl-diagram-scroll";
+      scroll.tabIndex = 0;
+      scroll.appendChild(parse());
+      dialog.append(close, scroll);
+      // Escape closes this picture only, not the wizard window behind it.
+      dialog.addEventListener("keydown", event => {
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        event.stopPropagation();
+        dialog.close();
+      });
+      for (const name of ["cancel", "close"]) dialog.addEventListener(name, event => event.stopPropagation());
+      dialog.addEventListener("close", () => dialog.remove());
+      (panel.closest(".setup-wizard-root") || document.body).appendChild(dialog);
+      dialog.showModal();
+    });
+    button("save-diagram", isKo ? "이미지 저장 (PNG)" : "Save image (PNG)", () => {
+      const image = new Image();
+      image.onload = () => {
+        const canvas = document.createElement("canvas");
+        canvas.width = image.width * 2;
+        canvas.height = image.height * 2;
+        canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
+        const rg = String(wl.resource_group || "fdai").replace(/[^a-zA-Z0-9_-]/g, "-");
+        canvas.toBlob(blob => { if (blob) downloadFile(`fdai-architecture-${rg}.png`, blob, "image/png"); });
+      };
+      image.src = `data:image/svg+xml,${encodeURIComponent(svg)}`;
+    });
+    head.append(title, actions);
+    const scroll = document.createElement("div");
+    scroll.className = "wl-diagram-scroll wl-diagram";
+    scroll.tabIndex = 0;
+    scroll.appendChild(parse());
+    section.append(head, scroll);
+    panel.appendChild(section);
   }
   function renderNetworkWhitelistCard(hostId, wl, summaryPillsId) {
     const host = $(hostId);
@@ -2774,7 +3059,7 @@
     const panel = document.createElement("div");
     panel.className = "wl-panel";
 
-    // 1. Header + 3 one-click export buttons
+    // 1. Header and export buttons
     const header = document.createElement("div");
     header.className = "wl-header";
     const hMain = document.createElement("div");
@@ -2820,9 +3105,15 @@
     btnCopyTsv.dataset.wlAction = "copy-tsv";
     btnCopyTsv.textContent = copyTsvLabel;
     btnCopyTsv.addEventListener("click", () => {
-      const { headers, rows } = buildWhitelistRowsForExport(wl, isKo);
-      const tsv = [headers.map(wlTsvEscape).join("\t"), ...rows.map(r => r.map(wlTsvEscape).join("\t"))].join("\n");
-      copyTextToClipboard(tsv, btnCopyTsv, copiedTxt, copyTsvLabel);
+      const sheet = whitelistExportSheets(wl, isKo)[0];
+      const tsv = [sheet.headers, ...sheet.rows].map(r => r.map(wlTsvEscape).join("\t")).join("\n");
+      const plain = () => copyTextToClipboard(tsv, btnCopyTsv, copiedTxt, copyTsvLabel);
+      // Excel keeps the column widths and header style of an HTML table. Plain text is the fallback.
+      if (typeof ClipboardItem !== "function" || !navigator.clipboard?.write) return plain();
+      navigator.clipboard.write([new ClipboardItem({
+        "text/html": new Blob([sheetHtml(sheet)], { type: "text/html" }),
+        "text/plain": new Blob([tsv], { type: "text/plain" }),
+      })]).then(() => flashButtonLabel(btnCopyTsv, copiedTxt, copyTsvLabel), plain);
     });
 
     const btnCsv = document.createElement("button");
@@ -2830,21 +3121,23 @@
     btnCsv.className = "quiet";
     btnCsv.dataset.wlAction = "download-csv";
     btnCsv.textContent = dlCsvLabel;
+    const rgSlug = String(wl.resource_group || "fdai").replace(/[^a-zA-Z0-9_-]/g, "-");
+    const fileName = `fdai-network-whitelist-${rgSlug}-${isFinal ? "final" : "pre"}`;
     btnCsv.addEventListener("click", () => {
-      const { headers, rows } = buildWhitelistRowsForExport(wl, isKo);
-      const csv = "\uFEFF" + [headers.map(wlCsvEscape).join(","), ...rows.map(r => r.map(wlCsvEscape).join(","))].join("\r\n");
-      const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      const rgSlug = String(wl.resource_group || "fdai").replace(/[^a-zA-Z0-9_-]/g, "-");
-      a.href = url;
-      a.download = `fdai-network-whitelist-${rgSlug}-${isFinal ? "final" : "pre"}.csv`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
+      const sheet = whitelistExportSheets(wl, isKo)[0];
+      const csv = "\uFEFF" + [sheet.headers, ...sheet.rows].map(r => r.map(wlCsvEscape).join(",")).join("\r\n");
+      downloadFile(`${fileName}.csv`, csv, "text/csv;charset=utf-8");
     });
-    actions.append(btnCopyNet, btnCopyTsv, btnCsv);
+    const btnXlsx = document.createElement("button");
+    btnXlsx.type = "button";
+    btnXlsx.className = "quiet";
+    btnXlsx.dataset.wlAction = "download-xlsx";
+    btnXlsx.textContent = isKo ? "엑셀 다운로드" : "Download Excel";
+    btnXlsx.addEventListener("click", () => {
+      downloadFile(`${fileName}.xlsx`, buildXlsx(whitelistExportSheets(wl, isKo)),
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    });
+    actions.append(btnCopyNet, btnXlsx, btnCopyTsv, btnCsv);
     header.append(hMain, actions);
     panel.appendChild(header);
 
@@ -2881,6 +3174,8 @@
       }
       panel.appendChild(sGrid);
     }
+
+    appendNetworkDiagram(panel, wl, isKo);
 
     // 3. Private Endpoints & Private DNS Table
     if (pes.length > 0) {
@@ -3933,9 +4228,7 @@
     if ($("console-entra-app-id") && status?.guided_profile?.console_entra_app_id && !$("console-entra-app-id").value) {
       $("console-entra-app-id").value = status.guided_profile.console_entra_app_id;
     }
-    if ($("console-owner-id") && status?.guided_profile?.console_owner_id && !$("console-owner-id").value) {
-      $("console-owner-id").value = status.guided_profile.console_owner_id;
-    }
+    syncConsoleOwner();
     const tagsInput = $("resource-tags");
     if (tagsInput && !tagsManuallyEdited && document.activeElement !== tagsInput) {
       const hasSrvField = typeof status?.guided_profile?.resource_tags_text === "string";
@@ -6346,6 +6639,10 @@
       controls();
     }, listenerOpts);
   }
+  if ($("console-owner-id")) {
+    $("console-owner-id").addEventListener("input", () => { consoleOwnerEdited = true; syncConsoleOwner(); }, listenerOpts);
+    $("console-owner-id").addEventListener("change", () => { checkConsoleOwner(); }, listenerOpts);
+  }
   if ($("egress-mode")) $("egress-mode").addEventListener("change", () => { preselectHub(); egressEdited(); }, listenerOpts);
   for (const [id, part] of [["hub-vnet-id", "vnet"], ["egress-next-hop-ip", "hop"]]) {
     if ($(id)) $(id).addEventListener("input", () => { hubManual[part] = true; egressEdited(); }, listenerOpts);
@@ -6623,7 +6920,7 @@
     }, listenerOpts);
   }
 
-  function submitTargetPlan() {
+  async function submitTargetPlan() {
     const abortSubmit = () => { pendingLiveIntent = false; };
     const installTarget = getSelectedInstallTarget();
     const isHubTarget = installTarget === "lifecycle-hub";
@@ -6774,18 +7071,13 @@
       return;
     }
     if (consoleEntraErr) consoleEntraErr.hidden = true;
-    const consoleOwnerId = ($("console-owner-id")?.value || "").trim();
-    const consoleOwnerErr = $("console-owner-id-error");
-    if (!isValidConsoleOwnerId(consoleOwnerId)) {
-      if (consoleOwnerErr) {
-        consoleOwnerErr.textContent = text("invalidConsoleOwnerId");
-        consoleOwnerErr.hidden = false;
-      }
-      $("console-owner-id")?.focus();
+    const consoleOwnerId = consoleOwnerValue();
+    if (consoleOwnerId && !(await checkConsoleOwner())) {
+      $("console-owner-id").focus();
+      syncConsoleOwner();
       abortSubmit();
       return;
     }
-    if (consoleOwnerErr) consoleOwnerErr.hidden = true;
     const relChoice = getSelectedReleaseInfo();
     const payload = {
       runtime_platform: runtimePlatform,
@@ -6940,6 +7232,7 @@
     regionManuallyEdited = false;
     networkModeTouched = false;
     hubManual.vnet = hubManual.hop = false;
+    consoleOwnerEdited = false;
     tagsManuallyEdited = false;
     rgManuallyEdited = false;
     rgResetToAuto = false;
@@ -7216,7 +7509,8 @@
       return;
     }
     if (consoleEntraErr) consoleEntraErr.hidden = true;
-    const consoleOwnerId = $("console-owner-id")?.value?.trim() || "";
+    // Resuming keeps the saved Owner unless this sends another one.
+    const consoleOwnerId = consoleOwnerValue() || (status?.guided_profile?.console_owner_id ? signedInOwner() : "");
     const consoleOwnerErr = $("console-owner-id-error");
     if (!isValidConsoleOwnerId(consoleOwnerId)) {
       if (consoleOwnerErr) {
@@ -7420,7 +7714,7 @@
   };
   }
   mountSetupWizard.helpers = Object.freeze({
-    wlCsvEscape, wlTsvEscape, renderLogStream, bootstrapErrorMessage, failureCategoryHint,
+    wlCsvEscape, wlTsvEscape, whitelistExportSheets, sheetHtml, buildXlsx, renderLogStream, bootstrapErrorMessage, failureCategoryHint,
     describeStopSummary, describeExecutionNotes, orphanDeploymentState, bindExecutionView,
     egressInputError, onlyHubCandidate, networkTestView, formatDurationSeconds, formatIsoHms, formatElapsedBetween,
   });

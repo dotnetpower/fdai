@@ -202,6 +202,31 @@ fn manifest(target: &str, runtime: &str, net_mode: &str, egress: &EgressProfile)
     )
 }
 
+/// The architecture diagram reads the outbound path, the ingress, and the names from the manifest.
+#[test]
+fn manifest_describes_the_path_for_the_architecture_diagram() {
+    let hub_id = "/subscriptions/00000000-0000-0000-0000-000000000009/resourceGroups/rg-hub/providers/Microsoft.Network/virtualNetworks/vnet-hub";
+    let udr = EgressProfile::parse(Some("udr"), Some(hub_id), Some("10.0.0.4")).unwrap();
+    let nat = EgressProfile::parse(Some("nat"), None, None).unwrap();
+    let none = EgressProfile::default();
+    for (net_mode, egress, mode, ingress) in [
+        ("private-backends", &udr, "udr", "internal"),
+        ("private-backends", &nat, "nat", "internal"),
+        ("private-backends", &none, "existing", "public"),
+        ("public", &none, "default", "public"),
+    ] {
+        for target in ["console", "lifecycle-hub"] {
+            let m = manifest(target, "container-apps", net_mode, egress);
+            assert_eq!(m["egress"]["mode"], mode, "{target} {net_mode}");
+            assert_eq!(m["console_ingress"], ingress, "{target} {net_mode} {mode}");
+            assert_eq!(m["egress"]["next_hop_ip"].as_str(), (mode == "udr").then_some("10.0.0.4"));
+        }
+    }
+    let m = manifest("console", "container-apps", "private-backends", &udr);
+    assert_eq!(m["egress"]["hub_vnet_id"], hub_id);
+    assert!(m["resource_names"]["ca_console"].as_str().is_some_and(|n| !n.is_empty()));
+}
+
 /// The firewall request and the live probe must name the same hosts.
 #[test]
 fn every_script_channel_is_in_the_whitelist_manifest() {

@@ -133,6 +133,7 @@ export function loadSetupWizardAssets(): Promise<string> {
       import("../../../assets/fdai_lifecycle_hub/setup_ui/index.html?raw"),
       import("../../../assets/fdai_lifecycle_hub/setup_ui/setup.css"),
       import("../../../assets/fdai_lifecycle_hub/setup_ui/setup.js"),
+      import("../../../assets/fdai_lifecycle_hub/setup_ui/network-diagram.js"),
     ]).then(([html]) => html.default).catch((error: unknown) => {
       setupAssetsPromise = null;
       throw error;

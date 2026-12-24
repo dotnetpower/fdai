@@ -109,6 +109,14 @@ pub struct NetworkWhitelistInput<'a> {
     pub actuals: Option<&'a NetworkActuals>,
 }
 
+/// Planned names by resource key, for the architecture diagram.
+fn resource_names(input: &NetworkWhitelistInput<'_>) -> Value {
+    let mut names: serde_json::Map<String, Value> =
+        input.planned_resources.iter().map(|r| (r.key.clone(), json!(r.name))).collect();
+    names.insert(String::from("hub_app"), json!(input.hub_app_name));
+    Value::Object(names)
+}
+
 #[derive(Clone, Debug, Default)]
 struct DerivedSubnets {
     vnet_cidr_display: String,
@@ -593,6 +601,9 @@ pub fn build_network_whitelist_manifest_for_cloud(
             "network_access_mode": input.network_access_mode,
             "private_dns_mode": if is_private { input.private_dns_mode } else { "none" },
             "private_dns_rg": if is_private { Some(dns_rg) } else { None::<&str> },
+            "resource_names": resource_names(input),
+            "console_ingress": if is_internal { "internal" } else { "public" },
+            "egress": crate::hub_bootstrap_egress::egress_summary(input.egress, input.network_access_mode),
             "subnet_plan": hub_subnet_plan,
             "private_endpoints": private_endpoints,
             "rules": rules,
@@ -1586,6 +1597,9 @@ pub fn build_network_whitelist_manifest_for_cloud(
         "private_dns_mode": input.private_dns_mode,
         "private_dns_rg": if is_private || has_pe_file { Some(dns_rg) } else { None },
         "console_allowed_cidrs": input.console_allowed_cidrs,
+        "resource_names": resource_names(input),
+        "console_ingress": if is_internal { "internal" } else { "public" },
+        "egress": crate::hub_bootstrap_egress::egress_summary(input.egress, input.network_access_mode),
         "subnet_plan": {
             "vnet_enabled": vnet_enabled,
             "vnet_name": if vnet_enabled { Some(vnet_name) } else { None },
