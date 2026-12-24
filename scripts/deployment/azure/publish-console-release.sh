@@ -302,6 +302,19 @@ if [[ "$SKIP_BUILD" -eq 0 ]]; then
       --label "org.opencontainers.image.version=${VERSION}"
     )
     trivy_db_args=()
+    # Fail closed on any fixable MEDIUM/HIGH/CRITICAL vulnerability or secret while ignoring
+    # upstream OS will_not_fix/fix_deferred entries (for example Debian bookworm-slim).
+    scan_image() {
+      echo "[publish-console-release] Running Trivy vulnerability scan on $1..."
+      trivy image --exit-code 1 --severity MEDIUM,HIGH,CRITICAL \
+        --ignore-unfixed \
+        --skip-version-check \
+        "${trivy_db_args[@]}" \
+        --ignorefile "$ROOT/.trivyignore.yaml" \
+        "$1" || return 1
+      # The first scan refreshed the vulnerability DB; later images in this run reuse it.
+      trivy_db_args=(--skip-db-update --skip-java-db-update)
+    }
     cache_exported=0
     for pair in "console:fdai-console-v1" "operator:fdai-operator-service" "core:fdai-core-control-plane"; do
       target="${pair%%:*}"
@@ -342,17 +355,7 @@ if [[ "$SKIP_BUILD" -eq 0 ]]; then
           "$ROOT"
       fi
       if [[ "$TRIVY_SCAN" -eq 1 ]]; then
-        echo "[publish-console-release] Running Trivy vulnerability scan on ${full_tag}..."
-        # Fail closed on any fixable MEDIUM/HIGH/CRITICAL vulnerability or secret while ignoring
-        # upstream OS will_not_fix/fix_deferred entries in Debian bookworm-slim (console-runtime-base).
-        trivy image --exit-code 1 --severity MEDIUM,HIGH,CRITICAL \
-          --ignore-unfixed \
-          --skip-version-check \
-          "${trivy_db_args[@]}" \
-          --ignorefile "$ROOT/.trivyignore.yaml" \
-          "$full_tag"
-        # The first scan refreshed the vulnerability DB; later images in this run reuse it.
-        trivy_db_args=(--skip-db-update --skip-java-db-update)
+        scan_image "$full_tag"
       fi
       docker push "$full_tag"
     done
@@ -369,11 +372,18 @@ if [[ "$SKIP_BUILD" -eq 0 ]]; then
     mig_content_hash="$(cat "$mig_work/migrations.sql" "$mig_work/run-migrations.sh" | sha256sum | cut -c1-12)"
     mig_cache_tag="mig-${mig_content_hash}"
     mig_tag="${ACR_LOGIN}/fdai-pg-migrator:${IMAGE_TAG}"
+    mig_cache_full_tag="${ACR_LOGIN}/fdai-pg-migrator:${mig_cache_tag}"
     mig_reused=0
+    mig_build_args=()
     if az acr repository show-tags -n "$ACR_NAME" --repository fdai-pg-migrator --query "contains(@, '${mig_cache_tag}')" -o tsv 2>/dev/null | grep -qx 'true'; then
+      # A cached image can predate a newly fixable vulnerability: rescan it before reuse and
+      # rebuild without layer cache when it no longer passes.
       # Retag registry-side with the push credentials already in use. `az acr import`
       # needs the importImage RBAC action, which the CI publisher identity lacks.
-      if docker buildx imagetools create -t "$mig_tag" "${ACR_LOGIN}/fdai-pg-migrator:${mig_cache_tag}"; then
+      if [[ "$TRIVY_SCAN" -eq 1 ]] && ! scan_image "$mig_cache_full_tag"; then
+        echo "[publish-console-release] WARN: cached fdai-pg-migrator:${mig_cache_tag} failed its Trivy scan; rebuilding." >&2
+        mig_build_args=(--no-cache)
+      elif docker buildx imagetools create -t "$mig_tag" "$mig_cache_full_tag"; then
         echo "[publish-console-release] Reused cached fdai-pg-migrator:${mig_cache_tag} -> ${IMAGE_TAG} (migrations unchanged)."
         mig_reused=1
       else
@@ -388,11 +398,13 @@ COPY migrations.sql /tmp/fdai-migrations.sql
 COPY run-migrations.sh /usr/local/bin/fdai-run-migrations.sh
 ENTRYPOINT ["/usr/local/bin/fdai-run-migrations.sh"]
 MIG_DOCKER_EOF
-      mig_cache_full_tag="${ACR_LOGIN}/fdai-pg-migrator:${mig_cache_tag}"
-      docker build -f "$mig_work/Dockerfile" \
+      docker build "${mig_build_args[@]}" -f "$mig_work/Dockerfile" \
         --label "org.opencontainers.image.revision=${SOURCE_COMMIT}" \
         --label "org.opencontainers.image.version=${VERSION}" \
         -t "$mig_tag" -t "$mig_cache_full_tag" "$mig_work"
+      if [[ "$TRIVY_SCAN" -eq 1 ]]; then
+        scan_image "$mig_tag"
+      fi
       docker push "$mig_tag"
       docker push "$mig_cache_full_tag"
     fi
@@ -429,8 +441,7 @@ MIG_DOCKER_EOF
         -t "$agent_tag" "$ROOT"
     fi
     if [[ "$TRIVY_SCAN" -eq 1 ]]; then
-      trivy image --exit-code 1 --severity MEDIUM,HIGH,CRITICAL --ignore-unfixed --skip-version-check \
-        "${trivy_db_args[@]}" --ignorefile "$ROOT/.trivyignore.yaml" "$agent_tag"
+      scan_image "$agent_tag"
     fi
     docker push "$agent_tag"
   fi
