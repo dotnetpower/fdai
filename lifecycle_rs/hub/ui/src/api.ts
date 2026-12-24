@@ -814,7 +814,7 @@ export interface AzureDirectInstallation {
   console_url?: string | null;
   current_release?: string | null;
   channel: string;
-  workloads: readonly AzureWorkloadSnapshot[];
+  workloads?: readonly AzureWorkloadSnapshot[];
   lifecycle_agent_detected: boolean;
   source: string;
   last_seen_at: string;

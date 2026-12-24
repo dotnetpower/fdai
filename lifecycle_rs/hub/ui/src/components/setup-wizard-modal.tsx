@@ -232,7 +232,7 @@ export function SetupWizardModal({
     host.dataset.theme = theme;
     host.lang = launchOptions.lang ?? locale;
 
-    if (!dialog.open) {
+    if (dialog.isConnected && !dialog.open) {
       dialog.showModal();
     }
     dialog.focus({ preventScroll: true });

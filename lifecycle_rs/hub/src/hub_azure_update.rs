@@ -70,7 +70,7 @@ pub struct AzureDirectInstallationRecord {
     pub current_release: Option<String>,
     #[serde(default = "default_channel_release")]
     pub channel: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub workloads: Vec<AzureWorkloadSnapshot>,
     #[serde(default)]
     pub lifecycle_agent_detected: bool,
