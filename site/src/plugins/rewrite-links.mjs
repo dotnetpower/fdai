@@ -180,7 +180,17 @@ export function remarkRewriteLinks() {
       const repositoryUrl = repositorySourceUrl(targetOriginal, hash);
       if (repositoryUrl != null) node.url = repositoryUrl;
 
-      // Anything else (images, other assets) - leave alone.
+      // Anything else (other assets) - leave alone.
+    });
+
+    // Astro resolves a relative image against the mounted page, but the file
+    // sits beside the canonical document. Point at the canonical file instead.
+    visit(tree, "image", (node) => {
+      const url = node.url;
+      if (!url || /^([a-z]+:|\/|#)/i.test(url)) return;
+      const target = path.resolve(REPO_ROOT, currentOriginalDir, decodeURI(url));
+      if (!target.startsWith(`${REPO_ROOT}${path.sep}`) || !fs.existsSync(target)) return;
+      node.url = path.relative(path.dirname(absPath), target).split(path.sep).join("/");
     });
   };
 }

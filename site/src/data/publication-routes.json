@@ -358,6 +358,17 @@
     "diagram_ids": []
   },
   {
+    "route": "/guides/check-monitored-items/",
+    "locale": "en",
+    "source_path": "docs/user-guide/guides/check-monitored-items.md",
+    "source_kind": "user-guide",
+    "navigation_section": "Operate",
+    "audience": "operator",
+    "publication_state": "navigated",
+    "derived_sources": [],
+    "diagram_ids": []
+  },
+  {
     "route": "/guides/investigate-azure-resources/",
     "locale": "en",
     "source_path": "docs/user-guide/guides/investigate-azure-resources.md",
@@ -383,6 +394,17 @@
     "route": "/guides/read-audit-log/",
     "locale": "en",
     "source_path": "docs/user-guide/guides/read-audit-log.md",
+    "source_kind": "user-guide",
+    "navigation_section": "Operate",
+    "audience": "operator",
+    "publication_state": "navigated",
+    "derived_sources": [],
+    "diagram_ids": []
+  },
+  {
+    "route": "/guides/set-monitoring-scope/",
+    "locale": "en",
+    "source_path": "docs/user-guide/guides/set-monitoring-scope.md",
     "source_kind": "user-guide",
     "navigation_section": "Operate",
     "audience": "operator",
@@ -771,6 +793,17 @@
     "diagram_ids": []
   },
   {
+    "route": "/ko/guides/check-monitored-items/",
+    "locale": "ko",
+    "source_path": "docs/user-guide/guides/check-monitored-items-ko.md",
+    "source_kind": "user-guide",
+    "navigation_section": "Operate",
+    "audience": "operator",
+    "publication_state": "navigated",
+    "derived_sources": [],
+    "diagram_ids": []
+  },
+  {
     "route": "/ko/guides/investigate-azure-resources/",
     "locale": "ko",
     "source_path": "docs/user-guide/guides/investigate-azure-resources-ko.md",
@@ -796,6 +829,17 @@
     "route": "/ko/guides/read-audit-log/",
     "locale": "ko",
     "source_path": "docs/user-guide/guides/read-audit-log-ko.md",
+    "source_kind": "user-guide",
+    "navigation_section": "Operate",
+    "audience": "operator",
+    "publication_state": "navigated",
+    "derived_sources": [],
+    "diagram_ids": []
+  },
+  {
+    "route": "/ko/guides/set-monitoring-scope/",
+    "locale": "ko",
+    "source_path": "docs/user-guide/guides/set-monitoring-scope-ko.md",
     "source_kind": "user-guide",
     "navigation_section": "Operate",
     "audience": "operator",

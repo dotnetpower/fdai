@@ -474,6 +474,16 @@ export default defineConfig({
               link: "/guides/override-a-rule/",
             },
             {
+              label: "Set the monitoring scope",
+              translations: { ko: "관제 범위 설정하기" },
+              link: "/guides/set-monitoring-scope/",
+            },
+            {
+              label: "Check what FDAI monitors",
+              translations: { ko: "관제 항목 확인하기" },
+              link: "/guides/check-monitored-items/",
+            },
+            {
               label: "Work in the operator console",
               translations: { ko: "운영자 콘솔 사용하기" },
               link: "/guides/use-console-operations/",

@@ -1,0 +1,1 @@
+../../../../../../docs/user-guide/guides/set-monitoring-scope-ko.md
