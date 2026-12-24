@@ -2,7 +2,7 @@
 title: Azure에 FDAI 관리 콘솔 배포
 description: Pure-Rust FDAI 관리 콘솔의 5가지 Azure 호스팅 구성을 비교하고, Entra ID 및 Azure PostgreSQL 연동 배포 방법과 구독 환경 제약 대응법을 안내합니다.
 translation_of: azure-console-deployment.md
-translation_source_sha: 88a6c3c5ff97b0bcc105c912a9071fb83b0b914c
+translation_source_sha: 2c7d5c4635b939317bf5d9bfafce2b1f123f64e6
 translation_revised: 2026-12-24
 ---
 
@@ -288,7 +288,16 @@ FDAI는 기본 차단 보안 모델을 유지하면서 브라우저 로그인을
 대상 구독에 채팅 모델이 배포된 Azure OpenAI 계정이 있으면 `deploy-console-azure.sh`가 이 작업을
 자동으로 수행합니다. 없으면 설치는 그대로 완료되고, 스크립트가 마지막 `READY` 줄 옆에 원인을 담은
 `WARNING`을 출력합니다. Azure OpenAI를 연결하기 전까지 채팅은 고정된 상태 문구만 반환합니다.
-원인을 해결한 뒤 `--force-reconcile`을 붙여 다시 실행하세요.
+원인을 해결한 뒤 스크립트를 다시 실행하세요.
+
+다른 구독의 계정을 쓰려면 스크립트를 실행하기 전에 `AZURE_OPENAI_ENDPOINT`를 설정하세요(필요하면
+`AZURE_OPENAI_DEPLOYMENT_NAME`도 설정합니다). 스크립트는 읽을 수 있는 모든 구독에서 해당 계정을
+찾아 세 신원의 역할을 확인하고, 없으면 부여합니다. 역할이 없는데 부여할 권한도 없으면 설치를
+중단하고 Azure RBAC 관리자가 실행할 명령을 출력합니다.
+
+기존 설치에서 스크립트를 다시 실행하면 `AZURE_OPENAI_ENDPOINT`를 따로 설정하지 않는 한 설치된 앱의
+Azure OpenAI 설정을 그대로 유지합니다. 설정이 바뀌었으면 이미지가 이미 최신이어도 앱을 업데이트합니다.
+설치된 설정을 읽을 수 없으면 덮어쓰지 않고 중단합니다.
 
 ### 카탈로그 자동 적재와 단일 기록자 인벤토리 관측
 
@@ -357,11 +366,17 @@ fdai-hub update-console --resource-group <resource-group> --yes
 주요 안전 동작:
 
 - 리소스 그룹에서 기존 ACA Container Apps 또는 AKS Deployment, 대상 ACR, 현재 이미지를 자동
-  역조회하므로 VNet, Entra ID 앱, 시크릿 정의를 건드리지 않습니다.
+  역조회하며, 계획에 표시된 복구 항목을 제외하고는 VNet, Entra ID 앱, 시크릿 정의를 건드리지
+  않습니다.
 - Core가 모든 구독을 관측하도록 부족한 읽기 전용 신원과 역할 할당을 만듭니다([모든 구독
   관측](#모든-구독-관측) 참고). `--dry-run`에서는 `Observer Access` 항목으로 표시됩니다.
   `--observe-scope rg` 또는 `--observe-scope subscription`을 직접 지정해 배포한 설치는 범위를
   넓히지 않습니다. 이 단계를 건너뛰려면 `--skip-observer-access`를 사용하세요.
+- Azure OpenAI가 설정된 앱이 해당 계정에 키 없이 접근할 수 있는 역할을 가졌는지 확인합니다. 빠진
+  `Cognitive Services OpenAI User` 역할은 계획에 표시되고, 승인하면 부여됩니다. 이미지가 이미
+  최신이어도 마찬가지입니다. 역할을 부여할 권한이 없으면 업데이트를 계속하고 Azure RBAC 관리자가
+  실행할 명령을 출력합니다. 이 확인을 건너뛰려면 `--skip-openai-access`를 사용하세요. Azure OpenAI
+  설정이 없는 앱은 임의로 연결하지 않고 경고만 표시합니다.
 - `https://hub.msfdai.com`에서 만료되지 않고 회수되지 않은(`recalled_at == null`) 최신 SemVer
   릴리스를 자동 선택합니다(기본 `--channel RELEASE`, 특정 버전 지정은 `--version <semver>`).
   향후 `--hub-public-key <path-or-b64>` 또는 `FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64`를 제공하면

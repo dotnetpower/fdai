@@ -3514,7 +3514,7 @@ print_azure_rbac_handoff() {
     echo "az role assignment create --assignee-object-id \"${UAMI_CORE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Log Analytics Reader\" --scope \"/subscriptions/${SUB_ID}\""
     echo "az role assignment create --assignee-object-id \"${UAMI_CONSOLE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Log Analytics Reader\" --scope \"/subscriptions/${SUB_ID}\""
     if [[ -n "${OAI_ID:-}" && "${OAI_EXPLICIT:-0}" -eq 0 ]]; then
-      echo "# Optional Azure OpenAI keyless binding (auto-discovered account; grant if you want built-in AI chat bound during install):"
+      echo "# Optional Azure OpenAI keyless binding (account in use or auto-discovered; grant if you want built-in AI chat):"
       echo "az role assignment create --assignee-object-id \"${UAMI_CONSOLE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Cognitive Services OpenAI User\" --scope \"${OAI_ID}\""
       if [[ -n "${UAMI_OPERATOR_PRINCIPAL:-}" ]]; then
         echo "az role assignment create --assignee-object-id \"${UAMI_OPERATOR_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Cognitive Services OpenAI User\" --scope \"${OAI_ID}\""
@@ -3627,11 +3627,152 @@ OAI_ENDPOINT="${AZURE_OPENAI_ENDPOINT:-}"
 OAI_DEPLOYMENT="${AZURE_OPENAI_DEPLOYMENT_NAME:-}"
 OAI_API_VERSION="${AZURE_OPENAI_API_VERSION:-2024-10-21}"
 OAI_EXPLICIT=0
+OAI_EXISTING=0
+OAI_EXISTING_JSON=""
+OAI_DEFERRED=0
 OAI_UNBOUND_REASON=""
-if [[ -n "$OAI_ENDPOINT" ]]; then
-  OAI_EXPLICIT=1
-fi
-if [[ -z "$OAI_ENDPOINT" || -z "$OAI_DEPLOYMENT" ]]; then
+
+# The operator identity serves chat, so it needs the same OpenAI role as console and core.
+# Warnings are kept and repeated next to the READY line, where an installer will see them.
+OAI_WARNINGS=()
+record_openai_warning() {
+  OAI_WARNINGS+=("$1")
+  echo "[deploy-console-azure] WARNING: $1" >&2
+}
+
+warn_openai_unbound() {
+  record_openai_warning "Azure OpenAI was not connected in this run: ${OAI_UNBOUND_REASON:-no endpoint or chat deployment is configured}. Unless the apps are already configured, AI chat returns only a fixed status message. To connect it, create an account with a chat model in this subscription, or set AZURE_OPENAI_ENDPOINT and AZURE_OPENAI_DEPLOYMENT_NAME, then rerun this script."
+}
+
+print_openai_warnings() {
+  local msg
+  [[ ${#OAI_WARNINGS[@]} -gt 0 ]] || return 0
+  for msg in "${OAI_WARNINGS[@]}"; do
+    echo "[deploy-console-azure] WARNING: ${msg}" >&2
+  done
+}
+
+# Picks the best chat-capable deployment name from an `account deployment list` JSON on stdin.
+pick_openai_chat_deployment() {
+  jq -r '
+    [ .[]
+      | select((.properties.provisioningState // "Succeeded") == "Succeeded")
+      | { name: .name, model: ((.properties.model.name // .name) | ascii_downcase) }
+      | select((.model | test("embedding|whisper|tts|dall-e|sora|speech|transcribe|audio|moderation")) | not)
+      | . + { score: (
+          if (.name | ascii_downcase | test("gpt-6-luna|t1-gpt-6|gpt-5\\.4|t2\\.reasoner")) then 100
+          elif (.model | test("gpt-6|gpt-5|gpt-4\\.1|gpt-4o|gpt-chat")) then 80
+          elif (.model | test("gpt-|phi-4|mai-")) then 50
+          else 20 end
+        ) }
+    ] | sort_by(-.score) | .[0].name // empty
+  ' 2>/dev/null || true
+}
+
+# Prints the container env (JSON array) of an installed app, or nothing when it is not installed.
+# Returns 1 when an installed app could not be read.
+read_installed_app_env() {
+  local component="$1" aca_name="$2" rc=0 out
+  if [[ "$RUNTIME" == "aca" ]]; then
+    out="$(az_read containerapp show -g "$RG" -n "$aca_name" --query "properties.template.containers[0].env" -o json)" || rc=$?
+  else
+    out="$(kubectl --kubeconfig "$OAI_KUBECONFIG" --request-timeout=15s -n "$K8S_NAMESPACE" get deployment "fdai-${component}" --ignore-not-found -o json 2>/dev/null \
+      | jq -c '.spec.template.spec.containers[0].env // []')" || rc=1
+  fi
+  [[ "$rc" -ne 3 ]] || return 0
+  [[ "$rc" -eq 0 ]] || return 1
+  printf '%s' "$out"
+}
+
+# Sets OAI_EXISTING_JSON to the Azure OpenAI settings of the installed apps ("" when there are none).
+# Workloads are re-rendered from scratch, so settings that are not carried over here would be lost.
+load_existing_openai_settings() {
+  local pair env_json rc=0
+  OAI_EXISTING_JSON=""
+  if [[ "$RUNTIME" == "aks" ]]; then
+    az_read aks show -g "$RG" -n "$AKS_CLUSTER" --query id -o tsv >/dev/null || rc=$?
+    [[ "$rc" -ne 3 ]] || return 0
+    [[ "$rc" -eq 0 ]] || return 1
+    OAI_KUBECONFIG="$(mktemp)"
+    TEMP_FILES+=("$OAI_KUBECONFIG")
+    az aks get-credentials -g "$RG" -n "$AKS_CLUSTER" --file "$OAI_KUBECONFIG" --overwrite-existing >/dev/null 2>&1 || return 1
+  fi
+  for pair in "operator-service=${CA_OPERATOR_NAME:-}" "console-v1=${CA_CONSOLE_NAME:-}" "core-control-plane=${CA_CORE_NAME:-}"; do
+    env_json="$(read_installed_app_env "${pair%%=*}" "${pair#*=}")" || return 1
+    [[ -n "$env_json" ]] || continue
+    OAI_EXISTING_JSON="$(jq -c '
+      (map({key: .name, value: (.value // "")}) | from_entries)
+      | {endpoint: (.AZURE_OPENAI_ENDPOINT // ""), deployment: (.AZURE_OPENAI_DEPLOYMENT_NAME // ""), api_version: (.AZURE_OPENAI_API_VERSION // "")}
+      | select(.endpoint != "" and .deployment != "")' <<<"$env_json" 2>/dev/null || true)"
+    [[ -z "$OAI_EXISTING_JSON" ]] || return 0
+  done
+}
+
+# True when the installed ACA apps already run with the resolved settings. Without this check the
+# workload stage would be skipped as healthy and newly configured settings would never reach the apps.
+aca_apps_match_openai_settings() {
+  local app
+  [[ -n "$OAI_ENDPOINT" && -n "$OAI_DEPLOYMENT" ]] || return 0
+  for app in "$@"; do
+    jq -e --arg ep "$OAI_ENDPOINT" --arg dep "$OAI_DEPLOYMENT" --arg ver "$OAI_API_VERSION" '
+      (.properties.template.containers[0].env // []) | map({key: .name, value: (.value // "")}) | from_entries
+      | .AZURE_OPENAI_ENDPOINT == $ep and .AZURE_OPENAI_DEPLOYMENT_NAME == $dep and .AZURE_OPENAI_API_VERSION == $ver
+    ' <<<"$app" >/dev/null 2>&1 || return 1
+  done
+}
+
+# Settings come from the environment, then the installed apps, then discovery in this subscription.
+# Installed settings are never dropped by accident: when they can't be read, ACA stops here, and AKS
+# defers to resolve_deferred_openai_settings, because this run may first start or repair the cluster.
+resolve_openai_settings() {
+  local account installed_endpoint
+  if [[ "$_RG_FRESHLY_CREATED" -eq 0 && ( "$OAI_EXPLICIT" -eq 0 || -z "$OAI_DEPLOYMENT" ) ]] && ! load_existing_openai_settings; then
+    if [[ "$RUNTIME" == "aks" && "${1:-}" != "final" ]]; then
+      OAI_DEFERRED=1
+      echo "[deploy-console-azure] The Azure OpenAI settings in AKS cluster '${AKS_CLUSTER}' can't be read yet; they are read again before the apps are updated."
+      return 0
+    fi
+    echo "ERROR: could not read the Azure OpenAI settings of the installed apps in '${RG}'; refusing to overwrite them. Retry, or set AZURE_OPENAI_ENDPOINT and AZURE_OPENAI_DEPLOYMENT_NAME." >&2
+    exit 1
+  fi
+  if [[ -n "$OAI_EXISTING_JSON" ]]; then
+    installed_endpoint="$(jq -r '.endpoint' <<<"$OAI_EXISTING_JSON")"
+    if [[ "$OAI_EXPLICIT" -eq 0 ]]; then
+      OAI_EXISTING=1
+      OAI_ENDPOINT="$installed_endpoint"
+    fi
+    if [[ "${OAI_ENDPOINT%/}" == "${installed_endpoint%/}" ]]; then
+      OAI_DEPLOYMENT="${OAI_DEPLOYMENT:-$(jq -r '.deployment' <<<"$OAI_EXISTING_JSON")}"
+      if [[ -z "${AZURE_OPENAI_API_VERSION:-}" ]]; then
+        OAI_API_VERSION="$(jq -r --arg d "$OAI_API_VERSION" 'if .api_version == "" then $d else .api_version end' <<<"$OAI_EXISTING_JSON")"
+      fi
+      echo "[deploy-console-azure] Keeping the Azure OpenAI settings of the installed apps (${OAI_ENDPOINT}, deployment=${OAI_DEPLOYMENT})."
+    fi
+  fi
+
+  if [[ -z "$OAI_ENDPOINT" ]]; then
+    discover_openai_account
+    return 0
+  fi
+  # A configured endpoint names its account, possibly in another subscription.
+  if account="$(fdai_openai_account_for_endpoint "$OAI_ENDPOINT" "$SUB_ID")"; then
+    OAI_ID="$(jq -r '.id' <<<"$account")"
+    OAI_NAME="$(jq -r '.name' <<<"$account")"
+    OAI_RG="$(jq -r '.resourceGroup' <<<"$account")"
+    if [[ -z "$OAI_DEPLOYMENT" ]]; then
+      OAI_DEPLOYMENT="$( (az cognitiveservices account deployment list -g "$OAI_RG" -n "$OAI_NAME" --subscription "$(cut -d/ -f3 <<<"$OAI_ID")" -o json 2>/dev/null || echo '[]') | pick_openai_chat_deployment)"
+    fi
+  fi
+  if [[ -z "$OAI_DEPLOYMENT" ]]; then
+    OAI_UNBOUND_REASON="no usable chat model deployment was found for the configured endpoint ${OAI_ENDPOINT}"
+    if [[ -n "$OAI_EXISTING_JSON" ]]; then
+      echo "ERROR: ${OAI_UNBOUND_REASON}; refusing to disconnect the installed apps from ${installed_endpoint}. Set AZURE_OPENAI_DEPLOYMENT_NAME and retry." >&2
+      exit 1
+    fi
+  fi
+}
+
+discover_openai_account() {
   if ! OAI_ACCOUNTS_JSON="$(az cognitiveservices account list -o json 2>/dev/null)"; then
     OAI_ACCOUNTS_JSON='[]'
     OAI_UNBOUND_REASON="could not list Azure OpenAI accounts in subscription ${SUB_ID}"
@@ -3639,19 +3780,7 @@ if [[ -z "$OAI_ENDPOINT" || -z "$OAI_DEPLOYMENT" ]]; then
   while IFS=$'\t' read -r cand_rg cand_name cand_id cand_ep; do
     [[ -n "$cand_rg" && -n "$cand_name" && -n "$cand_ep" ]] || continue
     cand_deps="$(az cognitiveservices account deployment list -g "$cand_rg" -n "$cand_name" -o json 2>/dev/null || echo '[]')"
-    cand_dep="$(printf '%s' "$cand_deps" | jq -r '
-      [ .[]
-        | select((.properties.provisioningState // "Succeeded") == "Succeeded")
-        | { name: .name, model: ((.properties.model.name // .name) | ascii_downcase) }
-        | select((.model | test("embedding|whisper|tts|dall-e|sora|speech|transcribe|audio|moderation")) | not)
-        | . + { score: (
-            if (.name | ascii_downcase | test("gpt-6-luna|t1-gpt-6|gpt-5\\.4|t2\\.reasoner")) then 100
-            elif (.model | test("gpt-6|gpt-5|gpt-4\\.1|gpt-4o|gpt-chat")) then 80
-            elif (.model | test("gpt-|phi-4|mai-")) then 50
-            else 20 end
-          ) }
-      ] | sort_by(-.score) | .[0].name // empty
-    ' 2>/dev/null || true)"
+    cand_dep="$(pick_openai_chat_deployment <<<"$cand_deps")"
     if [[ -n "$cand_dep" ]]; then
       OAI_RG="$cand_rg"
       OAI_NAME="$cand_name"
@@ -3683,92 +3812,59 @@ if [[ -z "$OAI_ENDPOINT" || -z "$OAI_DEPLOYMENT" ]]; then
       OAI_UNBOUND_REASON="subscription ${SUB_ID} has no Azure OpenAI or AI Services account"
     fi
   fi
-fi
-
-# The operator identity serves chat, so it needs the same OpenAI role as console and core.
-# Warnings are kept and repeated next to the READY line, where an installer will see them.
-OAI_WARNINGS=()
-record_openai_warning() {
-  OAI_WARNINGS+=("$1")
-  echo "[deploy-console-azure] WARNING: $1" >&2
 }
 
-warn_openai_unbound() {
-  record_openai_warning "Azure OpenAI was not connected in this run: ${OAI_UNBOUND_REASON:-no endpoint or chat deployment is configured}. Unless the apps are already configured, AI chat returns only a fixed status message. To connect it, create an account with a chat model in this subscription, or set AZURE_OPENAI_ENDPOINT and AZURE_OPENAI_DEPLOYMENT_NAME, then rerun with --force-reconcile."
+[[ -z "$OAI_ENDPOINT" ]] || OAI_EXPLICIT=1
+resolve_openai_settings
+
+try_openai_role() {
+  local principal_id="$1" label="$2"
+  fdai_ensure_openai_role "$principal_id" "$OAI_ID" 2>/dev/null || return 1
+  echo "[deploy-console-azure] RBAC verified: ${label} -> ${FDAI_OPENAI_ROLE} @ ${OAI_ID}"
 }
 
-print_openai_warnings() {
-  local msg
-  [[ ${#OAI_WARNINGS[@]} -gt 0 ]] || return 0
-  for msg in "${OAI_WARNINGS[@]}"; do
-    echo "[deploy-console-azure] WARNING: ${msg}" >&2
-  done
-}
-
-try_optional_openai_role_assignment() {
-  local principal_id="$1"
-  local scope="$2"
-  local label="$3"
-  if az role assignment list \
-    --assignee "$principal_id" \
-    --role "Cognitive Services OpenAI User" \
-    --scope "$scope" \
-    --query "[0].id" -o tsv 2>/dev/null | grep -q '/roleAssignments/'; then
-    echo "[deploy-console-azure] RBAC verified: ${label} -> Cognitive Services OpenAI User @ ${scope}"
-    return 0
-  fi
-  local err_out rc
-  set +e
-  err_out="$(az role assignment create \
-    --assignee-object-id "$principal_id" \
-    --assignee-principal-type ServicePrincipal \
-    --role "Cognitive Services OpenAI User" \
-    --scope "$scope" -o none 2>&1)"
-  rc=$?
-  set -e
-  if [[ "$rc" -eq 0 ]] || echo "$err_out" | grep -qi "RoleAssignmentExists"; then
-    echo "[deploy-console-azure] RBAC verified: ${label} -> Cognitive Services OpenAI User @ ${scope}"
-    return 0
-  fi
-  return 1
-}
-
-# When auto-discovered (OAI_EXPLICIT=0), a missing grant on a cross-RG/shared OpenAI account never blocks
-# the installation: bind if the roles exist or can be granted, otherwise warn and continue.
+# Who configured the account decides what a missing grant does:
+#   explicit   - fail closed with an admin handoff when a role is known to be missing
+#   existing   - keep the installed settings and warn per identity
+#   discovered - bind only if Console and Core can use the account, otherwise warn and continue
 bind_openai_rbac() {
-  local _oai_dns_rg _oai_zone_ok _cog_zone_ok
+  local _oai_dns_rg _oai_zone_ok _cog_zone_ok _pair _principal _label
+  [[ "$OAI_DEFERRED" -eq 0 ]] || return 0
   if [[ -z "$OAI_ENDPOINT" || -z "$OAI_DEPLOYMENT" ]]; then
     warn_openai_unbound
     return 0
   fi
   if [[ -z "$OAI_ID" ]]; then
-    record_openai_warning "Azure OpenAI access was not checked for the configured endpoint ${OAI_ENDPOINT}. AI features fail unless ${UAMI_CONSOLE}, ${UAMI_OPERATOR} and ${UAMI_CORE} hold 'Cognitive Services OpenAI User' on that account."
+    record_openai_warning "Azure OpenAI access was not checked: could not find the account behind the configured endpoint ${OAI_ENDPOINT} in the subscriptions you can read. AI features fail unless ${UAMI_CONSOLE}, ${UAMI_OPERATOR} and ${UAMI_CORE} hold '${FDAI_OPENAI_ROLE}' on that account."
     return 0
   fi
-  if [[ "$OAI_EXPLICIT" -eq 1 ]]; then
-    ensure_role_assignment_with_readback "$UAMI_CONSOLE_PRINCIPAL" "Cognitive Services OpenAI User" "$OAI_ID" "$UAMI_CONSOLE"
-    ensure_role_assignment_with_readback "$UAMI_OPERATOR_PRINCIPAL" "Cognitive Services OpenAI User" "$OAI_ID" "$UAMI_OPERATOR"
-    ensure_role_assignment_with_readback "$UAMI_CORE_PRINCIPAL" "Cognitive Services OpenAI User" "$OAI_ID" "$UAMI_CORE"
-    echo "[deploy-console-azure] Selected Azure OpenAI account ${OAI_RG}/${OAI_NAME} (${OAI_ENDPOINT}, deployment=${OAI_DEPLOYMENT})"
-  else
-    if try_optional_openai_role_assignment "$UAMI_CONSOLE_PRINCIPAL" "$OAI_ID" "$UAMI_CONSOLE" \
-      && try_optional_openai_role_assignment "$UAMI_CORE_PRINCIPAL" "$OAI_ID" "$UAMI_CORE"; then
-      echo "[deploy-console-azure] Selected Azure OpenAI account ${OAI_RG}/${OAI_NAME} (${OAI_ENDPOINT}, deployment=${OAI_DEPLOYMENT})"
-      # Console and Core stay bound even when only the operator grant is missing: chat then reports the
-      # upstream denial, and starts working once an admin grants the role, without a redeploy.
-      if ! try_optional_openai_role_assignment "$UAMI_OPERATOR_PRINCIPAL" "$OAI_ID" "$UAMI_OPERATOR"; then
-        record_openai_warning "AI chat will fail until an Azure RBAC Admin grants the operator identity access: az role assignment create --assignee-object-id \"${UAMI_OPERATOR_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Cognitive Services OpenAI User\" --scope \"${OAI_ID}\""
+  if [[ "$OAI_EXPLICIT" -eq 1 || "$OAI_EXISTING" -eq 1 ]]; then
+    for _pair in "$UAMI_CONSOLE_PRINCIPAL=$UAMI_CONSOLE" "$UAMI_OPERATOR_PRINCIPAL=$UAMI_OPERATOR" "$UAMI_CORE_PRINCIPAL=$UAMI_CORE"; do
+      _principal="${_pair%%=*}"
+      _label="${_pair#*=}"
+      if [[ "$OAI_EXPLICIT" -eq 1 && "$(fdai_openai_role_state "$_principal" "$OAI_ID")" == "missing" ]]; then
+        ensure_role_assignment_with_readback "$_principal" "$FDAI_OPENAI_ROLE" "$OAI_ID" "$_label"
+      elif ! try_openai_role "$_principal" "$_label"; then
+        record_openai_warning "AI features of ${_label} fail unless it can use ${OAI_RG}/${OAI_NAME}, and this deployer could not confirm or grant that. An Azure RBAC Admin can run: $(fdai_openai_grant_command "$_principal" "$OAI_ID")"
       fi
-    else
-      OAI_UNBOUND_REASON="the deployer cannot grant access to the auto-discovered account ${OAI_RG}/${OAI_NAME}; have an Azure RBAC Admin assign 'Cognitive Services OpenAI User' to ${UAMI_CONSOLE}, ${UAMI_OPERATOR} and ${UAMI_CORE} on ${OAI_ID}"
-      warn_openai_unbound
-      OAI_ENDPOINT=""
-      OAI_DEPLOYMENT=""
+    done
+    echo "[deploy-console-azure] Selected Azure OpenAI account ${OAI_RG}/${OAI_NAME} (${OAI_ENDPOINT}, deployment=${OAI_DEPLOYMENT})"
+  elif try_openai_role "$UAMI_CONSOLE_PRINCIPAL" "$UAMI_CONSOLE" && try_openai_role "$UAMI_CORE_PRINCIPAL" "$UAMI_CORE"; then
+    echo "[deploy-console-azure] Selected Azure OpenAI account ${OAI_RG}/${OAI_NAME} (${OAI_ENDPOINT}, deployment=${OAI_DEPLOYMENT})"
+    # Console and Core stay bound even when only the operator grant is missing: chat then reports the
+    # upstream denial, and starts working once an admin grants the role, without a redeploy.
+    if ! try_openai_role "$UAMI_OPERATOR_PRINCIPAL" "$UAMI_OPERATOR"; then
+      record_openai_warning "AI chat will fail until an Azure RBAC Admin grants the operator identity access: $(fdai_openai_grant_command "$UAMI_OPERATOR_PRINCIPAL" "$OAI_ID")"
     fi
+  else
+    OAI_UNBOUND_REASON="the deployer cannot grant access to the auto-discovered account ${OAI_RG}/${OAI_NAME}; have an Azure RBAC Admin assign '${FDAI_OPENAI_ROLE}' to ${UAMI_CONSOLE}, ${UAMI_OPERATOR} and ${UAMI_CORE} on ${OAI_ID}"
+    warn_openai_unbound
+    OAI_ENDPOINT=""
+    OAI_DEPLOYMENT=""
   fi
   if [[ -n "$OAI_ENDPOINT" && "$NETWORK_MODE" != "public" ]]; then
-    OAI_PUB_ACCESS="$(az cognitiveservices account show --ids "$OAI_ID" --query properties.publicNetworkAccess -o tsv 2>/dev/null || echo Enabled)"
-    OAI_DISABLE_LOCAL_AUTH="$(az cognitiveservices account show --ids "$OAI_ID" --query properties.disableLocalAuth -o tsv 2>/dev/null || echo false)"
+    OAI_PUB_ACCESS="$(az cognitiveservices account show -g "$OAI_RG" -n "$OAI_NAME" --subscription "$(cut -d/ -f3 <<<"$OAI_ID")" --query properties.publicNetworkAccess -o tsv 2>/dev/null || echo Enabled)"
+    OAI_DISABLE_LOCAL_AUTH="$(az cognitiveservices account show -g "$OAI_RG" -n "$OAI_NAME" --subscription "$(cut -d/ -f3 <<<"$OAI_ID")" --query properties.disableLocalAuth -o tsv 2>/dev/null || echo false)"
     if [[ "${OAI_DISABLE_LOCAL_AUTH,,}" == "true" ]]; then
       echo "[deploy-console-azure] Azure OpenAI (${OAI_NAME}) enforces disableLocalAuth=true; FDAI runtime uses keyless UAMI token authentication."
     fi
@@ -3790,6 +3886,14 @@ bind_openai_rbac() {
       fi
     fi
   fi
+}
+
+# Second attempt for AKS, once the cluster is known to be up and before any app is changed.
+resolve_deferred_openai_settings() {
+  [[ "$OAI_DEFERRED" -eq 1 ]] || return 0
+  OAI_DEFERRED=0
+  resolve_openai_settings final
+  bind_openai_rbac
 }
 
 _UAMI_STAGE_SKIPPED=0
@@ -3861,9 +3965,9 @@ if [[ "$_RG_FRESHLY_CREATED" -eq 0 ]]; then
       done
     fi
     if [[ "$_UAMI_OK" -eq 1 && -n "$OAI_ID" && "$OAI_EXPLICIT" -eq 1 ]]; then
-      if ! has_role_assignment_with_rg_fallback "$UAMI_CONSOLE_PRINCIPAL" "Cognitive Services OpenAI User" "$OAI_ID" \
-        || ! has_role_assignment_with_rg_fallback "$UAMI_OPERATOR_PRINCIPAL" "Cognitive Services OpenAI User" "$OAI_ID" \
-        || ! has_role_assignment_with_rg_fallback "$UAMI_CORE_PRINCIPAL" "Cognitive Services OpenAI User" "$OAI_ID"; then
+      if [[ "$(fdai_openai_role_state "$UAMI_CONSOLE_PRINCIPAL" "$OAI_ID")" == "missing" \
+        || "$(fdai_openai_role_state "$UAMI_OPERATOR_PRINCIPAL" "$OAI_ID")" == "missing" \
+        || "$(fdai_openai_role_state "$UAMI_CORE_PRINCIPAL" "$OAI_ID")" == "missing" ]]; then
         _UAMI_OK=0; STAGE_DRIFT_REASON="missing Cognitive Services OpenAI User RBAC on explicit OpenAI account"
       fi
     fi
@@ -3886,7 +3990,7 @@ fi
 
 if [[ "$_UAMI_STAGE_SKIPPED" -eq 1 ]]; then
   echo "[deploy-console-azure] Skipping stage identities_rbac (verified: UAMIs, AcrPull/Reader RBAC, tags, and least-privilege boundary healthy)."
-  # The skip check does not cover an auto-discovered account, so earlier installs get the missing grant here.
+  # The skip check only covers an explicit account, so earlier installs get the missing grant here.
   bind_openai_rbac
   emit_stage_skipped identities_rbac
 else
@@ -5845,6 +5949,9 @@ MIG_PRIV_DOCKER_EOF
         and ((.properties.template.containers[0].env // []) | any(.name == "FDAI_STENCIL_ID" and .value == $st))
       ' <<<"$_CON_APP_JSON" >/dev/null 2>&1; then
         _WL_OK=0
+      elif ! aca_apps_match_openai_settings "$_CORE_APP_JSON" "$_OP_APP_JSON" "$_CON_APP_JSON"; then
+        echo "[deploy-console-azure] Azure OpenAI settings of the installed apps differ from this run; updating the apps."
+        _WL_OK=0
       fi
       if [[ "$_WL_OK" -eq 1 ]]; then
         _AUTH_CLIENT_CUR="$(az rest --method GET \
@@ -7122,6 +7229,7 @@ if kubectl -n "$K8S_NAMESPACE" get deployment fdai-console-v1 >/dev/null 2>&1; t
   _AKS_WORKLOADS_EXISTED_BEFORE=1
 fi
 emit_stage_start workloads_verify
+resolve_deferred_openai_settings
 
 AKS_LB_SOURCE_RANGES_YAML=""
 if [[ "$AKS_SERVICE_TYPE" == "LoadBalancer" && "$NETWORK_MODE" != "full-private" && -n "$CONSOLE_ALLOWED_CIDRS" ]]; then

@@ -171,6 +171,16 @@ echo "AZ: $*" >> "$MOCK_LOG"
 
 case "$*" in
   "acr repository show-tags "*"--repository fdai-pg-migrator "*) echo "${MOCK_MIG_CACHED:-false}" ;;
+  "cognitiveservices account list "*) echo '[]' ;;
+  "identity list "*)
+    echo '[{"id":"/uami/core","clientId":"cid-fdai-core-control-plane","principalId":"p-core"},{"id":"/uami/ops","clientId":"cid-fdai-operator-service","principalId":"p-ops"}]' ;;
+  "rest --method POST "*"Microsoft.ResourceGraph"*)
+    echo '{"data":[{"id":"/subscriptions/sub-ai/accounts/oai-1","name":"oai-1","resourceGroup":"rg-ai","properties":{"customSubDomainName":"oai-1","endpoint":"https://oai-1.openai.azure.com/"}}]}' ;;
+  "role assignment list "*)
+    [[ "${MOCK_ROLE_READ:-ok}" == "ok" ]] || exit 1
+    if [[ -n "${MOCK_ROLE_HELD:-}" && " $MOCK_ROLE_HELD " == *" $5 "* ]]; then echo '["Cognitive Services OpenAI User"]'; else echo '[]'; fi ;;
+  "role assignment create "*)
+    if [[ "${MOCK_ROLE_DENY:-0}" == "1" ]]; then echo "ERROR: (AuthorizationFailed) no roleAssignments/write" >&2; exit 1; fi ;;
   "account set "*) exit 0 ;;
   "version"*) echo '{"azure-cli":"2.67.0"}' ;;
   "account get-access-token "*) exit 0 ;;
@@ -462,6 +472,11 @@ case "$*" in
     ;;
   *"get deployment "*" -o jsonpath={.metadata.annotations"*)
     echo "1"
+    ;;
+  *"get deployment "*" -o json"*)
+    dep="$(awk '{for(i=1;i<=NF;i++) if($i=="deployment"){print $(i+1); exit}}' <<<"$*")"
+    jq -cn --arg cid "CID-${dep}" '{spec:{template:{spec:{containers:[{env:[
+      {name:"AZURE_CLIENT_ID",value:$cid},{name:"AZURE_OPENAI_ENDPOINT",value:"https://oai-1.openai.azure.com"},{name:"AZURE_OPENAI_DEPLOYMENT_NAME",value:"chat"}]}]}}}}'
     ;;
   *"get deployment/"*" -o json"*)
     dep="$(awk '{for(i=1;i<=NF;i++) if($i ~ /^deployment\//){sub(/^deployment\//,"",$i); print $i; exit}}' <<<"$*")"
@@ -1284,4 +1299,87 @@ grep -q '^ALPINE_PINNED_IMAGE="alpine:3\.23@sha256:' "$SCRIPTS_DIR/publish-conso
   || { echo "FAIL: fdai-pg-migrator must pin supported Alpine 3.23 instead of EOL 3.21" >&2; exit 1; }
 ! grep -q 'alpine:3\.21' "$SCRIPTS_DIR/publish-console-release.sh" \
   || { echo "FAIL: publish-console-release.sh must not reference EOL alpine:3.21" >&2; exit 1; }
-echo "[test] PASS: all 43 synthetic update-console-azure and publish-console-release checks passed."
+# --- Tests 44-49: Azure OpenAI access ---
+# add_openai <endpoint for core> <endpoint for operator> <endpoint for console>
+add_openai() {
+  jq --arg c "$1" --arg o "$2" --arg w "$3" '
+    def bind($ep; $id): .identity.userAssignedIdentities = {
+          "/uami/other": {clientId: "CID-OTHER", principalId: "p-other"},
+          ("/uami/" + $id): {clientId: ("CID-" + $id), principalId: ("p-" + $id)}}
+      | .properties.template.containers[0].env = ([{name: "AZURE_CLIENT_ID", value: ("cid-" + $id)}, {name: "SECRET", secretRef: "x"}]
+          + (if $ep == "" then [] else [{name: "AZURE_OPENAI_ENDPOINT", value: $ep}, {name: "AZURE_OPENAI_DEPLOYMENT_NAME", value: "chat"}] end));
+    map(if .name == "ca-custom-core" then bind($c; "core") elif .name == "ca-custom-ops" then bind($o; "ops") else bind($w; "web") end)
+  ' "$MOCK_ACA_LIST" > "$MOCK_ACA_LIST.tmp"
+  mv "$MOCK_ACA_LIST.tmp" "$MOCK_ACA_LIST"
+}
+old_images() { write_aca_list "custacr123.azurecr.io/fdai-core-control-plane:1.2.0" "custacr123.azurecr.io/fdai-operator-service:1.2.0" "custacr123.azurecr.io/fdai-console-v1:1.2.0"; }
+current_images() { write_aca_list "custacr123.azurecr.io/fdai-core-control-plane@${DG_CORE}" "custacr123.azurecr.io/fdai-operator-service@${DG_OP}" "custacr123.azurecr.io/fdai-console-v1@${DG_WEB}"; }
+oai_fail() { echo "FAIL: $1" >&2; cat "$TMPDIR_TEST/oai.out" >&2; exit 1; }
+# oai_run <expected-rc> [updater args...]
+oai_run() {
+  local want="$1" rc=0; shift
+  : > "$MOCK_LOG"
+  bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock "$@" > "$TMPDIR_TEST/oai.out" 2>&1 < /dev/null || rc=$?
+  [[ "$rc" -eq "$want" ]] || oai_fail "exit code $rc, expected $want ($*)"
+}
+oai_has() { grep -Fq -- "$1" "$TMPDIR_TEST/oai.out" || oai_fail "missing output: $1"; }
+created() { { grep "^AZ: role assignment create" "$MOCK_LOG" || true; } | grep -oE -- "--assignee-object-id [^ ]+" | cut -d' ' -f2 | sort | paste -sd, -; }
+OAI=https://oai-1.openai.azure.com
+
+echo "[test] 44. Update dry-run lists missing Azure OpenAI roles without granting them"
+old_images; add_openai "$OAI" "$OAI" "$OAI/"
+MOCK_ROLE_HELD="p-core p-web" oai_run 0 --dry-run
+oai_has "Azure OpenAI access: 2 app(s) verified, 1 role(s) missing, 0 warning(s)"
+oai_has "operator-service: will grant 'Cognitive Services OpenAI User' to identity p-ops on /subscriptions/sub-ai/accounts/oai-1"
+[[ -z "$(created)" ]] || oai_fail "dry-run must not grant roles"
+
+echo "[test] 45. Update grants only the missing roles, in the account's subscription, then rolls out"
+MOCK_ROLE_HELD="p-core p-web" oai_run 0 --yes
+[[ "$(created)" == "p-ops" ]] || oai_fail "granted: $(created)"
+grep -q "role assignment create .*--scope /subscriptions/sub-ai/accounts/oai-1 --subscription sub-ai" "$MOCK_LOG" || oai_fail "wrong grant scope"
+oai_has "READY: updated"
+[[ "$(grep -nE "role assignment create|containerapp update" "$MOCK_LOG" | head -1)" == *"role assignment create"* ]] || oai_fail "grants must precede the rollout"
+
+echo "[test] 46. A denied grant never blocks the update and prints the admin command next to READY"
+MOCK_ROLE_DENY=1 oai_run 0 --yes
+oai_has 'az role assignment create --assignee-object-id "p-ops" --assignee-principal-type ServicePrincipal --role "Cognitive Services OpenAI User" --scope "/subscriptions/sub-ai/accounts/oai-1" --subscription "sub-ai"'
+grep -B1 "READY: updated" "$TMPDIR_TEST/oai.out" | grep -q "WARNING: Azure OpenAI" || oai_fail "warnings must be repeated before READY"
+! grep -q "ROLLBACK" "$TMPDIR_TEST/oai.out" || oai_fail "a denied grant must not roll back"
+MOCK_ROLE_READ=denied oai_run 0 --yes
+[[ -z "$(created)" ]] || oai_fail "unreadable roles must not be treated as missing"
+oai_has "role assignments on oai-1 could not be read"
+
+echo "[test] 47. Already-current release still repairs access, without touching workloads"
+current_images; add_openai "$OAI" "$OAI" "$OAI"
+oai_run 2
+[[ -z "$(created)" ]] || oai_fail "grants need approval"
+oai_run 0 --yes
+[[ "$(created)" == "p-core,p-ops,p-web" ]] || oai_fail "granted: $(created)"
+oai_has "All selected components are already running release '1.10.0'"
+! grep -qE "containerapp update|acr import|job start" "$MOCK_LOG" || oai_fail "workloads must not change"
+MOCK_ROLE_HELD="p-core p-ops p-web" oai_run 0
+oai_has "No changes needed"
+oai_run 0 --skip-openai-access --yes
+[[ -z "$(created)" ]] && ! grep -q "ResourceGraph" "$MOCK_LOG" || oai_fail "--skip-openai-access must skip the check"
+
+# Both early exits must wait for pending observer access, or a role grant alone would end the update first.
+[[ "$(grep -cE '^if \[\[ "\$ALL_ALREADY_CURRENT" -eq 1 && "\$AUTH_REPAIR_PENDING" -eq 0 && "\$OBSERVER_ACCESS_PENDING" -eq 0( &&|  *\]\])' "$SCRIPTS_DIR/update-console-azure.sh")" -eq 2 ]] \
+  || oai_fail "an early exit ignores pending observer access"
+
+echo "[test] 48. Unconnected apps and unknown endpoints are reported and never granted or connected"
+current_images; add_openai "https://gateway.example" "" ""
+oai_run 0 --yes
+oai_has "Not connected to Azure OpenAI: operator-service console-v1."
+oai_has "core-control-plane: could not find the account behind https://gateway.example"
+[[ -z "$(created)" ]] || oai_fail "must not grant on an unrelated account"
+! grep -q "set-env-vars" "$MOCK_LOG" || oai_fail "update must not connect an account by itself"
+
+echo "[test] 49. AKS apps are matched to their identities; an unknown identity is reported, not granted"
+printf '%s' "custacr123.azurecr.io/fdai-core-control-plane:1.2.0" > "$STATE_DIR/k8s_fdai-core-control-plane"
+printf '%s' "custacr123.azurecr.io/fdai-operator-service:1.2.0" > "$STATE_DIR/k8s_fdai-operator-service"
+printf '%s' "custacr123.azurecr.io/fdai-console-v1:1.2.0" > "$STATE_DIR/k8s_fdai-console-v1"
+MOCK_MODE=aks MOCK_ROLE_HELD="p-core" oai_run 0 --yes
+[[ "$(created)" == "p-ops" ]] || oai_fail "granted: $(created)"
+oai_has "console-v1: could not determine which managed identity it uses"
+
+echo "[test] PASS: all 49 synthetic update-console-azure and publish-console-release checks passed."
