@@ -3545,12 +3545,14 @@ if [[ "$SKIP_BUILD" != "1" ]]; then
   if [[ "$WITH_LIFECYCLE_AGENT" -eq 1 ]]; then
     cp "$ROOT/target/release/fdai-agent" "$WORK/fdai-agent"
   fi
+  # Keep this pin equal to deploy_rs/Dockerfile.distroless. A local opa is reused
+  # only when it is that exact binary; an older one carries known CVEs into the image.
+  OPA_VERSION="1.23.3"
+  OPA_SHA256="eb9f15fa31dcef64b0becae753dbd3e27ec6fe7641748614d4ea7903af50bd1c"
   OPA_BIN_SRC="$(command -v opa || true)"
-  if [[ -n "$OPA_BIN_SRC" && -x "$OPA_BIN_SRC" ]] && ! ldd "$OPA_BIN_SRC" 2>&1 | grep -q '=>'; then
+  if [[ -n "$OPA_BIN_SRC" ]] && echo "${OPA_SHA256}  ${OPA_BIN_SRC}" | sha256sum -c --status - 2>/dev/null; then
     cp "$OPA_BIN_SRC" "$WORK/opa"
   else
-    OPA_VERSION="0.68.0"
-    OPA_SHA256="dfd5081fc6f930dfeaf2a225e31e616fc227dc0c7b43019b73d6f8fb8a1de1aa"
     curl -fsSL "https://github.com/open-policy-agent/opa/releases/download/v${OPA_VERSION}/opa_linux_amd64_static" -o "$WORK/opa"
     echo "${OPA_SHA256}  $WORK/opa" | sha256sum -c -
   fi
@@ -3563,7 +3565,7 @@ if [[ "$SKIP_BUILD" != "1" ]]; then
   cp -a "$ROOT/docs/roadmap" "$WORK/docs/roadmap"
 
   cat > "$WORK/Dockerfile.stack" <<'DOCKER_EOF'
-FROM gcr.io/distroless/cc-debian12:nonroot AS base
+FROM gcr.io/distroless/cc-debian13:nonroot AS base
 WORKDIR /app
 COPY rule-catalog /app/rule-catalog
 COPY config /app/config
@@ -3637,7 +3639,7 @@ DOCKER_EOF
     chmod 0755 "$WORK/agent-state"
     chmod 1777 "$WORK/agent-tmp"
     cat > "$WORK/Dockerfile.agent" <<'AGENT_DOCKER_EOF'
-FROM gcr.io/distroless/cc-debian12:nonroot
+FROM gcr.io/distroless/cc-debian13:nonroot
 WORKDIR /app
 COPY fdai-agent /usr/local/bin/fdai-agent
 COPY --chown=65532:65532 agent-state /state
