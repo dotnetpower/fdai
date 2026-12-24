@@ -158,6 +158,10 @@ pub struct KeyVaultAccessSample {
     pub secret_read_count: u64,
     #[serde(default)]
     pub operation_name: String,
+    /// Days of caller history collected for this vault's baseline. `None` = unknown (treated as
+    /// established when `known_kv_callers` has an entry for the vault).
+    #[serde(default)]
+    pub baseline_sample_days: Option<u32>,
 }
 
 /// Section 3 #10: Azure OpenAI usage/error/new-IP/new-caller sample.
@@ -385,6 +389,7 @@ pub fn evaluate_periodic_controls(
     weekly_drift_apps: &mut BTreeSet<String>,
 ) {
     // PQ-01: Stopped app traffic/CPU & KST 00:00~06:00 3x spike (including slots & staging)
+    let mut pq01_warmup_abstained: BTreeSet<String> = BTreeSet::new();
     for sample in &input.app_traffic_samples {
         let stopped_activity = sample.requests_count >= 1
             || sample.http_log_count >= 1
@@ -420,11 +425,15 @@ pub fn evaluate_periodic_controls(
             });
         }
 
-        if is_kst_off_hours(sample.timestamp_ms, policy) {
-            if sample.baseline_sample_days < policy.baseline_min_days {
-                // During <14d warmup, avoid FP storms on normal busy apps by triggering only on
-                // zero-baseline apps breaching the floor OR non-zero apps surging >= max(5x floor, 5x partial avg) (BUG-08).
-                let mut warmup_floor_hits = Vec::new();
+        let off_hours = is_kst_off_hours(sample.timestamp_ms, policy);
+        if sample.baseline_sample_days < policy.baseline_min_days {
+            // During <14d warmup the ② dynamic same-hour baseline cannot be evaluated at ANY hour.
+            // Off-hours absolute floor breaches still fire; otherwise emit ONE abstained finding
+            // per app/slot (`abstain_reason=baseline_warmup`) instead of a silent compliant.
+            let mut warmup_floor_hits = Vec::new();
+            if off_hours {
+                // Avoid FP storms on normal busy apps by triggering only on zero-baseline apps
+                // breaching the floor OR non-zero apps surging >= max(5x floor, 5x partial avg) (BUG-08).
                 if policy.off_hours_bytes_sent_zero_floor > 0
                     && ((sample.bytes_sent_14d_avg == 0
                         && sample.bytes_sent >= policy.off_hours_bytes_sent_zero_floor)
@@ -461,118 +470,123 @@ pub fn evaluate_periodic_controls(
                 {
                     warmup_floor_hits.push(format!("AppConnections={} (warmup_floor)", sample.app_connections));
                 }
-                if !warmup_floor_hits.is_empty() {
-                    out.push(MandatoryControlFinding {
-                        control_id: String::from("fdai.mon.pq-01"),
-                        priority: MandatoryPriority::High,
-                        severity: AttackPathSeverity::Critical,
-                        channel: MandatoryNotificationChannel::TeamsSms,
-                        direct_azure_alert_sms: false,
-                        status: MandatoryEvaluationStatus::Violated,
-                        actor: String::from("off-hours-anomaly-detector"),
-                        source_ip: String::new(),
-                        target_resource: sample.resource_id.clone(),
-                        subscription_id: sample.subscription_id.clone(),
-                        event_time_ms: sample.timestamp_ms,
-                        title_en: format!(
-                            "Off-hours (00:00-06:00 KST) absolute surge during baseline warmup (slot={})",
-                            sample.is_slot_or_staging
-                        ),
-                        title_ko: format!(
-                            "심야(00:00~06:00 KST) 기준선 수집 중 절대 하한선 초과 급증이 탐지되었습니다 (slot={}).",
-                            sample.is_slot_or_staging
-                        ),
-                        evidence: warmup_floor_hits,
-                        governance_proposal_hint: None,
-                    });
-                } else {
-                    out.push(MandatoryControlFinding {
-                        control_id: String::from("fdai.mon.pq-01"),
-                        priority: MandatoryPriority::Medium,
-                        severity: AttackPathSeverity::Medium,
-                        channel: MandatoryNotificationChannel::TeamsOnly,
-                        direct_azure_alert_sms: false,
-                        status: MandatoryEvaluationStatus::Abstained,
-                        actor: String::from("baseline-collector"),
-                        source_ip: String::new(),
-                        target_resource: sample.resource_id.clone(),
-                        subscription_id: sample.subscription_id.clone(),
-                        event_time_ms: sample.timestamp_ms,
-                        title_en: format!(
-                            "Off-hours baseline still warming up ({}/{} days)",
-                            sample.baseline_sample_days, policy.baseline_min_days
-                        ),
-                        title_ko: format!(
-                            "심야 동시간대 2주 기준선 수집 중 ({}/{}일)으로 평가를 보류(abstained)합니다.",
-                            sample.baseline_sample_days, policy.baseline_min_days
-                        ),
-                        evidence: vec![format!("baseline_days={}", sample.baseline_sample_days)],
-                        governance_proposal_hint: None,
-                    });
-                }
-            } else {
-                let mut spiked_metrics = Vec::new();
-                if exceeds_multiplier_or_floor(
-                    sample.bytes_sent,
-                    sample.bytes_sent_14d_avg,
-                    policy.off_hours_spike_multiplier_x100,
-                    policy.off_hours_bytes_sent_zero_floor,
-                    policy.off_hours_bytes_sent_min_signal,
-                ) {
-                    spiked_metrics.push(format!(
-                        "BytesSent={} (avg={})",
-                        sample.bytes_sent, sample.bytes_sent_14d_avg
-                    ));
-                }
-                if exceeds_multiplier_or_floor(
-                    sample.cpu_time_ms,
-                    sample.cpu_time_14d_avg_ms,
-                    policy.off_hours_spike_multiplier_x100,
-                    policy.off_hours_cpu_time_zero_floor_ms,
-                    policy.off_hours_cpu_time_min_signal_ms,
-                ) {
-                    spiked_metrics.push(format!(
-                        "CpuTime={}ms (avg={}ms)",
-                        sample.cpu_time_ms, sample.cpu_time_14d_avg_ms
-                    ));
-                }
-                if exceeds_multiplier_or_floor(
-                    sample.app_connections,
-                    sample.app_connections_14d_avg,
-                    policy.off_hours_spike_multiplier_x100,
-                    policy.off_hours_connections_zero_floor,
-                    policy.off_hours_connections_min_signal,
-                ) {
-                    spiked_metrics.push(format!(
-                        "AppConnections={} (avg={})",
-                        sample.app_connections, sample.app_connections_14d_avg
-                    ));
-                }
-                if !spiked_metrics.is_empty() {
-                    out.push(MandatoryControlFinding {
-                        control_id: String::from("fdai.mon.pq-01"),
-                        priority: MandatoryPriority::High,
-                        severity: AttackPathSeverity::Critical,
-                        channel: MandatoryNotificationChannel::TeamsSms,
-                        direct_azure_alert_sms: false,
-                        status: MandatoryEvaluationStatus::Violated,
-                        actor: String::from("off-hours-anomaly-detector"),
-                        source_ip: String::new(),
-                        target_resource: sample.resource_id.clone(),
-                        subscription_id: sample.subscription_id.clone(),
-                        event_time_ms: sample.timestamp_ms,
-                        title_en: format!(
-                            "Off-hours (00:00-06:00 KST) >=3x or floor-breach spike on App Service/slot (slot={})",
-                            sample.is_slot_or_staging
-                        ),
-                        title_ko: format!(
-                            "심야(00:00~06:00 KST) App Service/슬롯(slot={}) 메트릭이 2주 동시간대 평균 3배 이상(또는 무트래픽 하한선 초과) 급증했습니다.",
-                            sample.is_slot_or_staging
-                        ),
-                        evidence: spiked_metrics,
-                        governance_proposal_hint: None,
-                    });
-                }
+            }
+            if !warmup_floor_hits.is_empty() {
+                out.push(MandatoryControlFinding {
+                    control_id: String::from("fdai.mon.pq-01"),
+                    priority: MandatoryPriority::High,
+                    severity: AttackPathSeverity::Critical,
+                    channel: MandatoryNotificationChannel::TeamsSms,
+                    direct_azure_alert_sms: false,
+                    status: MandatoryEvaluationStatus::Violated,
+                    actor: String::from("off-hours-anomaly-detector"),
+                    source_ip: String::new(),
+                    target_resource: sample.resource_id.clone(),
+                    subscription_id: sample.subscription_id.clone(),
+                    event_time_ms: sample.timestamp_ms,
+                    title_en: format!(
+                        "Off-hours (00:00-06:00 KST) absolute surge during baseline warmup (slot={})",
+                        sample.is_slot_or_staging
+                    ),
+                    title_ko: format!(
+                        "심야(00:00~06:00 KST) 기준선 수집 중 절대 하한선 초과 급증이 탐지되었습니다 (slot={}).",
+                        sample.is_slot_or_staging
+                    ),
+                    evidence: warmup_floor_hits,
+                    governance_proposal_hint: None,
+                });
+            } else if pq01_warmup_abstained.insert(sample.resource_id.trim().to_ascii_lowercase()) {
+                out.push(MandatoryControlFinding {
+                    control_id: String::from("fdai.mon.pq-01"),
+                    priority: MandatoryPriority::Medium,
+                    severity: AttackPathSeverity::Medium,
+                    channel: MandatoryNotificationChannel::TeamsOnly,
+                    direct_azure_alert_sms: false,
+                    status: MandatoryEvaluationStatus::Abstained,
+                    actor: String::from("baseline-collector"),
+                    source_ip: String::new(),
+                    target_resource: sample.resource_id.clone(),
+                    subscription_id: sample.subscription_id.clone(),
+                    event_time_ms: sample.timestamp_ms,
+                    title_en: format!(
+                        "PQ-01 (2) same-hour baseline still warming up ({}/{} days); dynamic spike evaluation abstained",
+                        sample.baseline_sample_days, policy.baseline_min_days
+                    ),
+                    title_ko: format!(
+                        "심야 동시간대 2주 기준선 수집 중 ({}/{}일)으로 평가를 보류(abstained)합니다.",
+                        sample.baseline_sample_days, policy.baseline_min_days
+                    ),
+                    evidence: vec![
+                        String::from("abstain_reason=baseline_warmup"),
+                        format!("baseline_days={}", sample.baseline_sample_days),
+                        format!("baseline_min_days={}", policy.baseline_min_days),
+                        format!("kst_off_hours={off_hours}"),
+                    ],
+                    governance_proposal_hint: None,
+                });
+            }
+        } else if off_hours {
+            let mut spiked_metrics = Vec::new();
+            if exceeds_multiplier_or_floor(
+                sample.bytes_sent,
+                sample.bytes_sent_14d_avg,
+                policy.off_hours_spike_multiplier_x100,
+                policy.off_hours_bytes_sent_zero_floor,
+                policy.off_hours_bytes_sent_min_signal,
+            ) {
+                spiked_metrics.push(format!(
+                    "BytesSent={} (avg={})",
+                    sample.bytes_sent, sample.bytes_sent_14d_avg
+                ));
+            }
+            if exceeds_multiplier_or_floor(
+                sample.cpu_time_ms,
+                sample.cpu_time_14d_avg_ms,
+                policy.off_hours_spike_multiplier_x100,
+                policy.off_hours_cpu_time_zero_floor_ms,
+                policy.off_hours_cpu_time_min_signal_ms,
+            ) {
+                spiked_metrics.push(format!(
+                    "CpuTime={}ms (avg={}ms)",
+                    sample.cpu_time_ms, sample.cpu_time_14d_avg_ms
+                ));
+            }
+            if exceeds_multiplier_or_floor(
+                sample.app_connections,
+                sample.app_connections_14d_avg,
+                policy.off_hours_spike_multiplier_x100,
+                policy.off_hours_connections_zero_floor,
+                policy.off_hours_connections_min_signal,
+            ) {
+                spiked_metrics.push(format!(
+                    "AppConnections={} (avg={})",
+                    sample.app_connections, sample.app_connections_14d_avg
+                ));
+            }
+            if !spiked_metrics.is_empty() {
+                out.push(MandatoryControlFinding {
+                    control_id: String::from("fdai.mon.pq-01"),
+                    priority: MandatoryPriority::High,
+                    severity: AttackPathSeverity::Critical,
+                    channel: MandatoryNotificationChannel::TeamsSms,
+                    direct_azure_alert_sms: false,
+                    status: MandatoryEvaluationStatus::Violated,
+                    actor: String::from("off-hours-anomaly-detector"),
+                    source_ip: String::new(),
+                    target_resource: sample.resource_id.clone(),
+                    subscription_id: sample.subscription_id.clone(),
+                    event_time_ms: sample.timestamp_ms,
+                    title_en: format!(
+                        "Off-hours (00:00-06:00 KST) >=3x or floor-breach spike on App Service/slot (slot={})",
+                        sample.is_slot_or_staging
+                    ),
+                    title_ko: format!(
+                        "심야(00:00~06:00 KST) App Service/슬롯(slot={}) 메트릭이 2주 동시간대 평균 3배 이상(또는 무트래픽 하한선 초과) 급증했습니다.",
+                        sample.is_slot_or_staging
+                    ),
+                    evidence: spiked_metrics,
+                    governance_proposal_hint: None,
+                });
             }
         }
     }
@@ -712,8 +726,13 @@ pub fn evaluate_periodic_controls(
     }
 
     // PQ-03 ③: Optional Kudu artifact / WebJobs / Process / Stopped trace scan (Opt-in)
+    let pq03_evaluated = !input.app_deployments.is_empty()
+        || !input.weekly_app_config_samples.is_empty()
+        || !input.kudu_artifact_snapshots.is_empty();
     if !policy.enable_kudu_artifact_probe {
-        if !input.kudu_artifact_snapshots.is_empty() {
+        // Never a silent compliant: whenever PQ-03 is evaluated, the disabled ③ sub-check is
+        // surfaced as an explicit abstention.
+        if pq03_evaluated {
             out.push(MandatoryControlFinding {
                 control_id: String::from("fdai.mon.pq-03"),
                 priority: MandatoryPriority::Medium,
@@ -728,7 +747,11 @@ pub fn evaluate_periodic_controls(
                 event_time_ms: input.now_ms,
                 title_en: String::from("Optional Kudu artifact/process probe disabled by policy (Opt-in)"),
                 title_ko: String::from("선택 항목(Kudu 파일·WebJobs·프로세스·trace) 프로브가 정책상 비활성화(Opt-in) 상태입니다."),
-                evidence: vec![String::from("enable_kudu_artifact_probe=false")],
+                evidence: vec![
+                    String::from("abstain_reason=kudu_probe_disabled"),
+                    String::from("sub_check=pq-03(3)"),
+                    String::from("enable_kudu_artifact_probe=false"),
+                ],
                 governance_proposal_hint: None,
             });
         }
@@ -1059,13 +1082,29 @@ pub fn evaluate_extended_controls(
     // EX-06: Short-term high-cost usage/budget spike -> governed containment proposal hint
     for spike in &input.cost_usage_spikes {
         let metric_breach = spike.threshold_value > 0 && spike.current_value >= spike.threshold_value;
-        let budget_breach = spike.budget_percent_used.is_some_and(|p| p >= 80);
+        // Highest configured budget tier (default 50/80/100%) crossed by the observed percentage.
+        let crossed_tier = spike.budget_percent_used.and_then(|p| {
+            policy
+                .budget_alert_percent_thresholds
+                .iter()
+                .copied()
+                .filter(|&t| t > 0 && p >= t)
+                .max()
+        });
+        let budget_breach = crossed_tier.is_some();
         if metric_breach || budget_breach {
+            // Catalog priority is Medium; only the >=100% (budget exhausted) tier escalates to High.
+            let priority = if crossed_tier.is_some_and(|t| t >= 100) {
+                MandatoryPriority::High
+            } else {
+                MandatoryPriority::Medium
+            };
+            let tier_label = crossed_tier.map_or_else(|| String::from("none"), |t| format!("{t}"));
             out.push(MandatoryControlFinding {
                 control_id: String::from("fdai.mon.ex-06"),
-                priority: MandatoryPriority::Medium,
-                severity: AttackPathSeverity::High,
-                channel: MandatoryNotificationChannel::TeamsOnly,
+                priority,
+                severity: priority.to_attack_path_severity(),
+                channel: priority.default_channel(),
                 direct_azure_alert_sms: false,
                 status: MandatoryEvaluationStatus::Violated,
                 actor: String::from("finops-usage-guard"),
@@ -1085,6 +1124,12 @@ pub fn evaluate_extended_controls(
                     format!("metric={}", spike.metric_name),
                     format!("current={}", spike.current_value),
                     format!("threshold={}", spike.threshold_value),
+                    format!("metric_breach={metric_breach}"),
+                    format!(
+                        "budget_percent_used={}",
+                        spike.budget_percent_used.map_or_else(|| String::from("none"), |p| p.to_string())
+                    ),
+                    format!("budget_tier_crossed={tier_label}"),
                 ],
                 governance_proposal_hint: Some(String::from("cost.governed_runbook_disable_proposal")),
             });
@@ -1234,10 +1279,45 @@ pub fn evaluate_extended_controls(
             continue;
         }
         let is_service_allowlisted = contains_ci(&policy.allowed_kv_service_callers, &kv.caller);
+        let vault_baseline = lookup_ci_set(&policy.known_kv_callers, &kv.vault_id);
+        // New-caller novelty is only evaluable on an established 14-day baseline; a missing vault
+        // baseline or a short sample window abstains instead of silently reporting "not new".
+        let baseline_warmup = vault_baseline.is_none()
+            || kv
+                .baseline_sample_days
+                .is_some_and(|d| d < u32::from(policy.baseline_min_days));
         let new_caller = !is_service_allowlisted
-            && lookup_ci_set(&policy.known_kv_callers, &kv.vault_id)
+            && !baseline_warmup
+            && vault_baseline
                 .is_some_and(|known| !known.iter().any(|c| c.eq_ignore_ascii_case(kv.caller.trim())));
         let mass_read = kv.secret_read_count >= policy.kv_mass_read_threshold;
+        if !new_caller && !mass_read && baseline_warmup && !is_service_allowlisted {
+            out.push(MandatoryControlFinding {
+                control_id: String::from("fdai.mon.ex-09"),
+                priority: MandatoryPriority::Medium,
+                severity: AttackPathSeverity::Low,
+                channel: MandatoryNotificationChannel::TeamsOnly,
+                direct_azure_alert_sms: false,
+                status: MandatoryEvaluationStatus::Abstained,
+                actor: kv.caller.clone(),
+                source_ip: kv.source_ip.clone(),
+                target_resource: kv.vault_id.clone(),
+                subscription_id: kv.subscription_id.clone(),
+                event_time_ms: kv.timestamp_ms,
+                title_en: String::from("Key Vault caller baseline warming up; new-caller check abstained"),
+                title_ko: String::from("Key Vault 호출자 기준선 수집 중으로 새 호출자 평가를 보류(abstained)합니다(대량 조회 탐지는 동작)."),
+                evidence: vec![
+                    String::from("abstain_reason=baseline_warmup"),
+                    format!("vault_baseline_present={}", vault_baseline.is_some()),
+                    format!(
+                        "baseline_days={}",
+                        kv.baseline_sample_days.map_or_else(|| String::from("unknown"), |d| d.to_string())
+                    ),
+                ],
+                governance_proposal_hint: None,
+            });
+            continue;
+        }
         if new_caller || mass_read {
             out.push(MandatoryControlFinding {
                 control_id: String::from("fdai.mon.ex-09"),
@@ -1265,6 +1345,7 @@ pub fn evaluate_extended_controls(
                     format!("operation={}", kv.operation_name),
                     format!("new_caller={new_caller}"),
                     format!("secret_reads={}", kv.secret_read_count),
+                    format!("baseline_warmup={baseline_warmup}"),
                 ],
                 governance_proposal_hint: None,
             });
@@ -1274,13 +1355,21 @@ pub fn evaluate_extended_controls(
     // EX-10: AOAI usage anomaly (tokens/requests spike + floor, 401/429 burst, new IP or new PE caller identity)
     for aoai in &input.aoai_usage_samples {
         let ip_trim = aoai.caller_ip.trim();
-        let new_ip = !ip_trim.is_empty()
+        let ip_baseline = lookup_ci_set(&policy.known_aoai_ips, &aoai.resource_id);
+        let caller_baseline = lookup_ci_set(&policy.known_aoai_callers, &aoai.resource_id);
+        // Same rule as EX-09: novelty (new IP / new PE caller) needs an established baseline for
+        // this resource; otherwise abstain. Token/request spikes and 401/429 bursts still fire.
+        let baseline_warmup = aoai.baseline_sample_days < policy.baseline_min_days
+            || (ip_baseline.is_none() && caller_baseline.is_none());
+        let new_ip = !baseline_warmup
+            && !ip_trim.is_empty()
             && ip_trim != "0.0.0.0"
             && ip_trim != "::"
-            && lookup_ci_set(&policy.known_aoai_ips, &aoai.resource_id)
+            && ip_baseline
                 .is_some_and(|known| !known.iter().any(|ip| ip.eq_ignore_ascii_case(ip_trim)));
-        let new_caller_id = !aoai.caller_identity.trim().is_empty()
-            && lookup_ci_set(&policy.known_aoai_callers, &aoai.resource_id).is_some_and(|known| {
+        let new_caller_id = !baseline_warmup
+            && !aoai.caller_identity.trim().is_empty()
+            && caller_baseline.is_some_and(|known| {
                 !known
                     .iter()
                     .any(|c| c.eq_ignore_ascii_case(aoai.caller_identity.trim()))
@@ -1303,7 +1392,37 @@ pub fn evaluate_extended_controls(
             );
         let error_burst = aoai.http_401_count.saturating_add(aoai.http_429_count)
             >= policy.aoai_error_burst_threshold;
-        if token_spike || req_spike || error_burst || new_ip || new_caller_id {
+        let fired = token_spike || req_spike || error_burst || new_ip || new_caller_id;
+        if !fired && baseline_warmup {
+            out.push(MandatoryControlFinding {
+                control_id: String::from("fdai.mon.ex-10"),
+                priority: MandatoryPriority::Medium,
+                severity: AttackPathSeverity::Low,
+                channel: MandatoryNotificationChannel::TeamsOnly,
+                direct_azure_alert_sms: false,
+                status: MandatoryEvaluationStatus::Abstained,
+                actor: if aoai.caller_identity.trim().is_empty() {
+                    String::from("aoai-usage-guard")
+                } else {
+                    aoai.caller_identity.clone()
+                },
+                source_ip: aoai.caller_ip.clone(),
+                target_resource: aoai.resource_id.clone(),
+                subscription_id: aoai.subscription_id.clone(),
+                event_time_ms: aoai.timestamp_ms,
+                title_en: String::from("AOAI caller/IP baseline warming up; novelty checks abstained"),
+                title_ko: String::from("AOAI 호출자·IP 기준선 수집 중으로 새 IP·새 호출자 평가를 보류(abstained)합니다(급증·401/429 탐지는 동작)."),
+                evidence: vec![
+                    String::from("abstain_reason=baseline_warmup"),
+                    format!("baseline_days={}", aoai.baseline_sample_days),
+                    format!("ip_baseline_present={}", ip_baseline.is_some()),
+                    format!("caller_baseline_present={}", caller_baseline.is_some()),
+                ],
+                governance_proposal_hint: None,
+            });
+            continue;
+        }
+        if fired {
             out.push(MandatoryControlFinding {
                 control_id: String::from("fdai.mon.ex-10"),
                 priority: MandatoryPriority::High,
@@ -1335,6 +1454,7 @@ pub fn evaluate_extended_controls(
                     format!("http_429={}", aoai.http_429_count),
                     format!("new_ip={new_ip}"),
                     format!("new_caller={new_caller_id}"),
+                    format!("baseline_warmup={baseline_warmup}"),
                 ],
                 governance_proposal_hint: None,
             });

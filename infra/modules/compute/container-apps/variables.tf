@@ -927,3 +927,20 @@ variable "mandatory_policy_json" {
   type        = string
   default     = ""
 }
+
+variable "mandatory_workspace_ids" {
+  description = "Optional CSV of Log Analytics workspace customer ids (primary first) emitted as FDAI_MANDATORY_WORKSPACE_IDS; the mandatory observer reads every listed workspace in place."
+  type        = string
+  default     = ""
+}
+
+variable "mandatory_la_group_size" {
+  description = "Workspaces per unioned Log Analytics query (FDAI_MANDATORY_LA_GROUP_SIZE); emitted only with FDAI_MANDATORY_WORKSPACE_IDS."
+  type        = number
+  default     = 10
+
+  validation {
+    condition     = var.mandatory_la_group_size >= 1 && var.mandatory_la_group_size <= 50 && floor(var.mandatory_la_group_size) == var.mandatory_la_group_size
+    error_message = "mandatory_la_group_size must be a whole number between 1 and 50."
+  }
+}

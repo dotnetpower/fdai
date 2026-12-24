@@ -118,7 +118,81 @@ CREATE TABLE IF NOT EXISTS mandatory_monitoring_baselines (\
     avg_15m DOUBLE PRECISION NOT NULL,\
     updated_at_ms BIGINT NOT NULL,\
     PRIMARY KEY (resource_id, metric_name, kst_hour)\
+);\
+ALTER TABLE mandatory_monitoring_baselines ADD COLUMN IF NOT EXISTS day_buckets_json JSONB;\
+CREATE TABLE IF NOT EXISTS mandatory_monitoring_state_blobs (\
+    blob_key TEXT PRIMARY KEY,\
+    updated_at_ms BIGINT NOT NULL,\
+    expires_at_ms BIGINT,\
+    blob_json JSONB NOT NULL\
 );";
+
+/// State-blob key for the rolling 65-minute ARM correlation ring (`ex-03` / `al-*` history).
+pub const ARM_RING_BLOB_KEY: &str = "arm_ring";
+/// State-blob key for learned 14-day identity baselines (`ex-08` / `ex-09` / `ex-10` / `al-04`).
+pub const LEARNED_IDENTITIES_BLOB_KEY: &str = "learned_identities";
+/// State-blob key prefix for per-app Kudu known artifact sets (`pq-03` ③ new-since-last-snapshot).
+pub const KUDU_KNOWN_BLOB_PREFIX: &str = "kudu_known:";
+/// State-blob key for the latest per-subscription Activity Log workspace coverage snapshot.
+pub const ACTIVITY_LOG_COVERAGE_BLOB_KEY: &str = "activity_log_coverage";
+
+fn validate_blob_key(key: &str) -> Result<&str, &'static str> {
+    let k = key.trim();
+    if k.is_empty() || k.len() > 640 || k.chars().any(char::is_control) {
+        return Err("invalid_state_blob_key");
+    }
+    Ok(k)
+}
+
+/// Builds an injection-safe upsert for a JSON state blob with optional absolute expiry.
+pub fn build_upsert_state_blob_sql(
+    key: &str,
+    blob: &Value,
+    updated_at_ms: i64,
+    expires_at_ms: Option<i64>,
+) -> Result<String, &'static str> {
+    let k = validate_blob_key(key)?;
+    let payload = serde_json::to_string(blob).map_err(|_| "state_blob_serialization_failed")?;
+    let key_q = pg_quote_literal(k);
+    let json_q = pg_quote_literal(&payload);
+    let exp = expires_at_ms.map_or_else(|| String::from("NULL"), |v| v.to_string());
+    Ok(format!(
+        "INSERT INTO mandatory_monitoring_state_blobs (blob_key, updated_at_ms, expires_at_ms, blob_json) \
+         VALUES ({key_q}, {updated_at_ms}, {exp}, {json_q}::jsonb) \
+         ON CONFLICT (blob_key) DO UPDATE SET \
+           updated_at_ms = EXCLUDED.updated_at_ms, \
+           expires_at_ms = EXCLUDED.expires_at_ms, \
+           blob_json = EXCLUDED.blob_json;"
+    ))
+}
+
+/// Builds an upsert for a 14-day KST same-hour series including per-day buckets (G4).
+pub fn build_upsert_baseline_series_sql(
+    resource_id: &str,
+    metric_name: &str,
+    kst_hour: u8,
+    sample_days: u16,
+    avg_15m: f64,
+    day_buckets: &Value,
+    updated_at_ms: i64,
+) -> Result<String, &'static str> {
+    let base = build_upsert_baseline_sql(
+        resource_id,
+        metric_name,
+        kst_hour,
+        sample_days,
+        avg_15m,
+        updated_at_ms,
+    )?;
+    let payload = serde_json::to_string(day_buckets).map_err(|_| "baseline_serialization_failed")?;
+    let json_q = pg_quote_literal(&payload);
+    let res_q = pg_quote_literal(&resource_id.trim().to_ascii_lowercase());
+    let met_q = pg_quote_literal(metric_name.trim());
+    Ok(format!(
+        "{base} UPDATE mandatory_monitoring_baselines SET day_buckets_json = {json_q}::jsonb \
+         WHERE resource_id = {res_q} AND metric_name = {met_q} AND kst_hour = {kst_hour};"
+    ))
+}
 
 /// Builds a safe, injection-proof SQL `INSERT ... ON CONFLICT DO UPDATE` statement for an ARG snapshot.
 pub fn build_upsert_arg_snapshot_sql(
@@ -228,6 +302,12 @@ impl MandatoryObserverPersistence {
     #[must_use]
     pub fn is_pg_configured(&self) -> bool {
         self.pg_config.is_some()
+    }
+
+    /// Parsed PostgreSQL config (workspace discovery reuse); never exposes the raw DSN.
+    #[must_use]
+    pub(crate) fn pg_config(&self) -> Option<&PgConnectionConfig> {
+        self.pg_config.as_ref()
     }
 
     #[must_use]
@@ -340,6 +420,114 @@ impl MandatoryObserverPersistence {
             .await
             .map_err(|e| format!("pg_baseline_upsert_failed: {e}"))?;
         Ok(true)
+    }
+
+    /// Executes pre-built, validated upsert statements in bounded batches (best effort).
+    pub async fn execute_upserts(&self, statements: &[String]) -> Result<bool, String> {
+        let Some(cfg) = &self.pg_config else {
+            return Ok(false);
+        };
+        if statements.is_empty() {
+            return Ok(true);
+        }
+        let mut client = PgWireClient::checkout_pooled(cfg)
+            .await
+            .map_err(|e| format!("pg_connect_failed: {e}"))?;
+        self.ensure_schema(&mut client).await?;
+        for chunk in statements.chunks(50) {
+            client
+                .simple_query(&chunk.join(" "))
+                .await
+                .map_err(|e| format!("pg_batch_upsert_failed: {e}"))?;
+        }
+        Ok(true)
+    }
+
+    /// Best-effort durable upsert of a JSON state blob (ARM ring, learned identities, Kudu sets).
+    pub async fn persist_state_blob(
+        &self,
+        key: &str,
+        blob: &Value,
+        updated_at_ms: i64,
+        expires_at_ms: Option<i64>,
+    ) -> Result<bool, String> {
+        if self.pg_config.is_none() {
+            return Ok(false);
+        }
+        let sql = build_upsert_state_blob_sql(key, blob, updated_at_ms, expires_at_ms)
+            .map_err(str::to_string)?;
+        self.execute_upserts(&[sql]).await
+    }
+
+    /// Loads non-expired state blobs whose key equals `key` or (when `prefix`) starts with it.
+    pub async fn load_state_blobs(
+        &self,
+        key: &str,
+        prefix: bool,
+        now_ms: i64,
+    ) -> Result<Vec<(String, Value)>, String> {
+        let Some(cfg) = &self.pg_config else {
+            return Ok(Vec::new());
+        };
+        let k = validate_blob_key(key).map_err(str::to_string)?;
+        let mut client = PgWireClient::checkout_pooled(cfg)
+            .await
+            .map_err(|e| format!("pg_connect_failed: {e}"))?;
+        self.ensure_schema(&mut client).await?;
+        let cond = if prefix {
+            format!("left(blob_key, {}) = {}", k.chars().count(), pg_quote_literal(k))
+        } else {
+            format!("blob_key = {}", pg_quote_literal(k))
+        };
+        let res = client
+            .simple_query(&format!(
+                "SELECT blob_key, blob_json::text FROM mandatory_monitoring_state_blobs \
+                 WHERE {cond} AND (expires_at_ms IS NULL OR expires_at_ms > {now_ms}) LIMIT 5000;"
+            ))
+            .await
+            .map_err(|e| format!("pg_load_state_blobs_failed: {e}"))?;
+        let mut out = Vec::new();
+        for row in res.rows {
+            let key = row.first().and_then(|v| v.as_deref()).unwrap_or("").to_string();
+            let raw = row.get(1).and_then(|v| v.as_deref()).unwrap_or("");
+            if key.is_empty() || raw.is_empty() {
+                continue;
+            }
+            if let Ok(val) = serde_json::from_str::<Value>(raw) {
+                out.push((key, val));
+            }
+        }
+        Ok(out)
+    }
+
+    /// Loads persisted 14-day KST same-hour series `(resource, metric, hour, day_buckets_json)`.
+    pub async fn load_baseline_series(&self) -> Result<Vec<(String, String, u8, Value)>, String> {
+        let Some(cfg) = &self.pg_config else {
+            return Ok(Vec::new());
+        };
+        let mut client = PgWireClient::checkout_pooled(cfg)
+            .await
+            .map_err(|e| format!("pg_connect_failed: {e}"))?;
+        self.ensure_schema(&mut client).await?;
+        let res = client
+            .simple_query(
+                "SELECT resource_id, metric_name, kst_hour::text, day_buckets_json::text \
+                 FROM mandatory_monitoring_baselines WHERE day_buckets_json IS NOT NULL LIMIT 8192;",
+            )
+            .await
+            .map_err(|e| format!("pg_load_baselines_failed: {e}"))?;
+        let mut out = Vec::new();
+        for row in res.rows {
+            let get = |i: usize| row.get(i).and_then(|v| v.as_deref()).unwrap_or("").to_string();
+            let Ok(hour) = get(2).trim().parse::<u8>() else {
+                continue;
+            };
+            let Ok(val) = serde_json::from_str::<Value>(&get(3)) else {
+                continue;
+            };
+            out.push((get(0), get(1), hour, val));
+        }
+        Ok(out)
     }
 
     /// Reads live Log Analytics table row counts and observer error status from `state_kv`

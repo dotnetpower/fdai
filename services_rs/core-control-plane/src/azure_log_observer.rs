@@ -140,8 +140,9 @@ pub struct LogObserverSnapshot {
     pub threat_signature_catalog_rules: usize,
 }
 
+/// Keyless MI bearer token cache entry (shared with `mandatory_monitoring_observer` live lanes).
 #[derive(Debug, Clone)]
-struct CachedToken {
+pub(crate) struct CachedToken {
     token: String,
     expires_at: Instant,
 }
@@ -257,7 +258,7 @@ impl AzureLogObserverState {
         });
     }
 
-    async fn acquire_cached_token(
+    pub(crate) async fn acquire_cached_token(
         cache: &RwLock<Option<CachedToken>>,
         scope: &str,
         force_refresh: bool,
@@ -396,7 +397,10 @@ impl AzureLogObserverState {
     }
 
     async fn probe_log_analytics(&self, dsn: &str) -> Option<LogAnalyticsOutcome> {
-        let discovery = discover_approved_log_workspaces(dsn, self.config.workspace_id.as_deref()).await;
+        let discovery = match PgConnectionConfig::from_dsn(dsn) {
+            Ok(cfg) => discover_approved_log_workspaces_with_pg(&cfg, self.config.workspace_id.as_deref()).await,
+            Err(_) => crate::azure_log_observer_telemetry::WorkspaceDiscoveryReport::default(),
+        };
         let workspaces = discovery.queryable;
         let skipped_private_only = discovery.skipped_private_only_count;
         if workspaces.is_empty() {
@@ -1039,7 +1043,7 @@ fn is_valid_azure_guid_or_slug(raw: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-fn is_auth_token_error(err: &str) -> bool {
+pub(crate) fn is_auth_token_error(err: &str) -> bool {
     let low = err.to_ascii_lowercase();
     low.starts_with("http 401:")
         || low.contains("expiredauthenticationtoken")
@@ -1068,7 +1072,7 @@ fn is_allowed_azure_url(url: &str) -> bool {
         || url.starts_with("https://management.azure.com/")
 }
 
-async fn http_json_request(
+pub(crate) async fn http_json_request(
     method: Method,
     url: &str,
     bearer_token: &str,
@@ -1199,8 +1203,9 @@ fn parse_authorized_rg_scopes_for_subscription(sub_id: &str) -> Result<Option<Ve
 
 /// Discover approved Log Analytics workspace IDs (`customerId`) inside `AuthorizedScopeEnvelope`,
 /// skipping any workspace suppressed by `evaluate_permission_suppression` with policy/etag/backend checks.
-async fn discover_approved_log_workspaces(
-    dsn: &str,
+/// Also reused by `mandatory_monitoring_observer` (multi-workspace read-in-place).
+pub(crate) async fn discover_approved_log_workspaces_with_pg(
+    pg_cfg: &PgConnectionConfig,
     default_ws: Option<&str>,
 ) -> crate::azure_log_observer_telemetry::WorkspaceDiscoveryReport {
     use fdai_domain_core::telemetry_governance::{
@@ -1211,8 +1216,7 @@ async fn discover_approved_log_workspaces(
 
     let gw_cfg = crate::telemetry_gateway::TelemetryGatewayConfig::from_env();
     let mut envelope = gw_cfg.envelope.clone();
-    let Ok(pg_cfg) = PgConnectionConfig::from_dsn(dsn) else { return WorkspaceDiscoveryReport::default(); };
-    let Ok(mut client) = PgWireClient::checkout_pooled(&pg_cfg).await else { return WorkspaceDiscoveryReport::default(); };
+    let Ok(mut client) = PgWireClient::checkout_pooled(pg_cfg).await else { return WorkspaceDiscoveryReport::default(); };
     if let Ok(scope_q) = client
         .simple_query(
             "SELECT value::text FROM state_kv WHERE key = 'settings:onboarding:azure-scope:v1' LIMIT 1",
@@ -1359,7 +1363,7 @@ async fn discover_approved_log_workspaces(
             }
         }
     }
-    PgWireClient::checkin_pooled(&pg_cfg, client).await;
+    PgWireClient::checkin_pooled(pg_cfg, client).await;
     WorkspaceDiscoveryReport { queryable: out, skipped_private_only_count }
 }
 

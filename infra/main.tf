@@ -288,14 +288,19 @@ resource "azurerm_consumption_budget_resource_group" "monthly" {
 
   # One notification per threshold (each carrying the full email list). A
   # per-email dynamic would blow past Azure's 5-notifications-per-budget cap
-  # once more than two addresses are configured.
+  # once more than two addresses are configured. Forecasted early-warning
+  # ladder (default 50/80/100%) plus the original 90% / 100% Actual alerts;
+  # the variable validation keeps the total at or below 5.
   dynamic "notification" {
-    for_each = length(var.budget_alert_emails) > 0 ? toset(["90", "100"]) : toset([])
+    for_each = length(var.budget_alert_emails) > 0 ? merge(
+      { for t in var.budget_forecasted_alert_thresholds : "Forecasted-${t}" => { threshold = t, type = "Forecasted" } },
+      { "Actual-90" = { threshold = 90, type = "Actual" }, "Actual-100" = { threshold = 100, type = "Actual" } },
+    ) : {}
     content {
       enabled        = true
-      threshold      = tonumber(notification.value)
+      threshold      = notification.value.threshold
       operator       = "GreaterThanOrEqualTo"
-      threshold_type = notification.value == "100" ? "Forecasted" : "Actual"
+      threshold_type = notification.value.type
       contact_emails = var.budget_alert_emails
     }
   }
@@ -3024,6 +3029,8 @@ module "compute" {
   mandatory_monitoring_enabled = var.enable_mandatory_35_monitoring
   mandatory_scheduler_enabled  = var.enable_mandatory_35_monitoring && var.mandatory_scheduler_enabled
   mandatory_policy_json        = local.mandatory_monitoring_policy_json
+  mandatory_workspace_ids      = var.enable_mandatory_35_monitoring ? local.mandatory_workspace_ids_csv : ""
+  mandatory_la_group_size      = var.mandatory_la_workspace_group_size
 
   # Persistence DSNs (KV-backed; executor MI reads at runtime).
   state_store_dsn_secret_id        = azurerm_key_vault_secret.state_store_dsn.id
@@ -3494,6 +3501,8 @@ module "monitoring" {
   alert_webhook_aad_tenant_id      = var.mandatory_webhook_aad_tenant_id
   teams_webhook_url                = var.teams_webhook_url
   security_sms_receivers           = var.security_sms_receivers
+  security_logic_app_resource_id   = var.mandatory_logic_app_receiver_resource_id
+  security_logic_app_callback_url  = var.mandatory_logic_app_receiver_callback_url
 
   postgres_id            = module.state_store.id
   key_vault_id           = module.key_vault.id
@@ -3519,7 +3528,44 @@ locals {
     azure_internal_ip_cidrs          = var.mandatory_azure_internal_ip_cidrs
     break_glass_accounts             = var.mandatory_break_glass_upns
     allowed_kv_service_callers       = var.mandatory_allowed_kv_caller_oids
+    default_rollout_mode             = var.mandatory_default_rollout_mode
+    control_rollout_modes            = var.mandatory_control_rollout_modes
   }) : ""
+
+  # Multi-workspace coverage: the FDAI primary workspace is always first under the reserved
+  # key "primary"; customer workspaces are read in place (no diagnostic setting, no data copy).
+  mandatory_additional_workspaces = {
+    for ws in var.mandatory_log_analytics_workspaces : ws.key => ws
+  }
+  mandatory_workspace_customer_ids = distinct(concat(
+    [module.log_analytics.workspace_customer_id],
+    [for ws in var.mandatory_log_analytics_workspaces : lower(ws.customer_id)],
+  ))
+  mandatory_workspace_ids_csv = join(",", local.mandatory_workspace_customer_ids)
+  mandatory_workspace_count   = 1 + length(var.mandatory_log_analytics_workspaces)
+}
+
+# The primary workspace is wired automatically; listing it again would duplicate its rule set.
+check "mandatory_workspaces_exclude_primary" {
+  assert {
+    condition = alltrue([
+      for ws in var.mandatory_log_analytics_workspaces :
+      lower(ws.resource_id) != lower(module.log_analytics.workspace_id)
+    ])
+    error_message = "mandatory_log_analytics_workspaces must not repeat the FDAI primary workspace; it is always included under the key \"primary\"."
+  }
+}
+
+# Optional least-privilege read on each customer workspace for the core control plane identity
+# (the executor managed identity that runs the mandatory observer). Customers may grant
+# Log Analytics Reader themselves instead and leave this false.
+resource "azurerm_role_assignment" "mandatory_workspace_reader" {
+  for_each = var.enable_mandatory_35_monitoring && var.mandatory_assign_workspace_reader ? local.mandatory_additional_workspaces : {}
+
+  scope                = each.value.resource_id
+  role_definition_name = "Log Analytics Reader"
+  principal_id         = module.identity.principal_id
+  principal_type       = "ServicePrincipal"
 }
 
 # -----------------------------------------------------------------------
@@ -3534,15 +3580,16 @@ module "mandatory_activity_log_alerts" {
   count  = var.enable_mandatory_35_monitoring && var.enable_monitoring ? 1 : 0
   source = "./modules/security/mandatory-activity-log-alerts"
 
-  name_prefix                    = "al-${var.workload}${local.full_suffix}"
-  resource_group_name            = module.resource_group.name
-  location                       = "global"
-  subscription_id                = "/subscriptions/${data.azurerm_client_config.current.subscription_id}"
-  critical_action_group_id       = module.monitoring[0].security_critical_action_group_id
-  medium_action_group_id         = module.monitoring[0].action_group_id
-  fdai_webhook_action_group_id   = module.monitoring[0].fdai_webhook_action_group_id
-  direct_sms_for_contextual_high = var.mandatory_direct_sms_for_contextual_high
-  tags                           = merge(local.tags, { "fdai:component" = "mandatory-35-monitoring" })
+  name_prefix                             = "al-${var.workload}${local.full_suffix}"
+  resource_group_name                     = module.resource_group.name
+  location                                = "global"
+  subscription_id                         = "/subscriptions/${data.azurerm_client_config.current.subscription_id}"
+  critical_action_group_id                = module.monitoring[0].security_critical_action_group_id
+  medium_action_group_id                  = module.monitoring[0].security_medium_action_group_id
+  fdai_webhook_action_group_id            = module.monitoring[0].fdai_webhook_action_group_id
+  direct_sms_for_contextual_high          = var.mandatory_direct_sms_for_contextual_high
+  native_unfiltered_al17_al18_to_critical = var.mandatory_native_unfiltered_al17_al18_to_critical
+  tags                                    = merge(local.tags, { "fdai:component" = "mandatory-35-monitoring" })
 }
 
 module "mandatory_scheduled_queries" {
@@ -3553,8 +3600,9 @@ module "mandatory_scheduled_queries" {
   resource_group_name            = module.resource_group.name
   location                       = var.region
   log_analytics_workspace_id     = module.log_analytics.workspace_id
+  log_analytics_workspaces       = { for k, ws in local.mandatory_additional_workspaces : k => ws.resource_id }
   critical_action_group_id       = module.monitoring[0].security_critical_action_group_id
-  medium_action_group_id         = module.monitoring[0].action_group_id
+  medium_action_group_id         = module.monitoring[0].security_medium_action_group_id
   cicd_caller_allowlist          = var.mandatory_cicd_caller_allowlist
   allowed_kv_caller_oids         = var.mandatory_allowed_kv_caller_oids
   known_stopped_app_resource_ids = var.mandatory_known_stopped_app_resource_ids
@@ -3583,6 +3631,8 @@ module "cost_spike_containment_runbook" {
   monthly_budget_amount          = var.mandatory_monthly_budget_amount
   budget_start_date              = var.mandatory_budget_start_date
   budget_contact_emails          = var.mandatory_budget_contact_emails
+  budget_forecast_thresholds     = var.mandatory_budget_forecast_thresholds
+  monitored_vm_ids               = var.mandatory_monitored_vm_ids
   log_analytics_workspace_id     = module.log_analytics.workspace_id
   monitored_app_service_plan_ids = var.mandatory_monitored_app_service_plan_ids
   monitored_aoai_resource_ids = merge(
@@ -3618,6 +3668,23 @@ module "mandatory_azure_policy" {
   enable_mandatory_monitoring_initiative = true
   mandatory_policy_enforcement_mode      = var.mandatory_policy_enforcement_mode
   activity_log_workspace_id              = module.log_analytics.workspace_id
+  management_group_id                    = var.mandatory_policy_management_group_id
+  enforce_hard_deny_guardrails           = var.mandatory_enforce_hard_deny_guardrails
+  nsg_open_inbound_policy_effect         = var.mandatory_nsg_open_inbound_policy_effect
+
+  activity_log_event_hub_authorization_rule_id = var.mandatory_activity_log_event_hub_authorization_rule_id
+  activity_log_event_hub_name                  = var.mandatory_activity_log_event_hub_name
+
+  # 21-control Activity Log Alert DINE: rule set, al-NN naming, and routing are single-sourced
+  # from module.mandatory_activity_log_alerts (disabled when monitoring or the DINE toggle is off).
+  enable_activity_log_alerts_dine = var.enable_mandatory_activity_log_alert_dine && var.enable_monitoring
+  mandatory_activity_log_baseline = var.enable_mandatory_activity_log_alert_dine && var.enable_monitoring ? module.mandatory_activity_log_alerts[0].dine_baseline : null
+  mandatory_alert_action_group_ids = var.enable_mandatory_activity_log_alert_dine && var.enable_monitoring ? {
+    critical = module.monitoring[0].security_critical_action_group_id
+    medium   = module.monitoring[0].security_medium_action_group_id
+    webhook  = module.monitoring[0].fdai_webhook_action_group_id
+  } : null
+  mandatory_alert_resource_group_name = trimspace(var.mandatory_dine_alert_resource_group_name) != "" ? var.mandatory_dine_alert_resource_group_name : module.resource_group.name
 }
 
 # -----------------------------------------------------------------------

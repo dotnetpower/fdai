@@ -113,6 +113,11 @@ locals {
     },
   )
 
+  # Optional Logic App receiver (Teams Workflows / Adaptive Card relay) on the security Action Groups.
+  security_logic_app_enabled = (
+    var.security_logic_app_resource_id != null && nonsensitive(var.security_logic_app_callback_url != null)
+  )
+
   # Diagnostic-setting targets: stream platform logs + metrics to Log Analytics.
   diag_targets = { for k, v in {
     kv       = var.key_vault_id
@@ -207,6 +212,16 @@ resource "azurerm_monitor_action_group" "security_critical" {
     }
   }
 
+  dynamic "logic_app_receiver" {
+    for_each = local.security_logic_app_enabled ? [1] : []
+    content {
+      name                    = "security-logic-app"
+      resource_id             = var.security_logic_app_resource_id
+      callback_url            = var.security_logic_app_callback_url
+      use_common_alert_schema = true
+    }
+  }
+
   dynamic "sms_receiver" {
     for_each = range(nonsensitive(length(var.security_sms_receivers)))
     content {
@@ -219,6 +234,56 @@ resource "azurerm_monitor_action_group" "security_critical" {
   tags = merge(var.tags, {
     fdai_mandatory_monitoring = "true"
     fdai_channel              = "teams_sms"
+  })
+}
+
+# Section 3 #5 / Table 1 Medium routing: dedicated Medium-priority security Action Group
+# (Teams + FDAI Webhook, no SMS) so medium mandatory alerts stop sharing the generic primary group.
+resource "azurerm_monitor_action_group" "security_medium" {
+  name                = "${var.action_group_name}-sec-med"
+  resource_group_name = var.resource_group_name
+  short_name          = substr("${var.action_group_short_name}med", 0, 12)
+
+  dynamic "webhook_receiver" {
+    for_each = nonsensitive(var.alert_webhook_url == "") ? [] : [1]
+    content {
+      name                    = "fdai-ingress-webhook"
+      service_uri             = var.alert_webhook_url
+      use_common_alert_schema = true
+
+      dynamic "aad_auth" {
+        for_each = var.alert_webhook_aad_object_id == "" ? [] : [1]
+        content {
+          object_id      = var.alert_webhook_aad_object_id
+          identifier_uri = var.alert_webhook_aad_identifier_uri
+          tenant_id      = var.alert_webhook_aad_tenant_id
+        }
+      }
+    }
+  }
+
+  dynamic "webhook_receiver" {
+    for_each = nonsensitive(var.teams_webhook_url == "") ? [] : [1]
+    content {
+      name                    = "security-teams-webhook"
+      service_uri             = var.teams_webhook_url
+      use_common_alert_schema = true
+    }
+  }
+
+  dynamic "logic_app_receiver" {
+    for_each = local.security_logic_app_enabled ? [1] : []
+    content {
+      name                    = "security-logic-app"
+      resource_id             = var.security_logic_app_resource_id
+      callback_url            = var.security_logic_app_callback_url
+      use_common_alert_schema = true
+    }
+  }
+
+  tags = merge(var.tags, {
+    fdai_mandatory_monitoring = "true"
+    fdai_channel              = "teams"
   })
 }
 

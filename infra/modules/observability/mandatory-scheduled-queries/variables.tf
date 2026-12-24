@@ -9,8 +9,45 @@ variable "location" {
 }
 
 variable "log_analytics_workspace_id" {
-  description = "Central security Log Analytics workspace ARM resource ID."
+  description = "Primary (FDAI) Log Analytics workspace ARM resource ID. Its rule set keeps the original resource addresses (mandatory[\"<rule>\"]) and names (<name_prefix>-<rule>)."
   type        = string
+}
+
+variable "log_analytics_workspaces" {
+  description = <<-EOT
+    Additional existing Log Analytics workspaces (lowercase slug key -> ARM resource ID) that
+    already receive customer Activity Log / diagnostics. Every mandatory Scheduled Query Rule is
+    created once per workspace (address mandatory["<key>/<rule>"], name <name_prefix>-<key>-<rule>)
+    so the data is read in place, never copied. The primary workspace stays on
+    log_analytics_workspace_id; the key "primary" is reserved.
+  EOT
+  type        = map(string)
+  default     = {}
+
+  validation {
+    condition     = length(var.log_analytics_workspaces) <= 64
+    error_message = "log_analytics_workspaces supports at most 64 additional workspaces (18 rules x 65 workspaces stays far below the 5,000 log search alert rules per subscription limit)."
+  }
+
+  validation {
+    condition = alltrue([
+      for k in keys(var.log_analytics_workspaces) : can(regex("^[a-z0-9][a-z0-9-]{0,23}$", k)) && k != "primary"
+    ])
+    error_message = "log_analytics_workspaces keys must be lowercase slugs (^[a-z0-9][a-z0-9-]{0,23}$) and must not be the reserved key \"primary\"."
+  }
+
+  validation {
+    condition = alltrue([
+      for id in values(var.log_analytics_workspaces) :
+      can(regex("(?i)^/subscriptions/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/resourceGroups/[^/]+/providers/Microsoft\\.OperationalInsights/workspaces/[^/]+$", id))
+    ])
+    error_message = "log_analytics_workspaces values must be Log Analytics workspace ARM resource IDs."
+  }
+
+  validation {
+    condition     = length(distinct([for id in values(var.log_analytics_workspaces) : lower(id)])) == length(var.log_analytics_workspaces)
+    error_message = "log_analytics_workspaces must not list the same workspace twice."
+  }
 }
 
 variable "critical_action_group_id" {

@@ -20,7 +20,8 @@ use fdai_contracts::subscription_security::{AttackPathSeverity, SecurityActivity
 use serde_json::Value;
 
 use super::super::cross_plane_correlator::{
-    evaluate_cross_plane_correlation, extract_subscription_from_arm_id, AoaiDiagnosticRecord,
+    enrich_arm_activity_record_context, evaluate_cross_plane_correlation,
+    extract_subscription_from_arm_id, AoaiDiagnosticRecord,
     ArmActivityRecord, ContainmentWatchEntry, MgRbacAssignmentRecord, AI_SPRAWL_MIN_ACCOUNTS,
     AI_SPRAWL_MIN_SUBSCRIPTIONS,
 };
@@ -117,6 +118,8 @@ pub fn classify_arm_high_risk_operation(op_low: &str) -> Option<(&'static str, &
         Some(("arm_network_exposure_change", "high", 860))
     } else if op_low.contains("microsoft.web/sites/config/list/action")
         || op_low.contains("microsoft.web/sites/slots/config/list/action")
+        || op_low.contains("microsoft.web/sites/config/appsettings/list/action")
+        || op_low.contains("microsoft.web/sites/slots/config/appsettings/list/action")
         || op_low.contains("microsoft.web/sites/start/action")
         || op_low.contains("microsoft.web/sites/slots/start/action")
         || op_low.contains("microsoft.web/sites/slots/write")
@@ -639,20 +642,61 @@ pub fn synthesize_extended_runtime_events(
                 attrs,
             );
         } else if op.contains("microsoft.security/pricings/write") {
-            let mut attrs = BTreeMap::new();
-            attrs.insert(String::from("new_tier"), String::from("Free"));
-            attrs.insert(String::from("operation"), arm.operation.clone());
-            push_runtime_event(
-                &mut events,
-                "arm_activity",
-                "defender_pricing_updated",
-                arm.timestamp_ms,
-                arm.caller.clone(),
-                arm.caller_ip.clone(),
-                arm.resource_id.clone(),
-                sub,
-                attrs,
-            );
+            // DET-098: only a parsed `pricingTier == Free` downgrade is evidence; an unknown or
+            // Standard tier never synthesizes a downgrade event (no guessed tier).
+            let tier = arm.pricing_tier.trim();
+            if tier.eq_ignore_ascii_case("free") {
+                let mut attrs = BTreeMap::new();
+                attrs.insert(String::from("new_pricing_tier"), tier.to_string());
+                attrs.insert(String::from("operation"), arm.operation.clone());
+                push_runtime_event(
+                    &mut events,
+                    "arm_activity",
+                    "defender_pricing_updated",
+                    arm.timestamp_ms,
+                    arm.caller.clone(),
+                    arm.caller_ip.clone(),
+                    arm.resource_id.clone(),
+                    sub,
+                    attrs,
+                );
+            }
+        } else if op.contains("basicpublishingcredentialspolicies/write") {
+            // DET-135: SCM/FTP basic auth switched on (`properties.allow == true`). Missing `allow`
+            // evidence is not promoted to a runtime event (AL-18 still fails closed separately).
+            if arm.allow_basic_auth == Some(true) {
+                let channel = arm
+                    .resource_id
+                    .trim_end_matches('/')
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                let channel = if channel == "ftp" { "ftp" } else { "scm" };
+                let site_id = arm
+                    .resource_id
+                    .to_ascii_lowercase()
+                    .find("/basicpublishingcredentialspolicies")
+                    .map_or_else(|| arm.resource_id.clone(), |idx| arm.resource_id[..idx].to_string());
+                let mut attrs = BTreeMap::new();
+                attrs.insert(String::from("basic_auth_channel"), String::from(channel));
+                attrs.insert(
+                    format!("{channel}_basic_auth_enabled"),
+                    String::from("true"),
+                );
+                attrs.insert(String::from("operation"), arm.operation.clone());
+                push_runtime_event(
+                    &mut events,
+                    "arm_activity",
+                    "webapp_basic_auth_enabled",
+                    arm.timestamp_ms,
+                    arm.caller.clone(),
+                    arm.caller_ip.clone(),
+                    site_id,
+                    sub,
+                    attrs,
+                );
+            }
         } else if op.contains("cognitiveservices/accounts/regeneratekey") {
             let mut attrs = BTreeMap::new();
             attrs.insert(String::from("operation"), arm.operation.clone());
@@ -1011,7 +1055,7 @@ pub fn parse_arm_activity_record_from_value(row: &Value, default_ts_ms: i64) -> 
         .unwrap_or("")
         .to_string();
 
-    ArmActivityRecord {
+    let mut rec = ArmActivityRecord {
         timestamp_ms: ts,
         subscription_id: sub,
         caller,
@@ -1020,7 +1064,10 @@ pub fn parse_arm_activity_record_from_value(row: &Value, default_ts_ms: i64) -> 
         operation,
         resource_id,
         status,
-    }
+        ..ArmActivityRecord::default()
+    };
+    enrich_arm_activity_record_context(row, &mut rec);
+    rec
 }
 
 /// Cross-plane IR gap & defense-evasion correlation (C12/C13):

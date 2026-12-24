@@ -172,6 +172,11 @@ pub fn parse_azure_common_alert_schema(payload: &Value, fallback_now_ms: i64) ->
         .or_else(|| props.pointer("/deploymentCapacity"))
         .and_then(Value::as_u64);
 
+    let deployment_sku = first_non_empty(&[
+        str_at(&req_body_val, "/sku/name"),
+        str_at(props, "/deploymentSku"),
+    ]);
+
     let nsg_source_prefix = first_non_empty(&[
         str_at(&req_body_val, "/properties/sourceAddressPrefix"),
         str_at(props, "/sourceAddressPrefix"),
@@ -272,6 +277,7 @@ pub fn parse_azure_common_alert_schema(payload: &Value, fallback_now_ms: i64) ->
         allow_basic_auth,
         deployment_model,
         deployment_capacity,
+        deployment_sku,
         nsg_source_prefix,
         nsg_source_prefixes,
         nsg_access,

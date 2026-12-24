@@ -457,6 +457,7 @@ fn synthetic_e2e_cross_plane_llmjacking_distillation_and_confounder_zero_fp() {
                 "/subscriptions/sub-synth-0{i}/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/aoai-{i}"
             ),
             status: String::from("Succeeded"),
+            ..ArmActivityRecord::default()
         })
         .collect();
     let mg_rbac = vec![MgRbacAssignmentRecord {

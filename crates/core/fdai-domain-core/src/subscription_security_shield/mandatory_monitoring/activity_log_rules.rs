@@ -33,6 +33,115 @@ pub const WEBSITE_CONTRIBUTOR_ROLE_DEF_GUID: &str = "de139f84-1756-47bf-9be6-808
 /// Built-in Storage Account Key Operator Service Role GUID.
 pub const STORAGE_KEY_OPERATOR_ROLE_DEF_GUID: &str = "81a9662b-bebf-436f-a333-f67b29880f12";
 
+/// Exact (lowercase) Activity Log `OperationNameValue`s consumed by `al-01`..`al-21`, `ex-03`, and
+/// the `pq-02` caller-attribution join. The live collector pre-filters `AzureActivity` server-side
+/// to this list (plus [`MANDATORY_ACTIVITY_LOG_OPERATION_SUFFIXES`]) so multi-workspace reads stay
+/// bounded; `is_mandatory_activity_log_operation` mirrors the same KQL semantics (`in~` / `endswith`).
+pub const MANDATORY_ACTIVITY_LOG_OPERATIONS: &[&str] = &[
+    // al-01
+    "microsoft.web/sites/publishxml/action",
+    "microsoft.web/sites/slots/publishxml/action",
+    // al-02
+    "microsoft.web/sites/listpublishingcredentials/action",
+    "microsoft.web/sites/slots/listpublishingcredentials/action",
+    // al-03
+    "microsoft.web/sites/config/list/action",
+    "microsoft.web/sites/slots/config/list/action",
+    "microsoft.web/sites/config/appsettings/list/action",
+    "microsoft.web/sites/slots/config/appsettings/list/action",
+    // al-04
+    "microsoft.web/sites/host/listkeys/action",
+    "microsoft.web/sites/host/default/listkeys/action",
+    "microsoft.web/sites/slots/host/listkeys/action",
+    "microsoft.web/sites/slots/host/default/listkeys/action",
+    // al-05
+    "microsoft.web/sites/start/action",
+    "microsoft.web/sites/slots/start/action",
+    // al-06 / ex-03 prior RBAC
+    "microsoft.authorization/roleassignments/write",
+    // al-07
+    "microsoft.compute/virtualmachines/runcommand/action",
+    "microsoft.compute/virtualmachines/extensions/write",
+    "microsoft.compute/virtualmachinescalesets/virtualmachines/runcommand/action",
+    // al-08 / al-10 (PaaS)
+    "microsoft.cognitiveservices/accounts/write",
+    // al-09
+    "microsoft.web/sites/write",
+    "microsoft.web/sites/slots/write",
+    // al-10
+    "microsoft.network/networksecuritygroups/securityrules/write",
+    "microsoft.network/networksecuritygroups/write",
+    "microsoft.network/publicipaddresses/write",
+    "microsoft.storage/storageaccounts/write",
+    "microsoft.keyvault/vaults/write",
+    "microsoft.documentdb/databaseaccounts/write",
+    "microsoft.sql/servers/write",
+    "microsoft.dbforpostgresql/flexibleservers/write",
+    "microsoft.dbformysql/flexibleservers/write",
+    // al-11
+    "microsoft.compute/virtualmachines/runcommands/write",
+    "microsoft.hybridcompute/machines/runcommands/write",
+    // al-12
+    "microsoft.authorization/elevateaccess/action",
+    // al-13
+    "microsoft.authorization/roledefinitions/write",
+    // al-14
+    "microsoft.insights/diagnosticsettings/delete",
+    "microsoft.insights/diagnosticsettings/write",
+    "microsoft.insights/activitylogalerts/delete",
+    "microsoft.insights/activitylogalerts/write",
+    "microsoft.insights/scheduledqueryrules/delete",
+    "microsoft.insights/scheduledqueryrules/write",
+    "microsoft.insights/actiongroups/delete",
+    "microsoft.insights/actiongroups/write",
+    // al-15
+    "microsoft.authorization/policyassignments/delete",
+    "microsoft.authorization/policyexemptions/write",
+    // al-16
+    "microsoft.authorization/locks/delete",
+    // al-17
+    "microsoft.security/pricings/write",
+    // al-18
+    "microsoft.web/sites/basicpublishingcredentialspolicies/write",
+    "microsoft.web/sites/slots/basicpublishingcredentialspolicies/write",
+    // al-19
+    "microsoft.cognitiveservices/accounts/listkeys/action",
+    "microsoft.cognitiveservices/accounts/regeneratekey/action",
+    // al-20
+    "microsoft.cognitiveservices/accounts/deployments/write",
+    // al-21
+    "microsoft.storage/storageaccounts/listkeys/action",
+    "microsoft.storage/storageaccounts/listaccountsas/action",
+    "microsoft.storage/storageaccounts/listservicesas/action",
+    "microsoft.storage/storageaccounts/regeneratekey/action",
+    // pq-02 caller attribution (subnet delegation drift)
+    "microsoft.network/virtualnetworks/subnets/write",
+    "microsoft.network/virtualnetworks/write",
+];
+
+/// Lowercase `OperationNameValue` suffixes consumed generically (`al-10` DB firewall rules on any
+/// SQL/PostgreSQL/MySQL provider, `ex-03` key/SAS enumeration on any provider).
+pub const MANDATORY_ACTIVITY_LOG_OPERATION_SUFFIXES: &[&str] = &[
+    "/firewallrules/write",
+    "/listkeys/action",
+    "/regeneratekey/action",
+    "/listaccountsas/action",
+    "/listservicesas/action",
+    "/listpublishingcredentials/action",
+];
+
+/// `true` when `operation` passes the server-side `AzureActivity` pre-filter (`in~` exact list or a
+/// case-insensitive `endswith` suffix), i.e. the live collector will deliver it to the rules.
+#[must_use]
+pub fn is_mandatory_activity_log_operation(operation: &str) -> bool {
+    let op = operation.trim().to_ascii_lowercase();
+    !op.is_empty()
+        && (MANDATORY_ACTIVITY_LOG_OPERATIONS.contains(&op.as_str())
+            || MANDATORY_ACTIVITY_LOG_OPERATION_SUFFIXES
+                .iter()
+                .any(|s| op.ends_with(s)))
+}
+
 /// Minimum IPv4 range span (`/8` = 16,777,216 addresses) treated as overly broad internet exposure.
 const WIDE_IPV4_EXPOSURE_SPAN: u64 = 16_777_216;
 
@@ -76,6 +185,9 @@ pub struct MandatoryArmEvent {
     /// Optional AOAI deployment capacity (TPM/PTU) (for `al-20`).
     #[serde(default)]
     pub deployment_capacity: Option<u64>,
+    /// Optional AOAI deployment SKU name (`Standard`, `GlobalStandard`, `ProvisionedManaged`, ...) (for `al-20`).
+    #[serde(default)]
+    pub deployment_sku: String,
     /// Optional NSG singular source address prefix (`*`, `Any`, `Internet`, `0.0.0.0/0`).
     #[serde(default)]
     pub nsg_source_prefix: String,
@@ -117,9 +229,41 @@ impl From<&ArmActivityRecord> for MandatoryArmEvent {
             operation: r.operation.clone(),
             resource_id: r.resource_id.clone(),
             status: r.status.clone(),
+            location: r.location.clone(),
+            role_definition: r.role_definition_id.clone(),
+            site_state_before: r.site_state_before.clone(),
+            is_new_resource: r.is_new_resource,
+            pricing_tier: r.pricing_tier.clone(),
+            allow_basic_auth: r.allow_basic_auth,
+            deployment_model: r.deployment_model.clone(),
+            deployment_capacity: r.deployment_capacity,
+            deployment_sku: r.deployment_sku.clone(),
             ..Self::default()
         }
     }
+}
+
+/// Weighted combination of the three contextual key-lookup signals used by `al-04` / `al-19`
+/// (non-allowlisted caller, new source IP, 10-minute repetition).
+///
+/// Returns `None` when no signal fired. A single weak signal from an allowlisted caller (only a
+/// new IP, or only repetition) is reported at `Medium`; a non-allowlisted caller or two or more
+/// co-occurring signals escalate to `High`.
+fn weighted_key_lookup_priority(
+    non_allowed: bool,
+    new_ip: bool,
+    repeated: bool,
+) -> Option<(MandatoryPriority, u8)> {
+    let score = u8::from(non_allowed) + u8::from(new_ip) + u8::from(repeated);
+    if score == 0 {
+        return None;
+    }
+    let priority = if non_allowed || score >= 2 {
+        MandatoryPriority::High
+    } else {
+        MandatoryPriority::Medium
+    };
+    Some((priority, score))
 }
 
 fn is_failed_status(status: &str) -> bool {
@@ -638,25 +782,29 @@ pub fn evaluate_mandatory_activity_log_rules(
                 .get(&actor_key)
                 .map_or(1, |v| count_events_in_window(v, ev.timestamp_ms, TEN_MINUTES_MS));
             let repeated = count_10m >= policy.repeat_call_threshold_10m;
-            if !is_allowed_key || new_ip || repeated {
+            if let Some((priority, score)) =
+                weighted_key_lookup_priority(!is_allowed_key, new_ip, repeated)
+            {
                 push_violation(
                     out,
                     "fdai.mon.al-04",
-                    MandatoryPriority::High,
+                    priority,
                     false,
                     ev,
                     format!(
-                        "Function/slot host keys listed (non_allowed={}, new_ip={new_ip}, count_10m={count_10m})",
+                        "Function/slot host keys listed (non_allowed={}, new_ip={new_ip}, count_10m={count_10m}, signal_score={score})",
                         !is_allowed_key
                     ),
                     format!(
-                        "Function·슬롯 호스트 키 조회 탐지 (비허용={}, 새IP={new_ip}, 10분내={count_10m}회).",
+                        "Function·슬롯 호스트 키 조회 탐지 (비허용={}, 새IP={new_ip}, 10분내={count_10m}회, 가중점수={score}).",
                         !is_allowed_key
                     ),
                     vec![
                         format!("op={}", ev.operation),
+                        format!("non_allowed={}", !is_allowed_key),
                         format!("new_ip={new_ip}"),
                         format!("count_10m={count_10m}"),
+                        format!("signal_score={score}"),
                     ],
                 );
             }
@@ -690,25 +838,45 @@ pub fn evaluate_mandatory_activity_log_rules(
 
         // AL-06: roleAssignments/write (Privileged roles or outside allowed caller business hours)
         if op.contains("microsoft.authorization/roleassignments/write") {
+            // Design 2.1 #6: Owner/Contributor-class role (RoleDefinitionId) written by a caller
+            // outside the allowlist OR outside KST business hours. An allowlisted caller during
+            // business hours is the approved change path and does not alert. Non-privileged
+            // assignments only alert when `al06_alert_non_privileged_unallowlisted` is set.
             let privileged = is_privileged_role(&ev.role_definition, policy);
-            let allowed_rbac = contains_ci(&policy.allowed_rbac_callers, &ev.caller)
-                && is_kst_business_hours(ev.timestamp_ms, policy);
-            if privileged || !allowed_rbac {
+            // Only the explicit RBAC allowlist counts: a generic CI/CD principal granting
+            // Owner is itself a high-risk pattern (pipeline compromise) and stays alertable.
+            let allowlisted_caller = contains_ci(&policy.allowed_rbac_callers, &ev.caller);
+            let business_hours = is_kst_business_hours(ev.timestamp_ms, policy);
+            let allowed_rbac = allowlisted_caller && business_hours;
+            let fire_priority = if privileged && !allowed_rbac {
+                Some(MandatoryPriority::High)
+            } else if !privileged
+                && !allowlisted_caller
+                && policy.al06_alert_non_privileged_unallowlisted
+            {
+                Some(MandatoryPriority::Medium)
+            } else {
+                None
+            };
+            if let Some(priority) = fire_priority {
                 push_violation(
                     out,
                     "fdai.mon.al-06",
-                    MandatoryPriority::High,
+                    priority,
                     false,
                     ev,
                     format!(
-                        "RBAC role assignment written (privileged_role={privileged}, allowed_business_caller={allowed_rbac})"
+                        "RBAC role assignment written (privileged_role={privileged}, allowlisted_caller={allowlisted_caller}, kst_business_hours={business_hours})"
                     ),
                     format!(
-                        "역할 할당 변경 탐지 (특권역할={privileged}, 주간허용호출자={allowed_rbac})."
+                        "역할 할당 변경 탐지 (특권역할={privileged}, 허용호출자={allowlisted_caller}, 주간KST={business_hours})."
                     ),
                     vec![
                         format!("role={}", ev.role_definition),
                         format!("target_principal={}", ev.target_principal_id),
+                        format!("privileged_role={privileged}"),
+                        format!("allowlisted_caller={allowlisted_caller}"),
+                        format!("kst_business_hours={business_hours}"),
                         format!("allowed_business_caller={allowed_rbac}"),
                     ],
                 );
@@ -766,11 +934,16 @@ pub fn evaluate_mandatory_activity_log_rules(
         if op.contains("microsoft.web/sites/slots/write") || op.contains("microsoft.web/sites/write") {
             let slot_name = extract_slot_name(&ev.resource_id).unwrap_or("");
             let is_restore_slot = slot_name.to_ascii_lowercase().starts_with("restore-");
+            let is_unapproved_new_slot = ev.is_new_resource
+                && !slot_name.is_empty()
+                && !is_restore_slot
+                && !policy.approved_slot_names.is_empty()
+                && !contains_ci(&policy.approved_slot_names, slot_name);
             if ev.is_new_resource || is_restore_slot {
                 push_violation(
                     out,
                     "fdai.mon.al-09",
-                    if is_restore_slot && !is_ci {
+                    if (is_restore_slot || is_unapproved_new_slot) && !is_ci {
                         MandatoryPriority::High
                     } else {
                         MandatoryPriority::Medium
@@ -788,6 +961,7 @@ pub fn evaluate_mandatory_activity_log_rules(
                     vec![
                         format!("slot={slot_name}"),
                         format!("is_restore_slot={is_restore_slot}"),
+                        format!("is_unapproved_new_slot={is_unapproved_new_slot}"),
                     ],
                 );
             }
@@ -1030,25 +1204,29 @@ pub fn evaluate_mandatory_activity_log_rules(
                 .get(&actor_key)
                 .map_or(1, |v| count_events_in_window(v, ev.timestamp_ms, TEN_MINUTES_MS));
             let repeated = count_10m >= policy.repeat_call_threshold_10m;
-            if !is_allowed_key || new_ip || repeated {
+            if let Some((priority, score)) =
+                weighted_key_lookup_priority(!is_allowed_key, new_ip, repeated)
+            {
                 push_violation(
                     out,
                     "fdai.mon.al-19",
-                    MandatoryPriority::High,
+                    priority,
                     false,
                     ev,
                     format!(
-                        "AOAI key listed/regenerated (non_allowed={}, new_ip={new_ip}, count_10m={count_10m})",
+                        "AOAI key listed/regenerated (non_allowed={}, new_ip={new_ip}, count_10m={count_10m}, signal_score={score})",
                         !is_allowed_key
                     ),
                     format!(
-                        "AOAI 키 조회·재발급 탐지 (비허용={}, 새IP={new_ip}, 10분내={count_10m}회).",
+                        "AOAI 키 조회·재발급 탐지 (비허용={}, 새IP={new_ip}, 10분내={count_10m}회, 가중점수={score}).",
                         !is_allowed_key
                     ),
                     vec![
                         format!("op={}", ev.operation),
+                        format!("non_allowed={}", !is_allowed_key),
                         format!("new_ip={new_ip}"),
                         format!("count_10m={count_10m}"),
+                        format!("signal_score={score}"),
                     ],
                 );
             }
@@ -1057,14 +1235,22 @@ pub fn evaluate_mandatory_activity_log_rules(
         // AL-20: Microsoft.CognitiveServices/accounts/deployments/write (unapproved model/capacity)
         if op.contains("microsoft.cognitiveservices/accounts/deployments/write") {
             let model_lc = ev.deployment_model.trim().to_ascii_lowercase();
-            let cap = ev.deployment_capacity.unwrap_or(0);
-            let approved = if model_lc.is_empty() {
-                false
-            } else if let Some(max_cap) = lookup_ci_u64(&policy.approved_aoai_model_max_capacity, &model_lc) {
-                cap <= max_cap
-            } else {
-                false
+            // Missing capacity/SKU evidence is never treated as approved (fail-closed, like al-17/al-18).
+            let cap_opt = ev.deployment_capacity;
+            let cap = cap_opt.unwrap_or(0);
+            let sku = ev.deployment_sku.trim();
+            let model_ok = !model_lc.is_empty()
+                && lookup_ci_u64(&policy.approved_aoai_model_max_capacity, &model_lc).is_some();
+            let capacity_ok = match (
+                cap_opt,
+                lookup_ci_u64(&policy.approved_aoai_model_max_capacity, &model_lc),
+            ) {
+                (Some(c), Some(max_cap)) => c <= max_cap,
+                _ => false,
             };
+            let sku_ok = policy.approved_aoai_skus.is_empty()
+                || (!sku.is_empty() && contains_ci(&policy.approved_aoai_skus, sku));
+            let approved = model_ok && capacity_ok && sku_ok;
             if !approved {
                 push_violation(
                     out,
@@ -1083,6 +1269,11 @@ pub fn evaluate_mandatory_activity_log_rules(
                     vec![
                         format!("model={}", ev.deployment_model),
                         format!("capacity={cap}"),
+                        format!("capacity_present={}", cap_opt.is_some()),
+                        format!("sku={sku}"),
+                        format!("model_ok={model_ok}"),
+                        format!("capacity_ok={capacity_ok}"),
+                        format!("sku_ok={sku_ok}"),
                     ],
                 );
             }

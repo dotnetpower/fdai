@@ -368,11 +368,12 @@ fn wave2_bypass_closures_slots_evasion_failed_recon_2hop_and_ipv4_cidr() {
         },
         // 3. Policy exemption bypass -> MUST alert AL-15
         arm_ev("Microsoft.Authorization/policyExemptions/write", "rogue@example.invalid", KST_BUSINESS_HOURS_MS),
-        // 4. Expanded AL-06 role: User Access Administrator by allowed dayshift caller -> still privileged, MUST alert AL-06
+        // 4. Expanded AL-06 role: User Access Administrator by a NON-allowlisted caller -> privileged, MUST alert AL-06
+        //    (design 2.1 #6: an allowlisted caller during KST business hours is the approved path and no longer alerts)
         MandatoryArmEvent {
             role_definition: USER_ACCESS_ADMIN_ROLE_DEF_GUID.to_string(),
             target_principal_id: String::from("11111111-2222-3333-4444-555555555555"),
-            ..arm_ev("Microsoft.Authorization/roleAssignments/write", "admin-day@example.invalid", KST_BUSINESS_HOURS_MS - 30_000)
+            ..arm_ev("Microsoft.Authorization/roleAssignments/write", "iam-unlisted@example.invalid", KST_BUSINESS_HOURS_MS - 30_000)
         },
         // 5. 2-Hop EX-03: Human user (with matching caller_object_id) calls Storage listAccountSas within 60m!
         MandatoryArmEvent {
@@ -635,6 +636,7 @@ fn wave3_and_fp_fn_noise_audit_dedup_kudu_ntanet_entra_kv_aoai_and_ex06() {
                 source_ip: String::from("10.0.0.8"),
                 secret_read_count: 5,
                 operation_name: String::from("KeyBackup"),
+                baseline_sample_days: None,
             },
             // Unknown caller performing KeyDecrypt -> MUST alert EX-09
             KeyVaultAccessSample {
@@ -645,6 +647,7 @@ fn wave3_and_fp_fn_noise_audit_dedup_kudu_ntanet_entra_kv_aoai_and_ex06() {
                 source_ip: String::from("198.51.100.55"),
                 secret_read_count: 1,
                 operation_name: String::from("KeyDecrypt"),
+                baseline_sample_days: None,
             },
         ],
         aoai_usage_samples: vec![

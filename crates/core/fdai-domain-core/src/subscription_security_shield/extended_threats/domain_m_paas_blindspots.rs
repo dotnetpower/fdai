@@ -81,6 +81,27 @@ fn detect_det_135_kudu_basic_auth_or_ftps(bundle: &ExtendedTelemetryBundle, out:
                 vec![format!("scm_basic_auth={scm_basic}"), format!("ftps_all_allowed={ftps_all}")],
             ));
         }
+    }    // Activity Log path: `basicPublishingCredentialsPolicies/write` with `allow == true`
+    // synthesized by the streaming bridge (`webapp_basic_auth_enabled`).
+    for ev in &bundle.runtime_events {
+        if ev.event_type != "webapp_basic_auth_enabled" {
+            continue;
+        }
+        let scm_basic = attr_bool(&ev.attributes, "scm_basic_auth_enabled");
+        let ftp_basic = attr_bool(&ev.attributes, "ftp_basic_auth_enabled");
+        if scm_basic || ftp_basic {
+            out.push(make_finding(
+                "DET-135", DOMAIN, AttackPathSeverity::High, &["T1078", "T1190"], &ev.actor,
+                &ev.target_resource, &ev.subscription_id, ev.timestamp_ms, None, false,
+                format!("App Service basic auth switched on via Activity Log (scm={scm_basic}, ftp={ftp_basic})"),
+                format!("Activity Log에서 App Service 기본 인증 활성화(allow=true)가 탐지되었습니다 (SCM={scm_basic}, FTP={ftp_basic})."),
+                vec![
+                    String::from("source=activity_log"),
+                    format!("scm_basic_auth={scm_basic}"),
+                    format!("ftp_basic_auth={ftp_basic}"),
+                ],
+            ));
+        }
     }
 }
 

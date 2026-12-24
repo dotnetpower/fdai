@@ -10,9 +10,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+use super::activity_log_coverage::{
+    ActivityLogCoverageReport, ActivityLogCoverageState, ACTIVITY_LOG_COVERAGE_AFFECTED_CONTROLS,
+    ACTIVITY_LOG_COVERAGE_GAP_ADVISORY, TELEMETRY_COVERAGE_CATEGORY,
+};
 use super::{
     mandatory_35_control_ids, MandatoryEvaluationStatus, MandatoryMonitoringPolicy,
-    MandatoryMonitoringReport, TelemetryTableHealth, MANDATORY_CONTROL_COUNT,
+    MandatoryMonitoringReport, MandatoryRolloutMode, TelemetryTableHealth, MANDATORY_CONTROL_COUNT,
 };
 
 /// Explicit operational state for each of the 35 mandatory controls (never false-green).
@@ -42,7 +46,7 @@ pub enum ReadinessAdvisorySeverity {
 pub struct PolicyReadinessAdvisory {
     pub code: String,
     pub severity: ReadinessAdvisorySeverity,
-    /// `"runtime_policy" | "allowlist_config" | "baseline_warmup" | "telemetry_silence" | "external_azure_prerequisite" | "opt_in_feature" | "durability_security"`
+    /// `"runtime_policy" | "allowlist_config" | "baseline_warmup" | "telemetry_silence" | "external_azure_prerequisite" | "opt_in_feature" | "durability_security" | "rollout_shadow"`
     pub category: String,
     pub policy_key: String,
     pub auto_detectable: bool,
@@ -80,6 +84,8 @@ pub struct MandatoryMonitoringRuntimeContext {
     pub log_observer_error: Option<String>,
     pub observed_tables: Vec<TelemetryTableHealth>,
     pub last_report: Option<MandatoryMonitoringReport>,
+    /// Latest per-subscription Activity Log workspace coverage (multi-workspace read-in-place).
+    pub activity_log_coverage: Option<ActivityLogCoverageReport>,
 }
 
 /// Complete 35-control operational readiness report surfaced via `/readiness` and Console API.
@@ -312,6 +318,28 @@ pub fn collect_policy_advisories(policy: &MandatoryMonitoringPolicy) -> Vec<Poli
             summary_ko: s("known_aoai_ips 및 known_aoai_callers가 비어 있어 EX-10 새 IP·PE 호출자 탐지가 Rust 평가에서 비활성 상태입니다(토큰·401/429 급증 탐지는 동작)."),
             remediation_en: s("Populate known_aoai_ips for public endpoints and known_aoai_callers (Entra OID/SP) for Private Endpoint AOAI accounts."),
             remediation_ko: s("퍼블릭 AOAI는 known_aoai_ips, Private Endpoint AOAI는 known_aoai_callers(Entra OID/SP) 기준선을 등록하세요."),
+        });
+    }
+
+    let shadow_controls: Vec<String> = mandatory_35_control_ids()
+        .into_iter()
+        .filter(|cid| policy.rollout_mode_for(cid) == MandatoryRolloutMode::Shadow)
+        .map(String::from)
+        .collect();
+    if !shadow_controls.is_empty() {
+        // Informational only: shadow mode is the constitution-mandated starting state, not an
+        // unhealthy configuration, so it never downgrades operational state or overall status.
+        advisories.push(PolicyReadinessAdvisory {
+            code: s("fdai_layer_rollout_shadow_mode"),
+            severity: ReadinessAdvisorySeverity::Info,
+            category: s("rollout_shadow"),
+            policy_key: s("default_rollout_mode,control_rollout_modes"),
+            auto_detectable: true,
+            affected_controls: shadow_controls,
+            summary_en: s("FDAI-layer controls in shadow mode: findings are evaluated, recorded, and still paged at full priority with a `[shadow]` title tag; promote to active once the false-positive review is done (the Azure-native Activity Log alert path stays independent)."),
+            summary_ko: s("FDAI 계층 통제가 섀도 모드입니다: 탐지 결과는 평가·기록되고 원래 우선순위로 `[shadow]` 제목 표시와 함께 계속 발송됩니다. 오탐 검토 후 active로 승격하세요(Azure 네이티브 Activity Log 알람 경로는 독립적으로 유지됩니다)."),
+            remediation_en: s("Promote individual controls to `active` via control_rollout_modes (or default_rollout_mode) after shadow-period false-positive review."),
+            remediation_ko: s("섀도 기간 오탐 검토 후 control_rollout_modes(또는 default_rollout_mode)로 개별 항목을 active로 승격하세요."),
         });
     }
 
@@ -681,6 +709,67 @@ fn control_external_prereqs(control_id: &str) -> (Vec<String>, Vec<String>) {
     }
 }
 
+/// Maximum subscription / workspace identifiers listed inline in the coverage advisory text.
+const MAX_COVERAGE_IDS_IN_ADVISORY: usize = 10;
+
+fn join_capped<'a>(items: impl Iterator<Item = &'a str>) -> String {
+    let all: Vec<&str> = items.collect();
+    let more = all.len().saturating_sub(MAX_COVERAGE_IDS_IN_ADVISORY);
+    let mut out = all[..all.len().min(MAX_COVERAGE_IDS_IN_ADVISORY)].join(", ");
+    if more > 0 {
+        out.push_str(&format!(" (+{more})"));
+    }
+    out
+}
+
+/// Warning advisory for subscriptions whose Activity Log FDAI cannot read in place (`None` when
+/// every configured subscription is covered).
+#[must_use]
+pub fn activity_log_coverage_gap_advisory(coverage: &ActivityLogCoverageReport) -> Option<PolicyReadinessAdvisory> {
+    if !coverage.has_gap() {
+        return None;
+    }
+    let unreadable = coverage.count(ActivityLogCoverageState::Unreadable);
+    let unrouted = coverage.count(ActivityLogCoverageState::Unrouted);
+    let covered = coverage.count(ActivityLogCoverageState::Covered);
+    let subs = join_capped(coverage.non_covered().map(|s| s.subscription_id.as_str()));
+    let ws_set = coverage.unreadable_workspaces();
+    let workspaces = join_capped(ws_set.iter().map(String::as_str));
+    let ws_en = if workspaces.is_empty() {
+        String::from("the destination workspace")
+    } else {
+        format!("workspace(s) {workspaces}")
+    };
+    let ws_ko = if workspaces.is_empty() {
+        String::from("대상 작업 영역")
+    } else {
+        format!("작업 영역 {workspaces}")
+    };
+    Some(PolicyReadinessAdvisory {
+        code: s(ACTIVITY_LOG_COVERAGE_GAP_ADVISORY),
+        severity: ReadinessAdvisorySeverity::Warning,
+        category: s(TELEMETRY_COVERAGE_CATEGORY),
+        policy_key: s("FDAI_MANDATORY_WORKSPACE_IDS"),
+        auto_detectable: true,
+        affected_controls: ACTIVITY_LOG_COVERAGE_AFFECTED_CONTROLS
+            .iter()
+            .map(|c| (*c).to_string())
+            .collect(),
+        summary_en: format!(
+            "Activity Log coverage gap: {unreadable} subscription(s) route Activity Log to a Log Analytics workspace FDAI cannot read and {unrouted} subscription(s) have no Log Analytics destination ({covered} covered). Activity Log controls abstain for: {subs}."
+        ),
+        summary_ko: format!(
+            "Activity Log 수집 범위 공백: {unreadable}개 구독은 FDAI가 읽을 수 없는 Log Analytics 작업 영역으로, {unrouted}개 구독은 Log Analytics 대상 없이 Activity Log를 전송하고 있습니다(정상 {covered}개). 다음 구독의 Activity Log 관제는 판단 보류됩니다: {subs}."
+        ),
+        remediation_en: format!(
+            "Read in place, never copy: grant the FDAI identity Log Analytics Reader on {ws_en} and add its customerId to FDAI_MANDATORY_WORKSPACE_IDS, or add a subscription diagnostic setting that sends Administrative/Security/Policy logs to an existing central workspace FDAI already reads."
+        ),
+        remediation_ko: format!(
+            "데이터 복사 없이 원위치에서 읽습니다: FDAI ID에 {ws_ko}의 Log Analytics Reader 권한을 부여하고 customerId를 FDAI_MANDATORY_WORKSPACE_IDS에 추가하거나, 구독 진단 설정을 추가해 Administrative/Security/Policy 로그를 FDAI가 이미 읽는 기존 중앙 작업 영역으로 전송하세요."
+        ),
+    })
+}
+
 fn silent_table_affected_controls(table_name: &str) -> Vec<&'static str> {
     match table_name.trim().to_ascii_lowercase().as_str() {
         "azureactivity" => vec![
@@ -898,6 +987,14 @@ pub fn evaluate_mandatory_monitoring_readiness(
         });
     }
 
+    if let Some(adv) = ctx
+        .activity_log_coverage
+        .as_ref()
+        .and_then(activity_log_coverage_gap_advisory)
+    {
+        advisories.push(adv);
+    }
+
     // Policy configuration advisories
     advisories.extend(collect_policy_advisories(policy));
 
@@ -962,6 +1059,9 @@ pub fn evaluate_mandatory_monitoring_readiness(
         let has_warmup_gap = ctrl_advs.iter().any(|a| a.category == "baseline_warmup")
             || eval_status == MandatoryEvaluationStatus::Abstained;
         let has_opt_in_disabled = ctrl_advs.iter().any(|a| a.category == "opt_in_feature");
+        let has_coverage_gap = ctrl_advs
+            .iter()
+            .any(|a| a.category == TELEMETRY_COVERAGE_CATEGORY);
         let has_external_prereq = ctrl_advs
             .iter()
             .any(|a| a.category == "external_azure_prerequisite");
@@ -991,6 +1091,11 @@ pub fn evaluate_mandatory_monitoring_readiness(
         } else if has_config_gap {
             needs_configuration_count += 1;
             ControlOperationalState::NeedsPolicyConfiguration
+        } else if has_coverage_gap {
+            // Partial subscription coverage: never `Active` (and the carrier abstention is not a
+            // baseline warm-up).
+            active_with_caveats_count += 1;
+            ControlOperationalState::ActiveWithCaveats
         } else if has_warmup_gap {
             warming_up_count += 1;
             ControlOperationalState::WarmingUp

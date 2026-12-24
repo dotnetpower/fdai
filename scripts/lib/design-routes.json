@@ -3098,6 +3098,28 @@
       ]
     },
     {
+      "id": "mandatory-security-monitoring",
+      "paths": [
+        "docs/roadmap/rules-and-detection/mandatory-security-monitoring*.md",
+        "crates/core/fdai-domain-core/src/subscription_security_shield/mandatory_monitoring/**",
+        "services_rs/core-control-plane/src/mandatory_monitoring_observer/**",
+        "rule-catalog/subscription-security/mandatory-35-controls.json",
+        "infra/modules/security/mandatory-activity-log-alerts/**",
+        "infra/modules/observability/mandatory-scheduled-queries/**",
+        "infra/modules/observability/cost-spike-containment-runbook/**"
+      ],
+      "must_read": [
+        "docs/roadmap/rules-and-detection/mandatory-security-monitoring.md",
+        "docs/roadmap/rules-and-detection/observability-and-detection.md"
+      ],
+      "docs_update": [
+        "docs/roadmap/rules-and-detection/mandatory-security-monitoring.md"
+      ],
+      "validate": [
+        "cargo run --offline -p fdai-xtask -- verify"
+      ]
+    },
+    {
       "id": "repository-language",
       "paths": [
         "**/*.md",
