@@ -258,9 +258,15 @@ FDAI는 기본 차단 보안 모델을 유지하면서 브라우저 로그인을
   User-Assigned Managed Identity가 연결된 경우 `AZURE_CLIENT_ID`를 함께 전달합니다.
 - **Azure VM 및 ACI:** `169.254.169.254`의 Azure Instance Metadata Service(IMDS)를 사용합니다.
 
-콘솔/Operator Managed Identity에 Azure OpenAI 리소스의 `Cognitive Services OpenAI User` 역할을
-부여하고 `FDAI_LLM_ENDPOINT`, `FDAI_LLM_DEPLOYMENT`, `FDAI_LLM_API_VERSION`을 설정하면, API
-키를 환경 변수나 시크릿에 저장하지 않고도 스트리밍 채팅을 사용할 수 있습니다.
+콘솔, Operator, Core Managed Identity에 Azure OpenAI 리소스의 `Cognitive Services OpenAI User`
+역할을 부여하고 `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_DEPLOYMENT_NAME`,
+`AZURE_OPENAI_API_VERSION`을 설정하면, API 키를 환경 변수나 시크릿에 저장하지 않고도 스트리밍
+채팅을 사용할 수 있습니다.
+
+대상 구독에 채팅 모델이 배포된 Azure OpenAI 계정이 있으면 `deploy-console-azure.sh`가 이 작업을
+자동으로 수행합니다. 없으면 설치는 그대로 완료되고, 스크립트가 마지막 `READY` 줄 옆에 원인을 담은
+`WARNING`을 출력합니다. Azure OpenAI를 연결하기 전까지 채팅은 고정된 상태 문구만 반환합니다.
+원인을 해결한 뒤 `--force-reconcile`을 붙여 다시 실행하세요.
 
 ### 카탈로그 자동 적재와 단일 기록자 인벤토리 관측
 
@@ -377,7 +383,7 @@ curl -fsS -H "Authorization: Bearer ${TOKEN}" "${CONSOLE_URL}/api/v1/chat/health
 | Storage Account 생성 실패 또는 Easy Auth Blob TokenStore 차단 | 구독 Azure Policy가 `publicNetworkAccess=Disabled` 또는 `allowSharedKeyAccess=false`를 강제함 | ACA에서는 TokenStore를 끈 채 HS256 어설션 브리지를 사용하거나, 내장 로컬 파일시스템 TokenStore를 제공하는 App Service Linux를 선택하세요 |
 | VM 사용자 지정 도메인에서 80/443 포트 시간 초과 발생 | NIC NSG가 허용되어 있어도 서브넷 수준 NSG가 인바운드 `80`, `443`을 차단함 | VM Virtual Network의 NIC NSG와 서브넷 NSG를 모두 점검해 인바운드 `80`/`443` 허용 규칙을 추가하세요 |
 | 새 데이터베이스에서 운영 규칙 일부나 기능/워크플로우가 비어 있음 | `fdai-core-control-plane`의 시작 시 카탈로그 적재가 해당 DB에서 실행되지 않음 | `ca-fdai-core`가 동일한 `FDAI_DATABASE_URL`에 연결되어 있는지 확인하고 시작 로그를 점검하거나, `fdai-core-control-plane --materialize-catalogs`를 1회 실행하세요 |
-| 채팅 패널에서 LLM 미구성 또는 `403` 오류 표시 | `Cognitive Services OpenAI User` 역할 누락 또는 UAMI의 `AZURE_CLIENT_ID` 누락 | Operator Managed Identity에 Azure OpenAI 리소스의 `Cognitive Services OpenAI User` 역할을 부여하고 `AZURE_CLIENT_ID`, `FDAI_LLM_ENDPOINT`, `FDAI_LLM_DEPLOYMENT`를 확인하세요 |
+| 채팅 패널에서 LLM 미구성 또는 `403` 오류 표시 | `Cognitive Services OpenAI User` 역할 누락 또는 UAMI의 `AZURE_CLIENT_ID` 누락 | Operator Managed Identity에 Azure OpenAI 리소스의 `Cognitive Services OpenAI User` 역할을 부여하고 `AZURE_CLIENT_ID`, `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_DEPLOYMENT_NAME`을 확인하세요 |
 | `az role assignment create` 핸드오프 실행 시 `AuthorizationFailed` (`Microsoft.Authorization/roleAssignments/write`) 발생 | `Contributor` 계정 또는 Entra ID 전용 관리자 계정(예: 구독에 `Reader`만 가진 `Cloud Application Administrator`)으로 실행함 | Azure 구독 `Owner` 또는 `User Access Administrator` 계정으로 로그인해 `az role assignment create` 핸드오프 명령을 실행한 뒤 `/setup`에서 **권한 반영 확인** 후 **작업 재개**를 누르세요 |
 
 ## 다음 단계

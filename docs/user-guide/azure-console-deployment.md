@@ -259,9 +259,15 @@ To keep browser sign-in working without weakening fail-closed API protection:
   `AZURE_CLIENT_ID` when a User-Assigned Managed Identity is attached).
 - **Azure VM and ACI:** uses Azure Instance Metadata Service (IMDS) at `169.254.169.254`.
 
-Assign the `Cognitive Services OpenAI User` role on your Azure OpenAI resource to the
-Console/Operator Managed Identity and set `FDAI_LLM_ENDPOINT`, `FDAI_LLM_DEPLOYMENT`, and
-`FDAI_LLM_API_VERSION`. No API keys are stored in environment variables or secrets.
+Assign the `Cognitive Services OpenAI User` role on your Azure OpenAI resource to the Console,
+Operator, and Core Managed Identities, and set `AZURE_OPENAI_ENDPOINT`,
+`AZURE_OPENAI_DEPLOYMENT_NAME`, and `AZURE_OPENAI_API_VERSION`. No API keys are stored in
+environment variables or secrets.
+
+`deploy-console-azure.sh` does this automatically when the target subscription has an Azure OpenAI
+account with a chat model. Otherwise the installation still completes, and the script prints a
+`WARNING` with the cause next to the final `READY` line. Until Azure OpenAI is connected, chat
+returns only a fixed status message. After you fix the cause, rerun with `--force-reconcile`.
 
 ### Automatic catalog materialization and single-writer inventory
 
@@ -380,7 +386,7 @@ question in the Command Deck chat panel.
 | Storage Account creation fails or blocks Easy Auth Blob TokenStore | Subscription Azure Policy enforces `publicNetworkAccess=Disabled` or `allowSharedKeyAccess=false` | Keep ACA TokenStore disabled with the HS256 assertion bridge, or use App Service Linux with its built-in local filesystem TokenStore |
 | VM custom domain times out on ports 80/443 | A subnet-level NSG blocks inbound `80` and `443` even when the NIC NSG allows them | Check both NIC and subnet NSGs on the VM's virtual network and add explicit inbound `80`/`443` rules |
 | Fresh database shows partial rules or empty capabilities/workflows | `fdai-core-control-plane` has not run startup catalog materialization against the database | Confirm `ca-fdai-core` is connected to the same `FDAI_DATABASE_URL` and check startup logs for catalog materialization, or run `fdai-core-control-plane --materialize-catalogs` once |
-| Chat panel reports unconfigured LLM or `403` | Missing `Cognitive Services OpenAI User` role or missing `AZURE_CLIENT_ID` on UAMI | Grant `Cognitive Services OpenAI User` on the Azure OpenAI resource to the Operator Managed Identity and verify `AZURE_CLIENT_ID`, `FDAI_LLM_ENDPOINT`, and `FDAI_LLM_DEPLOYMENT` |
+| Chat panel reports unconfigured LLM or `403` | Missing `Cognitive Services OpenAI User` role or missing `AZURE_CLIENT_ID` on UAMI | Grant `Cognitive Services OpenAI User` on the Azure OpenAI resource to the Operator Managed Identity and verify `AZURE_CLIENT_ID`, `AZURE_OPENAI_ENDPOINT`, and `AZURE_OPENAI_DEPLOYMENT_NAME` |
 | `az role assignment create` handoff fails with `AuthorizationFailed` (`Microsoft.Authorization/roleAssignments/write`) | Commands were run with a `Contributor` account or an Entra ID-only admin account (such as `Cloud Application Administrator` with only `Reader` on the subscription) | Sign in as an Azure subscription `Owner` or `User Access Administrator` to run the `az role assignment create` handoff commands, then click **Verify handoff** and **Resume** in `/setup` |
 
 ## Next steps
