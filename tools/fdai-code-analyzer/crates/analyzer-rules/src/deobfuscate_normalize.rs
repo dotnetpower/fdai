@@ -493,19 +493,13 @@ pub fn detect_dynamic_evasion_sink(
     // 3. JS `Reflect.apply(eval|Function, ...)`, `Reflect.construct(Function, ...)`,
     //    `[].constructor.constructor(...)`, or `Function (...)` (`R2A-04` + `R3-04` + `R4-02`)!
     //    NEVER exempt by substring `function("return1")` — only when the ENTIRE expression is a constant!
-    let target_no_ws_case: String = target.chars().filter(|c| !c.is_ascii_whitespace()).collect();
     let trimmed_expr = compact.trim_end_matches(';');
     let is_sole_const_fn = trimmed_expr == "newfunction(\"return1\")"
         || trimmed_expr == "function(\"return1\")"
         || trimmed_expr == "newfunction('return1')"
         || trimmed_expr == "function('return1')";
-    let has_js_fn_ctor = !is_sole_const_fn
-        && (compact.contains("newfunction(")
-            || (target_no_ws_case.contains("Function(")
-                && !target.contains("def Function")
-                && !target.contains("fn Function")
-                && !target.contains("class Function")
-                && !target.contains("typeof Function")));
+    let has_js_fn_ctor =
+        !is_sole_const_fn && target.contains("Function") && crate::js_source_judge::calls_function_constructor(target);
     if compact.contains("reflect.apply(eval,")
         || compact.contains("reflect.apply(function,")
         || compact.contains("reflect.construct(function,")

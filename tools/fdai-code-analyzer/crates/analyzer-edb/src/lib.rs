@@ -7,6 +7,7 @@ pub mod binary_codec;
 pub mod budget;
 pub mod csr;
 pub mod interner;
+pub mod method_binding;
 pub mod roaring;
 pub mod schema;
 pub mod spill;
@@ -20,6 +21,9 @@ pub use budget::{
 };
 pub use csr::{ColumnarRelation, CsrGraph};
 pub use interner::{fnv1a64, sha256_hex, StringInterner, SymId};
+pub use method_binding::{
+    is_ubiquitous_method_name, rust_method_call_may_bind, OWNER_TRAIT_SEPARATOR,
+};
 pub use roaring::SparseBitset;
 pub use schema::{
     AdversarialSignal, CodeEdb, EdbEdge, EdbNode, EdgeKind, FunctionMeta, Language, NodeKind,

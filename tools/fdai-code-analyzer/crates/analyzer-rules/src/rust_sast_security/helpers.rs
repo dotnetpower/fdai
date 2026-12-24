@@ -1,7 +1,34 @@
 #![allow(unused_imports)]
 use super::*;
+use crate::rust_source_judge::{is_confirmed, Finding};
+use crate::rust_value_text::{FnText, RustFacts};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
-pub(super) fn is_rust_remote_source(edb: &CodeEdb, node_id: u32, allow_service_params: bool) -> bool {
+/// Whose values count as untrusted inside a function.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum TaintOrigin {
+    /// Request data of a single-file benchmark harness.
+    Harness,
+    /// Request data of a real application: extractors and handler parameters.
+    Request,
+    /// `Request`, plus text parameters of service functions. Only for sinks where placing any
+    /// caller's text is already the defect (a query, a shell line, an outbound address).
+    ServiceParam,
+    /// As `ServiceParam`, but only for parameters that are plain text. A `Path` was already built by
+    /// the caller, and a whole request object is not a file name.
+    TextParam,
+}
+
+/// `&str`, `String`, and optional or borrowed forms of them.
+fn is_plain_text_type(ty: &str) -> bool {
+    let t: String = ty.chars().filter(|c| !c.is_whitespace()).collect();
+    let t = t.trim_start_matches('&').trim_start_matches("mut");
+    let t = t.strip_prefix("Option<").and_then(|r| r.strip_suffix('>')).unwrap_or(t).trim_start_matches('&');
+    let t = if t.starts_with('\'') { t.trim_start_matches(|c: char| c == '\'' || c.is_ascii_lowercase()) } else { t };
+    matches!(t, "str" | "String" | "") && !ty.trim().is_empty()
+}
+
+pub(super) fn is_rust_remote_source(edb: &CodeEdb, node_id: u32, origin: TaintOrigin) -> bool {
     let Some(n) = edb.nodes.get(node_id as usize) else {
         return false;
     };
@@ -33,7 +60,8 @@ pub(super) fn is_rust_remote_source(edb: &CodeEdb, node_id: u32, allow_service_p
         if let Some(fn_node) = edb.nodes.get(n.enclosing_fn as usize) {
             let fn_sig = edb.sym(fn_node.code_snippet);
             if crate::web_handler_source_oracle::is_rust_handler_param_tainted(fn_sig, name, ty)
-                || (allow_service_params
+                || ((origin == TaintOrigin::ServiceParam
+                    || (origin == TaintOrigin::TextParam && is_plain_text_type(ty)))
                     && crate::service_param_taint_oracle::is_rust_service_param_tainted(
                         fn_sig, name, ty,
                     ))
@@ -46,7 +74,7 @@ pub(super) fn is_rust_remote_source(edb: &CodeEdb, node_id: u32, allow_service_p
         name,
         "param" | "header" | "body_str" | "cookie" | "query" | "form" | "query_param"
     ) && (qual.contains("req.") || qual.contains("request.") || snip.contains("req.") || snip.contains("request.")))
-        || (allow_service_params
+        || (origin != TaintOrigin::Harness
             && (snip.contains("cookies.get(")
                 || (name == "get" && qual.contains("cookies."))))
 }
@@ -255,6 +283,7 @@ pub(super) fn node_sanitizes_domain(
             name_low.contains("bind")
                 || name_low.contains("sql_escape")
                 || name_low.contains("escape_sql")
+                || name_low.contains("quote_literal")
                 || name_low.contains("where_eq")
                 || name_low.contains("query_builder")
                 || snip_low.contains(".bind(")
@@ -621,18 +650,24 @@ pub(super) fn compute_rust_domain_guards(edb: &CodeEdb, fn_nodes: &[u32]) -> Rus
     }
 }
 
+/// Whether lower-cased source belongs to the single-file benchmark harness.
+pub(super) fn is_harness_source(low_src: &str) -> bool {
+    low_src.contains("benchmarkrequest") || low_src.contains("fn handle(")
+}
+
 /// Extracts the full function body slice from `src` starting at `fn_start_line` (1-based)
 /// up to its matching closing brace `}` (bounded to at most 200 lines, O(1) per function).
 pub(super) fn extract_rust_fn_block_from_src(src: &str, fn_start_line: u32, fallback_end: u32) -> (u32, u32, String) {
-    let lines: Vec<&str> = src.lines().collect();
     let start_idx = fn_start_line.saturating_sub(1) as usize;
-    if start_idx >= lines.len() {
+    let wanted = (fallback_end as usize).saturating_sub(start_idx).max(200);
+    let lines: Vec<&str> = src.lines().skip(start_idx).take(wanted).collect();
+    if lines.is_empty() {
         return (fn_start_line, fallback_end, String::new());
     }
     let mut depth: i32 = 0;
     let mut saw_open = false;
     let mut end_idx = start_idx;
-    for (off, line) in lines[start_idx..].iter().take(200).enumerate() {
+    for (off, line) in lines.iter().take(200).enumerate() {
         end_idx = start_idx + off;
         let code = line.split("//").next().unwrap_or(line);
         for b in code.bytes() {
@@ -648,8 +683,8 @@ pub(super) fn extract_rust_fn_block_from_src(src: &str, fn_start_line: u32, fall
         }
     }
     let actual_end = (end_idx as u32 + 1).max(fallback_end);
-    let end_clamp = (actual_end as usize).min(lines.len());
-    (fn_start_line, actual_end, lines[start_idx..end_clamp].join("\n"))
+    let count = (actual_end as usize).saturating_sub(start_idx).min(lines.len());
+    (fn_start_line, actual_end, lines[..count].join("\n"))
 }
 
 pub(super) fn compute_tainted_for_file(
@@ -658,17 +693,12 @@ pub(super) fn compute_tainted_for_file(
     adj: &BTreeMap<u32, Vec<u32>>,
     domain: &str,
     const_return_fns: &BTreeSet<String>,
+    origin: TaintOrigin,
 ) -> BTreeSet<u32> {
     let mut tainted = BTreeSet::new();
     let mut queue = VecDeque::new();
-    let file_has_harness = file_nodes.iter().any(|&fnid| {
-        edb.nodes.get(fnid as usize).is_some_and(|fn_n| {
-            let s = edb.sym(fn_n.code_snippet).to_ascii_lowercase();
-            s.contains("benchmarkrequest") || s.contains("fn handle(")
-        })
-    });
     for &nid in file_nodes {
-        if is_rust_remote_source(edb, nid, !file_has_harness)
+        if is_rust_remote_source(edb, nid, origin)
             && !node_sanitizes_domain(edb, nid, domain, const_return_fns)
             && tainted.insert(nid)
         {
@@ -798,6 +828,7 @@ pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
         }
     }
 
+    let facts = RustFacts::new(edb);
     let file_items: Vec<(SymId, Vec<u32>)> = by_file.into_iter().collect();
     let eval_chunk = |chunk: &[(SymId, Vec<u32>)]| -> Vec<RustSecurityHit> {
         let mut local_hits: Vec<RustSecurityHit> = Vec::new();
@@ -854,6 +885,8 @@ pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
             // In multi-file apps, every `pub fn` / `pub async fn` or `impl` method is an externally
             // callable entrypoint even when also called by a sibling function in the same file.
             let raw_src_for_roots = edb.file_sources.get(fid).map(String::as_str);
+            let source_has_harness = raw_src_for_roots.map(|s| is_harness_source(&s.to_ascii_lowercase()));
+            let raw_lines: Vec<&str> = raw_src_for_roots.map(|s| s.lines().collect()).unwrap_or_default();
             let root_fns: Vec<u32> = fn_buckets
                 .keys()
                 .copied()
@@ -862,10 +895,9 @@ pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
                         || (!is_harness_file
                             && edb.nodes.get(fid_fn as usize).is_some_and(|n| {
                                 let sn = edb.sym(n.code_snippet).trim_start();
-                                let raw_l = raw_src_for_roots
-                                    .and_then(|s| s.lines().nth(n.span.start_line.saturating_sub(1) as usize))
-                                    .map(str::trim_start)
-                                    .unwrap_or("");
+                                let raw_l = raw_lines
+                                    .get(n.span.start_line.saturating_sub(1) as usize)
+                                    .map_or("", |l| l.trim_start());
                                 sn.starts_with("pub ")
                                     || raw_l.starts_with("pub ")
                                     || sn.contains("fn from(")
@@ -895,10 +927,10 @@ pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
                             scoped.extend_from_slice(ns);
                         }
                     }
-                    eval_rust_single_file(edb, &scoped, &adj, &mut local_hits);
+                    eval_rust_single_file(edb, &facts, &scoped, &adj, source_has_harness, &mut local_hits);
                 }
             } else {
-                eval_rust_single_file(edb, file_nodes, &adj, &mut local_hits);
+                eval_rust_single_file(edb, &facts, file_nodes, &adj, source_has_harness, &mut local_hits);
             }
         }
         local_hits
@@ -915,19 +947,31 @@ pub fn evaluate_rust_sast_security(edb: &CodeEdb) -> Vec<RustSecurityHit> {
         .and_then(|s| s.parse::<usize>().ok())
         .unwrap_or(8)
         .clamp(2, 16);
-    let chunk_size = file_items.len().div_ceil(workers).max(1);
-    let mut hits: Vec<RustSecurityHit> = Vec::new();
+    // Workers take one file at a time: large files sit next to each other in path order.
+    let next = AtomicUsize::new(0);
+    let mut by_item: Vec<(usize, Vec<RustSecurityHit>)> = Vec::new();
     std::thread::scope(|s| {
         let mut handles = Vec::with_capacity(workers);
-        for chunk in file_items.chunks(chunk_size) {
-            handles.push(s.spawn(move || eval_chunk(chunk)));
+        for _ in 0..workers {
+            handles.push(s.spawn(|| {
+                let mut done = Vec::new();
+                loop {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(item) = file_items.get(i) else {
+                        return done;
+                    };
+                    done.push((i, eval_chunk(std::slice::from_ref(item))));
+                }
+            }));
         }
         for h in handles {
             if let Ok(mut part) = h.join() {
-                hits.append(&mut part);
+                by_item.append(&mut part);
             }
         }
     });
+    by_item.sort_unstable_by_key(|(i, _)| *i);
+    let mut hits: Vec<RustSecurityHit> = by_item.into_iter().flat_map(|(_, part)| part).collect();
     propagate_cross_file_rust_repo_sqli(edb, &mut hits);
     hits.sort_unstable_by_key(|h| (h.0, h.1));
     hits
@@ -941,6 +985,7 @@ pub fn evaluate_rust_line_accurate_patterns(
     edb: &CodeEdb,
 ) -> Vec<(SymId, u32, &'static str, &'static str, &'static str, &'static str)> {
     let mut out = Vec::new();
+    let facts = RustFacts::new(edb);
     for (&fid, src) in &edb.file_sources {
         let path = edb.sym(fid);
         if !path.ends_with(".rs") {
@@ -964,10 +1009,16 @@ pub fn evaluate_rust_line_accurate_patterns(
             }
             let st_line = idx as u32 + 1;
             let (_, _, blk) = extract_rust_fn_block_from_src(src, st_line, st_line);
+            let mut scope: Option<FnText<'_>> = None;
             for (off, raw_line) in blk.lines().enumerate() {
                 if let Some((rule_id, cwe_id, title)) =
                     crate::rust_realworld_oracle::classify_rust_realworld_pattern(raw_line, &blk)
                 {
+                    let finding = Finding { rule: rule_id, code: raw_line.trim(), name: "", from_request: false };
+                    let scope = scope.get_or_insert_with(|| FnText::at_line(&facts, src, st_line));
+                    if !is_confirmed(&finding, Some(scope)) {
+                        continue;
+                    }
                     let sev = if matches!(cwe_id, "CWE-78" | "CWE-89" | "CWE-79" | "CWE-119" | "CWE-347" | "CWE-502" | "CWE-798") {
                         "error"
                     } else {

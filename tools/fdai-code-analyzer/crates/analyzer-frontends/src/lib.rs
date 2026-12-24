@@ -26,9 +26,35 @@ pub use tier_b_overlay::{
 
 #[cfg(test)]
 mod tests {
-    use analyzer_edb::{EdgeKind, Language, SemanticTier};
+    use analyzer_edb::{EdgeKind, Language, NodeKind, SemanticTier};
 
     use super::*;
+
+    /// A reported line has to be the line a reader opens, also after comments and split calls.
+    #[test]
+    fn rust_nodes_carry_the_lines_of_the_source() {
+        let content = "// fn load runs `Command::new`\nuse std::process::Command;\n\nstruct A;\n\nimpl A {\n    fn load(&self, name: &str) -> Output {\n        let first = 1;\n\n        // a comment about first\n        let out = Command::new(name)\n            .arg(\"x\")\n            .output();\n        if first > 0 {\n            log(name);\n        }\n        out\n    }\n}\n\nfn load(b: u8) -> u8 {\n    b\n}\n";
+        let unit = SourceUnit { path: "src/a.rs".to_owned(), content: content.to_owned(), language: Language::Rust };
+        let edb = extract_units_to_edb(&[unit]);
+        let line_of = |name: &str| -> Vec<u32> {
+            let mut lines: Vec<u32> = edb
+                .nodes
+                .iter()
+                .filter(|n| {
+                    matches!(n.kind, NodeKind::CallSite | NodeKind::Function)
+                        && edb.sym(n.name).rsplit("::").next() == Some(name)
+                })
+                .map(|n| n.span.start_line)
+                .collect();
+            lines.sort_unstable();
+            lines
+        };
+        assert_eq!(line_of("load"), vec![7, 21]);
+        assert_eq!(line_of("new"), vec![11]);
+        assert_eq!(line_of("arg"), vec![12]);
+        assert_eq!(line_of("output"), vec![13]);
+        assert_eq!(line_of("log"), vec![15]);
+    }
 
     #[test]
     fn polyglot_extractor_builds_cross_file_python_and_workflow_edges() {

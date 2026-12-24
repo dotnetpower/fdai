@@ -20,7 +20,6 @@ pub struct RustAstContext<'a> {
     pub edb: &'a mut CodeEdb,
     pub file_id: SymId,
     pub file_path: String,
-    pub source_lines: Vec<String>,
     pub file_node: u32,
     pub current_fn_node: u32,
     pub current_fn_idx: Option<usize>,
@@ -39,6 +38,7 @@ pub struct RustAstContext<'a> {
     pub ast_depth: usize,
     pub depth_exceeded: bool,
     pub current_impl_type: Option<String>,
+    pub current_impl_trait: Option<String>,
 }
 
 pub(super) fn has_cfg_test_attr(attrs: &[Attribute]) -> bool {

@@ -19,8 +19,9 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use analyzer_edb::{CodeEdb, Language, NodeKind};
+use analyzer_edb::{rust_method_call_may_bind, CodeEdb, EdbNode, FunctionMeta, Language, NodeKind};
 
+use crate::rust_value_text::RustFacts;
 use crate::hot_causal_generalizer::{
     classify_unseen_sink, is_domain_exact_causal_barrier, UniversalSinkPillar,
 };
@@ -37,6 +38,199 @@ pub struct FunctionSinkSummary {
     pub sink_node_id: u32,
     pub pillar: UniversalSinkPillar,
     pub depth: u8,
+    /// Declared parameters (receiver excluded, bit `i` = position `i`) whose value reaches the
+    /// sink. `0` means the frontend listed no parameters, so any argument may matter.
+    pub sink_params: u64,
+}
+
+/// Splits the argument list of `callee(..)` inside `snippet` at top-level commas.
+/// Returns `None` when the call text is absent or was truncated.
+#[must_use]
+pub fn split_call_args<'s>(snippet: &'s str, callee: &str) -> Option<Vec<&'s str>> {
+    if callee.is_empty() {
+        return None;
+    }
+    let is_word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    // The outermost call of a method chain is the last one written.
+    let open = snippet
+        .match_indices(callee)
+        .filter(|(at, _)| {
+            !snippet[..*at].chars().next_back().is_some_and(is_word)
+                && snippet[at + callee.len()..].starts_with('(')
+        })
+        .map(|(at, _)| at + callee.len())
+        .last()?;
+    let body = &snippet[open + 1..];
+    let mut args = Vec::new();
+    let (mut depth, mut start, mut quote, mut escaped) = (0usize, 0usize, None, false);
+    for (i, c) in body.char_indices() {
+        if let Some(q) = quote {
+            match c {
+                _ if escaped => escaped = false,
+                '\\' => escaped = true,
+                _ if c == q => quote = None,
+                _ => {}
+            }
+            continue;
+        }
+        match c {
+            '"' | '`' => quote = Some(c),
+            // A Rust lifetime or char is too short to hide a comma worth caring about.
+            '\'' if body[i + 1..].find('\'').is_some_and(|n| n > 1) => quote = Some(c),
+            '(' | '[' | '{' => depth += 1,
+            ')' if depth == 0 => {
+                let last = body[start..i].trim();
+                if !last.is_empty() {
+                    args.push(last);
+                }
+                return Some(args);
+            }
+            ')' | ']' | '}' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                args.push(body[start..i].trim());
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Text of the arguments of `call` that land in parameters which reach the callee's sink.
+/// `None` means the positions are unknown and every argument has to be considered.
+#[must_use]
+pub fn sink_arguments<'e>(
+    edb: &'e CodeEdb,
+    call: &EdbNode,
+    summary: &FunctionSinkSummary,
+) -> Option<Vec<&'e str>> {
+    if summary.sink_params == 0 {
+        return None;
+    }
+    let args = split_call_args(edb.sym(call.code_snippet), bare_callee(edb.sym(call.name)))?;
+    let wanted: Vec<&str> = args
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i >= 64 || summary.sink_params & (1u64 << i) != 0)
+        .map(|(_, a)| *a)
+        .collect();
+    // Fewer arguments than parameters: defaults, spreads or a different overload.
+    (!wanted.is_empty()).then_some(wanted)
+}
+
+/// True when the value held by `node` is (part of) one of the argument texts.
+#[must_use]
+pub fn node_feeds_arguments(edb: &CodeEdb, node: &EdbNode, args: &[&str]) -> bool {
+    let name = edb.sym(node.name);
+    let snippet = edb.sym(node.code_snippet).trim();
+    args.iter().any(|a| {
+        (name.len() >= 2 && contains_ident(a, name))
+            || (!snippet.is_empty() && a.contains(snippet))
+            || (a.len() >= 2 && node.kind != NodeKind::Function && contains_ident(snippet, a))
+            || snippet
+                .split_once('=')
+                .is_some_and(|(left, _)| !a.is_empty() && left.trim_end_matches(':').trim() == *a)
+    })
+}
+
+fn bare_callee(name: &str) -> &str {
+    name.rsplit(['.', ':', '/']).next().unwrap_or(name)
+}
+
+/// Functions of this repository that `call` can reach, judged by name and scope.
+fn candidate_callees<'e>(edb: &'e CodeEdb, call: &EdbNode) -> Vec<&'e FunctionMeta> {
+    let name = edb.sym(call.name);
+    let bare = bare_callee(name);
+    let Some(indices) = edb
+        .interner
+        .get(bare)
+        .and_then(|sym| edb.fn_indices_by_bare_name.get(&sym))
+    else {
+        return Vec::new();
+    };
+    let caller_src = edb
+        .file_sources
+        .get(&call.span.file_id)
+        .map_or("", String::as_str);
+    let reachable: Vec<&FunctionMeta> = indices
+        .iter()
+        .filter_map(|&i| edb.functions.get(i))
+        .filter(|fm| {
+            fm.language == call.language
+                && rust_path_may_name(edb, call, fm)
+                && rust_method_call_may_bind(edb, call, caller_src, fm, indices.len() == 1)
+        })
+        .collect();
+    let same_file: Vec<&FunctionMeta> = reachable
+        .iter()
+        .copied()
+        .filter(|fm| fm.file_id == call.span.file_id)
+        .collect();
+    if !same_file.is_empty() {
+        return same_file;
+    }
+    // Neighbours next: an unqualified import almost always names a sibling module.
+    let dir_of = |sym| edb.sym(sym).rsplit_once('/').map_or("", |(d, _)| d);
+    let caller_dir = dir_of(call.span.file_id);
+    let siblings: Vec<&FunctionMeta> = reachable
+        .iter()
+        .copied()
+        .filter(|fm| dir_of(fm.file_id) == caller_dir)
+        .collect();
+    if siblings.is_empty() { reachable } else { siblings }
+}
+
+/// `qualifier::name(..)` in Rust names a type or a module; the candidate has to live there.
+fn rust_path_may_name(edb: &CodeEdb, call: &EdbNode, fm: &FunctionMeta) -> bool {
+    if call.language != Language::Rust {
+        return true;
+    }
+    let Some((path, _)) = edb.sym(call.name).rsplit_once("::") else {
+        return true;
+    };
+    let qualifier = path.rsplit("::").next().unwrap_or(path);
+    let qualifier = qualifier.split('<').next().unwrap_or(qualifier);
+    match qualifier {
+        "Self" | "self" => fm.file_id == call.span.file_id,
+        "super" | "crate" => true,
+        _ => {
+            let owner = edb
+                .nodes
+                .get(fm.fn_node_id as usize)
+                .map_or("", |n| edb.sym(n.field_key));
+            owner.split(analyzer_edb::OWNER_TRAIT_SEPARATOR).any(|o| o == qualifier)
+                || edb
+                    .sym(fm.file_id)
+                    .split(['/', '.'])
+                    .any(|segment| segment == qualifier)
+        }
+    }
+}
+
+/// Sink summary a call inherits from its callee. Functions that merely share a name must not lend
+/// each other their sinks, so the summary holds only when every reachable candidate agrees on it.
+#[must_use]
+pub fn resolve_call_summary(
+    edb: &CodeEdb,
+    call: &EdbNode,
+    summaries: &BTreeMap<u32, FunctionSinkSummary>,
+) -> Option<FunctionSinkSummary> {
+    let mut agreed: Option<FunctionSinkSummary> = None;
+    for fm in candidate_callees(edb, call) {
+        let found = *summaries.get(&fm.fn_node_id)?;
+        match &mut agreed {
+            None => agreed = Some(found),
+            Some(a) if a.pillar == found.pillar => {
+                a.sink_params = if a.sink_params == 0 || found.sink_params == 0 {
+                    0
+                } else {
+                    a.sink_params | found.sink_params
+                };
+            }
+            Some(_) => return None,
+        }
+    }
+    agreed
 }
 
 /// Maps well-known stdlib/runtime low-level sinks (language-agnostic) to a `UniversalSinkPillar`
@@ -71,6 +265,19 @@ pub fn classify_primitive_sink_callee(
         && has_dynamic_sql_morphology(&sl)
     {
         return Some(UniversalSinkPillar::SqlQuery);
+    }
+
+    // 2b. A database handle that runs a statement held in a variable: `conn.execute(sql, [])`.
+    if matches!(bare.as_str(), "execute" | "execute_batch" | "query" | "simple_query" | "batch_execute" | "prepare")
+        && ["conn.", "connection.", "db.", "client.", "pool.", "tx.", "transaction."].iter().any(|r| ql.contains(r))
+    {
+        let statement = split_call_args(snippet, bare_callee(name)).and_then(|a| a.first().copied());
+        if statement.is_some_and(|a| {
+            let a = a.trim_start_matches(['&', ' ']);
+            matches!(a, "sql" | "query" | "stmt" | "statement" | "raw_sql" | "sql_text")
+        }) {
+            return Some(UniversalSinkPillar::SqlQuery);
+        }
     }
 
     // 3. Dynamic Code / Template / Expression / Reflection / JNDI Evaluation primitives
@@ -121,6 +328,83 @@ pub fn classify_primitive_sink_callee(
     }
 
     None
+}
+
+/// Programs that read a command or a script from their arguments.
+const RUNS_ITS_ARGUMENTS: &[&str] = &[
+    "sh", "bash", "zsh", "dash", "ksh", "fish", "cmd", "cmd.exe", "powershell", "powershell.exe", "pwsh", "python",
+    "python3", "perl", "ruby", "node", "php", "lua", "awk", "env", "xargs", "find", "sudo", "su", "ssh", "eval", "exec",
+    "nohup", "timeout", "nice", "watch", "docker", "kubectl", "make", "osascript",
+];
+
+/// `run("git", &["log", rev])`: the program is fixed and takes its arguments as a list, so text in one
+/// of them cannot start another command.
+fn runs_fixed_program(args: &[&str]) -> bool {
+    let bare = |a: &'_ str| a.trim_start_matches(['&', ' ']).trim_end().to_owned();
+    let [program, list, ..] = args else {
+        return false;
+    };
+    let (program, list) = (bare(program), bare(list));
+    let Some(path) = program.strip_prefix('"').and_then(|r| r.strip_suffix('"')) else {
+        return false;
+    };
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    !name.is_empty()
+        && !name.contains([' ', '{', ';', '|', '"'])
+        && !RUNS_ITS_ARGUMENTS.contains(&name)
+        && (list.starts_with('[') || list.starts_with("vec!") || list.starts_with("vec !"))
+}
+
+/// True when nothing that a caller passes to this Rust call can change what it runs: a query call
+/// gets only constant text, numbers and quoted values, a program is fixed and gets a list of
+/// arguments. `args` are the arguments that reach the driver.
+#[must_use]
+pub fn rust_sink_is_inert(
+    edb: &CodeEdb,
+    facts: &RustFacts<'_>,
+    call: &EdbNode,
+    pillar: UniversalSinkPillar,
+    args: Option<&[&str]>,
+) -> bool {
+    if call.language != Language::Rust {
+        return false;
+    }
+    if pillar == UniversalSinkPillar::CommandExec {
+        let snippet = edb.sym(call.code_snippet);
+        return split_call_args(snippet, bare_callee(edb.sym(call.name))).is_some_and(|a| runs_fixed_program(&a));
+    }
+    if pillar != UniversalSinkPillar::SqlQuery {
+        return false;
+    }
+    let (Some(src), Some(func)) = (
+        edb.file_sources.get(&call.span.file_id),
+        crate::rust_value_text::named_function(edb, call.enclosing_fn),
+    ) else {
+        return false;
+    };
+    let snippet = edb.sym(call.code_snippet);
+    let all;
+    let args = match args {
+        Some(a) => a,
+        None => {
+            let Some(split) = split_call_args(snippet, bare_callee(edb.sym(call.name))) else {
+                return false;
+            };
+            all = split;
+            &all[..]
+        }
+    };
+    // Without a known position, the statement is the argument that is SQL or named after it.
+    let is_statement = |a: &&str| {
+        let name = a.trim_start_matches(['&', ' ']).to_ascii_lowercase();
+        crate::rust_value_text::holds_sql(a)
+            || (name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+                && ["sql", "query", "stmt", "statement"].iter().any(|k| name.contains(k)))
+    };
+    let statements: Vec<&str> = args.iter().copied().filter(|a| is_statement(a)).collect();
+    let judged = if statements.is_empty() { args } else { &statements[..] };
+    let text = crate::rust_value_text::FnText::at_line(facts, src, func.span.start_line);
+    !judged.is_empty() && judged.iter().all(|a| text.is_inert(a))
 }
 
 /// Checks whether a call snippet carries dynamic SQL assembly morphology (SQL DDL/DML keyword +
@@ -183,6 +467,19 @@ fn is_non_exec_formatter_or_logger(bare_low: &str) -> bool {
     )
 }
 
+/// Rust constructors, collection writes and conversions that hold a string without running it.
+#[inline]
+fn is_rust_value_plumbing(bare_low: &str) -> bool {
+    matches!(
+        bare_low,
+        "ok" | "err" | "some" | "push" | "push_str" | "write_str" | "insert" | "extend" | "from" | "into"
+            | "to_string" | "to_owned" | "to_vec" | "as_str" | "as_bytes" | "clone" | "map" | "map_err"
+            | "and_then" | "ok_or" | "ok_or_else" | "or_else" | "unwrap" | "expect" | "unwrap_or"
+            | "unwrap_or_else" | "unwrap_or_default" | "context" | "with_context" | "trim" | "replace"
+            | "as_deref" | "as_ref" | "bind" | "msg" | "other"
+    )
+}
+
 /// Structural / Argument-Morphology Sink Inference for completely unseen callee names or
 /// expression nodes (zero callee-name catalog required).
 #[must_use]
@@ -209,6 +506,7 @@ pub fn infer_structural_sink_pillar(
     // 1. Dynamic SQL syntax inside any call-site argument (e.g., `db.send("SELECT * FROM u WHERE id=" + uid)`)
     //    Requires the callee itself to be a non-standard/unseen sink (skip Go/Rust AST-guarded `Query`/`Exec`).
     if node.kind == NodeKind::CallSite && !has_ast_dom("sql") && has_dynamic_sql_morphology(&sl)
+        && !(node.language == Language::Rust && is_rust_value_plumbing(&bare_low))
         && !(matches!(node.language, Language::Go | Language::Rust)
             && matches!(bare_low.as_str(), "query" | "queryrow" | "exec" | "querycontext" | "execcontext"))
         {
@@ -358,6 +656,7 @@ fn param_reaches_sink_unblocked(
     enclosing_fn: u32,
     param_set: &BTreeSet<u32>,
     cwe_id: &str,
+    sink_args: Option<&[&str]>,
 ) -> bool {
     if param_set.is_empty() {
         return false;
@@ -389,6 +688,9 @@ fn param_reaches_sink_unblocked(
             if pn.enclosing_fn != 0 && pn.enclosing_fn != enclosing_fn && !param_set.contains(&prev) {
                 continue;
             }
+            if cur == sink_nid && sink_args.is_some_and(|a| !node_feeds_arguments(edb, pn, a)) {
+                continue;
+            }
             let (bar, sp) = is_domain_exact_causal_barrier(edb, pn, cwe_id);
             if bar && !sp {
                 continue;
@@ -403,12 +705,15 @@ fn param_reaches_sink_unblocked(
     // check if any parameter name appears directly inside the sink's call arguments.
     if let Some(sn) = edb.nodes.get(sink_nid as usize) {
         let snip = edb.sym(sn.code_snippet);
-        if let Some(open) = snip.find('(') {
-            let args = &snip[open + 1..];
+        let written_args = match sink_args {
+            Some(a) => Some(a.join(", ")),
+            None => snip.find('(').map(|open| snip[open + 1..].to_owned()),
+        };
+        if let Some(args) = written_args {
             for &pid in param_set {
                 if let Some(pnode) = edb.nodes.get(pid as usize) {
                     let pname = edb.sym(pnode.name);
-                    if pname.len() >= 2 && contains_ident(args, pname) {
+                    if pname.len() >= 2 && contains_ident(&args, pname) {
                         return true;
                     }
                 }
@@ -437,6 +742,52 @@ fn contains_ident(haystack: &str, ident: &str) -> bool {
     false
 }
 
+/// Positions of the declared parameters of `fn_id` that reach `sink_nid`, or `None` when no value
+/// a caller passes gets there (a receiver field alone is not a caller-supplied argument).
+fn params_reaching_sink(
+    edb: &CodeEdb,
+    sink_nid: u32,
+    fn_id: u32,
+    declared: &[u32],
+    all_params: &BTreeSet<u32>,
+    cwe_id: &str,
+    sink_args: Option<&[&str]>,
+) -> Option<u64> {
+    if !param_reaches_sink_unblocked(edb, sink_nid, fn_id, all_params, cwe_id, sink_args) {
+        return None;
+    }
+    if declared.is_empty() {
+        return Some(0);
+    }
+    let mut mask = 0u64;
+    let explicit = declared.iter().copied().filter(|&pid| {
+        edb.nodes
+            .get(pid as usize)
+            .is_some_and(|n| !matches!(edb.sym(n.name), "self" | "this" | "cls"))
+    });
+    for (position, pid) in explicit.enumerate().take(64) {
+        let single = BTreeSet::from([pid]);
+        if can_carry_text(edb, pid)
+            && param_reaches_sink_unblocked(edb, sink_nid, fn_id, &single, cwe_id, sink_args)
+        {
+            mask |= 1u64 << position;
+        }
+    }
+    (mask != 0).then_some(mask)
+}
+
+/// Numbers and booleans cannot smuggle query, command or path syntax into a sink.
+fn can_carry_text(edb: &CodeEdb, param: u32) -> bool {
+    edb.nodes.get(param as usize).is_some_and(|n| {
+        n.language != Language::Rust
+            || !matches!(
+                edb.sym(n.type_name),
+                "bool" | "char" | "f32" | "f64" | "u8" | "u16" | "u32" | "u64" | "u128" | "usize"
+                    | "i8" | "i16" | "i32" | "i64" | "i128" | "isize"
+            )
+    })
+}
+
 /// Computes bottom-up interprocedural sink summaries for internal functions in `edb` up to
 /// `MAX_INTERPROC_SUMMARY_DEPTH` hops (cycle-safe, deterministic `BTreeMap` keyed by `fn_node_id`
 /// and bare function name).
@@ -444,8 +795,15 @@ fn contains_ident(haystack: &str, ident: &str) -> bool {
 pub fn compute_interproc_sink_summaries(
     edb: &CodeEdb,
 ) -> (BTreeMap<u32, FunctionSinkSummary>, BTreeMap<String, UniversalSinkPillar>) {
+    let facts = RustFacts::new(edb);
     let mut fn_params: BTreeMap<u32, BTreeSet<u32>> = BTreeMap::new();
     let mut fn_bare_name: BTreeMap<u32, String> = BTreeMap::new();
+    let declared: BTreeMap<u32, &[u32]> = edb
+        .functions
+        .iter()
+        .map(|fm| (fm.fn_node_id, fm.param_node_ids.as_slice()))
+        .collect();
+    let declared_of = |fn_id: u32| declared.get(&fn_id).copied().unwrap_or(&[]);
     for fm in &edb.functions {
         let mut pset = BTreeSet::new();
         for &pid in &fm.param_node_ids {
@@ -503,13 +861,16 @@ pub fn compute_interproc_sink_summaries(
             } else {
                 infer_structural_sink_pillar(edb, cn)
             };
-            if let Some(p) = pillar {
-                if param_reaches_sink_unblocked(edb, cid, fn_id, pset, p.cwe_id()) {
+            if let Some(p) = pillar.filter(|p| !rust_sink_is_inert(edb, &facts, cn, *p, None)) {
+                if let Some(sink_params) =
+                    params_reaching_sink(edb, cid, fn_id, declared_of(fn_id), pset, p.cwe_id(), None)
+                {
                     summaries.entry(fn_id).or_insert(FunctionSinkSummary {
                         fn_node_id: fn_id,
                         sink_node_id: cid,
                         pillar: p,
                         depth: 1,
+                        sink_params,
                     });
                     if let Some(bname) = fn_bare_name.get(&fn_id) {
                         by_bare.entry(bname.clone()).or_insert(p);
@@ -522,7 +883,7 @@ pub fn compute_interproc_sink_summaries(
 
     // Passes 2..=MAX_INTERPROC_SUMMARY_DEPTH: fixed-point upward propagation through internal wrappers.
     for depth in 2..=MAX_INTERPROC_SUMMARY_DEPTH {
-        let mut newly_added: Vec<(u32, u32, UniversalSinkPillar)> = Vec::new();
+        let mut newly_added: Vec<(u32, u32, UniversalSinkPillar, u64)> = Vec::new();
         for (&fn_id, call_ids) in &calls_by_fn {
             if summaries.contains_key(&fn_id) {
                 continue;
@@ -540,25 +901,40 @@ pub fn compute_interproc_sink_summaries(
                 if cn.kind != NodeKind::CallSite {
                     continue;
                 }
-                let raw_name = edb.sym(cn.name);
-                let callee_bare = raw_name.rsplit(['.', ':', '/']).next().unwrap_or(raw_name);
-                if let Some(&pillar) = by_bare.get(callee_bare) {
-                    if param_reaches_sink_unblocked(edb, cid, fn_id, pset, pillar.cwe_id()) {
-                        newly_added.push((fn_id, cid, pillar));
-                        break;
-                    }
+                if !by_bare.contains_key(bare_callee(edb.sym(cn.name))) {
+                    continue;
+                }
+                let Some(callee) = resolve_call_summary(edb, cn, &summaries) else {
+                    continue;
+                };
+                let args = sink_arguments(edb, cn, &callee);
+                if rust_sink_is_inert(edb, &facts, cn, callee.pillar, args.as_deref()) {
+                    continue;
+                }
+                if let Some(sink_params) = params_reaching_sink(
+                    edb,
+                    cid,
+                    fn_id,
+                    declared_of(fn_id),
+                    pset,
+                    callee.pillar.cwe_id(),
+                    args.as_deref(),
+                ) {
+                    newly_added.push((fn_id, cid, callee.pillar, sink_params));
+                    break;
                 }
             }
         }
         if newly_added.is_empty() {
             break;
         }
-        for (fn_id, cid, pillar) in newly_added {
+        for (fn_id, cid, pillar, sink_params) in newly_added {
             summaries.entry(fn_id).or_insert(FunctionSinkSummary {
                 fn_node_id: fn_id,
                 sink_node_id: cid,
                 pillar,
                 depth,
+                sink_params,
             });
             if let Some(bname) = fn_bare_name.get(&fn_id) {
                 by_bare.entry(bname.clone()).or_insert(pillar);
@@ -573,6 +949,18 @@ pub fn compute_interproc_sink_summaries(
 mod tests {
     use super::*;
     use analyzer_edb::{EdgeKind, FunctionMeta, SemanticTier, SourceSpan};
+
+    #[test]
+    fn a_fixed_program_with_an_argument_list_runs_nothing_else() {
+        assert!(runs_fixed_program(&[r#""git""#, r#"&["log", rev]"#]));
+        assert!(runs_fixed_program(&[r#""/usr/bin/az""#, r#"&["group", "show", "-n", name]"#, "None"]));
+        assert!(!runs_fixed_program(&[r#""sh""#, r#"&["-c", script]"#]));
+        assert!(!runs_fixed_program(&[r#""/bin/bash""#, r#"&["-c", script]"#]));
+        assert!(!runs_fixed_program(&["program", r#"&["log"]"#]));
+        assert!(!runs_fixed_program(&[r#""git log ""#, r#"&[rev]"#]));
+        assert!(!runs_fixed_program(&[r#""git""#, "command_line"]));
+        assert!(!runs_fixed_program(&["command_line"]));
+    }
 
     #[test]
     fn propagates_sink_summary_upward_through_two_wrapper_layers_and_respects_barrier() {
