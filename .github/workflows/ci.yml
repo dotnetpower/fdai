@@ -123,6 +123,7 @@ jobs:
             tar -xzf "$archive" --strip-components=1 -C "$tools_dir" "mold-${MOLD_VERSION}-x86_64-linux/bin/mold"
             rm -f "$archive"
           fi
+          ln -sf mold "$tools_dir/bin/ld.mold"
           if [ ! -x "$tools_dir/bin/cargo-nextest" ]; then
             archive="$(mktemp)"
             curl --proto '=https' --tlsv1.2 -fsSL \
@@ -149,7 +150,7 @@ jobs:
             if command -v mold >/dev/null 2>&1; then
               linker="mold"
               echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=clang" >> "$GITHUB_ENV"
-              echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=mold" >> "$GITHUB_ENV"
+              echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=${tools_dir}/bin/mold" >> "$GITHUB_ENV"
             elif command -v ld.lld >/dev/null 2>&1; then
               linker="lld"
               echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=clang" >> "$GITHUB_ENV"
