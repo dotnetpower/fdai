@@ -1,6 +1,6 @@
 //! Policy-Dependent Operational Readiness & Non-Operating Visibility Engine.
 //!
-//! Guarantees that NONE of the 35 mandatory security controls ever silently report false-green
+//! Guarantees that no mandatory security control ever silently reports false-green
 //! (`Compliant`) when disabled by policy, missing allowlists/baselines, warming up, experiencing
 //! 24-hour telemetry silence, or blocked by external Azure tenant/license/RBAC/network policies.
 #![forbid(unsafe_code)]
@@ -12,14 +12,23 @@ use serde::{Deserialize, Serialize};
 
 use super::activity_log_coverage::{
     ActivityLogCoverageReport, ActivityLogCoverageState, ACTIVITY_LOG_COVERAGE_AFFECTED_CONTROLS,
-    ACTIVITY_LOG_COVERAGE_GAP_ADVISORY, TELEMETRY_COVERAGE_CATEGORY,
+    ACTIVITY_LOG_COVERAGE_GAP_ADVISORY, AZURE_ACTIVITY_DEPENDENT_CONTROLS,
+    TELEMETRY_COVERAGE_CATEGORY,
+};
+use super::readiness_intake::{
+    activity_log_direct_advisory, alert_intake_advisory, extended_policy_advisories,
+};
+pub use super::readiness_intake::{
+    ActivityLogDirectReadStatus, AlertIntakeMode, AlertIntakeStatus,
 };
 use super::{
-    mandatory_35_control_ids, MandatoryEvaluationStatus, MandatoryMonitoringPolicy,
-    MandatoryMonitoringReport, MandatoryRolloutMode, TelemetryTableHealth, MANDATORY_CONTROL_COUNT,
+    mandatory_control_ids, mandatory_control_tier, MandatoryControlTier, MandatoryEvaluationStatus,
+    MandatoryMonitoringPolicy, MandatoryMonitoringReport, MandatoryRolloutMode,
+    TelemetryTableHealth, MANDATORY_CONTROL_COUNT, MANDATORY_CORE_CONTROL_IDS,
+    MANDATORY_EXTENDED_CONTROL_IDS,
 };
 
-/// Explicit operational state for each of the 35 mandatory controls (never false-green).
+/// Explicit operational state for each mandatory control (never false-green).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ControlOperationalState {
@@ -46,7 +55,7 @@ pub enum ReadinessAdvisorySeverity {
 pub struct PolicyReadinessAdvisory {
     pub code: String,
     pub severity: ReadinessAdvisorySeverity,
-    /// `"runtime_policy" | "allowlist_config" | "baseline_warmup" | "telemetry_silence" | "external_azure_prerequisite" | "opt_in_feature" | "durability_security" | "rollout_shadow"`
+    /// `"runtime_policy" | "allowlist_config" | "baseline_warmup" | "telemetry_silence" | "external_azure_prerequisite" | "opt_in_feature" | "durability_security" | "rollout_shadow" | "telemetry_coverage" | "telemetry_source" | "alert_intake" | "allowlist_optional"`
     pub category: String,
     pub policy_key: String,
     pub auto_detectable: bool,
@@ -61,6 +70,8 @@ pub struct PolicyReadinessAdvisory {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ControlReadinessEntry {
     pub control_id: String,
+    #[serde(default)]
+    pub tier: MandatoryControlTier,
     pub operational_state: ControlOperationalState,
     pub evaluation_status: MandatoryEvaluationStatus,
     pub advisory_codes: Vec<String>,
@@ -86,9 +97,13 @@ pub struct MandatoryMonitoringRuntimeContext {
     pub last_report: Option<MandatoryMonitoringReport>,
     /// Latest per-subscription Activity Log workspace coverage (multi-workspace read-in-place).
     pub activity_log_coverage: Option<ActivityLogCoverageReport>,
+    /// Direct ARM Activity Log read result of the latest cycle (`None` when not attempted).
+    pub activity_log_direct: Option<ActivityLogDirectReadStatus>,
+    /// How Azure Monitor alerts reach FDAI, separate from polling.
+    pub alert_intake: AlertIntakeStatus,
 }
 
-/// Complete 35-control operational readiness report surfaced via `/readiness` and Console API.
+/// Complete operational readiness report surfaced via `/readiness` and Console API.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MandatoryMonitoringReadinessReport {
     pub schema_version: String,
@@ -97,6 +112,10 @@ pub struct MandatoryMonitoringReadinessReport {
     pub execution_authority: bool,
     pub live_observer_connected: bool,
     pub total_controls_registered: usize,
+    #[serde(default)]
+    pub core_controls_registered: usize,
+    #[serde(default)]
+    pub extended_controls_registered: usize,
     pub active_count: usize,
     pub active_with_caveats_count: usize,
     pub warming_up_count: usize,
@@ -110,11 +129,11 @@ pub struct MandatoryMonitoringReadinessReport {
     pub controls: Vec<ControlReadinessEntry>,
 }
 
-fn s(val: &str) -> String {
+pub(super) fn s(val: &str) -> String {
     val.to_string()
 }
 
-fn vec_s(items: &[&str]) -> Vec<String> {
+pub(super) fn vec_s(items: &[&str]) -> Vec<String> {
     items.iter().map(|i| (*i).to_string()).collect()
 }
 
@@ -321,7 +340,7 @@ pub fn collect_policy_advisories(policy: &MandatoryMonitoringPolicy) -> Vec<Poli
         });
     }
 
-    let shadow_controls: Vec<String> = mandatory_35_control_ids()
+    let shadow_controls: Vec<String> = mandatory_control_ids()
         .into_iter()
         .filter(|cid| policy.rollout_mode_for(cid) == MandatoryRolloutMode::Shadow)
         .map(String::from)
@@ -358,6 +377,7 @@ pub fn collect_policy_advisories(policy: &MandatoryMonitoringPolicy) -> Vec<Poli
         });
     }
 
+    advisories.extend(extended_policy_advisories(policy));
     advisories
 }
 
@@ -390,9 +410,12 @@ pub fn external_azure_policy_advisories() -> Vec<PolicyReadinessAdvisory> {
                 "fdai.mon.ex-02",
                 "fdai.mon.ex-07",
                 "fdai.mon.ex-08",
+                "fdai.mon.ex-13",
+                "fdai.mon.ex-14",
+                "fdai.mon.ex-15",
             ]),
             summary_en: s("Entra ID logs (SigninLogs, AuditLogs including tenant-root elevateAccess, AADNonInteractiveUserSignInLogs, AADServicePrincipalSignInLogs, AADManagedIdentitySignInLogs) are tenant-scoped and cannot be enabled via subscription Azure Policy."),
-            summary_ko: s("Entra ID 로그(SigninLogs, 테넌트 루트 elevateAccess가 기록되는 AuditLogs, SP/MI 로그인 로그)는 테넌트 수준 설정이므로 구독 Azure Policy로 자동 배포되지 않습니다. 미연동 시 AL-12 및 EX-01/02/07/08이 탐지되지 않습니다."),
+            summary_ko: s("Entra ID 로그(SigninLogs, 테넌트 루트 elevateAccess가 기록되는 AuditLogs, SP/MI 로그인 로그)는 테넌트 수준 설정이므로 구독 Azure Policy로 자동 배포되지 않습니다. 미연동 시 AL-12 및 EX-01/02/07/08/13/14/15가 탐지되지 않습니다."),
             remediation_en: s("Configure Entra ID -> Monitoring -> Diagnostic settings at the Tenant level to stream all Sign-In and Audit log categories to Log Analytics."),
             remediation_ko: s("Entra ID 테넌트 진단 설정에서 SigninLogs, NonInteractive, ServicePrincipal, ManagedIdentity, AuditLogs를 중앙 Log Analytics로 전송하도록 구성하세요."),
         },
@@ -507,11 +530,21 @@ pub fn external_azure_policy_advisories() -> Vec<PolicyReadinessAdvisory> {
                 "fdai.mon.al-19",
                 "fdai.mon.al-20",
                 "fdai.mon.al-21",
+                "fdai.mon.al-22",
+                "fdai.mon.al-23",
+                "fdai.mon.al-24",
+                "fdai.mon.al-25",
+                "fdai.mon.al-26",
+                "fdai.mon.al-27",
+                "fdai.mon.al-28",
+                "fdai.mon.al-29",
+                "fdai.mon.al-30",
+                "fdai.mon.al-32",
             ]),
-            summary_en: s("Azure enforces a hard, non-increasable quota of 100 Activity Log Alert rules per subscription; the FDAI mandatory baseline consumes 56 rules (al-01..al-21), so subscriptions with >= 45 pre-existing Activity Log Alerts will fail terraform apply with QuotaExceeded."),
-            summary_ko: s("Azure는 구독당 Activity Log Alert 규칙을 최대 100개(증설 불가 하드 한도)로 제한합니다. FDAI 필수 관제 기본 배포가 56개(al-01..al-21)를 사용하므로 기존 규칙이 45개 이상인 구독에서는 terraform apply 시 QuotaExceeded 오류가 발생합니다."),
-            remediation_en: s("Check existing alert count with `az monitor activity-log alert list --subscription <sub_id> --query \"length(@)\"` before applying; consolidate or retire redundant legacy Activity Log Alerts if count >= 45."),
-            remediation_ko: s("배포 전 `az monitor activity-log alert list --subscription <sub_id> --query \"length(@)\"`로 기존 규칙 수를 확인하고, 45개 이상이면 중복·노후 규칙을 정리한 뒤 적용하세요."),
+            summary_en: s("Azure allows at most 100 Activity Log Alert rules per subscription and the limit cannot be raised. FDAI groups operations into one rule per control and route, but existing alert rules in the subscription count toward the same limit, and terraform apply fails with QuotaExceeded when the total goes over 100."),
+            summary_ko: s("Azure는 구독당 Activity Log Alert 규칙을 최대 100개로 제한하며 이 한도는 늘릴 수 없습니다. FDAI는 관제 항목과 알림 경로별로 규칙을 묶어 배포하지만 기존 규칙도 같은 한도에 포함되므로, 합계가 100개를 넘으면 terraform apply가 QuotaExceeded로 실패합니다."),
+            remediation_en: s("Before applying, count existing rules with `az monitor activity-log alert list --subscription <sub_id> --query \"length(@)\"`, add the FDAI rule count shown in the terraform plan (activity_log_alert_count), and retire redundant legacy rules if the total would exceed 100."),
+            remediation_ko: s("배포 전 `az monitor activity-log alert list --subscription <sub_id> --query \"length(@)\"`로 기존 규칙 수를 확인하고, terraform plan에 표시되는 FDAI 규칙 수(activity_log_alert_count)를 더해 100개를 넘으면 중복·노후 규칙을 먼저 정리하세요."),
         },
         PolicyReadinessAdvisory {
             code: s("prereq_defender_cost_opt_in_plans"),
@@ -532,22 +565,22 @@ fn control_external_prereqs(control_id: &str) -> (Vec<String>, Vec<String>) {
     match control_id {
         "fdai.mon.al-05" => (
             vec_s(&[
-                "Subscription Activity Log Alert deployed (baseline consumes 56/100 hard Azure subscription quota) and Teams Action Group webhook configured",
+                "Subscription Activity Log Alert deployed (counts toward the Azure limit of 100 rules per subscription) and Teams Action Group webhook configured",
                 "Periodic ARG collector (with PostgreSQL persistence) required to enrich pre-start Stopped state when ARM omits it",
             ]),
             vec_s(&[
-                "구독별 Activity Log Alert 배포(구독당 100개 하드 한도 중 56개 사용) 및 Teams Action Group 웹훅 연동 필요",
+                "구독별 Activity Log Alert 배포(구독당 규칙 100개 한도에 포함) 및 Teams Action Group 웹훅 연동 필요",
                 "ARM 이벤트에 직전 상태가 누락되므로 Stopped 앱 보강을 위해 주기 ARG 스냅샷(PostgreSQL 영속화) 필요",
             ]),
         ),
         "fdai.mon.al-12" => (
             vec_s(&[
                 "Tenant-root Microsoft.Authorization/elevateAccess/action is logged in Entra Directory AuditLogs (not subscription Activity Log); ensure Tenant AuditLogs -> Log Analytics is enabled for al-12-elevate-access-audit",
-                "Subscription Activity Log Alert baseline consumes 56/100 hard Azure subscription quota",
+                "Subscription Activity Log Alerts count toward the Azure limit of 100 rules per subscription",
             ]),
             vec_s(&[
                 "전역 관리자 권한 상승(elevateAccess)은 구독 Activity Log가 아닌 Entra 테넌트 AuditLogs에 기록되므로 AuditLogs -> Log Analytics 연동 필요",
-                "구독 Activity Log Alert 기본 배포는 구독당 100개 하드 한도 중 56개를 사용함",
+                "구독 Activity Log Alert 규칙은 구독당 100개 한도에 포함됨",
             ]),
         ),
         "fdai.mon.al-01"
@@ -562,12 +595,17 @@ fn control_external_prereqs(control_id: &str) -> (Vec<String>, Vec<String>) {
         | "fdai.mon.al-17"
         | "fdai.mon.al-18"
         | "fdai.mon.al-19"
-        | "fdai.mon.al-20" => (
+        | "fdai.mon.al-20"
+        | "fdai.mon.al-22"
+        | "fdai.mon.al-23"
+        | "fdai.mon.al-25"
+        | "fdai.mon.al-26"
+        | "fdai.mon.al-27" => (
             vec_s(&[
-                "Subscription Activity Log Alert deployed (baseline consumes 56/100 hard Azure subscription quota) and Teams/SMS Action Group webhook configured",
+                "Subscription Activity Log Alert deployed (counts toward the Azure limit of 100 rules per subscription) and Teams/SMS Action Group webhook configured",
             ]),
             vec_s(&[
-                "구독별 Activity Log Alert 배포(구독당 100개 하드 한도 중 56개 사용) 및 Teams·SMS Action Group 웹훅 연동 필요",
+                "구독별 Activity Log Alert 배포(구독당 규칙 100개 한도에 포함) 및 Teams·SMS Action Group 웹훅 연동 필요",
             ]),
         ),
         "fdai.mon.al-03"
@@ -575,12 +613,40 @@ fn control_external_prereqs(control_id: &str) -> (Vec<String>, Vec<String>) {
         | "fdai.mon.al-11"
         | "fdai.mon.al-13"
         | "fdai.mon.al-16"
-        | "fdai.mon.al-21" => (
+        | "fdai.mon.al-21"
+        | "fdai.mon.al-28"
+        | "fdai.mon.al-29" => (
             vec_s(&[
-                "Subscription Activity Log Alert deployed (baseline consumes 56/100 hard Azure subscription quota) and Teams Action Group webhook configured",
+                "Subscription Activity Log Alert deployed (counts toward the Azure limit of 100 rules per subscription) and Teams Action Group webhook configured",
             ]),
             vec_s(&[
-                "구독별 Activity Log Alert 배포(구독당 100개 하드 한도 중 56개 사용) 및 Teams Action Group 웹훅 연동 필요",
+                "구독별 Activity Log Alert 배포(구독당 규칙 100개 한도에 포함) 및 Teams Action Group 웹훅 연동 필요",
+            ]),
+        ),
+        "fdai.mon.al-24" | "fdai.mon.al-30" | "fdai.mon.al-32" => (
+            vec_s(&[
+                "Subscription Activity Log Alert deployed (counts toward the Azure limit of 100 rules per subscription) and Teams/SMS Action Group webhook configured",
+                "Setting changes are judged from the request body in the Activity Log record; when Azure omits it the control abstains",
+            ]),
+            vec_s(&[
+                "구독별 Activity Log Alert 배포(구독당 규칙 100개 한도에 포함) 및 Teams·SMS Action Group 웹훅 연동 필요",
+                "설정 변경은 Activity Log의 요청 본문으로 판단하며, Azure가 본문을 남기지 않으면 판단을 보류함",
+            ]),
+        ),
+        "fdai.mon.al-31" | "fdai.mon.ex-12" => (
+            vec_s(&[
+                "FDAI Activity Log polling (AzureActivity export or direct ARM read with Reader on the subscription); no native Azure alert rule exists for this control",
+            ]),
+            vec_s(&[
+                "FDAI의 Activity Log 주기 조회 필요(AzureActivity 내보내기 또는 구독 Reader 권한으로 ARM 직접 조회). 이 항목은 Azure 네이티브 알람 규칙이 없음",
+            ]),
+        ),
+        "fdai.mon.ex-13" | "fdai.mon.ex-14" | "fdai.mon.ex-15" => (
+            vec_s(&[
+                "Tenant-level Entra ID Diagnostic Settings exporting AuditLogs to a Log Analytics workspace FDAI reads",
+            ]),
+            vec_s(&[
+                "FDAI가 읽는 Log Analytics 작업 영역으로 AuditLogs를 내보내는 테넌트 수준 Entra ID 진단 설정 필요",
             ]),
         ),
         "fdai.mon.pq-01" => (
@@ -731,7 +797,8 @@ pub fn activity_log_coverage_gap_advisory(coverage: &ActivityLogCoverageReport) 
     }
     let unreadable = coverage.count(ActivityLogCoverageState::Unreadable);
     let unrouted = coverage.count(ActivityLogCoverageState::Unrouted);
-    let covered = coverage.count(ActivityLogCoverageState::Covered);
+    let covered = coverage.count(ActivityLogCoverageState::Covered)
+        + coverage.count(ActivityLogCoverageState::CoveredDirect);
     let subs = join_capped(coverage.non_covered().map(|s| s.subscription_id.as_str()));
     let ws_set = coverage.unreadable_workspaces();
     let workspaces = join_capped(ws_set.iter().map(String::as_str));
@@ -772,18 +839,15 @@ pub fn activity_log_coverage_gap_advisory(coverage: &ActivityLogCoverageReport) 
 
 fn silent_table_affected_controls(table_name: &str) -> Vec<&'static str> {
     match table_name.trim().to_ascii_lowercase().as_str() {
-        "azureactivity" => vec![
-            "fdai.mon.al-01", "fdai.mon.al-02", "fdai.mon.al-03", "fdai.mon.al-04", "fdai.mon.al-05",
-            "fdai.mon.al-06", "fdai.mon.al-07", "fdai.mon.al-08", "fdai.mon.al-09", "fdai.mon.al-10",
-            "fdai.mon.al-11", "fdai.mon.al-12", "fdai.mon.al-13", "fdai.mon.al-14", "fdai.mon.al-15",
-            "fdai.mon.al-16", "fdai.mon.al-17", "fdai.mon.al-18", "fdai.mon.al-19", "fdai.mon.al-20",
-            "fdai.mon.al-21", "fdai.mon.pq-02", "fdai.mon.ex-03", "fdai.mon.ex-05",
-        ],
+        "azureactivity" => AZURE_ACTIVITY_DEPENDENT_CONTROLS.to_vec(),
         "appservicehttplogs" | "azuremetrics" => vec!["fdai.mon.pq-01"],
         "appserviceauditlogs" => vec!["fdai.mon.pq-03"],
         "signinlogs" | "aadnoninteractiveusersigninlogs" => vec!["fdai.mon.ex-01", "fdai.mon.ex-02"],
         "aaduserriskevents" => vec!["fdai.mon.ex-01"],
-        "auditlogs" => vec!["fdai.mon.al-12", "fdai.mon.ex-02", "fdai.mon.ex-07"],
+        "auditlogs" => vec![
+            "fdai.mon.al-12", "fdai.mon.ex-02", "fdai.mon.ex-07", "fdai.mon.ex-13",
+            "fdai.mon.ex-14", "fdai.mon.ex-15",
+        ],
         "aadserviceprincipalsigninlogs" | "aadmanagedidentitysigninlogs" => vec!["fdai.mon.ex-08"],
         "azurediagnostics" => vec!["fdai.mon.ex-09", "fdai.mon.ex-10"],
         "azfwapplicationrule" | "azfwdnsquery" | "ntanetanalytics" => vec!["fdai.mon.ex-04"],
@@ -792,7 +856,7 @@ fn silent_table_affected_controls(table_name: &str) -> Vec<&'static str> {
     }
 }
 
-/// Evaluates end-to-end operational readiness across all 35 mandatory controls, surfacing every
+/// Evaluates end-to-end operational readiness across all mandatory controls, surfacing every
 /// policy, runtime, configuration, silence, warmup, and external Azure prerequisite condition.
 #[must_use]
 pub fn evaluate_mandatory_monitoring_readiness(
@@ -800,7 +864,7 @@ pub fn evaluate_mandatory_monitoring_readiness(
     ctx: &MandatoryMonitoringRuntimeContext,
 ) -> MandatoryMonitoringReadinessReport {
     let mut advisories = Vec::new();
-    let all_35: Vec<String> = mandatory_35_control_ids()
+    let all_controls: Vec<String> = mandatory_control_ids()
         .into_iter()
         .map(String::from)
         .collect();
@@ -812,9 +876,9 @@ pub fn evaluate_mandatory_monitoring_readiness(
             category: s("runtime_policy"),
             policy_key: s("FDAI_MANDATORY_MONITORING_ENABLED"),
             auto_detectable: true,
-            affected_controls: all_35.clone(),
-            summary_en: s("Mandatory 35-control observer is disabled by configuration (FDAI_MANDATORY_MONITORING_ENABLED=false)."),
-            summary_ko: s("필수 35개 관제 옵저버가 설정(FDAI_MANDATORY_MONITORING_ENABLED=false)에 의해 비활성화되어 있습니다."),
+            affected_controls: all_controls.clone(),
+            summary_en: s("The mandatory monitoring observer is disabled by configuration (FDAI_MANDATORY_MONITORING_ENABLED=false)."),
+            summary_ko: s("필수 관제 옵저버가 설정(FDAI_MANDATORY_MONITORING_ENABLED=false)에 의해 비활성화되어 있습니다."),
             remediation_en: s("Set FDAI_MANDATORY_MONITORING_ENABLED=true on core-control-plane."),
             remediation_ko: s("core-control-plane 환경변수 FDAI_MANDATORY_MONITORING_ENABLED=true로 활성화하세요."),
         });
@@ -827,7 +891,7 @@ pub fn evaluate_mandatory_monitoring_readiness(
             category: s("runtime_policy"),
             policy_key: s("FDAI_MANDATORY_POLICY_PATH / FDAI_MANDATORY_POLICY_JSON"),
             auto_detectable: true,
-            affected_controls: all_35.clone(),
+            affected_controls: all_controls.clone(),
             summary_en: format!("Failed to load mandatory monitoring policy ({err}); fell back to empty default policy."),
             summary_ko: format!("필수 관제 정책(FDAI_MANDATORY_POLICY_PATH / FDAI_MANDATORY_POLICY_JSON) 로드에 실패하여({err}) 빈 기본 정책으로 동작 중입니다."),
             remediation_en: s("Fix the file path or JSON syntax in FDAI_MANDATORY_POLICY_PATH / FDAI_MANDATORY_POLICY_JSON and restart core-control-plane."),
@@ -855,6 +919,11 @@ pub fn evaluate_mandatory_monitoring_readiness(
                 "fdai.mon.ex-09",
                 "fdai.mon.ex-10",
                 "fdai.mon.ex-11",
+                "fdai.mon.al-31",
+                "fdai.mon.ex-12",
+                "fdai.mon.ex-13",
+                "fdai.mon.ex-14",
+                "fdai.mon.ex-15",
             ]),
             summary_en: s("Background 3-lane observer scheduler is disabled (FDAI_MANDATORY_SCHEDULER_ENABLED=false); PG azure_log_observer table-health sync and heartbeats are paused, and only external webhooks or /evaluate posts feed data."),
             summary_ko: s("백그라운드 3-Lane 스케줄러가 비활성화(FDAI_MANDATORY_SCHEDULER_ENABLED=false)되어 PostgreSQL azure_log_observer 테이블 상태 동기화 및 하트비트가 중지되었습니다. 외부 웹훅 또는 /evaluate 호출로만 데이터가 유입됩니다."),
@@ -868,7 +937,7 @@ pub fn evaluate_mandatory_monitoring_readiness(
             category: s("runtime_policy"),
             policy_key: s("mandatory_monitoring_collector_feed"),
             auto_detectable: true,
-            affected_controls: all_35.clone(),
+            affected_controls: all_controls.clone(),
             summary_en: s("In-process scheduler is active (running heartbeats and PG azure_log_observer table-health sync), but no external collector /evaluate bundle (ARG, metrics, Entra) has arrived yet."),
             summary_ko: s("내부 3-Lane 스케줄러(하트비트 및 PostgreSQL azure_log_observer 테이블 상태 동기화)는 가동 중이나, 외부 수집기의 주기 평가(/evaluate: ARG·메트릭·Entra) 데이터가 아직 수신되지 않았습니다."),
             remediation_en: s("Confirm Azure Monitor webhooks, Scheduled Query Rules, or collector jobs are posting telemetry to /api/v1/mandatory-monitoring/evaluate and /webhook/azure-alert."),
@@ -904,61 +973,15 @@ pub fn evaluate_mandatory_monitoring_readiness(
         });
     }
 
-    if !ctx.webhook_auth_configured {
-        let webhook_affected = vec_s(&[
-            "fdai.mon.al-01",
-            "fdai.mon.al-02",
-            "fdai.mon.al-03",
-            "fdai.mon.al-04",
-            "fdai.mon.al-05",
-            "fdai.mon.al-06",
-            "fdai.mon.al-08",
-            "fdai.mon.al-10",
-            "fdai.mon.al-14",
-            "fdai.mon.al-19",
-            "fdai.mon.al-20",
-            "fdai.mon.ex-05",
-        ]);
-        if ctx.live_observer_connected && !ctx.webhook_entra_auth_available {
-            advisories.push(PolicyReadinessAdvisory {
-                code: s("webhook_auth_not_configured"),
-                severity: ReadinessAdvisorySeverity::Blocker,
-                category: s("durability_security"),
-                policy_key: s("FDAI_MANDATORY_WEBHOOK_TOKEN"),
-                auto_detectable: true,
-                affected_controls: webhook_affected,
-                summary_en: s("Neither FDAI_MANDATORY_WEBHOOK_TOKEN nor Entra OperatorAuthenticator JWT is configured; Azure Monitor webhook POSTs will fail with HTTP 503 auth_unavailable."),
-                summary_ko: s("FDAI_MANDATORY_WEBHOOK_TOKEN과 Entra JWT 인증(OperatorAuthenticator)이 모두 미설정 상태입니다. Azure Monitor 웹훅 요청이 HTTP 503으로 모두 거부됩니다."),
-                remediation_en: s("Set FDAI_MANDATORY_WEBHOOK_TOKEN (via Key Vault secret in infra/services/core-control-plane + ?code=<secret> on HTTPS Action Group URI) or configure Entra JWT OperatorAuthenticator + mandatory_webhook_aad_object_id."),
-                remediation_ko: s("infra/services/core-control-plane에 FDAI_MANDATORY_WEBHOOK_TOKEN(?code=<시크릿> HTTPS URI) 또는 Entra JWT 인증 + mandatory_webhook_aad_object_id를 구성하세요."),
-            });
-        } else if ctx.webhook_entra_auth_available {
-            advisories.push(PolicyReadinessAdvisory {
-                code: s("webhook_entra_aad_auth_only"),
-                severity: ReadinessAdvisorySeverity::Info,
-                category: s("durability_security"),
-                policy_key: s("mandatory_webhook_aad_object_id"),
-                auto_detectable: true,
-                affected_controls: webhook_affected,
-                summary_en: s("FDAI_MANDATORY_WEBHOOK_TOKEN is unset and webhook ingress relies on Entra aad_auth Bearer JWT; verify mandatory_webhook_aad_object_id is configured on Action Groups."),
-                summary_ko: s("공유 웹훅 토큰 대신 Entra aad_auth Bearer JWT 인증으로 동작 중입니다. Action Group에 mandatory_webhook_aad_object_id가 설정되어 있는지 확인하세요."),
-                remediation_en: s("Verify mandatory_webhook_aad_object_id, mandatory_webhook_aad_identifier_uri, and mandatory_webhook_aad_tenant_id on Azure Monitor Action Groups."),
-                remediation_ko: s("Azure Monitor Action Group의 aad_auth 설정(object_id, identifier_uri, tenant_id)을 확인하세요."),
-            });
-        } else {
-            advisories.push(PolicyReadinessAdvisory {
-                code: s("webhook_auth_not_configured"),
-                severity: ReadinessAdvisorySeverity::Warning,
-                category: s("durability_security"),
-                policy_key: s("FDAI_MANDATORY_WEBHOOK_TOKEN"),
-                auto_detectable: true,
-                affected_controls: webhook_affected,
-                summary_en: s("Dedicated FDAI_MANDATORY_WEBHOOK_TOKEN is not set; Azure Monitor Action Group webhooks cannot send custom headers and must either pass ?code= with FDAI_MANDATORY_WEBHOOK_TOKEN or use Entra aad_auth Bearer JWT."),
-                summary_ko: s("전용 웹훅 인증 토큰(FDAI_MANDATORY_WEBHOOK_TOKEN)이 미설정 상태입니다. Azure Monitor Action Group 웹훅은 커스텀 헤더를 지원하지 않으므로 ?code= 공유 토큰 또는 Entra aad_auth Bearer JWT 인증을 구성해야 합니다."),
-                remediation_en: s("Set FDAI_MANDATORY_WEBHOOK_TOKEN (with ?code=<secret> on the HTTPS Action Group webhook URI) or configure mandatory_webhook_aad_object_id (Entra aad_auth)."),
-                remediation_ko: s("FDAI_MANDATORY_WEBHOOK_TOKEN(?code=<시크릿> HTTPS URI 연동) 또는 mandatory_webhook_aad_object_id(Entra aad_auth)를 구성하세요."),
-            });
-        }
+    if let Some(adv) = alert_intake_advisory(ctx) {
+        advisories.push(adv);
+    }
+    if let Some(adv) = ctx
+        .activity_log_direct
+        .as_ref()
+        .and_then(activity_log_direct_advisory)
+    {
+        advisories.push(adv);
     }
 
     if let Some(err) = ctx.log_observer_error.as_deref().filter(|e| !e.trim().is_empty()) {
@@ -979,6 +1002,9 @@ pub fn evaluate_mandatory_monitoring_readiness(
                 "fdai.mon.ex-09",
                 "fdai.mon.ex-10",
                 "fdai.mon.ex-11",
+                "fdai.mon.ex-13",
+                "fdai.mon.ex-14",
+                "fdai.mon.ex-15",
             ]),
             summary_en: format!("Live Log Analytics observer reported an error ({err}); automated table-health telemetry may be stale."),
             summary_ko: format!("실시간 Log Analytics 옵저버(azure_log_observer) 조회 오류가 감지되어({err}) 테이블 수집 상태 확인이 지연될 수 있습니다."),
@@ -1000,7 +1026,18 @@ pub fn evaluate_mandatory_monitoring_readiness(
 
     // 24h telemetry silence checks
     let mut silent_controls: BTreeSet<String> = BTreeSet::new();
+    let activity_log_read_directly = ctx
+        .activity_log_direct
+        .as_ref()
+        .is_some_and(ActivityLogDirectReadStatus::any_ok);
     for th in &ctx.observed_tables {
+        // A silent `AzureActivity` table loses no evidence while the ARM API is read directly; the
+        // direct-read advisory above reports the source, and partial reads stay a Warning there.
+        if activity_log_read_directly
+            && th.table_name.trim().eq_ignore_ascii_case("AzureActivity")
+        {
+            continue;
+        }
         if th.row_count_24h == 0 {
             let affected: Vec<String> = silent_table_affected_controls(&th.table_name)
                 .into_iter()
@@ -1044,7 +1081,7 @@ pub fn evaluate_mandatory_monitoring_readiness(
     let mut disabled_by_policy_count = 0_usize;
     let mut unobserved_count = 0_usize;
 
-    for cid in mandatory_35_control_ids() {
+    for cid in mandatory_control_ids() {
         let eval_status = ctx
             .last_report
             .as_ref()
@@ -1110,6 +1147,7 @@ pub fn evaluate_mandatory_monitoring_readiness(
         let (prereq_en, prereq_ko) = control_external_prereqs(cid);
         controls.push(ControlReadinessEntry {
             control_id: cid.to_string(),
+            tier: mandatory_control_tier(cid).unwrap_or_default(),
             operational_state,
             evaluation_status: eval_status,
             advisory_codes: ctrl_advs.iter().map(|a| a.code.clone()).collect(),
@@ -1164,6 +1202,8 @@ pub fn evaluate_mandatory_monitoring_readiness(
         execution_authority: false,
         live_observer_connected: ctx.live_observer_connected,
         total_controls_registered: MANDATORY_CONTROL_COUNT,
+        core_controls_registered: MANDATORY_CORE_CONTROL_IDS.len(),
+        extended_controls_registered: MANDATORY_EXTENDED_CONTROL_IDS.len(),
         active_count,
         active_with_caveats_count,
         warming_up_count,

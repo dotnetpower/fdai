@@ -807,6 +807,10 @@ pub fn router() -> Router<AppState> {
         )
         .route("/api/v1/governance/scope", get(api_governance_scope))
         .route(
+            "/api/v1/governance/mandatory-controls",
+            get(api_governance_mandatory_controls),
+        )
+        .route(
             "/api/v1/governance/frameworks",
             get(api_governance_frameworks),
         )

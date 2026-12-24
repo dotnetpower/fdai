@@ -816,6 +816,11 @@ pub fn evaluate_extended_controls(
 ) {
     // P2-1: Telemetry table silence healthcheck -> mark silent pipelines `Abstained` instead of false green.
     for th in &input.telemetry_table_health {
+        if input.activity_log_direct_read
+            && th.table_name.trim().eq_ignore_ascii_case("AzureActivity")
+        {
+            continue;
+        }
         if th.row_count_24h == 0 && contains_ci(&policy.required_telemetry_tables, &th.table_name) {
             let cid = telemetry_table_to_control_id(&th.table_name);
             out.push(MandatoryControlFinding {

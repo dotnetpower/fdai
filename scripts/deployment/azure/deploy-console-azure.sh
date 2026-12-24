@@ -26,6 +26,7 @@
 #     [--network-mode public|private-backends|full-private] \
 #     [--private-dns-mode auto|existing --private-dns-rg <rg>] \
 #     [--console-allowed-cidrs <cidr1,cidr2,...>] \
+#     [--no-mandatory-monitoring] \
 #     [--pe-acr-name <n> --pe-acr-psc-name <n> --dns-link-acr-name <n> --pe-pg-name <n> --pe-pg-psc-name <n> --dns-link-pg-name <n>] \
 #     [--allow-custom-naming --naming-org <code> --naming-system <code> --naming-workload <code> --naming-mgmt <code> --naming-zone <code> --naming-prefix <p> --naming-postfix <p> --naming-type-codes <k=v,...>] \
 #     [--env-name <n> --law-name <n> --subnet-aca-name <n> --subnet-pe-name <n> --subnet-aks-name <n> --pg-server-name <n> --uami-console-name <n> --uami-core-name <n> --ca-console-name <n> --ca-operator-name <n> --ca-core-name <n> --ca-postgres-name <n> --caj-migrate-name <n> --pe-file-name <n> --pe-psc-name <n> --dns-link-name <n> --aks-node-rg <n> --aks-nodepool-name <n>] \
@@ -75,6 +76,8 @@ VNET_CIDR_EXPLICIT=0
 NETWORK_MODE="public"
 OBSERVE_SCOPE="${FDAI_OBSERVE_SCOPE:-subscription}"
 OBSERVE_RGS="${FDAI_OBSERVE_RGS:-}"
+# Read-only mandatory monitoring in Core (on by default): 0 or --no-mandatory-monitoring turns it off.
+MANDATORY_MONITORING="${FDAI_MANDATORY_MONITORING:-1}"
 PRIVATE_DNS_MODE="auto"
 PRIVATE_DNS_RG=""
 SKIP_DNS_VNET_LINK="${FDAI_SKIP_DNS_VNET_LINK:-0}"
@@ -1067,6 +1070,7 @@ while [[ $# -gt 0 ]]; do
     --network-mode) NETWORK_MODE="${2,,}"; shift 2 ;;
     --observe-scope) OBSERVE_SCOPE="${2,,}"; shift 2 ;;
     --observe-rgs) OBSERVE_RGS="$2"; shift 2 ;;
+    --no-mandatory-monitoring) MANDATORY_MONITORING=0; shift ;;
     --private-dns-mode) PRIVATE_DNS_MODE="${2,,}"; shift 2 ;;
     --private-dns-rg) PRIVATE_DNS_RG="$2"; shift 2 ;;
     --skip-dns-vnet-link) SKIP_DNS_VNET_LINK=1; shift ;;
@@ -1370,6 +1374,20 @@ case "$OBSERVE_SCOPE" in
     exit 2
     ;;
 esac
+# Passed to Core on ACA and AKS. An explicit "false" is needed: the observer defaults to enabled when unset.
+# The observer reads the workspace from FDAI_MONITOR_WORKSPACE_ID and uses the roles Core already holds.
+case "$MANDATORY_MONITORING" in
+  1) MANDATORY_MONITORING_FLAG=true ;;
+  0) MANDATORY_MONITORING_FLAG=false ;;
+  *)
+    echo "ERROR: FDAI_MANDATORY_MONITORING must be 1 or 0, got '${MANDATORY_MONITORING}'" >&2
+    exit 2
+    ;;
+esac
+MANDATORY_MONITORING_ENV_ARGS=(
+  "FDAI_MANDATORY_MONITORING_ENABLED=${MANDATORY_MONITORING_FLAG}"
+  "FDAI_MANDATORY_SCHEDULER_ENABLED=${MANDATORY_MONITORING_FLAG}"
+)
 case "$PRIVATE_DNS_MODE" in
   auto|existing) ;;
   *)
@@ -5648,13 +5666,15 @@ MIG_PRIV_DOCKER_EOF
       _T_CORE_IMG="$(application_image core-control-plane)"
       _T_OP_IMG="$(application_image operator-service)"
       _T_CON_IMG="$(application_image console-v1)"
-      if ! jq -e --arg img "$_T_CORE_IMG" --arg net "$NETWORK_MODE" --arg obs "$OBSERVE_SCOPE" --arg aud "api://${APP_ID}" '
+      if ! jq -e --arg img "$_T_CORE_IMG" --arg net "$NETWORK_MODE" --arg obs "$OBSERVE_SCOPE" --arg aud "api://${APP_ID}" --arg mm "$MANDATORY_MONITORING_FLAG" '
         .properties.provisioningState == "Succeeded"
         and (.properties.latestReadyRevisionName | type == "string" and length > 0)
         and .properties.latestRevisionName == .properties.latestReadyRevisionName
         and (.properties.template.containers[0].image // "") == $img
         and ((.properties.template.containers[0].env // []) | any(.name == "FDAI_NETWORK_MODE" and .value == $net))
         and ((.properties.template.containers[0].env // []) | any(.name == "FDAI_OBSERVE_SCOPE" and .value == $obs))
+        and ((.properties.template.containers[0].env // []) | any(.name == "FDAI_MANDATORY_MONITORING_ENABLED" and .value == $mm))
+        and ((.properties.template.containers[0].env // []) | any(.name == "FDAI_MANDATORY_SCHEDULER_ENABLED" and .value == $mm))
         and ((.properties.template.containers[0].env // []) | any(.name == "FDAI_API_AUDIENCE" and .value == $aud))
       ' <<<"$_CORE_APP_JSON" >/dev/null 2>&1; then
         _WL_OK=0
@@ -5823,6 +5843,7 @@ MIG_PRIV_DOCKER_EOF
     "AZURE_REGION=${REGION}" "AZURE_RESOURCE_GROUP=${RG}" "AZURE_TENANT_ID=${TENANT_ID}"
     "AZURE_CLIENT_ID=${UAMI_CORE_CLIENT_ID}" "FDAI_AZURE_CLIENT_ID=${UAMI_CORE_CLIENT_ID}"
     "FDAI_MAINTAINERS=${DEPLOYER_OID}" "FDAI_ENTRA_TENANT_ID=${TENANT_ID}" "FDAI_API_AUDIENCE=api://${APP_ID}"
+    "${MANDATORY_MONITORING_ENV_ARGS[@]}"
     "${CORE_PRIVATE_ENV_ARGS[@]}" "${APPI_ENV_ARGS[@]}" "${CONSOLE_LAW_ENV_ARGS[@]}" "${CORE_LLM_ENV_ARGS[@]}" "${CORE_LICENSING_ENV[@]}"
   )
   # Helper: declarative ARM PUT for ACA apps that merges existing secrets (preserving
@@ -7074,6 +7095,7 @@ render_and_apply_aks_deployment \
   FDAI_EXECUTION_VENUE=deployed \
   FDAI_EXTENDED_OBSERVERS_ENABLED=1 \
   FDAI_KUBERNETES_SUBSCRIPTION_DISCOVERY=1 \
+  "${MANDATORY_MONITORING_ENV_ARGS[@]}" \
   "${K8S_PRIVATE_ENVS[@]}" \
   "${K8S_LAW_ENVS[@]}" \
   "${K8S_APPI_ENVS[@]}" \

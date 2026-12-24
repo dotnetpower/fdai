@@ -14,13 +14,35 @@ output "security_medium_action_group_id" {
 }
 
 output "fdai_webhook_action_group_id" {
-  value       = try(azurerm_monitor_action_group.fdai_webhook_only[0].id, azurerm_monitor_action_group.primary.id)
-  description = "Webhook-only Action Group for contextual High Activity Log filtering when alert_webhook_url is set; falls back to primary."
+  value = (
+    local.webhook_intake_configured ? azurerm_monitor_action_group.fdai_webhook_only[0].id :
+    local.event_hub_intake_configured && var.mandatory_alert_event_hub_verified ? azapi_resource.fdai_event_hub_intake[0].id :
+    azurerm_monitor_action_group.primary.id
+  )
+  description = "Action Group for contextual High Activity Log alerts: the FDAI webhook group, or the Event Hub intake once its delivery is verified; otherwise primary, so a person is always notified."
 }
 
 output "fdai_webhook_only_configured" {
-  value       = nonsensitive(var.alert_webhook_url != "")
-  description = "True when a dedicated FDAI webhook-only filter Action Group is active."
+  value       = local.webhook_intake_configured || (local.event_hub_intake_configured && var.mandatory_alert_event_hub_verified)
+  description = "True when contextual High alerts go to FDAI for filtering instead of straight to the primary Action Group."
+}
+
+output "event_hub_intake_action_group_id" {
+  value       = one(azapi_resource.fdai_event_hub_intake[*].id)
+  description = "Action Group that publishes to the FDAI alert Event Hub; attach it in addition to a notifying group. Null when the intake is off."
+}
+
+output "event_hub_intake_principal_id" {
+  value       = try(azapi_resource.fdai_event_hub_intake[0].identity[0].principal_id, null)
+  description = "Identity of the Event Hub intake Action Group; needs Azure Event Hubs Data Sender on the hub."
+}
+
+output "alert_intake_modes" {
+  value = compact([
+    local.event_hub_intake_configured ? "event_hub" : "",
+    local.webhook_intake_configured ? "webhook" : "",
+  ])
+  description = "FDAI alert intakes attached to the security Action Groups: event_hub, webhook, both, or none."
 }
 
 output "alert_names" {

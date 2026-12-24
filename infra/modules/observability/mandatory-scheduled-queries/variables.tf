@@ -26,7 +26,7 @@ variable "log_analytics_workspaces" {
 
   validation {
     condition     = length(var.log_analytics_workspaces) <= 64
-    error_message = "log_analytics_workspaces supports at most 64 additional workspaces (18 rules x 65 workspaces stays far below the 5,000 log search alert rules per subscription limit)."
+    error_message = "log_analytics_workspaces supports at most 64 additional workspaces (22 rules x 65 workspaces stays far below the 5,000 log search alert rules per subscription limit)."
   }
 
   validation {
@@ -53,6 +53,12 @@ variable "log_analytics_workspaces" {
 variable "critical_action_group_id" {
   description = "Action Group ID for High-priority alerts (Teams + SMS + FDAI Webhook)."
   type        = string
+}
+
+variable "additional_action_group_ids" {
+  description = "Action Groups attached to every rule next to its notifying group (for example the FDAI Event Hub intake)."
+  type        = list(string)
+  default     = []
 }
 
 variable "medium_action_group_id" {
@@ -148,6 +154,17 @@ variable "failed_recon_threshold_10m" {
   description = "Threshold for repeated Failed/Denied high-risk ARM reconnaissance attempts within 10 minutes."
   type        = number
   default     = 3
+}
+
+variable "mass_delete_threshold_10m" {
+  description = "Distinct resources one caller may delete within a rolling 10 minutes before EX-12 alerts."
+  type        = number
+  default     = 20
+
+  validation {
+    condition     = var.mass_delete_threshold_10m >= 2 && var.mass_delete_threshold_10m <= 1000 && floor(var.mass_delete_threshold_10m) == var.mass_delete_threshold_10m
+    error_message = "mass_delete_threshold_10m must be a whole number between 2 and 1000."
+  }
 }
 
 variable "break_glass_upns" {

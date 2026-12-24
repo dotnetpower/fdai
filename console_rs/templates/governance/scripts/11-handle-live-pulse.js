@@ -770,7 +770,7 @@
           }
           const hasExplicitRulesFilter = Boolean(params.cat || params.sev || params.src || params.mode || params.act || params.q || params.shield_family || params.item);
           const defaultRulesRail = hasExplicitRulesFilter ? "rules-all" : "rules-overview";
-          const rail = advisorLink ? "adv-waf" : governanceRulesRailKey(params.framework || defaultRulesRail);
+          const rail = advisorLink ? "adv-waf" : governanceRulesRailKey(params.framework || (params.view === "mandatory" ? "mandatory-monitoring" : defaultRulesRail));
           const isLegacyRulesRail = rail === "rules-active" || rail === "rules-collected";
           const button = isLegacyRulesRail ? document.querySelector('[data-rule-rail="rules-all"]') : document.querySelector(`[data-rule-rail="${CSS.escape(rail)}"]`);
           if (button) {

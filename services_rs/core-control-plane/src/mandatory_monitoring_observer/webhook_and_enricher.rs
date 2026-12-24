@@ -12,9 +12,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use fdai_contracts::subscription_security::AttackPathSeverity;
 use fdai_domain_core::subscription_security_shield::entra_signin_detector::parse_iso8601_utc_ms;
 use fdai_domain_core::subscription_security_shield::mandatory_monitoring::{
-    evaluate_mandatory_monitoring, MandatoryArmEvent, MandatoryControlFinding,
+    evaluate_mandatory_monitoring, request_scalars_from_body, MandatoryArmEvent,
+    MandatoryControlFinding,
     MandatoryEvaluationStatus, MandatoryMonitoringInput, MandatoryMonitoringPolicy,
-    MandatoryNotificationChannel, MandatoryPriority,
+    MandatoryNotificationChannel, MandatoryPriority, MANDATORY_EXTENDED_CONTROL_IDS,
 };
 use fdai_http_runtime::serde::{Deserialize, Serialize};
 use fdai_http_runtime::serde_json::Value;
@@ -259,6 +260,8 @@ pub fn parse_azure_common_alert_schema(payload: &Value, fallback_now_ms: i64) ->
 
     let site_state_before = str_at(props, "/siteStateBefore").to_string();
 
+    let request_scalars = request_scalars_from_body(&operation, &req_body_val);
+
     Some(MandatoryArmEvent {
         timestamp_ms,
         subscription_id,
@@ -288,10 +291,11 @@ pub fn parse_azure_common_alert_schema(payload: &Value, fallback_now_ms: i64) ->
         network_acl_default_action,
         allow_shared_key_access,
         is_enabled_after,
+        request_scalars,
     })
 }
 
-/// Evaluates an Azure Monitor Common Alert Schema webhook payload against the 35-control policy,
+/// Evaluates an Azure Monitor Common Alert Schema webhook payload against the mandatory monitoring policy,
 /// enriching missing attributes (such as `al-05` prior Stopped state) from cached ARG snapshots.
 #[must_use]
 pub fn evaluate_azure_alert_webhook(
@@ -352,6 +356,12 @@ fn map_alert_rule_to_mandatory_control_id(alert_rule: &str) -> Option<&'static s
         if lower.contains(needle) {
             return Some(cid);
         }
+    }
+    if let Some(cid) = MANDATORY_EXTENDED_CONTROL_IDS
+        .into_iter()
+        .find(|cid| cid.strip_prefix("fdai.mon.").is_some_and(|id| lower.contains(id)))
+    {
+        return Some(cid);
     }
     if lower.contains("cost-guard")
         || lower.contains("asp-cpu-surge")

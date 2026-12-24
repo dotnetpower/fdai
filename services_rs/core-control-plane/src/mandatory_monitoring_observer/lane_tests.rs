@@ -151,7 +151,7 @@ async fn mock_fast_lane_builds_request_evaluates_and_is_idempotent_with_caller_j
 
     // Gen 1: seeds ARG snapshot + Activity Log event.
     let r1 = state.run_fast_lane_with(src.as_ref(), now).await.expect("report");
-    assert_eq!(r1.total_controls_registered, 35);
+    assert_eq!(r1.total_controls_registered, MANDATORY_CONTROL_COUNT);
     assert_eq!(state.rolling_arm_events_snapshot().await.len(), 1);
     let emitted_1 = state.lane_metrics.read().await.operational_alerts_emitted;
 
@@ -843,6 +843,85 @@ mod multi_workspace {
         assert_eq!(la_query_row_cap("T | summarize count()"), 5_000);
     }
 
+    #[test]
+    fn request_columns_match_the_kql_projection_and_reach_the_engine() {
+        use super::super::collectors::{map_activity_rows_to_arm_events, ACTIVITY_REQUEST_COLUMNS};
+        for (column, pointer) in ACTIVITY_REQUEST_COLUMNS {
+            let path = format!("tostring(Req{})", pointer.replace('/', "."));
+            assert!(LA_AZURE_ACTIVITY_10M_KQL.contains(&path), "KQL misses {path}");
+            assert!(LA_AZURE_ACTIVITY_10M_KQL.contains(&format!(" {column} = ")), "KQL misses {column}");
+        }
+        assert_eq!(
+            LA_AZURE_ACTIVITY_10M_KQL.matches("tostring(Req.").count(),
+            ACTIVITY_REQUEST_COLUMNS.len(),
+            "every projected body value is in the shared list"
+        );
+
+        let row = |op: &str, extra: Value| {
+            let mut r = activity_row(&format_iso_utc(T0));
+            r["OperationNameValue"] = json!(op);
+            for (k, v) in extra.as_object().expect("object") {
+                r[k] = v.clone();
+            }
+            map_activity_rows_to_arm_events(&[r], T0).remove(0).request_scalars
+        };
+        let vmss = "MICROSOFT.COMPUTE/VIRTUALMACHINESCALESETS/WRITE";
+        assert_eq!(row(vmss, json!({"DeploymentSku": "Standard_NC6s_v3"}))["vm_size"], "Standard_NC6s_v3");
+        let storage = row(
+            "microsoft.storage/storageaccounts/write",
+            json!({"DeploymentSku": "Standard_LRS", "AllowBlobPublicAccess": "true", "WafMode": ""}),
+        );
+        assert_eq!(storage.len(), 1, "blank and unrelated columns stay absent: {storage:?}");
+        assert_eq!(storage["allow_blob_public_access"], "true");
+    }
+
+    #[tokio::test]
+    async fn mass_deletion_is_found_across_batches_and_unproven_writes_stay_abstained() {
+        use fdai_domain_core::subscription_security_shield::mandatory_monitoring::MandatoryArmEvent;
+        let ev = |op: &str, i: usize, ts: i64| MandatoryArmEvent {
+            timestamp_ms: ts,
+            subscription_id: SUB_A.to_string(),
+            caller: String::from("rogue@example.invalid"),
+            operation: op.to_string(),
+            resource_id: format!("/subscriptions/{SUB_A}/resourceGroups/rg/providers/p/t/r-{i}"),
+            status: String::from("Success"),
+            ..MandatoryArmEvent::default()
+        };
+        let del = "Microsoft.Compute/disks/delete";
+        let st = state(&["ws-1"], &[], Arc::new(MockSource::default()));
+        let cycle = |arm_events: Vec<MandatoryArmEvent>, now_ms: i64| {
+            let st = st.clone();
+            async move {
+                st.evaluate_cycle(MandatoryEvaluationRequest {
+                    now_ms: Some(now_ms),
+                    arm_events,
+                    ..MandatoryEvaluationRequest::default()
+                })
+                .await
+            }
+        };
+        let status = |r: &MandatoryMonitoringReport, cid: &str| r.control_statuses[cid];
+
+        // 15 deletions, an unproven GPU-capable VM write, then 5 more deletions, one of them late.
+        let mut first: Vec<_> = (0..15).map(|i| ev(del, i, T0 + 60_000 + i as i64)).collect();
+        first.push(ev("Microsoft.Compute/virtualMachines/write", 90, T0 + 60_000));
+        let r = cycle(first, T0 + 120_000).await;
+        assert_eq!(status(&r, "fdai.mon.ex-12"), MandatoryEvaluationStatus::Compliant);
+        assert_eq!(status(&r, "fdai.mon.al-31"), MandatoryEvaluationStatus::Abstained);
+
+        let second = (15..20).map(|i| ev(del, i, T0 + 50_000 + i as i64)).collect();
+        let r = cycle(second, T0 + 180_000).await;
+        assert_eq!(status(&r, "fdai.mon.ex-12"), MandatoryEvaluationStatus::Violated);
+        assert_eq!(r.findings.iter().filter(|f| f.control_id == "fdai.mon.ex-12").count(), 1);
+        assert_eq!(status(&r, "fdai.mon.al-31"), MandatoryEvaluationStatus::Abstained);
+
+        // A later unrelated batch by someone else does not re-report the old burst.
+        let mut other = ev("Microsoft.Resources/tags/write", 99, T0 + 200_000);
+        other.caller = String::from("ops@example.invalid");
+        let r = cycle(vec![other], T0 + 240_000).await;
+        assert_eq!(status(&r, "fdai.mon.ex-12"), MandatoryEvaluationStatus::Compliant);
+    }
+
     #[tokio::test]
     async fn truncated_activity_result_abstains_instead_of_compliant() {
         let src = Arc::new(MockSource::default());
@@ -853,7 +932,7 @@ mod multi_workspace {
         let st = state(&["ws-1"], &[], src.clone());
         let r = st.run_fast_lane_with(src.as_ref(), T0 + 60_000).await.expect("report");
         assert_eq!(st.lane_metrics.read().await.la_result_truncated, 1);
-        for cid in ["fdai.mon.al-01", "fdai.mon.al-21", "fdai.mon.ex-03"] {
+        for cid in ["fdai.mon.al-01", "fdai.mon.al-21", "fdai.mon.ex-03", "fdai.mon.al-22", "fdai.mon.ex-12"] {
             assert_eq!(r.control_statuses.get(cid), Some(&MandatoryEvaluationStatus::Abstained), "{cid}");
         }
         let f = r.findings.iter().find(|f| f.evidence.iter().any(|e| e == &format!("abstain_reason={ABSTAIN_LA_RESULT_TRUNCATED}")));
@@ -943,6 +1022,8 @@ mod multi_workspace {
             &format!("/subscriptions/{SUB_B}/providers/Microsoft.Insights/diagnosticSettings"),
             Ok(json!({"value": [{"properties": {"eventHubAuthorizationRuleId": "/eh"}}]})),
         );
+        // B's log cannot be read from ARM either; otherwise the missing routing would not matter.
+        src.set_arm(&format!("/subscriptions/{SUB_B}/providers/Microsoft.Insights/eventtypes"), Err(String::from("http 403")));
         let st = state(&["ws-1"], &[SUB_A, SUB_B], src.clone());
         st.run_weekly_lane_with(src.as_ref(), T0).await;
         let cov = st.coverage.read().await.report.clone().expect("coverage stored");

@@ -10,6 +10,9 @@ use serde::{Deserialize, Serialize};
 use super::super::cross_plane_correlator::{
     extract_subscription_from_arm_id, ArmActivityRecord,
 };
+use super::extended_control_rules::{
+    extended_failed_recon_control_id, request_scalar, REQ_ALLOW_BLOB_PUBLIC_ACCESS,
+};
 use super::{
     contains_ci, is_kst_business_hours, is_kst_off_hours, is_new_ip_for_actor, lookup_ci_u64,
     MandatoryControlFinding, MandatoryEvaluationStatus, MandatoryMonitoringPolicy,
@@ -33,7 +36,7 @@ pub const WEBSITE_CONTRIBUTOR_ROLE_DEF_GUID: &str = "de139f84-1756-47bf-9be6-808
 /// Built-in Storage Account Key Operator Service Role GUID.
 pub const STORAGE_KEY_OPERATOR_ROLE_DEF_GUID: &str = "81a9662b-bebf-436f-a333-f67b29880f12";
 
-/// Exact (lowercase) Activity Log `OperationNameValue`s consumed by `al-01`..`al-21`, `ex-03`, and
+/// Exact (lowercase) Activity Log `OperationNameValue`s consumed by the `al-*` rules, `ex-03`, and
 /// the `pq-02` caller-attribution join. The live collector pre-filters `AzureActivity` server-side
 /// to this list (plus [`MANDATORY_ACTIVITY_LOG_OPERATION_SUFFIXES`]) so multi-workspace reads stay
 /// bounded; `is_mandatory_activity_log_operation` mirrors the same KQL semantics (`in~` / `endswith`).
@@ -117,10 +120,69 @@ pub const MANDATORY_ACTIVITY_LOG_OPERATIONS: &[&str] = &[
     // pq-02 caller attribution (subnet delegation drift)
     "microsoft.network/virtualnetworks/subnets/write",
     "microsoft.network/virtualnetworks/write",
+    // al-22
+    "microsoft.compute/disks/begingetaccess/action",
+    "microsoft.compute/snapshots/begingetaccess/action",
+    "microsoft.compute/restorepointcollections/restorepoints/retrievesasuris/action",
+    // al-23
+    "microsoft.containerservice/managedclusters/listclusteradmincredential/action",
+    "microsoft.containerservice/managedclusters/accessprofiles/listcredential/action",
+    "microsoft.containerservice/managedclusters/runcommand/action",
+    "microsoft.containerinstance/containergroups/containers/exec/action",
+    // al-24
+    "microsoft.recoveryservices/vaults/delete",
+    "microsoft.recoveryservices/vaults/backupfabrics/protectioncontainers/protecteditems/delete",
+    "microsoft.dataprotection/backupvaults/delete",
+    "microsoft.dataprotection/backupvaults/backupinstances/delete",
+    "microsoft.recoveryservices/vaults/backupconfig/write",
+    "microsoft.recoveryservices/vaults/write",
+    "microsoft.dataprotection/backupvaults/write",
+    // al-25
+    "microsoft.keyvault/vaults/accesspolicies/write",
+    "microsoft.keyvault/vaults/delete",
+    "microsoft.keyvault/locations/deletedvaults/purge/action",
+    "microsoft.keyvault/managedhsms/delete",
+    // al-26
+    "microsoft.managedidentity/userassignedidentities/federatedidentitycredentials/write",
+    // al-27
+    "microsoft.managedservices/registrationassignments/write",
+    "microsoft.managedservices/registrationdefinitions/write",
+    // al-28
+    "microsoft.automation/automationaccounts/runbooks/write",
+    "microsoft.automation/automationaccounts/runbooks/publish/action",
+    "microsoft.automation/automationaccounts/webhooks/write",
+    "microsoft.resources/deploymentscripts/write",
+    // al-29
+    "microsoft.documentdb/databaseaccounts/listkeys/action",
+    "microsoft.documentdb/databaseaccounts/regeneratekey/action",
+    "microsoft.cache/redis/listkeys/action",
+    "microsoft.servicebus/namespaces/authorizationrules/listkeys/action",
+    "microsoft.eventhub/namespaces/authorizationrules/listkeys/action",
+    "microsoft.containerregistry/registries/listcredentials/action",
+    // al-30
+    "microsoft.network/applicationgatewaywebapplicationfirewallpolicies/delete",
+    "microsoft.network/frontdoorwebapplicationfirewallpolicies/delete",
+    "microsoft.network/azurefirewalls/delete",
+    "microsoft.network/firewallpolicies/delete",
+    "microsoft.network/applicationgatewaywebapplicationfirewallpolicies/write",
+    "microsoft.network/frontdoorwebapplicationfirewallpolicies/write",
+    "microsoft.network/firewallpolicies/write",
+    // al-31
+    "microsoft.compute/virtualmachines/write",
+    "microsoft.compute/virtualmachinescalesets/write",
+    "microsoft.containerservice/managedclusters/agentpools/write",
+    // al-32
+    "microsoft.operationalinsights/workspaces/delete",
+    "microsoft.operationalinsights/workspaces/purge/action",
+    "microsoft.insights/datacollectionrules/delete",
+    "microsoft.insights/datacollectionruleassociations/delete",
+    "microsoft.operationalinsights/workspaces/write",
+    "microsoft.operationalinsights/workspaces/tables/write",
 ];
 
 /// Lowercase `OperationNameValue` suffixes consumed generically (`al-10` DB firewall rules on any
-/// SQL/PostgreSQL/MySQL provider, `ex-03` key/SAS enumeration on any provider).
+/// SQL/PostgreSQL/MySQL provider, `ex-03` key/SAS enumeration on any provider, `ex-12` deletion of
+/// any resource type).
 pub const MANDATORY_ACTIVITY_LOG_OPERATION_SUFFIXES: &[&str] = &[
     "/firewallrules/write",
     "/listkeys/action",
@@ -128,6 +190,7 @@ pub const MANDATORY_ACTIVITY_LOG_OPERATION_SUFFIXES: &[&str] = &[
     "/listaccountsas/action",
     "/listservicesas/action",
     "/listpublishingcredentials/action",
+    "/delete",
 ];
 
 /// `true` when `operation` passes the server-side `AzureActivity` pre-filter (`in~` exact list or a
@@ -145,7 +208,7 @@ pub fn is_mandatory_activity_log_operation(operation: &str) -> bool {
 /// Minimum IPv4 range span (`/8` = 16,777,216 addresses) treated as overly broad internet exposure.
 const WIDE_IPV4_EXPOSURE_SPAN: u64 = 16_777_216;
 
-/// Enriched ARM Activity Log event carrying contextual attributes needed by the 21 rules.
+/// Enriched ARM Activity Log event carrying contextual attributes needed by the `al-*` rules.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MandatoryArmEvent {
     pub timestamp_ms: i64,
@@ -217,6 +280,10 @@ pub struct MandatoryArmEvent {
     /// Optional `enabled` boolean after alert/diagnostic write (for `al-14` defense evasion).
     #[serde(default)]
     pub is_enabled_after: Option<bool>,
+    /// Whitelisted request-body scalars keyed by the `REQ_*` constants (`al-10`, `al-24`, `al-26`,
+    /// `al-30`..`al-32`). A key is absent when the Activity Log record did not carry the value.
+    #[serde(default)]
+    pub request_scalars: BTreeMap<String, String>,
 }
 
 impl From<&ArmActivityRecord> for MandatoryArmEvent {
@@ -266,7 +333,7 @@ fn weighted_key_lookup_priority(
     Some((priority, score))
 }
 
-fn is_failed_status(status: &str) -> bool {
+pub(super) fn is_failed_status(status: &str) -> bool {
     let s = status.trim().to_ascii_lowercase();
     s == "failed" || s == "failure" || s == "denied" || s == "forbidden" || s == "unauthorized"
 }
@@ -274,15 +341,15 @@ fn is_failed_status(status: &str) -> bool {
 /// Azure Activity Log emits intermediate lifecycle records (`Started` -> `Accepted` -> `Succeeded`)
 /// for async ARM operations. Skipping non-terminal records prevents triple-counting a single call
 /// as a `count_10m >= 3` repetition burst (BUG-05).
-fn is_non_terminal_status(status: &str) -> bool {
+pub(super) fn is_non_terminal_status(status: &str) -> bool {
     let s = status.trim().to_ascii_lowercase();
     matches!(
         s.as_str(),
-        "started" | "accepted" | "inprogress" | "in_progress" | "running" | "submitted"
+        "start" | "started" | "accept" | "accepted" | "inprogress" | "in_progress" | "running" | "submitted"
     )
 }
 
-fn resolve_sub(ev: &MandatoryArmEvent) -> String {
+pub(super) fn resolve_sub(ev: &MandatoryArmEvent) -> String {
     if !ev.subscription_id.trim().is_empty() {
         ev.subscription_id.trim().to_string()
     } else {
@@ -291,7 +358,7 @@ fn resolve_sub(ev: &MandatoryArmEvent) -> String {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn push_violation(
+pub(super) fn push_violation(
     out: &mut Vec<MandatoryControlFinding>,
     control_id: &str,
     priority: MandatoryPriority,
@@ -560,7 +627,21 @@ fn is_paas_public_network_resource_write(op: &str) -> bool {
         || op.contains("microsoft.dbformysql/flexibleservers/write")
 }
 
+/// Any operation that returns or rotates an account-level secret, on any provider (`ex-03`).
+fn is_key_enumeration_op(op: &str) -> bool {
+    op.contains("listkeys")
+        || op.contains("listpublishingcredentials")
+        || op.contains("listaccountsas")
+        || op.contains("listservicesas")
+        || op.contains("regeneratekey")
+        || op.contains("microsoft.containerregistry/registries/listcredentials/action")
+}
+
 fn failed_recon_control_id(op: &str) -> Option<&'static str> {
+    // Extended operations first: `managedclusters/runcommand` must not fall into the VM bucket.
+    if let Some(cid) = extended_failed_recon_control_id(op) {
+        return Some(cid);
+    }
     if is_publishxml_op(op) {
         Some("fdai.mon.al-01")
     } else if is_list_pub_creds_op(op) {
@@ -626,10 +707,6 @@ pub fn evaluate_mandatory_activity_log_rules(
                 .entry(actor_key.clone())
                 .or_default()
                 .push(ev.timestamp_ms);
-            any_listkeys_ts
-                .entry(actor_key.clone())
-                .or_default()
-                .push(ev.timestamp_ms);
         }
         if op.contains("microsoft.cognitiveservices/accounts/listkeys")
             || op.contains("microsoft.cognitiveservices/accounts/regeneratekey")
@@ -638,12 +715,8 @@ pub fn evaluate_mandatory_activity_log_rules(
                 .entry(actor_key.clone())
                 .or_default()
                 .push(ev.timestamp_ms);
-            any_listkeys_ts
-                .entry(actor_key.clone())
-                .or_default()
-                .push(ev.timestamp_ms);
         }
-        if is_storage_key_or_sas_op(&op) || is_list_pub_creds_op(&op) {
+        if is_key_enumeration_op(&op) {
             any_listkeys_ts
                 .entry(actor_key.clone())
                 .or_default()
@@ -1032,7 +1105,10 @@ pub fn evaluate_mandatory_activity_log_rules(
                 .network_acl_default_action
                 .trim()
                 .eq_ignore_ascii_case("allow");
-            if pub_enabled || acl_allow {
+            let blob_public = op.contains("microsoft.storage/storageaccounts/write")
+                && request_scalar(ev, REQ_ALLOW_BLOB_PUBLIC_ACCESS)
+                    .is_some_and(|v| v.eq_ignore_ascii_case("true"));
+            if pub_enabled || acl_allow || blob_public {
                 push_violation(
                     out,
                     "fdai.mon.al-10",
@@ -1040,17 +1116,18 @@ pub fn evaluate_mandatory_activity_log_rules(
                     false,
                     ev,
                     format!(
-                        "PaaS public network exposure enabled (publicNetworkAccess={}, defaultAction={})",
+                        "PaaS public exposure enabled (publicNetworkAccess={}, defaultAction={}, allowBlobPublicAccess={blob_public})",
                         ev.public_network_access, ev.network_acl_default_action
                     ),
                     format!(
-                        "PaaS 퍼블릭 네트워크 노출이 활성화되었습니다 (publicNetworkAccess={}, defaultAction={}).",
+                        "PaaS 퍼블릭 노출이 활성화되었습니다 (publicNetworkAccess={}, defaultAction={}, allowBlobPublicAccess={blob_public}).",
                         ev.public_network_access, ev.network_acl_default_action
                     ),
                     vec![
                         format!("op={}", ev.operation),
                         format!("public_network_access={}", ev.public_network_access),
                         format!("network_acl_default_action={}", ev.network_acl_default_action),
+                        format!("allow_blob_public_access={blob_public}"),
                     ],
                 );
             }
@@ -1310,12 +1387,7 @@ pub fn evaluate_mandatory_activity_log_rules(
         }
 
         // EX-03: Correlated listKeys/SAS lookup (non-allowed, new IP, 10m repeat, 1-hop OR 2-hop prior RBAC within 60m)
-        let is_any_key_op = op.contains("listkeys")
-            || op.contains("listpublishingcredentials")
-            || op.contains("listaccountsas")
-            || op.contains("listservicesas")
-            || op.contains("regeneratekey");
-        if is_any_key_op {
+        if is_key_enumeration_op(&op) {
             let count_10m = any_listkeys_ts
                 .get(&actor_key)
                 .map_or(1, |v| count_events_in_window(v, ev.timestamp_ms, TEN_MINUTES_MS));

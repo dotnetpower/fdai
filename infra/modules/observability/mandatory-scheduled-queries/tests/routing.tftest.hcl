@@ -75,3 +75,47 @@ run "ex10_401_429_dynamic_alert" {
     error_message = "EX-10 401/429 alert must page the critical Action Group."
   }
 }
+
+run "extended_controls_ex12_to_ex15" {
+  command = plan
+
+  variables {
+    mass_delete_threshold_10m = 7
+  }
+
+  assert {
+    condition = alltrue([
+      for k in [
+        "ex-12-mass-resource-deletion",
+        "ex-13-entra-privileged-role-assigned",
+        "ex-14-admin-registered-mfa-or-tap",
+        "ex-15-federation-or-cross-tenant-trust",
+      ] : one(azurerm_monitor_scheduled_query_rules_alert_v2.mandatory[k].action[*].action_groups)[0] == var.critical_action_group_id
+    ])
+    error_message = "EX-12..EX-15 are High controls and must page the critical Action Group."
+  }
+
+  assert {
+    condition     = strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.mandatory["ex-12-mass-resource-deletion"].criteria[*].query), "DeletedCount >= 7")
+    error_message = "EX-12 must use the configured distinct-resource threshold."
+  }
+
+  assert {
+    condition = (
+      strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.mandatory["ex-13-entra-privileged-role-assigned"].criteria[*].query), "Global Administrator") &&
+      strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.mandatory["ex-13-entra-privileged-role-assigned"].criteria[*].query), "!contains \"PIM activation\"") &&
+      !strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.mandatory["ex-14-admin-registered-mfa-or-tap"].criteria[*].query), "user registered security info")
+    )
+    error_message = "EX-13 must skip PIM activations and EX-14 must never match self-service registration."
+  }
+}
+
+run "mass_delete_threshold_of_one_is_rejected" {
+  command = plan
+
+  variables {
+    mass_delete_threshold_10m = 1
+  }
+
+  expect_failures = [var.mass_delete_threshold_10m]
+}

@@ -1,7 +1,7 @@
-# Offline mock plans for the 21-control mandatory Activity Log Alert set and its priority routing.
+# Offline mock plans for the mandatory Activity Log Alert set: grouping, quota, and routing.
 # Run: terraform -chdir=infra/modules/security/mandatory-activity-log-alerts test
 
-mock_provider "azurerm" {}
+mock_provider "azapi" {}
 
 variables {
   subscription_id              = "/subscriptions/00000000-0000-0000-0000-000000000000"
@@ -11,76 +11,179 @@ variables {
   fdai_webhook_action_group_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-fdai-test/providers/Microsoft.Insights/actionGroups/ag-webhook"
 }
 
-run "all_21_controls_and_default_routing" {
+run "grouping_stays_far_below_the_quota" {
+  command = plan
+
+  assert {
+    condition     = output.alert_rule_count == 36 && output.alert_rule_count < 50
+    error_message = "The baseline must stay at 36 rules, below 50 of the 100 rules Azure allows per subscription."
+  }
+
+  assert {
+    condition = toset([for r in values(output.dine_baseline.rules) : r.control_id]) == toset([
+      for n in concat(range(1, 31), [32]) : format("fdai.mon.al-%02d", n)
+    ])
+    error_message = "Controls al-01..al-30 and al-32 must each have a native rule, and al-31 must have none."
+  }
+
+  assert {
+    condition = (
+      length(flatten([for r in values(output.dine_baseline.rules) : r.operations])) == 102 &&
+      length(distinct([for op in flatten([for r in values(output.dine_baseline.rules) : r.operations]) : lower(op)])) == 102
+    )
+    error_message = "All 102 operations must be present and no operation may appear in two rules."
+  }
+
+  assert {
+    condition = alltrue([
+      for k, a in azapi_resource.mandatory : (
+        a.type == "Microsoft.Insights/activityLogAlerts@2020-10-01" &&
+        a.name == "fdai-mon-${k}" &&
+        a.parent_id == "${var.subscription_id}/resourceGroups/${var.resource_group_name}" &&
+        [for c in a.body.properties.condition.allOf : c.equals if try(c.field, "") == "category"][0] == "Administrative" &&
+        [for c in a.body.properties.condition.allOf : c.equals if try(c.field, "") == "status"][0] == "Succeeded" &&
+        # The condition of each rule matches exactly the operations of its group.
+        tolist(concat(
+          [for c in a.body.properties.condition.allOf : c.equals if try(c.field, "") == "operationName"],
+          flatten([for c in a.body.properties.condition.allOf : [for o in try(c.anyOf, []) : o.equals if o.field == "operationName"]]),
+        )) == tolist(output.dine_baseline.rules[k].operations)
+      )
+    ])
+    error_message = "Every rule must filter Administrative + Succeeded and exactly its own operations."
+  }
+
+  assert {
+    condition = (
+      length(azapi_resource.mandatory["al-06-contextual"].body.properties.condition.allOf) == 3 &&
+      alltrue([for c in azapi_resource.mandatory["al-06-contextual"].body.properties.condition.allOf : !can(c.anyOf)]) &&
+      length([for c in azapi_resource.mandatory["al-10-contextual"].body.properties.condition.allOf : c.anyOf if can(c.anyOf)][0]) == 12
+    )
+    error_message = "One operation must render as a leaf condition and several operations as one anyOf."
+  }
+
+  assert {
+    condition     = length(output.dine_baseline.digest) == 16 && alltrue([for a in azapi_resource.mandatory : a.tags["fdai_rules_digest"] == output.dine_baseline.digest])
+    error_message = "Terraform-managed alerts must carry the DINE rules digest tag (prevents duplicate DINE deployment)."
+  }
+}
+
+# Pins every new or split control operation to its expected rule.
+run "extended_operations_land_in_the_expected_rule" {
   command = plan
 
   assert {
     condition = alltrue([
-      for n in range(1, 22) : anytrue([
-        for k in keys(azurerm_monitor_activity_log_alert.mandatory) : startswith(k, format("al-%02d-", n)) || startswith(k, format("al-%02d", n))
-      ])
+      for k, ops in {
+        "al-14-immediate" = [
+          "microsoft.insights/diagnosticsettings/delete", "microsoft.insights/activitylogalerts/delete",
+          "microsoft.insights/scheduledqueryrules/delete", "microsoft.insights/actiongroups/delete",
+        ]
+        "al-14-contextual" = [
+          "microsoft.insights/diagnosticsettings/write", "microsoft.insights/activitylogalerts/write",
+          "microsoft.insights/scheduledqueryrules/write", "microsoft.insights/actiongroups/write",
+        ]
+        "al-22-contextual" = [
+          "microsoft.compute/disks/begingetaccess/action", "microsoft.compute/snapshots/begingetaccess/action",
+          "microsoft.compute/restorepointcollections/restorepoints/retrievesasuris/action",
+        ]
+        "al-23-contextual" = [
+          "microsoft.containerservice/managedclusters/listclusteradmincredential/action",
+          "microsoft.containerservice/managedclusters/accessprofiles/listcredential/action",
+          "microsoft.containerservice/managedclusters/runcommand/action",
+          "microsoft.containerinstance/containergroups/containers/exec/action",
+        ]
+        "al-24-immediate" = [
+          "microsoft.recoveryservices/vaults/delete",
+          "microsoft.recoveryservices/vaults/backupfabrics/protectioncontainers/protecteditems/delete",
+          "microsoft.dataprotection/backupvaults/delete",
+          "microsoft.dataprotection/backupvaults/backupinstances/delete",
+        ]
+        "al-24-contextual" = [
+          "microsoft.recoveryservices/vaults/backupconfig/write", "microsoft.recoveryservices/vaults/write",
+          "microsoft.dataprotection/backupvaults/write",
+        ]
+        "al-25-immediate" = [
+          "microsoft.keyvault/vaults/delete", "microsoft.keyvault/locations/deletedvaults/purge/action",
+          "microsoft.keyvault/managedhsms/delete",
+        ]
+        "al-25-contextual" = ["microsoft.keyvault/vaults/accesspolicies/write"]
+        "al-26-contextual" = ["microsoft.managedidentity/userassignedidentities/federatedidentitycredentials/write"]
+        "al-27-immediate" = [
+          "microsoft.managedservices/registrationassignments/write",
+          "microsoft.managedservices/registrationdefinitions/write",
+        ]
+        "al-28-standard" = [
+          "microsoft.automation/automationaccounts/runbooks/write",
+          "microsoft.automation/automationaccounts/runbooks/publish/action",
+          "microsoft.automation/automationaccounts/webhooks/write", "microsoft.resources/deploymentscripts/write",
+        ]
+        "al-29-standard" = [
+          "microsoft.documentdb/databaseaccounts/listkeys/action",
+          "microsoft.documentdb/databaseaccounts/regeneratekey/action", "microsoft.cache/redis/listkeys/action",
+          "microsoft.servicebus/namespaces/authorizationrules/listkeys/action",
+          "microsoft.eventhub/namespaces/authorizationrules/listkeys/action",
+          "microsoft.containerregistry/registries/listcredentials/action",
+        ]
+        "al-30-immediate" = [
+          "microsoft.network/applicationgatewaywebapplicationfirewallpolicies/delete",
+          "microsoft.network/frontdoorwebapplicationfirewallpolicies/delete",
+          "microsoft.network/azurefirewalls/delete", "microsoft.network/firewallpolicies/delete",
+        ]
+        "al-30-contextual" = [
+          "microsoft.network/applicationgatewaywebapplicationfirewallpolicies/write",
+          "microsoft.network/frontdoorwebapplicationfirewallpolicies/write", "microsoft.network/firewallpolicies/write",
+        ]
+        "al-32-immediate" = [
+          "microsoft.operationalinsights/workspaces/delete", "microsoft.operationalinsights/workspaces/purge/action",
+          "microsoft.insights/datacollectionrules/delete", "microsoft.insights/datacollectionruleassociations/delete",
+        ]
+        "al-32-contextual" = [
+          "microsoft.operationalinsights/workspaces/write", "microsoft.operationalinsights/workspaces/tables/write",
+        ]
+      } : toset([for op in output.dine_baseline.rules[k].operations : lower(op)]) == toset(ops)
     ])
-    error_message = "Every mandatory control al-01..al-21 must have at least one Activity Log Alert."
+    error_message = "Extended and split controls must hold exactly the operations of the control table."
+  }
+}
+
+run "default_routing" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for k, a in azapi_resource.mandatory : a.body.properties.actions.actionGroups[0].actionGroupId == (
+        endswith(k, "-immediate") ? var.critical_action_group_id :
+        endswith(k, "-contextual") ? var.fdai_webhook_action_group_id : var.medium_action_group_id
+      )
+    ])
+    error_message = "immediate -> critical, contextual -> FDAI filter, standard -> medium."
+  }
+
+  assert {
+    condition = toset([for k, v in output.action_group_routes : k if v == "critical"]) == toset([
+      "al-07-immediate", "al-12-immediate", "al-14-immediate", "al-15-immediate", "al-17-immediate", "al-18-immediate",
+      "al-24-immediate", "al-25-immediate", "al-27-immediate", "al-30-immediate", "al-32-immediate",
+    ])
+    error_message = "Only the unconditional High rules may page critical directly."
+  }
+
+  assert {
+    condition = toset([for k, v in output.action_group_routes : k if v == "medium"]) == toset([
+      "al-03-standard", "al-05-standard", "al-09-standard", "al-11-standard", "al-13-standard", "al-16-standard",
+      "al-21-standard", "al-28-standard", "al-29-standard",
+    ])
+    error_message = "Only the Medium controls may route to the medium Action Group."
   }
 
   assert {
     condition = alltrue([
-      for k in [
-        "al-07-vm-runcommand-action",
-        "al-12-elevate-access",
-        "al-14-diagnostic-settings-delete",
-        "al-15-policy-assignments-delete",
-        "al-17-defender-pricings-write",
-        "al-18-basic-publishing-creds-write",
-      ] : one([for a in azurerm_monitor_activity_log_alert.mandatory[k].action : a.action_group_id]) == var.critical_action_group_id
+      for k, a in azapi_resource.mandatory : (
+        a.body.properties.actions.actionGroups[0].webhookProperties.fdai_control_key == k &&
+        startswith(a.body.properties.actions.actionGroups[0].webhookProperties.fdai_control_id, "fdai.mon.al-") &&
+        a.body.properties.actions.actionGroups[0].webhookProperties.fdai_route == output.action_group_routes[k]
+      )
     ])
-    error_message = "Unconditional High controls #7/#12/#14/#15/#17/#18 must page the critical Action Group."
-  }
-
-  assert {
-    condition = alltrue([
-      for k in [
-        "al-01-publishxml",
-        "al-02-listpublishingcredentials",
-        "al-04-func-host-listkeys",
-        "al-06-role-assignments-write",
-        "al-08-aoai-account-write",
-        "al-10a-nsg-rule-write",
-        "al-19a-aoai-listkeys",
-        "al-20-aoai-deployments-write",
-      ] : one([for a in azurerm_monitor_activity_log_alert.mandatory[k].action : a.action_group_id]) == var.fdai_webhook_action_group_id
-    ])
-    error_message = "Contextual High controls #1/#2/#4/#6/#8/#10/#19/#20 must route to the FDAI webhook filter by default."
-  }
-
-  assert {
-    condition = alltrue([
-      for k in [
-        "al-03-config-list",
-        "al-05-sites-start",
-        "al-09a-sites-write",
-        "al-11-vm-runcommands-write",
-        "al-13-role-definitions-write",
-        "al-16-locks-delete",
-        "al-21-storage-listkeys",
-      ] : one([for a in azurerm_monitor_activity_log_alert.mandatory[k].action : a.action_group_id]) == var.medium_action_group_id
-    ])
-    error_message = "Medium controls #3/#5/#9/#11/#13/#16/#21 must route to the medium Action Group."
-  }
-
-  assert {
-    condition     = alltrue([for k, v in output.action_group_routes : contains(["critical", "webhook", "medium"], v)])
-    error_message = "Every rule must resolve to a known routing class."
-  }
-
-  assert {
-    condition     = length(output.dine_baseline.rules) == length(azurerm_monitor_activity_log_alert.mandatory) && length(output.dine_baseline.digest) == 16
-    error_message = "dine_baseline must expose every rule and a 16-char digest for the Azure Policy DINE definition."
-  }
-
-  assert {
-    condition     = alltrue([for a in azurerm_monitor_activity_log_alert.mandatory : a.tags["fdai_rules_digest"] == output.dine_baseline.digest])
-    error_message = "Terraform-managed alerts must carry the DINE rules digest tag (prevents duplicate DINE deployment)."
+    error_message = "Every rule must forward its control id, rule key, and route as webhook properties."
   }
 }
 
@@ -93,23 +196,11 @@ run "contextual_high_direct_sms" {
 
   assert {
     condition = alltrue([
-      for k in [
-        "al-01-publishxml",
-        "al-02-listpublishingcredentials",
-        "al-04-func-host-listkeys",
-        "al-06-role-assignments-write",
-        "al-08-aoai-account-write",
-        "al-10a-nsg-rule-write",
-        "al-19a-aoai-listkeys",
-        "al-20-aoai-deployments-write",
-      ] : one([for a in azurerm_monitor_activity_log_alert.mandatory[k].action : a.action_group_id]) == var.critical_action_group_id
+      for k, a in azapi_resource.mandatory : a.body.properties.actions.actionGroups[0].actionGroupId == (
+        endswith(k, "-standard") ? var.medium_action_group_id : var.critical_action_group_id
+      )
     ])
-    error_message = "direct_sms_for_contextual_high = true must route contextual High controls to the critical Action Group."
-  }
-
-  assert {
-    condition     = one([for a in azurerm_monitor_activity_log_alert.mandatory["al-21-storage-listkeys"].action : a.action_group_id]) == var.medium_action_group_id
-    error_message = "Medium controls stay on the medium Action Group when direct SMS is enabled."
+    error_message = "direct_sms_for_contextual_high = true must page critical for every High rule and leave Medium rules unchanged."
   }
 }
 
@@ -122,17 +213,36 @@ run "al17_al18_native_demoted_to_medium" {
 
   assert {
     condition = alltrue([
-      for k in [
-        "al-17-defender-pricings-write",
-        "al-18-basic-publishing-creds-write",
-        "al-18b-slots-basic-publishing-creds-write",
-      ] : one([for a in azurerm_monitor_activity_log_alert.mandatory[k].action : a.action_group_id]) == var.medium_action_group_id
+      for k in ["al-17-immediate", "al-18-immediate"] :
+      azapi_resource.mandatory[k].body.properties.actions.actionGroups[0].actionGroupId == var.medium_action_group_id
     ])
     error_message = "native_unfiltered_al17_al18_to_critical = false must route unfiltered native AL-17/AL-18 alerts to the medium Action Group."
   }
 
   assert {
-    condition     = one([for a in azurerm_monitor_activity_log_alert.mandatory["al-12-elevate-access"].action : a.action_group_id]) == var.critical_action_group_id
+    condition     = azapi_resource.mandatory["al-12-immediate"].body.properties.actions.actionGroups[0].actionGroupId == var.critical_action_group_id
     error_message = "Other unconditional High controls must still page critical."
+  }
+}
+
+run "intake_group_is_added_next_to_the_notifying_group" {
+  command = plan
+
+  variables {
+    additional_action_group_ids = [
+      "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-fdai-test/providers/Microsoft.Insights/actionGroups/ag-intake",
+      # Already the notifying group of contextual rules once delivery is verified: must not repeat.
+      var.fdai_webhook_action_group_id,
+    ]
+  }
+
+  assert {
+    condition = alltrue([
+      for r in azapi_resource.mandatory : (
+        length(r.body.properties.actions.actionGroups) == length(distinct([for g in r.body.properties.actions.actionGroups : g.actionGroupId])) &&
+        endswith(r.body.properties.actions.actionGroups[1].actionGroupId, "ag-intake") || endswith(r.body.properties.actions.actionGroups[0].actionGroupId, "ag-webhook")
+      )
+    ])
+    error_message = "Every rule keeps its notifying group first and adds the intake exactly once."
   }
 }

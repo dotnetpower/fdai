@@ -81,48 +81,16 @@
               </div>
             </section>
 
-            <section class="surface-card" id="mandatory35ReadinessCard" style="margin-top:16px" aria-label="필수 35개 보안 관제 준비도 및 정책 의존 비동작 안내">
+            <section class="surface-card mm-root" id="mandatoryReadinessCard" aria-labelledby="mandatoryReadinessTitle" data-i18n-skip>
               <div class="card-head">
                 <div>
-                  <h3 class="card-title" id="mandatory35ReadinessTitle">필수 35개 보안 관제 준비도 · 정책 의존 비동작 안내</h3>
-                  <p class="card-desc" id="mandatory35ReadinessDesc">정책·라이선스(Entra P2)·테넌트 진단 설정·허용 목록·14일 기준선·네트워크 경계에 따라 동작하지 않거나 보류(abstained)될 수 있는 항목을 거짓 정상 없이 투명하게 표시합니다.</p>
-                </div>
-                <div class="toolbar-inline" id="mandatory35SummaryBadges">
-                  <span class="cs-badge tone-neutral"><span class="cs-dot"></span>35개 필수 관제 준비도 조회 중...</span>
+                  <h3 class="card-title" id="mandatoryReadinessTitle">필수 관제 준비 상태</h3>
+                  <p class="card-desc" id="mandatoryReadinessDesc"></p>
                 </div>
                 <div class="toolbar-inline">
-                  <button type="button" class="cs-btn cs-btn-sm" id="mandatory35RefreshBtn" data-action-surface="none">새로고침</button>
+                  <button type="button" class="cs-btn cs-btn-sm" id="mandatoryReadinessRefresh" data-action-surface="none">새로고침</button>
                 </div>
               </div>
-
-              <div id="mandatory35AdvisoriesWrap" style="margin:10px 0 14px">
-                <div class="ops-muted" style="font-size:12px;font-weight:600;margin-bottom:6px" id="mandatory35AdvisoriesHeading">정책·환경 의존 비동작 및 주의 권고</div>
-                <div id="mandatory35AdvisoriesList" style="display:grid;gap:8px"></div>
-              </div>
-
-              <div class="toolbar-inline" id="mandatory35Filters" style="margin:8px 0 12px;flex-wrap:wrap;gap:6px" role="group" aria-label="필수 35개 통제 상태 필터">
-                <button type="button" class="cs-btn cs-btn-sm is-active" data-m35-filter="all">전체 35</button>
-                <button type="button" class="cs-btn cs-btn-sm" data-m35-filter="degraded_telemetry_silence">수집 침묵</button>
-                <button type="button" class="cs-btn cs-btn-sm" data-m35-filter="disabled_by_policy">정책 비활성</button>
-                <button type="button" class="cs-btn cs-btn-sm" data-m35-filter="needs_policy_configuration">정책 설정 필요</button>
-                <button type="button" class="cs-btn cs-btn-sm" data-m35-filter="warming_up">워밍업</button>
-                <button type="button" class="cs-btn cs-btn-sm" data-m35-filter="unobserved">미관측</button>
-                <button type="button" class="cs-btn cs-btn-sm" data-m35-filter="active_with_caveats">조건부 동작</button>
-                <button type="button" class="cs-btn cs-btn-sm" data-m35-filter="active">정상 동작</button>
-              </div>
-              <div class="table-wrap">
-                <table class="ops-matrix-table" id="mandatory35ControlsTable" aria-label="필수 35개 통제 준비도 표">
-                  <thead>
-                    <tr>
-                      <th scope="col">통제 ID</th>
-                      <th scope="col">운영 상태</th>
-                      <th scope="col">평가 상태</th>
-                      <th scope="col">관련 정책 권고</th>
-                      <th scope="col">외부 Azure 선행 조건</th>
-                    </tr>
-                  </thead>
-                  <tbody id="mandatory35ControlsBody"></tbody>
-                </table>
-              </div>
+              <div class="mm-stack" id="mandatoryReadinessBody"></div>
             </section>
           </section>

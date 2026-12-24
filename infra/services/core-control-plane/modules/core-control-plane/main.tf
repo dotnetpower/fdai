@@ -239,6 +239,10 @@ module "container_app" {
     || length(var.mandatory_monitoring.workspace_ids) == 0) ? [] : [
     { name = "FDAI_MANDATORY_WORKSPACE_IDS", value = join(",", var.mandatory_monitoring.workspace_ids) },
     { name = "FDAI_MANDATORY_LA_GROUP_SIZE", value = tostring(var.mandatory_monitoring.la_group_size) },
+    ], (!var.mandatory_monitoring.enabled
+    || trimspace(var.mandatory_monitoring.alert_eventhub_bootstrap) == "") ? [] : [
+    { name = "FDAI_MANDATORY_ALERT_EVENTHUB_BOOTSTRAP", value = var.mandatory_monitoring.alert_eventhub_bootstrap },
+    { name = "FDAI_MANDATORY_ALERT_EVENTHUB_TOPIC", value = var.mandatory_monitoring.alert_eventhub_topic },
     ], !local.mandatory_monitoring_webhook_secret_enabled ? [] : [
     { name = "FDAI_MANDATORY_WEBHOOK_TOKEN", secret_name = "mandatory-monitoring-webhook-token" },
   ])

@@ -51,6 +51,109 @@ run "core_control_plane_plan" {
   }
 }
 
+run "core_mandatory_alert_intake_plan" {
+  command = plan
+  module { source = "../../services/core-control-plane" }
+  variables {
+    mandatory_monitoring = {
+      enabled                  = true
+      alert_eventhub_bootstrap = "evhns-example-ops.servicebus.windows.net:9093"
+    }
+    name            = "ca-fdai-core"
+    source_revision = "0123456789abcdef0123456789abcdef01234567"
+    platform = {
+      resource_group_name          = "rg-example"
+      container_app_environment_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-example/providers/Microsoft.App/managedEnvironments/cae-example"
+      acr_login_server             = "registry.example.com"
+      kafka_bootstrap_servers      = "kafka.example.com:9093"
+    }
+    image = "registry.example.com/fdai@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+    bootstrap = {
+      azure_tenant_id       = "tenant-example"
+      azure_subscription_id = "subscription-example"
+      azure_region          = "example-region"
+      postgres_host         = "postgres.example.com"
+      postgres_database     = "fdai"
+    }
+    identity     = { resource_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-example/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-core", client_id = "core-client" }
+    event_topics = { events = "object.event", executor_command = "object.executor-command", executor_receipt = "object.executor-receipt" }
+    database     = { dsn_secret_id = "https://example.vault.azure.net/secrets/core-dsn", host = "postgres.example.com", role = "fdai_core" }
+    llm = {
+      endpoint = "https://oai-fdai.openai.azure.com"
+      model_endpoints = {
+        "azure-openai:oai-fdai"         = "https://oai-fdai.openai.azure.com"
+        "azure-foundry:aif-fdai-models" = "https://aif-fdai-models.services.ai.azure.com"
+      }
+    }
+    observation_context = {
+      enabled                              = true
+      signing_seed_secret_id               = "https://example.vault.azure.net/secrets/ohl-signing-seed"
+      executor_credential_lineage          = "azure-managed-identity:executor"
+      vm_start_executor_credential_lineage = "azure-managed-identity:vm-start-executor"
+      source_credential_lineage            = "azure-managed-identity:inventory"
+      source_identity_client_id            = "00000000-0000-0000-0000-000000000003"
+    }
+    rollback    = { strategy = "previous-revision", previous_image = "registry.example.com/fdai@sha256:1111111111111111111111111111111111111111111111111111111111111111" }
+    runtime_env = "dev"
+  }
+  assert {
+    condition     = output.service.name == "ca-fdai-core"
+    error_message = "Core root must preserve its service name."
+  }
+  assert {
+    condition     = output.rollback_contract.strategy == "previous-revision"
+    error_message = "Core root must expose its rollback contract."
+  }
+}
+
+run "core_mandatory_alert_intake_rejects_a_non_kafka_bootstrap" {
+  command = plan
+  module { source = "../../services/core-control-plane" }
+  variables {
+    mandatory_monitoring = {
+      enabled                  = true
+      alert_eventhub_bootstrap = "https://evhns-example-ops.servicebus.windows.net"
+    }
+    name            = "ca-fdai-core"
+    source_revision = "0123456789abcdef0123456789abcdef01234567"
+    platform = {
+      resource_group_name          = "rg-example"
+      container_app_environment_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-example/providers/Microsoft.App/managedEnvironments/cae-example"
+      acr_login_server             = "registry.example.com"
+      kafka_bootstrap_servers      = "kafka.example.com:9093"
+    }
+    image = "registry.example.com/fdai@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+    bootstrap = {
+      azure_tenant_id       = "tenant-example"
+      azure_subscription_id = "subscription-example"
+      azure_region          = "example-region"
+      postgres_host         = "postgres.example.com"
+      postgres_database     = "fdai"
+    }
+    identity     = { resource_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-example/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-core", client_id = "core-client" }
+    event_topics = { events = "object.event", executor_command = "object.executor-command", executor_receipt = "object.executor-receipt" }
+    database     = { dsn_secret_id = "https://example.vault.azure.net/secrets/core-dsn", host = "postgres.example.com", role = "fdai_core" }
+    llm = {
+      endpoint = "https://oai-fdai.openai.azure.com"
+      model_endpoints = {
+        "azure-openai:oai-fdai"         = "https://oai-fdai.openai.azure.com"
+        "azure-foundry:aif-fdai-models" = "https://aif-fdai-models.services.ai.azure.com"
+      }
+    }
+    observation_context = {
+      enabled                              = true
+      signing_seed_secret_id               = "https://example.vault.azure.net/secrets/ohl-signing-seed"
+      executor_credential_lineage          = "azure-managed-identity:executor"
+      vm_start_executor_credential_lineage = "azure-managed-identity:vm-start-executor"
+      source_credential_lineage            = "azure-managed-identity:inventory"
+      source_identity_client_id            = "00000000-0000-0000-0000-000000000003"
+    }
+    rollback    = { strategy = "previous-revision", previous_image = "registry.example.com/fdai@sha256:1111111111111111111111111111111111111111111111111111111111111111" }
+    runtime_env = "dev"
+  }
+  expect_failures = [var.mandatory_monitoring]
+}
+
 run "core_catalog_freshness_selected" {
   command = plan
   module { source = "../../services/core-control-plane" }

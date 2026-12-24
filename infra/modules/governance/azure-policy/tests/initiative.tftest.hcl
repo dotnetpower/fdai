@@ -19,22 +19,25 @@ variables {
     digest      = "0123456789abcdef"
     name_prefix = "al-fdai-test"
     rules = {
-      "al-07-vm-runcommand-action" = {
-        operation   = "Microsoft.Compute/virtualMachines/runCommand/action"
+      "al-07-immediate" = {
+        control_id  = "fdai.mon.al-07"
+        operations  = ["Microsoft.Compute/virtualMachines/runCommand/action", "Microsoft.Compute/virtualMachines/extensions/write"]
         priority    = "high"
         direct_sms  = true
         description = "FDAI AL-07 test"
         route       = "critical"
       }
-      "al-01-publishxml" = {
-        operation   = "Microsoft.Web/sites/publishxml/action"
+      "al-01-contextual" = {
+        control_id  = "fdai.mon.al-01"
+        operations  = ["Microsoft.Web/sites/publishxml/action", "Microsoft.Web/sites/slots/publishxml/action"]
         priority    = "high"
         direct_sms  = false
         description = "FDAI AL-01 test"
         route       = "webhook"
       }
-      "al-16-locks-delete" = {
-        operation   = "Microsoft.Authorization/locks/delete"
+      "al-16-standard" = {
+        control_id  = "fdai.mon.al-16"
+        operations  = ["Microsoft.Authorization/locks/delete"]
         priority    = "medium"
         direct_sms  = false
         description = "FDAI AL-16 test"
@@ -74,11 +77,22 @@ run "dine_alerts_and_nsg_guardrail_in_initiative" {
 
   assert {
     condition = (
-      [for r in jsondecode(azurerm_policy_definition.dine_mandatory_activity_log_alerts[0].policy_rule).then.details.deployment.properties.template.resources[0].properties.template.resources : r.properties.actions.actionGroups[0].actionGroupId if r.tags.fdai_control_key == "al-07-vm-runcommand-action"][0] == "[parameters('criticalActionGroupId')]" &&
-      [for r in jsondecode(azurerm_policy_definition.dine_mandatory_activity_log_alerts[0].policy_rule).then.details.deployment.properties.template.resources[0].properties.template.resources : r.properties.actions.actionGroups[0].actionGroupId if r.tags.fdai_control_key == "al-01-publishxml"][0] == "[parameters('webhookActionGroupId')]" &&
-      [for r in jsondecode(azurerm_policy_definition.dine_mandatory_activity_log_alerts[0].policy_rule).then.details.deployment.properties.template.resources[0].properties.template.resources : r.properties.actions.actionGroups[0].actionGroupId if r.tags.fdai_control_key == "al-16-locks-delete"][0] == "[parameters('mediumActionGroupId')]"
+      [for r in jsondecode(azurerm_policy_definition.dine_mandatory_activity_log_alerts[0].policy_rule).then.details.deployment.properties.template.resources[0].properties.template.resources : r.properties.actions.actionGroups[0].actionGroupId if r.tags.fdai_control_key == "al-07-immediate"][0] == "[parameters('criticalActionGroupId')]" &&
+      [for r in jsondecode(azurerm_policy_definition.dine_mandatory_activity_log_alerts[0].policy_rule).then.details.deployment.properties.template.resources[0].properties.template.resources : r.properties.actions.actionGroups[0].actionGroupId if r.tags.fdai_control_key == "al-01-contextual"][0] == "[parameters('webhookActionGroupId')]" &&
+      [for r in jsondecode(azurerm_policy_definition.dine_mandatory_activity_log_alerts[0].policy_rule).then.details.deployment.properties.template.resources[0].properties.template.resources : r.properties.actions.actionGroups[0].actionGroupId if r.tags.fdai_control_key == "al-16-standard"][0] == "[parameters('mediumActionGroupId')]"
     )
     error_message = "DINE template must apply the same critical/webhook/medium priority routing as the alerts module."
+  }
+
+  assert {
+    condition = alltrue([
+      for r in jsondecode(azurerm_policy_definition.dine_mandatory_activity_log_alerts[0].policy_rule).then.details.deployment.properties.template.resources[0].properties.template.resources :
+      tolist(concat(
+        [for c in r.properties.condition.allOf : c.equals if try(c.field, "") == "operationName"],
+        flatten([for c in r.properties.condition.allOf : [for o in try(c.anyOf, []) : o.equals]]),
+      )) == tolist(var.mandatory_activity_log_baseline.rules[r.tags.fdai_control_key].operations)
+    ])
+    error_message = "DINE template must combine every operation of a rule (leaf for one, anyOf for several)."
   }
 
   assert {

@@ -35,6 +35,16 @@ fn suspicious(operation: &str) -> MandatoryArmEvent {
         public_network_access: String::from("Enabled"),
         allow_shared_key_access: Some(true),
         is_enabled_after: Some(false),
+        request_scalars: [
+            (REQ_SOFT_DELETE_STATE, "Disabled"),
+            (REQ_WAF_STATE, "Disabled"),
+            (REQ_THREAT_INTEL_MODE, "Off"),
+            (REQ_VM_SIZE, "Standard_ND96asr_v4"),
+            (REQ_RETENTION_IN_DAYS, "4"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect(),
         ..MandatoryArmEvent::default()
     }
 }
@@ -54,6 +64,7 @@ fn baseline_policy() -> MandatoryMonitoringPolicy {
 fn controls_fired_by(operation: &str) -> BTreeSet<String> {
     let mut out = Vec::new();
     evaluate_mandatory_activity_log_rules(&[suspicious(operation)], &baseline_policy(), &mut out);
+    evaluate_extended_activity_log_rules(&[suspicious(operation)], &baseline_policy(), &mut out);
     out.into_iter().map(|f| f.control_id).collect()
 }
 
@@ -86,7 +97,7 @@ fn every_activity_log_rule_and_ex03_is_reachable_through_the_prefilter() {
         );
         reachable.extend(controls_fired_by(op));
     }
-    let mut required: Vec<String> = (1..=21).map(|n| format!("fdai.mon.al-{n:02}")).collect();
+    let mut required: Vec<String> = (1..=32).map(|n| format!("fdai.mon.al-{n:02}")).collect();
     required.push(String::from("fdai.mon.ex-03"));
     for cid in required {
         assert!(
@@ -114,6 +125,10 @@ fn prefilter_list_has_no_dead_entries_and_matches_kql_semantics() {
     ));
     assert!(is_mandatory_activity_log_operation(
         "Microsoft.Sql/servers/firewallRules/write"
+    ));
+    // ex-12 counts deletions of any resource type.
+    assert!(is_mandatory_activity_log_operation(
+        "Microsoft.Compute/virtualMachines/delete"
     ));
     assert!(!is_mandatory_activity_log_operation(
         "microsoft.resources/deployments/write"

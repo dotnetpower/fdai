@@ -3,7 +3,7 @@
 # local auth/shared keys, and missing Key Vault Purge Protection.
 # Mandatory Monitoring Initiative (Wave 3/4): Resource Diagnostic Settings DINE policies
 # (Subscription Activity Log -> Log Analytics / optional Event Hub, App Service, App Service Slots, Key Vault, AOAI),
-# the 21-control Activity Log Alert DINE (single-sourced from mandatory-activity-log-alerts), NSG internet-inbound
+# the mandatory Activity Log Alert DINE (single-sourced from mandatory-activity-log-alerts), NSG internet-inbound
 # Audit/Deny, and Audit/Deny preventive toggles. Optional Management Group rollout (var.management_group_id).
 #
 # The hard-Deny guardrails below (public IP / Storage shared key, publicNetworkAccess, Key Vault purge protection)
@@ -223,10 +223,11 @@ variable "enable_activity_log_alerts_dine" {
 }
 
 variable "mandatory_activity_log_baseline" {
-  description = "Single-source Activity Log Alert rule set from module mandatory-activity-log-alerts output `dine_baseline` ({ rules = map(operation, priority, direct_sms, description, route), digest, name_prefix }). Required when enable_activity_log_alerts_dine = true."
+  description = "Single-source Activity Log Alert rule set from module mandatory-activity-log-alerts output `dine_baseline` ({ rules = map(control_id, operations, priority, direct_sms, description, route), digest, name_prefix }). Required when enable_activity_log_alerts_dine = true."
   type = object({
     rules = map(object({
-      operation   = string
+      control_id  = string
+      operations  = list(string)
       priority    = string
       direct_sms  = bool
       description = string
@@ -241,10 +242,15 @@ variable "mandatory_activity_log_baseline" {
     condition     = !var.enable_activity_log_alerts_dine || var.mandatory_activity_log_baseline != null
     error_message = "mandatory_activity_log_baseline (module mandatory-activity-log-alerts output dine_baseline) is required when enable_activity_log_alerts_dine = true."
   }
+
+  validation {
+    condition     = try(alltrue([for r in values(var.mandatory_activity_log_baseline.rules) : length(r.operations) > 0]), true)
+    error_message = "Every mandatory_activity_log_baseline rule must list at least one operation."
+  }
 }
 
 variable "mandatory_alert_action_group_ids" {
-  description = "Action Group ARM IDs injected into the Activity Log Alert DINE template by routing class (critical = Teams+SMS+FDAI webhook, medium = Teams+FDAI webhook, webhook = FDAI filter webhook only). Required when enable_activity_log_alerts_dine = true."
+  description = "Action Group ARM IDs injected into the Activity Log Alert DINE template by routing class (critical = Teams+SMS+FDAI webhook, medium = Teams+FDAI webhook, webhook = FDAI filter intake only). Required when enable_activity_log_alerts_dine = true."
   type = object({
     critical = string
     medium   = string
@@ -304,6 +310,7 @@ locals {
       location   = "global"
       tags = {
         fdai_mandatory_monitoring = "true"
+        fdai_control_id           = local.dine_alert_rules[k].control_id
         fdai_control_key          = k
         fdai_priority             = local.dine_alert_rules[k].priority
         fdai_rules_digest         = local.dine_rules_digest
@@ -315,8 +322,15 @@ locals {
         condition = {
           allOf = [
             { field = "category", equals = "Administrative" },
-            { field = "operationName", equals = local.dine_alert_rules[k].operation },
             { field = "status", equals = "Succeeded" },
+            # Same shape as mandatory-activity-log-alerts: leaf for one operation, anyOf for several.
+            {
+              for attr, value in {
+                field  = "operationName"
+                equals = local.dine_alert_rules[k].operations[0]
+                anyOf  = [for op in local.dine_alert_rules[k].operations : { field = "operationName", equals = op }]
+              } : attr => value if(length(local.dine_alert_rules[k].operations) > 1) == (attr == "anyOf")
+            },
           ]
         }
         actions = {
@@ -324,6 +338,7 @@ locals {
             {
               actionGroupId = "[parameters('${local.dine_route_parameter[local.dine_alert_rules[k].route]}')]"
               webhookProperties = {
+                fdai_control_id  = local.dine_alert_rules[k].control_id
                 fdai_control_key = k
                 fdai_priority    = local.dine_alert_rules[k].priority
                 fdai_direct_sms  = tostring(local.dine_alert_rules[k].direct_sms)
@@ -1200,18 +1215,19 @@ resource "azurerm_policy_definition" "guard_nsg_internet_inbound" {
   })
 }
 
-# Table 1 (21 controls): subscription-wide DeployIfNotExists of the mandatory Activity Log Alert set.
-# Operation names, al-NN keys/naming and priority routing come verbatim from module
+# Table 1: subscription-wide DeployIfNotExists of the mandatory Activity Log Alert set.
+# Operation groups, al-NN-<class> keys/naming and priority routing come verbatim from module
 # mandatory-activity-log-alerts (var.mandatory_activity_log_baseline) - never edit them here.
 # Terraform-managed alerts carry the same fdai_rules_digest tag, so the home subscription is compliant
-# (no duplicates) and a rule/routing change re-triggers remediation everywhere else.
+# (no duplicates) and a rule/routing change re-triggers remediation everywhere else. Remediation only
+# adds or updates rules: after a rule key changes, delete rules that carry an older digest by hand.
 resource "azurerm_policy_definition" "dine_mandatory_activity_log_alerts" {
   count               = local.dine_alerts_enabled ? 1 : 0
   name                = "fdai-dine-mandatory-activity-log-alerts"
   policy_type         = "Custom"
   management_group_id = var.management_group_id
   mode                = "All"
-  display_name        = "FDAI: Deploy Mandatory 21-Control Activity Log Alerts to Every Subscription"
+  display_name        = "FDAI: Deploy Mandatory Activity Log Alerts to Every Subscription"
   description         = "Deploys the FDAI mandatory Activity Log Alert set (${length(local.dine_alert_rules)} rules, digest ${local.dine_rules_digest}) into an existing resource group of each subscription. Remediation identity requires Monitoring Contributor."
 
   parameters = jsonencode({
@@ -1230,7 +1246,7 @@ resource "azurerm_policy_definition" "dine_mandatory_activity_log_alerts" {
     }
     webhookActionGroupId = {
       type     = "String"
-      metadata = { displayName = "FDAI webhook-only filter Action Group ID" }
+      metadata = { displayName = "FDAI filter Action Group ID (Event Hub and/or webhook intake)" }
     }
     alertResourceGroupName = {
       type     = "String"

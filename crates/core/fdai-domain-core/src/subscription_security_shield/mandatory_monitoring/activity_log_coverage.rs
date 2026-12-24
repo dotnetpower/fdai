@@ -3,8 +3,8 @@
 //! Customers route subscription Activity Logs to several existing Log Analytics workspaces. The
 //! live collector reads them in place; any subscription whose Activity Log does not land in a
 //! workspace FDAI can read is a coverage gap. A gap must never look `Compliant`: the evaluation
-//! report gains ONE abstained carrier finding per non-covered subscription (never 21 per
-//! subscription) and readiness marks the Activity Log dependent controls `ActiveWithCaveats`.
+//! report gains ONE abstained carrier finding per non-covered subscription (never one per
+//! control) and readiness marks the Activity Log dependent controls `ActiveWithCaveats`.
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
@@ -32,7 +32,7 @@ pub const ACTIVITY_LOG_COVERAGE_ACTOR: &str = "activity-log-coverage-monitor";
 /// Control carrying the single per-subscription coverage abstention.
 pub const ACTIVITY_LOG_COVERAGE_CARRIER_CONTROL: &str = "fdai.mon.al-01";
 /// Controls whose evidence depends on subscription Activity Log coverage.
-pub const ACTIVITY_LOG_COVERAGE_AFFECTED_CONTROLS: [&str; 23] = [
+pub const ACTIVITY_LOG_COVERAGE_AFFECTED_CONTROLS: &[&str] = &[
     "fdai.mon.al-01",
     "fdai.mon.al-02",
     "fdai.mon.al-03",
@@ -54,8 +54,34 @@ pub const ACTIVITY_LOG_COVERAGE_AFFECTED_CONTROLS: [&str; 23] = [
     "fdai.mon.al-19",
     "fdai.mon.al-20",
     "fdai.mon.al-21",
+    "fdai.mon.al-22",
+    "fdai.mon.al-23",
+    "fdai.mon.al-24",
+    "fdai.mon.al-25",
+    "fdai.mon.al-26",
+    "fdai.mon.al-27",
+    "fdai.mon.al-28",
+    "fdai.mon.al-29",
+    "fdai.mon.al-30",
+    "fdai.mon.al-31",
+    "fdai.mon.al-32",
     "fdai.mon.pq-02",
     "fdai.mon.pq-03",
+    "fdai.mon.ex-12",
+];
+/// Controls that lose their evidence when no Activity Log source works (a silent `AzureActivity`
+/// table, or a truncated Activity Log read) and no direct ARM read replaces it. `al-01` is first
+/// because it carries lane-level abstentions.
+#[rustfmt::skip]
+pub const AZURE_ACTIVITY_DEPENDENT_CONTROLS: &[&str] = &[
+    "fdai.mon.al-01", "fdai.mon.al-02", "fdai.mon.al-03", "fdai.mon.al-04", "fdai.mon.al-05",
+    "fdai.mon.al-06", "fdai.mon.al-07", "fdai.mon.al-08", "fdai.mon.al-09", "fdai.mon.al-10",
+    "fdai.mon.al-11", "fdai.mon.al-12", "fdai.mon.al-13", "fdai.mon.al-14", "fdai.mon.al-15",
+    "fdai.mon.al-16", "fdai.mon.al-17", "fdai.mon.al-18", "fdai.mon.al-19", "fdai.mon.al-20",
+    "fdai.mon.al-21", "fdai.mon.al-22", "fdai.mon.al-23", "fdai.mon.al-24", "fdai.mon.al-25",
+    "fdai.mon.al-26", "fdai.mon.al-27", "fdai.mon.al-28", "fdai.mon.al-29", "fdai.mon.al-30",
+    "fdai.mon.al-31", "fdai.mon.al-32",
+    "fdai.mon.pq-02", "fdai.mon.ex-03", "fdai.mon.ex-05", "fdai.mon.ex-12",
 ];
 
 /// Coverage classification of one subscription's Activity Log.
@@ -67,6 +93,8 @@ pub enum ActivityLogCoverageState {
     /// Routes to a workspace in FDAI's configured set that queried successfully.
     #[default]
     Covered,
+    /// Read directly from the ARM management Activity Log API this cycle (no workspace needed).
+    CoveredDirect,
     /// Routes to a workspace outside the configured set, invisible, or failing to query (or the
     /// diagnostic settings themselves could not be read — fail closed).
     Unreadable,
@@ -75,11 +103,17 @@ pub enum ActivityLogCoverageState {
 }
 
 impl ActivityLogCoverageState {
+    /// `true` when FDAI has this subscription's Activity Log evidence, by workspace or direct read.
+    #[must_use]
+    pub const fn is_covered(self) -> bool {
+        matches!(self, Self::Covered | Self::CoveredDirect)
+    }
+
     /// Abstain reason for a non-covered state (`None` when covered).
     #[must_use]
     pub const fn abstain_reason(self) -> Option<&'static str> {
         match self {
-            Self::Covered => None,
+            Self::Covered | Self::CoveredDirect => None,
             Self::Unreadable => Some(ABSTAIN_ACTIVITY_LOG_WORKSPACE_UNREADABLE),
             Self::Unrouted => Some(ABSTAIN_ACTIVITY_LOG_NOT_ROUTED),
         }
@@ -89,6 +123,7 @@ impl ActivityLogCoverageState {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Covered => "covered",
+            Self::CoveredDirect => "covered_direct",
             Self::Unreadable => "unreadable",
             Self::Unrouted => "unrouted",
         }
@@ -126,9 +161,7 @@ impl ActivityLogCoverageReport {
 
     /// Non-covered subscriptions in deterministic order.
     pub fn non_covered(&self) -> impl Iterator<Item = &ActivityLogSubscriptionCoverage> {
-        self.subscriptions
-            .iter()
-            .filter(|s| s.state != ActivityLogCoverageState::Covered)
+        self.subscriptions.iter().filter(|s| !s.state.is_covered())
     }
 
     #[must_use]

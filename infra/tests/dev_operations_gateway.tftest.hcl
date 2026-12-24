@@ -28,6 +28,7 @@
 #
 # Run: terraform -chdir=infra test
 
+mock_provider "azapi" {}
 mock_provider "azurerm" {}
 mock_provider "archive" {}
 

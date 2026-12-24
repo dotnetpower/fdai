@@ -1,12 +1,15 @@
 <section class="panel-view" data-panel-id="rules" data-hub-root="rules" data-side-rail-open="true" data-panel-title="운영 규칙" data-panel-summary="규칙 기반 자동 탐지 카탈로그 · 표준 기준 평가(MCSB/CAF/WARA/MSRC/WAF) · 관찰 전용에서 자동 적용까지 활성화 관리">
   <nav class="gov-rules-nav-bar" id="govRulesTopNav" aria-label="운영 규칙 영역 전환">
     <div class="gov-rules-nav-primary">
-      <div class="seg-group gov-rules-seg-tabs" role="tablist" aria-label="운영 규칙 5대 영역">
+      <div class="seg-group gov-rules-seg-tabs" role="tablist" id="govRulesSectionTabs" aria-label="운영 규칙 영역">
         <button type="button" class="seg-btn" role="tab" aria-selected="false" data-rules-section="overview" data-rule-rail="rules-overview" id="govRulesTabOverview">
           <span>전체 요약</span>
         </button>
         <button type="button" class="seg-btn is-active" role="tab" aria-selected="true" data-rules-section="rules" id="govRulesTabRules">
           <span>탐지 규칙</span><span class="gov-tab-count" id="govTabCountRules">-</span>
+        </button>
+        <button type="button" class="seg-btn" role="tab" aria-selected="false" data-rules-section="mandatory" data-rule-rail="mandatory-monitoring" id="govRulesTabMandatory">
+          <span id="govTabLabelMandatory" data-i18n-skip>필수 관제</span><span class="gov-tab-count" id="govTabCountMandatory" hidden>-</span>
         </button>
         <button type="button" class="seg-btn" role="tab" aria-selected="false" data-rules-section="frameworks" id="govRulesTabFrameworks">
           <span>표준 기준 평가</span><span class="gov-tab-count">12종</span>
@@ -183,6 +186,23 @@
             </section>
           </div>
         </div>
+
+        <section id="govMandatoryPane" class="gov-overview-pane mm-root" aria-labelledby="govMandatoryTitle" data-i18n-skip hidden>
+          <div class="gov-overview-head">
+            <div>
+              <h3 class="gov-overview-title" id="govMandatoryTitle">필수 관제</h3>
+              <p class="gov-overview-sub" id="govMandatoryDesc"></p>
+            </div>
+            <a class="cs-btn cs-btn-sm" id="govMandatoryReadinessLink" href="/operations/detection-readiness">탐지 준비 상태 보기</a>
+          </div>
+          <div id="govMandatoryLive"></div>
+          <div class="mm-row">
+            <div class="mm-row" id="govMandatoryChips" role="group"></div>
+            <input type="search" class="cs-input mm-search" id="govMandatorySearch" maxlength="200" autocomplete="off" spellcheck="false">
+            <span class="mm-muted" id="govMandatoryCount" role="status"></span>
+          </div>
+          <div class="mm-stack" id="govMandatoryList"></div>
+        </section>
 
         <div id="govRulesCatalogPane">
           <h3 class="sr-only" id="govRulesCenterTitle">탐지 규칙 카탈로그 · 전체 규칙</h3>

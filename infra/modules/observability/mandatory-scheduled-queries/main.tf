@@ -1,6 +1,6 @@
 # Mandatory Scheduled Query Rules v2 (KQL) & AOAI Dynamic Metric Alerts
 # Hardened Waves 1-3: covers Table 1 (Failed Recon, filtered AL-12/AL-17/AL-18), Table 2 (#1, #2 split by CI/CD caller, #3a),
-# and Table 3 (#1, #2, #3, #4, #7, #8, #9, #10 incl. 401/429 dynamic metric alert).
+# Table 3 (#1, #2, #3, #4, #7, #8, #9, #10 incl. 401/429 dynamic metric alert), and the extended ex-12..ex-15.
 
 locals {
   cicd_dynamic_list        = length(var.cicd_caller_allowlist) == 0 ? "dynamic([])" : "dynamic(${jsonencode([for c in var.cicd_caller_allowlist : lower(c)])})"
@@ -10,6 +10,26 @@ locals {
   egress_cidr_allow_list   = "dynamic(${jsonencode(var.allowed_egress_cidrs)})"
   azure_internal_cidr_list = "dynamic(${jsonencode(var.azure_internal_ip_cidrs)})"
   break_glass_dynamic_list = length(var.break_glass_upns) == 0 ? "dynamic([])" : "dynamic(${jsonencode([for u in var.break_glass_upns : lower(u)])})"
+
+  # Entra directory roles whose assignment is always worth a page (ex-13). AuditLogs may still show
+  # Global Administrator under its legacy name, Company Administrator.
+  privileged_directory_role_list = "dynamic(${jsonencode([
+    "Global Administrator",
+    "Company Administrator",
+    "Privileged Role Administrator",
+    "Privileged Authentication Administrator",
+    "Security Administrator",
+    "Application Administrator",
+    "Cloud Application Administrator",
+    "Conditional Access Administrator",
+    "Authentication Administrator",
+    "Hybrid Identity Administrator",
+    "User Administrator",
+    "Exchange Administrator",
+    "SharePoint Administrator",
+    "Intune Administrator",
+    "Partner Tier2 Support",
+  ])})"
 
   # PQ-02 shared drift predicate; routing is split by caller (non-CI/CD -> critical, CI/CD -> medium).
   pq02_base_query = <<-KQL
@@ -639,6 +659,91 @@ locals {
         | summarize AlertCount = count(), LatestTime = max(TimeGenerated) by AlertName, AlertSeverity, ProviderName, CompromisedEntity
       KQL
     }
+
+    # ex-12: every delete counts in each of the ten 1-minute window starts that cover it, so a burst
+    # is found wherever it starts. PT30M tolerates late AzureActivity ingestion.
+    "ex-12-mass-resource-deletion" = {
+      display_name         = "FDAI EX-12: Mass Resource Deletion by One Caller"
+      description          = "Alerts when one caller successfully deletes ${var.mass_delete_threshold_10m} or more distinct resources within a rolling 10 minutes."
+      severity             = 1
+      evaluation_frequency = "PT5M"
+      window_duration      = "PT30M"
+      action_group_id      = var.critical_action_group_id
+      query                = <<-KQL
+        AzureActivity
+        | where TimeGenerated > ago(30m)
+        | where OperationNameValue endswith "/delete"
+        | where ActivityStatusValue in~ ("Success", "Succeeded")
+        | extend CallerLower = tolower(Caller), ResLower = tolower(_ResourceId)
+        | where isnotempty(CallerLower) and isnotempty(ResLower)
+        | extend EventMinute = bin(TimeGenerated, 1m)
+        | mv-expand WindowStart = range(EventMinute - 9m, EventMinute, 1m) to typeof(datetime)
+        | summarize DeletedResources = make_set(ResLower, 1000) by CallerLower, WindowStart
+        | extend DeletedCount = array_length(DeletedResources)
+        | where DeletedCount >= ${var.mass_delete_threshold_10m}
+        | summarize MaxDeleted10m = max(DeletedCount), FirstWindow = min(WindowStart) by CallerLower
+      KQL
+    }
+
+    # ex-13: an assignment whose record names no role is left to the FDAI observer (abstained there).
+    "ex-13-entra-privileged-role-assigned" = {
+      display_name         = "FDAI EX-13: Entra Privileged Directory Role Assigned"
+      description          = "Alerts on Entra AuditLogs records that assign (active, eligible, or scoped) a privileged directory role. PIM activations and requests are excluded."
+      severity             = 1
+      evaluation_frequency = "PT5M"
+      window_duration      = "PT15M"
+      action_group_id      = var.critical_action_group_id
+      query                = <<-KQL
+        let privilegedRoles = ${local.privileged_directory_role_list};
+        AuditLogs
+        | where TimeGenerated > ago(15m)
+        | where Result =~ "success"
+        | where OperationName contains "add member to role"
+            or OperationName contains "add eligible member to role"
+            or OperationName contains "add scoped member to role"
+        | where OperationName !contains "remove" and OperationName !contains "requested" and OperationName !contains "PIM activation"
+        | where tostring(TargetResources) has_any (privilegedRoles)
+      KQL
+    }
+
+    # ex-14: self-service "User registered security info" never matches.
+    "ex-14-admin-registered-mfa-or-tap" = {
+      display_name         = "FDAI EX-14: MFA Method or Temporary Access Pass Registered by an Admin"
+      description          = "Alerts when an administrator registers or updates security info for another account, or issues a Temporary Access Pass."
+      severity             = 1
+      evaluation_frequency = "PT5M"
+      window_duration      = "PT15M"
+      action_group_id      = var.critical_action_group_id
+      query                = <<-KQL
+        AuditLogs
+        | where TimeGenerated > ago(15m)
+        | where Result =~ "success"
+        | where OperationName contains "admin registered security info" or OperationName contains "admin updated security info"
+        | extend ActorId = tolower(coalesce(tostring(InitiatedBy.user.id), tostring(InitiatedBy.app.servicePrincipalId), tostring(InitiatedBy.app.appId)))
+        | extend TargetId = tolower(tostring(TargetResources[0].id))
+        | where ResultReason contains "temporary access pass"
+            or (isnotempty(ActorId) and isnotempty(TargetId) and ActorId != TargetId)
+      KQL
+    }
+
+    "ex-15-federation-or-cross-tenant-trust" = {
+      display_name         = "FDAI EX-15: Domain Federation or Cross-Tenant Trust Changed"
+      description          = "Alerts on successful Entra changes to domain authentication, domain federation, cross-tenant access, or cross-tenant synchronization."
+      severity             = 1
+      evaluation_frequency = "PT5M"
+      window_duration      = "PT15M"
+      action_group_id      = var.critical_action_group_id
+      query                = <<-KQL
+        AuditLogs
+        | where TimeGenerated > ago(15m)
+        | where Result =~ "success"
+        | where OperationName contains "set domain authentication"
+            or OperationName contains "set federation settings on domain"
+            or OperationName contains "cross-tenant access setting"
+            or OperationName contains "cross-tenant access policy"
+            or OperationName contains "cross-tenant synchronization"
+      KQL
+    }
   }
 }
 
@@ -652,7 +757,7 @@ locals {
 #     (not parameterized) and are access-validated at rule creation time.
 # One cross-workspace rule would page nothing when any single workspace becomes unreadable, grows the
 # already-large KQL toward the 64 KB property limit, and shares the 20 MB result ceiling. Per-workspace
-# rule sets isolate failures and keep each query unchanged: 18 x (1 + 64) = 1,170 rules worst case,
+# rule sets isolate failures and keep each query unchanged: 22 x (1 + 64) = 1,430 rules worst case,
 # well below 5,000 per subscription and 1,000 per workspace.
 #
 # The primary workspace keeps the original for_each keys (rule key only), so existing deployments
@@ -713,7 +818,7 @@ resource "azurerm_monitor_scheduled_query_rules_alert_v2" "mandatory" {
   }
 
   action {
-    action_groups = [local.scheduled_queries[each.value.rule_key].action_group_id]
+    action_groups = distinct(concat([local.scheduled_queries[each.value.rule_key].action_group_id], var.additional_action_group_ids))
   }
 
   # Primary tags stay byte-identical to the single-workspace layout; only additional
@@ -753,6 +858,13 @@ resource "azurerm_monitor_metric_alert" "aoai_dynamic_tokens" {
     action_group_id = var.critical_action_group_id
   }
 
+  dynamic "action" {
+    for_each = var.additional_action_group_ids
+    content {
+      action_group_id = action.value
+    }
+  }
+
   tags = merge(var.tags, {
     fdai_mandatory_monitoring = "true"
     fdai_control_key          = "ex-10"
@@ -785,6 +897,13 @@ resource "azurerm_monitor_metric_alert" "aoai_dynamic_generated_tokens" {
     action_group_id = var.critical_action_group_id
   }
 
+  dynamic "action" {
+    for_each = var.additional_action_group_ids
+    content {
+      action_group_id = action.value
+    }
+  }
+
   tags = merge(var.tags, {
     fdai_mandatory_monitoring = "true"
     fdai_control_key          = "ex-10"
@@ -815,6 +934,13 @@ resource "azurerm_monitor_metric_alert" "aoai_dynamic_requests" {
 
   action {
     action_group_id = var.critical_action_group_id
+  }
+
+  dynamic "action" {
+    for_each = var.additional_action_group_ids
+    content {
+      action_group_id = action.value
+    }
   }
 
   tags = merge(var.tags, {
@@ -854,6 +980,13 @@ resource "azurerm_monitor_metric_alert" "aoai_dynamic_auth_throttle_errors" {
 
   action {
     action_group_id = var.critical_action_group_id
+  }
+
+  dynamic "action" {
+    for_each = var.additional_action_group_ids
+    content {
+      action_group_id = action.value
+    }
   }
 
   tags = merge(var.tags, {

@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use super::super::entra_signin_detector::EntraSignInRecord;
@@ -20,6 +20,20 @@ fn repo_root() -> PathBuf {
         .nth(3)
         .expect("workspace root")
         .to_path_buf()
+}
+
+/// Request-body values that prove every conditional extended control.
+fn weakening_request_scalars() -> BTreeMap<String, String> {
+    [
+        (REQ_SOFT_DELETE_STATE, "Disabled"),
+        (REQ_WAF_MODE, "Detection"),
+        (REQ_THREAT_INTEL_MODE, "Off"),
+        (REQ_VM_SIZE, "Standard_NC24ads_A100_v4"),
+        (REQ_RETENTION_IN_DAYS, "7"),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v.to_string()))
+    .collect()
 }
 
 fn arm_ev(op: &str, caller: &str, ts: i64) -> MandatoryArmEvent {
@@ -41,11 +55,11 @@ fn arm_ev(op: &str, caller: &str, ts: i64) -> MandatoryArmEvent {
 fn three_way_ssot_consistency_across_json_catalog_rust_and_terraform() {
     let root = repo_root();
     let catalog_raw = std::fs::read_to_string(
-        root.join("rule-catalog/subscription-security/mandatory-35-controls.json"),
+        root.join("rule-catalog/subscription-security/mandatory-controls.json"),
     )
-    .expect("read mandatory-35-controls.json");
+    .expect("read mandatory-controls.json");
     let catalog: serde_json::Value =
-        serde_json::from_str(&catalog_raw).expect("parse mandatory-35-controls.json");
+        serde_json::from_str(&catalog_raw).expect("parse mandatory-controls.json");
 
     let controls = catalog["controls"].as_array().expect("controls array");
     assert_eq!(controls.len(), MANDATORY_CONTROL_COUNT);
@@ -54,7 +68,7 @@ fn three_way_ssot_consistency_across_json_catalog_rust_and_terraform() {
         .iter()
         .map(|c| c["id"].as_str().expect("id string"))
         .collect();
-    assert_eq!(json_ids, mandatory_35_control_ids());
+    assert_eq!(json_ids, mandatory_control_ids());
 
     let tf_al = std::fs::read_to_string(
         root.join("infra/modules/security/mandatory-activity-log-alerts/main.tf"),
@@ -79,10 +93,13 @@ fn three_way_ssot_consistency_across_json_catalog_rust_and_terraform() {
         let cid = ctrl["id"].as_str().unwrap();
         let ops = ctrl["azure_operations"].as_array().unwrap();
         assert!(!ops.is_empty(), "{cid} must declare azure_operations");
+        // al-31 is polling-only by design: its writes are too frequent for a native alert rule.
+        let native_alert = ctrl["iac_module_ref"] == "infra/modules/security/mandatory-activity-log-alerts";
+        assert_eq!(native_alert, cid != "fdai.mon.al-31", "{cid} native alert reference");
         for op_val in ops {
             let op = op_val.as_str().unwrap();
             assert!(
-                tf_al_lower.contains(&op.to_ascii_lowercase()),
+                !native_alert || tf_al_lower.contains(&op.to_ascii_lowercase()),
                 "Terraform mandatory-activity-log-alerts missing SSOT operation `{op}` for {cid}"
             );
 
@@ -100,6 +117,7 @@ fn three_way_ssot_consistency_across_json_catalog_rust_and_terraform() {
             ev.sql_fw_end_ip = String::from("255.255.255.255");
             ev.public_network_access = String::from("Enabled");
             ev.allow_shared_key_access = Some(true);
+            ev.request_scalars = weakening_request_scalars();
             let input = MandatoryMonitoringInput {
                 now_ms: KST_OFF_HOURS_MS,
                 arm_events: vec![ev],
@@ -785,7 +803,7 @@ fn wave3_and_fp_fn_noise_audit_dedup_kudu_ntanet_entra_kv_aoai_and_ex06() {
 
 #[test]
 fn audit_bug04_bug05_bug06_bug08_and_policy_readiness_never_false_green() {
-    // 1. BUG-04: Empty input MUST mark all 35 controls Unobserved (NEVER Compliant false-green)
+    // 1. BUG-04: Empty input MUST mark every control Unobserved (NEVER Compliant false-green)
     let default_policy = MandatoryMonitoringPolicy::default();
     let empty_report = evaluate_mandatory_monitoring(
         &MandatoryMonitoringInput {
@@ -1008,12 +1026,12 @@ fn audit_bug04_bug05_bug06_bug08_and_policy_readiness_never_false_green() {
     assert_eq!(
         readiness_entra_only.needs_configuration_count,
         MANDATORY_CONTROL_COUNT,
-        "policy_load_error must elevate all 35 controls to NeedsPolicyConfiguration"
+        "policy_load_error must elevate every control to NeedsPolicyConfiguration"
     );
 }
 
 #[test]
-fn pass5_audit_blocker_overall_status_invalid_dsn_and_full_35_control_prereqs_and_quota() {
+fn pass5_audit_blocker_overall_status_invalid_dsn_and_full_control_prereqs_and_quota() {
     // P5-04: Even with every allowlist, baseline, and observed control populated, a Blocker
     // advisory (`webhook_auth_not_configured` -> HTTP 503) MUST prevent false-green readiness
     // (`overall_status == "blocked_by_configuration"`) and elevate affected controls to
@@ -1046,7 +1064,7 @@ fn pass5_audit_blocker_overall_status_invalid_dsn_and_full_35_control_prereqs_an
         .insert(String::from("aoai-1"), BTreeSet::from([String::from("10.0.0.9")]));
 
     let mut all_compliant = BTreeMap::new();
-    for cid in mandatory_35_control_ids() {
+    for cid in mandatory_control_ids() {
         all_compliant.insert(String::from(cid), MandatoryEvaluationStatus::Compliant);
     }
     let clean_report = MandatoryMonitoringReport {
@@ -1112,14 +1130,17 @@ fn pass5_audit_blocker_overall_status_invalid_dsn_and_full_35_control_prereqs_an
         .any(|a| a.code == "pg_persistence_not_configured"));
 
     // P5-10: Azure 100-rule Activity Log Alert hard quota advisory + non-empty bilingual prereqs
-    // on ALL 35 controls (zero "-" gaps).
+    // on every control (zero "-" gaps).
     let quota_adv = bad_dsn
         .advisories
         .iter()
         .find(|a| a.code == "prereq_activity_log_100_rule_quota")
         .expect("Azure 100-rule Activity Log quota advisory must exist");
-    assert_eq!(quota_adv.affected_controls.len(), 21);
-    assert!(quota_adv.summary_en.contains("56"));
+    // al-01..al-32 except al-31, which has no native alert rule.
+    assert_eq!(quota_adv.affected_controls.len(), 31);
+    assert!(!quota_adv.affected_controls.iter().any(|c| c == "fdai.mon.al-31"));
+    assert!(quota_adv.summary_en.contains("100"));
+    assert!(quota_adv.remediation_en.contains("activity_log_alert_count"));
     assert!(quota_adv.summary_ko.contains("100"));
     for ctrl in &bad_dsn.controls {
         assert!(

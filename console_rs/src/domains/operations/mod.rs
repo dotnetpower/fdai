@@ -29,7 +29,10 @@ use crate::{
 mod part1_panel_ids;
 mod entra_logs_api;
 use entra_logs_api::{api_operations_entra_logs, api_operations_entra_logs_refresh};
+mod mandatory_alert_intake_api;
+mod mandatory_fix_guide;
 mod mandatory_readiness_api;
+use mandatory_alert_intake_api::api_operations_mandatory_monitoring_alert_intake;
 use mandatory_readiness_api::api_operations_mandatory_monitoring_readiness;
 mod gpu_probe_api;
 use gpu_probe_api::{

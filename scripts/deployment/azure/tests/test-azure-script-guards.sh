@@ -164,6 +164,18 @@ grep -q -- '--allow-unpinned-agent' "$SD/deploy-console-azure.sh" || fail "unpin
 ! grep -q 'for mig_tag in "${IMAGE_TAG}" "latest"' "$SD/deploy-console-azure.sh" || fail "migrator must not fall back to :latest"
 ! grep -q 'show-tags -n "$src_acr_short" --repository fdai-pg-migrator' "$SD/deploy-console-azure.sh" || fail "migrator newest-tag fallback removed"
 
+echo "[test] 7b. deploy-console-azure.sh: Core mandatory monitoring is on by default, with an opt-out"
+sed -n '/^case "\$MANDATORY_MONITORING" in/,/^)$/p' "$SD/deploy-console-azure.sh" > "$T/mandatory-env.sh"
+mandatory_env() { bash -euc "MANDATORY_MONITORING=\"\$1\"; source '$T/mandatory-env.sh'; echo \"\${MANDATORY_MONITORING_ENV_ARGS[*]}\"" _ "$1"; }
+[[ "$(mandatory_env 1)" == "FDAI_MANDATORY_MONITORING_ENABLED=true FDAI_MANDATORY_SCHEDULER_ENABLED=true" ]] || fail "mandatory monitoring default env"
+[[ "$(mandatory_env 0)" == "FDAI_MANDATORY_MONITORING_ENABLED=false FDAI_MANDATORY_SCHEDULER_ENABLED=false" ]] || fail "opt-out must be explicit"
+rc=0; mandatory_env maybe >/dev/null 2>&1 || rc=$?
+[[ "$rc" -eq 2 ]] || fail "invalid FDAI_MANDATORY_MONITORING must exit 2 (rc=$rc)"
+grep -Fq 'MANDATORY_MONITORING="${FDAI_MANDATORY_MONITORING:-1}"' "$SD/deploy-console-azure.sh" || fail "mandatory monitoring must default to on"
+grep -Fq -- '--no-mandatory-monitoring) MANDATORY_MONITORING=0' "$SD/deploy-console-azure.sh" || fail "opt-out flag missing"
+sed -n '/^  CORE_APP_ENV=(/,/^  )$/p' "$SD/deploy-console-azure.sh" | grep -Fq '"${MANDATORY_MONITORING_ENV_ARGS[@]}"' || fail "ACA core must get the mandatory monitoring env"
+grep -A20 -F 'deploy_rs/k8s-core-deployment.yaml" \' "$SD/deploy-console-azure.sh" | grep -Fq '"${MANDATORY_MONITORING_ENV_ARGS[@]}"' || fail "AKS core must get the mandatory monitoring env"
+
 # ---------------------------------------------------------------------------
 echo "[test] 8. verify-azure-context.sh compares GUIDs case-insensitively"
 cat > "$T/bin/az" <<'EOF'

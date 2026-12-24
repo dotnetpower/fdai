@@ -1,4 +1,4 @@
-//! Comprehensive deterministic unit tests for all 35 Mandatory Monitoring Controls.
+//! Comprehensive deterministic unit tests for the core mandatory monitoring controls.
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
@@ -63,8 +63,12 @@ fn arm_ev(op: &str, caller: &str, ts: i64) -> MandatoryArmEvent {
 }
 
 #[test]
-fn catalog_registers_exact_35_controls_and_kst_time_helpers_work() {
-    assert_eq!(mandatory_35_control_ids().len(), MANDATORY_CONTROL_COUNT);
+fn catalog_registers_both_tiers_and_kst_time_helpers_work() {
+    let ids = mandatory_control_ids();
+    assert_eq!(ids.len(), MANDATORY_CONTROL_COUNT);
+    assert_eq!(ids[..35], MANDATORY_CORE_CONTROL_IDS);
+    assert_eq!(ids[35..], MANDATORY_EXTENDED_CONTROL_IDS);
+    assert_eq!(ids.iter().collect::<BTreeSet<_>>().len(), ids.len(), "IDs are unique");
     let policy = sample_policy();
     assert_eq!(kst_hour_of_day(KST_OFF_HOURS_MS), 1);
     assert!(is_kst_off_hours(KST_OFF_HOURS_MS, &policy));

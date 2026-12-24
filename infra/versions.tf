@@ -9,6 +9,10 @@ terraform {
       source  = "hashicorp/archive"
       version = "~> 2.7"
     }
+    azapi = {
+      source  = "Azure/azapi"
+      version = "~> 2.0"
+    }
     azurerm = {
       source  = "hashicorp/azurerm"
       version = "~> 4.14"
@@ -18,6 +22,13 @@ terraform {
       version = "~> 3.7"
     }
   }
+}
+
+# Used only for ARM shapes azurerm cannot express (Activity Log Alert anyOf conditions). It reads the
+# same ARM_* / Azure CLI credentials as azurerm; provider registration stays an explicit prerequisite.
+provider "azapi" {
+  skip_provider_registration = true
+  enable_preflight           = false
 }
 
 provider "azurerm" {
