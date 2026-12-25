@@ -275,6 +275,14 @@ pub struct ChatDbEvidence {
     pub unmeasured: Vec<(&'static str, &'static str)>,
 }
 
+impl ChatDbEvidence {
+    /// Whether the lists of resource states were cut, so that a count over them is too low.
+    #[must_use]
+    pub fn state_lists_cut(&self) -> bool {
+        self.state_anomalies.len() >= 1000 || self.key_workload_states.len() >= 220
+    }
+}
+
 pub(super) const ENTITY_DISPLAY_NAME_SQL: &str = "COALESCE(\
     NULLIF(trim(properties->>'name'), ''), \
     NULLIF(trim(properties->>'title'), ''), \

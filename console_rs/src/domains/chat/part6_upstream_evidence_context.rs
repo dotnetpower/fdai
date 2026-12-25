@@ -173,7 +173,7 @@ pub(super) fn build_upstream_evidence_context(
                 matching_names.push(format!("{} [{}]", r.name, r.resource_type));
             }
         }
-        let sampled_workload_pool = ev.state_anomalies.len() + ev.key_workload_states.len() >= 220;
+        let sampled_workload_pool = ev.state_lists_cut();
         if sampled_workload_pool {
             lines.push(format!(
                 "[SAMPLED_FILTERED_COUNT FOR USER QUERY]: state_filter={sf}, type_filter=[{}], excluded=[{}], rg_filter=[{}] -> sampled_matching_count={exact_cnt} (NOTE: state/workload query hit the 220-row sample cap; disclose this is a sampled subset count rather than an exhaustive global count). Matching items: [{}]",
@@ -784,6 +784,14 @@ pub(super) fn build_upstream_evidence_context(
     }
 
     if state_prompt && !scoped_rg_active {
+        let count_label = |total: i64, listed: usize| {
+            let listed = i64::try_from(listed).unwrap_or(i64::MAX);
+            if total > listed {
+                format!("{total}, by_type covers only the first {listed}")
+            } else {
+                listed.to_string()
+            }
+        };
         let failed_rows: Vec<&crate::repos::chat::ChatResourceStateRow> = ev
             .state_anomalies
             .iter()
@@ -797,7 +805,7 @@ pub(super) fn build_upstream_evidence_context(
             .collect();
         lines.push(format!(
             "\nObserved Failed / Degraded / Unavailable Azure Resources (measured_count={}, by_type=[{}]):",
-            failed_rows.len(),
+            count_label(ev.failed_resources_total, failed_rows.len()),
             summarize_by_type(&failed_rows)
         ));
         if failed_rows.is_empty() {
@@ -831,7 +839,7 @@ pub(super) fn build_upstream_evidence_context(
             .collect();
         lines.push(format!(
             "\nObserved Stopped / Deallocated / Paused Resources (measured_count={}, by_type=[{}] — use the EXACT per-type count from by_type when answering e.g. compute.vm vs postgresql-server vs kubernetes-node-pool):",
-            stopped_rows.len(),
+            count_label(ev.stopped_or_deallocated_total, stopped_rows.len()),
             summarize_by_type(&stopped_rows)
         ));
         if stopped_rows.is_empty() {

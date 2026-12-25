@@ -406,7 +406,8 @@ pub async fn query_chat_evidence_with_form(
                         FROM ontology_resource WHERE object_type = 'Resource' \
                         GROUP BY 2 \
                         ORDER BY 1 ASC, 3 DESC, 2 ASC LIMIT 140";
-    let state_and_workloads_sql = "SELECT 'anomaly' AS bucket, id, \
+    // Each list has its own limit, so that many stopped resources do not push out the workloads.
+    let state_and_workloads_sql = "(SELECT 'anomaly' AS bucket, id, \
                                    COALESCE(NULLIF(trim(properties->>'type'), ''), object_type) AS rtype, \
                                    COALESCE(NULLIF(trim(properties->>'name'), ''), id) AS rname, \
                                    split_part(id, '/', 3) AS rg, \
@@ -418,8 +419,9 @@ pub async fn query_chat_evidence_with_form(
                                    FROM ontology_resource \
                                    WHERE object_type = 'Resource' \
                                      AND lower(COALESCE(properties->'properties'->>'state', properties->'properties'->>'status', properties->'properties'->'properties'->>'provisioningState', '')) ~ '(stop|dealloc|fail|degrad|unavail|pause|error|warn|unknown)' \
+                                   ORDER BY rtype ASC, rname ASC LIMIT 1000) \
                                    UNION ALL \
-                                   SELECT 'workload' AS bucket, id, \
+                                   (SELECT 'workload' AS bucket, id, \
                                    COALESCE(NULLIF(trim(properties->>'type'), ''), object_type) AS rtype, \
                                    COALESCE(NULLIF(trim(properties->>'name'), ''), id) AS rname, \
                                    split_part(id, '/', 3) AS rg, \
@@ -444,7 +446,7 @@ pub async fn query_chat_evidence_with_form(
                                          'compute.vm', 'kubernetes-cluster', 'kubernetes-node-pool', 'compute.container-app', 'compute.function', \
                                          'compute.vm-scale-set', 'object-storage', 'secret-store', 'container-registry', 'network.firewall', 'api-gateway' \
                                      ) \
-                                   ORDER BY prio ASC, rtype ASC, rname ASC LIMIT 220";
+                                   ORDER BY prio ASC, rtype ASC, rname ASC LIMIT 220) ORDER BY prio ASC, rtype ASC, rname ASC";
     let counts_and_freshness_sql = concat!(
         "WITH res_stats AS ( \
                              SELECT \

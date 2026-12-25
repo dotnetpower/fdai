@@ -1724,7 +1724,7 @@ pub(super) fn build_epistemic_and_verification_payload(
     let shown_resources = ev.matched_resources.len();
     let rules_truncated =
         usize::try_from(ev.rules_total.max(0)).unwrap_or(0) > ev.observed_rules.len();
-    let workload_truncated = ev.state_anomalies.len() + ev.key_workload_states.len() >= 220;
+    let workload_truncated = ev.state_lists_cut();
     let evidence_truncated = rules_truncated
         || workload_truncated
         || ev.code_security_findings.len() > 6
