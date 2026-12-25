@@ -69,7 +69,7 @@ fn entra_app_create_permission_evaluates_roles_and_policy() {
         Some("subscription"),
         None,
     );
-    assert!(mi_split);
+    assert!(!mi_split, "a missing Entra right alone must not look like a missing permission");
     assert!(mi_en.contains("Entra Cloud Application Administrator"));
     assert!(mi_ko.contains("Entra Cloud Application Administrator"));
 }

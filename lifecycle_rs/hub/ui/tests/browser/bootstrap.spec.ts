@@ -1174,6 +1174,8 @@ test("vnet cidr persists on blur and setup UI layout/validation stay consistent"
 
   // 1. VNet CIDR must survive blur and subsequent status refreshes
   const cidrInput = page.locator("#vnet-cidr");
+  await expect(cidrInput).toBeHidden();
+  await page.locator("#optional-fields-disclosure > summary").click();
   await cidrInput.fill("10.20.0.0/24");
   await cidrInput.blur();
   await page.locator("#resource-group").click();
@@ -1509,7 +1511,9 @@ test("UAMI vs User Entra ID cards, live progress indicators, and read-only step 
 
   // Step count arithmetic matches total (5 + 1 + 2 = 8) & active group shows current stage name
   await expect(page.locator("#stages-summary")).toHaveText("전체 8단계 중 5단계 완료 · 1단계 진행 중 · 2단계 남음");
-  await expect(page.locator(".phase-overview-item--active .phase-overview-current")).toContainText("네트워크 및 런타임 인프라");
+  await expect(page.locator(".stage-group")).toHaveCount(4);
+  await expect(page.locator(".stage-group--active .stage-group-meta")).toHaveText("0/2");
+  await expect(page.locator(".stage-group--active .provision-stage--active")).toContainText("네트워크 및 런타임 인프라");
 
   // Permission banner updates dynamically once Identity/DB/Entra stages completed
   await expect(page.locator("#perm-heading")).toContainText("권한 · Entra 단계 완료됨");
@@ -1958,7 +1962,9 @@ test("network test creates resources only after confirmation and gates the Dry R
   await expect(run).toBeDisabled();
   await expect(page.locator("#network-test-confirm-text")).toContainText("rg-spoke");
   await page.locator("#network-test-confirm").check();
-  app.set(state({ job: { status: "running" } }));
+  const reached = { id: "network:channel:ghcr.io", label: "Outbound channel: ghcr.io", label_ko: "아웃바운드 채널: ghcr.io", status: "pass", detail: "ok" };
+  const steps = ["hub", "vnet", "peering", "route", "subnets", "probe", "channels", "cleanup"];
+  app.set(state({ job: { status: "running", started_at: new Date().toISOString() }, progress: { steps, step: "channels", checks: [reached] } }));
   await run.click();
   await expect.poll(() => app.posts.length).toBe(1);
   expect(app.posts[0].body).toEqual({ action: "prepare_network", payload: { review_id: "review-foundation", confirm_create_resources: true } });
@@ -1966,6 +1972,11 @@ test("network test creates resources only after confirmation and gates the Dry R
   await expect(approve).toBeDisabled();
   await expect(page.locator("#decline")).toBeDisabled();
   await expect(page.locator("#network-test-stop")).toBeVisible();
+  await expect(page.locator("#network-test-steps li")).toHaveCount(9);
+  await expect(page.locator('#network-test-steps li[data-state="done"]')).toHaveCount(7);
+  await expect(page.locator('#network-test-steps li[aria-current="step"]')).toHaveText("Reach every required address from inside");
+  await expect(page.locator("#network-test-list li")).toHaveText([/ghcr\.io · Pass/]);
+  await expect(page.locator("#network-test-confirm-row")).toBeHidden();
 
   // The page polls while the test runs, so the result appears without a refresh.
   const failed = { id: "network:channel:mcr.microsoft.com", label: "Outbound channel: mcr.microsoft.com", label_ko: "아웃바운드 채널: mcr.microsoft.com", status: "fail", detail: "timeout" };
@@ -2020,4 +2031,60 @@ test("policy recovery to a private network opens setup for a new plan instead of
   await expect(page.locator("#egress-mode")).toBeFocused();
   await expect(page.locator("#notice")).toHaveText("Choose an outbound path, then create a new plan.");
   await expect(page.locator("#install")).toBeDisabled();
+});
+
+test("a passed network test shows the result without asking for the confirmation again", async ({ page }) => {
+  const passed = { id: "network:channel:ghcr.io", label: "Outbound channel: ghcr.io", status: "pass", detail: "ok" };
+  const app = await fixture(page, {
+    ...idle(), phase: "review", request_id: "req-net-pass",
+    review: { ...exactReview(), target: { resource_group: "rg-spoke", subscription_name: "Spoke", network_access_mode: "private-backends" } },
+    network_test: { applies: true, required: true, can_run: true, job: { status: "succeeded" }, result: { status: "pass", matches_plan: true, checks: [passed] }, diagnosis: null },
+  });
+  await app.open();
+  const confirm = page.locator("#network-test-confirm-row");
+  const run = page.locator("#network-test-run");
+  await expect(page.locator("#network-test-badge")).toHaveText("Passed");
+  await expect(page.locator("#network-test-passed")).toBeVisible();
+  await expect(confirm).toBeHidden();
+  await expect(page.locator("#network-test-list li")).toBeHidden();
+  await expect(page.locator("#network-test-results > summary")).toContainText("Passed 1");
+  await expect(page.locator("#approve")).toBeEnabled();
+
+  // A new test creates resources again, so it still needs the confirmation.
+  await run.click();
+  await expect(confirm).toBeVisible();
+  await expect(run).toBeDisabled();
+  expect(app.posts.length).toBe(0);
+  await page.locator("#network-test-confirm").check();
+  await run.click();
+  await expect.poll(() => app.posts.length).toBe(1);
+  expect(app.posts[0].body).toMatchObject({ action: "prepare_network" });
+});
+
+test("proceeding from the Dry Run confirms the live plan inside the same card", async ({ page }) => {
+  const dryRun = {
+    ...idle(), phase: "unverified", action: "install", request_id: "req-dry",
+    execution: { job_id: "job-dry", status: "succeeded", dry_run: true, exit_code: 0, install_target: "console", runtime_platform: "container-apps", database_placement: "postgres-aca", region: "westus3", resource_group: "rg-demo", completed_stages: [], skipped_stages: [], stage_timings: [] },
+    telemetry: { execute_live_enabled: true },
+  };
+  const app = await fixture(page, dryRun);
+  await app.open();
+  await expect(page.locator("#dry-run-section")).toBeVisible();
+  const heading = await page.locator("#dryrun-heading").textContent();
+  app.set({ ...idle(), phase: "review", request_id: "req-live", review: { ...exactReview(), id: "review-live" }, telemetry: { execute_live_enabled: true } });
+  await page.locator("#dryrun-proceed-live").click();
+  await expect.poll(() => app.posts.length).toBe(1);
+  expect(app.posts[0].body).toMatchObject({ action: "install" });
+
+  await expect(page.locator("#dryrun-live-slot #live-confirm-check")).toBeVisible();
+  await expect(page.locator("#dryrun-heading")).toHaveText(heading!);
+  await expect(page.locator("#review-section")).toBeHidden();
+  await expect(page.locator("#status-section")).toBeHidden();
+  await expect(page.locator("#approve")).toBeDisabled();
+  await page.locator("#live-confirm-check").check();
+  await app.refresh();
+  await expect(page.locator("#live-confirm-check")).toBeChecked();
+  await page.locator("#approve").click();
+  await expect.poll(() => app.posts.length).toBe(2);
+  expect(app.posts[1].body).toMatchObject({ approved: true, review_id: "review-live", execute_live: true });
 });

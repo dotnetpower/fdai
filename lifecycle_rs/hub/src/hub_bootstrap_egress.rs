@@ -289,6 +289,9 @@ pub(crate) fn is_private_ipv4(raw: &str) -> bool {
     raw.parse::<std::net::Ipv4Addr>().is_ok_and(|ip| ip.is_private())
 }
 
+#[path = "hub_bootstrap_egress_ko.rs"]
+mod ko;
+
 /// One result line of the network check or the live probe. Only `pass` is proof.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NetworkCheck {
@@ -313,7 +316,7 @@ impl NetworkCheck {
             "label_ko": label_ko,
             "status": self.status,
             "detail": self.detail,
-            "detail_ko": self.detail,
+            "detail_ko": ko::detail_ko(&self.detail),
         })
     }
 }
@@ -487,7 +490,7 @@ pub fn egress_channels(
 }
 
 /// Added to the completion message of an installation without public ingress.
-pub const INTERNAL_ACCESS_NOTE: &str = "It has no public address: connect through the hub VPN or another network that routes to this VNet, and use DNS that resolves its private zone.";
+pub const INTERNAL_ACCESS_NOTE: &str = "It has no public address: open it from an internal network that is connected to this VNet and can resolve its private DNS zone.";
 
 /// Outbound path for the architecture diagram. A public installation uses the Azure default path.
 #[must_use]

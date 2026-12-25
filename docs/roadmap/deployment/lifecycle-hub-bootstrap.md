@@ -104,7 +104,8 @@ installation still accepts Console allowlist CIDRs, because the others have no p
    the setup is not ready for a plan.
 2. **Prepare and test network** in Step 3 creates the resource group, VNet, peering and route or NAT
    gateway, then reaches every required address from a temporary container inside the VNet. It needs
-   live execution and an explicit confirmation that it creates resources. The deployment reuses the
+   live execution and an explicit confirmation that it creates resources. While it runs, the card
+   shows the current step and each address result that is already known. The deployment reuses the
    network. When the test ends, the 15-minute review window starts again.
 3. The Dry Run and the live deployment of a `udr` plan require a passing test for the same
    subscription, resource group, region, VNet and outbound inputs. A changed input needs a new test.
@@ -162,8 +163,11 @@ selects two of its subscriptions in the Console.
    before approval. Both runtimes use signed Release Hub images and the independently supplied
    Ed25519 public key. Explicit source installation remains available through the existing
    deployment CLI and is not a browser option.
-4. The 15-stage ordered lifecycle panel and progress bar track real-time
-   checkpoint and sub-phase progress from the customer executor.
+   A successful Dry Run keeps its result on screen: **Proceed to live Azure deploy** requests a new
+   review and asks for its confirmation in the same card. Entra app registration is a reference
+   item, because a missing permission pauses the installation later instead of blocking its start.
+4. One stage list, grouped by phase, and a progress bar track real-time checkpoint and sub-phase
+   progress from the customer executor.
 5. Review required checkpoints. In default `continuous` mode, non-destructive checkpoints advance
    automatically once preparation is authorized, while any plan that deletes or replaces resources
    pauses for explicit confirmation. Before any Azure resource mutation occurs, `Reset setup` can

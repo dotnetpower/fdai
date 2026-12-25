@@ -46,6 +46,9 @@ interface SetupHelpers {
   networkTestView(test: unknown, acknowledged?: boolean): {
     visible: boolean; running: boolean; canRun: boolean; canAck: boolean; blocked: boolean; labelKey: string; phase: string; checks: unknown[];
   };
+  privateAccess(message: unknown, url: unknown): { isPrivate: boolean; zone: string };
+  networkTestSteps(progress: unknown): { id: string; state: string }[];
+  stageGroups(total: number, states: string[]): { count: number; state: string }[];
   formatDurationSeconds(totalSecs: number): string;
   formatIsoHms(iso: unknown): string;
   formatElapsedBetween(startedIso: unknown, finishedIso: unknown, nowMs?: number): string;
@@ -406,6 +409,39 @@ describe("private network setup", () => {
     expect(onlyHubCandidate([first, second], "10.8.0.5", false)).toBe(second);
     expect(onlyHubCandidate([first], "10.7.0.4", false)).toBeNull();
     expect(onlyHubCandidate([plain, first], "", true)).toBeNull();
+  });
+
+  it("shows the private DNS zone only for an installation without a public address", () => {
+    const { privateAccess } = loadSetupHelpers();
+    const done = "Deployment verified ready (container-apps + postgres-aca in koreacentral).";
+    const note = " It has no public address: open it from an internal network.";
+    const url = "https://acme1-web.example-env.koreacentral.azurecontainerapps.io/";
+    expect(privateAccess(done + note, url)).toEqual({ isPrivate: true, zone: "example-env.koreacentral.azurecontainerapps.io" });
+    expect(privateAccess(done, url)).toEqual({ isPrivate: false, zone: "" });
+    expect(privateAccess(done + note, "https://10.9.0.7/")).toEqual({ isPrivate: true, zone: "" });
+    expect(privateAccess(undefined, null)).toEqual({ isPrivate: false, zone: "" });
+    // The wizard finds the note by this text, so the server must keep it.
+    expect(readFileSync(new URL("../../src/hub_bootstrap_egress.rs", import.meta.url), "utf8")).toContain('INTERNAL_ACCESS_NOTE: &str = "It has no public address: ');
+  });
+
+  it("orders the live network steps and starts with the sign-in step", () => {
+    const { networkTestSteps } = loadSetupHelpers();
+    const progress = { steps: ["hub", "vnet", "channels"], step: "vnet" };
+    expect(networkTestSteps(progress).map((s: { state: string }) => s.state)).toEqual(["done", "done", "active", "pending"]);
+    expect(networkTestSteps({ ...progress, step: null })[0]).toEqual({ id: "prepare", state: "active" });
+    expect(networkTestSteps(undefined)).toEqual([{ id: "prepare", state: "active" }]);
+  });
+
+  it("groups every stage exactly once for both targets", () => {
+    const { stageGroups } = loadSetupHelpers();
+    for (const total of [6, 8, 9]) {
+      const groups = stageGroups(total, Array(total).fill("completed"));
+      expect(groups).toHaveLength(4);
+      expect(groups.reduce((sum: number, g: { count: number }) => sum + g.count, 0)).toBe(total);
+      expect(groups.every((g: { state: string }) => g.state === "completed")).toBe(true);
+    }
+    const states = ["completed", "skipped", "completed", "active", "pending", "pending", "pending", "pending"];
+    expect(stageGroups(8, states).map((g: { state: string }) => g.state)).toEqual(["completed", "active", "pending", "pending"]);
   });
 
   it("opens the Dry Run only for a pass or an acknowledged unverified result", () => {
