@@ -669,7 +669,11 @@ pub fn recommend_runtime_deployment_options(
         AuthProfile::EntraWorkloadIdentity
     };
     let network_policy_mode = if input.cni_data_plane.eq_ignore_ascii_case("cilium") {
-        NetworkPolicyMode::CiliumNetworkPolicy
+        if input.cilium_l7_policy_enabled {
+            NetworkPolicyMode::CiliumNetworkPolicy
+        } else {
+            NetworkPolicyMode::CiliumCidrNetworkPolicy
+        }
     } else {
         NetworkPolicyMode::StandardNetworkPolicy
     };

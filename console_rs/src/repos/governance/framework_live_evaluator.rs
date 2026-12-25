@@ -11,7 +11,7 @@
 //!   that have zero live instances in the measured subscription inventory.
 
 use super::catalog_documents::{
-    compute_hint_canon_mask, compute_resource_canon_mask, BaselineRuleOutcome,
+    compute_hint_canon_mask, BaselineRuleOutcome,
     GovernanceOntologyIndex,
 };
 use super::cve_scope_precision::contains_word_token;
@@ -298,18 +298,10 @@ pub(super) fn service_types_match_inventory(
     if clean_types.is_empty() {
         return None;
     }
-    let matched = onto_index.resources.iter().enumerate().any(|(i, res)| {
-        let res_mask = onto_index
-            .canon_masks
-            .get(i)
-            .copied()
-            .unwrap_or_else(|| compute_resource_canon_mask(&res.resource_type_low));
-        (hint_mask != 0 && (res_mask & hint_mask) != 0)
-            || clean_types
-                .iter()
-                .any(|st| is_same_service_type(&res.resource_type_low, st))
+    let mut matched = onto_index.of_types(|low, mask| {
+        (mask & hint_mask) != 0 || clean_types.iter().any(|st| is_same_service_type(low, st))
     });
-    Some(matched)
+    Some(matched.next().is_some())
 }
 
 /// Returns true when the control represents an organizational, process, governance, or
@@ -458,12 +450,7 @@ fn resources_of_type<'a>(
     onto_index: &'a GovernanceOntologyIndex,
     rt_needles: &[&str],
 ) -> Vec<(usize, &'a super::catalog_documents::ObservedOntologyResource)> {
-    onto_index
-        .resources
-        .iter()
-        .enumerate()
-        .filter(|(_, r)| rt_needles.contains(&r.resource_type_low.as_str()))
-        .collect()
+    onto_index.of_types(|low, _| rt_needles.contains(&low)).collect()
 }
 
 fn eval_predicate_over_resources(
@@ -1584,12 +1571,10 @@ mod tests {
     fn make_index(items: Vec<(&str, &str, Value)>) -> GovernanceOntologyIndex {
         let mut resources = Vec::new();
         let mut by_id = HashMap::new();
-        let mut canon_masks = Vec::new();
         let mut live_props = HashMap::new();
         for (i, (id, rt, props)) in items.into_iter().enumerate() {
             let rt_low = rt.to_ascii_lowercase();
             by_id.insert(id.to_string(), i);
-            canon_masks.push(compute_resource_canon_mask(&rt_low));
             live_props.insert(i, props);
             resources.push(ObservedOntologyResource {
                 id: id.to_string(),
@@ -1603,7 +1588,7 @@ mod tests {
         GovernanceOntologyIndex {
             resources,
             by_id,
-            canon_masks,
+            type_index: Default::default(),
             live_props,
             latest_updated_secs: 1_796_000_000,
             db_measured: true,

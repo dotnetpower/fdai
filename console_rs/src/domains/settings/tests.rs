@@ -555,6 +555,19 @@ async fn settings_integrations_patch_and_readonly_writes_return_safe_persisted_f
         assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
     }
 
+    let bad_levels = HttpRequest::builder()
+        .method("PATCH")
+        .uri("/api/v1/settings/integrations")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({ "email_mode": "login", "email_levels": { "high": "sometimes" } }).to_string(),
+        ));
+    assert!(bad_levels.is_ok());
+    if let Ok(req) = bad_levels {
+        let Ok(resp) = app.clone().oneshot(req).await;
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    }
+
     let good_int = HttpRequest::builder()
         .method("PATCH")
         .uri("/api/v1/settings/integrations")
@@ -564,6 +577,8 @@ async fn settings_integrations_patch_and_readonly_writes_return_safe_persisted_f
                 "email_mode": "custom",
                 "custom_email": "sre-oncall@org.example",
                 "email_lang": "en",
+                "email_levels": { "high": "now", "low": "digest" },
+                "email_digest_hours": 4,
                 "ocr_provider": "local_rust"
             })
             .to_string(),
@@ -590,6 +605,11 @@ async fn settings_integrations_patch_and_readonly_writes_return_safe_persisted_f
                 .and_then(|v| v.get("secrets_exposed"))
                 .and_then(Value::as_bool),
             Some(false)
+        );
+        let saved = body.as_ref().and_then(|v| v.get("normalized")).cloned().unwrap_or_default();
+        assert_eq!(
+            (&saved["email_levels"], &saved["email_digest_hours"]),
+            (&json!({ "critical": "now", "high": "now", "medium": "off", "low": "digest" }), &json!(4))
         );
         assert_eq!(
             body.as_ref()

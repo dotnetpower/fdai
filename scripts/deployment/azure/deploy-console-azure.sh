@@ -550,7 +550,8 @@ put_aca_resource_with_acr_retry() {
       fdai_kv_explain_ref_failure "$label"
       return 1
     fi
-    if [[ "$FDAI_ACA_OPERATION_ASYNC" -eq 1 ]]; then
+    # A new identity's AcrPull role can still be spreading, and Azure may report that only after it accepted the app.
+    if [[ "$FDAI_ACA_OPERATION_ASYNC" -eq 1 ]] && ! { [[ "$attempt" -lt 7 ]] && grep -Eiq 'unable to pull image|UNAUTHORIZED|AcrPull' <<<"$err_out"; }; then
       # Azure accepted the app. The caller checks its state and decides about a repair.
       echo "[deploy-console-azure] WARN: Container App '${label}' was accepted but did not finish: ${err_out:0:600}" >&2
       return 0
@@ -564,6 +565,22 @@ put_aca_resource_with_acr_retry() {
     fi
     printf '%s\n' "$err_out" >&2
     return "$rc"
+  done
+}
+
+# require_containerapps_ready <app>... : each app must run its latest revision, or the install is not done.
+require_containerapps_ready() {
+  local app state="" try
+  for app in "$@"; do
+    for try in $(seq 1 "${FDAI_ACA_READY_TRIES:-36}"); do
+      state="$(az containerapp show -g "$RG" -n "$app" --query '[properties.provisioningState, properties.latestRevisionName, properties.latestReadyRevisionName]' -o json </dev/null 2>/dev/null || true)"
+      jq -e '.[0] == "Succeeded" and .[1] != null and .[1] == .[2]' <<<"$state" >/dev/null 2>&1 && continue 2
+      [[ "$(jq -r '.[0] // empty' <<<"$state" 2>/dev/null || true)" == "Failed" ]] && break
+      sleep "${FDAI_ACA_POLL_DELAY:-5}"
+    done
+    dump_aca_app_diagnostics "$app"
+    echo "ERROR: Container App '${app}' has no ready revision (provisioningState, latest, ready: $(jq -c . <<<"$state" 2>/dev/null || true)). See the messages above, then rerun this script; it repairs a failed app." >&2
+    return 1
   done
 }
 
@@ -7204,6 +7221,7 @@ AUTH_EOF
   fi
 
   if [[ "$VERIFY_LIVE" == "1" ]]; then
+    require_containerapps_ready "$CA_CORE_NAME" "$CA_OPERATOR_NAME" || exit 1
     if [[ "$NETWORK_INTERNAL" == "1" ]]; then
       echo "[deploy-console-azure] Verifying Full Private ACA readiness (internal-only env + active revision + direct VNet probe if reachable)..."
       PRIV_PROV="$(az containerapp show -g "$RG" -n "$CA_CONSOLE_NAME" --query properties.provisioningState -o tsv 2>/dev/null || true)"

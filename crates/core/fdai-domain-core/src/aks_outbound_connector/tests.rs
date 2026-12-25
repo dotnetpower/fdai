@@ -516,6 +516,7 @@ fn runtime_recommender_and_configurator_adapt_across_subscriptions_and_tenants(
         private_acr_available: false,
         private_acr_login_server: None,
         cni_data_plane: String::from("cilium"),
+        cilium_l7_policy_enabled: false,
         oidc_workload_identity_enabled: true,
         observer_uami_client_id: None,
         oidc_issuer_url: Some(String::from("https://koreacentral.oic.prod-aks.azure.com/0001/0099/")),
@@ -733,4 +734,51 @@ fn the_pod_takes_its_delivery_settings_from_one_optional_secret() {
 
     let (_, unnamed) = build_pod_spec(&ObserverInstallationSpec { cluster_ref: String::new(), ..spec });
     assert!(!unnamed.to_string().contains("FDAI_EDGE_HMAC_KEY"));
+}
+
+#[test]
+fn the_network_policy_uses_dns_names_only_where_the_cluster_enforces_them() -> Result<(), String> {
+    let policy = |mode| -> Result<Value, String> {
+        let spec = ObserverInstallationSpec { network_policy_mode: mode, ..base_spec() };
+        render_observer_bundle(&spec)?
+            .documents
+            .into_iter()
+            .find(|doc| doc["kind"] == "CiliumNetworkPolicy")
+            .ok_or_else(|| String::from("the bundle has no CiliumNetworkPolicy"))
+    };
+    // AKS without L7 policy refuses the whole policy when it holds one of these, and then nothing is blocked.
+    let plain = policy(NetworkPolicyMode::CiliumCidrNetworkPolicy)?.to_string();
+    assert!(!plain.contains("toFQDNs") && !plain.contains("rules") && !plain.contains("microsoftonline"));
+    assert!(plain.contains("10.240.10.0/24") && plain.contains("kube-apiserver") && plain.contains("kube-dns"));
+    let named = policy(NetworkPolicyMode::CiliumNetworkPolicy)?.to_string();
+    assert!(named.contains("toFQDNs") && named.contains("\"dns\""));
+
+    let unnamed = ObserverInstallationSpec {
+        network_policy_mode: NetworkPolicyMode::CiliumCidrNetworkPolicy,
+        gateway_cidrs: vec![],
+        ..base_spec()
+    };
+    assert!(render_observer_bundle(&unnamed).is_err());
+    Ok(())
+}
+
+#[test]
+fn the_entra_token_volume_has_the_name_that_the_aks_webhook_mounts() -> Result<(), String> {
+    let bundle = render_observer_bundle(&base_spec())?;
+    let pod = bundle
+        .documents
+        .iter()
+        .find(|doc| doc["kind"] == "Deployment")
+        .map(|doc| doc["spec"]["template"]["spec"].clone())
+        .ok_or("the bundle has no Deployment")?;
+    let at_token_path: Vec<&Value> = pod["containers"][0]["volumeMounts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|mount| mount["mountPath"] == "/var/run/secrets/azure/tokens")
+        .collect();
+    assert_eq!(at_token_path.len(), 1);
+    assert_eq!(at_token_path[0]["name"], "azure-identity-token");
+    assert!(pod["volumes"].as_array().into_iter().flatten().any(|v| v["name"] == "azure-identity-token"));
+    Ok(())
 }

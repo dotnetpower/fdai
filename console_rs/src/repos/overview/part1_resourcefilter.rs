@@ -1316,6 +1316,22 @@ pub(crate) fn subscription_scope_hash(raw: &str) -> String {
     format!("scope-{}", hex.get(..16).unwrap_or(&hex))
 }
 
+/// The stored ID of the resource that an ARM ID names, or `None` for any other text. The inventory
+/// observer stores resources under this ID.
+pub(crate) fn stored_resource_id(arm_id: &str) -> Option<String> {
+    let low = arm_id.trim().trim_matches('/').to_ascii_lowercase();
+    let inside = low.strip_prefix("subscriptions/")?;
+    let (subscription, rest) = inside.split_once('/').unwrap_or((inside, ""));
+    let scope = subscription_scope_hash(subscription);
+    Some(if rest.is_empty() {
+        scope
+    } else if let Some(rest) = rest.strip_prefix("resourcegroups/") {
+        format!("{scope}/resource-group/{rest}")
+    } else {
+        format!("{scope}/{rest}")
+    })
+}
+
 /// True for the grouping key of resources whose Azure id names no subscription, such as
 /// tenant-level role definitions. The inventory observer files them under the scope hash of
 /// `"unknown"`, which is not a subscription and MUST NOT be listed or counted as one.

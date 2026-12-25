@@ -50,12 +50,6 @@ struct TempDb {
 
 impl TempDb {
     async fn apply_schema(&self) {
-        let role = between(ROLE_MIGRATION, "DO $role$", "$role$;");
-        // Roles are cluster-wide, so a parallel test may win the creation race.
-        if let Err(error) = try_query(&self.admin, role).await {
-            let found = query(&self.admin, "SELECT 1 FROM pg_roles WHERE rolname = 'fdai_core';").await;
-            assert!(!found.is_empty(), "could not create role fdai_core: {error}");
-        }
         let table = between(TABLE_MIGRATION, "CREATE TABLE IF NOT EXISTS report_signal", ");");
         query(&self.admin, table).await;
         query(
@@ -90,6 +84,7 @@ where
         SEQUENCE.fetch_add(1, Ordering::Relaxed)
     );
     query(&server, &format!("CREATE DATABASE {name} TEMPLATE template0;")).await;
+    crate::test_database::create_role(&server, ROLE_MIGRATION).await;
 
     let mut admin = server.clone();
     admin.database = name.clone();

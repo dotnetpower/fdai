@@ -1015,17 +1015,16 @@ pub async fn fetch_ontology_instances_explore(
     );
 
     let bfs_nodes_sql = format!(
-        "WITH RECURSIVE walk(node_id, hop, path) AS ( \
-            SELECT {q_root}::text, 0, ARRAY[{q_root}::text] \
-            UNION ALL \
+        // Each resource is visited once for each distance, not once for each path to it.
+        "WITH RECURSIVE walk(node_id, hop) AS ( \
+            SELECT {q_root}::text, 0 \
+            UNION \
             SELECT CASE WHEN l.from_id = w.node_id THEN l.to_id ELSE l.from_id END, \
-                   w.hop + 1, \
-                   w.path || CASE WHEN l.from_id = w.node_id THEN l.to_id ELSE l.from_id END \
+                   w.hop + 1 \
             FROM walk w \
             JOIN ontology_link l ON (l.from_id = w.node_id OR l.to_id = w.node_id) \
               AND l.link_type NOT IN ('resource_classified_as', 'resource_type_member_of_class', 'framework_contains_control') \
             WHERE w.hop < {max_depth} \
-              AND NOT (CASE WHEN l.from_id = w.node_id THEN l.to_id ELSE l.from_id END = ANY(w.path)) \
          ), min_hop AS ( \
             SELECT node_id, min(hop) AS hop FROM walk GROUP BY node_id \
          ), dedup AS ( \

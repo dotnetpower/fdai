@@ -546,15 +546,13 @@ pub fn build_teams_adaptive_card_payload(
     })
 }
 
-#[must_use]
-pub fn build_email_relay_payload(
+fn render_event(
     alert_id: &str,
     ev: &OperationalAlertEvent,
     console_url: &str,
-    recipients: &[String],
     lang: MailLang,
-) -> Value {
-    let mail = render_alert_mail(&AlertMail {
+) -> RenderedMail {
+    render_alert_mail(&AlertMail {
         lang,
         alert_id,
         severity: ev.severity.as_str(),
@@ -566,11 +564,20 @@ pub fn build_email_relay_payload(
         rule: ev.recommended_guard.as_deref(),
         observed_at: &ev.observed_at,
         console_url,
-    });
+    })
+}
+
+fn email_payload(
+    alert_id: &str,
+    severity: &str,
+    mail: &RenderedMail,
+    console_url: &str,
+    recipients: &[String],
+) -> Value {
     json!({
         "channel": "email",
         "alert_id": alert_id,
-        "severity": ev.severity.as_str(),
+        "severity": severity,
         "to": recipients,
         "subject": mail.subject,
         "body_text": mail.text,
@@ -739,9 +746,11 @@ pub async fn resolve_operational_alert(
 }
 
 mod graph_mail;
-use fdai_adapter_cloud::alert_mail::{render_alert_mail, AlertMail, MailLang};
+use fdai_adapter_cloud::alert_mail::{
+    render_alert_mail, AlertMail, MailLang, MailTiming, RenderedMail,
+};
 use graph_mail::{
-    load_mail_settings, relay_configured, send_timeout, send_to_target, MailSettings,
+    email_target, load_mail_settings, recent_mail_settings, relay_configured, send_timeout, send_to_target, MailSettings,
 };
 
 /// Resolves an open alert from durable state alone, so it also works after a restart when the
@@ -1030,6 +1039,7 @@ fn alert_dedup_key(event: &OperationalAlertEvent, actor: Option<&str>) -> String
     key
 }
 
+mod alert_digest;
 mod finding_delivery;
 use finding_delivery::defer_delivery;
 pub(crate) use finding_delivery::{
@@ -1052,7 +1062,7 @@ async fn dispatch_alert(
     );
     let alert_id = sha256_hex(&dedup_key)[..16].to_string();
 
-    let (decision, allow_webhook_burst) = if let Ok(mut guard) = ledger().lock() {
+    let decision = if let Ok(mut guard) = ledger().lock() {
         let prev = guard.last_seen.get(&dedup_key).copied();
         let prev_digest = guard.last_digest.get(&dedup_key).map(String::as_str);
         let dec = evaluate_alert_delta_gate_with_digest(
@@ -1078,16 +1088,9 @@ async fn dispatch_alert(
             .last_digest
             .insert(dedup_key, event.evidence_digest.clone());
         guard.total_emitted = guard.total_emitted.saturating_add(1);
-        let burst_ok = if event.severity < AlertSeverity::High {
-            false
-        } else if deferrable {
-            take_burst_slot(&mut guard, &kind_key, now_secs)
-        } else {
-            check_and_record_burst_gate(&mut guard, &kind_key, now_secs)
-        };
-        (dec, burst_ok)
+        dec
     } else {
-        (AlertDeltaDecision::EmitFirst, true)
+        AlertDeltaDecision::EmitFirst
     };
 
     let persist_sql = build_operational_alert_persist_sql(&alert_id, &event);
@@ -1096,12 +1099,29 @@ async fn dispatch_alert(
     }
 
     let mut webhook_ok = false;
-    if event.severity >= AlertSeverity::High && (allow_webhook_burst || deferrable) {
-        let dispatch_targets = collect_alert_targets(&alert_id, &event).await;
+    let mut dispatch_targets = collect_alert_targets(&alert_id, &event).await;
+    // The mail settings decide about mail. Every other channel carries high and critical alerts only.
+    dispatch_targets.retain(|target| target.0 == "email" || event.severity >= AlertSeverity::High);
+    if !dispatch_targets.is_empty() {
+        // Only an alert that goes somewhere uses the budget, so the others cannot hold it up.
+        let within_budget = ledger().lock().map_or(true, |mut guard| {
+            if deferrable {
+                take_burst_slot(&mut guard, &kind_key, now_secs)
+            } else {
+                check_and_record_burst_gate(&mut guard, &kind_key, now_secs)
+            }
+        });
         for target in dispatch_targets {
-            // Without a queue the Console record is missing too, so over budget beats lost.
-            if !allow_webhook_burst && defer_delivery(&alert_id, &event, &target, now_secs).await {
-                continue;
+            // Someone chose to get this alert by mail at once, so a mail waits instead of being dropped.
+            let deferrable = deferrable || target.0 == "email";
+            if !within_budget {
+                if !deferrable {
+                    continue;
+                }
+                // Without a queue the Console record is missing too, so over budget beats lost.
+                if defer_delivery(&alert_id, &event, &target, now_secs).await {
+                    continue;
+                }
             }
             let (channel, binding, url, payload) = &target;
             let (channel, binding) = (*channel, *binding);
@@ -1184,7 +1204,7 @@ async fn dispatch_alert(
 type AlertTarget = (&'static str, &'static str, String, Value);
 
 async fn collect_alert_targets(alert_id: &str, event: &OperationalAlertEvent) -> Vec<AlertTarget> {
-    let settings = load_mail_settings().await;
+    let settings = recent_mail_settings().await;
     let console_url =
         build_console_alert_deep_link(console_base(&settings).as_deref(), alert_id, event);
     let webhook_payload = json!({
@@ -1233,23 +1253,29 @@ async fn collect_alert_targets(alert_id: &str, event: &OperationalAlertEvent) ->
             }
         }
     }
-    // An operator who set up a relay keeps it. Otherwise alerts leave through Microsoft 365.
-    let relay_url = fdai_contracts::runtime_settings::var("FDAI_EMAIL_WEBHOOK_URL")
-        .map(|url| url.trim().to_string())
-        .unwrap_or_default();
-    if relay_url.is_empty() {
-        dispatch_targets.extend(graph_mail::target(alert_id, event, &console_url, settings));
-    } else if seen_urls.insert(relay_url.clone()) {
-        let mut recipients = graph_mail::recipients_from_env();
-        if recipients.is_empty() {
-            recipients.extend(settings.custom_email);
+    match instant_mail(alert_id, event, &console_url, &settings) {
+        Ok(target) => dispatch_targets.extend(target.filter(|t| seen_urls.insert(t.2.clone()))),
+        Err(code) => {
+            eprintln!("[operational-alert-dispatcher] channel=email alert={alert_id} code={code}");
         }
-        let mail_payload =
-            build_email_relay_payload(alert_id, event, &console_url, &recipients, settings.lang);
-        dispatch_targets.push(("email", "default", relay_url, mail_payload));
     }
 
     dispatch_targets
+}
+
+/// The mail for this one alert, if its severity is set to leave at once.
+fn instant_mail(
+    alert_id: &str,
+    event: &OperationalAlertEvent,
+    console_url: &str,
+    settings: &MailSettings,
+) -> Result<Option<AlertTarget>, &'static str> {
+    let severity = event.severity.as_str();
+    if settings.levels.timing(severity) != MailTiming::Now {
+        return Ok(None);
+    }
+    let mail = render_event(alert_id, event, console_url, settings.lang);
+    email_target(alert_id, severity, &mail, console_url, settings)
 }
 
 async fn require_alert_operator(
@@ -1591,13 +1617,10 @@ mod tests {
             card["attachments"][0]["content"]["actions"][0]["url"],
             json!("https://console.example.com/operations/vulnerability-risk?alert=alt01")
         );
-        let email = build_email_relay_payload(
-            "alt01",
-            &base_ev,
-            "https://console.example.com/operations/vulnerability-risk?alert=alt01",
-            &[String::from("oncall@example.com")],
-            MailLang::En,
-        );
+        let link = "https://console.example.com/operations/vulnerability-risk?alert=alt01";
+        let mail = render_event("alt01", &base_ev, link, MailLang::En);
+        let to = [String::from("oncall@example.com")];
+        let email = email_payload("alt01", base_ev.severity.as_str(), &mail, link, &to);
         assert!(email["body_html"].as_str().is_some_and(|html| html.contains(
             "href=\"https://console.example.com/operations/vulnerability-risk?alert=alt01\""
         )));

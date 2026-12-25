@@ -1466,6 +1466,11 @@ pub(super) async fn api_governance_security_subscription_shield(
                     .unwrap_or_default();
                 let mut merged = ov_body;
                 if let Some(obj) = merged.as_object_mut() {
+                    for (count, answer) in [("choke_point_count", &cp_res), ("alert_count", &al_res)] {
+                        if let Some(total) = answer.payload.as_ref().and_then(|v| v.get(count)) {
+                            obj.insert(count.to_string(), total.clone());
+                        }
+                    }
                     obj.insert("choke_points".to_string(), Value::Array(choke_points));
                     obj.insert("alerts".to_string(), Value::Array(alerts));
                 }

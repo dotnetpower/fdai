@@ -682,6 +682,13 @@ Alert email from Core follows these rules:
   through that relay. Remove the variable to move alert email to Microsoft 365.
 - **Recipients**: `FDAI_ALERT_EMAIL_TO`, or else the custom alert email from Settings > Integrations.
   Without a recipient, Core sends no email.
+- **Levels**: under Settings > Integrations an operator chooses for each severity whether an alert leaves
+  at once, in a digest, or not at all. Until someone chooses, critical alerts leave at once, high alerts
+  leave in an hourly digest, and medium and low alerts stay in the Console. The choice covers email only.
+- **Digest**: one mail every hour, 4 hours, or day with the open alerts found since the last one. The same
+  problem on many resources is one entry. An alert is named again after a day if it is still found, or
+  sooner when its severity changes. Without new alerts Core sends nothing. Several Core replicas send one
+  digest, and a digest that never left is tried again.
 - **Same way as the Console**: Core uses the way that is in use on the mail card.
 - **Identity for Graph**: Core signs in with its own managed identity. When it differs from the Console's, add a
   second federated identity credential to the app. In the same-tenant setup, also grant the Exchange

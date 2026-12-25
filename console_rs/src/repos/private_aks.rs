@@ -521,6 +521,12 @@ pub async fn fetch_private_aks_proposals(db: &DbHandle) -> Value {
             private_acr_available: first_acr_login.is_some(),
             private_acr_login_server: first_acr_login.clone(),
             cni_data_plane: cni.to_string(),
+            cilium_l7_policy_enabled: ["enabled", "security/enabled"].iter().all(|flag| {
+                parsed
+                    .pointer(&format!("/properties/properties/networkProfile/advancedNetworking/{flag}"))
+                    .and_then(Value::as_bool)
+                    == Some(true)
+            }) && s_ptr(&parsed, "/properties/properties/networkProfile/advancedNetworking/security/advancedNetworkPolicies") != "None",
             oidc_workload_identity_enabled: wi_enabled,
             observer_uami_client_id: None,
             oidc_issuer_url: oidc_issuer,

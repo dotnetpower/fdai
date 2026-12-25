@@ -1050,12 +1050,15 @@ pub(super) struct ObservedOntologyResource {
 pub(super) struct GovernanceOntologyIndex {
     pub(super) resources: Vec<ObservedOntologyResource>,
     pub(super) by_id: HashMap<String, usize>,
-    pub(super) canon_masks: Vec<u64>,
+    /// Every resource type with its mask, and the position of the type of each resource in it.
+    pub(super) type_index: OnceLock<(Vec<(String, u64)>, Vec<usize>)>,
     pub(super) live_props: HashMap<usize, Value>,
     pub(super) latest_updated_secs: u64,
     pub(super) db_measured: bool,
 }
 
+/// Resources read for the rules. An environment beyond this is evaluated in part.
+const MAX_INDEXED_RESOURCES: usize = 20_000;
 pub(super) const ONTOLOGY_INDEX_CACHE_TTL_SECS: u64 = 30;
 pub(super) static ONTOLOGY_INDEX_CACHE: OnceLock<
     RwLock<Option<(u64, Instant, Arc<GovernanceOntologyIndex>)>>,
@@ -1075,7 +1078,7 @@ pub(super) async fn load_governance_ontology_index(db: &DbHandle) -> Arc<Governa
             }
         }
     }
-    let sql = "SELECT id, COALESCE(properties->>'name', id), \
+    let sql = format!("SELECT id, COALESCE(properties->>'name', id), \
                COALESCE(NULLIF(properties->>'type', ''), NULLIF(properties->>'resource_type', ''), object_type, ''), \
                COALESCE(properties->>'resourceGroup', ''), \
                COALESCE(EXTRACT(EPOCH FROM updated_at)::BIGINT, 0), \
@@ -1084,22 +1087,32 @@ pub(super) async fn load_governance_ontology_index(db: &DbHandle) -> Arc<Governa
                  'container-registry','compute.vm','compute.function','compute.container-app',\
                  'network.nsg','network.vnet','network.load-balancer','network.public-ip',\
                  'disk','log-workspace','action-group','managed-identity','llm-endpoint'\
-               ) THEN COALESCE(properties->'properties', '{}'::jsonb)::text ELSE '' END \
+               ) THEN COALESCE(properties->'properties', '{{}}'::jsonb)::text ELSE '' END \
                FROM ontology_resource \
                WHERE object_type = 'Resource' \
-               ORDER BY updated_at DESC LIMIT 2000";
-    let Ok(qr) = db.query_single_readonly(sql).await else {
+               ORDER BY updated_at DESC, id LIMIT {MAX_INDEXED_RESOURCES}");
+    let Ok(qr) = db.query_single_readonly(&sql).await else {
         return Arc::new(GovernanceOntologyIndex::default());
     };
-    let mut fresh = GovernanceOntologyIndex {
-        resources: Vec::with_capacity(qr.rows.len()),
-        by_id: HashMap::with_capacity(qr.rows.len()),
-        canon_masks: Vec::with_capacity(qr.rows.len()),
-        live_props: HashMap::new(),
-        latest_updated_secs: 0,
-        db_measured: true,
+    // Many resources take long enough to parse to hold up other requests on this thread.
+    let shared = match tokio::task::spawn_blocking(move || index_resources(&qr.rows)).await {
+        Ok(index) => Arc::new(index),
+        Err(error) => std::panic::resume_unwind(error.into_panic()),
     };
-    for row in &qr.rows {
+    if let Ok(mut w) = cache.write() {
+        *w = Some((scope_key, Instant::now(), Arc::clone(&shared)));
+    }
+    shared
+}
+
+fn index_resources(rows: &[Vec<Option<String>>]) -> GovernanceOntologyIndex {
+    let mut fresh = GovernanceOntologyIndex {
+        resources: Vec::with_capacity(rows.len()),
+        by_id: HashMap::with_capacity(rows.len()),
+        db_measured: true,
+        ..Default::default()
+    };
+    for row in rows {
         let id = cell_str(row, 0);
         if id.is_empty() {
             continue;
@@ -1119,10 +1132,8 @@ pub(super) async fn load_governance_ontology_index(db: &DbHandle) -> Arc<Governa
         } else {
             extract_resource_group_from_id(&id, &json!({}))
         };
-        let mask = compute_resource_canon_mask(&resource_type_low);
         let idx_pos = fresh.resources.len();
         fresh.by_id.insert(id.clone(), idx_pos);
-        fresh.canon_masks.push(mask);
         if !raw_props.is_empty() {
             if let Ok(parsed) = serde_json::from_str::<Value>(&raw_props) {
                 fresh.live_props.insert(idx_pos, parsed);
@@ -1137,13 +1148,7 @@ pub(super) async fn load_governance_ontology_index(db: &DbHandle) -> Arc<Governa
             subscription_id: sub_id,
         });
     }
-    let shared = Arc::new(fresh);
-    if shared.db_measured {
-        if let Ok(mut w) = cache.write() {
-            *w = Some((scope_key, Instant::now(), Arc::clone(&shared)));
-        }
-    }
-    shared
+    fresh
 }
 
 pub(super) fn is_high_or_critical_severity(sev: &str) -> bool {
@@ -1440,21 +1445,13 @@ pub(super) fn build_observation_evidence_json(
             norm_hints.push(hint);
         }
         if !norm_hints.is_empty() {
-            let use_precomputed = onto_index.canon_masks.len() == onto_index.resources.len();
-            for (i, res) in onto_index.resources.iter().enumerate() {
-                let res_mask = if use_precomputed {
-                    onto_index.canon_masks[i]
-                } else {
-                    compute_resource_canon_mask(&res.resource_type_low)
-                };
-                let is_match = (res_mask & hint_canon_mask) != 0
-                    || norm_hints
-                        .iter()
-                        .any(|h| resource_type_matches_token(&res.resource_type_low, h.as_str()));
-                if is_match {
-                    if !seen_ids.insert(res.id.clone()) {
-                        continue;
-                    }
+            let matching = onto_index.of_types(|low, mask| {
+                (mask & hint_canon_mask) != 0
+                    || norm_hints.iter().any(|h| resource_type_matches_token(low, h))
+            });
+            for (_, res) in matching {
+                // A resource is in the index once, so only the references above can repeat it.
+                if !seen_ids.contains(&res.id) {
                     total_matched += 1;
                     if matched.len() < max_items {
                         let (verdict, reason_ko) = if evaluated

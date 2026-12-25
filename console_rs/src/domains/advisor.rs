@@ -224,6 +224,9 @@ struct RecsQuery {
     refresh: Option<String>,
 }
 
+/// Resources listed in each tab of one recommendation.
+const MAX_LISTED_RESOURCES: usize = 200;
+
 fn is_refresh_requested(flag: Option<&str>) -> bool {
     matches!(flag, Some("1") | Some("true") | Some("yes"))
 }
@@ -710,12 +713,19 @@ async fn api_advisor_recommendation_detail(
             }),
         );
     }
-    let Some(rule) = snap.rules.iter().find(|r| r.id == rule_id) else {
+    let Some(mut rule) = snap.rules.into_iter().find(|r| r.id == rule_id) else {
         return json_no_store(
             StatusCode::NOT_FOUND,
             json!({ "error": "recommendation_not_found", "rule_id": rule_id }),
         );
     };
+    // The counts below still cover every resource.
+    let mut sent: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    rule.instances.retain(|i| {
+        let count = sent.entry(i.effective_bucket.clone()).or_default();
+        *count += 1;
+        *count <= MAX_LISTED_RESOURCES
+    });
     json_no_store(
         StatusCode::OK,
         json!({
@@ -723,7 +733,7 @@ async fn api_advisor_recommendation_detail(
             "data_state": "measured",
             "observed_at": snap.observed_at,
             "cache_age_seconds": snap.cache_age_seconds,
-            "rule": rule,
+            "rule": &rule,
             "tabs": {
                 "active": rule.active_count,
                 "completed": rule.completed_count,

@@ -462,29 +462,13 @@ case "$*" in
     fi
     exit 0
     ;;
-  "acr repository list "*)
-    if [[ "${MOCK_ACR_PUBLIC:-Enabled}" == "Disabled" && "${MOCK_ACR_PRIVATE_REACHABLE:-0}" != "1" ]]; then
-      exit 1
-    fi
-    exit 0
-    ;;
   "acr show -g "*" -n "*)
     jq -cn --arg pub "${MOCK_ACR_PUBLIC:-Enabled}" '{loginServer:"custacr123.azurecr.io", publicNetworkAccess:$pub}'
     ;;
   "acr show -n "*" --query loginServer"*) echo "pubfdai.azurecr.io" ;;
   "acr show -n "*" --query {sku:sku.name"*) echo '{"sku":"Standard","anon":true}' ;;
-  "acr update "*)
-    if [[ "${MOCK_ACR_POLICY_DENY:-0}" == "1" && "$*" == *"--public-network-enabled true"* ]]; then
-      echo "ERROR: RequestDisallowedByPolicy: publicNetworkAccess=Enabled denied" >&2
-      exit 1
-    fi
-    exit 0
-    ;;
   "acr import "*)
-    if [[ "${MOCK_SLEEP_ON_IMPORT:-0}" == "1" ]]; then
-      sleep 5
-    fi
-    exit 0
+    exit "${MOCK_ACR_IMPORT_FAIL:-0}"
     ;;
   "acr manifest list-metadata "*"-o json"*) echo "[]" ;;
   "acr manifest list-metadata "*) echo "${MOCK_PUBLISH_DIGEST:-}" ;;
@@ -664,13 +648,12 @@ grep -q "ca-custom-web" <<<"$dry_out"
 grep -q "fdai-pg-migrator@${DG_MIG}" <<<"$dry_out"
 ! grep -q "containerapp update" "$MOCK_LOG"
 
-# --- Test 5: Full 3-service ACA update + Private ACR toggle/restore + migrator job ---
-echo "[test] 5. Full ACA update with Private ACR restore, migrator job, and sequential rollout"
+# --- Test 5: Full 3-service ACA update + registry that stays private + migrator job ---
+echo "[test] 5. Full ACA update without opening the private registry, migrator job, and sequential rollout"
 : > "$MOCK_LOG"
 MOCK_ACR_PUBLIC="Disabled" MOCK_HEALTH_CODE="200" \
   bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --yes >/dev/null
-grep -q "acr update -g rg-fdai-mock -n custacr123 --public-network-enabled true --default-action Allow" "$MOCK_LOG"
-grep -q "acr update -g rg-fdai-mock -n custacr123 --public-network-enabled false" "$MOCK_LOG"
+! grep -q "acr update" "$MOCK_LOG"
 grep -q "acr import -n custacr123 --source pubfdai.azurecr.io/fdai-pg-migrator@${DG_MIG}" "$MOCK_LOG"
 grep -q "containerapp job start -g rg-fdai-mock -n caj-fdai-update-migrate" "$MOCK_LOG"
 grep -q "containerapp update -g rg-fdai-mock -n ca-custom-core --image custacr123.azurecr.io/fdai-core-control-plane@${DG_CORE}" "$MOCK_LOG"
@@ -774,17 +757,16 @@ pub_out="$(bash "$SCRIPTS_DIR/publish-console-release.sh" \
 grep -q '"component": "pg-migrator"' <<<"$pub_out"
 grep -q '"anonymous_pull": true' <<<"$pub_out"
 
-# --- Test 14: Private ACR + Azure Policy denying publicNetworkAccess=Enabled ---
-echo "[test] 14. Private ACR policy denial falls back to strict private-only ARM import"
+# --- Test 14: Private ACR: server-side import, registry-bound identity, container name ---
+echo "[test] 14. Private ACR update uses the registry identity and names the container"
 write_aca_list \
   "custacr123.azurecr.io/fdai-core-control-plane:1.2.0" \
   "custacr123.azurecr.io/fdai-operator-service:1.2.0" \
   "custacr123.azurecr.io/fdai-console-v1:1.2.0"
 : > "$MOCK_LOG"
-MOCK_ACR_PUBLIC="Disabled" MOCK_ACR_POLICY_DENY="1" MOCK_HEALTH_CODE="200" \
+MOCK_ACR_PUBLIC="Disabled" MOCK_HEALTH_CODE="200" \
   bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --yes >/dev/null
 grep -q "acr import -n custacr123 --source pubfdai.azurecr.io/fdai-console-v1@${DG_WEB}" "$MOCK_LOG"
-! grep -q "public-network-enabled false" "$MOCK_LOG"
 # Also verify registry-bound UAMI (/uami/acr-pull) was selected for migrator job and --container-name passed
 grep -q '"/uami/acr-pull"' "$STATE_DIR/last_job.json"
 grep -q "ca-custom-web --image custacr123.azurecr.io/fdai-console-v1@${DG_WEB} --container-name console-v1" "$MOCK_LOG"
@@ -931,19 +913,16 @@ if MOCK_EMPTY_DB_SECRET="1" bash "$SCRIPTS_DIR/update-console-azure.sh" --resour
   exit 1
 fi
 
-# --- Test 25: SIGTERM during private ACR import restores ACR public-network-enabled false ---
-echo "[test] 25. SIGTERM trap restores Private ACR publicNetworkAccess=Disabled"
+# --- Test 25: a failed import into a private registry stops before any change and never opens it ---
+echo "[test] 25. Failed import into a private registry changes nothing and names the fix"
 : > "$MOCK_LOG"
-MOCK_ACR_PUBLIC="Disabled" MOCK_SLEEP_ON_IMPORT="1" \
-  bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --only console-v1 --allow-skew --skip-migrations --yes >/dev/null 2>&1 &
-upd_pid=$!
-for _ in $(seq 1 30); do
-  grep -q "public-network-enabled true" "$MOCK_LOG" 2>/dev/null && break
-  sleep 0.2
-done
-kill -TERM "$upd_pid" 2>/dev/null || true
-wait "$upd_pid" 2>/dev/null || true
-grep -q "public-network-enabled false" "$MOCK_LOG"
+if import_out="$(MOCK_ACR_PUBLIC="Disabled" MOCK_ACR_IMPORT_FAIL="1" \
+  bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --yes 2>&1)"; then
+  echo "FAIL: a failed import must stop the update" >&2
+  exit 1
+fi
+grep -q "az acr update -g rg-fdai-mock -n custacr123 --allow-trusted-services true" <<<"$import_out"
+! grep -qE "acr update|containerapp update|containerapp job start" "$MOCK_LOG"
 
 # --- Test 26: rollback snapshot persisted 0600 under FDAI_STATE_HOME and job body via stdin ---
 echo "[test] 26. Rollback snapshot persisted (0600) and migration job body sent via stdin (no temp file)"

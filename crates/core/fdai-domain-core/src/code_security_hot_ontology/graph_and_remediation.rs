@@ -70,6 +70,8 @@ pub fn discover_chained_attack_paths_with_calibration(
         }
     }
 
+    let hops_to_crown_jewel = hops_to_nearest_crown_jewel(&node_map, &adj);
+
     let mut active_inhibitors: BTreeMap<String, Option<bool>> = BTreeMap::new();
     for (&rid, &n) in &node_map {
         active_inhibitors.insert(format!("waf:{rid}"), n.waf_protected);
@@ -192,7 +194,11 @@ pub fn discover_chained_attack_paths_with_calibration(
                 }
                 if let Some(out_edges) = adj.get(cur_id.as_str()) {
                     for edge in out_edges {
-                        if chain.contains(&edge.dst_id) {
+                        // Follow only links from which a crown jewel is still within reach.
+                        let in_reach = hops_to_crown_jewel
+                            .get(edge.dst_id.as_str())
+                            .is_some_and(|hops| chain.len() + 1 + hops <= MAX_ATTACK_PATH_HOPS);
+                        if !in_reach || chain.contains(&edge.dst_id) {
                             continue;
                         }
                         let mut next_inh = inh.clone();
@@ -298,6 +304,41 @@ pub fn discover_chained_attack_paths_with_calibration(
         crown_jewel_blast_radius,
         calibration,
     }
+}
+
+/// The number of links from each resource to the nearest crown jewel. A resource that reaches
+/// none within the path limit is absent.
+fn hops_to_nearest_crown_jewel<'a>(
+    node_map: &BTreeMap<&'a str, &'a OntologySecurityNode>,
+    adj: &BTreeMap<&'a str, Vec<&'a OntologySecurityEdge>>,
+) -> BTreeMap<&'a str, usize> {
+    let mut sources: BTreeMap<&str, Vec<&'a str>> = BTreeMap::new();
+    for (&src, edges) in adj {
+        for edge in edges {
+            sources.entry(edge.dst_id.as_str()).or_default().push(src);
+        }
+    }
+    let mut hops: BTreeMap<&'a str, usize> = BTreeMap::new();
+    let mut queue: VecDeque<&'a str> = VecDeque::new();
+    for (&id, node) in node_map {
+        if node.is_crown_jewel || is_crown_jewel_type(&node.resource_type, &node.name) {
+            hops.insert(id, 0);
+            queue.push_back(id);
+        }
+    }
+    while let Some(id) = queue.pop_front() {
+        let next = hops[id] + 1;
+        if next >= MAX_ATTACK_PATH_HOPS {
+            continue;
+        }
+        for &src in sources.get(id).into_iter().flatten() {
+            if !hops.contains_key(src) {
+                hops.insert(src, next);
+                queue.push_back(src);
+            }
+        }
+    }
+    hops
 }
 
 /// Computes Reverse Crown-Jewel Blast Radius: aggregates all discovered attack paths BY target

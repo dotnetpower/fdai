@@ -59,6 +59,9 @@ use rule_guidance_en::{
     build_rule_guidance_en, insert_missing_guidance_en, rule_guidance_en, RuleGuidanceEnInput,
 };
 mod finding_facts;
+mod ontology_type_index;
+pub(crate) mod public_exposure;
+mod shield_attack_steps;
 mod shield_live_evaluator;
 mod framework_property_check;
 pub use finding_facts::{apply_observe_only_modes, observe_only_activation_filter};
@@ -115,6 +118,7 @@ pub use exemptions_and_gates_p1::{
     register_candidate_rule, revoke_governance_exemption, validate_governance_exemption_request,
     CandidateRuleCreateReq, CandidateRulePromoteReq, GovernanceExemptionCreateReq,
 };
+pub(crate) use blast_radius::impact_runs_to_holder;
 pub use blast_radius::fetch_blast_radius;
 mod exemptions_and_gates_p2;
 pub use exemptions_and_gates_p2::{
@@ -240,21 +244,23 @@ pub mod cross_subscription_graph;
 mod document_causal_distiller;
 pub use document_causal_distiller::{
     analyze_document_upload, commit_document_upload, distill_operational_document_now,
-    fetch_governance_interview_queue, fetch_live_subscription_shield_projection,
-    fetch_operational_documents_unified, infer_document_causal_ontology,
+    fetch_governance_interview_queue, fetch_operational_documents_unified,
+    infer_document_causal_ontology,
     revert_operational_document, save_operational_document, toggle_operational_document_active,
 };
 #[allow(unused_imports)]
 use document_causal_distiller::{
     extract_resource_group_from_id, extract_subscription_scope_from_id,
     format_user_doc_for_console, is_valid_sha256_hex, is_valid_user_doc_id,
-    load_operational_documents_map, map_ontology_link_to_security_relation,
+    load_operational_documents_map,
     map_ontology_resource_to_security_node, persist_operational_documents_map, sanitize_doc_blocks,
     sanitize_doc_collection, sanitize_optional_ref_id, save_operational_document_with_upload_meta,
     MAX_CAUSAL_DFS_VISITS, MAX_CAUSAL_INFER_EDGES, MAX_CAUSAL_INFER_NODES,
-    MAX_DOC_BLOCK_TEXT_CHARS, MAX_DOC_MARKDOWN_BYTES, MAX_ONTOLOGY_PROJECTION_FRESHNESS_SECS,
-    MAX_SHIELD_NODES_PER_SUB, MAX_SHIELD_PROJECTION_SUBSCRIPTIONS,
+    MAX_DOC_BLOCK_TEXT_CHARS, MAX_DOC_MARKDOWN_BYTES,
 };
+mod subscription_shield_projection;
+pub use subscription_shield_projection::fetch_live_subscription_shield_projection;
+pub(crate) use subscription_shield_projection::load_identity_access;
 
 #[cfg(test)]
 mod tests;

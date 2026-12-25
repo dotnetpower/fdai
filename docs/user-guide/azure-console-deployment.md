@@ -536,9 +536,10 @@ Key safety behaviors built into [`scripts/deployment/azure/update-console-azure.
   (`--channel RELEASE` by default, or pin `--version <semver>`). Optional Ed25519 signature
   verification activates automatically whenever `--hub-public-key <path-or-b64>` or
   `FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64` is supplied.
-- Imports digest-pinned images (`@sha256:...`) via cross-tenant anonymous pull into your ACR
-  (temporarily unlocking and restoring Private ACR access via an `EXIT` trap), or pulls directly
-  with `--direct-pull`.
+- Imports digest-pinned images (`@sha256:...`) via cross-tenant anonymous pull into your ACR,
+  or pulls directly with `--direct-pull`. Azure copies the images server-side, so a registry without
+  public network access stays private. That registry must allow trusted Azure services, which the
+  installer sets.
 - Runs the release-matched `fdai-pg-migrator` job before rolling out workloads (opt out with
   `--skip-migrations`), blocks accidental downgrades unless `--allow-rollback` is passed, warns
   and stops when Lifecycle Agent is active unless `--override-lifecycle-agent` is passed, and

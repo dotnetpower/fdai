@@ -122,9 +122,6 @@ AUTO_YES=0
 EXIT_ROLLBACK_UNVERIFIED=4
 
 TEMP_FILES=()
-RESTORE_ACR_PRIVATE_ON_EXIT=0
-RESTORE_ACR_RG=""
-RESTORE_ACR_NAME=""
 ROLLBACK_NEEDED=0
 _CLEANUP_DONE=0
 
@@ -134,12 +131,6 @@ cleanup() {
     exit "$rc"
   fi
   _CLEANUP_DONE=1
-  if [[ "${RESTORE_ACR_PRIVATE_ON_EXIT:-0}" == "1" && -n "${RESTORE_ACR_RG:-}" && -n "${RESTORE_ACR_NAME:-}" ]]; then
-    echo "[update-console-azure] Restoring private network access on ACR '${RESTORE_ACR_NAME}'..." >&2
-    az acr update -g "$RESTORE_ACR_RG" -n "$RESTORE_ACR_NAME" \
-      --public-network-enabled false --allow-trusted-services true -o none >/dev/null 2>&1 || true
-    RESTORE_ACR_PRIVATE_ON_EXIT=0
-  fi
   for tf in "${TEMP_FILES[@]}"; do
     [[ -n "$tf" && -e "$tf" ]] && rm -rf "$tf"
   done
@@ -2077,29 +2068,12 @@ MIGRATOR_IMAGE_REF=""
 if [[ "$ALL_ALREADY_CURRENT" -eq 1 ]]; then
   echo "[update-console-azure] All workload images are already on release '${RESOLVED_VERSION}'; skipping ACR import and proceeding to auth repair & verification."
 elif [[ "$USE_DIRECT_PULL" -eq 0 ]]; then
-  if [[ "${TARGET_ACR_PUBLIC_ACCESS,,}" == "disabled" ]]; then
-    # Probe ACR data-plane first (with stdin closed so 403 never prompts for Username:).
-    # If already reachable (e.g. VNet/Private DNS) or if Azure Policy blocks toggling publicNetworkAccess,
-    # proceed directly with server-side ARM `az acr import` without failing.
-    if az acr repository list -n "$TARGET_ACR_NAME" -o none </dev/null >/dev/null 2>&1; then
-      echo "[update-console-azure] Private ACR '${TARGET_ACR_NAME}' is already reachable via private network; skipping publicNetworkAccess toggle."
-    else
-      echo "[update-console-azure] Temporarily enabling public network access on Private ACR '${TARGET_ACR_NAME}' for import..."
-      _pub_err=""
-      _pub_rc=0
-      set +e
-      _pub_err="$(az acr update -g "$TARGET_ACR_RG" -n "$TARGET_ACR_NAME" --public-network-enabled true --default-action Allow -o none </dev/null 2>&1)"
-      _pub_rc=$?
-      set -e
-      if [[ "$_pub_rc" -eq 0 ]]; then
-        RESTORE_ACR_PRIVATE_ON_EXIT=1
-        RESTORE_ACR_RG="$TARGET_ACR_RG"
-        RESTORE_ACR_NAME="$TARGET_ACR_NAME"
-      else
-        echo "[update-console-azure] NOTE: Temporary public access on Private ACR '${TARGET_ACR_NAME}' was blocked (likely Azure Policy or RBAC: ${_pub_err%%$'\n'*}); continuing in strict private-only ARM import mode." >&2
-      fi
-    fi
-  fi
+  # Azure copies the images server-side, so a registry without public network access stays private.
+  import_failed_hint() {
+    [[ "${TARGET_ACR_PUBLIC_ACCESS,,}" == "disabled" ]] || return 0
+    echo "[update-console-azure] No app or database was changed. The registry has no public network access, so it must allow trusted Azure services. If it does not, run this command and start the update again:" >&2
+    echo "  az acr update -g ${TARGET_ACR_RG} -n ${TARGET_ACR_NAME} --allow-trusted-services true" >&2
+  }
 
   for comp in "${IMPORT_COMPONENTS[@]}"; do
     repo="${TARGET_REPOS[$comp]}"
@@ -2111,6 +2085,7 @@ elif [[ "$USE_DIRECT_PULL" -eq 0 ]]; then
       -t "${repo}:${RESOLVED_VERSION}" \
       --force -o none; then
       echo "ERROR: failed to import ${SOURCE_REGISTRY}/${repo}@${dg} into ACR '${TARGET_ACR_NAME}' (no silent source fallback)." >&2
+      import_failed_hint
       exit 1
     fi
   done
@@ -2129,6 +2104,7 @@ elif [[ "$SKIP_MIGRATIONS" -eq 0 ]]; then
         MIGRATOR_IMAGE_REF="${TARGET_ACR_LOGIN}/${mig_repo}@${mig_dg}"
       else
         echo "ERROR: failed to import signed DB migrator ${SOURCE_REGISTRY}/${mig_repo}@${mig_dg}." >&2
+        import_failed_hint
         exit 1
       fi
     elif [[ "${ALLOW_UNSIGNED:-0}" == "1" ]]; then
@@ -2137,13 +2113,6 @@ elif [[ "$SKIP_MIGRATIONS" -eq 0 ]]; then
       echo "ERROR: release '${RESOLVED_VERSION}' is missing a digest-pinned pg-migrator image (refusing mutable tag fallback; pass --skip-migrations or --allow-unsigned)." >&2
       exit 1
     fi
-  fi
-
-  if [[ "$RESTORE_ACR_PRIVATE_ON_EXIT" -eq 1 ]]; then
-    echo "[update-console-azure] Restoring private network access on ACR '${TARGET_ACR_NAME}' before rollout..."
-    az acr update -g "$TARGET_ACR_RG" -n "$TARGET_ACR_NAME" \
-      --public-network-enabled false --allow-trusted-services true -o none
-    RESTORE_ACR_PRIVATE_ON_EXIT=0
   fi
 else
   # Direct anonymous pull mode

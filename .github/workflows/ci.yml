@@ -529,7 +529,7 @@ jobs:
             exit 0
           fi
           changed="$(git diff --name-only HEAD^1 HEAD)"
-          if printf '%s\n' "$changed" | grep -Eq '^(services_rs/core-control-plane/|crates/|migrations/|Cargo\.(toml|lock)$|rust-toolchain(\.toml)?$|\.cargo/|\.github/workflows/ci\.yml$)'; then
+          if printf '%s\n' "$changed" | grep -Eq '^(services_rs/core-control-plane/|console_rs/src/repos/|crates/|migrations/|Cargo\.(toml|lock)$|rust-toolchain(\.toml)?$|\.cargo/|\.github/workflows/ci\.yml$)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
@@ -563,13 +563,17 @@ jobs:
           fi
           export CARGO_BUILD_JOBS="$(nproc 2>/dev/null || echo 4)"
           log="${RUNNER_TEMP}/postgres-integration.log"
-          cargo test --locked -p fdai-core-control-plane --lib pg_tests:: -- --ignored 2>&1 | tee "$log"
+          cargo test --locked -p fdai-core-control-plane -p fdai-console-v1 --lib pg_tests:: -- --ignored 2>&1 | tee "$log"
           cargo test --locked -p fdai-http-runtime --lib hub_jobs::tests:: -- --ignored 2>&1 | tee -a "$log"
           # A renamed module would otherwise drop out of the filter and still pass.
           for module in \
             mandatory_monitoring_observer::persistence::pg_tests:: \
             azure_inventory_observer::cycle_lock::pg_tests:: \
             azure_inventory_observer::link_reconcile::pg_tests:: \
+            repos::governance::blast_radius::pg_tests:: \
+            repos::code_security_enterprise::part4_code_to_cloud_attack_paths_j::pg_tests:: \
+            repos::operations::finding_links::pg_tests:: \
+            repos::governance::subscription_shield_projection::pg_tests:: \
             hub_jobs::tests::bootstrap_then_migrate_on_postgresql; do
             grep -Eq "^test ${module}.* ok$" "$log" || {
               echo "::error::No PostgreSQL integration test ran for ${module}"

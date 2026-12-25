@@ -920,6 +920,14 @@
       if (!isFormPanelDirty("settings-integrations")) {
         setControlInitial(document.getElementById("slCustomEmailInput"), prefs?.custom_email || "");
         setControlInitial(document.getElementById("slEmailLang"), prefs?.email_lang || "ko");
+        // A value that was never saved keeps the default that Core uses, which the page starts with.
+        if (prefs?.email_digest_hours) setControlInitial(document.getElementById("slMailDigestHours"), prefs.email_digest_hours);
+        Object.entries(prefs?.email_levels || {}).forEach(([level, timing]) => {
+          document.querySelectorAll(`input[name="slMailLevel-${CSS.escape(level)}"]`).forEach((r) => {
+            r.checked = r.value === timing;
+            r.setAttribute("data-initial-checked", String(r.checked));
+          });
+        });
         const resolvedEmailMode = prefs?.email_mode === "custom" ? "custom" : "login";
         document.querySelectorAll('input[name="slEmailMode"]').forEach((r) => {
           const on = r.value === resolvedEmailMode;
@@ -945,7 +953,8 @@
         const panel = document.querySelector('[data-sl-form-panel="settings-integrations"]');
         if (panel) evaluateFormPanel(panel);
       }
-      window.dispatchEvent(new CustomEvent("fdai:integrations-loaded"));
+      // Without this field the database could not be read, and the page shows defaults instead of what is saved.
+      if ("preferences" in d) window.dispatchEvent(new CustomEvent("fdai:integrations-loaded"));
       if (pendingDeepLinkItemId) applyDeepLinkSelection(pendingDeepLinkItemId, { fromPulse: false });
       return res.data;
     }
