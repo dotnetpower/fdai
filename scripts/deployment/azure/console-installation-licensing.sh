@@ -136,8 +136,14 @@ core_extra_uami_json() {
   printf '%s\n' "${CORE_EXTRA_UAMI_IDS[@]:-}" | jq -Rsc 'split("\n") | map(select(length > 0) | {(.): {}}) | add // {}'
 }
 
+# Puts the two licensing values into the loaded vault (from the files, so no value becomes an argument).
+store_licensing_in_key_vault() {
+  fdai_kv_put_secret installation-credential <"$LICENSING_CREDENTIAL" || return 1
+  fdai_kv_put_secret entitlement-recipient <"$LICENSING_RECIPIENT_KEY" || return 1
+}
+
 create_profiled_core_aca() {
-  local environment env_data image
+  local environment env_data image body_file secret_refs
   environment="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query id -o tsv)" || return 1
   image="$(application_image core-control-plane)" || return 1
   env_data="$(printf '%s\n' "$@" | jq -Rsc '
@@ -151,26 +157,29 @@ create_profiled_core_aca() {
   elif declare -F az_tags_json_object >/dev/null 2>&1; then
     tags_json="$(az_tags_json_object)"
   fi
-  # ARM receives secret values on standard input, not in CLI arguments, files, or logs.
+  store_licensing_in_key_vault || return 1
+  secret_refs="$(fdai_kv_ref_json "$UAMI_CORE_ID" fdai-database-url operator-control-token installation-credential entitlement-recipient)" || return 1
+  # The request holds Key Vault references only, never a secret value.
+  body_file="$(mktemp /tmp/.fdai-core-profile-XXXXXX.json)" || return 1
+  TEMP_FILES+=("$body_file")
   jq -cn --arg location "$REGION" --arg identity "$UAMI_CORE_ID" --arg environment "$environment" \
     --arg image "$image" --arg registry "$ACR_LOGIN" --arg coreName "${CA_CORE_NAME:-ca-fdai-core}" --argjson vars "$env_data" \
     --argjson tags "$tags_json" --argjson extraUami "$(core_extra_uami_json)" \
-    --rawfile database /dev/fd/3 --rawfile control /dev/fd/4 \
-    --rawfile credential "$LICENSING_CREDENTIAL" --rawfile recipient "$LICENSING_RECIPIENT_KEY" '
+    --argjson secrets "$secret_refs" '
       ({location: $location, identity: {type:"UserAssigned",userAssignedIdentities:({($identity):{}} + $extraUami)},
        properties: {environmentId:$environment, configuration:{
          activeRevisionsMode:"Single", ingress:{external:false,targetPort:8014,allowInsecure:false},
          registries:[{server:$registry,identity:$identity}],
-         secrets:[{name:"fdai-database-url",value:$database},{name:"operator-control-token",value:$control},
-                  {name:"installation-credential",value:$credential},{name:"entitlement-recipient",value:$recipient}]},
+         secrets:$secrets},
          template:{scale:{minReplicas:1,maxReplicas:2},containers:[{name:$coreName,
            image:$image,resources:{cpu:0.5,memory:"1Gi"},
            env:($vars + [{name:"FDAI_RUNTIME_INSTALLATION_CREDENTIAL",secretRef:"installation-credential"},
                          {name:"FDAI_RUNTIME_ENTITLEMENT_RECIPIENT_KEY",secretRef:"entitlement-recipient"}])}]}}}
        + (if ($tags | length) > 0 then {tags: $tags} else {} end))
-    ' 3< <(printf '%s' "$FDAI_DB_DSN") 4< <(printf '%s' "$OPERATOR_CONTROL_TOKEN") |
-    az rest --method put --uri "https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${CA_CORE_NAME:-ca-fdai-core}?api-version=2025-01-01" \
-      --body @/dev/stdin --headers Content-Type=application/json --output none 2>/dev/null || {
+    ' >"$body_file" || return 1
+  put_aca_resource_with_acr_retry \
+    "${ARM_ENDPOINT:-https://management.azure.com}/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${CA_CORE_NAME:-ca-fdai-core}?api-version=2025-01-01" \
+    "$body_file" "${CA_CORE_NAME:-ca-fdai-core}" || {
     echo "ERROR: could not configure the private Core installation profile on Container Apps." >&2
     return 1
   }
@@ -187,12 +196,67 @@ create_profiled_core_aca() {
   return 1
 }
 
+# Uses Key Vault when it is loaded (FDAI_KV_NAME). An edition upgrade of an installation that has no vault
+# keeps the Kubernetes Secret.
 mount_aks_licensing() {
   [[ -n "$LICENSING_CREDENTIAL" ]] || return 0
+  if [[ -n "${FDAI_KV_NAME:-}" ]]; then
+    local -a values
+    store_licensing_in_key_vault || return 1
+    fdai_kv_aks_apply_class "$K8S_NAMESPACE" fdai-kv-core-licensing "$UAMI_CORE_CLIENT_ID" "$TENANT_ID" \
+      installation-credential=FDAI_RUNTIME_INSTALLATION_CREDENTIAL entitlement-recipient=FDAI_RUNTIME_ENTITLEMENT_RECIPIENT_KEY || return 1
+    aks_licensing_values
+    fdai_kv_aks_drop_stale_secret "$K8S_NAMESPACE" fdai-kv-core-licensing "${values[@]}"
+    return
+  fi
   kubectl -n "$K8S_NAMESPACE" create secret generic fdai-native-licensing \
     --from-file="FDAI_RUNTIME_INSTALLATION_CREDENTIAL=${LICENSING_CREDENTIAL}" \
     --from-file="FDAI_RUNTIME_ENTITLEMENT_RECIPIENT_KEY=${LICENSING_RECIPIENT_KEY}" \
     --dry-run=client -o yaml | kubectl -n "$K8S_NAMESPACE" apply --server-side --field-manager fdai-licensing -f - >/dev/null
+}
+
+# Fills the caller's `values` array with the environment keys and their current values.
+aks_licensing_values() {
+  values=(
+    FDAI_RUNTIME_INSTALLATION_CREDENTIAL "$(<"$LICENSING_CREDENTIAL")"
+    FDAI_RUNTIME_ENTITLEMENT_RECIPIENT_KEY "$(<"$LICENSING_RECIPIENT_KEY")"
+  )
+}
+
+converge_aks_licensing() {
+  [[ -n "$LICENSING_CREDENTIAL" && -n "${FDAI_KV_NAME:-}" ]] || return 0
+  local -a values
+  aks_licensing_values
+  fdai_kv_aks_converge "$K8S_NAMESPACE" deployment/fdai-core-control-plane fdai-kv-core-licensing "${values[@]}" || return 1
+  fdai_kv_aks_retire_secret "$K8S_NAMESPACE" fdai-native-licensing "${values[@]}"
+}
+
+# Loads the vault that the installed Core already reads (FDAI_KV_*), and lets the Core identity read the
+# two licensing secrets. rc 3: this installation keeps its secrets outside Key Vault.
+#   ACA: <Core app JSON>   AKS: <SecretProviderClass list JSON>
+prepare_upgrade_key_vault() {
+  local refs="$1" identity principal rc=0
+  fdai_kv_load_from_refs "$refs" || rc=$?
+  [[ "$rc" -eq 0 ]] || return "$rc"
+  if [[ "$RUNTIME" == "aca" ]]; then
+    identity="$(jq -r '[.properties.configuration.secrets[]? | select(.keyVaultUrl) | .identity][0] // empty' <<<"$refs")"
+    UAMI_CORE_ID="$identity"
+    principal="$(az identity show --ids "$identity" --query principalId -o tsv)" || return 1
+  else
+    UAMI_CORE_CLIENT_ID="$(jq -r '[.items[]? | select(.metadata.name == "fdai-kv-core") | .spec.parameters.clientID][0] // empty' <<<"$refs")"
+    TENANT_ID="$(jq -r '[.items[]? | select(.metadata.name == "fdai-kv-core") | .spec.parameters.tenantId][0] // empty' <<<"$refs")"
+    principal="$(az identity list -g "$RG" -o json | jq -r --arg c "$UAMI_CORE_CLIENT_ID" '[.[] | select(.clientId == $c) | .principalId][0] // empty')" || return 1
+  fi
+  if [[ -z "$principal" ]]; then
+    echo "ERROR: could not find the managed identity that Core uses to read Key Vault '${FDAI_KV_NAME}'." >&2
+    return 1
+  fi
+  fdai_kv_ensure_grants "${principal}|installation-credential" "${principal}|entitlement-recipient" || rc=$?
+  if [[ "$rc" -ne 0 ]]; then
+    echo "ERROR: Core cannot read its licensing secrets in Key Vault '${FDAI_KV_NAME}' yet. An administrator can run:" >&2
+    fdai_kv_print_grant_commands "${principal}|installation-credential" "${principal}|entitlement-recipient" >&2
+    return 1
+  fi
 }
 
 # In-place idempotent upgrade helper: updates ONLY console-v1 FDAI_STENCIL_* env vars
@@ -233,24 +297,39 @@ apply_in_place_edition_upgrade() {
   if [[ "$RUNTIME" == "aca" ]]; then
     if [[ "${ATTACH_UPGRADE_PROFILE:-0}" -eq 1 && -n "$LICENSING_CREDENTIAL" ]]; then
       # Merge existing secret values via POST listSecrets in memory pipe (GET omits non-KV values).
-      local core_url="https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${ca_core}?api-version=2025-01-01"
+      local core_id="/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${ca_core}"
+      local core_url="https://management.azure.com${core_id}?api-version=2025-01-01"
+      local kv_rc=0 core_json
       local core_list_secrets_url="https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${ca_core}/listSecrets?api-version=2025-01-01"
       local existing_secrets
       if ! existing_secrets="$(az rest --method post --uri "$core_list_secrets_url" --query 'value' -o json 2>/dev/null)" || ! jq -e 'type == "array"' <<<"$existing_secrets" >/dev/null 2>&1; then
         echo "ERROR: could not read existing Core Container App secrets via listSecrets (refusing to overwrite secrets with an empty array)." >&2
         return 1
       fi
-      jq -cn --argjson existing "$existing_secrets" \
-        --rawfile credential "$LICENSING_CREDENTIAL" --rawfile recipient "$LICENSING_RECIPIENT_KEY" '
-        {properties: {configuration: {secrets: (
-          [$existing[] | select(.name != "installation-credential" and .name != "entitlement-recipient")]
-          + [{name:"installation-credential", value:$credential},
-             {name:"entitlement-recipient", value:$recipient}]
-        )}}}' |
-        az rest --method patch --uri "$core_url" --body @/dev/stdin --headers Content-Type=application/json --output none 2>/dev/null || {
-          echo "ERROR: could not attach licensing profile secrets to Core Container App." >&2
+      core_json="$(jq -c '{properties:{configuration:{secrets:.}}}' <<<"$existing_secrets")"
+      prepare_upgrade_key_vault "$core_json" || kv_rc=$?
+      if [[ "$kv_rc" -eq 0 ]]; then
+        store_licensing_in_key_vault || return 1
+        if ! fdai_aca_patch_secrets "$core_id" "$(fdai_kv_strip_ref_values <<<"$existing_secrets" \
+          | jq -c --argjson add "$(fdai_kv_ref_json "$UAMI_CORE_ID" installation-credential entitlement-recipient)" \
+            '[.[] | select(.name != "installation-credential" and .name != "entitlement-recipient")] + $add')"; then
           return 1
-        }
+        fi
+      elif [[ "$kv_rc" -ne 3 ]]; then
+        return 1
+      else
+        jq -cn --argjson existing "$existing_secrets" \
+          --rawfile credential "$LICENSING_CREDENTIAL" --rawfile recipient "$LICENSING_RECIPIENT_KEY" '
+          {properties: {configuration: {secrets: (
+            [$existing[] | select(.name != "installation-credential" and .name != "entitlement-recipient")]
+            + [{name:"installation-credential", value:$credential},
+               {name:"entitlement-recipient", value:$recipient}]
+          )}}}' |
+          az rest --method patch --uri "$core_url" --body @/dev/stdin --headers Content-Type=application/json --output none 2>/dev/null || {
+            echo "ERROR: could not attach licensing profile secrets to Core Container App." >&2
+            return 1
+          }
+      fi
       az containerapp update -g "$RG" -n "$ca_core" \
         --set-env-vars "${CORE_LICENSING_ENV[@]}" \
           "FDAI_RUNTIME_INSTALLATION_CREDENTIAL=secretref:installation-credential" \
@@ -308,10 +387,22 @@ apply_in_place_edition_upgrade() {
   else
     az aks get-credentials -g "$RG" -n "${AKS_CLUSTER:-aks-fdai}" --overwrite-existing >/dev/null
     if [[ "${ATTACH_UPGRADE_PROFILE:-0}" -eq 1 && -n "$LICENSING_CREDENTIAL" ]]; then
-      mount_aks_licensing
-      kubectl -n "$K8S_NAMESPACE" set env deployment/fdai-core-control-plane \
-        --from=secret/fdai-native-licensing "${CORE_LICENSING_ENV[@]}" >/dev/null
-      kubectl -n "$K8S_NAMESPACE" rollout status deployment/fdai-core-control-plane --timeout=240s
+      local aks_kv_rc=0 classes
+      classes="$(fdai_kv_aks_classes "$K8S_NAMESPACE")" || return 1
+      prepare_upgrade_key_vault "$classes" || aks_kv_rc=$?
+      [[ "$aks_kv_rc" -eq 0 || "$aks_kv_rc" -eq 3 ]] || return 1
+      mount_aks_licensing || return 1
+      if [[ "$aks_kv_rc" -eq 0 ]]; then
+        kubectl -n "$K8S_NAMESPACE" get deployment fdai-core-control-plane -o json \
+          | fdai_kv_aks_attach fdai-kv-core-licensing FDAI_RUNTIME_INSTALLATION_CREDENTIAL FDAI_RUNTIME_ENTITLEMENT_RECIPIENT_KEY \
+          | kubectl set env --local -f - "${CORE_LICENSING_ENV[@]}" -o json \
+          | kubectl -n "$K8S_NAMESPACE" replace -f - >/dev/null || return 1
+        converge_aks_licensing || return 1
+      else
+        kubectl -n "$K8S_NAMESPACE" set env deployment/fdai-core-control-plane \
+          --from=secret/fdai-native-licensing "${CORE_LICENSING_ENV[@]}" >/dev/null
+        kubectl -n "$K8S_NAMESPACE" rollout status deployment/fdai-core-control-plane --timeout=240s
+      fi
     fi
     local -a k8s_remove_panel_args=()
     if [[ -z "${STENCIL_PROFILE:-}" ]]; then

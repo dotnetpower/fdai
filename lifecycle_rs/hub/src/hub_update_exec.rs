@@ -15,6 +15,10 @@ pub const EMBEDDED_AZ_COMMON_LIB: &str =
 pub const EMBEDDED_OBSERVER_ACCESS_LIB: &str =
     include_str!("../../../scripts/deployment/azure/lib/observer-access.sh");
 
+/// Stores application secrets in Key Vault; sourced as `lib/key-vault.sh`.
+pub const EMBEDDED_KEY_VAULT_LIB: &str =
+    include_str!("../../../scripts/deployment/azure/lib/key-vault.sh");
+
 fn validate_script_file(path: &Path) -> Result<PathBuf, &'static str> {
     let meta = fs::symlink_metadata(path).map_err(|_| "update_script_not_found")?;
     if meta.file_type().is_symlink() || !meta.is_file() {
@@ -76,6 +80,7 @@ fn materialize_update_script_bytes(content: &[u8]) -> Result<ResolvedUpdateScrip
         for (name, body) in [
             ("az-common.sh", EMBEDDED_AZ_COMMON_LIB),
             ("observer-access.sh", EMBEDDED_OBSERVER_ACCESS_LIB),
+            ("key-vault.sh", EMBEDDED_KEY_VAULT_LIB),
         ] {
             let mut lib_opts = fs::OpenOptions::new();
             lib_opts.write(true).create_new(true);
@@ -266,6 +271,8 @@ mod tests {
         let access = resolved.path().parent().expect("dir").join("lib/observer-access.sh");
         assert_eq!(fs::read_to_string(&access).ok().as_deref(), Some(EMBEDDED_OBSERVER_ACCESS_LIB));
         assert!(EMBEDDED_UPDATE_SCRIPT.contains("/observer-access.sh"));
+        let vault = resolved.path().parent().expect("dir").join("lib/key-vault.sh");
+        assert_eq!(fs::read_to_string(&vault).ok().as_deref(), Some(EMBEDDED_KEY_VAULT_LIB));
         let status = std::process::Command::new("bash")
             .arg("-n")
             .arg(resolved.path())

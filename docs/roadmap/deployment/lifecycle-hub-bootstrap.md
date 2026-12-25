@@ -58,7 +58,7 @@ In `/setup`, operators can also select the
 
 ## Private network profiles
 
-`public` is the default. The two private profiles place ACR Premium, PostgreSQL and Storage behind
+`public` is the default. The two private profiles place ACR Premium, PostgreSQL, Storage and Key Vault behind
 Private Endpoints, disable `publicNetworkAccess`, run DB migrations inside the VNet, and give the
 Console and the always-on Hub internal ingress only. They differ only in the AKS control plane:
 
@@ -116,6 +116,25 @@ prove the NAT path. The firewall whitelist in the review lists every address tha
 
 Example: a spoke deployment with `udr` fails on `mcr.microsoft.com`. The operator adds the firewall
 rule from the whitelist, tests again, gets `pass` for every channel, and starts the Dry Run.
+
+## Application secrets and read scope
+
+- **Key Vault:** every Console installation creates one vault. Each workload identity gets
+  `Key Vault Secrets User` on the individual secrets that it uses. Container Apps use Key Vault
+  references, and AKS uses the Secrets Store CSI driver with Workload Identity. The installer writes
+  values through Azure Resource Manager, so it needs no network path to a private vault.
+- **Purge protection:** off by default, with 7 days of soft delete, so that the same names can be
+  installed again. The installer recovers a deleted vault of the same resource group and region. It
+  never purges one.
+- **Read scope:** Step 2 selects where Core gets read roles: a management group (default: root), the
+  installation subscription, or named resource groups. The choice is part of the plan digest and
+  cannot change on a resume. A missing permission does not block the installation.
+
+The read scope is the upper limit of what FDAI can read. The Console **Monitoring Scope** selects what it
+monitors inside that limit and never changes an Azure role. Neither one grants a write role.
+
+Example: an operator selects one management group. Core gets read roles there, and the operator then
+selects two of its subscriptions in the Console.
 
 ## Complete installation
 

@@ -387,6 +387,7 @@ pub fn required_resource_providers_for_matrix(
         "Microsoft.ContainerRegistry",
         "Microsoft.ManagedIdentity",
         "Microsoft.OperationalInsights",
+        "Microsoft.KeyVault",
         "Microsoft.Authorization",
     ];
     let push_unique = |list: &mut Vec<&'static str>, ns: &'static str| {

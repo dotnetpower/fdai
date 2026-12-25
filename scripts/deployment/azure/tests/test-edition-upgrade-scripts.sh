@@ -67,6 +67,10 @@ chmod 600 "$CRED_FILE" "$KEY_FILE"
   export PATH="$MOCK_BIN:$PATH"
   export MOCK_LOG="$MOCK_LOG"
   # shellcheck source=/dev/null
+  source "$SCRIPTS_DIR/lib/az-common.sh"
+  # shellcheck source=/dev/null
+  source "$SCRIPTS_DIR/lib/key-vault.sh"
+  # shellcheck source=/dev/null
   source "$SCRIPTS_DIR/console-installation-licensing.sh"
   prepare_installation_licensing() {
     LICENSING_CREDENTIAL="$CRED_FILE"
@@ -93,6 +97,10 @@ echo "[test] 4. apply_in_place_edition_upgrade preserves FDAI_STENCIL_ENABLED_PA
 (
   export PATH="$MOCK_BIN:$PATH"
   export MOCK_LOG="$MOCK_LOG"
+  # shellcheck source=/dev/null
+  source "$SCRIPTS_DIR/lib/az-common.sh"
+  # shellcheck source=/dev/null
+  source "$SCRIPTS_DIR/lib/key-vault.sh"
   # shellcheck source=/dev/null
   source "$SCRIPTS_DIR/console-installation-licensing.sh"
   EDITION="custom"
@@ -127,6 +135,10 @@ chmod +x "$MOCK_BIN/kubectl"
 (
   export PATH="$MOCK_BIN:$PATH"
   export KUBECTL_YAML="$KUBECTL_YAML"
+  # shellcheck source=/dev/null
+  source "$SCRIPTS_DIR/lib/az-common.sh"
+  # shellcheck source=/dev/null
+  source "$SCRIPTS_DIR/lib/key-vault.sh"
   # shellcheck source=/dev/null
   source "$SCRIPTS_DIR/console-installation-licensing.sh"
   WITH_LIFECYCLE_AGENT=1

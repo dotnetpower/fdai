@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+# Mocked runs of expand-enterprise-topology.sh. New workloads must read the secrets the way the installed
+# Core does: Key Vault with their own identity, or copies when the installation has no vault.
+set -euo pipefail
+
+SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+T="$(mktemp -d "${TMPDIR:-/tmp}/.fdai-topology-test-XXXXXX")"
+trap 'rm -rf "$T"' EXIT
+mkdir -p "$T/bin"
+export MOCK_DIR="$T/state" MOCK_LOG="$T/calls.log"
+export PATH="$T/bin:$PATH" FDAI_KV_RETRY_DELAY=0 FDAI_KV_REF_RETRY_DELAY=0 FDAI_AZ_RETRY_BASE_DELAY=0 FDAI_ACA_POLL_DELAY=0
+fail() { echo "FAIL: $*" >&2; tail -n 20 "$T/out" >&2 || true; exit 1; }
+
+cat > "$T/bin/az" <<'MOCK'
+#!/usr/bin/env bash
+set -uo pipefail
+printf '%s\n' "$*" >> "$MOCK_LOG"
+arg() { local k="$1"; shift; while [[ $# -gt 1 ]]; do [[ "$1" == "$k" ]] && { printf '%s' "$2"; return; }; shift; done; }
+SUB=11111111-2222-3333-4444-555555555555
+if [[ "${MOCK_KV:-0}" == 1 ]]; then
+  secrets='[{"name":"fdai-database-url","keyVaultUrl":"https://kv-top.vault.azure.net/secrets/fdai-database-url","identity":"/ids/core"},{"name":"operator-control-token","keyVaultUrl":"https://kv-top.vault.azure.net/secrets/operator-control-token","identity":"/ids/core"}]'
+else secrets='[{"name":"fdai-database-url"},{"name":"operator-control-token"}]'; fi
+case "$*" in
+  "account show"*) echo "$SUB" ;;
+  "cloud show"*) echo '{}' ;;
+  "group show"*) echo koreacentral ;;
+  "acr list"*loginServer*) echo acrtop.azurecr.io ;;
+  "acr list"*) echo '[{"id":"/acr","name":"acrtop","loginServer":"acrtop.azurecr.io","publicNetworkAccess":"Enabled"}]' ;;
+  "containerapp env show"*defaultDomain*) echo env.example.invalid ;;
+  "containerapp env show"*) echo /env/id ;;
+  "containerapp env list"*) echo cae-top ;;
+  "containerapp job list"*) echo '[]' ;;
+  "containerapp revision list"*) echo rev-1 ;;
+  "containerapp list"*) jq -cn --argjson s "$secrets" '[{name:"ca-core", properties:{configuration:{secrets:$s}, template:{containers:[{image:"acr/fdai-core-control-plane:1"}]}}},{name:"ca-ops", properties:{template:{containers:[{image:"acr/fdai-operator-service:1"}]}}}]' ;;
+  "containerapp update"*|"identity create"*|"role assignment create"*|"aks get-credentials"*|"identity federated-credential create"*) : ;;
+  "identity show"*) n="$(arg -n "$@")"; case "$(arg --query "$@")" in id) echo "/ids/$n" ;; principalId) echo "principal-$n" ;; *) echo "client-$n" ;; esac ;;
+  "aks show"*) echo https://issuer.example.invalid/ ;;
+  "keyvault show"*) echo '{"name":"kv-top","id":"/subscriptions/s/resourceGroups/rg-top/providers/Microsoft.KeyVault/vaults/kv-top","properties":{"vaultUri":"https://kv-top.vault.azure.net/","enableRbacAuthorization":true}}' ;;
+  "rest "*"/listSecrets"*) jq -c 'map(. + {value:(if .name == "fdai-database-url" then "postgresql://u:pw-top@db:5432/fdai" else "token-top" end)})' <<<"$secrets" ;;
+  "rest "*"/roleAssignments?"*) echo '[]' ;;
+  "rest "*"/roleAssignments/"*)
+    [[ "${MOCK_DENY:-0}" == 1 ]] && { echo '(AuthorizationFailed) no' >&2; exit 1; }
+    jq -r --arg u "$(arg --uri "$@")" '"\(.properties.principalId) \($u | capture("/secrets/(?<n>[^/]+)/").n)"' <<<"$(arg --body "$@")" >> "$MOCK_DIR/grants" ;;
+  "rest "*"Microsoft.App/"*)
+    uri="$(arg --uri "$@")"; n="${uri##*/}"; body="$(arg --body "$@")"
+    if [[ "$body" == "@/dev/stdin" ]]; then cat > "$MOCK_DIR/put-${n%%\?*}.json"; else cp "${body#@}" "$MOCK_DIR/put-${n%%\?*}.json"; fi ;;
+  *) echo "unexpected az $*" >&2; exit 1 ;;
+esac
+MOCK
+
+cat > "$T/bin/kubectl" <<'MOCK'
+#!/usr/bin/env bash
+set -uo pipefail
+printf 'kubectl %s\n' "$*" >> "$MOCK_LOG"
+case "$*" in
+  *"get secretproviderclass"*)
+    if [[ "${MOCK_KV:-0}" == 1 ]]; then echo '{"items":[{"metadata":{"name":"fdai-kv-core"},"spec":{"parameters":{"keyvaultName":"kv-top","tenantId":"tenant-top"}}}]}'
+    else echo "error: the server doesn't have a resource type \"secretproviderclass\"" >&2; exit 1; fi ;;
+  *"get secret fdai-kv-"*) jq -cn '{data:{FDAI_DATABASE_URL:("dsn-top"|@base64), FDAI_STATE_STORE_DSN:("dsn-top"|@base64), FDAI_OPERATOR_CONTROL_TOKEN:("token-top"|@base64)}}' ;;
+  *"create --dry-run=client -f - -o json")
+    # Enough of the manifest for the script: kind, name, and a container that still has envFrom.
+    # Like kubectl, a client dry run writes the namespace into every object.
+    ns=default; [[ "$1" == "-n" ]] && ns="$2"
+    awk '/^kind:/{k=$2} /^  name:/ && !n {n=$2} /^---/{print k, n; k=n=""} END{print k, n}' | while read -r k n; do
+      jq -cn --arg k "$k" --arg n "$n" --arg ns "$ns" '{spec:{containers:[{name:"app", env:[], envFrom:[{secretRef:{name:"fdai-db-secret"}}], volumeMounts:[{name:"tmp"}]}], volumes:[{name:"tmp"}]}} as $pod
+        | {kind:$k, metadata:{name:$n, namespace:$ns}, spec:(if $k == "Deployment" then {template:$pod} elif $k == "CronJob" then {jobTemplate:{spec:{template:$pod}}} else {} end)}'
+    done ;;
+  *"apply -f -"*)
+    body="$(cat)"
+    grep -q '"namespace":"default"' <<<"$body" && { echo 'the namespace from the provided object "default" does not match' >&2; exit 1; }
+    printf -- '---\n%s\n' "$body" >> "$MOCK_DIR/applied" ;;
+  *"rollout status"*|*"set env"*|*"delete secret"*) : ;;
+  *) echo "unexpected kubectl $*" >&2; exit 1 ;;
+esac
+MOCK
+chmod +x "$T/bin/az" "$T/bin/kubectl"
+
+RC=0
+run() {
+  rm -rf "$MOCK_DIR"; mkdir -p "$MOCK_DIR"; : > "$MOCK_LOG"; RC=0
+  bash "$SCRIPTS_DIR/expand-enterprise-topology.sh" --resource-group rg-top --edition full-enterprise \
+    --clamav-image acrtop.azurecr.io/fdai-clamav:stable "$@" > "$T/out" 2>&1 || RC=$?
+  ! grep -qE 'pw-top|token-top' "$MOCK_LOG" "$T/out" || fail "a secret value reached an argument or the output"
+}
+
+echo "[test] 1. ACA with Key Vault: every new app and job reads the vault with its own identity"
+MOCK_KV=1 run --runtime aca
+[[ "$RC" -eq 0 ]] || fail "exit $RC"
+for pair in ca-fdai-executor:executor caj-fdai-canary:executor ca-fdai-ingestion:ingestion ca-fdai-doc-worker:ingestion caj-fdai-cost-collector:ingestion; do
+  jq -e --arg id "/ids/uami-fdai-${pair#*:}" '.identity.userAssignedIdentities[$id] != null and (.properties.configuration.secrets
+    | length == 2 and all(.[]; .identity == $id and (.keyVaultUrl | startswith("https://kv-top.")) and (has("value") | not)))' \
+    "$MOCK_DIR/put-${pair%%:*}.json" >/dev/null || fail "${pair%%:*} does not read the vault with its own identity"
+done
+[[ "$(sort -u "$MOCK_DIR/grants" | wc -l)" -eq 4 ]] || fail "each identity gets two secrets"
+
+echo "[test] 2. ACA without Key Vault: values are copied as before, and nobody gets a vault role"
+run --runtime aca
+[[ "$RC" -eq 0 && ! -f "$MOCK_DIR/grants" ]] || fail "exit $RC"
+jq -e '.properties.configuration.secrets | length == 2 and all(.[]; (.value | length > 0) and (has("keyVaultUrl") | not))' "$MOCK_DIR/put-ca-fdai-executor.json" >/dev/null || fail "copied secrets"
+
+echo "[test] 3. An account that may not grant roles stops before any workload and gets the commands"
+MOCK_KV=1 MOCK_DENY=1 run --runtime aca
+[[ "$RC" -eq 1 && -z "$(ls "$MOCK_DIR")" ]] || fail "must stop before the first workload"
+grep -q 'az role assignment create .*principal-uami-fdai-executor.*/secrets/fdai-database-url' "$T/out" || fail "administrator command"
+
+echo "[test] 4. AKS with Key Vault: workloads mount their own class and drop the shared Secrets"
+MOCK_KV=1 run --runtime aks
+[[ "$RC" -eq 0 ]] || fail "exit $RC"
+! grep -q 'fdai-db-secret' "$MOCK_DIR/applied" || fail "a workload still reads fdai-db-secret"
+grep -v '^---' "$MOCK_DIR/applied" | jq -es '
+  [.[] | if .kind == "List" then .items[] else . end] as $all
+  | def classes($k): [$all[] | select(.kind == $k) | {(.metadata.name): ([.. | objects | .secretProviderClass? // empty] | unique)}] | add;
+    ([$all[] | select(.kind == "SecretProviderClass") | "\(.metadata.name)=\(.spec.parameters.clientID)=\(.spec.parameters.tenantId)"] | sort)
+      == ["fdai-kv-executor=client-uami-fdai-executor=tenant-top", "fdai-kv-ingestion=client-uami-fdai-ingestion=tenant-top"]
+    and classes("Deployment") == {"fdai-isolated-executor":["fdai-kv-executor"], "fdai-document-ingestion-api":["fdai-kv-ingestion"], "fdai-document-processing-worker":["fdai-kv-ingestion"]}
+    and classes("CronJob") == {"fdai-canary":["fdai-kv-executor"], "fdai-cost-collector":["fdai-kv-ingestion"]}' >/dev/null || fail "AKS manifests"
+
+echo "[test] 5. AKS without Key Vault: workloads keep the shared Secrets"
+run --runtime aks
+[[ "$RC" -eq 0 && ! -f "$MOCK_DIR/grants" ]] || fail "exit $RC"
+grep -q 'secretRef: { name: fdai-db-secret }' "$MOCK_DIR/applied" && ! grep -q secretProviderClass "$MOCK_DIR/applied" || fail "shared Secrets"
+
+echo "[test] PASS: all mocked enterprise topology checks passed."

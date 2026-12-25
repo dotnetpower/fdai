@@ -5,7 +5,7 @@
 # Preserves audit_log hash chains, ontology state, licensing_trial anchors, and
 # licensing_accepted_carrier receipts. Freezes EVERY workload/job that holds the DB secret
 # (ACA apps + jobs with secret `fdai-database-url`; AKS Deployments + CronJobs that consume
-# `fdai-db-secret`), aborts and restores them on any failure, row-count mismatch, or audit
+# `fdai-db-secret` or an `fdai-kv-*` Secret filled from Key Vault), aborts and restores them on any failure, row-count mismatch, or audit
 # hash-chain break. Never exposes passwords or DSNs in CLI argv (ARM stdin PUT/PATCH and
 # chmod-0600 PGPASSFILE).
 #
@@ -28,6 +28,8 @@ umask 077
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/az-common.sh
 source "${FDAI_AZ_COMMON_LIB:-${SCRIPT_DIR}/lib/az-common.sh}"
+# shellcheck source=lib/key-vault.sh
+source "$(dirname "${FDAI_AZ_COMMON_LIB:-${SCRIPT_DIR}/lib/az-common.sh}")/key-vault.sh"
 
 RUNTIME="aca"
 RG=""
@@ -157,7 +159,7 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
   echo "  network_mode        : ${NETWORK_MODE} (private => publicNetworkAccess=Disabled + Private Endpoint; allow_azure_services=${ALLOW_AZURE_SERVICES})"
   echo "  verified_tables     : ${CRITICAL_TABLES[*]}"
   echo "  audit_chain_check   : audit_log(seq, previous_hash, entry_hash) link continuity + source/target chain digest (missing table/columns fail)"
-  echo "  frozen_workloads    : every ACA app/job with secret 'fdai-database-url' | every AKS Deployment/CronJob consuming 'fdai-db-secret'"
+  echo "  frozen_workloads    : every ACA app/job with secret 'fdai-database-url' | every AKS Deployment/CronJob consuming 'fdai-db-secret' or an 'fdai-kv-*' Secret"
   echo "  rerun_guard         : refuse after cutover (DSN host/target tag/local marker) unless --force; non-empty target requires --force-overwrite-target"
   echo "  secret_hygiene      : ARM stdin PUT/PATCH + listSecrets merge + chmod-0600 PGPASSFILE (zero argv secrets); sslmode=require|verify-full"
   echo "  steps               : 1.Discover DB-secret holders + cutover guard -> 2.Provision/attach Managed PG (+vector, network mode) -> 3.Record PITR point (+pre-restore target dump) -> 4.Freeze all holders (EXIT auto-restore trap) -> 5.pg_dump/pg_restore -> 6.Verify row counts + audit hash-chain -> 7.Cut over secrets (listSecrets merge, revert on partial failure) + marker -> 8.Restore & restart all holders"
@@ -245,6 +247,8 @@ chmod 700 "$WORKDIR"
 DUMP_FILE="$WORKDIR/fdai.dump"
 PW_FILE="$WORKDIR/target.pw"
 DSN_FILE="$WORKDIR/target.dsn"
+ORIG_DSN_FILE="$WORKDIR/original.dsn"
+DB_IN_KEY_VAULT=0
 DST_PGPASS="$WORKDIR/dst.pgpass"
 FROZEN_FILE="$WORKDIR/frozen.tsv"
 PATCHED_FILE="$WORKDIR/patched.tsv"
@@ -320,14 +324,24 @@ revert_partial_cutover() {
   [[ "$CUTOVER_STARTED" -eq 1 && "$CUTOVER_DONE" -eq 0 ]] || return 0
   echo "[migrate-db-to-managed] Reverting partially cut-over secrets to the original DSN..." >&2
   local kind name orig url
+  if [[ "$DB_IN_KEY_VAULT" -eq 1 ]]; then
+    fdai_kv_put_secret fdai-database-url <"$ORIG_DSN_FILE" \
+      || echo "ERROR: failed to restore the original 'fdai-database-url' in Key Vault '${FDAI_KV_NAME}' (it may point at the new server)." >&2
+    [[ "$RUNTIME" == "aks" ]] && delete_synced_k8s_secrets
+  fi
   while IFS=$'\t' read -r kind name orig; do
     [[ -n "$kind" ]] || continue
+    if jq -e 'any(.[]; .name == "fdai-database-url" and (.keyVaultUrl // "") != "")' "$orig" >/dev/null 2>&1; then
+      fdai_aca_patch_secrets "$(aca_resource_id "${kind#aca-}" "$name")" "$(fdai_kv_strip_ref_values <"$orig")" \
+        || echo "ERROR: failed to revert 'fdai-database-url' on ${kind} '${name}' (it may point at the new server)." >&2
+      continue
+    fi
     if [[ "$kind" == "aca-app" ]]; then
       url="${ARM}/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${name}?api-version=2025-01-01"
     else
       url="${ARM}/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/jobs/${name}?api-version=2025-01-01"
     fi
-    jq -c '{properties: {configuration: {secrets: .}}}' "$orig" |
+    fdai_kv_strip_ref_values <"$orig" | jq -c '{properties: {configuration: {secrets: .}}}' |
       az rest --method patch --uri "$url" --body @/dev/stdin --headers Content-Type=application/json --output none \
       || echo "ERROR: failed to revert 'fdai-database-url' on ${kind} '${name}' (it may point at the new server)." >&2
   done < "$PATCHED_FILE"
@@ -368,6 +382,33 @@ DB_JOBS=()
 DB_DEPLOYS=()
 DB_CRONJOBS=()
 CURRENT_DSN_HOSTS=()
+DB_K8S_KV_SECRETS=()
+K8S_NATIVE_IN_USE=0
+
+aca_resource_id() {
+  local type="containerApps"
+  [[ "$1" == "job" ]] && type="jobs"
+  printf '/subscriptions/%s/resourceGroups/%s/providers/Microsoft.App/%s/%s' "$SUB_ID" "$RG" "$type" "$2"
+}
+
+# The Key Vault driver fills a Kubernetes Secret only when it is absent.
+delete_synced_k8s_secrets() {
+  local secret
+  for secret in "${DB_K8S_KV_SECRETS[@]}"; do
+    [[ -n "$secret" ]] || continue
+    kubectl -n "$K8S_NAMESPACE" delete secret "$secret" --ignore-not-found >/dev/null \
+      || echo "ERROR: failed to delete Kubernetes Secret '${secret}'; it may keep the previous database URL." >&2
+  done
+}
+
+# Loads the vault that holds the database URL, before anything is frozen.
+load_db_key_vault() {
+  if ! fdai_kv_load_from_refs "$1"; then
+    echo "ERROR: could not read the Key Vault that holds 'fdai-database-url' in '${RG}' (refusing to continue)." >&2
+    exit 1
+  fi
+  DB_IN_KEY_VAULT=1
+}
 
 aca_list_secrets() {
   # aca_list_secrets <app|job> <name>  -> JSON array (fail-closed)
@@ -411,6 +452,19 @@ if [[ "$RUNTIME" == "aca" ]]; then
     CURRENT_DSN_HOSTS+=("$(dsn_host "$(jq -r '.[] | select(.name == "fdai-database-url") | .value // ""' <<<"$_secrets")")")
   done
   unset _secrets
+  for _f in "$WORKDIR"/orig-app-*.json "$WORKDIR"/orig-job-*.json; do
+    [[ -f "$_f" ]] || continue
+    _ref="$(jq -c '{properties:{configuration:{secrets:[.[] | select(.name == "fdai-database-url" and (.keyVaultUrl // "") != "") | {name,keyVaultUrl,identity}]}}}' "$_f")"
+    [[ "$(jq '.properties.configuration.secrets | length' <<<"$_ref")" -gt 0 ]] || continue
+    if [[ "$DB_IN_KEY_VAULT" -eq 0 ]]; then
+      load_db_key_vault "$_ref"
+      jq -j '.[] | select(.name == "fdai-database-url") | .value // ""' "$_f" >"$ORIG_DSN_FILE"
+      [[ -s "$ORIG_DSN_FILE" ]] || { echo "ERROR: could not read the current 'fdai-database-url' value (needed to undo a failed cutover)." >&2; exit 1; }
+    elif ! fdai_kv_app_uses_refs "$_ref" fdai-database-url; then
+      echo "ERROR: the workloads in '${RG}' read 'fdai-database-url' from different Key Vaults (refusing to continue)." >&2
+      exit 1
+    fi
+  done
 else
   if [[ -z "$AKS_CLUSTER" ]]; then
     AKS_CLUSTER="$(az_read aks list -g "$RG" --query '[0].name' -o tsv)" || { echo "ERROR: could not list AKS clusters in '${RG}'." >&2; exit 1; }
@@ -420,16 +474,28 @@ else
     exit 2
   fi
   az aks get-credentials -g "$RG" -n "$AKS_CLUSTER" --overwrite-existing >/dev/null
-  K8S_SECRET_FILTER='def uses: (.envFrom // [] | any(.secretRef.name? == "fdai-db-secret")) or (.env // [] | any(.valueFrom.secretKeyRef.name? == "fdai-db-secret"));'
+  K8S_SECRET_FILTER='def uses: (.envFrom // [] | any(.secretRef.name? // "" | test("^(fdai-db-secret|fdai-kv-.+)$"))) or (.env // [] | any(.valueFrom.secretKeyRef.name? // "" | test("^(fdai-db-secret|fdai-kv-.+)$")));'
   DEPLOYS_JSON="$(kubectl -n "$K8S_NAMESPACE" get deployments -o json)"
   mapfile -t DB_DEPLOYS < <(jq -r "${K8S_SECRET_FILTER}"' .items[]? | select(((.spec.template.spec.containers // []) + (.spec.template.spec.initContainers // [])) | any(uses)) | "\(.metadata.name)\t\(.spec.replicas // 1)"' <<<"$DEPLOYS_JSON")
   CRON_JSON="$(kubectl -n "$K8S_NAMESPACE" get cronjobs -o json)"
   mapfile -t DB_CRONJOBS < <(jq -r "${K8S_SECRET_FILTER}"' .items[]? | select(((.spec.jobTemplate.spec.template.spec.containers // []) + (.spec.jobTemplate.spec.template.spec.initContainers // [])) | any(uses)) | "\(.metadata.name)\t\(.spec.suspend // false)"' <<<"$CRON_JSON")
   if [[ "${#DB_DEPLOYS[@]}" -eq 0 ]]; then
-    echo "ERROR: no Deployment in namespace '${K8S_NAMESPACE}' consumes secret 'fdai-db-secret'." >&2
+    echo "ERROR: no Deployment in namespace '${K8S_NAMESPACE}' consumes secret 'fdai-db-secret' or an 'fdai-kv-*' Secret." >&2
     exit 2
   fi
-  _k8s_dsn="$(kubectl -n "$K8S_NAMESPACE" get secret fdai-db-secret -o jsonpath='{.data.FDAI_DATABASE_URL}' | base64 -d 2>/dev/null || true)"
+  mapfile -t DB_K8S_KV_SECRETS < <(jq -rs '[.[].items[]? | (.spec.template // .spec.jobTemplate.spec.template) | .spec.containers[]?
+    | .env[]? | select(.name == "FDAI_DATABASE_URL") | .valueFrom.secretKeyRef.name // empty | select(startswith("fdai-kv-"))] | unique | .[]' <<<"${DEPLOYS_JSON}${CRON_JSON}")
+  jq -es '[.. | objects | (.secretRef?.name, .secretKeyRef?.name)] | index("fdai-db-secret") != null' <<<"${DEPLOYS_JSON}${CRON_JSON}" >/dev/null && K8S_NATIVE_IN_USE=1
+  _dsn_rc=0
+  _k8s_dsn="$(fdai_kv_aks_first_value "$K8S_NAMESPACE" FDAI_DATABASE_URL "${DB_K8S_KV_SECRETS[@]}" fdai-db-secret)" || _dsn_rc=$?
+  if [[ "${#DB_K8S_KV_SECRETS[@]}" -gt 0 ]]; then
+    load_db_key_vault "$(kubectl -n "$K8S_NAMESPACE" get secretproviderclass -o json)"
+    if [[ "$_dsn_rc" -ne 0 || -z "$_k8s_dsn" ]]; then
+      echo "ERROR: could not read the current database URL from Kubernetes (needed to undo a failed cutover)." >&2
+      exit 1
+    fi
+    printf '%s' "$_k8s_dsn" >"$ORIG_DSN_FILE"
+  fi
   CURRENT_DSN_HOSTS+=("$(dsn_host "$_k8s_dsn")")
   unset _k8s_dsn
 fi
@@ -777,6 +843,9 @@ delete_temp_pg_firewall
 # ---------------------------------------------------------------------------
 CUTOVER_STARTED=1
 CUTOVER_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+if [[ "$DB_IN_KEY_VAULT" -eq 1 ]]; then
+  fdai_kv_put_secret fdai-database-url <"$DSN_FILE"
+fi
 if [[ "$RUNTIME" == "aca" ]]; then
   for kind_name in "${DB_APPS[@]/#/app:}" "${DB_JOBS[@]/#/job:}"; do
     [[ "$kind_name" == *: ]] && continue
@@ -788,18 +857,27 @@ if [[ "$RUNTIME" == "aca" ]]; then
       url="${ARM}/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/jobs/${name}?api-version=2025-01-01"
     fi
     printf 'aca-%s\t%s\t%s\n' "$kind" "$name" "$orig" >> "$PATCHED_FILE"
+    if jq -e 'any(.[]; .name == "fdai-database-url" and (.keyVaultUrl // "") != "")' "$orig" >/dev/null; then
+      # Writing the same reference again makes Container Apps read the new value now.
+      fdai_aca_patch_secrets "$(aca_resource_id "$kind" "$name")" "$(fdai_kv_strip_ref_values <"$orig")"
+      continue
+    fi
     jq -cn --slurpfile existing "$orig" --rawfile dsn "$DSN_FILE" '
       {properties: {configuration: {secrets: (
-        [$existing[0][] | select(.name != "fdai-database-url")]
+        [$existing[0][] | select(.name != "fdai-database-url")
+          | if (.keyVaultUrl // "") != "" then {name, keyVaultUrl, identity} else . end]
         + [{name:"fdai-database-url", value:$dsn}]
       )}}}' |
       az rest --method patch --uri "$url" --body @/dev/stdin --headers Content-Type=application/json --output none
   done
 else
-  kubectl -n "$K8S_NAMESPACE" create secret generic fdai-db-secret \
-    --from-file="FDAI_DATABASE_URL=${DSN_FILE}" \
-    --from-file="FDAI_STATE_STORE_DSN=${DSN_FILE}" \
-    --dry-run=client -o yaml | kubectl -n "$K8S_NAMESPACE" apply --server-side --force-conflicts --field-manager fdai-db-migrate -f - >/dev/null
+  if [[ "$K8S_NATIVE_IN_USE" -eq 1 ]]; then
+    kubectl -n "$K8S_NAMESPACE" create secret generic fdai-db-secret \
+      --from-file="FDAI_DATABASE_URL=${DSN_FILE}" \
+      --from-file="FDAI_STATE_STORE_DSN=${DSN_FILE}" \
+      --dry-run=client -o yaml | kubectl -n "$K8S_NAMESPACE" apply --server-side --force-conflicts --field-manager fdai-db-migrate -f - >/dev/null
+  fi
+  delete_synced_k8s_secrets
 fi
 CUTOVER_DONE=1
 jq -n --arg rg "$RG" --arg srv "$TARGET_PG_SERVER" --arg host "$PG_HOST" --arg at "$CUTOVER_AT" --arg pitr "$PITR_RESTORE_POINT" \
@@ -827,7 +905,13 @@ else
     _name="${_d%%$'\t'*}"; _reps="${_d#*$'\t'}"
     kubectl -n "$K8S_NAMESPACE" rollout restart "deployment/${_name}" >/dev/null
     if [[ "$_reps" != "0" ]]; then
-      kubectl -n "$K8S_NAMESPACE" rollout status "deployment/${_name}" --timeout=240s
+      _kv_secret="$(jq -r --arg n "$_name" '[.items[] | select(.metadata.name == $n) | .spec.template.spec.containers[].env[]?
+        | select(.name == "FDAI_DATABASE_URL") | .valueFrom.secretKeyRef.name // empty | select(startswith("fdai-kv-"))][0] // empty' <<<"$DEPLOYS_JSON")"
+      if [[ -n "$_kv_secret" ]]; then
+        fdai_kv_aks_converge "$K8S_NAMESPACE" "deployment/${_name}" "$_kv_secret" FDAI_DATABASE_URL "$(<"$DSN_FILE")"
+      else
+        kubectl -n "$K8S_NAMESPACE" rollout status "deployment/${_name}" --timeout=240s
+      fi
     fi
   done
 fi

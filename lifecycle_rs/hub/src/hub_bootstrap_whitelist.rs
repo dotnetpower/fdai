@@ -14,6 +14,7 @@ use serde_json::{json, Value};
 use crate::hub_bootstrap_cloud::{cached_cloud_endpoints, CloudEndpoints};
 use crate::hub_bootstrap_egress::EgressProfile;
 use crate::hub_bootstrap_naming::PlannedResourceName;
+use crate::hub_bootstrap_observe::ObserveProfile;
 
 /// Observed network metadata emitted by `deploy-console-azure.sh` or
 /// `deploy-lifecycle-hub-azure.sh` on completion (strictly non-secret).
@@ -103,6 +104,9 @@ pub struct NetworkWhitelistInput<'a> {
     pub vnet_cidr: Option<&'a str>,
     pub console_allowed_cidrs: Option<&'a str>,
     pub egress: &'a EgressProfile,
+    pub edition: &'a str,
+    /// Upper bound of what FDAI can read. It is not the scope that FDAI observes.
+    pub observe: &'a ObserveProfile,
     pub release_hub_url: &'a str,
     pub hub_app_name: Option<&'a str>,
     pub planned_resources: &'a [PlannedResourceName],
@@ -643,8 +647,8 @@ pub fn build_network_whitelist_manifest_for_cloud(
                     "key": "subnet_pe",
                     "name": subnet_pe,
                     "cidr": subnets.pe_subnet_cidr,
-                    "purpose": "Private Endpoints (Azure Files / ACR / PostgreSQL NIC IPs)",
-                    "purpose_ko": "Private Endpoint 전용 (Files · ACR · PostgreSQL 사설 IP)",
+                    "purpose": "Private Endpoints (Azure Files / ACR / Key Vault / PostgreSQL NIC IPs)",
+                    "purpose_ko": "Private Endpoint 전용 (Files · ACR · Key Vault · PostgreSQL 사설 IP)",
                 }));
             }
         } else {
@@ -660,8 +664,8 @@ pub fn build_network_whitelist_manifest_for_cloud(
                     "key": "subnet_pe",
                     "name": subnet_pe,
                     "cidr": subnets.pe_subnet_cidr,
-                    "purpose": "Private Endpoints (ACR / PostgreSQL NIC IPs)",
-                    "purpose_ko": "Private Endpoint 전용 (ACR · PostgreSQL 사설 IP)",
+                    "purpose": "Private Endpoints (ACR / Key Vault / PostgreSQL NIC IPs)",
+                    "purpose_ko": "Private Endpoint 전용 (ACR · Key Vault · PostgreSQL 사설 IP)",
                 }));
             }
         }
@@ -816,6 +820,87 @@ pub fn build_network_whitelist_manifest_for_cloud(
     resource_endpoints.insert(
         String::from("acr"),
         json!({ "fqdn": acr_fqdn, "ports": "TCP 443", "via_pe": is_private }),
+    );
+
+    // Key Vault holds the application secrets in every network mode.
+    let kv_name = find_planned(input.planned_resources, "key_vault").unwrap_or("kv-fdai");
+    let kv_fqdn = format!("{kv_name}.vault.azure.net");
+    if is_private {
+        let pe_name = find_planned(input.planned_resources, "pe_key_vault").unwrap_or("pep-fdai-kv");
+        let psc_name = find_planned(input.planned_resources, "pe_key_vault_psc").unwrap_or("psc-fdai-kv");
+        let dns_link = find_planned(input.planned_resources, "dns_link_key_vault").unwrap_or("link-fdai-kv");
+        let pe_act = input.actuals.and_then(|a| a.private_endpoints.get("pe_key_vault"));
+        let assigned_ips = pe_act.map(|p| p.ips.clone()).unwrap_or_default();
+        let ip_disp = if !assigned_ips.is_empty() {
+            assigned_ips.join(", ")
+        } else {
+            format!("{} (1 private IP)", subnets.pe_subnet_cidr)
+        };
+        private_endpoints.push(json!({
+            "key": "pe_key_vault",
+            "kind": "private-endpoint",
+            "pe_name": pe_name,
+            "psc_name": psc_name,
+            "target_resource": kv_name,
+            "target_type": "Azure Key Vault (application secrets)",
+            "target_type_ko": "Azure Key Vault (애플리케이션 시크릿)",
+            "group_id": "vault",
+            "subnet_name": subnet_pe,
+            "subnet_cidr": subnets.pe_subnet_cidr,
+            "ip_count": 1,
+            "assigned_ips": assigned_ips,
+            "dns_zone": "privatelink.vaultcore.azure.net",
+            "dns_rg": dns_rg,
+            "dns_link_name": dns_link,
+            "fqdns": [kv_fqdn.clone()],
+            "ports": "TCP 443",
+            "public_access_disabled": true,
+        }));
+        rules.push(rule_row(
+            "pe-key-vault",
+            "internal",
+            "runtime-pe",
+            &app_source_en,
+            &app_source_ko,
+            &format!("{pe_name} -> {kv_name}"),
+            "Application secrets read by managed identity over Private Endpoint",
+            "관리 ID로 애플리케이션 시크릿 조회 (Private Endpoint 경유)",
+            vec![kv_fqdn.clone()],
+            &ip_disp,
+            "VirtualNetwork",
+            "TCP 443",
+            "always-on",
+            if pe_act.is_some() { "observed" } else { "dynamic-at-deploy" },
+            "Public access is disabled. Each identity can read only the secrets assigned to it (Key Vault Secrets User per secret).",
+            "Public 접근은 차단됩니다. 각 관리 ID는 자신에게 할당된 시크릿만 읽습니다(시크릿별 Key Vault Secrets User).",
+        ));
+        resource_endpoints.insert(
+            String::from("pe_key_vault"),
+            json!({ "fqdn": "privatelink.vaultcore.azure.net", "ports": "TCP 443", "via_pe": true }),
+        );
+    } else {
+        rules.push(rule_row(
+            "key-vault-public",
+            "outbound",
+            "runtime-outbound",
+            &app_source_en,
+            &app_source_ko,
+            kv_name,
+            "Application secrets read by managed identity",
+            "관리 ID로 애플리케이션 시크릿 조회",
+            vec![kv_fqdn.clone()],
+            "Azure Key Vault regional IPs",
+            "AzureKeyVault",
+            "TCP 443",
+            "always-on",
+            "deterministic",
+            "Public mode uses the public vault endpoint. Azure RBAC limits each identity to its own secrets.",
+            "Public 모드는 공용 자격 증명 모음 주소를 사용합니다. Azure RBAC로 각 관리 ID가 자신의 시크릿만 읽습니다.",
+        ));
+    }
+    resource_endpoints.insert(
+        String::from("key_vault"),
+        json!({ "fqdn": kv_fqdn, "ports": "TCP 443", "via_pe": is_private }),
     );
 
     if !is_self_pg {
@@ -1273,6 +1358,19 @@ pub fn build_network_whitelist_manifest_for_cloud(
     ));
 
     // 5. Runtime Outbound: Entra ID, ARM, Monitor/Log Analytics, MCR (for ACA)
+    // Managed identity tokens and Key Vault references need more than the sign-in host. The
+    // names below exist only in the public cloud.
+    let mut entra_fqdns = vec![
+        String::from(aad_host),
+        String::from(graph_host),
+        String::from("sts.windows.net"),
+    ];
+    if aad_host == "login.microsoftonline.com" {
+        entra_fqdns.extend(
+            ["login.microsoft.com", "*.login.microsoftonline.com", "*.login.microsoft.com", "*.identity.azure.net"]
+                .map(String::from),
+        );
+    }
     rules.push(rule_row(
         "runtime-entra-oidc",
         "outbound",
@@ -1280,13 +1378,9 @@ pub fn build_network_whitelist_manifest_for_cloud(
         &format!("Operator browser & {app_source_en}"),
         &format!("운영자 브라우저 및 {app_source_ko}"),
         "Microsoft Entra ID",
-        "Easy Auth OIDC login, token issuance, and JWKS validation",
-        "Entra Easy Auth OIDC 로그인, 토큰 발급 및 JWKS 서명 검증",
-        vec![
-            String::from(aad_host),
-            String::from(graph_host),
-            String::from("sts.windows.net"),
-        ],
+        "Easy Auth OIDC login, managed identity tokens, and JWKS validation",
+        "Entra Easy Auth OIDC 로그인, 관리 ID 토큰 발급 및 JWKS 서명 검증",
+        entra_fqdns,
         "Microsoft Entra global IPs",
         "AzureActiveDirectory",
         "TCP 443",
@@ -1585,6 +1679,8 @@ pub fn build_network_whitelist_manifest_for_cloud(
         }));
     }
 
+    let mut read_access = json!({});
+    input.observe.insert_into(&mut read_access);
     json!({
         "schema_version": "fdai.network-whitelist.v1",
         "stage": stage,
@@ -1600,6 +1696,8 @@ pub fn build_network_whitelist_manifest_for_cloud(
         "resource_names": resource_names(input),
         "console_ingress": if is_internal { "internal" } else { "public" },
         "egress": crate::hub_bootstrap_egress::egress_summary(input.egress, input.network_access_mode),
+        "edition": input.edition,
+        "read_access": read_access,
         "subnet_plan": {
             "vnet_enabled": vnet_enabled,
             "vnet_name": if vnet_enabled { Some(vnet_name) } else { None },
@@ -1682,6 +1780,8 @@ mod tests {
             vnet_cidr: cidr,
             console_allowed_cidrs: egress.accepts_allowed_cidrs(net_mode).then_some("203.0.113.0/24"),
             egress,
+            edition: "lite-observe-alert",
+            observe: &ObserveProfile::default(),
             release_hub_url: "https://hub.msfdai.com",
             hub_app_name: Some("ca-fdai-hub-krc"),
             planned_resources: &planned,
@@ -1718,6 +1818,36 @@ mod tests {
     }
 
     #[test]
+    fn key_vault_is_planned_for_every_runtime_and_network_mode() {
+        for (rt, db) in [("container-apps", "postgres-aca"), ("aks", "postgres-aks"), ("aks", "postgres-flex")] {
+            for mode in ["public", "private-backends", "full-private"] {
+                let m = make_manifest("console", rt, db, mode, None, None);
+                assert_eq!(m["resource_names"]["key_vault"], "hictest-fdai-kv-prd");
+                assert_eq!(m["edition"], "lite-observe-alert");
+                assert_eq!(m["read_access"]["observe_scope"], "management-group");
+                let endpoint = m["private_endpoints"].as_array().unwrap().iter().find(|p| p["key"] == "pe_key_vault");
+                let rules = m["rules"].as_array().unwrap();
+                let rule = |id: &str| rules.iter().find(|r| r["id"] == id);
+                if mode == "public" {
+                    assert!(endpoint.is_none() && rule("pe-key-vault").is_none());
+                    assert_eq!(rule("key-vault-public").unwrap()["service_tag"], "AzureKeyVault");
+                } else {
+                    let endpoint = endpoint.unwrap();
+                    assert_eq!(endpoint["pe_name"], "hictest-fdai-pep-kv-prd");
+                    assert_eq!(endpoint["group_id"], "vault");
+                    assert_eq!(endpoint["dns_zone"], "privatelink.vaultcore.azure.net");
+                    assert_eq!(endpoint["fqdns"], json!(["hictest-fdai-kv-prd.vault.azure.net"]));
+                    assert!(rule("pe-key-vault").is_some() && rule("key-vault-public").is_none());
+                }
+                let entra = rule("runtime-entra-oidc").unwrap()["fqdns"].to_string();
+                for host in ["login.microsoft.com", "*.login.microsoft.com", "*.identity.azure.net"] {
+                    assert!(entra.contains(&format!("\"{host}\"")), "missing {host}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn aks_managed_private_backends_includes_overlay_cidr_tunnel_and_acr_pg_pes_without_pe_file() {
         let m = make_manifest("console", "aks", "postgres-flex", "private-backends", Some("10.30.0.0/24"), None);
         let subnets = m["subnet_plan"]["subnets"].as_array().unwrap();
@@ -1741,7 +1871,7 @@ mod tests {
     #[test]
     fn post_deploy_actuals_merge_resolves_observed_ips_and_fqdns() {
         let raw_out = r#"some log
-FDAI_NETWORK_ACTUALS_JSON={"console_fqdn":"hictest-fdai-ca-con.salmon-1234.koreacentral.azurecontainerapps.io","aca_static_ip":"10.20.0.12","vnet_cidr":"10.20.0.0/24","private_endpoints":{"pe_acr":{"ips":["10.20.0.68","10.20.0.69"],"fqdns":["hictestfdaiprdacr.azurecr.io","hictestfdaiprdacr.koreacentral.data.azurecr.io"]}}}
+FDAI_NETWORK_ACTUALS_JSON={"console_fqdn":"hictest-fdai-ca-con.salmon-1234.koreacentral.azurecontainerapps.io","aca_static_ip":"10.20.0.12","vnet_cidr":"10.20.0.0/24","private_endpoints":{"pe_acr":{"ips":["10.20.0.68","10.20.0.69"],"fqdns":["hictestfdaiprdacr.azurecr.io","hictestfdaiprdacr.koreacentral.data.azurecr.io"]},"pe_key_vault":{"ips":["10.20.0.70"],"fqdns":["hictest-fdai-kv-prd.vault.azure.net"]}}}
 READY"#;
         let actuals = extract_network_actuals(raw_out).expect("actuals parsed");
         let m = make_manifest("console", "container-apps", "postgres-aca", "full-private", Some("10.20.0.0/24"), Some(&actuals));
@@ -1753,6 +1883,8 @@ READY"#;
         assert_eq!(inbound["fqdns"][0], "hictest-fdai-ca-con.salmon-1234.koreacentral.azurecontainerapps.io");
         let pe_acr = m["private_endpoints"].as_array().unwrap().iter().find(|p| p["key"] == "pe_acr").unwrap();
         assert_eq!(pe_acr["assigned_ips"], json!(["10.20.0.68", "10.20.0.69"]));
+        let pe_kv = m["private_endpoints"].as_array().unwrap().iter().find(|p| p["key"] == "pe_key_vault").unwrap();
+        assert_eq!(pe_kv["assigned_ips"], json!(["10.20.0.70"]));
     }
 
     #[test]
@@ -1813,6 +1945,8 @@ READY"#;
                     vnet_cidr: None,
                     console_allowed_cidrs: None,
                     egress: &EgressProfile::default(),
+                    edition: "lite-observe-alert",
+                    observe: &ObserveProfile::default(),
                     release_hub_url: "https://hub.msfdai.com",
                     hub_app_name: Some("ca-fdai-hub-cn"),
                     planned_resources: &planned,

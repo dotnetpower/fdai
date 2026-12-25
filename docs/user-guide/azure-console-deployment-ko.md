@@ -2,7 +2,7 @@
 title: Azure에 FDAI 관리 콘솔 배포
 description: Pure-Rust FDAI 관리 콘솔의 5가지 Azure 호스팅 구성을 비교하고, Entra ID 및 Azure PostgreSQL 연동 배포 방법과 구독 환경 제약 대응법을 안내합니다.
 translation_of: azure-console-deployment.md
-translation_source_sha: 5a3e1da5aefc27aab6f6e6e8cc7b5d4fbfc5c2b6
+translation_source_sha: ff387746545e9a0a949dc9341e0f0f2f731b1db1
 translation_revised: 2026-12-25
 ---
 
@@ -121,7 +121,7 @@ FDAI의 간소화 Azure 설치 스크립트는 컴퓨팅과 PostgreSQL을 항상
 - 대상 구독에 로그인된 Azure CLI 세션(`az login`).
 - 아래 세 가지 권한 영역(단일 전체 관리자 계정이 모두 보유하거나, 1회성 CLI 핸드오프로 계정을 분리해 수행 가능):
   - **리소스 프로비저닝 (Azure `Contributor` 또는 `Owner`):** 대상 구독에서 리소스 그룹, Azure Container Registry(ACR), User-Assigned Managed Identity(UAMI), 선택한 런타임(ACA는 `Microsoft.App`, AKS는 `Microsoft.ContainerService` 및 로컬 `kubectl`), 데이터베이스(`managed` 선택 시 `Microsoft.DBforPostgreSQL`) 생성 권한.
-  - **UAMI RBAC 역할 할당 (Azure `Owner` 또는 `User Access Administrator`):** `Microsoft.Authorization/roleAssignments/write`(`az role assignment create`) 권한으로 콘솔 및 Core UAMI에 `AcrPull`과 관측용 읽기 역할을 부여할 권한. 이후에 만드는 구독까지 모두 관측하려면 관리 그룹에서 이 권한이 필요합니다.
+  - **UAMI RBAC 역할 할당 (Azure `Owner` 또는 `User Access Administrator`):** `Microsoft.Authorization/roleAssignments/write`(`az role assignment create`) 권한으로 UAMI에 `AcrPull`, 각자 사용하는 Key Vault 비밀의 읽기 권한, 관측용 읽기 역할을 부여할 권한. 이후에 만드는 구독까지 모두 관측하려면 관리 그룹에서 이 권한이 필요합니다.
   - **Entra ID 앱 등록 (Entra `Cloud Application Administrator`, `Application Administrator` 또는 `Global Administrator`):** Microsoft Entra ID에서 앱 등록을 생성하고 운영자 계정에 `Owner` 앱 역할을 할당할 권한.
 - 선택 사항: `console.example.com` 같은 사용자 지정 도메인을 연결할 경우 해당 Azure DNS 영역.
 
@@ -191,15 +191,51 @@ scripts/deployment/azure/deploy-console-azure.sh \
    기반 AKS `StatefulSet`).
 4. 테넌트에 바인딩된 Entra ID v2 앱 등록(`Owner`, `Approver`, `Contributor`, `Reader` 역할)을
    생성하고, 실행 계정에 `Owner` 역할을 할당하며, 32바이트 이상의 `FDAI_EASY_AUTH_ASSERTION_KEY`
-   시크릿을 생성합니다.
+   시크릿을 생성합니다. 애플리케이션 비밀은 Azure Key Vault에 저장합니다. 자세한 내용은
+   [Key Vault에 저장하는 애플리케이션 비밀](#key-vault에-저장하는-애플리케이션-비밀)을 참고하세요.
 5. [`deploy_rs/Dockerfile.distroless`](../../deploy_rs/Dockerfile.distroless)로 distroless
    이미지를 빌드하고(기존 태그 재사용 시 `--skip-build` 사용) `fdai-core-control-plane`,
    `fdai-operator-service`, `fdai-console-v1`를 ACA(Easy Auth v2 포함) 또는 AKS(Azure Workload
    Identity 연합 자격 증명 포함)에 배포합니다.
 
+### Key Vault에 저장하는 애플리케이션 비밀
+
+설치마다 전용 Azure Key Vault를 만듭니다. 데이터베이스 연결 문자열, 서비스 토큰, Entra ID 클라이언트
+비밀, 자체 호스팅 PostgreSQL 비밀번호, 설치 자격 증명을 여기에 저장하고 앱에는 참조만 둡니다.
+
+- **Container Apps:** 앱마다 자신의 관리 ID로 Key Vault 참조를 통해 비밀을 읽습니다.
+- **AKS:** Secrets Store CSI Driver용 Azure Key Vault 공급자가 Workload Identity로 비밀을
+  마운트합니다. 앱마다 `fdai-kv-<앱>` 이름의 Kubernetes Secret도 하나씩 채웁니다.
+- **최소 권한:** 각 관리 ID에는 볼트 전체가 아니라 필요한 비밀 하나하나에만 `Key Vault Secrets User`
+  역할을 부여합니다. 역할을 부여할 수 없는 계정이면 스크립트가 멈추고 관리자가 실행할 명령을
+  출력합니다. 명령을 실행한 뒤 스크립트를 다시 실행하세요.
+- **사설 모드:** 볼트의 공개 접근을 끄고 앱은 Private Endpoint로 접속합니다. `--private-dns-mode
+  existing`을 사용하면 중앙 DNS 리소스 그룹에 `privatelink.vaultcore.azure.net` 영역도 있어야 합니다.
+
+| 플래그 | 효과 |
+|--------|------|
+| `--key-vault-name <이름>` | 볼트 이름 지정(3-24자, Azure 전체에서 고유) |
+| `--pe-kv-name`, `--pe-kv-psc-name`, `--dns-link-kv-name` | Private Endpoint, 연결, DNS 링크의 이름 지정 |
+| `--key-vault-purge-protection` | 제거 보호 사용. 한 번 켠 볼트에서는 다시 끌 수 없음 |
+
+**같은 이름으로 재설치:** Azure는 삭제된 볼트를 7일 동안 보관합니다. 리소스 그룹, 리전, 볼트 이름이
+같으면 스크립트가 그 볼트를 복구해 그대로 사용합니다. 삭제된 볼트가 다른 리소스 그룹이나 리전에
+있었다면 스크립트가 멈추고 `az keyvault purge` 명령을 출력합니다. 영구 삭제하면 비밀을 되살릴 수 없으므로
+스크립트가 직접 실행하지는 않습니다.
+
+제거 보호를 켜면 7일이 지날 때까지 같은 이름을 쓸 수 없으므로 기본값은 꺼짐입니다. 그래서 FDAI 규칙
+`secret-store.purge-protection.enabled`가 이 볼트를 보고합니다. 다시 만들 계획이 없는 설치이거나 Azure
+Policy에서 요구하면 제거 보호를 켜세요.
+
+**Key Vault 없이 설치한 환경**은 그대로 동작하며 업데이트해도 바뀌지 않습니다. 비밀을 옮기려면 같은
+옵션으로 `deploy-console-azure.sh`를 다시 실행하세요. 앱이 볼트의 값으로 실행된 것을 확인한 뒤에만 기존
+Kubernetes Secret을 삭제합니다.
+
 ### 모든 구독 관측
 
-스크립트는 기본적으로 Core가 설치된 구독뿐 아니라 모든 구독을 읽을 수 있게 구성합니다.
+스크립트는 기본적으로 Core가 설치된 구독뿐 아니라 모든 구독을 읽을 수 있게 구성합니다. 이 설정은
+FDAI가 읽을 수 있는 최대 범위입니다. 실제로 관제할 대상은 설치 후 **설정** > **관제 범위**의
+**Azure 범위** 카드에서 고릅니다.
 
 - **관리 그룹 우선:** Core에 테넌트 루트 관리 그룹의 읽기 전용 역할을 부여하므로, 이후에 만드는
   구독도 다시 배포하지 않고 관측합니다. 범위를 제한하려면 `--observe-management-group <id>`를
@@ -213,7 +249,8 @@ scripts/deployment/azure/deploy-console-azure.sh \
   제한하므로, Core가 변경 감지를 여러 신원에 나누어 처리합니다.
 
 쓰기 역할은 부여하지 않습니다. 설치된 구독만 관측하려면 `--observe-scope subscription`을, 해당
-리소스 그룹만 관측하려면 `--observe-scope rg`를 지정하세요.
+리소스 그룹만 관측하려면 `--observe-scope rg`를 지정하세요. 여기에 `--observe-rgs <이름>,<이름>`을
+추가하면 같은 구독의 다른 리소스 그룹을 관측합니다.
 
 **설정** > **Azure 범위**의 **모든 구독을 자동으로 관제** 옵션은 선택하지 않은 구독까지 포함할지
 정합니다. 직접 저장한 범위는 이 옵션을 켜기 전까지 그대로 유지됩니다.

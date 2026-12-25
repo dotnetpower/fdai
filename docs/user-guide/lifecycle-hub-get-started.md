@@ -32,8 +32,8 @@ Deploying through `/setup` touches three separate permission domains. One accoun
 
 | Permission domain | Required role | Scope | Used for |
 |-------------------|---------------|-------|----------|
-| **1. Resource provisioning** | Azure `Contributor` or `Owner` | Target subscription | Creating resource groups, VNet, ACR, ACA/AKS, PostgreSQL, Storage, and Managed Identities |
-| **2. Managed Identity RBAC delegation** | Azure `Owner` or `User Access Administrator` | Target subscription and ACR | Running `az role assignment create` (`Microsoft.Authorization/roleAssignments/write`) to grant UAMIs `AcrPull`, `Reader`, and optional observability roles |
+| **1. Resource provisioning** | Azure `Contributor` or `Owner` | Target subscription | Creating resource groups, VNet, ACR, ACA/AKS, PostgreSQL, Storage, Key Vault, and Managed Identities |
+| **2. Managed Identity RBAC delegation** | Azure `Owner` or `User Access Administrator` | Target subscription, ACR and Key Vault. Also the management group, to observe every subscription | Running `az role assignment create` (`Microsoft.Authorization/roleAssignments/write`) to grant UAMIs `AcrPull`, `Key Vault Secrets User` on their own secrets, `Reader`, and optional observability roles |
 | **3. Entra ID app registration** | Entra `Cloud Application Administrator`, `Application Administrator`, or `Global Administrator` | Microsoft Entra tenant | Creating the Entra app registration (`az ad app create`), redirect URI, and App Roles |
 
 > **Do not mix Entra ID and Azure RBAC handoffs:** An Entra ID-only administrator (for example `Cloud Application Administrator` or `User Administrator`) does **not** hold Azure subscription `Microsoft.Authorization/roleAssignments/write` permission, and a pure `Contributor` cannot assign RBAC roles either. When `/setup` pauses at an **Azure RBAC handoff (`az role assignment create`)**, run those commands as an Azure subscription **`Owner`** or **`User Access Administrator`** - not with the Entra-only admin account.
@@ -506,6 +506,7 @@ When you manage multiple FDAI installations over time (signed channel upgrades, 
    - Choose what to deploy: **FDAI Management Console** (ACA or AKS) or **Always-on Lifecycle Hub (ACA)**.
    - Select runtime (**ACA** or **AKS**) and same-region database (**Self-hosted PostgreSQL 16** / **Azure Files durable state** or **Managed PostgreSQL Flexible Server**).
    - Select the network isolation mode. A private mode also needs an outbound path; see [Install on a private network without a public IP](#install-on-a-private-network-without-a-public-ip).
+   - Select the **Scope to grant read access**: a management group (default: root), the installation subscription only, or selected resource groups. This is the most that FDAI can read. You choose what it monitors later, in the Console under **Settings** > **Monitoring Scope**. If your account cannot grant a role, the installation continues and shows the commands for an administrator.
    - For Console deployments, pick **CAF Default**, **Org Standard**, or **Custom Template** in the **Organization (Prefix) & Resource Naming** card and verify every planned Azure resource name before creation. For Always-on Lifecycle Hub deployments, optionally expand **Always-on Hub options** to customize the Container App name, container image, or inline Entra ID operator auth.
 3. **Step 3 - Review & apply:** Inspect the locked resource-name manifest and plan digest. Run a **Dry-run verification** first (0 Azure changes) - if Azure Policy conflicts (required tags, allowed tag values, allowed regions, or Public Network Access restrictions) are detected, adjust them inline and re-run dry-run without resetting. Then switch to **Deploy to Azure now** when `FDAI_BOOTSTRAP_EXECUTE=1` is enabled.
 4. **Step 4 - Ready:** Copy or open the verified HTTPS destination (FDAI Console or Always-on Lifecycle Hub). For an Always-on Lifecycle Hub deployed without inline Entra auth, complete **Phase 2: Entra Operator Auth Handoff** directly from this screen.
@@ -817,8 +818,9 @@ az group delete --name "$FDAI_RG"
 
 > **Warning:** `az group delete` permanently deletes **every** resource in the group, including
 > the PostgreSQL database and its data, Key Vault secrets, and ACR images. Confirm the group holds
-> only FDAI resources and that you have the backups you need. Key Vault soft-delete may keep the
-> vault name reserved until it is purged.
+> only FDAI resources and that you have the backups you need. Azure keeps the deleted Key Vault for 7 days. If you
+> install again with the same resource group, region and vault name, setup recovers that vault with
+> its secrets. See [Application secrets in Key Vault](azure-console-deployment.md#application-secrets-in-key-vault).
 
 ## Common options & environment variables
 

@@ -7,7 +7,8 @@
 # - Never silently grants subscription-wide Azure write RBAC. Role assignments require
 #   explicit Owner approval via `--approve-executor-rbac --executor-scope <arm-scope>`.
 # - Idempotently provisions incremental workloads, CronJobs, ClamAV sidecar, DB/control-token
-#   secrets (via ARM stdin / existing K8s Secrets — zero argv secrets), and internal routing.
+#   secrets (Key Vault references with each workload's own identity, or ARM stdin / existing K8s
+#   Secrets of an installation without a vault — zero argv secrets), and internal routing.
 
 set -euo pipefail
 set +x
@@ -16,6 +17,8 @@ umask 077
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/az-common.sh
 source "${FDAI_AZ_COMMON_LIB:-${SCRIPT_DIR}/lib/az-common.sh}"
+# shellcheck source=lib/key-vault.sh
+source "$(dirname "${FDAI_AZ_COMMON_LIB:-${SCRIPT_DIR}/lib/az-common.sh}")/key-vault.sh"
 
 RUNTIME="aca"
 EDITION="full-enterprise"
@@ -290,6 +293,31 @@ if [[ "$EDITION" == "full-enterprise" ]]; then
   fi
 fi
 
+# When Core reads its secrets from Key Vault, the new workloads read the same vault, each with its own
+# identity. Otherwise FDAI_KV_NAME stays empty and they use copies, like the rest of that installation.
+if [[ "$RUNTIME" == "aca" ]]; then
+  _kv_refs="$(jq -c --arg n "$CA_CORE_NAME" '[.[]? | select(.name == $n)][0] // {}' <<<"$APPS_JSON")"
+else
+  az aks get-credentials -g "$RG" -n "${AKS_CLUSTER:-aks-fdai}" --overwrite-existing >/dev/null
+  _kv_refs="$(fdai_kv_aks_classes "$K8S_NAMESPACE")" || exit 1
+fi
+_kv_rc=0
+fdai_kv_load_from_refs "$_kv_refs" || _kv_rc=$?
+if [[ "$_kv_rc" -eq 0 ]]; then
+  _kv_grants=("${UAMI_EXEC_PRINCIPAL}|fdai-database-url" "${UAMI_EXEC_PRINCIPAL}|operator-control-token")
+  if [[ "$EDITION" == "full-enterprise" ]]; then
+    _kv_grants+=("${UAMI_ING_PRINCIPAL}|fdai-database-url" "${UAMI_ING_PRINCIPAL}|operator-control-token")
+  fi
+  if ! fdai_kv_ensure_grants "${_kv_grants[@]}"; then
+    echo "ERROR: the new workload identities cannot read Key Vault '${FDAI_KV_NAME}' yet. An administrator can run:" >&2
+    fdai_kv_print_grant_commands "${_kv_grants[@]}" >&2
+    exit 1
+  fi
+elif [[ "$_kv_rc" -ne 3 ]]; then
+  echo "ERROR: could not read the Key Vault that the installed Core uses (refusing to continue)." >&2
+  exit 1
+fi
+
 # Helper: resolve internal HTTPS ACA URL using environment default domain
 aca_internal_https_url() {
   local app="$1"
@@ -301,6 +329,7 @@ aca_internal_https_url() {
 }
 
 # Helper: read Core shared secrets fail-closed (never silently fall back to empty array)
+# read_core_shared_secrets <identity that reads Key Vault references>
 read_core_shared_secrets() {
   local core_list_url="${ARM}/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${CA_CORE_NAME}/listSecrets?api-version=2025-01-01"
   local raw filtered
@@ -308,7 +337,8 @@ read_core_shared_secrets() {
     echo "ERROR: could not read secrets from '${CA_CORE_NAME}' via listSecrets (refusing to deploy workload without DB/control-token secrets)." >&2
     return 1
   fi
-  filtered="$(jq -c '[.[] | select(.name == "fdai-database-url" or .name == "operator-control-token")]' <<<"$raw")"
+  filtered="$(jq -c --arg id "$1" '[.[] | select(.name == "fdai-database-url" or .name == "operator-control-token")
+    | if (.keyVaultUrl // "") != "" then {name, keyVaultUrl, identity:$id} else . end]' <<<"$raw")"
   if [[ "$(jq 'length' <<<"$filtered")" -lt 2 ]]; then
     echo "ERROR: '${CA_CORE_NAME}' is missing required 'fdai-database-url' or 'operator-control-token' secret." >&2
     return 1
@@ -316,13 +346,24 @@ read_core_shared_secrets() {
   printf '%s' "$filtered"
 }
 
+# Sends an app or job definition from standard input. References are checked by Azure after the request, so
+# that path waits for the result.
+put_aca_definition() {
+  local resource="$1"
+  if [[ -n "$FDAI_KV_NAME" ]]; then
+    fdai_aca_send_with_refs PUT "/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/${resource}"
+  else
+    az rest --method put --uri "${ARM}/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/${resource}?api-version=2025-01-01" \
+      --body @/dev/stdin --headers Content-Type=application/json --output none
+  fi
+}
+
 # Helper: idempotent ACA internal workload upsert with shared DB & control-token secrets via ARM stdin
 upsert_aca_internal_app() {
   local app_name="$1" image="$2" port="$3" uami_id="$4" cpu="$5" mem="$6" env_json="$7" sidecar_json="${8:-[]}"
-  local env_id secrets_json app_url
+  local env_id secrets_json
   env_id="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query id -o tsv)"
-  secrets_json="$(read_core_shared_secrets)" || return 1
-  app_url="${ARM}/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${app_name}?api-version=2025-01-01"
+  secrets_json="$(read_core_shared_secrets "$uami_id")" || return 1
   jq -cn \
     --arg loc "$REGION" --arg uami "$uami_id" --arg envId "$env_id" \
     --arg reg "$ACR_LOGIN" --arg name "$app_name" --arg img "$image" \
@@ -349,16 +390,15 @@ upsert_aca_internal_app() {
           }] + $sidecars)
         }
       }
-    }' | az rest --method put --uri "$app_url" --body @/dev/stdin --headers Content-Type=application/json --output none
+    }' | put_aca_definition "containerApps/${app_name}"
 }
 
 upsert_aca_cron_job() {
   local job_name="$1" image="$2" cron="$3" uami_id="$4" cmd_arg="$5"
-  local env_id secrets_json job_url core_url
+  local env_id secrets_json core_url
   env_id="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query id -o tsv)"
-  secrets_json="$(read_core_shared_secrets)" || return 1
+  secrets_json="$(read_core_shared_secrets "$uami_id")" || return 1
   core_url="$(aca_internal_https_url "$CA_CORE_NAME")"
-  job_url="${ARM}/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/jobs/${job_name}?api-version=2025-01-01"
   jq -cn \
     --arg loc "$REGION" --arg uami "$uami_id" --arg envId "$env_id" \
     --arg reg "$ACR_LOGIN" --arg name "$job_name" --arg img "$image" \
@@ -392,7 +432,7 @@ upsert_aca_cron_job() {
           }]
         }
       }
-    }' | az rest --method put --uri "$job_url" --body @/dev/stdin --headers Content-Type=application/json --output none
+    }' | put_aca_definition "jobs/${job_name}"
 }
 
 # 2. Deploy incremental workloads + CronJobs + internal wiring
@@ -446,14 +486,55 @@ if [[ "$RUNTIME" == "aca" ]]; then
   az containerapp update -g "$RG" -n "$CA_CORE_NAME" --set-env-vars "${WIRE_ENVS[@]}" -o none
   az containerapp update -g "$RG" -n "$CA_OPERATOR_NAME" --set-env-vars "${WIRE_ENVS[@]}" -o none
 else
-  az aks get-credentials -g "$RG" -n "${AKS_CLUSTER:-aks-fdai}" --overwrite-existing >/dev/null
+  _TOPOLOGY_KEYS=(FDAI_DATABASE_URL FDAI_STATE_STORE_DSN FDAI_OPERATOR_CONTROL_TOKEN)
+  _topology_values=()
+  if [[ -n "$FDAI_KV_NAME" ]]; then
+    for _key in "${_TOPOLOGY_KEYS[@]}"; do
+      _val="$(fdai_kv_aks_first_value "$K8S_NAMESPACE" "$_key" fdai-kv-core fdai-kv-operator)" \
+        || { echo "ERROR: could not read the values that Core uses now from Kubernetes (${_key})." >&2; exit 1; }
+      _topology_values+=("$_key" "$_val")
+    done
+    unset _val
+    _kv_tenant="$(jq -r '[.items[]? | select(.metadata.name == "fdai-kv-core") | .spec.parameters.tenantId][0] // empty' <<<"$_kv_refs")"
+  fi
+  # prepare_topology_class <class> <client id>
+  prepare_topology_class() {
+    [[ -n "$FDAI_KV_NAME" ]] || return 0
+    fdai_kv_aks_apply_class "$K8S_NAMESPACE" "$1" "$2" "$_kv_tenant" \
+      fdai-database-url=FDAI_DATABASE_URL,FDAI_STATE_STORE_DSN operator-control-token=FDAI_OPERATOR_CONTROL_TOKEN
+    fdai_kv_aks_drop_stale_secret "$K8S_NAMESPACE" "$1" "${_topology_values[@]}"
+  }
+  # Applies the manifests from standard input. With Key Vault, the workloads mount <class> in place of the
+  # shared Kubernetes Secrets.
+  apply_topology_manifests() {
+    local class="$1" doc docs
+    if [[ -z "$FDAI_KV_NAME" ]]; then
+      kubectl -n "$K8S_NAMESPACE" apply -f -
+      return
+    fi
+    docs="$(kubectl -n "$K8S_NAMESPACE" create --dry-run=client -f - -o json | jq -c 'if .kind == "List" then .items[] else . end')" || return 1
+    while IFS= read -r doc; do
+      if jq -e '.kind == "Deployment" or .kind == "CronJob"' <<<"$doc" >/dev/null; then
+        jq -c 'walk(if type == "object" and has("envFrom") then del(.envFrom) else . end)' <<<"$doc" \
+          | fdai_kv_aks_attach "$class" "${_TOPOLOGY_KEYS[@]}"
+      else
+        printf '%s\n' "$doc"
+      fi
+    done <<<"$docs" | jq -cs '{apiVersion:"v1", kind:"List", items:.}' | kubectl -n "$K8S_NAMESPACE" apply -f -
+  }
+  # wait_topology_workload <deployment> <class>
+  wait_topology_workload() {
+    if [[ -n "$FDAI_KV_NAME" ]]; then
+      fdai_kv_aks_converge "$K8S_NAMESPACE" "deployment/$1" "$2" "${_topology_values[@]}"
+    else
+      kubectl -n "$K8S_NAMESPACE" rollout status "deployment/$1" --timeout=240s
+    fi
+  }
   AKS_OIDC="$(az aks show -g "$RG" -n "${AKS_CLUSTER:-aks-fdai}" --query oidcIssuerProfile.issuerUrl -o tsv)"
-  az identity federated-credential create -g "$RG" --identity-name "$UAMI_EXECUTOR_NAME" \
-    --name "aks-${K8S_NAMESPACE}-executor" --issuer "$AKS_OIDC" \
-    --subject "system:serviceaccount:${K8S_NAMESPACE}:fdai-executor-sa" \
-    --audience "api://AzureADTokenExchange" -o none 2>/dev/null || true
+  fdai_kv_aks_federate "$UAMI_EXECUTOR_NAME" "aks-${K8S_NAMESPACE}-executor" "$AKS_OIDC" "$K8S_NAMESPACE" fdai-executor-sa
 
-  kubectl -n "$K8S_NAMESPACE" apply -f - <<EOF
+  prepare_topology_class fdai-kv-executor "$UAMI_EXEC_CLIENT"
+  apply_topology_manifests fdai-kv-executor <<EOF
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -602,15 +683,13 @@ spec:
             - name: tmp
               emptyDir: {}
 EOF
-  kubectl -n "$K8S_NAMESPACE" rollout status deployment/fdai-isolated-executor --timeout=240s
+  wait_topology_workload fdai-isolated-executor fdai-kv-executor
 
   K8S_WIRE_ENVS=("FDAI_EXECUTOR_URL=http://fdai-isolated-executor.${K8S_NAMESPACE}.svc.cluster.local:8013")
   if [[ "$EDITION" == "full-enterprise" ]]; then
-    az identity federated-credential create -g "$RG" --identity-name "$UAMI_INGESTION_NAME" \
-      --name "aks-${K8S_NAMESPACE}-ingestion" --issuer "$AKS_OIDC" \
-      --subject "system:serviceaccount:${K8S_NAMESPACE}:fdai-ingestion-sa" \
-      --audience "api://AzureADTokenExchange" -o none 2>/dev/null || true
-    kubectl -n "$K8S_NAMESPACE" apply -f - <<EOF
+    fdai_kv_aks_federate "$UAMI_INGESTION_NAME" "aks-${K8S_NAMESPACE}-ingestion" "$AKS_OIDC" "$K8S_NAMESPACE" fdai-ingestion-sa
+    prepare_topology_class fdai-kv-ingestion "$UAMI_ING_CLIENT"
+    apply_topology_manifests fdai-kv-ingestion <<EOF
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -793,8 +872,8 @@ spec:
             - name: tmp
               emptyDir: {}
 EOF
-    kubectl -n "$K8S_NAMESPACE" rollout status deployment/fdai-document-ingestion-api --timeout=240s
-    kubectl -n "$K8S_NAMESPACE" rollout status deployment/fdai-document-processing-worker --timeout=240s
+    wait_topology_workload fdai-document-ingestion-api fdai-kv-ingestion
+    wait_topology_workload fdai-document-processing-worker fdai-kv-ingestion
     K8S_WIRE_ENVS+=("FDAI_DOCUMENT_INGESTION_URL=http://fdai-document-ingestion-api.${K8S_NAMESPACE}.svc.cluster.local:8011")
   fi
   kubectl -n "$K8S_NAMESPACE" set env deployment/fdai-core-control-plane "${K8S_WIRE_ENVS[@]}" >/dev/null

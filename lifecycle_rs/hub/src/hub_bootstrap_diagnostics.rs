@@ -952,6 +952,12 @@ pub(super) async fn handle_setup_api_naming_preview(
             ..EgressProfile::default()
         },
     };
+    let observe = ObserveProfile::from_payload(&payload).ok().flatten().unwrap_or_else(|| guard.observe.clone());
+    let edition = payload
+        .get("edition")
+        .and_then(Value::as_str)
+        .and_then(|raw| validate_bootstrap_edition(raw).ok())
+        .unwrap_or_else(|| guard.edition.clone());
     let console_allowed_cidrs = console_allowed_cidrs.filter(|_| egress.accepts_allowed_cidrs(&network_mode));
     let hub_app_name = payload
         .get("hub_app_name")
@@ -993,6 +999,8 @@ pub(super) async fn handle_setup_api_naming_preview(
             vnet_cidr: explicit_cidr,
             console_allowed_cidrs,
             egress: &egress,
+            edition: &edition,
+            observe: &observe,
             release_hub_url: &effective_release_hub,
             hub_app_name: Some(&hub_app_name),
             planned_resources: &planned,
@@ -1047,6 +1055,8 @@ pub(super) fn build_session_network_whitelist(
             vnet_cidr: s.vnet_cidr.as_deref(),
             console_allowed_cidrs: s.console_allowed_cidrs.as_deref(),
             egress: &s.egress,
+            edition: &s.edition,
+            observe: &s.observe,
             release_hub_url: &release_hub_url,
             hub_app_name: Some(effective_hub_app_name),
             planned_resources,
@@ -1469,6 +1479,7 @@ pub(super) fn render_status_payload_impl(s: &BootstrapSessionState, st: &Lifecyc
         "same_region_colocation": true
     });
     s.egress.insert_into(&mut guided_profile);
+    s.observe.insert_into(&mut guided_profile);
     let supported_matrix = json!({
         "install_targets": ["console", "lifecycle-hub"],
         "runtimes": ["container-apps", "aks"],

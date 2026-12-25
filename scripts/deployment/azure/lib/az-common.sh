@@ -142,9 +142,10 @@ fdai_az_error_is_transient() {
   grep -qiE '(^|[^0-9])(429|500|502|503|504)([^0-9]|$)|TooManyRequests|Throttl|Retry-After|RetryableError|InternalServerError|ServiceUnavailable|GatewayTimeout|BadGateway|\(Conflict\)|Code: Conflict|"code": *"Conflict"|AnotherOperationInProgress|OperationNotAllowed.*(in progress|is in progress)|ServerBusy|Connection (reset|aborted|refused)|timed out|Read timed out|Temporary failure in name resolution|RemoteDisconnected' <<<"$err"
 }
 
+# ResourceNotProvisioned: a Container App whose first deployment failed has no secrets to read yet.
 fdai_az_error_is_not_found() {
   local err="$1"
-  grep -qiE 'ResourceNotFound|ResourceGroupNotFound|ParentResourceNotFound|SecretNotFound|NotFound\)|Code: NotFound|"code": *"NotFound"|was not found|could not be found|cannot be found|does not exist|not found in|No secret|[Ss]ecret not found|(^|[^0-9])404([^0-9]|$)' <<<"$err"
+  grep -qiE 'ResourceNotFound|ResourceNotProvisioned|ResourceGroupNotFound|ParentResourceNotFound|SecretNotFound|NotFound\)|Code: NotFound|"code": *"NotFound"|was not found|could not be found|cannot be found|does not exist|not found in|No secret|[Ss]ecret not found|(^|[^0-9])404([^0-9]|$)' <<<"$err"
 }
 
 fdai_az_retry_after_secs() {

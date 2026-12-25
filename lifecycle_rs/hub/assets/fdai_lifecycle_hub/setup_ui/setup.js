@@ -249,6 +249,34 @@
       en: "This action requires the Approver role.",
       ko: "이 작업에는 Approver 역할이 필요합니다.",
     },
+    invalid_observe_scope: {
+      en: "Choose a management group, the installation subscription, or resource groups for read access.",
+      ko: "읽기 권한 범위는 관리 그룹, 설치 구독, 리소스 그룹 중에서 선택하세요.",
+    },
+    invalid_observe_management_group: {
+      en: "Enter the management group ID, not its display name or resource path.",
+      ko: "표시 이름이나 리소스 경로가 아닌 관리 그룹 ID를 입력하세요.",
+    },
+    observe_management_group_requires_scope: {
+      en: "A management group ID applies only when read access is granted at a management group.",
+      ko: "관리 그룹 ID는 읽기 권한 범위가 관리 그룹일 때만 사용합니다.",
+    },
+    invalid_observe_resource_groups: {
+      en: "Enter valid resource group names, separated by commas.",
+      ko: "올바른 리소스 그룹 이름을 쉼표로 구분해 입력하세요.",
+    },
+    observe_resource_groups_require_scope: {
+      en: "Resource group names apply only when read access is granted at resource groups.",
+      ko: "리소스 그룹 이름은 읽기 권한 범위가 리소스 그룹일 때만 사용합니다.",
+    },
+    too_many_observe_resource_groups: {
+      en: "Enter at most 50 resource groups, or choose the installation subscription.",
+      ko: "리소스 그룹은 최대 50개까지 입력할 수 있습니다. 더 많으면 설치 구독을 선택하세요.",
+    },
+    observe_scope_immutable_on_resume: {
+      en: "Resume cannot change the read access scope. Edit the setup and create a new plan.",
+      ko: "재개할 때는 읽기 권한 범위를 바꿀 수 없습니다. 설정을 수정해 새 계획을 만드세요.",
+    },
     egress_mode_required: {
       en: "Choose an outbound path for the private network: hub route (UDR) or NAT gateway.",
       ko: "사설 네트워크의 아웃바운드 경로를 선택하세요: 허브 경유(UDR) 또는 NAT 게이트웨이.",
@@ -343,6 +371,59 @@
     const isPrivate = Boolean(octets) && octets.every(o => o < 256) &&
       (a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168));
     return isPrivate ? "" : "invalidEgressNextHop";
+  }
+  // Mirrors the server rules for the read-access scope. Returns an error code, or "".
+  function observeInputError(observe) {
+    const { observe_scope: scope, observe_management_group: group = "", observe_resource_groups: names = "" } = observe || {};
+    if (scope === "management-group" && group && !(/^[A-Za-z0-9][A-Za-z0-9_.()-]{0,89}$/.test(group) && !group.endsWith("."))) return "invalid_observe_management_group";
+    if (scope !== "rg") return "";
+    const list = String(names).split(",").map(v => v.trim()).filter(Boolean);
+    if (new Set(list.map(v => v.toLowerCase())).size > 50) return "too_many_observe_resource_groups";
+    return list.every(v => /^[\w.()-]{1,90}$/.test(v) && !v.endsWith(".")) ? "" : "invalid_observe_resource_groups";
+  }
+  function sha256Hex(value) {
+    const rotr = (x, n) => (x >>> n) | (x << (32 - n));
+    const k = [], h = [];
+    for (let n = 2; k.length < 64; n++) {
+      let prime = true;
+      for (let d = 2; d * d <= n; d++) if (n % d === 0) { prime = false; break; }
+      if (!prime) continue;
+      const frac = x => ((x - Math.floor(x)) * 0x100000000) | 0;
+      if (h.length < 8) h.push(frac(Math.sqrt(n)));
+      k.push(frac(Math.cbrt(n)));
+    }
+    const bytes = [...new TextEncoder().encode(value)];
+    const bits = bytes.length * 8;
+    bytes.push(0x80);
+    while (bytes.length % 64 !== 56) bytes.push(0);
+    for (let i = 7; i >= 0; i--) bytes.push(Math.floor(bits / 2 ** (8 * i)) & 0xff);
+    for (let at = 0; at < bytes.length; at += 64) {
+      const w = [];
+      for (let i = 0; i < 16; i++) w[i] = (bytes[at + 4 * i] << 24) | (bytes[at + 4 * i + 1] << 16) | (bytes[at + 4 * i + 2] << 8) | bytes[at + 4 * i + 3];
+      for (let i = 16; i < 64; i++) {
+        const a = w[i - 15], b = w[i - 2];
+        w[i] = (w[i - 16] + (rotr(a, 7) ^ rotr(a, 18) ^ (a >>> 3)) + w[i - 7] + (rotr(b, 17) ^ rotr(b, 19) ^ (b >>> 10))) | 0;
+      }
+      const v = [...h];
+      for (let i = 0; i < 64; i++) {
+        const t1 = (v[7] + (rotr(v[4], 6) ^ rotr(v[4], 11) ^ rotr(v[4], 25)) + ((v[4] & v[5]) ^ (~v[4] & v[6])) + k[i] + w[i]) | 0;
+        const t2 = ((rotr(v[0], 2) ^ rotr(v[0], 13) ^ rotr(v[0], 22)) + ((v[0] & v[1]) ^ (v[0] & v[2]) ^ (v[1] & v[2]))) | 0;
+        v.unshift((t1 + t2) | 0);
+        v[4] = (v[4] + t1) | 0;
+        v.pop();
+      }
+      v.forEach((x, i) => { h[i] = (h[i] + x) | 0; });
+    }
+    return h.map(x => (x >>> 0).toString(16).padStart(8, "0")).join("");
+  }
+  // Mirrors `enforce_length_safety` of the server. The browser hash API is asynchronous and needs
+  // HTTPS, so the short suffix uses the function above.
+  function shortenResourceName(name, maxLen, hyphens) {
+    if (name.length <= maxLen) return name;
+    const short = name.replaceAll("fdai", "aip");
+    if (short.length <= maxLen) return short;
+    const tail = `${hyphens ? "-" : ""}${sha256Hex(name).slice(0, 6)}`;
+    return short.slice(0, maxLen - tail.length).replace(/[-_.]+$/, "") + tail;
   }
   // View of the `network_test` status object. The server enforces the same gate.
   function networkTestView(test, acknowledged) {
@@ -587,6 +668,22 @@
     privateDnsAuto: "Auto-create in target resource group",
     privateDnsExisting: "Reuse existing central Private DNS RG",
     privateDnsRgLabel: "Existing Private DNS resource group",
+    observeScopeLabel: "Scope to grant read access",
+    observeScopeMg: "Management group (default: root)",
+    observeScopeSub: "Installation subscription only",
+    observeScopeRg: "Selected resource groups",
+    observeScopeHelp: "This is the most that FDAI can read. What it monitors is chosen after setup in Console Settings > Monitoring Scope. Only read roles are granted, never permission to change resources. If your account cannot grant a role, setup continues and prints the commands for your administrator.",
+    observeMgLabel: "Management group ID (optional)",
+    observeMgHelp: "Leave empty for the root management group, which covers every subscription in the tenant.",
+    observeRgsLabel: "Resource groups (optional)",
+    observeRgsHelp: "Names in the installation subscription, separated by commas. Leave empty for the FDAI resource group only.",
+    reviewTargetObserve: "Read access",
+    observeReviewNote: "read roles only",
+    observeRootMg: "Root management group",
+    observeMgNamed: "Management group",
+    observeSub: "Installation subscription",
+    observeRgOwn: "FDAI resource group",
+    observeRgNamed: "Resource groups",
     egressModeLabel: "Outbound path",
     egressChoose: "Choose an outbound path",
     egressUdr: "Hub route (UDR), no public IP",
@@ -997,6 +1094,22 @@
     privateDnsAuto: "대상 리소스 그룹에 자동 생성",
     privateDnsExisting: "기존 중앙 Private DNS 리소스 그룹 재사용",
     privateDnsRgLabel: "기존 Private DNS 리소스 그룹",
+    observeScopeLabel: "읽기 권한을 부여할 범위",
+    observeScopeMg: "관리 그룹 (기본값: 루트)",
+    observeScopeSub: "설치 구독만",
+    observeScopeRg: "선택한 리소스 그룹",
+    observeScopeHelp: "FDAI가 읽을 수 있는 최대 범위입니다. 실제로 관측할 대상은 설치 후 콘솔 설정 > 관제 범위에서 고릅니다. 읽기 역할만 부여하며 리소스를 변경할 권한은 부여하지 않습니다. 계정에 역할을 부여할 권한이 없어도 설치는 계속되고, 관리자가 실행할 명령이 출력됩니다.",
+    observeMgLabel: "관리 그룹 ID (선택)",
+    observeMgHelp: "비워 두면 테넌트의 모든 구독을 포함하는 루트 관리 그룹을 사용합니다.",
+    observeRgsLabel: "리소스 그룹 (선택)",
+    observeRgsHelp: "설치 구독에 있는 이름을 쉼표로 구분해 입력하세요. 비워 두면 FDAI 리소스 그룹만 사용합니다.",
+    reviewTargetObserve: "읽기 권한 범위",
+    observeReviewNote: "읽기 역할만",
+    observeRootMg: "루트 관리 그룹",
+    observeMgNamed: "관리 그룹",
+    observeSub: "설치 구독",
+    observeRgOwn: "FDAI 리소스 그룹",
+    observeRgNamed: "리소스 그룹",
     egressModeLabel: "아웃바운드 경로",
     egressChoose: "아웃바운드 경로 선택",
     egressUdr: "허브 경유(UDR), 공인 IP 없음",
@@ -1680,6 +1793,12 @@
     const natPath = detail.match(/^Outbound path: NAT gateway in the FDAI resource group; one egress public IP is created(?:; peered with hub VNet (\S+) in subscription (\S+))?$/);
     if (natPath) return `아웃바운드 경로: FDAI 리소스 그룹의 NAT 게이트웨이 (아웃바운드 공인 IP 1개 생성)${natPath[1] ? `, 구독 ${natPath[2]}의 허브 VNet ${natPath[1]}과 피어링` : ""}`;
     if (detail.startsWith("Outbound path: unchanged")) return "아웃바운드 경로: 기존 설치 구성 유지";
+    const readAccess = detail.match(/^Read access: (.+) \(read roles only; the observed scope is chosen in Console Settings\)$/);
+    if (readAccess) {
+      const scope = readAccess[1].replace(/^root management group$/, "루트 관리 그룹").replace(/^installation subscription$/, "설치 구독")
+        .replace(/^FDAI resource group$/, "FDAI 리소스 그룹").replace(/^management group /, "관리 그룹 ").replace(/^resource groups /, "리소스 그룹 ");
+      return `읽기 권한 범위: ${scope} (읽기 역할만 부여, 관측할 대상은 콘솔 설정에서 선택)`;
+    }
     if (detail.startsWith("Equivalent CLI: ")) return `동등 CLI 명령: ${detail.slice(16)}`;
     if (detail.startsWith("Azure Policy-derived deploy options: ")) {
       return `Azure Policy 기반 배포 옵션: ${detail.slice("Azure Policy-derived deploy options: ".length)}`;
@@ -2051,10 +2170,11 @@
   const DEFAULT_TYPE_CODES = {
     rg: "rg", vnet: "vnet", subnet: "snet", acr: "cr", storage: "st", share: "share",
     postgres: "psql", aks: "aks", aksnode: "rg", cae: "cae", ca: "ca", caj: "caj",
-    law: "log", appi: "appi", uami: "id", entra: "app", pe: "pep", psc: "psc", dnslink: "link",
+    law: "log", appi: "appi", uami: "id", entra: "app", pe: "pep", psc: "psc", dnslink: "link", kv: "kv",
   };
   const MAX_LEN_BY_KEY = {
     resource_group: 90, aks_node_rg: 90, acr: 50, storage_account: 24, storage_share: 63,
+    key_vault: 24, pe_key_vault: 64, pe_key_vault_psc: 80, dns_link_key_vault: 80,
     vnet: 64, pe_file: 64, pe_file_psc: 80, pe_acr: 64, pe_acr_psc: 80, pe_postgres: 64, pe_postgres_psc: 80,
     subnet_aca: 80, subnet_pe: 80, subnet_aks: 80,
     private_dns_link: 80, dns_link_acr: 80, dns_link_postgres: 80,
@@ -2120,6 +2240,43 @@
       hub_vnet_id: mode === "udr" || mode === "nat" ? ($("hub-vnet-id")?.value || "").trim() : "",
       egress_next_hop_ip: mode === "udr" ? ($("egress-next-hop-ip")?.value || "").trim() : "",
     };
+  }
+  // A value that belongs to another scope is not sent, so the plan never shows an unused choice.
+  let observeTouched = false;
+  function getObserveInputs() {
+    const scope = $("observe-scope")?.value || "management-group";
+    return {
+      observe_scope: scope,
+      observe_management_group: scope === "management-group" ? ($("observe-management-group")?.value || "").trim() : "",
+      observe_resource_groups: scope === "rg" ? ($("observe-resource-groups")?.value || "").split(",").map(v => v.trim()).filter(Boolean).join(",") : "",
+    };
+  }
+  function syncObserveUi() {
+    const saved = status?.guided_profile || {};
+    if (!observeTouched && $("observe-scope") && !document.activeElement?.closest?.("#observe-scope-field")) {
+      $("observe-scope").value = saved.observe_scope || "management-group";
+      $("observe-management-group").value = saved.observe_management_group || "";
+      $("observe-resource-groups").value = (saved.observe_resource_groups || []).join(", ");
+    }
+    const observe = getObserveInputs();
+    if ($("observe-management-group-field")) $("observe-management-group-field").hidden = observe.observe_scope !== "management-group";
+    if ($("observe-resource-groups-field")) $("observe-resource-groups-field").hidden = observe.observe_scope !== "rg";
+    const error = observeInputError(observe);
+    if ($("observe-scope-error")) {
+      $("observe-scope-error").hidden = !error;
+      setText("observe-scope-error", error ? bootstrapErrorMessage(error, locale) : "");
+    }
+    $("observe-management-group")?.setAttribute("aria-invalid", String(error === "invalid_observe_management_group"));
+    $("observe-resource-groups")?.setAttribute("aria-invalid", String(/resource_groups/.test(error)));
+    return error;
+  }
+  function formatObserveScope(source) {
+    const names = source.observe_resource_groups || [];
+    const scope = {
+      subscription: text("observeSub"),
+      rg: names.length ? `${text("observeRgNamed")} ${names.join(", ")}` : text("observeRgOwn"),
+    }[source.observe_scope] || (source.observe_management_group ? `${text("observeMgNamed")} ${source.observe_management_group}` : text("observeRootMg"));
+    return `${scope} · ${text("observeReviewNote")}`;
   }
   // The field shows the signed-in person until the operator edits it. That default is not sent,
   // because the deploy script already makes the signed-in user the Owner.
@@ -2509,7 +2666,8 @@
       }
     }
   }
-  const GLOBAL_UNIQUE_KEYS = new Set(["acr", "storage_account", "postgres"]);
+  const UNHYPHENATED_KEYS = new Set(["acr", "storage_account", "aks_nodepool"]);
+  const GLOBAL_UNIQUE_KEYS = new Set(["acr", "storage_account", "key_vault", "postgres"]);
   function syncNamingFromServer() {
     const srv = status?.guided_profile?.naming;
     if (!srv || namingTouched || namingSyncedFromServer) return;
@@ -2579,9 +2737,11 @@
         return t.length >= 1 && t.length <= 63 && /^[A-Za-z0-9]([A-Za-z0-9_-]{0,61}[A-Za-z0-9])?$/.test(t);
       case "aks_nodepool":
         return /^[a-z][a-z0-9]{0,11}$/.test(t);
-      case "vnet": case "pe_file": case "pe_acr": case "pe_postgres":
+      case "key_vault":
+        return /^[A-Za-z](?!.*--)[A-Za-z0-9-]{1,22}[A-Za-z0-9]$/.test(t);
+      case "vnet": case "pe_file": case "pe_acr": case "pe_key_vault": case "pe_postgres":
         return t.length >= (key === "vnet" ? 1 : 2) && t.length <= 64 && /^[A-Za-z0-9]([A-Za-z0-9._-]{0,62}[A-Za-z0-9])?$/.test(t);
-      case "subnet_aca": case "subnet_pe": case "subnet_aks": case "pe_file_psc": case "pe_acr_psc": case "pe_postgres_psc": case "private_dns_link": case "dns_link_acr": case "dns_link_postgres":
+      case "subnet_aca": case "subnet_pe": case "subnet_aks": case "pe_file_psc": case "pe_acr_psc": case "pe_key_vault_psc": case "pe_postgres_psc": case "private_dns_link": case "dns_link_acr": case "dns_link_key_vault": case "dns_link_postgres":
         return t.length >= 1 && t.length <= 80 && /^[A-Za-z0-9]([A-Za-z0-9._-]{0,78}[A-Za-z0-9])?$/.test(t);
       case "uami_console": case "uami_core":
         return t.length >= 3 && t.length <= 128 && /^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$/.test(t);
@@ -2720,7 +2880,7 @@
     const hasVnet = isPrivate || !isAca || isSelfPg || Boolean(explicitVnet || explicitCidr || cfg.overrides.vnet);
     const row = (key, category, resource_type, label, label_ko, cafName, patName, extraOv) => {
       const ov = (extraOv && extraOv.trim()) || cfg.overrides[key] || "";
-      const name = ov || (isCustom ? patName : cafName);
+      const name = ov || shortenResourceName(isCustom ? patName : cafName, MAX_LEN_BY_KEY[key] || 64, !UNHYPHENATED_KEYS.has(key));
       const source = ov ? "override" : (isCustom ? "pattern" : "caf");
       return {
         key, category, resource_type, label, label_ko, name, source,
@@ -2750,6 +2910,13 @@
       out.push(row("pe_acr", "network", "Microsoft.Network/privateEndpoints", "ACR Private Endpoint", "ACR Private Endpoint", `pep-${acrRow.name}-acr`, buildFor("pe_acr", "default", "pe", "acr", "", "", false)));
       out.push(row("pe_acr_psc", "network", "Microsoft.Network/privateEndpoints/privateLinkServiceConnections", "ACR Private Service Connection", "ACR Private Service 연결", `psc-${acrRow.name}-acr`, buildFor("pe_acr_psc", "default", "psc", "acr", "", "", false)));
       out.push(row("dns_link_acr", "network", "Microsoft.Network/privateDnsZones/virtualNetworkLinks", "ACR Private DNS VNet Link", "ACR Private DNS VNet 링크", `link-${resolvedVnet}-acr`, buildFor("dns_link_acr", "default", "dnslink", "acr", "", "", false)));
+    }
+    const kvRow = row("key_vault", "foundation", "Microsoft.KeyVault/vaults", "Key Vault", "Key Vault", `kv-fdai-${regShort}${subHash ? `-${subHash}` : ""}`, buildFor("key_vault", "default", "kv", "", "", "", false));
+    out.push(kvRow);
+    if (isPrivate) {
+      out.push(row("pe_key_vault", "network", "Microsoft.Network/privateEndpoints", "Key Vault Private Endpoint", "Key Vault Private Endpoint", `pep-${kvRow.name}-kv`, buildFor("pe_key_vault", "default", "pe", "kv", "", "", false)));
+      out.push(row("pe_key_vault_psc", "network", "Microsoft.Network/privateEndpoints/privateLinkServiceConnections", "Key Vault Private Service Connection", "Key Vault Private Service 연결", `psc-${kvRow.name}-kv`, buildFor("pe_key_vault_psc", "default", "psc", "kv", "", "", false)));
+      out.push(row("dns_link_key_vault", "network", "Microsoft.Network/privateDnsZones/virtualNetworkLinks", "Key Vault Private DNS VNet Link", "Key Vault Private DNS VNet 링크", `link-${resolvedVnet}-kv`, buildFor("dns_link_key_vault", "default", "dnslink", "kv", "", "", false)));
     }
     out.push(row("log_analytics", "observability", "Microsoft.OperationalInsights/workspaces", "Log Analytics Workspace", "Log Analytics 작업 영역", `log-fdai-console-${regShort}`, buildFor("log_analytics", "default", "law", "", "", "", false)));
     out.push(row("app_insights", "observability", "Microsoft.Insights/components", "Application Insights", "Application Insights", `appi-fdai-console-${regShort}`, buildFor("app_insights", "default", "appi", "", "", "", false)));
@@ -2842,6 +3009,8 @@
       private_dns_resource_group: ($("private-dns-rg")?.value || "").trim() || null,
       console_allowed_cidrs: acceptsAllowedCidrs() ? (($("console-allowed-cidrs")?.value || "").trim() || null) : null,
       ...(egressInputError(getSelectedNetworkMode(), getEgressInputs()) ? {} : getEgressInputs()),
+      ...(observeInputError(getObserveInputs()) ? {} : getObserveInputs()),
+      edition: $("edition-select")?.value || "lite-observe-alert",
       hub_app_name: ($("hub-app-name")?.value || "").trim() || null,
       naming: cfg,
     };
@@ -2883,6 +3052,7 @@
       "=".repeat(72),
       `${isKo ? "배포 대상" : "Target"}: ${wl.install_target === "lifecycle-hub" ? "Always-on Lifecycle Hub (ACA)" : `FDAI Console (${wl.runtime_platform} / ${wl.database_placement})`}`,
       `${isKo ? "리전 / 리소스 그룹" : "Region / RG"}: ${wl.region || "-"} / ${wl.resource_group || "-"}`,
+      ...(wl.read_access?.observe_scope ? [`${isKo ? "에디션 / 읽기 권한 범위" : "Edition / Read access"}: ${formatEditionShort(wl.edition)} / ${formatObserveScope(wl.read_access)}`] : []),
       `${isKo ? "네트워크 모드" : "Network Mode"}: ${wl.network_access_mode || "public"}${wl.console_allowed_cidrs ? ` (Console CIDRs: ${wl.console_allowed_cidrs})` : ""}`,
     ];
     if (sp.vnet_enabled) {
@@ -3631,6 +3801,7 @@
         : computeDefaultVnetName(runtimeVal, regionVal));
     syncVnetFields(runtimeVal, regionVal, plannedVnetName);
     syncNetworkAccessUi();
+    syncObserveUi();
     const isAca = runtimeVal === "container-apps";
     const isSelfPg = dbPlacement !== "postgres-flex";
     const defaultFixed = (isAca && isSelfPg)
@@ -3799,6 +3970,7 @@
     if ($("console-runtime-field")) $("console-runtime-field").hidden = isHub;
     if ($("console-edition-field")) $("console-edition-field").hidden = isHub;
     if ($("console-entra-app-id-field")) $("console-entra-app-id-field").hidden = isHub;
+    if ($("observe-scope-field")) $("observe-scope-field").hidden = isHub;
     if ($("vnet-name-field")) $("vnet-name-field").hidden = false;
     if ($("vnet-cidr-field")) $("vnet-cidr-field").hidden = false;
     if ($("network-access-field")) $("network-access-field").hidden = false;
@@ -4619,7 +4791,8 @@
       const vnetOk = isValidVnetName($("vnet-name")?.value || "") && isValidVnetCidr($("vnet-cidr")?.value || "");
       const namingOk = isHub || isNamingValidNow();
       const privateNetOk = isPrivateNetworkValidNow(runtimeVal);
-      $("install").disabled = !fresh || !hasAccounts || !rgOk || !vnetOk || !namingOk || !privateNetOk;
+      $("install").disabled = !fresh || !hasAccounts || !rgOk || !vnetOk || !namingOk || !privateNetOk ||
+        (!isHub && Boolean(observeInputError(getObserveInputs())));
     }
     $("refresh").disabled = loading;
     const netTest = networkTestView(status?.network_test, $("network-ack")?.checked);
@@ -4811,6 +4984,10 @@
     const revVer = target.release_version || profile.release_version || getSelectedReleaseInfo().version || "";
     const revCh = target.release_channel || profile.release_channel || getSelectedReleaseInfo().channel || "";
     const verSummary = revVer ? `v${revVer}${revCh ? ` [${revCh}]` : ""}` : text("signedImages");
+    if ($("review-observe-row")) {
+      $("review-observe-row").hidden = !target.observe_scope;
+      setText("review-target-observe", target.observe_scope ? formatObserveScope(target) : "-");
+    }
     setText("review-target-edition", `${formatEditionShort(editionVal, locale)} · ${verSummary}`);
     const resourceItems = runtimeVal === "container-apps"
       ? (dbVal === "postgres-flex"
@@ -5834,6 +6011,8 @@
       status?.guided_profile?.naming || null, status?.target_subscription_id || "",
       status?.guided_profile?.network_access_mode, status?.guided_profile?.egress_mode,
       status?.guided_profile?.hub_vnet_id, status?.guided_profile?.egress_next_hop_ip,
+      status?.guided_profile?.observe_scope, status?.guided_profile?.observe_management_group,
+      status?.guided_profile?.observe_resource_groups,
       lvl, locale,
     ]);
     if (!force && queryKey === lastPfLogQueryKey) return;
@@ -6343,7 +6522,11 @@
     $("edition-select").addEventListener("change", () => {
       editionManuallyEdited = true;
       updateEditionHint();
+      renderTelemetryAndArch();
     });
+  }
+  for (const [id, event] of [["observe-scope", "change"], ["observe-management-group", "input"], ["observe-resource-groups", "input"]]) {
+    $(id)?.addEventListener(event, () => { observeTouched = true; syncObserveUi(); renderTelemetryAndArch(); controls(); }, listenerOpts);
   }
   if ($("stencil-profile-file")) {
     $("stencil-profile-file").addEventListener("change", async (ev) => {
@@ -7059,6 +7242,12 @@
       abortSubmit();
       return;
     }
+    const observeErr = syncObserveUi();
+    if (observeErr) {
+      $(/resource_groups/.test(observeErr) ? "observe-resource-groups" : "observe-management-group").focus();
+      abortSubmit();
+      return;
+    }
     const consoleEntraAppId = ($("console-entra-app-id")?.value || "").trim();
     const consoleEntraErr = $("console-entra-app-id-error");
     if (!isValidConsoleEntraAppId(consoleEntraAppId)) {
@@ -7085,6 +7274,7 @@
       edition,
       default_lang: locale,
       ...commonNetworkPayload,
+      ...getObserveInputs(),
       console_entra_app_id: consoleEntraAppId || "",
       console_owner_id: consoleOwnerId || "",
       resource_tags: tagsInputVal,
@@ -7187,6 +7377,7 @@
     }
     for (const id of [
       "resource-group", "vnet-name", "vnet-cidr", "private-dns-rg", "egress-mode", "hub-vnet-id", "egress-next-hop-ip",
+      "observe-management-group", "observe-resource-groups",
       "console-entra-app-id", "console-owner-id",
       "hub-app-name", "hub-image", "hub-entra-tenant-id", "hub-entra-client-id", "hub-entra-operator-ids",
       "hub-bind-tenant-id", "hub-bind-client-id", "hub-bind-operator-ids",
@@ -7212,6 +7403,7 @@
     const pubNet = qs('input[name="network-access-mode"][value="public"]');
     if (pubNet) pubNet.checked = true;
     if ($("private-dns-mode")) $("private-dns-mode").value = "auto";
+    if ($("observe-scope")) $("observe-scope").value = "management-group";
   }
   function resetClientFormState({ clearAllowedCidrs = false, clearTargetInputs = false } = {}) {
     if (clearTargetInputs) {
@@ -7231,6 +7423,7 @@
     editionManuallyEdited = false;
     regionManuallyEdited = false;
     networkModeTouched = false;
+    observeTouched = false;
     hubManual.vnet = hubManual.hop = false;
     consoleOwnerEdited = false;
     tagsManuallyEdited = false;
@@ -7716,7 +7909,7 @@
   mountSetupWizard.helpers = Object.freeze({
     wlCsvEscape, wlTsvEscape, whitelistExportSheets, sheetHtml, buildXlsx, renderLogStream, bootstrapErrorMessage, failureCategoryHint,
     describeStopSummary, describeExecutionNotes, orphanDeploymentState, bindExecutionView,
-    egressInputError, onlyHubCandidate, networkTestView, formatDurationSeconds, formatIsoHms, formatElapsedBetween,
+    egressInputError, observeInputError, shortenResourceName, onlyHubCandidate, networkTestView, formatDurationSeconds, formatIsoHms, formatElapsedBetween,
   });
   if (typeof window !== "undefined") {
     window.__fdaiMountSetupWizard = mountSetupWizard;

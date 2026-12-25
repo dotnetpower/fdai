@@ -838,6 +838,10 @@ impl SupportLogMasker {
             ("pe_acr", "res"),
             ("pe_acr_psc", "res"),
             ("dns_link_acr", "res"),
+            ("key_vault", "res"),
+            ("pe_key_vault", "res"),
+            ("pe_key_vault_psc", "res"),
+            ("dns_link_key_vault", "res"),
             ("log_analytics", "res"),
             ("aca_env", "res"),
             ("ca_console", "res"),
@@ -1225,6 +1229,7 @@ pub(super) fn build_bootstrap_support_log(
     if let Some(ref dns_rg) = guard.private_dns_resource_group {
         masker.register_identifier("rg", dns_rg, "identifiers");
     }
+    guard.observe.identifiers().for_each(|(kind, name)| { masker.register_identifier(kind, name, "identifiers"); });
     if let Some(ref vnet) = guard.vnet_name {
         masker.register_identifier("vnet", vnet, "identifiers");
     }
@@ -1496,6 +1501,8 @@ pub(super) fn build_bootstrap_support_log(
     text.push_str(&format!(
         "scope: sub={masked_sub} | tenant={masked_tenant} | rg={masked_rg} ({rg_mode})\n"
     ));
+    let masked_observe = masker.mask_line(guard.observe.cli_suffix().trim());
+    text.push_str(&format!("read access: {masked_observe}\n"));
     text.push_str(&format!("permissions: {perm_line}\n"));
     let tc_str = toolchain_summary
         .iter()
@@ -1616,6 +1623,7 @@ pub(super) fn build_bootstrap_support_log(
             "tenant": masked_tenant,
             "resource_group": masked_rg,
             "resource_group_mode": rg_mode,
+            "read_access": masked_observe,
         },
         "permissions": perm_line,
         "toolchain": toolchain_summary,

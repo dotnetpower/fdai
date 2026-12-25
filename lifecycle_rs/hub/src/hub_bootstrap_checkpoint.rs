@@ -508,6 +508,7 @@ pub(super) fn hydrate_from_disk_if_present(s: &mut BootstrapSessionState, path: 
     s.private_dns_resource_group = plan.private_dns_resource_group.clone();
     s.console_allowed_cidrs = plan.console_allowed_cidrs.clone();
     s.egress = plan.egress.clone();
+    s.observe = plan.observe.clone();
     s.console_entra_app_id = ckpt
         .console_entra_app_id
         .clone()
@@ -755,7 +756,9 @@ exit 0
                         "region": "koreacentral",
                         "resource_group": "rg-restart-test",
                         "network_access_mode": "private-backends",
-                        "egress_mode": "nat"
+                        "egress_mode": "nat",
+                        "observe_scope": "rg",
+                        "observe_resource_groups": ["rg-app", "rg-data"]
                     }
                 })),
             )
@@ -836,6 +839,8 @@ exit 0
             assert_eq!(ckpt["completed_count"], 6);
             assert_eq!(ckpt["resource_group"], "rg-restart-test");
             assert_eq!(restored["guided_profile"]["egress_mode"], "nat");
+            assert_eq!(restored["guided_profile"]["observe_scope"], "rg");
+            assert_eq!(restored["guided_profile"]["observe_resource_groups"], json!(["rg-app", "rg-data"]));
 
             let csrf2 = restored["csrf_token"].as_str().expect("csrf2").to_string();
             let entra_app_id = "11111111-2222-3333-4444-555555555555";
@@ -879,6 +884,7 @@ exit 0
         assert_eq!(lines.len(), 2, "expected initial run + resumed run after restart");
         assert!(lines[1].contains("--resume-from db_migrations"));
         assert!(lines[1].contains("--network-mode private-backends --egress-mode nat"));
+        assert!(lines[1].contains("--observe-scope rg --observe-rgs rg-app,rg-data"));
         assert!(
             lines[1].contains("--entra-app-id 11111111-2222-3333-4444-555555555555"),
             "resumed execution must forward console_entra_app_id supplied on resume"

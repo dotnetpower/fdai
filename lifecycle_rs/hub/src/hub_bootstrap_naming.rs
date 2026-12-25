@@ -53,6 +53,10 @@ pub const KNOWN_RESOURCE_KEYS: &[&str] = &[
     "pe_acr",
     "pe_acr_psc",
     "dns_link_acr",
+    "key_vault",
+    "pe_key_vault",
+    "pe_key_vault_psc",
+    "dns_link_key_vault",
     "pe_postgres",
     "pe_postgres_psc",
     "dns_link_postgres",
@@ -61,7 +65,6 @@ pub const KNOWN_RESOURCE_KEYS: &[&str] = &[
     "aks_nodepool",
     "postgres",
     // Extension ARM validation keys (for Terraform / enterprise profiles)
-    "key_vault",
     "eventhub_namespace",
     "frontdoor_profile",
     "vm",
@@ -485,9 +488,10 @@ pub fn max_len_for_key(key: &str) -> usize {
         | "caj_pg_migrate" => 32,
         "acr" | "eventhub_namespace" => 50,
         "postgres" | "aks_cluster" | "log_analytics" | "storage_share" => 63,
-        "vnet" | "pe_file" | "pe_acr" | "pe_postgres" | "vm" => 64,
+        "vnet" | "pe_file" | "pe_acr" | "pe_key_vault" | "pe_postgres" | "vm" => 64,
         "subnet_aca" | "subnet_pe" | "subnet_aks" | "pe_file_psc" | "pe_acr_psc"
-        | "pe_postgres_psc" | "private_dns_link" | "dns_link_acr" | "dns_link_postgres" => 80,
+        | "pe_key_vault_psc" | "pe_postgres_psc" | "private_dns_link" | "dns_link_acr"
+        | "dns_link_key_vault" | "dns_link_postgres" => 80,
         "resource_group" | "aks_node_rg" => 90,
         "entra_app" => 120,
         "uami_console" | "uami_operator" | "uami_core" | "uami_agent" => 128,
@@ -570,7 +574,7 @@ pub fn validate_arm_name_for_key(key: &str, raw: &str) -> Result<String, &'stati
                 && t.as_bytes()[0].is_ascii_lowercase()
                 && t.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
         }
-        "vnet" | "pe_file" | "pe_acr" | "pe_postgres" => {
+        "vnet" | "pe_file" | "pe_acr" | "pe_key_vault" | "pe_postgres" => {
             let min_len = if key == "vnet" { 1 } else { 2 };
             (min_len..=64).contains(&t.len())
                 && t.as_bytes()[0].is_ascii_alphanumeric()
@@ -579,7 +583,8 @@ pub fn validate_arm_name_for_key(key: &str, raw: &str) -> Result<String, &'stati
                     .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
         }
         "subnet_aca" | "subnet_pe" | "subnet_aks" | "pe_file_psc" | "pe_acr_psc"
-        | "pe_postgres_psc" | "private_dns_link" | "dns_link_acr" | "dns_link_postgres" => {
+        | "pe_key_vault_psc" | "pe_postgres_psc" | "private_dns_link" | "dns_link_acr"
+        | "dns_link_key_vault" | "dns_link_postgres" => {
             (1..=80).contains(&t.len())
                 && t.as_bytes()[0].is_ascii_alphanumeric()
                 && t.as_bytes()[t.len() - 1].is_ascii_alphanumeric()
@@ -814,6 +819,12 @@ pub fn fixed_azure_resources_with_network(
             "name": "privatelink.azurecr.io",
             "reason": "Azure-reserved ACR Premium Private Link DNS zone (cannot be customized)",
             "reason_ko": "Azure 예약 ACR Premium Private Link DNS 영역 (변경 불가)",
+        }));
+        items.push(json!({
+            "resource_type": "Microsoft.Network/privateDnsZones",
+            "name": "privatelink.vaultcore.azure.net",
+            "reason": "Azure-reserved Key Vault Private Link DNS zone (cannot be customized)",
+            "reason_ko": "Azure 예약 Key Vault Private Link DNS 영역 (변경 불가)",
         }));
         if !is_self_hosted_pg {
             items.push(json!({
@@ -1169,6 +1180,56 @@ pub fn resolve_planned_resources_with_network(
             "ACR Private DNS VNet 링크",
             format!("link-{resolved_vnet_for_links}-acr"),
             build_for("dns_link_acr", "default", "dnslink", "acr", "", "", false),
+            None,
+        ));
+    }
+
+    let caf_kv = if sub_hash.is_empty() {
+        format!("kv-fdai-{region_short}")
+    } else {
+        format!("kv-fdai-{region_short}-{sub_hash}")
+    };
+    let kv_row = make_row(
+        "key_vault",
+        "foundation",
+        "Microsoft.KeyVault/vaults",
+        "Key Vault",
+        "Key Vault",
+        caf_kv,
+        build_for("key_vault", "default", "kv", "", "", "", false),
+        None,
+    );
+    let resolved_kv_name = kv_row.name.clone();
+    rows.push(kv_row);
+    if is_private {
+        rows.push(make_row(
+            "pe_key_vault",
+            "network",
+            "Microsoft.Network/privateEndpoints",
+            "Key Vault Private Endpoint",
+            "Key Vault Private Endpoint",
+            format!("pep-{resolved_kv_name}-kv"),
+            build_for("pe_key_vault", "default", "pe", "kv", "", "", false),
+            None,
+        ));
+        rows.push(make_row(
+            "pe_key_vault_psc",
+            "network",
+            "Microsoft.Network/privateEndpoints/privateLinkServiceConnections",
+            "Key Vault Private Service Connection",
+            "Key Vault Private Service 연결",
+            format!("psc-{resolved_kv_name}-kv"),
+            build_for("pe_key_vault_psc", "default", "psc", "kv", "", "", false),
+            None,
+        ));
+        rows.push(make_row(
+            "dns_link_key_vault",
+            "network",
+            "Microsoft.Network/privateDnsZones/virtualNetworkLinks",
+            "Key Vault Private DNS VNet Link",
+            "Key Vault Private DNS VNet 링크",
+            format!("link-{resolved_vnet_for_links}-kv"),
+            build_for("dns_link_key_vault", "default", "dnslink", "kv", "", "", false),
             None,
         ));
     }
@@ -1615,6 +1676,10 @@ pub fn append_naming_cli_args(
             "pe_acr" => "--pe-acr-name",
             "pe_acr_psc" => "--pe-acr-psc-name",
             "dns_link_acr" => "--dns-link-acr-name",
+            "key_vault" => "--key-vault-name",
+            "pe_key_vault" => "--pe-kv-name",
+            "pe_key_vault_psc" => "--pe-kv-psc-name",
+            "dns_link_key_vault" => "--dns-link-kv-name",
             "pe_postgres" => "--pe-pg-name",
             "pe_postgres_psc" => "--pe-pg-psc-name",
             "dns_link_postgres" => "--dns-link-pg-name",
@@ -1742,4 +1807,69 @@ pub fn append_lifecycle_hub_bind_entra_network_args(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod key_vault_tests {
+    use super::*;
+
+    fn planned(naming: &NamingConvention, mode: &str, subscription: Option<&str>) -> BTreeMap<String, String> {
+        let sel = BootstrapMatrixSelection {
+            runtime_platform: String::from("aks"),
+            database_placement: String::from("postgres-aks"),
+            deployment_mode: String::from("production"),
+            region: String::from("koreacentral"),
+        };
+        let rows = resolve_planned_resources_with_network(&sel, subscription, None, Some("vnet-a"), None, mode, naming);
+        assert!(rows.iter().all(|r| r.valid), "{rows:#?}");
+        rows.into_iter().map(|r| (r.key, r.name)).collect()
+    }
+
+    #[test]
+    fn default_and_pattern_names_match_the_installer_contract() {
+        let sub = "00000000-1111-2222-3333-444444444444";
+        let caf = planned(&NamingConvention::default(), "full-private", Some(sub));
+        let vault = &caf["key_vault"];
+        assert!(vault.starts_with("kv-fdai-krc-") && vault.len() == 18, "{vault}");
+        assert_eq!(caf["pe_key_vault"], format!("pep-{vault}-kv"));
+        assert_eq!(caf["pe_key_vault_psc"], format!("psc-{vault}-kv"));
+        assert_eq!(caf["dns_link_key_vault"], "link-vnet-a-kv");
+        assert!(!planned(&NamingConvention::default(), "public", Some(sub)).contains_key("pe_key_vault"));
+
+        let naming = NamingConvention {
+            mode: String::from("custom"),
+            org_code: String::from("acme1"),
+            system_code: String::from("fdai"),
+            env_code: String::from("prd"),
+            ..NamingConvention::default()
+        };
+        let pattern = planned(&naming, "private-backends", Some(sub));
+        assert_eq!(pattern["key_vault"], "acme1-fdai-kv-prd");
+        assert_eq!(pattern["pe_key_vault"], "acme1-fdai-pep-kv-prd");
+
+        let long = NamingConvention { org_code: String::from("contoso-holdings"), ..naming.clone() };
+        let shortened = planned(&long, "private-backends", Some(sub));
+        assert!(shortened["key_vault"].len() <= 24);
+
+        let rows = resolve_planned_resources_with_network(
+            &BootstrapMatrixSelection {
+                runtime_platform: String::from("container-apps"),
+                database_placement: String::from("postgres-aca"),
+                deployment_mode: String::from("production"),
+                region: String::from("koreacentral"),
+            },
+            Some(sub), None, None, None, "private-backends", &naming,
+        );
+        let mut argv = Vec::new();
+        append_naming_cli_args(&mut argv, &naming, &rows).unwrap();
+        for (flag, value) in [
+            ("--key-vault-name", "acme1-fdai-kv-prd"),
+            ("--pe-kv-name", "acme1-fdai-pep-kv-prd"),
+            ("--pe-kv-psc-name", "acme1-fdai-psc-kv-prd"),
+            ("--dns-link-kv-name", "acme1-fdai-link-kv-prd"),
+        ] {
+            assert!(argv.windows(2).any(|w| w == [flag, value]), "{flag} {value} missing in {argv:?}");
+        }
+    }
 }

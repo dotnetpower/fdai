@@ -25,6 +25,16 @@ case "$*" in
   "account show"*) echo "11111111-2222-3333-4444-555555555555" ;;
   "cloud show"*) echo '{"name":"AzureCloud","endpoints":{"resourceManager":"https://management.azure.com/"},"suffixes":{"postgresqlServerEndpoint":".postgres.database.azure.com"}}' ;;
   "group show"*) echo "koreacentral" ;;
+  "keyvault show "*)
+    jq -cn '{name:"kv-mig", id:"/subscriptions/1111/resourceGroups/rg-mig/providers/Microsoft.KeyVault/vaults/kv-mig", properties:{vaultUri:"https://kv-mig.vault.azure.net/", enableRbacAuthorization:true}}' ;;
+  "rest --method put "*"/vaults/kv-mig/secrets/fdai-database-url"*)
+    jq -r .properties.value | sed 's/:[^:@]*@/:***@/' >> "$STATE/vault_writes" ;;
+  "rest --verbose --method PATCH "*)
+    uri="$(arg_after --uri "$@")"; body="$(arg_after --body "$@")"
+    printf '%s\t%s\n' "${uri%%\?*}" "$(cat "${body#@}")" >> "$STATE/kv_patches.tsv"
+    if [[ -n "${MOCK_KV_PATCH_FAIL:-}" && "$uri" == *"/${MOCK_KV_PATCH_FAIL}?"* && ! -f "$STATE/patch_failed" ]]; then
+      touch "$STATE/patch_failed"; echo "(BadRequest) mock" >&2; exit 1
+    fi ;;
   "containerapp list "*)
     jq -cn '[
       {name:"ca-fdai-core-krc", properties:{configuration:{secrets:[{name:"fdai-database-url"},{name:"operator-control-token"}]}}},
@@ -43,7 +53,8 @@ case "$*" in
   "containerapp revision activate "*) touch "$STATE/activated_${name}" ;;
   "containerapp revision restart "*) : ;;
   "rest --method post "*"listSecrets"*)
-    jq -cn --arg host "${MOCK_DSN_HOST:-ca-fdai-postgres}" '[{name:"fdai-database-url", value:("postgresql://fdai:old@" + $host + ":5432/fdai")},{name:"operator-control-token", value:"tok"}]' ;;
+    jq -cn --arg host "${MOCK_DSN_HOST:-ca-fdai-postgres}" --arg kv "${MOCK_KV:-0}" '[{name:"fdai-database-url", value:("postgresql://fdai:old@" + $host + ":5432/fdai")},{name:"operator-control-token", value:"tok"}]
+      | if $kv == "1" then map(. + {keyVaultUrl:("https://kv-mig.vault.azure.net/secrets/" + .name), identity:"/ids/core"}) else . end' ;;
   "rest --method put "*)
     cat > "$STATE/put_body.json"
     touch "$STATE/pg_created" ;;
@@ -120,6 +131,22 @@ cat > "$MOCK_BIN/kubectl" <<'MOCK_KUBECTL'
 set -euo pipefail
 echo "KUBECTL: $*" >> "$MOCK_LOG"
 if [[ "${1:-}" == "version" ]]; then echo '{"clientVersion":{"gitVersion":"v1.30.1"}}'; exit 0; fi
+if [[ "${MOCK_KV:-0}" == "1" ]]; then
+  ref='[{name:"FDAI_DATABASE_URL", valueFrom:{secretKeyRef:{name:$s, key:"FDAI_DATABASE_URL"}}}]'
+  case "$*" in
+    *"get deployments -o json"*)
+      jq -cn --arg s fdai-kv-core "{items:[{metadata:{name:\"fdai-core-control-plane\"}, spec:{replicas:2, template:{spec:{containers:[{env:$ref}]}}}}]}"; exit 0 ;;
+    *"get cronjobs -o json"*)
+      jq -cn --arg s fdai-kv-executor "{items:[{metadata:{name:\"fdai-canary\"}, spec:{suspend:false, jobTemplate:{spec:{template:{spec:{containers:[{env:$ref}]}}}}}}]}"; exit 0 ;;
+    *"get secretproviderclass -o json"*) echo '{"items":[{"metadata":{"name":"fdai-kv-core"},"spec":{"parameters":{"keyvaultName":"kv-mig"}}}]}'; exit 0 ;;
+    *"get secret fdai-kv-core -o json"*)
+      # The driver fills the Secret again from the vault after it was deleted.
+      if [[ -f "$STATE/synced_deleted" ]]; then v="$(cat "$FDAI_STATE_HOME/migrations/psql-rg-mig-managed.admin.pw")"; v="postgresql://fdaiadmin:${v}@psql-rg-mig-managed.postgres.database.azure.com:5432/fdai?sslmode=require"
+      else v="postgresql://fdai:old@fdai-postgres:5432/fdai"; fi
+      jq -cn --arg v "$v" '{data:{FDAI_DATABASE_URL:($v|@base64)}}'; exit 0 ;;
+    *"delete secret fdai-kv-core"*) touch "$STATE/synced_deleted"; exit 0 ;;
+  esac
+fi
 case "$*" in
   *"get deployments -o json"*)
     jq -cn '{items:[
@@ -130,7 +157,7 @@ case "$*" in
   *"get cronjobs -o json"*)
     jq -cn '{items:[{metadata:{name:"fdai-canary"}, spec:{suspend:false, jobTemplate:{spec:{template:{spec:{containers:[{envFrom:[{secretRef:{name:"fdai-db-secret"}}]}]}}}}}}]}' ;;
   *"get jobs -o json"*) echo '{"items":[]}' ;;
-  *"get secret fdai-db-secret"*) printf '%s' "postgresql://fdai:old@fdai-postgres:5432/fdai" | base64 ;;
+  *"get secret fdai-db-secret"*) jq -cn '{data:{FDAI_DATABASE_URL:("postgresql://fdai:old@fdai-postgres:5432/fdai"|@base64)}}' ;;
   *"jsonpath={.status.replicas}"*) echo "" ;;
   *"create secret generic"*) echo "apiVersion: v1" ;;
   *"apply "*) cat >/dev/null; echo "SECRET_APPLIED" >> "$MOCK_LOG" ;;
@@ -270,5 +297,30 @@ grep -q 'patch cronjob/fdai-canary --type merge -p {"spec":{"suspend":true}}' "$
 grep -q 'patch cronjob/fdai-canary --type merge -p {"spec":{"suspend":false}}' "$MOCK_LOG" || fail "unsuspend cronjob"
 ! grep -q "fdai-unrelated" "$MOCK_LOG" || fail "unrelated deployment touched"
 grep -q "SECRET_APPLIED" "$MOCK_LOG" || fail "secret cutover"
+
+echo "[test] 10. ACA with Key Vault: the vault gets the new URL and every app keeps its reference"
+reset_state
+MOCK_KV=1 run_mig
+[[ "$MIG_RC" -eq 0 ]] || { cat "$T/out.log" >&2; fail "key vault aca exit $MIG_RC"; }
+[[ "$(cat "$STATE/vault_writes")" == "postgresql://fdaiadmin:***@psql-rg-mig-managed.postgres.database.azure.com:5432/fdai?sslmode=require" ]] || fail "vault value"
+[[ "$(wc -l < "$STATE/kv_patches.tsv")" -eq 3 && ! -f "$STATE/patches.tsv" ]] || fail "2 apps and 1 job are updated by reference"
+cut -f2 "$STATE/kv_patches.tsv" | jq -es 'all(.[].properties.configuration.secrets[]; .keyVaultUrl != null and (has("value") | not))' >/dev/null || fail "a reference became a stored value"
+! grep -q "fdai:old@" "$MOCK_LOG" || fail "database URL in arguments"
+
+echo "[test] 11. ACA with Key Vault: a failed cutover puts the old URL back"
+reset_state
+MOCK_KV=1 MOCK_KV_PATCH_FAIL=ca-fdai-executor run_mig
+[[ "$MIG_RC" -eq 1 ]] || fail "failed cutover must exit 1 (got $MIG_RC)"
+[[ "$(tail -n 1 "$STATE/vault_writes")" == "postgresql://fdai:***@ca-fdai-postgres:5432/fdai" ]] || fail "old URL is not back in the vault"
+[[ "$(grep -c 'containerApps/ca-fdai-core-krc' "$STATE/kv_patches.tsv")" -eq 2 ]] || fail "the first app must read the old URL again"
+grep -q "revision activate -g rg-mig -n ca-fdai-core-krc" "$MOCK_LOG" || fail "apps restored"
+
+echo "[test] 12. AKS with Key Vault: the vault gets the new URL and the filled Secrets are refreshed"
+reset_state
+MOCK_KV=1 run_mig --runtime aks
+[[ "$MIG_RC" -eq 0 ]] || { cat "$T/out.log" >&2; fail "key vault aks exit $MIG_RC"; }
+grep -q "@psql-rg-mig-managed" "$STATE/vault_writes" || fail "vault value"
+grep -q "delete secret fdai-kv-core" "$MOCK_LOG" && grep -q "delete secret fdai-kv-executor" "$MOCK_LOG" || fail "filled Secrets are refreshed"
+! grep -q "SECRET_APPLIED" "$MOCK_LOG" || fail "fdai-db-secret must not come back"
 
 echo "[test] PASS: all migrate-db-to-managed mocked live-path checks passed."

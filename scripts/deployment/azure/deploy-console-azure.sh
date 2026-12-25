@@ -31,6 +31,7 @@
 #     [--account-photo] [--no-account-org-name | --org-display-name <name>] \
 #     [--observe-scope management-group|subscription|rg] [--observe-management-group <id>] \
 #     [--pe-acr-name <n> --pe-acr-psc-name <n> --dns-link-acr-name <n> --pe-pg-name <n> --pe-pg-psc-name <n> --dns-link-pg-name <n>] \
+#     [--key-vault-name <n> --pe-kv-name <n> --pe-kv-psc-name <n> --dns-link-kv-name <n> --key-vault-purge-protection] \
 #     [--allow-custom-naming --naming-org <code> --naming-system <code> --naming-workload <code> --naming-mgmt <code> --naming-zone <code> --naming-prefix <p> --naming-postfix <p> --naming-type-codes <k=v,...>] \
 #     [--env-name <n> --law-name <n> --subnet-aca-name <n> --subnet-pe-name <n> --subnet-aks-name <n> --pg-server-name <n> --uami-console-name <n> --uami-core-name <n> --ca-console-name <n> --ca-operator-name <n> --ca-core-name <n> --ca-postgres-name <n> --caj-migrate-name <n> --pe-file-name <n> --pe-psc-name <n> --dns-link-name <n> --aks-node-rg <n> --aks-nodepool-name <n>] \
 #     [--preview-names] [--yes] \
@@ -56,6 +57,8 @@ source "$_FDAI_AZ_COMMON_LIB"
 source "$(dirname "$_FDAI_AZ_COMMON_LIB")/observer-access.sh"
 # shellcheck source=lib/network-egress.sh
 source "$(dirname "$_FDAI_AZ_COMMON_LIB")/network-egress.sh"
+# shellcheck source=lib/key-vault.sh
+source "$(dirname "$_FDAI_AZ_COMMON_LIB")/key-vault.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/console-installation-licensing.sh"
 RUNTIME="aca"
 DATABASE_MODE="managed"
@@ -140,6 +143,11 @@ DNS_LINK_ACR_OVERRIDE=""
 PE_PG_OVERRIDE=""
 PE_PG_PSC_OVERRIDE=""
 DNS_LINK_PG_OVERRIDE=""
+KEY_VAULT_OVERRIDE=""
+PE_KV_OVERRIDE=""
+PE_KV_PSC_OVERRIDE=""
+DNS_LINK_KV_OVERRIDE=""
+KEY_VAULT_PURGE_PROTECTION=0
 AKS_NODE_RG_OVERRIDE=""
 AKS_NODEPOOL_OVERRIDE=""
 PREVIEW_NAMES=0
@@ -518,11 +526,24 @@ put_aca_resource_with_acr_retry() {
   local uri="$1" body_file="$2" label="$3"
   local attempt err_out rc wait_s
   for attempt in 1 2 3 4 5 6 7; do
-    set +e
-    err_out="$(az rest --method PUT --uri "$uri" --headers "Content-Type=application/json" --body "@${body_file}" -o none 2>&1)"
-    rc=$?
-    set -e
+    rc=0
+    fdai_aca_send PUT "$uri" "$body_file" || rc=$?
     if [[ "$rc" -eq 0 ]]; then
+      return 0
+    fi
+    err_out="$FDAI_ACA_OPERATION_ERROR"
+    if fdai_aca_error_is_key_vault "$err_out"; then
+      if [[ "$attempt" -lt 7 ]]; then
+        echo "[deploy-console-azure] ${label} cannot read its Key Vault secrets yet (attempt ${attempt}/7; a new role or private DNS record can take a few minutes) - retrying in 30s..." >&2
+        sleep "${FDAI_KV_REF_RETRY_DELAY:-30}"
+        continue
+      fi
+      fdai_kv_explain_ref_failure "$label"
+      return 1
+    fi
+    if [[ "$FDAI_ACA_OPERATION_ASYNC" -eq 1 ]]; then
+      # Azure accepted the app. The caller checks its state and decides about a repair.
+      echo "[deploy-console-azure] WARN: Container App '${label}' was accepted but did not finish: ${err_out:0:600}" >&2
       return 0
     fi
     if [[ "$attempt" -lt 7 ]] && grep -Eiq 'unable to pull image|UNAUTHORIZED|AcrPull|InvalidParameterValueInContainerTemplate|no such host|failed to resolve registry|dial tcp: lookup|FailedIdentityOperation|pending delete operation|already exists|ProvisioningInProgress|InProgress' <<<"$err_out"; then
@@ -656,6 +677,10 @@ cleanup_resources() {
     kubectl -n "${K8S_NAMESPACE:-fdai}" delete configmap fdai-pg-migration-sql --ignore-not-found >/dev/null 2>&1 || true
     kubectl -n "${K8S_NAMESPACE:-fdai}" delete secret fdai-pg-migrate-secret --ignore-not-found >/dev/null 2>&1 || true
     CLEANUP_AKS_MIGRATE_OBJECTS=0
+  fi
+  if [[ "${CLEANUP_AKS_KV_CHECK:-0}" == "1" ]]; then
+    fdai_kv_aks_probe_stop "${K8S_NAMESPACE:-fdai}"
+    CLEANUP_AKS_KV_CHECK=0
   fi
   if [[ "${RESTORE_ACR_PRIVATE_ON_EXIT:-0}" == "1" && -n "${RESTORE_ACR_RG:-}" && -n "${RESTORE_ACR_NAME:-}" ]]; then
     az acr update -g "$RESTORE_ACR_RG" -n "$RESTORE_ACR_NAME" --public-network-enabled false --allow-trusted-services true -o none >/dev/null 2>&1 || true
@@ -981,6 +1006,14 @@ validate_arm_storage_share_name() {
   fi
 }
 
+validate_arm_key_vault_name() {
+  local label="$1" val="$2"
+  if ! fdai_kv_name_is_valid "$val"; then
+    echo "ERROR: ${label} '${val}' must be 3..24 chars ([A-Za-z0-9-], start with a letter, end alphanumeric, no '--')" >&2
+    exit 2
+  fi
+}
+
 validate_arm_psc_name() {
   local label="$1" val="$2"
   if [[ ! "$val" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,62}[A-Za-z0-9]$ ]]; then
@@ -1109,6 +1142,11 @@ while [[ $# -gt 0 ]]; do
     --pe-pg-name) PE_PG_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
     --pe-pg-psc-name) PE_PG_PSC_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
     --dns-link-pg-name) DNS_LINK_PG_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
+    --key-vault-name) KEY_VAULT_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
+    --pe-kv-name) PE_KV_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
+    --pe-kv-psc-name) PE_KV_PSC_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
+    --dns-link-kv-name) DNS_LINK_KV_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
+    --key-vault-purge-protection) KEY_VAULT_PURGE_PROTECTION=1; shift ;;
     --allow-custom-naming) ALLOW_CUSTOM_NAMING=1; shift ;;
     --naming-org) NAMING_ORG="${2,,}"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
     --naming-system) NAMING_SYSTEM="${2,,}"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
@@ -1556,6 +1594,10 @@ esac
 [[ -n "$PE_PG_OVERRIDE" ]] && validate_vnet_name "--pe-pg-name" "$PE_PG_OVERRIDE"
 [[ -n "$PE_PG_PSC_OVERRIDE" ]] && validate_arm_psc_name "--pe-pg-psc-name" "$PE_PG_PSC_OVERRIDE"
 [[ -n "$DNS_LINK_PG_OVERRIDE" ]] && validate_arm_subnet_name "--dns-link-pg-name" "$DNS_LINK_PG_OVERRIDE"
+[[ -n "$KEY_VAULT_OVERRIDE" ]] && validate_arm_key_vault_name "--key-vault-name" "$KEY_VAULT_OVERRIDE"
+[[ -n "$PE_KV_OVERRIDE" ]] && validate_vnet_name "--pe-kv-name" "$PE_KV_OVERRIDE"
+[[ -n "$PE_KV_PSC_OVERRIDE" ]] && validate_arm_psc_name "--pe-kv-psc-name" "$PE_KV_PSC_OVERRIDE"
+[[ -n "$DNS_LINK_KV_OVERRIDE" ]] && validate_arm_subnet_name "--dns-link-kv-name" "$DNS_LINK_KV_OVERRIDE"
 [[ -n "$AKS_NODE_RG_OVERRIDE" ]] && validate_azure_resource_group "--aks-node-rg" "$AKS_NODE_RG_OVERRIDE"
 [[ -n "$AKS_NODEPOOL_OVERRIDE" ]] && validate_arm_aks_nodepool_name "--aks-nodepool-name" "$AKS_NODEPOOL_OVERRIDE"
 
@@ -1855,6 +1897,34 @@ resolve_all_resource_names() {
   else
     DNS_LINK_PG_NAME="link-${RESOLVED_VNET_NAME}-pg"
   fi
+  if [[ -n "$KEY_VAULT_OVERRIDE" ]]; then
+    KEY_VAULT_NAME="$KEY_VAULT_OVERRIDE"
+  elif (( use_pat )); then
+    KEY_VAULT_NAME="$(naming_build_hyphen kv "" "" 24)"
+  else
+    KEY_VAULT_NAME="kv-fdai-${rshort}${shash_dash}"
+  fi
+  if [[ -n "$PE_KV_OVERRIDE" ]]; then
+    PE_KV_NAME="$PE_KV_OVERRIDE"
+  elif (( use_pat )); then
+    PE_KV_NAME="$(naming_build_hyphen pe kv "" 64)"
+  else
+    PE_KV_NAME="pep-${KEY_VAULT_NAME}-kv"
+  fi
+  if [[ -n "$PE_KV_PSC_OVERRIDE" ]]; then
+    PE_KV_PSC_NAME="$PE_KV_PSC_OVERRIDE"
+  elif (( use_pat )); then
+    PE_KV_PSC_NAME="$(naming_build_hyphen psc kv "" 80)"
+  else
+    PE_KV_PSC_NAME="psc-${KEY_VAULT_NAME}-kv"
+  fi
+  if [[ -n "$DNS_LINK_KV_OVERRIDE" ]]; then
+    DNS_LINK_KV_NAME="$DNS_LINK_KV_OVERRIDE"
+  elif (( use_pat )); then
+    DNS_LINK_KV_NAME="$(naming_build_hyphen dnslink kv "" 80)"
+  else
+    DNS_LINK_KV_NAME="link-${RESOLVED_VNET_NAME}-kv"
+  fi
   if [[ -n "$PE_FILE_PSC_OVERRIDE" ]]; then
     PE_FILE_PSC_NAME="$PE_FILE_PSC_OVERRIDE"
   elif (( use_pat )); then
@@ -1975,7 +2045,11 @@ resolve_all_resource_names() {
     validate_vnet_name "--pe-acr-name" "$PE_ACR_NAME"
     validate_arm_psc_name "--pe-acr-psc-name" "$PE_ACR_PSC_NAME"
     validate_arm_subnet_name "--dns-link-acr-name" "$DNS_LINK_ACR_NAME"
+    validate_vnet_name "--pe-kv-name" "$PE_KV_NAME"
+    validate_arm_psc_name "--pe-kv-psc-name" "$PE_KV_PSC_NAME"
+    validate_arm_subnet_name "--dns-link-kv-name" "$DNS_LINK_KV_NAME"
   fi
+  validate_arm_key_vault_name "--key-vault-name" "$KEY_VAULT_NAME"
 }
 
 print_planned_resource_names() {
@@ -2004,6 +2078,12 @@ print_planned_resource_names() {
     printf '  %-28s : %s\n' "pe_acr" "$PE_ACR_NAME"
     printf '  %-28s : %s\n' "pe_acr_psc" "$PE_ACR_PSC_NAME"
     printf '  %-28s : %s\n' "dns_link_acr" "$DNS_LINK_ACR_NAME"
+  fi
+  printf '  %-28s : %s\n' "key_vault" "$KEY_VAULT_NAME"
+  if [[ "$NETWORK_MODE" != "public" ]]; then
+    printf '  %-28s : %s\n' "pe_key_vault" "$PE_KV_NAME"
+    printf '  %-28s : %s\n' "pe_key_vault_psc" "$PE_KV_PSC_NAME"
+    printf '  %-28s : %s\n' "dns_link_key_vault" "$DNS_LINK_KV_NAME"
   fi
   printf '  %-28s : %s\n' "log_analytics" "$LAW_NAME"
   printf '  %-28s : %s\n' "app_insights" "$APPI_NAME"
@@ -2229,6 +2309,7 @@ if [[ "$DRY_RUN" == "1" || "$PREVIEW_NAMES" == "1" ]]; then
   [[ -n "$RELEASE_CHANNEL" ]] && echo "  release_channel  : ${RELEASE_CHANNEL}"
   [[ -n "$SOURCE_ACR" ]] && echo "  source_acr       : ${SOURCE_ACR}"
   echo "  stencil_envs     : ${STENCIL_ENV_ARGS[*]}"
+  echo "  key_vault        : ${KEY_VAULT_NAME} (application secrets; $([[ "$NETWORK_MODE" != "public" ]] && echo "Private Endpoint=${PE_KV_NAME}, public access=Disabled" || echo "public endpoint, Azure RBAC only"), soft_delete=7d, purge_protection=$([[ "$KEY_VAULT_PURGE_PROTECTION" == "1" ]] && echo on || echo off))"
   if [[ -n "${ENTRA_APP_ID:-}" ]]; then
     echo "  entra_app_auth   : pre-provisioned appId=${ENTRA_APP_ID} (display=${ENTRA_APP_NAME})"
   else
@@ -2253,7 +2334,7 @@ if [[ "$DRY_RUN" == "1" || "$PREVIEW_NAMES" == "1" ]]; then
     fi
   else
     local_aks_mode=$([[ "$NETWORK_MODE" == "full-private" ]] && echo "private-cluster" || echo "standard-cluster")
-    echo "  compute_topology : AKS ${local_aks_mode} (${AKS_CLUSTER:-aks-fdai-console}) namespace=${K8S_NAMESPACE} service_type=${AKS_SERVICE_TYPE} + split secrets (fdai-db-secret / fdai-easy-auth-secret)"
+    echo "  compute_topology : AKS ${local_aks_mode} (${AKS_CLUSTER:-aks-fdai-console}) namespace=${K8S_NAMESPACE} service_type=${AKS_SERVICE_TYPE} + Key Vault secrets add-on"
     if [[ "$DATABASE_MODE" == "self-hosted" ]]; then
       echo "  database_target  : AKS StatefulSet deploy_rs/k8s-postgres-statefulset.yaml (pinned pgvector:pg16@sha256, 32Gi managed-csi-premium PVC, NetworkPolicy, ClusterIP fdai-postgres:5432)"
     else
@@ -2526,7 +2607,7 @@ fi
 
 echo "[deploy-console-azure] subscription=${SUB_ID} runtime=${RUNTIME} database=${DATABASE_MODE}(${DB_PROFILE_LABEL}) region=${REGION} rg=${RG} acr=${ACR_NAME}"
 
-PROVIDERS=(Microsoft.ContainerRegistry Microsoft.ManagedIdentity Microsoft.OperationalInsights)
+PROVIDERS=(Microsoft.ContainerRegistry Microsoft.ManagedIdentity Microsoft.OperationalInsights Microsoft.KeyVault)
 if [[ "$RUNTIME" == "aca" ]]; then
   PROVIDERS+=(Microsoft.App)
   if [[ "$DATABASE_MODE" == "self-hosted" && "$EPHEMERAL_DB" == "0" ]]; then
@@ -3153,6 +3234,63 @@ bind_postgres_private_endpoint() {
   fi
 }
 
+bind_key_vault_private_endpoint() {
+  local vnet_name="$1" pe_subnet="$2"
+  echo "[deploy-console-azure] Binding Key Vault Private Endpoint (${PE_KV_NAME}) on ${FDAI_KV_NAME}..."
+  ensure_private_endpoint_and_dns \
+    "$(fdai_kv_private_dns_zone)" "vault" "$FDAI_KV_ID" \
+    "$PE_KV_NAME" "$PE_KV_PSC_NAME" "$DNS_LINK_KV_NAME" "$vnet_name" "$pe_subnet"
+}
+
+# Which identity may read which secret. Core never gets the Easy Auth assertion key.
+key_vault_grant_pairs() {
+  KEY_VAULT_GRANTS=(
+    "${UAMI_CONSOLE_PRINCIPAL}|fdai-database-url" "${UAMI_CONSOLE_PRINCIPAL}|easy-auth-assertion-key"
+    "${UAMI_CONSOLE_PRINCIPAL}|operator-control-token"
+    "${UAMI_OPERATOR_PRINCIPAL}|fdai-database-url" "${UAMI_OPERATOR_PRINCIPAL}|easy-auth-assertion-key"
+    "${UAMI_OPERATOR_PRINCIPAL}|operator-control-token"
+    "${UAMI_CORE_PRINCIPAL}|fdai-database-url" "${UAMI_CORE_PRINCIPAL}|operator-control-token"
+  )
+  if [[ "$RUNTIME" == "aca" ]]; then
+    KEY_VAULT_GRANTS+=("${UAMI_CONSOLE_PRINCIPAL}|microsoft-provider-authentication-secret")
+  fi
+  if [[ "$DATABASE_MODE" == "self-hosted" ]]; then
+    KEY_VAULT_GRANTS+=("${UAMI_CONSOLE_PRINCIPAL}|pg-password")
+  fi
+  if [[ -n "${LICENSING_CREDENTIAL:-}" ]]; then
+    KEY_VAULT_GRANTS+=("${UAMI_CORE_PRINCIPAL}|installation-credential" "${UAMI_CORE_PRINCIPAL}|entitlement-recipient")
+  fi
+}
+
+# Read-only check for the stage skip; sets STAGE_DRIFT_REASON when something is missing.
+key_vault_is_ready() {
+  if ! fdai_kv_load "$KEY_VAULT_NAME"; then
+    STAGE_DRIFT_REASON="Key Vault '${KEY_VAULT_NAME}' missing"
+    return 1
+  fi
+  if [[ "$NETWORK_MODE" != "public" && "$FDAI_KV_PUBLIC_ACCESS" != "disabled" ]]; then
+    STAGE_DRIFT_REASON="Key Vault '${KEY_VAULT_NAME}' accepts public traffic"
+    return 1
+  fi
+  key_vault_grant_pairs
+  if [[ -n "$(fdai_kv_missing_grants "${KEY_VAULT_GRANTS[@]}")" ]]; then
+    STAGE_DRIFT_REASON="missing read access to Key Vault '${KEY_VAULT_NAME}' secrets"
+    return 1
+  fi
+}
+
+ensure_key_vault_grants() {
+  local rc=0
+  key_vault_grant_pairs
+  fdai_kv_ensure_grants "${KEY_VAULT_GRANTS[@]}" || rc=$?
+  [[ "$rc" -eq 0 ]] && return 0
+  if [[ "$rc" -eq 2 ]]; then
+    echo "ERROR: Current Azure identity (${ACTIVE_AZ_USER:-unknown}) lacks Microsoft.Authorization/roleAssignments/write on Key Vault '${FDAI_KV_NAME}'." >&2
+    print_azure_rbac_handoff
+  fi
+  exit 1
+}
+
 # 3. Verify Release Hub catalog (when requested) and either import prebuilt ACR images or build from source.
 PGVECTOR_PINNED_IMAGE="pgvector/pgvector:pg16@sha256:e838cd233b5941791bc946b55c6bfc7daa2eaab344941e33345e734908a940d5"
 if [[ "$_ACR_STAGE_SKIPPED" -eq 0 ]]; then
@@ -3587,6 +3725,10 @@ print_azure_rbac_handoff() {
       if [[ "$already_listed" -eq 0 ]]; then
         echo "az role assignment create --assignee-object-id \"${extra_principal}\" --assignee-principal-type ServicePrincipal --role \"${extra_role}\" --scope \"${extra_scope}\""
       fi
+    fi
+    if [[ -n "${FDAI_KV_ID:-}" ]]; then
+      key_vault_grant_pairs
+      fdai_kv_print_grant_commands "${KEY_VAULT_GRANTS[@]}"
     fi
     echo "# Optional read-only observability roles (FinOps, Monitor, Security, Log Analytics):"
     echo "az role assignment create --assignee-object-id \"${UAMI_CORE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Cost Management Reader\" --scope \"/subscriptions/${SUB_ID}\""
@@ -4061,6 +4203,9 @@ if [[ "$_RG_FRESHLY_CREATED" -eq 0 ]]; then
         _UAMI_OK=0; STAGE_DRIFT_REASON="least-privilege RBAC violation detected"
       fi
     fi
+    if [[ "$_UAMI_OK" -eq 1 ]] && ! key_vault_is_ready; then
+      _UAMI_OK=0
+    fi
     if [[ "$_UAMI_OK" -eq 1 ]]; then
       _UAMI_STAGE_SKIPPED=1
     fi
@@ -4070,7 +4215,7 @@ if [[ "$_RG_FRESHLY_CREATED" -eq 0 ]]; then
 fi
 
 if [[ "$_UAMI_STAGE_SKIPPED" -eq 1 ]]; then
-  echo "[deploy-console-azure] Skipping stage identities_rbac (verified: UAMIs, AcrPull/Reader RBAC, tags, and least-privilege boundary healthy)."
+  echo "[deploy-console-azure] Skipping stage identities_rbac (verified: UAMIs, AcrPull/Reader RBAC, Key Vault access, tags, and least-privilege boundary healthy)."
   # The skip check only covers an explicit account, so earlier installs get the missing grant here.
   bind_openai_rbac
   emit_stage_skipped identities_rbac
@@ -4121,6 +4266,12 @@ else
     UAMI_AGENT_CLIENT_ID="$(az identity show -g "$RG" -n "$UAMI_AGENT" --query clientId -o tsv)"
   fi
 
+# The vault comes first, so that an administrator handoff can list its grants too.
+az_tag_args_for_component "secrets"
+_KV_ACCESS="private"
+[[ "$NETWORK_MODE" == "public" ]] && _KV_ACCESS="public"
+fdai_kv_ensure_vault "$KEY_VAULT_NAME" "$REGION" "$_KV_ACCESS" "${AZ_COMP_TAG_CLI_ARGS[@]}"
+reconcile_resource_tags_best_effort "$FDAI_KV_ID" "secrets"
 ensure_role_assignment_with_readback "$UAMI_CONSOLE_PRINCIPAL" "AcrPull" "$ACR_ID" "$UAMI_CONSOLE"
 ensure_role_assignment_with_readback "$UAMI_OPERATOR_PRINCIPAL" "AcrPull" "$ACR_ID" "$UAMI_OPERATOR"
 if [[ -n "${UAMI_AGENT_PRINCIPAL:-}" ]]; then
@@ -4139,6 +4290,7 @@ for console_ro_role in "Log Analytics Reader"; do
     || echo "[deploy-console-azure] NOTE: optional read-only role '${console_ro_role}' skipped for ${UAMI_CONSOLE} (insufficient privilege or already inherited)" >&2
 done
 ensure_role_assignment_with_readback "$UAMI_CORE_PRINCIPAL" "AcrPull" "$ACR_ID" "$UAMI_CORE"
+ensure_key_vault_grants
 # C2: The installation subscription (or its named resource groups) must be readable. Wider access for
 # `--observe-scope management-group` follows in step 4c and never blocks the installation.
 if [[ "$OBSERVE_SCOPE" == "rg" ]]; then
@@ -4289,7 +4441,7 @@ PUBLIC_PG_PW=""
 #   rc 0 found, rc 3 confirmed absent, rc 1 could not read (throttling/RBAC/network) - callers must
 #   NOT treat rc 1 as "absent" (that would silently rotate the PG admin password under live workloads).
 hydrate_existing_db_dsn() {
-  local out app_cand rc saw_fail=0 errf attempt
+  local out app_cand rc saw_fail=0
   if [[ -n "${FDAI_DATABASE_URL:-}" ]]; then
     printf '%s\n' "$FDAI_DATABASE_URL"
     return 0
@@ -4306,28 +4458,13 @@ hydrate_existing_db_dsn() {
       [[ "$rc" -eq 1 ]] && saw_fail=1
     done
   elif command -v kubectl >/dev/null 2>&1; then
-    errf="$(mktemp)"
-    for attempt in 1 2 3; do
-      rc=0
-      out="$(kubectl -n "$K8S_NAMESPACE" get secret fdai-db-secret -o jsonpath='{.data.FDAI_DATABASE_URL}' 2>"$errf")" || rc=$?
-      if [[ "$rc" -eq 0 ]]; then
-        break
-      fi
-      if grep -qiE 'NotFound|not found' "$errf"; then
-        break
-      fi
-      sleep "$(( attempt * ${FDAI_AZ_RETRY_BASE_DELAY:-2} ))"
-    done
+    rc=0
+    out="$(fdai_kv_aks_first_value "$K8S_NAMESPACE" FDAI_DATABASE_URL fdai-kv-core fdai-kv-operator fdai-kv-console fdai-db-secret)" || rc=$?
     if [[ "$rc" -eq 0 && -n "$out" ]]; then
-      rm -f "$errf"
-      printf '%s' "$out" | base64 -d
-      printf '\n'
+      printf '%s\n' "$out"
       return 0
     fi
-    if [[ "$rc" -ne 0 ]] && ! grep -qiE 'NotFound|not found' "$errf"; then
-      saw_fail=1
-    fi
-    rm -f "$errf"
+    [[ "$rc" -eq 1 ]] && saw_fail=1
   fi
   if [[ "$saw_fail" -eq 1 ]]; then
     return 1
@@ -4682,8 +4819,8 @@ if [[ "$RUNTIME" == "aca" ]]; then
   EXISTING_CONTROL_TOKEN="$(az containerapp secret show -g "$RG" -n "$CA_OPERATOR_NAME" --secret-name operator-control-token --query value -o tsv 2>/dev/null || true)"
   EXISTING_ENTRA_AUTH_SECRET="$(az containerapp secret show -g "$RG" -n "$CA_CONSOLE_NAME" --secret-name microsoft-provider-authentication-secret --query value -o tsv 2>/dev/null || true)"
 elif command -v kubectl >/dev/null 2>&1; then
-  EXISTING_ASSERT_KEY="$(kubectl -n "$K8S_NAMESPACE" get secret fdai-easy-auth-secret -o jsonpath='{.data.FDAI_EASY_AUTH_ASSERTION_KEY}' 2>/dev/null | base64 -d 2>/dev/null || true)"
-  EXISTING_CONTROL_TOKEN="$(kubectl -n "$K8S_NAMESPACE" get secret fdai-control-token-secret -o jsonpath='{.data.FDAI_OPERATOR_CONTROL_TOKEN}' 2>/dev/null | base64 -d 2>/dev/null || true)"
+  EXISTING_ASSERT_KEY="$(fdai_kv_aks_first_value "$K8S_NAMESPACE" FDAI_EASY_AUTH_ASSERTION_KEY fdai-kv-operator fdai-kv-console fdai-easy-auth-secret || true)"
+  EXISTING_CONTROL_TOKEN="$(fdai_kv_aks_first_value "$K8S_NAMESPACE" FDAI_OPERATOR_CONTROL_TOKEN fdai-kv-operator fdai-kv-console fdai-kv-core fdai-control-token-secret || true)"
 fi
 ASSERT_KEY="${EXISTING_ASSERT_KEY:-$(openssl rand -hex 32)}"
 OPERATOR_CONTROL_TOKEN="${EXISTING_CONTROL_TOKEN:-$(openssl rand -hex 32)}"
@@ -5155,6 +5292,11 @@ if [[ "$RUNTIME" == "aca" ]]; then
         _ACA_INFRA_OK=0
       fi
     fi
+    if [[ "$_ACA_INFRA_OK" -eq 1 && "$NETWORK_MODE" != "public" ]]; then
+      if ! verify_private_endpoint_and_dns "$(fdai_kv_private_dns_zone)" "vault" "$FDAI_KV_ID" "$PE_KV_NAME" "$VNET_NAME"; then
+        _ACA_INFRA_OK=0
+      fi
+    fi
     if [[ "$_ACA_INFRA_OK" -eq 1 && "$NETWORK_INTERNAL" == "1" && -n "$ENV_DEFAULT_DOMAIN" && -n "$ENV_STATIC_IP" ]]; then
       _aca_dns_rg="$RG"
       [[ "$PRIVATE_DNS_MODE" == "existing" ]] && _aca_dns_rg="$PRIVATE_DNS_RG"
@@ -5190,6 +5332,8 @@ if [[ "$RUNTIME" == "aca" ]]; then
       EXISTING_PG_PW="$(az containerapp secret show -g "$RG" -n "$CA_POSTGRES_NAME" --secret-name pg-password --query value -o tsv 2>/dev/null || true)"
       if [[ "$_PG_APP_PROV" != "Succeeded" || -z "$_PG_APP_READY" || "$_PG_APP_READY" != "$_PG_APP_LATEST" || -z "$EXISTING_PG_PW" ]]; then
         _ACA_INFRA_OK=0; STAGE_DRIFT_REASON="self-hosted Postgres '${CA_POSTGRES_NAME}' not ready or pg-password secret missing (state=${_PG_APP_PROV:-missing}, ready=${_PG_APP_READY:-none}, latest=${_PG_APP_LATEST:-none})"
+      elif ! fdai_kv_app_uses_refs "$(az containerapp show -g "$RG" -n "$CA_POSTGRES_NAME" -o json 2>/dev/null || true)" pg-password; then
+        _ACA_INFRA_OK=0; STAGE_DRIFT_REASON="self-hosted Postgres '${CA_POSTGRES_NAME}' keeps its password outside Key Vault"
       fi
     fi
     if [[ "$_ACA_INFRA_OK" -eq 1 ]]; then
@@ -5288,6 +5432,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
   fi
   if [[ "$NETWORK_MODE" != "public" ]]; then
     bind_postgres_private_endpoint "$VNET_NAME" "$SUBNET_PE"
+    bind_key_vault_private_endpoint "$VNET_NAME" "$SUBNET_PE"
   fi
   if [[ "$NEED_ACA_NFS" == "1" ]]; then
     STORAGE_SHARE="${STORAGE_SHARE:-fdai-pgdata}"
@@ -5490,12 +5635,21 @@ if [[ "$RUNTIME" == "aca" ]]; then
       fi
       unset _RETAINED_SELF_DSN
     fi
+    # A new vault version restarts the database, so write only a value that the app does not read yet.
+    _pgpw_in_vault=0
+    if [[ "$_pgpw_rc" -eq 0 && -n "$EXISTING_PG_PW" ]] \
+      && fdai_kv_app_uses_refs "$(az containerapp show -g "$RG" -n "$CA_POSTGRES_NAME" -o json 2>/dev/null || true)" pg-password; then
+      _pgpw_in_vault=1
+    fi
     if [[ -n "$EXISTING_PG_PW" ]]; then
       PG_PW="$EXISTING_PG_PW"
       unset EXISTING_PG_PW
       echo "[deploy-console-azure] Reusing existing ${CA_POSTGRES_NAME} password secret for idempotent rerun."
     else
       PG_PW="Fd$(openssl rand -hex 10)9A"
+    fi
+    if [[ "$_pgpw_in_vault" -eq 0 ]]; then
+      printf '%s' "$PG_PW" | fdai_kv_put_secret pg-password
     fi
     STORAGE_MOUNTED=0
     MOUNT_TYPE=""
@@ -5600,7 +5754,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
       --arg img "$PG_ACA_IMAGE" \
       --arg pgUser "$PG_USER" \
       --arg pgDb "$PG_DB" \
-      --arg pgPw "$PG_PW" \
+      --argjson pgSecrets "$(fdai_kv_ref_json "$UAMI_CONSOLE_ID" pg-password)" \
       --arg pgCmd "$PG_STARTUP_WRAPPER" \
       --arg useAcr "$PG_USE_ACR" \
       --arg mounted "$STORAGE_MOUNTED" \
@@ -5610,14 +5764,14 @@ if [[ "$RUNTIME" == "aca" ]]; then
       --argjson tags "$(az_tags_json_for_component "postgres")" \
       '({
         location: $loc,
-        identity: (if $useAcr == "1" then { type: "UserAssigned", userAssignedIdentities: { ($uamiId): {} } } else { type: "None" } end),
+        identity: { type: "UserAssigned", userAssignedIdentities: { ($uamiId): {} } },
         properties: {
           managedEnvironmentId: $envId,
           configuration: {
             activeRevisionsMode: "Single",
             ingress: { external: false, targetPort: 5432, exposedPort: 5432, transport: "tcp" },
             registries: (if $useAcr == "1" then [{ server: $acr, identity: $uamiId }] else [] end),
-            secrets: [{ name: "pg-password", value: $pgPw }]
+            secrets: $pgSecrets
           },
           template: {
             scale: { minReplicas: 1, maxReplicas: 1 },
@@ -6069,6 +6223,11 @@ MIG_PRIV_DOCKER_EOF
       elif ! aca_apps_match_openai_settings "$_CORE_APP_JSON" "$_OP_APP_JSON" "$_CON_APP_JSON"; then
         echo "[deploy-console-azure] Azure OpenAI settings of the installed apps differ from this run; updating the apps."
         _WL_OK=0
+      elif ! fdai_kv_app_uses_refs "$_CORE_APP_JSON" fdai-database-url operator-control-token \
+        || ! fdai_kv_app_uses_refs "$_OP_APP_JSON" fdai-database-url easy-auth-assertion-key operator-control-token \
+        || ! fdai_kv_app_uses_refs "$_CON_APP_JSON" fdai-database-url easy-auth-assertion-key operator-control-token microsoft-provider-authentication-secret; then
+        echo "[deploy-console-azure] The installed apps do not read all secrets from Key Vault '${FDAI_KV_NAME}'; updating the apps."
+        _WL_OK=0
       fi
       if [[ "$_WL_OK" -eq 1 ]]; then
         _AUTH_CLIENT_CUR="$(az rest --method GET \
@@ -6125,7 +6284,7 @@ MIG_PRIV_DOCKER_EOF
         echo "[deploy-console-azure] Skipping stage workloads_verify (verified: Core/Operator/Console Succeeded on '${IMAGE_TAG}', env/CIDRs aligned, Easy Auth bound to ${APP_ID}, and readiness healthy)."
         if ! report_install_readback; then echo "[deploy-console-azure] WARNING: Release Hub has not confirmed the installed version." >&2; fi
         _pe_json="{}"
-        for _pe_pair in "pe_file:${PE_FILE_NAME:-}" "pe_acr:${PE_ACR_NAME:-}" "pe_postgres:${PE_PG_NAME:-}"; do
+        for _pe_pair in "pe_file:${PE_FILE_NAME:-}" "pe_acr:${PE_ACR_NAME:-}" "pe_postgres:${PE_PG_NAME:-}" "pe_key_vault:${PE_KV_NAME:-}"; do
           _pk="${_pe_pair%%:*}"; _pn="${_pe_pair#*:}"
           [[ -n "$_pn" ]] || continue
           if _pe_cfg="$(az network private-endpoint show -g "$RG" -n "$_pn" --query '{ips:customDnsConfigs[].ipAddresses[],fqdns:customDnsConfigs[].fqdn}' -o json 2>/dev/null)"; then
@@ -6234,6 +6393,7 @@ MIG_PRIV_DOCKER_EOF
     if az containerapp show -g "$RG" -n "$app_name" >/dev/null 2>&1; then
       existing_secrets="$(az rest --method POST --uri "$list_secrets_uri" --query 'value' -o json 2>/dev/null || echo '[]')"
       jq -e 'type == "array"' <<<"$existing_secrets" >/dev/null 2>&1 || existing_secrets='[]'
+      existing_secrets="$(fdai_kv_strip_ref_values <<<"$existing_secrets")"
     fi
     local env_json
     env_json="$(printf '%s\n' "${env_pairs[@]}" | jq -Rsc '
@@ -6291,12 +6451,20 @@ MIG_PRIV_DOCKER_EOF
     wait_containerapp_provisioned "$app_name"
   }
 
+  # Write every value before an app refers to it.
+  printf '%s' "$FDAI_DB_DSN" | fdai_kv_put_secret fdai-database-url
+  printf '%s' "$OPERATOR_CONTROL_TOKEN" | fdai_kv_put_secret operator-control-token
+  printf '%s' "$ASSERT_KEY" | fdai_kv_put_secret easy-auth-assertion-key
+  _CONSOLE_SECRET_NAMES=(fdai-database-url easy-auth-assertion-key operator-control-token)
+  if [[ -n "${EXISTING_ENTRA_AUTH_SECRET:-}" ]]; then
+    printf '%s' "$EXISTING_ENTRA_AUTH_SECRET" | fdai_kv_put_secret microsoft-provider-authentication-secret
+    _CONSOLE_SECRET_NAMES+=(microsoft-provider-authentication-secret)
+  fi
+
   if [[ -n "$LICENSING_CREDENTIAL" ]]; then
     create_profiled_core_aca "${CORE_APP_ENV[@]}"
   else
-    ACA_UPSERT_SECRETS_JSON="$(jq -cn --rawfile db /dev/fd/3 --rawfile tok /dev/fd/4 \
-      '[{name:"fdai-database-url",value:$db},{name:"operator-control-token",value:$tok}]' \
-      3< <(printf '%s' "$FDAI_DB_DSN") 4< <(printf '%s' "$OPERATOR_CONTROL_TOKEN"))"
+    ACA_UPSERT_SECRETS_JSON="$(fdai_kv_ref_json "$UAMI_CORE_ID" fdai-database-url operator-control-token)"
     upsert_aca_workload_arm "$CA_CORE_NAME" "$(application_image core-control-plane)" \
       "$UAMI_CORE_ID" false 8014 1 2 0.5 "1.0Gi" "core" "${CORE_APP_ENV[@]}"
     unset ACA_UPSERT_SECRETS_JSON
@@ -6326,9 +6494,7 @@ MIG_PRIV_DOCKER_EOF
     "${STENCIL_ENV_ARGS[@]}"
     "${LLM_ENV_ARGS[@]}"
   )
-  ACA_UPSERT_SECRETS_JSON="$(jq -cn --rawfile db /dev/fd/3 --rawfile ak /dev/fd/4 --rawfile tok /dev/fd/5 \
-    '[{name:"fdai-database-url",value:$db},{name:"easy-auth-assertion-key",value:$ak},{name:"operator-control-token",value:$tok}]' \
-    3< <(printf '%s' "$FDAI_DB_DSN") 4< <(printf '%s' "$ASSERT_KEY") 5< <(printf '%s' "$OPERATOR_CONTROL_TOKEN"))"
+  ACA_UPSERT_SECRETS_JSON="$(fdai_kv_ref_json "$UAMI_OPERATOR_ID" fdai-database-url easy-auth-assertion-key operator-control-token)"
   upsert_aca_workload_arm "$CA_OPERATOR_NAME" "$(application_image operator-service)" \
     "$UAMI_OPERATOR_ID" false 8010 1 2 0.5 "1.0Gi" "operator-api" "${OPERATOR_APP_ENV[@]}"
 
@@ -6365,6 +6531,7 @@ MIG_PRIV_DOCKER_EOF
     "${STENCIL_ENV_ARGS[@]}"
     "${LLM_ENV_ARGS[@]}"
   )
+  ACA_UPSERT_SECRETS_JSON="$(fdai_kv_ref_json "$UAMI_CONSOLE_ID" "${_CONSOLE_SECRET_NAMES[@]}")"
   upsert_aca_workload_arm "$CA_CONSOLE_NAME" "$(application_image console-v1)" \
     "$UAMI_CONSOLE_ID" true 5290 1 3 1.0 "2.0Gi" "console" "${CONSOLE_APP_ENV[@]}"
   unset ACA_UPSERT_SECRETS_JSON
@@ -6520,19 +6687,17 @@ ENTRA_OWNER_HANDOFF_EOF
       echo "[deploy-console-azure] WARN: newly created Easy Auth client secret for appId=${APP_ID} did not validate within 30s (Entra propagation); Console login may fail until it propagates." >&2
     fi
   fi
-  # Upsert microsoft-provider-authentication-secret via ARM listSecrets + PATCH stdin (zero argv secrets)
-  _con_app_url="${ARM_ENDPOINT}/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${CA_CONSOLE_NAME}?api-version=2025-01-01"
+  # Store the Entra client secret in Key Vault and refer to it from the console app.
+  printf '%s' "$ENTRA_SECRET" | fdai_kv_put_secret microsoft-provider-authentication-secret
   _con_list_secrets_url="${ARM_ENDPOINT}/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${CA_CONSOLE_NAME}/listSecrets?api-version=2025-01-01"
   if ! _con_existing_secrets="$(az rest --method POST --uri "$_con_list_secrets_url" --query 'value' -o json 2>/dev/null)" || ! jq -e 'type == "array"' <<<"$_con_existing_secrets" >/dev/null 2>&1; then
     echo "ERROR: could not read existing secrets on '${CA_CONSOLE_NAME}' via listSecrets before upserting Easy Auth secret." >&2
     exit 1
   fi
-  jq -cn --argjson existing "$_con_existing_secrets" --rawfile esec /dev/fd/3 '
-    {properties: {configuration: {secrets: (
-      [$existing[] | select(.name != "microsoft-provider-authentication-secret")]
-      + [{name: "microsoft-provider-authentication-secret", value: $esec}]
-    )}}}' 3< <(printf '%s' "$ENTRA_SECRET") \
-    | az rest --method PATCH --uri "$_con_app_url" --body @/dev/stdin --headers "Content-Type=application/json" --output none
+  fdai_aca_patch_secrets "/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${CA_CONSOLE_NAME}" \
+    "$(fdai_kv_strip_ref_values <<<"$_con_existing_secrets" \
+      | jq -c --argjson add "$(fdai_kv_ref_json "$UAMI_CONSOLE_ID" microsoft-provider-authentication-secret)" \
+        '[.[] | select(.name != "microsoft-provider-authentication-secret")] + $add')"
   unset _con_existing_secrets ENTRA_SECRET EXISTING_ENTRA_AUTH_SECRET ASSERT_KEY OPERATOR_CONTROL_TOKEN FDAI_DB_DSN
   # The PATCH is applied asynchronously; an authConfigs PUT that references the secret before it
   # lands fails with AuthConfigSecretRefNotFound. Wait for provisioning and the secret name.
@@ -6741,7 +6906,7 @@ AUTH_EOF
   deploy_lifecycle_agent
   if ! report_install_readback; then echo "[deploy-console-azure] WARNING: Release Hub has not confirmed the installed version." >&2; fi
   _pe_json="{}"
-  for _pe_pair in "pe_file:${PE_FILE_NAME:-}" "pe_acr:${PE_ACR_NAME:-}" "pe_postgres:${PE_PG_NAME:-}"; do
+  for _pe_pair in "pe_file:${PE_FILE_NAME:-}" "pe_acr:${PE_ACR_NAME:-}" "pe_postgres:${PE_PG_NAME:-}" "pe_key_vault:${PE_KV_NAME:-}"; do
     _pk="${_pe_pair%%:*}"; _pn="${_pe_pair#*:}"
     if [[ -n "$_pn" ]] && _pe_cfg="$(az network private-endpoint show -g "$RG" -n "$_pn" --query '{ips:customDnsConfigs[].ipAddresses[],fqdns:customDnsConfigs[].fqdn}' -o json 2>/dev/null)"; then
       _pe_json="$(jq -cn --argjson base "$_pe_json" --arg k "$_pk" --argjson v "$_pe_cfg" '$base + {($k): $v}')"
@@ -6833,6 +6998,8 @@ if [[ -n "$_AKS_INFO_JSON" ]]; then
       _AKS_OK=0; STAGE_DRIFT_REASON="AKS cluster '${AKS_CLUSTER}' is Stopped"
     elif [[ "${_AKS_OIDC_EN,,}" != "true" || "${_AKS_WI_EN,,}" != "true" ]]; then
       _AKS_OK=0; STAGE_DRIFT_REASON="AKS OIDC Issuer or Workload Identity not enabled"
+    elif [[ "$(jq -r '.addonProfiles.azureKeyvaultSecretsProvider.enabled // false' <<<"$_AKS_INFO_JSON")" != "true" ]]; then
+      _AKS_OK=0; STAGE_DRIFT_REASON="AKS Key Vault secrets add-on not enabled"
     fi
     if [[ "$_AKS_OK" -eq 1 && "$NETWORK_MODE" != "public" ]]; then
       AKS_VNET_NAME="$RESOLVED_VNET_NAME"
@@ -6846,6 +7013,8 @@ if [[ -n "$_AKS_INFO_JSON" ]]; then
       elif ! verify_private_endpoint_and_dns "privatelink.azurecr.io" "registry" "$ACR_ID" "$PE_ACR_NAME" "$AKS_VNET_NAME" \
         || [[ "$(az acr show -g "$ACR_RG" -n "$ACR_NAME" --query publicNetworkAccess -o tsv 2>/dev/null || echo Enabled)" != "Disabled" ]]; then
         _AKS_OK=0; STAGE_DRIFT_REASON="${STAGE_DRIFT_REASON:-ACR Private Endpoint/DNS or publicNetworkAccess=Disabled drift}"
+      elif ! verify_private_endpoint_and_dns "$(fdai_kv_private_dns_zone)" "vault" "$FDAI_KV_ID" "$PE_KV_NAME" "$AKS_VNET_NAME"; then
+        _AKS_OK=0
       elif [[ "$DATABASE_MODE" == "managed" && -n "$PRIVATE_PG_ID" ]]; then
         if ! verify_private_endpoint_and_dns "privatelink.${PG_DNS_SUFFIX}" "postgresqlServer" "$PRIVATE_PG_ID" "$PE_PG_NAME" "$AKS_VNET_NAME"; then
           _AKS_OK=0
@@ -6865,14 +7034,14 @@ if [[ -n "$_AKS_INFO_JSON" ]]; then
       if ! kubectl get namespace "$K8S_NAMESPACE" >/dev/null 2>&1; then
         _AKS_OK=0; STAGE_DRIFT_REASON="Kubernetes namespace '${K8S_NAMESPACE}' missing"
       elif [[ "$DATABASE_MODE" == "self-hosted" ]]; then
-        EXISTING_AKS_PG_PW="$(kubectl -n "$K8S_NAMESPACE" get secret fdai-postgres-auth -o jsonpath='{.data.POSTGRES_PASSWORD}' 2>/dev/null | base64 -d 2>/dev/null || true)"
+        EXISTING_AKS_PG_PW="$(fdai_kv_aks_secret_value "$K8S_NAMESPACE" fdai-kv-postgres POSTGRES_PASSWORD || true)"
         _AKS_PG_READY_REPS="$(kubectl -n "$K8S_NAMESPACE" get statefulset fdai-postgres -o jsonpath='{.status.readyReplicas}' 2>/dev/null || echo 0)"
         if [[ -n "$EXISTING_AKS_PG_PW" && "${_AKS_PG_READY_REPS:-0}" =~ ^[1-9][0-9]*$ ]]; then
           FDAI_DB_DSN="postgresql://${PG_USER}:${EXISTING_AKS_PG_PW}@fdai-postgres.${K8S_NAMESPACE}.svc.cluster.local:5432/${PG_DB}?sslmode=disable"
           unset EXISTING_AKS_PG_PW
           _DB_PREEXISTED=1
         else
-          _AKS_OK=0; STAGE_DRIFT_REASON="AKS self-hosted Postgres not ready or secret missing"
+          _AKS_OK=0; STAGE_DRIFT_REASON="AKS self-hosted Postgres not ready or its password not read from Key Vault"
         fi
       fi
     fi
@@ -6935,6 +7104,7 @@ if [[ "$NETWORK_MODE" != "public" ]]; then
   fi
   lock_acr_private_endpoint "$AKS_VNET_NAME" "$SUBNET_PE"
   bind_postgres_private_endpoint "$AKS_VNET_NAME" "$SUBNET_PE"
+  bind_key_vault_private_endpoint "$AKS_VNET_NAME" "$SUBNET_PE"
 fi
 if ! az aks show -g "$RG" -n "$AKS_CLUSTER" >/dev/null 2>&1; then
   if [[ -z "$AKS_VM_SIZE" ]]; then
@@ -7075,25 +7245,15 @@ if [[ "$NETWORK_MODE" == "full-private" ]]; then
 fi
 
 kubectl create namespace "$K8S_NAMESPACE" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
-mount_aks_licensing
+fdai_kv_aks_ensure_driver "$AKS_CLUSTER"
 
-az identity federated-credential create -g "$RG" --identity-name "$UAMI_CONSOLE" \
-  --name "aks-${K8S_NAMESPACE}-console" \
-  --issuer "$AKS_OIDC_ISSUER" \
-  --subject "system:serviceaccount:${K8S_NAMESPACE}:fdai-console-sa" \
-  --audience "api://AzureADTokenExchange" -o none 2>/dev/null || true
-
-az identity federated-credential create -g "$RG" --identity-name "$UAMI_OPERATOR" \
-  --name "aks-${K8S_NAMESPACE}-operator" \
-  --issuer "$AKS_OIDC_ISSUER" \
-  --subject "system:serviceaccount:${K8S_NAMESPACE}:fdai-operator-sa" \
-  --audience "api://AzureADTokenExchange" -o none 2>/dev/null || true
-
-az identity federated-credential create -g "$RG" --identity-name "$UAMI_CORE" \
-  --name "aks-${K8S_NAMESPACE}-core" \
-  --issuer "$AKS_OIDC_ISSUER" \
-  --subject "system:serviceaccount:${K8S_NAMESPACE}:fdai-core-sa" \
-  --audience "api://AzureADTokenExchange" -o none 2>/dev/null || true
+# Pods read Key Vault through these links.
+fdai_kv_aks_federate "$UAMI_CONSOLE" "aks-${K8S_NAMESPACE}-console" "$AKS_OIDC_ISSUER" "$K8S_NAMESPACE" fdai-console-sa
+fdai_kv_aks_federate "$UAMI_OPERATOR" "aks-${K8S_NAMESPACE}-operator" "$AKS_OIDC_ISSUER" "$K8S_NAMESPACE" fdai-operator-sa
+fdai_kv_aks_federate "$UAMI_CORE" "aks-${K8S_NAMESPACE}-core" "$AKS_OIDC_ISSUER" "$K8S_NAMESPACE" fdai-core-sa
+if [[ "$DATABASE_MODE" == "self-hosted" ]]; then
+  fdai_kv_aks_federate "$UAMI_CONSOLE" "aks-${K8S_NAMESPACE}-postgres" "$AKS_OIDC_ISSUER" "$K8S_NAMESPACE" fdai-postgres-sa
+fi
 if [[ "${#CORE_EXTRA_UAMI_IDS[@]}" -gt 0 ]]; then
   fdai_oa_federate_pool "$AKS_OIDC_ISSUER" "system:serviceaccount:${K8S_NAMESPACE}:fdai-core-sa" "aks-${K8S_NAMESPACE}-core" \
     || echo "[deploy-console-azure] WARN: some Resource Graph reader identities are not linked to the Core service account; re-run to retry." >&2
@@ -7135,43 +7295,71 @@ metadata:
 SA_EOF
 
 if [[ "$DATABASE_MODE" == "self-hosted" ]]; then
-  _aks_pw_err="$(mktemp)"
+  kubectl -n "$K8S_NAMESPACE" apply -f - >/dev/null <<PGSA_EOF
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: fdai-postgres-sa
+  labels:
+    app.kubernetes.io/part-of: fdai
+    app.kubernetes.io/component: postgres
+    fdai.io/managed: "true"
+  annotations:
+    azure.workload.identity/client-id: "${UAMI_CONSOLE_CLIENT_ID}"
+PGSA_EOF
+  AKS_PG_IMAGE="$PGVECTOR_PINNED_IMAGE"
+  if [[ "$PREBUILT_PGVECTOR_AVAILABLE" == "1" || "$NETWORK_MODE" != "public" ]]; then
+    AKS_PG_IMAGE="${ACR_LOGIN}/fdai-pgvector:pg16"
+  fi
+  fdai_kv_aks_apply_class "$K8S_NAMESPACE" fdai-kv-postgres "$UAMI_CONSOLE_CLIENT_ID" "$TENANT_ID" pg-password=POSTGRES_PASSWORD
+  start_aks_kv_check() {
+    CLEANUP_AKS_KV_CHECK=1
+    fdai_kv_aks_probe_start "$K8S_NAMESPACE" fdai-kv-postgres fdai-postgres-sa "$AKS_PG_IMAGE" POSTGRES_PASSWORD
+  }
+
   _aks_pw_rc=0
-  _aks_pw_b64="$(kubectl -n "$K8S_NAMESPACE" get secret fdai-postgres-auth -o jsonpath='{.data.POSTGRES_PASSWORD}' 2>"$_aks_pw_err")" || _aks_pw_rc=$?
-  if [[ "$_aks_pw_rc" -ne 0 ]] && ! grep -qiE 'NotFound|not found' "$_aks_pw_err"; then
-    rm -f "$_aks_pw_err"
-    echo "ERROR: could not read Kubernetes secret 'fdai-postgres-auth' (read failure is not 'absent'; refusing to generate a new password that would not match the existing data volume)." >&2
+  PG_PW="$(fdai_kv_aks_first_value "$K8S_NAMESPACE" POSTGRES_PASSWORD fdai-kv-postgres fdai-postgres-auth)" || _aks_pw_rc=$?
+  if [[ "$_aks_pw_rc" -eq 1 ]]; then
+    echo "ERROR: could not read the PostgreSQL password from Kubernetes (read failure is not 'absent'; refusing to generate a new password that would not match the existing data volume)." >&2
     exit 1
   fi
-  rm -f "$_aks_pw_err"
-  EXISTING_AKS_PG_PW=""
-  [[ -n "$_aks_pw_b64" ]] && EXISTING_AKS_PG_PW="$(printf '%s' "$_aks_pw_b64" | base64 -d)"
-  unset _aks_pw_b64
-  if [[ -n "$EXISTING_AKS_PG_PW" ]]; then
-    PG_PW="$EXISTING_AKS_PG_PW"
-    unset EXISTING_AKS_PG_PW
-    echo "[deploy-console-azure] Reusing existing AKS fdai-postgres-auth password secret for idempotent rerun."
+  if [[ "$_aks_pw_rc" -eq 0 ]]; then
+    echo "[deploy-console-azure] Reusing the existing AKS PostgreSQL password for idempotent rerun."
+  elif kubectl -n "$K8S_NAMESPACE" get pvc postgres-data-fdai-postgres-0 >/dev/null 2>&1; then
+    # A data volume exists and only Key Vault still has its password.
+    echo "[deploy-console-azure] Reading the PostgreSQL password of the existing data volume from Key Vault..."
+    if ! start_aks_kv_check || ! PG_PW="$(fdai_kv_aks_secret_value "$K8S_NAMESPACE" fdai-kv-postgres POSTGRES_PASSWORD)"; then
+      echo "ERROR: the PostgreSQL data volume 'postgres-data-fdai-postgres-0' exists, but its password cannot be read from Key Vault '${FDAI_KV_NAME}' (secret pg-password). Refusing to generate a new password that would not match the existing data volume." >&2
+      exit 1
+    fi
   else
     PG_PW="$(generate_pg_password)"
   fi
-  kubectl -n "$K8S_NAMESPACE" apply -f - >/dev/null <<PGSEC_EOF
-apiVersion: v1
-kind: Secret
-metadata:
-  name: fdai-postgres-auth
-type: Opaque
-stringData:
-  POSTGRES_USER: "${PG_USER}"
-  POSTGRES_PASSWORD: "${PG_PW}"
-  POSTGRES_DB: "${PG_DB}"
-PGSEC_EOF
+  printf '%s' "$PG_PW" | fdai_kv_put_secret pg-password
 
-  kubectl -n "$K8S_NAMESPACE" apply -f "$ROOT/deploy_rs/k8s-postgres-statefulset.yaml" >/dev/null
-  if [[ "$PREBUILT_PGVECTOR_AVAILABLE" == "1" || "$NETWORK_MODE" != "public" ]]; then
-    kubectl -n "$K8S_NAMESPACE" set image statefulset/fdai-postgres "postgres=${ACR_LOGIN}/fdai-pgvector:pg16" >/dev/null
+  # Prove the Key Vault path before a running database starts to depend on it.
+  _aks_pg_refs="$(kubectl -n "$K8S_NAMESPACE" get statefulset fdai-postgres -o json 2>/dev/null \
+    | jq -r '[.spec.template.spec.volumes[]?.name] | join(",")' 2>/dev/null || true)"
+  if [[ ",${_aks_pg_refs}," != *",fdai-kv-postgres,"* && "${CLEANUP_AKS_KV_CHECK:-0}" != "1" ]] \
+    && kubectl -n "$K8S_NAMESPACE" get statefulset fdai-postgres >/dev/null 2>&1; then
+    echo "[deploy-console-azure] Checking that AKS pods can read Key Vault before PostgreSQL moves to it..."
+    start_aks_kv_check || exit 1
   fi
+  kubectl -n "$K8S_NAMESPACE" create --dry-run=client -f "$ROOT/deploy_rs/k8s-postgres-statefulset.yaml" -o json \
+    | jq -cs --arg image "$AKS_PG_IMAGE" --arg user "$PG_USER" --arg db "$PG_DB" '
+        {apiVersion:"v1", kind:"List", items: [.[] | if .kind == "List" then .items[] else . end
+          | if .kind == "StatefulSet" then .spec.template.spec.containers[0] |= (.image = $image
+              | .env |= map(if .name == "POSTGRES_USER" then .value = $user elif .name == "POSTGRES_DB" then .value = $db else . end))
+            else . end]}' \
+    | kubectl -n "$K8S_NAMESPACE" apply -f - >/dev/null
   echo "[deploy-console-azure] Waiting for AKS self-hosted PostgreSQL StatefulSet fdai-postgres-0..."
-  kubectl -n "$K8S_NAMESPACE" rollout status statefulset/fdai-postgres --timeout=300s
+  fdai_kv_aks_rollout "$K8S_NAMESPACE" statefulset/fdai-postgres 300s
+  if [[ "${CLEANUP_AKS_KV_CHECK:-0}" == "1" ]]; then
+    fdai_kv_aks_probe_stop "$K8S_NAMESPACE"
+    CLEANUP_AKS_KV_CHECK=0
+  fi
+  fdai_kv_aks_retire_secret "$K8S_NAMESPACE" fdai-postgres-auth \
+    POSTGRES_USER "$PG_USER" POSTGRES_PASSWORD "$PG_PW" POSTGRES_DB "$PG_DB"
   FDAI_DB_DSN="postgresql://${PG_USER}:${PG_PW}@fdai-postgres.${K8S_NAMESPACE}.svc.cluster.local:5432/${PG_DB}?sslmode=disable"
   unset PG_PW
 fi
@@ -7185,37 +7373,24 @@ if [[ "$NETWORK_MODE" != "public" ]]; then
   restore_acr_private_if_temporarily_opened
 fi
 
-# Least-privilege split Secrets via stdin YAML:
-# - fdai-db-secret: Core, Operator, Console
-# - fdai-easy-auth-secret: Operator and Console ONLY (NEVER Core)
-# - fdai-control-token-secret: Core, Operator, Console internal fail-closed control token
-kubectl -n "$K8S_NAMESPACE" apply -f - >/dev/null <<RTSEC_EOF
-apiVersion: v1
-kind: Secret
-metadata:
-  name: fdai-db-secret
-type: Opaque
-stringData:
-  FDAI_DATABASE_URL: "${FDAI_DB_DSN}"
-  FDAI_STATE_STORE_DSN: "${FDAI_DB_DSN}"
----
-apiVersion: v1
-kind: Secret
-metadata:
-  name: fdai-easy-auth-secret
-type: Opaque
-stringData:
-  FDAI_EASY_AUTH_ASSERTION_KEY: "${ASSERT_KEY}"
----
-apiVersion: v1
-kind: Secret
-metadata:
-  name: fdai-control-token-secret
-type: Opaque
-stringData:
-  FDAI_OPERATOR_CONTROL_TOKEN: "${OPERATOR_CONTROL_TOKEN}"
-RTSEC_EOF
-unset FDAI_DB_DSN ASSERT_KEY OPERATOR_CONTROL_TOKEN
+# Key Vault holds the values; each app mounts only its own class with its own identity.
+# - database URL and internal control token: Core, Operator, Console
+# - Easy Auth assertion key: Operator and Console ONLY (NEVER Core)
+printf '%s' "$FDAI_DB_DSN" | fdai_kv_put_secret fdai-database-url
+printf '%s' "$OPERATOR_CONTROL_TOKEN" | fdai_kv_put_secret operator-control-token
+printf '%s' "$ASSERT_KEY" | fdai_kv_put_secret easy-auth-assertion-key
+_K8S_DB_MAP="fdai-database-url=FDAI_DATABASE_URL,FDAI_STATE_STORE_DSN"
+_K8S_TOKEN_MAP="operator-control-token=FDAI_OPERATOR_CONTROL_TOKEN"
+_K8S_ASSERT_MAP="easy-auth-assertion-key=FDAI_EASY_AUTH_ASSERTION_KEY"
+fdai_kv_aks_apply_class "$K8S_NAMESPACE" fdai-kv-core "$UAMI_CORE_CLIENT_ID" "$TENANT_ID" "$_K8S_DB_MAP" "$_K8S_TOKEN_MAP"
+fdai_kv_aks_apply_class "$K8S_NAMESPACE" fdai-kv-operator "$UAMI_OPERATOR_CLIENT_ID" "$TENANT_ID" "$_K8S_DB_MAP" "$_K8S_TOKEN_MAP" "$_K8S_ASSERT_MAP"
+fdai_kv_aks_apply_class "$K8S_NAMESPACE" fdai-kv-console "$UAMI_CONSOLE_CLIENT_ID" "$TENANT_ID" "$_K8S_DB_MAP" "$_K8S_TOKEN_MAP" "$_K8S_ASSERT_MAP"
+_K8S_CORE_VALUES=(FDAI_DATABASE_URL "$FDAI_DB_DSN" FDAI_STATE_STORE_DSN "$FDAI_DB_DSN" FDAI_OPERATOR_CONTROL_TOKEN "$OPERATOR_CONTROL_TOKEN")
+_K8S_AUTH_VALUES=("${_K8S_CORE_VALUES[@]}" FDAI_EASY_AUTH_ASSERTION_KEY "$ASSERT_KEY")
+fdai_kv_aks_drop_stale_secret "$K8S_NAMESPACE" fdai-kv-core "${_K8S_CORE_VALUES[@]}"
+fdai_kv_aks_drop_stale_secret "$K8S_NAMESPACE" fdai-kv-operator "${_K8S_AUTH_VALUES[@]}"
+fdai_kv_aks_drop_stale_secret "$K8S_NAMESPACE" fdai-kv-console "${_K8S_AUTH_VALUES[@]}"
+mount_aks_licensing
 
 _AKS_MIG_DIGEST="$(compute_migrations_digest)"
 _AKS_MIG_SKIPPED=0
@@ -7463,8 +7638,8 @@ fi
 # label, secrets, and parity env vars before a single atomic `kubectl apply` (zero CrashLoopBackOff
 # window from default template tags or missing SA/env).
 render_and_apply_aks_deployment() {
-  local manifest_file="$1" container_name="$2" target_image="$3" sa_name="$4"
-  shift 4
+  local manifest_file="$1" container_name="$2" target_image="$3" sa_name="$4" kv_class="$5"
+  shift 5
   local rendered_json
   rendered_json="$(mktemp /tmp/.fdai-aks-deploy-XXXXXX.json)"
   TEMP_FILES+=("$rendered_json")
@@ -7473,23 +7648,25 @@ render_and_apply_aks_deployment() {
         .spec.template.metadata.labels["azure.workload.identity/use"] = "true"
         | .spec.template.spec.serviceAccountName = $sa
       ' > "$rendered_json"
-  kubectl set env --local -f "$rendered_json" "$@" -o yaml \
+  local -a kv_keys=(FDAI_DATABASE_URL FDAI_STATE_STORE_DSN FDAI_OPERATOR_CONTROL_TOKEN)
+  [[ "$kv_class" == "fdai-kv-core" ]] || kv_keys+=(FDAI_EASY_AUTH_ASSERTION_KEY)
+  kubectl set env --local -f "$rendered_json" "$@" -o json \
+    | fdai_kv_aks_attach "$kv_class" "${kv_keys[@]}" \
+    | if [[ "$kv_class" == "fdai-kv-core" && -n "$LICENSING_CREDENTIAL" ]]; then
+        fdai_kv_aks_attach fdai-kv-core-licensing FDAI_RUNTIME_INSTALLATION_CREDENTIAL FDAI_RUNTIME_ENTITLEMENT_RECIPIENT_KEY
+      else
+        cat
+      fi \
     | kubectl -n "$K8S_NAMESPACE" apply -f - >/dev/null
   rm -f "$rendered_json"
 }
 
-_K8S_CORE_EXTRA_SECRETS=()
-if [[ -n "$LICENSING_CREDENTIAL" ]]; then
-  _K8S_CORE_EXTRA_SECRETS=(--from=secret/fdai-native-licensing)
-fi
 render_and_apply_aks_deployment \
   "$ROOT/deploy_rs/k8s-core-deployment.yaml" \
   "core-control-plane" \
   "$(application_image core-control-plane)" \
   "fdai-core-sa" \
-  --from=secret/fdai-db-secret \
-  --from=secret/fdai-control-token-secret \
-  "${_K8S_CORE_EXTRA_SECRETS[@]}" \
+  fdai-kv-core \
   FDAI_EXECUTION_VENUE=deployed \
   FDAI_EXTENDED_OBSERVERS_ENABLED=1 \
   FDAI_KUBERNETES_SUBSCRIPTION_DISCOVERY=1 \
@@ -7519,9 +7696,7 @@ render_and_apply_aks_deployment \
   "operator" \
   "$(application_image operator-service)" \
   "fdai-operator-sa" \
-  --from=secret/fdai-db-secret \
-  --from=secret/fdai-easy-auth-secret \
-  --from=secret/fdai-control-token-secret \
+  fdai-kv-operator \
   FDAI_EXECUTION_VENUE=deployed \
   FDAI_REPO_ROOT=/app \
   FDAI_OPERATOR_SERVICE_HOST=0.0.0.0 \
@@ -7544,9 +7719,7 @@ render_and_apply_aks_deployment \
   "console-v1" \
   "$(application_image console-v1)" \
   "fdai-console-sa" \
-  --from=secret/fdai-db-secret \
-  --from=secret/fdai-easy-auth-secret \
-  --from=secret/fdai-control-token-secret \
+  fdai-kv-console \
   FDAI_EXECUTION_VENUE=deployed \
   HOME=/tmp \
   XDG_CONFIG_HOME=/tmp/.config \
@@ -7691,9 +7864,15 @@ spec:
           port: 8010
 K8S_GOV_EOF
 
-kubectl -n "$K8S_NAMESPACE" rollout status deployment/fdai-core-control-plane --timeout=240s
-kubectl -n "$K8S_NAMESPACE" rollout status deployment/fdai-operator-service --timeout=240s
-kubectl -n "$K8S_NAMESPACE" rollout status deployment/fdai-console-v1 --timeout=240s
+fdai_kv_aks_converge "$K8S_NAMESPACE" deployment/fdai-core-control-plane fdai-kv-core "${_K8S_CORE_VALUES[@]}"
+fdai_kv_aks_converge "$K8S_NAMESPACE" deployment/fdai-operator-service fdai-kv-operator "${_K8S_AUTH_VALUES[@]}"
+fdai_kv_aks_converge "$K8S_NAMESPACE" deployment/fdai-console-v1 fdai-kv-console "${_K8S_AUTH_VALUES[@]}"
+converge_aks_licensing
+# The apps now read Key Vault; remove the Secrets that an earlier version created.
+fdai_kv_aks_retire_secret "$K8S_NAMESPACE" fdai-db-secret FDAI_DATABASE_URL "$FDAI_DB_DSN" FDAI_STATE_STORE_DSN "$FDAI_DB_DSN"
+fdai_kv_aks_retire_secret "$K8S_NAMESPACE" fdai-easy-auth-secret FDAI_EASY_AUTH_ASSERTION_KEY "$ASSERT_KEY"
+fdai_kv_aks_retire_secret "$K8S_NAMESPACE" fdai-control-token-secret FDAI_OPERATOR_CONTROL_TOKEN "$OPERATOR_CONTROL_TOKEN"
+unset FDAI_DB_DSN ASSERT_KEY OPERATOR_CONTROL_TOKEN _K8S_CORE_VALUES _K8S_AUTH_VALUES
 
 REDIRECT_BASE="${CUSTOM_DOMAIN:+https://${CUSTOM_DOMAIN}}"
 if [[ -n "$REDIRECT_BASE" ]]; then
@@ -7705,7 +7884,7 @@ fi
 deploy_lifecycle_agent
 if ! report_install_readback; then echo "[deploy-console-azure] WARNING: Release Hub has not confirmed the installed version." >&2; fi
 _aks_pe_json="{}"
-for _pe_pair in "pe_acr:${PE_ACR_NAME:-}" "pe_postgres:${PE_PG_NAME:-}"; do
+for _pe_pair in "pe_acr:${PE_ACR_NAME:-}" "pe_postgres:${PE_PG_NAME:-}" "pe_key_vault:${PE_KV_NAME:-}"; do
   _pk="${_pe_pair%%:*}"; _pn="${_pe_pair#*:}"
   if [[ -n "$_pn" ]] && _pe_cfg="$(az network private-endpoint show -g "$RG" -n "$_pn" --query '{ips:customDnsConfigs[].ipAddresses[],fqdns:customDnsConfigs[].fqdn}' -o json 2>/dev/null)"; then
     _aks_pe_json="$(jq -cn --argjson base "$_aks_pe_json" --arg k "$_pk" --argjson v "$_pe_cfg" '$base + {($k): $v}')"

@@ -356,11 +356,25 @@ case "$*" in
   "rest --method GET "*"/appRoleAssignedTo"*)
     echo "${MOCK_OWNER_ASSIGNED_COUNT:-1}"
     ;;
+  "keyvault show "*)
+    jq -cn '{name:"kv-upd", id:"/subscriptions/1111/resourceGroups/rg-fdai-mock/providers/Microsoft.KeyVault/vaults/kv-upd", properties:{vaultUri:"https://kv-upd.vault.azure.net/", enableRbacAuthorization:true}}'
+    ;;
+  "rest --method put "*"/vaults/kv-upd/secrets/"*)
+    cat > "$STATE_DIR/vault_secret.json"
+    ;;
+  "rest --verbose --method PATCH "*)
+    args=("$@")
+    for ((i=0; i<${#args[@]}; i++)); do
+      [[ "${args[$i]}" == "--body" ]] && cp "${args[$((i+1))]#@}" "$STATE_DIR/last_con_patch.json"
+    done
+    echo "AUTH_SECRET_PATCHED" >> "$MOCK_LOG"
+    ;;
   "rest --method POST "*"/listSecrets"*)
     if [[ "$*" == *"value[].name"* ]]; then
       printf 'fdai-database-url\nmicrosoft-provider-authentication-secret\n'
     else
-      echo '[{"name":"fdai-database-url","value":"postgresql://user:pass@pg:5432/fdai"}]'
+      jq -cn --arg kv "${MOCK_KV:-0}" '[{name:"fdai-database-url",value:"postgresql://user:pass@pg:5432/fdai"},{name:"microsoft-provider-authentication-secret",value:"old"}]
+        | if $kv == "1" then map(. + {keyVaultUrl:("https://kv-upd.vault.azure.net/secrets/" + .name), identity:"/uami/console"}) else . end'
     fi
     ;;
   "rest --method PATCH "*"/containerApps/"*)
@@ -466,8 +480,13 @@ cat > "$MOCK_BIN/kubectl" <<'MOCK_KUBECTL'
 set -euo pipefail
 echo "KUBECTL: $*" >> "$MOCK_LOG"
 case "$*" in
+  *"get secret fdai-kv-"*)
+    [[ "${MOCK_KV:-0}" == "1" && "$*" == *"fdai-kv-core"* ]] || { echo 'Error from server (NotFound): secrets not found' >&2; exit 1; }
+    jq -cn '{data:{FDAI_DATABASE_URL:("postgresql://user:pass@psql-mock.postgres.database.azure.com:5432/fdai"|@base64)}}'
+    ;;
   *"get secret fdai-db-secret"*)
-    printf '%s' "postgresql://user:pass@psql-mock.postgres.database.azure.com:5432/fdai" | base64
+    [[ "${MOCK_KV:-0}" == "0" ]] || { echo 'Error from server (NotFound): secrets not found' >&2; exit 1; }
+    jq -cn '{data:{FDAI_DATABASE_URL:("postgresql://user:pass@psql-mock.postgres.database.azure.com:5432/fdai"|@base64)}}'
     ;;
   *"get deployment fdai-lifecycle-agent"*)
     [[ "${MOCK_AGENT:-0}" == "1" ]] && exit 0 || exit 1
@@ -713,6 +732,11 @@ MOCK_MODE="aks" bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-
 grep -q "KUBECTL: -n fdai apply -f -" "$MOCK_LOG"
 grep -q "KUBECTL: -n fdai set image deployment/fdai-console-v1 console-v1=custacr123.azurecr.io/fdai-console-v1@${DG_WEB}" "$MOCK_LOG"
 ! grep -q "set image deployment/fdai-core-control-plane" "$MOCK_LOG"
+grep -q "name: fdai-db-secret" "$STATE_DIR/last_k8s_apply.yaml"
+printf '%s' "custacr123.azurecr.io/fdai-console-v1:1.2.0" > "$STATE_DIR/k8s_fdai-console-v1"
+kv_out="$(MOCK_KV=1 MOCK_MODE="aks" bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --only console-v1 --allow-skew --yes)"
+grep -q "name: fdai-kv-core" "$STATE_DIR/last_k8s_apply.yaml"
+! grep -q "outside Azure Key Vault" <<<"$kv_out"
 
 # --- Test 13: publish-console-release.sh --dry-run includes pg-migrator & anonymous_pull ---
 echo "[test] 13. publish-console-release.sh --dry-run emits pg-migrator and anonymous_pull=true"
@@ -1081,6 +1105,16 @@ grep -q "REV_RESTARTED" "$MOCK_LOG"
 ! grep -q "acr import" "$MOCK_LOG"
 ! grep -q "containerapp job start" "$MOCK_LOG"
 grep -q "skipping ACR import and proceeding to auth repair" <<<"$auth_only_out"
+
+: > "$MOCK_LOG"
+MOCK_KV=1 MOCK_EASY_AUTH=1 MOCK_ENTRA_SECRET_FILE="$STATE_DIR/corrupted_secret.txt" \
+  FDAI_LIVE_PROBE_ATTEMPTS=1 FDAI_AUTH_SECRET_WAIT_ATTEMPTS=2 FDAI_AUTH_SECRET_WAIT_INTERVAL=0 \
+  FDAI_ENTRA_SECRET_PROPAGATION_ATTEMPTS=2 FDAI_ENTRA_SECRET_PROPAGATION_INTERVAL=0 \
+  bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --yes >/dev/null
+[[ "$(jq -r .properties.value "$STATE_DIR/vault_secret.json")" == "clean-rotated-secret-001" ]] \
+  || { echo "FAIL: the rotated secret is not in Key Vault" >&2; exit 1; }
+jq -e '.properties.configuration.secrets | length == 2 and all(.[]; .keyVaultUrl != null and (has("value") | not))' "$STATE_DIR/last_con_patch.json" >/dev/null \
+  || { echo "FAIL: a Key Vault reference became a stored value" >&2; exit 1; }
 
 # --- Test 38: Broken Easy Auth boundary after rollout triggers automatic rollback ---
 echo "[test] 38. Easy Auth boundary violation after rollout (unauth meta=200 or root=500) rolls back updated apps"
