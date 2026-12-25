@@ -165,7 +165,9 @@ pub(super) fn is_traversal_edge(rel: SecurityRelation) -> bool {
     )
 }
 
-pub(super) fn is_untrusted_entry(node: &SecurityNode) -> bool {
+/// Whether anyone on the internet, or a build machine, can start from this resource.
+#[must_use]
+pub fn is_untrusted_entry(node: &SecurityNode) -> bool {
     node.is_internet_exposed
         || node.is_azure_cloud_exposed
         || node.public_network_access_enabled
@@ -177,7 +179,9 @@ pub(super) fn is_untrusted_entry(node: &SecurityNode) -> bool {
         )
 }
 
-pub(super) fn is_sensitive_target(node: &SecurityNode) -> bool {
+/// Whether reaching this resource is worth reporting as an attack path.
+#[must_use]
+pub fn is_sensitive_target(node: &SecurityNode) -> bool {
     node.is_crown_jewel
         || node.is_evidence_store
         || matches!(
@@ -421,6 +425,10 @@ fn discover_multi_hop_exposure_paths(
                 entry.node_id.clone(),
             );
             if seen_pair_sigs.insert(key) {
+                // An open network alone still asks for a sign-in.
+                let only_network = !entry.is_azure_cloud_exposed
+                    && !entry.is_internet_exposed
+                    && entry.kind != SecurityNodeKind::PublicEndpoint;
                 let exposure_label = if entry.is_azure_cloud_exposed {
                     "AzureCloud service tag"
                 } else {
@@ -430,7 +438,11 @@ fn discover_multi_hop_exposure_paths(
                     snapshot,
                     FindingSpec {
                         signature_id: "AP-01",
-                        severity: AttackPathSeverity::Critical,
+                        severity: if only_network {
+                            AttackPathSeverity::High
+                        } else {
+                            AttackPathSeverity::Critical
+                        },
                         confidence_bps: 9600,
                         is_active_attack_chain: false,
                         is_canary_tripwire: false,
@@ -441,20 +453,34 @@ fn discover_multi_hop_exposure_paths(
                             SecurityRelation::ExposesToInternet
                         }],
                         mitre_techniques: &["T1190", "T1530"],
-                        blast_radius_score: 90,
+                        blast_radius_score: if only_network { 60 } else { 90 },
                         choke_point_node_id: entry.node_id.clone(),
                         recommended_action_type: default_action_for_signature(
                             "AP-01",
                             Some(entry.kind),
                         ),
-                        summary_en: format!(
-                            "Crown-jewel resource `{}` ({}) is directly exposed to {}.",
-                            entry.name, entry.resource_type, exposure_label
-                        ),
-                        summary_ko: format!(
-                            "핵심 자산 `{}`({})이(가) {}에 직접 노출되어 즉시 침투 경로가 열려 있습니다.",
-                            entry.name, entry.resource_type, exposure_label
-                        ),
+                        summary_en: if only_network {
+                            format!(
+                                "Crown-jewel resource `{}` ({}) accepts connections from every network, so only its sign-in protects it.",
+                                entry.name, entry.resource_type
+                            )
+                        } else {
+                            format!(
+                                "Crown-jewel resource `{}` ({}) is directly exposed to {}.",
+                                entry.name, entry.resource_type, exposure_label
+                            )
+                        },
+                        summary_ko: if only_network {
+                            format!(
+                                "핵심 자산 `{}`({})이(가) 모든 네트워크의 접속을 받아 로그인만으로 보호됩니다.",
+                                entry.name, entry.resource_type
+                            )
+                        } else {
+                            format!(
+                                "핵심 자산 `{}`({})이(가) {}에 직접 노출되어 즉시 침투 경로가 열려 있습니다.",
+                                entry.name, entry.resource_type, exposure_label
+                            )
+                        },
                     },
                 ));
             }

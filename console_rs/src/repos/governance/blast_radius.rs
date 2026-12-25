@@ -22,6 +22,11 @@ const IMPACT_TO_HOLDER: &[&str] = &[
     "workload_runs_on",
 ];
 
+/// Whether a change of the `to` end of the link affects its `from` end only.
+pub(crate) fn impact_runs_to_holder(link_type: &str) -> bool {
+    IMPACT_TO_HOLDER.iter().any(|k| link_type.trim().eq_ignore_ascii_case(k))
+}
+
 /// Links whose two ends affect each other.
 const IMPACT_BOTH_WAYS: &[&str] = &[
     "kubernetes_exposes_endpoint_slice",
@@ -306,13 +311,14 @@ pub async fn fetch_blast_radius(db: &DbHandle, target: Option<&str>, hop: Option
          )"
     );
 
+    // The sample below names some resources of each step only, so the subscriptions are counted here.
     let counts_sql = format!(
         "{cte_sql} \
-         SELECT \
+         SELECT CASE WHEN node_id LIKE 'scope-%' THEN split_part(node_id, '/', 1) ELSE '' END, \
             count(*) FILTER (WHERE hop = 1), \
             count(*) FILTER (WHERE hop = 2), \
             count(*) FILTER (WHERE hop = 3) \
-         FROM best"
+         FROM best GROUP BY 1"
     );
     let blast_prio_sql = sql_ontology_resource_priority_case(
         "COALESCE(r.properties->>'type', r.properties->>'resource_type', r.object_type, '')",
@@ -392,16 +398,22 @@ pub async fn fetch_blast_radius(db: &DbHandle, target: Option<&str>, hop: Option
         );
     };
 
-    let cnt_row = cnt_q.rows.first();
-    let hop_1 = cnt_row.and_then(|r| cell_i64(r, 0)).unwrap_or(0).max(0) as usize;
-    let hop_2 = cnt_row.and_then(|r| cell_i64(r, 1)).unwrap_or(0).max(0) as usize;
-    let hop_3 = cnt_row.and_then(|r| cell_i64(r, 2)).unwrap_or(0).max(0) as usize;
+    let count = |row: &[Option<String>], column| cell_i64(row, column).unwrap_or(0).max(0) as usize;
+    let [hop_1, hop_2, hop_3] =
+        [1, 2, 3].map(|hop| cnt_q.rows.iter().map(|row| count(row, hop)).sum::<usize>());
     let total_affected = hop_1 + hop_2 + hop_3;
 
     let target_sub = extract_subscription_scope_from_id(&target_id, &json!({}));
     let mut affected = Vec::with_capacity(bq.rows.len());
     let mut edges = Vec::with_capacity(bq.rows.len());
-    let mut sub_counts: BTreeMap<String, usize> = BTreeMap::new();
+    let sub_counts: BTreeMap<String, usize> = cnt_q
+        .rows
+        .iter()
+        .map(|row| (cell_str(row, 0), (1..=3).map(|hop| count(row, hop)).sum()))
+        .filter(|(sub, _)| {
+            !sub.is_empty() && !crate::repos::overview::is_unattributed_subscription_key(sub)
+        })
+        .collect();
     for row in &bq.rows {
         let nid = cell_str(row, 0);
         let h = cell_i64(row, 1).unwrap_or(1);
@@ -418,12 +430,6 @@ pub async fn fetch_blast_radius(db: &DbHandle, target: Option<&str>, hop: Option
         let dname = resolve_ontology_display_name(&nid, &ot, &props);
         let sub_scope = extract_subscription_scope_from_id(&nid, &props);
         let icon = crate::repos::overview::resource_icon_for(&rtype, &ptype, &ot);
-        if !sub_scope.is_empty()
-            && sub_scope != "default-subscription"
-            && !crate::repos::overview::is_unattributed_subscription_key(&sub_scope)
-        {
-            *sub_counts.entry(sub_scope.clone()).or_insert(0) += 1;
-        }
         edges.push(json!({
             "source": parent_id,
             "target": nid,
@@ -502,6 +508,7 @@ pub async fn fetch_blast_radius(db: &DbHandle, target: Option<&str>, hop: Option
         "cross_subscription_impact": cross_subscription_impact,
         "affected_subscriptions": affected_subscriptions,
         "affected_subscription_breakdown": affected_subscription_breakdown,
+        "affected_resources_truncated": affected.len() < total_affected,
         "affected_resources": affected,
         "edges": edges,
         "type_breakdown": type_breakdown,

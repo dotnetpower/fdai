@@ -714,8 +714,8 @@ are in [blast_radius.rs](../../../console_rs/src/repos/governance/blast_radius.r
 
 ### Direction of attack paths
 
-The subscription security view answers what an attacker can reach inside a subscription. It follows a
-stored link only in the direction that gives access:
+The subscription security view answers what an attacker can reach inside a subscription, and from one
+subscription in another. It follows a stored link only in the direction that gives access:
 
 | Link | Attack step |
 |------|-------------|
@@ -725,14 +725,36 @@ stored link only in the direction that gives access:
 | a workload and its managed identity | from the workload to the identity, only when the workload runs code. A gateway or a storage account uses its identity for its own service only |
 | `attached_to` of a role assignment | from the identity, or the resource with its own identity, to the assignment |
 | a role assignment and its scope | to each sensitive resource in the scope whose data or keys its permissions open. The right to assign roles leads to the scope itself |
+| a key vault without role-based access | from each identity that an access policy lets read secrets or use keys, to the vault. Roles on the data of such a vault open nothing |
 | a subnet, or `contains` from a resource group or subscription | none, because sharing one gives no access |
 | any other link | from the resource that holds the reference to the resource it names |
 
-A network security group that lets no internet address in ends the path before the interface. Without
-its rules, or without a group, the path stays open. A role assignment whose permissions the inventory
+A network security group that lets no internet address in ends the path before the interface. When its
+rules aren't known, the path stays open. When neither the interface nor its subnet has a group, a Basic
+address leaves the path open and a Standard address closes it, because Azure does the same. A role assignment whose permissions the inventory
 hasn't read opens nothing, and an assignment that opens more than 10 resources names only 10 of them.
-The view shows how many assignments each case has. Assignments on a management group aren't followed. The rules are in
+The view shows how many assignments each case has. An assignment on a management group or the tenant is
+stored once in each subscription that inherits it, and covers that whole subscription. The rules are in
 [shield_attack_steps.rs](../../../console_rs/src/repos/governance/shield_attack_steps.rs).
+
+A path can also start at a service that accepts connections from any internet address. The stored
+settings decide this for storage accounts, key vaults, AI services, container registries, Cosmos DB, AKS,
+container apps, web apps, and function apps. A service counts as closed when it turns public network
+access off, denies by default, or allows only listed addresses. A web app with a private endpoint is closed
+too, unless it turns public access on itself. Open network access to a store is a high
+finding, because a caller still has to sign in. Storage that also allows anonymous blobs is critical. The rules are in
+[public_exposure.rs](../../../console_rs/src/repos/governance/public_exposure.rs).
+
+A path into another subscription breaks the attack path rules in both. The right to assign roles in a scope
+counts as access to every store in it.
+
+The view can't tell these cases, because the inventory doesn't have the settings:
+
+- The firewall rules of a database server are separate resources that aren't collected, so an enabled
+  server is no entry point.
+- Azure Resource Graph leaves out the access rules of web apps, so a limited app looks open.
+- A resource whose settings exceed 64 KiB is stored without them, so a very large security group counts
+  as unknown.
 
 ## Causal mechanism catalog
 

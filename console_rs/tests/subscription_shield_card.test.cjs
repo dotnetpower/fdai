@@ -7,14 +7,14 @@ const vm = require("node:vm");
 const SRC = fs.readFileSync(path.join(__dirname, "../assets/js/fdai-subscription-shield-inline.js"), "utf8");
 
 function load(lang) {
-  const names = ["tUi", "tShield", "alertTitle", "alertBody", "crossPathCount", "coverageNotes"];
+  const names = ["tUi", "tShield", "alertTitle", "alertBody", "crossPathCount", "coverageNotes", "worstPostureGrade", "entryCount"];
   const code = names.map((name) => {
     const start = SRC.indexOf(`  function ${name}(`);
     assert.notEqual(start, -1, name);
     return SRC.slice(start, SRC.indexOf("\n  }\n", start) + 5);
   }).join("\n");
   const window = { fdaiV1I18n: { t: (ko, en) => (lang === "en" ? en : ko) } };
-  return vm.runInNewContext(`${code}\n;({ alertTitle, alertBody, crossPathCount, coverageNotes })`, { window });
+  return vm.runInNewContext(`${code}\n;({ alertTitle, alertBody, crossPathCount, coverageNotes, worstPostureGrade, entryCount })`, { window });
 }
 
 test("every alert has a readable title in both languages", () => {
@@ -42,4 +42,22 @@ test("the path count is the total, not the length of the shortened list", () => 
   assert.equal(crossPathCount({ cross_subscription_paths: [1, 2], cross_subscription_path_count: 200 }), 200);
   assert.equal(crossPathCount({ cross_subscription_paths: [1, 2] }), 2);
   assert.equal(crossPathCount({}), 0);
+});
+
+test("the grade is the worst one, whatever the order of the subscriptions", () => {
+  const { worstPostureGrade } = load("ko");
+  const subs = (...grades) => grades.map((posture_grade) => ({ posture_grade }));
+  assert.equal(worstPostureGrade(subs("HARDENED", "ELEVATED_RISK"), 0), "ELEVATED_RISK");
+  assert.equal(worstPostureGrade(subs("IRONCLAD", "ABSTAINED"), 0), "ABSTAINED");
+  assert.equal(worstPostureGrade(subs("IRONCLAD"), 0), "IRONCLAD");
+  assert.equal(worstPostureGrade(subs("IRONCLAD"), 1), "ELEVATED_RISK");
+  assert.equal(worstPostureGrade(subs("CRITICAL_EXPOSURE"), 1), "CRITICAL_EXPOSURE");
+  assert.equal(worstPostureGrade([], 0), "NOT_MEASURED");
+});
+
+test("a shortened list keeps the count of everything found", () => {
+  const { entryCount } = load("ko");
+  assert.equal(entryCount({ alerts: [1, 2], alert_count: 900 }, "alerts", "alert_count"), 900);
+  assert.equal(entryCount({ alerts: [1, 2] }, "alerts", "alert_count"), 2);
+  assert.equal(entryCount({}, "alerts", "alert_count"), 0);
 });

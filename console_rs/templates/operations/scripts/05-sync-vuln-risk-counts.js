@@ -95,7 +95,7 @@
             mkBadge("sre", `노출·연계 ${opsFormatNumber(latCnt)}건`, true),
             mkBadge("human", `사전 신호 ${opsFormatNumber(predCnt)}건`, true),
             easmBadge,
-            exposedItemCnt > 0 ? mkBadge("neutral", `인터넷 노출 항목 ${opsFormatNumber(exposedItemCnt)}건`, false) : null
+            ...(exposedItemCnt > 0 ? [mkBadge("neutral", `인터넷 노출 항목 ${opsFormatNumber(exposedItemCnt)}건`, false)] : [])
           );
         }
       }

@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::cross_subscription_graph::CrossSubEdge;
 use super::document_causal_distiller::map_ontology_link_to_security_relation;
+use super::public_exposure::is_private_environment;
 use super::shield_live_evaluator::is_identity_binding;
 
 /// Resources named per role assignment. A broad role can open every store of a subscription; each
@@ -61,7 +62,12 @@ fn lower(value: &Value) -> Option<String> {
 
 /// Whether a load balancer or gateway has only private addresses. `None` when it is not known.
 pub(super) fn has_only_private_frontends(props: &Value) -> Option<bool> {
-    let frontends = arm_properties(props)?
+    let arm = arm_properties(props)?;
+    // API Management has no frontend list. It is private inside a network or with access disabled.
+    if let Some(network) = lower(&arm["virtualNetworkType"]) {
+        return Some(network == "internal" || lower(&arm["publicNetworkAccess"]).as_deref() == Some("disabled"));
+    }
+    let frontends = arm
         .get("frontendIPConfigurations")?
         .as_array()
         .filter(|f| !f.is_empty())?;
@@ -92,17 +98,16 @@ fn admits_internet(nsg: &Value) -> Option<bool> {
         .collect();
     rules.sort_by_key(|(priority, ..)| *priority);
     for (_, allows, rule) in rules {
-        let from_anywhere = texts(rule, "sourceAddressPrefix", "sourceAddressPrefixes")
+        let sources = texts(rule, "sourceAddressPrefix", "sourceAddressPrefixes");
+        let from_anywhere = sources
             .iter()
-            .any(|s| {
-                matches!(s.as_str(), "*" | "any" | "internet" | "0.0.0.0/0" | "::/0")
-                    || s.starts_with("azurecloud")
-            });
-        if !from_anywhere {
-            continue;
-        }
-        if allows {
+            .any(|s| matches!(s.as_str(), "*" | "any" | "internet" | "0.0.0.0/0" | "::/0"));
+        // Anyone can rent an address in the cloud, but blocking those leaves the others.
+        if allows && (from_anywhere || sources.iter().any(|s| s.starts_with("azurecloud"))) {
             return Some(true);
+        }
+        if allows || !from_anywhere {
+            continue;
         }
         let every = |one: &str, many: &str, all: &[&str]| {
             texts(rule, one, many).iter().any(|s| all.contains(&s.as_str()))
@@ -202,6 +207,22 @@ fn permitted(actions: &[String], except: &[String], operation: &str) -> bool {
 struct Target {
     data: &'static [&'static str],
     control: Vec<String>,
+    /// Principals that the resource itself lets read its data.
+    readers: Vec<String>,
+}
+
+/// Principals that an access policy of a vault lets read secrets or use keys.
+fn policy_readers(arm: &Value) -> Vec<String> {
+    let opens = |policy: &Value| {
+        [("secrets", &["get", "all"][..]), ("keys", &["decrypt", "sign", "unwrapkey", "all"][..])]
+            .iter()
+            .any(|(object, operations)| {
+                let granted = policy["permissions"][object].as_array().into_iter().flatten();
+                granted.filter_map(lower).any(|g| operations.contains(&g.as_str()))
+            })
+    };
+    let policies = arm["accessPolicies"].as_array().into_iter().flatten();
+    policies.filter(|p| opens(p)).filter_map(|p| lower(&p["objectId"])).collect()
 }
 
 impl Target {
@@ -214,10 +235,17 @@ impl Target {
         match resource_type {
             "secret-store" => {
                 // With role-based access, changing the vault itself does not open its secrets.
-                let by_role = arm_properties(props)
-                    .and_then(|arm| arm["enableRbacAuthorization"].as_bool())
-                    .unwrap_or(false);
-                let control = ["accesspolicies/write", "write"].map(|o| format!("microsoft.keyvault/vaults/{o}"));
+                // Without it, only the access policies of the vault count.
+                let arm = arm_properties(props);
+                let by_role = arm.and_then(|arm| arm["enableRbacAuthorization"].as_bool());
+                if by_role == Some(false) || (by_role.is_none() && arm.is_some()) {
+                    let control = ["accesspolicies/write", "write"];
+                    return Self {
+                        data: &[],
+                        control: control.map(|o| format!("microsoft.keyvault/vaults/{o}")).into(),
+                        readers: arm.map(policy_readers).unwrap_or_default(),
+                    };
+                }
                 Self {
                     data: &[
                         "microsoft.keyvault/vaults/secrets/getsecret/action",
@@ -225,7 +253,8 @@ impl Target {
                         "microsoft.keyvault/vaults/keys/sign/action",
                         "microsoft.keyvault/vaults/keys/unwrap/action",
                     ],
-                    control: if by_role { Vec::new() } else { control.into() },
+                    control: Vec::new(),
+                    readers: Vec::new(),
                 }
             }
             "object-storage" => Self {
@@ -239,16 +268,23 @@ impl Target {
                 control: ["listkeys/action", "write"]
                     .map(|o| format!("microsoft.storage/storageaccounts/{o}"))
                     .into(),
+                readers: Vec::new(),
             },
             "llm-endpoint" => Self {
                 data: &["microsoft.cognitiveservices/accounts/openai/deployments/chat/completions/action"],
                 control: on_provider(&["listkeys/action", "write"]),
+                readers: Vec::new(),
             },
             "kubernetes-cluster" => Self {
                 data: &["microsoft.containerservice/managedclusters/pods/write"],
                 control: on_provider(&["listclusteradmincredential/action", "runcommand/action", "write"]),
+                readers: Vec::new(),
             },
-            _ => Self { data: &[], control: on_provider(&["listkeys/action", "write"]) },
+            _ => Self {
+                data: &[],
+                control: on_provider(&["listkeys/action", "write"]),
+                readers: Vec::new(),
+            },
         }
     }
 
@@ -259,16 +295,22 @@ impl Target {
 
 struct Role {
     definition: String,
-    /// The resource ID of the scope, or `None` for a scope outside the subscription.
+    principal: Option<String>,
+    /// The resource ID of the scope, or `None` when it is not known.
     scope: Option<String>,
     conditional: bool,
     read: Option<Permissions>,
 }
 
-/// The stored form of an ARM scope. The stored ID of an assignment starts with its subscription.
+/// The stored form of an ARM scope. The stored ID of an assignment starts with its subscription,
+/// and an assignment on a management group or the tenant is stored once in each subscription that
+/// inherits it, where it covers all of that subscription.
 fn stored_scope(role_id: &str, arm_scope: &str) -> Option<String> {
     let subscription = role_id.split('/').next().filter(|s| s.starts_with("scope-"))?;
     let scope = arm_scope.trim().trim_end_matches('/').to_ascii_lowercase();
+    if arm_scope.trim() == "/" || scope.starts_with("/providers/microsoft.management/managementgroups/") {
+        return Some(subscription.to_string());
+    }
     let inside = scope.strip_prefix("/subscriptions/")?;
     Some(match inside.split_once('/') {
         None => subscription.to_string(),
@@ -286,6 +328,9 @@ pub(super) struct AttackStep {
     pub(super) detail: String,
 }
 
+/// The detail of a step to a scope in which the role may assign roles.
+pub(super) const ROLE_GRANTS: &str = "role_grants";
+
 #[derive(Default)]
 pub(super) struct AttackSteps {
     pub(super) steps: Vec<AttackStep>,
@@ -293,6 +338,8 @@ pub(super) struct AttackSteps {
     pub(super) unread_roles: usize,
     /// Role assignments that open more resources than are named.
     pub(super) shortened_roles: usize,
+    /// Apps with public ingress in an environment that has no public address.
+    pub(super) hidden_apps: HashSet<String>,
 }
 
 /// What the stored resources say about access, collected in one pass.
@@ -300,6 +347,13 @@ pub(super) struct AttackSteps {
 pub(super) struct AttackFacts {
     types: HashMap<String, String>,
     closed_nsgs: HashSet<String>,
+    /// Interfaces, subnets, and scale sets whose own settings name no security group.
+    without_nsg: HashSet<String>,
+    /// Public addresses and load balancers that admit only what a security group allows.
+    closed_by_default: HashSet<String>,
+    private_environments: HashSet<String>,
+    /// Managed identities, and workloads with an identity of their own, by the ID of the principal.
+    principals: HashMap<String, String>,
     roles: BTreeMap<String, Role>,
     definitions: HashMap<String, Permissions>,
     targets: BTreeMap<String, Target>,
@@ -311,8 +365,27 @@ impl AttackFacts {
     pub(super) fn observe(&mut self, node: &mut SecurityNode, props: &Value) {
         let id = node.node_id.clone();
         let kind = node.resource_type.to_ascii_lowercase();
+        // A workload's own identity can be named in an access policy without holding any role.
+        if runs_code(&kind) {
+            if let Some(principal) = lower(&props["properties"]["identity_principal_id"]) {
+                self.principals.insert(principal, id.clone());
+            }
+        }
         if let Some(arm) = arm_properties(props) {
+            if matches!(kind.as_str(), "network.interface" | "network.subnet")
+                && !arm["networkSecurityGroup"].is_object()
+            {
+                self.without_nsg.insert(id.clone());
+            }
+            if is_private_environment(&kind, arm) {
+                self.private_environments.insert(id.clone());
+            }
             match kind.as_str() {
+                "managed-identity" => {
+                    if let Some(principal) = lower(&arm["principalId"]) {
+                        self.principals.insert(principal, id.clone());
+                    }
+                }
                 "network.nsg" if admits_internet(arm) == Some(false) => {
                     self.closed_nsgs.insert(id.clone());
                 }
@@ -336,6 +409,7 @@ impl AttackFacts {
                     let keys = ["role_actions", "role_not_actions", "role_data_actions", "role_not_data_actions"];
                     let role = Role {
                         definition,
+                        principal: lower(&arm["principalId"]),
                         scope: stored_scope(&id, arm["scope"].as_str().unwrap_or("")),
                         conditional: arm["condition"].as_str().is_some_and(|c| !c.trim().is_empty()),
                         read: Permissions::read(std::slice::from_ref(settings), keys),
@@ -344,6 +418,12 @@ impl AttackFacts {
                 }
                 _ => {}
             }
+        }
+        // A Basic address or load balancer lets in what no security group blocks.
+        if matches!(kind.as_str(), "network.public-ip" | "network.load-balancer")
+            && lower(&props["properties"]["sku"]["name"]).is_some_and(|sku| sku.starts_with("standard"))
+        {
+            self.closed_by_default.insert(id.clone());
         }
         if node.is_crown_jewel {
             self.targets.insert(id.clone(), Target::new(&kind, props));
@@ -365,10 +445,21 @@ impl AttackFacts {
     /// The attack steps that the given links and the observed role assignments allow.
     pub(super) fn steps(&self, links: &[CrossSubEdge]) -> AttackSteps {
         let shielded = self.shielded_from_internet(links);
-        let mut out = AttackSteps::default();
+        let unguarded = self.without_security_group(links);
+        let mut out = AttackSteps {
+            hidden_apps: links
+                .iter()
+                .filter(|l| self.private_environments.contains(&l.to_id))
+                .map(|l| l.from_id.clone())
+                .collect(),
+            ..AttackSteps::default()
+        };
         let mut held: HashSet<&str> = HashSet::new();
+        // A resource with an identity of its own is known by the roles that identity holds.
+        let mut holders: HashMap<&str, &str> =
+            self.principals.iter().map(|(p, id)| (p.as_str(), id.as_str())).collect();
         for link in links {
-            let Some((backwards, relation)) = self.direction(link, &shielded) else {
+            let Some((backwards, relation)) = self.direction(link, &shielded, &unguarded) else {
                 continue;
             };
             let (mut from, mut to) = (&link.from_id, &link.to_id);
@@ -378,12 +469,27 @@ impl AttackFacts {
             if self.type_of(to) == ROLE_ASSIGNMENT {
                 held.insert(to);
             }
+            if let Some(principal) = self.roles.get(to).and_then(|role| role.principal.as_deref()) {
+                holders.insert(principal, from);
+            }
             out.steps.push(AttackStep {
                 from: from.clone(),
                 to: to.clone(),
                 relation,
                 detail: link.link_type.clone(),
             });
+        }
+        for (id, target) in &self.targets {
+            for reader in &target.readers {
+                if let Some(holder) = holders.get(reader.as_str()) {
+                    out.steps.push(AttackStep {
+                        from: (*holder).to_string(),
+                        to: id.clone(),
+                        relation: SecurityRelation::CanReadSecret,
+                        detail: String::from("access_policy"),
+                    });
+                }
+            }
         }
         for (id, role) in self.roles.iter().filter(|(id, _)| held.contains(id.as_str())) {
             let Some(permissions) = self.permissions(role) else {
@@ -397,7 +503,10 @@ impl AttackFacts {
                     from: id.clone(),
                     to: to.to_string(),
                     relation,
-                    detail: String::from("role_permits"),
+                    detail: String::from(match relation {
+                        SecurityRelation::CanMutateRbac => ROLE_GRANTS,
+                        _ => "role_permits",
+                    }),
                 });
             }
         }
@@ -421,12 +530,33 @@ impl AttackFacts {
         closed
     }
 
+    /// Interfaces that neither have a security group nor sit in a subnet with one.
+    fn without_security_group<'a>(&self, links: &'a [CrossSubEdge]) -> HashSet<&'a str> {
+        let mut unguarded: HashMap<&str, bool> = HashMap::new();
+        for link in links.iter().filter(|l| self.type_of(&l.to_id) == "network.subnet") {
+            if self.without_nsg.contains(&link.from_id) {
+                *unguarded.entry(link.from_id.as_str()).or_insert(true) &=
+                    self.without_nsg.contains(&link.to_id);
+            }
+        }
+        unguarded.into_iter().filter(|(_, bare)| *bare).map(|(id, _)| id).collect()
+    }
+
     /// Whether an attacker follows the link backwards, and what the step gives. `None` when the
     /// link gives no access.
-    fn direction(&self, link: &CrossSubEdge, shielded: &HashSet<&str>) -> Option<(bool, SecurityRelation)> {
+    fn direction(
+        &self,
+        link: &CrossSubEdge,
+        shielded: &HashSet<&str>,
+        unguarded: &HashSet<&str>,
+    ) -> Option<(bool, SecurityRelation)> {
         let link_type = link.link_type.as_str();
         let (from, to) = (self.type_of(&link.from_id), self.type_of(&link.to_id));
         let attached = link_type == "attached_to";
+        let admits = |front: &str, host: &str| {
+            !shielded.contains(host)
+                && !(self.closed_by_default.contains(front) && unguarded.contains(host))
+        };
         match (from, to) {
             // The holder of an assignment gets its permissions. What they open is judged apart.
             (ROLE_ASSIGNMENT, holder) => (attached && (holder == "managed-identity" || runs_code(holder)))
@@ -438,14 +568,16 @@ impl AttackFacts {
                     holder,
                     "network.nat-gateway" | "network.load-balancer" | "network.application-gateway"
                 )
-                && !shielded.contains(link.from_id.as_str()))
+                && admits(&link.to_id, &link.from_id))
             .then_some((true, SecurityRelation::ExposesToInternet)),
             ("compute.vm", "network.interface") => Some((true, SecurityRelation::CanRouteTo)),
             // A backend behind a load balancer still sees the address of the client.
             ("network.load-balancer", "network.interface" | "compute.vm-scale-set") => {
-                (!shielded.contains(link.to_id.as_str()))
+                admits(&link.from_id, &link.to_id)
                     .then_some((false, SecurityRelation::ExposesToInternet))
             }
+            // A store uses what it refers to, such as its encryption key, but does not hand it out.
+            (store, _) if self.targets.contains_key(&link.from_id) && !runs_code(store) => None,
             // Sharing a subnet or a group gives no access to its other members.
             (_, "network.subnet") => None,
             ("resource-group" | "subscription", _) if link_type == "contains" => None,

@@ -957,6 +957,10 @@
       const subs = Array.isArray(data.subscriptions) ? data.subscriptions : [];
       const cps = Array.isArray(data.choke_points) ? data.choke_points : [];
       const alerts = Array.isArray(data.alerts) ? data.alerts : [];
+      // The lists hold the severest entries only, and the counts cover all of them.
+      const cpTotal = Math.max(cps.length, Number(data.choke_point_count || 0));
+      const alertTotal = Math.max(alerts.length, Number(data.alert_count || 0));
+      const totalPaths = subs.reduce((acc, s) => acc + Number(s.attack_path_count || 0), 0);
       const totalRes = Number(data.total_resources || subs.reduce((acc, s) => acc + Number(s.evaluated_resources || 0), 0));
       const totalLinks = Number(data.total_links || subs.reduce((acc, s) => acc + Number(s.evaluated_edges || 0), 0));
       const minScore = subs.length
@@ -995,10 +999,6 @@
       card.querySelectorAll(':scope > .fdai-choke-point-card[role="status"], :scope > [data-gov-shield-live-body]').forEach((el) => el.remove());
 
       const bodyWrap = mkEl("div", { "data-gov-shield-live-body": "1", style: "display:grid;gap:12px" });
-      const totalSevered = cps.reduce((acc, entry) => {
-        const cp = entry.choke_point || entry;
-        return acc + Number(cp.paths_severed || 0);
-      }, 0);
       const gradeDotColor = gradeMeta.tone === "tone-sec"
         ? "var(--sig-sec)"
         : (gradeMeta.tone === "tone-human" ? "var(--sig-human)" : "var(--sig-live)");
@@ -1019,8 +1019,8 @@
       if (blastDot) blastDot.style.background = gradeDotColor;
       if (blastTxt) {
         blastTxt.textContent = tr(
-          `${gradeMeta.lbl} (${scoreLabel}) · 리소스 ${totalRes.toLocaleString("ko-KR")}개 · 차단점 ${cps.length}건 · 경보 ${alerts.length}건`,
-          `${gradeMeta.lbl} (${scoreLabel}) · ${totalRes.toLocaleString("en-US")} resources · ${cps.length} choke pts · ${alerts.length} alerts`
+          `${gradeMeta.lbl} (${scoreLabel}) · 리소스 ${totalRes.toLocaleString("ko-KR")}개 · 차단점 ${cpTotal}건 · 경보 ${alertTotal}건`,
+          `${gradeMeta.lbl} (${scoreLabel}) · ${totalRes.toLocaleString("en-US")} resources · ${cpTotal} choke pts · ${alertTotal} alerts`
         );
       }
 
@@ -1050,9 +1050,9 @@
       );
       addKpi(
         tr("핵심 차단점 (Choke Points)", "Key Choke Points"),
-        tr(`${cps.length}건`, `${cps.length}`),
+        tr(`${cpTotal}건`, `${cpTotal}`),
         cps.length > 0
-          ? tr(`차단 가능 공격 경로 ${totalSevered}건 · 경보 ${alerts.length}건`, `Severs ${totalSevered} paths · ${alerts.length} alerts`)
+          ? tr(`차단 가능 공격 경로 ${totalPaths}건 · 경보 ${alertTotal}건`, `Severs ${totalPaths} paths · ${alertTotal} alerts`)
           : tr("공격 경로 0건 · 경보 0건 확인", "0 attack paths · 0 alerts"),
         cps.length > 0 ? "var(--sig-sec)" : "var(--sig-live)"
       );
@@ -1167,7 +1167,7 @@
               type: "button",
               className: "cs-btn cs-btn-sm",
               style: "justify-self:start"
-            }, cpExpanded ? tr("차단점 접기", "Collapse choke points") : tr(`핵심 차단점 +${cps.length - 4}건 더보기 (전체 ${cps.length}건)`, `Show +${cps.length - 4} more choke points (${cps.length} total)`));
+            }, cpExpanded ? tr("차단점 접기", "Collapse choke points") : tr(`핵심 차단점 +${cps.length - 4}건 더보기 (전체 ${cpTotal}건)`, `Show +${cps.length - 4} more choke points (${cpTotal} total)`));
             moreCpBtn.addEventListener("click", () => {
               cpExpanded = !cpExpanded;
               renderCpCards();
@@ -1217,7 +1217,7 @@
               type: "button",
               className: "cs-btn cs-btn-sm",
               style: "justify-self:start"
-            }, alertExpanded ? tr("경보 접기", "Collapse alerts") : tr(`경보 +${alerts.length - 5}건 더보기 (전체 ${alerts.length}건)`, `Show +${alerts.length - 5} more alerts (${alerts.length} total)`));
+            }, alertExpanded ? tr("경보 접기", "Collapse alerts") : tr(`경보 +${alerts.length - 5}건 더보기 (전체 ${alertTotal}건)`, `Show +${alerts.length - 5} more alerts (${alertTotal} total)`));
             moreAlBtn.addEventListener("click", () => {
               alertExpanded = !alertExpanded;
               renderAlerts();

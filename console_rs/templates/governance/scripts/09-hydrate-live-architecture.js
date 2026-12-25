@@ -653,8 +653,12 @@
               });
               relBox.appendChild(rBtn);
             }
-            if (relPool.length > relLimit) {
-              const moreNote = mkEl("span", { className: "cell-muted", style: "font-size:12px" }, `외 ${(relPool.length - relLimit).toLocaleString("ko-KR")}건 · 하단 영향 목록에서 전체 확인`);
+            // The server names some resources of each step and counts all of them.
+            const stepTotal = [h1, h2, h3][(isTarget ? 1 : focusHop) - 1] || 0;
+            const relTotal = relPool === sameHop ? Math.max(relPool.length, stepTotal - (isTarget ? 0 : 1)) : relPool.length;
+            if (relTotal > relLimit) {
+              const atLeast = relPool !== sameHop && payload.affected_resources_truncated ? " 이상" : "";
+              const moreNote = mkEl("span", { className: "cell-muted", style: "font-size:12px" }, `외 ${(relTotal - relLimit).toLocaleString("ko-KR")}건${atLeast}`);
               relBox.appendChild(moreNote);
             }
           }

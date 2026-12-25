@@ -657,6 +657,7 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
 /* Advisor drawer sentences that carry a number or a name. */
 window.fdaiV1I18n?.registerRules?.([
   [/^조치가 필요한 리소스 (\d+)개 \(평가 (\d+)개\)$/, (_, n, m) => `${n} of ${m} resources need action`],
+  [/^리소스가 많아 (\d+)개만 표시합니다\.$/, (_, n) => `Showing only ${n} because there are many resources.`],
   [/^확인 시각 (.+)$/, (_, t) => `Checked at ${t === "미측정" ? "an unknown time" : t}`],
   [/^추정 연 (\S+) 절감$/, (_, v) => `Saves about ${v} a year`],
   [/^사전 검증 결과 \(대상 (\d+)개\)$/, (_, n) => `Pre-check result (${n} ${n === "1" ? "resource" : "resources"})`],

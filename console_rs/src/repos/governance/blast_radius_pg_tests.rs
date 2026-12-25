@@ -125,3 +125,26 @@ async fn records_about_a_resource_do_not_connect_unrelated_resources() {
     graph.remove().await;
     assert_eq!(seen, ["", "v2@1", "v1@1"]);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn every_affected_subscription_counts_although_the_list_is_a_sample() {
+    let graph = TestGraph::create("many_affected", &["acr container-registry"], &[]).await;
+    graph
+        .run(
+            "INSERT INTO ontology_resource SELECT id, 'Resource', '{\"type\": \"compute.vm\"}' FROM ( \
+               SELECT 'scope-1/a' || i AS id FROM generate_series(1, 60) i \
+               UNION ALL SELECT 'scope-2/z') r; \
+             INSERT INTO ontology_link SELECT id, 'depends_on', 'scope-1/acr' FROM ontology_resource \
+               WHERE id <> 'scope-1/acr'",
+        )
+        .await;
+    let impact = fetch_blast_radius(&graph.db, Some("scope-1/acr"), Some(3)).await;
+    graph.remove().await;
+    assert_eq!(impact["total_affected"], 61);
+    assert_eq!(impact["affected_resources"].as_array().expect("list").len(), 45);
+    assert_eq!(impact["affected_resources_truncated"], true);
+    assert_eq!(impact["affected_subscriptions"], json!(["scope-1", "scope-2"]));
+    assert_eq!(impact["affected_subscription_breakdown"][0]["count"], 60);
+    assert_eq!(impact["cross_subscription_impact"], true);
+}

@@ -51,7 +51,7 @@ mod part1_invalidate_hot_ontology_cach;
 #[allow(unused_imports)]
 use part1_invalidate_hot_ontology_cach::{
     apply_code_reachability_priority, code_scan_semaphore, dedupe_json_string_array, default_true,
-    detect_installed_scanners_uncached, extract_resource_group, find_binary, now_epoch_ms,
+    detect_installed_scanners_uncached, find_binary, now_epoch_ms,
     now_epoch_s, osv_refresh_semaphore, parse_json_cell, recompute_corroborated_priority,
     resolve_fdai_code_analyzer_binary, resolve_offline_osv_db_dir, sanitize_local_repo_path,
     short_digest_id, strip_yaml_inline_comment, CODE_SCAN_SEM, HOT_ONTOLOGY_CACHE,

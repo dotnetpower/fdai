@@ -618,6 +618,12 @@ pub async fn fetch_live_ontology_security_subgraph(
 /// More attack links than an environment of `MAX_GRAPH_NODES` resources is expected to have.
 const MAX_ATTACK_LINKS: usize = 100_000;
 
+/// The digest of an image reference that is pinned to one, otherwise the reference as it is.
+fn image_digest(image: &str) -> String {
+    let image = image.trim();
+    image.split_once('@').map_or(image, |(_, digest)| digest).to_string()
+}
+
 async fn fetch_live_ontology_security_subgraph_with_meta(
     db: &DbHandle,
 ) -> (
@@ -629,27 +635,31 @@ async fn fetch_live_ontology_security_subgraph_with_meta(
 ) {
     let as_of_iso = unix_s_to_rfc3339_utc(now_epoch_s().max(0) as u64);
     // Read every link that can carry an attack: a fixed share of all links would hide paths.
-    let relevant = attack_relevant_relation_sql("link_type");
+    // What a role opens depends on its permissions, which `load_identity_access` judges.
+    let relevant = format!(
+        "{} AND link_type <> 'authorization_targets'",
+        attack_relevant_relation_sql("link_type")
+    );
     let resources = "(SELECT id FROM ontology_resource WHERE object_type = 'Resource')";
-    let res_sql = format!("SELECT id, \
-                          COALESCE(properties->>'name', id), \
-                          COALESCE(properties->>'resource_type', properties->>'type', ''), \
-                          COALESCE(properties->'properties'->'apiServerAccessProfile'->>'enablePrivateCluster', properties->'apiServerAccessProfile'->>'enablePrivateCluster', ''), \
-                          COALESCE(properties->'properties'->>'publicNetworkAccess', properties->>'publicNetworkAccess', ''), \
-                          COALESCE(properties->'properties'->'configuration'->'ingress'->>'external', properties->'configuration'->'ingress'->>'external', ''), \
-                          COALESCE(properties->'properties'->>'fqdn', properties->>'fqdn', properties->'properties'->>'defaultHostName', properties->>'defaultHostName', ''), \
-                          COALESCE(properties->'properties'->'networkProfile'->>'networkPolicy', properties->'networkProfile'->>'networkPolicy', ''), \
-                          COALESCE(properties->'tags'->>'repository', properties->'tags'->>'repo', ''), \
-                          COALESCE(properties->'properties'->'template'->'containers'->0->>'image', properties->'tags'->>'image_digest', ''), \
-                          COALESCE(GREATEST(EXTRACT(EPOCH FROM (NOW() - updated_at))::bigint, 0), 0)::text \
-                   FROM ontology_resource \
-                   WHERE object_type = 'Resource' \
-                   ORDER BY id IN (SELECT unnest(ARRAY[from_id, to_id]) FROM ontology_link WHERE {relevant}) DESC, \
-                            updated_at DESC, id LIMIT {MAX_GRAPH_NODES}");
+    let res_sql = format!("SELECT id, name, type, \
+                          COALESCE(arm #>> '{{apiServerAccessProfile,enablePrivateCluster}}', ''), \
+                          COALESCE(arm->>'publicNetworkAccess', arm #>> '{{network,publicNetworkAccess}}', ''), \
+                          COALESCE(arm #>> '{{networkProfile,networkPolicy}}', ''), \
+                          COALESCE(tags->>'repository', tags->>'repo', ''), \
+                          COALESCE(arm #>> '{{template,containers,0,image}}', tags->>'image_digest', ''), \
+                          GREATEST(EXTRACT(EPOCH FROM (NOW() - updated_at))::bigint, 0)::text \
+                   FROM (SELECT id, updated_at, COALESCE(properties->>'name', id) AS name, \
+                                COALESCE(properties->>'resource_type', properties->>'type', '') AS type, \
+                                properties #> '{{properties,properties}}' AS arm, \
+                                properties #> '{{properties,tags}}' AS tags \
+                         FROM ontology_resource WHERE object_type = 'Resource') r \
+                   LEFT JOIN (SELECT from_id AS linked FROM ontology_link WHERE {relevant} \
+                              UNION SELECT to_id FROM ontology_link WHERE {relevant}) l ON l.linked = id \
+                   ORDER BY l.linked IS NULL, updated_at DESC, id LIMIT {MAX_GRAPH_NODES}");
     let bitemp_sql = format!(
         "SELECT source_ref, target_ref, relation_type, COALESCE(unless_inhibitors::text, '[]') \
          FROM ontology_topology_bitemporal \
-         WHERE valid_to IS NULL AND {} \
+         WHERE valid_to IS NULL AND {} AND relation_type <> 'authorization_targets' \
            AND source_ref IN {resources} AND target_ref IN {resources} \
          ORDER BY graph_generation DESC, recorded_at DESC, source_ref, target_ref LIMIT {MAX_ATTACK_LINKS}",
         attack_relevant_relation_sql("relation_type")
@@ -659,98 +669,34 @@ async fn fetch_live_ontology_security_subgraph_with_meta(
          WHERE {relevant} AND from_id IN {resources} AND to_id IN {resources} \
          ORDER BY from_id, link_type, to_id LIMIT {MAX_ATTACK_LINKS}"
     );
-    let (res_q, bitemp_q, link_q) = tokio::join!(
+    let (res_q, bitemp_q, link_q, public_q, access_q) = tokio::join!(
         db.query_single_readonly(&res_sql),
         db.query_single_readonly(&bitemp_sql),
-        db.query_single_readonly(&link_sql)
+        db.query_single_readonly(&link_sql),
+        crate::repos::governance::public_exposure::load_public_resources(db),
+        crate::repos::governance::load_identity_access(db)
     );
+    let truncated = res_q.as_ref().is_ok_and(|r| r.rows.len() >= MAX_GRAPH_NODES)
+        || [&bitemp_q, &link_q].iter().any(|q| q.as_ref().is_ok_and(|r| r.rows.len() >= MAX_ATTACK_LINKS));
+    let public = public_q.unwrap_or_default();
+    let access = access_q.unwrap_or_default();
     let mut nodes: Vec<OntologySecurityNode> = Vec::new();
-    let mut waf_rgs: BTreeSet<String> = BTreeSet::new();
-    type RawOntologyRow = (
-        String,
-        String,
-        String,
-        String,
-        String,
-        String,
-        String,
-        String,
-        String,
-        String,
-    );
-    let mut raw_rows: Vec<RawOntologyRow> = Vec::new();
     let mut min_age_s: Option<u64> = None;
 
-    if let Ok(res) = res_q {
-        raw_rows.reserve(res.rows.len());
-        for row in &res.rows {
-            let rid = cell_str(row, 0);
-            let name = cell_str(row, 1);
-            let rtype = cell_str(row, 2);
-            let rlow = rtype.to_ascii_lowercase();
-            let nlow = name.to_ascii_lowercase();
-            if let Ok(age) = cell_str(row, 10).trim().parse::<u64>() {
-                min_age_s = Some(min_age_s.map_or(age, |cur| cur.min(age)));
-            }
-            if rlow.contains("waf")
-                || rlow.contains("frontdoor")
-                || rlow.contains("applicationgateway")
-                || nlow.contains("waf")
-            {
-                if let Some(rg) = extract_resource_group(&rid) {
-                    waf_rgs.insert(rg);
-                }
-            }
-            raw_rows.push((
-                rid,
-                name,
-                rtype,
-                cell_str(row, 3),
-                cell_str(row, 4),
-                cell_str(row, 5),
-                cell_str(row, 6),
-                cell_str(row, 7),
-                cell_str(row, 8),
-                cell_str(row, 9),
-            ));
+    for row in res_q.iter().flat_map(|r| &r.rows) {
+        let rid = cell_str(row, 0);
+        let name = cell_str(row, 1);
+        let rtype = cell_str(row, 2);
+        if let Ok(age) = cell_str(row, 8).trim().parse::<u64>() {
+            min_age_s = Some(min_age_s.map_or(age, |cur| cur.min(age)));
         }
-    }
-
-    for (
-        rid,
-        name,
-        rtype,
-        priv_s,
-        pub_net_s,
-        ext_ing_s,
-        host_s,
-        netpol_s,
-        repo_hint,
-        image_digest,
-    ) in raw_rows
-    {
         let rlow = rtype.to_ascii_lowercase();
         let nlow = name.to_ascii_lowercase();
         let non_workload = is_non_workload_scope_type(&rtype, &rid);
-        let private_cluster = priv_s.eq_ignore_ascii_case("true");
-        let pub_net = pub_net_s.to_ascii_lowercase();
-        let private_only = private_cluster || pub_net == "disabled";
-        let has_ingress = ext_ing_s.eq_ignore_ascii_case("true") || !host_s.trim().is_empty();
-        let internet_exposed =
-            !non_workload && !private_only && (has_ingress || pub_net == "enabled");
-        let rg = extract_resource_group(&rid).unwrap_or_default();
-        let waf_protected = if !rg.is_empty() && waf_rgs.contains(&rg) {
-            Some(true)
-        } else if private_only {
-            Some(false)
-        } else {
-            None
-        };
-        let netpol_val = if netpol_s.trim().is_empty() {
-            None
-        } else {
-            Some(!netpol_s.trim().eq_ignore_ascii_case("none"))
-        };
+        let private_only = cell_str(row, 3).eq_ignore_ascii_case("true")
+            || cell_str(row, 4).eq_ignore_ascii_case("disabled");
+        let netpol = cell_str(row, 5);
+        let netpol = netpol.trim();
         let is_cj = !non_workload
             && (rlow.contains("keyvault")
                 || rlow.contains("postgresql")
@@ -766,15 +712,16 @@ async fn fetch_live_ontology_security_subgraph_with_meta(
                 || nlow.contains("prod-db"));
 
         nodes.push(OntologySecurityNode {
+            internet_exposed: !non_workload && public.contains(&rid),
+            // A firewall in the same resource group does not prove that traffic passes it.
+            waf_protected: private_only.then_some(false),
+            network_policy_enforced: (!netpol.is_empty()).then(|| !netpol.eq_ignore_ascii_case("none")),
+            is_crown_jewel: is_cj || access.controlled_scopes.contains(&rid),
+            repo_hint: cell_str(row, 6),
+            image_digest: image_digest(&cell_str(row, 7)),
             resource_id: rid,
             name,
             resource_type: rtype,
-            internet_exposed,
-            waf_protected,
-            network_policy_enforced: netpol_val,
-            is_crown_jewel: is_cj,
-            repo_hint,
-            image_digest,
         });
     }
 
@@ -850,7 +797,17 @@ async fn fetch_live_ontology_security_subgraph_with_meta(
     } else {
         String::from("live_ontology_link_strict")
     };
-    if nodes.len() >= MAX_GRAPH_NODES || edges.len() >= MAX_ATTACK_LINKS {
+    for (src_id, dst_id, relation) in access.steps {
+        if seen_edges.insert((src_id.clone(), dst_id.clone(), relation.to_string())) {
+            edges.push(OntologySecurityEdge {
+                src_id,
+                dst_id,
+                relation_type: relation.to_string(),
+                inhibitor_key: None,
+            });
+        }
+    }
+    if truncated {
         topo_src.push_str("_truncated");
     }
     (nodes, edges, topo_src, as_of_iso, min_age_s)
@@ -1897,7 +1854,12 @@ mod pg_tests {
         // Newer resources and links than the ones on the path.
         graph
             .run(
-                "INSERT INTO ontology_resource (id, object_type, properties, updated_at) \
+                "UPDATE ontology_resource SET properties = properties || '{\"properties\": { \
+                   \"tags\": {\"repository\": \"org/web\"}, \
+                   \"properties\": {\"configuration\": {\"ingress\": {\"external\": true}}, \
+                     \"template\": {\"containers\": [{\"image\": \"r.example/web@sha256:1\"}]}}}}' \
+                   WHERE id = 'scope-1/web'; \
+                 INSERT INTO ontology_resource (id, object_type, properties, updated_at) \
                    SELECT 'new/' || i, 'Resource', '{\"type\": \"compute.vm\"}', now() + interval '1 hour' \
                    FROM generate_series(1, 20100) i; \
                  INSERT INTO ontology_link SELECT 'new/' || i, 'contains', 'new/' || i + 1 \
@@ -1911,6 +1873,10 @@ mod pg_tests {
         graph.remove().await;
 
         assert_eq!(nodes.len(), MAX_GRAPH_NODES);
+        let web = nodes.iter().find(|n| n.name == "web").expect("web");
+        assert!(web.internet_exposed && web.network_policy_enforced.is_none());
+        assert_eq!((web.repo_hint.as_str(), web.image_digest.as_str()), ("org/web", "sha256:1"));
+        assert!(!nodes.iter().any(|n| n.name == "api" && n.internet_exposed));
         assert_eq!(edges.len(), 3002);
         assert_eq!(source, "live_ontology_link_strict_truncated");
         let finding = SecurityFindingSignal {
@@ -1923,5 +1889,61 @@ mod pg_tests {
             discover_chained_attack_paths_with_calibration(&[finding], &nodes, &edges, 0.14, 0, "test");
         let chains: Vec<_> = report.attack_paths.iter().map(|p| p.node_chain.join(" ")).collect();
         assert_eq!(chains, ["scope-1/web scope-1/api scope-1/kv"]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+    async fn a_workload_reaches_a_vault_over_the_role_of_its_identity() {
+        let graph = TestGraph::create(
+            "identity_path",
+            &[
+                "web compute.container-app",
+                "id managed-identity",
+                "role authorization.role-assignment",
+                "reader authorization.role-assignment",
+                "kv secret-store",
+                "kv2 secret-store",
+            ],
+            &["web depends_on id", "role attached_to id", "role authorization_targets kv",
+              "reader attached_to id", "reader authorization_targets kv2"],
+        )
+        .await;
+        let assign = |id: &str, vault: &str, field: &str, operation: &str| {
+            format!(
+                "UPDATE ontology_resource SET properties = properties || jsonb_build_object('properties', \
+                   jsonb_build_object('properties', jsonb_build_object('principalId', 'p1', \
+                     'scope', '/subscriptions/s/{vault}', 'fdaiObservedSettings', \
+                     jsonb_build_object('{field}', jsonb_build_array('{operation}'))))) \
+                 WHERE id = 'scope-1/{id}'; "
+            )
+        };
+        graph
+            .run(&format!(
+                "{}{}UPDATE ontology_resource SET properties = properties || \
+                   '{{\"properties\": {{\"properties\": {{\"enableRbacAuthorization\": true}}}}}}' \
+                 WHERE id IN ('scope-1/kv', 'scope-1/kv2')",
+                assign("role", "kv", "role_data_actions", "Microsoft.KeyVault/vaults/secrets/getSecret/action"),
+                // A reader sees the vault but not what is in it.
+                assign("reader", "kv2", "role_actions", "*/read"),
+            ))
+            .await;
+        let (nodes, edges, source, _, _) =
+            fetch_live_ontology_security_subgraph_with_meta(&graph.db).await;
+        graph.remove().await;
+
+        assert_eq!(source, "live_ontology_link_strict");
+        let finding = SecurityFindingSignal {
+            finding_id: "f1".into(),
+            severity: "high".into(),
+            deployed_workloads: vec!["web".into()],
+            ..Default::default()
+        };
+        let report =
+            discover_chained_attack_paths_with_calibration(&[finding], &nodes, &edges, 0.14, 0, "test");
+        let chains: BTreeSet<_> = report.attack_paths.iter().map(|p| p.node_chain.join(" ")).collect();
+        assert_eq!(
+            chains.into_iter().collect::<Vec<_>>(),
+            ["scope-1/web scope-1/id scope-1/role scope-1/kv"]
+        );
     }
 }

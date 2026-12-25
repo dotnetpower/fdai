@@ -9,7 +9,8 @@ const MAX_CROSS_SUB_PATHS: usize = 64;
 const MAX_CROSS_SUB_LINKS: usize = 128;
 const MAX_CROSS_SUB_CHOKE_POINTS: usize = 16;
 const MAX_CROSS_SUB_ALERTS: usize = 32;
-const MAX_ATTACK_PATH_HOPS: usize = 4;
+/// As many as the search inside a subscription: address, interface, VM, identity, role, store.
+const MAX_ATTACK_PATH_HOPS: usize = 6;
 
 #[derive(Clone, Debug)]
 pub struct CrossSubNodeMeta {
@@ -42,6 +43,12 @@ pub struct ObservedSubFreshness {
 pub struct CrossSubGraphReport {
     pub total_links: usize,
     pub total_paths: usize,
+    pub total_choke_points: usize,
+    /// High-risk links and paths, of which `alerts` names the first.
+    pub total_alerts: usize,
+    /// The first and last subscription of each path from an entry point, and the scope in which
+    /// it may assign roles when it ends so.
+    pub entry_paths: BTreeSet<(String, String, Option<String>)>,
     pub cross_subscription_links: Vec<Value>,
     pub cross_subscription_paths: Vec<Value>,
     pub cross_subscription_choke_points: Vec<Value>,
@@ -54,43 +61,6 @@ pub struct FreshnessBlindspotReport {
     pub stale_count: usize,
     pub missing_count: usize,
     pub alerts: Vec<Value>,
-}
-
-#[must_use]
-pub fn classify_cross_sub_node_roles(res_type: &str, name: &str) -> (bool, bool) {
-    let low = format!("{res_type} {name}").to_ascii_lowercase();
-    const ENTRY_TOKENS: &[&str] = &[
-        "publicip",
-        "public-ip",
-        "applicationgateway",
-        "application-gateway",
-        "loadbalancer",
-        "load-balancer",
-        "frontdoor",
-        "api-gateway",
-        "apimanagement",
-        "bastion",
-        "ingress",
-    ];
-    const CROWN_TOKENS: &[&str] = &[
-        "keyvault",
-        "key-vault",
-        "secret",
-        "postgres",
-        "sql",
-        "cosmos",
-        "mysql",
-        "database",
-        "storage",
-        "blob",
-        "object-storage",
-        "openai",
-        "cognitive",
-        "containerregistry",
-    ];
-    let is_entry = ENTRY_TOKENS.iter().any(|t| low.contains(t));
-    let is_crown = CROWN_TOKENS.iter().any(|t| low.contains(t));
-    (is_entry, is_crown)
 }
 
 fn is_high_risk_boundary(from_type: &str, to_type: &str, link_type: &str) -> bool {
@@ -113,34 +83,7 @@ fn is_high_risk_boundary(from_type: &str, to_type: &str, link_type: &str) -> boo
     HIGH_RISK_TOKENS.iter().any(|t| combined.contains(t))
 }
 
-/// Shared monitoring and name resolution services. Many unrelated resources refer to the same
-/// one, but reaching it does not lead on to them.
-fn is_shared_sink(resource_type: &str) -> bool {
-    const SINK_TOKENS: &[&str] = &[
-        "log-workspace",
-        "metrics-workspace",
-        "application-insights",
-        "data-collection",
-        "action-group",
-        "dns-zone",
-        "operationalinsights",
-        "microsoft.insights",
-        "privatednszones",
-    ];
-    let low = resource_type.to_ascii_lowercase();
-    SINK_TOKENS.iter().any(|t| low.contains(t))
-}
-
-/// Whether the node only groups resources. Rights on a group reach its members, but a member
-/// gives no access to the group.
-fn is_scope(resource_type: &str) -> bool {
-    let low = resource_type.to_ascii_lowercase();
-    matches!(low.as_str(), "resource-group" | "subscription")
-        || low.ends_with("/resourcegroups")
-        || low.ends_with("/subscriptions")
-}
-
-/// Links as an attacker can follow them, by position in `nodes`.
+/// Attack steps by position in `nodes`.
 struct AttackGraph<'a> {
     nodes: Vec<&'a CrossSubNodeMeta>,
     next: Vec<Vec<(usize, &'a str)>>,
@@ -199,10 +142,13 @@ fn cross_sub_alert(rule_id: &str, severity: &str, from: &CrossSubNodeMeta, to: &
     })
 }
 
+/// `links` are the stored links, which are only listed. Paths follow `steps`, which already run in
+/// the direction an attacker takes.
 #[must_use]
 pub fn evaluate_cross_subscription_attack_graph(
     nodes: &HashMap<String, CrossSubNodeMeta>,
-    edges: &[CrossSubEdge],
+    links: &[CrossSubEdge],
+    steps: &[CrossSubEdge],
     sub_display_names: &HashMap<String, String>,
 ) -> CrossSubGraphReport {
     let mut report = CrossSubGraphReport::default();
@@ -221,7 +167,7 @@ pub fn evaluate_cross_subscription_attack_graph(
     let mut bridges: BTreeSet<usize> = BTreeSet::new();
     let mut link_alerts = Vec::new();
 
-    for e in edges {
+    for e in links {
         let (Some(&from), Some(&to)) =
             (position.get(e.from_id.as_str()), position.get(e.to_id.as_str()))
         else {
@@ -232,19 +178,6 @@ pub fn evaluate_cross_subscription_attack_graph(
         }
         let (src, dst) = (graph.nodes[from], graph.nodes[to]);
         let crosses = src.subscription_id != dst.subscription_id;
-        let passable = !is_shared_sink(&src.resource_type) && !is_shared_sink(&dst.resource_type);
-        if passable {
-            let link_type = e.link_type.as_str();
-            graph.next[from].push((to, link_type));
-            graph.previous[to].push(from);
-            if !(link_type == "contains" && is_scope(&src.resource_type)) {
-                graph.next[to].push((from, link_type));
-                graph.previous[from].push(to);
-            }
-            if crosses {
-                bridges.extend([from, to]);
-            }
-        }
         if !crosses {
             continue;
         }
@@ -267,6 +200,7 @@ pub fn evaluate_cross_subscription_attack_graph(
                 "high_risk": high_risk
             }));
         }
+        report.total_alerts += usize::from(high_risk);
         if high_risk && link_alerts.len() < MAX_CROSS_SUB_ALERTS {
             let (from_sub, to_sub) = (label_of(&src.subscription_id), label_of(&dst.subscription_id));
             link_alerts.push(cross_sub_alert(
@@ -284,7 +218,20 @@ pub fn evaluate_cross_subscription_attack_graph(
         }
     }
 
-    // Multi-hop search from entry/exposed nodes (or, without any, from both ends of the links
+    for step in steps {
+        let (Some(&from), Some(&to)) =
+            (position.get(step.from_id.as_str()), position.get(step.to_id.as_str()))
+        else {
+            continue;
+        };
+        graph.next[from].push((to, step.link_type.as_str()));
+        graph.previous[to].push(from);
+        if graph.nodes[from].subscription_id != graph.nodes[to].subscription_id {
+            bridges.extend([from, to]);
+        }
+    }
+
+    // Multi-hop search from entry/exposed nodes (or, without any, from both ends of the steps
     // between subscriptions) to crown jewels in a DIFFERENT subscription. Each pair is reported
     // once, with its shortest path.
     let mut entries: Vec<usize> =
@@ -348,6 +295,13 @@ pub fn evaluate_cross_subscription_attack_graph(
                     }
                 }
                 report.total_paths += 1;
+                if graph.nodes[start].is_entry {
+                    report.entry_paths.insert((
+                        start_sub.to_string(),
+                        found.subscription_id.clone(),
+                        (link_type == super::shield_attack_steps::ROLE_GRANTS).then(|| found.id.clone()),
+                    ));
+                }
                 paths.push(path);
             }
         }
@@ -358,6 +312,8 @@ pub fn evaluate_cross_subscription_attack_graph(
         }
     }
     paths.sort_by_key(Vec::len);
+    report.total_alerts += report.total_paths;
+    report.total_choke_points = choke_counts.len();
 
     for path in &paths {
         let (Some(&(first, _)), Some(&(last, _))) = (path.first(), path.last()) else {
@@ -604,7 +560,10 @@ pub fn evaluate_subscription_freshness_blindspots(
 #[cfg(test)]
 #[allow(clippy::panic)]
 mod tests {
+    use super::super::document_causal_distiller::map_ontology_resource_to_security_node;
+    use super::super::shield_attack_steps::AttackFacts;
     use super::*;
+    use fdai_domain_core::subscription_security_shield::{is_sensitive_target, is_untrusted_entry};
 
     #[test]
     fn cross_sub_multi_hop_attack_path_and_choke_point_synthesis() {
@@ -674,7 +633,7 @@ mod tests {
         names.insert("scope-sub-a".to_string(), "Prod-Hub".to_string());
         names.insert("scope-sub-b".to_string(), "Prod-Data".to_string());
 
-        let rep = evaluate_cross_subscription_attack_graph(&nodes, &edges, &names);
+        let rep = evaluate_cross_subscription_attack_graph(&nodes, &edges, &edges, &names);
         assert_eq!(rep.cross_subscription_links.len(), 1);
         assert_eq!(rep.cross_subscription_paths.len(), 1);
         assert_eq!(rep.cross_subscription_paths[0]["hop_count"], json!(3));
@@ -683,27 +642,28 @@ mod tests {
         assert!(rep.alerts.iter().any(|a| a["alert"]["rule_id"] == "cross-subscription.attack-path"));
     }
 
-    /// `name type subscription` nodes and `from link to` links.
+    /// `name type subscription` nodes and `from link to` links, with the attack steps they allow.
     fn evaluate(nodes: &[&str], links: &[&str]) -> CrossSubGraphReport {
-        let nodes = nodes
-            .iter()
-            .map(|node| {
-                let [id, kind, sub] = node.split(' ').collect::<Vec<_>>()[..] else {
-                    panic!("three words expected: {node}");
-                };
-                let (is_entry, is_crown_jewel) = classify_cross_sub_node_roles(kind, id);
-                let meta = CrossSubNodeMeta {
-                    id: id.to_string(),
-                    name: id.to_string(),
-                    resource_type: kind.to_string(),
-                    subscription_id: sub.to_string(),
-                    is_entry,
-                    is_crown_jewel,
-                };
-                (id.to_string(), meta)
-            })
-            .collect();
-        let edges: Vec<_> = links
+        let mut facts = AttackFacts::default();
+        let mut metas = HashMap::new();
+        for node in nodes {
+            let [id, kind, sub] = node.split(' ').collect::<Vec<_>>()[..] else {
+                panic!("three words expected: {node}");
+            };
+            let props = json!({});
+            let mut mapped = map_ontology_resource_to_security_node(id, id, kind, "rg", &props);
+            facts.observe(&mut mapped, &props);
+            let meta = CrossSubNodeMeta {
+                id: id.to_string(),
+                name: id.to_string(),
+                resource_type: kind.to_string(),
+                subscription_id: sub.to_string(),
+                is_entry: is_untrusted_entry(&mapped),
+                is_crown_jewel: is_sensitive_target(&mapped),
+            };
+            metas.insert(id.to_string(), meta);
+        }
+        let links: Vec<_> = links
             .iter()
             .map(|link| {
                 let [from, link_type, to] = link.split(' ').collect::<Vec<_>>()[..] else {
@@ -716,7 +676,13 @@ mod tests {
                 }
             })
             .collect();
-        evaluate_cross_subscription_attack_graph(&nodes, &edges, &HashMap::new())
+        let steps: Vec<_> = facts
+            .steps(&links)
+            .steps
+            .into_iter()
+            .map(|s| CrossSubEdge { from_id: s.from, to_id: s.to, link_type: s.detail })
+            .collect();
+        evaluate_cross_subscription_attack_graph(&metas, &links, &steps, &HashMap::new())
     }
 
     fn routes(report: &CrossSubGraphReport) -> Vec<String> {
@@ -731,31 +697,24 @@ mod tests {
     #[test]
     fn a_busy_node_does_not_hide_a_path() {
         let mut nodes: Vec<String> = (0..2000).map(|i| format!("vm{i} compute.vm a")).collect();
-        let mut links: Vec<String> = (0..2000).map(|i| format!("vm{i} attached_to subnet")).collect();
-        nodes.extend(["gw network.application-gateway a", "subnet network.subnet a", "app compute.container-app a", "kv secret-store b"].map(String::from));
-        links.extend(["gw attached_to subnet", "app attached_to subnet", "app depends_on kv"].map(String::from));
+        let mut links: Vec<String> = (0..2000).map(|i| format!("gw routes_to vm{i}")).collect();
+        nodes.extend(["gw network.application-gateway a", "app compute.container-app a", "kv secret-store b"].map(String::from));
+        links.extend(["gw routes_to app", "app depends_on kv"].map(String::from));
         let nodes: Vec<&str> = nodes.iter().map(String::as_str).collect();
         let links: Vec<&str> = links.iter().map(String::as_str).collect();
-        assert_eq!(routes(&evaluate(&nodes, &links)), ["gw subnet app kv"]);
+        assert_eq!(routes(&evaluate(&nodes, &links)), ["gw app kv"]);
     }
 
     #[test]
-    fn shared_groups_and_monitoring_do_not_connect_their_users() {
+    fn shared_groups_networks_and_monitoring_do_not_connect_their_users() {
         let report = evaluate(
-            &["gw network.application-gateway a", "logs log-workspace hub", "zone network.private-dns-zone hub",
+            &["subnet network.subnet a", "gw network.application-gateway a", "logs log-workspace hub", "zone network.private-dns-zone hub",
               "rg resource-group a", "app compute.container-app a", "kv secret-store b"],
-            &["gw emits_to logs", "kv emits_to logs", "gw attached_to zone", "kv attached_to zone",
+            &["gw attached_to subnet", "app attached_to subnet", "gw emits_to logs", "kv emits_to logs", "gw attached_to zone", "kv attached_to zone",
               "rg contains gw", "rg contains app", "app depends_on kv"],
         );
         assert!(routes(&report).is_empty(), "{:?}", routes(&report));
-        assert_eq!(report.total_links, 5);
-
-        // Rights on a group do reach its members.
-        let report = evaluate(
-            &["gw network.application-gateway a", "role authorization.role-assignment a", "rg resource-group b", "kv secret-store b"],
-            &["role attached_to gw", "role attached_to rg", "rg contains kv"],
-        );
-        assert_eq!(routes(&report), ["gw role rg kv"]);
+        assert_eq!(report.total_links, 5, "every link between subscriptions is still listed");
     }
 
     #[test]
@@ -774,6 +733,8 @@ mod tests {
         assert_eq!(report.cross_subscription_choke_points[0]["node_id"], json!("app"));
         assert_eq!(report.cross_subscription_choke_points[0]["paths_severed"], json!(200));
         assert_eq!(report.alerts.len(), MAX_CROSS_SUB_ALERTS);
+        assert!(report.total_alerts >= 200, "{}", report.total_alerts);
+        assert_eq!(report.total_choke_points, 201);
         let alert = &report.alerts[0]["alert"];
         assert_eq!(alert["rule_id"], json!("cross-subscription.attack-path"));
         assert!(alert["title_ko"].is_string() && alert["body_ko"].is_string());
@@ -809,7 +770,7 @@ mod tests {
             to_id: "sub-a/kv".to_string(),
             link_type: "depends_on".to_string(),
         }];
-        let rep = evaluate_cross_subscription_attack_graph(&nodes, &edges, &HashMap::new());
+        let rep = evaluate_cross_subscription_attack_graph(&nodes, &edges, &edges, &HashMap::new());
         assert!(rep.cross_subscription_links.is_empty());
         assert!(rep.cross_subscription_paths.is_empty());
         assert!(rep.cross_subscription_choke_points.is_empty());

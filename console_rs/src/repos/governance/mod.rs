@@ -59,6 +59,8 @@ use rule_guidance_en::{
     build_rule_guidance_en, insert_missing_guidance_en, rule_guidance_en, RuleGuidanceEnInput,
 };
 mod finding_facts;
+mod ontology_type_index;
+pub(crate) mod public_exposure;
 mod shield_attack_steps;
 mod shield_live_evaluator;
 mod framework_property_check;
@@ -116,6 +118,7 @@ pub use exemptions_and_gates_p1::{
     register_candidate_rule, revoke_governance_exemption, validate_governance_exemption_request,
     CandidateRuleCreateReq, CandidateRulePromoteReq, GovernanceExemptionCreateReq,
 };
+pub(crate) use blast_radius::impact_runs_to_holder;
 pub use blast_radius::fetch_blast_radius;
 mod exemptions_and_gates_p2;
 pub use exemptions_and_gates_p2::{
@@ -253,6 +256,7 @@ use document_causal_distiller::{
 };
 mod subscription_shield_projection;
 pub use subscription_shield_projection::fetch_live_subscription_shield_projection;
+pub(crate) use subscription_shield_projection::load_identity_access;
 
 #[cfg(test)]
 mod tests;

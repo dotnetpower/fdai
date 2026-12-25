@@ -636,7 +636,7 @@
     [/^3단계 확장 영향 \(([\d,]+)개\)$/, (_, n) => `Step 3, wider impact (${n})`],
     [/^(\d)단계 \+([\d,]+)개 더 보기$/, (_, h, n) => `Step ${h}: show ${n} more`],
     [/^(\d)단계 이내 표시(?: · 누적 ([\d,]+)개)?$/, (_, h, n) => `Within ${sbCount(h, "step")}${n ? `, ${n} in total` : ""}`],
-    [/^표시 ([\d,]+)개 · (\d)단계 누적 ([\d,]+)개$/, (_, a, h, n) => `Showing ${a} of ${n} within ${sbCount(h, "step")}`],
+    [/^표시 ([\d,]+)개 · (\d)단계 누적 ([\d,]+)개(?: · 목록은 중요한 ([\d,]+)개까지)?$/, (_, a, h, n, m) => `Showing ${a} of ${n} within ${sbCount(h, "step")}${m ? `. The list holds the ${m} most important.` : ""}`],
     [/^결정론 ([\d.]+)%$/, (_, p) => `Rules ${p}%`],
     // ── Ontology screen: badges and names with values ──
     [/^대상 유형 (\d+) · ([\d,]+)개 · 연결 ([\d.]+)%$/, (_, t, n, p) => `${t} object types · ${n} items · ${p}% linked`],
@@ -707,7 +707,8 @@
     [/^조치 ID (\d+)$/, (_, n) => `Action ID ${n}`],
     [/^관측 범위 ID (\d+)$/, (_, n) => `Observed scope ID ${n}`],
     [/^\+(\d+)개 유형 더보기$/, (_, n) => `Show ${n} more types`],
-    [/^외 ([\d,]+)건 · 하단 영향 목록에서 전체 확인$/, (_, n) => `${n} more in the impact list below`],
+    [/^외 ([\d,]+)건$/, (_, n) => `${n} more`],
+    [/^외 ([\d,]+)건 이상$/, (_, n) => `At least ${n} more`],
     [/^(\d)단계 ([\d,]+)건$/, (_, h, n) => `Step ${h}: ${n}`],
     [/^정책 위반이 ([\d,]+)건 있어 실제로 적용할 수 없습니다\.$/, (_, n) => `It has ${sbCount(n, "policy violation")}, so it cannot be applied.`],
     [/^심사를 받으려면 (?:관찰 ([\d,]+)일)?(?:, )?(?:검토 표본 ([\d,]+)건)? 이상이 필요합니다\.$/, (_, d, s) => `A review needs at least ${[d && sbCount(d, "observation day"), s && sbCount(s, "reviewed sample")].filter(Boolean).join(" and ")}.`],

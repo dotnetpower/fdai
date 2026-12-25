@@ -4,6 +4,7 @@
 //! would leave most findings without neighbours in a large environment.
 
 use crate::db::{cell_str, DbHandle};
+use crate::repos::overview::stored_resource_id;
 use fdai_http_runtime::pg_adapter::pg_quote_literal;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -24,16 +25,25 @@ pub(super) fn normalized_ref(resource_ref: &str) -> String {
     resource_ref.trim().trim_end_matches('/').to_ascii_lowercase()
 }
 
-/// A reference is a resource ID or a name. A reference that is no stored ID is compared by its
-/// last segments, and counts only when exactly one resource matches.
+/// A reference is a resource ID or a name. One that is neither a stored ID nor an ARM ID is compared
+/// by its last segments, and counts only when exactly one resource matches.
 fn finding_links_sql(refs: &BTreeSet<String>) -> String {
-    let refs = refs.iter().map(|r| pg_quote_literal(r)).collect::<Vec<_>>().join(", ");
+    // An ARM ID names one resource, which is stored under an ID of its own form.
+    let refs = refs
+        .iter()
+        .map(|r| {
+            let stored = stored_resource_id(r);
+            let stored = stored.as_deref().unwrap_or(r);
+            format!("({}, {})", pg_quote_literal(r), pg_quote_literal(stored))
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
     format!(
-        "WITH refs AS (SELECT unnest(ARRAY[{refs}]::text[]) AS ref), \
+        "WITH refs (ref, stored) AS (VALUES {refs}), \
          res AS (SELECT id, lower(id) AS low, object_type FROM ontology_resource), \
-         exact AS (SELECT ref, min(id) AS id FROM refs JOIN res ON low = ref GROUP BY ref), \
+         exact AS (SELECT ref, min(id) AS id FROM refs JOIN res ON low = stored GROUP BY ref), \
          loose AS (SELECT ref, substring(ref FROM '[^/]+/[^/]+$') AS typed_name FROM refs \
-                   WHERE ref NOT IN (SELECT ref FROM exact)), \
+                   WHERE stored = ref AND ref NOT IN (SELECT ref FROM exact)), \
          tails AS (SELECT id, substring(low FROM '[^/]+$') AS name, \
                           substring(low FROM '[^/]+/[^/]+$') AS typed_name \
                    FROM res WHERE object_type = 'Resource'), \
@@ -120,10 +130,13 @@ mod pg_tests {
                 "INSERT INTO ontology_link SELECT 'a' || i, 'routes_to', 'b' || i \
                    FROM generate_series(1, 20000) i; \
                  UPDATE ontology_resource SET properties = properties || \
-                   '{\"properties\": {\"publicNetworkAccess\": \"Enabled\"}}' \
+                   '{\"properties\": {\"properties\": {\"publicNetworkAccess\": \"Enabled\"}}}' \
                    WHERE id = 'scope-1/rg2/subnets/default' OR id = 'scope-1/accounts/st1'; \
                  INSERT INTO ontology_resource SELECT 'pub/' || i, 'Resource', \
-                   '{\"publicNetworkAccess\": \"Enabled\"}' FROM generate_series(1, 300) i; \
+                   '{\"properties\": {\"properties\": {\"publicNetworkAccess\": \"Enabled\"}}}' \
+                   FROM generate_series(1, 300) i; \
+                 INSERT INTO ontology_resource VALUES \
+                   ('scope-e72d310dbb213f4c/resource-group/rg/accounts/st9', 'Resource', '{}'); \
                  INSERT INTO ontology_finding (rule_id, resource_ref, severity, state, detected_at) \
                    VALUES ('r', 'scope-1/subnets/default', 'high', 'open', now())",
             )
@@ -131,7 +144,9 @@ mod pg_tests {
         let refs = [
             "scope-1/Accounts/ST1/",
             "st1",
+            // The same name in another subscription is another resource.
             "/subscriptions/s/accounts/st1",
+            "/subscriptions/S9/resourceGroups/RG/accounts/ST9",
             "st2",
             "default",
             "gone/vaults/st1",
@@ -153,7 +168,7 @@ mod pg_tests {
         };
         assert_eq!(found.remove("scope-1/accounts/st1").as_ref(), Some(&st1));
         assert_eq!(found.remove("st1").as_ref(), Some(&st1));
-        assert_eq!(found.remove("/subscriptions/s/accounts/st1").as_ref(), Some(&st1));
+        assert!(found.remove("/subscriptions/s9/resourcegroups/rg/accounts/st9").is_some());
         assert_eq!(found.remove("st2").expect("st2").hops, Vec::<String>::new());
         // Two subnets have the name `default`, and no vault has the name `st1`.
         assert!(found.is_empty(), "{found:?}");

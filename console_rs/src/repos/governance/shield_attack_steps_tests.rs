@@ -2,7 +2,7 @@
 
 use super::super::document_causal_distiller::map_ontology_resource_to_security_node;
 use super::*;
-use fdai_contracts::subscription_security::{SecurityEdge, SubscriptionSecuritySnapshot};
+use fdai_contracts::subscription_security::{AttackPathSeverity, SecurityEdge, SubscriptionSecuritySnapshot};
 use fdai_domain_core::subscription_security_shield::evaluate_subscription_defense;
 use serde_json::json;
 
@@ -27,7 +27,9 @@ fn steps_of(resources: &[(&str, &str, Value)], links: &[&str]) -> (AttackSteps, 
             "llm-endpoint" => "Microsoft.CognitiveServices/accounts",
             _ => "",
         };
-        let props = json!({ "properties": { "providerType": provider, "properties": arm } });
+        let props = json!({ "properties": {
+            "providerType": provider, "properties": arm, "sku": arm["sku"], "identity_principal_id": arm["own"],
+        } });
         let mut node = map_ontology_resource_to_security_node(&full(id), id, kind, "rg", &props);
         facts.observe(&mut node, &props);
         snapshot.nodes.push(node);
@@ -42,6 +44,9 @@ fn steps_of(resources: &[(&str, &str, Value)], links: &[&str]) -> (AttackSteps, 
         })
         .collect();
     let out = facts.steps(&links);
+    for node in snapshot.nodes.iter_mut().filter(|n| out.hidden_apps.contains(&n.node_id)) {
+        node.public_network_access_enabled = false;
+    }
     for step in &out.steps {
         snapshot.edges.push(SecurityEdge {
             from: step.from.clone(),
@@ -204,6 +209,10 @@ fn a_security_group_that_keeps_the_internet_out_ends_the_path() {
     let mut one_port = nsg_rule(100, "Deny", "*");
     one_port["properties"]["destinationPortRange"] = json!("22");
     assert_eq!(with(json!([one_port, nsg_rule(200, "Allow", "*")])), 1);
+    // Keeping the cloud out leaves the rest of the internet.
+    let cloud = nsg_rule(100, "Deny", "AzureCloud");
+    assert_eq!(with(json!([cloud, nsg_rule(200, "Allow", "Internet")])), 1);
+    assert_eq!(with(json!([nsg_rule(100, "Allow", "AzureCloud.example")])), 1);
     // Rules that were not collected prove nothing.
     assert_eq!(with(Value::Null), 1);
 }
@@ -285,4 +294,91 @@ fn role_actions_match_with_wildcards() {
     ] {
         assert_eq!(action_matches(action, operation), expected, "{action} {operation}");
     }
+}
+
+#[test]
+fn a_standard_address_is_closed_without_a_security_group() {
+    let with = |sku: &str, subnet: Value| {
+        let mut resources = exposed_vm(blob_reader("rg"), open_nsg());
+        resources[0].2 = json!({ "sku": { "name": sku } });
+        resources[2].2 = subnet;
+        paths(&resources, VM_LINKS).len()
+    };
+    let guarded = json!({ "networkSecurityGroup": { "id": "nsg" } });
+    assert_eq!(with("Standard", json!({ "a": 1 })), 0);
+    assert_eq!(with("Standard", guarded), 1);
+    assert_eq!(with("Basic", json!({ "a": 1 })), 1);
+    // The settings of the subnet were not stored.
+    assert_eq!(with("Standard", Value::Null), 1);
+}
+
+#[test]
+fn an_access_policy_opens_a_vault_that_does_not_use_roles() {
+    let with = |principal: &str, secrets: &str| {
+        let mut resources = exposed_vm(blob_reader("elsewhere"), open_nsg());
+        resources[5].2 = json!({ "principalId": "P1" });
+        resources[10].2 = json!({ "accessPolicies": [
+            { "objectId": principal, "permissions": { "secrets": [secrets], "keys": [] } }
+        ] });
+        paths(&resources, VM_LINKS)
+    };
+    assert_eq!(with("p1", "Get"), ["ip nic vm id vault"]);
+    assert!(with("p1", "List").is_empty());
+    assert!(with("p2", "Get").is_empty());
+
+    // A role on the data of such a vault gives nothing, and an identity of the VM itself counts.
+    let mut role = role("x", "rg", json!({
+        "role_name": "r", "role_actions": [],
+        "role_data_actions": ["Microsoft.KeyVault/vaults/secrets/*"],
+    }));
+    role["principalId"] = json!("p9");
+    let mut resources = exposed_vm(role, open_nsg());
+    resources[10].2 = json!({ "enableRbacAuthorization": false });
+    assert!(paths(&resources, VM_LINKS).is_empty());
+    resources[10].2["accessPolicies"] = json!([{ "objectId": "p9", "permissions": { "secrets": ["all"] } }]);
+    let mut links: Vec<&str> =
+        VM_LINKS.iter().copied().filter(|l| !l.contains(" id")).chain(["role attached_to vm"]).collect();
+    assert_eq!(paths(&resources, &links), ["ip nic vm vault"]);
+
+    // It counts without any role, too.
+    resources[4].2 = json!({ "own": "P9" });
+    links.retain(|l| !l.contains("role"));
+    assert_eq!(paths(&resources, &links), ["ip nic vm vault"]);
+}
+
+#[test]
+fn an_assignment_above_the_subscription_covers_all_of_it() {
+    for scope in ["/", "/providers/Microsoft.Management/managementGroups/corp"] {
+        let mut reader = blob_reader("rg");
+        reader["scope"] = json!(scope);
+        assert_eq!(paths(&exposed_vm(reader, open_nsg()), VM_LINKS), ["ip nic vm id role store"], "{scope}");
+    }
+}
+
+#[test]
+fn a_public_app_is_an_entry_and_an_open_store_leads_nowhere() {
+    let app = json!({ "configuration": { "ingress": { "external": true } } });
+    let resources = |env: Value| {
+        vec![
+            ("app", "compute.container-app", app.clone()),
+            ("env", "container-apps-env", env),
+            ("store", "object-storage", json!({ "publicNetworkAccess": "Enabled" })),
+            ("vault", "secret-store", json!({ "publicNetworkAccess": "Disabled" })),
+        ]
+    };
+    // The store reads its encryption key from the vault.
+    let links = ["app depends_on env", "app depends_on store", "store depends_on vault"];
+    assert_eq!(paths(&resources(json!({ "a": 1 })), &links), ["app store"]);
+    let private = json!({ "vnetConfiguration": { "internal": true } });
+    assert!(paths(&resources(private), &links).is_empty());
+
+    let (_, snapshot) = steps_of(&resources(json!({ "a": 1 })), &links);
+    let direct: Vec<_> = evaluate_subscription_defense(&snapshot)
+        .attack_paths
+        .into_iter()
+        .filter(|f| f.signature_id == "AP-01" && f.hop_node_ids.len() == 1)
+        .map(|f| (short(&f.hop_node_ids[0]), f.severity))
+        .collect();
+    // The network is open, but a sign-in still protects the store.
+    assert_eq!(direct, [(String::from("store"), AttackPathSeverity::High)]);
 }
