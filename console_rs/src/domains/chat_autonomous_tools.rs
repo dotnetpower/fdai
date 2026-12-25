@@ -60,6 +60,52 @@ pub(super) fn wants_live_arg_health_tool(prompt: &str) -> bool {
     .any(|k| prompt.contains(k) || lc.contains(k))
 }
 
+pub(super) fn wants_service_health_tool(prompt: &str) -> bool {
+    if is_clean_conversational_or_meta_prompt(prompt) {
+        return false;
+    }
+    let lc = prompt.to_lowercase();
+    [
+        "service health",
+        "서비스 헬스",
+        "azure 서비스 상태",
+        "애저 서비스 상태",
+        "azure 장애",
+        "애저 장애",
+        "azure outage",
+        "service issue",
+        "planned maintenance",
+        "계획된 유지",
+        "health advisory",
+        "security advisory",
+        "security advisories",
+        "보안 권고",
+    ]
+    .iter()
+    .any(|k| lc.contains(k))
+}
+
+/// The model receives the section as evidence; an answer composed by the console does not.
+pub(super) fn prepend_service_health_section(
+    tools: &AutonomousToolBundle,
+    upstream: &UpstreamStreamResult,
+    answer_text: &mut String,
+) {
+    let Some(section) = tools.service_health_summary.as_deref() else {
+        return;
+    };
+    let replaced = upstream
+        .verification
+        .as_ref()
+        .and_then(|v| v.get("answer_replaced"))
+        .and_then(Value::as_bool)
+        == Some(true);
+    let console_only = upstream.source.as_deref() == Some("fdai-l0-meta-self-knowledge");
+    if upstream.answer.is_none() || replaced || console_only {
+        *answer_text = format!("{}\n\n{answer_text}", redact_sensitive_text(section));
+    }
+}
+
 /// Run bounded read-only autonomous investigation tools (Network Bitmask Analyzer + Safe Memory
 /// + optional Read-Only Azure Resource Graph Health KQL) concurrently with zero mutation authority.
 pub(super) async fn run_autonomous_readonly_investigation_tools(
@@ -78,7 +124,9 @@ pub(super) async fn run_autonomous_readonly_investigation_tools(
                    | project name, resourceGroup, state=tostring(properties.availabilityState), \
                      reason=tostring(properties.reasonType), occurredTime=tostring(properties.occurredTime)";
 
-    let ((net_opt, net_ms), (k8s_opt, k8s_ms), mem_val, (arg_opt, arg_ms)) = tokio::join!(
+    let run_service_health = wants_service_health_tool(prompt);
+
+    let ((net_opt, net_ms), (k8s_opt, k8s_ms), mem_val, (arg_opt, arg_ms), (sh_opt, sh_ms)) = tokio::join!(
         async {
             if run_net {
                 let t0 = Instant::now();
@@ -106,6 +154,16 @@ pub(super) async fn run_autonomous_readonly_investigation_tools(
                 let r = query_azure_resource_graph_readonly(arg_kql).await;
                 let ms = u64::try_from(t0.elapsed().as_millis()).unwrap_or(1).max(1);
                 (r, ms)
+            } else {
+                (None, 0_u64)
+            }
+        },
+        async {
+            if run_service_health {
+                let t0 = Instant::now();
+                let r = crate::repos::service_health::fetch_service_health(db).await;
+                let ms = u64::try_from(t0.elapsed().as_millis()).unwrap_or(1).max(1);
+                (Some(r), ms)
             } else {
                 (None, 0_u64)
             }
@@ -218,6 +276,21 @@ pub(super) async fn run_autonomous_readonly_investigation_tools(
                 "query": arg_kql
             }));
         }
+    }
+
+    if let Some(health) = sh_opt {
+        let english = is_english_dominant_prompt(prompt);
+        out.extra_identifiers
+            .extend(health.events.iter().map(|e| e.event_id.clone()));
+        out.tool_cards.push(json!({
+            "tool": "service_health_events_readonly",
+            "title": if english { "Azure Service Health events" } else { "Azure Service Health 이벤트 조회" },
+            "status": "done",
+            "duration_ms": sh_ms,
+            "summary": health.message(english),
+            "query": "state_kv observation-campaign:service-health + ontology_resource(ServiceHealthEvent)"
+        }));
+        out.service_health_summary = Some(health.chat_section(english));
     }
 
     out.memory_version = mem_val.get("version").and_then(Value::as_u64).unwrap_or(0);
@@ -529,6 +602,11 @@ pub(super) fn try_build_t0_deterministic_fast_path(
             );
             return Some((md, "slash_ontology"));
         }
+    }
+
+    // The shortcuts below answer from inventory, where zero matches says nothing about events.
+    if let Some(section) = tools.service_health_summary.as_ref() {
+        return explicit_t0.then(|| (section.clone(), "observed_fact"));
     }
 
     // Case 1: Verified deterministic absence proof (0 matches in full snapshot),

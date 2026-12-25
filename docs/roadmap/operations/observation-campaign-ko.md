@@ -1,7 +1,7 @@
 ---
 title: 권한 인식 관측 캠페인
 translation_of: observation-campaign.md
-translation_source_sha: a023874551442b3ddb629e2852d94ff8994a4180
+translation_source_sha: d324de48947ecbb097b4188b8ecc0210e170570d
 translation_revised: 2026-12-25
 ---
 
@@ -121,6 +121,11 @@ Low 알림은 Console에만 기록하고 webhook이나 email은 보내지 않습
 코드와 함께 출처를 성능 저하로 표시합니다. Ontology 쓰기에는 마이그레이션 `0012`가 등록하는
 `ServiceHealthEvent`와 `affects_scope` 유형, 그리고 해당 구독 scope에 이미 기록된 resource가
 필요합니다.
+
+Console Advisor 화면과 채팅은 이 상태를 바꾸지 않고 읽기만 합니다. 추적 중인 모든 scope에 출처
+최신성 예산 안의 전체 읽기가 있을 때만 진행 중인 이벤트가 없다고 알리고, 그 밖에는 갱신 지연,
+일부 누락, 미측정으로 표시합니다. 상태와 완전성은 상태 행이 결정하며, `ServiceHealthEvent`
+ontology 행은 제목과 시각만 보탭니다.
 
 ## 권한 및 커버리지 모델
 

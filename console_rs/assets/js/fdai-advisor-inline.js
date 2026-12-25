@@ -70,6 +70,58 @@
     return days === 0 ? "오늘 지원 종료" : `은퇴 D-${days}`;
   }
   // </adv-display-labels>
+  // <adv-service-health>
+  const SH_STATE_TEXT = {
+    measured: ["측정됨", "Measured"],
+    stale: ["갱신 지연", "Out of date"],
+    degraded: ["일부 누락", "Partly missing"],
+    "not-measured": ["미측정", "Not measured"],
+  };
+  function serviceHealthStateText(state, lang) {
+    const pair = SH_STATE_TEXT[state] || SH_STATE_TEXT["not-measured"];
+    return pair[lang === "en" ? 1 : 0];
+  }
+  /* Events arrive ordered by the API. The note stays for every state so an empty list is never read as healthy. */
+  function serviceHealthSection(data, lang) {
+    const status = data?.service_health_status;
+    if (!status) return "";
+    const en = lang === "en";
+    const pick = (ko, english) => (en ? english : ko);
+    const events = data.service_health_events || [];
+    const when = (iso) => (iso ? advLocalTime(iso) : "-");
+    const rows = events.map((e) => `
+      <tr>
+        <td><span class="adv-pill">${esc(en ? e.type_label_en : e.type_label_ko)}</span></td>
+        <td>${esc(e.title || pick("제목 기록 없음", "Title not recorded"))}<div class="cell-muted">${esc(e.event_id)}</div></td>
+        <td>${esc(when(e.impact_start_time))}</td>
+        <td>${esc(when(e.observed_at))}</td>
+      </tr>`).join("");
+    const hidden = Math.max(0, Number(status.active_count || 0) - events.length);
+    return `
+      <section class="gov-visual-summary" data-adv-service-health data-i18n-skip aria-label="Azure Service Health">
+        <div class="gov-visual-summary-head">
+          <div class="gov-visual-summary-meta">
+            <span><strong>Azure Service Health</strong></span>
+            <span>${esc(serviceHealthStateText(status.state, lang))}</span>
+            <span>${esc(pick("마지막 전체 조회", "Last complete read"))} ${esc(when(status.last_complete_read_at))}</span>
+          </div>
+        </div>
+        ${rows ? `<div class="adv-inline-table-wrap">
+          <table class="adv-inline-table">
+            <thead><tr><th>${esc(pick("유형", "Type"))}</th><th>${esc(pick("제목", "Title"))}</th><th>${esc(pick("영향 시작", "Impact start"))}</th><th>${esc(pick("마지막 확인", "Last observed"))}</th></tr></thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </div>` : ""}
+        ${hidden ? `<div class="cell-muted">${esc(pick(`표시하지 않은 이벤트 ${hidden}건`, `${hidden} more not listed`))}</div>` : ""}
+        <div class="gov-adv-note-line">${esc(en ? status.message : status.message_ko)}</div>
+      </section>`;
+  }
+  // </adv-service-health>
+  const currentLang = () => (document.documentElement.lang === "en" ? "en" : "ko");
+  window.addEventListener("fdai:locale-change", () => {
+    const el = document.querySelector("[data-adv-service-health]");
+    if (el && st.overview) el.outerHTML = serviceHealthSection(st.overview, currentLang());
+  });
   /* Rule texts arrive with internal shorthand; the reader gets the same statement in plain words. */
   const ADV_PLAIN_KO = {
     "A0 무위험 거버넌스 작업: 일괄 자동화 승격 최우선 후보": "서비스에 영향을 주지 않는 작업이라 한꺼번에 처리하기 좋습니다.",
@@ -977,8 +1029,12 @@
       .map((p) => `<a class="adv-pill" href="/governance/rules?framework=adv-waf&adv_pillar=${encodeURIComponent(p.pillar)}" data-adv-stop-prop="1"><span>${esc(p.label_ko)}</span><strong>${p.measured ? `${p.score_pct}%` : "미측정"}</strong></a>`)
       .join(" ");
     const qw = (data.quick_wins || []).slice(0, railSlot ? 3 : 4);
-    const shNote = data.service_health_status?.state === "not-measured"
-      ? `<span class="adv-pill" data-ut-title="Service Health 상태" data-ut-body="${esc(data.service_health_status.message || "")}"><span>Service Health</span><strong>미측정</strong></span>`
+    const sh = data.service_health_status;
+    const shUnknown = Boolean(sh) && sh.state !== "measured";
+    const shMessage = shUnknown ? (currentLang() === "en" ? sh.message : sh.message_ko) : "";
+    const shStateText = shUnknown ? serviceHealthStateText(sh.state, "ko") : "";
+    const shNote = shUnknown
+      ? `<span class="adv-pill" data-ut-title="Service Health 상태" data-ut-body="${esc(shMessage)}"><span>Service Health</span><strong>${esc(shStateText)}</strong></span>`
       : "";
     if (railSlot) {
       const shortPillarLabel = (p) => {
@@ -1026,16 +1082,16 @@
         activeCnt: p.active_recommendations,
         evalCnt: p.evaluated_count,
       }));
-      if (data.service_health_status?.state === "not-measured") {
+      if (shUnknown) {
         pillarRings.push(buildRingItem({
           href: "",
           shortLbl: "상태",
           fullTitle: "Azure Service Health",
           scorePct: null,
           measured: false,
-          bodyText: data.service_health_status.message || "Service Health 상태가 미수집되어 0이나 정상으로 대체하지 않고 미측정으로 분리 표시합니다.",
+          bodyText: shMessage,
           tone: "auto",
-          metaText: "아직 측정하지 않음",
+          metaText: shStateText,
         }));
       }
       box.innerHTML = `
@@ -1376,10 +1432,6 @@
         }).join("")
       : `<div class="cell-muted" style="font-size:12px;">표시할 우선 개선 항목이 없습니다.</div>`;
 
-    const shNotice = ov.service_health_status?.state === "not-measured"
-      ? `<div class="gov-adv-note-line">Azure Service Health: 미수집 (0 또는 정상으로 대체 안 함)</div>`
-      : "";
-
     const pillarLabelMap = {
       all: "전체 5대 영역",
       cost: "비용 최적화",
@@ -1484,10 +1536,11 @@
           <div class="gov-vsum-col">
             <div class="gov-vsum-col-title"><span>3. 즉시 효과 Top 3 (클릭 상세)</span></div>
             <div class="gov-adv-qw-list">${qwHtml}</div>
-            ${shNotice}
           </div>
         </div>
       </section>
+
+      ${serviceHealthSection(ov, currentLang())}
 
       <div class="gov-adv-filter-bar" role="search" aria-label="Azure 권장 조치 필터">
         <div class="search-wrap">
