@@ -290,6 +290,19 @@ impl PrivateDataViewer {
     }
 }
 
+/// The verified person behind a request on a console with sign-in. `None` on a local console.
+pub(crate) async fn signed_in_principal(state: &AppState, headers: &HeaderMap) -> Option<Value> {
+    if !is_console_access_gate_enforced(state) {
+        return None;
+    }
+    let identity = resolve_console_identity(state, headers).await.ok()?;
+    Some(json!({
+        "subject_id": identity.principal.subject_id,
+        "username": identity.username,
+        "roles": roles_vec(&identity),
+    }))
+}
+
 pub(crate) async fn private_data_viewer(
     state: &AppState,
     headers: &HeaderMap,

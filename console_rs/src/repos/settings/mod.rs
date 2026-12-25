@@ -17,7 +17,7 @@ mod part1_merge_local_rust_ocr_project;
 use part1_merge_local_rust_ocr_project::{
     build_available_scopes, cell_bool, fetch_kv_prefix_latest, fetch_retention_policies,
     humanize_scope_segment, is_opaque_scope_hash, merge_local_rust_ocr_projection,
-    parse_json_cell, short_ontology_label,
+    owner_quote_literal, parse_json_cell, short_ontology_label,
 };
 pub use part1_merge_local_rust_ocr_project::{
     fetch_kv_exact, fetch_kv_prefix_list, fetch_settings_environment, fetch_settings_general,
@@ -26,3 +26,15 @@ pub use part1_merge_local_rust_ocr_project::{
 };
 mod part2_settings_diagnostics_db;
 pub use part2_settings_diagnostics_db::{fetch_settings_diagnostics_db, fetch_settings_memory};
+
+#[cfg(test)]
+mod owner_literal_tests {
+    use super::owner_quote_literal;
+
+    #[test]
+    fn owner_is_quoted_and_only_a_local_console_has_no_limit() {
+        assert_eq!(owner_quote_literal(None), "NULL");
+        assert_eq!(owner_quote_literal(Some("oid-1")), "'oid-1'");
+        assert!(!owner_quote_literal(Some("x' OR 'a'='a")).contains("x' OR"));
+    }
+}

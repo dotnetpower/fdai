@@ -1081,14 +1081,30 @@ fn verify_sha256_digest(expected_digest: &str, bytes: &[u8]) -> Result<(), Strin
     Ok(())
 }
 
+/// `FDAI_REGISTRY_TOKEN` goes only to the registry named in `FDAI_REGISTRY_TOKEN_HOST`. The image
+/// reference is user input, so without that name a scan could send the token to any host.
+fn configured_registry_token(
+    host: &str,
+    token: Option<&str>,
+    token_host: Option<&str>,
+) -> Option<String> {
+    let token = token.map(str::trim).filter(|t| !t.is_empty())?;
+    let token_host = token_host.map(str::trim).filter(|h| !h.is_empty())?;
+    token_host
+        .eq_ignore_ascii_case(host)
+        .then(|| token.to_string())
+}
+
 fn acquire_registry_token(host: &str, repo: &str) -> Option<String> {
     if !is_safe_registry_host(host) || !is_safe_registry_repo(repo) {
         return None;
     }
-    if let Ok(tok) = std::env::var("FDAI_REGISTRY_TOKEN") {
-        if !tok.trim().is_empty() {
-            return Some(tok.trim().to_string());
-        }
+    if let Some(token) = configured_registry_token(
+        host,
+        std::env::var("FDAI_REGISTRY_TOKEN").ok().as_deref(),
+        std::env::var("FDAI_REGISTRY_TOKEN_HOST").ok().as_deref(),
+    ) {
+        return Some(token);
     }
     // Azure Container Registry read-only token via logged-in Azure CLI (`az acr login --expose-token`).
     // Never pass tokens on argv (`ps` exposure); pipe form body via stdin (`--data-binary @-`).
@@ -1402,6 +1418,27 @@ pub fn load_container_image(target: &str) -> Result<LoadedImageBundle, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn registry_token_goes_only_to_its_own_host() {
+        let own = Some("registry.example.com");
+        assert_eq!(
+            configured_registry_token("registry.example.com", Some("t"), own).as_deref(),
+            Some("t")
+        );
+        assert_eq!(
+            configured_registry_token("evil.example.net", Some("t"), own),
+            None
+        );
+        assert_eq!(
+            configured_registry_token("registry.example.com", Some("t"), None),
+            None
+        );
+        assert_eq!(
+            configured_registry_token("registry.example.com", None, own),
+            None
+        );
+    }
 
     #[test]
     fn registry_ssrf_and_digest_traversal_blocked() {

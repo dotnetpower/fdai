@@ -568,3 +568,28 @@ async fn http_analyze_and_stream_ingests_fdai_cli_zero_pii_summary_and_rejects_r
     assert_eq!(resp_v6.status(), StatusCode::BAD_REQUEST);
     Ok(())
 }
+
+#[test]
+fn download_tokens_do_not_reveal_each_other() {
+    let (_, a) = allocate_ephemeral_token().expect("token");
+    let (_, b) = allocate_ephemeral_token().expect("token");
+    assert_ne!(a, b);
+    for token in [&a, &b] {
+        let nonce = token.strip_prefix("att-").expect("prefix");
+        assert_eq!(nonce.len(), 32);
+        assert!(nonce.bytes().all(|c| c.is_ascii_hexdigit()));
+    }
+    // The first half differs too, so it isn't a clock value.
+    assert_ne!(a[4..20], b[4..20]);
+}
+
+#[test]
+fn oversized_cli_summary_is_refused() {
+    let body = json!({
+        "schema": "fdai.log_cli_summary.v1",
+        "pad": "x".repeat(MAX_CLI_SUMMARY_BYTES)
+    })
+    .to_string();
+    let err = analyze_ephemeral_attachment("summary.json", body.as_bytes(), 0).unwrap_err();
+    assert!(err.contains("4 MiB"), "{err}");
+}

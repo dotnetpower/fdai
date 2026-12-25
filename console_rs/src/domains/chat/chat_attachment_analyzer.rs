@@ -16,13 +16,12 @@
 use crate::domains::chat::validate_same_origin_write_request;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use super::chat_attachment_cli_summary::{
     is_cli_log_summary_json, parse_cli_log_summary_attachment, render_cli_log_summary_markdown,
-    store_ephemeral_cli_summary_export, CliLogSummaryAttachment,
+    store_ephemeral_cli_summary_export, CliLogSummaryAttachment, MAX_CLI_SUMMARY_BYTES,
 };
 use super::chat_attachment_easm::{
     render_easm_attachment_markdown, store_ephemeral_easm_export, summarize_easm_csv_attachment,
@@ -63,7 +62,6 @@ const MAX_GENERAL_TABLE_ROWS: usize = 250_000;
 const EPHEMERAL_CACHE_MAX_ENTRIES: usize = 16;
 const EPHEMERAL_CACHE_TTL_SECS: u64 = 120;
 
-static TOKEN_SEQ: AtomicU64 = AtomicU64::new(1);
 static EPHEMERAL_STORE: OnceLock<Mutex<BTreeMap<String, StoredEphemeralAnalysis>>> =
     OnceLock::new();
 
@@ -162,10 +160,15 @@ fn ephemeral_store() -> &'static Mutex<BTreeMap<String, StoredEphemeralAnalysis>
     EPHEMERAL_STORE.get_or_init(|| Mutex::new(BTreeMap::new()))
 }
 
-fn allocate_ephemeral_token() -> (u64, String) {
-    let now_s = unix_secs_now();
-    let seq = TOKEN_SEQ.fetch_add(1, Ordering::Relaxed);
-    (now_s, format!("att-{now_s:x}-{seq:06x}"))
+/// The token alone opens an uploaded file's reports, so it must not be guessable from another one.
+/// `None` when the system has no randomness to give.
+fn allocate_ephemeral_token() -> Option<(u64, String)> {
+    use fdai_http_runtime::ring::rand::{SecureRandom as _, SystemRandom};
+
+    let mut random = [0_u8; 16];
+    SystemRandom::new().fill(&mut random).ok()?;
+    let nonce = fdai_contracts::digest::hex_lower(&random);
+    Some((unix_secs_now(), format!("att-{nonce}")))
 }
 
 fn store_ephemeral_analysis_with_token(now_s: u64, token: &str, analysis: ChatAttachmentAnalysis) {
@@ -194,7 +197,7 @@ fn store_ephemeral_analysis_with_token(now_s: u64, token: &str, analysis: ChatAt
 
 #[cfg(test)]
 pub(super) fn store_ephemeral_analysis(analysis: ChatAttachmentAnalysis) -> String {
-    let (now_s, token) = allocate_ephemeral_token();
+    let (now_s, token) = allocate_ephemeral_token().expect("system randomness");
     store_ephemeral_analysis_with_token(now_s, &token, analysis);
     token
 }
@@ -1200,6 +1203,9 @@ pub(super) fn analyze_ephemeral_attachment(
         let mut json_rows: Vec<Value> = Vec::new();
         if let Ok(parsed) = serde_json::from_str::<Value>(trimmed) {
             if is_cli_log_summary_json(&parsed) {
+                if bytes.len() > MAX_CLI_SUMMARY_BYTES {
+                    return Err(String::from("log summary exceeds the 4 MiB limit"));
+                }
                 return parse_cli_log_summary_attachment(
                     safe_name,
                     &parsed,
@@ -1823,8 +1829,17 @@ pub(super) async fn api_chat_analyze_attachment(
 
     match analyzed {
         Ok(Ok(mut analysis)) => {
-            let (now_s, token) = allocate_ephemeral_token();
-            let is_cli_summary = analysis.detected_kind == AttachmentDetectedKind::FdaiCliLogSummary;
+            let Some((now_s, token)) = allocate_ephemeral_token() else {
+                return secure_json_response(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({
+                        "ok": false,
+                        "error": { "status": 500, "code": "attachment_token_failed", "message": "could not create a download token" }
+                    }),
+                );
+            };
+            let is_cli_summary =
+                analysis.detected_kind == AttachmentDetectedKind::FdaiCliLogSummary;
             let is_easm_csv = analysis.detected_kind == AttachmentDetectedKind::EasmInventoryCsv;
             let xlsx_export_url = if is_cli_summary {
                 if let Some(ref mut cs) = analysis.cli_summary {

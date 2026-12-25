@@ -323,11 +323,21 @@ pub async fn fetch_settings_overlay(db: &DbHandle) -> Option<Value> {
     }))
 }
 
-pub async fn fetch_settings_general(db: &DbHandle) -> Option<Value> {
-    let pref_sql = "SELECT principal_id, locale, timezone, share_with_learner, answer_detail, \
+/// The person whose rows a query may read, as an SQL literal. `NULL` means no limit; use it as
+/// `principal_id = COALESCE({literal}, principal_id)`.
+pub(super) fn owner_quote_literal(owner: Option<&str>) -> String {
+    owner.map_or_else(|| String::from("NULL"), pg_quote_literal)
+}
+
+pub async fn fetch_settings_general(db: &DbHandle, fact_owner: Option<&str>) -> Option<Value> {
+    let owner = owner_quote_literal(fact_owner);
+    let pref_sql = format!(
+        "SELECT principal_id, locale, timezone, share_with_learner, answer_detail, \
                     answer_format, revision, \
                     to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                    FROM user_preference ORDER BY updated_at DESC LIMIT 1";
+                    FROM user_preference WHERE principal_id = COALESCE({owner}, principal_id) \
+                    ORDER BY updated_at DESC LIMIT 1"
+    );
     let brief_sql = "SELECT count(*), coalesce(max(timezone), '') FROM briefing_subscription";
     let lic_sql =
         "SELECT notice, to_char(observed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
@@ -336,7 +346,7 @@ pub async fn fetch_settings_general(db: &DbHandle) -> Option<Value> {
     let (saved_r, rt_r, pref_r, brief_r, lic_r) = tokio::join!(
         fetch_kv_exact(db, "settings:general:v1"),
         fetch_kv_exact(db, "operator-projection:iam:runtime-settings"),
-        db.query_single_readonly(pref_sql),
+        db.query_single_readonly(&pref_sql),
         db.query_single_readonly(brief_sql),
         db.query_single_readonly(lic_sql),
     );
@@ -452,10 +462,13 @@ pub async fn fetch_settings_general(db: &DbHandle) -> Option<Value> {
                       to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                       FROM operator_memory WHERE superseded_by IS NULL \
                       ORDER BY created_at DESC LIMIT 20";
-    let user_mem_sql = "SELECT memory_id, category, body, \
+    let user_mem_sql = format!(
+        "SELECT memory_id, category, body, \
                         to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                         FROM user_memory_fact WHERE superseded_by IS NULL \
-                        ORDER BY created_at DESC LIMIT 20";
+                        AND principal_id = COALESCE({owner}, principal_id) \
+                        ORDER BY created_at DESC LIMIT 20"
+    );
     let conv_sql = "SELECT delivery_id, COALESCE(conversation_id, ''), channel_kind, state, \
                     COALESCE(scope_ref, ''), \
                     to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
@@ -466,7 +479,7 @@ pub async fn fetch_settings_general(db: &DbHandle) -> Option<Value> {
     let (policies_r, op_mem_r, user_mem_r, conv_r, brief_list_r) = tokio::join!(
         fetch_retention_policies(db),
         db.query_single_readonly(op_mem_sql),
-        db.query_single_readonly(user_mem_sql),
+        db.query_single_readonly(&user_mem_sql),
         db.query_single_readonly(conv_sql),
         db.query_single_readonly(brief_list_sql),
     );

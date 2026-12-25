@@ -72,6 +72,7 @@ fn page_policy(html: &str) -> String {
         .map(|h| format!(" {h}"))
         .collect();
     format!(
+        // fdai-ignore: fdai-ql/client-csp-unsafe-directive reason=only styles may be inline, inline scripts need a hash
         "default-src 'self'; script-src 'self'{hashes}; style-src 'self' 'unsafe-inline'; \
          img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; \
          object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"

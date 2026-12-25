@@ -42,6 +42,8 @@ pub(super) async fn page_chat(State(state): State<AppState>) -> Response {
     );
     let mut resp = crate::shell::html_response_with_stencil_injected(html);
     apply_security_headers(resp.headers_mut(), None);
+    // `request_guard` sets the page policy, which allows only the inline scripts rendered here.
+    resp.headers_mut().remove("content-security-policy");
     resp
 }
 

@@ -171,6 +171,20 @@ async fn code_security_hot_causal_http_wire_contracts() -> Result<(), String> {
     let j_cf = read_json(r_cf).await?;
     assert_eq!(j_cf["data"]["execution_authority"], Value::Bool(false));
 
+    let too_many = serde_json::json!({ "attack_paths": vec![serde_json::json!({}); 201] });
+    let r_big = send_oneshot(
+        app.clone(),
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/operations/code-security/counterfactual-remediation")
+            .header("content-type", "application/json")
+            .body(Body::from(too_many.to_string()))
+            .map_err(|e| e.to_string())?,
+    )
+    .await;
+    let j_big = read_json(r_big).await?;
+    assert_eq!(j_big["data"]["error"], "attack_paths_too_large");
+
     let r_dr = send_oneshot(
         app.clone(),
         Request::builder()

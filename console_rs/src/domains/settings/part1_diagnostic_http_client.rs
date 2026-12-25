@@ -1061,6 +1061,8 @@ pub(super) async fn api_settings_general_get(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Response {
+    let viewer = crate::access_gate::private_data_viewer(&state, &headers).await;
+    let fact_owner = viewer.restriction().map(|(id, _)| id);
     let auth = extract_auth(&headers);
     let scopes = json!({
         "browser": ["theme", "locale", "reduced_motion", "collapse_chat_trace", "show_token_usage", "capture_model_trace"],
@@ -1080,7 +1082,9 @@ pub(super) async fn api_settings_general_get(
             let mut db_connected = false;
             let mut db_enriched = false;
             if db_configured {
-                if let Some(db_data) = repos::settings::fetch_settings_general(&state.db).await {
+                if let Some(db_data) =
+                    repos::settings::fetch_settings_general(&state.db, fact_owner).await
+                {
                     db_connected = true;
                     db_enriched = enrich_json_value(&mut payload, &db_data);
                     // User-persisted console preferences (`settings:general:v1`) take precedence
@@ -1142,7 +1146,8 @@ pub(super) async fn api_settings_general_get(
     }
 
     if state.db.is_configured() {
-        if let Some(db_data) = repos::settings::fetch_settings_general(&state.db).await {
+        if let Some(db_data) = repos::settings::fetch_settings_general(&state.db, fact_owner).await
+        {
             return settings_json_response(
                 StatusCode::OK,
                 json!({

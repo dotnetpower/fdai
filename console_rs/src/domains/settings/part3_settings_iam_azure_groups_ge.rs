@@ -193,6 +193,12 @@ pub(super) fn restrict_iam_data(data: &mut Value, is_owner: bool) {
     }
 }
 
+fn set_signed_in_principal(data: &mut Value, principal: Option<Value>) {
+    if let (Some(principal), Some(obj)) = (principal, data.as_object_mut()) {
+        obj.insert("self".to_string(), json!({ "principal": principal }));
+    }
+}
+
 pub(super) async fn api_settings_iam(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -200,6 +206,7 @@ pub(super) async fn api_settings_iam(
     let is_owner = crate::access_gate::private_data_viewer(&state, &headers)
         .await
         .is_owner_role();
+    let signed_in = crate::access_gate::signed_in_principal(&state, &headers).await;
     let auth = extract_auth(&headers);
     let (iam_up, self_up) = tokio::join!(
         state.upstream.get_json("/iam", auth),
@@ -261,11 +268,15 @@ pub(super) async fn api_settings_iam(
             .pointer("/self/principal/username")
             .and_then(Value::as_str)
             .unwrap_or("");
-        let local_az = if is_placeholder_dev_principal(self_sid, self_usr) {
+        let needs_principal = is_placeholder_dev_principal(self_sid, self_usr);
+        let local_az = if needs_principal && signed_in.is_none() {
             resolve_cached_local_azure_principal().await
         } else {
             None
         };
+        if needs_principal {
+            set_signed_in_principal(&mut data, signed_in);
+        }
         enrich_iam_self_and_session_principals(&mut data, local_az.as_ref());
         let db_degraded = db_configured && !db_connected;
         let mut resp = json!({
@@ -294,7 +305,13 @@ pub(super) async fn api_settings_iam(
     if db_configured {
         if let Some(mut db_data) = repos::settings::fetch_settings_iam(&state.db).await {
             restrict_iam_data(&mut db_data, is_owner);
-            let local_az = resolve_cached_local_azure_principal().await;
+            // With sign-in, the viewer is the verified person, never the server's Azure account.
+            let local_az = if signed_in.is_none() {
+                resolve_cached_local_azure_principal().await
+            } else {
+                None
+            };
+            set_signed_in_principal(&mut db_data, signed_in);
             enrich_iam_self_and_session_principals(&mut db_data, local_az.as_ref());
             return settings_json_response(
                 StatusCode::OK,
