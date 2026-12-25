@@ -21,7 +21,8 @@ tenant, and asks whether to deploy in `koreacentral` or another available region
 4. opens one temporary PostgreSQL `/32` rule, applies all migrations, materializes the authoritative
   catalogs, and removes the rule;
 5. applies the independent Core Terraform root from an exact saved plan, enables the scheduled
-  jobs with the digest-pinned image, and verifies Core, canary, and initial inventory health.
+  jobs with the digest-pinned image, and verifies Core and initial inventory health. The root
+  stack currently has no canary Job.
 
 The wrapper creates the `fdai-dev` azd environment when needed. Set `FDAI_AZD_ENVIRONMENT`,
 `FDAI_AZURE_REGION`, or `FDAI_AZURE_REGION_SHORT` to override its generic defaults. It derives a
@@ -49,8 +50,14 @@ their protected workflows.
 Direct Terraform plans require `core_image` to reference an FDAI image built from the repository
 Dockerfile. The variable rejects the former `mcr.microsoft.com/azure-cli` bootstrap placeholder.
 The independent Core Container App keeps one replica and exposes internal `/live` and `/ready`
-probes. The platform starts a dedicated five-minute canary Job after the wrapper completes schema
-bootstrap and Core rollout. The canary UAMI has only ACR pull and Event Hubs send. When the Operator
+probes. FDAI images contain no Python and the old `python -m fdai.delivery.*` runners were removed,
+so the root Terraform stack has no runner for these jobs: canary, rule watcher, provider schema,
+scheduler tick, automation blueprint, analyzer tick, SLO burn, forecast tick, browser evidence
+cleanup, operational history lifecycle, observation campaign, WARA assessment, DB-DR drill, and the
+three measurement jobs. Their variables default to empty or `false`, and any other value is rejected
+at plan time. `vm_task_enabled` no longer creates the scheduler Job. Operational-history archive
+storage is unaffected; only its lifecycle Job is off. The Core service runs its own in-process
+observation loop, which isn't claimed to be equivalent to the old observation campaign. When the Operator
 API is enabled, a read UAMI owns ACR, Key Vault, and Reader access while a separate command UAMI owns
 Event Hubs send/receive.
 
@@ -181,17 +188,14 @@ secret or an env-var name whose value the app resolves at runtime via the inject
 ## Metric analyzer tick and Prometheus
 
 The reference threshold analyzers ([services/core-control-plane/src/fdai/core/investigation/analyzers.py](../crates/core/fdai-domain-core/src/migrated/investigation/analyzers.rs))
-never fire on their own - a periodic tick has to invoke them. The Container Apps Job runs every
-minute by default in observation mode (`shadow`). It uses explicit targets when supplied and
-otherwise reads the durable inventory projection. Set an explicit empty cron to disable it. The
-same tick publishes AKS detection-readiness observations through Huginn. When trace topologies are
-configured, it also evaluates bounded workspace-based Application Insights rows and publishes only
-observation-mode continuity issues. Full latency analysis:
+never fire on their own - a periodic tick has to invoke them. The root stack currently has no runner
+for that tick, so no analyzer Container Apps Job is created, and neither are its AKS
+detection-readiness observations or trace-continuity checks. Full latency analysis:
 [docs/roadmap/rules-and-detection/observability-and-detection.md](../docs/roadmap/rules-and-detection/observability-and-detection.md).
 
 | Variable | Type | Purpose |
 |----------|------|---------|
-| `analyzer_tick_cron_expression` | string | Cron for the tick job. Default: `"* * * * *"`. An explicit empty string disables it. |
+| `analyzer_tick_cron_expression` | string | Cron for the tick job. Default: `""`. No runner is available, so only an empty value is accepted. |
 | `analyzer_targets_json` | string | Optional JSON array of `{"resource_id", "kind", "provider_resource_id"?}` targets. `resource_id` is the logical ontology identity. `provider_resource_id` is the exact metric-query identity and is required for a metric-backed target when inventory is unavailable. `kind` MUST be one of `aks_cluster` / `mysql_flexible_server` / `azure_openai` / `application_gateway` / `api_management`. Empty uses durable inventory and exits quietly only when both sources have no supported targets. |
 | `trace_topologies_json` | string | Optional JSON array of `{"topology_ref", "resource_ref", "expected_hops"}` declarations. Empty disables trace-continuity checks without changing the metric analyzers. |
 | `analyzer_window_seconds` | string | Look-back window per analyzer per tick. Empty -> CLI default (300 s). |
@@ -200,7 +204,7 @@ observation-mode continuity issues. Full latency analysis:
 | `prometheus_endpoint` | string | Base URL of a Prometheus-compatible query API (AKS Managed Prometheus, self-hosted Prom, Thanos, Cortex, Mimir). It is available to explicitly composed metric consumers. The inventory-backed analyzer doesn't treat Azure Managed Prometheus's cluster-name alias as an exact ARM identity and therefore keeps the Azure Monitor Logs route unless an injected query catalog preserves an exact `resource_id` label. |
 | `prometheus_audience` | string | OIDC audience for the Prometheus bearer token. AKS Managed Prometheus with AAD requires `https://prometheus.monitor.azure.com`. Empty -> unauthenticated Prom. |
 
-**Latency envelope with these enabled:**
+**Latency envelope when a tick runs with these (not available in the root stack today):**
 
 - AKS-scoped analyzer metrics use Azure Monitor Logs by default. An explicitly composed Prometheus
   query catalog may provide ~15-60 s detection only when every series preserves the exact
@@ -214,10 +218,11 @@ Azure resource writes and deletes use a dedicated `fdai.inventory.raw` Event Hub
 A subscription-scoped Event Grid subscription delivers with the inventory
 user-assigned managed identity, while Event Hubs local authentication remains
 disabled. The core normalizes that raw stream into the canonical change topic
-for Huginn. The Inventory Container Apps Job still performs the complete
-ARG/ARM reconciliation every six hours by default. Its 10-minute cron checks
-PostgreSQL attempt state first, skips while healthy work is not due or another
-candidate is collecting, and retries a newer failed attempt on the next tick.
+for Huginn. The Inventory Container Apps Job runs
+`/app/fdai-core-control-plane --sync-inventory-once` every five minutes by default
+(`inventory_cron_expression = "*/5 * * * *"`). Every run is a full Resource Graph scan with no due
+check and no change drain, and the Job doesn't read the `FDAI_INVENTORY_*` or `FDAI_KUBERNETES_*`
+settings.
 The job keeps the inventory read-only identity; the core receives no job-start role.
 After an authorized apply, the deployment workflow reads the Job back and verifies that its
 inventory container uses the exact digest-pinned Core image selected by the protected plan.

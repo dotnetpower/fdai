@@ -35,10 +35,10 @@ from coverage reporting.
 
 | Domain | Default collection | Accountable agent | Provider examples |
 |--------|--------------------|-------------------|-------------------|
-| `inventory` | Wake every minute; reconcile when the six-hour gate is due or an observed change remains unreconciled above its floor | Huginn | Azure Resource Graph with ARM fallback |
+| `inventory` | Campaign design: wake every minute; reconcile when the six-hour gate is due or an observed change remains unreconciled above its floor. The deployed root-stack inventory Job instead runs a full scan every five minutes by default, with no due check | Huginn | Azure Resource Graph with ARM fallback |
 | `activity-log` | Continuous push plus cursor-based recovery pull | Huginn | Event Grid, Event Hubs, Azure Activity Log REST |
 | `resource-health` | Event-driven when available plus bounded periodic sweep | Heimdall | Resource Health, ARG `HealthResources` |
-| `service-health` | Event-driven when available plus bounded periodic sweep | Heimdall | Service Health active events |
+| `service-health` | Event-driven when available plus bounded periodic sweep | Heimdall | Service Health events of every type, with lifecycle status |
 | `metrics` | One-minute analyzer tick with source freshness | Heimdall or Freyr | Prometheus, Azure Monitor Metrics, Log Analytics metrics |
 | `logs` | Cursor or time-window query over approved tables | Heimdall | Log Analytics KQL, platform diagnostic logs |
 | `guest-logs` | Incident-triggered and bounded periodic coverage check | Heimdall | Windows shutdown events, Linux syslog |
@@ -79,6 +79,43 @@ ids, subscription ids, principal ids, endpoints, raw queries, raw provider paylo
 or provider capability. `failed` is reserved for an unexpected contract, persistence, or provider
 failure. An empty successful result means the approved query completed and found no matching
 records; it never means that an unqueried source is healthy.
+
+### Service Health event lifecycle
+
+The `service-health` source reads every event type in a 30-day window and keeps one lifecycle
+record per tracking id and hashed subscription scope. It reads the tracking id, event type, status,
+title, event level, impact start time, and last update time, each bounded in length. It never stores
+the free-text body.
+
+| Observation | Result |
+|-------------|--------|
+| New `Active` event | Opened and alerted |
+| Still `Active` | Updated; alerted again once per UTC day |
+| Explicit `Resolved` status | Resolved through the alert resolve path |
+| `Active` after `Resolved` | Reopened and alerted |
+| Event absent from the read | Unchanged; absence never resolves |
+| Failed or truncated read | Unchanged; recorded as a source gap |
+
+| Event type | Alert kind | Severity |
+|------------|------------|----------|
+| `ServiceIssue` | `service_health_outage` | Critical |
+| `SecurityAdvisory` | `service_health_security_advisory` | High |
+| `PlannedMaintenance` | `service_health_planned_maintenance` | Low |
+| `HealthAdvisory` | `service_health_advisory` | Low |
+| `Billing` | `service_health_billing_notice` | Low |
+| Any other value | `service_health_unclassified` | Low |
+
+Low alerts are recorded for the Console without webhook or email dispatch. Only active
+`ServiceIssue` events count as degraded items. An alert that an operator already acknowledged keeps
+that state when its event resolves.
+
+State is stored in `state_kv` under `observation-campaign:service-health:<scope>`, so resolution also
+works after a restart. It holds at most 256 events per scope and drops the oldest resolved entries
+first. A listing that exceeds the page limit, or whose next link cannot be followed, reports
+`partial_degraded`. An unparseable event, a full state map, or a failed state, ontology, or alert
+resolution write also degrades the source with a bounded reason code. Ontology writes need the
+`ServiceHealthEvent` and `affects_scope` types registered by migration `0012`, and a resource already
+recorded for the subscription scope.
 
 ## Permission and coverage model
 
@@ -132,7 +169,7 @@ activities.
 | State and cursor store | Loopback PostgreSQL | Service-owned PostgreSQL |
 | Azure credential | Current approved local read credential adapter | Dedicated read-only Managed Identity |
 | Event transport | Local Redpanda Kafka wire | Event Hubs Kafka wire |
-| Scheduler | Local job runner | Container Apps Job |
+| Scheduler | Local job runner | No root-stack runner for the campaign Job; the Core service runs its own observation loop, not claimed equivalent |
 | Source catalog and behavior | Same | Same |
 
 Changing execution venue must not change source membership, intervals, limits, fallback order,

@@ -219,6 +219,8 @@ AzureActivity \
 'microsoft.network/publicipaddresses/write', 'microsoft.storage/storageaccounts/write', \
 'microsoft.keyvault/vaults/write', 'microsoft.documentdb/databaseaccounts/write', 'microsoft.sql/servers/write', \
 'microsoft.dbforpostgresql/flexibleservers/write', 'microsoft.dbformysql/flexibleservers/write', \
+'microsoft.containerregistry/registries/write', 'microsoft.servicebus/namespaces/write', \
+'microsoft.eventhub/namespaces/write', \
 'microsoft.compute/virtualmachines/runcommands/write', 'microsoft.hybridcompute/machines/runcommands/write', \
 'microsoft.compute/virtualmachinescalesets/virtualmachines/runcommands/write', \
 'microsoft.authorization/elevateaccess/action', 'microsoft.authorization/roledefinitions/write', \
@@ -313,9 +315,12 @@ AzureActivity \
     NsgSourcePrefixes = tostring(Req.properties.sourceAddressPrefixes), \
     NsgAccess = tostring(Req.properties.access), \
     NsgDirection = tostring(Req.properties.direction), \
+    NsgSecurityRules = tostring(Req.properties.securityRules), \
     SqlFwStartIp = tostring(Req.properties.startIpAddress), \
     SqlFwEndIp = tostring(Req.properties.endIpAddress), \
     IsEnabledAfter = tostring(Req.properties.enabled), \
+    DiagnosticLogs = tostring(Req.properties.logs), \
+    HasRequestBody = iff(array_length(bag_keys(Req)) > 0, 'true', ''), \
     SoftDeleteState = coalesce(tostring(Req.properties.softDeleteFeatureState), \
         tostring(Req.properties.securitySettings.softDeleteSettings.softDeleteState), \
         tostring(Req.properties.securitySettings.softDeleteSettings.state)), \
@@ -335,7 +340,7 @@ AzureActivity \
 /// Request-body projection shared with the direct ARM reader: `(column, JSON pointer)` for every
 /// body value [`LA_AZURE_ACTIVITY_10M_KQL`] projects (a unit test keeps the two equal). A column may
 /// repeat when resource providers use different paths; real bodies carry only one of them.
-pub const ACTIVITY_REQUEST_COLUMNS: [(&str, &str); 33] = [
+pub const ACTIVITY_REQUEST_COLUMNS: [(&str, &str); 35] = [
     ("Location", "/location"),
     ("RoleDefinitionId", "/properties/roleDefinitionId"),
     ("PrincipalId", "/properties/principalId"),
@@ -351,9 +356,11 @@ pub const ACTIVITY_REQUEST_COLUMNS: [(&str, &str); 33] = [
     ("NsgSourcePrefixes", "/properties/sourceAddressPrefixes"),
     ("NsgAccess", "/properties/access"),
     ("NsgDirection", "/properties/direction"),
+    ("NsgSecurityRules", "/properties/securityRules"),
     ("SqlFwStartIp", "/properties/startIpAddress"),
     ("SqlFwEndIp", "/properties/endIpAddress"),
     ("IsEnabledAfter", "/properties/enabled"),
+    ("DiagnosticLogs", "/properties/logs"),
     ("SoftDeleteState", "/properties/softDeleteFeatureState"),
     ("SoftDeleteState", "/properties/securitySettings/softDeleteSettings/softDeleteState"),
     ("SoftDeleteState", "/properties/securitySettings/softDeleteSettings/state"),
@@ -394,6 +401,9 @@ fn request_scalars_from_row(r: &Value, operation: &str) -> BTreeMap<String, Stri
         .map(|(column, key)| ((*key).to_string(), s(r, column).trim().to_string()))
         .filter(|(_, v)| !v.is_empty())
         .collect();
+    if s(r, "HasRequestBody") == "true" && engine::needs_request_body_marker(operation) {
+        out.insert(String::from(engine::REQ_BODY_PRESENT), String::from("true"));
+    }
     // Scale sets carry the VM size in `sku.name`; elsewhere `sku.name` means something different.
     if operation
         .trim()
@@ -421,12 +431,27 @@ AppServiceAuditLogs \
 | project TimeGenerated, ResourceId = tostring(_ResourceId), User, UserAddress, Protocol, OperationName \
 | take 2000";
 
+/// LA: user sign-ins (`ex-01`, `ex-02`).
+///
+/// Token refreshes make non-interactive rows far more frequent, so only risky successes are read, the
+/// newest per user, address, and risk level. Their authentication requirement is left out on purpose:
+/// a refresh reports a single factor even when the session began with MFA. `Location` of that table
+/// is the region of the emitting resource, so the country comes from `LocationDetails`.
 pub const LA_SIGNIN_15M_KQL: &str = "\
-SigninLogs \
-| where TimeGenerated > ago(15m) \
-| project TimeGenerated, Id, UserPrincipalName, IPAddress, ResultType, ConditionalAccessStatus, \
-    RiskState, RiskLevelDuringSignIn, RiskDetail, Location, UserAgent, ClientAppUsed, \
-    AppDisplayName, AuthenticationRequirement, AppId, ResourceDisplayName \
+union isfuzzy=true \
+  (SigninLogs \
+     | where TimeGenerated > ago(15m) \
+     | project TimeGenerated, Id, UserPrincipalName, IPAddress, ResultType, ConditionalAccessStatus, \
+         RiskState, RiskLevelDuringSignIn, RiskDetail, Location, UserAgent, ClientAppUsed, \
+         AppDisplayName, AuthenticationRequirement, AppId, ResourceDisplayName), \
+  (AADNonInteractiveUserSignInLogs \
+     | where TimeGenerated > ago(15m) and ResultType == '0' \
+         and (RiskLevelDuringSignIn in~ ('medium', 'high') or RiskState in~ ('atRisk', 'confirmedCompromised')) \
+     | summarize arg_max(TimeGenerated, Id, ResultType, RiskState, RiskDetail, LocationDetails, AppDisplayName, AppId) \
+         by UserPrincipalName, IPAddress, RiskLevelDuringSignIn \
+     | project TimeGenerated, Id, UserPrincipalName, IPAddress, ResultType, \
+         RiskState, RiskLevelDuringSignIn, RiskDetail, \
+         Location = tostring(parse_json(tostring(LocationDetails)).countryOrRegion), AppDisplayName, AppId) \
 | take 5000";
 
 pub const LA_RISK_EVENTS_15M_KQL: &str = "\
@@ -450,6 +475,7 @@ AuditLogs \
     or OperationName contains 'member to role' or OperationName contains 'registered security info' \
     or OperationName contains 'updated security info' or OperationName contains 'domain authentication' \
     or OperationName contains 'federation settings' or OperationName contains 'cross-tenant' \
+    or OperationName contains 'federated identity credential' or OperationName contains 'delegated permission grant' \
 | extend IsDirectoryChange = OperationName contains 'member to role' or OperationName contains 'security info' \
 | project TimeGenerated, OperationName, Result, \
     Actor = coalesce(tostring(InitiatedBy.user.userPrincipalName), tostring(InitiatedBy.app.displayName), tostring(InitiatedBy.app.servicePrincipalId)), \
@@ -459,17 +485,31 @@ AuditLogs \
     ResultReason, Targets = iff(IsDirectoryChange, tostring(TargetResources), '') \
 | take 5000";
 
+/// LA: Key Vault reads (`ex-09`) from the shared `AzureDiagnostics` table and from the
+/// resource-specific `AZKVAuditLogs`; a vault writes to one of them, as its diagnostic setting says.
 pub const LA_KEYVAULT_15M_KQL: &str = "\
-AzureDiagnostics \
-| where TimeGenerated > ago(15m) and ResourceProvider == 'MICROSOFT.KEYVAULT' \
+union isfuzzy=true \
+  (AzureDiagnostics \
+     | where TimeGenerated > ago(15m) and ResourceProvider == 'MICROSOFT.KEYVAULT' \
+     | extend Upn = tostring(column_ifexists('identity_claim_upn_s', '')), \
+         AppId = tostring(column_ifexists('identity_claim_appid_g', '')), \
+         CallerOid = coalesce(tostring(column_ifexists('identity_claim_oid_g', '')), \
+             tostring(column_ifexists('identity_claim_http_schemas_microsoft_com_identity_claims_objectidentifier_g', ''))), \
+         CallerIp = tostring(column_ifexists('CallerIPAddress', '')) \
+     | project TimeGenerated, _ResourceId, SubscriptionId, OperationName, Upn, AppId, CallerOid, CallerIp), \
+  (AZKVAuditLogs \
+     | where TimeGenerated > ago(15m) \
+     | extend Claim = parse_json(tostring(Identity)).claim \
+     | project TimeGenerated, _ResourceId, SubscriptionId = tostring(split(_ResourceId, '/')[2]), OperationName, \
+         Upn = tostring(Claim['http://schemas.xmlsoap.org/ws/2005/05/identity/claims/upn']), \
+         AppId = tostring(Claim.appid), \
+         CallerOid = tostring(Claim['http://schemas.microsoft.com/identity/claims/objectidentifier']), \
+         CallerIp = CallerIpAddress) \
 | where OperationName in~ ('SecretGet', 'SecretList', 'SecretBackup', 'KeyGet', 'KeyList', 'KeyBackup', \
-    'KeyDecrypt', 'KeyUnwrap', 'CertificateGet', 'CertificateList') \
-| extend Caller = coalesce(tostring(column_ifexists('identity_claim_upn_s', '')), \
-    tostring(column_ifexists('identity_claim_appid_g', '')), \
-    tostring(column_ifexists('identity_claim_oid_g', '')), \
-    tostring(column_ifexists('identity_claim_http_schemas_microsoft_com_identity_claims_objectidentifier_g', ''))) \
+    'KeySign', 'KeyDecrypt', 'KeyUnwrap', 'CertificateGet', 'CertificateList') \
+| extend Caller = coalesce(Upn, AppId, CallerOid) \
 | summarize Reads = count(), LastTime = max(TimeGenerated) \
-    by ResourceId = tostring(_ResourceId), SubscriptionId, Caller, CallerIp = CallerIPAddress, OperationName \
+    by ResourceId = tostring(_ResourceId), SubscriptionId, Caller, CallerOid, CallerIp, OperationName \
 | take 5000";
 
 pub const LA_AOAI_15M_KQL: &str = "\
@@ -1053,6 +1093,17 @@ pub fn map_activity_rows_to_arm_events(rows: &[Value], now_ms: i64) -> Vec<Manda
         )
         .unwrap_or_default();
         let request_scalars = request_scalars_from_row(r, &operation);
+        let json_column = |column: &str| {
+            fdai_http_runtime::serde_json::from_str::<Value>(&s(r, column)).unwrap_or(Value::Null)
+        };
+        // A whole-group write carries its rules in one list instead of one rule at the top level.
+        let (nsg_source_prefix, nsg_access, nsg_direction) =
+            match engine::internet_open_nsg_source(&json_column("NsgSecurityRules")) {
+                Some(source) => (source, String::from("Allow"), String::from("Inbound")),
+                None => (s(r, "NsgSourcePrefix"), s(r, "NsgAccess"), s(r, "NsgDirection")),
+            };
+        let is_enabled_after = opt_bool(r, "IsEnabledAfter")
+            .or_else(|| engine::diagnostic_logs_enabled(&json_column("DiagnosticLogs")));
         out.push(MandatoryArmEvent {
             request_scalars,
             timestamp_ms: ts(r, "TimeGenerated", now_ms),
@@ -1076,16 +1127,16 @@ pub fn map_activity_rows_to_arm_events(rows: &[Value], now_ms: i64) -> Vec<Manda
             deployment_model: s(r, "DeploymentModel"),
             deployment_capacity: s(r, "DeploymentCapacity").parse::<u64>().ok(),
             deployment_sku: s(r, "DeploymentSku"),
-            nsg_source_prefix: s(r, "NsgSourcePrefix"),
+            nsg_source_prefix,
             nsg_source_prefixes: nsg_prefixes,
-            nsg_access: s(r, "NsgAccess"),
-            nsg_direction: s(r, "NsgDirection"),
+            nsg_access,
+            nsg_direction,
             sql_fw_start_ip: s(r, "SqlFwStartIp"),
             sql_fw_end_ip: s(r, "SqlFwEndIp"),
             public_network_access: s(r, "PublicNetworkAccess"),
             network_acl_default_action: s(r, "NetworkAclDefaultAction"),
             allow_shared_key_access: opt_bool(r, "AllowSharedKeyAccess"),
-            is_enabled_after: opt_bool(r, "IsEnabledAfter"),
+            is_enabled_after,
             ..MandatoryArmEvent::default()
         });
     }
@@ -1239,7 +1290,14 @@ pub fn map_audit_rows(
 }
 
 /// `AuditLogs` operations that describe applications and service principals (`ex-07`).
-const SP_AUDIT_TERMS: [&str; 4] = ["service principal", "application", "consent", "owner"];
+const SP_AUDIT_TERMS: [&str; 6] = [
+    "service principal",
+    "application",
+    "consent",
+    "owner",
+    "federated identity credential",
+    "delegated permission grant",
+];
 /// `AuditLogs` operations that change directory roles, sign-in methods, or tenant trust.
 const DIRECTORY_AUDIT_TERMS: [&str; 6] = [
     "member to role",
@@ -1310,6 +1368,7 @@ pub fn map_keyvault_rows(rows: &[Value], now_ms: i64) -> Vec<KeyVaultAccessSampl
                 vault_id: rid,
                 subscription_id: sub,
                 caller: s(r, "Caller"),
+                caller_object_id: s(r, "CallerOid"),
                 source_ip: s(r, "CallerIp"),
                 secret_read_count: u(r, "Reads"),
                 operation_name: s(r, "OperationName"),

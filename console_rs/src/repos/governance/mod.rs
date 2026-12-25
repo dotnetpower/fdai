@@ -54,6 +54,10 @@ pub use ontology_graph::{
 pub use ontology_instances_states::fetch_ontology_instances_states;
 mod catalog_documents;
 mod framework_live_evaluator;
+mod rule_guidance_en;
+use rule_guidance_en::{
+    build_rule_guidance_en, insert_missing_guidance_en, rule_guidance_en, RuleGuidanceEnInput,
+};
 mod finding_facts;
 mod shield_live_evaluator;
 mod framework_property_check;

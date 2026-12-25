@@ -55,8 +55,9 @@ customer-agnostic and Azure-only in intent (multi-cloud deliverables below stay 
   All three jobs are disabled by default and use one dedicated measurement identity with image
   pull, state-secret read, and optional model-inference access only. They never receive the
   executor identity or a cloud mutation role.
-  The jobs call `fdai.delivery.measurement_runner_cli`, not the library-only
-  core module. Baseline mode replays the shipped enriched frozen scenarios,
+  The root Terraform stack has no runner for these three jobs, so their enable variables must stay
+  `false`. The job design called `fdai.delivery.measurement_runner_cli`, which was removed, not the
+  library-only core module. In that design, baseline mode replays the shipped enriched frozen scenarios,
   persists regression demotions in the shared `StateStore`, and audits every
   run. The runtime image and the CLI resolve those assets through the same
   service-owned `services_rs/core-control-plane/tests/scenarios/` path. Missing

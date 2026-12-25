@@ -35,15 +35,13 @@ additional_tags = {
 }
 
 # ---------------------------------------------------------------
-# Metric analyzer tick (one-minute shadow default) - see dev.tfvars.example for the
-# full example. Staging default: enable with a 60 s cron and no
-# Prom endpoint (AML-only) so the 2-5 min AML floor is visible
-# during dry-runs before wiring Managed Prometheus in prod.
+# Metric analyzer tick - not available (no runner). The cron must stay empty;
+# see dev.tfvars.example.
 # ---------------------------------------------------------------
-# analyzer_tick_cron_expression = "* * * * *"
+# analyzer_tick_cron_expression = ""
 # analyzer_targets_json = <<-EOT
 #   [{"resource_id": "<logical-resource-id>", "provider_resource_id": "/subscriptions/<sub>/.../managedClusters/<name>", "kind": "aks_cluster"}]
 # EOT
 
-# browser_evidence_cleanup_cron_expression = "0 3 * * *"
+# browser_evidence_cleanup_cron_expression = "" # must stay empty: no runner
 # browser_evidence_cleanup_limit           = 100 # default; override if needed

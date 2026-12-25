@@ -317,7 +317,7 @@
         listEl.appendChild(mkEl("div", { className: "cell-muted", style: "font-size:12px" },
           doc?.origin === "user"
             ? docT("기록된 버전 커밋이 없습니다.", "No version commits recorded yet.")
-            : docT("시스템 기본 카탈로그 문서입니다. '복제해 편집'을 눌러 사용자 버전 관리 및 GitHub식 Diff/롤백을 시작할 수 있습니다.", "System baseline catalog document. Click 'Fork & Edit' to start version history, diff, and rollback.")
+            : docT("기본 제공 문서라 바뀐 기록이 없습니다. '복제해 편집'으로 사본을 만들면 그때부터 버전이 쌓입니다.", "This built-in document has no change history. Use 'Fork & Edit' to make a copy, and versions are kept from then on.")
         ));
         renderDocDiffBetween(null, null);
         return;
@@ -331,7 +331,7 @@
         const left = mkEl("div", { style: "display:flex;align-items:center;gap:6px" });
         left.appendChild(mkEl("strong", { className: "cell-mono" }, `v${v.version}`));
         left.appendChild(mkEl("span", { className: `cs-badge ${isCurrent ? "tone-live" : "tone-neutral"}` },
-          isCurrent ? docT("현재 활성 스냅샷", "Current Snapshot") : (v.version_id || `v${v.version}`)
+          isCurrent ? docT("현재 버전", "Current version") : (v.version_id || `v${v.version}`)
         ));
         top.appendChild(left);
         if (!isCurrent && doc.origin === "user") {
@@ -339,7 +339,7 @@
           revBtn.addEventListener("click", () => {
             docShowInlineConfirm(
               docT(`v${v.version} 버전으로 복원 확인`, `Confirm Revert to v${v.version}`),
-              docT("기존 이력을 덮어쓰지 않고 GitHub식 새 커밋 버전을 생성하며 온톨로지 증류를 갱신합니다.", "Creates a new GitHub-style revert commit without overwriting history and refreshes ontology distillation."),
+              docT("기존 기록은 그대로 두고 이전 내용을 새 버전으로 추가합니다. 개념 관계도 다시 추출합니다.", "Keeps the existing history, adds the older content as a new version, and extracts the concept relationships again."),
               docT("복원 실행", "Confirm Revert"),
               async () => {
                 await revertUserDocVersion(doc.id, Number(v.version));
@@ -390,9 +390,9 @@
       const edges = Array.isArray(dist.causal_edges) ? dist.causal_edges : [];
 
       if (sumEl) {
-        sumEl.textContent = docT(
-          `증류 엔티티 ${entities.length}개 · 인과 엣지 ${edges.length}개 · DAG 비순환 ${dist.dag_acyclic !== false ? "검증 통과" : "순환 격리됨"} · 실행 권한 없음`,
-          `Distilled ${entities.length} entities · ${edges.length} causal edges · DAG ${dist.dag_acyclic !== false ? "acyclic verified" : "cycles isolated"} · No execution authority`
+        sumEl.textContent = !entities.length ? "" : docT(
+          `개념 ${entities.length}개, 원인과 결과 관계 ${edges.length}건을 찾았습니다.${dist.dag_acyclic !== false ? "" : " 서로 맞물려 도는 관계는 제외했습니다."}`,
+          `Found ${entities.length} concepts and ${edges.length} cause-and-effect relationships.${dist.dag_acyclic !== false ? "" : " Circular relationships were left out."}`
         );
       }
 
@@ -404,7 +404,7 @@
       clearEl(dagWrap);
       if (!entities.length) {
         dagWrap.appendChild(mkEl("div", { className: "cell-muted", style: "padding:16px;font-size:12px" },
-          docT("증류된 인과 관계가 아직 없습니다. 문서를 편집해 '원인 -> 결과 [unless 억제조건]' 블록이나 인과 문장을 추가하세요.", "No distilled causal edges yet. Edit this document to add 'Cause -> Effect [unless Guard]' rules or causal statements.")
+          docT("이 문서에서 찾은 관계가 아직 없습니다. 문서에 '원인 -> 결과' 형식의 문장을 추가하면 여기에 그림으로 보입니다.", "No relationships were found in this document yet. Add a sentence in the form 'cause -> effect' and it is drawn here.")
         ));
       } else {
         // Compute simple topological layers for clean left-to-right DAG SVG
@@ -521,15 +521,17 @@
 
       clearEl(edgeList);
       if (!edges.length) {
-        edgeList.appendChild(mkEl("div", { className: "cell-muted", style: "font-size:12px" }, docT("추출된 인과 엣지가 없습니다.", "No extracted causal edges.")));
+        edgeList.appendChild(mkEl("div", { className: "cell-muted", style: "font-size:12px" }, docT("근거 문장이 없습니다.", "No supporting sentences.")));
       } else {
+        const labels = new Map(entities.map((e) => [e.id, e.label || e.id]));
+        const nameOf = (id) => labels.get(id) || id;
         edges.forEach((ed) => {
           const card = mkEl("div", { className: "gov-chunk-box" });
           const inhTxt = (ed.unless_inhibitors && ed.unless_inhibitors.length)
-            ? ` · unless [${ed.unless_inhibitors.join(", ")}]`
+            ? docT(` (단, ${ed.unless_inhibitors.map(nameOf).join(", ")}이면 제외)`, ` (except when ${ed.unless_inhibitors.map(nameOf).join(", ")})`)
             : "";
           card.appendChild(mkEl("span", { className: "gov-chunk-loc" },
-            `${ed.from} ──(${ed.relation}, w=${Number(ed.weight || 0).toFixed(2)})──▶ ${ed.to}${inhTxt}`
+            `${nameOf(ed.from)} → ${nameOf(ed.to)}${inhTxt}`
           ));
           card.appendChild(document.createTextNode(String(ed.evidence_quote || "")));
           edgeList.appendChild(card);
@@ -573,8 +575,8 @@
 
       const entries = Array.from(nodes.entries());
       if (!entries.length) {
-        tSel.appendChild(mkEl("option", { value: "" }, docT("증류된 노드 없음", "No distilled nodes")));
-        ySel.appendChild(mkEl("option", { value: "" }, docT("증류된 노드 없음", "No distilled nodes")));
+        tSel.appendChild(mkEl("option", { value: "" }, docT("고를 항목 없음", "Nothing to choose")));
+        ySel.appendChild(mkEl("option", { value: "" }, docT("고를 항목 없음", "Nothing to choose")));
         return;
       }
       entries.forEach(([id, lbl]) => {
@@ -588,15 +590,15 @@
 
       if (inhibitors.length) {
         inhBox.appendChild(mkEl("span", { className: "cell-muted", style: "font-size:12px" },
-          docT("억제 조건 (unless 가드 3치 상태)", "Inhibition Guards (3-Valued unless State)")
+          docT("결과를 막는 조건", "Conditions that prevent the effect")
         ));
         inhibitors.forEach((inh) => {
           const row = mkEl("label", { style: "display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:12px" });
           row.appendChild(mkEl("span", {}, nodes.get(inh) || inh));
           const sel = mkEl("select", { className: "cs-select", "data-causal-inhibitor": inh, style: "height:28px;min-height:28px;font-size:12px;width:130px" });
-          sel.appendChild(mkEl("option", { value: "false" }, docT("비활성 (허용)", "Off (Allow)")));
-          sel.appendChild(mkEl("option", { value: "true" }, docT("활성 (억제 차단)", "On (Inhibit)")));
-          sel.appendChild(mkEl("option", { value: "unknown" }, docT("미확인 (Unknown)", "Unknown")));
+          sel.appendChild(mkEl("option", { value: "false" }, docT("해당 없음", "Does not apply")));
+          sel.appendChild(mkEl("option", { value: "true" }, docT("적용 중", "Applies")));
+          sel.appendChild(mkEl("option", { value: "unknown" }, docT("확인 안 됨", "Unknown")));
           row.appendChild(sel);
           inhBox.appendChild(row);
         });
@@ -613,7 +615,7 @@
       if (!resBody) return;
       if (!treatment || !outcome) {
         clearEl(resBody);
-        resBody.appendChild(mkEl("div", { className: "cell-muted" }, docT("증류된 원인(X)과 결과(Y) 노드가 필요합니다.", "Distilled treatment (X) and outcome (Y) nodes are required.")));
+        resBody.appendChild(mkEl("div", { className: "cell-muted" }, docT("분석하려면 원인과 결과를 모두 골라야 합니다.", "Choose both a cause and an effect to run the analysis.")));
         return;
       }
 
@@ -649,12 +651,14 @@
         const jsonResp = await resp.json().catch(() => ({}));
         if (seq !== docCausalSeq) return;
         if (!resp.ok || !jsonResp.data) {
-          const msg = jsonResp?.error?.message || jsonResp?.error || docT("인과 추론 실행에 실패했습니다.", "Causal inference failed.");
+          const msg = jsonResp?.error?.message || jsonResp?.error || docT("분석을 실행하지 못했습니다.", "The analysis could not run.");
           clearEl(resBody);
           resBody.appendChild(mkEl("div", { style: "color:var(--sig-sec)" }, String(msg)));
           return;
         }
         const d = jsonResp.data;
+        const nodeNames = collectCausalGraphForScope(scope, doc).nodes;
+        const nodeLabel = (id) => nodeNames.get(id) || id;
         const r1 = d.rung1_association || {};
         const r2 = d.rung2_intervention || {};
         const r3 = d.rung3_counterfactual || {};
@@ -663,23 +667,23 @@
 
         // Rung 1: Causal Paths
         const pCard = mkEl("div", { className: "gov-doc-lineage-card" });
-        pCard.appendChild(mkEl("strong", {}, docT("Rung 1 · 인과 경로 및 근거 문서", "Rung 1 · Causal Paths & Source Docs")));
+        pCard.appendChild(mkEl("strong", {}, docT("원인에서 결과로 이어지는 경로", "Paths from cause to effect")));
         const paths = Array.isArray(r1.causal_paths) ? r1.causal_paths : [];
         if (paths.length) {
-          paths.forEach((p) => pCard.appendChild(mkEl("div", { className: "cell-mono", style: "font-size:12px" }, p.join(" → "))));
+          paths.forEach((p) => pCard.appendChild(mkEl("div", { className: "cell-mono", style: "font-size:12px" }, p.map((id) => nodeLabel(id)).join(" → "))));
         } else {
-          pCard.appendChild(mkEl("div", { className: "cell-muted" }, docT("직접 연결된 방향 경로가 없습니다 (독립/차단됨).", "No directed causal path found (independent/blocked).")));
+          pCard.appendChild(mkEl("div", { className: "cell-muted" }, docT("원인에서 결과로 이어지는 경로가 없습니다.", "No path leads from the cause to the effect.")));
         }
         wrap.appendChild(pCard);
 
         // Rung 2: do(X) Intervention & Backdoor Adjustment
         const iCard = mkEl("div", { className: "gov-doc-lineage-card" });
-        iCard.appendChild(mkEl("strong", {}, docT(`Rung 2 · 개입 수술 do(${r2.do_target} = ${r2.do_value})`, `Rung 2 · Graph Surgery do(${r2.do_target} = ${r2.do_value})`)));
-        const bset = (r2.backdoor_adjustment_set || []).join(", ") || docT("없음", "None");
+        iCard.appendChild(mkEl("strong", {}, docT(`'${nodeLabel(r2.do_target)}' 값을 ${r2.do_value}(으)로 바꾸면`, `If '${nodeLabel(r2.do_target)}' is set to ${r2.do_value}`)));
+        const bset = (r2.backdoor_adjustment_set || []).map((id) => nodeLabel(id)).join(", ") || docT("없음", "None");
         iCard.appendChild(mkEl("div", { className: "cell-muted", style: "font-size:12px" },
           docT(
-            `절단 유입 엣지 ${r2.severed_incoming_edges ?? 0}개 · 백도어 교란 집합: ${bset} · 억제됨 ${r2.inhibited_edges ?? 0} · 미확정 ${r2.uncertain_edges ?? 0}`,
-            `Severed incoming: ${r2.severed_incoming_edges ?? 0} · Backdoor set: ${bset} · Inhibited: ${r2.inhibited_edges ?? 0} · Uncertain: ${r2.uncertain_edges ?? 0}`
+            `함께 영향을 주는 다른 원인: ${bset} · 막힌 관계 ${r2.inhibited_edges ?? 0}건 · 확인 안 된 관계 ${r2.uncertain_edges ?? 0}건`,
+            `Other causes involved: ${bset} · Blocked relationships: ${r2.inhibited_edges ?? 0} · Unconfirmed relationships: ${r2.uncertain_edges ?? 0}`
           )
         ));
         (r2.post_intervention_effects || []).forEach((eff) => {
@@ -692,25 +696,25 @@
 
         // Rung 3: Counterfactual & ITE
         const cCard = mkEl("div", { className: "gov-doc-lineage-card" });
-        cCard.appendChild(mkEl("strong", {}, docT("Rung 3 · 반사실(Counterfactual) 개별 처치 효과", "Rung 3 · Counterfactual Individual Treatment Effect")));
+        cCard.appendChild(mkEl("strong", {}, docT("바꾸지 않았을 때와 비교", "Compared with no change")));
         const mkRow = (k, v) => {
           const r = mkEl("div", { className: "gov-doc-causal-metric" });
           r.appendChild(mkEl("span", {}, k));
           r.appendChild(mkEl("strong", { className: "cell-mono" }, v));
           return r;
         };
-        cCard.appendChild(mkRow(docT("관측 사실 결과 (Factual)", "Factual Outcome"), String(r3.factual_outcome ?? 0)));
-        cCard.appendChild(mkRow(docT("반사실 예측 (Counterfactual)", "Counterfactual Outcome"), String(r3.counterfactual_outcome ?? 0)));
-        cCard.appendChild(mkRow(docT("개별 처치 효과 (ITE)", "Individual Treatment Effect (ITE)"), `${Number(r3.individual_treatment_effect || 0) >= 0 ? "+" : ""}${Number(r3.individual_treatment_effect || 0).toFixed(3)}`));
+        cCard.appendChild(mkRow(docT("지금 결과", "Current outcome"), String(r3.factual_outcome ?? 0)));
+        cCard.appendChild(mkRow(docT("바꿨을 때 예상 결과", "Expected outcome after the change"), String(r3.counterfactual_outcome ?? 0)));
+        cCard.appendChild(mkRow(docT("차이", "Difference"), `${Number(r3.individual_treatment_effect || 0) >= 0 ? "+" : ""}${Number(r3.individual_treatment_effect || 0).toFixed(3)}`));
         cCard.appendChild(mkEl("span", { className: "cell-muted", style: "font-size:12px" },
-          docT("실행 권한 없음 (execution_authority: false) · 인과 추론은 근거 검증 및 시뮬레이션 전용입니다.", "No execution authority (execution_authority: false) · Causal inference is for verification and simulation only.")
+          docT("계산만 하며 실제 리소스는 바꾸지 않습니다.", "This is a calculation only. It does not change any resource.")
         ));
         wrap.appendChild(cCard);
 
         resBody.appendChild(wrap);
       } catch (_err) {
         clearEl(resBody);
-        resBody.appendChild(mkEl("div", { style: "color:var(--sig-sec)" }, docT("인과 추론 서버 호출 중 네트워크 오류가 발생했습니다.", "Network error while invoking causal inference API.")));
+        resBody.appendChild(mkEl("div", { style: "color:var(--sig-sec)" }, docT("네트워크 오류로 분석을 실행하지 못했습니다.", "The analysis could not run because of a network error.")));
       } finally {
         if (runBtn && seq === docCausalSeq) runBtn.disabled = false;
       }
@@ -1291,7 +1295,8 @@
         deleteBtn.hidden = !isUser;
         deleteBtn.textContent = docT("영구 삭제", "Delete Permanently");
       }
-      if (forkBtn) forkBtn.hidden = isUser || !doc;
+      // The header button already offers the copy for a catalog document.
+      if (forkBtn) forkBtn.hidden = true;
 
       renderDocVersionsTab(doc);
       renderDocOntologyTab(doc);

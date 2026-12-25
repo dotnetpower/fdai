@@ -57,7 +57,7 @@
         viewBox: "0 0 640 198",
         preserveAspectRatio: "xMidYMid meet",
         role: "img",
-        "aria-label": "규칙별 실측 알림 전달 및 에피소드 현황 차트",
+        "aria-label": "규칙별 알림과 원인 사건 차트",
       });
       svg.appendChild(svgEl("text", { x: 44, y: 16, fill: "var(--cs-text-soft)", "font-size": 12 }, "단위: 건 (KST 실측)"));
       svg.appendChild(svgEl("line", { x1: 44, y1: 136, x2: 620, y2: 136, stroke: "var(--cs-hairline)" }));
@@ -83,27 +83,7 @@
             highlightItemEl(hit);
             hit.click();
           } else {
-            openDetailDrawer(
-              ruleLabelKo,
-              `알림 품질 실측 · 전달 ${b.deliveries}건 / 에피소드 ${b.episodes}건`,
-              [
-                ["관측 전달 / 에피소드", `${b.deliveries}건 / ${b.episodes}건`],
-                ["규칙 보호 여부", b.protected ? "보호 규칙 (운영 필수)" : "조정 검토 가능"],
-                ["노이즈 원인", reasonKo],
-              ],
-              `${ruleLabelKo} 규칙에서 총 ${b.episodes}건의 원천 에피소드 중 ${b.deliveries}건의 알림이 전달되었습니다(원인: ${reasonKo}). 우측 초안 폼에서 임계치·억제 규칙을 검토할 수 있습니다.`,
-              {
-                itemId: b.fullRule,
-                badgeText: b.protected ? "보호 규칙" : "알림 품질",
-                badgeTone: b.protected ? "live" : "sre",
-                techFacts: [],
-                footerLinks: [
-                  { label: "운영 규칙 상세 보기 →", href: buildPanelItemUrl("rules", b.fullRule) },
-                  { label: "관련 운영 이력 검색 →", href: buildAuditSearchUrl(b.fullRule) },
-                ],
-                focusContext: { source_domain: "operations", source_panel: "alert-quality", entity_id: b.fullRule, display_title: ruleLabelKo },
-              }
-            );
+            openAlertRuleDetail({ rule: b.fullRule, deliveries: b.deliveries, episodes: b.episodes, reasonCode: b.reason, isProtected: b.protected });
           }
         };
         const r1 = svgEl("rect", {
@@ -121,14 +101,14 @@
           "data-aq-bar-rule": b.fullRule,
           "data-ut-title": `${ruleLabelKo} · ■ 알림 전달`,
           "data-ut-val": `${b.deliveries}건`,
-          "data-ut-meta": `원천 에피소드 ${b.episodes}건 · 사유 ${reasonKo} · 클릭하여 하단 표·드로어 연동`,
+          "data-ut-meta": `원인 사건 ${b.episodes}건 · ${reasonKo}`,
           "data-ut-tone": "auto",
         });
         const r2 = svgEl("rect", {
           class: "ops-aq-bar",
           tabindex: 0,
           role: "button",
-          "aria-label": `${ruleLabelKo} 원천 에피소드 ${b.episodes}건`,
+          "aria-label": `${ruleLabelKo} 원인 사건 ${b.episodes}건`,
           x: Math.round(cx + 3),
           y: 136 - hEps,
           width: barW,
@@ -136,13 +116,17 @@
           rx: 4,
           fill: b.protected ? "var(--sig-live)" : "var(--sig-human)",
           "data-aq-bar-rule": b.fullRule,
-          "data-ut-title": `${ruleLabelKo} · ◆ 원천 에피소드`,
+          "data-ut-title": `${ruleLabelKo} · ◆ 원인 사건`,
           "data-ut-val": `${b.episodes}건`,
-          "data-ut-meta": `관측 전달 ${b.deliveries}건 · ${b.protected ? "보호 대상 규칙" : reasonKo} · 클릭하여 하단 표·드로어 연동`,
+          "data-ut-meta": `보낸 알림 ${b.deliveries}건 · ${b.protected ? "보호 대상 규칙" : reasonKo}`,
           "data-ut-tone": b.protected ? "live" : "human",
         });
         [r1, r2].forEach((rect) => {
-          rect.addEventListener("click", triggerRowSync);
+          rect.addEventListener("click", (e) => {
+            // The shared chart click would replace the rule details with a generic chart drawer.
+            e.stopPropagation();
+            triggerRowSync();
+          });
           rect.addEventListener("keydown", (e) => {
             if (e.key === "Enter" || e.key === " ") {
               e.preventDefault();
@@ -196,7 +180,7 @@
       svg.appendChild(svgEl("rect", { x: 374, y: 7, width: 10, height: 10, rx: 2, fill: "var(--sig-auto)", "fill-opacity": "0.68" }));
       svg.appendChild(svgEl("text", { x: 389, y: 16, fill: "var(--cs-text-soft)", "font-size": 12 }, "■ 알림 전달 건수"));
       svg.appendChild(svgEl("rect", { x: 500, y: 7, width: 10, height: 10, rx: 2, fill: "var(--sig-human)" }));
-      svg.appendChild(svgEl("text", { x: 515, y: 16, fill: "var(--cs-text-soft)", "font-size": 12 }, "◆ 에피소드 건수"));
+      svg.appendChild(svgEl("text", { x: 515, y: 16, fill: "var(--cs-text-soft)", "font-size": 12 }, "◆ 원인 사건 수"));
       if (bars.length > 6) {
         svg.appendChild(svgEl("text", { x: 620, y: 176, "text-anchor": "end", fill: "var(--cs-text-soft)", "font-size": 12 }, `+${bars.length - 6}개 규칙은 하단 표 참조`));
       }
@@ -390,36 +374,55 @@
               };
               return map[k] || opsAlertKindKo(k) || (rawCat ? hRes(rawCat) : "-");
             };
-            const catKo = humanizeAlertCategory(al.category);
             const srcKo = al.source ? (opsAlertSourceKo(al.source) || hRes(al.source)) : "";
+            const reading = opsReadAlert(al);
+            const catKo = /^fdai\.mon\./i.test(String(al.category || "")) ? "필수 관제 점검" : reading.category || humanizeAlertCategory(al.category);
             const rawAlertTitle = maskSubscriptionIds(al.title || al.observation || aid);
-            const alertTitleKo = opsAlertTitleKo(al.title) || humanizeIncidentText(rawAlertTitle);
-            const alertTarget = leafResourceName(String(al.resource || "").replace(/^resource:/i, ""));
+            const alertTitleKo = reading.title?.[0] || opsAlertTitleKo(al.title) || humanizeIncidentText(rawAlertTitle);
+            const alertTitleEn = reading.title?.[1] || rawAlertTitle
+              .replace(/^(?:\[shadow\]|Azure Policy NonCompliant:)\s*/i, "")
+              .replace(/^Forseti T0 OPA Violation:\s*(\S+)$/i, (_, ref) => `Policy violation: ${OPS_RULE_TEXT[ref.toLowerCase()]?.[1] || ref}`);
+            const [targetKo, targetEn] = reading.target || ["대상 기록 없음", "No target recorded"];
             const alertAt = al.detected_at || al.updated_at;
             const alertMeta = [
-              alertTarget ? `대상 ${alertTarget}` : "대상 기록 없음",
+              reading.target ? `대상 ${targetKo}` : targetKo,
               alertAt ? `발생 ${formatEventClockWithDate(alertAt)}` : "발생 시각 미측정",
             ].join(" · ");
-            const openAlertDetail = () => openDetailDrawer(
-              window.fdaiV1I18n?.isEn?.() ? rawAlertTitle : alertTitleKo,
-              `${catKo} · ${stLabel}`,
-              [
-                ["대상 리소스", alertTarget || "기록 없음"],
-                ["발생 시각", alertAt ? formatEventClockWithDate(alertAt) : "미측정"],
-                ["심각도", hSev(sev)],
-                ["분류", catKo],
-                srcKo ? ["출처", srcKo] : null,
-                al.acknowledged_by ? ["확인한 사람", al.acknowledged_by] : null,
-              ].filter(Boolean),
-              maskSubscriptionIds(al.observation) || "저장된 관측 내용이 없습니다.",
-              {
-                badgeText: hSev(sev),
-                badgeTone: sevTone,
-                rawReason: String(al.category || ""),
-                techFacts: [["알림 ID", aid], al.resource ? ["리소스 ID", maskSubscriptionIds(al.resource)] : null].filter(Boolean),
-                footerLinks: [buildSafeAuditLink("", alertTarget)],
-              }
-            );
+            const openAlertDetail = () => {
+              const pair = (value) => opsTx(value[0], value[1]);
+              const ruleRef = String(al.observation || "").match(/^([a-z0-9-]+(?:\.[a-z0-9-]+)+) - \S+ \((\S+)\)$/i);
+              const reason = ruleRef ? opsReasonText(ruleRef[2]) : "";
+              const summary = reading.summary || [
+                `${targetKo}에서 확인된 문제: ${reason || alertTitleKo}.`,
+                `Problem found on ${targetEn}: ${reason || alertTitleEn}${/[.]$/.test(alertTitleEn) && !reason ? "" : "."}`,
+              ];
+              openDetailDrawer(
+                opsTx(alertTitleKo, alertTitleEn),
+                [catKo, stLabel].map((text) => opsTx(text, opsEnOf(text))).join(" · "),
+                [
+                  [opsTx("대상 리소스", "Target resource"), pair([targetKo, targetEn])],
+                  [opsTx("발생 시각", "Detected at"), alertAt ? formatEventClockWithDate(alertAt) : opsTx("미측정", "Not measured")],
+                  srcKo && srcKo !== catKo ? [opsTx("감지한 곳", "Detected by"), opsTx(srcKo, opsEnOf(srcKo))] : null,
+                  ...reading.facts.map(([label, value]) => [pair(label), pair(value)]),
+                  al.acknowledged_by ? [opsTx("확인한 사람", "Acknowledged by"), al.acknowledged_by] : null,
+                  st === "resolved" ? null : [opsTx("지금 할 일", "What to do now"), (ruleRef && opsFixStep(ruleRef[2])) || pair(reading.next)],
+                ].filter(Boolean),
+                pair(summary),
+                {
+                  badgeText: hSev(sev),
+                  badgeTone: sevTone,
+                  rawReason: String(al.category || ""),
+                  techFacts: [
+                    ["알림 ID", aid],
+                    al.resource ? ["리소스 ID", maskSubscriptionIds(al.resource)] : null,
+                    reading.operation ? ["작업", reading.operation] : null,
+                    ["기록된 제목", rawAlertTitle],
+                    al.observation && al.observation !== al.title ? ["기록된 관측 내용", maskSubscriptionIds(al.observation)] : null,
+                  ].filter(Boolean),
+                  footerLinks: [buildSafeAuditLink("", leafResourceName(al.resource) || targetKo)],
+                }
+              );
+            };
             lfrag.appendChild(
               domEl(
                 "tr",
@@ -442,10 +445,10 @@
                 domEl(
                   "td",
                   { className: "cell-strong", attrs: { title: maskSubscriptionIds(al.observation || al.title) } },
-                  domEl("div", { text: alertTitleKo, attrs: { "data-i18n-ko": alertTitleKo, "data-i18n-en": rawAlertTitle } }),
+                  domEl("div", { text: alertTitleKo, attrs: { "data-i18n-ko": alertTitleKo, "data-i18n-en": alertTitleEn } }),
                   domEl("div", { className: "ops-muted", style: "font-weight:400;font-size:12px;margin-top:2px", text: alertMeta })
                 ),
-                domEl("td", { text: srcKo ? `${catKo} · ${srcKo}` : catKo, attrs: { title: `${al.category || "-"} · ${al.source || "-"}` } }),
+                domEl("td", { text: srcKo && srcKo !== catKo ? `${catKo} · ${srcKo}` : catKo, attrs: { title: `${al.category || "-"} · ${al.source || "-"}` } }),
                 domEl("td", null, domEl("span", { className: `cs-badge tone-${stTone}` }, domEl("span", { className: "cs-dot" }), document.createTextNode(stLabel))),
                 domEl("td", null, actionCell)
               )
@@ -546,6 +549,10 @@
               reason: `${hRes(f.reason || "flapping")} · ${hRes(f.guidance || "review-evaluation")}`,
               rawObservation: "",
               rawResourceRef: rep?.payload?.assessment?.scope_ref || "",
+              deliveries: Number(f.observed_deliveries ?? NaN),
+              episodes: Number(f.source_episodes ?? NaN),
+              reasonCode: String(f.reason || ""),
+              isProtected: Boolean(f.protected),
               count: delivTxt,
               rec: matchedEval ? `${hMetric(matchedEval.metric_ref)} > ${matchedThreshold || "-"} (${winMin})` : fallbackRec,
               pick: `${f.rule_ref || "rule:unknown"}|${matchedAxis}|${matchedThreshold}`,
@@ -564,6 +571,8 @@
           reason: humanizeAqAnalyzerObservation(f.observation, sigKo, sevKo),
           rawObservation: String(f.observation || ""),
           rawResourceRef: String(f.resource_ref || ""),
+          severity: f.severity || "",
+          updatedAt: f.updated_at || "",
           count: "분석기 세부 신호",
           rec: humanizeAqRec(f.resource_ref, f.observation),
           pick: `analyzer:${f.signal || "signal"}|evaluation|`,
@@ -613,10 +622,6 @@
 
       const frag = document.createDocumentFragment();
       deduped.forEach((r) => {
-        const techFacts = [
-          ["규칙 ID", r.rule],
-          r.rawResourceRef ? ["대상 리소스 ID", r.rawResourceRef] : null,
-        ].filter(Boolean).slice(0, 2);
         frag.appendChild(
           domEl(
             "tr",
@@ -627,28 +632,8 @@
                 click: (ev) => {
                   if (ev.target instanceof Element && ev.target.closest("button")) return;
                   clearDeepLinkNotFound("alert-quality");
-                  const ruleKo = hRule(r.rule);
-                  openDetailDrawer(
-                    ruleKo,
-                    `알림 품질 진단 · ${r.count}`,
-                    [
-                      r.resourceLeaf ? ["대상 리소스", r.resourceLeaf] : null,
-                      ["원인 분류", r.reason],
-                      ["관측 / 억제 현황", r.count],
-                      ["권장 조정", r.rec],
-                    ].filter(Boolean),
-                    `${ruleKo} 규칙의 알림 품질 진단 결과입니다. 우측 초안 폼에 반영해 관찰 모드 기준으로 임계치·억제 조정을 검토할 수 있습니다.`,
-                    {
-                      itemId: r.rule,
-                      badgeText: "알림 품질",
-                      badgeTone: "sre",
-                      techFacts,
-                      footerLinks: [
-                        { label: "운영 규칙 상세 보기 →", href: buildPanelItemUrl("rules", r.rule) },
-                        { label: "관련 운영 이력 검색 →", href: buildAuditSearchUrl(r.rule) },
-                      ],
-                    }
-                  );
+                  if (r.kind === "signal") openAnalyzerSignalDetail(r);
+                  else openAlertRuleDetail(r);
                 },
                 keydown: (ev) => {
                   if (ev.key === "Enter" || ev.key === " ") {
@@ -774,6 +759,11 @@
         const limKo = hasLim ? hRes(g.limitation) : "";
         nextRows.push({
           rawId: `${g.source_identity || "source"}:${g.state_type || "state"}`,
+          kind: "group",
+          raw: g,
+          name: srcKo,
+          stateType: g.state_type === "resource.management_event" ? opsTx("리소스 관리 작업", "Resource management operations") : opsTx(stKo, opsEnOf(stKo)),
+          badgeLabel: tot === 0 ? "미측정" : (comp === tot ? "정상" : "일부 누락"),
           rawLimitation: g.limitation || "",
           type: `${srcKo} · ${stKo}`,
           icon: iconForResourceType(g.source_identity),
@@ -810,6 +800,11 @@
         const ownerKo = s.owner_agent ? hActor(s.owner_agent) : "기록 없음";
         nextRows.push({
           rawId: s.source_id || s.domain || "",
+          kind: "source",
+          raw: s,
+          name: srcKo,
+          coverageLabel: covKo,
+          badgeLabel: ok && covLower.startsWith("partial") ? "일부만 관측" : stKo,
           rawLimitation: reasonCodes.join(", "),
           limitationLabel: reasonsKo,
           stateTone: stTone,
@@ -865,7 +860,7 @@
           tone: ok ? "live" : (it.last_error_code ? "sec" : "sre"),
           status: ok ? `전송 완료 (${it.attempt_count || 1}회)` : `${hMode(it.state || "pending")}${it.last_error_code ? " · " + it.last_error_code : ""}`,
           latency: latencyText,
-          time: shortClock(it.created_at),
+          time: shortWhen(it.created_at),
         };
       });
       replaceArray(DELIV_ROWS, mapped);
@@ -936,6 +931,10 @@
         return {
           id: w.definition_id || rawSlug,
           rawSlug,
+          lifecycle: w.lifecycle || "shadow",
+          createdMs: Date.parse(w.created_at || "") || 0,
+          version: w.version || "",
+          runs: (Array.isArray(d?.processes) ? d.processes : []).filter((x) => x.workflow_ref === w.name),
           col,
           mode: isEnforce ? "enforce" : "shadow",
           tone: isEnforce ? "live" : "neutral",
@@ -1009,8 +1008,9 @@
       const events = Array.isArray(d?.process_events) ? d.process_events : [];
       const procStepKo = (s) => {
         const m = {
-          design_approval: "설계 승인 게이트",
-          approval: "승인 게이트",
+          design_approval: "설계 승인",
+          production_gate: "운영 적용 승인",
+          approval: "승인",
           investigate: "원인 조사",
           plan: "계획 수립",
           verify: "효과 검증",
@@ -1050,6 +1050,13 @@
           ["5. 검증", isDone ? "검증됨" : "예정", isDone ? "live" : "neutral"],
         ];
         nextMap[pid] = {
+          raw: p,
+          events: [...pev]
+            .sort((a, b) => String(a.recorded_at || "").localeCompare(String(b.recorded_at || "")))
+            .slice(-6)
+            .map((e) => ({ ...e, kindLabel: procEventKindKo(e.kind), stepLabel: e.step_id ? procStepKo(e.step_id) : "" })),
+          shadow: pev.some((e) => e.payload?.resume?.mode === "shadow"),
+          workflowName: wfKo,
           correlationId: p.correlation_id || "",
           title: `${wfKo} #${idx + 1}`,
           humanTitle: `${wfKo} #${idx + 1} (${statusLabel})`,
@@ -1071,7 +1078,7 @@
           target: p.target_resource_id || "-",
           workflow: `${wfKo} · v${p.workflow_version || "1.0.0"}`,
           rawWorkflow: `${p.workflow_ref || "workflow"}@${p.workflow_version || "1.0.0"}`,
-          revision: `리비전 ${p.revision ?? 0} · ${shortClock(p.updated_at)}`,
+          revision: `리비전 ${p.revision ?? 0} · ${shortWhen(p.updated_at)}`,
         };
       });
       replaceObj(PROCESSES, nextMap);
@@ -1089,9 +1096,11 @@
             const ok = r.status === "active" || r.status === "superseded";
             const fail = r.status === "failed";
             return {
+              raw: r,
+              rawTime: String(r.started_at || ""),
               id: String(r.id || "").slice(0, 12),
-              t: shortClock(r.started_at).slice(0, 5),
-              st: r.status || "observed",
+              t: shortWhen(r.started_at).replace(/^(\d{2}:\d{2}):.*$/, "$1"),
+              st: OPS_RUN_STATUS_KO[r.status] || r.status || "상태 기록 없음",
               tone: ok ? "live" : (fail ? "sec" : "sre"),
               ms: `${r.resource_count || 0} 리소스`,
               err: r.failure_code || "-",
@@ -1104,12 +1113,14 @@
         lanes.push({
           task: "cost-governance-analytics",
           slots: anaRuns.slice(0, 6).map((r) => {
-            const ok = r.status === "succeeded" || r.status === "completed";
+            const ok = r.status === "succeeded" || r.status === "completed" || r.status === "complete";
             return {
+              raw: r,
+              rawTime: String(r.started_at || ""),
               id: String(r.run_id || "").slice(0, 12),
-              t: shortClock(r.started_at).slice(0, 5),
-              st: r.status || "completed",
-              tone: ok ? "live" : "sre",
+              t: shortWhen(r.started_at).replace(/^(\d{2}:\d{2}):.*$/, "$1"),
+              st: OPS_RUN_STATUS_KO[r.status] || r.status || "상태 기록 없음",
+              tone: ok ? "live" : (r.status === "disabled" ? "neutral" : "sre"),
               ms: `관측 ${r.observation_count || 0}건`,
               err: r.failure_reason || "-",
             };
@@ -1122,10 +1133,12 @@
           task: "scheduled-dispatch",
           slots: dispRuns.slice(0, 6).map((r) => ({
             id: String(r.run_id || "").slice(0, 12),
-            t: shortClock(r.scheduled_for).slice(0, 5),
-            st: r.status || "dispatched",
-            tone: r.error_kind ? "sec" : "live",
-            ms: `시도 ${r.attempt || 1}`,
+            t: shortWhen(r.scheduled_for).replace(/^(\d{2}:\d{2}):.*$/, "$1"),
+            raw: r,
+            rawTime: String(r.scheduled_for || ""),
+            st: OPS_RUN_STATUS_KO[r.status] || r.status || "상태 기록 없음",
+            tone: r.error_kind || r.status === "failed" ? "sec" : (/^(?:lost|claimed)$/.test(r.status || "") ? "sre" : "live"),
+            ms: r.attempt ? `시도 ${r.attempt}` : "-",
             err: r.error_kind || "-",
           })),
         });
@@ -1149,7 +1162,7 @@
           return {
             id: fullRunId,
             rawId: fullRunId,
-            t: shortClock(r.started_at).slice(0, 5),
+            t: shortWhen(r.started_at).replace(/^(\d{2}:\d{2}):.*$/, "$1"),
             rawTime: String(r.started_at || ""),
             st: stKo,
             tone: ok ? "live" : (partial ? "sre" : "sec"),
@@ -1161,6 +1174,7 @@
               status_raw: stRaw,
               msrc_delta_count: Number(r.msrc_delta_count || 0),
               cisa_kev_count: Number(r.cisa_kev_count || 0),
+              nvidia_gpu_count: Number(r.nvidia_gpu_count || 0),
               cisa_kev_catalog_version: String(r.cisa_kev_catalog_version || ""),
               merged_total_cves: mergedTotal,
               delta_cves: deltaCves,
@@ -1245,7 +1259,7 @@
           tone: done ? "live" : "sre",
           status: hMode(t.status || "running"),
           step: hRes(t.task_kind || "조회 전용"),
-          time: shortClock(t.updated_at),
+          time: shortWhen(t.updated_at),
           rawTime: t.updated_at || "",
           linkedAuditSeq: Number.isFinite(linkedSeq) && linkedSeq > 0 ? linkedSeq : null,
           evidenceRefs: Array.isArray(t.evidence_refs) ? t.evidence_refs : [],
@@ -1265,7 +1279,7 @@
           tone: done ? "live" : "sre",
           status: done ? "완료됨" : hMode(r.state || "진행 중"),
           step: stepCount != null ? `${stepCount}단계 · ${stageKo}` : stageKo,
-          time: shortClock(r.recorded_at),
+          time: shortWhen(r.recorded_at),
           rawTime: r.recorded_at || "",
           attemptId: String(r.attempt_id || ""),
           recordDigest: String(r.record_digest || ""),
@@ -1409,7 +1423,7 @@
           detail: "필수 인프라·네트워크·정책 선행 조건 검증",
           mono: false,
           tone: pf.length ? "live" : "neutral",
-          badge: pf.length ? `리비전 ${pf[0]?.payload?.revision ?? "-"} · ${shortClock(pf[0]?.updated_at)}` : "기록 대기",
+          badge: pf.length ? `리비전 ${pf[0]?.payload?.revision ?? "-"} · ${shortWhen(pf[0]?.updated_at)}` : "기록 대기",
         },
         {
           id: "stage-3-signature",

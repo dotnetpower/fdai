@@ -97,7 +97,7 @@ async fn operations_page_renders_all_15_panels_without_legacy_links() -> Result<
         "broken empty sec_q link must not remain in operations template"
     );
     assert!(html.contains("지금 동기화"));
-    assert!(html.contains("신규 CVE 영향 AI 분석"));
+    assert!(html.contains("위험 항목 상세"));
     assert!(html.contains("보관된 동기화 이력 전체"));
     assert!(html.contains("cve_sync: cd"));
     assert!(html.contains("allSlots"));
@@ -1909,10 +1909,10 @@ fn security_and_vuln_risk_accuracy_and_plain_korean_invariants() {
 #[test]
 fn vulnerability_risk_cve_tier_and_inspector_invariants() {
     for required in [
-        "선택 항목 상세 분석",
-        "2. 영향 경로 및 확산 단계",
-        "영향 경로 복사",
-        "3. 확인 수준 및 경계",
+        "위험 항목 상세",
+        "opsTx(\"요약\", \"Summary\")",
+        "opsTx(\"지금 할 일\", \"What to do now\")",
+        "opsTx(\"확인 수준\", \"Confidence\")",
         "점검 범위 요약",
         "vrTargetLabel",
     ] {
@@ -1923,6 +1923,7 @@ fn vulnerability_risk_cve_tier_and_inspector_invariants() {
     }
     for forbidden in [
         "2. 영향 경로 · 확산 단계 (Hops)",
+        "text: \"2. 영향 경로 및 확산 단계\"",
         "text: \"경로 JSON 복사\"",
         "보안 사각지대",
         "관측·감사 사각지대",

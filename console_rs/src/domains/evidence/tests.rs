@@ -51,6 +51,32 @@ fn audit_classification_uses_event_centric_korean_without_generic_fallback_or_do
         humanize_rule_id_ko("compute.vm.environment-tag.required"),
         "가상 머신 필수 environment 태그 기준"
     );
+    // A tag rule names the resource type it applies to, not always storage.
+    for (rule, label) in [
+        (
+            "resource-group.owner-tag.required",
+            "리소스 그룹 owner 태그 필수 기준",
+        ),
+        (
+            "resource-group.cost-center-tag.required",
+            "리소스 그룹 cost-center 태그 필수 기준",
+        ),
+        (
+            "resource-group.environment-tag.required",
+            "리소스 그룹 필수 environment 태그 기준",
+        ),
+        (
+            "object-storage.owner-tag.required",
+            "스토리지 owner 태그 필수 기준",
+        ),
+        ("unknown-type.owner-tag.required", "owner 태그 필수 기준"),
+        (
+            "object-storage.private-endpoint.required",
+            "스토리지 프라이빗 엔드포인트 필수 기준",
+        ),
+    ] {
+        assert_eq!(humanize_rule_id_ko(rule), label);
+    }
     assert_eq!(
         humanize_remediation_action_ko("remediate.tag-add"),
         "필수 태그 자동 추가"

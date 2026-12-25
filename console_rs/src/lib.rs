@@ -446,11 +446,25 @@ async fn enforce_stencil_menu_gate(
             }
             stencil::RouteStencilTarget::PanelPage { panel_id } => {
                 if !state.stencil.is_panel_enabled(&panel_id) {
+                    if let Some(alert) = alert_link_id(req.uri().query()) {
+                        let landing = shell::canonical_panel_path(state.stencil.alert_fallback_panel());
+                        return Redirect::temporary(&format!("{landing}?alert={alert}")).into_response();
+                    }
                     return stencil_blocked_response(
                         StatusCode::NOT_FOUND,
                         &panel_id,
                         state.stencil.stencil_id.as_deref(),
                         accepts_json,
+                    );
+                }
+            }
+            stencil::RouteStencilTarget::SharedApi { panel_ids } => {
+                if !panel_ids.iter().any(|id| state.stencil.is_panel_enabled(id)) {
+                    return stencil_blocked_response(
+                        StatusCode::FORBIDDEN,
+                        panel_ids[0],
+                        state.stencil.stencil_id.as_deref(),
+                        true,
                     );
                 }
             }
@@ -601,6 +615,19 @@ async fn compress_gzip_response(req: Request<Body>, next: Next) -> Response {
         }
     }
     Response::from_parts(parts, Body::from(bytes))
+}
+
+/// Returns the alert id of an alert deep link (`?alert=<id>`), accepting only the characters the
+/// alert dispatcher emits.
+fn alert_link_id(query: Option<&str>) -> Option<&str> {
+    query?
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("alert="))
+        .filter(|id| {
+            !id.is_empty()
+                && id.len() <= 64
+                && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        })
 }
 
 fn stencil_blocked_response(

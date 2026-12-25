@@ -19,6 +19,22 @@
     [/^저장값: (\d+) · 한도를 넘는 토론은 시작하지 않습니다 \(1~4\)$/, (_m, n) => `Saved value: ${n} · a deliberation above the limit does not start (1-4)`],
     [/^주소 확인 완료 \((.+)\) · 읽기 전용 모드라 저장하지 않았습니다\.$/, (_m, u) => `Address checked (${u}) · not saved in read-only mode.`],
     [/^채널 등록 완료 \((.+)\) · 주소는 비밀값 저장소에 보관했고 30초 안에 적용됩니다\.$/, (_m, u) => `Channel registered (${u}) · the address is in the secret store and applies within 30 seconds.`],
+    // Detail panel sentences.
+    [/^(.+) 보존 정책$/, (_m, fam) => `${tr(fam)} retention policy`],
+    [/^역할 할당 · ([0-9a-f]{8})$/, (_m, id) => `Role assignment · ${id}`],
+    [/^(.+) · 역할 할당 · ([0-9a-f]{8})$/, (_m, rg, id) => `${tr(rg)} · Role assignment · ${id}`],
+    [/^(.*?)\s?(경보 알림|알림) · (전달 완료|전달 실패|전달 중)$/, (_m, ch, what, st) => `${ch ? `${ch} ` : ""}${what === "경보 알림" ? "alert" : "message"} · ${tr(st)}`],
+    [/^AI 모델 · T1 경량 모델 · (\d+)순위$/, (_m, n) => `AI models · T1 light model · Priority ${n}`],
+    [/^관제할 Azure 범위 등록 \(구독 (\d+)개\)$/, (_m, n) => `Azure scope to monitor (${n} subscriptions)`],
+    [/^서비스 시작 점검 \((\d+) \/ (\d+) 통과\)$/, (_m, a, b) => `Service start check (${a} / ${b} passed)`],
+    [/^서비스 시작 점검 \(미측정\)$/, () => "Service start check (not measured)"],
+    [/^막고 있는 이유: (.+)$/, (_m, e) => `Blocked by: ${tr(e)}`],
+    [/^빠진 역할: (.+)$/, (_m, r) => `Missing roles: ${r}`],
+    [/^운영 이력에 이벤트 ([\d,]+)건을 남겼습니다\.$/, (_m, n) => `Left ${n} events in the audit history.`],
+    [/^오류가 반복되어 잠시 쓰지 않음 \((.+)\)$/, (_m, c) => `Not used for now because of repeated errors (${tr(c)})`],
+    [/^(\d+)ms \(첫 응답 (\d+)ms\) · (\d+)회 측정$/, (_m, a, b, n) => `${a}ms (first response ${b}ms) · ${n} measurements`],
+    [/^(\d+)ms · (\d+)회 측정$/, (_m, a, n) => `${a}ms · ${n} measurements`],
+    // End of detail panel sentences.
     // Relative time & dates
     [/^(\d+)초 전$/, (_m, n) => `${n}s ago`],
     [/^(\d+)분 전$/, (_m, n) => `${n}m ago`],

@@ -1669,13 +1669,110 @@
     if (activeInlineInspector && (other === activeInlineInspector || activeInlineInspector.contains(other))) return false;
     return !(root && (other === root || root.contains(other)));
   }
+  // <fdai-detail-facts>
+  // Shared reading rules for every detail panel. A panel answers "what is this" in words, so stored
+  // codes become labels, rows that say nothing are left out, and raw identifiers move to the
+  // collapsed reference block instead of filling the key facts.
+  const DETAIL_CODE_LABELS = {
+    shadow: ["관찰 전용", "Observe only"],
+    enforce: ["실제 적용", "Enforced"],
+    active: ["사용 중", "Active"],
+    enabled: ["사용", "Enabled"],
+    disabled: ["중지됨", "Disabled"],
+    paused: ["일시 중지", "Paused"],
+    open: ["진행 중", "Open"],
+    pending: ["대기 중", "Pending"],
+    queued: ["대기 중", "Queued"],
+    running: ["실행 중", "Running"],
+    succeeded: ["성공", "Succeeded"],
+    completed: ["완료", "Completed"],
+    failed: ["실패", "Failed"],
+    timeout: ["시간 초과", "Timed out"],
+    expired: ["만료됨", "Expired"],
+    resolved: ["해결됨", "Resolved"],
+    closed: ["종료됨", "Closed"],
+    approved: ["승인됨", "Approved"],
+    rejected: ["거절됨", "Rejected"],
+    hil: ["담당자 승인 필요", "Needs human approval"],
+    abstain: ["판단 보류", "Undecided"],
+    compliant: ["준수", "Compliant"],
+    violated: ["위반", "Violated"],
+    reachable: ["코드에서 사용됨", "Used by the code"],
+    unreachable: ["코드에서 사용되지 않음", "Not used by the code"],
+    unknown: ["확인 안 됨", "Unknown"],
+    true: ["예", "Yes"],
+    false: ["아니요", "No"],
+  };
+  const DETAIL_GUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+
+  function detailIsEmpty(value) {
+    return /^(?:|-|—|null|undefined|NaN|N\/A|\[object Object\])$/i.test(String(value ?? "").trim());
+  }
+
+  // True when the whole value is an identifier for machines: GUID, hash, ARM path or tracking number.
+  function detailIsRawId(value) {
+    const s = String(value ?? "").trim();
+    return new RegExp(`^${DETAIL_GUID}$`, "i").test(s)
+      || /^(?:sha\d+:)?[0-9a-f]{16,}$/i.test(s)
+      || /^(?:inc-)?corr-[\w.-]{6,}$/i.test(s)
+      || /^(?:\/subscriptions\/|scope-[0-9a-f]{6,})\S*$/i.test(s)
+      || /^[\w.]+=\S+(?:\s*[|;,]\s*[\w.]+=\S+)+$/.test(s);
+  }
+
+  function detailCodeLabel(value, isEn) {
+    const key = String(value ?? "").trim().toLowerCase();
+    const hit = Object.prototype.hasOwnProperty.call(DETAIL_CODE_LABELS, key) ? DETAIL_CODE_LABELS[key] : null;
+    return hit ? hit[isEn ? 1 : 0] : String(value ?? "").trim();
+  }
+
+  // Headline and prose: no empty code marks, no mode tag, and a GUID shortened to its first block.
+  function detailProse(value) {
+    return String(value ?? "")
+      .replace(/``/g, "")
+      .replace(/\s*\[(?:shadow|enforce)\]/gi, "")
+      .replace(new RegExp(`\\b([0-9a-f]{8})${DETAIL_GUID.slice(11)}\\b`, "gi"), "$1…")
+      .replace(/[ \t]{2,}/g, " ")
+      .trim();
+  }
+
+  // Splits [key, value] rows into key facts and collapsed references.
+  function planDetailFacts(rows, opts) {
+    const o = opts && typeof opts === "object" ? opts : {};
+    const title = String(o.title || "").trim();
+    const facts = [];
+    const tech = [];
+    const seen = new Set();
+    (Array.isArray(rows) ? rows : []).forEach((row) => {
+      if (!Array.isArray(row)) return;
+      const k = String(row[0] ?? "").trim();
+      const raw = String(row[1] ?? "").trim();
+      if (!k || detailIsEmpty(raw)) return;
+      if (raw === title) return;
+      const id = `${k}|${raw}`;
+      if (seen.has(id)) return;
+      seen.add(id);
+      if (detailIsRawId(raw)) {
+        const arm = raw.match(/^(?:\/subscriptions\/|scope-).*\/([^/]+)$/i);
+        if (arm && arm[1] !== title && !detailIsRawId(arm[1])) facts.push([k, arm[1]]);
+        tech.push([k, raw]);
+        return;
+      }
+      facts.push([k, detailProse(detailCodeLabel(raw, o.isEn === true))]);
+    });
+    return { facts, tech };
+  }
+  // </fdai-detail-facts>
+  window.fdaiPlanDetailFacts = planDetailFacts;
+  window.fdaiDetailProse = detailProse;
+  window.fdaiDetailCodeLabel = (value) => detailCodeLabel(value, (document.documentElement.lang || "").toLowerCase().startsWith("en"));
+
   function openDrawerFrom(el, openOpts) {
     if (chatOpen) toggleChatSidebar(false);
     const bd = document.getElementById("fdaiDrawerBackdrop");
     const drawerWasOpen = Boolean(bd && !bd.hidden);
     const prevDrawerItemId = activeDrawerItemId;
     // Keep the original trigger when the open panel only switches items, so focus returns to it.
-    if (!drawerWasOpen || !bd.contains(el)) lastDrawerTrigger = el;
+    if (!drawerWasOpen || !lastDrawerTrigger) lastDrawerTrigger = captureFocusReturn(el);
     const t = document.getElementById("fdaiDrawerTitle");
     const m = document.getElementById("fdaiDrawerMeta");
     const b = document.getElementById("fdaiDrawerBody");
@@ -1687,10 +1784,12 @@
       v && window.fdaiV1I18n && typeof window.fdaiV1I18n.t === "function"
         ? window.fdaiV1I18n.t(String(v))
         : String(v ?? "");
-    const rawTitle = tD(el.getAttribute("data-drawer-title") || "상세 보기");
-    const rawMeta = tD(el.getAttribute("data-drawer-meta") || "");
-    const rawBody = tD(el.getAttribute("data-drawer-body") || "");
-    const rawBadge = tD(el.getAttribute("data-drawer-badge") || "");
+    const rawTitle = detailProse(tD(el.getAttribute("data-drawer-title") || "상세 보기"));
+    const metaText = detailProse(tD(el.getAttribute("data-drawer-meta") || ""));
+    const rawMeta = metaText === rawTitle ? "" : metaText;
+    const bodyText = detailProse(tD(el.getAttribute("data-drawer-body") || ""));
+    const rawBody = bodyText === rawTitle || bodyText === rawMeta ? "" : bodyText;
+    const rawBadge = tD(detailCodeLabel(el.getAttribute("data-drawer-badge") || "", false));
     const rawTone = el.getAttribute("data-drawer-tone") || "live";
     const itemId = (el.getAttribute("data-drawer-item-id") || "").trim();
 
@@ -1746,17 +1845,19 @@
         if (idx === -1) return [pair.trim(), ""];
         return [pair.slice(0, idx).trim(), pair.slice(idx + 1).trim()];
       });
-      const primaryRows = [];
-      const isEmptyTechVal = (v) => {
-        const s = String(v ?? "").trim();
-        return !s || s === "-" || s === "null" || s === "undefined" || s === "N/A";
-      };
-      const autoTechRows = techPairs.filter(([k, v]) => Boolean(String(k || "").trim()) && !isEmptyTechVal(v));
-      pairs.forEach(([k, v]) => {
-        const isTechKey = /식별자|원본|해시|sha256|시퀀스|키|ID|URI|ARN|ARM/i.test(k);
-        if (isTechKey && !rawTech) {
-          if (!isEmptyTechVal(v)) autoTechRows.push([k, v]);
-        } else primaryRows.push([k, v]);
+      const autoTechRows = techPairs.filter(([k, v]) => Boolean(String(k || "").trim()) && !detailIsEmpty(v));
+      const isTechKey = (k) => /식별자|원본|해시|sha256|시퀀스|키|ID|URI|ARN|ARM/i.test(k);
+      const plan = planDetailFacts(
+        pairs.filter(([k]) => rawTech || !isTechKey(k)),
+        { title: rawTitle, isEn: (document.documentElement.lang || "").toLowerCase().startsWith("en") }
+      );
+      const primaryRows = plan.facts;
+      const keyedTechRows = rawTech ? [] : pairs.filter(([k, v]) => isTechKey(k) && !detailIsEmpty(v));
+      const knownTech = new Set(autoTechRows.map(([, v]) => String(v)));
+      keyedTechRows.concat(plan.tech).forEach((row) => {
+        if (knownTech.has(String(row[1]))) return;
+        knownTech.add(String(row[1]));
+        autoTechRows.push(row);
       });
 
       const gridHtml = primaryRows.length
@@ -1872,16 +1973,105 @@
     restoreDrawerTriggerFocus(closedItemId);
   }
 
-  // Return focus to the element that opened the panel. Live refreshes re-render rows, so when the
-  // original trigger is detached or hidden, fall back to the visible element for the same item.
-  function restoreDrawerTriggerFocus(itemId) {
-    const isUsable = (el) => Boolean(el && el.isConnected && typeof el.getClientRects === "function" && el.getClientRects().length > 0);
-    let target = isUsable(lastDrawerTrigger) ? lastDrawerTrigger : null;
-    if (!target && itemId) {
-      const bd = document.getElementById("fdaiDrawerBackdrop");
-      target = Array.from(document.querySelectorAll("[data-drawer-item-id]")).find((el) =>
-        el.getAttribute("data-drawer-item-id") === itemId && isUsable(el) && !(bd && bd.contains(el))) || null;
+  // <fdai-focus-return>
+  // Live refreshes re-render rows and cards while a panel is open, so the element that opened it is
+  // often gone when it closes. Remember what the opener looked like and find its successor.
+  const FOCUS_RETURN_SELECTOR = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
+  const focusReturnUsable = (el) => Boolean(el && el.isConnected && typeof el.getClientRects === "function" && el.getClientRects().length > 0);
+  const focusReturnText = (el) => String(el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 160);
+
+  // Ways to recognise the same element after a re-render, most exact first.
+  function focusReturnKeys(el) {
+    const data = Array.from(el.attributes || [])
+      .filter((a) => /^data-(?!drawer-(?!item-id)|i18n|float|ut-)/.test(a.name) && a.value)
+      .map((a) => `${a.name}=${a.value}`).sort().join("|");
+    const text = focusReturnText(el);
+    return [el.id ? `id:${el.id}` : "", data ? `data:${data}` : "", text ? `text:${text}` : "", text ? `shape:${text.replace(/\d+/g, "#")}` : ""];
+  }
+
+  function focusReturnPeers(tag) {
+    return Array.from(document.querySelectorAll(tag)).filter((el) => focusReturnUsable(el)
+      && !el.closest("#fdaiDrawerBackdrop, #fdaiFloatDrawer, .is-float-open"));
+  }
+
+  // Describes the control to return to. Its position among elements of the same tag settles ties.
+  function describeFocusReturn(from) {
+    if (!from || !from.isConnected || from === document.body || typeof from.closest !== "function") return null;
+    const el = from.closest(`${FOCUS_RETURN_SELECTOR}, tr`) || from.closest("li, article") || from;
+    const tag = el.tagName.toLowerCase();
+    return { el, tag, keys: focusReturnKeys(el), at: Array.from(document.querySelectorAll(tag)).indexOf(el) };
+  }
+
+  // Many screens redraw the clicked row before they open its panel, so the click itself is
+  // remembered: by the time the panel opens, the element may already be gone.
+  let lastGestureFocusReturn = null;
+  function rememberGestureFocusReturn(target) {
+    if (!(target instanceof Element) || target.closest("#fdaiDrawerBackdrop, #fdaiFloatDrawer, .is-float-open")) return;
+    lastGestureFocusReturn = { memo: describeFocusReturn(target), time: Date.now() };
+  }
+
+  function captureFocusReturn(el) {
+    // What the person pressed comes first: a filter button can open the panel of the first row.
+    const pressed = lastGestureFocusReturn ? Date.now() - lastGestureFocusReturn.time : Infinity;
+    if (pressed < 1000 && lastGestureFocusReturn.memo) return lastGestureFocusReturn.memo;
+    if (el && el.isConnected) return describeFocusReturn(el);
+    if (pressed < 3000) return lastGestureFocusReturn.memo;
+    const active = document.activeElement;
+    return active && !active.closest("#fdaiDrawerBackdrop, #fdaiFloatDrawer, .is-float-open") ? describeFocusReturn(active) : null;
+  }
+
+  function findFocusReturn(memo) {
+    if (!memo) return null;
+    if (focusReturnUsable(memo.el)) return memo.el;
+    const peers = focusReturnPeers(memo.tag);
+    for (let i = 0; i < memo.keys.length; i += 1) {
+      const key = memo.keys[i];
+      if (!key) continue;
+      const same = peers.filter((p) => focusReturnKeys(p)[i] === key);
+      if (same.length > 1) {
+        const all = Array.from(document.querySelectorAll(memo.tag));
+        same.sort((a, b) => Math.abs(all.indexOf(a) - memo.at) - Math.abs(all.indexOf(b) - memo.at));
+      }
+      if (same.length) return same[0];
     }
-    if (target && typeof target.focus === "function") target.focus();
+    return null;
+  }
+
+  // Focuses an element, or the control inside it when the element itself takes no focus.
+  function focusElementOrControl(el) {
+    if (!el) return false;
+    const control = el.matches(FOCUS_RETURN_SELECTOR) ? el : el.querySelector(FOCUS_RETURN_SELECTOR);
+    const target = control || el;
+    if (!control) target.setAttribute("tabindex", "-1");
+    try { target.focus({ preventScroll: true }); } catch (_e) { target.focus(); }
+    return document.activeElement === target;
+  }
+
+  function returnFocusTo(memo) {
+    focusElementOrControl(findFocusReturn(memo));
+    // Closing also moves the URL, and some screens empty and redraw their list after that.
+    [60, 200, 350, 600, 900, 1250, 1600].forEach((delay, i, all) => window.setTimeout(() => {
+      const at = document.activeElement;
+      const lost = !at || at === document.body || !at.isConnected || !focusReturnUsable(at);
+      if (lost && !document.querySelector("#fdaiDrawerBackdrop:not([hidden]), #fdaiFloatDrawer:not([hidden]), .is-float-open")) {
+        if (focusElementOrControl(findFocusReturn(memo)) || i < all.length - 1) return;
+        // Nothing on the screen matches the opener any more: start again from the screen itself.
+        const screen = document.querySelector(".panel-view:not([hidden])");
+        screen?.setAttribute("tabindex", "-1");
+        screen?.focus({ preventScroll: true });
+      }
+    }, delay));
+  }
+  // </fdai-focus-return>
+
+  function restoreDrawerTriggerFocus(itemId) {
+    const memo = lastDrawerTrigger;
+    lastDrawerTrigger = null;
+    if (!findFocusReturn(memo) && itemId) {
+      const row = Array.from(document.querySelectorAll("[data-drawer-item-id]")).find((el) =>
+        el.getAttribute("data-drawer-item-id") === itemId && focusReturnUsable(el) && !el.closest("#fdaiDrawerBackdrop"));
+      if (row) { returnFocusTo(describeFocusReturn(row)); return; }
+    }
+    returnFocusTo(memo);
   }
 

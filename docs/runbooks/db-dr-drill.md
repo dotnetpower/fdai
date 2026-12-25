@@ -10,8 +10,12 @@ and the delivery-owned
 [`AzurePostgresRestoreAdapter`](../../services_rs/core-control-plane/src/migrated/fdai/delivery/azure/db_dr_restore.rs)
 into a repeatable operational procedure. The drill runs against a
 production PostgreSQL Flexible Server without ever touching production
-data. The restore lands in a Terraform-owned **isolated resource group**,
+data. The restore lands in an **isolated resource group**,
 and the drill deletes the temporary server when done.
+
+> The root Terraform stack has no runner for the scheduled DB-DR drill job. `dr_drill_enabled` must
+> stay `false`, so Terraform doesn't create the job, the isolated target resource group, or the
+> DB-DR identity.
 
 ## When to run
 
@@ -34,16 +38,15 @@ and the drill deletes the temporary server when done.
    subscription matches your fork's expected id (`az account show`
    returns the subscription you set as
    `FDAI_EXPECTED_SUBSCRIPTION_ID`).
-4. Terraform has created the isolated target resource group and the dedicated DB-DR identity.
-  That identity has Reader on the source server, PostgreSQL Flexible Management Service
-  Contributor only on the target group, ACR pull, and read access to the state-store secret. It is
-  not the executor.
+4. You have an isolated target resource group that doesn't match the source group. An automated
+  drill design uses a dedicated DB-DR identity with Reader on the source server, PostgreSQL
+  Flexible Management Service Contributor only on the target group, ACR pull, and read access to
+  the state-store secret. It is not the executor.
 5. `FDAI_DR_DRILL_INTEGRITY_TABLES` names 1-16 small, stable tables. The default checks
   `alembic_version`; add application tables only when their contents are stable across the selected
   restore offset.
-6. The scheduled entry point is `python -m fdai.delivery.db_dr_drill_cli`. A complete dry run
-  validates source, target, table, and secret bindings without requesting a token or changing
-  Azure or PostgreSQL.
+6. There is no scheduled entry point: the `python -m fdai.delivery.db_dr_drill_cli` runner was
+  removed. Follow the manual steps below.
 
 ## Steps
 
@@ -55,8 +58,7 @@ and the drill deletes the temporary server when done.
    echo "Restore point: $RESTORE_TIME"
    ```
 
-2. **Use the isolated resource group.** The automated job uses the dedicated group created by
-  Terraform and creates a timestamped server inside it. For a manual procedure, create a separate
+2. **Use an isolated resource group.** Create a separate
   group that doesn't match the source group:
 
    ```bash
@@ -142,6 +144,9 @@ and the drill deletes the temporary server when done.
    ```
 
 ## Retention and backup residuals
+
+The root Terraform stack has no runner for the scheduler tick job, so don't assume the scheduled
+deletions described here run in such a deployment.
 
 The scheduler deletes inactive conversations and old briefing runs from
 the live database after 90 days, and deletes expired memory facts when

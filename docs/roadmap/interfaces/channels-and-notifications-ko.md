@@ -1,8 +1,8 @@
 ---
 title: 채널과 알림(Channels and Notifications)
 translation_of: channels-and-notifications.md
-translation_source_sha: fdc0df6994132501c7830fce5ff1f31b67ca5ca1
-translation_revised: 2026-11-30
+translation_source_sha: 165c3597f8419e692c13b65532edeed363fecc6b
+translation_revised: 2026-12-25
 ---
 
 # 채널과 알림(Channels and Notifications)
@@ -581,6 +581,35 @@ Teams에는 소유자가 다른 네 가지 계약이 있습니다. A1 계약은 
 전달합니다. 한 프로세스가 만든 projection은 다른 프로세스의 입력을 볼 수 없기 때문입니다. 관찰되지
 않은 행은 "구성되지 않음"이라고 주장하지 않고 "여기서 관찰되지 않음"으로 보고하여 운영자가 실제로
 전제 조건을 소유한 런타임을 수정하도록 합니다.
+
+### 7.2 보고서 이메일은 Microsoft 365로 발송합니다
+
+Azure Communication Services(ACS) 이메일은 2028-09-30에 종료되며 2026-10-23부터 신규 사용이
+제한되었습니다. 따라서 예약된 보고서 이메일은 Microsoft Graph를 통해 Microsoft 365 사서함으로
+발송합니다. 위 표의 Core A2/A4 이메일 어댑터는 계속 ACS를 사용합니다.
+
+- **순서**: Microsoft Graph, 기존 ACS 리소스, SMTP 순입니다. Graph 설정이 있지만 올바르지 않으면
+  다른 전송 경로로 넘기지 않고 발송을 실패로 처리합니다.
+- **ACS**: Console은 기존 ACS 이메일 리소스를 연결할 수 있지만 더 이상 새로 만들지 않습니다.
+- **설정**: Settings > Integrations는 발신 주소, Microsoft 365 테넌트 ID, 애플리케이션 ID를
+  `state_kv`에 저장합니다. Owner만 저장하거나 삭제할 수 있습니다. 저장된 값이 없으면
+  `FDAI_GRAPH_MAIL_SENDER`, `FDAI_GRAPH_MAIL_TENANT_ID`, `FDAI_GRAPH_MAIL_CLIENT_ID`를 사용합니다.
+- **같은 테넌트**: 테넌트 ID와 애플리케이션 ID를 비워 둡니다. Console의 관리 ID가 Graph를 직접
+  호출합니다.
+- **다른 테넌트**: 관리 ID는 다른 테넌트의 토큰을 받을 수 없습니다. Console의 사용자 할당 관리 ID가
+  다중 테넌트 앱으로 로그인합니다. 이 앱은 페더레이션 ID 자격 증명과 함께 Azure 테넌트에 등록하고
+  Microsoft 365 테넌트에 추가합니다. 클라이언트 시크릿이나 인증서는 없습니다.
+- **권한**: Exchange 역할 기반 액세스 제어(RBAC)로 `Application Mail.Send`를 부여하고 범위를 발신
+  사서함으로 제한합니다. Entra ID에서 `Mail.Send`를 함께 부여하지 마세요. 그 권한은 테넌트의 모든
+  사서함에 적용됩니다.
+
+**연결 점검**은 로그인만 하고 메일을 보내지 않습니다. Exchange RBAC 권한은 토큰에 나타나지 않으므로
+점검은 사서함 권한을 확인되지 않은 상태로 표시합니다. **시험 메일 보내기**는 저장된 설정으로 실제
+메일 한 통을 보내고 결과를 기록합니다. 카드는 현재 설정으로 보낸 마지막 시험 메일이 접수된 동안에만
+"연결됨"을 표시합니다. 접수는 도착의 증거가 아닙니다.
+
+워크스테이션에서 실행하는 Console에는 관리 ID가 없으므로 점검이 실패하고 그 이유를 알려 줍니다.
+첨부 파일의 합계가 3 MB를 넘으면 보내기 전에 거부합니다.
 
 ## 8. 대체 경로와 비상 정지 상호작용
 

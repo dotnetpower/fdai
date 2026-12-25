@@ -69,7 +69,6 @@ async fn call(
 const ELEVATED: &[&str] = &[
     "/hil-queue",
     "/api/hil-queue",
-    "/rca",
     "/background-tasks",
     "/views/workflow-apps",
     "/ontology/graph",
@@ -78,7 +77,15 @@ const ELEVATED: &[&str] = &[
     "/browser-evidence",
     "/documents",
     "/ingestion/capabilities",
+    "/code-security/scans",
+    "/cost/summary",
+];
+
+/// Lite serves these, but the test has no source for them, so only the edition check is asserted.
+const LITE_WITHOUT_SOURCE: &[&str] = &[
+    "/rca",
     "/kpi/llm-cost",
+    "/api/v1/operator/security/subscription-shield/overview",
 ];
 
 const LITE_CORE: &[&str] = &[
@@ -116,6 +123,10 @@ async fn lite_refuses_elevated_dispatcher_routes_and_keeps_core_routes() {
             matches!(status, StatusCode::OK | StatusCode::SERVICE_UNAVAILABLE),
             "{path}: {status} {body}"
         );
+    }
+    for path in LITE_WITHOUT_SOURCE {
+        let (_, body) = call(addr, Method::GET, path, true).await;
+        assert!(!body.contains("stencil_panel_disabled"), "{path}: {body}");
     }
     let (status, body) = call(addr, Method::PUT, "/runtime/settings", true).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");

@@ -1,7 +1,7 @@
 ---
 title: Phase 4 - 스케일 (Azure); 멀티 클라우드 (TBD)
 translation_of: phase-4-scale.md
-translation_source_sha: 3c834fcd8058e02d4fb4a4513ec0d68bb1b8433b
+translation_source_sha: 83239f5e4a798965e9e82ae5d97b19c56fdf75f1
 translation_revised: 2026-11-30
 ---
 
@@ -55,8 +55,9 @@ CSP-중립 원칙을 **설계 불변식**(어댑터 표면, 정규화 스키마)
   세 작업은 모두 기본적으로 비활성화되며 이미지 가져오기, 상태 저장소 비밀 읽기, 선택적 모델
   추론 접근 권한만 있는 전용 측정 신원을 사용합니다. 실행기 신원이나 클라우드 변경 역할은
   받지 않습니다.
-  작업 은 library-only 코어 모듈 이 아니라 `fdai.delivery.measurement_runner_cli`을
-  호출합니다. 기준선 모드 는 배포된 enriched 고정된 시나리오 를 재생 하고 회귀
+  루트 Terraform 스택에는 이 세 작업의 실행기가 없으므로 활성화 변수는 `false`로 유지해야
+  합니다. 작업 설계는 library-only 코어 모듈이 아니라 `fdai.delivery.measurement_runner_cli`를
+  호출했지만 이 실행기는 제거되었습니다. 해당 설계에서 기준선 모드 는 배포된 enriched 고정된 시나리오 를 재생 하고 회귀
   demotion 을 shared `StateStore`에 저장 하며 모든 실행 을 감사 합니다. 런타임 이미지와
   CLI는 동일한 서비스 소유 `services_rs/core-control-plane/tests/scenarios/` 경로에서 이 자산을
   해석합니다. 카탈로그 또는 시나리오 자산이 없으면 빈 실행을 만들지 않고 시작을 차단합니다.

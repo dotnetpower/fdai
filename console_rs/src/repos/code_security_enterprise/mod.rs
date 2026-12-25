@@ -82,6 +82,7 @@ pub use part2_run_deterministic_scan::{import_sarif_report, run_deterministic_sc
 mod part3_run_container_image_scan;
 #[allow(unused_imports)]
 use part3_run_container_image_scan::resolve_real_issues_for_pack;
+pub(crate) use part3_run_container_image_scan::{merge_latest_scan_run_issues, SCAN_RUNS_SQL};
 pub use part3_run_container_image_scan::{
     cwe_coverage_catalog_json, enrich_and_build_enterprise_posture, generate_remediation_pack,
     query_sbom, record_adjudication, run_container_image_scan, security_framework_scorecard_json,

@@ -4,7 +4,7 @@ description: FDAI의 15개 에이전트 조직이 이벤트 기반 컨트롤 플
 sidebar:
   order: 2
 translation_of: architecture.md
-translation_source_sha: d524860e0306c6f14b94ed1b4b54cc4e6f2b89f4
+translation_source_sha: 8d6b5376f34904e3f690b35c856bda3991a40190
 translation_revised: 2026-12-22
 ---
 
@@ -163,8 +163,8 @@ Azure 인벤토리, 데이터 및 운영 서비스 순서로 읽습니다. 공�
 - **서비스 배치**: Consumption 워크로드 프로필 환경 안에서 Core Control Plane,
   Operator Service, Document Ingestion API, Document Processing Worker(ClamAV
   사이드카 포함), 격리된 실행기를 각각 독립적인 Container App으로 실행합니다. 예약
-  작업(인벤토리, 분석, 예측, 스케줄러, 카나리, 규칙 감시, SLO 소진, 관찰, DR 훈련 등)은
-  Container Apps Jobs로 실행합니다.
+  인벤토리 동기화는 Container Apps Job으로 실행합니다. 루트 Terraform 스택에는 현재 다른 예약
+  작업(분석, 예측, 스케줄러, 카나리, 규칙 감시, SLO 소진, 관찰, DR 훈련)의 실행기가 없습니다.
 - **API 접근**: Operator Service와 Document Ingestion API는 Static Web Apps 콘솔을
   위해 Entra JWT 검증과 CORS가 적용된 Container Apps 네이티브 외부 HTTPS 인그레스를
   노출합니다. Core Control Plane, Document Processing Worker, 격리된 실행기는 외부

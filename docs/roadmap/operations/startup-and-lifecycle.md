@@ -32,7 +32,7 @@ Timeline suggestions below are directional, not hard rules; **the gates are hard
 |------|-------|----------|-------|
 | Startup readiness orchestration | implemented | [`runtime/readiness.py`](../../../services_rs/core-control-plane/src/migrated/fdai/runtime/readiness.rs), [`runtime/bootstrap_incidents.py`](../../../services_rs/core-control-plane/src/migrated/fdai/runtime/bootstrap_incidents.rs), [`core/readiness/coordinator.py`](../../../crates/core/fdai-domain-core/src/migrated/readiness/coordinator.rs), and focused readiness tests | The coordinator derives one evidence lifetime and refresh lead from the full-pass and per-probe budgets. Runtime refresh is bounded, closes processing at exact expiry, and supplies Thor's live fail-closed authority ceiling. PostgreSQL state rehydration remains process-critical, while durable A2 notification replay remains isolated. |
 | T2 cross-check startup proof reuse | validated | [`delivery/startup_model_probe.py`](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/startup_model_probe.rs), [`t2_startup_proof_evidence.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/deployment/azure/t2_startup_proof_evidence.py), focused startup-proof tests, and protected run `34716676916` | The exact deployed process sampled its one candidate twice and reused that proof 17 times with zero additional T2 invocations. The schema-valid, self-digested receipt retains token and cost totals without prompts, deployment names, endpoints, tenant values, or customer data. The overall readiness decision remained `degraded` and the receipt grants no execution authority. |
-| Collector scheduling and governed discovery activation | implemented | [`rule_watcher_job.tf`](../../../infra/modules/compute/container-apps/rule_watcher_job.tf), [`rule_collector_job_cli.py`](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/rule_collector_job_cli.rs), [`core/readiness/discovery_activation.py`](../../../crates/core/fdai-domain-core/src/migrated/readiness/discovery_activation.rs), [`runtime/discovery_activation.py`](../../../services_rs/core-control-plane/src/migrated/fdai/runtime/discovery_activation.rs), and focused collector, activation, Norns, runtime, and infrastructure tests | The configurable Job uses the non-effect inventory identity and records only validated provenance receipts. Runtime composition closes Norns publication until policy and every current prerequisite pass. |
+| Collector scheduling and governed discovery activation | in-progress | [`rule_watcher_job.tf`](../../../infra/modules/compute/container-apps/rule_watcher_job.tf), [`rule_collector_job_cli.py`](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/rule_collector_job_cli.rs), [`core/readiness/discovery_activation.py`](../../../crates/core/fdai-domain-core/src/migrated/readiness/discovery_activation.rs), [`runtime/discovery_activation.py`](../../../services_rs/core-control-plane/src/migrated/fdai/runtime/discovery_activation.rs), and focused collector, activation, Norns, runtime, and infrastructure tests | The root Terraform stack has no runner for the collector Job, so `rule_watcher_cron_expression` accepts only an empty value. The Job design uses the non-effect inventory identity and records only validated provenance receipts. Runtime composition closes Norns publication until policy and every current prerequisite pass. |
 | Human approval bootstrap | implemented | `fdai_operator_service/families/iam/hil_callback*.py`; `scripts/operations/run-hil-bootstrap-canary.py`; focused Operator callback, PostgreSQL, Kafka, workflow, governance, and canary tests | Teams callbacks require an API-audience Entra token issued to the configured approval bot, a mapped actor, and the configured group-connected team/channel audience. Slack A1 can operate independently with its workspace and Entra map. Signed time anchors `decided_at`; exact retries preserve first audit timestamps; workflow approvals require bounded expiry; and Operator closes delivery only after broker acceptance. |
 | Bootstrap and lifecycle automation | in-progress | [`llm_resolver_cli.py`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/llm_resolver_cli.rs), `.github/workflows/deploy-dev.yml`, `.github/workflows/model-lifecycle-reconcile.yml`, and focused lifecycle tests | Protected model resolution, proposal-only reconciliation, collector scheduling, governed discovery activation, and the local Human approval bootstrap are implemented. Governed runtime receipts remain separate. |
 
@@ -228,14 +228,16 @@ headroom. These are deployment defaults, not changes to the provider-neutral run
 
 ### Continuous monitored-target readiness
 
-The analyzer Container Apps Job runs every minute by default in shadow mode. It uses explicit
-targets when configured and otherwise reads supported resources from durable inventory. For each
+The root Terraform stack currently has no runner for the analyzer Container Apps Job, so no
+scheduled analyzer runs and `analyzer_tick_cron_expression` accepts only an empty value. The
+readiness design has the tick read explicit targets when configured and otherwise supported
+resources from durable inventory. For each
 AKS target it publishes six sanitized `detection.readiness.observed` records through the normal raw
 event topic. Huginn, Heimdall, Muninn, Forseti, and Saga then own normalization, reduction, durable
 snapshot, authority ceiling, and audit respectively. The console reads the Muninn snapshot; it does
 not probe Azure or recalculate the decision.
 
-An explicit empty `analyzer_tick_cron_expression` disables the job. Missing telemetry or a missing
+Missing telemetry or a missing
 previous pipeline snapshot produces `partial`, never `ready`. Even a complete snapshot stays under
 the readiness workflow's initial `shadow` ceiling and cannot promote an action.
 
@@ -278,9 +280,10 @@ the catalog is populated from two sources - in order:
 
 Upstream currently ships `rule-catalog/catalog/`, generic profiles, source manifests, and
 `tools/seed_p1_manifest.yaml`. A fork can use them without customer-specific values or add its own
-overlay or seed. The root Terraform variable `rule_watcher_cron_expression` binds the deployment
-schedule without embedding source, tenant, endpoint, subscription, or customer values. The job
-runs the watcher with verification and records a durable success receipt only after parser/schema
+overlay or seed. The root Terraform variable `rule_watcher_cron_expression` currently accepts only
+an empty value because no runner is available, so the root stack schedules no collector. The
+collector contract has the job
+run the watcher with verification and record a durable success receipt only after parser/schema
 validation and exact provenance validation pass. The receipt includes the resolved revision,
 content hash, license, redistribution mode, verified rule count, and verification time. A fetched
 snapshot without that receipt is not a successful collection and remains due for retry.

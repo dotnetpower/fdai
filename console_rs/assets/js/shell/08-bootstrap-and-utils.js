@@ -99,7 +99,7 @@
   // live hydration are covered by the observer. A link that carries information of its own (KPI card,
   // table row) keeps its content and only stops being a link; a plain action is hidden.
   function wireEditionAvailability() {
-    const PANEL_ATTRS = ["data-sl-nav", "data-jump-panel", "data-hub-trigger", "data-panel-tab"];
+    const PANEL_ATTRS = ["data-sl-nav", "data-jump-panel", "data-hub-trigger", "data-panel-tab", "data-edition-needs"];
     const CONTROL_SELECTOR = PANEL_ATTRS.map((a) => `[${a}]`).join(",");
     const isInformative = (a) => Boolean(a.querySelector("strong, b, .kpi-value, [data-ov-kpi], .kpi-foot, td, h2, h3"));
     const gate = (el) => {

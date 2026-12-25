@@ -56,7 +56,7 @@ async function run(harness) {
     const panel = document.querySelector(sel);
     const body = document.getElementById("fdaiDrawerBody");
     const close = document.getElementById("fdaiDrawerClose");
-    const primary = panel.querySelector(".ov-dr-action.is-primary");
+    const primary = panel.querySelector(".ov-dr-action.is-primary") || document.getElementById("fdaiDrawerJump");
     const r = panel.getBoundingClientRect();
     const c = close.getBoundingClientRect();
     const cs = getComputedStyle(panel);
@@ -93,26 +93,26 @@ async function run(harness) {
         const panel = document.querySelector(sel);
         const visible = (el) => Boolean(el && el.getClientRects().length);
         const details = Array.from(panel.querySelectorAll("details")).filter(visible);
-        // Visual order of the four blocks: head, key facts, next action, collapsed evidence.
-        const marks = [["head", ".drawer-head"], ["summary", "#fdaiDrawerBody"], ["facts", ".ov-dr-stat-grid"], ["actions", ".ov-dr-actions"], ["evidence", "details.drawer-tech-details"]]
-          .map(([name, q]) => [name, panel.querySelector(q)])
-          .filter(([, el]) => visible(el))
-          .sort((x, y) => x[1].getBoundingClientRect().top - y[1].getBoundingClientRect().top);
-        const order = marks.map(([name]) => name);
-        const actions = panel.querySelector(".ov-dr-actions");
+        // Reading order of an incident: what it is, what is violated, who is affected, what to do, references.
+        const order = Array.from(panel.querySelectorAll(".ov-dr-section .ov-dr-sec-title, details.drawer-tech-details > summary > :first-child"))
+          .filter(visible)
+          .sort((x, y) => x.getBoundingClientRect().top - y.getBoundingClientRect().top)
+          .map((el) => el.textContent.trim());
         const jump = document.getElementById("fdaiDrawerJump");
-        const pre = details[0] ? details[0].querySelector("pre") : null;
+        const refs = details[0] ? details[0].querySelector(".drawer-tech-list") : null;
         return {
           order,
           title: (document.getElementById("fdaiDrawerTitle") || {}).textContent,
           detailsCount: details.length,
           detailsOpen: details.map((d) => d.open),
-          jsonVisible: visible(pre),
-          hasJson: Boolean(pre),
-          facts: Array.from(panel.querySelectorAll(".ov-dr-stat-grid .ov-dr-stat")).filter(visible).length,
-          actionLinks: actions ? Array.from(actions.querySelectorAll("a, button")).filter(visible).length : -1,
-          primary: actions ? Array.from(actions.querySelectorAll(".ov-dr-action.is-primary")).filter(visible).length : -1,
-          accent: Array.from(panel.querySelectorAll(".drawer-foot .fdai-btn-accent, .drawer-foot .cs-btn-primary")).filter(visible).length,
+          // A closed <details> keeps layout boxes for its hidden content, so ask for real visibility.
+          refsVisible: Boolean(refs && refs.checkVisibility()),
+          hasRefs: Boolean(refs),
+          steps: Array.from(panel.querySelectorAll(".ov-dr-steps li")).filter(visible).length,
+          summaryLines: Array.from(panel.querySelectorAll(".ov-dr-section:first-of-type p")).filter(visible).length,
+          bodyLinks: Array.from(panel.querySelectorAll("#fdaiDrawerBody a.cs-btn, #fdaiDrawerBody button.cs-btn, #fdaiDrawerBody .ov-dr-action")).filter(visible).length,
+          facts: Math.max(0, ...Array.from(panel.querySelectorAll("#fdaiDrawerBody dl, #fdaiDrawerBody .ov-dr-stat-grid")).filter(visible).map((el) => el.querySelectorAll("dt, .ov-dr-stat").length)),
+          accent: Array.from(panel.querySelectorAll(".drawer-foot .fdai-btn-accent, .drawer-foot .cs-btn-primary, .drawer-foot .cs-btn-accent")).filter(visible).length,
           footButtons: Array.from(panel.querySelectorAll(".drawer-foot button, .drawer-foot a")).filter(visible).map((el) => el.id),
           boundaryNotes: Array.from(panel.querySelectorAll(".ov-drawer-boundary-note")).filter(visible).length,
           jumpVisible: visible(jump),
@@ -125,13 +125,13 @@ async function run(harness) {
       measures.desktop = g;
       check("deep link opens the panel with no page error", errors.length === 0, errors.slice(0, 3));
       check("deep link keeps ?item", blocks.item === harness.INCIDENT_ID, blocks.item);
-      check("four blocks in order: head, key facts, next action, collapsed evidence", blocks.order.join(">") === "head>summary>facts>actions>evidence", blocks.order);
-      check("key facts are limited to 4-6", blocks.facts >= 4 && blocks.facts <= 6, blocks.facts);
-      check("one primary action and at most two secondary links", blocks.primary === 1 && blocks.actionLinks >= 1 && blocks.actionLinks <= 3, blocks);
-      check("footer keeps only ask-chat and close, without a second accent", blocks.accent === 0 && blocks.footButtons.join(",") === "fdaiDrawerAskChat,fdaiDrawerDismiss", blocks.footButtons);
+      check("incident reads in order: summary, violation, affected, next step, references", blocks.order.join(">") === "요약>위반 내용>영향 대상>지금 할 일>추적 정보", blocks.order);
+      check("an incident without a recorded rule still names a next step", blocks.steps >= 1, blocks.steps);
+      check("a sidebar stays short: at most four steps, two summary lines, six facts in one group and three links in the body",
+        blocks.steps <= 4 && blocks.summaryLines <= 2 && blocks.facts <= 6 && blocks.bodyLinks <= 3, blocks);
+      check("footer has one primary action, then ask-chat and close", blocks.accent === 1 && blocks.footButtons.join(",") === "fdaiDrawerJump,fdaiDrawerAskChat,fdaiDrawerDismiss", blocks.footButtons);
       check("read-only boundary note is shown once", blocks.boundaryNotes === 1, blocks.boundaryNotes);
-      check("one closed technical-evidence disclosure holds the JSON", blocks.detailsCount === 1 && blocks.detailsOpen[0] === false && blocks.hasJson && !blocks.jsonVisible, blocks);
-      check("footer jump is merged into the action block", !blocks.jumpVisible, blocks.jumpMerged);
+      check("one closed disclosure holds the references", blocks.detailsCount === 1 && blocks.detailsOpen[0] === false && blocks.hasRefs && !blocks.refsVisible, blocks);
       check("desktop is a modal overlay dialog", g.mode === "overlay" && g.ariaModal === "true" && g.role === "dialog", g);
       check("desktop has no horizontal overflow", g.docOverflowX <= 0 && g.bodyOverflowX <= 0, g);
       check("primary action is visible without scrolling", g.primaryBottom !== null && g.primaryBottom < g.viewport[1], g.primaryBottom);
@@ -148,14 +148,14 @@ async function run(harness) {
       }
       check("Tab and Shift+Tab stay inside the modal panel", inside.every(Boolean), inside);
 
-      // Open the disclosure with the keyboard-independent API and confirm the JSON shows.
-      const jsonAfter = await page.evaluate((sel) => {
+      // Open the disclosure with the keyboard-independent API and confirm the tracking number shows.
+      const refsAfter = await page.evaluate((sel) => {
         const d = document.querySelector(`${sel} details`);
         d.open = true;
-        const pre = d.querySelector("pre");
-        return Boolean(pre && pre.getClientRects().length && pre.textContent.trim().length > 2);
+        const refs = d.querySelector(".drawer-tech-list");
+        return Boolean(refs && refs.getClientRects().length && refs.textContent.includes("corr-local-incident-001"));
       }, PANEL);
-      check("opening the disclosure reveals the original snapshot", jsonAfter, jsonAfter);
+      check("opening the disclosure reveals the tracking number", refsAfter, refsAfter);
 
       // Escape closes one layer and clears ?item.
       await page.keyboard.press("Escape");
@@ -389,6 +389,7 @@ async function run(harness) {
           accents: links.filter((a) => a.classList.contains("cs-btn-accent")).length,
           linkHeights: links.map((a) => Math.round(a.getBoundingClientRect().height)),
           footIds: foot ? Array.from(foot.querySelectorAll("button, a")).filter(vis).map((el) => el.id) : [],
+          headCloseVisible: vis(document.getElementById("fdaiFloatDrawerClose")),
           footAccents: foot ? foot.querySelectorAll(".cs-btn-accent").length : -1,
           copyHidden: (document.getElementById("fdaiFloatDrawerCopyLink") || {}).hidden,
           overflowX: document.documentElement.scrollWidth - innerWidth,
@@ -398,7 +399,7 @@ async function run(harness) {
       const f = float || { order: [-1, -1, -1], hrefs: [], linkHeights: [], footIds: [] };
       check("float: body, next actions and foot render in order", f.order[0] >= 0 && f.order[0] < f.order[1] && f.order[1] < f.order[2], float);
       check("float: unsafe link dropped, deep link kept, one primary", f.hrefs.join("|") === "/operations/incidents?item=i-1|/governance/rules" && f.accents === 1, float);
-      check("float: footer keeps only ask-chat and close without a second accent", f.footIds.join(",") === "fdaiFloatDrawerAsk,fdaiFloatDrawerDismiss" && f.footAccents === 0, float);
+      check("float: phone footer keeps only ask-chat, close stays in the head, no second accent", f.footIds.join(",") === "fdaiFloatDrawerAsk" && f.headCloseVisible === true && f.footAccents === 0, float);
       check("float: action links are 44px touch targets without overflow", f.linkHeights.length === 2 && f.linkHeights.every((h) => h >= 44) && f.overflowX <= 0, float);
       check("float: no copy tool without a deep-linkable item", f.copyHidden === true, float);
       check("float: no page error", errors.length === 0, errors.slice(0, 3));

@@ -2,7 +2,9 @@
 
 #[allow(unused_imports)]
 use super::*;
-use crate::repos::overview::{CURRENT_INCIDENT_PREDICATE_SQL, INCIDENT_COUNTS_SQL};
+use crate::repos::overview::{
+    CURRENT_INCIDENT_PREDICATE_SQL, INCIDENT_COUNTS_SQL, INCIDENT_STATE_SQL,
+};
 
 /// Append/merge a learning entry into Safe Versioned Chat Memory (`chat:memory:versioned`).
 /// Always reads existing entries first and preserves prior revisions when updating an existing topic.
@@ -656,7 +658,7 @@ pub async fn fetch_chat_session_turns_from_db(db: &DbHandle, session_id: &str) -
 
     // 1. Incident projection session
     let inc_sql = format!(
-        "SELECT correlation_id, projected_state, projected_vertical, projected_severity, \
+        "SELECT correlation_id, {INCIDENT_STATE_SQL}, projected_vertical, projected_severity, \
          COALESCE(canonical_incident_number, correlation_id), COALESCE(search_document, '') \
          FROM operator_incident_projection \
          WHERE correlation_id = {q_id} OR canonical_incident_number = {q_id} \
@@ -991,14 +993,18 @@ pub async fn fetch_chat_context_for_node(db: &DbHandle, selected_node: Option<&s
                             COALESCE(entry->>'severity', '') \
                             FROM audit_log ORDER BY seq DESC LIMIT 5";
     let inc_sql = format!(
-        "SELECT correlation_id, projected_state, projected_vertical, projected_severity, \
+        "SELECT correlation_id, {INCIDENT_STATE_SQL}, projected_vertical, projected_severity, \
          COALESCE(canonical_incident_number, correlation_id), COALESCE(search_document, '') \
          FROM operator_incident_projection WHERE {CURRENT_INCIDENT_PREDICATE_SQL} \
          ORDER BY last_seq DESC LIMIT 10"
     );
-    let meta_sql = "SELECT (SELECT count(*) FROM conversation_outbound_delivery), \
+    let meta_sql = concat!(
+        "SELECT (SELECT count(*) FROM conversation_outbound_delivery), \
                     (SELECT count(*) FROM llm_invocation), \
-                    (SELECT count(*) FROM state_kv WHERE key LIKE 'hil_park:%')";
+                    (SELECT count(*) FROM state_kv kv WHERE ",
+        crate::repos::overview::hil_park_pending_predicate_sql!(),
+        ")"
+    );
     let subs_sql = "SELECT COALESCE(NULLIF(properties->>'subscription_id',''), NULLIF(properties->'properties'->>'subscriptionId',''), CASE WHEN id LIKE 'scope-%' THEN split_part(id, '/', 1) WHEN id LIKE '/subscriptions/%' THEN split_part(id, '/', 3) ELSE '' END) AS sub_key, \
                     count(*), \
                     COALESCE(NULLIF(MAX(CASE WHEN LOWER(COALESCE(properties->>'type','')) = 'subscription' THEN COALESCE(properties->>'name','') END), ''), '') \
@@ -1331,7 +1337,9 @@ pub async fn fetch_chat_context_for_node(db: &DbHandle, selected_node: Option<&s
                 .filter_map(|row| {
                     let raw = cell_str(row, 0);
                     let trimmed = raw.trim();
-                    if trimmed.is_empty() {
+                    if trimmed.is_empty()
+                        || crate::repos::overview::is_unattributed_subscription_key(trimmed)
+                    {
                         return None;
                     }
                     let cnt = cell_i64(row, 1).unwrap_or(0);

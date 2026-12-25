@@ -307,7 +307,7 @@ pub async fn fetch_forecast_learning(db: &DbHandle) -> Value {
             }),
             json!({
                 "key": "abstained",
-                "label": "근거 부족 정직 보류",
+                "label": "근거 부족으로 판단 보류",
                 "count": abstained_cnt,
                 "pct": format_pct(abstained_cnt, baseline_total).unwrap_or(0.0),
                 "tone": "neutral",
@@ -367,11 +367,16 @@ pub async fn fetch_forecast_learning(db: &DbHandle) -> Value {
     };
 
     let completeness_text = match avg_comp_pct {
-        Some(pct) => format!("{pct:.1}% (전환 {transition_count}건 · 배치 {batch_count}건)"),
+        Some(pct) => format!("{pct:.1}% (전환 {}건 · 배치 {}건)", format_int_commas(transition_count), format_int_commas(batch_count)),
         None => String::from("미측정 (전환 기록 없음)"),
     };
     let coverage_text = if cov_total > 0 {
-        format!("{cov_total}건 (완전 {cov_complete} · 스냅샷 구간 {cov_snapshot_only})")
+        format!(
+            "{}건 (완전 {} · 스냅샷 구간 {})",
+            format_int_commas(cov_total),
+            format_int_commas(cov_complete),
+            format_int_commas(cov_snapshot_only)
+        )
     } else {
         String::from("미측정 (커버리지 없음)")
     };
@@ -408,7 +413,7 @@ pub async fn fetch_forecast_learning(db: &DbHandle) -> Value {
             "initial_only_text": initial_only_text,
             "retention_text": "미측정 (만료 추적기 미연결)",
             "benchmark_text": benchmark_text,
-            "unmeasured_policy": "표본 0건 시간대는 0% 대체 없이 미수집 점선 표기"
+            "unmeasured_policy": "표본이 없는 시간대는 점선으로 표시"
         },
         "calibration_bins": calibration_bins,
         "heatmap_rows": heatmap_rows,
@@ -546,8 +551,8 @@ pub async fn fetch_conversation_assurance(db: &DbHandle) -> Value {
             "recorded_at": ts.clone(),
             "question": format!("대화 품질 평가 기록에 저장된 턴 ({state_ko})입니다."),
             "answer": format!("평가 상태는 '{state_ko}'이며 판정 결과는 '{verdict_raw}'입니다."),
-            "rubric_labels": ["평가 기록", "미측정 정직 보류", "안전 경계", "평가 기준표"],
-            "rubric": ["확인됨", "준수", "하드 제로 통과", rubric.clone()],
+            "rubric_labels": ["평가 상태", "평가 판정", "평가 기준표", "안전 경계"],
+            "rubric": [state_ko.to_string(), verdict_raw.clone(), rubric.clone(), String::from("읽기 전용")],
             "tech_details": [
                 ["평가 ID", aid],
                 ["턴 ID", tid],
@@ -593,11 +598,11 @@ pub async fn fetch_conversation_assurance(db: &DbHandle) -> Value {
             ),
             "held" => (
                 "review",
-                "정직 보류",
+                "판단 보류",
                 "tone-sre",
                 "Mimir",
                 "/agent-icons/mimir.svg",
-                "정직 보류",
+                "판단 보류",
             ),
             _ => (
                 "fail",
@@ -615,10 +620,10 @@ pub async fn fetch_conversation_assurance(db: &DbHandle) -> Value {
         } else {
             "평가 미수집"
         };
-        let boundary_rubric = if assessment_count > 0 {
-            "읽기 전용 격리 (평가 기록 확인)"
+        let assessment_rubric = if assessment_count > 0 {
+            format!("{assessment_count}건 저장됨")
         } else {
-            "평가 기록 미수집 (0 대체 금지)"
+            String::from("아직 없음")
         };
         let req_kind_ko = if req_kind == "semantic_turn" {
             "시맨틱 질의 분석"
@@ -632,21 +637,21 @@ pub async fn fetch_conversation_assurance(db: &DbHandle) -> Value {
             "agent_icon": agent_ico,
             "score_text": format!("{latency_ms} ms"),
             "hallucination_text": hallucination_label,
-            "boundary_text": if status == "held" { "보류 준수" } else { "통과" },
+            "boundary_text": if status == "held" { "판단 보류" } else { "읽기 전용" },
             "verdict": verdict,
             "verdict_badge": badge,
             "verdict_tone": tone,
-            "meta": format!("모델 {model} · 호출 {calls}회 · 토큰 {total_tok} (캐시 {cache_pct:.1}%)"),
+            "meta": format!("모델 {model}"),
             "recorded_at": ts.clone(),
             "question": format!("{req_kind_ko} #{num} 처리 결과 ({status_ko})입니다.", num = idx + 1),
             "answer": format!(
-                "실측 시맨틱 응답 기록: 상태 '{status_ko}', 모델 {model}, 응답 지연 {latency_ms}ms, 총 {total_tok}토큰(캐시 {cached_tok}토큰). 현재 대화 품질 평가 기록에는 {assessment_count}건이 저장되어 있습니다."
+                "{model} 모델이 {latency_ms}ms 만에 응답했고 {total_tok}토큰(캐시 {cached_tok}토큰)을 썼습니다."
             ),
-            "rubric_labels": ["모델 호출", "상태 판정", "안전 경계", "캐시 적중률"],
+            "rubric_labels": ["모델 호출", "응답 상태", "평가 기록", "캐시 적중률"],
             "rubric": [
                 format!("{calls}회"),
                 status_ko.to_string(),
-                boundary_rubric.to_string(),
+                assessment_rubric,
                 format!("{cache_pct:.1}%")
             ],
             "tech_details": [
@@ -674,45 +679,30 @@ pub async fn fetch_conversation_assurance(db: &DbHandle) -> Value {
             let corr = cell_str(r, 8);
             let ts = cell_str(r, 9);
             let is_t2 = tier == "T2";
-            let (verdict, badge, tone, agent_name, agent_ico) = if is_t2 {
-                (
-                    "review",
-                    "T2 검토 추적",
-                    "tone-sre",
-                    "Mimir",
-                    "/agent-icons/mimir.svg",
-                )
+            // A bare invocation has no quality verdict, so it must not read as passed or failed.
+            let (verdict, badge, tone) = ("review", "평가 전", "tone-neutral");
+            let (agent_name, agent_ico, tier_ko) = if is_t2 {
+                ("Mimir", "/agent-icons/mimir.svg", "모델 추론 (T2)")
             } else {
-                (
-                    "pass",
-                    "통과 (T1)",
-                    "tone-live",
-                    "Bragi",
-                    "/agent-icons/bragi.svg",
-                )
+                ("Bragi", "/agent-icons/bragi.svg", "유사도 비교 (T1)")
             };
             let hallucination_label = if assessment_count > 0 {
                 "평가표 기록"
             } else {
                 "평가 미수집"
             };
-            let boundary_rubric = if assessment_count > 0 {
-                "읽기 전용 격리 (평가 기록 확인)"
-            } else {
-                "평가 기록 미수집 (0 대체 금지)"
-            };
             let cap_ko = humanize_capability_ko(&cap);
             let scope_ko = humanize_scope_ko(&scope);
             let mode_ko = match mode.as_str() {
-                "enforce" => "강제 적용",
-                "shadow" => "관찰 모드",
+                "enforce" => "실제 적용",
+                "shadow" => "관찰 전용",
                 "advisory" => "권고 모드",
                 _ => mode.as_str(),
             };
             let total_call_tok = p_tok + c_tok;
             cases.push(json!({
                 "case_id": format!("llm_{inv_id}"),
-                "display_label": format!("{cap_ko} #{inv_id} · {scope_ko} ({total_call_tok} 토큰)"),
+                "display_label": format!("{cap_ko} #{inv_id} · {scope_ko}"),
                 "agent": agent_name,
                 "agent_icon": agent_ico,
                 "score_text": format!("{total_call_tok} 토큰"),
@@ -721,19 +711,16 @@ pub async fn fetch_conversation_assurance(db: &DbHandle) -> Value {
                 "verdict": verdict,
                 "verdict_badge": badge,
                 "verdict_tone": tone,
-                "meta": format!("모델 {model} · 입력 {p_tok} / 출력 {c_tok} 토큰"),
+                "meta": format!("모델 {model}"),
                 "recorded_at": ts.clone(),
                 "question": format!("{scope_ko}에서 실행된 '{cap_ko}' 모델 호출 기록입니다."),
-                "answer": format!(
-                    "실측 기록 기준 {tier} 단계({model})가 '{mode_ko}' 모드로 호출되어 입력 {p_tok}토큰, 출력 {c_tok}토큰을 사용했습니다. 현재 정식 대화 평가 기록은 {}입니다.",
-                    if assessment_count > 0 { format!("{assessment_count}건") } else { String::from("미수집 상태") }
-                ),
-                "rubric_labels": ["호출 단계", "실행 모드", "안전 경계", "평가 기록"],
+                "answer": "이 호출의 답변 품질은 아직 평가되지 않았습니다.",
+                "rubric_labels": ["호출 단계", "실행 방식", "토큰 사용", "평가 기록"],
                 "rubric": [
-                    format!("{tier} · {cap_ko}"),
-                    format!("{mode_ko} · {scope_ko}"),
-                    boundary_rubric.to_string(),
-                    if assessment_count > 0 { format!("{assessment_count}건 확인") } else { String::from("미수집 (0 대체 금지)") }
+                    tier_ko.to_string(),
+                    mode_ko.to_string(),
+                    format!("입력 {p_tok} / 출력 {c_tok}"),
+                    String::from("아직 없음")
                 ],
                 "tech_details": [
                     ["호출 식별자", format!("llm_{inv_id}")],
@@ -968,7 +955,7 @@ pub async fn fetch_context_comparisons(db: &DbHandle) -> Value {
         };
         let (status, badge, cls) = match st.as_str() {
             "answered" | "direct_response" => ("pass", "안전 기준 통과", "tone-live"),
-            "held" => ("unmeasured", "정직 보류", "tone-neutral"),
+            "held" => ("unmeasured", "판단 보류", "tone-neutral"),
             _ => ("pass", "권고 응답", "tone-sre"),
         };
         comparisons.push(json!({
@@ -994,7 +981,7 @@ pub async fn fetch_context_comparisons(db: &DbHandle) -> Value {
             "cand_lat": format!("{lat:.0} ms"),
             "cand_miss": format!("캐시 적중 {cached:.0} 토큰 ({cache_ratio:.1}%)"),
             "overlap": format!("캐시 적중률 {cache_ratio:.1}%"),
-            "omissions": if st == "held" { "근거 부족으로 정직 보류" } else { "없음 (0건)" },
+            "omissions": if st == "held" { "근거 부족으로 판단 보류" } else { "없음 (0건)" },
             "saved_src": format!("실측 대화 평가 기록 {cnt}건 평균")
         }));
     }
@@ -1059,7 +1046,7 @@ pub async fn fetch_context_comparisons(db: &DbHandle) -> Value {
             "title": "자동 점검 단계 비교 · 임베딩 평가(A) vs 규칙 우선(B)",
             "policy_pair": "control-loop:t1 → control-loop:t0",
             "acc_delta": format!("임베딩 {t1_cnt}건 ({t1_pct:.1}%) → 규칙 {t0_cnt}건 ({t0_pct:.1}%)"),
-            "tok_delta": format!("{t1_avg_tok:.1} → 0.0 토큰"),
+            "tok_delta": format!("{t1_avg_tok:.0} → 0 토큰"),
             "lat_delta": "규칙 즉시 평가",
             "miss_delta": format!("리소스 관계 {ont_links_fmt}건 보존"),
             "base_name": "control-loop:t1 (shadow)",
@@ -1092,7 +1079,7 @@ pub async fn fetch_context_comparisons(db: &DbHandle) -> Value {
                 "acc_delta": format!("보정 기록 {corr_fmt}건 · 관계 {ont_links_fmt}건"),
                 "tok_delta": "규칙 처리 (0 토큰)",
                 "lat_delta": "로컬 실측 직결",
-                "miss_delta": format!("정직 보류 {abstain_7d}건 분리"),
+                "miss_delta": format!("판단 보류 {abstain_7d}건 분리"),
                 "base_name": "raw-inventory-snapshot",
                 "base_display_name": "원시 인벤토리 스냅샷",
                 "base_acc": "미수집",
@@ -1114,12 +1101,12 @@ pub async fn fetch_context_comparisons(db: &DbHandle) -> Value {
         if abstain_7d > 0 || compliant_7d > 0 {
             comparisons.push(json!({
                 "id": "pg-abstain-honesty",
-                "display_label": "근거 부족 구간 정직 보류 점검",
-                "display_pair": "추정 강제 → 정직 보류 게이트",
+                "display_label": "근거 부족 구간의 판단 보류 점검",
+                "display_pair": "근거 없는 추정 → 판단 보류",
                 "status": "unmeasured",
-                "badge": "정직 보류",
+                "badge": "판단 보류",
                 "cls": "tone-neutral",
-                "title": "근거 부족 구간 정직 보류 점검 · 추정 차단",
+                "title": "근거 부족 구간의 판단 보류 점검",
                 "policy_pair": "force-guess → honest-abstain",
                 "acc_delta": format!("보류 {abstain_7d}건 · 준수 {compliant_7d}건"),
                 "tok_delta": "불필요 모델 호출 차단",
@@ -1132,15 +1119,15 @@ pub async fn fetch_context_comparisons(db: &DbHandle) -> Value {
                 "base_lat": "-",
                 "base_miss": "-",
                 "cand_name": "fdai-honest-abstention",
-                "cand_display_name": "FDAI 정직 보류 게이트",
-                "cand_acc": format!("보류 {abstain_7d}건 정직 분리"),
+                "cand_display_name": "FDAI 판단 보류",
+                "cand_acc": format!("보류 {abstain_7d}건 분리"),
                 "cand_tok": "0 토큰 (근거 부재 시 차단)",
                 "cand_pct": "0%",
                 "cand_lat": "규칙 게이트",
                 "cand_miss": "미측정 보류 준수",
-                "overlap": format!("운영 이력 제어루프 보류 {abstain_7d}건"),
-                "omissions": "근거가 부족한 구간은 추정하지 않고 정직 보류",
-                "saved_src": "운영 이력 제어루프 정직 보류·준수 실측 집계"
+                "overlap": format!("자동 점검 판단 보류 {abstain_7d}건"),
+                "omissions": "근거가 부족한 구간은 추정하지 않음",
+                "saved_src": "운영 이력의 판단 보류·준수 집계"
             }));
         }
     }

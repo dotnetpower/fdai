@@ -9,6 +9,7 @@ const dir = path.join(__dirname, "../templates/governance/scripts");
 const names = [
   "GOV_FW_PAGE_LIMIT", "govFrameworkTotal", "govFrameworkOffsets", "govMergeFrameworkPages", "govFrameworkTierMatches",
   "govRuleViolations", "govBusiestFramework", "govControlLinkNote", "govCvssText", "govFrameworkCountText",
+  "govDocParts", "govDocSummaryKo", "govPromoSummaryKo", "govWfStepSummary",
 ];
 const facts = vm.runInNewContext(
   `${fs.readFileSync(path.join(dir, "02c-governance-list-facts.js"), "utf8")}\n;({ ${names.join(", ")} })`
@@ -66,6 +67,37 @@ test("an automatic result is not called a manual review, and a missing score is 
   assert.equal(facts.govCvssText(0), "CVSS 미측정");
   assert.equal(facts.govCvssText(null), "CVSS 미측정");
   assert.equal(facts.govCvssText(7.25), "CVSS 7.3");
+});
+
+test("a document excerpt is split into the rule, the action and the signals", () => {
+  const parts = plain(facts.govDocParts("A cache MUST span\ntwo zones.\nremediate.enable-zone-redundancy\nMove it to a zone.\nresource.configuration.observed\nproperty.cache.zones"));
+  assert.equal(parts.rule, "A cache MUST span two zones.");
+  assert.equal(parts.action, "remediate.enable-zone-redundancy");
+  assert.equal(parts.actionText, "Move it to a zone.");
+  assert.deepEqual(parts.signals, ["resource.configuration.observed", "property.cache.zones"]);
+  assert.equal(facts.govDocSummaryKo({ resource: "캐시" }).length, 1, "no action is claimed when the document names none");
+});
+
+test("a promotion summary says what is missing and never calls an unmeasured item started", () => {
+  assert.match(facts.govPromoSummaryKo({ ready: true }), /모두 채웠습니다/);
+  assert.match(facts.govPromoSummaryKo({ days: null, samples: null }), /아직 수집되지 않았습니다/);
+  const waiting = facts.govPromoSummaryKo({ days: 0, samples: 0, needDays: 7, needSamples: 20 });
+  assert.match(waiting, /아직 관찰을 시작하지 않아/);
+  assert.match(waiting, /관찰 7일, 검토 표본 20건 이상/);
+  assert.doesNotMatch(facts.govPromoSummaryKo({ days: 9, samples: 3, needDays: 7, needSamples: 20 }), /관찰 7일/);
+});
+
+test("an approval step names the approvals and the time it waits", () => {
+  const step = { kind: "approval", quorum: 2, timeoutSeconds: 3600, role: "owner" };
+  assert.match(facts.govWfStepSummary(step, false), /2명이 60분 안에/);
+  assert.match(facts.govWfStepSummary(step, true), /^2 approvals from the owner role are needed within 60 minutes/);
+  assert.match(facts.govWfStepSummary({ kind: "action", action: "X" }, true), /no resource is changed now/);
+});
+
+test("lineage tabs keep the sidebar open and the item text on the first tab", () => {
+  const explore = fs.readFileSync(path.join(dir, "06-load-live-ontology-explore.js"), "utf8");
+  assert.match(explore, /applyingGovernanceUrlState = true;\s+try \{\s+window\.FdaiUrlState\.set\(\{ lin_tab/);
+  assert.match(explore, /nodeSelected && liveLineageActiveTab === "transform"/);
 });
 
 test("the list facts are part of the page and are used where the lists are built", () => {

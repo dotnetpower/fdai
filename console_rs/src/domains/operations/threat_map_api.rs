@@ -74,7 +74,7 @@ fn normalize_shield_alert(item: &Value, idx: usize) -> Value {
         _ => "T0",
     };
     let (agent, action_ko, action_en) = match tier {
-        "T2" => ("Forseti", "T2 승인 대기", "T2 Approval Pending"),
+        "T2" => ("Forseti", "T2 담당자 검토", "T2 Operator Review"),
         "T1" => ("Vidar", "T1 격리 검토", "T1 Review Draft"),
         _ => ("Heimdall", "T0 규칙 평가 (Shadow)", "T0 Rule Eval (Shadow)"),
     };
@@ -206,7 +206,7 @@ pub(super) async fn api_operations_threat_map(
                         "live_trajectories": shield_events.iter().filter(|e| e["telemetry_kind"] == "live_trajectory").count(),
                         "exposure_surface": shield_events.iter().filter(|e| e["telemetry_kind"] == "exposure_surface").count(),
                         "high_risk_count": shield_events.iter().filter(|e| matches!(e["severity"].as_str(), Some("critical" | "high"))).count(),
-                        "hil_pending_count": shield_events.iter().filter(|e| e["tier"] == "T2").count(),
+                        "hil_pending_count": Value::Null,
                         "observed_hub_count": 0,
                         "tier_counts": { "T0": 0, "T1": 0, "T2": 0 },
                         "tier_source": "subscription_shield",
@@ -322,7 +322,7 @@ fn build_ingested_event(
         "exposure_surface"
     };
     let (tier, agent, action_ko, action_en) = match severity {
-        "critical" => ("T2", "Forseti", "T2 승인 대기", "T2 Approval Pending"),
+        "critical" => ("T2", "Forseti", "T2 담당자 검토", "T2 Operator Review"),
         "high" => ("T1", "Vidar", "T1 격리 검토", "T1 Review Draft"),
         _ => (
             "T0",

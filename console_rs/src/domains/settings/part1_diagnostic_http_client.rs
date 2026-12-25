@@ -418,6 +418,18 @@ pub fn router() -> Router<AppState> {
             post(api_settings_a1_teams_bot_provision_apply_post),
         )
         .route(
+            "/api/v1/settings/integrations/graph-mail",
+            get(api_settings_graph_mail_get).patch(api_settings_graph_mail_patch),
+        )
+        .route(
+            "/api/v1/settings/integrations/graph-mail/check",
+            post(api_settings_graph_mail_check),
+        )
+        .route(
+            "/api/v1/settings/integrations/graph-mail/test-mail",
+            post(api_settings_graph_mail_test),
+        )
+        .route(
             "/api/v1/settings/integrations/webhooks",
             post(api_settings_integrations_webhook_register),
         )

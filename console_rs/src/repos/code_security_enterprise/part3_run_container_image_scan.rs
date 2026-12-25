@@ -773,84 +773,25 @@ pub async fn query_sbom(db: &DbHandle, query: Option<&str>, repo_filter: Option<
     })
 }
 
-/// Fetches the complete Enterprise ASPM posture envelope, enriching existing `code_issues`
-/// with live Code-to-Cloud reachability, 5-axis priority, latest adjudications (with TTL expiry),
-/// Fix Groups, scan run history, SBOM summary, remediation packs, and policy state.
-pub async fn enrich_and_build_enterprise_posture(
-    db: &DbHandle,
-    repo_root: &Path,
+/// Newest scan runs. The issue list is read only for the runs that
+/// [`merge_latest_scan_run_issues`] uses: the newest one per repository and source.
+pub(crate) const SCAN_RUNS_SQL: &str = "SELECT run_id, repo_id, commit_sha, git_ref, \
+     trigger_kind, status, prepared_digest, coverage_complete, coverage_receipt::text, \
+     diff_summary::text, issues_count, sbom_count, secrets_count, \
+     CASE WHEN row_number() OVER ( \
+         PARTITION BY lower(repo_id), \
+         COALESCE('sarif:' || lower(NULLIF(coverage_receipt #>> '{sarif_import,tool_name}', '')), 'local_scan') \
+         ORDER BY started_at DESC) = 1 THEN issues_json::text ELSE '[]' END, \
+     duration_ms, actor_oid, \
+     to_char(started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+     FROM code_security_scan_run ORDER BY started_at DESC LIMIT 25";
+
+/// Adds the issues of the newest scan runs to `code_issues` and returns the run history.
+pub(crate) fn merge_latest_scan_run_issues(
     code_issues: &mut Vec<Value>,
-) -> Value {
-    let runs_sql = "SELECT run_id, repo_id, commit_sha, git_ref, trigger_kind, status, \
-                           prepared_digest, coverage_complete, coverage_receipt::text, \
-                           diff_summary::text, issues_count, sbom_count, secrets_count, \
-                           issues_json::text, duration_ms, actor_oid, \
-                           to_char(started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                    FROM code_security_scan_run ORDER BY started_at DESC LIMIT 25";
-    let adj_sql = "SELECT DISTINCT ON (issue_id) adjudication_id, issue_id, repo_id, decision, \
-                          rationale, actor_oid, approver_oid, assignee, \
-                          COALESCE(EXTRACT(EPOCH FROM expires_at)::bigint, 0), \
-                          COALESCE(to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), ''), \
-                          requires_rescan_verification, audit_digest, \
-                          to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                   FROM code_security_adjudication \
-                   ORDER BY issue_id, created_at DESC LIMIT 500";
-    let pack_sql = "SELECT pack_id, group_id, repo_id, provider_id, mode, issue_ids::text, \
-                           pack_digest, safeguards_json::text, actor_oid, approver_oid, \
-                           COALESCE(rescan_verified_run_id, ''), \
-                           to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                    FROM code_security_remediation_pack ORDER BY created_at DESC LIMIT 30";
-
-    let (workloads, repos, (policy_struct, policy_json), sbom_bundle, runs_res, adj_res, pack_res) = tokio::join!(
-        fetch_live_ontology_workloads(db),
-        list_repositories(db),
-        fetch_policy(db),
-        query_sbom(db, None, None),
-        db.query_single_readonly(runs_sql),
-        db.query_single_readonly(adj_sql),
-        db.query_single_readonly(pack_sql),
-    );
-
-    let policy_sla_due_days = |prio: &str| -> i64 {
-        match prio {
-            "P0" => policy_json
-                .get("sla_p0_days")
-                .and_then(Value::as_i64)
-                .unwrap_or(3),
-            "P1" => policy_json
-                .get("sla_p1_days")
-                .and_then(Value::as_i64)
-                .unwrap_or(14),
-            "P2" => policy_json
-                .get("sla_p2_days")
-                .and_then(Value::as_i64)
-                .unwrap_or(30),
-            _ => policy_json
-                .get("sla_p3_days")
-                .and_then(Value::as_i64)
-                .unwrap_or(90),
-        }
-    };
-
-    let forbidden_license_repos: BTreeSet<String> = sbom_bundle
-        .get("components")
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter(|c| {
-                    c.get("license_forbidden")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false)
-                })
-                .filter_map(|c| {
-                    c.get("repo_id")
-                        .and_then(Value::as_str)
-                        .map(ToOwned::to_owned)
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-
+    run_rows: &[Vec<Option<String>>],
+    workloads: &[OntologyWorkloadRef],
+) -> Vec<Value> {
     // Merge issues from the LATEST scan run per (repo_id, source_channel) so fixed issues from
     // superseded local scans are never resurrected while external SARIF imports (e.g. CodeQL)
     // remain visible alongside local multi-scanner scans and corroborate overlapping locations.
@@ -904,8 +845,8 @@ pub async fn enrich_and_build_enterprise_posture(
     }
     let mut seen_channels: BTreeSet<(String, String)> = BTreeSet::new();
     let mut scan_runs: Vec<Value> = Vec::new();
-    if let Ok(runs) = runs_res {
-        for r in &runs.rows {
+    {
+        for r in run_rows {
             let run_id = cell_str(r, 0);
             let repo_id = cell_str(r, 1);
             let commit_sha = cell_str(r, 2);
@@ -1013,7 +954,7 @@ pub async fn enrich_and_build_enterprise_posture(
                                     ex_map.insert("producers".to_string(), json!(merged_prods));
                                     if promoted_corroborated {
                                         let reach = evaluate_code_to_cloud_reachability(
-                                            &repo_id, None, &workloads,
+                                            &repo_id, None, workloads,
                                         );
                                         recompute_corroborated_priority(ex_map, &reach);
                                     }
@@ -1058,6 +999,86 @@ pub async fn enrich_and_build_enterprise_posture(
             }));
         }
     }
+    scan_runs
+}
+
+/// Fetches the complete Enterprise ASPM posture envelope, enriching existing `code_issues`
+/// with live Code-to-Cloud reachability, 5-axis priority, latest adjudications (with TTL expiry),
+/// Fix Groups, scan run history, SBOM summary, remediation packs, and policy state.
+pub async fn enrich_and_build_enterprise_posture(
+    db: &DbHandle,
+    repo_root: &Path,
+    code_issues: &mut Vec<Value>,
+) -> Value {
+    let adj_sql = "SELECT DISTINCT ON (issue_id) adjudication_id, issue_id, repo_id, decision, \
+                          rationale, actor_oid, approver_oid, assignee, \
+                          COALESCE(EXTRACT(EPOCH FROM expires_at)::bigint, 0), \
+                          COALESCE(to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), ''), \
+                          requires_rescan_verification, audit_digest, \
+                          to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+                   FROM code_security_adjudication \
+                   ORDER BY issue_id, created_at DESC LIMIT 500";
+    let pack_sql = "SELECT pack_id, group_id, repo_id, provider_id, mode, issue_ids::text, \
+                           pack_digest, safeguards_json::text, actor_oid, approver_oid, \
+                           COALESCE(rescan_verified_run_id, ''), \
+                           to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+                    FROM code_security_remediation_pack ORDER BY created_at DESC LIMIT 30";
+
+    let (workloads, repos, (policy_struct, policy_json), sbom_bundle, runs_res, adj_res, pack_res) = tokio::join!(
+        fetch_live_ontology_workloads(db),
+        list_repositories(db),
+        fetch_policy(db),
+        query_sbom(db, None, None),
+        db.query_single_readonly(SCAN_RUNS_SQL),
+        db.query_single_readonly(adj_sql),
+        db.query_single_readonly(pack_sql),
+    );
+
+    let policy_sla_due_days = |prio: &str| -> i64 {
+        match prio {
+            "P0" => policy_json
+                .get("sla_p0_days")
+                .and_then(Value::as_i64)
+                .unwrap_or(3),
+            "P1" => policy_json
+                .get("sla_p1_days")
+                .and_then(Value::as_i64)
+                .unwrap_or(14),
+            "P2" => policy_json
+                .get("sla_p2_days")
+                .and_then(Value::as_i64)
+                .unwrap_or(30),
+            _ => policy_json
+                .get("sla_p3_days")
+                .and_then(Value::as_i64)
+                .unwrap_or(90),
+        }
+    };
+
+    let forbidden_license_repos: BTreeSet<String> = sbom_bundle
+        .get("components")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter(|c| {
+                    c.get("license_forbidden")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false)
+                })
+                .filter_map(|c| {
+                    c.get("repo_id")
+                        .and_then(Value::as_str)
+                        .map(ToOwned::to_owned)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let scan_runs = merge_latest_scan_run_issues(
+        code_issues,
+        runs_res.as_ref().map_or(&[][..], |r| &r.rows),
+        &workloads,
+    );
 
     // Index latest adjudications & evaluate automatic TTL expiration.
     let now_s = now_epoch_s();

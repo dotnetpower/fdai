@@ -1,0 +1,242 @@
+//! SRP submodule `part5d_graph_mail`: the Microsoft 365 mail connection (Microsoft Graph).
+//!
+//! - Saving or removing the connection needs an Owner: it decides which mailbox, in which tenant,
+//!   FDAI reports leave through.
+//! - The check signs in but sends nothing. Only the explicit test mail sends, and only through the
+//!   settings in effect, so an unsaved form can never send.
+//! - No secret is accepted, stored, or returned.
+
+use super::*;
+
+use crate::repos::evidence::graph_mail::{
+    check_connection, current_setting, hydrate_graph_mail_config, last_test_document,
+    matching_last_test, send_test_mail, stored_document, GraphMailConfig, GraphMailSetting,
+    GRAPH_MAIL_CONFIG_KV_KEY, GRAPH_MAIL_LAST_TEST_KV_KEY,
+};
+use crate::repos::evidence::report_schedules::{format_utc_rfc3339, now_epoch_s};
+
+const PANEL: &str = "settings-integrations";
+const MAX_FIELD_LEN: usize = 320;
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct GraphMailRequest {
+    #[serde(default)]
+    pub(super) sender: Option<String>,
+    #[serde(default)]
+    pub(super) tenant_id: Option<String>,
+    #[serde(default)]
+    pub(super) client_id: Option<String>,
+    /// Removes the saved connection. The deployment's environment settings, if any, apply again.
+    #[serde(default)]
+    pub(super) remove: bool,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct GraphMailTestRequest {
+    #[serde(default)]
+    pub(super) recipient: Option<String>,
+}
+
+fn parse_request(req: &GraphMailRequest) -> Result<GraphMailConfig, &'static str> {
+    let fields = [&req.sender, &req.tenant_id, &req.client_id];
+    if fields
+        .into_iter()
+        .flatten()
+        .any(|v| v.len() > MAX_FIELD_LEN)
+    {
+        return Err("value_too_long");
+    }
+    GraphMailConfig::parse(
+        req.sender.as_deref().unwrap_or_default(),
+        req.tenant_id.as_deref(),
+        req.client_id.as_deref(),
+    )
+}
+
+fn error_response(status: StatusCode, code: &str) -> Response {
+    settings_json_response(
+        status,
+        json!({ "domain": "settings", "panel": PANEL, "error": code, "persisted": false }),
+    )
+}
+
+async fn connection_payload(state: &AppState) -> Value {
+    let settings_readable = hydrate_graph_mail_config(&state.db).await.is_ok();
+    let setting = current_setting();
+    let (config, source, error) = match &setting {
+        GraphMailSetting::NotConfigured => (None, None, None),
+        GraphMailSetting::Ready(config, source) => (Some(config), Some(*source), None),
+        GraphMailSetting::Invalid(code, source) => (None, Some(*source), Some(*code)),
+    };
+    let record = if state.db.is_configured() {
+        repos::settings::fetch_kv_exact(&state.db, GRAPH_MAIL_LAST_TEST_KV_KEY)
+            .await
+            .ok()
+            .flatten()
+            .map(|(value, _)| value)
+    } else {
+        None
+    };
+    json!({
+        "domain": "settings",
+        "panel": PANEL,
+        "connection": config,
+        "mode": config.map(GraphMailConfig::mode),
+        "source": source,
+        "settings_error": error,
+        "settings_readable": settings_readable,
+        "last_test": config.and_then(|c| matching_last_test(record, c)),
+        "db_writes_allowed": state.db.settings_mutations_allowed(),
+        "secrets_exposed": false,
+    })
+}
+
+pub(super) async fn api_settings_graph_mail_get(State(state): State<AppState>) -> Response {
+    settings_json_response(StatusCode::OK, connection_payload(&state).await)
+}
+
+pub(super) async fn api_settings_graph_mail_patch(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<GraphMailRequest>,
+) -> Response {
+    let actor = match verify_settings_mutation_auth(&headers, state.db.is_configured(), true).await
+    {
+        Ok(actor) => actor,
+        Err((status, code)) => return settings_auth_error_response(PANEL, status, code),
+    };
+    let config = if req.remove {
+        None
+    } else {
+        match parse_request(&req) {
+            Ok(config) => Some(config),
+            Err(code) => return error_response(StatusCode::BAD_REQUEST, code),
+        }
+    };
+    if !state.db.settings_mutations_allowed() {
+        return error_response(StatusCode::CONFLICT, "settings_read_only");
+    }
+    let idem = extract_idempotency_key(&headers, "settings-graph-mail");
+    if let Err(err) = state
+        .db
+        .execute_audited_kv_mutation(
+            GRAPH_MAIL_CONFIG_KV_KEY,
+            &stored_document(config.as_ref()).to_string(),
+            &actor,
+            if req.remove {
+                "settings.integrations.graph_mail.remove"
+            } else {
+                "settings.integrations.graph_mail.save"
+            },
+            &idem,
+        )
+        .await
+    {
+        return settings_persistence_failure(PANEL, &err);
+    }
+    let mut payload = connection_payload(&state).await;
+    payload["persisted"] = json!(true);
+    settings_json_response(StatusCode::OK, payload)
+}
+
+/// Checks the values in the form, or the settings in effect when the form sends none.
+pub(super) async fn api_settings_graph_mail_check(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<GraphMailRequest>,
+) -> Response {
+    if let Err((status, code)) =
+        verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await
+    {
+        return settings_auth_error_response(PANEL, status, code);
+    }
+    let Ok(_permit) = diagnostic_semaphore().try_acquire() else {
+        return error_response(StatusCode::TOO_MANY_REQUESTS, "check_busy");
+    };
+    let from_form = [&req.sender, &req.tenant_id, &req.client_id]
+        .into_iter()
+        .flatten()
+        .any(|v| !v.trim().is_empty());
+    let config = if from_form {
+        parse_request(&req)
+    } else {
+        let _ = hydrate_graph_mail_config(&state.db).await;
+        match current_setting() {
+            GraphMailSetting::Ready(config, _) => Ok(config),
+            GraphMailSetting::Invalid(code, _) => Err(code),
+            GraphMailSetting::NotConfigured => Err("not_configured"),
+        }
+    };
+    let mut check = check_connection(config.as_ref().map_err(|code| *code)).await;
+    check["checked_at_utc"] = json!(format_utc_rfc3339(now_epoch_s()));
+    settings_json_response(StatusCode::OK, check)
+}
+
+/// Sends one real mail through the settings in effect. Without a recipient it goes to the sender's
+/// own mailbox.
+pub(super) async fn api_settings_graph_mail_test(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<GraphMailTestRequest>,
+) -> Response {
+    let actor = match verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await
+    {
+        Ok(actor) => actor,
+        Err((status, code)) => return settings_auth_error_response(PANEL, status, code),
+    };
+    if hydrate_graph_mail_config(&state.db).await.is_err() {
+        return error_response(StatusCode::SERVICE_UNAVAILABLE, "settings_unreadable");
+    }
+    let config = match current_setting() {
+        GraphMailSetting::Ready(config, _) => config,
+        GraphMailSetting::Invalid(code, _) => return error_response(StatusCode::CONFLICT, code),
+        GraphMailSetting::NotConfigured => {
+            return error_response(StatusCode::CONFLICT, "not_configured")
+        }
+    };
+    let Ok(_permit) = diagnostic_semaphore().try_acquire() else {
+        return error_response(StatusCode::TOO_MANY_REQUESTS, "check_busy");
+    };
+    let recipient = req
+        .recipient
+        .as_deref()
+        .map(str::trim)
+        .filter(|r| !r.is_empty())
+        .unwrap_or(&config.sender);
+    let outcome = send_test_mail(&config, recipient).await;
+    if outcome
+        .as_ref()
+        .is_err_and(|code| code == "invalid_recipient")
+    {
+        return error_response(StatusCode::BAD_REQUEST, "invalid_recipient");
+    }
+    let record = last_test_document(
+        &config,
+        recipient,
+        &format_utc_rfc3339(now_epoch_s()),
+        &outcome,
+    );
+    let recorded = state.db.settings_mutations_allowed()
+        && state
+            .db
+            .execute_audited_kv_mutation(
+                GRAPH_MAIL_LAST_TEST_KV_KEY,
+                &record.to_string(),
+                &actor,
+                "settings.integrations.graph_mail.test",
+                &extract_idempotency_key(&headers, "settings-graph-mail-test"),
+            )
+            .await
+            .is_ok();
+    settings_json_response(
+        StatusCode::OK,
+        json!({
+            "domain": "settings",
+            "panel": PANEL,
+            "last_test": matching_last_test(Some(record), &config),
+            "recorded": recorded,
+        }),
+    )
+}

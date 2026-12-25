@@ -69,17 +69,17 @@
         slItemRegistry.set(itemId, {
           itemId,
           title: koName,
-          subtitle: `시스템 상태 진단 · ${portTxt}`,
+          subtitle: "시스템 상태 진단 · 서비스",
           badgeText: "미연결",
           badgeTone: "neutral",
           body: slHumanize.serviceDesc(svcKey),
           facts: [
-            ["포트 · 헬스 경로", `${portTxt} /healthz`],
-            ["연결 상태", `미응답 (${reason})`],
+            ["확인하지 못한 이유", reason],
             ["최근 확인", obsNow],
-            ["재기동 · 조치 가이드", "make rust-fullstack-up 또는 개별 서비스 기동 후 [지금 다시 진단]을 실행하세요."]
+            ["조치 가이드", "서비스를 시작한 뒤 [지금 다시 진단]을 누르세요."]
           ],
-          techFacts: [],
+          stateText: "진단 응답을 아직 받지 못했습니다.",
+          techFacts: [["서비스 이름", svcKey], ["상태 확인 주소", `${portTxt} /healthz`]],
           footerLinks: [
             { href: "/settings/environment", label: "실행 환경 · 수집기 →" },
             { href: buildCrossPanelUrl("live", null), label: "실시간 관제 →" }
@@ -278,36 +278,33 @@
           const portLabel = svc.port != null ? `:${svc.port}` : "포트 미지정";
           const healthPath = String(svc.healthz_path || "/healthz");
           const connSummary = measured
-            ? `${svc.status === "healthy" ? "정상" : "저하"} (HTTP ${svc.http_status ?? 200} · ${svc.latency_ms} ms)`
-            : (outsideInstall ? "주소 미설정 (확인하지 않음)" : `미응답 (로컬 ${portLabel} 포트 비활성)`);
-          const runtimeDetail = measured
-            ? ((svc.rss_mb != null || svc.uptime)
-                ? `${svc.rss_mb != null ? `RSS ${svc.rss_mb} MB` : "RSS 미수집"} · ${svc.uptime ? `가동 ${String(svc.uptime)}` : "가동시간 미수집"}`
-                : "경량 /healthz 응답 확인")
-            : (outsideInstall ? "이 설치에 서비스 주소가 없습니다" : "로컬 서비스 미기동 (기동 후 자동 측정)");
+            ? (svc.status === "healthy" ? "정상으로 응답하고 있습니다." : "응답이 늦거나 비정상입니다.")
+            : (outsideInstall ? "이 설치에 서비스 주소가 없어 상태를 확인하지 않습니다." : "서비스가 응답하지 않습니다.");
           const actionGuide = measured
             ? (svc.status === "healthy"
-                ? `정상 응답 중 (최근 확인 ${ts})`
-                : "지연 또는 비정상 응답 감지 · 서비스 로그와 저장소·이벤트 버스 연결을 점검하세요.")
+                ? ""
+                : "서비스 로그와 저장소, 이벤트 버스 연결을 점검하세요.")
             : outsideInstall
-              ? "이 설치에서 쓰는 서비스라면 주소를 설정한 뒤 다시 진단하세요."
+              ? "이 서비스를 쓰려면 주소를 설정한 뒤 다시 진단하세요."
               : (svcKey === "fdai-core-control-plane"
-              ? "저장소(:5432)·이벤트 버스 기동 확인 후 make rust-fullstack-up으로 제어 플레인을 시작하세요."
-              : "make rust-fullstack-up 또는 해당 서비스 기동 후 [지금 다시 진단]을 실행하세요.");
+              ? "저장소와 이벤트 버스가 실행 중인지 확인한 뒤 서비스를 시작하세요."
+              : "서비스를 시작한 뒤 [지금 다시 진단]을 누르세요.");
           slItemRegistry.set(itemId, {
             itemId,
             title: koName,
-            subtitle: `시스템 상태 진단 · ${portLabel}`,
+            subtitle: "시스템 상태 진단 · 서비스",
             badgeText: measured ? (svc.status === "healthy" ? "정상 응답" : "응답 주의") : (outsideInstall ? "주소 미설정" : "미연결"),
             badgeTone: measured ? (svc.status === "healthy" ? "live" : "sre") : "neutral",
             body: slHumanize.serviceDesc(svcKey),
             facts: [
-              ["포트 · 헬스 경로", `${portLabel} ${healthPath}`],
-              ["응답 · 지연", connSummary],
-              ["리소스 · 가동 (응답한 복제본)", runtimeDetail],
-              ["재기동 · 조치 가이드", actionGuide]
+              ["응답 시간", measured && svc.latency_ms != null ? `${svc.latency_ms}ms` : ""],
+              ["메모리 사용량", measured && svc.rss_mb != null ? `${svc.rss_mb} MB` : ""],
+              ["가동 시간", measured && svc.uptime ? String(svc.uptime) : ""],
+              ["최근 확인", ts],
+              ["조치 가이드", actionGuide]
             ],
-            techFacts: [],
+            stateText: connSummary,
+            techFacts: [["서비스 이름", svcKey], ["상태 확인 주소", `${portLabel} ${healthPath}`], ["HTTP 응답", svc.http_status]],
             footerLinks: [
               { href: "/settings/environment", label: "실행 환경 · 수집기 →" },
               { href: buildCrossPanelUrl("live", null), label: "실시간 관제 →" }
@@ -348,7 +345,7 @@
             const strong = document.createElement("strong");
             strong.textContent = String(c.name || cid);
             const isEn = document.documentElement.lang === "en";
-            const detailText = String((isEn ? (c.detail || c.detail_ko) : (c.detail_ko || c.detail))
+            const detailText = window.fdaiSettingsFacts.sizeText((isEn ? (c.detail || c.detail_ko) : (c.detail_ko || c.detail))
               || (measured ? "실측 연결 확인됨" : "기동 프로브 기록 대기 중"));
             const sub = document.createElement("div");
             sub.className = "wb-item-sub";
@@ -364,31 +361,35 @@
             card.appendChild(pair);
             card.appendChild(badge);
             frag.appendChild(card);
-            const infraFacts = [
-              ["연결 상태", !measured ? "미연결 (기동 점검 대기)" : (c.status === "healthy" ? "정상 연결됨" : "응답 주의 (저하)")]
-            ];
+            const infraAbout = {
+              postgres: "운영 데이터와 이력을 저장하는 데이터베이스입니다.",
+              "event-bus": "서비스끼리 운영 이벤트를 주고받는 통로입니다.",
+              "ontology-cache": "기록 보존 정책과 연결 도구(MCP) 목록을 담은 표입니다.",
+              "identity-keyvault": "로그인 설정이 채워져 있는지, 운영 이력 표를 읽을 수 있는지 확인합니다."
+            };
+            const infraState = !measured
+              ? "아직 점검 결과가 없습니다."
+              : (c.status === "healthy" ? "정상으로 동작하고 있습니다." : "점검에 실패했거나 응답이 늦습니다.");
+            const infraFacts = cid === "postgres" && measured ? [] : [["점검 결과", detailText]];
+            const infraTech = [["구성 요소 ID", cid]];
             if (c.tech && typeof c.tech === "object") {
-              if (c.tech.endpoint) infraFacts.push(["대상 엔드포인트", String(c.tech.endpoint)]);
+              if (c.tech.endpoint) infraTech.push(["연결 주소", String(c.tech.endpoint)]);
+              if (c.tech.db_latency_ms != null) infraFacts.push(["응답 시간", `${c.tech.db_latency_ms}ms`]);
               if (c.tech.database_size || c.tech.connections) {
-                const latPart = c.tech.db_latency_ms != null ? ` · 응답 ${c.tech.db_latency_ms}ms` : "";
-                infraFacts.push([
-                  "DB 용량 · 연결 수",
-                  `${c.tech.database_size || "확인됨"} · 연결 ${c.tech.connections || "활성"}${latPart}`
-                ]);
+                infraFacts.push(["저장 용량", window.fdaiSettingsFacts.sizeText(c.tech.database_size)]);
+                infraFacts.push(["사용 중인 연결 / 최대", String(c.tech.connections || "").replace("/", " / ")]);
               }
-              if (c.tech.audit_log_count != null || c.tech.llm_invocation_count != null || c.tech.retention_policy_count != null) {
-                const parts = [];
-                if (c.tech.audit_log_count != null) parts.push(`감사 ${Number(c.tech.audit_log_count).toLocaleString()}건`);
-                if (c.tech.llm_invocation_count != null) parts.push(`AI 호출 ${Number(c.tech.llm_invocation_count).toLocaleString()}건`);
-                if (c.tech.retention_policy_count != null) parts.push(`보존 정책 ${c.tech.retention_policy_count}건`);
-                if (parts.length) infraFacts.push(["원장 적재 현황", parts.join(" · ")]);
+              if (cid === "postgres") {
+                [["운영 이력", c.tech.audit_log_count], ["AI 호출 기록", c.tech.llm_invocation_count], ["보존 정책", c.tech.retention_policy_count]]
+                  .forEach(([k, n]) => { if (n != null) infraFacts.push([k, `${Number(n).toLocaleString()}건`]); });
               }
             }
             const infraGuide = measured && c.status === "healthy"
-              ? `정상 동작 중 (최근 확인 ${ts})`
+              ? ""
               : (measured
-                ? "점검 실패 또는 지연 항목의 서비스 로그와 연결 설정을 확인하세요."
-                : (cid === "postgres" ? ".fdai/local-runtime.env 및 localhost:5432 기동 상태를 확인하세요." : "인프라 기동 후 [지금 다시 진단]으로 재확인하세요."));
+                ? "서비스 로그와 연결 설정을 확인하세요."
+                : (cid === "postgres" ? "데이터베이스가 실행 중인지, 연결 설정이 맞는지 확인하세요." : "서비스를 시작한 뒤 [지금 다시 진단]을 누르세요."));
+            infraFacts.push(["최근 확인", ts]);
             infraFacts.push(["확인 포인트", infraGuide]);
             slItemRegistry.set(itemId, {
               itemId,
@@ -396,9 +397,10 @@
               subtitle: "시스템 상태 진단 · 핵심 인프라",
               badgeText: label,
               badgeTone: tone,
-              body: detailText,
+              stateText: infraState,
+              body: infraAbout[cid] || "",
               facts: infraFacts,
-              techFacts: [],
+              techFacts: infraTech,
               footerLinks: [
                 { href: "/settings/environment", label: "실행 환경 · 수집기 →" },
                 { href: buildCrossPanelUrl("live", null), label: "실시간 관제 →" }
@@ -1297,7 +1299,7 @@
       const venueEl = document.getElementById("slEnvVenue");
       if (venueEl) venueEl.textContent = slHumanize.env(d.venue);
       const storeEl = document.getElementById("slEnvStore");
-      if (storeEl) storeEl.textContent = d.db_size ? `${d.state_store || "PostgreSQL :5432"} · ${d.db_size}` : String(d.state_store || "미측정");
+      if (storeEl) storeEl.textContent = d.db_size ? `${d.state_store || "PostgreSQL :5432"} · ${window.fdaiSettingsFacts.sizeText(d.db_size)}` : String(d.state_store || "미측정");
       const collectors = Array.isArray(d.collectors) ? d.collectors : [];
       const liveCnt = collectors.filter((c) => c.status === "live").length;
       const unmCnt = collectors.length - liveCnt;
@@ -1388,18 +1390,14 @@
             box.appendChild(note);
             frag.appendChild(box);
 
-            const envLatDesc = typeof c.latency_ms === "number"
-              ? `${c.latency_ms.toFixed(1)} ms`
-              : "미측정 (응답 대기)";
-            const envObsDesc = c.observed_at
-              ? slHumanize.ts(c.observed_at)
-              : "기록 대기 중";
-            const dbSummary = d.db_size
-              ? `${d.db_size}${d.db_active_connections != null ? ` · 활성 연결 ${d.db_active_connections}개` : ""}`
-              : String(d.state_store || "미측정");
+            const guideByReason = {
+              case_history_unconfigured: "장애·운영 사례를 저장할 저장소를 설정하세요.",
+              billing_export_container_unconfigured: "Azure 비용 내보내기 파일이 저장되는 컨테이너를 연결하세요.",
+              cost_management_reader_missing: "구독의 비용 읽기 권한이 있는지 확인하세요."
+            };
             const collectorGuide = isLive
-              ? "정상 수집 중 · 추가 조치 불필요"
-              : (rawId.startsWith("audit.")
+              ? ""
+              : guideByReason[c.failure_class] || (rawId.startsWith("audit.")
                 ? "PostgreSQL 연결을 확인하고, 운영 이력 화면에서 끊어진 기록을 확인하세요."
                 : (rawId.startsWith("identity.")
                   ? "로그인 인증 환경변수(테넌트, 앱 ID)를 확인한 뒤 재점검하세요."
@@ -1407,7 +1405,7 @@
                     ? (c.backend === "pg-outbox"
                       ? "PostgreSQL 연결과 쓰기 권한을 확인하세요."
                       : "Redpanda 이벤트 버스 기동 및 브로커 연결을 확인하세요.")
-                    : "수집기 자격 증명 · 환경변수 및 기동 상태를 확인한 뒤 [상태 다시 확인]을 실행하세요.")));
+                    : "수집기의 로그인 정보와 환경변수를 확인한 뒤 [상태 다시 확인]을 누르세요.")));
             slItemRegistry.set(itemId, {
               itemId,
               title: koName,
@@ -1416,12 +1414,13 @@
               badgeTone: isLive ? "live" : "neutral",
               body: slHumanize.probeDesc(rawId, c),
               facts: [
-                ["점검 결과 · 응답", isLive ? `${statusKo} · ${envLatDesc}` : `${statusKo} · 사유: ${failKo}`],
-                ["최근 관측 시각", envObsDesc],
-                ["저장소 · 연결", dbSummary],
+                ["응답 시간", isLive && typeof c.latency_ms === "number" ? `${c.latency_ms.toFixed(1)}ms` : ""],
+                ["수집하지 못한 이유", isLive ? "" : failKo],
+                ["마지막 확인", c.observed_at ? slHumanize.ts(c.observed_at) : (isLive && d.checked_at ? slHumanize.ts(d.checked_at) : "")],
                 ["조치 가이드", collectorGuide]
               ],
-              techFacts: [],
+              stateText: isLive ? "점검을 정상으로 통과했습니다." : "아직 수집하지 못하고 있습니다.",
+              techFacts: [["점검 ID", rawId], ["실패 코드", c.failure_class]],
               footerLinks: [
                 { href: buildCrossPanelUrl("settings-diagnostics", "infra:postgres"), label: "시스템 상태 진단 →" },
                 { href: "/settings/scope", label: "관제 범위 설정 →" }

@@ -3,7 +3,11 @@
 # Table 3 (#1, #2, #3, #4, #7, #8, #9, #10 incl. 401/429 dynamic metric alert), and the extended ex-12..ex-15.
 
 locals {
+  # Same allowlist as the engine: CI/CD, approved key readers, and the FDAI observer identity.
+  key_callers              = distinct([for c in concat(var.cicd_caller_allowlist, var.allowed_key_callers, var.allowed_observer_principals) : lower(c)])
   cicd_dynamic_list        = length(var.cicd_caller_allowlist) == 0 ? "dynamic([])" : "dynamic(${jsonencode([for c in var.cicd_caller_allowlist : lower(c)])})"
+  approved_slot_list       = length(var.approved_slot_names) == 0 ? "dynamic([])" : "dynamic(${jsonencode([for s in var.approved_slot_names : lower(s)])})"
+  key_caller_list          = length(local.key_callers) == 0 ? "dynamic([])" : "dynamic(${jsonencode(local.key_callers)})"
   kv_allow_oid_list        = length(var.allowed_kv_caller_oids) == 0 ? "dynamic([])" : "dynamic(${jsonencode([for c in var.allowed_kv_caller_oids : lower(c)])})"
   known_stopped_apps_list  = length(var.known_stopped_app_resource_ids) == 0 ? "dynamic([])" : "dynamic(${jsonencode([for r in var.known_stopped_app_resource_ids : lower(r)])})"
   egress_allow_list        = "dynamic(${jsonencode([for d in var.allowed_egress_domains : lower(d)])})"
@@ -34,6 +38,9 @@ locals {
   # PQ-02 shared drift predicate; routing is split by caller (non-CI/CD -> critical, CI/CD -> medium).
   pq02_base_query = <<-KQL
     let ciCallers = ${local.cicd_dynamic_list};
+    let approvedSlots = ${local.approved_slot_list};
+    let publicCidr = @"^([0-9]+\.){3}[0-9]+/[0-8]$";
+    let privateCidr = @"^(10\.|127\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.)";
     AzureActivity
     | where TimeGenerated > ago(15m)
     | where ActivityStatusValue in~ ("Success", "Succeeded")
@@ -46,18 +53,27 @@ locals {
     | extend NsgSrcList = tolower(tostring(ReqBody.properties.sourceAddressPrefixes))
     | extend FwStart = tostring(ReqBody.properties.startIpAddress), FwEnd = tostring(ReqBody.properties.endIpAddress)
     | extend FwSpan = iif(isnotempty(parse_ipv4(FwStart)) and isnotempty(parse_ipv4(FwEnd)), tolong(parse_ipv4(FwEnd)) - tolong(parse_ipv4(FwStart)), tolong(-1))
-    | extend NsgWidePublicCidr = (NsgSrc matches regex @"^([0-9]+\.){3}[0-9]+/[0-8]$" and not(NsgSrc matches regex @"^(10\.|127\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.)"))
+    | extend NsgWidePublicCidr = (NsgSrc matches regex publicCidr and not(NsgSrc matches regex privateCidr))
+    | extend NsgRules = iff(OperationNameValue =~ "Microsoft.Network/networkSecurityGroups/write" and array_length(ReqBody.properties.securityRules) > 0, ReqBody.properties.securityRules, dynamic([{}]))
+    | mv-apply Rule = NsgRules on (
+        extend RuleSrc = tolower(tostring(Rule.properties.sourceAddressPrefix)), RuleSrcList = tolower(tostring(Rule.properties.sourceAddressPrefixes))
+        | summarize NsgOpenRules = countif(
+            tostring(Rule.properties.direction) =~ "Inbound" and tostring(Rule.properties.access) =~ "Allow"
+            and (RuleSrc in ("*", "any", "internet", "0.0.0.0/0", "::/0") or (RuleSrc matches regex publicCidr and not(RuleSrc matches regex privateCidr))
+              or RuleSrcList contains "\"*\"" or RuleSrcList has_any ("any", "internet", "0.0.0.0/0", "::/0", "0.0.0.0/1", "128.0.0.0/1")))
+      )
     | extend PaasPublicAccess = tolower(tostring(ReqBody.properties.publicNetworkAccess))
     | extend PaasAclDefault = tolower(tostring(ReqBody.properties.networkAcls.defaultAction))
     | extend StorageSharedKey = tobool(ReqBody.properties.allowSharedKeyAccess)
     | where (
-        (OperationNameValue =~ "Microsoft.Web/sites/slots/write" and (ResLower contains "/slots/restore-" or CallerLower !in (ciCallers)))
+        (OperationNameValue =~ "Microsoft.Web/sites/slots/write" and (ResLower contains "/slots/restore-" or (CallerLower !in (ciCallers) and tolower(tostring(split(_ResourceId, "/")[-1])) !in (approvedSlots))))
         or (OperationNameValue in~ ("Microsoft.Network/virtualNetworks/subnets/write", "Microsoft.Network/virtualNetworks/write") and Props contains "Microsoft.Web/serverFarms")
         or (OperationNameValue in~ ("Microsoft.Web/sites/basicPublishingCredentialsPolicies/write", "Microsoft.Web/sites/slots/basicPublishingCredentialsPolicies/write") and (BasicAuthAllow == true or (isnull(BasicAuthAllow) and not(Props contains "allow" and Props contains "false"))))
-        or (OperationNameValue in~ ("Microsoft.Network/networkSecurityGroups/securityRules/write", "Microsoft.Network/networkSecurityGroups/write") and NsgDir != "outbound" and (NsgAccess == "" or NsgAccess == "allow") and (NsgSrc in ("*", "any", "internet", "0.0.0.0/0", "::/0") or NsgWidePublicCidr or NsgSrcList has_any ("*", "any", "internet", "0.0.0.0/0", "::/0", "0.0.0.0/1", "128.0.0.0/1") or (isempty(NsgSrc) and isempty(NsgSrcList) and Props has_any ("Internet", "0.0.0.0/0", "::/0"))))
+        or (OperationNameValue in~ ("Microsoft.Network/networkSecurityGroups/securityRules/write", "Microsoft.Network/networkSecurityGroups/write") and NsgDir != "outbound" and (NsgAccess == "" or NsgAccess == "allow") and (NsgSrc in ("*", "any", "internet", "0.0.0.0/0", "::/0") or NsgWidePublicCidr or NsgSrcList has_any ("*", "any", "internet", "0.0.0.0/0", "::/0", "0.0.0.0/1", "128.0.0.0/1") or NsgSrcList contains "\"*\"" or (isnull(ReqBody.properties) and Props has_any ("Internet", "0.0.0.0/0", "::/0"))))
+        or NsgOpenRules > 0
         or (OperationNameValue in~ ("Microsoft.Sql/servers/firewallRules/write", "Microsoft.DBforPostgreSQL/flexibleServers/firewallRules/write", "Microsoft.DBforMySQL/flexibleServers/firewallRules/write") and (FwStart == "0.0.0.0" or FwEnd startswith "255.255.255." or FwSpan >= 16777215 or (isempty(FwStart) and (Props contains "0.0.0.0" or Props contains "255.255.255."))))
         or (OperationNameValue =~ "Microsoft.Network/publicIPAddresses/write" and (ActivitySubstatusValue =~ "Created" or CallerLower !in (ciCallers)))
-        or (OperationNameValue in~ ("Microsoft.Storage/storageAccounts/write", "Microsoft.KeyVault/vaults/write", "Microsoft.CognitiveServices/accounts/write", "Microsoft.DocumentDB/databaseAccounts/write", "Microsoft.Sql/servers/write", "Microsoft.DBforPostgreSQL/flexibleServers/write", "Microsoft.DBforMySQL/flexibleServers/write") and (PaasPublicAccess == "enabled" or PaasAclDefault == "allow" or StorageSharedKey == true))
+        or (OperationNameValue in~ ("Microsoft.Storage/storageAccounts/write", "Microsoft.KeyVault/vaults/write", "Microsoft.CognitiveServices/accounts/write", "Microsoft.DocumentDB/databaseAccounts/write", "Microsoft.Sql/servers/write", "Microsoft.DBforPostgreSQL/flexibleServers/write", "Microsoft.DBforMySQL/flexibleServers/write", "Microsoft.ContainerRegistry/registries/write", "Microsoft.ServiceBus/namespaces/write", "Microsoft.EventHub/namespaces/write") and (PaasPublicAccess == "enabled" or PaasAclDefault == "allow" or StorageSharedKey == true))
       )
     | extend EffectivePriority = iff(CallerLower !in (ciCallers), "High", "Medium")
   KQL
@@ -243,9 +259,7 @@ locals {
           | where ActivityStatusValue in~ ("Success", "Succeeded")
           | where OperationNameValue in~ (
               "Microsoft.Web/sites/extensions/write",
-              "Microsoft.Web/sites/sourcecontrols/write",
-              "Microsoft.Web/sites/config/web/write",
-              "Microsoft.Web/sites/slots/config/web/write"
+              "Microsoft.Web/sites/sourcecontrols/write"
             )
           | extend CallerLower = tolower(Caller)
           | where CallerLower !in (ciCallers)
@@ -283,7 +297,7 @@ locals {
 
     "al-recon-failed-high-risk" = {
       display_name         = "FDAI AL-Recon: Repeated Failed/Denied High-Risk ARM Reconnaissance"
-      description          = "Detects >=3 Failed or Denied calls within 10m to high-risk key/credential/RunCommand/elevateAccess/diagnostic operations."
+      description          = "Detects >=3 Failed or Denied calls within 10m to high-risk key/credential/app-settings/RunCommand/elevateAccess/diagnostic operations."
       severity             = 2
       evaluation_frequency = "PT5M"
       window_duration      = "PT10M"
@@ -297,6 +311,7 @@ locals {
             "listpublishingcredentials",
             "host/listkeys",
             "host/default/listkeys",
+            "config/list",
             "runCommand",
             "elevateAccess",
             "diagnosticSettings",
@@ -325,7 +340,7 @@ locals {
           | where TimeGenerated > ago(30m)
           | where isnotempty(UserPrincipalName)
           | summarize
-              DistinctCountries = dcountif(tostring(LocationDetails.countryOrRegion), isnotempty(tostring(LocationDetails.countryOrRegion))),
+              DistinctCountries = dcountif(tostring(parse_json(tostring(LocationDetails)).countryOrRegion), isnotempty(tostring(parse_json(tostring(LocationDetails)).countryOrRegion))),
               DistinctIPs = dcountif(IPAddress, isnotempty(IPAddress)),
               FailCount = countif(ResultType !in (benignCodes)),
               SuccessCount = countif(ResultType == "0"),
@@ -342,7 +357,7 @@ locals {
           | where TimeGenerated > ago(30m)
           | where isnotempty(UserPrincipalName)
           | summarize
-              DistinctCountries = dcountif(tostring(LocationDetails.countryOrRegion), isnotempty(tostring(LocationDetails.countryOrRegion))),
+              DistinctCountries = dcountif(tostring(parse_json(tostring(LocationDetails)).countryOrRegion), isnotempty(tostring(parse_json(tostring(LocationDetails)).countryOrRegion))),
               DistinctIPs = dcountif(IPAddress, isnotempty(IPAddress)),
               FailCount = countif(ResultType !in (benignCodes)),
               SuccessCount = countif(ResultType == "0"),
@@ -365,7 +380,7 @@ locals {
 
     "ex-02-no-mfa-single-factor-signin" = {
       display_name         = "FDAI EX-02: Single-Factor Sign-In Without MFA, Break-Glass Login, or CA Tamper"
-      description          = "Alerts on successful interactive single-factor sign-ins, emergency Break-Glass logins, and Conditional Access policy modifications/deletions."
+      description          = "Alerts on successful interactive single-factor sign-ins, any emergency Break-Glass sign-in attempt, and Conditional Access policy modifications/deletions."
       severity             = 1
       evaluation_frequency = "PT5M"
       window_duration      = "PT15M"
@@ -376,11 +391,11 @@ locals {
         (
           SigninLogs
           | where TimeGenerated > ago(15m)
-          | where ResultType == "0" and isnotempty(UserPrincipalName)
+          | where isnotempty(UserPrincipalName)
           | extend UpnLower = tolower(UserPrincipalName)
           | where UpnLower in (breakGlass)
-              or (AuthenticationRequirement =~ "singleFactorAuthentication" and AppDisplayName !in~ ("Windows Sign In", "Microsoft Authentication Broker", "Device Registration Service"))
-          | extend AlertKind = iff(UpnLower in (breakGlass), "BreakGlassLogin", "SingleFactorWithoutMFA")
+              or (ResultType == "0" and AuthenticationRequirement =~ "singleFactorAuthentication" and AppDisplayName !in~ ("Windows Sign In", "Microsoft Authentication Broker", "Device Registration Service"))
+          | extend AlertKind = case(UpnLower !in (breakGlass), "SingleFactorWithoutMFA", ResultType == "0", "BreakGlassLogin", "BreakGlassFailedAttempt")
           | project TimeGenerated, Actor = UserPrincipalName, IPAddress, Target = AppDisplayName, AlertKind
         ),
         (
@@ -402,7 +417,7 @@ locals {
       query_time_range_override = "P2D"
       action_group_id           = var.critical_action_group_id
       query                     = <<-KQL
-        let ciCallers = ${local.cicd_dynamic_list};
+        let keyCallers = ${local.key_caller_list};
         let baselineIps = AzureActivity
           | where TimeGenerated between (ago(48h) .. ago(10m))
           | where ActivityStatusValue in~ ("Success", "Succeeded") and isnotempty(CallerIpAddress)
@@ -430,7 +445,7 @@ locals {
         | mv-apply ip = SafeObservedIPs to typeof(string) on (
             summarize NewIpCount = countif(isnotempty(ip) and array_length(KnownIPs) > 0 and not(set_has_element(KnownIPs, ip)))
           )
-        | where isnotempty(RbacTime) or isnotempty(RbacTimeOid) or (CallerLower !in (ciCallers) and (KeyCalls10m >= 3 or NewIpCount >= 1))
+        | where isnotempty(RbacTime) or isnotempty(RbacTimeOid) or (CallerLower !in (keyCallers) and AnyOid !in (keyCallers) and (KeyCalls10m >= 3 or NewIpCount >= 1))
       KQL
     }
 
@@ -488,7 +503,8 @@ locals {
           NTANetAnalytics
           | where TimeGenerated > ago(15m)
           | where FlowDirection =~ "O" and FlowType in~ ("ExternalPublic", "MaliciousFlow")
-          | mv-expand RawEntry = split(DestPublicIps_s, " ") to typeof(string)
+          | extend RawDest = coalesce(tostring(column_ifexists("DestPublicIps", "")), tostring(column_ifexists("DestPublicIps_s", "")), tostring(column_ifexists("DestIp", "")))
+          | mv-expand RawEntry = split(RawDest, " ") to typeof(string)
           | extend DestIp = tostring(split(trim(" ", RawEntry), "|")[0])
           | where isnotempty(DestIp) and isnotempty(parse_ipv4(DestIp))
           | extend IsAllowedIp = ipv4_is_in_any_range(DestIp, allowedCidrs)
@@ -518,8 +534,7 @@ locals {
         | where Result =~ "success"
         | where OperationName has_any (
             "Add service principal credentials",
-            "Update application - Certificates and secrets management",
-            "Update service principal - Certificates and secrets management",
+            "Certificates and secrets management",
             "Add federated identity credential",
             "Update federated identity credential",
             "Add owner to service principal",
@@ -571,26 +586,30 @@ locals {
       query                     = <<-KQL
         let allowedKvOids = ${local.kv_allow_oid_list};
         let kvOps = dynamic(["SecretGet", "SecretList", "KeySign", "KeyDecrypt", "KeyGet", "CertificateGet", "SecretBackup", "KeyBackup"]);
-        let baselineCallers = AzureDiagnostics
-          | where TimeGenerated between (ago(48h) .. ago(15m))
-          | where ResourceProvider =~ "MICROSOFT.KEYVAULT" and OperationName in (kvOps)
-          | extend OidV2 = tostring(column_ifexists("identity_claim_oid_g", "")),
-                   OidV1 = tostring(column_ifexists("identity_claim_http_schemas_microsoft_com_identity_claims_objectidentifier_g", "")),
-                   AppId = tostring(column_ifexists("identity_claim_appid_g", "")),
-                   Upn = tostring(column_ifexists("identity_claim_upn_s", "")),
-                   CallerIp = tostring(column_ifexists("CallerIPAddress", ""))
-          | extend CallerOid = tolower(coalesce(OidV2, OidV1, AppId, Upn, CallerIp))
+        let kvReads = union isfuzzy=true
+          (AzureDiagnostics
+            | where TimeGenerated > ago(48h)
+            | where ResourceProvider =~ "MICROSOFT.KEYVAULT" and OperationName in (kvOps)
+            | extend OidV2 = tostring(column_ifexists("identity_claim_oid_g", "")),
+                     OidV1 = tostring(column_ifexists("identity_claim_http_schemas_microsoft_com_identity_claims_objectidentifier_g", "")),
+                     AppId = tostring(column_ifexists("identity_claim_appid_g", "")),
+                     Upn = tostring(column_ifexists("identity_claim_upn_s", "")),
+                     CallerIp = tostring(column_ifexists("CallerIPAddress", ""))
+            | project TimeGenerated, _ResourceId, OperationName, CallerIp, CallerOid = tolower(coalesce(OidV2, OidV1, AppId, Upn, CallerIp))),
+          (AZKVAuditLogs
+            | where TimeGenerated > ago(48h)
+            | where OperationName in (kvOps)
+            | extend Claim = parse_json(tostring(Identity)).claim, CallerIp = CallerIpAddress
+            | extend OidV2 = tostring(Claim["http://schemas.microsoft.com/identity/claims/objectidentifier"]),
+                     AppId = tostring(Claim.appid),
+                     Upn = tostring(Claim["http://schemas.xmlsoap.org/ws/2005/05/identity/claims/upn"])
+            | project TimeGenerated, _ResourceId, OperationName, CallerIp, CallerOid = tolower(coalesce(OidV2, AppId, Upn, CallerIp)));
+        let baselineCallers = kvReads
+          | where TimeGenerated < ago(15m)
           | where isnotempty(CallerOid)
           | summarize KnownCallers = make_set(CallerOid) by _ResourceId;
-        AzureDiagnostics
+        kvReads
         | where TimeGenerated > ago(15m)
-        | where ResourceProvider =~ "MICROSOFT.KEYVAULT" and OperationName in (kvOps)
-        | extend OidV2 = tostring(column_ifexists("identity_claim_oid_g", "")),
-                 OidV1 = tostring(column_ifexists("identity_claim_http_schemas_microsoft_com_identity_claims_objectidentifier_g", "")),
-                 AppId = tostring(column_ifexists("identity_claim_appid_g", "")),
-                 Upn = tostring(column_ifexists("identity_claim_upn_s", "")),
-                 CallerIp = tostring(column_ifexists("CallerIPAddress", ""))
-        | extend CallerOid = tolower(coalesce(OidV2, OidV1, AppId, Upn, CallerIp))
         | where isnotempty(CallerOid)
         | summarize ReadCount = count(), Operations = make_set(OperationName) by _ResourceId, CallerOid, CallerIp
         | join kind=leftouter baselineCallers on _ResourceId

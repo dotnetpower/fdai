@@ -4,6 +4,9 @@
 
 #[allow(unused_imports)]
 use super::*;
+use super::outcome::{
+    push_unique, FailureKind, FailureSource, ObserverFailure, RESOURCE_GRAPH_ERROR_PREFIX,
+};
 
 fn is_valid_arm_resource_ref(raw: &str) -> bool {
     let t = raw.trim();
@@ -699,10 +702,12 @@ pub(super) async fn query_arg_paginated(
     let mut all_rows = Vec::new();
     let mut all_complete = true;
     let mut saw_result_truncated = false;
+    let mut constraints: Vec<ObserverFailure> = Vec::new();
 
     for sub_chunk in subscriptions.chunks(ARG_MAX_SUBS_PER_BATCH) {
         let mut skip_token: Option<String> = None;
         let mut chunk_complete = false;
+        let mut stopped_by = FailureKind::PageCap;
 
         for _ in 0..max_pages {
             let mut options = json!({
@@ -719,10 +724,14 @@ pub(super) async fn query_arg_paginated(
                 "query": kql,
                 "options": options,
             });
-            let resp = send_arm_json(Method::POST, &url, token, Some(body)).await?;
-            if let Some(arr) = resp.get("data").and_then(Value::as_array) {
-                all_rows.extend(arr.iter().cloned());
-            }
+            let resp = send_arm_json(Method::POST, &url, token, Some(body))
+                .await
+                .map_err(|err| format!("{RESOURCE_GRAPH_ERROR_PREFIX}{err}"))?;
+            let Some(arr) = resp.get("data").and_then(Value::as_array) else {
+                stopped_by = FailureKind::MalformedResponse;
+                break;
+            };
+            all_rows.extend(arr.iter().cloned());
             let result_truncated = resp.get("resultTruncated").is_some_and(|v| {
                 v.as_bool() == Some(true)
                     || v.as_str().is_some_and(|s| s.eq_ignore_ascii_case("true"))
@@ -736,6 +745,7 @@ pub(super) async fn query_arg_paginated(
             if next_skip.is_none() {
                 if result_truncated {
                     saw_result_truncated = true;
+                    stopped_by = FailureKind::ResultTruncated;
                     chunk_complete = false;
                 } else {
                     chunk_complete = true;
@@ -745,11 +755,22 @@ pub(super) async fn query_arg_paginated(
             skip_token = next_skip;
         }
         all_complete &= chunk_complete;
+        if !chunk_complete {
+            push_unique(
+                &mut constraints,
+                ObserverFailure::new(FailureSource::ResourceGraph, stopped_by),
+            );
+        }
     }
 
     if !all_complete {
         let reason_tag = if saw_result_truncated {
             "resultTruncated=true without $skipToken"
+        } else if constraints
+            .iter()
+            .any(|c| c.kind == FailureKind::MalformedResponse)
+        {
+            "malformed response"
         } else {
             "max_pages cap reached"
         };
@@ -779,5 +800,6 @@ pub(super) async fn query_arg_paginated(
     Ok(ArgQueryPageResult {
         rows: all_rows,
         complete: all_complete,
+        constraints,
     })
 }

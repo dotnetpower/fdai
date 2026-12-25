@@ -365,9 +365,10 @@
           opts.badgeLabel ? mkBadge(opts.badgeTone || "neutral", opts.badgeLabel, true) : null
         );
         const bodyNodes = [head];
-        if (opts.summary) bodyNodes.push(mkSummaryCard(opts.summary));
-        if (Array.isArray(opts.kvPairs) && opts.kvPairs.length) bodyNodes.push(mkKvGrid(opts.kvPairs));
+        if (opts.summary) bodyNodes.push(opsSummarySection(...[opts.summary].flat()));
+        if (Array.isArray(opts.kvPairs) && opts.kvPairs.length) bodyNodes.push(mkKvGrid(opts.kvPairs.filter(Boolean)));
         if (Array.isArray(opts.extraNodes)) bodyNodes.push(...opts.extraNodes.filter(Boolean));
+        if (Array.isArray(opts.techRows) && opts.techRows.length) bodyNodes.push(mkTechDetails(opts.techRows));
         replaceInspectorBody(insp, ...bodyNodes);
         openInlineInspectorPane(insp, rowEl, { userGesture: true });
       }
@@ -388,19 +389,21 @@
         const openRepoDetail = (rowEl) => {
           openCsEntRowInspector(rowEl, {
             title: r.display_name || r.repo_id,
-            subtitle: `${r.scm_provider || "local"} · ${r.default_branch || "main"}`,
+            subtitle: "",
             badgeTone: r.last_scanned_at ? "live" : "neutral",
-            badgeLabel: r.exposure_tier || "internal",
-            summary: csEntT(
-              "등록된 저장소의 최신 커밋을 읽기 전용 Pure-Rust 엔진으로 스캔하여 취약점·SBOM·커버리지 영수증을 기록합니다.",
-              "Scans the latest commit of this registered repository in read-only mode to record vulnerabilities, SBOM, and coverage receipts."
-            ),
+            badgeLabel: r.last_scanned_at ? csEntT("스캔함", "Scanned") : csEntT("스캔 전", "Not scanned"),
+            summary: r.last_scanned_at
+              ? csEntT("이 저장소의 코드와 의존성을 스캔한 기록이 있습니다.", "The code and dependencies of this repository have been scanned.")
+              : csEntT("아직 스캔하지 않은 저장소입니다. 스캔하면 취약점과 패키지 목록을 볼 수 있습니다.", "This repository has not been scanned yet. Scan it to see its vulnerabilities and packages."),
             kvPairs: [
-              [csEntT("저장소 ID", "Repository ID"), r.repo_id || "-"],
-              [csEntT("로컬 경로 / 원격", "Local Path / Remote"), r.local_path || r.remote_url || "-"],
-              [csEntT("최근 커밋", "Last Commit"), r.last_commit_sha || "-"],
-              [csEntT("최근 스캔 시각", "Last Scanned"), r.last_scanned_at ? shortClock(r.last_scanned_at) : csEntT("미스캔", "Never")],
+              r.last_scanned_at ? [csEntT("마지막 스캔", "Last scan"), formatEventClockWithDate(r.last_scanned_at)] : null,
+              [csEntT("브랜치", "Branch"), r.default_branch || "main"],
+              r.local_path || r.remote_url ? [csEntT("저장소 위치", "Location"), r.local_path || r.remote_url] : null,
             ],
+            techRows: [
+              [csEntT("저장소 ID", "Repository ID"), r.repo_id || "-"],
+              r.last_commit_sha ? [csEntT("마지막으로 스캔한 커밋", "Last scanned commit"), r.last_commit_sha] : null,
+            ].filter(Boolean),
             extraNodes: [
               domEl(
                 "div",
@@ -437,7 +440,7 @@
           domEl("td", { text: `${r.scm_provider || "local"} · ${r.default_branch || "main"}` }),
           domEl("td", { className: "ops-mono", attrs: r.last_commit_sha ? { "data-ut-tip": String(r.last_commit_sha) } : undefined, text: r.last_commit_sha ? String(r.last_commit_sha).slice(0, 10) : "-" }),
           domEl("td", null, domEl("span", { className: "cs-badge tone-neutral", text: r.exposure_tier || "internal" })),
-          domEl("td", { className: "ops-mono", text: r.last_scanned_at ? shortClock(r.last_scanned_at) : csEntT("미스캔", "Never") }),
+          domEl("td", { className: "ops-mono", text: r.last_scanned_at ? shortWhen(r.last_scanned_at) : csEntT("미스캔", "Never") }),
           domEl("td", null, scanBtn)
         );
       });
@@ -465,22 +468,31 @@
         });
         const openRunDetail = (rowEl) => {
           openCsEntRowInspector(rowEl, {
-            title: `${run.repo_id || "-"} @ ${String(run.commit_sha || "").slice(0, 8)}`,
-            subtitle: String(run.run_id || ""),
+            title: csEntT(`${run.repo_id || "-"} 스캔 결과`, `Scan result of ${run.repo_id || "-"}`),
+            subtitle: "",
             badgeTone: run.coverage_complete ? "live" : "sre",
-            badgeLabel: run.coverage_complete ? csEntT("완전 커버리지", "Complete") : csEntT("부분 커버리지", "Partial"),
-            summary: csEntT(
-              `커밋 Diff ${diffTxt} · 탐지 이슈 ${run.issues_count ?? 0}건 · SBOM 컴포넌트 ${run.sbom_count ?? 0}개 · 소요 시간 ${run.duration_ms ?? 0}ms.`,
-              `Commit diff ${diffTxt} · ${run.issues_count ?? 0} issues · ${run.sbom_count ?? 0} SBOM components · ${run.duration_ms ?? 0}ms.`
-            ),
-            kvPairs: [
-              ["Run ID", String(run.run_id || "-")],
-              [csEntT("저장소 · 커밋", "Repo · Commit"), `${run.repo_id || "-"} @ ${run.commit_sha || "-"}`],
-              [csEntT("커밋 Diff (+/-/=)", "Commit Diff"), diffTxt],
-              [csEntT("미설치 스캐너", "Missing Scanners"), miss.length ? miss.join(", ") : csEntT("없음 (전체 실행)", "None")],
-              [csEntT("소스 파일", "Source Files"), srcTxt],
-              ["OSV DB", osvSt || "-"],
+            badgeLabel: run.coverage_complete ? csEntT("모두 검사", "Complete") : csEntT("일부만 검사", "Partial"),
+            summary: [
+              csEntT(
+                `문제 ${run.issues_count ?? 0}건을 찾았습니다. 새로 생긴 문제 ${diff.new_count ?? 0}건, 해결된 문제 ${diff.fixed_count ?? 0}건입니다.`,
+                `Found ${run.issues_count ?? 0} findings: ${diff.new_count ?? 0} new, ${diff.fixed_count ?? 0} fixed.`
+              ),
+              miss.length
+                ? csEntT("설치되지 않은 검사 도구가 있어 일부 문제를 놓쳤을 수 있습니다.", "Some scanners are not installed, so findings may be missing.")
+                : "",
             ],
+            kvPairs: [
+              [csEntT("이전부터 남아 있는 문제", "Still open from before"), csEntT(`${diff.persisting_count ?? 0}건`, String(diff.persisting_count ?? 0))],
+              [csEntT("검사한 소스 파일", "Source files checked"), srcTxt],
+              [csEntT("확인한 패키지", "Packages checked"), csEntT(`${run.sbom_count ?? 0}개`, String(run.sbom_count ?? 0))],
+              miss.length ? [csEntT("설치되지 않은 검사 도구", "Scanners not installed"), miss.join(", ")] : null,
+              Number(run.duration_ms) > 0 ? [csEntT("걸린 시간", "Time taken"), run.duration_ms >= 1000 ? csEntT(`${(run.duration_ms / 1000).toFixed(1)}초`, `${(run.duration_ms / 1000).toFixed(1)} s`) : `${run.duration_ms} ms`] : null,
+            ],
+            techRows: [
+              [csEntT("스캔 실행 ID", "Scan run ID"), String(run.run_id || "-")],
+              [csEntT("스캔한 커밋", "Scanned commit"), run.commit_sha || "-"],
+              osvSt ? [csEntT("취약점 DB 상태 (OSV)", "Vulnerability database (OSV)"), osvSt] : null,
+            ].filter(Boolean),
           });
         };
         return domEl(
@@ -1297,9 +1309,10 @@
           opts.badgeLabel ? mkBadge(opts.badgeTone || "neutral", opts.badgeLabel, true) : null
         );
         const bodyNodes = [head];
-        if (opts.summary) bodyNodes.push(mkSummaryCard(opts.summary));
-        if (Array.isArray(opts.kvPairs) && opts.kvPairs.length) bodyNodes.push(mkKvGrid(opts.kvPairs));
+        if (opts.summary) bodyNodes.push(opsSummarySection(...[opts.summary].flat()));
+        if (Array.isArray(opts.kvPairs) && opts.kvPairs.length) bodyNodes.push(mkKvGrid(opts.kvPairs.filter(Boolean)));
         if (Array.isArray(opts.extraNodes)) bodyNodes.push(...opts.extraNodes.filter(Boolean));
+        if (Array.isArray(opts.techRows) && opts.techRows.length) bodyNodes.push(mkTechDetails(opts.techRows));
         replaceInspectorBody(insp, ...bodyNodes);
         openInlineInspectorPane(insp, rowEl, { userGesture: true });
       }
@@ -1334,6 +1347,8 @@
           const prio = String(g.highest_priority || "P2");
           const prioTone = prio === "P0" ? "sec" : prio === "P1" ? "sre" : "neutral";
           const issueIds = Array.isArray(g.issue_ids) ? g.issue_ids : [];
+          const groupCount = Number(g.issue_count ?? issueIds.length) || 0;
+          const groupWeakness = window.fdaiCodeSecurityUI?.localizeWeakness?.(g.weakness_class, "") || g.weakness_class || csEntT("보안 문제", "Security finding");
           const inspDraftBtn = domEl("button", {
             type: "button",
             className: "cs-btn cs-btn-sm cs-btn-accent",
@@ -1344,7 +1359,7 @@
             type: "button",
             className: "cs-btn cs-btn-sm",
             attrs: { "data-action-surface": "none" },
-            text: csEntT("외부 Export 게이트 테스트", "Test Export Gate"),
+            text: csEntT("외부 전송 허용 여부 확인", "Check whether export is allowed"),
             on: { click: (ev) => requestRemediationPackAction(g.group_id, "", issueIds, "export", "github-copilot", ev.currentTarget) },
           });
           const jumpBtn = issueIds.length
@@ -1352,7 +1367,7 @@
                 type: "button",
                 className: "cs-btn cs-btn-sm",
                 attrs: { "data-action-surface": "sidebar" },
-                text: csEntT("취약점 인박스에서 첫 이슈 보기", "View First Issue in Inbox"),
+                text: csEntT("첫 번째 문제 보기", "Open the first finding"),
                 on: {
                   click: () => {
                     switchCsEntTab("issues");
@@ -1364,21 +1379,22 @@
               })
             : null;
           openGovRowInspector(rowEl, {
-            title: `${g.group_id} · ${g.weakness_class || csEntT("수정 그룹", "Fix Group")}`,
-            subtitle: g.fix_site || "-",
+            title: [groupWeakness, g.fix_site].filter(Boolean).join(" · "),
+            subtitle: "",
             badgeTone: prioTone,
-            badgeLabel: `${prio} · ${g.issue_count ?? issueIds.length}${csEntT("건", " issues")}`,
+            badgeLabel: `${prio} · ${groupCount}${csEntT("건", groupCount === 1 ? " issue" : " issues")}`,
             summary: csEntT(
-              `'${g.fix_site || "-"}' 수정 지점에서 동일 근본원인(${g.weakness_class || "-"}) 이슈 ${g.issue_count ?? issueIds.length}건을 묶어 7대 안전장치 기반 서명 수정 팩으로 처리합니다.`,
-              `Clusters ${g.issue_count ?? issueIds.length} issues sharing root cause (${g.weakness_class || "-"}) at '${g.fix_site || "-"}' into a signed 7-safeguard remediation pack.`
+              `같은 위치에서 고칠 문제 ${groupCount}건을 묶었습니다. 한 번에 확인하고 고치세요.`,
+              `${groupCount} ${groupCount === 1 ? "finding is" : "findings are"} grouped by the place to fix. Review and fix them together.`
             ),
             kvPairs: [
-              [csEntT("수정 그룹 ID", "Fix Group ID"), g.group_id || "-"],
-              [csEntT("최고 우선순위", "Highest Priority"), prio],
-              [csEntT("약점 분류", "Weakness Class"), g.weakness_class || "-"],
-              [csEntT("수정 지점", "Fix Site"), g.fix_site || "-"],
-              [csEntT("포함 이슈 ID", "Included Issues"), issueIds.length ? issueIds.slice(0, 8).join(", ") + (issueIds.length > 8 ? ` (+${issueIds.length - 8})` : "") : "-", issueIds.join(", ")],
+              g.fix_site ? [csEntT("고칠 위치", "Where to fix"), g.fix_site] : null,
+              [csEntT("문제 유형", "Type of problem"), groupWeakness],
             ],
+            techRows: [
+              [csEntT("수정 그룹 ID", "Fix group ID"), g.group_id || "-"],
+              issueIds.length ? [csEntT("포함된 문제 ID", "Finding IDs"), issueIds.slice(0, 8).join(", ") + (issueIds.length > 8 ? ` (+${issueIds.length - 8})` : "")] : null,
+            ].filter(Boolean),
             extraNodes: [
               domEl("div", { className: "toolbar-inline", style: "flex-wrap:wrap;gap:6px;margin-top:8px" }, inspDraftBtn, inspExpBtn, jumpBtn),
             ],
@@ -1432,21 +1448,22 @@
       const packRows = packs.slice(0, 15).map((p) => {
         const openPackDetail = (rowEl) => {
           openGovRowInspector(rowEl, {
-            title: `${p.pack_id || "-"} · ${p.group_id || "-"}`,
-            subtitle: String(p.pack_digest || "-"),
+            title: csEntT("수정 팩 생성 기록", "Remediation pack record"),
+            subtitle: "",
             badgeTone: p.mode === "export_blocked" ? "sec" : "live",
             badgeLabel: csEntPackModeLabel(p.mode),
-            summary: csEntT(
-              "서명된 수정 팩 감사 영수증입니다. 행위자·승인자 분리 및 Fail-Closed Export 게이트 판정 결과를 기록합니다.",
-              "Signed remediation pack audit receipt recording actor/approver separation and Fail-Closed Export Gate outcome."
-            ),
+            summary: p.mode === "export_blocked"
+              ? csEntT("외부로 보내는 것이 정책에 따라 차단되었습니다.", "Policy blocked sending this pack outside.")
+              : csEntT("수정안을 묶어 서명한 기록입니다.", "This is the record of a signed set of proposed fixes."),
             kvPairs: [
-              ["Pack ID", p.pack_id || "-"],
-              ["Group ID", p.group_id || "-"],
-              [csEntT("실행 모드", "Mode"), csEntPackModeLabel(p.mode)],
-              [csEntT("서명 다이제스트", "Pack Digest"), String(p.pack_digest || "-")],
-              [csEntT("요청자 / 승인자", "Actor / Approver"), `${p.actor_oid || "-"} / ${p.approver_oid || "-"}`],
-              [csEntT("생성 시각", "Created At"), p.created_at ? shortClock(p.created_at) : "-"],
+              p.actor_oid ? [csEntT("요청한 사람", "Requested by"), p.actor_oid] : null,
+              p.approver_oid ? [csEntT("승인한 사람", "Approved by"), p.approver_oid] : null,
+              p.created_at ? [csEntT("생성 시각", "Created at"), formatEventClockWithDate(p.created_at)] : null,
+            ],
+            techRows: [
+              [csEntT("수정 팩 ID", "Pack ID"), p.pack_id || "-"],
+              [csEntT("수정 그룹 ID", "Fix group ID"), p.group_id || "-"],
+              [csEntT("서명 다이제스트", "Pack digest"), String(p.pack_digest || "-")],
             ],
           });
         };
@@ -1470,7 +1487,7 @@
           domEl("td", null, domEl("span", { className: `cs-badge tone-${p.mode === "export_blocked" ? "danger" : "live"}`, text: csEntPackModeLabel(p.mode) })),
           domEl("td", { className: "ops-mono", attrs: p.pack_digest ? { "data-ut-tip": String(p.pack_digest) } : undefined, text: String(p.pack_digest || "").slice(0, 18) }),
           domEl("td", { text: `${p.actor_oid || "-"} / ${p.approver_oid || "-"}` }),
-          domEl("td", { className: "ops-mono", text: p.created_at ? shortClock(p.created_at) : "-" })
+          domEl("td", { className: "ops-mono", text: p.created_at ? shortWhen(p.created_at) : "-" })
         );
       });
       const packCard = domEl(
@@ -1523,7 +1540,7 @@
       const low = g.toLowerCase();
       if (low === "unless:waf_active_protection") return csEntT("WAF 활성 보호", "WAF Active Protection");
       if (low === "unless:private_vnet_isolated") return csEntT("사설 VNet 격리", "Private VNet Isolated");
-      if (low === "unless:not_deployed_in_observed_ontology") return csEntT("관측 온톨로지 미배포", "Not Deployed in Observed Ontology");
+      if (low === "unless:not_deployed_in_observed_ontology") return csEntT("배포된 곳을 찾지 못함", "No deployment found");
       return g.replace(/^unless:/i, "");
     }
 
@@ -1579,7 +1596,7 @@
           wlChipsWrap.replaceChildren(
             domEl("div", {
               className: "cs-guard-empty",
-              text: csEntT("실측 온톨로지 매칭 워크로드 없음", "No deployed workload matched in live ontology"),
+              text: csEntT("이 코드를 쓰는 배포된 리소스를 찾지 못했습니다", "No deployed resource using this code was found"),
             })
           );
           return;
@@ -1626,7 +1643,7 @@
           { className: "cs-reach-sec-head" },
           domEl("span", {
             className: "cs-reach-sec-lbl",
-            text: csEntT("완화 조건 · 예외 가드", "Mitigation · Exception Guards"),
+            text: csEntT("위험을 낮추는 조건", "What lowers the risk"),
           })
         ),
         rawGuards.length
@@ -1637,7 +1654,7 @@
             )
           : domEl("div", {
               className: "cs-guard-empty",
-              text: csEntT("등록된 완화 가드 없음", "No active mitigation guards"),
+              text: csEntT("확인된 조건 없음", "None found"),
             })
       );
 
@@ -1647,12 +1664,12 @@
         domEl(
           "div",
           { className: "ops-tile-head" },
-          domEl("div", { className: "insp-title", text: csEntT("런타임 도달성 · 우선순위", "Runtime Reachability · Priority") }),
+          domEl("div", { className: "insp-title", text: csEntT("실제로 배포된 곳", "Where it is deployed") }),
           mkBadge(reachTone, reachLabel, true)
         ),
         mkKvGrid([
-          [csEntT("우선순위 · 위험 점수", "Priority · Risk Score"), `${cur.enterprisePriority || cur.prio} · ${cur.riskScore100 != null ? `${cur.riskScore100}/100` : "-"}`],
-          [csEntT("수정 그룹 · 판정 상태", "Fix Group · Triage"), `${cur.fixGroupId || "-"} · ${csEntTriageLabel(cur.triageState)}`],
+          [csEntT("우선순위 · 위험 점수", "Priority · Risk score"), `${cur.enterprisePriority || cur.prio} · ${cur.riskScore100 != null ? `${cur.riskScore100}/100` : "-"}`],
+          [csEntT("처리 상태", "Status"), csEntTriageLabel(cur.triageState)],
         ]),
         wlSection,
         guardSection

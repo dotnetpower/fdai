@@ -78,6 +78,24 @@ variable "cicd_caller_allowlist" {
   default     = []
 }
 
+variable "allowed_key_callers" {
+  description = "Approved callers that may read keys and credentials, excluded from the ex-03 volume and new-IP conditions (never from the post-RBAC one)."
+  type        = list(string)
+  default     = []
+}
+
+variable "allowed_observer_principals" {
+  description = "FDAI observer identities, excluded from ex-03 like allowed_key_callers."
+  type        = list(string)
+  default     = []
+}
+
+variable "approved_slot_names" {
+  description = "Approved non-restore deployment slot names, excluded from the pq-02 slot condition."
+  type        = list(string)
+  default     = []
+}
+
 variable "allowed_kv_caller_oids" {
   description = "Approved Key Vault service/platform caller OIDs excluded from ex-09 new-caller alerts (still subject to mass-read)."
   type        = list(string)

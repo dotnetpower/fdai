@@ -374,7 +374,7 @@
             stage: "hil_queue".to_string(),
             title: "승인 대기열(HIL) 원장 조회".to_string(),
             iql: None,
-            sql: "SELECT count(*) FROM state_kv WHERE key LIKE 'hil_park:%'".to_string(),
+            sql: crate::repos::overview::HIL_PARK_PENDING_COUNT_SQL.to_string(),
             row_count: usize::try_from(hil_pending_total).unwrap_or(0),
             duration_ms: step1_ms,
             summary: format!("승인 대기열(HIL) 실측 {hil_pending_total}건 조회"),

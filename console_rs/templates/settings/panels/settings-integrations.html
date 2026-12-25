@@ -497,6 +497,55 @@ Action boundary: Notification only (approval required in Console)</pre>
                     </fieldset>
                   </div>
                 </div>
+                <section class="settings-group mm-root" id="slGraphMailCard" aria-labelledby="slGraphMailTitle" tabindex="-1" data-i18n-skip>
+                  <div class="card-head">
+                    <div>
+                      <h3 class="insp-title" id="slGraphMailTitle">보고서 메일 발송 (Microsoft 365)</h3>
+                      <p class="card-desc" id="slGraphMailDesc"></p>
+                    </div>
+                    <span class="cs-status-inline tone-neutral" id="slGraphMailBadge" role="status"></span>
+                  </div>
+                  <div class="mm-stack" id="slGraphMailStatus"></div>
+                  <form class="mm-stack" id="slGraphMailForm" novalidate>
+                    <div class="mm-row" id="slGraphMailMode" role="group">
+                      <button type="button" class="cs-quick-chip" id="slGraphMailOther" data-action-surface="none"></button>
+                      <button type="button" class="cs-quick-chip" id="slGraphMailSame" data-action-surface="none"></button>
+                    </div>
+                    <div class="mm-fields">
+                      <div class="mm-stack" id="slGraphMailSenderField">
+                        <label id="slGraphMailSenderLabel" for="slGraphMailSender"></label>
+                        <input type="email" class="cs-input" id="slGraphMailSender" maxlength="254" autocomplete="off" spellcheck="false" placeholder="fdai@example.com">
+                      </div>
+                      <div class="mm-stack" id="slGraphMailTenantField">
+                        <label id="slGraphMailTenantLabel" for="slGraphMailTenant"></label>
+                        <input type="text" class="cs-input" id="slGraphMailTenant" maxlength="254" autocomplete="off" spellcheck="false" placeholder="00000000-0000-0000-0000-000000000000">
+                      </div>
+                      <div class="mm-stack" id="slGraphMailClientField">
+                        <label id="slGraphMailClientLabel" for="slGraphMailClient"></label>
+                        <input type="text" class="cs-input" id="slGraphMailClient" maxlength="254" autocomplete="off" spellcheck="false" placeholder="00000000-0000-0000-0000-000000000000">
+                      </div>
+                    </div>
+                    <div class="mm-row">
+                      <button type="submit" class="cs-btn cs-btn-sm cs-btn-accent" id="slGraphMailSave" data-action-risk="write"></button>
+                      <button type="button" class="cs-btn cs-btn-sm" id="slGraphMailCheck" data-action-surface="none"></button>
+                      <button type="button" class="cs-btn cs-btn-sm" id="slGraphMailRemove" data-action-risk="write" hidden></button>
+                    </div>
+                  </form>
+                  <p id="slGraphMailMessage" role="status"></p>
+                  <div class="mm-stack" id="slGraphMailResult"></div>
+                  <div class="mm-stack">
+                    <label id="slGraphMailRecipientLabel" for="slGraphMailRecipient"></label>
+                    <div class="mm-row">
+                      <input type="email" class="cs-input" id="slGraphMailRecipient" maxlength="254" autocomplete="off" aria-describedby="slGraphMailTestHint">
+                      <button type="button" class="cs-btn cs-btn-sm" id="slGraphMailTest" data-action-risk="write"></button>
+                    </div>
+                    <p class="mm-muted" id="slGraphMailTestHint"></p>
+                  </div>
+                  <details>
+                    <summary id="slGraphMailSetupTitle"></summary>
+                    <div class="mm-stack" id="slGraphMailSetupBody"></div>
+                  </details>
+                </section>
                 <section class="settings-group mm-root" id="slAzureAlertIntakeCard" aria-labelledby="slAzureAlertIntakeTitle" tabindex="-1" data-i18n-skip>
                   <div class="card-head">
                     <div>

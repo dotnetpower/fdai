@@ -3137,11 +3137,8 @@ module "compute" {
   vm_task_enforce               = var.vm_task_enforce
   vm_task_run_as_user           = var.vm_task_run_as_user
   vm_task_root                  = var.vm_task_root
-  scheduler_cron_expression = (
-    var.vm_task_enabled && var.scheduler_tick_cron_expression == ""
-    ? "* * * * *"
-    : var.scheduler_tick_cron_expression
-  )
+  # vm_task_enabled no longer turns this Job on: no image contains its runner.
+  scheduler_cron_expression            = var.scheduler_tick_cron_expression
   automation_blueprint_cron_expression = var.automation_blueprint_cron_expression
 
   tags = local.tags
@@ -3568,6 +3565,7 @@ locals {
     approved_ai_subscriptions        = [data.azurerm_client_config.current.subscription_id]
     approved_ai_regions              = var.mandatory_allowed_ai_regions
     approved_aoai_model_max_capacity = var.mandatory_approved_aoai_model_max_capacity
+    approved_aoai_skus               = var.mandatory_approved_aoai_skus
     approved_slot_names              = var.mandatory_approved_slot_names
     approved_webjobs                 = var.mandatory_approved_webjobs
     allowed_egress_destinations      = var.mandatory_allowed_egress_domains
@@ -3665,6 +3663,9 @@ module "mandatory_scheduled_queries" {
   medium_action_group_id         = module.monitoring[0].security_medium_action_group_id
   additional_action_group_ids    = local.mandatory_intake_action_group_ids
   cicd_caller_allowlist          = var.mandatory_cicd_caller_allowlist
+  allowed_key_callers            = var.mandatory_allowed_key_callers
+  allowed_observer_principals    = var.mandatory_allowed_observer_principals
+  approved_slot_names            = var.mandatory_approved_slot_names
   allowed_kv_caller_oids         = var.mandatory_allowed_kv_caller_oids
   known_stopped_app_resource_ids = var.mandatory_known_stopped_app_resource_ids
   allowed_egress_domains         = var.mandatory_allowed_egress_domains

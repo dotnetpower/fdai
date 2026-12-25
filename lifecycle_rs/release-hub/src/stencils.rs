@@ -1,4 +1,4 @@
-//! Release Hub Stencils, FDAI Console v1 (8 domains / 68 panels) alignment, feature flags, and decisions.
+//! Release Hub Stencils, FDAI Console v1 (8 domains) alignment, feature flags, and decisions.
 
 use crate::hub_state::{
     canonical_json_bytes, is_hex_len, is_valid_semver, is_valid_sha256_digest, sha256_hex,
@@ -92,7 +92,7 @@ const PANELS: &[PanelSpec] = &[
     PanelSpec { id: "gpu", path: "/operations/gpu", group: "operations", label: "GPU status", label_ko: "GPU 현황", locked: false, workloads: &[], loops: &[], addons: &[], features: &["F03.3"] },
     PanelSpec { id: "incidents", path: "/operations/incidents", group: "operations", label: "Incident response", label_ko: "장애 대응", locked: false, workloads: &[], loops: &["anomaly-analyzer", "notification-dispatch"], addons: &[], features: &["F04.1", "F08.1"] },
     PanelSpec { id: "code-security", path: "/operations/code-security", group: "operations", label: "Code security", label_ko: "코드 보안", locked: false, workloads: &[], loops: &["code-security"], addons: &[], features: &["F14.1"] },
-    PanelSpec { id: "vulnerability-risk", path: "/operations/vulnerability-risk", group: "operations", label: "Vulnerability & exposure risk", label_ko: "취약점 · 노출 위험", locked: false, workloads: &[], loops: &["code-security"], addons: &[], features: &["F14.1"] },
+    PanelSpec { id: "vulnerability-risk", path: "/operations/vulnerability-risk", group: "operations", label: "Vulnerability & exposure risk", label_ko: "취약점 · 노출 위험", locked: false, workloads: &[], loops: &[], addons: &[], features: &["F14.1"] },
     PanelSpec { id: "configuration-baselines", path: "/operations/configuration-baselines", group: "operations", label: "Configuration baselines", label_ko: "설정 기준선", locked: false, workloads: &[], loops: &["inventory-reconciliation"], addons: &[], features: &["F02.1", "F02.3"] },
     PanelSpec { id: "hil-queue", path: "/operations/hil-queue", group: "operations", label: "Approval requests (HIL)", label_ko: "승인 요청", locked: false, workloads: &["isolated-executor"], loops: &["remediation-execution"], addons: &["enterprise-identity-governance", "governed-execution"], features: &["F06.1", "F07.1"] },
     PanelSpec { id: "alert-quality", path: "/operations/alert-quality", group: "operations", label: "Alert & detection quality", label_ko: "알림 · 탐지 품질", locked: false, workloads: &[], loops: &["anomaly-analyzer", "notification-dispatch"], addons: &[], features: &["F04.2", "F08.1"] },
@@ -421,8 +421,8 @@ pub fn stencil_catalog_payload(state: &ReleaseHubState) -> Value {
             id: "lite-observe-alert",
             title: "Lite: Agent-Driven Observe, Drift & Alert",
             title_ko: "경량 에디션: 에이전트 주도 변경·장애 감지 및 알림",
-            desc: "Minimal Azure resource footprint running Core 15-agent pantheon and Operator API only.",
-            desc_ko: "최소한의 Azure 리소스로 Core 15-에이전트 판테온과 Operator API만 실행하는 경량 버전입니다.",
+            desc: "Minimal Azure resource footprint running Core 15-agent pantheon and Operator API only, with RCA, exposure risk, and AI model cost in view.",
+            desc_ko: "최소한의 Azure 리소스로 Core 15-에이전트 판테온과 Operator API만 실행하며, 원인 분석·노출 위험·AI 모델 비용까지 확인하는 경량 버전입니다.",
             topo: "lite-observe-alert",
             workloads: LOCKED_WORKLOADS,
             jobs: LOCKED_JOBS,
@@ -434,13 +434,13 @@ pub fn stencil_catalog_payload(state: &ReleaseHubState) -> Value {
             id: "standard-sre",
             title: "Standard: SRE Detection, RCA & Governed Execution",
             title_ko: "표준 에디션: SRE 감지·근본원인 분석 및 승인 기반 조치",
-            desc: "Adds RCA, topology workbench, human approval queue (HIL), and isolated executor.",
-            desc_ko: "토폴로지 워크벤치, RCA, 인간 승인 대기열(HIL), 격리 실행기를 포함한 표준 에디션입니다.",
+            desc: "Adds topology workbench, human approval queue (HIL), runtime policies, and isolated executor.",
+            desc_ko: "토폴로지 워크벤치, 인간 승인 대기열(HIL), 운영 정책, 격리 실행기를 포함한 표준 에디션입니다.",
             topo: "standard-sre",
             workloads: &["core-control-plane", "isolated-executor", "operator-service"],
             jobs: &["analyzer", "canary", "inventory"],
             loops: &["anomaly-analyzer", "inventory-reconciliation", "notification-dispatch", "remediation-execution", "saga-audit"],
-            addons: &["enterprise-identity-governance", "governed-execution", "notifications", "read-only-console"],
+            addons: &["enterprise-identity-governance", "governed-execution", "notifications", "policy-administration", "read-only-console"],
             panels: &std_panels,
         }),
         build_preset(&PresetSpec {
@@ -448,7 +448,7 @@ pub fn stencil_catalog_payload(state: &ReleaseHubState) -> Value {
             title: "Full Enterprise: Complete Platform, Knowledge & FinOps",
             title_ko: "엔터프라이즈 에디션: 지식베이스·FinOps·코드보안 전체 통합",
             desc: "Enables all workloads, document ingestion, cost governance, code security, and assurance twin.",
-            desc_ko: "문서 지식 수집, 비용 거버넌스, 코드 보안, 보증 트윈 등 전체 68개 Console v1 메뉴를 활성화합니다.",
+            desc_ko: "문서 지식 수집, 비용 거버넌스, 코드 보안, 보증 트윈 등 Console v1의 모든 업무 메뉴를 활성화합니다.",
             topo: "full-enterprise",
             workloads: ALL_WORKLOADS,
             jobs: ALL_JOBS,
@@ -491,6 +491,7 @@ pub fn stencil_catalog_payload(state: &ReleaseHubState) -> Value {
                 "required_workloads": p.workloads,
                 "required_loops": p.loops,
                 "required_addons": p.addons,
+                "required_panels": fdai_contracts::console_menu_catalog::directly_required_panels(p.id),
                 "feature_ids": p.features,
             })
         })
@@ -615,11 +616,7 @@ pub fn compose_stencil_response(
     }
 
     if auto_resolve {
-        if panels.contains("settings-environment") || panels.contains("settings-provision") || panels.contains("settings-scope") {
-            panels.insert(String::from("settings-environment"));
-            panels.insert(String::from("settings-provision"));
-            panels.insert(String::from("settings-scope"));
-        }
+        panels = fdai_contracts::console_menu_catalog::resolve_required_panels(&panels);
         for pid in &panels {
             if let Some(spec) = PANELS.iter().find(|p| p.id == pid) {
                 for w in spec.workloads { workloads.insert((*w).to_string()); }
@@ -654,6 +651,11 @@ pub fn compose_stencil_response(
         }
     } else {
         for pid in &panels {
+            for r in fdai_contracts::console_menu_catalog::directly_required_panels(pid) {
+                if !panels.contains(r) {
+                    return Err(CatalogError::unprocessable(format!("Panel '{pid}' requires panel '{r}'.")));
+                }
+            }
             if let Some(spec) = PANELS.iter().find(|p| p.id == pid) {
                 for w in spec.workloads {
                     if !workloads.contains(*w) {
@@ -821,7 +823,7 @@ pub fn stencil_decisions_payload() -> Value {
             "full-enterprise": { "topology_profile": "full-enterprise", "workloads": ALL_WORKLOADS },
         },
         "feature_mappings": {
-            "F01": {"title": "Core Identity & Scope", "panels": ["dashboard", "onboarding", "scope", "settings-general", "settings-iam"]},
+            "F01": {"title": "Core Identity & Scope", "panels": ["dashboard", "scope", "settings-general", "settings-iam", "settings-scope"]},
             "F02": {"title": "Ontology & Drift", "panels": ["live", "architecture", "ontology", "configuration-baselines"]},
             "F04": {"title": "Anomaly Detection & RCA", "panels": ["incidents", "rules", "trace", "rca"]},
             "F06": {"title": "Governed Autonomy & HIL", "panels": ["hil-queue", "blast-radius", "promotion-gates"]},
@@ -971,7 +973,7 @@ mod tests {
             .iter()
             .map(|p| (p.group, p.id.to_string()))
             .collect();
-        assert_eq!(actual_pairs, expected_pairs, "Release Hub PANELS must match Console v1 8 domains / 66 panels");
+        assert_eq!(actual_pairs, expected_pairs, "Release Hub PANELS must match the Console v1 domain panels");
 
         let shell_js_raw = fs::read_to_string(root.join("console_rs/assets/js/fdai-console-shell.js"))
             .expect("fdai-console-shell.js");
@@ -1067,14 +1069,87 @@ mod tests {
         assert_eq!(
             counts,
             vec![
-                ("lite-observe-alert", 24),
-                ("standard-sre", 48),
-                ("full-enterprise", 74),
-                ("role-sre-agent", 27),
-                ("role-change-management", 18),
-                ("role-security-watch", 17),
-                ("role-finops-cost", 14),
+                ("lite-observe-alert", 26),
+                ("standard-sre", 51),
+                ("full-enterprise", 68),
+                ("role-sre-agent", 29),
+                ("role-change-management", 24),
+                ("role-security-watch", 23),
+                ("role-finops-cost", 18),
             ]
         );
+    }
+
+    fn compose(body: Value) -> Result<Value, CatalogError> {
+        let st = ReleaseHubState::open_ephemeral();
+        compose_stencil_response(&st, body.as_object().expect("object body"))
+    }
+
+    fn string_set(value: &Value) -> BTreeSet<String> {
+        value.as_array().expect("array").iter().filter_map(Value::as_str).map(String::from).collect()
+    }
+
+    #[test]
+    fn hub_panel_table_matches_the_shared_menu_catalog() {
+        let shared = &fdai_contracts::console_menu_catalog::console_menu_catalog().panels;
+        assert_eq!(PANELS.len(), shared.len());
+        for (hub, cat) in PANELS.iter().zip(shared) {
+            assert_eq!(
+                (hub.id, hub.path, hub.group, hub.label, hub.label_ko, hub.locked),
+                (cat.id.as_str(), cat.path.as_str(), cat.group.as_str(), cat.label.as_str(), cat.label_ko.as_str(), cat.locked)
+            );
+            assert_eq!(hub.workloads, cat.workloads, "{} workloads", hub.id);
+            assert_eq!(hub.loops, cat.loops, "{} loops", hub.id);
+            assert_eq!(hub.addons, cat.addons, "{} addons", hub.id);
+            assert_eq!(hub.features, cat.features, "{} features", hub.id);
+        }
+    }
+
+    #[test]
+    fn stencil_feature_mappings_reference_active_panels_only() {
+        let decisions = stencil_decisions_payload();
+        for (feature, entry) in decisions["feature_mappings"].as_object().expect("mappings") {
+            for pid in string_set(&entry["panels"]) {
+                assert!(PANELS.iter().any(|p| p.id == pid), "{feature} references inactive panel '{pid}'");
+            }
+        }
+    }
+
+    #[test]
+    fn composing_a_preset_releases_exactly_the_menus_its_card_shows() {
+        let catalog = stencil_catalog_payload(&ReleaseHubState::open_ephemeral());
+        for preset in catalog["presets"].as_array().expect("presets") {
+            let shown = &preset["stencil"];
+            let id = shown["stencil_id"].as_str().expect("id");
+            let composed = compose(json!({
+                "stencil_id": id,
+                "topology_profile": shown["topology_profile"],
+                "requested_panel_ids": shown["enabled_panel_ids"],
+                "requested_workloads": shown["enabled_workloads"],
+                "requested_scheduled_jobs": shown["enabled_scheduled_jobs"],
+                "requested_loops": shown["enabled_loops"],
+                "requested_addons": shown["enabled_addons"],
+            }))
+            .unwrap_or_else(|_| panic!("preset '{id}' must compose"));
+            for axis in ["enabled_panel_ids", "enabled_workloads", "enabled_scheduled_jobs", "enabled_loops", "enabled_addons"] {
+                assert_eq!(composed["stencil"][axis], shown[axis], "preset '{id}' {axis}");
+            }
+        }
+    }
+
+    #[test]
+    fn composing_change_management_brings_or_demands_its_policy_menu() {
+        let request = |auto: bool| json!({
+            "stencil_id": "custom-change",
+            "topology_profile": "standard-sre",
+            "requested_panel_ids": ["change-requests"],
+            "requested_workloads": ["isolated-executor"],
+            "requested_loops": ["remediation-execution"],
+            "requested_addons": ["enterprise-identity-governance", "governed-execution"],
+            "auto_resolve_dependencies": auto,
+        });
+        let composed = compose(request(true)).ok().expect("auto-resolved compose");
+        assert!(string_set(&composed["stencil"]["enabled_panel_ids"]).contains("change-policies"));
+        assert!(compose(request(false)).is_err());
     }
 }

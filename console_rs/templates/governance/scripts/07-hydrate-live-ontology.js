@@ -143,9 +143,9 @@
       if (allBtn) allBtn.textContent = typeof totalRes === "number" ? `전체 ${Number(totalRes).toLocaleString("ko-KR")}개 통합` : "전체 통합 계통";
       setBadgeEl(document.getElementById("linActiveTargetBadge"), "live", typeof totalRes === "number" ? `전체 ${Number(totalRes).toLocaleString("ko-KR")}개 리소스` : "실측 대기", true);
       const linTitle = document.getElementById("linInspTitle");
-      if (linTitle) linTitle.textContent = typeof totalRes === "number" ? `전체 ${Number(totalRes).toLocaleString("ko-KR")}개 Azure 온톨로지 통합 계통` : "온톨로지 통합 계통";
+      if (linTitle) linTitle.textContent = typeof totalRes === "number" ? `전체 ${Number(totalRes).toLocaleString("ko-KR")}개 리소스 데이터 계통` : "리소스 데이터 계통";
       const linSub = document.getElementById("linInspSub");
-      if (linSub) linSub.textContent = `실제 운영 기준 · ${typeof totalRes === "number" ? Number(totalRes).toLocaleString("ko-KR") : "-"}건 인스턴스 · ${typeof linkCnt === "number" ? Number(linkCnt).toLocaleString("ko-KR") : "-"}건 관계`;
+      if (linSub) linSub.textContent = `확인된 연결 ${typeof linkCnt === "number" ? Number(linkCnt).toLocaleString("ko-KR") : "-"}건`;
       setBadgeEl(document.getElementById("linInspBadge"), "live", "실제 운영 데이터", true);
 
       const panel = document.querySelector('.panel-view[data-panel-id="ontology"]');

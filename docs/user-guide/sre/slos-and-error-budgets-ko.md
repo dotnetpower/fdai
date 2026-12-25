@@ -2,7 +2,7 @@
 title: SLO와 오류 예산
 description: FDAI가 워크로드 목표를 평가하고 오류 예산 소진 근거를 관리되는 인시던트 신호로 바꾸는 방법을 알아봅니다.
 translation_of: slos-and-error-budgets.md
-translation_source_sha: e6c4821891578155293ce674cf4cbebef3e6c729
+translation_source_sha: 5590926fdabe5119c986963e619f8a8312abd6c9
 translation_revised: 2026-10-22
 ---
 
@@ -54,9 +54,9 @@ FDAI는 짧은 구간과 긴 구간을 함께 봅니다. 짧은 급등만 보면
 설정된 짝을 결정론적으로 평가하고, 문제 없음이라는 결과까지 포함해 두 구간의 결과를 모두
 기록하므로, 경보가 왜 울렸는지 또는 왜 울리지 않았는지 운영자가 그대로 재현할 수 있습니다.
 
-`python -m fdai.delivery.slo_burn_cli`는 범위가 제한된 평가를 한 번 실행합니다. 배포 환경은
-구성된 카탈로그 경로에 워크로드 SLO YAML이 있을 때만 선택적
-`slo_burn_cron_expression`을 활성화합니다. 카탈로그가 비어 있으면 구성 오류이며, 메트릭
+`python -m fdai.delivery.slo_burn_cli` 실행기는 제거되었고, 루트 Terraform 스택에는 예약 burn
+평가의 실행기가 없어 `slo_burn_cron_expression`은 빈 값만 허용합니다. 평가 설계에서 카탈로그가
+비어 있으면 구성 오류이며, 메트릭
 표본이 부족하면 정상으로 성공하지 않고 `retry_required`를 반환합니다.
 
 ## 위반에서 대응까지

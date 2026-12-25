@@ -178,6 +178,13 @@
       e.preventDefault();
       openDrawerFrom(el, { userGesture: isUserOpenEvent(e) });
     });
+    // Some screens fill and show the shared panel themselves, so note the opener whenever it appears.
+    const drawerBackdrop = document.getElementById("fdaiDrawerBackdrop");
+    if (drawerBackdrop) {
+      new MutationObserver(() => {
+        if (!drawerBackdrop.hidden && !lastDrawerTrigger) lastDrawerTrigger = captureFocusReturn(null);
+      }).observe(drawerBackdrop, { attributes: true, attributeFilter: ["hidden"] });
+    }
     document.getElementById("fdaiDrawerClose")?.addEventListener("click", () => closeDrawer({ viaUi: true }));
     document.getElementById("fdaiDrawerDismiss")?.addEventListener("click", () => closeDrawer({ viaUi: true }));
     document.getElementById("fdaiDrawerBackdrop")?.addEventListener("click", (e) => {
@@ -1440,13 +1447,17 @@
   window.fdaiIsChatOpen = isShellChatOpen;
 
   let lastShellUserGestureAt = 0;
-  document.addEventListener("pointerdown", () => { lastShellUserGestureAt = Date.now(); }, true);
+  document.addEventListener("pointerdown", (e) => {
+    lastShellUserGestureAt = Date.now();
+    rememberGestureFocusReturn(e.target);
+  }, true);
   // True only while a trusted Enter/Space keydown is being dispatched. Row and card handlers turn
   // that key into a synthetic click on their detail button; such a click is still a user open.
   let shellKeyActivationInFlight = false;
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Enter" && e.key !== " ") return;
     lastShellUserGestureAt = Date.now();
+    rememberGestureFocusReturn(e.target);
     if (e.isTrusted !== true) return;
     shellKeyActivationInFlight = true;
     window.setTimeout(() => { shellKeyActivationInFlight = false; }, 0);
@@ -1517,8 +1528,9 @@
       if (activePanel) releaseDiagramSelection(activePanel, true);
     }
     window.requestAnimationFrame(() => window.dispatchEvent(new Event("resize")));
-    lastFloatDrawerTrigger?.focus?.();
+    const returnMemo = lastFloatDrawerTrigger;
     lastFloatDrawerTrigger = null;
+    if (wasOpen) returnFocusTo(returnMemo);
   }
   function openInlineInspector(asideEl, triggerEl, opts) {
     if (!asideEl) return false;
@@ -1545,11 +1557,22 @@
     portalInlineInspectorToBody(asideEl);
     const inlineWasActive = activeInlineInspector === asideEl && asideEl.classList.contains("is-float-open");
     // Never record the panel itself as the element to return focus to.
-    if (triggerEl) lastFloatDrawerTrigger = triggerEl;
-    else if (!asideEl.contains(document.activeElement)) lastFloatDrawerTrigger = document.activeElement;
+    if (!inlineWasActive || !lastFloatDrawerTrigger || (triggerEl && !asideEl.contains(triggerEl))) {
+      const memo = asideEl.contains(document.activeElement) && !triggerEl ? null : captureFocusReturn(triggerEl);
+      if (memo) lastFloatDrawerTrigger = memo;
+    }
     activeInlineInspector = asideEl;
     asideEl.classList.add("is-float-open");
     asideEl.scrollTop = 0;
+    // An open side panel is a landmark, so a screen reader can name it and jump to it.
+    if (!asideEl.hasAttribute("role")) asideEl.setAttribute("role", "complementary");
+    if (!asideEl.hasAttribute("aria-label") && !asideEl.hasAttribute("aria-labelledby")) {
+      const heading = asideEl.querySelector(".cs-float-inline-title");
+      if (heading) {
+        if (!heading.id) heading.id = `${asideEl.id || "fdaiInlineInspector"}Heading`;
+        asideEl.setAttribute("aria-labelledby", heading.id);
+      }
+    }
     syncInspectorPinState();
     // Same focus contract as the shared drawer: an explicit user open moves focus to the panel's
     // close control; background refresh and deep-link opens never steal focus.

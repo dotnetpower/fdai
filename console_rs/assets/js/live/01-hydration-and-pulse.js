@@ -1156,6 +1156,7 @@
   }
 
   const RESOURCE_TYPE_KO = {
+    "policy-bundle": "정책 규칙 묶음",
     "compute.container-app-job": "컨테이너 앱 작업",
     "compute.container-app": "컨테이너 앱",
     "compute.kubernetes-cluster": "AKS 쿠버네티스 클러스터",

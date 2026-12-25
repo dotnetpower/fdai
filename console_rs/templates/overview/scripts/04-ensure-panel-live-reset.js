@@ -183,7 +183,9 @@
       }
 
       function buildScatterEventView(pt, sKey) {
-        const ruleKo = pt.rule_id ? ovHumanize.ruleId(pt.rule_id) : "";
+        const isViolation = ovIsViolationPoint(pt);
+        const finding = isViolation ? ovFindingFromPoint(pt) : null;
+        const ruleKo = pt.rule_id ? (opsRuleNameKo(pt.rule_id) || ovHumanize.ruleId(pt.rule_id)) : "";
         const remedyKo = pt.action_type ? ovHumanize.remediationAction(pt.action_type) : "";
         const actionKo = ovHumanize.action(pt.action_kind || "audit.record");
         const resTypeKo = pt.resource_type ? ovHumanize.resourceType(pt.resource_type) : "";
@@ -192,7 +194,7 @@
         const modeKo = ovHumanize.mode(pt.mode || "shadow").replace(/\s*\(([^)]+)\)/g, "");
         const sevKo = ovHumanize.severity(pt.severity || "info");
         const apprKo = approvalStatusLabelKo(pt.approval_status);
-        const statusKo = apprKo || (
+        const statusKo = apprKo || (isViolation ? "규칙 위반" : "") || (
           sKey === "human" ? "승인 요청"
             : sKey === "sec" ? "위험 관문"
               : sKey === "sre" ? "이상 주의"
@@ -212,7 +214,9 @@
         }
 
         let title = "";
-        if (ruleKo && remedyKo) {
+        if (finding) {
+          title = ovFindingTitleKo(finding);
+        } else if (ruleKo && remedyKo) {
           title = `${ruleKo}: ${remedyKo} ${statusKo}`;
         } else if (ruleKo) {
           title = `${ruleKo}: ${statusKo}`;
@@ -222,13 +226,13 @@
           title = `${resTypeKo || resName || "운영 리소스"}: ${actionKo}`;
         }
 
-        const causeLine = ruleKo || pt.reason || actionKo;
+        const causeLine = (isViolation && opsReasonKo(pt.reason)) || ruleKo || pt.reason || actionKo;
         const actionLine = remedyKo || actionKo;
-        const headerBadge = `${statusKo} · ${sevKo}`;
+        const headerBadge = isViolation ? `${sevKo} · ${statusKo}` : `${statusKo} · ${sevKo}`;
         const tipHeaderVal = `${headerBadge} · ${clockKo}`;
         // Concise 1-line summary (structured KV rows come automatically from data-drawer-facts without duplication)
         const tipBody = `${actorClean} · ${modeKo} 모드에서 기록됨`;
-        const drawerBody = `${actorClean}가 ${resDisplay} 대상으로 '${causeLine}' 사유에 따라 '${actionLine}' 작업을 '${statusKo}' 상태로 기록했습니다. 현재 실행 모드는 ${modeKo}입니다.`;
+        const drawerBody = finding ? ovFindingLeadKo(finding) : `${actorClean}가 ${resDisplay} 대상으로 '${causeLine}' 사유에 따라 '${actionLine}' 작업을 '${statusKo}' 상태로 기록했습니다. 현재 실행 모드는 ${modeKo}입니다.`;
         const tipStr = `${clockKo} · ${headerBadge} · ${title}`;
 
         return {

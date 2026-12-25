@@ -182,7 +182,7 @@
         shortSub(raw) {
           const s = String(raw || "").trim();
           if (!s) return "구독";
-          if (/^sub-[0-9a-f]{6,}$/i.test(s)) return `구독 ${s.slice(4, 12)}`;
+          if (/^sub-[0-9a-f]{6,}\.*$/i.test(s)) return `구독 ${s.slice(4, 12)}`;
           if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.shortSubscription === "function") {
             return window.fdaiV1Humanize.shortSubscription(s);
           }
@@ -191,7 +191,7 @@
         shortResource(raw) {
           const s = String(raw || "").trim();
           if (!s) return "";
-          if (/^sub-[0-9a-f]{6,}$/i.test(s)) return `구독 ${s.slice(4, 12)}`;
+          if (/^sub-[0-9a-f]{6,}\.*$/i.test(s)) return `구독 ${s.slice(4, 12)}`;
           const mcMatch = s.match(/^mc_[^_]+_([^_]+)_[^_]+$/i);
           if (mcMatch) return `AKS 관리 그룹 · ${mcMatch[1]}`;
           const meMatch = s.match(/^me_([^_]+)_[^_]+$/i);
@@ -259,6 +259,9 @@
         },
         ruleId(raw) {
           // Azure Policy definitions have a GUID for a name. Show the first block, enough to look it up.
+          const guid = String(raw || "").match(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/i);
+          const policyName = guid ? AZURE_POLICY_DEF_KO[guid[0].toLowerCase()] : "";
+          if (policyName) return policyName;
           const policy = String(raw || "").match(/azure[-_ ]?policy[^0-9a-f]+([0-9a-f]{8})/i);
           if (policy) return `Azure 정책 (${policy[1].toLowerCase()})`;
           if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.ruleId === "function") {

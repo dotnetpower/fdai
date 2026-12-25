@@ -15,6 +15,7 @@ use crate::repos::evidence::email_attachment_sender::{
     hydrate_acs_config_from_db, inspect_mail_transport_status, send_email_with_attachments,
     EmailAttachment, EmailDeliveryOutcome, EmailMessage,
 };
+use crate::repos::evidence::graph_mail::hydrate_graph_mail_config;
 use crate::repos::operations::entra_log_monitor::load_latest_entra_snapshot_value;
 use fdai_adapter_postgres::pg_quote_literal;
 use fdai_contracts::xlsx_workbook::WorkbookLocale;
@@ -819,6 +820,8 @@ pub async fn execute_schedule_delivery(
     triggered_by: &str,
 ) -> Result<(ReportScheduleRunReceipt, EmailDeliveryOutcome), String> {
     hydrate_acs_config_from_db(db).await;
+    // A failed read keeps the last known settings; the settings screen reports the failure.
+    let _ = hydrate_graph_mail_config(db).await;
     let is_en = schedule.lang.eq_ignore_ascii_case("en");
     let locale = if is_en {
         WorkbookLocale::En
@@ -1189,6 +1192,8 @@ pub fn spawn_report_schedule_worker(db: DbHandle) {
 
 pub async fn build_schedules_overview_payload(db: &DbHandle) -> Value {
     hydrate_acs_config_from_db(db).await;
+    // A failed read keeps the last known settings; the settings screen reports the failure.
+    let _ = hydrate_graph_mail_config(db).await;
     let (schedules, storage) = load_schedules(db).await;
     let runs = load_run_history(db).await;
     let transport = inspect_mail_transport_status();

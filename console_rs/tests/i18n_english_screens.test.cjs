@@ -18,6 +18,7 @@ const PAGE_CATALOG = {
   evidence: "evidence/scripts/00-evidence-i18n.js",
   governance: "governance/scripts/00-i18n-catalog.js",
   settings: "settings/scripts/00-settings-i18n.js",
+  labs: "labs/scripts/00-labs-i18n.js",
 };
 
 function loadEngine(page, { catalog = true } = {}) {
@@ -36,14 +37,22 @@ function loadEngine(page, { catalog = true } = {}) {
 }
 
 const CASES = {
+  labs: [
+    ["기준 스냅샷 #222 (리소스 757개 · 전체 항목 22,841건)과 정책 규칙 52종으로 변경 영향을 사전 점검합니다.", /^Checks the impact of a change in advance with baseline snapshot #222 /],
+    ["누적 모델 호출 61회 (임베딩 59 · AI 응답 2) · 정식 평가 미수집", "61 model calls in total (59 embeddings, 2 AI answers) · No formal evaluation yet"],
+  ],
   overview: [
+    ["정상 준수 · 안전 관찰 현황 (30일)", /^Compliant and observe-only status \(30 days\)$/],
+    ["시나리오 검증 119 / 427건 통과 (미통과 항목은 승격 차단)", "119 of 427 scenario checks passed (items that did not pass cannot be promoted)"],
     ["35.3% · 활성 33건 · 추정 연 $32,059", "35.3%, 33 active, estimated $32,059 a year"],
     ["11/25, 점검 1건, 담당자 승인 요청 12건", "11/25, 1 check, 12 approval requests"],
     ["확인·승인 0건", "0 for review or approval"],
   ],
   operations: [
+    ["대상 구독 11111111 · 발생 12/25/2026, 11:30:21 KST", "Target Subscription 11111111 · At 12/25/2026, 11:30:21 KST"],
+    ["CVE-2026-1 · pillow (12.2.0) 취약 패키지", "CVE-2026-1 · Vulnerable package pillow (12.2.0)"],
     ["12/18 금 01:00–01:30 (KST) · 총 24건 (자동 점검 22 · 승인 2 · 차단 0)", "Fri 12/18 01:00-01:30 (KST), 24 items (22 automatic, 2 for approval, 0 blocked)"],
-    ["workers (서브넷)에서 'Secure transfer 미준수' 항목이 탐지되었습니다. (영향 대상 13건 · Azure Policy 정책 점검 (e71308d3…))", "Found on workers (subnet): 'Not met: Secure transfer' (13 affected targets, Azure Policy check (e71308d3…))"],
+    ["workers (서브넷)에서 'Secure transfer 미준수' 항목이 탐지되었습니다. (영향 대상 13건 · Azure Policy 정책 점검 (e71308d3…))", "Found on workers (subnet): 'Secure transfer not met' (13 affected targets, Azure Policy check (e71308d3…))"],
     ["+ 컨테이너 반복 재시작 급증 기준 → 5 (관찰 전용 검토 초안)", /^\+ .+ → 5 \(draft to review, observe only\)$/],
     ["사유: 기록 없음", "Reason: No records"],
     ["kv-a(키 자격 증명 모음 (Key Vault))의 'Key Vault baseline' 설정 기준 평가 결과는 '보안 기준 이탈'입니다 (사유: 기록 없음). 조회 전용이며 자동 덮어쓰기를 수행하지 않습니다.", /^kv-a \(Key Vault\): the baseline .+ Read-only, nothing is overwritten\.$/],
@@ -62,6 +71,10 @@ const CASES = {
     ["표시 3 / 로드 50건 · 행 클릭 시 상세 근거", "Showing 3 of 50 loaded, click a row for the evidence"],
   ],
   governance: [
+    ["위험 높음 (A3) · 총 306개 영향 · 조회 전용", "Risk: high (A3), 306 resources affected, read-only"],
+    ["1단계 이내 표시 · 누적 70개", "Within 1 step, 70 in total"],
+    ["표시 25개 · 2단계 누적 1,070개", "Showing 25 of 1,070 within 2 steps"],
+    ["결정론 99.8%", "Rules 99.8%"],
     ["내 환경 1건", "1 in my environment"],
     ["WARA 규칙 비활성(OFF) 1건", "1 WARA rule off"],
   ],
@@ -83,6 +96,35 @@ for (const [page, cases] of Object.entries(CASES)) {
     }
   });
 }
+
+test("the incident and chart point drawer has no Korean left in English mode", () => {
+  const i18n = loadEngine("overview");
+  i18n.run(read(path.join(ROOT, "templates"), "shared/rule-text.js"));
+  i18n.run(read(path.join(ROOT, "templates"), "overview/scripts/10-finding-drawer.js"));
+  for (const ko of [
+    "AKS 비공개 클러스터 구성 기준 미준수 · aks-lab",
+    "서브넷 NSG 연결 미준수 · 리소스 13개",
+    "Azure Policy (00000000) 미준수 · vm-a",
+    "Key Vault용 Microsoft Defender 보호 플랜 비활성화 · Azure 구독 전체",
+    "내용이 기록되지 않은 장애 · gpu-validation",
+    "높음 · 미해결",
+    "높음 · 규칙 위반",
+    "12월 24일 22:39 감지 · 변경 안전",
+    "INC-71290 · 12월 24일 22:39 감지",
+    "실측 상세 · INC-71290",
+    "최근 감지 · AKS 비공개 클러스터 구성 기준 미준수 · aks-lab",
+    "이미 고쳐졌는지 먼저 확인",
+    "기록된 원문: Microsoft Defender for Key Vault should be enabled",
+    "심각도 높음 장애가 등록되었지만, 위반 규칙과 대상이 기록되지 않았습니다.",
+    "gpu-validation에 심각도 높음 장애가 등록되었지만, 위반 내용이 기록되지 않았습니다.",
+    "aks-lab에서 확인된 문제: 서브넷 NSG 연결 미준수.",
+    "같은 규칙을 위반한 다른 리소스 (전체 위반 9개 중 일부)",
+    "차트 구간에서 4번 감지됨 (11:03:22, 10:03:20, 09:03:19 …)",
+    "이 규칙으로 평가한 리소스 2개",
+    "관찰 전용: FDAI가 설정을 직접 바꾸지 않습니다.",
+  ]) assert.doesNotMatch(i18n.translate(ko), HANGUL, `${ko} => ${i18n.translate(ko)}`);
+  assert.equal(i18n.translate("최근 감지 · AKS 비공개 클러스터 구성 기준 미준수 · aks-lab"), "Latest: AKS private cluster not met · aks-lab");
+});
 
 test("a value that was not measured never becomes a number or a certain statement", () => {
   const i18n = loadEngine("agents");

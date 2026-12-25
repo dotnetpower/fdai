@@ -224,13 +224,14 @@
               subtitle: `사용자 · 권한 (IAM) · ${sourceLabel}`,
               badgeText: `${roleKo} (${role})`,
               badgeTone: role === "Owner" ? "human" : "live",
-              body: `현재 콘솔에 로그인된 관리자 주체입니다. 필요 시 '역할 등록'으로 권한 저장소(state_kv)에 영구 역할 레코드를 등록할 수 있습니다.`,
+              body: "지금 콘솔에 로그인한 계정입니다.",
+              nextStep: "역할을 계속 유지하려면 목록에서 [역할 등록]을 누르세요.",
               facts: [
-                ["계정 · 식별자", subId !== usr ? `${usr} (${shortSubjectId(subId)})` : usr],
-                ["인증 출처 · 범위", `${sourceLabel} · ${scopeText}`],
-                ["권한 분리 경계", "승인자 ≠ 실행자 · 자가 승인 차단 · 본인 소유자 회수 차단"]
+                ["로그인 방법", sourceLabel],
+                ["적용 범위", scopeText],
+                ["승인 규칙", "본인이 실행한 작업은 본인이 승인할 수 없음"]
               ],
-              techFacts: sp.tenant_id ? [["Tenant ID", String(sp.tenant_id)]] : [],
+              techFacts: [["계정 ID", subId], ["테넌트 ID", sp.tenant_id]],
               footerLinks: [
                 { href: buildCrossPanelUrl("audit", usr), label: "운영 이력 보기 →" },
                 { href: "/settings/scope", label: "관제 범위 설정 →" }
@@ -298,12 +299,13 @@
               subtitle: `사용자 · 권한 (IAM) · ${kindLabel}`,
               badgeText: `${roleKo} (${role})`,
               badgeTone: role === "Owner" ? "human" : "live",
-              body: u.justification ? `배정 사유: ${u.justification}` : `${dispName} 주체에 ${roleKo}(${role}) 역할이 배정되었습니다.`,
+              body: u.justification ? `배정 사유: ${u.justification}` : "콘솔에서 역할을 배정한 계정입니다.",
               facts: [
                 ["대상 범위", scopeKo],
-                ["할당자 · 갱신 시각", `${u.assigned_by || "관리자"} · ${slHumanize.ts(u.updated_at)}`]
+                ["배정한 사람", u.assigned_by || "관리자"],
+                ["바뀐 시각", slHumanize.ts(u.updated_at)]
               ],
-              techFacts: [],
+              techFacts: [["계정 ID", subId]],
               footerLinks: [
                 { href: buildCrossPanelUrl("audit", subId), label: "운영 이력 보기 →" },
                 { href: "/settings/scope", label: "관제 범위 설정 →" }
@@ -356,16 +358,16 @@
             slItemRegistry.set(itemId, {
               itemId,
               title: actorKo,
-              subtitle: `사용자 · 권한 (IAM) · ${roleKo}`,
-              badgeText: "운영 이력 관측됨",
+              subtitle: "사용자 · 권한 · 운영 이력에 나온 계정",
+              badgeText: "활동 기록 있음",
               badgeTone: "live",
-              body: `최근 운영 이력에서 ${Number(a.events ?? 0).toLocaleString()}건의 이벤트가 관측된 주체입니다.`,
+              body: `운영 이력에 이벤트 ${Number(a.events ?? 0).toLocaleString()}건을 남겼습니다.`,
               facts: [
-                ["역할 · 관측 건수", `${roleKo} (${role}) · ${Number(a.events ?? 0).toLocaleString()}건`],
-                ["최근 활동 시각", lastSeenKo],
-                ["권한 분리 경계", "승인자 ≠ 실행자 · 자가 승인 차단"]
+                ["역할", roleKo],
+                ["마지막 활동", lastSeenKo],
+                ["승인 규칙", "본인이 실행한 작업은 본인이 승인할 수 없음"]
               ],
-              techFacts: [],
+              techFacts: [["기록된 이름", rawActor]],
               footerLinks: [
                 { href: buildCrossPanelUrl("audit", rawActor), label: "운영 이력 보기 →" }
               ]
@@ -455,14 +457,15 @@
           slItemRegistry.set(itemId, {
             itemId,
             title: `${ag} 에이전트 담당자`,
-            subtitle: "사용자 · 권한 (IAM) · 15-판테온",
+            subtitle: "사용자 · 권한 · 에이전트 담당자",
             badgeText: lbl,
             badgeTone: tone,
-            body: `${ag} 에이전트의 장애 알림·에스컬레이션 담당 체계입니다.`,
+            body: stewardSummary(missingRoles),
+            nextStep: missingRoles.length ? "위쪽 배정 양식에서 비어 있는 담당자를 지정하세요." : "",
             facts: [
-              ["주 담당 / 예비 담당", `${st.primary?.assignee_id ? fmtDutyCell(st.primary) : "미배정"} / ${st.backup?.assignee_id ? fmtDutyCell(st.backup) : "미배정"}`],
-              ["에스컬레이션", st.escalation?.assignee_id ? fmtDutyCell(st.escalation) : "미배정 (기본 Owner 적용)"],
-              ["보완 필요 항목", missingRoles.length ? `${missingRoles.join(" · ")} 미지정 (상단 배정 폼에서 지정)` : "이중 담당 충족"]
+              ["주 담당", st.primary?.assignee_id ? fmtDutyCell(st.primary) : "미배정"],
+              ["예비 담당", st.backup?.assignee_id ? fmtDutyCell(st.backup) : "미배정"],
+              ["상위 보고 대상", st.escalation?.assignee_id ? fmtDutyCell(st.escalation) : "미배정 (기본 소유자에게 알림)"]
             ],
             techFacts: [],
             footerLinks: [
@@ -780,12 +783,13 @@
               badgeTone: isSelfOwned ? "sec" : "human",
               body: reasonPretty,
               facts: [
-                ["요청 역할 · 범위", `${roleKo} (${reqRole}) · ${scopeKo}`],
+                ["요청한 역할", roleKo],
+                ["적용 범위", scopeKo],
                 ["대상 계정", targetUsername ? `${targetUsername} (${shortSubjectId(targetSub)})` : shortSubjectId(targetSub)],
                 ["요청자", sameRequesterAndTarget ? "본인 요청" : (requesterUsername || shortSubjectId(requesterSub))],
-                ["처리 조건", isSelfOwned ? "본인 요청은 승인 불가 (다른 Owner 검토 필요)" : "빠른 검토 사유 클릭 또는 20자 이상 입력 후 승인·반려"]
+                ["처리 조건", isSelfOwned ? "본인 요청은 본인이 승인할 수 없습니다. 다른 소유자에게 검토를 요청하세요." : "검토 사유를 20자 이상 적고 승인하거나 반려하세요."]
               ],
-              techFacts: targetSub ? [["Target OID", targetSub], ["Request ID", reqId]] : [["Request ID", reqId]],
+              techFacts: [["대상 계정 ID", targetSub], ["요청 ID", reqId]],
               footerLinks: [
                 { href: buildCrossPanelUrl("audit", reqId), label: "운영 이력 보기 →" }
               ]
@@ -902,10 +906,10 @@
               badgeTone: isApproved ? "live" : "sec",
               body: String(dec.reason || "운영 이력에 기록된 권한 결정입니다."),
               facts: [
-                ["검토자 · 결과", `${shortSubjectId(dec.actor_subject_id)} · ${isApproved ? "승인 완료" : "반려"}`],
+                ["검토한 사람", shortSubjectId(dec.actor_subject_id)],
                 ["기록 시각", slHumanize.ts(rec.recorded_at)]
               ],
-              techFacts: dec.target_subject_id ? [["Target OID", String(dec.target_subject_id)]] : [],
+              techFacts: [["요청 ID", reqId], ["대상 계정 ID", dec.target_subject_id], ["검토자 계정 ID", dec.actor_subject_id]],
               footerLinks: [
                 { href: buildCrossPanelUrl("audit", reqId), label: "운영 이력 보기 →" }
               ]

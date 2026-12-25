@@ -222,21 +222,36 @@ variable "enable_legacy_oob_job" {
 }
 
 variable "canary_cron_expression" {
-  description = "Full-loop canary cadence in UTC cron format. Empty disables canary publication."
+  description = "Full-loop canary cadence in UTC cron format. No runner is available, so only an empty value is accepted."
   type        = string
-  default     = "*/5 * * * *"
+  default     = ""
+
+  validation {
+    condition     = var.canary_cron_expression == ""
+    error_message = "canary_cron_expression must stay empty: its Python runner was removed and no FDAI image contains a replacement, so the job could not start."
+  }
 }
 
 variable "rule_watcher_cron_expression" {
-  description = "Rule collector cadence in UTC cron format. Per-source manifests apply their own due intervals. Empty disables the Job during staged bootstrap."
+  description = "Rule collector cadence in UTC cron format. No runner is available, so only an empty value is accepted."
   type        = string
-  default     = "0 3 * * *"
+  default     = ""
+
+  validation {
+    condition     = var.rule_watcher_cron_expression == ""
+    error_message = "rule_watcher_cron_expression must stay empty: its Python runner was removed and no FDAI image contains a replacement, so the job could not start."
+  }
 }
 
 variable "provider_schema_cron_expression" {
-  description = "Global provider-schema refresh cadence in UTC cron format. Empty disables the Job."
+  description = "Global provider-schema refresh cadence in UTC cron format. No runner is available, so only an empty value is accepted."
   type        = string
-  default     = "0 4 * * *"
+  default     = ""
+
+  validation {
+    condition     = var.provider_schema_cron_expression == ""
+    error_message = "provider_schema_cron_expression must stay empty: its Python runner was removed and no FDAI image contains a replacement, so the job could not start."
+  }
 }
 
 variable "log_retention_days" {
@@ -507,21 +522,36 @@ variable "vm_task_root" {
 }
 
 variable "scheduler_tick_cron_expression" {
-  description = "Container Apps Job cadence that evaluates persistent schedules. Empty disables it unless vm_task_enabled is true."
+  description = "Container Apps Job cadence that evaluates persistent schedules. No runner is available, so only an empty value is accepted."
   type        = string
   default     = ""
+
+  validation {
+    condition     = var.scheduler_tick_cron_expression == ""
+    error_message = "scheduler_tick_cron_expression must stay empty: its Python runner was removed and no FDAI image contains a replacement, so the job could not start."
+  }
 }
 
 variable "automation_blueprint_cron_expression" {
-  description = "Container Apps Job cadence for the automation blueprint tick. It proposes inert candidates from completed operator turns and applies queued review proposals under the scheduler identity. Empty disables it."
+  description = "Container Apps Job cadence for the automation blueprint tick. No runner is available, so only an empty value is accepted."
   type        = string
   default     = ""
+
+  validation {
+    condition     = var.automation_blueprint_cron_expression == ""
+    error_message = "automation_blueprint_cron_expression must stay empty: its Python runner was removed and no FDAI image contains a replacement, so the job could not start."
+  }
 }
 
 variable "baseline_measurement_enabled" {
   description = "Create the automated baseline regression measurement Job."
   type        = bool
   default     = false
+
+  validation {
+    condition     = !var.baseline_measurement_enabled
+    error_message = "baseline_measurement_enabled must stay false: its Python runner was removed and no FDAI image contains a replacement, so the job could not start."
+  }
 }
 
 variable "pattern_growth_measurement_enabled" {
@@ -532,6 +562,11 @@ variable "pattern_growth_measurement_enabled" {
   validation {
     condition     = !var.pattern_growth_measurement_enabled || var.enable_llm
     error_message = "pattern_growth_measurement_enabled requires enable_llm so the configured embedding endpoint is available."
+  }
+
+  validation {
+    condition     = !var.pattern_growth_measurement_enabled
+    error_message = "pattern_growth_measurement_enabled must stay false: its Python runner was removed and no FDAI image contains a replacement, so the job could not start."
   }
 }
 
@@ -545,6 +580,11 @@ variable "operational_promotion_measurement_enabled" {
   description = "Create the digest-only operational-promotion measurement Job. Disabled upstream until reviewed evidence is packaged or mounted."
   type        = bool
   default     = false
+
+  validation {
+    condition     = !var.operational_promotion_measurement_enabled
+    error_message = "operational_promotion_measurement_enabled must stay false: its Python runner was removed and no FDAI image contains a replacement, so the job could not start."
+  }
 }
 
 variable "operational_promotion_measurement_revision" {
@@ -570,6 +610,11 @@ variable "dr_drill_enabled" {
   description = "Toggle the scheduled DB-DR drill Container Apps Job. Upstream ships false so a generic deploy does not incur drill cost until the fork signs off on the runbook in docs/runbooks/db-dr-drill.md."
   type        = bool
   default     = false
+
+  validation {
+    condition     = !var.dr_drill_enabled
+    error_message = "dr_drill_enabled must stay false: its Python runner was removed and no FDAI image contains a replacement, so the job could not start."
+  }
 }
 
 variable "dr_drill_source_server_arm_id" {
@@ -626,15 +671,25 @@ variable "dr_drill_dry_run" {
 # ---------------------------------------------------------------------------
 
 variable "analyzer_tick_cron_expression" {
-  description = "Cron for the analyzer and detection-readiness tick Container Apps Job. The one-minute default starts shadow observation from explicit targets or durable inventory. Set an explicit empty string to disable the job."
+  description = "Cron for the analyzer and detection-readiness tick Container Apps Job. No runner is available, so only an empty value is accepted."
   type        = string
-  default     = "* * * * *"
+  default     = ""
+
+  validation {
+    condition     = var.analyzer_tick_cron_expression == ""
+    error_message = "analyzer_tick_cron_expression must stay empty: its Python runner was removed and no FDAI image contains a replacement, so the job could not start."
+  }
 }
 
 variable "slo_burn_cron_expression" {
-  description = "Container Apps Job cadence for workload SLO burn evaluation. Empty keeps the job absent until workload objectives are supplied."
+  description = "Container Apps Job cadence for workload SLO burn evaluation. No runner is available, so only an empty value is accepted."
   type        = string
   default     = ""
+
+  validation {
+    condition     = var.slo_burn_cron_expression == ""
+    error_message = "slo_burn_cron_expression must stay empty: its Python runner was removed and no FDAI image contains a replacement, so the job could not start."
+  }
 }
 
 variable "slo_catalog_dir" {
@@ -644,9 +699,14 @@ variable "slo_catalog_dir" {
 }
 
 variable "forecast_tick_cron_expression" {
-  description = "Cron for the forecast evaluation tick Job. Empty disables the job."
+  description = "Cron for the forecast evaluation tick Job. No runner is available, so only an empty value is accepted."
   type        = string
   default     = ""
+
+  validation {
+    condition     = var.forecast_tick_cron_expression == ""
+    error_message = "forecast_tick_cron_expression must stay empty: its Python runner was removed and no FDAI image contains a replacement, so the job could not start."
+  }
 }
 
 variable "cost_governance_image" {
@@ -712,9 +772,9 @@ variable "forecast_targets_json" {
 # ---------------------------------------------------------------------------
 
 variable "inventory_cron_expression" {
-  description = "Cron for inventory change drains, due checks, and failed-attempt retries. Not-due ticks exit after one state query. Empty disables the job."
+  description = "Cron for the one-shot inventory sync. Every run is a full Resource Graph scan with no due check. Empty disables the job."
   type        = string
-  default     = "* * * * *"
+  default     = "*/5 * * * *"
 }
 
 variable "inventory_kubernetes_api_server" {
@@ -842,9 +902,14 @@ variable "inventory_kubernetes_cluster_bindings_json" {
 }
 
 variable "browser_evidence_cleanup_cron_expression" {
-  description = "Cron for the bounded browser-evidence retention Job. Empty disables the Job."
+  description = "Cron for the bounded browser-evidence retention Job. No runner is available, so only an empty value is accepted."
   type        = string
   default     = ""
+
+  validation {
+    condition     = var.browser_evidence_cleanup_cron_expression == ""
+    error_message = "browser_evidence_cleanup_cron_expression must stay empty: its Python runner was removed and no FDAI image contains a replacement, so the job could not start."
+  }
 }
 
 variable "browser_evidence_cleanup_limit" {
@@ -859,9 +924,14 @@ variable "browser_evidence_cleanup_limit" {
 }
 
 variable "operational_history_lifecycle_cron_expression" {
-  description = "UTC cron for the shadow operational-history lifecycle Job. Empty disables the Job and its archive storage."
+  description = "UTC cron for the shadow operational-history lifecycle Job. The archive storage follows enable_operational_history and is kept. No runner is available, so only an empty value is accepted."
   type        = string
-  default     = "0 * * * *"
+  default     = ""
+
+  validation {
+    condition     = var.operational_history_lifecycle_cron_expression == ""
+    error_message = "operational_history_lifecycle_cron_expression must stay empty: its Python runner was removed and no FDAI image contains a replacement, so the job could not start."
+  }
 }
 
 variable "operational_history_lifecycle_max_partitions" {
@@ -876,15 +946,25 @@ variable "operational_history_lifecycle_max_partitions" {
 }
 
 variable "observation_campaign_cron_expression" {
-  description = "Cron for the due-checked permission-aware observation campaign. Empty disables the job."
+  description = "Cron for the separate observation campaign Job. The Core service runs its own observation loop. No runner is available, so only an empty value is accepted."
   type        = string
-  default     = "* * * * *"
+  default     = ""
+
+  validation {
+    condition     = var.observation_campaign_cron_expression == ""
+    error_message = "observation_campaign_cron_expression must stay empty: its Python runner was removed and no FDAI image contains a replacement, so the job could not start."
+  }
 }
 
 variable "wara_assessment_cron_expression" {
-  description = "Cron for the read-only WARA assessment. Empty disables the job."
+  description = "Cron for the read-only WARA assessment. No runner is available, so only an empty value is accepted."
   type        = string
   default     = ""
+
+  validation {
+    condition     = var.wara_assessment_cron_expression == ""
+    error_message = "wara_assessment_cron_expression must stay empty: its Python runner was removed and no FDAI image contains a replacement, so the job could not start."
+  }
 }
 
 variable "wara_assessment_workload_ids" {
@@ -2364,6 +2444,12 @@ variable "mandatory_approved_aoai_model_max_capacity" {
   description = "Approved Azure OpenAI model name -> max SKU capacity map for AL-20 deployment governance (P5-08)."
   type        = map(number)
   default     = {}
+}
+
+variable "mandatory_approved_aoai_skus" {
+  description = "Approved Azure OpenAI deployment SKU names for AL-20, for example Standard or GlobalStandard. An empty list does not enforce the SKU."
+  type        = list(string)
+  default     = []
 }
 
 variable "mandatory_approved_slot_names" {

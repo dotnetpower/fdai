@@ -1,8 +1,8 @@
 ---
 title: 권한 인식 관측 캠페인
 translation_of: observation-campaign.md
-translation_source_sha: fa0ad13f5abaf273dd4e9b04aea06df860e10590
-translation_revised: 2026-11-01
+translation_source_sha: a023874551442b3ddb629e2852d94ff8994a4180
+translation_revised: 2026-12-25
 ---
 
 # 권한 인식 관측 캠페인
@@ -38,10 +38,10 @@ translation_revised: 2026-11-01
 
 | 도메인 | 기본 수집 | 책임 에이전트 | 프로바이더 예시 |
 |--------|-----------|---------------|-----------------|
-| `inventory` | 매분 기동하고 6시간 게이트가 실행 조건을 만족하거나 관측된 변경이 하한을 넘어 조정되지 않았으면 완전 조정 | Huginn | Azure Resource Graph와 ARM 대체 경로 |
+| `inventory` | campaign 설계: 매분 기동하고 6시간 게이트가 실행 조건을 만족하거나 관측된 변경이 하한을 넘어 조정되지 않았으면 완전 조정. 배포된 루트 스택 인벤토리 작업은 대신 실행 시점 도래 여부 확인 없이 기본 5분마다 전체 스캔 | Huginn | Azure Resource Graph와 ARM 대체 경로 |
 | `activity-log` | 지속 push와 커서 기반 복구 pull | Huginn | Event Grid, Event Hubs, Azure Activity Log REST |
 | `resource-health` | 가능한 경우 이벤트 기반, 그리고 범위가 제한된 주기 검사 | Heimdall | Resource Health, ARG `HealthResources` |
-| `service-health` | 가능한 경우 이벤트 기반, 그리고 범위가 제한된 주기 검사 | Heimdall | Service Health 활성 이벤트 |
+| `service-health` | 가능한 경우 이벤트 기반, 그리고 범위가 제한된 주기 검사 | Heimdall | 수명 주기 상태를 포함한 모든 유형의 Service Health 이벤트 |
 | `metrics` | 출처 최신성을 포함한 1분 분석기 틱 | Heimdall 또는 Freyr | Prometheus, Azure Monitor Metrics, Log Analytics 메트릭 |
 | `logs` | 승인된 테이블의 커서 또는 시간 구간 조회 | Heimdall | Log Analytics KQL, 플랫폼 진단 로그 |
 | `guest-logs` | 인시던트가 시작하고 범위가 제한된 주기 커버리지 검사 | Heimdall | Windows 종료 이벤트, Linux syslog |
@@ -84,6 +84,43 @@ translation_revised: 2026-11-01
 `failed`는 예상하지 못한 계약, 영속성 또는 프로바이더 실패에만 사용합니다. 성공한 빈 결과는
 승인된 조회가 완료되어 일치 기록을 찾지 못했다는 뜻이며, 조회하지 않은 출처가 정상이라는 뜻이
 아닙니다.
+
+### Service Health 이벤트 수명 주기
+
+`service-health` 출처는 30일 범위의 모든 이벤트 유형을 읽고, tracking id와 해시한 구독
+scope마다 수명 주기 기록을 하나 유지합니다. tracking id, 이벤트 유형, 상태, 제목, 이벤트 수준,
+영향 시작 시각 및 마지막 갱신 시각을 각각 길이를 제한해 읽습니다. 자유 형식 본문은 저장하지
+않습니다.
+
+| 관측 | 결과 |
+|------|------|
+| 새 `Active` 이벤트 | 열고 알림을 보냅니다 |
+| 계속 `Active` | 갱신하며, UTC 기준 하루에 한 번 다시 알립니다 |
+| 명시적인 `Resolved` 상태 | 알림 해제 경로로 해결 처리합니다 |
+| `Resolved` 이후의 `Active` | 다시 열고 알림을 보냅니다 |
+| 읽기 결과에 이벤트 없음 | 변경하지 않으며, 부재만으로는 해결하지 않습니다 |
+| 실패하거나 잘린 읽기 | 변경하지 않고 출처 공백으로 기록합니다 |
+
+| 이벤트 유형 | 알림 종류 | 심각도 |
+|-------------|-----------|--------|
+| `ServiceIssue` | `service_health_outage` | Critical |
+| `SecurityAdvisory` | `service_health_security_advisory` | High |
+| `PlannedMaintenance` | `service_health_planned_maintenance` | Low |
+| `HealthAdvisory` | `service_health_advisory` | Low |
+| `Billing` | `service_health_billing_notice` | Low |
+| 그 밖의 값 | `service_health_unclassified` | Low |
+
+Low 알림은 Console에만 기록하고 webhook이나 email은 보내지 않습니다. 활성 `ServiceIssue`
+이벤트만 성능 저하 항목으로 셉니다. 운영자가 이미 확인한 알림은 이벤트가 해결되어도 확인 상태를
+유지합니다.
+
+상태는 `state_kv`의 `observation-campaign:service-health:<scope>`에 저장하므로 재시작 후에도 해결
+처리가 동작합니다. scope당 최대 256개 이벤트를 보관하며 가장 오래된 해결 항목부터 삭제합니다.
+페이지 제한을 넘거나 다음 링크를 따라갈 수 없는 목록은 `partial_degraded`로 보고합니다. 해석할
+수 없는 이벤트, 가득 찬 상태 맵, 또는 상태, ontology, 알림 해제 쓰기 실패도 범위가 제한된 사유
+코드와 함께 출처를 성능 저하로 표시합니다. Ontology 쓰기에는 마이그레이션 `0012`가 등록하는
+`ServiceHealthEvent`와 `affects_scope` 유형, 그리고 해당 구독 scope에 이미 기록된 resource가
+필요합니다.
 
 ## 권한 및 커버리지 모델
 
@@ -135,7 +172,7 @@ translation_revised: 2026-11-01
 | 상태 및 커서 저장소 | Loopback PostgreSQL | Service-owned PostgreSQL |
 | Azure 자격 증명 | 현재 승인된 로컬 읽기 자격 증명 어댑터 | 전용 읽기 전용 Managed Identity |
 | 이벤트 전송 | 로컬 Redpanda Kafka wire | Event Hubs Kafka wire |
-| scheduler | 로컬 작업 실행기 | Container Apps Job |
+| scheduler | 로컬 작업 실행기 | 루트 스택에는 campaign 작업의 실행기가 없음. Core 서비스가 자체 관측 루프를 실행하지만 동등하다고 주장하지 않음 |
 | 출처 카탈로그 및 동작 | 동일 | 동일 |
 
 실행 장소를 바꿔도 출처 구성원, 간격, 제한, 대체 순서, 사유 코드, 최신성, 커서,

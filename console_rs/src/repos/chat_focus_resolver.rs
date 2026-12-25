@@ -19,6 +19,7 @@ use fdai_domain_core::chat_focus_grounding::{
 use serde_json::Value;
 
 use crate::db::{cell_str, quote_like_contains, DbHandle};
+use crate::repos::overview::INCIDENT_STATE_SQL;
 
 #[derive(Clone, Debug, Default)]
 pub struct FocusLedgerEvidence {
@@ -1565,9 +1566,9 @@ async fn resolve_incident_ledger(
 ) -> bool {
     let safe_days = window_days.clamp(1, 365);
     let inc_sql = if identifier.trim().is_empty() {
-        String::from(
+        format!(
             "SELECT correlation_id, COALESCE(canonical_incident_number, correlation_id), \
-                    COALESCE(search_document, ''), projected_severity, projected_state, \
+                    COALESCE(search_document, ''), projected_severity, {INCIDENT_STATE_SQL}, \
                     projected_vertical, last_seq::text \
              FROM operator_incident_projection \
              WHERE valid_to_seq IS NULL \
@@ -1577,7 +1578,7 @@ async fn resolve_incident_ledger(
         let like = quote_like_contains(identifier.trim());
         format!(
             "SELECT correlation_id, COALESCE(canonical_incident_number, correlation_id), \
-                    COALESCE(search_document, ''), projected_severity, projected_state, \
+                    COALESCE(search_document, ''), projected_severity, {INCIDENT_STATE_SQL}, \
                     projected_vertical, last_seq::text \
              FROM operator_incident_projection \
              WHERE valid_to_seq IS NULL \

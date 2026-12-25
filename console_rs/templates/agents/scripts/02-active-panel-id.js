@@ -390,6 +390,12 @@
       return { label: "읽기 전용 (관측 · 분석)", tone: "live", desc: "관측·추론·증거 검증만 수행하며 리소스를 직접 변경하지 않습니다." };
     }
 
+    /** One wording for the two steward slots, so an empty pair is not spelled out twice. */
+    function stewardPairKo(primary, backup) {
+      if (primary !== backup) return `주 ${primary} · 백업 ${backup}`;
+      return primary === "미배정" ? "주·백업 모두 미배정" : primary;
+    }
+
     function buildRichAgentBlocks(a, opts) {
       const options = opts || {};
       const liveMode = isLiveModeNow();
@@ -420,18 +426,27 @@
         : (evCount != null
             ? (evCount > 0 ? `${evCount.toLocaleString()}건 (누적)` : "0건 (대기)")
             : (liveMode ? "미측정" : "Sample 표본"));
-      const shareLabel = sharePct != null && evCount > 0 ? ` · 전체 ${sharePct}%` : "";
+      const stewardText = stewardPairKo(stewardPrimary, stewardBackup);
       const kvGrid = createKvGridEl([
-        ["최근 7일 활동", `${active7dText}${shareLabel}`],
+        ["최근 7일 활동", active7dText],
+        // The share is of the whole ledger, so it belongs to the cumulative count and not to the 7-day one.
+        ...(evCount7d != null && evCount > 0
+          ? [["누적 활동", `${evCount.toLocaleString()}건${sharePct ? ` (전체 기록의 ${sharePct}%)` : ""}`]]
+          : []),
         ["권한 경계", createBadgeEl(auth.tone, auth.label)],
         ["실행 모드 · 최근 관측", `${modeVal} · ${a.observed && a.since ? a.since : "미측정"}`],
         // Stewards are never read when the handover panel is disabled.
-        ...(window.fdaiIsPanelDisabled?.("handover") ? [] : [["주 / 백업 담당자", isStewardAtRisk
-          ? createBadgeEl("sre", `주 ${stewardPrimary} · 백업 ${stewardBackup}`)
-          : `주 ${stewardPrimary} · 백업 ${stewardBackup}`]])
+        ...(window.fdaiIsPanelDisabled?.("handover") ? [] : [["담당자", isStewardAtRisk
+          ? createBadgeEl("sre", stewardText)
+          : stewardText]])
       ]);
       blocks.push(createEl("div", { className: "ag-dr-section cs-dr-section" },
-        createSummaryCallout(`${a.work} (${auth.desc})`),
+        createEl("div", { className: "cs-dr-section-title", text: "요약" }),
+        createSummaryCallout(auth.desc),
+        createEl("p", { className: "ag-dr-latest" },
+          createEl("span", { text: "가장 최근 작업" }),
+          createEl("strong", { text: a.workHeadline || a.work })
+        ),
         kvGrid
       ));
 
@@ -470,7 +485,8 @@
               dedupKey,
               repeatCount: 1,
               title: explicitTitle,
-              sub: `${rel ? `${rel} · ` : ""}${tsLabel} · ${copy.modeShort}`,
+              // The mode is listed once above; repeat it only when this record ran in another one.
+              sub: [rel, tsLabel, copy.modeShort === modeVal ? "" : copy.modeShort].filter(Boolean).join(" · "),
               badge,
               tone: copy.sevKo === "긴급" || copy.sevKo === "높음" ? "sre" : "live",
               href: Sel.buildUrl("agent-activity", `${cid}::seq-${r.seq || 0}`)
@@ -582,7 +598,7 @@
       }
       blocks.push(createEl("div", { className: "ag-dr-section cs-dr-section cs-subpanel" },
         createEl("div", { className: "ag-dr-sec-head" },
-          createEl("span", { className: "cs-dr-section-title", text: "협력 에이전트 체인" }),
+          createEl("span", { className: "cs-dr-section-title", text: "함께 일하는 에이전트" }),
           createEl("span", { text: `보고 상위: ${a.reportsTo || "-"}` })
         ),
         chainWrap
@@ -941,6 +957,14 @@
       return body;
     }
 
+    /** Names a side panel after the selected item: header text and accessible name. */
+    function nameInspector(insp, label) {
+      if (!insp) return;
+      insp.setAttribute("aria-label", label);
+      const head = insp.querySelector(":scope > .cs-float-inline-head .cs-float-inline-title");
+      if (head) head.textContent = label;
+    }
+
     function openDomainInspector(inspId, triggerEl, opts) {
       const aside = document.getElementById(inspId);
       if (!aside) return;
@@ -1079,6 +1103,7 @@
         createEl("div", { className: "ag-insp-action-bar" }, primaryActBtn, secRouteBtn, secChatBtn)
       );
 
+      nameInspector(document.getElementById("agInspector"), `${a.name} · ${a.shortRole}`);
       setInspectorContent(document.getElementById("agInspector"), [cardHead, ...richBlocks, cardActions]);
     }
 

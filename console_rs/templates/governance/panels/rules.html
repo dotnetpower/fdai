@@ -476,24 +476,18 @@
       </div>
     </div>
 
-    <aside class="gov-inspector" id="govRuleInspector" aria-label="선택 규칙 상세 및 활성화 심사 패널">
+    <aside class="gov-inspector" id="govRuleInspector" aria-label="규칙 상세">
       <div id="govMandatoryInspector" class="mm-root mm-inspector" data-i18n-skip></div>
-      <div class="card-head" style="margin:0">
-        <div style="min-width:0">
-          <span class="gov-rule-id" id="inspRuleId">RULE-SRE-014</span>
-          <h3 class="card-title" id="inspRuleTitle" style="margin-top:2px">AKS 노드 풀 CPU 포화 5분 전 조기 예측</h3>
-          <div class="cell-muted" id="inspRuleTitleEn" style="font-size:12px;margin-top:2px" hidden></div>
-        </div>
-        <div class="toolbar-inline" style="gap:6px;flex:0 0 auto">
-          <button type="button" class="cs-btn cs-btn-sm" id="inspRuleCopyBtn" data-copy-text="RULE-SRE-014" data-action-surface="copy">ID 복사</button>
-          <button type="button" class="cs-btn cs-btn-sm" id="inspRuleCopyJsonBtn" data-action-surface="copy" aria-label="선택 규칙 상세 정보 복사">규칙 정보 복사</button>
-          <button type="button" class="cs-btn cs-btn-sm" id="inspRuleChecklistBtn" data-action-surface="none" aria-label="선택 핵심 규칙을 운영 체크리스트에 추가">체크리스트 추가</button>
-        </div>
+      <div hidden>
+        <span class="gov-rule-id" id="inspRuleId"></span>
+        <h3 class="card-title" id="inspRuleTitle"></h3>
+        <div class="cell-muted" id="inspRuleTitleEn" hidden></div>
       </div>
       <div class="gov-chip-wrap" id="inspRuleBadges"></div>
 
       <div class="insp-card">
-        <div class="insp-title">1. 규칙 요약 · 적용 대상 · 공식 출처</div>
+        <div class="insp-title">요약</div>
+        <p class="insp-summary" id="inspRuleResult" style="font-weight:600" hidden></p>
         <p class="insp-summary" id="inspRuleSummary"></p>
         <div class="insp-kv" id="inspRuleObjTypeRow"><span>대상 유형</span><strong id="inspRuleObjType"></strong></div>
         <div class="insp-kv"><span>Azure 리소스</span><strong id="inspRuleResource" class="gov-res-cell"></strong></div>
@@ -501,17 +495,27 @@
         <div class="insp-kv" id="inspRuleSourceRow" hidden><span>공식 출처</span><a id="inspRuleSourceLink" href="https://learn.microsoft.com/azure/governance/" target="_blank" rel="noopener noreferrer" data-action-surface="external" style="font-size:12px;color:var(--sig-live-text);text-decoration:underline">공식 문서 열기</a></div>
       </div>
 
+      <div class="insp-card">
+        <details class="cs-disclosure" open>
+          <summary><span id="inspCiteTitle">평가 결과와 해당 리소스</span></summary>
+          <div class="disc-body" style="display:grid;gap:10px;padding-top:8px">
+            <div class="gov-chip-wrap" id="inspRuleCitations"></div>
+            <ul class="gov-timeline-list" id="inspRuleFindings"></ul>
+          </div>
+        </details>
+      </div>
+
       <div class="insp-card" id="inspRuleGuidanceCard">
         <details class="cs-disclosure" open>
-          <summary><span id="inspRuleGuidanceTitle">2. 위반 사유 · 수정 방향 (Before → After)</span></summary>
+          <summary><span id="inspRuleGuidanceTitle">위반 조건과 권장 설정</span></summary>
           <div class="disc-body" style="padding-top:8px">
             <div class="gov-guide-grid">
               <div class="gov-guide-box">
-                <div class="gov-guide-label"><span id="inspRuleCurrentStateLabel">현재 상태 (위반 조건 · 운영 평가)</span><span class="cs-status-inline" id="inspRuleBaselineBadge"><span class="cs-dot" style="background:var(--sig-auto)"></span><span>평가 대기</span></span></div>
+                <div class="gov-guide-label"><span id="inspRuleCurrentStateLabel">위반으로 보는 조건</span><span class="cs-status-inline" id="inspRuleBaselineBadge"><span class="cs-dot" style="background:var(--sig-auto)"></span><span>평가 대기</span></span></div>
                 <p class="gov-guide-text" id="inspRuleCurrentState"></p>
               </div>
               <div class="gov-guide-box">
-                <div class="gov-guide-label"><span id="inspRuleRecommendedLabel">권장 설정 (목표 구성 · 교정 템플릿)</span><span class="cs-status-inline" id="inspRuleRemBadge"><span class="cs-dot" style="background:var(--sig-live)"></span><span>권장 구성</span></span></div>
+                <div class="gov-guide-label"><span id="inspRuleRecommendedLabel">권장 설정</span><span class="cs-status-inline" id="inspRuleRemBadge"><span class="cs-dot" style="background:var(--sig-live)"></span><span>권장 구성</span></span></div>
                 <p class="gov-guide-text" id="inspRuleRecommended"></p>
                 <div class="cell-mono" id="inspRuleRemediationRef" style="font-size:12px;color:var(--cs-text-soft)" hidden></div>
               </div>
@@ -522,15 +526,15 @@
 
       <div class="insp-card" id="inspRuleBenefitCard">
         <details class="cs-disclosure">
-          <summary><span>3. 적용 이점 · 검증 방법</span></summary>
+          <summary><span>적용 이점과 확인 방법</span></summary>
           <div class="disc-body" style="padding-top:8px">
             <div class="gov-guide-grid">
               <div class="gov-guide-box">
-                <div class="gov-guide-label"><span>적용 이점 (기대 효과)</span></div>
+                <div class="gov-guide-label"><span>적용 이점</span></div>
                 <p class="gov-guide-text" id="inspRuleBenefit"></p>
               </div>
               <div class="gov-guide-box">
-                <div class="gov-guide-label"><span>검증 방법</span></div>
+                <div class="gov-guide-label"><span>확인 방법</span></div>
                 <p class="gov-guide-text" id="inspRuleVerify"></p>
                 <div class="cell-mono" id="inspRuleEvalProps" style="font-size:12px;color:var(--cs-text-soft)" hidden></div>
               </div>
@@ -541,7 +545,7 @@
 
       <div class="insp-card">
         <details class="cs-disclosure">
-          <summary><span id="inspCodeTitle">4. 규칙 기반 평가 조건 (YAML / Rego)</span></summary>
+          <summary><span id="inspCodeTitle">평가 조건 원문</span></summary>
           <div class="disc-body" style="padding-top:8px">
             <div class="gov-code-host" id="inspRuleCondition" data-gov-code-host data-code-lang="auto" data-code-title="규칙 기반 평가 조건"></div>
           </div>
@@ -549,9 +553,9 @@
       </div>
 
       <div class="insp-card" id="inspActivationBlock">
-        <div class="insp-title">5. 규칙 활성화 제어 (긴급·높음 필수 활성)</div>
+        <div class="insp-title">규칙 켜기 · 끄기</div>
         <div class="insp-kv"><span>현재 활성화 상태</span><strong id="inspActState"></strong></div>
-        <div class="insp-kv"><span>심각도 정책</span><strong id="inspActPolicy"></strong></div>
+        <div class="insp-kv" id="inspActPolicyRow"><span>심각도 정책</span><strong id="inspActPolicy"></strong></div>
         <div class="insp-kv"><span>요청자 · 승인자</span><strong id="inspActActors"></strong></div>
         <div class="insp-kv"><span>최근 변경 시각</span><strong id="inspActAt"></strong></div>
         <div class="toolbar-inline" id="inspQuickToggleRow" style="margin-top:8px;justify-content:space-between">
@@ -577,7 +581,7 @@
 
       <div class="insp-card" id="inspAssessmentInterviewCard" hidden>
         <div class="card-head" style="margin:0 0 8px">
-          <div class="insp-title" style="margin:0">5. 운영자 · 에이전트 인터뷰 수집 (미식별 정보)</div>
+          <div class="insp-title" style="margin:0">담당자 확인이 필요한 항목</div>
           <span class="cs-badge tone-neutral" id="inspInterviewStatusBadge"><span class="cs-dot"></span>인터뷰 필요</span>
         </div>
         <p class="insp-summary" id="inspInterviewGuide" style="margin:0 0 8px">자동 관측만으로 확인되지 않는 항목은 아래 공식 선택지를 체크해 저장하거나 AI 에이전트 인터뷰로 수집할 수 있습니다.</p>
@@ -594,18 +598,17 @@
       </div>
 
       <div class="insp-card">
-        <details class="cs-disclosure" open>
-          <summary><span id="inspCiteTitle">6. 내 구독 실측 위반 리소스 · 평가 결과</span></summary>
-          <div class="disc-body" style="display:grid;gap:10px;padding-top:8px">
-            <div class="gov-chip-wrap" id="inspRuleCitations"></div>
-            <ul class="gov-timeline-list" id="inspRuleFindings"></ul>
-            <div style="display:grid;gap:6px">
-              <button type="button" class="insp-action-item" data-open-chat-context data-action-surface="chat"><span>이 규칙 AI 채팅에 질문하기</span></button>
-              <a class="insp-action-item" href="/governance/ontology" data-action-surface="navigate"><span>온톨로지 리소스 보기</span></a>
-              <a class="insp-action-item" href="/governance/blast-radius" data-action-surface="navigate"><span>변경 영향 분석 시뮬레이션</span></a>
-            </div>
-          </div>
-        </details>
+        <div class="insp-title">관련 화면</div>
+        <div style="display:grid;gap:6px">
+          <button type="button" class="insp-action-item" data-open-chat-context data-action-surface="chat"><span>이 규칙을 채팅으로 질문</span></button>
+          <a class="insp-action-item" href="/governance/ontology" data-action-surface="navigate"><span>관계 그래프에서 보기</span></a>
+          <a class="insp-action-item" href="/governance/blast-radius" data-action-surface="navigate"><span>변경 영향 분석 보기</span></a>
+        </div>
+        <div class="toolbar-inline" style="gap:6px;margin-top:8px">
+          <button type="button" class="cs-btn cs-btn-sm" id="inspRuleCopyBtn" data-copy-text="RULE-SRE-014" data-action-surface="copy">ID 복사</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="inspRuleCopyJsonBtn" data-action-surface="copy" aria-label="선택 규칙 상세 정보 복사">규칙 정보 복사</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="inspRuleChecklistBtn" data-action-surface="none" aria-label="선택 핵심 규칙을 운영 체크리스트에 추가">체크리스트 추가</button>
+        </div>
       </div>
     </aside>
   </section>

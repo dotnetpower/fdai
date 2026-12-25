@@ -51,6 +51,7 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "운영자가 확인한 장애·고객 제보·수동 에스컬레이션을 장애 대응 목록에 직접 등록합니다.":
     "Add an incident confirmed by an operator, a customer report or a manual escalation to the incident list.",
   "장애 등록 창 닫기": "Close the incident form",
+  "입력한 내용을 등록하지 않고 닫습니다.": "Closes the form without registering what you typed.",
   "초기 상황 및 확인 내용 (10~2000자, 필수)": "First observations (10 to 2000 characters, required)",
   "장애 초기 상황 및 확인 내용": "First observations of the incident",
   "발생 시각, 영향받는 서비스/고객 범위, 확인된 오류 코드나 제보 내용을 구체적으로 기록하세요.":

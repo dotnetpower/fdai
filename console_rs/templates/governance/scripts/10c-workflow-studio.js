@@ -22,13 +22,36 @@
       production_evidence: "운영 전환 근거 대기",
       production_gate: "운영 전환 게이트",
       production_approval: "운영 전환 승인",
-      production_decision: "운영 전환 판정"
+      production_decision: "운영 전환 판정",
+      blast_radius: "영향 범위 확인",
+      restart_approval: "재시작 승인",
+      restart_service: "서비스 재시작",
+      change_risk: "변경 위험 확인",
+      scale_in_approval: "규모 축소 승인",
+      scale_in: "규모 축소",
+      scale_out: "규모 확장",
+      run_experiment: "실험 실행",
+      request_release: "배포 요청",
+      drain_primary: "주 시스템 트래픽 비우기",
+      failover: "예비 시스템으로 전환",
+      select_plan: "계획 선택",
+      change_window: "변경 가능 시간 확인",
+      change_approval: "변경 승인",
+      start_vm: "가상 머신 시작",
+      publish_summary: "결과 요약 발행",
+      open_fix_pr: "수정 PR 열기",
+      run_gpu_task: "GPU 작업 실행",
+      file_security_followup: "보안 후속 항목 등록"
     };
+    const WF_APPROVAL_ROLE_KO = { owner: "소유자", approver: "승인자", sre_lead: "SRE 리드", security_lead: "보안 담당자", operator: "운영자" };
     function humanizeWorkflowStepTitle(st, meta, isEn) {
       if (st?.title) return String(st.title);
       const id = String(st?.id || "").trim();
       if (!isEn && WF_STEP_ID_KO[id]) return WF_STEP_ID_KO[id];
-      if (id) return id.replace(/[_-]+/g, " ");
+      if (id) {
+        const words = id.replace(/[_-]+/g, " ");
+        return isEn ? words.charAt(0).toUpperCase() + words.slice(1) : words;
+      }
       return isEn ? meta.labelEn : meta.labelKo;
     }
 
@@ -208,24 +231,24 @@
         }
         const k = String(s?.kind || "").toLowerCase();
         if (k === "gate" && !isSafeWorkflowRefClient(s?.gate_ref)) {
-          addIssue(i, wfStudioT("안전한 gate_ref 필요", "Safe gate_ref required"));
+          addIssue(i, wfStudioT("정책 확인 기준을 지정하세요", "Set a policy check reference"));
         }
         if (k === "approval") {
           const q = Number(s?.quorum || 0);
           const t = Number(s?.timeout_seconds || 0);
           if (s?.no_self_approval === false || q < 1 || t < 60 || t > 86400) {
-            addIssue(i, wfStudioT("정족수/타임아웃/자가승인 금지 설정 확인", "Check quorum/timeout/no_self_approval"));
+            addIssue(i, wfStudioT("승인 인원과 만료 시간을 확인하세요", "Check the approval count and timeout"));
           }
         }
         if (k === "action") {
           if (!isSafeWorkflowRefClient(s?.action_type_ref)) {
-            addIssue(i, wfStudioT("와일드카드 없는 action_type_ref 필요", "Safe action_type_ref required"));
+            addIssue(i, wfStudioT("등록된 조치를 지정하세요", "Set a registered action"));
           }
           if (firstGate < 0 || firstGate > i) {
-            addIssue(i, wfStudioT("실행 전 정책 가드(gate) 단계 선행 필요", "Requires a policy gate step before action"));
+            addIssue(i, wfStudioT("실행 전에 정책 확인 단계가 필요합니다", "Needs a policy check before the action"));
           }
           if (firstAppr < 0 || firstAppr > i) {
-            addIssue(i, wfStudioT("실행 전 담당자 승인(approval) 단계 선행 필요", "Requires a human approval step before action"));
+            addIssue(i, wfStudioT("실행 전에 담당자 승인 단계가 필요합니다", "Needs a human approval before the action"));
           }
         }
       });
@@ -243,11 +266,11 @@
       if (!modeOk) errors.push(wfStudioT("초안은 반드시 shadow 모드여야 합니다.", "Drafts must stay in shadow mode."));
       checks.push({
         id: "shadow_mode_lock",
-        title_ko: "1. 관찰 전용 기본 잠금",
-        title_en: "1. Shadow Mode Default Lock",
+        title_ko: "1. 관찰 전용 잠금",
+        title_en: "1. Observe-Only Lock",
         passed: modeOk && nameOk,
-        detail_ko: modeOk && nameOk ? "관찰 전용 잠금 · 이름 형식 유효" : (modeOk ? "워크플로 이름 형식 확인 필요" : "관찰 전용 잠금 필수"),
-        detail_en: modeOk && nameOk ? "mode=shadow · valid slug" : (modeOk ? "Check workflow name slug" : "Shadow mode lock required")
+        detail_ko: modeOk && nameOk ? "실제 리소스를 바꾸지 않습니다" : (modeOk ? "워크플로 이름 형식을 확인하세요" : "관찰 전용으로 바꾸세요"),
+        detail_en: modeOk && nameOk ? "No resource is changed" : (modeOk ? "Check workflow name slug" : "Shadow mode lock required")
       });
 
       const trigSig = String(m.trigger?.signal_type || "").trim();
@@ -255,11 +278,11 @@
       if (!trigOk) errors.push(wfStudioT("트리거 신호를 입력하세요.", "Trigger signal is required."));
       checks.push({
         id: "deterministic_trigger",
-        title_ko: "2. 규칙 기반 트리거(Heimdall) 조건",
-        title_en: "2. Deterministic Trigger (Heimdall)",
+        title_ko: "2. 시작 조건 (Heimdall)",
+        title_en: "2. Start Condition (Heimdall)",
         passed: trigOk,
-        detail_ko: trigOk ? trigSig : "트리거 미입력",
-        detail_en: trigOk ? trigSig : "Trigger signal missing"
+        detail_ko: trigOk ? "시작 신호가 지정되어 있습니다" : "시작 신호를 입력하세요",
+        detail_en: trigOk ? "A start signal is set" : "Enter a start signal"
       });
 
       const steps = Array.isArray(m.steps) ? m.steps : [];
@@ -295,11 +318,11 @@
       if (!gateOk) errors.push(wfStudioT("action 선행 정책·영향반경 가드(gate) 단계가 필요합니다.", "At least one policy/risk gate step preceding action is required."));
       checks.push({
         id: "policy_risk_guard",
-        title_ko: "3. 정책·영향반경 가드(Forseti)",
-        title_en: "3. Policy & Risk Guard (Forseti)",
+        title_ko: "3. 실행 전 정책 확인 (Forseti)",
+        title_en: "3. Policy Check Before Action (Forseti)",
         passed: gateOk,
-        detail_ko: gateOk ? "게이트 선행 배치 확인됨" : "action 앞 gate 단계 필요",
-        detail_en: gateOk ? "Gate precedes action" : "Gate step required before action"
+        detail_ko: gateOk ? "실행 단계 앞에 있습니다" : "실행 단계 앞에 정책 확인 단계를 추가하세요",
+        detail_en: gateOk ? "Placed before the action" : "Add a policy check before the action"
       });
 
       const appr = steps.find((s) => s.kind === "approval");
@@ -308,11 +331,11 @@
       if (!apprOk) errors.push(wfStudioT("action 선행 담당자 승인(approval) 단계가 필요합니다.", "Human approval step preceding action with no_self_approval & valid timeout is required."));
       checks.push({
         id: "human_approval_gate",
-        title_ko: "4. 담당자 승인(Var) · 자가승인 금지",
-        title_en: "4. Human Approval (Var) · No Self-Approval",
+        title_ko: "4. 실행 전 담당자 승인 (Var)",
+        title_en: "4. Human Approval Before Action (Var)",
         passed: apprOk,
-        detail_ko: apprOk ? "action 선행 · no_self_approval=true · 정족수 준수" : "action 앞 approval 설정 미충족",
-        detail_en: apprOk ? "Precedes action · no_self_approval=true" : "Approval step before action incomplete"
+        detail_ko: apprOk ? "실행 전에 승인을 받으며 본인 승인은 막습니다" : "실행 단계 앞에 승인 단계를 추가하세요",
+        detail_en: apprOk ? "Approved before the action, with no self-approval" : "Add an approval step before the action"
       });
 
       const acts = steps.filter((s) => s.kind === "action");
@@ -320,11 +343,11 @@
       if (!actOk) errors.push(wfStudioT("유효한 ActionType(action) 단계 및 고유 단계 ID가 필요합니다.", "Valid bounded action_type_ref and unique step IDs are required."));
       checks.push({
         id: "bounded_action_type",
-        title_ko: "5. 등록 ActionType 경계(Thor)",
-        title_en: "5. Bounded ActionType (Thor)",
+        title_ko: "5. 등록된 조치만 실행 (Thor)",
+        title_en: "5. Registered Actions Only (Thor)",
         passed: actOk,
-        detail_ko: actOk ? `action 단계 ${acts.length}건 유효 · 고유 ID 확인` : "action_type_ref 또는 단계 ID 확인 필요",
-        detail_en: actOk ? `${acts.length} valid bounded action step(s)` : "Check action_type_ref / unique step IDs"
+        detail_ko: actOk ? `등록된 조치 ${acts.length}건을 사용합니다` : "조치 이름과 단계 ID를 확인하세요",
+        detail_en: actOk ? `Registered actions: ${acts.length}` : "Check the action name and step ID"
       });
 
       const antiLen = String(m.anti_scope || "").trim().length;
@@ -334,22 +357,22 @@
       if (!stopOk) errors.push(wfStudioT("anti_scope(12자+) 및 승격 게이트(14일+/20표본+)가 필요합니다.", "anti_scope (12+ chars) and promotion gate floor (14d+/20+ samples) required."));
       checks.push({
         id: "stop_condition_and_promotion_gate",
-        title_ko: "6. 중지 조건(anti_scope) · 승격 바닥",
-        title_en: "6. Stop Condition (anti_scope) & Promotion Floor",
+        title_ko: "6. 중지 조건과 관찰 기준",
+        title_en: "6. Stop Condition and Observation Floor",
         passed: stopOk,
-        detail_ko: stopOk ? `Shadow ${pgDays}일 · 표본 ${pgSamples}건` : "anti_scope/승격 기준 미달",
-        detail_en: stopOk ? `Shadow ${pgDays}d · ${pgSamples} samples` : "Strengthen anti_scope / promotion floor"
+        detail_ko: stopOk ? `관찰 ${pgDays}일, 표본 ${pgSamples}건 이상` : "중지 조건과 관찰 기준을 채우세요",
+        detail_en: stopOk ? `At least ${pgDays} days and ${pgSamples} samples` : "Fill in the stop condition and observation floor"
       });
 
       const hasVerify = steps.some((s) => s.kind === "verify" || s.kind === "audit");
       if (!hasVerify) warnings.push(wfStudioT("독립 검증(verify) 단계 추가를 권장합니다.", "Adding an independent verify step is recommended."));
       checks.push({
         id: "independent_verify_audit",
-        title_ko: "7. 독립 효과 검증(Vidar) · 2단계 감사(Saga)",
-        title_en: "7. Independent Verify (Vidar) & Audit (Saga)",
+        title_ko: "7. 실행 뒤 효과 확인 (Vidar·Saga)",
+        title_en: "7. Effect Check After Action (Vidar·Saga)",
         passed: hasVerify,
-        detail_ko: hasVerify ? "독립 검증·감사 봉인 포함됨" : "verify 단계 권장",
-        detail_en: hasVerify ? "Independent verify & audit seal included" : "Verify step recommended"
+        detail_ko: hasVerify ? "확인 단계가 있습니다" : "실행 뒤 확인 단계를 추가하는 것이 좋습니다",
+        detail_en: hasVerify ? "A verification step is included" : "Adding a verification step is recommended"
       });
 
       const passedCount = checks.filter((c) => c.passed).length;
@@ -403,10 +426,48 @@
     }
 
     function openWorkflowInspectorPanel(triggerEl) {
-      const aside = document.querySelector('.panel-view[data-panel-id="workflow-builder"] [data-float-inspector="panel"], .panel-view[data-panel-id="workflow-builder"] aside.wb-col-inspector, body > aside.wb-col-inspector.is-float-open');
+      const aside = document.getElementById("wfStepInspector");
       if (aside && typeof window.fdaiOpenInlineInspector === "function") {
         window.fdaiOpenInlineInspector(aside, triggerEl || null);
+        renderWorkflowInspectorHead();
       }
+    }
+
+    // Title, summary and facts of the selected step. An open inspector sits under <body>, so find it by id.
+    function renderWorkflowInspectorHead() {
+      const aside = document.getElementById("wfStepInspector");
+      if (!aside) return;
+      const isEn = wfStudioIsEn();
+      const steps = wfStudioState.steps || [];
+      const idx = wfStudioState.selectedIdx;
+      const st = idx >= 0 ? steps[idx] : null;
+      const kind = st ? String(st.kind || "gate").toLowerCase() : "trigger";
+      const meta = WF_STEP_KIND_META[kind] || WF_STEP_KIND_META.gate;
+      const role = String(st?.approval_role || "owner").toLowerCase();
+      setGovInspectorTitle(aside, st ? humanizeWorkflowStepTitle(st, meta, isEn) : wfStudioT("시작 조건", "Start condition"));
+      setGovInspectorSummary(aside, govWfStepSummary({
+        kind,
+        triggerKind: wfStudioState.trigger?.kind,
+        role: isEn ? role.replace(/_/g, " ") : (WF_APPROVAL_ROLE_KO[role] || role),
+        quorum: st?.quorum,
+        timeoutSeconds: st?.timeout_seconds,
+        action: st?.action_type_ref ? (isEn ? st.action_type_ref.split(".").pop().replace(/[-_]+/g, " ") : wfActionNameKo(st)) : ""
+      }, isEn));
+      const setF = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+      setF("wfInspWorkflow", isEn ? wfStudioState.name.replace(/[-_]+/g, " ") : hWorkflowName(wfStudioState.name));
+      setF("wfInspOrder", isEn ? `Step ${idx + 2} of ${steps.length + 1}` : `전체 ${steps.length + 1}단계 중 ${idx + 2}번째`);
+      setF("wfInspKind", isEn ? meta.labelEn : meta.labelKo);
+      renderInspectorTechDetails(document.getElementById("wfInspLinks"), [
+        [wfStudioT("워크플로 ID", "Workflow ID"), wfStudioState.name],
+        [wfStudioT("단계 ID", "Step ID"), st?.id],
+        [wfStudioT("참조 ID", "Reference ID"), st ? (kind === "gate" ? st.gate_ref : kind === "action" ? st.action_type_ref : st.verify_ref) : wfStudioState.trigger?.signal_type]
+      ], "wfTechDetails");
+    }
+
+    // The action's own name when there is a Korean one, else the step name.
+    function wfActionNameKo(st) {
+      const name = String(hAction(st.action_type_ref) || "");
+      return /[가-힣]/.test(name) && !/[a-z]{3,} [a-z]{2,}/.test(name) ? name : humanizeWorkflowStepTitle(st, WF_STEP_KIND_META.action, false);
     }
 
     function renderWorkflowDagSvg(model) {
@@ -426,11 +487,10 @@
         },
         ...(model.steps || []).map((st, idx) => {
           const meta = WF_STEP_KIND_META[st.kind] || WF_STEP_KIND_META.gate;
-          const roleKoMap = { owner: "소유자", approver: "승인자", sre_lead: "SRE 리드", security_lead: "보안 담당자", operator: "운영자" };
           let sub = st.gate_ref || st.action_type_ref || st.verify_ref || st.approval_role || st.id || "";
           if (st.kind === "approval") {
             const rRaw = String(st.approval_role || "owner").toLowerCase();
-            const rLbl = isEn ? rRaw : (roleKoMap[rRaw] || rRaw);
+            const rLbl = isEn ? rRaw : (WF_APPROVAL_ROLE_KO[rRaw] || rRaw);
             const mins = Math.round(Number(st.timeout_seconds || 900) / 60);
             sub = isEn
               ? `${rLbl} · quorum ${st.quorum || 1} · ${mins}m`
@@ -731,7 +791,7 @@
       const idx = wfStudioState.selectedIdx;
       if (idx === -1) {
         const kindSel = mkEl("select", { className: "cs-select" });
-        [["signal", wfStudioT("신호 이벤트 (Signal)", "Signal Event")], ["schedule", wfStudioT("예약 주기 (Schedule)", "Schedule")], ["metric", wfStudioT("임계 메트릭 (Metric)", "Metric Threshold")]].forEach(([v, l]) => {
+        [["signal", wfStudioT("신호가 들어올 때", "On a signal")], ["schedule", wfStudioT("정해진 주기", "On a schedule")], ["metric", wfStudioT("지표가 기준을 넘을 때", "On a metric threshold")]].forEach(([v, l]) => {
           const o = mkEl("option", { value: v }, l);
           if ((wfStudioState.trigger?.kind || "signal") === v) o.selected = true;
           kindSel.appendChild(o);
@@ -747,8 +807,8 @@
           localWorkflowDraftActive = true;
           syncWorkflowStudioUi(false, true);
         });
-        host.appendChild(mkField(wfStudioT("트리거 유형", "Trigger Kind"), kindSel));
-        host.appendChild(mkField(wfStudioT("결정론 조건 / 신호", "Deterministic Condition / Signal"), sigInp));
+        host.appendChild(mkField(wfStudioT("시작 방식", "Start type"), kindSel));
+        host.appendChild(mkField(wfStudioT("시작 신호 또는 주기", "Start signal or schedule"), sigInp));
         return;
       }
 
@@ -774,15 +834,19 @@
       idInp.addEventListener("input", () => { st.id = idInp.value; localWorkflowDraftActive = true; syncWorkflowStudioUi(false, true); });
       const titleInp = mkEl("input", { type: "text", className: "cs-input", "aria-label": wfStudioT("단계 표시 이름", "Step display title"), value: String(st.title || "") });
       titleInp.addEventListener("input", () => { st.title = titleInp.value; localWorkflowDraftActive = true; syncWorkflowStudioUi(false, true); });
+      const stepKind = String(st.kind || "gate").toLowerCase();
       const wfStepKindSelect = mkEl("select", { className: "cs-select", id: "wfStepKindSelect" });
       [
         ["gate", wfStudioT("정책·영향 가드 (Forseti)", "Policy & Risk Guard (Forseti)")],
         ["approval", wfStudioT("담당자 승인 (Var)", "Human Approval (Var)")],
-        ["action", wfStudioT("격리 실행 (Thor · Shadow)", "Isolated Action (Thor · Shadow)")],
+        ["action", wfStudioT("관찰 전용 실행 (Thor)", "Observe-only action (Thor)")],
         ["verify", wfStudioT("독립 검증·감사 (Vidar·Saga)", "Independent Verify & Audit")]
-      ].forEach(([v, l]) => {
+      ].concat(["parallel", "wait", "decision", "audit"].includes(stepKind)
+        ? [[stepKind, wfStudioT(WF_STEP_KIND_META[stepKind].labelKo, WF_STEP_KIND_META[stepKind].labelEn)]]
+        : []
+      ).forEach(([v, l]) => {
         const o = mkEl("option", { value: v }, l);
-        if (String(st.kind || "gate").toLowerCase() === v) o.selected = true;
+        if (stepKind === v) o.selected = true;
         wfStepKindSelect.appendChild(o);
       });
       wfStepKindSelect.addEventListener("change", () => {
@@ -809,7 +873,7 @@
       if (st.kind === "gate") {
         const gInp = mkEl("input", { type: "text", className: "cs-input", "aria-label": wfStudioT("게이트 참조", "Gate reference"), value: String(st.gate_ref || "") });
         gInp.addEventListener("input", () => { st.gate_ref = gInp.value; localWorkflowDraftActive = true; syncWorkflowStudioUi(false, true); });
-        host.appendChild(mkField(wfStudioT("게이트 참조 (gate_ref)", "Gate Reference"), gInp));
+        host.appendChild(mkField(wfStudioT("정책 확인 기준", "Policy check reference"), gInp));
       } else if (st.kind === "approval") {
         const roleInp = mkEl("input", { type: "text", className: "cs-input", "aria-label": wfStudioT("승인 역할", "Approval role"), value: String(st.approval_role || "owner") });
         roleInp.addEventListener("input", () => { st.approval_role = roleInp.value; localWorkflowDraftActive = true; syncWorkflowStudioUi(false, true); });
@@ -818,20 +882,20 @@
         const tInp = mkEl("input", { type: "number", className: "cs-input", "aria-label": wfStudioT("승인 만료 시간(초)", "Approval timeout seconds"), min: "60", max: "86400", value: String(st.timeout_seconds || 900) });
         tInp.addEventListener("input", () => { st.timeout_seconds = Math.max(60, Math.min(86400, Number(tInp.value || 900))); localWorkflowDraftActive = true; syncWorkflowStudioUi(false, true); });
         host.appendChild(mkField(wfStudioT("승인 역할", "Approval Role"), roleInp));
-        host.appendChild(mkField(wfStudioT("최소 정족수 (Quorum)", "Minimum Quorum"), qInp));
-        host.appendChild(mkField(wfStudioT("승인 만료 시간 (초, 60~86400)", "Timeout (sec)"), tInp));
-        host.appendChild(mkEl("span", { className: "cell-muted", style: "font-size:12px" }, wfStudioT("자가승인 금지(no_self_approval=true) · 침묵 자동 거부 고정", "no_self_approval=true · silence denies (locked)")));
+        host.appendChild(mkField(wfStudioT("필요한 승인 인원", "Approvals needed"), qInp));
+        host.appendChild(mkField(wfStudioT("승인 만료 시간 (초)", "Timeout (sec)"), tInp));
+        host.appendChild(mkEl("span", { className: "cell-muted", style: "font-size:12px" }, wfStudioT("본인 승인 금지와 시간 초과 시 거부는 바꿀 수 없습니다.", "Self-approval stays blocked, and no answer counts as a denial.")));
       } else if (st.kind === "action") {
         const aInp = mkEl("input", { type: "text", className: "cs-input", "aria-label": wfStudioT("등록 ActionType", "Registered ActionType"), value: String(st.action_type_ref || "") });
         aInp.addEventListener("input", () => { st.action_type_ref = aInp.value; localWorkflowDraftActive = true; syncWorkflowStudioUi(false, true); });
         const trInp = mkEl("input", { type: "text", className: "cs-input", "aria-label": wfStudioT("대상 리소스 표현식", "Target resource expression"), value: String(st.target_resource_ref || "${event.resource_ref}") });
         trInp.addEventListener("input", () => { st.target_resource_ref = trInp.value; localWorkflowDraftActive = true; syncWorkflowStudioUi(false, true); });
-        host.appendChild(mkField(wfStudioT("등록 ActionType", "Registered ActionType"), aInp));
-        host.appendChild(mkField(wfStudioT("대상 리소스 표현식", "Target Resource Ref"), trInp));
-      } else {
+        host.appendChild(mkField(wfStudioT("실행할 조치", "Action to run"), aInp));
+        host.appendChild(mkField(wfStudioT("대상 리소스", "Target resource"), trInp));
+      } else if (stepKind === "verify" || stepKind === "audit") {
         const vInp = mkEl("input", { type: "text", className: "cs-input", "aria-label": wfStudioT("독립 검증 기준", "Independent verification spec"), value: String(st.verify_ref || "vidar.independent_metrics+saga.seal") });
         vInp.addEventListener("input", () => { st.verify_ref = vInp.value; localWorkflowDraftActive = true; syncWorkflowStudioUi(false, true); });
-        host.appendChild(mkField(wfStudioT("독립 검증 기준 (verify_ref)", "Verification Spec"), vInp));
+        host.appendChild(mkField(wfStudioT("효과 확인 기준", "Verification reference"), vInp));
       }
     }
 
@@ -884,18 +948,7 @@
         }
       }
 
-      const panel = document.querySelector('.panel-view[data-panel-id="workflow-builder"]');
-      if (panel) {
-        const setF = (sel, v) => { const el = panel.querySelector(sel); if (el) el.textContent = String(v); };
-        const selStep = wfStudioState.selectedIdx >= 0 ? wfStudioState.steps[wfStudioState.selectedIdx] : null;
-        const isEn = wfStudioIsEn();
-        setF("[data-ginsp-name]", selStep ? humanizeWorkflowStepTitle(selStep, WF_STEP_KIND_META[selStep.kind] || WF_STEP_KIND_META.gate, isEn) : wfStudioT("1. 트리거 (Heimdall)", "1. Trigger (Heimdall)"));
-        setF("[data-ginsp-type]", selStep ? (isEn ? (WF_STEP_KIND_META[selStep.kind]?.labelEn || selStep.kind) : (WF_STEP_KIND_META[selStep.kind]?.labelKo || selStep.kind)) : wfStudioT("신호 감지", "Trigger"));
-        setF("[data-ginsp-status]", `${wfStudioT("관찰 전용 잠금", "Observe-Only Locked")} · ${(wfStudioState.steps || []).length + 1}${wfStudioT("단계", " steps")}`);
-        setF("[data-ginsp-lineage]", (wfStudioState.steps || []).map((s) => humanizeWorkflowStepTitle(s, WF_STEP_KIND_META[s.kind] || WF_STEP_KIND_META.gate, isEn)).join(" → "));
-        setF("[data-ginsp-note]", wfStudioState.anti_scope || wfStudioT("관찰 전용 잠금 상태입니다.", "Locked in observe-only mode."));
-      }
-
+      renderWorkflowInspectorHead();
       renderWorkflowSafeguards(wfLocalStaticValidate(wfStudioState));
     }
 
@@ -927,7 +980,7 @@
         wfStudioState.steps = doc.steps.map((s, i) => ({
           id: String(s.id || `step_${i + 1}`),
           kind: String(s.kind || "gate").toLowerCase(),
-          title: String(s.title || hAction(s.id || s.action_type_ref || s.gate_ref || `단계 ${i + 1}`)),
+          title: String(s.title || humanizeWorkflowStepTitle({ id: s.id || `step_${i + 1}` }, WF_STEP_KIND_META[String(s.kind || "gate").toLowerCase()] || WF_STEP_KIND_META.gate, wfStudioIsEn())),
           gate_ref: s.gate_ref ? String(s.gate_ref) : "",
           approval_role: s.approval_role ? String(s.approval_role) : "owner",
           quorum: Number(s.quorum || 1),

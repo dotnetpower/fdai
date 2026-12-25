@@ -333,3 +333,281 @@ fn parse_saved_azure_scope_extracts_all_unique_subscriptions_and_honors_disconne
     let disconnected = r#"{"version": 1, "disconnected": true, "scopes": [{"subscriptionId": "635f8861-9d50-4b05-b1f9-1ae35cf98389"}]}"#;
     assert!(parse_saved_azure_scope_subscription_ids(disconnected).is_empty());
 }
+
+use super::outcome::{
+    merge_terminal_receipts, FailureKind, FailureSource, ObserverFailure, TerminalOutcome,
+    CAMPAIGN_STATE_KEY, MAX_TERMINAL_RECEIPTS,
+};
+use fdai_http_runtime::axum::{self, response::IntoResponse};
+use fdai_http_runtime::serde_json::{json, Value};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+const PRIVATE_BODY: &str =
+    r#"{"error":{"code":"AuthorizationFailed","message":"raw-body-marker 00000000-0000-0000-0000-000000000042"}}"#;
+
+#[test]
+fn failure_reason_codes_name_source_kind_and_http_status() {
+    let cases: &[(&str, &str)] = &[
+        ("ARM HTTP 401 Unauthorized: {}", "arm_unauthorized (http 401)"),
+        ("ARM HTTP 403 Forbidden: {}", "arm_forbidden (http 403)"),
+        ("resource_graph: ARM HTTP 403 Forbidden: {}", "resource_graph_subscription_denied (http 403)"),
+        ("ARM HTTP 404 Not Found: SubscriptionNotFound", "arm_subscription_denied (http 404)"),
+        ("ARM HTTP 409 Conflict: MissingSubscriptionRegistration", "arm_provider_not_registered (http 409)"),
+        ("ARM HTTP 429 Too Many Requests: id 401 403", "arm_throttled (http 429)"),
+        ("ARM HTTP 504 Gateway Timeout: {}", "arm_timeout (http 504)"),
+        ("ARM HTTP 500 Internal Server Error: {}", "arm_server_error (http 500)"),
+        ("ARM HTTP 400 Bad Request: {}", "arm_request_rejected (http 400)"),
+        ("resource_graph: ARM request timed out", "resource_graph_timeout"),
+        ("ARM response body timed out", "arm_timeout"),
+        ("ARM request failed: connection refused", "arm_transport"),
+        ("ARM response read error: reset", "arm_transport"),
+        ("resource_graph: ARM JSON decode error: eof", "resource_graph_malformed_response"),
+        ("ARM nextLink rejected: origin", "arm_next_link_rejected"),
+        ("no enabled Azure subscriptions discovered for current identity", "arm_no_subscriptions"),
+        ("identity: token endpoint refused", "identity_unavailable"),
+        ("state_store: connection reset", "state_store_unavailable"),
+        ("something else 403", "observer_unclassified"),
+    ];
+    for (error, expected) in cases {
+        assert_eq!(ObserverFailure::classify(error).summary(), *expected, "{error}");
+    }
+    assert!(!ObserverFailure::classify("resource_graph: ARM HTTP 429 x: 403").permits_arm_fallback());
+    assert!(!ObserverFailure::classify("ARM HTTP 403 Forbidden: {}").permits_arm_fallback());
+}
+
+#[test]
+fn healthy_cycles_never_evict_failure_receipts() {
+    let mut state = merge_terminal_receipts(
+        None,
+        json!({"status": "degraded"}),
+        TerminalOutcome::Failure,
+        json!({"seq": "failed"}),
+    );
+    for seq in 0..=MAX_TERMINAL_RECEIPTS {
+        state = merge_terminal_receipts(
+            Some(&state),
+            json!({"status": "healthy"}),
+            TerminalOutcome::Success,
+            json!({"seq": seq}),
+        );
+    }
+    assert_eq!(state["status"], "healthy");
+    assert_eq!(state["terminal_receipts"]["failure"], json!([{"seq": "failed"}]));
+    let success = state["terminal_receipts"]["success"].as_array().map(Vec::len);
+    assert_eq!(success, Some(MAX_TERMINAL_RECEIPTS));
+    assert_eq!(state["terminal_receipts"]["success"][0]["seq"], MAX_TERMINAL_RECEIPTS);
+}
+
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+/// Loopback ARM whose reply depends on the request path. `{base}` in a body is the server origin.
+async fn mock_arm(
+    reply: impl Fn(&str) -> (u16, String) + Clone + Send + Sync + 'static,
+) -> TestResult<String> {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let base = format!("http://{}", listener.local_addr()?);
+    let origin = base.clone();
+    let app = axum::Router::new().fallback(move |uri: axum::http::Uri| {
+        let (status, body) = reply(uri.path());
+        let body = body.replace("{base}", &origin);
+        let status = axum::http::StatusCode::from_u16(status)
+            .unwrap_or(axum::http::StatusCode::INTERNAL_SERVER_ERROR);
+        async move { (status, body).into_response() }
+    });
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    Ok(base)
+}
+
+#[derive(Default)]
+struct MockState {
+    statements: Vec<String>,
+    campaign: Option<String>,
+}
+
+fn locked(state: &Mutex<MockState>) -> MutexGuard<'_, MockState> {
+    state.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Just enough PostgreSQL: every query is empty except the stored campaign value.
+async fn mock_postgres() -> TestResult<(String, Arc<Mutex<MockState>>)> {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let dsn = format!("postgres://test@{}/test?sslmode=disable", listener.local_addr()?);
+    let state = Arc::new(Mutex::new(MockState::default()));
+    let shared = Arc::clone(&state);
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let shared = Arc::clone(&shared);
+            tokio::spawn(async move {
+                let length = socket.read_i32().await?;
+                let mut startup = vec![0; length as usize - 4];
+                socket.read_exact(&mut startup).await?;
+                socket.write_all(b"R\0\0\0\x08\0\0\0\0Z\0\0\0\x05I").await?;
+                while socket.read_u8().await? == b'Q' {
+                    let length = socket.read_i32().await?;
+                    let mut payload = vec![0; length as usize - 4];
+                    socket.read_exact(&mut payload).await?;
+                    let sql = String::from_utf8_lossy(&payload).trim_end_matches('\0').to_string();
+                    let reply = mock_reply(&mut locked(&shared), sql);
+                    socket.write_all(&reply).await?;
+                }
+                Ok::<(), std::io::Error>(())
+            });
+        }
+    });
+    Ok((dsn, state))
+}
+
+fn mock_reply(state: &mut MockState, sql: String) -> Vec<u8> {
+    let mut reply = Vec::new();
+    let mut frame = |tag: u8, body: &[u8]| {
+        reply.push(tag);
+        reply.extend((body.len() as i32 + 4).to_be_bytes());
+        reply.extend(body);
+    };
+    if sql.starts_with("SELECT value::text FROM state_kv") && sql.contains(CAMPAIGN_STATE_KEY) {
+        if let Some(value) = &state.campaign {
+            frame(b'T', b"\0\x01value\0\0\0\0\0\0\0\0\0\0\x19\xff\xff\xff\xff\xff\xff\0\0");
+            let mut row = vec![0, 1];
+            row.extend((value.len() as i32).to_be_bytes());
+            row.extend(value.as_bytes());
+            frame(b'D', &row);
+        }
+    }
+    if sql.starts_with("INSERT INTO state_kv") {
+        let literal = sql
+            .split_once(&format!("'{CAMPAIGN_STATE_KEY}', "))
+            .and_then(|(_, rest)| rest.split_once("::jsonb"))
+            .map(|(literal, _)| literal.trim_start_matches('E'));
+        if let Some(literal) = literal {
+            state.campaign = Some(literal[1..literal.len() - 1].replace("''", "'"));
+        }
+    }
+    state.statements.push(sql);
+    frame(b'C', b"OK\0");
+    frame(b'Z', b"I");
+    reply
+}
+
+async fn loopback_observer(arm: String, dsn: String) -> TestResult<AzureInventoryObserverState> {
+    let state = AzureInventoryObserverState::new(ObserverConfig {
+        enabled: true,
+        database_url: Some(dsn),
+        subscription_ids: vec![String::from("sub-test")],
+        fast_interval_secs: 30,
+        interval_secs: 60,
+        arm_base_url: arm,
+        allow_loopback_test: true,
+    });
+    *state.token_cache.write().await = Some(CachedArmToken {
+        token: String::from("test-token"),
+        acquired_at: Instant::now(),
+    });
+    // Hold the 403 token refresh in cooldown so no identity endpoint is contacted.
+    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    state.last_403_refresh_epoch_secs.store(now, Ordering::SeqCst);
+    Ok(state)
+}
+
+fn campaign(state: &Mutex<MockState>) -> TestResult<Value> {
+    let raw = locked(state).campaign.clone().ok_or("no campaign state was written")?;
+    Ok(fdai_http_runtime::serde_json::from_str(&raw)?)
+}
+
+#[tokio::test]
+async fn later_success_keeps_the_secret_free_failure_receipt() -> TestResult {
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let arm = mock_arm(move |_| {
+        // The first cycle makes two listing calls and both are denied.
+        if calls.fetch_add(1, Ordering::SeqCst) < 2 {
+            (403, String::from(PRIVATE_BODY))
+        } else {
+            (200, String::from(r#"{"value":[]}"#))
+        }
+    })
+    .await?;
+    let (dsn, database) = mock_postgres().await?;
+    let observer = loopback_observer(arm, dsn).await?;
+
+    let error = observer.run_fast_sync_once().await.err();
+    assert_eq!(error.as_deref(), Some("arm_forbidden (http 403)"));
+    assert_eq!(observer.snapshot.read().await.last_error, error);
+    let failed = campaign(&database)?;
+    assert_eq!(failed["reason_codes"], json!(["arm_forbidden"]));
+    assert_eq!(failed["error"], "arm_forbidden (http 403)");
+
+    observer.run_fast_sync_once().await?;
+    let healthy = campaign(&database)?;
+    assert_eq!(healthy["status"], "healthy");
+    assert_eq!(healthy["terminal_receipts"]["success"][0]["lane"], "arm-fast");
+    assert_eq!(
+        healthy["terminal_receipts"]["failure"][0]["failures"][0],
+        json!({"code": "arm_forbidden", "source": "arm", "kind": "forbidden", "http_status": 403})
+    );
+
+    for sql in &locked(&database).statements {
+        assert!(!sql.contains("raw-body-marker") && !sql.contains("000000000042"), "{sql}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn incomplete_arm_fallback_records_why_it_was_not_promoted() -> TestResult {
+    let arm = mock_arm(|path| {
+        if path.contains("Microsoft.ResourceGraph") {
+            (403, String::from(PRIVATE_BODY))
+        } else if path.ends_with("/resources") {
+            (200, String::from(r#"{"value":[],"nextLink":"{base}/subscriptions/sub-test/resources"}"#))
+        } else {
+            (200, String::from(r#"{"value":[]}"#))
+        }
+    })
+    .await?;
+    let (dsn, database) = mock_postgres().await?;
+
+    loopback_observer(arm, dsn).await?.run_sync_once().await?;
+
+    let state = campaign(&database)?;
+    assert_eq!(state["status"], "partial");
+    assert_eq!(
+        state["reason_codes"],
+        json!(["arm_page_cap", "inventory_resources_incomplete", "resource_graph_subscription_denied"])
+    );
+    assert_eq!(state["fallback_from"]["http_status"], 403);
+    assert_eq!(state["terminal_receipts"]["incomplete"][0]["reason_codes"], state["reason_codes"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn pagination_limits_are_reported_as_incomplete() -> TestResult {
+    let arm = mock_arm(|path| match path {
+        "/endless" => (200, String::from(r#"{"value":[{}],"nextLink":"{base}/endless"}"#)),
+        "/no-value" => (200, String::from("{}")),
+        path if path.starts_with("/capped") => (200, String::from(r#"{"data":[],"$skipToken":"more"}"#)),
+        path if path.starts_with("/truncated") => (200, String::from(r#"{"data":[],"resultTruncated":"true"}"#)),
+        _ => (200, String::from("{}")),
+    })
+    .await?;
+    let failure = |source, kind| vec![ObserverFailure::new(source, kind)];
+
+    let capped = list_arm_paginated(&format!("{arm}/endless"), "t", true).await?;
+    assert!(!capped.complete);
+    assert_eq!(capped.rows.len(), ARM_LIST_MAX_PAGES);
+    assert_eq!(capped.constraints, failure(FailureSource::Arm, FailureKind::PageCap));
+
+    let malformed = list_arm_paginated(&format!("{arm}/no-value"), "t", true).await?;
+    assert!(!malformed.complete);
+    assert_eq!(malformed.constraints, failure(FailureSource::Arm, FailureKind::MalformedResponse));
+
+    let subs = [String::from("sub-test")];
+    for (base, kind) in [
+        ("capped", FailureKind::PageCap),
+        ("truncated", FailureKind::ResultTruncated),
+        ("no-data", FailureKind::MalformedResponse),
+    ] {
+        let page = super::query_arg_paginated(&format!("{arm}/{base}"), "t", &subs, "q").await?;
+        assert!(!page.complete, "{base}");
+        assert_eq!(page.constraints, failure(FailureSource::ResourceGraph, kind), "{base}");
+    }
+    Ok(())
+}

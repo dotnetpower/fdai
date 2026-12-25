@@ -14,6 +14,9 @@
 use crate::azure_log_observer_telemetry::{
     parse_all_configured_subscriptions, persist_telemetry_series_point,
 };
+use crate::observation_campaign_service_health::{
+    latest_by_tracking_id, parse_service_health_event, EventStatus, ServiceHealthRead,
+};
 use fdai_http_runtime::axum::{
     extract::State,
     http::StatusCode,
@@ -185,7 +188,7 @@ impl ObservationCampaignCollectorsState {
         let cached_cost = load_fresh_cost_outcome_if_within_cooldown(dsn, cost_min_refresh_secs).await;
         let cost_reused_from_cooldown = cached_cost.is_some();
 
-        let ((rh, rh_degraded_rids), (sh, sh_active_events), (cost, cost_rows), rec, net, guest) = tokio::join!(
+        let ((rh, rh_degraded_rids), (sh, sh_reads), (cost, cost_rows), rec, net, guest) = tokio::join!(
             probe_resource_health_multi(&subs_slice, &rg_allow_map, token_res.as_deref().ok(), &now_iso),
             probe_service_health_multi(&subs_slice, token_res.as_deref().ok(), &now_iso),
             async {
@@ -200,7 +203,7 @@ impl ObservationCampaignCollectorsState {
             probe_guest_logs_from_pg(dsn, &now_iso),
         );
 
-        let outcomes = vec![rh, sh, cost, rec, net, guest];
+        let mut outcomes = vec![rh, sh, cost, rec, net, guest];
         let scope = primary_sub
             .as_deref()
             .map(|s| format!("scope-{}", &sha256_hex(s.as_bytes())[..16]))
@@ -212,8 +215,24 @@ impl ObservationCampaignCollectorsState {
                 &alert_signals,
             );
         }
+        let mut service_health_tracked = false;
         if let Ok(pg_cfg) = PgConnectionConfig::from_dsn(dsn) {
             if let Ok(mut client) = PgWireClient::connect(&pg_cfg).await {
+                service_health_tracked = true;
+                // Runs before the source rows are written so that a write failure degrades them.
+                for read in &sh_reads {
+                    if let Err(reason) =
+                        crate::observation_campaign_service_health::apply_service_health_read(
+                            &mut client,
+                            read,
+                            &now_iso,
+                        )
+                        .await
+                    {
+                        eprintln!("[observation-campaign] source=service-health reason={reason}");
+                        mark_service_health_degraded(&mut outcomes, &reason);
+                    }
+                }
                 for oc in &outcomes {
                     // When Cost Management was served from its verified cooldown window, preserve
                     // the authentic `state_kv` row & `updated_at` timestamp instead of re-stamping it.
@@ -290,49 +309,6 @@ impl ObservationCampaignCollectorsState {
                         )
                         .await;
                     }
-                }
-                for (sub_s, ev_id, title) in sh_active_events.iter().take(32) {
-                    let sub_scope = format!("scope-{}", &sha256_hex(sub_s.as_bytes())[..16]);
-                    let node_id = format!("service-health:{sub_scope}:{}", &sha256_hex(ev_id.as_bytes())[..12]);
-                    let props = json!({
-                        "name": title,
-                        "event_id": ev_id,
-                        "status": "Active",
-                        "observed_at": now_iso,
-                        "source": "fdai.delivery.observation_campaign_collectors",
-                    });
-                    let nid_q = pg_quote_literal(&node_id);
-                    let props_q = pg_quote_literal(&props.to_string());
-                    let scope_like = pg_quote_literal(&format!("{sub_scope}%"));
-                    let sql = format!(
-                        "WITH sc AS (SELECT id FROM ontology_resource WHERE id LIKE {scope_like} LIMIT 1), \
-                         up AS ( \
-                             INSERT INTO ontology_resource (id, object_type, properties, created_at, updated_at) \
-                             SELECT {nid_q}, 'ServiceHealthEvent', {props_q}::jsonb, NOW(), NOW() FROM sc \
-                             ON CONFLICT (id) DO UPDATE SET properties = EXCLUDED.properties, updated_at = NOW() \
-                             RETURNING id \
-                         ) \
-                         INSERT INTO ontology_link (link_type, from_id, to_id, properties) \
-                         SELECT 'affects_scope', up.id, sc.id, '{{}}'::jsonb FROM up, sc \
-                         ON CONFLICT (from_id, link_type, to_id) DO NOTHING;"
-                    );
-                    let _ = client.simple_query(&sql).await;
-                    let _ = crate::operational_alert_dispatcher::dispatch_operational_alert(
-                        Some(&mut client),
-                        crate::operational_alert_dispatcher::OperationalAlertEvent {
-                            source: String::from("observation_campaign_collectors"),
-                            alert_kind: String::from("service_health_outage"),
-                            severity: crate::operational_alert_dispatcher::AlertSeverity::Critical,
-                            subscription_id: sub_scope,
-                            resource_id: node_id,
-                            title: format!("Azure Service Health Active Outage: {title}"),
-                            summary: format!("Active Azure Service Health event {ev_id}: {title}"),
-                            recommended_guard: Some(String::from("azure_health_probe_and_availability_alert")),
-                            evidence_digest: ev_id.clone(),
-                            observed_at: now_iso.clone(),
-                        },
-                    )
-                    .await;
                 }
                 for row in cost_rows.iter().take(64) {
                     let sub_scope = format!("scope-{}", &sha256_hex(row.subscription_id.as_bytes())[..16]);
@@ -458,6 +434,9 @@ impl ObservationCampaignCollectorsState {
                 }
                 let _ = client.terminate().await;
             }
+        }
+        if !service_health_tracked && !sh_reads.is_empty() {
+            mark_service_health_degraded(&mut outcomes, "state_store_unavailable");
         }
 
         let mut s = self.snapshot.write().await;
@@ -821,8 +800,23 @@ fn unconfigured_outcome(
     }
 }
 
+fn mark_service_health_degraded(outcomes: &mut [DomainCollectorOutcome], reason: &str) {
+    for oc in outcomes.iter_mut().filter(|oc| oc.source_id == "service-health") {
+        if oc.status == "healthy" {
+            oc.status = String::from("partial_degraded");
+            oc.coverage = String::from("partial");
+        }
+        oc.error = Some(match oc.error.take() {
+            Some(existing) if existing.contains(reason) => existing,
+            Some(existing) => format!("{existing}; {reason}").chars().take(512).collect(),
+            None => reason.to_string(),
+        });
+    }
+}
+
 fn merge_multi_subscription_outcomes(outcomes: Vec<DomainCollectorOutcome>) -> DomainCollectorOutcome {
     let total = outcomes.len();
+    let any_partial = outcomes.iter().any(|oc| oc.coverage == "partial");
     let mut iter = outcomes.into_iter();
     let Some(mut agg) = iter.next() else {
         return DomainCollectorOutcome::default();
@@ -849,7 +843,7 @@ fn merge_multi_subscription_outcomes(outcomes: Vec<DomainCollectorOutcome>) -> D
             first_err.unwrap_or_else(|| String::from("probe_failed"))
         );
         agg.error = Some(summary);
-        if ok_count == 0 {
+        if ok_count == 0 && !any_partial {
             agg.status = String::from("degraded");
             agg.coverage = String::from("unavailable");
             agg.freshness = String::from("unavailable");
@@ -873,21 +867,47 @@ struct ObservedCostRow {
 }
 
 async fn arm_get_paginated_values(initial_url: &str, token: &str) -> Result<Vec<Value>, String> {
+    arm_get_paginated_values_bounded(initial_url, token)
+        .await
+        .map(|(items, _)| items)
+}
+
+/// Returns the collected items and whether the listing is incomplete.
+async fn arm_get_paginated_values_bounded(
+    initial_url: &str,
+    token: &str,
+) -> Result<(Vec<Value>, bool), String> {
     let mut items = Vec::new();
     let mut next_url = Some(initial_url.to_string());
     let mut pages = 0usize;
-    while let Some(url) = next_url {
+    let mut truncated = false;
+    while let Some(url) = next_url.take() {
         if pages >= MAX_ARM_PAGES {
+            truncated = true;
             break;
         }
         pages += 1;
         let val = arm_request_json(Method::GET, &url, token, None).await?;
+        let (next, incomplete) = arm_next_page(&val);
+        truncated |= incomplete;
+        next_url = next;
         if let Some(arr) = val.get("value").and_then(Value::as_array) {
             items.extend(arr.iter().cloned());
         }
-        next_url = crate::azure_log_observer_telemetry::extract_safe_arm_next_link(&val, ARM_BASE_URL);
     }
-    Ok(items)
+    Ok((items, truncated))
+}
+
+/// A page without a `value` list, or with a next link that cannot be followed, is incomplete.
+fn arm_next_page(val: &Value) -> (Option<String>, bool) {
+    let next = crate::azure_log_observer_telemetry::extract_safe_arm_next_link(val, ARM_BASE_URL);
+    let unfollowed = next.is_none()
+        && val
+            .get("nextLink")
+            .and_then(Value::as_str)
+            .is_some_and(|link| !link.trim().is_empty());
+    let malformed = val.get("value").and_then(Value::as_array).is_none();
+    (next, unfollowed || malformed)
 }
 
 async fn probe_resource_health_multi(
@@ -927,9 +947,10 @@ async fn probe_service_health_multi(
     subs: &[String],
     token: Option<&str>,
     now_iso: &str,
-) -> (DomainCollectorOutcome, Vec<(String, String, String)>) {
+) -> (DomainCollectorOutcome, Vec<ServiceHealthRead>) {
     if subs.is_empty() {
-        return probe_service_health(None, token, now_iso).await;
+        let (outcome, read) = probe_service_health(None, token, now_iso).await;
+        return (outcome, read.into_iter().collect());
     }
     let sem = Arc::new(tokio::sync::Semaphore::new(CAMPAIGN_PROBE_CONCURRENCY));
     let mut set = tokio::task::JoinSet::new();
@@ -944,14 +965,14 @@ async fn probe_service_health_multi(
         });
     }
     let mut outcomes = Vec::with_capacity(subs.len());
-    let mut active_list = Vec::new();
+    let mut reads = Vec::with_capacity(subs.len());
     while let Some(res) = set.join_next().await {
-        if let Ok((oc, mut more)) = res {
+        if let Ok((oc, read)) = res {
             outcomes.push(oc);
-            active_list.append(&mut more);
+            reads.extend(read);
         }
     }
-    (merge_multi_subscription_outcomes(outcomes), active_list)
+    (merge_multi_subscription_outcomes(outcomes), reads)
 }
 
 async fn probe_cost_management_multi(
@@ -1127,11 +1148,16 @@ async fn probe_service_health(
     sub_id: Option<&str>,
     token: Option<&str>,
     now_iso: &str,
-) -> (DomainCollectorOutcome, Vec<(String, String, String)>) {
+) -> (DomainCollectorOutcome, Option<ServiceHealthRead>) {
+    let failed_read = |sub: &str, gap| ServiceHealthRead {
+        subscription_id: sub.to_string(),
+        events: Vec::new(),
+        gap: Some(gap),
+    };
     let (Some(sub), Some(tok)) = (sub_id, token) else {
         return (
             unconfigured_outcome("service-health", "service-health", "Heimdall", now_iso, "subscription_or_token_unavailable"),
-            Vec::new(),
+            sub_id.map(|sub| failed_read(sub, "subscription_or_token_unavailable")),
         );
     };
     let started = Instant::now();
@@ -1139,45 +1165,68 @@ async fn probe_service_health(
     let url = format!(
         "{ARM_BASE_URL}/subscriptions/{sub}/providers/Microsoft.ResourceHealth/events?api-version=2024-02-01&queryStartTime={start_iso}"
     );
-    match arm_get_paginated_values(&url, tok).await {
-        Ok(items) => {
-            let mut active_events = Vec::new();
-            for it in &items {
-                if it
-                    .pointer("/properties/status")
-                    .and_then(Value::as_str)
-                    .is_some_and(|s| s.eq_ignore_ascii_case("Active"))
-                {
-                    let ev_id = it.get("name").or_else(|| it.get("id")).and_then(Value::as_str).unwrap_or("event").to_string();
-                    let title = it.pointer("/properties/title").and_then(Value::as_str).unwrap_or("Azure Service Health Event").to_string();
-                    active_events.push((sub.to_string(), ev_id, title));
-                }
-            }
-            (
-                DomainCollectorOutcome {
-                    source_id: String::from("service-health"),
-                    domain: String::from("service-health"),
-                    owner_agent: String::from("Heimdall"),
-                    status: String::from("healthy"),
-                    coverage: String::from("ready"),
-                    freshness: String::from("fresh"),
-                    items_observed: items.len() as u64,
-                    degraded_items: active_events.len() as u64,
-                    duration_ms: started.elapsed().as_millis() as u64,
-                    observed_at: now_iso.to_string(),
-                    error: None,
-                },
-                active_events,
-            )
+    match arm_get_paginated_values_bounded(&url, tok).await {
+        Ok((items, truncated)) => {
+            let (mut outcome, read) = service_health_read_outcome(sub, &items, truncated, now_iso);
+            outcome.duration_ms = started.elapsed().as_millis() as u64;
+            (outcome, Some(read))
         }
         Err(err) => (
             DomainCollectorOutcome {
                 duration_ms: started.elapsed().as_millis() as u64,
                 ..unconfigured_outcome("service-health", "service-health", "Heimdall", now_iso, &err)
             },
-            Vec::new(),
+            Some(failed_read(sub, "read_failed")),
         ),
     }
+}
+
+/// Only active `ServiceIssue` events count as degraded items.
+fn service_health_read_outcome(
+    sub: &str,
+    items: &[Value],
+    truncated: bool,
+    now_iso: &str,
+) -> (DomainCollectorOutcome, ServiceHealthRead) {
+    let events: Vec<_> = items.iter().filter_map(parse_service_health_event).collect();
+    let active_outages = latest_by_tracking_id(&events)
+        .values()
+        .filter(|e| {
+            e.status == EventStatus::Active && e.event_type.eq_ignore_ascii_case("ServiceIssue")
+        })
+        .count();
+    let error = if truncated {
+        Some("service_health_read_truncated")
+    } else if events.len() < items.len() {
+        Some("service_health_unparseable_events")
+    } else {
+        None
+    };
+    let (status, coverage) = if error.is_some() {
+        ("partial_degraded", "partial")
+    } else {
+        ("healthy", "ready")
+    };
+    (
+        DomainCollectorOutcome {
+            source_id: String::from("service-health"),
+            domain: String::from("service-health"),
+            owner_agent: String::from("Heimdall"),
+            status: String::from(status),
+            coverage: String::from(coverage),
+            freshness: String::from("fresh"),
+            items_observed: items.len() as u64,
+            degraded_items: active_outages as u64,
+            duration_ms: 0,
+            observed_at: now_iso.to_string(),
+            error: error.map(String::from),
+        },
+        ServiceHealthRead {
+            subscription_id: sub.to_string(),
+            events,
+            gap: truncated.then_some("read_truncated"),
+        },
+    )
 }
 
 async fn probe_cost_management(
@@ -1584,7 +1633,7 @@ async fn probe_guest_logs_from_pg(dsn: &str, now_iso: &str) -> DomainCollectorOu
     }
 }
 
-async fn upsert_kv(client: &mut PgWireClient, key: &str, val: &Value) -> Result<(), String> {
+pub(crate) async fn upsert_kv(client: &mut PgWireClient, key: &str, val: &Value) -> Result<(), String> {
     let k = pg_quote_literal(key);
     let v = pg_quote_literal(&val.to_string());
     client
@@ -1784,6 +1833,42 @@ mod tests {
         assert_eq!(iso.len(), 20);
         assert!(iso.ends_with("T00:00:00Z"));
         assert!(iso.starts_with("20"));
+    }
+
+    #[test]
+    fn truncated_service_health_read_is_partial_and_counts_only_active_outages() {
+        let items = vec![
+            json!({"name": "AAA-1", "properties": {"status": "Active", "eventType": "ServiceIssue"}}),
+            json!({"name": "BBB-2", "properties": {"status": "Active", "eventType": "PlannedMaintenance"}}),
+        ];
+        let now = "2026-12-25T00:00:00Z";
+        let (complete, read) = service_health_read_outcome("sub", &items, false, now);
+        assert_eq!((complete.status.as_str(), complete.degraded_items), ("healthy", 1));
+        assert!(read.gap.is_none());
+
+        let (truncated, read) = service_health_read_outcome("sub", &items, true, now);
+        assert_eq!(read.gap, Some("read_truncated"));
+        let merged = merge_multi_subscription_outcomes(vec![truncated]);
+        assert_eq!((merged.status.as_str(), merged.coverage.as_str()), ("partial_degraded", "partial"));
+
+        let (unparseable, _) =
+            service_health_read_outcome("sub", &[json!({"name": "CCC-3"})], false, now);
+        assert_eq!(unparseable.status, "partial_degraded");
+
+        let mut outcomes = vec![complete];
+        mark_service_health_degraded(&mut outcomes, "ontology_write_failed:sqlstate_23503");
+        assert_eq!(outcomes[0].status, "partial_degraded");
+        assert_eq!(outcomes[0].error.as_deref(), Some("ontology_write_failed:sqlstate_23503"));
+    }
+
+    #[test]
+    fn arm_listing_that_cannot_be_followed_is_incomplete() {
+        let follow = json!({"value": [], "nextLink": "https://management.azure.com/next"});
+        assert!(arm_next_page(&follow).0.is_some());
+        assert!(!arm_next_page(&follow).1);
+        assert!(!arm_next_page(&json!({"value": []})).1);
+        assert!(arm_next_page(&json!({"value": [], "nextLink": "https://example.com/next"})).1);
+        assert!(arm_next_page(&json!({"unexpected": true})).1);
     }
 
     #[test]

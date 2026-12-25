@@ -1,7 +1,7 @@
 ---
 title: 시작과 라이프사이클(Startup and Lifecycle)
 translation_of: startup-and-lifecycle.md
-translation_source_sha: fe3c3e01dc630a519b4b7f9e68daac9ed22082a3
+translation_source_sha: fb4f5c6134a9a839b356263d678911fb0e54f93a
 translation_revised: 2026-11-30
 ---
 
@@ -34,7 +34,7 @@ Azure 초점: 비-Azure 프로바이더는 TBD
 |------|------|------|------|
 | 시작 준비 상태 조정 | `implemented` | [`runtime/readiness.py`](../../../services_rs/core-control-plane/src/migrated/fdai/runtime/readiness.rs), [`runtime/bootstrap_incidents.py`](../../../services_rs/core-control-plane/src/migrated/fdai/runtime/bootstrap_incidents.rs), [`core/readiness/coordinator.py`](../../../crates/core/fdai-domain-core/src/migrated/readiness/coordinator.rs) 및 준비 상태 집중 테스트 | 조정기는 전체 실행 및 탐색별 예산에서 하나의 근거 수명과 새로 고침 선행 시간을 계산합니다. 런타임 새로 고침은 범위가 제한되고 정확한 만료 시점에 처리를 닫으며 Thor에 실제 fail-closed 권한 상한을 제공합니다. PostgreSQL 상태 재구성은 process-critical로 유지하고 영속 A2 알림 replay는 격리합니다. |
 | T2 교차 검사 시작 증명 재사용 | `validated` | [`delivery/startup_model_probe.py`](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/startup_model_probe.rs), [`t2_startup_proof_evidence.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/scripts/deployment/azure/t2_startup_proof_evidence.py), 집중 시작 증명 테스트 및 보호된 실행 `34716676916` | 정확히 배포된 프로세스는 후보 하나를 두 번 샘플링하고 추가 T2 호출 없이 해당 증명을 17번 재사용했습니다. 스키마가 유효하고 자체 다이제스트를 포함한 증적은 프롬프트, 배포 이름, 엔드포인트, 테넌트 값 또는 고객 데이터 없이 토큰과 비용 합계를 보존합니다. 전체 준비 상태 결정은 `degraded`로 유지됐으며 증적은 실행 권한을 부여하지 않습니다. |
-| 수집기 일정 및 통제된 발견 활성화 | `implemented` | [`rule_watcher_job.tf`](../../../infra/modules/compute/container-apps/rule_watcher_job.tf), [`rule_collector_job_cli.py`](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/rule_collector_job_cli.rs), [`core/readiness/discovery_activation.py`](../../../crates/core/fdai-domain-core/src/migrated/readiness/discovery_activation.rs), [`runtime/discovery_activation.py`](../../../services_rs/core-control-plane/src/migrated/fdai/runtime/discovery_activation.rs) 및 집중 수집기/활성화/Norns/런타임/인프라 검사 | 구성 가능한 작업은 실행 권한이 없는 인벤토리 신원을 사용하고, 검증된 출처 증적만 기록합니다. 런타임 조립은 정책과 최신 선행 조건이 모두 통과할 때까지 Norns 게시를 차단합니다. |
+| 수집기 일정 및 통제된 발견 활성화 | `in-progress` | [`rule_watcher_job.tf`](../../../infra/modules/compute/container-apps/rule_watcher_job.tf), [`rule_collector_job_cli.py`](../../../services_rs/core-control-plane/src/migrated/fdai/delivery/rule_collector_job_cli.rs), [`core/readiness/discovery_activation.py`](../../../crates/core/fdai-domain-core/src/migrated/readiness/discovery_activation.rs), [`runtime/discovery_activation.py`](../../../services_rs/core-control-plane/src/migrated/fdai/runtime/discovery_activation.rs) 및 집중 수집기/활성화/Norns/런타임/인프라 검사 | 루트 Terraform 스택에는 수집기 작업의 실행기가 없으므로 `rule_watcher_cron_expression`은 빈 값만 허용합니다. 작업 설계는 실행 권한이 없는 인벤토리 신원을 사용하고, 검증된 출처 증적만 기록합니다. 런타임 조립은 정책과 최신 선행 조건이 모두 통과할 때까지 Norns 게시를 차단합니다. |
 | 사람 승인 초기화 | `implemented` | `fdai_operator_service/families/iam/hil_callback*.py`, `scripts/operations/run-hil-bootstrap-canary.py`, 집중 Operator 콜백, PostgreSQL, Kafka, 워크플로, 거버넌스 및 카나리 테스트 | Teams 콜백은 구성된 승인 봇에 발급된 API 대상 Entra 토큰, 매핑된 행위자, 구성된 그룹 연결 팀/채널 대상을 요구합니다. Slack A1은 워크스페이스와 Entra 매핑으로 독립 운영할 수 있습니다. 서명 시각은 `decided_at`을 고정하고 정확한 재시도는 첫 감사 시각을 보존합니다. 워크플로 승인은 범위가 제한된 만료가 필요하며 Operator는 브로커가 수락한 뒤에만 전달 완료로 표시합니다. |
 | 부트스트랩 및 수명 주기 자동화 | `in-progress` | [`llm_resolver_cli.py`](../../../services_rs/core-control-plane/src/migrated/fdai/rule_catalog/schema/llm_resolver_cli.rs), `.github/workflows/deploy-dev.yml`, `.github/workflows/model-lifecycle-reconcile.yml` 및 집중 수명 주기 테스트 | 보호된 모델 해석, 제안 전용 조정, 수집기 일정, 통제된 발견 활성화 및 로컬 사람 승인 초기화가 구현됐습니다. 통제된 런타임 증적은 별도로 남아 있습니다. |
 
@@ -227,14 +227,15 @@ I/O 전에 실제 상한을 읽습니다. 누락되거나 오래되거나 차단
 
 ### 지속적인 monitored-target 준비 상태
 
-Analyzer Container Apps 작업은 shadow 모드에서 기본 1분마다 실행됩니다. 명시적 대상이 있으면
-이를 사용하고, 그렇지 않으면 영속 인벤토리에서 지원 리소스를 읽습니다. 각 AKS 대상에
+루트 Terraform 스택에는 현재 analyzer Container Apps 작업의 실행기가 없으므로 예약된 analyzer는
+실행되지 않으며 `analyzer_tick_cron_expression`은 빈 값만 허용합니다. 준비 상태 설계에서 틱은
+명시적 대상이 있으면 이를 사용하고, 그렇지 않으면 영속 인벤토리에서 지원 리소스를 읽습니다. 각 AKS 대상에
 대해 정제된 6개 `detection.readiness.observed` 기록을 일반 raw 이벤트 토픽으로 발행합니다.
 이후 Huginn, Heimdall, Muninn, Forseti, Saga가 각각 정규화, 축약, 영속 스냅샷, 권한 상한,
 감사를 담당합니다. 콘솔은 Muninn 스냅샷을 읽으며 Azure를 탐색하거나 판정을 다시 계산하지
 않습니다.
 
-`analyzer_tick_cron_expression`을 명시적으로 빈 값으로 설정하면 작업이 비활성화됩니다. 텔레메트리
+텔레메트리
 또는 이전 파이프라인 스냅샷이 누락되면 `ready`가 아니라 `partial`이 됩니다. 완전한 스냅샷도
 준비 상태 작업 흐름의 초기 `shadow` 상한 아래에 유지되며 액션을 승격할 수 없습니다.
 
@@ -275,8 +276,8 @@ stopped/deallocated 상태로 되돌렸습니다.
 현재 업스트림은 `rule-catalog/catalog/`, 범용 profiles, 출처 매니페스트 및
 `tools/seed_p1_manifest.yaml`을 함께 제공합니다. 포크는 이를 고객별 값 없이 그대로 사용하거나
 포크 소유 오버레이/시드를 추가할 수 있습니다. 루트 Terraform 변수
-`rule_watcher_cron_expression`은 출처, 테넌트, 엔드포인트, 구독 또는 고객 값을 포함하지 않고
-배포 일정을 연결합니다. 작업은 검증과 함께 감시기를 실행하고 파서/스키마 검증 및 정확한 출처
+`rule_watcher_cron_expression`은 현재 실행기가 없어 빈 값만 허용하므로 루트 스택은 수집기를
+예약하지 않습니다. 수집기 계약에서 작업은 검증과 함께 감시기를 실행하고 파서/스키마 검증 및 정확한 출처
 검증을 통과한 뒤에만 영속 성공 증적을 기록합니다. 증적에는 확인된 개정 번호, 내용 해시,
 라이선스, 재배포 방식, 검증된 규칙 수 및 검증 시각이 포함됩니다. 이 증적이 없는 가져온
 스냅샷은 성공한 수집이 아니며 다시 시도할 대상으로 남습니다.

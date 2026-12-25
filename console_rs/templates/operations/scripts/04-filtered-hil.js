@@ -690,57 +690,33 @@
       approveBtn?.addEventListener("click", () => recordDecision("approve"));
       rejectBtn?.addEventListener("click", () => recordDecision("reject"));
 
-      const hilTechRows = [
-        cur.auditSeq ? ["이력 번호", `#${cur.auditSeq}`] : (cur.rawCorrelationId ? ["상관 ID", cur.rawCorrelationId] : null),
-        cur.rawRuleId ? ["규칙 ID", cur.rawRuleId] : null,
-      ].filter(Boolean).slice(0, 2);
-
-      const hilActionChildren = [
-        domEl("div", { className: "insp-title", text: "AI 지원 · 연결 항목" }),
-        domEl(
-          "div",
-          { className: "toolbar-inline", style: "flex-wrap:wrap" },
-          domEl("button", {
-            type: "button",
-            className: "cs-btn cs-btn-sm cs-btn-accent",
-            attrs: { "data-action-surface": "chat" },
-            text: "AI 채팅으로 영향 검토",
-            on: {
-              click: () => openChatWithPrompt(
-                `${hilHeading} 승인 요청(${hilShortId})의 영향 범위와 안전장치 검증 상태를 설명해 줘.`,
-                {
-                  source_domain: "operations",
-                  source_panel: "hil-queue",
-                  entity_kind: "hil_approval",
-                  entity_id: String(cur.id || cur.rawKey || hilShortId || ""),
-                  actor: "Var",
-                  display_title: `${hilHeading} (${hilShortId})`,
-                }
-              ),
-            },
-          }),
-          domEl("button", {
-            type: "button",
-            className: "cs-btn cs-btn-sm",
-            attrs: { "data-action-surface": "copy" },
-            text: "링크 복사",
-            on: {
-              click: () => {
-                reflectSelectedItemUrl(cur.id);
-                if (navigator.clipboard?.writeText) navigator.clipboard.writeText(hilShareUrl).catch((_e) => { window.__fdaiReportDiag?.("operations", _e); });
-                showToast("현재 승인 요청의 고유 URL을 복사했습니다.");
-              },
-            },
-          })
+      const hilTools = [
+        opsAskAiButton(
+          opsTx(`${hilHeading} 승인 요청(${hilShortId})의 영향 범위와 안전장치 검증 상태를 설명해 줘.`, `Explain the impact and the safeguards of the approval request "${opsEnOf(hilHeading)}" (${hilShortId}).`),
+          "hil-queue",
+          String(cur.id || cur.rawKey || hilShortId || "")
         ),
+        domEl("button", {
+          type: "button",
+          className: "cs-btn cs-btn-sm",
+          attrs: { "data-action-surface": "copy" },
+          text: "링크 복사",
+          on: {
+            click: () => {
+              reflectSelectedItemUrl(cur.id);
+              if (navigator.clipboard?.writeText) navigator.clipboard.writeText(hilShareUrl).catch((_e) => { window.__fdaiReportDiag?.("operations", _e); });
+              showToast("현재 승인 요청의 고유 URL을 복사했습니다.");
+            },
+          },
+        }),
       ];
       if (cur.linkedInc) {
-        hilActionChildren.push(
+        hilTools.push(
           domEl(
             "button",
             {
               type: "button",
-              className: "insp-action-item",
+              className: "cs-btn cs-btn-sm",
               on: {
                 click: () => {
                   const dstId = cur.linkedInc || selectedIncId;
@@ -754,8 +730,7 @@
                 },
               },
             },
-            domEl("span", { text: "연결 장애 대응 화면 열기" }),
-            domEl("span", { text: "→" })
+            domEl("span", { text: opsTx("관련 장애 열기", "Open the related incident") })
           )
         );
       }
@@ -799,9 +774,7 @@
 
       replaceInspectorBody(
         inspEl,
-        mkSummaryCard(hCleanParens(cur.aiSummary)),
-        domEl("div", { className: "insp-card" }, ...hilActionChildren, hilCopyChipsRow),
-        hilTechRows.length ? mkTechDetails(hilTechRows) : null
+        ...opsApprovalBody(cur, [...hilTools, hilCopyChipsRow])
       );
       window.fdaiTip?.enhance?.(centerEl);
     }
@@ -966,22 +939,23 @@
         if (/^CVE-\d{4}-\d+$/i.test(id)) {
           links.push({ label: `NVD ${id} ↗`, href: `https://nvd.nist.gov/vuln/detail/${encodeURIComponent(id)}` });
         } else if (/^GHSA-[a-z0-9-]+$/i.test(id)) {
-          links.push({ label: `GitHub 권고 ${id} ↗`, href: `https://github.com/advisories/${encodeURIComponent(id)}` });
+          links.push({ label: opsTx(`GitHub 취약점 공지 ${id} ↗`, `GitHub advisory ${id} ↗`), href: `https://github.com/advisories/${encodeURIComponent(id)}` });
         } else if (/^GO-\d{4}-\d+$/i.test(id)) {
-          links.push({ label: `Go 취약점 DB ${id} ↗`, href: `https://pkg.go.dev/vuln/${encodeURIComponent(id)}` });
+          links.push({ label: opsTx(`Go 취약점 공지 ${id} ↗`, `Go advisory ${id} ↗`), href: `https://pkg.go.dev/vuln/${encodeURIComponent(id)}` });
         }
       });
       return links;
     }
     function translateDecidingFact(fact) {
       const m = {
-        impact: "영향 범위 (impact)",
-        attack_vector: "공격 경로 (attack_vector)",
-        attack_complexity: "공격 복잡도 (attack_complexity)",
-        privileges_required: "필요 권한 (privileges_required)",
-        user_interaction: "사용자 상호작용 (user_interaction)",
+        impact: ["영향 범위", "Impact"],
+        attack_vector: ["공격 경로", "Attack path"],
+        attack_complexity: ["공격 난이도", "Attack difficulty"],
+        privileges_required: ["필요한 권한", "Privileges needed"],
+        user_interaction: ["사용자 동작 필요 여부", "Whether a user must act"],
       };
-      return m[String(fact || "").toLowerCase()] || String(fact || "");
+      const hit = m[String(fact || "").toLowerCase()];
+      return hit ? opsTx(hit[0], hit[1]) : String(fact || "");
     }
     function openChatWithPrompt(questionText, focusContext) {
       if (focusContext && typeof window.fdaiAskChatWithContext === "function") {
@@ -1203,20 +1177,24 @@
         .map((p) => (String(p).toLowerCase() === "trivy" ? "Trivy" : p))
         .join(", ");
 
-      // Concise, non-redundant summary line inside Hero Card (removes duplicate gray summary box)
-      const heroSummaryText = (() => {
-        if (cat.kind === "secret") {
-          return `${producerDisplay}가 민감 자격 증명 패턴을 탐지했습니다. 원문은 자동 마스킹되었으며 키 폐기·회전 및 안전 저장소 이관 검토가 필요합니다.`;
-        }
-        if (cat.kind === "config") {
-          return `${producerDisplay}가 보안 기준선 위반 구성을 탐지했습니다. 추가 접근 경로가 미확정인 항목은 보수적으로 '${cur.sevLabel}' 등급을 유지합니다.`;
-        }
-        const pkgPart = cur.packageName ? `'${cur.packageName}' 패키지에서 ` : "";
-        const cvssPart = typeof cur.cvssScore === "number" ? ` (CVSS ${cur.cvssScore.toFixed(1)})` : "";
-        const kevPart = cur.knownExploited ? "악용 확인(KEV)" : "KEV 미확인";
-        const duePart = cur.dueDays != null ? `권장 기한 D-${cur.dueDays}` : "조치 기한 미지정";
-        return `${producerDisplay}가 ${pkgPart}${cleanHeading} 취약점${cvssPart}을 탐지했습니다 · ${duePart} · ${kevPart}.`;
-      })();
+      const headTitle = cat.kind === "dependency" && cur.packageName
+        ? opsTx(
+          `${cur.packageName}${cur.installedVersion ? ` ${cur.installedVersion}` : ""} 취약점`,
+          `Vulnerability in ${cur.packageName}${cur.installedVersion ? ` ${cur.installedVersion}` : ""}`
+        )
+        : cleanTitle;
+      const reading = opsReadCodeFinding({
+        kind: cat.kind,
+        repo: cur.repo,
+        place: cleanLocLabel,
+        pkg: cur.packageName,
+        version: cur.installedVersion,
+        fixed: cur.fixedVersion,
+        cvss: cur.cvssScore,
+        exploited: Boolean(cur.knownExploited),
+        weakness: [cleanHeading, opsEnOf(cleanHeading)],
+        here: true,
+      });
 
       // 1. Hero Header Card (clean relative path + single-row copy button + concise inline summary)
       const heroBadges = [
@@ -1227,10 +1205,10 @@
         heroBadges.push(domEl("span", { className: "cs-cvss-chip", text: `CVSS ${cur.cvssScore.toFixed(1)}` }));
       }
       if (cur.knownExploited) {
-        heroBadges.push(domEl("span", { className: "cs-mini-tag is-kev", text: "악용 확인 (KEV)" }));
+        heroBadges.push(domEl("span", { className: "cs-mini-tag is-kev", text: opsTx("실제 공격 기록 있음", "Used in attacks") }));
       }
       if (isCorroborated) {
-        heroBadges.push(domEl("span", { className: "cs-mini-tag is-corroborated", text: "다중 스캐너 교차 검증" }));
+        heroBadges.push(domEl("span", { className: "cs-mini-tag is-corroborated", text: opsTx("여러 도구가 확인", "Found by several tools") }));
       }
       const copyPathBtn = cleanFilePath
         ? domEl("button", {
@@ -1259,7 +1237,7 @@
           domEl("div", { className: "cs-hero-badges" }, ...heroBadges),
           mkCopyLinkBtn("code-security", cur.id)
         ),
-        domEl("strong", { className: "cs-hero-title", text: cleanTitle }),
+        domEl("strong", { className: "cs-hero-title", text: headTitle }),
         domEl(
           "div",
           { className: "cs-hero-meta" },
@@ -1272,64 +1250,22 @@
             text: `${cur.repo}${shortCommit ? ` @ ${shortCommit}` : ""} · ${cleanLocLabel}`,
           }),
           copyPathBtn
-        ),
-        domEl("p", { className: "cs-hero-summary", text: heroSummaryText })
+        )
       );
+      const summaryCard = opsSummarySection(...reading.summary.map(opsPair));
 
-      // 2. 2x2 Scorecard + Optional SLA bar
-      const sevScoreVal = typeof cur.cvssScore === "number"
-        ? `${cur.sevLabel} (${cur.prio}) · CVSS ${cur.cvssScore.toFixed(1)}`
-        : (cur.severityFloor && cur.severityCeiling
-          ? `${cur.sevLabel} (${cur.prio}) · 범위 ${cur.severityFloor}~${cur.severityCeiling}`
-          : `${cur.sevLabel} (${cur.prio})`);
-      const pkgBase = cur.packageName
-        ? `${cur.packageName}${cur.installedVersion ? `@${cur.installedVersion}` : ""}${cur.fixedVersion ? ` → 패치 ${cur.fixedVersion}` : ""}`
-        : "";
-      const pkgVal = pkgBase
-        ? (cur.packageInferred ? `${pkgBase} (코드 컨텍스트 추출)` : pkgBase)
-        : (cat.kind === "dependency" ? "세부 패키지명 미수집" : cleanLocLabel);
-      const scannerVal = `${producers.join(", ")} · ${isCorroborated ? "교차 검증됨" : (String(cur.confidence || "").toLowerCase() === "reported" ? "단일 보고" : hMode(cur.confidence || "단일 보고"))}`;
-      const slaVal = cur.dueDays != null
-        ? `D-${cur.dueDays} · KEV ${cur.knownExploited ? "확인됨" : "미확인"}`
-        : `기한 미지정 · KEV ${cur.knownExploited ? "확인됨" : "미확인"}`;
-      const codeReachLabel = cur.codeReachability === "reachable"
-        ? "코드 직접 도달 (Reachable)"
-        : cur.codeReachability === "direct_unused"
-        ? "직접 의존성 · 미호출 (Direct Unused)"
-        : cur.codeReachability === "transitive_only"
-        ? "전이 의존성 전용 (Transitive Only)"
-        : "";
-
-      const kvRows = [
-        ["심각도 · 우선순위", sevScoreVal],
-        [cat.kind === "dependency" ? "감지 패키지 · 패치 버전" : "대상 위치", pkgVal],
-        ["스캐너 · 신뢰도", scannerVal],
-        ["조치 기한 · 악용 여부", slaVal],
-      ];
-      if (codeReachLabel) {
-        kvRows.push(["코드 도달성 (Reachable SCA)", codeReachLabel]);
-      }
-      const scoreChildren = [mkKvGrid(kvRows)];
-      if (cur.dueDays != null) {
-        const pct = cur.sev === "critical" ? 90 : cur.sev === "high" ? 68 : cur.sev === "medium" ? 42 : 25;
-        scoreChildren.push(
-          domEl(
-            "div",
-            { className: "cs-sla-wrap" },
-            domEl(
-              "div",
-              { className: "cs-sla-head" },
-              domEl("span", { text: `권장 조치 SLA 창 (${cur.dueDays}일)` }),
-              domEl("span", { className: "ops-muted", text: `최근 관측 ${cur.time}` })
-            ),
-            domEl(
-              "div",
-              { className: "cs-sla-track" },
-              domEl("div", { className: `cs-sla-fill tone-${cur.tone || "neutral"}`, style: `width:${pct}%` })
-            )
-          )
-        );
-      }
+      // 2. Facts. A row without a value is left out, so an empty reading never looks like a finding.
+      const packageUse = OPS_PACKAGE_USE_TEXT[cur.codeReachability];
+      const isDependency = cat.kind === "dependency";
+      const factsCard = opsSection(opsTx("상세 정보", "Details"), mkKvGrid([
+        ["심각도", `${opsTx(cur.sevLabel, opsEnOf(cur.sevLabel))}${typeof cur.cvssScore === "number" ? ` · CVSS ${cur.cvssScore.toFixed(1)}` : ""}`],
+        isDependency && cur.packageName ? ["패키지", `${cur.packageName}${cur.installedVersion ? ` ${cur.installedVersion}` : ""}`] : null,
+        isDependency ? ["고친 버전", cur.fixedVersion || opsTx("수집되지 않음", "Not collected")] : ["위치", cleanLocLabel],
+        packageUse ? ["코드에서 사용하는지", opsPair(packageUse)] : null,
+        ["찾은 도구", producerDisplay],
+        cur.dueDays != null ? ["권장 조치 기한", opsTx(`${cur.dueDays}일 이내`, `Within ${cur.dueDays} days`)] : null,
+        cur.time && cur.time !== "-" ? ["마지막 확인", cur.observedAt ? formatEventClockWithDate(cur.observedAt) : cur.time] : null,
+      ].filter(Boolean)));
 
       const cveFromRule = /^(?:CVE|GHSA)-/i.test(String(cur.ruleId || "").trim()) ? String(cur.ruleId).trim() : "";
       const advPrimary = (Array.isArray(cur.advisoryIds) && cur.advisoryIds[0]) || cveFromRule || cur.id;
@@ -1373,7 +1309,7 @@
               domEl(
                 "div",
                 { style: "display:grid;gap:6px" },
-                domEl("div", { className: "insp-title", style: "margin:0", text: "심각도 확정을 위해 필요한 추가 판단 항목 (미판정 사유)" }),
+                domEl("div", { className: "insp-title", style: "margin:0", text: opsTx("심각도를 확정하려면 더 확인할 항목", "Still to check before the severity is final") }),
                 domEl("div", { className: "cs-chip-row" }, ...decidingFacts.map((f) => domEl("span", { className: "cs-mini-tag", text: translateDecidingFact(f) })))
               )
             );
@@ -1415,9 +1351,8 @@
       const actionCard = domEl(
         "div",
         { className: "insp-card" },
-        domEl("div", { className: "insp-title", text: "연계 화면 · 분석 질의 (조회 전용 경계)" }),
-        domEl("a", { className: "insp-action-item", href: buildPanelItemUrl("vulnerability-risk", advPrimary), attrs: { "data-action-surface": "navigate" } }, domEl("span", { text: "취약점 · 노출 위험에서 영향 경로 보기" })),
-        domEl("a", { className: "insp-action-item", href: buildPanelItemUrl("hil-queue", cur.repo), attrs: { "data-action-surface": "navigate" } }, domEl("span", { text: "승인 요청 대기열에서 관련 변경 확인" })),
+        domEl("div", { className: "insp-title", text: opsTx("관련 화면", "Related screens") }),
+        domEl("a", { className: "insp-action-item", href: buildPanelItemUrl("vulnerability-risk", advPrimary), attrs: { "data-action-surface": "navigate" } }, domEl("span", { text: opsTx("취약점 · 노출 위험", "Vulnerability & exposure risk") })),
         domEl(
           "div",
           { className: "toolbar-inline", style: "flex-wrap:wrap;gap:6px" },
@@ -1446,7 +1381,7 @@
             ? domEl("button", {
                 type: "button",
                 className: "cs-btn cs-btn-sm",
-                text: `심각도(${cur.sev}) 필터`,
+                text: opsTx("같은 심각도만 보기", "Show the same severity"),
                 attrs: { "data-no-float-open": "true" },
                 on: {
                   click: () => {
@@ -1460,7 +1395,7 @@
             ? domEl("button", {
                 type: "button",
                 className: "cs-btn cs-btn-sm",
-                text: "동일 규칙 필터",
+                text: opsTx("같은 규칙만 보기", "Show the same rule"),
                 attrs: { "data-no-float-open": "true" },
                 on: {
                   click: () => {
@@ -1492,7 +1427,7 @@
             type: "button",
             className: "cs-btn cs-btn-sm",
             attrs: { "data-action-surface": "chat" },
-            text: "AI에게 이 취약점 패치·영향 질문",
+            text: opsTx("AI에게 물어보기", "Ask AI"),
             on: { click: openAiReview },
           })
         )
@@ -1524,9 +1459,11 @@
         insp,
         heroCard,
         selectionNotice,
+        summaryCard,
+        opsNextSection(reading.steps.map(opsPair)),
+        factsCard,
         codeCard,
         ...entCards,
-        ...scoreChildren,
         actionCard,
         mkTechDetails(techRows)
       );

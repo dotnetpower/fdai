@@ -114,7 +114,8 @@ pub async fn enrich_upstream_rules_payload(db: &DbHandle, payload: &mut Value, s
                     COALESCE((sk.value->'details'->req_k)->'explanation'->'details'->>'evaluated_properties', ''), \
                     COALESCE((sk.value->'details'->req_k)->'explanation'->'details'->>'trigger_signals', ''), \
                     COALESCE((sk.value->'details'->req_k)->'provenance'->>'source_url', ''), \
-                    COALESCE(((sk.value->'details'->req_k)->'parameters')::text, '{{}}') \
+                    COALESCE(((sk.value->'details'->req_k)->'parameters')::text, '{{}}'), \
+                    COALESCE((sk.value->'details'->req_k)->'explanation'->>'description', '') \
                  FROM state_kv sk, unnest(ARRAY[{arr_elems}]) AS req_k \
                  WHERE sk.key = 'operator-projection:governance:rules' \
                    AND (sk.value->'details' ? req_k)"
@@ -134,6 +135,7 @@ pub async fn enrich_upstream_rules_payload(db: &DbHandle, payload: &mut Value, s
                             title_ko: cell_str(row, 1),
                             title_en: cell_str(row, 2),
                             description_ko: cell_str(row, 3),
+                            description_en: cell_str(row, 14),
                             resource_type: cell_str(row, 4),
                             category: cell_str(row, 5),
                             severity: cell_str(row, 6),
@@ -311,6 +313,9 @@ pub async fn enrich_upstream_rules_payload(db: &DbHandle, payload: &mut Value, s
                     "verify_ko".to_string(),
                     Value::String(shield.verify_ko.clone()),
                 );
+            }
+            if let Some(guidance) = rule_guidance_en(&shield.id) {
+                insert_missing_guidance_en(obj, guidance.clone());
             }
             continue;
         }
@@ -490,6 +495,47 @@ pub async fn enrich_upstream_rules_payload(db: &DbHandle, payload: &mut Value, s
             continue;
         }
 
+        let empty_params = json!({});
+        let params_ref = meta.map(|m| &m.params).unwrap_or(&empty_params);
+        let rem_action = obj
+            .get("remediation_action")
+            .or_else(|| obj.get("remediates"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| meta.map(|m| m.remediation_action.as_str()))
+            .unwrap_or("")
+            .to_string();
+        let eval_props = obj
+            .get("evaluated_properties")
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| meta.map(|m| m.evaluated_properties.as_str()))
+            .unwrap_or("")
+            .to_string();
+        let check_ref = meta.map(|m| m.check_ref.as_str()).unwrap_or("");
+        let description_en = obj
+            .get("description_en")
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| meta.map(|m| m.description_en.as_str()))
+            .unwrap_or("")
+            .to_string();
+        let guidance_en = build_rule_guidance_en(&RuleGuidanceEnInput {
+            rule_id: &rule_id,
+            title_en: &resolved_title_en,
+            description_en: &description_en,
+            resource_type: &resource_type,
+            evaluated_properties: &eval_props,
+            remediation_action: &rem_action,
+            check_logic_ref: check_ref,
+            params: params_ref,
+            outcome: None,
+        });
+        insert_missing_guidance_en(obj, guidance_en);
+        if !description_en.trim().is_empty() {
+            obj.insert("description_en".to_string(), Value::String(description_en));
+        }
+
         let need_guidance = effective_desc_ko.is_empty()
             || obj
                 .get("current_state_ko")
@@ -517,28 +563,12 @@ pub async fn enrich_upstream_rules_payload(db: &DbHandle, payload: &mut Value, s
                 .is_empty();
 
         if need_guidance {
-            let rem_action = obj
-                .get("remediation_action")
-                .or_else(|| obj.get("remediates"))
-                .and_then(Value::as_str)
-                .filter(|s| !s.trim().is_empty())
-                .or_else(|| meta.map(|m| m.remediation_action.as_str()))
-                .unwrap_or("");
             let rem_tpl = obj
                 .get("remediation_template_ref")
                 .and_then(Value::as_str)
                 .filter(|s| !s.trim().is_empty())
                 .or_else(|| meta.map(|m| m.remediation_template_ref.as_str()))
                 .unwrap_or("");
-            let eval_props = obj
-                .get("evaluated_properties")
-                .and_then(Value::as_str)
-                .filter(|s| !s.trim().is_empty())
-                .or_else(|| meta.map(|m| m.evaluated_properties.as_str()))
-                .unwrap_or("");
-            let check_ref = meta.map(|m| m.check_ref.as_str()).unwrap_or("");
-            let empty_params = json!({});
-            let params_ref = meta.map(|m| &m.params).unwrap_or(&empty_params);
             let (cur_st, rec_cfg, ben_ko, ver_ko) = build_rule_guidance_ko(&RuleGuidanceInput {
                 rule_id: &rule_id,
                 title_ko: &resolved_title_ko,
@@ -546,8 +576,8 @@ pub async fn enrich_upstream_rules_payload(db: &DbHandle, payload: &mut Value, s
                 resource_type: &resource_type,
                 category: &category,
                 severity: &severity,
-                evaluated_properties: eval_props,
-                remediation_action: rem_action,
+                evaluated_properties: &eval_props,
+                remediation_action: &rem_action,
                 remediation_template_ref: rem_tpl,
                 check_logic_ref: check_ref,
                 params: params_ref,
@@ -958,7 +988,9 @@ pub async fn fetch_catalog_documents_filtered(
             "severity": severity,
             "resource_type": resource_type,
             "ordinal": ordinal,
-            "chunk_count": (neighbor_count + 1).max(1),
+            // The search index embeds each catalog document whole, so it is exactly one passage.
+            "chunk_count": 1,
+            "related_document_count": neighbor_count,
             "content_hash": content_hash.trim(),
             "excerpt": excerpt,
             "scan_status": "clean"

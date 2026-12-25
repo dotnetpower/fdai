@@ -391,6 +391,25 @@
     }
   }
 
+  /** Clock of a record of today, or its date and clock when it is older. */
+  function shortWhen(iso) {
+    const ms = typeof iso === "number" ? iso : Date.parse(String(iso || ""));
+    const clock = shortClock(iso);
+    if (!Number.isFinite(ms)) return clock;
+    const zone = document.documentElement.getAttribute("data-fdai-tz") || "Asia/Seoul";
+    const day = (at) => {
+      try {
+        return new Intl.DateTimeFormat("sv-SE", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(at);
+      } catch (_e) {
+        return new Date(at).toISOString().slice(0, 10);
+      }
+    };
+    const own = day(ms);
+    const today = day(Date.now());
+    if (own === today) return clock;
+    return `${own.slice(0, 4) === today.slice(0, 4) ? own.slice(5) : own} ${clock.slice(0, 5)}`;
+  }
+
   function shortClock(iso) {
     if (!iso) return "-";
     if (window.fdaiTimezone && typeof window.fdaiTimezone.format === "function") {
@@ -1073,7 +1092,7 @@
           nodes.push(mkKv("기동 준비 프로브", `${passedProbes} / ${totalProbes} 통과`));
         }
         if (recordedAt) {
-          nodes.push(mkKv("마지막 관측 시각", shortClock(recordedAt)));
+          nodes.push(mkKv("마지막 관측 시각", shortWhen(recordedAt)));
         }
         sumBody.replaceChildren(...nodes);
       }
@@ -1102,7 +1121,7 @@
           label: "2단계 · 배포 환경 사전 점검",
           detail: "필수 인프라·네트워크·정책 선행 조건 검증",
           tone: pf.length ? "live" : "neutral",
-          badge: pf.length ? `리비전 ${pfRev ?? "-"} · ${shortClock(pf[0]?.updated_at)}` : "기록 대기",
+          badge: pf.length ? `리비전 ${pfRev ?? "-"} · ${shortWhen(pf[0]?.updated_at)}` : "기록 대기",
         },
         {
           id: "stage-3-signature",
@@ -1217,36 +1236,36 @@
           {
             id: "onb-db-1",
             done: Boolean(onb.ready && !onb.blocked),
-            title: `온보딩 사전 점검 · ${humanMode(onb.probe_mode || "configured")}`,
-            detail: onb.ready ? "실측 온보딩 준비 완료 · 차단 항목 없음" : `차단 사유: ${onb.error || "점검 필요"}`,
+            title: "초기 설정 전체 상태",
+            detail: onb.ready ? "초기 설정을 마쳤습니다. 막고 있는 항목이 없습니다." : (onb.error ? `막고 있는 이유: ${onb.error}` : "아직 끝나지 않은 항목이 있습니다."),
             action: null,
           },
           {
             id: "onb-db-2",
             done: missingRes.length === 0,
             title: `필수 Azure 리소스 연결 (${onb.present_resource_count ?? "미측정"}개 확인 · 누락 ${missingRes.length}개)`,
-            detail: missingRes.length ? `누락 리소스: ${missingRes.join(", ")}` : "모든 필수 운영 리소스 확인 완료",
+            detail: missingRes.length ? `누락 리소스: ${missingRes.join(", ")}` : "필요한 Azure 리소스를 모두 확인했습니다.",
             action: missingRes.length ? "provision" : null,
           },
           {
             id: "onb-db-3",
             done: missingRoles.length === 0,
             title: `Azure RBAC 역할 할당 (${onb.present_role_count ?? "미측정"}개 확인 · 누락 ${missingRoles.length}건)`,
-            detail: missingRoles.length ? "IAM 접근 권한 요청 화면에서 누락 역할을 검토하세요." : "필수 RBAC 역할 할당 검증 완료",
+            detail: missingRoles.length ? `빠진 역할: ${missingRoles.join(", ")}` : "필요한 Azure 역할이 모두 할당되어 있습니다.",
             action: missingRoles.length ? "iam" : null,
           },
           {
             id: "onb-db-4",
             done: scopeEntries.length > 0,
-            title: `유효 관측 범위 등록 (${scopeEntries.length}개 구독)`,
+            title: `관제할 Azure 범위 등록 (구독 ${scopeEntries.length}개)`,
             detail: scopeEntries.length > 0 ? `관측 범위: ${subLabel}` : "등록된 관측 구독 범위가 없습니다.",
             action: "env",
           },
           {
             id: "onb-db-5",
             done: totalProbes > 0 && passedProbes === totalProbes,
-            title: `기동 준비 프로브 (${totalProbes > 0 ? `${passedProbes} / ${totalProbes} 통과` : "미측정"})`,
-            detail: totalProbes > 0 ? "PostgreSQL 원장 및 핵심 제어 평면 기동 프로브 상태" : "기동 프로브 결과가 아직 수집되지 않았습니다.",
+            title: `서비스 시작 점검 (${totalProbes > 0 ? `${passedProbes} / ${totalProbes} 통과` : "미측정"})`,
+            detail: totalProbes > 0 ? "데이터베이스와 핵심 서비스가 제대로 시작했는지 확인합니다." : "점검 결과가 아직 없습니다.",
             action: "env",
           },
         ];
@@ -1345,7 +1364,7 @@
     const qLower = delivSearchQuery.trim().toLowerCase();
     const filtered = qLower
       ? channelFiltered.filter((r) =>
-          `${r.id || ""} ${r.ch || ""} ${r.ref || ""} ${r.status || ""}`.toLowerCase().includes(qLower)
+          `${r.id || ""} ${r.ch || ""} ${r.ref || ""} ${r.status || ""} ${r.record?.last_error_code || ""}`.toLowerCase().includes(qLower)
         )
       : channelFiltered;
 
@@ -1401,6 +1420,13 @@
       tbody.replaceChildren(trEl);
     } else {
       const frag = document.createDocumentFragment();
+      // The detail panel reads the whole record from here; the row shows only part of it.
+      window.fdaiSettingsDeliveryRecords = new Map(filtered.map((r) => [String(r.id), r.record || {
+        channel_kind: r.ch,
+        state: r.tone === "live" ? "delivered" : "retrying",
+        latency_text: r.latency,
+        time_text: r.time,
+      }]));
       filtered.forEach((r) => {
         const trEl = document.createElement("tr");
         trEl.className = "sl-selectable";
@@ -1426,7 +1452,7 @@
         tdTime.className = "cell-mono";
         const timeEl = document.createElement("time");
         if (r.rawCreatedAt) timeEl.setAttribute("data-fdai-reltime", String(r.rawCreatedAt));
-        timeEl.textContent = r.rawCreatedAt ? shortClock(r.rawCreatedAt) : (r.time || "-");
+        timeEl.textContent = r.rawCreatedAt ? shortWhen(r.rawCreatedAt) : (r.time || "-");
         tdTime.appendChild(timeEl);
         trEl.appendChild(tdTime);
         frag.appendChild(trEl);
@@ -1464,7 +1490,7 @@
           });
           const latestBrkTs = breakers.map((b) => b.updated_at).filter(Boolean).sort().reverse()[0];
           if (latestBrkTs) {
-            nodes.push(mkKv("마지막 검증 시각", shortClock(latestBrkTs), true));
+            nodes.push(mkKv("마지막 검증 시각", shortWhen(latestBrkTs), true));
           }
         }
         const meta = liveDelivMeta || {};
@@ -1521,15 +1547,16 @@
         const convNum = String(it.conversation_id || "").replace(/^conv-local-/i, "#");
         return {
           id: it.delivery_id || "deliv",
+          record: it,
           ch,
           ref: `${it.scope_ref || "기본 범위"} · 대화 ${convNum || "-"}`,
           tone: ok ? "live" : (it.last_error_code ? "sec" : "sre"),
           status: ok
             ? `전송 완료 (${it.attempt_count || 1}회)`
-            : `${humanMode(it.state || "pending")}${it.last_error_code ? ` · ${it.last_error_code}` : ""}`,
+            : (it.last_error_code || it.state === "failed" ? "전달 실패" : humanMode(it.state || "pending")),
           latency: latencyText,
           rawCreatedAt: it.created_at || "",
-          time: shortClock(it.created_at),
+          time: shortWhen(it.created_at),
         };
       });
 

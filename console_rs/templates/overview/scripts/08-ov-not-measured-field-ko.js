@@ -1308,6 +1308,7 @@
             span.style.background = seg.color || "var(--sig-live)";
             bar.appendChild(span);
           }
+          if (!seg.label) return; // the remainder segment has nothing to explain
           const li = createEl("span", "ov-dr-legend-item");
           const dot = createEl("span", "cs-dot");
           dot.style.background = seg.color || "var(--sig-live)";
@@ -1616,7 +1617,8 @@
 
         // Block 3: a single "next actions" section, always after the facts.
         let actionsSec = richRoot.querySelector('[data-drawer-block="actions"]');
-        if (!actionsSec && readDrawerJump()) {
+        // A finding drawer links from its section heads, so its one primary action stays in the footer.
+        if (!actionsSec && !richRoot.ovKeepFooterJump && readDrawerJump()) {
           actionsSec = drActionsSection([]);
         }
         if (actionsSec) richRoot.appendChild(actionsSec);
@@ -1662,7 +1664,7 @@
           evidence = null;
         } else if (evidence) {
           const sumLabel = evidence.querySelector("summary span");
-          if (sumLabel) sumLabel.textContent = "추적 참조 ID";
+          if (sumLabel) sumLabel.textContent = richRoot.ovKeepFooterJump ? "추적 정보" : "추적 참조 ID";
         }
 
         if (evidence) {

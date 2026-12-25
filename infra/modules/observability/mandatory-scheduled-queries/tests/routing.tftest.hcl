@@ -141,3 +141,41 @@ run "mass_delete_threshold_of_one_is_rejected" {
 
   expect_failures = [var.mass_delete_threshold_10m]
 }
+
+run "queries_follow_the_engine_allowlists_and_documented_schemas" {
+  command = plan
+
+  variables {
+    allowed_key_callers         = ["Key-Reader@example.invalid"]
+    allowed_observer_principals = ["00000000-0000-0000-0000-0000000000AA"]
+    approved_slot_names         = ["Staging"]
+  }
+
+  assert {
+    condition = (
+      strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.mandatory["ex-03-listkeys-rbac-correlation"].criteria).query, "let keyCallers = dynamic([\"sp-ci@example.invalid\",\"key-reader@example.invalid\",\"00000000-0000-0000-0000-0000000000aa\"]);") &&
+      strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.mandatory["ex-03-listkeys-rbac-correlation"].criteria).query, "isnotempty(RbacTimeOid) or (CallerLower !in (keyCallers)") &&
+      strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.mandatory["pq-02-config-network-slot-drift"].criteria).query, "let approvedSlots = dynamic([\"staging\"]);")
+    )
+    error_message = "Approved key readers and slots must reach the queries, and must never silence key reads after a role assignment."
+  }
+
+  assert {
+    condition = (
+      strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.mandatory["ex-09-kv-secret-new-caller-or-burst"].criteria).query, "(AzureDiagnostics") &&
+      strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.mandatory["ex-09-kv-secret-new-caller-or-burst"].criteria).query, "(AZKVAuditLogs") &&
+      !strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.mandatory["ex-01-entra-signin-anomaly"].criteria).query, "LocationDetails.countryOrRegion") &&
+      strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.mandatory["ex-04-egress-unapproved-or-high-volume"].criteria).query, "column_ifexists(\"DestPublicIps\", \"\")")
+    )
+    error_message = "Both Key Vault tables must be read, and no query may read a column that the table does not have: validation is skipped, so Azure would accept a rule that never runs."
+  }
+
+  assert {
+    condition = (
+      strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.mandatory["ex-02-no-mfa-single-factor-signin"].criteria).query, "BreakGlassFailedAttempt") &&
+      strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.mandatory["al-recon-failed-high-risk"].criteria).query, "\"config/list\"") &&
+      !strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.mandatory["pq-03a-non-cicd-app-deploy"].criteria).query, "config/web/write")
+    )
+    error_message = "Failed emergency sign-ins and app settings reads must alert; a configuration write is not a deployment."
+  }
+}

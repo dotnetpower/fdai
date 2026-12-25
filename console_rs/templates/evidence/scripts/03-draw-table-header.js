@@ -996,19 +996,22 @@
       }
     }
 
+    /** With no record selected only the summary note stays; the other sections would be empty. */
+    function setAuditDetailSectionsHidden(hidden) {
+      document.querySelectorAll("#evAuditDrawer .aud-drawer-body > *").forEach(function (el, i) {
+        if (i > 0) el.hidden = hidden;
+      });
+    }
+
     function clearAuditDetail(titleText, subText) {
       document.getElementById("evAuditTitle").textContent = titleText || "선택된 감사 기록 없음";
       document.getElementById("evAuditSub").textContent = subText || "표시할 감사 기록이 없습니다.";
       setBadge(document.getElementById("evAuditBadge"), "neutral", "기록 없음");
       var authPill = document.getElementById("evAuditAuthPill");
-      if (authPill) authPill.textContent = "-";
-      document.getElementById("evAudit5w1h").replaceChildren(
-        makeKvCell("대상 리소스", "-"),
-        makeKvCell("담당 주체", "-"),
-        makeKvCell("승인 · 권한 주체", "-"),
-        makeKvCell("발생 시각", "-")
-      );
-      document.getElementById("evAuditSummaryNote").textContent = subText || "수집된 감사 기록이 없습니다.";
+      if (authPill) authPill.hidden = true;
+      document.getElementById("evAudit5w1h").replaceChildren();
+      document.getElementById("evAuditSummaryNote").textContent = "목록에서 기록을 선택하면 무엇이 기록됐는지 보여드립니다.";
+      setAuditDetailSectionsHidden(true);
       document.getElementById("evAuditPhases").replaceChildren();
       document.getElementById("evAuditDiff").replaceChildren();
       document.getElementById("evAuditCorrTimeline").replaceChildren(
@@ -1037,24 +1040,25 @@
         clearAuditDetail();
         return;
       }
-      var targetKo = rec.targetLabel || (rec.target ? hzResourceType(rec.target) : "대상 미지정");
-      var ruleKo = rec.ruleLabel || (rec.ruleId ? hzRuleId(rec.ruleId) : "");
-      var remKo = rec.remediationLabel || (rec.actionType ? hzRemediationAction(rec.actionType) : rec.actionLabel || "");
+      setAuditDetailSectionsHidden(false);
+      var plain = evAuditPlain(rec);
       var timeKo = safeFormatTimezone(rec.time, "full");
-      document.getElementById("evAuditTitle").textContent = rec.title;
+      document.getElementById("evAuditTitle").textContent = plain.title;
       document.getElementById("evAuditSub").textContent = timeKo + " · " + rec.actorRole;
-      setBadge(document.getElementById("evAuditBadge"), rec.tone, rec.status);
+      setBadge(document.getElementById("evAuditBadge"), rec.tone, plain.status);
       var authPill = document.getElementById("evAuditAuthPill");
-      if (authPill) authPill.textContent = rec.mode;
+      if (authPill) {
+        authPill.hidden = !rec.mode;
+        authPill.textContent = rec.mode;
+      }
 
       var audSumEl = document.getElementById("evAuditSummaryNote");
-      renderRichProseInto(audSumEl, rec.summaryNote, "", "terms");
+      renderRichProseInto(audSumEl, plain.summary, "", "terms");
       var kvCells = [
-        makeKvCell("누가 · 결과", rec.actorRole + " · " + rec.status + " (" + rec.mode + ")"),
-        makeKvCell("대상 리소스", targetKo, rec.targetRef || rec.target || targetKo),
-        makeKvCell("발동 규칙", ruleKo || "규칙 미매칭", rec.ruleId ? (ruleKo + " (" + rec.ruleId + ")") : null),
-        makeKvCell("수행 · 제안 조치", remKo || rec.status)
+        makeKvCell("대상", plain.target || "기록되지 않음"),
+        makeKvCell("한 일", (plain.action || plain.status) + (rec.mode === "감시 전용" ? " · 리소스는 변경하지 않음" : ""))
       ];
+      if (plain.rule) kvCells.push(makeKvCell("적용한 규칙", plain.rule));
       document.getElementById("evAudit5w1h").replaceChildren.apply(document.getElementById("evAudit5w1h"), kvCells);
 
       var lineageLink = document.getElementById("evAuditOpenLineage");
@@ -1100,7 +1104,7 @@
             className: cls,
             "data-ut-title": p.label,
             "data-ut-val": stText,
-            "data-ut-body": "2단계 안전 기록 여정의 " + (i + 1) + "단계 상태입니다.",
+            "data-ut-body": "이 기록이 의도, 실행, 독립 관측, 종결 중 어디까지 진행됐는지 보여줍니다.",
             "data-ut-tone": isCur || isDone ? "live" : "neutral"
           }, [
             mk("strong", { text: p.label }),
@@ -1162,10 +1166,10 @@
             "data-aud-corr-seq": item.seq
           }, [
             mk("span", { className: "aud-corr-btn-copy" }, [
-              mk("strong", { text: item.title }),
-              mk("span", { text: item.shortTime + " · " + item.actorRole })
+              mk("strong", { text: evAuditPlain(item).title }),
+              mk("span", { text: item.shortTime + (item.actorRole !== rec.actorRole ? (" · " + item.actorRole) : "") })
             ]),
-            makeStatusInlineEl(item.tone, item.status)
+            makeStatusInlineEl(cur ? "neutral" : item.tone, cur ? "지금 보는 기록" : evAuditPlain(item).status)
           ]));
         });
         host.replaceChildren(frag);
@@ -1228,7 +1232,7 @@
         if (rec.actionType) techList.push(makeTechRow("원본 조치 키", rec.actionType));
         if (rec.approvalId) techList.push(makeTechRow("승인 요청 ID", rec.approvalId));
         techList.push(makeTechRow("기록 시각 (UTC 원본)", rec.time || "-"));
-        techRowsEl.replaceChildren.apply(techRowsEl, techList);
+        techRowsEl.replaceChildren.apply(techRowsEl, techList.filter(function (row) { return row.lastChild.textContent !== "-"; }));
       }
       document.getElementById("evAuditHashVal").textContent = rec.entryHash || "-";
       document.getElementById("evAuditPrevHashVal").textContent = rec.prevHash || "-";

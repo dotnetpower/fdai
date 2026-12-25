@@ -361,7 +361,7 @@
       const sch = sk.schema && typeof sk.schema === "object" ? sk.schema : {};
       const missingVal = sk.missingTools && sk.missingTools.length
         ? createBadgeEl("sre", `${sk.missingTools.length}건 확인 필요`)
-        : "충족";
+        : "모두 준비됨";
       const SCOPE_KO = { global: "전역 (모든 구독)", any: "전체 환경", resource_group: "리소스 그룹 범위", subscription: "구독 범위", tenant: "테넌트 범위" };
       const OP_KO = {
         read: "조회", update: "변경", create: "생성", delete: "삭제", execute: "실행",
@@ -384,7 +384,7 @@
       const rollbackKey = rollbackRaw ? String(rollbackRaw).slice("rollback:".length) : "";
       const rollbackKo = ROLLBACK_KO[rollbackKey] || (sch.irreversible ? "되돌릴 수 없음 (비가역)" : "사전 모의 검증 · 복구 절차 필수");
       const approvalOrPathVal = sk.kind === "workflow"
-        ? `${isReadOnlySkill ? "조회 전용" : "담당자 승인 후 적용"} · 연계 작업 ${Object.keys(sch.resolved_action_versions || {}).length}종`
+        ? (isReadOnlySkill ? "승인 없이 조회" : "담당자 승인 후 적용")
         : `${sch.irreversible ? "소유자 명시적 승인 필수" : (Array.isArray(sch.hil_tiers) && sch.hil_tiers.length ? "담당자 승인 필요" : "사전 검토 필요")} · ${rollbackKo}`;
       const allowedActivitySum = (sk.allowedAgents || []).reduce((acc, nm) => {
         const ag = AGENT_MAP[nm];
@@ -400,9 +400,9 @@
       }, { has7d: false, sum7d: 0, hasAll: false, sumAll: 0 });
       const recentUsageVal = isLiveModeNow()
         ? (allowedActivitySum.has7d
-            ? `담당 에이전트 7일 활동 ${allowedActivitySum.sum7d.toLocaleString()}건`
+            ? `최근 7일 ${allowedActivitySum.sum7d.toLocaleString()}건`
             : allowedActivitySum.hasAll
-              ? `담당 에이전트 누적 활동 ${allowedActivitySum.sumAll.toLocaleString()}건`
+              ? `누적 ${allowedActivitySum.sumAll.toLocaleString()}건`
               : "집계 조회 중")
         : "예시 표본";
 
@@ -476,26 +476,30 @@
         onClick: () => askInChat(`'${sk.displayTitle || sk.id}'(${sk.id}, 위험등급 ${riskTier}) 도구의 입력 파라미터, 승인 요건, 안전한 운영 활용 절차를 설명해 줘.`)
       });
 
+      nameInspector(inspHost, sk.displayTitle || sk.id);
       setInspectorContent(inspHost, [
         createEl("div", { className: "insp-card" },
           createEl("div", { style: "display:flex;justify-content:space-between;align-items:flex-start;gap:8px" },
             createEl("div", null,
-              createEl("div", { className: "insp-title", text: sk.categoryLabel || H.category(sk.publisher) }),
+              createEl("div", { className: "insp-title", text: "요약" }),
               createEl("strong", { style: "font-size:14.5px", text: sk.displayTitle || sk.id })
             ),
             createBadgeEl(sk.tone, sk.statusLabel)
           ),
-          createSummaryCallout(sk.summary),
+          // The mode in the closing parentheses is listed below, so the sentence stays plain here.
+          createSummaryCallout(String(sk.summary || "").replace(/\s*\([^()]*실행 권한 분리\)$/, "")),
           createKvGridEl([
-            ["위험등급 · 변경", createBadgeEl(isReadOnlySkill ? "live" : (riskTier === "A4" || riskTier === "A3" ? "sec" : "human"), `${riskTier} · ${isReadOnlySkill ? "읽기 전용" : "변경 수반 · 승인 필요"}`)],
-            ["실행 대상 · 범위", opOrModeVal],
-            ["제약 · 승인 조건", approvalOrPathVal],
-            ["최근 활용 · 요건", typeof missingVal === "string" ? `${recentUsageVal} · 요건 ${missingVal}` : missingVal]
+            ["분야", sk.categoryLabel || H.category(sk.publisher)],
+            ["위험등급", createBadgeEl(isReadOnlySkill ? "live" : (riskTier === "A4" || riskTier === "A3" ? "sec" : "human"), `${riskTier} · ${isReadOnlySkill ? "읽기 전용" : "변경 수반"}`)],
+            ["적용 범위 · 모드", opOrModeVal],
+            ["승인 조건", approvalOrPathVal],
+            ["필요한 도구", missingVal],
+            ["허용 에이전트의 전체 활동", recentUsageVal]
           ])
         ),
         createEl("div", { className: "ag-dr-section cs-dr-section cs-subpanel" },
           createEl("div", { className: "ag-dr-sec-head" },
-            createEl("span", { className: "cs-dr-section-title", text: `허용 에이전트 (${sk.allowedAgents.length} · 클릭 시 필터)` })
+            createEl("span", { className: "cs-dr-section-title", text: `허용 에이전트 (${sk.allowedAgents.length}) · 누르면 목록을 걸러 봅니다` })
           ),
           allowedWrap
         ),
@@ -506,9 +510,10 @@
           relatedWrap
         ),
         createEl("div", { className: "insp-card cs-subpanel" },
-          createEl("div", { className: "insp-title", text: "즉시 행동" }),
+          createEl("div", { className: "insp-title", text: "더 확인할 곳" }),
           createEl("div", { className: "ag-insp-action-bar" }, primaryNavLink, secCopyBtn, secAskBtn)
         ),
+        createTechDetailsEl([[sk.kind === "workflow" ? "워크플로 ID" : "작업 유형 ID", sk.id], ["버전", sk.version]], null, "추적 정보"),
         schemaDetails
       ]);
     }
@@ -894,13 +899,14 @@
 
       const rawCatLow = String(cap.rawCategory || cap.category || "").toLowerCase();
       const capAgentsSet = new Set(cap.agents || []);
-      const relatedSkills = (typeof SKILLS !== "undefined" && Array.isArray(SKILLS))
+      const relatedAll = (typeof SKILLS !== "undefined" && Array.isArray(SKILLS))
         ? SKILLS.filter((sk) => {
             const pubLow = String(sk.publisher || "").toLowerCase();
             if (rawCatLow && pubLow.includes(rawCatLow)) return true;
             return Array.isArray(sk.allowedAgents) && sk.allowedAgents.some((ag) => capAgentsSet.has(ag));
-          }).slice(0, 4)
+          })
         : [];
+      const relatedSkills = relatedAll.slice(0, 4);
       const relatedWrap = createEl("div", { className: "ag-code-chips" });
       if (relatedSkills.length > 0) {
         relatedSkills.forEach((sk) => {
@@ -917,6 +923,9 @@
             }
           }));
         });
+        if (relatedAll.length > relatedSkills.length) {
+          relatedWrap.appendChild(createEl("span", { style: "font-size:12px;color:var(--cs-text-soft);font-variant-numeric:tabular-nums", text: `외 ${relatedAll.length - relatedSkills.length}건` }));
+        }
       } else {
         relatedWrap.appendChild(createEl("span", { style: "font-size:12px;color:var(--cs-text-soft)", text: "직접 연결된 도구·워크플로 없음" }));
       }
@@ -924,7 +933,6 @@
       const approvalText = cap.effect === "mutating"
         ? `${H.role(cap.requiredRole)} · 승인 필수`
         : `${H.role(cap.requiredRole)} · 자동 조회`;
-      const runtimeLabel = (cap.states && cap.states.runtime && cap.states.runtime.label) || "미측정";
 
       const primaryPromoLink = createEl("a", {
         className: "cs-btn cs-btn-sm cs-btn-accent",
@@ -960,21 +968,22 @@
         }
       });
 
+      nameInspector(inspHost, cap.name);
       setInspectorContent(inspHost, [
         createEl("div", { className: "insp-card" },
           createEl("div", { style: "display:flex;justify-content:space-between;align-items:flex-start;gap:8px" },
             createEl("div", null,
-              createEl("div", { className: "insp-title", text: H.category(cap.rawCategory || cap.category) }),
+              createEl("div", { className: "insp-title", text: "요약" }),
               createEl("h4", { style: "margin:0;font-size:15px", text: cap.name })
             ),
             createBadgeEl(cap.effect === "mutating" ? "human" : "live", cap.effectLabel)
           ),
           createSummaryCallout(cap.summary || "등록된 지원 기능입니다."),
           createKvGridEl([
-            ["실행 대상 · 영역", `${H.category(cap.rawCategory || cap.category)} · ${cap.effectLabel}`],
-            ["제약 · 승인 조건", approvalText],
-            ["동작 모드 · 상태", `${H.modeShort(cap.defaultMode)} · ${runtimeLabel}`],
-            ["연계 도구 · 워크플로", skillState.measured || !isLiveModeNow() ? `${relatedSkills.length}건` : "조회 중"]
+            ["분야", H.category(cap.rawCategory || cap.category)],
+            ["필요한 권한", approvalText],
+            ["동작 모드", H.modeShort(cap.defaultMode)],
+            ["관련 도구 · 워크플로", skillState.measured || !isLiveModeNow() ? `${relatedAll.length}건` : "조회 중"]
           ])
         ),
         createEl("div", { className: "ag-dr-section cs-dr-section cs-subpanel" },
@@ -985,15 +994,16 @@
         ),
         createEl("div", { className: "ag-dr-section cs-dr-section cs-subpanel" },
           createEl("div", { className: "ag-dr-sec-head" },
-            createEl("span", { className: "cs-dr-section-title", text: `참여 에이전트 (${cap.agents.length}) · 연계 도구` })
+            createEl("span", { className: "cs-dr-section-title", text: `참여 에이전트 (${cap.agents.length}) · 관련 도구` })
           ),
           agentsWrap,
           createEl("div", { style: "margin-top:6px" }, relatedWrap)
         ),
         createEl("div", { className: "insp-card cs-subpanel" },
-          createEl("div", { className: "insp-title", text: "즉시 행동" }),
+          createEl("div", { className: "insp-title", text: "더 확인할 곳" }),
           createEl("div", { className: "ag-insp-action-bar" }, primaryPromoLink, secIamLink, secAskBtn)
-        )
+        ),
+        createTechDetailsEl([["기능 ID", cap.id]], null, "추적 정보")
       ]);
     }
 

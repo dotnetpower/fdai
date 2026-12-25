@@ -13,7 +13,7 @@ use serde_json::json;
 use super::*;
 use crate::mutation_auth::{verify_mutation_auth, MutationAuthPolicy};
 use crate::repos::evidence::acs_email_activator::{
-    activate_acs_email_one_click, AcsActivateRequest,
+    connect_existing_acs_email, AcsActivateRequest,
 };
 use crate::repos::evidence::report_schedules::{
     apply_patch_input, build_schedules_overview_payload, compute_next_run_epoch_s,
@@ -417,9 +417,7 @@ pub(super) async fn api_evidence_report_schedules_acs_activate(
         );
     }
 
-    match activate_acs_email_one_click(&state.db, state.workspace_root.as_path(), &actor, &req)
-        .await
-    {
+    match connect_existing_acs_email(&state.db, state.workspace_root.as_path(), &actor).await {
         Ok(outcome) => json_api_response(
             StatusCode::OK,
             json!({
@@ -428,7 +426,6 @@ pub(super) async fn api_evidence_report_schedules_acs_activate(
                 "panel": "reports",
                 "ok": true,
                 "status": "activated",
-                "reused_existing": outcome.reused_existing,
                 "storage": outcome.storage,
                 "local_env_updated": outcome.local_env_updated,
                 "acs": {
@@ -444,10 +441,10 @@ pub(super) async fn api_evidence_report_schedules_acs_activate(
             }),
         ),
         Err((code, detail)) => {
-            let status = if code == "az_not_logged_in" || code == "invalid_azure_subscription" {
-                StatusCode::BAD_REQUEST
-            } else {
-                StatusCode::BAD_GATEWAY
+            let status = match code.as_str() {
+                "no_existing_acs" => StatusCode::NOT_FOUND,
+                "az_not_logged_in" | "invalid_azure_subscription" => StatusCode::BAD_REQUEST,
+                _ => StatusCode::BAD_GATEWAY,
             };
             json_api_response(
                 status,

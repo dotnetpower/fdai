@@ -1198,12 +1198,12 @@
       }
       if (sub) {
         sub.textContent = m === "run"
-          ? delibT("읽기 전용 오프패스 토론을 즉시 시작합니다. Azure 리소스는 변경되지 않습니다.", "Start an off-path read-only deliberation now. Zero Azure mutations.")
+          ? delibT("읽기 전용 토론을 즉시 시작합니다. Azure 리소스는 변경하지 않습니다.", "Start a read-only deliberation now. No Azure resource is changed.")
           : m === "drafts"
             ? delibT("에이전트가 제안한 Rego 규칙·런북·사전점검 초안을 넓게 검토하고 복사·채택하거나 관련 규칙·리소스로 이동합니다.", "Review proposed Rego rules, runbooks, and preflight checklists in full, copy or evaluate them, or jump to linked rules and resources.")
             : m === "prompts"
               ? delibT("각 에이전트 발언에 사용된 모델, 입력·출력 토큰 수, System·User 프롬프트 원문을 투명하게 확인합니다.", "Inspect the exact model, input/output tokens, and System/User prompts for each turn.")
-              : delibT("오프패스 읽기 전용 토론 주기, 허용 주제, 실측 기반 토큰 한도를 관리합니다.", "Configure cadences, allowed categories, and empirically calibrated token caps.");
+              : delibT("읽기 전용 토론의 주기, 허용 주제, 토큰 한도를 관리합니다.", "Configure cadences, allowed categories, and empirically calibrated token caps.");
       }
       if (m === "prompts") {
         const curSess = delibState.detailCache.get(delibState.selectedId) || null;

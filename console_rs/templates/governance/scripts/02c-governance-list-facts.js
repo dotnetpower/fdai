@@ -105,3 +105,265 @@
       const text = shown === loaded ? `기준 ${num(shown)}건` : `기준 ${num(shown)} / ${num(loaded)}건`;
       return fw?.partial ? `${text} · 전체 ${num(fw.availableTotal)}건 중 일부만 불러옴` : text;
     }
+
+    // ── What a detail panel says ──
+
+    // Why a control-loop step ended as it did, or "" when the stored reason is not known.
+    function govTrustReasonKo(raw) {
+      const code = String(raw || "").trim();
+      const tag = code.match(/^missing_required_tag:\s*([\w.-]+)$/i);
+      if (tag) return `필수 태그 ${tag[1]} 없음`;
+      const evalRun = code.match(/^t0_opa_eval:resources=(\d+),open=(\d+)/i);
+      if (evalRun) return `리소스 ${evalRun[1]}개를 점검해 미해결 항목 ${evalRun[2]}건 확인`;
+      return "";
+    }
+
+    // What follows from one routing result.
+    function govRouteNextKo(route) {
+      switch (String(route || "").toLowerCase()) {
+        case "hil": return "실행하기 전에 담당자 승인이 필요합니다.";
+        case "compliant": return "기준을 지키고 있어 조치가 필요하지 않습니다.";
+        case "abstain": return "근거가 부족해 자동으로 실행하지 않고 보류했습니다.";
+        default: return "";
+      }
+    }
+
+    // Summary of each trust-routing number, from the counts the screen shows.
+    function govTrustSummaries(n) {
+      const num = (v) => Number(v || 0).toLocaleString("ko-KR");
+      if (!(Number(n.total) > 0)) {
+        const none = "아직 수집된 판단 기록이 없어 비율을 계산하지 않았습니다.";
+        return [none, none, none, none];
+      }
+      return [
+        `자동 판단 ${num(n.total)}건 중 ${num(n.t0)}건을 AI 호출 없이 정해진 규칙만으로 처리했습니다.`,
+        `규칙만으로 정하지 못해 정책과 리소스 관계까지 확인한 판단이 ${num(n.t1)}건입니다.`,
+        Number(n.t2) > 0
+          ? `규칙과 정책으로 정하지 못해 AI 추론까지 넘어간 판단이 ${num(n.t2)}건입니다.`
+          : "규칙과 정책만으로 모두 처리되어 AI 추론까지 넘어간 판단이 없습니다.",
+        Number(n.t2) > 0
+          ? `AI 추론 결과는 독립 검증기를 통과해야 실행할 수 있습니다. 근거가 부족한 ${num(n.abstain)}건은 실행하지 않고 보류했습니다.`
+          : `AI 추론이 없어 독립 검증기가 확인할 판단도 없었습니다. 근거가 부족한 ${num(n.abstain)}건은 실행하지 않고 보류했습니다.`,
+      ];
+    }
+
+    // Risk grade in words first, with its code for reference.
+    function govRiskKo(code) {
+      const c = String(code || "").trim().toUpperCase();
+      const word = { A4: "매우 높음", A3: "높음", A2: "주의", A1: "낮음", A0: "낮음" }[c];
+      return word ? `${word} (${c})` : (c || "미측정");
+    }
+
+    // What changing the target means, or how the change reaches one resource.
+    function govBlastSummaryKo(info) {
+      const num = (v) => Number(v || 0).toLocaleString("ko-KR");
+      const hop = Number(info.hop || 1);
+      if (info.isTarget) {
+        if (!(Number(info.total) > 0)) return "연결이 확인된 리소스가 없어 다른 리소스로 번질 영향이 확인되지 않았습니다.";
+        const approval = info.needsApproval ? " 위험 등급이 높아 담당자 승인을 받아야 진행할 수 있습니다." : "";
+        return `변경하면 연결된 리소스 ${num(info.total)}개가 영향을 받을 수 있습니다. 바로 연결된 ${num(info.direct)}개부터 확인하세요.${approval}`;
+      }
+      const reach = hop <= 1
+        ? "변경 대상과 바로 연결되어 있어 가장 먼저 영향을 받을 수 있습니다."
+        : `${info.parent || "다른 리소스"}에 연결되어 있어 변경 영향이 ${hop}단계를 거쳐 전달될 수 있습니다.`;
+      return Number(info.children) > 0 ? `${reach} 이 리소스를 거쳐 ${num(info.children)}개가 더 영향을 받습니다.` : reach;
+    }
+
+    // What one resource of the system map is connected to.
+    function govArchSummaryKo(info) {
+      const links = Number(info.links || 0);
+      if (!links) return "현재 화면 범위에서 다른 리소스와 직접 연결된 관계가 확인되지 않았습니다.";
+      const names = (Array.isArray(info.names) ? info.names : []).filter(Boolean).slice(0, 2);
+      return names.length
+        ? `직접 연결된 리소스가 ${links}개 있습니다(${names.join(", ")}${links > names.length ? " 등" : ""}). 변경하기 전에 함께 확인하세요.`
+        : `직접 연결된 리소스가 ${links}개 있습니다. 변경하기 전에 함께 확인하세요.`;
+    }
+
+    // A stored resource state in words, or "" when the source did not report one.
+    function govStateKo(raw) {
+      const s = String(raw || "").trim();
+      const low = s.toLowerCase();
+      if (!low || low === "unknown" || s === "관측됨") return "";
+      return {
+        running: "실행 중", succeeded: "배포 완료", healthy: "정상", available: "정상", active: "활성",
+        stopped: "중지됨", deallocated: "중지됨 (할당 해제)", failed: "실패", unhealthy: "비정상",
+        degraded: "성능 저하", unavailable: "사용 불가", updating: "변경 중", creating: "만드는 중", deleting: "삭제 중"
+      }[low] || s;
+    }
+
+    // How long ago a value was read.
+    function govAgoKo(seconds) {
+      const s = Number(seconds);
+      if (seconds == null || !Number.isFinite(s) || s < 0) return "";
+      if (s < 60) return "방금";
+      if (s < 3600) return `${Math.round(s / 60)}분 전`;
+      if (s < 172800) return `${Math.round(s / 3600)}시간 전`;
+      return `${Math.round(s / 86400)}일 전`;
+    }
+
+    // What one resource of the ontology is doing, how it is connected and what to look at first.
+    function govOntoSummaryKo(info) {
+      const out = [];
+      if (Number(info.violated) > 0) out.push(`위반한 규칙이 ${Number(info.violated)}건 있습니다. 규칙 · 보안 탭에서 먼저 확인하세요.`);
+      if (info.state) out.push(`마지막으로 확인한 상태는 '${info.state}'입니다.`);
+      if (info.incoming != null && info.outgoing != null) {
+        const total = Number(info.incoming) + Number(info.outgoing);
+        out.push(total > 0
+          ? `들어오는 연결 ${Number(info.incoming)}건, 나가는 연결 ${Number(info.outgoing)}건이 있습니다.`
+          : "다른 리소스와 연결된 관계가 확인되지 않았습니다.");
+      } else if (info.relation) {
+        out.push(`${info.center || "중심 리소스"} 기준 관계: ${info.relation}.`);
+      }
+      if (info.stale && info.ago) out.push(`${info.ago}에 읽은 값이라 지금 상태와 다를 수 있습니다.`);
+      return out.join(" ");
+    }
+
+    // What one concept of the ontology schema allows.
+    function govConceptSummaryKo(info) {
+      const total = Number(info.incoming || 0) + Number(info.outgoing || 0);
+      return total > 0
+        ? `'${info.name}' 개념의 정의입니다. 다른 개념에서 들어오는 관계 ${Number(info.incoming || 0)}가지, 다른 개념으로 나가는 관계 ${Number(info.outgoing || 0)}가지를 허용합니다.`
+        : `'${info.name}' 개념의 정의입니다. 다른 개념과 허용된 관계가 아직 없습니다.`;
+    }
+
+    // What one allowed relation of the schema means, and whether real resources use it.
+    function govTripleSummaryKo(info) {
+      const real = info.count == null ? ""
+        : Number(info.count) > 0 ? ` 실제로 확인된 연결은 ${Number(info.count).toLocaleString("ko-KR")}건입니다.` : " 실제로 확인된 연결은 아직 없습니다.";
+      return `'${info.source}' 항목은 '${info.target}' 항목과 '${info.relation}' 관계로 연결할 수 있습니다.${real}`;
+    }
+
+    // Where the data of one lineage item comes from and where it goes.
+    function govLineageSummaryKo(info) {
+      const num = (v) => Number(v || 0).toLocaleString("ko-KR");
+      const head = info.group ? `'${info.name}' 묶음에 항목 ${num(info.children)}개가 들어 있습니다.` : `'${info.name}' 리소스의 데이터 흐름입니다.`;
+      const from = Number(info.from) > 0 ? `${num(info.from)}곳에서 데이터가 들어오고` : "데이터가 들어온 곳은 확인되지 않았고";
+      const to = Number(info.to) > 0 ? `${num(info.to)}곳으로 이어집니다.` : "이어지는 곳도 확인되지 않았습니다.";
+      const to2 = Number(info.from) > 0 && !(Number(info.to) > 0) ? "이어지는 곳은 확인되지 않았습니다." : to;
+      return `${head} ${from} ${to2}`;
+    }
+
+    // The minimum days and reviewed samples one automation must reach, read from its open gaps.
+    function govPromoNeeds(gaps) {
+      const out = { days: null, samples: null };
+      (Array.isArray(gaps) ? gaps : []).forEach((raw) => {
+        const days = String(raw || "").match(/min_shadow_days=([0-9.]+)/i);
+        const samples = String(raw || "").match(/min_samples=([0-9]+)/i);
+        if (days) out.days = Math.round(Number(days[1]));
+        if (samples) out.samples = Number(samples[1]);
+      });
+      return out;
+    }
+
+    // The range of minimum watch days over all rows ("1~30"), or "" when no row states one.
+    function govPromoDayRange(rows) {
+      const days = (rows || []).map((r) => govPromoNeeds(r.gaps).days).filter((d) => d > 0);
+      if (!days.length) return "";
+      const min = Math.min(...days);
+      const max = Math.max(...days);
+      return min === max ? String(min) : `${min.toLocaleString("ko-KR")}~${max.toLocaleString("ko-KR")}`;
+    }
+
+    // Whether one automation may run for real yet, and what is still missing.
+    function govPromoSummaryKo(info) {
+      const num = (v) => Number(v).toLocaleString("ko-KR");
+      if (info.ready) return "필요한 조건을 모두 채웠습니다. 실제 적용으로 바꾸는 심사를 요청할 수 있습니다.";
+      const out = [];
+      if (Number(info.escapes) > 0) out.push(`정책 위반이 ${num(info.escapes)}건 있어 실제로 적용할 수 없습니다.`);
+      out.push(info.days == null && info.samples == null
+        ? "관찰 기록이 아직 수집되지 않았습니다."
+        : !Number(info.days) && !Number(info.samples)
+          ? "아직 관찰을 시작하지 않아 실제로 적용할 수 없습니다."
+          : "관찰 중이며 아직 실제로 적용할 수 없습니다.");
+      const left = [];
+      if (info.needDays && Number(info.days || 0) < info.needDays) left.push(`관찰 ${num(info.needDays)}일`);
+      if (info.needSamples && Number(info.samples || 0) < info.needSamples) left.push(`검토 표본 ${num(info.needSamples)}건`);
+      if (left.length) out.push(`심사를 받으려면 ${left.join(", ")} 이상이 필요합니다.`);
+      return out.join(" ");
+    }
+
+    // What one proposed automation would do and whether it runs now.
+    function govBlueprintSummary(info, en) {
+      const out = [];
+      if (info.state === "expired") {
+        out.push(en ? "This proposal has expired and is turned off." : "제안 기한이 지나 꺼져 있습니다.");
+      } else if (info.state === "accepted" || info.state === "materialized") {
+        out.push(en ? "This proposal was approved." : "승인된 제안입니다.");
+      } else {
+        out.push(en ? "This proposal has not been approved yet." : "아직 승인되지 않은 제안입니다.");
+      }
+      if (info.shadowOnly) out.push(en ? "It only reads and reports. It does not change any resource." : "켜져도 조회와 보고만 하고 리소스를 바꾸지 않습니다.");
+      return out.join(" ");
+    }
+
+    // What the console may do in one resource group.
+    // Split an indexed rule document into its parts. The index stores them one per line:
+    // requirement text, action id, action description, signal id, property ids.
+    function govDocParts(raw) {
+      const out = { rule: "", action: "", actionText: "", signals: [] };
+      const isId = (l) => /^[a-z0-9_-]+(\.[A-Za-z0-9_-]+)+$/.test(l);
+      String(raw || "").split("\n").map((l) => l.trim()).filter(Boolean).forEach((line) => {
+        if (isId(line)) {
+          if (!out.action && !out.signals.length && /^(remediate|ops|governance)\./.test(line)) out.action = line;
+          else out.signals.push(line);
+        } else if (out.action) {
+          out.actionText = out.actionText ? `${out.actionText} ${line}` : line;
+        } else {
+          out.rule = out.rule ? `${out.rule} ${line}` : line;
+        }
+      });
+      return out;
+    }
+
+    function govDocSummaryKo(info) {
+      const i = info || {};
+      if (i.user) {
+        const out = [`운영자가 등록한 문서이며 현재 버전은 v${i.version || 1}입니다.`];
+        out.push(i.active === false
+          ? "비활성 상태라 검색과 답변에 쓰이지 않습니다."
+          : "활성 상태라 검색과 답변의 근거로 쓰입니다.");
+        return out;
+      }
+      const out = [`'${i.resource || "Azure 리소스"}' 리소스에 적용하는 운영 규칙 문서입니다.`];
+      if (i.action) out.push(`규칙에 어긋나면 '${String(i.action).replace(/ 조치$/, "")}' 조치를 검토합니다.`);
+      return out;
+    }
+
+    function govWfStepSummary(step, en) {
+      const s = step || {};
+      const kind = String(s.kind || "gate").toLowerCase();
+      if (kind === "trigger") {
+        if (s.triggerKind === "schedule") return en ? "This workflow starts on a set schedule." : "이 워크플로는 정해진 주기에 시작합니다.";
+        if (s.triggerKind === "metric") return en ? "This workflow starts when a metric meets the condition below." : "이 워크플로는 지표가 아래 조건에 맞으면 시작합니다.";
+        return en ? "This workflow starts when the signal below arrives." : "이 워크플로는 아래 신호가 들어오면 시작합니다.";
+      }
+      if (kind === "approval") {
+        const n = Math.max(1, Number(s.quorum || 1));
+        const mins = Math.max(1, Math.round(Number(s.timeoutSeconds || 900) / 60));
+        return en
+          ? `${n} approval${n === 1 ? "" : "s"} from the ${s.role || "owner"} role ${n === 1 ? "is" : "are"} needed within ${mins} minutes to continue. The requester cannot approve their own request.`
+          : `${s.role || "소유자"} ${n}명이 ${mins}분 안에 승인해야 다음 단계로 넘어갑니다. 요청한 사람은 직접 승인할 수 없습니다.`;
+      }
+      if (kind === "action") {
+        const name = s.action || "";
+        return en
+          ? `This step ${name ? `runs '${name}'` : "runs the action"}. The workflow is observe-only, so no resource is changed now.`
+          : `${name ? `'${name}' 조치를` : "조치를"} 실행하는 단계입니다. 지금은 관찰 전용이라 실제 리소스를 바꾸지 않습니다.`;
+      }
+      const text = {
+        gate: ["정책과 영향 범위를 확인하는 단계입니다. 통과하지 못하면 다음 단계로 넘어가지 않습니다.", "This step checks policy and impact. The workflow does not continue if the check fails."],
+        verify: ["실행한 뒤 결과를 따로 측정해 효과를 확인하는 단계입니다.", "This step measures the result separately after the action to confirm its effect."],
+        audit: ["실행 결과를 운영 이력에 남기는 단계입니다.", "This step records the result in the operational history."],
+        parallel: ["여러 영역을 동시에 검토하는 단계입니다.", "This step reviews several areas at the same time."],
+        wait: ["필요한 근거나 조건이 갖춰질 때까지 기다리는 단계입니다.", "This step waits until the required evidence or condition is ready."],
+        decision: ["검토 결과에 따라 다음 방향을 정하는 단계입니다.", "This step chooses the next direction from the review result."]
+      }[kind];
+      return text ? text[en ? 1 : 0] : (en ? "This is a workflow step." : "워크플로의 한 단계입니다.");
+    }
+
+    function govScopeSummaryKo(info) {
+      const count = Number(info.count || 0).toLocaleString("ko-KR");
+      return info.canAct
+        ? `리소스 ${count}개를 관측합니다. 승인을 받은 조치만 이 그룹을 바꿀 수 있습니다.`
+        : `리소스 ${count}개를 관측만 합니다. 변경은 허용되지 않아 자동 조치가 실행되지 않습니다.`;
+    }

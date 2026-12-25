@@ -1,3 +1,356 @@
+  /* Readable wording. Raw signals stay in the tracking section; these build what a person reads. */
+  function tmIsEn() {
+    return (document.documentElement.lang || "").toLowerCase().indexOf("en") === 0;
+  }
+
+  /* English of Korean text that a shared catalog already translates (rule names, finding reasons). */
+  function tmCatalogText(ko) {
+    if (!ko || !tmIsEn()) return ko || "";
+    var engine = window.fdaiV1I18n;
+    return engine && typeof engine.translate === "function" ? engine.translate(ko) : ko;
+  }
+
+  function tmZoneName() {
+    var tz = window.fdaiTimezone;
+    return tz && typeof tz.get === "function" ? tz.get() : "Asia/Seoul";
+  }
+
+  /* Clock in the console timezone. The date is added when the event is not from today. */
+  function tmTime(raw) {
+    var d = raw instanceof Date ? raw : new Date(String(raw || ""));
+    if (isNaN(d.getTime())) return String(raw || "");
+    var zone = tmZoneName();
+    var dayOf = function (x) {
+      return new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(x);
+    };
+    var clock = new Intl.DateTimeFormat("en-GB", { timeZone: zone, hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }).format(d);
+    var day = dayOf(d);
+    return day === dayOf(new Date()) ? clock : day.slice(5) + " " + clock.slice(0, 5);
+  }
+
+  function tmTimeWithZone(raw) {
+    return tmTime(raw) + (tmZoneName() === "UTC" ? " UTC" : " KST");
+  }
+
+  var TM_TYPE_TEXT = {
+    "microsoft.compute/restorepointcollections": ["디스크 복원 지점", "Disk restore point"],
+    "microsoft.cdn/profiles": ["Front Door 프로필", "Front Door profile"],
+    "microsoft.managedidentity/userassignedidentities": ["관리 ID", "Managed identity"],
+    "microsoft.network/loadbalancers": ["부하 분산 장치", "Load balancer"],
+    "microsoft.security/pricings": ["Defender 플랜", "Defender plan"]
+  };
+
+  /* Split an Azure resource path into the name, type and group a person recognizes. */
+  function tmResource(raw) {
+    var path = String(raw || "").trim();
+    var out = { name: path, type: "", group: "", raw: path };
+    if (path.indexOf("/") < 0 && !/^scope-[0-9a-f]+$/i.test(path)) return out;
+    var group = path.match(/\/resource-?groups?\/([^/]+)/i);
+    if (group) out.group = group[1];
+    /* A role assignment has no name of its own: name the resource it grants access to. */
+    var target = path.replace(/\/providers\/microsoft\.authorization\/roleassignments\/[^/]+$/i, "");
+    var at = target.toLowerCase().lastIndexOf("/providers/");
+    if (at < 0) {
+      out.name = group ? group[1] : tUi("구독 전체", "Whole subscription");
+      out.type = group ? tUi("리소스 그룹", "Resource group") : tUi("구독", "Subscription");
+      return out;
+    }
+    var seg = target.slice(at + 11).split("/");
+    var type = (seg[0] + "/" + (seg[1] || "")).toLowerCase();
+    var names = [];
+    for (var i = 2; i < seg.length; i += 2) if (seg[i]) names.push(seg[i]);
+    /* A deleted vault sits under its location, which is not part of its name. */
+    if ((seg[1] || "").toLowerCase() === "locations" && names.length > 1) names.shift();
+    out.name = names.join(" / ") || target;
+    var known = TM_TYPE_TEXT[type];
+    if (known) out.type = tUi(known[0], known[1]);
+    else if (typeof window.fdaiHumanizeAzureType === "function") out.type = tmCatalogText(window.fdaiHumanizeAzureType(type));
+    return out;
+  }
+
+  /* The resource a detection is about. The stored path names it best; some sources only give a name. */
+  function tmTarget(ev) {
+    return tmResource(String(ev.resourceRef || "").indexOf("/") >= 0 ? ev.resourceRef : ev.resource);
+  }
+
+  function tmHubName(name) {
+    return /^Global \/ Control Plane$/i.test(String(name || "")) ? tUi("전역 서비스", "Global services") : String(name || "");
+  }
+
+  var TM_CATEGORY_TEXT = {
+    exploit: ["익스플로잇 · 침투", "Exploit"],
+    malware: ["악성코드 · 봇넷", "Malware and botnet"],
+    phishing: ["피싱 · 계정 탈취", "Phishing and account takeover"],
+    ddos: ["DDoS", "DDoS"]
+  };
+  function tmCategory(cat) {
+    var t = TM_CATEGORY_TEXT[cat];
+    return t ? tUi(t[0], t[1]) : "";
+  }
+
+  function tmSeverity(sev) {
+    var t = { critical: ["치명", "Critical"], high: ["높음", "High"], medium: ["보통", "Medium"], low: ["낮음", "Low"] }[String(sev || "").toLowerCase()];
+    return t ? tUi(t[0], t[1]) : "";
+  }
+
+  function tmSeverityTone(sev) {
+    var s = String(sev || "").toLowerCase();
+    return s === "critical" ? "sec" : s === "high" ? "sre" : "neutral";
+  }
+
+  var TM_CHANNEL_LOGS = {
+    ddos_volumetric: ["NetFlow · 방화벽 로그", "NetFlow and firewall logs"],
+    l7_waf_http: ["WAF · 웹 서버 로그", "WAF and web server logs"],
+    entra_identity: ["클라우드 활동 · 로그인 로그", "Cloud activity and sign-in logs"],
+    defender_xdr: ["EDR · 서버 보안 로그", "EDR and server security logs"],
+    k8s_supply_chain: ["Kubernetes 감사 · 빌드 로그", "Kubernetes audit and build logs"],
+    ai_llm_mcp: ["AI 게이트웨이 로그", "AI gateway logs"]
+  };
+
+  /* What is expected of the operator, from the recorded state and tier only. */
+  function tmActionLabel(ev) {
+    if (ev.state === "resolved") return tUi("해결됨", "Resolved");
+    if (ev.tier === "T0") return ev.synthetic ? tUi("자동 차단", "Auto-blocked") : tUi("규칙 평가", "Rule check");
+    if (ev.tier === "T1") return tUi("격리 검토", "Isolation review");
+    if (ev.tier === "T2") return tUi("담당자 검토", "Operator review");
+    return tUi("확인 필요", "Needs review");
+  }
+
+  var TM_METRIC_TEXT = {
+    RunsStarted: ["실행 시작 수", "Runs started"],
+    RequestCount: ["요청 수", "Request count"],
+    Requests: ["요청 수", "Request count"],
+    Transactions: ["트랜잭션 수", "Transactions"],
+    SuccessfulPullCount: ["이미지 가져오기 수", "Image pulls"],
+    ServiceApiHit: ["API 호출 수", "API calls"],
+    PacketCount: ["패킷 수", "Packet count"]
+  };
+
+  var TM_SIM_TEXT = {
+    "SQL Injection (CVE-2026-1842)": "SQL 삽입 공격 시도 (CVE-2026-1842)",
+    "K8s API RBAC Escalation Probe": "Kubernetes API 권한 상승 시도",
+    "SSRF IMDS Metadata Probe": "서버 요청 위조로 메타데이터 조회 시도",
+    "OpenSSH Pre-Auth RCE Attempt": "OpenSSH 인증 전 원격 코드 실행 시도",
+    "Ransomware C2 Beacon Callback": "랜섬웨어 제어 서버 통신",
+    "Cryptominer Container Drop": "컨테이너에 암호화폐 채굴기 설치",
+    "Botnet Mirai Variant Scanner": "Mirai 변종 봇넷 스캔",
+    "Entra ID Token Replay Attempt": "Entra ID 토큰 재사용 시도",
+    "OAuth Consent Phishing Hook": "OAuth 동의 피싱",
+    "Key Vault Secret Credential Spray": "Key Vault 비밀 대상 자격 증명 대입",
+    "L7 HTTP/2 Rapid Reset Flood": "HTTP/2 Rapid Reset 폭주 공격",
+    "WAF Edge Rate-Limit Surge": "WAF 요청 한도 초과 급증"
+  };
+
+  function tmRuleText(kind, value) {
+    var api = window.fdaiLabsRuleText;
+    return api && typeof api[kind] === "function" ? api[kind](value) || "" : "";
+  }
+
+  /* The kind of a detection, read from its recorded name. */
+  function tmKind(vector) {
+    var v = String(vector || "").replace(/^\[shadow\]\s*/i, "").replace(/^Activity Threat [A-Z0-9-]+:\s*/i, "").trim();
+    var m = v.match(/^Critical Azure Monitor stress on (.+)$/i);
+    if (m) return { id: "metric", metric: m[1] };
+    m = v.match(/^Azure Policy NonCompliant:\s*(.+)$/i);
+    if (m) return { id: "policy", policy: m[1] };
+    m = v.match(/^Required Defender for Cloud Standard plans missing:\s*(.+)$/i);
+    if (m) return { id: "plans", plans: m[1].split(/\s*,\s*/) };
+    m = v.match(/^One caller deleted (\d+) distinct resources within (\d+) minutes/i);
+    if (m) return { id: "massDelete", count: m[1], minutes: m[2] };
+    m = v.match(/^Correlated high-risk key enumeration \((.*)\)$/i);
+    if (m) return { id: "keyList", detail: m[1], count: (m[1].match(/count_10m=(\d+)/) || [])[1] || "" };
+    m = v.match(/^Defender for Cloud pricing changed to `*([^`]*)`*/i);
+    if (m) return { id: "pricing", level: m[1].trim() };
+    m = v.match(/^Weekly App Service config drift \((.*)\)$/i);
+    if (m) return { id: "appDrift", detail: m[1].replace(/`/g, "") };
+    m = v.match(/^Azure Service Health Active Outage:\s*(.+)$/i);
+    if (m) return { id: "serviceHealth", notice: m[1] };
+    if (/^Azure ResourceHealth Unavailable/i.test(v)) return { id: "resourceHealth" };
+    if (/^Unauthorized Shadow AI Endpoint/i.test(v)) return { id: "shadowAi" };
+    if (/^Disk or snapshot export link issued/i.test(v)) return { id: "diskLink" };
+    if (/^Key Vault or managed HSM deleted or purged/i.test(v)) return { id: "vaultDelete" };
+    if (/^Storage account key\/SAS operation/i.test(v)) return { id: "sasCaller" };
+    if (/Role Escalation$/i.test(v)) return { id: "role" };
+    if (/Account SAS Token Exfiltration$/i.test(v)) return { id: "sas" };
+    if (/^Federated Identity Credential/i.test(v)) return { id: "federated" };
+    if (/^Code Security Finding$/i.test(v)) return { id: "code" };
+    if (Object.prototype.hasOwnProperty.call(TM_SIM_TEXT, v)) return { id: "sim", name: v };
+    var rule = tmRuleText("name", v);
+    if (rule) return { id: "rule", rule: rule };
+    return { id: "other", name: v };
+  }
+
+  function tmMetricName(metric) {
+    var t = TM_METRIC_TEXT[metric];
+    return t ? tUi(t[0], t[1]) : metric;
+  }
+
+  function tmVectorLabel(vector) {
+    var k = tmKind(vector);
+    switch (k.id) {
+      case "metric": return tUi("지표 위험 신호 · ", "Metric alert · ") + tmMetricName(k.metric);
+      case "policy": return tUi("Azure Policy 미준수", "Azure Policy not met");
+      case "plans": return tUi("필수 Defender 플랜 꺼짐", "Required Defender plans are off");
+      case "massDelete": return tUi("짧은 시간에 리소스 대량 삭제", "Many resources deleted in a short time");
+      case "keyList": return tUi("키 목록 반복 조회", "Repeated key listing");
+      case "pricing": return tUi("Defender 플랜 등급 변경", "Defender plan tier changed");
+      case "vaultDelete": return tUi("Key Vault 삭제", "Key Vault deleted");
+      case "diskLink": return tUi("디스크 내보내기 링크 발급", "Disk export link issued");
+      case "appDrift": return tUi("App Service 설정이 기준과 다름", "App Service settings differ from the baseline");
+      case "serviceHealth": return tUi("Azure 서비스 공지", "Azure service notice");
+      case "resourceHealth": return tUi("리소스 사용 불가 보고", "Resource reported unavailable");
+      case "shadowAi": return tUi("승인되지 않은 AI 모델 배포 의심", "Possible unapproved AI model deployment");
+      case "sasCaller": return tUi("허용 목록 밖 계정의 스토리지 키 사용", "Storage key used by an account not on the allow list");
+      case "role": return tUi("역할 할당 추가 (권한 상승 의심)", "Role assignment added (possible escalation)");
+      case "sas": return tUi("스토리지 SAS 발급 (유출 의심)", "Storage SAS issued (possible data theft)");
+      case "federated": return tUi("외부 로그인 신뢰 추가 (백도어 의심)", "Federated sign-in trust added (possible backdoor)");
+      case "code": return tUi("코드 보안 탐지", "Code security finding");
+      case "sim": return tUi(TM_SIM_TEXT[k.name], k.name);
+      case "rule": return tmCatalogText(k.rule + " 미준수");
+      default: return k.name || tUi("보안 탐지", "Security detection");
+    }
+  }
+
+  /* One-paragraph summary and next step for a detection. Only recorded facts are used. */
+  function tmExplain(ev) {
+    var k = tmKind(ev.vector);
+    var target = tmTarget(ev);
+    var name = target.name;
+    /* Quotes mark a real resource name; "whole subscription" is a description. */
+    var q = target.raw.toLowerCase().indexOf("/providers/") < 0 && target.type ? name : "'" + name + "'";
+    var seen = String(ev.observation || "");
+    var done = ev.state === "resolved";
+    var activityLog = tUi("활동 로그에서 작업한 계정을 확인하고, 승인되지 않은 작업이면 되돌리세요.", "Check who did this in the activity log, and undo it if it was not approved.");
+    switch (k.id) {
+      case "metric": {
+        var stress = (seen.match(/normalized stress=([\d.]+)/i) || [])[1];
+        return {
+          summary: tUi(q + "의 " + tmMetricName(k.metric) + " 지표가 위험 수준에 도달했습니다." + (done ? " 지금은 해결된 상태입니다." : ""),
+            tmMetricName(k.metric) + " on " + q + " reached the critical level." + (done ? " It is resolved now." : "")),
+          facts: stress ? [[tUi("부하 수준 (1.00이 최대)", "Load level (1.00 is the maximum)"), stress]] : [],
+          next: done
+            ? tUi("지금 할 일은 없습니다. 같은 신호가 반복되면 지표 추이를 확인하세요.", "Nothing to do now. If it repeats, check the metric trend.")
+            : tUi("리소스의 지표 추이를 확인해 부하가 계속되는지 살펴보세요.", "Check the metric trend to see whether the load continues.")
+        };
+      }
+      case "policy": {
+        var policy = tmRuleText("policy", k.policy);
+        return {
+          summary: policy
+            ? tUi("구독이 '" + policy + "' 정책을 지키지 않고 있습니다.", "The subscription does not meet the policy '" + tmCatalogText(policy) + "'.")
+            : tUi("구독이 Azure Policy 1건을 지키지 않고 있습니다.", "The subscription does not meet one Azure Policy."),
+          next: tUi("취약점 · 노출 위험 화면에서 정책 내용과 대상 리소스를 확인하세요.", "Check the policy and the affected resources in Vulnerabilities & Exposure Risk.")
+        };
+      }
+      case "plans":
+        return {
+          summary: tUi("필수 Defender for Cloud 플랜 " + k.plans.length + "개가 꺼져 있습니다.", k.plans.length + " required Defender for Cloud plans are off."),
+          facts: [[tUi("꺼진 플랜", "Plans that are off"), k.plans.join(", ")]],
+          next: tUi("비용을 확인한 뒤 꺼진 플랜을 켜세요.", "Check the cost, then turn on the missing plans.")
+        };
+      case "massDelete":
+        return {
+          summary: tUi("한 계정이 " + k.minutes + "분 안에 서로 다른 리소스 " + k.count + "개를 삭제했습니다.", "One account deleted " + k.count + " different resources within " + k.minutes + " minutes."),
+          next: tUi("작업한 계정에 계획된 삭제였는지 확인하세요. 아니라면 계정 권한을 먼저 회수하세요.", "Ask the account owner whether this was planned. If not, remove the account's access first.")
+        };
+      case "keyList":
+        return {
+          summary: tUi(q + "의 키 목록을 10분 동안 " + (k.count ? k.count + "회" : "여러 번") + " 조회했습니다.", "The keys of " + q + " were listed " + (k.count ? k.count + " times" : "several times") + " in 10 minutes.")
+            + (/prior_rbac=false/.test(k.detail) && /two_hop=false/.test(k.detail) && /new_ip=false/.test(k.detail)
+              ? tUi(" 새 IP나 직전 권한 변경은 없었습니다.", " There was no new IP address and no recent permission change.") : ""),
+          next: tUi("자동화 작업이 조회한 것인지 확인하고, 아니라면 키를 교체하세요.", "Check whether an automated job did this. If not, rotate the keys.")
+        };
+      case "pricing":
+        return {
+          summary: tUi("Defender '" + name + "' 플랜의 등급이 바뀌었습니다. ", "The tier of the Defender plan '" + name + "' changed. ")
+            + (k.level ? tUi("바뀐 등급은 " + k.level + "입니다.", "The new tier is " + k.level + ".") : tUi("바뀐 등급은 기록되지 않았습니다.", "The new tier was not recorded.")),
+          next: tUi("Azure Portal의 Defender for Cloud에서 현재 등급을 확인하세요.", "Check the current tier in Defender for Cloud in the Azure portal.")
+        };
+      case "vaultDelete":
+        if (/purge\/action/i.test(ev.vector)) {
+          return {
+            summary: tUi("Key Vault " + q + "의 영구 삭제가 기록됐습니다. 영구 삭제한 Key Vault는 복구할 수 없습니다.", "The permanent deletion (purge) of Key Vault " + q + " was recorded. A purged Key Vault cannot be recovered."),
+            next: tUi("작업한 계정에 계획된 작업이었는지 확인하고, 이 Key Vault를 쓰던 서비스를 점검하세요.", "Ask the account owner whether this was planned, and check the services that used this Key Vault.")
+          };
+        }
+        return {
+          summary: tUi("Key Vault " + q + "의 삭제가 기록됐습니다.", "The deletion of Key Vault " + q + " was recorded."),
+          next: tUi("계획된 삭제가 아니라면 소프트 삭제 보존 기간 안에 복구하세요.", "If this was not planned, recover it within the soft-delete retention period.")
+        };
+      case "appDrift":
+        return {
+          summary: tUi("주간 점검에서 " + q + " 앱의 설정이 기준과 다른 것으로 확인됐습니다.", "The weekly check found that the settings of the app " + q + " differ from the baseline."),
+          facts: k.detail ? [[tUi("확인된 설정", "Settings found"), k.detail]] : [],
+          next: tUi("앱의 배포 방식과 SCM 기본 인증 설정을 확인하고, 의도한 값이 아니면 되돌리세요.", "Check how the app is deployed and its SCM basic authentication setting. Restore them if the values are not intended.")
+        };
+      case "serviceHealth":
+        return {
+          summary: tUi("Azure가 이 구독에 서비스 공지를 보냈습니다. 침입 신호는 아닙니다.", "Azure sent a service notice for this subscription. It is not a sign of an intrusion."),
+          facts: [[tUi("공지 제목 (원문)", "Notice title"), k.notice]],
+          next: tUi("Azure Portal의 Service Health에서 내 리소스가 영향을 받는지 확인하세요.", "Check in Service Health in the Azure portal whether your resources are affected.")
+        };
+      case "resourceHealth":
+        return {
+          summary: tUi("Azure가 " + q + "를 사용할 수 없는 상태로 보고했습니다. 침입 신호는 아닙니다.", "Azure reported that " + q + " is unavailable. It is not a sign of an intrusion."),
+          next: tUi("일부러 중지한 것인지 확인하고, 아니라면 Azure Portal의 리소스 상태에서 원인을 확인하세요.", "Check whether it was stopped on purpose. If not, see the cause under Resource health in the Azure portal.")
+        };
+      case "shadowAi":
+        return {
+          summary: tUi(q + "에서 승인되지 않은 AI 엔드포인트나 모델 배포로 의심되는 작업이 탐지됐습니다.", "An action on " + q + " looks like an unapproved AI endpoint or model deployment."),
+          next: activityLog
+        };
+      case "diskLink":
+        return {
+          summary: tUi("승인 목록에 없는 계정이 " + q + "의 내보내기 링크를 발급했습니다. 링크가 있으면 디스크 내용을 내려받을 수 있습니다.", "An account that is not on the approved list issued an export link for " + q + ". Anyone with the link can download the disk contents."),
+          next: tUi("백업 같은 예상한 작업인지 확인하고, 아니라면 링크를 바로 취소하세요.", "Check whether this was expected, such as a backup. If not, revoke the link now.")
+        };
+      case "sasCaller":
+        return {
+          summary: tUi("허용 목록에 없는 계정이 " + q + "의 키 또는 SAS를 요청했습니다.", "An account that is not on the allow list requested a key or SAS for " + q + "."),
+          next: tUi("정상 계정이면 허용 목록에 추가하고, 아니라면 스토리지 키를 교체하세요.", "Add the account to the allow list if it is expected. If not, rotate the storage keys.")
+        };
+      case "role":
+        return {
+          summary: tUi(q + "에 역할 할당이 추가됐습니다. 권한 상승에 쓰일 수 있는 작업이라 확인이 필요합니다.", "A role assignment was added on " + q + ". It can be used to gain higher access, so it needs a check."),
+          next: activityLog
+        };
+      case "sas":
+        return {
+          summary: tUi(q + "에서 계정 SAS 발급이 호출됐습니다. 데이터 유출에 쓰일 수 있는 작업이라 확인이 필요합니다.", "An account SAS was issued for " + q + ". It can be used to take data out, so it needs a check."),
+          next: tUi("발급한 계정이 예상한 계정인지 확인하고, 아니라면 스토리지 키를 교체하세요.", "Check whether the account that issued it is expected. If not, rotate the storage keys.")
+        };
+      case "federated":
+        return {
+          summary: tUi("관리 ID " + q + "에 외부 로그인 신뢰가 추가됐습니다. 외부 시스템이 비밀번호 없이 이 ID를 쓸 수 있게 됩니다.", "A federated sign-in trust was added to managed identity " + q + ". It lets an outside system use this identity without a password."),
+          next: activityLog
+        };
+      case "code":
+        return {
+          summary: tUi("저장소 " + q + "의 코드 보안 검사에서 나온 항목입니다. 파일과 수정 방법은 코드 보안 화면에 있습니다.", "This came from the code security scan of repository " + q + ". The file and the fix are in Code Security."),
+          next: tUi("코드 보안 화면에서 해당 파일과 수정 방법을 확인하세요.", "Check the file and the fix in Code Security.")
+        };
+      case "rule": {
+        var reason = tmCatalogText(tmRuleText("reason", (seen.match(/\(([a-z0-9_:. -]+)\)\s*$/i) || [])[1]));
+        return {
+          summary: tUi(q + "에서 기준을 지키지 않은 설정이 확인됐습니다.", "A setting on " + q + " does not meet the standard.")
+            + (reason ? tUi(" 확인된 내용: ", " Found: ") + reason + "." : ""),
+          next: tUi("취약점 · 노출 위험 화면에서 고치는 방법을 확인하세요.", "Check how to fix it in Vulnerabilities & Exposure Risk.")
+        };
+      }
+      case "sim":
+        return {
+          summary: tUi("시뮬레이션 예시입니다. " + (COUNTRY_KO_LABELS[ev.originCode] || ev.originCountry || "외부") + "에서 " + q + " 방향으로 들어오는 공격을 가정한 것으로, 실제 리소스와 방화벽은 바뀌지 않습니다.",
+            "This is a simulation example. It shows an attack from " + (ev.originCountry || "outside") + " toward " + q + ". No real resource or firewall changes."),
+          next: tUi("실제 탐지를 보려면 시뮬레이션을 끄세요.", "Turn off the simulation to see real detections.")
+        };
+      default:
+        return {
+          summary: tUi(q + "에서 보안 신호가 탐지됐습니다.", "A security signal was detected on " + q + "."),
+          next: tUi("취약점 · 노출 위험 화면에서 자세한 내용을 확인하세요.", "Check the details in Vulnerabilities & Exposure Risk.")
+        };
+    }
+  }
+
   function mountThreatMap(rootEl, opts) {
     if (!rootEl || rootEl.dataset.tmMounted === "1") return null;
     rootEl.dataset.tmMounted = "1";
@@ -29,7 +382,7 @@
       liveEvents: [],
       observedHubs: [],
       highRiskCount: 0,
-      hilPendingCount: 0,
+      hilPendingCount: null,
       tierSource: "ontology_finding",
       liveExposureCount: 0,
       liveTrajectoryCount: 0,
@@ -185,7 +538,7 @@
     function resetCounters() {
       st.totalAttacks = 0;
       st.highRiskCount = 0;
-      st.hilPendingCount = 0;
+      st.hilPendingCount = null;
       st.liveExposureCount = 0;
       st.liveTrajectoryCount = 0;
       st.tierCounts = { T0: 0, T1: 0, T2: 0 };
@@ -221,7 +574,7 @@
       cacheEvent(ev);
       st.activeArcs.push(ev);
       if (st.activeArcs.length > 64) st.activeArcs.shift();
-      st.totalAttacks += ev.weight || 1;
+      st.totalAttacks += 1;
       st.catCounts[ev.cat] = (st.catCounts[ev.cat] || 0) + 1;
       st.tierCounts[ev.tier] = (st.tierCounts[ev.tier] || 0) + 1;
       st.originCounts.set(ev.originCode, (st.originCounts.get(ev.originCode) || 0) + 1);
@@ -263,7 +616,9 @@
 
       recordEvent({
         id: "SIM-" + String(st.eventSeq++).padStart(5, "0"),
-        ts: formatUtcTime(new Date()),
+        ts: tmTime(new Date()),
+        at: new Date().toISOString(),
+        category: cat,
         duration: prefersReducedMotion ? 2600 : (1650 + Math.floor(Math.random() * 1200)),
         cat: cat,
         tone: CAT_TONE[cat],
@@ -271,8 +626,6 @@
         mitre: tpl.mitre,
         agent: tpl.agent,
         tier: tpl.tier,
-        actionKo: tpl.actionKo,
-        actionEn: tpl.actionEn,
         originCode: origin.code,
         originCountry: origin.country,
         srcLon: origin.lon + (Math.random() - 0.5) * 4,
@@ -309,7 +662,7 @@
         var bEl = document.getElementById("fdaiDrawerBody");
         if (tEl) tEl.textContent = title;
         if (mEl) {
-          var badges = Array.isArray(opts2.badges) ? opts2.badges : [];
+          var badges = Array.isArray(opts2.badges) ? opts2.badges.filter(function (b) { return b && b.label; }) : [];
           if (badges.length) {
             mEl.innerHTML = badges.map(function (b) {
               return '<span class="cs-badge tone-' + escHtml(b.tone || "neutral") + '"><span class="cs-dot"></span>' + escHtml(b.label) + "</span>";
@@ -318,30 +671,51 @@
             mEl.textContent = meta || "";
           }
         }
+        if (bEl) {
+          bEl.className = "drawer-summary-card";
+          bEl.textContent = body || "";
+          bEl.hidden = !body;
+          /* Reading order: what it is, then the facts. */
+          if (fEl && fEl.parentNode === bEl.parentNode) bEl.parentNode.insertBefore(bEl, fEl);
+        }
         if (fEl) {
-          var kvHtml = '<div class="drawer-kv-grid">' + (facts || []).map(function (kv) {
-            return '<div class="drawer-kv-cell"><dt>' + escHtml(kv[0]) + "</dt><dd>" + escHtml(kv[1]) + "</dd></div>";
-          }).join("") + "</div>";
-          var listHtml = "";
+          var shown = (facts || []).filter(function (kv) { return kv && kv[1] != null && String(kv[1]) !== ""; });
+          var html = shown.length ? '<div class="drawer-kv-grid">' + shown.map(function (kv) {
+            return '<div class="drawer-kv-cell' + (String(kv[1]).length >= 26 ? " is-full" : "") + '"><dt>' + escHtml(kv[0]) + "</dt><dd>" + escHtml(kv[1]) + "</dd></div>";
+          }).join("") + "</div>" : "";
+          if (opts2.next) {
+            html += '<section class="drawer-next-actions" data-drawer-block="actions"><h4 class="drawer-block-title">' + escHtml(tUi("지금 할 일", "What to do now")) +
+              '</h4><p class="drawer-desc">' + escHtml(opts2.next) + "</p></section>";
+          }
           if (Array.isArray(opts2.items)) {
-            listHtml += '<div class="tm-drawer-section-title">' + escHtml(opts2.itemsTitle || tUi("관련 실측 항목", "Matching items")) + "</div>";
+            html += '<div class="tm-drawer-section-title">' + escHtml(opts2.itemsTitle || tUi("관련 탐지", "Related detections")) + "</div>";
             if (opts2.items.length === 0) {
-              listHtml += '<div class="tm-drawer-empty">' + escHtml(opts2.emptyText || tUi("현재 표시할 항목이 없습니다.", "No items recorded yet.")) + "</div>";
+              html += '<div class="tm-drawer-empty">' + escHtml(opts2.emptyText || tUi("표시할 항목이 없습니다.", "Nothing to show.")) + "</div>";
             } else {
-              listHtml += '<div class="tm-drawer-list">' + opts2.items.slice(0, 8).map(function (it) {
-                return '<div class="tm-drawer-item"><div class="tm-drawer-item-head"><span class="tm-drawer-item-title">' + escHtml(it.title) + '</span><span class="cs-badge tone-' + escHtml(it.tone || "neutral") + '"><span class="cs-dot"></span>' + escHtml(it.badge || "") + '</span></div><div class="tm-drawer-item-sub"><span>' + escHtml(it.sub || "") + '</span><span class="ops-mono">' + escHtml(it.meta || "") + "</span></div></div>";
+              html += '<div class="tm-drawer-list">' + opts2.items.slice(0, 8).map(function (it) {
+                return '<div class="tm-drawer-item"><div class="tm-drawer-item-head"><span class="tm-drawer-item-title">' + escHtml(it.title) + "</span>" +
+                  (it.badge ? '<span class="cs-badge tone-' + escHtml(it.tone || "neutral") + '"><span class="cs-dot"></span>' + escHtml(it.badge) + "</span>" : "") +
+                  '</div><div class="tm-drawer-item-sub"><span>' + escHtml(it.sub || "") + '</span><span class="ops-mono">' + escHtml(it.meta || "") + "</span></div></div>";
               }).join("") + "</div>";
             }
           }
-          if (opts2.techRows && opts2.techRows.length) {
-            listHtml += '<details class="drawer-tech-details"><summary><span>' + escHtml(tUi("상세 내역 · 출처 메타데이터", "Details & provenance")) + '</span><span class="drawer-tech-hint">' + escHtml(tUi("펼치기", "Expand")) + '</span></summary><div class="drawer-tech-list">' +
-              opts2.techRows.map(function (tr) {
-                return '<div class="drawer-tech-row"><span>' + escHtml(tr[0]) + '</span><span class="ops-mono">' + escHtml(tr[1]) + "</span></div>";
+          var tech = (opts2.techRows || []).filter(function (tr) { return tr && tr[1]; });
+          if (tech.length) {
+            html += '<details class="drawer-tech-details" data-drawer-block="evidence"><summary><span>' + escHtml(tUi("추적 참조 ID (" + tech.length + "건)", "Tracking references (" + tech.length + ")")) +
+              '</span><span class="drawer-tech-hint">' + escHtml(tUi("펼쳐서 확인", "Expand")) + '</span></summary><div class="drawer-tech-list">' +
+              tech.map(function (tr) {
+                return '<div class="drawer-tech-row"><span>' + escHtml(tr[0]) + '</span><code class="ops-mono">' + escHtml(tr[1]) + "</code></div>";
               }).join("") + "</div></details>";
           }
-          fEl.innerHTML = kvHtml + listHtml;
+          fEl.innerHTML = html;
         }
-        if (bEl) bEl.textContent = body || "";
+        /* The labs panels share this drawer; their footer links belong to another item. */
+        ["fdaiDrawerJump", "fdaiDrawerCopyLink"].forEach(function (id) {
+          var el = document.getElementById(id);
+          if (el) el.hidden = true;
+        });
+        var ask = document.getElementById("fdaiDrawerAskChat");
+        if (ask) ask.dataset.askPrompt = tUi("[실시간 위협 탐지] '" + title + "' 항목의 근거와 지금 할 일을 설명해 줘. ", "[Threat detection] Explain the evidence and the next step for '" + title + "'. ") + (body || "");
         var foot = bd.querySelector(".drawer-foot");
         if (foot) {
           var prevLink = foot.querySelector("[data-tm-drawer-jump]");
@@ -375,120 +749,200 @@
       }
     }
 
+    function linkExposure() {
+      return {
+        href: "/operations/vulnerability-risk",
+        hrefLabel: tUi("취약점 · 노출 위험 열기 →", "Open Vulnerabilities & Exposure Risk →")
+      };
+    }
+
+    function countOf(n) {
+      return Number(n || 0).toLocaleString("en-US") + tUi("건", "");
+    }
+
+    function isSevere(ev) {
+      return ev.severity === "critical" || ev.severity === "high";
+    }
+
+    /* One detection as a list row: its name, what it needs, where it is and when. */
+    function detectionRow(ev) {
+      return {
+        title: tmVectorLabel(ev.vector),
+        tone: ev.state === "resolved" ? "live" : ev.severity ? tmSeverityTone(ev.severity) : ev.tone,
+        badge: ev.state === "resolved" || !ev.severity ? tmActionLabel(ev) : tmSeverity(ev.severity),
+        sub: tmTarget(ev).name + " · " + tmHubName(ev.hubName),
+        meta: ev.ts
+      };
+    }
+
+    function regionsOf(events) {
+      var byName = {};
+      events.forEach(function (ev) { var n = tmHubName(ev.hubName); byName[n] = (byName[n] || 0) + 1; });
+      return Object.keys(byName).sort(function (a, b) { return byName[b] - byName[a]; }).slice(0, 3)
+        .map(function (n) { return n + " " + countOf(byName[n]); }).join(", ");
+    }
+
     function openKpiSidebar(kind) {
-      var modeLabel = st.simulationOn ? tUi("시뮬레이션 예시", "Simulation Example") : tUi("실측 Live", "Live Measured");
-      var modeTone = st.simulationOn ? "human" : "live";
+      var sim = st.simulationOn;
+      var modeBadge = sim
+        ? { tone: "human", label: tUi("시뮬레이션 예시", "Simulation") }
+        : { tone: "live", label: tUi("실제 탐지", "Live") };
       var totalTier = st.tierCounts.T0 + st.tierCounts.T1 + st.tierCounts.T2;
-      var t0Pct = totalTier > 0 ? ((st.tierCounts.T0 / totalTier) * 100).toFixed(1) + "%" : "-";
-      var srcList = st.simulationOn ? st.recentFeed : st.liveEvents;
+      var events = sim ? st.recentFeed : st.liveEvents;
+      var now = tmTimeWithZone(new Date());
+      var simNote = tUi(" 실제 탐지가 아닙니다.", " These are not real detections.");
+      var simNext = tUi("실제 탐지를 보려면 시뮬레이션을 끄세요.", "Turn off the simulation to see real detections.");
+
+      if (!sim && !st.liveMeasured) {
+        openDetailInspector(
+          tUi("보안 탐지 수집 대기", "Waiting for security detections"),
+          "",
+          [],
+          tUi("아직 보안 탐지를 수집하지 못해 이 수치를 알 수 없습니다.", "Security detections have not been collected yet, so this number is unknown."),
+          null,
+          { badges: [{ tone: "neutral", label: tUi("미측정", "Not measured") }], next: tUi("설정의 연동 화면에서 수집 상태를 확인하세요.", "Check the collection status in Settings, Integrations.") }
+        );
+        return;
+      }
 
       if (kind === "total") {
+        var open = events.filter(function (ev) { return ev.state !== "resolved"; }).length;
         openDetailInspector(
-          tUi("실시간 보안 탐지 현황", "Live Security Detections"),
-          formatUtcTime(new Date()) + " UTC",
-          [
-            [tUi("전체 탐지 건수", "Total detections"), st.totalAttacks.toLocaleString("en-US") + tUi("건", "")],
-            [tUi("관측 Azure 허브", "Observed hubs"), getDisplayHubs().length + tUi("개 리전", " regions")],
-            [tUi("외부 공격 궤적", "External trajectories"), (st.simulationOn ? st.activeArcs.length : st.liveTrajectoryCount) + tUi("건", "")],
-            [tUi("클라우드 보안 노출", "Security exposures"), (st.simulationOn ? 0 : st.liveExposureCount) + tUi("건", "")]
-          ],
-          st.simulationOn
-            ? tUi("현재 시뮬레이션 예시(RFC 5737)가 재생 중입니다. 실측 보안 탐지 모드로 돌아가면 PostgreSQL과 구독 보안 경보의 실제 탐지만 표시됩니다.", "Simulation example (RFC 5737) is active. Switch back to Live mode to view real detections only.")
-            : tUi("실제 PostgreSQL 온톨로지 보안 탐지, 코드 보안 취약점, 구독 보안 경보에서 수집된 항목만 표시합니다. SRE 안정성·비용 태그는 제외됩니다.", "Displays real security detections from PostgreSQL ontology findings, code security, and subscription shield alerts."),
+          tUi("실시간 보안 탐지", "Security detections"),
+          now,
+          sim
+            ? [
+                [tUi("예시 탐지", "Example detections"), countOf(st.totalAttacks)],
+                [tUi("지금 표시 중인 공격 경로", "Attack paths on the map"), countOf(st.activeArcs.length)],
+                [tUi("예시에 쓰는 리전", "Regions in the example"), String(getDisplayHubs().length) + tUi("곳", "")]
+              ]
+            : [
+                [tUi("확인이 필요한 탐지", "Needs a check"), countOf(open)],
+                [tUi("해결된 탐지", "Resolved"), countOf(events.length - open)],
+                [tUi("치명 · 높음", "Critical and high"), countOf(st.highRiskCount)],
+                [tUi("외부에서 들어온 공격 경로", "Attack paths from outside"), countOf(st.liveTrajectoryCount)],
+                [tUi("가장 많은 리전", "Regions with the most"), regionsOf(events)]
+              ],
+          sim
+            ? tUi("시뮬레이션 예시 " + countOf(st.totalAttacks) + "을 보여 주고 있습니다.", "The map is showing " + countOf(st.totalAttacks) + " simulated detections.") + simNote
+            : tUi("보안 탐지 " + countOf(st.totalAttacks) + "이 기록돼 있고, 이 중 " + countOf(open) + "을 확인해야 합니다.", countOf(st.totalAttacks) + " security detections are recorded, and " + countOf(open) + " need a check."),
           null,
-          {
-            badges: [{ tone: modeTone, label: modeLabel }, { tone: "sec", label: tUi("보안 탐지", "Security") }],
-            itemsTitle: tUi("최근 탐지 항목 (상위 8건)", "Recent detections (Top 8)"),
-            items: srcList.slice(0, 8).map(function (ev) {
-              return { title: ev.vector, tone: ev.tone, badge: tUi(ev.actionKo, ev.actionEn), sub: ev.hubCode + " · " + ev.resource, meta: ev.ts };
-            }),
-            href: "/operations/vulnerability-risk",
-            hrefLabel: tUi("취약점 · 노출 위험 열기 →", "Open Vulnerabilities & Exposure Risk →")
-          }
+          Object.assign({
+            badges: [modeBadge],
+            next: sim ? simNext : open > 0 ? tUi("치명 등급 탐지부터 확인하세요.", "Start with the critical detections.") : tUi("지금 할 일은 없습니다.", "Nothing to do now."),
+            itemsTitle: tUi("최근 탐지", "Recent detections"),
+            items: events.slice(0, 8).map(detectionRow)
+          }, linkExposure())
         );
       } else if (kind === "blocked") {
-        var t0Audit = (st.auditRecords || []).filter(function (a) { return a.tier === "T0"; });
-        var t0Events = srcList.filter(function (e) { return e.tier === "T0"; });
-        var items = st.simulationOn
-          ? t0Events.map(function (ev) { return { title: ev.vector, tone: "live", badge: "T0 차단", sub: ev.originCode + " → " + ev.resource + " (" + ev.hubCode + ")", meta: ev.ts }; })
-          : (t0Audit.length
-              ? t0Audit.map(function (a) { return { title: a.action_kind, tone: "live", badge: "T0 · " + (a.mode || "shadow"), sub: (a.actor || "Heimdall") + " · " + (a.target || "-"), meta: String(a.created_at || "").slice(11, 19) }; })
-              : t0Events.map(function (ev) { return { title: ev.vector, tone: "live", badge: "T0 관측", sub: ev.hubCode + " · " + ev.resource, meta: ev.ts }; }));
-        var isEnforcedMode = st.tierMode === "enforced";
-        var t0ShadowCnt = (st.tierBreakdown && typeof st.tierBreakdown.t0_shadow === "number") ? st.tierBreakdown.t0_shadow : st.tierCounts.T0;
-        var t0EnfCnt = (st.tierBreakdown && typeof st.tierBreakdown.t0_enforced === "number") ? st.tierBreakdown.t0_enforced : 0;
+        var enforced = st.tierMode === "enforced";
+        var split = st.tierBreakdown || {};
+        var checked = sim ? st.tierCounts.T0 : typeof split.t0_shadow === "number" ? split.t0_shadow : st.tierCounts.T0;
+        /* Checks made in enforced mode. A check that found nothing is included, so this is not a block count. */
+        var applied = !sim && typeof split.t0_enforced === "number" ? split.t0_enforced : 0;
+        var ruleRows = sim
+          ? events.filter(function (ev) { return ev.tier === "T0"; }).map(detectionRow)
+          : (st.auditRecords || []).filter(function (a) { return a.tier === "T0"; }).map(function (a) {
+              return {
+                title: tmResource(a.target).name || tUi("대상 없음", "No target"),
+                tone: a.mode === "enforce" ? "sec" : "live",
+                badge: a.mode === "enforce" ? tUi("실제 적용", "Enforced") : tUi("관찰 전용", "Observe only"),
+                sub: /t0_evaluate/.test(String(a.action_kind)) ? tUi("규칙 평가", "Rule check") : String(a.action_kind || ""),
+                meta: tmTime(a.created_at)
+              };
+            });
         openDetailInspector(
-          isEnforcedMode
-            ? tUi("자동 차단 · 보안 가드 (T0 Enforce)", "Auto-Block & Security Guard (T0 Enforce)")
-            : tUi("T0 규칙 평가 · 보안 가드 (Shadow)", "T0 Rule Evaluation & Security Guard (Shadow)"),
-          tUi("규칙 기반 결정론적 방어선", "Deterministic rule-based defense"),
-          [
-            [tUi("T0 자동 처리 비율", "T0 auto-defense ratio"), t0Pct],
-            [tUi("Shadow 평가 / 실제 차단", "Shadow eval / Enforced block"), t0ShadowCnt.toLocaleString("en-US") + tUi("건 / ", " / ") + t0EnfCnt.toLocaleString("en-US") + tUi("건", "")],
-            [tUi("담당 에이전트", "Owner agents"), "Heimdall · Forseti (OPA Rego)"],
-            [tUi("실행 안전 경계", "Safety posture"), isEnforcedMode ? tUi("Enforce 차단 활성", "Enforce mode active") : tUi("Shadow 평가 모드 (임의 차단 없음)", "Shadow eval mode (no silent blocking)")]
-          ],
-          isEnforcedMode
-            ? tUi("검증된 보안 규칙 위반과 엣지 공격은 LLM 호출 없이 T0 규칙 엔진(WAF · NSG · OPA Rego)에서 즉시 평가·차단하고 운영 이력에 기록합니다.", "Verified security threats are handled deterministically at T0 without LLM latency and recorded in the immutable audit ledger.")
-            : tUi("현재 T0 규칙 엔진은 Shadow 평가 모드로 동작 중입니다. 실제 방화벽/NSG 자동 차단(Enforce) 건수는 별도 집계되며, Shadow 평가 수치를 실제 차단으로 과장 표시하지 않습니다.", "The T0 rule engine is currently in Shadow evaluation mode. Shadow rule evaluations are reported separately from actual enforced blocks."),
+          sim ? tUi("규칙 평가와 차단", "Rule checks and blocks") : tUi("규칙 평가", "Rule checks"),
+          now,
+          sim
+            ? [
+                [tUi("자동 차단으로 표시한 예시", "Shown as auto-blocked"), countOf(checked)],
+                [tUi("전체 예시", "All examples"), countOf(totalTier)]
+              ]
+            : [
+                [tUi("관찰 전용으로 평가", "Checked in observe-only mode"), countOf(checked)],
+                [tUi("실제 적용 상태로 평가", "Checked in enforced mode"), countOf(applied)],
+                [tUi("규칙만으로 끝난 비율", "Settled by rules alone"), totalTier > 0 ? ((st.tierCounts.T0 / totalTier) * 100).toFixed(1) + "%" : ""],
+                [tUi("실행 방식", "Mode"), enforced ? tUi("실제 적용", "Enforced") : tUi("관찰 전용", "Observe only")]
+              ],
+          sim
+            ? tUi("시뮬레이션 예시 " + countOf(totalTier) + " 중 " + countOf(checked) + "을 규칙이 자동 차단한 것으로 보여 줍니다.", "The simulation shows " + countOf(checked) + " of " + countOf(totalTier) + " examples as blocked by rules.") + simNote
+            : enforced
+              ? tUi("규칙으로 " + countOf(checked + applied) + "을 평가했습니다. 지금은 규칙을 실제로 적용합니다. 이 중 몇 건을 차단했는지는 따로 집계하지 않습니다.", "Rules checked " + countOf(checked + applied) + " signals. Rules are enforced now. How many of them were blocked is not counted.")
+              : tUi("규칙으로 " + countOf(checked + applied) + "을 평가했습니다. 지금은 관찰 전용이라 차단하거나 리소스를 바꾸지 않습니다.", "Rules checked " + countOf(checked + applied) + " signals. The mode is observe only, so nothing is blocked and no resource changes."),
           null,
           {
-            badges: [{ tone: modeTone, label: modeLabel }, { tone: "live", label: isEnforcedMode ? tUi("T0 Enforce 차단", "T0 Enforced") : tUi("T0 Shadow 평가", "T0 Shadow Eval") }],
-            itemsTitle: tUi("최근 T0 규칙 평가 · 자동 차단 기록", "Recent T0 rule evaluations & blocks"),
-            items: items,
+            badges: [modeBadge],
+            next: sim ? simNext : enforced
+              ? tUi("최근 규칙 평가 기록에서 잘못 판정한 정상 요청이 있는지 확인하세요.", "Check the recent rule checks for valid requests that were judged wrongly.")
+              : tUi("평가 결과가 맞는지 살펴본 뒤 규칙 화면에서 실제 적용 여부를 정하세요.", "Review the results, then decide in Rules whether to enforce them."),
+            itemsTitle: tUi("최근 규칙 평가", "Recent rule checks"),
+            items: ruleRows,
+            emptyText: tUi("최근 규칙 평가 기록이 없습니다.", "No recent rule checks."),
             href: "/governance/rules",
-            hrefLabel: tUi("운영 규칙 카탈로그 →", "Open Rules Catalog →")
+            hrefLabel: tUi("운영 규칙 열기 →", "Open Rules →")
           }
         );
       } else if (kind === "highrisk") {
-        var hrItems = srcList.filter(function (e) { return e.tier === "T1" || e.severity === "critical" || e.severity === "high"; });
+        var severe = events.filter(sim ? function (ev) { return ev.tier === "T1"; } : isSevere);
+        var severeOpen = severe.filter(function (ev) { return ev.state !== "resolved"; });
+        var critical = severe.filter(function (ev) { return ev.severity === "critical"; }).length;
         openDetailInspector(
-          tUi("고위험 침투 · 격리 검토 (T1)", "High-Risk Intrusion & Isolation Review (T1)"),
-          tUi("사전 영향 분석 및 격리 초안", "Pre-check blast radius & isolation draft"),
-          [
-            [tUi("고위험 탐지 건수", "High-risk detections"), (st.simulationOn ? st.tierCounts.T1 : st.highRiskCount) + tUi("건", "")],
-            [tUi("T1 분석 누적", "T1 evaluations"), st.tierCounts.T1.toLocaleString("en-US") + tUi("건", "")],
-            [tUi("주요 대상 리전", "Primary regions"), getDisplayHubs().filter(function (h) { return Number(h.findingCount || 0) > 0; }).map(function (h) { return h.code + "(" + h.findingCount + ")"; }).join(", ") || "-"],
-            [tUi("담당 에이전트", "Owner agents"), "Vidar · Odin"]
-          ],
-          tUi("높음(High)·치명(Critical) 등급 보안 노출 및 다중 홉 침투 징후는 Vidar가 영향 반경과 격리 초안을 사전 작성하며, 운영 리소스를 임의로 변경하지 않습니다.", "High and critical security exposures are triaged by Vidar with blast-radius isolation drafts and zero unauthorized mutation."),
+          tUi("고위험 탐지", "High-risk detections"),
+          now,
+          sim
+            ? [[tUi("격리를 검토할 예시", "Examples for isolation review"), countOf(st.tierCounts.T1)]]
+            : [
+                [tUi("치명", "Critical"), countOf(critical)],
+                [tUi("높음", "High"), countOf(severe.length - critical)],
+                [tUi("가장 많은 리전", "Regions with the most"), regionsOf(severe)]
+              ],
+          sim
+            ? tUi("시뮬레이션에서 격리를 검토할 예시 " + countOf(st.tierCounts.T1) + "입니다.", "The simulation has " + countOf(st.tierCounts.T1) + " examples for isolation review.") + simNote
+            : tUi("치명 · 높음 등급 탐지가 " + countOf(st.highRiskCount) + " 있습니다. 이 중 " + countOf(severeOpen.length) + "이 아직 열려 있습니다.", "There are " + countOf(st.highRiskCount) + " critical or high detections, and " + countOf(severeOpen.length) + " are still open."),
           null,
-          {
-            badges: [{ tone: modeTone, label: modeLabel }, { tone: "sre", label: tUi("T1 격리 검토", "T1 Isolation Review") }],
-            itemsTitle: tUi("고위험 보안 탐지 목록", "High-risk security detections"),
-            items: hrItems.slice(0, 8).map(function (ev) {
-              return { title: ev.vector, tone: "sec", badge: (ev.severity || "high").toUpperCase() + " · " + ev.hubCode, sub: ev.resource + " (" + ev.mitre + ")", meta: ev.ts };
-            }),
-            href: "/operations/vulnerability-risk",
-            hrefLabel: tUi("취약점 · 노출 위험에서 검토 →", "Review in Vulnerabilities & Exposure Risk →")
-          }
+          Object.assign({
+            badges: [modeBadge],
+            next: sim ? simNext : severeOpen.length
+              ? tUi("치명 등급부터 원인과 영향 범위를 확인하세요. 격리는 담당자가 승인해야 실행됩니다.", "Start with the critical ones and check the cause and the impact. Isolation runs only after a person approves it.")
+              : tUi("지금 할 일은 없습니다.", "Nothing to do now."),
+            itemsTitle: tUi("고위험 탐지 목록", "High-risk list"),
+            items: (sim ? severe : severeOpen.slice().sort(function (a, b) { return (b.severity === "critical") - (a.severity === "critical"); })).slice(0, 8).map(detectionRow),
+            emptyText: tUi("고위험 탐지가 없습니다.", "No high-risk detections.")
+          }, linkExposure())
         );
       } else if (kind === "approval") {
-        var t2Audit = (st.auditRecords || []).filter(function (a) { return a.tier === "T2"; });
-        var t2Events = srcList.filter(function (e) { return e.tier === "T2"; });
-        var aItems = st.simulationOn
-          ? t2Events.map(function (ev) { return { title: ev.vector, tone: "human", badge: "A3 승인 대기", sub: ev.resource + " (" + ev.hubCode + ")", meta: ev.ts }; })
-          : (t2Audit.length
-              ? t2Audit.map(function (a) { return { title: a.action_kind, tone: "human", badge: tUi("T2 · 담당자 승인", "T2 · Approval"), sub: (a.actor || "Forseti") + " · " + (a.target || "-"), meta: String(a.created_at || "").slice(11, 19) }; })
-              : t2Events.map(function (ev) { return { title: ev.vector, tone: "human", badge: "A3 승인 대기", sub: ev.resource + " (" + ev.hubCode + ")", meta: ev.ts }; }));
+        var waiting = events.filter(function (ev) { return ev.tier === "T2"; });
+        var waitCount = sim ? st.tierCounts.T2 : st.hilPendingCount;
+        var toQueue = { href: "/operations/hil-queue", hrefLabel: tUi("승인 대기함 열기 →", "Open Approval Queue →") };
         openDetailInspector(
-          tUi("담당자 승인 대기 (T2 · A3)", "Human Approval Pending (T2 · A3)"),
-          tUi("고위험 변경·격리 승인 게이트", "High-risk containment approval gate"),
-          [
-            [tUi("승인 요청 누적 (T2)", "Approval requests (T2)"), (st.simulationOn ? st.tierCounts.T2 : st.hilPendingCount).toLocaleString("en-US") + tUi("건", "")],
-            [tUi("역할 분리 원칙", "Separation of duties"), tUi("승인자(Var) ≠ 실행자(Thor)", "Approver (Var) != Executor (Thor)")],
-            [tUi("주요 승인 조치", "Gated actions"), tUi("IP 대역 차단 · 키 볼트 토큰 회수 · 파드 격리", "IP block · Key Vault revoke · Pod isolation")],
-            [tUi("7대 안전장치", "7 safeguards"), tUi("드라이런 · 롤백 · 멱등키 · 2단계 감사", "Dry-run · Rollback · Idempotency · 2-phase audit")]
-          ],
-          tUi("고위험(A3) 방화벽 변경, 자격 증명 회수, 워크로드 격리 조치는 침묵으로 승인되지 않으며 반드시 담당자 승인 대기함에서 명시적 승인을 거쳐 실행됩니다.", "High-risk (A3) containment actions never execute on silence and require explicit human approval."),
+          tUi("담당자 승인 대기", "Waiting for approval"),
+          now,
+          sim
+            ? [[tUi("승인을 기다리는 예시", "Examples waiting for approval"), countOf(waitCount)]]
+            : [
+                [tUi("승인을 기다리는 요청", "Requests waiting for approval"), waitCount === null ? tUi("미측정", "Not measured") : countOf(waitCount)],
+                [tUi("담당자 검토로 분류한 탐지", "Detections marked for operator review"), countOf(waiting.length)]
+              ],
+          sim
+            ? tUi("시뮬레이션에서 담당자 승인을 기다리는 예시 " + countOf(waitCount) + "입니다.", "The simulation has " + countOf(waitCount) + " examples waiting for approval.") + simNote
+            : waitCount === null
+              ? tUi("승인 대기 건수를 읽지 못했습니다.", "The number of waiting approvals could not be read.")
+              : waitCount > 0
+              ? tUi("승인이나 거절을 기다리는 요청이 " + countOf(waitCount) + " 있습니다. 승인하기 전에는 실행하지 않습니다.", countOf(waitCount) + (waitCount === 1 ? " request is" : " requests are") + " waiting for a decision. Nothing runs before the approval.")
+              : tUi("지금 승인을 기다리는 요청은 없습니다.", "No request is waiting for approval now."),
           null,
-          {
-            badges: [{ tone: modeTone, label: modeLabel }, { tone: "human", label: tUi("담당자 승인 필요", "Human Approval") }],
-            itemsTitle: tUi("최근 T2 · 승인 요청 이력", "Recent T2 & approval requests"),
-            items: aItems,
-            href: "/operations/hil-queue",
-            hrefLabel: tUi("승인 대기함 열기 →", "Open Approval Queue →")
-          }
+          Object.assign({
+            badges: [modeBadge],
+            next: sim ? simNext : waitCount === null
+              ? tUi("승인 대기함에서 직접 확인하세요.", "Check the approval queue directly.")
+              : waitCount > 0
+              ? tUi("승인 대기함에서 요청 내용을 확인하고 승인하거나 거절하세요.", "Read the requests in the approval queue, then approve or reject them.")
+              : tUi("지금 할 일은 없습니다.", "Nothing to do now."),
+            itemsTitle: sim ? tUi("승인을 기다리는 예시", "Examples waiting for approval") : tUi("담당자 검토로 분류한 최근 탐지 (승인 요청 아님)", "Recent detections marked for operator review (not approval requests)"),
+            items: waiting.slice(0, 8).map(detectionRow),
+            emptyText: tUi("담당자 검토로 분류한 탐지가 없습니다.", "No detection is marked for operator review.")
+          }, toQueue)
         );
       }
     }
@@ -496,63 +950,46 @@
     function openEventDetail(ev) {
       st.selectedEventId = ev.id;
       syncFullUi();
-      var originText = ev.srcIp
-        ? ((ev.originCountry ? (ev.originCountry + " ") : "") + "(" + ev.srcIp + ")")
-        : tUi("내부 보안 노출 관측 (외부 공격 IP 없음)", "Internal security exposure scan (no external attacker IP)");
-      var mitreLabel = (function (m) {
-        var s = String(m || "");
-        if (/T1552/.test(s)) return tUi("T1552 · 자격 증명 및 키 볼트 보호", s);
-        if (/T1190/.test(s)) return tUi("T1190 · 외부 공개 노출 보호", s);
-        if (/T1078/.test(s)) return tUi("T1078 · 클라우드 ID · 권한 경계", s);
-        if (/T1562/.test(s)) return tUi("T1562.008 · 클라우드 로그 · 관측성", s);
-        if (/T1499/.test(s)) return tUi("T1499 · 가용성 · 복원력 보호", s);
-        if (/T1486/.test(s)) return tUi("T1486 · 악성코드 · 컨테이너 방어", s);
-        if (/T1528/.test(s)) return tUi("T1528 · 자격 증명 · 토큰 방어", s);
-        if (/T1498/.test(s)) return tUi("T1498 · 네트워크 가용성 방어", s);
-        return s;
-      })(ev.mitre);
-      var drawerTsLabel = (function (ts) {
-        var s = String(ts || "").trim();
-        var isEn = document.documentElement.lang && document.documentElement.lang.toLowerCase().indexOf("en") === 0;
-        if (isEn) return s + " UTC";
-        var m = s.match(/^(\d{2}):(\d{2}):(\d{2})$/);
-        if (m) {
-          var kstH = (Number(m[1]) + 9) % 24;
-          return String(kstH).padStart(2, "0") + ":" + m[2] + ":" + m[3] + " KST";
-        }
-        return s + " KST";
-      })(ev.ts);
+      var told = tmExplain(ev);
+      var kind = tmKind(ev.vector).id;
+      var res = tmTarget(ev);
+      var caller = (String(ev.observation || "").match(/caller=([^;\]]+)/i) || [])[1];
+      var facts = [
+        [kind === "massDelete" ? tUi("삭제된 리소스 중 하나", "One of the deleted resources") : tUi("대상 리소스", "Resource"), res.name],
+        [tUi("리소스 종류", "Resource type"), kind === "code" ? tUi("코드 저장소", "Code repository") : res.type],
+        [tUi("리소스 그룹", "Resource group"), res.group && res.group !== res.name ? res.group : ""],
+        [tUi("리전", "Region"), tmHubName(ev.hubName)],
+        [tUi("공격 유형", "Attack type"), ev.category ? tmCategory(ev.category) : ""],
+        [tUi("출발지", "Origin"), ev.srcIp ? (tUi(COUNTRY_KO_LABELS[ev.originCode] || ev.originCountry || "", ev.originCountry || "") + " " + ev.srcIp).trim() : ""],
+        [tUi("작업한 계정", "Account"), caller && caller.indexOf("@") > 0 ? caller.trim() : ""],
+        [tUi("필요한 조치", "Needed"), ev.state === "resolved" ? "" : tmActionLabel(ev)]
+      ].concat(told.facts || []);
       openDetailInspector(
-        ev.vector,
-        drawerTsLabel + " · " + mitreLabel,
-        [
-          [tUi("데이터 출처 구분", "Data provenance"), ev.synthetic ? tUi("시뮬레이션 표본 (RFC 5737)", "Synthetic sample (RFC 5737)") : tUi("실제 운영 관측 (" + (ev.sourceTable || "postgres") + ")", "Live operational telemetry (" + (ev.sourceTable || "postgres") + ")")],
-          [tUi("관측 형태", "Telemetry kind"), ev.telemetryKind === "live_trajectory" ? tUi("실시간 외부 궤적", "Live external trajectory") : tUi("클라우드 보안 노출 표면", "Cloud security exposure surface")],
-          [tUi("공격 유형", "Category"), ev.cat.toUpperCase()],
-          [tUi("출발지", "Origin"), originText],
-          [tUi("대상 클라우드 · 리전", "Target CSP · Region"), (ev.hubProvider ? ("[" + ev.hubProvider + "] ") : "") + ev.hubName + " (" + ev.hubCode + ")"],
-          [tUi("대상 구독 · 리소스", "Scope · Resource"), ((window.fdaiV1Humanize && typeof window.fdaiV1Humanize.shortSubscription === "function") ? window.fdaiV1Humanize.shortSubscription(ev.subscription) : ev.subscription) + " · " + ev.resource],
-          [tUi("담당 에이전트 · 조치", "Agent · Tier"), ev.agent + " · " + tUi(ev.actionKo, ev.actionEn)]
-        ],
-        ev.synthetic
-          ? tUi("시뮬레이션 예시(RFC 5737) 이벤트입니다. 실제 클라우드 리소스나 방화벽 규칙을 변경하지 않습니다.", "Synthetic example event (RFC 5737). No cloud resource or firewall rule is modified.")
-          : (ev.observation || tUi("실제 운영 DB에서 탐지된 보안 이벤트입니다. 고위험 격리·차단 조치는 담당자 승인 대기함(A3)을 거쳐 실행됩니다.", "Live telemetry threat event. High-risk containment routes through human approval (A3).")),
+        tmVectorLabel(ev.vector),
+        tmTimeWithZone(ev.at),
+        facts,
+        told.summary,
         { lon: ev.dstLon, lat: ev.dstLat },
-        {
+        Object.assign({
           badges: [
-            { tone: ev.synthetic ? "human" : "live", label: ev.synthetic ? tUi("시뮬레이션 예시", "Simulation") : tUi("실측 탐지", "Live") },
-            { tone: ev.tone || "sec", label: ev.tier + " · " + ev.cat.toUpperCase() }
+            ev.synthetic ? { tone: "human", label: tUi("시뮬레이션 예시", "Simulation") } : ev.state === "resolved" ? { tone: "live", label: tUi("해결됨", "Resolved") } : null,
+            ev.severity ? { tone: tmSeverityTone(ev.severity), label: tmSeverity(ev.severity) } : null
           ],
+          next: told.next,
           techRows: [
-            [tUi("이벤트 ID", "Event ID"), ev.id],
-            [tUi("규칙 · 탐지 유형", "Rule / Vector"), ev.vector],
-            [tUi("MITRE 분류", "MITRE"), mitreLabel],
-            [tUi("위치 조회 엔진", "GeoIP Engine"), ev.geoPrecision ? tUi("오프라인 내장 (" + ev.geoPrecision + ")", "Offline Pure-Rust (" + ev.geoPrecision + ")") : tUi("내부 상태 점검 (외부 IP 없음)", "None (Internal Posture)")],
-            [tUi("대상 범위", "Target Scope"), ((window.fdaiV1Humanize && typeof window.fdaiV1Humanize.shortSubscription === "function") ? window.fdaiV1Humanize.shortSubscription(ev.subscription) : ev.subscription) + " / " + ev.resource]
-          ],
-          href: "/operations/vulnerability-risk",
-          hrefLabel: tUi("취약점 · 노출 위험 열기 →", "Open Vulnerabilities & Exposure Risk →")
-        }
+            [tUi("탐지 ID", "Detection ID"), ev.id],
+            [tUi("원본 탐지 이름", "Recorded name"), ev.vector],
+            [tUi("작업한 계정 ID", "Account ID"), caller && caller.indexOf("@") < 0 ? caller.trim() : ""],
+            [tUi("규칙 ID", "Rule ID"), ev.ruleId !== ev.vector ? ev.ruleId : ""],
+            ["MITRE ATT&CK", ev.mitre],
+            [tUi("원본 관측 내용", "Recorded observation"), ev.observation],
+            [tUi("리소스 경로", "Resource path"), ev.resourceRef || (res.raw !== res.name ? res.raw : "")],
+            [tUi("구독", "Subscription"), ev.subscription !== ev.resource ? ev.subscription : ""],
+            [tUi("수집 출처", "Source"), ev.sourceTable]
+          ]
+        }, kind === "code"
+          ? { href: "/operations/code-security", hrefLabel: tUi("코드 보안 열기 →", "Open Code Security →") }
+          : linkExposure())
       );
     }
 
@@ -573,27 +1010,37 @@
     }
 
     function openHubInspector(h) {
-      var hProv = h.provider || "Cloud";
-      var hubEvs = (st.simulationOn ? st.recentFeed : st.liveEvents).filter(function (ev) { return ev.hubCode === h.code; });
+      var events = (st.simulationOn ? st.recentFeed : st.liveEvents).filter(function (ev) { return ev.hubCode === h.code; });
+      var found = Math.max(events.length, st.simulationOn ? 0 : Number(h.findingCount || 0));
+      var open = events.filter(function (ev) { return ev.state !== "resolved"; });
+      var name = tmHubName(h.name);
+      var subs = String(h.sub || "").split(/\s*,\s*/).filter(function (s) { return s && s !== "all"; });
+      var counted = typeof h.resourceCount === "number";
       openDetailInspector(
-        hProv + " · " + h.name,
-        h.code + " · " + h.sub,
+        name,
+        h.provider && h.provider !== "Global" ? h.provider : "",
         [
-          [tUi("관제 리소스 수", "Observed resources"), typeof h.resourceCount === "number" ? (h.resourceCount.toLocaleString() + tUi("개", "")) : h.resources.join(", ")],
-          [tUi("탐지 보안 항목", "Security detections"), (h.findingCount != null ? h.findingCount : hubEvs.length) + tUi("건", "")],
-          [tUi("자동 방어 상태", "Defense posture"), (h.findingCount > 0 ? tUi("보안 노출 검토 필요", "Exposure review needed") : tUi("보안 기준 충족", "Security baseline met"))],
-          [tUi("리전 좌표", "Coordinates"), h.lat.toFixed(2) + "°N, " + h.lon.toFixed(2) + "°E"]
+          [tUi("살펴보는 리소스", "Resources watched"), counted ? h.resourceCount.toLocaleString("en-US") + tUi("개", "") : h.resources.length + tUi("개 (예시)", " (example)")],
+          [tUi("보안 탐지", "Detections"), countOf(found)],
+          [tUi("치명 · 높음", "Critical and high"), st.simulationOn ? "" : countOf(events.filter(isSevere).length)],
+          [tUi("구독", "Subscriptions"), subs.length ? subs.length + tUi("개", "") : ""]
         ],
-        tUi("해당 클라우드·국가 리전에 관측된 보안 노출 및 침투 탐지 항목을 표시합니다.", "Displays real security exposures and intrusion detections observed in this cloud or country region."),
+        st.simulationOn
+          ? tUi("시뮬레이션에서 이 리전으로 들어온 예시 공격은 최근 " + countOf(found) + "입니다. 실제 탐지가 아닙니다.", "The simulation sent " + countOf(found) + " recent example attacks to this region. These are not real detections.")
+          : found > 0
+            ? tUi("이 리전에서 보안 탐지 " + countOf(found) + "이 기록됐고, " + countOf(open.length) + "을 확인해야 합니다.", countOf(found) + " security detections are recorded in this region, and " + countOf(open.length) + " need a check.")
+            : tUi("이 리전에서 나온 보안 탐지가 없습니다.", "There are no security detections in this region."),
         { lon: h.lon, lat: h.lat },
-        {
-          badges: [{ tone: h.findingCount > 0 ? "sec" : "live", label: h.code + (h.findingCount > 0 ? (" · 탐지 " + h.findingCount) : " · 정상") }],
-          itemsTitle: tUi("이 리전의 보안 탐지 항목", "Detections in this region"),
-          items: hubEvs.slice(0, 8).map(function (ev) { return { title: ev.vector, tone: ev.tone, badge: tUi(ev.actionKo, ev.actionEn), sub: ev.resource, meta: ev.ts }; }),
-          emptyText: tUi("이 리전에 활성 보안 탐지 항목이 없습니다.", "No active security detections in this region."),
-          href: "/operations/vulnerability-risk",
-          hrefLabel: tUi("취약점 · 노출 위험 열기 →", "Open Vulnerabilities & Exposure Risk →")
-        }
+        Object.assign({
+          badges: [found > 0 ? { tone: "sec", label: tUi("탐지 있음", "Detections found") } : { tone: "live", label: tUi("탐지 없음", "No detections") }],
+          next: st.simulationOn
+            ? tUi("실제 탐지를 보려면 시뮬레이션을 끄세요.", "Turn off the simulation to see real detections.")
+            : open.length ? tUi("아래 탐지부터 확인하세요.", "Start with the detections below.") : tUi("지금 할 일은 없습니다.", "Nothing to do now."),
+          itemsTitle: tUi("이 리전의 탐지", "Detections in this region"),
+          items: (open.length ? open : events).slice(0, 8).map(detectionRow),
+          emptyText: tUi("이 리전에서 나온 탐지가 없습니다.", "No detections in this region."),
+          techRows: [[tUi("리전 코드", "Region code"), h.code]].concat(subs.map(function (s) { return [tUi("구독", "Subscription"), s]; }))
+        }, linkExposure())
       );
     }
 
@@ -645,9 +1092,7 @@
         : tUi("활성 궤적 " + activeArcCount, "Active arcs " + activeArcCount);
       setText("[data-tm-active-pill]", pillLabel);
       setText("[data-tm-proj-badge]", (st.projMode === "flat" ? tUi("2D 평면", "2D Flat") : tUi("3D 지구본", "3D Globe")) + " · " + st.zoom.toFixed(1) + "x");
-      var clockText = (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.localClock === "function" && (!document.documentElement.lang || document.documentElement.lang.toLowerCase().indexOf("en") !== 0))
-        ? (window.fdaiV1Humanize.localClock(new Date()) + " KST")
-        : (formatUtcTime(new Date()) + " UTC");
+      var clockText = tmTimeWithZone(new Date());
       setText("[data-tm-clock]", clockText);
       setText("[data-tm-fps]", st.engine + " · " + st.fps + " FPS · " + st.evPerSec.toFixed(1) + " ev/s");
 
@@ -676,7 +1121,7 @@
             var statTxt = fCnt > 0 ? tUi("탐지 " + fCnt, fCnt + " hits") : (h.resourceCount > 0 ? (h.resourceCount.toLocaleString() + tUi(" 자산", " res")) : tUi("정상", "OK"));
             return '<div class="tm-hub-chip" role="button" tabindex="0" data-tm-hub-code="' + escHtml(h.code) + '" data-no-float-open="true">' +
               '<span class="tm-hub-prov">' + escHtml(prov) + '</span>' +
-              '<span class="tm-hub-name">' + escHtml(h.name) + '</span>' +
+              '<span class="tm-hub-name">' + escHtml(tmHubName(h.name)) + '</span>' +
               '<span class="tm-hub-code">' + escHtml(h.code) + '</span>' +
               '<span class="' + statCls + '"><span class="tm-hub-stat-dot" aria-hidden="true"></span>' + escHtml(statTxt) + '</span>' +
               '</div>';
@@ -713,13 +1158,15 @@
         var t2Pct = hasEvents ? (st.tierCounts.T2 / totalTier) * 100 : 0;
         setText("[data-tm-kpi-blocked]", hasEvents ? (t0Pct.toFixed(1) + "%") : "-");
         setText("[data-tm-kpi-highrisk]", (st.simulationOn ? st.tierCounts.T1 : st.highRiskCount) + tUi("건", ""));
-        setText("[data-tm-kpi-approval]", (st.simulationOn ? st.tierCounts.T2 : st.hilPendingCount) + tUi("건", ""));
+        setText("[data-tm-kpi-approval]", st.simulationOn
+          ? st.tierCounts.T2 + tUi("건", "")
+          : st.hilPendingCount === null ? tUi("미측정", "Not measured") : st.hilPendingCount + tUi("건", ""));
         var isEnf = st.simulationOn || st.tierMode === "enforced";
-        setText("[data-tm-kpi-t0-title]", isEnf ? tUi("자동 차단 · 보안 가드", "Auto-Block & Guard") : tUi("T0 규칙 평가 · 보안 가드", "T0 Rule Eval & Guard"));
-        setText("[data-tm-kpi-t0-badge]", isEnf ? tUi("보안 기준 충족", "Baseline Met") : tUi("Shadow 평가", "Shadow Eval"));
-        var t0FootText = isEnf
+        setText("[data-tm-kpi-t0-title]", st.simulationOn ? tUi("자동 차단 · 보안 가드", "Auto-Block & Guard") : tUi("T0 규칙 평가 · 보안 가드", "T0 Rule Eval & Guard"));
+        setText("[data-tm-kpi-t0-badge]", isEnf ? st.simulationOn ? tUi("예시", "Example") : tUi("실제 적용", "Enforced") : tUi("관찰 전용", "Observe only"));
+        var t0FootText = st.simulationOn
           ? tUi("T0 자동 차단 " + st.tierCounts.T0.toLocaleString() + " / 전체 " + totalTier.toLocaleString() + "건", "T0 blocked " + st.tierCounts.T0.toLocaleString() + " / " + totalTier.toLocaleString())
-          : tUi("Shadow 평가 " + st.tierCounts.T0.toLocaleString() + " / 전체 " + totalTier.toLocaleString() + "건", "Shadow eval " + st.tierCounts.T0.toLocaleString() + " / " + totalTier.toLocaleString());
+          : tUi("규칙 평가 " + st.tierCounts.T0.toLocaleString() + " / 전체 " + totalTier.toLocaleString() + "건", "Rule checks " + st.tierCounts.T0.toLocaleString() + " / " + totalTier.toLocaleString());
         setText("[data-tm-kpi-t0-foot]", t0FootText);
 
         var covHost = rootEl.querySelector("[data-tm-cov-pills]");
@@ -783,13 +1230,15 @@
           } else {
             feedBody.innerHTML = visible.map(function (ev) {
               var cls = ev.id === st.selectedEventId ? " class=\"is-selected\"" : "";
+              var targetName = tmTarget(ev).name;
+              var vectorName = tmVectorLabel(ev.vector);
               var routeText = ev.telemetryKind === "live_trajectory" && ev.originCode
-                ? (ev.originCode + " → " + ev.resource + " (" + ev.hubCode + ")")
-                : (ev.hubCode + " · " + ev.resource + " (" + (ev.sourceTable || "ontology") + ")");
+                ? (tUi(COUNTRY_KO_LABELS[ev.originCode] || ev.originCode, ev.originCountry || ev.originCode) + " → " + targetName)
+                : (targetName + " · " + tmHubName(ev.hubName));
               return "<tr data-tm-ev-id=\"" + escHtml(ev.id) + "\" data-no-float-open=\"true\" tabindex=\"0\"" + cls + ">" +
                 "<td class=\"ops-mono\" style=\"white-space:nowrap;color:var(--cs-text-soft)\">" + escHtml(ev.ts) + "</td>" +
-                "<td><span class=\"tm-feed-target\" title=\"" + escHtml(ev.vector) + "\">" + escHtml(ev.vector) + "</span><span class=\"tm-feed-sub\" title=\"" + escHtml(routeText) + "\">" + escHtml(routeText) + "</span></td>" +
-                "<td style=\"white-space:nowrap\"><span class=\"cs-badge tone-" + escHtml(ev.tone) + "\"><span class=\"cs-dot\"></span>" + escHtml(tUi(ev.actionKo, ev.actionEn)) + "</span></td>" +
+                "<td><span class=\"tm-feed-target\" title=\"" + escHtml(vectorName) + "\">" + escHtml(vectorName) + "</span><span class=\"tm-feed-sub\" title=\"" + escHtml(routeText) + "\">" + escHtml(routeText) + "</span></td>" +
+                "<td style=\"white-space:nowrap\"><span class=\"cs-badge tone-" + escHtml(ev.tone) + "\"><span class=\"cs-dot\"></span>" + escHtml(tmActionLabel(ev)) + "</span></td>" +
                 "</tr>";
             }).join("");
           }
@@ -810,12 +1259,12 @@
           barColor = "var(--sig-live)";
           entries = Array.from(st.targetCounts.entries()).sort(function (a, b) { return b[1] - a[1]; }).slice(0, 5).map(function (kv) {
             var hub = dispHubs.find(function (h) { return h.name === kv[0]; }) || AZURE_HUBS.find(function (h) { return h.name === kv[0]; });
-            return { badge: hub ? hub.code : "AZ", label: kv[0], val: kv[1] };
+            return { badge: hub ? hub.code : "AZ", label: tmHubName(kv[0]), val: kv[1] };
           });
         } else {
           barColor = "var(--sig-sre)";
           entries = Array.from(st.vectorCounts.entries()).sort(function (a, b) { return b[1] - a[1]; }).slice(0, 5).map(function (kv, idx) {
-            return { badge: "0" + (idx + 1), label: kv[0], val: kv[1] };
+            return { badge: "0" + (idx + 1), label: tmVectorLabel(kv[0]), val: kv[1] };
           });
         }
         var rankSig = st.rankTab + "|" + entries.map(function (e) { return e.label + ":" + e.val; }).join(",");
@@ -848,15 +1297,15 @@
           } else {
             auditBody.innerHTML = st.auditHistory.map(function (ev) {
               var tierTone = ev.tier === "T0" ? "live" : ev.tier === "T1" ? "sre" : "human";
-              var srcLabel = ev.srcIp ? (ev.originCode ? (ev.srcIp + " (" + ev.originCode + ")") : ev.srcIp) : tUi("내부 노출 관측 (IP 없음)", "Exposure scan (no ext IP)");
+              var srcLabel = ev.srcIp ? (ev.originCode ? (ev.srcIp + " (" + ev.originCode + ")") : ev.srcIp) : tUi("외부 IP 없음", "No outside IP");
               return "<tr data-tm-ev-id=\"" + escHtml(ev.id) + "\" data-no-float-open=\"true\" tabindex=\"0\">" +
                 "<td class=\"ops-mono\">" + escHtml(ev.ts) + "</td>" +
-                "<td><span class=\"cs-badge tone-" + escHtml(ev.tone) + "\"><span class=\"cs-dot\"></span>" + escHtml(ev.cat.toUpperCase()) + "</span></td>" +
-                "<td><strong>" + escHtml(ev.vector) + "</strong><span class=\"tm-feed-sub\">" + escHtml(ev.mitre) + "</span></td>" +
+                "<td><span class=\"cs-badge tone-" + escHtml(ev.tone) + "\"><span class=\"cs-dot\"></span>" + escHtml(tmCategory(ev.category) || tUi("기타 신호", "Other signal")) + "</span></td>" +
+                "<td><strong>" + escHtml(tmVectorLabel(ev.vector)) + "</strong><span class=\"tm-feed-sub\">" + escHtml(ev.mitre) + "</span></td>" +
                 "<td class=\"ops-mono\">" + escHtml(srcLabel) + "</td>" +
-                "<td><strong>" + escHtml(ev.resource) + "</strong><span class=\"tm-feed-sub\" title=\"" + escHtml(ev.subscription || "") + "\">" + escHtml(((window.fdaiV1Humanize && typeof window.fdaiV1Humanize.shortSubscription === "function") ? window.fdaiV1Humanize.shortSubscription(ev.subscription) : ev.subscription) + " · " + ev.hubName) + "</span></td>" +
-                "<td>" + escHtml(ev.agent) + "</td>" +
-                "<td><span class=\"cs-badge tone-" + tierTone + "\"><span class=\"cs-dot\"></span>" + escHtml(tUi(ev.actionKo, ev.actionEn)) + "</span></td>" +
+                "<td><strong>" + escHtml(tmTarget(ev).name) + "</strong><span class=\"tm-feed-sub\" title=\"" + escHtml(ev.subscription || "") + "\">" + escHtml(((window.fdaiV1Humanize && typeof window.fdaiV1Humanize.shortSubscription === "function") ? window.fdaiV1Humanize.shortSubscription(ev.subscription) : ev.subscription) + " · " + tmHubName(ev.hubName)) + "</span></td>" +
+                "<td>" + escHtml(ev.agent || "-") + "</td>" +
+                "<td><span class=\"cs-badge tone-" + tierTone + "\"><span class=\"cs-dot\"></span>" + escHtml(tmActionLabel(ev)) + "</span></td>" +
                 "</tr>";
             }).join("");
           }
@@ -868,22 +1317,26 @@
     function mapBackendEvent(item, idx) {
       var cat = CAT_TONE[item.category] ? item.category : "exploit";
       var tsRaw = String(item.detected_at || "");
-      var tsShort = tsRaw.length >= 19 ? tsRaw.slice(11, 19) : formatUtcTime(new Date());
       var hasTrajectory = item.telemetry_kind === "live_trajectory" && typeof item.origin_lon === "number" && typeof item.origin_lat === "number";
       return {
         id: String(item.id || ("LIVE-" + String(idx + 1).padStart(4, "0"))),
-        ts: tsShort,
+        ts: tmTime(tsRaw),
+        at: tsRaw,
+        /* The recorded attack type; other alert classes only borrow a color on the map. */
+        category: CAT_TONE[item.category] ? item.category : "",
+        severity: String(item.severity || "").toLowerCase(),
+        state: String(item.state || "").toLowerCase(),
+        ruleId: String(item.rule_id || ""),
+        resourceRef: String(item.resource_ref || ""),
         duration: 2400,
         cat: cat,
-        tone: CAT_TONE[cat],
+        tone: String(item.state || "").toLowerCase() === "resolved" ? "live" : CAT_TONE[cat],
         vector: String(item.vector || item.rule_id || "Security Finding"),
-        mitre: String(item.mitre || "Cloud Security Exposure"),
+        mitre: String(item.mitre || ""),
         observation: String(item.observation || ""),
         sourceTable: String(item.source_table || "ontology_finding"),
-        agent: String(item.agent || "Vidar"),
-        tier: String(item.tier || "T1"),
-        actionKo: String(item.action_ko || "T1 격리 검토"),
-        actionEn: String(item.action_en || "T1 Review Draft"),
+        agent: String(item.agent || ""),
+        tier: String(item.tier || ""),
         telemetryKind: hasTrajectory ? "live_trajectory" : "exposure_surface",
         originCode: item.origin_code || null,
         originCountry: item.origin_country || null,
@@ -954,7 +1407,7 @@
           st.liveTrajectoryCount = Number(sum.live_trajectories || 0);
           st.liveExposureCount = Number(sum.exposure_surface != null ? sum.exposure_surface : st.liveEvents.length);
           st.highRiskCount = Number(sum.high_risk_count || 0);
-          st.hilPendingCount = Number(sum.hil_pending_count || 0);
+          st.hilPendingCount = typeof sum.hil_pending_count === "number" ? sum.hil_pending_count : null;
           if (sum.tier_counts) {
             st.tierCounts.T0 = Number(sum.tier_counts.T0 || 0);
             st.tierCounts.T1 = Number(sum.tier_counts.T1 || 0);
@@ -966,6 +1419,14 @@
             st.catCounts.phishing = Number(sum.category_counts.phishing || 0);
             st.catCounts.ddos = Number(sum.category_counts.ddos || 0);
           }
+          /* The per-region counts skip code security. When the full list is here, count from it so that the
+             chip, the ranking and the opened region agree. */
+          st.countRegionsFromEvents = st.liveEvents.length > 0 && st.liveEvents.length === st.totalAttacks;
+          if (st.countRegionsFromEvents) {
+            st.observedHubs.forEach(function (h) {
+              h.findingCount = st.liveEvents.filter(function (ev) { return ev.hubCode === h.code; }).length;
+            });
+          }
           st.tierMode = String(sum.tier_mode || "shadow_evaluation");
           st.tierBreakdown = sum.tier_breakdown || null;
           st.surfaceCoverage = Array.isArray(body.surface_coverage) ? body.surface_coverage : [];
@@ -975,7 +1436,11 @@
 
           var rankings = body.rankings || {};
           (rankings.origins || []).forEach(function (x) { st.originCounts.set(String(x.label), Number(x.count || 0)); });
-          (rankings.targets || []).forEach(function (x) { st.targetCounts.set(String(x.label), Number(x.count || 0)); });
+          if (st.countRegionsFromEvents) {
+            st.observedHubs.forEach(function (h) { if (h.findingCount > 0) st.targetCounts.set(h.name, h.findingCount); });
+          } else {
+            (rankings.targets || []).forEach(function (x) { st.targetCounts.set(String(x.label), Number(x.count || 0)); });
+          }
           (rankings.vectors || []).forEach(function (x) { st.vectorCounts.set(String(x.label), Number(x.count || 0)); });
 
           var now = performance.now();
@@ -1298,7 +1763,7 @@
         var extraRow = (typeof hub.resourceCount === "number" && hub.resourceCount > 0)
           ? ("<span>" + escHtml(tUi("리소스 · 탐지", "Resources · Findings")) + "</span><strong>" + Number(hub.resourceCount).toLocaleString() + " / " + Number(hub.findingCount || 0) + "</strong>")
           : ("<span>" + escHtml(tUi("관제 리소스", "Resources")) + "</span><strong>" + escHtml(hub.resources.join(", ")) + "</strong>");
-        tooltipEl.innerHTML = '<div class="tm-tooltip-head"><span>' + escHtml(provLabel + " · " + hub.name) + '</span><span class="cs-badge ' + (Number(hub.findingCount || 0) > 0 ? "tone-sec" : "tone-live") + '"><span class="cs-dot"></span>' + escHtml(hub.code) + '</span></div>' +
+        tooltipEl.innerHTML = '<div class="tm-tooltip-head"><span>' + escHtml(tmHubName(hub.name)) + '</span><span class="cs-badge ' + (Number(hub.findingCount || 0) > 0 ? "tone-sec" : "tone-live") + '"><span class="cs-dot"></span>' + escHtml(hub.code) + '</span></div>' +
           '<div class="tm-tooltip-grid"><span>' + escHtml(tUi("구독/범위", "Scope")) + "</span><strong>" + escHtml(hub.sub) + "</strong>" + extraRow + "</div>";
       } else if (hit.kind === "origin") {
         var orig = hit.origin;
@@ -1307,9 +1772,9 @@
           '<div class="tm-tooltip-grid"><span>' + escHtml(tUi("탐지 건수", "Detections")) + "</span><strong>" + Number(orig.count || 0) + tUi("건", "") + "</strong><span>" + escHtml(tUi("좌표", "Coords")) + "</span><strong>" + orig.lat.toFixed(1) + "°, " + orig.lon.toFixed(1) + "°</strong></div>";
       } else {
         var ev = hit.ev;
-        var origTip = ev.srcIp ? ((ev.originCountry ? (ev.originCountry + " ") : "") + "(" + ev.srcIp + ")") : tUi("내부 보안 노출", "Internal exposure");
-        tooltipEl.innerHTML = '<div class="tm-tooltip-head"><span>' + escHtml(ev.vector) + '</span><span class="cs-badge tone-' + escHtml(ev.tone) + '"><span class="cs-dot"></span>' + escHtml(ev.tier) + '</span></div>' +
-          '<div class="tm-tooltip-grid"><span>' + escHtml(tUi("출발지", "Origin")) + "</span><strong>" + escHtml(origTip) + "</strong><span>" + escHtml(tUi("대상", "Target")) + "</span><strong>" + escHtml(ev.resource + " · " + ev.hubCode) + "</strong></div>";
+        var origTip = ev.srcIp ? ((ev.originCountry ? (ev.originCountry + " ") : "") + "(" + ev.srcIp + ")") : tUi("외부 IP 없음", "No outside IP");
+        tooltipEl.innerHTML = '<div class="tm-tooltip-head"><span>' + escHtml(tmVectorLabel(ev.vector)) + '</span><span class="cs-badge tone-' + escHtml(ev.tone) + '"><span class="cs-dot"></span>' + escHtml(tmActionLabel(ev)) + '</span></div>' +
+          '<div class="tm-tooltip-grid"><span>' + escHtml(tUi("출발지", "Origin")) + "</span><strong>" + escHtml(origTip) + "</strong><span>" + escHtml(tUi("대상", "Target")) + "</span><strong>" + escHtml(tmTarget(ev).name + " · " + tmHubName(ev.hubName)) + "</strong></div>";
       }
       tooltipEl.style.left = Math.min(st.stageW - 270, Math.max(12, mx + 14)) + "px";
       tooltipEl.style.top = Math.min(st.stageH - 120, Math.max(12, my + 14)) + "px";
@@ -1356,24 +1821,26 @@
           var o = hit.origin;
           var koNameO = COUNTRY_KO_LABELS[o.code] || o.country || o.code;
           var origEvs = (st.simulationOn ? st.recentFeed : st.liveEvents).filter(function (ev) { return ev.originCode === o.code; });
+          var originName = tUi(koNameO, o.country || o.code);
           openDetailInspector(
-            tUi(koNameO + " (" + o.code + ") 발원 탐지", (o.country || o.code) + " (" + o.code + ") Origin"),
-            o.isRef ? tUi("글로벌 주요 기준 국가 (현재 공격 없음)", "Global reference country (0 active)") : tUi("오프라인 GeoIP 발원 국가 분석", "Offline GeoIP origin analysis"),
+            tUi(originName + "에서 들어온 공격", "Attacks from " + originName),
+            "",
             [
-              [tUi("국가 코드 · 명칭", "Country"), o.code + " · " + tUi(koNameO, o.country || o.code)],
-              [tUi("탐지된 발원 공격", "Observed attacks"), origEvs.length + tUi("건", "")],
-              [tUi("GeoIP 엔진", "GeoIP engine"), tUi("Pure-Rust 오프라인 (외부 호출 0)", "Pure-Rust offline (0 external calls)")],
-              [tUi("좌표", "Coordinates"), o.lat.toFixed(2) + "°N, " + o.lon.toFixed(2) + "°E"]
+              [tUi("탐지된 공격", "Attacks detected"), countOf(origEvs.length)],
+              [tUi("주로 향한 리전", "Regions targeted most"), regionsOf(origEvs)]
             ],
-            tUi("폐쇄망 오프라인 GeoIP 리졸버로 식별된 발원 국가(중국·러시아 포함 전 세계 ISO 국가 및 멀티 CSP)의 실시간 침투·DDoS 이벤트를 표시합니다.", "Displays live intrusion and DDoS events attributed to this origin country via FDAI's offline Pure-Rust GeoIP resolver."),
+            origEvs.length
+              ? tUi(originName + "에서 들어온 공격 " + countOf(origEvs.length) + "이 탐지됐습니다." + (st.simulationOn ? " 시뮬레이션 예시이며 실제 탐지가 아닙니다." : ""), countOf(origEvs.length) + " attacks came from " + originName + "." + (st.simulationOn ? " This is a simulation, not a real detection." : ""))
+              : tUi("이 나라에서 들어온 공격은 없습니다. 지도에서 위치를 가늠하는 기준점입니다.", "No attack came from this country. It is a reference point on the map."),
             { lon: o.lon, lat: o.lat },
             {
-              badges: [{ tone: origEvs.length > 0 ? "sec" : "neutral", label: o.code + " · " + origEvs.length + tUi("건", "") }],
-              itemsTitle: tUi("이 국가 발원 보안 탐지 항목", "Detections from this origin"),
-              items: origEvs.slice(0, 8).map(function (ev) {
-                return { title: ev.vector, tone: ev.tone, badge: tUi(ev.actionKo, ev.actionEn), sub: (ev.srcIp || o.code) + " → " + ev.hubCode + " · " + ev.resource, meta: ev.ts };
-              }),
-              emptyText: tUi("현재 이 국가에서 발원한 활성 공격이 관측되지 않았습니다.", "No active attacks currently observed from this country.")
+              badges: [origEvs.length > 0 ? { tone: "sec", label: tUi("공격 탐지", "Attacks found") } : { tone: "neutral", label: tUi("공격 없음", "No attacks") }],
+              next: st.simulationOn ? tUi("실제 탐지를 보려면 시뮬레이션을 끄세요.", "Turn off the simulation to see real detections.")
+                : origEvs.length ? tUi("정상 사용자가 있는 나라인지 확인한 뒤 차단 여부를 정하세요.", "Check whether you have valid users in this country, then decide whether to block it.") : "",
+              itemsTitle: tUi("이 나라에서 들어온 공격", "Attacks from this country"),
+              items: origEvs.slice(0, 8).map(detectionRow),
+              emptyText: tUi("탐지된 공격이 없습니다.", "No attacks detected."),
+              techRows: [[tUi("국가 코드", "Country code"), o.code]]
             }
           );
         } else if (hit && hit.kind === "hub") {
@@ -1531,35 +1998,28 @@
           .then(function (resp) {
             var sum = (resp && resp.summary) || st.ruleCatalogSummary || {};
             var rules = (resp && Array.isArray(resp.rules)) ? resp.rules : [];
-            var fwObj = sum.by_framework || {};
-            var fwRows = Object.keys(fwObj).map(function (k) { return [k, String(fwObj[k]) + tUi("개 규칙", " rules")]; });
+            var total = Number(sum.total_rules || rules.length);
+            var bySev = sum.by_severity || {};
+            var byFramework = sum.by_framework || {};
             openDetailInspector(
-              tUi("권위 있는 위협 탐지 규칙 카탈로그 (" + (sum.total_rules || rules.length) + "종)", "Authoritative Threat Signature Catalog (" + (sum.total_rules || rules.length) + " Rules)"),
-              tUi("외부 의존성 0 · 100% Pure-Rust 폐쇄망 내장 엔진", "Zero external deps · 100% Pure-Rust Air-Gapped Engine"),
-              [
-                [tUi("전체 권위 규칙 수", "Total rules"), String(sum.total_rules || rules.length) + tUi("종", "")],
-                [tUi("커버리지 표면", "Covered surfaces"), "8 (" + tUi("WAF/KEV · IAM · K8s · EDR · DDoS · AI/MCP · 온톨로지 · 코드보안", "WAF/KEV · IAM · K8s · EDR · DDoS · AI/MCP · Posture · CodeSec") + ")"],
-                [tUi("오탐 교정", "FP calibration"), tUi("양성 100% 발화 + 정상 트래픽 오탐 0% 검증", "100% positive trigger + 0% FP benign verified")],
-                [tUi("실행 에이전트", "Accountable agents"), "Heimdall (T0) · Vidar (T1) · Forseti (T2)"]
-              ],
-              tUi("MITRE ATT&CK v18 Cloud/Enterprise, OWASP Top 10 (2025) & CRS 4.x, OWASP API Top 10, CISA KEV, Microsoft K8s Threat Matrix, Sigma EDR, OWASP LLM Top 10 (2025) 및 MITRE ATLAS 표준 패턴을 단일 Pure-Rust 엔진으로 통합해 Core Control Plane과 Console 전체에서 동일하게 실행합니다.", "Unifies MITRE ATT&CK v18, OWASP Top 10/CRS/API/LLM 2025, CISA KEV, Microsoft K8s Threat Matrix, Sigma EDR, and MITRE ATLAS in one Pure-Rust engine shared across Core Control Plane and Console."),
+              tUi("위협 탐지 규칙", "Threat detection rules"),
+              "",
+              [[tUi("치명", "Critical"), bySev.critical], [tUi("높음", "High"), bySev.high], [tUi("보통", "Medium"), bySev.medium]]
+                .filter(function (kv) { return typeof kv[1] === "number"; })
+                .map(function (kv) { return [kv[0], kv[1].toLocaleString("en-US") + tUi("종", "")]; })
+                .concat(Object.keys(byFramework).map(function (k) { return [k, byFramework[k] + tUi("종", "")]; })),
+              total > 0
+                ? tUi("콘솔에 내장된 위협 탐지 규칙은 " + total + "종입니다. 외부 인터넷 연결 없이 동작합니다.", "The console has " + total + " built-in threat detection rules. They work without an internet connection.")
+                : tUi("위협 탐지 규칙을 불러오지 못했습니다.", "The threat detection rules could not be loaded."),
               null,
               {
-                badges: [
-                  { tone: "live", label: tUi("폐쇄망 내장 " + (sum.total_rules || rules.length) + "종", (sum.total_rules || rules.length) + " Air-Gapped Rules") },
-                  { tone: "sec", label: "MITRE · OWASP · CISA KEV · ATLAS" }
-                ],
-                itemsTitle: tUi("대표 권위 탐지 규칙 샘플 (상위 8종 · 전체 /api/v1/operations/threat-map/rules)", "Representative Rules (Top 8 · Full API available)"),
+                next: total > 0
+                  ? tUi("규칙은 로그가 들어온 영역에서만 동작합니다. 위쪽 채널에서 미수집 영역을 확인하세요.", "Rules work only where logs arrive. Check the channels above for areas that are not connected.")
+                  : tUi("잠시 후 다시 열어 보세요.", "Open it again in a moment."),
+                itemsTitle: tUi("규칙 예시", "Example rules"),
                 items: rules.slice(0, 8).map(function (r) {
-                  return {
-                    title: r.rule_id + " · " + r.title,
-                    tone: r.severity === "critical" ? "sec" : (r.severity === "high" ? "sre" : "neutral"),
-                    badge: r.tier + " · " + String(r.severity || "high").toUpperCase(),
-                    sub: r.framework + " (" + r.standard_ref + ")",
-                    meta: r.owner_agent || "Heimdall"
-                  };
-                }),
-                techRows: fwRows
+                  return { title: r.title, tone: tmSeverityTone(r.severity), badge: tmSeverity(r.severity), sub: r.framework, meta: r.rule_id };
+                })
               }
             );
           });
@@ -1653,26 +2113,29 @@
         var cov = (st.surfaceCoverage || []).find(function (c) { return c.id === cid; });
         if (cov) {
           var obs = cov.status === "observed";
+          var logs = TM_CHANNEL_LOGS[cov.id];
+          var bySurface = (st.ruleCatalogSummary && st.ruleCatalogSummary.by_surface) || {};
           openDetailInspector(
             tUi(cov.label_ko || cov.id, cov.label_en || cov.id),
-            obs ? tUi("폐쇄망 실시간 관측 활성", "Air-gapped live observation active") : tUi("아직 수집되지 않은 항목", "Telemetry channel not yet linked"),
+            "",
             [
-              [tUi("관측 상태", "Status"), obs ? tUi("관측 중 (Observed)", "Observed") : tUi("아직 수집되지 않은 항목 (미수집)", "Not yet collected")],
-              [tUi("수집 신호 수", "Signals"), String(cov.signal_count || 0) + tUi("건", "")],
-              [tUi("외부 의존성", "External deps"), tUi("0개 (100% Pure-Rust 폐쇄망 동작)", "0 (100% Pure-Rust Air-Gapped)")],
-              [tUi("로컬 Ingest API", "Local Ingest API"), "POST " + (cov.ingest_endpoint || "/api/v1/operations/threat-map/ingest")]
+              [tUi("들어온 신호", "Signals received"), obs ? countOf(cov.signal_count) : tUi("미수집", "Not collected")],
+              [tUi("탐지 규칙", "Detection rules"), typeof bySurface[cov.id] === "number" ? bySurface[cov.id] + tUi("종", "") : ""],
+              [tUi("필요한 로그", "Logs needed"), !obs && logs ? tUi(logs[0], logs[1]) : ""]
             ],
-            tUi(cov.detail_ko || "", cov.detail_en || "") + "\n\n" + tUi("폐쇄망 환경에서는 사내 방화벽·WAF·NetFlow·SIEM·EDR 로그를 로컬 Ingest API로 전송하면 외부 인터넷이나 상용 GeoIP DB 없이 즉시 탐지 및 WebGL 궤적 시각화가 동작합니다. 사내 정밀 IP 대역은 FDAI_OFFLINE_GEOIP_PATH CSV 파일로 확장할 수 있습니다.", "In air-gapped environments, forward local firewall/WAF/NetFlow/SIEM/EDR logs to the local Ingest API for instant zero-dependency detection and WebGL trajectory rendering. Extend internal CIDR mappings via FDAI_OFFLINE_GEOIP_PATH CSV."),
+            obs
+              ? tUi("이 영역의 신호 " + countOf(cov.signal_count) + "을 받아 살펴보고 있습니다.", "This area is being watched. " + countOf(cov.signal_count) + " signals have been received.")
+              : tUi("아직 들어온 로그가 없어 이 영역의 위협은 볼 수 없습니다.", "No logs have arrived yet, so threats in this area cannot be seen."),
             null,
             {
-              badges: [
-                { tone: obs ? "live" : "neutral", label: obs ? tUi("관측 중", "Observed") : tUi("아직 수집되지 않은 항목", "Unlinked") },
-                { tone: "sec", label: tUi("폐쇄망 Pure-Rust", "Air-Gapped Rust") }
-              ],
+              badges: [{ tone: obs ? "live" : "neutral", label: obs ? tUi("수집 중", "Collecting") : tUi("미수집", "Not collected") }],
+              next: obs
+                ? tUi("지금 할 일은 없습니다.", "Nothing to do now.")
+                : tUi("이 로그를 수집 API로 보내면 탐지가 시작됩니다. 인터넷 연결은 필요하지 않습니다.", "Send these logs to the collection API to start detection. No internet connection is needed."),
               techRows: [
-                ["Surface ID", cov.id],
-                ["Ingest Endpoint", "POST /api/v1/operations/threat-map/ingest"],
-                ["Offline GeoIP Env", "FDAI_OFFLINE_GEOIP_PATH (CIDR,CC,Name,RIR,Lon,Lat)"]
+                [tUi("채널 ID", "Channel ID"), cov.id],
+                [tUi("수집 API", "Collection API"), "POST " + (cov.ingest_endpoint || "/api/v1/operations/threat-map/ingest")],
+                [tUi("사내 IP 대역 파일 설정", "Internal IP range file setting"), "FDAI_OFFLINE_GEOIP_PATH"]
               ]
             }
           );
