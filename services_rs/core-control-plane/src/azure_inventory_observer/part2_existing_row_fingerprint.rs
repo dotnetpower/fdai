@@ -2,6 +2,20 @@
 
 #[allow(unused_imports)]
 use super::*;
+use super::outcome::{
+    persist_campaign_state, push_unique, FailureKind, FailureSource, ObserverFailure,
+    TerminalOutcome, STATE_STORE_ERROR_PREFIX,
+};
+
+/// What a cycle must report besides its rows.
+#[derive(Default)]
+pub(super) struct CycleNotes {
+    reason_codes: Vec<String>,
+    /// Constraints and query failures met during the cycle.
+    failures: Vec<ObserverFailure>,
+    /// The Resource Graph failure that made this an ARM listing cycle.
+    fallback_from: Option<ObserverFailure>,
+}
 
 
 pub(super) fn existing_row_fingerprint(row_props: &Value) -> String {
@@ -73,6 +87,7 @@ impl AzureInventoryObserverState {
         &self,
         token: &str,
         seed: &TelemetrySeed,
+        fallback_from: Option<ObserverFailure>,
     ) -> Result<SyncCycleReport, String> {
         let arm_base =
             validate_arm_base_url(&self.config.arm_base_url, self.config.allow_loopback_test)?;
@@ -108,6 +123,7 @@ impl AzureInventoryObserverState {
                     let mut res_ok = true;
                     let mut any_rg = false;
                     let mut last_err: Option<String> = None;
+                    let mut scoped_failures = Vec::new();
                     for rg in rgs {
                         let rg_meta_url = format!(
                             "{arm_base_owned}/subscriptions/{sub_id}/resourcegroups/{rg}?api-version=2021-04-01"
@@ -119,6 +135,7 @@ impl AzureInventoryObserverState {
                             }
                             Err(err) => {
                                 rgs_ok = false;
+                                push_unique(&mut scoped_failures, ObserverFailure::classify(&err));
                                 last_err = Some(err);
                             }
                         }
@@ -129,10 +146,14 @@ impl AzureInventoryObserverState {
                             Ok(page) => {
                                 any_rg = true;
                                 res_ok &= page.complete;
+                                for failure in page.constraints {
+                                    push_unique(&mut scoped_failures, failure);
+                                }
                                 res_rows.extend(page.rows);
                             }
                             Err(err) => {
                                 res_ok = false;
+                                push_unique(&mut scoped_failures, ObserverFailure::classify(&err));
                                 last_err = Some(err);
                             }
                         }
@@ -141,6 +162,7 @@ impl AzureInventoryObserverState {
                         Ok(ArgQueryPageResult {
                             rows: rg_rows,
                             complete: rgs_ok,
+                            constraints: Vec::new(),
                         })
                     } else {
                         Err(last_err.clone().unwrap_or_else(|| String::from("rg_arm_list_failed")))
@@ -149,11 +171,12 @@ impl AzureInventoryObserverState {
                         Ok(ArgQueryPageResult {
                             rows: res_rows,
                             complete: res_ok,
+                            constraints: Vec::new(),
                         })
                     } else {
                         Err(last_err.unwrap_or_else(|| String::from("rg_resources_list_failed")))
                     };
-                    return (sub_id, rg_res, res_res);
+                    return (sub_id, rg_res, res_res, scoped_failures);
                 }
                 let rg_url = format!(
                     "{arm_base_owned}/subscriptions/{sub_id}/resourcegroups?api-version=2021-04-01"
@@ -165,7 +188,7 @@ impl AzureInventoryObserverState {
                     list_arm_paginated(&rg_url, &token_owned, allow_loopback),
                     list_arm_paginated(&res_url, &token_owned, allow_loopback),
                 );
-                (sub_id, rg_res, res_res)
+                (sub_id, rg_res, res_res, Vec::new())
             });
         }
 
@@ -175,22 +198,37 @@ impl AzureInventoryObserverState {
         let mut any_sub_succeeded = false;
         let mut last_rg_err: Option<String> = None;
         let mut failed_subscriptions: Vec<String> = Vec::new();
+        let mut notes = CycleNotes {
+            fallback_from,
+            ..CycleNotes::default()
+        };
         while let Some(joined) = join_set.join_next().await {
-            let Ok((sub_id, rg_res, res_res)) = joined else {
+            let Ok((sub_id, rg_res, res_res, scoped_failures)) = joined else {
                 rgs_complete = false;
                 res_complete = false;
+                push_unique(
+                    &mut notes.failures,
+                    ObserverFailure::new(FailureSource::Observer, FailureKind::Unclassified),
+                );
                 continue;
             };
+            for failure in scoped_failures {
+                push_unique(&mut notes.failures, failure);
+            }
             let mut sub_failed = false;
             match rg_res {
                 Ok(r) => {
                     any_sub_succeeded = true;
                     rgs_complete &= r.complete;
+                    for failure in r.constraints {
+                        push_unique(&mut notes.failures, failure);
+                    }
                     all_rows.extend(r.rows);
                 }
                 Err(err) => {
                     rgs_complete = false;
                     sub_failed = true;
+                    push_unique(&mut notes.failures, ObserverFailure::classify(&err));
                     last_rg_err = Some(err);
                 }
             }
@@ -198,11 +236,15 @@ impl AzureInventoryObserverState {
                 Ok(r) => {
                     any_sub_succeeded = true;
                     res_complete &= r.complete;
+                    for failure in r.constraints {
+                        push_unique(&mut notes.failures, failure);
+                    }
                     all_rows.extend(r.rows);
                 }
-                Err(_) => {
+                Err(err) => {
                     res_complete = false;
                     sub_failed = true;
+                    push_unique(&mut notes.failures, ObserverFailure::classify(&err));
                 }
             }
             if sub_failed {
@@ -224,9 +266,10 @@ impl AzureInventoryObserverState {
         }
 
         let all_rows = super::filter_rows_by_scope_specs(all_rows, &saved_specs);
-        let mut extra_reason_codes: Vec<String> = Vec::new();
         if !failed_subscriptions.is_empty() {
-            extra_reason_codes.push(String::from("arm_fast_partial_subscription_failure"));
+            notes
+                .reason_codes
+                .push(String::from("arm_fast_partial_subscription_failure"));
         }
         persist_observed_rows(
             &self.config,
@@ -244,46 +287,70 @@ impl AzureInventoryObserverState {
             },
             seed,
             Some((&arm_base, token)),
-            &extra_reason_codes,
+            &notes,
         )
         .await
+        .map_err(|err| format!("{STATE_STORE_ERROR_PREFIX}{err}"))
     }
 
     pub(super) async fn execute_arg_deep_cycle(
         &self,
         token: &str,
         seed: &TelemetrySeed,
-    ) -> Result<SyncCycleReport, String> {
+    ) -> Result<SyncCycleReport, CycleError> {
         let arm_base =
-            validate_arm_base_url(&self.config.arm_base_url, self.config.allow_loopback_test)?;
+            validate_arm_base_url(&self.config.arm_base_url, self.config.allow_loopback_test)
+                .map_err(String::from)?;
         let saved_specs = self.load_saved_scope_specs().await;
         let subscriptions = self.resolve_subscriptions(&arm_base, token).await?;
         if subscriptions.is_empty() {
             return Err(String::from(
                 "no enabled Azure subscriptions discovered for current identity",
-            ));
+            )
+            .into());
         }
 
         let containers_kql = super::apply_rg_filter_to_containers_kql(RESOURCE_CONTAINERS_KQL, &saved_specs);
         let resources_kql = super::apply_rg_filter_to_arg_kql(RESOURCES_KQL, &saved_specs);
         let authz_kql = super::apply_rg_filter_to_arg_kql(AUTHORIZATION_RESOURCES_KQL, &saved_specs);
 
-        let mut extra_reason_codes: Vec<String> = Vec::new();
-        let (containers, resources) = match (
-            query_arg_paginated(&arm_base, token, &subscriptions, &containers_kql).await,
-            query_arg_paginated(&arm_base, token, &subscriptions, &resources_kql).await,
-        ) {
+        let mut notes = CycleNotes::default();
+        let containers = query_arg_paginated(&arm_base, token, &subscriptions, &containers_kql).await;
+        let resources = query_arg_paginated(&arm_base, token, &subscriptions, &resources_kql).await;
+        let (containers, resources) = match (containers, resources) {
             (Ok(c), Ok(r)) => (c, r),
-            (Err(err), _) | (_, Err(err))
-                if err.contains("403")
-                    || err.contains("MissingSubscriptionRegistration")
-                    || err.contains("AuthorizationFailed") =>
-            {
+            (containers, resources) => {
+                let errors = [containers.err(), resources.err()];
+                let fallback = errors
+                    .iter()
+                    .flatten()
+                    .map(|err| ObserverFailure::classify(err))
+                    .find(|failure| failure.permits_arm_fallback());
+                let Some(cause) = fallback else {
+                    return Err(errors.into_iter().flatten().next().unwrap_or_default().into());
+                };
                 // C2: Fall back to ARM fast cycle when Microsoft.ResourceGraph is unregistered or blocked.
-                eprintln!("[azure-inventory-observer] ARG unavailable ({err}); falling back to ARM listing");
-                return self.execute_arm_fast_cycle(token, seed).await;
+                eprintln!(
+                    "[azure-inventory-observer] ARG unavailable ({}); falling back to ARM listing",
+                    cause.summary()
+                );
+                return self
+                    .execute_arm_fast_cycle(token, seed, Some(cause))
+                    .await
+                    .map_err(|error| CycleError {
+                        error,
+                        fallback_from: Some(cause),
+                    });
             }
-            (Err(err), _) | (_, Err(err)) => return Err(err),
+        };
+        let mut note_query_failure = |query: &str, err: &str| {
+            let failure = ObserverFailure::classify(err);
+            eprintln!(
+                "[azure-inventory-observer] ARG {query} query failed: {}",
+                failure.summary()
+            );
+            notes.reason_codes.push(format!("{query}_query_failed"));
+            push_unique(&mut notes.failures, failure);
         };
         let role_assignments = match query_arg_paginated(
             &arm_base,
@@ -295,11 +362,11 @@ impl AzureInventoryObserverState {
         {
             Ok(res) => res,
             Err(err) => {
-                eprintln!("[azure-inventory-observer] ARG role_assignments query failed: {err}");
-                extra_reason_codes.push(String::from("role_assignments_query_failed"));
+                note_query_failure("role_assignments", &err);
                 ArgQueryPageResult {
                     rows: Vec::new(),
                     complete: false,
+                    constraints: Vec::new(),
                 }
             }
         };
@@ -314,8 +381,7 @@ impl AzureInventoryObserverState {
         {
             Ok(res) => Some(res),
             Err(err) => {
-                eprintln!("[azure-inventory-observer] ARG recent_changes query failed: {err}");
-                extra_reason_codes.push(String::from("recent_changes_query_failed"));
+                note_query_failure("recent_changes", &err);
                 None
             }
         };
@@ -329,8 +395,7 @@ impl AzureInventoryObserverState {
         {
             Ok(res) => Some(res),
             Err(err) => {
-                eprintln!("[azure-inventory-observer] ARG defender_assessments query failed: {err}");
-                extra_reason_codes.push(String::from("defender_assessments_query_failed"));
+                note_query_failure("defender_assessments", &err);
                 None
             }
         };
@@ -344,11 +409,16 @@ impl AzureInventoryObserverState {
         {
             Ok(res) => Some(res),
             Err(err) => {
-                eprintln!("[azure-inventory-observer] ARG policy_noncompliant query failed: {err}");
-                extra_reason_codes.push(String::from("policy_noncompliant_query_failed"));
+                note_query_failure("policy_noncompliant", &err);
                 None
             }
         };
+        for constraint in [&containers, &resources, &role_assignments]
+            .into_iter()
+            .flat_map(|page| page.constraints.iter().copied())
+        {
+            push_unique(&mut notes.failures, constraint);
+        }
         let mut all_rows =
             Vec::with_capacity(containers.rows.len() + resources.rows.len() + role_assignments.rows.len());
         all_rows.extend(containers.rows);
@@ -372,9 +442,10 @@ impl AzureInventoryObserverState {
             },
             seed,
             Some((&arm_base, token)),
-            &extra_reason_codes,
+            &notes,
         )
-        .await?;
+        .await
+        .map_err(|err| format!("{STATE_STORE_ERROR_PREFIX}{err}"))?;
         if let Some(dsn) = self.config.database_url.as_deref() {
             if let Ok(pg_cfg) = PgConnectionConfig::from_dsn(dsn) {
                 let now_iso = format_utc_rfc3339_now();
@@ -425,7 +496,7 @@ pub(super) async fn persist_observed_rows(
     flags: CompletenessFlags,
     seed: &TelemetrySeed,
     arm_access_ctx: Option<(&str, &str)>,
-    extra_reason_codes: &[String],
+    notes: &CycleNotes,
 ) -> Result<SyncCycleReport, String> {
     let dsn = config
         .database_url
@@ -598,10 +669,13 @@ pub(super) async fn persist_observed_rows(
         to_delete,
     );
     let mut inventory_reason_codes: Vec<String> = guard_decision.reason_codes.clone();
-    for code in extra_reason_codes {
-        if !inventory_reason_codes.contains(code) {
-            inventory_reason_codes.push(code.clone());
-        }
+    for code in notes
+        .reason_codes
+        .iter()
+        .cloned()
+        .chain(notes.failures.iter().map(|failure| failure.code()))
+    {
+        push_unique(&mut inventory_reason_codes, code);
     }
     let tombstone_frozen_count = guard_decision.frozen_count;
     if !guard_decision.frozen_scopes.is_empty() {
@@ -1204,6 +1278,12 @@ pub(super) async fn persist_observed_rows(
             inventory_reason_codes.push(code);
         }
     }
+    // A complete ARM fallback stays healthy; an incomplete one also names why ARM ran at all.
+    if let Some(cause) = notes.fallback_from {
+        if !inventory_reason_codes.is_empty() {
+            push_unique(&mut inventory_reason_codes, cause.code());
+        }
+    }
     let (inv_status, inv_coverage) = if tombstone_frozen_count > 0 {
         ("degraded", "tombstone_frozen")
     } else if !inventory_reason_codes.is_empty() {
@@ -1227,16 +1307,18 @@ pub(super) async fn persist_observed_rows(
         "deleted_count": to_delete.len(),
         "tombstone_frozen_count": tombstone_frozen_count,
         "reason_codes": inventory_reason_codes,
+        "failures": notes.failures.iter().map(|failure| failure.to_json()).collect::<Vec<_>>(),
+        "fallback_from": notes.fallback_from.map(ObserverFailure::to_json),
         "observed_at": now_iso,
     });
-    let inv_campaign_lit = pg_quote_literal(&inv_campaign_val.to_string());
-    let inv_campaign_key_lit = pg_quote_literal("observation-campaign:source:inventory");
-    let _ = client
-        .simple_query(&format!(
-            "INSERT INTO state_kv (key, value, updated_at) VALUES ({inv_campaign_key_lit}, {inv_campaign_lit}::jsonb, NOW()) \
-             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()"
-        ))
-        .await;
+    let outcome = if inv_status == "healthy" {
+        TerminalOutcome::Success
+    } else {
+        TerminalOutcome::Incomplete
+    };
+    if let Err(err) = persist_campaign_state(&mut client, inv_campaign_val, outcome).await {
+        eprintln!("[azure-inventory-observer] {err}");
+    }
 
     super::agent_enrichment::persist_ai_agent_discovery_outcomes(
         &mut client,
