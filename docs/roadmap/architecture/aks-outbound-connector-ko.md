@@ -1,8 +1,8 @@
 ---
 title: AKS 역방향 커넥터
 translation_of: aks-outbound-connector.md
-translation_source_sha: 6f01d507b6949cdafbd431746733aafadc94daee
-translation_revised: 2026-11-30
+translation_source_sha: d4887345a81601add70ad3a880fc8bbf299397cd
+translation_revised: 2026-12-25
 ---
 # AKS 역방향 커넥터
 
@@ -248,6 +248,38 @@ Inventory Job은 `FDAI_KUBERNETES_CONNECTOR_REGISTRATION_PATH`와
 Executor 작업, 네트워크 분리, 보호된 실환경 검증은 별도 구현 항목입니다.
 스케줄러가 제한된 관측 작업을 호출할 수 있지만 시작 프로그램에서 자동으로 활성화하지는
 않습니다. 로컬 TLS와 PostgreSQL 테스트는 합성 근거로 동작만 검증합니다.
+
+## Core로 서명 전송
+
+Rust 런타임은 Core의 게이트웨이 경로로 데이터를 보냅니다. 관측기에는 Core용 Microsoft Entra 토큰이
+없으므로 네 경로는 로그인 대신 관측기 자신의 서명을 받습니다. 네 경로는 `/v1/connector/probe`,
+`/v1/connector/snapshots`, `/v1/connector/events/cursor`, `/v1/connector/events`입니다. 등록을 포함한 나머지
+커넥터 경로에는 운영자 인증이 그대로 필요합니다.
+
+**키.** 마스터 키 `FDAI_CONNECTOR_EDGE_HMAC_KEY`는 Core에만 있습니다. 설치 프로그램이 Key Vault에
+`connector-edge-hmac-key`로 한 번 만들고 이후에는 바꾸지 않습니다. 등록할 때 마스터 키, 관측기 ID, 버전으로
+관측기 하나만 쓰는 키를 만듭니다. Core는 이 키를 한 번만 돌려주고 저장하지 않습니다. 그래서 관측기 키 하나가
+유출되어도 다른 클러스터의 서명을 만들 수 없습니다. 요청마다 시각, 메서드, 경로, 관측기 ID, 본문 해시에
+서명합니다. 마스터 키가 없으면 네 경로는 `503`으로 응답합니다.
+
+**등록.** 운영자는 Console의 **설정** > **배포 · 초기 설정**에 있는 비공개 클러스터 카드에서 관측기를
+등록합니다. 등록 정보는 감사 기록과 함께 PostgreSQL에 저장되므로 재시작 후에도 유지되고 모든 Core 복제본에
+적용됩니다. 클러스터마다 활성 관측기는 하나입니다. 새 키를 발급하면 버전이 올라가고 이전 키는 바로
+차단됩니다. 등록을 해제하면 다음 요청부터 거부합니다. 데이터베이스가 없으면 등록은 `503`으로 응답합니다.
+
+**Core까지의 경로.** Core에는 공개 주소가 없습니다. Console이 네 경로를 Core로 중계할 수 있습니다. 중계는
+기본으로 꺼져 있으며 설치 옵션 `--observer-relay on`으로 켭니다. 중계는 본문 원본과 서명 헤더만 전달하고
+쿠키, 베어러 토큰, 운영자 자격 증명은 전달하지 않습니다. Container Apps에서는 이 옵션이 네 경로만 로그인 없이
+열며, Core가 모든 서명을 확인합니다. 사설 네트워크로 Core에 접속하는 관측기에는 중계가 필요하지 않습니다.
+
+**전송.** 관측기는 객체의 메타데이터만 조회하므로 Secret, ConfigMap, 주석, 환경 변수 값이 스냅샷에 들어가지
+않습니다. 시작할 때 스냅샷을 보내고 이후 5분마다 보내며, 실패하면 1분 뒤 다시 시도합니다. 일부만 조회된
+목록은 보내지 않습니다. Pod는 키, 관측기 ID, 선택 항목인 게이트웨이 인증서를 Secret
+`<관측기 이름>-edge-key`에서 읽습니다. 이 Secret이 없어도 Pod는 시작하며, 생길 때까지 아무것도 보내지 않습니다.
+
+**한계.** 요청 본문은 2 MiB까지이며 객체 약 10,000개에 해당합니다. 더 큰 클러스터에서는 일부만 담긴 스냅샷
+대신 명확한 오류가 납니다. 관측기의 반복 실행은 아직 Kubernetes Event를 감시하지 않으며, `push-once`로 준비된
+묶음 하나를 보낼 수 있습니다. Core는 스냅샷을 저장하지만 그 리소스를 아직 온톨로지에 반영하지 않습니다.
 
 ## 승인된 설치
 

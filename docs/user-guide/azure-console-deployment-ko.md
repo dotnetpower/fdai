@@ -2,7 +2,7 @@
 title: Azure에 FDAI 관리 콘솔 배포
 description: Pure-Rust FDAI 관리 콘솔의 5가지 Azure 호스팅 구성을 비교하고, Entra ID 및 Azure PostgreSQL 연동 배포 방법과 구독 환경 제약 대응법을 안내합니다.
 translation_of: azure-console-deployment.md
-translation_source_sha: 5371593830605c7c2e31cae2ac0e2f8a86118633
+translation_source_sha: 0a25706de5207767c9a13573245f93d8a82cadbd
 translation_revised: 2026-12-25
 ---
 
@@ -330,6 +330,26 @@ Graph 권한을 부여할 수 없으면 설치는 계속 진행되고 관리자�
 이니셜을 표시합니다. 새 권한이 적용되기까지 최대 24시간이 걸릴 수 있습니다. 설치 스크립트를 다시 실행할
 때마다 `--account-photo`나 `--no-account-org-name`을 함께 지정하세요. 업데이트는 현재 설정을 유지합니다.
 자세한 내용은 [Console 계정 메뉴](../roadmap/interfaces/console-account-menu-ko.md)를 참고하세요.
+
+### 비공개 AKS 클러스터에서 데이터 받기
+
+비공개 AKS 클러스터의 관측기는 클러스터의 리소스 목록을 FDAI로 보낼 수 있습니다. 관측기가 Console 주소로
+FDAI에 접속하게 하려면 다음 순서로 설정하세요.
+
+1. `deploy-console-azure.sh`를 `--observer-relay on` 옵션으로 다시 실행하세요. 이후 실행에서도 선택이
+   유지되며, 닫으려면 `--observer-relay off`를 지정하세요. Container Apps에서는 정해진 네 경로가 로그인 없이
+   열리며, Core는 올바른 관측기 서명이 있는 요청만 받습니다.
+2. Console에서 **설정** > **배포 · 초기 설정**을 열고 클러스터 카드를 찾으세요.
+3. **관측기 등록 · 서명 키**를 펼치고 관측기 ID를 확인한 뒤 **관측기 등록**을 선택하세요.
+4. 서명 키를 복사하세요. Console은 키를 한 번만 표시합니다.
+5. `kubectl`로 클러스터에 접속할 수 있는 곳에서 카드의 두 명령을 실행하세요.
+
+첫 데이터가 도착하면 카드에 **마지막 수신** 시각이 표시됩니다. 보통 1분 안에 도착합니다. 키를 잃어버렸거나
+유출되었으면 **새 키 발급**을 선택하고 명령을 다시 실행하세요. 관측기를 중지하려면 **등록 해제**를 선택하세요.
+
+이전 릴리스로 설치한 환경에서는 `deploy-console-azure.sh`를 한 번 더 실행해야 합니다. 업데이트만으로는 서명
+키가 만들어지지 않습니다. 자세한 내용은
+[Core로 서명 전송](../roadmap/architecture/aks-outbound-connector-ko.md#core로-서명-전송)을 참고하세요.
 
 ## 대안: App Service Linux B1 Sidecar
 

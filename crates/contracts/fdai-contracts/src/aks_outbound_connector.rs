@@ -27,6 +27,15 @@ pub const MAX_TOLERATIONS_PREFLIGHT: usize = 32;
 pub const MAX_PLANS_STORED: usize = 1_024;
 pub const MAX_SNAPSHOT_RESOURCES: usize = 50_000;
 
+/// The only Core routes that an observer calls. Each one checks the observer's own signature, so the
+/// sign-in check in front of the service routes lets exactly these `POST` paths through.
+pub const OBSERVER_SIGNED_PATHS: [&str; 4] = [
+    "/v1/connector/probe",
+    "/v1/connector/events/cursor",
+    "/v1/connector/events",
+    "/v1/connector/snapshots",
+];
+
 pub const FORBIDDEN_OBSERVER_RESOURCES: [&str; 9] = [
     "secrets",
     "configmaps",
@@ -666,6 +675,10 @@ pub struct AutoRotatedMtlsConfig {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ObserverInstallationSpec {
     pub target_ref: String,
+    /// The cluster name that the observer reports under. It has to match the enrollment. It is left
+    /// out when empty, so the digest of a plan from an older release stays valid.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub cluster_ref: String,
     pub namespace: String,
     pub name: String,
     pub image: String,
@@ -748,6 +761,9 @@ pub struct ConnectorEnrollment {
     pub revoked: bool,
     pub issued_at_epoch_s: i64,
     pub expires_at_epoch_s: i64,
+    /// The only observer key that is accepted. Each enrollment raises it, so earlier keys stop working.
+    #[serde(default)]
+    pub key_version: u32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

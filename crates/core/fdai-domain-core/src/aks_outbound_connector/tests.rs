@@ -60,6 +60,7 @@ fn user_ops_node(name: &str, with_ops_taint: bool) -> NodeCapacitySnapshot {
 fn base_spec() -> ObserverInstallationSpec {
     ObserverInstallationSpec {
         target_ref: String::from("aks://sub-1/rg-prod/aks-private-01"),
+        cluster_ref: String::from("aks-private-01"),
         namespace: String::from("fdai-observer"),
         name: String::from("fdai-observer-prod"),
         image: String::from(
@@ -301,6 +302,7 @@ fn event_batch_admission_handles_sequence_idempotency_and_cursor_expired_gap(
         revoked: false,
         issued_at_epoch_s: 1_000,
         expires_at_epoch_s: 10_000,
+        key_version: 1,
     };
     let cursor = LifecycleEventCursor {
         cluster_ref: enrollment.cluster_ref.clone(),
@@ -711,4 +713,24 @@ fn a_pool_label_cannot_add_lines_to_the_manifest() {
         spec.dedicated_pool_label = Some((String::from(key), String::from(value)));
         assert!(spec.validate().is_err(), "{key}={value}");
     }
+}
+
+/// The Pod names its cluster itself. Everything an enrollment returns comes from one optional Secret,
+/// so the Pod starts before the enrollment and no key is in the manifest.
+#[test]
+fn the_pod_takes_its_delivery_settings_from_one_optional_secret() {
+    let spec = base_spec();
+    let (_, pod) = build_pod_spec(&spec);
+    let env = pod["containers"][0]["env"].as_array().cloned().unwrap_or_default();
+    let entry = |name: &str| env.iter().find(|item| item["name"] == name).cloned().unwrap_or_default();
+    assert_eq!(entry("FDAI_OBSERVER_CLUSTER_REF")["value"], "aks-private-01");
+    for name in ["FDAI_OBSERVER_PRINCIPAL", "FDAI_EDGE_HMAC_KEY", "FDAI_GATEWAY_CA_PEM"] {
+        let expected = json!({ "name": name, "valueFrom": { "secretKeyRef": {
+            "name": format!("{}-edge-key", spec.name), "key": name, "optional": true
+        }}});
+        assert_eq!(entry(name), expected);
+    }
+
+    let (_, unnamed) = build_pod_spec(&ObserverInstallationSpec { cluster_ref: String::new(), ..spec });
+    assert!(!unnamed.to_string().contains("FDAI_EDGE_HMAC_KEY"));
 }

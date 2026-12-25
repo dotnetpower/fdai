@@ -313,10 +313,30 @@ fn parse_pem_certificates_from_bytes(
     }
     if certs.is_empty() {
         return Err(String::from(
-            "no PEM CERTIFICATE blocks found in postgres sslrootcert",
+            "no PEM CERTIFICATE blocks found",
         ));
     }
     Ok(certs)
+}
+
+/// Client TLS settings that trust the certificates in `ca_pem`, and the public roots when asked to.
+pub fn tls_client_config(
+    ca_pem: Option<&[u8]>,
+    trust_public_roots: bool,
+) -> Result<rustls::ClientConfig, String> {
+    let mut roots = rustls::RootCertStore::empty();
+    if trust_public_roots {
+        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    }
+    if let Some(pem) = ca_pem {
+        let (added, _) = roots.add_parsable_certificates(parse_pem_certificates_from_bytes(pem)?);
+        if added == 0 {
+            return Err(String::from("no valid X.509 CA certificate"));
+        }
+    }
+    Ok(rustls::ClientConfig::builder()
+        .with_root_certificates(roots)
+        .with_no_client_auth())
 }
 
 fn build_tls_connector_for(ssl_root_cert: Option<&str>) -> Result<TlsConnector, String> {
@@ -335,18 +355,8 @@ fn build_tls_connector_for(ssl_root_cert: Option<&str>) -> Result<TlsConnector, 
     };
     let pem_bytes = std::fs::read(cert_path)
         .map_err(|e| format!("failed to read postgres sslrootcert '{cert_path}': {e}"))?;
-    let custom_certs = parse_pem_certificates_from_bytes(&pem_bytes)?;
-    let mut roots = rustls::RootCertStore::empty();
-    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    let (added, _) = roots.add_parsable_certificates(custom_certs);
-    if added == 0 {
-        return Err(format!(
-            "failed to parse any valid X.509 CA certificate from '{cert_path}'"
-        ));
-    }
-    let cfg = rustls::ClientConfig::builder()
-        .with_root_certificates(roots)
-        .with_no_client_auth();
+    let cfg = tls_client_config(Some(&pem_bytes), true)
+        .map_err(|e| format!("postgres sslrootcert '{cert_path}': {e}"))?;
     Ok(TlsConnector::from(Arc::new(cfg)))
 }
 

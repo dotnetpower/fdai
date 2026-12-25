@@ -439,6 +439,17 @@ fdai_easy_auth_allows_path() {
   jq -e --arg p "$1" '(.properties.globalValidation.excludedPaths // []) | index($p) != null' >/dev/null 2>&1
 }
 
+# The Console paths that an AKS observer calls. Core checks the observer's signature on each request, so
+# they need no sign-in. Must match OBSERVER_SIGNED_PATHS in fdai-contracts.
+FDAI_OBSERVER_PATHS=(/v1/connector/probe /v1/connector/events/cursor /v1/connector/events /v1/connector/snapshots)
+
+# fdai_easy_auth_observer_paths_match <on|off> - reads the authConfigs JSON from stdin.
+fdai_easy_auth_observer_paths_match() {
+  jq -e --arg want "$1" '(.properties.globalValidation.excludedPaths // []) as $have
+    | [$ARGS.positional[] | . as $p | $have | index($p) != null] | if $want == "on" then all else any | not end' \
+    --args "${FDAI_OBSERVER_PATHS[@]}" >/dev/null 2>&1
+}
+
 # fdai_easy_auth_allow_path <authConfigs/current URL> <path>
 # Lets one path through without a sign-in and keeps every other setting. When Azure does not store exactly
 # that, the previous settings are written back. Returns 1 with the reason on stderr.

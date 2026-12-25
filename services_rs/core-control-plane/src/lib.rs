@@ -1,6 +1,7 @@
 #[cfg(test)]
 mod test_database;
 pub mod agent_runtime;
+pub mod aks_observer_snapshot;
 pub mod aks_outbound_connector;
 pub mod aks_persistence;
 pub mod alert_hil_thor_bridge;

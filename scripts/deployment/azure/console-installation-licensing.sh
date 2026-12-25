@@ -158,7 +158,7 @@ create_profiled_core_aca() {
     tags_json="$(az_tags_json_object)"
   fi
   store_licensing_in_key_vault || return 1
-  secret_refs="$(fdai_kv_ref_json "$UAMI_CORE_ID" fdai-database-url operator-control-token "$FDAI_KV_SETTINGS_SECRET" installation-credential entitlement-recipient)" || return 1
+  secret_refs="$(fdai_kv_ref_json "$UAMI_CORE_ID" fdai-database-url operator-control-token "$FDAI_KV_SETTINGS_SECRET" "$FDAI_KV_OBSERVER_KEY_SECRET" installation-credential entitlement-recipient)" || return 1
   if jq -e 'any(.[]; .secretRef == "executor-dispatch-token")' <<<"$env_data" >/dev/null; then
     secret_refs="$(fdai_aca_keep_executor_token \
       "/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${CA_CORE_NAME:-ca-fdai-core}" \

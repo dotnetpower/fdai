@@ -83,6 +83,24 @@ where
         .build(connector)
 }
 
+/// Builds an `https://`-only client. `ca_pem` adds private CA certificates; without
+/// `trust_public_roots` they are the only ones that it trusts.
+pub fn build_private_https_client<B>(
+    ca_pem: Option<&[u8]>,
+    trust_public_roots: bool,
+) -> Result<hyper_util::client::legacy::Client<ServiceHttpConnector, B>, String>
+where
+    B: hyper::body::Body + Send,
+    B::Data: Send,
+{
+    let connector = hyper_rustls::HttpsConnectorBuilder::new()
+        .with_tls_config(pg_adapter::tls_client_config(ca_pem, trust_public_roots)?)
+        .https_only()
+        .enable_http1()
+        .build();
+    Ok(hyper_util::client::legacy::Client::builder(hyper_util::rt::TokioExecutor::new()).build(connector))
+}
+
 /// Returns `true` when the request's `Accept-Encoding` header allows `gzip` (q > 0).
 #[must_use]
 pub fn accepts_gzip(headers: &axum::http::HeaderMap) -> bool {
