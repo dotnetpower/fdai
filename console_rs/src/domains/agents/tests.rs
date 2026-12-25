@@ -1126,7 +1126,14 @@ mod operator_controls {
     use axum::http::Method;
     use std::sync::{Arc, Mutex};
 
-    const CHANGES: [&str; 3] = ["kill-switch", "action-mode", "rule-draft"];
+    const CHANGES: [&str; 6] = [
+        "kill-switch",
+        "action-mode",
+        "rule-draft",
+        "python-tasks",
+        "python-schedule",
+        "what-if",
+    ];
 
     /// A Core that answers every request with `status` and `body`, and keeps what it received.
     async fn stub_core(status: StatusCode, body: Value) -> (String, Arc<Mutex<Vec<Value>>>) {
@@ -1209,8 +1216,8 @@ mod operator_controls {
 
     #[tokio::test]
     async fn an_unusable_core_is_reported_without_a_state_or_an_address() {
-        let ask = |core: Option<String>| async move {
-            read(ask_core(core, Method::GET, "controls", &HeaderMap::new(), None).await).await
+        let ask = |core: Option<String>, control: &'static str| async move {
+            read(ask_core(core, Method::GET, control, &HeaderMap::new(), None).await).await
         };
         let down = Some(String::from("http://127.0.0.1:1"));
         let (refused, _) = stub_core(StatusCode::FORBIDDEN, json!({"error": "denied"})).await;
@@ -1224,7 +1231,11 @@ mod operator_controls {
             (Some(other), "core_invalid_response"),
         ] {
             let expected = (StatusCode::SERVICE_UNAVAILABLE, json!({"error": code}));
-            assert_eq!(ask(core).await, expected);
+            assert_eq!(ask(core.clone(), "controls").await, expected);
+            assert_eq!(ask(core, "python-tasks").await, expected);
         }
+        let list = json!({"tasks": [], "schedules": [], "time_zone": "UTC"});
+        let (base, _) = stub_core(StatusCode::OK, list.clone()).await;
+        assert_eq!(ask(Some(base), "python-tasks").await, (StatusCode::OK, list));
     }
 }

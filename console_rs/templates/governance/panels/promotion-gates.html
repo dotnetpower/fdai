@@ -1,5 +1,5 @@
 <section class="panel-view" data-panel-id="promotion-gates" data-hub-root="blast-radius" data-panel-title="자동화 적용 심사" data-panel-summary="FDAI가 실제로 바꿀 수 있는 일을 정하고, 문제가 생기면 모든 변경을 한 번에 멈춥니다." hidden>
-  <section class="surface-card mm-root act-card" id="actStopCard" aria-labelledby="actStopTitle">
+  <section class="surface-card mm-root act-card" id="actStopCard" data-i18n-skip aria-labelledby="actStopTitle">
     <div class="card-head">
       <h3 class="card-title" id="actStopTitle">긴급 중지</h3>
       <span id="actStopBadge"></span>
@@ -19,6 +19,16 @@
     </div>
     <ul class="mm-list" id="actDraftList"></ul>
     <p class="act-message" id="actDraftsMessage" role="status" tabindex="-1"></p>
+  </section>
+  <section class="surface-card mm-root act-card" id="actPython" data-i18n-skip aria-labelledby="actPythonTitle">
+    <div>
+      <h3 class="card-title" id="actPythonTitle">예약된 Python 작업</h3>
+      <p class="card-desc" id="actPythonDesc">정한 시각마다 가상 머신에서 Python 작업을 실행하자고 요청합니다. 실행할 때마다 사람이 승인해야 하고, 시각은 모두 UTC입니다.</p>
+    </div>
+    <div class="mm-stack" id="actPythonNote"></div>
+    <ul class="mm-list" id="actPythonList"></ul>
+    <div id="actPythonActions"></div>
+    <p class="act-message" id="actPythonMessage" role="status" tabindex="-1"></p>
   </section>
   <section class="split-2to1" id="govPromotionWorkbench" aria-label="자동화 조치 목록과 상세">
     <div class="surface-card" style="display:grid;gap:14px">
@@ -56,7 +66,7 @@
           <span id="promoDetailBadge"></span>
         </div>
         <ul class="gov-check-list" id="promoChecklist"></ul>
-        <p class="insp-summary" id="promoLastChange" hidden></p>
+        <p class="insp-summary" id="promoLastChange" data-i18n-skip hidden></p>
       </div>
 
       <div class="insp-card mm-root">
@@ -68,7 +78,7 @@
 
       <div class="insp-card">
         <div class="insp-title">바뀐 기록</div>
-        <ul class="gov-timeline-list" id="promoAuditHistory"></ul>
+        <ul class="gov-timeline-list" id="promoAuditHistory" data-i18n-skip></ul>
       </div>
       <div class="insp-card">
         <div class="insp-title">관련 화면</div>

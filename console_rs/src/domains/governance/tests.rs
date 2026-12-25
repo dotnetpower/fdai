@@ -1143,6 +1143,10 @@ async fn governance_template_enforces_humanized_title_zero_dead_links_and_deepli
         "promotion-gates must open with the emergency stop"
     );
     assert!(
+        html.contains(r#"id="actPython""#) && html.contains(r#"path: "/python-schedule""#),
+        "promotion-gates must list the scheduled Python tasks"
+    );
+    assert!(
         html.contains("govFwPager"),
         "framework controls matrix must paginate large lists"
     );

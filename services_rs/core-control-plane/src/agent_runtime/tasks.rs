@@ -138,13 +138,15 @@ impl AgentRuntime {
         if !named {
             return Err(invalid("Send schedule_id with 3 to 80 small letters, digits, or hyphens."));
         }
+        if body["enabled"] == false {
+            return self.stop_python_schedule(id, &actor, &reason).await;
+        }
         if Cron::parse(cron).is_none() {
             return Err(invalid("Send cron with five fields, such as 30 2 * * 1-5. Times are UTC."));
         }
         if !(10..=200).contains(&reason.chars().count()) {
             return Err(invalid("Send a reason with 10 to 200 characters."));
         }
-        let enabled = body["enabled"].as_bool().unwrap_or(true);
         let facts = format!(
             "SELECT EXISTS (SELECT 1 FROM python_task_artifact WHERE artifact_ref = {}), \
              EXISTS (SELECT 1 FROM ontology_resource WHERE id = {} AND object_type = 'Resource'), \
@@ -165,15 +167,16 @@ impl AgentRuntime {
         if shows(2) {
             return Err(conflict("schedule_id_in_use", "Another feature uses this schedule_id."));
         }
-        let plan = json!({"artifact_ref": artifact, "reason": reason});
+        let since = self.python_now_s().await?;
+        let plan = json!({"artifact_ref": artifact, "reason": reason, "since_s": since});
         let upsert = format!(
             "INSERT INTO scheduled_task (task_id, name, interval_seconds, event_type, created_by, \
-               event_payload, resource_ref, enabled, last_run, cron_expression, schedule_kind) \
-             VALUES ({id}, {id}, 60, '{EVENT_TYPE}', {actor}, {plan}::jsonb, {resource}, {enabled}, \
-               clock_timestamp(), {cron}, 'cron') \
+               event_payload, resource_ref, enabled, cron_expression, schedule_kind) \
+             VALUES ({id}, {id}, 60, '{EVENT_TYPE}', {actor}, {plan}::jsonb, {resource}, TRUE, \
+               {cron}, 'cron') \
              ON CONFLICT (task_id) DO UPDATE SET created_by = EXCLUDED.created_by, \
                event_payload = EXCLUDED.event_payload, resource_ref = EXCLUDED.resource_ref, \
-               enabled = EXCLUDED.enabled, last_run = EXCLUDED.last_run, \
+               enabled = TRUE, \
                cron_expression = EXCLUDED.cron_expression \
              RETURNING task_id",
             id = pg_quote_literal(id),
@@ -183,12 +186,40 @@ impl AgentRuntime {
             cron = pg_quote_literal(cron),
         );
         let payload = json!({
-            "state": if enabled { "python_schedule_set" } else { "python_schedule_stopped" },
+            "state": "python_schedule_set",
             "schedule_id": id, "cron": cron, "artifact_ref": artifact, "resource_ref": resource,
             "actor": actor, "reason": reason,
         });
         self.store_with_event(&upsert, id, payload).await?;
-        Ok(json!({"schedule_id": id, "enabled": enabled}))
+        Ok(json!({"schedule_id": id, "enabled": true}))
+    }
+
+    /// Stopping always works, also when the machine or the task no longer exists.
+    async fn stop_python_schedule(
+        &self,
+        id: &str,
+        actor: &str,
+        reason: &str,
+    ) -> Result<Value, Refusal> {
+        let sql = format!(
+            "UPDATE scheduled_task SET enabled = FALSE \
+             WHERE task_id = {} AND event_type = '{EVENT_TYPE}' RETURNING task_id",
+            pg_quote_literal(id)
+        );
+        let payload = json!({
+            "state": "python_schedule_stopped", "schedule_id": id, "actor": actor, "reason": reason,
+        });
+        if !self.store_with_event(&sql, id, payload).await? {
+            let message = String::from("There is no schedule with this name.");
+            return Err((StatusCode::NOT_FOUND, "unknown_schedule", message));
+        }
+        Ok(json!({"schedule_id": id, "enabled": false}))
+    }
+
+    async fn python_now_s(&self) -> Result<i64, Refusal> {
+        let sql = "SELECT floor(extract(epoch FROM clock_timestamp()))::bigint";
+        let rows = PgWireClient::query_once(&self.cfg, sql).await.map_err(unavailable)?.rows;
+        rows.first().and_then(|row| cell(row, 0).parse().ok()).ok_or_else(|| unavailable(()))
     }
 }
 

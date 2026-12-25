@@ -315,6 +315,8 @@
     "긴급 중지": "Emergency stop",
     "새 규칙 초안": "Drafted rules",
     "같은 신호가 반복되지만 정해진 조치가 없어 만든 초안입니다. 사용할지 결정하세요.": "The same signal keeps appearing but no action is set for it. Decide whether to use each draft.",
+    "예약된 Python 작업": "Scheduled Python tasks",
+    "정한 시각마다 가상 머신에서 Python 작업을 실행하자고 요청합니다. 실행할 때마다 사람이 승인해야 하고, 시각은 모두 UTC입니다.": "At each set time, FDAI asks to run a Python task on a virtual machine. A person must approve every run, and all times are UTC.",
     "자동화 조치 목록과 상세": "List of automatic actions and details",
     "자동화 조치": "Automatic actions",
     "모든 조치는 관찰만 하는 상태로 시작합니다. 제안이 충분히 맞는 것을 확인한 뒤 실제 변경을 켜세요.": "Every action starts by only observing. Turn on real changes after its proposals have proved right often enough.",

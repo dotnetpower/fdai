@@ -10,6 +10,7 @@ const names = [
   "GOV_FW_PAGE_LIMIT", "govFrameworkTotal", "govFrameworkOffsets", "govMergeFrameworkPages", "govFrameworkTierMatches",
   "govRuleViolations", "govBusiestFramework", "govControlLinkNote", "govCvssText", "govFrameworkCountText",
   "govDocParts", "govDocSummaryKo", "govActionState", "govActionMissing", "govWfStepSummary",
+  "govIsPythonId", "govIsPythonVersion", "govIsPythonFile", "govIsScheduleName", "govIsMachineId", "govIsCron", "govLastRequest",
 ];
 const facts = vm.runInNewContext(
   `${fs.readFileSync(path.join(dir, "02c-governance-list-facts.js"), "utf8")}\n;({ ${names.join(", ")} })`
@@ -110,4 +111,28 @@ test("the list facts are part of the page and are used where the lists are built
   assert.ok(loader.includes("govMergeFrameworkPages([first, ...rest.map(pageData)], apiKey)"));
   const url = fs.readFileSync(path.join(dir, "11-handle-live-pulse.js"), "utf8");
   assert.ok(url.includes("ensureLiveRulesQuery()"), "filters from a link reload the list");
+});
+
+test("a Python task is held to the limits of Core before it is sent", () => {
+  const all = (name, good, bad) => {
+    good.forEach((v) => assert.equal(facts[name](v), true, `${name} ${v}`));
+    bad.forEach((v) => assert.equal(facts[name](v), false, `${name} ${v}`));
+  };
+  all("govIsPythonId", ["disk-check", "a", "gpu.check_2"], ["", "Disk", "2disk", "disk check", "a".repeat(81)]);
+  all("govIsPythonVersion", ["1.0.0", "V2"], ["", "1 0", "v".repeat(65)]);
+  all("govIsPythonFile", ["main.py", "lib/a-b.py"], ["main.sh", "/main.py", "../main.py", "a//b.py", "-x.py", ".py", "a b.py"]);
+  all("govIsScheduleName", ["gpu", "nightly-check-2"], ["ab", "Nightly", "a_b", "a".repeat(81)]);
+  all("govIsMachineId", ["scope-1/resource-group/rg/providers/microsoft.compute/virtualmachines/vm1"], [
+    "vm1", "scope-1/resource-group/rg/providers/microsoft.compute/virtualmachines/vm1/extensions/x",
+    "scope-1/resource-group/rg/providers/microsoft.compute/virtualmachinescalesets/s1",
+  ]);
+  all("govIsCron", ["30 2 * * *", " 0 9 * * 1-5 ", "*/15 8-18/2 1,15 * 0,7"], [
+    "", "* * * *", "60 * * * *", "* 24 * * *", "* * 0 * *", "* * * 13 *", "* * * * 8", "5/2 * * * *", "*/0 * * * *", "9-3 * * * *", "@daily", "* * * jan *",
+  ]);
+});
+
+test("only a due minute counts as a run that was asked for", () => {
+  assert.equal(facts.govLastRequest("2026-01-02T02:30:00+00:00"), "2026-01-02 02:30 UTC");
+  assert.equal(facts.govLastRequest("2026-01-02T11:30:00+09:00"), "2026-01-02 02:30 UTC");
+  ["2026-01-02T02:30:12.345+00:00", "2026-01-02T02:30:00.25+00:00", null, "", "soon"].forEach((v) => assert.equal(facts.govLastRequest(v), ""));
 });

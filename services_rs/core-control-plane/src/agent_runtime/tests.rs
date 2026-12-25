@@ -960,7 +960,9 @@ agent_tests! {
         // Plans the task for a minute that has just passed.
         let db = &lab.db;
         let due = |minutes: u32| {
-            let sql = format!("UPDATE scheduled_task SET last_run = clock_timestamp() - interval '9 minutes', \
+            let sql = format!("UPDATE scheduled_task SET \
+                event_payload = event_payload || jsonb_build_object('since_s', \
+                  floor(extract(epoch FROM clock_timestamp() - interval '9 minutes'))), \
                 cron_expression = to_char((clock_timestamp() - interval '{minutes} minutes') \
                   AT TIME ZONE 'UTC', 'FMMI') || ' * * * *'");
             async move { db.query(&sql).await }
@@ -997,8 +999,12 @@ agent_tests! {
         lab.settle().await;
         lab.decide_all("approve").await;
         assert_eq!(lab.run_state(VM).await, "failed");
-        plan["enabled"] = json!(false);
-        lab.runtime.plan_python_task(&plan).await.expect("stopped");
+        lab.db.query("DELETE FROM ontology_resource WHERE id LIKE '%virtualmachines%'").await;
+        let stop = json!({"schedule_id": "gpu-check", "enabled": false, "actor": "owner", "reason": "over"});
+        lab.runtime.plan_python_task(&stop).await.expect("stops without its machine");
+        let kept = &lab.runtime.python_tasks().await.expect("list")["schedules"][0];
+        assert!(kept["enabled"] == false && !kept["last_run"].is_null());
+        assert_eq!(kept["reason"], "checks the driver every night");
         let before = lab.count(topic::EVENT, "payload->>'kind' = 'signal.schedule'").await;
         due(1).await;
         lab.settle().await;

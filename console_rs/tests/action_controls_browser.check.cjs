@@ -1,5 +1,5 @@
-// Real-browser check for the emergency stop, the mode of an action, failed events and drafted rules
-// on /governance/promotion-gates. It assembles the shipped templates and drives headless Chromium
+// Real-browser check for the emergency stop, the mode of an action, failed events, drafted rules and
+// scheduled Python tasks on /governance/promotion-gates. It assembles the shipped templates and drives headless Chromium
 // through Playwright. The API is a fixture; tests/agent_controls_roles.rs covers the Rust routes.
 //
 // Run: node console_rs/tests/action_controls_browser.check.cjs
@@ -33,6 +33,21 @@ const controls = (extra) => ({
   ...extra,
 });
 
+const VM = "scope-1/resource-group/rg-a/providers/microsoft.compute/virtualmachines/vm-a";
+const REF = `python-task:disk-check@1.0.0#${"a".repeat(64)}`;
+const python = () => ({
+  tasks: [{ artifact_ref: REF, task_id: "disk-check", version: "1.0.0", entrypoint: "main.py", timeout_seconds: 60, created_by: "Kim", created_at: "2026-01-01T00:00:00+00:00" }],
+  schedules: [
+    { schedule_id: "nightly", name: "nightly", cron: "30 2 * * *", artifact_ref: REF, reason: "<img src=x onerror=window.injected=1>", resource_ref: VM, enabled: true, last_run: "2026-01-02T02:30:00+00:00", created_by: "Kim" },
+    { schedule_id: "weekly", name: "weekly", cron: "0 9 * * 1", artifact_ref: REF, reason: "check the disk", resource_ref: VM, enabled: false, last_run: "2026-01-02T02:31:12.5+00:00", created_by: "Kim" },
+  ],
+  time_zone: "UTC",
+});
+const COMPARED = {
+  now: { verdicts: 7, without_a_person: 0, with_a_person: 0, not_proposed: 7 },
+  then: { verdicts: 7, without_a_person: 2, with_a_person: 5, not_proposed: 0 },
+};
+
 function expand(file, base) {
   return fs.readFileSync(file, "utf8").split("\n").map((line) => {
     const m = line.trim().match(/^(?:<!-- @include:\s*(\S+)\s*-->|\/\* @include:\s*(\S+)\s*\*\/)$/);
@@ -63,7 +78,7 @@ function check(name, ok, detail) {
   else failures.push(detail === undefined ? name : `${name}: ${String(detail).slice(0, 400)}`);
 }
 
-/** `fx.state` is what Core reports; a POST without an answer in `fx` changes it through `fx.apply`. */
+/** `fx.state` and `fx.python` are what Core reports; a POST without an answer in `fx` changes it through `fx.apply`. */
 async function open(browser, origin, fx, { width = 1440, query = "" } = {}) {
   const context = await browser.newContext({ viewport: { width, height: 900 } });
   const p = await context.newPage();
@@ -75,12 +90,14 @@ async function open(browser, origin, fx, { width = 1440, query = "" } = {}) {
     const { pathname } = new URL(req.url());
     const send = (status, body) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
     const control = pathname.match(/\/agents\/controls(\/[a-z-]+)?$/);
+    if (pathname.endsWith("/ontology/instances") && fx.machines) return send(200, { data: { items: fx.machines, total: fx.machines.length } });
     if (!control) return pathname.endsWith(PAGE) && fx.stored ? send(200, fx.stored) : send(503, {});
+    if (req.method() === "GET" && control[1]) return fx.python ? send(200, fx.python) : send(503, { error: fx.down || "core_unsupported" });
     if (req.method() === "GET") return fx.state ? send(200, fx.state) : send(503, { error: fx.down });
     p.sent.push([control[1], req.postDataJSON()]);
     if (fx.refuse) return send(...fx.refuse);
     fx.apply?.(req.postDataJSON());
-    return send(200, control[1] === "/redrive" ? { redriven: 3 } : {});
+    return send(200, control[1] === "/redrive" ? { redriven: 3 } : control[1] === "/what-if" ? fx.compared : {});
   });
   await p.goto(origin + PAGE + query, { waitUntil: "load" });
   if (fx.english) await p.evaluate(() => window.fdaiV1I18n.setLang("en"));
@@ -90,7 +107,7 @@ async function open(browser, origin, fx, { width = 1440, query = "" } = {}) {
 const says = (p, selector, text) => p.waitForFunction(([s, t]) => document.querySelector(s)?.textContent.includes(t), [selector, text], { timeout: 8000 });
 const focus = (p) => p.evaluate(() => document.activeElement.id);
 async function answer(p, reason) {
-  await p.fill(`${FORM} textarea`, reason);
+  await p.fill(`${FORM} textarea[id$=Reason]`, reason);
   await p.click(`${FORM} button[type=submit]`);
 }
 async function close(p, name) {
@@ -168,6 +185,123 @@ async function eventsAndDrafts(browser, origin) {
   await close(p, "events and drafts");
 }
 
+async function whatIf(browser, origin) {
+  const fx = { state: controls(), compared: COMPARED };
+  const p = await open(browser, origin, fx);
+  const see = p.locator("#actDraftList button", { hasText: "무엇이 달라지는지" });
+  await see.click();
+  check("a comparison needs an action first", (await p.innerText("#actDraftsMessage")).includes("먼저 고르세요") && p.sent.length === 0);
+  await p.selectOption("#actDraftList select", TLS);
+  await see.click();
+  await p.waitForSelector(".act-compare");
+  check("the comparison is asked for the rule and the action", JSON.stringify(p.sent) === JSON.stringify([["/what-if", { rule_id: fx.state.drafts[0].rule_id, action_type: TLS }]]), JSON.stringify(p.sent));
+  const rows = await p.locator(".act-compare tbody tr").evaluateAll((all) => all.map((r) => [...r.children].map((c) => c.textContent).join("|")).join("/"));
+  check("now and then stand side by side", rows === "제안하지 않음|7|0/사람에게 승인을 요청함|0|5/규칙상 승인이 필요 없음|0|2", rows);
+  const text = await p.innerText("#actDraftList");
+  check("it says that nothing changes and that people still approve", /7건[\s\S]*아무것도 바꾸지 않습니다[\s\S]*사람이 승인해야/.test(text), text);
+  await p.selectOption("#actDraftList select", "ops.scale-in");
+  check("another action clears the numbers", (await p.locator(".act-compare").count()) === 0);
+  fx.compared = { now: COMPARED.now, then: COMPARED.now };
+  await see.click();
+  await says(p, "#actDraftList", "달라지지 않습니다");
+  fx.compared = { now: { verdicts: 0 }, then: { verdicts: 0 } };
+  await see.click();
+  await says(p, "#actDraftList", "비교할 내용이 없습니다");
+  fx.refuse = [403, { error: "insufficient_operator_role" }];
+  await see.click();
+  await says(p, "#actDraftList", "권한이 없습니다");
+  await close(p, "what if");
+}
+
+async function schedules(browser, origin) {
+  const fx = { state: controls({ drafts: [] }), python: python(), apply: (b) => { fx.python.schedules.find((s) => s.schedule_id === b.schedule_id).enabled = b.enabled; } };
+  const p = await open(browser, origin, fx);
+  await says(p, "#actPythonList", "nightly");
+  const [first, second] = await p.locator("#actPythonList > li").allInnerTexts();
+  check("a schedule shows its machine, time, task and last request", /예약됨[\s\S]*vm-a[\s\S]*매일 02:30 \(UTC\)[\s\S]*disk-check@1\.0\.0\s[\s\S]*2026-01-02 02:30 UTC/.test(first), first);
+  check("the time of saving is not shown as a run", /멈춤[\s\S]*매주 월요일 09:00 \(UTC\)[\s\S]*아직 없음/.test(second), second);
+  check("a reason from data is never markup", !(await p.evaluate(() => window.injected)));
+  check("the card says that a person approves and that times are UTC", /사람이 승인해야[\s\S]*UTC/.test(await p.innerText("#actPythonDesc")));
+  await p.click("#actPython-nightly");
+  check("stopping says what goes on", (await p.innerText(FORM)).includes("이미 승인을 기다리거나 실행 중인 작업은 멈추지 않습니다"));
+  await answer(p, "짧음");
+  check("a schedule needs a reason of 10 characters", (await p.innerText(FORM)).includes("10자 이상") && p.sent.length === 0);
+  await answer(p, "점검 기간이라 잠시 멈춥니다");
+  await says(p, "#actPythonMessage", "'nightly' 예약을 멈췄습니다");
+  check("the stopped schedule is sent whole", JSON.stringify(p.sent) === JSON.stringify([["/python-schedule",
+    { schedule_id: "nightly", cron: "30 2 * * *", artifact_ref: REF, resource_ref: VM, enabled: false, reason: "점검 기간이라 잠시 멈춥니다" }]]), JSON.stringify(p.sent));
+  check("the focus returns to the button, which starts it again", (await focus(p)) === "actPython-nightly" && (await p.innerText("#actPython-nightly")) === "다시 시작");
+  await p.click("#actPython-weekly");
+  fx.refuse = [404, { error: "unknown_machine", message: "English" }];
+  await answer(p, "다시 확인을 시작합니다");
+  await says(p, `${FORM} > [role=alert]`, "이 가상 머신이 없습니다");
+  await close(p, "schedules");
+}
+
+async function storeAndPlan(browser, origin) {
+  const fx = { state: controls(), python: { tasks: [], schedules: [], time_zone: "UTC" }, machines: [
+    { id: VM, name: "vm-a", resource_group: "rg-a" }, { id: `${VM}/extensions/x`, name: "x", resource_group: "rg-a" },
+  ] };
+  const p = await open(browser, origin, fx);
+  const field = (label) => p.locator(FORM).getByLabel(label, { exact: true });
+  await p.waitForSelector("#actPythonStore");
+  check("nothing can be planned before a task is stored", (await p.isDisabled("#actPythonPlan")) && (await p.innerText("#actPython")).includes("먼저 작업을 저장하세요"));
+  check("a mode that only observes is said", (await p.innerText("#actPythonNote")).includes("예약된 작업이 없습니다"));
+  await p.click("#actPythonStore");
+  check("storing says that a version never changes", (await p.innerText(FORM)).includes("저장한 버전의 내용은 바뀌지 않습니다"));
+  check("the first field has the focus", await field("작업 ID").evaluate((n) => n === document.activeElement));
+  await field("작업 ID").fill("Disk");
+  await field("시간 제한(초)").fill("5");
+  await p.click(`${FORM} button[type=submit]`);
+  const wrong = await p.locator(`${FORM} [aria-invalid=true]`).count();
+  check("each mistake is named at its field", wrong === 4 && p.sent.length === 0 && (await field("작업 ID").evaluate((n) => n === document.activeElement)), wrong);
+  await field("작업 ID").fill("disk-check");
+  await field("시간 제한(초)").fill("60");
+  await field("파일 내용").fill("가".repeat(22000));
+  await answer(p, "디스크 확인");
+  check("the size is counted in bytes", (await p.innerText(FORM)).includes("64KB보다 큽니다") && p.sent.length === 0);
+  await field("파일 내용").fill("print('hi')\n");
+  await p.keyboard.press("Escape");
+  await p.click("#actPythonStore");
+  check("closing the form by accident keeps what was typed", (await field("파일 내용").inputValue()) === "print('hi')\n");
+  fx.refuse = [409, { error: "task_version_exists" }];
+  await answer(p, "디스크 확인");
+  await says(p, `${FORM} > [role=alert]`, "새 버전을 입력하세요");
+  fx.refuse = null;
+  fx.apply = () => { fx.python.tasks = python().tasks; };
+  await p.click(`${FORM} button[type=submit]`);
+  await says(p, "#actPythonMessage", "작업을 저장했습니다");
+  const task = { task_id: "disk-check", version: "1.0.0", entrypoint: "main.py", files: { "main.py": "print('hi')\n" }, timeout_seconds: 60 };
+  check("the task is sent with its file", JSON.stringify(p.sent.at(-1)) === JSON.stringify(["/python-tasks", { task, reason: "디스크 확인" }]), JSON.stringify(p.sent.at(-1)));
+
+  await p.click("#actPythonPlan");
+  check("planning says what cannot be undone", /사람이 승인해야[\s\S]*되돌릴 수 없습니다/.test(await p.innerText(FORM)));
+  await p.waitForFunction((id) => document.querySelector(`[data-act-form] option[value="${id}"]`), VM);
+  check("only virtual machines are offered", (await field("가상 머신").locator("option").count()) === 3);
+  await field("예약 이름").fill("nightly");
+  await field("저장한 작업").selectOption(REF);
+  await field("가상 머신").selectOption("other");
+  await field("가상 머신 ID").fill("vm-a");
+  await field("시각 (cron, UTC)").fill("61 2 * * *");
+  await answer(p, "매일 밤 디스크를 확인합니다");
+  const text = await p.innerText(FORM);
+  check("a wrong ID and time are named", text.includes("가상 머신의 ID가 아닙니다") && text.includes("다섯 칸") && !text.includes("지금 값"), text);
+  await field("가상 머신").selectOption(VM);
+  check("the ID field goes away with a choice from the list", !(await field("가상 머신 ID").isVisible()));
+  await field("시각 (cron, UTC)").fill("0 9 * * 1-5");
+  check("the time is read back in words", (await p.innerText(FORM)).includes("평일 09:00 (UTC)"));
+  fx.apply = () => { fx.python.schedules = python().schedules; };
+  await p.click(`${FORM} button[type=submit]`);
+  await says(p, "#actPythonMessage", "실행을 예약했습니다");
+  check("the plan is sent", JSON.stringify(p.sent.at(-1)) === JSON.stringify(["/python-schedule",
+    { schedule_id: "nightly", artifact_ref: REF, cron: "0 9 * * 1-5", enabled: true, resource_ref: VM, reason: "매일 밤 디스크를 확인합니다" }]), JSON.stringify(p.sent.at(-1)));
+  await p.click("#actPythonPlan");
+  await field("예약 이름").fill("nightly");
+  await answer(p, "매일 밤 디스크를 확인합니다");
+  check("a schedule is never replaced by a new one with its name", (await p.innerText(FORM)).includes("같은 이름의 예약이 이미 있습니다"));
+  await close(p, "store and plan");
+}
+
 async function refusals(browser, origin) {
   const answers = [
     [403, "owner_role_required", "소유자(Owner) 역할"], [401, "operator_authentication_required", "다시 로그인"],
@@ -197,27 +331,52 @@ async function noState(browser, origin) {
   check("without Core no number is shown", !/\d+\/\d+/.test(await p.innerText("#govPromoList")), await p.innerText("#govPromoList"));
   const history = await p.locator("#promoAuditHistory").evaluate((n) => [...n.children].map((li) => li.textContent).join("\n"));
   check("the history says what changed, by whom and why", /최소 TLS 버전 설정.*실제 변경 켬 · Kim · enough\n.*모든 변경 중지.*Lee · outage$/.test(history), history);
+  check("without Core no schedule and no button is shown", (await p.locator("#actPythonStore, #actPythonList li").count()) === 0
+    && (await p.innerText("#actPythonNote")).includes("연결할 수 없거나"), await p.innerText("#actPython"));
+  fx.python = python();
   fx.state = controls({ executor_connected: false, failed_events: 0, drafts: [] });
   await p.click("#actStopState button");
   await p.waitForSelector("#actStopBtn");
+  await p.waitForSelector("#actPythonStore");
+  check("the retry reads the schedules too, and says that nothing can run", (await p.innerText("#actPythonNote")).includes("서비스가 연결되어 있지 않아"));
   check("a missing executor is said", (await p.innerText("#actStopCard")).includes("승인한 변경도 실행되지 않습니다"));
   check("nothing to retry or decide is not shown", !(await p.isVisible("#actFailed")) && !(await p.isVisible("#actDrafts")));
   await close(p, "no state");
 }
 
 async function englishAndNarrow(browser, origin) {
-  const p = await open(browser, origin, { state: controls(), english: true }, { width: 390 });
+  const fx = { state: controls(), python: python(), machines: [{ id: VM, name: "vm-a", resource_group: "rg-a" }], compared: COMPARED, english: true };
+  const p = await open(browser, origin, fx, { width: 390 });
+  await p.waitForSelector("#actPythonStore");
   const fits = () => p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
   await p.click("#actStopBtn");
   const panel = await p.innerText('[data-panel-id="promotion-gates"]');
   check("the English page has no Korean", !HANGUL.test(panel), panel.match(/.*[\uAC00-\uD7A3].*/)?.[0]);
   check("the page fits 390 px", await fits());
   await p.keyboard.press("Escape");
+  await p.selectOption("#actDraftList select", TLS);
+  await p.locator("#actDraftList button").nth(1).click();
+  await p.waitForSelector(".act-compare");
+  for (const button of ["#actPythonStore", "#actPythonPlan", "#actPython-nightly", "#actPython-weekly"]) {
+    await p.click(button);
+    await p.click(`${FORM} button[type=submit]`);
+    const text = await p.locator("#actDrafts, #actPython").evaluateAll((all) => all.map((n) => n.innerText).join("\n"));
+    check(`${button} in English has no Korean and fits`, !HANGUL.test(text) && (await fits()), text.match(/.*[\uAC00-\uD7A3].*/)?.[0]);
+    await p.keyboard.press("Escape");
+  }
   await p.click(`[data-promo-id="${TLS}"]`);
   await p.click("#promoModeBtn");
   const detail = await p.locator("#promoDetailName").evaluate((n) => n.closest("aside").innerText);
   check("the English detail has no Korean", !HANGUL.test(detail), detail.match(/.*[\uAC00-\uD7A3].*/)?.[0]);
   check("the detail fits 390 px", await fits());
+  fx.python.schedules[1].reason = "디스크를 확인합니다";
+  fx.state.kill_switch = { stopped: true, actor: "Kim", reason: "장애 대응", changed_at: "2026-01-02T00:00:00Z" };
+  await p.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await says(p, "#actPythonList", "디스크를 확인합니다 (Kim)");
+  await says(p, "#actStopCard", "Reason: 장애 대응");
+  await p.waitForTimeout(500);
+  check("a reason in another language stays as it was written", (await p.innerText("#actPythonList")).includes("디스크를 확인합니다 (Kim)")
+    && (await p.innerText("#actStopCard")).includes("Reason: 장애 대응"), await p.innerText("#actPythonList"));
   await close(p, "English");
 }
 
@@ -243,7 +402,7 @@ async function main() {
     console.error(`needs-infrastructure: ${err.message}`);
     process.exit(2);
   }
-  for (const scenario of [stopAndAllow, refresh, modes, eventsAndDrafts, refusals, noState, englishAndNarrow]) {
+  for (const scenario of [stopAndAllow, refresh, modes, eventsAndDrafts, whatIf, schedules, storeAndPlan, refusals, noState, englishAndNarrow]) {
     await scenario(browser, origin).catch((err) => failures.push(`${scenario.name}: ${err.message}`));
   }
   await browser.close();

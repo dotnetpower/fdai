@@ -129,7 +129,8 @@ async fn publish_schedules(tx: &mut AgentTx<'_>) -> Result<(), String> {
     let rows = tx
         .sql(&format!(
             "SELECT task_id, cron_expression, resource_ref, event_payload::text, \
-               extract(epoch FROM COALESCE(last_run, created_at))::bigint FROM scheduled_task \
+               GREATEST(extract(epoch FROM last_run)::bigint, \
+                 (event_payload->>'since_s')::bigint) FROM scheduled_task \
              WHERE enabled AND event_type = '{}' AND resource_ref IS NOT NULL \
              ORDER BY last_run NULLS FIRST LIMIT 200 FOR UPDATE SKIP LOCKED",
             super::super::tasks::EVENT_TYPE

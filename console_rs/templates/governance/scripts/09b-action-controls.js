@@ -1,7 +1,9 @@
     /* ---------------- ACTION CONTROLS (변경 영향 분석 > 자동화 적용 심사) ---------------- */
     // What FDAI may change for real: the emergency stop, the mode of each action type, the retry of
-    // failed events and the decision on drafted rules. Core owns every state shown here. When it
-    // cannot be read, the page says so and shows no state and no button that depends on it.
+    // failed events and the decision on drafted rules. 09c adds the scheduled Python tasks. Core owns
+    // every state shown here. When it cannot be read, the page says so and shows no state and no
+    // button that depends on it.
+    // Parts with `data-i18n-skip` hold words that a person wrote; the page translator would drop them.
     const govActionControls = (() => {
       const mm = window.fdaiMandatoryMonitoring;
       const { el, tr } = mm;
@@ -22,6 +24,8 @@
       let loading = null;
       let formCount = 0;
       let draftsDrawn = "";
+      /** Cards of other files that load, draw and reset together with this page. */
+      const parts = [];
 
       const num = (value) => Number(value || 0).toLocaleString(mm.isEn() ? "en-US" : "ko-KR");
       /** Rounded down, so a value below the limit never reads as if it reached it. */
@@ -34,8 +38,11 @@
         "governance.changes_allowed": ["변경 다시 허용", "Changes allowed again"],
         "governance.draft_used": ["초안 사용", "Draft used"],
         "governance.draft_discarded": ["초안 버림", "Draft discarded"],
-        "ops.assignment-role-grant": ["담당자 역할 부여", "Grant an assignment role"],
-        "ops.assignment-role-revoke": ["담당자 역할 회수", "Revoke an assignment role"],
+        "governance.python_task_stored": ["Python 작업 저장", "Python task stored"],
+        "governance.python_schedule_set": ["Python 예약 저장", "Python schedule saved"],
+        "governance.python_schedule_stopped": ["Python 예약 멈춤", "Python schedule stopped"],
+        "ops.apply-human-access": ["담당자 역할 부여", "Grant an assignment role"],
+        "ops.revoke-human-access": ["담당자 역할 회수", "Revoke an assignment role"],
         "ops.deallocate-vm": ["가상 머신 중지", "Deallocate a virtual machine"],
         "ops.delete-network-rule": ["네트워크 규칙 삭제", "Delete a network rule"],
         "ops.drain-connection": ["부하 분산 대상에서 연결 빼기", "Drain connections from a backend"],
@@ -74,6 +81,8 @@
         const name = hPromoTitle(hAction(action)).replace(/^거버넌스 조치 · /, "");
         return mm.isEn() ? window.fdaiV1I18n.translate(name) : name;
       }
+      /** `python-task:check@1.0.0#<hash>` without the parts that only machines need. */
+      const pythonTaskName = (reference) => String(reference || "").replace(/^python-task:/, "").replace(/#.*$/, "");
       const para = (text, muted) => el("p", { cls: muted ? "mm-muted" : "", text });
 
       function who(raw) {
@@ -112,6 +121,16 @@
             return tr("더 이상 없는 초안입니다.", "This draft no longer exists.");
           case "draft_already_decided":
             return tr("다른 사람이 이미 결정한 초안입니다.", "Someone else has already decided on this draft.");
+          case "task_version_exists":
+            return tr("이 버전은 다른 내용으로 이미 저장되어 있습니다. 새 버전을 입력하세요.", "This version is already stored with other content. Enter a new version.");
+          case "unknown_task":
+            return tr("저장된 작업이 아닙니다. 목록에서 다시 고르세요.", "This task is not stored. Choose one from the list again.");
+          case "unknown_machine":
+            return tr("자원 목록에 이 가상 머신이 없습니다. 삭제되었거나 ID가 다를 수 있습니다.", "The inventory has no such virtual machine. It may be deleted, or the ID may be wrong.");
+          case "unknown_schedule":
+            return tr("더 이상 없는 예약입니다. 목록을 새로 고치세요.", "This schedule no longer exists. Refresh the list.");
+          case "schedule_id_in_use":
+            return tr("다른 기능이 이 예약 이름을 쓰고 있습니다. 다른 이름을 입력하세요.", "Another feature uses this schedule name. Enter another name.");
           case "invalid_request":
             return tr("입력한 내용을 확인하세요.", "Check what you entered.");
           case "agent_runtime_unavailable":
@@ -170,9 +189,10 @@
         loading = mine;
         return mine;
       }
+      const loadAll = (again) => Promise.all([load(again), ...parts.map((part) => part.load(again))]);
       /** Shows the state after a change, and its entry in the history. */
       function reload() {
-        const shown = load(true);
+        const shown = loadAll(true);
         // The agents write the record a moment after the change, and the shell would reuse an
         // answer read before that. So the history is read once, a little later.
         setTimeout(() => {
@@ -201,14 +221,41 @@
       /**
        * Says what will happen, asks for the reason, and sends only when the person confirms here.
        * `back` names the element that gets the focus again after the form; `locked` is a control
-       * that must not change while the form is open.
+       * that must not change while the form is open. `fields` are more inputs above the reason, as
+       * `{label, hint, node, check, hidden}`, where `check` returns what is wrong with the value.
+       * `body` may be a function that reads them, and `forget` runs when they are no longer needed.
        */
-      function ask(host, { lines, confirm, danger, path, body, message, done, back, locked }) {
+      function ask(host, { lines, confirm, danger, path, body, message, done, back, locked, fields = [], length = [1, 1000], forget }) {
         closeForm();
         message.textContent = "";
         const id = `actForm${(formCount += 1)}`;
         const error = el("p", { cls: "act-error", role: "alert", id: `${id}Error` });
-        const reason = el("textarea", { cls: "cs-input", id: `${id}Reason`, rows: "2", maxlength: "1000", required: true, "aria-describedby": `${id}Effect ${id}Error` });
+        const [least, most] = length;
+        const reason = el("textarea", { cls: "cs-input", id: `${id}Reason`, rows: "2", maxlength: String(most), required: true, "aria-describedby": `${id}Effect ${id}Error` });
+        const rows = fields.map((field, index) => {
+          const { node, label, hint } = field;
+          node.id = `${id}Field${index}`;
+          node.setAttribute("aria-describedby", `${node.id}Hint ${node.id}Error`);
+          field.error = el("p", { cls: "act-error", role: "alert", id: `${node.id}Error` });
+          field.row = el("div", { cls: "mm-stack" }, el("label", { for: node.id, text: label }), node,
+            el("p", { cls: "mm-muted", id: `${node.id}Hint` }, hint || ""), field.error);
+          field.row.hidden = Boolean(field.hidden);
+          return field.row;
+        });
+        /** Names every mistake and moves to the first one. */
+        const isComplete = (text) => {
+          const checks = fields.map(({ node, error: place, check, row }) => [node, place, (!row.hidden && check?.(node.value.trim())) || ""]);
+          const isLong = [...text].length >= least;
+          checks.push([reason, error, isLong ? "" : least > 1
+            ? tr(`이유를 ${least}자 이상 입력하세요.`, `Enter a reason with at least ${least} characters.`) : tr("이유를 입력하세요.", "Enter a reason.")]);
+          checks.forEach(([node, place, wrong]) => {
+            node.setAttribute("aria-invalid", String(Boolean(wrong)));
+            place.textContent = wrong;
+          });
+          const first = checks.find(([, , wrong]) => wrong);
+          first?.[0].focus();
+          return !first;
+        };
         const send = el("button", { type: "submit", cls: `cs-btn ${danger ? "cs-btn-danger-soft" : "cs-btn-accent"}`, "data-action-surface": "none", text: confirm });
         const cancel = el("button", { type: "button", cls: "cs-btn", "data-action-surface": "none", text: tr("취소", "Cancel") });
         const finish = () => {
@@ -219,14 +266,12 @@
         const submit = async (ev) => {
           ev.preventDefault();
           const text = reason.value.trim();
-          reason.setAttribute("aria-invalid", String(!text));
-          error.textContent = text ? "" : tr("이유를 입력하세요.", "Enter a reason.");
-          if (!text) reason.focus();
-          if (!text || send.disabled) return;
+          if (send.disabled || !isComplete(text)) return;
           send.disabled = true;
           send.textContent = tr("처리 중", "Working");
           try {
-            await request(path, { ...body, reason: text });
+            await request(path, { ...(typeof body === "function" ? body() : body), reason: text });
+            forget?.();
             await reload();
             message.textContent = done;
             finish();
@@ -235,7 +280,7 @@
             send.disabled = false;
             send.textContent = confirm;
             // Someone else may have changed it, or the answer was lost after the change.
-            load(true);
+            loadAll(true);
           }
         };
         const form = el("form", {
@@ -251,15 +296,21 @@
           },
         },
         el("div", { cls: "mm-stack", id: `${id}Effect` }, lines.map((line) => para(line))),
-        el("label", { for: `${id}Reason`, text: tr("이유 (기록에 남습니다)", "Reason (kept in the record)") }),
+        rows,
+        el("label", { for: `${id}Reason`, text: least > 1
+          ? tr(`이유 (${least}~${most}자, 기록에 남습니다)`, `Reason (${least} to ${most} characters, kept in the record)`)
+          : tr("이유 (기록에 남습니다)", "Reason (kept in the record)") }),
         reason, error,
         el("div", { cls: "mm-row" }, send, cancel));
-        cancel.addEventListener("click", finish);
+        cancel.addEventListener("click", () => {
+          forget?.();
+          finish();
+        });
         openForm = { host, before: [...host.childNodes], locked };
         if (locked) locked.disabled = true;
         host.replaceChildren(form);
         form.scrollIntoView({ block: "nearest" });
-        reason.focus({ preventScroll: true });
+        (fields[0]?.node || reason).focus({ preventScroll: true });
       }
 
       /* ---- Emergency stop and failed events ---- */
@@ -273,7 +324,7 @@
           put(actions);
           put($("actStopState"), !problem ? para(tr("현재 상태를 확인하고 있습니다.", "Checking the current state."))
             : problem === "sample" ? para(problemText(problem))
-              : mm.notice(tr("변경이 중지되어 있는지 확인하지 못했습니다", "Could not check whether changes are stopped"), problemText(problem), () => load(true)));
+              : mm.notice(tr("변경이 중지되어 있는지 확인하지 못했습니다", "Could not check whether changes are stopped"), problemText(problem), () => loadAll(true)));
           return;
         }
         const changed = changeText(stop, stop.actor);
@@ -347,15 +398,31 @@
         const actions = el("div");
         const select = el("select", { cls: "cs-select", id: `${id}Action` }, actionOptions());
         const message = $("actDraftsMessage");
+        const needsAction = () => {
+          message.textContent = tr("사용할 조치를 먼저 고르세요.", "Choose the action to use first.");
+          select.focus();
+        };
         const decide = (decision, form) => () => {
           if (decision === "use" && !select.value) {
-            message.textContent = tr("사용할 조치를 먼저 고르세요.", "Choose the action to use first.");
-            select.focus();
+            needsAction();
             return;
           }
           const body = { candidate_id: draft.candidate_id, decision, ...(decision === "use" ? { action_type: select.value } : {}) };
           ask(actions, { ...form(nameOf(select.value)), path: "/rule-draft", body, message, back: "", locked: select });
         };
+        const compared = el("div", { cls: "mm-stack", role: "status" });
+        const compare = async (ev) => {
+          const action_type = select.value;
+          if (!action_type) return needsAction();
+          const button = ev.currentTarget;
+          button.disabled = true;
+          const shown = await request("/what-if", { rule_id: draft.rule_id, action_type })
+            .then(whatIfNodes, (err) => [el("p", { cls: "act-error", text: problemText(err.message) })]);
+          button.disabled = false;
+          // An answer for an action that is no longer chosen would mislead.
+          if (select.value === action_type) compared.replaceChildren(...shown);
+        };
+        select.addEventListener("change", () => compared.replaceChildren());
         const button = (cls, text, click) => el("button", { type: "button", cls: `cs-btn cs-btn-sm ${cls}`, "data-action-surface": "none", text, on: { click } });
         actions.append(el("div", { cls: "mm-row" },
           button("cs-btn-accent", tr("이 조치 사용", "Use this action"), decide("use", (name) => ({
@@ -363,6 +430,7 @@
             lines: [tr(`이 신호가 다시 나타나면 '${name}' 조치를 제안합니다. 실제로 바꿀지는 그 조치의 설정과 승인에 따릅니다.`, `When this signal appears again, FDAI proposes "${name}". Whether it changes anything depends on that action's setting and on approval.`)],
             done: tr("초안을 규칙으로 사용합니다.", "The draft is now used as a rule."),
           }))),
+          button("", tr("무엇이 달라지는지 보기", "See what would change"), compare),
           button("", tr("버리기", "Discard"), decide("discard", () => ({
             confirm: tr("초안 버리기", "Discard the draft"),
             lines: [tr("이 초안을 사용하지 않습니다. 지금 쓰는 규칙은 바뀌지 않습니다.", "This draft is not used. Rules in use do not change.")],
@@ -377,7 +445,26 @@
               el("span", { text: tr(`사례 ${num(draft.evidence)}건`, `Cases: ${num(draft.evidence)}`) }), " · ",
               el("span", { text: hTimestamp(draft.created_at) }))),
           el("div", { cls: "mm-stack act-pick" }, el("label", { for: select.id, text: tr("적용할 조치", "Action to apply") }), select),
-          actions);
+          compared, actions);
+      }
+      /** The latest judgments of the signal, counted as they are now and with the chosen action. */
+      function whatIfNodes({ now, then }) {
+        if (!now || !then) throw new Error("core_invalid_response");
+        if (!now.verdicts) return [para(tr("이 신호를 판단한 기록이 없어 비교할 내용이 없습니다.", "This signal has not been judged yet, so there is nothing to compare."))];
+        const row = (label, key) => el("tr", {}, el("th", { scope: "row", text: label }),
+          el("td", { text: num(now[key]) }), el("td", {}, now[key] === then[key] ? num(then[key]) : el("strong", { text: num(then[key]) })));
+        return [
+          el("table", { cls: "act-compare" },
+            el("caption", { text: tr(`이 신호의 최근 판단 ${num(now.verdicts)}건을 이 조치로 다시 계산했습니다. 계산만 하며 아무것도 바꾸지 않습니다.`, `The latest ${num(now.verdicts)} judgments of this signal, calculated again with this action. This only calculates and changes nothing.`) }),
+            el("thead", {}, el("tr", {}, el("td"), el("th", { scope: "col", text: tr("지금", "Now") }), el("th", { scope: "col", text: tr("이 조치를 쓰면", "With this action") }))),
+            el("tbody", {},
+              row(tr("제안하지 않음", "Nothing is proposed"), "not_proposed"),
+              row(tr("사람에게 승인을 요청함", "A person is asked to approve"), "with_a_person"),
+              row(tr("규칙상 승인이 필요 없음", "The rules need no approval"), "without_a_person"))),
+          ["not_proposed", "with_a_person", "without_a_person"].every((key) => now[key] === then[key])
+            ? para(tr("이 조치를 써도 지금까지의 판단은 달라지지 않습니다.", "With this action, the judgments so far stay the same.")) : null,
+          then.without_a_person ? para(tr("규칙상 승인이 필요 없어도, 실제 변경은 한 건마다 사람이 승인해야 실행됩니다.", "Even when the rules need no approval, a person must approve every real change."), true) : null,
+        ].filter(Boolean);
       }
       function renderDrafts() {
         const drafts = controls?.drafts || [];
@@ -537,7 +624,9 @@
         const entries = (gates?.audit_history || []).map((entry) => {
           const time = hTimestamp(entry.created_at) || entry.time;
           const what = nameOf(entry.action_kind);
-          const target = entry.target && entry.target !== entry.action_kind ? nameOf(entry.target) : "";
+          const python = entry.action_kind.startsWith("governance.python_");
+          const target = entry.target && entry.target !== entry.action_kind
+            ? (python ? pythonTaskName(entry.target) : nameOf(entry.target)) : "";
           return el("li", { cls: "gov-timeline-item" },
             el("strong", { text: `${time} · ${target || what}` }),
             el("span", { cls: "cell-muted", text: [target && what, who(entry.actor), entry.detail].filter(Boolean).join(" · ") }));
@@ -557,6 +646,7 @@
         renderRows();
         renderDetail();
         renderHistory();
+        parts.forEach((part) => part.render());
       }
       function clearMessages() {
         ["actStopMessage", "actFailedMessage", "actDraftsMessage", "promoModeMessage"].forEach((id) => { $(id).textContent = ""; });
@@ -566,7 +656,7 @@
         const changed = id !== selected;
         selected = id;
         if (changed) {
-          closeForm();
+          if (openForm?.host === $("promoModeActions")) closeForm();
           $("promoModeMessage").textContent = "";
         }
         renderRows();
@@ -610,7 +700,7 @@
       });
       // Someone else may have stopped or allowed changes while this page was in the background.
       document.addEventListener("visibilitychange", () => {
-        if (!document.hidden) load();
+        if (!document.hidden) loadAll();
       });
       window.addEventListener("fdai:locale-change", () => {
         closeForm();
@@ -620,7 +710,7 @@
 
       return {
         /** Reads the state from Core. Every refresh of the panel calls it, also when the stored list is unchanged. */
-        load: () => { load(); },
+        load: () => { loadAll(); },
         openLinked,
         render,
         /** The stored list: undefined while it loads, null when it could not be read. */
@@ -636,7 +726,14 @@
           gates = undefined;
           loading = null;
           problem = isGovernanceLiveMode() ? "" : "sample";
+          parts.forEach((part) => part.reset());
           render();
+        },
+        /** What the cards of other files share with this one. */
+        kit: {
+          parts, request, put, ask, para, who, num, heldText, problemText, pythonTaskName,
+          isShown: () => isGovernanceLiveMode() && activeGovernancePanelId() === PANEL,
+          state: () => ({ controls, problem }),
         },
       };
     })();

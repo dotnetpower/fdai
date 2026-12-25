@@ -4,7 +4,7 @@
 use axum::{
     body::Body,
     http::{header, Request, StatusCode},
-    routing::post,
+    routing::get,
     Json, Router,
 };
 use fdai_console_v1::{build_router, AppState};
@@ -32,9 +32,9 @@ fn signed_in_as(role: &str) -> String {
     STANDARD.encode(principal.to_string())
 }
 
-async fn send(app: &Router, control: &str, role: &str) -> (StatusCode, Value) {
+async fn send(app: &Router, method: &str, control: &str, role: &str) -> (StatusCode, Value) {
     let request = Request::builder()
-        .method("POST")
+        .method(method)
         .uri(format!("/api/v1/agents/controls/{control}"))
         .header(header::HOST, "127.0.0.1:5290")
         .header(header::CONTENT_TYPE, "application/json")
@@ -52,7 +52,8 @@ async fn only_an_owner_changes_a_control_and_core_learns_who_it_was() {
     // Core answers with what it received.
     let core = Router::new().route(
         "/internal/agents/{control}",
-        post(|Json(body): Json<Value>| async move { Json(json!({"received": body})) }),
+        get(|| async { Json(json!({"tasks": [], "schedules": []})) })
+            .post(|Json(body): Json<Value>| async move { Json(json!({"received": body})) }),
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let address = listener.local_addr().expect("address");
@@ -66,19 +67,27 @@ async fn only_an_owner_changes_a_control_and_core_learns_who_it_was() {
         .with_easy_auth_assertion_key(Some(String::from(KEY)));
     let app = build_router(state);
 
-    for control in ["kill-switch", "action-mode", "rule-draft"] {
+    for control in ["kill-switch", "action-mode", "rule-draft", "python-tasks", "python-schedule"] {
         for role in ["Reader", "Contributor", "Approver"] {
-            let (status, body) = send(&app, control, role).await;
+            let (status, body) = send(&app, "POST", control, role).await;
             assert_eq!(status, StatusCode::FORBIDDEN, "{role} {control}");
             assert_eq!(body, json!({"error": "owner_role_required"}));
         }
-        let (status, body) = send(&app, control, "Owner").await;
+        let (status, body) = send(&app, "POST", control, "Owner").await;
         assert_eq!(status, StatusCode::OK, "{control}: {body}");
         assert_eq!(body["received"], json!({"reason": "test", "actor": PERSON}));
     }
 
-    let (status, _) = send(&app, "redrive", "Reader").await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
-    let (status, body) = send(&app, "redrive", "Contributor").await;
-    assert_eq!((status, &body["received"]), (StatusCode::OK, &json!({})));
+    for (control, received) in [
+        ("redrive", json!({})),
+        ("what-if", json!({"reason": "test", "actor": PERSON})),
+    ] {
+        let (status, _) = send(&app, "POST", control, "Reader").await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{control}");
+        let (status, body) = send(&app, "POST", control, "Contributor").await;
+        assert_eq!((status, &body["received"]), (StatusCode::OK, &received));
+    }
+
+    let (status, body) = send(&app, "GET", "python-tasks", "Reader").await;
+    assert_eq!((status, body), (StatusCode::OK, json!({"tasks": [], "schedules": []})));
 }

@@ -345,3 +345,36 @@
         ? `리소스 ${count}개를 관측합니다. 승인을 받은 조치만 이 그룹을 바꿀 수 있습니다.`
         : `리소스 ${count}개를 관측만 합니다. 변경은 허용되지 않아 자동 조치가 실행되지 않습니다.`;
     }
+
+    // The limits that Core puts on a scheduled Python task (fdai-agents/src/python_task.rs), so a
+    // mistake is named next to its field instead of after a request.
+    function govIsPythonId(value) { return /^[a-z][a-z0-9_.-]{0,79}$/.test(value); }
+    function govIsPythonVersion(value) { return /^[A-Za-z0-9_.-]{1,64}$/.test(value); }
+    function govIsPythonFile(value) {
+      return value.length <= 200 && /^[A-Za-z0-9_./-]+\.py$/.test(value) && value.split("/").every((part) => /^[^.-]/.test(part));
+    }
+    function govIsScheduleName(value) { return /^[a-z0-9-]{3,80}$/.test(value); }
+    function govIsMachineId(value) { return /\/providers\/microsoft\.compute\/virtualmachines\/[^/]+$/i.test(value); }
+    /** Five fields of numbers, lists, ranges and steps. A step needs `*` or a range before it. */
+    function govIsCron(value) {
+      const limits = [[0, 59], [0, 23], [1, 31], [1, 12], [0, 7]];
+      const fields = value.trim().split(/\s+/);
+      return fields.length === limits.length && fields.every((field, i) => field.split(",").every((part) => {
+        const m = part.match(/^(?:\*|(\d{1,2})(?:-(\d{1,2}))?)(?:\/(\d{1,2}))?$/);
+        if (!m) return false;
+        const [, first, last, step] = m;
+        if (step !== undefined && (Number(step) < 1 || Number(step) > 59 || (first !== undefined && last === undefined))) return false;
+        const from = first === undefined ? limits[i][0] : Number(first);
+        const to = last === undefined ? from : Number(last);
+        return from >= limits[i][0] && to <= limits[i][1] && from <= to;
+      }));
+    }
+    /**
+     * When a schedule last asked for a run, as UTC text, or "". Core stores the due minute there, and
+     * the moment of saving while no run was asked for. Only a due minute has no seconds.
+     */
+    function govLastRequest(value) {
+      const time = new Date(value || NaN);
+      if (Number.isNaN(time.getTime()) || !/:00(?:\.0+)?(?:Z|[+-]\d\d(?::?\d\d)?)$/.test(value)) return "";
+      return `${time.toISOString().slice(0, 16).replace("T", " ")} UTC`;
+    }

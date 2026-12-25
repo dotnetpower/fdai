@@ -59,7 +59,7 @@ pub(super) fn invalid(message: &str) -> Refusal {
 pub(super) fn requester(body: &Value) -> Result<(String, String), Refusal> {
     let field = |name: &str| body[name].as_str().map(str::trim).unwrap_or("").to_string();
     let (actor, reason) = (field("actor"), field("reason"));
-    if actor.is_empty() || reason.is_empty() || actor.len() > 200 || reason.len() > 1000 {
+    if actor.is_empty() || reason.is_empty() || actor.len() > 200 || reason.chars().count() > 1000 {
         return Err(invalid("Send the actor and the reason."));
     }
     Ok((actor, reason))
