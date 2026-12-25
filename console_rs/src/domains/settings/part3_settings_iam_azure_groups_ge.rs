@@ -168,10 +168,38 @@ pub(super) async fn api_settings_iam_azure_groups_patch(
     )
 }
 
+/// Fields about other people that only an Owner reviews (see the RBAC doc, IAM projection).
+const OWNER_ONLY_IAM_FIELDS: [&str; 7] = [
+    "pending_requests",
+    "access_requests",
+    "recorded_decisions",
+    "managed_users",
+    "managed_users_count",
+    "revoked_users",
+    "revoked_assignments",
+];
+
+/// Removes [`OWNER_ONLY_IAM_FIELDS`] for a viewer who isn't an Owner and says so in the payload,
+/// so that the screen doesn't show the missing records as zero.
+pub(super) fn restrict_iam_data(data: &mut Value, is_owner: bool) {
+    if is_owner {
+        return;
+    }
+    if let Some(obj) = data.as_object_mut() {
+        for key in OWNER_ONLY_IAM_FIELDS {
+            obj.remove(key);
+        }
+        obj.insert("owner_only_hidden".to_string(), json!(true));
+    }
+}
+
 pub(super) async fn api_settings_iam(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Response {
+    let is_owner = crate::access_gate::private_data_viewer(&state, &headers)
+        .await
+        .is_owner_role();
     let auth = extract_auth(&headers);
     let (iam_up, self_up) = tokio::join!(
         state.upstream.get_json("/iam", auth),
@@ -202,8 +230,9 @@ pub(super) async fn api_settings_iam(
         });
         let mut db_connected = false;
         if db_configured {
-            if let Some(db_data) = repos::settings::fetch_settings_iam(&state.db).await {
+            if let Some(mut db_data) = repos::settings::fetch_settings_iam(&state.db).await {
                 db_connected = true;
+                restrict_iam_data(&mut db_data, is_owner);
                 let _ = enrich_json_value(&mut data, &db_data);
                 if let Some(obj) = data.as_object_mut() {
                     for key in [
@@ -213,6 +242,7 @@ pub(super) async fn api_settings_iam(
                         "managed_users",
                         "revoked_users",
                         "revoked_assignments",
+                        "owner_only_hidden",
                     ] {
                         if !obj.contains_key(key) {
                             if let Some(val) = db_data.get(key) {
@@ -263,6 +293,7 @@ pub(super) async fn api_settings_iam(
 
     if db_configured {
         if let Some(mut db_data) = repos::settings::fetch_settings_iam(&state.db).await {
+            restrict_iam_data(&mut db_data, is_owner);
             let local_az = resolve_cached_local_azure_principal().await;
             enrich_iam_self_and_session_principals(&mut db_data, local_az.as_ref());
             return settings_json_response(

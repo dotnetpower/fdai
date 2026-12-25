@@ -116,7 +116,8 @@ pub(super) fn sanitize_manifest_app_name(raw: Option<&str>) -> String {
         .filter(|c| !c.is_control() && !matches!(c, '"' | '\'' | '\\' | '\n' | '\r' | ':'))
         .take(35)
         .collect();
-    let trimmed = cleaned.trim();
+    // The Azure CLI reads a value that starts with `@` from a file and one with `-` as an option.
+    let trimmed = cleaned.trim_start_matches(['@', '-', ' ']).trim();
     if trimmed.is_empty() {
         "FDAI Alerts".to_string()
     } else {

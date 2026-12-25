@@ -494,6 +494,29 @@ pub(super) fn verify_external_mcp_tool(
     })
 }
 
+/// Who is calling the gateway. On a console with sign-in this is the verified person or service, so
+/// a request can't pick the name that the audit chain records or the allowlist checks. A local
+/// console has no sign-in, so there the caller names itself.
+pub(super) async fn verified_caller(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> (String, crate::access_gate::PrivateDataViewer) {
+    let viewer = crate::access_gate::private_data_viewer(state, headers).await;
+    let caller = match viewer.restriction() {
+        Some((id, _)) => id.to_string(),
+        None => sanitize_caller_id(headers, None),
+    };
+    (caller, viewer)
+}
+
+/// A task is open to the caller that sent it and to an Owner.
+pub(super) fn may_use_task(
+    viewer: &crate::access_gate::PrivateDataViewer,
+    task: &A2aTaskRecord,
+) -> bool {
+    viewer.is_owner_role() || viewer.may_access(&task.caller_id)
+}
+
 pub(super) fn sanitize_caller_id(headers: &HeaderMap, explicit: Option<&str>) -> String {
     let raw = explicit
         .or_else(|| {

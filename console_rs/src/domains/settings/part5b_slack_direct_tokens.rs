@@ -620,6 +620,22 @@ fn is_safe_env_secret_chars(s: &str) -> bool {
         .all(|b| (0x21..=0x7E).contains(&b) && !matches!(b, b'"' | b'\'' | b'$' | b'`' | b'\\'))
 }
 
+/// The file is also sourced by a shell. The identity map holds quotes, which leave its text unquoted
+/// there, so a value with quotes may contain only characters that no shell acts on.
+fn is_safe_env_file_value(value: &str) -> bool {
+    if value.contains('"') {
+        value
+            .bytes()
+            .all(|b| is_principal_id_byte(b) || matches!(b, b'"' | b'{' | b'}' | b','))
+    } else {
+        is_safe_env_secret_chars(value)
+    }
+}
+
+const fn is_principal_id_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'@' | b':' | b'+')
+}
+
 pub(super) fn normalize_and_validate_slack_app_token(raw: &str) -> Result<String, &'static str> {
     let cleaned = strip_env_assignment_prefix(raw, "FDAI_SLACK_APP_TOKEN");
     if cleaned.len() < 20 || cleaned.len() > 256 {
@@ -672,6 +688,9 @@ pub(super) fn upsert_local_channel_edge_env_vars(
 ) -> Result<Vec<String>, String> {
     if updates.is_empty() {
         return Ok(Vec::new());
+    }
+    if updates.iter().any(|(_, value)| !is_safe_env_file_value(value)) {
+        return Err(String::from("unsafe_env_value_chars"));
     }
     let fdai_dir = workspace_root.join(".fdai");
     fs::create_dir_all(&fdai_dir).map_err(|e| format!("create_fdai_dir_failed: {e}"))?;
@@ -1195,6 +1214,10 @@ pub(super) async fn api_settings_a1_slack_channel_select_post(
     headers: HeaderMap,
     Json(req): Json<SlackChannelSelectRequest>,
 ) -> Response {
+    if let Err((status, code)) = verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await
+    {
+        return settings_auth_error_response("settings-integrations", status, code);
+    }
     if !state.db.settings_mutations_allowed() {
         return settings_json_response(
             StatusCode::FORBIDDEN,
@@ -1327,6 +1350,10 @@ pub(super) async fn api_settings_a1_slack_auto_map_self_post(
     headers: HeaderMap,
     Json(req): Json<SlackAutoMapSelfRequest>,
 ) -> Response {
+    if let Err((status, code)) = verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await
+    {
+        return settings_auth_error_response("settings-integrations", status, code);
+    }
     if !state.db.settings_mutations_allowed() {
         return settings_json_response(
             StatusCode::FORBIDDEN,
@@ -1424,8 +1451,18 @@ pub(super) async fn api_settings_a1_slack_auto_map_self_post(
         .owner_id
         .as_deref()
         .map(str::trim)
-        .filter(|s| !s.is_empty() && s.len() <= 128 && !has_control_chars(s))
+        .filter(|s| !s.is_empty())
         .unwrap_or(valid_email);
+    if owner_principal.len() > 128 || !owner_principal.bytes().all(is_principal_id_byte) {
+        return settings_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "invalid_owner_id",
+                "message": "owner_id may contain only ASCII letters, digits, and . _ - @ : +",
+                "secrets_exposed": false
+            }),
+        );
+    }
 
     let edge_env = state.workspace_root.join(".fdai/local-channel-edge.env");
     let mut map_obj = parse_env_file_value(&edge_env, "FDAI_SLACK_PRINCIPAL_MAP_JSON")
@@ -1499,6 +1536,10 @@ pub(super) async fn api_settings_a1_slack_send_test_post(
     headers: HeaderMap,
     Json(req): Json<SlackSendTestRequest>,
 ) -> Response {
+    if let Err((status, code)) = verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await
+    {
+        return settings_auth_error_response("settings-integrations", status, code);
+    }
     let saved_kv = if state.db.is_configured() {
         repos::settings::fetch_kv_exact(&state.db, A1_BIDIRECTIONAL_KV_KEY)
             .await

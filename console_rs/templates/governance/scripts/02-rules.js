@@ -1203,7 +1203,7 @@
       const srcLink = document.getElementById("inspRuleSourceLink");
       const safeUrl = safeExternalHttpsUrl(ctrl.sourceUrl);
       const rawOps = cveDet && typeof cveDet.operations_link === "string" ? cveDet.operations_link : "";
-      const safeOpsLink = rawOps.length > 1 && rawOps.charAt(0) === "/" && rawOps.charAt(1) !== "/" ? rawOps : "";
+      const safeOpsLink = rawOps.length > 1 && rawOps.charAt(0) === "/" && !/^\/[\t\r\n]*[\\/]/.test(rawOps) ? rawOps : "";
       const targetHref = safeUrl || (cveDet?.runtime_detected ? safeOpsLink : "");
       if (srcRow && srcLink) {
         srcRow.hidden = !targetHref;

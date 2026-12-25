@@ -75,38 +75,7 @@ pub fn constant_time_eq_str(a: &str, b: &str) -> bool {
 }
 
 pub fn is_loopback_host_str(raw: &str) -> bool {
-    let trimmed = raw.trim();
-    if trimmed.is_empty()
-        || trimmed.contains('@')
-        || trimmed.chars().any(|c| c.is_whitespace() || c.is_control())
-    {
-        return false;
-    }
-    let host = if let Some(rest) = trimmed.strip_prefix('[') {
-        let Some((h, after)) = rest.split_once(']') else {
-            return false;
-        };
-        if !after.is_empty() {
-            let Some(port) = after.strip_prefix(':') else {
-                return false;
-            };
-            if port.is_empty() || !port.chars().all(|c| c.is_ascii_digit()) || port.parse::<u16>().is_err() {
-                return false;
-            }
-        }
-        h
-    } else if let Some((h, port)) = trimmed.split_once(':') {
-        if port.is_empty() || !port.chars().all(|c| c.is_ascii_digit()) || port.parse::<u16>().is_err() {
-            return false;
-        }
-        h
-    } else {
-        trimmed
-    };
-    matches!(
-        host.to_ascii_lowercase().as_str(),
-        "127.0.0.1" | "localhost" | "::1"
-    )
+    fdai_http_runtime::host_guard::is_loopback_host(raw)
 }
 
 pub fn is_loopback_origin_header(raw: &str) -> bool {

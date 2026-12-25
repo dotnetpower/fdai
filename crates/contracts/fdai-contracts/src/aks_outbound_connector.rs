@@ -521,6 +521,12 @@ pub fn validate_topology_input(input: &RuntimeClusterTopologyInput) -> Result<()
             return Err("observer_uami_client_id contains unsafe characters");
         }
     }
+    // The issuer is written into a Terraform string, so nothing in it may end that string.
+    if let Some(ref issuer) = input.oidc_issuer_url {
+        if !issuer.starts_with("https://") || !is_safe_hcl_identifier(issuer) {
+            return Err("oidc_issuer_url must be an https:// URL without query, quotes, or template characters");
+        }
+    }
     if !is_valid_observer_namespace(&input.observer_namespace) {
         return Err("observer_namespace must be a dedicated non-system namespace");
     }
@@ -1109,6 +1115,10 @@ impl ObserverInstallationSpec {
                 };
                 if k.trim().is_empty() || v.trim().is_empty() {
                     return Err("dedicated_pool_label key and value must be non-empty");
+                }
+                // Both are written into the manifest, so they may hold label characters only.
+                if !is_safe_hcl_identifier(k) || !is_safe_hcl_identifier(v) || v.contains(['/', ':']) || k.contains(':') {
+                    return Err("dedicated_pool_label must be a valid Kubernetes label");
                 }
             }
             PlacementProfile::ExplicitSystemFallback => {

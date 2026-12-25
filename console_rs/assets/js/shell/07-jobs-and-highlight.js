@@ -1173,7 +1173,7 @@
 
   function fdaiParseConsoleRoute(raw) {
     const clean = String(raw || "").trim();
-    if (!clean.startsWith("/") || clean.startsWith("//") || clean.includes("..")) return null;
+    if (!clean.startsWith("/") || /^\/[\t\r\n]*[\\/]/.test(clean) || clean.includes("..")) return null;
     const qIdx = clean.indexOf("?");
     const pathPart = qIdx >= 0 ? clean.slice(0, qIdx) : clean;
     const queryPart = qIdx >= 0 ? clean.slice(qIdx + 1) : "";

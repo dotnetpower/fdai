@@ -533,6 +533,20 @@ fn runtime_recommender_and_configurator_adapt_across_subscriptions_and_tenants(
         default_allowed_namespaces: vec![String::from("payments")],
     };
 
+    // The issuer goes into Terraform source, so text that could end the string is refused.
+    for issuer in [
+        "https://oidc.example/\"\n}\nprovisioner \"local-exec\" {",
+        "https://oidc.example/${file(\"/etc/passwd\")}",
+        "http://oidc.example/",
+        "",
+    ] {
+        let hostile = RuntimeClusterTopologyInput {
+            oidc_issuer_url: Some(String::from(issuer)),
+            ..cross_sub_topology.clone()
+        };
+        assert!(recommend_runtime_deployment_options(&hostile).is_err(), "{issuer}");
+    }
+
     let rec = recommend_runtime_deployment_options(&cross_sub_topology).map_err(String::from)?;
     assert_eq!(rec.detected_exposure, GatewayExposureKind::PrivateLinkService);
     assert_eq!(rec.exposure_reason, "address_overlap");
@@ -681,4 +695,20 @@ fn runtime_recommender_and_configurator_adapt_across_subscriptions_and_tenants(
     };
     assert!(configure_runtime_deployment(&cross_tenant, &empty_ns).is_err());
     Ok(())
+}
+
+#[test]
+fn a_pool_label_cannot_add_lines_to_the_manifest() {
+    let mut spec = base_spec();
+    spec.placement_profile = PlacementProfile::DedicatedOpsPool;
+    spec.dedicated_pool_label = Some((String::from("fdai.io/pool"), String::from("ops")));
+    assert_eq!(spec.validate(), Ok(()));
+    for (key, value) in [
+        ("fdai.io/pool", "ops\nhostNetwork: true"),
+        ("a: b\nhostPID", "true"),
+        ("fdai.io/pool", "ops: x"),
+    ] {
+        spec.dedicated_pool_label = Some((String::from(key), String::from(value)));
+        assert!(spec.validate().is_err(), "{key}={value}");
+    }
 }

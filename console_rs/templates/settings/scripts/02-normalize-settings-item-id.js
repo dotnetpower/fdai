@@ -288,7 +288,7 @@
         const parsed = new URL(trimmed, location.origin);
         if (parsed.origin !== location.origin) return "";
         const p = parsed.pathname || "/";
-        if (!p.startsWith("/") || p.startsWith("//")) return "";
+        if (!p.startsWith("/") || /^\/[\t\r\n]*[\\/]/.test(p)) return "";
         if (p === "/settings" || p.startsWith("/settings/")) return "";
         const safeHash = parsed.hash && !parsed.hash.startsWith("#tab=") ? parsed.hash : "";
         return `${p}${parsed.search}${safeHash}`;

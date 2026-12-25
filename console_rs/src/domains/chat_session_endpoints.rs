@@ -141,6 +141,7 @@ pub(super) async fn api_chat_sessions(
     Query(query): Query<SessionsQuery>,
 ) -> Response {
     let auth = extract_safe_auth_headers(&headers);
+    let viewer = private_data_viewer(&state, &headers).await;
     let filter_norm = normalize_session_filter(query.filter.as_deref());
     let q_norm = sanitize_short_label(query.q.as_deref(), "").to_ascii_lowercase();
 
@@ -151,7 +152,7 @@ pub(super) async fn api_chat_sessions(
     if up.reachable && up.status == 200 {
         if let Some(payload) = up.payload {
             let mut merged_sessions =
-                list_stored_session_values(&store, filter_norm, &q_norm).await;
+                list_stored_session_values(&store, filter_norm, &q_norm, &viewer).await;
             let mut seen_ids: std::collections::HashSet<String> = merged_sessions
                 .iter()
                 .filter_map(|s| s.get("id").and_then(Value::as_str).map(String::from))
@@ -211,13 +212,13 @@ pub(super) async fn api_chat_sessions(
     if state.db.is_configured() {
         let mut db_payload = fetch_chat_sessions_filtered(&state.db, filter_norm, &q_norm).await;
         if db_payload.get("measurement_status").and_then(Value::as_str) == Some("measured") {
-            let mut stored_vals = list_stored_session_values(&store, filter_norm, &q_norm).await;
+            let mut stored_vals = list_stored_session_values(&store, filter_norm, &q_norm, &viewer).await;
             if filter_norm != "incidents" && filter_norm != "unread" && filter_norm != "starred" {
                 let mut seen: std::collections::BTreeSet<String> = stored_vals
                     .iter()
                     .filter_map(|v| v.get("id").and_then(Value::as_str).map(String::from))
                     .collect();
-                for mut p in list_persisted_chat_sessions(&state.db).await {
+                for mut p in list_persisted_chat_sessions(&state.db, &viewer).await {
                     redact_session_summary_title(&mut p);
                     let pid = p
                         .get("id")
@@ -263,7 +264,7 @@ pub(super) async fn api_chat_sessions(
         }
     }
 
-    let stored_vals = list_stored_session_values(&store, filter_norm, &q_norm).await;
+    let stored_vals = list_stored_session_values(&store, filter_norm, &q_norm, &viewer).await;
     let mut envelope = state.upstream.not_measured_envelope(
         "chat",
         "/chat/sessions",
@@ -283,11 +284,20 @@ pub(super) async fn api_chat_sessions(
     secure_json_response(StatusCode::OK, envelope)
 }
 
+fn without_owner(mut session: Value) -> Value {
+    if let Some(obj) = session.as_object_mut() {
+        obj.remove("owner");
+    }
+    session
+}
+
 pub(super) async fn api_chat_session_turns(
     State(state): State<AppState>,
     Extension(store): Extension<SharedChatStore>,
+    headers: HeaderMap,
     Path(session_id): Path<String>,
 ) -> Response {
+    let viewer = private_data_viewer(&state, &headers).await;
     let clean_id = sanitize_session_id(Some(&session_id), "");
     if clean_id.is_empty() {
         return secure_json_response(
@@ -301,14 +311,22 @@ pub(super) async fn api_chat_session_turns(
     }
     {
         let guard = store.read().await;
-        if let Some(sess) = guard.sessions.iter().find(|s| s.id == clean_id) {
-            let mut session = serialize_stored_session(sess);
+        if let Some(sess) = guard
+            .sessions
+            .iter()
+            .find(|s| s.id == clean_id && viewer.may_access(&s.owner))
+        {
+            let mut session = without_owner(serialize_stored_session(sess));
             mark_turns_without_model_answer(&mut session);
             return secure_json_response(StatusCode::OK, session);
         }
     }
     if state.db.is_configured() {
-        if let Some(mut persisted) = load_persisted_chat_session(&state.db, &clean_id).await {
+        if let Some(mut persisted) = load_persisted_chat_session(&state.db, &clean_id)
+            .await
+            .filter(|v| viewer.may_access(persisted_session_owner(v)))
+            .map(without_owner)
+        {
             redact_db_session_turns(&mut persisted);
             mark_turns_without_model_answer(&mut persisted);
             return secure_json_response(StatusCode::OK, persisted);
@@ -357,15 +375,18 @@ pub(super) async fn api_chat_session_delete(
             }),
         );
     }
+    let viewer = private_data_viewer(&state, &headers).await;
     let mut guard = store.write().await;
     let before = guard.sessions.len();
-    guard.sessions.retain(|s| s.id != clean_id);
+    guard
+        .sessions
+        .retain(|s| s.id != clean_id || !viewer.may_access(&s.owner));
     let mut deleted = guard.sessions.len() < before;
     drop(guard);
     if state.db.is_configured() {
         if load_persisted_chat_session(&state.db, &clean_id)
             .await
-            .is_some()
+            .is_some_and(|v| viewer.may_access(persisted_session_owner(&v)))
         {
             delete_persisted_chat_session(&state.db, &clean_id).await;
             deleted = true;
@@ -459,9 +480,14 @@ pub(super) async fn api_chat_session_rename(
             }),
         );
     }
+    let viewer = private_data_viewer(&state, &headers).await;
     let mut guard = store.write().await;
     let mut renamed = false;
-    if let Some(sess) = guard.sessions.iter_mut().find(|s| s.id == clean_id) {
+    if let Some(sess) = guard
+        .sessions
+        .iter_mut()
+        .find(|s| s.id == clean_id && viewer.may_access(&s.owner))
+    {
         sess.title = next_title.clone();
         let now_iso = now_utc_iso();
         sess.updated_at_iso = now_iso.clone();
@@ -472,14 +498,16 @@ pub(super) async fn api_chat_session_rename(
         guard
             .sessions
             .iter()
-            .find(|s| s.id == clean_id)
+            .find(|s| s.id == clean_id && viewer.may_access(&s.owner))
             .map(serialize_stored_session)
     };
     drop(guard);
     if state.db.is_configured() {
         if let Some(snap) = persisted_snap {
             upsert_persisted_chat_session(&state.db, &clean_id, &snap).await;
-        } else if let Some(mut persisted) = load_persisted_chat_session(&state.db, &clean_id).await
+        } else if let Some(mut persisted) = load_persisted_chat_session(&state.db, &clean_id)
+            .await
+            .filter(|v| viewer.may_access(persisted_session_owner(v)))
         {
             if let Some(obj) = persisted.as_object_mut() {
                 let now_iso = now_utc_iso();

@@ -1900,11 +1900,13 @@ pub async fn fetch_governance_interview_queue(db: &DbHandle) -> Value {
             "execution_authority": false
         });
     }
+    // Each of these futures holds hundreds of KiB of state. Joined inline they overflow the 2 MiB
+    // tokio worker stack and abort the whole process, so each one lives on the heap.
     let (mcsb_val, caf_val, cve_val, unknown_val) = tokio::join!(
-        fetch_frameworks(db, Some("mcsb"), None, Some(60), Some(0)),
-        fetch_frameworks(db, Some("caf"), None, Some(60), Some(0)),
-        fetch_security_cves(db, None, Some("high"), None, None, false, Some(30), Some(0)),
-        fetch_security_unknown_vulns(db),
+        Box::pin(fetch_frameworks(db, Some("mcsb"), None, Some(60), Some(0))),
+        Box::pin(fetch_frameworks(db, Some("caf"), None, Some(60), Some(0))),
+        Box::pin(fetch_security_cves(db, None, Some("high"), None, None, false, Some(30), Some(0))),
+        Box::pin(fetch_security_unknown_vulns(db)),
     );
     let mut items: Vec<Value> = Vec::new();
     for fw_val in [&mcsb_val, &caf_val] {

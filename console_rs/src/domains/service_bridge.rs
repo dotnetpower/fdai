@@ -21,6 +21,7 @@ use serde_json::{json, Value};
 use std::sync::OnceLock;
 use std::time::Duration;
 
+use crate::mutation_auth::{verify_mutation_auth, MutationAuthPolicy};
 use crate::AppState;
 
 const BRIDGE_TIMEOUT: Duration = Duration::from_secs(6);
@@ -122,10 +123,29 @@ async fn get_alerts_inbox(
 }
 
 async fn post_alerts_inbox_approve(
-    State(_state): State<AppState>,
+    State(state): State<AppState>,
     headers: HeaderMap,
-    Json(body): Json<Value>,
+    Json(mut body): Json<Value>,
 ) -> (StatusCode, Json<Value>) {
+    // The bridge adds the service credential, so Core cannot tell who asked. The role check and
+    // the approver identity therefore have to be settled here, from the verified session.
+    let actor = match verify_mutation_auth(
+        &headers,
+        state.db.is_configured(),
+        MutationAuthPolicy::approver_write(),
+    )
+    .await
+    {
+        Ok(actor) => actor,
+        Err((status, code)) => return (status, Json(json!({"error": code}))),
+    };
+    let Some(fields) = body.as_object_mut() else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "invalid_approval_body"})),
+        );
+    };
+    fields.insert(String::from("approver_id"), Value::String(actor));
     let core = resolve_backend_service_url("FDAI_CORE_URL", "http://127.0.0.1:8014");
     forward_json(
         Method::POST,
@@ -137,10 +157,19 @@ async fn post_alerts_inbox_approve(
 }
 
 async fn post_knowledge_ingest(
-    State(_state): State<AppState>,
+    State(state): State<AppState>,
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> (StatusCode, Json<Value>) {
+    if let Err((status, code)) = verify_mutation_auth(
+        &headers,
+        state.db.is_configured(),
+        MutationAuthPolicy::operator_write(),
+    )
+    .await
+    {
+        return (status, Json(json!({"error": code})));
+    }
     let ingest = resolve_backend_service_url("FDAI_INGESTION_URL", "http://127.0.0.1:8011");
     forward_json(
         Method::POST,

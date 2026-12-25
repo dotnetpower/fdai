@@ -397,7 +397,7 @@
 
     const safeIconSrc = (raw) => {
       const s = String(raw || "").trim();
-      return (s.startsWith("/") && !s.startsWith("//") && !s.includes("\\")) ? s : "/azure-icons/monitor.svg";
+      return (s.startsWith("/") && !/^\/[\t\r\n]*[\\/]/.test(s) && !s.includes("\\")) ? s : "/azure-icons/monitor.svg";
     };
 
     function renderListbox(rawQ) {
@@ -643,7 +643,7 @@
           btn.setAttribute("data-arch-opt", String(i));
           const ico = document.createElement("img");
           const rawIco = String(it.icon || "");
-          ico.src = (rawIco.startsWith("/") && !rawIco.startsWith("//") && !rawIco.includes("\\")) ? rawIco : "/azure-icons/monitor.svg";
+          ico.src = (rawIco.startsWith("/") && !/^\/[\t\r\n]*[\\/]/.test(rawIco) && !rawIco.includes("\\")) ? rawIco : "/azure-icons/monitor.svg";
           ico.alt = "";
           ico.setAttribute("aria-hidden", "true");
           const wrapSpan = document.createElement("span");

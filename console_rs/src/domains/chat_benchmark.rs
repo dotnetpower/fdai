@@ -1607,6 +1607,15 @@ pub(super) async fn api_chat_benchmark(
     if let Err(code) = validate_same_origin_write_request(&headers) {
         return secure_json_response(StatusCode::FORBIDDEN, json!({ "error": code, "execution_authority": false }));
     }
+    if let Err((status, code)) = crate::mutation_auth::verify_mutation_auth(
+        &headers,
+        state.db.is_configured(),
+        crate::mutation_auth::MutationAuthPolicy::operator_write(),
+    )
+    .await
+    {
+        return secure_json_response(status, json!({ "error": code, "execution_authority": false }));
+    }
     let started = Instant::now();
     let benchmark_id = strip_control_chars(&req.benchmark_id, 64);
     let prompt_trimmed = req.prompt.trim();

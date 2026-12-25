@@ -48,6 +48,7 @@ pub use part1_cachedchatsnapshot::{
     ChatRuleSummaryRow, ChatSecurityPostureRow, ChatTransitionRow,
 };
 mod part2_format_iso_utc_to_kst;
+pub(crate) use part2_format_iso_utc_to_kst::list_persisted_chat_sessions;
 #[allow(unused_imports)]
 pub use part2_format_iso_utc_to_kst::{
     build_audit_event_sentence, check_azure_support_ticket_name_readonly,
@@ -55,7 +56,7 @@ pub use part2_format_iso_utc_to_kst::{
     fetch_azure_support_classifications_readonly, fetch_azure_support_preflight_readonly,
     fetch_azure_support_services_readonly, fetch_chat_sessions, fetch_chat_sessions_filtered,
     format_iso_utc_to_kst, format_iso_utc_to_kst_en, is_safe_chat_session_key,
-    list_persisted_chat_sessions, load_persisted_chat_session, load_safe_versioned_memory,
+    load_persisted_chat_session, load_safe_versioned_memory,
     query_azure_resource_graph_readonly, query_k8s_workloads_readonly, query_network_deep_posture,
     submit_azure_support_ticket_if_armed, upsert_persisted_chat_session,
 };

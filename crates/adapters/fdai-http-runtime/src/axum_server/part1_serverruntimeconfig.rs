@@ -357,7 +357,7 @@ fn verify_executor_dispatch_token(headers: &HeaderMap) -> bool {
 
 async fn enforce_service_route_auth(
     State(state): State<AppState>,
-    req: Request,
+    mut req: Request,
     next: axum::middleware::Next,
 ) -> Response {
     let method = req.method().clone();
@@ -391,7 +391,11 @@ async fn enforce_service_route_auth(
         APPROVAL_ROLES.as_slice()
     };
     match state.authenticator.require_any(auth_header, required_roles).await {
-        Ok(_) => next.run(req).await,
+        Ok(identity) => {
+            // Handlers that record who acted read the identity from here, never from the body.
+            req.extensions_mut().insert(identity);
+            next.run(req).await
+        }
         Err(err) => auth_error_response(&err),
     }
 }
@@ -628,13 +632,19 @@ pub(super) async fn serve_axum_http_inner(
         .await
         .map_err(|e| format!("axum bind {bind_target} failed: {e}"))?;
     let local_addr = listener.local_addr().map_err(|e| e.to_string())?;
+    if authenticator.mode_label() == "dev-mode" && !local_addr.ip().is_loopback() {
+        return Err(format!(
+            "refusing to listen on {local_addr}: FDAI_OPERATOR_API_DEV_MODE accepts requests without credentials and is allowed only on a loopback address"
+        ));
+    }
     let static_desc = cfg
         .static_dir
         .as_ref()
         .map_or_else(|| String::from("none"), |p| p.display().to_string());
     let store = RuntimeStateStore::open_from_env();
     let infra = crate::live_infra::LiveInfraHandle::from_env();
-    if !matches!(cfg.service_id.as_str(), "hub" | "release-hub") {
+    let own_host_guard = matches!(cfg.service_id.as_str(), "hub" | "release-hub");
+    if !own_host_guard {
         infra.spawn_kafka_sse_bridge(store.clone());
     }
     println!(
@@ -654,6 +664,13 @@ pub(super) async fn serve_axum_http_inner(
         service_routes,
         route_guard,
     );
+    // The hubs enforce their own trusted-host list; every other loopback-bound service must not
+    // answer a browser that reached it through a re-pointed (rebound) DNS name.
+    let app = if local_addr.ip().is_loopback() && !own_host_guard {
+        app.layer(axum::middleware::from_fn(crate::host_guard::enforce_loopback_host))
+    } else {
+        app
+    };
     axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),

@@ -431,6 +431,10 @@ pub(super) async fn api_settings_a1_teams_config_post(
     headers: HeaderMap,
     Json(req): Json<TeamsConfigRequest>,
 ) -> Response {
+    if let Err((status, code)) = verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await
+    {
+        return settings_auth_error_response("settings-integrations", status, code);
+    }
     if !state.db.settings_mutations_allowed() {
         return settings_json_response(
             StatusCode::FORBIDDEN,
@@ -628,6 +632,10 @@ pub(super) async fn api_settings_a1_teams_send_test_post(
     headers: HeaderMap,
     Json(req): Json<TeamsSendTestRequest>,
 ) -> Response {
+    if let Err((status, code)) = verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await
+    {
+        return settings_auth_error_response("settings-integrations", status, code);
+    }
     let Some(webhook_url) =
         lookup_teams_env_var(Some(state.workspace_root.as_path()), "FDAI_TEAMS_OPS_ENDPOINT")
             .filter(|u| is_safe_webhook_url(u))
@@ -944,6 +952,10 @@ pub(super) async fn api_settings_a1_teams_bot_provision_plan_post(
     headers: HeaderMap,
     Json(req): Json<TeamsBotProvisionPlanRequest>,
 ) -> Response {
+    if let Err((status, code)) = verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await
+    {
+        return settings_auth_error_response("settings-integrations", status, code);
+    }
     let display_name = sanitize_manifest_app_name(req.bot_display_name.as_deref());
     let bot_slug = sanitize_az_bot_name(&display_name.replace(' ', "-"));
     let requested_rg = req
@@ -1086,6 +1098,10 @@ pub(super) async fn api_settings_a1_teams_bot_provision_apply_post(
     headers: HeaderMap,
     Json(req): Json<TeamsBotProvisionApplyRequest>,
 ) -> Response {
+    if let Err((status, code)) = verify_settings_mutation_auth(&headers, state.db.is_configured(), true).await
+    {
+        return settings_auth_error_response("settings-integrations", status, code);
+    }
     if !state.db.settings_mutations_allowed() {
         return settings_json_response(
             StatusCode::FORBIDDEN,

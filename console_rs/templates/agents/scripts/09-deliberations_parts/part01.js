@@ -798,7 +798,7 @@
 
     function normalizeDelibTargetRoute(raw) {
       const s = String(raw || "").trim();
-      if (!s || !s.startsWith("/") || s.startsWith("//") || s.includes("#tab=")) return "";
+      if (!s || !s.startsWith("/") || /^\/[\t\r\n]*[\\/]/.test(s) || s.includes("#tab=")) return "";
       if (s === "/governance/approvals" || s.startsWith("/governance/approvals?")) {
         return s.replace("/governance/approvals", "/operations/hil-queue");
       }

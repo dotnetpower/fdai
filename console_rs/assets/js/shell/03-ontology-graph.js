@@ -1243,7 +1243,13 @@
 
     // Wire toolbar controls
     const dl = document.getElementById("fdaiOntologyKgDatalist");
-    if (dl) dl.innerHTML = nodes.map((n) => `<option value="${n.label}"></option>`).join("");
+    if (dl) {
+      dl.replaceChildren(...nodes.map((n) => {
+        const option = document.createElement("option");
+        option.value = n.label;
+        return option;
+      }));
+    }
     const searchInp = document.getElementById("fdaiOntologyKgSearch");
     const runFind = () => {
       const q = (searchInp?.value || "").trim().toLowerCase();

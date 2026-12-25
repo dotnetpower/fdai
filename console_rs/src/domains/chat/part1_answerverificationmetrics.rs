@@ -300,6 +300,8 @@ pub(super) struct StoredChatTurn {
 #[derive(Debug, Clone)]
 pub(super) struct StoredChatSession {
     pub(super) id: String,
+    /// Signed-in person who holds this conversation; empty on a local console.
+    pub(super) owner: String,
     pub(super) title: String,
     pub(super) context: String,
     pub(super) selected_node: String,
@@ -415,6 +417,7 @@ pub(super) fn serialize_stored_session(sess: &StoredChatSession) -> Value {
     json!({
         "found": true,
         "session_id": sess.id,
+        "owner": sess.owner,
         "title": sess.title,
         "context": sess.context,
         "selected_node": sess.selected_node,
@@ -428,6 +431,7 @@ pub(super) async fn load_session_history_context(
     store: &SharedChatStore,
     db: &crate::db::DbHandle,
     session_id: &str,
+    viewer: &PrivateDataViewer,
 ) -> SessionHistoryContext {
     let clean = session_id.trim();
     if clean.is_empty() {
@@ -443,12 +447,16 @@ pub(super) async fn load_session_history_context(
     let resolved_session_id: String = if clean == "active" {
         let mem_latest = {
             let guard = store.read().await;
-            guard.sessions.front().map(|s| s.id.clone())
+            guard
+                .sessions
+                .iter()
+                .find(|s| viewer.may_access(&s.owner))
+                .map(|s| s.id.clone())
         };
         if let Some(id) = mem_latest {
             id
         } else if db.is_configured() {
-            list_persisted_chat_sessions(db)
+            list_persisted_chat_sessions(db, viewer)
                 .await
                 .into_iter()
                 .next()
@@ -476,7 +484,7 @@ pub(super) async fn load_session_history_context(
         guard
             .sessions
             .iter()
-            .find(|s| s.id == resolved_session_id)
+            .find(|s| s.id == resolved_session_id && viewer.may_access(&s.owner))
             .map(|s| {
                 s.turns
                     .iter()
@@ -501,7 +509,10 @@ pub(super) async fn load_session_history_context(
 
     // 2. Fall back to PostgreSQL `state_kv` persisted session so refresh / restart keeps multi-turn context
     if triples.is_empty() && db.is_configured() {
-        if let Some(persisted) = load_persisted_chat_session(db, &resolved_session_id).await {
+        if let Some(persisted) = load_persisted_chat_session(db, &resolved_session_id)
+            .await
+            .filter(|v| viewer.may_access(persisted_session_owner(v)))
+        {
             if let Some(turns) = persisted.get("turns").and_then(Value::as_array) {
                 for t in turns {
                     let u = t
@@ -604,6 +615,34 @@ pub(super) async fn load_session_history_context(
     }
 }
 
+pub(super) fn persisted_session_owner(session: &Value) -> &str {
+    session.get("owner").and_then(Value::as_str).unwrap_or("")
+}
+
+async fn may_write_session(
+    store: &SharedChatStore,
+    db: Option<&crate::db::DbHandle>,
+    req: &ParsedStreamRequest,
+) -> bool {
+    let in_memory = {
+        let guard = store.read().await;
+        guard
+            .sessions
+            .iter()
+            .find(|s| s.id == req.session_id)
+            .map(|s| req.viewer.may_access(&s.owner))
+    };
+    if let Some(allowed) = in_memory {
+        return allowed;
+    }
+    let Some(dbh) = db.filter(|d| d.is_configured()) else {
+        return true;
+    };
+    load_persisted_chat_session(dbh, &req.session_id)
+        .await
+        .is_none_or(|v| req.viewer.may_access(persisted_session_owner(&v)))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn persist_chat_turn(
     store: &SharedChatStore,
@@ -623,7 +662,10 @@ pub(super) async fn persist_chat_turn(
     constitutional: Option<Value>,
     surfaces: Vec<Value>,
 ) -> (String, usize) {
-    let sid = if req.session_id.trim().is_empty() || req.session_id == "active" {
+    let names_no_session = req.session_id.trim().is_empty() || req.session_id == "active";
+    // Continuing a conversation that belongs to someone else starts a new one instead of adding to
+    // or overwriting theirs.
+    let sid = if names_no_session || !may_write_session(store, db, req).await {
         let seq = REQUEST_SEQ.fetch_add(1, Ordering::Relaxed);
         let ts_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -785,6 +827,7 @@ pub(super) async fn persist_chat_turn(
                     .unwrap_or_default();
                 StoredChatSession {
                     id: sid.clone(),
+                    owner: persisted_session_owner(&v).to_string(),
                     title,
                     context: ctx,
                     selected_node: node,
@@ -819,6 +862,7 @@ pub(super) async fn persist_chat_turn(
         let mut session = if let Some(idx) = pos {
             guard.sessions.remove(idx).unwrap_or(StoredChatSession {
                 id: sid.clone(),
+                owner: req.viewer.owner_id().to_string(),
                 title: make_session_title(&display_user_msg),
                 context: req.context.clone(),
                 selected_node: req.selected_node.clone(),
@@ -832,6 +876,7 @@ pub(super) async fn persist_chat_turn(
         } else {
             StoredChatSession {
                 id: sid.clone(),
+                owner: req.viewer.owner_id().to_string(),
                 title: make_session_title(&display_user_msg),
                 context: req.context.clone(),
                 selected_node: req.selected_node.clone(),
@@ -842,6 +887,9 @@ pub(super) async fn persist_chat_turn(
             }
         };
 
+        if session.owner.is_empty() {
+            session.owner = req.viewer.owner_id().to_string();
+        }
         let turn_index = session.turns.len();
         session.updated_at_iso = now_iso.clone();
         session.updated_at_kst = now_kst.clone();
@@ -921,6 +969,7 @@ pub(super) async fn list_stored_session_values(
     store: &SharedChatStore,
     filter_norm: &str,
     q_norm: &str,
+    viewer: &PrivateDataViewer,
 ) -> Vec<Value> {
     if filter_norm == "incidents" || filter_norm == "unread" || filter_norm == "starred" {
         return Vec::new();
@@ -929,6 +978,7 @@ pub(super) async fn list_stored_session_values(
     guard
         .sessions
         .iter()
+        .filter(|s| viewer.may_access(&s.owner))
         .filter(|s| {
             if !q_norm.is_empty() {
                 let hay = format!("{} {} {}", s.id, s.title, s.context).to_ascii_lowercase();
@@ -1009,6 +1059,7 @@ pub(super) struct ParsedStreamRequest {
     pub(super) include_visuals: bool,
     pub(super) focus_context: Option<fdai_domain_core::chat_focus_grounding::ChatFocusContext>,
     pub(super) prior_user_prompt: Option<String>,
+    pub(super) viewer: PrivateDataViewer,
 }
 
 #[derive(Debug)]
@@ -1136,6 +1187,24 @@ pub(super) fn validate_same_origin_write_request(headers: &HeaderMap) -> Result<
         }
     }
     Ok(())
+}
+
+/// Chat itself is open to every role. A chat action that changes what other people see, or that
+/// reaches Azure, also needs the role that the same change needs elsewhere.
+pub(super) async fn require_chat_action_role(
+    state: &AppState,
+    headers: &HeaderMap,
+    policy: crate::mutation_auth::MutationAuthPolicy,
+) -> Result<(), Box<Response>> {
+    crate::mutation_auth::verify_mutation_auth(headers, state.db.is_configured(), policy)
+        .await
+        .map(|_| ())
+        .map_err(|(status, code)| {
+            Box::new(secure_json_response(
+                status,
+                json!({ "ok": false, "error": code, "execution_authority": false }),
+            ))
+        })
 }
 
 pub(super) fn apply_security_headers(headers: &mut HeaderMap, request_id: Option<&str>) {
@@ -1419,6 +1488,15 @@ pub(super) async fn api_chat_memory_merge(
             json!({ "merged": false, "error": code }),
         );
     }
+    if let Err(refused) = require_chat_action_role(
+        &state,
+        &headers,
+        crate::mutation_auth::MutationAuthPolicy::operator_write(),
+    )
+    .await
+    {
+        return *refused;
+    }
     let Some(_write_lease) = try_acquire_chat_write_lease() else {
         return secure_json_response(
             StatusCode::TOO_MANY_REQUESTS,
@@ -1510,6 +1588,15 @@ pub(super) async fn api_chat_reports_save(
             StatusCode::FORBIDDEN,
             json!({ "saved": false, "error": code }),
         );
+    }
+    if let Err(refused) = require_chat_action_role(
+        &state,
+        &headers,
+        crate::mutation_auth::MutationAuthPolicy::operator_write(),
+    )
+    .await
+    {
+        return *refused;
     }
     let Some(_write_lease) = try_acquire_chat_write_lease() else {
         return secure_json_response(

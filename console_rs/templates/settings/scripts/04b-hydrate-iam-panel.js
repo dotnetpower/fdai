@@ -33,6 +33,9 @@
       const actors = Array.isArray(d.observed_actors) ? d.observed_actors : [];
       const pendingReqs = Array.isArray(d.pending_requests) ? d.pending_requests : [];
       const recDecisions = Array.isArray(d.recorded_decisions) ? d.recorded_decisions : [];
+      // The server leaves out records about other people unless the viewer is an Owner.
+      const ownerOnly = d.owner_only_hidden === true;
+      const ownerOnlyLabel = "소유자만 볼 수 있음";
       const pantheonStewards = Array.isArray(d.pantheon_stewards) ? d.pantheon_stewards : [];
       const availScopes = Array.isArray(d.available_scopes) ? d.available_scopes : [];
       if (availScopes.length > 0) {
@@ -114,13 +117,13 @@
         "slIamManagedCount",
         dbDegraded
           ? "미수집 (저장소 미연결)"
-          : (sessionPrincipals.length > 0
+          : ownerOnly ? ownerOnlyLabel : (sessionPrincipals.length > 0
             ? `접속 ${sessionPrincipals.length} · 등록 ${managedUsers.length} · 관측 ${actors.length}`
             : `등록 ${managedUsers.length} · 관측 ${actors.length}`)
       );
       setTxt(
         "slIamPendingSummary",
-        dbDegraded ? "미수집" : `대기 ${pendingReqs.length}건`
+        dbDegraded ? "미수집" : ownerOnly ? ownerOnlyLabel : `대기 ${pendingReqs.length}건`
       );
       setTxt(
         "slIamAuditTotal",
@@ -146,7 +149,9 @@
 
       const titleEl = document.getElementById("slIamUsersTitle");
       if (titleEl) {
-        titleEl.textContent = sessionPrincipals.length > 0
+        titleEl.textContent = ownerOnly
+          ? "사용자 · 관측 주체 디렉터리"
+          : sessionPrincipals.length > 0
           ? `사용자 · 관측 주체 디렉터리 (접속 ${sessionPrincipals.length}명 · 등록 ${managedUsers.length}명 · 관측 ${actors.length}개 · 담당자 접근 ${humanLabel})`
           : `사용자 · 관측 주체 디렉터리 (등록 ${managedUsers.length}명 · 관측 ${actors.length}개 · 담당자 접근 ${humanLabel})`;
       }
@@ -481,7 +486,7 @@
       setBadgeElement(
         document.getElementById("slIamPendingCount"),
         dbDegraded ? "sec" : (pendingReqs.length > 0 ? "human" : "neutral"),
-        dbDegraded ? "저장소 미연결 · 미수집" : `대기 ${pendingReqs.length}건`
+        dbDegraded ? "저장소 미연결 · 미수집" : ownerOnly ? ownerOnlyLabel : `대기 ${pendingReqs.length}건`
       );
       const inboxList = document.getElementById("slIamInboxList");
       if (inboxList) {
@@ -506,6 +511,13 @@
           wBody.textContent = "권한 요청과 승인 이력을 보관하는 PostgreSQL 응답이 실패하여 대기 요청을 불러오지 못했습니다. 실제 요청이 0건인 것이 아니므로 시스템 상태 진단에서 DB 연결 상태를 확인한 뒤 다시 조회하세요.";
           warn.append(wHead, wBody);
           frag.appendChild(warn);
+        } else if (ownerOnly) {
+          frag.appendChild(
+            createEmptyNoticeBox(
+              "권한 요청은 소유자만 볼 수 있습니다",
+              "요청자와 요청 사유는 소유자(Owner) 역할에만 표시됩니다."
+            )
+          );
         } else if (pendingReqs.length === 0) {
           frag.appendChild(
             createEmptyNoticeBox(
@@ -791,7 +803,7 @@
       setBadgeElement(
         document.getElementById("slIamHistoryCount"),
         dbDegraded ? "sec" : (recDecisions.length > 0 ? "live" : "neutral"),
-        dbDegraded ? "저장소 미연결 · 미수집" : `기록 ${recDecisions.length}건`
+        dbDegraded ? "저장소 미연결 · 미수집" : ownerOnly ? ownerOnlyLabel : `기록 ${recDecisions.length}건`
       );
       const histList = document.getElementById("slIamHistoryList");
       if (histList) {
@@ -804,7 +816,9 @@
         } else if (recDecisions.length === 0) {
           const emptyP = document.createElement("div");
           emptyP.className = "wb-item-sub";
-          emptyP.textContent = "아직 처리된 권한 요청 이력이 없습니다.";
+          emptyP.textContent = ownerOnly
+            ? "처리 이력은 소유자만 볼 수 있습니다."
+            : "아직 처리된 권한 요청 이력이 없습니다.";
           hFrag.appendChild(emptyP);
         } else {
           recDecisions.forEach((rec) => {

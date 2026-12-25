@@ -54,7 +54,11 @@ use super::{enforce_chat_principal_quota, sanitize_attachment_name, secure_json_
 pub(super) const MAX_CHAT_ATTACHMENT_BYTES: usize = 160 * 1024 * 1024;
 const MAX_XLSX_ZIP_ENTRIES: usize = 256;
 const MAX_XLSX_ENTRY_UNCOMPRESSED_BYTES: usize = 64 * 1024 * 1024;
+const MAX_XLSX_TOTAL_UNCOMPRESSED_BYTES: usize = 256 * 1024 * 1024;
+const MAX_XLSX_CELL_BYTES: usize = 256 * 1024 * 1024;
 const MAX_XLSX_COLS: usize = 256;
+const MAX_XML_ENTITY_BYTES: usize = 16;
+const XLSX_FIRST_SHEET: &str = "xl/worksheets/sheet1.xml";
 const MAX_GENERAL_TABLE_ROWS: usize = 250_000;
 const EPHEMERAL_CACHE_MAX_ENTRIES: usize = 16;
 const EPHEMERAL_CACHE_TTL_SECS: u64 = 120;
@@ -337,6 +341,8 @@ fn extract_zip_entries_bounded(
 
     let mut cursor = cd_offset;
     let mut out: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    let mut held_sheet: Option<String> = None;
+    let mut decoded_total = 0_usize;
     let mut seen = 0_usize;
 
     while cursor < cd_end && seen < MAX_XLSX_ZIP_ENTRIES {
@@ -380,9 +386,14 @@ fn extract_zip_entries_bounded(
             .ok_or_else(|| String::from("CD cursor overflow"))?;
 
         let lower = entry_name.to_ascii_lowercase();
-        let is_wanted = wanted.iter().any(|w| lower == *w)
-            || (lower.starts_with("xl/worksheets/sheet") && lower.ends_with(".xml"));
-        if !is_wanted {
+        let is_sheet = lower.starts_with("xl/worksheets/sheet") && lower.ends_with(".xml");
+        // Only one sheet is read, so holding every sheet would multiply the per-entry ceiling.
+        let is_better_sheet = is_sheet
+            && held_sheet.as_deref().is_none_or(|held| {
+                held != XLSX_FIRST_SHEET
+                    && (lower == XLSX_FIRST_SHEET || lower.as_str() < held)
+            });
+        if !is_better_sheet && !wanted.iter().any(|w| lower == *w) {
             continue;
         }
         if uncomp_size > MAX_XLSX_ENTRY_UNCOMPRESSED_BYTES {
@@ -435,6 +446,17 @@ fn extract_zip_entries_bounded(
                 ));
             }
         };
+        decoded_total = decoded_total.saturating_add(decoded.len());
+        if decoded_total > MAX_XLSX_TOTAL_UNCOMPRESSED_BYTES {
+            return Err(format!(
+                "XLSX archive exceeds total uncompressed ceiling ({MAX_XLSX_TOTAL_UNCOMPRESSED_BYTES} bytes)"
+            ));
+        }
+        if is_better_sheet {
+            if let Some(previous) = held_sheet.replace(lower.clone()) {
+                out.remove(&previous);
+            }
+        }
         out.insert(lower, decoded);
     }
 
@@ -450,7 +472,9 @@ fn decode_xml_entities(raw: &str) -> String {
     let bytes = raw.as_bytes();
     while i < bytes.len() {
         if bytes[i] == b'&' {
-            if let Some(rel_end) = raw[i..].find(';') {
+            // The longest accepted entity is short. An unbounded search is quadratic on `&&&&...`.
+            let window = &bytes[i..bytes.len().min(i + MAX_XML_ENTITY_BYTES)];
+            if let Some(rel_end) = window.iter().position(|b| *b == b';') {
                 let entity = &raw[i + 1..i + rel_end];
                 let decoded = match entity {
                     "amp" => Some('&'),
@@ -601,7 +625,14 @@ pub(super) fn excel_serial_to_iso8601_utc(serial: f64) -> Option<String> {
     ))
 }
 
-fn parse_worksheet_xml(sheet_xml: &str, shared_strings: &[String]) -> Vec<Vec<String>> {
+/// One shared string can be referenced by millions of cells, so the parsed size is bounded separately
+/// from the size of the archive.
+fn parse_worksheet_xml(
+    sheet_xml: &str,
+    shared_strings: &[String],
+    max_cell_bytes: usize,
+) -> Result<Vec<Vec<String>>, String> {
+    let mut cell_bytes = 0_usize;
     let mut rows: Vec<Vec<String>> = Vec::new();
     let mut cursor = 0_usize;
     while let Some(row_rel) = sheet_xml[cursor..].find("<row") {
@@ -690,6 +721,15 @@ fn parse_worksheet_xml(sheet_xml: &str, shared_strings: &[String]) -> Vec<Vec<St
             };
 
             if col_idx < MAX_XLSX_COLS {
+                let new_slots = (col_idx + 1).saturating_sub(cells.len());
+                cell_bytes = cell_bytes
+                    .saturating_add(value.len())
+                    .saturating_add(new_slots * std::mem::size_of::<String>());
+                if cell_bytes > max_cell_bytes {
+                    return Err(format!(
+                        "XLSX worksheet exceeds expanded cell ceiling ({max_cell_bytes} bytes)"
+                    ));
+                }
                 if cells.len() <= col_idx {
                     cells.resize(col_idx + 1, String::new());
                 }
@@ -702,7 +742,7 @@ fn parse_worksheet_xml(sheet_xml: &str, shared_strings: &[String]) -> Vec<Vec<St
         }
         cursor = body_start + row_close_rel + 6;
     }
-    rows
+    Ok(rows)
 }
 
 pub(super) fn extract_xlsx_first_sheet_rows(bytes: &[u8]) -> Result<Vec<Vec<String>>, String> {
@@ -712,7 +752,7 @@ pub(super) fn extract_xlsx_first_sheet_rows(bytes: &[u8]) -> Result<Vec<Vec<Stri
         .map(|b| parse_shared_strings_xml(&String::from_utf8_lossy(b)))
         .unwrap_or_default();
     let sheet_bytes = entries
-        .get("xl/worksheets/sheet1.xml")
+        .get(XLSX_FIRST_SHEET)
         .or_else(|| {
             entries
                 .iter()
@@ -723,7 +763,7 @@ pub(super) fn extract_xlsx_first_sheet_rows(bytes: &[u8]) -> Result<Vec<Vec<Stri
             String::from("XLSX workbook contains no worksheet XML (`xl/worksheets/sheet*.xml`)")
         })?;
     let sheet_xml = String::from_utf8_lossy(sheet_bytes);
-    Ok(parse_worksheet_xml(&sheet_xml, &shared_strings))
+    parse_worksheet_xml(&sheet_xml, &shared_strings, MAX_XLSX_CELL_BYTES)
 }
 
 fn is_entra_signin_headers(headers: &[String]) -> bool {

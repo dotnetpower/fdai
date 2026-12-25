@@ -790,7 +790,7 @@
       ];
       const safeCmdIconSrc = (raw) => {
         const s = String(raw || "").trim();
-        return (s.startsWith("/") && !s.startsWith("//") && !s.includes("\\")) ? s : "";
+        return (s.startsWith("/") && !/^\/[\t\r\n]*[\\/]/.test(s) && !s.includes("\\")) ? s : "";
       };
       const appendCmdHighlighted = (parent, text, query) => {
         const s = String(text || "");

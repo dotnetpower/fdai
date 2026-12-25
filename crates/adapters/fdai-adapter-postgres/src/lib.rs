@@ -190,7 +190,9 @@ impl PgConnectionConfig {
                     "require" => PgSslMode::Require,
                     "verify-ca" => PgSslMode::VerifyCa,
                     "verify-full" => PgSslMode::VerifyFull,
-                    _ => PgSslMode::Prefer,
+                    "" | "allow" | "prefer" => PgSslMode::Prefer,
+                    // A misspelled mode must not quietly drop to an unverified connection.
+                    other => return Err(format!("unsupported postgres sslmode '{other}'")),
                 };
             } else if let Some(v) = kv.strip_prefix("sslrootcert=") {
                 let decoded = decode_percent_component(v).trim().to_string();
@@ -1129,6 +1131,16 @@ mod startup_timeout_tests {
         )?;
         assert_eq!(cfg_ca.ssl_mode, PgSslMode::VerifyCa);
         assert!(cfg_ca.ssl_mode.requires_tls());
+
+        // A misspelled mode is an error, not a silent downgrade.
+        for dsn in ["verify_full", "required"] {
+            assert!(PgConnectionConfig::from_dsn(&format!(
+                "postgres://u:p@10.0.1.5:5432/fdai?sslmode={dsn}"
+            ))
+            .is_err());
+        }
+        let prefer = PgConnectionConfig::from_dsn("postgres://u:p@h:5432/fdai?sslmode=prefer")?;
+        assert_eq!(prefer.ssl_mode, PgSslMode::Prefer);
         Ok(())
     }
 

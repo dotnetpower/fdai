@@ -248,6 +248,73 @@ async fn resolve_console_identity(
         .map_err(|_| StatusCode::UNAUTHORIZED)
 }
 
+/// Whose private data (such as chat history) a request may read or change.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct PrivateDataViewer {
+    /// `None` on a local console without a sign-in check, where one person owns everything.
+    owner: Option<String>,
+    /// Records written before ownership existed name nobody. Only an Owner may still open them.
+    sees_unowned: bool,
+}
+
+impl PrivateDataViewer {
+    #[cfg(test)]
+    pub(crate) fn signed_in(owner: &str, sees_unowned: bool) -> Self {
+        Self {
+            owner: Some(owner.to_string()),
+            sees_unowned,
+        }
+    }
+
+    /// The owner to store on a new record. Empty on a local console.
+    pub(crate) fn owner_id(&self) -> &str {
+        self.owner.as_deref().unwrap_or("")
+    }
+
+    /// `None` means that no restriction applies.
+    pub(crate) fn restriction(&self) -> Option<(&str, bool)> {
+        self.owner.as_deref().map(|id| (id, self.sees_unowned))
+    }
+
+    /// Whether the viewer may see records about other people that only an Owner reviews.
+    pub(crate) fn is_owner_role(&self) -> bool {
+        self.restriction().is_none_or(|(_, owner_role)| owner_role)
+    }
+
+    pub(crate) fn may_access(&self, record_owner: &str) -> bool {
+        match self.restriction() {
+            None => true,
+            Some((_, sees_unowned)) if record_owner.is_empty() => sees_unowned,
+            Some((viewer, _)) => viewer == record_owner,
+        }
+    }
+}
+
+pub(crate) async fn private_data_viewer(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> PrivateDataViewer {
+    if !is_console_access_gate_enforced(state) {
+        return PrivateDataViewer::default();
+    }
+    if let Ok(identity) = resolve_console_identity(state, headers).await {
+        return PrivateDataViewer {
+            owner: Some(identity.principal.subject_id.clone()),
+            sees_unowned: identity.principal.roles.contains(&OperatorRole::Owner),
+        };
+    }
+    // The gate lets a service through on the control token; it acts for the person it names.
+    let service = if has_valid_operator_control_token(headers) {
+        crate::mutation_auth::sanitized_actor_header(headers, "control-token")
+    } else {
+        String::from("unverified")
+    };
+    PrivateDataViewer {
+        owner: Some(format!("service:{service}")),
+        sees_unowned: false,
+    }
+}
+
 fn no_store_json(status: StatusCode, payload: Value) -> Response {
     let mut resp = (status, Json(payload)).into_response();
     resp.headers_mut()
@@ -871,6 +938,51 @@ mod tests {
         assert_eq!(v["can_access_console"], false);
         assert_eq!(v["principal"]["subject_id"], "oid-guest-2");
         assert_eq!(v["principal"]["username"], "moonchoi@contoso.com");
+    }
+
+    /// Every route here once accepted a write from any signed-in reader. A wrong control token is
+    /// refused by the shared verifier and by nothing else, so 403 shows that the route asks it.
+    #[tokio::test]
+    async fn routes_that_change_something_ask_the_shared_role_check() {
+        let app = test_app(false);
+        for (method, path, body) in [
+            ("POST", "/api/v1/agents/handover/stewards", "{}"),
+            ("POST", "/api/v1/alerts/inbox/approve", "{}"),
+            ("POST", "/api/v1/knowledge/ingest", "{}"),
+            ("POST", "/api/v1/chat/benchmark", r#"{"benchmark_id":"b","prompt":"p"}"#),
+            ("POST", "/api/v1/chat/benchmark/v1/chat/completions", "{}"),
+            ("POST", "/api/v1/chat/benchmark/judge/v1/chat/completions", "{}"),
+            ("POST", "/api/v1/chat/memory", "{}"),
+            ("POST", "/api/v1/chat/reports", "{}"),
+            ("POST", "/api/v1/chat/distill-rule", "{}"),
+            ("POST", "/api/v1/chat/support-tickets/submit", "{}"),
+            ("POST", "/api/v1/evidence/site-login-captures/scan", "{}"),
+            ("POST", "/api/v1/evidence/reports/schedules/s1/run-now", "{}"),
+            ("DELETE", "/api/v1/evidence/reports/schedules/s1", ""),
+            ("POST", "/api/v1/evidence/reports/schedules/acs-activate", "{}"),
+            ("POST", "/api/v1/settings/integrations/ocr-benchmark", "{}"),
+        ] {
+            let resp = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method(method)
+                        .uri(path)
+                        .header(header::HOST, "127.0.0.1:5290")
+                        .header(header::CONTENT_TYPE, "application/json")
+                        .header(HEADER_OPERATOR_TOKEN, "not-the-control-token")
+                        .body(Body::from(body))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::FORBIDDEN, "{method} {path}");
+            let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+            assert!(
+                String::from_utf8_lossy(&bytes).contains("invalid_operator_control_token"),
+                "{method} {path}"
+            );
+        }
     }
 
     async fn auth_self(app: &Router, principal: Option<String>) -> Value {

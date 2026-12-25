@@ -34,7 +34,7 @@
   function safeInternalHref(raw, fallback) {
     const fb = fallback || "/overview/dashboard";
     const s = String(raw || "").trim();
-    if (!s || !s.startsWith("/") || s.startsWith("//") || /[\u0000-\u001f\u007f]/.test(s)) {
+    if (!s || !s.startsWith("/") || /^\/[\t\r\n]*[\\/]/.test(s) || /[\u0000-\u001f\u007f]/.test(s)) {
       return fb;
     }
     return s;
@@ -677,7 +677,7 @@
 
   function parseConsoleInternalRoute(raw) {
     const clean = String(raw || "").trim();
-    if (!clean.startsWith("/") || clean.startsWith("//") || clean.includes("..")) {
+    if (!clean.startsWith("/") || /^\/[\t\r\n]*[\\/]/.test(clean) || clean.includes("..")) {
       return null;
     }
     const qIdx = clean.indexOf("?");

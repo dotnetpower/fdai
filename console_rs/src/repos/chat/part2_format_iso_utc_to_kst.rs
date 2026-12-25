@@ -479,13 +479,28 @@ pub async fn load_persisted_chat_session(db: &DbHandle, session_id: &str) -> Opt
     Some(parsed)
 }
 
-/// List persisted user chat sessions stored in PostgreSQL `state_kv` (newest first, up to 200 active).
-pub async fn list_persisted_chat_sessions(db: &DbHandle) -> Vec<Value> {
+/// List the chat sessions in PostgreSQL `state_kv` that `viewer` may open (newest first, up to 200
+/// active). The filter runs in SQL so that other people's sessions cannot use up the limit.
+pub(crate) async fn list_persisted_chat_sessions(
+    db: &DbHandle,
+    viewer: &crate::access_gate::PrivateDataViewer,
+) -> Vec<Value> {
     if !db.is_configured() {
         return Vec::new();
     }
-    let sql = "SELECT value::text FROM state_kv WHERE key LIKE 'chat:session:%' AND COALESCE((value->>'deleted')::boolean, false) = false ORDER BY updated_at DESC LIMIT 200";
-    let Ok(tbl) = db.query_single_readonly(sql).await else {
+    let owner_clause = match viewer.restriction() {
+        None => String::new(),
+        Some((owner, sees_unowned)) => {
+            let owned = format!("COALESCE(value->>'owner', '') = {}", pg_quote_literal(owner));
+            if sees_unowned {
+                format!(" AND ({owned} OR COALESCE(value->>'owner', '') = '')")
+            } else {
+                format!(" AND {owned}")
+            }
+        }
+    };
+    let sql = format!("SELECT value::text FROM state_kv WHERE key LIKE 'chat:session:%' AND COALESCE((value->>'deleted')::boolean, false) = false{owner_clause} ORDER BY updated_at DESC LIMIT 200");
+    let Ok(tbl) = db.query_single_readonly(&sql).await else {
         return Vec::new();
     };
     tbl.rows

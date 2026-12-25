@@ -113,6 +113,38 @@ fn analyzes_xlsx_entra_signin_with_shared_strings_sparse_cells_and_excel_date_se
 }
 
 #[test]
+fn xlsx_expansion_is_bounded_and_only_the_first_sheet_is_kept() {
+    // A 1 KiB shared string referenced by 1,000 cells expands to about 1 MiB.
+    let shared = vec!["x".repeat(1024)];
+    let cell = r#"<c t="s"><v>0</v></c>"#;
+    let sheet = format!("<row>{}</row>", cell.repeat(200)).repeat(5);
+    let err = parse_worksheet_xml(&sheet, &shared, 512 * 1024).expect_err("over the ceiling");
+    assert!(err.contains("expanded cell ceiling"), "{err}");
+    assert_eq!(
+        parse_worksheet_xml(&sheet, &shared, 4 * 1024 * 1024).map(|rows| rows.len()),
+        Ok(5)
+    );
+    // Empty padding cells cost memory too.
+    let sparse = r#"<row><c r="IV1"><v>1</v></c></row>"#.repeat(100);
+    assert!(parse_worksheet_xml(&sparse, &[], 64 * 1024).is_err());
+
+    let zip = build_test_zip(&[
+        ("xl/worksheets/sheet3.xml", b"three"),
+        ("xl/worksheets/sheet2.xml", b"two"),
+        ("xl/worksheets/sheet1.xml", b"one"),
+        ("xl/worksheets/sheet4.xml", b"four"),
+    ]);
+    let entries = extract_zip_entries_bounded(&zip, &[]).expect("zip entries");
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries.get(XLSX_FIRST_SHEET).map(Vec::as_slice), Some(&b"one"[..]));
+
+    // This took minutes when every `&` searched the rest of the text.
+    let ampersands = "&".repeat(2_000_000);
+    assert_eq!(decode_xml_entities(&ampersands).len(), ampersands.len());
+    assert_eq!(decode_xml_entities("a&amp;b&#x1F600;"), "a&b\u{1F600}");
+}
+
+#[test]
 fn analyzes_csv_entra_and_general_table_and_enforces_one_time_ephemeral_token() {
     let csv = concat!(
         "\u{feff}createdDateTime,userPrincipalName,ipAddress,status.errorCode\n",
