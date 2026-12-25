@@ -680,7 +680,7 @@ pub(super) async fn discover_enabled_subscriptions(
 }
 
 pub(super) fn resolve_arg_max_pages() -> usize {
-    std::env::var("FDAI_ARG_MAX_PAGES")
+    fdai_contracts::runtime_settings::var("FDAI_ARG_MAX_PAGES")
         .ok()
         .and_then(|v| v.trim().parse::<usize>().ok())
         .map_or(128, |n| n.clamp(ARG_MAX_PAGES, 1_000))

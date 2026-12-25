@@ -109,21 +109,6 @@
       if (typeof api.enhanceAll === "function") {
         api.enhanceAll(scope);
       }
-      const json = document.getElementById("slRuntimeJson");
-      const preview = document.getElementById("slRuntimeJsonPreview");
-      if (json && preview && (scope === document || scope.contains(preview))) {
-        const previewTitle = window.fdaiV1I18n?.t
-          ? window.fdaiV1I18n.t("읽기 전용 정책 미리보기")
-          : "읽기 전용 정책 미리보기";
-        if (typeof api.highlightElement === "function") {
-          api.highlightElement(preview, "json", { text: json.value, title: previewTitle, copyable: true });
-        } else {
-          const rBlock = api.createBlock(json.value, "json", { title: previewTitle, copyable: true });
-          const rPre = rBlock.querySelector("pre");
-          if (rPre) rPre.dataset.hlDone = "1";
-          preview.replaceChildren(rBlock);
-        }
-      }
     }
 
     const SETTINGS_ACTION_HELP = [
@@ -142,7 +127,6 @@
       ["#slMemoryResetBtn, #slCollectorResetBtn, #slIamUserResetBtn, [data-sl-memory-reset]", "화면 필터 초기화", "검색어와 범위 필터만 초기화합니다. 저장된 데이터는 삭제하거나 변경하지 않습니다."],
       ["[data-sl-webhook-test], #slWebhookProbeBtn, #slA1TestBtn", "연결 안전 경계 검사", "입력한 연결의 안전 경계를 검사합니다. 원격 전송 미측정과 경계 검증 결과를 구분하며 연결 성공을 추정하지 않습니다."],
       ["#slA1PlanBtn", "승인 연결 계획 질문", "채팅에 보호 계획 작성 요청을 넣습니다. 승인 채널을 활성화하거나 서버에 계획을 저장하지 않습니다."],
-      ["#slFormatJsonBtn", "정책 JSON 입력 정렬", "입력한 JSON의 형식을 정렬합니다. 정책 리비전은 저장하지 않습니다."],
       ["[data-sl-switch]", "저장 전 설정 입력", "현재 패널의 입력값만 바꿉니다. 별도의 저장 요청과 서버 검증 전에는 계정 또는 운영 정책에 반영하지 않습니다."],
       ["#slEnvRefreshBtn, #slDiagRefreshBtn, #slBoundaryRetryBtn", "현재 패널 다시 조회", "현재 패널의 측정 기록을 다시 불러옵니다. 운영 리소스나 설정은 변경하지 않습니다."],
       ["[data-sl-mask-toggle]", "마스킹된 연동 주소 표시", "서버가 제공한 표시용 주소를 잠시 보여 주거나 숨깁니다. 시크릿을 조회하거나 연결 설정을 저장하지 않습니다."],
@@ -495,6 +479,9 @@
         const resp = await fetch(path, opts);
         let data = null;
         try { data = await resp.json(); } catch (_e) { window.__fdaiReportDiag?.("settings", _e); }
+        if (data?.message_ko && !data.message) {
+          data.message = document.documentElement.lang === "en" ? data.message_en : data.message_ko;
+        }
         return { ok: resp.ok, status: resp.status, data };
       } catch (err) {
         if (err && err.name === "AbortError") {
@@ -987,7 +974,7 @@
     function humanizeAutonomyProfile(code) {
       const map = {
         "multi-operator-shadow": "다중 운영자 · 시범 관찰 기본",
-        "single-operator-prod": "단일 운영자 운영 모드 (비승인 차단 유지)",
+        "single-operator-prod": "단일 운영자 (승인 절차는 다중 운영자와 같음)",
         "strict-readonly": "엄격 조회 전용 (모든 변경 차단)"
       };
       return map[String(code || "").trim()] || String(code || "다중 운영자 · 시범 관찰 기본");
@@ -1026,9 +1013,7 @@
           "capture-trace": "브라우저 대화 진단 추적 지표 표시",
           "answer-detail": "새 AI 채팅 응답의 요약 길이와 근거 깊이",
           "answer-format": "새 AI 채팅 응답의 서술/표/혼합 구조",
-          "opening-briefing": "접속 시 일일 운영 브리핑 자동 표시",
-          "briefing-hour": "일일 브리핑 생성 예약 시각",
-          "share-learner": "운영 교훈 요약의 학습 파이프라인 공유 범위"
+          "briefing-hour": "에이전트 토론 정책에서 정하는 아침 토론 시각"
         };
         return {
           itemId,
@@ -1154,25 +1139,16 @@
         const desc = el?.querySelector(".wb-item-sub")?.textContent?.trim() || "운영 제어 루프의 실행 안전 한도입니다.";
         const sel = el?.querySelector("select");
         const inp = el?.querySelector("input");
-        const ta = el?.querySelector("textarea");
         const badge = el?.querySelector(".cs-badge, .cs-status-inline")?.textContent?.trim();
         let curVal = sel
           ? (sel.selectedOptions?.[0]?.textContent || sel.value)
           : (inp ? `${inp.value}${itemId === "policy:turn-budget" ? "초" : ""}`
-            : (ta ? "JSON 정책 편집 가능" : (badge || "활성")));
+            : (badge || "활성"));
         if (itemId === "policy:autonomy-profile") {
           curVal = humanizeAutonomyProfile(sel?.value || curVal);
         }
-        if (itemId === "policy:availability-policy" && ta) {
-          try {
-            const parsed = JSON.parse(ta.value || "{}");
-            const enTxt = parsed.enabled ? "활성" : "비활성";
-            const ageSec = parsed.max_age_seconds ?? parsed.window_sec;
-            const resCnt = Array.isArray(parsed.resource_types) ? parsed.resource_types.length : 0;
-            curVal = `${enTxt}${ageSec != null ? ` · 최대 경과 ${ageSec}초` : ""}${resCnt > 0 ? ` · 대상 ${resCnt}종` : ""}`;
-          } catch (_e) {
-            curVal = "JSON 구문 확인 필요";
-          }
+        if (itemId === "policy:availability-policy") {
+          curVal = el?.querySelector("[data-sl-switch]")?.getAttribute("aria-checked") === "false" ? "꺼짐" : "켜짐";
         }
         const isInvariant = itemId.includes("invariant");
         const isHighImpact = itemId === "policy:autonomy-profile" || itemId === "policy:approval-expiry";

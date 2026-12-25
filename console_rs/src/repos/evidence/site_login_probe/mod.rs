@@ -286,7 +286,7 @@ fn is_rfc1918_172_host(host: &str) -> bool {
 }
 
 fn is_host_in_private_domain_allowlist(host: &str) -> bool {
-    let Ok(raw) = std::env::var("FDAI_PRIVATE_ALLOWED_DOMAINS") else {
+    let Ok(raw) = fdai_contracts::runtime_settings::var("FDAI_PRIVATE_ALLOWED_DOMAINS") else {
         return false;
     };
     raw.split(',').any(|entry| {

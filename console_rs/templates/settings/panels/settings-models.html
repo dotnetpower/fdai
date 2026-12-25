@@ -28,8 +28,8 @@
                     <span class="cs-step is-done" role="listitem" data-ut-title="T2 심층 추론 · 독립 교차 검증" data-ut-body="잔여 모호성만 심층 모델로 추론하고 반드시 다른 공급자 모델이 교차 검증합니다." data-ut-tone="human"><span class="sl-a11y-glyph" aria-hidden="true">◈</span>3. T2 심층 · 교차 검증</span>
                   </div>
                   <div class="settings-row" data-sl-item-id="model-policy:deterministic-first">
-                    <div><strong>규칙 기반 우선 라우팅 (규칙 우선 · 경량 분류)</strong><div class="wb-item-sub">켜면 규칙으로 풀 수 있는 문제는 AI 호출 없이 즉시 처리하고, 판단이 모호한 사례만 심층 추론(T2)으로 보냅니다.</div></div>
-                    <button type="button" class="cs-switch" role="switch" aria-checked="true" aria-label="규칙 기반 우선 라우팅" id="slDeterministicFirstSwitch" data-sl-switch data-initial-checked="true"><span class="cs-switch-thumb" aria-hidden="true"></span></button>
+                    <div><strong>규칙 기반 우선 라우팅 (규칙 우선 · 경량 분류)</strong><div class="wb-item-sub">규칙으로 풀 수 있는 문제는 AI 호출 없이 바로 처리하고, 판단이 모호한 사례만 심층 추론(T2)으로 보냅니다. FDAI의 기본 원칙이라 끌 수 없습니다.</div></div>
+                    <span class="cs-status-inline tone-live" id="slDeterministicFirstStatus"><span class="cs-dot"></span>항상 켜짐</span>
                   </div>
                   <div class="settings-row" data-sl-item-id="model-policy:mixed-model-verifier">
                     <div><strong>심층 추론 독립 교차 검증 강제</strong><div class="wb-item-sub">주 추론 모델과 서로 다른 공급자의 검증 모델이 함께 확인해야 결과를 채택합니다. (해제 불가)</div></div>

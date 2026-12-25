@@ -18,6 +18,7 @@ pub mod xlsx_workbook;
 pub mod migrated;
 pub mod http_compat;
 pub mod loopback;
+pub mod runtime_settings;
 pub mod sse_guard;
 pub use sse_guard::{MAX_CONCURRENT_SSE_LEASES, SseLeaseDropGuard};
 

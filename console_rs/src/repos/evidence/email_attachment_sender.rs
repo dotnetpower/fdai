@@ -25,7 +25,6 @@ use fdai_http_runtime::ring::digest::{digest, SHA256};
 use fdai_http_runtime::KeylessAzureAdapter;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::env;
 use std::fmt::Write as _;
 use std::path::Path;
 use std::sync::{OnceLock, RwLock};
@@ -992,7 +991,7 @@ fn sanitize_err_token(raw: &str) -> String {
 }
 
 fn read_trimmed_env(key: &str) -> Option<String> {
-    env::var(key)
+    fdai_contracts::runtime_settings::var(key)
         .ok()
         .map(|v| v.trim().to_string())
         .filter(|v| !v.is_empty())

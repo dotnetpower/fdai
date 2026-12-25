@@ -64,6 +64,9 @@ fn stopped_early(limit: &Value) -> bool {
         && (code.starts_with("budget.") || code == "scanner.max_files_reached")
 }
 
+const ANALYZER_SETTINGS: [&str; 3] =
+    ["FDAI_REGISTRY_TOKEN", "FDAI_REGISTRY_TOKEN_HOST", "FDAI_SCAN_WORKERS"];
+
 /// Runs the deep analyzer with dependency checks. A tree too large for one run stops at the
 /// analyzer limits, so each top-level folder is then checked on its own.
 pub(super) async fn run_fdai_code_analyzer_lane(
@@ -134,6 +137,13 @@ async fn run_analyzer(
         .arg("--")
         .arg(dir)
         .kill_on_drop(true);
+    // The analyzer is a separate program, so it cannot see the saved settings by itself.
+    for name in ANALYZER_SETTINGS {
+        match fdai_contracts::runtime_settings::var(name) {
+            Ok(value) => cmd.env(name, value),
+            Err(_) => cmd.env_remove(name),
+        };
+    }
     let out = tokio::time::timeout(budget.kill_after, cmd.output())
         .await
         .map_err(|_| String::from("fdai_code_analyzer_timeout"))?

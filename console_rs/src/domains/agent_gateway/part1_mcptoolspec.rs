@@ -346,7 +346,7 @@ pub(super) fn is_private_or_metadata_host(host: &str) -> bool {
                 .and_then(|oct| oct.parse::<u8>().ok())
                 .is_some_and(|v| (16..=31).contains(&v)));
     if is_private {
-        let allowed_domain = std::env::var("FDAI_PRIVATE_ALLOWED_DOMAINS")
+        let allowed_domain = fdai_contracts::runtime_settings::var("FDAI_PRIVATE_ALLOWED_DOMAINS")
             .ok()
             .is_some_and(|raw| {
                 raw.split(',').any(|entry| {

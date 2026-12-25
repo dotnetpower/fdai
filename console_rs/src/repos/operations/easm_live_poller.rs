@@ -144,13 +144,13 @@ fn unix_ms_now() -> i64 {
 }
 
 fn is_env_secret_present(env_var: &str) -> bool {
-    std::env::var(env_var)
+    fdai_contracts::runtime_settings::var(env_var)
         .map(|v| !v.trim().is_empty())
         .unwrap_or(false)
 }
 
 fn configured_poll_interval_secs() -> u64 {
-    std::env::var("FDAI_EASM_POLL_INTERVAL_SECS")
+    fdai_contracts::runtime_settings::var("FDAI_EASM_POLL_INTERVAL_SECS")
         .ok()
         .and_then(|v| v.trim().parse::<u64>().ok())
         .unwrap_or(EASM_CACHE_TTL_SECS)
@@ -530,7 +530,7 @@ pub async fn poll_byok_easm_endpoint_async(
     let effective_header_name = auth_header_name.or_else(|| spec_meta.map(|s| s.auth_header_name));
     let scheme_prefix = spec_meta.map_or("", |s| s.auth_scheme_prefix);
     let env_secret = if hydrated_secret_value.is_none() {
-        std::env::var(&spec.credential_env_var)
+        fdai_contracts::runtime_settings::var(&spec.credential_env_var)
             .ok()
             .filter(|v| !v.trim().is_empty())
     } else {
@@ -681,7 +681,7 @@ pub fn cached_live_easm_observations() -> Vec<ExternalSurfaceObservation> {
 /// Rejects malformed, IP-literal, or wildcard-prefixed strings fail-closed.
 #[must_use]
 pub fn configured_monitored_domains_from_env() -> Vec<String> {
-    let raw = std::env::var("FDAI_EASM_MONITORED_DOMAINS").unwrap_or_default();
+    let raw = fdai_contracts::runtime_settings::var("FDAI_EASM_MONITORED_DOMAINS").unwrap_or_default();
     let mut out = Vec::new();
     let mut seen = BTreeSet::new();
     for part in raw.split(',') {
@@ -843,7 +843,7 @@ pub async fn run_easm_scheduled_poll_cycle(
             .await;
             receipts.push(receipt);
         }
-    } else if let Ok(abuse_key) = std::env::var("FDAI_BYOK_ABUSEIPDB_KEY") {
+    } else if let Ok(abuse_key) = fdai_contracts::runtime_settings::var("FDAI_BYOK_ABUSEIPDB_KEY") {
         let trimmed_key = abuse_key.trim();
         if !trimmed_key.is_empty() {
             for ip in discovered_public_ips.into_iter().take(8) {

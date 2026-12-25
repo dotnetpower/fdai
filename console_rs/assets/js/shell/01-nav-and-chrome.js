@@ -18,6 +18,12 @@
         && !/\/(stream|events|health|ping)/.test(key)
         && !init?.signal
         && !(init && init.cache === "reload");
+      if (key && method !== "GET" && method !== "HEAD") {
+        // A write can change any answer, so the next read must not reuse an older one.
+        const forget = () => { recentOk.clear(); inflight.clear(); window.__fdaiLastApiWriteAt = Date.now(); };
+        forget();
+        return origFetch(input, init).finally(forget);
+      }
       if (!cacheable) return origFetch(input, init);
       const now = Date.now();
       const cached = recentOk.get(key);
@@ -28,7 +34,7 @@
         return inflight.get(key).then((r) => r.clone());
       }
       const p = origFetch(input, init).then((r) => {
-        if (r && r.ok) {
+        if (r && r.ok && inflight.get(key) === p) {
           recentOk.set(key, { ts: Date.now(), resp: r.clone() });
           if (recentOk.size > 64) {
             const k0 = recentOk.keys().next().value;
@@ -37,7 +43,7 @@
         }
         return r;
       }).finally(() => {
-        inflight.delete(key);
+        if (inflight.get(key) === p) inflight.delete(key);
       });
       inflight.set(key, p);
       return p.then((r) => r.clone());

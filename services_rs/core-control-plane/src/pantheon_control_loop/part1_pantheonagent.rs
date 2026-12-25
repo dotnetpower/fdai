@@ -207,9 +207,9 @@ pub struct PantheonLoopConfig {
 impl PantheonLoopConfig {
     #[must_use]
     pub fn from_env() -> Self {
-        let enabled = std::env::var("FDAI_PANTHEON_LOOP_ENABLED")
+        let enabled = fdai_contracts::runtime_settings::var("FDAI_PANTHEON_LOOP_ENABLED")
             .ok()
-            .or_else(|| std::env::var("FDAI_RULE_EVALUATOR_ENABLED").ok())
+            .or_else(|| fdai_contracts::runtime_settings::var("FDAI_RULE_EVALUATOR_ENABLED").ok())
             .map(|v| {
                 let low = v.trim().to_ascii_lowercase();
                 !matches!(low.as_str(), "0" | "false" | "off" | "no" | "disabled")
@@ -238,7 +238,7 @@ impl PantheonLoopConfig {
 
         let opa_bin = resolve_opa_binary();
 
-        let scan_interval_secs = std::env::var("FDAI_PANTHEON_SCAN_INTERVAL_SECS")
+        let scan_interval_secs = fdai_contracts::runtime_settings::var("FDAI_PANTHEON_SCAN_INTERVAL_SECS")
             .ok()
             .and_then(|v| v.trim().parse::<u64>().ok())
             .unwrap_or(DEFAULT_SCAN_INTERVAL_SECS)

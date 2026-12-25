@@ -1532,20 +1532,20 @@ pub fn spawn_live_cve_feed_sync_worker(workspace_root: PathBuf, db: DbHandle) {
         None
     };
 
-    let disabled = std::env::var("FDAI_LIVE_CVE_FEED_SYNC")
+    let disabled = fdai_contracts::runtime_settings::var("FDAI_LIVE_CVE_FEED_SYNC")
         .ok()
         .is_some_and(|v| v.trim() == "0" || v.trim().eq_ignore_ascii_case("false"))
-        || std::env::var("FDAI_AIRGAPPED_MODE")
+        || fdai_contracts::runtime_settings::var("FDAI_AIRGAPPED_MODE")
             .ok()
             .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
-        || std::env::var("FDAI_DISABLE_PUBLIC_THREAT_FEEDS")
+        || fdai_contracts::runtime_settings::var("FDAI_DISABLE_PUBLIC_THREAT_FEEDS")
             .ok()
             .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"));
     if disabled || tokio::runtime::Handle::try_current().is_err() {
         return;
     }
 
-    let poll_secs = std::env::var("FDAI_LIVE_CVE_FEED_POLL_SECS")
+    let poll_secs = fdai_contracts::runtime_settings::var("FDAI_LIVE_CVE_FEED_POLL_SECS")
         .ok()
         .and_then(|v| v.trim().parse::<u64>().ok())
         .map(|s| s.max(MIN_POLL_INTERVAL_SECS))

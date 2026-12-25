@@ -138,7 +138,7 @@ impl GlobalLlmGovernor {
             .and_then(serde_json::Value::as_str)
             .map(LlmEnforcementMode::parse)
             .unwrap_or(LlmEnforcementMode::Enforce);
-        let mode = std::env::var("FDAI_LLM_GUARDRAIL_MODE")
+        let mode = fdai_contracts::runtime_settings::var("FDAI_LLM_GUARDRAIL_MODE")
             .ok()
             .filter(|s| !s.trim().is_empty())
             .map(|v| LlmEnforcementMode::parse(&v))

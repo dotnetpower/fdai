@@ -101,6 +101,8 @@ async fn main() {
             }
         }
     }
+    // Workers read their configuration when they start, so load the saved settings first.
+    fdai_http_runtime::runtime_settings_store::load_and_watch_from_env().await;
     if args.iter().any(|a| a == "--sync-inventory-once") {
         let observer = fdai_core_control_plane::azure_inventory_observer::AzureInventoryObserverState::from_env();
         match observer.run_sync_once().await {

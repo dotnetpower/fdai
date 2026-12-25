@@ -394,7 +394,7 @@ pub async fn recompute_t1_routing_snapshot(
                 .await;
             }
         }
-        if is_narrator_auto_mode(db).await {
+        if is_narrator_auto_mode() {
             sync_auto_selected_narrator_to_manifest(workspace_root, &snap);
         }
     }
@@ -410,9 +410,9 @@ pub async fn collect_t1_probe_candidates(
     let mut out: Vec<(String, String, String, String, String)> = Vec::new();
     let mut seen: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
 
-    let default_ep = std::env::var("AZURE_OPENAI_ENDPOINT")
+    let default_ep = fdai_contracts::runtime_settings::var("AZURE_OPENAI_ENDPOINT")
         .ok()
-        .or_else(|| std::env::var("FDAI_LLM_ENDPOINT").ok())
+        .or_else(|| fdai_contracts::runtime_settings::var("FDAI_LLM_ENDPOINT").ok())
         .map(|s| s.trim().trim_end_matches('/').to_string())
         .filter(|s| !s.is_empty());
 
@@ -555,16 +555,10 @@ pub async fn collect_t1_probe_candidates(
 }
 
 /// Checks if the operator pinned a specific narrator deployment or left it in `"auto"` mode.
-async fn is_narrator_auto_mode(db: &DbHandle) -> bool {
-    if let Some(pref) = read_state_kv_json(db, "settings:models:preferences").await {
-        if let Some(nar) = pref.get("narrator_deployment").and_then(Value::as_str) {
-            let trimmed = nar.trim();
-            if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("auto") {
-                return false;
-            }
-        }
-    }
-    true
+fn is_narrator_auto_mode() -> bool {
+    !fdai_contracts::runtime_settings::var("FDAI_NARRATOR_AUTO_SELECT").is_ok_and(|raw| {
+        matches!(raw.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no")
+    })
 }
 
 /// Updates `resolved-models-local.json`'s `narrator_auto_selected` pointer so live chat
@@ -861,7 +855,7 @@ pub async fn run_t1_probe_cycle_once(
     let should_sync_manifest = snap.selection_reason == "latency"
         || snap.selection_reason.starts_with("policy:")
         || !snap.profile_selections.is_empty();
-    if is_narrator_auto_mode(db).await && should_sync_manifest {
+    if is_narrator_auto_mode() && should_sync_manifest {
         sync_auto_selected_narrator_to_manifest(workspace_root, &snap);
     }
 

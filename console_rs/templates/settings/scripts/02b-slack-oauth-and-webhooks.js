@@ -65,7 +65,7 @@
       if (badge) {
         if (!isHttpsEnv) setBadgeElement(badge, "live", "로컬 아웃바운드 모드 (콜백 불필요)");
         else if (oauth.oauth_ready) setBadgeElement(badge, "live", "1-Click OAuth 준비 완료");
-        else if (oauth.client_id_configured) setBadgeElement(badge, "sre", "부분 구성 · 환경변수 확인");
+        else if (oauth.client_id_configured) setBadgeElement(badge, "sre", "부분 구성 · Client Secret 필요");
         else setBadgeElement(badge, "neutral", "1단계 Manifest 생성 대기");
       }
       if (desc) {
@@ -84,10 +84,10 @@
           : "아웃바운드 즉시 연결 (콜백 불필요)";
       }
       if (secSt) {
-        secSt.textContent = oauth.client_secret_configured ? "환경변수 감지됨" : "미설정 (환경변수 필요)";
+        secSt.textContent = oauth.client_secret_configured ? "설정됨" : "미설정 (실행 환경에서 저장)";
       }
       if (autoNote && autoRedirect) {
-        autoNote.textContent = `HTTPS 콜백 주소(${autoRedirect})가 자동 적용됩니다. Slack 앱의 Client ID만 입력하고 Client Secret은 환경변수(FDAI_SLACK_OAUTH_CLIENT_SECRET)에 보관하세요.`;
+        autoNote.textContent = `HTTPS 콜백 주소(${autoRedirect})가 자동 적용됩니다. Slack 앱의 Client ID만 입력하고 Client Secret은 설정 > 실행 환경의 서비스 환경변수에서 저장하세요.`;
       }
       if (manifestLink && oauth.manifest_create_url) {
         manifestLink.setAttribute("href", String(oauth.manifest_create_url));
@@ -148,16 +148,6 @@
       }
     });
 
-    document.getElementById("slSlackCopySecretEnvBtn")?.addEventListener("click", async () => {
-      const snippet = 'FDAI_SLACK_OAUTH_CLIENT_SECRET="<paste-your-slack-client-secret>"';
-      try {
-        await navigator.clipboard.writeText(snippet);
-        toast("FDAI_SLACK_OAUTH_CLIENT_SECRET 환경변수 템플릿을 복사했습니다 (.fdai/local-runtime.env 또는 Key Vault에 적용).");
-      } catch (_e) {
-        toast("클립보드 복사에 실패했습니다.");
-      }
-    });
-
     const slackOauthSaveBtn = document.getElementById("slSlackOauthSaveBtn");
     slackOauthSaveBtn?.addEventListener("click", () => runWithSubmitLock(slackOauthSaveBtn, async () => {
       const clientId = (document.getElementById("slSlackClientIdInput")?.value || "").trim();
@@ -215,7 +205,7 @@
         const hintMap = {
           missing_slack_oauth_client_id: "먼저 1단계로 Slack 앱을 생성한 뒤 아래 설정에 Client ID를 입력해 주세요.",
           https_redirect_uri_required: "Slack OAuth는 HTTPS 콜백이 필요합니다. 배포된 HTTPS 도메인 주소를 입력하거나, 로컬 HTTP에서는 아래 웹훅 즉시 등록을 사용하세요.",
-          missing_slack_oauth_client_secret: "Client ID와 HTTPS 콜백은 준비되었습니다. 런타임 환경변수 FDAI_SLACK_OAUTH_CLIENT_SECRET 설정 후 다시 클릭하면 1-Click 연결됩니다."
+          missing_slack_oauth_client_secret: "Client ID와 HTTPS 콜백은 준비되었습니다. 설정 > 실행 환경에서 Slack 로그인 Client Secret을 저장한 뒤 다시 클릭하세요."
         };
         const msg = hintMap[errCode] || res.data?.message || "테넌트 Slack OAuth 사전 구성을 먼저 완료해 주세요.";
         if (fb) {
@@ -275,37 +265,17 @@
       if (urlInput) urlInput.value = "";
       if (chInput) chInput.value = "";
       syncWebhookProviderPill();
-      const envVar = apiRes.data?.webhook?.env_var_name || "FDAI_SLACK_OPS_WEBHOOK_URL";
       const maskedUrl = apiRes.data?.webhook?.url_masked || "";
       if (resEl) {
         resEl.classList.remove("sl-hint-err");
         resEl.setAttribute("data-sl-tested", "true");
         resEl.textContent = apiRes.data?.persisted
-          ? `채널 등록 완료 (${maskedUrl}) · 런타임 적용 시 ${envVar} 환경변수에 URL을 바인딩하세요.`
-          : `마스킹 검증 완료 (${maskedUrl}) · 읽기 전용 보호 모드이며 런타임에는 ${envVar}로 바인딩합니다.`;
+          ? `채널 등록 완료 (${maskedUrl}) · 주소는 비밀값 저장소에 보관했고 30초 안에 적용됩니다.`
+          : `주소 확인 완료 (${maskedUrl}) · 읽기 전용 모드라 저장하지 않았습니다.`;
       }
       toast(apiRes.data?.persisted ? "단방향 알림 채널(마스킹) 등록 완료" : "웹훅 마스킹 검증 통과 (읽기 전용 보호)");
       if (typeof hydrateIntegrationsPanel === "function") await hydrateIntegrationsPanel();
     }));
-
-    document.getElementById("slWebhookCopyEnvBtn")?.addEventListener("click", async () => {
-      const urlInput = document.getElementById("slWebhookProbeInput");
-      const rawUrl = (urlInput?.value || "").trim();
-      const detected = rawUrl ? detectWebhookProviderClient(rawUrl) : "slack";
-      const envName = detected === "teams" ? "FDAI_TEAMS_OPS_ENDPOINT" : "FDAI_SLACK_OPS_WEBHOOK_URL";
-      const safeVal = rawUrl && rawUrl.startsWith("https://") ? rawUrl : "<paste-your-https-webhook-url>";
-      const line = `${envName}="${safeVal}"`;
-      try {
-        await navigator.clipboard.writeText(line);
-        if (rawUrl && urlInput) {
-          urlInput.value = "";
-          syncWebhookProviderPill();
-        }
-        toast(`${envName} 설정 1줄을 복사했습니다 (.fdai/local-runtime.env 또는 배포 시크릿에 붙여넣으세요).`);
-      } catch (_e) {
-        toast("클립보드 복사에 실패했습니다.");
-      }
-    });
 
     // Grounded Chat Handoff for settings screen & panel action buttons (zero duplicate shell conflict)
     function sendSettingsChatPrompt(promptText, panelId, entityKind, entityId, displayTitle) {

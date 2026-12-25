@@ -67,7 +67,7 @@ pub struct LogObserverConfig {
 impl LogObserverConfig {
     #[must_use]
     pub fn from_env() -> Self {
-        let enabled = std::env::var("FDAI_LOG_OBSERVER_ENABLED")
+        let enabled = fdai_contracts::runtime_settings::var("FDAI_LOG_OBSERVER_ENABLED")
             .ok()
             .map(|v| {
                 let low = v.trim().to_ascii_lowercase();
@@ -81,12 +81,12 @@ impl LogObserverConfig {
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
 
-        let workspace_id = std::env::var("FDAI_MONITOR_WORKSPACE_ID")
+        let workspace_id = fdai_contracts::runtime_settings::var("FDAI_MONITOR_WORKSPACE_ID")
             .ok()
             .map(|s| s.trim().to_string())
             .filter(|s| is_valid_azure_guid_or_slug(s))
             .or_else(|| {
-                std::env::var("FDAI_MONITOR_WORKSPACE_IDS")
+                fdai_contracts::runtime_settings::var("FDAI_MONITOR_WORKSPACE_IDS")
                     .ok()
                     .and_then(|raw| {
                         raw.split([',', ';', ' '])
@@ -100,7 +100,7 @@ impl LogObserverConfig {
             crate::azure_log_observer_telemetry::parse_all_configured_subscriptions();
         let subscription_id = subscription_ids.first().cloned();
 
-        let interval_secs = std::env::var("FDAI_LOG_OBSERVER_INTERVAL_SECS")
+        let interval_secs = fdai_contracts::runtime_settings::var("FDAI_LOG_OBSERVER_INTERVAL_SECS")
             .ok()
             .and_then(|v| v.trim().parse::<u64>().ok())
             .unwrap_or(DEFAULT_LOG_OBSERVER_INTERVAL_SECS)
@@ -1149,7 +1149,7 @@ pub(crate) async fn discover_approved_log_workspaces_with_pg(
             out.push(ws.to_string());
         }
     }
-    if let Ok(extra_csv) = std::env::var("FDAI_MONITOR_WORKSPACE_IDS") {
+    if let Ok(extra_csv) = fdai_contracts::runtime_settings::var("FDAI_MONITOR_WORKSPACE_IDS") {
         for raw in extra_csv.split([',', ';', ' ']).map(str::trim) {
             let low = raw.to_ascii_lowercase();
             if is_valid_azure_guid_or_slug(raw) && !denied_scopes.contains(&low) && seen.insert(low) && out.len() < MAX_DISCOVERED_LOG_WORKSPACES {

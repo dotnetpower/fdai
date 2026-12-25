@@ -223,13 +223,16 @@
     const cacheable = method === "GET" && !o.fresh && !o.signal;
     if (cacheable) {
       const hit = shortGetCache.get(url);
-      if (hit && (Date.now() - hit.ts) < SHORT_GET_TTL_MS) {
+      // The fetch wrapper in shell.rs records each write; an answer from before it is out of date.
+      const lastWriteAt = Number(window.__fdaiLastApiWriteAt) || 0;
+      if (hit && hit.began > lastWriteAt && (Date.now() - hit.ts) < SHORT_GET_TTL_MS) {
         return hit.res;
       }
-      if (inflightGetMap.has(url)) {
-        return inflightGetMap.get(url);
+      if (inflightGetMap.has(url) && inflightGetMap.get(url).began > lastWriteAt) {
+        return inflightGetMap.get(url).runner;
       }
     }
+    const began = Date.now();
     const runner = (async () => {
       const startedAt = typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now();
       let timeoutId = null;
@@ -252,7 +255,7 @@
         recordApiLatency(url, elapsed, resp.status);
         const res = { ok: resp.ok, status: resp.status, data };
         if (cacheable && res.ok) {
-          shortGetCache.set(url, { ts: Date.now(), res });
+          shortGetCache.set(url, { ts: Date.now(), began, res });
           if (shortGetCache.size > 64) {
             const firstKey = shortGetCache.keys().next().value;
             if (firstKey) shortGetCache.delete(firstKey);
@@ -268,10 +271,10 @@
         return { ok: false, status: 0, data: null };
       } finally {
         if (timeoutId) window.clearTimeout(timeoutId);
-        if (cacheable) inflightGetMap.delete(url);
+        if (cacheable && inflightGetMap.get(url)?.began === began) inflightGetMap.delete(url);
       }
     })();
-    if (cacheable) inflightGetMap.set(url, runner);
+    if (cacheable) inflightGetMap.set(url, { began, runner });
     return runner;
   }
 

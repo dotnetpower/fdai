@@ -258,7 +258,7 @@ pub struct ObserverConfig {
 impl ObserverConfig {
     #[must_use]
     pub fn from_env() -> Self {
-        let enabled = std::env::var("FDAI_AZURE_INVENTORY_OBSERVER_ENABLED")
+        let enabled = fdai_contracts::runtime_settings::var("FDAI_AZURE_INVENTORY_OBSERVER_ENABLED")
             .ok()
             .map(|v| {
                 let low = v.trim().to_ascii_lowercase();
@@ -291,13 +291,13 @@ impl ObserverConfig {
             }
         }
 
-        let fast_interval_secs = std::env::var("FDAI_AZURE_FAST_OBSERVE_INTERVAL_SECS")
+        let fast_interval_secs = fdai_contracts::runtime_settings::var("FDAI_AZURE_FAST_OBSERVE_INTERVAL_SECS")
             .ok()
             .and_then(|v| v.trim().parse::<u64>().ok())
             .unwrap_or(DEFAULT_FAST_OBSERVE_INTERVAL_SECS)
             .clamp(MIN_FAST_OBSERVE_INTERVAL_SECS, MAX_FAST_OBSERVE_INTERVAL_SECS);
 
-        let interval_secs = std::env::var("FDAI_AZURE_INVENTORY_SYNC_INTERVAL_SECS")
+        let interval_secs = fdai_contracts::runtime_settings::var("FDAI_AZURE_INVENTORY_SYNC_INTERVAL_SECS")
             .ok()
             .and_then(|v| v.trim().parse::<u64>().ok())
             .unwrap_or(DEFAULT_SYNC_INTERVAL_SECS)

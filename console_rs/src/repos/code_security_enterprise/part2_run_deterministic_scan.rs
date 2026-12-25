@@ -291,7 +291,7 @@ pub async fn run_deterministic_scan(
 
     // 3c. Optional external Trivy binary ONLY when explicitly opted-in (`FDAI_ENABLE_EXTERNAL_TRIVY=1`,
     //     e.g. for container OS image checks). Default local scans stay 100% Pure-Rust 0-CVE via `fdai-sca`.
-    let external_trivy_enabled = std::env::var("FDAI_ENABLE_EXTERNAL_TRIVY")
+    let external_trivy_enabled = fdai_contracts::runtime_settings::var("FDAI_ENABLE_EXTERNAL_TRIVY")
         .is_ok_and(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "yes"));
     if external_trivy_enabled {
         if let Some(trivy_bin) = find_binary("trivy", &["/usr/local/bin/trivy", "/usr/bin/trivy"]) {

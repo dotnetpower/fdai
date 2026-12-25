@@ -1,3 +1,4 @@
+pub mod key_vault;
 pub mod llm_governor;
 pub mod migrated;
 pub mod model_compat;
@@ -49,15 +50,15 @@ impl AzureOpenAiConfig {
     pub fn from_env_for_profile(profile: &str) -> Option<Self> {
         let parsed_profile = model_routing_policy::ModelTaskProfile::parse(profile);
         let profile_key = parsed_profile.as_str();
-        let env_endpoint = std::env::var("AZURE_OPENAI_ENDPOINT")
+        let env_endpoint = fdai_contracts::runtime_settings::var("AZURE_OPENAI_ENDPOINT")
             .ok()
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
-        let env_deployment = std::env::var("AZURE_OPENAI_DEPLOYMENT_NAME")
+        let env_deployment = fdai_contracts::runtime_settings::var("AZURE_OPENAI_DEPLOYMENT_NAME")
             .ok()
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
-        let env_api_version = std::env::var("AZURE_OPENAI_API_VERSION")
+        let env_api_version = fdai_contracts::runtime_settings::var("AZURE_OPENAI_API_VERSION")
             .ok()
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
@@ -65,7 +66,7 @@ impl AzureOpenAiConfig {
         // When T1 latency auto-selection is enabled (default on unless FDAI_NARRATOR_AUTO_SELECT=0),
         // prefer the fastest healthy T1 deployment persisted in resolved-models*.json, failing over
         // immediately when passive live telemetry shows a circuit trip or severe SLO breach.
-        let auto_select_enabled = std::env::var("FDAI_NARRATOR_AUTO_SELECT")
+        let auto_select_enabled = fdai_contracts::runtime_settings::var("FDAI_NARRATOR_AUTO_SELECT")
             .ok()
             .map(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off"))
             .unwrap_or(true);
@@ -179,7 +180,7 @@ impl AzureOpenAiConfig {
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
             .or_else(|| {
-                let has_fdai_ep = std::env::var("FDAI_LLM_ENDPOINT")
+                let has_fdai_ep = fdai_contracts::runtime_settings::var("FDAI_LLM_ENDPOINT")
                     .ok()
                     .is_some_and(|s| !s.trim().is_empty());
                 if !has_fdai_ep && env_endpoint.is_none() {
@@ -216,7 +217,7 @@ impl AzureOpenAiConfig {
                     .map(String::from)
             })
             .or_else(|| {
-                std::env::var("FDAI_LLM_ENDPOINT")
+                fdai_contracts::runtime_settings::var("FDAI_LLM_ENDPOINT")
                     .ok()
                     .map(|s| s.trim().to_string())
                     .filter(|s| !s.is_empty())
@@ -751,7 +752,7 @@ impl KeylessAzureAdapter {
         };
         let configured_effort: Option<&'static str> = if caps.supports_reasoning_effort {
             llm_governor::current_reasoning_effort_override().or_else(|| {
-                std::env::var("FDAI_AZURE_REASONING_EFFORT")
+                fdai_contracts::runtime_settings::var("FDAI_AZURE_REASONING_EFFORT")
                     .ok()
                     .and_then(|raw| llm_governor::normalize_reasoning_effort(&raw))
             })
@@ -1048,7 +1049,7 @@ impl KeylessAzureAdapter {
         };
         let configured_effort: Option<&'static str> = if caps.supports_reasoning_effort {
             llm_governor::current_reasoning_effort_override().or_else(|| {
-                std::env::var("FDAI_AZURE_REASONING_EFFORT")
+                fdai_contracts::runtime_settings::var("FDAI_AZURE_REASONING_EFFORT")
                     .ok()
                     .and_then(|raw| llm_governor::normalize_reasoning_effort(&raw))
             })
@@ -1372,7 +1373,7 @@ impl KeylessAzureAdapter {
             }
             let raw_effort: Option<&'static str> = if caps.supports_reasoning_effort {
                 llm_governor::current_reasoning_effort_override().or_else(|| {
-                    std::env::var("FDAI_AZURE_REASONING_EFFORT")
+                    fdai_contracts::runtime_settings::var("FDAI_AZURE_REASONING_EFFORT")
                         .ok()
                         .and_then(|raw| llm_governor::normalize_reasoning_effort(&raw))
                 })

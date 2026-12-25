@@ -53,14 +53,6 @@ pub(super) fn parse_json_cell(row: &[Option<String>], idx: usize) -> Option<Valu
     serde_json::from_str::<Value>(raw).ok()
 }
 
-pub(super) fn cell_bool(row: &[Option<String>], idx: usize) -> Option<bool> {
-    match row.get(idx)?.as_deref()? {
-        "t" | "true" | "TRUE" | "1" => Some(true),
-        "f" | "false" | "FALSE" | "0" => Some(false),
-        _ => None,
-    }
-}
-
 pub async fn fetch_kv_exact(db: &DbHandle, key: &str) -> Result<Option<(Value, String)>, String> {
     let q_key = pg_quote_literal(key);
     let sql = format!(
@@ -385,7 +377,6 @@ pub async fn fetch_settings_general(db: &DbHandle, fact_owner: Option<&str>) -> 
         .map(|r| cell_str(r, 2))
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "Asia/Seoul".to_string());
-    let mut share_with_learner = pref_row.and_then(|r| cell_bool(r, 3)).unwrap_or(false);
     let mut answer_detail = pref_row
         .map(|r| cell_str(r, 4))
         .filter(|s| !s.is_empty())
@@ -394,8 +385,6 @@ pub async fn fetch_settings_general(db: &DbHandle, fact_owner: Option<&str>) -> 
         .map(|r| cell_str(r, 5))
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "mixed".to_string());
-    let mut briefing_hour: i64 = 9;
-    let mut opening_briefing = true;
     let mut browser_prefs = json!({
         "reduced_motion": false,
         "collapse_chat_trace": true,
@@ -421,15 +410,6 @@ pub async fn fetch_settings_general(db: &DbHandle, fact_owner: Option<&str>) -> 
         }
         if let Some(v) = kv_val.get("answer_format").and_then(Value::as_str) {
             answer_format = v.to_string();
-        }
-        if let Some(v) = kv_val.get("briefing_hour").and_then(Value::as_i64) {
-            briefing_hour = v;
-        }
-        if let Some(v) = kv_val.get("opening_briefing").and_then(Value::as_bool) {
-            opening_briefing = v;
-        }
-        if let Some(v) = kv_val.get("share_with_learner").and_then(Value::as_bool) {
-            share_with_learner = v;
         }
         if let Some(bp) = kv_val.get("browser_preferences").and_then(Value::as_object) {
             if let Some(obj) = browser_prefs.as_object_mut() {
@@ -552,9 +532,6 @@ pub async fn fetch_settings_general(db: &DbHandle, fact_owner: Option<&str>) -> 
         "answer_detail": answer_detail,
         "answer_format": answer_format,
         "timezone": timezone,
-        "briefing_hour": briefing_hour,
-        "opening_briefing": opening_briefing,
-        "share_with_learner": share_with_learner,
         "browser_preferences": browser_prefs,
         "environment": runtime_env,
         "persisted_in_kv": persisted_in_kv,
@@ -994,12 +971,12 @@ pub fn load_local_resolved_models(workspace_root: &Path) -> Option<Value> {
 /// (`AZURE_OPENAI_ENDPOINT` / `FDAI_LLM_ENDPOINT`, `AZURE_OPENAI_DEPLOYMENT_NAME`, `AZURE_REGION`,
 /// `LLM_MODE`) when no local `resolved-models*.json` manifest exists (for example in ACA/AKS).
 fn build_runtime_env_models_projection() -> Option<Value> {
-    let endpoint = std::env::var("AZURE_OPENAI_ENDPOINT")
-        .or_else(|_| std::env::var("FDAI_LLM_ENDPOINT"))
+    let endpoint = fdai_contracts::runtime_settings::var("AZURE_OPENAI_ENDPOINT")
+        .or_else(|_| fdai_contracts::runtime_settings::var("FDAI_LLM_ENDPOINT"))
         .ok()
         .map(|v| v.trim().trim_end_matches('/').to_string())
         .filter(|v| v.starts_with("https://") || v.starts_with("http://"))?;
-    let deployment = std::env::var("AZURE_OPENAI_DEPLOYMENT_NAME")
+    let deployment = fdai_contracts::runtime_settings::var("AZURE_OPENAI_DEPLOYMENT_NAME")
         .ok()
         .map(|v| v.trim().to_string())
         .filter(|v| !v.is_empty())?;
@@ -1209,35 +1186,13 @@ pub async fn fetch_settings_runtime(db: &DbHandle) -> Option<Value> {
         .cloned()
         .unwrap_or_default();
 
-    let mut autonomy_profile: Option<String> = runtime_obj
-        .get("autonomy_default")
-        .and_then(Value::as_str)
-        .map(|raw| match raw {
-            "shadow" => "multi-operator-shadow".to_string(),
-            other => other.to_string(),
-        });
-    let mut approval_expiry_min: Option<u64> = settings_list
-        .iter()
-        .find(|s| s.get("key").and_then(Value::as_str) == Some("hil.approval_expiry_minutes"))
-        .and_then(|s| s.get("effective_value"))
-        .and_then(Value::as_u64);
-    let mut turn_budget_sec: Option<u64> = settings_list
-        .iter()
-        .find(|s| s.get("key").and_then(Value::as_str) == Some("irp.budget_seconds"))
-        .and_then(|s| s.get("effective_value"))
-        .and_then(Value::as_f64)
-        .map(|f| f.round().clamp(10.0, 300.0) as u64);
-    let mut batch_concurrency: Option<u64> = settings_list
-        .iter()
-        .find(|s| s.get("key").and_then(Value::as_str) == Some("irp.batch_concurrency"))
-        .and_then(|s| s.get("effective_value"))
-        .and_then(Value::as_u64);
-    let mut availability_policy: Value = settings_list
-        .iter()
-        .find(|s| s.get("key").and_then(Value::as_str) == Some("detection.resource_availability"))
-        .and_then(|s| s.get("effective_value"))
-        .cloned()
-        .unwrap_or(Value::Null);
+    // Services read these only from the saved policy. The older projection holds other settings
+    // with similar names, so showing its values here would describe behavior that does not exist.
+    let mut autonomy_profile: Option<String> = None;
+    let mut approval_expiry_min: Option<u64> = None;
+    let mut turn_budget_sec: Option<u64> = None;
+    let mut batch_concurrency: Option<u64> = None;
+    let mut availability_policy = Value::Null;
     let mut updated_at = rt_ts;
     let mut revision = base_revision;
 

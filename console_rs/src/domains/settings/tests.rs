@@ -84,6 +84,7 @@ async fn settings_all_get_endpoints_return_200_with_safe_fallback() {
         "/api/v1/settings/overlay",
         "/api/v1/settings/general",
         "/api/v1/settings/environment",
+        "/api/v1/settings/environment/variables",
         "/api/v1/settings/models",
         "/api/v1/settings/runtime",
         "/api/v1/settings/iam",
@@ -101,7 +102,7 @@ async fn settings_all_get_endpoints_return_200_with_safe_fallback() {
 }
 
 #[tokio::test]
-async fn settings_general_patch_validates_iana_timezone_and_briefing_hour() {
+async fn settings_general_patch_validates_iana_timezone() {
     let app = build_router(offline_state());
 
     let bad_tz = HttpRequest::builder()
@@ -109,7 +110,7 @@ async fn settings_general_patch_validates_iana_timezone_and_briefing_hour() {
         .uri("/api/v1/settings/general")
         .header("content-type", "application/json")
         .body(Body::from(
-            json!({ "timezone": "Invalid/Not_A_Zone", "briefing_hour": 9 }).to_string(),
+            json!({ "timezone": "Invalid/Not_A_Zone" }).to_string(),
         ));
     assert!(bad_tz.is_ok());
     if let Ok(req) = bad_tz {
@@ -133,8 +134,7 @@ async fn settings_general_patch_validates_iana_timezone_and_briefing_hour() {
                 "locale": "ko",
                 "answer_detail": "standard",
                 "answer_format": "mixed",
-                "timezone": "Asia/Seoul",
-                "briefing_hour": 9
+                "timezone": "Asia/Seoul"
             })
             .to_string(),
         ));
@@ -197,7 +197,7 @@ async fn settings_runtime_patch_enforces_invariants_and_risk_ack() {
                 "approval_expiry_min": 30,
                 "turn_budget_sec": 60,
                 "batch_concurrency": 2,
-                "availability_policy": { "enabled": true, "window_sec": 120 },
+                "availability_policy": { "enabled": true },
                 "risk_acknowledged": true
             })
             .to_string(),
@@ -983,15 +983,14 @@ async fn settings_round2_models_patch_and_template_ux_contracts() {
         assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
     }
 
-    // 2. T1 narrator + deterministic_first can be saved independently even when T2 verifier is unset
+    // 2. T1 narrator can be saved independently even when T2 verifier is unset
     let t1_only = HttpRequest::builder()
         .method("PATCH")
         .uri("/api/v1/settings/models")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({
-                "narrator_deployment": "narrator-gpt-5-4-mini",
-                "deterministic_first": true
+                "narrator_deployment": "narrator-gpt-5-4-mini"
             })
             .to_string(),
         ));
@@ -1034,7 +1033,7 @@ async fn settings_round2_models_patch_and_template_ux_contracts() {
 
     // 4. Template UX/A11y/Component-first & Wave 1-9 contracts
     for marker in [
-        "id=\"slDeterministicFirstSwitch\"",
+        "id=\"slDeterministicFirstStatus\"",
         "id=\"slTzPresets\"",
         "class=\"cs-subtabs\"",
         "fdaiV1Prefs",
@@ -1049,7 +1048,7 @@ async fn settings_round2_models_patch_and_template_ux_contracts() {
         "cs-status-inline",
         "cs-subpanel",
         "sl-nav-ro",
-        "id=\"slRuntimeJsonDisclosure\"",
+        "id=\"slOutageAlertSwitch\"",
         "id=\"slIamTfDisclosure\"",
         "id=\"slCollectorMoreBtn\"",
         "cleanParens(",

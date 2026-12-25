@@ -248,7 +248,7 @@ fn restore_hot_calibration_from_row(
 impl TemporalCausalWorkerState {
     #[must_use]
     pub fn from_env() -> Self {
-        let enabled = std::env::var("FDAI_CAUSAL_WORKER_ENABLED")
+        let enabled = fdai_contracts::runtime_settings::var("FDAI_CAUSAL_WORKER_ENABLED")
             .ok()
             .map(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no"))
             .unwrap_or(true);
@@ -257,7 +257,7 @@ impl TemporalCausalWorkerState {
             .or_else(|| std::env::var("FDAI_STATE_STORE_DSN").ok())
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
-        let interval_secs = std::env::var("FDAI_CAUSAL_WORKER_INTERVAL_SECS")
+        let interval_secs = fdai_contracts::runtime_settings::var("FDAI_CAUSAL_WORKER_INTERVAL_SECS")
             .ok()
             .and_then(|v| v.trim().parse::<u64>().ok())
             .unwrap_or(DEFAULT_CAUSAL_WORKER_INTERVAL_SECS)

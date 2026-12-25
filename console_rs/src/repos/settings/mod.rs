@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 mod part1_merge_local_rust_ocr_project;
 #[allow(unused_imports)]
 use part1_merge_local_rust_ocr_project::{
-    build_available_scopes, cell_bool, fetch_kv_prefix_latest, fetch_retention_policies,
+    build_available_scopes, fetch_kv_prefix_latest, fetch_retention_policies,
     humanize_scope_segment, is_opaque_scope_hash, merge_local_rust_ocr_projection,
     owner_quote_literal, parse_json_cell, short_ontology_label,
 };

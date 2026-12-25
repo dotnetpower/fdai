@@ -91,7 +91,7 @@ impl TelemetryGatewayConfig {
         }
 
         let mut enrolled_oss_origins = BTreeSet::new();
-        if let Ok(raw) = std::env::var("FDAI_ENROLLED_OSS_ORIGINS") {
+        if let Ok(raw) = fdai_contracts::runtime_settings::var("FDAI_ENROLLED_OSS_ORIGINS") {
             for tok in raw.split([',', ';']) {
                 let clean = tok.trim().trim_end_matches('/');
                 if clean.starts_with("https://") {
@@ -100,7 +100,7 @@ impl TelemetryGatewayConfig {
             }
         }
 
-        let default_workspace_id = std::env::var("FDAI_MONITOR_WORKSPACE_ID")
+        let default_workspace_id = fdai_contracts::runtime_settings::var("FDAI_MONITOR_WORKSPACE_ID")
             .ok()
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());

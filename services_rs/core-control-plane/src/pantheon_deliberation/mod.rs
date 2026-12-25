@@ -52,7 +52,7 @@ mod part2_rundeliberationrequest;
 #[allow(unused_imports)]
 pub use part2_rundeliberationrequest::{RunDeliberationRequest, DeliberationFeedbackRequest, build_deliberation_routes};
 #[allow(unused_imports)]
-use part2_rundeliberationrequest::{ListDeliberationsQuery, handle_list_deliberations, query_repeated_unimproved_sessions, load_hot_calibration_summary, record_hot_external_settlement};
+use part2_rundeliberationrequest::{ListDeliberationsQuery, handle_list_deliberations, query_repeated_unimproved_sessions, load_hot_calibration_summary, record_hot_external_settlement, saved_turn_budget_secs};
 mod part3_query_deliberation_roi;
 #[allow(unused_imports)]
 pub use part3_query_deliberation_roi::{is_allowed_research_tool, evaluate_turn_hot_binding, run_causal_do_and_counterfactual_kernel, execute_research_tool, extract_mentioned_agent_from_text};

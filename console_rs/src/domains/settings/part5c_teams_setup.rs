@@ -253,7 +253,7 @@ fn upsert_local_runtime_env_var(
 }
 
 fn lookup_teams_env_var(workspace_root: Option<&Path>, key: &str) -> Option<String> {
-    if let Ok(v) = std::env::var(key) {
+    if let Ok(v) = fdai_contracts::runtime_settings::var(key) {
         let t = v.trim();
         if !t.is_empty() {
             return Some(t.to_string());
@@ -431,10 +431,10 @@ pub(super) async fn api_settings_a1_teams_config_post(
     headers: HeaderMap,
     Json(req): Json<TeamsConfigRequest>,
 ) -> Response {
-    if let Err((status, code)) = verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await
-    {
-        return settings_auth_error_response("settings-integrations", status, code);
-    }
+    let actor = match verify_settings_mutation_auth(&headers, state.db.is_configured(), true).await {
+        Ok(actor) => actor,
+        Err((status, code)) => return settings_auth_error_response("settings-integrations", status, code),
+    };
     if !state.db.settings_mutations_allowed() {
         return settings_json_response(
             StatusCode::FORBIDDEN,
@@ -462,8 +462,22 @@ pub(super) async fn api_settings_a1_teams_config_post(
                 }),
             );
         }
-        if upsert_local_runtime_env_var(&state.workspace_root, "FDAI_TEAMS_OPS_ENDPOINT", wh)
-            .is_err()
+        let idem = extract_idempotency_key(&headers, "settings-a1-teams-webhook");
+        if let Err(response) = save_environment_setting(
+            &state,
+            "FDAI_TEAMS_OPS_ENDPOINT",
+            Some(wh),
+            &actor,
+            &idem,
+        )
+        .await
+        {
+            return *response;
+        }
+        // The local channel processes still read the private env file.
+        if !fdai_contracts::runtime_settings::is_deployed_venue()
+            && upsert_local_runtime_env_var(&state.workspace_root, "FDAI_TEAMS_OPS_ENDPOINT", wh)
+                .is_err()
         {
             return settings_json_response(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -578,15 +592,33 @@ pub(super) async fn api_settings_a1_teams_config_post(
     obj.insert("secrets_exposed".to_string(), json!(false));
     obj.insert("execution_authority".to_string(), json!(false));
 
-    let next_val = Value::Object(obj);
     let idem = extract_idempotency_key(&headers, "settings-a1-teams-config");
+    for (key, name) in [
+        ("teams_app_id", "FDAI_TEAMS_APP_ID"),
+        ("teams_tenant_id", "FDAI_TEAMS_TENANT_ID"),
+        ("teams_team_id", "FDAI_TEAMS_TEAM_ID"),
+        ("teams_channel_id", "FDAI_TEAMS_CHANNEL_ID"),
+    ] {
+        let Some(value) = obj.get(key).and_then(Value::as_str) else {
+            continue;
+        };
+        if fdai_contracts::runtime_settings::var(name).as_deref() == Ok(value) {
+            continue;
+        }
+        if let Err(response) =
+            save_environment_setting(&state, name, Some(value), &actor, &idem).await
+        {
+            return *response;
+        }
+    }
+    let next_val = Value::Object(obj);
     let persisted = if state.db.is_configured() {
         state
             .db
             .execute_audited_kv_mutation(
                 A1_BIDIRECTIONAL_KV_KEY,
                 &next_val.to_string(),
-                "console-v1-operator",
+                &actor,
                 "settings.integrations.a1_channel.teams_config",
                 &idem,
             )

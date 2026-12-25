@@ -61,6 +61,11 @@ use part2_merge_models_catalog_and_ver::{
     ModelDeploymentDeleteRequest, ModelProvisionApplyRequest, ModelProvisionCancelRequest,
     ModelProvisionPlanRequest, RuntimePatchRequest, T1ProbeConfigPatchRequest, T1ProbeRunRequest,
 };
+mod part11_environment_settings;
+use part11_environment_settings::{
+    api_settings_environment_variables, api_settings_environment_variables_patch,
+    save_channel_settings, save_environment_setting,
+};
 mod part3_settings_iam_azure_groups_ge;
 #[allow(unused_imports)]
 use part3_settings_iam_azure_groups_ge::{

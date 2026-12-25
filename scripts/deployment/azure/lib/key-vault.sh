@@ -15,6 +15,9 @@ _FDAI_KEY_VAULT_LOADED=1
 
 FDAI_KV_API_VERSION="2023-07-01"
 FDAI_KV_SECRETS_USER_ROLE="4633458b-17de-408a-b874-0445c86b69e6"
+FDAI_KV_SECRETS_OFFICER_ROLE="b86a8fe4-44ce-4948-aee5-eccb2c155cd7"
+# Holds every secret that operators enter in Settings, as JSON. The Console and the Operator API change it.
+FDAI_KV_SETTINGS_SECRET="fdai-settings-secrets"
 FDAI_KV_NAME=""
 FDAI_KV_ID=""
 FDAI_KV_URI=""
@@ -192,6 +195,31 @@ fdai_kv_put_secret() {
   return 1
 }
 
+# fdai_kv_ensure_settings_secret : creates the empty secret once and never replaces what operators saved.
+fdai_kv_ensure_settings_secret() {
+  local rc=0
+  az_read rest --method get --uri "$(_fdai_kv_arm)${FDAI_KV_ID}/secrets/${FDAI_KV_SETTINGS_SECRET}?api-version=${FDAI_KV_API_VERSION}" \
+    --query name -o tsv >/dev/null || rc=$?
+  case "$rc" in
+    0) return 0 ;;
+    3) printf '{}' | fdai_kv_put_secret "$FDAI_KV_SETTINGS_SECRET" ;;
+    *) echo "ERROR: could not check Key Vault secret '${FDAI_KV_SETTINGS_SECRET}' in '${FDAI_KV_NAME}'. Resume to try again." >&2; return 1 ;;
+  esac
+}
+
+# fdai_kv_aca_mount_settings < Container App JSON
+# Mounts the settings secret as a file when the app refers to it, and leaves any other app unchanged.
+fdai_kv_aca_mount_settings() {
+  jq -c --arg name "$FDAI_KV_SETTINGS_SECRET" '
+    if any(.properties.configuration.secrets[]?; .name == $name) then
+      .properties.template.volumes = ((.properties.template.volumes // [] | map(select(.name != $name)))
+        + [{name:$name, storageType:"Secret", secrets:[{secretRef:$name, path:$name}]}])
+      | .properties.template.containers[0] |= (
+          .volumeMounts = ((.volumeMounts // [] | map(select(.volumeName != $name))) + [{volumeName:$name, mountPath:"/mnt/\($name)"}])
+          | .env = ((.env // [] | map(select(.name != "FDAI_SETTINGS_SECRET_DIR"))) + [{name:"FDAI_SETTINGS_SECRET_DIR", value:"/mnt/\($name)"}]))
+    else . end'
+}
+
 # fdai_kv_ref_json <identity resource id> <secret name>... -> Container Apps secret array
 fdai_kv_ref_json() {
   local identity="$1"
@@ -216,10 +244,19 @@ fdai_kv_app_uses_refs() {
 }
 
 # ---------------------------------------------------------------------------
-# Access: each identity may read only the secrets that its app uses.
+# Access: each identity may read only the secrets that its app uses. A pair that ends in "|write" also
+# allows changes to that one secret.
 # ---------------------------------------------------------------------------
 
-# fdai_kv_missing_grants <principal>|<secret>... prints the pairs without a Secrets User assignment.
+# _fdai_kv_pair <principal>|<secret>[|write] : sets principal, secret, role, and access of the caller
+_fdai_kv_pair() {
+  local mode=""
+  IFS='|' read -r principal secret mode <<<"$1"
+  role="$FDAI_KV_SECRETS_USER_ROLE"; access="read"
+  if [[ "$mode" == "write" ]]; then role="$FDAI_KV_SECRETS_OFFICER_ROLE"; access="write"; fi
+}
+
+# fdai_kv_missing_grants <principal>|<secret>[|write]... prints the pairs without their role assignment.
 fdai_kv_missing_grants() {
   local list rc=0
   # Without a filter, Azure returns the assignments above, at, and below the vault in one answer.
@@ -227,13 +264,14 @@ fdai_kv_missing_grants() {
     --uri "$(_fdai_kv_arm)${FDAI_KV_ID}/providers/Microsoft.Authorization/roleAssignments?api-version=2022-04-01" \
     --query "value[].{p:properties.principalId,s:properties.scope,r:properties.roleDefinitionId}" -o json)" || rc=$?
   [[ "$rc" -eq 0 ]] && jq -e 'type == "array"' <<<"$list" >/dev/null 2>&1 || list='[]'
-  jq -r --arg vault "${FDAI_KV_ID,,}" --arg role "$FDAI_KV_SECRETS_USER_ROLE" '
-    [.[] | select((.r // "" | ascii_downcase) | endswith($role)) | "\(.p | ascii_downcase)|\(.s | ascii_downcase)"] as $have
+  jq -r --arg vault "${FDAI_KV_ID,,}" --arg read "$FDAI_KV_SECRETS_USER_ROLE" --arg write "$FDAI_KV_SECRETS_OFFICER_ROLE" '
+    [.[] | "\(.p | ascii_downcase)|\(.s | ascii_downcase)|\(.r // "" | ascii_downcase | split("/") | last)"] as $have
     | $ARGS.positional[]
     | (split("|")) as $pair
     | ($pair[0] | ascii_downcase) as $p
-    | select(($have | index("\($p)|\($vault)/secrets/\($pair[1] | ascii_downcase)")) == null
-        and ($have | index("\($p)|\($vault)")) == null)' --args "$@" <<<"$list"
+    | (if $pair[2] == "write" then $write else $read end) as $role
+    | select(($have | index("\($p)|\($vault)/secrets/\($pair[1] | ascii_downcase)|\($role)")) == null
+        and ($have | index("\($p)|\($vault)|\($role)")) == null)' --args "$@" <<<"$list"
 }
 
 # Stable assignment names let two runs, or a run and an administrator, ask for the same thing safely.
@@ -245,13 +283,14 @@ _fdai_kv_grant_guid() {
 
 # rc 0 granted, 2 the signed-in account may not assign roles, 1 other failure
 _fdai_kv_grant_one() {
-  local pair="$1" principal="${1%%|*}" secret="${1#*|}" err rc attempt
+  local pair="$1" principal secret role access err rc attempt
+  _fdai_kv_pair "$pair"
   for attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do
     rc=0
     err="$(az rest --method put \
       --uri "$(_fdai_kv_arm)${FDAI_KV_ID}/secrets/${secret}/providers/Microsoft.Authorization/roleAssignments/$(_fdai_kv_grant_guid "$pair")?api-version=2022-04-01" \
       --headers "Content-Type=application/json" \
-      --body "$(jq -cn --arg p "$principal" --arg r "/subscriptions/${SUB_ID}/providers/Microsoft.Authorization/roleDefinitions/${FDAI_KV_SECRETS_USER_ROLE}" \
+      --body "$(jq -cn --arg p "$principal" --arg r "/subscriptions/${SUB_ID}/providers/Microsoft.Authorization/roleDefinitions/${role}" \
         '{properties:{roleDefinitionId:$r,principalId:$p,principalType:"ServicePrincipal"}}')" -o none </dev/null 2>&1)" || rc=$?
     [[ "$rc" -eq 0 ]] && return 0
     grep -qi 'RoleAssignmentExists' <<<"$err" && return 0
@@ -264,18 +303,18 @@ _fdai_kv_grant_one() {
     break
   done
   # fdai-ignore: fdai-ql/shell-secret-echo reason=the variable holds the name of the secret, not its value
-  echo "ERROR: could not grant read access to Key Vault secret '${secret}': ${err%%$'\n'*}" >&2 # fdai-ignore: fdai-ql/shell-secret-log-cwe532 reason=the variable holds the name of the secret, not its value
+  echo "ERROR: could not grant ${access} access to Key Vault secret '${secret}': ${err%%$'\n'*}" >&2 # fdai-ignore: fdai-ql/shell-secret-log-cwe532 reason=the variable holds the name of the secret, not its value
   return 1
 }
 
-# fdai_kv_ensure_grants <principal>|<secret>... : rc 0 done, 2 the account may not assign roles, 1 failure
+# fdai_kv_ensure_grants <principal>|<secret>[|write]... : rc 0 done, 2 the account may not assign roles, 1 failure
 fdai_kv_ensure_grants() {
   local missing pair rc worst=0 pid
   local -a todo=() pids=()
   missing="$(fdai_kv_missing_grants "$@")" || return 1
   [[ -n "$missing" ]] && mapfile -t todo <<<"$missing"
   [[ ${#todo[@]} -gt 0 ]] || return 0
-  fdai_kv_log "Granting read access to ${#todo[@]} Key Vault secret(s)..."
+  fdai_kv_log "Granting access to ${#todo[@]} Key Vault secret(s)..."
   # The first call shows whether this account may assign roles before the others start.
   _fdai_kv_grant_one "${todo[0]}" || return $?
   for pair in "${todo[@]:1}"; do
@@ -291,10 +330,11 @@ fdai_kv_ensure_grants() {
 }
 
 fdai_kv_print_grant_commands() {
-  local pair
+  local pair principal secret role access
   for pair in "$@"; do
-    [[ -n "${pair%%|*}" ]] || continue
-    echo "az role assignment create --assignee-object-id \"${pair%%|*}\" --assignee-principal-type ServicePrincipal --role \"${FDAI_KV_SECRETS_USER_ROLE}\" --scope \"${FDAI_KV_ID}/secrets/${pair#*|}\""
+    _fdai_kv_pair "$pair"
+    [[ -n "$principal" ]] || continue
+    echo "az role assignment create --assignee-object-id \"${principal}\" --assignee-principal-type ServicePrincipal --role \"${role}\" --scope \"${FDAI_KV_ID}/secrets/${secret}\""
   done
 }
 
@@ -380,29 +420,27 @@ fdai_kv_explain_ref_failure() {
 # ---------------------------------------------------------------------------
 
 # fdai_kv_spc_json <namespace> <name> <client id> <tenant id> <vault secret>=<ENV KEY>[,<ENV KEY>]...
-# The SecretProviderClass and the Kubernetes Secret that it fills share <name>.
+# The SecretProviderClass and the Kubernetes Secret that it fills share <name>. A secret without keys
+# ("<vault secret>=") becomes only a file in the mount.
 fdai_kv_spc_json() {
   local ns="$1" name="$2" client="$3" tenant="$4"
   shift 4
   jq -cn --arg ns "$ns" --arg name "$name" --arg client "$client" --arg tenant "$tenant" --arg vault "$FDAI_KV_NAME" \
     --arg cloud "${FDAI_CLOUD_NAME:-AzureCloud}" '
-    [$ARGS.positional[] | (index("=")) as $i | {object: .[:$i], keys: (.[$i+1:] | split(","))}] as $items
+    [$ARGS.positional[] | (index("=")) as $i | {object: .[:$i], keys: (.[$i+1:] | split(",") | map(select(. != "")))}] as $items
+    | [$items[] | .object as $o | .keys[] | {objectName: $o, key: .}] as $data
     | {
         apiVersion: "secrets-store.csi.x-k8s.io/v1", kind: "SecretProviderClass",
         metadata: {name: $name, namespace: $ns, labels: {"app.kubernetes.io/part-of": "fdai"}},
-        spec: {
+        spec: ({
           provider: "azure",
           parameters: ({
             usePodIdentity: "false", clientID: $client, tenantId: $tenant, keyvaultName: $vault,
             objects: ("array:\n" + ([$items[] | "  - |\n    objectName: \(.object)\n    objectType: secret\n"] | join("")))
           } + (if $cloud == "AzureCloud" then {} else {
             cloudName: ({AzureChinaCloud: "AzureChinaCloud", AzureUSGovernment: "AzureUSGovernmentCloud"}[$cloud] // $cloud)
-          } end)),
-          secretObjects: [{
-            secretName: $name, type: "Opaque",
-            data: [$items[] | .object as $o | .keys[] | {objectName: $o, key: .}]
-          }]
-        }
+          } end))
+        } + (if $data == [] then {} else {secretObjects: [{secretName: $name, type: "Opaque", data: $data}]} end))
       }' --args "$@"
 }
 

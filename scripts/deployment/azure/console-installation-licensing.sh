@@ -158,7 +158,7 @@ create_profiled_core_aca() {
     tags_json="$(az_tags_json_object)"
   fi
   store_licensing_in_key_vault || return 1
-  secret_refs="$(fdai_kv_ref_json "$UAMI_CORE_ID" fdai-database-url operator-control-token installation-credential entitlement-recipient)" || return 1
+  secret_refs="$(fdai_kv_ref_json "$UAMI_CORE_ID" fdai-database-url operator-control-token "$FDAI_KV_SETTINGS_SECRET" installation-credential entitlement-recipient)" || return 1
   # The request holds Key Vault references only, never a secret value.
   body_file="$(mktemp /tmp/.fdai-core-profile-XXXXXX.json)" || return 1
   TEMP_FILES+=("$body_file")
@@ -176,7 +176,7 @@ create_profiled_core_aca() {
            env:($vars + [{name:"FDAI_RUNTIME_INSTALLATION_CREDENTIAL",secretRef:"installation-credential"},
                          {name:"FDAI_RUNTIME_ENTITLEMENT_RECIPIENT_KEY",secretRef:"entitlement-recipient"}])}]}}}
        + (if ($tags | length) > 0 then {tags: $tags} else {} end))
-    ' | fdai_pg_tls_aca_mount "${PG_CA_PEM:-}" >"$body_file" || return 1
+    ' | fdai_pg_tls_aca_mount "${PG_CA_PEM:-}" | fdai_kv_aca_mount_settings >"$body_file" || return 1
   put_aca_resource_with_acr_retry \
     "${ARM_ENDPOINT:-https://management.azure.com}/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${CA_CORE_NAME:-ca-fdai-core}?api-version=2025-01-01" \
     "$body_file" "${CA_CORE_NAME:-ca-fdai-core}" || {

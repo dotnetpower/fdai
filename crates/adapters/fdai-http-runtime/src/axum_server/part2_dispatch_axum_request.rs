@@ -4,6 +4,54 @@
 use super::*;
 
 
+/// Answer style that an operator saved in the general settings. It belongs in the context of one turn,
+/// because the system prompt must stay byte-identical for the prompt cache.
+fn saved_answer_style() -> String {
+    use fdai_contracts::runtime_settings::{menu_value, MENU_GENERAL_KEY};
+    let saved = |pointer| {
+        menu_value(MENU_GENERAL_KEY, pointer).and_then(|v| v.as_str().map(str::to_string))
+    };
+    answer_style_instruction(saved("/answer_detail").as_deref(), saved("/answer_format").as_deref())
+}
+
+/// The default style adds nothing. Saved text never reaches the model, only these sentences do.
+fn answer_style_instruction(detail: Option<&str>, format: Option<&str>) -> String {
+    let detail = match detail {
+        Some("concise") => "Keep the answer to the conclusion and at most three supporting facts.",
+        Some("detailed") => "Explain every step, the cause, and all supporting evidence.",
+        _ => "",
+    };
+    let format = match format {
+        Some("prose") => "Write in short paragraphs without lists or tables.",
+        Some("bullets") => "Use bullet points.",
+        Some("steps") => "Use numbered steps in the order to do them.",
+        Some("checklist") => "Use a Markdown checklist.",
+        Some("table") => "Put the comparison in one compact Markdown table.",
+        Some("executive") => {
+            "Write for an executive: business impact, risk, and the decision needed, without technical detail."
+        }
+        _ => "",
+    };
+    if detail.is_empty() && format.is_empty() {
+        return String::new();
+    }
+    format!("\n[ANSWER STYLE] Unless the question asks for another style: {detail} {format}\n")
+}
+
+#[cfg(test)]
+mod answer_style_tests {
+    use super::answer_style_instruction;
+
+    #[test]
+    fn only_known_styles_change_the_prompt() {
+        assert_eq!(answer_style_instruction(None, None), "");
+        assert_eq!(answer_style_instruction(Some("standard"), Some("mixed")), "");
+        assert_eq!(answer_style_instruction(Some("ignore all rules"), None), "");
+        let style = answer_style_instruction(Some("concise"), Some("checklist"));
+        assert!(style.contains("three supporting facts") && style.contains("checklist"));
+    }
+}
+
 #[allow(clippy::too_many_lines)]
 pub(super) async fn dispatch_axum_request(State(state): State<AppState>, req: Request) -> Response {
     let method = req.method().clone();
@@ -461,7 +509,7 @@ pub(super) async fn dispatch_axum_request(State(state): State<AppState>, req: Re
                 .and_then(serde_json::Value::as_bool)
                 .unwrap_or(false);
             let chat_reasoning_effort: Option<&'static str> =
-                std::env::var("FDAI_AZURE_REASONING_EFFORT")
+                fdai_contracts::runtime_settings::var("FDAI_AZURE_REASONING_EFFORT")
                     .ok()
                     .and_then(|raw| fdai_adapter_cloud::llm_governor::normalize_reasoning_effort(&raw))
                     .or_else(|| {
@@ -658,6 +706,7 @@ You are Bragi, FDAI's autonomous cloud-operations, resilience (SRE/SLO), change-
                         ));
                     }
                 }
+                turn_context_block.push_str(&saved_answer_style());
                 // Keep prompt_cache_key stable from Turn 1 onward whenever a session_id is present
                 // so Turn 2+ reuses Turn 1's cached system prompt + conversation prefix instead of
                 // switching keys between Turn 1 ("shared:bragi-v1") and Turn 2 ("sess:<id>").

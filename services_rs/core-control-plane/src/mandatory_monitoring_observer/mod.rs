@@ -190,7 +190,7 @@ impl MandatoryMonitoringObserverConfig {
                     }
                 }
             }
-        } else if let Ok(inline_json) = std::env::var("FDAI_MANDATORY_POLICY_JSON") {
+        } else if let Ok(inline_json) = fdai_contracts::runtime_settings::var("FDAI_MANDATORY_POLICY_JSON") {
             let trimmed = inline_json.trim();
             if !trimmed.is_empty() {
                 policy_source = String::from("env:FDAI_MANDATORY_POLICY_JSON");
@@ -205,7 +205,7 @@ impl MandatoryMonitoringObserverConfig {
             }
         }
         // Opt-in Kudu probe flag always respects explicit env override (default false).
-        if std::env::var("FDAI_MANDATORY_KUDU_PROBE_ENABLED").is_ok() {
+        if fdai_contracts::runtime_settings::var("FDAI_MANDATORY_KUDU_PROBE_ENABLED").is_ok() {
             policy.enable_kudu_artifact_probe =
                 env_bool("FDAI_MANDATORY_KUDU_PROBE_ENABLED", false);
         }
@@ -1568,7 +1568,7 @@ fn current_unix_ms() -> i64 {
 }
 
 fn env_bool(key: &str, default: bool) -> bool {
-    std::env::var(key)
+    fdai_contracts::runtime_settings::var(key)
         .ok()
         .map(|v| {
             let low = v.trim().to_ascii_lowercase();
@@ -1578,7 +1578,7 @@ fn env_bool(key: &str, default: bool) -> bool {
 }
 
 fn env_u64(key: &str, default: u64) -> u64 {
-    std::env::var(key)
+    fdai_contracts::runtime_settings::var(key)
         .ok()
         .and_then(|v| v.trim().parse::<u64>().ok())
         .unwrap_or(default)

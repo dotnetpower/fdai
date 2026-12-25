@@ -215,7 +215,7 @@ async fn get_live_coverage_matrix(
         .filter(|s| !s.is_empty())
         .map(ToOwned::to_owned)
         .or_else(|| {
-            std::env::var("FDAI_PRIMARY_SUBSCRIPTION_ID")
+            fdai_contracts::runtime_settings::var("FDAI_PRIMARY_SUBSCRIPTION_ID")
                 .ok()
                 .filter(|s| !s.trim().is_empty())
         })

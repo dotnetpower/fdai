@@ -85,7 +85,7 @@ impl AzureInventoryObserverState {
             ));
         }
 
-        let max_concurrency = std::env::var("FDAI_ARM_FAST_CONCURRENCY")
+        let max_concurrency = fdai_contracts::runtime_settings::var("FDAI_ARM_FAST_CONCURRENCY")
             .ok()
             .and_then(|v| v.trim().parse::<usize>().ok())
             .unwrap_or(8)

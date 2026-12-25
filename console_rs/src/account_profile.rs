@@ -93,11 +93,11 @@ fn setting_is(value: Option<&str>, expected: &str) -> bool {
 }
 
 pub(crate) fn photo_enabled() -> bool {
-    setting_is(std::env::var("FDAI_CONSOLE_ACCOUNT_PHOTO").ok().as_deref(), "graph")
+    setting_is(fdai_contracts::runtime_settings::var("FDAI_CONSOLE_ACCOUNT_PHOTO").ok().as_deref(), "graph")
 }
 
 fn org_name_enabled() -> bool {
-    setting_is(std::env::var("FDAI_CONSOLE_ORG_NAME").ok().as_deref(), "arm")
+    setting_is(fdai_contracts::runtime_settings::var("FDAI_CONSOLE_ORG_NAME").ok().as_deref(), "arm")
 }
 
 /// Fixed `(Microsoft Graph, Azure Resource Manager)` hosts of the active Azure cloud. The value
@@ -219,7 +219,7 @@ pub(crate) async fn organization_name(
     }
     let tenant = tenant_id.filter(|id| is_uuid(id))?.to_ascii_lowercase();
     let recorded = recorded_org_name(
-        std::env::var("FDAI_CONSOLE_ORG_DISPLAY_NAME").ok().as_deref(),
+        fdai_contracts::runtime_settings::var("FDAI_CONSOLE_ORG_DISPLAY_NAME").ok().as_deref(),
         std::env::var("FDAI_ENTRA_TENANT_ID").ok().as_deref(),
         &tenant,
     );

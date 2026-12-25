@@ -3251,6 +3251,9 @@ key_vault_grant_pairs() {
     "${UAMI_OPERATOR_PRINCIPAL}|fdai-database-url" "${UAMI_OPERATOR_PRINCIPAL}|easy-auth-assertion-key"
     "${UAMI_OPERATOR_PRINCIPAL}|operator-control-token"
     "${UAMI_CORE_PRINCIPAL}|fdai-database-url" "${UAMI_CORE_PRINCIPAL}|operator-control-token"
+    # Settings saves entered secrets here; the Operator API stores the address of a Slack installation.
+    "${UAMI_CONSOLE_PRINCIPAL}|${FDAI_KV_SETTINGS_SECRET}|write" "${UAMI_OPERATOR_PRINCIPAL}|${FDAI_KV_SETTINGS_SECRET}|write"
+    "${UAMI_CORE_PRINCIPAL}|${FDAI_KV_SETTINGS_SECRET}"
   )
   if [[ "$RUNTIME" == "aca" ]]; then
     KEY_VAULT_GRANTS+=("${UAMI_CONSOLE_PRINCIPAL}|microsoft-provider-authentication-secret")
@@ -6309,9 +6312,9 @@ MIG_PRIV_DOCKER_EOF
       elif ! aca_apps_match_openai_settings "$_CORE_APP_JSON" "$_OP_APP_JSON" "$_CON_APP_JSON"; then
         echo "[deploy-console-azure] Azure OpenAI settings of the installed apps differ from this run; updating the apps."
         _WL_OK=0
-      elif ! fdai_kv_app_uses_refs "$_CORE_APP_JSON" fdai-database-url operator-control-token \
-        || ! fdai_kv_app_uses_refs "$_OP_APP_JSON" fdai-database-url easy-auth-assertion-key operator-control-token \
-        || ! fdai_kv_app_uses_refs "$_CON_APP_JSON" fdai-database-url easy-auth-assertion-key operator-control-token microsoft-provider-authentication-secret; then
+      elif ! fdai_kv_app_uses_refs "$_CORE_APP_JSON" fdai-database-url operator-control-token "$FDAI_KV_SETTINGS_SECRET" \
+        || ! fdai_kv_app_uses_refs "$_OP_APP_JSON" fdai-database-url easy-auth-assertion-key operator-control-token "$FDAI_KV_SETTINGS_SECRET" \
+        || ! fdai_kv_app_uses_refs "$_CON_APP_JSON" fdai-database-url easy-auth-assertion-key operator-control-token "$FDAI_KV_SETTINGS_SECRET" microsoft-provider-authentication-secret; then
         echo "[deploy-console-azure] The installed apps do not read all secrets from Key Vault '${FDAI_KV_NAME}'; updating the apps."
         _WL_OK=0
       elif ! fdai_pg_tls_aca_has_ca "$PG_CA_PEM" "$_CORE_APP_JSON" \
@@ -6536,7 +6539,7 @@ MIG_PRIV_DOCKER_EOF
             }]
           }
         }
-      } + (if ($tags | length) > 0 then { tags: $tags } else {} end))' | fdai_pg_tls_aca_mount "$PG_CA_PEM" > "$put_json"
+      } + (if ($tags | length) > 0 then { tags: $tags } else {} end))' | fdai_pg_tls_aca_mount "$PG_CA_PEM" | fdai_kv_aca_mount_settings > "$put_json"
     put_aca_resource_with_acr_retry "$app_uri" "$put_json" "$app_name"
     rm -f "$put_json"
     wait_containerapp_provisioned "$app_name"
@@ -6548,7 +6551,8 @@ MIG_PRIV_DOCKER_EOF
   printf '%s' "$FDAI_DB_DSN" | fdai_kv_put_secret fdai-database-url
   printf '%s' "$OPERATOR_CONTROL_TOKEN" | fdai_kv_put_secret operator-control-token
   printf '%s' "$ASSERT_KEY" | fdai_kv_put_secret easy-auth-assertion-key
-  _CONSOLE_SECRET_NAMES=(fdai-database-url easy-auth-assertion-key operator-control-token)
+  fdai_kv_ensure_settings_secret
+  _CONSOLE_SECRET_NAMES=(fdai-database-url easy-auth-assertion-key operator-control-token "$FDAI_KV_SETTINGS_SECRET")
   if [[ -n "${EXISTING_ENTRA_AUTH_SECRET:-}" ]]; then
     printf '%s' "$EXISTING_ENTRA_AUTH_SECRET" | fdai_kv_put_secret microsoft-provider-authentication-secret
     _CONSOLE_SECRET_NAMES+=(microsoft-provider-authentication-secret)
@@ -6557,7 +6561,7 @@ MIG_PRIV_DOCKER_EOF
   if [[ -n "$LICENSING_CREDENTIAL" ]]; then
     create_profiled_core_aca "${CORE_APP_ENV[@]}"
   else
-    ACA_UPSERT_SECRETS_JSON="$(fdai_kv_ref_json "$UAMI_CORE_ID" fdai-database-url operator-control-token)"
+    ACA_UPSERT_SECRETS_JSON="$(fdai_kv_ref_json "$UAMI_CORE_ID" fdai-database-url operator-control-token "$FDAI_KV_SETTINGS_SECRET")"
     upsert_aca_workload_arm "$CA_CORE_NAME" "$(application_image core-control-plane)" \
       "$UAMI_CORE_ID" false 8014 1 2 0.5 "1.0Gi" "core" "${CORE_APP_ENV[@]}"
     unset ACA_UPSERT_SECRETS_JSON
@@ -6583,11 +6587,12 @@ MIG_PRIV_DOCKER_EOF
     FDAI_STATE_STORE_DSN=secretref:fdai-database-url
     FDAI_EASY_AUTH_ASSERTION_KEY=secretref:easy-auth-assertion-key
     FDAI_OPERATOR_CONTROL_TOKEN=secretref:operator-control-token
+    "FDAI_SETTINGS_KEY_VAULT_URI=${FDAI_KV_URI}"
     "${APPI_ENV_ARGS[@]}"
     "${STENCIL_ENV_ARGS[@]}"
     "${LLM_ENV_ARGS[@]}"
   )
-  ACA_UPSERT_SECRETS_JSON="$(fdai_kv_ref_json "$UAMI_OPERATOR_ID" fdai-database-url easy-auth-assertion-key operator-control-token)"
+  ACA_UPSERT_SECRETS_JSON="$(fdai_kv_ref_json "$UAMI_OPERATOR_ID" fdai-database-url easy-auth-assertion-key operator-control-token "$FDAI_KV_SETTINGS_SECRET")"
   upsert_aca_workload_arm "$CA_OPERATOR_NAME" "$(application_image operator-service)" \
     "$UAMI_OPERATOR_ID" false 8010 1 2 0.5 "1.0Gi" "operator-api" "${OPERATOR_APP_ENV[@]}"
 
@@ -6617,6 +6622,7 @@ MIG_PRIV_DOCKER_EOF
     FDAI_STATE_STORE_DSN=secretref:fdai-database-url
     FDAI_EASY_AUTH_ASSERTION_KEY=secretref:easy-auth-assertion-key
     FDAI_OPERATOR_CONTROL_TOKEN=secretref:operator-control-token
+    "FDAI_SETTINGS_KEY_VAULT_URI=${FDAI_KV_URI}"
     "FDAI_NETWORK_MODE=${NETWORK_MODE}"
     "${CONSOLE_ACCOUNT_ENV_ARGS[@]}"
     "${APPI_ENV_ARGS[@]}"
@@ -7503,12 +7509,17 @@ fi
 printf '%s' "$FDAI_DB_DSN" | fdai_kv_put_secret fdai-database-url
 printf '%s' "$OPERATOR_CONTROL_TOKEN" | fdai_kv_put_secret operator-control-token
 printf '%s' "$ASSERT_KEY" | fdai_kv_put_secret easy-auth-assertion-key
+fdai_kv_ensure_settings_secret
 _K8S_DB_MAP="fdai-database-url=FDAI_DATABASE_URL,FDAI_STATE_STORE_DSN"
 _K8S_TOKEN_MAP="operator-control-token=FDAI_OPERATOR_CONTROL_TOKEN"
 _K8S_ASSERT_MAP="easy-auth-assertion-key=FDAI_EASY_AUTH_ASSERTION_KEY"
 fdai_kv_aks_apply_class "$K8S_NAMESPACE" fdai-kv-core "$UAMI_CORE_CLIENT_ID" "$TENANT_ID" "$_K8S_DB_MAP" "$_K8S_TOKEN_MAP"
 fdai_kv_aks_apply_class "$K8S_NAMESPACE" fdai-kv-operator "$UAMI_OPERATOR_CLIENT_ID" "$TENANT_ID" "$_K8S_DB_MAP" "$_K8S_TOKEN_MAP" "$_K8S_ASSERT_MAP"
 fdai_kv_aks_apply_class "$K8S_NAMESPACE" fdai-kv-console "$UAMI_CONSOLE_CLIENT_ID" "$TENANT_ID" "$_K8S_DB_MAP" "$_K8S_TOKEN_MAP" "$_K8S_ASSERT_MAP"
+# Entered settings secrets: a mounted file only, so no Kubernetes Secret keeps a copy.
+fdai_kv_aks_apply_class "$K8S_NAMESPACE" fdai-kv-settings-core "$UAMI_CORE_CLIENT_ID" "$TENANT_ID" "${FDAI_KV_SETTINGS_SECRET}="
+fdai_kv_aks_apply_class "$K8S_NAMESPACE" fdai-kv-settings-operator "$UAMI_OPERATOR_CLIENT_ID" "$TENANT_ID" "${FDAI_KV_SETTINGS_SECRET}="
+fdai_kv_aks_apply_class "$K8S_NAMESPACE" fdai-kv-settings-console "$UAMI_CONSOLE_CLIENT_ID" "$TENANT_ID" "${FDAI_KV_SETTINGS_SECRET}="
 _K8S_CORE_VALUES=(FDAI_DATABASE_URL "$FDAI_DB_DSN" FDAI_STATE_STORE_DSN "$FDAI_DB_DSN" FDAI_OPERATOR_CONTROL_TOKEN "$OPERATOR_CONTROL_TOKEN")
 _K8S_AUTH_VALUES=("${_K8S_CORE_VALUES[@]}" FDAI_EASY_AUTH_ASSERTION_KEY "$ASSERT_KEY")
 fdai_kv_aks_drop_stale_secret "$K8S_NAMESPACE" fdai-kv-core "${_K8S_CORE_VALUES[@]}"
@@ -7763,6 +7774,7 @@ fi
 # window from default template tags or missing SA/env).
 render_and_apply_aks_deployment() {
   local manifest_file="$1" container_name="$2" target_image="$3" sa_name="$4" kv_class="$5"
+  local settings_class="${5/#fdai-kv-/fdai-kv-settings-}"
   shift 5
   local rendered_json
   rendered_json="$(mktemp /tmp/.fdai-aks-deploy-XXXXXX.json)"
@@ -7774,8 +7786,9 @@ render_and_apply_aks_deployment() {
       ' > "$rendered_json"
   local -a kv_keys=(FDAI_DATABASE_URL FDAI_STATE_STORE_DSN FDAI_OPERATOR_CONTROL_TOKEN)
   [[ "$kv_class" == "fdai-kv-core" ]] || kv_keys+=(FDAI_EASY_AUTH_ASSERTION_KEY)
-  kubectl set env --local -f "$rendered_json" "$@" -o json \
+  kubectl set env --local -f "$rendered_json" "$@" "FDAI_SETTINGS_SECRET_DIR=/mnt/${settings_class}" -o json \
     | fdai_kv_aks_attach "$kv_class" "${kv_keys[@]}" \
+    | fdai_kv_aks_attach "$settings_class" \
     | if [[ "$kv_class" == "fdai-kv-core" && -n "$LICENSING_CREDENTIAL" ]]; then
         fdai_kv_aks_attach fdai-kv-core-licensing FDAI_RUNTIME_INSTALLATION_CREDENTIAL FDAI_RUNTIME_ENTITLEMENT_RECIPIENT_KEY
       else
@@ -7823,6 +7836,7 @@ render_and_apply_aks_deployment \
   "fdai-operator-sa" \
   fdai-kv-operator \
   FDAI_EXECUTION_VENUE=deployed \
+  FDAI_SETTINGS_KEY_VAULT_URI="${FDAI_KV_URI}" \
   FDAI_REPO_ROOT=/app \
   FDAI_OPERATOR_SERVICE_HOST=0.0.0.0 \
   HOST=0.0.0.0 \
@@ -7846,6 +7860,7 @@ render_and_apply_aks_deployment \
   "fdai-console-sa" \
   fdai-kv-console \
   FDAI_EXECUTION_VENUE=deployed \
+  FDAI_SETTINGS_KEY_VAULT_URI="${FDAI_KV_URI}" \
   HOME=/tmp \
   XDG_CONFIG_HOME=/tmp/.config \
   XDG_CACHE_HOME=/tmp/.cache \

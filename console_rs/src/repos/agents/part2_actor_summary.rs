@@ -469,7 +469,7 @@ fn build_baseline_stewardship_projection() -> Value {
         "Odin", "Thor", "Forseti", "Huginn", "Heimdall", "Vidar", "Var", "Bragi", "Saga", "Mimir",
         "Muninn", "Norns", "Njord", "Freyr", "Loki",
     ];
-    let maintainers: Vec<String> = std::env::var("FDAI_MAINTAINERS")
+    let maintainers: Vec<String> = fdai_contracts::runtime_settings::var("FDAI_MAINTAINERS")
         .ok()
         .map(|raw| {
             raw.split(',')
@@ -729,6 +729,68 @@ pub async fn fetch_handover_stewardship(db: &DbHandle) -> Value {
 
 pub const HANDOVER_STEWARD_OVERRIDES_KV_KEY: &str = "runtime:agents:stewardship:overrides:v1";
 
+/// The access settings screen saves one steward per agent and duty under this prefix.
+const IAM_STEWARD_ASSIGNMENT_KV_PREFIX: &str = "settings:iam:assignment:";
+
+/// Two screens can assign stewards. The later change wins for each agent and duty.
+fn merge_iam_steward_assignments(agents: &mut Map<String, Value>, assignments: &[(Value, String)]) {
+    for (record, saved_at) in assignments {
+        let text = |key: &str| record.get(key).and_then(Value::as_str).map_or("", str::trim);
+        let duty = text("duty");
+        let agent = PANTHEON_NAMES.iter().find(|n| n.eq_ignore_ascii_case(text("agent")));
+        let (Some(agent), "primary" | "backup") = (agent, duty) else {
+            continue;
+        };
+        let current = agents.entry((*agent).to_string()).or_insert_with(|| json!({}));
+        let changed_later = current
+            .get("updated_at")
+            .and_then(Value::as_str)
+            // Compare whole seconds: one of the two times can have a fraction.
+            .is_some_and(|at| at.get(..19) > saved_at.get(..19));
+        if changed_later {
+            continue;
+        }
+        let revoked = record.get("revoked") == Some(&Value::Bool(true));
+        let name = if text("assignee_name").is_empty() { text("assignee_id") } else { text("assignee_name") };
+        current[duty] = json!(if revoked { "" } else { name });
+    }
+    // An agent without any steward falls back to the stewards of the deployment.
+    agents.retain(|_, entry| {
+        ["primary", "backup"]
+            .iter()
+            .any(|duty| entry.get(*duty).and_then(Value::as_str).is_some_and(|n| !n.trim().is_empty()))
+    });
+}
+
+#[cfg(test)]
+mod steward_assignment_tests {
+    use super::*;
+
+    fn assignment(duty: &str, name: &str, revoked: bool, at: &str) -> (Value, String) {
+        let record = json!({"agent": "thor", "duty": duty, "assignee_id": name, "revoked": revoked});
+        (record, at.to_string())
+    }
+
+    #[test]
+    fn the_later_assignment_wins_and_a_revoked_one_disappears() {
+        let saved = json!({"primary": "first", "backup": "second", "updated_at": "2026-01-02T00:00:00.5Z"});
+        let mut agents = Map::from_iter([(String::from("Thor"), saved)]);
+        merge_iam_steward_assignments(
+            &mut agents,
+            &[
+                assignment("primary", "older", false, "2026-01-01T00:00:00Z"),
+                assignment("backup", "newer", false, "2026-01-03T00:00:00Z"),
+            ],
+        );
+        assert_eq!((&agents["Thor"]["primary"], &agents["Thor"]["backup"]), (&json!("first"), &json!("newer")));
+
+        let mut only_revoked = Map::new();
+        let revoked = [assignment("primary", "gone", true, "2026-01-01T00:00:00Z")];
+        merge_iam_steward_assignments(&mut only_revoked, &revoked);
+        assert!(only_revoked.is_empty());
+    }
+}
+
 fn sanitize_steward_field(raw: &str, max_len: usize) -> String {
     raw.trim()
         .chars()
@@ -755,24 +817,35 @@ pub async fn apply_handover_steward_overrides(db: &DbHandle, payload: &mut Value
         return;
     }
     let ov_sql = format!(
-        "SELECT value::text, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-         FROM state_kv WHERE key = {} LIMIT 1",
-        pg_quote_literal(HANDOVER_STEWARD_OVERRIDES_KV_KEY)
+        "SELECT key, value::text, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+         FROM state_kv WHERE key = {} OR starts_with(key, {})",
+        pg_quote_literal(HANDOVER_STEWARD_OVERRIDES_KV_KEY),
+        pg_quote_literal(IAM_STEWARD_ASSIGNMENT_KV_PREFIX)
     );
     let Ok(qr) = db.query_single_readonly(&ov_sql).await else {
         return;
     };
-    let Some(row) = qr.rows.first() else {
-        return;
-    };
-    let ov_raw = cell_str(row, 0);
-    let ov_updated_at = cell_str(row, 1);
-    let Ok(ov_doc) = serde_json::from_str::<Value>(&ov_raw) else {
-        return;
-    };
-    let Some(ov_agents) = ov_doc.get("agents").and_then(Value::as_object) else {
-        return;
-    };
+    let mut ov_agents = Map::new();
+    let mut iam_assignments = Vec::new();
+    let mut ov_updated_at = String::new();
+    for row in &qr.rows {
+        let Ok(doc) = serde_json::from_str::<Value>(&cell_str(row, 1)) else {
+            continue;
+        };
+        let saved_at = cell_str(row, 2);
+        if cell_str(row, 0) == HANDOVER_STEWARD_OVERRIDES_KV_KEY {
+            if let Some(agents) = doc.get("agents").and_then(Value::as_object) {
+                ov_agents.clone_from(agents);
+            }
+        } else {
+            iam_assignments.push((doc, saved_at.clone()));
+        }
+        if saved_at > ov_updated_at {
+            ov_updated_at = saved_at;
+        }
+    }
+    merge_iam_steward_assignments(&mut ov_agents, &iam_assignments);
+    let ov_agents = &ov_agents;
     if ov_agents.is_empty() {
         return;
     }

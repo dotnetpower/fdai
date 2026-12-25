@@ -19,9 +19,6 @@
         `운영 데이터 연결 · 리전 ${regionTxt} · LLM 호출 ${d.total_invocations ?? 0}건`
       );
       const savedModelPrefs = d.saved_preferences?.values || null;
-      if (!isFormPanelDirty("settings-models") && savedModelPrefs && typeof savedModelPrefs.deterministic_first === "boolean") {
-        setSwitchInitial(document.getElementById("slDeterministicFirstSwitch"), savedModelPrefs.deterministic_first);
-      }
       const narSel = document.getElementById("slNarratorSelect");
       if (!isFormPanelDirty("settings-models") && narSel) {
         const cands = Array.isArray(d.narrator?.candidates) ? d.narrator.candidates : [];
@@ -313,23 +310,19 @@
       const expHint = document.getElementById("slApprovalExpiryHint");
       if (d.approval_expiry_min != null) {
         setControlInitial(document.getElementById("slApprovalExpiry"), d.approval_expiry_min);
-        if (expHint) expHint.textContent = `실측 저장값: ${d.approval_expiry_min}분 · 지정 시간 내 응답이 없으면 요청이 자동 취소됩니다.`;
+        if (expHint) expHint.textContent = `저장값: ${d.approval_expiry_min}분 · 이 시간이 지난 요청은 승인할 수 없습니다.`;
       } else if (expHint && d.approval_expiry_measured === false) {
-        expHint.textContent = "미측정 (미저장 · 기본 표시값: 15분) · 지정 시간 내 응답이 없으면 요청이 자동 취소됩니다.";
+        expHint.textContent = "저장하지 않으면 15분 · 이 시간이 지난 요청은 승인할 수 없습니다.";
       }
       if (d.turn_budget_sec != null) setControlInitial(document.getElementById("slTurnBudget"), d.turn_budget_sec);
       const concHint = document.getElementById("slBatchConcHint");
       if (d.batch_concurrency != null) {
         setControlInitial(document.getElementById("slBatchConcurrency"), d.batch_concurrency);
-        if (concHint) concHint.textContent = `실측 저장값: ${d.batch_concurrency} · 폭주 방지를 위한 동시성 제한 (1~4)`;
+        if (concHint) concHint.textContent = `저장값: ${d.batch_concurrency} · 한도를 넘는 토론은 시작하지 않습니다 (1~4)`;
       } else if (concHint && d.batch_concurrency_measured === false) {
-        concHint.textContent = "미측정 (미저장 · 기본 표시값: 2) · 폭주 방지를 위한 동시성 제한 (1~4)";
+        concHint.textContent = "저장하지 않으면 1 · 한도를 넘는 토론은 시작하지 않습니다 (1~4)";
       }
-      if (d.availability_policy && typeof d.availability_policy === "object") {
-        setControlInitial(document.getElementById("slRuntimeJson"), JSON.stringify(d.availability_policy, null, 2));
-      } else {
-        setControlInitial(document.getElementById("slRuntimeJson"), "{}");
-      }
+      setSwitchInitial(document.getElementById("slOutageAlertSwitch"), d.availability_policy?.enabled !== false);
       const panel = document.querySelector('[data-sl-form-panel="settings-runtime"]');
       if (panel) {
         if (Number.isSafeInteger(d.revision) && d.revision >= 0) {
@@ -342,8 +335,7 @@
       const rtHealth = d.runtime || {};
       const healthSummary = `프로세스 ${d.process_runtime_count ?? 0}개 · 영속 저장소 ${rtHealth.state_store_durable ? "정상" : "미확인"} · 기본 전송 ${rtHealth.primary_transport_configured ? "연결됨" : "미구성"}`;
       const revUpdated = `${revLabel}${d.updated_at ? ` · 최근 갱신 ${slHumanize.ts(d.updated_at)}` : ""}`;
-      const availObj = d.availability_policy && typeof d.availability_policy === "object" ? d.availability_policy : {};
-      const availSummary = `${availObj.enabled ? "활성" : "비활성"}${availObj.max_age_seconds != null ? ` · 최대 경과 ${availObj.max_age_seconds}초` : ""}${Array.isArray(availObj.resource_types) && availObj.resource_types.length ? ` · 대상 ${availObj.resource_types.length}종` : ""}`;
+      const outageAlertsOn = d.availability_policy?.enabled !== false;
       const rtFooterLinks = [
         { href: "/settings/diagnostics", label: "시스템 상태 진단 →" },
         { href: buildCrossPanelUrl("trust-routing", null), label: "신뢰 라우팅 정책 →" },
@@ -397,21 +389,21 @@
         },
         {
           id: "policy:batch-concurrency",
-          title: "배치 동시 실행 상한",
+          title: "에이전트 토론 동시 실행 상한",
           badgeText: d.batch_concurrency_measured ? `동시 ${d.batch_concurrency}건` : "기본 표시값",
           badgeTone: d.batch_concurrency_measured ? "live" : "neutral",
-          body: "동시 작업 폭주를 방지하기 위한 배치 실행 상한입니다 (허용 1~4).",
-          val: d.batch_concurrency_measured ? `동시 ${d.batch_concurrency}건 (저장됨)` : "미저장 · 기본 표시값 2건",
+          body: "동시에 진행할 수 있는 에이전트 토론 수입니다 (허용 1~4).",
+          val: d.batch_concurrency_measured ? `동시 ${d.batch_concurrency}건 (저장됨)` : "저장하지 않음 · 1건",
           guide: "부하가 높을 때는 1~2로 낮추고, 변경 시 즉시 자동 저장됩니다."
         },
         {
           id: "policy:availability-policy",
-          title: "리소스 가용성 탐지 정책",
-          badgeText: availObj.enabled ? "활성" : "비활성",
-          badgeTone: availObj.enabled ? "live" : "neutral",
-          body: "관측 신선도 임계치와 대상 리소스 유형별 가용성 탐지 기준을 정의합니다.",
-          val: availSummary,
-          guide: "JSON 편집 후 [JSON 정렬]로 구문을 검증하고 정책 리비전으로 저장하세요."
+          title: "리소스 장애 알림",
+          badgeText: outageAlertsOn ? "켜짐" : "꺼짐",
+          badgeTone: outageAlertsOn ? "live" : "sre",
+          body: "Azure Resource Health가 장애를 보고하면 긴급 알림을 보냅니다.",
+          val: outageAlertsOn ? "켜짐" : "꺼짐 · 장애 알림을 받지 못합니다",
+          guide: "장애 알림을 다른 도구로 받을 때만 끄세요."
         }
       ];
       runtimePolicyDefs.forEach((item) => {
@@ -728,7 +720,9 @@
         if (ocr && typeof ocr === "object") {
           const stateMap = { absent: "미생성", ready: "사용 가능", configured: "구성됨" };
           const stTxt = stateMap[ocr.azure_resource_state] || String(ocr.azure_resource_state || "미측정");
-          ocrAzureSub.textContent = `실측 리소스 상태: ${stTxt} · 사용 가능 여부: ${ocr.azure_available === true ? "예" : "아니오"}`;
+          ocrAzureSub.textContent = ocr.azure_available === true
+            ? `리소스 상태: ${stTxt} · 사용 가능`
+            : `리소스 상태: ${stTxt} · 선택은 전환 요청으로만 저장되고, 보호 계획 승인 전까지 Rust OCR로 읽습니다`;
         } else {
           ocrAzureSub.textContent = "미측정 (Azure Document Intelligence 상태 미수집)";
         }

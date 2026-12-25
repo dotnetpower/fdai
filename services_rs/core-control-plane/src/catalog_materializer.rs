@@ -935,7 +935,7 @@ fn build_stewardship_projection(repo_root: &Path) -> (Value, usize) {
     let parsed = parse_yaml_to_value(&raw);
     let root = parsed.get("stewardship").unwrap_or(&parsed);
 
-    let env_maintainers: Vec<String> = std::env::var("FDAI_MAINTAINERS")
+    let env_maintainers: Vec<String> = fdai_contracts::runtime_settings::var("FDAI_MAINTAINERS")
         .ok()
         .map(|s| {
             s.split(',')

@@ -214,6 +214,48 @@ const THOR_EXECUTOR_ID: &str = "thor-isolated-executor";
 
 type ApprovalRejection = (StatusCode, &'static str);
 
+const DEFAULT_APPROVAL_EXPIRY_MIN: u64 = 15;
+
+/// Limits that the runtime policy screen puts on approvals.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ApprovalPolicy {
+    /// The strict read-only profile blocks every change, even an approved one.
+    read_only: bool,
+    expiry_min: u64,
+}
+
+impl ApprovalPolicy {
+    fn from_saved_settings() -> Self {
+        use fdai_contracts::runtime_settings::{menu_value, MENU_RUNTIME_KEY};
+        Self::new(
+            menu_value(MENU_RUNTIME_KEY, "/changes/autonomy_profile").as_ref(),
+            menu_value(MENU_RUNTIME_KEY, "/changes/approval_expiry_min").as_ref(),
+        )
+    }
+
+    fn new(profile: Option<&Value>, expiry_min: Option<&Value>) -> Self {
+        Self {
+            read_only: profile.and_then(Value::as_str) == Some("strict-readonly"),
+            expiry_min: expiry_min
+                .and_then(Value::as_u64)
+                .filter(|minutes| (5..=120).contains(minutes))
+                .unwrap_or(DEFAULT_APPROVAL_EXPIRY_MIN),
+        }
+    }
+
+    /// An alert that is raised again gets a new record time, so an ongoing problem stays approvable.
+    fn check(self, alert: &Value, now_s: u64) -> Result<(), ApprovalRejection> {
+        if self.read_only {
+            return Err((StatusCode::FORBIDDEN, "runtime_policy_is_read_only"));
+        }
+        let recorded_at_s = alert.get("recorded_at_s").and_then(Value::as_u64).unwrap_or(0);
+        if now_s.saturating_sub(recorded_at_s) > self.expiry_min * 60 {
+            return Err((StatusCode::CONFLICT, "approval_request_expired"));
+        }
+        Ok(())
+    }
+}
+
 /// What an approval may dispatch. Every field comes from the recorded alert.
 #[derive(Debug, PartialEq, Eq)]
 struct ApprovedDispatch {
@@ -229,6 +271,8 @@ fn resolve_alert_approval(
     items: &[Value],
     alert_id: &str,
     body: &Value,
+    policy: ApprovalPolicy,
+    now_s: u64,
 ) -> Result<ApprovedDispatch, ApprovalRejection> {
     let text = |value: &Value, key: &str| -> String {
         value
@@ -247,6 +291,7 @@ fn resolve_alert_approval(
     {
         return Err((StatusCode::CONFLICT, "alert_not_pending_approval"));
     }
+    policy.check(alert, now_s)?;
     let logical_target = text(alert, "scope");
     let action_type = text(alert, "recommended_action");
     if logical_target.is_empty() || action_type.is_empty() {
@@ -316,10 +361,23 @@ async fn post_approve_alert_to_thor(
             Json(json!({"error": "alert_inbox_unavailable"})),
         );
     };
+    // An operator can switch to read-only at any moment, so read the policy now. Without it, refuse.
+    if fdai_http_runtime::runtime_settings_store::refresh(&pg).await.is_err() {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"error": "runtime_policy_unavailable"})),
+        );
+    }
     let ApprovedDispatch {
         logical_target,
         action_type,
-    } = match resolve_alert_approval(&load_inbox_items_pg(&pg).await, alert_id, &body) {
+    } = match resolve_alert_approval(
+        &load_inbox_items_pg(&pg).await,
+        alert_id,
+        &body,
+        ApprovalPolicy::from_saved_settings(),
+        unix_now_s(),
+    ) {
         Ok(dispatch) => dispatch,
         Err((status, code)) => return (status, Json(json!({"error": code}))),
     };
@@ -488,13 +546,42 @@ mod tests {
             "recommended_action": "restore_if_unplanned",
             "requires_hil_approval": status != "informational",
             "approval_status": status,
+            "recorded_at_s": NOW_S - 60,
         })]
+    }
+
+    const NOW_S: u64 = 1_800_000_000;
+
+    fn resolve(items: &[Value], alert_id: &str, body: &Value) -> Result<ApprovedDispatch, ApprovalRejection> {
+        resolve_alert_approval(items, alert_id, body, ApprovalPolicy::new(None, None), NOW_S)
+    }
+
+    #[test]
+    fn the_runtime_policy_limits_approvals() {
+        let items = recorded_alert("pending");
+        let resolve_with = |policy, now_s| {
+            resolve_alert_approval(&items, "alert-1", &json!({}), policy, now_s).map(|_| ())
+        };
+        let read_only = ApprovalPolicy::new(Some(&json!("strict-readonly")), None);
+        assert_eq!(
+            resolve_with(read_only, NOW_S),
+            Err((StatusCode::FORBIDDEN, "runtime_policy_is_read_only"))
+        );
+        let recorded_at_s = NOW_S - 60;
+        let ten_minutes = ApprovalPolicy::new(None, Some(&json!(10)));
+        assert_eq!(resolve_with(ten_minutes, recorded_at_s + 600), Ok(()));
+        assert_eq!(
+            resolve_with(ten_minutes, recorded_at_s + 601),
+            Err((StatusCode::CONFLICT, "approval_request_expired"))
+        );
+        let out_of_range = ApprovalPolicy::new(None, Some(&json!(9_999)));
+        assert_eq!(out_of_range.expiry_min, DEFAULT_APPROVAL_EXPIRY_MIN);
     }
 
     #[test]
     fn approval_dispatches_only_what_the_alert_recorded() {
         let items = recorded_alert("pending");
-        let approved = resolve_alert_approval(&items, "alert-1", &json!({})).expect("pending");
+        let approved = resolve(&items, "alert-1", &json!({})).expect("pending");
         assert_eq!(approved.logical_target, "sub-1/nsg-1");
         assert_eq!(approved.action_type, "restore_if_unplanned");
 
@@ -503,7 +590,7 @@ mod tests {
             json!({"action_type": "delete_resource_group"}),
         ] {
             assert_eq!(
-                resolve_alert_approval(&items, "alert-1", &body),
+                resolve(&items, "alert-1", &body),
                 Err((StatusCode::CONFLICT, "approval_does_not_match_alert"))
             );
         }
@@ -512,12 +599,12 @@ mod tests {
     #[test]
     fn unknown_or_already_decided_alerts_cannot_be_approved() {
         assert_eq!(
-            resolve_alert_approval(&recorded_alert("pending"), "alert-forged", &json!({})),
+            resolve(&recorded_alert("pending"), "alert-forged", &json!({})),
             Err((StatusCode::NOT_FOUND, "alert_not_found"))
         );
         for status in ["dispatched_to_thor", "thor_rejected", "informational"] {
             assert_eq!(
-                resolve_alert_approval(&recorded_alert(status), "alert-1", &json!({})),
+                resolve(&recorded_alert(status), "alert-1", &json!({})),
                 Err((StatusCode::CONFLICT, "alert_not_pending_approval"))
             );
         }

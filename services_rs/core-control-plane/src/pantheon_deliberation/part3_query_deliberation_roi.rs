@@ -1196,7 +1196,7 @@ pub(super) async fn handle_deliberation_intervene(
         },
     };
 
-    let Ok(_permit) = state.run_semaphore.clone().try_acquire_owned() else {
+    let Some(_permit) = state.try_start_run() else {
         return (
             StatusCode::CONFLICT,
             Json(json!({ "ok": false, "error": "deliberation_already_running" })),

@@ -256,7 +256,7 @@ pub(super) fn resolve_slack_oauth_state(
     headers: &HeaderMap,
     saved_kv: Option<&Value>,
 ) -> (Option<String>, Option<String>, String, bool, bool) {
-    let env_client_id = std::env::var("FDAI_SLACK_OAUTH_CLIENT_ID")
+    let env_client_id = fdai_contracts::runtime_settings::var("FDAI_SLACK_OAUTH_CLIENT_ID")
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| is_valid_slack_client_id(s));
@@ -267,11 +267,11 @@ pub(super) fn resolve_slack_oauth_state(
         .filter(|s| is_valid_slack_client_id(s));
     let client_id = env_client_id.or(kv_client_id);
 
-    let env_redirect = std::env::var("FDAI_SLACK_OAUTH_REDIRECT_URI")
+    let env_redirect = fdai_contracts::runtime_settings::var("FDAI_SLACK_OAUTH_REDIRECT_URI")
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| is_safe_https_oauth_redirect_uri(s));
-    let public_base_redirect = std::env::var("FDAI_CONSOLE_PUBLIC_URL")
+    let public_base_redirect = fdai_contracts::runtime_settings::var("FDAI_CONSOLE_PUBLIC_URL")
         .ok()
         .map(|s| {
             format!(
@@ -296,7 +296,7 @@ pub(super) fn resolve_slack_oauth_state(
             .and_then(|v| v.get("app_display_name"))
             .and_then(Value::as_str),
     );
-    let client_secret_configured = std::env::var("FDAI_SLACK_OAUTH_CLIENT_SECRET")
+    let client_secret_configured = fdai_contracts::runtime_settings::var("FDAI_SLACK_OAUTH_CLIENT_SECRET")
         .ok()
         .is_some_and(|s| !s.trim().is_empty());
     let https_redirect_ready = redirect_uri.is_some();
@@ -376,13 +376,13 @@ pub(super) fn env_var_name_for_provider(provider: &str) -> &'static str {
     match provider {
         "slack" => "FDAI_SLACK_OPS_WEBHOOK_URL",
         "teams" => "FDAI_TEAMS_OPS_ENDPOINT",
-        _ => "FDAI_NOTIFICATION_BINDINGS_JSON",
+        _ => "FDAI_ALERT_WEBHOOK_URL",
     }
 }
 
 pub(super) fn detect_env_notification_webhooks() -> Vec<Value> {
     let mut items = Vec::new();
-    if let Ok(slack_url) = std::env::var("FDAI_SLACK_OPS_WEBHOOK_URL") {
+    if let Ok(slack_url) = fdai_contracts::runtime_settings::var("FDAI_SLACK_OPS_WEBHOOK_URL") {
         let trimmed = slack_url.trim();
         if !trimmed.is_empty() && is_safe_webhook_url(trimmed) {
             items.push(json!({
@@ -399,8 +399,8 @@ pub(super) fn detect_env_notification_webhooks() -> Vec<Value> {
         }
     }
     if let (Ok(bot_tok), Ok(ch_id)) = (
-        std::env::var("FDAI_SLACK_BOT_TOKEN"),
-        std::env::var("FDAI_SLACK_OPS_CHANNEL_ID"),
+        fdai_contracts::runtime_settings::var("FDAI_SLACK_BOT_TOKEN"),
+        fdai_contracts::runtime_settings::var("FDAI_SLACK_OPS_CHANNEL_ID"),
     ) {
         let tok_t = bot_tok.trim();
         let ch_t = ch_id.trim();
@@ -427,7 +427,7 @@ pub(super) fn detect_env_notification_webhooks() -> Vec<Value> {
             }));
         }
     }
-    if let Ok(teams_url) = std::env::var("FDAI_TEAMS_OPS_ENDPOINT") {
+    if let Ok(teams_url) = fdai_contracts::runtime_settings::var("FDAI_TEAMS_OPS_ENDPOINT") {
         let trimmed = teams_url.trim();
         if !trimmed.is_empty() && is_safe_webhook_url(trimmed) {
             items.push(json!({
@@ -443,7 +443,7 @@ pub(super) fn detect_env_notification_webhooks() -> Vec<Value> {
             }));
         }
     }
-    if let Ok(raw_json) = std::env::var("FDAI_NOTIFICATION_BINDINGS_JSON") {
+    if let Ok(raw_json) = fdai_contracts::runtime_settings::var("FDAI_NOTIFICATION_BINDINGS_JSON") {
         if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(raw_json.trim()) {
             for (binding_id, spec) in map.into_iter().take(MAX_REGISTERED_WEBHOOKS) {
                 let kind = spec
@@ -459,7 +459,7 @@ pub(super) fn detect_env_notification_webhooks() -> Vec<Value> {
                     .and_then(Value::as_str)
                     .unwrap_or("");
                 let masked = if !endpoint_env.is_empty() {
-                    std::env::var(endpoint_env)
+                    fdai_contracts::runtime_settings::var(endpoint_env)
                         .ok()
                         .filter(|u| is_safe_webhook_url(u))
                         .map_or_else(
@@ -850,7 +850,7 @@ pub(super) async fn api_settings_slack_oauth_start(
     headers: HeaderMap,
     payload: Option<Json<SlackOauthStartRequest>>,
 ) -> Response {
-    if let Err((status, code)) = verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await {
+    if let Err((status, code)) = verify_settings_mutation_auth(&headers, state.db.is_configured(), true).await {
         return settings_json_response(
             status,
             json!({
@@ -1041,7 +1041,23 @@ pub(super) async fn api_settings_slack_oauth_callback(
                 "url_masked": url_masked,
                 "secrets_exposed": false
             });
-            let _ = upsert_webhook_metadata_record(&state, &headers, record).await;
+            // The operator service stored the address. Without this row, services ignore it.
+            let store = payload.get("secret_store").and_then(Value::as_str);
+            let recorded = match store {
+                Some(store) => record_stored_secret(&state, "FDAI_SLACK_OPS_WEBHOOK_URL", store, &headers).await,
+                None => Err(String::from("secret_store_not_reported")),
+            };
+            if recorded.is_err()
+                || !matches!(
+                    upsert_webhook_metadata_record(&state, &headers, record).await,
+                    Ok(Some(_))
+                )
+            {
+                return Redirect::to(
+                    "/settings/integrations?slack_oauth=error&reason=address_not_saved",
+                )
+                .into_response();
+            }
             return Redirect::to(&format!(
                 "/settings/integrations?slack_oauth=connected&channel={}",
                 percent_encode_rfc3986(channel_name)
@@ -1054,6 +1070,28 @@ pub(super) async fn api_settings_slack_oauth_callback(
         "/settings/integrations?slack_oauth=pending_exchange&reason=operator_exchange_unavailable",
     )
     .into_response()
+}
+
+/// Marks a secret as configured when another FDAI service already put it in the shared secret store.
+async fn record_stored_secret(
+    state: &AppState,
+    name: &str,
+    store: &str,
+    headers: &HeaderMap,
+) -> Result<Value, String> {
+    let idem = extract_idempotency_key(headers, "settings-integrations-slack-oauth-address");
+    let receipt = state
+        .db
+        .execute_audited_kv_mutation(
+            &format!("{}{name}", fdai_contracts::runtime_settings::SETTING_KEY_PREFIX),
+            &json!({"configured": true, "store": sanitize_kv_segment(store)}).to_string(),
+            "console-v1-operator",
+            "settings.environment.set",
+            &idem,
+        )
+        .await?;
+    let _ = state.db.reload_saved_settings().await;
+    Ok(receipt)
 }
 
 async fn upsert_webhook_metadata_record(
@@ -1077,7 +1115,11 @@ async fn upsert_webhook_metadata_record(
         .unwrap_or("webhook-1");
     let mut updated: Vec<Value> = existing_list
         .into_iter()
-        .filter(|it| it.get("id").and_then(Value::as_str) != Some(new_id))
+        // One address exists per variable, so a new channel replaces the one that used it before.
+        .filter(|it| {
+            it.get("id").and_then(Value::as_str) != Some(new_id)
+                && it.get("env_var_name") != record.get("env_var_name")
+        })
         .take(MAX_REGISTERED_WEBHOOKS - 1)
         .collect();
     updated.insert(0, record);
@@ -1115,7 +1157,7 @@ pub(super) async fn api_settings_integrations_webhook_register(
     headers: HeaderMap,
     Json(req): Json<WebhookRegisterRequest>,
 ) -> Response {
-    let _verified_actor = match verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await {
+    let verified_actor = match verify_settings_mutation_auth(&headers, state.db.is_configured(), true).await {
         Ok(actor) => actor,
         Err((status, code)) => {
             return settings_auth_error_response("settings-integrations", status, code);
@@ -1196,7 +1238,7 @@ pub(super) async fn api_settings_integrations_webhook_register(
         .filter(|s| !s.is_empty() && s.len() <= MAX_ID_LEN && !has_control_chars(s))
         .map_or(default_label, ToString::to_string);
 
-    // Mask immediately; raw_url is never stored or echoed back.
+    // Only the secret store gets raw_url. The record and the response get the masked form.
     let masked = mask_webhook_url(raw_url);
     let tail_seg: String = masked
         .chars()
@@ -1229,6 +1271,15 @@ pub(super) async fn api_settings_integrations_webhook_register(
         "url_masked": masked,
         "secrets_exposed": false
     });
+
+    if state.db.settings_mutations_allowed() {
+        let idem = extract_idempotency_key(&headers, "settings-integrations-webhook-url");
+        if let Err(response) =
+            save_environment_setting(&state, env_var_name, Some(raw_url), &verified_actor, &idem).await
+        {
+            return *response;
+        }
+    }
 
     match upsert_webhook_metadata_record(&state, &headers, record.clone()).await {
         Ok(Some(receipt)) => settings_json_response(
@@ -1279,7 +1330,7 @@ pub(super) async fn api_settings_integrations_webhook_delete(
     headers: HeaderMap,
     Json(req): Json<WebhookDeleteRequest>,
 ) -> Response {
-    let verified_actor = match verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await {
+    let verified_actor = match verify_settings_mutation_auth(&headers, state.db.is_configured(), true).await {
         Ok(actor) => actor,
         Err((status, code)) => {
             return settings_auth_error_response("settings-integrations", status, code);
@@ -1321,12 +1372,26 @@ pub(super) async fn api_settings_integrations_webhook_delete(
         .flatten()
         .and_then(|(v, _)| v.get("channels").and_then(Value::as_array).cloned())
         .unwrap_or_default();
-    let before = existing_list.len();
-    let remaining: Vec<Value> = existing_list
+    let (deleted, remaining): (Vec<Value>, Vec<Value>) = existing_list
         .into_iter()
-        .filter(|it| it.get("id").and_then(Value::as_str) != Some(target_id))
-        .collect();
-    let removed = before.saturating_sub(remaining.len());
+        .partition(|it| it.get("id").and_then(Value::as_str) == Some(target_id));
+    let removed = deleted.len();
+    // Clear the address first. If that fails, the channel must stay visible because it still sends.
+    for name in deleted.iter().filter_map(|it| it.get("env_var_name").and_then(Value::as_str)) {
+        let shared = remaining.iter().any(|it| it.get("env_var_name").and_then(Value::as_str) == Some(name));
+        let editable = fdai_contracts::runtime_settings::catalog()
+            .get(name)
+            .is_some_and(fdai_contracts::runtime_settings::SettingSpec::is_editable);
+        if shared || !editable {
+            continue;
+        }
+        let idem = extract_idempotency_key(&headers, "settings-integrations-webhook-url-clear");
+        if let Err(response) =
+            save_environment_setting(&state, name, None, &verified_actor, &idem).await
+        {
+            return *response;
+        }
+    }
 
     let payload = json!({
         "channels": remaining,
@@ -1487,7 +1552,7 @@ pub(super) fn build_a1_bidirectional_summary(
     let edge_env = fdai_dir.as_ref().map(|d| d.join("local-channel-edge.env"));
 
     let lookup_local = |key: &str| -> Option<String> {
-        if let Ok(v) = std::env::var(key) {
+        if let Ok(v) = fdai_contracts::runtime_settings::var(key) {
             let t = v.trim();
             if !t.is_empty() {
                 return Some(t.to_string());

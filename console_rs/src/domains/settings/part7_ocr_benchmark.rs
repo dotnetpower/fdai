@@ -51,7 +51,7 @@ pub(super) async fn api_settings_integrations_ocr_samples() -> Response {
         .await
         .unwrap_or_default();
     let table_vision = fdai_http_runtime::fdai_table_vision::probe_table_vision_readiness();
-    let azure_configured = std::env::var("FDAI_AZURE_DOC_INTEL_ENDPOINT")
+    let azure_configured = fdai_contracts::runtime_settings::var("FDAI_AZURE_DOC_INTEL_ENDPOINT")
         .ok()
         .is_some_and(|v| !v.trim().is_empty());
 

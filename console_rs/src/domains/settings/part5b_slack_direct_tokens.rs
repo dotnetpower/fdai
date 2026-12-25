@@ -173,7 +173,7 @@ fn token_cache_fingerprint(token: &str) -> String {
 }
 
 pub(super) fn lookup_local_slack_bot_token(workspace_root: Option<&Path>) -> Option<String> {
-    if let Ok(v) = std::env::var("FDAI_SLACK_BOT_TOKEN") {
+    if let Ok(v) = fdai_contracts::runtime_settings::var("FDAI_SLACK_BOT_TOKEN") {
         let t = v.trim();
         if t.starts_with("xoxb-") {
             return Some(t.to_string());
@@ -782,70 +782,6 @@ pub(super) struct SlackDirectTokensRequest {
     pub(super) slack_app_id: Option<String>,
 }
 
-fn constant_time_eq_secret(a: &str, b: &str) -> bool {
-    let ab = a.as_bytes();
-    let bb = b.as_bytes();
-    if ab.len() != bb.len() {
-        return false;
-    }
-    let mut diff = 0_u8;
-    for (x, y) in ab.iter().zip(bb.iter()) {
-        diff |= x ^ y;
-    }
-    diff == 0
-}
-
-/// Fail-closed Approver/Owner authentication before persisting live Slack secret tokens.
-async fn verify_slack_secret_write_auth(
-    headers: &HeaderMap,
-    expected_control_token: Option<&str>,
-) -> Result<(), (StatusCode, &'static str)> {
-    let valid_expected = expected_control_token.filter(|t| t.len() >= 16);
-    if let Some(provided) = headers
-        .get("x-fdai-operator-token")
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        if let Some(expected) = valid_expected {
-            if constant_time_eq_secret(provided, expected) {
-                return Ok(());
-            }
-            return Err((StatusCode::FORBIDDEN, "invalid_operator_control_token"));
-        }
-    }
-    if let Ok(auth) = fdai_http_runtime::OperatorAuthenticator::from_env() {
-        let auth_hdr = headers
-            .get(axum::http::header::AUTHORIZATION)
-            .and_then(|v| v.to_str().ok());
-        return match auth
-            .require_any(
-                auth_hdr,
-                &[
-                    fdai_http_runtime::OperatorRole::Approver,
-                    fdai_http_runtime::OperatorRole::Owner,
-                ],
-            )
-            .await
-        {
-            Ok(_) => Ok(()),
-            Err(fdai_http_runtime::AuthError::Unauthenticated(_)) => {
-                Err((StatusCode::UNAUTHORIZED, "operator_authentication_required"))
-            }
-            Err(fdai_http_runtime::AuthError::Forbidden(_)) => {
-                Err((StatusCode::FORBIDDEN, "approver_or_owner_role_required"))
-            }
-        };
-    }
-    if valid_expected.is_some() {
-        return Err((StatusCode::UNAUTHORIZED, "operator_authentication_required"));
-    }
-    Err((
-        StatusCode::SERVICE_UNAVAILABLE,
-        "operator_authenticator_unconfigured",
-    ))
-}
-
 pub(super) async fn api_settings_a1_slack_tokens_post(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -863,21 +799,12 @@ pub(super) async fn api_settings_a1_slack_tokens_post(
         );
     }
 
-    let expected_tok = std::env::var("FDAI_OPERATOR_CONTROL_TOKEN")
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| s.len() >= 16);
-    if let Err((status, code)) = verify_slack_secret_write_auth(&headers, expected_tok.as_deref()).await {
-        return settings_json_response(
-            status,
-            json!({
-                "error": code,
-                "message": "Persisting Slack credentials requires verified Approver or Owner credentials.",
-                "secrets_exposed": false,
-                "persisted": false
-            }),
-        );
-    }
+    let actor = match verify_settings_mutation_auth(&headers, state.db.is_configured(), true).await {
+        Ok(actor) => actor,
+        Err((status, code)) => {
+            return settings_auth_error_response("settings-integrations", status, code);
+        }
+    };
 
     let raw_app = req
         .app_token
@@ -1018,20 +945,12 @@ pub(super) async fn api_settings_a1_slack_tokens_post(
         env_updates.push(("FDAI_SLACK_APP_ID", aid.as_str()));
     }
 
-    let saved_keys = match upsert_local_channel_edge_env_vars(&state.workspace_root, &env_updates) {
-        Ok(keys) => keys,
-        Err(_) => {
-            return settings_json_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({
-                    "error": "slack_token_file_write_failed",
-                    "message": "Failed to persist Slack tokens to local secure env file.",
-                    "secrets_exposed": false,
-                    "persisted": false
-                }),
-            );
-        }
-    };
+    let idem = extract_idempotency_key(&headers, "settings-a1-slack-tokens");
+    let saved_keys =
+        match save_channel_settings(&state, &env_updates, &actor, &idem).await {
+            Ok(keys) => keys,
+            Err(response) => return *response,
+        };
 
     if let Ok(mut guard) = slack_meta_cache().lock() {
         guard.clear();
@@ -1065,7 +984,7 @@ pub(super) async fn api_settings_a1_slack_tokens_post(
             .execute_audited_kv_mutation(
                 A1_BIDIRECTIONAL_KV_KEY,
                 &next_val.to_string(),
-                "console-v1-operator",
+                &actor,
                 "settings.integrations.a1_channel.slack_app_id",
                 &idem,
             )
@@ -1214,10 +1133,10 @@ pub(super) async fn api_settings_a1_slack_channel_select_post(
     headers: HeaderMap,
     Json(req): Json<SlackChannelSelectRequest>,
 ) -> Response {
-    if let Err((status, code)) = verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await
-    {
-        return settings_auth_error_response("settings-integrations", status, code);
-    }
+    let actor = match verify_settings_mutation_auth(&headers, state.db.is_configured(), true).await {
+        Ok(actor) => actor,
+        Err((status, code)) => return settings_auth_error_response("settings-integrations", status, code),
+    };
     if !state.db.settings_mutations_allowed() {
         return settings_json_response(
             StatusCode::FORBIDDEN,
@@ -1240,10 +1159,17 @@ pub(super) async fn api_settings_a1_slack_channel_select_post(
         );
     }
 
-    let _ = upsert_local_channel_edge_env_vars(
-        &state.workspace_root,
+    let idem = extract_idempotency_key(&headers, "settings-a1-slack-approval-channel");
+    if let Err(response) = save_channel_settings(
+        &state,
         &[("FDAI_SLACK_APPROVAL_CHANNEL_ID", ch_id)],
-    );
+        &actor,
+        &idem,
+    )
+    .await
+    {
+        return *response;
+    }
 
     let existing_kv = if state.db.is_configured() {
         repos::settings::fetch_kv_exact(&state.db, A1_BIDIRECTIONAL_KV_KEY)
@@ -1270,7 +1196,7 @@ pub(super) async fn api_settings_a1_slack_channel_select_post(
         .execute_audited_kv_mutation(
             A1_BIDIRECTIONAL_KV_KEY,
             &next_val.to_string(),
-            "console-v1-operator",
+            &actor,
             "settings.integrations.a1_channel.slack_channel_select",
             &idem,
         )
@@ -1350,10 +1276,10 @@ pub(super) async fn api_settings_a1_slack_auto_map_self_post(
     headers: HeaderMap,
     Json(req): Json<SlackAutoMapSelfRequest>,
 ) -> Response {
-    if let Err((status, code)) = verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await
-    {
-        return settings_auth_error_response("settings-integrations", status, code);
-    }
+    let actor = match verify_settings_mutation_auth(&headers, state.db.is_configured(), true).await {
+        Ok(actor) => actor,
+        Err((status, code)) => return settings_auth_error_response("settings-integrations", status, code),
+    };
     if !state.db.settings_mutations_allowed() {
         return settings_json_response(
             StatusCode::FORBIDDEN,
@@ -1465,26 +1391,24 @@ pub(super) async fn api_settings_a1_slack_auto_map_self_post(
     }
 
     let edge_env = state.workspace_root.join(".fdai/local-channel-edge.env");
-    let mut map_obj = parse_env_file_value(&edge_env, "FDAI_SLACK_PRINCIPAL_MAP_JSON")
+    let mut map_obj = fdai_contracts::runtime_settings::var("FDAI_SLACK_PRINCIPAL_MAP_JSON")
+        .ok()
+        .or_else(|| parse_env_file_value(&edge_env, "FDAI_SLACK_PRINCIPAL_MAP_JSON"))
         .and_then(|raw| serde_json::from_str::<Map<String, Value>>(&raw).ok())
         .unwrap_or_default();
     map_obj.insert(uid.clone(), json!(owner_principal));
     let serialized = Value::Object(map_obj).to_string();
 
-    if upsert_local_channel_edge_env_vars(
-        &state.workspace_root,
+    let idem = extract_idempotency_key(&headers, "settings-a1-slack-principal-map");
+    if let Err(response) = save_channel_settings(
+        &state,
         &[("FDAI_SLACK_PRINCIPAL_MAP_JSON", serialized.as_str())],
+        &actor,
+        &idem,
     )
-    .is_err()
+    .await
     {
-        return settings_json_response(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({
-                "error": "principal_map_write_failed",
-                "message": "Failed to persist FDAI_SLACK_PRINCIPAL_MAP_JSON.",
-                "secrets_exposed": false
-            }),
-        );
+        return *response;
     }
 
     let saved_kv = if state.db.is_configured() {
@@ -1768,37 +1692,5 @@ pub(super) async fn api_settings_a1_slack_send_test_post(
                 "secrets_exposed": false
             }),
         ),
-    }
-}
-
-#[cfg(test)]
-mod slack_direct_token_auth_tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn slack_secret_write_auth_fails_closed_without_valid_credentials() {
-        let empty = HeaderMap::new();
-        let expected = "slack-secret-write-control-token-99";
-        assert_eq!(
-            verify_slack_secret_write_auth(&empty, Some(expected)).await,
-            Err((StatusCode::UNAUTHORIZED, "operator_authentication_required"))
-        );
-
-        let mut wrong = HeaderMap::new();
-        wrong.insert(
-            "x-fdai-operator-token",
-            axum::http::HeaderValue::from_static("wrong-control-token-00"),
-        );
-        assert_eq!(
-            verify_slack_secret_write_auth(&wrong, Some(expected)).await,
-            Err((StatusCode::FORBIDDEN, "invalid_operator_control_token"))
-        );
-
-        let mut ok = HeaderMap::new();
-        ok.insert(
-            "x-fdai-operator-token",
-            axum::http::HeaderValue::from_static(expected),
-        );
-        assert_eq!(verify_slack_secret_write_auth(&ok, Some(expected)).await, Ok(()));
     }
 }

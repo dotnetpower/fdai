@@ -573,9 +573,9 @@ pub fn build_operational_alert_persist_sql(
     alert_id: &str,
     ev: &OperationalAlertEvent,
 ) -> String {
-    let console_base = std::env::var("FDAI_CONSOLE_PUBLIC_URL")
+    let console_base = fdai_contracts::runtime_settings::var("FDAI_CONSOLE_PUBLIC_URL")
         .ok()
-        .or_else(|| std::env::var("FDAI_CONSOLE_ORIGIN").ok());
+        .or_else(|| fdai_contracts::runtime_settings::var("FDAI_CONSOLE_ORIGIN").ok());
     let console_url = build_console_alert_deep_link(console_base.as_deref(), alert_id, ev);
     let kv_key = format!("runtime:operational-alert:{alert_id}");
     let kv_val = json!({
@@ -1145,9 +1145,9 @@ async fn dispatch_alert(
 type AlertTarget = (&'static str, &'static str, String, Value);
 
 async fn collect_alert_targets(alert_id: &str, event: &OperationalAlertEvent) -> Vec<AlertTarget> {
-    let console_base = std::env::var("FDAI_CONSOLE_PUBLIC_URL")
+    let console_base = fdai_contracts::runtime_settings::var("FDAI_CONSOLE_PUBLIC_URL")
         .ok()
-        .or_else(|| std::env::var("FDAI_CONSOLE_ORIGIN").ok());
+        .or_else(|| fdai_contracts::runtime_settings::var("FDAI_CONSOLE_ORIGIN").ok());
     let console_url = build_console_alert_deep_link(console_base.as_deref(), alert_id, event);
     let webhook_payload = json!({
         "text": format!(
@@ -1176,7 +1176,7 @@ async fn collect_alert_targets(alert_id: &str, event: &OperationalAlertEvent) ->
         ("FDAI_SLACK_OPS_WEBHOOK_URL", "slack", "ops"),
         ("FDAI_SLACK_WEBHOOK_URL", "slack", "default"),
     ] {
-        if let Ok(raw_url) = std::env::var(env_key) {
+        if let Ok(raw_url) = fdai_contracts::runtime_settings::var(env_key) {
             let trimmed = raw_url.trim().to_string();
             if !trimmed.is_empty() && seen_urls.insert(trimmed.clone()) {
                 dispatch_targets.push((channel, binding, trimmed, webhook_payload.clone()));
@@ -1187,7 +1187,7 @@ async fn collect_alert_targets(alert_id: &str, event: &OperationalAlertEvent) ->
         ("FDAI_TEAMS_OPS_ENDPOINT", "ops"),
         ("FDAI_TEAMS_WEBHOOK_URL", "default"),
     ] {
-        if let Ok(teams_url) = std::env::var(env_key) {
+        if let Ok(teams_url) = fdai_contracts::runtime_settings::var(env_key) {
             let trimmed = teams_url.trim().to_string();
             if !trimmed.is_empty() && seen_urls.insert(trimmed.clone()) {
                 let card = build_teams_adaptive_card_payload(alert_id, event, &console_url);
@@ -1195,10 +1195,10 @@ async fn collect_alert_targets(alert_id: &str, event: &OperationalAlertEvent) ->
             }
         }
     }
-    if let Ok(email_url) = std::env::var("FDAI_EMAIL_WEBHOOK_URL") {
+    if let Ok(email_url) = fdai_contracts::runtime_settings::var("FDAI_EMAIL_WEBHOOK_URL") {
         let trimmed = email_url.trim().to_string();
         if !trimmed.is_empty() && seen_urls.insert(trimmed.clone()) {
-            let mut recipients: Vec<String> = std::env::var("FDAI_ALERT_EMAIL_TO")
+            let mut recipients: Vec<String> = fdai_contracts::runtime_settings::var("FDAI_ALERT_EMAIL_TO")
                 .unwrap_or_default()
                 .split([',', ';'])
                 .map(|s| s.trim().to_string())
@@ -1247,7 +1247,7 @@ pub fn build_operational_alert_routes() -> Router {
             "/internal/alerts/status",
             get(|| async {
                 let check_env = |k: &str| {
-                    std::env::var(k)
+                    fdai_contracts::runtime_settings::var(k)
                         .ok()
                         .is_some_and(|v| validate_outbound_webhook_url(&v).is_ok())
                 };
@@ -1258,9 +1258,9 @@ pub fn build_operational_alert_routes() -> Router {
                 let email_configured = check_env("FDAI_EMAIL_WEBHOOK_URL");
                 let webhook_configured =
                     check_env("FDAI_ALERT_WEBHOOK_URL") || slack_configured || teams_configured || email_configured;
-                let console_url_configured = std::env::var("FDAI_CONSOLE_PUBLIC_URL")
+                let console_url_configured = fdai_contracts::runtime_settings::var("FDAI_CONSOLE_PUBLIC_URL")
                     .ok()
-                    .or_else(|| std::env::var("FDAI_CONSOLE_ORIGIN").ok())
+                    .or_else(|| fdai_contracts::runtime_settings::var("FDAI_CONSOLE_ORIGIN").ok())
                     .is_some_and(|v| sanitize_console_base_url(&v).is_some());
                 let snap = ledger()
                     .lock()

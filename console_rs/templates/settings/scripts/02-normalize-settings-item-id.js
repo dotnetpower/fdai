@@ -520,7 +520,6 @@
     function syncGeneralDerived() {
       const tzInput = document.getElementById("slTzInput");
       const tz = (tzInput?.value || "").trim();
-      const hrRaw = Number(document.getElementById("slBriefingHour")?.value ?? 9);
       const tzHint = document.getElementById("slTzHint");
       const validTz = isValidIanaTz(tz);
       if (tzInput) {
@@ -533,21 +532,7 @@
           ? `유효한 표준 시간대입니다 (${tz}).`
           : "유효한 국제 표준 시간대(예: Asia/Seoul, UTC, America/New_York)를 입력해야 저장할 수 있습니다.";
       }
-      const hrInput = document.getElementById("slBriefingHour");
-      const prev = document.getElementById("slBriefingPreview");
-      const validHr = hrInput ? (hrInput.value !== "" && Number.isInteger(hrRaw) && hrRaw >= 0 && hrRaw <= 23) : (Number.isInteger(hrRaw) && hrRaw >= 0 && hrRaw <= 23);
-      if (hrInput) {
-        hrInput.setAttribute("aria-invalid", String(!validHr));
-        hrInput.classList.toggle("sl-input-invalid", !validHr);
-      }
-      const hh = validHr ? String(hrRaw).padStart(2, "0") : "--";
-      if (prev) {
-        prev.classList.toggle("sl-hint-err", !validHr);
-        prev.textContent = validHr
-          ? `예상 실행: 매일 ${hh}:00 (${validTz ? tz : "시간대 확인 필요"})`
-          : "일일 브리핑 시각은 0~23 사이 정수를 입력해야 저장할 수 있습니다.";
-      }
-      return validTz && validHr;
+      return validTz;
     }
 
     function syncT2PairStatus() {
@@ -635,7 +620,6 @@
     }
 
     function evaluateFormPanel(panel) {
-      if (panel.getAttribute("data-sl-form-panel") === "settings-runtime") enhanceSettingsCode();
       let dirtyCount = 0;
       let highImpactDirty = false;
       let invalid = false;
@@ -651,67 +635,6 @@
           if (String(ctrl.value) !== String(ctrl.getAttribute("data-initial-value") ?? "")) {
             dirtyCount += 1;
             if (ctrl.getAttribute("data-high-impact") === "true") highImpactDirty = true;
-          }
-          if (ctrl.id === "slRuntimeJson") {
-            const st = document.getElementById("slJsonStatus");
-            let jsonErrMsg = "";
-            try {
-              const rawText = String(ctrl.value || "");
-              if (new TextEncoder().encode(rawText).length > 4096) {
-                jsonErrMsg = "정책 JSON 크기는 4096바이트를 초과할 수 없습니다.";
-              } else {
-                const parsed = JSON.parse(rawText);
-                if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-                  jsonErrMsg = "JSON 형식을 확인해 주세요. 중괄호 { }로 감싼 객체여야 저장할 수 있습니다.";
-                } else {
-                  let keysSeen = 0;
-                  const walkPolicy = (v, depth) => {
-                    if (depth > 4) return "정책 JSON 중첩 깊이는 최대 4단계까지 허용됩니다.";
-                    if (Array.isArray(v)) {
-                      if (v.length > 32) return "정책 JSON 배열 항목은 최대 32개까지 허용됩니다.";
-                      for (const item of v) {
-                        const err = walkPolicy(item, depth + 1);
-                        if (err) return err;
-                      }
-                    } else if (v && typeof v === "object") {
-                      for (const k of Object.keys(v)) {
-                        keysSeen += 1;
-                        if (keysSeen > 32) return "정책 JSON 키 개수는 최대 32개까지 허용됩니다.";
-                        if (k === "__proto__" || k === "constructor" || k === "prototype") {
-                          return "허용되지 않는 예약 키(__proto__/constructor/prototype)가 포함되어 있습니다.";
-                        }
-                        if (/[\x00-\x1F\x7F]/.test(k)) return "정책 JSON 키에 제어 문자가 포함되어 있습니다.";
-                        const err = walkPolicy(v[k], depth + 1);
-                        if (err) return err;
-                      }
-                    } else if (typeof v === "string" && (v.length > 256 || /[\x00-\x1F\x7F]/.test(v))) {
-                      return "정책 JSON 문자열 값이 너무 길거나 제어 문자가 포함되어 있습니다.";
-                    }
-                    return "";
-                  };
-                  jsonErrMsg = walkPolicy(parsed, 0);
-                }
-              }
-            } catch (_err) {
-              jsonErrMsg = "JSON 형식을 확인해 주세요. 중괄호 { }로 감싼 객체여야 저장할 수 있습니다.";
-            }
-            const jsonOk = !jsonErrMsg;
-            ctrl.setAttribute("aria-invalid", String(!jsonOk));
-            ctrl.classList.toggle("sl-input-invalid", !jsonOk);
-            if (jsonOk) {
-              if (st) {
-                st.classList.remove("sl-hint-err");
-                st.textContent = "JSON 구문 유효 · 정적 안전 규칙 검증 통과";
-              }
-            } else {
-              invalid = true;
-              const disc = document.getElementById("slRuntimeJsonDisclosure");
-              if (disc) disc.open = true;
-              if (st) {
-                st.classList.add("sl-hint-err");
-                st.textContent = jsonErrMsg;
-              }
-            }
           }
         }
       });
@@ -736,8 +659,8 @@
           if (tbHint) {
             tbHint.classList.toggle("sl-hint-err", !ok);
             tbHint.textContent = ok
-              ? "환경 기본값: 30초 · 허용 범위 10~300초"
-              : "조사 턴 예산은 10~300 사이 정수여야 저장할 수 있습니다.";
+              ? "저장하지 않으면 일반 모델 22초, 심층 추론 모델 35초 · 허용 범위 10~300초"
+              : "토론 한 차례의 최대 시간은 10~300 사이 정수여야 저장할 수 있습니다.";
           }
           if (!ok) invalid = true;
         }
@@ -751,8 +674,8 @@
           if (bcHint) {
             bcHint.classList.toggle("sl-hint-err", !ok);
             bcHint.textContent = ok
-              ? "환경 기본값: 2 · 폭주 방지를 위한 동시성 제한 (1~4)"
-              : "배치 동시 실행 상한은 1~4 사이 정수여야 저장할 수 있습니다.";
+              ? "저장하지 않으면 1 · 한도를 넘는 토론은 시작하지 않습니다 (1~4)"
+              : "토론 동시 실행 상한은 1~4 사이 정수여야 저장할 수 있습니다.";
           }
           if (!ok) invalid = true;
         }
@@ -806,7 +729,8 @@
         if (dirtyCount > 0 && profile && expiry) {
           highImpactDirty = highImpactDirty
             || !["multi-operator-shadow", "standard-shadow"].includes(profile)
-            || Number(expiry) !== 15;
+            || Number(expiry) !== 15
+            || document.getElementById("slOutageAlertSwitch")?.getAttribute("aria-checked") === "false";
         }
         const riskBox = document.getElementById("slRuntimeRiskBox");
         const ack = document.getElementById("slRuntimeRiskAck");
@@ -1021,29 +945,11 @@
       setVal("slAnswerDetail", "standard");
       setVal("slAnswerFormat", "mixed");
       setVal("slTzInput", "Asia/Seoul");
-      setVal("slBriefingHour", "9");
-      document.getElementById("slOpeningBriefingSwitch")?.setAttribute("aria-checked", "true");
-      document.getElementById("slShareLearnerSwitch")?.setAttribute("aria-checked", "false");
       if (panel) {
         evaluateFormPanel(panel);
         schedulePanelAutoSave(panel, 60);
       }
       toast("계정 설정을 기본값으로 복원하고 자동 저장합니다.");
-    });
-
-    document.getElementById("slFormatJsonBtn")?.addEventListener("click", () => {
-      const ta = document.getElementById("slRuntimeJson");
-      const panel = document.querySelector('[data-sl-form-panel="settings-runtime"]');
-      if (!ta) return;
-      try {
-        const parsed = JSON.parse(ta.value);
-        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("object only");
-        ta.value = JSON.stringify(parsed, null, 2);
-        if (panel) evaluateFormPanel(panel);
-        toast("정책 JSON을 보기 좋게 정렬했습니다.");
-      } catch (_err) {
-        toast("JSON 구문 오류가 있어 정렬할 수 없습니다.");
-      }
     });
 
     const panelAutoSaveMeta = new WeakMap();
@@ -1123,9 +1029,6 @@
             answer_detail: document.getElementById("slAnswerDetail")?.value || "standard",
             answer_format: document.getElementById("slAnswerFormat")?.value || "mixed",
             timezone: (document.getElementById("slTzInput")?.value || "Asia/Seoul").trim(),
-            briefing_hour: Number(document.getElementById("slBriefingHour")?.value ?? 9),
-            opening_briefing: document.getElementById("slOpeningBriefingSwitch")?.getAttribute("aria-checked") === "true",
-            share_with_learner: document.getElementById("slShareLearnerSwitch")?.getAttribute("aria-checked") === "true",
             reduced_motion: document.getElementById("slReducedMotionSwitch")?.getAttribute("aria-checked") === "true",
             collapse_chat_trace: document.getElementById("slCollapseTraceSwitch")?.getAttribute("aria-checked") === "true",
             show_token_usage: document.getElementById("slShowTokenSwitch")?.getAttribute("aria-checked") === "true",
@@ -1161,8 +1064,7 @@
         }
         if (panelKey === "settings-models") {
           const payload = {
-            narrator_deployment: document.getElementById("slNarratorSelect")?.value || "auto",
-            deterministic_first: document.getElementById("slDeterministicFirstSwitch")?.getAttribute("aria-checked") === "true"
+            narrator_deployment: document.getElementById("slNarratorSelect")?.value || "auto"
           };
           const primary = document.getElementById("slT2Primary")?.value || "";
           const secondary = document.getElementById("slT2Secondary")?.value || "";
@@ -1192,22 +1094,22 @@
           return;
         }
         if (panelKey === "settings-runtime") {
-          let policyObj = {};
-          try {
-            policyObj = JSON.parse(document.getElementById("slRuntimeJson")?.value || "{}");
-          } catch (_e) {
-            setPanelAutoSaveStatus(panel, "warn", "JSON 형식 확인 필요");
-            toast("정책 JSON 형식을 확인하세요. 저장 요청을 보내지 않았습니다.");
-            return;
-          }
-          const payload = {
-            autonomy_profile: document.getElementById("slAutonomyProfile")?.value || "multi-operator-shadow",
-            approval_expiry_min: Number(document.getElementById("slApprovalExpiry")?.value || 15),
-            turn_budget_sec: Number(document.getElementById("slTurnBudget")?.value || 60),
-            batch_concurrency: Number(document.getElementById("slBatchConcurrency")?.value || 2),
-            availability_policy: policyObj,
-            risk_acknowledged: Boolean(document.getElementById("slRuntimeRiskAck")?.checked)
+          // Send only what changed. A value that nobody saved must keep following the service default.
+          const edited = (id) => {
+            const control = document.getElementById(id);
+            return control && String(control.value) !== String(control.getAttribute("data-initial-value") ?? "") ? control.value : null;
           };
+          const payload = { risk_acknowledged: Boolean(document.getElementById("slRuntimeRiskAck")?.checked) };
+          const profile = edited("slAutonomyProfile");
+          if (profile) payload.autonomy_profile = profile;
+          for (const [key, id] of [["approval_expiry_min", "slApprovalExpiry"], ["turn_budget_sec", "slTurnBudget"], ["batch_concurrency", "slBatchConcurrency"]]) {
+            const value = edited(id);
+            if (value !== null) payload[key] = Number(value);
+          }
+          const outage = document.getElementById("slOutageAlertSwitch");
+          if (outage && outage.getAttribute("aria-checked") !== outage.getAttribute("data-initial-checked")) {
+            payload.availability_policy = { enabled: outage.getAttribute("aria-checked") === "true" };
+          }
           const revision = panel.getAttribute("data-runtime-revision");
           if (revision !== null) payload.revision = Number(revision);
           const res = await callSettingsApi("/api/v1/settings/runtime", "PATCH", payload);
@@ -1451,9 +1353,6 @@
     syncDensityButtonsFromDom();
 
     document.getElementById("slTzInput")?.addEventListener("input", () => {
-      syncGeneralDerived();
-    });
-    document.getElementById("slBriefingHour")?.addEventListener("input", () => {
       syncGeneralDerived();
     });
 

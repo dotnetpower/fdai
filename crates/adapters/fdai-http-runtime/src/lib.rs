@@ -10,6 +10,7 @@ pub mod local_ocr;
 pub mod local_ocr_boxed;
 mod measured_claims;
 pub mod release_key_serial;
+pub mod runtime_settings_store;
 pub mod service_bootstrap;
 pub mod state_store;
 

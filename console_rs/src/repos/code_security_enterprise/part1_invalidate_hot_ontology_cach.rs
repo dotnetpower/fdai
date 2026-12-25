@@ -602,7 +602,7 @@ pub(super) fn detect_installed_scanners_uncached(repo_root: &Path) -> Vec<Value>
             } else {
                 find_binary(id, paths)
             };
-            let trivy_opt_in = std::env::var("FDAI_ENABLE_EXTERNAL_TRIVY")
+            let trivy_opt_in = fdai_contracts::runtime_settings::var("FDAI_ENABLE_EXTERNAL_TRIVY")
                 .is_ok_and(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "yes"));
             let status_str = if *id == "trivy" && found.is_some() && !trivy_opt_in {
                 "optional_disabled"

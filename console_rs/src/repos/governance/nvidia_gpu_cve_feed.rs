@@ -70,7 +70,7 @@ pub async fn fetch_nvd_nvidia_gpu_cves(
     let mut errors: Vec<String> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
 
-    let api_key = std::env::var("NVD_API_KEY")
+    let api_key = fdai_contracts::runtime_settings::var("NVD_API_KEY")
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());

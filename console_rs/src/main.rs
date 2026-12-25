@@ -96,6 +96,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         return Ok(());
     }
 
+    // Workers read their configuration when they start, so load the saved settings first.
+    state.db.load_and_watch_saved_settings().await;
+
     let addr: SocketAddr = format!("{host}:{port}").parse()?;
     if !addr.ip().is_loopback() && !fdai_console_v1::access_gate::is_console_access_gate_enforced(&state) {
         eprintln!(

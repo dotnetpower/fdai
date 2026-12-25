@@ -141,7 +141,7 @@ impl SlackRuntimeConfig {
         let edge_env = fdai_dir.join("local-channel-edge.env");
 
         let lookup = |key: &str| -> Option<String> {
-            if let Ok(v) = std::env::var(key) {
+            if let Ok(v) = fdai_contracts::runtime_settings::var(key) {
                 let t = v.trim();
                 if !t.is_empty() {
                     return Some(t.to_string());
@@ -1396,12 +1396,21 @@ async fn require_slack_admin_operator(
         })
 }
 
+async fn store_slack_alert_address(url: &str) -> Result<&'static str, &'static str> {
+    use fdai_contracts::runtime_settings::{catalog, normalize_value};
+    let spec = catalog().get("FDAI_SLACK_OPS_WEBHOOK_URL").ok_or("unknown_setting")?;
+    let url = normalize_value(spec, url).map_err(|_| "slack_returned_no_valid_address")?;
+    let store = fdai_http_runtime::runtime_settings_store::SecretStore::from_env()?;
+    store.save(spec, Some(&url)).await?;
+    Ok(store.label())
+}
+
 async fn handle_slack_oauth_exchange(
     State(state): State<SlackBidirectionalState>,
     headers: HeaderMap,
     Json(req): Json<Value>,
 ) -> Response {
-    const OAUTH_ROLES: &[OperatorRole] = &[OperatorRole::Approver, OperatorRole::Owner];
+    const OAUTH_ROLES: &[OperatorRole] = &[OperatorRole::Owner];
     if let Err(resp) = require_slack_admin_operator(&headers, OAUTH_ROLES).await {
         return resp;
     }
@@ -1450,15 +1459,22 @@ async fn handle_slack_oauth_exchange(
                 .pointer("/incoming_webhook/url")
                 .and_then(Value::as_str)
                 .unwrap_or("");
-            let url_masked = if raw_url.is_empty() {
-                String::from("https://hooks.slack.com/services/****")
-            } else {
-                mask_webhook_url_safe(raw_url)
+            // Slack returns the address only once, so report success only after it is stored.
+            let secret_store = match store_slack_alert_address(raw_url).await {
+                Ok(label) => label,
+                Err(error) => {
+                    return fdai_http_runtime::json_no_store(
+                        StatusCode::BAD_GATEWAY,
+                        json!({"ok": false, "error": error, "secrets_exposed": false}),
+                    );
+                }
             };
+            let url_masked = mask_webhook_url_safe(raw_url);
             fdai_http_runtime::json_no_store(
                 StatusCode::OK,
                 json!({
                     "ok": true,
+                    "secret_store": secret_store,
                     "team_name": team_name,
                     "channel": channel,
                     "channel_id": channel_id,

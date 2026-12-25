@@ -92,7 +92,7 @@ impl Drop for FlagResetGuard<'_> {
 impl ObservationCampaignCollectorsState {
     #[must_use]
     pub fn from_env() -> Self {
-        let enabled = std::env::var("FDAI_EXTENDED_OBSERVERS_ENABLED")
+        let enabled = fdai_contracts::runtime_settings::var("FDAI_EXTENDED_OBSERVERS_ENABLED")
             .ok()
             .map(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no"))
             .unwrap_or(true);
@@ -102,7 +102,7 @@ impl ObservationCampaignCollectorsState {
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
         let subscriptions = parse_all_configured_subscriptions();
-        let interval_secs = std::env::var("FDAI_EXTENDED_OBSERVERS_INTERVAL_SECS")
+        let interval_secs = fdai_contracts::runtime_settings::var("FDAI_EXTENDED_OBSERVERS_INTERVAL_SECS")
             .ok()
             .and_then(|v| v.trim().parse::<u64>().ok())
             .unwrap_or(DEFAULT_CAMPAIGN_INTERVAL_SECS)
@@ -177,7 +177,7 @@ impl ObservationCampaignCollectorsState {
             .into_iter()
             .take(MAX_CAMPAIGN_SUBSCRIPTIONS)
             .collect();
-        let cost_min_refresh_secs = std::env::var("FDAI_COST_PROBE_MIN_INTERVAL_SECS")
+        let cost_min_refresh_secs = fdai_contracts::runtime_settings::var("FDAI_COST_PROBE_MIN_INTERVAL_SECS")
             .ok()
             .and_then(|v| v.trim().parse::<u64>().ok())
             .unwrap_or(DEFAULT_COST_MIN_REFRESH_SECS)

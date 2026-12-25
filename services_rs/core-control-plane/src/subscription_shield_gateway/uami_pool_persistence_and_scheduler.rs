@@ -249,7 +249,7 @@ impl ArgPoolSchedulerConfig {
     /// are explicitly configured.
     #[must_use]
     pub fn from_env() -> Option<Self> {
-        Self::from_lookup(|k| std::env::var(k).ok())
+        Self::from_lookup(|k| fdai_contracts::runtime_settings::var(k).ok())
     }
 
     pub(crate) fn from_lookup<F: Fn(&str) -> Option<String>>(lookup: F) -> Option<Self> {
@@ -433,7 +433,7 @@ pub fn spawn_arg_uami_pool_scheduler_if_enabled(state: SubscriptionShieldGateway
 /// are configured (`FDAI_AZURE_SUBSCRIPTION_IDS` / `FDAI_AZURE_SUBSCRIPTION_ID` /
 /// `AZURE_SUBSCRIPTION_ID`) unless explicitly disabled (`FDAI_SHIELD_LIVE_OBSERVER_ENABLED=0`).
 pub fn spawn_live_shield_observer_if_enabled(state: SubscriptionShieldGatewayState) {
-    let enabled = std::env::var("FDAI_SHIELD_LIVE_OBSERVER_ENABLED")
+    let enabled = fdai_contracts::runtime_settings::var("FDAI_SHIELD_LIVE_OBSERVER_ENABLED")
         .ok()
         .map(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no" | "disabled"))
         .unwrap_or(true);
@@ -444,7 +444,7 @@ pub fn spawn_live_shield_observer_if_enabled(state: SubscriptionShieldGatewaySta
     if configured.is_empty() {
         return;
     }
-    let interval_secs = std::env::var("FDAI_SHIELD_LIVE_OBSERVER_INTERVAL_SECS")
+    let interval_secs = fdai_contracts::runtime_settings::var("FDAI_SHIELD_LIVE_OBSERVER_INTERVAL_SECS")
         .ok()
         .and_then(|v| v.trim().parse::<u64>().ok())
         .unwrap_or(120)
