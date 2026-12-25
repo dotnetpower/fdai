@@ -15,6 +15,8 @@ COPY benchmarks_rs ./benchmarks_rs
 COPY tools_rs ./tools_rs
 COPY console_rs ./console_rs
 COPY migrations ./migrations
+COPY config ./config
+COPY rule-catalog ./rule-catalog
 RUN --mount=type=cache,id=fdai-cargo-registry,target=/usr/local/cargo/registry \
     --mount=type=cache,id=fdai-cargo-git,target=/usr/local/cargo/git \
     --mount=type=cache,id=fdai-observer-target,target=/src/target \

@@ -261,6 +261,14 @@ grep -q 'missing image fdai-pgvector:pg16 in ACR' "$SD/deploy-console-azure.sh" 
 ) || fail "a source build must copy the pinned PostgreSQL image, and report a failed copy"
 # Kubernetes cannot prove that a user given by name is not root, so the pod never starts.
 ! grep -nE '^USER +[^0-9$]' "$SD/deploy-console-azure.sh" "$SD/../../../deploy_rs/Dockerfile.distroless" || fail "container images need a numeric user"
+# Rust code embeds workspace files. A build file that does not copy their folder cannot compile it.
+_embedded="$(grep -rhoE --include='*.rs' '(\.\./){3,}(config|migrations|rule-catalog|security)/' "$ROOT/crates" "$ROOT/services_rs/core-control-plane/src" | sed 's#\.\./##g; s#/$##' | sort -u)"
+[[ "$_embedded" == *config* ]] || fail "no embedded workspace files were found"
+for _file in distroless aks-observer; do
+  for _folder in $_embedded; do
+    grep -qE "^COPY $_folder[ /]" "$ROOT/deploy_rs/Dockerfile.$_file" || fail "Dockerfile.$_file must copy '$_folder', which Rust code embeds"
+  done
+done
 [[ "$(grep -n 'require_pg_tls_aca || exit 1' "$SD/deploy-console-azure.sh" | tail -1 | cut -d: -f1)" -lt "$(grep -n 'fdai_net_assert_public_ips "$RG" "$(az containerapp' "$SD/deploy-console-azure.sh" | cut -d: -f1)" ]] \
   || fail "a failed public IP check must not leave PostgreSQL open to connections without TLS"
 [[ "$(grep -c "Prebuilt migrator image 'fdai-pg-migrator:" "$SD/deploy-console-azure.sh")" -ge 2 ]] \
