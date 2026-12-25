@@ -2,12 +2,14 @@
 
 #[allow(unused_imports)]
 use super::*;
+use super::deletions::DeletionMemory;
 use super::link_reconcile::{self, CatalogPins};
 use super::mapped_links;
 use super::outcome::{
     persist_campaign_state, push_unique, FailureKind, FailureSource, ObserverFailure,
     TerminalOutcome, STATE_STORE_ERROR_PREFIX,
 };
+use super::tombstone_guard::SubscriptionAccessCheck;
 
 /// What a cycle must report besides its rows.
 #[derive(Default)]
@@ -19,6 +21,8 @@ pub(super) struct CycleNotes {
     fallback_from: Option<ObserverFailure>,
     /// Scopes whose inherited role assignments were read, so a missing one is gone.
     inherited_roles_read: BTreeSet<String>,
+    /// Resource groups that a narrowed scan covers, by subscription.
+    scanned_groups: BTreeMap<String, Vec<String>>,
 }
 
 
@@ -203,6 +207,7 @@ impl AzureInventoryObserverState {
         let mut last_rg_err: Option<String> = None;
         let mut failed_subscriptions: Vec<String> = Vec::new();
         let mut notes = CycleNotes {
+            scanned_groups: rg_allow_map.clone(),
             fallback_from,
             ..CycleNotes::default()
         };
@@ -318,7 +323,10 @@ impl AzureInventoryObserverState {
         let resources_kql = super::apply_rg_filter_to_arg_kql(RESOURCES_KQL, &saved_specs);
         let authz_kql = super::apply_rg_filter_to_arg_kql(AUTHORIZATION_RESOURCES_KQL, &saved_specs);
 
-        let mut notes = CycleNotes::default();
+        let mut notes = CycleNotes {
+            scanned_groups: super::rg_allowlist_map(&saved_specs),
+            ..CycleNotes::default()
+        };
         let containers = query_arg_paginated(&arm_base, token, &subscriptions, &containers_kql).await;
         let resources = query_arg_paginated(&arm_base, token, &subscriptions, &resources_kql).await;
         let (containers, resources) = match (containers, resources) {
@@ -649,6 +657,13 @@ pub(super) async fn persist_observed_rows(
         }
     }
 
+    let now_ms = current_unix_ms();
+    let stored_memory = DeletionMemory::load(&mut client, now_ms).await?;
+    let mut memory = stored_memory.clone();
+    if lane == SyncLane::ArgDeep {
+        projected_by_id.retain(|id, _| existing.contains_key(id) || !memory.is_deleted(id));
+    }
+
     let mut to_insert: Vec<&ProjectedResource> = Vec::new();
     let mut to_update: Vec<&ProjectedResource> = Vec::new();
     for rec in projected_by_id.values() {
@@ -707,12 +722,47 @@ pub(super) async fn persist_observed_rows(
 
     // Mass-Tombstone Protection Guard (C3): freeze deletions when a scope drops >=50% or to 0
     // (typical of PIM expiry or RBAC shrinkage where ARG returns HTTP 200 with RBAC-trimmed rows).
-    let guard_decision = super::tombstone_guard::evaluate_tombstone_guard(
-        &observed_scopes,
-        &existing,
-        &projected_by_id,
-        to_delete,
-    );
+    let candidates = to_delete;
+    let guard = |released: &BTreeSet<String>| {
+        super::tombstone_guard::evaluate_tombstone_guard(
+            &observed_scopes,
+            &existing,
+            &projected_by_id,
+            candidates.clone(),
+            released,
+        )
+    };
+    let mut guard_decision = guard(&BTreeSet::new());
+    let held_long_enough = memory.hold(lane, &observed_scopes, &guard_decision.frozen_scopes, now_ms);
+    let mut access: HashMap<String, SubscriptionAccessCheck> = HashMap::new();
+    if let (false, Some((arm_base, token))) = (guard_decision.frozen_scopes.is_empty(), arm_access_ctx) {
+        for sub_id in subscriptions {
+            let scope_key = scope_prefix_for_subscription(sub_id);
+            if guard_decision.frozen_scopes.contains(&scope_key) {
+                let groups = notes.scanned_groups.get(&sub_id.to_ascii_lowercase());
+                let check = super::tombstone_guard::verify_scan_access_via_arm(
+                    arm_base,
+                    token,
+                    sub_id,
+                    groups.map_or(&[], Vec::as_slice),
+                )
+                .await;
+                access.insert(scope_key, check);
+            }
+        }
+        // An identity that reads the whole scope sees every resource that exists.
+        let released: BTreeSet<String> = held_long_enough
+            .into_iter()
+            .filter(|scope| access.get(scope) == Some(&SubscriptionAccessCheck::FullRead))
+            .collect();
+        if !released.is_empty() {
+            eprintln!(
+                "[azure-inventory-observer] confirmed a mass deletion in {released:?}: \
+                 the identity can read the whole scope"
+            );
+            guard_decision = guard(&released);
+        }
+    }
     let mut inventory_reason_codes: Vec<String> = guard_decision.reason_codes.clone();
     for code in notes
         .reason_codes
@@ -724,33 +774,16 @@ pub(super) async fn persist_observed_rows(
     }
     let tombstone_frozen_count = guard_decision.frozen_count;
     if !guard_decision.frozen_scopes.is_empty() {
-        if let Some((arm_base, token)) = arm_access_ctx {
-            for sub_id in subscriptions {
-                let scope_key = scope_prefix_for_subscription(sub_id);
-                if !guard_decision.frozen_scopes.contains(&scope_key) {
-                    continue;
+        for scope in &guard_decision.frozen_scopes {
+            let code = match access.get(scope) {
+                Some(SubscriptionAccessCheck::AccessDenied(_) | SubscriptionAccessCheck::EmptyPermissions) => {
+                    "subscription_rbac_revoked_or_pim_expired"
                 }
-                match super::tombstone_guard::verify_subscription_access_via_arm(
-                    arm_base, token, sub_id,
-                )
-                .await
-                {
-                    super::tombstone_guard::SubscriptionAccessCheck::AccessDenied(_)
-                    | super::tombstone_guard::SubscriptionAccessCheck::EmptyPermissions => {
-                        let code = String::from("subscription_rbac_revoked_or_pim_expired");
-                        if !inventory_reason_codes.contains(&code) {
-                            inventory_reason_codes.push(code);
-                        }
-                    }
-                    super::tombstone_guard::SubscriptionAccessCheck::Unverified(_) => {
-                        let code = String::from("subscription_access_reverify_failed");
-                        if !inventory_reason_codes.contains(&code) {
-                            inventory_reason_codes.push(code);
-                        }
-                    }
-                    super::tombstone_guard::SubscriptionAccessCheck::PermissionsPresent => {}
-                }
-            }
+                Some(SubscriptionAccessCheck::Unverified(_)) => "subscription_access_reverify_failed",
+                Some(SubscriptionAccessCheck::PartialRead) => "subscription_access_is_partial",
+                Some(SubscriptionAccessCheck::FullRead) | None => continue,
+            };
+            push_unique(&mut inventory_reason_codes, String::from(code));
         }
         eprintln!(
             "[azure-inventory-observer] mass-tombstone guard froze {} candidate deletes across {} scope(s): {}",
@@ -785,7 +818,23 @@ pub(super) async fn persist_observed_rows(
         seed.ensure_cycle_lock().await?;
         let _ = crate::realtime_admin_alert_bridge::dispatch_realtime_admin_alerts(&[alert]);
     }
-    let to_delete = guard_decision.filtered_to_delete;
+    let mut to_delete = guard_decision.filtered_to_delete;
+    if flags.resource_groups {
+        let deleted: BTreeSet<&str> = to_delete.iter().map(|(id, _, _)| id.as_str()).collect();
+        let gone = |id: &str| {
+            !projected_by_id.contains_key(id) && (deleted.contains(id) || !existing.contains_key(id))
+        };
+        let eligible = |id: &str, meta: &ExistingRowMeta| {
+            !projected_by_id.contains_key(id)
+                && !deleted.contains(id)
+                && !(flags.skip_recent_tombstones && meta.updated_recently)
+                && !guard_decision.frozen_scopes.contains(id.split('/').next().unwrap_or(""))
+        };
+        let parts = super::deletions::orphans(&existing, eligible, gone, flags.resources);
+        to_delete.extend(parts);
+    }
+    let to_delete = to_delete;
+    let mut deleted_ids: Vec<String> = Vec::new();
 
     let now_iso = format_utc_rfc3339_now();
     let run_rev = format!("azure-{}:{}", lane.as_str(), current_unix_ms());
@@ -832,6 +881,11 @@ pub(super) async fn persist_observed_rows(
             .map(|r| r.neutral_id.clone()),
     );
     let updated_ids: BTreeSet<&str> = to_update.iter().map(|r| r.neutral_id.as_str()).collect();
+    let contained: BTreeSet<&str> = links_set
+        .values()
+        .filter(|l| l.link_type == "contains")
+        .map(|l| l.to_id.as_str())
+        .collect();
     let link_plan = link_reconcile::plan_links(
         &mut client,
         &observed_scopes,
@@ -843,7 +897,11 @@ pub(super) async fn persist_observed_rows(
                 && endpoint_exists(&l.from_id)
                 && endpoint_exists(&l.to_id)
         },
-        |(from, _, to), mapped| {
+        |(from, link_type, to), mapped| {
+            if link_type == "contains" {
+                // A resource has one container, which its id names.
+                return lane == SyncLane::ArgDeep && contained.contains(to.as_str());
+            }
             !flags.preserve_existing_resource_properties
                 && read_ids.contains(from.as_str())
                 && ((flags.resources && read_ids.contains(to.as_str()))
@@ -912,7 +970,8 @@ pub(super) async fn persist_observed_rows(
                         .unwrap_or("")
                         .trim()
                         .to_ascii_lowercase();
-                    if matches!(st_low.as_str(), "failed" | "degraded" | "unhealthy" | "stopped" | "error") {
+                    let st_low = st_low.strip_prefix("powerstate/").unwrap_or(&st_low);
+                    if matches!(st_low, "failed" | "degraded" | "unhealthy" | "stopped" | "error") {
                         let _ = crate::operational_alert_dispatcher::dispatch_operational_alert(
                             Some(&mut client),
                             crate::operational_alert_dispatcher::OperationalAlertEvent {
@@ -933,7 +992,7 @@ pub(super) async fn persist_observed_rows(
                             },
                         )
                         .await;
-                    } else if matches!(st_low.as_str(), "running" | "succeeded" | "available" | "online") {
+                    } else if matches!(st_low, "running" | "succeeded" | "available" | "online") {
                         let _ = crate::operational_alert_dispatcher::resolve_operational_alert(
                             Some(&mut client),
                             "azure_inventory_observer",
@@ -1080,6 +1139,14 @@ pub(super) async fn persist_observed_rows(
                     continue;
                 }
                 client.simple_query("RELEASE SAVEPOINT del_res").await?;
+                deleted_ids.push(del_id.clone());
+                let _ = crate::operational_alert_dispatcher::resolve_operational_alert(
+                    Some(&mut client),
+                    "azure_inventory_observer",
+                    "resource_state_degraded",
+                    del_id,
+                )
+                .await;
                 if has_bitemp_table {
                     if let Ok(close_sql) =
                         build_close_bitemporal_topology_edges_sql(del_scope, del_id, &now_iso)
@@ -1119,6 +1186,14 @@ pub(super) async fn persist_observed_rows(
             }
         }
     }
+
+    if lane == SyncLane::ArmFast {
+        memory.note_arm_listing(&deleted_ids, |id| projected_by_id.contains_key(id), now_ms);
+    }
+    if memory != stored_memory {
+        memory.save(&mut client).await?;
+    }
+    let deletes_failed = to_delete.len() - deleted_ids.len();
 
     // Measure authoritative post-sync totals from PostgreSQL.
     let counts = client
@@ -1189,7 +1264,7 @@ pub(super) async fn persist_observed_rows(
     } else {
         0
     };
-    let delta_total = to_insert.len() + to_update.len() + to_delete.len();
+    let delta_total = to_insert.len() + to_update.len() + deleted_ids.len();
     let cycle_record = LaneCycleRecord {
         seq: next_seq,
         lane: String::from(lane.as_str()),
@@ -1201,10 +1276,10 @@ pub(super) async fn persist_observed_rows(
         observed_resource_groups_count: rg_count,
         inserted_count: to_insert.len(),
         updated_count: to_update.len(),
-        deleted_count: to_delete.len(),
+        deleted_count: deleted_ids.len(),
         delta_total,
         db_azure_resources_total: Some(db_azure_resources_total),
-        status: String::from("ok"),
+        status: String::from(if link_failures.is_empty() && deletes_failed == 0 { "ok" } else { "partial" }),
     };
     match lane {
         SyncLane::ArmFast => lanes.arm_fast = Some(cycle_record.clone()),
@@ -1228,12 +1303,13 @@ pub(super) async fn persist_observed_rows(
         "observed_role_assignments_count": role_count,
         "inserted_count": to_insert.len(),
         "updated_count": to_update.len(),
-        "deleted_count": to_delete.len(),
+        "deleted_count": deleted_ids.len(),
         "delta_total": delta_total,
         "links_upserted_count": links_upserted_count,
         "links_mapped_count": mapping_ids.len(),
         "links_removed_count": links_stale.len(),
         "link_failures_count": link_failures.len(),
+        "delete_failures_count": deletes_failed,
         "journal_entries_written": journal_entries_written,
         "db_azure_resources_total": db_azure_resources_total,
         "db_resource_groups_total": db_resource_groups_total,
@@ -1259,6 +1335,12 @@ pub(super) async fn persist_observed_rows(
         push_unique(
             &mut inventory_reason_codes,
             String::from("inventory_links_incomplete"),
+        );
+    }
+    if deletes_failed > 0 {
+        push_unique(
+            &mut inventory_reason_codes,
+            String::from("inventory_deletes_incomplete"),
         );
     }
     if !flags.resources {
@@ -1299,7 +1381,7 @@ pub(super) async fn persist_observed_rows(
         "observed_resources_count": projected_by_id.len(),
         "inserted_count": to_insert.len(),
         "updated_count": to_update.len(),
-        "deleted_count": to_delete.len(),
+        "deleted_count": deleted_ids.len(),
         "tombstone_frozen_count": tombstone_frozen_count,
         "reason_codes": inventory_reason_codes,
         "failures": notes.failures.iter().map(|failure| failure.to_json()).collect::<Vec<_>>(),
@@ -1331,7 +1413,7 @@ pub(super) async fn persist_observed_rows(
     for rec in to_insert.iter().chain(to_update.iter()).take(MAX_INVENTORY_DELTA_IDS) {
         changed_resource_ids.push(rec.neutral_id.clone());
     }
-    for (del_id, _, _) in to_delete
+    for del_id in deleted_ids
         .iter()
         .take(MAX_INVENTORY_DELTA_IDS.saturating_sub(changed_resource_ids.len()))
     {
@@ -1385,7 +1467,7 @@ pub(super) async fn persist_observed_rows(
         observed_role_assignments_count: role_count,
         inserted_count: to_insert.len(),
         updated_count: to_update.len(),
-        deleted_count: to_delete.len(),
+        deleted_count: deleted_ids.len(),
         links_upserted_count,
         journal_entries_written,
         db_azure_resources_total,

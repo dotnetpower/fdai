@@ -1,0 +1,222 @@
+//! PostgreSQL integration tests for resources that Azure no longer has.
+#![allow(clippy::expect_used, clippy::panic)]
+
+use super::super::cycle_lock::pg_tests::{query, with_temp_database, TempDb};
+use super::super::tests::TestResult;
+use super::super::{json, Value};
+use crate::catalog_materializer::resolve_repo_root;
+use crate::catalog_sync::synchronize;
+use fdai_http_runtime::axum;
+use std::sync::{Arc, Mutex};
+
+const GROUP: &str = "/subscriptions/sub-test/resourceGroups/rg-test";
+const CAMPAIGN: &str = "observation-campaign:source:inventory";
+
+/// The storage accounts that each Azure API names, and what the identity may read.
+#[derive(Clone, Default)]
+struct Azure(Arc<Mutex<(Vec<&'static str>, Vec<&'static str>, Value)>>);
+
+impl Azure {
+    fn set(&self, listing: &[&'static str], graph: &[&'static str]) {
+        let mut state = self.0.lock().expect("azure");
+        (state.0, state.1) = (listing.to_vec(), graph.to_vec());
+    }
+
+    fn permit(&self, actions: Value) {
+        self.0.lock().expect("azure").2 = json!([{ "actions": actions, "notActions": [] }]);
+    }
+
+    async fn serve(&self) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let base = format!("http://{}", listener.local_addr().expect("address"));
+        let azure = self.clone();
+        let app = axum::Router::new().fallback(move |uri: axum::http::Uri, body: String| {
+            let (listing, graph, permissions) = azure.0.lock().expect("azure").clone();
+            let account = |name: &&str| {
+                json!({ "id": format!("{GROUP}/providers/Microsoft.Storage/storageAccounts/{name}"),
+                        "name": name, "type": "microsoft.storage/storageaccounts",
+                        "location": "example-region", "subscriptionId": "sub-test",
+                        "resourceGroup": "rg-test", "properties": { "provisioningState": "Succeeded" } })
+            };
+            let group = json!([{ "id": GROUP, "name": "rg-test", "location": "example-region",
+                "type": "microsoft.resources/subscriptions/resourcegroups", "subscriptionId": "sub-test",
+                "properties": { "provisioningState": "Succeeded" } }]);
+            let path = uri.path().to_ascii_lowercase();
+            let reply = if path.contains("resourcegraph") {
+                let data = if body.contains("\"ResourceContainers ") || body.contains("\\nResourceContainers ") {
+                    group
+                } else if body.contains("\"Resources | project") || body.contains("\\nResources | project") {
+                    graph.iter().map(account).collect()
+                } else {
+                    json!([])
+                };
+                json!({ "data": data, "resultTruncated": "false" })
+            } else if path.ends_with("/resourcegroups") {
+                json!({ "value": group })
+            } else if path.ends_with("/resources") {
+                json!({ "value": listing.iter().map(account).collect::<Vec<_>>() })
+            } else if path.ends_with("/permissions") {
+                json!({ "value": permissions })
+            } else {
+                json!({ "value": [] })
+            };
+            async move { reply.to_string() }
+        });
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        base
+    }
+}
+
+async fn cell(db: &TempDb, sql: &str) -> String {
+    query(&db.config, sql).await[0][0].clone()
+}
+
+async fn accounts(db: &TempDb) -> String {
+    let sql = "SELECT coalesce(string_agg(properties->>'name', ' ' ORDER BY id), '') \
+         FROM ontology_resource WHERE id LIKE '%/storageaccounts/%' AND object_type = 'Resource'";
+    cell(db, sql).await
+}
+
+async fn campaign(db: &TempDb) -> String {
+    let sql = format!(
+        "SELECT value->>'status' || ' ' || (value->'reason_codes')::text || ' ' || (value->>'deleted_count') \
+         FROM state_kv WHERE key = '{CAMPAIGN}'"
+    );
+    cell(db, &sql).await
+}
+
+/// Moves everything that the observer remembers this far into the past.
+async fn let_time_pass(db: &TempDb, minutes: u32) {
+    let sql = format!(
+        "UPDATE ontology_resource SET updated_at = updated_at - INTERVAL '{minutes} minutes'; \
+         UPDATE state_kv SET value = (SELECT jsonb_object_agg(part.key, \
+             (SELECT coalesce(jsonb_object_agg(e.key, e.value::text::bigint - {minutes} * 60000), '{{}}') \
+              FROM jsonb_each(part.value) e)) FROM jsonb_each(value) part) \
+         WHERE key = '{}'",
+        super::MEMORY_KEY
+    );
+    query(&db.config, &sql).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn a_deleted_resource_stays_deleted_while_resource_graph_is_late() {
+    with_temp_database(|db| async move {
+        let azure = Azure::default();
+        let observer = db.observer(&azure.serve().await).await;
+        synchronize(&resolve_repo_root(), &db.config, false).await?;
+        azure.set(&["a", "b", "c"], &["a", "b", "c"]);
+        observer.run_fast_sync_once().await?;
+        observer.run_sync_once().await?;
+        assert_eq!(accounts(&db).await, "a b c");
+
+        azure.set(&["a", "b"], &["a", "b", "c"]);
+        for _ in 0..2 {
+            observer.run_fast_sync_once().await?;
+            assert_eq!(accounts(&db).await, "a b");
+            observer.run_sync_once().await?;
+            assert_eq!(accounts(&db).await, "a b", "Resource Graph brought it back");
+        }
+
+        // The same name is used again.
+        azure.set(&["a", "b", "c"], &["a", "b", "c"]);
+        observer.run_fast_sync_once().await?;
+        observer.run_sync_once().await?;
+        assert_eq!(accounts(&db).await, "a b c");
+        let links = "SELECT count(*) FROM ontology_link WHERE link_type = 'contains' AND to_id LIKE '%/c'";
+        assert_eq!(cell(&db, links).await, "1");
+
+        // The memory ends, so a resource that only Resource Graph names is not hidden for ever.
+        azure.set(&["a", "b"], &["a", "b", "c"]);
+        observer.run_fast_sync_once().await?;
+        let_time_pass(&db, 31).await;
+        observer.run_sync_once().await?;
+        assert_eq!(accounts(&db).await, "a b c");
+        TestResult::Ok(())
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn a_mass_deletion_is_held_until_full_read_access_confirms_it() {
+    with_temp_database(|db| async move {
+        let azure = Azure::default();
+        let observer = db.observer(&azure.serve().await).await;
+        synchronize(&resolve_repo_root(), &db.config, false).await?;
+        azure.set(&["a", "b", "c", "d", "e", "f"], &[]);
+        observer.run_fast_sync_once().await?;
+        azure.set(&["a", "b"], &[]);
+
+        // Access to a part of the resource types never confirms the deletion.
+        azure.permit(json!(["Microsoft.Storage/*/read"]));
+        observer.run_fast_sync_once().await?;
+        let_time_pass(&db, 11).await;
+        observer.run_fast_sync_once().await?;
+        assert_eq!(accounts(&db).await, "a b c d e f");
+        let held = r#"degraded ["scope_access_lost_tombstone_frozen", "subscription_access_is_partial"] 0"#;
+        assert_eq!(campaign(&db).await, held);
+
+        // Full access confirms it, but only after the resources stayed away for a while.
+        azure.permit(json!(["*/read"]));
+        azure.set(&["a", "b", "c", "d", "e", "f"], &[]);
+        observer.run_fast_sync_once().await?;
+        azure.set(&["a", "b"], &[]);
+        observer.run_fast_sync_once().await?;
+        assert_eq!(accounts(&db).await, "a b c d e f");
+        let_time_pass(&db, 11).await;
+        observer.run_fast_sync_once().await?;
+        assert_eq!(accounts(&db).await, "a b");
+        assert_eq!(campaign(&db).await, "healthy [] 4");
+        TestResult::Ok(())
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn parts_of_deleted_resources_go_and_a_failed_deletion_is_reported() {
+    with_temp_database(|db| async move {
+        let azure = Azure::default();
+        let observer = db.observer(&azure.serve().await).await;
+        synchronize(&resolve_repo_root(), &db.config, false).await?;
+        azure.set(&["a", "b", "c"], &["a", "b", "c"]);
+        observer.run_sync_once().await?;
+
+        // A command of a removed machine, one of a removed group, and a second container.
+        query(
+            &db.config,
+            "INSERT INTO ontology_resource (id, object_type, properties, updated_at) \
+               SELECT replace(id, 'rg-test', rg) || '/providers/microsoft.compute/virtualmachines/vm/runcommands/' || rg, \
+                      'Resource', '{\"type\":\"compute.vm-run-command\"}', NOW() - INTERVAL '1 hour' \
+               FROM ontology_resource, (VALUES ('rg-test'), ('rg-gone')) AS g(rg) \
+               WHERE properties->>'type' = 'resource-group'; \
+             INSERT INTO ontology_link (link_type, from_id, to_id, properties, type_version, catalog_digest) \
+               SELECT 'contains', o.id, l.to_id, '{}', l.type_version, l.catalog_digest \
+               FROM ontology_link l JOIN ontology_resource r ON r.id = l.to_id \
+                 JOIN ontology_resource o ON o.properties->>'name' = 'b' \
+               WHERE l.link_type = 'contains' AND r.properties->>'name' = 'a'",
+        )
+        .await;
+        let parents = "SELECT count(*) FROM ontology_link WHERE link_type = 'contains' AND to_id LIKE '%/a'";
+        assert_eq!(cell(&db, parents).await, "2");
+        observer.run_sync_once().await?;
+        assert_eq!(cell(&db, parents).await, "1");
+        let commands = "SELECT count(*) FROM ontology_resource WHERE id LIKE '%/runcommands/%'";
+        assert_eq!(cell(&db, commands).await, "0");
+
+        // Something still refers to the deleted resource.
+        query(
+            &db.config,
+            "CREATE TABLE holder (ref text REFERENCES ontology_resource (id)); \
+             INSERT INTO holder SELECT id FROM ontology_resource WHERE id LIKE '%/c'",
+        )
+        .await;
+        azure.set(&["a", "b"], &["a", "b"]);
+        observer.run_fast_sync_once().await?;
+        assert_eq!(accounts(&db).await, "a b c");
+        assert_eq!(campaign(&db).await, r#"partial ["inventory_deletes_incomplete"] 0"#);
+        TestResult::Ok(())
+    })
+    .await;
+}

@@ -81,7 +81,7 @@ fn scope_predicate(column: &str, scope: &str) -> String {
 pub(super) struct LinkPlan {
     /// Observed links that are absent, or stored without the current type version.
     pub(super) write: HashSet<LinkKey>,
-    /// Stored links of [`DERIVED_LINK_TYPES`] that are no longer observed.
+    /// Stored `contains` links and links of [`DERIVED_LINK_TYPES`] that are no longer observed.
     pub(super) stale: Vec<LinkKey>,
 }
 
@@ -119,7 +119,7 @@ pub(super) async fn plan_links(
         for row in result.rows {
             if let [Some(from), Some(link_type), Some(to), version, mapped] = row.as_slice() {
                 let key = (from.clone(), link_type.clone(), to.clone());
-                if DERIVED_LINK_TYPES.contains(&link_type.as_str())
+                if (link_type == "contains" || DERIVED_LINK_TYPES.contains(&link_type.as_str()))
                     && !observed.contains_key(&key)
                     && disproved(&key, mapped.as_deref() == Some("t"))
                 {

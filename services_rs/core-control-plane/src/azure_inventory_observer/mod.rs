@@ -68,6 +68,7 @@ use arm_origin::validate_arm_next_link;
 mod cycle_lock;
 pub use cycle_lock::CycleOutcome;
 mod delta_changes;
+mod deletions;
 mod link_reconcile;
 mod inherited_roles;
 mod mapped_links;
