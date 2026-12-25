@@ -1,7 +1,7 @@
 ---
 title: 심층 DB-DR 복원 훈련 런북
 translation_of: db-dr-drill.md
-translation_source_sha: ea5a3f1e27cea52082d96b30b1b7663fcf9c268e
+translation_source_sha: 7a04e3f999950b60f8ff212e84148161c666edb5
 translation_revised: 2026-11-30
 ---
 
@@ -13,8 +13,12 @@ translation_revised: 2026-11-30
 전달 계층 소유
 [`AzurePostgresRestoreAdapter`](../../services_rs/core-control-plane/src/migrated/fdai/delivery/azure/db_dr_restore.rs)를
 사용해 반복 가능한 운영 절차를 수행합니다. 훈련은 프로덕션 PostgreSQL Flexible Server를
-원본으로 사용하지만 프로덕션 데이터를 변경하지 않습니다. 복원 결과는 Terraform이 관리하는
+원본으로 사용하지만 프로덕션 데이터를 변경하지 않습니다. 복원 결과는
 **격리된 리소스 그룹**에 배치되고 훈련이 끝나면 임시 서버를 삭제합니다.
+
+> 루트 Terraform 스택에는 예약 DB-DR 훈련 작업의 실행기가 없습니다. `dr_drill_enabled`는
+> `false`로 유지해야 하므로 Terraform은 작업, 격리 대상 리소스 그룹, DB-DR 신원을 만들지
+> 않습니다.
 
 ## 언제 실행하나
 
@@ -34,15 +38,14 @@ translation_revised: 2026-11-30
 3. 운영자의 Azure CLI 프로필은 배포 프로필이어야 합니다. `env -u AZURE_CONFIG_DIR`는
    기본 프로필을 선택합니다. `az account show`가 포크에서 설정한
    `FDAI_EXPECTED_SUBSCRIPTION_ID`와 일치하는 구독을 반환하는지 확인합니다.
-4. Terraform이 격리 대상 리소스 그룹과 전용 DB-DR 신원을 만들었는지 확인합니다. 이 신원은
-   원본 서버 Reader, 대상 그룹 범위의 PostgreSQL Flexible Management Service Contributor,
+4. 원본 그룹과 다른 격리 대상 리소스 그룹이 있어야 합니다. 자동 훈련 설계에서 전용 DB-DR
+   신원은 원본 서버 Reader, 대상 그룹 범위의 PostgreSQL Flexible Management Service Contributor,
    ACR 이미지 가져오기, 상태 저장소 시크릿 읽기 권한만 받으며 실행기 신원이 아닙니다.
 5. `FDAI_DR_DRILL_INTEGRITY_TABLES`에 작고 안정적인 테이블 1-16개를 지정합니다. 기본값은
    `alembic_version`입니다. 선택한 복원 간격에도 내용이 안정적인 애플리케이션 테이블만
    추가하세요.
-6. 예약 실행 진입점은 `python -m fdai.delivery.db_dr_drill_cli`입니다. 전체 예행 실행은 토큰을
-   요청하거나 Azure 또는 PostgreSQL을 변경하지 않고 원본, 대상, 테이블, 시크릿 바인딩을
-   검증합니다.
+6. 예약 실행 진입점은 없습니다. `python -m fdai.delivery.db_dr_drill_cli` 실행기는 제거되었습니다.
+   아래의 수동 단계를 따르세요.
 
 ## 단계
 
@@ -53,8 +56,7 @@ translation_revised: 2026-11-30
    echo "복원 지점: $RESTORE_TIME"
    ```
 
-2. **격리된 리소스 그룹을 사용합니다.** 자동 작업은 Terraform이 만든 전용 그룹을 사용하고 그 안에
-  타임스탬프가 있는 서버를 만듭니다. 수동 절차에서는 원본 그룹과 다른 별도 그룹을
+2. **격리된 리소스 그룹을 사용합니다.** 원본 그룹과 다른 별도 그룹을
   만드세요.
 
    ```bash
@@ -139,6 +141,9 @@ translation_revised: 2026-11-30
    ```
 
 ## 보존 및 백업 잔존 데이터
+
+루트 Terraform 스택에는 scheduler tick 작업의 실행기가 없으므로, 이러한 배포에서는 여기에
+설명한 예약 삭제가 실행된다고 가정하지 마세요.
 
 스케줄러는 90일이 지난 비활성 대화와 오래된 브리핑 실행을 실제 운영 데이터베이스에서
 삭제하고, `expires_at` 시각이 도래한 기억 사실을 삭제합니다. 같은 트랜잭션은

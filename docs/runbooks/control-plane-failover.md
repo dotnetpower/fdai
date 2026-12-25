@@ -164,7 +164,9 @@ Stop if any of these bindings is absent:
 
 1. Enable the new recovery epoch and consumers. Confirm the old epoch remains fenced.
 2. Apply the fork-bound traffic switch. A drill switches only isolated synthetic traffic.
-3. Run the deployed canary from the protected runner:
+3. Run the deployed canary from the protected runner. The root Terraform stack has no canary
+   runner, so a deployment from that stack has no canary job and this command block doesn't apply.
+   Record the canary check as not performed instead of treating it as passed.
 
    ```bash
    cd infra

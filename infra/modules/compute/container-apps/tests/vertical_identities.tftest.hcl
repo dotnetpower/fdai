@@ -104,14 +104,6 @@ run "scheduled_jobs_use_complete_non_executor_bindings" {
   }
 
   assert {
-    condition = (
-      azurerm_container_app_job.scheduler_tick[0].template[0].container[0].command == tolist(["python", "-m", "fdai.delivery.scheduler_tick_cli"]) &&
-      azurerm_container_app_job.dr_drill[0].template[0].container[0].command == tolist(["python", "-m", "fdai.delivery.db_dr_drill_cli"])
-    )
-    error_message = "enabled jobs must invoke importable delivery entrypoints"
-  }
-
-  assert {
     condition = {
       for env in azurerm_container_app_job.dr_drill[0].template[0].container[0].env :
       env.name => env.secret_name if env.secret_name != null
@@ -181,5 +173,42 @@ run "mandatory_alert_eventhub_env_absent_when_monitoring_is_disabled" {
   assert {
     condition     = !contains(keys(local.optional_config_env), "FDAI_MANDATORY_ALERT_EVENTHUB_BOOTSTRAP") && !contains(keys(local.optional_config_env), "FDAI_MANDATORY_ALERT_EVENTHUB_TOPIC")
     error_message = "The Event Hub alert intake env must not be emitted while mandatory monitoring is disabled."
+  }
+}
+
+run "inventory_job_runs_the_rust_one_shot_sync" {
+  command = plan
+
+  variables {
+    inventory_dsn_secret_id   = "https://example.vault.azure.net/secrets/inventory-dsn"
+    inventory_cron_expression = "*/5 * * * *"
+  }
+
+  assert {
+    condition = (
+      azurerm_container_app_job.inventory[0].template[0].container[0].command ==
+      tolist(["/app/fdai-core-control-plane", "--sync-inventory-once"])
+    )
+    error_message = "the inventory Job must start the one-shot sync shipped in the Core image"
+  }
+
+  # The binary reads exactly these names. Without them it cannot reach the
+  # state store, choose the subscription or select its read-only identity.
+  assert {
+    condition = (
+      [
+        for env in azurerm_container_app_job.inventory[0].template[0].container[0].env :
+        env.secret_name if env.name == "FDAI_STATE_STORE_DSN"
+      ] == ["inventory-dsn"] &&
+      [
+        for env in azurerm_container_app_job.inventory[0].template[0].container[0].env :
+        env.value if env.name == "AZURE_SUBSCRIPTION_ID"
+      ] == [var.azure_subscription_id] &&
+      [
+        for env in azurerm_container_app_job.inventory[0].template[0].container[0].env :
+        env.value if env.name == "FDAI_MI_CLIENT_ID"
+      ] == [var.inventory_identity_client_id]
+    )
+    error_message = "the inventory Job must bind the state store, subscription and inventory identity once each"
   }
 }

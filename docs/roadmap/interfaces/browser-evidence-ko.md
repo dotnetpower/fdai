@@ -1,6 +1,6 @@
 ---
 translation_of: browser-evidence.md
-translation_source_sha: 66051b6f553f7ed7c89598346cbdd26f832ff668
+translation_source_sha: 82c9e94961d1d17abd48d94224e37330e8ba1ef0
 translation_revised: 2026-09-16
 ---
 # 브라우저 근거 수집
@@ -211,8 +211,8 @@ visual/텍스트 민감정보 제거, 주입 검사, 선언된 응답, 집계 �
 | Playwright 전달 정책 및 바이트 한계 | implemented | `services/core-control-plane/src/fdai/delivery/browser/`; `services/core-control-plane/tests/delivery/browser/`; focused 전달 및 통합 검사(`46 passed`) | 어댑터는 정책이 소유한 응답 및 스크린샷 한계를 driver에 전달하고, 수집 전에 초과되거나 잘못된 선언 응답을 차단하며, 반환 전에 초과된 스크린샷과 집계 응답 자료를 차단합니다. URL 또는 DNS 정책 실패는 사용 불가로 정규화합니다. |
 | Restricted-egress 브라우저 이미지 근거 | not-started | [검증](#검증) | Focused 가짜 구현은 브라우저 binary 없이 전달 적용을 입증합니다. 관리되는 real-browser 이미지 증적은 보존되지 않았습니다. |
 | 영속성 및 제거 기본 기능 | implemented | `alembic/versions/20260721_0050_browser_evidence.py`; `alembic/versions/20260814_0083_browser_evidence_legal_hold.py`; `services/core-control-plane/src/fdai/delivery/persistence/postgres_browser_evidence.py`; focused codec 및 live PostgreSQL 테스트(`9 passed`, skip 없음) | Exact payload replay, conflict 거부, 엄격한 durable JSONB decoding, 단조 증가 legal hold, 재시작 읽기 및 winner-only 동시 정리가 구현됐습니다. |
-| 1회 보존 작업 진입점 | implemented | `services/core-control-plane/src/fdai/delivery/browser_evidence_cleanup_cli.py`; `services/core-control-plane/tests/delivery/test_browser_evidence_cleanup_cli.py`; focused 검사(`7 passed`) | 패키지된 CLI는 시간대가 포함된 UTC 기준 시각으로 범위가 제한된 제거를 한 번 시도하고 상태 및 제거 수만 출력합니다. |
-| Azure 보존 일정 | implemented | `infra/modules/compute/container-apps/browser_evidence_cleanup_job.tf`; `tests/integration/infra/test_browser_evidence_cleanup_job.py`; focused Terraform 계약 검사(`4 passed`) 및 `terraform validate` | `browser_evidence_cleanup_cron_expression`은 `FDAI_DATABASE_URL`을 Key Vault state-store DSN에서, `FDAI_BROWSER_EVIDENCE_CLEANUP_LIMIT`을 검증된 1..500 입력에서 연결하는 Container Apps Job을 명시적으로 선택합니다. 이 Job은 실행기 신원이 아닌 인벤토리 신원, 병렬 실행 수 1 및 플랫폼 재시도 없음을 사용합니다. Protected 적용 및 실행 증적과 이식 가능한 CronJob 렌더링은 남아 있습니다. |
+| 1회 보존 작업 진입점 | in-progress | `services/core-control-plane/src/fdai/delivery/browser_evidence_cleanup_cli.py`; `services/core-control-plane/tests/delivery/test_browser_evidence_cleanup_cli.py`; focused 검사(`7 passed`) | Python 실행기가 제거되어 현재 이 제거 작업을 실행하는 패키지 진입점이 없습니다. 근거 칸은 이전 구현의 기록입니다. |
+| Azure 보존 일정 | in-progress | `infra/modules/compute/container-apps/browser_evidence_cleanup_job.tf`; `tests/integration/infra/test_browser_evidence_cleanup_job.py`; focused Terraform 계약 검사(`4 passed`) 및 `terraform validate` | 루트 Terraform 스택에는 이 Job의 실행기가 없으므로 `browser_evidence_cleanup_cron_expression`은 빈 값만 허용합니다. Job 설계는 `FDAI_DATABASE_URL`을 Key Vault state-store DSN에서, `FDAI_BROWSER_EVIDENCE_CLEANUP_LIMIT`을 검증된 1..500 입력에서 연결하며 실행기 신원이 아닌 인벤토리 신원, 병렬 실행 수 1 및 플랫폼 재시도 없음을 사용합니다. Protected 적용 및 실행 증적과 이식 가능한 CronJob 렌더링은 남아 있습니다. |
 | Operator API 메타데이터 검사 | implemented | `services/operator-service/src/fdai_operator_service/browser_evidence_projection.py`; `service-migrations/branches/operator-service/versions/20260815_operator_browser_evidence_read.py`; focused Operator 검사(`51 passed`) | `GET /browser-evidence`는 Reader 범위의 GET-only 경로입니다. Operator 역할은 기본 테이블 권한이 없으며 파생 개수와 검증된 격리 상태만 포함하는 security-barrier 메타데이터 view만 조회할 수 있습니다. Projection은 스크린샷, 표시 텍스트, ARIA snapshot, selector, 민감정보 제거, 발견 사항 또는 격리 페이로드를 읽거나 반환하지 않습니다. |
 | Console 메타데이터 검사 | implemented | `console/src/routes/browser-evidence.tsx`; `console/src/routes/browser-evidence.test.ts`; 집중 Console 컨텍스트 및 경로 검사 58개 통과 | 등록된 패널은 정확한 payload-free 메타데이터 묶음만 받아들이고 수집되거나 구조화된 페이로드와 컨트롤을 차단하며 변경 컨트롤 없이 지역화된 상태를 렌더링하고 표시된 메타데이터만 Command Deck에 게시합니다. |
 | 승격 근거 | not-started | [Shadow 측정 및 승격](#shadow-측정-및-승격) | 비교기는 항상 `promotion_eligible=false`를 보고하며 관리되는 실제 fidelity 또는 보안 훈련 구간은 보존되지 않았습니다. |

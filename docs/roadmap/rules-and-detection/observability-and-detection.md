@@ -360,7 +360,7 @@ recipe holds instead of inferring one.
 
 ### Distributed trace continuity
 
-The scheduled analyzer can also evaluate one deployment-configured distributed
+The analyzer tick design can also evaluate one deployment-configured distributed
 trace topology without treating that topology as an inventory Resource. A
 topology target declares a stable generic reference and an ordered set of
 expected hop names. The Azure delivery adapter reads bounded workspace-based
@@ -484,8 +484,8 @@ cohorts, or a reviewed stepped rollout for counterfactual evidence.
 The response ledger's first runtime slice is implemented. The control loop emits the strict
 `ResponseOutcome` contract after independent effect observation, including expected range,
 observed value, time window, verification, execution mode, rollback result, target digest, and an
-explicit `scorable` marker. The existing scheduled growth job consumes these records under an
-independent watermark and updates only registered shadow challenger models. SLO recovery,
+explicit `scorable` marker. The growth measurement job design consumes these records under an
+independent watermark and updates only registered shadow challenger models. The root Terraform stack currently has no runner for that job. SLO recovery,
 recurrence closure, matched cohorts, and promotion to `quasi_experimental` or `interventional`
 evidence remain follow-up work and are not inferred from a verified effect alone.
 
@@ -609,8 +609,9 @@ What we adopt from the general AIOps model, and where we intentionally differ:
 
 ### Runtime delivery status
 
-The scheduler delivery path publishes canonical, idempotent Events to the configured Event Hubs
-ingest topic. The analyzer Terraform job invokes `fdai.delivery.analyzer_tick_cli`, which resolves
+The scheduler delivery path is designed to publish canonical, idempotent Events to the configured
+Event Hubs ingest topic. The analyzer Terraform job currently has no runner in the root stack. In
+the analyzer tick design (formerly `fdai.delivery.analyzer_tick_cli`), the tick resolves
 its targets from the configured list plus the durable inventory projection, runs the reference
 analyzers against the composed `MetricProvider`, and
 publishes one canonical Event per finding with a key derived from the resource, the signal, and the

@@ -2,7 +2,7 @@
 title: 컨트롤 플레인 Regional Failover 및 Failback
 summary: Split-brain execution이나 검증되지 않은 replay 없이 승인된 FDAI recovery plan 하나를 운영합니다.
 translation_of: control-plane-failover.md
-translation_source_sha: bc52ad32bda026dd98b6315e171913417f272994
+translation_source_sha: 6b91b8daab5023c3421da602661dcee629053827
 translation_revised: 2026-10-15
 ---
 
@@ -174,7 +174,9 @@ Operator는 승인된 interactive 신원 흐름으로 `FDAI_OPERATOR_BEARER_TOKE
 
 1. 새 복구 에포크와 소비자를 활성화합니다. Old 에포크가 계속 fenced인지 확인합니다.
 2. Fork-bound 트래픽 전환을 적용합니다. 훈련은 isolated synthetic 트래픽만 전환합니다.
-3. Protected 실행기에서 deployed canary를 실행합니다.
+3. Protected 실행기에서 deployed canary를 실행합니다. 루트 Terraform 스택에는 canary 실행기가
+   없으므로 그 스택으로 배포한 환경에는 canary 작업이 없고 이 명령 블록을 적용할 수 없습니다.
+   canary 검사는 통과로 처리하지 말고 수행하지 않은 것으로 기록합니다.
 
  ```bash
  cd infra

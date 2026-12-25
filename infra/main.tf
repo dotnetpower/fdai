@@ -3136,11 +3136,8 @@ module "compute" {
   vm_task_enforce               = var.vm_task_enforce
   vm_task_run_as_user           = var.vm_task_run_as_user
   vm_task_root                  = var.vm_task_root
-  scheduler_cron_expression = (
-    var.vm_task_enabled && var.scheduler_tick_cron_expression == ""
-    ? "* * * * *"
-    : var.scheduler_tick_cron_expression
-  )
+  # vm_task_enabled no longer turns this Job on: no image contains its runner.
+  scheduler_cron_expression            = var.scheduler_tick_cron_expression
   automation_blueprint_cron_expression = var.automation_blueprint_cron_expression
 
   tags = local.tags

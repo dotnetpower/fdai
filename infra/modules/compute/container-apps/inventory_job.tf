@@ -1,5 +1,7 @@
-// Continuous Azure inventory collection. Each tick drains provider changes and
-// then scans only when durable scheduling state says reconciliation is due.
+// Azure inventory collection. Each run is one full Resource Graph scan by the
+// Rust Core binary; there is no due check, so the cron sets the scan rate.
+// The binary reads the state store DSN, the subscription and the identity. It
+// does not read the FDAI_INVENTORY_* and FDAI_KUBERNETES_* settings below.
 // The job uses a dedicated read-only identity, never the executor MI.
 resource "azurerm_container_app_job" "inventory" {
   count = var.inventory_cron_expression == "" ? 0 : 1
@@ -43,7 +45,7 @@ resource "azurerm_container_app_job" "inventory" {
       image   = var.image
       cpu     = 0.5
       memory  = "1Gi"
-      command = ["python", "-m", "fdai.delivery.inventory_sync_cli"]
+      command = ["/app/fdai-core-control-plane", "--sync-inventory-once"]
 
       dynamic "env" {
         for_each = local.core_config_env
@@ -68,7 +70,7 @@ resource "azurerm_container_app_job" "inventory" {
       }
 
       env {
-        name        = "FDAI_INVENTORY_DSN"
+        name        = "FDAI_STATE_STORE_DSN"
         secret_name = "inventory-dsn"
       }
       env {

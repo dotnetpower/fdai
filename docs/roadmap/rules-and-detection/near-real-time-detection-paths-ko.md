@@ -1,7 +1,7 @@
 ---
 title: Near-real-time detection paths
 translation_of: near-real-time-detection-paths.md
-translation_source_sha: 957d80e48ceb25b9ec06554af133c38ec135160b
+translation_source_sha: 3e31f5021d6284715ff57b2936372744143f4939
 translation_revised: 2026-11-30
 ---
 
@@ -10,11 +10,11 @@ translation_revised: 2026-11-30
 이벤트로 도착하는 신호(KubeEvents, Activity Log 등)는 이미 서브초에
 처리되지만, **샘플 메트릭 경로에서 지연이 살아있음**. 이 문서는 이 리포가
 지원하는 모든 push / pull 경로를 열거해서 포크가 자기 비용·지연 예산에
-맞는 조합을 고를 수 있게 합니다. 업스트림은 1분 간격 분석 작업과 라우팅된 메트릭
-프로바이더를 선언하며, 작업이 호출하는 `fdai.delivery.analyzer_tick_cli`
-모듈도 함께 제공합니다. 더 빠른 push 경로는 Terraform 및 조립 경계를 통해 계속 명시적으로 선택합니다.
+맞는 조합을 고를 수 있게 합니다. 업스트림은 분석 작업을 선언하고 라우팅된 메트릭
+프로바이더를 제공하지만, 루트 Terraform 스택에는 이 작업의 실행기가 없어
+`analyzer_tick_cron_expression`은 빈 값만 허용합니다. 더 빠른 push 경로는 Terraform 및 조립 경계를 통해 계속 명시적으로 선택합니다.
 
-> **현재 제공 범위**: 라우팅된 메트릭 프로바이더, 분석 작업 진입점, 두 Terraform 기본 요소가
+> **현재 제공 범위**: 라우팅된 메트릭 프로바이더와 두 Terraform 기본 요소가
 > 구현되어 있으며, 집중 테스트 하나가 `RoutedMetricProvider`를 거쳐 Event 발행까지 한 번의 틱을
 > 구동합니다. Operator Service는 Common Alert Schema 기록을 검증하고 정규화한 뒤 영속 큐에
 > 저장하고 게시합니다. Core는 별도로 구성한 진단 Event Hub를 소비하고 허용 목록의 `AllMetrics`
@@ -210,18 +210,15 @@ per-alert-rule Terraform 반복 작업을 피하고 싶을 때. 리소스당 진
 모든 포크가 사용할 수 있는 프로바이더 라우팅
 ([observability-and-detection-ko.md](observability-and-detection-ko.md)
 참조).
-[analyzer 틱 작업](../../../infra/modules/compute/container-apps/analyzer_tick_job.tf)이
-cron으로 `python -m fdai.delivery.analyzer_tick_cli`를 실행합니다. 이 모듈은 현재 트리에 있고
-집중 테스트가 라우팅 표에서 Event 발행까지 한 번의 틱을 구동하므로 선언된 작업은 실행 가능한
-기준선입니다. 관리되는 실제 지연 근거는 아직 남아 있습니다. `MetricProvider` 조립은
+[analyzer 틱 작업](../../../infra/modules/compute/container-apps/analyzer_tick_job.tf)은
+Terraform에 선언되어 있지만 `python -m fdai.delivery.analyzer_tick_cli` 실행기가 제거되었고 FDAI
+이미지에는 Python이 없으므로, 현재는 실행 가능한 기준선이 아닙니다. 관리되는 실제 지연 근거는 아직 남아 있습니다. `MetricProvider` 조립은
 ([Prom > Metrics API > Logs](../architecture/csp-neutrality-ko.md)) 사이를 계속 라우팅합니다.
 
-`analyzer_tick_cron_expression`은 기본 1분입니다. 배포가 변환 결과 데이터베이스를 연결한
-경우 대상 목록이 비어 있으면 영속 인벤토리 변환 결과로 대체하므로 새로 발견된 지원
-리소스가 배포 변경 없이 다음 틱에 포함됩니다.
-Cron을 명시적으로 빈 값으로 설정하면 작업이 비활성화됩니다. 명시적 대상과 영속 인벤토리
-모두에 지원 리소스가 없으면 CLI가 조용히 종료됩니다. 읽을 수 없는 변환 결과는 빈 결과가
-아닙니다. 이 경우 틱이 실패해 작업이 재시도하며, 관측 범위를 조용히 좁히지 않습니다.
+`analyzer_tick_cron_expression`의 기본값은 빈 값이며 다른 값은 plan 단계에서 차단됩니다.
+작업 설계에서는 배포가 변환 결과 데이터베이스를 연결한 경우 빈 대상 목록을 영속 인벤토리
+변환 결과로 대체하고, 읽을 수 없는 변환 결과에는 틱을 실패시켜 관측 범위를 조용히 좁히지 않고
+작업이 재시도하게 합니다.
 
 각 점검 결과는 추적 상태에 범위가 제한된 증적도 기록합니다. 증적은 리소스, 관찰된 이벤트
 시간, 현재 상태, 근거 완전성, 게시 결과, 복구 상태 및 불투명한 근거 참조를 서로 분리합니다.
@@ -272,7 +269,7 @@ Heimdall은 완전한 통과만 축약하고, Muninn은 가장 최신 스냅샷�
 Forseti는 이후 권한을 낮출 수 있습니다. 누락되거나 오래되었거나 사용할 수 없거나 권한이 없는
 근거는 준비 완료가 되지 않으며, 완전한 스냅샷도 처음에는 `shadow` 상한을 유지합니다.
 
-현재 운영 분석기 작업은 6개의 `detection.readiness.observed` 레코드를 게시하지 않습니다. 검토된
+현재 6개의 `detection.readiness.observed` 레코드를 게시할 운영 분석기 작업이 없습니다. 검토된
 기계식 생산자가 연결되기 전까지 이 확장은 분석기 성공에서 추론하지 않고 실제 커버리지에서 사용
 불가로 표시합니다. 기존 테스트는 축약기와 에이전트 흐름만 증명합니다. Kubernetes Pod 재시작,
 교체 및 복구 이력은 또 다른 선택형 Kubernetes 세부 정보이며 범용 커버리지 및 준비도와 분리합니다.

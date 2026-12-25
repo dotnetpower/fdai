@@ -57,9 +57,9 @@ objectives differ. FDAI evaluates the configured pair deterministically and
 records both window results, including a no-detected issue outcome, so operators can
 reproduce why an alert fired or held.
 
-`python -m fdai.delivery.slo_burn_cli` runs one bounded evaluation pass. A deployment enables the
-optional `slo_burn_cron_expression` only after its workload SLO YAML is present in the configured
-catalog path. An empty catalog is a configuration error, and missing metric samples return
+The `python -m fdai.delivery.slo_burn_cli` runner was removed, and the root Terraform stack has no
+runner for scheduled burn evaluation: `slo_burn_cron_expression` accepts only an empty value. In the
+evaluation design, an empty catalog is a configuration error, and missing metric samples return
 `retry_required` rather than a successful all-clear.
 
 ## From breach to response

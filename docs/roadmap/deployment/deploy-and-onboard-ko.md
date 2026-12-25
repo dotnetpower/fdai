@@ -1,7 +1,7 @@
 ---
 title: 배포와 온보딩(Deploy and Onboard)
 translation_of: deploy-and-onboard.md
-translation_source_sha: 978b44c124bb55afff9f092f95b5e45db9408d83
+translation_source_sha: 9c096fa29c7cf5d7aac5abcec652ff93c2ea7692
 translation_revised: 2026-12-24
 ---
 # 배포와 온보딩(Deploy and Onboard)
@@ -203,7 +203,7 @@ preflight, 점유, 증적 블롭만 선택합니다. 1001개 미만을 검사하
 인제스트, 선택된 경우 isolated 실행기, operational canary, 인벤토리 조정 작업,
 realtime 인벤토리 발행기 및 해당 의존성 그래프를 대상합니다. 이렇게 하면 관련 없는 런타임 리소스 변경은 계획에서
 제외하면서 작업 이미지와 필수 shared 런타임 구성을 수렴 상태로 유지합니다.
-Provider-schema Job은 루트 Terraform 리소스 `azurerm_container_app_job.provider_schema[0]`에서 소유합니다. 결정적 리소스 ID는 기존 Container Apps 환경과 인벤토리 신원을 연결하고, 읽기 전용 신원 조회는 클라이언트 ID를 제공하며, `moved` 블록은 이전 compute 모듈 주소의 상태를 보존합니다. 따라서 provider 전용 대상은 compute 모듈의 광범위한 플랫폼 의존성 그래프를 상속하지 않습니다. 이전 저장소 자동화의 provider-schema 모드는 공개 배포 CLI에 등록되지 않습니다. 넓은 게이트웨이 대상 대신 표준 Core 프로필에는 `plan-provider-*`와 `apply-provider-*`, Cost Governance Core 프로필에는 `plan-provider-cost-*`와 `apply-provider-cost-*`를 유지합니다. 하위 유형은 변경 가능한 입력을 추가하지 않고 맥락에 결속된 런타임 이미지 프로필과 일치해야 합니다. 두 형식 모두 Job 주소 하나와 증명된 정확한 Core 이미지 개정 번호만 허용하고, 혼합 대상을 거부하며, 적용 후 같은 대상으로 변경 없음 계획을 요구합니다. 계획과 적용은 해당 이미지가 롤백 보존이 활성화된 정상 프로비저닝 상태의 활성 Core 개정 번호인지 확인합니다. 계획은 정제된 불변 기준선을 저장하고, 적용은 이를 검증한 뒤 변경 전에 실제 기준선을 다시 관측합니다. 범위가 제한된 검증기는 Job을 한 번 시작하고 Core 기준선, 소스 개정 번호, 영속 세대, Heimdall 인계, 일치하는 Forseti 결정과 Saga 감사 근거를 보존합니다. Job은 새 관측을 강제하므로 주기 또는 실패 재시도 간격으로 명시적 검증을 건너뛸 수 없습니다. 수락한 완전한 스냅샷은 최신성 시각을 갱신하고 오래된 증적은 거부합니다. 검증 전용 재개는 Terraform을 다시 적용하지 않고 정확한 불변 근거를 재사용하거나 Job 검증만 반복합니다. 변경 없는 스키마는 검토를 해당 없음으로 기록합니다. 보존된 호환성 상태 읽기 기능은 봉인된 이미지 프로필과 다이제스트, 최신 정상 Core 기준선, 영속 출처와 세대, 완전한 검토 체인 또는 명시적인 해당 없음 결과를 검증합니다. 적용 상태에는 정확한 계획 ID와 다이제스트도 필요합니다. 대상 집합에는
+Provider-schema Job에는 현재 실행기가 없으므로 `provider_schema_cron_expression`은 빈 값만 허용하며, Job과 여기에 설명한 protected 검증은 모두 사용할 수 없습니다. Provider-schema Job은 루트 Terraform 리소스 `azurerm_container_app_job.provider_schema[0]`에서 소유합니다. 결정적 리소스 ID는 기존 Container Apps 환경과 인벤토리 신원을 연결하고, 읽기 전용 신원 조회는 클라이언트 ID를 제공하며, `moved` 블록은 이전 compute 모듈 주소의 상태를 보존합니다. 따라서 provider 전용 대상은 compute 모듈의 광범위한 플랫폼 의존성 그래프를 상속하지 않습니다. 이전 저장소 자동화의 provider-schema 모드는 공개 배포 CLI에 등록되지 않습니다. 넓은 게이트웨이 대상 대신 표준 Core 프로필에는 `plan-provider-*`와 `apply-provider-*`, Cost Governance Core 프로필에는 `plan-provider-cost-*`와 `apply-provider-cost-*`를 유지합니다. 하위 유형은 변경 가능한 입력을 추가하지 않고 맥락에 결속된 런타임 이미지 프로필과 일치해야 합니다. 두 형식 모두 Job 주소 하나와 증명된 정확한 Core 이미지 개정 번호만 허용하고, 혼합 대상을 거부하며, 적용 후 같은 대상으로 변경 없음 계획을 요구합니다. 계획과 적용은 해당 이미지가 롤백 보존이 활성화된 정상 프로비저닝 상태의 활성 Core 개정 번호인지 확인합니다. 계획은 정제된 불변 기준선을 저장하고, 적용은 이를 검증한 뒤 변경 전에 실제 기준선을 다시 관측합니다. 범위가 제한된 검증기는 Job을 한 번 시작하고 Core 기준선, 소스 개정 번호, 영속 세대, Heimdall 인계, 일치하는 Forseti 결정과 Saga 감사 근거를 보존합니다. Job은 새 관측을 강제하므로 주기 또는 실패 재시도 간격으로 명시적 검증을 건너뛸 수 없습니다. 수락한 완전한 스냅샷은 최신성 시각을 갱신하고 오래된 증적은 거부합니다. 검증 전용 재개는 Terraform을 다시 적용하지 않고 정확한 불변 근거를 재사용하거나 Job 검증만 반복합니다. 변경 없는 스키마는 검토를 해당 없음으로 기록합니다. 보존된 호환성 상태 읽기 기능은 봉인된 이미지 프로필과 다이제스트, 최신 정상 Core 기준선, 영속 출처와 세대, 완전한 검토 체인 또는 명시적인 해당 없음 결과를 검증합니다. 적용 상태에는 정확한 계획 ID와 다이제스트도 필요합니다. 대상 집합에는
 활성 Terraform `moved` 블록의 출처 및 대상 주소가 모두 포함됩니다. 작업 흐름 계약
 테스트는 이 주소를 동기화하여 상태 이행 때문에 protected 계획이 무효화되지 않도록 합니다.
 여기에는 baseline-regression 및 pattern-growth 작업의 인덱스 없는 대상 주소가 포함됩니다.
@@ -235,36 +235,29 @@ Protected-plan 삭제 게이트는 broad PostgreSQL Azure-services firewall 경�
 또한 계획 JSON이 정확한 주소, 계정, 모델 계열, 기존 SKU/용량, 목표 SKU/용량, 교체 작업과 일치할 때만 검토된 `t1.embedding` 이행을 허용합니다. 모델 연결 전용 계획은 상위 모듈이 아니라 Azure OpenAI 기능 배포 컬렉션을 대상으로 지정합니다. 따라서 범위 및 파괴적 변경 가드를 실행하기 전에 기존 계정과 역할 할당 리소스는 계획 그래프 밖에 남습니다. Workflow는 봉인한 resolver 산출물의 해시를 계산하기 전에 이를 정본화합니다. 리소스 변경이 없는 복구 계획은 이 정본 다이제스트가 증명된 활성 Core 모델 다이제스트와 다를 때만 수락하며, 적용 후에는 모델별 프로바이더 readback을 계속 요구합니다.
 모델 삭제 전용 변경, 값이 달라진 교체, 누락되거나 생성이 아닌 successor, 그 밖의 모든 삭제는 계속 차단됩니다.
 [`infra/bootstrap/README.md`](../../../infra/bootstrap/README.md).
-예약 실행 구동기는 Terraform이 관리합니다. `SCHEDULER_TICK_CRON_EXPRESSION` 및 `ANALYZER_TICK_CRON_EXPRESSION`은 기존 작업을 설정하고, `forecast_tick_cron_expression`과
-`forecast_targets_json`은 예측 작업을 명시적으로 선택하고 `FDAI_FORECAST_TARGETS_JSON`을 주입합니다.
-예측 작업은 원시 틱만 게시하며 Huginn이 이를 Heimdall의 평가 및 종결을 위해 정규화합니다.
-`automation_blueprint_cron_expression`은 자동화 청사진 작업을 명시적으로 선택합니다. 이 작업은
-스케줄러 ID와 상태 저장소 비밀을 재사용하며, 각 실행은 inert 후보를 제안하거나 대기 중인 검토
-제안을 적용하기만 합니다.
+예약 실행 구동기는 Terraform이 관리합니다. 다만 FDAI 이미지에는 Python이 없고 기존
+`python -m fdai.delivery.*` 실행기는 제거되었습니다. 루트 Terraform 스택에는 canary, rule watcher,
+provider schema, scheduler tick, automation blueprint, analyzer tick, SLO burn, forecast tick,
+browser evidence cleanup, operational history lifecycle, observation campaign, WARA assessment,
+DB-DR drill 및 세 가지 measurement 작업의 실행기가 없습니다. 해당 변수의 기본값은 빈 값 또는
+`false`이며 다른 값은 plan 단계에서 차단됩니다. `vm_task_enabled`는 더 이상 스케줄러 작업을 만들지
+않습니다. Operational-history 보관 저장소에는 영향이 없고 lifecycle 작업만 꺼져 있습니다. Core
+서비스는 자체 프로세스 내부 관측 루프를 실행하지만, 기존 observation campaign과 동등하다고
+주장하지는 않습니다.
 각 대상 항목은 `target_kind`를 지정하고 저장소가 관리하는 기간, 신뢰수준, 샘플 하한, 적합도 하한과 일치합니다. Core는 예측 대상을 사용하지 않을 때도 이 정책을 로드하므로 정책이 없거나 형식이 잘못되면 관리되지 않는 대상 경로를 남기지 않고 시작을 차단합니다.
-인벤토리 조정 작업은 코어와 같은 필수 non-secret 런타임 구성을 상속해
-복구 변경분 전달 과정에서 부분 구성 없이 타입이 지정된 Event 버스 발행기를 시작할 수 있게 합니다.
-스케줄러 및 analyzer 작업은 해당 작업에 연결된 user-assigned 신원의 클라이언트 id를
-`FDAI_MI_CLIENT_ID`로 설정하므로 Azure Monitor 및 Event Hubs 토큰 획득에서 암묵적 신원
-선택을 사용하지 않습니다. 이전 방식 범용 OOB 작업은 탐색 항목 지점이 소유할 때까지 범위가 제한된
+인벤토리 작업은 `/app/fdai-core-control-plane --sync-inventory-once`를 기본 5분마다
+실행합니다(`inventory_cron_expression = "*/5 * * * *"`). 매 실행은 Resource Graph 전체 스캔이며
+실행 시점 도래 여부 확인과 변경분 drain이 없고, 작업은 `FDAI_INVENTORY_*`와
+`FDAI_KUBERNETES_*` 설정을 읽지 않습니다. 이전 방식 범용 OOB 작업은 탐색 항목 지점이 소유할 때까지 범위가 제한된
 inert 호환성 리소스입니다. 공개 기여자 bootstrap은 배포 소유 image가 생길 때까지 이를 생략하며,
-구현된 recurring 작업은 dedicated 작업이 담당합니다. 공유 인벤토리 보강 builder는 예약 배포와 명시적으로 활성화한 로컬 새로 고침에 같은 구독 검색 경로를 제공합니다. 배포된 인벤토리 작업은 전용 Managed Identity의 구독 범위 `Reader`, `Azure Kubernetes Service Cluster User Role` 및 `Azure Kubernetes Service RBAC Reader`로 이를 기본 활성화합니다. 각 틱은 현재 및 이후 생성된 클러스터를 찾고 실행 형식 접근 프로필을 메모리에서 최소화하며 kubeconfig를 보관하지 않습니다. 명시적 fleet 또는 기존 연결은 범위를 좁히며 이 읽기 전용 역할은 Core, Operator 또는 Thor에 연결하지 않습니다. 같은 ID의 `Reader` 역할로 구독 역할 할당과 PIM 일정 인스턴스를 읽지만, 게스트와 그룹을 통해 연결된 주체를 판단하려면 테넌트 관리자 동의를 받은 Microsoft Graph 애플리케이션 권한 `User.Read.All`과 `GroupMember.Read.All`도 필요합니다. Operator API 디렉터리 동의와 마찬가지로 Terraform은 이 권한을 부여하지 않습니다. 관리자가 부여하기 전까지 모든 구독의 `role_assignments` 속성은 관측되지 않은 상태로 남으며, 이 속성을 읽는 규칙은 통과하지 않고 판단을 보류합니다. 관리 ID 역할 할당은 전체 계층 읽기만이 숨겨진 권한이 없음을 증명하므로 테넌트 루트 관리 그룹의 `Reader`도 필요하며, 구독 범위 `Reader`만으로는 관측되지 않은 상태로 남습니다.
+구현된 recurring 작업은 dedicated 작업이 담당합니다. 공유 인벤토리 보강 builder는 명시적으로 활성화한 로컬 새로 고침에 구독 검색 경로를 제공하지만, 루트 스택 인벤토리 작업은 이를 실행하지 않습니다. 작업의 전용 Managed Identity는 구독 범위 `Reader`, `Azure Kubernetes Service Cluster User Role` 및 `Azure Kubernetes Service RBAC Reader`를 유지하며, 이 읽기 전용 역할은 Core, Operator 또는 Thor에 연결하지 않습니다. 같은 ID의 `Reader` 역할로 구독 역할 할당과 PIM 일정 인스턴스를 읽지만, 게스트와 그룹을 통해 연결된 주체를 판단하려면 테넌트 관리자 동의를 받은 Microsoft Graph 애플리케이션 권한 `User.Read.All`과 `GroupMember.Read.All`도 필요합니다. Operator API 디렉터리 동의와 마찬가지로 Terraform은 이 권한을 부여하지 않습니다. 관리자가 부여하기 전까지 모든 구독의 `role_assignments` 속성은 관측되지 않은 상태로 남으며, 이 속성을 읽는 규칙은 통과하지 않고 판단을 보류합니다. 관리 ID 역할 할당은 전체 계층 읽기만이 숨겨진 권한이 없음을 증명하므로 테넌트 루트 관리 그룹의 `Reader`도 필요하며, 구독 범위 `Reader`만으로는 관측되지 않은 상태로 남습니다.
 Public-network 프로파일에서 운영자가 realtime-inventory Event Grid 구독을 out-of-band로
 복구한 경우 Terraform은 결정론적 구독을 가져오고 다음 protected 적용에서 Event 허브
 대상, 전달 신원, 이벤트 필터 및 재시도 정책을 수렴시킵니다. Private-networking
-프로파일은 지원되지 않는 Event Grid-to-private-Event-Hubs 경로를 만들지 않습니다. 대신 VNet-integrated
-인벤토리 작업은 각 조정 후 범위가 제한된 Activity Log 복구 delta를 기본 Event 버스로
-전달하며 topic-scoped 데이터 발신자 역할과 영속 멱등성 커서를 사용합니다. 비활성화된 변경 가속기는 선택적 수집 정책 항목을 읽지 않으며 해당 원본의 커서 접두사나 오래된 커서 기한도 추가하지 않습니다.
-빈 cron은 해당 작업을 비활성화합니다. 기존 스케줄러 또는 analyzer 작업은 계획 전에 안전하게
-가져오고 이후 이미지와 구성 변경은 같은 계획 및 적용 경로로 수렴합니다.
-Analyzer 작업은 기본 1분 shadow 예약으로 `fdai.delivery.analyzer_tick_cli`를 실행하며, 발견 건마다
-리소스, 신호, tick 창에서 파생된 키를 가진 정본 Event 하나를 게시합니다. `FDAI_INVENTORY_DSN`이
-설정되면 `FDAI_ANALYZER_TARGETS`와 영속 인벤토리 projection의 지원 리소스를 병합하고, 병합된 집합의
-중복을 제거한 뒤 프로바이더 I/O 전에 `FDAI_ANALYZER_MAX_DISCOVERED_TARGETS`를 적용합니다. 지원하지
-않는 리소스 타입은 추측하지 않고 제외합니다. Projection을
-읽을 수 없으면 coverage를 조용히 줄이지 않고 tick을 실패시켜 Job이 재시도됩니다. 인벤토리 DSN이
-없으면 명시적 대상 전용 경로를 유지하고, 두 출처 모두 대상이 없으면 tick은 `0`으로 종료하는 정상
-no-op입니다. Analyzer cron을 명시적으로 빈 문자열로 설정하면 작업이 비활성화됩니다.
+프로파일은 지원되지 않는 Event Grid-to-private-Event-Hubs 경로를 만들지 않습니다. 인벤토리 작업은
+변경분을 drain하지 않으므로 해당 프로파일에서 Activity Log 복구 delta를 전달하지 않습니다.
+`inventory_cron_expression`이 비어 있으면 인벤토리 작업이 비활성화됩니다. 루트 스택에는 예약된
+analyzer가 없으므로 `analyzer_tick_cron_expression`은 빈 값으로 유지합니다.
 
 #### 제한된 egress 환경의 인벤토리 디스커버리
 
@@ -575,7 +568,7 @@ Incident 자동 열기 설정도 시작 시 적용됩니다. 구체화 과정은
 | `FDAI_OPERATOR_MEMORY_DSN` | KV 참조 | 업스트림 | HIL 승인 운영자 기억 용 Postgres DSN. day-zero 는 `FDAI_STATE_STORE_DSN` 과 동일 소스 (단일 Flexible Server); 배포는 코어를 건드리지 않고 나중에 분리할 수 있습니다. |
 | `FDAI_T1_PATTERN_LIBRARY_DSN` | KV 참조 | 업스트림 | pgvector 기반 T1 패턴 라이브러리 용 Postgres DSN. day-zero 동일 소스, 동일 배선. |
 | `FDAI_CHANGE_MI_CLIENT_ID` / `FDAI_RESILIENCE_MI_CLIENT_ID` / `FDAI_FINOPS_MI_CLIENT_ID` | env | 배포 | Core 앱에 첨부된 세 버티컬별 user-assigned managed 신원의 클라이언트 id입니다. 전달 principal 식별에만 사용하며, 실행 권한 확인과 포크 소유 액션 whitelist가 선택된 신원의 실행 가능 여부를 계속 결정합니다. |
-| `FDAI_INVENTORY_DSN` | KV 참조 | 업스트림 | Scheduled 인벤토리 수집기가 변경할 수 없는 후보를 단계하고 활성 그래프를 atomic 승격하는 데만 사용하는 PostgreSQL DSN. |
+| `FDAI_INVENTORY_DSN` | KV 참조 | 업스트림 | Scheduled 인벤토리 수집기가 변경할 수 없는 후보를 단계하고 활성 그래프를 atomic 승격하는 데만 사용하는 PostgreSQL DSN. 루트 스택 인벤토리 작업은 이 이름을 읽지 않습니다. |
 | `FDAI_INVENTORY_SCOPES` / `FDAI_INVENTORY_RESOURCE_TYPES` | env | 배포 | 쉼표로 구분한 구독 범위와 선택적 CSP-중립 resource-type subset. 빈 범위는 시작을 차단합니다. |
 | `FDAI_INVENTORY_SOURCES` | env | 업스트림 | Ordered 대체 경로 목록. 기본값은 `arg,arm`입니다. `declarative`는 고정본 경로와 SHA-256이 모두 있을 때만 허용합니다. |
 | `FDAI_INVENTORY_MANAGEMENT_ENDPOINT` / `FDAI_INVENTORY_MANAGEMENT_AUDIENCE` | env | 배포 | 검증된 HTTPS ARM 루트 및 OIDC 대상 쌍. 승인된 sovereign-cloud 또는 검증된 Resource 관리 Private Link 경로에서는 둘 다 재정의합니다. |
@@ -611,12 +604,12 @@ Incident 자동 열기 설정도 시작 시 적용됩니다. 구체화 과정은
 | `FDAI_LOCAL_AZURE_CONFIG_DIR` | env | dev-only | 선택적 격리 Azure CLI 프로파일입니다. 미설정 시 어댑터가 상속된 `AZURE_CONFIG_DIR`를 제거하고 기본 프로파일을 사용합니다. |
 | `FDAI_POLICIES_ROOT` | env | 배포 | T0 와 검증기 가 소비하는 OPA / Rego 번들 루트의 절대 경로. 미설정 시 in-repo `policies/` 를 기본값. |
 | `FDAI_MI_CLIENT_ID` | env | 업스트림 | 현재 프로세스의 user-assigned MI 클라이언트 id. Core에는 실행기 id를 주입하고 인벤토리 작업에는 별도 읽기 전용 발견 id를 주입합니다. |
-| `FDAI_INVENTORY_RECONCILIATION_INTERVAL_SECONDS` | env | 업스트림 | 인벤토리 작업의 정상 full-scan 간격입니다. 기본 작업 cron은 10분마다 실행되지만 PostgreSQL 시도 상태를 기준으로 간격이 도래하기 전의 검사는 건너뜁니다. 더 최근의 실패하거나 중단된 시도는 다음 틱에 재시도합니다. 기존 온톨로지 변환의 세대가 활성 스냅샷이 아니거나 release가 실행 중인 release가 아니면 대기로 보고 최소 폴링 간격 뒤에 다시 수집하므로, 온톨로지 release를 바꾸는 배포가 이 간격 동안 답변을 부분 결과로 남기지 않습니다. 성능이 저하된 대기 중 변환은 실패 근거를 유지하지만 다음 정본 전체 스캔을 차단하지 않으며 현재 변환이 불완전하면 계속 실패합니다. 해당 base를 건너뛴 승격된 전체 스냅샷은 실제 manifest 세대에 다시 결속하며 manifest 세대가 없으면 계속 차단합니다. 새로운 전체 스냅샷의 선언 base가 건너뛴 정확한 불완전 generation이면 보존된 완전한 topology 이력에서 이전 상태를 파생할 수 있습니다. 복구는 다시 계산한 배치에서 동일한 콘텐츠 주소 상태 전이 커버리지 레코드를 중복시키거나 약화하지 않고 재사용할 수 있습니다. 이후 기록이 동시에 커밋되더라도 전역 및 활성 범위 변환 checkpoint는 해당 스냅샷 append가 관측한 journal high watermark보다 앞으로 이동하지 않습니다. 저장소 변수 `ENABLE_RUNTIME_CALL_EVIDENCE=true`는 Operator 상태 이행 후 배포된 런타임 호출 원본을 독립적으로 활성화합니다. 독립 Operator API와 채널 경계에는 서로 다른 고정 semantic outbox namespace를 주입하므로 한 런타임이 다른 런타임의 대기 중 요청을 claim할 수 없습니다. 독립 서비스 `runtime_call_evidence_transition` guard는 일치하는 런타임에서 이 정확한 namespace 추가 또는 제거만 허용합니다. 구성한 최신성 구간에서는 ARM replica 검증 전에 정확한 엔드포인트 쌍별 최신 관측을 선택합니다. 더 새로운 검증되지 않은 관측은 실패 시 닫힌 상태가 되고 더 새로운 짝이 없는 관측은 후행 유예 구간 뒤 불완전 상태가 됩니다. 보호된 `plan-runtime-*` 및 `apply-runtime-*` 요청은 검증된 업데이터와 롤백이 기존 Job에만 영향을 주는 형제 플래그, workspace 및 정확한 이미지 전환 리소스를 대상으로 합니다. 별도 workspace 전환 리소스는 이미 생성된 플래그 리소스가 새 필수 바인딩을 숨기지 않도록 합니다. 검증된 다이제스트가 바뀌면 이미지 업데이터의 상태 전용 교체만 허용합니다. 런타임 전용 수렴 검사는 세 전환 상태를 확인하며 독립 읽기는 플래그, workspace 다이제스트 및 선택한 이미지 다이제스트를 검증합니다. 환경 통합 Container Apps 로그 행의 `_ResourceId`가 비어 있을 수 있으므로 원본은 결속되지 않은 이름을 수락하는 대신 플랫폼 컨테이너 이름과 ID가 정확한 ARM replica 응답과 일치하도록 요구합니다. 범위 검사는 다른 모든 주소를 차단합니다. |
-| `FDAI_INVENTORY_CONFIGURATION_FULL_REDELIVERY_SECONDS` | env | 업스트림 | 인벤토리 작업이 모든 Resource의 구성 이벤트를 다시 보내는 간격입니다. 전체 전달 사이에는 직전 완전 전달 generation과 같은 Resource를 생략합니다. 기본값은 `21600`이며 `0`이면 생략을 비활성화합니다. |
+| `FDAI_INVENTORY_RECONCILIATION_INTERVAL_SECONDS` | env | 업스트림 | 인벤토리 조정기의 정상 full-scan 간격입니다. 루트 스택 인벤토리 작업은 이 설정을 읽지 않으며 실행 시점 도래 여부 확인 없이 매번 전체 스캔합니다. 기존 온톨로지 변환의 세대가 활성 스냅샷이 아니거나 release가 실행 중인 release가 아니면 대기로 보고 최소 폴링 간격 뒤에 다시 수집하므로, 온톨로지 release를 바꾸는 배포가 이 간격 동안 답변을 부분 결과로 남기지 않습니다. 성능이 저하된 대기 중 변환은 실패 근거를 유지하지만 다음 정본 전체 스캔을 차단하지 않으며 현재 변환이 불완전하면 계속 실패합니다. 해당 base를 건너뛴 승격된 전체 스냅샷은 실제 manifest 세대에 다시 결속하며 manifest 세대가 없으면 계속 차단합니다. 새로운 전체 스냅샷의 선언 base가 건너뛴 정확한 불완전 generation이면 보존된 완전한 topology 이력에서 이전 상태를 파생할 수 있습니다. 복구는 다시 계산한 배치에서 동일한 콘텐츠 주소 상태 전이 커버리지 레코드를 중복시키거나 약화하지 않고 재사용할 수 있습니다. 이후 기록이 동시에 커밋되더라도 전역 및 활성 범위 변환 checkpoint는 해당 스냅샷 append가 관측한 journal high watermark보다 앞으로 이동하지 않습니다. 저장소 변수 `ENABLE_RUNTIME_CALL_EVIDENCE=true`는 Operator 상태 이행 후 배포된 런타임 호출 원본을 독립적으로 활성화합니다. 독립 Operator API와 채널 경계에는 서로 다른 고정 semantic outbox namespace를 주입하므로 한 런타임이 다른 런타임의 대기 중 요청을 claim할 수 없습니다. 독립 서비스 `runtime_call_evidence_transition` guard는 일치하는 런타임에서 이 정확한 namespace 추가 또는 제거만 허용합니다. 구성한 최신성 구간에서는 ARM replica 검증 전에 정확한 엔드포인트 쌍별 최신 관측을 선택합니다. 더 새로운 검증되지 않은 관측은 실패 시 닫힌 상태가 되고 더 새로운 짝이 없는 관측은 후행 유예 구간 뒤 불완전 상태가 됩니다. 보호된 `plan-runtime-*` 및 `apply-runtime-*` 요청은 검증된 업데이터와 롤백이 기존 Job에만 영향을 주는 형제 플래그, workspace 및 정확한 이미지 전환 리소스를 대상으로 합니다. 별도 workspace 전환 리소스는 이미 생성된 플래그 리소스가 새 필수 바인딩을 숨기지 않도록 합니다. 검증된 다이제스트가 바뀌면 이미지 업데이터의 상태 전용 교체만 허용합니다. 런타임 전용 수렴 검사는 세 전환 상태를 확인하며 독립 읽기는 플래그, workspace 다이제스트 및 선택한 이미지 다이제스트를 검증합니다. 환경 통합 Container Apps 로그 행의 `_ResourceId`가 비어 있을 수 있으므로 원본은 결속되지 않은 이름을 수락하는 대신 플랫폼 컨테이너 이름과 ID가 정확한 ARM replica 응답과 일치하도록 요구합니다. 범위 검사는 다른 모든 주소를 차단합니다. |
+| `FDAI_INVENTORY_CONFIGURATION_FULL_REDELIVERY_SECONDS` | env | 업스트림 | 인벤토리 조정기가 모든 Resource의 구성 이벤트를 다시 보내는 간격입니다. 전체 전달 사이에는 직전 완전 전달 generation과 같은 Resource를 생략합니다. 기본값은 `21600`이며 `0`이면 생략을 비활성화합니다. 루트 스택 인벤토리 작업은 이 설정을 읽지 않습니다. |
 | `FDAI_INVENTORY_OPERATOR_REQUESTED` | env | 배포 / one-shot | 명시적으로 요청한 one-shot Job 실행에서만 `1`로 설정해 정상이고 유휴 상태인 adaptive scheduler가 즉시 수집하도록 합니다. 이 요청은 활성 수집, provider backoff, throttling, 열린 circuit 또는 인벤토리 근거 gate를 우회하지 않습니다. 영속 Job template에서는 이 값을 설정하지 않습니다. Core 마이그레이션 head는 snapshot 및 실시간 인벤토리 table에서 검토된 `runtime_calls` link 형식을 허용하며 downgrade는 다시 만들 수 있는 런타임 호출 link만 제거한 뒤 이전 허용 목록을 복원합니다. |
 | `FDAI_EMAIL_ENDPOINT` / `FDAI_EMAIL_SENDER_ADDRESS` / `FDAI_EMAIL_RECIPIENT_ADDRESSES_JSON` / `FDAI_NOTIFICATION_MI_CLIENT_ID` | env | 업스트림 / 배포 | ACS 이메일 A2/A4 채널을 활성화합니다. Terraform이 엔드포인트와 Azure-managed 발신자를 파생하고 전용 알림 MI를 연결한 뒤 클라이언트 id를 주입합니다. 배포 구성은 `NOTIFICATION_EMAIL_RECIPIENTS_JSON`으로 수신자를 공급하며 앱에는 접근 키나 연결 문자열이 들어가지 않습니다. 부분 설정은 시작을 차단합니다. |
 | `FDAI_CONSOLE_BASE_URL` | env | 배포 | 인시던트 이메일의 읽기 전용 근거 링크를 만드는 공개 HTTPS 출처입니다. Console을 활성화하면 Terraform이 Static Web App hostname에서 파생합니다. 값이 없으면 이메일 전달은 계속되며 렌더러는 인시던트 CTA를 생략합니다. |
-| `FDAI_MEASUREMENT_MODE` | env | 업스트림 | `infra/modules/measurement-runners/`의 선택적 Container Apps 작업 진입점을 선택합니다. `baseline`은 고정된 시나리오 회귀 측정을 실행하고, `growth`는 검토된 결과를 패턴 성장 수집으로 전달하며, `operational-promotion`은 승격 없이 변경할 수 없는 작업별 근거를 평가합니다. 모든 작업은 기본적으로 비활성화되며 전용 비실행기 측정 신원을 사용합니다. 액션 권한은 승격 및 안전성 검토가 독립적으로 관리합니다. |
+| `FDAI_MEASUREMENT_MODE` | env | 업스트림 | `infra/modules/measurement-runners/`의 선택적 Container Apps 작업 진입점을 선택합니다. `baseline`은 고정된 시나리오 회귀 측정을 실행하고, `growth`는 검토된 결과를 패턴 성장 수집으로 전달하며, `operational-promotion`은 승격 없이 변경할 수 없는 작업별 근거를 평가합니다. 모든 작업은 기본적으로 비활성화되며 전용 비실행기 측정 신원을 사용합니다. 루트 스택에는 이 작업들의 실행기가 없으므로 활성화 변수는 `false`로 유지해야 합니다. 액션 권한은 승격 및 안전성 검토가 독립적으로 관리합니다. |
 | `FDAI_REVISION` / `FDAI_OPERATIONAL_PROMOTION_EVIDENCE_ROOT` / `FDAI_OPERATIONAL_PROMOTION_MANIFEST` | env | 배포 | Opt-in operational-promotion 작업에 필요합니다. Revision은 전체 불변 소스 개정 번호이고 root는 고정 이미지 또는 보호된 읽기 전용 mount가 제공하는 컨테이너 절대 경로이며 manifest는 해당 root 기준 상대 경로입니다. 근거 파일은 raw provider payload가 아니라 범위가 제한된 정본 사실과 digest를 담습니다. |
 | `FDAI_DIRECT_API_FAKE` | env | test-only | `1`이면 자동화 테스트에서 실행기 direct-API 경로를 in-memory shadow 가짜로 바꿉니다. Interactive 로컬 준비 과정에서는 이 값을 설정하지 않습니다. 범위 안에서 개발 운영 게이트웨이를 정확히 하나 찾지 못하면 관리 리소스 실행을 사용할 수 없습니다. `FDAI_DEV_OPERATIONS_GATEWAY_URL`과 상호 배타적입니다. |
 | `FDAI_TOOL_CALL_FAKE` | env | test-only | `1`이면 자동화 테스트에서 실행기 tool-call 경로를 `RecordingToolExecutor`로 바꿉니다. Interactive 로컬 시작은 실행기를 연결하지 않습니다. |
@@ -643,7 +636,7 @@ Incident 자동 열기 설정도 시작 시 적용됩니다. 구체화 과정은
 | `FDAI_ENTRA_TENANT_ID` / `FDAI_API_AUDIENCE` | env | 배포 | 프로덕션 Operator API Entra JWT 검증기 (`EntraJwtVerifier`) 필수: 배포 테넌트 id와 `fdai-api` 애플리케이션(클라이언트) ID이며, v2 액세스 토큰은 이 값을 `aud`로 전달합니다. [user-rbac-and-identity-ko.md#102-api-토큰-검증](../interfaces/user-rbac-and-identity-ko.md#102-api-토큰-검증) 참조. |
 | `FDAI_ENTRA_ISSUER` / `FDAI_ENTRA_JWKS_URI` | env | 배포 | 선택 검증기 오버라이드; 기본값은 테넌트 의 v2 발급자 + 공개 키 셋. v1-토큰 앱은 `ISSUER` 를 `https://sts.windows.net/<tenant>/` 로; `JWKS_URI` 는 소버린 / 에어갭 클라우드에서만 오버라이드. |
 | `FDAI_EXECUTOR_PRINCIPAL_ID` / `FDAI_EXECUTOR_EVENT_ROLE_DEFINITION_ID` / `FDAI_EXECUTOR_SECRET_ROLE_DEFINITION_ID` | env | 업스트림 | Operator API onboarding 탐색 입력. ARG를 사용해 프로비저닝된 리소스 집합 및 실행기 Event Hubs / Key Vault 역할을 검증합니다. |
-| `FDAI_DR_DRILL_SOURCE_SERVER_ARM_ID` / `FDAI_DR_DRILL_TARGET_LOCATION` / `FDAI_DR_DRILL_TARGET_RESOURCE_GROUP` / `FDAI_DR_DRILL_TARGET_SERVER_PREFIX` / `FDAI_DR_DRILL_PITR_OFFSET_MINUTES` / `FDAI_DR_DRILL_INTEGRITY_TABLES` / `FDAI_DR_DRILL_DRY_RUN` | env | 배포 | 전달 계층이 소유하는 DB-DR 훈련 설정입니다. [DB-DR 훈련 런북](../../runbooks/db-dr-drill-ko.md)을 참조하세요. 작업은 전용 비실행기 신원과 미리 만든 격리 대상 그룹을 사용합니다. `DRY_RUN=true`는 Azure나 데이터베이스를 변경하지 않고 완전한 구성을 검증합니다. |
+| `FDAI_DR_DRILL_SOURCE_SERVER_ARM_ID` / `FDAI_DR_DRILL_TARGET_LOCATION` / `FDAI_DR_DRILL_TARGET_RESOURCE_GROUP` / `FDAI_DR_DRILL_TARGET_SERVER_PREFIX` / `FDAI_DR_DRILL_PITR_OFFSET_MINUTES` / `FDAI_DR_DRILL_INTEGRITY_TABLES` / `FDAI_DR_DRILL_DRY_RUN` | env | 배포 | 전달 계층이 소유하는 DB-DR 훈련 설정입니다. [DB-DR 훈련 런북](../../runbooks/db-dr-drill-ko.md)을 참조하세요. 작업 설계는 전용 비실행기 신원과 미리 만든 격리 대상 그룹을 사용하지만, 루트 스택에는 실행기가 없으므로 `dr_drill_enabled`는 `false`로 유지해야 합니다. `DRY_RUN=true`는 Azure나 데이터베이스를 변경하지 않고 완전한 구성을 검증합니다. |
 | `FDAI_SECRET_KAFKA_TOKEN` / 기타 `FDAI_SECRET_*` | KV 참조 | 배포 | 전용 env var 이름이 아직 없는 어댑터가 소비하는 시크릿 을 위한 범용 escape hatch; 모든 `FDAI_SECRET_*` 값은 반드시 KV 경유. |
 
 모든 키에 적용되는 규칙:
@@ -682,7 +675,7 @@ Onboarding 콘솔은 모든 Azure 탐색 입력이 있을 때만 `probe_mode=con
 Azure forwarding 방식은 shared 시크릿이 없는 경계를 유지하는 것이 좋습니다. Diagnostic Settings
 내보내기를 위해 Event Hubs 로컬 인증만 다시 활성화하지 않습니다. 선택한 Azure 신호 출처가 Managed
 Identity로 게시할 수 없다면 승인된 push 전송 계층이 준비될 때까지 범위가 제한된 Activity Log 복구
-읽기 담당을 사용합니다. 적응형 인벤토리 Job은 각 조정기 실행 전에 검증된 정책을 읽고 런타임 호출,
+읽기 담당을 사용합니다. 적응형 인벤토리 조정기(루트 스택 인벤토리 작업은 실행하지 않음)는 각 실행 전에 검증된 정책을 읽고 런타임 호출,
 Resource Health, Static Web App 및 Kubernetes 보강을 하나의 공유 순차 지원 경계에서 구성한 뒤
 지연된 조정을 진행합니다. 모듈 분리는 서비스, 신원 또는 상태 작성자를 추가하지 않습니다.
 제한된 네트워크 인벤토리 인증은 기존 개발 애플리케이션 리소스 그룹 안에서 정확한 생성 및 정리 계획이 있는 작업 전용 리소스 집합을 사용하며 그룹 자체를 변경하거나 삭제하지 않습니다.

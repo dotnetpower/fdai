@@ -1,7 +1,7 @@
 ---
 title: 관측성과 감지(Observability and Detection)
 translation_of: observability-and-detection.md
-translation_source_sha: d48773ef0a6b83589ed5c1ce5f21eda078a3f68b
+translation_source_sha: 3d46a322fba4f6281e753c8f865136933928e1a3
 translation_revised: 2026-11-05
 ---
 # 관측성 및 탐지(Observability and Detection)
@@ -334,7 +334,7 @@ cross-format 동등성이 성립하지 않습니다.
 
 ### 분산 추적 연속성
 
-예약된 분석기는 배포에서 구성한 분산 추적 토폴로지 하나를 인벤토리 Resource로
+analyzer 틱 설계는 배포에서 구성한 분산 추적 토폴로지 하나를 인벤토리 Resource로
 취급하지 않고 평가할 수도 있습니다. 토폴로지 대상은 안정된 일반 참조와 순서가
 있는 기대 hop 이름 집합을 선언합니다. Azure 전달 어댑터는 범위가 제한된 작업
 영역 기반 Application Insights 행을 읽고 시나리오 신원, 추적 신원, hop 이름,
@@ -448,8 +448,8 @@ prediction 및 인시던트 키로 결합하므로 at-least-once 전달에서도
 응답 원장의 첫 런타임 구획은 구현되어 있습니다. 컨트롤 루프는 독립적인 효과
 관측 후 strict `ResponseOutcome` 계약을 발행하며 예상 범위, 관찰된 값, 시간 구간,
 검증, 실행 모드, 롤백 결과, 대상 다이제스트 및 명시적 `scorable` 표시를 포함합니다.
-기존 scheduled growth 작업은 독립 watermark로 이 기록을 소비하고 등록된 shadow challenger
-모델만 갱신합니다. SLO 복구, recurrence 종결, matched 집단 및 `quasi_experimental` 또는
+growth 측정 작업 설계는 독립 watermark로 이 기록을 소비하고 등록된 shadow challenger
+모델만 갱신합니다. 루트 Terraform 스택에는 현재 이 작업의 실행기가 없습니다. SLO 복구, recurrence 종결, matched 집단 및 `quasi_experimental` 또는
 `interventional` 근거로의 승격은 후속 작업이며 검증된 효과 하나에서 추론하지 않습니다.
 
 **정보 누출 없는 평가.** 백테스트는 기준 시점을 이동하며 시간을 분할하는 rolling-origin
@@ -558,8 +558,9 @@ telemetry / metrics
 
 ### 런타임 전달 상태
 
-스케줄러 전달 경로는 정본 멱등 Event를 구성된 Event Hubs 유입 토픽에 게시합니다.
-분석기 Terraform 작업은 `fdai.delivery.analyzer_tick_cli`를 호출하며, 이 진입점은 구성된 대상
+스케줄러 전달 경로는 정본 멱등 Event를 구성된 Event Hubs 유입 토픽에 게시하도록 설계되었습니다.
+분석기 Terraform 작업은 현재 루트 스택에 실행기가 없습니다. analyzer 틱 설계(이전의
+`fdai.delivery.analyzer_tick_cli`)에서 틱은 구성된 대상
 목록과 영속 인벤토리 projection에서 대상을 해석하고 조립된 `MetricProvider`로 참조 분석기를
 실행한 뒤 리소스, 신호, finding 관측의 1분 게시 버킷에서 파생된 키로 발견 건마다 정본 Event
 하나를 게시합니다. 기본 5분 분석 구간은 재시도에 안정적인 게시 신원과 독립적입니다.

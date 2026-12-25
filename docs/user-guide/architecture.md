@@ -176,9 +176,9 @@ operational services. Shared workload dependencies sit below the main flow.
 - **Service placement**: Five independent Container Apps run the Core Control
   Plane, Operator Service, Document Ingestion API, Document Processing Worker
   (with a ClamAV sidecar), and Isolated Executor inside a Consumption Workload
-  Profile environment. Scheduled work (inventory, analyzer, forecast, scheduler,
-  canary, rule watcher, SLO burn, observation, and DR drill) runs as Container
-  Apps Jobs.
+  Profile environment. The scheduled inventory sync runs as a Container Apps Job. The root
+  Terraform stack currently has no runner for the other scheduled jobs (analyzer, forecast,
+  scheduler, canary, rule watcher, SLO burn, observation, and DR drill).
 - **API access**: Operator Service and Document Ingestion API expose native
   Container Apps external HTTPS ingress with Entra JWT validation and CORS for
   the Static Web Apps Console. Core Control Plane, Document Processing Worker,
