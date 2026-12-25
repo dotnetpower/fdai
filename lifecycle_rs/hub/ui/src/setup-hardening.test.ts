@@ -461,6 +461,19 @@ describe("private network setup", () => {
     expect(missing).toEqual([]);
   });
 
+  it("has a title in both languages for every log source", () => {
+    const dir = resolve(REPO_ROOT, "lifecycle_rs/hub/src");
+    const sources = new Set(["install"]);
+    for (const name of readdirSync(dir).filter(n => n.endsWith(".rs") && !n.endsWith("_tests.rs"))) {
+      const rust = readFileSync(resolve(dir, name), "utf8");
+      for (const [, source] of rust.matchAll(/push_log\(\s*"[a-z]+",\s*"([a-z_]+)"/g)) sources.add(source!);
+    }
+    const maps = [...SETUP_JS.matchAll(/logSource: \{([^}]*)\}/g)].map(m => m[1]!);
+    expect(maps).toHaveLength(2);
+    expect(sources.size).toBeGreaterThan(10);
+    for (const source of sources) for (const map of maps) expect(map, source).toMatch(new RegExp(`\\b${source}: "`));
+  });
+
   it("lets a generated resource group name follow the naming rules", () => {
     expect(SETUP_JS).toContain("profile.resource_group_generated === true) return \"\";");
     expect(SETUP_JS.match(/= serverCustomResourceGroup\(\)/g)).toHaveLength(4);

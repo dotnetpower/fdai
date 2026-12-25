@@ -938,7 +938,7 @@
     logSource: {
       execute: "Installation", stage: "Installation", resume: "Resume", abort: "Stop", cancel: "Stop", kill_orphan: "Stop",
       prepare_network: "Network test", network: "Network", login: "Azure sign-in", accounts: "Azure account", providers: "Resource providers",
-      configure: "Settings", plan: "Plan", decision: "Approval", inspect: "Check", reset: "Reset", bind_hub_entra: "Entra setup",
+      install: "Installation target", checkpoint: "Saved progress", configure: "Settings", plan: "Plan", decision: "Approval", inspect: "Check", reset: "Reset", bind_hub_entra: "Entra setup",
     },
     supportLogMaskNote: "Secrets are redacted and customer identifiers (subscription/tenant IDs, emails, IPs, resource names) are pseudonymized per session (e.g. sub#a1b2) so you can safely review and copy this log for troubleshooting.",
     rollbackGuide: "Rollback checklist", abortRun: "Safe abort",
@@ -1106,7 +1106,7 @@
     logSource: {
       execute: "설치", stage: "설치", resume: "이어서 설치", abort: "중단", cancel: "중단", kill_orphan: "중단",
       prepare_network: "네트워크 테스트", network: "네트워크", login: "Azure 로그인", accounts: "Azure 계정", providers: "리소스 공급자",
-      configure: "설정", plan: "계획", decision: "승인", inspect: "상태 확인", reset: "초기화", bind_hub_entra: "Entra 설정",
+      install: "설치 대상", checkpoint: "진행 기록", configure: "설정", plan: "계획", decision: "승인", inspect: "상태 확인", reset: "초기화", bind_hub_entra: "Entra 설정",
     },
     supportLogMaskNote: "시크릿은 제거되고 고객 식별자(구독·테넌트 ID, 이메일, IP, 리소스명)는 세션별 가명(예: sub#a1b2)으로 자동 치환됩니다. 내용을 직접 확인한 뒤 안심하고 복사해 전달할 수 있습니다.",
     rollbackGuide: "롤백 체크리스트", abortRun: "안전 중단",
