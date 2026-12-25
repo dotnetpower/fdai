@@ -206,6 +206,21 @@ pub struct CostUsageSpikeSample {
     pub budget_percent_used: Option<u32>,
 }
 
+/// Actor of `ex-11` plan posture findings.
+pub const DEFENDER_PLAN_AUDITOR_ACTOR: &str = "defender-plan-auditor";
+/// Actor of `pq-03` weekly configuration drift findings.
+pub const WEEKLY_CONFIG_DRIFT_ACTOR: &str = "weekly-config-drift-auditor";
+
+/// `true` for a finding that describes a current state, not an event. Its `event_time_ms` is the
+/// evaluation time, so it must not make an unchanged state look new on every run.
+#[must_use]
+pub fn is_posture_finding(finding: &MandatoryControlFinding) -> bool {
+    matches!(
+        finding.actor.as_str(),
+        DEFENDER_PLAN_AUDITOR_ACTOR | WEEKLY_CONFIG_DRIFT_ACTOR
+    )
+}
+
 /// Section 3 #11: Defender for Cloud plan posture snapshot per subscription.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DefenderPlanPosture {
@@ -703,7 +718,7 @@ pub fn evaluate_periodic_controls(
                 channel: MandatoryNotificationChannel::TeamsOnly,
                 direct_azure_alert_sms: false,
                 status: MandatoryEvaluationStatus::Violated,
-                actor: String::from("weekly-config-drift-auditor"),
+                actor: String::from(WEEKLY_CONFIG_DRIFT_ACTOR),
                 source_ip: String::new(),
                 target_resource: cfg.resource_id.clone(),
                 subscription_id: cfg.subscription_id.clone(),
@@ -1466,38 +1481,61 @@ pub fn evaluate_extended_controls(
         }
     }
 
-    // EX-11: Defender for Cloud required plans active (AppServices, Arm, StorageAccounts, KeyVaults, AI)
+    // EX-11: Defender for Cloud required plans active (AppServices, Arm, StorageAccounts, KeyVaults, AI).
+    // A missing plan that still waits for a cost decision abstains: never compliant, never paged.
     for posture in &input.defender_postures {
-        let missing: Vec<String> = policy
+        let (pending, missing): (Vec<String>, Vec<String>) = policy
             .required_defender_plans
             .iter()
             .filter(|req| !contains_ci(&posture.enabled_standard_plans, req))
             .cloned()
-            .collect();
-        if !missing.is_empty() {
-            out.push(MandatoryControlFinding {
-                control_id: String::from("fdai.mon.ex-11"),
-                priority: MandatoryPriority::High,
-                severity: AttackPathSeverity::Critical,
-                channel: MandatoryNotificationChannel::TeamsSms,
-                direct_azure_alert_sms: false,
-                status: MandatoryEvaluationStatus::Violated,
-                actor: String::from("defender-plan-auditor"),
-                source_ip: String::new(),
-                target_resource: format!("/subscriptions/{}", posture.subscription_id),
-                subscription_id: posture.subscription_id.clone(),
-                event_time_ms: input.now_ms,
-                title_en: format!(
-                    "Required Defender for Cloud Standard plans missing: {}",
-                    missing.join(", ")
-                ),
-                title_ko: format!(
-                    "필수 Defender for Cloud 플랜이 미활성화 상태입니다 (누락: {}, 비용 확인 후 활성화 필요).",
-                    missing.join(", ")
-                ),
-                evidence: missing,
-                governance_proposal_hint: Some(String::from("defender.enable_plans_cost_review")),
-            });
+            .partition(|plan| contains_ci(&policy.cost_review_defender_plans, plan));
+        if missing.is_empty() && pending.is_empty() {
+            continue;
         }
+        let pending_list = pending.join(", ");
+        let mut finding = MandatoryControlFinding {
+            control_id: String::from("fdai.mon.ex-11"),
+            priority: MandatoryPriority::High,
+            severity: AttackPathSeverity::Critical,
+            channel: MandatoryNotificationChannel::TeamsSms,
+            direct_azure_alert_sms: false,
+            status: MandatoryEvaluationStatus::Violated,
+            actor: String::from(DEFENDER_PLAN_AUDITOR_ACTOR),
+            source_ip: String::new(),
+            target_resource: format!("/subscriptions/{}", posture.subscription_id),
+            subscription_id: posture.subscription_id.clone(),
+            event_time_ms: input.now_ms,
+            title_en: format!(
+                "Required Defender for Cloud Standard plans missing: {}",
+                missing.join(", ")
+            ),
+            title_ko: format!(
+                "필수 Defender for Cloud 플랜이 미활성화 상태입니다 (누락: {}, 비용 확인 후 활성화 필요).",
+                missing.join(", ")
+            ),
+            evidence: missing,
+            governance_proposal_hint: Some(String::from("defender.enable_plans_cost_review")),
+        };
+        if finding.evidence.is_empty() {
+            finding.priority = MandatoryPriority::Medium;
+            finding.severity = AttackPathSeverity::Low;
+            finding.channel = MandatoryNotificationChannel::TeamsOnly;
+            finding.status = MandatoryEvaluationStatus::Abstained;
+            finding.title_en =
+                format!("Defender for Cloud plans are off pending a cost decision: {pending_list}");
+            finding.title_ko = format!(
+                "Defender for Cloud 플랜이 비용 검토 대기로 꺼져 있어 판단을 보류합니다 ({pending_list})."
+            );
+            finding
+                .evidence
+                .push(String::from("abstain_reason=defender_plan_cost_review_pending"));
+        }
+        if !pending.is_empty() {
+            finding
+                .evidence
+                .push(format!("cost_review_pending={}", pending.join(",")));
+        }
+        out.push(finding);
     }
 }

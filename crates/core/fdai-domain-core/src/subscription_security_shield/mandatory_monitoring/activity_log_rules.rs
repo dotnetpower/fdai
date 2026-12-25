@@ -7,11 +7,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+use fdai_contracts::subscription_security::AttackPathSeverity;
+
 use super::super::cross_plane_correlator::{
     extract_subscription_from_arm_id, ArmActivityRecord,
 };
 use super::extended_control_rules::{
     extended_failed_recon_control_id, request_scalar, REQ_ALLOW_BLOB_PUBLIC_ACCESS,
+    REQ_ENFORCEMENT_MODE,
 };
 use super::{
     contains_ci, is_kst_business_hours, is_kst_off_hours, is_new_ip_for_actor, lookup_ci_u64,
@@ -66,6 +69,9 @@ pub const MANDATORY_ACTIVITY_LOG_OPERATIONS: &[&str] = &[
     "microsoft.compute/virtualmachines/runcommand/action",
     "microsoft.compute/virtualmachines/extensions/write",
     "microsoft.compute/virtualmachinescalesets/virtualmachines/runcommand/action",
+    "microsoft.compute/virtualmachinescalesets/extensions/write",
+    "microsoft.compute/virtualmachinescalesets/virtualmachines/extensions/write",
+    "microsoft.hybridcompute/machines/extensions/write",
     // al-08 / al-10 (PaaS)
     "microsoft.cognitiveservices/accounts/write",
     // al-09
@@ -83,6 +89,7 @@ pub const MANDATORY_ACTIVITY_LOG_OPERATIONS: &[&str] = &[
     "microsoft.dbformysql/flexibleservers/write",
     // al-11
     "microsoft.compute/virtualmachines/runcommands/write",
+    "microsoft.compute/virtualmachinescalesets/virtualmachines/runcommands/write",
     "microsoft.hybridcompute/machines/runcommands/write",
     // al-12
     "microsoft.authorization/elevateaccess/action",
@@ -97,8 +104,13 @@ pub const MANDATORY_ACTIVITY_LOG_OPERATIONS: &[&str] = &[
     "microsoft.insights/scheduledqueryrules/write",
     "microsoft.insights/actiongroups/delete",
     "microsoft.insights/actiongroups/write",
+    "microsoft.insights/metricalerts/delete",
+    "microsoft.insights/metricalerts/write",
+    "microsoft.alertsmanagement/actionrules/delete",
+    "microsoft.alertsmanagement/actionrules/write",
     // al-15
     "microsoft.authorization/policyassignments/delete",
+    "microsoft.authorization/policyassignments/write",
     "microsoft.authorization/policyexemptions/write",
     // al-16
     "microsoft.authorization/locks/delete",
@@ -354,6 +366,44 @@ pub(super) fn resolve_sub(ev: &MandatoryArmEvent) -> String {
         ev.subscription_id.trim().to_string()
     } else {
         extract_subscription_from_arm_id(&ev.resource_id)
+    }
+}
+
+/// `al-15` for a policy assignment write. A mode other than `Default` stops the guardrail from
+/// blocking, so it alerts for every caller. A write that keeps `Default`, or whose mode is not in the
+/// record, is a Medium review unless CI/CD made it. CI/CD with an unknown mode abstains.
+fn push_policy_assignment_write(
+    out: &mut Vec<MandatoryControlFinding>,
+    ev: &MandatoryArmEvent,
+    is_ci: bool,
+) {
+    let mode = request_scalar(ev, REQ_ENFORCEMENT_MODE);
+    let enforced = mode.is_some_and(|m| m.eq_ignore_ascii_case("default"));
+    if enforced && is_ci {
+        return;
+    }
+    let weakened = mode.is_some() && !enforced;
+    let shown = mode.unwrap_or("unknown");
+    push_violation(
+        out,
+        "fdai.mon.al-15",
+        if weakened { MandatoryPriority::High } else { MandatoryPriority::Medium },
+        weakened,
+        ev,
+        format!("Azure Policy assignment created or changed (enforcementMode={shown})"),
+        format!("정책 할당이 생성되거나 변경되었습니다 (enforcementMode={shown})."),
+        vec![
+            format!("op={}", ev.operation),
+            format!("{REQ_ENFORCEMENT_MODE}={shown}"),
+            format!("is_ci={is_ci}"),
+        ],
+    );
+    if mode.is_none() && is_ci {
+        if let Some(f) = out.last_mut() {
+            f.status = MandatoryEvaluationStatus::Abstained;
+            f.severity = AttackPathSeverity::Low;
+            f.evidence.push(format!("abstain_reason=request_scalar_missing:{REQ_ENFORCEMENT_MODE}"));
+        }
     }
 }
 
@@ -615,6 +665,24 @@ fn is_defense_evasion_monitor_op(op: &str) -> bool {
         || op.contains("microsoft.insights/scheduledqueryrules/write")
         || op.contains("microsoft.insights/actiongroups/delete")
         || op.contains("microsoft.insights/actiongroups/write")
+        || op.contains("microsoft.insights/metricalerts/delete")
+        || op.contains("microsoft.insights/metricalerts/write")
+        || op.contains("microsoft.alertsmanagement/actionrules/delete")
+        || is_alert_processing_rule_write(op)
+}
+
+/// Alert processing rules (`actionRules`) can mute notifications while they are enabled, so
+/// `enabled=true` never proves that monitoring stays on.
+fn is_alert_processing_rule_write(op: &str) -> bool {
+    op.contains("microsoft.alertsmanagement/actionrules/write")
+}
+
+/// VM, VMSS (model and instance), and Azure Arc extension writes (`al-07`).
+fn is_vm_extension_write(op: &str) -> bool {
+    op.contains("microsoft.compute/virtualmachines/extensions/write")
+        || op.contains("microsoft.compute/virtualmachinescalesets/extensions/write")
+        || op.contains("microsoft.compute/virtualmachinescalesets/virtualmachines/extensions/write")
+        || op.contains("microsoft.hybridcompute/machines/extensions/write")
 }
 
 fn is_paas_public_network_resource_write(op: &str) -> bool {
@@ -648,7 +716,7 @@ fn failed_recon_control_id(op: &str) -> Option<&'static str> {
         Some("fdai.mon.al-02")
     } else if is_func_listkeys_op(op) {
         Some("fdai.mon.al-04")
-    } else if op.contains("runcommand") || op.contains("virtualmachines/extensions/write") {
+    } else if op.contains("runcommand") || is_vm_extension_write(op) {
         Some("fdai.mon.al-07")
     } else if op.contains("microsoft.authorization/elevateaccess/action") {
         Some("fdai.mon.al-12")
@@ -956,10 +1024,10 @@ pub fn evaluate_mandatory_activity_log_rules(
             }
         }
 
-        // AL-07: VM Run Command, VM Extensions (CSE), & VMSS Run Command (Immediate High)
+        // AL-07: VM/VMSS Run Command and VM/VMSS/Arc extensions such as CSE (Immediate High)
         if op.contains("microsoft.compute/virtualmachines/runcommand/action")
-            || op.contains("microsoft.compute/virtualmachines/extensions/write")
             || op.contains("microsoft.compute/virtualmachinescalesets/virtualmachines/runcommand/action")
+            || is_vm_extension_write(&op)
         {
             push_violation(
                 out,
@@ -967,8 +1035,8 @@ pub fn evaluate_mandatory_activity_log_rules(
                 MandatoryPriority::High,
                 true,
                 ev,
-                format!("VM/VMSS remote execution or extension write (`{}`)", ev.operation),
-                format!("VM·VMSS 원격 실행 또는 확장 설치(`{}`)가 발생 즉시 탐지되었습니다.", ev.operation),
+                format!("VM/VMSS/Arc remote execution or extension write (`{}`)", ev.operation),
+                format!("VM·VMSS·Azure Arc 원격 실행 또는 확장 설치(`{}`)가 발생 즉시 탐지되었습니다.", ev.operation),
                 vec![format!("op={}", ev.operation)],
             );
         }
@@ -1133,8 +1201,9 @@ pub fn evaluate_mandatory_activity_log_rules(
             }
         }
 
-        // AL-11: VM & Azure Arc Run Command resource creation (Immediate)
+        // AL-11: VM, VMSS instance & Azure Arc Run Command resource creation (Immediate)
         if op.contains("microsoft.compute/virtualmachines/runcommands/write")
+            || op.contains("microsoft.compute/virtualmachinescalesets/virtualmachines/runcommands/write")
             || op.contains("microsoft.hybridcompute/machines/runcommands/write")
         {
             push_violation(
@@ -1143,8 +1212,8 @@ pub fn evaluate_mandatory_activity_log_rules(
                 MandatoryPriority::Medium,
                 false,
                 ev,
-                format!("VM/Arc Run Command resource created (`{}`)", ev.operation),
-                format!("VM·Azure Arc Run Command 리소스 생성(`{}`)이 발생 즉시 탐지되었습니다.", ev.operation),
+                format!("VM/VMSS/Arc Run Command resource created (`{}`)", ev.operation),
+                format!("VM·VMSS·Azure Arc Run Command 리소스 생성(`{}`)이 발생 즉시 탐지되었습니다.", ev.operation),
                 vec![format!("op={}", ev.operation)],
             );
         }
@@ -1177,12 +1246,17 @@ pub fn evaluate_mandatory_activity_log_rules(
             );
         }
 
-        // AL-14: Defense evasion — diagnosticSettings, activityLogAlerts, scheduledQueryRules, actionGroups delete/tamper
+        // AL-14: Defense evasion — diagnosticSettings, activityLogAlerts, scheduledQueryRules, metricAlerts,
+        // actionGroups, and alert processing rules delete/tamper
         if is_defense_evasion_monitor_op(&op) {
             let is_delete = op.ends_with("/delete");
             let disabled = ev.is_enabled_after == Some(false);
             // Benign CI/CD write that keeps monitoring enabled does not trigger FP; any delete, disable, or non-CI write alerts immediately.
-            let benign_ci_reconcile = !is_delete && is_ci && ev.is_enabled_after == Some(true);
+            // An enabled alert processing rule may suppress alerts, so its writes always alert.
+            let benign_ci_reconcile = !is_delete
+                && is_ci
+                && ev.is_enabled_after == Some(true)
+                && !is_alert_processing_rule_write(&op);
             if !benign_ci_reconcile {
                 push_violation(
                     out,
@@ -1221,6 +1295,11 @@ pub fn evaluate_mandatory_activity_log_rules(
                 format!("정책 할당 삭제 또는 정책 예외 추가(`{}`)가 발생 즉시 탐지되었습니다.", ev.operation),
                 vec![format!("op={}", ev.operation)],
             );
+        }
+
+        // AL-15: Policy assignment write
+        if op.contains("microsoft.authorization/policyassignments/write") {
+            push_policy_assignment_write(out, ev, is_ci);
         }
 
         // AL-16: Microsoft.Authorization/locks/delete (Immediate)

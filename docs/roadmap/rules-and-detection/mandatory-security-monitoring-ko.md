@@ -1,7 +1,7 @@
 ---
 title: 필수 보안 관제 기준
 translation_of: mandatory-security-monitoring.md
-translation_source_sha: e7c39581ef92033dacabe75ecb085dd40b4d884a
+translation_source_sha: f3bc673344d5e37c5aefcc2058d2b38e244389b0
 translation_revised: 2026-12-25
 ---
 # 필수 보안 관제 기준
@@ -28,7 +28,7 @@ KST 심야 `00:00-06:00`, 10분 슬라이딩 반복, `Failed`/`Denied` 반복 �
 1:1로 매핑되며 루트 [`infra/main.tf`](../../../infra/main.tf)의 선택 토글
 `enable_mandatory_35_monitoring`으로 연결됩니다.
 
-![설계 한눈에 보기. 주요 단계는 Azure Activity Log (32개 통제 / 102개 오퍼레이션), Activity Log Alerts (IaC / Policy DINE), Log Analytics + Metrics + ARG, Scheduled Queries v2 + 동적 메트릭 알람, Action Group: Teams + SMS + Webhook, FDAI Common Alert Schema Webhook + 보강기, FDAI Core Control Plane 옵저버 (3-Lane + PG 저장소), Pure-Rust 필수 탐지 엔진 + 중복 제거 (T0), Finding -> RiskGate (Shadow / 사람 승인 / A3-E), EX-06 통제형 고비용 차단 런북입니다.](../../diagrams/generated/fdai-roadmap-rules-and-detection-mandatory-security-monitoring-01.ko.svg)
+![설계 한눈에 보기. 주요 단계는 Azure Activity Log (32개 통제 / 111개 오퍼레이션), Activity Log Alerts (IaC / Policy DINE), Log Analytics + Metrics + ARG, Scheduled Queries v2 + 동적 메트릭 알람, Action Group: Teams + SMS + Webhook, FDAI Common Alert Schema Webhook + 보강기, FDAI Core Control Plane 옵저버 (3-Lane + PG 저장소), Pure-Rust 필수 탐지 엔진 + 중복 제거 (T0), Finding -> RiskGate (Shadow / 사람 승인 / A3-E), EX-06 통제형 고비용 차단 런북입니다.](../../diagrams/generated/fdai-roadmap-rules-and-detection-mandatory-security-monitoring-01.ko.svg)
 
 ## 관제 항목군 (기본 35개 + 확장 15개 통제)
 
@@ -40,10 +40,11 @@ KST 심야 `00:00-06:00`, 10분 슬라이딩 반복, `Failed`/`Denied` 반복 �
 구독 Activity Log 및 리소스별 진단 설정(App Service, App Service 슬롯, Key Vault, Cognitive Services/AOAI)
 `DeployIfNotExists` 정책 이니셔티브와 `Audit`/`Deny` 전환 토글로 중앙 수집 및 예방 통제를 강제합니다.
 
-- **무예외 상(Teams + SMS + FDAI Webhook 즉시 직발송):** `#7` VM `runCommand/action`, VM 확장
-  (`extensions/write`), VMSS `runCommand/action`; `#12` `elevateAccess/action`; `#14` 모니터링 및
+- **무예외 상(Teams + SMS + FDAI Webhook 즉시 직발송):** `#7` VM 및 VMSS
+  `runCommand/action`, VM·VMSS·Azure Arc 확장(`extensions/write`); `#12` `elevateAccess/action`; `#14` 모니터링 및
   진단 삭제(`diagnosticSettings/delete`, `activityLogAlerts/delete`,
-  `scheduledQueryRules/delete`, `actionGroups/delete`); `#15` `policyAssignments/delete` 및
+  `scheduledQueryRules/delete`, `metricAlerts/delete`, `actionGroups/delete`, 알림 처리 규칙
+  `actionRules/delete`); `#15` `policyAssignments/delete` 및
   `policyExemptions/write`; `#17` Defender `pricings/write`(`Free` 전환); `#18` App Service 및
   슬롯 `basicPublishingCredentialsPolicies/write`(`allow=true` 전환).
 - **문맥 필터 상(FDAI Webhook 필터링 후 SMS 발송, 직발송 토글 제공):** `#1` `sites` 및
@@ -54,12 +55,15 @@ KST 심야 `00:00-06:00`, 10분 슬라이딩 반복, `Failed`/`Denied` 반복 �
   호출자 외); `#8` AOAI/Cognitive 생성(미승인 구독/리전); `#10` 인바운드 NSG 규칙 및 전체 NSG
   덮어쓰기(단수/복수 프리픽스, `/8` 이상 광역 CIDR), SQL/PostgreSQL/MySQL 광역 방화벽 규칙
   (예: `0.0.0.1-255.255.255.254`), 신규 Public IP 생성, PaaS `publicNetworkAccess=Enabled` 및
-  `networkAcls.defaultAction=Allow`; `#14` 알람/진단 설정 `write` 변조(정상 CI/CD 반영 제외);
+  `networkAcls.defaultAction=Allow`; `#14` 알람/진단 설정 `write` 변조(정상 CI/CD 반영 제외, 단
+  켜진 상태로 알림을 막을 수 있는 알림 처리 규칙은 항상 알림); `#15` `policyAssignments/write`(`DoNotEnforce`
+  등 `Default`가 아닌 모드는 상, CI/CD가 아닌 호출자가 `Default`를 유지하거나 모드 값이 없으면 중, CI/CD인데
+  모드 값이 없으면 판단 보류);
   `#19` AOAI `listKeys`/`regenerateKey`; `#20` 미승인 AOAI 모델/용량 배포.
 - **중(Teams + FDAI Webhook):** `#3` `sites` 및 `sites/slots` `config/list`/`appsettings/list`
   (허용된 보안 옵저버의 기존 IP 주간 스캔은 자가 경보 제외); `#5` `sites` 및 `sites/slots`
   `start/action`(ARG 기반 Stopped 상태 보강 또는 `00:00-06:00 KST`); `#9` 신규 App Service/
-  `restore-*` 슬롯; `#11` VM 및 Azure Arc `runCommands/write`; `#13` `roleDefinitions/write`;
+  `restore-*` 슬롯; `#11` VM, VMSS 인스턴스 및 Azure Arc `runCommands/write`; `#13` `roleDefinitions/write`;
   `#16` `locks/delete`; `#21` Storage `listKeys`, `listAccountSas`, `listServiceSas`,
   `regenerateKey`, `allowSharedKeyAccess=true`; 및 고위험 오퍼레이션 `Failed`/`Denied` 10분 내
   3회 이상 반복 정찰 시도.
@@ -135,7 +139,11 @@ KST 심야 `00:00-06:00`, 10분 슬라이딩 반복, `Failed`/`Denied` 반복 �
   [`infra/modules/security/defender-for-cloud/main.tf`](../../../infra/modules/security/defender-for-cloud/main.tf)에서
   `Arm`(`PerSubscription`), `StorageAccounts`(`DefenderForStorageV2`), `KeyVaults`와 비용 확인 토글
   (`enable_defender_appservices_plan`, `enable_defender_ai_plan`), High/Medium 경보 Continuous Export
-  (`azurerm_security_center_automation`)를 관리합니다.
+  (`azurerm_security_center_automation`)를 관리합니다. 기본 플랜이 꺼져 있으면 위반입니다. 꺼진 플랜이
+  `cost_review_defender_plans`에 있는 `AppServices`나 `AI`뿐이면 판단을 보류하며, 준수로 표시하지도 알림을
+  보내지도 않습니다. Terraform은 비용 확인 토글을 켠 플랜을 이 목록에서 뺍니다.
+- **반복 알림:** `ex-11` 플랜 상태와 `pq-03` 주간 드리프트는 이벤트가 아니라 상태이므로, 바뀌지 않은 위반은
+  UTC 기준 하루에 한 번만 발송합니다. 상태가 바뀌면 바로 발송합니다.
 
 ### 확장 등급 (`al-22` .. `al-32`, `ex-12` .. `ex-15`)
 
@@ -214,7 +222,7 @@ KST 심야 `00:00-06:00`, 10분 슬라이딩 반복, `Failed`/`Denied` 반복 �
 - **네이티브 경로:** Azure 네이티브 Activity Log Alert는 두 모드 모두에서 독립 알림 경로로 유지됩니다.
 
 > **참고:** FDAI를 통해서만 라우팅되는 문맥 필터 상 항목(`al-01`, `al-02`, `al-04`, `al-06`,
-> `al-08`, `al-10`, `al-14` write, `al-19`, `al-20`, `mandatory_direct_sms_for_contextual_high =
+> `al-08`, `al-10`, `al-14` write, `al-15` write, `al-19`, `al-20`, `mandatory_direct_sms_for_contextual_high =
 > false`인 경우)은 두 모드 모두 FDAI 디스패처로 발송되므로, FDAI core control plane이 실행 중이고
 > 외부 웹훅이 구성되어 있어야 합니다.
 
@@ -462,7 +470,7 @@ Azure Monitor Action Group 웹훅은 HTTPS `?code=`/`?token=` 또는 Entra `aad_
 | `mandatory_policy_enforcement_mode = "Audit"`(`"Deny"` 미전환) | `al-08`, `al-10`, `al-18`, `ex-04` | Azure Policy가 위반 기록만 남기고 리소스 생성을 차단하지 않음(`GuardWebAppVnetRouteAll`의 `"Deny"` 전환 시 VNet 미통합 사이트 생성도 차단됨) | Terraform 출력에 표시, 안정화 후 `"Deny"` 전환 |
 | `FDAI_DATABASE_URL`/`FDAI_STATE_STORE_DSN` 미설정·잘못된 DSN 또는 양쪽 웹훅 인증 경로 모두 미설정 | `al-05`, `pq-01`, `pq-02`, `al-01..20` | 재시작 시 ARG 스냅샷/기준선 초기화, 잘못된 PG DSN 시 영속성 저하, `FDAI_MANDATORY_WEBHOOK_TOKEN`과 Entra `OperatorAuthenticator` JWT가 모두 미설정이면 웹훅이 HTTP `503`으로 거부됨 | 라이브 옵저버의 웹훅 인증 부재는 `/readiness` 및 Console UI에서 `Blocker`(`overall_status = blocked_by_configuration`)로 승격 표시, `mandatory_monitoring_core_service_config`를 `infra/services/core-control-plane`에 배선 |
 | 구독 Activity Log를 직접 읽을 수 없고, 읽을 수 있는 나열된 워크스페이스로도 전송되지 않음 | Activity Log 기반 전체 통제 | 해당 구독은 판정 보류(`activity_log_not_routed`, `activity_log_workspace_unreadable`), Log Analytics 결과가 잘리면 주기 전체 보류(`la_result_truncated`) | `/status` 커버리지 카운터와 `activity_log_coverage_gap` `Warning` 권고로 표시; 워크스페이스를 `mandatory_log_analytics_workspaces`에 등록하고 `Log Analytics Reader`와 구독 `Reader`/`Monitoring Reader`를 부여하거나 고객 Landing Zone에서 전송 설정 수정 |
-| Azure 구독당 Activity Log Alert 하드 한도(최대 100개) | `al-01..32` | 기본 배포가 102개 오퍼레이션을 36개 규칙(비용 런북 모듈 활성화 시 EX-06 Autoscale 확장 알람 1개 추가)으로 묶으므로 다른 Activity Log Alert가 63개를 넘는 구독에서는 `terraform apply` 시 `QuotaExceeded` 오류 발생(증설 불가), DINE 정책도 범위 내 다른 모든 구독에 동일한 36개를 배포. 이전 58개 구성에서 전환할 때는 한때 최대 94개가 필요할 수 있으므로 다른 규칙이 6개를 넘으면 먼저 여유를 확보 | `/readiness`의 `prereq_activity_log_100_rule_quota` 및 Terraform `mandatory_35_monitoring_readiness_warnings`에 표시; 적용 전 다른 규칙이 63개 이하인지 확인 |
+| Azure 구독당 Activity Log Alert 하드 한도(최대 100개) | `al-01..32` | 기본 배포가 111개 오퍼레이션을 37개 규칙(비용 런북 모듈 활성화 시 EX-06 Autoscale 확장 알람 1개 추가)으로 묶으므로 다른 Activity Log Alert가 62개를 넘는 구독에서는 `terraform apply` 시 `QuotaExceeded` 오류 발생(증설 불가), DINE 정책도 범위 내 다른 모든 구독에 동일한 37개를 배포. 이전 58개 구성에서 전환할 때는 한때 최대 95개가 필요할 수 있으므로 다른 규칙이 5개를 넘으면 먼저 여유를 확보 | `/readiness`의 `prereq_activity_log_100_rule_quota` 및 Terraform `mandatory_35_monitoring_readiness_warnings`에 표시; 적용 전 다른 규칙이 62개 이하인지 확인 |
 
 ## IaC 라우팅, 가드레일, 비용 알람
 

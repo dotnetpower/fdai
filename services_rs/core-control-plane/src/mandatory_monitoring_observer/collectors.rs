@@ -210,6 +210,9 @@ AzureActivity \
 'microsoft.authorization/roleassignments/write', \
 'microsoft.compute/virtualmachines/runcommand/action', 'microsoft.compute/virtualmachines/extensions/write', \
 'microsoft.compute/virtualmachinescalesets/virtualmachines/runcommand/action', \
+'microsoft.compute/virtualmachinescalesets/extensions/write', \
+'microsoft.compute/virtualmachinescalesets/virtualmachines/extensions/write', \
+'microsoft.hybridcompute/machines/extensions/write', \
 'microsoft.cognitiveservices/accounts/write', \
 'microsoft.web/sites/write', 'microsoft.web/sites/slots/write', \
 'microsoft.network/networksecuritygroups/securityrules/write', 'microsoft.network/networksecuritygroups/write', \
@@ -217,12 +220,18 @@ AzureActivity \
 'microsoft.keyvault/vaults/write', 'microsoft.documentdb/databaseaccounts/write', 'microsoft.sql/servers/write', \
 'microsoft.dbforpostgresql/flexibleservers/write', 'microsoft.dbformysql/flexibleservers/write', \
 'microsoft.compute/virtualmachines/runcommands/write', 'microsoft.hybridcompute/machines/runcommands/write', \
+'microsoft.compute/virtualmachinescalesets/virtualmachines/runcommands/write', \
 'microsoft.authorization/elevateaccess/action', 'microsoft.authorization/roledefinitions/write', \
 'microsoft.insights/diagnosticsettings/delete', 'microsoft.insights/diagnosticsettings/write', \
 'microsoft.insights/activitylogalerts/delete', 'microsoft.insights/activitylogalerts/write', \
 'microsoft.insights/scheduledqueryrules/delete', 'microsoft.insights/scheduledqueryrules/write', \
 'microsoft.insights/actiongroups/delete', 'microsoft.insights/actiongroups/write', \
-'microsoft.authorization/policyassignments/delete', 'microsoft.authorization/policyexemptions/write', \
+'microsoft.insights/metricalerts/delete', \
+'microsoft.insights/metricalerts/write', \
+'microsoft.alertsmanagement/actionrules/delete', \
+'microsoft.alertsmanagement/actionrules/write', \
+'microsoft.authorization/policyassignments/delete', 'microsoft.authorization/policyassignments/write', \
+'microsoft.authorization/policyexemptions/write', \
 'microsoft.authorization/locks/delete', 'microsoft.security/pricings/write', \
 'microsoft.web/sites/basicpublishingcredentialspolicies/write', 'microsoft.web/sites/slots/basicpublishingcredentialspolicies/write', \
 'microsoft.cognitiveservices/accounts/listkeys/action', 'microsoft.cognitiveservices/accounts/regeneratekey/action', \
@@ -318,14 +327,15 @@ AzureActivity \
     VmSize = coalesce(tostring(Req.properties.hardwareProfile.vmSize), tostring(Req.properties.vmSize)), \
     RetentionInDays = tostring(Req.properties.retentionInDays), \
     AllowBlobPublicAccess = tostring(Req.properties.allowBlobPublicAccess), \
-    AcrAdminEnabled = tostring(Req.properties.adminUserEnabled) \
+    AcrAdminEnabled = tostring(Req.properties.adminUserEnabled), \
+    EnforcementMode = tostring(Req.properties.enforcementMode) \
 | order by TimeGenerated asc \
 | take 5000";
 
 /// Request-body projection shared with the direct ARM reader: `(column, JSON pointer)` for every
 /// body value [`LA_AZURE_ACTIVITY_10M_KQL`] projects (a unit test keeps the two equal). A column may
 /// repeat when resource providers use different paths; real bodies carry only one of them.
-pub const ACTIVITY_REQUEST_COLUMNS: [(&str, &str); 32] = [
+pub const ACTIVITY_REQUEST_COLUMNS: [(&str, &str); 33] = [
     ("Location", "/location"),
     ("RoleDefinitionId", "/properties/roleDefinitionId"),
     ("PrincipalId", "/properties/principalId"),
@@ -358,10 +368,11 @@ pub const ACTIVITY_REQUEST_COLUMNS: [(&str, &str); 32] = [
     ("RetentionInDays", "/properties/retentionInDays"),
     ("AllowBlobPublicAccess", "/properties/allowBlobPublicAccess"),
     ("AcrAdminEnabled", "/properties/adminUserEnabled"),
+    ("EnforcementMode", "/properties/enforcementMode"),
 ];
 
 /// Projected column -> `MandatoryArmEvent.request_scalars` key.
-const REQUEST_SCALAR_COLUMNS: [(&str, &str); 10] = [
+const REQUEST_SCALAR_COLUMNS: [(&str, &str); 11] = [
     ("SoftDeleteState", engine::REQ_SOFT_DELETE_STATE),
     ("FederatedIssuer", engine::REQ_FEDERATED_ISSUER),
     ("FederatedSubject", engine::REQ_FEDERATED_SUBJECT),
@@ -372,6 +383,7 @@ const REQUEST_SCALAR_COLUMNS: [(&str, &str); 10] = [
     ("RetentionInDays", engine::REQ_RETENTION_IN_DAYS),
     ("AllowBlobPublicAccess", engine::REQ_ALLOW_BLOB_PUBLIC_ACCESS),
     ("AcrAdminEnabled", engine::REQ_ACR_ADMIN_ENABLED),
+    ("EnforcementMode", engine::REQ_ENFORCEMENT_MODE),
 ];
 
 /// Whitelisted request scalars of one projected row; an empty column stays absent so the engine

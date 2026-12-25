@@ -164,7 +164,10 @@
       "azure_operations": [
         "Microsoft.Compute/virtualMachines/runCommand/action",
         "Microsoft.Compute/virtualMachines/extensions/write",
-        "Microsoft.Compute/virtualMachineScaleSets/virtualMachines/runCommand/action"
+        "Microsoft.Compute/virtualMachineScaleSets/virtualMachines/runCommand/action",
+        "Microsoft.Compute/virtualMachineScaleSets/extensions/write",
+        "Microsoft.Compute/virtualMachineScaleSets/virtualMachines/extensions/write",
+        "Microsoft.HybridCompute/machines/extensions/write"
       ],
       "data_sources": ["AzureActivity", "Azure Monitor Activity Log Alert"],
       "criteria_ko": "발생 즉시",
@@ -267,6 +270,7 @@
       "title_ko": "Run Command 리소스 생성",
       "azure_operations": [
         "Microsoft.Compute/virtualMachines/runCommands/write",
+        "Microsoft.Compute/virtualMachineScaleSets/virtualMachines/runCommands/write",
         "Microsoft.HybridCompute/machines/runCommands/write"
       ],
       "data_sources": ["AzureActivity", "Azure Monitor Activity Log Alert"],
@@ -343,7 +347,11 @@
         "Microsoft.Insights/scheduledQueryRules/delete",
         "Microsoft.Insights/scheduledQueryRules/write",
         "Microsoft.Insights/actionGroups/delete",
-        "Microsoft.Insights/actionGroups/write"
+        "Microsoft.Insights/actionGroups/write",
+        "Microsoft.Insights/metricAlerts/delete",
+        "Microsoft.Insights/metricAlerts/write",
+        "Microsoft.AlertsManagement/actionRules/delete",
+        "Microsoft.AlertsManagement/actionRules/write"
       ],
       "data_sources": ["AzureActivity", "Azure Monitor Activity Log Alert"],
       "criteria_ko": "발생 즉시(탐지 회피 시도)",
@@ -367,6 +375,7 @@
       "title_ko": "정책 할당 삭제",
       "azure_operations": [
         "Microsoft.Authorization/policyAssignments/delete",
+        "Microsoft.Authorization/policyAssignments/write",
         "Microsoft.Authorization/policyExemptions/write"
       ],
       "data_sources": ["AzureActivity", "Azure Monitor Activity Log Alert"],
@@ -849,7 +858,7 @@
       "title_ko": "Defender for Cloud 플랜 활성화",
       "azure_operations": [],
       "data_sources": ["Microsoft.Security/pricings API", "SecurityAlert"],
-      "criteria_ko": "App Service, Resource Manager, Storage, Key Vault, AI 서비스 플랜 활성화 점검(비용 확인 필요)",
+      "criteria_ko": "App Service, Resource Manager, Storage, Key Vault, AI 서비스 플랜 활성화 점검(App Service와 AI는 비용 검토 전까지 판단 보류)",
       "priority": "high",
       "enforcement_tier": "mandatory",
       "notification_route": "teams_sms",
