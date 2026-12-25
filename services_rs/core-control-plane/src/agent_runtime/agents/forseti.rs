@@ -24,7 +24,7 @@ pub(super) async fn mode_of(tx: &mut AgentTx<'_>, action: &str) -> Result<&'stat
     Ok(if promoted.is_some_and(|value| value["mode"] == "enforce") { "enforce" } else { "shadow" })
 }
 
-async fn action_policy(tx: &mut AgentTx<'_>, name: &str) -> Result<Option<ActionPolicy>, String> {
+pub(super) async fn action_policy(tx: &mut AgentTx<'_>, name: &str) -> Result<Option<ActionPolicy>, String> {
     if name.is_empty() {
         return Ok(None);
     }
@@ -301,7 +301,7 @@ async fn decide(
         ("gate_route", json!(route.as_str())),
         ("base_gate_route", json!(judgment.route.as_str())),
         ("route_reasons", json!(judgment.reasons)),
-        ("mode", json!(judgment.mode)),
+        ("mode", json!(if problem["shadow_only"] == true { "shadow" } else { judgment.mode })),
         ("goal", json!(goal)),
         ("grounds", json!(grounds)),
         ("cost_impact", json!({
@@ -417,6 +417,9 @@ pub(super) async fn on_event(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result
         topic::CAPACITY_GRADUATION => {
             (String::from("signal.lasting-capacity"), "ops.scale-out", "capacity")
         }
+        topic::CHAOS_EXPERIMENT if event.text("kind") == "undo_rehearsal" => {
+            (String::from("signal.undo-rehearsal"), "remediate.tag-add", "reliability")
+        }
         topic::CHAOS_EXPERIMENT => {
             (String::from("signal.resilience"), "tool.run-chaos-experiment", "reliability")
         }
@@ -431,7 +434,7 @@ pub(super) async fn on_event(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result
             return dispute(tx, event.text("resource_ref"), event.text("action_type")).await
         }
         topic::ROLLBACK => {
-            if event.text("state") == "requested" {
+            if event.text("state") == "requested" && !event.flag("drill") {
                 dispute(tx, event.text("resource_ref"), event.text("action_type")).await?;
             }
             return Ok(());
@@ -440,7 +443,7 @@ pub(super) async fn on_event(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result
         topic::CONTEXT_INDEX => return on_case(tx, event).await,
         _ => return unexpected(event),
     };
-    let problem = json!({
+    let mut problem = json!({
         "rule_id": rule, "action_type": action, "goal": goal,
         "resource_ref": event.text("resource_ref"), "resource_type": event.text("resource_type"),
         "severity": match event.text("severity") {
@@ -450,6 +453,11 @@ pub(super) async fn on_event(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result
         },
         "reason": event.text("reason"), "signal_topic": event.topic,
     });
+    if event.topic == topic::CHAOS_EXPERIMENT {
+        problem["drill"] = json!(true);
+        problem["parameters"] = event.payload["parameters"].clone();
+        problem["shadow_only"] = json!(!event.flag("allowed_by_owner"));
+    }
     let key = format!("verdict:{}:{}", event.topic, event.idempotency_key);
     decide(tx, &event.correlation_id, &key, problem).await
 }

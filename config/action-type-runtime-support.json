@@ -301,6 +301,23 @@
         "path": "rule-catalog/action-types",
         "value": "tool_call"
       }
+    },
+    "isolated-executor-azure": {
+      "runtime_surface": "isolated_executor",
+      "route_status": "conditional",
+      "mode_support": {
+        "shadow": "conditional",
+        "enforce": "conditional"
+      },
+      "activation_conditions": [
+        "The isolated Executor must be installed, and its identity needs rights on the target scope.",
+        "The action type must be promoted with shadow evidence, and a person approves each change."
+      ],
+      "source_assertion": {
+        "kind": "mapping_keys",
+        "path": "crates/core/fdai-agents/src/change.rs",
+        "symbol": "EXECUTABLE_ACTIONS"
+      }
     }
   },
   "support_profiles": {
@@ -1089,6 +1106,38 @@
           }
         ]
       }
+    },
+    "isolated-executor-restorable": {
+      "delivery_status": "executable",
+      "effect_observation": {
+        "status": "wired",
+        "refs": [
+          {
+            "path": "services_rs/core-control-plane/src/agent_runtime/agents/heimdall.rs",
+            "symbol": "check_effects"
+          }
+        ]
+      },
+      "recovery": {
+        "status": "wired",
+        "refs": [
+          {
+            "path": "services_rs/isolated-executor/src/executor_gateway.rs",
+            "symbol": "roll_back"
+          }
+        ]
+      },
+      "evidence": {
+        "level": "focused_tests",
+        "refs": [
+          {
+            "path": "services_rs/isolated-executor/src/executor_gateway/tests.rs"
+          },
+          {
+            "path": "services_rs/core-control-plane/src/agent_runtime/tests.rs"
+          }
+        ]
+      }
     }
   },
   "actions": {
@@ -1146,12 +1195,13 @@
       },
       "note": "The built-in adapter validates a shadow plan; enforce requires a separately reviewed promotion."
     },
-    "ops.deallocate-vm@1.0.0": {
+    "ops.deallocate-vm@1.1.0": {
       "bindings": {
         "core-azure-gateway": "core-gateway",
-        "isolated-azure-gateway": "isolated-gateway"
+        "isolated-azure-gateway": "isolated-gateway",
+        "isolated-executor-azure": "isolated-executor-restorable"
       },
-      "note": "Both runtime surfaces recognize the action, but no independent deallocated-state source is wired into lifecycle closure."
+      "note": "The isolated Executor performs and restores it for the resource types in crates/core/fdai-agents/src/change.rs. Other targets are only recorded."
     },
     "ops.delete-network-rule@1.0.0": {
       "bindings": {
@@ -1166,9 +1216,10 @@
       "note": "Catalog presence does not imply executable support."
     },
     "ops.failover-primary@1.0.0": {
-      "bindings": {},
-      "unsupported_reason": "No built-in Core, isolated Executor, or Pantheon runtime binding was found.",
-      "note": "Catalog presence does not imply executable support."
+      "bindings": {
+        "isolated-executor-azure": "isolated-executor-restorable"
+      },
+      "note": "The isolated Executor performs and restores it for the resource types in crates/core/fdai-agents/src/change.rs. Other targets are only recorded."
     },
     "ops.flush-cache@1.0.0": {
       "bindings": {},
@@ -1211,32 +1262,35 @@
       "unsupported_reason": "No built-in Core, isolated Executor, or Pantheon runtime binding was found.",
       "note": "Catalog presence does not imply executable support."
     },
-    "ops.scale-in@1.0.0": {
+    "ops.scale-in@1.1.0": {
       "bindings": {
         "core-kubernetes-direct-api": "core-kubernetes",
+        "isolated-executor-azure": "isolated-executor-restorable",
         "isolated-kubernetes-direct-api": "isolated-kubernetes"
       },
-      "note": "The isolated Executor supports exact Kubernetes Deployment replica reduction within its namespace allowlist; other scale-in substrates remain unsupported."
+      "note": "The isolated Executor performs and restores it for the resource types in crates/core/fdai-agents/src/change.rs. Other targets are only recorded."
     },
-    "ops.scale-out@1.0.0": {
+    "ops.scale-out@1.1.0": {
       "bindings": {
         "core-azure-gateway": "core-scale-out",
         "core-kubernetes-direct-api": "core-kubernetes",
+        "isolated-executor-azure": "isolated-executor-restorable",
         "isolated-kubernetes-direct-api": "isolated-kubernetes"
       },
-      "note": "Azure VM Scale Set scale-out remains gateway-routed; exact Kubernetes Deployment scale-out is also registered on the isolated Executor."
+      "note": "The isolated Executor performs and restores it for the resource types in crates/core/fdai-agents/src/change.rs. Other targets are only recorded."
     },
     "ops.set-alert-notification-window@1.1.0": {
       "bindings": {},
       "unsupported_reason": "No alert provider mutation adapter is registered.",
       "note": "The provider-neutral finite-window proposal remains shadow-only; provider activation and expiry require a future explicit adapter and separate evidence."
     },
-    "ops.start-vm@1.0.0": {
+    "ops.start-vm@1.1.0": {
       "bindings": {
         "core-azure-gateway": "core-start-vm",
-        "isolated-azure-gateway": "isolated-start-vm"
+        "isolated-azure-gateway": "isolated-start-vm",
+        "isolated-executor-azure": "isolated-executor-restorable"
       },
-      "note": "The independent VM power-state observer is runtime-wired for Core and isolated Executor outcomes, but no current-revision end-to-end receipt exists."
+      "note": "The isolated Executor performs and restores it for the resource types in crates/core/fdai-agents/src/change.rs. Other targets are only recorded."
     },
     "ops.switch-t2-proposer-route@1.0.0": {
       "bindings": {
@@ -1286,18 +1340,20 @@
       },
       "note": "Governed Entra Conditional Access blocked named-location path (Shadow-First -> A3-E/A3-H Direct-API); requires distinct human approver and executor, dry-run, rollback, and two-phase audit."
     },
-    "remediate.disable-public-access@1.0.0": {
-      "bindings": {
-        "core-pr-native": "pr-native-shadow"
-      },
-      "note": "Generic PR-native shadow path only."
-    },
-    "remediate.enable-backup-protection@1.0.0": {
+    "remediate.disable-public-access@1.1.0": {
       "bindings": {
         "core-pr-native": "pr-native-shadow",
-        "isolated-azure-gateway": "isolated-gateway-security-containment"
+        "isolated-executor-azure": "isolated-executor-restorable"
       },
-      "note": "Governed backup immutability/MUA hardening path; irreversible vault locks require A3-H distinct human quorum."
+      "note": "The isolated Executor performs and restores it for the resource types in crates/core/fdai-agents/src/change.rs. Other targets are only recorded."
+    },
+    "remediate.enable-backup-protection@1.1.0": {
+      "bindings": {
+        "core-pr-native": "pr-native-shadow",
+        "isolated-azure-gateway": "isolated-gateway-security-containment",
+        "isolated-executor-azure": "isolated-executor-restorable"
+      },
+      "note": "The isolated Executor performs and restores it for the resource types in crates/core/fdai-agents/src/change.rs. Other targets are only recorded."
     },
     "remediate.enable-diagnostic-settings@1.0.0": {
       "bindings": {
@@ -1317,11 +1373,12 @@
       },
       "note": "Generic PR-native shadow path only; the catalog marks this action irreversible."
     },
-    "remediate.enable-rbac@1.0.0": {
+    "remediate.enable-rbac@1.1.0": {
       "bindings": {
-        "core-pr-native": "pr-native-shadow"
+        "core-pr-native": "pr-native-shadow",
+        "isolated-executor-azure": "isolated-executor-restorable"
       },
-      "note": "Generic PR-native shadow path only."
+      "note": "The isolated Executor performs and restores it for the resource types in crates/core/fdai-agents/src/change.rs. Other targets are only recorded."
     },
     "remediate.enable-tde@1.0.0": {
       "bindings": {
@@ -1368,12 +1425,13 @@
       },
       "note": "Namespace NetworkPolicy containment path. Rejects clusters without an active policy engine, preserves observer DNS/API/gateway egress dependencies, renders a namespace-scoped Executor without Secret access, and requires Assurance Twin blast-radius check, independent verification, and rollback."
     },
-    "remediate.restrict-network-access@1.0.0": {
+    "remediate.restrict-network-access@1.1.0": {
       "bindings": {
         "core-pr-native": "pr-native-shadow",
-        "isolated-azure-gateway": "isolated-gateway-security-containment"
+        "isolated-azure-gateway": "isolated-gateway-security-containment",
+        "isolated-executor-azure": "isolated-executor-restorable"
       },
-      "note": "Governed network containment path (Shadow-First -> A3-E/A3-H Direct-API) with Assurance Twin blast-radius pre-flight check."
+      "note": "The isolated Executor performs and restores it for the resource types in crates/core/fdai-agents/src/change.rs. Other targets are only recorded."
     },
     "remediate.right-size-role@1.0.0": {
       "bindings": {
@@ -1400,11 +1458,12 @@
       },
       "note": "Generic PR-native shadow path only."
     },
-    "remediate.set-tls-policy@1.0.0": {
+    "remediate.set-tls-policy@1.1.0": {
       "bindings": {
-        "core-pr-native": "pr-native-shadow"
+        "core-pr-native": "pr-native-shadow",
+        "isolated-executor-azure": "isolated-executor-restorable"
       },
-      "note": "Generic PR-native shadow path only."
+      "note": "The isolated Executor performs and restores it for the resource types in crates/core/fdai-agents/src/change.rs. Other targets are only recorded."
     },
     "remediate.subscription-tag-add@1.0.0": {
       "bindings": {
@@ -1417,7 +1476,8 @@
     "remediate.tag-add@1.1.0": {
       "bindings": {
         "core-azure-gateway": "core-gateway-tag",
-        "isolated-azure-gateway": "isolated-gateway-tag"
+        "isolated-azure-gateway": "isolated-gateway-tag",
+        "isolated-executor-azure": "isolated-executor-restorable"
       },
       "note": "Development gateway support is conditional on exact logical scope, tag-only RBAC, promotion, authorization, snapshot rollback, and reader-identity effect verification."
     },
@@ -1458,9 +1518,10 @@
     },
     "tool.run-chaos-experiment@1.0.0": {
       "bindings": {
-        "core-chaos-tool": "chaos-tool"
+        "core-chaos-tool": "chaos-tool",
+        "isolated-executor-azure": "isolated-executor-restorable"
       },
-      "note": "The route is composed, while enforce mode still requires promoted scenarios and a governed execution provider."
+      "note": "The isolated Executor performs and restores it for the resource types in crates/core/fdai-agents/src/change.rs. Other targets are only recorded."
     },
     "tool.run-investigation@1.0.0": {
       "bindings": {

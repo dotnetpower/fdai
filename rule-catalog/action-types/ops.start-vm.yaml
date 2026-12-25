@@ -1,11 +1,11 @@
 schema_version: 1.0.0
 name: ops.start-vm
-version: 1.0.0
+version: 1.1.0
 operation: enable
 interfaces:
 - ControlPlane
 - IdempotentByKey
-rollback_contract: state_forward_only
+rollback_contract: snapshot_restore
 irreversible: false
 default_mode: shadow
 promotion_gate:
@@ -27,8 +27,8 @@ stop_conditions:
 blast_radius:
   computation: static_enum
   static_bucket: resource
-description: Start one Azure virtual machine through the development operations gateway. The
-  action remains shadow-first and uses a separate deallocate request for state-forward recovery.
+description: Start one Azure virtual machine. The isolated Executor waits until the machine
+  runs, and a rollback deallocates it again.
 category: ops
 trigger_kind:
   kind: both
@@ -71,7 +71,7 @@ prod_downgrade:
   detection_ref: risk-classification/env-detector
 provenance:
   source_url: https://github.com/dotnetpower/fdai
-  resolved_ref: action-type:ops.start-vm@1.0.0
-  content_hash: sha256:b0014968c491756b2a840fb3236969c5d7db4c3a733a769f2dc4af82aeaa8363
+  resolved_ref: action-type:ops.start-vm@1.1.0
+  content_hash: sha256:e423e9b2ca6e048c0bf7d2dd0c64aef0466cf59b007b1c23ae47b588250ffe73
   license: MIT
   retrieved_at: "2026-07-29T00:00:00Z"

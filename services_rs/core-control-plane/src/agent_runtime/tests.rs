@@ -63,6 +63,9 @@ struct Lab {
     executor: Arc<FakeExecutor>,
 }
 
+const VM: &str = "scope-1/resource-group/rg/providers/microsoft.compute/virtualmachines/vm-1";
+const SCALE_SET: &str =
+    "scope-1/resource-group/rg/providers/microsoft.compute/virtualmachinescalesets/set-1";
 const RULE: &str = "vm.tag.required";
 const ACTION: &str = "remediate.tag-add";
 
@@ -84,6 +87,7 @@ impl Lab {
             &json!({"action_types": [
                 action(ACTION, "restore_previous_tags"),
                 action("ops.scale-out", "scale_back"),
+                action("ops.start-vm", "snapshot_restore"),
                 action("remediate.right-size", "restore_size"),
                 action("tool.run-chaos-experiment", "stop_experiment"),
             ]}),
@@ -170,6 +174,26 @@ impl Lab {
                 pg_quote_literal(id)
             ))
             .await;
+    }
+
+    /// Stores the inventory row of a resource, the way the inventory observer does.
+    async fn vm(&self, id: &str, power: &str, mut row: Value) {
+        row["properties"] = json!({"provisioningState": "Succeeded", "extended":
+            {"instanceView": {"powerState": {"code": format!("PowerState/{power}")}}}});
+        self.db
+            .query(&format!(
+                "INSERT INTO ontology_resource (id, object_type, properties) \
+                 VALUES ({}, 'Resource', {}::jsonb) \
+                 ON CONFLICT (id) DO UPDATE SET properties = EXCLUDED.properties",
+                pg_quote_literal(id),
+                store::json_literal(&json!({"type": "compute.vm", "properties": row}))
+            ))
+            .await;
+    }
+
+    /// The executor's answer to the next execute request.
+    fn answer(&self, status: u16, body: Value) {
+        *self.executor.answer.lock().expect("answer") = Some((status, body));
     }
 
     /// Stores a finding the way the policy check does. Returns its id.
@@ -442,6 +466,7 @@ agent_tests! {
         lab.decide_all("approve").await;
         let mut later = Lab { runtime: lab.runtime.clone(), executor: Arc::clone(&lab.executor), db: lab.db };
         later.runtime.clock_offset_s = 3600;
+        later.observed(-3600).await;
         later.settle().await;
         assert_eq!(later.run_state("vm-1").await, "rolled_back");
         assert_eq!(later.executor.called("/rollback"), 1);
@@ -461,9 +486,7 @@ agent_tests! {
             FROM state_kv WHERE key LIKE 'hil_park:%'").await;
         lab.tick_all().await;
         while lab.runtime.run_next().await.expect("run") {}
-        assert_eq!(lab.run_state("vm-1").await, "awaiting_approval");
-        lab.db.query("UPDATE agent_event_delivery SET next_attempt_at = now(), last_error = NULL").await;
-        lab.db.query("UPDATE agent_runtime SET last_error = NULL").await;
+        assert_eq!(lab.run_state("vm-1").await, "held");
         lab.settle().await;
         assert_eq!(lab.run_state("vm-1").await, "executed");
         assert_eq!(lab.executor.called("/execute"), 1);
@@ -483,6 +506,110 @@ agent_tests! {
         assert_eq!(lab.run_state("vm-1").await, "executed");
         assert_eq!(lab.db.scalar("SELECT count(*) FROM audit_log \
             WHERE action_kind LIKE 'governance.changes_%'").await, "2");
+    }
+
+    a_change_that_takes_long_is_continued_and_never_starts_over(lab) {
+        lab.enforce().await;
+        lab.answer(202, json!({"execution_id": "exec-1", "status": "dispatching"}));
+        let id = lab.finding("vm-1", "medium").await;
+        lab.settle().await;
+        lab.decide_all("approve").await;
+        // The finding is already gone, but the change still belongs to somebody.
+        assert_eq!(lab.count(topic::ACTION_RUN, "payload->>'state' = 'executing'").await, 1);
+        assert_eq!(lab.run_state("vm-1").await, "executed");
+        let calls = lab.executor.calls.lock().expect("calls").clone();
+        let sent: Vec<_> = calls.iter().filter(|(path, _)| path.ends_with("/execute")).collect();
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[0].1, sent[1].1, "the same request asks how far the change is");
+        assert_eq!(lab.executor.called("/dry-run"), 1);
+        lab.resolve(&id, "vm-1").await;
+        lab.settle().await;
+        assert_eq!(lab.run_state("vm-1").await, "succeeded");
+    }
+
+    without_a_rule_the_inventory_must_show_the_new_value(lab) {
+        lab.setting(&agents::forseti::mode_key("ops.start-vm"), &json!({"mode": "enforce"})).await;
+        lab.vm(VM, "deallocated", json!({})).await;
+        lab.answer(200, json!({"execution_id": "exec-1", "provider_effect_applied": true,
+            "value_before": "deallocated", "value_after": "running"}));
+        lab.setting("hil_park:ask-1", &json!({
+            "approval_id": "ask-1", "status": "pending", "submitter_oid": "person-2",
+            "correlation_id": "ask-1", "action_type": "ops.start-vm", "severity": "medium",
+            "action": {"target_resource_ref": VM},
+            "approval_context": {"origin": "incident-action-launchpad", "reason": "asked"},
+        })).await;
+        lab.decide_all("approve").await;
+        assert_eq!(lab.run_state(VM).await, "executed", "the inventory still shows the old state");
+        lab.vm(VM, "running", json!({})).await;
+        lab.settle().await;
+        assert_eq!(lab.run_state(VM).await, "succeeded");
+        assert_eq!(lab.db.scalar("SELECT outcome FROM independent_effect_observation").await, "verified");
+    }
+
+    an_old_inventory_never_undoes_a_change(lab) {
+        lab.enforce().await;
+        lab.finding("vm-1", "medium").await;
+        lab.settle().await;
+        lab.decide_all("approve").await;
+        let mut later = lab;
+        later.runtime.clock_offset_s = 3600;
+        later.settle().await;
+        assert_eq!(later.run_state("vm-1").await, "unverified");
+        assert_eq!(later.executor.called("/rollback"), 0);
+    }
+
+    a_drill_restores_the_resource_and_counts_its_problems(lab) {
+        const DRILL: &str = "tool.run-chaos-experiment";
+        lab.setting(&agents::forseti::mode_key(DRILL), &json!({"mode": "enforce"})).await;
+        let row = |count: i64| json!({"tags": {"fdai-drill": "allowed"}, "sku": {"capacity": count}});
+        lab.vm(SCALE_SET, "", row(3)).await;
+        lab.db.query("UPDATE agent_state SET value = '{\"at_s\": 1}' \
+            WHERE agent = 'Loki' AND key = 'drill'").await;
+        lab.answer(200, json!({"execution_id": "exec-1", "provider_effect_applied": true,
+            "value_before": 3, "value_after": 2}));
+        lab.settle().await;
+        assert_eq!(lab.run_state(SCALE_SET).await, "awaiting_approval");
+        let summary = lab.db.scalar("SELECT value->'approval_context'->>'summary' FROM state_kv \
+            WHERE key LIKE 'hil_park:%'").await;
+        assert!(summary.contains("restores it afterwards"), "{summary}");
+        lab.decide_all("approve").await;
+        assert_eq!(lab.run_state(SCALE_SET).await, "executed");
+        lab.vm(SCALE_SET, "", row(2)).await;
+        lab.send(lab.signal(SCALE_SET, "anomaly", "during")).await;
+        lab.settle().await;
+        assert_eq!(lab.run_state(SCALE_SET).await, "executed", "the drill still runs");
+        let mut later = lab;
+        later.runtime.clock_offset_s = 700;
+        later.settle().await;
+        assert_eq!(later.run_state(SCALE_SET).await, "succeeded");
+        assert_eq!(later.executor.called("/rollback"), 1);
+        assert_eq!(later.count(topic::ANOMALY, "payload->>'severity' = 'low'").await, 1);
+        assert_eq!(later.db.scalar("SELECT value->>'failed' FROM agent_state \
+            WHERE agent = 'Loki' AND key LIKE 'resilience:%'").await, "1");
+        assert_eq!(later.db.scalar("SELECT count(*) FROM agent_state \
+            WHERE agent = 'Forseti' AND key LIKE 'disputed:%'").await, "0");
+    }
+
+    once_a_month_a_real_undo_is_rehearsed_where_the_owner_allows_it(lab) {
+        lab.enforce().await;
+        let due = "UPDATE agent_state SET value = '{\"at_s\": 1}' \
+            WHERE agent = 'Loki' AND key = 'rehearsal'";
+        lab.db.query(due).await;
+        lab.settle().await;
+        assert_eq!(lab.count(topic::CHAOS_EXPERIMENT, "true").await, 0, "nobody allowed it");
+        lab.vm(VM, "running", json!({"tags": {"fdai-drill": "allowed"}})).await;
+        lab.answer(200, json!({"execution_id": "exec-1", "provider_effect_applied": true,
+            "value_before": null, "value_after": "round-1"}));
+        lab.db.query(due).await;
+        lab.settle().await;
+        lab.decide_all("approve").await;
+        assert_eq!(lab.run_state(VM).await, "executed");
+        lab.vm(VM, "running", json!({"tags":
+            {"fdai-drill": "allowed", "fdai-undo-rehearsal": "round-1"}})).await;
+        lab.settle().await;
+        assert_eq!(lab.run_state(VM).await, "succeeded");
+        assert_eq!(lab.executor.called("/rollback"), 1);
+        assert_eq!(lab.count(topic::ROLLBACK, "payload->>'state' = 'requested'").await, 1);
     }
 
     a_resolved_finding_withdraws_its_question(lab) {
@@ -738,13 +865,13 @@ agent_tests! {
     a_shadow_change_rehearses_its_own_rollback(lab) {
         *lab.executor.dry_run.lock().expect("dry run") = Some(json!({
             "passed": true, "simulated": true,
-            "expected_change": {"would_change": true, "tag_name": "environment", "value_before": null},
+            "expected_change": {"would_change": true, "subject": "tag environment", "value_before": null},
         }));
         lab.finding("vm-1", "low").await;
         lab.settle().await;
         lab.decide_all("approve").await;
         assert_eq!(lab.count(topic::ROLLBACK, "payload->>'state' = 'rehearsed' \
-            AND payload->'restores'->>'tag_name' = 'environment'").await, 1);
+            AND payload->'restores'->>'subject' = 'tag environment'").await, 1);
         assert_eq!(lab.executor.called("/rollback"), 0);
     }
 

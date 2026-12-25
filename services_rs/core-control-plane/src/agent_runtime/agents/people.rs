@@ -108,6 +108,8 @@ async fn ask(tx: &mut AgentTx<'_>, id: &str, mut request: Value) -> Result<(), S
         "Activates what the agents learned from closed cases."
     } else if mode == "shadow" {
         "Shadow mode: your answer teaches the agents, and no resource changes."
+    } else if request["drill"] == true {
+        "A drill: changes one resource after your approval and restores it afterwards."
     } else {
         "Changes one resource after your approval."
     };
@@ -242,6 +244,7 @@ async fn adopt_operator_requests(tx: &mut AgentTx<'_>) -> Result<(), String> {
                 .map_err(|_| String::from("operator_request_invalid"))
         };
         let (park, answer) = (parse(0)?, parse(1)?);
+        let policy = super::forseti::action_policy(tx, text(&park, "action_type")).await?;
         let request = json!({
             "subject": "operator_request",
             "requested_by": park["submitter_oid"],
@@ -253,7 +256,7 @@ async fn adopt_operator_requests(tx: &mut AgentTx<'_>) -> Result<(), String> {
             "severity": park["severity"],
             "category": park["category"],
             "reason": park["approval_context"]["reason"],
-            "rollback_contract": "",
+            "rollback_contract": policy.map_or_else(String::new, |known| known.rollback_contract),
             // An operator's request cannot promote an action type, so it follows the catalog.
             "mode": super::forseti::mode_of(tx, text(&park, "action_type")).await?,
         });

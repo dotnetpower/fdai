@@ -1,12 +1,12 @@
 schema_version: 1.0.0
 name: remediate.enable-backup-protection
-version: 1.0.0
+version: 1.1.0
 operation: enable
 interfaces:
 - ControlPlane
 - IdempotentByKey
 - RequiresInventoryFresh
-rollback_contract: state_forward_only
+rollback_contract: snapshot_restore
 irreversible: false
 default_mode: shadow
 promotion_gate:
@@ -26,14 +26,13 @@ stop_conditions:
 blast_radius:
   computation: static_enum
   static_bucket: resource
-description: Enable backup / point-in-time / soft-delete / versioning protections on data-plane
-  resources (blob soft-delete, blob versioning, PITR on PostgreSQL, geo-redundant backup on
-  SQL, snapshot policy on disks). Turning protection off later is a separate governance-gated
-  ActionType - this one is forward-only.
+description: Turn on blob soft delete, blob versioning, or a longer PostgreSQL backup
+  retention. A rollback restores the earlier setting. Protections that Azure never lets
+  anyone turn off, such as purge protection, are only recorded.
 category: remediation
 trigger_kind:
   kind: rule_violation
-execution_path: pr_native
+execution_path: direct_api
 ceiling_by_tier:
   t0:
     max_autonomy: enforce_hil
@@ -46,7 +45,7 @@ ceiling_by_tier:
     min_role: approver
 provenance:
   source_url: https://github.com/dotnetpower/fdai
-  resolved_ref: action-type:remediate.enable-backup-protection@1.0.0
-  content_hash: sha256:3299a75f0f181049c9fa5f6186e48789805ef4c94949cb438ef9442de3d37072
+  resolved_ref: action-type:remediate.enable-backup-protection@1.1.0
+  content_hash: sha256:fc21d02d308162101feae8cef27c973e29e1a9d44dbcf4b0f9084a9ed4d9fc1e
   license: MIT
   retrieved_at: "2026-07-29T00:00:00Z"

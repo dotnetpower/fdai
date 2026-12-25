@@ -1,13 +1,13 @@
 schema_version: 1.0.0
 name: remediate.disable-public-access
-version: 1.0.0
+version: 1.1.0
 operation: disable
 interfaces:
 - ControlPlane
 - IdempotentByKey
 - RequiresInventoryFresh
 - GraphTraversalRequired
-rollback_contract: state_forward_only
+rollback_contract: snapshot_restore
 irreversible: false
 default_mode: shadow
 promotion_gate:
@@ -35,13 +35,12 @@ blast_radius:
   traversal_links:
   - contains
   - depends_on
-description: Turn off unauthenticated public access on a resource (object-storage, sql-database,
-  postgresql-server, nosql-database) without deleting it. Reverses via a paired `remediate.enable-public-access`
-  action registered through governance - no destructive undo.
+description: Turn off anonymous public access on a storage account without deleting
+  anything. A rollback restores the value that the isolated Executor read before the change.
 category: remediation
 trigger_kind:
   kind: rule_violation
-execution_path: pr_native
+execution_path: direct_api
 ceiling_by_tier:
   t0:
     max_autonomy: enforce_hil
@@ -57,7 +56,7 @@ prod_downgrade:
   detection_ref: risk-classification/env-detector
 provenance:
   source_url: https://github.com/dotnetpower/fdai
-  resolved_ref: action-type:remediate.disable-public-access@1.0.0
-  content_hash: sha256:4d67eca44a70574cb1917ec8f251104d2cb5c9bbacdf214bd852803317a706c8
+  resolved_ref: action-type:remediate.disable-public-access@1.1.0
+  content_hash: sha256:1e5d49e7239d43a73428414662224a1b51755403ffe1954fe2f6627979855b79
   license: MIT
   retrieved_at: "2026-07-29T00:00:00Z"

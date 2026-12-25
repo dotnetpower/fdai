@@ -1,12 +1,12 @@
 schema_version: 1.0.0
 name: remediate.set-tls-policy
-version: 1.0.0
+version: 1.1.0
 operation: update
 interfaces:
 - ControlPlane
 - IdempotentByKey
 - RequiresInventoryFresh
-rollback_contract: pr_revert
+rollback_contract: snapshot_restore
 irreversible: false
 default_mode: shadow
 promotion_gate:
@@ -27,12 +27,13 @@ stop_conditions:
 blast_radius:
   computation: static_enum
   static_bucket: resource
-description: Raise the TLS floor on a resource (min TLS version, HTTPS-only) by updating the
-  IaC-declared property. Rollback via PR revert since the setting is a declarative property.
+description: Raise the TLS floor of a storage account, or allow HTTPS only. The isolated
+  Executor writes one setting, and a rollback restores the value that it read before the
+  change.
 category: remediation
 trigger_kind:
   kind: rule_violation
-execution_path: pr_native
+execution_path: direct_api
 ceiling_by_tier:
   t0:
     max_autonomy: enforce_hil
@@ -45,7 +46,7 @@ ceiling_by_tier:
     min_role: approver
 provenance:
   source_url: https://github.com/dotnetpower/fdai
-  resolved_ref: action-type:remediate.set-tls-policy@1.0.0
-  content_hash: sha256:e295a45e93edae038e4a4bb3243ecb6c38a321efeb447e6b6c43be615bde1141
+  resolved_ref: action-type:remediate.set-tls-policy@1.1.0
+  content_hash: sha256:58b1879ff2b2f99d9a85306b15b053e1b7da85c0c1ed531a8e8ef722de2a0ee3
   license: MIT
   retrieved_at: "2026-07-29T00:00:00Z"

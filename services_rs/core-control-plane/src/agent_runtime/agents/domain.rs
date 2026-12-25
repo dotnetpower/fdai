@@ -1,6 +1,7 @@
 //! The specialists: Njord for cost, Freyr for capacity, Loki for resilience. Odin arbitrates.
 
 use super::*;
+use fdai_agents::change::{DRILL_ALLOWED, DRILL_TAG, REHEARSAL_TAG};
 use fdai_agents::{detect, judge, spec::topic};
 use fdai_http_runtime::serde_json::json;
 
@@ -123,6 +124,9 @@ pub(super) async fn loki(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(),
         topic::EVENT if event.text("kind") == "signal.symptom" => ("incidents", event.text("resource_ref")),
         topic::EVENT => return Ok(()),
         topic::ACTION_RUN => match event.text("state") {
+            "succeeded" if event.number("anomalies_in_drill").unwrap_or(0.0) > 0.0 => {
+                ("failed", event.text("resource_ref"))
+            }
             "succeeded" => ("succeeded", event.text("resource_ref")),
             "failed" | "rolled_back" | "rollback_failed" => ("failed", event.text("resource_ref")),
             _ => return Ok(()),
@@ -167,6 +171,7 @@ pub(super) async fn loki(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(),
     tx.publish(follow_up(event, topic::RESILIENCE_SCORE, id, payload.clone())).await?;
     if propose {
         payload["state"] = json!("proposed");
+        payload["allowed_by_owner"] = json!(drill_targets(tx).await?.contains(&resource.to_string()));
         payload["hypothesis"] = json!("The resource recovers without help when one dependency fails.");
         let id = format!("experiment:{resource}:{}", event.seq);
         tx.publish(follow_up(event, topic::CHAOS_EXPERIMENT, id, payload)).await?;
@@ -175,33 +180,90 @@ pub(super) async fn loki(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(),
 }
 
 const DRILL_EVERY_S: i64 = 7 * 24 * 3600;
+const REHEARSAL_EVERY_S: i64 = 30 * 24 * 3600;
 
-/// Proposes one drill a week for the least resilient resource. A person approves every drill.
+/// The resources whose owner allows drills with a tag.
+async fn drill_targets(tx: &mut AgentTx<'_>) -> Result<Vec<String>, String> {
+    let rows = tx
+        .sql(&format!(
+            "SELECT id FROM ontology_resource WHERE object_type = 'Resource' \
+               AND properties->'properties'->'tags'->>'{DRILL_TAG}' = '{DRILL_ALLOWED}' \
+             ORDER BY id LIMIT 500"
+        ))
+        .await?;
+    Ok(rows.iter().map(|row| cell(row, 0).to_string()).collect())
+}
+
+/// Whether the work named `key` is due. The first period starts when the agent first runs.
+async fn is_due(tx: &mut AgentTx<'_>, key: &str, every_s: i64) -> Result<bool, String> {
+    let last = tx.state(key).await?.and_then(|value| value["at_s"].as_i64());
+    if last.is_some_and(|at| at + every_s > tx.now_s) {
+        return Ok(false);
+    }
+    tx.set_state(key, &json!({"at_s": tx.now_s})).await?;
+    Ok(last.is_some())
+}
+
+/// Proposes a weekly drill and a monthly rehearsal of the undo step. A person approves each one.
 pub(super) async fn loki_tick(tx: &mut AgentTx<'_>) -> Result<(), String> {
-    let last = tx.state("drill").await?.and_then(|value| value["at_s"].as_i64());
-    if last.is_some_and(|at| at + DRILL_EVERY_S > tx.now_s) {
-        return Ok(());
+    if is_due(tx, "drill", DRILL_EVERY_S).await? {
+        propose_drill(tx).await?;
     }
-    tx.set_state("drill", &json!({"at_s": tx.now_s})).await?;
-    if last.is_none() {
-        return Ok(());
+    if is_due(tx, "rehearsal", REHEARSAL_EVERY_S).await? {
+        propose_rehearsal(tx).await?;
     }
-    let records = tx.states("resilience:", 1000).await?;
-    let weakest = records
-        .iter()
+    Ok(())
+}
+
+async fn propose_drill(tx: &mut AgentTx<'_>) -> Result<(), String> {
+    let allowed = drill_targets(tx).await?;
+    let mut records: Vec<(String, Value)> = tx
+        .states("resilience:", 1000)
+        .await?
+        .into_iter()
+        .map(|(key, record)| (key.trim_start_matches("resilience:").to_string(), record))
         .filter(|(_, record)| record["experiment_proposed"] != true)
-        .min_by_key(|(_, record)| record["score"].as_u64().unwrap_or(100));
-    let Some((key, record)) = weakest else {
+        .collect();
+    if !allowed.is_empty() {
+        // A drill that can really run is worth more than one on paper.
+        records.retain(|(resource, _)| allowed.contains(resource));
+        for resource in &allowed {
+            if !records.iter().any(|(known, _)| known == resource) {
+                records.push((resource.clone(), json!({})));
+            }
+        }
+    }
+    let weakest = records.iter().min_by_key(|(_, record)| record["score"].as_u64().unwrap_or(100));
+    let Some((resource, record)) = weakest else {
         return Ok(());
     };
-    let resource = key.trim_start_matches("resilience:");
     let payload = json!({
         "resource_ref": resource, "score": record["score"], "severity": "low",
         "state": "proposed", "trigger": "weekly_drill",
+        "allowed_by_owner": allowed.contains(resource),
         "hypothesis": "The resource recovers without help when one dependency fails.",
         "reason": "Weekly drill for the resource with the lowest resilience score",
     });
     let id = format!("drill:{}", tx.now_s / DRILL_EVERY_S);
+    let event = NewEvent::new(topic::CHAOS_EXPERIMENT, id.clone(), id, payload);
+    tx.publish(event.ordered_by(resource)).await.map(|_| ())
+}
+
+/// Adds a harmless tag and removes it again, to prove that a real change can be undone.
+async fn propose_rehearsal(tx: &mut AgentTx<'_>) -> Result<(), String> {
+    let round = tx.now_s / REHEARSAL_EVERY_S;
+    let allowed = drill_targets(tx).await?;
+    let Some(resource) = usize::try_from(round).ok().and_then(|n| allowed.get(n % allowed.len().max(1)))
+    else {
+        return Ok(());
+    };
+    let payload = json!({
+        "kind": "undo_rehearsal", "resource_ref": resource, "severity": "low",
+        "state": "proposed", "trigger": "monthly_undo_rehearsal", "allowed_by_owner": true,
+        "parameters": {"tag_name": REHEARSAL_TAG, "tag_value": format!("round-{round}")},
+        "reason": "Monthly proof that a change can be undone. It adds one tag and removes it again",
+    });
+    let id = format!("rehearsal:{round}");
     let event = NewEvent::new(topic::CHAOS_EXPERIMENT, id.clone(), id, payload);
     tx.publish(event.ordered_by(resource)).await.map(|_| ())
 }
