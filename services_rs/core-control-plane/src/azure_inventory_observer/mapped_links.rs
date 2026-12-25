@@ -54,6 +54,9 @@ const ALIAS_PATHS: &[(&str, &[&str])] = &[
     ("microsoft.web/staticsites", &["properties.defaultHostname"]),
 ];
 
+/// Where a role assignment names what it applies to.
+const ROLE_SCOPE_PATH: &str = "properties.scope";
+
 #[derive(Debug)]
 struct Mapping {
     id: String,
@@ -299,8 +302,14 @@ pub(super) fn project_mapped_links<'a>(
     rows: &[Value],
     derived: impl Iterator<Item = &'a ProjectedLink>,
 ) -> BTreeMap<link_reconcile::LinkKey, (ProjectedLink, &'static str)> {
-    let connected: HashSet<(&str, &str)> = derived
+    // What an assignment applies to says nothing about who holds it, even on the same resource.
+    let (scopes, derived): (Vec<_>, Vec<_>) = derived
         .filter(|l| DERIVED_LINK_TYPES.contains(&l.link_type.as_str()))
+        .partition(|l| l.link_type == "authorization_targets");
+    let scopes: HashSet<(&str, &str)> =
+        scopes.iter().map(|l| (l.from_id.as_str(), l.to_id.as_str())).collect();
+    let connected: HashSet<(&str, &str)> = derived
+        .into_iter()
         .flat_map(|l| {
             let ends = (l.from_id.as_str(), l.to_id.as_str());
             [ends, (ends.1, ends.0)]
@@ -340,7 +349,11 @@ pub(super) fn project_mapped_links<'a>(
                     continue;
                 }
                 let target_id = to_neutral_id(&target);
-                if target_id == owner_id || connected.contains(&(owner_id.as_str(), target_id.as_str())) {
+                let pair = (owner_id.as_str(), target_id.as_str());
+                if target_id == owner_id
+                    || connected.contains(&pair)
+                    || (mapping.path == ROLE_SCOPE_PATH && scopes.contains(&pair))
+                {
                     continue;
                 }
                 let neutral = |arm: &str| resolve_neutral_resource_type(arm, "");

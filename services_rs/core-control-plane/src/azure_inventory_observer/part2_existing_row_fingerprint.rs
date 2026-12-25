@@ -17,6 +17,8 @@ pub(super) struct CycleNotes {
     failures: Vec<ObserverFailure>,
     /// The Resource Graph failure that made this an ARM listing cycle.
     fallback_from: Option<ObserverFailure>,
+    /// Scopes whose inherited role assignments were read, so a missing one is gone.
+    inherited_roles_read: BTreeSet<String>,
 }
 
 
@@ -427,6 +429,37 @@ impl AzureInventoryObserverState {
         all_rows.extend(resources.rows);
         all_rows.extend(role_assignments.rows);
         let mut all_rows = super::filter_rows_by_scope_specs(all_rows, &saved_specs);
+        // A scan limited to resource groups leaves the subscription and what is above it out.
+        let whole_subscriptions: Vec<String> = subscriptions
+            .iter()
+            .filter(|id| {
+                !saved_specs.iter().any(|spec| {
+                    spec.resource_groups.is_some()
+                        && spec.subscription_id.trim().eq_ignore_ascii_case(id)
+                })
+            })
+            .cloned()
+            .collect();
+        let (inherited, read) = super::inherited_roles::read_inherited_roles(
+            &arm_base,
+            token,
+            self.config.allow_loopback_test,
+            &whole_subscriptions,
+        )
+        .await;
+        if read.len() < whole_subscriptions.len() {
+            notes.reason_codes.push(String::from("inherited_role_assignments_query_failed"));
+        }
+        notes.inherited_roles_read = read;
+        // A scan that no longer covers a whole subscription drops the roles stored from above it,
+        // as it drops every other assignment outside its resource groups.
+        notes.inherited_roles_read.extend(
+            subscriptions
+                .iter()
+                .filter(|id| !whole_subscriptions.contains(id))
+                .map(|id| scope_prefix_for_subscription(id)),
+        );
+        all_rows.extend(inherited);
         super::setting_reads::add_observed_settings(
             &self.setting_reads,
             &arm_base,
@@ -522,10 +555,18 @@ pub(super) async fn persist_observed_rows(
     let mut links_set: BTreeMap<(String, String, String), ProjectedLink> = BTreeMap::new();
     let mut rg_count = 0_usize;
     let mut role_count = 0_usize;
+    // Resources whose properties this cycle returned. A stored record of a large resource leaves
+    // its properties out, so this cannot be told from the record.
+    let mut read_ids: BTreeSet<String> = BTreeSet::new();
 
     for row in rows {
         let (recs, links) = project_arg_row(row);
+        let properties_read =
+            row["properties"].as_object().is_some_and(|fields| !fields.is_empty());
         for rec in recs {
+            if properties_read {
+                read_ids.insert(rec.neutral_id.clone());
+            }
             if rec.neutral_type == "resource-group" {
                 rg_count += 1;
             } else if rec.neutral_type == "authorization.role-assignment" {
@@ -640,7 +681,12 @@ pub(super) async fn persist_observed_rows(
         } else if ntype == "subscription" {
             flags.subscriptions
         } else if ntype == "authorization.role-assignment" {
-            flags.role_assignments
+            match super::inherited_roles::scope_of_inherited(existing_id) {
+                Some(scope) => {
+                    lane == SyncLane::ArgDeep && notes.inherited_roles_read.contains(scope)
+                }
+                None => flags.role_assignments,
+            }
         } else if ntype == "network.subnet" {
             flags.subnets
         } else if NON_TOP_LEVEL_RESOURCE_TYPES.contains(&ntype) {
@@ -776,13 +822,14 @@ pub(super) async fn persist_observed_rows(
         |id: &String| projected_by_id.contains_key(id) || existing.contains_key(id);
     // Only resources whose properties were read in this cycle can show that their link is gone. A
     // changed resource shows it alone, except for a mapped link, whose target may be out of sight.
-    let read_ids: BTreeSet<&str> = projected_by_id
-        .values()
-        .filter(|r| r.envelope_json.pointer("/properties/properties").is_some_and(|p| {
-            p.as_object().is_some_and(|fields| !fields.is_empty())
-        }))
-        .map(|r| r.neutral_id.as_str())
-        .collect();
+    read_ids.extend(
+        projected_by_id
+            .values()
+            .filter(|r| r.envelope_json.pointer("/properties/properties").is_some_and(|p| {
+                p.as_object().is_some_and(|fields| !fields.is_empty())
+            }))
+            .map(|r| r.neutral_id.clone()),
+    );
     let updated_ids: BTreeSet<&str> = to_update.iter().map(|r| r.neutral_id.as_str()).collect();
     let link_plan = link_reconcile::plan_links(
         &mut client,
@@ -908,7 +955,8 @@ pub(super) async fn persist_observed_rows(
                 link_reconcile::delete_link(&mut client, key).await?;
                 if has_bitemp_table {
                     let close_one = format!(
-                        "UPDATE ontology_topology_bitemporal SET valid_to = {}::timestamptz \
+                        "UPDATE ontology_topology_bitemporal \
+                         SET valid_to = GREATEST({}::timestamptz, valid_from + INTERVAL '1 millisecond') \
                          WHERE source_ref = {} AND relation_type = {} \
                            AND target_ref = {} AND valid_to IS NULL",
                         pg_quote_literal(&now_iso),

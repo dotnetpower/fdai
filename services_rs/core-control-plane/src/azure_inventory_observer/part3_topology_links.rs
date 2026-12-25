@@ -324,7 +324,14 @@ pub(super) fn extract_resource_topology_links(
     }
 
     if from_type == "authorization.role-assignment" {
-        if let Some(scope_id) = raw_props.get("scope").and_then(Value::as_str) {
+        // An assignment on a management group or the tenant covers the whole subscription.
+        let subscription = super::inherited_roles::scope_of_inherited(from_id)
+            .and(row.get("subscriptionId").and_then(Value::as_str))
+            .map(|id| format!("/subscriptions/{id}"));
+        let scope_id = subscription
+            .as_deref()
+            .or_else(|| raw_props.get("scope").and_then(Value::as_str));
+        if let Some(scope_id) = scope_id {
             push_unique_link(
                 &mut out,
                 &mut seen,

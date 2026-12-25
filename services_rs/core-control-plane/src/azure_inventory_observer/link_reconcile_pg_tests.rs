@@ -156,6 +156,7 @@ impl Graph {
         };
         let data: Vec<Value> = rows
             .into_iter()
+            .filter(|row| !is_inherited(row))
             .filter(|row| {
                 let marker = table(row);
                 body.contains(&format!("\"{marker}")) || body.contains(&format!("\\n{marker}"))
@@ -172,6 +173,10 @@ impl Graph {
         let app = axum::Router::new().fallback(move |uri: axum::http::Uri, body: String| {
             let reply = if uri.path().contains("ResourceGraph") {
                 graph.answer(&body)
+            } else if uri.path().ends_with("/roleAssignments") {
+                let mut rows = graph.0.lock().expect("graph").0.clone();
+                rows.retain(is_inherited);
+                json!({ "value": rows }).to_string()
             } else {
                 String::from(r#"{"value":[]}"#)
             };
@@ -180,6 +185,11 @@ impl Graph {
         tokio::spawn(async move { axum::serve(listener, app).await });
         base
     }
+}
+
+/// Whether the row is an assignment above the subscription, which Resource Graph leaves out.
+fn is_inherited(row: &Value) -> bool {
+    row["id"].as_str().is_some_and(|id| id.starts_with("/providers/"))
 }
 
 fn arm(provider: &str, name: &str) -> String {
@@ -304,8 +314,8 @@ async fn resource_links_follow_the_observed_resources() {
         observer.run_sync_once().await?;
         assert_eq!(semantic_links(&db).await, ALL_LINKS);
 
-        // The workload stops using the vault.
-        graph.set(workload("none"), false);
+        // The workload stops using the vault. Its settings are now too large to store.
+        graph.set(workload(&"x".repeat(70_000)), false);
         observer.run_sync_once().await?;
         let left: Vec<&str> = ALL_LINKS.into_iter().filter(|l| *l != "app1 depends_on kv1 *").collect();
         assert_eq!(semantic_links(&db).await, left);
@@ -314,6 +324,22 @@ async fn resource_links_follow_the_observed_resources() {
              WHERE source_ref LIKE '%/app1' AND target_ref LIKE '%/kv1'";
         let open = cell(&db, open_edges).await;
         assert!(open.starts_with("0/") && open != "0/0", "history is not closed: {open}");
+
+        // An assignment on a management group reaches the subscription until Azure drops it.
+        let mut with_inherited = workload("none");
+        with_inherited.push(json!({
+            "id": "/providers/Microsoft.Management/managementGroups/mg/providers/Microsoft.Authorization/roleAssignments/ra2",
+            "name": "ra2", "type": "Microsoft.Authorization/roleAssignments",
+            "properties": { "principalId": "principal-1", "scope": "/providers/Microsoft.Management/managementGroups/mg" }
+        }));
+        graph.set(with_inherited, false);
+        observer.run_sync_once().await?;
+        let stored = semantic_links(&db).await;
+        assert!(stored.iter().any(|l| l == "ra2 attached_to id1 *"), "{stored:?}");
+        graph.set(workload("none"), false);
+        query(&db.config, "UPDATE ontology_resource SET updated_at = NOW() - INTERVAL '1 hour'").await;
+        observer.run_sync_once().await?;
+        assert_eq!(semantic_links(&db).await, left);
         TestResult::Ok(())
     })
     .await;

@@ -82,6 +82,24 @@ fn an_identity_is_linked_to_its_role_assignment() {
 }
 
 #[test]
+fn a_role_on_the_resource_that_holds_it_keeps_both_links() {
+    let mut vm = row("Microsoft.Compute/virtualMachines", "vm1", json!({}));
+    vm["identity"] = json!({ "type": "SystemAssigned", "principalId": "3333" });
+    let role = row(
+        "Microsoft.Authorization/roleAssignments",
+        "ra1",
+        json!({ "principalId": "3333", "scope": arm("Microsoft.Compute/virtualMachines", "vm1") }),
+    );
+    assert_eq!(
+        project(&[vm, role]),
+        BTreeMap::from([(
+            String::from("ra1 -attached_to-> vm1"),
+            "azure.role-assignment-attached-to-resource-identity"
+        )])
+    );
+}
+
+#[test]
 fn a_role_assignment_is_linked_to_the_resource_whose_own_identity_holds_it() {
     let mut vm = row("Microsoft.Compute/virtualMachines", "vm1", json!({}));
     vm["identity"] = json!({ "type": "SystemAssigned", "principalId": "3333" });
@@ -254,4 +272,22 @@ fn arm_types_come_from_the_last_provider_segment() {
     ] {
         assert_eq!(arm_type_of(id).as_deref(), expected, "{id}");
     }
+}
+
+#[test]
+fn a_row_keeps_the_principal_of_its_own_identity() {
+    let row = |principal: Option<&str>| {
+        json!({
+            "id": "/subscriptions/s/resourceGroups/rg/providers/Microsoft.Compute/virtualMachines/vm",
+            "name": "vm", "type": "microsoft.compute/virtualmachines", "subscriptionId": "s", "resourceGroup": "rg",
+            "properties": { "vmId": "x" }, "identity": { "type": "SystemAssigned", "principalId": principal },
+        })
+    };
+    let (known, _) = project_arg_row(&row(Some("p1")));
+    let (before, _) = project_arg_row(&row(None));
+    assert_eq!(known[0].envelope_json["properties"]["identity_principal_id"], "p1");
+    assert_eq!(known[0].envelope_json["properties"]["identity_type"], "SystemAssigned");
+    // A row stored without it is written again.
+    assert_ne!(known[0].compare_fingerprint, before[0].compare_fingerprint);
+    assert_eq!(known[0].compare_fingerprint, existing_row_fingerprint(&known[0].envelope_json));
 }
