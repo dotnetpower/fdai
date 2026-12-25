@@ -571,6 +571,8 @@ jobs:
             azure_inventory_observer::cycle_lock::pg_tests:: \
             azure_inventory_observer::link_reconcile::pg_tests:: \
             repos::governance::blast_radius::pg_tests:: \
+            repos::code_security_enterprise::part4_code_to_cloud_attack_paths_j::pg_tests:: \
+            repos::operations::finding_links::pg_tests:: \
             hub_jobs::tests::bootstrap_then_migrate_on_postgresql; do
             grep -Eq "^test ${module}.* ok$" "$log" || {
               echo "::error::No PostgreSQL integration test ran for ${module}"

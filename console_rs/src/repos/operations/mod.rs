@@ -39,6 +39,7 @@ mod part2_derive_package_from_code_con;
 pub mod easm_live_poller;
 pub mod entra_log_monitor;
 pub mod gpu_driver_probe;
+mod finding_links;
 mod vulnerability_risk;
 pub use vulnerability_risk::{
     derive_live_easm_inputs_from_posture, merge_verified_monitored_domains,

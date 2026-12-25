@@ -2,59 +2,7 @@
 #![allow(clippy::expect_used, clippy::panic)]
 
 use super::*;
-use fdai_http_runtime::pg_adapter::{PgConnectionConfig, PgWireClient};
-
-const DSN_ENV: &str = "FDAI_VALIDATION_DATABASE_URL";
-
-/// Uses its own connection, because the shared pool may send a statement twice.
-async fn run(config: &PgConnectionConfig, sql: &str) {
-    let mut client = PgWireClient::connect(config).await.expect("connect");
-    let result = client.simple_query(sql).await;
-    let _ = client.terminate().await;
-    result.unwrap_or_else(|e| panic!("{e}: {sql}"));
-}
-
-/// Create a database with the given `name type` resources and `from link to` links.
-async fn graph(name: &str, resources: &[&str], links: &[&str]) -> (PgConnectionConfig, String, DbHandle) {
-    let dsn = std::env::var(DSN_ENV)
-        .unwrap_or_else(|_| panic!("{DSN_ENV} is not set: this test needs a disposable server"));
-    let server = PgConnectionConfig::from_dsn(&dsn).expect("valid DSN");
-    let database = format!("fdai_impact_test_{}_{name}", std::process::id());
-    run(&server, &format!("CREATE DATABASE {database} TEMPLATE template0")).await;
-    let (base, params) = dsn.split_once('?').unwrap_or((dsn.as_str(), ""));
-    let (authority, _) = base.rsplit_once('/').expect("DSN names a database");
-    let dsn = format!("{authority}/{database}?{params}");
-    let config = PgConnectionConfig::from_dsn(&dsn).expect("valid DSN");
-    run(
-        &config,
-        "CREATE TABLE ontology_resource (id text PRIMARY KEY, object_type text NOT NULL, \
-           properties jsonb NOT NULL, revision bigint DEFAULT 1); \
-         CREATE TABLE ontology_link (from_id text, link_type text, to_id text)",
-    )
-    .await;
-    for resource in resources {
-        let (id, kind) = resource.split_once(' ').expect("name and type");
-        run(
-            &config,
-            &format!(
-                "INSERT INTO ontology_resource VALUES ('scope-1/{id}', 'Resource', \
-                 jsonb_build_object('name', '{id}', 'type', '{kind}'))"
-            ),
-        )
-        .await;
-    }
-    for link in links {
-        let [from, link_type, to] = link.split(' ').collect::<Vec<_>>()[..] else {
-            panic!("three words expected: {link}");
-        };
-        run(
-            &config,
-            &format!("INSERT INTO ontology_link VALUES ('scope-1/{from}', '{link_type}', 'scope-1/{to}')"),
-        )
-        .await;
-    }
-    (server, database, DbHandle::from_dsn_opt(Some(&dsn), false))
-}
+use crate::repos::test_graph::TestGraph;
 
 /// `name@hop` of everything that a change of `target` affects.
 async fn affected(db: &DbHandle, target: &str) -> String {
@@ -114,16 +62,15 @@ const WORKLOAD_LINKS: &[&str] = &[
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
 async fn impact_spreads_only_to_what_a_change_can_break() {
-    let (server, database, db) = graph("spread", WORKLOAD, WORKLOAD_LINKS).await;
+    let graph = TestGraph::create("spread", WORKLOAD, WORKLOAD_LINKS).await;
     let mut seen = Vec::new();
     for target in ["app1", "app2", "acr", "law", "id1", "ra1", "kv", "pe", "nsg", "vm", "rg"] {
-        seen.push(format!("{target}: {}", affected(&db, target).await));
+        seen.push(format!("{target}: {}", affected(&graph.db, target).await));
     }
-    let default = fetch_blast_radius(&db, None, Some(1)).await;
-    let twin = crate::repos::labs::fetch_twin_target_blast_radius(&db, "ACR").await;
-    let unknown = crate::repos::labs::fetch_twin_target_blast_radius(&db, "ac").await;
-    drop(db);
-    run(&server, &format!("DROP DATABASE {database} WITH (FORCE)")).await;
+    let default = fetch_blast_radius(&graph.db, None, Some(1)).await;
+    let twin = crate::repos::labs::fetch_twin_target_blast_radius(&graph.db, "ACR").await;
+    let unknown = crate::repos::labs::fetch_twin_target_blast_radius(&graph.db, "ac").await;
+    graph.remove().await;
 
     assert_eq!(
         seen,
@@ -164,7 +111,7 @@ async fn impact_spreads_only_to_what_a_change_can_break() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
 async fn records_about_a_resource_do_not_connect_unrelated_resources() {
-    let (server, database, db) = graph(
+    let graph = TestGraph::create(
         "records",
         &["a compute.vm", "b compute.vm", "incident incident", "v1 network.vnet", "v2 network.vnet"],
         &[
@@ -174,8 +121,7 @@ async fn records_about_a_resource_do_not_connect_unrelated_resources() {
         ],
     )
     .await;
-    let seen = [affected(&db, "a").await, affected(&db, "v1").await, affected(&db, "v2").await];
-    drop(db);
-    run(&server, &format!("DROP DATABASE {database} WITH (FORCE)")).await;
+    let seen = [affected(&graph.db, "a").await, affected(&graph.db, "v1").await, affected(&graph.db, "v2").await];
+    graph.remove().await;
     assert_eq!(seen, ["", "v2@1", "v1@1"]);
 }

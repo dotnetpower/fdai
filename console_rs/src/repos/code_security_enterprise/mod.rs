@@ -26,12 +26,12 @@ use fdai_domain_core::code_security_hot_ontology::{
     compute_greedy_k_cut_bundles, create_security_prereg_ticket, diff_hot_attack_paths,
     discover_chained_attack_paths_with_calibration, settle_security_prereg_ticket,
     AdjudicationOutcomeSignal, HotOntologySecurityReport, OntologySecurityEdge,
-    OntologySecurityNode, SecurityFindingSignal,
+    OntologySecurityNode, SecurityFindingSignal, MAX_GRAPH_NODES,
 };
 use fdai_domain_core::code_security_ontology_bridge::{
     compute_crown_jewel_dnf_risk, compute_joint_counterfactual_bundles_rung3,
     distill_unified_security_ontology_entities, evaluate_code_security_policy_gate_with_hot,
-    is_attack_relevant_relation, is_non_workload_scope_type,
+    attack_relevant_relation_sql, is_attack_relevant_relation, is_non_workload_scope_type,
     plan_readonly_probes_for_uncertain_code_paths,
     run_ontology_causality_hot_ground_truth_benchmark,
 };

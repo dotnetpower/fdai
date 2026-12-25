@@ -615,6 +615,9 @@ pub async fn fetch_live_ontology_security_subgraph(
     (nodes, edges)
 }
 
+/// More attack links than an environment of `MAX_GRAPH_NODES` resources is expected to have.
+const MAX_ATTACK_LINKS: usize = 100_000;
+
 async fn fetch_live_ontology_security_subgraph_with_meta(
     db: &DbHandle,
 ) -> (
@@ -625,7 +628,10 @@ async fn fetch_live_ontology_security_subgraph_with_meta(
     Option<u64>,
 ) {
     let as_of_iso = unix_s_to_rfc3339_utc(now_epoch_s().max(0) as u64);
-    let res_sql = "SELECT id, \
+    // Read every link that can carry an attack: a fixed share of all links would hide paths.
+    let relevant = attack_relevant_relation_sql("link_type");
+    let resources = "(SELECT id FROM ontology_resource WHERE object_type = 'Resource')";
+    let res_sql = format!("SELECT id, \
                           COALESCE(properties->>'name', id), \
                           COALESCE(properties->>'resource_type', properties->>'type', ''), \
                           COALESCE(properties->'properties'->'apiServerAccessProfile'->>'enablePrivateCluster', properties->'apiServerAccessProfile'->>'enablePrivateCluster', ''), \
@@ -638,19 +644,25 @@ async fn fetch_live_ontology_security_subgraph_with_meta(
                           COALESCE(GREATEST(EXTRACT(EPOCH FROM (NOW() - updated_at))::bigint, 0), 0)::text \
                    FROM ontology_resource \
                    WHERE object_type = 'Resource' \
-                   ORDER BY updated_at DESC LIMIT 600";
-    let bitemp_sql =
+                   ORDER BY id IN (SELECT unnest(ARRAY[from_id, to_id]) FROM ontology_link WHERE {relevant}) DESC, \
+                            updated_at DESC, id LIMIT {MAX_GRAPH_NODES}");
+    let bitemp_sql = format!(
         "SELECT source_ref, target_ref, relation_type, COALESCE(unless_inhibitors::text, '[]') \
-                      FROM ontology_topology_bitemporal \
-                      WHERE valid_to IS NULL \
-                      ORDER BY graph_generation DESC, recorded_at DESC LIMIT 1200";
-    let link_sql = "SELECT from_id, to_id, link_type \
-                    FROM ontology_link \
-                    ORDER BY created_at DESC LIMIT 1200";
+         FROM ontology_topology_bitemporal \
+         WHERE valid_to IS NULL AND {} \
+           AND source_ref IN {resources} AND target_ref IN {resources} \
+         ORDER BY graph_generation DESC, recorded_at DESC, source_ref, target_ref LIMIT {MAX_ATTACK_LINKS}",
+        attack_relevant_relation_sql("relation_type")
+    );
+    let link_sql = format!(
+        "SELECT from_id, to_id, link_type FROM ontology_link \
+         WHERE {relevant} AND from_id IN {resources} AND to_id IN {resources} \
+         ORDER BY from_id, link_type, to_id LIMIT {MAX_ATTACK_LINKS}"
+    );
     let (res_q, bitemp_q, link_q) = tokio::join!(
-        db.query_single_readonly(res_sql),
-        db.query_single_readonly(bitemp_sql),
-        db.query_single_readonly(link_sql)
+        db.query_single_readonly(&res_sql),
+        db.query_single_readonly(&bitemp_sql),
+        db.query_single_readonly(&link_sql)
     );
     let mut nodes: Vec<OntologySecurityNode> = Vec::new();
     let mut waf_rgs: BTreeSet<String> = BTreeSet::new();
@@ -833,11 +845,14 @@ async fn fetch_live_ontology_security_subgraph_with_meta(
         }
     }
 
-    let topo_src = if used_bitemporal {
+    let mut topo_src = if used_bitemporal {
         String::from("bitemporal_as_of_plus_ontology_link")
     } else {
         String::from("live_ontology_link_strict")
     };
+    if nodes.len() >= MAX_GRAPH_NODES || edges.len() >= MAX_ATTACK_LINKS {
+        topo_src.push_str("_truncated");
+    }
     (nodes, edges, topo_src, as_of_iso, min_age_s)
 }
 
@@ -1454,14 +1469,21 @@ pub async fn evaluate_live_hot_ontology_security_cached(
         }
     }
     let (brier_ema, settled_cnt, brier_src) = compute_adjudication_brier_ema(&adj_outcomes, 0.14);
-    let mut rep = discover_chained_attack_paths_with_calibration(
-        &signals,
-        &nodes,
-        &edges,
-        brier_ema,
-        settled_cnt,
-        &brier_src,
-    );
+    // Many paths take more than a second to rank, which would hold up other requests.
+    let search = tokio::task::spawn_blocking(move || {
+        discover_chained_attack_paths_with_calibration(
+            &signals,
+            &nodes,
+            &edges,
+            brier_ema,
+            settled_cnt,
+            &brier_src,
+        )
+    });
+    let mut rep = match search.await {
+        Ok(rep) => rep,
+        Err(error) => std::panic::resume_unwind(error.into_panic()),
+    };
     rep.calibration.signals_truncated = sig_trunc;
     rep.calibration.omitted_signals_count = sig_omitted;
     rep.calibration.topology_source = topo_src;
@@ -1856,4 +1878,50 @@ pub async fn evaluate_counterfactual_remediation_json(
         "self_reward": 0.0,
         "phenomenal_consciousness_proven": false
     })
+}
+
+#[cfg(test)]
+mod pg_tests {
+    use super::*;
+    use crate::repos::test_graph::TestGraph;
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+    async fn unrelated_resources_and_links_do_not_hide_an_attack_path() {
+        let graph = TestGraph::create(
+            "attack_graph",
+            &["web compute.container-app", "api compute.container-app", "kv secret-store", "rg resource-group"],
+            &["web runtime_calls api", "api depends_on kv", "rg contains web", "gone depends_on kv"],
+        )
+        .await;
+        // Newer resources and links than the ones on the path.
+        graph
+            .run(
+                "INSERT INTO ontology_resource (id, object_type, properties, updated_at) \
+                   SELECT 'new/' || i, 'Resource', '{\"type\": \"compute.vm\"}', now() + interval '1 hour' \
+                   FROM generate_series(1, 20100) i; \
+                 INSERT INTO ontology_link SELECT 'new/' || i, 'contains', 'new/' || i + 1 \
+                   FROM generate_series(1, 3000) i; \
+                 INSERT INTO ontology_link SELECT 'new/' || i, 'depends_on', 'new/' || i + 1 \
+                   FROM generate_series(1, 3000) i",
+            )
+            .await;
+        let (nodes, edges, source, _, _) =
+            fetch_live_ontology_security_subgraph_with_meta(&graph.db).await;
+        graph.remove().await;
+
+        assert_eq!(nodes.len(), MAX_GRAPH_NODES);
+        assert_eq!(edges.len(), 3002);
+        assert_eq!(source, "live_ontology_link_strict_truncated");
+        let finding = SecurityFindingSignal {
+            finding_id: "f1".into(),
+            severity: "high".into(),
+            deployed_workloads: vec!["web".into()],
+            ..Default::default()
+        };
+        let report =
+            discover_chained_attack_paths_with_calibration(&[finding], &nodes, &edges, 0.14, 0, "test");
+        let chains: Vec<_> = report.attack_paths.iter().map(|p| p.node_chain.join(" ")).collect();
+        assert_eq!(chains, ["scope-1/web scope-1/api scope-1/kv"]);
+    }
 }
