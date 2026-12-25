@@ -7,12 +7,12 @@
     "en": {
       "title": "Design at a glance",
       "description": "FDAI flow for Design at a glance.",
-      "alt": "Design at a glance. The main stages are Azure Activity Log (32 controls / 111 operations), Activity Log Alerts (IaC / Policy DINE), Log Analytics + Metrics + ARG, Scheduled Queries v2 + Dynamic Metric Alerts, Action Group: Teams + SMS + Webhook, FDAI Common Alert Schema Webhook + Enricher, FDAI Core Control Plane Observer (3-Lane + PG Store), Pure-Rust Mandatory Engine + Dedup (T0), Finding -> RiskGate (Shadow / Human Approval / A3-E), EX-06 Governed Cost Containment Runbook."
+      "alt": "Design at a glance. The main stages are Azure Activity Log (32 controls / 114 operations), Activity Log Alerts (IaC / Policy DINE), Log Analytics + Metrics + ARG, Scheduled Queries v2 + Dynamic Metric Alerts, Action Group: Teams + SMS + Webhook, FDAI Common Alert Schema Webhook + Enricher, FDAI Core Control Plane Observer (3-Lane + PG Store), Pure-Rust Mandatory Engine + Dedup (T0), Finding -> RiskGate (Shadow / Human Approval / A3-E), EX-06 Governed Cost Containment Runbook."
     },
     "ko": {
       "title": "설계 한눈에 보기",
       "description": "설계 한눈에 보기에 대한 FDAI 흐름입니다.",
-      "alt": "설계 한눈에 보기. 주요 단계는 Azure Activity Log (32개 통제 / 111개 오퍼레이션), Activity Log Alerts (IaC / Policy DINE), Log Analytics + Metrics + ARG, Scheduled Queries v2 + 동적 메트릭 알람, Action Group: Teams + SMS + Webhook, FDAI Common Alert Schema Webhook + 보강기, FDAI Core Control Plane 옵저버 (3-Lane + PG 저장소), Pure-Rust 필수 탐지 엔진 + 중복 제거 (T0), Finding -> RiskGate (Shadow / 사람 승인 / A3-E), EX-06 통제형 고비용 차단 런북입니다."
+      "alt": "설계 한눈에 보기. 주요 단계는 Azure Activity Log (32개 통제 / 114개 오퍼레이션), Activity Log Alerts (IaC / Policy DINE), Log Analytics + Metrics + ARG, Scheduled Queries v2 + 동적 메트릭 알람, Action Group: Teams + SMS + Webhook, FDAI Common Alert Schema Webhook + 보강기, FDAI Core Control Plane 옵저버 (3-Lane + PG 저장소), Pure-Rust 필수 탐지 엔진 + 중복 제거 (T0), Finding -> RiskGate (Shadow / 사람 승인 / A3-E), EX-06 통제형 고비용 차단 런북입니다."
     }
   },
   "assets": {
@@ -29,12 +29,12 @@
       "kind": "process",
       "shape": "card",
       "label": {
-        "en": "Azure Activity Log (32 controls / 111 operations)",
-        "ko": "Azure Activity Log (32개 통제 / 111개 오퍼레이션)"
+        "en": "Azure Activity Log (32 controls / 114 operations)",
+        "ko": "Azure Activity Log (32개 통제 / 114개 오퍼레이션)"
       },
       "description": {
-        "en": "Azure Activity Log (32 controls / 111 operations)",
-        "ko": "Azure Activity Log (32개 통제 / 111개 오퍼레이션)"
+        "en": "Azure Activity Log (32 controls / 114 operations)",
+        "ko": "Azure Activity Log (32개 통제 / 114개 오퍼레이션)"
       }
     },
     {

@@ -28,10 +28,10 @@ run "grouping_stays_far_below_the_quota" {
 
   assert {
     condition = (
-      length(flatten([for r in values(output.dine_baseline.rules) : r.operations])) == 111 &&
-      length(distinct([for op in flatten([for r in values(output.dine_baseline.rules) : r.operations]) : lower(op)])) == 111
+      length(flatten([for r in values(output.dine_baseline.rules) : r.operations])) == 114 &&
+      length(distinct([for op in flatten([for r in values(output.dine_baseline.rules) : r.operations]) : lower(op)])) == 114
     )
-    error_message = "All 111 operations must be present and no operation may appear in two rules."
+    error_message = "All 114 operations must be present and no operation may appear in two rules."
   }
 
   assert {
@@ -56,7 +56,7 @@ run "grouping_stays_far_below_the_quota" {
     condition = (
       length(azapi_resource.mandatory["al-06-contextual"].body.properties.condition.allOf) == 3 &&
       alltrue([for c in azapi_resource.mandatory["al-06-contextual"].body.properties.condition.allOf : !can(c.anyOf)]) &&
-      length([for c in azapi_resource.mandatory["al-10-contextual"].body.properties.condition.allOf : c.anyOf if can(c.anyOf)][0]) == 12
+      length([for c in azapi_resource.mandatory["al-10-contextual"].body.properties.condition.allOf : c.anyOf if can(c.anyOf)][0]) == 15
     )
     error_message = "One operation must render as a leaf condition and several operations as one anyOf."
   }

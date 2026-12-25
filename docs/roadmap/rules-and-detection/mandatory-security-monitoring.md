@@ -30,7 +30,7 @@ Every control maps 1:1 to the SSOT catalog at
 and is wired into root [`infra/main.tf`](../../../infra/main.tf) behind the opt-in
 `enable_mandatory_35_monitoring` toggle.
 
-![Design at a glance. The main stages are Azure Activity Log (32 controls / 111 operations), Activity Log Alerts (IaC / Policy DINE), Log Analytics + Metrics + ARG, Scheduled Queries v2 + Dynamic Metric Alerts, Action Group: Teams + SMS + Webhook, FDAI Common Alert Schema Webhook + Enricher, FDAI Core Control Plane Observer (3-Lane + PG Store), Pure-Rust Mandatory Engine + Dedup (T0), Finding -> RiskGate (Shadow / Human Approval / A3-E), EX-06 Governed Cost Containment Runbook.](../../diagrams/generated/fdai-roadmap-rules-and-detection-mandatory-security-monitoring-01.en.svg)
+![Design at a glance. The main stages are Azure Activity Log (32 controls / 114 operations), Activity Log Alerts (IaC / Policy DINE), Log Analytics + Metrics + ARG, Scheduled Queries v2 + Dynamic Metric Alerts, Action Group: Teams + SMS + Webhook, FDAI Common Alert Schema Webhook + Enricher, FDAI Core Control Plane Observer (3-Lane + PG Store), Pure-Rust Mandatory Engine + Dedup (T0), Finding -> RiskGate (Shadow / Human Approval / A3-E), EX-06 Governed Cost Containment Runbook.](../../diagrams/generated/fdai-roadmap-rules-and-detection-mandatory-security-monitoring-01.en.svg)
 
 ## Control families (35 core + 15 extended controls)
 
@@ -84,9 +84,9 @@ with 3-lane scheduling (`5m` / `15m` / `7d`) plus an opt-in hourly Kudu lane, Az
 ingestion (`/api/v1/mandatory-monitoring/webhook/azure-alert`), telemetry silence health
 endpoint (`/api/v1/mandatory-monitoring/health`), and PostgreSQL snapshot/baseline durability.
 
-- **PQ-01 (Stopped app traffic/CPU and off-hours 3x or floor spike):** Combines 90-day
-  `AzureActivity` stop state with ARG-backed long-stopped App Service inventories and
-  evaluates both `AppServiceHTTPLogs` and `AzureMetrics` (`Requests`, `CpuTime`). Off-hours
+- **PQ-01 (Stopped app traffic/CPU and off-hours 3x or floor spike):** Combines
+  `AzureActivity` stop state (48 hours in the native rule) with ARG-backed inventories of App Service
+  apps that stopped earlier, and evaluates both `AppServiceHTTPLogs` and `AzureMetrics` (`Requests`, `CpuTime`). Off-hours
   `00:00-06:00 KST` compares 15-minute normalized buckets (`bin(KstTime, 15m)`) against the
   trailing 14-day same-hour 15-minute average with both zero-baseline absolute floors
   (`10 MiB` BytesSent, `30s` CpuTime, `20` AppConnections) and micro-noise floors (`1 KiB`,
@@ -186,7 +186,8 @@ start in `shadow`, and are listed in the catalog with a `tier` field.
 | `ex-14` | MFA method or Temporary Access Pass registered by an admin |
 | `ex-15` | Domain federation or cross-tenant trust changed |
 
-`al-10` also covers `allowBlobPublicAccess = true`. A rule that depends on the request body abstains
+`al-10` also covers `allowBlobPublicAccess = true`, public network access on Container Registry,
+Service Bus, and Event Hubs, and open rules inside a whole network security group write. A rule that depends on the request body abstains
 when Azure omits the body. `ex-13` to `ex-15` need the tenant's `AuditLogs` in a readable workspace.
 
 | Terraform variable | Default | Used by |
@@ -214,6 +215,11 @@ Missing values stay empty so rules never guess.
 | `al-06` | High when `privileged && !(allowlisted caller during KST business hours)`. Only `allowed_rbac_callers` counts; generic CI/CD principals are not allowlisted, because a pipeline granting Owner is itself a compromise pattern. Business hours are `09:00-18:00` KST and, with `business_hours_weekdays_only` (default `true`), Monday to Friday only. Non-privileged grants by unallowlisted callers raise Medium only when `al06_alert_non_privileged_unallowlisted` is `true` (default `false`). |
 | `al-04`, `al-19` | Weighted signal score over non-allowlisted caller, new source IP, and 10-minute repetition. One weak signal from an allowlisted caller is Medium; a non-allowlisted caller or two or more signals is High. Evidence records `signal_score`. |
 | `al-09` | A new slot that is not `restore-*` and is absent from a non-empty `approved_slot_names` escalates like a `restore-*` slot for non-CI/CD callers (`is_unapproved_new_slot`). |
+| `al-10` | A public access write is `compliant` only when Azure recorded its request body. A write without a body is `Abstained`. |
+| `al-recon` | A failed high-risk call is filed under the control that owns the operation. An unknown operation stays under `al-14`. |
+| `ex-02` | Failed sign-in attempts on a break-glass account also raise a finding. |
+| `ex-03` | `allowed_key_callers`, CI/CD, and observer principals are exempt, in the native rule as well. A key read soon after a role assignment always alerts. |
+| `ex-09` | Reads `AzureDiagnostics` and the resource-specific `AZKVAuditLogs` table. |
 | `al-20` | Fail-closed: approval requires a known model, a present capacity within `approved_aoai_model_max_capacity`, and, when `approved_aoai_skus` is non-empty, an allowlisted SKU. Missing capacity or SKU is never approved. |
 | `pq-01`, `ex-09`, `ex-10` | Before `baseline_min_days` (default 14) the dynamic baseline cannot run. Off-hours absolute floor breaches on `pq-01` still fire; otherwise one `Abstained` finding per resource carries `abstain_reason=baseline_warmup`. |
 | `pq-03` | Whenever `pq-03` is evaluated with the Kudu probe off, sub-check `pq-03(3)` is reported as `Abstained` with `abstain_reason=kudu_probe_disabled`. |
@@ -520,7 +526,7 @@ for tenant-root privilege elevation. Defender Continuous Export uses separate `r
 | `mandatory_policy_enforcement_mode = "Audit"` (vs `"Deny"`) | `al-08`, `al-10`, `al-18`, `ex-04` | Non-compliance is recorded in Azure Policy without blocking resource creation (`Deny` on `GuardWebAppVnetRouteAll` also blocks non-VNet-integrated sites) | Surfaced in Terraform outputs; promote to `"Deny"` after audit soak |
 | `FDAI_DATABASE_URL` / `FDAI_STATE_STORE_DSN` unset, invalid DSN, or both webhook auth paths unset | `al-05`, `pq-01`, `pq-02`, `al-01..20` | ARG snapshots and baselines reset on restart; invalid PG DSN degrades persistence; if neither `FDAI_MANDATORY_WEBHOOK_TOKEN` nor Entra `OperatorAuthenticator` JWT is configured, webhooks fail with HTTP `503` | Live missing webhook auth escalates to a `Blocker` (`overall_status = blocked_by_configuration`) and elevates affected controls in `/readiness` and Console UI; wire `mandatory_monitoring_core_service_config` into `infra/services/core-control-plane` |
 | Subscription Activity Log not readable directly, and not routed to a readable listed workspace | All Activity Log-driven controls | The affected subscriptions abstain (`activity_log_not_routed`, `activity_log_workspace_unreadable`); a truncated Log Analytics result abstains the cycle (`la_result_truncated`) | `/status` coverage counters and the `activity_log_coverage_gap` `Warning` advisory; list the workspace in `mandatory_log_analytics_workspaces`, grant `Log Analytics Reader` and subscription `Reader`/`Monitoring Reader`, or fix routing in the customer landing zone |
-| Azure subscription Activity Log Alert hard quota (100 rules max) | `al-01..32` | Baseline deploys 37 rules covering 111 operations (plus 1 EX-06 autoscale scale-up alert when the cost runbook module is enabled); a subscription with more than 62 other Activity Log Alerts fails `terraform apply` with `QuotaExceeded` (limit cannot be increased), and the DINE policy deploys the same 37 rules into every other subscription in scope. Moving from the earlier 58-rule set can need up to 95 slots at once, so free capacity first when more than 5 other rules exist | Surfaced via `prereq_activity_log_100_rule_quota` in `/readiness` and `mandatory_35_monitoring_readiness_warnings`; verify that at most 62 other rules exist before applying |
+| Azure subscription Activity Log Alert hard quota (100 rules max) | `al-01..32` | Baseline deploys 37 rules covering 114 operations (plus 1 EX-06 autoscale scale-up alert when the cost runbook module is enabled); a subscription with more than 62 other Activity Log Alerts fails `terraform apply` with `QuotaExceeded` (limit cannot be increased), and the DINE policy deploys the same 37 rules into every other subscription in scope. Moving from the earlier 58-rule set can need up to 95 slots at once, so free capacity first when more than 5 other rules exist | Surfaced via `prereq_activity_log_100_rule_quota` in `/readiness` and `mandatory_35_monitoring_readiness_warnings`; verify that at most 62 other rules exist before applying |
 
 ## IaC routing, guardrails, and cost alerts
 
@@ -559,6 +565,16 @@ diagnostic settings ([Multi-workspace coverage](#multi-workspace-coverage)).
 
 - **Paths not yet proven on real Azure:** Event Hub delivery, the grouped `anyOf` alert rules, and the
   KQL for the extended tier. Verify them in a test subscription first.
+- **Request bodies:** a rule that needs the body cannot judge a write when Azure omits it. How often each
+  resource type omits it is not measured on real Azure.
+- **PQ-02 native slot check:** the native rule cannot tell a new slot from an update. A write by a
+  non-CI/CD caller alerts unless the slot name is in the approved list.
+- **PQ-03 deployment log:** `AppServiceAuditLogs` records every publishing sign-in, so the observer does
+  not filter it by protocol.
+- **AL-14 omitted categories:** a diagnostic setting that drops a category instead of disabling it is not
+  reported.
+- **EX-01 native rule:** the native query is simpler than the engine. The engine makes the full decision.
+- **EX-04 DNS threshold:** the native DNS query threshold is fixed at 10.
 - **PQ-02 peering and routes:** VNet peering and route table drift are not collected.
 - **EX-06 cost spikes:** cost-tier evaluation receives budget percentages only through budget
   alert webhooks; the lanes do not poll Cost Management.

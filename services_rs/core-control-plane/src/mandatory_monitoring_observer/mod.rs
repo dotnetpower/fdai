@@ -61,6 +61,8 @@ pub mod lanes;
 pub mod persistence;
 pub mod telemetry_source;
 #[cfg(test)]
+mod evidence_mapping_tests;
+#[cfg(test)]
 mod lane_tests;
 #[cfg(test)]
 mod tests;
@@ -1029,10 +1031,12 @@ impl MandatoryMonitoringObserverState {
             ring.iter().cloned().collect()
         };
 
+        // Same policy as the polling lanes, so an address the baseline already knows is not "new" here.
+        let policy = self.learned.read().await.merge_into_policy(&self.config.policy, now_ms);
         let arg_cache = self.previous_arg_by_sub.read().await;
         let (result, parsed_ev) = evaluate_azure_alert_webhook_with_history(
             payload,
-            &self.config.policy,
+            &policy,
             &arg_cache,
             &prior_events,
             now_ms,
