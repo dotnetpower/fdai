@@ -53,8 +53,9 @@ pub use activity_log_coverage::{
     AZURE_ACTIVITY_DEPENDENT_CONTROLS, TELEMETRY_COVERAGE_CATEGORY,
 };
 pub use activity_log_rules::{
-    evaluate_mandatory_activity_log_rules, is_internet_open_sql_fw,
-    is_mandatory_activity_log_operation, ipv4_in_cidr, MandatoryArmEvent,
+    diagnostic_logs_enabled, evaluate_mandatory_activity_log_rules, failed_recon_control_id,
+    internet_open_nsg_source, is_internet_open_sql_fw,
+    is_mandatory_activity_log_operation, ipv4_in_cidr, needs_request_body_marker, MandatoryArmEvent,
     MANDATORY_ACTIVITY_LOG_OPERATIONS, MANDATORY_ACTIVITY_LOG_OPERATION_SUFFIXES,
     AOAI_CONTRIBUTOR_ROLE_DEF_GUID, CONTRIBUTOR_ROLE_DEF_GUID,
     KEY_VAULT_ADMIN_ROLE_DEF_GUID, OWNER_ROLE_DEF_GUID, RBAC_ADMIN_ROLE_DEF_GUID,
@@ -69,7 +70,8 @@ pub use cost_containment_runbook::{
 pub use entra_directory_rules::{evaluate_entra_directory_rules, EntraDirectoryAuditEvent};
 pub use extended_control_rules::{
     evaluate_extended_activity_log_rules, request_scalars_from_body, REQ_ACR_ADMIN_ENABLED,
-    REQ_ALLOW_BLOB_PUBLIC_ACCESS, REQ_ENFORCEMENT_MODE, REQ_FEDERATED_ISSUER, REQ_FEDERATED_SUBJECT,
+    REQ_ALLOW_BLOB_PUBLIC_ACCESS, REQ_BODY_PRESENT, REQ_ENFORCEMENT_MODE, REQ_FEDERATED_ISSUER,
+    REQ_FEDERATED_SUBJECT,
     REQ_RETENTION_IN_DAYS, REQ_SOFT_DELETE_STATE, REQ_THREAT_INTEL_MODE, REQ_VM_SIZE, REQ_WAF_MODE,
     REQ_WAF_STATE,
 };
@@ -736,6 +738,9 @@ fn is_control_input_observed(control_id: &str, input: &MandatoryMonitoringInput)
     }
 }
 
+/// Evidence lines a finding may hold before later duplicates only raise `suppressed_duplicates`.
+const MAX_MERGED_EVIDENCE: usize = 24;
+
 /// Consolidates repeated identical `(control_id, status, target_resource, actor)` findings within
 /// `dedup_window_ms` so bursty telemetry never creates alert storms (over-alerting) while preserving
 /// highest priority/severity and recording `suppressed_duplicates=N` in evidence.
@@ -780,10 +785,14 @@ fn deduplicate_findings(
             if finding.event_time_ms > out[idx].event_time_ms {
                 out[idx].event_time_ms = finding.event_time_ms;
             }
-            // Different operations on one target (e.g. purge then delete) stay visible.
-            for op in finding.evidence {
-                if op.starts_with("op=") && !out[idx].evidence.contains(&op) {
-                    out[idx].evidence.push(op);
+            // Different operations on one target (e.g. purge then delete) and different egress
+            // destinations stay visible, up to a readable amount.
+            for item in finding.evidence {
+                if ["op=", "destination="].iter().any(|p| item.starts_with(p))
+                    && out[idx].evidence.len() < MAX_MERGED_EVIDENCE
+                    && !out[idx].evidence.contains(&item)
+                {
+                    out[idx].evidence.push(item);
                 }
             }
         } else {

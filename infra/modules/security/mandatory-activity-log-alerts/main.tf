@@ -134,6 +134,9 @@ locals {
         "Microsoft.Sql/servers/write",
         "Microsoft.DBforPostgreSQL/flexibleServers/write",
         "Microsoft.DBforMySQL/flexibleServers/write",
+        "Microsoft.ContainerRegistry/registries/write",
+        "Microsoft.ServiceBus/namespaces/write",
+        "Microsoft.EventHub/namespaces/write",
       ]
     }
     "al-11-standard" = {

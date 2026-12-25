@@ -12,7 +12,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use fdai_contracts::subscription_security::AttackPathSeverity;
 use fdai_domain_core::subscription_security_shield::entra_signin_detector::parse_iso8601_utc_ms;
 use fdai_domain_core::subscription_security_shield::mandatory_monitoring::{
-    evaluate_mandatory_monitoring, request_scalars_from_body, MandatoryArmEvent,
+    diagnostic_logs_enabled, evaluate_mandatory_monitoring, failed_recon_control_id,
+    internet_open_nsg_source, request_scalars_from_body, MandatoryArmEvent,
     MandatoryControlFinding,
     MandatoryEvaluationStatus, MandatoryMonitoringInput, MandatoryMonitoringPolicy,
     MandatoryNotificationChannel, MandatoryPriority, MANDATORY_EXTENDED_CONTROL_IDS,
@@ -178,7 +179,7 @@ pub fn parse_azure_common_alert_schema(payload: &Value, fallback_now_ms: i64) ->
         str_at(props, "/deploymentSku"),
     ]);
 
-    let nsg_source_prefix = first_non_empty(&[
+    let mut nsg_source_prefix = first_non_empty(&[
         str_at(&req_body_val, "/properties/sourceAddressPrefix"),
         str_at(props, "/sourceAddressPrefix"),
     ]);
@@ -194,14 +195,23 @@ pub fn parse_azure_common_alert_schema(payload: &Value, fallback_now_ms: i64) ->
                 .collect()
         })
         .unwrap_or_default();
-    let nsg_access = first_non_empty(&[
+    let mut nsg_access = first_non_empty(&[
         str_at(&req_body_val, "/properties/access"),
         str_at(props, "/access"),
     ]);
-    let nsg_direction = first_non_empty(&[
+    let mut nsg_direction = first_non_empty(&[
         str_at(&req_body_val, "/properties/direction"),
         str_at(props, "/direction"),
     ]);
+    // A whole-group write carries its rules in one list instead of one rule at the top level.
+    if let Some(source) = req_body_val
+        .pointer("/properties/securityRules")
+        .and_then(internet_open_nsg_source)
+    {
+        nsg_source_prefix = source;
+        nsg_access = String::from("Allow");
+        nsg_direction = String::from("Inbound");
+    }
 
     let sql_fw_start_ip = first_non_empty(&[
         str_at(&req_body_val, "/properties/startIpAddress"),
@@ -237,18 +247,9 @@ pub fn parse_azure_common_alert_schema(payload: &Value, fallback_now_ms: i64) ->
             .to_ascii_lowercase()
             .contains("microsoft.insights/diagnosticsettings/write")
     {
-        if let Some(logs) = req_body_val
+        is_enabled_after = req_body_val
             .pointer("/properties/logs")
-            .and_then(Value::as_array)
-        {
-            let any_enabled = logs.iter().any(|entry| {
-                entry
-                    .get("enabled")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false)
-            });
-            is_enabled_after = Some(any_enabled);
-        }
+            .and_then(diagnostic_logs_enabled);
     }
 
     let sub_status = str_at(ctx, "/subStatus").to_ascii_lowercase();
@@ -406,7 +407,12 @@ fn evaluate_non_activity_log_alert(
         || svc.contains("metric")
         || is_security_or_defender
         || is_cost_or_budget;
-    let control_id = map_alert_rule_to_mandatory_control_id(&alert_rule);
+    let detail = alert_dimension(payload, "FdaiDetail");
+    // One rule watches failed attempts for several controls; its detail names the operation.
+    let control_id = Some(detail)
+        .filter(|_| alert_rule.to_ascii_lowercase().contains("al-recon"))
+        .and_then(failed_recon_control_id)
+        .or_else(|| map_alert_rule_to_mandatory_control_id(&alert_rule));
     if !is_query_or_metric && control_id.is_none() {
         return None;
     }
@@ -462,7 +468,6 @@ fn evaluate_non_activity_log_alert(
         alert_dimension(payload, "FdaiActor"),
         &format!("azure-monitor:{}", str_at(essentials, "/monitoringService")),
     ]);
-    let detail = alert_dimension(payload, "FdaiDetail");
     let fired_ts = parse_iso8601_utc_ms(str_at(essentials, "/firedDateTime")).unwrap_or(now_ms);
     let desc = str_at(essentials, "/description");
     let summary_en = if desc.is_empty() {

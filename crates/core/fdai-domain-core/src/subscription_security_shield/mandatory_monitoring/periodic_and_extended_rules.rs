@@ -154,6 +154,10 @@ pub struct KeyVaultAccessSample {
     pub vault_id: String,
     pub subscription_id: String,
     pub caller: String,
+    /// Entra object ID of the caller when the log carries it. The service allowlist holds object IDs,
+    /// while `caller` prefers the user or application name.
+    #[serde(default)]
+    pub caller_object_id: String,
     pub source_ip: String,
     pub secret_read_count: u64,
     #[serde(default)]
@@ -372,6 +376,25 @@ fn is_allowed_egress_target(dest: &str, policy: &MandatoryMonitoringPolicy) -> b
     false
 }
 
+/// `true` for a public IPv4 address outside the configured internal ranges, or an IPv6 address that is
+/// not loopback, unique local, or link local. Text that is not an address is never external.
+fn is_external_ip(ip: &str, policy: &MandatoryMonitoringPolicy) -> bool {
+    match ip.trim().parse::<core::net::IpAddr>() {
+        Ok(core::net::IpAddr::V4(_)) => !is_internal_or_azure_ip(ip, policy),
+        Ok(core::net::IpAddr::V6(v6)) => match v6.to_ipv4_mapped() {
+            Some(v4) => !is_internal_or_azure_ip(&v4.to_string(), policy),
+            None => {
+                let first = v6.segments()[0];
+                !(v6.is_loopback()
+                    || v6.is_unspecified()
+                    || first & 0xfe00 == 0xfc00
+                    || first & 0xffc0 == 0xfe80)
+            }
+        },
+        Err(_) => false,
+    }
+}
+
 fn is_internal_or_azure_ip(ip: &str, policy: &MandatoryMonitoringPolicy) -> bool {
     let trimmed = ip.trim();
     if trimmed.is_empty() {
@@ -383,16 +406,17 @@ fn is_internal_or_azure_ip(ip: &str, policy: &MandatoryMonitoringPolicy) -> bool
         .any(|cidr| ipv4_in_cidr(trimmed, cidr))
 }
 
-fn telemetry_table_to_control_id(table_name: &str) -> &'static str {
+/// Controls that lose their input when `table_name` stops receiving rows.
+fn telemetry_table_control_ids(table_name: &str) -> &'static [&'static str] {
     match table_name.trim().to_ascii_lowercase().as_str() {
-        "appservicehttplogs" | "azuremetrics" => "fdai.mon.pq-01",
-        "appserviceauditlogs" => "fdai.mon.pq-03",
-        "signinlogs" | "aadnoninteractiveusersigninlogs" | "aaduserriskevents" => "fdai.mon.ex-01",
-        "auditlogs" => "fdai.mon.ex-07",
-        "aadserviceprincipalsigninlogs" | "aadmanagedidentitysigninlogs" => "fdai.mon.ex-08",
-        "azurediagnostics" => "fdai.mon.ex-09",
-        "azfwapplicationrule" | "ntanetanalytics" => "fdai.mon.ex-04",
-        _ => "fdai.mon.al-14",
+        "appservicehttplogs" | "azuremetrics" => &["fdai.mon.pq-01"],
+        "appserviceauditlogs" => &["fdai.mon.pq-03"],
+        "signinlogs" | "aadnoninteractiveusersigninlogs" | "aaduserriskevents" => &["fdai.mon.ex-01"],
+        "auditlogs" => &["fdai.mon.ex-07"],
+        "aadserviceprincipalsigninlogs" | "aadmanagedidentitysigninlogs" => &["fdai.mon.ex-08"],
+        "azurediagnostics" => &["fdai.mon.ex-09", "fdai.mon.ex-10"],
+        "azfwapplicationrule" | "ntanetanalytics" => &["fdai.mon.ex-04"],
+        _ => &["fdai.mon.al-14"],
     }
 }
 
@@ -836,8 +860,10 @@ pub fn evaluate_extended_controls(
         {
             continue;
         }
-        if th.row_count_24h == 0 && contains_ci(&policy.required_telemetry_tables, &th.table_name) {
-            let cid = telemetry_table_to_control_id(&th.table_name);
+        if th.row_count_24h != 0 || !contains_ci(&policy.required_telemetry_tables, &th.table_name) {
+            continue;
+        }
+        for &cid in telemetry_table_control_ids(&th.table_name) {
             out.push(MandatoryControlFinding {
                 control_id: String::from(cid),
                 priority: MandatoryPriority::Medium,
@@ -893,10 +919,17 @@ pub fn evaluate_extended_controls(
         // EX-02: Successful single-factor sign-in without MFA + Break-Glass emergency separation
         for rec in &input.entra_signins {
             let upn = rec.user_principal_name.trim();
-            if upn.is_empty() || rec.error_code != Some(0) {
+            if upn.is_empty() {
                 continue;
             }
+            let succeeded = rec.error_code == Some(0);
+            // Nobody uses a break-glass account in normal work, so a failed attempt matters as well.
             if contains_ci(&policy.break_glass_accounts, upn) {
+                let (did_en, did_ko) = if succeeded {
+                    ("sign-in", "로그인이")
+                } else {
+                    ("failed sign-in attempt", "실패한 로그인 시도가")
+                };
                 out.push(MandatoryControlFinding {
                     control_id: String::from("fdai.mon.ex-02"),
                     priority: MandatoryPriority::High,
@@ -909,17 +942,18 @@ pub fn evaluate_extended_controls(
                     target_resource: rec.app_display_name.clone(),
                     subscription_id: String::new(),
                     event_time_ms: rec.timestamp_ms,
-                    title_en: String::from("Emergency Break-Glass account sign-in observed"),
-                    title_ko: String::from("비상(Break-Glass) 계정의 로그인이 즉시 탐지되었습니다."),
+                    title_en: format!("Emergency Break-Glass account {did_en} observed"),
+                    title_ko: format!("비상(Break-Glass) 계정의 {did_ko} 즉시 탐지되었습니다."),
                     evidence: vec![
                         String::from("break_glass=true"),
+                        format!("succeeded={succeeded}"),
                         format!("auth_req={}", rec.authentication_requirement),
                     ],
                     governance_proposal_hint: None,
                 });
                 continue;
             }
-            if is_single_factor_auth(rec) {
+            if succeeded && is_single_factor_auth(rec) {
                 // Exclude benign OS/device broker apps from single-factor FP noise (Break-Glass handled above).
                 let app_lc = rec.app_display_name.trim().to_ascii_lowercase();
                 if matches!(
@@ -1163,8 +1197,8 @@ pub fn evaluate_extended_controls(
         }
         let op = ev.operation.trim().to_ascii_lowercase();
         let risky = op.contains("add service principal credentials")
-            || op.contains("update application - certificates and secrets")
-            || op.contains("update service principal - certificates and secrets")
+            // Entra writes `Update application – Certificates and secrets management` with an en dash.
+            || op.contains("certificates and secrets")
             || op.contains("add federated identity credential")
             || op.contains("update federated identity credential")
             || op.contains("add owner to service principal")
@@ -1199,11 +1233,8 @@ pub fn evaluate_extended_controls(
     // EX-08: Service Principal & Managed Identity sign-in from non-baseline IP (plus warmup external IP for SPs)
     for sp in &input.sp_signin_samples {
         if sp.baseline_sample_days < policy.baseline_min_days {
-            // Only flag warmup external IPv4 for non-Managed-Identity SPs (avoids IPv6 / Azure MI regional IP FPs).
-            let external_ipv4 = !sp.is_managed_identity
-                && parse_ipv4_u32(&sp.source_ip).is_some()
-                && !is_internal_or_azure_ip(&sp.source_ip, policy);
-            if external_ipv4 {
+            // Managed identities sign in from Azure regional addresses, so only other principals count.
+            if !sp.is_managed_identity && is_external_ip(&sp.source_ip, policy) {
                 out.push(MandatoryControlFinding {
                     control_id: String::from("fdai.mon.ex-08"),
                     priority: MandatoryPriority::Medium,
@@ -1298,7 +1329,9 @@ pub fn evaluate_extended_controls(
         if !tracked_op {
             continue;
         }
-        let is_service_allowlisted = contains_ci(&policy.allowed_kv_service_callers, &kv.caller);
+        let is_service_allowlisted = [&kv.caller, &kv.caller_object_id]
+            .into_iter()
+            .any(|c| !c.trim().is_empty() && contains_ci(&policy.allowed_kv_service_callers, c));
         let vault_baseline = lookup_ci_set(&policy.known_kv_callers, &kv.vault_id);
         // New-caller novelty is only evaluable on an established 14-day baseline; a missing vault
         // baseline or a short sample window abstains instead of silently reporting "not new".

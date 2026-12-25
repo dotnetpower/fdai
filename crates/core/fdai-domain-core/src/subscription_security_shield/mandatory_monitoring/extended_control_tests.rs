@@ -815,8 +815,16 @@ fn al10_flags_public_blob_access_only_on_storage_accounts() {
         Compliant
     );
     assert_eq!(
-        status(&run(vec![ev(storage, ROGUE, &[])]), "al-10"),
+        status(
+            &run(vec![ev(storage, ROGUE, &[(REQ_BODY_PRESENT, "true")])]),
+            "al-10"
+        ),
         Compliant
+    );
+    assert_eq!(
+        status(&run(vec![ev(storage, ROGUE, &[])]), "al-10"),
+        Abstained,
+        "a record without its request body proves nothing"
     );
     assert_eq!(
         status(
