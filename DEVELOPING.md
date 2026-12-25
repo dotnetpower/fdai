@@ -53,8 +53,8 @@ first run. For offline/air-gapped workstations with a warm Cargo cache, run
 ### Selective module builds (skip heavy vulnerability analyzer & unused crates)
 
 The root `Cargo.toml` sets `default-members` to the core runtime and Console v1 so plain
-`cargo build` / `cargo check` / `cargo test` skips heavy optional crates (`fdai-deployment-cli`,
-`benchmarks_rs/*`, `extensions_rs/*`, `lifecycle_rs/*`, and the standalone `tools/fdai-code-analyzer`
+`cargo build` / `cargo check` / `cargo test` skips heavy optional crates (`benchmarks_rs/*`,
+`extensions_rs/*`, `lifecycle_rs/*`, and the standalone `tools/fdai-code-analyzer`
 vulnerability analyzer). Use `--workspace` (or `make check` / `make build-all`) whenever you need
 the full workspace.
 
