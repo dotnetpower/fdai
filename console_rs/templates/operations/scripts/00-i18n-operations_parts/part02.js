@@ -423,6 +423,14 @@
   };
 
   const RULES = [
+    [/^구독 ([0-9a-f]{8})$/, (_, id) => `Subscription ${id}`],
+    [/^리소스 그룹 ([\w.()-]+)$/, (_, name) => `Resource group ${name}`],
+    [/^([\w.-]+) (\()?([가-힣][가-힣 ]* \([A-Za-z]+\))(\))?$/, (full, name, open, type, close) => {
+      const en = tr(type);
+      return /[가-힣]/.test(en) || Boolean(open) !== Boolean(close) ? full : `${name} (${en})`;
+    }],
+    [/^(.+) · (.+) 취약 패키지$/, (_, id, pkg) => `${id} · Vulnerable package ${pkg}`],
+    [/^GitHub Actions 원격 스크립트 파이프 실행 \((.+)\)$/, (_, at) => `GitHub Actions runs a remote script through a pipe (${at})`],
     [/^구독 범위 \((\w+)\)$/, (_, id) => `Subscription scope (${id})`],
     [/^([0-9,]+)개 대상 \((.+)\)$/, (_, n, target) => `${n} targets (${tr(target)})`],
     [/^단일 대상 \((.+)\)$/, (_, target) => `Single target (${tr(target)})`],
@@ -494,6 +502,7 @@
     [/^15분 내 만료 \(([0-9,]+)\)$/, (_, n) => `Expiring <15m (${n})`],
     [/^처리 완료 \(([0-9,]+)\)$/, (_, n) => `Completed (${n})`],
     [/^전체 ([0-9,]+)$/, (_, n) => `All ${n}`],
+    [/^최근 ([0-9,]+)$/, (_, n) => `Latest ${n}`],
     [/^대응 ([0-9,]+)$/, (_, n) => `Active ${n}`],
     [/^해결 ([0-9,]+)$/, (_, n) => `Resolved ${n}`],
     [/^승인 ([0-9,]+)$/, (_, n) => `Approval ${n}`],

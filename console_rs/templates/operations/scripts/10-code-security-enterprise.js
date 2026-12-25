@@ -440,7 +440,7 @@
           domEl("td", { text: `${r.scm_provider || "local"} · ${r.default_branch || "main"}` }),
           domEl("td", { className: "ops-mono", attrs: r.last_commit_sha ? { "data-ut-tip": String(r.last_commit_sha) } : undefined, text: r.last_commit_sha ? String(r.last_commit_sha).slice(0, 10) : "-" }),
           domEl("td", null, domEl("span", { className: "cs-badge tone-neutral", text: r.exposure_tier || "internal" })),
-          domEl("td", { className: "ops-mono", text: r.last_scanned_at ? shortClock(r.last_scanned_at) : csEntT("미스캔", "Never") }),
+          domEl("td", { className: "ops-mono", text: r.last_scanned_at ? shortWhen(r.last_scanned_at) : csEntT("미스캔", "Never") }),
           domEl("td", null, scanBtn)
         );
       });
@@ -1478,7 +1478,7 @@
           domEl("td", null, domEl("span", { className: `cs-badge tone-${p.mode === "export_blocked" ? "danger" : "live"}`, text: csEntPackModeLabel(p.mode) })),
           domEl("td", { className: "ops-mono", attrs: p.pack_digest ? { "data-ut-tip": String(p.pack_digest) } : undefined, text: String(p.pack_digest || "").slice(0, 18) }),
           domEl("td", { text: `${p.actor_oid || "-"} / ${p.approver_oid || "-"}` }),
-          domEl("td", { className: "ops-mono", text: p.created_at ? shortClock(p.created_at) : "-" })
+          domEl("td", { className: "ops-mono", text: p.created_at ? shortWhen(p.created_at) : "-" })
         );
       });
       const packCard = domEl(

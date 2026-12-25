@@ -524,11 +524,13 @@
           );
         } else {
           setTxt("slForecastSummary", `검증 항목 ${bins.length}개가 등록됐지만 아직 표본이 없습니다.`);
+          setTxt("slForecastRecommendation", "표본이 쌓이면 통과율과 할 일을 보여 줍니다.");
         }
         renderForecastMetricsTable(bins);
       } else {
         renderCalSvgSeries([], null, "수집된 벤치마크 보정 표본이 없습니다 (미측정)");
         setTxt("slForecastSummary", "수집된 벤치마크 보정 표본이 없습니다 (미측정).");
+        setTxt("slForecastRecommendation", "표본이 쌓이면 통과율과 할 일을 보여 줍니다.");
         renderForecastMetricsTable([]);
       }
 

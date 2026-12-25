@@ -601,8 +601,10 @@
           heading(rule),
           opsSummarySection(
             bad.length
-              ? opsTx(`리소스 ${members.length}개 중 ${bad.length}개가 이 기준을 지키지 않습니다.`, `${bad.length} of ${members.length} resources do not meet this rule.`)
-              : opsTx(`평가한 리소스 ${members.length}개에서 위반이 없습니다.`, `None of the ${members.length} evaluated resources violates this rule.`),
+              ? opsTx(`판정한 리소스 ${bad.length + ok}개 중 ${bad.length}개가 이 기준을 지키지 않습니다.`, `${bad.length} of ${bad.length + ok} judged resources do not meet this rule.`)
+              : ok
+              ? opsTx(`판정한 리소스 ${ok}개에서 위반이 없습니다.`, `None of the ${ok} judged resources violates this rule.`)
+              : opsTx("이 기준으로 판정한 리소스가 아직 없습니다.", "No resource has been judged by this rule yet."),
             rest ? opsTx(`${rest}개는 평가에 필요한 정보가 없어 판정을 보류했습니다.`, `${rest} could not be judged because information was missing.`) : ""
           ),
           mkKvGrid([
@@ -978,13 +980,18 @@
       let summary;
       let steps = [];
       if (task === "inventory-snapshot") {
-        rows.push([opsTx("찾은 리소스", "Resources found"), opsTx(`${Number(r.resource_count || 0).toLocaleString()}개`, Number(r.resource_count || 0).toLocaleString())]);
-        if (r.link_count) rows.push([opsTx("찾은 연결 관계", "Links found"), opsTx(`${Number(r.link_count).toLocaleString()}개`, Number(r.link_count).toLocaleString())]);
+        const running = status === "collecting" || status === "running" || status === "pending";
+        if (!running) rows.push([opsTx("찾은 리소스", "Resources found"), opsTx(`${Number(r.resource_count || 0).toLocaleString()}개`, Number(r.resource_count || 0).toLocaleString())]);
+        if (!running && r.link_count) rows.push([opsTx("찾은 연결 관계", "Links found"), opsTx(`${Number(r.link_count).toLocaleString()}개`, Number(r.link_count).toLocaleString())]);
         summary = status === "failed"
           ? [opsTx("리소스 목록을 수집하지 못했습니다.", "The resource list could not be collected.")]
+          : running
+          ? [opsTx("리소스 목록을 수집하고 있습니다. 아직 끝나지 않았습니다.", "The resource list is being collected. It has not finished yet.")]
           : status === "superseded"
           ? [opsTx("리소스 목록 수집을 마쳤습니다. 지금은 더 새로운 목록을 사용합니다.", "The resource list was collected. A newer list is in use now.")]
-          : [opsTx("리소스 목록 수집을 마쳤으며, 지금 이 목록을 사용하고 있습니다.", "The resource list was collected and is the one in use now.")];
+          : status === "active"
+          ? [opsTx("리소스 목록 수집을 마쳤으며, 지금 이 목록을 사용하고 있습니다.", "The resource list was collected and is the one in use now.")]
+          : [opsTx("이 수집의 결과가 기록되지 않았습니다.", "The result of this collection was not recorded.")];
         if (status === "failed") steps = [opsTx("수집 권한과 대상 구독 연결을 확인하세요.", "Check the collection permission and the connection to the subscription.")];
         else if (status === "active" && old >= 2) {
           summary.push(opsTx(`${old}일 전 목록이므로 그 뒤에 바뀐 리소스는 들어 있지 않습니다.`, `The list is ${old} days old and does not include later changes.`));
@@ -996,16 +1003,35 @@
           ? [opsTx("비용 분석 기능이 꺼져 있어 분석하지 않았습니다. 오류는 아닙니다.", "Cost analysis is turned off, so nothing was analysed. This is not an error.")]
           : status === "failed"
           ? [opsTx("비용 분석이 실패했습니다.", "The cost analysis failed.")]
-          : [opsTx("비용 분석을 마쳤습니다.", "The cost analysis is complete.")];
+          : status === "partial"
+          ? [opsTx("비용 기록 일부만 분석했습니다. 합계가 실제보다 작을 수 있습니다.", "Only part of the cost records was analysed. The totals can be too low.")]
+          : status === "running" || status === "pending"
+          ? [opsTx("비용을 분석하고 있습니다. 아직 끝나지 않았습니다.", "The cost analysis is running. It has not finished yet.")]
+          : /^(?:complete|completed|succeeded)$/.test(status)
+          ? [opsTx("비용 분석을 마쳤습니다.", "The cost analysis is complete.")]
+          : [opsTx("이 분석의 결과가 기록되지 않았습니다.", "The result of this analysis was not recorded.")];
         if (status === "disabled") steps = [opsTx("비용 분석이 필요하면 이 기능을 켜세요.", "Turn the feature on if you need cost analysis.")];
       } else {
-        rows.push([opsTx("시도 횟수", "Attempts"), opsTx(`${r.attempt || 1}회`, String(r.attempt || 1))]);
-        summary = [error ? opsTx("예약 작업이 실패했습니다.", "The scheduled run failed.") : opsTx("예약 작업을 정상으로 실행했습니다.", "The scheduled run was started as planned.")];
+        if (r.attempt) rows.push([opsTx("시도 횟수", "Attempts"), opsTx(`${r.attempt}회`, String(r.attempt))]);
+        summary = [error || status === "failed"
+          ? opsTx("예약 작업이 실패했습니다.", "The scheduled run failed.")
+          : status === "lost"
+          ? opsTx("예약 작업을 시작했지만 결과를 받지 못했습니다.", "The scheduled run was started, but no result came back.")
+          : status === "claimed" || status === "pending"
+          ? opsTx("예약 작업을 시작하려고 준비하고 있습니다.", "The scheduled run is being prepared.")
+          : status === "running"
+          ? opsTx("예약 작업을 실행하고 있습니다. 아직 끝나지 않았습니다.", "The scheduled run is in progress. It has not finished yet.")
+          : /^(?:succeeded|completed)$/.test(status)
+          ? opsTx("예약 작업을 마쳤습니다.", "The scheduled run is complete.")
+          : /^(?:published|dispatched)$/.test(status)
+          ? opsTx("예약 작업의 실행을 요청했습니다. 작업이 끝났는지는 여기에 기록되지 않습니다.", "The scheduled run was requested. Whether it finished is not recorded here.")
+          : opsTx("이 예약 작업의 결과가 기록되지 않았습니다.", "The result of this scheduled run was not recorded.")];
+        if (status === "lost") steps = [opsTx("실행 추적에서 작업이 실제로 끝났는지 확인하세요.", "Check in the trace whether the work really finished.")];
       }
       if (error) rows.push([opsTx("오류", "Error"), opsTx(opsReasonKo(error) || error, OPS_REASON_TEXT[error]?.[1] || error)]);
       return { summary, steps, rows: rows.filter(Boolean) };
     }
-    const OPS_RUN_STATUS_KO = { active: "완료 · 사용 중", superseded: "완료", succeeded: "완료", completed: "완료", failed: "실패", disabled: "기능 꺼짐", running: "실행 중", dispatched: "실행됨", pending: "대기", observed: "기록됨" };
+    const OPS_RUN_STATUS_KO = { active: "완료 · 사용 중", superseded: "완료", succeeded: "완료", completed: "완료", failed: "실패", disabled: "기능 꺼짐", complete: "완료", partial: "일부만 완료", collecting: "수집 중", running: "실행 중", claimed: "준비 중", published: "실행 요청됨", lost: "결과 없음", dispatched: "실행 요청됨", pending: "대기", observed: "기록됨" };
 
     /** Drawer text of a workflow definition. */
     function opsWorkflowText(c) {
@@ -1066,21 +1092,21 @@
             (ctx.pending_binding_fields || []).length ? opsTx("적용 결과 값을 배포 묶음에 넣은 뒤 클러스터에 배포하세요.", "Add the resulting values to the deployment bundle, then deploy it to the cluster.") : "",
           ]
         : [];
-      const quorum = Number(r.quorum_required) || 1;
+      const quorum = Number(r.quorum_required) || 0;
       return [
         opsDetailHead(cur.icon, `${action} (${place})`, mkBadge(cur.tone, cur.expired ? opsTx("기한 만료", "Expired") : cur.status, true)),
         opsSummarySection(...summary),
         mkKvGrid([
           [opsTx("대상", "Target"), type && type !== place ? `${place} · ${type}` : place, r.target_resource_ref || place],
           rule ? [opsTx("요청한 이유", "Reason"), rule] : null,
-          [opsTx("심각도", "Severity"), opsTx(hCleanParens(hSev(r.severity || "low")), opsEnOf(hCleanParens(hSev(r.severity || "low"))))],
+          [opsTx("심각도", "Severity"), r.severity ? opsTx(hCleanParens(hSev(r.severity)), opsEnOf(hCleanParens(hSev(r.severity)))) : opsTx("기록 없음", "Not recorded")],
           [opsTx("바뀌는 범위", "Scope of the change"), cluster
             ? opsTx(`클러스터 1개와 추가 리소스 ${blast.supporting_resource_count ?? resources.length}개`, `1 cluster and ${blast.supporting_resource_count ?? resources.length} more resources`)
-            : blast.scope === "resource" ? opsTx(`리소스 ${blast.count ?? 1}개`, `${blast.count ?? 1} ${Number(blast.count ?? 1) === 1 ? "resource" : "resources"}`) : opsTx(cur.safeguards?.[2]?.[1] || "-", opsEnOf(cur.safeguards?.[2]?.[1] || "-"))],
+            : blast.scope === "resource" ? (blast.count == null ? opsTx("리소스 단위 (개수 기록 없음)", "Single resources (count not recorded)") : opsTx(`리소스 ${blast.count}개`, `${blast.count} ${Number(blast.count) === 1 ? "resource" : "resources"}`)) : opsTx(cur.safeguards?.[2]?.[1] || "-", opsEnOf(cur.safeguards?.[2]?.[1] || "-"))],
           [opsTx("되돌리는 방법", "Way back"), r.rollback_ref || (ctx.rollback_steps || []).length ? opsTx("준비됨", "Ready") : opsTx("기록 없음", "Not recorded")],
           r.parked_at || r.updated_at ? [opsTx("요청 시각", "Requested at"), opsWhen(Date.parse(r.parked_at || r.updated_at) || 0, r.parked_at || r.updated_at)] : null,
           until ? [cur.expired ? opsTx("만료 시각", "Expired at") : opsTx("결정 기한", "Decide by"), until] : null,
-          cur.pending ? [opsTx("필요한 승인", "Approvals needed"), opsTx(`${quorum}명`, String(quorum))] : null,
+          cur.pending ? [opsTx("필요한 승인", "Approvals needed"), quorum ? opsTx(`${quorum}명`, String(quorum)) : opsTx("기록 없음", "Not recorded")] : null,
           shadow ? [opsTx("실행 방식", "Mode"), opsTx("모의 실행 (실제로 바꾸지 않음)", "Simulated (nothing is changed)")] : null,
         ].filter(Boolean)),
         resources.length
@@ -1171,7 +1197,7 @@
               opsPara(opsGpuDriverText(cur)),
               cur.driverVersion ? mkKv(opsTx("드라이버 버전", "Driver version"), `${cur.driverVersion}${cur.cudaVersion ? ` · CUDA ${cur.cudaVersion}` : ""}`) : null,
               total ? opsPara(opsTx(`수집된 NVIDIA 취약점 공지 ${total.toLocaleString("ko-KR")}건 중 치명 ${Number(cves.critical_count || 0)}건, 높음 ${Number(cves.high_count || 0)}건`, `${total.toLocaleString("en-US")} NVIDIA advisories collected: ${Number(cves.critical_count || 0)} critical, ${Number(cves.high_count || 0)} high`), "is-soft") : null,
-              ...top.map((c) => mkKv(c.cve_id || "CVE", `CVSS ${Number(c.cvss_base_score || 0).toFixed(1)} · ${c.primary_product_name || "NVIDIA GPU Driver"}`)),
+              ...top.map((c) => mkKv(c.cve_id || "CVE", `${Number(c.cvss_base_score) ? `CVSS ${Number(c.cvss_base_score).toFixed(1)}` : opsTx("CVSS 점수 없음", "No CVSS score")} · ${c.primary_product_name || "NVIDIA GPU Driver"}`)),
               domEl("div", { className: "toolbar-inline" }, opsNavLink(opsTx("NVIDIA 취약점 목록", "NVIDIA vulnerability list"), cves?.governance_cve_url || "/governance/rules?view=security&search=NVIDIA"), probeBtn)
             )
           : null,
@@ -1270,7 +1296,7 @@
         const done = t.stage === 5;
         return {
           title: name,
-          facts: [["영향 대상", place], ["심각도", hSev(raw.severity || "medium")], t.eventAt ? ["발생 시각", time[1]] : null,
+          facts: [["영향 대상", place], ["심각도", raw.severity ? hSev(raw.severity) : opsTx("기록 없음", "Not recorded")], t.eventAt ? ["발생 시각", time[1]] : null,
             !done && step ? ["지금 할 일", step] : null],
           summary: done
             ? opsTx("이 장애는 해결되어 종료되었습니다.", "This incident is resolved and closed.")

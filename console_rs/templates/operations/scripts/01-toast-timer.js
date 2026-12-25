@@ -52,6 +52,25 @@
       return raw;
     }
 
+    /** Clock of a record of today, or its date and clock when it is older. */
+    function shortWhen(iso) {
+      const ms = typeof iso === "number" ? iso : Date.parse(String(iso || ""));
+      const clock = shortClock(iso);
+      if (!Number.isFinite(ms)) return clock;
+      const zone = document.documentElement.getAttribute("data-fdai-tz") || "Asia/Seoul";
+      const day = (at) => {
+        try {
+          return new Intl.DateTimeFormat("sv-SE", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(at);
+        } catch (_e) {
+          return new Date(at).toISOString().slice(0, 10);
+        }
+      };
+      const own = day(ms);
+      const today = day(Date.now());
+      if (own === today) return clock;
+      return `${own.slice(0, 4) === today.slice(0, 4) ? own.slice(5) : own} ${clock.slice(0, 5)}`;
+    }
+
     function shortClock(iso) {
       if (iso == null || iso === "") return "-";
       if (window.fdaiTimezone && typeof window.fdaiTimezone.format === "function") {

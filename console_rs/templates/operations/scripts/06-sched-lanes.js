@@ -424,7 +424,7 @@
             if (t.latestSnapshot && t.latestSnapshot.id) {
               const rc = t.latestSnapshot.resource_count;
               const lc = t.latestSnapshot.link_count;
-              const doneClock = t.latestSnapshot.completed_at ? opsTx(` · 완료 ${shortClock(t.latestSnapshot.completed_at)}`, `, finished ${shortClock(t.latestSnapshot.completed_at)}`) : "";
+              const doneClock = t.latestSnapshot.completed_at ? opsTx(` · 완료 ${shortWhen(t.latestSnapshot.completed_at)}`, `, finished ${shortClock(t.latestSnapshot.completed_at)}`) : "";
               const snapSummary = (rc != null && lc != null)
                 ? `${opsTx(`리소스 ${rc}개 · 연결 ${lc}개`, `${rc} resources, ${lc} links`)}${doneClock}`
                 : `${hMode(t.latestSnapshot.status || "active")}${doneClock}`;
@@ -457,7 +457,7 @@
               const shownEvents = t.events.length > 6 ? t.events.slice(-6) : t.events;
               const trailSuffix = t.events.length > 6 ? ` (총 ${t.events.length}단계)` : "";
               const stageTrail = shownEvents
-                .map((ev) => `${ev.sequence ?? "-"}단계 ${hMode(ev.stage || ev.state || "complete")}(${shortClock(ev.recorded_at)})`)
+                .map((ev) => `${ev.sequence ?? "-"}단계 ${hMode(ev.stage || ev.state || "complete")}(${shortWhen(ev.recorded_at)})`)
                 .join(" → ") + trailSuffix;
               facts.push(["단계 이력", stageTrail]);
             }

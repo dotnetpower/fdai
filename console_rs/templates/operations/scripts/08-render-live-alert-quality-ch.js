@@ -860,7 +860,7 @@
           tone: ok ? "live" : (it.last_error_code ? "sec" : "sre"),
           status: ok ? `전송 완료 (${it.attempt_count || 1}회)` : `${hMode(it.state || "pending")}${it.last_error_code ? " · " + it.last_error_code : ""}`,
           latency: latencyText,
-          time: shortClock(it.created_at),
+          time: shortWhen(it.created_at),
         };
       });
       replaceArray(DELIV_ROWS, mapped);
@@ -1078,7 +1078,7 @@
           target: p.target_resource_id || "-",
           workflow: `${wfKo} · v${p.workflow_version || "1.0.0"}`,
           rawWorkflow: `${p.workflow_ref || "workflow"}@${p.workflow_version || "1.0.0"}`,
-          revision: `리비전 ${p.revision ?? 0} · ${shortClock(p.updated_at)}`,
+          revision: `리비전 ${p.revision ?? 0} · ${shortWhen(p.updated_at)}`,
         };
       });
       replaceObj(PROCESSES, nextMap);
@@ -1099,8 +1099,8 @@
               raw: r,
               rawTime: String(r.started_at || ""),
               id: String(r.id || "").slice(0, 12),
-              t: shortClock(r.started_at).slice(0, 5),
-              st: OPS_RUN_STATUS_KO[r.status || "observed"] || r.status,
+              t: shortWhen(r.started_at).replace(/^(\d{2}:\d{2}):.*$/, "$1"),
+              st: OPS_RUN_STATUS_KO[r.status] || r.status || "상태 기록 없음",
               tone: ok ? "live" : (fail ? "sec" : "sre"),
               ms: `${r.resource_count || 0} 리소스`,
               err: r.failure_code || "-",
@@ -1113,13 +1113,13 @@
         lanes.push({
           task: "cost-governance-analytics",
           slots: anaRuns.slice(0, 6).map((r) => {
-            const ok = r.status === "succeeded" || r.status === "completed";
+            const ok = r.status === "succeeded" || r.status === "completed" || r.status === "complete";
             return {
               raw: r,
               rawTime: String(r.started_at || ""),
               id: String(r.run_id || "").slice(0, 12),
-              t: shortClock(r.started_at).slice(0, 5),
-              st: OPS_RUN_STATUS_KO[r.status || "completed"] || r.status,
+              t: shortWhen(r.started_at).replace(/^(\d{2}:\d{2}):.*$/, "$1"),
+              st: OPS_RUN_STATUS_KO[r.status] || r.status || "상태 기록 없음",
               tone: ok ? "live" : (r.status === "disabled" ? "neutral" : "sre"),
               ms: `관측 ${r.observation_count || 0}건`,
               err: r.failure_reason || "-",
@@ -1133,12 +1133,12 @@
           task: "scheduled-dispatch",
           slots: dispRuns.slice(0, 6).map((r) => ({
             id: String(r.run_id || "").slice(0, 12),
-            t: shortClock(r.scheduled_for).slice(0, 5),
+            t: shortWhen(r.scheduled_for).replace(/^(\d{2}:\d{2}):.*$/, "$1"),
             raw: r,
             rawTime: String(r.scheduled_for || ""),
-            st: OPS_RUN_STATUS_KO[r.status || "dispatched"] || r.status,
-            tone: r.error_kind ? "sec" : "live",
-            ms: `시도 ${r.attempt || 1}`,
+            st: OPS_RUN_STATUS_KO[r.status] || r.status || "상태 기록 없음",
+            tone: r.error_kind || r.status === "failed" ? "sec" : (/^(?:lost|claimed)$/.test(r.status || "") ? "sre" : "live"),
+            ms: r.attempt ? `시도 ${r.attempt}` : "-",
             err: r.error_kind || "-",
           })),
         });
@@ -1162,7 +1162,7 @@
           return {
             id: fullRunId,
             rawId: fullRunId,
-            t: shortClock(r.started_at).slice(0, 5),
+            t: shortWhen(r.started_at).replace(/^(\d{2}:\d{2}):.*$/, "$1"),
             rawTime: String(r.started_at || ""),
             st: stKo,
             tone: ok ? "live" : (partial ? "sre" : "sec"),
@@ -1259,7 +1259,7 @@
           tone: done ? "live" : "sre",
           status: hMode(t.status || "running"),
           step: hRes(t.task_kind || "조회 전용"),
-          time: shortClock(t.updated_at),
+          time: shortWhen(t.updated_at),
           rawTime: t.updated_at || "",
           linkedAuditSeq: Number.isFinite(linkedSeq) && linkedSeq > 0 ? linkedSeq : null,
           evidenceRefs: Array.isArray(t.evidence_refs) ? t.evidence_refs : [],
@@ -1279,7 +1279,7 @@
           tone: done ? "live" : "sre",
           status: done ? "완료됨" : hMode(r.state || "진행 중"),
           step: stepCount != null ? `${stepCount}단계 · ${stageKo}` : stageKo,
-          time: shortClock(r.recorded_at),
+          time: shortWhen(r.recorded_at),
           rawTime: r.recorded_at || "",
           attemptId: String(r.attempt_id || ""),
           recordDigest: String(r.record_digest || ""),
@@ -1423,7 +1423,7 @@
           detail: "필수 인프라·네트워크·정책 선행 조건 검증",
           mono: false,
           tone: pf.length ? "live" : "neutral",
-          badge: pf.length ? `리비전 ${pf[0]?.payload?.revision ?? "-"} · ${shortClock(pf[0]?.updated_at)}` : "기록 대기",
+          badge: pf.length ? `리비전 ${pf[0]?.payload?.revision ?? "-"} · ${shortWhen(pf[0]?.updated_at)}` : "기록 대기",
         },
         {
           id: "stage-3-signature",

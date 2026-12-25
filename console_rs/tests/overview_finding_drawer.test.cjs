@@ -61,8 +61,13 @@ test("an approval counts only while it waits, and a partial queue never proves t
   const finding = { rule_id: "r", target_ref: "resource:s/a" };
   const item = { rule_id: "r", target_resource_ref: "s/a", expired: false, status: "pending" };
   assert.equal(ov.ovApprovalState({ items: [item], total_count: 1 }, finding), "pending");
-  assert.equal(ov.ovApprovalState({ items: [{ ...item, expired: true }], total_count: 1 }, finding), "none");
-  assert.equal(ov.ovApprovalState({ items: [{ ...item, expired: true }], total_count: 5 }, finding), "");
+  assert.equal(ov.ovApprovalState({ items: [], total_count: 0 }, finding), "none");
+  assert.equal(ov.ovApprovalState({ items: [], total_count: 5 }, finding), "");
+  // An approval that ended is not "none": it was asked for, and it is over.
+  assert.equal(ov.ovApprovalState({ items: [{ ...item, expired: true }], total_count: 1 }, finding), "closed");
+  for (const status of ["rejected", "closed", "cancelled", "completed"]) {
+    assert.equal(ov.ovApprovalState({ items: [{ ...item, status }], total_count: 1 }, finding), "closed", status);
+  }
   assert.equal(ov.ovApprovalState(null, finding), "");
 });
 

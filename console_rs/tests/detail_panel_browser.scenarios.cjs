@@ -109,6 +109,9 @@ async function run(harness) {
           refsVisible: Boolean(refs && refs.checkVisibility()),
           hasRefs: Boolean(refs),
           steps: Array.from(panel.querySelectorAll(".ov-dr-steps li")).filter(visible).length,
+          summaryLines: Array.from(panel.querySelectorAll(".ov-dr-section:first-of-type p")).filter(visible).length,
+          bodyLinks: Array.from(panel.querySelectorAll("#fdaiDrawerBody a.cs-btn, #fdaiDrawerBody button.cs-btn, #fdaiDrawerBody .ov-dr-action")).filter(visible).length,
+          facts: Math.max(0, ...Array.from(panel.querySelectorAll("#fdaiDrawerBody dl, #fdaiDrawerBody .ov-dr-stat-grid")).filter(visible).map((el) => el.querySelectorAll("dt, .ov-dr-stat").length)),
           accent: Array.from(panel.querySelectorAll(".drawer-foot .fdai-btn-accent, .drawer-foot .cs-btn-primary, .drawer-foot .cs-btn-accent")).filter(visible).length,
           footButtons: Array.from(panel.querySelectorAll(".drawer-foot button, .drawer-foot a")).filter(visible).map((el) => el.id),
           boundaryNotes: Array.from(panel.querySelectorAll(".ov-drawer-boundary-note")).filter(visible).length,
@@ -124,6 +127,8 @@ async function run(harness) {
       check("deep link keeps ?item", blocks.item === harness.INCIDENT_ID, blocks.item);
       check("incident reads in order: summary, violation, affected, next step, references", blocks.order.join(">") === "요약>위반 내용>영향 대상>지금 할 일>추적 정보", blocks.order);
       check("an incident without a recorded rule still names a next step", blocks.steps >= 1, blocks.steps);
+      check("a sidebar stays short: at most four steps, two summary lines, six facts in one group and three links in the body",
+        blocks.steps <= 4 && blocks.summaryLines <= 2 && blocks.facts <= 6 && blocks.bodyLinks <= 3, blocks);
       check("footer has one primary action, then ask-chat and close", blocks.accent === 1 && blocks.footButtons.join(",") === "fdaiDrawerJump,fdaiDrawerAskChat,fdaiDrawerDismiss", blocks.footButtons);
       check("read-only boundary note is shown once", blocks.boundaryNotes === 1, blocks.boundaryNotes);
       check("one closed disclosure holds the references", blocks.detailsCount === 1 && blocks.detailsOpen[0] === false && blocks.hasRefs && !blocks.refsVisible, blocks);

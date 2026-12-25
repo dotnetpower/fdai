@@ -618,11 +618,26 @@
     "시맨틱 맵 축소": "Zoom out the semantic map",
     "시맨틱 맵 화면 맞춤 (단축키 F 또는 0)": "Fit the semantic map to the screen (F or 0)",
     "시맨틱 맵 확대": "Zoom in the semantic map",
+    "3단계 확장 영향": "Step 3, wider impact",
+    "조회 전용 사전 분석": "Read-only analysis",
+    "상단 1~3단계 깊이를 전환하거나 검색·필터로 파급 리소스를 탐색하고 행 클릭 시 우측 상세 패널에서 확인합니다.":
+      "Change the depth (1 to 3 steps) above, or search and filter. Select a row to see its details on the right.",
+    "확인 상태": "Check status",
+    "높음": "High",
   };
 
   const sbCount = (n, one) => `${n} ${one}${n === "1" ? "" : "s"}`;
 
   const GOVERNANCE_RULES = [
+    // ── Change impact and decision path screens ──
+    [/^위험 (매우 높음|높음|주의|낮음|미측정)( \(A\d\))? · 총 ([\d,]+)개 영향 · 조회 전용$/, (_, r, c, n) => `Risk: ${tr(r).toLowerCase()}${c || ""}, ${sbCount(n, "resource")} affected, read-only`],
+    [/^주요 연결 리소스 \(([\d,]+)건\)$/, (_, n) => `Most connected resources (${n})`],
+    [/^\+([\d,]+)건 더보기$/, (_, n) => `Show ${n} more`],
+    [/^3단계 확장 영향 \(([\d,]+)개\)$/, (_, n) => `Step 3, wider impact (${n})`],
+    [/^(\d)단계 \+([\d,]+)개 더 보기$/, (_, h, n) => `Step ${h}: show ${n} more`],
+    [/^(\d)단계 이내 표시(?: · 누적 ([\d,]+)개)?$/, (_, h, n) => `Within ${sbCount(h, "step")}${n ? `, ${n} in total` : ""}`],
+    [/^표시 ([\d,]+)개 · (\d)단계 누적 ([\d,]+)개$/, (_, a, h, n) => `Showing ${a} of ${n} within ${sbCount(h, "step")}`],
+    [/^결정론 ([\d.]+)%$/, (_, p) => `Rules ${p}%`],
     // ── Ontology screen: badges and names with values ──
     [/^대상 유형 (\d+) · ([\d,]+)개 · 연결 ([\d.]+)%$/, (_, t, n, p) => `${t} object types · ${n} items · ${p}% linked`],
     [/^대상 유형 (\d+) · 관계 유형 (\d+) · ([\d,]+) 인스턴스 · ([\d,]+) 링크 · 깨진 링크 (\d+)건 · 연결률 ([\d.]+)% \(의미 검증 전용 · 권한 부여 없음\)$/, (_, t, l, n, k, d, p) => `${t} object types · ${l} relation types · ${n} instances · ${k} links · ${d} broken links · ${p}% linked (checks meaning only, grants no permission)`],

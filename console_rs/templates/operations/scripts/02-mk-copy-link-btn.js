@@ -1308,9 +1308,13 @@
         type: "button",
         className: "cs-btn cs-btn-sm",
         attrs: { "data-action-surface": "sidebar" },
-        text: "안전 조회 미리보기 (Dry-Run)",
+        text: opsTx("드라이버 조회 미리보기", "Preview the driver check"),
         on: {
           click: async () => {
+            const nodeName = cur.displayName || cur.id;
+            const title = opsTx("드라이버 조회 미리보기", "Driver check preview");
+            const meta = opsTx(`대상 노드: ${nodeName}`, `Node: ${nodeName}`);
+            const defaultCommand = "nvidia-smi --query-gpu=driver_version,name --format=csv,noheader";
             try {
               const res = await fetch("/api/v1/operations/gpu/driver-probe/dry-run", {
                 method: "POST",
@@ -1319,35 +1323,39 @@
               });
               const data = await res.json();
               const plan = data && data.plan ? data.plan : {};
-              const cmds = plan.whitelisted_commands && typeof plan.whitelisted_commands === "object"
+              const command = plan.whitelisted_commands && typeof plan.whitelisted_commands === "object"
                 ? Object.values(plan.whitelisted_commands)[0]
-                : "nvidia-smi --query-gpu=driver_version,name --format=csv,noheader";
-              const denials = Array.isArray(plan.denial_reasons) && plan.denial_reasons.length
-                ? plan.denial_reasons.join(" | ")
-                : "승인 대기 가능 (Opt-In 활성화됨)";
+                : "";
+              const denials = Array.isArray(plan.denial_reasons) ? plan.denial_reasons.filter(Boolean) : [];
+              const skipped = Array.isArray(plan.skipped_stopped_targets) ? plan.skipped_stopped_targets : [];
+              const seconds = plan.timeout_secs || 15;
+              const maxVms = plan.max_blast_radius_vms || 5;
               openDetailDrawer(
-                "Tier 4 안전 드라이버 조회 미리보기 (Dry-Run)",
-                `대상 노드: ${cur.displayName || cur.id} · VM 접근 없음`,
+                title,
+                meta,
                 [
-                  ["실행 여부", "Dry-Run 미리보기 전용 (VM 명령 미실행)"],
-                  ["Opt-In 정책", plan.opt_in_enabled ? "활성화됨 (승인 필요)" : "기본 OFF (Zero-Touch 보호 중)"],
-                  ["고정 1줄 명령", String(cmds || "nvidia-smi --query-gpu=driver_version,name --format=csv,noheader")],
-                  ["안전 제한", `타임아웃 최대 ${plan.timeout_secs || 15}초 · 쿨다운 1시간 · 배치 상한 ${plan.max_blast_radius_vms || 5}대`],
-                  ["중지 VM 보호", Array.isArray(plan.skipped_stopped_targets) && plan.skipped_stopped_targets.length ? `자동 제외 (${plan.skipped_stopped_targets.join(", ")})` : "중지 VM 깨우지 않음"],
-                  ["드라이버/재부팅", "자동 패치 금지 · 재부팅 금지 · 원시 stdout 미보관"],
-                  ["Dry-Run Digest", plan.dry_run_digest || "-"],
-                  ["가드 판정", denials],
-                ],
-                "실제 VM에서 조회를 수행하려면 Opt-In 정책을 명시적으로 켜고, Dry-Run Digest에 대해 실행자와 분리된 인간 승인자가 승인해야 합니다. 자동 패치나 재부팅은 수행하지 않습니다.",
-                { itemId: cur.id, badgeText: "Dry-Run · 읽기 전용", badgeTone: "live", techFacts: [], footerLinks: [] }
+                  [opsTx("실행할 명령", "Command it would run"), String(command || defaultCommand)],
+                  [opsTx("원격 조회 설정", "Remote check setting"), plan.opt_in_enabled ? opsTx("켜짐 (승인 필요)", "On (approval needed)") : opsTx("꺼짐", "Off")],
+                  [opsTx("실행 제한", "Limits"), opsTx(`최대 ${seconds}초, 한 번에 VM ${maxVms}대, 1시간에 한 번`, `Up to ${seconds} seconds, ${maxVms} VMs at a time, once an hour`)],
+                  [opsTx("중지된 VM", "Stopped VMs"), skipped.length ? opsTx(`제외함 (${skipped.join(", ")})`, `Left out (${skipped.join(", ")})`) : opsTx("켜지 않음", "Never started")],
+                  denials.length ? [opsTx("지금 실행할 수 없는 이유", "Why it cannot run now"), denials.join(" | ")] : null,
+                ].filter(Boolean),
+                opsTx(
+                  "아직 아무것도 실행하지 않았습니다. 실제로 조회하려면 원격 조회 설정을 켠 뒤, 요청한 사람이 아닌 다른 담당자의 승인을 받아야 합니다. 드라이버 설치나 재부팅은 하지 않습니다.",
+                  "Nothing has been run yet. To run the check, turn on the remote check setting and get an approval from someone other than the requester. It never installs a driver or restarts a VM."
+                ),
+                {
+                  itemId: cur.id, badgeText: opsTx("미리보기", "Preview"), badgeTone: "live",
+                  techFacts: plan.dry_run_digest ? [[opsTx("미리보기 확인값", "Preview digest"), plan.dry_run_digest]] : [], footerLinks: [],
+                }
               );
             } catch (_err) {
               openDetailDrawer(
-                "Tier 4 안전 드라이버 조회 미리보기",
-                `대상 노드: ${cur.displayName || cur.id}`,
-                [["상태", "Dry-Run API 조회 실패 (VM 변경 없음)"]],
-                "네트워크 또는 백엔드 연결을 확인해 주세요.",
-                { itemId: cur.id, badgeText: "오류", badgeTone: "neutral", techFacts: [], footerLinks: [] }
+                title,
+                meta,
+                [[opsTx("상태", "Status"), opsTx("미리보기를 불러오지 못했습니다. VM은 바뀌지 않았습니다.", "The preview could not be loaded. The VM was not changed.")]],
+                opsTx("네트워크와 서버 연결을 확인한 뒤 다시 시도하세요.", "Check the network and the server connection, then try again."),
+                { itemId: cur.id, badgeText: opsTx("오류", "Error"), badgeTone: "neutral", techFacts: [], footerLinks: [] }
               );
             }
           },

@@ -36,6 +36,10 @@
           .join(" · ");
       }
 
+      function ovIsClosedIncident(item) {
+        return /^(?:resolved|closed)$/i.test(String(item?.raw_status || "").trim());
+      }
+
       function ovIncidentStatusKo(item) {
         const raw = String(item?.raw_status || "").trim().toLowerCase();
         return !raw || raw === "open" || raw === "opened" ? "미해결" : String(item.status || "").trim() || "미해결";
@@ -72,16 +76,20 @@
         return { others, violated, complete, targetViolates: found ? true : (complete && want ? false : null) };
       }
 
-      /** State of the approval request for this rule and target: "pending", "none", or "" when unknown. */
+      const OV_APPROVAL_DONE = /^(?:approved?|approved_ready_to_execute|reject(?:ed)?|den(?:y|ied)|expired|executed|resolved|completed|cancelled|closed)$/i;
+
+      /**
+       * State of the approval request for this rule and target: "pending", "closed" when every
+       * request is already decided, "none", or "" when unknown.
+       */
       function ovApprovalState(queue, finding) {
         const items = Array.isArray(queue?.items) ? queue.items : null;
         if (!items || !finding?.rule_id || !finding?.target_ref) return "";
-        const waiting = items.some((item) => String(item.rule_id || "") === finding.rule_id
-          && ovRefKey(item.target_resource_ref) === ovRefKey(finding.target_ref)
-          && item.expired !== true
-          && !/^(?:approved|rejected|denied|expired|executed|cancelled)/i.test(String(item.status || "")));
-        if (waiting) return "pending";
-        return items.length >= (Number(queue.total_count ?? queue.count) || 0) ? "none" : "";
+        const own = items.filter((item) => String(item.rule_id || "") === finding.rule_id
+          && ovRefKey(item.target_resource_ref) === ovRefKey(finding.target_ref));
+        if (own.some((item) => item.expired !== true && !OV_APPROVAL_DONE.test(String(item.status || "").trim()))) return "pending";
+        if (items.length < (Number(queue.total_count ?? queue.count) || 0)) return "";
+        return own.length ? "closed" : "none";
       }
 
       /** A chart point that records a rule violation, not an inventory change or a measurement. */
@@ -110,6 +118,10 @@
         return ovHumanize.timestamp(value).replace(/(\d{1,2}:\d{2}):\d{2}$/, "$1");
       }
 
+      function ovIncidentBadgeKo(item) {
+        return [item.raw_severity ? ovHumanize.severity(item.raw_severity) : "", ovIncidentStatusKo(item)].filter(Boolean).join(" · ");
+      }
+
       /** Drawer attributes shared by the "latest" chip and the table row of one incident. */
       function ovIncidentDrawerAttrs(item) {
         const itemId = String(item.deep_link_item || item.id || "");
@@ -117,7 +129,7 @@
         const hasContent = Boolean(ovFindingProblemKo(item));
         return {
           title: ovFindingTitleKo(item),
-          badge: `${ovHumanize.severity(item.raw_severity || "medium")} · ${ovIncidentStatusKo(item)}`,
+          badge: ovIncidentBadgeKo(item),
           tone: item.tone || "sre",
           meta: `${ovWhenKo(item.observed_at)} 감지 · ${area}`,
           facts: "",
@@ -139,10 +151,10 @@
         const target = ovFindingTargetKo(finding);
         const found = opsReasonKo(finding.reason) || problem;
         if (found) return target ? `${target}에서 확인된 문제: ${found}.` : `확인된 문제: ${found}.`;
-        const severity = ovHumanize.severity(finding.raw_severity || "medium");
+        const severity = finding.raw_severity ? `심각도 ${ovHumanize.severity(finding.raw_severity)} ` : "";
         return target
-          ? `${target}에 심각도 ${severity} 장애가 등록되었지만, 위반 내용이 기록되지 않았습니다.`
-          : `심각도 ${severity} 장애가 등록되었지만, 위반 규칙과 대상이 기록되지 않았습니다.`;
+          ? `${target}에 ${severity}장애가 등록되었지만, 위반 내용이 기록되지 않았습니다.`
+          : `${severity}장애가 등록되었지만, 위반 규칙과 대상이 기록되지 않았습니다.`;
       }
 
       /** Rule catalog text in the current language. "" when only another language is recorded. */
@@ -166,7 +178,7 @@
           icon: item.icon,
           title: ovFindingTitleKo(item),
           sub: [item.incident_number, `${ovWhenKo(item.observed_at)} 감지`].filter(Boolean).join(" · "),
-          badge: `${ovHumanize.severity(item.raw_severity || "medium")} · ${ovIncidentStatusKo(item)}`,
+          badge: ovIncidentBadgeKo(item),
           tone: item.tone || "sre",
           href: ovBuildItemUrl("incidents", item.deep_link_item || item.id || ""),
         });
@@ -196,13 +208,15 @@
         const ruleId = String(finding.rule_id || "").trim();
         const ruleName = opsRuleNameKo(ruleId) || problem.replace(/ 미준수$/, "");
         const isCatalogRule = Boolean(ruleId) && !/^(?:azure-policy|defender)\./i.test(ruleId);
-        const needsApproval = String(finding.gate_route || "").toLowerCase() === "hil";
+        const closed = ovIsClosedIncident(finding);
+        const needsApproval = !closed && String(finding.gate_route || "").toLowerCase() === "hil";
 
         const bodyEl = document.getElementById("fdaiDrawerBody");
         if (bodyEl) bodyEl.hidden = true;
 
         const sSummary = drSection("요약");
         const summary = createEl("p", "ov-dr-text");
+        if (closed) drSentence(summary, "이 장애는 해결되어 종료되었습니다.");
         drSentence(summary, ovFindingLeadKo(finding));
         const ruleSlot = summary.appendChild(createEl("span"));
         if (needsApproval) drSentence(summary, "설정을 바꾸려면 사람의 승인이 필요합니다.");
@@ -280,7 +294,7 @@
         if (String(finding.mode || "").toLowerCase() === "shadow") {
           sNext.appendChild(drBoundaryNote("관찰 전용: FDAI가 설정을 직접 바꾸지 않습니다."));
         }
-        rich.appendChild(sNext);
+        if (!closed) rich.appendChild(sNext);
 
         rich.ovKeepFooterJump = true;
         mountRichDrawerSlot(rich, false);
@@ -295,6 +309,8 @@
         if (approval) {
           approvalSlot.append(" ", createEl("span", "", approval === "pending"
             ? "승인을 기다리는 요청이 있습니다."
+            : approval === "closed"
+            ? "이 대상의 이전 승인 요청은 이미 끝났습니다. 지금 기다리는 요청은 없습니다."
             : "이 대상에 대한 승인 요청은 아직 없습니다."));
         }
         if (!isCatalogRule) return;
@@ -367,6 +383,9 @@
           "대상 리소스는 수집되지 않았습니다.": "The affected resource was not collected.",
           "설정을 바꾸려면 사람의 승인이 필요합니다.": "A person must approve any change to the setting.",
           "승인을 기다리는 요청이 있습니다.": "A request is waiting for approval.",
+          "이 대상의 이전 승인 요청은 이미 끝났습니다. 지금 기다리는 요청은 없습니다.": "The earlier approval request for this target is already closed. No request is waiting now.",
+          "장애가 등록되었지만, 위반 규칙과 대상이 기록되지 않았습니다.": "An incident was recorded, but not the violated rule or the target.",
+          "이 장애는 해결되어 종료되었습니다.": "This incident is resolved and closed.",
           "이 대상에 대한 승인 요청은 아직 없습니다.": "There is no approval request for this target yet.",
           "최근 평가에서는 이 대상이 위반 목록에 없습니다.": "The latest evaluation does not list this target as a violation.",
           "이미 고쳐졌는지 먼저 확인": "First check if this is already fixed",
@@ -389,6 +408,7 @@
           [/^(.+)에서 확인된 문제: (.+)\.$/, (_, target, what) => `Problem found on ${tr(target)}: ${tr(what)}.`],
           [/^확인된 문제: (.+)\.$/, (_, what) => `Problem found: ${tr(what)}.`],
           [/^(.+)에 심각도 (.+) 장애가 등록되었지만, 위반 내용이 기록되지 않았습니다\.$/, (_, target, sev) => `An incident with severity ${tr(sev)} was recorded for ${tr(target)}, but not what was violated.`],
+          [/^(.+)에 장애가 등록되었지만, 위반 내용이 기록되지 않았습니다\.$/, (_, target) => `An incident was recorded for ${tr(target)}, but not what was violated.`],
           [/^심각도 (.+) 장애가 등록되었지만, 위반 규칙과 대상이 기록되지 않았습니다\.$/, (_, sev) => `An incident with severity ${tr(sev)} was recorded, but not the violated rule or the target.`],
           [/^차트 구간에서 (\d+)번 감지됨 \((.+)\)$/, (_, n, times) => `Detected ${n} times in the chart range (${times})`],
           [/^이 규칙으로 평가한 리소스 ([\d,]+)개$/, (_, n) => `Resources evaluated by this rule: ${n}`],

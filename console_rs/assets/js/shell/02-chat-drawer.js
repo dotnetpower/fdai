@@ -1772,7 +1772,7 @@
     const drawerWasOpen = Boolean(bd && !bd.hidden);
     const prevDrawerItemId = activeDrawerItemId;
     // Keep the original trigger when the open panel only switches items, so focus returns to it.
-    if (!drawerWasOpen || !bd.contains(el)) lastDrawerTrigger = el;
+    if (!drawerWasOpen || !lastDrawerTrigger) lastDrawerTrigger = captureFocusReturn(el);
     const t = document.getElementById("fdaiDrawerTitle");
     const m = document.getElementById("fdaiDrawerMeta");
     const b = document.getElementById("fdaiDrawerBody");
@@ -1973,16 +1973,105 @@
     restoreDrawerTriggerFocus(closedItemId);
   }
 
-  // Return focus to the element that opened the panel. Live refreshes re-render rows, so when the
-  // original trigger is detached or hidden, fall back to the visible element for the same item.
-  function restoreDrawerTriggerFocus(itemId) {
-    const isUsable = (el) => Boolean(el && el.isConnected && typeof el.getClientRects === "function" && el.getClientRects().length > 0);
-    let target = isUsable(lastDrawerTrigger) ? lastDrawerTrigger : null;
-    if (!target && itemId) {
-      const bd = document.getElementById("fdaiDrawerBackdrop");
-      target = Array.from(document.querySelectorAll("[data-drawer-item-id]")).find((el) =>
-        el.getAttribute("data-drawer-item-id") === itemId && isUsable(el) && !(bd && bd.contains(el))) || null;
+  // <fdai-focus-return>
+  // Live refreshes re-render rows and cards while a panel is open, so the element that opened it is
+  // often gone when it closes. Remember what the opener looked like and find its successor.
+  const FOCUS_RETURN_SELECTOR = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
+  const focusReturnUsable = (el) => Boolean(el && el.isConnected && typeof el.getClientRects === "function" && el.getClientRects().length > 0);
+  const focusReturnText = (el) => String(el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 160);
+
+  // Ways to recognise the same element after a re-render, most exact first.
+  function focusReturnKeys(el) {
+    const data = Array.from(el.attributes || [])
+      .filter((a) => /^data-(?!drawer-(?!item-id)|i18n|float|ut-)/.test(a.name) && a.value)
+      .map((a) => `${a.name}=${a.value}`).sort().join("|");
+    const text = focusReturnText(el);
+    return [el.id ? `id:${el.id}` : "", data ? `data:${data}` : "", text ? `text:${text}` : "", text ? `shape:${text.replace(/\d+/g, "#")}` : ""];
+  }
+
+  function focusReturnPeers(tag) {
+    return Array.from(document.querySelectorAll(tag)).filter((el) => focusReturnUsable(el)
+      && !el.closest("#fdaiDrawerBackdrop, #fdaiFloatDrawer, .is-float-open"));
+  }
+
+  // Describes the control to return to. Its position among elements of the same tag settles ties.
+  function describeFocusReturn(from) {
+    if (!from || !from.isConnected || from === document.body || typeof from.closest !== "function") return null;
+    const el = from.closest(`${FOCUS_RETURN_SELECTOR}, tr`) || from.closest("li, article") || from;
+    const tag = el.tagName.toLowerCase();
+    return { el, tag, keys: focusReturnKeys(el), at: Array.from(document.querySelectorAll(tag)).indexOf(el) };
+  }
+
+  // Many screens redraw the clicked row before they open its panel, so the click itself is
+  // remembered: by the time the panel opens, the element may already be gone.
+  let lastGestureFocusReturn = null;
+  function rememberGestureFocusReturn(target) {
+    if (!(target instanceof Element) || target.closest("#fdaiDrawerBackdrop, #fdaiFloatDrawer, .is-float-open")) return;
+    lastGestureFocusReturn = { memo: describeFocusReturn(target), time: Date.now() };
+  }
+
+  function captureFocusReturn(el) {
+    // What the person pressed comes first: a filter button can open the panel of the first row.
+    const pressed = lastGestureFocusReturn ? Date.now() - lastGestureFocusReturn.time : Infinity;
+    if (pressed < 1000 && lastGestureFocusReturn.memo) return lastGestureFocusReturn.memo;
+    if (el && el.isConnected) return describeFocusReturn(el);
+    if (pressed < 3000) return lastGestureFocusReturn.memo;
+    const active = document.activeElement;
+    return active && !active.closest("#fdaiDrawerBackdrop, #fdaiFloatDrawer, .is-float-open") ? describeFocusReturn(active) : null;
+  }
+
+  function findFocusReturn(memo) {
+    if (!memo) return null;
+    if (focusReturnUsable(memo.el)) return memo.el;
+    const peers = focusReturnPeers(memo.tag);
+    for (let i = 0; i < memo.keys.length; i += 1) {
+      const key = memo.keys[i];
+      if (!key) continue;
+      const same = peers.filter((p) => focusReturnKeys(p)[i] === key);
+      if (same.length > 1) {
+        const all = Array.from(document.querySelectorAll(memo.tag));
+        same.sort((a, b) => Math.abs(all.indexOf(a) - memo.at) - Math.abs(all.indexOf(b) - memo.at));
+      }
+      if (same.length) return same[0];
     }
-    if (target && typeof target.focus === "function") target.focus();
+    return null;
+  }
+
+  // Focuses an element, or the control inside it when the element itself takes no focus.
+  function focusElementOrControl(el) {
+    if (!el) return false;
+    const control = el.matches(FOCUS_RETURN_SELECTOR) ? el : el.querySelector(FOCUS_RETURN_SELECTOR);
+    const target = control || el;
+    if (!control) target.setAttribute("tabindex", "-1");
+    try { target.focus({ preventScroll: true }); } catch (_e) { target.focus(); }
+    return document.activeElement === target;
+  }
+
+  function returnFocusTo(memo) {
+    focusElementOrControl(findFocusReturn(memo));
+    // Closing also moves the URL, and some screens empty and redraw their list after that.
+    [60, 200, 350, 600, 900, 1250, 1600].forEach((delay, i, all) => window.setTimeout(() => {
+      const at = document.activeElement;
+      const lost = !at || at === document.body || !at.isConnected || !focusReturnUsable(at);
+      if (lost && !document.querySelector("#fdaiDrawerBackdrop:not([hidden]), #fdaiFloatDrawer:not([hidden]), .is-float-open")) {
+        if (focusElementOrControl(findFocusReturn(memo)) || i < all.length - 1) return;
+        // Nothing on the screen matches the opener any more: start again from the screen itself.
+        const screen = document.querySelector(".panel-view:not([hidden])");
+        screen?.setAttribute("tabindex", "-1");
+        screen?.focus({ preventScroll: true });
+      }
+    }, delay));
+  }
+  // </fdai-focus-return>
+
+  function restoreDrawerTriggerFocus(itemId) {
+    const memo = lastDrawerTrigger;
+    lastDrawerTrigger = null;
+    if (!findFocusReturn(memo) && itemId) {
+      const row = Array.from(document.querySelectorAll("[data-drawer-item-id]")).find((el) =>
+        el.getAttribute("data-drawer-item-id") === itemId && focusReturnUsable(el) && !el.closest("#fdaiDrawerBackdrop"));
+      if (row) { returnFocusTo(describeFocusReturn(row)); return; }
+    }
+    returnFocusTo(memo);
   }
 

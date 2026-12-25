@@ -1301,30 +1301,6 @@
       if (benCard) benCard.hidden = true;
       const codeCard = document.getElementById("inspRuleCondition")?.closest(".insp-card");
       if (codeCard) codeCard.hidden = true;
-      set("inspRuleGuidanceTitle", "평가 상태와 권장 설정");
-      set("inspRuleCurrentStateLabel", "현재 평가 상태");
-      set("inspRuleRecommendedLabel", "권장 설정");
-      const baseBadge = document.getElementById("inspRuleBaselineBadge");
-      if (baseBadge) {
-        clearEl(baseBadge);
-        baseBadge.className = "cs-status-inline";
-        baseBadge.appendChild(mkStatusInline(ctrl.tone || "neutral", ctrl.status));
-      }
-      set("inspRuleCurrentState", `${dispDomain} 영역 평가 상태: ${ctrl.status} (${ctrl.cov})`);
-      set("inspRuleRecommended", dispGuidance || "해당 프레임워크 통제 기준에 따른 운영·보안 구성을 적용하세요.");
-      const remRefEl = document.getElementById("inspRuleRemediationRef");
-      if (remRefEl) {
-        remRefEl.textContent = "";
-        remRefEl.hidden = true;
-      }
-      const evalPropsEl = document.getElementById("inspRuleEvalProps");
-      if (evalPropsEl) {
-        evalPropsEl.textContent = "";
-        evalPropsEl.hidden = true;
-      }
-
-      set("inspCodeTitle", "평가 방식");
-      renderGovCodeHost("inspRuleCondition", `control_id: ${ctrl.id}\ndomain: ${dispDomain}\ncoverage: ${ctrl.cov}\nassessment: ${ctrl.status}\nrecommended_action: "${dispGuidance}"`, "yaml", "권장 조치 및 기준 평가 방식", undefined, { prose: true });
 
       const actBlock = document.getElementById("inspActivationBlock");
       if (actBlock) actBlock.hidden = true;

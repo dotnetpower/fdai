@@ -18131,6 +18131,21 @@ button.ov-dr-kpi-cell:hover {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+/* On a phone, four or more numbers do not fit in one row: three per row, and labels may wrap. */
+@media (max-width: 640px) {
+  .ov-dr-kpi-strip:has(> :nth-child(4)) {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    row-gap: 6px;
+  }
+  .ov-dr-kpi-strip:has(> :nth-child(4)) > .ov-dr-kpi-cell:nth-child(3n + 1) {
+    background-image: none;
+  }
+  .ov-dr-kpi-label {
+    white-space: normal;
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+  }
+}
 .ov-dr-kpi-val.is-alert {
   color: var(--sig-sec);
 }
@@ -18257,10 +18272,11 @@ a.ov-dr-item {
 .ov-dr-item-sub.has-tail {
   display: flex;
 }
-@media (max-width: 640px) {
-  .ov-dr-item-sub:not(.has-tail) {
-    white-space: normal;
-  }
+/* A long name or target wraps: a cut-off resource name cannot be read anywhere else in the panel. */
+.ov-dr-item-title,
+.ov-dr-item-sub:not(.has-tail) {
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 .ov-dr-item-sub-tail {
   flex-shrink: 0;
@@ -18359,6 +18375,10 @@ a.ov-dr-more-row {
   color: var(--cs-text-soft);
 }
 .ov-dr-stat-val {
+  overflow: visible;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  word-break: keep-all;
   font-size: 13px;
   font-weight: 600;
   color: var(--cs-text);

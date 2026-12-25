@@ -1408,8 +1408,8 @@
           ]),
           abstainedTitle: isGrounded ? "원인으로 보지 않은 신호" : "원인을 정할 근거가 부족합니다",
           abstainedBody: isGrounded
-            ? ("상태 변경 " + transitions.length + "건을 대조했고, 이 사건과 직접 연결되지 않은 변경은 원인에서 제외했습니다.")
-            : ("상태 변경 " + transitions.length + "건을 대조했지만 이 사건과 직접 연결된 변경은 찾지 못했습니다.")
+            ? ("최근 상태 변경 기록 " + transitions.length + "건 중 이 사건과 직접 연결되지 않은 변경은 원인에서 제외했습니다.")
+            : ("최근 상태 변경 기록 " + transitions.length + "건에서 이 사건과 직접 연결된 변경을 찾지 못했습니다.")
         };
         selOpts.push({ value: key, label: key + " · " + titleKo + " (" + (isGrounded ? "근거 확인" : "보류") + ")" });
       });
@@ -1444,14 +1444,14 @@
             repeatCount: repeatCount,
             incidentId: "",
             statusRaw: "grounded",
-            severityRaw: "medium",
+            severityRaw: h.severity || "",
             actorRaw: h.actor || "Mimir",
             openedAt: h.created_at || "",
             title: hKey + " · " + hName + (hTarget ? (" · " + hTarget) : ""),
             name: hName,
             targetName: hTarget,
             ruleId: hRule,
-            severityLabel: "보통",
+            severityLabel: h.severity ? hzSeverity(h.severity) : "",
             summaryText: causeRaw + " 규칙 평가 결과가 근거이며, 리소스는 변경하지 않았습니다.",
             sub: "핵심 결론: OPA 정책 규칙 평가에서 도출된 원인 가설이 운영 이력(#" + hSeq + ")에 봉인되었습니다. (반복 " + repeatCount + "건 · 감시 전용)",
             badgeTone: "live",
@@ -1485,7 +1485,7 @@
             ],
             edges: [
               { x1: 208, x2: 282, label: "규칙 일치" },
-              { x1: 478, x2: 552, label: "보통" }
+              { x1: 478, x2: 552, label: h.severity ? hzSeverity(h.severity) : "기록" }
             ],
             excluded: transitions.slice(0, 3).map(function (tr, ei) {
               return {
@@ -1503,7 +1503,7 @@
               { label: "AI 채팅으로 교정 방안 질의", chat: true }
             ],
             abstainedTitle: "원인으로 보지 않은 신호",
-            abstainedBody: "상태 변경 " + transitions.length + "건을 대조했고, 이 사건과 직접 연결되지 않은 변경은 원인에서 제외했습니다."
+            abstainedBody: "최근 상태 변경 기록 " + transitions.length + "건 중 이 사건과 직접 연결되지 않은 변경은 원인에서 제외했습니다."
           };
           selOpts.push({ value: hKey, label: hKey + " · " + ruleKo + " (정책 가설)" });
         });

@@ -1599,6 +1599,9 @@ fi`,
       return [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, "0")).join(":");
     }
 
+    // The server sent only the newest incidents, so the counts are not of all of them.
+    let incidentListIsPartial = false;
+
     function syncIncidentCounts() {
       const liteOps = isLiteOpsMode();
       const scoped = INCIDENTS.filter((it) => matchesSub(it.sub));
@@ -1614,7 +1617,7 @@ fi`,
         ? `조치 검토 ${counts.sre}`
         : (reviewCnt > 0 ? `검토·대응 ${counts.sre}` : `대응 ${counts.sre}`);
       const labels = {
-        all: `전체 ${counts.all}`,
+        all: `${incidentListIsPartial ? "최근" : "전체"} ${counts.all}`,
         unresolved: `미해결 ${counts.unresolved}`,
         human: `승인 ${counts.human}`,
         sre: sreLabel,

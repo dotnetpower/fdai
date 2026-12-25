@@ -112,8 +112,16 @@
         var found = String(rec.summaryNote || "").match(/평가했습니다\.\s*(.+)$/);
         var why = found ? found[1].trim().replace(/^\((.+)\)$/, "$1").replace(/\s+\(/g, "(").replace(/^필수 태그 누락:\s*(.+)$/, "필수 태그 $1 없음") : "";
         why = opsReasonKo(why) || why;
+        // A check without a stored problem, or one that found none, is not a problem.
+        var clean = /^(?:compliant|resolved)|위반 (?:항목 )?없음|정책 준수|기준 충족/i.test(why);
+        var held = /^abstain|보류|정보(?:가)? 부족/i.test(why);
+        if (!why || why === "T0 결정론 규칙 평가") found = null;
         if (ruleName) out.title = ruleName + " 점검";
-        out.summary = found
+        out.summary = found && clean
+          ? (target + "에서 위반을 찾지 못했습니다.")
+          : found && held
+          ? (target + "에 대한 정보가 부족해 판단을 보류했습니다.")
+          : found
           ? (target + "에서 확인된 문제: " + why + ".")
           : (ruleName ? (target + " 점검을 마쳤습니다. 적용한 규칙: " + ruleName + ".") : rec.summaryNote);
         out.action = "점검만 함";

@@ -3,7 +3,7 @@
 //! Combines bounded read-only PostgreSQL queries across:
 //! 1. `ontology_finding` LEFT JOIN `ontology_resource` (real open security/exposure findings + real Azure regions)
 //! 2. `ontology_resource` regional inventory aggregation (real observed Azure region hubs)
-//! 3. `audit_log` (real T0/T1/T2 control-loop evaluation & HIL approval counts + recent history)
+//! 3. `audit_log` (real T0/T1/T2 control-loop evaluation & review counts + recent history)
 //! 4. `state_kv` (`runtime:code-security-issues:*` & `runtime:analyzer-finding-current:*`)
 //!
 //! Truthfulness invariants:
@@ -155,7 +155,7 @@ fn infer_tier_and_agent(
 ) -> (&'static str, &'static str, &'static str, &'static str) {
     let s = severity.trim().to_ascii_lowercase();
     if s == "critical" {
-        return ("T2", "Forseti", "T2 승인 대기", "T2 Approval Pending");
+        return ("T2", "Forseti", "T2 담당자 검토", "T2 Operator Review");
     }
     if s == "high" || category.eq_ignore_ascii_case("security") {
         return ("T1", "Vidar", "T1 격리 검토", "T1 Review Draft");
@@ -184,6 +184,20 @@ fn scope_prefix_for_subscription_id(sub: &str) -> String {
     }
     let hex = crate::domains::agent_gateway::sha256_hex(&norm);
     format!("scope-{}", hex.get(..16).unwrap_or(&hex))
+}
+
+/// Drops a `scope-<hash>` name when the subscription ID it stands for is also in the set, so one
+/// subscription is not counted twice.
+fn distinct_subscriptions(subscriptions: BTreeSet<String>) -> Vec<String> {
+    let hashes: BTreeSet<String> = subscriptions
+        .iter()
+        .filter(|s| !s.to_ascii_lowercase().starts_with("scope-"))
+        .map(|s| scope_prefix_for_subscription_id(s))
+        .collect();
+    subscriptions
+        .into_iter()
+        .filter(|s| !hashes.contains(&s.to_ascii_lowercase()))
+        .collect()
 }
 
 fn is_real_subscription_scope_token(raw: &str) -> bool {
@@ -326,7 +340,16 @@ pub async fn fetch_threat_map(db: &DbHandle, subscription_filter: Option<&str>) 
                         WHERE key = 'runtime:threat-surface-coverage:latest' \
                         LIMIT 1";
 
-    let (findings_res, hubs_res, audit_cnt_res, audit_rec_res, cs_res, live_ev_res, cov_res) = tokio::join!(
+    let (
+        findings_res,
+        hubs_res,
+        audit_cnt_res,
+        audit_rec_res,
+        cs_res,
+        live_ev_res,
+        cov_res,
+        pending_res,
+    ) = tokio::join!(
         db.query_single_readonly(findings_sql),
         db.query_single_readonly(hubs_sql),
         db.query_single_readonly(audit_counts_sql),
@@ -334,7 +357,12 @@ pub async fn fetch_threat_map(db: &DbHandle, subscription_filter: Option<&str>) 
         db.query_single_readonly(cs_sql),
         db.query_single_readonly(live_events_sql),
         db.query_single_readonly(coverage_sql),
+        // 8. Approval requests that a person can still decide, not the past ones in audit_log
+        db.query_single_readonly(crate::repos::overview::HIL_PARK_PENDING_COUNT_SQL),
     );
+    let hil_pending_count = pending_res
+        .ok()
+        .and_then(|r| r.rows.first().and_then(|row| cell_i64(row, 0)));
 
     let Ok(findings) = findings_res else {
         return db.not_measured(
@@ -865,7 +893,7 @@ pub async fn fetch_threat_map(db: &DbHandle, subscription_filter: Option<&str>) 
                 "lat": h.lat,
                 "resource_count": h.resource_count,
                 "finding_count": h.finding_count,
-                "subscriptions": h.subscriptions.into_iter().collect::<Vec<_>>(),
+                "subscriptions": distinct_subscriptions(h.subscriptions),
                 "resources": h.sample_resources,
             })
         })
@@ -1085,13 +1113,13 @@ pub async fn fetch_threat_map(db: &DbHandle, subscription_filter: Option<&str>) 
         },
         "threat_signature_catalog": catalog_summary,
         "subscription_filter": subscription_filter.unwrap_or("all"),
-        "subscriptions": all_subscriptions.into_iter().collect::<Vec<_>>(),
+        "subscriptions": distinct_subscriptions(all_subscriptions),
         "summary": {
             "total_detections": events.len(),
             "live_trajectories": live_trajectories_count,
             "exposure_surface": exposure_surface_count,
             "high_risk_count": high_risk_count,
-            "hil_pending_count": effective_t2,
+            "hil_pending_count": hil_pending_count,
             "observed_hub_count": observed_hubs.len(),
             "observed_origin_count": observed_origins.len(),
             "observed_surfaces": observed_surface_count,
@@ -1143,6 +1171,17 @@ mod tests {
         assert!(!is_real_subscription_scope_token("network.nsg"));
         assert!(!is_real_subscription_scope_token("unknown"));
         assert!(!is_real_subscription_scope_token(&scope_prefix_for_subscription_id("unknown")));
+    }
+
+    #[test]
+    fn one_subscription_is_listed_once() {
+        let sub_uuid = "11111111-2222-3333-4444-555555555555";
+        let listed = distinct_subscriptions(BTreeSet::from([
+            sub_uuid.to_string(),
+            scope_prefix_for_subscription_id(sub_uuid),
+            "scope-0123456789abcdef".to_string(),
+        ]));
+        assert_eq!(listed, [sub_uuid, "scope-0123456789abcdef"]);
     }
 
     #[test]

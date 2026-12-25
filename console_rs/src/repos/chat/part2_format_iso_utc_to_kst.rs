@@ -189,10 +189,11 @@ pub async fn fetch_chat_sessions_filtered(db: &DbHandle, filter: &str, search: &
                      to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                      FROM conversation_outbound_delivery ORDER BY created_at DESC LIMIT 24";
     let inc_sql = format!(
-        "SELECT correlation_id, projected_state, projected_vertical, projected_severity, \
+        "SELECT correlation_id, {}, projected_vertical, projected_severity, \
          COALESCE(canonical_incident_number, correlation_id), COALESCE(search_document, '') \
          FROM operator_incident_projection WHERE {} \
          ORDER BY last_seq DESC LIMIT 20",
+        crate::repos::overview::INCIDENT_STATE_SQL,
         crate::repos::overview::CURRENT_INCIDENT_PREDICATE_SQL
     );
 

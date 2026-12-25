@@ -1478,6 +1478,8 @@
   };
 
   const OVERVIEW_RULES = [
+    [/^정상 준수 · 안전 관찰 현황 \((.+)\)$/, (_m, p) => `Compliant and observe-only status (${p.replace(/^(\d+)일$/, (_d, n) => (n === "1" ? "1 day" : `${n} days`))})`],
+    [/^시나리오 검증 ([\d,]+) \/ ([\d,]+)건 통과 \(미통과 항목은 승격 차단\)$/, (_m, a, b) => `${a} of ${b} scenario checks passed (items that did not pass cannot be promoted)`],
     // Figures added by the overview audit fixes. Middle-dot lists are split first, so segments are enough.
     [/^상태 미제공\s+([\d,]+)$/, (_m, n) => `${n} without a state`],
     [/^미수집\s+([\d,]+)$/, (_m, n) => `${n} not collected`],
@@ -1499,7 +1501,7 @@
     [/^안전 정책 위반\s+([\d,]+)건 · 변경 안전 규칙 위반\s+([\d,]+)건이 추적 중입니다\.$/, (_m, a, b) => `Tracking ${a} safety policy violations and ${b} change safety rule violations.`],
     [/^비용 분석 실행\s+([\d,]+)회 기록 · 수집기 상태:\s*(.+)$/, (_m, n, st) => `${n} cost analysis runs recorded · collector: ${tr(st)}`],
     [/^완료\s+([\d,]+)회 · 비활성\s+([\d,]+)회$/, (_m, a, b) => `${a} completed · ${b} disabled`],
-    [/^(\S+) 그룹에서\s+([\d,]+)개 리소스를 관측 중이며, FOCUS 비용 내보내기 연결 시 그룹별 청구 금액이 자동 매핑됩니다\.$/, (_m, g, n) => `${n} resources observed in ${g}. Billed cost per group is mapped automatically once the FOCUS cost export is connected.`],
+    [/^(.+?) 그룹에서\s+([\d,]+)개 리소스를 관측 중이며, FOCUS 비용 내보내기 연결 시 그룹별 청구 금액이 자동 매핑됩니다\.$/, (_m, g, n) => `${n} resources observed in ${tr(g)}. Billed cost per group is mapped automatically once the FOCUS cost export is connected.`],
     [/^(.+) 대상으로\s+(\d+)일 동안\s+([\d,]+)회 점검 중 정상 준수\s+([\d,]+)건, 확인·승인 필요\s+([\d,]+)건, 보류\s+([\d,]+)건이 기록되었습니다\.$/, (_m, t, d, n, a, b, c) => `${tr(t)}: ${n} checks in ${d} days. ${a} compliant, ${b} need review or approval, ${c} on hold.`],
     [/^(\d+)일 동안\s+(.+) 대상에서\s+([\d,]+)건의 확인 또는 승인 요청이 기록되었습니다\.$/, (_m, d, t, n) => `${tr(t)}: ${n} review or approval requests recorded in ${d} days.`],
     [/^위반·승인\s+([\d,]+)$/, (_m, n) => `Violation or approval ${n}`],

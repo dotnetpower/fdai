@@ -461,7 +461,7 @@
         const incState = String(inc.state || inc.lifecycle_state || inc.status || inc.disposition || "in_progress");
         const isResolved = incState === "resolved" || incState === "closed";
         const vertKo = hVerticalKo(inc.vertical || "sre");
-        const sevKo = hSev(inc.severity || "medium");
+        const sevKo = inc.severity ? hSev(inc.severity) : "기록 없음";
         const incId = inc.incident_number || inc.correlation_id || inc.incident_id || "INC";
         const ts = inc.opened_at || inc.last_updated_at || "";
         const leadAgent = (Array.isArray(inc.involved_agents) && inc.involved_agents[0]) || "Heimdall";
@@ -1247,6 +1247,7 @@
           timeline: cleanTimeline,
         };
       });
+      incidentListIsPartial = Number(d?.total_count) > items.length;
       replaceArray(INCIDENTS, mapped);
       if (!mapped.some((it) => it.id === selectedIncId)) selectedIncId = mapped[0].id;
       renderIncidents();
@@ -1286,8 +1287,8 @@
         const ttlMin = isPending && Number.isFinite(effectiveExpMs)
           ? Math.max(1, Math.ceil((effectiveExpMs - nowEpochMs) / 60000))
           : null;
-        const sev = String(it.severity || "low").toLowerCase();
-        const sevKo = hSev(sev);
+        const sev = String(it.severity || "").toLowerCase();
+        const sevKo = sev ? hSev(sev) : "기록 없음";
         const tone = isExpired
           ? "neutral"
           : (!isPending ? (isApproved ? "live" : (isClosed ? "neutral" : "sec")) : (sev === "critical" || sev === "high" ? "sre" : "human"));
@@ -1311,7 +1312,7 @@
           }
           const sc = String(br.scope || "").toLowerCase();
           const scKo = sc === "resource" ? "단일 리소스" : (sc === "resource_group" ? "리소스 그룹" : (sc === "subscription" ? "구독 범위" : hRes(br.scope || "단일 리소스")));
-          return `${scKo} · ${br.count ?? 1}개 제한`;
+          return `${scKo}${br.count == null ? "" : ` · ${br.count}개 제한`}`;
         })();
         const submitterRaw = String(it.submitter_oid || "system:control-loop");
         const submitterKo = submitterRaw === "system:control-loop" ? "자동 정책 점검" : hActor(submitterRaw);
@@ -1362,10 +1363,10 @@
           pending: isPending,
           sevRank,
           ttlMin,
-          mode: `${modeClean} · 정족수 ${it.quorum_required || "1"}`,
+          mode: `${modeClean} · 정족수 ${it.quorum_required || "기록 없음"}`,
           risk: `심각도 ${sevKo} · 승인 필수`,
           riskShort: `심각도 ${sevKo}`,
-          time: shortClock(it.parked_at || it.updated_at),
+          time: shortWhen(it.parked_at || it.updated_at),
           humanTime: hTime(it.parked_at || it.updated_at),
           linkedInc: hasRealIncident ? corrId : null,
           what: hCleanParens(`${tgtKo}(${leafName})에 '${actKo}' 조치를 적용합니다.`),
@@ -1497,7 +1498,7 @@
           codeContext: it.code_context && typeof it.code_context === "object" ? it.code_context : null,
           flowSteps: Array.isArray(it.flow_steps) ? it.flow_steps : [],
           observedAt: it.observed_at || "",
-          time: shortClock(it.observed_at),
+          time: shortWhen(it.observed_at),
           title: humanTitle,
           humanTitle,
           reason: reasonText,
@@ -1525,7 +1526,7 @@
       }
       const workerBadge = document.getElementById("codeSecWorkerBadge");
       if (workerBadge) {
-        const obsAt = d?.latest_observed_at ? shortClock(d.latest_observed_at) : (csMapped[0]?.time || null);
+        const obsAt = d?.latest_observed_at ? shortWhen(d.latest_observed_at) : (csMapped[0]?.time || null);
         workerBadge.className = `cs-badge tone-${csMapped.length ? "live" : "neutral"}`;
         workerBadge.replaceChildren(
           domEl("span", { className: "cs-dot" }),
@@ -1614,7 +1615,7 @@
           expLabel,
           conf,
           confLabel,
-          time: shortClock(f.occurred_at || f.updated_at),
+          time: shortWhen(f.occurred_at || f.updated_at),
           timeMs: Date.parse(String(f.occurred_at || f.updated_at || "")) || 0,
           hops: opsLinkedResources(f.topology_hops, desc.place).slice(0, 6),
           evidence: desc.evidence,
@@ -1714,7 +1715,7 @@
           expLabel,
           conf,
           confLabel,
-          time: shortClock(it.observed_at),
+          time: shortWhen(it.observed_at),
           timeMs: Date.parse(String(it.observed_at || "")) || 0,
           evidence: reading.summary.map(opsPair).join(" "),
           recommendedSteps: reading.steps.map(opsPair),
@@ -1799,7 +1800,7 @@
       if (metaCard) {
         const gen = baselineVersionText(cov?.generation_id || d?.active_snapshot?.snapshot_id);
         const compTxt = cov ? `${baselineCompliantText(cov)} · 이탈 ${(cov.violated_count ?? 0).toLocaleString()}건` : "미수집";
-        const updTxt = d?.coverage_updated_at ? shortClock(d.coverage_updated_at) : "미수집";
+        const updTxt = d?.coverage_updated_at ? shortWhen(d.coverage_updated_at) : "미수집";
         metaCard.replaceChildren(
           domEl("div", { className: "insp-title", text: "기준선 요약" }),
           mkKv("기준 버전", gen, { mono: true }),
@@ -1842,7 +1843,7 @@
           tone,
           label,
           count: out === "violated" ? "이탈 1건" : (out === "compliant" ? "0건" : "미확인"),
-          time: shortClock(evaluatedAt),
+          time: shortWhen(evaluatedAt),
           before: `기준 규칙: ${ruleKo}\n기준 버전: ${baselineVersionText(it.generation_id)}`,
           after: `평가 판정: ${label}\n사유: ${reasonKo}\n대상 리소스: ${leafName}`,
           note: `${leafName}(${hRes(it.resource_ref)})의 '${ruleKo}' 설정 기준 평가 결과는 '${label}'입니다 (사유: ${reasonKo}). 조회 전용이며 자동 덮어쓰기를 수행하지 않습니다.`,

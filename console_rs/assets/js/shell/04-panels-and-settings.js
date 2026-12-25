@@ -196,8 +196,7 @@
     const existingFloat = document.getElementById("fdaiFloatDrawer");
     const floatWasOpen = Boolean(existingFloat && !existingFloat.hidden);
     const prevFloatItemId = activeFloatItemId;
-    if (opts.triggerEl) lastFloatDrawerTrigger = opts.triggerEl;
-    else if (!floatWasOpen || !existingFloat.contains(document.activeElement)) lastFloatDrawerTrigger = document.activeElement;
+    if (!floatWasOpen || !lastFloatDrawerTrigger) lastFloatDrawerTrigger = captureFocusReturn(opts.triggerEl);
     if (opts.itemId) {
       activeFloatItemId = String(opts.itemId).trim();
       const wantPush = floatHistory.shouldPush(userGesture, floatWasOpen);
@@ -291,7 +290,10 @@
     const head = asideEl.querySelector(":scope > .cs-float-inline-head");
     const items = Array.isArray(nodes) ? nodes.filter(Boolean) : (nodes ? [nodes] : []);
     if (head) {
+      // Taking the header out for a moment drops its focus, so a refresh gives it back.
+      const focused = head.contains(document.activeElement) ? document.activeElement : null;
       asideEl.replaceChildren(head, ...items);
+      if (focused) focused.focus({ preventScroll: true });
     } else {
       asideEl.replaceChildren(...items);
     }

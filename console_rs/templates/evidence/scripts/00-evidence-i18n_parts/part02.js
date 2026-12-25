@@ -345,11 +345,13 @@
     [/^(.+) 외 (\d+)개$/, function (_m, first, n) { return subTr(first) + " and " + n + " more"; }],
     [/^리소스 (\d+)개$/, function (_m, n) { return n + (n === "1" ? " resource" : " resources"); }],
     [/^(\d[\d,]*)개 리소스$/, function (_m, n) { return n + (n === "1" ? " resource" : " resources"); }],
-    [/^상태 변경 (\d+)건을 대조했고, 이 사건과 직접 연결되지 않은 변경은 원인에서 제외했습니다\.$/, function (_m, n) {
-      return "Compared " + n + " state changes. Changes that are not directly linked to this case were ruled out.";
+    [/^(.+)에서 위반을 찾지 못했습니다\.$/, function (_m, target) { return "No violation was found on " + subTr(target) + "."; }],
+    [/^(.+)에 대한 정보가 부족해 판단을 보류했습니다\.$/, function (_m, target) { return "There was not enough information to judge " + subTr(target) + "."; }],
+    [/^최근 상태 변경 기록 (\d+)건 중 이 사건과 직접 연결되지 않은 변경은 원인에서 제외했습니다\.$/, function (_m, n) {
+      return "Of the " + n + " latest state changes, those not directly linked to this case were ruled out.";
     }],
-    [/^상태 변경 (\d+)건을 대조했지만 이 사건과 직접 연결된 변경은 찾지 못했습니다\.$/, function (_m, n) {
-      return "Compared " + n + " state changes and found none directly linked to this case.";
+    [/^최근 상태 변경 기록 (\d+)건에서 이 사건과 직접 연결된 변경을 찾지 못했습니다\.$/, function (_m, n) {
+      return "None of the " + n + " latest state changes is directly linked to this case.";
     }],
     [/^(\d.+(?:KST|UTC)?)에 관측$/, function (_m, at) { return "Observed at " + at; }],
     [/^사건 기록 (\d+)건$/, function (_m, n) { return n + (n === "1" ? " case record" : " case records"); }],

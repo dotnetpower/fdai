@@ -391,6 +391,25 @@
     }
   }
 
+  /** Clock of a record of today, or its date and clock when it is older. */
+  function shortWhen(iso) {
+    const ms = typeof iso === "number" ? iso : Date.parse(String(iso || ""));
+    const clock = shortClock(iso);
+    if (!Number.isFinite(ms)) return clock;
+    const zone = document.documentElement.getAttribute("data-fdai-tz") || "Asia/Seoul";
+    const day = (at) => {
+      try {
+        return new Intl.DateTimeFormat("sv-SE", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(at);
+      } catch (_e) {
+        return new Date(at).toISOString().slice(0, 10);
+      }
+    };
+    const own = day(ms);
+    const today = day(Date.now());
+    if (own === today) return clock;
+    return `${own.slice(0, 4) === today.slice(0, 4) ? own.slice(5) : own} ${clock.slice(0, 5)}`;
+  }
+
   function shortClock(iso) {
     if (!iso) return "-";
     if (window.fdaiTimezone && typeof window.fdaiTimezone.format === "function") {
@@ -1073,7 +1092,7 @@
           nodes.push(mkKv("기동 준비 프로브", `${passedProbes} / ${totalProbes} 통과`));
         }
         if (recordedAt) {
-          nodes.push(mkKv("마지막 관측 시각", shortClock(recordedAt)));
+          nodes.push(mkKv("마지막 관측 시각", shortWhen(recordedAt)));
         }
         sumBody.replaceChildren(...nodes);
       }
@@ -1102,7 +1121,7 @@
           label: "2단계 · 배포 환경 사전 점검",
           detail: "필수 인프라·네트워크·정책 선행 조건 검증",
           tone: pf.length ? "live" : "neutral",
-          badge: pf.length ? `리비전 ${pfRev ?? "-"} · ${shortClock(pf[0]?.updated_at)}` : "기록 대기",
+          badge: pf.length ? `리비전 ${pfRev ?? "-"} · ${shortWhen(pf[0]?.updated_at)}` : "기록 대기",
         },
         {
           id: "stage-3-signature",
@@ -1433,7 +1452,7 @@
         tdTime.className = "cell-mono";
         const timeEl = document.createElement("time");
         if (r.rawCreatedAt) timeEl.setAttribute("data-fdai-reltime", String(r.rawCreatedAt));
-        timeEl.textContent = r.rawCreatedAt ? shortClock(r.rawCreatedAt) : (r.time || "-");
+        timeEl.textContent = r.rawCreatedAt ? shortWhen(r.rawCreatedAt) : (r.time || "-");
         tdTime.appendChild(timeEl);
         trEl.appendChild(tdTime);
         frag.appendChild(trEl);
@@ -1471,7 +1490,7 @@
           });
           const latestBrkTs = breakers.map((b) => b.updated_at).filter(Boolean).sort().reverse()[0];
           if (latestBrkTs) {
-            nodes.push(mkKv("마지막 검증 시각", shortClock(latestBrkTs), true));
+            nodes.push(mkKv("마지막 검증 시각", shortWhen(latestBrkTs), true));
           }
         }
         const meta = liveDelivMeta || {};
@@ -1537,7 +1556,7 @@
             : (it.last_error_code || it.state === "failed" ? "전달 실패" : humanMode(it.state || "pending")),
           latency: latencyText,
           rawCreatedAt: it.created_at || "",
-          time: shortClock(it.created_at),
+          time: shortWhen(it.created_at),
         };
       });
 

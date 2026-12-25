@@ -112,7 +112,7 @@
     if (ev.state === "resolved") return tUi("해결됨", "Resolved");
     if (ev.tier === "T0") return ev.synthetic ? tUi("자동 차단", "Auto-blocked") : tUi("규칙 평가", "Rule check");
     if (ev.tier === "T1") return tUi("격리 검토", "Isolation review");
-    if (ev.tier === "T2") return tUi("담당자 승인 필요", "Approval needed");
+    if (ev.tier === "T2") return tUi("담당자 검토", "Operator review");
     return tUi("확인 필요", "Needs review");
   }
 
@@ -161,6 +161,12 @@
     if (m) return { id: "keyList", detail: m[1], count: (m[1].match(/count_10m=(\d+)/) || [])[1] || "" };
     m = v.match(/^Defender for Cloud pricing changed to `*([^`]*)`*/i);
     if (m) return { id: "pricing", level: m[1].trim() };
+    m = v.match(/^Weekly App Service config drift \((.*)\)$/i);
+    if (m) return { id: "appDrift", detail: m[1].replace(/`/g, "") };
+    m = v.match(/^Azure Service Health Active Outage:\s*(.+)$/i);
+    if (m) return { id: "serviceHealth", notice: m[1] };
+    if (/^Azure ResourceHealth Unavailable/i.test(v)) return { id: "resourceHealth" };
+    if (/^Unauthorized Shadow AI Endpoint/i.test(v)) return { id: "shadowAi" };
     if (/^Disk or snapshot export link issued/i.test(v)) return { id: "diskLink" };
     if (/^Key Vault or managed HSM deleted or purged/i.test(v)) return { id: "vaultDelete" };
     if (/^Storage account key\/SAS operation/i.test(v)) return { id: "sasCaller" };
@@ -190,6 +196,10 @@
       case "pricing": return tUi("Defender 플랜 등급 변경", "Defender plan tier changed");
       case "vaultDelete": return tUi("Key Vault 삭제", "Key Vault deleted");
       case "diskLink": return tUi("디스크 내보내기 링크 발급", "Disk export link issued");
+      case "appDrift": return tUi("App Service 설정이 기준과 다름", "App Service settings differ from the baseline");
+      case "serviceHealth": return tUi("Azure 서비스 공지", "Azure service notice");
+      case "resourceHealth": return tUi("리소스 사용 불가 보고", "Resource reported unavailable");
+      case "shadowAi": return tUi("승인되지 않은 AI 모델 배포 의심", "Possible unapproved AI model deployment");
       case "sasCaller": return tUi("허용 목록 밖 계정의 스토리지 키 사용", "Storage key used by an account not on the allow list");
       case "role": return tUi("역할 할당 추가 (권한 상승 의심)", "Role assignment added (possible escalation)");
       case "sas": return tUi("스토리지 SAS 발급 (유출 의심)", "Storage SAS issued (possible data theft)");
@@ -266,6 +276,28 @@
         return {
           summary: tUi("Key Vault " + q + "의 삭제가 기록됐습니다.", "The deletion of Key Vault " + q + " was recorded."),
           next: tUi("계획된 삭제가 아니라면 소프트 삭제 보존 기간 안에 복구하세요.", "If this was not planned, recover it within the soft-delete retention period.")
+        };
+      case "appDrift":
+        return {
+          summary: tUi("주간 점검에서 " + q + " 앱의 설정이 기준과 다른 것으로 확인됐습니다.", "The weekly check found that the settings of the app " + q + " differ from the baseline."),
+          facts: k.detail ? [[tUi("확인된 설정", "Settings found"), k.detail]] : [],
+          next: tUi("앱의 배포 방식과 SCM 기본 인증 설정을 확인하고, 의도한 값이 아니면 되돌리세요.", "Check how the app is deployed and its SCM basic authentication setting. Restore them if the values are not intended.")
+        };
+      case "serviceHealth":
+        return {
+          summary: tUi("Azure가 이 구독에 서비스 공지를 보냈습니다. 침입 신호는 아닙니다.", "Azure sent a service notice for this subscription. It is not a sign of an intrusion."),
+          facts: [[tUi("공지 제목 (원문)", "Notice title"), k.notice]],
+          next: tUi("Azure Portal의 Service Health에서 내 리소스가 영향을 받는지 확인하세요.", "Check in Service Health in the Azure portal whether your resources are affected.")
+        };
+      case "resourceHealth":
+        return {
+          summary: tUi("Azure가 " + q + "를 사용할 수 없는 상태로 보고했습니다. 침입 신호는 아닙니다.", "Azure reported that " + q + " is unavailable. It is not a sign of an intrusion."),
+          next: tUi("일부러 중지한 것인지 확인하고, 아니라면 Azure Portal의 리소스 상태에서 원인을 확인하세요.", "Check whether it was stopped on purpose. If not, see the cause under Resource health in the Azure portal.")
+        };
+      case "shadowAi":
+        return {
+          summary: tUi(q + "에서 승인되지 않은 AI 엔드포인트나 모델 배포로 의심되는 작업이 탐지됐습니다.", "An action on " + q + " looks like an unapproved AI endpoint or model deployment."),
+          next: activityLog
         };
       case "diskLink":
         return {
@@ -350,7 +382,7 @@
       liveEvents: [],
       observedHubs: [],
       highRiskCount: 0,
-      hilPendingCount: 0,
+      hilPendingCount: null,
       tierSource: "ontology_finding",
       liveExposureCount: 0,
       liveTrajectoryCount: 0,
@@ -506,7 +538,7 @@
     function resetCounters() {
       st.totalAttacks = 0;
       st.highRiskCount = 0;
-      st.hilPendingCount = 0;
+      st.hilPendingCount = null;
       st.liveExposureCount = 0;
       st.liveTrajectoryCount = 0;
       st.tierCounts = { T0: 0, T1: 0, T2: 0 };
@@ -806,7 +838,8 @@
         var enforced = st.tierMode === "enforced";
         var split = st.tierBreakdown || {};
         var checked = sim ? st.tierCounts.T0 : typeof split.t0_shadow === "number" ? split.t0_shadow : st.tierCounts.T0;
-        var blocked = !sim && typeof split.t0_enforced === "number" ? split.t0_enforced : 0;
+        /* Checks made in enforced mode. A check that found nothing is included, so this is not a block count. */
+        var applied = !sim && typeof split.t0_enforced === "number" ? split.t0_enforced : 0;
         var ruleRows = sim
           ? events.filter(function (ev) { return ev.tier === "T0"; }).map(detectionRow)
           : (st.auditRecords || []).filter(function (a) { return a.tier === "T0"; }).map(function (a) {
@@ -819,7 +852,7 @@
               };
             });
         openDetailInspector(
-          tUi("규칙 평가와 차단", "Rule checks and blocks"),
+          sim ? tUi("규칙 평가와 차단", "Rule checks and blocks") : tUi("규칙 평가", "Rule checks"),
           now,
           sim
             ? [
@@ -827,21 +860,21 @@
                 [tUi("전체 예시", "All examples"), countOf(totalTier)]
               ]
             : [
-                [tUi("평가만 한 건수", "Checked only"), countOf(checked)],
-                [tUi("실제로 차단한 건수", "Actually blocked"), countOf(blocked)],
+                [tUi("관찰 전용으로 평가", "Checked in observe-only mode"), countOf(checked)],
+                [tUi("실제 적용 상태로 평가", "Checked in enforced mode"), countOf(applied)],
                 [tUi("규칙만으로 끝난 비율", "Settled by rules alone"), totalTier > 0 ? ((st.tierCounts.T0 / totalTier) * 100).toFixed(1) + "%" : ""],
                 [tUi("실행 방식", "Mode"), enforced ? tUi("실제 적용", "Enforced") : tUi("관찰 전용", "Observe only")]
               ],
           sim
             ? tUi("시뮬레이션 예시 " + countOf(totalTier) + " 중 " + countOf(checked) + "을 규칙이 자동 차단한 것으로 보여 줍니다.", "The simulation shows " + countOf(checked) + " of " + countOf(totalTier) + " examples as blocked by rules.") + simNote
             : enforced
-              ? tUi("규칙에 걸린 위협을 바로 차단합니다. 지금까지 " + countOf(blocked) + "을 차단했습니다.", "Threats that match a rule are blocked at once. " + countOf(blocked) + " have been blocked so far.")
-              : tUi("규칙으로 " + countOf(checked) + "을 평가했고, 실제로 차단한 것은 " + countOf(blocked) + "입니다. 지금은 관찰 전용이라 리소스를 바꾸지 않습니다.", "Rules checked " + countOf(checked) + " signals and blocked " + countOf(blocked) + ". The mode is observe only, so no resource changes."),
+              ? tUi("규칙으로 " + countOf(checked + applied) + "을 평가했습니다. 지금은 규칙을 실제로 적용합니다. 이 중 몇 건을 차단했는지는 따로 집계하지 않습니다.", "Rules checked " + countOf(checked + applied) + " signals. Rules are enforced now. How many of them were blocked is not counted.")
+              : tUi("규칙으로 " + countOf(checked + applied) + "을 평가했습니다. 지금은 관찰 전용이라 차단하거나 리소스를 바꾸지 않습니다.", "Rules checked " + countOf(checked + applied) + " signals. The mode is observe only, so nothing is blocked and no resource changes."),
           null,
           {
             badges: [modeBadge],
             next: sim ? simNext : enforced
-              ? tUi("차단된 대상 중 정상 요청이 있는지 확인하세요.", "Check whether any valid request was blocked.")
+              ? tUi("최근 규칙 평가 기록에서 잘못 판정한 정상 요청이 있는지 확인하세요.", "Check the recent rule checks for valid requests that were judged wrongly.")
               : tUi("평가 결과가 맞는지 살펴본 뒤 규칙 화면에서 실제 적용 여부를 정하세요.", "Review the results, then decide in Rules whether to enforce them."),
             itemsTitle: tUi("최근 규칙 평가", "Recent rule checks"),
             items: ruleRows,
@@ -881,31 +914,35 @@
       } else if (kind === "approval") {
         var waiting = events.filter(function (ev) { return ev.tier === "T2"; });
         var waitCount = sim ? st.tierCounts.T2 : st.hilPendingCount;
+        var toQueue = { href: "/operations/hil-queue", hrefLabel: tUi("승인 대기함 열기 →", "Open Approval Queue →") };
         openDetailInspector(
-          tUi("담당자 승인이 필요한 탐지", "Detections that need approval"),
+          tUi("담당자 승인 대기", "Waiting for approval"),
           now,
-          [
-            [tUi("승인이 필요한 탐지", "Needs approval"), countOf(waitCount)],
-            /* The list can be shorter than the count, and a partial split would contradict it. */
-            [tUi("가장 많은 리전", "Regions with the most"), waiting.length === waitCount ? regionsOf(waiting) : ""]
-          ],
+          sim
+            ? [[tUi("승인을 기다리는 예시", "Examples waiting for approval"), countOf(waitCount)]]
+            : [
+                [tUi("승인을 기다리는 요청", "Requests waiting for approval"), waitCount === null ? tUi("미측정", "Not measured") : countOf(waitCount)],
+                [tUi("담당자 검토로 분류한 탐지", "Detections marked for operator review"), countOf(waiting.length)]
+              ],
           sim
             ? tUi("시뮬레이션에서 담당자 승인을 기다리는 예시 " + countOf(waitCount) + "입니다.", "The simulation has " + countOf(waitCount) + " examples waiting for approval.") + simNote
-            : waitCount > 0
-              ? tUi("담당자가 확인해야 하는 탐지가 " + countOf(waitCount) + " 있습니다. 승인하기 전에는 차단이나 격리를 실행하지 않습니다.", countOf(waitCount) + " detections need a person to decide. Nothing is blocked or isolated before approval.")
-              : tUi("담당자 승인이 필요한 탐지가 없습니다.", "No detection needs approval."),
+            : waitCount === null
+              ? tUi("승인 대기 건수를 읽지 못했습니다.", "The number of waiting approvals could not be read.")
+              : waitCount > 0
+              ? tUi("승인이나 거절을 기다리는 요청이 " + countOf(waitCount) + " 있습니다. 승인하기 전에는 실행하지 않습니다.", countOf(waitCount) + (waitCount === 1 ? " request is" : " requests are") + " waiting for a decision. Nothing runs before the approval.")
+              : tUi("지금 승인을 기다리는 요청은 없습니다.", "No request is waiting for approval now."),
           null,
-          {
+          Object.assign({
             badges: [modeBadge],
-            next: sim ? simNext : waitCount > 0
-              ? tUi("승인 대기함에 올라온 요청이 있는지 확인하세요.", "Check whether a request is waiting in the approval queue.")
+            next: sim ? simNext : waitCount === null
+              ? tUi("승인 대기함에서 직접 확인하세요.", "Check the approval queue directly.")
+              : waitCount > 0
+              ? tUi("승인 대기함에서 요청 내용을 확인하고 승인하거나 거절하세요.", "Read the requests in the approval queue, then approve or reject them.")
               : tUi("지금 할 일은 없습니다.", "Nothing to do now."),
-            itemsTitle: tUi("승인이 필요한 최근 탐지", "Recent detections that need approval"),
+            itemsTitle: sim ? tUi("승인을 기다리는 예시", "Examples waiting for approval") : tUi("담당자 검토로 분류한 최근 탐지 (승인 요청 아님)", "Recent detections marked for operator review (not approval requests)"),
             items: waiting.slice(0, 8).map(detectionRow),
-            emptyText: tUi("승인이 필요한 탐지가 없습니다.", "No detection needs approval."),
-            href: "/operations/hil-queue",
-            hrefLabel: tUi("승인 대기함 열기 →", "Open Approval Queue →")
-          }
+            emptyText: tUi("담당자 검토로 분류한 탐지가 없습니다.", "No detection is marked for operator review.")
+          }, toQueue)
         );
       }
     }
@@ -1121,11 +1158,13 @@
         var t2Pct = hasEvents ? (st.tierCounts.T2 / totalTier) * 100 : 0;
         setText("[data-tm-kpi-blocked]", hasEvents ? (t0Pct.toFixed(1) + "%") : "-");
         setText("[data-tm-kpi-highrisk]", (st.simulationOn ? st.tierCounts.T1 : st.highRiskCount) + tUi("건", ""));
-        setText("[data-tm-kpi-approval]", (st.simulationOn ? st.tierCounts.T2 : st.hilPendingCount) + tUi("건", ""));
+        setText("[data-tm-kpi-approval]", st.simulationOn
+          ? st.tierCounts.T2 + tUi("건", "")
+          : st.hilPendingCount === null ? tUi("미측정", "Not measured") : st.hilPendingCount + tUi("건", ""));
         var isEnf = st.simulationOn || st.tierMode === "enforced";
-        setText("[data-tm-kpi-t0-title]", isEnf ? tUi("자동 차단 · 보안 가드", "Auto-Block & Guard") : tUi("T0 규칙 평가 · 보안 가드", "T0 Rule Eval & Guard"));
+        setText("[data-tm-kpi-t0-title]", st.simulationOn ? tUi("자동 차단 · 보안 가드", "Auto-Block & Guard") : tUi("T0 규칙 평가 · 보안 가드", "T0 Rule Eval & Guard"));
         setText("[data-tm-kpi-t0-badge]", isEnf ? st.simulationOn ? tUi("예시", "Example") : tUi("실제 적용", "Enforced") : tUi("관찰 전용", "Observe only"));
-        var t0FootText = isEnf
+        var t0FootText = st.simulationOn
           ? tUi("T0 자동 차단 " + st.tierCounts.T0.toLocaleString() + " / 전체 " + totalTier.toLocaleString() + "건", "T0 blocked " + st.tierCounts.T0.toLocaleString() + " / " + totalTier.toLocaleString())
           : tUi("규칙 평가 " + st.tierCounts.T0.toLocaleString() + " / 전체 " + totalTier.toLocaleString() + "건", "Rule checks " + st.tierCounts.T0.toLocaleString() + " / " + totalTier.toLocaleString());
         setText("[data-tm-kpi-t0-foot]", t0FootText);
@@ -1368,7 +1407,7 @@
           st.liveTrajectoryCount = Number(sum.live_trajectories || 0);
           st.liveExposureCount = Number(sum.exposure_surface != null ? sum.exposure_surface : st.liveEvents.length);
           st.highRiskCount = Number(sum.high_risk_count || 0);
-          st.hilPendingCount = Number(sum.hil_pending_count || 0);
+          st.hilPendingCount = typeof sum.hil_pending_count === "number" ? sum.hil_pending_count : null;
           if (sum.tier_counts) {
             st.tierCounts.T0 = Number(sum.tier_counts.T0 || 0);
             st.tierCounts.T1 = Number(sum.tier_counts.T1 || 0);

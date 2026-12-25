@@ -64,7 +64,9 @@ use scope_sql::{
     resource_group_counts_sql, resource_group_match_sql, resource_scope_match_sql,
     RESOURCE_GROUP_EXPR_SQL,
 };
-pub(crate) use scope_sql::{CURRENT_INCIDENT_PREDICATE_SQL, INCIDENT_COUNTS_SQL};
+pub(crate) use scope_sql::{
+    incident_state_sql, CURRENT_INCIDENT_PREDICATE_SQL, INCIDENT_COUNTS_SQL, INCIDENT_STATE_SQL,
+};
 mod part2_dashboard;
 pub use part2_dashboard::{fetch_dashboard, fetch_resources};
 mod part3_outcomes;
