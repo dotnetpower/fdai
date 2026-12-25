@@ -34,7 +34,7 @@ pub enum FederatedSignInError {
     InvalidResponse,
 }
 
-fn is_guid(raw: &str) -> bool {
+pub(crate) fn is_guid(raw: &str) -> bool {
     raw.len() == 36
         && raw.bytes().enumerate().all(|(i, b)| match i {
             8 | 13 | 18 | 23 => b == b'-',
