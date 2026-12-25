@@ -400,6 +400,16 @@ impl StencilPolicy {
         self.enabled_panels_for_domain(domain_id).into_iter().next()
     }
 
+    /// Where an alert link lands when this edition excludes the panel it names. Alert senders do not
+    /// know the installed edition, so the Console resolves the closest screen it serves.
+    #[must_use]
+    pub fn alert_fallback_panel(&self) -> &'static str {
+        ["incidents", "alert-quality"]
+            .into_iter()
+            .find(|id| self.is_panel_enabled(id))
+            .unwrap_or("dashboard")
+    }
+
     #[must_use]
     pub fn to_bootstrap_json(&self) -> Value {
         let enabled: Vec<&str> = self.enabled_panels.iter().map(String::as_str).collect();
@@ -484,6 +494,10 @@ pub enum RouteStencilTarget {
     ApiEndpoint {
         domain: &'static str,
         panel_id: Option<&'static str>,
+    },
+    /// JSON API that several panels read; any one of them keeps it reachable.
+    SharedApi {
+        panel_ids: &'static [&'static str],
     },
 }
 
@@ -645,6 +659,20 @@ fn resolve_api_target(rest: &str) -> Option<RouteStencilTarget> {
     let mut parts = rest.split('/').filter(|s| !s.is_empty());
     let domain = parts.next()?;
     let seg = parts.next().unwrap_or("");
+    match (domain, seg) {
+        ("operations", "security") => {
+            return Some(RouteStencilTarget::SharedApi {
+                panel_ids: &["code-security", "vulnerability-risk"],
+            });
+        }
+        // The chat scope picker lists the same observed scopes as the Managed scope panel.
+        ("governance", "scope") => {
+            return Some(RouteStencilTarget::SharedApi {
+                panel_ids: &["scope", "command-deck-chat"],
+            });
+        }
+        _ => {}
+    }
     match domain {
         "overview" => {
             let panel = match seg {
@@ -667,7 +695,7 @@ fn resolve_api_target(rest: &str) -> Option<RouteStencilTarget> {
                 "live" => Some("live"),
                 "gpu" => Some("gpu"),
                 "incidents" => Some("incidents"),
-                "security" | "code-security" => Some("code-security"),
+                "code-security" => Some("code-security"),
                 "vulnerability-risk" => Some("vulnerability-risk"),
                 "baselines" | "configuration-baselines" => Some("configuration-baselines"),
                 "threat-map" => Some("threat-map"),
@@ -712,7 +740,6 @@ fn resolve_api_target(rest: &str) -> Option<RouteStencilTarget> {
                 "rules" => Some("rules"),
                 "trust-routing" => Some("trust-routing"),
                 "ontology" => Some("ontology"),
-                "scope" => Some("scope"),
                 "architecture" => Some("architecture"),
                 "blast-radius" => Some("blast-radius"),
                 "promotion-gates" => Some("promotion-gates"),
@@ -910,7 +937,7 @@ mod tests {
             },
         )?;
         assert!(finops.active);
-        assert_eq!(finops.enabled_panels.len(), 14);
+        assert_eq!(finops.enabled_panels.len(), 18);
         assert!(finops.is_panel_enabled("cost-governance"));
         assert!(!finops.is_panel_enabled("hil-queue"));
         assert!(!finops.is_panel_enabled("code-security"));
@@ -929,7 +956,7 @@ mod tests {
             },
         )?;
         assert!(narrowed.active);
-        assert_eq!(narrowed.enabled_panels.len(), 24);
+        assert_eq!(narrowed.enabled_panels.len(), 26);
         assert!(!narrowed.is_panel_enabled("cost-governance"));
         Ok(())
     }

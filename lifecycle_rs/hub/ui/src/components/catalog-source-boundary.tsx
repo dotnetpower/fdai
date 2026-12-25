@@ -102,6 +102,8 @@ function LocalCatalogStatus({ title, connection }: {
               `${selectedChannel} 채널에 등록된 릴리스가 없습니다.`,
             )}</p>;
           }
+          // One release gets the primary action; the rest stay available without competing for attention.
+          const newestPublished = visibleReleases.find(release => release.state === "published")?.id;
           return <ul class="release-preview-list">{visibleReleases.map(release => {
             const detail = data.release_details?.[release.id];
             const channels = releaseChannelsFor(release.id, data);
@@ -151,7 +153,7 @@ function LocalCatalogStatus({ title, connection }: {
                       channel: primaryChannel,
                       rg: primaryRg,
                     })}
-                    class="btn primary"
+                    class={release.id === newestPublished ? "btn primary" : "btn"}
                   >
                     {tr(locale, "Update Azure →", "Azure 업데이트 →")}
                   </Link>

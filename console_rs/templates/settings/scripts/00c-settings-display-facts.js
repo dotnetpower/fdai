@@ -125,8 +125,65 @@
     return notice === "none" ? LICENSE_OK : [notice, notice];
   }
 
+  // PostgreSQL reports its size in MB ("1772 MB"); a value past 1 GB reads better in GB.
+  function sizeText(raw) {
+    return String(raw == null ? "" : raw).replace(/\b(\d{4,}) MB\b/g, (whole, mb) =>
+      (Number(mb) >= 1024 ? `${(Number(mb) / 1024).toFixed(1)} GB` : whole));
+  }
+
+  // What to say about one alert delivery. Each cause needs its own evidence in the recorded error.
+  const DELIVERY_CAUSES = [
+    [/WorkflowTriggerIsNotEnabled|trigger is not enabled|state 'Suspended'/i,
+      ["알림을 받는 Teams 워크플로가 꺼져 있어 전달되지 않았습니다.", "The Teams workflow that receives alerts is turned off, so the alert was not delivered."],
+      ["Power Automate에서 알림용 워크플로를 다시 켜세요.", "Turn the alert workflow back on in Power Automate."]],
+    [/\b(?:http )?40[13]\b|unauthori[sz]ed|forbidden/i,
+      ["받는 서비스가 접근을 거부해 전달되지 않았습니다.", "The receiving service refused access, so the alert was not delivered."],
+      ["외부 연동 설정에서 채널의 주소와 인증 값을 확인하세요.", "Check the channel address and credentials in the integration settings."]],
+    [/\b(?:http )?(?:404|410)\b|not found/i,
+      ["알림을 받을 주소를 찾을 수 없어 전달되지 않았습니다.", "The receiving address was not found, so the alert was not delivered."],
+      ["외부 연동 설정에서 웹훅 주소가 맞는지 확인하세요.", "Check the webhook address in the integration settings."]],
+    [/\b(?:http )?429\b|too many requests/i,
+      ["짧은 시간에 요청이 많아 받는 서비스가 알림을 거절했습니다.", "The receiving service rejected the alert because of too many requests."],
+      ["잠시 뒤 다음 알림이 정상으로 전달되는지 확인하세요.", "Check that the next alert is delivered after a short wait."]],
+    [/timed? ?out|timeout/i,
+      ["받는 서비스가 제시간에 응답하지 않아 전달을 확인하지 못했습니다.", "The receiving service did not answer in time, so delivery is not confirmed."],
+      ["받는 서비스의 상태를 확인하세요.", "Check the status of the receiving service."]],
+    [/\bhttp 5\d\d\b/i,
+      ["받는 서비스에 오류가 생겨 전달되지 않았습니다.", "The receiving service had an error, so the alert was not delivered."],
+      ["받는 서비스의 상태를 확인하세요.", "Check the status of the receiving service."]],
+  ];
+  const DELIVERY_OTHER = {
+    recorded: [["알림이 전달되지 않았습니다. 기록된 오류는 아래 추적 정보에 있습니다.", "The alert was not delivered. The recorded error is in the tracking section below."],
+      ["추적 정보의 오류 내용을 확인한 뒤 외부 연동 설정을 점검하세요.", "Read the error in the tracking section, then check the integration settings."]],
+    unrecorded: [["알림이 전달되지 않았습니다. 실패 이유는 기록되지 않았습니다.", "The alert was not delivered. No reason was recorded."],
+      ["외부 연동 설정에서 채널 연결을 확인하세요.", "Check the channel connection in the integration settings."]],
+    delivered: [["알림이 정상으로 전달되었습니다.", "The alert was delivered."], null],
+    waiting: [["알림을 아직 전달하는 중입니다.", "The alert is still being delivered."], null],
+  };
+  const DELIVERY_STATE = {
+    delivered: ["전달 완료", "Delivered", "live"],
+    failed: ["전달 실패", "Delivery failed", "sec"],
+    waiting: ["전달 중", "In progress", "sre"],
+  };
+
+  function deliveryText(record) {
+    const rec = record || {};
+    const state = String(rec.state || "").toLowerCase();
+    const error = [rec.last_error_code, rec.http_status != null ? `HTTP ${rec.http_status}` : "", rec.error_detail].filter(Boolean).join(" ");
+    const kind = state === "delivered" || state === "sent" ? "delivered"
+      : (state === "failed" || state === "dlq" || rec.last_error_code ? "failed" : "waiting");
+    const cause = kind === "failed" ? DELIVERY_CAUSES.find(([pattern]) => pattern.test(error)) : null;
+    const [summary, next] = cause ? cause.slice(1)
+      : DELIVERY_OTHER[kind === "failed" ? (rec.last_error_code || rec.error_detail ? "recorded" : "unrecorded") : kind];
+    const channel = String(rec.channel_kind || "").trim();
+    const name = channel ? channel.charAt(0).toUpperCase() + channel.slice(1).toLowerCase() : "";
+    const what = String(rec.conversation_id || "").startsWith("alert:") ? "경보 알림" : "알림";
+    const [status, , tone] = DELIVERY_STATE[kind];
+    return { title: `${name ? `${name} ` : ""}${what} · ${status}`, status, tone, summary, next };
+  }
+
   window.fdaiSettingsFacts = {
-    probeText, readinessReason, activeT1Model, isMeasuredT1, t1PoolCounts, signatureStage, serviceHealthText, editionText, licenseText,
+    sizeText, deliveryText, probeText, readinessReason, activeT1Model, isMeasuredT1, t1PoolCounts, signatureStage, serviceHealthText, editionText, licenseText,
   };
 
   // Screens render the Korean text; the locale switch swaps it through this catalog.
@@ -137,7 +194,9 @@
     "반입한 묶음의 공개키 서명과 체크섬을 배포할 때 검증합니다.": "The imported bundle's signature and checksum are checked at deployment.",
     "hub.msfdai.com 서명 이미지를 배포할 때 검증합니다. 실패해도 소스 빌드로 바꾸지 않습니다.": "The signed hub.msfdai.com image is checked at deployment. A failure never switches to a source build.",
   };
-  Object.values(PROBE_TEXT).concat(Object.values(EDITION_TEXT).map((pair) => [pair]), [[LICENSE_OK]])
+  const DELIVERY_PAIRS = DELIVERY_CAUSES.map((entry) => entry.slice(1)).concat(Object.values(DELIVERY_OTHER), [Object.values(DELIVERY_STATE)])
+    .map((pairs) => pairs.filter(Boolean));
+  Object.values(PROBE_TEXT).concat(DELIVERY_PAIRS, Object.values(EDITION_TEXT).map((pair) => [pair]), [[LICENSE_OK]])
     .forEach((pairs) => pairs.forEach(([ko, en]) => { if (ko !== en) CATALOG[ko] = en; }));
   if (window.fdaiV1I18n && typeof window.fdaiV1I18n.registerCatalog === "function") {
     window.fdaiV1I18n.registerCatalog(CATALOG);

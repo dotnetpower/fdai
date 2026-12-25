@@ -246,7 +246,9 @@
       var rawRuleLabel = item.rule_label_ko || "";
       var isUnmappedRuleLabel = !rawRuleLabel || looksLikeMachineKey(rawRuleLabel) ||
         !/[\uAC00-\uD7A3]/.test(rawRuleLabel);
-      var ruleLabel = (!isUnmappedRuleLabel)
+      // The rule catalog names the resource type exactly, so it wins over the recorded label.
+      var catalogRuleLabel = opsRuleNameKo(ruleId);
+      var ruleLabel = catalogRuleLabel ? catalogRuleLabel : (!isUnmappedRuleLabel)
         ? rawRuleLabel
         : (ruleId ? hzRuleId(ruleId) : rawRuleLabel);
       var actionType = item.action_type || "";
@@ -278,7 +280,9 @@
       var effectiveTitleSubj = isRegoLoopMeasure ? "전체 정책 규칙 (OPA Rego)" : subj;
       var title = hzClean(titleNeedsUpgrade
         ? (effectiveTitleSubj + ": " + (remediationLabel || actionLabel))
-        : rawTitle);
+        : (catalogRuleLabel && rawRuleLabel && rawTitle.indexOf(rawRuleLabel) === 0
+          ? catalogRuleLabel + rawTitle.slice(rawRuleLabel.length)
+          : rawTitle));
       var rawSummary = item.summary_ko || "";
       var summaryNote = hzClean((!rawSummary || looksLikeMachineKey(rawSummary))
         ? (actorDisplay + "에서 " + targetLabel + " 대상 '" + (remediationLabel || actionLabel) + "' 작업을 기록했습니다.")
@@ -329,13 +333,10 @@
         rollback: modeKo === "감시 전용" ? "해당 없음 (감시 전용)" : "안전 롤백 경로 연결",
         recordedPhase: item.recorded_phase || "close",
         summaryNote: summaryNote,
-        hasRealDiff: (item.category === "action" || item.category === "approval") && !!actionType,
-        preLines: (item.category === "action" || item.category === "approval") && !!actionType
-          ? [{ type: "del", text: "대상 리소스: " + targetLabel + (ruleLabel ? (" · 규칙: " + ruleLabel) : "") }]
-          : [],
-        postLines: (item.category === "action" || item.category === "approval") && !!actionType
-          ? [{ type: "add", text: (item.status_ko || "기록됨") + " · " + (remediationLabel || actionLabel) }]
-          : [],
+        // The ledger stores no before/after values, so there is nothing to compare.
+        hasRealDiff: false,
+        preLines: [],
+        postLines: [],
         raw: item
       };
     }
@@ -943,7 +944,7 @@
           : (sp.actor ? hzActor(sp.actor) : "FDAI 시스템");
         var sourceKo = sp.source_table === "process_event" ? "워크플로 실행 기록" : "운영 이력 기록";
         var decisionTier = sp.decision_tier || (sp.source_table === "process_event" ? "워크플로 제어" : "관측·기록");
-        var stepLabelKo = sp.step_label_ko || "";
+        var stepLabelKo = opsRuleNameKo(sp.step_id) || sp.step_label_ko || "";
         var spTime = pickEventTimestamp(sp);
         var rawSum = sp.summary || "";
         var cleanBody = (!rawSum || looksLikeMachineKey(rawSum))
@@ -968,7 +969,7 @@
           durationMs: durationMs,
           durationMeasured: isMeasuredDur,
           latencyLabel: latencyLabel,
-          dur: latencyLabel || stepLabelKo || "즉시 기록",
+          dur: latencyLabel || "즉시 기록",
           tier: (sp.mode_label_ko || "감시 전용") + " · " + decisionTier + " · " + sourceKo,
           sourceLabel: sourceKo,
           status: sp.status || "기록 완료",
@@ -1086,7 +1087,7 @@
         return curMs > bestMs ? sp : best;
       }, null);
       var bnLabel = bnSpan ? (bnSpan.name + " (" + (typeof bnSpan.durationMs === "number" ? formatTraceDurationKo(bnSpan.durationMs) : (bnSpan.dur || "-")) + ")") : "단일 단계";
-      setPillDrawerAttrs("evTraceStatCount", "실시간 실행 추적 집계", "식별된 추적 사건|" + (typeof data.correlation_total === "number" ? fmtNum(data.correlation_total) + "개" : "미측정") + ";목록 표시|최근 " + fmtNum(avail.length) + "개;현재 선택 사건|" + traceTargetDisplay + ";단계 수|" + spanText, "사건 추적 번호|" + cid);
+      setPillDrawerAttrs("evTraceStatCount", "실시간 실행 추적 집계", "추적 사건 전체|" + (typeof data.correlation_total === "number" ? fmtNum(data.correlation_total) + "개" : "미측정") + ";지금 보고 있는 사건|" + traceTargetDisplay, "사건 추적 번호|" + cid);
       setPillDrawerAttrs("evTraceStatDuration", "실시간 실행 추적 집계", "총 소요 시간|" + durLabel + ";단계 수|" + fmtNum(spans.length) + "개;최장 구간|" + bnLabel, "사건 추적 번호|" + cid);
       setPillDrawerAttrs("evTraceStatComplete", "실시간 실행 추적 집계", "무결성 상태|" + TRACES[cid].complete + ";권한 경계|조회 전용 (재실행 불가);대상|" + traceTargetDisplay, "사건 추적 번호|" + cid);
 
@@ -1195,40 +1196,25 @@
         }
         var sevKo = c.severity_label_ko || hzSeverity(c.projected_severity || "medium");
         var actorKo = hzActor(c.actor || "Heimdall");
-        function humanizeRcaTitle(raw) {
-          var s = String(raw || "").trim();
-          if (!s) return "";
-          var polM = s.match(/^Azure Policy NonCompliant:\s*([0-9a-f-]{8,36})(?:\s*\((\d+)\s+resources?\))?/i);
-          if (polM) {
-            var polId = polM[1].toLowerCase();
-            var resCnt = polM[2] ? (" · 대상 " + polM[2] + "건") : "";
-            var KNOWN_POL = {
-              "404c3081-a854-4457-ae30-26a93ef643f9": "스토리지 계정 HTTPS 전용 전송 필수",
-              "b2982f36-99f2-4db5-8eff-283140c09693": "스토리지 공용 네트워크 액세스 차단",
-              "0a914e76-4921-4c19-b460-a2d36003525a": "구독 보안 담당자 연락처 구성",
-              "c3d20c29-b36d-48fe-808b-99a87530ad99": "Key Vault 진단 로그 활성화",
-              "1f314764-cb73-4fc9-b863-8eca98ac36e9": "Key Vault 퍼지 보호 활성화",
-              "0b60c0b2-2dc2-4e1c-b5c9-abbed971de53": "Key Vault 일시 삭제 활성화",
-              "4f4f78cc-4539-4d4a-b2d1-25b21912c714": "가상 머신 취약점 평가 활성화",
-              "fc4d8e41-e223-45ea-9bf5-eada37891d87": "Azure Policy 보안 기준선 미준수",
-              "ca88aadc-3a41-4259-b6d4-4be6b3a7f5e1": "Azure Policy 리소스 규정 미준수"
-            };
-            var knownName = KNOWN_POL[polId];
-            return knownName
-              ? ("Azure Policy 미준수 · " + knownName + resCnt)
-              : ("Azure Policy 규정 미준수 (정책 " + polId.slice(0, 8) + "…" + resCnt + ")");
-          }
-          return s;
-        }
         var rawTitle = (c.title_ko && !looksLikeMachineKey(c.title_ko))
           ? c.title_ko
           : ((c.title && !looksLikeMachineKey(c.title)) ? c.title : (key + " 운영 이상 원인 분석"));
-        var titleKo = humanizeRcaTitle(rawTitle);
-        var summaryKo = (c.summary_ko && !looksLikeMachineKey(c.summary_ko))
-          ? c.summary_ko
-          : (c.summary || titleKo || "운영 이상이 감지되었습니다.");
-        var shortTitle = titleKo.length > 26 ? (titleKo.slice(0, 25) + "…") : titleKo;
-        var caseIcon = c.target_icon || rcaIconForText(titleKo + " " + summaryKo);
+        var finding = evFindingName(rawTitle, c.summary);
+        var hypRuleId = isHypCase && h0 ? String(h0.rule_id || "") : "";
+        if (opsRuleNameKo(hypRuleId)) {
+          finding.name = opsUnmetPolicyKo(opsRuleNameKo(hypRuleId));
+          finding.target = evTargetNameKo(h0.target_short);
+          finding.known = true;
+        }
+        var titleKo = finding.name;
+        var problemKo = finding.reason || finding.name;
+        var summaryKo = finding.known
+          ? ((finding.target || "규칙 평가") + (problemKo === titleKo ? "에서 이 문제가 확인됐습니다." : ("에서 확인된 문제: " + problemKo + ".")))
+          : ((c.summary_ko && !looksLikeMachineKey(c.summary_ko)) ? c.summary_ko : (titleKo || "운영 이상이 감지되었습니다."));
+        var outcomeKo = isGrounded
+          ? (isHypCase ? "규칙 평가 결과가 근거이며, 리소스는 변경하지 않았습니다." : "직접 연결된 기록에서 근거가 확인되었습니다.")
+          : "직접 연결된 변경 기록이 없어 원인은 아직 정하지 않았습니다.";
+        var caseIcon = c.target_icon || rcaIconForText(rawTitle + " " + (c.summary || ""));
 
         var matchedTransIds = {};
         matchedTrans.forEach(function (mt) {
@@ -1254,7 +1240,7 @@
                 icon: "/agent-icons/forseti.svg",
                 title: h0.rule_label_ko || hzRuleId(h0.rule_id || "정책 규칙"),
                 sub: "감사 #" + (h0.seq || "-") + " · OPA 평가",
-                detail: h0.rca_cause || summaryKo
+                detail: evPlainCause(h0.rca_cause, true) || summaryKo
               }
             : {
                 id: "prop", x: 282,
@@ -1262,7 +1248,7 @@
                 icon: "/azure-icons/monitor.svg",
                 title: "직접 상태 전이 없음",
                 sub: "연관 전이 0건 · 추측 금지",
-                detail: "사건 추적 번호(" + (c.correlation_id || "-") + ")와 직접 연결된 상태 변경 이력이 기록되지 않아 전파 경로를 추측하지 않고 보류했습니다.",
+                detail: "이 사건과 직접 연결된 상태 변경 기록이 없어 전파 경로를 추측하지 않았습니다.",
                 uncertain: true
               });
 
@@ -1276,7 +1262,10 @@
             ];
 
         var timelineEvents = Array.isArray(c.timeline_events) && c.timeline_events.length > 0
-          ? c.timeline_events
+          ? c.timeline_events.map(function (te) {
+              var teFinding = te ? evFindingName(te.title, c.summary) : null;
+              return teFinding && teFinding.known ? Object.assign({}, te, { title: teFinding.name }) : te;
+            })
           : [{ offset: "T0 (감지)", kind: isHypCase ? "hypothesis" : "incident", title: titleKo, source: actorKo, timestamp: c.opened_at || "", isCausal: true }].concat(
               matchedTrans.slice(0, 4).map(function (mt) {
                 return { offset: "연관 전이", kind: "transition", title: hzResourceType(mt.subject_short || "관측 대상") + " (" + hzMode(mt.from_state) + " → " + hzMode(mt.to_state) + ")", source: mt.source_identity || "상태 전이 기록", timestamp: pickEventTimestamp(mt), isCausal: true };
@@ -1284,7 +1273,7 @@
             );
 
         var humanizeHypText = function (rawText) {
-          var s = hzCausalConcepts(rawText);
+          var s = hzCausalConcepts(evPlainCause(rawText));
           if (!s) return s;
           s = s.replace(/\(([a-z_]+)\s*(?:→|->)\s*([a-z_]+)\)/gi, function (_, a, b) {
             return "(" + hzMode(a) + " → " + hzMode(b) + ")";
@@ -1297,49 +1286,46 @@
         var competingHyps = Array.isArray(c.competing_hypotheses) && c.competing_hypotheses.length > 0
           ? c.competing_hypotheses.map(function (h) {
               if (!h || typeof h !== "object") return h;
+              var ownCause = h.verdict !== "refuted";
               return Object.assign({}, h, {
-                title: humanizeHypText(h.title),
+                title: ownCause ? titleKo : humanizeHypText(h.title),
+                verdictLabel: evVerdictKo(h.verdict, h.verdictLabel || h.verdict_label),
                 supporting: humanizeHypText(h.supporting),
-                missingOrRefuting: humanizeHypText(h.missingOrRefuting)
+                missingOrRefuting: humanizeHypText(h.missingOrRefuting || h.missing_or_refuting)
               });
             })
           : [
               {
                 verdict: isGrounded ? "adopted" : "abstained",
-                verdictLabel: isGrounded ? "근거 확인" : "근거 부족 보류",
+                verdictLabel: isGrounded ? "근거 확인" : "판단 보류",
                 title: titleKo,
-                supporting: summaryKo + " (" + actorKo + ")",
-                missingOrRefuting: isGrounded ? "운영 이력 및 관측 기록과 일치" : "사건 correlation_id와 직접 연결된 상태 전이·배포 변경 이력 미수집"
+                supporting: summaryKo,
+                missingOrRefuting: isGrounded ? "운영 이력 및 관측 기록과 일치" : "이 사건과 직접 연결된 상태 변경·배포 기록이 없습니다."
               }
             ].concat(exclSource.slice(0, 2).map(function (ex) {
               return {
                 verdict: "refuted",
-                verdictLabel: "반증 기각 (비인과)",
+                verdictLabel: "원인 아님",
                 title: hzResourceType(ex.subject_short || "관측 대상") + " (" + hzMode(ex.from_state) + " → " + hzMode(ex.to_state) + ")",
-                supporting: "시각 " + hzTimestamp(pickEventTimestamp(ex)) + " 관측",
-                missingOrRefuting: "사건 추적 번호 및 의존 경로 불일치로 원인에서 배제"
+                supporting: hzTimestamp(pickEventTimestamp(ex)) + "에 관측",
+                missingOrRefuting: "이 사건과 추적 번호도 리소스 연결 관계도 맞지 않아 원인에서 제외했습니다."
               };
             }));
 
         var citations = (Array.isArray(c.evidence_citations) && c.evidence_citations.length > 0)
-          ? c.evidence_citations
-          : [
-              { sourceTag: "운영 이력", title: "관련 감사 기록 필터링해 보기", summary: "사건 추적 번호 " + (c.correlation_id || "-") + " 기준 운영 이력 조회", tab: "audit" },
-              { sourceTag: "실행 추적", title: "단계별 실행 흐름 보기", summary: "감지 → 정책 → 승인 → 실행 → 검증 워터폴", tab: "trace" }
-            ];
+          ? c.evidence_citations.map(function (ec) {
+              return Object.assign({}, ec, {
+                title: String(ec.title || "").replace(/\s*\([a-z_]+(?:\.[a-z_]+)+\)$/, ""),
+                summary: evPlainCause(ec.summary)
+              });
+            })
+          : [];
 
-        function extractRcaTargetName(sumRaw, sumKo, fallback) {
-          var mRes = String(sumRaw || "").match(/resource:[A-Za-z0-9_./-]+\/([A-Za-z0-9_-]+)/);
-          if (mRes && mRes[1]) return mRes[1].replace(/\.+$/, "");
-          var mPref = String(sumKo || "").match(/^([A-Za-z0-9._-]{3,40}):\s/);
-          if (mPref && mPref[1]) return mPref[1].replace(/\.+$/, "");
-          return fallback;
-        }
-        var extractedTarget = extractRcaTargetName(c.summary, summaryKo, titleKo);
+        var targetKo = finding.target || "기록되지 않음";
         var blastRaw = c.blast_radius || null;
         var blastRadius = blastRaw
           ? {
-              targetLabel: blastRaw.target_label || extractedTarget,
+              targetLabel: targetKo,
               targetIcon: blastRaw.target_icon || caseIcon,
               snapshotResources: blastRaw.snapshot_resources,
               snapshotLinks: blastRaw.snapshot_links,
@@ -1347,7 +1333,7 @@
               scopeNote: blastRaw.scope_note || ""
             }
           : {
-              targetLabel: extractedTarget,
+              targetLabel: targetKo,
               targetIcon: caseIcon,
               snapshotResources: null,
               snapshotLinks: null,
@@ -1363,18 +1349,23 @@
           severityRaw: c.projected_severity || "",
           actorRaw: c.actor || "",
           openedAt: c.opened_at || "",
-          title: key + " · " + titleKo,
+          title: key + " · " + titleKo + (finding.target ? (" · " + finding.target) : ""),
+          name: titleKo,
+          targetName: finding.target,
+          ruleId: hypRuleId || finding.ruleId,
+          severityLabel: sevKo,
+          summaryText: summaryKo + " " + outcomeKo,
           sub: (isGrounded ? "핵심 결론: 관측 이력과 직접 근거가 확인되었습니다." : "핵심 결론: 직접 인과 근거가 부족해 원인을 단정하지 않고 보류했습니다.") + " (심각도 " + sevKo + " · " + stateKo + ")",
           badgeTone: isGrounded ? "live" : "human",
-          badgeLabel: isGrounded ? ("근거 확인 · " + stateKo) : ("근거 부족 보류 · " + stateKo),
+          badgeLabel: isGrounded ? ("근거 확인 · " + stateKo) : ("판단 보류 · " + stateKo),
           causalGates: causalGates,
           timelineEvents: timelineEvents,
           competingHypotheses: competingHyps,
           blastRadius: blastRadius,
           linkedHil: Array.isArray(c.linked_hil) ? c.linked_hil : [],
           additionalChecks: isGrounded ? [] : [
-            "사건 추적 번호(" + (c.correlation_id || "-") + ") 기준 배포·설정 변경 감사 기록 확인",
-            "대상 리소스의 상태 전이 수집 파이프라인 및 의존성 스냅샷 최신화 확인"
+            "이 사건 전후의 배포·설정 변경 기록이 있는지 운영 이력에서 확인",
+            "대상 리소스의 상태 변경 기록과 연결 관계가 최신으로 수집되고 있는지 확인"
           ],
           nodes: [
             {
@@ -1383,7 +1374,7 @@
               icon: caseIcon,
               title: titleKo,
               sub: "심각도 " + sevKo + " · " + stateKo,
-              detail: summaryKo + " (담당 관측: " + actorKo + ")",
+              detail: summaryKo + " " + outcomeKo,
               uncertain: !isGrounded
             },
             node2,
@@ -1408,20 +1399,19 @@
             };
           }),
           citations: citations,
-          actionNote: isGrounded
-            ? "실측 근거 기반 읽기 전용 원인 분석입니다. 상태 변경은 반드시 담당자 승인 요청 흐름을 거칩니다."
-            : "근거 부족 보류 상태에서는 자동 조치나 롤백을 제안하지 않습니다. 아래 추가 관측 항목을 먼저 확인하세요.",
-          actions: [
-            { label: "관련 감사 기록 필터링해 보기", tab: "audit" },
-            { label: "장애 대응 화면 열기", href: buildPanelItemUrl("incidents", c.canonical_incident_id || key) },
+          actionNote: isGrounded ? "" : "원인이 확인되기 전에는 자동 조치나 되돌리기를 제안하지 않습니다.",
+          actions: (isHypCase ? [] : [
+            { label: "장애 대응 화면 열기", href: buildPanelItemUrl("incidents", c.canonical_incident_id || key) }
+          ]).concat([
+            { label: "이 사건의 운영 이력 보기", tab: "audit" },
             { label: "AI 채팅으로 추가 원인 조사 질의", chat: true }
-          ],
-          abstainedTitle: isGrounded ? "추가 가설 보류 · 상관관계 ≠ 인과관계" : "근거 부족 보류 · 자동 확정 차단",
+          ]),
+          abstainedTitle: isGrounded ? "원인으로 보지 않은 신호" : "원인을 정할 근거가 부족합니다",
           abstainedBody: isGrounded
-            ? ("실측 근거 범위: 관측 상태 전이 " + transitions.length + "건 대조 완료. 직접 연결 근거가 없는 동시 전이는 원인으로 단정하지 않고 제외 영역으로 분리했습니다.")
-            : ("실측 근거 범위: 관측 상태 전이 " + transitions.length + "건을 대조했으나 직접 인과 경로가 입증되지 않아 추측성 원인 확정을 보류했습니다. (확신도 미측정)")
+            ? ("최근 상태 변경 기록 " + transitions.length + "건 중 이 사건과 직접 연결되지 않은 변경은 원인에서 제외했습니다.")
+            : ("최근 상태 변경 기록 " + transitions.length + "건에서 이 사건과 직접 연결된 변경을 찾지 못했습니다.")
         };
-        selOpts.push({ value: key, label: key + " · " + shortTitle + " (" + (isGrounded ? "근거 확인" : "보류") + ")" });
+        selOpts.push({ value: key, label: key + " · " + titleKo + " (" + (isGrounded ? "근거 확인" : "보류") + ")" });
       });
 
       /* Phase 1 live uplift: surface recent_hypotheses from audit_log as selectable policy hypothesis cases if backend hasn't merged them yet */
@@ -1444,8 +1434,9 @@
           var repeatCount = hypRepeatMap[dedupK] || 1;
           var hKey = "HYP-" + hSeq;
           var ruleKo = h.rule_label_ko || hzRuleId(hRule || "정책 위반 가설");
-          var causeRaw = h.rca_cause || "정책 기준선 위반 원인 가설이 기록되었습니다.";
-          var hIcon = h.target_icon || rcaIconForText(hRule + " " + causeRaw);
+          var hName = opsUnmetPolicyKo(opsRuleNameKo(hRule) || ruleKo);
+          var hIcon = h.target_icon || rcaIconForText(hRule + " " + (h.rca_cause || ""));
+          var causeRaw = evPlainCause(h.rca_cause, Boolean(opsRuleNameKo(hRule))) || "정책 기준선 위반 원인 가설이 기록되었습니다.";
           effectiveGrounded += 1;
           newMap[hKey] = {
             corr: hCorr,
@@ -1453,10 +1444,15 @@
             repeatCount: repeatCount,
             incidentId: "",
             statusRaw: "grounded",
-            severityRaw: "medium",
+            severityRaw: h.severity || "",
             actorRaw: h.actor || "Mimir",
             openedAt: h.created_at || "",
-            title: hKey + " · " + ruleKo + " 위반 원인 가설",
+            title: hKey + " · " + hName + (hTarget ? (" · " + hTarget) : ""),
+            name: hName,
+            targetName: hTarget,
+            ruleId: hRule,
+            severityLabel: h.severity ? hzSeverity(h.severity) : "",
+            summaryText: causeRaw + " 규칙 평가 결과가 근거이며, 리소스는 변경하지 않았습니다.",
             sub: "핵심 결론: OPA 정책 규칙 평가에서 도출된 원인 가설이 운영 이력(#" + hSeq + ")에 봉인되었습니다. (반복 " + repeatCount + "건 · 감시 전용)",
             badgeTone: "live",
             badgeLabel: "근거 확인 · 정책 가설 기록",
@@ -1489,7 +1485,7 @@
             ],
             edges: [
               { x1: 208, x2: 282, label: "규칙 일치" },
-              { x1: 478, x2: 552, label: "보통" }
+              { x1: 478, x2: 552, label: h.severity ? hzSeverity(h.severity) : "기록" }
             ],
             excluded: transitions.slice(0, 3).map(function (tr, ei) {
               return {
@@ -1499,17 +1495,15 @@
               };
             }),
             citations: [
-              { sourceTag: "감사 #" + hSeq, title: ruleKo + " (rca.hypothesis)", summary: causeRaw, timestamp: h.created_at || "", tab: "audit", auditSeq: hSeq },
-              { sourceTag: "실행 추적", title: "연관 실행 흐름 보기", summary: "사건 추적 번호 " + (hCorr || "-"), tab: "trace" }
+              { sourceTag: "감사 #" + hSeq, title: ruleKo, summary: causeRaw, timestamp: h.created_at || "", tab: "audit", auditSeq: hSeq }
             ],
-            actionNote: "정책 위반 원인 가설이 불변 원장에 기록되었습니다. 교정 조치는 담당자 승인 요청을 통해 실행됩니다.",
+            actionNote: "",
             actions: [
-              { label: "감사 기록 #" + hSeq + " 상세 보기", tab: "audit", auditSeq: hSeq },
               { label: "운영 규칙 카탈로그 확인", href: "/governance/rules" },
               { label: "AI 채팅으로 교정 방안 질의", chat: true }
             ],
-            abstainedTitle: "추가 가설 보류 · 상관관계 ≠ 인과관계",
-            abstainedBody: "규칙 기반 위반 원인은 확인되었으며, 관련 없는 동시 상태 전이는 원인에서 분리했습니다."
+            abstainedTitle: "원인으로 보지 않은 신호",
+            abstainedBody: "최근 상태 변경 기록 " + transitions.length + "건 중 이 사건과 직접 연결되지 않은 변경은 원인에서 제외했습니다."
           };
           selOpts.push({ value: hKey, label: hKey + " · " + ruleKo + " (정책 가설)" });
         });

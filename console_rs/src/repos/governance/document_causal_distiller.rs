@@ -1689,6 +1689,7 @@ pub async fn fetch_live_subscription_shield_projection(db: &DbHandle) -> Value {
     let mut graph_nodes: HashMap<String, super::cross_subscription_graph::CrossSubNodeMeta> =
         HashMap::with_capacity(res_rows.rows.len());
     let mut sub_display_names: HashMap<String, String> = HashMap::new();
+    let mut unattributed_resources: usize = 0;
 
     for row in &res_rows.rows {
         let id = cell_str(row, 0);
@@ -1704,6 +1705,10 @@ pub async fn fetch_live_subscription_shield_projection(db: &DbHandle) -> Value {
         }
         let props: Value = serde_json::from_str(&props_raw).unwrap_or_else(|_| json!({}));
         let sub_id = extract_subscription_scope_from_id(&id, &props);
+        if crate::repos::overview::is_unattributed_subscription_key(&sub_id) {
+            unattributed_resources += 1;
+            continue;
+        }
         if (res_type.eq_ignore_ascii_case("subscription")
             || res_type.to_ascii_lowercase().ends_with("/subscriptions"))
             && !name.is_empty()
@@ -1863,6 +1868,7 @@ pub async fn fetch_live_subscription_shield_projection(db: &DbHandle) -> Value {
         "freshness_seconds": freshness_seconds,
         "freshness_bound_seconds": MAX_ONTOLOGY_PROJECTION_FRESHNESS_SECS,
         "total_resources": total_resources,
+        "unattributed_resource_count": unattributed_resources,
         "total_links": total_links_used,
         "subscription_count": subscriptions_out.len(),
         "subscriptions": subscriptions_out,

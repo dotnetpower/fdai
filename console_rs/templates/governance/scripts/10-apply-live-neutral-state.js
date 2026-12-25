@@ -266,8 +266,8 @@
         if (n) n.textContent = isNotMeasured ? "승격 심사 미측정" : "승격 심사 불러오는 중...";
         setBadgeEl(document.getElementById("promoDetailBadge"), "neutral", val, true);
         clearEl(document.getElementById("promoChecklist"));
-        const note = document.getElementById("promoRecallNote");
-        if (note) note.textContent = msg;
+        setGovInspectorTitle(n?.closest("aside"), n?.textContent);
+        setGovInspectorSummary(n?.closest("aside"), msg);
         const hist = document.getElementById("promoAuditHistory");
         if (hist) {
           clearEl(hist);
@@ -1435,7 +1435,7 @@
         const setSide = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
         setSide("chgPolicySideModeSummary", `자동 적용 ${enfCnt}건 · 관찰 전용 ${shdCnt}건`);
         setSide("chgPolicySideBlastSummary", maxBlast > 0 ? `최대 ${maxBlast}개 리소스` : "미측정");
-        setSide("chgPolicySideScoreSummary", minScore <= 100 ? `${minScore}% 이상 · 사전 검증(Dry-Run) 필수` : "미측정");
+        setSide("chgPolicySideScoreSummary", minScore <= 100 ? `${minScore}% 이상 · 사전 검증 필수` : "미측정");
       }
     }
 

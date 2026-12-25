@@ -26,55 +26,55 @@
         var pickedHyp = (typeof rcaState.selectedHypIdx === "number" && hListInsp[rcaState.selectedHypIdx])
           ? hListInsp[rcaState.selectedHypIdx]
           : null;
-        var rootNodeInsp = (c.nodes && c.nodes[0]) ? c.nodes[0] : null;
         var brInsp = c.blastRadius || null;
-        var tlInsp = Array.isArray(c.timeline) ? c.timeline : [];
-        var tlSummaryTxt = tlInsp.length > 0
-          ? ((tlInsp[0].offset || "T0") + " · " + (tlInsp[0].title || "-") + (tlInsp.length > 1 ? (" 외 " + (tlInsp.length - 1) + "건") : ""))
-          : (c.openedAt ? safeFormatTimezone(c.openedAt, "full") : "타임라인 미측정");
-        var blastSummaryTxt = brInsp
-          ? ((brInsp.targetLabel || "대상 미지정") + " · " + (typeof brInsp.directAffectedCount === "number" ? (fmtNum(brInsp.directAffectedCount) + "개 리소스") : "영향 미확정"))
-          : "영향 범위 미측정";
-        var summaryNodes = [
+        var itemName = c.name || String(c.title || pickKey).replace(pickKey + " · ", "");
+        var inspKv = function (label, value) {
+          return mk("div", { className: "drawer-kv-cell insp-kv" }, [
+            mk("dt", { text: label }),
+            mk("dd", { className: "insp-kv-wrap", "data-ut-tip": value, text: value })
+          ]);
+        };
+        var pickedTone = pickedHyp ? (pickedHyp.verdict === "adopted" ? "live" : (pickedHyp.verdict === "refuted" ? "neutral" : "human")) : (c.badgeTone || "neutral");
+        var pickedLabel = pickedHyp ? (pickedHyp.verdictLabel || pickedHyp.verdict_label || "판단 보류") : (c.badgeLabel || "확인 중");
+        var inspFacts = pickedHyp
+          ? [
+            inspKv("근거", pickedHyp.supporting || "기록되지 않음"),
+            inspKv(pickedHyp.verdict === "refuted" ? "원인에서 뺀 이유" : (pickedHyp.verdict === "adopted" ? "확인 방법" : "부족한 근거"), pickedHyp.missingOrRefuting || pickedHyp.missing_or_refuting || "기록되지 않음")
+          ]
+          : [
+            brInsp && brInsp.targetLabel ? inspKv("대상", brInsp.targetLabel) : null,
+            c.severityLabel ? inspKv("심각도", c.severityLabel) : null,
+            c.openedAt ? inspKv("처음 기록된 시각", safeFormatTimezone(c.openedAt, "full")) : null,
+            brInsp && typeof brInsp.directAffectedCount === "number" ? inspKv("영향 범위", fmtNum(brInsp.directAffectedCount) + "개 리소스") : null
+          ].filter(Boolean);
+        inspSumHost.replaceChildren(
           mk("div", { className: "ev-rca-insp-head" }, [
-            mk("span", { className: "insp-title", text: pickedHyp ? ("선택 가설 #" + (rcaState.selectedHypIdx + 1)) : "선택 사건 요약" }),
-            mk("span", { className: "cell-mono", style: { fontSize: "12px", color: "var(--cs-text-soft)" }, text: pickKey })
+            mk("span", { className: "insp-title", text: pickedHyp ? "선택한 가설" : "요약" }),
+            makeStatusInlineEl(pickedTone, pickedLabel)
           ]),
-          mk("div", { className: "ev-rca-insp-title", text: pickedHyp ? (pickedHyp.title || c.title) : (c.title || pickKey) }),
-          mk("div", { className: "ev-rca-insp-meta" }, [
-            makeStatusInlineEl(
-              pickedHyp ? (pickedHyp.verdict === "adopted" ? "live" : (pickedHyp.verdict === "refuted" ? "neutral" : "human")) : (c.badgeTone || "neutral"),
-              pickedHyp ? (pickedHyp.verdictLabel || pickedHyp.verdict_label || (pickedHyp.verdict === "adopted" ? "채택" : (pickedHyp.verdict === "refuted" ? "반증 기각" : "보류"))) : (c.badgeLabel || "확인 중")
-            )
-          ]),
-          mk("dl", { className: "drawer-kv-grid ev-rca-insp-kv" }, [
-            mk("div", { className: "drawer-kv-cell insp-kv" }, [
-              mk("dt", { text: pickedHyp ? "추정 원인 · 지지 근거" : "추정 원인 · 요약" }),
-              mk("dd", { className: "insp-kv-wrap", "data-ut-tip": pickedHyp ? (pickedHyp.supporting || "-") : ((rootNodeInsp && rootNodeInsp.detail) || c.sub || "-"), text: pickedHyp ? (pickedHyp.supporting || "-") : ((rootNodeInsp && rootNodeInsp.detail) || c.sub || "-") })
-            ]),
-            mk("div", { className: "drawer-kv-cell insp-kv" }, [
-              mk("dt", { text: pickedHyp ? "미확인 · 반증 경계" : "근거 경계" }),
-              mk("dd", { className: "insp-kv-wrap", "data-ut-tip": pickedHyp ? (pickedHyp.missingOrRefuting || pickedHyp.missing_or_refuting || "추가 반증 없음") : (c.abstainedTitle || "미확인 항목 없음"), text: pickedHyp ? (pickedHyp.missingOrRefuting || pickedHyp.missing_or_refuting || "추가 반증 없음") : (c.abstainedTitle || "미확인 항목 없음") })
-            ]),
-            mk("div", { className: "drawer-kv-cell insp-kv" }, [
-              mk("dt", { text: "연관 상태 전이 (T0)" }),
-              mk("dd", { className: "insp-kv-wrap", "data-ut-tip": tlSummaryTxt, text: tlSummaryTxt })
-            ]),
-            mk("div", { className: "drawer-kv-cell insp-kv" }, [
-              mk("dt", { text: "영향 범위" }),
-              mk("dd", { className: "insp-kv-wrap", "data-ut-tip": blastSummaryTxt, text: blastSummaryTxt })
-            ])
-          ].filter(Boolean))
-        ];
-        inspSumHost.replaceChildren.apply(inspSumHost, summaryNodes);
+          mk("div", { className: "ev-rca-insp-title", text: pickedHyp ? (pickedHyp.title || itemName) : itemName }),
+          pickedHyp ? mk("span", { hidden: true }) : mk("p", { className: "ev-rca-insp-text", text: c.summaryText || (c.nodes && c.nodes[0] && c.nodes[0].detail) || c.sub || "" }),
+          mk("dl", { className: "drawer-kv-grid ev-rca-insp-kv" }, inspFacts)
+        );
         inspSumHost.setAttribute("data-rca-active-case", pickKey);
         inspSumHost.setAttribute("data-rca-active-hyp", pickedHyp ? String(rcaState.selectedHypIdx) : "case");
+        evNameInspector(document.getElementById("evRcaInspector"), itemName + " · 원인 분석");
+      }
+      var trackHost = document.getElementById("evRcaTracking");
+      if (trackHost) {
+        var tracking = evTrackingDetails([
+          ["사건 ID", pickKey],
+          ["장애 ID", c.incidentId],
+          ["사건 추적 번호", c.corr],
+          ["규칙 ID", c.ruleId]
+        ]);
+        trackHost.replaceChildren.apply(trackHost, tracking ? [tracking] : []);
       }
 
       var citeHost = document.getElementById("evRcaCitations");
       var citeItems = Array.isArray(c.citations) ? c.citations : [];
       if (citeItems.length === 0) {
-        citeHost.replaceChildren(mk("div", { className: "ev-empty-box" }, [mk("span", { text: "근거 인용 항목이 없습니다." })]));
+        citeHost.replaceChildren(mk("div", { className: "ev-empty-box" }, [mk("span", { text: "이 사건에 연결된 근거 기록이 아직 없습니다." })]));
       } else {
         citeHost.replaceChildren.apply(
           citeHost,
@@ -163,7 +163,7 @@
       }
       var hasAuditLink = effectiveRcaActions.some(function (ac) { return ac && ac.tab === "audit"; });
       if (!hasAuditLink) {
-        effectiveRcaActions.push({ label: "연관 감사 로그 필터링 보기", tab: "audit" });
+        effectiveRcaActions.push({ label: "이 사건의 운영 이력 보기", tab: "audit" });
       }
       var hasTraceLink = effectiveRcaActions.some(function (ac) { return ac && ac.tab === "trace"; });
       if (!hasTraceLink && c.corr) {
@@ -1035,20 +1035,20 @@
       document.getElementById("evConvMainTurns").replaceChildren(
         mk("div", { className: "ev-empty-box" }, [mk("span", { text: subText || "표시할 대화 스레드가 없습니다." })])
       );
-      document.getElementById("evConvRefs").replaceChildren(
-        mk("span", { className: "cell-muted", style: { fontSize: "12px" }, text: "참조 근거 없음" })
-      );
-      document.getElementById("evConvMetaId").textContent = "-";
-      var metaSum = document.getElementById("evConvMetaSummary");
-      if (metaSum) metaSum.textContent = "-";
-      document.getElementById("evConvMetaChannel").textContent = "-";
-      document.getElementById("evConvMetaTime").textContent = "-";
-      document.getElementById("evConvMetaEvidence").replaceChildren(
-        mk("span", { className: "cell-muted", style: { fontSize: "12px" }, text: "연결된 실행 기록 없음" })
-      );
-      document.getElementById("evConvIncidentCard").replaceChildren(
-        mk("span", { className: "cell-muted", style: { fontSize: "12px" }, text: "연결된 장애 카드 없음" })
-      );
+      setConversationInspector(null, subText);
+    }
+
+    /** Without a selected conversation the side panel shows one hint instead of empty cells and links. */
+    function setConversationInspector(item, emptyText) {
+      evNameInspector(document.getElementById("evConvInspector"), item ? ("대화 상세 · " + item.title) : "대화 상세");
+      ["evConvMetaGrid", "evConvIncidentSection", "evConvNextSection", "evConvTracking"].forEach(function (id) {
+        document.getElementById(id).hidden = !item;
+      });
+      var hint = document.getElementById("evConvInspectorHint");
+      hint.hidden = !!item;
+      hint.textContent = item ? "" : (CONVERSATIONS.length === 0 && emptyText
+        ? emptyText
+        : "대화를 선택하면 전달된 채널, 상태, 시각을 여기에 보여드립니다.");
     }
 
     function renderConversations() {
@@ -1215,6 +1215,7 @@
         convSyncEl.textContent = "목록 동기화 · " + (convIdx + 1) + " / " + list.length;
         convSyncEl.hidden = false;
       }
+      setConversationInspector(item);
       document.getElementById("evConvTitle").textContent = item.title;
       document.getElementById("evConvSub").textContent = item.channel + " · " + safeFormatTimezone(item.time, "full");
       setBadge(document.getElementById("evConvBadge"), item.tone, item.status);
@@ -1354,6 +1355,9 @@
 
       var incTitleEl = document.getElementById("evConvIncidentTitle");
       var hasLinkedIncident = !!(item.incident && item.incident.isIncident !== false && item.incident.id && /^INC-/i.test(String(item.incident.id)));
+      // The delivery state is already in the summary, so this card stays only for something more.
+      document.getElementById("evConvIncidentSection").hidden =
+        !hasLinkedIncident && (!item.incident.title || item.incident.title === item.title);
       if (incTitleEl) {
         incTitleEl.textContent = hasLinkedIncident ? "관련 장애 카드" : "알림 전달 상태";
       }

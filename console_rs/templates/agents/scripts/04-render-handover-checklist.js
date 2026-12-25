@@ -67,9 +67,9 @@
             ["주요 담당 영역", ownsKoList],
             ["권한 등급", createBadgeEl(auth.tone, auth.label)],
             ["최근 7일 운영 활동", activityText],
-            ["주 / 백업 담당자", (primMissing || bkpMissing) && measured
-              ? createBadgeEl("sre", `주 ${primTxt} · 백업 ${bkpTxt}`)
-              : `주 ${primTxt} · 백업 ${bkpTxt}`],
+            ["담당자", (primMissing || bkpMissing) && measured
+              ? createBadgeEl("sre", stewardPairKo(primTxt, bkpTxt))
+              : stewardPairKo(primTxt, bkpTxt)],
             ["비상 연락 경로", escPath],
             ["최근 주요 활동", recentIssueTxt]
           ]));
@@ -777,7 +777,8 @@
         inspEl.removeAttribute("data-inspected-item");
         const msg = isLiveModeNow() && !actState.activityMeasured
           ? "수집된 에이전트 작업 이력 데이터가 없습니다 (미측정)."
-          : "스윔레인에서 단계를 선택하면 핵심 판단 요약과 페이로드를 표시합니다.";
+          : "왼쪽 목록에서 작업을 선택하면 무엇을 했고 결과가 어땠는지 보여 줍니다.";
+        nameInspector(inspEl, "작업 상세");
         setInspectorContent(inspEl, createEl("div", { className: "insp-card" },
           createSummaryCallout(msg)
         ));
@@ -801,34 +802,31 @@
         : rawStepResult;
       const summarySentence = (activeLogRow && activeLogRow.summary && /[가-힣]/.test(activeLogRow.summary) && !activeLogRow.summary.includes("'live_"))
         ? activeLogRow.summary
+        : /위반 탐지$/.test(actionKo) && ruleKo !== "기록 없음"
+        ? `${targetKo} 점검에서 규칙 위반을 찾았습니다. 어긴 규칙: ${ruleKo}.`
         : `${step.agent} 에이전트가 ${targetKo} 대상으로 '${actionKo}' 작업을 처리했습니다 (${distinctResult}).`;
       const effTime = (activeLogRow && activeLogRow.time) || step.time;
-      const headTitle = activeLogRow
-        ? `로그 #${activeLogRow.rowIndex} · ${step.agent}`
-        : `${step.agent} · ${distinctResult}`;
-      const outcomeSummary = [
-        distinctResult,
-        ruleKo !== "기록 없음" ? ruleKo : "",
-        sevKo !== "미기록" ? sevKo : ""
-      ].filter(Boolean).join(" · ");
       const stepConstraint = String(step.dur || "").toLowerCase().includes("enforce")
-        ? `실행 적용 · 상관 작업 ${traj.steps.length}단계`
-        : `관찰 전용 (리소스 미변경) · 상관 작업 ${traj.steps.length}단계`;
+        ? `${modeKo} · 실행 결과를 반영함`
+        : `${modeKo} · 리소스는 변경하지 않음`;
 
       const cardHead = createEl("div", { className: "insp-card" },
         createEl("div", { className: "ag-insp-head" },
           createEl("span", { className: "ag-avatar" }, createIconEl(step.agent)),
           createEl("div", null,
-            createEl("h4", { text: headTitle }),
-            createEl("p", { text: `${effTime} · ${modeKo}` })
+            createEl("h4", { text: `${step.agent} · ${actionKo}` }),
+            createEl("p", { text: effTime })
           )
         ),
+        createEl("div", { className: "insp-title", text: "요약" }),
         createSummaryCallout(summarySentence),
         createKvGridEl([
-          ["누가 · 모드", `${step.agent} (${modeKo})`],
-          ["실행 대상 · 작업", `${actionKo} · ${targetKo}`],
-          ["판단 · 결과", outcomeSummary || distinctResult],
-          ["제약 · 실행 경계", stepConstraint]
+          ["대상", targetKo],
+          ["한 일", stepConstraint],
+          ["결과", distinctResult],
+          ...(ruleKo !== "기록 없음" ? [["적용한 규칙", ruleKo]] : []),
+          ...(sevKo !== "미기록" ? [["심각도", sevKo]] : []),
+          ...(traj.steps.length > 1 ? [["같은 사건의 작업", `${traj.steps.length}건`]] : [])
         ])
       );
 
@@ -841,7 +839,7 @@
       const payloadDetails = document.createElement("details");
       payloadDetails.className = "drawer-tech-details";
       payloadDetails.appendChild(createEl("summary", null,
-        createEl("span", { text: "이벤트 페이로드 (JSON)" }),
+        createEl("span", { text: "추적 정보 · 원본 기록(JSON)" }),
         createEl("span", { className: "drawer-tech-hint", text: "펼쳐서 확인" })
       ));
       const payloadList = createEl("div", { className: "drawer-tech-list" });
@@ -868,7 +866,7 @@
         className: "cs-btn cs-btn-sm",
         attrs: { "data-action-surface": "navigate" },
         href: Sel.buildUrl("trace", traj.baseCorrelationId || traj.id),
-        text: "분산 추적"
+        text: "단계별 실행 흐름 보기"
       });
       const isHilEvent = step.agent === "Var" || String(step.topic || "").includes("hil") || String(step.topic || "").includes("approval");
       const secAuditOrHilLink = isHilEvent
@@ -882,13 +880,14 @@
             className: "cs-btn cs-btn-sm",
             attrs: { "data-action-surface": "navigate" },
             href: Sel.buildUrl("audit", step.seq != null ? String(step.seq) : step.id),
-            text: "운영 이력(Audit)"
+            text: "운영 이력에서 보기"
           });
       const cardLinks = createEl("div", { className: "insp-card cs-subpanel" },
-        createEl("div", { className: "insp-title", text: "즉시 행동" }),
+        createEl("div", { className: "insp-title", text: "더 확인할 곳" }),
         createEl("div", { className: "ag-insp-action-bar" }, primaryAskBtn, secTraceLink, secAuditOrHilLink)
       );
 
+      nameInspector(inspEl, `${step.agent} · ${actionKo}`);
       setInspectorContent(inspEl, [cardHead, cardLinks, payloadDetails]);
     }
 

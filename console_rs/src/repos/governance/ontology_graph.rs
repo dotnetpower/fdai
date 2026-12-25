@@ -1920,6 +1920,7 @@ pub(super) struct DbRuleMeta {
     pub(super) title_ko: String,
     pub(super) title_en: String,
     pub(super) description_ko: String,
+    pub(super) description_en: String,
     pub(super) resource_type: String,
     pub(super) category: String,
     pub(super) severity: String,

@@ -2,8 +2,9 @@
 //! with zero static secrets for Azure transports.
 //!
 //! Transport priority:
-//! 1. `acs_email`: Azure Communication Services Email via Keyless Managed Identity (`https://communication.azure.com/.default`)
-//! 2. `graph_mail`: Microsoft Graph Mail via Keyless Managed Identity (`https://graph.microsoft.com/.default`)
+//! 1. `graph_mail`: Microsoft Graph Mail via Keyless Managed Identity, see [`super::graph_mail`].
+//! 2. `acs_email`: Azure Communication Services Email via Keyless Managed Identity. Existing
+//!    resources only: the service retires on 2028-09-30.
 //! 3. `smtp`: Pure-Rust SMTP relay (`tokio::net::TcpStream`, `EHLO`/`AUTH PLAIN`/`MAIL FROM`/`RCPT TO`/`DATA`/`QUIT`)
 //! 4. `unconfigured`: Honest `dry_run_unconfigured` outcome with exact attachment byte counts & SHA-256 digests.
 //!
@@ -12,6 +13,7 @@
 //! - Rejects CR/LF/NUL header injection in sender, recipients, subject, attachment filename, and content type.
 //! - Enforces `https://` for ACS Email endpoints and blocks redirects on outbound API calls.
 
+use super::graph_mail::{self, GraphMailSetting};
 use crate::db::{cell_str, DbHandle};
 use fdai_adapter_postgres::pg_quote_literal;
 use fdai_http_runtime::base64::{engine::general_purpose::STANDARD as B64, Engine as _};
@@ -261,10 +263,15 @@ pub fn inspect_mail_transport_status() -> Value {
         .map(|(_, sender, _)| mask_sender_address(sender));
     let acs_meta = resolved_acs.as_ref().and_then(|(_, _, meta)| meta.as_ref());
 
-    let graph_sender = read_trimmed_env("FDAI_GRAPH_MAIL_SENDER");
-    let graph_ready = graph_sender
-        .as_deref()
-        .is_some_and(is_valid_email_addr);
+    let (graph_config, graph_source, graph_error) = match graph_mail::current_setting() {
+        GraphMailSetting::NotConfigured => (None, None, None),
+        GraphMailSetting::Ready(config, source) => (Some(config), Some(source), None),
+        GraphMailSetting::Invalid(code, source) => (None, Some(source), Some(code)),
+    };
+    let graph_ready = graph_config.is_some();
+    let graph_sender_masked = graph_config
+        .as_ref()
+        .map(|c| mask_sender_address(&c.sender));
 
     let smtp_host = read_trimmed_env("FDAI_SMTP_HOST");
     let smtp_from = read_trimmed_env("FDAI_SMTP_FROM");
@@ -287,13 +294,11 @@ pub fn inspect_mail_transport_status() -> Value {
         .is_some_and(|h| !has_header_control_chars(h))
         && smtp_from.as_deref().is_some_and(is_valid_email_addr);
 
-    let (active_transport, sender_masked) = if acs_ready {
+    // Unusable Graph settings still select Graph: sending fails there instead of moving elsewhere.
+    let (active_transport, sender_masked) = if graph_source.is_some() {
+        ("graph_mail", graph_sender_masked.clone())
+    } else if acs_ready {
         ("acs_email", acs_sender_masked.clone())
-    } else if graph_ready {
-        (
-            "graph_mail",
-            graph_sender.as_deref().map(mask_sender_address),
-        )
     } else if smtp_ready {
         ("smtp", smtp_from.as_deref().map(mask_sender_address))
     } else {
@@ -302,10 +307,9 @@ pub fn inspect_mail_transport_status() -> Value {
 
     json!({
         "active_transport": active_transport,
-        "configured": active_transport != "unconfigured",
+        "configured": active_transport != "unconfigured" && graph_error.is_none(),
         "sender_masked": sender_masked,
         "acs_enabled": acs_ready,
-        "acs_activation_supported": true,
         "acs_resource": acs_meta.map(|m| json!({
             "resource_group": m.resource_group,
             "acs_name": m.acs_name,
@@ -324,7 +328,11 @@ pub fn inspect_mail_transport_status() -> Value {
             "graph_mail": {
                 "configured": graph_ready,
                 "auth": "keyless_managed_identity",
-                "sender_configured": graph_sender.is_some(),
+                "sender_configured": graph_ready,
+                "sender_masked": graph_sender_masked,
+                "mode": graph_config.as_ref().map(|c| c.mode()),
+                "source": graph_source,
+                "settings_error": graph_error,
             },
             "smtp": {
                 "configured": smtp_ready,
@@ -466,7 +474,34 @@ pub async fn send_email_with_attachments(msg: &EmailMessage) -> EmailDeliveryOut
         }
     }
 
-    // Priority 1: Azure Communication Services Email (Keyless Managed Identity + HTTPS TLS 1.2+)
+    // Priority 1: Microsoft Graph Mail (Keyless Managed Identity + HTTPS TLS 1.2+)
+    let graph_result = match graph_mail::current_setting() {
+        GraphMailSetting::NotConfigured => None,
+        GraphMailSetting::Ready(config, _) => {
+            Some(graph_mail::send_via_graph_mail(&config, msg).await)
+        }
+        GraphMailSetting::Invalid(code, _) => Some(Err(format!("graph_settings_invalid:{code}"))),
+    };
+    if let Some(result) = graph_result {
+        return match result {
+            Ok(message_id) => EmailDeliveryOutcome {
+                status: String::from("sent"),
+                transport: String::from("graph_mail"),
+                message_id,
+                detail: String::from("Email accepted by Microsoft Graph sendMail."),
+                attachments_summary,
+            },
+            Err(err) => EmailDeliveryOutcome {
+                status: String::from("error"),
+                transport: String::from("graph_mail"),
+                message_id: None,
+                detail: err,
+                attachments_summary,
+            },
+        };
+    }
+
+    // Priority 2: Azure Communication Services Email (Keyless Managed Identity + HTTPS TLS 1.2+)
     if let Some((endpoint, sender, _)) = resolve_effective_acs_config() {
         return match send_via_acs_email(&endpoint, &sender, msg).await {
             Ok(message_id) => EmailDeliveryOutcome {
@@ -479,26 +514,6 @@ pub async fn send_email_with_attachments(msg: &EmailMessage) -> EmailDeliveryOut
             Err(err) => EmailDeliveryOutcome {
                 status: String::from("error"),
                 transport: String::from("acs_email"),
-                message_id: None,
-                detail: err,
-                attachments_summary,
-            },
-        };
-    }
-
-    // Priority 2: Microsoft Graph Mail (Keyless Managed Identity + HTTPS TLS 1.2+)
-    if let Some(sender) = read_trimmed_env("FDAI_GRAPH_MAIL_SENDER") {
-        return match send_via_graph_mail(&sender, msg).await {
-            Ok(message_id) => EmailDeliveryOutcome {
-                status: String::from("sent"),
-                transport: String::from("graph_mail"),
-                message_id,
-                detail: String::from("Email dispatched via Microsoft Graph sendMail."),
-                attachments_summary,
-            },
-            Err(err) => EmailDeliveryOutcome {
-                status: String::from("error"),
-                transport: String::from("graph_mail"),
                 message_id: None,
                 detail: err,
                 attachments_summary,
@@ -529,7 +544,7 @@ pub async fn send_email_with_attachments(msg: &EmailMessage) -> EmailDeliveryOut
                 transport: String::from("smtp"),
                 message_id: None,
                 detail: format!(
-                    "SMTP TLS mode '{tls_mode}' fails closed until direct tokio-rustls TLS framing is enabled for console_rs SMTP; use FDAI_ACS_EMAIL_ENDPOINT or FDAI_GRAPH_MAIL_SENDER for native HTTPS TLS 1.2+ delivery, or FDAI_SMTP_TLS_MODE=plain for an authorized local loopback relay."
+                    "SMTP TLS mode '{tls_mode}' fails closed until direct tokio-rustls TLS framing is enabled for console_rs SMTP; connect Microsoft Graph mail in Settings > integrations for native HTTPS TLS 1.2+ delivery, or FDAI_SMTP_TLS_MODE=plain for an authorized local loopback relay."
                 ),
                 attachments_summary,
             };
@@ -689,7 +704,7 @@ async fn send_via_acs_email(
 
     let adapter = KeylessAzureAdapter::try_new(None).map_err(|e| e.to_string())?;
     let token = adapter
-        .acquire_bearer_token("https://communication.azure.com/.default", None)
+        .acquire_bearer_token("https://communication.azure.com", None)
         .await
         .map_err(|e| format!("acs_token_acquisition_failed: {e}"))?;
 
@@ -737,58 +752,7 @@ async fn send_via_acs_email(
     Ok(msg_id)
 }
 
-async fn send_via_graph_mail(sender: &str, msg: &EmailMessage) -> Result<Option<String>, String> {
-    if !is_valid_email_addr(sender) || sender.contains('/') || sender.contains("..") {
-        return Err(String::from("graph_invalid_sender_address"));
-    }
-
-    let adapter = KeylessAzureAdapter::try_new(None).map_err(|e| e.to_string())?;
-    let token = adapter
-        .acquire_bearer_token("https://graph.microsoft.com/.default", None)
-        .await
-        .map_err(|e| format!("graph_token_acquisition_failed: {e}"))?;
-
-    let encoded_sender = percent_encode_path_segment(sender.trim());
-    let url = format!("https://graph.microsoft.com/v1.0/users/{encoded_sender}/sendMail");
-    let to_arr: Vec<Value> = msg
-        .recipients
-        .iter()
-        .map(|r| json!({ "emailAddress": { "address": r.trim() } }))
-        .collect();
-    let att_arr: Vec<Value> = msg
-        .attachments
-        .iter()
-        .map(|a| {
-            json!({
-                "@odata.type": "#microsoft.graph.fileAttachment",
-                "name": a.filename.trim(),
-                "contentType": a.content_type.trim(),
-                "contentBytes": B64.encode(&a.bytes),
-            })
-        })
-        .collect();
-
-    let payload = json!({
-        "message": {
-            "subject": msg.subject,
-            "body": {
-                "contentType": "HTML",
-                "content": msg.html_body,
-            },
-            "toRecipients": to_arr,
-            "attachments": att_arr,
-        },
-        "saveToSentItems": true
-    });
-
-    let (status, req_id, _) = post_https_json(&url, &token, &payload).await?;
-    if !(200..300).contains(&status) {
-        return Err(format!("graph_mail_http_status_{status}"));
-    }
-    Ok(req_id)
-}
-
-async fn post_https_json(
+pub(super) async fn post_https_json(
     url: &str,
     bearer_token: &str,
     payload: &Value,
@@ -947,7 +911,7 @@ fn has_header_control_chars(s: &str) -> bool {
     s.bytes().any(|b| b == b'\r' || b == b'\n' || b == 0)
 }
 
-fn is_valid_email_addr(raw: &str) -> bool {
+pub(super) fn is_valid_email_addr(raw: &str) -> bool {
     let s = raw.trim();
     if s.len() < 5
         || s.len() > 254
@@ -975,7 +939,7 @@ fn is_loopback_host(host: &str) -> bool {
     )
 }
 
-fn percent_encode_path_segment(raw: &str) -> String {
+pub(super) fn percent_encode_path_segment(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len() + 12);
     for b in raw.bytes() {
         if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
@@ -991,7 +955,7 @@ fn sanitize_err_token(raw: &str) -> String {
     raw.chars().filter(|c| !c.is_control()).take(48).collect()
 }
 
-fn read_trimmed_env(key: &str) -> Option<String> {
+pub(super) fn read_trimmed_env(key: &str) -> Option<String> {
     env::var(key)
         .ok()
         .map(|v| v.trim().to_string())

@@ -282,6 +282,9 @@ pub fn activity_event_to_row(event: &Value, subscription_id: &str) -> Option<Val
     for (column, pointer) in super::collectors::ACTIVITY_REQUEST_COLUMNS {
         put(column, text(&body, pointer));
     }
+    if body.as_object().is_some_and(|o| !o.is_empty()) {
+        put("HasRequestBody", String::from("true"));
+    }
     Some(Value::Object(row))
 }
 

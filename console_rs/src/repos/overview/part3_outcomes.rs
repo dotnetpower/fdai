@@ -784,9 +784,11 @@ pub async fn fetch_control_assurance(db: &DbHandle) -> Value {
             "SELECT count(*) FROM operational_state_transition_coverage"
         ),
         db.query_single_readonly(
-            "SELECT count(*), \
-             count(*) FILTER (WHERE LOWER(COALESCE(value->>'status', 'pending')) IN ('pending', 'awaiting_approval', 'open', '')) \
-             FROM state_kv WHERE key LIKE 'hil_park:%'"
+            concat!(
+                "SELECT count(*), COUNT(*) FILTER (WHERE ",
+                hil_park_pending_predicate_sql!(),
+                ") FROM state_kv kv WHERE kv.key LIKE 'hil_park:%'"
+            )
         ),
     );
 
@@ -1061,15 +1063,17 @@ pub async fn fetch_verticals(db: &DbHandle, period: &str) -> Value {
          FROM audit_log, anchor WHERE created_at >= anchor.ts - CAST({q_iv} AS interval)"
     );
 
-    let (audit_res, inc_res, rules_res, cl_by_rt_res, cost_res, llm_res, code_sec_res) = tokio::join!(
+    let (audit_res, inc_res, rules_res, cl_by_rt_res, cost_res, llm_res, code_issue_counts) = tokio::join!(
         db.query_single_readonly(&audit_sql),
-        db.query_single_readonly(
+        db.query_single_readonly(concat!(
             "SELECT COALESCE(projected_vertical, 'unattributed'), \
              count(*), \
-             count(*) FILTER (WHERE projected_state NOT IN ('resolved', 'closed')) \
+             count(*) FILTER (WHERE ",
+            incident_state_sql!(),
+            " NOT IN ('resolved', 'closed')) \
              FROM operator_incident_projection \
              WHERE valid_to_seq IS NULL AND has_canonical_incident GROUP BY 1 ORDER BY count(*) DESC LIMIT 16"
-        ),
+        )),
         db.query_single_readonly(
             "SELECT COALESCE(value->>'rule_ref', ''), \
              count(*), \
@@ -1093,14 +1097,7 @@ pub async fn fetch_verticals(db: &DbHandle, period: &str) -> Value {
              FROM cost_governance_analytics_run_receipt"
         ),
         db.query_single_readonly("SELECT count(*) FROM llm_invocation"),
-        db.query_single_readonly(
-            "SELECT COALESCE(SUM(CASE WHEN LOWER(COALESCE(elem->>'severity', '')) IN ('critical', 'high', 'p0', 'p1') THEN 1 ELSE 0 END), 0), \
-             count(*) \
-             FROM state_kv, LATERAL jsonb_array_elements( \
-                 CASE WHEN jsonb_typeof(state_kv.value->'issues') = 'array' THEN state_kv.value->'issues' ELSE '[]'::jsonb END \
-             ) AS issue(elem) \
-             WHERE state_kv.key LIKE 'runtime:code-security-issues:%'"
-        ),
+        crate::repos::operations::fetch_code_issue_counts(db),
     );
 
     let (Ok(a), Ok(inc)) = (audit_res, inc_res) else {
@@ -1225,11 +1222,8 @@ pub async fn fetch_verticals(db: &DbHandle, period: &str) -> Value {
         }
     }
     if !has_baseline_outcomes {
-        let (sec_high, sec_total) = code_sec_res
-            .ok()
-            .and_then(|res| res.rows.into_iter().next())
-            .map(|r| (cell_i64(&r, 0).unwrap_or(0), cell_i64(&r, 1).unwrap_or(0)))
-            .unwrap_or((0, 0));
+        let code_issues = code_issue_counts.unwrap_or_default();
+        let (sec_high, sec_total) = (code_issues.critical_high, code_issues.total);
         if sec_total > 0 {
             cs_eval += sec_total;
             cs_viol += sec_high;

@@ -137,23 +137,29 @@
         triggerEl,
         itemId: branch.branch_id,
         skipUrl: true,
-        title: `${branch.label || branch.branch_id} · What-If 분기`,
+        title: branch.label || branch.branch_id,
         badge: label,
         tone,
-        meta: `${report.target?.label || report.target?.id || "-"} · 실행 권한 없음`,
-        summary: `개입 do(${report.treatment_node}=${branch.do_value}) 적용 시 '${report.outcome_node}' 예측값은 ${branch.predicted_outcome} ${unit}이며 Conformal 신뢰구간은 ${intervalTxt}입니다. 시뮬레이션은 운영 변경 권한을 부여하지 않습니다.`,
+        meta: `가상 시뮬레이션 · ${report.target?.label || report.target?.id || "-"}`,
+        summary: `이 변경을 적용하면 예상 결과는 ${branch.predicted_outcome} ${unit}입니다. 계산만 한 결과이며 실제 환경은 바뀌지 않습니다.`,
         primaryFacts: [
-          ["예측 결과", `${branch.predicted_outcome} ${unit}`],
-          ["Conformal 구간", intervalTxt],
-          ["수렴 / 스텝", `${branch.converged ? "수렴" : "비수렴"} (${branch.steps_executed}회)`],
-          ["억제 / 불확실 엣지", `억제 ${branch.inhibited_edges} · 불확실 ${branch.uncertain_edges}`]
+          ["예상 범위", intervalTxt],
+          ["계산 상태", branch.converged ? "결과가 안정적으로 수렴함" : "결과가 수렴하지 않아 신뢰하기 어려움"],
+          ["불확실한 연결", `${branch.uncertain_edges}개`],
+          ["영향이 막힌 연결", `${branch.inhibited_edges}개`],
+          ["비용 변화", branch.cost_delta || ""]
         ],
+        nextStep: branch.safety_status === "recommended"
+          ? "정책 규칙에서 적용 조건을 확인한 뒤 변경 제안을 검토하세요."
+          : "이 결과만으로 변경하지 마세요. 불확실한 연결의 근거를 먼저 확인하세요.",
         techFacts: [
-          ["ActionType", branch.action_type_id || report.action_type_id || "-"],
-          ["Scenario Digest", branch.scenario_digest || "-"],
-          ["Comparison Digest", report.comparison_digest || "-"],
-          ["Ontology Grounding", `${report.ontology_grounding || "-"} (${report.ontology_revision || "-"})`],
-          ["Execution Authority", "false (lab-sandbox · 운영 변이 0건)"]
+          ["작업 유형", branch.action_type_id || report.action_type_id || ""],
+          ["변경한 변수", `${report.treatment_node} = ${branch.do_value}`],
+          ["예측한 변수", report.outcome_node || ""],
+          ["계산 횟수", `${branch.steps_executed}`],
+          ["시나리오 해시", branch.scenario_digest || ""],
+          ["비교 해시", report.comparison_digest || ""],
+          ["온톨로지 리비전", report.ontology_revision || ""]
         ],
         href: Sel.buildUrl("rules", report.action_type_id || ""),
         hrefLabel: "정책 규칙 보기 →"
@@ -277,7 +283,7 @@
           note.className = "sl-unmeasured-note";
           note.textContent = report.ontology_grounding === "measured_postgres_ontology"
             ? "해당 리소스에 연결된 1~2-Hop 온톨로지 링크가 없습니다 (고립 노드)."
-            : "로컬 온톨로지 그래프와 매칭된 연결 리소스가 없어 구조 모델만으로 시뮬레이션했습니다 (미수집 0 대체 금지).";
+            : "로컬 온톨로지 그래프와 매칭된 연결 리소스가 없어 구조 모델만으로 시뮬레이션했습니다.";
           blastList.replaceChildren(note);
         } else {
           const frag = document.createDocumentFragment();
@@ -300,17 +306,19 @@
                 itemId: n.id,
                 skipUrl: true,
                 title: n.label || n.id,
-                badge: `${n.hop}-Hop 영향`,
+                badge: n.hop === 1 ? "직접 연결" : `${n.hop}단계 연결`,
                 tone: n.hop === 1 ? "tone-sre" : "tone-neutral",
-                meta: `연결 유형: ${n.via_link || "-"} · ${report.ontology_revision || "-"}`,
-                summary: `시뮬레이션 대상 '${report.target?.label || report.target?.id || "-"}'에서 ${n.hop}-Hop('${n.via_link}')으로 연결된 실제 온톨로지 리소스입니다.`,
+                meta: "시뮬레이션 영향 범위",
+                summary: `시뮬레이션 대상 '${report.target?.label || report.target?.id || "-"}'에 연결된 리소스입니다. 대상을 바꾸면 함께 영향을 받을 수 있습니다.`,
                 primaryFacts: [
-                  ["리소스 유형", n.resource_type || "-"],
-                  ["전파 거리", `${n.hop}-Hop`],
-                  ["관계 유형", n.via_link || "-"],
-                  ["격리 범위", "lab-sandbox (운영 변이 0건)"]
+                  ["리소스 유형", typeof window.fdaiHumanizeAzureType === "function" ? window.fdaiHumanizeAzureType(n.resource_type || "") : (n.resource_type || "")],
+                  ["관계 유형", n.via_link || ""]
                 ],
-                techFacts: [["원본 리소스 ID", n.id || "-"]],
+                techFacts: [
+                  ["원본 리소스 ID", n.id || ""],
+                  ["원본 유형", n.resource_type || ""],
+                  ["온톨로지 리비전", report.ontology_revision || ""]
+                ],
                 href: Sel.buildUrl("ontology", n.id || ""),
                 hrefLabel: "온톨로지 보기 →"
               });

@@ -129,15 +129,31 @@
     function govBpScheduleLabel(rawExpr, rawClass, isEn) {
       const expr = String(rawExpr || "").trim();
       if (expr) {
-        if (!isEn && window.fdaiV1Humanize && typeof window.fdaiV1Humanize.cron === "function") {
+        if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.cron === "function") {
           const koCron = window.fdaiV1Humanize.cron(expr);
-          if (koCron && koCron !== expr) return `${koCron} (${expr})`;
+          if (koCron && koCron !== expr) return koCron;
         }
         return expr;
       }
       const cls = String(rawClass || "").trim();
       if (cls) return isEn ? cls : (typeof hMode === "function" ? hMode(cls) : cls);
       return isEn ? "On-demand" : "수동 요청 시";
+    }
+
+    // The proposals carry one English sentence. Known ones get a short name in both languages.
+    function govBpTitle(intent, isEn) {
+      const s = String(intent || "").trim();
+      if (/^Verify daily inventory configuration baseline alignment/i.test(s)) return isEn ? "Daily configuration baseline check" : "일일 설정 기준선 점검";
+      if (/^Inspect AKS cluster pod lifecycle/i.test(s)) return isEn ? "AKS cluster readiness check" : "AKS 클러스터 준비 상태 점검";
+      return s;
+    }
+
+    function govBpDescription(intent, isEn) {
+      const s = String(intent || "").trim();
+      if (isEn) return s;
+      if (/^Verify daily inventory configuration baseline alignment/i.test(s)) return "리소스 설정이 기준선과 같은지 매일 확인하고, 달라진 항목을 보고합니다.";
+      if (/^Inspect AKS cluster pod lifecycle/i.test(s)) return "AKS 클러스터의 파드 상태와 분석기 준비 상태를 확인합니다.";
+      return "";
     }
 
     function syncGovBlueprintFilterCounts() {
@@ -187,10 +203,6 @@
       const iso = isEn ? (bp.isoEn || bp.isoKo) : (bp.isoKo || bp.isoEn);
       const tools = isEn ? (bp.toolsEn || bp.toolsKo) : (bp.toolsKo || bp.toolsEn);
       const cost = isEn ? (bp.costEn || bp.costKo) : (bp.costKo || bp.costEn);
-      const promoHref = typeof selBuildUrl === "function"
-        ? selBuildUrl("promotion-gates", bp.id)
-        : `/governance/promotion-gates?item=${encodeURIComponent(bp.id)}`;
-
       const fmtBpScope = (rawScope) => {
         const s = String(rawScope || "").trim();
         if (!s) return isEn ? "Not measured" : "미측정";
@@ -204,25 +216,33 @@
         govPushActivity({ domain: "governance", panel: "automation-blueprints", action: "inspect_blueprint", id: bp.id, title });
         window.fdaiOpenFloatingDrawer({
           title,
-          subtitle: isEn ? `Status: ${stateLabel} · ${mode}` : `상태: ${stateLabel} · ${mode}`,
-          badgeText: stateLabel,
+          subtitle: isEn ? "Automation proposal" : "자동화 제안",
+          badgeText: isEn ? (bp.badgeEn || stateLabel) : (bp.badgeKo || stateLabel),
           badgeTone: bp.tone || "neutral",
           facts: [
-            [isEn ? "Target Scope" : "적용 범위", fmtBpScope(bp.scope)],
-            [isEn ? "Isolation Profile" : "격리 프로필", iso],
-            [isEn ? "Allowed Tools" : "허용 도구", tools],
-            [isEn ? "Estimated Cost" : "추정 비용", cost]
-          ],
-          body: isEn
-            ? `Schedule: ${bp.scheduleEn || "-"} · Confidence: ${bp.confidence || "-"} · Verified: ${bp.updatedAtRaw ? hTimestamp(bp.updatedAtRaw) : "Not measured"}`
-            : `실행 주기: ${bp.scheduleKo || "-"} · 신뢰도: ${bp.confidence || "-"} · 최근 갱신: ${bp.updatedAtRaw ? hTimestamp(bp.updatedAtRaw) : "미측정"}`,
+            [isEn ? "What it does" : "하는 일", isEn ? bp.descEn : bp.descKo],
+            [isEn ? "Schedule" : "실행 주기", isEn ? bp.scheduleEn : bp.scheduleKo],
+            [isEn ? "Applies to" : "적용 범위", fmtBpScope(bp.scopeRaw || bp.scope)],
+            [isEn ? "Reads with" : "사용하는 도구", tools],
+            [isEn ? "Limits" : "실행 한도", isEn ? bp.limitEn : bp.limitKo],
+            [isEn ? "Estimated cost" : "예상 비용", cost],
+            [isEn ? "Proposed by" : "제안한 에이전트", bp.proposer],
+            [isEn ? "Confidence" : "제안 신뢰도", bp.confidence],
+            [isEn ? "Last updated" : "마지막 갱신", bp.updatedAtRaw ? hTimestamp(bp.updatedAtRaw) : ""]
+          ].filter(([, v]) => v && v !== "-"),
+          body: govBlueprintSummary({ state: bp.rawState || bp.state, shadowOnly: bp.shadowOnly !== false }, isEn),
           itemId: bp.id,
           triggerEl: triggerEl || null,
           userGesture: opts && Object.prototype.hasOwnProperty.call(opts, "userGesture") ? opts.userGesture : true,
-          techFacts: [[isEn ? "Blueprint ID" : "템플릿 ID", bp.id]],
+          techFacts: [
+            [isEn ? "Proposal ID" : "제안 ID", bp.id],
+            [isEn ? "Schedule expression" : "주기 표현식", bp.scheduleRaw],
+            [isEn ? "Tool IDs" : "도구 ID", bp.rawTools],
+            [isEn ? "Isolation profile" : "격리 프로필", bp.profileId]
+          ].filter(([, v]) => v),
           footerLinks: [
-            { label: isEn ? "Open Promotion Gates →" : "승격 심사 확인 →", href: promoHref },
-            { label: isEn ? "Open Execution Board →" : "자동화 실행 보드 →", href: "/operations/workflow-apps" }
+            { label: isEn ? "Open automation runs" : "자동화 실행 현황 보기", href: "/operations/workflow-apps" },
+            { label: isEn ? "Open promotion review" : "자동화 적용 심사 보기", href: "/governance/promotion-gates" }
           ]
         });
       }
@@ -473,6 +493,12 @@
         const confPart = b.confidence != null && String(b.confidence).trim() !== ""
           ? String(b.confidence)
           : "-";
+        const maxSec = Number(b.isolation_profile?.max_session_seconds || 0);
+        const maxCalls = Number(b.isolation_profile?.max_tool_calls || 0);
+        const limits = {
+          ko: [maxSec ? `최대 ${maxSec >= 60 ? `${Math.round(maxSec / 60)}분` : `${maxSec}초`}` : "", maxCalls ? `도구 호출 ${maxCalls}번` : ""].filter(Boolean).join(" · "),
+          en: [maxSec ? `Up to ${maxSec >= 60 ? `${Math.round(maxSec / 60)} min` : `${maxSec} s`}` : "", maxCalls ? `${maxCalls} tool calls` : ""].filter(Boolean).join(" · ")
+        };
         const rawTitle = String(b.intent || b.title || b.candidate_id || "자동화 템플릿").trim();
         return {
           id: String(b.candidate_id || b.id || `bp-${idx + 1}`),
@@ -480,8 +506,20 @@
           tone: isMat ? "live" : "sre",
           stateLabelKo: `${stKo} · 신뢰도 ${confPart}`,
           stateLabelEn: `${stEn} · Confidence ${confPart}`,
-          titleKo: rawTitle,
-          titleEn: rawTitle,
+          badgeKo: stKo,
+          badgeEn: stRaw === "expired" ? "Expired" : stEn,
+          rawState: stRaw,
+          shadowOnly: b.shadow_only !== false,
+          scopeRaw: String(b.resource_scope || "").trim(),
+          titleKo: govBpTitle(rawTitle, false),
+          titleEn: govBpTitle(rawTitle, true),
+          descKo: govBpDescription(rawTitle, false),
+          descEn: govBpDescription(rawTitle, true),
+          limitKo: limits.ko,
+          limitEn: limits.en,
+          proposer: hActor(b.proposer || ""),
+          profileId: String(b.isolation_profile?.profile_id || ""),
+          scheduleRaw: String(b.schedule_expression || ""),
           scope: `${scopeBase} · ${schedKo}`,
           isoKo: b.shadow_only !== false ? "관찰 전용 (격리)" : "샌드박스 거버넌스 격리",
           isoEn: b.shadow_only !== false ? "Shadow-Only Isolation" : "Governed Sandbox Isolation",

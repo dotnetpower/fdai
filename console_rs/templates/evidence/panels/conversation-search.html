@@ -51,26 +51,27 @@
       </div>
     </div>
 
-    <aside class="wb-col-inspector cs-sticky-inspector" aria-label="대화 참조 근거 및 관련 상태">
+    <aside class="wb-col-inspector cs-sticky-inspector" id="evConvInspector" aria-label="대화 상세">
       <div class="insp-card" style="display:grid;gap:10px">
-        <div class="insp-title">전달 채널 · 핵심 요약</div>
-        <dl class="drawer-kv-grid">
+        <div class="insp-title">요약</div>
+        <p class="insp-summary" id="evConvInspectorHint" hidden></p>
+        <dl class="drawer-kv-grid" id="evConvMetaGrid">
           <div class="drawer-kv-cell"><dt>전달 채널</dt><dd id="evConvMetaChannel">-</dd></div>
           <div class="drawer-kv-cell"><dt>전달 상태</dt><dd id="evConvMetaSummary">-</dd></div>
           <div class="drawer-kv-cell"><dt>기록 시각</dt><dd><time id="evConvMetaTime" data-fdai-reltime="">-</time></dd></div>
         </dl>
       </div>
-      <div class="insp-card">
+      <div class="insp-card" id="evConvIncidentSection">
         <div class="insp-title" id="evConvIncidentTitle">알림 전달 상태</div>
         <div id="evConvIncidentCard" style="display:grid;gap:6px"></div>
       </div>
-      <div class="insp-card" style="display:grid;gap:8px">
-        <div class="insp-title">즉시 후속 액션</div>
+      <div class="insp-card" id="evConvNextSection">
+        <div class="insp-title">더 확인할 곳</div>
         <div id="evConvMetaEvidence" style="display:grid;gap:6px"></div>
         <button type="button" class="cs-btn cs-btn-sm" data-open-chat-context data-action-surface="chat" data-ut-title="AI에게 대화 근거 질문" data-ut-body="선택한 대화 이력의 세션 ID·채널·상태와 연결된 운영 근거를 AI 채팅 입력창에 자동으로 채웁니다." data-ut-tone="auto">AI에게 대화 근거 질문하기</button>
       </div>
-      <details class="drawer-tech-details">
-        <summary><span>세션 참조 정보</span><span class="drawer-tech-hint">펼쳐서 확인</span></summary>
+      <details class="drawer-tech-details" id="evConvTracking">
+        <summary><span>추적 정보</span><span class="drawer-tech-hint">펼쳐서 확인</span></summary>
         <div class="drawer-tech-list">
           <div class="drawer-tech-row"><span>세션 식별자</span><code class="cell-mono" id="evConvMetaId">-</code></div>
           <div style="display:grid;gap:6px;padding-top:4px">

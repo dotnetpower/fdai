@@ -2738,3 +2738,7 @@
       padding: 12px 14px;
       line-height: 1.62;
     }
+    /* Item names keep their own letter case. */
+    #slTwinInspTitle, #slTwinResTitle, #slForecastInspTitle, #slConvDetailId, #slSimBlastTitle {
+      text-transform: none;
+    }

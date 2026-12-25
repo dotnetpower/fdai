@@ -121,24 +121,24 @@
 
   var SYNTHETIC_CATALOG = {
     exploit: [
-      { name: "SQL Injection (CVE-2026-1842)", mitre: "T1190 · Exploit Public-Facing App", agent: "Heimdall", tier: "T0", actionKo: "T0 자동 차단", actionEn: "T0 Auto-Block" },
-      { name: "K8s API RBAC Escalation Probe", mitre: "T1068 · Privilege Escalation", agent: "Vidar", tier: "T1", actionKo: "T1 격리 초안", actionEn: "T1 Isolation Draft" },
-      { name: "SSRF IMDS Metadata Probe", mitre: "T1552.005 · Cloud Instance Metadata", agent: "Heimdall", tier: "T0", actionKo: "T0 자동 차단", actionEn: "T0 Auto-Block" },
-      { name: "OpenSSH Pre-Auth RCE Attempt", mitre: "T1210 · Exploitation of Remote Services", agent: "Forseti", tier: "T2", actionKo: "T2 승인 대기", actionEn: "T2 Approval Pending" }
+      { name: "SQL Injection (CVE-2026-1842)", mitre: "T1190 · Exploit Public-Facing App", agent: "Heimdall", tier: "T0" },
+      { name: "K8s API RBAC Escalation Probe", mitre: "T1068 · Privilege Escalation", agent: "Vidar", tier: "T1" },
+      { name: "SSRF IMDS Metadata Probe", mitre: "T1552.005 · Cloud Instance Metadata", agent: "Heimdall", tier: "T0" },
+      { name: "OpenSSH Pre-Auth RCE Attempt", mitre: "T1210 · Exploitation of Remote Services", agent: "Forseti", tier: "T2" }
     ],
     malware: [
-      { name: "Ransomware C2 Beacon Callback", mitre: "T1486 · Data Encrypted for Impact", agent: "Vidar", tier: "T1", actionKo: "T1 격리 초안", actionEn: "T1 Isolation Draft" },
-      { name: "Cryptominer Container Drop", mitre: "T1496 · Resource Hijacking", agent: "Heimdall", tier: "T0", actionKo: "T0 자동 차단", actionEn: "T0 Auto-Block" },
-      { name: "Botnet Mirai Variant Scanner", mitre: "T1583.005 · Botnet Infrastructure", agent: "Heimdall", tier: "T0", actionKo: "T0 자동 차단", actionEn: "T0 Auto-Block" }
+      { name: "Ransomware C2 Beacon Callback", mitre: "T1486 · Data Encrypted for Impact", agent: "Vidar", tier: "T1" },
+      { name: "Cryptominer Container Drop", mitre: "T1496 · Resource Hijacking", agent: "Heimdall", tier: "T0" },
+      { name: "Botnet Mirai Variant Scanner", mitre: "T1583.005 · Botnet Infrastructure", agent: "Heimdall", tier: "T0" }
     ],
     phishing: [
-      { name: "Entra ID Token Replay Attempt", mitre: "T1528 · Steal Application Access Token", agent: "Forseti", tier: "T2", actionKo: "T2 승인 대기", actionEn: "T2 Approval Pending" },
-      { name: "OAuth Consent Phishing Hook", mitre: "T1566.002 · Spearphishing Link", agent: "Heimdall", tier: "T0", actionKo: "T0 자동 차단", actionEn: "T0 Auto-Block" },
-      { name: "Key Vault Secret Credential Spray", mitre: "T1110.003 · Password Spraying", agent: "Vidar", tier: "T1", actionKo: "T1 격리 초안", actionEn: "T1 Isolation Draft" }
+      { name: "Entra ID Token Replay Attempt", mitre: "T1528 · Steal Application Access Token", agent: "Forseti", tier: "T2" },
+      { name: "OAuth Consent Phishing Hook", mitre: "T1566.002 · Spearphishing Link", agent: "Heimdall", tier: "T0" },
+      { name: "Key Vault Secret Credential Spray", mitre: "T1110.003 · Password Spraying", agent: "Vidar", tier: "T1" }
     ],
     ddos: [
-      { name: "L7 HTTP/2 Rapid Reset Flood", mitre: "T1498.001 · Direct Network Flood", agent: "Heimdall", tier: "T0", actionKo: "T0 자동 차단", actionEn: "T0 Auto-Block" },
-      { name: "WAF Edge Rate-Limit Surge", mitre: "T1499 · Endpoint DoS", agent: "Heimdall", tier: "T0", actionKo: "T0 자동 차단", actionEn: "T0 Auto-Block" }
+      { name: "L7 HTTP/2 Rapid Reset Flood", mitre: "T1498.001 · Direct Network Flood", agent: "Heimdall", tier: "T0" },
+      { name: "WAF Edge Rate-Limit Surge", mitre: "T1499 · Endpoint DoS", agent: "Heimdall", tier: "T0" }
     ]
   };
 
@@ -188,10 +188,6 @@
     }
     var sp = new URLSearchParams(location.search || "");
     return sp.get("mode") !== "sample";
-  }
-
-  function formatUtcTime(d) {
-    return d.toISOString().slice(11, 19);
   }
 
   function createWebGLRenderer(glCanvas) {

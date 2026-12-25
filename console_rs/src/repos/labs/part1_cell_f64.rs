@@ -150,7 +150,7 @@ pub(super) fn humanize_finding_status_ko(raw: &str) -> &'static str {
 
 pub(super) fn humanize_scope_ko(raw: &str) -> &'static str {
     match raw.trim() {
-        "control_plane" => "제어 평면",
+        "control_plane" => "FDAI 내부 작업",
         "operator" => "운영자 콘솔",
         "lab-sandbox" => "실험실 격리 샌드박스",
         _ => "실행 범위",
@@ -386,7 +386,9 @@ pub async fn fetch_labs_summary(db: &DbHandle) -> Value {
     let twin_summary = if baseline_outcomes > 0 {
         format!("기준선 평가 {base_out_fmt}건 · 위반 {base_viol_fmt}건 · 규칙 {rule_fmt}종")
     } else {
-        format!("규칙 {rule_fmt}종 · 활성 점검 신호 {act_find_fmt}건 · 자동 점검 측정 {cl_meas_fmt}건")
+        format!(
+            "규칙 {rule_fmt}종 · 활성 점검 신호 {act_find_fmt}건 · 자동 점검 측정 {cl_meas_fmt}건"
+        )
     };
     let twin_metric_val = if baseline_outcomes > 0 {
         format!("{base_out_fmt}건 (위반 {base_viol_fmt})")
@@ -1130,10 +1132,10 @@ pub async fn fetch_aks_commerce(db: &DbHandle, service_id: &str) -> Value {
             },
             "unmeasured_gap": if coverage_total > 0 {
                 format!(
-                    "재고 복제 지연 미수집 · 커버리지 제약: 스냅샷 구간 한정 {snapshot_only}건, 초기 상태 한정 {initial_only}건 (0 대체 금지)"
+                    "재고 복제 지연 미수집 · 커버리지 제약: 스냅샷 구간 한정 {snapshot_only}건, 초기 상태 한정 {initial_only}건"
                 )
             } else {
-                String::from("수집된 재고 복제 지연 및 커버리지 근거가 없습니다 (미수집 · 0 대체 금지)")
+                String::from("수집된 재고 복제 지연 및 커버리지 근거가 없습니다 (미수집)")
             }
         },
         "signals": signals,
@@ -1349,7 +1351,7 @@ pub async fn fetch_assurance_twin(db: &DbHandle, review_key: Option<&str>) -> Va
             "review_key": rk,
             "title": format!("{repo_slug}@{short_sha} · 코드 보안 리뷰 ({provider})"),
             "verdict": "needs_review",
-            "verdict_label": "검토 필요 (needs_review)",
+            "verdict_label": "검토 필요",
             "verdict_tone": "tone-sre",
             "mode": "shadow",
             "finding_count": violated_total,
@@ -1361,7 +1363,7 @@ pub async fn fetch_assurance_twin(db: &DbHandle, review_key: Option<&str>) -> Va
             ],
             "after": [
                 format!("+ 코드 보안 리뷰 대상: {repo_slug} ({short_sha})"),
-                format!("+ 기준선 위반: {}건 · 정직 보류: {}건", format_int_commas(violated_total), format_int_commas(abstained_total)),
+                format!("+ 기준선 위반: {}건 · 판단 보류: {}건", format_int_commas(violated_total), format_int_commas(abstained_total)),
                 "+ 운영 차단 여부: 없음 (읽기 전용 격리 · 운영 변경 없음)"
             ],
             "resources": [
@@ -1377,7 +1379,7 @@ pub async fn fetch_assurance_twin(db: &DbHandle, review_key: Option<&str>) -> Va
             "correlation_id": audit_ref.clone(),
             "evidence_digest": short_digest(&audit_digest),
             "source_revision": format!("ontology-rev-{max_rev}"),
-            "withheld": format!("정직 보류 기준선 {abstained_total}건 (근거 부족 시 0 대체 차단)")
+            "withheld": format!("근거 부족으로 판단 보류 {abstained_total}건")
         }));
     }
 
@@ -1414,7 +1416,7 @@ pub async fn fetch_assurance_twin(db: &DbHandle, review_key: Option<&str>) -> Va
                 ],
                 "after": [
                     format!("+ 코드 보안 이슈: {issue_cnt}건 ({repo_slug})"),
-                    format!("+ 활성 점검 신호: {}건 · 정직 보류: {}건", format_int_commas(active_finding_cnt), format_int_commas(abstained_total)),
+                    format!("+ 활성 점검 신호: {}건 · 판단 보류: {}건", format_int_commas(active_finding_cnt), format_int_commas(abstained_total)),
                     "+ 운영 차단 여부: 없음 (읽기 전용 격리 · 운영 변경 없음)"
                 ],
                 "resources": [
@@ -1430,7 +1432,7 @@ pub async fn fetch_assurance_twin(db: &DbHandle, review_key: Option<&str>) -> Va
                 "correlation_id": audit_ref.clone(),
                 "evidence_digest": short_digest(&audit_digest),
                 "source_revision": format!("ontology-rev-{max_rev}"),
-                "withheld": format!("7일 정리 이후 정직 보류 {abstained_total}건")
+                "withheld": format!("근거 부족으로 판단 보류 {abstained_total}건")
             }));
         }
     }
@@ -1514,7 +1516,7 @@ pub async fn fetch_assurance_twin(db: &DbHandle, review_key: Option<&str>) -> Va
         } else if abst_cnt > 0 && comp_cnt == 0 {
             (
                 "unmeasured",
-                "정직 보류",
+                "판단 보류",
                 "tone-neutral",
                 "보류",
                 "tone-neutral",
@@ -1544,7 +1546,7 @@ pub async fn fetch_assurance_twin(db: &DbHandle, review_key: Option<&str>) -> Va
             "verdict_tone": verdict_tone,
             "mode": "shadow",
             "finding_count": viol_cnt,
-            "freshness": if abst_cnt > 0 && comp_cnt == 0 && viol_cnt == 0 { "정직 보류" } else { "최신" },
+            "freshness": if abst_cnt > 0 && comp_cnt == 0 && viol_cnt == 0 { "근거 부족" } else { "최신" },
             "before": [
                 format!("- 대상 규칙: {rule_ko}"),
                 format!("- 온톨로지 기준선: 리비전 {max_rev} (총 규칙 {rule_count}종)"),
@@ -1552,7 +1554,7 @@ pub async fn fetch_assurance_twin(db: &DbHandle, review_key: Option<&str>) -> Va
             ],
             "after": [
                 format!("+ 정책 위반 탐지: {viol_cnt}건"),
-                format!("+ 정직 보류: {abst_cnt}건 (근거 부족 시 0 대체 차단)"),
+                format!("+ 근거 부족으로 판단 보류: {abst_cnt}건"),
                 format!("+ 평가 시각: {latest_at}")
             ],
             "resources": [
@@ -1569,7 +1571,7 @@ pub async fn fetch_assurance_twin(db: &DbHandle, review_key: Option<&str>) -> Va
             "evidence_digest": short_digest(&audit_digest),
             "source_revision": format!("ontology-rev-{max_rev}"),
             "withheld": if abst_cnt > 0 {
-                format!("정직 보류 {abst_cnt}건 (불완전 근거 보류)")
+                format!("근거 부족으로 판단 보류 {abst_cnt}건")
             } else {
                 String::from("없음")
             }

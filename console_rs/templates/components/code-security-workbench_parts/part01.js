@@ -23,7 +23,7 @@
       kind,
       title: t("의존성 업그레이드", "Dependency upgrade"),
       steps: [
-        t(`${target}의 공식 권고에서 현재 버전의 영향 범위와 수정 버전을 확인하세요. 수정 버전은 수집되지 않았다면 추정하지 않습니다.`, `Check the official advisory for affected and fixed versions of ${target}. An uncollected fixed version is not inferred.`),
+        t(`${target}의 공식 권고에서 현재 버전의 영향 범위와 수정 버전을 확인하세요. 수집된 수정 버전 정보는 없습니다.`, `Check the official advisory for affected and fixed versions of ${target}. No fixed version has been collected.`),
         t("전이 의존성이면 먼저 이를 가져온 상위 패키지를 확인하세요. 호환 가능한 상위 패키지와 매니페스트를 변경하고 패키지 관리자로 lockfile을 다시 생성하세요.", "For a transitive dependency, identify its parent first. Update compatible parent packages and manifests, then regenerate the lockfile with the package manager."),
         t("대상 워크스페이스의 테스트와 동일 스캐너 재검사를 수행하세요. 결과 누락이나 불완전 스캔은 해결 확인이 아닙니다.", "Run the affected workspace tests and the same scanner. Missing results or incomplete coverage do not verify a fix.")
       ],
@@ -687,13 +687,13 @@
       }
     } else if (guidance.kind === "dependency" && !changeset && safePkg) {
       if (isNpm) {
-        upgradeCmd = `# 1. 도입 경로 확인\nnpm ls ${pkgBase}\n# 2. 공식 권고에서 확인한 안전 버전으로 갱신\nnpm install ${pkgBase}@<안전버전>`;
+        upgradeCmd = t(`# 1. 도입 경로 확인\nnpm ls ${pkgBase}\n# 2. 공식 권고에서 확인한 안전 버전으로 갱신\nnpm install ${pkgBase}@<안전버전>`, `# 1. Find what pulls it in\nnpm ls ${pkgBase}\n# 2. Update to the safe version named in the official advisory\nnpm install ${pkgBase}@<safe-version>`);
         upgradeLabel = t("패키지 매니저 갱신 절차 (로컬 실행)", "Package manager upgrade steps (run locally)");
       } else if (isCargo) {
-        upgradeCmd = `# 1. 도입 경로 확인\ncargo tree --locked -i ${pkgBase}\n# 2. 공식 권고에서 확인한 안전 버전으로 갱신\ncargo update -p ${pkgBase} --precise <안전버전>`;
+        upgradeCmd = t(`# 1. 도입 경로 확인\ncargo tree --locked -i ${pkgBase}\n# 2. 공식 권고에서 확인한 안전 버전으로 갱신\ncargo update -p ${pkgBase} --precise <안전버전>`, `# 1. Find what pulls it in\ncargo tree --locked -i ${pkgBase}\n# 2. Update to the safe version named in the official advisory\ncargo update -p ${pkgBase} --precise <safe-version>`);
         upgradeLabel = t("패키지 매니저 갱신 절차 (로컬 실행)", "Package manager upgrade steps (run locally)");
       } else if (isPip) {
-        upgradeCmd = `# 1. 도입 경로 확인\nuv pip tree --package ${pkgBase}\n# 2. 공식 권고에서 확인한 안전 버전으로 갱신\nuv lock --upgrade-package ${pkgBase}==<안전버전>`;
+        upgradeCmd = t(`# 1. 도입 경로 확인\nuv pip tree --package ${pkgBase}\n# 2. 공식 권고에서 확인한 안전 버전으로 갱신\nuv lock --upgrade-package ${pkgBase}==<안전버전>`, `# 1. Find what pulls it in\nuv pip tree --package ${pkgBase}\n# 2. Update to the safe version named in the official advisory\nuv lock --upgrade-package ${pkgBase}==<safe-version>`);
         upgradeLabel = t("패키지 매니저 갱신 절차 (로컬 실행)", "Package manager upgrade steps (run locally)");
       }
     }

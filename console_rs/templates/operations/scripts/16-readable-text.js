@@ -1,102 +1,6 @@
     /* ---------------- READABLE NAMES FOR RULES, REASONS, STATES AND ALERTS ---------------- */
     // <fdai-ops-readable-text>
     /** `[ko, en]`. English is registered with the i18n engine below. */
-    const OPS_RULE_TEXT = {
-      "cache.zone-redundant": ["캐시 가용성 영역 이중화 기준", "Cache zone redundancy"],
-      "compute.vm-scale-set.zone-redundancy": ["가상 머신 확장 집합(VMSS) 가용성 영역 이중화 기준", "VM scale set zone redundancy"],
-      "compute.vm.environment-tag.required": ["가상 머신 필수 environment 태그 기준", "VM required environment tag"],
-      "compute.vm.managed-identity.assigned": ["가상 머신 관리 ID 할당 기준", "VM managed identity"],
-      "disk.snapshot-policy.required": ["디스크 스냅샷 정책 필수 기준", "Disk snapshot policy"],
-      "kubernetes-cluster.diagnostic-settings-required": ["AKS 진단 설정 필수 기준", "AKS diagnostic settings"],
-      "kubernetes-cluster.network-policy": ["AKS 네트워크 정책 기준", "AKS network policy"],
-      "kubernetes-cluster.private-cluster": ["AKS 비공개 클러스터 구성 기준", "AKS private cluster"],
-      "kubernetes-cluster.rbac-enabled": ["AKS RBAC 활성화 기준", "AKS RBAC enabled"],
-      "kubernetes-node-pool.multi-zone": ["AKS 노드 풀 다중 영역 기준", "AKS node pool multi-zone"],
-      "llm-endpoint.t2-proposer-unavailable": ["AI 모델 엔드포인트 가용성 기준", "AI model endpoint availability"],
-      "managed-identity.role-assignment.no-privileged-subscription-scope": ["관리 ID 구독 단위 고권한 금지 기준", "No privileged subscription role for managed identities"],
-      "managed-identity.role-assignment.no-wildcard-action": ["관리 ID 와일드카드 권한 금지 기준", "No wildcard actions for managed identities"],
-      "network.nsg.no-inbound-any-rdp": ["NSG RDP 포트 전체 개방 금지 기준", "NSG: no RDP open to any source"],
-      "network.nsg.no-inbound-any-ssh": ["NSG SSH 포트 전체 개방 금지 기준", "NSG: no SSH open to any source"],
-      "network.nsg.no-internet-inbound-rdp": ["NSG 인터넷 RDP 접속 차단 기준", "NSG: no RDP from the internet"],
-      "network.nsg.no-internet-inbound-ssh": ["NSG 인터넷 SSH 접속 차단 기준", "NSG: no SSH from the internet"],
-      "network.vnet.ddos-plan.required": ["가상 네트워크 DDoS 보호 플랜 기준", "Virtual network DDoS plan"],
-      "object-storage.cost-center-tag.required": ["스토리지 필수 비용부서(cost_center) 태그 기준", "Storage required cost_center tag"],
-      "object-storage.diagnostic-settings-required": ["스토리지 진단 설정 필수 기준", "Storage diagnostic settings"],
-      "object-storage.encryption-at-rest.required": ["스토리지 저장 데이터 암호화 기준", "Storage encryption at rest"],
-      "object-storage.https-only.required": ["스토리지 HTTPS 전용 전송 기준", "Storage HTTPS-only transfer"],
-      "object-storage.min-tls-version": ["스토리지 최소 TLS 버전 기준", "Storage minimum TLS version"],
-      "object-storage.owner-tag.required": ["스토리지 필수 소유자(owner) 태그 기준", "Storage required owner tag"],
-      "object-storage.private-endpoint.required": ["스토리지 프라이빗 엔드포인트 필수 기준", "Storage private endpoint"],
-      "object-storage.public-access.deny": ["스토리지 공용 접근 차단 기준", "Storage public access denied"],
-      "object-storage.shared-key-access.disabled": ["스토리지 공유 키 접근 차단 기준", "Storage shared key access disabled"],
-      "object-storage.soft-delete-blob": ["스토리지 Blob 소프트 삭제 기준", "Storage blob soft delete"],
-      "object-storage.versioning-enabled": ["스토리지 Blob 버전 관리 기준", "Storage blob versioning"],
-      "ops.change-summary": ["운영 변경 요약 기준", "Operations change summary"],
-      "postgresql-server.diagnostic-settings-required": ["PostgreSQL 진단 설정 필수 기준", "PostgreSQL diagnostic settings"],
-      "postgresql-server.direct-query-tool-access": ["PostgreSQL 쿼리 도구 직접 접속 기준", "PostgreSQL direct query tool access"],
-      "postgresql-server.encryption-at-rest": ["PostgreSQL 저장 데이터 암호화 기준", "PostgreSQL encryption at rest"],
-      "postgresql-server.high-availability": ["PostgreSQL 고가용성(HA) 기준", "PostgreSQL high availability"],
-      "postgresql-server.point-in-time-restore": ["PostgreSQL 특정 시점 복원 기준", "PostgreSQL point-in-time restore"],
-      "postgresql-server.ssl-enforcement": ["PostgreSQL SSL 연결 강제 기준", "PostgreSQL SSL enforcement"],
-      "resource-group.cost-center-tag.required": ["리소스 그룹 필수 비용부서(cost_center) 태그 기준", "Resource group required cost_center tag"],
-      "resource-group.environment-tag.required": ["리소스 그룹 필수 environment 태그 기준", "Resource group required environment tag"],
-      "resource-group.owner-tag.required": ["리소스 그룹 필수 소유자(owner) 태그 기준", "Resource group required owner tag"],
-      "resource-group.role-assignment.owner-count-within-limit": ["리소스 그룹 소유자 수 제한 기준", "Resource group owner count limit"],
-      "secret-store.diagnostic-settings-required": ["Key Vault 진단 설정 기준", "Key Vault diagnostic settings"],
-      "secret-store.public-network-access.disabled": ["Key Vault 공용 네트워크 접근 차단 기준", "Key Vault public network access disabled"],
-      "secret-store.purge-protection.enabled": ["Key Vault 영구 삭제 보호 기준", "Key Vault purge protection"],
-      "secret-store.rbac-authorization.enabled": ["Key Vault RBAC 권한 부여 기준", "Key Vault RBAC authorization"],
-      "secret-store.rotation-overdue": ["Key Vault 비밀 교체 주기 기준", "Key Vault secret rotation"],
-      "secret-store.soft-delete.enabled": ["Key Vault 소프트 삭제 기준", "Key Vault soft delete"],
-      "sql-database.audit-enabled": ["SQL 데이터베이스 감사 활성화 기준", "SQL database auditing"],
-      "sql-database.diagnostic-settings-required": ["SQL 데이터베이스 진단 설정 필수 기준", "SQL database diagnostic settings"],
-      "sql-database.geo-redundant-backup": ["SQL 데이터베이스 지역 중복 백업 기준", "SQL database geo-redundant backup"],
-      "sql-database.tde-required": ["SQL 데이터베이스 투명한 데이터 암호화(TDE) 기준", "SQL database transparent data encryption"],
-      "sql-database.zone-redundant": ["SQL 데이터베이스 영역 이중화 기준", "SQL database zone redundancy"],
-      "subscription.role-assignment.no-guest-privileged": ["구독 게스트 고권한 금지 기준", "No privileged subscription role for guests"],
-      "subscription.role-assignment.no-standing-privileged-access": ["구독 상시 고권한 금지 기준", "No standing privileged subscription access"],
-    };
-    const OPS_REASON_TEXT = {
-      no_diagnostic_settings: ["진단 설정 없음", "No diagnostic settings"],
-      no_private_endpoint: ["프라이빗 엔드포인트 없음", "No private endpoint"],
-      https_only_disabled: ["HTTPS 전용 전송이 꺼져 있음", "HTTPS-only transfer is off"],
-      public_access_enabled: ["공용 접근 허용됨", "Public access is allowed"],
-      public_network_access_enabled: ["공용 네트워크 접근 허용됨", "Public network access is allowed"],
-      shared_key_access_enabled: ["공유 키 접근 허용됨", "Shared key access is allowed"],
-      purge_protection_disabled: ["영구 삭제 보호가 꺼져 있음", "Purge protection is off"],
-      soft_delete_disabled: ["소프트 삭제가 꺼져 있음", "Soft delete is off"],
-      blob_soft_delete_disabled: ["Blob 소프트 삭제가 꺼져 있음", "Blob soft delete is off"],
-      blob_versioning_disabled: ["Blob 버전 관리가 꺼져 있음", "Blob versioning is off"],
-      azure_rbac_disabled: ["Azure RBAC 권한 부여가 꺼져 있음", "Azure RBAC authorization is off"],
-      rbac_authorization_disabled: ["RBAC 권한 부여가 꺼져 있음", "RBAC authorization is off"],
-      ha_not_zone_redundant: ["영역 이중화 고가용성이 아님", "High availability is not zone-redundant"],
-      cache_single_zone: ["단일 영역 캐시", "Cache is in a single zone"],
-      single_zone_scale_set: ["단일 영역 확장 집합", "Scale set is in a single zone"],
-      single_zone_node_pool: ["단일 영역 노드 풀", "Node pool is in a single zone"],
-      sql_not_zone_redundant: ["영역 이중화가 아님", "Not zone-redundant"],
-      geo_redundant_backup_disabled: ["지역 중복 백업이 꺼져 있음", "Geo-redundant backup is off"],
-      backup_retention_below_min: ["백업 보존 기간이 최소 기준보다 짧음", "Backup retention is below the minimum"],
-      encryption_at_rest_disabled: ["저장 데이터 암호화가 꺼져 있음", "Encryption at rest is off"],
-      infrastructure_encryption_disabled: ["인프라 암호화가 꺼져 있음", "Infrastructure encryption is off"],
-      tde_disabled: ["투명한 데이터 암호화(TDE)가 꺼져 있음", "Transparent data encryption is off"],
-      ssl_enforcement_disabled: ["SSL 연결 강제가 꺼져 있음", "SSL enforcement is off"],
-      audit_disabled: ["감사가 꺼져 있음", "Auditing is off"],
-      api_server_public: ["API 서버가 공용으로 열려 있음", "API server is public"],
-      no_network_policy: ["네트워크 정책 없음", "No network policy"],
-      no_managed_identity: ["관리 ID 없음", "No managed identity"],
-      no_snapshot_policy: ["스냅샷 정책 없음", "No snapshot policy"],
-      no_ddos_plan: ["DDoS 보호 플랜 없음", "No DDoS protection plan"],
-      inbound_rdp_any: ["모든 출발지에 RDP 포트가 열려 있음", "RDP is open to any source"],
-      inbound_ssh_any: ["모든 출발지에 SSH 포트가 열려 있음", "SSH is open to any source"],
-      inbound_rdp_internet: ["인터넷에 RDP 포트가 열려 있음", "RDP is open to the internet"],
-      inbound_ssh_internet: ["인터넷에 SSH 포트가 열려 있음", "SSH is open to the internet"],
-      secret_age_over_threshold: ["비밀 교체 주기를 넘김", "Secret is past its rotation period"],
-      standing_privileged_subscription_access: ["구독에 상시 고권한이 있음", "Standing privileged subscription access"],
-      guest_principal_privileged_at_subscription_scope: ["게스트가 구독 고권한을 가짐", "A guest has a privileged subscription role"],
-      resource_group_owner_count_exceeds_limit: ["소유자 수가 제한을 넘김", "Owner count exceeds the limit"],
-      workload_identity_role_grants_wildcard_action: ["관리 ID에 와일드카드 권한이 있음", "The managed identity has wildcard actions"],
-      workload_identity_privileged_at_subscription_scope: ["관리 ID가 구독 고권한을 가짐", "The managed identity is privileged at subscription scope"],
-    };
     const OPS_INCIDENT_STATE_TEXT = {
       open: ["진행 중", "In progress"],
       opened: ["진행 중", "In progress"],
@@ -142,24 +46,6 @@
       azure_policy: ["Azure Policy", "Azure Policy"],
       defender_for_cloud: ["Defender for Cloud", "Defender for Cloud"],
     };
-
-    const opsKo = (table, key) => (Object.prototype.hasOwnProperty.call(table, key) ? table[key][0] : "");
-
-    /** Name of a catalog rule, or "" when the id is not a known rule. */
-    function opsRuleNameKo(raw) {
-      const id = String(raw || "").trim().toLowerCase().replace(/^(?:rule:|analyzer:)/, "");
-      return opsKo(OPS_RULE_TEXT, id);
-    }
-
-    /** What the check found, or "" when the stored code is unknown. */
-    function opsReasonKo(raw) {
-      const code = String(raw || "").trim();
-      const tag = code.match(/^missing_required_tag:\s*(.+)$/i);
-      if (tag) return `필수 태그 ${tag[1]} 없음`;
-      const tls = code.match(/^min_tls_below:\s*(.+)$/i);
-      if (tls) return `최소 TLS 버전이 ${tls[1]}보다 낮음`;
-      return opsKo(OPS_REASON_TEXT, code.toLowerCase());
-    }
 
     /** Incident lifecycle state. "open" here is not a circuit breaker state. */
     function opsIncidentStateKo(raw) {
@@ -298,6 +184,7 @@
           ...first,
           id: `rule:${key}`,
           isRuleGroup: true,
+          members,
           humanTitle: name,
           ruleLabel: name,
           resourceLeaf: `평가한 리소스 ${members.length}개`,
@@ -365,11 +252,6 @@
     // </fdai-ops-list-logic>
 
     // <fdai-ops-incident-plan>
-    /** Headline of a breached policy: "... 준수 미준수" would say both. */
-    function opsUnmetPolicyKo(name) {
-      return `${String(name || "").replace(/\s*준수$/, "")} 미준수`;
-    }
-
     /** Policy display name inside a stored incident title, or "" when the title only has an id. */
     function opsPolicyNameFromTitle(raw) {
       const m = String(raw || "").match(/^Azure Policy NonCompliant:\s*(.+?)(?:\s*\(\d+\s+resources?\))?\s*$/i);
@@ -422,13 +304,10 @@
 
     (() => {
       const catalog = {};
-      [OPS_RULE_TEXT, OPS_REASON_TEXT, OPS_INCIDENT_STATE_TEXT, OPS_ALERT_KIND_TEXT, OPS_ALERT_SOURCE_TEXT].forEach((table) => {
+      [OPS_INCIDENT_STATE_TEXT, OPS_ALERT_KIND_TEXT, OPS_ALERT_SOURCE_TEXT].forEach((table) => {
         Object.values(table).forEach(([ko, en]) => { catalog[ko] = en; });
       });
-      Object.values(OPS_RULE_TEXT).forEach(([ko, en]) => { catalog[`${ko} 미준수`] = `${en} not met`; });
       const rules = [
-        [/^필수 태그 (.+) 없음$/, (_, tag) => `Required tag ${tag} is missing`],
-        [/^최소 TLS 버전이 (.+)보다 낮음$/, (_, ver) => `Minimum TLS version is below ${ver}`],
         [/^([^가-힣]+) 미준수$/, (_, name) => `${name} not met`],
         [/^([^가-힣]+) · 해결됨$/, (_, name) => `${name} · Resolved`],
       ];
@@ -437,3 +316,5 @@
       if (typeof window.fdaiV1I18n?.registerRules === "function") window.fdaiV1I18n.registerRules(rules);
       else (window.__FDAI_I18N_DOMAIN_RULES__ = window.__FDAI_I18N_DOMAIN_RULES__ || []).push(rules);
     })();
+
+/* @include: operations/scripts/17-detail-panels.js */

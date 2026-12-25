@@ -70,6 +70,89 @@
     return days === 0 ? "오늘 지원 종료" : `은퇴 D-${days}`;
   }
   // </adv-display-labels>
+  /* Rule texts arrive with internal shorthand; the reader gets the same statement in plain words. */
+  const ADV_PLAIN_KO = {
+    "A0 무위험 거버넌스 작업: 일괄 자동화 승격 최우선 후보": "서비스에 영향을 주지 않는 작업이라 한꺼번에 처리하기 좋습니다.",
+    "완전 무중단 메타데이터 작업": "태그 정보만 바꾸므로 서비스가 멈추지 않습니다.",
+    "온톨로지 자동 귀속·FinOps 비용 배부 정확도 100% 및 신속한 장애 에스컬레이션": "비용을 담당 업무별로 정확히 나누고, 장애가 나면 담당자를 바로 찾을 수 있습니다.",
+    "동일 워크로드 성능 유지 상태에서 계약 단가(Contractual) 기반 대규모 고정비 절감": "성능은 그대로 두고 약정 단가로 고정 비용을 줄입니다.",
+    "선택한 약정 기간(P1Y/P3Y) 및 Lookback(7/30/60일) 분석 결과를 검토해 예약 구매를 승인하세요.": "1년과 3년 약정, 최근 7일·30일·60일 사용량을 비교한 뒤 예약 구매를 승인하세요.",
+    "인프라 변경 없음(결제 할인 모델 전환): 가용성/성능 영향 0": "결제 방식만 바뀌므로 가용성과 성능에 영향이 없습니다.",
+    "무중단 순수 재무 최적화; 30일 이상 안정 가동 워크로드 기준 P1Y/P3Y 비교 후 재무 승인": "30일 이상 꾸준히 쓴 리소스를 기준으로 1년과 3년 약정을 비교한 뒤 재무 담당자의 승인을 받으세요.",
+    "AI 토큰·용량 단가 절감 및 불필요한 추론 전력·탄소 감축": "AI 토큰과 용량 비용, 불필요한 전력 사용을 줄입니다.",
+    "배포별 TPM/RPM 할당 한도를 실측 피크에 맞춰 조정하고 T0/T1 결정론적 캐시 적중률을 높이세요.": "배포별 분당 토큰·요청 한도를 실제 최대 사용량에 맞추고, 규칙과 캐시로 먼저 처리하는 비율을 높이세요.",
+    "초과 TPM 예약 축소 및 T0/T1 결정론적 우선 처리로 AI 호출 비용 절감": "남는 토큰 한도를 줄이고 규칙으로 먼저 처리하면 AI 호출 비용이 줄어듭니다.",
+    "레이트 리밋(429) 방지 안전 마진 30% 유지 필요": "요청 제한 오류(429)가 나지 않도록 한도에 30% 여유를 두세요.",
+    "T2 품질 게이트 회귀 없음 확인 후 점진적 라우팅 조정 권고": "답변 품질이 떨어지지 않는지 확인하면서 조금씩 조정하세요.",
+    "성능+비용 동시 개선 항목: Freyr 예측 범위 기반 min/max 적용 권고": "성능과 비용이 함께 좋아집니다. 예측한 사용량에 맞춰 최소·최대 노드 수를 정하세요.",
+    "D-18 임박 긴급 은퇴 항목: DCR 미연결 작업 영역 즉시 우선 전환": "지원 종료가 다가옵니다. 데이터 수집 규칙(DCR)에 연결되지 않은 작업 영역부터 전환하세요.",
+    "기한 엄수 필수 항목: 비용 영향 0, 즉시 Fix PR 및 호출 로그 점검 착수": "기한을 꼭 지켜야 합니다. 비용 영향은 없으니 코드 수정과 호출 로그 점검을 바로 시작하세요.",
+    "AI LLMjacking 차단 필수 통제: Audit→Deny 6대 Azure Policy 및 기존 리소스 격리 병행": "AI 계정 도용을 막는 필수 설정입니다. 6가지 Azure Policy를 감사에서 차단으로 바꾸고, 기존 리소스도 함께 격리하세요.",
+    "네트워크 핵심 경로 SPOF 제거를 위해 우선 적용 권고": "한 곳이 멈추면 전체가 끊기는 경로를 없애므로 먼저 적용하는 것이 좋습니다.",
+    "프로덕션 워크로드는 신뢰성 우선 승인; 임시 CI 워커는 상위 프로비저너 IaC 템플릿 일괄 변경 권고": "운영 VM부터 적용하고, 임시 CI VM은 생성 템플릿에서 한 번에 바꾸는 것이 좋습니다.",
+    "정적 시크릿 제거를 위해 Managed Identity 우선 적용, Host Encryption은 ChangeWindow 반영": "저장된 비밀번호를 없애도록 Managed Identity를 먼저 적용하고, 호스트 암호화는 변경 작업 시간에 적용하세요.",
+    "프로덕션 컨테이너 앱 환경 우선 적용; 블루/그린 ChangeWindow 수립 필요": "운영 환경부터 적용하고, 새 환경으로 옮길 변경 작업 시간을 잡으세요.",
+    "알림 노이즈 방지를 위해 alert-quality SNR 기준과 함께 구성": "불필요한 알림이 늘지 않도록 알림 품질 기준과 함께 설정하세요.",
+    "장애 감지 지연(MTTD) 최소화 및 담당 Steward 즉시 에스컬레이션": "장애를 더 빨리 발견하고 담당자에게 바로 알립니다.",
+    "이상 탐지 알림 규칙이나 Action Group이 부족하면 리전 장애·할당 실패·성능 저하를 운영자가 사후에 인지하게 됩니다.": "알림 규칙이나 Action Group이 없으면 리전 장애, 할당 실패, 성능 저하를 뒤늦게 알게 됩니다.",
+    "무비용·무중단 운영 필수 조치": "비용이 들지 않고 서비스도 멈추지 않으니 꼭 적용하세요.",
+  };
+  function advPlain(text) {
+    const s = String(text ?? "").trim();
+    return ADV_PLAIN_KO[s] || s;
+  }
+  const ADV_TYPE_KO = {
+    "compute.vm": "가상 머신 (VM)", "compute.vm-scale-set": "가상 머신 확장 집합", "compute.function": "함수 앱", "compute.container-app": "컨테이너 앱",
+    "compute.container-app-job": "컨테이너 앱 작업", "compute.container-app-environment": "컨테이너 앱 환경", "app-service-plan": "App Service 요금제",
+    "network.subnet": "서브넷", "network.interface": "네트워크 인터페이스", "network.nat-gateway": "NAT Gateway", "network.cdn-profile": "CDN 프로필",
+    "network.virtual-network-gateway": "VNet Gateway", "log-workspace": "Log Analytics 작업 영역", "container-registry": "컨테이너 레지스트리 (ACR)",
+    "backup-vault": "백업 볼트", "code-signing-account": "코드 서명 계정", "workflow.logic-app": "Logic App", "secret-store": "Key Vault",
+    "kubernetes-node-pool": "AKS 노드 풀", "kubernetes-cluster": "AKS 클러스터", "resource-group": "리소스 그룹", disk: "관리 디스크",
+    "event-grid-topic": "Event Grid 토픽", "object-storage": "스토리지 계정", "ai-project": "AI 프로젝트", "llm-model-deployment": "AI 모델 배포",
+    "llm-endpoint": "AI 서비스 계정", "postgresql-server": "PostgreSQL 서버",
+  };
+  const advType = (code) => ADV_TYPE_KO[String(code || "")] || String(window.fdaiHumanizeAzureType?.(code) || code || "");
+  const ADV_LINK_KO = {
+    contains: ["포함하는 리소스", "속해 있는 곳"], attached_to: ["붙어 있는 대상", "여기에 붙은 리소스"], depends_on: ["필요로 하는 리소스", "이 리소스를 쓰는 곳"],
+    emits_to: ["로그를 보내는 곳", "로그를 보내 오는 곳"], authorization_targets: ["권한 대상", "이 리소스에 준 권한"],
+    change_targets_resource: ["변경한 대상", "변경 기록"], cost_observation_targets_resource: ["비용 대상", "비용 기록"],
+    resource_classified_as: ["리소스 분류", "이 분류의 리소스"], evidence_supports_hypothesis: ["뒷받침하는 원인 후보", "뒷받침하는 근거"],
+    evidence_refutes_hypothesis: ["맞지 않는 원인 후보", "맞지 않는 근거"],
+  };
+  /* Evidence keys worth reading: h = present or missing, b = on or off, v = the recorded value. */
+  const ADV_EVIDENCE_KO = {
+    has_alert_or_action_group: ["알림 규칙 또는 알림 그룹", "h"], has_env_tag: ["환경 태그", "h"], has_workload_tag: ["업무 태그", "h"], tag_count: ["태그 수", "v"],
+    has_nat_gateway: ["NAT Gateway 연결", "h"], hasPrivateEndpoint: ["Private Endpoint 연결", "h"], health_probe_detected: ["상태 확인(Health Probe)", "h"],
+    appInsightsConfiguration_present: ["Application Insights 연결", "h"], dcr_in_same_rg: ["같은 리소스 그룹의 데이터 수집 규칙(DCR)", "h"], wafPolicyLinked: ["WAF 정책 연결", "h"],
+    has_shutdown_schedule: ["자동 종료 예약", "h"], enableAcceleratedNetworking: ["가속 네트워킹", "b"], enableAutoScaling: ["자동 확장", "b"],
+    retention_policy_enabled: ["보존 정책", "b"], blob_soft_delete_enabled: ["Blob 일시 삭제", "b"], encryption_at_host_enabled: ["호스트 암호화", "b"],
+    zone_redundant: ["영역 중복", "b"], zoneRedundant: ["영역 중복", "b"], zrs_redundant: ["영역 중복 저장(ZRS)", "b"], adminUserEnabled: ["관리자 계정 로그인", "b"],
+    allowInsecure: ["암호화하지 않은 HTTP 허용", "b"], externalIngress: ["외부 공개 접속", "b"], vnetInternal: ["내부 전용 네트워크", "b"], httpsOnly: ["HTTPS만 허용", "b"],
+    diagnosticSettingsEnabled: ["진단 로그", "b"], publicNetworkAccess: ["공용 네트워크 접근", "v"], networkAccessPolicy: ["네트워크 접근 정책", "v"],
+    identity_type: ["관리 ID", "v"], zones: ["가용성 영역", "v"], disk_zones: ["디스크의 가용성 영역", "v"], attached_vm_zones: ["VM의 가용성 영역", "v"], attached_vm: ["연결된 VM", "v"],
+    disk_state: ["디스크 상태", "v"], disk_size_gb: ["디스크 크기", "v", " GB"], sku: ["요금 등급", "v"], sku_name: ["요금 등급", "v"], sku_tier: ["요금 등급", "v"], vmSize: ["VM 크기", "v"], count: ["노드 수", "v"],
+    power_state: ["전원 상태", "v"], availability_state: ["전원 상태", "v"], ri_term: ["약정 기간", "v"], savings_plan_term: ["약정 기간", "v"],
+    ri_lookback_days: ["사용량을 본 기간", "v", "일"], lookback_days: ["사용량을 본 기간", "v", "일"], configured_low_cpu_threshold_p95: ["CPU 사용률이 낮다고 보는 기준", "v", "%"],
+    capacity_tpm_k: ["분당 토큰 한도", "v", "K"], model_name: ["모델", "v"], retentionInDays: ["보존 기간", "v", "일"], retention_days: ["보존 기간", "v", "일"],
+    minimalTlsVersion: ["최소 TLS 버전", "v"], minTlsVersion: ["최소 TLS 버전", "v"], minimumTlsVersion: ["최소 TLS 버전", "v"], ftpsState: ["FTP 허용 상태", "v"],
+    immutabilityState: ["백업 잠금", "v"], softDeleteState: ["일시 삭제", "v"], retirement_date: ["지원 종료일", "v"], replacement: ["바꿀 대상", "v"], access_tier: ["저장 등급", "v"], addressPrefix: ["주소 범위", "v"],
+  };
+  const ADV_VALUE_KO = {
+    p1y: "1년", p3y: "3년", unavailable: "확인할 수 없음", enabled: "켜짐", disabled: "꺼짐", on: "켜짐", off: "꺼짐", none: "없음", none_linked: "없음", allowall: "모두 허용", allallowed: "모두 허용", attached: "VM에 연결됨", reserved: "VM이 꺼져 있음",
+    "powerstate/running": "실행 중", "powerstate/deallocated": "중지됨(할당 해제)", systemassigned: "시스템 할당", "systemassigned, userassigned": "시스템 할당, 사용자 할당", userassigned: "사용자 할당",
+  };
+  /* [label, value] rows of the recorded settings behind one finding. The full record stays in the collapsed block. */
+  function advEvidenceRows(evidence) {
+    const seen = new Set();
+    return Object.entries(evidence || {}).map(([key, raw]) => {
+      const [label, kind, unit] = ADV_EVIDENCE_KO[key] || [];
+      if (!label || seen.has(label) || raw === null || raw === "") return null;
+      seen.add(label);
+      if (typeof raw === "boolean") return [label, kind === "h" ? (raw ? "있음" : "없음") : (raw ? "켜짐" : "꺼짐")];
+      if (Array.isArray(raw)) return [label, raw.length ? raw.join(", ") : "지정 안 됨"];
+      return [label, `${ADV_VALUE_KO[String(raw).toLowerCase()] || raw}${unit || ""}`];
+    }).filter(Boolean);
+  }
   const fmtUsd = (n) => (n && n > 0 ? "$" + Number(n).toLocaleString("en-US") : "-");
 
   function advShowError(msg) {
@@ -264,11 +347,11 @@
           </div>
           <div class="adv-drawer-actions">
             <div class="adv-drawer-actions-btns">
-              <button type="button" class="cs-btn cs-btn-sm" id="advSharedOpenInRulesBtn" data-ut-title="거버넌스 규칙 화면에서 보기" data-ut-body="현재 규칙이 필터링된 Well-Architected 규칙 목록으로 이동합니다.">규칙 화면에서 보기</button>
-              <button type="button" class="cs-btn cs-btn-sm" id="advSharedAskBragiBtn" data-ut-title="Bragi AI 채팅으로 분석 요청" data-ut-body="실제 리소스를 변경하지 않고 채팅창을 열어 비용·신뢰성 트레이드오프 분석을 요청합니다.">Bragi에게 질문</button>
-              <button type="button" class="cs-btn cs-btn-sm" id="advSharedCreateAlertBtn" data-ut-title="알림 규칙 생성 화면으로 이동" data-ut-body="이 규칙과 필러가 사전 입력된 경보 품질 알림 규칙 생성 화면으로 이동합니다.">알림 규칙 만들기</button>
+              <button type="button" class="cs-btn cs-btn-sm" id="advSharedOpenInRulesBtn" data-ut-title="거버넌스 규칙 화면에서 보기" data-ut-body="규칙 목록에서 이 규칙을 엽니다.">규칙 화면에서 보기</button>
+              <button type="button" class="cs-btn cs-btn-sm" id="advSharedAskBragiBtn" data-ut-title="채팅으로 질문" data-ut-body="채팅창을 열어 비용과 위험을 함께 물어봅니다. 리소스는 바뀌지 않습니다.">Bragi에게 질문</button>
+              <button type="button" class="cs-btn cs-btn-sm" id="advSharedCreateAlertBtn" data-ut-title="알림 규칙 생성 화면으로 이동" data-ut-body="이 규칙의 내용을 미리 채운 알림 규칙 만들기 화면으로 이동합니다.">알림 규칙 만들기</button>
             </div>
-            <span class="adv-pill" data-ut-title="읽기 전용 안전 경계" data-ut-body="콘솔에서 버튼 클릭만으로 Azure 리소스가 즉시 변경되지 않습니다. 모든 변경은 사전 검증과 담당자 승인(승인 관리) 또는 코드 변경 요청(PR) 병합을 거칩니다.">읽기 전용 경계 · 즉시 리소스 변경 없음</span>
+            <span class="adv-pill" data-ut-title="리소스는 바로 바뀌지 않습니다" data-ut-body="이 화면의 버튼은 Azure 리소스를 바꾸지 않습니다. 실제 변경은 사전 검증과 담당자 승인 또는 코드 변경 요청(PR) 병합을 거칩니다.">조회 전용 · 리소스는 바뀌지 않음</span>
           </div>
         </header>
         <div class="adv-drawer-body" id="advSharedDrawerBody"></div>
@@ -291,7 +374,7 @@
     document.getElementById("advSharedAskBragiBtn")?.addEventListener("click", () => {
       const r = st.activeRule;
       const prompt = r
-        ? `Advisor 규칙 ${r.id}(${r.title_ko}) 활성 리소스 ${r.active_count}건의 비용·신뢰성 트레이드오프와 안전한 Fix PR 순서를 분석해줘.`
+        ? `Advisor 규칙 ${r.id}(${r.title_ko}) 해당 리소스 ${r.active_count}개를 조치할 때 드는 비용과 위험, 안전한 적용 순서를 알려줘.`
         : "";
       close();
       if (typeof window.fdaiOpenChatWithPrompt === "function") {
@@ -347,14 +430,14 @@
     if (openInRulesBtn) {
       openInRulesBtn.hidden = activePanelId() === "rules";
     }
-    document.getElementById("advSharedDrawerTitle").textContent = "온톨로지 근거 불러오는 중...";
-    document.getElementById("advSharedDrawerBody").innerHTML = `<div style="padding:20px;text-align:center;color:var(--cs-text-soft);font-size:13px;">실측 리소스·이웃 링크·권장 조치를 로드하고 있습니다...</div>`;
+    document.getElementById("advSharedDrawerTitle").textContent = "권장 사항을 불러오는 중...";
+    document.getElementById("advSharedDrawerBody").innerHTML = `<div style="padding:20px;text-align:center;color:var(--cs-text-soft);font-size:13px;">영향받는 리소스와 조치 방법을 불러오고 있습니다.</div>`;
 
     const qs = new URLSearchParams({ rg: st.rg, ri_term: st.riTerm, ri_lookback: String(st.riLookback) });
     const data = await fetchJson(`/api/v1/advisor/recommendations/${encodeURIComponent(ruleId)}?${qs}`, null, "adv_detail");
     if (!data || !data.rule) {
       document.getElementById("advSharedDrawerTitle").textContent = "권장사항 조회 실패";
-      document.getElementById("advSharedDrawerBody").innerHTML = `<div style="padding:16px;color:var(--cs-text-soft);font-size:13px;">${esc(data?.reason || data?.error || "데이터 미측정")}</div>`;
+      document.getElementById("advSharedDrawerBody").innerHTML = `<div style="padding:16px;color:var(--cs-text-soft);font-size:13px;">${esc(data?.reason || data?.error || "상세 내용을 불러오지 못했습니다. 잠시 뒤 다시 열어 주세요.")}</div>`;
       return;
     }
     st.activeRule = data.rule;
@@ -362,35 +445,38 @@
     renderDrawerBody();
   }
 
+  const advIsEn = () => (document.documentElement.lang || "").toLowerCase().startsWith("en");
+  const ADV_STEP_KO = { ready: "준비됨", blocked: "막힘", pending_approval: "승인 대기", gated: "승인 후 진행", armed: "실행 후 확인" };
+
   function renderReviewFixHtml(plan) {
     if (!plan) return "";
     return `
       <div class="adv-tradeoff-box" id="advReviewFixBox" tabindex="-1">
         <div class="adv-tradeoff-head">
-          <strong>15-에이전트 결정론적 사전 검증 · Fix PR 초안 (${plan.target_count}개 대상 · 읽기 전용)</strong>
-          <span class="adv-pill ${plan.execution_blocked ? "is-high" : "is-human"}">${plan.execution_blocked ? "Fail-Closed 차단됨 (7대 안전장치 미충족)" : "사전 검증 완료 · 실제 리소스 미변경"}</span>
+          <strong>사전 검증 결과 (대상 ${plan.target_count}개)</strong>
+          <span class="adv-pill ${plan.execution_blocked ? "is-high" : "is-human"}">${plan.execution_blocked ? "적용할 수 없음 · 안전 조건 미충족" : "검증 완료 · 리소스는 바뀌지 않음"}</span>
         </div>
-        <div style="font-size:12px;color:var(--cs-text-soft);">${esc(plan.execution_authority_notice)}</div>
+        <div style="font-size:12px;color:var(--cs-text-soft);">실제 변경은 안전 조건 7가지를 모두 채우고 담당자가 승인하거나 코드 변경 요청(PR)이 병합된 뒤에만 이루어집니다.</div>
         <div style="display:flex;flex-direction:column;gap:6px;">
           ${(plan.pantheon_pipeline || []).map((s) => `
             <div class="adv-step-row">
               <span class="adv-step-num">${s.step}</span>
               <strong>${esc(s.agent)}</strong>
-              <span>${esc(s.role)}: <span style="color:var(--cs-text-soft);">${esc(s.detail)}</span></span>
-              <span class="adv-pill ${s.status === "blocked" ? "is-high" : s.status === "pending_approval" ? "is-human" : "is-low"}">${esc(s.status)}</span>
+              <span>${esc(advIsEn() ? s.role : s.role_ko || s.role)}: <span style="color:var(--cs-text-soft);">${esc(advPlain(advIsEn() ? s.detail : s.detail_ko || s.detail))}</span></span>
+              <span class="adv-pill ${s.status === "blocked" ? "is-high" : s.status === "pending_approval" ? "is-human" : "is-low"}">${esc(ADV_STEP_KO[s.status] || s.status)}</span>
             </div>
           `).join("")}
         </div>
-        <div style="font-size:12.5px;font-weight:700;margin-top:4px;">FDAI 헌법 7대 안전장치 검증</div>
+        <div style="font-size:12.5px;font-weight:700;margin-top:4px;">안전 조건 7가지</div>
         <div class="adv-safeguard-grid">
           ${(plan.seven_safeguards || []).map((sg) => `
             <div class="adv-safeguard-item">
               <span class="adv-dot ${sg.satisfied ? "" : "is-risk"}"></span>
-              <div><strong>${esc(sg.label)}</strong><div style="color:var(--cs-text-soft);margin-top:2px;">${esc(sg.detail)}</div></div>
+              <div><strong>${esc(advIsEn() ? sg.label : sg.label_ko || sg.label)}</strong><div style="color:var(--cs-text-soft);margin-top:2px;">${esc(advIsEn() ? sg.detail : sg.detail_ko || sg.detail)}</div></div>
             </div>
           `).join("")}
         </div>
-        <pre class="adv-code-box" data-code-title="IaC Fix PR 초안 (읽기 전용 미리보기)">${esc(plan.iac_fix_pr_preview || "")}</pre>
+        <pre class="adv-code-box" data-code-title="수정 코드 초안 (미리보기)">${esc(plan.iac_fix_pr_preview || "")}</pre>
       </div>
     `;
   }
@@ -401,25 +487,26 @@
     document.getElementById("advSharedDrawerBadges").innerHTML = `
       ${impactPill(r.impact)}
       <span class="adv-pill"><span>${esc(advLabel(r.pillar))}</span> · <span>${esc(advLabel(r.subcategory))}</span></span>
-      <span class="adv-pill is-human">담당: ${esc(r.owner_agent)} · 위험 ${esc(r.risk_tier)}</span>
-      <span class="adv-score-delta-pill">+${r.potential_score_increase_pct}%p</span>
+      <span class="adv-pill is-human"><span>담당 에이전트</span> ${esc(r.owner_agent)}</span>
+      ${r.potential_score_increase_pct > 0 ? `<span class="adv-score-delta-pill"><span>조치하면 점수</span> +${r.potential_score_increase_pct}%p</span>` : ""}
       ${r.retirement_days_left !== null && r.retirement_days_left !== undefined ? `<span class="adv-dday-pill ${r.retirement_days_left <= 45 ? "is-urgent" : "is-soon"}">${retirementLabel(r.retirement_days_left)} (${esc(r.retirement_date)})</span>` : ""}
     `;
     document.getElementById("advSharedDrawerTitle").textContent = r.title_ko;
     document.getElementById("advSharedDrawerSub").innerHTML = [
-      r.title_en, r.waf_ref, "관측 시각 (로컬)", advLocalTime(r.last_refreshed_at), "서비스 중단", advLabel(r.downtime_class),
+      `조치가 필요한 리소스 ${r.active_count}개 (평가 ${r.total_evaluated}개)`, `확인 시각 ${advLocalTime(r.last_refreshed_at)}`,
     ].map((t) => `<span>${esc(t)}</span>`).join(" · ");
 
     const openInRulesBtn = document.getElementById("advSharedOpenInRulesBtn");
     if (openInRulesBtn) openInRulesBtn.hidden = activePanelId() === "rules";
 
     const DISP_LABELS = {
-      complete: "완료 표시 (수동 준수 기록)",
+      complete: "완료 표시",
       postpone: "14일 연기",
-      dismiss: "예외 처리 (Dismiss)",
-      reopen: "재활성화",
+      dismiss: "예외 처리",
+      reopen: "다시 열기",
     };
 
+    const techRows = [["규칙 ID", r.id], ["조치 유형", r.action_type_ref], ["조치 위험 등급", r.risk_tier], ["평가 기준", r.waf_ref]].filter(([, v]) => v);
     const filtered = (r.instances || []).filter((i) => i.effective_bucket === st.detailTab);
     const body = document.getElementById("advSharedDrawerBody");
     body.innerHTML = `
@@ -427,36 +514,31 @@
         <span>${esc(st.statusBanner)}</span>
         <button type="button" class="cs-btn cs-btn-sm" id="advDismissBannerBtn">확인</button>
       </div>
+      <div class="adv-tradeoff-box" data-drawer-block="summary">
+        <div class="adv-tradeoff-head"><strong>요약</strong><a class="cs-btn cs-btn-sm" href="${esc(r.learn_more_url)}" target="_blank" rel="noopener">공식 문서 ↗</a></div>
+        <div style="font-size:13px;line-height:1.55;">${esc(advPlain(r.description_ko))}</div>
+        ${r.benefits_ko ? `<div style="font-size:12.5px;"><strong>조치하면 좋아지는 점</strong><div style="color:var(--cs-text-soft);margin-top:2px;">${esc(advPlain(r.benefits_ko))}</div></div>` : ""}
+      </div>
+      ${r.remediation_ko ? `
+        <div class="adv-tradeoff-box" data-drawer-block="actions">
+          <div class="adv-tradeoff-head"><strong>지금 할 일</strong><span class="adv-pill"><span>서비스 중단</span> · <span>${esc(advLabel(r.downtime_class))}</span></span></div>
+          <div style="font-size:13px;line-height:1.55;">${esc(advPlain(r.remediation_ko))}</div>
+        </div>` : ""}
       <div class="adv-two-col">
         <div class="adv-tradeoff-box">
-          <div class="adv-tradeoff-head"><strong>문제 요약 · 잠재 이점</strong><a class="cs-btn cs-btn-sm" href="${esc(r.learn_more_url)}" target="_blank" rel="noopener">공식 문서 ↗</a></div>
-          <div style="font-size:13px;line-height:1.5;">${esc(r.description_ko)}</div>
-          <div style="font-size:12.5px;"><strong>잠재 이점:</strong> ${esc(r.benefits_ko)}</div>
-          <div style="font-size:12.5px;color:var(--cs-text-soft);"><strong>조치 가이드:</strong> ${esc(r.remediation_ko)}</div>
-          <div class="adv-inline-bar" style="margin-top:4px;">
-            <span style="font-size:12px;color:var(--cs-text-soft);">Norns 피드백:</span>
-            <button type="button" class="cs-btn cs-btn-sm${st.feedbackChoice === "yes" ? " is-active" : ""}" aria-pressed="${st.feedbackChoice === "yes"}" data-adv-fb="yes" data-ut-title="권장사항 유용함 기록" data-ut-body="Norns 학습 큐에 긍정 피드백을 기록합니다. 리소스는 변경되지 않습니다.">유용함</button>
-            <button type="button" class="cs-btn cs-btn-sm${st.feedbackChoice === "no" ? " is-active" : ""}" aria-pressed="${st.feedbackChoice === "no"}" data-adv-fb="no" data-ut-title="오탐 · 개선 필요 기록" data-ut-body="Norns 학습 큐에 규칙 튜닝 요청을 기록합니다. 리소스는 변경되지 않습니다.">오탐 · 개선 필요</button>
-            <span id="advSharedFbMsg" style="font-size:12px;color:var(--sig-live-text);"></span>
-          </div>
+          <div class="adv-tradeoff-head"><strong>비용</strong>${r.total_yearly_savings_usd > 0 ? `<span class="adv-carbon-pill">추정 연 ${fmtUsd(r.total_yearly_savings_usd)} 절감</span>` : costPill(r.cost_implication_tier)}</div>
+          <ul class="adv-tradeoff-list">${(r.cost_factors || []).map((f) => `<li>${esc(advPlain(f))}</li>`).join("")}</ul>
+          ${r.total_yearly_carbon_kg_co2e > 0 ? `<div><span class="adv-carbon-pill">탄소 감축: ${r.total_yearly_carbon_kg_co2e} kgCO2e/년</span></div>` : ""}
         </div>
-        <div style="display:flex;flex-direction:column;gap:10px;">
-          <div class="adv-tradeoff-box">
-            <div class="adv-tradeoff-head"><strong>비용 파급 · 절감 (Njord)</strong>${r.total_yearly_savings_usd > 0 ? `<span class="adv-carbon-pill">추정 연 ${fmtUsd(r.total_yearly_savings_usd)}</span>` : costPill(r.cost_implication_tier)}</div>
-            <ul class="adv-tradeoff-list">${(r.cost_factors || []).map((f) => `<li>${esc(f)}</li>`).join("")}</ul>
-            ${r.total_yearly_carbon_kg_co2e > 0 ? `<div><span class="adv-carbon-pill">탄소 감축: ${r.total_yearly_carbon_kg_co2e} kgCO2e/년</span></div>` : ""}
-          </div>
-          <div class="adv-tradeoff-box">
-            <div class="adv-tradeoff-head"><strong>트레이드오프 &amp; Odin 중재</strong><span class="adv-pill is-human">Odin</span></div>
-            <div style="font-size:12.5px;color:var(--cs-text-soft);">${esc(r.reliability_tradeoff_ko)}</div>
-            <div style="font-size:12.5px;font-weight:600;">${esc(r.odin_verdict_ko)}</div>
-          </div>
+        <div class="adv-tradeoff-box">
+          <div class="adv-tradeoff-head"><strong>적용 전에 확인할 점</strong></div>
+          <ul class="adv-tradeoff-list">${[r.reliability_tradeoff_ko, r.odin_verdict_ko].filter(Boolean).map((f) => `<li>${esc(advPlain(f))}</li>`).join("")}</ul>
         </div>
       </div>
 
       ${(r.cluster_hints || []).length ? `
         <div class="adv-tradeoff-box">
-          <div class="adv-tradeoff-head"><strong>온톨로지 동일 패턴 클러스터링</strong><span class="adv-pill is-human">상위 템플릿 1곳 수정 권고</span></div>
+          <div class="adv-tradeoff-head"><strong>같은 원인으로 묶인 리소스</strong><span class="adv-pill is-human">공통 템플릿 한 곳만 고치면 됩니다</span></div>
           ${r.cluster_hints.map((h) => `<div style="font-size:12.5px;color:var(--cs-text-soft);">• <strong>${esc(h.pattern)}</strong> (${h.count}개): ${esc(h.suggestion)}</div>`).join("")}
         </div>
       ` : ""}
@@ -465,13 +547,13 @@
 
       <div class="adv-tradeoff-box">
         <div class="adv-tradeoff-head">
-          <strong>영향 리소스 (4-상태 거버넌스 · 행 클릭 시 실측 JSONB 근거 + 이웃 링크)</strong>
-          <span class="adv-pill">ActionType: ${esc(r.action_type_ref)}</span>
+          <strong>영향받는 리소스</strong>
+          <span style="font-size:12px;color:var(--cs-text-soft);">행을 누르면 확인된 설정과 연결된 리소스를 볼 수 있습니다.</span>
         </div>
         <div class="adv-state-tabs" role="tablist">
           ${[
-            ["active", "활성", r.active_count],
-            ["completed", "완료·준수", r.completed_count],
+            ["active", "조치 필요", r.active_count],
+            ["completed", "완료 · 이상 없음", r.completed_count],
             ["postponed", "연기됨", r.postponed_count],
             ["dismissed", "예외 처리", r.dismissed_count],
           ].map(([k, lbl, cnt]) => `<button type="button" role="tab" class="adv-state-tab ${st.detailTab === k ? "is-active" : ""}" aria-selected="${st.detailTab === k}" data-adv-dtab="${k}">${lbl} <span class="adv-state-count">${cnt}</span></button>`).join("")}
@@ -479,23 +561,23 @@
         <div class="adv-bulk-bar">
           <span id="advSharedSelCnt">선택 ${st.selectedResIds.size}개</span>
           <div class="adv-inline-bar">
-            <input type="text" class="cs-input" id="advSharedReasonInput" value="${esc(st.pendingConfirm?.reason || (window.fdaiV1I18n?.t?.(ADV_DEFAULT_REASON) ?? ADV_DEFAULT_REASON))}" placeholder="연기/예외 사유 (최소 8자)" style="min-width:190px;height:30px;font-size:12px;">
-            <button type="button" class="cs-btn cs-btn-sm cs-btn-primary" id="advSharedReviewFixBtn" ${st.reviewFixLoading ? "disabled aria-busy=\"true\"" : ""} data-ut-title="안전 사전 검증 · Fix PR 초안 생성 (읽기 전용)" data-ut-body="실제 Azure 리소스를 즉시 변경하지 않습니다. 15-에이전트 7대 안전장치 검증 결과와 IaC Fix PR 초안만 생성해 아래에 표시합니다.">${st.reviewFixLoading ? "사전 검증 중…" : "사전 검증 · Fix PR 초안"}</button>
-            <button type="button" class="cs-btn cs-btn-sm" data-adv-disp="complete" data-ut-title="거버넌스 완료 상태 기록" data-ut-body="Azure 리소스를 변경하지 않고 선택한 항목을 FDAI 거버넌스 원장에서 완료로 기록합니다 (2단계 확인 필요).">완료 표시</button>
-            <button type="button" class="cs-btn cs-btn-sm" data-adv-disp="postpone" data-ut-title="14일 연기 기록" data-ut-body="Azure 리소스를 변경하지 않고 선택한 항목의 권장사항 알림을 14일간 연기합니다 (사유·2단계 확인 필요).">14일 연기</button>
-            <button type="button" class="cs-btn cs-btn-sm" data-adv-disp="dismiss" data-ut-title="예외 처리 기록" data-ut-body="Azure 리소스를 변경하지 않고 선택한 항목을 감사 사유와 함께 예외로 분류합니다 (2단계 확인 필요).">예외 처리</button>
-            ${st.detailTab !== "active" ? `<button type="button" class="cs-btn cs-btn-sm" data-adv-disp="reopen" data-ut-title="활성 권장사항으로 복원" data-ut-body="선택한 항목을 다시 활성 검토 목록으로 되돌립니다 (2단계 확인 필요).">재활성화</button>` : ""}
+            <input type="text" class="cs-input" id="advSharedReasonInput" value="${esc(st.pendingConfirm?.reason || (window.fdaiV1I18n?.t?.(ADV_DEFAULT_REASON) ?? ADV_DEFAULT_REASON))}" placeholder="연기 또는 예외 사유 (8자 이상)" aria-label="연기 또는 예외 사유" style="min-width:190px;height:30px;font-size:12px;">
+            <button type="button" class="cs-btn cs-btn-sm cs-btn-primary" id="advSharedReviewFixBtn" ${st.reviewFixLoading ? "disabled aria-busy=\"true\"" : ""} data-ut-title="사전 검증과 수정 코드 초안" data-ut-body="안전 조건을 확인하고 수정 코드 초안을 만들어 아래에 보여 줍니다. 리소스는 바뀌지 않습니다.">${st.reviewFixLoading ? "사전 검증 중…" : "사전 검증 · Fix PR 초안"}</button>
+            <button type="button" class="cs-btn cs-btn-sm" data-adv-disp="complete" data-ut-title="완료로 기록" data-ut-body="선택한 리소스를 완료로 기록합니다. 한 번 더 확인한 뒤 기록하며 Azure 리소스는 바뀌지 않습니다.">완료 표시</button>
+            <button type="button" class="cs-btn cs-btn-sm" data-adv-disp="postpone" data-ut-title="14일 연기" data-ut-body="선택한 리소스의 권장 사항을 14일 동안 미룹니다. 사유를 적고 한 번 더 확인해야 합니다.">14일 연기</button>
+            <button type="button" class="cs-btn cs-btn-sm" data-adv-disp="dismiss" data-ut-title="예외 처리" data-ut-body="선택한 리소스를 이 규칙의 예외로 기록합니다. 사유를 적고 한 번 더 확인해야 합니다.">예외 처리</button>
+            ${st.detailTab !== "active" ? `<button type="button" class="cs-btn cs-btn-sm" data-adv-disp="reopen" data-ut-title="다시 열기" data-ut-body="선택한 리소스를 조치 필요 목록으로 되돌립니다. 한 번 더 확인해야 합니다.">다시 열기</button>` : ""}
           </div>
         </div>
         ${st.pendingConfirm ? `
-          <div class="adv-inline-confirm" id="advPendingConfirmBox" role="region" aria-label="2단계 안전 확인">
+          <div class="adv-inline-confirm" id="advPendingConfirmBox" role="region" aria-label="기록 전 확인">
             <div class="adv-inline-confirm-head">
-              <strong>2단계 확인 · 선택 ${st.pendingConfirm.ids.length}개 리소스 → ${esc(DISP_LABELS[st.pendingConfirm.action] || st.pendingConfirm.action)}</strong>
-              <span class="adv-pill">Azure 리소스 미변경 · 거버넌스 상태만 기록</span>
+              <strong>선택한 리소스 ${st.pendingConfirm.ids.length}개를 기록할까요? → ${esc(DISP_LABELS[st.pendingConfirm.action] || st.pendingConfirm.action)}</strong>
+              <span class="adv-pill">상태만 기록 · Azure 리소스는 바뀌지 않음</span>
             </div>
             <div style="color:var(--cs-text-soft);">기록 사유: ${esc(st.pendingConfirm.reason || "(사유 없음)")}</div>
             <div class="adv-inline-confirm-actions">
-              <button type="button" class="cs-btn cs-btn-sm cs-btn-primary" id="advConfirmExecBtn">확인 · 기록 적용</button>
+              <button type="button" class="cs-btn cs-btn-sm cs-btn-primary" id="advConfirmExecBtn">기록하기</button>
               <button type="button" class="cs-btn cs-btn-sm" id="advConfirmCancelBtn">취소</button>
             </div>
           </div>
@@ -507,8 +589,8 @@
                 <th style="width:30px;"><input type="checkbox" id="advSharedSelAll" aria-label="리소스 전체 선택"></th>
                 <th>리소스</th>
                 <th>상태</th>
-                <th>RG · 리전</th>
-                <th>이웃 링크</th>
+                <th>리소스 그룹 · 리전</th>
+                <th>연결</th>
                 <th>조치</th>
               </tr>
             </thead>
@@ -516,39 +598,53 @@
               ${filtered.length ? filtered.map((inst) => {
                 const exp = st.expandedResId === inst.resource_id;
                 const badge = inst.customer_state === "originally_compliant"
-                  ? `<span class="adv-pill is-low">사전 준수</span>`
+                  ? `<span class="adv-pill is-low">이상 없음</span>`
                   : inst.customer_state === "manually_completed"
                   ? `<span class="adv-pill is-medium">수동 완료</span>`
                   : inst.customer_state === "postponed"
                   ? `<span class="adv-pill is-medium">연기 ~${esc((inst.postponed_until || "").slice(0, 10))}</span>`
                   : inst.customer_state === "dismissed"
                   ? `<span class="adv-pill">예외</span>`
-                  : `<span class="adv-pill is-high">활성</span>`;
+                  : `<span class="adv-pill is-high">조치 필요</span>`;
                 return `
                   <tr class="adv-click-row" data-adv-exp="${esc(inst.resource_id)}">
                     <td data-adv-stop-prop="1"><input type="checkbox" class="adv-shared-rcb" value="${esc(inst.resource_id)}" ${st.selectedResIds.has(inst.resource_id) ? "checked" : ""}></td>
-                    <td><strong>${esc(inst.resource_name)}</strong><div style="font-size:12px;color:var(--cs-text-soft);">${esc(inst.resource_type)} · env:${esc(inst.environment)}</div></td>
+                    <td><strong>${esc(inst.resource_name)}</strong><div style="font-size:12px;color:var(--cs-text-soft);"><span>${esc(advType(inst.resource_type))}</span>${inst.environment && inst.environment !== "unspecified" ? ` · <span>환경</span> ${esc(inst.environment)}` : ""}</div></td>
                     <td>${badge}</td>
-                    <td>${esc(inst.resource_group)} (${esc(inst.location)})</td>
+                    <td>${inst.resource_type === "resource-group" ? esc(inst.location) : `${esc(inst.resource_group)} (${esc(inst.location)})`}</td>
                     <td><span class="adv-pill">${inst.neighbors_count}개</span></td>
-                    <td data-adv-stop-prop="1"><button type="button" class="cs-btn cs-btn-sm" data-adv-sfix="${esc(inst.resource_id)}" ${st.reviewFixLoading ? "disabled" : ""} data-ut-title="단일 리소스 사전 검증 (읽기 전용)" data-ut-body="실제 Azure 리소스를 변경하지 않습니다. '${esc(inst.resource_name)}' 대상 7대 안전장치 검증 및 IaC Fix PR 초안을 생성합니다.">사전 검증</button></td>
+                    <td data-adv-stop-prop="1"><button type="button" class="cs-btn cs-btn-sm" data-adv-sfix="${esc(inst.resource_id)}" ${st.reviewFixLoading ? "disabled" : ""} data-ut-title="이 리소스만 사전 검증" data-ut-body="안전 조건을 확인하고 수정 코드 초안을 만들어 아래에 보여 줍니다. 리소스는 바뀌지 않습니다.">사전 검증</button></td>
                   </tr>
                   ${exp ? `
                     <tr><td colspan="6" style="background:var(--cs-shade);">
                       <div class="adv-two-col">
-                        <div><div style="font-size:12px;font-weight:700;margin-bottom:4px;">실측 JSONB 근거</div><pre class="adv-code-box" data-code-lang="json" data-code-title="${esc(inst.resource_name)} · 실측 JSONB 근거">${esc(JSON.stringify(inst.evidence, null, 2))}</pre></div>
-                        <div><div style="font-size:12px;font-weight:700;margin-bottom:4px;">온톨로지 이웃 (${inst.neighbors_count}건)</div>
-                          ${(inst.neighbors || []).length ? `<ul class="adv-tradeoff-list">${inst.neighbors.map((n) => `<li><code>${esc(n.direction)}:${esc(n.link_type)}</code> → ${esc(n.target.split("/").slice(-2).join("/"))}</li>`).join("")}</ul>` : `<div style="font-size:12px;color:var(--cs-text-soft);">직접 연결된 이웃 링크 없음</div>`}
+                        <div><div style="font-size:12px;font-weight:700;margin-bottom:4px;">확인된 설정</div>${advEvidenceRows(inst.evidence).map(([k, v]) => `<div class="drawer-fact-row"><span style="color:var(--cs-text-soft);">${esc(k)}</span><strong style="text-align:right;overflow-wrap:anywhere;">${esc(v)}</strong></div>`).join("") || `<div style="font-size:12px;color:var(--cs-text-soft);">정리해서 보여 줄 설정이 없습니다. 원본 기록을 확인하세요.</div>`}</div>
+                        <div><div style="font-size:12px;font-weight:700;margin-bottom:4px;">연결된 리소스와 기록 (${inst.neighbors_count}개)</div>
+                          ${(inst.neighbors || []).length ? `<ul class="adv-tradeoff-list">${inst.neighbors.map((n) => `<li><span>${esc((ADV_LINK_KO[n.link_type] || [])[n.direction === "in" ? 1 : 0] || "연결된 항목")}</span>: <span style="overflow-wrap:anywhere;">${esc(n.target.split("/").pop())}</span></li>`).join("")}</ul>` : `<div style="font-size:12px;color:var(--cs-text-soft);">직접 연결된 리소스가 없습니다.</div>`}
                         </div>
                       </div>
+                      <details class="drawer-tech-details" style="margin-top:10px;">
+                        <summary><span>원본 기록</span><span class="drawer-tech-hint">펼쳐서 확인</span></summary>
+                        <pre class="adv-code-box" data-code-lang="json" data-code-title="${esc(inst.resource_name)}">${esc(JSON.stringify({ resource_id: inst.resource_id, evidence: inst.evidence, neighbors: inst.neighbors }, null, 2))}</pre>
+                      </details>
                     </td></tr>
                   ` : ""}
                 `;
-              }).join("") : `<tr><td colspan="6" style="text-align:center;padding:16px;color:var(--cs-text-soft);">해당 상태(${esc(st.detailTab)})의 리소스가 없습니다.</td></tr>`}
+              }).join("") : `<tr><td colspan="6" style="text-align:center;padding:16px;color:var(--cs-text-soft);">이 상태의 리소스가 없습니다.</td></tr>`}
             </tbody>
           </table>
         </div>
       </div>
+      <div class="adv-inline-bar" role="group" aria-label="권장 사항 평가">
+        <span style="font-size:12px;color:var(--cs-text-soft);">이 권장 사항이 도움이 됐나요?</span>
+        <button type="button" class="cs-btn cs-btn-sm${st.feedbackChoice === "yes" ? " is-active" : ""}" aria-pressed="${st.feedbackChoice === "yes"}" data-adv-fb="yes" data-ut-title="도움이 됨" data-ut-body="평가를 기록해 다음 권장 사항에 반영합니다. 리소스는 바뀌지 않습니다.">도움이 됨</button>
+        <button type="button" class="cs-btn cs-btn-sm${st.feedbackChoice === "no" ? " is-active" : ""}" aria-pressed="${st.feedbackChoice === "no"}" data-adv-fb="no" data-ut-title="잘못됨 · 개선 필요" data-ut-body="평가를 기록해 규칙을 고치는 데 씁니다. 리소스는 바뀌지 않습니다.">잘못됨 · 개선 필요</button>
+        <span id="advSharedFbMsg" style="font-size:12px;color:var(--sig-live-text);"></span>
+      </div>
+      <details class="drawer-tech-details" data-drawer-block="evidence">
+        <summary><span>추적 참조 ID (${techRows.length}건)</span><span class="drawer-tech-hint">펼쳐서 확인</span></summary>
+        <div class="drawer-tech-list">${techRows.map(([k, v]) => `<div class="drawer-tech-row"><span>${k}</span><code class="cell-mono">${esc(v)}</code></div>`).join("")}</div>
+      </details>
     `;
 
     body.querySelectorAll("[data-adv-dtab]").forEach((b) => {
@@ -593,7 +689,7 @@
       }
       st.reviewFixLoading = true;
       st.pendingConfirm = null;
-      st.statusBanner = `${label || `${targetIds.length}개 리소스`} 대상 7대 안전장치 사전 검증 및 IaC Fix PR 초안을 생성하고 있습니다 (실제 리소스 미변경)…`;
+      st.statusBanner = `${label || `${targetIds.length}개 리소스`} 사전 검증과 수정 코드 초안을 만들고 있습니다. 리소스는 바뀌지 않습니다.`;
       renderDrawerBody();
       const plan = await fetchJson(`/api/v1/advisor/recommendations/${encodeURIComponent(r.id)}/review-fix`, {
         method: "POST",
@@ -603,7 +699,7 @@
       st.reviewFixLoading = false;
       if (plan) {
         st.reviewFixPlan = plan;
-        st.statusBanner = `사전 검증 완료 (${plan.target_count}개 대상 · 실제 Azure 리소스 미변경 · IaC Fix PR 초안 생성됨)`;
+        st.statusBanner = `사전 검증을 마쳤습니다. 대상 ${plan.target_count}개의 수정 코드 초안을 만들었고 리소스는 바뀌지 않았습니다.`;
         renderDrawerBody();
         const box = document.getElementById("advReviewFixBox");
         if (box) {
@@ -632,14 +728,14 @@
         const action = b.getAttribute("data-adv-disp");
         const ids = Array.from(st.selectedResIds);
         if (!ids.length) {
-          st.statusBanner = "거버넌스 상태를 기록할 리소스를 왼쪽 체크박스에서 1개 이상 선택해 주세요.";
+          st.statusBanner = "왼쪽 체크박스에서 기록할 리소스를 1개 이상 선택해 주세요.";
           renderDrawerBody();
           document.getElementById("advSharedSelAll")?.focus();
           return;
         }
         const reason = (document.getElementById("advSharedReasonInput")?.value || "").trim();
         if ((action === "postpone" || action === "dismiss") && reason.length < 8) {
-          advShowError("연기 또는 예외 처리 시 최소 8자 이상의 거버넌스 사유를 입력하세요.");
+          advShowError("연기하거나 예외로 처리하려면 사유를 8자 이상 적어 주세요.");
           document.getElementById("advSharedReasonInput")?.focus();
           return;
         }
@@ -665,7 +761,7 @@
       st.pendingConfirm = null;
       if (ok) {
         await openRuleDrawer(r.id);
-        st.statusBanner = `${pending.ids.length}개 리소스의 거버넌스 상태가 '${DISP_LABELS[pending.action] || pending.action}'으로 기록되었습니다 (Azure 리소스 미변경).`;
+        st.statusBanner = `${pending.ids.length}개 리소스의 상태를 기록했습니다: ${DISP_LABELS[pending.action] || pending.action}. Azure 리소스는 바뀌지 않았습니다.`;
         renderDrawerBody();
         enhanceActivePanel(true);
       } else {
@@ -691,7 +787,7 @@
             btn.setAttribute("aria-pressed", String(on));
           });
           const el = document.getElementById("advSharedFbMsg");
-          if (el) el.textContent = `Norns 학습 큐 등록 완료 (누적 ${res.total_feedback_for_rule}건)`;
+          if (el) el.textContent = `평가를 기록했습니다 (이 규칙의 평가 ${res.total_feedback_for_rule}건)`;
         }
       });
     });
@@ -783,7 +879,7 @@
       <div class="adv-inline-bar">${pillarsHtml}</div>
       ${qw.length ? `
         <div style="display:flex;flex-direction:column;gap:6px;margin-top:4px;">
-          <div style="font-size:12px;font-weight:700;color:var(--cs-text-soft);">우선 개선 Quick-Win (클릭 시 4-상태 · Review+Fix 드로어)</div>
+          <div style="font-size:12px;font-weight:700;color:var(--cs-text-soft);">먼저 하면 좋은 개선 항목 (누르면 상세 보기)</div>
           ${qw.map((r) => `
             <button type="button" class="adv-rec-btn" data-adv-drawer-jump="${esc(r.id)}" style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border:1px solid var(--cs-hairline);border-radius:6px;background:var(--cs-card);width:100%;">
               <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(r.title_ko)}</span>
@@ -909,10 +1005,10 @@
         const valText = measured ? `${scorePct}%` : "미측정";
         const defaultBody = measured
           ? `${fullTitle} 실측 포스처 점수 ${scorePct}%${typeof activeCnt === "number" ? ` · 개선 권장 ${activeCnt}건` : ""}${typeof evalCnt === "number" ? ` (평가 ${evalCnt}건)` : ""}`
-          : (bodyText || "연결된 실측 수집기가 없어 미측정 상태로 표시합니다 (0 대체 금지).");
+          : (bodyText || "아직 수집된 데이터가 없습니다.");
         const tag = href ? "a" : "div";
         const hrefAttr = href ? ` href="${href}" data-adv-stop-prop="1"` : ` tabindex="0" role="note"`;
-        return `<${tag} class="adv-ring-item${measured ? "" : " is-unmeasured"}"${hrefAttr} data-ut-title="${esc(fullTitle)}" data-ut-val="${esc(valText)}" data-ut-body="${esc(bodyText || defaultBody)}" data-ut-meta="${esc(metaText || (href ? "클릭하여 해당 필러 규칙 보기" : "미측정 항목 · 0 대체 금지"))}" data-ut-tone="${esc(tone || (measured ? (pct >= 70 ? "live" : pct >= 40 ? "auto" : "sre") : "auto"))}">
+        return `<${tag} class="adv-ring-item${measured ? "" : " is-unmeasured"}"${hrefAttr} data-ut-title="${esc(fullTitle)}" data-ut-val="${esc(valText)}" data-ut-body="${esc(bodyText || defaultBody)}" data-ut-meta="${esc(metaText || (href ? "클릭하여 해당 필러 규칙 보기" : "아직 측정하지 않음"))}" data-ut-tone="${esc(tone || (measured ? (pct >= 70 ? "live" : pct >= 40 ? "auto" : "sre") : "auto"))}">
           <svg class="adv-ring-svg" viewBox="0 0 44 44" aria-hidden="true">
             <circle cx="22" cy="22" r="16" fill="none" stroke="${measured ? "var(--cs-hairline-soft)" : "var(--cs-hairline)"}" stroke-width="${measured ? "3.2" : "1.6"}"${measured ? "" : ' stroke-dasharray="2.5 3.5" stroke-linecap="round"'} />
             ${measured ? `<circle cx="22" cy="22" r="16" fill="none" stroke="${strokeColor}" stroke-width="3.2" stroke-linecap="round" stroke-dasharray="${CIRC.toFixed(2)}" stroke-dashoffset="${dashOffset}" transform="rotate(-90 22 22)" />` : ""}
@@ -939,7 +1035,7 @@
           measured: false,
           bodyText: data.service_health_status.message || "Service Health 상태가 미수집되어 0이나 정상으로 대체하지 않고 미측정으로 분리 표시합니다.",
           tone: "auto",
-          metaText: "미측정 · 0 대체 금지",
+          metaText: "아직 측정하지 않음",
         }));
       }
       box.innerHTML = `
@@ -978,7 +1074,7 @@
         </summary>
         <div class="adv-inline-body">
           <div class="adv-inline-bar" style="justify-content:space-between;">
-            <span style="font-size:12.5px;color:var(--cs-text-soft);">Odin·Njord·Freyr 선별 우선 개선 항목(클릭 시 4-상태·근거·15-에이전트 Review+Fix 드로어)</span>
+            <span style="font-size:12.5px;color:var(--cs-text-soft);">먼저 하면 좋은 개선 항목입니다. 누르면 이유와 조치 방법을 볼 수 있습니다.</span>
             <div class="adv-inline-bar">
               <a class="cs-btn cs-btn-sm" href="/overview/verticals">점수 · What-If →</a>
               <a class="cs-btn cs-btn-sm" href="/governance/rules?framework=adv-waf">전체 32규칙 · 은퇴 →</a>

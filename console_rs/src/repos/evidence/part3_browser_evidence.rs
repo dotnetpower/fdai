@@ -2,6 +2,9 @@
 
 #[allow(unused_imports)]
 use super::*;
+use crate::repos::overview::{
+    CURRENT_INCIDENT_PREDICATE_SQL, HIL_PARK_PENDING_COUNT_SQL, INCIDENT_STATE_SQL,
+};
 
 pub async fn fetch_rca(
     db: &DbHandle,
@@ -24,7 +27,7 @@ pub async fn fetch_rca(
         format!("WHERE {}", inc_clauses.join(" AND "))
     };
     let inc_sql = format!(
-        "SELECT correlation_id, projected_state, projected_vertical, projected_severity, \
+        "SELECT correlation_id, {INCIDENT_STATE_SQL}, projected_vertical, projected_severity, \
          COALESCE(canonical_incident_id, ''), COALESCE(canonical_incident_number, ''), \
          COALESCE(canonical_opened_at, ''), group_history_count, \
          COALESCE(history->0->'entry'->>'title', ''), \
@@ -974,8 +977,8 @@ pub async fn fetch_reports(
          (SELECT count(*) FROM audit_log), \
          (SELECT count(*) FROM audit_log WHERE (action_kind LIKE 'hil.%' OR action_kind LIKE 'risk_gate%') AND created_at >= NOW() - CAST({q_win_iv} AS interval)), \
          (SELECT count(*) FROM process_event), \
-         (SELECT count(*) FROM operator_incident_projection), \
-         (SELECT count(*) FROM operator_incident_projection WHERE projected_state NOT IN ('resolved', 'closed')), \
+         (SELECT count(*) FROM operator_incident_projection WHERE {CURRENT_INCIDENT_PREDICATE_SQL}), \
+         (SELECT count(*) FROM operator_incident_projection WHERE {CURRENT_INCIDENT_PREDICATE_SQL} AND {INCIDENT_STATE_SQL} NOT IN ('resolved', 'closed')), \
          (SELECT count(*) FROM operational_state_transition), \
          (SELECT count(*) FROM browser_evidence_artifact), \
          (SELECT count(*) FROM conversation_outbound_delivery), \
@@ -985,34 +988,35 @@ pub async fn fetch_reports(
          (SELECT count(*) FROM audit_log WHERE mode IN ('auto', 'autonomous', 'auto_remediate') AND created_at >= NOW() - CAST({q_win_iv} AS interval)), \
          (SELECT count(*) FROM audit_log WHERE (action_kind LIKE 'action.%' OR action_kind LIKE 'executor.%' OR action_kind LIKE '%rollback%' OR action_kind LIKE '%remediate%') AND created_at >= NOW() - CAST({q_win_iv} AS interval)), \
          (SELECT count(*) FROM ontology_resource WHERE {scope_res_clause}), \
-         (SELECT count(*) FROM state_kv WHERE key LIKE 'hil_park:%'), \
+         ({HIL_PARK_PENDING_COUNT_SQL}), \
          (SELECT count(*) FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:%'), \
          (SELECT count(*) FROM operational_state_transition_coverage), \
          (SELECT COALESCE(SUM(CASE WHEN complete THEN 1 ELSE 0 END), 0) FROM operational_state_transition_coverage), \
          COALESCE(NULLIF((SELECT count(*) FROM ontology_link), 0), COALESCE((SELECT link_count FROM inventory_snapshot WHERE status = 'active' ORDER BY started_at DESC LIMIT 1), 0)), \
          to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')"
     );
-    let hil_top_sql = "SELECT \
+    let hil_top_sql = concat!(
+        "SELECT \
         COALESCE(value->>'rule_id', ''), \
         COALESCE(value->>'action_type', ''), \
         COALESCE(value->>'severity', ''), \
         COALESCE(value->'action'->>'target_resource_ref', value->>'target_resource_ref', ''), \
         COALESCE(value->'approval_context'->>'expires_at', '') \
-        FROM state_kv WHERE key LIKE 'hil_park:%' ORDER BY updated_at DESC LIMIT 30";
-    let open_inc_sql = "SELECT \
+        FROM state_kv kv WHERE ",
+        crate::repos::overview::hil_park_pending_predicate_sql!(),
+        " ORDER BY updated_at DESC LIMIT 30"
+    );
+    let open_inc_sql = format!(
+        "SELECT \
         COALESCE(canonical_incident_number, canonical_incident_id, correlation_id), \
-        COALESCE(projected_state, 'unknown'), \
+        COALESCE({INCIDENT_STATE_SQL}, 'unknown'), \
         COALESCE(projected_severity, 'medium'), \
         COALESCE(history->0->'entry'->>'title', ''), \
         COALESCE(canonical_opened_at, '') \
-        FROM operator_incident_projection ORDER BY last_seq DESC LIMIT 5";
-    let cs_sql = "SELECT value::text FROM state_kv \
-        WHERE key LIKE 'runtime:code-security-issues:%' AND key NOT LIKE '%:artifacts%' \
-        ORDER BY updated_at DESC LIMIT 10";
+        FROM operator_incident_projection WHERE {CURRENT_INCIDENT_PREDICATE_SQL} ORDER BY last_seq DESC LIMIT 5"
+    );
     let defender_cve_sql = "SELECT value::text FROM state_kv \
         WHERE key = 'runtime:cloud-defender-cves:v1' LIMIT 1";
-    let scan_run_sql = "SELECT repo_id, issues_json::text FROM code_security_scan_run \
-        ORDER BY started_at DESC LIMIT 8";
     let open_ont_sql = "SELECT \
         count(*), \
         count(*) FILTER (WHERE LOWER(COALESCE(severity, '')) IN ('critical', 'high', 'error')), \
@@ -1026,8 +1030,8 @@ pub async fn fetch_reports(
         (ontology_total, available_scopes),
         hil_top_res,
         inc_list_res,
-        cs_res,
-        (defender_cve_res, scan_run_res, open_ont_res),
+        code_issue_counts,
+        (defender_cve_res, open_ont_res),
         rules_summary,
     ) = tokio::join!(
         db.query_single_readonly(ret_sql),
@@ -1035,12 +1039,11 @@ pub async fn fetch_reports(
         check_head_integrity(db, 25),
         fetch_connected_scopes(db),
         db.query_single_readonly(hil_top_sql),
-        db.query_single_readonly(open_inc_sql),
-        db.query_single_readonly(cs_sql),
+        db.query_single_readonly(&open_inc_sql),
+        crate::repos::operations::fetch_code_issue_counts(db),
         async {
             tokio::join!(
                 db.query_single_readonly(defender_cve_sql),
-                db.query_single_readonly(scan_run_sql),
                 db.query_single_readonly(open_ont_sql),
             )
         },
@@ -1153,63 +1156,10 @@ pub async fn fetch_reports(
     };
     let integrity_alert = integrity_status == "tampered";
 
-    // Parse code security findings (critical/high vs other) honestly, falling back to
-    // `code_security_scan_run` when `runtime:code-security-issues:%` has not been populated yet,
-    // and combine with live Defender for Cloud CVE + open `ontology_finding` cloud posture signals.
-    let mut cs_total: i64 = 0;
-    let mut cs_crit_high: i64 = 0;
-    let mut cs_measured = false;
-    if let Ok(cs) = cs_res {
-        if !cs.rows.is_empty() {
-            cs_measured = true;
-        }
-        for row in &cs.rows {
-            let raw_txt = cell_str(row, 0);
-            if let Ok(parsed) = serde_json::from_str::<Value>(&raw_txt) {
-                if let Some(arr) = parsed.get("issues").and_then(Value::as_array) {
-                    for item in arr {
-                        cs_total += 1;
-                        let sev = item
-                            .get("severity")
-                            .and_then(Value::as_str)
-                            .unwrap_or("")
-                            .to_ascii_lowercase();
-                        if matches!(sev.as_str(), "critical" | "high" | "error") {
-                            cs_crit_high += 1;
-                        }
-                    }
-                }
-            }
-        }
-    }
-    if !cs_measured {
-        if let Ok(sr) = scan_run_res {
-            if !sr.rows.is_empty() {
-                cs_measured = true;
-            }
-            for row in &sr.rows {
-                let raw_txt = cell_str(row, 1);
-                if let Ok(parsed) = serde_json::from_str::<Value>(&raw_txt) {
-                    let arr_opt = parsed
-                        .as_array()
-                        .or_else(|| parsed.get("issues").and_then(Value::as_array));
-                    if let Some(arr) = arr_opt {
-                        for item in arr {
-                            cs_total += 1;
-                            let sev = item
-                                .get("severity")
-                                .and_then(Value::as_str)
-                                .unwrap_or("")
-                                .to_ascii_lowercase();
-                            if matches!(sev.as_str(), "critical" | "high" | "error") {
-                                cs_crit_high += 1;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    // Same count as the code security screen. Defender CVEs and open posture findings are added below.
+    let code_issues = code_issue_counts.unwrap_or_default();
+    let (cs_total, cs_crit_high) = (code_issues.total, code_issues.critical_high);
+    let cs_measured = code_issue_counts.is_some_and(|counts| counts.scanned);
     let (open_ont_total, open_ont_crit_high, open_ont_cve) = open_ont_res
         .ok()
         .and_then(|qr| qr.rows.first().cloned())

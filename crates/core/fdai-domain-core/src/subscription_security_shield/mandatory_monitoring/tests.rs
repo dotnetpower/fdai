@@ -396,6 +396,7 @@ fn extended_controls_ex01_through_ex11_trigger_accurately() {
             vault_id: String::from("/subscriptions/sub-1/resourceGroups/rg/providers/Microsoft.KeyVault/vaults/kv-1"),
             subscription_id: String::from("sub-1"),
             caller: String::from("unknown-caller@example.invalid"),
+            caller_object_id: String::new(),
             source_ip: String::from("203.0.113.88"),
             secret_read_count: 40,
             ..KeyVaultAccessSample::default()

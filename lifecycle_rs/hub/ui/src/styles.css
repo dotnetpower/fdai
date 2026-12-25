@@ -71,6 +71,11 @@
   box-sizing: border-box;
 }
 html,
+/* Form controls do not inherit the page font on their own. */
+:where(button, input, select, textarea) {
+  font-family: inherit;
+}
+
 body {
   height: 100%;
 }

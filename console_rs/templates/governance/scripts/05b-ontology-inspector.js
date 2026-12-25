@@ -17,31 +17,21 @@
         const el = inspScope.querySelector(sel);
         if (el && val != null && String(val).trim() !== "") el.textContent = String(val);
       };
-      setF("[data-ginsp-name]", info.name);
+      setGovInspectorTitle(inspScope, info.name);
+      setGovInspectorSummary(inspScope, info.note);
+      const setKey = (id, val) => { const el = inspScope.querySelector(`#${id}`); if (el && val) el.textContent = val; };
+      setKey("ontoInspTypeKey", info.typeKey || "분류");
+      setKey("ontoInspStatusKey", info.statusKey || "정의 버전");
+      setKey("ontoInspLineageKey", info.lineageKey || "연결");
       setF("[data-ginsp-type]", info.type);
       setF("[data-ginsp-status]", info.status);
       setF("[data-ginsp-lineage]", info.lineage);
-      setF("[data-ginsp-note]", info.note);
-      inspScope.querySelectorAll("[data-onto-insp-tab]").forEach((btn) => {
-        const isState = btn.getAttribute("data-onto-insp-tab") === "state";
-        btn.classList.toggle("is-active", isState);
-        btn.setAttribute("aria-selected", String(isState));
-      });
-      inspScope.querySelectorAll("[data-onto-insp-pane]").forEach((pane) => {
-        pane.hidden = pane.getAttribute("data-onto-insp-pane") !== "state";
-      });
+      // A concept has no state, rule results or history of its own, so those tabs stay closed.
+      const tabsCard = inspScope.querySelector(".onto-insp-tabs-card");
+      if (tabsCard) tabsCard.style.display = "none";
       const oldTech = inspScope.querySelector("#ontoInstTechDetails");
       if (oldTech) oldTech.remove();
-      const stateBody = inspScope.querySelector("#ontoInspStateBody");
-      if (stateBody && Array.isArray(info.kvRows) && info.kvRows.length) {
-        clearEl(stateBody);
-        info.kvRows.forEach(([k, v]) => {
-          const row = mkEl("div", { className: "insp-kv" });
-          row.appendChild(mkEl("span", {}, String(k || "")));
-          row.appendChild(mkEl("strong", {}, String(v || "-")));
-          stateBody.appendChild(row);
-        });
-      }
+      renderInspectorTechDetails(inspScope.querySelector("[data-ginsp-type]")?.closest(".insp-card"), info.techRows, "ontoInstTechDetails");
       if (info.clearSecondaryTabs !== false) {
         ["#ontoInspGovBody", "#ontoInspHistoryBody", "#ontoInspActionsBody"].forEach((sel) => {
           const box = inspScope.querySelector(sel);
@@ -174,17 +164,35 @@
       const sub = String(nodeObj.subscription || subFromId || "");
       const loc = String(nodeObj.location || "global");
       const rev = nodeObj.revision ?? 1;
-      const roleTag = opts && opts.roleLabel ? opts.roleLabel : "선택 리소스";
-      const relSummary = opts && opts.relSummary
-        ? opts.relSummary
-        : (rg ? `리소스 그룹: ${rg}` : "검증된 관계 기준");
       const isCenter = Boolean(opts && opts.isCenter);
+      const exploreNow = opts?.exploreData || window.__ontoExploreLatest || null;
+      const ownExplore = exploreNow?.root?.id && exploreNow.root.id === nodeObj.id ? exploreNow : null;
+      const recNow = ownExplore?.recorded_state || null;
+      const zoneNow = isCenter && window.__onto3ZoneState?.center?.id === nodeObj.id ? window.__onto3ZoneState : null;
+      const relKoNow = !isCenter && nodeObj.link_type ? hLinkType(nodeObj.link_type) : "";
 
       const setF = (sel, v) => { const el = inspScope.querySelector(sel); if (el) el.textContent = String(v); };
-      setF("[data-ginsp-name]", nm);
-      setF("[data-ginsp-type]", `${rtKo} · ${roleTag}`);
-      setF("[data-ginsp-status]", `${nodeObj.operational_state || nodeObj.status || "관측됨"} · ${loc}`);
-      setF("[data-ginsp-lineage]", relSummary);
+      setGovInspectorTitle(inspScope, nm);
+      setGovInspectorSummary(inspScope, govOntoSummaryKo({
+        state: govStateKo(recNow?.operational?.value || nodeObj.operational_state) || govStateKo(recNow?.provisioning?.value || nodeObj.provisioning_state || nodeObj.status),
+        incoming: zoneNow ? zoneNow.incoming.length : null,
+        outgoing: zoneNow ? zoneNow.outgoing.length : null,
+        relation: relKoNow,
+        center: hDisplayName(window.__onto3ZoneState?.center?.display_name || window.__onto3ZoneState?.center?.name || "", String(window.__onto3ZoneState?.center?.resource_type || "Resource")),
+        violated: ownExplore?.governance_context?.evaluated ? ownExplore.governance_context.violated_count : null,
+        stale: recNow?.stale,
+        ago: govAgoKo(recNow?.freshness_seconds)
+      }) || `${rtKo} 리소스입니다. 상태와 연결 정보는 아직 수집되지 않았습니다.`);
+      const setKey = (id, val) => { const el = inspScope.querySelector(`#${id}`); if (el) el.textContent = val; };
+      setKey("ontoInspTypeKey", "리소스 유형");
+      setKey("ontoInspStatusKey", "위치");
+      setKey("ontoInspLineageKey", "리소스 그룹");
+      setF("[data-ginsp-type]", rtKo);
+      setF("[data-ginsp-status]", loc);
+      setF("[data-ginsp-lineage]", /^(?:scope-|[0-9a-f]{8}-)/i.test(rg) || !rg ? "-" : rg);
+      const tabsCard = inspScope.querySelector(".onto-insp-tabs-card");
+      if (tabsCard) tabsCard.style.display = "";
+      inspScope.querySelector("#ontoInstTechDetails")?.remove();
       const noteCard = inspScope.querySelector("[data-ginsp-note]")?.closest(".insp-card");
       renderInspectorTechDetails(noteCard, [
         ["원본 리소스 ID", nodeObj.id || nm]
@@ -284,12 +292,6 @@
         });
       }
       const isEn = isGovEnglishLocale();
-      const fmtFresh = (secs) => {
-        if (typeof secs !== "number" || !Number.isFinite(secs)) return isEn ? "Not measured" : "미측정";
-        if (secs < 60) return `${secs}s`;
-        if (secs < 3600) return `${Math.round(secs / 60)}m`;
-        return `${(secs / 3600).toFixed(1)}h`;
-      };
       const isSameRoot = isCenter || (exploreData?.root?.id && nodeObj?.id === exploreData.root.id);
       const rec = isSameRoot ? (exploreData?.recorded_state || null) : null;
       const keyProps = isSameRoot && Array.isArray(exploreData?.key_properties) ? exploreData.key_properties : [];
@@ -323,16 +325,13 @@
           if (low === "unknown") return "neutral";
           return "live";
         };
-        stBody.appendChild(mkRow(isEn ? "Operational State" : "운영 상태 (Operational)", opVal || (isEn ? "Not exposed" : "미제공"), stateTone(opVal)));
-        stBody.appendChild(mkRow(isEn ? "Availability State" : "가용성 상태 (Availability)", avVal || (isEn ? "Not exposed" : "미제공"), stateTone(avVal)));
-        stBody.appendChild(mkRow(isEn ? "Provisioning / Drift" : "구성 상태 (Provisioning)", prVal || (isEn ? "Not exposed" : "미제공"), stateTone(prVal)));
+        [["실행 상태", opVal], ["가용성", avVal], ["배포 상태", prVal]].forEach(([label, val]) => {
+          const word = govStateKo(val);
+          if (word) stBody.appendChild(mkRow(label, word, stateTone(val)));
+        });
         if (rec) {
-          stBody.appendChild(mkRow(
-            isEn ? "Observation Freshness" : "관측 신선도",
-            `${fmtFresh(rec.freshness_seconds)}${rec.stale ? (isEn ? " · Stale" : " · 지연 주의") : ""}`,
-            rec.stale ? "sre" : "live"
-          ));
-          stBody.appendChild(mkRow(isEn ? "Source Collector" : "관측 출처 (Lane: observed)", hActor(rec.source_identity || "fdai.pantheon.huginn")));
+          stBody.appendChild(mkRow("마지막 확인", `${govAgoKo(rec.freshness_seconds) || "미측정"}${rec.stale ? " · 오래된 값" : ""}`, rec.stale ? "sre" : "live"));
+          stBody.appendChild(mkRow("수집한 곳", hActor(rec.source_identity || "fdai.pantheon.huginn")));
         }
         if (keyProps.length) {
           keyProps.forEach((kp) => {
@@ -344,7 +343,7 @@
           const nbSec = mkEl("div", { className: "onto-insp-rule-section", style: "margin-top:8px" });
           nbSec.appendChild(mkEl("div", { className: "onto-insp-subhead" }, isEn
             ? `Direct Neighbors (${z3.incoming.length} in · ${z3.outgoing.length} out)`
-            : `직접 연결 리소스 (유입 ${z3.incoming.length} · 유출 ${z3.outgoing.length})`));
+            : `직접 연결된 리소스 (들어옴 ${z3.incoming.length} · 나감 ${z3.outgoing.length})`));
           const chipWrap = mkEl("div", { className: "gov-chip-wrap" });
           const neighbors = [
             ...z3.incoming.slice(0, 3).map((n) => ({ n, dir: "◀" })),
@@ -352,7 +351,7 @@
           ];
           neighbors.forEach(({ n, dir }) => {
             const lbl = String(n.display_name || n.name || shortRefName(n.id));
-            const b = mkEl("button", { type: "button", className: "gov-chip-btn", title: `${lbl} (${hLinkType(n.link_type || "linked")})` }, `${dir} ${truncateAsciiEllipsis(lbl, 22)}`);
+            const b = mkEl("button", { type: "button", className: "gov-chip-btn", title: `${lbl} (${hLinkType(n.link_type || "linked")})` }, `${dir} ${truncateAsciiEllipsis(lbl, 34)}`);
             b.addEventListener("click", () => {
               if (n.id && isGovernanceLiveMode() && typeof loadLiveOntologyExplore === "function") {
                 selSetItem(n.id);
@@ -442,7 +441,6 @@
                 head.appendChild(mkEl("span", { className: "cs-dot", style: "background:var(--sig-sec)" }));
                 head.appendChild(mkEl("span", { className: "onto-insp-rule-title" }, String(matchedRule.title)));
                 mainCol.appendChild(head);
-                mainCol.appendChild(mkEl("code", { className: "onto-insp-rule-code" }, rid));
               } else {
                 const head = mkEl("div", { className: "onto-insp-rule-head" });
                 head.appendChild(mkEl("span", { className: "cs-dot", style: "background:var(--sig-sec)" }));
@@ -464,7 +462,7 @@
         } else {
           govBody.appendChild(mkEmptyNote(
             "var(--cs-text-soft)",
-            isEn ? "No rule evaluations recorded yet for this resource (unmeasured items are never substituted with 0)." : "이 인스턴스에 기록된 규칙 평가 결과가 아직 없습니다 (미측정 항목을 0으로 대체하지 않음)."
+            isEn ? "No rule evaluations recorded yet for this resource (unmeasured items are never substituted with 0)." : "이 리소스를 점검한 규칙 결과가 아직 없습니다. 위반이 없다는 뜻은 아닙니다."
           ));
         }
       }
@@ -480,13 +478,13 @@
             top.appendChild(mkEl("strong", null, hMode(ev.mutation_kind || "observed")));
             top.appendChild(mkEl("span", { className: "cell-muted", style: "font-size:12px;font-variant-numeric:tabular-nums" }, hTimestamp(ev.observed_at || "")));
             card.appendChild(top);
-            card.appendChild(mkEl("span", { className: "onto-insp-action-meta" }, `${hActor(ev.source_identity || "fdai.delivery.inventory_delta")} · WM #${ev.watermark ?? "-"}`));
+            card.appendChild(mkEl("span", { className: "onto-insp-action-meta" }, `${hActor(ev.source_identity || "fdai.delivery.inventory_delta")}`));
             histBody.appendChild(card);
           });
         } else {
           histBody.appendChild(mkEmptyNote(
             "var(--cs-text-soft)",
-            isEn ? "No recent observation journal entries recorded for this instance." : "최근 기록된 관측·변경 저널 이력이 없습니다."
+            isEn ? "No recent observation journal entries recorded for this instance." : "최근에 기록된 변경이 없습니다."
           ));
         }
       }
@@ -495,24 +493,21 @@
       const actBody = document.getElementById("ontoInspActionsBody");
       if (actBody) {
         clearEl(actBody);
-        actBody.appendChild(mkEl("p", { className: "onto-insp-summary-box" }, isEn ? "Ontology validates meaning only (no execution authority). Changes require 7 safeguards and approval." : "온톨로지는 의미 검증 전용이며 실행 권한을 부여하지 않습니다. 모든 변경은 7대 안전장치와 승인을 거칩니다."));
+        actBody.appendChild(mkEl("p", { className: "onto-insp-summary-box" }, isEn ? "Ontology validates meaning only (no execution authority). Changes require 7 safeguards and approval." : "이 화면에서는 실행되지 않습니다. 아래 조치를 하려면 안전장치 확인과 담당자 승인을 거쳐야 합니다."));
         if (acts.length) {
           acts.forEach((a) => {
             const card = mkEl("div", { className: "onto-insp-action-card" });
             const top = mkEl("div", { style: "display:flex;justify-content:space-between;align-items:center;gap:8px" });
             top.appendChild(mkEl("strong", null, String(a.title_ko || a.action_type || "")));
-            top.appendChild(mkStatusInline(a.risk_class === "A3" ? "human" : "neutral", `${a.risk_class || "A2"} · ${a.mode || "Shadow"}`));
+            top.appendChild(mkStatusInline(a.risk_class === "A3" ? "human" : "neutral", `위험 ${govRiskKo(a.risk_class)} · ${hMode(a.mode || "Shadow")}`));
             card.appendChild(top);
-            const meta = mkEl("div", { className: "onto-insp-action-meta" });
-            meta.appendChild(mkEl("code", { className: "onto-insp-rule-code" }, String(a.action_type || "")));
-            meta.appendChild(mkEl("span", null, isEn ? "7 safeguards · approval required" : "7대 안전장치 · 승인 필수"));
-            card.appendChild(meta);
             actBody.appendChild(card);
           });
+          renderInspectorTechDetails(actBody, acts.map((a, i) => [`조치 ID ${i + 1}`, a.action_type]), "ontoInstActionTech");
         } else {
           actBody.appendChild(mkEmptyNote(
             "var(--cs-text-soft)",
-            isEn ? "Select a center resource to view applicable catalog ActionTypes." : "중심 리소스를 선택하면 적용 가능한 카탈로그 ActionType과 안전장치 경계가 표시됩니다."
+            isEn ? "Select a center resource to view applicable catalog ActionTypes." : "이 리소스에 할 수 있는 조치가 아직 확인되지 않았습니다."
           ));
         }
       }
@@ -923,9 +918,9 @@
           "data-res-id": rid,
           "data-gnode-id": rid,
           "data-gnode-name": nm,
-          "data-gnode-type": `${rtKo} · ${roleLabel}`,
-          "data-gnode-status": `${it.operational_state || "관측됨"} · ${loc}`,
-          "data-gnode-lineage": relSummary,
+          "data-gnode-type": rtKo,
+          "data-gnode-status": loc,
+          "data-gnode-lineage": String(it.resource_group || "-"),
           "data-gnode-note": `${nm} · ${rtKo} · ${relSummary}`
         };
         if (!isCenter) cardAttrs["data-no-float-open"] = "1";

@@ -654,6 +654,14 @@
       color: var(--cs-text);
       word-break: keep-all;
     }
+    .ev-rca-insp-text {
+      margin: 0;
+      font-size: 13px;
+      line-height: 1.6;
+      color: var(--cs-text);
+      word-break: keep-all;
+      overflow-wrap: anywhere;
+    }
     .ev-rca-insp-meta {
       display: flex;
       align-items: center;

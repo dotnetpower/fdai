@@ -244,12 +244,12 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
         String::new()
     };
     let incidents_sql = format!(
-        "SELECT correlation_id, COALESCE(projected_state, 'unknown'), COALESCE(projected_vertical, 'unattributed'), COALESCE(projected_severity, 'medium'), COALESCE(group_history_count, 0), COALESCE(canonical_opened_at, ''), COALESCE(canonical_incident_number, ''), COALESCE(search_document, '') FROM operator_incident_projection WHERE {CURRENT_INCIDENT_PREDICATE_SQL}{incident_scope} ORDER BY last_seq DESC LIMIT 20"
+        "SELECT correlation_id, COALESCE({INCIDENT_STATE_SQL}, 'unknown'), COALESCE(projected_vertical, 'unattributed'), COALESCE(projected_severity, 'medium'), COALESCE(group_history_count, 0), COALESCE(canonical_opened_at, ''), COALESCE(canonical_incident_number, ''), COALESCE((history->0->'entry')::text, '') FROM operator_incident_projection WHERE {CURRENT_INCIDENT_PREDICATE_SQL}{incident_scope} ORDER BY last_seq DESC LIMIT 20"
     );
     // Counted over every row, not over the 20 most recent ones listed above.
     let incident_counts_sql = format!(
         "SELECT count(*), \
-         count(*) FILTER (WHERE projected_state NOT IN ('resolved', 'closed')), \
+         count(*) FILTER (WHERE {INCIDENT_STATE_SQL} NOT IN ('resolved', 'closed')), \
          count(*) FILTER (WHERE LOWER(projected_vertical) = 'resilience'), \
          count(*) FILTER (WHERE LOWER(projected_vertical) IN ('change_safety', 'change-safety')), \
          count(*) FILTER (WHERE LOWER(projected_vertical) IN ('cost_governance', 'cost-governance')) \
@@ -277,7 +277,6 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
     let rules_dom_sql = "SELECT COALESCE(value->>'rule_ref', ''), count(*), count(*) FILTER (WHERE value->>'outcome' = 'compliant'), count(*) FILTER (WHERE value->>'outcome' = 'violated'), count(*) FILTER (WHERE value->>'outcome' = 'abstained') FROM state_kv WHERE key LIKE 'baseline-evaluation:outcomes:%' GROUP BY 1 ORDER BY count(*) DESC LIMIT 200";
     let cost_runs_sql = "SELECT count(*) FROM cost_governance_analytics_run_receipt";
     let cl_dom_sql = "SELECT COALESCE(value->>'resource_type', ''), count(*), count(*) FILTER (WHERE value->>'gate_route' = 'compliant'), count(*) FILTER (WHERE value->>'gate_route' = 'hil'), count(*) FILTER (WHERE value->>'gate_route' = 'abstain') FROM state_kv WHERE key LIKE 'measurement:control-loop:%' GROUP BY 1 ORDER BY count(*) DESC LIMIT 100";
-    let code_sec_sql = "SELECT COALESCE(SUM(jsonb_array_length(value->'issues')), 0) FROM state_kv WHERE key LIKE 'runtime:code-security-issues:%' AND jsonb_typeof(value->'issues') = 'array'";
     let links_sql = if is_sub_filtered {
         let q_scope_like = quote_like_contains(&sub_scope_hash);
         let q_like = quote_like_contains(sub_clean);
@@ -309,15 +308,24 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
         findings_sql,
         incident_counts_sql.as_str(),
     ];
-    let control_queries = [rules_dom_sql, cost_runs_sql, cl_dom_sql, code_sec_sql];
+    let control_queries = [rules_dom_sql, cost_runs_sql, cl_dom_sql];
     let journal_queries = [journal_sql.as_str(), hil_park_sql, HIL_PARK_PENDING_COUNT_SQL];
-    let (audit_batch, resource_batch, incident_batch, control_batch, scatter_res, journal_batch) = tokio::join!(
+    let (
+        audit_batch,
+        resource_batch,
+        incident_batch,
+        control_batch,
+        scatter_res,
+        journal_batch,
+        code_issue_counts,
+    ) = tokio::join!(
         db.query_many_readonly(&audit_queries),
         db.query_many_readonly(&resource_queries),
         db.query_many_readonly(&incident_queries),
         db.query_many_readonly(&control_queries),
         db.query_single_readonly(&scatter_sql),
         db.query_many_readonly(&journal_queries),
+        crate::repos::operations::fetch_code_issue_counts(db),
     );
     let audit_batch = audit_batch.unwrap_or_default();
     let resource_batch = resource_batch.unwrap_or_default();
@@ -370,7 +378,6 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
         .get(2)
         .cloned()
         .ok_or("control_domains_missing");
-    let code_sec_res = control_batch.get(3).cloned().ok_or("code_security_missing");
     let journal_res = journal_batch.first().cloned().ok_or("journal_missing");
     let hil_park_res = journal_batch.get(1).cloned().ok_or("hil_park_missing");
     let hil_park_pending = journal_batch
@@ -569,12 +576,7 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
             let hist_cnt = cell_i64(row, 4).unwrap_or(0);
             let opened = cell_str(row, 5);
             let inc_num = cell_str(row, 6);
-            let search_doc = cell_str(row, 7);
-            let affected_resource = search_doc
-                .split_whitespace()
-                .find_map(|tok| tok.strip_prefix("resource:"))
-                .unwrap_or("")
-                .to_string();
+            let entry: Value = serde_json::from_str(&cell_str(row, 7)).unwrap_or(Value::Null);
             if !cid.is_empty() {
                 inc_by_corr.insert(cid.clone(), (sev.clone(), st.clone(), vert.clone()));
             }
@@ -588,11 +590,10 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
                 ("live", "해결 완료".to_string())
             };
             let inc_href = format!("/operations/incidents?item={}", encode_item_param(&cid));
-            recent_observations.push(json!({
+            let mut observation = json!({
                 "id": cid,
                 "target": cid,
                 "incident_number": if inc_num.is_empty() { Value::Null } else { json!(inc_num) },
-                "affected_resource": if affected_resource.is_empty() { Value::Null } else { json!(affected_resource) },
                 "category": format!("운영 장애 · {vert_ko} · 기록 {hist_cnt}건"),
                 "status": st_ko,
                 "raw_status": st,
@@ -600,13 +601,17 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
                 "raw_severity": sev,
                 "badge_label": badge_label,
                 "tone": tone,
-                "icon": "/azure-icons/monitor.svg",
+                "history_count": hist_cnt,
                 "observed_at": opened,
                 "deep_link_panel": "incidents",
                 "deep_link_item": cid,
                 "href": inc_href,
                 "summary": format!("{vert_ko} 영역에서 '{sev_ko}' 수준 장애가 '{st_ko}' 상태로 추적 중입니다 (기록 {hist_cnt}건).")
-            }));
+            });
+            if let Some(fields) = observation.as_object_mut() {
+                fields.extend(incident_facts(&entry));
+            }
+            recent_observations.push(observation);
         }
     }
 
@@ -656,10 +661,7 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
     let baseline_compliant = br_opt.as_ref().and_then(|r| cell_i64(r, 1));
     let baseline_abstained = br_opt.as_ref().and_then(|r| cell_i64(r, 2));
     let baseline_completed_at = br_opt.as_ref().map(|r| cell_str(r, 3)).unwrap_or_default();
-    let code_security_issues = code_sec_res
-        .ok()
-        .and_then(|res| res.rows.first().and_then(|r| cell_i64(r, 0)))
-        .unwrap_or(0);
+    let code_security_issues = code_issue_counts.unwrap_or_default().total;
     let ontology_links_total = links_res
         .ok()
         .and_then(|res| res.rows.first().and_then(|r| cell_i64(r, 0)))

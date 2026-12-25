@@ -1535,6 +1535,7 @@ pub(super) fn render_status_payload_impl(s: &BootstrapSessionState, st: &Lifecyc
         "available_releases": available_releases,
         "guided_profile": guided_profile,
         "log_count": s.logs.len(),
+        "log_seq": s.log_seq,
         "log_summary": {
             "count": s.logs.len(),
             "has_errors": s.logs.iter().any(|e| e.level == "error")

@@ -28,6 +28,8 @@
 .mm-root input:focus-visible, .mm-root pre:focus-visible {
   outline: 2px solid var(--cs-accent); outline-offset: 2px;
 }
+.mm-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 12px; min-width: 0; }
+.mm-fields .cs-input { width: 100%; min-width: 0; }
 .mm-facts { display: grid; grid-template-columns: minmax(120px, max-content) minmax(0, 1fr); gap: 8px 16px; }
 .mm-facts dt { color: var(--cs-text-soft); }
 .mm-facts dd { min-width: 0; overflow-wrap: anywhere; }

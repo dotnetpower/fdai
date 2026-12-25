@@ -34,7 +34,7 @@
     [/^(\d+)(초|분|시간|일) 전$/, (_, n, u) => `${n}${UNITS[u]} ago`],
     [/^(.+) 확인$/, (_, when) => {
       const out = tr(when);
-      return /\d/.test(when) && !/[가-힣]/.test(out) ? `checked ${out}` : "";
+      return /\d/.test(when) && !/[건개]$/.test(when) && !/[가-힣]/.test(out) ? `checked ${out}` : "";
     }],
     [/^(확인|시작|완료) (\d{1,2})월 (\d{1,2})일 ([\d:]+)$/, (_, w, mo, d, t) => `${{ 확인: "Checked", 시작: "Started", 완료: "Finished" }[w]} ${day(mo, d)} ${t}`],
     [/^확인 ([A-Z][a-z]{2} \d.*)$/, (_, t) => `Checked ${t}`],
@@ -323,7 +323,9 @@
     [/^(미해결|조치 검토) ([\d,]+)$/, (_, w, n) => `${w === "미해결" ? "Open" : "Fix review"} ${n}`],
     [/^(미해결|조치 검토)$/, (_, w) => (w === "미해결" ? "Open" : "Fix review")],
     [/^Sub (\S+) · (.+) · 자동 감지$/, (_, sub, rest) => `Sub ${sub}, ${list(rest)}, detected automatically`],
-    [/^(.+) 미준수$/, (_, what) => `Not met: ${tr(what)}`],
+    [/^(.+) 미준수$/, (_, what) => `${tr(what)} not met`],
+    [/^(리소스 그룹|가상 머신|PostgreSQL 서버|Key Vault|AKS 클러스터|컨테이너 레지스트리) (?:필수 (environment) 태그|(owner|cost-center) 태그 필수) 기준$/, (_, target, env, other) => `${tr(target)} required ${env || other} tag`],
+    [/^(리소스 그룹|가상 머신|PostgreSQL 서버|Key Vault|AKS 클러스터|컨테이너 레지스트리) 프라이빗 엔드포인트 필수 기준$/, (_, target) => `${tr(target)} private endpoint`],
     [/^(.+) 건이 정상화되어 종결되었습니다\. 사후 효과 검증과 기준선 유지 확인을 마쳤습니다\.$/, (_, what) => `Resolved and closed: ${tr(what)}. The effect and the baseline were checked afterward.`],
     [/^변경 안전 영역의 (.+)에서 (.+) \((SEV-\d)\) 등급 장애가 확인되었습니다\. (.+)$/, (_, where, sev, code, rest) => `${tr(sev)} (${code}) Change Safety incident confirmed on ${tr(where)}. ${tr(rest)}`],
     [/^(.+)에서 '(.+)' 항목이 탐지되었습니다\. 영향 대상 ([\d,]+)건 · (.+?)\. 이 장애에는 조치 명령이 없고 상태를 확인하는 조회 명령만 제공합니다\. 직접 조치한 뒤 '상태 재검증'으로 해소를 확인하세요\.$/,
@@ -448,6 +450,10 @@
     [/^캐시 ([\d,]+)건 · 읽기 전용 · 시크릿 미노출$/, (_, n) => `Cache ${n}, read-only, secrets never shown`],
     [/^(scope-[0-9a-f]+) · 대화 (\S+)$/, (_, s, c) => `${s}, conversation ${c}`],
     [/^열림 \(차단됨\) · (.+)$/, (_, why) => `Open (blocked), ${why}`],
+    [/^(Private AKS '.+?') 관측기 배포 (관리자 즉시 승인 · 실행 번들 준비|승인 요청) \((.+)\)$/, (_, aks, state, how) => `${aks} observer deployment: ${state === "승인 요청" ? "approval requested" : "approved by the owner, ready to run"} (${how})`],
+    [/^((?:·\s*)?)만료 ([A-Z][a-z]{2} \d{1,2} [\d:]+|[\d.:\- ]+)$/, (_, dot, t) => `${dot}Expires ${t}`],
+    [/^(?:승인 완료|Approved) · 실행 대기 · (.+)$/, (_, risk) => `Approved, waiting to run · ${tr(risk)}`],
+    [/^([\d,]+\.\d+)개$/, (_, n) => n],
   ].map(([pattern, fn]) => [pattern, (...m) => fn(...m) || m[0]]);
 
   // The engine loads this catalog, so it is always there.

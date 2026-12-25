@@ -613,7 +613,7 @@
               ["리소스 유형", ovHumanize.resourceType(item.resource_type || item.type || "") || "-"],
               ["리소스 그룹", item.rg || item.resource_group || "-"],
               ["위치", item.location || "-"],
-              ["상태", item.statusLabel || item.status || "-"],
+              ["상태", ovMovingStateKo(item) || item.statusLabel || item.status || "-"],
               ["최근 수집", item.updated_at ? ovHumanize.timestamp(item.updated_at) : "미수집"],
               ["식별자", ovHumanize.shortResource(item.id || "-") || "-"],
               ["접근 경계", "읽기 전용 (변경 권한 없음)"],
@@ -629,9 +629,58 @@
         host.replaceChildren(list);
       }
 
+      /* A deployment that is still moving is neither healthy nor broken, so it gets its own words. */
+      const OV_PROVISIONING_MOVING_KO = {
+        creating: "생성 중", updating: "변경 중", deleting: "삭제 중", scheduledfordelete: "삭제 예정",
+        accepted: "배포 요청됨", provisioning: "배포 중", migrating: "이전 중", canceled: "배포 취소됨",
+      };
+      function ovMovingStateKo(item) {
+        const raw = String((item && item.axes && item.axes.provisioning) || "").trim().toLowerCase();
+        return OV_PROVISIONING_MOVING_KO[raw] || "";
+      }
+
+      /* One plain sentence: what the last collected state means and what FDAI does not measure. */
+      function ovResourceSummaryKo(item) {
+        const note = String((item && item.note) || "");
+        if (note && !/^실시간 관측 중인 /.test(note)) {
+          return note.replace(/\b(?:compute|network|authorization|observability|workflow)\.[a-z0-9._-]+\b/gi, (m) => ovHumanize.resourceType(m));
+        }
+        const moving = ovMovingStateKo(item);
+        if (moving) return `마지막으로 수집한 배포 상태는 '${moving}'입니다. 다음 수집에서 결과를 다시 확인하세요.`;
+        switch (String((item && item.status) || "")) {
+          case "live": return "마지막으로 수집한 배포 상태는 정상입니다. 서비스 응답과 가용성은 측정하지 않습니다.";
+          case "sre": return "마지막으로 수집한 배포 상태에 문제가 있습니다. 관련 장애와 배포 기록을 확인하세요.";
+          case "sec": return "보안 점검이 필요한 상태로 기록되었습니다. 관련 장애와 승인 요청을 확인하세요.";
+          case "stopped": return "중지된 상태로 수집되었습니다. 의도한 중지인지 확인하세요.";
+          case "stateless": return "이 유형의 리소스는 Azure가 배포 상태를 제공하지 않아 존재 여부만 확인합니다.";
+          default: return "아직 상태를 수집하지 못했습니다. 정상으로 판단하지 않습니다.";
+        }
+      }
+
+      /* Rows without a measured value only add noise. Hide them, and the block when nothing is left. */
+      function tidyResourceInspectorRows() {
+        const aside = document.getElementById("ovResInspector");
+        if (!aside) return;
+        const name = (document.getElementById("ovInspName")?.textContent || "").trim();
+        aside.querySelectorAll("[data-insp-rows]").forEach((block) => {
+          let shown = 0;
+          block.querySelectorAll(".insp-kv").forEach((row) => {
+            const strong = row.querySelector("strong");
+            const val = (strong?.textContent || "").trim();
+            const empty = !val || val === "-" || /^(?:미측정|미수집|상태 미제공 유형|Not measured|Not collected)$/.test(val)
+              || (strong.id === "ovInspRg" && val === name);
+            row.style.display = empty ? "none" : "";
+            if (!empty) shown += 1;
+          });
+          block.hidden = shown === 0;
+        });
+        const sub = document.getElementById("ovInspSub");
+        if (sub) sub.style.display = !sub.textContent.trim() || sub.textContent.trim() === "-" || sub.textContent.includes(name) ? "none" : "";
+      }
+
       function clearResourceInspector(reasonText) {
         resState.selectedId = "";
-        syncResInspectorFloatHead("리소스 상세 상태 · 미측정");
+        syncResInspectorFloatHead("리소스 상태");
         const set = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = String(val); };
         const ico = document.getElementById("ovInspIcon");
         if (ico) ico.src = "/azure-icons/monitor.svg";
@@ -652,6 +701,7 @@
         set("ovInspNote", reasonText || "현재 조건에 해당하는 실측 리소스가 없습니다. 0이나 예제 리소스로 대체하지 않습니다.");
         setBadgeWithDot(document.getElementById("ovInspBadge"), "cs-badge", "미측정");
         renderInspectorCodeSnapshot(null);
+        tidyResourceInspectorRows();
       }
 
       function humanizeResourceAxis(lens, r) {
@@ -732,7 +782,7 @@
         if (ico) ico.src = safeRouteHref(item.icon, "/azure-icons/monitor.svg");
         const typeKo = ovHumanize.resourceType(item.resource_type || item.type || "");
         const displayName = ovHumanize.shortResource(item.name || item.id);
-        syncResInspectorFloatHead(`상세 상태 · ${displayName}`);
+        syncResInspectorFloatHead("리소스 상태");
         set("ovInspName", displayName);
         const inspNameEl = document.getElementById("ovInspName");
         if (inspNameEl) inspNameEl.title = item.name || item.id || "";
@@ -768,9 +818,13 @@
         set("ovInspTags", prioritizedTags || "-");
         set("ovInspLineage", item.lineage || "-");
         const axes = item.axes || {};
-        set("ovInspAxisResource", humanizeResourceAxis("resource", item));
-        set("ovInspAxisOp", axes.operation || "-");
-        set("ovInspAxisProv", axes.provisioning || "-");
+        // The badge and the type line already say both parts of the overall status.
+        const overall = humanizeResourceAxis("resource", item);
+        const overallIsRepeat = overall === `${item.statusLabel || ""} · ${typeKo}` || overall === item.statusLabel || overall === typeKo;
+        set("ovInspAxisResource", overallIsRepeat ? "-" : overall);
+        set("ovInspAxisOp", axes.operation && axes.operation !== item.statusLabel ? axes.operation : "-");
+        const movingKo = ovMovingStateKo(item);
+        set("ovInspAxisProv", movingKo || axes.provisioning || "-");
         set("ovInspAxisServing", axes.serving || "-");
         set("ovInspAxisAvail", axes.availability || "-");
         set("ovInspAxisObs", humanizeResourceAxis("observation", item));
@@ -849,10 +903,11 @@
             agentPanel.hidden = true;
           }
         }
-        set("ovInspNote", item.note ? String(item.note).replace(/\b(?:compute|network|authorization|observability|workflow)\.[a-z0-9._-]+\b/gi, (m) => ovHumanize.resourceType(m)) : "");
+        set("ovInspNote", ovResourceSummaryKo(item));
         renderInspectorCodeSnapshot(item);
         const badge = document.getElementById("ovInspBadge");
-        setBadgeWithDot(badge, `cs-badge ${item.tone || "tone-neutral"}`, item.statusLabel || "관측");
+        setBadgeWithDot(badge, `cs-badge ${movingKo ? "tone-human" : item.tone || "tone-neutral"}`, movingKo || item.statusLabel || "관측");
+        tidyResourceInspectorRows();
         const ontLink = document.getElementById("ovInspOntologyLink");
         if (ontLink) {
           ontLink.setAttribute("href", ovBuildItemUrl("ontology", item.id));

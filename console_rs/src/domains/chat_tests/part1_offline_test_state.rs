@@ -932,6 +932,23 @@ pub(super) fn chat_kst_formatter_and_rule_remediation_humanizers_handle_edge_cas
         "gpu-validation"
     );
     assert_eq!(extract_incident_target_resource("no resource token"), "");
+    assert_eq!(
+        extract_incident_target_resource(
+            "inc-corr-1 inc-1 open high scope-1/resource-group/rg-a/providers/microsoft.containerservice/managedclusters/aks-a"
+        ),
+        "aks-a"
+    );
+    assert_eq!(
+        extract_incident_target_resource(
+            "inc-corr-1 /subscriptions/s/resourceGroups/rg-a/providers/Microsoft.KeyVault/vaults/kv-a"
+        ),
+        "kv-a"
+    );
+    assert_eq!(
+        extract_incident_target_resource("inc-corr-1 open high scope-ddcc51d93c16973d"),
+        "",
+        "a whole subscription is not a resource name"
+    );
 
     let sent = build_audit_event_sentence(
         "fdai.core.hil_resume",

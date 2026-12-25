@@ -484,6 +484,8 @@
       const s = String(raw || "").trim();
       if (!s) return "관측 리소스";
       const low = s.toLowerCase();
+      if (low === "database") return "데이터베이스";
+      if (low === "security.canary-honeytoken" || low === "canary honeytoken") return "카나리 허니토큰 (미끼 자산)";
       if (low === "*.rego" || low.endsWith("/*.rego")) return "전체 정책 규칙 (OPA Rego)";
       if (low.startsWith("policies/") && low.endsWith(".rego")) {
         const stem = s.split("/").pop().replace(/\.rego$/i, "").replace(/[-_.]+/g, " ");
@@ -516,6 +518,43 @@
       return s;
     }
 
+    // Korean names of the remediation actions the shared table does not have yet.
+    const GOV_REMEDIATION_KO = {
+      "enable-zone-redundancy": "가용 영역 중복 구성",
+      "restrict-network-access": "네트워크 접근 제한",
+      "enable-backup-protection": "백업 보호 켜기",
+      "enable-encryption": "암호화 켜기",
+      "enable-rbac": "역할 기반 접근 제어 켜기",
+      "enable-purge-protection": "영구 삭제 방지 켜기",
+      "set-tls-policy": "최소 TLS 버전 설정",
+      "enable-diagnostic-settings": "진단 설정 켜기",
+      "azure-policy-managed": "Azure Policy로 수정",
+      "enable-tde": "데이터베이스 투명 암호화 켜기",
+      "assign-identity": "관리 ID 할당",
+      "rotate-secret": "비밀 값 교체",
+      "disable-public-access": "공용 접근 차단",
+      "enable-public-access": "공용 접근 허용",
+      "remove-rogue-app-credential": "의심스러운 앱 자격 증명 제거",
+      "apply-preflight-toggle": "사전 점검 설정 적용",
+      "enforce-ai-mcp-guardrail": "AI·MCP 보호 정책 적용",
+      "right-size": "적정 크기로 조정",
+      "subscription-tag-add": "구독 필수 태그 추가",
+      "deploy-security-sensor": "보안 센서 배포",
+      "set-retention-policy": "보존 기간 설정",
+      "emergency-patch-workload": "워크로드 긴급 패치",
+      "remove-orphan-resource": "사용하지 않는 리소스 제거",
+      "block-ca-named-location": "조건부 액세스로 위치 차단",
+      "revoke-entra-sessions": "Entra 로그인 세션 취소",
+      "enforce-edr-hardening-policy": "EDR 강화 정책 적용",
+      "revoke-oauth-consent": "OAuth 동의 취소",
+      "kubernetes-network-policy": "쿠버네티스 네트워크 정책 적용",
+      "enforce-ca-mfa-policy": "조건부 액세스 다단계 인증 적용"
+    };
+    function govRemediationKo(raw) {
+      const key = String(raw || "").trim().toLowerCase().replace(/^remediate\./, "");
+      return Object.prototype.hasOwnProperty.call(GOV_REMEDIATION_KO, key) ? GOV_REMEDIATION_KO[key] : "";
+    }
+
     function hAction(raw) {
       const s = String(raw || "").trim();
       if (!s) return "운영 이벤트";
@@ -542,6 +581,8 @@
       if (low === "governance.grant-exemption") return "거버넌스 예외 승인";
       if (low === "remediate.right-size-role") return "최소 권한 역할 조정";
       if (low.startsWith("remediate.")) {
+        const known = govRemediationKo(low);
+        if (known) return known;
         if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.remediationAction === "function") {
           return window.fdaiV1Humanize.remediationAction(s);
         }
@@ -557,7 +598,9 @@
     function hRemediation(raw) {
       const s = String(raw || "").trim();
       if (!s) return "정책 기준 준수";
+      if (s.toLowerCase() === "tool.file-security-followup") return "보안 후속 조치 등록";
       if (s.toLowerCase() === "remediate.right-size-role") return "최소 권한 역할 조정";
+      if (/^remediate\./i.test(s) && govRemediationKo(s)) return govRemediationKo(s);
       if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.remediationAction === "function") {
         return window.fdaiV1Humanize.remediationAction(s);
       }
@@ -850,6 +893,8 @@
           .replace(/demote[-_\s]+action[-_\s]+type/gi, "조치 유형 강등")
           .replace(/promote[-_\s]+effect[-_\s]+model/gi, "효과 모델 승격")
           .replace(/retire[-_\s]+rule/gi, "규칙 폐기")
+          .replace(/promote[-_\s]+typed[-_\s]+selection[-_\s]+read/gi, "유형별 조회 승격")
+          .replace(/reapply[-_\s]+rule[-_\s]+assignment/gi, "규칙 할당 다시 적용")
           .replace(/override[-_\s]+ceiling/gi, "예외 상한선 조정")
           .replace(/grant[-_\s]+exemption/gi, "거버넌스 예외 승인")
           .replace(/revoke[-_\s]+exemption/gi, "거버넌스 예외 회수")
@@ -1147,8 +1192,8 @@
       if (!valid.length) return;
       const det = mkEl("details", { className: "drawer-tech-details", "data-gov-tech": "1", id: detailsId || null, style: "margin-top:8px" });
       const sum = mkEl("summary");
-      sum.appendChild(mkEl("span", null, valid.length === 1 ? "식별자 참조" : `식별자 참조 (${valid.length})`));
-      sum.appendChild(mkEl("span", { className: "drawer-tech-hint" }, "복사·대조용"));
+      sum.appendChild(mkEl("span", null, valid.length === 1 ? "식별자 참조" : `추적 참조 ID (${valid.length}건)`));
+      sum.appendChild(mkEl("span", { className: "drawer-tech-hint" }, "펼쳐서 확인"));
       det.appendChild(sum);
       const list = mkEl("div", { className: "drawer-tech-list" });
       valid.forEach(([k, v]) => {

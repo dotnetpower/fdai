@@ -1272,13 +1272,18 @@
             title: r.name || "영향받는 리소스",
             badge: r.sev || "미측정",
             tone: r.cls || "tone-neutral",
-            meta: `변경 영향 분석 · ${curTwin?.rev || "기준선 확인"}`,
-            summary: r.sub || "변경 영향 분석 대상 리소스입니다.",
+            meta: "변경 영향 분석",
+            summary: curTwin
+              ? `사전 검증 '${curTwin.displayRef || activeTwinPrKey}'의 영향 범위에 포함된 리소스입니다.`
+              : "사전 검증의 영향 범위에 포함된 리소스입니다.",
             primaryFacts: [
-              ["대상 리소스", r.name || "-"],
-              ["영향 수준", r.sev || "미측정"],
-              ["연관 리뷰 · 규칙", curTwin?.displayRef || activeTwinPrKey || "-"],
-              ["판정 · 탐지", curTwin ? `${curTwin.verdict || "미측정"} (${curTwin.afterCount || "-"})` : "미측정"]
+              ["리소스 정보", r.sub || ""],
+              ["검증 판정", curTwin?.verdict || ""],
+              ["탐지 내용", curTwin?.afterCount || ""]
+            ],
+            techFacts: [
+              ["검증 ID", activeTwinPrKey || ""],
+              ["기준 스냅샷", curTwin?.rev || ""]
             ],
             href: Sel.buildUrl("ontology", r.name || ""),
             hrefLabel: "온톨로지 보기 →"
@@ -1320,8 +1325,8 @@
       },
       mode(raw) {
         const key = String(raw || "").trim().toLowerCase();
-        if (key === "shadow") return "그림자 검증";
-        if (key === "enforce") return "강제 적용";
+        if (key === "shadow") return "관찰 전용";
+        if (key === "enforce") return "실제 적용";
         if (key === "advisory") return "권고 모드";
         if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.mode === "function") {
           return window.fdaiV1Humanize.mode(raw);
@@ -1821,7 +1826,16 @@
         Sel.set(labDrawerItemId, { push: false });
       }
 
-      if (titleEl) titleEl.textContent = cfg.title || "상세 보기";
+      const prose = typeof window.fdaiDetailProse === "function" ? window.fdaiDetailProse : (v) => String(v || "");
+      const drawerTitle = prose(cfg.title) || "상세 보기";
+      const summaryText = prose(cfg.summary);
+      const nextStep = prose(cfg.nextStep);
+      const plan = window.fdaiPlanDetailFacts(cfg.primaryFacts, { title: drawerTitle });
+      const techFacts = [...(Array.isArray(cfg.techFacts) ? cfg.techFacts : []), ...plan.tech]
+        .filter((r, i, all) => Array.isArray(r) && r[1] != null && !/^(?:|-)$/.test(String(r[1]).trim())
+          && all.findIndex((x) => String(x[1]) === String(r[1])) === i);
+
+      if (titleEl) titleEl.textContent = drawerTitle;
       if (metaEl) {
         const mFrag = document.createDocumentFragment();
         if (cfg.badge) {
@@ -1829,31 +1843,32 @@
         }
         if (cfg.meta) {
           const sp = document.createElement("span");
-          sp.textContent = cfg.meta;
+          sp.textContent = prose(cfg.meta);
           mFrag.appendChild(sp);
         }
         metaEl.replaceChildren(mFrag);
       }
       if (bodyEl) {
-        bodyEl.className = cfg.summary ? "drawer-summary-card" : "drawer-desc";
-        bodyEl.textContent = cfg.summary || "";
-        bodyEl.hidden = !cfg.summary;
+        bodyEl.className = summaryText ? "drawer-summary-card" : "drawer-desc";
+        bodyEl.textContent = summaryText;
+        bodyEl.hidden = !summaryText;
+        // Reading order: what it is, then the facts.
+        if (factsEl && bodyEl.parentNode === factsEl.parentNode) bodyEl.parentNode.insertBefore(bodyEl, factsEl);
       }
       if (factsEl) {
         const frag = document.createDocumentFragment();
-        const primary = Array.isArray(cfg.primaryFacts) ? cfg.primaryFacts : [];
+        const primary = plan.facts.filter(([, v]) => v !== summaryText && v !== cfg.meta && v !== cfg.badge);
         if (primary.length > 0) {
           const grid = document.createElement("div");
           grid.className = "drawer-kv-grid";
           primary.forEach(([k, v]) => {
             const cell = document.createElement("div");
-            cell.className = "drawer-kv-cell";
+            cell.className = v.length >= 26 ? "drawer-kv-cell is-full" : "drawer-kv-cell";
             const dt = document.createElement("dt");
-            dt.textContent = String(k);
+            dt.textContent = k;
             const dd = document.createElement("dd");
-            const valStr = v == null || v === "" ? "-" : String(v);
-            dd.textContent = valStr;
-            if (valStr !== "-") dd.setAttribute("data-ut-tip", valStr);
+            dd.textContent = v;
+            dd.setAttribute("data-ut-tip", v);
             cell.append(dt, dd);
             grid.appendChild(cell);
           });
@@ -1867,6 +1882,36 @@
               cfg.codePayload.title || "검증 페이로드"
             )
           );
+        }
+        if (nextStep) {
+          const next = document.createElement("section");
+          next.className = "drawer-next-actions";
+          next.setAttribute("data-drawer-block", "actions");
+          const head = document.createElement("h4");
+          head.className = "drawer-block-title";
+          head.textContent = "지금 할 일";
+          const step = document.createElement("p");
+          step.className = "drawer-desc";
+          step.textContent = nextStep;
+          next.append(head, step);
+          frag.appendChild(next);
+        }
+        if (techFacts.length > 0) {
+          const details = document.createElement("details");
+          details.className = "drawer-tech-details";
+          details.setAttribute("data-drawer-block", "evidence");
+          const sum = document.createElement("summary");
+          const label = document.createElement("span");
+          label.textContent = `추적 참조 ID (${techFacts.length}건)`;
+          const hint = document.createElement("span");
+          hint.className = "drawer-tech-hint";
+          hint.textContent = "펼쳐서 확인";
+          sum.append(label, hint);
+          const list = document.createElement("div");
+          list.className = "drawer-tech-list";
+          renderTechList(list, techFacts);
+          details.append(sum, list);
+          frag.appendChild(details);
         }
         factsEl.replaceChildren(frag);
       }
@@ -1908,8 +1953,8 @@
       const askBtn = document.getElementById("fdaiDrawerAskChat");
       if (askBtn) {
         const panelTitle = document.getElementById("activePanelTitle")?.textContent?.trim() || "실험실";
-        const factSummary = Array.isArray(cfg.primaryFacts)
-          ? cfg.primaryFacts.slice(0, 4).map(([k, v]) => `${k}: ${v}`).join(" · ")
+        const factSummary = plan.facts.length
+          ? plan.facts.slice(0, 4).map(([k, v]) => `${k}: ${v}`).join(" · ")
           : "";
         askBtn.dataset.askPrompt = `[실험실 · ${panelTitle}] '${cfg.title || labDrawerItemId || "선택 항목"}'${cfg.meta ? ` (${cfg.meta})` : ""}${factSummary ? ` [관측 수치: ${factSummary}]` : ""} · ${cfg.summary || ""} 실측 원장 근거와 권장 조치를 분석해 줘. (운영 리소스 무영향 · 샌드박스 읽기 전용)`;
       }

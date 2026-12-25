@@ -304,6 +304,8 @@
           const dlPanel = pt.raw.deep_link_panel || "audit";
           const dlItem = pt.raw.deep_link_item || pt.itemId;
           const dlHref = ovBuildItemUrl(dlPanel, dlItem);
+          const isViolation = ovIsViolationPoint(pt.raw);
+          if (isViolation) techPairs.splice(1, techPairs.length, ["규칙 ID", pt.raw.rule_id]);
           const dlHrefLabel = dlPanel === "hil-queue"
             ? "승인 요청 상세 열기 →"
             : dlPanel === "incidents"
@@ -314,6 +316,7 @@
                   ? "온톨로지 리소스 열기 →"
                   : "운영 이력 기록 열기 →";
 
+          proxy.ovPoint = pt.raw;
           setDrawerAttrs(proxy, {
             title: ev.title,
             badge: ev.headerBadge,
@@ -323,8 +326,8 @@
             tech: ovFormatKv(techPairs.slice(0, 2)),
             body: ev.drawerBody,
             itemId: pt.itemId,
-            href: safeRouteHref(dlHref, "/evidence/audit"),
-            hrefLabel: dlHrefLabel,
+            href: isViolation ? ovBuildItemUrl("rules", pt.raw.rule_id) : safeRouteHref(dlHref, "/evidence/audit"),
+            hrefLabel: isViolation ? "위반 규칙 열기" : dlHrefLabel,
           });
           proxy.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
           window.requestAnimationFrame(() => enhanceDashboardDrawer(proxy));

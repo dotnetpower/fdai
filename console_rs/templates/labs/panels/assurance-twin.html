@@ -171,16 +171,16 @@
                   </div>
                 </div>
                 <aside class="insp-card cs-sticky-aside" id="slTwinInspector" data-no-float-open="true">
-                  <div class="insp-title">검증 요약 · 출처 및 보류 근거</div>
+                  <div class="insp-title" id="slTwinInspTitle">사전 검증 상세</div>
                   <p class="drawer-summary-card" id="slTwinSummary">사전 검증 리뷰를 선택하면 변경 영향 요약과 판단 근거를 여기에 표시합니다.</p>
                   <dl class="drawer-kv-grid">
                     <div class="drawer-kv-cell"><dt>판정 결과</dt><dd id="slTwinKvVerdict">미측정</dd></div>
-                    <div class="drawer-kv-cell"><dt>실행 모드</dt><dd id="slTwinKvMode">미측정</dd></div>
-                    <div class="drawer-kv-cell"><dt>신선도</dt><dd id="slTwinFresh">미측정</dd></div>
+                    <div class="drawer-kv-cell"><dt>실행 방식</dt><dd id="slTwinKvMode">미측정</dd></div>
+                    <div class="drawer-kv-cell"><dt>평가 시점</dt><dd id="slTwinFresh">미측정</dd></div>
                     <div class="drawer-kv-cell"><dt>보류된 근거</dt><dd id="slTwinWithheld">-</dd></div>
                   </dl>
-                  <div class="insp-kv insp-kv-wrap"><span>영향 대상 · 기준선</span><strong id="slTwinImpactMeta">리뷰를 선택하면 영향 리소스와 기준선 리비전을 표시합니다.</strong></div>
-                  <div class="insp-kv insp-kv-wrap"><span>권장 조치</span><strong id="slTwinRecommendation">리뷰를 선택하면 판정별 권장 조치를 표시합니다.</strong></div>
+                  <div class="insp-kv insp-kv-wrap"><span>영향 대상</span><strong id="slTwinImpactMeta">항목을 선택하면 영향받는 리소스를 표시합니다.</strong></div>
+                  <div class="insp-kv insp-kv-wrap"><span>지금 할 일</span><strong id="slTwinRecommendation">항목을 선택하면 할 일을 표시합니다.</strong></div>
                   <div class="sl-insp-actions">
                     <button type="button" class="cs-btn cs-btn-sm" id="slTwinAskChatBtn" data-action-surface="chat">이 항목 채팅으로 질문</button>
                     <a class="cs-btn cs-btn-sm" id="slTwinRulesLink" href="/governance/rules" data-action-surface="navigate">정책 규칙 보기 →</a>

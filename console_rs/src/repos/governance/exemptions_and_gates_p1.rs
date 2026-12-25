@@ -974,6 +974,7 @@ pub async fn fetch_scope(db: &DbHandle, axis_filter: Option<&str>) -> Value {
         .map(|r| {
             r.rows
                 .iter()
+                .filter(|row| !crate::repos::overview::is_unattributed_subscription_key(&cell_str(row, 0)))
                 .map(|row| {
                     json!({
                         "scope": cell_str(row, 0),

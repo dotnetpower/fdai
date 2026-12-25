@@ -1,3 +1,18 @@
+      /* Plain words for each safety guard; the stored detail is only the measured numbers. */
+      const OV_GUARD_PLAIN_KO = {
+        policy_escape_zero_guard: "정책이 막아야 할 변경이 그대로 실행된 적이 있는지 운영 이력과 대조합니다.",
+        rollback_rehearsal_guard: "되돌리기와 장애 상황을 미리 연습한 시나리오가 얼마나 통과했는지 봅니다. 통과하지 못한 항목은 자동 실행으로 넘어가지 않습니다.",
+        effect_verification_guard: "조치한 뒤 결과가 실제로 나타났는지 실행 주체와 별도로 다시 확인합니다.",
+        blast_radius_limit_guard: "변경이 미치는 범위를 실행 전에 심사했는지 확인합니다.",
+        unattributed_effect_guard: "누가 바꿨는지 알 수 없는 상태 변경이 있는지 추적합니다.",
+        external_settlement_guard: "추정 비용이 실제 Azure 청구 금액과 맞는지 대조합니다. 비용 수집기를 연결해야 측정됩니다.",
+      };
+      function ovCostScopeKo(raw) {
+        const s = String(raw || "").trim();
+        const m = s.match(/subscriptions?\/([0-9a-f]{8})/i);
+        return m ? `구독 ${m[1]}` : (s || "전체 범위");
+      }
+
       function applyLiveControlAssurance(data) {
         liveCtrlData = data;
         const sec = document.querySelector('.panel-view[data-panel-id="control-assurance"]');
@@ -90,7 +105,7 @@
               meta: "안전 통제 현황 · 수집기 연동 대기",
               facts: "",
               tech: "",
-              body: (g && (g.detail_ko || g.detail)) || "실측 수집기가 아직 연결되지 않아 미측정 상태로 분리 유지합니다.",
+              body: OV_GUARD_PLAIN_KO[gCode] || (g && (g.detail_ko || g.detail)) || "실측 수집기가 아직 연결되지 않아 측정하지 않았습니다.",
               itemId: `guard:${gCode}`,
               href: "/settings/integrations",
               hrefLabel: "수집기 연동 설정 →",
@@ -141,7 +156,7 @@
             meta: "안전 통제 현황 · 규칙 기반 기준",
             facts: "",
             tech: "",
-            body: `${gDetail || "운영 이력 기준 점검 완료"}${gThresh ? ` (${gThresh})` : ""}`,
+            body: OV_GUARD_PLAIN_KO[g.code] || gDetail || "운영 이력 기준 점검 완료",
             itemId: `guard:${g.code || idx}`,
             href: ovBuildItemUrl("audit", `guard:${g.code || idx}`),
             hrefLabel: "운영 이력에서 상세 확인 →",
@@ -715,7 +730,7 @@
             const btn = createEl("button", "kanban-card");
             btn.type = "button";
             setDrawerAttrs(btn, {
-              title: `비용 분석 실행 · ${rc.scope_label || "전체 스코프"}`,
+              title: `비용 분석 실행 · ${ovCostScopeKo(rc.scope_label)}`,
               badge: statusKo,
               tone: rc.status === "completed" ? "live" : "neutral",
               meta: `비용 거버넌스 · ${timeKo}`,
@@ -735,7 +750,7 @@
             ico.src = "/azure-icons/monitor.svg";
             ico.alt = "";
             ico.setAttribute("aria-hidden", "true");
-            left.append(ico, createEl("span", "", rc.scope_label || runShort));
+            left.append(ico, createEl("span", "", rc.scope_label ? ovCostScopeKo(rc.scope_label) : runShort));
             const bdg = createEl("span", `cs-badge ${rc.status === "completed" ? "tone-live" : ""}`.trim(), statusKo);
             top.append(left, bdg);
             const sub = createEl("div", "wb-item-sub", `관측 ${fmtNum(rc.observation_count)}건 · 권고 ${fmtNum(rc.recommendation_count)}건 · ${timeKo}`);
@@ -748,7 +763,7 @@
             const btn = createEl("button", "kanban-card");
             btn.type = "button";
             setDrawerAttrs(btn, {
-              title: `${grpName} · 관측 리소스 스코프`,
+              title: `${grpName} · 관측 리소스`,
               badge: `${fmtNum(g.resource_count)}개 리소스`,
               tone: "live",
               meta: collectorUp ? "비용 수집 활성" : "비용 수집 비활성",
@@ -879,7 +894,7 @@
               tr.tabIndex = 0;
               tr.style.cursor = "pointer";
               setDrawerAttrs(tr, {
-                title: `비용 분석 실행 · ${rc.scope_label || "전체 스코프"}`,
+                title: `비용 분석 실행 · ${ovCostScopeKo(rc.scope_label)}`,
                 badge: statusKo,
                 tone: isOk ? "live" : "neutral",
                 meta: `비용 거버넌스 · ${timeKo}`,
@@ -900,7 +915,7 @@
               }
               tr.appendChild(runTd);
               tr.appendChild(createEl("td", "", `${rc.package_id || "cost-governance"} (${rc.venue || "local"})`));
-              tr.appendChild(createEl("td", "ov-num-cell", rc.scope_label || "-"));
+              tr.appendChild(createEl("td", "ov-num-cell", rc.scope_label ? ovCostScopeKo(rc.scope_label) : "-"));
               tr.appendChild(createEl("td", "ov-num-cell", `관측 ${fmtNum(rc.observation_count)} / 권고 ${fmtNum(rc.recommendation_count)}`));
               tr.appendChild(createEl("td", "ov-num-cell", timeKo));
               const tdSt = document.createElement("td");

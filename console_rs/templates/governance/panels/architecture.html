@@ -87,21 +87,21 @@
       </div>
       <aside class="wb-col-inspector" id="archDetailInspector" data-arch-inspector="1" data-float-scrim="none" aria-label="구성도 선택 리소스 상세 패널">
         <div class="insp-card">
-          <div class="insp-title">선택 인프라 속성</div>
-          <div class="insp-kv"><span>리소스 이름</span><strong data-ginsp-name>리소스를 선택하세요</strong></div>
+          <div class="insp-title">기본 정보</div>
           <div class="insp-kv"><span>리소스 유형</span><strong data-ginsp-type>-</strong></div>
-          <div class="insp-kv"><span>위치 · 리비전</span><strong data-ginsp-status>-</strong></div>
-          <div class="insp-kv"><span>리소스 그룹 · 연결</span><strong data-ginsp-lineage>-</strong></div>
+          <div class="insp-kv"><span>위치</span><strong data-ginsp-status>-</strong></div>
+          <div class="insp-kv"><span>리소스 그룹</span><strong data-ginsp-lineage>-</strong></div>
+          <div class="insp-kv"><span>확인된 연결</span><strong id="archInspLinkCount">-</strong></div>
         </div>
         <div class="insp-card">
-          <div class="insp-title">상위 · 하위 연결 리소스 (클릭 이동)</div>
+          <div class="insp-title">직접 연결된 리소스</div>
           <ul class="gov-timeline-list" id="archInspEdges">
             <li class="gov-timeline-item"><strong>연결 정보 대기 중</strong><span class="cell-muted">리소스 선택 시 실제 연결 링크가 표시됩니다.</span></li>
           </ul>
           <p class="insp-summary" data-ginsp-note hidden></p>
         </div>
         <div class="insp-card">
-          <div class="insp-title">핵심 액션</div>
+          <div class="insp-title">관련 화면</div>
           <button type="button" class="insp-action-item" id="archAskChatBtn" data-action-surface="chat"><span>이 항목 채팅으로 질문</span></button>
           <a class="insp-action-item" href="/governance/ontology" data-action-surface="navigate"><span>온톨로지 인스턴스 열기</span></a>
           <a class="insp-action-item" href="/governance/blast-radius" data-action-surface="navigate"><span>변경 영향 반경 시뮬레이션</span></a>

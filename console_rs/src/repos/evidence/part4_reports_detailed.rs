@@ -2,6 +2,9 @@
 
 #[allow(unused_imports)]
 use super::*;
+use crate::repos::overview::{
+    CURRENT_INCIDENT_PREDICATE_SQL, HIL_PARK_PENDING_COUNT_SQL, INCIDENT_STATE_SQL,
+};
 
 pub async fn fetch_reports_detailed(
     db: &DbHandle,
@@ -62,20 +65,22 @@ pub async fn fetch_reports_detailed(
          (SELECT count(*) FROM audit_log WHERE (action_kind LIKE 'action.%' OR action_kind LIKE 'executor.%' OR action_kind LIKE '%rollback%' OR action_kind LIKE '%remediate%') AND created_at >= NOW() - CAST({q_win_iv} AS interval)), \
          (SELECT count(*) FROM ontology_resource WHERE {scope_res_clause}), \
          (SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource'), \
-         (SELECT count(*) FROM state_kv WHERE key LIKE 'hil_park:%'), \
+         ({HIL_PARK_PENDING_COUNT_SQL}), \
          (SELECT count(*) FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:%'), \
          (SELECT count(*) FROM operational_state_transition_coverage), \
          (SELECT COALESCE(SUM(CASE WHEN complete THEN 1 ELSE 0 END), 0) FROM operational_state_transition_coverage), \
          to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')"
     );
-    let inc_sql = "SELECT \
+    let inc_sql = format!(
+        "SELECT \
         COALESCE(canonical_incident_number, canonical_incident_id, correlation_id), \
-        COALESCE(projected_state, 'unknown'), \
+        COALESCE({INCIDENT_STATE_SQL}, 'unknown'), \
         COALESCE(projected_severity, 'medium'), \
         COALESCE(history->0->'entry'->>'title', ''), \
         COALESCE(canonical_opened_at, ''), \
         COALESCE(correlation_id, '') \
-        FROM operator_incident_projection ORDER BY last_seq DESC LIMIT 25";
+        FROM operator_incident_projection WHERE {CURRENT_INCIDENT_PREDICATE_SQL} ORDER BY last_seq DESC LIMIT 25"
+    );
     let cs_sql = "SELECT key, value::text FROM state_kv \
         WHERE key LIKE 'runtime:code-security-issues:%' AND key NOT LIKE '%:artifacts%' \
         ORDER BY updated_at DESC LIMIT 20";
@@ -96,13 +101,17 @@ pub async fn fetch_reports_detailed(
             WHEN 'high' THEN 1 \
             WHEN 'medium' THEN 2 \
             ELSE 3 END ASC, detected_at DESC LIMIT 120";
-    let hil_sql = "SELECT \
+    let hil_sql = concat!(
+        "SELECT \
         COALESCE(value->>'rule_id', ''), \
         COALESCE(value->>'action_type', ''), \
         COALESCE(value->>'severity', ''), \
         COALESCE(value->'action'->>'target_resource_ref', value->>'target_resource_ref', ''), \
         COALESCE(value->'approval_context'->>'expires_at', '') \
-        FROM state_kv WHERE key LIKE 'hil_park:%' ORDER BY updated_at DESC LIMIT 40";
+        FROM state_kv kv WHERE ",
+        crate::repos::overview::hil_park_pending_predicate_sql!(),
+        " ORDER BY updated_at DESC LIMIT 40"
+    );
     let findings_sql = "SELECT \
         key, \
         COALESCE(value->>'rule_id', value->'finding'->>'rule_id', ''), \
@@ -203,7 +212,7 @@ pub async fn fetch_reports_detailed(
     );
 
     let (
-        (cnt_res, inc_res, cs_res, hil_res, find_res, head_integrity),
+        (cnt_res, inc_res, cs_res, hil_res, find_res, head_integrity, code_issue_counts),
         (defender_cve_res, scan_run_res, ont_open_res),
         (type_res, rg_res, sres_res, snap_res, cov_res, agent_res, ret_res),
         (horizon_res, stages_res, rules_audit_res, exemptions_res, const_res),
@@ -218,11 +227,12 @@ pub async fn fetch_reports_detailed(
         async {
             tokio::join!(
                 db.query_single_readonly(&counts_sql),
-                db.query_single_readonly(inc_sql),
+                db.query_single_readonly(&inc_sql),
                 db.query_single_readonly(cs_sql),
                 db.query_single_readonly(hil_sql),
                 db.query_single_readonly(findings_sql),
                 check_head_integrity(db, 25),
+                crate::repos::operations::fetch_code_issue_counts(db),
             )
         },
         async {
@@ -559,10 +569,8 @@ pub async fn fetch_reports_detailed(
             }
         }
     }
-    let code_sec_crit_high_total: u64 = code_sec_ranked
-        .iter()
-        .filter(|(rank, _)| *rank <= 2)
-        .count() as u64;
+    // The list below holds only the newest scans. The total is the one on the code security screen.
+    let code_sec_crit_high_total = code_issue_counts.unwrap_or_default().critical_high;
     code_sec_ranked.sort_by_key(|(rank, _)| *rank);
     let code_security: Vec<Value> = code_sec_ranked
         .into_iter()

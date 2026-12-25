@@ -81,18 +81,20 @@ default_mode: shadow</div>
         </div>
         <div class="graph-canvas-foot" id="wfCanvasFootDesc"><span>모든 신규 자동화는 관찰 전용 잠금 상태로 검토와 자동화 적용 심사를 거쳐 활성화됩니다.</span><span>노드 클릭 → 우측 속성 편집</span></div>
       </div>
-      <aside class="wb-col-inspector" data-float-scrim="none" aria-label="선택 단계 편집기 및 안전장치 점검">
+      <aside class="wb-col-inspector" id="wfStepInspector" data-float-scrim="none" aria-label="워크플로 단계 상세">
         <div class="insp-card">
-          <div class="insp-title">선택 단계 편집</div>
-          <div class="insp-kv"><span>단계</span><strong data-ginsp-name>1. 트리거</strong></div>
-          <div class="insp-kv"><span>역할</span><strong data-ginsp-type>신호 감지</strong></div>
-          <div class="insp-kv"><span>상태</span><strong data-ginsp-status>관찰 전용 잠금</strong></div>
-          <div class="insp-kv" hidden><span>흐름</span><strong data-ginsp-lineage></strong></div>
-          <p class="insp-summary" data-ginsp-note hidden></p>
+          <div class="insp-title">기본 정보</div>
+          <div class="insp-kv"><span>워크플로</span><strong id="wfInspWorkflow">-</strong></div>
+          <div class="insp-kv"><span>순서</span><strong id="wfInspOrder">-</strong></div>
+          <div class="insp-kv"><span>단계 유형</span><strong id="wfInspKind">-</strong></div>
+          <div class="insp-kv"><span>현재 실행 방식</span><strong>관찰 전용</strong></div>
+        </div>
+        <div class="insp-card">
+          <div class="insp-title">이 단계 설정</div>
           <div id="wfStepEditorForm" class="wf-step-form"></div>
         </div>
         <div class="insp-card">
-          <div class="insp-title">워크플로 메타 · 중지 조건</div>
+          <div class="insp-title">워크플로 전체 설정</div>
           <div class="wf-step-form">
             <label class="wf-field"><span class="wf-field-lbl">워크플로 이름</span><input type="text" class="cs-input" id="wfMetaNameInput" maxlength="200" value="draft-pg-pool-advisory" aria-label="워크플로 이름"></label>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
@@ -100,7 +102,7 @@ default_mode: shadow</div>
               <label class="wf-field"><span class="wf-field-lbl">최소 정확도</span><input type="number" class="cs-input" id="wfMetaAccuracyInput" min="0.90" max="1.00" step="0.01" maxlength="8" value="0.98" aria-label="최소 정확도"></label>
             </div>
             <label class="wf-field"><span class="wf-field-lbl">설명</span><input type="text" class="cs-input" id="wfMetaDescInput" maxlength="200" value="" aria-label="워크플로 설명"></label>
-            <label class="wf-field"><span class="wf-field-lbl">중지 조건 · 금지 범위</span><textarea class="cs-input" id="wfMetaAntiScopeInput" rows="2" style="height:auto;padding:6px 8px" aria-label="중지 조건 및 금지 범위"></textarea></label>
+            <label class="wf-field"><span class="wf-field-lbl">하지 않는 일 · 중지 조건</span><textarea class="cs-input" id="wfMetaAntiScopeInput" rows="2" style="height:auto;padding:6px 8px" aria-label="중지 조건 및 금지 범위"></textarea></label>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
               <label class="wf-field"><span class="wf-field-lbl">최소 관찰 기간 (일)</span><input type="number" class="cs-input" id="wfMetaShadowDaysInput" min="14" max="365" maxlength="4" value="21" aria-label="최소 관찰 기간 일수"></label>
               <label class="wf-field"><span class="wf-field-lbl">최소 표본 (건)</span><input type="number" class="cs-input" id="wfMetaMinSamplesInput" min="20" max="1000" maxlength="6" value="40" aria-label="최소 표본 건수"></label>
@@ -108,12 +110,12 @@ default_mode: shadow</div>
           </div>
         </div>
         <div class="insp-card">
-          <div class="insp-title">7대 안전장치 사전 점검</div>
+          <div class="insp-title">안전장치 점검</div>
           <div id="wfSafeguardChecklist" class="wf-safeguard-list"></div>
         </div>
-        <div class="insp-card">
-          <div class="insp-title">핵심 액션</div>
-          <button type="button" class="insp-action-item" data-open-chat-context data-action-surface="chat"><span>이 단계 AI 채팅에 묻기</span></button>
+        <div class="insp-card" id="wfInspLinks">
+          <div class="insp-title">관련 화면</div>
+          <button type="button" class="insp-action-item" data-open-chat-context data-action-surface="chat"><span>이 단계를 채팅으로 질문</span></button>
           <a class="insp-action-item" href="/governance/promotion-gates" data-action-surface="navigate"><span>자동화 적용 심사 열기</span></a>
           <a class="insp-action-item" href="/operations/hil-queue" data-action-surface="navigate"><span>승인 대기열 확인</span></a>
         </div>

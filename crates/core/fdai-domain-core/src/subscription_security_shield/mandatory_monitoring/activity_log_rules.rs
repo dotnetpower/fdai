@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use fdai_contracts::subscription_security::AttackPathSeverity;
 
@@ -13,8 +14,8 @@ use super::super::cross_plane_correlator::{
     extract_subscription_from_arm_id, ArmActivityRecord,
 };
 use super::extended_control_rules::{
-    extended_failed_recon_control_id, request_scalar, REQ_ALLOW_BLOB_PUBLIC_ACCESS,
-    REQ_ENFORCEMENT_MODE,
+    extended_failed_recon_control_id, push_unproven_abstention, request_scalar, UnprovenWrites,
+    REQ_ALLOW_BLOB_PUBLIC_ACCESS, REQ_BODY_PRESENT, REQ_ENFORCEMENT_MODE,
 };
 use super::{
     contains_ci, is_kst_business_hours, is_kst_off_hours, is_new_ip_for_actor, lookup_ci_u64,
@@ -87,6 +88,9 @@ pub const MANDATORY_ACTIVITY_LOG_OPERATIONS: &[&str] = &[
     "microsoft.sql/servers/write",
     "microsoft.dbforpostgresql/flexibleservers/write",
     "microsoft.dbformysql/flexibleservers/write",
+    "microsoft.containerregistry/registries/write",
+    "microsoft.servicebus/namespaces/write",
+    "microsoft.eventhub/namespaces/write",
     // al-11
     "microsoft.compute/virtualmachines/runcommands/write",
     "microsoft.compute/virtualmachinescalesets/virtualmachines/runcommands/write",
@@ -216,6 +220,9 @@ pub fn is_mandatory_activity_log_operation(operation: &str) -> bool {
                 .iter()
                 .any(|s| op.ends_with(s)))
 }
+
+/// Why a network write abstains: the Activity Log record came without its request body.
+const REASON_NO_REQUEST_BODY: &str = "request_body_missing";
 
 /// Minimum IPv4 range span (`/8` = 16,777,216 addresses) treated as overly broad internet exposure.
 const WIDE_IPV4_EXPOSURE_SPAN: u64 = 16_777_216;
@@ -512,25 +519,74 @@ pub(crate) fn is_internet_open_nsg_prefix(prefix: &str) -> bool {
     false
 }
 
+/// First internet-wide source of one NSG rule, when the rule allows inbound traffic. An omitted
+/// direction or access counts as inbound and allowed.
+fn internet_open_rule_source<'a>(
+    direction: &str,
+    access: &str,
+    mut sources: impl Iterator<Item = &'a str>,
+) -> Option<String> {
+    let access = access.trim();
+    if direction.trim().eq_ignore_ascii_case("outbound")
+        || !(access.is_empty() || access.eq_ignore_ascii_case("allow"))
+    {
+        return None;
+    }
+    sources
+        .find(|p| is_internet_open_nsg_prefix(p))
+        .map(|p| p.trim().to_string())
+}
+
 fn is_internet_open_nsg_event(ev: &MandatoryArmEvent) -> Option<String> {
-    let dir = ev.nsg_direction.trim().to_ascii_lowercase();
-    if dir == "outbound" {
-        return None;
-    }
-    let acc = ev.nsg_access.trim().to_ascii_lowercase();
-    let access_allow = acc.is_empty() || acc == "allow";
-    if !access_allow {
-        return None;
-    }
-    if is_internet_open_nsg_prefix(&ev.nsg_source_prefix) {
-        return Some(ev.nsg_source_prefix.trim().to_string());
-    }
-    for p in &ev.nsg_source_prefixes {
-        if is_internet_open_nsg_prefix(p) {
-            return Some(p.trim().to_string());
-        }
-    }
-    None
+    let sources = std::iter::once(ev.nsg_source_prefix.as_str())
+        .chain(ev.nsg_source_prefixes.iter().map(String::as_str));
+    internet_open_rule_source(&ev.nsg_direction, &ev.nsg_access, sources)
+}
+
+/// Internet-wide source of the first inbound allow rule in `properties.securityRules` of a
+/// `networkSecurityGroups/write` request body. The whole group is written at once, so its rules never
+/// appear as `securityRules/write` events.
+#[must_use]
+pub fn internet_open_nsg_source(security_rules: &Value) -> Option<String> {
+    security_rules.as_array()?.iter().find_map(|rule| {
+        let p = rule.get("properties").unwrap_or(rule);
+        let text = |key: &str| p.get(key).and_then(Value::as_str).unwrap_or("");
+        let plural = p.get("sourceAddressPrefixes").and_then(Value::as_array);
+        let sources = std::iter::once(text("sourceAddressPrefix"))
+            .chain(plural.into_iter().flatten().filter_map(Value::as_str));
+        internet_open_rule_source(text("direction"), text("access"), sources)
+    })
+}
+
+/// Whether a `diagnosticSettings/write` keeps logging on, from `properties.logs`. `None` when the
+/// body has no log list. Turning off every audit category counts as disabled even when other
+/// categories stay on, because the audit trail is what a defense evasion removes.
+#[must_use]
+pub fn diagnostic_logs_enabled(logs: &Value) -> Option<bool> {
+    let logs = logs.as_array()?;
+    let is_audit = |entry: &Value| {
+        ["category", "categoryGroup"].iter().any(|key| {
+            let name = entry
+                .get(key)
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            name.contains("audit")
+                || matches!(name.as_str(), "alllogs" | "administrative" | "security" | "policy")
+        })
+    };
+    let is_on = |entry: &Value| entry.get("enabled").and_then(Value::as_bool) == Some(true);
+    let audit_listed = logs.iter().any(is_audit);
+    Some(logs.iter().any(|e| is_on(e) && (!audit_listed || is_audit(e))))
+}
+
+/// `true` when the Activity Log record carried its request body, so an absent field means the caller
+/// did not set it rather than that Azure left the body out.
+fn has_request_body(ev: &MandatoryArmEvent) -> bool {
+    request_scalar(ev, REQ_BODY_PRESENT).is_some()
+        || !ev.request_scalars.is_empty()
+        || ev.allow_shared_key_access.is_some()
+        || !ev.location.trim().is_empty()
 }
 
 /// Detects internet-open SQL/PostgreSQL/MySQL firewall rules, including `0.0.0.0..0.0.0.0`
@@ -693,6 +749,20 @@ fn is_paas_public_network_resource_write(op: &str) -> bool {
         || op.contains("microsoft.sql/servers/write")
         || op.contains("microsoft.dbforpostgresql/flexibleservers/write")
         || op.contains("microsoft.dbformysql/flexibleservers/write")
+        || op.contains("microsoft.containerregistry/registries/write")
+        || op.contains("microsoft.servicebus/namespaces/write")
+        || op.contains("microsoft.eventhub/namespaces/write")
+}
+
+/// Writes whose `al-10` verdict depends on whether the record carried a request body at all.
+#[must_use]
+pub fn needs_request_body_marker(operation: &str) -> bool {
+    let op = operation.trim().to_ascii_lowercase();
+    let op = op.as_str();
+    op.contains("networksecuritygroups/securityrules/write")
+        || op.contains("networksecuritygroups/write")
+        || op.contains("firewallrules/write")
+        || is_paas_public_network_resource_write(op)
 }
 
 /// Any operation that returns or rotates an account-level secret, on any provider (`ex-03`).
@@ -705,7 +775,12 @@ fn is_key_enumeration_op(op: &str) -> bool {
         || op.contains("microsoft.containerregistry/registries/listcredentials/action")
 }
 
-fn failed_recon_control_id(op: &str) -> Option<&'static str> {
+/// Control credited with repeated failed or denied calls of `operation`, or `None` when failures of
+/// that operation are not counted. Alert rules that group failures by operation use the same mapping.
+#[must_use]
+pub fn failed_recon_control_id(operation: &str) -> Option<&'static str> {
+    let op = operation.trim().to_ascii_lowercase();
+    let op = op.as_str();
     // Extended operations first: `managedclusters/runcommand` must not fall into the VM bucket.
     if let Some(cid) = extended_failed_recon_control_id(op) {
         return Some(cid);
@@ -714,6 +789,8 @@ fn failed_recon_control_id(op: &str) -> Option<&'static str> {
         Some("fdai.mon.al-01")
     } else if is_list_pub_creds_op(op) {
         Some("fdai.mon.al-02")
+    } else if is_config_list_op(op) {
+        Some("fdai.mon.al-03")
     } else if is_func_listkeys_op(op) {
         Some("fdai.mon.al-04")
     } else if op.contains("runcommand") || is_vm_extension_write(op) {
@@ -807,6 +884,8 @@ pub fn evaluate_mandatory_activity_log_rules(
 
     // Track already-emitted failed-recon clusters so bursts emit one alert per (actor, control).
     let mut emitted_failed_recon: BTreeSet<(String, &'static str)> = BTreeSet::new();
+    // Writes the record does not describe well enough to judge, one abstention per control.
+    let mut unproven: BTreeMap<&'static str, UnprovenWrites<'_>> = BTreeMap::new();
 
     for ev in events {
         let op = ev.operation.trim().to_ascii_lowercase();
@@ -1021,6 +1100,12 @@ pub fn evaluate_mandatory_activity_log_rules(
                         format!("allowed_business_caller={allowed_rbac}"),
                     ],
                 );
+            } else if !allowed_rbac && ev.role_definition.trim().is_empty() {
+                // The granted role is unknown, so this may be an Owner assignment.
+                unproven
+                    .entry("fdai.mon.al-06")
+                    .or_default()
+                    .record(ev, "request_scalar_missing:role_definition_id");
             }
         }
 
@@ -1047,13 +1132,24 @@ pub fn evaluate_mandatory_activity_log_rules(
             let sub_ok = !policy.approved_ai_subscriptions.is_empty()
                 && contains_ci(&policy.approved_ai_subscriptions, &sub);
             let loc_empty = ev.location.trim().is_empty();
-            // Avoid FP on routine CI/CD metadata updates to existing approved accounts where Activity Log omits location.
-            let benign_ci_update_missing_loc = loc_empty && !ev.is_new_resource && is_ci && sub_ok;
-            let region_ok = benign_ci_update_missing_loc
+            // An update that does not name its region says nothing about where the account is. Avoid FP on
+            // routine CI/CD metadata updates to existing approved accounts; other callers abstain.
+            let update_missing_loc = loc_empty && !ev.is_new_resource && sub_ok;
+            let region_ok = (update_missing_loc && is_ci)
                 || (!policy.approved_ai_regions.is_empty()
                     && !loc_empty
                     && contains_ci(&policy.approved_ai_regions, &ev.location));
-            if !sub_ok || !region_ok {
+            if update_missing_loc && !is_ci {
+                unproven
+                    .entry("fdai.mon.al-08")
+                    .or_default()
+                    .record(ev, "request_scalar_missing:location");
+            } else if !sub_ok || !region_ok {
+                let (did_en, did_ko) = if ev.is_new_resource {
+                    ("New AOAI/Cognitive Services account", "신규 AOAI·Cognitive Services 계정이 생성")
+                } else {
+                    ("AOAI/Cognitive Services account created or updated", "AOAI·Cognitive Services 계정이 생성·변경")
+                };
                 push_violation(
                     out,
                     "fdai.mon.al-08",
@@ -1061,10 +1157,10 @@ pub fn evaluate_mandatory_activity_log_rules(
                     false,
                     ev,
                     format!(
-                        "New AOAI/Cognitive Services in unapproved subscription/region (sub_ok={sub_ok}, region_ok={region_ok})"
+                        "{did_en} in unapproved subscription/region (sub_ok={sub_ok}, region_ok={region_ok})"
                     ),
                     format!(
-                        "미승인 구독·리전에 신규 AOAI·Cognitive Services 계정이 생성되었습니다 (구독승인={sub_ok}, 리전승인={region_ok})."
+                        "미승인 구독·리전에 {did_ko}되었습니다 (구독승인={sub_ok}, 리전승인={region_ok})."
                     ),
                     vec![format!("sub={sub}"), format!("location={}", ev.location)],
                 );
@@ -1127,6 +1223,13 @@ pub fn evaluate_mandatory_activity_log_rules(
                         format!("direction={}", ev.nsg_direction),
                     ],
                 );
+            } else if ev.nsg_source_prefix.trim().is_empty()
+                && ev.nsg_source_prefixes.is_empty()
+                && ev.nsg_access.trim().is_empty()
+                && ev.nsg_direction.trim().is_empty()
+                && !has_request_body(ev)
+            {
+                unproven.entry("fdai.mon.al-10").or_default().record(ev, REASON_NO_REQUEST_BODY);
             }
         } else if op.contains("firewallrules/write") {
             if is_internet_open_sql_fw(&ev.sql_fw_start_ip, &ev.sql_fw_end_ip) {
@@ -1149,6 +1252,11 @@ pub fn evaluate_mandatory_activity_log_rules(
                         format!("range={}..{}", ev.sql_fw_start_ip, ev.sql_fw_end_ip),
                     ],
                 );
+            } else if ev.sql_fw_start_ip.trim().is_empty()
+                && ev.sql_fw_end_ip.trim().is_empty()
+                && !has_request_body(ev)
+            {
+                unproven.entry("fdai.mon.al-10").or_default().record(ev, REASON_NO_REQUEST_BODY);
             }
         } else if op.contains("microsoft.network/publicipaddresses/write") {
             // Avoid FP on routine CI/CD tag updates to an existing Public IP; always alert on new PIP or non-CI caller.
@@ -1198,6 +1306,11 @@ pub fn evaluate_mandatory_activity_log_rules(
                         format!("allow_blob_public_access={blob_public}"),
                     ],
                 );
+            } else if ev.public_network_access.trim().is_empty()
+                && ev.network_acl_default_action.trim().is_empty()
+                && !has_request_body(ev)
+            {
+                unproven.entry("fdai.mon.al-10").or_default().record(ev, REASON_NO_REQUEST_BODY);
             }
         }
 
@@ -1505,5 +1618,9 @@ pub fn evaluate_mandatory_activity_log_rules(
                 );
             }
         }
+    }
+
+    for (control_id, writes) in unproven {
+        push_unproven_abstention(control_id, &writes, out);
     }
 }

@@ -719,3 +719,53 @@ async fn settings_iam_revoke_endpoints_and_multi_panel_db_degraded_contract() {
         }
     }
 }
+
+#[tokio::test]
+async fn graph_mail_connection_refuses_unusable_input_and_never_claims_a_save(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let app = build_router(offline_state());
+    let base = "/api/v1/settings/integrations/graph-mail";
+    let tenant = "11111111-2222-3333-4444-555555555555";
+    let good = json!({ "sender": "fdai@example.com", "tenant_id": tenant, "client_id": tenant });
+    for (method, path, body, status, error) in [
+        ("PATCH", "", json!({ "sender": "x" }), StatusCode::BAD_REQUEST, "invalid_sender"),
+        (
+            "PATCH",
+            "",
+            json!({ "sender": "fdai@example.com", "tenant_id": tenant }),
+            StatusCode::BAD_REQUEST,
+            "tenant_and_client_go_together",
+        ),
+        ("PATCH", "", good, StatusCode::CONFLICT, "settings_read_only"),
+        ("POST", "/test-mail", json!({}), StatusCode::CONFLICT, "not_configured"),
+    ] {
+        let req = HttpRequest::builder()
+            .method(method)
+            .uri(format!("{base}{path}"))
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))?;
+        let Ok(resp) = app.clone().oneshot(req).await;
+        assert_eq!(resp.status(), status, "{method} {path} {error}");
+        let body = read_json(resp).await.ok_or("missing JSON body")?;
+        assert_eq!(body["error"], error);
+    }
+
+    // A secret has no field to go into.
+    let with_secret = HttpRequest::builder()
+        .method("PATCH")
+        .uri(base)
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({ "sender": "fdai@example.com", "client_secret": "s" }).to_string(),
+        ))?;
+    let Ok(resp) = app.clone().oneshot(with_secret).await;
+    assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let Ok(resp) = app
+        .oneshot(HttpRequest::builder().uri(base).body(Body::empty())?)
+        .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = read_json(resp).await.ok_or("missing JSON body")?;
+    assert!(body["connection"].is_null() && body["last_test"].is_null());
+    Ok(())
+}
