@@ -16,6 +16,8 @@ use fdai_http_runtime::serde_json::json;
 pub(crate) const KILL_SWITCH_KEY: &str = "governance:agent-execution:kill-switch";
 pub(super) const EXECUTOR_ID: &str = "thor-isolated-executor";
 const KILL_SWITCH_ON: &str = "kill_switch_is_on";
+/// A change that could not start within this time after the approval needs a new decision.
+const APPROVAL_LASTS_S: i64 = 3 * 24 * 3600;
 const STOP_CONDITION: &str = "abort_on_slo_or_health_regression";
 
 async fn save(tx: &mut AgentTx<'_>, run: &mut Value, state: &str) -> Result<(), String> {
@@ -280,6 +282,12 @@ async fn start(tx: &mut AgentTx<'_>, mut run: Value) -> Result<(), String> {
         run["route"] = json!("hil");
         return save(tx, &mut run, "awaiting_approval").await;
     }
+    let approved_s = run["approved_s"].as_i64().unwrap_or(tx.now_s);
+    run["approved_s"] = json!(approved_s);
+    if approved_s + APPROVAL_LASTS_S < tx.now_s {
+        run["reason"] = json!("the_approval_is_too_old");
+        return save(tx, &mut run, "expired").await;
+    }
     if let Some(reason) = hold_reason(tx).await? {
         return hold(tx, run, &reason).await;
     }
@@ -351,6 +359,10 @@ async fn execute(tx: &mut AgentTx<'_>, mut run: Value) -> Result<(), String> {
         }
         409 if text(&answer, "error") == "logical_target_locked" => {
             hold(tx, run, "executor_target_locked").await
+        }
+        // Nothing was tried, so this is no failure. The change starts when FDAI is activated.
+        403 if text(&answer, "error").starts_with("typed_mutation_entitlement_") => {
+            hold(tx, run, "installation_not_activated").await
         }
         _ => {
             run["reason"] = json!(format!("executor_refused:{}", text(&answer, "error")));

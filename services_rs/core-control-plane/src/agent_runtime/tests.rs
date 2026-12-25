@@ -505,6 +505,32 @@ agent_tests! {
             "payload->>'cause_topic' = 'object.issue'").await, 1);
     }
 
+    a_change_waits_for_the_activation_and_an_old_approval_does_not_count(lab) {
+        lab.enforce().await;
+        lab.answer(403, json!({"error": "typed_mutation_entitlement_required"}));
+        lab.finding("vm-1", "medium").await;
+        lab.settle().await;
+        lab.decide_all("approve").await;
+        lab.settle().await;
+        let held = "payload->>'hold_reason' = 'installation_not_activated' AND payload->>'state' = 'held'";
+        assert_eq!(lab.count(topic::ACTION_RUN, held).await, 1);
+        assert_eq!(lab.count(topic::ACTION_RUN, "payload->>'state' = 'failed'").await, 0);
+        assert_eq!(lab.run_state("vm-1").await, "executed", "the next try is allowed");
+
+        let stop = |stopped: bool| json!({"stopped": stopped, "actor": "owner", "reason": "test"});
+        lab.runtime.set_kill_switch(&stop(true)).await.expect("stop");
+        lab.finding("vm-2", "medium").await;
+        lab.settle().await;
+        lab.decide_all("approve").await;
+        assert_eq!(lab.run_state("vm-2").await, "held");
+        lab.db.query("UPDATE agent_state SET value = value || '{\"approved_s\": 1}' \
+            WHERE key LIKE 'run:%' AND value->>'resource_ref' = 'vm-2'").await;
+        lab.runtime.set_kill_switch(&stop(false)).await.expect("allow");
+        lab.settle().await;
+        assert_eq!(lab.run_state("vm-2").await, "expired");
+        assert_eq!(lab.executor.called("/execute"), 2);
+    }
+
     a_good_change_is_not_undone_when_azure_did_not_show_the_setting(lab) {
         const ACCOUNT: &str = "scope-1/providers/microsoft.storage/storageaccounts/st1";
         let action = "remediate.enable-backup-protection";
