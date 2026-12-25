@@ -157,7 +157,8 @@ AKS_NODEPOOL_OVERRIDE=""
 PREVIEW_NAMES=0
 AUTO_APPROVE_NAMES=0
 AKS_CLUSTER=""
-AKS_NODE_COUNT="2"
+# System pods of the add-ons request about 2.5 vCPUs, so two nodes of 2 vCPUs leave no room for the apps.
+AKS_NODE_COUNT="3"
 AKS_VM_SIZE=""
 AKS_SERVICE_TYPE="ClusterIP"
 ALLOW_INSECURE_AKS_LB="${FDAI_ALLOW_INSECURE_AKS_LB:-0}"
@@ -3749,7 +3750,7 @@ COPY config /app/config
 COPY policies /app/policies
 COPY docs/roadmap /app/docs/roadmap
 ENV FDAI_REPO_ROOT=/app
-USER nonroot:nonroot
+USER 65532:65532
 
 FROM debian:bookworm-slim AS console
 WORKDIR /app

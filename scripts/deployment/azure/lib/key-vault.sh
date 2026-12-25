@@ -579,7 +579,8 @@ fdai_kv_aks_rollout() {
   # What the containers wait for now. An event can be old: the mount may have worked after a retry.
   waiting="$(kubectl -n "$ns" get pods -o json 2>/dev/null \
     | jq -r --arg name "${workload#*/}-" '[.items[]? | select(.metadata.name | startswith($name))
-        | ((.status.initContainerStatuses // []) + (.status.containerStatuses // []))[] | .state.waiting // empty
+        | (((.status.initContainerStatuses // []) + (.status.containerStatuses // []))[] | .state.waiting // empty),
+          ((.status.conditions // [])[] | select(.type == "PodScheduled" and .status == "False"))
         | select((.reason // "") | IN("", "ContainerCreating", "PodInitializing") | not)
         | "\(.reason): \(.message // "")"] | unique | .[]' 2>/dev/null | cut -c1-900 || true)"
   if [[ -n "$waiting" ]]; then

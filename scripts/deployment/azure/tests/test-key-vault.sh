@@ -209,9 +209,10 @@ touch "$MOCK_DIR/rollout-fails"
 echo '{"items":[{"message":"failed to mount secrets store objects: Forbidden"}]}' > "$MOCK_DIR/events.json"
 eq "$(rc_of fdai_kv_aks_converge fdai deployment/core fdai-kv-core K new)" 1 "mount failure"; has "$T/out" "Forbidden" "mount failure"
 # An old mount event must not hide what the containers wait for now.
-echo '{"items":[{"metadata":{"name":"core-1"},"status":{"containerStatuses":[{"state":{"waiting":{"reason":"ImagePullBackOff","message":"db:pg16 not found"}}}]}},{"metadata":{"name":"other-1"},"status":{"containerStatuses":[{"state":{"waiting":{"reason":"CrashLoopBackOff"}}}]}}]}' > "$MOCK_DIR/pods.json"
+echo '{"items":[{"metadata":{"name":"core-1"},"status":{"containerStatuses":[{"state":{"waiting":{"reason":"ImagePullBackOff","message":"db:pg16 not found"}}}]}},{"metadata":{"name":"core-2"},"status":{"conditions":[{"type":"PodScheduled","status":"False","reason":"Unschedulable","message":"2 Insufficient cpu"}]}},{"metadata":{"name":"other-1"},"status":{"containerStatuses":[{"state":{"waiting":{"reason":"CrashLoopBackOff"}}}]}}]}' > "$MOCK_DIR/pods.json"
 eq "$(rc_of fdai_kv_aks_rollout fdai deployment/core)" 1 "image failure"
 has "$T/out" "ImagePullBackOff: db:pg16 not found" "image failure"; hasnt "$T/out" "Forbidden" "old event"; hasnt "$T/out" "CrashLoopBackOff" "other workload"
+has "$T/out" "Unschedulable: 2 Insufficient cpu" "no room on the nodes"
 
 # 11. The Secret of an older installation goes away only when nothing reads it.
 echo '{"items":[{"spec":{"template":{"spec":{"containers":[{"envFrom":[{"secretRef":{"name":"fdai-db-secret"}}]}]}}}}]}' > "$MOCK_DIR/workloads.json"
