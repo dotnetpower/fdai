@@ -31,8 +31,10 @@ pub(super) struct NetworkTestState {
 pub(super) struct NetworkTestProgress {
     pub step: Option<String>,
     pub checks: Vec<NetworkCheck>,
+    pub vnet_cidr: Option<String>,
 }
 
+const NETWORK_VNET_CIDR_PREFIX: &str = "FDAI_NETWORK_VNET_CIDR=";
 const NETWORK_STEP_PREFIX: &str = "FDAI_NETWORK_STEP=";
 const NETWORK_STEPS: [&str; 8] = ["hub", "vnet", "peering", "route", "subnets", "probe", "channels", "cleanup"];
 
@@ -45,6 +47,10 @@ impl NetworkTestProgress {
                 self.step = Some((*step).to_string());
             }
             return known.is_some();
+        }
+        if let Some((_, cidr)) = line.split_once(NETWORK_VNET_CIDR_PREFIX) {
+            self.vnet_cidr = crate::hub_bootstrap_validation::validate_vnet_cidr(cidr).ok();
+            return self.vnet_cidr.is_some();
         }
         let Some(check) = parse_network_checks(line).pop() else { return false };
         match self.checks.iter().position(|c| c.id == check.id) {
@@ -134,6 +140,7 @@ pub(super) fn status_json(s: &BootstrapSessionState, hub: &LifecycleHubState) ->
         json!({
             "status": r.status,
             "tested_at": r.tested_at,
+            "vnet_cidr": r.vnet_cidr,
             "matches_plan": current.as_deref() == Some(r.fingerprint.as_str()),
             "checks": r.checks.iter().map(NetworkCheck::to_check_row).collect::<Vec<_>>(),
         })
@@ -382,11 +389,13 @@ pub(super) fn handle_prepare_network(
                         review["expires_at"] = json!(format_unix_rfc3339(expires));
                     }
                 }
+                let vnet_cidr = s.network_test.progress.vnet_cidr.clone();
                 s.network_test.record = Some(NetworkTestRecord {
                     fingerprint,
                     status: status.to_string(),
                     checks,
                     tested_at: finished_at,
+                    vnet_cidr,
                 });
                 s.message = String::from(match status {
                     "pass" => "The network is ready and every required channel works. Continue with the Dry Run.",

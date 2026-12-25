@@ -2174,8 +2174,24 @@ pg_dump_from_dsn() {
   return "$rc"
 }
 
+# Prints the command that backs up a database that runs in the installation itself. It accepts
+# connections only from inside, so pg_dump on this machine usually cannot reach it.
+self_hosted_backup_command() {
+  # self_hosted_backup_command <dsn> <host>
+  local dsn="$1" host="$2" rest user db dump
+  rest="${dsn#*://}"; user="${rest%%:*}"
+  db="${rest#*@}"; db="${db#*/}"; db="${db%%\?*}"
+  [[ "$user" =~ ^[A-Za-z0-9_-]+$ && "$db" =~ ^[A-Za-z0-9_-]+$ ]] || return 0
+  dump="pg_dump -U ${user} -d ${db} -Fc -f /var/lib/postgresql/data/fdai-pre-update.dump"
+  if [[ "$RUNTIME" == "aca" && ( "$host" != *.* || "$host" == *.azurecontainerapps.io ) ]]; then
+    echo "  az containerapp exec -g ${RG} -n ${host%%.*} --command \"${dump}\""
+  elif [[ "$RUNTIME" == "aks" && "${host%%.*}" == "fdai-postgres" ]]; then
+    echo "  kubectl -n ${K8S_NAMESPACE} exec fdai-postgres-0 -- ${dump}"
+  fi
+}
+
 record_db_restore_point() {
-  local db_url host pitr dump_file
+  local db_url host pitr dump_file backup_cmd=""
   if ! db_url="$(read_db_url)" || [[ -z "$db_url" ]]; then
     echo "ERROR: could not read the database URL to record a restore point; aborting before migrations (pass --skip-migrations only if schema is already compatible)." >&2
     exit 1
@@ -2187,7 +2203,14 @@ record_db_restore_point() {
   if [[ "$host" == *".${FDAI_PG_DNS_SUFFIX,,}" ]]; then
     echo "[update-console-azure] PITR restore point recorded before migrations: ${pitr} (az postgres flexible-server restore --source-server ${host%%.*} --restore-time ${pitr} ...)."
   else
-    echo "[update-console-azure] WARNING: self-hosted PostgreSQL '${host}' has no Azure PITR; recorded pre-migration time ${pitr}. Use --pre-migration-dump for a restorable backup." >&2
+    backup_cmd="$(self_hosted_backup_command "$db_url" "$host")"
+    echo "[update-console-azure] WARNING: self-hosted PostgreSQL '${host}' has no Azure PITR; recorded pre-migration time ${pitr}." >&2
+    if [[ -n "$backup_cmd" ]]; then
+      echo "[update-console-azure] To have a restorable backup, run this command before an update. It writes the file to the database volume:" >&2
+      echo "$backup_cmd" >&2
+    else
+      echo "[update-console-azure] Use --pre-migration-dump for a restorable backup, from a machine that can reach the database." >&2
+    fi
   fi
   if [[ "$PRE_MIGRATION_DUMP" -eq 1 ]]; then
     command -v pg_dump >/dev/null 2>&1 || { echo "ERROR: --pre-migration-dump requires pg_dump on PATH." >&2; exit 2; }
@@ -2195,6 +2218,9 @@ record_db_restore_point() {
     echo "[update-console-azure] Taking pre-migration pg_dump to ${dump_file} (0600)..."
     if ! (umask 077; pg_dump_from_dsn "$db_url" "$dump_file"); then
       echo "ERROR: pre-migration pg_dump failed; aborting before migrations (no schema changes applied)." >&2
+      if [[ -n "$backup_cmd" ]]; then
+        echo "This database accepts connections only from inside the installation. Run the command above, then update again without --pre-migration-dump." >&2
+      fi
       exit 1
     fi
     chmod 600 "$dump_file"

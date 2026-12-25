@@ -236,7 +236,7 @@ Connect to the VM terminal while forwarding port `8021` for the local browser in
 
 ```bash
 # Terminal session + IPv4 loopback 8021 port forwarding together:
-ssh -L 127.0.0.1:8021:127.0.0.1:8021 "${ADMIN_USER}@${VM_IP}"
+ssh -o ExitOnForwardFailure=yes -L 127.0.0.1:8021:127.0.0.1:8021 "${ADMIN_USER}@${VM_IP}"
 
 # Or terminal session only:
 # ssh "${ADMIN_USER}@${VM_IP}"
@@ -298,7 +298,7 @@ Then open the tunnel:
 
 ```bash
 # Explicit 127.0.0.1 avoids IPv6-only [::1] binding on WSL2/Linux
-ssh -N -L 127.0.0.1:8021:127.0.0.1:8021 "$ADMIN_USER@$VM_HOST"
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8021:127.0.0.1:8021 "$ADMIN_USER@$VM_HOST"
 ```
 
 If you can reach the VM only through Azure Bastion, tunnel SSH through Bastion instead. Run this block in the same terminal, and keep the terminal open:
@@ -313,7 +313,7 @@ If you can reach the VM only through Azure Bastion, tunnel SSH through Bastion i
     --target-resource-id "$VM_ID" \
     --resource-port 22 --port 50022 &
   sleep 10
-  ssh -N -p 50022 -L 127.0.0.1:8021:127.0.0.1:8021 "$ADMIN_USER@127.0.0.1"
+  ssh -N -o ExitOnForwardFailure=yes -p 50022 -L 127.0.0.1:8021:127.0.0.1:8021 "$ADMIN_USER@127.0.0.1"
 }
 ```
 
@@ -417,7 +417,7 @@ Connect the VPN on your PC, then open one SSH session that also forwards port `8
 
 ```bash
 VM_IP=$(az vm list-ip-addresses --resource-group rg-fdai-jumpbox --name vm-fdai-jumpbox --query "[0].virtualMachine.network.privateIpAddresses[0]" -o tsv)
-ssh -L 127.0.0.1:8021:127.0.0.1:8021 "azureuser@$VM_IP"
+ssh -o ExitOnForwardFailure=yes -L 127.0.0.1:8021:127.0.0.1:8021 "azureuser@$VM_IP"
 ```
 
 For a VM that you did not create in step 1, use the menu in [Tunnel port `8021`](#3-tunnel-port-8021-from-your-operator-pc). If port `8021` is already in use on your PC, forward another local port, such as `-L 127.0.0.1:18021:127.0.0.1:8021`, and open `http://127.0.0.1:18021/setup` later.
@@ -620,6 +620,28 @@ once instead of re-fetching it before every update.
 `--allow-unsigned` (or `FDAI_ALLOW_UNSIGNED_UPDATE_CATALOG=1`) skips signature verification and
 reads the unsigned `/v1/catalog/export`. Use it **only in a lab**; never for customer or
 production installations.
+
+### Back up the database before an update
+
+An update can change the database, and `--rollback` does not undo that. A managed PostgreSQL server
+can be restored to a point in time, and the updater prints the command. A database that runs as a
+container in the installation has no such restore point, so back it up first. For Azure Container
+Apps, run this on your PC or on the VM:
+
+```bash
+{
+echo "Database container:"
+select DB_APP in $(az containerapp list --resource-group "$FDAI_RG" --query "[?contains(properties.template.containers[0].image, 'pgvector')].name" -o tsv); do [ -n "$DB_APP" ] && break; done
+DB_USER=$(az containerapp show --resource-group "$FDAI_RG" --name "$DB_APP" --query "properties.template.containers[0].env[?name=='POSTGRES_USER'].value | [0]" -o tsv)
+DB_NAME=$(az containerapp show --resource-group "$FDAI_RG" --name "$DB_APP" --query "properties.template.containers[0].env[?name=='POSTGRES_DB'].value | [0]" -o tsv)
+az containerapp exec --resource-group "$FDAI_RG" --name "$DB_APP" \
+  --command "pg_dump -U $DB_USER -d $DB_NAME -Fc -f /var/lib/postgresql/data/fdai-pre-update.dump"
+}
+```
+
+The backup stays on the database volume as `fdai-pre-update.dump`, and the next backup replaces it. It
+does not protect you if the volume itself is deleted. `--pre-migration-dump` saves the backup on your
+machine instead, but only when that machine can connect to the database.
 
 ### Update from the CLI (`fdai-hub update-console`)
 

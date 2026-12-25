@@ -45,8 +45,9 @@ interface SetupHelpers {
   shortenResourceName(name: string, maxLen: number, hyphens: boolean): string;
   onlyHubCandidate(vnets: unknown[], nextHopIp: string, truncated: boolean): { id: string } | null;
   networkTestView(test: unknown, acknowledged?: boolean): {
-    visible: boolean; running: boolean; canRun: boolean; canAck: boolean; blocked: boolean; labelKey: string; phase: string; checks: unknown[];
+    visible: boolean; running: boolean; canRun: boolean; canAck: boolean; blocked: boolean; labelKey: string; phase: string; checks: unknown[]; vnetCidr: string;
   };
+  withTestedVnetRange(wl: unknown, vnetCidr: string): { subnet_plan: { vnet_cidr: string } };
   privateAccess(message: unknown, url: unknown): { isPrivate: boolean; zone: string };
   networkTestSteps(progress: unknown): { id: string; state: string }[];
   stageGroups(total: number, states: string[]): { count: number; state: string }[];
@@ -365,7 +366,7 @@ describe("Setup wizard & Hub UI deep-audit hardening regressions", () => {
 });
 
 describe("private network setup", () => {
-  const { egressInputError, onlyHubCandidate, networkTestView, bootstrapErrorMessage } = loadSetupHelpers();
+  const { egressInputError, onlyHubCandidate, networkTestView, withTestedVnetRange, bootstrapErrorMessage } = loadSetupHelpers();
   const hub = "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-hub/providers/Microsoft.Network/virtualNetworks/vnet-hub";
 
   it("checks the outbound path like the deploy script", () => {
@@ -445,6 +446,14 @@ describe("private network setup", () => {
     expect(networkTestView(result("pass", false), true)).toMatchObject({ blocked: true, checks: [], labelKey: "networkTestStale" });
     expect(networkTestView({ ...result("pass"), job: { status: "running" } }).blocked).toBe(true);
     expect(networkTestView({ ...base, required: false }).blocked).toBe(false);
+    const withRange = (matches: boolean) => ({ ...base, result: { ...result("pass", matches).result, vnet_cidr: "172.27.0.0/24" } });
+    expect(networkTestView(withRange(true)).vnetCidr).toBe("172.27.0.0/24");
+    expect(networkTestView(withRange(false)).vnetCidr).toBe("");
+    expect(networkTestView(result("pass")).vnetCidr).toBe("");
+    const wl = (resolved: boolean) => ({ subnet_plan: { vnet_enabled: true, vnet_cidr: "planned", vnet_cidr_resolved: resolved } });
+    expect(withTestedVnetRange(wl(false), "172.27.0.0/24").subnet_plan.vnet_cidr).toBe("172.27.0.0/24");
+    expect(withTestedVnetRange(wl(false), "").subnet_plan.vnet_cidr).toBe("planned");
+    expect(withTestedVnetRange(wl(true), "172.27.0.0/24").subnet_plan.vnet_cidr).toBe("planned");
   });
 
   it("has a Korean text for every status message of the Hub", () => {

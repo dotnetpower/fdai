@@ -379,6 +379,50 @@ for owner in deploy-console-azure deploy-lifecycle-hub-azure; do
   ) || fail "$owner must wait again for a registry it opened, and only for that one"
 done
 
+echo "[test] the installer opens a closed private registry only to push an image from this machine"
+(
+  eval "$(sed -n '/^acr_ops_need_data_plane() {/,/^}/p; /^temporarily_allow_acr_public_for_ops() {/,/^}/p' "$SD/deploy-console-azure.sh")"
+  calls="$(mktemp)"; trap 'rm -f "$calls"' EXIT
+  az() {
+    echo "$*" >> "$calls"
+    case "$*" in
+      "acr repository list"*) return 1 ;;
+      "acr show"*) echo Disabled ;;
+      "acr update"*) return 0 ;;
+      *) return 9 ;;
+    esac
+  }
+  opened() { grep -q -- '--public-network-enabled true' "$calls"; }
+  run() {
+    : > "$calls"; ACR_DATA_PLANE_UNREACHABLE=0 RESTORE_ACR_PRIVATE_ON_EXIT=0
+    temporarily_allow_acr_public_for_ops "$@" >/dev/null
+  }
+  ACR_RG=rg ACR_NAME=acr NETWORK_MODE=private-backends ACR_WAIT_SLEEP=0 ACR_WAIT_TRIES=1
+  BUILD_FROM_SOURCE=0 PUBLISH_RELEASE_HUB=0 IMAGE_TAG_EXPLICIT=0 _ACR_EXISTED_BEFORE=1
+  RELEASE_HUB_URL=https://hub.example RELEASE_VERSION=1.2.3 SOURCE_ACR="" SOURCE_REGISTRY=""
+  run; ! opened && [[ "$ACR_DATA_PLANE_UNREACHABLE" == 1 && "$RESTORE_ACR_PRIVATE_ON_EXIT" == 0 ]] || exit 1
+  run push; opened && [[ "$RESTORE_ACR_PRIVATE_ON_EXIT" == 1 ]] || exit 1
+  BUILD_FROM_SOURCE=1; run; opened || exit 1
+  # Without a version, a first installation imports the latest release; a rerun must find the installed one.
+  BUILD_FROM_SOURCE=0 RELEASE_VERSION="" _ACR_EXISTED_BEFORE=0; run; ! opened || exit 1
+  _ACR_EXISTED_BEFORE=1; run; opened || exit 1
+  RELEASE_HUB_URL="" SOURCE_REGISTRY=source.example.io; run; ! opened
+) || fail "a private registry must stay closed while Azure copies published images into it"
+grep -qF 'temporarily_allow_acr_public_for_ops push' "$SD/deploy-console-azure.sh" || fail "a migrator built here must be able to reach the private registry"
+
+echo "[test] the updater prints a backup command that reaches a database inside the installation"
+(
+  eval "$(sed -n '/^self_hosted_backup_command() {/,/^}/p' "$SD/update-console-azure.sh")"
+  RG=rg K8S_NAMESPACE=fdai RUNTIME=aca
+  dsn="postgresql://admin1:p%40ss@db-app:5432/fdai?sslmode=verify-full"
+  out="$(self_hosted_backup_command "$dsn" db-app)"
+  [[ "$out" == *'az containerapp exec -g rg -n db-app --command "pg_dump -U admin1 -d fdai -Fc -f /var/lib/postgresql/data/'* && "$out" != *p%40ss* ]] || exit 1
+  [[ -z "$(self_hosted_backup_command "$dsn" db.corp.example)" ]] || exit 1
+  [[ -z "$(self_hosted_backup_command 'postgresql://a;b:x@db-app/fdai' db-app)" ]] || exit 1
+  RUNTIME=aks
+  [[ "$(self_hosted_backup_command "$dsn" fdai-postgres)" == *"kubectl -n fdai exec fdai-postgres-0 -- pg_dump -U admin1"* ]]
+) || fail "the backup command must name the database container and never contain the password"
+
 echo "[test] a strict umask on the build machine does not reach the image files"
 grep -qF 'chmod -R a+rX "$WORK"/*' "$SD/deploy-console-azure.sh" || fail "the unprivileged image user must be able to read and run the copied files"
 

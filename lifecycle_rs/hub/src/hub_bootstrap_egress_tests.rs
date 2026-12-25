@@ -149,6 +149,7 @@ fn gate_accepts_only_a_result_for_the_same_inputs() {
         status: status.to_string(),
         checks: Vec::new(),
         tested_at: String::new(),
+        vnet_cidr: None,
     };
     let gate = |fp: &str, r: Option<&NetworkTestRecord>, can_test, ack| {
         network_gate("private-backends", &egress, fp, r, can_test, ack)
