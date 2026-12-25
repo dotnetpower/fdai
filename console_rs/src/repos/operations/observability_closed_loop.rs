@@ -67,89 +67,86 @@ pub async fn fetch_observability_closed_loop(db: &DbHandle) -> Value {
         db.query_single_readonly(hot_sql),
     );
 
+    let counts = fetch_closed_loop_live_counts(db).await;
+    let (Ok(src_res), Ok(alert_res), Ok(rca_res), Ok(gap_res), Ok(unchg_res), Ok(hot_res), Some(counts)) =
+        (src_res, alert_res, rca_res, gap_res, unchg_res, hot_res, counts)
+    else {
+        return db.not_measured(
+            "operations",
+            "/api/v1/operations/observability-closed-loop",
+            "postgres_unreachable",
+        );
+    };
+
     let sources: Vec<Value> = src_res
-        .map(|qr| {
-            qr.rows
-                .iter()
-                .map(|r| build_source_health_entry(r))
-                .collect()
-        })
-        .unwrap_or_default();
+        .rows
+        .iter()
+        .map(|r| build_source_health_entry(r))
+        .collect();
 
     let alerts: Vec<Value> = alert_res
-        .map(|qr| {
-            qr.rows
-                .iter()
-                .map(|r| {
-                    let mut v = parse_json_cell(r, 1);
-                    if let Some(obj) = v.as_object_mut() {
-                        obj.insert(String::from("kv_key"), json!(cell_str(r, 0)));
-                        obj.insert(String::from("updated_at"), json!(cell_str(r, 2)));
-                    }
-                    v
-                })
-                .collect()
+        .rows
+        .iter()
+        .map(|r| {
+            let mut v = parse_json_cell(r, 1);
+            if let Some(obj) = v.as_object_mut() {
+                obj.insert(String::from("kv_key"), json!(cell_str(r, 0)));
+                obj.insert(String::from("updated_at"), json!(cell_str(r, 2)));
+            }
+            v
         })
-        .unwrap_or_default();
+        .collect();
 
     let latest_rca: Value = rca_res
-        .ok()
-        .and_then(|qr| qr.rows.first().map(|r| parse_json_cell(r, 0)))
+        .rows
+        .first()
+        .map(|r| parse_json_cell(r, 0))
         .unwrap_or(Value::Null);
 
     let open_gaps: Vec<Value> = gap_res
-        .map(|qr| {
-            qr.rows
-                .iter()
-                .map(|r| {
-                    json!({
-                        "resource_id": cell_str(r, 0),
-                        "resource_type": cell_str(r, 1),
-                        "failure_class": cell_str(r, 2),
-                        "missing_guard": cell_str(r, 3),
-                        "reason": cell_str(r, 4),
-                        "detected_at": cell_str(r, 5),
-                    })
-                })
-                .collect()
+        .rows
+        .iter()
+        .map(|r| {
+            json!({
+                "resource_id": cell_str(r, 0),
+                "resource_type": cell_str(r, 1),
+                "failure_class": cell_str(r, 2),
+                "missing_guard": cell_str(r, 3),
+                "reason": cell_str(r, 4),
+                "detected_at": cell_str(r, 5),
+            })
         })
-        .unwrap_or_default();
+        .collect();
 
     let unauthorized_changes: Vec<Value> = unchg_res
-        .map(|qr| {
-            qr.rows
-                .iter()
-                .map(|r| {
-                    json!({
-                        "finding_id": cell_str(r, 0),
-                        "resource_id": cell_str(r, 1),
-                        "actor_principal": cell_str(r, 2),
-                        "source_feed": cell_str(r, 3),
-                        "severity": cell_str(r, 4),
-                        "detected_at": cell_str(r, 5),
-                    })
-                })
-                .collect()
+        .rows
+        .iter()
+        .map(|r| {
+            json!({
+                "finding_id": cell_str(r, 0),
+                "resource_id": cell_str(r, 1),
+                "actor_principal": cell_str(r, 2),
+                "source_feed": cell_str(r, 3),
+                "severity": cell_str(r, 4),
+                "detected_at": cell_str(r, 5),
+            })
         })
-        .unwrap_or_default();
+        .collect();
 
     let hot_calibration: Vec<Value> = hot_res
-        .map(|qr| {
-            qr.rows
-                .iter()
-                .map(|r| {
-                    json!({
-                        "domain_slug": cell_str(r, 0),
-                        "rolling_brier_ema": cell_str(r, 1).parse::<f64>().unwrap_or(0.12),
-                        "last_calibration_drift": cell_str(r, 2).parse::<f64>().unwrap_or(0.0),
-                        "total_settlements": cell_i64(r, 3).unwrap_or(0),
-                        "total_hot_vetoes": cell_i64(r, 4).unwrap_or(0),
-                        "zero_gain_streak": cell_i64(r, 5).unwrap_or(0),
-                    })
-                })
-                .collect()
+        .rows
+        .iter()
+        .map(|r| {
+            json!({
+                "domain_slug": cell_str(r, 0),
+                "rolling_brier_ema": cell_str(r, 1).parse::<f64>().ok(),
+                "last_calibration_drift": cell_str(r, 2).parse::<f64>().ok(),
+                "total_settlements": cell_i64(r, 3).unwrap_or(0),
+                "total_hot_vetoes": cell_i64(r, 4).unwrap_or(0),
+                "zero_gain_streak": cell_i64(r, 5).unwrap_or(0),
+            })
         })
-        .unwrap_or_default();
+        .collect();
 
     json!({
         "measurement_status": "measured",
@@ -158,9 +155,9 @@ pub async fn fetch_observability_closed_loop(db: &DbHandle) -> Value {
         "self_reward": 0.0,
         "summary": {
             "sources_tracked": sources.len(),
-            "active_alerts": alerts.len(),
-            "open_preventive_guard_gaps": open_gaps.len(),
-            "unauthorized_changes": unauthorized_changes.len(),
+            "active_alerts": counts.0,
+            "open_preventive_guard_gaps": counts.1,
+            "unauthorized_changes": counts.2,
             "hot_domains_calibrated": hot_calibration.len(),
             "latest_rca_present": !latest_rca.is_null(),
         },
@@ -174,27 +171,20 @@ pub async fn fetch_observability_closed_loop(db: &DbHandle) -> Value {
 }
 
 /// Single-roundtrip read-only counter snapshot for `/api/v1/operations/live/stream` SSE ticks.
-/// Returns `(open_operational_alerts, open_preventive_guard_gaps, unauthorized_changes_open, latest_rca_present)`.
-pub async fn fetch_closed_loop_live_counts(db: &DbHandle) -> (i64, i64, i64, bool) {
+/// Returns `(open_operational_alerts, open_preventive_guard_gaps, unauthorized_changes_open, latest_rca_present)`,
+/// or nothing when they could not be read.
+pub async fn fetch_closed_loop_live_counts(db: &DbHandle) -> Option<(i64, i64, i64, bool)> {
     if !db.is_configured() {
-        return (0, 0, 0, false);
+        return None;
     }
     let sql = "SELECT \
         (SELECT count(*) FROM state_kv WHERE key LIKE 'runtime:operational-alert:%' AND COALESCE(value->>'state', 'open') = 'open'), \
         (SELECT count(*) FROM preventive_guard_gaps WHERE resolved_at IS NULL), \
         (SELECT count(*) FROM unauthorized_change_finding WHERE matched_change_id IS NULL), \
         (SELECT count(*) FROM state_kv WHERE key = 'temporal-causal:latest-rca')";
-    if let Ok(qr) = db.query_single_readonly(sql).await {
-        if let Some(r) = qr.rows.first() {
-            return (
-                cell_i64(r, 0).unwrap_or(0).max(0),
-                cell_i64(r, 1).unwrap_or(0).max(0),
-                cell_i64(r, 2).unwrap_or(0).max(0),
-                cell_i64(r, 3).unwrap_or(0) > 0,
-            );
-        }
-    }
-    (0, 0, 0, false)
+    let qr = db.query_single_readonly(sql).await.ok()?;
+    let r = qr.rows.first()?;
+    Some((cell_i64(r, 0)?, cell_i64(r, 1)?, cell_i64(r, 2)?, cell_i64(r, 3)? > 0))
 }
 
 /// Persists an audited operator acknowledgment on `runtime:operational-alert:<alert_id>` in `state_kv`.
@@ -309,5 +299,39 @@ mod tests {
 
         let (code_unconf, _) = acknowledge_operational_alert(&db, "abc1234567890def", "op").await;
         assert_eq!(code_unconf, 503);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+    async fn a_failed_read_is_not_measured_and_totals_are_not_cut() {
+        let graph = crate::repos::test_graph::TestGraph::create("closed_loop", &[], &[]).await;
+        graph
+            .run(
+                "CREATE TABLE state_kv (key text, value jsonb, updated_at timestamptz DEFAULT now()); \
+                 CREATE TABLE preventive_guard_gaps (resource_id text, resource_type text, failure_class text, \
+                   missing_guard text, reason text, detected_at timestamptz DEFAULT now(), resolved_at timestamptz); \
+                 CREATE TABLE unauthorized_change_finding (finding_id text, resource_id text, actor_principal text, \
+                   source_feed text, severity text, detected_at_utc timestamptz, matched_change_id text); \
+                 INSERT INTO preventive_guard_gaps SELECT 'r' || n, 't', 'f', 'g', 'why' FROM generate_series(1, 20) n; \
+                 INSERT INTO state_kv SELECT 'runtime:operational-alert:' || n, \
+                   jsonb_build_object('state', CASE WHEN n = 1 THEN 'open' ELSE 'resolved' END) FROM generate_series(1, 3) n",
+            )
+            .await;
+        let failed = fetch_observability_closed_loop(&graph.db).await;
+        graph
+            .run(
+                "CREATE TABLE hot_domain_calibration_state (domain_slug text, rolling_brier_ema float8, \
+                 last_calibration_drift float8, total_settlements bigint, total_hot_vetoes bigint, \
+                 zero_gain_streak bigint, updated_at timestamptz)",
+            )
+            .await;
+        let read = fetch_observability_closed_loop(&graph.db).await;
+        graph.remove().await;
+
+        assert_eq!(failed["measurement_status"], "not-measured");
+        assert_eq!(read["measurement_status"], "measured");
+        assert_eq!(read["summary"]["active_alerts"], 1);
+        assert_eq!(read["summary"]["open_preventive_guard_gaps"], 20);
+        assert_eq!(read["open_preventive_guard_gaps"].as_array().map(Vec::len), Some(16));
     }
 }

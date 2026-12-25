@@ -1724,5 +1724,7 @@ pub struct TwinTargetBlastRadius {
     pub target_resource_type: String,
     pub ontology_revision: i64,
     pub direct_links: usize,
+    /// Everything a change reaches within two steps. `two_hop_nodes` lists the nearest ones.
+    pub total_affected: usize,
     pub two_hop_nodes: Vec<TwinBlastNode>,
 }

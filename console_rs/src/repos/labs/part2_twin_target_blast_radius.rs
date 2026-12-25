@@ -53,7 +53,8 @@ pub async fn fetch_twin_target_blast_radius(
         target_label: short_subject_name(&cell_str(row, 2)),
         target_resource_type: cell_str(row, 1),
         ontology_revision: cell_i64(row, 3).unwrap_or(1),
-        direct_links: usize::try_from(impact["hop_1"].as_u64().unwrap_or(0)).unwrap_or(0),
+        direct_links: usize::try_from(impact["hop_1"].as_u64()?).ok()?,
+        total_affected: usize::try_from(impact["total_affected"].as_u64()?).ok()?,
         two_hop_nodes,
         target_id,
     })

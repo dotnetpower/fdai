@@ -1316,7 +1316,7 @@ pub async fn request_rule_agent_verification(
 }
 
 pub async fn fetch_rules_findings_summary(db: &DbHandle) -> Value {
-    let finding_sql = "SELECT count(*) FROM ontology_finding";
+    let finding_sql = "SELECT count(*) FROM ontology_finding WHERE state = 'open'";
     let audit_sql = "SELECT \
         count(*) FILTER (WHERE action_kind = 'control_loop.compliant'), \
         count(*) FILTER (WHERE action_kind = 'control_loop.abstain'), \

@@ -58,6 +58,17 @@ pub(super) fn build_friendly_safe_summary_fallback(
         },
         snapshot_kst.to_string(),
     )];
+    if !ev.unmeasured.is_empty() {
+        let names = |english: bool| {
+            let pick = |(ko, en): &(&'static str, &'static str)| if english { *en } else { *ko };
+            ev.unmeasured.iter().map(pick).collect::<Vec<_>>().join(", ")
+        };
+        rows.push(if english {
+            (String::from("Could not be read"), format!("{} (not zero)", names(true)))
+        } else {
+            (String::from("읽지 못한 항목"), format!("{} (0건이 아니라 미측정)", names(false)))
+        });
+    }
     let followups: [String; 2];
 
     if is_code_sec && !ev.code_security_findings.is_empty() {

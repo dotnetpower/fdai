@@ -459,7 +459,9 @@ pub async fn query_chat_evidence_with_form(
                                  COALESCE(max(to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) FILTER (WHERE object_type = 'Resource' AND id NOT LIKE 'doc:%'), '') AS newest_res, \
                                  count(*) FILTER (WHERE object_type = 'Resource' AND id NOT LIKE 'doc:%' AND updated_at >= now() - interval '24 hours') AS updated_24h, \
                                  count(*) FILTER (WHERE object_type = 'EvidenceArtifact' AND id LIKE 'doc:%') AS doc_ev_cnt, \
-                                 count(*) FILTER (WHERE object_type = 'FrameworkControl') AS fw_ctrl_cnt \
+                                 count(*) FILTER (WHERE object_type = 'FrameworkControl') AS fw_ctrl_cnt, \
+                                 count(*) FILTER (WHERE object_type = 'Resource' AND lower(COALESCE(NULLIF(trim(properties->'properties'->>'state'), ''), NULLIF(trim(properties->'properties'->>'status'), ''), properties->'properties'->'properties'->>'provisioningState', '')) ~ '(fail|degrad|unavail|error)') AS failed_cnt, \
+                                 count(*) FILTER (WHERE object_type = 'Resource' AND lower(COALESCE(NULLIF(trim(properties->'properties'->>'state'), ''), NULLIF(trim(properties->'properties'->>'status'), ''), properties->'properties'->'properties'->>'provisioningState', '')) ~ '(stop|dealloc|pause)') AS stopped_cnt \
                              FROM ontology_resource \
                          ), \
                          audit_stats AS ( \
@@ -512,7 +514,7 @@ pub async fn query_chat_evidence_with_form(
                              (SELECT count(*) FROM ontology_link), \
                              (SELECT count(*) FROM state_kv kv WHERE ",
         crate::repos::overview::hil_park_pending_predicate_sql!(),
-        ") FROM res_stats r CROSS JOIN audit_stats a"
+        "), r.failed_cnt, r.stopped_cnt FROM res_stats r CROSS JOIN audit_stats a"
     );
     let window_sql_interval: &'static str = match semantic_form
         .and_then(|f| f.time_window.as_deref())
@@ -730,6 +732,9 @@ pub async fn query_chat_evidence_with_form(
     let framework_controls_total = cell_i64(cr, 23).unwrap_or(0);
     let links_count_fingerprint = cell_i64(cr, 24).unwrap_or(0);
     let hil_pending_total = cell_i64(cr, 25).unwrap_or(0);
+    // Counted over every resource, because the lists below are cut.
+    let failed_resources_total = cell_i64(cr, 26).unwrap_or(0);
+    let stopped_or_deallocated_total = cell_i64(cr, 27).unwrap_or(0);
 
     // Fingerprint-validated in-memory snapshot cache (instant invalidation on any DB resource/link/doc/observer change)
     let snap_fingerprint = format!(
@@ -804,8 +809,9 @@ pub async fn query_chat_evidence_with_form(
                              FROM ontology_finding WHERE state = 'open' \
                              GROUP BY 1, 2 \
                              ORDER BY 3 DESC, 1 ASC \
-                             LIMIT 50";
+                             LIMIT 500";
     let was_cache_hit = cached_hit.is_some();
+    let rag_failed = matches!(initial_rag_q_raw, Some(Err(_)));
     let initial_rag_rows: Option<Vec<(String, String, String, String, String, String, f64)>> =
         initial_rag_q_raw.and_then(|res| {
             res.ok().map(|u_res| {
@@ -826,6 +832,15 @@ pub async fn query_chat_evidence_with_form(
                     .collect()
             })
         });
+    let mut unmeasured: Vec<(&'static str, &'static str)> = Vec::new();
+    let mut note_failed = |failed: bool, ko: &'static str, en: &'static str| {
+        if failed {
+            unmeasured.push((ko, en));
+        }
+    };
+    note_failed(match_q.is_err(), "질문과 일치하는 리소스", "resources that match the question");
+    note_failed(inc_q.is_err() || inc_cnt_q.is_err(), "인시던트", "incidents");
+    note_failed(rag_failed, "문서 검색", "document search");
     let snapshot = if let Some(hit) = cached_hit {
         hit
     } else {
@@ -852,6 +867,26 @@ pub async fn query_chat_evidence_with_form(
             db.query_single_readonly(link_types_sql),
             db.query_single_readonly(sample_links_sql),
         );
+        let failed_reads = [
+            (rg_q.is_err(), "리소스 그룹", "resource groups"),
+            (type_loc_q.is_err(), "리소스 유형과 리전", "resource types and regions"),
+            (state_wl_q.is_err(), "리소스 상태", "resource states"),
+            (rules_q.is_err(), "규칙 목록", "the rule list"),
+            (rule_findings_q.is_err(), "규칙 위반", "rule violations"),
+            (
+                links_cnt_q.is_err()
+                    || connected_q.is_err()
+                    || isolated_types_q.is_err()
+                    || link_types_q.is_err()
+                    || sample_links_q.is_err(),
+                "리소스 관계",
+                "resource relations",
+            ),
+        ];
+        let complete = failed_reads.iter().all(|(failed, ..)| !failed);
+        for (failed, ko, en) in failed_reads {
+            note_failed(failed, ko, en);
+        }
         let lmr = links_cnt_q
             .ok()
             .and_then(|r| r.rows.into_iter().next())
@@ -1122,8 +1157,11 @@ pub async fn query_chat_evidence_with_form(
             rule_finding_counts,
             rag_raw_rows,
         };
-        let mut guard = chat_snapshot_cache().write().await;
-        *guard = Some(built.clone());
+        // A partial reading is used once and not kept for the next questions.
+        if complete {
+            let mut guard = chat_snapshot_cache().write().await;
+            *guard = Some(built.clone());
+        }
         built
     };
 
@@ -1155,35 +1193,12 @@ pub async fn query_chat_evidence_with_form(
     let resource_groups_total = cell_i64(cr, 7)
         .unwrap_or(0)
         .max(i64::try_from(observed_resource_groups.len()).unwrap_or(0));
-    let failed_resources_total = i64::try_from(
-        state_anomalies
-            .iter()
-            .filter(|r| {
-                let st = r.state.to_ascii_lowercase();
-                st.contains("fail")
-                    || st.contains("degrad")
-                    || st.contains("unavail")
-                    || st.contains("error")
-            })
-            .count(),
-    )
-    .unwrap_or(0);
-    let stopped_or_deallocated_total = i64::try_from(
-        state_anomalies
-            .iter()
-            .filter(|r| {
-                let st = r.state.to_ascii_lowercase();
-                st.contains("stop") || st.contains("dealloc") || st.contains("pause")
-            })
-            .count(),
-    )
-    .unwrap_or(0);
-
     let (changes_q, trans_q) = if change_prompt {
         let (cq, tq) = tokio::join!(
             db.query_single_readonly(&recent_changes_sql),
             db.query_single_readonly(recent_transitions_sql),
         );
+        note_failed(cq.is_err() || tq.is_err(), "최근 변경", "recent changes");
         (cq.ok(), tq.ok())
     } else {
         (None, None)

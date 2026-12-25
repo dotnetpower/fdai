@@ -102,7 +102,7 @@ async fn impact_spreads_only_to_what_a_change_can_break() {
     assert_eq!(default["candidates"][0]["degree"], 3);
 
     let twin = twin.expect("twin target");
-    assert_eq!(twin.direct_links, 2);
+    assert_eq!((twin.direct_links, twin.total_affected), (2, 3));
     let nodes: Vec<_> = twin.two_hop_nodes.iter().map(|n| (n.label.as_str(), n.hop)).collect();
     assert_eq!(nodes, [("app1", 1), ("app2", 1), ("agw", 2)]);
     assert!(unknown.is_none(), "a partial name is no target");

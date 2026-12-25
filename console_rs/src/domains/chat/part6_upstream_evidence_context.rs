@@ -11,6 +11,13 @@ pub(super) fn build_upstream_evidence_context(
     ev: &ChatDbEvidence,
 ) -> String {
     let mut lines: Vec<String> = Vec::new();
+    if !ev.unmeasured.is_empty() {
+        let names: Vec<&str> = ev.unmeasured.iter().map(|(_, en)| *en).collect();
+        lines.push(format!(
+            "NOT MEASURED (these reads failed; say they could not be read, never that there are 0 or none): {}",
+            names.join(", ")
+        ));
+    }
     let scoped_rg_active = !ev.scoped_rg_name.is_empty() && !ev.scoped_rg_type_counts.is_empty();
     let rag_prompt = is_governance_rag_prompt(&req.prompt);
     let p_lc_rule = req.prompt.to_ascii_lowercase();

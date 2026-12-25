@@ -487,7 +487,15 @@ pub async fn query_bitemporal_topology_diff(db: &DbHandle, window_hours: i64) ->
                     )
                 })
                 .unwrap_or((0, 0, 0, String::new())),
-            Err(_) => (0, 0, 0, String::new()),
+            Err(_) => {
+                return json!({
+                    "available": false,
+                    "measurement_status": "not_measured",
+                    "window_hours": hours,
+                    "changed_resource_count": Value::Null,
+                    "recent_changes": []
+                })
+            }
         };
 
     let mut recent_changes = Vec::new();
@@ -513,17 +521,15 @@ pub async fn query_bitemporal_topology_diff(db: &DbHandle, window_hours: i64) ->
     }
 
     let del_sql = format!(
-        "SELECT count(*) FROM inventory_observation_journal \
-         WHERE event_kind IN ('deleted', 'tombstone') \
+        "SELECT count(DISTINCT subject_ref) FROM inventory_observation_journal \
+         WHERE subject_kind = 'object' AND mutation_kind = 'delete' AND tombstone_confirmed \
            AND observed_at >= NOW() - INTERVAL '{hours} hours'"
     );
     let deleted_count = db
         .query_single_readonly(&del_sql)
         .await
         .ok()
-        .and_then(|t| t.rows.first().and_then(|r| cell_i64(r, 0)))
-        .unwrap_or(0)
-        .max(0) as usize;
+        .and_then(|t| t.rows.first().and_then(|r| cell_i64(r, 0)));
 
     let edge_sql = format!(
         "SELECT \
@@ -536,14 +542,9 @@ pub async fn query_bitemporal_topology_diff(db: &DbHandle, window_hours: i64) ->
         .await
         .ok()
         .and_then(|t| {
-            t.rows.first().map(|r| {
-                (
-                    cell_i64(r, 0).unwrap_or(0).max(0) as usize,
-                    cell_i64(r, 1).unwrap_or(0).max(0) as usize,
-                )
-            })
+            t.rows.first().map(|r| (cell_i64(r, 0), cell_i64(r, 1)))
         })
-        .unwrap_or((0, 0));
+        .unwrap_or((None, None));
 
     json!({
         "available": true,

@@ -850,7 +850,7 @@
         if (itemId === "kpi:risks") {
           const topBase = d.top_baseline_findings && typeof d.top_baseline_findings === "object"
             ? d.top_baseline_findings
-            : { items: [], severity_counts: { high: 0, medium: 0, low: 0 } };
+            : { items: [], severity_counts: {} };
           const topBaseItems = Array.isArray(topBase.items) ? topBase.items : [];
           const baseSev = topBase.severity_counts || {};
           const openIncidents = obs.filter((o) => o && o.deep_link_panel === "incidents" && !["resolved", "closed"].includes(String(o.raw_status || "").toLowerCase()));
@@ -1093,10 +1093,11 @@
         if (itemId === "signal:security") {
           const topBase = d.top_baseline_findings && typeof d.top_baseline_findings === "object"
             ? d.top_baseline_findings
-            : { items: [], severity_counts: { high: 0, medium: 0, low: 0 } };
+            : { items: [], severity_counts: {} };
           const topBaseItems = Array.isArray(topBase.items) ? topBase.items : [];
           const baseSev = topBase.severity_counts || {};
-          const totViol = Number(sig.baseline_violated || 0);
+          const totViol = sig.baseline_violated;
+          const openRead = typeof baseSev.high === "number";
           syncDrawerAskChatPrompt(
             triggerEl,
             panelId,
@@ -1106,7 +1107,7 @@
 
           const openTot = Number(baseSev.high || 0) + Number(baseSev.medium || 0) + Number(baseSev.low || 0);
           const denom = Math.max(1, openTot);
-          const sBase = drSection("열린 위반 항목 심각도 · 우선 조치 (Top 5)", `열린 항목 ${fmtNum(openTot)}건`);
+          const sBase = drSection("열린 위반 항목 심각도 · 우선 조치 (Top 5)", openRead ? `열린 항목 ${fmtNum(openTot)}건` : "미측정");
           sBase.appendChild(drBoundaryNote(`열린 항목은 아직 해소되지 않은 위반 기록 전체입니다. 가장 최근 평가에서 위반으로 판정된 건수는 ${fmtNum(totViol)}건입니다.`));
           sBase.appendChild(drBar([
             { pct: (Number(baseSev.high || 0) / denom) * 100, color: "var(--sig-sec)", label: `높음 ${fmtNum(baseSev.high)}` },
@@ -1117,7 +1118,7 @@
           if (topBaseItems.length) {
             topBaseItems.slice(0, 5).forEach((bf) => bList.appendChild(drBaselineFindingLink(bf)));
           } else {
-            bList.appendChild(createEl("div", "ov-dr-loading", "현재 열린 기준선 규칙 위반 항목이 없습니다."));
+            bList.appendChild(createEl("div", "ov-dr-loading", openRead ? "현재 열린 기준선 규칙 위반 항목이 없습니다." : "미측정"));
           }
           sBase.appendChild(bList);
           rich.appendChild(sBase);

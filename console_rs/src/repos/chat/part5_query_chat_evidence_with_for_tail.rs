@@ -643,5 +643,6 @@
         latest_audit_at,
         telemetry_observability_summary,
         executed_queries,
+        unmeasured,
     })
 }

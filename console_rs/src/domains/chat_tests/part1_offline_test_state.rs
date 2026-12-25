@@ -749,6 +749,26 @@ pub(super) async fn chat_live_endpoints_and_initial_dom_never_leak_sample_entiti
 }
 
 #[test]
+fn a_failed_read_is_named_and_not_shown_as_zero() {
+    let ev = ChatDbEvidence {
+        unmeasured: vec![("규칙 위반", "rule violations")],
+        ..Default::default()
+    };
+    let req = |text: &str| parse_stream_request(&json!({ "message": text, "selected_node": "active-scope" }));
+    let summary = |text: &str| {
+        build_friendly_safe_summary_fallback(
+            &req(text), &ev, None, EpistemicMode::from_slug(""), None, "2026-12-26 10:00 KST", &[],
+        )
+    };
+    let ko = summary("규칙 위반 알려줘");
+    assert!(ko.contains("규칙 위반 (0건이 아니라 미측정)"), "{ko}");
+    let en = summary("show rule violations");
+    assert!(en.contains("rule violations (not zero)"), "{en}");
+    let context = build_upstream_evidence_context(&req("규칙 위반 알려줘"), &ev);
+    assert!(context.starts_with("NOT MEASURED") && context.contains(": rule violations"), "{context}");
+}
+
+#[test]
 pub(super) fn chat_grounded_reply_uses_event_centric_korean_kst_and_no_raw_codes_or_double_parens()
 {
     use crate::repos::chat::{ChatAuditRow, ChatIncidentRow, ChatResourceRow};

@@ -271,6 +271,8 @@ pub struct ChatDbEvidence {
     pub latest_audit_at: String,
     pub telemetry_observability_summary: Option<String>,
     pub executed_queries: Vec<ChatExecutedQuery>,
+    /// What could not be read for this answer, in Korean and English. Its counts are unknown, not 0.
+    pub unmeasured: Vec<(&'static str, &'static str)>,
 }
 
 pub(super) const ENTITY_DISPLAY_NAME_SQL: &str = "COALESCE(\

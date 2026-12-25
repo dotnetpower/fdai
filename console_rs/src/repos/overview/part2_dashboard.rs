@@ -510,12 +510,12 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
         .and_then(|res| res.rows.into_iter().next())
         .map(|r| {
             (
-                cell_i64(&r, 0).unwrap_or(0),
-                cell_i64(&r, 1).unwrap_or(0),
-                cell_i64(&r, 2).unwrap_or(0),
+                cell_i64(&r, 0),
+                cell_i64(&r, 1),
+                cell_i64(&r, 2),
             )
         })
-        .unwrap_or((0, 0, 0));
+        .unwrap_or((None, None, None));
     let top_baseline_findings = json!({
         "items": top_baseline_items,
         "severity_counts": {
@@ -664,8 +664,7 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
     let code_security_issues = code_issue_counts.unwrap_or_default().total;
     let ontology_links_total = links_res
         .ok()
-        .and_then(|res| res.rows.first().and_then(|r| cell_i64(r, 0)))
-        .unwrap_or(0);
+        .and_then(|res| res.rows.first().and_then(|r| cell_i64(r, 0)));
     let analyzer_findings_count = recent_observations
         .iter()
         .filter(|v| {

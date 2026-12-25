@@ -1342,7 +1342,19 @@ pub async fn fetch_architecture(
         db.query_single_readonly(net_link_cnt_sql),
         db.query_single_readonly(&nodes_sql),
     );
-    let Ok(tq) = type_res else {
+    // One failed read would draw an empty or partial map that looks like a measured one.
+    let (Ok(tq), Ok(loc_res), Ok(all_rg_res), Ok(all_total_res), Ok(link_res)) =
+        (type_res, loc_res, all_rg_res, all_total_res, link_res)
+    else {
+        return db.not_measured(
+            "governance",
+            "/api/v1/governance/architecture",
+            "postgres_unreachable",
+        );
+    };
+    let (Ok(snap_res), Ok(sum_res), Ok(net_link_res), Ok(nq)) =
+        (snap_res, sum_res, net_link_res, nodes_res)
+    else {
         return db.not_measured(
             "governance",
             "/api/v1/governance/architecture",
@@ -1356,31 +1368,21 @@ pub async fn fetch_architecture(
         .map(|r| json!({ "resource_type": cell_str(r, 0), "count": cell_i64(r, 1) }))
         .collect();
     let locations: Vec<Value> = loc_res
-        .map(|r| {
-            r.rows
-                .iter()
-                .map(|row| json!({ "location": cell_str(row, 0), "count": cell_i64(row, 1) }))
-                .collect()
-        })
-        .unwrap_or_default();
+        .rows
+        .iter()
+        .map(|row| json!({ "location": cell_str(row, 0), "count": cell_i64(row, 1) }))
+        .collect();
     let resource_groups: Vec<Value> = all_rg_res
-        .map(|r| {
-            r.rows
-                .iter()
-                .map(|row| json!({ "resource_group": cell_str(row, 0), "count": cell_i64(row, 1) }))
-                .collect()
-        })
-        .unwrap_or_default();
+        .rows
+        .iter()
+        .map(|row| json!({ "resource_group": cell_str(row, 0), "count": cell_i64(row, 1) }))
+        .collect();
     let link_summary: Vec<Value> = link_res
-        .map(|r| {
-            r.rows
-                .iter()
-                .map(|row| json!({ "link_type": cell_str(row, 0), "count": cell_i64(row, 1) }))
-                .collect()
-        })
-        .unwrap_or_default();
-    let active_snapshot = snap_res.ok().and_then(|r| {
-        r.rows.first().map(|row| {
+        .rows
+        .iter()
+        .map(|row| json!({ "link_type": cell_str(row, 0), "count": cell_i64(row, 1) }))
+        .collect();
+    let active_snapshot = snap_res.rows.first().map(|row| {
             json!({
                 "id": cell_str(row, 0),
                 "status": cell_str(row, 1),
@@ -1389,14 +1391,14 @@ pub async fn fetch_architecture(
                 "link_count": cell_i64(row, 4),
                 "completed_at": cell_str(row, 5),
             })
-        })
     });
 
     let all_fleet_resources = all_total_res
-        .ok()
-        .and_then(|r| r.rows.first().and_then(|row| cell_i64(row, 0)))
+        .rows
+        .first()
+        .and_then(|row| cell_i64(row, 0))
         .unwrap_or(0);
-    let sum_row = sum_res.ok().and_then(|r| r.rows.first().cloned());
+    let sum_row = sum_res.rows.first().cloned();
     let total_resources = sum_row.as_ref().and_then(|r| cell_i64(r, 0)).unwrap_or(0);
     let vnet_count = sum_row.as_ref().and_then(|r| cell_i64(r, 1)).unwrap_or(0);
     let subnet_count = sum_row.as_ref().and_then(|r| cell_i64(r, 2)).unwrap_or(0);
@@ -1404,9 +1406,9 @@ pub async fn fetch_architecture(
     let nsg_count = sum_row.as_ref().and_then(|r| cell_i64(r, 4)).unwrap_or(0);
     let firewall_count = sum_row.as_ref().and_then(|r| cell_i64(r, 5)).unwrap_or(0);
     let (peering_count, route_count) = net_link_res
-        .ok()
-        .and_then(|r| r.rows.first().cloned())
-        .map(|r| (cell_i64(&r, 0).unwrap_or(0), cell_i64(&r, 1).unwrap_or(0)))
+        .rows
+        .first()
+        .map(|r| (cell_i64(r, 0).unwrap_or(0), cell_i64(r, 1).unwrap_or(0)))
         .unwrap_or((0, 0));
 
     let total_links: i64 = link_summary
@@ -1473,30 +1475,28 @@ pub async fn fetch_architecture(
     }
 
     let mut raw_nodes: Vec<RawArchNode> = Vec::new();
-    if let Ok(nq) = nodes_res {
-        for row in &nq.rows {
-            let id = cell_str(row, 0);
-            let rtype = cell_str(row, 1);
-            let loc = cell_str(row, 2);
-            let rev = cell_i64(row, 3);
-            let parent_id = cell_str(row, 4);
-            let props: Value =
-                serde_json::from_str(&cell_str(row, 5)).unwrap_or_else(|_| json!({}));
-            let dname = resolve_ontology_display_name(&id, "Resource", &props);
-            let (sub, rg) = extract_sub_and_rg(&id, &props);
-            let cidr = extract_real_cidr(&props);
-            raw_nodes.push(RawArchNode {
-                id,
-                display_name: dname,
-                resource_type: rtype,
-                location: loc,
-                subscription: sub,
-                resource_group: rg,
-                parent_id,
-                cidr,
-                revision: rev,
-            });
-        }
+    for row in &nq.rows {
+        let id = cell_str(row, 0);
+        let rtype = cell_str(row, 1);
+        let loc = cell_str(row, 2);
+        let rev = cell_i64(row, 3);
+        let parent_id = cell_str(row, 4);
+        let props: Value =
+            serde_json::from_str(&cell_str(row, 5)).unwrap_or_else(|_| json!({}));
+        let dname = resolve_ontology_display_name(&id, "Resource", &props);
+        let (sub, rg) = extract_sub_and_rg(&id, &props);
+        let cidr = extract_real_cidr(&props);
+        raw_nodes.push(RawArchNode {
+            id,
+            display_name: dname,
+            resource_type: rtype,
+            location: loc,
+            subscription: sub,
+            resource_group: rg,
+            parent_id,
+            cidr,
+            revision: rev,
+        });
     }
 
     // Ensure deep-linked item is guaranteed to be included in raw_nodes (before edge lookup)
