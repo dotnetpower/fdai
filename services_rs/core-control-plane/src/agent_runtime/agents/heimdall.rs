@@ -62,11 +62,14 @@ pub(super) async fn on_event(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result
             tx.publish(follow_up(event, topic::DRIFT, key, payload)).await.map(|_| ())
         }
         topic::SECURITY_EVENT => {
-            let count = count_in_hour(tx, &format!("security:{resource}")).await?;
+            // The same person on many resources is one story, so count the person when known.
+            let who = event.text("initiator");
+            let subject = if who.is_empty() { resource } else { who };
+            let count = count_in_hour(tx, &format!("security:{subject}")).await?;
             if count != SECURITY_EVENTS_THAT_MEAN_ATTACK {
                 return Ok(());
             }
-            let reason = format!("{count} security events within one hour");
+            let reason = format!("{count} security events within one hour for {subject}");
             anomaly(tx, event, "repeated_security_events", "critical", reason).await
         }
         topic::ACTION_RUN => on_run(tx, event).await,
@@ -94,7 +97,7 @@ async fn anomaly(
     let payload = json!({
         "resource_ref": resource, "resource_type": event.text("resource_type"),
         "symptom": symptom, "severity": if experiment { "low" } else { severity },
-        "during_experiment": experiment, "reason": reason,
+        "during_experiment": experiment, "reason": reason, "initiator": event.text("initiator"),
     });
     let key = format!("anomaly:{symptom}:{}", event.idempotency_key);
     tx.publish(follow_up(event, topic::ANOMALY, key, payload)).await.map(|_| ())
@@ -218,7 +221,9 @@ async fn validate_build(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), 
 
 pub(super) async fn on_tick(tx: &mut AgentTx<'_>) -> Result<(), String> {
     check_detection(tx).await?;
+    super::readiness::check_resources(tx).await?;
     check_effects(tx).await?;
+    super::readiness::measure_agents(tx).await?;
     check_agents(tx).await
 }
 
@@ -273,17 +278,9 @@ async fn effect_is_visible(tx: &mut AgentTx<'_>, run: &Value) -> Result<Option<b
     let (Ok(Some(change)), false) = (planned, run["value_after"].is_null()) else {
         return Ok(None);
     };
-    let rows = tx
-        .sql(&format!(
-            "SELECT (properties->'properties')::text FROM ontology_resource \
-             WHERE id = {} AND object_type = 'Resource'",
-            pg_quote_literal(resource)
-        ))
-        .await?;
-    let Some(row) = rows.first() else {
+    let Some((row, _)) = super::cost::inventory_row(tx, resource).await? else {
         return Ok(None);
     };
-    let row: Value = fdai_http_runtime::serde_json::from_str(cell(row, 0)).unwrap_or(Value::Null);
     Ok(change.observed(&row).map(|value| Change::shows(&value, &run["value_after"])))
 }
 
@@ -374,7 +371,14 @@ async fn check_agents(tx: &mut AgentTx<'_>) -> Result<(), String> {
         ))
         .await?;
     for row in &rows {
-        let (agent, state) = (cell(row, 0), cell(row, 1));
+        let agent = cell(row, 0);
+        let worse = tx.state(&format!("kpi:{agent}")).await?;
+        let worse = worse.as_ref().map_or("", |kpi| text(kpi, "worse"));
+        let (state, reason) = match cell(row, 1) {
+            "active" if !worse.is_empty() => ("slower_than_usual", worse),
+            "active" => ("active", ""),
+            known => (known, cell(row, 2)),
+        };
         let key = format!("health:{agent}");
         let known = tx.state(&key).await?;
         let before = known.as_ref().map_or("active", |value| text(value, "state")).to_string();
@@ -385,7 +389,7 @@ async fn check_agents(tx: &mut AgentTx<'_>) -> Result<(), String> {
         tx.set_state(&key, &json!({"state": state, "change": change})).await?;
         let payload = json!({
             "agent": agent, "state": state, "previous_state": before,
-            "reason": if state == "active" { "" } else { cell(row, 2) },
+            "reason": reason,
         });
         let event = NewEvent::new(
             topic::AGENT_HEALTH,

@@ -113,7 +113,7 @@ async fn emit_pantheon_relay(
         resource_type: String::from(resource_type),
         change_kind: String::from(change_kind),
         source: String::from("threat_coverage_gateway"),
-        source_event_id: None,
+        ..IncomingSignal::default()
     };
     if sink.send(&[notif]).await.is_ok() {
         "emitted"
@@ -771,7 +771,14 @@ mod tests {
                 "missing ActionType YAML manifest: {}",
                 yaml_path.display()
             );
-            let versioned = format!("{action_name}@1.0.0");
+            let manifest = std::fs::read_to_string(&yaml_path).expect("read ActionType manifest");
+            let version = manifest
+                .lines()
+                .find_map(|line| line.strip_prefix("version:"))
+                .expect("ActionType version")
+                .trim()
+                .trim_matches(['"', '\'']);
+            let versioned = format!("{action_name}@{version}");
             let entry = actions
                 .get(&versioned)
                 .unwrap_or_else(|| panic!("missing runtime-support entry for {versioned}"));

@@ -5,10 +5,12 @@
 //! source for the agent contract.
 
 pub mod change;
+pub mod cost;
 pub mod detect;
 pub mod event;
 pub mod judge;
 pub mod learn;
+pub mod readiness;
 pub mod spec;
 
 pub use event::{AgentEvent, NewEvent};

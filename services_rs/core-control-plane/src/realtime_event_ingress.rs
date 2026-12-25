@@ -198,6 +198,9 @@ pub struct IngressPushEvent {
     pub summary: String,
     #[serde(default)]
     pub occurred_at: String,
+    /// Who caused the event, when the sender knows it.
+    #[serde(default)]
+    pub initiator: String,
 }
 
 fn default_severity() -> String {
@@ -400,6 +403,7 @@ async fn ingest_verified_events(
             change_kind: ev.event_kind.clone(),
             source: format!("fdai.ingress.{}", ev.source_kind),
             source_event_id: Some(ev.event_id.clone()),
+            initiator: Some(ev.initiator.trim().to_string()).filter(|who| !who.is_empty()),
         })
         .collect();
     if let Err(resp) = st.store_signals(&signals).await {
@@ -518,7 +522,7 @@ async fn handle_ingress_otlp_metrics(
             resource_type: pt.resource_type.clone(),
             change_kind: String::from("metric_stress_critical"),
             source: String::from("fdai.ingress.otlp"),
-            source_event_id: None,
+            ..IncomingSignal::default()
         })
         .collect();
     if let Err(resp) = st.store_signals(&signals).await {
@@ -629,6 +633,27 @@ pub fn build_realtime_ingress_routes(state: RealtimeIngressState) -> Router {
         .with_state(state)
 }
 
+/// Azure reports a change that the caller had no right to make as a failure with this status.
+fn is_denied(event_type: &str, event: &Value) -> bool {
+    event_type.ends_with("Failure")
+        && ["/data/status", "/data/subStatus", "/data/statusCode"].iter().any(|field| {
+            matches!(
+                event.pointer(field).and_then(Value::as_str),
+                Some("Forbidden" | "AuthorizationFailed")
+            )
+        })
+}
+
+/// The object id of the caller, which does not contain a name or a mail address.
+fn initiator_of(event: &Value) -> String {
+    let claims = &event["data"]["claims"];
+    ["http://schemas.microsoft.com/identity/claims/objectidentifier", "oid"]
+        .iter()
+        .find_map(|name| claims[*name].as_str())
+        .unwrap_or("")
+        .to_string()
+}
+
 /// Parses an official Azure Event Grid webhook payload (detecting `SubscriptionValidationEvent`
 /// handshake or normalizing Event Grid envelopes into `IngressPushEvent` items).
 #[must_use]
@@ -668,10 +693,17 @@ pub fn parse_azure_eventgrid_payload(body: &Value) -> (Option<String>, Vec<Ingre
             subscription_id: sub_id,
             resource_id: subject.to_string(),
             resource_type: ev.pointer("/data/resourceProvider").and_then(Value::as_str).unwrap_or("azure.eventgrid").to_string(),
-            event_kind: if etype.is_empty() { String::from("eventgrid_event") } else { etype.to_string() },
+            event_kind: if is_denied(etype, ev) {
+                String::from("access_denied")
+            } else if etype.is_empty() {
+                String::from("eventgrid_event")
+            } else {
+                etype.to_string()
+            },
             severity: String::from(sev),
             summary: format!("EventGrid {etype} on {subject}"),
             occurred_at: ev.get("eventTime").and_then(Value::as_str).unwrap_or("").to_string(),
+            initiator: initiator_of(ev),
         });
     }
     (None, out)
@@ -722,6 +754,7 @@ pub fn parse_azure_monitor_common_alert_payload(body: &Value) -> Option<IngressP
             ess.get("description").and_then(Value::as_str).unwrap_or("Azure Monitor alert")
         ),
         occurred_at: ess.get("firedDateTime").and_then(Value::as_str).unwrap_or("").to_string(),
+        initiator: String::new(),
     })
 }
 
@@ -883,6 +916,7 @@ mod tests {
             severity: String::from("high"),
             summary: String::from("Key Vault modified"),
             occurred_at: String::from("2026-12-15T10:00:00Z"),
+            initiator: String::new(),
         };
         let (node_sql, link_sql) = build_ingress_change_node_sql(&ev, "scope-abc/rg/kv-1", "2026-12-15T10:00:00Z", "high");
         assert!(node_sql.contains("'Change'"));

@@ -100,7 +100,7 @@ async fn on_verdict(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), Stri
     for field in [
         "finding_id", "rule_id", "resource_ref", "resource_type", "resource_name", "severity",
         "category", "goal", "action_type", "mode", "rollback_contract", "reason", "tier",
-        "parameters", "drill", "cost_impact",
+        "parameters", "drill", "cost_impact", "change",
     ] {
         run[field] = event.payload[field].clone();
     }

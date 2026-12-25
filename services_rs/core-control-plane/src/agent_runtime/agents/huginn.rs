@@ -5,9 +5,10 @@ use fdai_agents::spec::topic;
 use fdai_http_runtime::serde_json::{self, json};
 
 const SERIES_PER_TICK: usize = 200;
+const HANDOVER_TAG: &str = "lifecycle-stage";
 
 /// A signal that a collector or a webhook received.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct IncomingSignal {
     /// A resource id, or `*` when every resource may have changed.
     pub resource_id: String,
@@ -16,12 +17,14 @@ pub struct IncomingSignal {
     pub source: String,
     /// The sender's own id. A signal that is sent again with the same id is ignored.
     pub source_event_id: Option<String>,
+    /// Who caused the change, when the sender knows it.
+    pub initiator: Option<String>,
 }
 
 fn is_security(signal: &IncomingSignal) -> bool {
     let kind = signal.change_kind.to_ascii_lowercase();
     let from = format!("{} {}", signal.resource_type, signal.source).to_ascii_lowercase();
-    ["threat", "security", "defender", "attack"]
+    ["threat", "security", "defender", "attack", "access_denied"]
         .iter()
         .any(|word| kind.contains(word) || from.contains(word))
 }
@@ -44,6 +47,7 @@ pub(crate) fn normalize(signal: &IncomingSignal, now_s: i64) -> Vec<NewEvent> {
         "resource_type": resource_type,
         "change_kind": change_kind,
         "source": source,
+        "initiator": signal.initiator,
     });
     let mut events = vec![NewEvent::new(
         topic::CHANGE,
@@ -78,7 +82,44 @@ pub(crate) fn normalize(signal: &IncomingSignal, now_s: i64) -> Vec<NewEvent> {
 pub(super) async fn on_tick(tx: &mut AgentTx<'_>) -> Result<u64, String> {
     let metrics = publish_metric_samples(tx).await?;
     publish_cost_samples(tx).await?;
+    publish_handovers(tx).await?;
     Ok(if metrics == SERIES_PER_TICK { 0 } else { 60 })
+}
+
+/// A tag on a resource or on its group asks for a handover review. Each tag asks once.
+async fn publish_handovers(tx: &mut AgentTx<'_>) -> Result<(), String> {
+    let rows = tx
+        .sql(&format!(
+            "SELECT COALESCE(tagged.id, substr(asked.key, 10)), tagged.id IS NOT NULL, \
+               COALESCE(tagged.type, '') FROM \
+               (SELECT id, properties->>'type' AS type FROM ontology_resource \
+                WHERE object_type = 'Resource' \
+                  AND properties->'properties'->'tags'->>'{HANDOVER_TAG}' = 'handoff') AS tagged \
+             FULL JOIN (SELECT key FROM agent_state \
+                WHERE agent = 'Huginn' AND starts_with(key, 'handover:')) AS asked \
+               ON asked.key = 'handover:' || tagged.id \
+             WHERE tagged.id IS NULL OR asked.key IS NULL ORDER BY 1 LIMIT 50"
+        ))
+        .await?;
+    for row in &rows {
+        let (resource, key) = (cell(row, 0), format!("handover:{}", cell(row, 0)));
+        if cell(row, 1) != "t" {
+            tx.delete_state(&key).await?;
+            continue;
+        }
+        tx.set_state(&key, &json!({"at_s": tx.now_s})).await?;
+        let signal = IncomingSignal {
+            resource_id: resource.to_string(),
+            resource_type: cell(row, 2).to_string(),
+            change_kind: String::from("ownership_transfer"),
+            source: String::from("fdai.inventory.tag"),
+            ..IncomingSignal::default()
+        };
+        for event in normalize(&signal, tx.now_s) {
+            tx.publish(event).await?;
+        }
+    }
+    Ok(())
 }
 
 async fn publish_metric_samples(tx: &mut AgentTx<'_>) -> Result<usize, String> {
