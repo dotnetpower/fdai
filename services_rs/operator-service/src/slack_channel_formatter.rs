@@ -34,10 +34,9 @@ fn has_control_or_ws(s: &str) -> bool {
 
 fn is_loopback_host(host_lower: &str) -> bool {
     host_lower == "localhost"
-        || host_lower == "127.0.0.1"
         || host_lower == "::1"
         || host_lower == "[::1]"
-        || host_lower.starts_with("127.")
+        || host_lower.parse::<std::net::Ipv4Addr>().is_ok_and(|ip| ip.is_loopback())
 }
 
 fn extract_origin_if_safe(raw: &str) -> Option<(String, bool)> {
@@ -565,6 +564,19 @@ pub fn build_slack_route_action_blocks(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_lookalike_console_host_is_not_treated_as_local() {
+        for (url, local) in [
+            ("http://127.0.0.1:5290", true),
+            ("http://127.8.0.1", true),
+            ("http://[::1]:5290", true),
+            ("https://127.evil.example", false),
+            ("https://127.0.0.1.evil.example", false),
+        ] {
+            assert_eq!(extract_origin_if_safe(url), Some((String::from(url), local)));
+        }
+    }
 
     #[test]
     fn resolves_public_and_local_console_base_urls_safely() {

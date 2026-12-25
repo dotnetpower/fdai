@@ -17,9 +17,7 @@ pub fn validate_graph_base_url(
     if trimmed.eq_ignore_ascii_case(AZURE_GRAPH_BASE_URL) {
         return Ok(String::from(AZURE_GRAPH_BASE_URL));
     }
-    if allow_loopback_test
-        && (trimmed.starts_with("http://127.0.0.1:") || trimmed.starts_with("http://[::1]:"))
-    {
+    if allow_loopback_test && fdai_contracts::loopback::is_loopback_http_url(trimmed) {
         return Ok(String::from(trimmed));
     }
     Err("Graph base URL rejected: only https://graph.microsoft.com is allowed")
@@ -34,9 +32,7 @@ pub fn validate_log_analytics_base_url(
     if trimmed.eq_ignore_ascii_case(AZURE_LOG_ANALYTICS_BASE_URL) {
         return Ok(String::from(AZURE_LOG_ANALYTICS_BASE_URL));
     }
-    if allow_loopback_test
-        && (trimmed.starts_with("http://127.0.0.1:") || trimmed.starts_with("http://[::1]:"))
-    {
+    if allow_loopback_test && fdai_contracts::loopback::is_loopback_http_url(trimmed) {
         return Ok(String::from(trimmed));
     }
     Err("Log Analytics base URL rejected: only https://api.loganalytics.io is allowed")

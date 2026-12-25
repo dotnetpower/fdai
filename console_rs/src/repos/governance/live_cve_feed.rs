@@ -166,9 +166,7 @@ pub fn validate_cve_feed_url(raw_url: &str, allow_loopback_test: bool) -> Result
     if trimmed.is_empty() || trimmed.len() > 2048 || trimmed.chars().any(char::is_control) {
         return Err(String::from("invalid_cve_feed_url"));
     }
-    if allow_loopback_test
-        && (trimmed.starts_with("http://127.0.0.1:") || trimmed.starts_with("http://[::1]:"))
-    {
+    if allow_loopback_test && fdai_contracts::loopback::is_loopback_http_url(trimmed) {
         return Ok(trimmed.to_string());
     }
     let Some(rest) = trimmed.strip_prefix("https://") else {
@@ -1584,6 +1582,11 @@ mod tests {
         assert!(validate_cve_feed_url("https://user@www.cisa.gov/feed.json", false).is_err());
         assert!(validate_cve_feed_url("http://127.0.0.1:9999/kev.json", false).is_err());
         assert!(validate_cve_feed_url("http://127.0.0.1:9999/kev.json", true).is_ok());
+    }
+
+    #[test]
+    fn cve_feed_url_rejects_local_lookalike_hosts_in_test_mode() {
+        assert!(validate_cve_feed_url("http://127.0.0.1:80@evil.example/kev.json", true).is_err());
     }
 
     #[test]

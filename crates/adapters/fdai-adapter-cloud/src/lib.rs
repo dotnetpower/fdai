@@ -678,10 +678,7 @@ impl KeylessAzureAdapter {
         delta_tx: Option<tokio::sync::mpsc::UnboundedSender<String>>,
     ) -> Result<ChatCompletionResult, String> {
         let ep = cfg.endpoint.trim_end_matches('/');
-        let ep_safe = ep.starts_with("https://")
-            || ep.starts_with("http://127.0.0.1")
-            || ep.starts_with("http://[::1]");
-        if !ep_safe {
+        if !fdai_contracts::loopback::is_https_or_loopback_http_url(ep) {
             return Err(String::from(
                 "Azure OpenAI endpoint must use HTTPS (loopback HTTP allowed for tests only)",
             ));
@@ -1010,10 +1007,7 @@ impl KeylessAzureAdapter {
         prompt_cache_key: Option<&str>,
     ) -> Result<ChatCompletionResult, String> {
         let ep = cfg.endpoint.trim_end_matches('/');
-        let ep_safe = ep.starts_with("https://")
-            || ep.starts_with("http://127.0.0.1")
-            || ep.starts_with("http://[::1]");
-        if !ep_safe {
+        if !fdai_contracts::loopback::is_https_or_loopback_http_url(ep) {
             return Err(String::from(
                 "Azure OpenAI endpoint must use HTTPS (loopback HTTP allowed for tests only)",
             ));
@@ -1333,10 +1327,7 @@ impl KeylessAzureAdapter {
         mut payload: serde_json::Value,
     ) -> Result<serde_json::Value, String> {
         let ep = cfg.endpoint.trim_end_matches('/');
-        let ep_safe = ep.starts_with("https://")
-            || ep.starts_with("http://127.0.0.1")
-            || ep.starts_with("http://[::1]");
-        if !ep_safe {
+        if !fdai_contracts::loopback::is_https_or_loopback_http_url(ep) {
             return Err(String::from(
                 "Azure OpenAI endpoint must use HTTPS (loopback HTTP allowed for tests only)",
             ));
@@ -1510,10 +1501,7 @@ impl KeylessAzureAdapter {
         user_prompt: &str,
     ) -> Result<Vec<String>, String> {
         let ep = cfg.endpoint.trim_end_matches('/');
-        let ep_safe = ep.starts_with("https://")
-            || ep.starts_with("http://127.0.0.1")
-            || ep.starts_with("http://[::1]");
-        if !ep_safe {
+        if !fdai_contracts::loopback::is_https_or_loopback_http_url(ep) {
             return Err(String::from("Azure OpenAI endpoint must use HTTPS (loopback HTTP allowed for tests only)"));
         }
         let dep_lc = cfg.deployment.to_ascii_lowercase();
@@ -1691,7 +1679,7 @@ pub(crate) async fn try_workload_identity_token_for_client_id(
         .map_err(|e| format!("failed to read AZURE_FEDERATED_TOKEN_FILE: {e}"))?;
     let authority = std::env::var("AZURE_AUTHORITY_HOST")
         .ok()
-        .filter(|s| s.starts_with("https://") || s.starts_with("http://127.0.0.1"))
+        .filter(|s| fdai_contracts::loopback::is_https_or_loopback_http_url(s))
         .unwrap_or_else(|| String::from("https://login.microsoftonline.com"));
     let url = format!("{}/{}/oauth2/v2.0/token", authority.trim_end_matches('/'), tenant_id.trim());
     let scope = format!("{}/.default", resource.trim_end_matches('/'));
@@ -1815,9 +1803,7 @@ pub(crate) async fn try_aca_identity_endpoint_token_for_client_id(
 
 async fn fetch_imds_token(url: &str) -> Result<CachedToken, String> {
     let url_safe = url.starts_with("http://169.254.169.254/")
-        || url.starts_with("http://127.0.0.1")
-        || url.starts_with("http://[::1]")
-        || url.starts_with("https://");
+        || fdai_contracts::loopback::is_https_or_loopback_http_url(url);
     if !url_safe {
         return Err(String::from("IMDS token URL must target 169.254.169.254, HTTPS, or loopback"));
     }
@@ -1963,6 +1949,22 @@ mod tests {
         assert_eq!(res.prompt_tokens, Some(1500));
         assert!(!deployment_supports_prompt_cache_key("legacy-no-cache-key-test-dep"));
         let _ = srv.await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn model_and_token_calls_refuse_local_lookalike_hosts() -> Result<(), String> {
+        let adapter = KeylessAzureAdapter::try_new(None).map_err(|e| e.to_string())?;
+        let cfg = AzureOpenAiConfig {
+            endpoint: String::from("http://127.0.0.1.evil.invalid"),
+            deployment: String::from("lookalike-dep"),
+            api_version: String::from("2024-10-21"),
+            token_endpoint_override: Some(String::from("http://127.0.0.1:1/token")),
+        };
+        let err = adapter.complete_chat_with_usage(&cfg, "s", "u", false).await.err();
+        assert!(err.is_some_and(|e| e.contains("must use HTTPS")));
+        let err = fetch_imds_token("http://127.0.0.1:1@evil.invalid/token").await.err();
+        assert!(err.is_some_and(|e| e.contains("must target")));
         Ok(())
     }
 

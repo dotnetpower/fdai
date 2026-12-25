@@ -923,9 +923,7 @@ pub fn validate_arm_base_url(
     if trimmed.eq_ignore_ascii_case(AZURE_ARM_BASE_URL) {
         return Ok(String::from(AZURE_ARM_BASE_URL));
     }
-    if allow_loopback_test
-        && (trimmed.starts_with("http://127.0.0.1:") || trimmed.starts_with("http://[::1]:"))
-    {
+    if allow_loopback_test && fdai_contracts::loopback::is_loopback_http_url(trimmed) {
         return Ok(String::from(trimmed));
     }
     Err("ARM base URL rejected: only https://management.azure.com is allowed")
@@ -1899,9 +1897,7 @@ pub(super) fn validate_arm_next_link(
     if trimmed.starts_with("https://management.azure.com/") {
         return Ok(String::from(trimmed));
     }
-    if allow_loopback_test
-        && (trimmed.starts_with("http://127.0.0.1:") || trimmed.starts_with("http://[::1]:"))
-    {
+    if allow_loopback_test && fdai_contracts::loopback::is_loopback_http_url(trimmed) {
         return Ok(String::from(trimmed));
     }
     Err("ARM nextLink rejected: origin is outside https://management.azure.com")

@@ -69,10 +69,7 @@ impl AcaTargetConfig {
             return Err(String::from("ACA target configuration must map at least one component"));
         }
         let base = self.arm_base_url.trim().trim_end_matches('/');
-        let scheme_ok = base.starts_with("https://")
-            || base.starts_with("http://127.0.0.1")
-            || base.starts_with("http://localhost");
-        if !scheme_ok {
+        if !fdai_contracts::loopback::is_https_or_loopback_http_url(base) {
             return Err(format!("ARM base URL must use https:// or loopback (got '{base}')"));
         }
         for (comp, app) in &self.component_apps {
@@ -87,10 +84,7 @@ impl AcaTargetConfig {
             }
             if let Some(ref url) = app.health_url {
                 let u = url.trim();
-                let u_ok = u.starts_with("https://")
-                    || u.starts_with("http://127.0.0.1")
-                    || u.starts_with("http://localhost");
-                if !u_ok {
+                if !fdai_contracts::loopback::is_https_or_loopback_http_url(u) {
                     return Err(format!("health_url must use https:// or loopback (got '{u}')"));
                 }
             }

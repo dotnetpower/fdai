@@ -61,7 +61,7 @@ use part2_agents_stream::{
     api_agents_deliberation_policy_get, api_agents_deliberation_policy_put,
     api_agents_deliberation_run, api_agents_deliberation_stream, api_agents_deliberations,
     api_agents_skills, api_agents_stream, core_delib_http_client, core_json_request,
-    is_loopback_origin, normalize_deliberation_artifact_routes, require_deliberation_write_guard,
+    normalize_deliberation_artifact_routes, require_deliberation_write_guard,
     DelibSseProxyLease, DeliberationsListQuery, LeaseGuardedBody,
     CORE_DELIB_HTTP_CLIENT, DELIB_SSE_ACTIVE_LEASES, MAX_CORE_DELIB_RESP_BYTES,
     MAX_DELIB_REQ_JSON_BYTES, MAX_DELIB_SSE_PROXY_LEASES,

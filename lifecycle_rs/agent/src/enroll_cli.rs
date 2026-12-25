@@ -60,11 +60,7 @@ fn validate_hub_url(raw: &str) -> Result<String, String> {
     if trimmed.is_empty() {
         return Err(String::from("--hub-url is required"));
     }
-    let allowed_scheme = trimmed.starts_with("https://")
-        || trimmed.starts_with("http://127.0.0.1")
-        || trimmed.starts_with("http://localhost")
-        || trimmed.starts_with("http://[::1]");
-    if !allowed_scheme {
+    if !fdai_contracts::loopback::is_https_or_loopback_http_url(trimmed) {
         return Err(format!(
             "non-loopback --hub-url must use https:// (got: {trimmed})"
         ));
@@ -182,10 +178,7 @@ pub fn parse_enroll_args(args: &[String]) -> Result<EnrollArgs, String> {
     }
 
     if let Some(ref curl) = console_url {
-        let valid_scheme = curl.starts_with("https://")
-            || curl.starts_with("http://127.0.0.1")
-            || curl.starts_with("http://localhost");
-        if !valid_scheme {
+        if !fdai_contracts::loopback::is_https_or_loopback_http_url(curl) {
             return Err(format!("--console-url must use https:// (got: {curl})"));
         }
     }
@@ -386,6 +379,20 @@ pub async fn run_enroll_cli(raw_args: &[String]) -> i32 {
 mod tests {
     use super::*;
     use fdai_http_runtime::ring::signature::{UnparsedPublicKey, ED25519};
+
+    #[test]
+    fn hub_and_console_urls_reject_local_lookalike_hosts() {
+        assert!(validate_hub_url("http://[::1]:8021").is_ok());
+        for url in ["http://127.0.0.1.evil.example", "http://localhost.evil.example:8021"] {
+            assert!(validate_hub_url(url).is_err(), "{url}");
+            let mut raw: Vec<String> = ["--hub-url", "http://127.0.0.1:8021", "--installation-id", "inst-1"]
+                .map(String::from)
+                .to_vec();
+            assert!(parse_enroll_args(&raw).is_ok());
+            raw.extend([String::from("--console-url"), String::from(url)]);
+            assert!(parse_enroll_args(&raw).is_err(), "{url}");
+        }
+    }
 
     #[test]
     fn parse_and_sign_enrollment_produces_verifiable_ed25519_proof() {

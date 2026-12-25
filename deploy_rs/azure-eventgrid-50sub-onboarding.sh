@@ -87,7 +87,8 @@ if [[ -z "$CORE_BASE_URL" ]]; then
 fi
 
 CORE_BASE_URL="${CORE_BASE_URL%/}"
-if [[ "$CORE_BASE_URL" != https://* && "$CORE_BASE_URL" != http://127.0.0.1* && "$CORE_BASE_URL" != http://localhost* ]]; then
+LOOPBACK_URL='^http://(127\.0\.0\.1|localhost)(:[0-9]+)?(/|$)'
+if [[ "$CORE_BASE_URL" != https://* && ! "$CORE_BASE_URL" =~ $LOOPBACK_URL ]]; then
   echo "ERROR: --core-url must use https:// (or loopback http:// for local validation)." >&2
   exit 2
 fi

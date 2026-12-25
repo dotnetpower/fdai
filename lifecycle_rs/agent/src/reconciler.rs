@@ -166,11 +166,7 @@ fn validate_hub_url(raw: &str) -> Result<String, String> {
     if trimmed.is_empty() {
         return Err(String::from("--hub-url is required"));
     }
-    let allowed = trimmed.starts_with("https://")
-        || trimmed.starts_with("http://127.0.0.1")
-        || trimmed.starts_with("http://localhost")
-        || trimmed.starts_with("http://[::1]");
-    if !allowed {
+    if !fdai_contracts::loopback::is_https_or_loopback_http_url(trimmed) {
         return Err(format!("non-loopback --hub-url must use https:// (got: {trimmed})"));
     }
     Ok(trimmed.to_string())

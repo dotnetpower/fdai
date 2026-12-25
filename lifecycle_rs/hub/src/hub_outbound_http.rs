@@ -226,10 +226,7 @@ pub async fn fetch_http_get_bounded(url: &str, max_bytes: usize) -> Result<(u16,
     let req = builder
         .body(Full::new(Bytes::new()))
         .map_err(|_| HubError::unavailable("release_hub_unreachable"))?;
-    let is_loopback_target = url.starts_with("http://127.0.0.1")
-        || url.starts_with("http://localhost")
-        || url.starts_with("http://[::1]");
-    let connect_timeout = if is_loopback_target {
+    let connect_timeout = if fdai_contracts::loopback::is_loopback_http_url(url) {
         Duration::from_millis(1500)
     } else {
         Duration::from_secs(5)

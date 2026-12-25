@@ -459,12 +459,19 @@ pub(super) fn verify_external_mcp_tool(
             if has_shell || !low.starts_with("https://") {
                 false
             } else {
-                let host = low
-                    .trim_start_matches("https://")
-                    .split(['/', '?', '#', ':'])
+                let authority = low["https://".len()..]
+                    .split(['/', '?', '#'])
                     .next()
                     .unwrap_or_default();
-                !is_private_or_metadata_host(host)
+                let host = if authority.starts_with('[') {
+                    authority.split_inclusive(']').next().unwrap_or_default()
+                } else {
+                    authority.split(':').next().unwrap_or_default()
+                };
+                // User information hides the real host: `https://login.example.com@127.0.0.1/`.
+                !authority.contains(['@', '\\'])
+                    && !crate::repos::evidence::site_login_probe::is_disguised_local_ip(host)
+                    && !is_private_or_metadata_host(host)
             }
         }
     };

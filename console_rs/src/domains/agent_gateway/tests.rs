@@ -354,3 +354,19 @@ async fn a2a_blocks_external_agent_approval_forgery_on_human_approval_task() {
         let _ = app.clone().oneshot(r).await;
     }
 }
+
+#[test]
+fn oauth_url_rejects_local_lookalike_and_disguised_local_hosts() {
+    let safe = |url: &str| verify_external_mcp_tool("t", "d", "{}", None, Some(url))["oauth_url_safe"].clone();
+    assert_eq!(safe("https://login.example.com/authorize"), true);
+    for url in [
+        "https://login.example.com@127.0.0.1/authorize",
+        "https://login.example.com:x@169.254.169.254/authorize",
+        "https://login.example.com\\@127.0.0.1/authorize",
+        "https://2130706433/authorize",
+        "https://0x7f.0.0.1/authorize",
+        "https://[::1]/authorize",
+    ] {
+        assert_eq!(safe(url), false, "{url}");
+    }
+}

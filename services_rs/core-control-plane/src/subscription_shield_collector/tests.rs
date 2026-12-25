@@ -13,6 +13,7 @@ mod tests {
         assert!(validate_arm_base_url("http://169.254.169.254", true).is_err());
         assert!(validate_arm_base_url("http://127.0.0.1:18080", false).is_err());
         assert!(validate_arm_base_url("http://127.0.0.1:18080", true).is_ok());
+        assert!(validate_arm_base_url("http://127.0.0.1:80@evil.example", true).is_err());
 
         // ARM resource ID validator blocks path traversal, query injection, and cross-sub scope escape
         assert!(validate_azure_arm_resource_id(

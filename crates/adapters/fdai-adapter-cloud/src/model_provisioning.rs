@@ -1514,10 +1514,7 @@ impl KeylessAzureAdapter {
     ) -> LatencyProbeSample {
         let ts = now_epoch_secs();
         let ep = cfg.endpoint.trim_end_matches('/');
-        let ep_safe = ep.starts_with("https://")
-            || ep.starts_with("http://127.0.0.1")
-            || ep.starts_with("http://[::1]");
-        if !ep_safe {
+        if !fdai_contracts::loopback::is_https_or_loopback_http_url(ep) {
             return LatencyProbeSample {
                 timestamp_epoch_secs: ts,
                 ok: false,

@@ -21,6 +21,13 @@ fn arm_url_allowlist_blocks_non_arm_endpoints() {
 }
 
 #[test]
+fn arm_urls_reject_local_lookalike_hosts_in_test_mode() {
+    let url = "http://127.0.0.1:80@evil.example/next";
+    assert!(validate_arm_base_url(url, true).is_err());
+    assert!(validate_arm_next_link(url, true).is_err());
+}
+
+#[test]
 fn neutral_id_and_parent_match_canonical_projection_contract() {
     let sub = "00000000-1111-2222-3333-444444444444";
     let scope = scope_prefix_for_subscription(sub);

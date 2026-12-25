@@ -235,9 +235,7 @@ pub fn validate_arm_base_url(base_url: &str, allow_loopback_test: bool) -> Resul
     if trimmed.eq_ignore_ascii_case(AZURE_ARM_BASE_URL) {
         return Ok(String::from(AZURE_ARM_BASE_URL));
     }
-    if allow_loopback_test
-        && (trimmed.starts_with("http://127.0.0.1:") || trimmed.starts_with("http://[::1]:"))
-    {
+    if allow_loopback_test && fdai_contracts::loopback::is_loopback_http_url(trimmed) {
         return Ok(String::from(trimmed));
     }
     Err("ARM base URL rejected: only https://management.azure.com is allowed")
