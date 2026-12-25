@@ -1,8 +1,8 @@
 ---
 title: 코드 맵
 translation_of: code-map.md
-translation_source_sha: 438a4a136482585f5b0e10196184f0370dea22b0
-translation_revised: 2026-12-24
+translation_source_sha: bd1ffe7ceaf674183711ba720fb18ed81145538c
+translation_revised: 2026-12-25
 ---
 # 코드 맵
 
@@ -48,7 +48,7 @@ translation_revised: 2026-12-24
 |------|------|-----------|
 | 컨트롤 루프, 판테온 런타임 및 숙의 | [pantheon_control_loop/](../../../services_rs/core-control-plane/src/pantheon_control_loop/), [pantheon_deliberation/](../../../services_rs/core-control-plane/src/pantheon_deliberation/), [fdai-domain-core](../../../crates/core/fdai-domain-core/src/) | [실행 모델](../decisioning/execution-model-ko.md) 및 [에이전트 Pantheon](../agents/agent-pantheon-ko.md) |
 | 대화 근거화, 환각 방지 및 커맨드 덱 | [conversation_grounding/](../../../crates/core/fdai-domain-core/src/conversation_grounding/), [anti_hallucination.rs](../../../crates/core/fdai-domain-core/src/anti_hallucination.rs), [constitutional_command_deck.rs](../../../crates/core/fdai-domain-core/src/constitutional_command_deck.rs) | [계층형 대화 계획](../interfaces/hierarchical-conversation-planning-ko.md) |
-| 인과 온톨로지, 보증 트윈 및 카탈로그 동기화 | [causal_ontology.rs](../../../crates/core/fdai-domain-core/src/causal_ontology.rs), [assurance_twin_core.rs](../../../crates/core/fdai-domain-core/src/assurance_twin_core.rs), [ontology_catalog_sync.rs](../../../services_rs/core-control-plane/src/ontology_catalog_sync.rs) | [운영 온톨로지 플랫폼](operating-ontology-platform-ko.md) |
+| 인과 온톨로지, 보증 트윈 및 카탈로그 동기화 | [causal_ontology.rs](../../../crates/core/fdai-domain-core/src/causal_ontology.rs), [assurance_twin_core.rs](../../../crates/core/fdai-domain-core/src/assurance_twin_core.rs), [ontology_catalog_sync.rs](../../../services_rs/core-control-plane/src/ontology_catalog_sync.rs), [catalog_sync.rs](../../../services_rs/core-control-plane/src/catalog_sync.rs) | [운영 온톨로지 플랫폼](operating-ontology-platform-ko.md) |
 | 변경 관리 및 검증 | [change_management.rs](../../../crates/core/fdai-domain-core/src/change_management.rs), [change_verification.rs](../../../crates/core/fdai-domain-core/src/change_verification.rs) | [상용 변경 관리 연동](../change-management/commercial-change-management-integration-ko.md) |
 | 관측기, AKS 아웃바운드 커넥터 및 워크로드/네트워크 분석기 | [azure_inventory_observer/](../../../services_rs/core-control-plane/src/azure_inventory_observer/), [azure_log_observer.rs](../../../services_rs/core-control-plane/src/azure_log_observer.rs), [aks_outbound_connector.rs](../../../services_rs/core-control-plane/src/aks_outbound_connector.rs), [k8s_workload_analyzer.rs](../../../crates/core/fdai-domain-core/src/k8s_workload_analyzer.rs), [network_posture_analyzer.rs](../../../crates/core/fdai-domain-core/src/network_posture_analyzer.rs) | [관측성과 감지](../rules-and-detection/observability-and-detection-ko.md) 및 [AKS 아웃바운드 커넥터](aks-outbound-connector-ko.md) |
 | 엔터프라이즈 코드 보안 및 공급망 보호 | [code_security_enterprise.rs](../../../crates/core/fdai-domain-core/src/code_security_enterprise.rs), [extensions_rs/code-assurance](../../../extensions_rs/code-assurance/src/), [rule-catalog/code-security](../../../rule-catalog/code-security/) | [코드 보안 점검 결과](../operations/code-security-findings-ko.md) 및 [코드 보안 스캔](../operations/code-security-scanning-ko.md) |

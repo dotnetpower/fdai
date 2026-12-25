@@ -2,7 +2,7 @@
 title: Azure에 FDAI 관리 콘솔 배포
 description: Pure-Rust FDAI 관리 콘솔의 5가지 Azure 호스팅 구성을 비교하고, Entra ID 및 Azure PostgreSQL 연동 배포 방법과 구독 환경 제약 대응법을 안내합니다.
 translation_of: azure-console-deployment.md
-translation_source_sha: 78591fb8461d9275e100c04722b3653ad3c58933
+translation_source_sha: b1db336b263c6b239f92b02985046dc3a41be45c
 translation_revised: 2026-12-25
 ---
 
@@ -407,6 +407,12 @@ Azure OpenAI 설정을 그대로 유지합니다. 설정이 바뀌었으면 이�
   카탈로그.
 - 16종 워크플로우 정의(`state_kv`와 `workflow_definition` 테이블 동시 적재), 15개 에이전트
   담당 체계, 온톨로지 메타모델 타입.
+
+Core는 시작할 때마다 함께 배포된 카탈로그와 저장된 카탈로그를 비교하고, 다르면 다시 씁니다. 따라서
+업데이트하면 기존 데이터베이스도 최신 카탈로그로 갱신됩니다. 시작 로그에는
+`CATALOG_BOOTSTRAP_CURRENT`(변경 없음), `CATALOG_BOOTSTRAP_OK`(기록 완료), 또는 실패한 항목이 포함된
+`CATALOG_BOOTSTRAP_INCOMPLETE`가 표시됩니다. 실패하면 세 번 다시 시도하고, 그래도 실패하면 다음 시작
+때 다시 시도합니다.
 
 비교 테스트 등을 위해 여러 콘솔 환경이 하나의 PostgreSQL 데이터베이스를 공유하는 경우에는
 기본 Core 인스턴스 1개에만 `FDAI_AZURE_INVENTORY_OBSERVER_ENABLED=1`을 유지하고, 나머지 보조

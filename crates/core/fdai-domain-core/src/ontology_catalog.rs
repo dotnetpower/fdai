@@ -25,6 +25,7 @@ const ALLOWED_CARDINALITIES: &[&str] = &[
 const ALLOWED_SEMANTIC_TRAITS: &[&str] = &[
     "attachment",
     "authorization",
+    "causal",
     "classification",
     "composition",
     "connectivity",
@@ -33,7 +34,10 @@ const ALLOWED_SEMANTIC_TRAITS: &[&str] = &[
     "evidence",
     "ownership",
     "reciprocal",
+    "security",
+    "supply_chain",
     "taxonomy",
+    "topology",
     "traffic",
 ];
 const ALLOWED_FUNCTION_KINDS: &[&str] = &["query", "derive", "validate", "plan"];
@@ -717,6 +721,7 @@ pub fn build_ontology_release(catalog: &OntologyCatalog) -> OntologyRelease {
                     "required": p.required,
                     "access_scope": if p.access_scope.is_empty() { "reader" } else { p.access_scope.as_str() },
                     "purpose_binding": p.purpose_binding,
+                    "query_terms": p.query_terms,
                 }),
             );
         }
@@ -751,6 +756,10 @@ pub fn build_ontology_release(catalog: &OntologyCatalog) -> OntologyRelease {
             "forward_role": lt.forward_role,
             "reverse_role": lt.reverse_role,
             "semantic_traits": lt.semantic_traits,
+            "causal_polarity": lt.causal_polarity,
+            "mechanism_kind": lt.mechanism_kind,
+            "propagation_lag_seconds": lt.propagation_lag_seconds,
+            "unless_guard_predicates": lt.unless_guard_predicates,
         });
         declarations.push(OntologyDeclarationRef {
             kind: String::from("link_type"),
@@ -805,6 +814,11 @@ pub fn build_ontology_release(catalog: &OntologyCatalog) -> OntologyRelease {
             "artifact_digest": ft.artifact_digest,
             "publisher": ft.publisher,
             "execution_authority": false,
+            "timeout_seconds": ft.timeout_seconds,
+            "max_output_bytes": ft.max_output_bytes,
+            "network_allowed": ft.network_allowed,
+            "credentials_allowed": ft.credentials_allowed,
+            "required_role": ft.required_role,
         });
         declarations.push(OntologyDeclarationRef {
             kind: String::from("function_type"),

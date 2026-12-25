@@ -57,6 +57,7 @@ use arm_origin::validate_arm_next_link;
 mod cycle_lock;
 pub use cycle_lock::CycleOutcome;
 mod delta_changes;
+mod link_reconcile;
 mod outcome;
 mod part3_topology_links;
 mod scope_proxy;

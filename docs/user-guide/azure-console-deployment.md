@@ -419,6 +419,12 @@ manually via `--materialize-catalogs`) to populate PostgreSQL with:
 - All 16 workflow definitions (in both `state_kv` and `workflow_definition`), 15-agent ownership
   records, and ontology metamodel types.
 
+Core compares the shipped catalogs with the stored ones on every start and writes them again when
+they differ, so an update also refreshes an existing database. The startup log shows
+`CATALOG_BOOTSTRAP_CURRENT` (nothing to do), `CATALOG_BOOTSTRAP_OK` (written), or
+`CATALOG_BOOTSTRAP_INCOMPLETE` with the parts that failed. After a failure, Core retries three times
+and then again on the next start.
+
 If you run multiple Console test environments against one shared PostgreSQL database, keep
 `FDAI_AZURE_INVENTORY_OBSERVER_ENABLED=1` on a single primary Core instance and set
 `FDAI_AZURE_INVENTORY_OBSERVER_ENABLED=0` on secondary Core instances so live Azure inventory

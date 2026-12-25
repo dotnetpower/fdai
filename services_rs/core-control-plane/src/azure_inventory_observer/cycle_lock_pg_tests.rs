@@ -17,9 +17,9 @@ use super::super::AzureInventoryObserverState;
 use super::*;
 
 const DSN_ENV: &str = "FDAI_VALIDATION_DATABASE_URL";
-const RESOURCE_GROUPS: &str = r#"{"value":[{"id":"/subscriptions/sub-test/resourceGroups/rg-test","name":"rg-test","type":"Microsoft.Resources/resourceGroups","location":"example-region"}]}"#;
+pub(in super::super) const RESOURCE_GROUPS: &str = r#"{"value":[{"id":"/subscriptions/sub-test/resourceGroups/rg-test","name":"rg-test","type":"Microsoft.Resources/resourceGroups","location":"example-region"}]}"#;
 
-async fn query(cfg: &PgConnectionConfig, sql: &str) -> Vec<Vec<String>> {
+pub(in super::super) async fn query(cfg: &PgConnectionConfig, sql: &str) -> Vec<Vec<String>> {
     let mut client = PgWireClient::connect(cfg).await.expect("connect");
     let result = client.simple_query(sql).await;
     let _ = client.terminate().await;
@@ -32,8 +32,8 @@ async fn query(cfg: &PgConnectionConfig, sql: &str) -> Vec<Vec<String>> {
 }
 
 #[derive(Clone)]
-struct TempDb {
-    config: PgConnectionConfig,
+pub(in super::super) struct TempDb {
+    pub(in super::super) config: PgConnectionConfig,
     dsn: String,
 }
 
@@ -84,7 +84,7 @@ impl TempDb {
             .clone()
     }
 
-    async fn observer(&self, arm: &str) -> AzureInventoryObserverState {
+    pub(in super::super) async fn observer(&self, arm: &str) -> AzureInventoryObserverState {
         loopback_observer(String::from(arm), self.dsn.clone())
             .await
             .expect("loopback observer")
@@ -98,7 +98,7 @@ impl TempDb {
     }
 }
 
-async fn with_temp_database<F, Fut>(body: F)
+pub(in super::super) async fn with_temp_database<F, Fut>(body: F)
 where
     F: FnOnce(TempDb) -> Fut + 'static,
     Fut: Future<Output = TestResult> + 'static,
