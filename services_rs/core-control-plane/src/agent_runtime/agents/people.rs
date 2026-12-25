@@ -1,0 +1,353 @@
+//! Var asks people for decisions. Bragi tells people what the agents cannot solve.
+
+use super::*;
+use crate::operational_alert_dispatcher::{
+    build_operational_alert_persist_sql, enqueue_finding_deliveries, AlertSeverity,
+    OperationalAlertEvent,
+};
+use fdai_agents::judge::severity_rank;
+use fdai_agents::learn::Outcome;
+use fdai_agents::spec::topic;
+use fdai_http_runtime::serde_json::{self, json};
+
+/// More open questions than this would hide the important ones.
+const MAX_OPEN_REQUESTS: usize = 20;
+const REQUEST_LIFETIME_S: i64 = 72 * 3600;
+const LAUNCHPAD: &str = "incident-action-launchpad";
+
+/// Queues one question. Var asks it when there is room, the most severe question first.
+async fn queue(tx: &mut AgentTx<'_>, id: &str, request: Value) -> Result<(), String> {
+    let rank = severity_rank(text(&request, "severity"));
+    tx.set_state(&format!("ask:{id}"), &json!({"rank": rank, "request": request})).await
+}
+
+pub(super) async fn var(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String> {
+    match event.topic.as_str() {
+        topic::ACTION_RUN => {
+            let id = format!("agent-{}", event.text("run_id"));
+            if event.text("state") == "awaiting_approval" {
+                let mut request = event.payload.clone();
+                request["subject"] = json!("run");
+                return queue(tx, &id, request).await;
+            }
+            if Outcome::of_run(event.text("state")).is_some() {
+                tx.delete_state(&format!("ask:{id}")).await?;
+                if tx.state(&format!("open:{id}")).await?.is_some() {
+                    tx.delete_state(&format!("open:{id}")).await?;
+                    close_request(tx, &id, "cancelled").await?;
+                }
+            }
+            Ok(())
+        }
+        topic::POLICY_ACTIVATION_REQUEST => {
+            let mut request = event.payload.clone();
+            request["subject"] = json!("policy");
+            request["correlation_id"] = json!(event.correlation_id);
+            queue(tx, &format!("agent-{}", event.text("candidate_id")), request).await
+        }
+        _ => unexpected(event),
+    }
+}
+
+async fn close_request(tx: &mut AgentTx<'_>, id: &str, status: &str) -> Result<(), String> {
+    tx.sql(&format!(
+        "UPDATE state_kv SET value = value || jsonb_build_object('status', {}::text), \
+         updated_at = clock_timestamp() WHERE key = {}",
+        pg_quote_literal(status),
+        pg_quote_literal(&format!("hil_park:{id}"))
+    ))
+    .await
+    .map(|_| ())
+}
+
+pub(super) async fn var_tick(tx: &mut AgentTx<'_>) -> Result<(), String> {
+    let open = tx.states("open:", MAX_OPEN_REQUESTS * 2).await?;
+    let mut still_open = open.len();
+    for (key, request) in open {
+        let id = key.trim_start_matches("open:");
+        let decision =
+            shared_setting(tx, &format!("console_v1:operations:hil_decision:{id}")).await?;
+        let expired = request["expires_s"].as_i64().unwrap_or(0) <= tx.now_s;
+        let answer = match decision {
+            Some(decision) => decision,
+            None if expired => json!({"decision": "expired"}),
+            None => continue,
+        };
+        decided(tx, id, &request, &answer).await?;
+        tx.delete_state(&key).await?;
+        still_open -= 1;
+    }
+    let room = MAX_OPEN_REQUESTS.saturating_sub(still_open);
+    let waiting = tx
+        .sql(&format!(
+            "SELECT key, (value->'request')::text FROM agent_state \
+             WHERE agent = 'Var' AND starts_with(key, 'ask:') \
+             ORDER BY (value->>'rank')::int, updated_at, key LIMIT {room}"
+        ))
+        .await?;
+    for row in waiting {
+        let id = cell(&row, 0).trim_start_matches("ask:").to_string();
+        let request: Value =
+            serde_json::from_str(cell(&row, 1)).map_err(|_| String::from("request_invalid"))?;
+        ask(tx, &id, request).await?;
+        tx.delete_state(cell(&row, 0)).await?;
+    }
+    adopt_operator_requests(tx).await
+}
+
+/// Shows a question in the console's approval queue.
+async fn ask(tx: &mut AgentTx<'_>, id: &str, mut request: Value) -> Result<(), String> {
+    let policy = text(&request, "subject") == "policy";
+    let mode = if text(&request, "mode") == "enforce" { "enforce" } else { "shadow" };
+    let title = if policy {
+        format!("Change rule {}: {}", text(&request, "rule_id"), text(&request, "effect"))
+    } else {
+        format!("{} on {}", text(&request, "action_type"), text(&request, "resource_ref"))
+    };
+    let summary = if policy {
+        "Activates what the agents learned from closed cases."
+    } else if mode == "shadow" {
+        "Shadow mode: your answer teaches the agents, and no resource changes."
+    } else {
+        "Changes one resource after your approval."
+    };
+    let target = if policy { &request["rule_id"] } else { &request["resource_ref"] };
+    let record = json!({
+        "approval_id": id,
+        "correlation_id": request["correlation_id"],
+        "status": "pending",
+        "severity": request["severity"],
+        "rule_id": request["rule_id"],
+        "category": request["category"],
+        "action_type": if policy { json!("governance.retire-rule") } else { request["action_type"].clone() },
+        "submitter_oid": if policy { "Mimir" } else { "Thor" },
+        "effective_quorum_required": "1",
+        "idempotency_key": id,
+        "action": {
+            "mode": mode,
+            "target_resource_ref": target,
+            "rollback_ref": request["rollback_contract"],
+            "stop_condition": {"summary": "Stops when health or service levels get worse"},
+            "blast_radius": {"summary": "One resource"},
+        },
+        "approval_context": {
+            "title": title, "summary": summary, "reason": request["reason"], "origin": "agent",
+        },
+    });
+    let expires = tx.now_s + REQUEST_LIFETIME_S;
+    tx.sql(&format!(
+        "INSERT INTO state_kv (key, value, updated_at) \
+         VALUES ({}, jsonb_set({}::jsonb, '{{approval_context,expires_at}}', \
+           to_jsonb(to_char(to_timestamp({expires}) AT TIME ZONE 'UTC', \
+             'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'))), clock_timestamp()) \
+         ON CONFLICT (key) DO NOTHING",
+        pg_quote_literal(&format!("hil_park:{id}")),
+        super::super::store::json_literal(&record),
+    ))
+    .await?;
+    request["expires_s"] = json!(expires);
+    tx.set_state(&format!("open:{id}"), &request).await
+}
+
+/// Publishes a decision. A person who asked for a change cannot approve it.
+async fn decided(
+    tx: &mut AgentTx<'_>,
+    id: &str,
+    request: &Value,
+    answer: &Value,
+) -> Result<(), String> {
+    let approver = text(answer, "actor");
+    let mut reason = text(answer, "reason").to_string();
+    let decision = match text(answer, "decision").to_ascii_lowercase().as_str() {
+        "approve" | "approved" if approver.is_empty() || approver == text(request, "requested_by") => {
+            reason = String::from("the_approver_must_be_another_known_person");
+            "rejected"
+        }
+        "approve" | "approved" => "approved",
+        "reject" | "rejected" | "deny" | "denied" => "rejected",
+        "expired" => "expired",
+        _ => return Err(String::from("unknown_approval_decision")),
+    };
+    close_request(tx, id, decision).await?;
+    let resource = text(request, "resource_ref");
+    let payload = json!({
+        "action_kind": format!("approval.{decision}"),
+        "approval_id": id,
+        "subject": request["subject"],
+        "decision": decision,
+        "approver": approver,
+        "reason": reason,
+        "run_id": request["run_id"],
+        "candidate_id": request["candidate_id"],
+        "rule_id": request["rule_id"],
+        "action_type": request["action_type"],
+        "effect": request["effect"],
+        "severity": request["severity"],
+        "resource_ref": resource,
+        "request": if text(request, "subject") == "operator_request" { request.clone() } else { Value::Null },
+    });
+    let correlation = match text(request, "correlation_id") {
+        "" => id,
+        known => known,
+    };
+    let event = NewEvent::new(topic::APPROVAL, correlation, format!("approval:{id}"), payload);
+    let event = if resource.is_empty() { event } else { event.ordered_by(resource) };
+    tx.publish(event).await.map(|_| ())
+}
+
+/// Takes over the decided requests that an operator made from an incident in the console.
+async fn adopt_operator_requests(tx: &mut AgentTx<'_>) -> Result<(), String> {
+    let rows = tx
+        .sql(&format!(
+            "SELECT park.value::text, decision.value::text FROM state_kv park \
+             JOIN state_kv decision ON decision.key = 'console_v1:operations:hil_decision:' \
+               || (park.value->>'approval_id') \
+             WHERE park.key LIKE 'hil_park:%' AND park.value->>'status' = 'pending' \
+               AND park.value->'approval_context'->>'origin' = '{LAUNCHPAD}' LIMIT 20"
+        ))
+        .await?;
+    for row in rows {
+        let parse = |index| {
+            serde_json::from_str::<Value>(cell(&row, index))
+                .map_err(|_| String::from("operator_request_invalid"))
+        };
+        let (park, answer) = (parse(0)?, parse(1)?);
+        let request = json!({
+            "subject": "operator_request",
+            "requested_by": park["submitter_oid"],
+            "correlation_id": park["correlation_id"],
+            "resource_ref": park["action"]["target_resource_ref"],
+            "action_type": park["action_type"],
+            "rule_id": park["rule_id"],
+            "severity": park["severity"],
+            "category": park["category"],
+            "reason": park["approval_context"]["reason"],
+            "rollback_contract": "",
+            // An operator's request cannot promote an action type, so it follows the catalog.
+            "mode": super::forseti::mode_of(tx, text(&park, "action_type")).await?,
+        });
+        decided(tx, text(&park, "approval_id"), &request, &answer).await?;
+    }
+    Ok(())
+}
+
+/// Stores an alert for the console and the configured channels, and records the handoff.
+async fn tell_people(
+    tx: &mut AgentTx<'_>,
+    event: &AgentEvent,
+    severity: &str,
+    title: String,
+    detail: &str,
+) -> Result<(), String> {
+    let resource = event.text("resource_ref");
+    let alert = OperationalAlertEvent {
+        source: String::from("agents"),
+        alert_kind: event.topic.replace("object.", "agent_").replace('-', "_"),
+        severity: AlertSeverity::parse_lossy(severity),
+        subscription_id: resource.split('/').next().unwrap_or("agents").to_string(),
+        resource_id: resource.to_string(),
+        title: title.clone(),
+        summary: detail.to_string(),
+        recommended_guard: None,
+        evidence_digest: format!("agent-event:{}", event.seq),
+        observed_at: event.emitted_at.clone(),
+    };
+    let alert_id = digest(&format!("agent-alert:{}", event.idempotency_key))[..16].to_string();
+    tx.sql(&build_operational_alert_persist_sql(&alert_id, &alert)).await?;
+    enqueue_finding_deliveries(tx.client, &alert_id, &alert).await.map_err(String::from)?;
+    let payload = json!({
+        "alert_id": alert_id, "title": title, "severity": severity, "reason": detail,
+        "resource_ref": resource, "cause_topic": event.topic,
+    });
+    let key = format!("handoff:{}:{}", event.topic, event.idempotency_key);
+    tx.publish(follow_up(event, topic::HANDOFF_ESCALATION, key, payload)).await.map(|_| ())
+}
+
+pub(super) async fn bragi(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String> {
+    match event.topic.as_str() {
+        topic::VERDICT => {
+            // A rule finding already has its own alert. A signal without a safe action has none.
+            let unresolved = event.text("route") == "abstain" && event.text("finding_id").is_empty();
+            if !unresolved || !matches!(event.text("severity"), "critical" | "high") {
+                return Ok(());
+            }
+            // One message for each problem and hour. The audit chain still has every event.
+            let told = format!("told:{}|{}", event.text("rule_id"), event.text("resource_ref"));
+            let last = tx.state(&told).await?.and_then(|value| value["at_s"].as_i64());
+            if last.is_some_and(|at| at + 3600 > tx.now_s) {
+                return Ok(());
+            }
+            tx.set_state(&told, &json!({"at_s": tx.now_s})).await?;
+            let title = format!("The agents need help: {}", event.text("rule_id"));
+            tell_people(tx, event, event.text("severity"), title, event.text("reason")).await
+        }
+        topic::AGENT_HEALTH if event.text("state") == "active" => Ok(()),
+        topic::AGENT_HEALTH => {
+            let title = format!("Agent {} is {}", event.text("agent"), event.text("state"));
+            tell_people(tx, event, "high", title, event.text("reason")).await
+        }
+        topic::ISSUE => {
+            let title = event.text("title").to_string();
+            tell_people(tx, event, event.text("severity"), title, event.text("detail")).await
+        }
+        topic::RULE => {
+            let title =
+                format!("Learned rule {} is {}", event.text("rule_id"), event.text("state"));
+            tell_people(tx, event, "low", title, event.text("reason")).await
+        }
+        _ => unexpected(event),
+    }
+}
+
+/// Reports finished conversation turns to the learning agents. It never copies what people wrote.
+pub(super) async fn bragi_tick(tx: &mut AgentTx<'_>) -> Result<(), String> {
+    let cursor = tx.state("turn-cursor").await?;
+    let after = cursor.as_ref().map_or("", |cursor| text(cursor, "at")).to_string();
+    if after.is_empty() {
+        let now = tx.sql("SELECT clock_timestamp()::text").await?;
+        let now = now.first().map_or("", |row| cell(row, 0)).to_string();
+        return tx.set_state("turn-cursor", &json!({"at": now})).await;
+    }
+    let turns = tx
+        .sql(&format!(
+            "SELECT recorded_at::text, md5(principal_id || '|' || conversation_id), turn_id, \
+               turn_index, role FROM conversation_turn \
+             WHERE recorded_at > {}::timestamptz ORDER BY recorded_at, turn_id LIMIT 200",
+            pg_quote_literal(&after)
+        ))
+        .await?;
+    for row in &turns {
+        let conversation = cell(row, 1);
+        let base = json!({"conversation_ref": conversation, "at": cell(row, 0)});
+        if cell(row, 3) == "0" {
+            let key = format!("conversation:{conversation}");
+            tx.publish(NewEvent::new(topic::CONVERSATION, conversation, key, base.clone())).await?;
+        }
+        let mut turn = base;
+        turn["role"] = json!(cell(row, 4));
+        turn["turn_index"] = json!(cell(row, 3).parse::<i64>().unwrap_or(0));
+        let key = format!("turn:{conversation}:{}", cell(row, 2));
+        tx.publish(NewEvent::new(topic::TURN, conversation, key, turn)).await?;
+    }
+    if let Some(row) = turns.last() {
+        tx.set_state("turn-cursor", &json!({"at": cell(row, 0)})).await?;
+    }
+    let reviews = tx
+        .sql(&format!(
+            "SELECT review_id, state, array_to_json(reasons)::text, COALESCE(proposal_kind, '') \
+             FROM post_turn_review WHERE updated_at > {}::timestamptz - interval '1 minute' \
+             ORDER BY updated_at LIMIT 200",
+            pg_quote_literal(&after)
+        ))
+        .await?;
+    for row in &reviews {
+        let id = digest(cell(row, 0));
+        let payload = json!({
+            "review_ref": id, "state": cell(row, 1), "proposal_kind": cell(row, 3),
+            "reasons": serde_json::from_str::<Value>(cell(row, 2)).unwrap_or(Value::Null),
+        });
+        let key = format!("review:{id}:{}", cell(row, 1));
+        tx.publish(NewEvent::new(topic::POST_TURN_REVIEW, id, key, payload)).await?;
+    }
+    Ok(())
+}

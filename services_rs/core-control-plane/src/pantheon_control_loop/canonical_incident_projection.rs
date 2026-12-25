@@ -3,7 +3,7 @@
 //! Correlates active `ontology_finding` violations (`critical`/`high`/`medium`) into
 //! deterministic, bounded canonical incident lifecycle envelopes (`incident.open` and
 //! evidence-governed `incident.transition` -> `resolved`) published by `Forseti` onto
-//! `TOPIC_OBJECT_VERDICT` for `Saga` (the sole writer of the hash-chained `audit_log`).
+//! `object.verdict` for `Saga` (the sole writer of the hash-chained `audit_log`).
 //!
 //! PostgreSQL triggers (`0008`, `0012`, `0071`) project canonical `incident.open` and
 //! `incident.transition` entries automatically into `operator_incident_projection`.
@@ -400,8 +400,8 @@ pub fn build_incident_open_envelope(
         event_id,
         correlation_id: group.correlation_id.clone(),
         idempotency_key: format!("incident:open:{}:{}", group.incident_id, now_iso),
-        topic: String::from(TOPIC_OBJECT_VERDICT),
-        publisher: String::from(PantheonAgent::Forseti.as_str()),
+        topic: String::from(topic::VERDICT),
+        publisher: String::from("Forseti"),
         emitted_at: now_iso.to_string(),
         payload: json!({
             "kind": "incident.open",
@@ -446,8 +446,8 @@ pub fn build_incident_resolve_envelope(
         event_id,
         correlation_id: proj.correlation_id.clone(),
         idempotency_key: format!("incident:resolve:{}:{}", proj.canonical_incident_id, now_iso),
-        topic: String::from(TOPIC_OBJECT_VERDICT),
-        publisher: String::from(PantheonAgent::Forseti.as_str()),
+        topic: String::from(topic::VERDICT),
+        publisher: String::from("Forseti"),
         emitted_at: now_iso.to_string(),
         payload: json!({
             "kind": "incident.transition",
@@ -516,6 +516,29 @@ fn collect_scope_subscriptions(val: &Value, out: &mut BTreeMap<String, String>) 
     if let Some(id) = val.get("subscription_id").and_then(Value::as_str) {
         record(id);
     }
+}
+
+/// A query that returns a row when the incident of this event is already open or was closed later.
+/// Several replicas can detect the same incident before the first one is audited.
+pub(crate) fn already_open_sql(event: &AgentEvent) -> Option<String> {
+    if event.text("kind") != "incident.open"
+        || !event.correlation_id.starts_with(AUTO_INCIDENT_CORRELATION_PREFIX)
+    {
+        return None;
+    }
+    let incident = pg_quote_literal(event.text("incident_id"));
+    let correlation = pg_quote_literal(&event.correlation_id);
+    let emitted = pg_quote_literal(&event.emitted_at);
+    Some(format!(
+        "SELECT 1 FROM operator_incident_projection \
+         WHERE correlation_id = {correlation} AND canonical_incident_id = {incident} \
+           AND valid_to_seq IS NULL AND has_canonical_incident AND (\
+             projected_state NOT IN ('closed', 'resolved') OR EXISTS (SELECT 1 FROM audit_log \
+               WHERE correlation_id = {correlation} AND action_kind = 'incident.transition' \
+                 AND entry->>'incident_id' = {incident} \
+                 AND entry->>'to_state' IN ('closed', 'resolved') \
+                 AND (entry->>'recorded_at')::timestamptz >= {emitted}::timestamptz))"
+    ))
 }
 
 /// Reads active `ontology_finding` rows and current `operator_incident_projection` state,

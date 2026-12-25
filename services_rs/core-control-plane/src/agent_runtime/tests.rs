@@ -1,0 +1,623 @@
+//! PostgreSQL tests for the agents: delivery rules first, then complete situations.
+#![allow(clippy::expect_used, clippy::panic)]
+
+use super::*;
+use crate::test_database::{with_test_database, TestDatabase};
+use fdai_agents::spec::topic;
+use fdai_http_runtime::pg_adapter::pg_quote_literal;
+use std::collections::BTreeSet;
+use std::sync::Mutex;
+
+/// Answers like the isolated executor and remembers what it was asked to do.
+#[derive(Default)]
+struct FakeExecutor {
+    calls: Mutex<Vec<(String, Value)>>,
+    /// How many calls fail as if the executor were not reachable.
+    outages: Mutex<u32>,
+}
+
+impl FakeExecutor {
+    fn called(&self, path: &str) -> usize {
+        self.calls.lock().expect("calls").iter().filter(|(p, _)| p.ends_with(path)).count()
+    }
+}
+
+struct SharedExecutor(Arc<FakeExecutor>);
+
+impl Executor for SharedExecutor {
+    fn call<'a>(&'a self, path: &'a str, body: &'a Value) -> ExecutorAnswer<'a> {
+        Box::pin(async move {
+            let mut outages = self.0.outages.lock().expect("outages");
+            if *outages > 0 {
+                *outages -= 1;
+                return Err(String::from("executor_not_reachable"));
+            }
+            self.0.calls.lock().expect("calls").push((path.to_string(), body.clone()));
+            Ok(match path {
+                "/internal/executor/dry-run" => (
+                    200,
+                    json!({"passed": true, "dry_run_id": "dry-1", "dry_run_digest": "digest"}),
+                ),
+                "/internal/executor/execute" => {
+                    assert!(!body["approver_id"].as_str().unwrap_or("").is_empty());
+                    (200, json!({"execution_id": "exec-1", "provider_effect_applied": true}))
+                }
+                _ => (200, json!({})),
+            })
+        })
+    }
+}
+
+struct Lab {
+    db: TestDatabase,
+    runtime: AgentRuntime,
+    executor: Arc<FakeExecutor>,
+}
+
+const RULE: &str = "vm.tag.required";
+const ACTION: &str = "remediate.tag-add";
+
+impl Lab {
+    async fn new(db: TestDatabase) -> Self {
+        let executor = Arc::new(FakeExecutor::default());
+        let mut runtime = AgentRuntime::new(&db.dsn).expect("runtime");
+        runtime.ports =
+            Arc::new(Ports { executor: Box::new(SharedExecutor(Arc::clone(&executor))) });
+        let action = |name: &str, rollback: &str| {
+            json!({
+                "name": name, "irreversible": false, "rollback_contract": rollback,
+                "t0_max_autonomy": "enforce_hil", "min_shadow_samples": 2, "min_accuracy": 0.9,
+            })
+        };
+        let lab = Self { db, runtime, executor };
+        lab.setting(
+            crate::catalog_materializer::ACTION_TYPE_LIST_KEY,
+            &json!({"action_types": [
+                action(ACTION, "restore_previous_tags"),
+                action("ops.scale-out", "scale_back"),
+                action("remediate.right-size", "restore_size"),
+                action("tool.run-chaos-experiment", "stop_experiment"),
+            ]}),
+        )
+        .await;
+        lab.tick_all().await;
+        lab
+    }
+
+    async fn setting(&self, key: &str, value: &Value) {
+        self.db
+            .query(&format!(
+                "INSERT INTO state_kv (key, value, updated_at) VALUES ({}, {}::jsonb, now()) \
+                 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+                pg_quote_literal(key),
+                store::json_literal(value)
+            ))
+            .await;
+    }
+
+    /// Runs the scheduled work of every agent once.
+    async fn tick_all(&self) {
+        self.db.query("UPDATE agent_runtime SET next_tick_at = now()").await;
+        for _ in SPECS {
+            self.runtime.tick_next().await.expect("tick");
+        }
+    }
+
+    /// Lets the agents work until no event waits, like the running service does.
+    async fn settle(&self) {
+        for _ in 0..4 {
+            for _ in 0..3000 {
+                if !self.runtime.run_next().await.expect("event") {
+                    break;
+                }
+            }
+            self.tick_all().await;
+        }
+        let failed = self
+            .db
+            .query(
+                "SELECT d.agent, e.topic, d.last_error FROM agent_event_delivery d \
+                 JOIN agent_event e USING (seq) WHERE d.state <> 'done' OR d.last_error IS NOT NULL",
+            )
+            .await;
+        assert!(failed.is_empty(), "unfinished events: {failed:?}");
+        let errors = self
+            .db
+            .query("SELECT agent, last_error FROM agent_runtime WHERE last_error IS NOT NULL")
+            .await;
+        assert!(errors.is_empty(), "failed scheduled work: {errors:?}");
+    }
+
+    async fn publish(&self, event: NewEvent) {
+        let publisher = fdai_agents::spec::owner_of(&event.topic).expect("owner");
+        self.runtime.publish(publisher, &[event]).await.expect("publish");
+    }
+
+    async fn count(&self, topic: &str, filter: &str) -> usize {
+        let sql =
+            format!("SELECT count(*) FROM agent_event WHERE topic = '{topic}' AND ({filter})");
+        self.db.scalar(&sql).await.parse().expect("count")
+    }
+
+    async fn resource(&self, id: &str) {
+        self.db
+            .query(&format!(
+                "INSERT INTO ontology_resource (id, object_type, properties) \
+                 VALUES ({}, 'Resource', '{{\"type\": \"compute.vm\"}}') ON CONFLICT DO NOTHING",
+                pg_quote_literal(id)
+            ))
+            .await;
+    }
+
+    /// Stores a finding the way the policy check does. Returns its id.
+    async fn finding(&self, resource: &str, severity: &str) -> String {
+        self.resource(resource).await;
+        let id = self
+            .db
+            .scalar(&format!(
+                "INSERT INTO ontology_finding (rule_id, resource_ref, severity, state, detected_at) \
+                 VALUES ('{RULE}', '{resource}', '{severity}', 'open', now()) RETURNING id::text"
+            ))
+            .await;
+        self.finding_change(&id, resource, severity, "opened").await;
+        id
+    }
+
+    async fn finding_change(&self, id: &str, resource: &str, severity: &str, change: &str) {
+        let mut client = PgWireClient::connect(&self.db.cfg).await.expect("connect");
+        let change = json!({
+            "change": change, "finding_id": id, "rule_id": RULE, "action_type": ACTION,
+            "category": "security", "severity": severity, "resource_ref": resource,
+            "resource_name": resource, "resource_type": "compute.vm", "reason": "tag_missing",
+        });
+        remember_findings(&mut client, &[change]).await.expect("remember");
+        client.terminate().await.expect("close");
+    }
+
+    async fn resolve(&self, id: &str, resource: &str) {
+        self.db
+            .query(&format!(
+                "UPDATE ontology_finding SET state = 'resolved', resolved_at = now() \
+                 WHERE id = '{id}'"
+            ))
+            .await;
+        self.finding_change(id, resource, "low", "resolved").await;
+    }
+
+    /// Answers every open question like a person in the console does.
+    async fn decide_all(&self, decision: &str) -> usize {
+        let open = self
+            .db
+            .query(
+                "SELECT value->>'approval_id' FROM state_kv \
+                 WHERE key LIKE 'hil_park:%' AND value->>'status' = 'pending'",
+            )
+            .await;
+        for row in &open {
+            self.setting(
+                &format!("console_v1:operations:hil_decision:{}", row[0]),
+                &json!({"decision": decision, "reason": "checked", "actor": "person-1"}),
+            )
+            .await;
+        }
+        self.settle().await;
+        open.len()
+    }
+
+    async fn run_state(&self, resource: &str) -> String {
+        self.db
+            .scalar(&format!(
+                "SELECT payload->>'state' FROM agent_event WHERE topic = 'object.action-run' \
+                 AND payload->>'resource_ref' = '{resource}' ORDER BY seq DESC LIMIT 1"
+            ))
+            .await
+    }
+
+    async fn enforce(&self) {
+        let mode = json!({"mode": "enforce"});
+        self.setting(&agents::forseti::mode_key(ACTION), &mode).await;
+    }
+
+    fn signal(&self, resource: &str, kind: &str, id: &str) -> IncomingSignal {
+        IncomingSignal {
+            resource_id: resource.into(),
+            resource_type: "compute.vm".into(),
+            change_kind: kind.into(),
+            source: "test".into(),
+            source_event_id: Some(id.into()),
+        }
+    }
+
+    async fn send(&self, signal: IncomingSignal) {
+        SignalSink::Runtime(self.runtime.clone()).send(&[signal]).await.expect("signal");
+    }
+
+    async fn sample(&self, resource: &str, concept: &str, hour: u32, values: &[f64]) {
+        let payload = json!({
+            "kind": "sample.metric", "resource_ref": resource, "resource_type": "compute.vm",
+            "concept": concept, "hour": hour.to_string(), "values": values,
+        });
+        let key = format!("{resource}|{concept}|{hour}");
+        self.publish(NewEvent::new(topic::EVENT, key.clone(), key, payload).ordered_by(resource))
+            .await;
+    }
+}
+
+macro_rules! agent_tests {
+    ($($name:ident($lab:ident) $body:block)*) => {$(
+        #[tokio::test]
+        #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+        async fn $name() {
+            with_test_database(|db| async move {
+                let $lab = Lab::new(db).await;
+                $body
+            })
+            .await;
+        }
+    )*};
+}
+
+agent_tests! {
+    only_the_owner_publishes_a_topic_and_a_repeated_event_is_ignored(lab) {
+        let event = || NewEvent::new(topic::VERDICT, "c", "same-key", json!({"kind": "other"}));
+        let refused = lab.runtime.publish(AgentName::Thor, &[event()]).await;
+        assert!(refused.is_err(), "Thor does not own verdicts");
+        lab.publish(event()).await;
+        lab.publish(event()).await;
+        assert_eq!(lab.count(topic::VERDICT, "true").await, 1);
+        let receivers = lab.db.query("SELECT agent FROM agent_event_delivery JOIN agent_event USING (seq) \
+            WHERE topic = 'object.verdict' ORDER BY 1").await;
+        assert_eq!(receivers.concat(), ["Bragi", "Odin", "Saga", "Thor"]);
+    }
+
+    a_stopped_process_loses_no_event_and_handles_none_twice(lab) {
+        lab.publish(NewEvent::new(topic::VERDICT, "c", "k", json!({"kind": "cycle_summary"}))).await;
+        // The first process stops while it holds a claimed event.
+        let mut client = PgWireClient::connect(&lab.db.cfg).await.expect("connect");
+        client.simple_query("BEGIN").await.expect("begin");
+        assert!(store::claim(&mut client).await.expect("claim").is_some());
+        drop(client);
+        lab.settle().await;
+        let audited = lab.db.scalar(
+            "SELECT count(*) FROM audit_log WHERE entry->>'idempotency_key' = 'k'").await;
+        assert_eq!(audited, "1");
+    }
+
+    a_failing_event_is_retried_then_set_aside_and_an_operator_can_redrive_it(lab) {
+        // Mimir cannot read this candidate, whatever the number of attempts.
+        let broken = json!({"kind": "adjust_rule", "candidate_id": "x"});
+        lab.publish(NewEvent::new(topic::RULE_CANDIDATE, "c", "k", broken)).await;
+        let state = "SELECT state || attempts FROM agent_event_delivery WHERE agent = 'Mimir'";
+        for _ in 0..60 {
+            lab.db.query("UPDATE agent_event_delivery SET next_attempt_at = now() \
+                WHERE state = 'pending'").await;
+            if !lab.runtime.run_next().await.expect("run") { break; }
+        }
+        assert_eq!(lab.db.scalar(state).await, "dead8");
+        lab.tick_all().await;
+        assert_eq!(lab.count(topic::AGENT_HEALTH,
+            "payload->>'agent' = 'Mimir' AND payload->>'state' = 'degraded'").await, 1);
+        let mut client = PgWireClient::connect(&lab.db.cfg).await.expect("connect");
+        assert_eq!(store::redrive(&mut client, None).await.expect("redrive"), 1);
+        assert_eq!(lab.db.scalar(state).await, "pending0");
+    }
+
+    events_of_one_resource_stay_in_order_while_others_continue(lab) {
+        lab.settle().await;
+        let before: i64 =
+            lab.db.scalar("SELECT max(seq) FROM agent_event").await.parse().expect("seq");
+        for n in 0..6 {
+            let resource = if n % 2 == 0 { "r-even" } else { "r-odd" };
+            let event = NewEvent::new(topic::VERDICT, "c", format!("k{n}"), json!({"kind": "x"}));
+            lab.publish(event.ordered_by(resource)).await;
+        }
+        let mut first = PgWireClient::connect(&lab.db.cfg).await.expect("connect");
+        let mut second = PgWireClient::connect(&lab.db.cfg).await.expect("connect");
+        first.simple_query("BEGIN").await.expect("begin");
+        second.simple_query("BEGIN").await.expect("begin");
+        let mut keys = BTreeSet::new();
+        for client in [&mut first, &mut second] {
+            for _ in 0..4 {
+                let claimed = store::claim(client).await.expect("claim").expect("event");
+                keys.insert((claimed.agent, claimed.event.ordering_key, claimed.event.seq));
+                // Hide the claimed row from this transaction's next claim.
+                client.simple_query(&format!(
+                    "UPDATE agent_event_delivery SET next_attempt_at = 'infinity' \
+                     WHERE agent = '{}' AND seq = {}", claimed.agent, claimed.event.seq,
+                )).await.expect("hide");
+            }
+        }
+        // Four receivers and two resources: only the first event of each pair was available.
+        assert!(keys.iter().all(|(_, _, seq)| *seq <= before + 2), "{keys:?}");
+        assert_eq!(keys.len(), 8);
+    }
+
+    a_shadow_finding_goes_from_judgment_to_a_closed_case_without_a_change(lab) {
+        lab.finding("vm-1", "medium").await;
+        lab.settle().await;
+        assert_eq!(lab.run_state("vm-1").await, "awaiting_approval");
+        assert_eq!(lab.decide_all("approve").await, 1);
+        assert_eq!(lab.run_state("vm-1").await, "recorded");
+        assert_eq!(lab.executor.called("/execute"), 0);
+        let case = lab.db.query(
+            "SELECT outcome_label, metadata->>'person_decided', \
+             jsonb_array_length(metadata->'steps') > 5 FROM case_history").await;
+        assert_eq!(case, [["agreed_in_shadow", "true", "t"]]);
+        assert_eq!(lab.db.scalar("SELECT value->>'total' FROM agent_state \
+            WHERE agent = 'Norns' AND key LIKE 'experience:%'").await, "1");
+    }
+
+    an_approved_change_runs_once_and_heimdall_confirms_its_effect(lab) {
+        lab.enforce().await;
+        let id = lab.finding("vm-1", "high").await;
+        lab.settle().await;
+        assert_eq!(lab.executor.called("/execute"), 0, "nothing runs before the approval");
+        lab.decide_all("approve").await;
+        assert_eq!(lab.run_state("vm-1").await, "executed");
+        lab.resolve(&id, "vm-1").await;
+        lab.settle().await;
+        assert_eq!(lab.run_state("vm-1").await, "succeeded");
+        assert_eq!(lab.executor.called("/execute"), 1);
+        assert_eq!(lab.executor.called("/verify-effect"), 1);
+        assert_eq!(lab.db.scalar("SELECT outcome_label FROM case_history").await, "succeeded");
+        assert_eq!(lab.db.scalar("SELECT count(*) FROM agent_state \
+            WHERE key LIKE 'lock:%'").await, "0");
+    }
+
+    a_change_without_effect_is_rolled_back_and_people_are_told(lab) {
+        lab.enforce().await;
+        lab.finding("vm-1", "high").await;
+        lab.settle().await;
+        lab.decide_all("approve").await;
+        let mut later = Lab { runtime: lab.runtime.clone(), executor: Arc::clone(&lab.executor), db: lab.db };
+        later.runtime.clock_offset_s = 3600;
+        later.settle().await;
+        assert_eq!(later.run_state("vm-1").await, "rolled_back");
+        assert_eq!(later.executor.called("/rollback"), 1);
+        assert_eq!(later.count(topic::ISSUE, "payload->>'title' LIKE '%rolled back%'").await, 1);
+        assert_eq!(later.count(topic::HANDOFF_ESCALATION, "true").await, 1);
+    }
+
+    an_executor_outage_delays_a_change_but_does_not_repeat_it(lab) {
+        lab.enforce().await;
+        lab.finding("vm-1", "medium").await;
+        lab.settle().await;
+        *lab.executor.outages.lock().expect("outages") = 1;
+        lab.db.query("INSERT INTO state_kv (key, value, updated_at) \
+            SELECT 'console_v1:operations:hil_decision:' || (value->>'approval_id'), \
+              '{\"decision\": \"approve\", \"actor\": \"person-1\"}', now() \
+            FROM state_kv WHERE key LIKE 'hil_park:%'").await;
+        lab.tick_all().await;
+        while lab.runtime.run_next().await.expect("run") {}
+        assert_eq!(lab.run_state("vm-1").await, "awaiting_approval");
+        lab.db.query("UPDATE agent_event_delivery SET next_attempt_at = now(), last_error = NULL").await;
+        lab.db.query("UPDATE agent_runtime SET last_error = NULL").await;
+        lab.settle().await;
+        assert_eq!(lab.run_state("vm-1").await, "executed");
+        assert_eq!(lab.executor.called("/execute"), 1);
+    }
+
+    the_kill_switch_and_a_stopped_agent_hold_every_change(lab) {
+        lab.enforce().await;
+        let stop = |stopped: bool| json!({"stopped": stopped, "actor": "owner", "reason": "test"});
+        lab.runtime.set_kill_switch(&stop(true)).await.expect("stop");
+        lab.finding("vm-1", "medium").await;
+        lab.settle().await;
+        lab.decide_all("approve").await;
+        assert_eq!(lab.run_state("vm-1").await, "held");
+        assert_eq!(lab.executor.called("/dry-run"), 0);
+        lab.runtime.set_kill_switch(&stop(false)).await.expect("allow");
+        lab.settle().await;
+        assert_eq!(lab.run_state("vm-1").await, "executed");
+        assert_eq!(lab.db.scalar("SELECT count(*) FROM audit_log \
+            WHERE action_kind LIKE 'governance.changes_%'").await, "2");
+    }
+
+    a_resolved_finding_withdraws_its_question(lab) {
+        let id = lab.finding("vm-1", "medium").await;
+        lab.settle().await;
+        lab.resolve(&id, "vm-1").await;
+        lab.settle().await;
+        assert_eq!(lab.run_state("vm-1").await, "superseded");
+        assert_eq!(lab.db.scalar("SELECT value->>'status' FROM state_kv \
+            WHERE key LIKE 'hil_park:%'").await, "cancelled");
+    }
+
+    an_unanswered_question_expires(lab) {
+        lab.finding("vm-1", "medium").await;
+        lab.settle().await;
+        let mut later = lab;
+        later.runtime.clock_offset_s = 73 * 3600;
+        later.settle().await;
+        assert_eq!(later.run_state("vm-1").await, "expired");
+    }
+
+    refusals_teach_the_agents_and_an_activated_rule_changes_the_next_judgment(lab) {
+        for n in 0..5 {
+            lab.finding(&format!("vm-{n}"), "low").await;
+        }
+        lab.settle().await;
+        assert_eq!(lab.decide_all("reject").await, 5);
+        assert_eq!(lab.count(topic::PATTERN, "payload->>'effect' = 'stop_proposing'").await, 1);
+        assert_eq!(lab.count(topic::RULE, "true").await, 0, "a person must activate the change");
+        assert_eq!(lab.decide_all("approve").await, 1);
+        assert_eq!(lab.count(topic::RULE, "payload->>'state' = 'active'").await, 1);
+        lab.finding("vm-new", "low").await;
+        lab.settle().await;
+        let route = lab.db.query("SELECT payload->>'route', payload->'route_reasons'->>0 \
+            FROM agent_event WHERE topic = 'object.verdict' \
+            AND payload->>'resource_ref' = 'vm-new' ORDER BY seq DESC LIMIT 1").await;
+        assert_eq!(route, [["abstain", "learned_people_refuse"]]);
+    }
+
+    promotion_needs_shadow_evidence_and_then_judges_open_findings_again(lab) {
+        let enforce =
+            json!({"action_type": ACTION, "mode": "enforce", "actor": "owner", "reason": "ready"});
+        let refused = lab.runtime.set_action_mode(&enforce).await.expect_err("no evidence");
+        assert_eq!(refused.1, "not_enough_shadow_evidence");
+        lab.finding("vm-1", "medium").await;
+        lab.finding("vm-2", "medium").await;
+        lab.settle().await;
+        lab.decide_all("approve").await;
+        lab.runtime.set_action_mode(&enforce).await.expect("promoted");
+        lab.settle().await;
+        assert_eq!(lab.run_state("vm-1").await, "awaiting_approval");
+        lab.decide_all("approve").await;
+        assert_eq!(lab.executor.called("/execute"), 2);
+    }
+
+    a_person_cannot_approve_their_own_request(lab) {
+        let park = |id: &str, by: &str| (format!("hil_park:{id}"), json!({
+            "approval_id": id, "status": "pending", "submitter_oid": by, "correlation_id": id,
+            "action_type": ACTION, "severity": "medium",
+            "action": {"target_resource_ref": format!("vm-{id}")},
+            "approval_context": {"origin": "incident-action-launchpad", "reason": "asked"},
+        }));
+        for (key, value) in [park("own", "person-1"), park("other", "person-2")] {
+            lab.setting(&key, &value).await;
+        }
+        lab.decide_all("approve").await;
+        assert_eq!(lab.run_state("vm-other").await, "recorded");
+        assert_eq!(lab.count(topic::ACTION_RUN, "payload->>'resource_ref' = 'vm-own'").await, 0);
+    }
+
+    opposed_proposals_go_to_odin_and_the_more_important_goal_wins(lab) {
+        let verdict_inputs = [("up", "capacity"), ("down", "idle")];
+        for (direction, key) in verdict_inputs {
+            let payload = json!({"resource_ref": "vm-1", "direction": direction, "severity": "medium"});
+            lab.publish(NewEvent::new(topic::CAPACITY_GRADUATION, key, key, payload)
+                .ordered_by("vm-1")).await;
+            lab.settle().await;
+        }
+        assert_eq!(lab.count(topic::ARBITRATION_DECISION, "payload->>'winner' = 'first'").await, 1);
+        assert_eq!(lab.count(topic::ACTION_RUN, "payload->>'state' = 'planned'").await, 1);
+    }
+
+    security_events_reach_a_person_and_a_burst_becomes_one_critical_anomaly(lab) {
+        for n in 0..5 {
+            lab.send(lab.signal("vm-1", "defender_threat", &format!("s{n}"))).await;
+        }
+        lab.settle().await;
+        assert_eq!(lab.count(topic::SECURITY_EVENT, "true").await, 5);
+        assert_eq!(lab.count(topic::ANOMALY, "payload->>'severity' = 'critical'").await, 1);
+        assert_eq!(lab.count(topic::HANDOFF_ESCALATION, "true").await, 2);
+        // Norns asks for a rule once, Mimir drafts it, and Heimdall checks the evidence.
+        assert_eq!(lab.count(topic::RULE_CANDIDATE, "payload->>'kind' = 'new_rule'").await, 1);
+        assert_eq!(lab.count(topic::RETRIEVAL_VALIDATION, "payload->>'valid' = 'true'").await, 1);
+        assert_eq!(lab.count(topic::POLICY, "payload->>'state' = 'draft_needs_author'").await, 1);
+    }
+
+    one_change_marks_the_resource_and_many_changes_mean_drift(lab) {
+        for n in 0..10 {
+            lab.send(lab.signal("vm-1", "delta", &format!("c{n}"))).await;
+        }
+        lab.send(lab.signal("vm-1", "delta", "c9")).await;
+        lab.settle().await;
+        assert_eq!(lab.count(topic::CHANGE, "true").await, 10);
+        assert_eq!(lab.count(topic::DRIFT, "true").await, 1);
+        let marks = lab.runtime.changed_resources().await.expect("marks");
+        assert_eq!(marks.len(), 1);
+        lab.send(lab.signal("vm-1", "delta", "during-the-check")).await;
+        while lab.runtime.run_next().await.expect("run") {}
+        lab.runtime.clear_changed(&marks).await.expect("clear");
+        let left = lab.runtime.changed_resources().await.expect("marks");
+        assert_eq!(left.len(), 1, "a change during the check needs another check");
+        lab.runtime.clear_changed(&left).await.expect("clear");
+        assert!(lab.runtime.changed_resources().await.expect("marks").is_empty());
+    }
+
+    freyr_warns_before_a_disk_is_full_and_heimdall_settles_forecasts(lab) {
+        let rising: Vec<f64> = (0..24).map(|n| 40.0 + f64::from(n) * 1.5).collect();
+        lab.sample("vm-1", "disk_used_percent", 1, &rising).await;
+        let errors: Vec<f64> = (0..24).map(|n| 10.0 + f64::from(n)).collect();
+        lab.sample("vm-1", "error_count", 1, &errors).await;
+        lab.settle().await;
+        assert_eq!(lab.count(topic::CAPACITY_FORECAST, "true").await, 1);
+        assert_eq!(lab.count(topic::FORECAST, "true").await, 1);
+        lab.sample("vm-1", "error_count", 2, &[20.0, 30.0, 60.0]).await;
+        lab.settle().await;
+        assert_eq!(lab.count(topic::FORECAST_OUTCOME, "payload->>'outcome' = 'correct'").await, 1);
+    }
+
+    a_cost_peak_is_found_and_an_idle_resource_is_proposed_for_a_smaller_size(lab) {
+        lab.sample("sub-1/vm-1", "cpu_percent", 1, &[1.0; 48]).await;
+        let mut amounts = vec![10.0; 20];
+        amounts.push(40.0);
+        let payload = json!({"kind": "sample.cost", "scope": "sub-1", "resource_ref": "sub-1",
+            "service": "compute", "currency": "USD", "day": "2026-12-20", "values": amounts});
+        lab.settle().await;
+        lab.publish(NewEvent::new(topic::EVENT, "cost", "cost", payload)).await;
+        lab.settle().await;
+        assert_eq!(lab.count(topic::COST_ANOMALY, "payload->>'severity' = 'high'").await, 1);
+        assert_eq!(lab.count(topic::CAPACITY_GRADUATION, "payload->>'direction' = 'down'").await, 1);
+        assert_eq!(lab.count(topic::ACTION_RUN,
+            "payload->>'action_type' = 'remediate.right-size' AND payload->>'state' = 'planned'").await, 1);
+    }
+
+    repeated_incidents_lower_the_score_and_loki_proposes_an_approved_experiment(lab) {
+        for n in 0..8 {
+            lab.send(lab.signal("vm-1", "anomaly", &format!("a{n}"))).await;
+        }
+        lab.settle().await;
+        assert!(lab.count(topic::RESILIENCE_SCORE, "true").await >= 1);
+        assert_eq!(lab.count(topic::CHAOS_EXPERIMENT, "true").await, 1);
+        assert_eq!(lab.count(topic::ANOMALY, "true").await, 1, "one anomaly for each hour");
+        assert_eq!(lab.run_state("vm-1").await, "awaiting_approval");
+    }
+
+    a_problem_that_returns_after_a_fix_needs_a_person(lab) {
+        lab.enforce().await;
+        let id = lab.finding("vm-1", "medium").await;
+        lab.settle().await;
+        lab.decide_all("approve").await;
+        lab.resolve(&id, "vm-1").await;
+        lab.settle().await;
+        lab.finding("vm-1", "medium").await;
+        lab.settle().await;
+        assert_eq!(lab.count(topic::EVIDENCE_CONFLICT, "true").await, 1);
+        assert_eq!(lab.db.scalar("SELECT count(*) FROM agent_state \
+            WHERE agent = 'Forseti' AND key LIKE 'disputed:%'").await, "1");
+    }
+
+    a_stopped_agent_is_reported_once_and_the_roster_shows_it(lab) {
+        lab.settle().await;
+        let status = lab.runtime.status().await.expect("status");
+        assert_eq!(status["total_active_event_agents"], 15);
+        lab.db.query("UPDATE agent_runtime SET last_seen_at = now() - interval '1 hour', \
+            next_tick_at = 'infinity' WHERE agent = 'Loki'").await;
+        let status = lab.runtime.status().await.expect("status");
+        assert_eq!(status["not_running_agents"], json!(["Loki"]));
+        for _ in 0..2 {
+            lab.db.query("UPDATE agent_runtime SET next_tick_at = now() \
+                WHERE agent = 'Heimdall'").await;
+            lab.runtime.tick_next().await.expect("tick");
+        }
+        assert_eq!(lab.count(topic::AGENT_HEALTH, "payload->>'state' = 'stopped'").await, 1);
+    }
+
+    two_replicas_share_the_work_without_doing_it_twice(lab) {
+        for n in 0..30 {
+            lab.finding(&format!("vm-{n}"), "low").await;
+        }
+        lab.tick_all().await;
+        let workers: Vec<_> = (0..6).map(|_| {
+            // Each worker has its own runtime, like a separate process.
+            let runtime = AgentRuntime { wake: Arc::new(Notify::new()), ..lab.runtime.clone() };
+            tokio::spawn(async move {
+                let mut idle = 0;
+                while idle < 10 {
+                    if runtime.run_next().await.expect("run") { idle = 0; } else {
+                        idle += 1;
+                        tokio::time::sleep(Duration::from_millis(20)).await;
+                    }
+                }
+            })
+        }).collect();
+        for worker in workers { worker.await.expect("worker"); }
+        lab.settle().await;
+        assert_eq!(lab.count(topic::ACTION_RUN, "payload->>'state' = 'planned'").await, 30);
+        assert_eq!(lab.db.scalar("SELECT count(*) FROM state_kv \
+            WHERE key LIKE 'hil_park:%'").await, "20", "Var asks a limited number of questions");
+        assert_eq!(lab.db.scalar("SELECT count(*) - count(DISTINCT event_id) FROM audit_log").await, "0");
+    }
+}

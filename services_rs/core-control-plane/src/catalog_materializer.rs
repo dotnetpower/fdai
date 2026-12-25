@@ -538,6 +538,9 @@ pub(crate) fn build_action_types_and_gates(repo_root: &Path) -> (Value, Value, u
             "default_mode": default_mode,
             "irreversible": doc.get("irreversible").and_then(Value::as_bool).unwrap_or(false),
             "rollback_contract": str_field(&doc, "rollback_contract"),
+            "t0_max_autonomy": doc.pointer("/ceiling_by_tier/t0/max_autonomy").cloned().unwrap_or(Value::Null),
+            "min_shadow_samples": doc.pointer("/promotion_gate/min_samples").cloned().unwrap_or(Value::Null),
+            "min_accuracy": doc.pointer("/promotion_gate/min_accuracy").cloned().unwrap_or(Value::Null),
             "description": str_field(&doc, "description"),
         }));
         gate_rows.push(json!({

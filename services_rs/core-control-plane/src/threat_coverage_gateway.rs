@@ -37,7 +37,7 @@ use fdai_domain_core::visibility_kev_edr_engine::{
     evaluate_edr_tamper_and_byovd, evaluate_kev_emergency_patch_sla, evaluate_post_patch_closure,
     evaluate_sensor_coverage_gap, EdrTamperObservation, KevExposureRecord, PostPatchEvidence,
 };
-use crate::pantheon_control_loop::RelayChangeNotification;
+use crate::agent_runtime::{IncomingSignal, SignalSink};
 use crate::subscription_shield_gateway::SubscriptionShieldGatewayState;
 use fdai_domain_core::threat_fleet_lifecycle::{
     aggregate_fleet_15_trend_matrix, build_pantheon_handoff_for_wave,
@@ -53,14 +53,13 @@ use fdai_http_runtime::axum::{
 use fdai_http_runtime::serde::Deserialize;
 use fdai_http_runtime::serde_json::{self, json, Value};
 use std::time::{SystemTime, UNIX_EPOCH};
-use tokio::sync::mpsc;
 
 /// Shared state wiring the Threat Coverage Gateway to live multi-subscription Shield telemetry
 /// and the 15-agent Pantheon event-bus relay without granting execution authority.
 #[derive(Clone)]
 pub struct ThreatCoverageGatewayState {
     shield_state: SubscriptionShieldGatewayState,
-    pantheon_relay: Option<mpsc::Sender<RelayChangeNotification>>,
+    pantheon_relay: Option<SignalSink>,
     max_freshness_secs: u64,
 }
 
@@ -78,7 +77,7 @@ impl ThreatCoverageGatewayState {
     #[must_use]
     pub fn new(
         shield_state: SubscriptionShieldGatewayState,
-        pantheon_relay: Option<mpsc::Sender<RelayChangeNotification>>,
+        pantheon_relay: Option<SignalSink>,
     ) -> Self {
         Self {
             shield_state,
@@ -100,25 +99,26 @@ fn unix_now_ms() -> i64 {
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
-fn emit_pantheon_relay(
-    relay: Option<&mpsc::Sender<RelayChangeNotification>>,
+async fn emit_pantheon_relay(
+    relay: Option<&SignalSink>,
     resource_id: String,
     resource_type: &str,
     change_kind: &str,
 ) -> &'static str {
-    let Some(tx) = relay else {
+    let Some(sink) = relay else {
         return "unbound";
     };
-    let notif = RelayChangeNotification {
+    let notif = IncomingSignal {
         resource_id,
         resource_type: String::from(resource_type),
         change_kind: String::from(change_kind),
         source: String::from("threat_coverage_gateway"),
+        source_event_id: None,
     };
-    match tx.try_send(notif) {
-        Ok(()) => "emitted",
-        Err(mpsc::error::TrySendError::Full(_)) => "channel_full_dropped",
-        Err(mpsc::error::TrySendError::Closed(_)) => "channel_closed",
+    if sink.send(&[notif]).await.is_ok() {
+        "emitted"
+    } else {
+        "not_stored"
     }
 }
 
@@ -475,7 +475,7 @@ async fn post_evaluate_wave(
                 format!("threat/{trend_id}/{target_hint}"),
                 "security_threat_evaluation",
                 kind,
-            );
+            ).await;
             (
                 StatusCode::OK,
                 Json(json!({
@@ -510,7 +510,7 @@ async fn post_verify_independent_effect(
             format!("effect/{}", verdict.execution_id),
             "independent_effect_verification",
             "auto_rollback_required",
-        )
+        ).await
     } else {
         "not_triggered"
     };
@@ -546,7 +546,7 @@ async fn post_evaluate_promotion_gate(
             format!("promotion/{}", verdict.action_type),
             "security_action_lifecycle",
             "recall_demoted_to_shadow",
-        )
+        ).await
     } else {
         "not_triggered"
     };
@@ -683,8 +683,8 @@ mod tests {
         };
         shield.seed_live_telemetry_for_test(snap, receipt, 2, now_ms);
 
-        let (tx, mut rx) = mpsc::channel(8);
-        let gw_state = ThreatCoverageGatewayState::new(shield, Some(tx));
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let gw_state = ThreatCoverageGatewayState::new(shield, Some(SignalSink::Channel(tx)));
         let (st_live, Json(live)) = get_live_coverage_matrix(
             State(gw_state.clone()),
             Query(LiveMatrixQuery::default()),

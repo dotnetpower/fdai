@@ -237,7 +237,7 @@ pub fn spawn_persist_alerts_to_inbox(signals: &[AdminAlertSignal]) {
     });
 }
 
-async fn post_thor_json(path: &str, payload: &Value) -> Result<(u16, Value), String> {
+pub(crate) async fn post_thor_json(path: &str, payload: &Value) -> Result<(u16, Value), String> {
     let thor_base = std::env::var("FDAI_EXECUTOR_URL")
         .ok()
         .map(|s| s.trim().trim_end_matches('/').to_string())

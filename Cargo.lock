@@ -860,6 +860,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "fdai-agents"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "fdai-aks-commerce"
 version = "0.1.0"
 dependencies = [
@@ -920,6 +928,7 @@ version = "0.1.0"
 dependencies = [
  "fdai-adapter-cloud",
  "fdai-adapter-kafka",
+ "fdai-agents",
  "fdai-contracts",
  "fdai-diagnostics",
  "fdai-domain-core",
