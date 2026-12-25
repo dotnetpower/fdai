@@ -481,6 +481,8 @@ export type StencilPanelDescriptor = {
   required_workloads: string[];
   required_loops: string[];
   required_addons: string[];
+  /** Menus this menu cannot work without; absent in catalogs from an older Hub. */
+  required_panels?: string[];
   feature_ids: string[];
 };
 
@@ -638,6 +640,7 @@ function validStencilPanelDescriptor(value: unknown): value is StencilPanelDescr
     && boundedDisplayText(panel.label)
     && boundedDisplayText(panel.label_ko)
     && typeof panel.locked === "boolean"
+    && (panel.required_panels === undefined || Array.isArray(panel.required_panels))
     && ["required_workloads", "required_loops", "required_addons", "feature_ids"]
       .every((field) => Array.isArray(panel[field])
         && (panel[field] as unknown[]).every((item) => typeof item === "string"));
@@ -894,7 +897,8 @@ export async function requestStencilCatalog(): Promise<StencilCatalogResponse> {
     || !catalog.panels.every((panel) =>
       validSelection(panel.required_workloads, workloads)
       && validSelection(panel.required_loops, loops)
-      && validSelection(panel.required_addons, addons))
+      && validSelection(panel.required_addons, addons)
+      && validSelection(panel.required_panels ?? [], panelIds))
     || !catalog.presets.every(({ stencil }) =>
       validSelection(stencil.enabled_panel_ids, panelIds)
       && validSelection(stencil.enabled_workloads, workloads)

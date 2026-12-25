@@ -66,7 +66,7 @@ const PANEL_BY_PREFIX: &[(&str, &str)] = &[
     ("/iam", "settings-iam"),
     ("/access-grants", "settings-iam"),
     // Full Enterprise / Role-specific routes
-    ("/security/subscription-shield", "code-security"),
+    ("/security/subscription-shield", "vulnerability-risk"),
     ("/code-security", "code-security"),
     ("/vulnerability-risk", "vulnerability-risk"),
     ("/cost", "cost-governance"),
@@ -307,6 +307,10 @@ mod tests {
         assert_eq!(lite.check_path("/v1/approvals/pending"), Err("hil-queue"));
         assert_eq!(
             lite.check_path("/api/v1/operator/security/subscription-shield/overview"),
+            Ok(())
+        );
+        assert_eq!(
+            lite.check_path("/api/v1/operator/code-security/scans"),
             Err("code-security")
         );
         assert_eq!(
