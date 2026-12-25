@@ -687,10 +687,10 @@
       thor: "Thor (안전 조치 실행)",
       vidar: "Vidar (독립 효과 검증)",
       saga: "Saga (감사·증적 기록)",
-      tyr: "Tyr (보안·권한 경계)",
-      frigg: "Frigg (비용·용량 거버넌스)",
+      njord: "Njord (비용 거버넌스)",
+      freyr: "Freyr (용량 예측)",
       bragi: "Bragi (대화·브리핑 서술)",
-      freyja: "Freyja (SLO·신뢰성 관리)",
+      norns: "Norns (이력 회고·규칙 제안)",
       loki: "Loki (카오스·복원력 검증)"
     };
 

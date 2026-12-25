@@ -149,6 +149,17 @@ fn now_epoch_s() -> u64 {
         .unwrap_or(0)
 }
 
+/// How an audited key-value write treats a key that already exists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum KvWrite {
+    /// Replaces the stored value.
+    Replace,
+    /// Creates a manual incident, and replays an identical request.
+    CreateIncident,
+    /// Keeps the first decision, and replays the same decision by the same actor.
+    FirstDecision,
+}
+
 impl DbHandle {
     #[must_use]
     pub fn from_env() -> Self {
@@ -365,8 +376,36 @@ impl DbHandle {
         action_kind: &str,
         idempotency_key: &str,
     ) -> Result<Value, String> {
-        self.write_audited_kv(key, payload_json, actor, action_kind, idempotency_key, false)
-            .await
+        self.write_audited_kv(
+            key,
+            payload_json,
+            actor,
+            action_kind,
+            idempotency_key,
+            KvWrite::Replace,
+        )
+        .await
+    }
+
+    /// Records a decision once. A repeat of the same decision by the same actor replays, and a
+    /// different one is refused, so a later request can never replace a recorded approval.
+    pub(crate) async fn record_first_audited_decision(
+        &self,
+        key: &str,
+        payload_json: &str,
+        actor: &str,
+        action_kind: &str,
+        idempotency_key: &str,
+    ) -> Result<Value, String> {
+        self.write_audited_kv(
+            key,
+            payload_json,
+            actor,
+            action_kind,
+            idempotency_key,
+            KvWrite::FirstDecision,
+        )
+        .await
     }
 
     pub(crate) async fn create_audited_manual_incident(
@@ -382,7 +421,7 @@ impl DbHandle {
             actor,
             "operations.incident.create",
             idempotency_key,
-            true,
+            KvWrite::CreateIncident,
         )
         .await
     }
@@ -394,7 +433,7 @@ impl DbHandle {
         actor: &str,
         action_kind: &str,
         idempotency_key: &str,
-        create_incident: bool,
+        write: KvWrite,
     ) -> Result<Value, String> {
         let is_settings_key = key.starts_with("settings:");
         let can_write = if is_settings_key {
@@ -432,7 +471,11 @@ impl DbHandle {
             .map_err(|_| String::from("db_semaphore_closed"))?;
         let q_key = pg_quote_literal(key);
         let q_val = pg_quote_literal(payload_json);
-        let audit_ref = if create_incident { key } else { idempotency_key };
+        let audit_ref = if write == KvWrite::Replace {
+            idempotency_key
+        } else {
+            key
+        };
         let audit_key = format!("console-audit:{action_kind}:{audit_ref}");
         let audit_record = json!({
             "schema_version": "1.0.0",
@@ -444,23 +487,33 @@ impl DbHandle {
         });
         let q_audit_key = pg_quote_literal(&audit_key);
         let q_audit_val = pg_quote_literal(&audit_record.to_string());
-        let sql = if create_incident {
-            Self::manual_incident_insert_sql(&q_key, &q_val, &q_audit_key, &q_audit_val)
-        } else {
-            format!(
+        let sql = match write {
+            KvWrite::CreateIncident => {
+                Self::manual_incident_insert_sql(&q_key, &q_val, &q_audit_key, &q_audit_val)
+            }
+            KvWrite::FirstDecision => {
+                Self::first_decision_insert_sql(&q_key, &q_val, &q_audit_key, &q_audit_val)
+            }
+            KvWrite::Replace => format!(
                 "BEGIN; \
                  INSERT INTO state_kv (key, value, updated_at) VALUES ({q_key}, {q_val}::jsonb, NOW()) \
                  ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW(); \
                  INSERT INTO state_kv (key, value, updated_at) VALUES ({q_audit_key}, {q_audit_val}::jsonb, NOW()) \
                  ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW(); \
                  COMMIT;"
-            )
+            ),
         };
         let result = tokio::time::timeout(QUERY_TIMEOUT, PgWireClient::query_once(cfg, &sql))
             .await
             .map_err(|_| String::from("pg_mutation_timeout"))??;
-        if create_incident && result.rows.is_empty() {
-            return Err(String::from("incident_idempotency_conflict"));
+        if result.rows.is_empty() {
+            match write {
+                KvWrite::CreateIncident => {
+                    return Err(String::from("incident_idempotency_conflict"));
+                }
+                KvWrite::FirstDecision => return Err(String::from("decision_already_recorded")),
+                KvWrite::Replace => {}
+            }
         }
         Ok(json!({
             "persisted": true,
@@ -472,6 +525,27 @@ impl DbHandle {
             "audit_enqueued": true,
             "audit_key": audit_key
         }))
+    }
+
+    fn first_decision_insert_sql(
+        q_key: &str,
+        q_val: &str,
+        q_audit_key: &str,
+        q_audit_val: &str,
+    ) -> String {
+        format!(
+            "WITH recorded AS ( \
+                 INSERT INTO state_kv (key, value, updated_at) VALUES ({q_key}, {q_val}::jsonb, NOW()) \
+                 ON CONFLICT (key) DO UPDATE SET value = state_kv.value \
+                 WHERE state_kv.value->>'decision' = EXCLUDED.value->>'decision' \
+                   AND state_kv.value->>'actor' = EXCLUDED.value->>'actor' \
+                 RETURNING key \
+             ), audited AS ( \
+                 INSERT INTO state_kv (key, value, updated_at) \
+                 SELECT {q_audit_key}, {q_audit_val}::jsonb, NOW() FROM recorded \
+                 ON CONFLICT (key) DO NOTHING \
+             ) SELECT key FROM recorded"
+        )
     }
 
     fn manual_incident_insert_sql(

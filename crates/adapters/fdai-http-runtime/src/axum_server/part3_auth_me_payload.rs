@@ -473,13 +473,20 @@ pub(super) async fn handle_fallback_mutation(
         return json_api_response(StatusCode::BAD_REQUEST, &err, entitlement, &[], false);
     }
     if state.compat_router.matches_route(eff_method, norm_path) {
+        // The route is registered, but no handler stores or acts on the request. Answering 2xx here
+        // made callers report a write that never happened.
         let body = serde_json::json!({
-            "status": "accepted",
+            "error": {
+                "status": 501,
+                "code": "write_not_implemented",
+                "message": "This service does not implement this write. Nothing was recorded."
+            },
+            "recorded": false,
             "service": state.cfg.service_id,
             "path": norm_path,
             "actor_subject_id": identity.principal.subject_id
         });
-        json_api_response(StatusCode::ACCEPTED, &body, entitlement, &[], false)
+        json_api_response(StatusCode::NOT_IMPLEMENTED, &body, entitlement, &[], false)
     } else {
         let body = serde_json::json!({
             "error": {"status": 404, "message": "Optional source unavailable."},

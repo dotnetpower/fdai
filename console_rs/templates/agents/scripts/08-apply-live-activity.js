@@ -76,7 +76,7 @@
         const maxTs = tsValues.length ? Math.max(...tsValues) : null;
         const spanMs = (minTs != null && maxTs != null) ? Math.max(0, maxTs - minTs) : 0;
 
-        const agentsInTraj = new Set(ordered.map((r) => r.canonical_agent || "Odin"));
+        const agentsInTraj = new Set(ordered.map((r) => r.canonical_agent || NO_AGENT));
         const kindsInTraj = ordered.map((r) => r.action_kind || "").join(" ");
         const hasHil = kindsInTraj.includes("hil");
         const hasAudit = agentsInTraj.has("Saga") || kindsInTraj.includes("audit");
@@ -103,7 +103,7 @@
             : `${formatElapsedMs(spanMs)} · ${H.localClock(maxTs)}`;
 
         const steps = ordered.map((r, sIdx) => {
-          const agName = AGENT_MAP[r.canonical_agent] ? r.canonical_agent : "Odin";
+          const agName = AGENT_MAP[r.canonical_agent] ? r.canonical_agent : NO_AGENT;
           const stepMs = parseEventEpochMs(r);
           const prevStepMs = sIdx > 0 ? parseEventEpochMs(ordered[sIdx - 1]) : null;
           const elapsedMs = (stepMs != null && minTs != null) ? Math.max(0, stepMs - minTs) : null;

@@ -987,7 +987,7 @@ fn evaluate_agent_three_axis_findings(
             blast_radius_agents: 1,
             recommended_action_type: String::from("tool.file-security-followup"),
             shadow_only,
-            owner_agent: AgentDiscoveryPantheonOwner::TyrSecurity,
+            owner_agent: AgentDiscoveryPantheonOwner::ForsetiRiskGate,
             summary: String::from(
                 "Workload agent invokes an unapproved or external commercial LLM endpoint (AP-15/AP-19)",
             ),
@@ -1009,7 +1009,7 @@ fn evaluate_agent_three_axis_findings(
             blast_radius_agents: 1,
             recommended_action_type: String::from("tool.file-security-followup"),
             shadow_only,
-            owner_agent: AgentDiscoveryPantheonOwner::TyrSecurity,
+            owner_agent: AgentDiscoveryPantheonOwner::ForsetiRiskGate,
             summary: String::from(
                 "Workload agent accesses LLM endpoint without keyless Managed Identity",
             ),
@@ -1069,7 +1069,7 @@ pub fn build_agent_ontology_profile_json(record: &AgentDiscoveryRecord) -> Value
             "coverage": "Heimdall",
             "ontology": "Muninn",
             "decision": "Odin",
-            "security": "Tyr",
+            "security": "Forseti",
             "audit": "Saga",
             "presentation": "Bragi"
         }
@@ -1110,7 +1110,7 @@ pub fn build_self_hosted_gpu_ontology_profile_json(
             "coverage": "Heimdall",
             "ontology": "Muninn",
             "decision": "Odin",
-            "security": "Tyr",
+            "security": "Forseti",
             "audit": "Saga",
             "presentation": "Bragi"
         }

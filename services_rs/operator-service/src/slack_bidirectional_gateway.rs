@@ -43,6 +43,7 @@ use std::sync::{Arc, RwLock};
 const MAX_SLACK_BODY_BYTES: usize = 512 * 1024;
 const SLACK_REPLAY_WINDOW_SECS: u64 = 300;
 const MAX_SEEN_EVENT_IDS: usize = 256;
+const TEST_APPROVAL_PREFIX: &str = "test-approval-";
 const MAX_AUDIT_DECISIONS: usize = 128;
 const SECURITY_ALERT_COOLDOWN_SECS: i64 = 300;
 const MAX_ALERT_COOLDOWN_KEYS: usize = 512;
@@ -1189,45 +1190,48 @@ pub(crate) async fn process_slack_interaction_payload(
         );
     }
 
-    let record = json!({
+    // The Slack map proves who a person is, not that they may approve. Only the Console checks the
+    // Approver role and stores the decision that the agents read.
+    let is_test = approval_id.starts_with(TEST_APPROVAL_PREFIX);
+    state.record_a1_decision(json!({
         "approval_id": approval_id,
         "slack_user_id": slack_user_id,
         "fdai_principal": mapped_principal,
         "decision": decision,
         "boundary": "a1_hil_approval",
         "execution_authority": false,
+        "recorded": false,
         "recorded_at_unix": now_unix_secs()
-    });
-    state.record_a1_decision(record.clone());
-
+    }));
     if let (Some(bot_tok), false) = (state.config.bot_token.clone(), channel_id.is_empty()) {
-        let ch = channel_id.to_string();
-        let tts = thread_ts.to_string();
-        let aid = approval_id.to_string();
-        let dec_ko = if decision == "approved" {
-            "승인 기록됨"
+        let text = if is_test {
+            format!("[FDAI 테스트] 버튼 응답과 신원 매핑이 정상입니다. `{approval_id}`은(는) 테스트이므로 기록하지 않았습니다.")
         } else {
-            "반려 기록됨"
+            format!(
+                "[FDAI] Slack에서는 승인을 기록하지 않습니다. `{approval_id}`은(는) 아직 대기 중입니다. 콘솔에서 결정하세요: {}",
+                state.config.console_public_url
+            )
         };
+        let mut msg = json!({ "channel": channel_id, "text": text });
+        if !thread_ts.is_empty() {
+            msg["thread_ts"] = json!(thread_ts);
+        }
         tokio::spawn(async move {
-            let mut msg = json!({
-                "channel": ch,
-                "text": format!("[FDAI A1 {dec_ko}] 승인 ID `{aid}` · 매핑 신원 확인 완료 (서명 검증 통과 · 실행기 분리 유지)")
-            });
-            if !tts.is_empty() {
-                if let Some(obj) = msg.as_object_mut() {
-                    obj.insert(String::from("thread_ts"), json!(tts));
-                }
-            }
             let _ = post_slack_json(&bot_tok, "chat.postMessage", &msg).await;
         });
     }
-
+    let (status, error) = if is_test {
+        (StatusCode::OK, Value::Null)
+    } else {
+        (StatusCode::CONFLICT, json!("decide_in_console"))
+    };
     (
-        StatusCode::OK,
+        status,
         json!({
-            "ok": true,
+            "ok": is_test,
+            "error": error,
             "decision": decision,
+            "recorded": false,
             "approval_id": approval_id,
             "boundary": "a1_hil_approval",
             "secrets_exposed": false
@@ -1552,7 +1556,7 @@ async fn handle_slack_send_test(
 
     let is_a1_preview = req.get("mode").and_then(Value::as_str) == Some("a1_approval_preview");
     let body = if is_a1_preview {
-        let synthetic_id = format!("test-approval-{}", now_unix_secs());
+        let synthetic_id = format!("{TEST_APPROVAL_PREFIX}{}", now_unix_secs());
         json!({
             "channel": ch,
             "text": "[FDAI A1 양방향 승인 테스트 카드] 매핑된 승인자만 승인/반려 응답 가능",

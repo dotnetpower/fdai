@@ -218,7 +218,7 @@ category is explicitly promoted to enforce.
 | `remediate.apply-preflight-toggle` ActionType | [rule-catalog/action-types/](../../../rule-catalog/action-types/remediate.apply-preflight-toggle.yaml) | shipped |
 | Overrides -> Action proposals (one per toggle) | [core/deploy_preflight/reassembly_proposals.py](../../../crates/core/fdai-domain-core/src/migrated/deploy_preflight/reassembly_proposals.rs) | shipped |
 | Re-verification before publication | [core/deploy_preflight/pre_publication_gate.py](../../../crates/core/fdai-domain-core/src/migrated/deploy_preflight/pre_publication_gate.rs) | shipped |
-| Recurring manual blocker -> inert candidate | [agents/norns.py](../../../services_rs/core-control-plane/src/migrated/fdai/agents/norns.rs) | shipped (caller-supplied observation) |
+| Recurring manual blocker -> inert candidate | [agents/norns.py](https://github.com/dotnetpower/fdai/blob/d2b02db2cfb70d57aacb9e581b66dc0c1533930a/services_rs/core-control-plane/src/migrated/fdai/agents/norns.rs) | shipped (caller-supplied observation) |
 | Reference consumer wiring (one toggle) | [infra/modules/preflight-toggles/reference-disk-consumer/](../../../infra/modules/preflight-toggles/reference-disk-consumer/README.md) | shipped (fork copies it) |
 | **Composition wiring: `ProposalSink` + live trigger** | composition root + `delivery/azure/preflight/` | **remaining** |
 

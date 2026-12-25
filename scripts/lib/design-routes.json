@@ -1133,6 +1133,9 @@
     {
       "id": "agents",
       "paths": [
+        "crates/core/fdai-agents/**",
+        "services_rs/core-control-plane/src/agent_runtime/**",
+        "docs/roadmap/agents/agent-workflows*.md",
         "docs/roadmap/agents/agent-pantheon-implementation*.md",
         "docs/roadmap/agents/agent-workflow-rollout*.md"
       ],
@@ -1157,6 +1160,7 @@
         "docs/roadmap/agents/agent-workflow-rollout.md"
       ],
       "validate": [
+        "cargo test -p fdai-agents",
         "cargo run --offline -p fdai-xtask -- verify"
       ]
     },

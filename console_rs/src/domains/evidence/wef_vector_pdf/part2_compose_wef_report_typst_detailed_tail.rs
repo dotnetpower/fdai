@@ -831,9 +831,9 @@
                 "관측 수집(Heimdall)과 결정론 정책 평가(Forseti·Odin)를 분리해 반복 가능한 판단이 정본 규칙을 우회하지 않도록 보장합니다."
             },
             if is_en {
-                "Risk & human approval gating (Tyr/Var) and independent verification plus WORM sealing (Vidar/Saga) guarantee zero single-agent self-approval."
+                "Risk & human approval gating (Forseti/Var) and independent verification plus WORM sealing (Vidar/Saga) guarantee zero single-agent self-approval."
             } else {
-                "위험 게이트·승인(Tyr·Var)과 독립 효과 검증·감사 봉인(Vidar·Saga)을 엄격히 분리해 단일 에이전트의 자가 승인을 원천 차단합니다."
+                "위험 게이트·승인(Forseti·Var)과 독립 효과 검증·감사 봉인(Vidar·Saga)을 엄격히 분리해 단일 에이전트의 자가 승인을 원천 차단합니다."
             },
             if is_en {
                 "FDAI 15-Agent Pantheon Control-Loop Flow"

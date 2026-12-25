@@ -32,6 +32,7 @@ RUN apt-get update \
 COPY Cargo.toml Cargo.lock deny.toml ./
 COPY crates/contracts/fdai-contracts/Cargo.toml crates/contracts/fdai-contracts/Cargo.toml
 COPY crates/contracts/fdai-diagnostics/Cargo.toml crates/contracts/fdai-diagnostics/Cargo.toml
+COPY crates/core/fdai-agents/Cargo.toml crates/core/fdai-agents/Cargo.toml
 COPY crates/core/fdai-domain-core/Cargo.toml crates/core/fdai-domain-core/Cargo.toml
 COPY crates/ports/fdai-ports/Cargo.toml crates/ports/fdai-ports/Cargo.toml
 COPY crates/adapters/fdai-adapter-postgres/Cargo.toml crates/adapters/fdai-adapter-postgres/Cargo.toml

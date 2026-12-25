@@ -6667,6 +6667,17 @@ MIG_PRIV_DOCKER_EOF
     "${MANDATORY_MONITORING_ENV_ARGS[@]}"
     "${CORE_PRIVATE_ENV_ARGS[@]}" "${APPI_ENV_ARGS[@]}" "${CONSOLE_LAW_ENV_ARGS[@]}" "${CORE_LLM_ENV_ARGS[@]}" "${CORE_LICENSING_ENV[@]}"
   )
+  _TOPOLOGY_ENV_ARGS=()
+  for _app in "$CA_CORE_NAME" "$CA_OPERATOR_NAME"; do
+    _app_json="$(az containerapp list -g "$RG" --query "[?name=='${_app}'] | [0]" -o json)" \
+      && _wiring="$(fdai_aca_topology_env <<<"${_app_json:-null}")" \
+      || { echo "ERROR: could not read the settings that '${_app}' uses now." >&2; exit 1; }
+    [[ -z "$_wiring" ]] || mapfile -t _TOPOLOGY_ENV_ARGS <<<"$_wiring"
+    if [[ "$_app" == "$CA_CORE_NAME" ]]; then
+      CORE_APP_ENV+=("${_TOPOLOGY_ENV_ARGS[@]}")
+      _TOPOLOGY_ENV_ARGS=()
+    fi
+  done
   # Helper: declarative ARM PUT for ACA apps that merges existing secrets (preserving
   # microsoft-provider-authentication-secret and other runtime secrets), passes zero secrets
   # in CLI argv, and retries transient ACR pull / RBAC / DNS propagation failures.
@@ -6788,6 +6799,7 @@ MIG_PRIV_DOCKER_EOF
     "${APPI_ENV_ARGS[@]}"
     "${STENCIL_ENV_ARGS[@]}"
     "${LLM_ENV_ARGS[@]}"
+    "${_TOPOLOGY_ENV_ARGS[@]}"
   )
   ACA_UPSERT_SECRETS_JSON="$(fdai_kv_ref_json "$UAMI_OPERATOR_ID" fdai-database-url easy-auth-assertion-key operator-control-token "$FDAI_KV_SETTINGS_SECRET")"
   upsert_aca_workload_arm "$CA_OPERATOR_NAME" "$(application_image operator-service)" \

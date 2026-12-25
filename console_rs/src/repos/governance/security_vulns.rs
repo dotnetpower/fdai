@@ -147,10 +147,10 @@ pub(super) fn lineage_source_label_ko(sid: &str) -> String {
             "thor" => "Thor (안전 조치 실행)".to_string(),
             "vidar" => "Vidar (독립 효과 검증)".to_string(),
             "saga" => "Saga (감사·증적 기록)".to_string(),
-            "tyr" => "Tyr (보안·권한 경계)".to_string(),
-            "frigg" => "Frigg (비용·용량 거버넌스)".to_string(),
+            "njord" => "Njord (비용 거버넌스)".to_string(),
+            "freyr" => "Freyr (용량 예측)".to_string(),
             "bragi" => "Bragi (대화·브리핑 서술)".to_string(),
-            "freyja" => "Freyja (SLO·신뢰성 관리)".to_string(),
+            "norns" => "Norns (이력 회고·규칙 제안)".to_string(),
             "loki" => "Loki (카오스·복원력 검증)".to_string(),
             _ => format!("FDAI 판테온 ({name})"),
         };

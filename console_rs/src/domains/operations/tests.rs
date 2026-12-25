@@ -295,7 +295,7 @@ async fn operations_endpoints_proxy_measured_upstream_data() -> Result<(), Strin
         )
         .route(
             "/hil/HIL-8841/operator-decision",
-            post(|| async { Json(json!({ "approval_id": "HIL-8841", "status": "approved" })) }),
+            post(|| async { Json(json!({ "approval_id": "HIL-8841", "recorded": true })) }),
         )
         .route(
             "/detection-readiness",
@@ -389,7 +389,9 @@ async fn operations_hil_decision_blocks_path_traversal_and_supports_fallback() -
 
     let mock_fallback = Router::new().route(
         "/hil/HIL-8839/decision",
-        post(|| async { Json(json!({ "approval_id": "HIL-8839", "status": "rejected" })) }),
+        post(|| async {
+            Json(json!({ "approval_id": "HIL-8839", "status": "rejected", "recorded": true }))
+        }),
     );
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
@@ -422,6 +424,34 @@ async fn operations_hil_decision_blocks_path_traversal_and_supports_fallback() -
         Some("/hil/HIL-8839/decision")
     );
 
+    handle.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_accepted_decision_without_a_receipt_is_not_reported_as_recorded() -> Result<(), String> {
+    let upstream = Router::new().route(
+        "/hil/HIL-1/operator-decision",
+        post(|| async { (StatusCode::ACCEPTED, Json(json!({ "status": "accepted" }))) }),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.map_err(|e| e.to_string())?;
+    let addr = listener.local_addr().map_err(|e| e.to_string())?;
+    let handle = tokio::spawn(async move {
+        let _ = axum::serve(listener, upstream).await;
+    });
+    let request = Request::builder()
+        .method("POST")
+        .uri("/api/v1/operations/hil-queue/decision")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            json!({"approval_id": "HIL-1", "decision": "approve", "reason": "valid reason"})
+                .to_string(),
+        ))
+        .map_err(|e| e.to_string())?;
+    let response = send_oneshot(build_router(state_for_url(format!("http://{addr}"))), request).await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let body = read_json(response).await?;
+    assert_eq!(body.get("recorded").and_then(Value::as_bool), Some(false));
     handle.abort();
     Ok(())
 }

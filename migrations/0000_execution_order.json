@@ -1,7 +1,7 @@
 {
   "schema": "fdai-sql-migrations-order/v1",
-  "total_files": 272,
-  "tables_verified": 272,
+  "total_files": 273,
+  "tables_verified": 273,
   "files": [
     "0001_baseline.sql",
     "alembic/0001_20260705_0001_base.sql",
@@ -274,6 +274,7 @@
     "services/0166_branches__core-control-plane__versions__20261201_core_governed_telemetry.sql",
     "services/0167_branches__core-control-plane__versions__20261201_core_telemetry_wave23.sql",
     "services/0168_branches__core-control-plane__versions__20261224_core_mandatory_monitoring_state.sql",
+    "services/0169_branches__core-control-plane__versions__20261225_core_agent_events.sql",
     "0012_service_health_ontology_types.sql"
   ]
 }

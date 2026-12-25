@@ -31,20 +31,38 @@ and is promoted per-workflow after Wave 8 measures its KPIs.
 
 ### Implementation scope
 
-| Area | State | Evidence | Notes |
-|------|-------|----------|-------|
-| Thirteen-workflow metadata registry | implemented | `services/core-control-plane/src/fdai/agents/_framework/workflows.py`; `services/core-control-plane/tests/agents/test_wave7_workflows.py` | All registered workflows default to `shadow`; the registry is metadata and does not by itself prove a deployed end-to-end workflow. |
-| Executable shadow trace references | implemented | `services/core-control-plane/tests/agents/test_wave7_workflows.py`; `services/core-control-plane/tests/composition/test_readiness_service.py`; `services/core-control-plane/tests/core/test_control_loop_operator_request.py`; `services/core-control-plane/tests/agents/test_detection_readiness.py` | Focused tests cover the registered trace paths. They are implementation evidence, not retained operational traces. |
-| Published workflow sequence diagrams | validated | `docs/diagrams/fdai-agent-workflows-*.diagram.yaml`; `tools/architecture-diagrams/test/agent-workflows.test.ts`; exact-SHA CI and Pages runs; live bilingual geometry checks | All twelve published diagrams show complete sender and receiver names plus the typed message in centered bilingual cards. This presentation adds no direct call, workflow state, authority, or promotion evidence. |
-| Metadata-to-executable catalog boundary | implemented | `config/workflow-promotion-verdicts.json`; `scripts/quality/architecture/check-workflow-promotion-verdicts.py`; focused checker tests | Exact workflow ids bind two metadata workflows to executable catalog entries; eleven remain metadata-only. All 14 other executable YAML workflows are explicitly classified as process-catalog-only. Canonical YAML digests bind triggers, steps, default modes, promotion gates, and all other declaration fields. Similar names do not create a mapping, and the inventory grants no mode or authority. |
-| Measured promotion gates | not-started | Promotion thresholds in this document and `services/core-control-plane/src/fdai/agents/_framework/workflows.py` | No retained evidence demonstrates the required shadow durations, KPI baselines, or per-workflow gate results. |
-| Per-workflow promotion verdict inventory | implemented | `config/workflow-promotion-verdicts.json`; `scripts/quality/architecture/check-workflow-promotion-verdicts.py`; focused checker tests | Each of the 13 metadata workflows has an exact-definition verdict: 12 are deferred for named missing operational evidence, and retrospective what-if is permanently shadow. The inventory records no operational evidence and changes no mode or authority. |
-| Enforce-mode promotion | not-started | `default_mode="shadow"` in `services/core-control-plane/src/fdai/agents/_framework/workflows.py` | Promotion remains independent per workflow; retrospective what-if is inherently shadow and is not eligible for enforcement. |
+The 15 agents run these flows in the Rust runtime, in shadow by default. The tests are in
+[`agent_runtime/tests.rs`](../../../services_rs/core-control-plane/src/agent_runtime/tests.rs) and run against a real PostgreSQL. No flow has been checked
+in a deployed installation yet. Each section below says what runs today and what isn't built.
+
+| Flow | State | Test |
+|------|-------|------|
+| 1. Cost-aware fix | partial | `a_scale_out_during_a_cost_peak_needs_a_person_and_shows_why` |
+| 2. Predictive scale | partial | `freyr_warns_before_a_disk_is_full_and_heimdall_settles_forecasts` |
+| 3. DR drill orchestration | partial | `loki_proposes_one_drill_a_week_and_a_person_decides` |
+| 4. Override -> Discovery | implemented | `refusals_teach_the_agents_and_an_activated_rule_changes_the_next_judgment` |
+| 5. Security escalation | partial | `security_events_reach_a_person_and_a_burst_becomes_one_critical_anomaly` |
+| 6. Handoff -> Capability | partial | `a_problem_that_returns_after_a_fix_needs_a_person` |
+| 7. Agent health degradation | partial | `a_stopped_agent_is_reported_once_and_the_roster_shows_it` |
+| 8. Judgment coherence audit | partial | `forseti_repeats_its_judgments_and_reports_a_difference` |
+| 9. Rollback rehearsal | partial | `a_shadow_change_rehearses_its_own_rollback` |
+| 10. Retrospective what-if | partial | `refusals_teach_the_agents_and_an_activated_rule_changes_the_next_judgment` |
+| 11. Operational readiness handoff | partial | `a_handover_is_reviewed_with_the_open_findings_of_its_scope` |
+| 12. Scheduled governed Python task | not-started | - |
+| 13. Detection readiness assurance | partial | `without_a_working_resource_check_every_change_needs_a_person_and_people_are_told` |
+
+| Area | State | Notes |
+|------|-------|-------|
+| Real changes in Azure | partial | The isolated executor can add or change a resource tag and undo it. All other actions stay in shadow. |
+| Measured promotion gates | not-started | No operating environment has produced the shadow durations or KPI baselines in this document. |
+| Promotion verdicts | stale | [`workflow-promotion-verdicts.json`](../../../config/workflow-promotion-verdicts.json) still describes the workflow registry of the removed Python runtime. |
+| Sequence diagrams | stale | They show the designed messages. The topic table in [agent-pantheon.md](agent-pantheon.md#61-typed-port) shows the real ones. |
 
 ### Implementation history
 
 | Date | State | Change | Evidence | Remaining |
 |------|-------|--------|----------|-----------|
+| 2026-12-25 | implemented | Moved the 15 agents to the Rust runtime on the PostgreSQL event log and connected 12 of the 13 flows. The evidence in the earlier rows belongs to the removed Python runtime. | `agent_runtime/tests.rs` | Check in a deployed environment, and build executors for actions other than tags. |
 | 2026-10-15 | implemented | Recorded and gated the non-1:1 metadata-to-executable boundary for all 13 workflows. Exact ids bind two entries; the other eleven are metadata-only, and similar-name substitution or duplicate exact ids fail closed. | `current change`; workflow verdict config/schema/checker; 10 focused checker tests. | Retain operational shadow duration, KPI baseline, policy-escape, and trace evidence before any eligible promotion. |
 | 2026-10-15 | implemented | Extended the boundary across all 16 executable YAML workflows. Fourteen independent process-catalog entries are explicit, and canonical definition digests invalidate the inventory when triggers, steps, default modes, promotion gates, or other declaration fields drift. | `current change`; workflow verdict config/schema/checker; 15 focused checker tests. | Retain operational shadow duration, KPI baseline, policy-escape, and trace evidence before any eligible promotion. |
 | 2026-10-01 | implemented | Recorded the implemented workflow steps from the I12 batch in the workflow registry, trace assertions, planned-agent exit conditions, and doc parity tests without changing any workflow mode. | `current change`; `services/core-control-plane/src/fdai/agents/_framework/workflows.py`; `services/core-control-plane/tests/agents/test_wave7_workflows.py`; `docs/roadmap/agents/agent-workflows.md`; `docs/roadmap/agents/agent-workflows-ko.md`; focused Wave 7, Pantheon doc parity, localization, roadmap, link, punctuation, readable-Hangul, and core-import checks. | Retain operational shadow duration, KPI baseline, policy-escape, and promotion evidence before any enforce-mode change. |
@@ -90,25 +108,17 @@ mismatch) or `object.anomaly` on a resource with an existing rule match.
 **Agents.** Heimdall (initiator), Njord (cost advisor), Forseti (judge),
 Thor (executor), Saga (auditor).
 
-**Current executable trace agents.** Njord, Forseti, Thor, Saga.
-**Planned workflow agents.** Heimdall.
+**Runs today.** Njord, Forseti, Var, Thor, and Saga. Every verdict carries `cost_impact` with a
+direction: `increase`, `decrease`, `none`, or `unknown`. If Njord saw a cost peak in the same scope
+during the last 7 days, a change that raises cost needs a person.
+
+**Not built.** The amount of money. `cost_impact.amount` is always `not_measured`.
 
 ![1. Cost-aware remediation. The main stages are object.drift {resource, delta}, typed query {proposed_action, target_resource}, cost_estimate {monthly_delta_usd, confidence}, verdict = auto|hil|deny + cost_annotation, object.verdict {risk_verdict, cost_annotation}, dispatch by risk_verdict, object.action-run {outcome, execution_audit_receipt}, attribution event (async).](../../diagrams/generated/fdai-agent-workflows-01.en.svg)
 
 **Exit criteria.**
 
-- Current trace assertion `cost_advisory_measured`: Njord returns a
-  measured signed estimate for the proposed action.
-- Current trace assertion `cost_ceiling_blocks_auto`: the focused trace
-  verifies the ceiling rule that sends over-ceiling cost impact to HIL.
-- Current trace assertion `cost_annotation_attached_to_verdict`: Forseti
-  attaches bounded Njord cost evidence to the `object.verdict` payload.
-- Current trace assertion `terminal_action_run_audited`: the accepted auto
-  verdict reaches Thor and Saga records the terminal `object.action-run`.
-- Planned exit condition: Heimdall must feed `object.drift` or
-  `object.anomaly` as the workflow initiator into the current Njord ->
-  Forseti -> Thor -> Saga trace before this workflow can claim initiator
-  coverage.
+- The runtime test `a_scale_out_during_a_cost_peak_needs_a_person_and_shows_why` passes.
 
 **Promotion gate.** 14 days shadow; Njord cost forecast MAPE < 20% on
 this workflow's audit sample; zero missing cost_annotation on remediations.
@@ -129,27 +139,18 @@ predicts threshold breach within `fork_config.predictive_horizon`
 **Agents.** Freyr (initiator), Heimdall (early-signal cross-check), Njord
 (cost check), Odin (arbitration if cost blocks scale), Forseti, Thor.
 
-**Current executable trace agents.** Freyr, Heimdall, Njord, Odin, Forseti.
-**Planned workflow agents.** Thor.
+**Runs today.** Freyr, Forseti, Odin, Var, Thor, and Saga. Freyr forecasts when a resource runs out,
+Forseti turns the forecast into an `ops.scale-out` proposal, and Odin decides between opposed
+proposals for one resource.
+
+**Not built.** The scale change itself. The isolated executor changes tags only, so a scale-out
+stays a shadow record.
 
 ![2. Predictive scale. The main stages are proposed_action {scale_out, target, size}, typed query {resource, recent_signals}, signal_confirm {leading_indicators, confidence}, cost_impact query, cost_estimate, arbitration_request {sre_intent, cost_block}, arbitration_response, verdict {scale_out, size}, dispatch (auto if under ceiling).](../../diagrams/generated/fdai-agent-workflows-02.en.svg)
 
 **Exit criteria.**
 
-- Current trace assertion `forecast_leads_reactive_baseline`: the capacity
-  forecast crosses the scale threshold more than 30 minutes before the
-  paired reactive baseline.
-- Current trace assertion `false_positive_baseline_checked`: a paired
-  below-threshold series does not recommend scale-up.
-- Current trace assertion `arbitration_request_on_cost_conflict`: a Njord
-  cost-block signal on the same resource creates exactly one Forseti
-  arbitration request for the capacity/cost conflict.
-- Current trace assertion `recurring_sample_maps_to_shadow_scale_verdict`:
-  Freyr recurring sampling publishes a capacity forecast that Forseti maps
-  to an `ops.scale-out` or `ops.scale-in` shadow/HIL verdict.
-- Planned exit condition: Thor must dispatch a governed scale ActionType
-  and retain independent effect observation before the workflow can claim
-  executable scale coverage.
+- The runtime test `freyr_warns_before_a_disk_is_full_and_heimdall_settles_forecasts` passes.
 
 **Promotion gate.** 30 days shadow; Freyr forecast MAPE < 15% on this
 workflow's samples; false-positive scale rate < 5%.
@@ -169,28 +170,17 @@ and observability all still work.
 **Agents.** Loki (planner), Forseti (judge), Var (approver), Vidar (execution),
 Heimdall (observation), Norns (learning), Saga.
 
-**Current executable trace agents.** Loki, Thor, Vidar, Saga.
-**Planned workflow agents.** Forseti, Var, Heimdall, Norns.
+**Runs today.** Loki, Forseti, Var, Thor, and Saga. Once a week, Loki proposes one drill for the
+resource with the lowest resilience score. A person decides every drill.
+
+**Not built.** The drill itself. No chaos or failover action has an executor, so an approved drill
+stays a shadow record.
 
 ![3. DR drill orchestration. The main stages are proposed_action {dr_drill, scope, blast_radius}, verdict = hil (drills are always HIL), approval, verdict {execute_drill}, execute rollback / failover in shadow env, observe_request, observations, object.rollback {result, observations, recovery_time}, audit signal, compare to baseline, emit drift signal if MTTR degraded.](../../diagrams/generated/fdai-agent-workflows-03.en.svg)
 
 **Exit criteria.**
 
-- Current trace assertion `blast_radius_capped`: Loki caps a requested
-  experiment to the configured blast radius and marks human approval as
-  required.
-- Current trace assertion `recurring_scheduler_publishes_hil_drill_window`:
-  Loki's deterministic scheduler emits one complete always-HIL drill
-  proposal for a due window.
-- Current trace assertion `proposal_audited`: Saga audits the Loki
-  `object.chaos-experiment` proposal.
-- Current trace assertion `vidar_dr_contract_gates_failover_recovery_time`:
-  Vidar accepts a typed DR failover contract, Thor waits for that contract
-  before executor I/O, and Vidar publishes a DR outcome with recovery time.
-- Planned exit condition: Forseti and Var must route the drill through a
-  governed judgment and human approval, Heimdall must publish the independent
-  observation, and Norns must compare the previous drill baseline and raise
-  one candidate for any MTTR degradation above 20%.
+- The runtime test `loki_proposes_one_drill_a_week_and_a_person_decides` passes.
 
 **Promotion gate.** 3 successful drills in shadow; drill duration <
 declared budget; zero unplanned production side-effects (measured by
@@ -212,17 +202,16 @@ from Forseti's proposed verdict (approve on deny, reject on auto, etc.).
 **Agents.** Var (initiator), Saga (aggregator), Norns (learner), Mimir
 (rule steward).
 
-**Current executable trace agents.** Var, Saga, Norns, Mimir.
-**Planned workflow agents.** None.
+**Runs today.** Var, Saga, Norns, Mimir, and Forseti. Five refusals of the same rule and action
+become a pattern, Mimir asks a person to activate the change, and the next judgment follows it.
+
+**Not built.** Nothing in this flow.
 
 ![4. Override -> Discovery. The main stages are object.approval {rule_id, override_signal}, signal (batched), rolling count per rule_id, threshold check, object.rule-candidate {rule_id, pattern, proposed_revision}, shadow evaluation on override cases.](../../diagrams/generated/fdai-agent-workflows-04.en.svg)
 
 **Exit criteria.**
 
-- Current trace assertion `approval_override_source`: Norns learns from
-  Var-owned `object.approval` rejections that carry an override signal.
-- Current trace assertion `deduped_rule_candidate`: recurring decisions
-  for the same action produce exactly one inert `RuleCandidate`.
+- The runtime test `refusals_teach_the_agents_and_an_activated_rule_changes_the_next_judgment` passes.
 
 **Promotion gate.** 60 days shadow; override-to-candidate conversion
 rate matches expected pattern (i.e., not every override becomes a
@@ -243,25 +232,19 @@ as a first-class workflow with promotion gate.
 **Agents.** Forseti (initiator), Heimdall (correlator), Odin (critical
 severity path), Var (admin notification delivery via ChatOps), Saga.
 
-**Current executable trace agents.** Forseti, Heimdall, Var.
-**Planned workflow agents.** Odin, Saga.
+**Runs today.** Huginn, Forseti, Heimdall, Bragi, and Saga. A security event reaches people, and a
+burst becomes one critical anomaly.
+
+**Not built.** One card with a counter for repeated alerts of the same user, and an hourly limit for
+each user.
 
 ![5. Security escalation. The main stages are object.security-event {initiator, action, severity_hint}, audit, correlate with recent events (rolling window), classify severity: low|medium|high|critical, propose notify_admin_privilege_violation, verdict = auto (governance notification), audit (card sent), escalate {evidence}, page on-call security channel.](../../diagrams/generated/fdai-agent-workflows-05.en.svg)
 
 **Exit criteria.**
 
+- The runtime test `security_events_reach_a_person_and_a_burst_becomes_one_critical_anomaly` passes.
 - Every RBAC-deny produces exactly one `SecurityEvent`.
 - Severity classification is deterministic (counter + table only).
-- Current trace assertion `duplicate_same_user_action_upserts_one_card`:
-  same-user same-action alerts collapse to one card with an incrementing
-  counter.
-- Current trace assertion `per_user_rate_limit_blocks_sixth_card`: the
-  sixth high-severity card for the same user in the rolling hour is held.
-- Current trace assertion `critical_pattern_pages_admin`: the critical
-  multi-action pattern emits an admin card.
-- Planned exit condition: Odin must publish the critical escalation path and
-  Saga must retain replayable audit evidence before the zero-false-negative
-  gate can be evaluated.
 
 **Promotion gate.** 30 days shadow; zero false negatives on injected
 critical patterns; false-positive rate on high < 5%.
@@ -281,27 +264,19 @@ action). Norns aggregates by fingerprint.
 **Agents.** Saga (initiator), Norns (aggregator), Mimir (rule steward),
 Bragi (updated on capability delivery).
 
-**Current executable trace agents.** Saga, Norns, Mimir.
-**Planned workflow agents.** Bragi.
+**Runs today.** Forseti, Bragi, Saga, Norns, and Mimir. A signal without a safe action reaches
+people. After five of them, Norns proposes a new rule, and Mimir drafts it with the evidence. A
+problem that returns after a fix needs a person.
+
+**Not built.** The check and the action of a new rule, which a person writes, and closing the
+related issue after the rule is active.
 
 ![6. Handoff -> Capability. The main stages are object.issue (open), aggregate by fingerprint (rolling), object.rule-candidate {source: handoff, evidence}, shadow evaluation, rule promoted, close_issue signal, comment on GitHub issue + close, capability update (visible in operator briefing).](../../diagrams/generated/fdai-agent-workflows-06.en.svg)
 
 **Exit criteria.**
 
+- The runtime test `a_problem_that_returns_after_a_fix_needs_a_person` passes.
 - Handoff fingerprint occurrence count monotonically tracked.
-- Current trace assertion `candidate_deduped`: `RuleCandidate` emits when
-  the threshold is exceeded (dedup: one candidate
-  per fingerprint per rolling window).
-- Current trace assertion `failed_promotion_keeps_issue_open`: a refused
-  Mimir promotion leaves the Saga issue open.
-- Current trace assertion `norns_quiet_window_signal_is_inert`: Norns emits
-  an inert issue-close eligibility signal only after the quiet window and
-  never mutates the Saga issue.
-- Current trace assertion `promotion_evidence_closes_after_clean_window`:
-  Mimir promotion evidence plus a 24-hour clean regression interval lets
-  Saga close the issue with the promoting PR reference.
-- Planned exit condition: Bragi must deliver the closed capability in the
-  operator briefing so the workflow is visible after Saga closes the issue.
 
 **Promotion gate.** 90 days shadow; conversion rate (handoff ->
 promoted rule) baseline captured; false-close rate < 2%.
@@ -322,19 +297,16 @@ error rate, or KPI drift.
 **Agents.** Heimdall (detector), Odin (portfolio re-planner), Bragi
 (operator briefing), Saga.
 
-**Current executable trace agents.** Heimdall, Odin.
-**Planned workflow agents.** Bragi, Saga.
+**Runs today.** Heimdall, Odin, Bragi, and Saga. Heimdall reports an agent that stopped, Odin
+updates the portfolio, and Bragi tells people. Changes stop while a required agent is down.
+
+**Not built.** A comparison of agent KPIs with a baseline.
 
 ![7. Agent health degradation. The main stages are probe each agent (heartbeat + KPI), audit event, agent_health_signal {agent, severity, evidence}, apply degradation policy per pantheon 11, briefing_update {impact, mitigation_active}, proactive card to admins.](../../diagrams/generated/fdai-agent-workflows-07.en.svg)
 
 **Exit criteria.**
 
-- Current trace assertion `odin_arbitrates_degradation_priority`: Odin can
-  arbitrate a health-degradation priority conflict deterministically.
-- Planned exit condition: Bragi must deliver the operator briefing within 60
-  seconds and Saga must retain the degradation audit while Heimdall probes
-  every agent at the declared frequency and the degradation policy matches
-  [pantheon anti-patterns table](agent-pantheon.md#11-anti-patterns).
+- The runtime test `a_stopped_agent_is_reported_once_and_the_roster_shows_it` passes.
 
 **Promotion gate.** 30 days shadow; every declared degradation policy
 tested by injected failure at least once; briefing latency p99 < 60s.
@@ -356,21 +328,16 @@ verdicts, re-runs them, compares.
 **Agents.** Forseti (self-tester), Muninn (audit sample), Norns (drift
 analyzer), Mimir (reviews if drift is caused by rule change), Saga.
 
-**Current executable trace agents.** Forseti, Saga, Norns.
-**Planned workflow agents.** Mimir.
+**Runs today.** Forseti, Bragi, and Saga. Once a day, Forseti judges the verdicts of the last day
+again (at most 500) from the recorded grounds. If a result differs, people are told.
+
+**Not built.** A classification of the cause and a review by Mimir.
 
 ![8. Judgment coherence audit. The main stages are fetch recent audit sample (N=1000), re-run judgment on same inputs, coherence_report {mismatches}, classify: rule_change | model_drift | non_determinism, confirm rule delta explains mismatch, object.rule-candidate {type: coherence_alert}, audit alert.](../../diagrams/generated/fdai-agent-workflows-08.en.svg)
 
 **Exit criteria.**
 
-- Current trace assertion `audit_sample_replayed`: Saga provides the
-  replayed audit sample used for the comparison.
-- Current trace assertion `forced_mismatch_creates_one_candidate`: a
-  forced mismatch is classified into exactly one candidate and one alert
-  record by the focused trace harness.
-- Planned exit condition: the recurring daily job, Muninn sample fetch,
-  and Mimir rule-change review must exist before the 15-minute budget and
-  false-drift-alert promotion metrics are evaluated.
+- The runtime test `forseti_repeats_its_judgments_and_reports_a_difference` passes.
 
 **Promotion gate.** 60 days shadow; mismatch rate baseline captured;
 false-drift-alert rate < 5%.
@@ -390,24 +357,16 @@ based on `fork_config.rollback_rehearsal_scope`.
 **Agents.** Loki (planner), Forseti (judge), Var (approver), Vidar (rehearser),
 Heimdall (observer), Saga.
 
-**Current executable trace agents.** Loki, Vidar, Saga.
-**Planned workflow agents.** Forseti, Var, Heimdall.
+**Runs today.** Thor, Vidar, and Saga. The dry run of a shadow change reads the current value, and
+Vidar records what an undo restores as a `rehearsed` rollback. Nothing changes.
+
+**Not built.** A monthly schedule, and an undo that really runs in a test scope.
 
 ![9. Rollback rehearsal. The main stages are proposed_action {rehearse_rollback, action_type_id}, verdict = hil (all rehearsals HIL), approval, verdict {execute}, apply mutation in shadow env, invoke rollback per rollback_contract, observe post-rollback state, state matches pre-mutation baseline?, audit {rehearsal_result, deviation}.](../../diagrams/generated/fdai-agent-workflows-09.en.svg)
 
 **Exit criteria.**
 
-- Current trace assertion `blast_radius_full_blocks_overlap`: Loki refuses a
-  second proposal when the rehearsal blast-radius reservation is full.
-- Current trace assertion `proposal_audited`: Saga audits the accepted
-  Loki rehearsal proposal.
-- Current trace assertion `vidar_records_non_mutating_rehearsal_receipt`:
-  Vidar records a bounded non-mutating rehearsal receipt for the bound
-  rollback contract.
-- Planned exit condition: Forseti and Var must route the rehearsal through
-  governed judgment and human approval, and Heimdall must compare
-  post-rollback state with the pre-mutation baseline and raise a candidate
-  for any deviation.
+- The runtime test `a_shadow_change_rehearses_its_own_rollback` passes.
 
 **Promotion gate.** 3 successful rehearsals per ActionType before that
 type is eligible for enforce mode outside shadow. Rehearsal cadence
@@ -428,25 +387,19 @@ for Mimir's rule promotion decisions.
 **Agents.** Saga (data source), Forseti (re-judge), Norns (delta
 analysis), Mimir (rule evaluation), Bragi (report).
 
-**Current executable trace agents.** Saga, Forseti.
-**Planned workflow agents.** Bragi, Norns, Mimir.
+**Runs today.** Norns, Mimir, Var, and Saga. Before a person activates a learned change, Mimir
+judges up to 200 earlier verdicts again with it and shows how many would run without a person, need
+one, or not be proposed.
+
+**Not built.** A what-if question from an operator through Bragi, and rules other than learned
+changes.
 
 ![10. Retrospective what-if. The main stages are if rule X existed on 2026-07-01, what would have happened?, fetch audit slice, fetch rule X (shadow overlay), replay with overlay, what-if verdicts, delta analysis, diff summary, report.](../../diagrams/generated/fdai-agent-workflows-10.en.svg)
 
 **Exit criteria.**
 
+- The runtime test `refusals_teach_the_agents_and_an_activated_rule_changes_the_next_judgment` passes.
 - Replay is judge-only (never re-executes).
-- Current trace assertion `overlay_rejudgment_reproducible`: replaying the
-  same audit slice under the same scoped judgment overlay produces the
-  same what-if verdict.
-- Current trace assertion `no_action_run_published`: the replay publishes
-  no `object.action-run`.
-- Current trace assertion `versioned_what_if_disagreement_evidence_inert`:
-  Forseti publishes versioned retrospective what-if evidence with bounded
-  disagreement reasons and a `shadow_only` ceiling.
-- Planned exit condition: Bragi report generation, Norns delta analysis,
-  and Mimir rule evaluation must consume the replay result before this is
-  more than a judge-only what-if trace.
 
 **Promotion gate.** Not applicable (this workflow is inherently
 shadow - it never executes changes).
@@ -472,19 +425,18 @@ carrying the target scope, submitter, and target environment.
 ReadinessReport), Var (HIL approver on blocked handoff + proposed fixes), Thor
 (executor of approved fixes), Saga (auditor).
 
-**Current executable trace agents.** Forseti, Var, Thor, Saga.
-**Planned workflow agents.** Huginn, Mimir.
+**Runs today.** Huginn, Forseti, Bragi, and Saga. A signal whose kind ends with `ownership_transfer`
+makes Forseti count the open findings of the scope. The result is `clear`, `needs_review`, or
+`blocked`, and people are told unless it is `clear`.
+
+**Not built.** RBAC and backup checks that belong to the handoff only, and an `ownership_transfer`
+signal from a pull request label or a tag.
 
 ![11. Operational readiness handoff. The main stages are object.ownership-transfer {scope, submitter, environment}, applicable rules for scope, rule set (+ profile mode), run assurance-twin + deploy-preflight over scope, compose ReadinessReport (clear|needs_review|blocked), audit {verdict, blocks_handoff}, request approval + shadow remediation-PR proposals, approved fixes, object.action-run {result}.](../../diagrams/generated/fdai-agent-workflows-11.en.svg)
 
 **Exit criteria.**
 
-- Current trace assertion `composition_handoff_blocks_on_critical_finding`:
-  the composition readiness service blocks handoff on a critical finding
-  and routes approved fixes through the governed path.
-- Planned exit condition: Huginn-owned `ownership_transfer` ingress and
-  Mimir-owned applicable rule selection must feed the Pantheon trace before
-  the workflow can claim one `ReadinessReport` per transfer signal.
+- The runtime test `a_handover_is_reviewed_with_the_open_findings_of_its_scope` passes.
 
 **Promotion gate.** 30 days shadow per environment; zero false negatives on
 injected critical identity patterns; false-positive rate on blocking findings
@@ -510,19 +462,15 @@ authoring API, scheduler plus `EventIngest`, unified risk gate, HIL resume
 coordinator, and tool executor. The optional Pantheon consumer remains a shadow
 observer and does not execute the proposal.
 
-**Current executable trace agents.** Forseti, Var, Thor, Saga.
-**Planned workflow agents.** Bragi.
+**Runs today.** Nothing. The Python runtime that ran these tasks was removed.
+
+**Not built.** The whole flow. The isolated executor has no action that runs a Python task.
 
 ![12. Scheduled governed Python task. The main stages are raw operator_request {artifact_ref, target}, canonical Event plus trusted inventory context, validate ActionType, capability, freshness, blast radius, Owner HIL request, approval, tool.run-python-on-vm, stage, rehash cache, preflight, bounded execute, VmTaskRun receipt.](../../diagrams/generated/fdai-agent-workflows-12.en.svg)
 
-**Exit criteria.** Current trace assertion
-`control_loop_owner_approval_reaches_runner`: the raw control-loop proposal
-reaches the VM runner after Owner approval. Planned exit condition: Bragi must
-route the authoring translation into the scheduled proposal, and the
-scheduler-owned cron materialization, artifact recheck on every guest
-invocation, active `compute.vm` target binding, GPU capability check, retry
-idempotency, remote-cancel path, and terminal audit must all be present before
-the scheduled workflow gate can be evaluated.
+**Exit criteria.**
+
+- To be defined when the flow is built.
 
 **Promotion gate.** 14 days and 30 shadow plans; accuracy >= 99%; zero policy
 escapes; explicit Owner review before `FDAI_VM_TASK_ENFORCE=1`.
@@ -555,18 +503,16 @@ auto-execution verdict for that resource to `hil` while its readiness ceiling
 remains below the required level. Bragi is planned for operator presentation;
 the current runtime does not yet route detection-readiness traffic through it.
 
-**Current executable trace agents.** Huginn, Heimdall, Muninn, Forseti, Saga.
-**Planned workflow agents.** Bragi.
+**Runs today.** Heimdall, Forseti, Bragi, and Saga. Heimdall reports when the resource check is
+`ready`, `stale`, or `unknown`. Unless it is `ready`, every change needs a person, and people are
+told when it stops working.
 
-**Exit criteria.** Current trace assertion `readiness_reduced_in_shadow`: a
-complete raw pass reduces to one shadow readiness drift. The focused detection
-readiness suite also verifies malformed observations, Huginn replay
-deduplication, overlapping partial passes, Muninn stale-snapshot rejection,
-Saga audit, and Forseti demotion while the recorded readiness decision remains
-below the required ceiling.
-Planned exit condition: Bragi must route detection-readiness presentation into
-the operator-facing briefing before this workflow can claim operator
-presentation coverage.
+**Not built.** A decision for each resource and for each of the six dimensions. Today, one state
+covers the whole installation.
+
+**Exit criteria.**
+
+- The runtime test `without_a_working_resource_check_every_change_needs_a_person_and_people_are_told` passes.
 
 **Promotion gate.** 30 days shadow per target; zero false-ready snapshots;
 stale-detection p99 < 15 minutes.

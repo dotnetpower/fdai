@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod test_database;
+pub mod agent_runtime;
 pub mod aks_outbound_connector;
 pub mod aks_persistence;
 pub mod alert_hil_thor_bridge;
@@ -104,9 +107,10 @@ pub fn build_service_axum_routes_with_deliberation(
     deliberation_state: pantheon_deliberation::PantheonDeliberationState,
 ) -> fdai_http_runtime::axum::Router {
     let connector_state = aks_outbound_connector::ConnectorGatewayState::from_env();
-    let shield_state = subscription_shield_gateway::SubscriptionShieldGatewayState::from_env();
+    let shield_state = subscription_shield_gateway::SubscriptionShieldGatewayState::from_env()
+        .watching(&observer_state);
     let threat_shield_state = shield_state.clone();
-    let threat_relay_tx = pantheon_state.relay_sender();
+    let threat_signals = pantheon_state.signal_sink();
     let pg_guard_state = pg_direct_access_guard::PgDirectAccessGuardState::from_env();
     let telemetry_gateway_state = telemetry_gateway::TelemetryGatewayState::from_env();
     fdai_http_runtime::build_migrated_routes_router(build_service_http_router)
@@ -154,14 +158,14 @@ pub fn build_service_axum_routes_with_deliberation(
         .merge(operational_alert_dispatcher::build_operational_alert_routes())
         .merge(realtime_event_ingress::build_realtime_ingress_routes(
             realtime_event_ingress::RealtimeIngressState::from_env_with_shield(
-                Some(pantheon_state.relay_sender()),
+                pantheon_state.signal_sink(),
                 Some(threat_shield_state.clone()),
             ),
         ))
         .merge({
-            let shared_roster = pantheon_state.roster_runtime();
+            let agents = pantheon_state.agent_runtime();
             pantheon_control_loop::build_pantheon_control_loop_routes(pantheon_state)
-                .merge(pantheon_control_loop::pantheon_roster_workers::build_pantheon_roster_routes(shared_roster))
+                .merge(agent_runtime::build_agent_runtime_routes(agents))
         })
         .merge(pantheon_deliberation::build_deliberation_routes(
             deliberation_state,
@@ -189,7 +193,7 @@ pub fn build_service_axum_routes_with_deliberation(
         .merge(threat_coverage_gateway::build_threat_coverage_routes_with_state(
             threat_coverage_gateway::ThreatCoverageGatewayState::new(
                 threat_shield_state,
-                Some(threat_relay_tx),
+                threat_signals,
             ),
         ))
 }

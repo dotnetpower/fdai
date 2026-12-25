@@ -1,11 +1,12 @@
 ---
 mode: agent
-description: Safe-edit checklist for any file under services_rs/core-control-plane/src/**.
+description: Safe-edit checklist for the agent files.
 ---
 
-# /pantheon-safe-edit - editing an agent under services_rs/core-control-plane/src/**
+# /pantheon-safe-edit - editing an agent
 
-Any file under `services_rs/core-control-plane/src/**` is governed by
+Any file under `crates/core/fdai-agents/**` or
+`services_rs/core-control-plane/src/agent_runtime/**` is governed by
 `.github/instructions/agent-pantheon.instructions.md` (auto-loaded for
 that path) and the design in
 `docs/roadmap/agents/agent-pantheon.md`. Follow this checklist before
@@ -20,11 +21,8 @@ touching anything.
 2. If your change would **add, remove, or rename** an agent: STOP.
    That is an upstream design PR against `agent-pantheon.md` first,
    not a code edit.
-3. If your change would move an agent OUT of the flat top-level layout
-   of `services_rs/core-control-plane/src/`, or a framework helper INTO the flat layout:
-   STOP. The layout is enforced by
-   `services_rs/core-control-plane/tests/agents/test_framework_layout.py`. Pantheon members flat,
-   framework code under `_framework/`.
+3. If your change would put I/O into `crates/core/fdai-agents`, let one
+   agent call another directly, or put a message broker between agents: STOP.
 
 ## Role invariants (MUST NOT violate)
 
@@ -50,29 +48,25 @@ typed pipeline. No bypass.
 
 ## Change process
 
-1. Read the affected `AgentSpec` (name, layer, `owns`, `subscribes`,
-   LLM flags, `hard_dependency`) and confirm your change keeps it
+1. Read the affected `AgentSpec` (`name`, `layer`, `owns`, `subscribes`,
+   `mutation_dependency`, `stops_on_failure`) and confirm your change keeps it
    consistent.
 2. If the change touches an `ActionType` binding, remember five role
    fields are fork-locked: `initiators`, `judge`, `executor`,
    `approver`, `auditor`.
-3. Run the layout test first:
-   `pytest services_rs/core-control-plane/tests/agents/test_framework_layout.py -q --no-cov`
+3. Run the tests first, as the
+   [agent-pantheon-edit skill](../skills/agent-pantheon-edit/SKILL.md) describes.
 4. Add / update tests for the specific role invariant your change
    affects. For safety-core agents (Forseti, Var, Thor) keep coverage
    at the 90% floor.
 5. **Docs-first / docs-after**: if behavior or the AgentSpec changes,
    update `docs/roadmap/agents/agent-pantheon.md` in the same commit.
-6. Verify the layout test and targeted pytest for the touched agent. Run a broad gate suite only
+6. Run the same tests again, and the test for the touched agent. Run a broad gate suite only
    when the user explicitly identifies a merge or release boundary.
 7. Per-file `git add`, then a Conventional Commit scoped to the agent
    name (e.g. `harden(forseti): ...`, `fix(thor): ...`).
 
 ## Common gotchas
 
-- `mentioned()` in agent introspect uses `[a-z0-9-]+` word regex - it
-  does NOT match underscore or dot. Use single-token bucket / scope
-  names in tests (`rg-1`, `vms`, `keep`) to exercise action-scoped
-  branches.
 - The audit trail MUST NOT be side-channeled: handoff, security
   notifications, and privilege escalation all flow through Saga.

@@ -558,7 +558,7 @@ mod tests {
             let delib = PantheonDeliberationReceipt {
                 proposer_agent: String::from("Heimdall+Norns"),
                 causal_verifier_agent: String::from("Mimir"),
-                redteam_challenger_agent: String::from("Forseti+Tyr"),
+                redteam_challenger_agent: String::from("Forseti"),
                 coverage_gap_confirmed: true,
                 pearl_rung3_action: String::from("do(restrict_network_and_isolate_workload)"),
                 summary_en: String::from("ok"),

@@ -108,38 +108,6 @@ async fn incident_projection_read_failure_does_not_produce_incident_envelopes()
 }
 
 #[tokio::test]
-async fn saga_reuses_the_recorded_incident_receipt_on_replay()
--> Result<(), Box<dyn std::error::Error>> {
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let dsn = format!("postgres://test@{}/test?sslmode=disable", listener.local_addr()?);
-    let envelope = PantheonEnvelope {
-        event_id: deterministic_uuid_v4("fixture-incident-replay"),
-        correlation_id: String::from("fixture-correlation"),
-        idempotency_key: String::from("fixture-idempotency"),
-        topic: String::from(TOPIC_OBJECT_VERDICT),
-        publisher: String::from(PantheonAgent::Forseti.as_str()),
-        emitted_at: String::from("2026-01-01T00:00:00Z"),
-        payload: json!({"action_kind": "incident.open"}),
-    };
-    let receipt = ["12", "recorded-entry-hash", "true"];
-    let queries = [
-        ("BEGIN", Some(&[][..])),
-        ("pg_advisory_xact_lock", Some(&[][..])),
-        ("FROM audit_log WHERE event_id", Some(receipt.as_slice())),
-        ("COMMIT", Some(&[][..])),
-    ];
-    let (result, server) = tokio::time::timeout(Duration::from_secs(3), async {
-        tokio::join!(
-            saga_append_audit_entry(&dsn, &envelope),
-            script_pg_queries(listener, &queries),
-        )
-    }).await?;
-    server?;
-    assert_eq!(result?, Some((12, String::from("recorded-entry-hash"), false)));
-    Ok(())
-}
-
-#[tokio::test]
 async fn canonical_incident_exact_projection_ignores_roster_recency()
 -> Result<(), Box<dyn std::error::Error>> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
@@ -195,13 +163,6 @@ async fn rule_activation_and_finding_reconciliation_follow_persisted_state()
             false,
             false,
             "high",
-            Some(("fdai_operational_alerts", "finding_console_alert_write_failed")),
-        ),
-        (
-            true,
-            false,
-            false,
-            "high",
             Some(("COMMIT", "finding_reconciliation_commit_failed")),
         ),
     ] {
@@ -216,7 +177,7 @@ async fn rule_activation_and_finding_reconciliation_follow_persisted_state()
         }]).to_string();
         let catalog = [version.as_str(), "1", "1", &rules];
         let ontology_row = [resource_id, &resource];
-        let existing = [finding_id, "test-rego", resource_id];
+        let existing = [finding_id, "test-rego", resource_id, "true"];
         let inserted = [finding_id];
         let activation = json!({"enabled": enabled}).to_string();
         let activation_row = [
@@ -238,8 +199,9 @@ async fn rule_activation_and_finding_reconciliation_follow_persisted_state()
             } else {
                 queries.push(("INSERT INTO ontology_finding", Some(&inserted)));
             }
-            if severity == "high" && !cross_producer_open {
-                queries.push(("fdai_operational_alerts", Some(&[])));
+            if !cross_producer_open {
+                queries.push(("INSERT INTO agent_state", Some(&[])));
+                queries.push(("UPDATE agent_runtime", Some(&[])));
             }
         }
         queries.extend([("COMMIT", Some(&[][..])), ("observation-campaign:source:rules", Some(&[][..]))]);
@@ -318,17 +280,6 @@ fn incomplete_rule_toggles_are_not_treated_as_catalog_defaults() {
         .collect();
     assert!(read_rule_activation_overrides(&rows[..5_000]).is_ok());
     assert!(read_rule_activation_overrides(&rows).is_err());
-}
-
-#[test]
-fn single_writer_topic_ownership_is_strictly_enforced() {
-    assert!(assert_can_publish(PantheonAgent::Huginn, TOPIC_OBJECT_CHANGE).is_ok());
-    assert!(assert_can_publish(PantheonAgent::Forseti, TOPIC_OBJECT_VERDICT).is_ok());
-    assert!(assert_can_publish(PantheonAgent::Saga, TOPIC_OBJECT_AUDIT).is_ok());
-    // Cross-agent topic writes MUST fail closed
-    assert!(assert_can_publish(PantheonAgent::Forseti, TOPIC_OBJECT_AUDIT).is_err());
-    assert!(assert_can_publish(PantheonAgent::Huginn, TOPIC_OBJECT_VERDICT).is_err());
-    assert!(assert_can_publish(PantheonAgent::Saga, TOPIC_OBJECT_CHANGE).is_err());
 }
 
 #[test]
@@ -523,8 +474,8 @@ fn canonical_incident_plan_correlates_ranks_caps_and_never_fabricates() {
 
     // Envelope matches PostgreSQL trigger 0008/0012/0071 contract
     let env = build_incident_open_envelope(&plan.to_open[0], "2026-12-16T05:10:00Z");
-    assert_eq!(env.publisher, PantheonAgent::Forseti.as_str());
-    assert_eq!(env.topic, TOPIC_OBJECT_VERDICT);
+    assert_eq!(env.publisher, "Forseti");
+    assert_eq!(env.topic, topic::VERDICT);
     assert_eq!(env.payload["kind"], "incident.open");
     assert_eq!(env.payload["action_kind"], "incident.open");
     assert!(!env.payload["incident_id"].as_str().unwrap_or("").is_empty());

@@ -46,7 +46,7 @@ pub struct PantheonAgentMeta {
     pub owns: &'static [&'static str],
 }
 
-/// Fixed upstream-locked 15-agent Pantheon metadata aligned with `PANTHEON_SPECS`,
+/// Fixed upstream-locked 15-agent Pantheon metadata aligned with `fdai_agents::SPECS`,
 /// `console/public/agent-icons/manifest.json`, and `config/agent-stewardship.yaml`.
 pub const PANTHEON_CATALOG: [PantheonAgentMeta; 15] = [
     PantheonAgentMeta {
@@ -130,6 +130,7 @@ pub const PANTHEON_CATALOG: [PantheonAgentMeta; 15] = [
             "RetrievalValidation",
             "EvidenceConflict",
             "RecoveryEffectObservation",
+            "AgentHealth",
         ],
     },
     PantheonAgentMeta {

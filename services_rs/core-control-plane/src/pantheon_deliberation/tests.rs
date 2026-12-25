@@ -420,3 +420,16 @@ fn v4_causal_ontology_do_counterfactual_rag_whitelist_and_hot_subtractive_guard(
     assert_eq!(st_ok, "qualify");
     assert_eq!(meta_ok["subtractive_downgraded"].as_bool(), Some(false));
 }
+
+#[test]
+fn prepared_text_is_not_a_completed_discussion_and_feedback_counts_once() {
+    use super::part2_rundeliberationrequest::session_status;
+    use super::part3_query_deliberation_roi::is_settled;
+    assert_eq!(session_status(0, false), "held");
+    assert_eq!(session_status(3, false), "partial");
+    assert_eq!(session_status(3, true), "completed");
+    assert!(!is_settled(&Value::Null));
+    assert!(!is_settled(&json!({"decision": "deferred"})));
+    assert!(is_settled(&json!({"decision": "deferred", "settled": true})));
+    assert!(is_settled(&json!({"decision": "adopted"})));
+}

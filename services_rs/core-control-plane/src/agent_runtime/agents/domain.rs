@@ -1,0 +1,244 @@
+//! The specialists: Njord for cost, Freyr for capacity, Loki for resilience. Odin arbitrates.
+
+use super::*;
+use fdai_agents::{detect, judge, spec::topic};
+use fdai_http_runtime::serde_json::json;
+
+pub(super) fn numbers(event: &AgentEvent) -> Vec<f64> {
+    event.payload["values"]
+        .as_array()
+        .map(|values| values.iter().filter_map(Value::as_f64).collect())
+        .unwrap_or_default()
+}
+
+pub(super) async fn njord(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String> {
+    if event.topic != topic::EVENT {
+        return unexpected(event);
+    }
+    if event.text("kind") != "sample.cost" {
+        return Ok(());
+    }
+    let Some(found) = detect::unusual_latest(&numbers(event), 0.3) else {
+        return Ok(());
+    };
+    let rising = found.score > 0.0;
+    let payload = json!({
+        "resource_ref": event.text("scope"),
+        "scope": event.text("scope"),
+        "service": event.text("service"),
+        "currency": event.text("currency"),
+        "day": event.text("day"),
+        "direction": if rising { "increase" } else { "decrease" },
+        "amount": found.latest,
+        "expected_amount": found.expected,
+        "score": found.score,
+        "severity": if found.latest > found.expected * 2.0 { "high" } else { "medium" },
+        "reason": format!(
+            "{} cost {:.2} {}, usually {:.2}",
+            event.text("service"), found.latest, event.text("currency"), found.expected
+        ),
+    });
+    let key = format!("cost-anomaly:{}", event.idempotency_key);
+    tx.publish(follow_up(event, topic::COST_ANOMALY, key, payload)).await.map(|_| ())
+}
+
+/// Metrics that report how full a resource is, in percent.
+pub(super) fn is_capacity(concept: &str) -> bool {
+    let concept = concept.to_ascii_lowercase();
+    ["percent", "pct", "utilization"].iter().any(|word| concept.contains(word))
+        && ["cpu", "memory", "disk", "storage", "dtu", "connection"]
+            .iter()
+            .any(|word| concept.contains(word))
+}
+
+const FULL_PERCENT: f64 = 90.0;
+const IDLE_PERCENT: f64 = 5.0;
+
+pub(super) async fn freyr(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String> {
+    if event.topic == topic::COST_ANOMALY {
+        // A cost peak makes an idle resource in the same scope worth a proposal.
+        if event.text("direction") != "increase" || event.text("scope").is_empty() {
+            return Ok(());
+        }
+        for (key, idle) in tx.states("idle:", 500).await? {
+            let resource = text(&idle, "resource_ref").to_string();
+            if !resource.starts_with(event.text("scope")) {
+                continue;
+            }
+            let payload = json!({
+                "resource_ref": resource, "resource_type": idle["resource_type"],
+                "direction": "down", "severity": "low", "concept": idle["concept"],
+                "reason": format!("{} stayed below {IDLE_PERCENT}% while cost rose", text(&idle, "concept")),
+            });
+            let key = format!("graduation:{key}:{}", event.idempotency_key);
+            tx.publish(follow_up(event, topic::CAPACITY_GRADUATION, key, payload)).await?;
+        }
+        return Ok(());
+    }
+    if event.topic != topic::EVENT {
+        return unexpected(event);
+    }
+    if event.text("kind") != "sample.metric" || !is_capacity(event.text("concept")) {
+        return Ok(());
+    }
+    let values = numbers(event);
+    let resource = event.text("resource_ref");
+    let concept = event.text("concept");
+    let idle_key = format!("idle:{resource}|{concept}");
+    let is_idle = values.len() >= 48 && values.iter().all(|value| *value < IDLE_PERCENT);
+    if is_idle {
+        let idle = json!({"resource_ref": resource, "concept": concept,
+            "resource_type": event.text("resource_type")});
+        tx.set_state(&idle_key, &idle).await?;
+    } else {
+        tx.delete_state(&idle_key).await?;
+    }
+    let warned_key = format!("full:{resource}|{concept}");
+    let Some(crossing) = detect::steps_until(&values, FULL_PERCENT, 72.0) else {
+        return tx.delete_state(&warned_key).await;
+    };
+    // Warn once for each approach to the limit, and escalate once when it lasts three days.
+    let warned = tx.state(&warned_key).await?;
+    let since = warned.as_ref().and_then(|w| w["since_s"].as_i64()).unwrap_or(event.emitted_at_s);
+    let payload = json!({
+        "resource_ref": resource, "resource_type": event.text("resource_type"),
+        "concept": concept, "limit_percent": FULL_PERCENT, "direction": "up",
+        "hours_to_limit": crossing.steps, "trend_fit": crossing.fit,
+        "severity": if crossing.steps <= 24.0 { "high" } else { "medium" },
+        "reason": format!("{concept} reaches {FULL_PERCENT}% in {:.0} hours", crossing.steps),
+    });
+    if warned.is_none() {
+        let key = format!("capacity:{resource}|{concept}|{}", event.text("hour"));
+        tx.publish(follow_up(event, topic::CAPACITY_FORECAST, key, payload)).await?;
+        tx.set_state(&warned_key, &json!({"since_s": since})).await?;
+    } else if tx.now_s - since > 3 * 86_400 {
+        let key = format!("graduation:{resource}|{concept}|{since}");
+        tx.publish(follow_up(event, topic::CAPACITY_GRADUATION, key, payload)).await?;
+    }
+    Ok(())
+}
+
+pub(super) async fn loki(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String> {
+    let (field, resource) = match event.topic.as_str() {
+        topic::EVENT if event.text("kind") == "signal.symptom" => ("incidents", event.text("resource_ref")),
+        topic::EVENT => return Ok(()),
+        topic::ACTION_RUN => match event.text("state") {
+            "succeeded" => ("succeeded", event.text("resource_ref")),
+            "failed" | "rolled_back" | "rollback_failed" => ("failed", event.text("resource_ref")),
+            _ => return Ok(()),
+        },
+        _ => return unexpected(event),
+    };
+    if resource.is_empty() {
+        return Ok(());
+    }
+    let key = format!("resilience:{resource}");
+    let mut record = tx.state(&key).await?.unwrap_or_else(|| json!({}));
+    let count = |record: &Value, name: &str| {
+        u32::try_from(record[name].as_u64().unwrap_or(0)).unwrap_or(u32::MAX)
+    };
+    record[field] = json!(count(&record, field) + 1);
+    let score = detect::resilience_score(
+        count(&record, "succeeded"),
+        count(&record, "failed"),
+        count(&record, "incidents"),
+    );
+    let Some(score) = score else {
+        return tx.set_state(&key, &record).await;
+    };
+    let previous = record["score"].as_u64();
+    record["score"] = json!(score);
+    let weak = score < 50;
+    let propose = weak && record["experiment_proposed"].as_bool() != Some(true);
+    if propose {
+        record["experiment_proposed"] = json!(true);
+    } else if !weak {
+        record["experiment_proposed"] = json!(false);
+    }
+    tx.set_state(&key, &record).await?;
+    if previous.is_some_and(|previous| previous.abs_diff(u64::from(score)) < 10) && !propose {
+        return Ok(());
+    }
+    let mut payload = json!({
+        "resource_ref": resource, "resource_type": event.text("resource_type"), "score": score,
+        "severity": "medium", "reason": format!("Resilience score {score} of 100"),
+    });
+    let id = format!("resilience:{resource}:{}", event.seq);
+    tx.publish(follow_up(event, topic::RESILIENCE_SCORE, id, payload.clone())).await?;
+    if propose {
+        payload["state"] = json!("proposed");
+        payload["hypothesis"] = json!("The resource recovers without help when one dependency fails.");
+        let id = format!("experiment:{resource}:{}", event.seq);
+        tx.publish(follow_up(event, topic::CHAOS_EXPERIMENT, id, payload)).await?;
+    }
+    Ok(())
+}
+
+const DRILL_EVERY_S: i64 = 7 * 24 * 3600;
+
+/// Proposes one drill a week for the least resilient resource. A person approves every drill.
+pub(super) async fn loki_tick(tx: &mut AgentTx<'_>) -> Result<(), String> {
+    let last = tx.state("drill").await?.and_then(|value| value["at_s"].as_i64());
+    if last.is_some_and(|at| at + DRILL_EVERY_S > tx.now_s) {
+        return Ok(());
+    }
+    tx.set_state("drill", &json!({"at_s": tx.now_s})).await?;
+    if last.is_none() {
+        return Ok(());
+    }
+    let records = tx.states("resilience:", 1000).await?;
+    let weakest = records
+        .iter()
+        .filter(|(_, record)| record["experiment_proposed"] != true)
+        .min_by_key(|(_, record)| record["score"].as_u64().unwrap_or(100));
+    let Some((key, record)) = weakest else {
+        return Ok(());
+    };
+    let resource = key.trim_start_matches("resilience:");
+    let payload = json!({
+        "resource_ref": resource, "score": record["score"], "severity": "low",
+        "state": "proposed", "trigger": "weekly_drill",
+        "hypothesis": "The resource recovers without help when one dependency fails.",
+        "reason": "Weekly drill for the resource with the lowest resilience score",
+    });
+    let id = format!("drill:{}", tx.now_s / DRILL_EVERY_S);
+    let event = NewEvent::new(topic::CHAOS_EXPERIMENT, id.clone(), id, payload);
+    tx.publish(event.ordered_by(resource)).await.map(|_| ())
+}
+
+pub(super) async fn odin(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String> {
+    match event.topic.as_str() {
+        topic::ARBITRATION_REQUEST => {
+            let side = |name: &str| {
+                let proposal = &event.payload[name];
+                (text(proposal, "goal"), judge::severity_rank(text(proposal, "severity")))
+            };
+            let result = judge::arbitrate(side("first"), side("second"));
+            let winner = result.winner.map(|index| if index == 0 { "first" } else { "second" });
+            let payload = json!({
+                "request_id": event.text("request_id"),
+                "resource_ref": event.text("resource_ref"),
+                "winner": winner,
+                "decision": if winner.is_some() { "decided" } else { "needs_a_person" },
+                "reason": result.reason,
+                "first": event.payload["first"],
+                "second": event.payload["second"],
+            });
+            let key = format!("arbitration:{}", event.text("request_id"));
+            tx.publish(follow_up(event, topic::ARBITRATION_DECISION, key, payload)).await.map(|_| ())
+        }
+        topic::VERDICT | topic::AGENT_HEALTH => {
+            // The portfolio view: how many open judgments each goal has, and which agents are down.
+            let mut portfolio = tx.state("portfolio").await?.unwrap_or_else(|| json!({}));
+            if event.topic == topic::AGENT_HEALTH {
+                portfolio["agents"][event.text("agent")] = json!(event.text("state"));
+            } else if event.text("kind") == "resource_verdict" {
+                let goal = event.text("goal");
+                let count = portfolio["verdicts"][goal].as_u64().unwrap_or(0);
+                portfolio["verdicts"][goal] = json!(count + 1);
+            }
+            tx.set_state("portfolio", &portfolio).await
+        }
+        _ => unexpected(event),
+    }
+}

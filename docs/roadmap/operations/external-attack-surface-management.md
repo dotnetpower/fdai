@@ -22,7 +22,7 @@ hybrid discovery model, and integrates external findings into FDAI's governed co
 
 > **Authority:** External discovery emits non-authoritative `Finding` records under Heimdall's
 > observation boundary. Findings never grant mutation authority; every containment or remediation
-> action still passes through Forseti, Tyr, human approval (human-in-the-loop, HIL), and the
+> action still passes through Forseti, human approval (human-in-the-loop, HIL), and the
 > isolated Executor with independent effect verification.
 
 ## Design at a glance

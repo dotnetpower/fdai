@@ -33,3 +33,6 @@ tower-http = { workspace = true }
 typst = "0.15"
 typst-layout = "0.15"
 typst-pdf = "0.15"
+
+[dev-dependencies]
+fdai-agents = { path = "../crates/core/fdai-agents" }

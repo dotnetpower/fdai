@@ -760,7 +760,7 @@
             if (lanesEl) {
               const SUB_ROW_H = 34;
               const LANE_PAD = 10;
-              const lanes = meta.agents.length ? meta.agents : [activeTraj.steps[0]?.agent || "Odin"];
+              const lanes = meta.agents.length ? meta.agents : [activeTraj.steps[0]?.agent || NO_AGENT];
 
               const laneRowEnds = lanes.map(() => []);
               const stepN = Math.max(1, activeTraj.steps.length);

@@ -1,0 +1,14 @@
+//! The 15 Pantheon agents: who they are, which topics they own, and how they decide.
+//!
+//! This crate has no I/O. The core service stores and delivers the events, and calls the decision
+//! functions here. The console and the documentation tests read the same registry, so there is one
+//! source for the agent contract.
+
+pub mod detect;
+pub mod event;
+pub mod judge;
+pub mod learn;
+pub mod spec;
+
+pub use event::{AgentEvent, NewEvent};
+pub use spec::{owner_of, spec_of, AgentName, AgentSpec, Layer, SPECS};

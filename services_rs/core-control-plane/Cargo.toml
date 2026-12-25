@@ -12,6 +12,7 @@ workspace = true
 [dependencies]
 fdai-contracts = { path = "../../crates/contracts/fdai-contracts" }
 fdai-diagnostics = { path = "../../crates/contracts/fdai-diagnostics" }
+fdai-agents = { path = "../../crates/core/fdai-agents" }
 fdai-domain-core = { path = "../../crates/core/fdai-domain-core" }
 fdai-ports = { path = "../../crates/ports/fdai-ports" }
 fdai-adapter-cloud = { path = "../../crates/adapters/fdai-adapter-cloud" }

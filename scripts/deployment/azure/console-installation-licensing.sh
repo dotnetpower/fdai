@@ -159,18 +159,23 @@ create_profiled_core_aca() {
   fi
   store_licensing_in_key_vault || return 1
   secret_refs="$(fdai_kv_ref_json "$UAMI_CORE_ID" fdai-database-url operator-control-token "$FDAI_KV_SETTINGS_SECRET" installation-credential entitlement-recipient)" || return 1
-  # The request holds Key Vault references only, never a secret value.
+  if jq -e 'any(.[]; .secretRef == "executor-dispatch-token")' <<<"$env_data" >/dev/null; then
+    secret_refs="$(fdai_aca_keep_executor_token \
+      "/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${CA_CORE_NAME:-ca-fdai-core}" \
+      <<<"$secret_refs")" || return 1
+  fi
+  # The request holds Key Vault references, and the executor token when the installed Core has one.
   body_file="$(mktemp /tmp/.fdai-core-profile-XXXXXX.json)" || return 1
   TEMP_FILES+=("$body_file")
   jq -cn --arg location "$REGION" --arg identity "$UAMI_CORE_ID" --arg environment "$environment" \
     --arg image "$image" --arg registry "$ACR_LOGIN" --arg coreName "${CA_CORE_NAME:-ca-fdai-core}" --argjson vars "$env_data" \
     --argjson tags "$tags_json" --argjson extraUami "$(core_extra_uami_json)" \
-    --argjson secrets "$secret_refs" '
+    --slurpfile secretList <(printf '%s' "$secret_refs") '
       ({location: $location, identity: {type:"UserAssigned",userAssignedIdentities:({($identity):{}} + $extraUami)},
        properties: {environmentId:$environment, configuration:{
          activeRevisionsMode:"Single", ingress:{external:false,targetPort:8014,allowInsecure:false},
          registries:[{server:$registry,identity:$identity}],
-         secrets:$secrets},
+         secrets:$secretList[0]},
          template:{scale:{minReplicas:1,maxReplicas:2},containers:[{name:$coreName,
            image:$image,resources:{cpu:0.5,memory:"1Gi"},
            env:($vars + [{name:"FDAI_RUNTIME_INSTALLATION_CREDENTIAL",secretRef:"installation-credential"},

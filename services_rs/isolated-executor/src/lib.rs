@@ -1,7 +1,11 @@
 mod execution_entitlement;
 pub mod executor_gateway;
-pub mod executor_persistence;
 pub mod migrated;
+mod provider;
+mod store;
+#[cfg(test)]
+#[path = "../../core-control-plane/src/test_database.rs"]
+mod test_database;
 pub use fdai_contracts::sse_guard;
 pub use fdai_domain_core::GateVerdict;
 pub use fdai_ports::TransactionalOutboxPort;

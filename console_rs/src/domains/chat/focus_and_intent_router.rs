@@ -396,22 +396,21 @@ fn panel_route_href(domain: &str, panel: &str) -> String {
 fn pantheon_agent_role_ko(prompt: &str) -> Option<(&'static str, &'static str)> {
     let low = prompt.to_ascii_lowercase();
     let table: &[(&str, &str, &str)] = &[
-        ("odin", "Odin (오딘)", "전역 운영 오케스트레이션 · 다중 에이전트 우선순위 조율 (직접 실행 권한 없음)"),
-        ("frigg", "Frigg (프리그)", "변경 안전성 · 배포 게이트 · 정책 사전 심사"),
-        ("tyr", "Tyr (티르)", "리스크 등급 분류(A1~A4) · 실행 경계 판정"),
-        ("thor", "Thor (토르)", "승인 완료된 변경 작업의 격리 실행자 (승인자 Var와 정체성 완전 분리)"),
-        ("heimdall", "Heimdall (헤임달)", "실시간 이상 징후 탐지 · 지표/로그 변화 조기 경보 (읽기 전용)"),
-        ("njord", "Njord (뇨르드)", "비용 거버넌스 · FinOps 사용량/유휴 리소스 분석 (읽기 전용)"),
-        ("freyr", "Freyr (프레이르)", "용량·성능 최적화 및 자원 효율 분석 (읽기 전용)"),
-        ("forseti", "Forseti (포르세티)", "정책·규칙 준수 판정 및 거버넌스 중재 (T0 OPA/Rego)"),
-        ("var", "Var (바르)", "인간 승인(HIL) 워크플로·7대 안전장치 검증 및 승인 기록 (실행자 Thor와 분리)"),
-        ("saga", "Saga (사가)", "불변 감사 원장(2단계 감사) · 실행 이력·증적 보존"),
-        ("vidar", "Vidar (비다르)", "실행 효과 독립 검증(Effect Verification) · 롤백 트리거 판정"),
-        ("mimir", "Mimir (미미르)", "운영 온톨로지·지식 베이스·근본 원인(RCA) 추론"),
-        ("bragi", "Bragi (브라기)", "운영자 자연어 대화·설명·요약 브리핑 (항상 조회 전용)"),
-        ("sif", "Sif (시프)", "구성 기준선(Baseline) · 드리프트 감시"),
-        ("baldr", "Baldr (발드르)", "보안 태세·취약점(CVE/KEV)·노출 연계 위험 분석"),
-        ("skadi", "Skadi (스카디)", "카오스 복원력 실험·장애 주입 검증 (승인 및 가역 범위 한정)"),
+        ("odin", "Odin (오딘)", "서로 부딪히는 운영 목표의 우선순위 중재 (직접 실행 권한 없음)"),
+        ("thor", "Thor (토르)", "승인된 변경을 격리 실행기로 수행하는 유일한 실행자 (승인자 Var와 분리)"),
+        ("forseti", "Forseti (포르세티)", "정책·위험 판정과 보안 이벤트 분류 (실행하지 않음)"),
+        ("huginn", "Huginn (후긴)", "외부 신호 수집·정규화·중복 제거"),
+        ("heimdall", "Heimdall (헤임달)", "이상·드리프트 탐지와 변경 효과의 독립 확인 (읽기 전용)"),
+        ("vidar", "Vidar (비다르)", "실패한 변경의 복구 준비와 요청"),
+        ("var", "Var (바르)", "담당자 승인 수집·직무 분리·정족수 확인 (실행자 Thor와 분리)"),
+        ("bragi", "Bragi (브라기)", "운영자 대화·설명·진행 상황 안내 (조회 전용)"),
+        ("saga", "Saga (사가)", "변조를 확인할 수 있는 감사 기록 보존"),
+        ("mimir", "Mimir (미미르)", "규칙 후보 검토와 규칙·정책 카탈로그 관리"),
+        ("muninn", "Muninn (무닌)", "상태 스냅샷과 종결 사례 기억"),
+        ("norns", "Norns (노른)", "결과 학습과 규칙 변경 제안 (직접 적용하지 않음)"),
+        ("njord", "Njord (뇨르드)", "비용 이상과 유휴 리소스 분석 (읽기 전용)"),
+        ("freyr", "Freyr (프레이르)", "용량 예측과 자원 크기 제안 (읽기 전용)"),
+        ("loki", "Loki (로키)", "복원력 점수와 승인된 카오스 실험 제안"),
     ];
     for &(key, name, role) in table {
         if low.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| w == key) {

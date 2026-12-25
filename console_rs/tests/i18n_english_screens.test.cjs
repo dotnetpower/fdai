@@ -270,7 +270,7 @@ test("sentences that only live data produces are fully English, before and after
     "활성 운영 규칙 53개가 상시 평가 중이며, 위험 관문 평가 0건이 기록되었습니다.":
       "53 active rules are always evaluated, and 0 risk gate evaluations are recorded.",
     "(상위 500)": "(top 500)",
-    "이벤트 버스 없음 · PostgreSQL 쓰기 정상 통과 · 응답 10.2 ms": "No event bus, PostgreSQL write passed, 10.2 ms response",
+    "이벤트 읽기와 쓰기 정상 통과 · 응답 10.2 ms": "Event log read and write passed, 10.2 ms response",
     "○ 2단계 · 배포 환경 사전 점검": "○ Step 2: Deployment environment pre-check",
     "○ 1단계 · 라이선스 · 사용 권한 검증": "○ Step 1: check the license and access",
     "○ 6단계 · 제어 평면 · 관측 수집기 연결": "○ Step 6: connect the control plane and the collectors",

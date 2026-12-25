@@ -34,7 +34,7 @@ pub(super) async fn detect_situational_trigger(
                AND NOT EXISTS ( \
                  SELECT 1 FROM audit_log a2 \
                  WHERE a2.correlation_id = audit_log.correlation_id \
-                   AND a2.action_kind IN ('hil.approved', 'hil.denied', 'hil.timeout') \
+                   AND a2.action_kind IN ('hil.approved', 'hil.rejected', 'hil.timeout') \
                ) \
              ORDER BY seq DESC LIMIT 1"
         );
@@ -87,7 +87,7 @@ pub(super) async fn detect_situational_trigger(
                AND NOT EXISTS ( \
                  SELECT 1 FROM audit_log a2 \
                  WHERE a2.correlation_id = audit_log.correlation_id \
-                   AND a2.action_kind IN ('hil.approved', 'hil.denied', 'hil.timeout') \
+                   AND a2.action_kind IN ('hil.approved', 'hil.rejected', 'hil.timeout') \
                ) \
              ORDER BY seq ASC LIMIT 1"
         );

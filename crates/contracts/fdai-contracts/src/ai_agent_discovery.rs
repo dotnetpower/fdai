@@ -130,8 +130,9 @@ pub enum AgentDiscoveryPantheonOwner {
     HuginnIngress,
     HeimdallCoverage,
     MuninnOntology,
-    TyrSecurity,
     OdinDecision,
+    // Older records name an owner that is not one of the 15 agents.
+    #[serde(alias = "tyr_security")]
     ForsetiRiskGate,
     VarHilApproval,
     ThorExecutor,
