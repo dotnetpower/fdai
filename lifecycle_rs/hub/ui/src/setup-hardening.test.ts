@@ -464,6 +464,8 @@ describe("private network setup", () => {
   it("lets a generated resource group name follow the naming rules", () => {
     expect(SETUP_JS).toContain("profile.resource_group_generated === true) return \"\";");
     expect(SETUP_JS.match(/= serverCustomResourceGroup\(\)/g)).toHaveLength(4);
+    expect(SETUP_JS).toContain('const isCustomRg = rgRow.source === "override";');
+    expect(SETUP_JS).toContain('rgMode === "custom" && profile.resource_group_generated !== true');
   });
 
   it("explains every network error code in English and Korean", () => {

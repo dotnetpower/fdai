@@ -4093,7 +4093,7 @@
     const rgRow = rows.find(r => r.key === "resource_group");
     if (rgRow && $("resource-group")) {
       const autoDefault = computeDefaultResourceGroup(runtimeVal, regionVal);
-      const isCustomRg = rgRow.source === "override" || (rgRow.name && rgRow.name !== autoDefault);
+      const isCustomRg = rgRow.source === "override";
       $("resource-group").placeholder = autoDefault;
       if (!rgManuallyEdited && !rgInputFocused && document.activeElement !== $("resource-group")) {
         $("resource-group").value = rgRow.name;
@@ -5250,8 +5250,9 @@
     setText("review-target-rg", rgName);
     const rgBadge = $("review-target-rg-badge");
     if (rgBadge) {
-      rgBadge.dataset.mode = rgMode === "custom" ? "custom" : "auto";
-      setText("review-target-rg-badge", text(rgMode === "custom" ? "rgModeCustom" : "rgModeAuto"));
+      const enteredRg = rgMode === "custom" && profile.resource_group_generated !== true;
+      rgBadge.dataset.mode = enteredRg ? "custom" : "auto";
+      setText("review-target-rg-badge", text(enteredRg ? "rgModeCustom" : "rgModeAuto"));
     }
     const reviewTagsStr = formatTagsMap(target.resource_tags ?? profile.resource_tags);
     if ($("review-tags-row")) {

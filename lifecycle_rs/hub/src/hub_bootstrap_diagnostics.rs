@@ -148,7 +148,7 @@ pub(super) async fn handle_setup_api_preflight(
             &guard.database_placement,
             &guard.network_access_mode,
         );
-    let rg_is_custom = rg_mode == "custom" || guard.naming.is_custom_active();
+    let rg_is_custom = rg_mode == "custom";
     let vnet_cidr_en = guard.vnet_cidr.as_deref().unwrap_or("auto-select free /24");
     let vnet_cidr_ko = guard.vnet_cidr.as_deref().unwrap_or("빈 /24 자동 선택");
     let mut checks = vec![
