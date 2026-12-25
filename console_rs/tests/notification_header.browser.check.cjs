@@ -4,6 +4,12 @@ const { loadPlaywright, startServer } = require("./detail_panel_browser.check.cj
 const INCLUDED_SUBSCRIPTION = "00000000-0000-0000-0000-000000000001";
 const OTHER_SUBSCRIPTION = "00000000-0000-0000-0000-000000000002";
 
+// A native dialog fires "close" in a later task than the one that hides it, so focus returns a
+// moment after the dialog is gone. This fails when focus does not return within the timeout.
+async function waitForFocus(page, selector) {
+  await page.waitForFunction((sel) => document.activeElement === document.querySelector(sel), selector, { timeout: 5000 });
+}
+
 async function checkDesktop(page, origin) {
   let guestHealthy = false;
   let fetchFails = false;
@@ -91,7 +97,7 @@ async function checkDesktop(page, origin) {
   assert.equal(await page.evaluate(() => window.__guestLogFetchModes.at(-1)), "reload");
   await page.keyboard.press("Escape");
   await details.waitFor({ state: "hidden" });
-  assert.equal(await trigger.evaluate((el) => document.activeElement === el), true);
+  await waitForFocus(page, "#fdaiNotifTrigger");
   await trigger.click();
   assert.equal(await review.count(), 1);
   assert.equal(await review.getByText("Read", { exact: true }).count(), 1);
@@ -126,7 +132,7 @@ async function checkDesktop(page, origin) {
   assert.match(await details.getByText("Observation time reported by the collector").locator("..").textContent(), /2026/);
   await details.getByRole("button", { name: "Close", exact: true }).click();
   await details.waitFor({ state: "hidden" });
-  assert.equal(await trigger.evaluate((el) => document.activeElement === el), true);
+  await waitForFocus(page, "#fdaiNotifTrigger");
 
   await trigger.click();
   await preview.getByText("No requests to review.").waitFor();
