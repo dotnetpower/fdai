@@ -45,7 +45,7 @@ sed -n '/^# 4e\. Mail Logic App/,/^# Helper: emit ordered migration/p' "$SCRIPT"
 fresh() { rm -rf "$STATE"; mkdir "$STATE"; }
 run() {
   : > "$T/az.log"
-  env MAIL_LOGIC_APP=1 SUB_ID=sub-x RG=rg-x REGION=koreacentral TENANT_ID="$TENANT" UAMI_CONSOLE_PRINCIPAL="$WEB" UAMI_CORE_PRINCIPAL="$CORE" \
+  env MAIL_LOGIC_APP=1 SUB_ID=sub-x RG=rg-x REGION="Korea Central" TENANT_ID="$TENANT" UAMI_CONSOLE_PRINCIPAL="$WEB" UAMI_CORE_PRINCIPAL="$CORE" \
     FDAI_ARM_ENDPOINT=https://management.azure.com "$@" \
     bash -c 'set -euo pipefail; source "$1/lib/az-common.sh"; CONSOLE_MAIL_ENV_ARGS=(A=1); source "$2"
       echo "WEB=${CONSOLE_MAIL_ENV_ARGS[*]}"; echo "CORE=${CORE_MAIL_ENV_ARGS[*]}"
@@ -69,6 +69,9 @@ jq -e '.properties.definition | (.triggers.manual, .actions.Check_only.else.acti
 jq -e '.properties.definition.actions.Check_only.else.actions.Send_mail.inputs.retryPolicy.type == "none"' "$STATE/workflow" >/dev/null || fail "a send must not repeat"
 grep -q "^role assignment create .*$WEB .*--role Logic App Contributor --scope $CONN " "$T/az.log" || fail "the role must cover the connection only"
 [[ "$(grep -c "^role assignment create" "$T/az.log")" == "1" ]] || fail "Core needs no role"
+
+jq -e '.properties.api.id | endswith("/locations/koreacentral/managedApis/office365")' "$STATE/connection" >/dev/null || fail "wrong connection type"
+jq -e '.properties.parameters["$connections"].value.office365.id | endswith("/locations/koreacentral/managedApis/office365")' "$STATE/workflow" >/dev/null || fail "Azure keeps the short region name, so another spelling is corrected on every first rerun"
 
 echo "[test] 3. a rerun changes nothing, and an administrator's own state and tags stay"
 run; [[ "$(wrote)" == "0" ]] || fail "rerun wrote: $(cat "$T/az.log")"
