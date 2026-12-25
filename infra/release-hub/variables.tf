@@ -86,15 +86,6 @@ variable "enable_migration_jobs" {
   type    = bool
   default = false
 }
-variable "operation_job" {
-  type = object({
-    operation              = string
-    actor                  = string
-    request_secret_version = optional(string)
-    reason                 = optional(string)
-  })
-  default = null
-}
 variable "secret_versions" {
   type = object({
     database              = optional(string)

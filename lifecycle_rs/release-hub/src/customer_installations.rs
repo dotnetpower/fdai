@@ -8,6 +8,7 @@ use fdai_http_runtime::axum::http::{header, HeaderMap, Method, StatusCode};
 use fdai_http_runtime::axum::response::Response;
 use fdai_http_runtime::axum::routing::{get, post};
 use fdai_http_runtime::axum::Router;
+use fdai_http_runtime::hub_pg_auth::hub_pg_sign_in;
 use fdai_http_runtime::pg_adapter::{pg_quote_literal as quote, PgConnectionConfig, PgWireClient};
 use fdai_http_runtime::ring::rand::{SecureRandom, SystemRandom};
 use fdai_http_runtime::{AuthError, OperatorPrincipalKind};
@@ -90,7 +91,7 @@ async fn issuer_sql(st: &ReleaseHubState, headers: &HeaderMap) -> RegistryResult
 
 async fn query(cfg: &PgConnectionConfig, sql: &str) -> RegistryResult<Option<Value>> {
     let rows = tokio::time::timeout(Duration::from_secs(8), async {
-        let mut connection = PgWireClient::connect(cfg).await?;
+        let mut connection = PgWireClient::connect(&hub_pg_sign_in(cfg).await?).await?;
         connection.simple_query(sql).await
     })
     .await

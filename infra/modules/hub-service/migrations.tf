@@ -37,12 +37,12 @@ resource "azurerm_container_app_job" "migrate" {
       }
     }
     container {
-      name    = "migrate"
-      image   = var.image
-      cpu     = 0.5
-      memory  = "1Gi"
-      command = ["python", "-m", "fdai_lifecycle_hub.remote"]
-      args    = ["migrate"]
+      name   = "migrate"
+      image  = var.image
+      cpu    = 0.5
+      memory = "1Gi"
+      # No command: the image starts its own Hub binary, which takes these arguments.
+      args = ["migrate"]
       dynamic "volume_mounts" {
         for_each = var.database == null ? [1] : []
         content {

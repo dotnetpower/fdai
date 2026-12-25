@@ -2,6 +2,8 @@ pub mod auth;
 pub mod axum_server;
 pub mod console_routes;
 pub mod host_guard;
+pub mod hub_jobs;
+pub mod hub_pg_auth;
 pub mod hub_security;
 pub mod hybrid_ocr;
 pub mod installation_entitlement_transport;

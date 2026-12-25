@@ -1,3 +1,24 @@
+use fdai_http_runtime::hub_jobs::{run_hub_bootstrap, run_hub_migration, HubMigration};
+
+async fn bootstrap() -> Result<(), String> {
+    run_hub_bootstrap()
+        .await
+        .map_err(|reason| format!("Hub bootstrap rejected: {reason}"))
+}
+
+async fn migrate() -> Result<(), String> {
+    let found = run_hub_migration("release-hub")
+        .await
+        .map_err(|e| format!("Release Hub schema migration was not confirmed: {e}"))?;
+    if found == HubMigration::File {
+        println!("Release Hub uses a state file; there is no schema to migrate.");
+        return Ok(());
+    }
+    fdai_release_hub::migrate_customer_installations().await?;
+    println!("Release Hub schema is ready.");
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() {
     if std::env::args_os()
@@ -10,6 +31,20 @@ async fn main() {
                 eprintln!("{message}");
                 std::process::exit(1);
             }
+        }
+        return;
+    }
+    // The manual Container Apps Jobs pass one of these as their only argument.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let job = match args.as_slice() {
+        [verb] if verb == "bootstrap" => Some(bootstrap().await),
+        [verb] if verb == "migrate" => Some(migrate().await),
+        _ => None,
+    };
+    if let Some(result) = job {
+        if let Err(message) = result {
+            eprintln!("{message}");
+            std::process::exit(1);
         }
         return;
     }

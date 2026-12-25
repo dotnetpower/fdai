@@ -516,20 +516,16 @@ An app-owned bounded SQL/Key Vault bootstrap command runs in a temporary manual 
 Terraform declares resources; native Azure CLI starts and observes Jobs. Temporary grants are
 removed after initialization, separately from permanent runtime resources.
 
-After startup, each product can retain one manual trusted-operations Job for automation that
-doesn't depend on a browser session. Release Hub accepts only an exact private
-`publish-release` request. Lifecycle Hub accepts only exact `import-catalog` or `recompute`
-requests, plus the binding operations `bind-catalog` and `rebind-catalog`, which take an attributed actor and
-a reason instead of a request secret. The Job reads one exact-version Key Vault request, uses only that Hub's Managed Identity
-and transactional store, emits a bounded digest-only receipt, and has no installation apply
-identity. Exact retries read back the retained publication or import rather than adding another
-effect. Operator enrollment, ownership acceptance and Plan application remain separate boundaries.
+After startup, operators publish Releases, approve sources, import catalogs and recompute Plans
+through the running Hub's authenticated API. The Hub holds its state in memory, so no separate Job
+writes that state. Operator enrollment, ownership acceptance and Plan application remain separate
+boundaries.
 
 Login and Lifecycle's catalog source are optional explicit bindings, not placeholders.
 Without login, management APIs fail closed with 503 and the UI reports their unavailability.
 Without a catalog, Lifecycle doesn't instantiate a remote catalog client; that feature is
-unavailable. A later source can be bound through attributed `bind-catalog`, which doesn't import
-or approve a pin and never silently replaces a persisted key. Existing authenticated and local
+unavailable. An Approver can approve a later source through the API, which doesn't import a
+catalog and never silently replaces a persisted key. Existing authenticated and local
 loopback behavior remain unchanged.
 
 The [single-product procedure](../../../infra/modules/hub-service/README.md) documents frozen
@@ -1065,9 +1061,11 @@ After completion, recovery inspection validates and fingerprints both supported 
 layouts: revision only, or revision plus a nullable integer preparation column. Unknown columns
 and incompatible types remain blocked.
 
-Use the existing service-owned migration job for these stages, not a local remote-database DSN:
+The Rust Hub doesn't implement this contract. It keeps its state in its own tables, its migration
+Job runs only `migrate`, and it has no `prepare` or `schema` command. The stages below describe the
+earlier Python Hub, which used its service-owned migration Job and not a local remote-database DSN:
 
-1. Run `python -m fdai_lifecycle_hub.remote prepare`. Verify that the old server remains ready
+1. Run the `prepare` command. Verify that the old server remains ready
    and its reader floor is unchanged.
 2. Activate the compatible image. The new server accepts revisions 1-4 only with the preparation
    record. Unprepared older databases remain blocked. New writers refuse configuration,
@@ -1075,7 +1073,7 @@ Use the existing service-owned migration job for these stages, not a local remot
    the trusted-host CLI exits unsuccessfully with the explicit migration-pending error.
    Read-only projections and health remain available. Existing binaries retain their reader
    floor and data. Independently verify the image and readiness, then drain old readers.
-3. Run `python -m fdai_lifecycle_hub.remote migrate`, then the strict `schema` command. This
+3. Run the `migrate` command, then the strict `schema` command. This
    completes the transition to revision 6 without repeating its DDL. Only then may native
    acceptance and other new writes proceed.
 

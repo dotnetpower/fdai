@@ -3,7 +3,8 @@
 use crate::auth::{AuthError, OperatorAuthenticator, OperatorPrincipalKind, VerifiedHubPrincipal};
 use axum::http::header::{self, HeaderName};
 use axum::http::{HeaderMap, Method, StatusCode};
-use fdai_adapter_postgres::{pg_quote_literal, PgConnectionConfig, PgWireClient};
+use crate::hub_pg_auth::hub_pg_sign_in;
+use fdai_adapter_postgres::{pg_quote_literal, PgConnectionConfig, PgQueryResult, PgWireClient};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
@@ -987,6 +988,10 @@ impl HubPgLedger {
         }
     }
 
+    async fn query(&self, sql: &str) -> Result<PgQueryResult, String> {
+        PgWireClient::query_once(&hub_pg_sign_in(&self.cfg).await?, sql).await
+    }
+
     #[must_use]
     pub fn audit_archive_table(&self) -> String {
         format!("{}_audit_archive", self.table_name)
@@ -1010,7 +1015,7 @@ impl HubPgLedger {
             a = self.audit_archive_table(),
             b = self.blob_table(),
         );
-        PgWireClient::query_once(&self.cfg, &ddl).await?;
+        self.query(&ddl).await?;
         self.schema_ready.store(true, Ordering::Release);
         Ok(())
     }
@@ -1026,7 +1031,7 @@ impl HubPgLedger {
             "SELECT revision::TEXT, state_json FROM {} WHERE singleton_id = 1 LIMIT 1;",
             self.table_name
         );
-        let res = PgWireClient::query_once(&self.cfg, &sql).await?;
+        let res = self.query(&sql).await?;
         let Some(row) = res.rows.first() else {
             return Ok(None);
         };
@@ -1051,7 +1056,7 @@ impl HubPgLedger {
             "INSERT INTO {t} (singleton_id, revision, state_json, updated_at) VALUES (1, {rev_i64}, {quoted}, NOW()) ON CONFLICT (singleton_id) DO UPDATE SET revision = EXCLUDED.revision, state_json = EXCLUDED.state_json, updated_at = NOW() WHERE {t}.revision < EXCLUDED.revision RETURNING revision;",
             t = self.table_name
         );
-        let res = PgWireClient::query_once(&self.cfg, &sql).await?;
+        let res = self.query(&sql).await?;
         if res.rows.is_empty() {
             return Err(String::from("pg_state_save_rejected_stale_revision"));
         }
@@ -1109,7 +1114,7 @@ impl HubPgLedger {
     ) -> Result<PgCasOutcome, String> {
         self.ensure_schema().await?;
         let sql = self.build_cas_sql(expected_revision, new_revision, state_json, archive);
-        let res = PgWireClient::query_once(&self.cfg, &sql).await?;
+        let res = self.query(&sql).await?;
         let updated = res
             .rows
             .first()
@@ -1143,7 +1148,7 @@ impl HubPgLedger {
             offset,
             limit.min(1000)
         );
-        let res = PgWireClient::query_once(&self.cfg, &sql).await?;
+        let res = self.query(&sql).await?;
         Ok(res.rows.into_iter().filter_map(|r| r.into_iter().next().flatten()).collect())
     }
 
@@ -1156,7 +1161,7 @@ impl HubPgLedger {
             pg_i64(from_seq),
             pg_i64(to_seq)
         );
-        let res = PgWireClient::query_once(&self.cfg, &sql).await?;
+        let res = self.query(&sql).await?;
         Ok(res.rows.into_iter().filter_map(|r| r.into_iter().next().flatten()).collect())
     }
 
@@ -1169,7 +1174,7 @@ impl HubPgLedger {
             s = pg_quote_literal(sha256),
             v = pg_quote_literal(body),
         );
-        let res = PgWireClient::query_once(&self.cfg, &sql).await?;
+        let res = self.query(&sql).await?;
         if res.rows.is_empty() {
             return Err(String::from("pg_blob_save_no_row"));
         }
@@ -1183,7 +1188,7 @@ impl HubPgLedger {
             self.blob_table(),
             pg_quote_literal(key)
         );
-        let res = PgWireClient::query_once(&self.cfg, &sql).await?;
+        let res = self.query(&sql).await?;
         Ok(res.rows.into_iter().next().and_then(|r| {
             let mut it = r.into_iter();
             match (it.next().flatten(), it.next().flatten()) {
@@ -1195,7 +1200,7 @@ impl HubPgLedger {
 
     /// Readiness probe over the process-wide pooled connection (no fresh TCP/SCRAM per call).
     pub async fn check_ready(&self) -> bool {
-        PgWireClient::query_once(&self.cfg, "SELECT 1;")
+        self.query("SELECT 1;")
             .await
             .is_ok()
     }

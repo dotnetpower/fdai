@@ -38,9 +38,8 @@ updating the runtime origin and probe `Host` headers.
 
 Omit `catalog` until you explicitly connect an approved source. No remote directory lookup or
 catalog request occurs at standalone startup. Catalog operations report unavailable.
-After standalone migration, use the explicit `bind-catalog --actor ... --reason ...` application
-command with a separately approved source configuration before serving with that binding.
-Binding a key doesn't approve an export pin or download catalog bytes.
+After you configure an approved source, a signed-in Approver approves its key with
+`POST /v1/catalog/trust/approve`. Approving a key doesn't import a catalog.
 
 Set `installation_console_urls` only for deployment-owned installation-to-Console bindings. Each
 key is one canonical installation id and each value is one exact HTTPS Console origin. The
@@ -110,8 +109,7 @@ catalog = {
 
 `root_key_ids` holds 1 to 16 unique ids, and `root_threshold` is a whole number from 1 through
 the number of ids. A root rotation always waits for an operator in **Updates**. A bound database
-refuses a changed trust, so changing from `release_public_key` to `trust` needs a fresh
-`bind-catalog`.
+refuses a changed trust, so changing from `release_public_key` to `trust` needs a fresh approval.
 
 `access = "anonymous"` only works when the Release Hub deploys with
 `operator_auth.public_catalog_export = true`; otherwise the export request is rejected. The export

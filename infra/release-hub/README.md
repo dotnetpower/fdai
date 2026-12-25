@@ -118,16 +118,13 @@ supports managed PostgreSQL. Run from the signed release's exact source checkout
 migrations. The serial isn't a source of public-key trust.
 See [Customer installation serial design](../../docs/roadmap/deployment/hub-managed-lifecycle-entitlement.md#customer-installation-serial).
 
-## Install the signed root
+## Signed catalog roles
 
-Signed roles need an offline-signed root. Run the ceremony outside this repository with
-`fdai-release-hub root keygen`, `build`, `sign` and `verify`
-([procedure](../../docs/runbooks/hub-lifecycle-operator-guide.md#c1-use-signed-catalog-roles-opt-in)).
-Then set `operation_job.operation = "install-catalog-root"`, with the signed root's Key Vault
-version as `request_secret_version`. The Job checks the chain and that the root authorizes this
-Hub's own snapshot, timestamp and export keys, then stores only the public record. Until it runs,
-`GET /v1/catalog/metadata` returns `503`. The role tables are optional, are created by the Job,
-and don't move the schema revision.
+The current Release Hub signs its catalog with the development signing key. It doesn't include the
+`root` ceremony commands or a way to install a signed root, and it doesn't read the snapshot and
+timestamp keys. Leave `catalog_roles` unset.
+[Signed catalog roles](../../docs/roadmap/deployment/lifecycle-releases-and-channels.md#signed-catalog-roles-in-the-hubs)
+describes the design.
 
 ## Existing installations
 
