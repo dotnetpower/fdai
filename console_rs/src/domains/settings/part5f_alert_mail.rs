@@ -48,6 +48,7 @@ fn preview(record: Option<&Value>, preferences: &Value, lang: Option<&str>) -> V
             alert_id: text("alert_id"),
             severity: text("severity"),
             kind: text("category"),
+            source: text("source"),
             title: text("vector"),
             summary: text("observation"),
             resource_id: text("resource"),

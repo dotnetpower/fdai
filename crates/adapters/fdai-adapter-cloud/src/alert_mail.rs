@@ -50,6 +50,8 @@ pub struct AlertMail<'a> {
     /// `critical`, `high`, `medium`, or `low`.
     pub severity: &'a str,
     pub kind: &'a str,
+    /// The check that raised the alert, such as `azure_policy`.
+    pub source: &'a str,
     pub title: &'a str,
     pub summary: &'a str,
     pub resource_id: &'a str,
@@ -68,19 +70,47 @@ pub struct RenderedMail {
 
 struct Tone {
     label: &'static str,
+    badge: &'static str,
     /// Dark enough for white text.
     solid: &'static str,
-    soft: &'static str,
 }
 
 fn tone(severity: &str, lang: MailLang) -> Tone {
-    let (label, solid, soft) = match severity.trim().to_ascii_lowercase().as_str() {
-        "critical" => (lang.pick("심각", "Critical"), "#b42318", "#fef3f2"),
-        "high" => (lang.pick("높음", "High"), "#b54708", "#fffaeb"),
-        "medium" => (lang.pick("보통", "Medium"), "#175cd3", "#eff8ff"),
-        _ => (lang.pick("낮음", "Low"), "#475467", "#f2f4f7"),
+    let (label, badge, solid) = match severity.trim().to_ascii_lowercase().as_str() {
+        "critical" => (lang.pick("심각", "Critical"), lang.pick("심각도: 심각", "Critical severity"), "#b42318"),
+        "high" => (lang.pick("높음", "High"), lang.pick("심각도: 높음", "High severity"), "#b54708"),
+        "medium" => (lang.pick("보통", "Medium"), lang.pick("심각도: 보통", "Medium severity"), "#175cd3"),
+        _ => (lang.pick("낮음", "Low"), lang.pick("심각도: 낮음", "Low severity"), "#475467"),
     };
-    Tone { label, solid, soft }
+    Tone { label, badge, solid }
+}
+
+/// Names the check behind an alert in words a reader can look up. An unknown one is shown as it is.
+fn source_label(source: &str, lang: MailLang) -> &str {
+    match source.trim() {
+        "azure_policy" => "Azure Policy",
+        "defender_for_cloud" => "Microsoft Defender for Cloud",
+        "azure_inventory_observer" | "azure_inventory_observer_easm_sub5m" => {
+            lang.pick("Azure 리소스 조회", "Azure resource inventory")
+        }
+        "azure_log_observer" => lang.pick("Azure 로그", "Azure logs"),
+        "observation_campaign_collectors" => lang.pick("FDAI 정기 점검", "FDAI scheduled checks"),
+        "mandatory_monitoring_observer" => lang.pick("FDAI 필수 모니터링", "FDAI mandatory monitoring"),
+        "aks_outbound_connector" => lang.pick("AKS 클러스터", "AKS cluster"),
+        "realtime_ingress:otlp" | "fdai.ingress.otlp" => {
+            lang.pick("OpenTelemetry 지표", "OpenTelemetry metrics")
+        }
+        "temporal_causal_worker" => lang.pick("FDAI 원인 분석", "FDAI cause analysis"),
+        "subscription_shield" | "subscription_shield_gateway" | "subscription_shield_watchdog" => {
+            lang.pick("FDAI 구독 보호", "FDAI subscription shield")
+        }
+        "threat_intel_hot_cve" | "threat_intel_hot_cve_api" => {
+            lang.pick("취약점 위협 정보", "Vulnerability threat intelligence")
+        }
+        "pantheon_forseti_opa" | "agents" => lang.pick("FDAI 에이전트", "FDAI agents"),
+        "pg_direct_access_guard" => lang.pick("데이터베이스 접근 점검", "Database access check"),
+        other => other,
+    }
 }
 
 fn area(kind: &str, lang: MailLang) -> &'static str {
@@ -190,101 +220,152 @@ fn one_line(raw: &str) -> String {
         .join(" ")
 }
 
+/// `console.example.com` out of a link, so that a reader sees where the button leads.
+fn host(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    rest.split(['/', '?', '#']).next().unwrap_or(rest)
+}
+
 fn is_link(url: &str) -> bool {
     fdai_contracts::loopback::is_https_or_loopback_http_url(url)
         && !url.chars().any(|c| c.is_whitespace() || c.is_control())
 }
 
+struct Panel<'a> {
+    caption: &'a str,
+    name: &'a str,
+    detail: &'a str,
+}
+
+struct Button<'a> {
+    label: &'a str,
+    url: &'a str,
+    /// Says where the button leads.
+    note: &'a str,
+}
+
 struct Frame<'a> {
     lang: MailLang,
-    solid: &'a str,
-    soft: &'a str,
+    /// Right side of the header.
+    topic: &'a str,
     badge: &'a str,
-    eyebrow: &'a str,
+    badge_color: &'a str,
     title: &'a str,
     lead: &'a str,
+    panel: Option<Panel<'a>>,
     rows: &'a [(&'a str, String)],
-    button: Option<(&'a str, &'a str)>,
+    button: Option<Button<'a>>,
     notes: &'a [String],
 }
 
+const TABLE: &str = "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\"";
+
 fn frame(f: &Frame<'_>) -> String {
     let cell = |style: &str, inner: &str| {
-        format!("<tr><td style=\"padding:0 28px;font-family:{FONT};{style}\">{inner}</td></tr>")
+        format!("<tr><td style=\"padding:0 32px;font-family:{FONT};{style}\">{inner}</td></tr>")
     };
     let mut body = cell(
-        "padding-top:26px;font-size:13px;line-height:20px;color:#475467",
+        "padding-top:28px;font-size:12px;line-height:18px",
         &format!(
-            "<span style=\"display:inline-block;padding:2px 10px;background-color:{};color:{};font-weight:700\">{}</span>&nbsp;&nbsp;{}",
-            f.soft, f.solid, escape(f.badge), escape(f.eyebrow)
+            "<span style=\"display:inline-block;padding:3px 10px;background-color:{};color:#ffffff;font-weight:700\">{}</span>",
+            f.badge_color, escape(f.badge)
         ),
     );
     body.push_str(&cell(
-        "padding-top:12px;font-size:20px;line-height:29px;font-weight:700;color:#101828;word-break:break-word",
+        "padding-top:14px;font-size:22px;line-height:31px;font-weight:700;color:#0b1f3a;word-break:keep-all;overflow-wrap:anywhere",
         &escape(f.title),
     ));
     if !f.lead.is_empty() {
         body.push_str(&cell(
-            "padding-top:10px;font-size:14px;line-height:22px;color:#344054;word-break:break-word",
+            "padding-top:10px;font-size:15px;line-height:24px;color:#344054;word-break:keep-all;overflow-wrap:anywhere",
             &escape(f.lead),
+        ));
+    }
+    if let Some(panel) = &f.panel {
+        let detail = if panel.detail.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "<div style=\"padding-top:2px;font-size:13px;line-height:20px;color:#475467\">{}</div>",
+                escape(panel.detail)
+            )
+        };
+        body.push_str(&cell(
+            "padding-top:22px",
+            &format!(
+                "{TABLE} bgcolor=\"#f5f8fc\" style=\"background-color:#f5f8fc;border:1px solid #dbe4f0\"><tr>\
+                 <td style=\"padding:14px 18px 15px;font-family:{FONT};word-break:break-word\">\
+                 <div style=\"font-size:12px;line-height:18px;color:#5b6b80\">{}</div>\
+                 <div style=\"padding-top:3px;font-size:17px;line-height:25px;font-weight:700;color:#0b1f3a\">{}</div>{detail}</td></tr></table>",
+                escape(panel.caption),
+                escape(panel.name)
+            ),
         ));
     }
     if !f.rows.is_empty() {
         let rows: String = f
             .rows
             .iter()
-            .map(|(label, value)| {
+            .enumerate()
+            .map(|(at, (label, value))| {
+                let line = if at == 0 { "" } else { "border-top:1px solid #e7ebf1;" };
                 format!(
-                    "<tr><td width=\"96\" valign=\"top\" style=\"padding:10px 12px 10px 0;border-top:1px solid #eaecf0;font-family:{FONT};font-size:13px;line-height:20px;color:#667085\">{}</td>\
-                     <td valign=\"top\" style=\"padding:10px 0;border-top:1px solid #eaecf0;font-family:{FONT};font-size:14px;line-height:20px;color:#101828;word-break:break-word\">{}</td></tr>",
+                    "<tr><td width=\"92\" valign=\"top\" style=\"padding:10px 12px 10px 0;{line}font-family:{FONT};font-size:13px;line-height:20px;color:#5b6b80\">{}</td>\
+                     <td valign=\"top\" style=\"padding:10px 0;{line}font-family:{FONT};font-size:14px;line-height:20px;color:#1d2939;word-break:break-word\">{}</td></tr>",
                     escape(label),
                     escape(value)
                 )
             })
             .collect();
+        body.push_str(&cell("padding-top:10px", &format!("{TABLE}>{rows}</table>")));
+    }
+    if let Some(button) = &f.button {
         body.push_str(&cell(
             "padding-top:20px",
-            &format!("<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\">{rows}</table>"),
-        ));
-    }
-    if let Some((label, url)) = f.button {
-        body.push_str(&cell(
-            "padding-top:18px",
             &format!(
-                "<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\"><tr><td bgcolor=\"#175cd3\" style=\"background-color:#175cd3;padding:11px 20px\">\
-                 <a href=\"{}\" target=\"_blank\" rel=\"noopener\" style=\"font-family:{FONT};font-size:14px;line-height:20px;font-weight:700;color:#ffffff;text-decoration:none\">{}</a></td></tr></table>",
-                escape(url),
-                escape(label)
+                "<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\"><tr><td bgcolor=\"#175cd3\" style=\"background-color:#175cd3;padding:12px 24px\">\
+                 <a href=\"{}\" target=\"_blank\" rel=\"noopener\" style=\"font-family:{FONT};font-size:14px;line-height:20px;font-weight:700;color:#ffffff;text-decoration:none\">{}</a></td></tr></table>\
+                 <div style=\"padding-top:9px;font-size:12px;line-height:18px;color:#5b6b80;word-break:break-word\">{}</div>",
+                escape(button.url),
+                escape(button.label),
+                escape(button.note)
             ),
         ));
     }
     let notes: String = f
         .notes
         .iter()
-        .map(|note| format!("<div>{}</div>", escape(note)))
+        .map(|note| format!("<div style=\"padding-top:4px\">{}</div>", escape(note)))
         .collect();
-    let preheader = if f.lead.is_empty() {
-        f.rows.first().map_or("", |(_, value)| value.as_str())
-    } else {
-        f.lead
-    };
+    // The line that a mailbox shows next to the subject.
+    let preheader = [
+        f.panel.as_ref().map_or("", |panel| panel.name),
+        f.lead,
+    ]
+    .into_iter()
+    .filter(|part| !part.is_empty())
+    .collect::<Vec<_>>()
+    .join(" - ");
     format!(
         "<!doctype html><html lang=\"{lang}\"><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
          <meta name=\"color-scheme\" content=\"light\"><title>{title}</title></head>\
-         <body style=\"margin:0;padding:0;background-color:#f2f4f7\">\
+         <body style=\"margin:0;padding:0;background-color:#edf1f6\">\
          <div style=\"display:none;max-height:0;overflow:hidden;mso-hide:all\">{preheader}</div>\
-         <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" bgcolor=\"#f2f4f7\" style=\"background-color:#f2f4f7\">\
-         <tr><td align=\"center\" style=\"padding:24px 12px\">\
-         <table role=\"presentation\" width=\"600\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" bgcolor=\"#ffffff\" style=\"width:100%;max-width:600px;background-color:#ffffff;border:1px solid #e4e7ec;text-align:left\">\
-         <tr><td height=\"4\" bgcolor=\"{solid}\" style=\"height:4px;line-height:4px;font-size:0;background-color:{solid}\">&nbsp;</td></tr>\
+         {TABLE} bgcolor=\"#edf1f6\" style=\"background-color:#edf1f6\">\
+         <tr><td align=\"center\" style=\"padding:28px 12px\">\
+         <table role=\"presentation\" width=\"600\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" bgcolor=\"#ffffff\" style=\"width:100%;max-width:600px;background-color:#ffffff;border:1px solid #d5dde8;text-align:left\">\
+         <tr><td bgcolor=\"#0b1f3a\" style=\"background-color:#0b1f3a;padding:16px 32px\">{TABLE}><tr>\
+         <td style=\"font-family:{FONT};font-size:18px;line-height:24px;font-weight:700;letter-spacing:1px;color:#ffffff\">FDAI</td>\
+         <td align=\"right\" style=\"font-family:{FONT};font-size:13px;line-height:24px;color:#c3d3ea\">{topic}</td></tr></table></td></tr>\
          {body}\
-         <tr><td style=\"padding:24px 28px 22px;font-family:{FONT};font-size:12px;line-height:19px;color:#667085;word-break:break-word\">{notes}</td></tr>\
+         <tr><td style=\"padding:28px 0 0;font-size:0;line-height:0\">&nbsp;</td></tr>\
+         <tr><td bgcolor=\"#f8fafc\" style=\"padding:14px 32px 18px;background-color:#f8fafc;border-top:1px solid #e7ebf1;font-family:{FONT};font-size:12px;line-height:19px;color:#5b6b80;word-break:keep-all;overflow-wrap:anywhere\">{notes}</td></tr>\
          </table></td></tr></table></body></html>",
         lang = f.lang.code(),
         title = escape(f.title),
-        preheader = escape(preheader),
-        solid = f.solid,
+        preheader = escape(&preheader),
+        topic = escape(f.topic),
     )
 }
 
@@ -293,79 +374,121 @@ fn frame(f: &Frame<'_>) -> String {
 pub fn render_alert_mail(alert: &AlertMail<'_>) -> RenderedMail {
     let lang = alert.lang;
     let tone = tone(alert.severity, lang);
-    let title = match one_line(alert.title) {
+    let full_title = match one_line(alert.title) {
         title if title.is_empty() => one_line(alert.kind),
         title => title,
     };
+    // Azure Policy titles start with their verdict, which the first sentence says in plain words.
+    let policy_name = full_title.strip_prefix("Azure Policy NonCompliant: ");
+    let title = policy_name.unwrap_or(&full_title);
+    let source = if policy_name.is_some() { "azure_policy" } else { alert.source.trim() };
     let summary = alert.summary.trim();
-    // Many findings only repeat "<rule> on <resource>", which the table already says.
-    let lead = if summary == alert.title.trim()
+    let repeats = summary.is_empty()
+        || summary == alert.title.trim()
         || (!alert.resource_id.trim().is_empty()
-            && summary.ends_with(&format!(" on {}", alert.resource_id.trim())))
-    {
-        ""
-    } else {
-        summary
+            && summary.ends_with(&format!(" on {}", alert.resource_id.trim())));
+    // Many findings only repeat "<rule> on <resource>". Say what the check decided instead.
+    let lead = match source {
+        _ if !repeats => summary,
+        "azure_policy" => lang.pick(
+            "Azure Policy가 이 리소스를 정책 미준수로 판정했습니다.",
+            "Azure Policy reports that this resource does not comply with the policy.",
+        ),
+        "defender_for_cloud" => lang.pick(
+            "Microsoft Defender for Cloud가 이 리소스에 보안 조치가 필요하다고 평가했습니다.",
+            "Microsoft Defender for Cloud reports that this resource needs a security fix.",
+        ),
+        _ => "",
     };
     let target = resource(alert.resource_id);
+    let detail = [
+        target.kind.map(|kind| type_label(kind, lang)),
+        target.group,
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" · ");
     let rule = alert.rule.map(str::trim).unwrap_or_default();
+    // Findings name the rule that judged the resource. Other alerts name a guard or an action to take.
+    let judged_by_rule = matches!(
+        source,
+        "azure_policy" | "defender_for_cloud" | "pantheon_forseti_opa"
+    ) || alert.kind == "forseti_opa_violation"
+        || ["azure-policy.", "defender."].iter().any(|prefix| rule.starts_with(prefix));
+    let rule_label = if judged_by_rule {
+        lang.pick("규칙", "Rule")
+    } else {
+        lang.pick("권장 조치", "Suggested action")
+    };
     let rows: Vec<(&str, String)> = [
-        (lang.pick("대상", "Resource"), target.name.to_string()),
-        (
-            lang.pick("종류", "Type"),
-            target.kind.map(|kind| type_label(kind, lang).to_string()).unwrap_or_default(),
-        ),
-        (
-            lang.pick("리소스 그룹", "Resource group"),
-            target.group.unwrap_or_default().to_string(),
-        ),
+        (lang.pick("판단 근거", "Reported by"), source_label(source, lang).to_string()),
+        (rule_label, rule.to_string()),
         (lang.pick("발견 시각", "Found at"), time_text(alert.observed_at, lang)),
-        (lang.pick("관련 규칙", "Rule"), rule.to_string()),
+        (lang.pick("알림 번호", "Alert ID"), alert.alert_id.to_string()),
     ]
     .into_iter()
     .filter(|(_, value)| !value.is_empty())
     .collect();
     let link = is_link(alert.console_url).then_some(alert.console_url);
+    let button = lang.pick("콘솔에서 확인하기", "Open in the Console");
+    let link_note = link.map(|url| match lang {
+        MailLang::Ko => format!("연결 주소: {}", host(url)),
+        MailLang::En => format!("Opens {}", host(url)),
+    });
     let notes = [
         lang.pick(
-            "이 메일은 알림 전용입니다. 자세한 내용 확인과 승인은 FDAI 콘솔에서 합니다.",
-            "This mail only informs you. Details and approvals are in the FDAI Console.",
+            "이 FDAI의 알림 수신자로 등록된 주소로 보낸 메일입니다.",
+            "You receive this mail because your address is an alert recipient of this FDAI.",
         )
         .to_string(),
-        format!(
-            "{} {} · {}",
-            lang.pick("알림 번호", "Alert"),
-            alert.alert_id,
-            alert.kind
-        ),
+        lang.pick(
+            "FDAI는 메일로 비밀번호나 승인을 요청하지 않습니다. 승인은 콘솔에 로그인해서 합니다.",
+            "FDAI never asks for a password or an approval by mail. You approve in the Console after signing in.",
+        )
+        .to_string(),
     ];
-    let area = area(alert.kind, lang);
+    let topic = format!("{} {}", area(alert.kind, lang), lang.pick("알림", "alert"));
     let html = frame(&Frame {
         lang,
-        solid: tone.solid,
-        soft: tone.soft,
-        badge: tone.label,
-        eyebrow: &format!("{area} {}", lang.pick("알림", "alert")),
-        title: &title,
+        topic: &topic,
+        badge: tone.badge,
+        badge_color: tone.solid,
+        title,
         lead,
+        panel: (!target.name.is_empty()).then_some(Panel {
+            caption: lang.pick("대상 리소스", "Resource"),
+            name: target.name,
+            detail: &detail,
+        }),
         rows: &rows,
-        button: link.map(|url| (lang.pick("콘솔에서 확인하기", "Open in the Console"), url)),
+        button: link.map(|url| Button {
+            label: button,
+            url,
+            note: link_note.as_deref().unwrap_or_default(),
+        }),
         notes: &notes,
     });
-    let subject: String = format!("[FDAI {}] {title}", tone.label)
+    // The same finding on two resources must not look like one mail sent twice.
+    let place = target.group.map(|_| format!(" - {}", one_line(target.name))).unwrap_or_default();
+    let subject: String = format!("[FDAI {}] {title}{place}", tone.label)
         .chars()
         .take(MAX_SUBJECT_CHARS)
         .collect();
-    let mut text = format!("[{}] {title}\n", tone.label);
+    let mut text = format!("FDAI {topic}\n[{}] {title}\n", tone.badge);
     if !lead.is_empty() {
         text.push_str(&format!("\n{lead}\n"));
     }
     text.push('\n');
+    if !target.name.is_empty() {
+        let detail = if detail.is_empty() { String::new() } else { format!(" ({detail})") };
+        text.push_str(&format!("{}: {}{detail}\n", lang.pick("대상 리소스", "Resource"), target.name));
+    }
     for (label, value) in &rows {
         text.push_str(&format!("{label}: {value}\n"));
     }
     if let Some(url) = link {
-        text.push_str(&format!("\n{}: {url}\n", lang.pick("콘솔에서 확인하기", "Open in the Console")));
+        text.push_str(&format!("\n{button}: {url}\n"));
     }
     text.push_str(&format!("\n{}\n", notes.join("\n")));
     RenderedMail { subject, text, html }
@@ -381,12 +504,12 @@ pub fn render_test_mail() -> RenderedMail {
         text: format!("{ko}\n{en}\n"),
         html: frame(&Frame {
             lang: MailLang::Ko,
-            solid: "#067647",
-            soft: "#ecfdf3",
-            badge: "시험 / Test",
-            eyebrow: "FDAI",
+            topic: "시험 메일 / Test mail",
+            badge: "정상 / OK",
+            badge_color: "#067647",
             title: "메일 연결 시험 / Mail connection test",
             lead: &format!("{ko}\n{en}"),
+            panel: None,
             rows: &[],
             button: None,
             notes: &[String::from("FDAI 콘솔의 설정 화면에서 보냈습니다. / Sent from the FDAI Console settings.")],
@@ -402,6 +525,7 @@ pub const fn example_alert(lang: MailLang) -> AlertMail<'static> {
         alert_id: "example",
         severity: "high",
         kind: "cloud_security_posture_drift",
+        source: "azure_policy",
         title: lang.pick(
             "스토리지 계정이 암호화되지 않은 연결을 허용합니다",
             "The storage account accepts unencrypted connections",
@@ -429,7 +553,8 @@ mod tests {
             alert_id: "abc123",
             severity: "high",
             kind: "cloud_security_posture_drift",
-            title: "Secure transfer should be enabled",
+            source: "azure_policy",
+            title: "Azure Policy NonCompliant: Secure transfer should be enabled",
             summary: "azure-policy.1 on scope-0123/resource-group/rg-app/microsoft.storage/storageaccounts/stapp01",
             resource_id: REF,
             rule: Some("azure-policy.1"),
@@ -441,13 +566,14 @@ mod tests {
     #[test]
     fn an_alert_reads_as_a_short_mail_in_the_chosen_language() {
         let ko = render_alert_mail(&alert(MailLang::Ko));
-        assert_eq!(ko.subject, "[FDAI 높음] Secure transfer should be enabled");
-        for expected in ["stapp01", "스토리지 계정", "rg-app", "2026-12-26 00:43 KST", "콘솔에서 확인하기", "abc123"] {
+        assert_eq!(ko.subject, "[FDAI 높음] Secure transfer should be enabled - stapp01");
+        for expected in ["stapp01", "스토리지 계정", "rg-app", "2026-12-26 00:43 KST", "콘솔에서 확인하기", "abc123", "정책 미준수로 판정"] {
             assert!(ko.html.contains(expected) && ko.text.contains(expected), "{expected}");
         }
         assert!(!ko.html.contains("scope-0123"), "the raw path only repeats the table");
+        assert!(ko.html.contains("연결 주소: console.example.com<"));
         let en = render_alert_mail(&alert(MailLang::En));
-        assert_eq!(en.subject, "[FDAI High] Secure transfer should be enabled");
+        assert_eq!(en.subject, "[FDAI High] Secure transfer should be enabled - stapp01");
         assert!(en.text.contains("2026-12-25 15:43 UTC"));
         let hangul = |s: &str| s.chars().any(|c| ('가'..='힣').contains(&c));
         assert!(!hangul(&en.html) && !hangul(&en.text) && !hangul(&en.subject));
@@ -478,6 +604,16 @@ mod tests {
     fn unusual_values_are_shown_as_they_are() {
         assert_eq!(resource("cluster-a"), Resource { name: "cluster-a", ..Resource::default() });
         assert_eq!(resource("ns/pod-1").name, "ns/pod-1");
+        assert_eq!(source_label("new_check", MailLang::Ko), "new_check");
+        let spoken = render_alert_mail(&AlertMail { summary: "Up 40%", ..alert(MailLang::Ko) });
+        assert!(spoken.text.contains("Up 40%") && !spoken.text.contains("미준수로 판정"));
+        let cost = render_alert_mail(&AlertMail {
+            source: "observation_campaign_collectors",
+            title: "Cost jumped",
+            rule: Some("azure_budget_anomaly_alert"),
+            ..alert(MailLang::Ko)
+        });
+        assert!(cost.text.contains("\n권장 조치: azure_budget_anomaly_alert\n"));
         assert_eq!(resource("/subscriptions/s/resourceGroups/rg-a").name, "rg-a");
         assert_eq!(time_text("yesterday", MailLang::Ko), "yesterday");
         assert_eq!(time_text("2024-02-28T20:00:00Z", MailLang::Ko), "2024-02-29 05:00 KST");

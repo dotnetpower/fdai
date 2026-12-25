@@ -559,5 +559,5 @@
 .am-origin > span { flex: 1 1 260px; }
 .am-mail { min-width: 0; overflow: hidden; border: 1px solid var(--cs-hairline); border-radius: var(--cs-radius-sm); }
 .am-mail > strong { display: block; padding: 10px 14px; border-bottom: 1px solid var(--cs-hairline); font-size: 13px; overflow-wrap: anywhere; }
-.am-mail iframe { display: block; width: 100%; border: 0; background: #f2f4f7; }
+.am-mail iframe { display: block; width: 100%; border: 0; background: #edf1f6; }
 #slEmailPreviewPlain { padding: 14px; font-size: 13px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }

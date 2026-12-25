@@ -691,7 +691,9 @@ Alert email from Core follows these rules:
   ambiguous and is not repeated.
 - **Settings outage**: when the settings store does not answer, Core uses the last settings it read.
 - **One template**: `alert_mail.rs` in the shared cloud adapter renders the mail for Core and the preview
-  for Settings > Integrations. It loads nothing from outside and escapes every value. A relay receives the
+  for Settings > Integrations. It loads nothing from outside and escapes every value.
+  The mail names the check that reported the problem, shows the host that the button opens, and says
+  that FDAI never asks for a password or an approval by mail. A relay receives the
   same mail as `body_html` next to `body_text`.
 - **Language**: an operator picks Korean or English above the preview. Times are Korea time in a Korean mail
   and UTC in an English one.

@@ -559,6 +559,7 @@ pub fn build_email_relay_payload(
         alert_id,
         severity: ev.severity.as_str(),
         kind: &ev.alert_kind,
+        source: &ev.source,
         title: &ev.title,
         summary: &ev.summary,
         resource_id: &ev.resource_id,

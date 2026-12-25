@@ -1,7 +1,7 @@
 ---
 title: 채널과 알림(Channels and Notifications)
 translation_of: channels-and-notifications.md
-translation_source_sha: 4cc2b1f69982ba09a0476235da78bb2687eb86ab
+translation_source_sha: 3805b9dd7c169dd6ae21a532afaeaebbd8c44a10
 translation_revised: 2026-12-25
 ---
 
@@ -678,7 +678,9 @@ Core의 알림 이메일은 다음 규칙을 따릅니다.
   응답한 경우에만 다시 보냅니다. 응답을 받지 못한 요청은 모호한 상태로 기록하고 반복하지 않습니다.
 - **설정 저장소 장애**: 설정 저장소가 응답하지 않으면 Core는 마지막으로 읽은 설정을 사용합니다.
 - **하나의 템플릿**: 공유 클라우드 어댑터의 `alert_mail.rs`가 Core의 메일과 Settings > Integrations의
-  미리보기를 함께 만듭니다. 외부에서 아무것도 불러오지 않고 모든 값을 이스케이프합니다. 중계 주소는 같은
+  미리보기를 함께 만듭니다. 외부에서 아무것도 불러오지 않고 모든 값을 이스케이프합니다. 메일은
+  문제를 보고한 검사와 버튼이 여는 호스트를 보여 주고, FDAI가 메일로 비밀번호나 승인을 요청하지 않는다고
+  알립니다. 중계 주소는 같은
   메일을 `body_text`와 함께 `body_html`로 받습니다.
 - **언어**: 운영자가 미리보기 위에서 한국어나 영어를 고릅니다. 시각은 한국어 메일에서 한국 시간으로, 영어
   메일에서 UTC로 표시합니다.
