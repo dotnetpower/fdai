@@ -266,7 +266,7 @@ _embedded="$(grep -rhoE --include='*.rs' '(\.\./){3,}(config|migrations|rule-cat
 [[ "$_embedded" == *config* ]] || fail "no embedded workspace files were found"
 for _file in distroless aks-observer; do
   for _folder in $_embedded; do
-    grep -qE "^COPY $_folder[ /]" "$ROOT/deploy_rs/Dockerfile.$_file" || fail "Dockerfile.$_file must copy '$_folder', which Rust code embeds"
+    grep -qE "^COPY ${_folder}[ /]" "$ROOT/deploy_rs/Dockerfile.$_file" || fail "Dockerfile.$_file must copy '$_folder', which Rust code embeds"
   done
 done
 [[ "$(grep -n 'require_pg_tls_aca || exit 1' "$SD/deploy-console-azure.sh" | tail -1 | cut -d: -f1)" -lt "$(grep -n 'fdai_net_assert_public_ips "$RG" "$(az containerapp' "$SD/deploy-console-azure.sh" | cut -d: -f1)" ]] \
