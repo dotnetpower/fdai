@@ -597,6 +597,7 @@
         audits_total,
         incidents_total,
         incidents_open_total,
+        census,
         hil_pending_total,
         deliveries_total,
         llm_invocations_total,

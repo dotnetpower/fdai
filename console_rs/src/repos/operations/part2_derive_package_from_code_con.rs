@@ -733,11 +733,20 @@ pub async fn fetch_alert_quality(db: &DbHandle) -> Value {
                         to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                         FROM state_kv WHERE key LIKE 'runtime:operational-alert:%' \
                         ORDER BY updated_at DESC LIMIT 500";
+    // The list above is capped, so the counts read every alert.
+    let op_alert_counts_sql = "SELECT CASE lower(COALESCE(value->>'state', '')) \
+                               WHEN 'acknowledged' THEN 'acknowledged' WHEN 'resolved' THEN 'resolved' \
+                               ELSE 'open' END, \
+                               lower(COALESCE(value->>'severity', '')), \
+                               COALESCE(NULLIF(value->>'category', ''), value->>'alert_kind', ''), count(*) \
+                               FROM state_kv WHERE key LIKE 'runtime:operational-alert:%' \
+                               GROUP BY 1, 2, 3 ORDER BY 4 DESC, 3";
     let scope_sql = "SELECT value::text FROM state_kv WHERE key = 'operator-projection:operations:scope.effective' LIMIT 1";
-    let (Ok(aq), Ok(find), op_alerts_res, scope_res) = tokio::join!(
+    let (Ok(aq), Ok(find), op_alerts_res, op_counts_res, scope_res) = tokio::join!(
         db.query_single_readonly(aq_sql),
         db.query_single_readonly(find_sql),
         db.query_single_readonly(op_alert_sql),
+        db.query_single_readonly(op_alert_counts_sql),
         db.query_single_readonly(scope_sql),
     ) else {
         return db.not_measured(
@@ -794,9 +803,17 @@ pub async fn fetch_alert_quality(db: &DbHandle) -> Value {
         })
         .collect();
 
-    let mut open_alerts: usize = 0;
-    let mut acked_alerts: usize = 0;
-    let mut resolved_alerts: usize = 0;
+    let alert_counts: Option<Vec<OperationalAlertGroup>> = op_counts_res.ok().map(|qr| {
+        qr.rows
+            .iter()
+            .map(|r| OperationalAlertGroup {
+                state: cell_str(r, 0),
+                severity: cell_str(r, 1),
+                category: cell_str(r, 2),
+                count: cell_i64(r, 3).unwrap_or(0),
+            })
+            .collect()
+    });
     let mut operational_alerts: Vec<Value> = op_alerts_res
         .ok()
         .map(|qr| {
@@ -810,24 +827,13 @@ pub async fn fetch_alert_quality(db: &DbHandle) -> Value {
                     } else {
                         st.to_ascii_lowercase()
                     };
-                    match norm_st.as_str() {
-                        "acknowledged" => acked_alerts += 1,
-                        "resolved" => resolved_alerts += 1,
-                        _ => open_alerts += 1,
-                    }
                     operational_alert_item(&cell_str(r, 0), &v, &norm_st, &cell_str(r, 2))
                 })
                 .collect()
         })
         .unwrap_or_default();
     readable_refs::name_azure_policies(db, &mut operational_alerts).await;
-    let total_op_alerts = open_alerts + acked_alerts + resolved_alerts;
-    let handled_op_alerts = acked_alerts + resolved_alerts;
-    let ack_rate_pct = if total_op_alerts > 0 {
-        Some(((handled_op_alerts as f64) / (total_op_alerts as f64) * 1000.0).round() / 10.0)
-    } else {
-        None
-    };
+    let ack_summary = operational_alert_summary(alert_counts.as_deref(), operational_alerts.len());
 
     json!({
         "measurement_status": "measured",
@@ -840,15 +846,90 @@ pub async fn fetch_alert_quality(db: &DbHandle) -> Value {
         "plans": plans,
         "analyzer_findings": findings,
         "operational_alerts": operational_alerts,
-        "ack_summary": {
-            "open": open_alerts,
-            "acknowledged": acked_alerts,
-            "resolved": resolved_alerts,
-            "handled": handled_op_alerts,
-            "total": total_op_alerts,
-            "ack_rate_pct": ack_rate_pct
-        }
+        "ack_summary": ack_summary
     })
+}
+
+/// One row of the complete alert count.
+struct OperationalAlertGroup {
+    state: String,
+    severity: String,
+    category: String,
+    count: i64,
+}
+
+/// Counts over every alert, never over the capped list. A failed count is null, not zero.
+fn operational_alert_summary(groups: Option<&[OperationalAlertGroup]>, listed: usize) -> Value {
+    let Some(groups) = groups else {
+        return json!({
+            "open": null, "acknowledged": null, "resolved": null, "handled": null, "total": null,
+            "ack_rate_pct": null, "listed": listed, "open_by_severity": {}, "open_by_category": []
+        });
+    };
+    let of = |state: &str| -> i64 {
+        groups.iter().filter(|g| g.state == state).map(|g| g.count).sum()
+    };
+    let (open, acknowledged, resolved) = (of("open"), of("acknowledged"), of("resolved"));
+    let handled = acknowledged + resolved;
+    let total = open + handled;
+    let mut by_severity: std::collections::BTreeMap<&str, i64> = std::collections::BTreeMap::new();
+    for g in groups.iter().filter(|g| g.state == "open") {
+        *by_severity.entry(&g.severity).or_insert(0) += g.count;
+    }
+    let by_category: Vec<Value> = groups
+        .iter()
+        .filter(|g| g.state == "open")
+        .map(|g| json!({ "category": g.category, "severity": g.severity, "count": g.count }))
+        .collect();
+    json!({
+        "open": open,
+        "acknowledged": acknowledged,
+        "resolved": resolved,
+        "handled": handled,
+        "total": total,
+        "ack_rate_pct": (total > 0)
+            .then(|| ((handled as f64) / (total as f64) * 1000.0).round() / 10.0),
+        "listed": listed,
+        "open_by_severity": by_severity,
+        "open_by_category": by_category
+    })
+}
+
+#[cfg(test)]
+mod operational_alert_summary_tests {
+    use super::*;
+
+    fn group(state: &str, severity: &str, category: &str, count: i64) -> OperationalAlertGroup {
+        OperationalAlertGroup {
+            state: state.into(),
+            severity: severity.into(),
+            category: category.into(),
+            count,
+        }
+    }
+
+    #[test]
+    fn counts_cover_every_alert_when_the_list_is_capped() {
+        let groups = [
+            group("open", "critical", "activity", 560),
+            group("open", "high", "posture", 818),
+            group("resolved", "high", "posture", 98),
+        ];
+        let v = operational_alert_summary(Some(&groups), 500);
+        assert_eq!(v["open"], 1378);
+        assert_eq!(v["total"], 1476);
+        assert_eq!(v["listed"], 500);
+        assert_eq!(v["ack_rate_pct"], 6.6);
+        assert_eq!(v["open_by_severity"]["critical"], 560);
+        assert_eq!(v["open_by_category"][1]["count"], 818);
+    }
+
+    #[test]
+    fn a_failed_count_is_null_and_not_zero() {
+        let v = operational_alert_summary(None, 500);
+        assert!(v["total"].is_null() && v["open"].is_null());
+        assert!(operational_alert_summary(Some(&[]), 0)["ack_rate_pct"].is_null());
+    }
 }
 
 pub(super) const PG_QUERY_TOOL_SIGNATURES: &[(&str, &str)] = &[

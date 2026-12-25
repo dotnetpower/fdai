@@ -1344,6 +1344,7 @@ mod tests {
                 vertical: "resilience".to_string(),
                 severity: "high".to_string(),
                 state: "open".to_string(),
+                ..Default::default()
             }],
             resource_type_counts: vec![
                 ("compute.vm".to_string(), 14),

@@ -1814,6 +1814,14 @@ pub(super) fn build_db_grounded_reply_with_focus(
                 }
             })
             .collect();
+        // The list is capped, so the matching count comes from the ledger totals.
+        let matching_total = if resolved_only {
+            ev.incidents_total - ev.incidents_open_total
+        } else if open_only {
+            ev.incidents_open_total
+        } else {
+            ev.incidents_total
+        };
         if is_en {
             let en_inc_lines: Vec<String> = filtered_incidents
                 .iter()
@@ -1844,7 +1852,7 @@ pub(super) fn build_db_grounded_reply_with_focus(
                  {inc_block}\n\n\
                  - **Pending approvals (HIL)**: **{} pending item(s)** in `/operations/hil-queue` (read-only boundary enforced) [3].\n\
                  - **Audit ledger**: {} recorded entries [3].",
-                filtered_incidents.len(),
+                matching_total,
                 ev.incidents_total,
                 ev.resources_total,
                 ev.rules_total,
@@ -1900,8 +1908,8 @@ pub(super) fn build_db_grounded_reply_with_focus(
                     ));
                 }
                 format!(
-                    "\n\n#### 실측 인시던트 현황 ({}건)\n{}",
-                    filtered_incidents.len(),
+                    "\n\n#### 실측 인시던트 현황 (전체 {matching_total}건 중 {}건 표시)\n{}",
+                    filtered_incidents.len().min(6),
                     rows.join("\n")
                 )
             };
@@ -1911,7 +1919,7 @@ pub(super) fn build_db_grounded_reply_with_focus(
                  - **인시던트 요약**: {filtered_inc_summary}\n\
                  - **실패 · 중지 리소스**: 실패 {}건 · 중지/할당해제 {}건 · 승인 대기 {}건\n\
                  - **운영 이력**: {}건 ({latest_audit_kst}) [3]{filtered_inc_table}",
-                filtered_incidents.len(),
+                matching_total,
                 ev.incidents_total,
                 ev.resources_total,
                 ev.rules_total,

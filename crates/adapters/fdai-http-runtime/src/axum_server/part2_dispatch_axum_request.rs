@@ -1064,6 +1064,7 @@ You are Bragi, FDAI's autonomous cloud-operations, resilience (SRE/SLO), change-
                                             model_calls.push(serde_json::json!({
                                                 "stage": "generation_repair",
                                                 "attempt": 2,
+                                                "repair_reasons": verdict.violations,
                                                 "model": comp2.model,
                                                 "deployment": az_cfg.deployment,
                                                 "duration_ms": call2_ms,
@@ -1106,6 +1107,7 @@ You are Bragi, FDAI's autonomous cloud-operations, resilience (SRE/SLO), change-
                                             model_calls.push(serde_json::json!({
                                                 "stage": "generation_repair",
                                                 "attempt": 2,
+                                                "repair_reasons": verdict.violations,
                                                 "model": az_cfg.deployment,
                                                 "deployment": az_cfg.deployment,
                                                 "duration_ms": call2_ms,

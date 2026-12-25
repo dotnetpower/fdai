@@ -1136,6 +1136,8 @@ pub(super) fn can_skip_semantic_question_form(req: &ParsedStreamRequest) -> bool
         .any(|kw| p.contains(kw) || low.contains(kw))
 }
 
+const QUESTION_FORM_DEADLINE: Duration = Duration::from_millis(2500);
+
 pub(super) struct SemanticQuestionFormReceipt {
     pub(super) form: Option<SemanticQuestionForm>,
     pub(super) model: Option<String>,
@@ -1180,21 +1182,17 @@ pub(super) async fn fetch_semantic_question_form(
     let req = builder
         .body(Full::new(Bytes::from(payload.to_string())))
         .ok()?;
-    let resp = tokio::time::timeout(
-        Duration::from_millis(3500),
-        shared_http_client().request(req),
-    )
+    // One deadline for the whole call: the answer waits for it, and the evidence path works without
+    // a form, so a slow form must not hold the first text longer than this.
+    let bytes = tokio::time::timeout(QUESTION_FORM_DEADLINE, async {
+        let resp = shared_http_client().request(req).await.ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        Some(resp.into_body().collect().await.ok()?.to_bytes())
+    })
     .await
-    .ok()?
-    .ok()?;
-    if !resp.status().is_success() {
-        return None;
-    }
-    let bytes = tokio::time::timeout(Duration::from_millis(3000), resp.into_body().collect())
-        .await
-        .ok()?
-        .ok()?
-        .to_bytes();
+    .ok()??;
     let v: Value = serde_json::from_slice(&bytes).ok()?;
     let model = v
         .get("model")
@@ -1245,6 +1243,8 @@ pub(super) fn build_epistemic_and_verification_payload(
     focus_ledger: Option<&crate::repos::chat_focus_resolver::FocusLedgerEvidence>,
 ) -> (String, Value, VClaimInput, String) {
     let base_ctx = build_upstream_evidence_context(req, ev);
+    // "Resources" means Azure resources. The ontology also holds history and catalog nodes.
+    let azure_total = super::part4_friendly_safe_summary_fallba::azure_or_all_resources(ev);
     let is_en_ep =
         is_english_dominant_prompt(&req.prompt) || is_english_dominant_prompt(&req.raw_prompt);
     let freshest_obs_iso =
@@ -1286,6 +1286,13 @@ pub(super) fn build_epistemic_and_verification_payload(
     });
     let is_iam_topic =
         is_iam_identity_prompt(&req.prompt) || ev.rbac_identity.total_role_assignments > 0;
+    // Zero matching resources proves nothing about a ledger that is not a resource, such as cost.
+    let keywords_name_only_ledgers = semantic_form.is_none()
+        && !ev.keywords.is_empty()
+        && ev
+            .keywords
+            .iter()
+            .all(|k| fdai_domain_core::chat_focus_grounding::is_non_resource_concept_label(k));
     let suppress_resource_absence = focus_ledger.is_some_and(|fl| {
         fdai_domain_core::chat_focus_grounding::should_suppress_resource_absence_receipt(
             &fl.classification,
@@ -1295,7 +1302,8 @@ pub(super) fn build_epistemic_and_verification_payload(
         && !ev.code_security_findings.is_empty())
         || (is_iam_topic && !has_explicit_absent_azure_resource)
         || is_clean_conversational_or_meta_prompt(&req.prompt)
-        || all_absent_are_non_resource_ledgers;
+        || all_absent_are_non_resource_ledgers
+        || keywords_name_only_ledgers;
 
     let fallback_epistemic = detect_epistemic_request_fallback(&req.prompt);
     let raw_epistemic_mode = if let Some(form) = semantic_form {
@@ -1396,7 +1404,7 @@ pub(super) fn build_epistemic_and_verification_payload(
             .unwrap_or_default();
         Some(AbsenceProofReceipt {
             requested_concepts: requested_concepts.clone(),
-            scanned_total_resources: ev.resources_total,
+            scanned_total_resources: azure_total,
             observed_type_count: ev.resource_type_counts.len(),
             related_observed_types: related_counts,
             snapshot_kst: snapshot_kst.clone(),
@@ -1452,6 +1460,8 @@ pub(super) fn build_epistemic_and_verification_payload(
         prepend_epistemic_header.push_str(contract_block.trim());
         prepend_epistemic_header.push_str("\n\n");
     }
+    prepend_epistemic_header.push_str(super::ledger_census_context::INFERENCE_CONFIDENCE_CONTRACT);
+    prepend_epistemic_header.push('\n');
     if is_en_contract {
         prepend_epistemic_header.push_str(
             "[LANGUAGE CONTRACT]\n- The operator asked in English. Write the ENTIRE response strictly in clear, natural English (headings, verdict, observations, inference, and next checks; zero Korean characters).\n- Do not use em-dashes (—) or raw internal verification codes.\n\n",
@@ -1541,6 +1551,27 @@ pub(super) fn build_epistemic_and_verification_payload(
             push_slot_id(&mut allowed, slot1_cap, &tok);
         }
     }
+    for t in &ev.census.named_targets {
+        push_slot_id(&mut allowed, slot1_cap, &t.name);
+        for i in &t.incidents {
+            push_slot_id(&mut allowed, slot1_cap, &i.incident_number);
+        }
+        for c in &t.changes {
+            push_slot_id(&mut allowed, slot1_cap, &c.target_id);
+        }
+    }
+    for (name, _) in ev
+        .census
+        .resources_by_subscription
+        .iter()
+        .take(super::ledger_census_context::LISTED_SUBSCRIPTIONS)
+    {
+        push_slot_id(&mut allowed, slot1_cap, name);
+    }
+    for g in ev.census.approval_groups.iter().flatten() {
+        push_slot_id(&mut allowed, slot1_cap, &g.rule_id);
+        push_slot_id(&mut allowed, slot1_cap, &g.action_type);
+    }
     for inc in &ev.incidents {
         push_slot_id(&mut allowed, slot1_cap, &inc.incident_number);
         push_slot_id(&mut allowed, slot1_cap, &inc.correlation_id);
@@ -1624,6 +1655,10 @@ pub(super) fn build_epistemic_and_verification_payload(
     }
     for (ty, _) in &ev.resource_type_counts {
         push_slot_id(&mut allowed, MAX_VCLAIM_ALLOWED_IDENTIFIERS, ty);
+        // An answer may shorten "compute.vm-run-command" to "vm-run-command".
+        if let Some((_, short)) = ty.rsplit_once('.') {
+            push_slot_id(&mut allowed, MAX_VCLAIM_ALLOWED_IDENTIFIERS, short);
+        }
     }
     for l in &ev.matched_links {
         push_slot_id(&mut allowed, MAX_VCLAIM_ALLOWED_IDENTIFIERS, &l.from_id);
@@ -1684,11 +1719,9 @@ pub(super) fn build_epistemic_and_verification_payload(
         &[],
     );
 
-    let causal_evidence_present = !ev.matched_links.is_empty()
-        || !ev.recent_transitions.is_empty()
-        || focus_ledger.is_some_and(|fl| fl.ledger_found);
+    // A relationship, or a state change somewhere in the estate, is not evidence of a cause.
+    let causal_evidence_present = focus_ledger.is_some_and(|fl| fl.ledger_found);
     let shown_resources = ev.matched_resources.len();
-    let total_resources_usize = usize::try_from(ev.resources_total.max(0)).unwrap_or(0);
     let rules_truncated =
         usize::try_from(ev.rules_total.max(0)).unwrap_or(0) > ev.observed_rules.len();
     let workload_truncated = ev.state_anomalies.len() + ev.key_workload_states.len() >= 220;
@@ -1696,20 +1729,28 @@ pub(super) fn build_epistemic_and_verification_payload(
         || workload_truncated
         || ev.code_security_findings.len() > 6
         || ev.matched_resources.len() > 6
-        || ev.incidents.len() > 4;
+        || ev.incidents_open_total > 6;
     let expected_language_en = Some(
         is_english_dominant_prompt(&req.prompt) || is_english_dominant_prompt(&req.raw_prompt),
     );
+
+    // An answer about a named target states that target's own incidents, not the ledger total.
+    let authoritative_incidents = (!ev
+        .census
+        .named_targets
+        .iter()
+        .any(|t| t.incidents_total.is_some_and(|n| n > 0)))
+    .then_some(ev.incidents_open_total);
 
     let v_in = VClaimInput {
         epistemic_mode: epistemic_mode.slug().to_string(),
         absence_verified,
         requested_concepts: requested_concepts.clone(),
         allowed_identifiers: allowed.clone(),
-        authoritative_total_resources: Some(ev.resources_total),
+        authoritative_total_resources: Some(azure_total),
         authoritative_failed_resources: Some(ev.failed_resources_total),
         authoritative_resource_groups: Some(ev.resource_groups_total),
-        authoritative_incidents: Some(ev.incidents_total),
+        authoritative_incidents,
         unmeasured_axes: unmeasured_axes.clone(),
         snapshot_kst: snapshot_kst.clone(),
         causal_evidence_present,
@@ -1719,11 +1760,8 @@ pub(super) fn build_epistemic_and_verification_payload(
         } else {
             None
         },
-        total_matching_count: if total_resources_usize > 0 {
-            Some(total_resources_usize)
-        } else {
-            None
-        },
+        // The matches are capped and their complete count is not read, so no total is claimed.
+        total_matching_count: None,
         expected_language_en,
         snapshot_stale,
         snapshot_age_minutes,
@@ -1734,10 +1772,10 @@ pub(super) fn build_epistemic_and_verification_payload(
         "absence_verified": v_in.absence_verified,
         "requested_concepts": v_in.requested_concepts,
         "allowed_identifiers": v_in.allowed_identifiers,
-        "authoritative_total_resources": ev.resources_total,
+        "authoritative_total_resources": azure_total,
         "authoritative_failed_resources": ev.failed_resources_total,
         "authoritative_resource_groups": ev.resource_groups_total,
-        "authoritative_incidents": ev.incidents_total,
+        "authoritative_incidents": v_in.authoritative_incidents,
         "unmeasured_axes": v_in.unmeasured_axes,
         "snapshot_kst": v_in.snapshot_kst,
         "causal_evidence_present": v_in.causal_evidence_present,

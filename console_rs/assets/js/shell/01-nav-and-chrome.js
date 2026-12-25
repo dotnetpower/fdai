@@ -1668,7 +1668,7 @@
       btn.dataset.fbWired = "1";
       btn.addEventListener("click", () => {
         const kind = btn.getAttribute("data-chat-fb");
-        showToast(kind === "up" ? "긍정 피드백을 대화 품질 평가 원장에 기록했습니다." : "보완 요청을 대화 품질 점검 큐에 기록했습니다.");
+        showToast(kind === "up" ? "도움됨으로 표시했습니다. 예제 화면이라 저장되지 않습니다." : "보완 필요로 표시했습니다. 예제 화면이라 저장되지 않습니다.");
       });
     });
   }
@@ -1790,7 +1790,7 @@
       if (liveMode) {
         const pulse = window.fdaiV1Live && typeof window.fdaiV1Live.getLastPulse === "function" ? window.fdaiV1Live.getLastPulse() : null;
         const measured = pulse && pulse.measurement_status === "measured";
-        const resTxt = measured && pulse.ontology_resources_total != null ? `${Number(pulse.ontology_resources_total).toLocaleString()}개 실측` : "미측정";
+        const resTxt = measured && pulse.azure_resources_total != null ? `${Number(pulse.azure_resources_total).toLocaleString()}개 실측` : "미측정";
         const syncTxt = measured ? "실시간 연결됨" : "미측정";
         const summaryTxt = measured
           ? `로컬 운영 원장 기준 관측 리소스 ${resTxt}, 진행 인시던트 ${pulse.open_incidents ?? "미측정"}건, 승인 대기 ${pulse.hil_pending ?? "미측정"}건을 관측 중입니다.`

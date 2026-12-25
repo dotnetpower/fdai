@@ -12,6 +12,13 @@ fn resource_group_scope_prefix_is_not_a_postgres_search_keyword() {
 }
 
 #[test]
+fn a_plain_english_question_leaves_no_resource_keyword() {
+    let keywords = |q: &str| extract_query_keywords(q, "active-scope");
+    assert!(keywords("How many incidents are open right now?").is_empty());
+    assert_eq!(keywords("Do we have any cosmos accounts?"), ["cosmos", "accounts"]);
+}
+
+#[test]
 fn sentinel_scope_values_are_not_extracted_as_postgres_keywords() {
     for scope in ["active-scope", "all", "global", "command-deck-chat", ""] {
         assert!(

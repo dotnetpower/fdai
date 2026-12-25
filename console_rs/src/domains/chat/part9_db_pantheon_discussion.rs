@@ -50,8 +50,8 @@ pub(super) fn build_db_pantheon_discussion(
                 "role": "Approvals · Risk Gate",
                 "icon": "/agent-icons/var.svg",
                 "stance": format!(
-                    "Observed {} incidents (latest {}) and {} pending HIL approvals; any state change requires 7 safeguards and explicit human approval in /operations/hil-queue.",
-                    ev.incidents_total, top_inc, ev.hil_pending_total
+                    "Observed {} open incidents (first {}) and {} pending HIL approvals; any state change requires 7 safeguards and explicit human approval in /operations/hil-queue.",
+                    ev.incidents_open_total, top_inc, ev.hil_pending_total
                 )
             }),
             json!({
@@ -89,8 +89,8 @@ pub(super) fn build_db_pantheon_discussion(
             "role": "승인 · 위험 평가",
             "icon": "/agent-icons/var.svg",
             "stance": format!(
-                "인시던트 {}건(최근 {}) 기준 고위험 변경은 7대 안전장치 확인 및 승인 요청(/operations/hil-queue) 후에만 진행합니다.",
-                ev.incidents_total, top_inc
+                "미해결 인시던트 {}건(우선 {}) 기준 고위험 변경은 7대 안전장치 확인 및 승인 요청(/operations/hil-queue) 후에만 진행합니다.",
+                ev.incidents_open_total, top_inc
             )
         }),
         json!({

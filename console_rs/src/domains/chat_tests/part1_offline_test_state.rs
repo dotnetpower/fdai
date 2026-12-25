@@ -496,6 +496,7 @@ pub(super) fn chat_db_evidence_renders_grounded_measured_sse_without_fake_number
             severity: "high".to_string(),
             incident_number: "INC-1001".to_string(),
             target_resource: "gpu-validation".to_string(),
+            ..Default::default()
         }],
         recent_audits: vec![ChatAuditRow {
             seq: 86641,
@@ -790,6 +791,7 @@ pub(super) fn chat_grounded_reply_uses_event_centric_korean_kst_and_no_raw_codes
             severity: "high".to_string(),
             incident_number: "INC-2001".to_string(),
             target_resource: "vm-prod-01".to_string(),
+            ..Default::default()
         }],
         recent_audits: vec![ChatAuditRow {
             seq: 9001,

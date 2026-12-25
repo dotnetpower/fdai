@@ -365,9 +365,9 @@
       if (typeof window.fdaiShowToast === "function") {
         window.fdaiShowToast(
           nextUp
-            ? tUi("긍정 피드백을 기록했습니다.", "Recorded positive feedback.")
+            ? tUi("도움됨으로 표시했습니다. 이 화면에만 표시되고 저장되지 않습니다.", "Marked as helpful. The mark stays on this screen and is not saved.")
             : nextDown
-              ? tUi("보완 요청 피드백을 기록했습니다.", "Recorded improvement feedback.")
+              ? tUi("보완 필요로 표시했습니다. 이 화면에만 표시되고 저장되지 않습니다.", "Marked as needing improvement. The mark stays on this screen and is not saved.")
               : tUi("피드백 선택을 해제했습니다.", "Cleared feedback selection.")
         );
       }

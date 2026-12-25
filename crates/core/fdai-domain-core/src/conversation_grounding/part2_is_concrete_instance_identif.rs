@@ -271,7 +271,14 @@ pub(super) fn extract_claimed_total_resources(text: &str) -> Option<i64> {
     for anchor in anchors {
         if let Some(pos) = lc.find(anchor) {
             let tail = &lc[pos + anchor.len()..];
-            if anchor == "total of " && !tail.contains("resource") {
+            if narrower_noun_follows(tail) {
+                continue;
+            }
+            if anchor == "total of " && !counts_whole_resource_inventory_en(tail) {
+                continue;
+            }
+            // "실패 상태로 관측된 리소스는 9개" counts the failed ones, not the inventory.
+            if anchor == "관측된 리소스는 " && !stands_alone_or_after_a_total_word(&lc[..pos]) {
                 continue;
             }
             if let Some(n) = parse_leading_int(tail) {
@@ -285,8 +292,7 @@ pub(super) fn extract_claimed_total_resources(text: &str) -> Option<i64> {
         while let Some(pos) = rest.find(prefix) {
             let tail = &rest[pos + prefix.len()..];
             if let Some(n) = parse_leading_int(tail) {
-                let window: String = tail.chars().take(20).collect();
-                if window.contains("리소스") && !window.contains("실패 리소스") {
+                if counts_whole_resource_inventory(tail) {
                     return Some(n);
                 }
             }
@@ -294,6 +300,56 @@ pub(super) fn extract_claimed_total_resources(text: &str) -> Option<i64> {
         }
     }
     None
+}
+
+/// Whether `12개의 리소스 ...` counts the whole inventory. A narrower noun ("47개의 리소스 그룹",
+/// "10대의 중지된 리소스") is another figure, and comparing it with the inventory total would reject a
+/// correct answer.
+fn counts_whole_resource_inventory(tail: &str) -> bool {
+    let after_number = tail
+        .trim_start_matches(|c: char| c.is_ascii_digit() || matches!(c, ',' | '*' | ' '))
+        .trim_start_matches(['개', '건', '의', '*', ' ']);
+    let noun = ["관측된 ", "관측 ", "azure ", "클라우드 "]
+        .iter()
+        .fold(after_number, |rest, word| rest.strip_prefix(word).unwrap_or(rest));
+    let Some(rest) = noun.strip_prefix("리소스") else {
+        return false;
+    };
+    !narrower_noun_follows(rest)
+}
+
+/// Whether the words after a label turn it into another figure: `전체 리소스` against
+/// `전체 리소스 그룹`.
+fn narrower_noun_follows(rest: &str) -> bool {
+    let rest = rest.trim_start_matches([' ', '*']);
+    [
+        "그룹", "유형", "종류", "타입", "간", "관계", "연결", "링크", "노드", "group", "type", "link",
+    ]
+    .iter()
+    .any(|word| rest.starts_with(word))
+}
+
+/// The English form: `total of 855 observed Azure resources`, not `total of 63 incidents`.
+fn counts_whole_resource_inventory_en(tail: &str) -> bool {
+    let after_number = tail.trim_start_matches(|c: char| c.is_ascii_digit() || matches!(c, ',' | '*' | ' '));
+    let noun = ["observed ", "measured ", "azure ", "cloud "]
+        .iter()
+        .fold(after_number, |rest, word| rest.strip_prefix(word).unwrap_or(rest));
+    noun.strip_prefix("resource")
+        .is_some_and(|rest| !narrower_noun_follows(rest.trim_start_matches('s')))
+}
+
+fn stands_alone_or_after_a_total_word(before: &str) -> bool {
+    let before = before.trim_end();
+    before.is_empty()
+        || before.ends_with(['.', '\n', ',', ':', '-', '*'])
+        || ["전체", "현재", "총", "기준"].iter().any(|word| before.ends_with(word))
+}
+
+/// Whether the answer states `value` as a number of its own, with or without thousands separators.
+pub(super) fn states_number(text: &str, value: i64) -> bool {
+    text.split(|c: char| !c.is_ascii_digit() && c != ',')
+        .any(|token| token.replace(',', "").parse::<i64>() == Ok(value))
 }
 
 /// Extract an inline prose integer metric immediately following a label (e.g. `실패 리소스 12건`,
@@ -333,7 +389,12 @@ pub(super) fn extract_prose_metric(text: &str, labels: &[&str]) -> Option<i64> {
                     ]
                     .iter()
                     .any(|u| unit_tail.starts_with(u));
-                    if !is_ordinal_or_duration {
+                    // "failed resources as of 2026-12-26" states a date, not a count.
+                    let is_date = unit_tail.starts_with('년')
+                        || unit_tail
+                            .strip_prefix('-')
+                            .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()));
+                    if !is_ordinal_or_duration && !is_date {
                         if let Some(n) = parse_leading_int(clean_tail) {
                             return Some(n);
                         }
@@ -362,7 +423,12 @@ pub(super) fn extract_markdown_table_metric(text: &str, labels: &[&str]) -> Opti
             continue;
         }
         let col0_lc = cells[0].replace('*', "").to_ascii_lowercase();
-        if labels.iter().any(|lbl| col0_lc.contains(&lbl.to_ascii_lowercase())) {
+        let names_label = |lbl: &&str| {
+            col0_lc
+                .split_once(&lbl.to_ascii_lowercase())
+                .is_some_and(|(_, rest)| !narrower_noun_follows(rest))
+        };
+        if labels.iter().any(|lbl| names_label(lbl)) {
             if cells[1].contains('/') {
                 let label_parts: Vec<&str> = col0_lc.split('/').map(str::trim).collect();
                 let val_parts: Vec<&str> = cells[1].split('/').map(str::trim).collect();

@@ -1755,6 +1755,7 @@ pub(super) fn dynamic_768_three_slot_whitelist_preserves_all_slot1_domain_ids_un
         severity: String::from("high"),
         incident_number: String::from("INC-2026-9901"),
         target_resource: String::from("/subscriptions/sub-1/resourceGroups/rg-core/providers/Microsoft.ContainerService/managedClusters/aks-slot1-core"),
+        ..Default::default()
     });
     // Add 250 resource groups (500 IDs) + 200 resource types + 100 rules -> far exceeds 768
     for i in 0..250 {
@@ -1842,6 +1843,7 @@ pub(super) fn friendly_safe_summary_fallback_contains_zero_raw_vclaim_jargon_acr
         severity: String::from("high"),
         incident_number: String::from("INC-2026-0011"),
         target_resource: String::from("aks-prod-01"),
+        ..Default::default()
     });
     let req_inc =
         parse_stream_request(&json!({ "prompt": "INC-2026-0011 인시던트 상태 요약해 줘" }));
@@ -1876,4 +1878,35 @@ pub(super) fn friendly_safe_summary_fallback_contains_zero_raw_vclaim_jargon_acr
     }
     assert!(fc_inc.contains("INC-2026-0011"));
     assert!(fc_rule.contains("NET-NSG-001"));
+}
+
+#[test]
+fn names_and_counts_in_the_ledger_evidence_are_not_refused() {
+    let mut ev = ChatDbEvidence::default();
+    ev.resources_total = 900;
+    ev.azure_resources_total = 90;
+    ev.incidents_total = 63;
+    ev.incidents_open_total = 61;
+    ev.census.resources_by_subscription = vec![(String::from("sub-sample-team-01"), 90)];
+    ev.resource_type_counts = vec![(String::from("compute.vm-run-command"), 2)];
+    let payload = |ev: &ChatDbEvidence, prompt: &str| {
+        let req = parse_stream_request(&json!({"prompt": prompt, "mode": "operator"}));
+        build_epistemic_and_verification_payload(&req, ev, None, None, &[], None)
+    };
+
+    let (_, _, v_in, _) = payload(&ev, "구독별 리소스 수를 알려줘");
+    for id in ["sub-sample-team-01", "vm-run-command"] {
+        assert!(v_in.allowed_identifiers.iter().any(|x| x == id), "{id}");
+    }
+    assert_eq!(v_in.authoritative_total_resources, Some(90));
+    assert_eq!(v_in.authoritative_incidents, Some(61));
+
+    ev.census.named_targets = vec![crate::repos::chat::ChatNamedTarget {
+        name: String::from("kv-sample-01"),
+        incidents_total: Some(1),
+        ..Default::default()
+    }];
+    let (_, v_ctx, v_in, _) = payload(&ev, "kv-sample-01 인시던트를 알려줘");
+    assert_eq!(v_in.authoritative_incidents, None);
+    assert!(v_ctx["authoritative_incidents"].is_null());
 }

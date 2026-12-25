@@ -216,13 +216,13 @@ pub(super) fn build_friendly_safe_summary_fallback(
             },
             if english {
                 format!(
-                    "{} incidents · {} audit entries",
-                    ev.incidents_total, ev.audits_total
+                    "{} open of {} recorded incidents · {} audit entries",
+                    ev.incidents_open_total, ev.incidents_total, ev.audits_total
                 )
             } else {
                 format!(
-                    "인시던트 {}건 · 운영 이력 {}건",
-                    ev.incidents_total, ev.audits_total
+                    "미해결 인시던트 {}건 (기록 {}건) · 운영 이력 {}건",
+                    ev.incidents_open_total, ev.incidents_total, ev.audits_total
                 )
             },
         ));
@@ -352,13 +352,15 @@ pub(super) fn build_friendly_safe_summary_fallback(
             },
             if english {
                 format!(
-                    "{} total (showing {})",
+                    "{} open of {} recorded (showing {})",
+                    ev.incidents_open_total,
                     ev.incidents_total.max(ev.incidents.len() as i64),
                     ev.incidents.len().min(4)
                 )
             } else {
                 format!(
-                    "전체 {}건 (표시 {}건)",
+                    "미해결 {}건 / 기록 {}건 (표시 {}건)",
+                    ev.incidents_open_total,
                     ev.incidents_total.max(ev.incidents.len() as i64),
                     ev.incidents.len().min(4)
                 )
@@ -536,20 +538,20 @@ pub(super) fn build_friendly_safe_summary_fallback(
     } else {
         rows.push((
             if english {
-                String::from("Total observed resources")
+                String::from("Observed Azure resources")
             } else {
-                String::from("전체 관측 리소스")
+                String::from("관측 Azure 리소스")
             },
             if english {
                 format!(
                     "{} ({} types)",
-                    ev.resources_total,
+                    azure_or_all_resources(ev),
                     ev.resource_type_counts.len()
                 )
             } else {
                 format!(
                     "{}건 ({}개 유형)",
-                    ev.resources_total,
+                    azure_or_all_resources(ev),
                     ev.resource_type_counts.len()
                 )
             },
@@ -653,13 +655,13 @@ pub(super) fn build_friendly_safe_summary_fallback(
             },
             if english {
                 format!(
-                    "{} incidents · {} audit entries",
-                    ev.incidents_total, ev.audits_total
+                    "{} open of {} recorded incidents · {} audit entries",
+                    ev.incidents_open_total, ev.incidents_total, ev.audits_total
                 )
             } else {
                 format!(
-                    "인시던트 {}건 · 운영 이력 {}건",
-                    ev.incidents_total, ev.audits_total
+                    "미해결 인시던트 {}건 (기록 {}건) · 운영 이력 {}건",
+                    ev.incidents_open_total, ev.incidents_total, ev.audits_total
                 )
             },
         ));
@@ -725,11 +727,11 @@ pub(super) fn build_friendly_safe_summary_fallback(
     let reason_note = if violations.is_empty() {
         if english {
             format!(
-                "> Note: During accuracy verification, an unverified statement was detected, so only confirmed ledger data as of **{snapshot_kst}** is shown."
+                "> Note: This shows only values read directly from the operating ledger as of **{snapshot_kst}**."
             )
         } else {
             format!(
-                "> 안내: 답변 정확도 확인 과정에서 운영 원장과 일치하지 않는 항목이 감지되어 **{snapshot_kst}** 기준 실제 확인된 데이터만 안전하게 정리해 드립니다."
+                "> 안내: **{snapshot_kst}** 기준 운영 원장에서 직접 확인한 값만 표시했습니다."
             )
         }
     } else {
@@ -1955,3 +1957,12 @@ pub(super) fn classify_conversational_kind(prompt: &str) -> ConversationalKind {
     ConversationalKind::GeneralOpenEnded
 }
 include!("part4_friendly_safe_summary_fallba_tail.rs");
+
+/// "Resources" to an operator are Azure resources, not every node of the ontology.
+pub(super) fn azure_or_all_resources(ev: &ChatDbEvidence) -> i64 {
+    if ev.azure_resources_total > 0 {
+        ev.azure_resources_total
+    } else {
+        ev.resources_total
+    }
+}

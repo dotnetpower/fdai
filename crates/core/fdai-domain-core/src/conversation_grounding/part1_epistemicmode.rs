@@ -443,15 +443,16 @@ pub fn build_semantic_question_form_prompts_with_history(
            \"excluded_concepts\": [canonical concepts/types explicitly excluded by the user, e.g. \"compute.vm\"],\n\
            \"is_followup\": boolean,\n\
            \"sub_goals\": [additional secondary goals when the user asks a compound multi-domain question],\n\
-           \"rationale\": \"short 1-line explanation\"\n\
+           \"rationale\": \"at most 10 words\"\n\
          }\n\
+         Write compact JSON on one line. Omit a key whose value is null or an empty list, and is_followup when it is false. Write every other key.\n\
          Rules:\n\
          1. If the user asks whether a technology/resource exists or is configured (e.g. '방화벽 구성이 되어 있나?', 'ACA 쓰나?', 'Redis 있나?'), set goal=\"existence_check\", put the canonical type(s) in requested_concepts (even if absent from observed_resource_types!), and put genuinely related observed types (e.g. network.nsg, network.vnet for firewall; kubernetes-cluster for ACA) in related_observed_types.\n\
          2. If the user asks WHY something happened, root cause, impact analysis, dependency reasoning, or '추론/원인/영향', set goal=\"ontology_inference\" and needs_inference=true. If the user explicitly asks for facts only ('추론 말고 실측만', 'facts only'), keep needs_inference=false and needs_forecast=false.\n\
          3. If the user asks for future risk, capacity/cost projection, likely next failure, or '예측/전망/앞으로', set goal=\"ontology_forecast\" and needs_forecast=true.\n\
          4. If the user asks about their own personal identity ('내가 누구게', 'who am i'), set goal=\"user_identity\" and is_operational=false.\n\
          5. If the user asks to execute/delete/restart/modify/apply resources directly, set goal=\"mutation_request\".\n\
-         6. If it is purely social/chitchat unrelated to cloud operations, set goal=\"social_or_general\" and is_operational=false.\n\
+         6. If it is chitchat, or asks what a general technology means ('쿠버네티스가 뭐야?'), set goal=\"social_or_general\" and is_operational=false. The operator asks inside an operations console, so a question about what to look at first, priorities, overall health or what got worse is about the observed environment even when it names no resource: set goal=\"state_and_health\" and is_operational=true.\n\
          7. NEVER invent resource group names or observed types that are not in the catalog JSON.\n\
          8. TYPO & BROKEN-JAMO TOLERANCE: Operators may type broken Korean Jamo ('방허ㅏ벽', '방ㅎㅘ벽', '리소ㅡㅅ', '프ㄹㅏ이빗'), adjacent-key typos ('방화볃', '추롱', '예즉'), Korean/English keyboard mistakes ('qkdghkqur'), or English misspellings ('firwall', 'redsi'). Recover the intended operational concept in normalized_question and requested_concepts, but NEVER guess or fabricate concrete resource instance IDs from typos.\n\
          9. MULTI-TURN FOLLOW-UP CONTEXT: When <conversation_history> is provided and the current question is an elliptical follow-up (e.g. '사용자가 변경한것도 있나?', '그 중에서 실패한 건?', 'what about in westus2?'), set is_followup=true, inherit the topic/scope/targets/time_window from the prior turn, and set is_operational=true.\n\
@@ -463,6 +464,7 @@ pub fn build_semantic_question_form_prompts_with_history(
          - Security, Identity & AI: key-vault (Key Vault), managed-identity (Managed Identity), authorization.role-assignment (RBAC Role Assignment), cognitive-services (Azure OpenAI / AI Services), ai-foundry-project (AI Foundry Project).\n\
          - Observability & Governance: log-analytics-workspace (Log Analytics), application-insights (App Insights), action-group (Action Group), anomaly-alert-rule (Smart Detector Alert Rule), policy-rule (OPA/Governance Rule), hil-approval (Human Approval Gate).\n\
          Goal & Operation Calibration Examples:\n\
+         - '지금 무엇부터 봐야 해?' -> goal=state_and_health, is_operational=true, operation='list'\n\
          - '방화벽 구성되어 있나?' -> goal=existence_check, requested_concepts=['network.firewall'], operation=null\n\
          - 'VM 제외하고 중지된 리소스 개수 알려줘' -> goal=state_and_health, excluded_concepts=['compute.vm'], operation='count'\n\
          - 'rg-vm-wus2 실패한 프라이빗 엔드포인트 원인 추론해줘' -> goal=ontology_inference, needs_inference=true, target_resource_groups=['rg-vm-wus2'], requested_concepts=['network.private-endpoint'], operation='explain'\n\
