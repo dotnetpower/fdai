@@ -642,7 +642,7 @@ pub async fn query_network_deep_posture(db: &DbHandle) -> Option<NetworkDeepPost
             if !rid.is_empty() {
                 all_ids.insert(rid);
             }
-            if !sub.is_empty() {
+            if !sub.is_empty() && !crate::repos::overview::is_unattributed_subscription_key(&sub) {
                 observed_subs.insert(sub);
             }
         }

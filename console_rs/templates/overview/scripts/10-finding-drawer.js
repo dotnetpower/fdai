@@ -44,8 +44,9 @@
       /** Catalog text for people: no code marks, no evaluation snapshot, no remediation template ID. */
       function ovCleanRuleText(raw) {
         return String(raw || "")
-          .replace(/\s*\[실제 운영 평가 현황:[\s\S]*$/, "")
+          .replace(/\s*\[(?:실제 운영 평가 현황|Live evaluation):[\s\S]*$/, "")
           .replace(/`/g, "")
+          .replace(/^Use remediate\.[\w-]+ to (\w)/, (_whole, first) => first.toUpperCase())
           .replace(/^(?:HIL 승인을 거치는\s+)?remediate\.[\w.-]+(?:\s*(?:교정\s*)?(?:템플릿|조치))?(?:을|를)?\s*(?:통해|로)\s*/, "")
           .replace(/\s+/g, " ")
           .trim();
@@ -149,7 +150,7 @@
         const i18n = window.fdaiV1I18n;
         const text = ovCleanRuleText(ko);
         if (!i18n?.isEn?.()) return text;
-        const translated = i18n.t(text, String(en || "").replace(/\s+/g, " ").trim());
+        const translated = i18n.t(text, ovCleanRuleText(en));
         return /[가-힣]/.test(translated) ? "" : translated;
       }
 
@@ -302,7 +303,7 @@
         const outcomes = rule?.baseline_outcomes;
         const should = rule ? ovRuleTextFor(rule.description_ko, rule.description_en) : "";
         if (should) ruleSlot.append(" ", createEl("span", "", should));
-        const fix = rule ? ovRuleTextFor(rule.recommended_config_ko, "") : "";
+        const fix = rule ? ovRuleTextFor(rule.recommended_config_ko, rule.recommended_config_en) : "";
         if (fix) fixStep.textContent = fix;
 
         if (!outcomes || outcomes.evaluated !== true) {

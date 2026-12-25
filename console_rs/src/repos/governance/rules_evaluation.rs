@@ -355,6 +355,7 @@ pub(super) fn render_subscription_shield_rule_json(
             "detail_loaded": false
         })
     } else {
+        let guidance_en = rule_guidance_en(&r.id).cloned().unwrap_or_default();
         json!({
             "id": r.id,
             "rule_id": r.id,
@@ -395,6 +396,10 @@ pub(super) fn render_subscription_shield_rule_json(
             "recommended_config_ko": r.recommended_config_ko,
             "benefit_ko": r.benefit_ko,
             "verify_ko": r.verify_ko,
+            "current_state_en": guidance_en.current_state,
+            "recommended_config_en": guidance_en.recommended_config,
+            "benefit_en": guidance_en.benefit,
+            "verify_en": guidance_en.verify,
             "baseline_outcomes": baseline_outcomes,
             "findings_24h": findings_24h,
             "mode": "Enforce",
@@ -882,6 +887,17 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
                 params: &params_val,
                 outcome,
             });
+        let guidance_en = build_rule_guidance_en(&RuleGuidanceEnInput {
+            rule_id: &rule_id,
+            title_en,
+            description_en,
+            resource_type: &resource_type,
+            evaluated_properties,
+            remediation_action,
+            check_logic_ref: check_ref,
+            params: &params_val,
+            outcome,
+        });
 
         let baseline_outcomes = match outcome {
             Some(o) => json!({
@@ -1022,6 +1038,10 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
                 "recommended_config_ko": recommended_config_ko,
                 "benefit_ko": benefit_ko,
                 "verify_ko": verify_ko,
+                "current_state_en": guidance_en.current_state,
+                "recommended_config_en": guidance_en.recommended_config,
+                "benefit_en": guidance_en.benefit,
+                "verify_en": guidance_en.verify,
                 "baseline_outcomes": baseline_outcomes,
                 "observation_evidence": obs_ev,
                 "findings_24h": finding_facts::outcome_violations(outcome),

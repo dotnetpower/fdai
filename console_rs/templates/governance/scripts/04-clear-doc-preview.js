@@ -630,6 +630,8 @@
     }
     function hydrateLiveRulesFromApi(payload, appendMode) {
       if (!isGovernanceLiveMode()) return;
+      // A link straight to a rule skips the overview, which otherwise fills the monitoring tab name and count.
+      window.__govMandatoryMonitoring?.loadCount();
       const list = Array.isArray(payload?.rules) ? payload.rules : (Array.isArray(payload?.items) ? payload.items : []);
       rulesSourceMode = "live";
       rulesLiveStatusText = "";
@@ -682,6 +684,10 @@
           recommendedConfigKo: String(raw.recommended_config_ko || ""),
           benefitKo: String(raw.benefit_ko || ""),
           verifyKo: String(raw.verify_ko || ""),
+          currentStateEn: String(raw.current_state_en || ""),
+          recommendedConfigEn: String(raw.recommended_config_en || ""),
+          benefitEn: String(raw.benefit_en || ""),
+          verifyEn: String(raw.verify_en || ""),
           baselineOutcomes: bo,
           observationEvidence: raw.observation_evidence || null,
           summary: descKo,
@@ -952,6 +958,10 @@
         recommendedConfigKo: String(raw.recommended_config_ko || ""),
         benefitKo: String(raw.benefit_ko || ""),
         verifyKo: String(raw.verify_ko || ""),
+        currentStateEn: String(raw.current_state_en || ""),
+        recommendedConfigEn: String(raw.recommended_config_en || ""),
+        benefitEn: String(raw.benefit_en || ""),
+        verifyEn: String(raw.verify_en || ""),
         remediationTemplateRef: String(raw.remediation_template_ref || ""),
         evaluatedProperties: String(raw.evaluated_properties || ""),
         triggerSignals: String(raw.trigger_signals || ""),

@@ -1327,7 +1327,9 @@ pub async fn fetch_chat_context_for_node(db: &DbHandle, selected_node: Option<&s
                 .filter_map(|row| {
                     let raw = cell_str(row, 0);
                     let trimmed = raw.trim();
-                    if trimmed.is_empty() {
+                    if trimmed.is_empty()
+                        || crate::repos::overview::is_unattributed_subscription_key(trimmed)
+                    {
                         return None;
                     }
                     let cnt = cell_i64(row, 1).unwrap_or(0);

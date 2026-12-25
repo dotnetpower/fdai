@@ -2037,7 +2037,7 @@
         "knowledge", 1,
         docCnt != null ? `${Number(docCnt).toLocaleString("ko-KR")}건` : "미측정",
         "지식 관리 · 검색 색인 문서 집계",
-        `색인 문서|${docCnt != null ? `${Number(docCnt).toLocaleString("ko-KR")}건` : "미측정"};프레임워크 기준|${fwCnt != null ? `${fwCnt}종` : "미측정"}${chunkCnt != null && docCnt != null && chunkCnt >= docCnt ? `;문서 단락|${Number(chunkCnt).toLocaleString("ko-KR")}개` : ""}`,
+        `색인 문서|${docCnt != null ? `${Number(docCnt).toLocaleString("ko-KR")}건` : "미측정"};프레임워크 기준|${fwCnt != null ? `${fwCnt}종` : "미측정"}${chunkCnt != null ? `;직접 올린 자료 단락|${Number(chunkCnt).toLocaleString("ko-KR")}개` : ""}`,
         docCnt != null
           ? `운영 문서 ${Number(docCnt).toLocaleString("ko-KR")}건을 검색할 수 있습니다. 질문에 답할 때 이 문서들을 근거로 씁니다.`
           : "검색할 수 있는 문서 수가 아직 집계되지 않았습니다.",
@@ -2529,7 +2529,9 @@
         `${totalChunks.toLocaleString("ko-KR")}개`,
         "검색용 문서 단락",
         `전체 단락|${totalChunks.toLocaleString("ko-KR")}개;문서당 평균|${avgChunks}개;보관 문서 수|${totalDocs.toLocaleString("ko-KR")}건`,
-        `문서 ${totalDocs.toLocaleString("ko-KR")}건을 단락 ${totalChunks.toLocaleString("ko-KR")}개로 나눠 검색과 답변 근거로 씁니다.`,
+        totalChunks > totalDocs
+          ? `문서 ${totalDocs.toLocaleString("ko-KR")}건을 단락 ${totalChunks.toLocaleString("ko-KR")}개로 나눠 검색과 답변 근거로 씁니다.`
+          : `문서 ${totalDocs.toLocaleString("ko-KR")}건을 나누지 않고 한 건씩 그대로 검색과 답변 근거로 씁니다.`,
         null,
         { href: "/governance/knowledge", hrefLabel: "지식 관리 보기", badge: `평균 ${avgChunks}단락`, tone: "live" }
       );

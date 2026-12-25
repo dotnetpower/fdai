@@ -882,14 +882,24 @@
     // Action IDs inside a sentence become the action's name; the ID stays in the tracking section.
     function govNamedRemediations(text) {
       const src = String(text || "");
-      if (isGovEnglishLocale()) return src;
-      return src.replace(/remediate\.[a-z0-9-]+/g, (id) => `'${hRemediation(id).replace(/ 조치$/, "")}'`);
+      if (!isGovEnglishLocale()) {
+        return src.replace(/remediate\.[a-z0-9-]+/g, (id) => `'${hRemediation(id).replace(/ 조치$/, "")}'`);
+      }
+      return src.replace(/`?(remediate\.[a-z0-9-]+)`?/g, (whole, id) => {
+        const name = window.fdaiV1I18n?.translate?.(hRemediation(id)) || "";
+        return !name || /[가-힣]/.test(name) || name === id ? whole : `'${name}'`;
+      });
     }
 
-    // A Korean catalog sentence on the English screen: its own English when there is one, otherwise `fallback`.
-    function govRuleTextFor(ko, fallback) {
-      const src = String(ko || "");
-      if (!isGovEnglishLocale() || !/[가-힣]/.test(src)) return src;
+    // A Korean catalog sentence on the English screen: the catalog's English, a translation, or `fallback`.
+    // The catalog ends some sentences with an evaluation snapshot of raw resource paths. The results card
+    // already lists those resources by name, so the snapshot is left out.
+    function govRuleTextFor(ko, fallback, catalogEn) {
+      const plain = (raw) => String(raw || "").replace(/\s*\[(?:실제 운영 평가 현황|Live evaluation):[\s\S]*$/, "");
+      const src = plain(ko);
+      if (!isGovEnglishLocale()) return src;
+      if (catalogEn) return plain(catalogEn);
+      if (!/[가-힣]/.test(src)) return src;
       const en = window.fdaiV1I18n?.translate?.(src) || src;
       return /[가-힣]/.test(en) ? fallback : src;
     }
@@ -1043,11 +1053,13 @@
       }
       setRich("inspRuleCurrentState", govRuleTextFor(
         rule.currentStateKo || `${rule.resLabel} 리소스가 '${rule.titleKo || rule.title}' 기준을 충족하지 못할 때 위반으로 탐지됩니다.`,
-        `A resource counts as a violation when it does not meet '${rule.titleEn || rule.id}'.`
+        `A resource counts as a violation when it does not meet '${rule.titleEn || rule.id}'.`,
+        rule.currentStateEn
       ));
       setRich("inspRuleRecommended", govRuleTextFor(
         govNamedRemediations(rule.recommendedConfigKo || rule.beforeAfter),
-        `${hRemediation(rule.remediationAction || rule.beforeAfter)}`
+        `${hRemediation(rule.remediationAction || rule.beforeAfter)}`,
+        govNamedRemediations(rule.recommendedConfigEn)
       ));
       const remRefEl = document.getElementById("inspRuleRemediationRef");
       if (remRefEl) {
@@ -1055,11 +1067,11 @@
         remRefEl.hidden = true;
       }
       const verifyDefault = "다음 인벤토리 스냅샷 재평가에서 준수(Compliant) 전환 여부를 확인합니다.";
-      const benefitText = govRuleTextFor(rule.benefitKo, "");
+      const benefitText = govRuleTextFor(rule.benefitKo, "", rule.benefitEn);
       setRich("inspRuleBenefit", benefitText);
       const benefitBox = document.getElementById("inspRuleBenefit")?.closest(".gov-guide-box");
       if (benefitBox) benefitBox.hidden = !benefitText;
-      setRich("inspRuleVerify", govRuleTextFor(rule.verifyKo || verifyDefault, verifyDefault));
+      setRich("inspRuleVerify", govRuleTextFor(rule.verifyKo || verifyDefault, verifyDefault, rule.verifyEn));
       const evalEl = document.getElementById("inspRuleEvalProps");
       if (evalEl) {
         evalEl.textContent = "";
@@ -1801,7 +1813,7 @@
           tabindex: "0"
         });
         const tdTitle = mkEl("td");
-        const primaryTitleText = r.titleKo || r.title;
+        const primaryTitleText = govRuleTextFor(r.titleKo || r.title, r.titleEn || r.titleKo || r.title);
         const titleSpan = mkEl("span", { className: "gov-rule-title" });
         govHighlightInto(titleSpan, primaryTitleText, q);
         tdTitle.appendChild(titleSpan);

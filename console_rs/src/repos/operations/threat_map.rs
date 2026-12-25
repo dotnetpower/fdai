@@ -188,7 +188,7 @@ fn scope_prefix_for_subscription_id(sub: &str) -> String {
 
 fn is_real_subscription_scope_token(raw: &str) -> bool {
     let s = raw.trim();
-    if s.is_empty() || s.eq_ignore_ascii_case("unknown") {
+    if s.is_empty() || crate::repos::overview::is_unattributed_subscription_key(s) {
         return false;
     }
     let low = s.to_ascii_lowercase();
@@ -376,7 +376,9 @@ pub async fn fetch_threat_map(db: &DbHandle, subscription_filter: Option<&str>) 
                     ..Default::default()
                 });
             entry.resource_count += cnt;
-            if !sub_raw.is_empty() {
+            if !sub_raw.is_empty()
+                && !crate::repos::overview::is_unattributed_subscription_key(&sub_raw)
+            {
                 entry.subscriptions.insert(sub_raw);
             }
         }
@@ -401,7 +403,7 @@ pub async fn fetch_threat_map(db: &DbHandle, subscription_filter: Option<&str>) 
         let loc_raw = cell_str(row, 7);
         let sub_raw = cell_str(row, 8);
 
-        if !sub_raw.is_empty() {
+        if is_real_subscription_scope_token(&sub_raw) {
             all_subscriptions.insert(sub_raw.clone());
         }
         if !subscription_matches(&sub_raw, subscription_filter) {
@@ -1139,6 +1141,8 @@ mod tests {
         assert!(is_real_subscription_scope_token(&scope_hash));
         assert!(!is_real_subscription_scope_token("change:arg:39260:17:096b1aa4d5f9"));
         assert!(!is_real_subscription_scope_token("network.nsg"));
+        assert!(!is_real_subscription_scope_token("unknown"));
+        assert!(!is_real_subscription_scope_token(&scope_prefix_for_subscription_id("unknown")));
     }
 
     #[test]
