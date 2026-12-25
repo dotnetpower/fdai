@@ -15,6 +15,9 @@ Standalone, isolated Pure-Rust static security analysis engine (`#![forbid(unsaf
 ## Usage
 
 ```bash
+# Build the release binary only when the analyzer changed; every worktree shares the result
+bash scripts/security/build-code-analyzer.sh
+
 # Run full workspace tests and strict clippy
 cargo test --manifest-path tools/fdai-code-analyzer/Cargo.toml --workspace
 cargo clippy --manifest-path tools/fdai-code-analyzer/Cargo.toml --workspace --all-targets -- -D warnings
