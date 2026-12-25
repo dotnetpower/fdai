@@ -430,7 +430,38 @@ PHOTO_GRANT_EOF
 # It holds no permission. A Microsoft 365 administrator approves it from the Console mail card.
 # ---------------------------------------------------------------------------
 FDAI_MAIL_APP_AUDIENCE="api://AzureADTokenExchange"
-FDAI_MAIL_APPROVAL_PATH="/settings/integrations" # must match 13-graph-mail.js
+# Where Microsoft returns after the approval; must match 13-graph-mail.js and the Console route. Easy Auth
+# must let it through: it copies the `scope` that Microsoft adds into its own sign-in, which then fails.
+FDAI_MAIL_APPROVAL_PATH="/setup/mail-approval"
+
+# fdai_easy_auth_allows_path <path> - reads the authConfigs JSON from stdin.
+fdai_easy_auth_allows_path() {
+  jq -e --arg p "$1" '(.properties.globalValidation.excludedPaths // []) | index($p) != null' >/dev/null 2>&1
+}
+
+# fdai_easy_auth_allow_path <authConfigs/current URL> <path>
+# Lets one path through without a sign-in and keeps every other setting. When Azure does not store exactly
+# that, the previous settings are written back. Returns 1 with the reason on stderr.
+fdai_easy_auth_allow_path() {
+  local url="$1" before after want err
+  before="$(az rest --method GET --uri "$url" -o json 2>/dev/null)" \
+    && jq -e '.properties | type == "object"' <<<"$before" >/dev/null 2>&1 \
+    || { echo "The Console sign-in settings could not be read." >&2; return 1; }
+  ! fdai_easy_auth_allows_path "$2" <<<"$before" || return 0
+  want="$(jq -c --arg p "$2" '{properties: (.properties | .globalValidation.excludedPaths = ((.globalValidation.excludedPaths // []) + [$p]))}' <<<"$before")"
+  if ! err="$(az rest --method PUT --uri "$url" --headers "Content-Type=application/json" --body "$want" -o none 2>&1)"; then
+    grep -v '^WARNING' <<<"$err" | head -n 1 >&2
+    return 1
+  fi
+  after="$(az rest --method GET --uri "$url" -o json 2>/dev/null || true)"
+  jq -en --argjson want "$want" --argjson after "${after:-null}" '$after.properties == $want.properties' >/dev/null 2>&1 && return 0
+  if az rest --method PUT --uri "$url" --headers "Content-Type=application/json" --body "$(jq -c '{properties}' <<<"$before")" -o none 2>/dev/null; then
+    echo "Azure did not store the Console sign-in settings as sent, so the previous ones were restored." >&2
+  else
+    echo "Azure did not store the Console sign-in settings as sent, and the previous ones could NOT be restored. Check Authentication on the Console app." >&2
+  fi
+  return 1
+}
 
 # Prints the app ID of an unrecorded app that already trusts one of the identities, or of an unfinished
 # one left under this name. An app that someone else could sign in as is never taken over.

@@ -10,8 +10,12 @@
       const GUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
       const PLAIN_ADDRESS = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$/;
       const PLAIN_ORIGIN = /^https?:\/\/[A-Za-z0-9.-]+(?::\d+)?$/;
-      /** Where Microsoft returns after the approval. The app registration lists the same address. */
-      const RETURN_PATH = "/settings/integrations";
+      const CARD_PATH = "/settings/integrations";
+      /**
+       * Where Microsoft returns after the approval; the app registration lists the same address. It opens
+       * without a Console sign-in and forwards the answer to CARD_PATH.
+       */
+      const RETURN_PATH = "/setup/mail-approval";
       const APPROVAL_KEY = "fdai-graph-mail-approval";
       const APPROVAL_TRIES = 12;
       const APPROVAL_WAIT_MS = 5000;
@@ -240,11 +244,11 @@
       function safe(value, pattern, placeholder) {
         return pattern.test(value || "") ? value : `<${placeholder}>`;
       }
-      /** Reads and clears the answer that Microsoft appended to the address, before the page shows it. */
+      /** Reads and clears the answer that RETURN_PATH put in the address, before the page shows it. */
       function takeApproval() {
         const loaded = performance.getEntriesByType("navigation")[0]?.name || location.href;
         const query = new URLSearchParams(location.search || new URL(loaded, location.href).search);
-        if (location.pathname !== RETURN_PATH || !query.has("state") || !(query.has("admin_consent") || query.has("error"))) return null;
+        if (location.pathname !== CARD_PATH || !query.has("mail_approval")) return null;
         let asked = null;
         try {
           asked = JSON.parse(sessionStorage.getItem(APPROVAL_KEY) || "null");
@@ -252,10 +256,10 @@
         } catch (_e) {
           // Without the stored request the answer cannot be matched and is not used.
         }
-        history.replaceState(null, "", `${RETURN_PATH}#slGraphMailCard`);
-        if (!asked?.state || asked.state !== query.get("state")) return { error: "approval_not_matched" };
-        const tenant = query.get("tenant") || "";
-        const error = query.has("error") ? "approval_refused" : GUID.test(tenant) ? "" : "approval_not_matched";
+        history.replaceState(null, "", `${CARD_PATH}#slGraphMailCard`);
+        if (!asked?.state || asked.state !== query.get("mail_state")) return { error: "approval_not_matched" };
+        const tenant = query.get("mail_tenant") || "";
+        const error = query.get("mail_approval") !== "done" ? "approval_refused" : GUID.test(tenant) ? "" : "approval_not_matched";
         return { error, sender: asked.sender, client_id: asked.client_id, tenant_id: tenant };
       }
       /** Opens Microsoft's own approval page. The administrator signs in there, never here. */

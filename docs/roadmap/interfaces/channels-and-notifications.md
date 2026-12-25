@@ -622,8 +622,12 @@ The mail card shows three steps with their state. The Console never holds an adm
    run continues and the card shows the commands. To leave the app out, pass `--no-m365-mail-app` to
    the installer or `--skip-m365-mail-app` to the updater.
 2. **Administrator approval**: **Get administrator approval** opens Microsoft's admin consent page for
-   the sender's tenant. Microsoft returns to `/settings/integrations` with the tenant ID, and the card
-   accepts it only when the `state` value matches the request from the same browser tab. The page asks
+   the sender's tenant. Microsoft returns to `/setup/mail-approval`, which opens without a Console
+   sign-in, shows nothing, and forwards only the result, the tenant ID, and the `state` value to the
+   card. Microsoft also adds `scope` to the address. Easy Auth on Container Apps would copy that value
+   into a new Console sign-in, which then fails, so the installer and the updater exclude this one path
+   from Easy Auth. The card itself still needs a sign-in, and accepts the answer only when the `state`
+   value matches the request from the same browser tab. Microsoft's page asks
    for the delegated permission `User.Read`, because Microsoft needs at least one permission to ask
    for. It gives FDAI no access to mail. The tenant ID only fills in the form. The sign-in check proves
    the connection.

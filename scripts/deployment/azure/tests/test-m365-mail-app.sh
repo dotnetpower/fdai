@@ -49,12 +49,19 @@ case "$*" in
     if [[ "${MOCK_LAG:-0}" -gt 0 && "$(grep -c "federated-credential create" "$AZ_LOG")" -le "$MOCK_LAG" ]]; then echo "ERROR: Resource '$id' does not exist" >&2; exit 1; fi
     [[ "${MOCK_CRED:-ok}" != "denied" ]] || { echo "ERROR: Insufficient privileges" >&2; exit 1; }
     save --arg id "$id" --argjson c "$(arg --parameters "$@")" 'map(if .id == $id then .creds += [$c] else . end)' ;;
+  "rest --method GET "*) [[ "${MOCK_AUTH:-ok}" != "unreadable" ]] || exit 1; cat "$AUTH" ;;
+  "rest --method PUT "*)
+    [[ "${MOCK_AUTH:-ok}" != "denied" ]] || { echo "ERROR: Forbidden" >&2; exit 1; }
+    body="$(arg --body "$@")"
+    # "lossy" drops a setting from every write that adds the path, as a service with another schema would.
+    if [[ "${MOCK_AUTH:-ok}" == "lossy" ]] && grep -q mail-approval <<<"$body"; then body="$(jq -c 'del(.properties.login)' <<<"$body")"; fi
+    jq -c '. + {id: "x"}' <<<"$body" > "$AUTH" ;;
   "containerapp show -g rg-x -n ca-console "*FDAI_GRAPH_MAIL_APP_ID*) printf '%s\n' "${MOCK_RECORDED:-}" ;;
   *) echo "unexpected az call: $*" >&2; exit 9 ;;
 esac
 EOF_AZ
 chmod +x "$T/bin/az"
-export PATH="$T/bin:$PATH" AZ_LOG="$T/az.log" APPS="$T/apps.json" NEW FDAI_MAIL_APP_RETRY_SECS=0
+export PATH="$T/bin:$PATH" AZ_LOG="$T/az.log" APPS="$T/apps.json" AUTH="$T/auth.json" NEW FDAI_MAIL_APP_RETRY_SECS=0
 
 sed -n '/^# 4d\. Microsoft 365 mail app/,/^# Helper: emit ordered migration/p' "$SCRIPT" | sed '$d' > "$T/step.sh"
 [[ "$(wc -l < "$T/step.sh")" -gt 20 ]] || fail "the mail app step was not found in the deploy script"
@@ -80,7 +87,7 @@ has "ENV=FDAI_GRAPH_MAIL_APP_ID=$NEW" "setting"
 [[ "$(app 'length')" == "1" && "$(app '.[0] | .name + " " + .aud')" == "fdai-mail-rg-x AzureADMultipleOrgs" ]] || fail "wrong app: $(app .)"
 [[ "$(app '[.[0].creds[] | .name + "=" + .subject] | join(" ")')" == "fdai-console-99999999=$WEB fdai-core-77777777=$CORE" ]] || fail "wrong trust: $(app .)"
 [[ "$(app '.[0].creds | map(.issuer) | unique | join(" ")')" == "$ISS" ]] || fail "wrong issuer"
-[[ "$(app '.[0].redirects | join(" ")')" == "https://console.example/settings/integrations" ]] || fail "wrong address"
+[[ "$(app '.[0].redirects | join(" ")')" == "https://console.example/setup/mail-approval" ]] || fail "wrong address"
 ! grep -qE "permission|credential reset|secret" "$T/az.log" || fail "the app must get no permission and no secret"
 
 echo "[test] 3. a rerun changes nothing, recorded or not, and one identity for both is trusted once"
@@ -94,7 +101,7 @@ echo "[test] 4. an app set up by hand is completed, and its other addresses stay
 jq -n --arg id "$OLD" --argjson c "$(cred "$WEB")" '[{id:$id, name:"fdai-mail", aud:"AzureADMultipleOrgs", redirects:["https://kept.example/x"], owners:[], creds:[$c]}]' > "$T/apps.json"
 run
 [[ "$(app 'length')" == "1" && "$(app '.[0].creds | length')" == "2" ]] || fail "not completed: $(app .)"
-[[ "$(app '.[0].redirects | sort | join(" ")')" == "https://console.example/settings/integrations https://kept.example/x" ]] || fail "addresses: $(app .)"
+[[ "$(app '.[0].redirects | sort | join(" ")')" == "https://console.example/setup/mail-approval https://kept.example/x" ]] || fail "addresses: $(app .)"
 
 echo "[test] 5. an app that someone else could use is never taken over"
 for theirs in '.owners = ["someone"]' '.secret = true' ".creds += [$(cred other-principal)]" ".creds[0].issuer = \"https://evil.example\""; do
@@ -126,6 +133,28 @@ echo "[test] 8. wiring: both runtimes pass the setting, a changed one is not ski
 grep -Fq 'select(.name == "FDAI_GRAPH_MAIL_APP_ID") | .value][0] // "") == $mail' "$SCRIPT" || fail "the skip check must compare the setting"
 if FDAI_M365_MAIL_APP=yes bash "$SCRIPT" --dry-run --resource-group rg-x > "$T/out" 2>&1; then fail "an unknown value must be rejected"; fi
 has "FDAI_M365_MAIL_APP must be 1 or 0" "validation message"
-grep -Fq '"/settings/integrations"' "$SD/../../../console_rs/templates/settings/scripts/13-graph-mail.js" || fail "the Console returns to another address"
+WEB_SRC="$SD/../../../console_rs"
+for file in templates/settings/scripts/13-graph-mail.js src/access_gate.rs src/domains/settings/part1_diagnostic_http_client.rs; do
+  grep -Fq '"/setup/mail-approval"' "$WEB_SRC/$file" || fail "$file uses another return address"
+done
+grep -Fq '"excludedPaths": ["/healthz", "/readyz", "${FDAI_MAIL_APPROVAL_PATH}"]' "$SCRIPT" || fail "a new installation must let the approval return"
+grep -Fq '! fdai_easy_auth_allows_path "$FDAI_MAIL_APPROVAL_PATH" <<<"$_AUTH_CUR"' "$SCRIPT" || fail "the skip check must compare the sign-in exception"
+
+echo "[test] 9. the sign-in exception adds one path, keeps every other setting, and is undone when Azure changes more"
+BEFORE='{"id":"x","properties":{"platform":{"enabled":true},"globalValidation":{"unauthenticatedClientAction":"RedirectToLoginPage","excludedPaths":["/healthz"]},"login":{"preserveUrlFragmentsForLogins":true}}}'
+allow() { : > "$T/az.log"; env "$@" bash -c 'source "$1/lib/az-common.sh"; fdai_easy_auth_allow_path https://arm.example/current "$FDAI_MAIL_APPROVAL_PATH"' _ "$SD" > "$T/out" 2>&1; }
+puts() { grep -c "^rest --method PUT" "$T/az.log" || true; }
+same() { jq -e --argjson b "$BEFORE" "$1" "$T/auth.json" >/dev/null || fail "$2: $(cat "$T/auth.json")"; }
+echo "$BEFORE" > "$T/auth.json"
+allow A=1 || fail "the exception was not added"
+same '.properties == ($b.properties | .globalValidation.excludedPaths += ["/setup/mail-approval"])' "only one path may change"
+allow A=1 && [[ "$(puts)" == "0" ]] || fail "a rerun must not write"
+echo "$BEFORE" > "$T/auth.json"
+if allow MOCK_AUTH=lossy; then fail "a changed setting must be reported"; fi
+has "the previous ones were restored" "reason"; same '.properties == $b.properties' "not restored"
+for broken in denied unreadable; do
+  if allow MOCK_AUTH="$broken"; then fail "$broken must be reported"; fi
+  same '.properties == $b.properties' "$broken changed the settings"
+done
 
 echo "[test] PASS: Microsoft 365 mail app checks passed."

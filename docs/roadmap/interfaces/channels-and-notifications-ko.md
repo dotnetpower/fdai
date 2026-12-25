@@ -614,8 +614,12 @@ Azure Communication Services(ACS) 이메일은 2028-09-30에 종료되며 2026-1
    보여 줍니다. 앱을 만들지 않으려면 설치 스크립트에 `--no-m365-mail-app`을, 업데이트 스크립트에
    `--skip-m365-mail-app`을 지정합니다.
 2. **관리자 승인**: **관리자 승인 받기**는 발신 주소가 속한 테넌트의 Microsoft 관리자 동의 화면을 엽니다.
-   Microsoft는 테넌트 ID와 함께 `/settings/integrations`로 돌아옵니다. 카드는 같은 브라우저 탭에서 보낸
-   요청과 `state` 값이 일치할 때만 이 값을 사용합니다. Microsoft는 요청할 권한이 하나 이상 필요하므로
+   Microsoft는 `/setup/mail-approval`로 돌아옵니다. 이 주소는 Console 로그인 없이 열리고, 아무것도
+   표시하지 않으며, 결과와 테넌트 ID, `state` 값만 카드로 넘깁니다. Microsoft는 주소에 `scope`도
+   붙이는데, Container Apps의 Easy Auth가 이 값을 새 Console 로그인에 그대로 써서 로그인이 실패합니다.
+   그래서 설치 스크립트와 업데이트 스크립트는 이 경로 하나만 Easy Auth에서 제외합니다. 카드에는 여전히
+   로그인이 필요하며, 같은 브라우저 탭에서 보낸 요청과 `state` 값이 일치할 때만 결과를 사용합니다.
+   Microsoft는 요청할 권한이 하나 이상 필요하므로
    위임된 권한 `User.Read`를 요청합니다. 이 권한으로 FDAI가 메일에 접근할 수는 없습니다. 테넌트 ID는
    입력란을 채우는 데만 쓰며, 연결 여부는 로그인 점검으로 확인합니다.
 3. **사서함 권한**: 로그인이 확인되면 카드는 모든 ID가 채워진 Exchange Online PowerShell 명령을

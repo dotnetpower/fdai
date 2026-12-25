@@ -8,6 +8,8 @@
 
 use super::*;
 
+use axum::response::Redirect;
+
 use crate::domains::operations::{core_client, core_document, CoreServiceTokens, CoreUnavailable};
 use crate::repos::evidence::graph_mail::{
     check_connection, current_setting, hydrate_graph_mail_config, last_test_document,
@@ -63,6 +65,50 @@ fn error_response(status: StatusCode, code: &str) -> Response {
         status,
         json!({ "domain": "settings", "panel": PANEL, "error": code, "persisted": false }),
     )
+}
+
+/// Where Microsoft returns after the administrator approval. It opens without a Console sign-in.
+///
+/// Microsoft adds `scope` to the address. When the browser has no Console session, the sign-in of
+/// Azure Container Apps copies that value into its own request, loses `openid`, and fails. This
+/// address passes on only the values that the mail card reads, under names no sign-in uses. The card
+/// checks the state against the request it sent, so nothing here is trusted.
+pub(super) async fn page_graph_mail_approval(
+    Query(answer): Query<Vec<(String, String)>>,
+) -> Response {
+    let mut state = None;
+    let mut tenant = None;
+    let mut approved = false;
+    let mut refused = false;
+    for (key, value) in answer {
+        match key.as_str() {
+            "state" => state = Some(value).filter(|v| is_plain_id(v)),
+            "tenant" => tenant = Some(value).filter(|v| is_plain_id(v)),
+            "admin_consent" => approved = value.eq_ignore_ascii_case("true"),
+            "error" => refused = true,
+            _ => {}
+        }
+    }
+    let mut next = String::from("/settings/integrations");
+    if let Some(state) = state {
+        let answer = if approved && !refused { "done" } else { "refused" };
+        next.push_str(&format!("?mail_approval={answer}&mail_state={state}"));
+        if let Some(tenant) = tenant {
+            next.push_str(&format!("&mail_tenant={tenant}"));
+        }
+    }
+    let mut resp = Redirect::to(&next).into_response();
+    resp.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    resp
+}
+
+/// A GUID or another short ID, which needs no escaping in an address.
+fn is_plain_id(value: &str) -> bool {
+    (1..=64).contains(&value.len())
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
 async fn connection_payload(state: &AppState) -> Value {

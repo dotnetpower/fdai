@@ -295,7 +295,8 @@ The installer creates one Microsoft Entra app registration named `fdai-mail-<res
 uses it to send email when your Microsoft 365 is in a different tenant from Azure. The app has no
 permission and no secret until a Microsoft 365 administrator approves it from **Settings** >
 **Integrations**. Updates add the app to an earlier installation and show it as `M365 Mail App` in the
-plan.
+plan. On Container Apps, one address, `/setup/mail-approval`, opens without a sign-in so that the
+approval can return. It shows no data. Every other page still needs a sign-in.
 
 If your account may not register apps, the installation continues and the mail card shows the commands.
 To leave the app out, pass `--no-m365-mail-app` to the installer or `--skip-m365-mail-app` to the

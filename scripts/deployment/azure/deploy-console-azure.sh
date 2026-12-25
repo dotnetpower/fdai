@@ -6370,10 +6370,14 @@ MIG_PRIV_DOCKER_EOF
         _WL_OK=0
       fi
       if [[ "$_WL_OK" -eq 1 ]]; then
-        _AUTH_CLIENT_CUR="$(az rest --method GET \
+        _AUTH_CUR="$(az rest --method GET \
           --uri "${ARM_ENDPOINT}/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${CA_CONSOLE_NAME}/authConfigs/current?api-version=2025-01-01" \
-          --query 'properties.identityProviders.azureActiveDirectory.registration.clientId' -o tsv 2>/dev/null || true)"
-        [[ "$_AUTH_CLIENT_CUR" == "$APP_ID" ]] || _WL_OK=0
+          -o json 2>/dev/null || true)"
+        [[ "$(jq -r '.properties.identityProviders.azureActiveDirectory.registration.clientId // empty' <<<"$_AUTH_CUR" 2>/dev/null || true)" == "$APP_ID" ]] || _WL_OK=0
+        if [[ "$_WL_OK" -eq 1 ]] && ! fdai_easy_auth_allows_path "$FDAI_MAIL_APPROVAL_PATH" <<<"$_AUTH_CUR"; then
+          STAGE_DRIFT_REASON="Easy Auth on ${CA_CONSOLE_NAME} does not let the Microsoft 365 mail approval return"
+          _WL_OK=0
+        fi
       fi
       if [[ "$_WL_OK" -eq 1 ]]; then
         # A bound clientId is not enough: an invalid stored client secret or disabled ID token
@@ -6873,7 +6877,7 @@ ENTRA_OWNER_HANDOFF_EOF
     "globalValidation": {
       "unauthenticatedClientAction": "RedirectToLoginPage",
       "redirectToProvider": "azureactivedirectory",
-      "excludedPaths": ["/healthz", "/readyz"]
+      "excludedPaths": ["/healthz", "/readyz", "${FDAI_MAIL_APPROVAL_PATH}"]
     },
     "identityProviders": {
       "azureActiveDirectory": {

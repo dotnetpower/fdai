@@ -730,6 +730,7 @@ AUTH_OBJ_ID=""
 AUTH_SECRET_NEEDS_REPAIR=0
 AUTH_APP_NEEDS_PATCH=0
 AUTH_CONFIG_NEEDS_REPAIR=0
+AUTH_CONFIG_JSON=""
 AUTH_DRIFT_REASONS=()
 AUTH_WARNINGS=()
 AUTH_OWNER_HANDOFF_CLI=""
@@ -1350,6 +1351,7 @@ inspect_auth_and_config_preflight() {
       [[ -z "$AUTH_TENANT_ID" ]] && AUTH_TENANT_ID="$t_con"
       if [[ "$plat_en" == "true" && "$aad_en" == "true" && -n "$AUTH_APP_ID" ]]; then
         CONSOLE_AUTH_ENABLED=1
+        AUTH_CONFIG_JSON="$auth_json"
       elif [[ -n "$t_con" || -n "$a_con" ]]; then
         AUTH_CONFIG_NEEDS_REPAIR=1
         AUTH_DRIFT_REASONS+=("Easy Auth on '${con_app}' is disabled or missing Entra clientId (platform.enabled=${plat_en}, aad.enabled=${aad_en})")
@@ -1629,6 +1631,7 @@ inspect_account_photo_access
 MAIL_APP_STATUS=""
 MAIL_APP_PENDING=0
 MAIL_APP_RECORDED=""
+MAIL_APP_OPEN_RETURN=0
 # app_identity_principal <component> - prints the principal ID of the managed identity the app selects.
 app_identity_principal() {
   local app="${APP_NAMES[$1]:-}" env_json client
@@ -1662,7 +1665,11 @@ inspect_mail_app() {
     || ! fdai_mail_app_inspect "$MAIL_APP_RECORDED" "fdai-mail-${RG}" "$tenant" "$console" "$core" "${origins[@]}"; then
     MAIL_APP_STATUS="not checked (app registrations could not be read; the Console mail card shows the commands)"; return 0
   fi
-  if [[ "$MAIL_APP_STATE" == "ready" && "${MAIL_APP_RECORDED,,}" == "${MAIL_APP_ID,,}" ]]; then
+  if [[ -n "$AUTH_CONFIG_JSON" && "$SKIP_AUTH_REPAIR" -eq 0 ]] && ! fdai_easy_auth_allows_path "$FDAI_MAIL_APPROVAL_PATH" <<<"$AUTH_CONFIG_JSON"; then
+    MAIL_APP_OPEN_RETURN=1
+    MAIL_APP_PLAN+=("let ${FDAI_MAIL_APPROVAL_PATH}, where the approval returns, open without a Console sign-in")
+  fi
+  if [[ "$MAIL_APP_STATE" == "ready" && "${MAIL_APP_RECORDED,,}" == "${MAIL_APP_ID,,}" && "$MAIL_APP_OPEN_RETURN" -eq 0 ]]; then
     MAIL_APP_STATUS="ready (app ${MAIL_APP_ID})"; return 0
   fi
   [[ "${MAIL_APP_RECORDED,,}" == "${MAIL_APP_ID,,}" && -n "$MAIL_APP_ID" ]] || MAIL_APP_PLAN+=("tell the Console the application ID")
@@ -2773,6 +2780,18 @@ apply_mandatory_monitoring_if_needed() {
   set_core_env "$core" "$img" "FDAI_MANDATORY_MONITORING_ENABLED=${old_enabled}" "FDAI_MANDATORY_SCHEDULER_ENABLED=${old_scheduler}"
 }
 
+# Lets the administrator approval return to a browser that has no Console session.
+open_mail_approval_return() {
+  local console="$1" err="$2" revision
+  if ! fdai_easy_auth_allow_path "${ARM}/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${console}/authConfigs/current?api-version=2025-01-01" "$FDAI_MAIL_APPROVAL_PATH" 2>"$err"; then
+    echo "[update-console-azure] WARNING: the mail approval still needs a browser that is signed in to the Console ($(head -n 1 "$err"))" >&2
+    return 0
+  fi
+  revision="$(az containerapp show -g "$RG" -n "$console" --query properties.latestReadyRevisionName -o tsv 2>/dev/null || true)"
+  [[ -z "$revision" ]] || az containerapp revision restart -g "$RG" -n "$console" --revision "$revision" -o none 2>/dev/null || true
+  echo "[update-console-azure] Verified: the sign-in settings of ${console} now let ${FDAI_MAIL_APPROVAL_PATH} through; nothing else changed."
+}
+
 # Prepares the Microsoft 365 mail app and records its ID on the Console. A missing right never fails the
 # update; only a Console that does not start with the new value and cannot be restored does.
 apply_mail_app_if_needed() {
@@ -2784,6 +2803,7 @@ apply_mail_app_if_needed() {
   if ! fdai_mail_app_apply 2>"$err"; then
     echo "[update-console-azure] WARNING: the Microsoft 365 mail app is not complete ($(head -n 1 "$err")). Run the update again with an account that may register applications, or follow the commands on the Console mail card." >&2
   fi
+  [[ "$MAIL_APP_OPEN_RETURN" -eq 0 ]] || open_mail_approval_return "$console" "$err"
   [[ -n "$MAIL_APP_ID" && "${MAIL_APP_RECORDED,,}" != "${MAIL_APP_ID,,}" ]] || return 0
   for i in "${!T_COMP[@]}"; do
     [[ "${T_COMP[$i]}" == "console-v1" && "${T_NAME[$i]}" == "$console" ]] && img="${T_TGT_IMG[$i]}"

@@ -341,7 +341,9 @@ case "$*" in
     exit 0
     ;;
   "rest --method GET "*"/authConfigs/current"*)
-    if [[ "${MOCK_EASY_AUTH:-0}" == "1" ]]; then
+    if [[ -s "${MOCK_AUTH_FILE:-}" ]]; then
+      cat "$MOCK_AUTH_FILE"
+    elif [[ "${MOCK_EASY_AUTH:-0}" == "1" ]]; then
       jq -cn '{
         properties: {
           platform: { enabled: true },
@@ -361,6 +363,8 @@ case "$*" in
       exit 1
     fi
     ;;
+  "rest --method PUT "*"/authConfigs/current"*)
+    body="$*"; body="${body#*--body }"; printf '%s\n' "${body% -o none}" > "$MOCK_AUTH_FILE" ;;
   "rest --method GET "*"/appRoleAssignedTo"*)
     echo "${MOCK_OWNER_ASSIGNED_COUNT:-1}"
     ;;
@@ -1490,6 +1494,21 @@ mail_recorded
 MOCK_EASY_AUTH=0 oai_run 0 "${MAIL_BASE[@]}" --dry-run
 oai_has "return from the administrator approval to https://"
 ! grep -q "create the app registration" "$TMPDIR_TEST/oai.out" || oai_fail "the recorded app must be used"
+export MOCK_AUTH_FILE="$STATE_DIR/auth-config.json" MOCK_EASY_AUTH=1 MOCK_ENTRA_SECRET="valid-entra-secret"
+rm -f "$MOCK_AUTH_FILE"
+oai_run 0 "${MAIL_BASE[@]}" --dry-run
+oai_has "let /setup/mail-approval, where the approval returns, open without a Console sign-in"
+[[ ! -e "$MOCK_AUTH_FILE" ]] || oai_fail "a dry run must not write the sign-in settings"
+oai_run 0 "${MAIL_BASE[@]}" --yes
+oai_has "Verified: the sign-in settings of ca-custom-web now let /setup/mail-approval through"
+oai_has "READY: updated"
+jq -e '.properties.globalValidation.excludedPaths == ["/setup/mail-approval"] and .properties.platform.enabled' "$MOCK_AUTH_FILE" >/dev/null || oai_fail "wrong sign-in settings"
+oai_run 0 "${MAIL_BASE[@]}" --dry-run
+! grep -q "where the approval returns" "$TMPDIR_TEST/oai.out" || oai_fail "the exception must be added once"
+rm -f "$MOCK_AUTH_FILE"
+oai_run 0 "${MAIL_BASE[@]}" --skip-auth-repair --dry-run
+! grep -q "where the approval returns" "$TMPDIR_TEST/oai.out" || oai_fail "--skip-auth-repair must keep the sign-in settings"
+unset MOCK_AUTH_FILE MOCK_EASY_AUTH MOCK_ENTRA_SECRET
 export FDAI_SKIP_M365_MAIL_APP=1
 
 # --- Tests 50-55: mandatory monitoring and stopped AKS clusters ---

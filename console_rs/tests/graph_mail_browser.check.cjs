@@ -41,6 +41,12 @@ function serve(req, res) {
   const send = (type, body) => { res.writeHead(200, { "content-type": type }); res.end(body); };
   const script = pathname.match(/^\/page\/(settings|evidence)\.js$/);
   if (script) return send("application/javascript", [...page(script[1]).matchAll(INLINE)].map((m) => m[1]).join("\n;\n"));
+  // Stands in for the Rust route; settings_tests_tail.rs covers what the route itself forwards.
+  if (pathname === "/setup/mail-approval") {
+    const q = new URL(req.url, "http://harness").searchParams;
+    res.writeHead(303, { location: `/settings/integrations?mail_approval=${q.get("admin_consent") === "True" && !q.has("error") ? "done" : "refused"}&mail_state=${q.get("state")}&mail_tenant=${q.get("tenant") || ""}` });
+    return res.end();
+  }
   const domain = pathname.split("/")[1];
   if (["settings", "evidence"].includes(domain)) {
     return send("text/html; charset=utf-8", page(domain).replace(INLINE, "").replace("</body>", `<script defer src="/page/${domain}.js"></script>\n</body>`));
@@ -135,8 +141,8 @@ async function approve(browser, origin) {
   await p.click("#slGraphMailApprove");
   await said(p, "반영되는지 확인하고 있습니다");
   const url = new URL(asked);
-  check("the approval goes to the sender's tenant with one harmless permission", url.pathname === "/example.com/v2.0/adminconsent" && url.searchParams.get("client_id") === APP && url.searchParams.get("scope") === "https://graph.microsoft.com/User.Read" && url.searchParams.get("redirect_uri") === `${origin}/settings/integrations`, asked);
-  check("the answer leaves the address", !/admin_consent|state=/.test(p.url()), p.url());
+  check("the approval goes to the sender's tenant with one harmless permission", url.pathname === "/example.com/v2.0/adminconsent" && url.searchParams.get("client_id") === APP && url.searchParams.get("scope") === "https://graph.microsoft.com/User.Read" && url.searchParams.get("redirect_uri") === `${origin}/setup/mail-approval`, asked);
+  check("the answer leaves the address", !/mail_approval|state=/.test(p.url()), p.url());
   check("the sender comes back and the tenant is filled in", (await p.inputValue("#slGraphMailSender")) === SAVED.sender && (await p.inputValue("#slGraphMailTenant")) === TENANT);
   await p.waitForFunction(() => document.querySelector("#slGraphMailSteps")?.textContent.includes("반영 확인 중"), null, { timeout: 8000 });
   check("the button is gone while Microsoft applies the approval", (await p.locator("#slGraphMailApprove").count()) === 0);
@@ -161,7 +167,7 @@ async function approve(browser, origin) {
 /** Answers that must not be used, and the reason when the administrator refuses. */
 async function refusals(browser, origin) {
   const fx = { GET: [200, { ...EMPTY, prepared_app_id: APP }], "POST /check": [200, NOT_APPROVED] };
-  const answer = (q) => `/settings/integrations?${q}`;
+  const answer = (q) => `/setup/mail-approval?${q}`;
   let p = await open(browser, origin, answer(`admin_consent=True&tenant=${TENANT}&state=forged`), fx);
   await said(p, "이 화면에서 시작한 승인이 아니어서");
   check("a forged approval fills in nothing", (await p.inputValue("#slGraphMailTenant")) === "" && p.sent.length === 0 && !p.url().includes("forged"));
@@ -195,7 +201,7 @@ async function connect(browser, origin) {
   await step(p, 0).locator("summary").click();
   await p.waitForFunction((id) => document.querySelector("#slGraphMailSteps")?.textContent.includes(id), CORE_IDENTITY, { timeout: 8000 });
   const create = await step(p, 0).innerText();
-  check("the command is filled from the identities and stays open", create.includes(`"subject":"${IDENTITY}"`) && create.includes('"name":"fdai-core"') && create.includes(`--web-redirect-uris "${origin}/settings/integrations"`), create);
+  check("the command is filled from the identities and stays open", create.includes(`"subject":"${IDENTITY}"`) && create.includes('"name":"fdai-core"') && create.includes(`--web-redirect-uris "${origin}/setup/mail-approval"`), create);
   await shot(p, "steps-commands", CARD);
   await p.fill("#slGraphMailSender", SAVED.sender);
   await p.click("#slGraphMailManualTitle");
