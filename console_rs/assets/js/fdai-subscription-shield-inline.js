@@ -33,6 +33,20 @@
     return tUi(ko, en);
   }
 
+  function alertTitle(a) {
+    const en = a.title_en || a.title || "";
+    return tShield(a.title_ko || en, en || a.title_ko || "");
+  }
+
+  function alertBody(a) {
+    return tShield(a.body_ko || a.body_en || "", a.body_en || a.body_ko || "");
+  }
+
+  function crossPathCount(ovData) {
+    const listed = Array.isArray(ovData.cross_subscription_paths) ? ovData.cross_subscription_paths.length : 0;
+    return Number(ovData.cross_subscription_path_count ?? listed);
+  }
+
   const TARGET_PANELS = new Set([
     "vulnerability-risk",
     "hil-queue",
@@ -265,7 +279,8 @@
     const subs = Array.isArray(ovData.subscriptions) ? ovData.subscriptions : [];
     const cps = Array.isArray(cpData.choke_points) ? cpData.choke_points : [];
     const crossCps = Array.isArray(ovData.cross_subscription_choke_points) ? ovData.cross_subscription_choke_points : [];
-    const crossPaths = Array.isArray(ovData.cross_subscription_paths) ? ovData.cross_subscription_paths : [];
+    const crossPaths = crossPathCount(ovData);
+    const truncated = ovData.truncated === true;
     const crossLinkCount = Number(ovData.cross_subscription_link_count || 0);
     const subFreshness = Array.isArray(ovData.subscription_freshness) ? ovData.subscription_freshness : [];
     const staleSubCount = Number(ovData.stale_subscription_count || 0);
@@ -323,10 +338,10 @@
         return `
           <article class="fdai-choke-point-card fdai-shield-clickable" data-shield-detail="alert:${idx}" tabindex="0" role="button">
             <div class="fdai-shield-row">
-              <strong>${esc(a.title_ko || a.title_en)}</strong>
+              <strong>${esc(alertTitle(a))}</strong>
               <span class="cs-badge ${severityTone(a.severity)}"><span class="cs-dot"></span>${esc(severityLabelKo(a.severity))}</span>
             </div>
-            <p class="fdai-shield-sub">${esc(a.body_ko || a.body_en)}</p>
+            <p class="fdai-shield-sub">${esc(alertBody(a))}</p>
           </article>
         `;
       }).join("");
@@ -342,18 +357,21 @@
         return `<span class="cs-badge ${stTone}" data-ut-tip="${esc(sf.subscription_id || "")}"><span class="cs-dot"></span>${esc(label)} · ${esc(stTxt)} (${esc(sf.resource_count ?? 0)})</span>`;
       }).join(" ");
 
-      const crossSummaryCard = (subs.length > 1 || crossLinkCount > 0 || staleSubCount > 0 || missingSubCount > 0)
+      const crossSummaryCard = (subs.length > 1 || truncated || crossLinkCount > 0 || staleSubCount > 0 || missingSubCount > 0)
         ? `<article class="fdai-choke-point-card fdai-shield-clickable" data-shield-detail="boundary:0" tabindex="0" role="button" style="${cpCards ? "" : "grid-column:1 / -1;"}">
             <div class="fdai-shield-row">
               <strong>${esc(tShield(`멀티 구독 경계 (${subs.length}개 관측)`, `Multi-Subscription Boundary (${subs.length} observed)`))}</strong>
-              <span class="cs-badge ${crossPaths.length > 0 ? "tone-sec" : (staleSubCount > 0 || missingSubCount > 0) ? "tone-human" : "tone-live"}"><span class="cs-dot"></span>${esc(tShield(`교차 링크 ${crossLinkCount} · 다중홉 경로 ${crossPaths.length} · 초크포인트 ${crossCps.length}`, `Cross links ${crossLinkCount} · Paths ${crossPaths.length} · Choke points ${crossCps.length}`))}</span>
+              <span class="cs-badge ${crossPaths > 0 ? "tone-sec" : (staleSubCount > 0 || missingSubCount > 0 || truncated) ? "tone-human" : "tone-live"}"><span class="cs-dot"></span>${esc(tShield(`교차 링크 ${crossLinkCount} · 다중홉 경로 ${crossPaths} · 초크포인트 ${crossCps.length}`, `Cross links ${crossLinkCount} · Paths ${crossPaths} · Choke points ${crossCps.length}`))}</span>
             </div>
+            ${truncated ? `<p class="fdai-shield-sub">${esc(tShield("환경이 커서 일부 리소스나 경로를 계산하지 못했습니다. 표시된 수보다 공격 경로가 더 있을 수 있습니다.", "This environment is too large to evaluate completely. There can be more attack paths than shown."))}</p>` : ""}
             ${freshnessBadges ? `<div class="fdai-shield-row" style="flex-wrap:wrap;gap:6px;margin-top:6px;">${freshnessBadges}</div>` : ""}
           </article>`
         : "";
 
       const emptyCpHtml = hasFreshnessGap
         ? `<div class="fdai-shield-empty-note fdai-shield-clickable" data-shield-detail="boundary:0" tabindex="0" role="button"><span>${esc(tShield("현재까지 수집된 스냅샷 기준 탐지된 핵심 차단 지점이 없습니다. 지연된 구독 스냅샷 동기화 후 재평가됩니다.", "No critical choke points detected in current snapshots. Will re-evaluate once stale subscriptions sync."))}</span><span class="cs-badge tone-human"><span class="cs-dot"></span>${esc(tShield("일부 수집 지연", "Partial lag"))}</span></div>`
+        : truncated
+          ? `<div class="fdai-shield-empty-note"><span>${esc(tShield("계산한 범위에서는 핵심 차단 지점이 없습니다.", "No critical choke points in the evaluated part."))}</span><span class="cs-badge tone-human"><span class="cs-dot"></span>${esc(tShield("일부만 계산", "Partly evaluated"))}</span></div>`
         : `<div class="fdai-shield-empty-note fdai-shield-clickable" data-shield-detail="boundary:0" tabindex="0" role="button"><span>${esc(tShield("탐지된 핵심 차단 지점이 없습니다 (보안 기준 충족).", "No critical choke points detected (security baseline met)."))}</span><span class="cs-badge tone-live"><span class="cs-dot"></span>${esc(tShield("기준 충족", "Baseline met"))}</span></div>`;
 
       bodyHtml = `
@@ -579,17 +597,17 @@
     } else if (kind === "alert" && alerts[idx]) {
       const a = alerts[idx].alert || alerts[idx];
       opts = {
-        title: a.title_ko || a.title_en || tShield("구독 보안 경보", "Subscription Security Alert"),
+        title: alertTitle(a) || tShield("구독 보안 경보", "Subscription Security Alert"),
         subtitle: tShield("구독 보안 가드 · 시간축 능동 위협 경보", "Subscription Security Guard · Active Threat Alert"),
         badgeText: severityLabelKo(a.severity),
         badgeTone: severityTone(a.severity).replace("tone-", ""),
-        body: a.body_ko || a.body_en || "",
+        body: alertBody(a),
         facts: [
           [tShield("심각도", "Severity"), severityLabelKo(a.severity)],
           ...(a.subscription_id ? [[tShield("구독", "Subscription"), String(a.subscription_id)]] : []),
           [tShield("실행 모드", "Mode"), tShield("읽기 전용 탐지 · 자동 변경 없음", "Read-only detection · Zero autonomous mutation")],
         ],
-        askChatPrompt: `구독 보안 경보 '${a.title_ko || a.title_en}'의 침투 경로와 우선 차단 조치를 설명해 줘.`,
+        askChatPrompt: `구독 보안 경보 '${alertTitle(a)}'의 침투 경로와 우선 차단 조치를 설명해 줘.`,
       };
     } else if (kind === "sig" && sigs[idx]) {
       const s = sigs[idx];
@@ -622,11 +640,15 @@
       opts = {
         title: tShield(`멀티 구독 경계 분석 (${subs.length}개 구독)`, `Multi-Subscription Boundary (${subs.length} subscriptions)`),
         subtitle: tShield("Resource Graph · RBAC · NSG · Activity Log 스냅샷 신선도 및 교차 경로", "Snapshot freshness & cross-subscription paths"),
-        badgeText: staleCnt > 0 || missingCnt > 0 ? tShield("일부 수집 지연", "Partial lag") : tShield("기준 충족", "Baseline met"),
-        badgeTone: staleCnt > 0 || missingCnt > 0 ? "human" : "live",
+        badgeText: crossPathCount(ovData) > 0
+          ? tShield("공격 경로 있음", "Attack paths found")
+          : ovData.truncated === true
+            ? tShield("일부만 계산", "Partly evaluated")
+            : staleCnt > 0 || missingCnt > 0 ? tShield("일부 수집 지연", "Partial lag") : tShield("기준 충족", "Baseline met"),
+        badgeTone: crossPathCount(ovData) > 0 ? "sec" : ovData.truncated === true || staleCnt > 0 || missingCnt > 0 ? "human" : "live",
         body: tShield(
-          `관측 대상 ${subs.length}개 구독에서 교차 링크 ${Number(ovData.cross_subscription_link_count || 0)}건, 다중-홉 경로 ${(ovData.cross_subscription_paths || []).length}건, 핵심 차단점 ${cps.length}건이 평가되었습니다. 수집이 지연된 구독은 동기화 완료 후 자동으로 재평가됩니다.`,
-          `Evaluated ${subs.length} subscriptions with ${Number(ovData.cross_subscription_link_count || 0)} cross links, ${(ovData.cross_subscription_paths || []).length} multi-hop paths, and ${cps.length} choke points.`
+          `관측 대상 ${subs.length}개 구독에서 교차 링크 ${Number(ovData.cross_subscription_link_count || 0)}건, 다중-홉 경로 ${crossPathCount(ovData)}건, 핵심 차단점 ${cps.length}건이 평가되었습니다. 수집이 지연된 구독은 동기화 완료 후 자동으로 재평가됩니다.`,
+          `Evaluated ${subs.length} subscriptions with ${Number(ovData.cross_subscription_link_count || 0)} cross links, ${crossPathCount(ovData)} multi-hop paths, and ${cps.length} choke points.`
         ),
         facts: [
           [tShield("관측 구독 수", "Observed Subscriptions"), `${subs.length}${tShield("개", "")}`],

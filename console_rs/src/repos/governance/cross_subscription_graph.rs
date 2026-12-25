@@ -2,7 +2,7 @@
 //! choke-point synthesis, and per-subscription freshness blindspot detector.
 
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 pub const STALE_SUBSCRIPTION_THRESHOLD_SECS: u64 = 1_800;
 const MAX_CROSS_SUB_PATHS: usize = 64;
@@ -36,8 +36,12 @@ pub struct ObservedSubFreshness {
     pub freshness_seconds: u64,
 }
 
+/// The lists hold the shortest paths and first links up to their display limits. The totals and
+/// the choke points count everything found.
 #[derive(Clone, Debug, Default)]
 pub struct CrossSubGraphReport {
+    pub total_links: usize,
+    pub total_paths: usize,
     pub cross_subscription_links: Vec<Value>,
     pub cross_subscription_paths: Vec<Value>,
     pub cross_subscription_choke_points: Vec<Value>,
@@ -109,6 +113,92 @@ fn is_high_risk_boundary(from_type: &str, to_type: &str, link_type: &str) -> boo
     HIGH_RISK_TOKENS.iter().any(|t| combined.contains(t))
 }
 
+/// Shared monitoring and name resolution services. Many unrelated resources refer to the same
+/// one, but reaching it does not lead on to them.
+fn is_shared_sink(resource_type: &str) -> bool {
+    const SINK_TOKENS: &[&str] = &[
+        "log-workspace",
+        "metrics-workspace",
+        "application-insights",
+        "data-collection",
+        "action-group",
+        "dns-zone",
+        "operationalinsights",
+        "microsoft.insights",
+        "privatednszones",
+    ];
+    let low = resource_type.to_ascii_lowercase();
+    SINK_TOKENS.iter().any(|t| low.contains(t))
+}
+
+/// Whether the node only groups resources. Rights on a group reach its members, but a member
+/// gives no access to the group.
+fn is_scope(resource_type: &str) -> bool {
+    let low = resource_type.to_ascii_lowercase();
+    matches!(low.as_str(), "resource-group" | "subscription")
+        || low.ends_with("/resourcegroups")
+        || low.ends_with("/subscriptions")
+}
+
+/// Links as an attacker can follow them, by position in `nodes`.
+struct AttackGraph<'a> {
+    nodes: Vec<&'a CrossSubNodeMeta>,
+    next: Vec<Vec<(usize, &'a str)>>,
+    previous: Vec<Vec<usize>>,
+}
+
+impl AttackGraph<'_> {
+    /// Hops from each node to the nearest of `targets`, up to the path length limit.
+    fn hops_to(&self, targets: impl Iterator<Item = usize>) -> Vec<Option<usize>> {
+        let mut hops = vec![None; self.nodes.len()];
+        let mut queue = VecDeque::new();
+        for target in targets {
+            if hops[target].is_none() {
+                hops[target] = Some(0);
+                queue.push_back((target, 0));
+            }
+        }
+        while let Some((node, distance)) = queue.pop_front() {
+            if distance == MAX_ATTACK_PATH_HOPS {
+                break;
+            }
+            for &from in &self.previous[node] {
+                if hops[from].is_none() {
+                    hops[from] = Some(distance + 1);
+                    queue.push_back((from, distance + 1));
+                }
+            }
+        }
+        hops
+    }
+}
+
+fn alert_text(title_en: String, title_ko: String, body_en: String, body_ko: String) -> Value {
+    json!({
+        "title": title_en,
+        "title_en": title_en,
+        "title_ko": title_ko,
+        "body_en": body_en,
+        "body_ko": body_ko,
+    })
+}
+
+fn cross_sub_alert(rule_id: &str, severity: &str, from: &CrossSubNodeMeta, to: &CrossSubNodeMeta, text: Value) -> Value {
+    let mut alert = text;
+    alert["rule_id"] = json!(rule_id);
+    alert["severity"] = json!(severity);
+    alert["from_subscription"] = json!(from.subscription_id);
+    alert["to_subscription"] = json!(to.subscription_id);
+    alert["from_id"] = json!(from.id);
+    alert["to_id"] = json!(to.id);
+    json!({
+        "subscription_id": from.subscription_id,
+        "cross_subscription": true,
+        "target_subscription_id": to.subscription_id,
+        "alert": alert
+    })
+}
+
 #[must_use]
 pub fn evaluate_cross_subscription_attack_graph(
     nodes: &HashMap<String, CrossSubNodeMeta>,
@@ -116,216 +206,226 @@ pub fn evaluate_cross_subscription_attack_graph(
     sub_display_names: &HashMap<String, String>,
 ) -> CrossSubGraphReport {
     let mut report = CrossSubGraphReport::default();
-    let mut adj: HashMap<&str, Vec<(&str, &str)>> = HashMap::new();
-    let mut bridge_edges: Vec<(&CrossSubNodeMeta, &CrossSubNodeMeta, &str, bool)> = Vec::new();
+    let name_of = |sub: &str| sub_display_names.get(sub).cloned();
+    let label_of = |sub: &str| name_of(sub).unwrap_or_else(|| sub.to_string());
+
+    let mut ordered: Vec<&CrossSubNodeMeta> = nodes.values().collect();
+    ordered.sort_unstable_by(|a, b| a.id.cmp(&b.id));
+    let position: HashMap<&str, usize> =
+        ordered.iter().enumerate().map(|(i, n)| (n.id.as_str(), i)).collect();
+    let mut graph = AttackGraph {
+        next: vec![Vec::new(); ordered.len()],
+        previous: vec![Vec::new(); ordered.len()],
+        nodes: ordered,
+    };
+    let mut bridges: BTreeSet<usize> = BTreeSet::new();
+    let mut link_alerts = Vec::new();
 
     for e in edges {
-        let (Some(src), Some(dst)) = (nodes.get(&e.from_id), nodes.get(&e.to_id)) else {
+        let (Some(&from), Some(&to)) =
+            (position.get(e.from_id.as_str()), position.get(e.to_id.as_str()))
+        else {
             continue;
         };
-        if src.id == dst.id {
+        if from == to {
             continue;
         }
-        adj.entry(src.id.as_str())
-            .or_default()
-            .push((dst.id.as_str(), e.link_type.as_str()));
-        adj.entry(dst.id.as_str())
-            .or_default()
-            .push((src.id.as_str(), e.link_type.as_str()));
-
-        if src.subscription_id != dst.subscription_id {
-            let high_risk = is_high_risk_boundary(&src.resource_type, &dst.resource_type, &e.link_type);
-            bridge_edges.push((src, dst, e.link_type.as_str(), high_risk));
-            if report.cross_subscription_links.len() < MAX_CROSS_SUB_LINKS {
-                report.cross_subscription_links.push(json!({
-                    "from_id": src.id,
-                    "from_name": src.name,
-                    "from_type": src.resource_type,
-                    "from_subscription": src.subscription_id,
-                    "from_subscription_name": sub_display_names.get(&src.subscription_id).cloned(),
-                    "to_id": dst.id,
-                    "to_name": dst.name,
-                    "to_type": dst.resource_type,
-                    "to_subscription": dst.subscription_id,
-                    "to_subscription_name": sub_display_names.get(&dst.subscription_id).cloned(),
-                    "link_type": e.link_type,
-                    "high_risk": high_risk
-                }));
+        let (src, dst) = (graph.nodes[from], graph.nodes[to]);
+        let crosses = src.subscription_id != dst.subscription_id;
+        let passable = !is_shared_sink(&src.resource_type) && !is_shared_sink(&dst.resource_type);
+        if passable {
+            let link_type = e.link_type.as_str();
+            graph.next[from].push((to, link_type));
+            graph.previous[to].push(from);
+            if !(link_type == "contains" && is_scope(&src.resource_type)) {
+                graph.next[to].push((from, link_type));
+                graph.previous[from].push(to);
             }
-            if high_risk && report.alerts.len() < MAX_CROSS_SUB_ALERTS {
-                report.alerts.push(json!({
-                    "subscription_id": src.subscription_id,
-                    "cross_subscription": true,
-                    "target_subscription_id": dst.subscription_id,
-                    "alert": {
-                        "rule_id": "cross-subscription.lateral-boundary",
-                        "severity": "high",
-                        "title": format!("Cross-subscription link ({}): {} -> {}", e.link_type, src.name, dst.name),
-                        "from_subscription": src.subscription_id,
-                        "to_subscription": dst.subscription_id,
-                        "from_id": src.id,
-                        "to_id": dst.id
+            if crosses {
+                bridges.extend([from, to]);
+            }
+        }
+        if !crosses {
+            continue;
+        }
+
+        report.total_links += 1;
+        let high_risk = is_high_risk_boundary(&src.resource_type, &dst.resource_type, &e.link_type);
+        if report.cross_subscription_links.len() < MAX_CROSS_SUB_LINKS {
+            report.cross_subscription_links.push(json!({
+                "from_id": src.id,
+                "from_name": src.name,
+                "from_type": src.resource_type,
+                "from_subscription": src.subscription_id,
+                "from_subscription_name": name_of(&src.subscription_id),
+                "to_id": dst.id,
+                "to_name": dst.name,
+                "to_type": dst.resource_type,
+                "to_subscription": dst.subscription_id,
+                "to_subscription_name": name_of(&dst.subscription_id),
+                "link_type": e.link_type,
+                "high_risk": high_risk
+            }));
+        }
+        if high_risk && link_alerts.len() < MAX_CROSS_SUB_ALERTS {
+            let (from_sub, to_sub) = (label_of(&src.subscription_id), label_of(&dst.subscription_id));
+            link_alerts.push(cross_sub_alert(
+                "cross-subscription.lateral-boundary",
+                "high",
+                src,
+                dst,
+                alert_text(
+                    format!("Cross-subscription link ({}): {} -> {}", e.link_type, src.name, dst.name),
+                    format!("구독 간 연결({}): {} -> {}", e.link_type, src.name, dst.name),
+                    format!("`{}` in {from_sub} is linked to `{}` in {to_sub}.", src.name, dst.name),
+                    format!("{from_sub} 구독의 `{}`에서 {to_sub} 구독의 `{}`(으)로 연결되어 있습니다.", src.name, dst.name),
+                ),
+            ));
+        }
+    }
+
+    // Multi-hop search from entry/exposed nodes (or, without any, from both ends of the links
+    // between subscriptions) to crown jewels in a DIFFERENT subscription. Each pair is reported
+    // once, with its shortest path.
+    let mut entries: Vec<usize> =
+        (0..graph.nodes.len()).filter(|&i| graph.nodes[i].is_entry).collect();
+    if entries.is_empty() {
+        entries = bridges.iter().copied().collect();
+    }
+    let to_jewel = graph.hops_to((0..graph.nodes.len()).filter(|&i| graph.nodes[i].is_crown_jewel));
+    let to_bridge = graph.hops_to(bridges.iter().copied());
+    // Whether a node at this distance from the start can still end in another subscription.
+    let promising = |node: usize, distance: usize, start: usize| {
+        let same_sub = graph.nodes[node].subscription_id == graph.nodes[start].subscription_id;
+        to_jewel[node].is_some_and(|hops| distance + hops <= MAX_ATTACK_PATH_HOPS)
+            && (!same_sub
+                || to_bridge[node].is_some_and(|hops| distance + hops < MAX_ATTACK_PATH_HOPS))
+    };
+
+    let mut paths: Vec<Vec<(usize, &str)>> = Vec::new();
+    let mut choke_counts: BTreeMap<usize, (usize, usize, BTreeSet<&str>)> = BTreeMap::new();
+    // The start that last reached a node, and the node and link it was reached from.
+    let mut reached: Vec<Option<(usize, usize, &str)>> = vec![None; graph.nodes.len()];
+    for start in entries {
+        if !promising(start, 0, start) {
+            continue;
+        }
+        let start_sub = graph.nodes[start].subscription_id.as_str();
+        reached[start] = Some((start, start, ""));
+        let mut queue = VecDeque::from([(start, 0)]);
+        while let Some((node, distance)) = queue.pop_front() {
+            for &(next, link_type) in &graph.next[node] {
+                if reached[next].is_some_and(|(by, ..)| by == start)
+                    || !promising(next, distance + 1, start)
+                {
+                    continue;
+                }
+                reached[next] = Some((start, node, link_type));
+                let found = graph.nodes[next];
+                if !found.is_crown_jewel || found.subscription_id == start_sub {
+                    queue.push_back((next, distance + 1));
+                    continue;
+                }
+                let mut path = vec![(next, link_type)];
+                let mut at = node;
+                while let Some((_, from, link)) = reached[at] {
+                    path.push((at, link));
+                    if at == start {
+                        break;
                     }
-                }));
-            }
-        }
-    }
-
-    if bridge_edges.is_empty() {
-        return report;
-    }
-
-    // Bounded multi-hop BFS from entry/exposed nodes (or cross-sub bridge sources) to crown jewels
-    // located in a DIFFERENT subscription (2..=4 hops, cycle-safe).
-    let mut entry_ids: Vec<&str> = nodes
-        .values()
-        .filter(|n| n.is_entry)
-        .map(|n| n.id.as_str())
-        .collect();
-    if entry_ids.is_empty() {
-        let mut fallback = BTreeSet::new();
-        for (src, dst, _, _) in &bridge_edges {
-            fallback.insert(src.id.as_str());
-            fallback.insert(dst.id.as_str());
-        }
-        entry_ids.extend(fallback);
-    }
-    entry_ids.sort_unstable();
-
-    let mut seen_paths: HashSet<String> = HashSet::new();
-    let mut choke_counts: BTreeMap<String, (usize, usize, BTreeSet<String>, String)> = BTreeMap::new();
-
-    for start_id in entry_ids.into_iter().take(64) {
-        if report.cross_subscription_paths.len() >= MAX_CROSS_SUB_PATHS {
-            break;
-        }
-        let Some(start_node) = nodes.get(start_id) else {
-            continue;
-        };
-        let mut queue: VecDeque<(Vec<&str>, Vec<&str>)> = VecDeque::new();
-        queue.push_back((vec![start_id], Vec::new()));
-        let mut expansions = 0usize;
-
-        while let Some((path, links)) = queue.pop_front() {
-            if expansions >= 512 || report.cross_subscription_paths.len() >= MAX_CROSS_SUB_PATHS {
-                break;
-            }
-            expansions += 1;
-            let Some(&cur) = path.last() else {
-                continue;
-            };
-            if path.len() >= 2 {
-                if let Some(cur_node) = nodes.get(cur) {
-                    if cur_node.is_crown_jewel && cur_node.subscription_id != start_node.subscription_id {
-                        let sig = format!("{start_id}->{cur}");
-                        if seen_paths.insert(sig) {
-                            let subs_traversed: BTreeSet<String> = path
-                                .iter()
-                                .filter_map(|nid| nodes.get(*nid).map(|n| n.subscription_id.clone()))
-                                .collect();
-                            let severity = if start_node.is_entry { "critical" } else { "high" };
-                            let is_crit = severity == "critical";
-                            // Identify bridge nodes where subscription boundary changes
-                            for win in path.windows(2) {
-                                if let (Some(a), Some(b)) = (nodes.get(win[0]), nodes.get(win[1])) {
-                                    if a.subscription_id != b.subscription_id {
-                                        for bn in [a, b] {
-                                            let ent = choke_counts.entry(bn.id.clone()).or_insert_with(|| {
-                                                (0, 0, BTreeSet::new(), bn.name.clone())
-                                            });
-                                            ent.0 += 1;
-                                            if is_crit {
-                                                ent.1 += 1;
-                                            }
-                                            ent.2.insert(a.subscription_id.clone());
-                                            ent.2.insert(b.subscription_id.clone());
-                                        }
-                                    }
-                                }
-                            }
-                            let hop_nodes: Vec<Value> = path
-                                .iter()
-                                .filter_map(|nid| {
-                                    nodes.get(*nid).map(|n| {
-                                        json!({
-                                            "id": n.id,
-                                            "name": n.name,
-                                            "type": n.resource_type,
-                                            "subscription_id": n.subscription_id,
-                                            "subscription_name": sub_display_names.get(&n.subscription_id).cloned()
-                                        })
-                                    })
-                                })
-                                .collect();
-                            report.cross_subscription_paths.push(json!({
-                                "severity": severity,
-                                "hop_count": path.len().saturating_sub(1),
-                                "source_subscription": start_node.subscription_id,
-                                "source_subscription_name": sub_display_names.get(&start_node.subscription_id).cloned(),
-                                "target_subscription": cur_node.subscription_id,
-                                "target_subscription_name": sub_display_names.get(&cur_node.subscription_id).cloned(),
-                                "subscriptions_count": subs_traversed.len(),
-                                "source_name": start_node.name,
-                                "target_name": cur_node.name,
-                                "via_links": links,
-                                "nodes": hop_nodes
-                            }));
-                            if report.alerts.len() < MAX_CROSS_SUB_ALERTS {
-                                report.alerts.push(json!({
-                                    "subscription_id": start_node.subscription_id,
-                                    "cross_subscription": true,
-                                    "target_subscription_id": cur_node.subscription_id,
-                                    "alert": {
-                                        "rule_id": "cross-subscription.attack-path",
-                                        "severity": severity,
-                                        "title": format!(
-                                            "Cross-subscription {}-hop path: {} -> {}",
-                                            path.len().saturating_sub(1),
-                                            start_node.name,
-                                            cur_node.name
-                                        ),
-                                        "from_subscription": start_node.subscription_id,
-                                        "to_subscription": cur_node.subscription_id,
-                                        "from_id": start_node.id,
-                                        "to_id": cur_node.id
-                                    }
-                                }));
-                            }
-                            continue;
+                    at = from;
+                }
+                path.reverse();
+                for pair in path.windows(2) {
+                    let (a, b) = (graph.nodes[pair[0].0], graph.nodes[pair[1].0]);
+                    if a.subscription_id != b.subscription_id {
+                        for end in [pair[0].0, pair[1].0] {
+                            let count = choke_counts.entry(end).or_default();
+                            count.0 += 1;
+                            count.1 += usize::from(graph.nodes[start].is_entry);
+                            count.2.extend([a.subscription_id.as_str(), b.subscription_id.as_str()]);
                         }
                     }
                 }
-            }
-            if path.len() > MAX_ATTACK_PATH_HOPS {
-                continue;
-            }
-            if let Some(neighbors) = adj.get(cur) {
-                for &(next_id, ltype) in neighbors.iter().take(24) {
-                    if path.contains(&next_id) {
-                        continue;
-                    }
-                    let mut next_path = path.clone();
-                    next_path.push(next_id);
-                    let mut next_links = links.clone();
-                    next_links.push(ltype);
-                    queue.push_back((next_path, next_links));
-                }
+                report.total_paths += 1;
+                paths.push(path);
             }
         }
+        // Keep the shortest paths; the sort is stable, so equal ones stay in search order.
+        if paths.len() > MAX_CROSS_SUB_PATHS {
+            paths.sort_by_key(Vec::len);
+            paths.truncate(MAX_CROSS_SUB_PATHS);
+        }
     }
+    paths.sort_by_key(Vec::len);
 
-    let mut ranked_chokes: Vec<(String, usize, usize, Vec<String>, String)> = choke_counts
-        .into_iter()
-        .map(|(nid, (tot, crit, subs, name))| (nid, tot, crit, subs.into_iter().collect(), name))
-        .collect();
-    ranked_chokes.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| b.1.cmp(&a.1)).then_with(|| a.0.cmp(&b.0)));
+    for path in &paths {
+        let (Some(&(first, _)), Some(&(last, _))) = (path.first(), path.last()) else {
+            continue;
+        };
+        let (start, target) = (graph.nodes[first], graph.nodes[last]);
+        let severity = if start.is_entry { "critical" } else { "high" };
+        let hops = path.len() - 1;
+        let subs_traversed: BTreeSet<&str> =
+            path.iter().map(|&(i, _)| graph.nodes[i].subscription_id.as_str()).collect();
+        let hop_nodes: Vec<Value> = path
+            .iter()
+            .map(|&(i, _)| {
+                let n = graph.nodes[i];
+                json!({
+                    "id": n.id,
+                    "name": n.name,
+                    "type": n.resource_type,
+                    "subscription_id": n.subscription_id,
+                    "subscription_name": name_of(&n.subscription_id)
+                })
+            })
+            .collect();
+        let via_links: Vec<&str> = path[1..].iter().map(|&(_, link)| link).collect();
+        report.cross_subscription_paths.push(json!({
+            "severity": severity,
+            "hop_count": hops,
+            "source_subscription": start.subscription_id,
+            "source_subscription_name": name_of(&start.subscription_id),
+            "target_subscription": target.subscription_id,
+            "target_subscription_name": name_of(&target.subscription_id),
+            "subscriptions_count": subs_traversed.len(),
+            "source_name": start.name,
+            "target_name": target.name,
+            "via_links": via_links,
+            "nodes": hop_nodes
+        }));
+        if report.alerts.len() < MAX_CROSS_SUB_ALERTS {
+            let route = path.iter().map(|&(i, _)| graph.nodes[i].name.as_str()).collect::<Vec<_>>().join(" -> ");
+            let (from_sub, to_sub) = (label_of(&start.subscription_id), label_of(&target.subscription_id));
+            report.alerts.push(cross_sub_alert(
+                "cross-subscription.attack-path",
+                severity,
+                start,
+                target,
+                alert_text(
+                    format!("Cross-subscription {hops}-hop path: {} -> {}", start.name, target.name),
+                    format!("구독 간 {hops}단계 공격 경로: {} -> {}", start.name, target.name),
+                    format!("From {from_sub} to {to_sub}: {route}"),
+                    format!("{from_sub} 구독에서 {to_sub} 구독까지: {route}"),
+                ),
+            ));
+        }
+    }
+    // Links alone say less than a path, so they only fill the places that are left.
+    link_alerts.truncate(MAX_CROSS_SUB_ALERTS - report.alerts.len());
+    report.alerts.extend(link_alerts);
 
-    for (nid, tot, crit, subs, name) in ranked_chokes.into_iter().take(MAX_CROSS_SUB_CHOKE_POINTS) {
+    let mut ranked_chokes: Vec<_> = choke_counts.into_iter().collect();
+    ranked_chokes.sort_by_key(|(node, (total, critical, _))| {
+        (std::cmp::Reverse((*critical, *total)), *node)
+    });
+    for (node, (total, critical, subs)) in ranked_chokes.into_iter().take(MAX_CROSS_SUB_CHOKE_POINTS) {
         report.cross_subscription_choke_points.push(json!({
-            "node_id": nid,
-            "resource_name": name,
-            "paths_severed": tot,
-            "critical_paths_severed": crit,
+            "node_id": graph.nodes[node].id,
+            "resource_name": graph.nodes[node].name,
+            "paths_severed": total,
+            "critical_paths_severed": critical,
             "subscriptions_bridged": subs,
             "recommended_action_type": "network.cross-subscription-boundary.harden",
             "requires_hil_approval": true
@@ -417,6 +517,11 @@ pub fn evaluate_subscription_freshness_blindspots(
                             obs.freshness_seconds,
                             obs.subscription_name.as_deref().unwrap_or(trimmed)
                         ),
+                        "title_ko": format!(
+                            "구독 수집 지연({}분): {}",
+                            obs.freshness_seconds / 60,
+                            obs.subscription_name.as_deref().unwrap_or(trimmed)
+                        ),
                         "freshness_seconds": obs.freshness_seconds,
                         "threshold_seconds": stale_threshold_secs
                     }
@@ -440,7 +545,8 @@ pub fn evaluate_subscription_freshness_blindspots(
                 "alert": {
                     "rule_id": "multi-subscription.missing-from-inventory",
                     "severity": "high",
-                    "title": format!("Configured subscription has 0 observed resources: {trimmed}")
+                    "title": format!("Configured subscription has 0 observed resources: {trimmed}"),
+                    "title_ko": format!("설정한 구독에서 수집된 리소스가 없음: {trimmed}")
                 }
             }));
         }
@@ -480,6 +586,11 @@ pub fn evaluate_subscription_freshness_blindspots(
                         obs.freshness_seconds,
                         obs.subscription_name.as_deref().unwrap_or(&obs.subscription_id)
                     ),
+                    "title_ko": format!(
+                        "관측된 구독 수집 지연({}분): {}",
+                        obs.freshness_seconds / 60,
+                        obs.subscription_name.as_deref().unwrap_or(&obs.subscription_id)
+                    ),
                     "freshness_seconds": obs.freshness_seconds,
                     "threshold_seconds": stale_threshold_secs
                 }
@@ -491,6 +602,7 @@ pub fn evaluate_subscription_freshness_blindspots(
 }
 
 #[cfg(test)]
+#[allow(clippy::panic)]
 mod tests {
     use super::*;
 
@@ -569,6 +681,102 @@ mod tests {
         assert_eq!(rep.cross_subscription_paths[0]["severity"], json!("critical"));
         assert!(!rep.cross_subscription_choke_points.is_empty());
         assert!(rep.alerts.iter().any(|a| a["alert"]["rule_id"] == "cross-subscription.attack-path"));
+    }
+
+    /// `name type subscription` nodes and `from link to` links.
+    fn evaluate(nodes: &[&str], links: &[&str]) -> CrossSubGraphReport {
+        let nodes = nodes
+            .iter()
+            .map(|node| {
+                let [id, kind, sub] = node.split(' ').collect::<Vec<_>>()[..] else {
+                    panic!("three words expected: {node}");
+                };
+                let (is_entry, is_crown_jewel) = classify_cross_sub_node_roles(kind, id);
+                let meta = CrossSubNodeMeta {
+                    id: id.to_string(),
+                    name: id.to_string(),
+                    resource_type: kind.to_string(),
+                    subscription_id: sub.to_string(),
+                    is_entry,
+                    is_crown_jewel,
+                };
+                (id.to_string(), meta)
+            })
+            .collect();
+        let edges: Vec<_> = links
+            .iter()
+            .map(|link| {
+                let [from, link_type, to] = link.split(' ').collect::<Vec<_>>()[..] else {
+                    panic!("three words expected: {link}");
+                };
+                CrossSubEdge {
+                    from_id: from.to_string(),
+                    to_id: to.to_string(),
+                    link_type: link_type.to_string(),
+                }
+            })
+            .collect();
+        evaluate_cross_subscription_attack_graph(&nodes, &edges, &HashMap::new())
+    }
+
+    fn routes(report: &CrossSubGraphReport) -> Vec<String> {
+        let name = |node: &Value| node["name"].as_str().unwrap_or("").to_string();
+        report
+            .cross_subscription_paths
+            .iter()
+            .map(|p| p["nodes"].as_array().into_iter().flatten().map(name).collect::<Vec<_>>().join(" "))
+            .collect()
+    }
+
+    #[test]
+    fn a_busy_node_does_not_hide_a_path() {
+        let mut nodes: Vec<String> = (0..2000).map(|i| format!("vm{i} compute.vm a")).collect();
+        let mut links: Vec<String> = (0..2000).map(|i| format!("vm{i} attached_to subnet")).collect();
+        nodes.extend(["gw network.application-gateway a", "subnet network.subnet a", "app compute.container-app a", "kv secret-store b"].map(String::from));
+        links.extend(["gw attached_to subnet", "app attached_to subnet", "app depends_on kv"].map(String::from));
+        let nodes: Vec<&str> = nodes.iter().map(String::as_str).collect();
+        let links: Vec<&str> = links.iter().map(String::as_str).collect();
+        assert_eq!(routes(&evaluate(&nodes, &links)), ["gw subnet app kv"]);
+    }
+
+    #[test]
+    fn shared_groups_and_monitoring_do_not_connect_their_users() {
+        let report = evaluate(
+            &["gw network.application-gateway a", "logs log-workspace hub", "zone network.private-dns-zone hub",
+              "rg resource-group a", "app compute.container-app a", "kv secret-store b"],
+            &["gw emits_to logs", "kv emits_to logs", "gw attached_to zone", "kv attached_to zone",
+              "rg contains gw", "rg contains app", "app depends_on kv"],
+        );
+        assert!(routes(&report).is_empty(), "{:?}", routes(&report));
+        assert_eq!(report.total_links, 5);
+
+        // Rights on a group do reach its members.
+        let report = evaluate(
+            &["gw network.application-gateway a", "role authorization.role-assignment a", "rg resource-group b", "kv secret-store b"],
+            &["role attached_to gw", "role attached_to rg", "rg contains kv"],
+        );
+        assert_eq!(routes(&report), ["gw role rg kv"]);
+    }
+
+    #[test]
+    fn totals_and_attack_path_alerts_survive_the_display_limits() {
+        let mut nodes = vec![String::from("gw network.application-gateway a"), String::from("app compute.container-app a")];
+        let mut links = vec![String::from("gw routes_to app")];
+        for i in 0..200 {
+            nodes.push(format!("kv{i:03} secret-store b"));
+            links.push(format!("app depends_on kv{i:03}"));
+        }
+        let nodes: Vec<&str> = nodes.iter().map(String::as_str).collect();
+        let links: Vec<&str> = links.iter().map(String::as_str).collect();
+        let report = evaluate(&nodes, &links);
+        assert_eq!((report.total_links, report.total_paths), (200, 200));
+        assert_eq!(report.cross_subscription_paths.len(), MAX_CROSS_SUB_PATHS);
+        assert_eq!(report.cross_subscription_choke_points[0]["node_id"], json!("app"));
+        assert_eq!(report.cross_subscription_choke_points[0]["paths_severed"], json!(200));
+        assert_eq!(report.alerts.len(), MAX_CROSS_SUB_ALERTS);
+        let alert = &report.alerts[0]["alert"];
+        assert_eq!(alert["rule_id"], json!("cross-subscription.attack-path"));
+        assert!(alert["title_ko"].is_string() && alert["body_ko"].is_string());
     }
 
     #[test]

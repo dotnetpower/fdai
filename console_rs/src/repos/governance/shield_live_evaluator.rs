@@ -245,7 +245,7 @@ pub(super) async fn load_inventory_shield_outcomes(db: &DbHandle) -> ShieldOutco
     let identity_sql = "SELECT l.from_id, COUNT(DISTINCT l.to_id) \
          FROM ontology_link l JOIN ontology_resource t ON t.id = l.to_id \
          WHERE l.link_type = 'depends_on' AND t.properties->>'type' = 'managed-identity' \
-         GROUP BY l.from_id LIMIT 5000";
+         GROUP BY l.from_id";
     let (index, identity_rows) = tokio::join!(
         load_governance_ontology_index(db),
         db.query_single_readonly(identity_sql),

@@ -360,6 +360,37 @@ pub(super) fn build_finding(
     }
 }
 
+/// Nodes with an outgoing path of any length to a sensitive target or an RBAC mutation edge.
+/// Other nodes cannot add a finding, so following them would only use up the budget.
+fn nodes_leading_to_target<'a>(
+    snapshot: &'a SubscriptionSecuritySnapshot,
+    nodes_by_id: &BTreeMap<&str, &SecurityNode>,
+) -> BTreeSet<&'a str> {
+    let mut sources: BTreeMap<&str, Vec<&'a str>> = BTreeMap::new();
+    let mut found: BTreeSet<&'a str> = BTreeSet::new();
+    let mut open: Vec<&'a str> = Vec::new();
+    for edge in snapshot.edges.iter().filter(|e| is_traversal_edge(e.relation)) {
+        let Some(to) = nodes_by_id.get(edge.to.as_str()) else {
+            continue;
+        };
+        if edge.relation == SecurityRelation::CanMutateRbac || is_sensitive_target(to) {
+            if found.insert(&edge.from) {
+                open.push(&edge.from);
+            }
+        } else {
+            sources.entry(&edge.to).or_default().push(&edge.from);
+        }
+    }
+    while let Some(node) = open.pop() {
+        for &from in sources.get(node).into_iter().flatten() {
+            if found.insert(from) {
+                open.push(from);
+            }
+        }
+    }
+    found
+}
+
 fn discover_multi_hop_exposure_paths(
     snapshot: &SubscriptionSecuritySnapshot,
     nodes_by_id: &BTreeMap<&str, &SecurityNode>,
@@ -381,11 +412,8 @@ fn discover_multi_hop_exposure_paths(
         );
     }
 
-    for entry in &snapshot.nodes {
-        if !is_untrusted_entry(entry) {
-            continue;
-        }
-        // Direct exposed crown jewel (0-hop exposure)
+    // Report every directly exposed crown jewel before the budget can run out (0-hop exposure).
+    for entry in snapshot.nodes.iter().filter(|n| is_untrusted_entry(n)) {
         if is_sensitive_target(entry) && entry.kind != SecurityNodeKind::Internet {
             let key = (
                 String::from("AP-01"),
@@ -431,7 +459,20 @@ fn discover_multi_hop_exposure_paths(
                 ));
             }
         }
+    }
 
+    let leads_to_target = nodes_leading_to_target(snapshot, nodes_by_id);
+    // A second path to a node finds nothing new, unless it reaches an RBAC edge that the first
+    // path could not use because it had already passed the node at the far end.
+    let expand_once = !snapshot
+        .edges
+        .iter()
+        .any(|e| e.relation == SecurityRelation::CanMutateRbac);
+    for entry in &snapshot.nodes {
+        if !is_untrusted_entry(entry) || !leads_to_target.contains(entry.node_id.as_str()) {
+            continue;
+        }
+        let mut expanded: BTreeSet<&str> = BTreeSet::from([entry.node_id.as_str()]);
         // Bounded BFS multi-hop traversal to sensitive crown jewels or RBAC mutation edges
         let mut queue: VecDeque<(Vec<String>, Vec<SecurityRelation>)> = VecDeque::new();
         queue.push_back((vec![entry.node_id.clone()], Vec::new()));
@@ -469,6 +510,11 @@ fn discover_multi_hop_exposure_paths(
                             .filter(|e| {
                                 is_traversal_edge(e.relation)
                                     && !path.iter().any(|v| v == &e.to)
+                                    && (leads_to_target.contains(e.to.as_str())
+                                        || e.relation == SecurityRelation::CanMutateRbac
+                                        || nodes_by_id
+                                            .get(e.to.as_str())
+                                            .is_some_and(|n| is_sensitive_target(n)))
                             })
                             .count();
                         if extra > 0 {
@@ -589,7 +635,11 @@ fn discover_multi_hop_exposure_paths(
                     continue;
                 }
 
-                queue.push_back((next_path, next_rels));
+                if leads_to_target.contains(edge.to.as_str())
+                    && (!expand_once || expanded.insert(edge.to.as_str()))
+                {
+                    queue.push_back((next_path, next_rels));
+                }
             }
         }
     }
@@ -611,10 +661,25 @@ use temporal_and_alerting::{build_notifications, compute_choke_points};
 pub fn evaluate_subscription_defense(
     snapshot: &SubscriptionSecuritySnapshot,
 ) -> SubscriptionDefenseAssessment {
+    let budget = fdai_contracts::vuln_proof_contract::TraversalBudget::new(
+        MAX_GRAPH_HOPS,
+        fdai_contracts::vuln_proof_contract::DEFAULT_MAX_NODES,
+        MAX_TRAVERSED_PATHS,
+    );
+    evaluate_subscription_defense_within(snapshot, budget).0
+}
+
+/// `evaluate_subscription_defense` with the caller's budget. The flag is true when that budget
+/// ended the search early, so the assessment can lack attack paths.
+#[must_use]
+pub fn evaluate_subscription_defense_within(
+    snapshot: &SubscriptionSecuritySnapshot,
+    budget: fdai_contracts::vuln_proof_contract::TraversalBudget,
+) -> (SubscriptionDefenseAssessment, bool) {
     // Evidence-governed abstention gate (FDAI Principle 6): never claim a subscription is safe
     // when schema_version is unsupported, inventory is empty, or freshness violates its bound.
     if snapshot.schema_version != SUBSCRIPTION_SECURITY_SCHEMA_VERSION {
-        return SubscriptionDefenseAssessment {
+        let abstained = SubscriptionDefenseAssessment {
             schema_version: String::from(SUBSCRIPTION_SECURITY_SCHEMA_VERSION),
             subscription_id: snapshot.subscription_id.clone(),
             observed_at_ms: snapshot.observed_at_ms,
@@ -632,10 +697,11 @@ pub fn evaluate_subscription_defense(
                 snapshot.schema_version, SUBSCRIPTION_SECURITY_SCHEMA_VERSION
             )),
         };
+        return (abstained, false);
     }
 
     if snapshot.nodes.is_empty() {
-        return SubscriptionDefenseAssessment {
+        let abstained = SubscriptionDefenseAssessment {
             schema_version: String::from(SUBSCRIPTION_SECURITY_SCHEMA_VERSION),
             subscription_id: snapshot.subscription_id.clone(),
             observed_at_ms: snapshot.observed_at_ms,
@@ -652,10 +718,11 @@ pub fn evaluate_subscription_defense(
                 "incomplete_evidence: subscription ontology snapshot contains zero resources",
             )),
         };
+        return (abstained, false);
     }
 
     if snapshot.freshness_seconds > snapshot.max_freshness_seconds {
-        return SubscriptionDefenseAssessment {
+        let abstained = SubscriptionDefenseAssessment {
             schema_version: String::from(SUBSCRIPTION_SECURITY_SCHEMA_VERSION),
             subscription_id: snapshot.subscription_id.clone(),
             observed_at_ms: snapshot.observed_at_ms,
@@ -673,6 +740,7 @@ pub fn evaluate_subscription_defense(
                 snapshot.freshness_seconds, snapshot.max_freshness_seconds
             )),
         };
+        return (abstained, false);
     }
 
     let nodes_by_id: BTreeMap<&str, &SecurityNode> = snapshot
@@ -689,17 +757,15 @@ pub fn evaluate_subscription_defense(
     }
 
     let mut findings = Vec::new();
-    let _budget_receipt = discover_multi_hop_exposure_paths(
+    let receipt = discover_multi_hop_exposure_paths(
         snapshot,
         &nodes_by_id,
         &adjacency,
-        fdai_contracts::vuln_proof_contract::TraversalBudget::new(
-            MAX_GRAPH_HOPS,
-            fdai_contracts::vuln_proof_contract::DEFAULT_MAX_NODES,
-            MAX_TRAVERSED_PATHS,
-        ),
+        budget,
         &mut findings,
     );
+    let truncated =
+        receipt.observed_nodes > budget.max_nodes || receipt.observed_paths >= budget.max_paths;
     evaluate_structural_and_temporal_signatures(snapshot, &nodes_by_id, &adjacency, &mut findings);
 
     // Deterministic ordering: Canary/Active first -> Severity -> Blast Radius -> Finding ID
@@ -742,7 +808,7 @@ pub fn evaluate_subscription_defense(
         "CRITICAL_EXPOSURE"
     };
 
-    SubscriptionDefenseAssessment {
+    let assessment = SubscriptionDefenseAssessment {
         schema_version: String::from(SUBSCRIPTION_SECURITY_SCHEMA_VERSION),
         subscription_id: snapshot.subscription_id.clone(),
         observed_at_ms: snapshot.observed_at_ms,
@@ -756,7 +822,8 @@ pub fn evaluate_subscription_defense(
         posture_grade: String::from(posture_grade),
         stale_evidence_abstained: false,
         abstention_reason: None,
-    }
+    };
+    (assessment, truncated)
 }
 
 
