@@ -4,6 +4,7 @@
 //! functions here. The console and the documentation tests read the same registry, so there is one
 //! source for the agent contract.
 
+pub mod change;
 pub mod detect;
 pub mod event;
 pub mod judge;

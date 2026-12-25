@@ -3,6 +3,7 @@
 //! Every action here is reversible: the value before the change is read first, and a rollback
 //! restores it only while the resource still holds the value that this executor wrote.
 
+use fdai_agents::change::{find_tag, zones, Change, Write, DRILL_ALLOWED, DRILL_TAG};
 use fdai_contracts::digest::sha256_hex_raw;
 use fdai_http_runtime::{model_provisioning::AzureAuthMode, KeylessAzureAdapter};
 use fdai_http_runtime::http_body_util::{BodyExt as _, Full, Limited};
@@ -12,14 +13,13 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 const ARM: &str = "https://management.azure.com";
-const API_VERSION: &str = "2021-04-01";
+const TAGS: &str = "/providers/Microsoft.Resources/tags/default?api-version=2021-04-01";
+const VM_API: &str = "2024-07-01";
+const POSTGRES_API: &str = "2024-08-01";
 const CALL_TIMEOUT: Duration = Duration::from_secs(6);
 const MAX_ANSWER_BYTES: usize = 1024 * 1024;
 /// Without a managed identity, wait before asking for a token again.
 const TOKEN_RETRY: Duration = Duration::from_secs(60);
-
-/// Actions that this executor can really perform and undo.
-pub(crate) const ADAPTED_ACTIONS: &[&str] = &["remediate.tag-add"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ProviderError {
@@ -29,42 +29,21 @@ pub(crate) enum ProviderError {
     Unknown(String),
 }
 
-/// One tag on one resource.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct TagChange {
-    pub(crate) scope: String,
-    pub(crate) name: String,
-    pub(crate) value: String,
+/// What a resource shows now.
+#[derive(Debug)]
+pub(crate) struct Seen {
+    pub(crate) value: Value,
+    /// False while Azure still works on an earlier request.
+    pub(crate) settled: bool,
 }
 
-impl TagChange {
-    /// Accepts the tag names and values that Azure and the action type both allow.
-    pub(crate) fn from_parameters(scope: String, parameters: &Value) -> Result<Self, &'static str> {
-        let allowed = |text: &str, max: usize, extra: &str| {
-            !text.is_empty()
-                && text.len() <= max
-                && text.starts_with(|c: char| c.is_ascii_alphanumeric())
-                && text.chars().all(|c| c.is_ascii_alphanumeric() || extra.contains(c))
-        };
-        let name = parameters["tag_name"].as_str().unwrap_or("").trim();
-        let value = parameters["tag_value"].as_str().unwrap_or("").trim();
-        if !allowed(name, 128, "_.:-") {
-            return Err("tag_name_missing_or_invalid");
-        }
-        if !allowed(value, 256, "_.:@ -") {
-            return Err("tag_value_missing_or_invalid");
-        }
-        Ok(Self { scope, name: name.to_string(), value: value.to_string() })
+/// Sets one value inside a document and creates the objects on the way to it.
+fn put_at(document: &mut Value, pointer: &str, value: &Value) {
+    let mut slot = document;
+    for name in pointer.split('/').skip(1) {
+        slot = &mut slot[name];
     }
-
-    pub(crate) fn from_record(record: &Value) -> Option<Self> {
-        let field = |name: &str| record["change"][name].as_str().map(String::from);
-        Some(Self { scope: field("scope")?, name: field("tag_name")?, value: field("tag_value")? })
-    }
-
-    pub(crate) fn to_json(&self) -> Value {
-        json!({"scope": self.scope, "tag_name": self.name, "tag_value": self.value})
-    }
+    *slot = value.clone();
 }
 
 /// Builds the Azure path of a resource from its inventory row. The neutral id contains a digest of
@@ -153,12 +132,9 @@ impl Azure {
         }
     }
 
-    async fn call(&self, method: Method, scope: &str, body: &Value) -> Result<Value, ProviderError> {
+    async fn call(&self, method: Method, path: &str, body: &Value) -> Result<Value, ProviderError> {
         let token = self.bearer().await?;
-        let uri = format!(
-            "{}{scope}/providers/Microsoft.Resources/tags/default?api-version={API_VERSION}",
-            self.base
-        );
+        let uri = format!("{}{path}", self.base);
         let payload = if body.is_null() { Vec::new() } else { body.to_string().into_bytes() };
         let request = Request::builder()
             .method(method)
@@ -194,46 +170,107 @@ impl Azure {
         }
     }
 
-    /// The current value of the tag. Azure compares tag names without case.
-    pub(crate) async fn tag(&self, change: &TagChange) -> Result<Option<String>, ProviderError> {
-        let answer = self.call(Method::GET, &change.scope, &Value::Null).await?;
-        let tags = answer["properties"]["tags"]
-            .as_object()
-            .ok_or_else(|| ProviderError::Unknown(String::from("azure_tags_missing_in_answer")))?;
-        Ok(tags
-            .iter()
-            .find(|(name, _)| name.eq_ignore_ascii_case(&change.name))
-            .map(|(_, value)| value.as_str().unwrap_or("").to_string()))
+    async fn get(&self, path: &str) -> Result<Value, ProviderError> {
+        self.call(Method::GET, path, &Value::Null).await
     }
 
-    async fn patch(&self, change: &TagChange, operation: &str) -> Result<(), ProviderError> {
-        let mut tags = serde_json::Map::new();
-        tags.insert(change.name.clone(), json!(change.value));
-        let body = json!({"operation": operation, "properties": {"tags": tags}});
-        self.call(Method::PATCH, &change.scope, &body).await.map(|_| ())
+    async fn tag(&self, scope: &str, name: &str) -> Result<Value, ProviderError> {
+        let answer = self.get(&format!("{scope}{TAGS}")).await?;
+        if !answer["properties"]["tags"].is_object() {
+            return Err(ProviderError::Unknown(String::from("azure_tags_missing_in_answer")));
+        }
+        Ok(find_tag(&answer["properties"]["tags"], name))
     }
 
-    pub(crate) async fn add(&self, change: &TagChange) -> Result<(), ProviderError> {
-        self.patch(change, "Merge").await?;
-        match self.tag(change).await? {
-            Some(value) if value == change.value => Ok(()),
-            _ => Err(ProviderError::Unknown(String::from("azure_does_not_show_the_change_yet"))),
-        }
+    /// Whether the owner of the resource allows drills on it.
+    pub(crate) async fn allows_drills(&self, scope: &str) -> Result<bool, ProviderError> {
+        Ok(self.tag(scope, DRILL_TAG).await? == DRILL_ALLOWED)
     }
 
-    /// Removes the tag that [`Self::add`] wrote. Returns false when somebody changed it since then,
-    /// because their value must stay.
-    pub(crate) async fn undo(&self, change: &TagChange) -> Result<bool, ProviderError> {
-        match self.tag(change).await? {
-            None => return Ok(true),
-            Some(value) if value != change.value => return Ok(false),
-            Some(_) => {}
-        }
-        self.patch(change, "Delete").await?;
-        match self.tag(change).await? {
-            None => Ok(true),
-            Some(_) => Err(ProviderError::Unknown(String::from("azure_still_shows_the_change"))),
-        }
+    pub(crate) async fn read(&self, scope: &str, change: &Change) -> Result<Seen, ProviderError> {
+        let settled = |answer: &Value| {
+            answer.pointer("/properties/provisioningState").and_then(Value::as_str).is_none_or(
+                |state| matches!(state, "Succeeded" | "Failed" | "Canceled"),
+            )
+        };
+        Ok(match change {
+            Change::Tag { name, .. } => {
+                Seen { value: self.tag(scope, name).await?, settled: true }
+            }
+            Change::Setting { part, api, pointer, absent, .. } => {
+                let answer = self.get(&format!("{scope}{part}?api-version={api}")).await?;
+                let known = answer.pointer(pointer).filter(|value| !value.is_null());
+                Seen { value: known.unwrap_or(absent).clone(), settled: settled(&answer) }
+            }
+            Change::Capacity { api, .. } => {
+                let answer = self.get(&format!("{scope}?api-version={api}")).await?;
+                Seen { value: answer["sku"]["capacity"].clone(), settled: settled(&answer) }
+            }
+            Change::Power { .. } => {
+                let path = format!("{scope}/instanceView?api-version={VM_API}");
+                let answer = self.get(&path).await?;
+                let state = answer["statuses"].as_array().into_iter().flatten().find_map(|status| {
+                    status["code"].as_str().and_then(|code| code.strip_prefix("PowerState/"))
+                });
+                Seen { value: json!(state), settled: true }
+            }
+            Change::Failover => {
+                let answer = self.get(&format!("{scope}?api-version={POSTGRES_API}")).await?;
+                Seen { value: json!(zones(&answer["properties"])), settled: true }
+            }
+        })
+    }
+
+    /// Asks Azure for `value`. Azure may still work on it when this returns.
+    pub(crate) async fn write(
+        &self,
+        scope: &str,
+        change: &Change,
+        value: &Value,
+        now: &Value,
+    ) -> Result<(), ProviderError> {
+        let (method, path, body) = match change {
+            Change::Tag { name, .. } => {
+                let (operation, value) =
+                    if value.is_null() { ("Delete", now) } else { ("Merge", value) };
+                let mut tags = serde_json::Map::new();
+                tags.insert(name.clone(), value.clone());
+                let body = json!({"operation": operation, "properties": {"tags": tags}});
+                (Method::PATCH, format!("{scope}{TAGS}"), body)
+            }
+            Change::Setting { part, api, pointer, write, .. } => {
+                let path = format!("{scope}{part}?api-version={api}");
+                let (method, mut body) = self.document(&path, *write).await?;
+                put_at(&mut body, pointer, value);
+                (method, path, body)
+            }
+            Change::Capacity { api, write, .. } => {
+                let path = format!("{scope}?api-version={api}");
+                let (method, whole) = self.document(&path, Write::Replace).await?;
+                let mut body = whole;
+                body["sku"]["capacity"] = value.clone();
+                match write {
+                    Write::Patch => (Method::PATCH, path, json!({"sku": body["sku"]})),
+                    Write::Replace => (method, path, body),
+                }
+            }
+            Change::Power { .. } => {
+                let verb = if value == "running" { "start" } else { "deallocate" };
+                (Method::POST, format!("{scope}/{verb}?api-version={VM_API}"), Value::Null)
+            }
+            Change::Failover => {
+                let body = json!({"restartWithFailover": true, "failoverMode": "PlannedFailover"});
+                (Method::POST, format!("{scope}/restart?api-version={POSTGRES_API}"), body)
+            }
+        };
+        self.call(method, &path, &body).await.map(|_| ())
+    }
+
+    async fn document(&self, path: &str, write: Write) -> Result<(Method, Value), ProviderError> {
+        Ok(match write {
+            Write::Patch => (Method::PATCH, json!({})),
+            Write::Replace => (Method::PUT, self.get(path).await?),
+        })
     }
 }
 
@@ -266,19 +303,5 @@ mod tests {
         }
         let odd = arm_scope(&neutral("rg?api=1#x"), SUBSCRIPTION).expect("scope");
         assert!(odd.ends_with("/rg%3Fapi%3D1%23x"));
-    }
-
-    #[test]
-    fn a_tag_change_needs_a_valid_name_and_value() {
-        let make = |name: &str, value: &str| {
-            TagChange::from_parameters(
-                String::from("/subscriptions/x"),
-                &json!({"tag_name": name, "tag_value": value}),
-            )
-        };
-        assert!(make("environment", "unassigned").is_ok());
-        assert!(make("", "x").is_err());
-        assert!(make("environment", "").is_err());
-        assert!(make("bad<name", "x").is_err());
     }
 }

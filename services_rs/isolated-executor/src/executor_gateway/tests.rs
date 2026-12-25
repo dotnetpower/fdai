@@ -9,10 +9,14 @@ use std::time::{Duration, Instant};
 const SUBSCRIPTION: &str = "00000000-0000-0000-0000-000000000001";
 const APPROVER: &str = "approver@example.com";
 
-/// Answers like the tag service of Azure Resource Manager.
+/// Answers like Azure Resource Manager for one resource.
 #[derive(Default)]
 struct FakeAzure {
     tags: Mutex<BTreeMap<String, String>>,
+    /// The resource, or its blob service.
+    resource: Mutex<Value>,
+    /// What the resource looks like when the accepted work is finished.
+    unfinished: Mutex<Option<Value>>,
     /// The next change is applied, but its answer is lost.
     lose_answer: AtomicU64,
     refuse: AtomicU64,
@@ -47,14 +51,80 @@ async fn tags_answer(State(azure): State<Arc<FakeAzure>>, body: String) -> Answe
     (StatusCode::OK, Json(tags(&azure)))
 }
 
+/// Replaces the given fields and keeps the others, like a PATCH request.
+fn merge(stored: &mut Value, new: &Value) {
+    match new.as_object() {
+        Some(fields) => fields.iter().for_each(|(name, value)| merge(&mut stored[name], value)),
+        None => *stored = new.clone(),
+    }
+}
+
+async fn azure_answer(
+    State(azure): State<Arc<FakeAzure>>,
+    method: fdai_http_runtime::axum::http::Method,
+    uri: fdai_http_runtime::axum::http::Uri,
+    body: String,
+) -> Answer {
+    assert!(uri.query().is_some_and(|query| query.starts_with("api-version=20")), "{uri}");
+    if uri.path().ends_with("/tags/default") {
+        return tags_answer(State(azure), body).await;
+    }
+    let mut stored = azure.resource.lock().expect("resource");
+    if method == "GET" {
+        return (StatusCode::OK, Json(stored.clone()));
+    }
+    azure.changes.fetch_add(1, Ordering::SeqCst);
+    let body: Value = fdai_http_runtime::serde_json::from_str(&body).unwrap_or(Value::Null);
+    let power = |state: &str| json!({"statuses": [{"code": format!("PowerState/{state}")}]});
+    let zones = stored["properties"].clone();
+    let (now, later) = match uri.path().rsplit('/').next() {
+        Some("start") => (power("starting"), power("running")),
+        Some("deallocate") => (power("deallocating"), power("deallocated")),
+        Some("restart") => {
+            assert_eq!(body, json!({"restartWithFailover": true, "failoverMode": "PlannedFailover"}));
+            let old = &zones["highAvailability"]["standbyAvailabilityZone"];
+            (server("FailingOver", &zones["availabilityZone"], old), server("Healthy", old, &zones["availabilityZone"]))
+        }
+        _ if method == "PUT" => (body.clone(), body),
+        _ => {
+            merge(&mut stored, &body);
+            return (StatusCode::OK, Json(stored.clone()));
+        }
+    };
+    let instant = method == "PUT";
+    *stored = now;
+    drop(stored);
+    if !instant {
+        *azure.unfinished.lock().expect("unfinished") = Some(later);
+    }
+    (StatusCode::ACCEPTED, Json(Value::Null))
+}
+
+fn server(state: &str, primary: &Value, standby: &Value) -> Value {
+    json!({"properties": {"availabilityZone": primary, "highAvailability": {
+        "mode": "ZoneRedundant", "state": state, "standbyAvailabilityZone": standby,
+    }}})
+}
+
 struct Lab {
     state: IsolatedExecutorState,
     azure: Arc<FakeAzure>,
 }
 
-fn target() -> String {
+const STORAGE: &str = "microsoft.storage/storageaccounts";
+const VM: &str = "microsoft.compute/virtualmachines";
+const SCALE_SET: &str = "microsoft.compute/virtualmachinescalesets";
+const APP_PLAN: &str = "microsoft.web/serverfarms";
+const POSTGRES: &str = "microsoft.dbforpostgresql/flexibleservers";
+const KINDS: &[&str] = &[STORAGE, SCALE_SET, APP_PLAN, POSTGRES];
+
+fn resource(kind: &str) -> String {
     let digest = sha256_hex_raw(SUBSCRIPTION.as_bytes());
-    format!("scope-{}/resource-group/rg-app/providers/microsoft.compute/virtualmachines/vm-1", &digest[..16])
+    format!("scope-{}/resource-group/rg-app/providers/{kind}/vm-1", &digest[..16])
+}
+
+fn target() -> String {
+    resource(VM)
 }
 
 fn parameters() -> Value {
@@ -66,7 +136,7 @@ impl Lab {
         let azure = Arc::new(FakeAzure::default());
         let listener = fdai_http_runtime::tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let address = listener.local_addr().expect("address");
-        let app = Router::new().fallback(tags_answer).with_state(Arc::clone(&azure));
+        let app = Router::new().fallback(azure_answer).with_state(Arc::clone(&azure));
         tokio::spawn(async move {
             fdai_http_runtime::axum::serve(listener, app).await.expect("serve");
         });
@@ -83,7 +153,9 @@ impl Lab {
 
     async fn new() -> Self {
         let memory = Memory {
-            values: BTreeMap::from([(format!("subscription:{}", target()), json!(SUBSCRIPTION))]),
+            values: [target()].into_iter().chain(KINDS.iter().map(|kind| resource(kind)))
+                .map(|id| (format!("subscription:{id}"), json!(SUBSCRIPTION)))
+                .collect(),
         };
         Self::with(Store::Memory(Mutex::new(memory))).await
     }
@@ -129,10 +201,40 @@ impl Lab {
 
     /// Makes a dry run and returns the matching execution request.
     async fn prepared(&self, action: &str, target: &str, key: &str) -> Value {
+        self.prepared_with(action, target, key, parameters()).await
+    }
+
+    /// Approves one change of a resource that looks like `now`, and returns its request.
+    async fn approved(&self, action: &str, kind: &str, parameters: Value, now: Value) -> Value {
+        *self.azure.resource.lock().expect("resource") = now;
+        let approval = json!({
+            "approval_id": "approval-1", "approver": APPROVER, "decision": "approved",
+            "resource_ref": resource(kind), "action_type": action, "parameters": parameters,
+        });
+        self.published("Var", "object.approval", approval).await;
+        self.prepared_with(action, &resource(kind), "run-1", parameters).await
+    }
+
+    fn finish_work(&self) {
+        let later = self.azure.unfinished.lock().expect("unfinished").take().expect("open work");
+        *self.azure.resource.lock().expect("resource") = later;
+    }
+
+    fn shown(&self) -> Value {
+        self.azure.resource.lock().expect("resource").clone()
+    }
+
+    async fn order_rollback(&self, execution: &Value) -> Value {
+        let order = json!({"execution_id": execution["execution_id"], "state": "requested"});
+        self.published("Vidar", "object.rollback", order.clone()).await;
+        order
+    }
+
+    async fn prepared_with(&self, action: &str, target: &str, key: &str, parameters: Value) -> Value {
         let mut request = json!({
             "logical_target": target, "action_type": action, "stop_condition": "health gets worse",
             "rollback_plan": "snapshot_restore", "affected_resources": 1, "blast_radius_limit": 1,
-            "parameters": parameters(),
+            "parameters": parameters,
         });
         let (status, dry_run) = self.call("dry-run", request.clone()).await;
         assert_eq!(status, 200, "{dry_run}");
@@ -236,7 +338,7 @@ async fn the_same_holds_with_the_real_database() {
         .await;
         changes_and_restores(Lab::with(Store::Database(db.cfg.clone())).await).await;
         let steps = db.scalar("SELECT count(*) FROM executor_audit_closure").await;
-        assert_eq!(steps, "4", "value read, change applied, change undone, and the other execution");
+        assert_eq!(steps, "5", "value read, applied, undo started, undone, and the other execution");
         assert_eq!(db.scalar("SELECT count(*) FROM executor_audit_intent").await, "2");
         let locks = "SELECT count(*) FROM state_kv WHERE key LIKE 'runtime:isolated-executor:lock:%'";
         assert_eq!(db.scalar(locks).await, "0");
@@ -420,4 +522,120 @@ async fn without_the_store_nothing_is_accepted() {
     lab.state.store = Arc::new(Store::Unavailable);
     let (status, answer) = lab.call("execute", request).await;
     assert_eq!((status, &answer["error"]), (503, &json!("execution_store_unavailable")));
+}
+
+/// Applies a change and undoes it. Returns what Azure showed after each of the two.
+async fn there_and_back(action: &str, kind: &str, parameters: Value, now: Value) -> (Value, Value) {
+    let lab = Lab::new().await;
+    let request = lab.approved(action, kind, parameters, now).await;
+    let (mut status, mut done) = lab.call("execute", request.clone()).await;
+    if status == 202 {
+        let changes = lab.azure.changes.load(Ordering::SeqCst);
+        assert_eq!((done["status"].as_str(), changes), (Some(DISPATCHING), 1));
+        lab.finish_work();
+        (status, done) = lab.call("execute", request).await;
+        assert_eq!(lab.azure.changes.load(Ordering::SeqCst), 1, "{action} is sent once");
+    }
+    assert_eq!((status, &done["status"]), (200, &json!(AWAITING_VERIFICATION)), "{done}");
+    let changed = lab.shown();
+    let order = lab.order_rollback(&done).await;
+    let (mut status, mut undone) = lab.call("rollback", order.clone()).await;
+    if status == 202 {
+        assert_eq!(undone["status"], RESTORING);
+        lab.finish_work();
+        (status, undone) = lab.call("rollback", order).await;
+    }
+    assert_eq!((status, &undone["status"]), (200, &json!("rolled_back")), "{undone}");
+    assert_eq!(lab.azure.changes.load(Ordering::SeqCst), 2);
+    (changed, lab.shown())
+}
+
+#[tokio::test]
+async fn every_kind_of_change_runs_once_and_restores_the_earlier_value() {
+    let tls = json!({"min_tls_version": "TLS1_2"});
+    let account = json!({"properties": {"minimumTlsVersion": "TLS1_0", "other": 1}});
+    let (changed, restored) =
+        there_and_back("remediate.set-tls-policy", STORAGE, tls, account.clone()).await;
+    assert_eq!(changed["properties"], json!({"minimumTlsVersion": "TLS1_2", "other": 1}));
+    assert_eq!(restored, account);
+
+    let blobs = json!({"properties": {"cors": {}, "deleteRetentionPolicy": {"enabled": false}}});
+    let keep = json!({"retention_days": 14});
+    let (changed, restored) =
+        there_and_back("remediate.enable-backup-protection", STORAGE, keep, blobs.clone()).await;
+    assert_eq!(changed["properties"]["deleteRetentionPolicy"], json!({"enabled": true, "days": 14}));
+    assert_eq!(changed["properties"]["cors"], json!({}), "the other settings stay");
+    assert_eq!(restored, blobs);
+
+    for kind in [SCALE_SET, APP_PLAN] {
+        let plan = json!({"sku": {"name": "S1", "capacity": 2}, "properties": {}});
+        let (changed, restored) =
+            there_and_back("ops.scale-out", kind, Value::Null, plan.clone()).await;
+        assert_eq!(changed["sku"], json!({"name": "S1", "capacity": 3}));
+        assert_eq!(restored, plan);
+    }
+
+    let power = |state: &str| json!({"statuses": [{"code": format!("PowerState/{state}")}]});
+    let (changed, restored) =
+        there_and_back("ops.start-vm", VM, Value::Null, power("deallocated")).await;
+    assert_eq!((changed, restored), (power("running"), power("deallocated")));
+
+    let first = server("Healthy", &json!("1"), &json!("2"));
+    let (changed, restored) =
+        there_and_back("ops.failover-primary", POSTGRES, Value::Null, first.clone()).await;
+    assert_eq!((changed, restored), (server("Healthy", &json!("2"), &json!("1")), first));
+}
+
+#[tokio::test]
+async fn a_failover_whose_answer_was_lost_is_never_sent_again() {
+    let lab = Lab::new().await;
+    let healthy = server("Healthy", &json!("1"), &json!("2"));
+    let request =
+        lab.approved("ops.failover-primary", POSTGRES, Value::Null, healthy.clone()).await;
+    let (status, first) = lab.call("execute", request.clone()).await;
+    assert_eq!(status, 202, "{first}");
+    // The server looks as before, so nobody can tell whether the failover will still happen.
+    *lab.azure.resource.lock().expect("resource") = healthy;
+    assert_eq!(lab.call("execute", request.clone()).await.0, 202);
+    assert_eq!(lab.azure.changes.load(Ordering::SeqCst), 1);
+    // After the time limit, the independent observer decides.
+    let Store::Memory(memory) = &*lab.state.store else { panic!("memory store") };
+    let id = first["execution_id"].as_str().expect("id");
+    memory.lock().expect("memory").values.get_mut(&format!("runtime:isolated-executor:exec:{id}"))
+        .expect("record")["dispatched_at_s"] = json!(1);
+    let (status, handed_over) = lab.call("execute", request).await;
+    assert_eq!((status, &handed_over["status"]), (200, &json!(AWAITING_VERIFICATION)));
+    assert_eq!(lab.azure.changes.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_resource_that_cannot_take_the_change_fails_the_dry_run() {
+    let lab = Lab::new().await;
+    *lab.azure.resource.lock().expect("resource") = json!({"sku": {"capacity": 1}});
+    let mut request = json!({
+        "logical_target": resource(SCALE_SET), "action_type": "ops.scale-in", "stop_condition": "s",
+        "rollback_plan": "snapshot_restore", "blast_radius_limit": 1,
+    });
+    let (_, answer) = lab.call("dry-run", request.clone()).await;
+    assert_eq!(answer["passed"], false);
+    assert_eq!(answer["error"], "the_last_instance_must_stay");
+    // No change is known for this combination, so it is only recorded.
+    request["logical_target"] = json!(resource(STORAGE));
+    let (_, answer) = lab.call("dry-run", request).await;
+    assert_eq!((&answer["passed"], &answer["simulated"]), (&json!(true), &json!(false)));
+}
+
+#[tokio::test]
+async fn a_drill_runs_only_where_the_owner_allows_it() {
+    let lab = Lab::new().await;
+    *lab.azure.resource.lock().expect("resource") = json!({"sku": {"capacity": 3}});
+    let request = json!({
+        "logical_target": resource(SCALE_SET), "action_type": DRILL, "stop_condition": "s",
+        "rollback_plan": "snapshot_restore", "blast_radius_limit": 1,
+    });
+    let (status, answer) = lab.call("dry-run", request.clone()).await;
+    assert_eq!((status, &answer["error"]), (403, &json!("drill_not_allowed_on_this_resource")));
+    lab.azure.tags.lock().expect("tags").insert("fdai-drill".into(), "allowed".into());
+    let (_, answer) = lab.call("dry-run", request).await;
+    assert_eq!(answer["expected_change"]["value_after"], 2);
 }

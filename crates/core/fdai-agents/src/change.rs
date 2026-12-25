@@ -1,0 +1,439 @@
+//! What an approved action changes on an Azure resource, and how anyone can see that it did.
+//!
+//! The isolated executor applies and undoes a [`Change`]. Heimdall looks for the same value in the
+//! inventory, which another identity reads, so the executor never confirms its own work.
+
+use serde_json::{json, Value};
+
+/// Only a resource with this tag may take part in a drill.
+pub const DRILL_TAG: &str = "fdai-drill";
+pub const DRILL_ALLOWED: &str = "allowed";
+/// The undo rehearsal writes this harmless tag and removes it again.
+pub const REHEARSAL_TAG: &str = "fdai-undo-rehearsal";
+
+const STORAGE: &str = "microsoft.storage/storageaccounts";
+const VAULT: &str = "microsoft.keyvault/vaults";
+const POSTGRES: &str = "microsoft.dbforpostgresql/flexibleservers";
+const VM: &str = "microsoft.compute/virtualmachines";
+const SCALE_SET: &str = "microsoft.compute/virtualmachinescalesets";
+const APP_PLAN: &str = "microsoft.web/serverfarms";
+
+/// How Azure accepts a new value of a setting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Write {
+    /// Send only the new value.
+    Patch,
+    /// Read the whole object, replace the value, and send everything back.
+    Replace,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Change {
+    /// Adds a missing tag. A tag that already has a value stays as it is.
+    Tag { name: String, value: String },
+    Setting {
+        /// A part of the resource with its own address, or empty.
+        part: &'static str,
+        api: &'static str,
+        pointer: &'static str,
+        wanted: Value,
+        /// The value that Azure uses when the answer does not name one.
+        absent: Value,
+        write: Write,
+    },
+    /// Adds or removes instances.
+    Capacity { api: &'static str, step: i64, write: Write },
+    Power { on: bool },
+    /// Moves the primary of a zone-redundant PostgreSQL server to its standby.
+    Failover,
+}
+
+/// Every action type that [`plan`] knows for at least one resource type.
+pub const EXECUTABLE_ACTIONS: &[&str] = &[
+    "remediate.tag-add",
+    "remediate.set-tls-policy",
+    "remediate.disable-public-access",
+    "remediate.enable-rbac",
+    "remediate.enable-backup-protection",
+    "remediate.restrict-network-access",
+    "ops.start-vm",
+    "ops.deallocate-vm",
+    "ops.scale-out",
+    "ops.scale-in",
+    "ops.failover-primary",
+    "tool.run-chaos-experiment",
+];
+
+/// The provider type in a resource path, such as `microsoft.compute/virtualmachines`.
+#[must_use]
+pub fn azure_type(resource: &str) -> String {
+    let path = resource.to_ascii_lowercase();
+    let Some((_, after)) = path.rsplit_once("/providers/") else {
+        return String::new();
+    };
+    let mut parts = after.split('/');
+    let mut name = parts.next().unwrap_or("").to_string();
+    // A path continues with pairs of a type and a name.
+    while let (Some(kind), Some(_)) = (parts.next(), parts.next()) {
+        name.push('/');
+        name.push_str(kind);
+    }
+    name
+}
+
+fn setting(
+    (part, api, write): (&'static str, &'static str, Write),
+    pointer: &'static str,
+    wanted: Value,
+    absent: Value,
+) -> Change {
+    Change::Setting { part, api, pointer, wanted, absent, write }
+}
+
+/// The change that this action means for this resource. `None` means that nobody can perform it.
+///
+/// # Errors
+/// Returns a stable code when the parameters are missing or not allowed.
+pub fn plan(action: &str, resource: &str, parameters: &Value) -> Result<Option<Change>, &'static str> {
+    if action == "remediate.tag-add" {
+        return tag(parameters).map(Some);
+    }
+    let kind = azure_type(resource);
+    let account = ("", "2023-05-01", Write::Patch);
+    let blobs = ("/blobServices/default", "2023-05-01", Write::Replace);
+    let vault = ("", "2023-07-01", Write::Patch);
+    let server = ("", "2024-08-01", Write::Patch);
+    Ok(Some(match (action, kind.as_str()) {
+        ("remediate.set-tls-policy", STORAGE) if parameters["https_only"] == true => {
+            setting(account, "/properties/supportsHttpsTrafficOnly", json!(true), json!(false))
+        }
+        ("remediate.set-tls-policy", STORAGE) => {
+            let version = parameters["min_tls_version"].as_str().unwrap_or("");
+            if !matches!(version, "TLS1_2" | "TLS1_3") {
+                return Err("min_tls_version_missing_or_invalid");
+            }
+            setting(account, "/properties/minimumTlsVersion", json!(version), json!("TLS1_0"))
+        }
+        ("remediate.disable-public-access", STORAGE) => {
+            setting(account, "/properties/allowBlobPublicAccess", json!(false), json!(true))
+        }
+        ("remediate.enable-rbac", STORAGE) => {
+            setting(account, "/properties/allowSharedKeyAccess", json!(false), json!(true))
+        }
+        ("remediate.enable-rbac", VAULT) => {
+            setting(vault, "/properties/enableRbacAuthorization", json!(true), json!(false))
+        }
+        ("remediate.restrict-network-access", VAULT) => {
+            setting(vault, "/properties/publicNetworkAccess", json!("Disabled"), json!("Enabled"))
+        }
+        ("remediate.enable-backup-protection", STORAGE) if parameters["versioning"] == true => {
+            setting(blobs, "/properties/isVersioningEnabled", json!(true), json!(false))
+        }
+        ("remediate.enable-backup-protection", STORAGE) => {
+            let days = days(parameters, "retention_days", 365)?;
+            setting(
+                blobs,
+                "/properties/deleteRetentionPolicy",
+                json!({"enabled": true, "days": days}),
+                json!({"enabled": false}),
+            )
+        }
+        ("remediate.enable-backup-protection", POSTGRES) => {
+            let days = days(parameters, "min_retention_days", 35)?;
+            setting(server, "/properties/backup/backupRetentionDays", json!(days), json!(7))
+        }
+        ("ops.start-vm", VM) => Change::Power { on: true },
+        ("ops.deallocate-vm", VM) => Change::Power { on: false },
+        ("ops.scale-out", _) => return Ok(capacity(&kind, 1)),
+        // The drill takes one instance away, or fails over, and Vidar restores it afterwards.
+        ("ops.scale-in", _) | ("tool.run-chaos-experiment", SCALE_SET | APP_PLAN) => {
+            return Ok(capacity(&kind, -1))
+        }
+        ("ops.failover-primary" | "tool.run-chaos-experiment", POSTGRES) => Change::Failover,
+        _ => return Ok(None),
+    }))
+}
+
+fn capacity(kind: &str, step: i64) -> Option<Change> {
+    match kind {
+        SCALE_SET => Some(Change::Capacity { api: "2024-07-01", step, write: Write::Patch }),
+        APP_PLAN => Some(Change::Capacity { api: "2023-12-01", step, write: Write::Replace }),
+        _ => None,
+    }
+}
+
+fn days(parameters: &Value, name: &str, max: i64) -> Result<i64, &'static str> {
+    parameters[name]
+        .as_i64()
+        .filter(|days| (7..=max).contains(days))
+        .ok_or("retention_days_missing_or_invalid")
+}
+
+/// Accepts the tag names and values that Azure and the action type both allow.
+fn tag(parameters: &Value) -> Result<Change, &'static str> {
+    let allowed = |text: &str, max: usize, extra: &str| {
+        !text.is_empty()
+            && text.len() <= max
+            && text.starts_with(|c: char| c.is_ascii_alphanumeric())
+            && text.chars().all(|c| c.is_ascii_alphanumeric() || extra.contains(c))
+    };
+    let name = parameters["tag_name"].as_str().unwrap_or("").trim();
+    let value = parameters["tag_value"].as_str().unwrap_or("").trim();
+    if !allowed(name, 128, "_.:-") {
+        return Err("tag_name_missing_or_invalid");
+    }
+    if !allowed(value, 256, "_.:@ -") {
+        return Err("tag_value_missing_or_invalid");
+    }
+    // A change must not open the door for the drills that need this permission.
+    if name.eq_ignore_ascii_case(DRILL_TAG) {
+        return Err("tag_name_is_reserved");
+    }
+    Ok(Change::Tag { name: name.to_string(), value: value.to_string() })
+}
+
+/// Whether `current` already is at least as good as `wanted`.
+fn satisfies(current: &Value, wanted: &Value) -> bool {
+    match (current, wanted) {
+        (_, Value::Object(wanted)) => {
+            wanted.iter().all(|(name, value)| satisfies(&current[name], value))
+        }
+        (Value::Number(current), Value::Number(wanted)) => current.as_f64() >= wanted.as_f64(),
+        (Value::String(current), Value::String(wanted)) if wanted.starts_with("TLS") => {
+            current >= wanted
+        }
+        _ => current == wanted,
+    }
+}
+
+impl Change {
+    /// The value to write, given the value that the resource has now. `None` means that the
+    /// resource needs no change.
+    ///
+    /// # Errors
+    /// Returns a stable code when the resource cannot take this change in its current state.
+    pub fn goal(&self, current: &Value) -> Result<Option<Value>, &'static str> {
+        Ok(match self {
+            Self::Tag { value, .. } => current.is_null().then(|| json!(value)),
+            Self::Setting { wanted, .. } => (!satisfies(current, wanted)).then(|| wanted.clone()),
+            Self::Capacity { step, .. } => {
+                let now = current.as_i64().ok_or("the_resource_shows_no_instance_count")?;
+                let next = now + step;
+                if next < 1 {
+                    return Err("the_last_instance_must_stay");
+                }
+                Some(json!(next))
+            }
+            Self::Power { on: true } => (current != "running").then(|| json!("running")),
+            Self::Power { on: false } => (current != "deallocated").then(|| json!("deallocated")),
+            Self::Failover => {
+                let (primary, standby) = (&current["primary"], &current["standby"]);
+                if primary.is_null() || standby.is_null() || primary == standby {
+                    return Err("no_healthy_standby_in_another_zone");
+                }
+                Some(json!({"primary": standby, "standby": primary}))
+            }
+        })
+    }
+
+    /// The value that a rollback writes to restore `before`.
+    #[must_use]
+    pub fn restored(&self, before: &Value) -> Value {
+        match self {
+            // Azure can only stop a machine by releasing it.
+            Self::Power { .. } => {
+                let on = before == "running" || before == "starting";
+                json!(if on { "running" } else { "deallocated" })
+            }
+            _ => before.clone(),
+        }
+    }
+
+    /// Whether a second request could do harm after the first one was accepted.
+    #[must_use]
+    pub fn must_not_repeat(&self) -> bool {
+        matches!(self, Self::Failover)
+    }
+
+    /// Whether the resource goes from one value to the next without a state in between.
+    /// Another value then comes from somebody else.
+    #[must_use]
+    pub fn changes_at_once(&self) -> bool {
+        !matches!(self, Self::Power { .. } | Self::Failover)
+    }
+
+    /// Whether the resource shows exactly this value.
+    #[must_use]
+    pub fn shows(current: &Value, value: &Value) -> bool {
+        match value {
+            Value::Object(wanted) => wanted.iter().all(|(name, value)| &current[name] == value),
+            _ => current == value,
+        }
+    }
+
+    /// A short name of what changes, for people.
+    #[must_use]
+    pub fn subject(&self) -> String {
+        match self {
+            Self::Tag { name, .. } => format!("tag {name}"),
+            Self::Setting { pointer, .. } => {
+                pointer.rsplit('/').next().unwrap_or("setting").to_string()
+            }
+            Self::Capacity { .. } => String::from("instance count"),
+            Self::Power { .. } => String::from("power state"),
+            Self::Failover => String::from("zones"),
+        }
+    }
+
+    /// The same value in an inventory row, or `None` when the inventory does not hold it.
+    #[must_use]
+    pub fn observed(&self, row: &Value) -> Option<Value> {
+        let raw = &row["properties"];
+        match self {
+            Self::Tag { name, .. } => Some(find_tag(&row["tags"], name)),
+            Self::Setting { part: "", pointer, absent, .. } => {
+                raw.as_object()?;
+                let known = row.pointer(pointer).filter(|value| !value.is_null());
+                Some(known.unwrap_or(absent).clone())
+            }
+            Self::Setting { .. } => None,
+            Self::Capacity { .. } => {
+                // Azure shows the new count at once, even when it could not add the instance.
+                let failed = raw["provisioningState"] == "Failed";
+                Some(if failed { Value::Null } else { row.pointer("/sku/capacity")?.clone() })
+            }
+            Self::Power { .. } => {
+                let code = raw.pointer("/extended/instanceView/powerState/code")?.as_str()?;
+                Some(json!(code.trim_start_matches("PowerState/")))
+            }
+            Self::Failover => zones(raw),
+        }
+    }
+}
+
+/// The value of a tag. Azure compares tag names without case.
+#[must_use]
+pub fn find_tag(tags: &Value, name: &str) -> Value {
+    tags.as_object()
+        .and_then(|tags| tags.iter().find(|(known, _)| known.eq_ignore_ascii_case(name)))
+        .map_or(Value::Null, |(_, value)| value.clone())
+}
+
+/// The zones of a PostgreSQL server whose standby is healthy.
+#[must_use]
+pub fn zones(properties: &Value) -> Option<Value> {
+    let standby = &properties["highAvailability"];
+    (standby["state"] == "Healthy").then(|| {
+        json!({
+            "primary": properties["availabilityZone"],
+            "standby": standby["standbyAvailabilityZone"],
+        })
+    })
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    fn path(kind: &str) -> String {
+        format!("scope-1/resource-group/rg/providers/{kind}/name-1")
+    }
+
+    fn planned(action: &str, kind: &str, parameters: Value) -> Change {
+        plan(action, &path(kind), &parameters).expect("valid").expect("known")
+    }
+
+    #[test]
+    fn the_type_comes_from_the_last_provider_in_the_path() {
+        assert_eq!(azure_type(&path("Microsoft.Compute/virtualMachines")), VM);
+        let nested = "s/resource-group/rg/providers/microsoft.sql/servers/a/databases/b";
+        assert_eq!(azure_type(nested), "microsoft.sql/servers/databases");
+        assert_eq!(azure_type("scope-1/resource-group/rg"), "");
+    }
+
+    #[test]
+    fn every_listed_action_has_a_change_and_others_have_none() {
+        let parameters = json!({
+            "tag_name": "owner", "tag_value": "team", "min_tls_version": "TLS1_2",
+            "retention_days": 14, "min_retention_days": 7,
+        });
+        for action in EXECUTABLE_ACTIONS {
+            let known = [STORAGE, VAULT, POSTGRES, VM, SCALE_SET, APP_PLAN]
+                .iter()
+                .any(|kind| matches!(plan(action, &path(kind), &parameters), Ok(Some(_))));
+            assert!(known, "{action}");
+        }
+        assert_eq!(plan("remediate.rotate-secret", &path(VAULT), &parameters), Ok(None));
+        assert_eq!(plan("ops.start-vm", &path(STORAGE), &parameters), Ok(None));
+    }
+
+    #[test]
+    fn a_tag_change_needs_a_valid_name_and_value() {
+        let make = |name: &str, value: &str| {
+            plan("remediate.tag-add", "x", &json!({"tag_name": name, "tag_value": value}))
+        };
+        assert!(make("environment", "unassigned").is_ok());
+        for (name, value) in [("", "x"), ("environment", ""), ("bad<name", "x"), ("FDAI-drill", "allowed")] {
+            assert!(make(name, value).is_err(), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_better_value_stays_and_a_worse_one_changes() {
+        let tls = planned("remediate.set-tls-policy", STORAGE, json!({"min_tls_version": "TLS1_2"}));
+        assert_eq!(tls.goal(&json!("TLS1_0")), Ok(Some(json!("TLS1_2"))));
+        assert_eq!(tls.goal(&json!("TLS1_3")), Ok(None));
+        let keep = planned("remediate.enable-backup-protection", STORAGE, json!({"retention_days": 14}));
+        assert_eq!(keep.goal(&json!({"enabled": true, "days": 30})), Ok(None));
+        let goal = keep.goal(&json!({"enabled": false, "days": 30})).expect("goal").expect("change");
+        assert!(Change::shows(&json!({"enabled": true, "days": 14, "other": 1}), &goal));
+        let tag = planned("remediate.tag-add", VM, json!({"tag_name": "a", "tag_value": "b"}));
+        assert_eq!(tag.goal(&json!("someone else's value")), Ok(None));
+    }
+
+    #[test]
+    fn capacity_moves_one_step_and_never_to_zero() {
+        let less = planned("ops.scale-in", SCALE_SET, Value::Null);
+        assert_eq!(less.goal(&json!(3)), Ok(Some(json!(2))));
+        assert!(less.goal(&json!(1)).is_err());
+        assert!(less.goal(&Value::Null).is_err());
+        let more = planned("ops.scale-out", APP_PLAN, Value::Null);
+        assert_eq!(more.goal(&json!(1)), Ok(Some(json!(2))));
+    }
+
+    #[test]
+    fn a_failover_needs_a_healthy_standby_in_another_zone_and_undoes_itself() {
+        let failover = planned("ops.failover-primary", POSTGRES, Value::Null);
+        let server = |state: &str, zone: &str, standby: &str| {
+            json!({"properties": {"availabilityZone": zone, "highAvailability":
+                {"state": state, "standbyAvailabilityZone": standby}}})
+        };
+        let before = failover.observed(&server("Healthy", "1", "2")).expect("zones");
+        let after = failover.goal(&before).expect("goal").expect("change");
+        assert_eq!(after, json!({"primary": "2", "standby": "1"}));
+        assert_eq!(failover.goal(&after), Ok(Some(before)));
+        assert_eq!(failover.observed(&server("FailingOver", "1", "2")), None);
+        let same = failover.observed(&server("Healthy", "1", "1")).expect("zones");
+        assert!(failover.goal(&same).is_err());
+    }
+
+    #[test]
+    fn the_inventory_shows_the_same_values() {
+        let row = json!({
+            "tags": {"Owner": "team"}, "sku": {"capacity": 2},
+            "properties": {"minimumTlsVersion": "TLS1_2", "extended":
+                {"instanceView": {"powerState": {"code": "PowerState/running"}}}},
+        });
+        let owner = planned("remediate.tag-add", VM, json!({"tag_name": "owner", "tag_value": "x"}));
+        assert_eq!(owner.observed(&row), Some(json!("team")));
+        assert_eq!(planned("ops.start-vm", VM, Value::Null).observed(&row), Some(json!("running")));
+        assert_eq!(planned("ops.scale-out", SCALE_SET, Value::Null).observed(&row), Some(json!(2)));
+        let public = planned("remediate.disable-public-access", STORAGE, Value::Null);
+        assert_eq!(public.observed(&row), Some(json!(true)), "Azure's own default");
+        assert_eq!(public.observed(&json!({"tags": {}})), None, "a shortened row proves nothing");
+        let versions =
+            planned("remediate.enable-backup-protection", STORAGE, json!({"versioning": true}));
+        assert_eq!(versions.observed(&row), None);
+    }
+}
