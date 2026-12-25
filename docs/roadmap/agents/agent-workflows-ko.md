@@ -1,8 +1,8 @@
 ---
 title: 에이전트 워크플로우
 translation_of: agent-workflows.md
-translation_source_sha: 2c31c2a137fc4483e161eec44ba5b954539f8ce0
-translation_revised: 2026-12-25
+translation_source_sha: ad05d2f5fe8f92ea724d938d15ce3191d8517e1c
+translation_revised: 2026-12-26
 ---
 
 # 에이전트 워크플로우
@@ -52,7 +52,7 @@ Azure Container Apps와 AKS에 임시로 설치해 승인된 변경, 되돌리�
 | 순서도 | stale | 설계한 메시지를 보여줍니다. 실제 메시지는 [agent-pantheon.md](agent-pantheon-ko.md#61-타입이-지정된-포트)의 토픽 표에 있습니다. |
 
 **2026-12-25에 확인한 Azure의 실제 변경.** *확인*은 Heimdall이 Azure에서 새 값을 다시 읽었다는 뜻입니다. *되돌림*은 Vidar가
-이전 값을 복원했다는 뜻이며, 변경의 효과가 없는 것처럼 꾸며 되돌리기를 실행했습니다.
+이전 값을 복원했다는 뜻입니다. 훈련을 뺀 나머지는 변경의 효과가 없는 것처럼 꾸며 되돌리기를 실행했습니다.
 
 | 변경 | 확인 | 되돌림 | 실행기에 필요한 역할 |
 |------|------|--------|----------------------|
@@ -66,6 +66,7 @@ Azure Container Apps와 AKS에 임시로 설치해 승인된 변경, 되돌리�
 | App Service 요금제의 인스턴스 개수 | 예 | 아니요 | Web Plan Contributor |
 | PostgreSQL 백업 보존 일수 | 예 | 예 | 서버의 Contributor |
 | PostgreSQL을 다른 영역으로 장애 조치 | 예 | 불가능 | 서버의 Contributor |
+| 확장 집합의 인스턴스 하나를 빼는 훈련(2026-12-26에 확인) | 예 | 예, 10분 뒤 자동으로 | Virtual Machine Contributor |
 | Linux 가상 머신의 Python 작업 | 종료 코드 0과 3 | 불가능 | Virtual Machine Contributor |
 
 *확인*이 *아니요*인 값은 시험 테넌트의 정책이 이미 설정해 두어 쓰지 못했습니다. Python 작업이 한 일은 Heimdall이 측정할 수 없으므로,
@@ -75,6 +76,7 @@ Azure Container Apps와 AKS에 임시로 설치해 승인된 변경, 되돌리�
 
 | 날짜 | 상태 | 변경 | 근거 | 남은 작업 |
 |------|------|------|------|-----------|
+| 2026-12-26 | implemented | 사람이 요청한 훈련을 AKS에서 끝까지 실행했습니다. 확장 집합의 인스턴스가 2대에서 1대로 줄었습니다. 10분 뒤 Vidar가 복원을 요청했고, 1분 안에 Azure의 인스턴스가 다시 2대가 되었으며, 사례가 성공으로 저장되었습니다. | 임시 Azure 설치 | 정책이 이미 정해 둔 설정을 써 보고, 승격 게이트의 근거를 모읍니다. |
 | 2026-12-25 | implemented | 나머지 작업, 되돌리기, Python 작업을 AKS에서 실행했습니다. 길이 없이 보내던 VM 전원 호출, 사라지던 거부 이유, 확인되지 않던 blob 설정, 2분뿐이던 재시도, 두 번째 Core를 시작하던 예약 작업, 가득 찬 승인 목록에 가려지던 긴급 질문, 사람이 요청하면 복원되지 않던 드릴을 고쳤습니다. | `agent_runtime/tests.rs`, `executor_gateway/tests.rs`, 임시 Azure 설치 | 정책이 이미 정해 둔 설정을 써 보고, Azure에서 드릴을 끝까지 실행하고, 승격 게이트의 근거를 모읍니다. |
 | 2026-12-25 | implemented | 설정, 용량, 전원, 장애 조치, Python 작업의 실행기와 콘솔 제어 화면을 만들고 흐름 12를 연결했습니다. Azure에서 변경, 관측된 효과, 되돌리기를 확인했습니다. | `agent_runtime/tests.rs`, 임시 Azure 설치의 변경 3건 | 나머지 작업을 Azure에서 실행하고 승격 게이트의 근거를 모읍니다. |
 | 2026-12-25 | implemented | 15개 에이전트를 PostgreSQL 이벤트 로그 위의 Rust 런타임으로 옮기고, 13개 흐름 중 12개를 연결했습니다. 이전 행의 근거는 제거된 Python 런타임입니다. | `agent_runtime/tests.rs` | 배포 환경에서 확인하고, 태그 외 작업의 실행기를 만듭니다. |
