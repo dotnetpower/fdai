@@ -6,8 +6,8 @@
 use super::agents::{forseti, learning, thor};
 use super::store::{self, cell, json_literal};
 use super::AgentRuntime;
-use fdai_agents::change::EXECUTABLE_ACTIONS;
 use fdai_agents::judge::{ActionPolicy, LearnedEffect};
+use fdai_agents::promotion::{self, Evidence};
 use fdai_agents::{spec::topic, AgentName, NewEvent};
 use fdai_http_runtime::axum::{
     extract::State,
@@ -167,36 +167,21 @@ impl AgentRuntime {
         let row = rows.first().ok_or_else(|| String::from("controls_not_readable"))?;
         let switch: Value = serde_json::from_str(cell(row, 0)).unwrap_or(Value::Null);
         let failed: i64 = cell(row, 1).parse().unwrap_or(0);
-        let actions = client
-            .simple_query(&format!(
-                "SELECT entry->>'name', entry->>'description', entry->>'min_shadow_samples', \
-                   entry->>'min_accuracy', COALESCE(cases.decided, 0), COALESCE(cases.agreed, 0), \
-                   mode.value->>'mode', mode.value->>'actor', mode.value->>'reason', {} \
-                 FROM state_kv, jsonb_array_elements(value->'action_types') AS entry \
-                 LEFT JOIN state_kv mode ON mode.key = '{}' || (entry->>'name') \
-                 LEFT JOIN ({CASES} GROUP BY 1) AS cases ON cases.action = entry->>'name' \
-                 WHERE state_kv.key = '{}' ORDER BY 1",
-                time("mode.updated_at"),
-                forseti::mode_key(""),
-                crate::catalog_materializer::ACTION_TYPE_LIST_KEY
-            ))
-            .await?
-            .rows;
+        let actions = client.simple_query(&promotion::evidence_sql()).await?.rows;
         let actions: Vec<Value> = actions
             .iter()
             .map(|row| {
-                let evidence = Evidence::of(row, 2);
-                let name = cell(row, 0);
-                let executable = EXECUTABLE_ACTIONS.contains(&name);
+                let evidence = Evidence::from_row(row);
                 json!({
-                    "action_type": name, "description": cell(row, 1),
-                    "mode": if cell(row, 6) == "enforce" { "enforce" } else { "shadow" },
-                    "executable": executable,
+                    "action_type": evidence.action_type, "description": evidence.description,
+                    "mode": evidence.mode(), "executable": evidence.is_executable(),
                     "decided": evidence.decided, "agreed": evidence.agreed,
-                    "accuracy": evidence.accuracy(),
+                    "accuracy": evidence.accuracy().unwrap_or(0.0),
+                    "shadow_days": evidence.days, "min_shadow_days": evidence.min_days,
                     "min_shadow_samples": evidence.min_samples,
-                    "min_accuracy": evidence.min_accuracy, "ready": executable && evidence.is_enough(),
-                    "changed_by": cell(row, 7), "reason": cell(row, 8), "changed_at": row.get(9),
+                    "min_accuracy": evidence.min_accuracy, "ready": evidence.is_ready(),
+                    "changed_by": evidence.changed_by, "reason": evidence.reason,
+                    "changed_at": evidence.changed_at,
                 })
             })
             .collect();
@@ -373,16 +358,19 @@ impl AgentRuntime {
             return Err(invalid("Send action_type, and mode as shadow or enforce."));
         }
         let evidence = self.promotion_evidence(&action).await?;
-        if mode == "enforce" && !EXECUTABLE_ACTIONS.contains(&action.as_str()) {
+        if mode == "enforce" && !evidence.is_executable() {
             let message = String::from("The isolated executor cannot perform this action type.");
             return Err((StatusCode::CONFLICT, "no_executor_for_action", message));
         }
         if mode == "enforce" && !evidence.is_enough() {
             let message = format!(
-                "People decided {} shadow cases and agreed with {:.0}%. This action type needs {} cases and {:.0}%.",
+                "People decided {} shadow cases in {} days and agreed with {:.0}%. \
+                 This action type needs {} cases, {} days and {:.0}%.",
                 evidence.decided,
-                evidence.accuracy() * 100.0,
+                evidence.days.unwrap_or(0),
+                evidence.accuracy().unwrap_or(0.0) * 100.0,
                 evidence.min_samples,
+                evidence.min_days,
                 evidence.min_accuracy * 100.0,
             );
             return Err((StatusCode::CONFLICT, "not_enough_shadow_evidence", message));
@@ -391,7 +379,8 @@ impl AgentRuntime {
             "action_type": action, "mode": mode, "actor": actor, "reason": reason,
             "evidence": {
                 "decided": evidence.decided, "accuracy": evidence.accuracy(),
-                "min_shadow_samples": evidence.min_samples, "min_accuracy": evidence.min_accuracy,
+                "shadow_days": evidence.days, "min_shadow_samples": evidence.min_samples,
+                "min_accuracy": evidence.min_accuracy, "min_shadow_days": evidence.min_days,
             },
         });
         let state = format!("action_mode_{mode}");
@@ -401,22 +390,14 @@ impl AgentRuntime {
 
     /// How often people agreed with this action type in shadow mode, and what the catalog asks for.
     async fn promotion_evidence(&self, action: &str) -> Result<Evidence, Refusal> {
-        let name = pg_quote_literal(action);
-        let rows = PgWireClient::query_once(
-            &self.cfg,
-            &format!(
-                "SELECT entry->>'min_shadow_samples', entry->>'min_accuracy', \
-                   COALESCE(cases.decided, 0), COALESCE(cases.agreed, 0) \
-                 FROM state_kv CROSS JOIN jsonb_array_elements(value->'action_types') AS entry \
-                 LEFT JOIN ({CASES} GROUP BY 1) AS cases ON cases.action = entry->>'name' \
-                 WHERE key = '{}' AND entry->>'name' = {name} LIMIT 1",
-                crate::catalog_materializer::ACTION_TYPE_LIST_KEY
-            ),
-        )
-        .await
-        .map_err(unavailable)?
-        .rows;
-        rows.first().map(|row| Evidence::of(row, 0)).ok_or_else(unknown_action)
+        PgWireClient::query_once(&self.cfg, &promotion::evidence_sql())
+            .await
+            .map_err(unavailable)?
+            .rows
+            .iter()
+            .map(|row| Evidence::from_row(row))
+            .find(|evidence| evidence.action_type == action)
+            .ok_or_else(unknown_action)
     }
 
     /// Runs one statement that returns a row for each change, and records who asked for it.
@@ -505,40 +486,4 @@ impl AgentRuntime {
 fn unknown_action() -> Refusal {
     let message = String::from("The catalog has no such action type.");
     (StatusCode::NOT_FOUND, "unknown_action_type", message)
-}
-
-/// The shadow cases that a person decided, for each action type.
-const CASES: &str = "SELECT metadata->>'action_type' AS action, count(*) AS decided, \
-       count(*) FILTER (WHERE outcome_label = 'agreed_in_shadow') AS agreed \
-     FROM case_history WHERE purpose = 'agent_learning' \
-       AND metadata->>'person_decided' = 'true' \
-       AND outcome_label IN ('agreed_in_shadow', 'rejected')";
-
-/// What the catalog asks for before an action type may change resources, and what exists.
-struct Evidence {
-    min_samples: i64,
-    min_accuracy: f64,
-    decided: i64,
-    agreed: i64,
-}
-
-impl Evidence {
-    /// Reads four columns. A catalog entry without limits gets strict ones.
-    fn of(row: &[Option<String>], first: usize) -> Self {
-        let count = |index| cell(row, first + index).parse::<i64>().ok();
-        Self {
-            min_samples: count(0).unwrap_or(100),
-            min_accuracy: cell(row, first + 1).parse().unwrap_or(1.0),
-            decided: count(2).unwrap_or(0),
-            agreed: count(3).unwrap_or(0),
-        }
-    }
-
-    fn accuracy(&self) -> f64 {
-        if self.decided > 0 { self.agreed as f64 / self.decided as f64 } else { 0.0 }
-    }
-
-    fn is_enough(&self) -> bool {
-        self.decided >= self.min_samples && self.accuracy() >= self.min_accuracy
-    }
 }

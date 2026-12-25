@@ -112,7 +112,7 @@
           case "operator_authenticator_unconfigured":
             return tr("이 콘솔에 로그인이 설정되어 있지 않아 바꿀 수 없습니다.", "This console has no sign-in set up, so nothing can be changed here.");
           case "not_enough_shadow_evidence":
-            return tr("사람이 검토한 제안이 아직 부족해 켤 수 없습니다.", "Not enough proposals have been reviewed to turn this on.");
+            return tr("사람이 검토한 제안이나 관찰 기간이 아직 부족해 켤 수 없습니다.", "There are not enough reviewed proposals or days of observation to turn this on.");
           case "no_executor_for_action":
             return tr("이 버전에는 이 조치를 실행하는 기능이 없어 켤 수 없습니다.", "This version cannot perform this action, so it cannot be turned on.");
           case "unknown_action_type":
@@ -153,6 +153,7 @@
           executor: tr("이 버전에서는 실행할 수 없음", "This version cannot perform it"),
           samples: tr(`제안 검토 ${num(action.min_shadow_samples - action.decided)}건 더 필요`, `${num(action.min_shadow_samples - action.decided)} more reviewed proposals needed`),
           accuracy: tr(`동의 비율 ${percent(action.min_accuracy)} 이상 필요`, `At least ${percent(action.min_accuracy)} agreement needed`),
+          days: tr(`관찰 ${num(action.min_shadow_days - (action.shadow_days || 0))}일 더 필요`, `${num(action.min_shadow_days - (action.shadow_days || 0))} more days of observation needed`),
         };
         return govActionMissing(action).map((key) => texts[key]).join(", ");
       }
@@ -572,6 +573,9 @@
           check(tr("사람이 동의한 비율", "Agreement by people"), action.decided
             ? tr(`${percent(action.accuracy)} / 최소 ${percent(action.min_accuracy)}`, `${percent(action.accuracy)} of at least ${percent(action.min_accuracy)}`)
             : tr(`아직 없음 / 최소 ${percent(action.min_accuracy)}`, `None yet, at least ${percent(action.min_accuracy)}`), "accuracy"),
+          check(tr("첫 검토 후 지난 기간", "Time since the first review"), action.shadow_days == null
+            ? tr(`아직 없음 / 최소 ${num(action.min_shadow_days)}일`, `None yet, at least ${num(action.min_shadow_days)} days`)
+            : tr(`${num(action.shadow_days)}일 / 최소 ${num(action.min_shadow_days)}일`, `${num(action.shadow_days)} of at least ${num(action.min_shadow_days)} days`), "days"),
           check(tr("이 버전에서 실행", "Can this version perform it"), action.executable ? tr("가능", "Yes") : tr("불가", "No"), "executor"),
         ] : []));
         const changed = changeText(action, action?.changed_by);

@@ -283,13 +283,15 @@ pub fn sample_report_payload(window: &str, scope: &str) -> Value {
             "ontology_findings": 3,
             "exemptions_active": 0,
             "promotion_gates": {
+                "measured": true,
                 "total": 3,
+                "enforced": 0,
                 "ready": 1,
                 "blocked": 2,
                 "rows": [
-                    { "action_type_name": "remediate.tag-add", "ready": true, "current_mode": "shadow", "shadow_days": 14, "sample_count": 64, "policy_escapes": 0 },
-                    { "action_type_name": "ops.scale-out", "ready": false, "current_mode": "shadow", "shadow_days": 6, "sample_count": 12, "policy_escapes": 0 },
-                    { "action_type_name": "remediate.restrict-network-access", "ready": false, "current_mode": "shadow", "shadow_days": 9, "sample_count": 18, "policy_escapes": 0 }
+                    { "action_type_name": "remediate.tag-add", "ready": true, "current_mode": "shadow", "shadow_days": 14, "sample_count": 64, "agreed_count": 63, "accuracy": 0.984, "min_shadow_samples": 30, "min_accuracy": 0.95, "min_shadow_days": 14, "policy_escapes": null },
+                    { "action_type_name": "ops.scale-out", "ready": false, "current_mode": "shadow", "shadow_days": 6, "sample_count": 12, "agreed_count": 11, "accuracy": 0.917, "min_shadow_samples": 30, "min_accuracy": 0.95, "min_shadow_days": 14, "policy_escapes": null },
+                    { "action_type_name": "remediate.restrict-network-access", "ready": false, "current_mode": "shadow", "shadow_days": 9, "sample_count": 18, "agreed_count": 18, "accuracy": 1.0, "min_shadow_samples": 30, "min_accuracy": 0.95, "min_shadow_days": 14, "policy_escapes": null }
                 ]
             },
             "by_domain": [

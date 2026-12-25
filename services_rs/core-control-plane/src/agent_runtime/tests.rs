@@ -94,6 +94,7 @@ impl Lab {
             json!({
                 "name": name, "irreversible": false, "rollback_contract": rollback,
                 "t0_max_autonomy": "enforce_hil", "min_shadow_samples": 2, "min_accuracy": 0.9,
+                "min_shadow_days": 14,
             })
         };
         let lab = Self { db, runtime, executor };
@@ -744,6 +745,16 @@ agent_tests! {
             "reason": "ready"});
         let refused = lab.runtime.set_action_mode(&other).await.expect_err("nobody can do it");
         assert_eq!(refused.1, "no_executor_for_action");
+        let refused = lab.runtime.set_action_mode(&enforce).await.expect_err("too early");
+        assert!(refused.2.contains("2 shadow cases in 0 days"), "{}", refused.2);
+        lab.db.query("UPDATE case_history SET created_at = created_at - interval '15 days'").await;
+        let controls = lab.runtime.controls().await.expect("controls");
+        let row = controls["actions"].as_array().and_then(|rows| {
+            rows.iter().find(|row| row["action_type"] == ACTION)
+        });
+        let row = row.expect("the action type is listed");
+        assert_eq!((&row["decided"], &row["shadow_days"], &row["ready"]),
+            (&json!(2), &json!(15), &json!(true)));
         lab.runtime.set_action_mode(&enforce).await.expect("promoted");
         lab.settle().await;
         assert_eq!(lab.run_state("vm-1").await, "awaiting_approval");

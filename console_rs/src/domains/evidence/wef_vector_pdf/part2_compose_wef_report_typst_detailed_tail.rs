@@ -566,17 +566,6 @@
                 .get("action_type_name")
                 .and_then(Value::as_str)
                 .unwrap_or("—");
-            let rdy = pr.get("ready").and_then(Value::as_bool).unwrap_or(false);
-            let cmode = pr
-                .get("current_mode")
-                .and_then(Value::as_str)
-                .unwrap_or("shadow");
-            let sdays = pr.get("shadow_days").and_then(Value::as_i64).unwrap_or(0);
-            let smps = pr.get("sample_count").and_then(Value::as_i64).unwrap_or(0);
-            let escs = pr
-                .get("policy_escapes")
-                .and_then(Value::as_i64)
-                .unwrap_or(0);
             let _ = writeln!(
                 gov_rule_rows,
                 "([{}], [{}], [{}]),",
@@ -588,26 +577,8 @@
                         "승격 게이트"
                     }
                 )),
-                typst_cell(if rdy {
-                    if is_en {
-                        "Gate Ready"
-                    } else {
-                        "승격 조건 충족"
-                    }
-                } else if is_en {
-                    "Shadow Hold"
-                } else {
-                    "감시 유지"
-                }),
-                typst_cell(&if is_en {
-                    format!(
-                        "mode={cmode} · shadow {sdays}d · {smps} samples · {escs} policy escapes"
-                    )
-                } else {
-                    format!(
-                        "모드 {cmode} · 감시 관측 {sdays}일 · 표본 {smps}건 · 정책 이탈 {escs}건"
-                    )
-                })
+                typst_cell(crate::repos::governance::gate_state_text(pr, is_en)),
+                typst_cell(&crate::repos::governance::gate_evidence_text(pr, is_en))
             );
         }
 

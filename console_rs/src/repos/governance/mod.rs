@@ -126,6 +126,10 @@ use exemptions_and_gates_p2::{
     is_valid_workflow_version, sanitize_workflow_promotion_gate, sanitize_workflow_trigger,
     MAX_WORKFLOW_DRAFTS, MAX_WORKFLOW_STEPS, WORKFLOW_DRAFTS_KV_KEY, WORKFLOW_DRAFTS_WRITE_LOCK,
 };
+mod promotion_evidence;
+pub use promotion_evidence::{
+    gate_evidence_text, gate_state_text, gate_totals_text, report_promotion_gates,
+};
 mod workflow_drafts;
 pub use workflow_drafts::{
     delete_workflow_draft, fetch_knowledge, fetch_workflows, save_workflow_draft,

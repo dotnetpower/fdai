@@ -17,7 +17,7 @@ const FORM = "[data-act-form]";
 
 const action = (action_type, extra) => ({
   action_type, description: "What it does", mode: "shadow", executable: true, ready: false, decided: 0, agreed: 0, accuracy: 0,
-  min_shadow_samples: 50, min_accuracy: 0.95, changed_by: "", changed_at: null, reason: "", ...extra,
+  min_shadow_samples: 50, min_accuracy: 0.95, shadow_days: 20, min_shadow_days: 14, changed_by: "", changed_at: null, reason: "", ...extra,
 });
 const controls = (extra) => ({
   kill_switch: { stopped: false, actor: "", reason: "", changed_at: null },
@@ -26,7 +26,7 @@ const controls = (extra) => ({
   actions: [
     action("ops.start-vm", { mode: "enforce", ready: true, decided: 64, agreed: 63, accuracy: 0.984, changed_by: "Kim", changed_at: "2026-01-01T00:00:00Z", reason: "ok" }),
     action(TLS, { ready: true, decided: 52, agreed: 51, accuracy: 0.98 }),
-    action("ops.scale-in", { decided: 12, agreed: 9, accuracy: 0.75 }),
+    action("ops.scale-in", { decided: 12, agreed: 9, accuracy: 0.75, shadow_days: 3 }),
     action("remediate.enable-rbac", { executable: false, decided: 80, agreed: 80, accuracy: 1 }),
   ],
   drafts: [{ candidate_id: "c1", rule_id: "draft.<img src=x onerror=window.injected=1>", resource_type: "vm", severity: "high", evidence: 7, created_at: "2026-01-01T00:00:00Z" }],

@@ -257,6 +257,7 @@
       if (!action.executable) out.push("executor");
       if (action.decided < action.min_shadow_samples) out.push("samples");
       if (!action.decided || action.accuracy < action.min_accuracy) out.push("accuracy");
+      if (action.min_shadow_days && !(action.shadow_days >= action.min_shadow_days)) out.push("days");
       return out;
     }
 
