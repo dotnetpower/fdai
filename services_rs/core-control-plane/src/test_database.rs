@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 const DSN_ENV: &str = "FDAI_VALIDATION_DATABASE_URL";
-const TEMPLATE_LOCK: i64 = 7_402_155_001;
+const ROLE_LOCK: i64 = 7_402_155_001;
 
 pub(crate) struct TestDatabase {
     pub(crate) cfg: PgConnectionConfig,
@@ -71,14 +71,37 @@ fn migrations() -> (String, Vec<String>) {
     (format!("fdai_schema_{}", &digest[7..23]), files)
 }
 
-async fn ensure_template(server: &PgConnectionConfig) -> String {
-    let (template, files) = migrations();
+/// Waits until no other test changes roles. All databases of a server share the roles, and
+/// PostgreSQL rejects two changes to one role at the same time ("tuple concurrently updated").
+///
+/// `server` must be the configuration of the DSN itself, because an advisory lock belongs to one
+/// database. The lock ends with the returned connection.
+async fn lock_roles(server: &PgConnectionConfig) -> PgWireClient {
     let mut lock = PgWireClient::connect(server).await.expect("connect");
     // Poll, because the client gives up on a query that waits for several seconds.
-    let try_lock = format!("SELECT pg_try_advisory_lock({TEMPLATE_LOCK})::text");
+    let try_lock = format!("SELECT pg_try_advisory_lock({ROLE_LOCK})::text");
     while lock.simple_query(&try_lock).await.expect("lock").rows[0][0].as_deref() != Some("true") {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
+    lock
+}
+
+/// Runs the `DO $role$` block of a shipped role migration, without its grants on tables that a
+/// small test database does not have.
+#[allow(dead_code)] // Not every crate that shares this file needs it.
+pub(crate) async fn create_role(server: &PgConnectionConfig, migration: &str) {
+    let start = migration.find("DO $role$").expect("role block start");
+    let end = "$role$;";
+    let length = migration[start..].find(end).expect("role block end") + end.len();
+    let lock = lock_roles(server).await;
+    query(server, &migration[start..start + length]).await;
+    let _ = lock.terminate().await;
+}
+
+/// Returns the name of the template database, and creates it if this server has none yet.
+pub(crate) async fn ensure_template(server: &PgConnectionConfig) -> String {
+    let (template, files) = migrations();
+    let lock = lock_roles(server).await;
     let ready = format!("SELECT 1 FROM pg_database WHERE datname = '{template}'");
     if query(server, &ready).await.is_empty() {
         let building = format!("{template}_building");
