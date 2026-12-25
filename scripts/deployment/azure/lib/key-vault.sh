@@ -567,8 +567,8 @@ fdai_kv_aks_converge() {
   return 1
 }
 
-# fdai_kv_aks_probe_start <ns> <class> <service account> <image> <KEY>
-# Starts a small pod that reads one key, to prove the vault path before a running database depends on it.
+# fdai_kv_aks_probe_start <ns> <class> <service account> <image> <KEY> [<second class> <KEY>]
+# Starts a small pod that reads the keys, to prove the vault path before a running database depends on it.
 # The filled Secret lives as long as a pod mounts it, so the caller stops the probe afterwards.
 fdai_kv_aks_probe_start() {
   local ns="$1" class="$2" sa="$3" image="$4" key="$5"
@@ -584,6 +584,7 @@ fdai_kv_aks_probe_start() {
             resources:{requests:{cpu:"10m",memory:"16Mi"},limits:{cpu:"100m",memory:"64Mi"}},
             securityContext:{allowPrivilegeEscalation:false, readOnlyRootFilesystem:true, capabilities:{drop:["ALL"]}}}]}}}}' \
     | fdai_kv_aks_attach "$class" "$key" \
+    | if [[ -n "${6:-}" ]]; then fdai_kv_aks_attach "$6" "$7"; else cat; fi \
     | kubectl -n "$ns" apply -f - >/dev/null || return 1
   fdai_kv_aks_rollout "$ns" deployment/fdai-kv-check 300s >/dev/null
 }

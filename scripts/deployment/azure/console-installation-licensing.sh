@@ -176,7 +176,7 @@ create_profiled_core_aca() {
            env:($vars + [{name:"FDAI_RUNTIME_INSTALLATION_CREDENTIAL",secretRef:"installation-credential"},
                          {name:"FDAI_RUNTIME_ENTITLEMENT_RECIPIENT_KEY",secretRef:"entitlement-recipient"}])}]}}}
        + (if ($tags | length) > 0 then {tags: $tags} else {} end))
-    ' >"$body_file" || return 1
+    ' | fdai_pg_tls_aca_mount "${PG_CA_PEM:-}" >"$body_file" || return 1
   put_aca_resource_with_acr_retry \
     "${ARM_ENDPOINT:-https://management.azure.com}/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${CA_CORE_NAME:-ca-fdai-core}?api-version=2025-01-01" \
     "$body_file" "${CA_CORE_NAME:-ca-fdai-core}" || {

@@ -188,7 +188,10 @@ scripts/deployment/azure/deploy-console-azure.sh \
    적용합니다(`--database managed`는 SSL 필수 Azure PostgreSQL Flexible Server 또는 `--pg-server`
    재사용, `--runtime aca --database self-hosted`는 ACA 내부 TCP 컨테이너, `--runtime aks
    --database self-hosted`는 [`deploy_rs/k8s-postgres-statefulset.yaml`](../../deploy_rs/k8s-postgres-statefulset.yaml)
-   기반 AKS `StatefulSet`).
+   기반 AKS `StatefulSet`). 자체 호스팅 데이터베이스는 전용 인증서를 사용하고, FDAI는
+   `sslmode=verify-full`로 연결합니다. 인증서는 약 10년간 유효하며, 남은 기간이 90일 미만일 때
+   스크립트를 다시 실행하면 교체됩니다. 0.5.18보다 오래된 FDAI 이미지는 이 인증서를 검증할 수
+   없습니다.
 4. 테넌트에 바인딩된 Entra ID v2 앱 등록(`Owner`, `Approver`, `Contributor`, `Reader` 역할)을
    생성하고, 실행 계정에 `Owner` 역할을 할당하며, 32바이트 이상의 `FDAI_EASY_AUTH_ASSERTION_KEY`
    시크릿을 생성합니다. 애플리케이션 비밀은 Azure Key Vault에 저장합니다. 자세한 내용은

@@ -190,6 +190,9 @@ If you omit `--region`:
    (`--runtime aca --database self-hosted`), or the AKS `StatefulSet` in
    [`deploy_rs/k8s-postgres-statefulset.yaml`](../../deploy_rs/k8s-postgres-statefulset.yaml)
    (`--runtime aks --database self-hosted`), then applies all repository SQL migrations.
+   A self-hosted database gets its own certificate, and FDAI connects with `sslmode=verify-full`.
+   The certificate lasts about 10 years; running the script again replaces it when fewer than 90 days
+   remain. FDAI images older than 0.5.18 can't verify this certificate.
 4. Creates a tenant-bound Entra ID v2 App Registration (`Owner`, `Approver`, `Contributor`, and
    `Reader` roles), assigns `Owner` to the signed-in operator, and generates a 32+ byte
    `FDAI_EASY_AUTH_ASSERTION_KEY` secret.

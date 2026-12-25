@@ -2587,6 +2587,7 @@ ensure_fdai_base_tags
 PG_RG="${EXISTING_PG_RG:-$RG}"
 PG_USER="fdaiadmin"
 PG_DB="fdai"
+AKS_PG_HOST="fdai-postgres.${K8S_NAMESPACE}.svc.cluster.local"
 
 print_planned_resource_names
 if [[ -t 0 && "$AUTO_APPROVE_NAMES" != "1" ]]; then
@@ -3255,11 +3256,67 @@ key_vault_grant_pairs() {
     KEY_VAULT_GRANTS+=("${UAMI_CONSOLE_PRINCIPAL}|microsoft-provider-authentication-secret")
   fi
   if [[ "$DATABASE_MODE" == "self-hosted" ]]; then
-    KEY_VAULT_GRANTS+=("${UAMI_CONSOLE_PRINCIPAL}|pg-password")
+    KEY_VAULT_GRANTS+=("${UAMI_CONSOLE_PRINCIPAL}|pg-password" "${UAMI_CONSOLE_PRINCIPAL}|pg-server-tls")
   fi
   if [[ -n "${LICENSING_CREDENTIAL:-}" ]]; then
     KEY_VAULT_GRANTS+=("${UAMI_CORE_PRINCIPAL}|installation-credential" "${UAMI_CORE_PRINCIPAL}|entitlement-recipient")
   fi
+}
+
+# CA certificate of the self-hosted PostgreSQL. It stays empty for a managed database.
+PG_CA_PEM=""
+
+# prepare_pg_tls <current bundle or empty> <database host>
+# Sets PG_TLS_PEM and PG_CA_PEM. Keeps the current certificate while it is usable; PG_TLS_NEW=1 otherwise.
+prepare_pg_tls() {
+  PG_TLS_NEW=0
+  if [[ -n "$1" ]] && fdai_pg_tls_usable "$1" "$2"; then
+    PG_TLS_PEM="$1"
+  else
+    echo "[deploy-console-azure] Creating the TLS certificate of the self-hosted PostgreSQL ($2)..."
+    PG_TLS_PEM="$(fdai_pg_tls_generate "$2")"
+    PG_TLS_NEW=1
+  fi
+  PG_CA_PEM="$(fdai_pg_tls_ca "$PG_TLS_PEM")"
+  if [[ "$IMAGE_TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && ! fdai_version_ge "$IMAGE_TAG" 0.5.18; then
+    echo "[deploy-console-azure] WARN: app images before 0.5.18 cannot check the certificate of the self-hosted PostgreSQL and will not connect. Use 0.5.18 or later." >&2
+  fi
+}
+
+# The apps of expand-enterprise-topology.sh read the same database URL. They need the CA file before the URL
+# asks for it.
+ENTERPRISE_ACA_WORKLOADS=(containerApps/ca-fdai-executor containerApps/ca-fdai-ingestion containerApps/ca-fdai-doc-worker jobs/caj-fdai-canary jobs/caj-fdai-cost-collector)
+ENTERPRISE_AKS_WORKLOADS=(deployment/fdai-isolated-executor deployment/fdai-document-ingestion-api deployment/fdai-document-processing-worker cronjob/fdai-canary cronjob/fdai-cost-collector)
+
+mount_pg_ca_on_enterprise_aca() {
+  local resource id json secrets rc
+  [[ -n "$PG_CA_PEM" ]] || return 0
+  for resource in "${ENTERPRISE_ACA_WORKLOADS[@]}"; do
+    id="/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/${resource}"
+    rc=0
+    json="$(az_read rest --method GET --uri "${ARM_ENDPOINT}${id}?api-version=2025-01-01" -o json)" || rc=$?
+    [[ "$rc" -eq 3 ]] && continue
+    [[ "$rc" -eq 0 ]] || return 1
+    fdai_pg_tls_aca_has_ca "$PG_CA_PEM" "$json" && continue
+    secrets="$(az_read rest --method POST --uri "${ARM_ENDPOINT}${id}/listSecrets?api-version=2025-01-01" --query value -o json)" || return 1
+    echo "[deploy-console-azure] Giving '${resource##*/}' the CA certificate of the database..."
+    # The secrets reach jq through a file descriptor, never as an argument.
+    jq -c --slurpfile secrets <(fdai_kv_strip_ref_values <<<"$secrets") \
+      '{properties:{configuration:{secrets:$secrets[0]}, template:(.properties.template | del(.revisionSuffix))}}' <<<"$json" \
+      | fdai_pg_tls_aca_mount "$PG_CA_PEM" | fdai_aca_send_with_refs PATCH "$id" || return 1
+  done
+}
+
+mount_pg_ca_on_enterprise_aks() {
+  local workload json
+  [[ -n "$PG_CA_PEM" ]] || return 0
+  for workload in "${ENTERPRISE_AKS_WORKLOADS[@]}"; do
+    json="$(kubectl -n "$K8S_NAMESPACE" get "$workload" --ignore-not-found -o json </dev/null)" || return 1
+    [[ -n "$json" ]] || continue
+    grep -qF "$(fdai_sha256 <<<"$PG_CA_PEM")" <<<"$json" && continue
+    echo "[deploy-console-azure] Giving '${workload}' the CA certificate of the database..."
+    fdai_pg_tls_aks_mount "$PG_CA_PEM" <<<"$json" | kubectl -n "$K8S_NAMESPACE" replace -f - >/dev/null || return 1
+  done
 }
 
 # Read-only check for the stage skip; sets STAGE_DRIFT_REASON when something is missing.
@@ -5334,8 +5391,16 @@ if [[ "$RUNTIME" == "aca" ]]; then
       EXISTING_PG_PW="$(az containerapp secret show -g "$RG" -n "$CA_POSTGRES_NAME" --secret-name pg-password --query value -o tsv 2>/dev/null || true)"
       if [[ "$_PG_APP_PROV" != "Succeeded" || -z "$_PG_APP_READY" || "$_PG_APP_READY" != "$_PG_APP_LATEST" || -z "$EXISTING_PG_PW" ]]; then
         _ACA_INFRA_OK=0; STAGE_DRIFT_REASON="self-hosted Postgres '${CA_POSTGRES_NAME}' not ready or pg-password secret missing (state=${_PG_APP_PROV:-missing}, ready=${_PG_APP_READY:-none}, latest=${_PG_APP_LATEST:-none})"
-      elif ! fdai_kv_app_uses_refs "$(az containerapp show -g "$RG" -n "$CA_POSTGRES_NAME" -o json 2>/dev/null || true)" pg-password; then
-        _ACA_INFRA_OK=0; STAGE_DRIFT_REASON="self-hosted Postgres '${CA_POSTGRES_NAME}' keeps its password outside Key Vault"
+      elif ! fdai_kv_app_uses_refs "$(az containerapp show -g "$RG" -n "$CA_POSTGRES_NAME" -o json 2>/dev/null || true)" pg-password pg-server-tls; then
+        _ACA_INFRA_OK=0; STAGE_DRIFT_REASON="self-hosted Postgres '${CA_POSTGRES_NAME}' does not read its password and TLS certificate from Key Vault"
+      else
+        PG_TLS_PEM="$(az containerapp secret show -g "$RG" -n "$CA_POSTGRES_NAME" --secret-name pg-server-tls -o json 2>/dev/null | jq -r '.value // empty' || true)"
+        if [[ -n "$PG_TLS_PEM" ]] && fdai_pg_tls_usable "$PG_TLS_PEM" "$CA_POSTGRES_NAME"; then
+          PG_CA_PEM="$(fdai_pg_tls_ca "$PG_TLS_PEM")"
+        else
+          _ACA_INFRA_OK=0; STAGE_DRIFT_REASON="TLS certificate of the self-hosted Postgres '${CA_POSTGRES_NAME}' missing or about to expire"
+        fi
+        unset PG_TLS_PEM
       fi
     fi
     if [[ "$_ACA_INFRA_OK" -eq 1 ]]; then
@@ -5349,7 +5414,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
       if [[ "$DATABASE_MODE" == "self-hosted" ]]; then
         PG_PW="$EXISTING_PG_PW"
         unset EXISTING_PG_PW
-        FDAI_DB_DSN="postgresql://${PG_USER}:${PG_PW}@${CA_POSTGRES_NAME}:5432/${PG_DB}?sslmode=disable"
+        FDAI_DB_DSN="$(fdai_pg_tls_dsn "$PG_USER" "$PG_PW" "$CA_POSTGRES_NAME" "$PG_DB")"
         _DB_PREEXISTED=1
       fi
       _ACA_INFRA_SKIPPED=1
@@ -5653,6 +5718,19 @@ if [[ "$RUNTIME" == "aca" ]]; then
     if [[ "$_pgpw_in_vault" -eq 0 ]]; then
       printf '%s' "$PG_PW" | fdai_kv_put_secret pg-password
     fi
+    _pg_tls_cur=""
+    if [[ "$_pgpw_rc" -eq 0 ]]; then
+      _pg_app_json="$(az_read containerapp show -g "$RG" -n "$CA_POSTGRES_NAME" -o json)"
+      if fdai_kv_app_uses_refs "$_pg_app_json" pg-server-tls; then
+        _pg_tls_cur="$(az_read containerapp secret show -g "$RG" -n "$CA_POSTGRES_NAME" --secret-name pg-server-tls -o json | jq -r '.value // empty')"
+      fi
+      unset _pg_app_json
+    fi
+    prepare_pg_tls "$_pg_tls_cur" "$CA_POSTGRES_NAME"
+    unset _pg_tls_cur
+    if [[ "$PG_TLS_NEW" -eq 1 ]]; then
+      printf '%s' "$PG_TLS_PEM" | fdai_kv_put_secret pg-server-tls
+    fi
     STORAGE_MOUNTED=0
     MOUNT_TYPE=""
     MOUNT_OPTIONS=""
@@ -5745,7 +5823,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
       fi
     fi
 
-    PG_STARTUP_WRAPPER='(for _ in $(seq 1 60); do if pg_isready -h 127.0.0.1 -p 5432 -q 2>/dev/null; then esc_u="$(printf "%s" "$POSTGRES_USER" | sed "s/\"/\"\"/g")"; esc_p="$(printf "%s" "$POSTGRES_PASSWORD" | sed "s/'\''/'\'''\''/g")"; if printf "SET log_statement = '\''none'\''; ALTER ROLE \"%s\" WITH PASSWORD '\''%s'\'';\n" "$esc_u" "$esc_p" | psql -U "$POSTGRES_USER" -d postgres -v ON_ERROR_STOP=1 >/dev/null 2>&1; then break; fi; fi; sleep 2; done) & exec docker-entrypoint.sh postgres -c log_connections=on -c "log_line_prefix=%m [%p] %q%u@%d/%a/%h "'
+    PG_STARTUP_WRAPPER="$(fdai_pg_tls_server_setup)"'(for _ in $(seq 1 60); do if pg_isready -h 127.0.0.1 -p 5432 -q 2>/dev/null; then esc_u="$(printf "%s" "$POSTGRES_USER" | sed "s/\"/\"\"/g")"; esc_p="$(printf "%s" "$POSTGRES_PASSWORD" | sed "s/'\''/'\'''\''/g")"; if printf "SET log_statement = '\''none'\''; ALTER ROLE \"%s\" WITH PASSWORD '\''%s'\'';\n" "$esc_u" "$esc_p" | psql -U "$POSTGRES_USER" -d postgres -v ON_ERROR_STOP=1 >/dev/null 2>&1; then break; fi; fi; sleep 2; done) & exec docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file="$pg_tls_file" -c ssl_key_file="$pg_tls_file" -c log_connections=on -c "log_line_prefix=%m [%p] %q%u@%d/%a/%h "'
     PG_PUT_JSON="$(mktemp /tmp/.fdai-aca-pg-put-XXXXXX.json)"
     TEMP_FILES+=("$PG_PUT_JSON")
     jq -n \
@@ -5756,7 +5834,8 @@ if [[ "$RUNTIME" == "aca" ]]; then
       --arg img "$PG_ACA_IMAGE" \
       --arg pgUser "$PG_USER" \
       --arg pgDb "$PG_DB" \
-      --argjson pgSecrets "$(fdai_kv_ref_json "$UAMI_CONSOLE_ID" pg-password)" \
+      --argjson pgSecrets "$(fdai_kv_ref_json "$UAMI_CONSOLE_ID" pg-password pg-server-tls)" \
+      --arg pgTlsSha "$(fdai_sha256 <<<"$PG_TLS_PEM")" \
       --arg pgCmd "$PG_STARTUP_WRAPPER" \
       --arg useAcr "$PG_USE_ACR" \
       --arg mounted "$STORAGE_MOUNTED" \
@@ -5792,6 +5871,8 @@ if [[ "$RUNTIME" == "aca" ]]; then
               env: [
                 { name: "POSTGRES_USER", value: $pgUser },
                 { name: "POSTGRES_PASSWORD", secretRef: "pg-password" },
+                { name: "FDAI_PG_SERVER_TLS", secretRef: "pg-server-tls" },
+                { name: "FDAI_PG_SERVER_TLS_SHA256", value: $pgTlsSha },
                 { name: "POSTGRES_DB", value: $pgDb },
                 { name: "PGDATA", value: "/var/lib/postgresql/data/pgdata" }
               ],
@@ -5810,6 +5891,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
           }
         }
       } + (if ($tags | length) > 0 then { tags: $tags } else {} end))' > "$PG_PUT_JSON"
+    unset PG_TLS_PEM
     PG_PUT_URI="${ARM_ENDPOINT}/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${CA_POSTGRES_NAME}?api-version=2024-03-01"
     PG_PROV="InProgress"
     PG_READY=""
@@ -5859,7 +5941,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
       echo "ERROR: Self-hosted PostgreSQL Container App '${CA_POSTGRES_NAME}' did not reach a ready revision (provisioningState=${PG_PROV:-unknown}, latestReadyRevision=${PG_READY:-none}, latestRevision=${PG_LATEST:-none}, image=${PG_ACA_IMAGE}). Inspect the revision status and logs above (registry access, startup probe, or storage volume mount), then resume." >&2
       exit 1
     fi
-    FDAI_DB_DSN="postgresql://${PG_USER}:${PG_PW}@${CA_POSTGRES_NAME}:5432/${PG_DB}?sslmode=disable"
+    FDAI_DB_DSN="$(fdai_pg_tls_dsn "$PG_USER" "$PG_PW" "$CA_POSTGRES_NAME" "$PG_DB")"
   fi
   if [[ "$_ACA_INFRA_EXISTED_BEFORE" -eq 1 ]]; then
     emit_stage_repaired runtime_infra
@@ -5983,6 +6065,7 @@ MIG_DOCKER_EOF
       --arg pgUser "$PG_USER" \
       --arg pgDb "$PG_DB" \
       --arg pgPw "$PG_PW" \
+      --arg pgCaFile "${FDAI_PG_CA_DIR}/ca.crt" \
       --argjson tags "$(az_tags_json_for_component "db-migrator")" \
       '({
         location: $loc,
@@ -6009,12 +6092,14 @@ MIG_DOCKER_EOF
                 { name: "PGPORT", value: "5432" },
                 { name: "PGUSER", value: $pgUser },
                 { name: "PGDATABASE", value: $pgDb },
-                { name: "PGPASSWORD", secretRef: "pg-password" }
+                { name: "PGPASSWORD", secretRef: "pg-password" },
+                { name: "PGSSLMODE", value: "verify-full" },
+                { name: "PGSSLROOTCERT", value: $pgCaFile }
               ]
             }]
           }
         }
-      } + (if ($tags | length) > 0 then { tags: $tags } else {} end))' > "$MIG_JOB_JSON"
+      } + (if ($tags | length) > 0 then { tags: $tags } else {} end))' | fdai_pg_tls_aca_mount "$PG_CA_PEM" > "$MIG_JOB_JSON"
     put_aca_resource_with_acr_retry \
       "${ARM_ENDPOINT}/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/jobs/${CAJ_MIGRATE_NAME}?api-version=2024-03-01" \
       "$MIG_JOB_JSON" \
@@ -6049,7 +6134,6 @@ MIG_DOCKER_EOF
     az containerapp job delete -g "$RG" -n "$CAJ_MIGRATE_NAME" --yes >/dev/null 2>&1 || true
     echo "[deploy-console-azure] Self-hosted ACA PostgreSQL migrations verified via ACA Job (${MIG_EXEC_NAME}, ${CA_POSTGRES_NAME}:5432)"
 
-    FDAI_DB_DSN="postgresql://${PG_USER}:${PG_PW}@${CA_POSTGRES_NAME}:5432/${PG_DB}?sslmode=disable"
     unset PG_PW
   elif [[ "$DEFER_PRIVATE_PG_MIGRATION" == "1" ]]; then
     if [[ "$PREBUILT_MIGRATOR_AVAILABLE" != "1" ]]; then
@@ -6229,6 +6313,11 @@ MIG_PRIV_DOCKER_EOF
         || ! fdai_kv_app_uses_refs "$_OP_APP_JSON" fdai-database-url easy-auth-assertion-key operator-control-token \
         || ! fdai_kv_app_uses_refs "$_CON_APP_JSON" fdai-database-url easy-auth-assertion-key operator-control-token microsoft-provider-authentication-secret; then
         echo "[deploy-console-azure] The installed apps do not read all secrets from Key Vault '${FDAI_KV_NAME}'; updating the apps."
+        _WL_OK=0
+      elif ! fdai_pg_tls_aca_has_ca "$PG_CA_PEM" "$_CORE_APP_JSON" \
+        || ! fdai_pg_tls_aca_has_ca "$PG_CA_PEM" "$_OP_APP_JSON" \
+        || ! fdai_pg_tls_aca_has_ca "$PG_CA_PEM" "$_CON_APP_JSON"; then
+        echo "[deploy-console-azure] The installed apps do not have the current CA certificate of the database; updating the apps."
         _WL_OK=0
       fi
       if [[ "$_WL_OK" -eq 1 ]]; then
@@ -6447,11 +6536,13 @@ MIG_PRIV_DOCKER_EOF
             }]
           }
         }
-      } + (if ($tags | length) > 0 then { tags: $tags } else {} end))' > "$put_json"
+      } + (if ($tags | length) > 0 then { tags: $tags } else {} end))' | fdai_pg_tls_aca_mount "$PG_CA_PEM" > "$put_json"
     put_aca_resource_with_acr_retry "$app_uri" "$put_json" "$app_name"
     rm -f "$put_json"
     wait_containerapp_provisioned "$app_name"
   }
+
+  mount_pg_ca_on_enterprise_aca
 
   # Write every value before an app refers to it.
   printf '%s' "$FDAI_DB_DSN" | fdai_kv_put_secret fdai-database-url
@@ -7038,13 +7129,18 @@ if [[ -n "$_AKS_INFO_JSON" ]]; then
       elif [[ "$DATABASE_MODE" == "self-hosted" ]]; then
         EXISTING_AKS_PG_PW="$(fdai_kv_aks_secret_value "$K8S_NAMESPACE" fdai-kv-postgres POSTGRES_PASSWORD || true)"
         _AKS_PG_READY_REPS="$(kubectl -n "$K8S_NAMESPACE" get statefulset fdai-postgres -o jsonpath='{.status.readyReplicas}' 2>/dev/null || echo 0)"
-        if [[ -n "$EXISTING_AKS_PG_PW" && "${_AKS_PG_READY_REPS:-0}" =~ ^[1-9][0-9]*$ ]]; then
-          FDAI_DB_DSN="postgresql://${PG_USER}:${EXISTING_AKS_PG_PW}@fdai-postgres.${K8S_NAMESPACE}.svc.cluster.local:5432/${PG_DB}?sslmode=disable"
+        PG_TLS_PEM="$(fdai_kv_aks_secret_value "$K8S_NAMESPACE" fdai-kv-postgres-tls FDAI_PG_SERVER_TLS || true)"
+        if [[ -z "$PG_TLS_PEM" ]] || ! fdai_pg_tls_usable "$PG_TLS_PEM" "$AKS_PG_HOST"; then
+          _AKS_OK=0; STAGE_DRIFT_REASON="TLS certificate of the AKS self-hosted Postgres missing or about to expire"
+        elif [[ -n "$EXISTING_AKS_PG_PW" && "${_AKS_PG_READY_REPS:-0}" =~ ^[1-9][0-9]*$ ]]; then
+          PG_CA_PEM="$(fdai_pg_tls_ca "$PG_TLS_PEM")"
+          FDAI_DB_DSN="$(fdai_pg_tls_dsn "$PG_USER" "$EXISTING_AKS_PG_PW" "$AKS_PG_HOST" "$PG_DB")"
           unset EXISTING_AKS_PG_PW
           _DB_PREEXISTED=1
         else
           _AKS_OK=0; STAGE_DRIFT_REASON="AKS self-hosted Postgres not ready or its password not read from Key Vault"
         fi
+        unset PG_TLS_PEM
       fi
     fi
     if [[ "$_AKS_OK" -eq 1 ]]; then
@@ -7319,8 +7415,22 @@ PGSA_EOF
   fdai_kv_aks_apply_class "$K8S_NAMESPACE" fdai-kv-postgres "$UAMI_CONSOLE_CLIENT_ID" "$TENANT_ID" pg-password=POSTGRES_PASSWORD
   start_aks_kv_check() {
     CLEANUP_AKS_KV_CHECK=1
-    fdai_kv_aks_probe_start "$K8S_NAMESPACE" fdai-kv-postgres fdai-postgres-sa "$AKS_PG_IMAGE" POSTGRES_PASSWORD
+    fdai_kv_aks_probe_start "$K8S_NAMESPACE" fdai-kv-postgres fdai-postgres-sa "$AKS_PG_IMAGE" POSTGRES_PASSWORD \
+      fdai-kv-postgres-tls FDAI_PG_SERVER_TLS
   }
+
+  _aks_tls_rc=0
+  PG_TLS_PEM="$(fdai_kv_aks_first_value "$K8S_NAMESPACE" FDAI_PG_SERVER_TLS fdai-kv-postgres-tls)" || _aks_tls_rc=$?
+  if [[ "$_aks_tls_rc" -eq 1 ]]; then
+    echo "ERROR: could not read the PostgreSQL TLS certificate from Kubernetes. Resume to try again." >&2
+    exit 1
+  fi
+  prepare_pg_tls "$PG_TLS_PEM" "$AKS_PG_HOST"
+  if [[ "$PG_TLS_NEW" -eq 1 ]]; then
+    printf '%s' "$PG_TLS_PEM" | fdai_kv_put_secret pg-server-tls
+  fi
+  fdai_kv_aks_apply_class "$K8S_NAMESPACE" fdai-kv-postgres-tls "$UAMI_CONSOLE_CLIENT_ID" "$TENANT_ID" pg-server-tls=FDAI_PG_SERVER_TLS
+  fdai_kv_aks_drop_stale_secret "$K8S_NAMESPACE" fdai-kv-postgres-tls FDAI_PG_SERVER_TLS "$PG_TLS_PEM"
 
   _aks_pw_rc=0
   PG_PW="$(fdai_kv_aks_first_value "$K8S_NAMESPACE" POSTGRES_PASSWORD fdai-kv-postgres fdai-postgres-auth)" || _aks_pw_rc=$?
@@ -7345,27 +7455,31 @@ PGSA_EOF
   # Prove the Key Vault path before a running database starts to depend on it.
   _aks_pg_refs="$(kubectl -n "$K8S_NAMESPACE" get statefulset fdai-postgres -o json 2>/dev/null \
     | jq -r '[.spec.template.spec.volumes[]?.name] | join(",")' 2>/dev/null || true)"
-  if [[ ",${_aks_pg_refs}," != *",fdai-kv-postgres,"* && "${CLEANUP_AKS_KV_CHECK:-0}" != "1" ]] \
+  if [[ ( ",${_aks_pg_refs}," != *",fdai-kv-postgres,"* || ",${_aks_pg_refs}," != *",fdai-kv-postgres-tls,"* ) && "${CLEANUP_AKS_KV_CHECK:-0}" != "1" ]] \
     && kubectl -n "$K8S_NAMESPACE" get statefulset fdai-postgres >/dev/null 2>&1; then
     echo "[deploy-console-azure] Checking that AKS pods can read Key Vault before PostgreSQL moves to it..."
     start_aks_kv_check || exit 1
   fi
   kubectl -n "$K8S_NAMESPACE" create --dry-run=client -f "$ROOT/deploy_rs/k8s-postgres-statefulset.yaml" -o json \
-    | jq -cs --arg image "$AKS_PG_IMAGE" --arg user "$PG_USER" --arg db "$PG_DB" '
+    | jq -cs --arg image "$AKS_PG_IMAGE" --arg user "$PG_USER" --arg db "$PG_DB" \
+        --arg tlsSha "$(fdai_sha256 <<<"$PG_TLS_PEM")" '
         {apiVersion:"v1", kind:"List", items: [.[] | if .kind == "List" then .items[] else . end
-          | if .kind == "StatefulSet" then .spec.template.spec.containers[0] |= (.image = $image
+          | if .kind == "StatefulSet" then .spec.template.metadata.annotations["fdai.io/pg-tls-sha256"] = $tlsSha
+              | .spec.template.spec.containers[0] |= (.image = $image
               | .env |= map(if .name == "POSTGRES_USER" then .value = $user elif .name == "POSTGRES_DB" then .value = $db else . end))
             else . end]}' \
     | kubectl -n "$K8S_NAMESPACE" apply -f - >/dev/null
   echo "[deploy-console-azure] Waiting for AKS self-hosted PostgreSQL StatefulSet fdai-postgres-0..."
   fdai_kv_aks_rollout "$K8S_NAMESPACE" statefulset/fdai-postgres 300s
+  fdai_kv_aks_converge "$K8S_NAMESPACE" statefulset/fdai-postgres fdai-kv-postgres-tls FDAI_PG_SERVER_TLS "$PG_TLS_PEM"
+  unset PG_TLS_PEM
   if [[ "${CLEANUP_AKS_KV_CHECK:-0}" == "1" ]]; then
     fdai_kv_aks_probe_stop "$K8S_NAMESPACE"
     CLEANUP_AKS_KV_CHECK=0
   fi
   fdai_kv_aks_retire_secret "$K8S_NAMESPACE" fdai-postgres-auth \
     POSTGRES_USER "$PG_USER" POSTGRES_PASSWORD "$PG_PW" POSTGRES_DB "$PG_DB"
-  FDAI_DB_DSN="postgresql://${PG_USER}:${PG_PW}@fdai-postgres.${K8S_NAMESPACE}.svc.cluster.local:5432/${PG_DB}?sslmode=disable"
+  FDAI_DB_DSN="$(fdai_pg_tls_dsn "$PG_USER" "$PG_PW" "$AKS_PG_HOST" "$PG_DB")"
   unset PG_PW
 fi
 if [[ "$_AKS_INFRA_EXISTED_BEFORE" -eq 1 ]]; then
@@ -7376,6 +7490,11 @@ fi
 fi
 if [[ "$NETWORK_MODE" != "public" ]]; then
   restore_acr_private_if_temporarily_opened
+fi
+
+if [[ -n "$PG_CA_PEM" ]]; then
+  fdai_pg_tls_aks_apply_ca "$K8S_NAMESPACE" "$PG_CA_PEM"
+  mount_pg_ca_on_enterprise_aks
 fi
 
 # Key Vault holds the values; each app mounts only its own class with its own identity.
@@ -7662,6 +7781,7 @@ render_and_apply_aks_deployment() {
       else
         cat
       fi \
+    | fdai_pg_tls_aks_mount "$PG_CA_PEM" \
     | kubectl -n "$K8S_NAMESPACE" apply -f - >/dev/null
   rm -f "$rendered_json"
 }
