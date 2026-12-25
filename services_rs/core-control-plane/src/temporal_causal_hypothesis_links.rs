@@ -3,7 +3,7 @@
 //! resources.
 
 use crate::telemetry_concept_map::canonical_sha256_graph_digest;
-use crate::temporal_causal_pairs::{EvidenceKey, Judged};
+use crate::temporal_causal_pairs::Judged;
 use fdai_domain_core::ontology_catalog::sha256_prefixed;
 use fdai_domain_core::temporal_causal::{CausalEvidenceGrade, TemporalCausalVerdict};
 use fdai_http_runtime::pg_adapter::temporal_causal_pg::{
@@ -51,10 +51,10 @@ pub(crate) struct Stored {
 /// The graph ids of resources, by their lower case form.
 async fn graph_ids(
     client: &mut PgWireClient,
-    judged: &BTreeMap<EvidenceKey, Judged>,
+    judged: &[Judged],
 ) -> Result<BTreeMap<String, String>, String> {
     let wanted: BTreeSet<String> = judged
-        .values()
+        .iter()
         .filter(|j| decision(&j.verdict).is_some())
         .filter_map(|j| j.pair.resources.as_ref())
         .flat_map(|(cause, effect)| [cause.to_ascii_lowercase(), effect.to_ascii_lowercase()])
@@ -73,10 +73,10 @@ async fn graph_ids(
 }
 
 /// Replaces the stored results of the last pass in one transaction, so that a relation that is no
-/// longer found does not stay as evidence.
+/// longer found does not stay as evidence. `judged` is sorted, the strongest result first.
 pub(crate) async fn store_results(
     client: &mut PgWireClient,
-    judged: &BTreeMap<EvidenceKey, Judged>,
+    judged: &[Judged],
     now_iso: &str,
 ) -> Result<Stored, String> {
     let ids = graph_ids(client, judged).await?;
@@ -86,7 +86,9 @@ pub(crate) async fn store_results(
          ('temporal_causes', 'cross_domain_temporal_causes', 'topology_temporal_causes')",
     )];
     let (mut nodes, mut links) = (Vec::new(), Vec::new());
-    for (key, Judged { pair, verdict }) in judged {
+    let (mut rows, mut hypotheses) = (BTreeSet::new(), BTreeSet::new());
+    for Judged { pair, verdict } in judged {
+        let key = &pair.key;
         let graph_digest = canonical_sha256_graph_digest(&pair.graph);
         let record = CausalEdgeEvidenceRecord {
             subscription_id: key.subscription.clone(),
@@ -101,10 +103,13 @@ pub(crate) async fn store_results(
             evidence_cutoff_iso: now_iso.to_string(),
             graph_digest: graph_digest.clone(),
         };
-        // A resource name that the table does not accept cannot be stored.
-        let Ok(sql) = build_upsert_causal_edge_evidence_sql(&record) else { continue };
-        writes.push(sql);
-        stored.edges += 1;
+        // The table has one row for each relation in a subscription, so the strongest result gets it.
+        if rows.insert(key) {
+            // A resource name that the table does not accept cannot be stored.
+            let Ok(sql) = build_upsert_causal_edge_evidence_sql(&record) else { continue };
+            writes.push(sql);
+            stored.edges += 1;
+        }
 
         let Some((link, (cause, effect))) = decision(&verdict).zip(pair.resources.as_ref()) else { continue };
         let id = |resource: &String| ids.get(&resource.to_ascii_lowercase());
@@ -115,6 +120,10 @@ pub(crate) async fn store_results(
         );
         let tail = digest.trim_start_matches("sha256:").chars().take(24).collect::<String>();
         let (hypothesis, evidence) = (format!("hyp:causal:{tail}"), format!("ev:causal:{tail}"));
+        // Telemetry may name one resource in two spellings.
+        if !hypotheses.insert(hypothesis.clone()) {
+            continue;
+        }
         let supported = link == "evidence_supports_hypothesis";
         let measurement = json!({
             "forward_gain": verdict.forward_granger_r2_gain,

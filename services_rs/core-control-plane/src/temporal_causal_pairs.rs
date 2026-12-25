@@ -346,10 +346,11 @@ fn rank(verdict: &TemporalCausalVerdict) -> u8 {
     }
 }
 
-/// Tests every pair and keeps the strongest result of each key.
-pub(crate) fn judge(pairs: Vec<Pair>, now_ms: i64) -> BTreeMap<EvidenceKey, Judged> {
+/// Tests every pair and keeps the strongest result of each key and its resources, strongest first.
+pub(crate) fn judge(pairs: Vec<Pair>, now_ms: i64) -> Vec<Judged> {
     let tests = pairs.len();
-    let mut best: BTreeMap<EvidenceKey, Judged> = BTreeMap::new();
+    let gain = |v: &TemporalCausalVerdict| v.forward_granger_r2_gain;
+    let mut best: BTreeMap<(EvidenceKey, Option<(String, String)>), Judged> = BTreeMap::new();
     for pair in pairs {
         let mut verdict = infer_temporal_causal_verdict(
             &pair.cause, &pair.effect, &pair.controls, &pair.graph, now_ms, STEP_MS, MAX_LAG_STEPS,
@@ -360,15 +361,19 @@ pub(crate) fn judge(pairs: Vec<Pair>, now_ms: i64) -> BTreeMap<EvidenceKey, Judg
             verdict.grade = CausalEvidenceGrade::AssociationOnly;
             verdict.reason_code = String::from("effect_falls_when_cause_rises");
         }
-        let stronger = best.get(&pair.key).is_none_or(|known| {
-            let gain = |v: &TemporalCausalVerdict| v.forward_granger_r2_gain;
+        let place = (pair.key.clone(), pair.resources.clone());
+        let stronger = best.get(&place).is_none_or(|known| {
             (rank(&verdict), gain(&verdict)) > (rank(&known.verdict), gain(&known.verdict))
         });
         if stronger {
-            best.insert(pair.key.clone(), Judged { pair, verdict });
+            best.insert(place, Judged { pair, verdict });
         }
     }
-    best
+    let mut results: Vec<Judged> = best.into_values().collect();
+    results.sort_by(|a, b| {
+        rank(&b.verdict).cmp(&rank(&a.verdict)).then(gain(&b.verdict).total_cmp(&gain(&a.verdict)))
+    });
+    results
 }
 
 /// A symptom that began within the last day and has not ended.

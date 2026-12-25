@@ -168,7 +168,14 @@ pub(super) fn evaluate_tombstone_guard(
     }
 }
 
-/// Re-verifies what the identity may read in a subscription, or in each scanned `groups` of it.
+/// Whether ARM says that a resource group does not exist. ARM checks the permission first, so an
+/// identity without access gets 403 instead.
+pub(super) fn group_is_gone(error: &str) -> bool {
+    error.contains("ARM HTTP 404") && error.contains("ResourceGroupNotFound")
+}
+
+/// Re-verifies what the identity may read in a subscription, or in each scanned `groups` of it. A
+/// group that no longer exists hides nothing.
 pub(super) async fn verify_scan_access_via_arm(
     arm_base: &str,
     token: &str,
@@ -183,7 +190,13 @@ pub(super) async fn verify_scan_access_via_arm(
     };
     for path in paths {
         let check = verify_access(arm_base, token, &path).await;
-        if check != SubscriptionAccessCheck::FullRead {
+        if check == SubscriptionAccessCheck::FullRead {
+            continue;
+        }
+        let url = format!("{}{path}?api-version=2021-04-01", arm_base.trim_end_matches('/'));
+        let gone = !groups.is_empty()
+            && send_arm_json(Method::GET, &url, token, None).await.is_err_and(|err| group_is_gone(&err));
+        if !gone {
             return check;
         }
     }

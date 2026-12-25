@@ -105,9 +105,19 @@ async fn a_pass_finds_real_causes_and_replaces_what_it_no_longer_finds() {
                 measure(&db, &resource, metric, &random.series(1.0, 100.0)).await;
             }
         }
+        // A second application behaves like the first one, and its telemetry has two spellings.
+        let cpu2 = random.series(30.0, 40.0);
+        let latency2: Vec<f64> =
+            (0..STEPS).map(|t| 100.0 + 8.0 * before(&cpu2, t) + 10.0 * random.next()).collect();
+        for name in ["/s/App2", "/s/app2"] {
+            measure(&db, name, "requests_total", &random.series(100.0, 9_000.0)).await;
+            measure(&db, name, "percentage_cpu", &cpu2).await;
+            measure(&db, name, "latency_ms", &latency2).await;
+        }
         db.query(
             "INSERT INTO ontology_resource (id, object_type, properties) VALUES \
                ('/s/app', 'Resource', '{\"type\": \"app-service\"}'), ('/s/db', 'Resource', '{}'), \
+               ('/s/app2', 'Resource', '{}'), \
                ('hyp:causal:old', 'CausalHypothesis', '{}'), ('rca:two-layer:old', 'CausalHypothesis', '{}')",
         )
         .await;
@@ -142,9 +152,9 @@ async fn a_pass_finds_real_causes_and_replaces_what_it_no_longer_finds() {
         // Evidence that another part of the product stored stays.
         assert_eq!(db.scalar("SELECT count(*)::text FROM causal_edge_evidence WHERE relation_type = 'causes'").await, "1");
 
-        // Both findings are hypotheses with their own measurement, and the old ones are gone.
+        // Each resource has its own hypothesis and measurement, and the old ones are gone.
         let hypotheses = "SELECT count(*)::text FROM ontology_resource WHERE object_type = 'CausalHypothesis'";
-        assert_eq!(db.scalar(hypotheses).await, "2");
+        assert_eq!(db.scalar(hypotheses).await, "3");
         assert_eq!(db.scalar(WRONG_ENDS).await, "0");
         let about = db
             .query(
@@ -155,7 +165,7 @@ async fn a_pass_finds_real_causes_and_replaces_what_it_no_longer_finds() {
                  GROUP BY 1, 2 ORDER BY 1",
             )
             .await;
-        assert_eq!(about, [["/s/app", "/s/app", "/s/app"], ["/s/db", "/s/app", "/s/app,/s/db"]]);
+        assert_eq!(about, [["/s/app", "/s/app", "/s/app"], ["/s/app2", "/s/app2", "/s/app2"], ["/s/db", "/s/app", "/s/app,/s/db"]]);
         for kind in ["CausalHypothesis", "EvidenceArtifact"] {
             let missing = format!(
                 "SELECT count(*)::text FROM ontology_resource r, ontology_object_type t, \
@@ -187,7 +197,7 @@ async fn a_pass_finds_real_causes_and_replaces_what_it_no_longer_finds() {
         assert_eq!(again["detected_ms"], rca["detected_ms"]);
 
         // Without the telemetry nothing supports the findings any more.
-        db.query("DELETE FROM azure_telemetry_series WHERE resource_id = '/s/App'").await;
+        db.query("DELETE FROM azure_telemetry_series WHERE lower(resource_id) LIKE '/s/app%'").await;
         assert!(pass(&db).await.rca_abstained);
         assert_eq!(supported(&db).await, Vec::<String>::new());
         assert_eq!(db.scalar(hypotheses).await, "0");

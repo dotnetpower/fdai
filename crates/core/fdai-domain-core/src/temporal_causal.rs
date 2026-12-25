@@ -970,6 +970,25 @@ mod tests {
         );
         assert!(v_conf.confounder_blocked);
         assert_eq!(v_conf.grade, CausalEvidenceGrade::Confounded);
+        // The same at the longest lag: the common cause shows in X at once or a step later, and in Y
+        // three steps after X.
+        for reach in [0, 1] {
+            let (mut early, mut late) = (Vec::new(), Vec::new());
+            for t in 0..100_usize {
+                early.push(if t < reach { 0.0 } else { z_v[t - reach] + 0.1 * noise.normal() });
+                late.push(if t < reach + 3 { 0.0 } else { z_v[t - reach - 3] + 0.5 * noise.normal() });
+            }
+            let verdict = infer_temporal_causal_verdict(
+                &mk_series("app_cpu", &early),
+                &mk_series("db_latency", &late),
+                &[mk_series("traffic_surge", &z_v)],
+                &cg,
+                cutoff,
+                60_000,
+                3,
+            );
+            assert_eq!(verdict.grade, CausalEvidenceGrade::Confounded, "{reach}");
+        }
 
         // 4, 5, 6. Pearl d-separation roles: Confounder, Mediator, Collider, and Z -> X -> Y instrument
         let mut dg = CausalGraph::default();

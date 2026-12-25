@@ -12,7 +12,8 @@ use std::sync::{Arc, Mutex};
 const GROUP: &str = "/subscriptions/sub-test/resourceGroups/rg-test";
 const CAMPAIGN: &str = "observation-campaign:source:inventory";
 
-/// The storage accounts that each Azure API names, and what the identity may read.
+/// The storage accounts that each Azure API names, and what the identity may read. An account whose
+/// name starts with `x` is in the group `rg-old`, which exists only while the listing names one.
 #[derive(Clone, Default)]
 struct Azure(Arc<Mutex<(Vec<&'static str>, Vec<&'static str>, Value)>>);
 
@@ -32,16 +33,23 @@ impl Azure {
         let azure = self.clone();
         let app = axum::Router::new().fallback(move |uri: axum::http::Uri, body: String| {
             let (listing, graph, permissions) = azure.0.lock().expect("azure").clone();
+            let group_of = |name: &str| if name.starts_with('x') { "rg-old" } else { "rg-test" };
             let account = |name: &&str| {
-                json!({ "id": format!("{GROUP}/providers/Microsoft.Storage/storageAccounts/{name}"),
+                let id = format!("{GROUP}/providers/Microsoft.Storage/storageAccounts/{name}");
+                json!({ "id": id.replace("rg-test", group_of(name)),
                         "name": name, "type": "microsoft.storage/storageaccounts",
                         "location": "example-region", "subscriptionId": "sub-test",
-                        "resourceGroup": "rg-test", "properties": { "provisioningState": "Succeeded" } })
+                        "resourceGroup": group_of(name), "properties": { "provisioningState": "Succeeded" } })
             };
             let group = json!([{ "id": GROUP, "name": "rg-test", "location": "example-region",
                 "type": "microsoft.resources/subscriptions/resourcegroups", "subscriptionId": "sub-test",
                 "properties": { "provisioningState": "Succeeded" } }]);
             let path = uri.path().to_ascii_lowercase();
+            let wanted = path.split("/resourcegroups/").nth(1).and_then(|rest| rest.split('/').next());
+            if wanted == Some("rg-old") && !listing.iter().any(|name| name.starts_with('x')) {
+                let error = json!({ "error": { "code": "ResourceGroupNotFound" } });
+                return std::future::ready((axum::http::StatusCode::NOT_FOUND, error.to_string()));
+            }
             let reply = if path.contains("resourcegraph") {
                 let data = if body.contains("\"ResourceContainers ") || body.contains("\\nResourceContainers ") {
                     group
@@ -54,13 +62,18 @@ impl Azure {
             } else if path.ends_with("/resourcegroups") {
                 json!({ "value": group })
             } else if path.ends_with("/resources") {
-                json!({ "value": listing.iter().map(account).collect::<Vec<_>>() })
+                let listed = listing.iter().filter(|name| wanted.is_none_or(|group| group == group_of(name)));
+                json!({ "value": listed.map(account).collect::<Vec<_>>() })
             } else if path.ends_with("/permissions") {
                 json!({ "value": permissions })
+            } else if let Some(name) = wanted {
+                let id = format!("/subscriptions/sub-test/resourceGroups/{name}");
+                json!({ "id": id, "name": name, "location": "example-region",
+                        "type": "Microsoft.Resources/resourceGroups", "properties": { "provisioningState": "Succeeded" } })
             } else {
                 json!({ "value": [] })
             };
-            async move { reply.to_string() }
+            std::future::ready((axum::http::StatusCode::OK, reply.to_string()))
         });
         tokio::spawn(async move { axum::serve(listener, app).await });
         base
@@ -168,6 +181,46 @@ async fn a_mass_deletion_is_held_until_full_read_access_confirms_it() {
         observer.run_fast_sync_once().await?;
         assert_eq!(accounts(&db).await, "a b");
         assert_eq!(campaign(&db).await, "healthy [] 4");
+        TestResult::Ok(())
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn a_deleted_group_of_a_limited_scan_blocks_no_deletion() {
+    with_temp_database(|db| async move {
+        let azure = Azure::default();
+        let observer = db.observer(&azure.serve().await).await;
+        synchronize(&resolve_repo_root(), &db.config, false).await?;
+        query(
+            &db.config,
+            "INSERT INTO state_kv (key, value) VALUES ('settings:onboarding:azure-scope:v1', \
+               '{\"scopes\":[{\"subscriptionId\":\"sub-test\",\"mode\":\"resourceGroups\", \
+                 \"resourceGroups\":[\"rg-test\",\"rg-old\"]}]}')",
+        )
+        .await;
+        azure.permit(json!(["*/read"]));
+        azure.set(&["a", "b", "c", "x1", "x2", "x3", "x4"], &[]);
+        observer.run_fast_sync_once().await?;
+        assert_eq!(accounts(&db).await.split(' ').count(), 7);
+
+        // Most resources were in the group that is gone, so the deletion waits as any other one.
+        azure.set(&["a", "b", "c"], &[]);
+        observer.run_fast_sync_once().await?;
+        assert_eq!(accounts(&db).await.split(' ').count(), 7);
+        let_time_pass(&db, 11).await;
+        observer.run_fast_sync_once().await?;
+        assert_eq!(accounts(&db).await, "a b c");
+        let groups = "SELECT string_agg(properties->>'name', ' ') FROM ontology_resource \
+                      WHERE properties->>'type' = 'resource-group'";
+        assert_eq!(cell(&db, groups).await, "rg-test");
+
+        // The other group still reports what it loses, although the scope names the old one.
+        azure.set(&["a", "b"], &[]);
+        observer.run_fast_sync_once().await?;
+        assert_eq!(accounts(&db).await, "a b");
+        assert_eq!(campaign(&db).await, "healthy [] 1");
         TestResult::Ok(())
     })
     .await;

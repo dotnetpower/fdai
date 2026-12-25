@@ -124,7 +124,8 @@ fn least_squares(rows: &[Vec<f64>], targets: &[f64]) -> Option<(f64, Vec<f64>)> 
 
 /// The most significant lag at which `cause` helps to predict `effect` beyond the past of `effect`
 /// and the `controls`. `cycle` is the length of a day in grid steps, whose rhythm most load metrics
-/// share without influencing each other.
+/// share without influencing each other. A common cause may reach `cause` one step late, so controls
+/// go back one step further than the tested lags.
 pub(crate) fn lagged_effect(
     cause: &[Option<f64>],
     effect: &[Option<f64>],
@@ -133,7 +134,8 @@ pub(crate) fn lagged_effect(
     cycle: f64,
 ) -> Option<LaggedEffect> {
     let max_lag = max_lag.clamp(1, 6);
-    let first = max_lag.max(EFFECT_LAGS);
+    let control_lags = max_lag + 1;
+    let first = control_lags.max(EFFECT_LAGS);
     let mut base = Vec::new();
     let mut causes = Vec::new();
     let mut targets = Vec::new();
@@ -144,7 +146,7 @@ pub(crate) fn lagged_effect(
                 row.push(effect[t - lag]?);
             }
             for control in controls {
-                for lag in 0..=2 {
+                for lag in 0..=control_lags {
                     row.push((*control.get(t - lag)?)?);
                 }
             }

@@ -141,6 +141,8 @@ impl AzureInventoryObserverState {
                                 any_rg = true;
                                 rg_rows.push(val);
                             }
+                            // The answer is complete without a group that was deleted.
+                            Err(err) if super::tombstone_guard::group_is_gone(&err) => continue,
                             Err(err) => {
                                 rgs_ok = false;
                                 push_unique(&mut scoped_failures, ObserverFailure::classify(&err));
