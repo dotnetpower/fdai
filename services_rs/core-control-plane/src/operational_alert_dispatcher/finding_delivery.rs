@@ -1,10 +1,10 @@
 use super::{
     build_channel_breaker_upsert_sql, collect_alert_targets, current_unix_secs,
     evaluate_alert_delta_gate_with_digest, evict_oldest_dedup_key, is_channel_circuit_open, ledger,
-    post_webhook_bounded, record_channel_outcome, sha256_hex, take_burst_slot, AlertDeltaDecision,
-    AlertDispatcherLedger, AlertTarget, OperationalAlertEvent, StoredOperationalAlert,
-    WebhookDispatchOutcome, ALERT_COOLDOWN_SECS, MAX_DEDUP_KEYS, MAX_RECENT_ALERTS,
-    STEADY_STATE_COOLDOWN_SECS, WEBHOOK_TIMEOUT_SECS,
+    record_channel_outcome, send_timeout, send_to_target, sha256_hex, take_burst_slot,
+    AlertDeltaDecision, AlertDispatcherLedger, AlertTarget, OperationalAlertEvent,
+    StoredOperationalAlert, WebhookDispatchOutcome, ALERT_COOLDOWN_SECS, MAX_DEDUP_KEYS,
+    MAX_RECENT_ALERTS, STEADY_STATE_COOLDOWN_SECS,
 };
 use fdai_http_runtime::format_utc_rfc3339_now;
 use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgConnectionConfig, PgWireClient};
@@ -258,6 +258,13 @@ fn finish_sql(key: &str, revision: u64, now: u64, change: &serde_json::Value) ->
 }
 
 fn retry_state(outcome: &WebhookDispatchOutcome, attempts: u32) -> &'static str {
+    if outcome.not_sent {
+        return if outcome.permanent_client_error || attempts >= MAX_ATTEMPTS {
+            "abandoned"
+        } else {
+            "pending"
+        };
+    }
     match (outcome.ok, outcome.http_status) {
         (true, _) => "accepted",
         (false, Some(429)) if attempts < MAX_ATTEMPTS => "pending",
@@ -384,7 +391,7 @@ where
                 "last_error_code": "finding_delivery_cooldown",
             }),
             Admission::Permit => {
-                let send_timeout = Duration::from_secs(WEBHOOK_TIMEOUT_SECS + 1);
+                let send_timeout = send_timeout(&target.2);
                 if current_unix_secs().saturating_add(send_timeout.as_secs())
                     >= delivery.lease_until
                 {
@@ -404,18 +411,22 @@ where
                         error_detail: None,
                         latency_ms: send_timeout.as_millis() as u64,
                         permanent_client_error: false,
+                        not_sent: false,
                     },
                 };
                 let now = current_unix_secs();
                 let now_iso = format_utc_rfc3339_now();
                 // Provider-supplied response fields can echo destination credentials.
                 outcome.error_detail = None;
-                outcome.error_code = (!outcome.ok).then(|| {
-                    outcome.http_status.map_or_else(
-                        || String::from("provider_no_response"),
-                        |status| format!("http_{status}"),
-                    )
-                });
+                // A request that never left has only our own code, which names what to fix.
+                if !outcome.not_sent {
+                    outcome.error_code = (!outcome.ok).then(|| {
+                        outcome.http_status.map_or_else(
+                            || String::from("provider_no_response"),
+                            |status| format!("http_{status}"),
+                        )
+                    });
+                }
                 let attempts = delivery.attempt_count + 1;
                 let state = retry_state(&outcome, attempts);
                 if let Ok(mut guard) = ledger().lock() {
@@ -439,7 +450,11 @@ where
                     "next_at": now + 60,
                     "lease_until": now + CONFIRMATION_SECS,
                     "http_status": outcome.http_status,
-                    "last_error_code": if outcome.ok { "" } else { "provider_not_confirmed" },
+                    "last_error_code": match &outcome.error_code {
+                        _ if outcome.ok => "",
+                        Some(code) if outcome.not_sent => code,
+                        _ => "provider_not_confirmed",
+                    },
                     "duplicate_risk": state == "ambiguous",
                     "terminal_at": matches!(state, "ambiguous" | "abandoned").then_some(now_iso),
                 })
@@ -498,7 +513,7 @@ pub(crate) fn spawn_finding_delivery_worker(dsn: &str) {
             let result = run_delivery_tick(
                 &mut pg,
                 |id, event| async move { collect_alert_targets(&id, &event).await },
-                |url, payload| async move { post_webhook_bounded(&url, &payload).await },
+                |url, payload| async move { send_to_target(&url, &payload).await },
             )
             .await;
             match result {
@@ -611,6 +626,7 @@ mod tests {
             error_detail: None,
             latency_ms: 0,
             permanent_client_error: false,
+            not_sent: false,
         };
         assert_eq!(retry_state(&status(Some(202)), 1), "accepted");
         assert_eq!(retry_state(&status(Some(429)), 1), "pending");
@@ -618,5 +634,14 @@ mod tests {
         assert_eq!(retry_state(&status(Some(401)), 1), "abandoned");
         assert_eq!(retry_state(&status(Some(502)), 1), "ambiguous");
         assert_eq!(retry_state(&status(None), 1), "ambiguous");
+
+        let never_left = |permanent| WebhookDispatchOutcome {
+            not_sent: true,
+            permanent_client_error: permanent,
+            ..status(None)
+        };
+        assert_eq!(retry_state(&never_left(false), 1), "pending");
+        assert_eq!(retry_state(&never_left(false), MAX_ATTEMPTS), "abandoned");
+        assert_eq!(retry_state(&never_left(true), 1), "abandoned");
     }
 }

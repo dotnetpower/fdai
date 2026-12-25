@@ -34,6 +34,9 @@ mod mandatory_fix_guide;
 mod mandatory_readiness_api;
 use mandatory_alert_intake_api::api_operations_mandatory_monitoring_alert_intake;
 use mandatory_readiness_api::api_operations_mandatory_monitoring_readiness;
+pub(crate) use mandatory_readiness_api::{
+    core_client, core_document, CoreServiceTokens, CoreUnavailable,
+};
 mod gpu_probe_api;
 use gpu_probe_api::{
     api_operations_gpu_driver_observations_ingest, api_operations_gpu_driver_policy,
