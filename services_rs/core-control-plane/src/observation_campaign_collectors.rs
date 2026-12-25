@@ -1524,7 +1524,8 @@ async fn probe_network_config_from_pg(dsn: &str, now_iso: &str) -> DomainCollect
                             ] \
                         )), \
                       count(*) FILTER (WHERE properties->>'type' = 'network.subnet' \
-                        AND NOT EXISTS (SELECT 1 FROM ontology_link l WHERE (l.from_id = ontology_resource.id OR l.to_id = ontology_resource.id) AND l.link_type = 'attached_to')), \
+                        AND NOT EXISTS (SELECT 1 FROM ontology_link l WHERE (l.from_id = ontology_resource.id OR l.to_id = ontology_resource.id) AND l.link_type = 'attached_to' \
+                                          AND NOT jsonb_exists(l.properties, 'mapping_id'))), \
                       count(*) FILTER (WHERE properties->>'type' = 'network.nsg' \
                         AND EXISTS ( \
                             SELECT 1 FROM jsonb_array_elements(COALESCE(properties->'properties'->'properties'->'securityRules', properties->'properties'->'securityRules', '[]'::jsonb)) sr \

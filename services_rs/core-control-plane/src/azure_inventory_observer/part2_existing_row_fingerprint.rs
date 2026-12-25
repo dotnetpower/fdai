@@ -3,6 +3,7 @@
 #[allow(unused_imports)]
 use super::*;
 use super::link_reconcile::{self, CatalogPins};
+use super::mapped_links;
 use super::outcome::{
     persist_campaign_state, push_unique, FailureKind, FailureSource, ObserverFailure,
     TerminalOutcome, STATE_STORE_ERROR_PREFIX,
@@ -558,6 +559,15 @@ pub(super) async fn persist_observed_rows(
             current_unix_ms(),
         );
 
+    // The mappings may resolve names, so they need every resource of the generation.
+    let mut mapping_ids: HashMap<link_reconcile::LinkKey, &'static str> = HashMap::new();
+    if flags.resources && !flags.preserve_existing_resource_properties {
+        for (key, (link, mapping_id)) in mapped_links::project_mapped_links(rows, links_set.values()) {
+            mapping_ids.insert(key.clone(), mapping_id);
+            links_set.entry(key).or_insert(link);
+        }
+    }
+
     let pins = CatalogPins::load(&mut client).await?;
 
     // Load existing Resource rows for observed subscription scopes.
@@ -764,14 +774,36 @@ pub(super) async fn persist_observed_rows(
     // type, or a newly onboarded subscription are repaired without waiting for a resource change.
     let endpoint_exists =
         |id: &String| projected_by_id.contains_key(id) || existing.contains_key(id);
-    let mut links_to_write =
-        link_reconcile::links_needing_write(&mut client, &observed_scopes, &links_set, &pins, |l| {
+    // Only resources whose properties were read in this cycle can show that their link is gone. A
+    // changed resource shows it alone, except for a mapped link, whose target may be out of sight.
+    let read_ids: BTreeSet<&str> = projected_by_id
+        .values()
+        .filter(|r| r.envelope_json.pointer("/properties/properties").is_some_and(|p| {
+            p.as_object().is_some_and(|fields| !fields.is_empty())
+        }))
+        .map(|r| r.neutral_id.as_str())
+        .collect();
+    let updated_ids: BTreeSet<&str> = to_update.iter().map(|r| r.neutral_id.as_str()).collect();
+    let link_plan = link_reconcile::plan_links(
+        &mut client,
+        &observed_scopes,
+        &links_set,
+        &pins,
+        |l| {
             // The fast lane sees too few properties to prove a cross-resource link.
             (l.link_type == "contains" || !flags.preserve_existing_resource_properties)
                 && endpoint_exists(&l.from_id)
                 && endpoint_exists(&l.to_id)
-        })
-        .await?;
+        },
+        |(from, _, to), mapped| {
+            !flags.preserve_existing_resource_properties
+                && read_ids.contains(from.as_str())
+                && ((flags.resources && read_ids.contains(to.as_str()))
+                    || (!mapped && updated_ids.contains(from.as_str())))
+        },
+    )
+    .await?;
+    let (mut links_to_write, links_stale) = (link_plan.write, link_plan.stale);
     let unpinned_resources =
         link_reconcile::count_unpinned_resources(&mut client, &observed_scopes, &pins).await?;
     let mut link_failures: Vec<String> = Vec::new();
@@ -782,6 +814,7 @@ pub(super) async fn persist_observed_rows(
         || !to_update.is_empty()
         || !to_delete.is_empty()
         || !links_to_write.is_empty()
+        || !links_stale.is_empty()
         || unpinned_resources > 0
     {
         client.simple_query("BEGIN").await?;
@@ -870,54 +903,24 @@ pub(super) async fn persist_observed_rows(
                 .map(|r| r.neutral_id.as_str())
                 .collect();
 
-            // Prune stale non-contains outbound links for updated resources and close their bitemporal edges.
-            if !flags.preserve_existing_resource_properties {
-                for rec in &to_update {
-                    let cur_edges: BTreeSet<(&str, &str)> = links_set
-                        .values()
-                        .filter(|l| l.from_id == rec.neutral_id && l.link_type != "contains")
-                        .map(|l| (l.link_type.as_str(), l.to_id.as_str()))
-                        .collect();
-                    let from_lit = pg_quote_literal(&rec.neutral_id);
-                    let prev_q = format!(
-                        "SELECT link_type, to_id FROM ontology_link \
-                         WHERE from_id = {from_lit} AND link_type IN ('attached_to', 'depends_on')"
+            // Remove the links that this cycle disproved and close their bitemporal edges.
+            for key in &links_stale {
+                link_reconcile::delete_link(&mut client, key).await?;
+                if has_bitemp_table {
+                    let close_one = format!(
+                        "UPDATE ontology_topology_bitemporal SET valid_to = {}::timestamptz \
+                         WHERE source_ref = {} AND relation_type = {} \
+                           AND target_ref = {} AND valid_to IS NULL",
+                        pg_quote_literal(&now_iso),
+                        pg_quote_literal(&key.0),
+                        pg_quote_literal(&key.1),
+                        pg_quote_literal(&key.2),
                     );
-                    if let Ok(prev_rows) = client.simple_query(&prev_q).await {
-                        for prow in prev_rows.rows {
-                            if let (Some(Some(lt)), Some(Some(tid))) =
-                                (prow.first(), prow.get(1))
-                            {
-                                if !cur_edges.contains(&(lt.as_str(), tid.as_str())) {
-                                    let lt_lit = pg_quote_literal(lt);
-                                    let tid_lit = pg_quote_literal(tid);
-                                    let del_link_sql = format!(
-                                        "DELETE FROM ontology_link \
-                                         WHERE from_id = {from_lit} AND link_type = {lt_lit} AND to_id = {tid_lit}"
-                                    );
-                                    client.simple_query(&del_link_sql).await?;
-                                    if has_bitemp_table {
-                                        let now_lit = pg_quote_literal(&now_iso);
-                                        let close_one = format!(
-                                            "UPDATE ontology_topology_bitemporal \
-                                             SET valid_to = {now_lit}::timestamptz \
-                                             WHERE source_ref = {from_lit} AND relation_type = {lt_lit} \
-                                               AND target_ref = {tid_lit} AND valid_to IS NULL"
-                                        );
-                                        client.simple_query("SAVEPOINT bitemp_prune").await?;
-                                        if client.simple_query(&close_one).await.is_err() {
-                                            client
-                                                .simple_query("ROLLBACK TO SAVEPOINT bitemp_prune")
-                                                .await?;
-                                        }
-                                        client
-                                            .simple_query("RELEASE SAVEPOINT bitemp_prune")
-                                            .await?;
-                                    }
-                                }
-                            }
-                        }
+                    client.simple_query("SAVEPOINT bitemp_prune").await?;
+                    if client.simple_query(&close_one).await.is_err() {
+                        client.simple_query("ROLLBACK TO SAVEPOINT bitemp_prune").await?;
                     }
+                    client.simple_query("RELEASE SAVEPOINT bitemp_prune").await?;
                 }
             }
 
@@ -933,9 +936,9 @@ pub(super) async fn persist_observed_rows(
                     })
                     .map(|(key, _)| key.clone()),
             );
-            for (_, link) in links_set.iter().filter(|(key, _)| links_to_write.contains(*key)) {
+            for (key, link) in links_set.iter().filter(|(key, _)| links_to_write.contains(*key)) {
                 client.simple_query("SAVEPOINT ins_link").await?;
-                match link_reconcile::write_link(&mut client, link, &pins).await {
+                match link_reconcile::write_link(&mut client, link, mapping_ids.get(key).copied(), &pins).await {
                     Ok(written) => links_upserted_count += usize::from(written),
                     Err(err) => {
                         client.simple_query("ROLLBACK TO SAVEPOINT ins_link").await?;
@@ -1179,6 +1182,8 @@ pub(super) async fn persist_observed_rows(
         "deleted_count": to_delete.len(),
         "delta_total": delta_total,
         "links_upserted_count": links_upserted_count,
+        "links_mapped_count": mapping_ids.len(),
+        "links_removed_count": links_stale.len(),
         "link_failures_count": link_failures.len(),
         "journal_entries_written": journal_entries_written,
         "db_azure_resources_total": db_azure_resources_total,

@@ -69,6 +69,7 @@ mod cycle_lock;
 pub use cycle_lock::CycleOutcome;
 mod delta_changes;
 mod link_reconcile;
+mod mapped_links;
 mod outcome;
 mod part3_topology_links;
 mod scope_proxy;

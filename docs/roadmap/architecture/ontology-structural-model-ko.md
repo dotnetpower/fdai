@@ -1,7 +1,7 @@
 ---
 title: 온톨로지 구조 모델
 translation_of: ontology-structural-model.md
-translation_source_sha: 1160695ca1036d2238c7c0ce469dd1484e0401b8
+translation_source_sha: 7bf87751d75e3d322f16c0bb8ade7b59c382b5f9
 translation_revised: 2026-12-25
 ---
 # 온톨로지 구조 모델
@@ -226,7 +226,7 @@ Interface 바인딩은 InterfaceType이 ActionType 대상이 될 수 있으므�
 직접 링크는 안정적인 아이덴티티가 `(from_id, link_type, to_id)`인 이항 의미 사실 하나를
 나타냅니다. 관계가 독립적인 도메인 아이덴티티나 수명 주기를 갖지 않을 때 적합합니다.
 
-직접 링크 속성은 빈 매핑 또는 표준 근거 묶음으로 제한합니다. 관찰 시각, 매핑 아이덴티티,
+직접 링크 속성은 빈 매핑, 링크를 만든 검토된 매핑의 `mapping_id`, 표준 근거 묶음으로 제한합니다. 관찰 시각, 매핑 아이덴티티,
 검증 증적, 완전성, 충돌, 근거 참조는 링크를 지원하는 근거를 설명합니다. 관계의 도메인 속성이
 아닙니다.
 
@@ -675,6 +675,31 @@ PostgreSQL advisory lock 하나로 한 번에 한 프로세스만 씁니다. 제
 링크와 저장된 링크를 비교해, 변경된 리소스가 없어도 빠진 링크를 추가하고 잘못된 LinkType 버전을
 바로잡습니다. 링크 쓰기에 실패하면 해당 주기를 `inventory_links_incomplete` 사유와 함께 `partial`로
 표시합니다.
+
+### Azure 리소스 간 링크
+
+두 생산자가 deep 인벤토리 주기에서 읽은 Azure 속성으로 링크를 만듭니다. fast 주기에는 속성이 없으므로
+`contains` 링크만 기록합니다.
+
+- **내장 추출기:** 규칙 평가가 사용하는 네트워크, 디스크, ID, 호스팅 참조를 읽습니다. 추출기가 연결한
+  리소스 쌍은 모두 추출기가 소유합니다.
+- **검토된 매핑:** `rule-catalog/vocabulary/provider-relationship-mappings/azure-arg-v1.yaml`이
+  추출기가 읽지 않는 쌍을 추가합니다. 예를 들어 역할 할당과 그 역할을 가진 관리 ID, 컨테이너 앱과
+  레지스트리, Key Vault를 가리키는 환경 변수가 있습니다. `contains`와 Kubernetes 매핑은 여기에서
+  읽지 않습니다.
+
+매핑은 리소스 ID 대신 로그인 서버나 보안 주체 ID 같은 이름을 해석할 수 있습니다. 완전한 세대 하나
+안에서 정확히 한 리소스만 그 이름을 가질 때만 해석합니다. 환경 변수 값은 메모리에서만 비교하며
+저장하지 않습니다. 매핑으로 만든 링크는 속성에 `mapping_id`를 남깁니다. 검증 receipt는 없습니다.
+
+deep 주기는 리소스가 더 이상 보여 주지 않는 `attached_to`, `authorization_targets`, `depends_on`,
+`emits_to`, `peered_with`, `routes_to` 링크도 삭제하고 이력을 닫습니다.
+
+- **완전한 세대:** 두 리소스의 속성을 모두 읽었고 어느 쪽에도 링크가 없을 때 삭제합니다.
+- **모든 deep 주기:** 변경된 리소스는 자신의 추출기 링크를 삭제합니다. 불완전한 세대에서는 매핑
+  링크를 추가하지도 삭제하지도 않습니다.
+
+따라서 보이지 않게 된 리소스의 링크는 인벤토리가 그 리소스를 삭제할 때까지 남습니다.
 
 ## 인과 메커니즘 카탈로그
 

@@ -211,7 +211,8 @@ requests, and scan requests aren't ontology objects, so they never enter ontolog
 
 A direct link represents one binary semantic fact whose stable identity is `(from_id, link_type, to_id)`. It is appropriate when the relationship has no independent domain identity or lifecycle.
 
-Direct link properties are limited to an empty mapping or the standardized evidence envelope.
+Direct link properties are limited to an empty mapping, the `mapping_id` of the reviewed mapping
+that produced the link, or the standardized evidence envelope.
 Observation time, mapping identity, verification receipts, completeness, conflicts, and evidence
 references describe support for the link. They are not domain attributes of the relationship.
 
@@ -665,6 +666,32 @@ Observed Resources and links are pinned to the synchronized release: the version
 compares observed links with stored ones and adds missing links or corrects a wrong LinkType version,
 even when no resource changed. A failed link write marks the cycle `partial` with the reason
 `inventory_links_incomplete`.
+
+### Links between Azure resources
+
+Two producers read the Azure properties of the deep inventory cycle. The fast cycle carries no
+properties, so it writes only `contains` links.
+
+- **Built-in extractor:** network, disk, identity, and hosting references that rule evaluation
+  relies on. It owns every pair of resources that it links.
+- **Reviewed mappings:** `rule-catalog/vocabulary/provider-relationship-mappings/azure-arg-v1.yaml`
+  adds the pairs that the extractor doesn't read, such as a role assignment and the managed
+  identity that holds it, a container app and its registry, or an environment variable that names a
+  Key Vault. `contains` and Kubernetes mappings aren't read here.
+
+A mapping can resolve a name, such as a sign-in server or a principal ID, instead of a resource ID.
+It does so only within one complete generation and only when exactly one resource carries that
+name. Environment values are compared in memory and never stored. A mapped link keeps the
+`mapping_id` in its properties. It carries no verification receipt.
+
+A deep cycle also removes `attached_to`, `authorization_targets`, `depends_on`, `emits_to`,
+`peered_with`, and `routes_to` links that the resources no longer show, and closes their history:
+
+- **Complete generation:** the properties of both resources were read and neither shows the link.
+- **Any deep cycle:** a changed resource removes its own extractor links. In an incomplete
+  generation, mapped links are neither added nor removed.
+
+A resource that is out of sight therefore keeps its links until inventory deletes the resource.
 
 ## Causal mechanism catalog
 
