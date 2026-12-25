@@ -63,15 +63,12 @@ additional_tags = {
 
 
 # ---------------------------------------------------------------
-# Metric analyzer tick - enabled every minute by default and drives the reference threshold
-# analyzers so metric-based scenarios (node_cpu_percent,
-# http_429_rate, ...) get near-real-time detection. Latency
-# envelope: AKS Managed Prometheus ~15-60 s (with Prom wired);
-# non-AKS resources ~2-5 min (Azure Monitor Logs ingestion floor).
-# Set an explicit empty cron to disable the job. Empty targets use durable inventory.
+# Metric analyzer tick - not available. No FDAI image contains its runner, so
+# analyzer_tick_cron_expression must stay empty (the default); any other value
+# is rejected at plan time. The analyzer_* settings below have no Job to use them.
 # See docs/roadmap/rules-and-detection/observability-and-detection.md.
 # ---------------------------------------------------------------
-# analyzer_tick_cron_expression = "* * * * *"          # explicit default
+# analyzer_tick_cron_expression = ""
 # analyzer_targets_json = <<-EOT
 #   [
 #     {"resource_id": "<logical-resource-id>", "provider_resource_id": "/subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.ContainerService/managedClusters/<name>", "kind": "aks_cluster"},
@@ -83,11 +80,11 @@ additional_tags = {
 # EOT
 # analyzer_window_seconds = "300"   # optional; CLI default when unset
 # analyzer_budget_seconds = "60"    # optional; CLI default when unset
-# slo_burn_cron_expression = "*/5 * * * *" # opt-in after workload SLO YAML is packaged
+# slo_burn_cron_expression = "" # must stay empty: no runner
 # slo_catalog_dir = "/app/rule-catalog/slo"
 
-# Browser-evidence retention is opt-in until capture is deployed.
-# browser_evidence_cleanup_cron_expression = "0 3 * * *"
+# Browser-evidence retention has no runner; the cron must stay empty.
+# browser_evidence_cleanup_cron_expression = ""
 # browser_evidence_cleanup_limit           = 100 # default; override if needed
 
 # Prometheus primary route (recommended for AKS-scoped metrics -

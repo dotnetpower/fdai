@@ -1,7 +1,7 @@
 ---
 title: 권한 인식 관측 캠페인
 translation_of: observation-campaign.md
-translation_source_sha: fa0ad13f5abaf273dd4e9b04aea06df860e10590
+translation_source_sha: ac1e6aa5ffaabfe478be269892738a10064dbd7a
 translation_revised: 2026-11-01
 ---
 
@@ -38,7 +38,7 @@ translation_revised: 2026-11-01
 
 | 도메인 | 기본 수집 | 책임 에이전트 | 프로바이더 예시 |
 |--------|-----------|---------------|-----------------|
-| `inventory` | 매분 기동하고 6시간 게이트가 실행 조건을 만족하거나 관측된 변경이 하한을 넘어 조정되지 않았으면 완전 조정 | Huginn | Azure Resource Graph와 ARM 대체 경로 |
+| `inventory` | campaign 설계: 매분 기동하고 6시간 게이트가 실행 조건을 만족하거나 관측된 변경이 하한을 넘어 조정되지 않았으면 완전 조정. 배포된 루트 스택 인벤토리 작업은 대신 실행 시점 도래 여부 확인 없이 기본 5분마다 전체 스캔 | Huginn | Azure Resource Graph와 ARM 대체 경로 |
 | `activity-log` | 지속 push와 커서 기반 복구 pull | Huginn | Event Grid, Event Hubs, Azure Activity Log REST |
 | `resource-health` | 가능한 경우 이벤트 기반, 그리고 범위가 제한된 주기 검사 | Heimdall | Resource Health, ARG `HealthResources` |
 | `service-health` | 가능한 경우 이벤트 기반, 그리고 범위가 제한된 주기 검사 | Heimdall | Service Health 활성 이벤트 |
@@ -135,7 +135,7 @@ translation_revised: 2026-11-01
 | 상태 및 커서 저장소 | Loopback PostgreSQL | Service-owned PostgreSQL |
 | Azure 자격 증명 | 현재 승인된 로컬 읽기 자격 증명 어댑터 | 전용 읽기 전용 Managed Identity |
 | 이벤트 전송 | 로컬 Redpanda Kafka wire | Event Hubs Kafka wire |
-| scheduler | 로컬 작업 실행기 | Container Apps Job |
+| scheduler | 로컬 작업 실행기 | 루트 스택에는 campaign 작업의 실행기가 없음. Core 서비스가 자체 관측 루프를 실행하지만 동등하다고 주장하지 않음 |
 | 출처 카탈로그 및 동작 | 동일 | 동일 |
 
 실행 장소를 바꿔도 출처 구성원, 간격, 제한, 대체 순서, 사유 코드, 최신성, 커서,

@@ -35,7 +35,7 @@ from coverage reporting.
 
 | Domain | Default collection | Accountable agent | Provider examples |
 |--------|--------------------|-------------------|-------------------|
-| `inventory` | Wake every minute; reconcile when the six-hour gate is due or an observed change remains unreconciled above its floor | Huginn | Azure Resource Graph with ARM fallback |
+| `inventory` | Campaign design: wake every minute; reconcile when the six-hour gate is due or an observed change remains unreconciled above its floor. The deployed root-stack inventory Job instead runs a full scan every five minutes by default, with no due check | Huginn | Azure Resource Graph with ARM fallback |
 | `activity-log` | Continuous push plus cursor-based recovery pull | Huginn | Event Grid, Event Hubs, Azure Activity Log REST |
 | `resource-health` | Event-driven when available plus bounded periodic sweep | Heimdall | Resource Health, ARG `HealthResources` |
 | `service-health` | Event-driven when available plus bounded periodic sweep | Heimdall | Service Health active events |
@@ -132,7 +132,7 @@ activities.
 | State and cursor store | Loopback PostgreSQL | Service-owned PostgreSQL |
 | Azure credential | Current approved local read credential adapter | Dedicated read-only Managed Identity |
 | Event transport | Local Redpanda Kafka wire | Event Hubs Kafka wire |
-| Scheduler | Local job runner | Container Apps Job |
+| Scheduler | Local job runner | No root-stack runner for the campaign Job; the Core service runs its own observation loop, not claimed equivalent |
 | Source catalog and behavior | Same | Same |
 
 Changing execution venue must not change source membership, intervals, limits, fallback order,

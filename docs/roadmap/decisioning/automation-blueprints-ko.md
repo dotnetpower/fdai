@@ -1,6 +1,6 @@
 ---
 translation_of: automation-blueprints.md
-translation_source_sha: eb8db2f83eff9e74e1598c7e4195419001c9d521
+translation_source_sha: d91ad6ba54d82052fce9a0df647e01a3b7cd890a
 translation_revised: 2026-10-19
 ---
 # Reviewable 자동화 Blueprints
@@ -108,7 +108,8 @@ blueprint-evidence payload가 있을 때만 durable semantic result projection�
 operator-turn 근거를 읽으므로 deployment-owned 입력이 없으면 suggestion을 만들어내지 않고
 fail closed합니다. 상태 변경은 compare-and-swap입니다. 배포는
 `automation_blueprint_cron_expression`으로 켜는 선택형 Container Apps 작업으로 tick을
-실행합니다. 이 값은 기본적으로 비어 있고, 작업은 스케줄러 ID와 상태 저장소 DSN 비밀을
+실행하도록 설계되어 있지만, 루트 Terraform 스택에는 현재 이 작업의 실행기가 없으므로 이 변수는
+빈 값만 허용합니다. 작업 설계는 스케줄러 ID와 상태 저장소 DSN 비밀을
 재사용하며 실행 권한 없이 실행마다 한 번의 처리만 수행합니다.
 
 만료는 상태를 바꾸고 근거를 삭제하지 않습니다. 최종 행은 감사와 suppression을 위해

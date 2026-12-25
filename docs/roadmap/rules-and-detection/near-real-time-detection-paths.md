@@ -8,11 +8,12 @@ The control loop already reacts to Kafka-delivered events in sub-second
 time; **sampled metrics** are where detection latency lives. This page
 catalogs every push and pull path this repo ships so a fork picks the
 combination that fits its cost and freshness envelope. Nothing here is
-mandatory. Upstream declares a one-minute analyzer job, ships routed metric providers, and ships the
-`fdai.delivery.analyzer_tick_cli` module that the job invokes.
+mandatory. Upstream declares an analyzer job and ships routed metric providers, but the root
+Terraform stack has no runner for that job: `analyzer_tick_cron_expression` accepts only an empty
+value.
 Faster push paths remain opt-in through Terraform and composition seams.
 
-> **Current delivery boundary**: Routed metric providers, the analyzer job entry point, and both
+> **Current delivery boundary**: Routed metric providers and both
 > Terraform primitives are implemented, and one focused test drives a tick through a
 > `RoutedMetricProvider` to a published Event. The Operator Service verifies, normalizes, durably
 > queues, and publishes Common Alert Schema records. Core independently consumes a configured
@@ -214,17 +215,16 @@ The provider routing is available to every fork (see
 [observability-and-detection.md](observability-and-detection.md)).
 The
 [analyzer tick job](../../../infra/modules/compute/container-apps/analyzer_tick_job.tf)
-runs `python -m fdai.delivery.analyzer_tick_cli` on a cron. That module ships in the current tree
-and a focused test drives one tick from the routing table to a published Event, so the declared job
-is a runnable baseline; governed live latency evidence remains open. The `MetricProvider`
+is declared in Terraform, but its `python -m fdai.delivery.analyzer_tick_cli` runner was removed
+and no FDAI image contains Python, so the job isn't a runnable baseline today; governed live
+latency evidence remains open. The `MetricProvider`
 composition routes among
 ([Prom > Metrics API > Logs](../architecture/csp-neutrality.md)).
 
-`analyzer_tick_cron_expression` defaults to one minute. When the deployment binds the projection
-database, an empty target list falls back to the durable inventory projection, so a newly
-discovered supported resource joins the next tick without a deployment edit. An explicit empty cron disables the job; the CLI exits quietly when neither
-explicit targets nor durable inventory contains a supported resource. An unreadable projection is
-not an empty one: the tick fails so the Job retries instead of narrowing its coverage silently.
+`analyzer_tick_cron_expression` defaults to empty, and any other value is rejected at plan time.
+The job design has an empty target list fall back to the durable inventory projection when the
+deployment binds that database, and has the tick fail on an unreadable projection so the job
+retries instead of narrowing its coverage silently.
 
 Each finding also writes a bounded receipt to tracked state. The receipt keeps the resource,
 observed event time, current state, evidence completeness, publication outcome, recovery state, and
@@ -280,7 +280,7 @@ the newest snapshot, Saga audits the transition, and Forseti can lower subsequen
 Missing, stale, unavailable, or unauthorized evidence never becomes ready, and even a complete
 snapshot starts under `shadow`.
 
-The current production analyzer job does not publish the six
+There is currently no production analyzer job to publish the six
 `detection.readiness.observed` records. Until a reviewed mechanical producer is bound, this
 extension is unavailable in live coverage rather than inferred from analyzer success. Existing
 tests prove the reducer and agent choreography only. Kubernetes Pod restart, replacement, and
