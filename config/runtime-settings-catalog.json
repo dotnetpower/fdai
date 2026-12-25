@@ -273,6 +273,7 @@
     {"name": "IDENTITY_HEADER", "class": "deployment", "reason": "platform_identity"},
     {"name": "FDAI_MI_CLIENT_ID", "class": "deployment", "reason": "platform_identity"},
     {"name": "FDAI_AZURE_CLIENT_ID", "class": "deployment", "reason": "platform_identity"},
+    {"name": "FDAI_GRAPH_MAIL_APP_ID", "class": "deployment", "reason": "platform_identity"},
     {"name": "FDAI_ARG_UAMI_CLIENT_IDS", "class": "deployment", "reason": "platform_identity"},
     {"name": "FDAI_ARG_HUB_SUBSCRIPTION_ID", "class": "deployment", "reason": "platform_identity"},
     {"name": "FDAI_AZURE_ARM_BASE_URL", "class": "deployment", "reason": "platform_identity"},
