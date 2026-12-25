@@ -484,8 +484,14 @@
     return {
       visible: t.applies === true, running, passed: !running && outcome === "pass", canRun: t.can_run === true, required: t.required === true, canAck, labelKey, phase,
       blocked: running || (t.required === true && outcome !== "pass" && !(canAck && acknowledged === true)),
-      checks: result && Array.isArray(result.checks) ? result.checks : [],
+      checks: result && Array.isArray(result.checks) ? result.checks : [], vnetCidr: String(result?.vnet_cidr || ""),
     };
+  }
+  // The network list of a reviewed plan, with the address range that the passed test already created.
+  function withTestedVnetRange(wl, vnetCidr) {
+    const plan = wl?.subnet_plan;
+    if (!vnetCidr || !plan?.vnet_enabled || plan.vnet_cidr_resolved !== false) return wl;
+    return { ...wl, subnet_plan: { ...plan, vnet_cidr: vnetCidr } };
   }
   // Steps of a running network test. The deploy script signs in and creates the resource group first.
   function networkTestSteps(progress) {
@@ -5262,7 +5268,7 @@
       $("review-tags-row").hidden = !reviewTagsStr;
       if (reviewTagsStr) setText("review-target-tags", reviewTagsStr);
     }
-    setText("review-target-vnet", formatVnetSummary(target.vnet_name ?? profile.effective_vnet_name ?? profile.vnet_name, target.vnet_cidr ?? profile.vnet_cidr));
+    setText("review-target-vnet", formatVnetSummary(target.vnet_name ?? profile.effective_vnet_name ?? profile.vnet_name, (target.vnet_cidr ?? profile.vnet_cidr) || networkTestView(status?.network_test).vnetCidr));
     const reviewNetMode = target.network_access_mode ?? profile.network_access_mode ?? "public";
     const reviewCidrs = (target.console_allowed_cidrs ?? profile.console_allowed_cidrs ?? "").trim();
     const reviewNetSummary = reviewNetMode === "private-backends" && reviewCidrs
@@ -5354,7 +5360,8 @@
         }
       }
     }
-    renderNetworkWhitelistCard("review-whitelist-card", review?.network_whitelist || profile?.network_whitelist || null);
+    renderNetworkWhitelistCard("review-whitelist-card",
+      withTestedVnetRange(review?.network_whitelist || profile?.network_whitelist || null, networkTestView(status?.network_test).vnetCidr));
   }
   function updateNavBar(phase, hasAccounts, ready) {
     const prevBtn = $("wizard-prev-btn");
@@ -5657,7 +5664,7 @@
         const reg = exec.region || status?.guided_profile?.region || status?.telemetry?.region || "koreacentral";
         const rg = exec.resource_group || status?.last_decision?.resource_group || status?.guided_profile?.resource_group || computeDefaultResourceGroup(rt, reg);
         const vnetName = status?.last_decision?.vnet_name ?? status?.guided_profile?.effective_vnet_name ?? status?.guided_profile?.vnet_name;
-        const vnetCidr = status?.last_decision?.vnet_cidr ?? status?.guided_profile?.vnet_cidr;
+        const vnetCidr = (status?.last_decision?.vnet_cidr ?? status?.guided_profile?.vnet_cidr) || networkTestView(status?.network_test).vnetCidr;
         const plannedList = Array.isArray(status?.guided_profile?.planned_resources) ? status.guided_profile.planned_resources : [];
         const srvNaming = status?.guided_profile?.naming || {};
         const customNamingActive = srvNaming.mode === "custom" || Boolean(srvNaming.org_code || srvNaming.env_code || (srvNaming.overrides && Object.keys(srvNaming.overrides).length));
@@ -8377,7 +8384,7 @@
   mountSetupWizard.helpers = Object.freeze({
     wlCsvEscape, wlTsvEscape, whitelistExportSheets, sheetHtml, buildXlsx, logRowChange, bootstrapErrorMessage, failureCategoryHint,
     describeStopSummary, describeExecutionNotes, orphanDeploymentState, bindExecutionView,
-    egressInputError, observeInputError, shortenResourceName, vnetCidrErrorKey, onlyHubCandidate, oneClickAccounts, privateAccess, networkTestView, networkTestSteps, stageGroups, formatDurationSeconds, formatIsoHms, formatElapsedBetween,
+    egressInputError, observeInputError, shortenResourceName, vnetCidrErrorKey, onlyHubCandidate, oneClickAccounts, privateAccess, networkTestView, withTestedVnetRange, networkTestSteps, stageGroups, formatDurationSeconds, formatIsoHms, formatElapsedBetween,
   });
   if (typeof window !== "undefined") {
     window.__fdaiMountSetupWizard = mountSetupWizard;

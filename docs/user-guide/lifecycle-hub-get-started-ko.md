@@ -2,8 +2,8 @@
 title: Lifecycle Hub 시작하기
 description: 로컬 PC, SSH/Bastion 터널을 통한 Azure Linux VM, 또는 Azure 상시 서비스로 FDAI Lifecycle Hub를 설치하고 실행합니다.
 translation_of: lifecycle-hub-get-started.md
-translation_source_sha: 40432521c3dff102627bb2b48096eacee92c0144
-translation_revised: 2026-12-25
+translation_source_sha: ac375845726666c38d3db515ea21aa8e77118933
+translation_revised: 2026-12-26
 ---
 
 # Lifecycle Hub 시작하기
@@ -239,7 +239,7 @@ echo "VM_IP=$VM_IP"
 
 ```bash
 # 터미널 접속 + IPv4 루프백 8021 포트 포워딩 동시 실행:
-ssh -L 127.0.0.1:8021:127.0.0.1:8021 "${ADMIN_USER}@${VM_IP}"
+ssh -o ExitOnForwardFailure=yes -L 127.0.0.1:8021:127.0.0.1:8021 "${ADMIN_USER}@${VM_IP}"
 
 # 터미널만 단독 접속할 때:
 # ssh "${ADMIN_USER}@${VM_IP}"
@@ -301,7 +301,7 @@ FDAI_BOOTSTRAP_EXECUTE=1 fdai-hub start --host 127.0.0.1 --port 8021 --lang ko -
 
 ```bash
 # 127.0.0.1을 명시해 WSL2/Linux의 IPv6([::1]) 단독 바인딩 방지
-ssh -N -L 127.0.0.1:8021:127.0.0.1:8021 "$ADMIN_USER@$VM_HOST"
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8021:127.0.0.1:8021 "$ADMIN_USER@$VM_HOST"
 ```
 
 Azure Bastion으로만 VM에 접속할 수 있다면 SSH를 Bastion으로 연결합니다. 같은 터미널에서 실행하고 터미널을 열어 두세요:
@@ -316,7 +316,7 @@ Azure Bastion으로만 VM에 접속할 수 있다면 SSH를 Bastion으로 연결
     --target-resource-id "$VM_ID" \
     --resource-port 22 --port 50022 &
   sleep 10
-  ssh -N -p 50022 -L 127.0.0.1:8021:127.0.0.1:8021 "$ADMIN_USER@127.0.0.1"
+  ssh -N -o ExitOnForwardFailure=yes -p 50022 -L 127.0.0.1:8021:127.0.0.1:8021 "$ADMIN_USER@127.0.0.1"
 }
 ```
 
@@ -420,7 +420,7 @@ PC에서 VPN을 연결한 뒤, `8021` 포트 포워딩을 포함한 SSH 세션 �
 
 ```bash
 VM_IP=$(az vm list-ip-addresses --resource-group rg-fdai-jumpbox --name vm-fdai-jumpbox --query "[0].virtualMachine.network.privateIpAddresses[0]" -o tsv)
-ssh -L 127.0.0.1:8021:127.0.0.1:8021 "azureuser@$VM_IP"
+ssh -o ExitOnForwardFailure=yes -L 127.0.0.1:8021:127.0.0.1:8021 "azureuser@$VM_IP"
 ```
 
 1번에서 만든 VM이 아니라면 [포트 터널 연결](#3-운영자-pc에서-8021-포트-터널-연결)의 메뉴를 사용하세요. PC에서 `8021` 포트를 이미 사용 중이라면 `-L 127.0.0.1:18021:127.0.0.1:8021`처럼 다른 로컬 포트를 지정하고, 나중에 `http://127.0.0.1:18021/setup`을 여세요.
@@ -624,6 +624,28 @@ curl --proto '=https' --tlsv1.2 -fsSL https://hub.msfdai.com/v1/catalog/public-k
 `--allow-unsigned`(또는 `FDAI_ALLOW_UNSIGNED_UPDATE_CATALOG=1`)는 서명 검증을 건너뛰고 서명되지
 않은 `/v1/catalog/export`를 읽습니다. **실습(lab) 환경에서만** 사용하고, 고객 또는 운영 설치에는
 절대 사용하지 마세요.
+
+### 업데이트 전 데이터베이스 백업
+
+업데이트는 데이터베이스를 바꿀 수 있고, `--rollback`은 그 변경을 되돌리지 않습니다. 관리형 PostgreSQL
+서버는 특정 시점으로 복원할 수 있으며, 업데이트 도구가 그 명령을 출력합니다. 설치 안에서 컨테이너로
+실행되는 데이터베이스에는 이런 복원 지점이 없으므로 먼저 백업하세요. Azure Container Apps라면 PC나
+VM에서 다음을 실행합니다.
+
+```bash
+{
+echo "데이터베이스 컨테이너:"
+select DB_APP in $(az containerapp list --resource-group "$FDAI_RG" --query "[?contains(properties.template.containers[0].image, 'pgvector')].name" -o tsv); do [ -n "$DB_APP" ] && break; done
+DB_USER=$(az containerapp show --resource-group "$FDAI_RG" --name "$DB_APP" --query "properties.template.containers[0].env[?name=='POSTGRES_USER'].value | [0]" -o tsv)
+DB_NAME=$(az containerapp show --resource-group "$FDAI_RG" --name "$DB_APP" --query "properties.template.containers[0].env[?name=='POSTGRES_DB'].value | [0]" -o tsv)
+az containerapp exec --resource-group "$FDAI_RG" --name "$DB_APP" \
+  --command "pg_dump -U $DB_USER -d $DB_NAME -Fc -f /var/lib/postgresql/data/fdai-pre-update.dump"
+}
+```
+
+백업은 데이터베이스 볼륨에 `fdai-pre-update.dump`로 남고, 다음 백업이 이 파일을 덮어씁니다. 볼륨 자체가
+삭제되면 백업도 함께 사라집니다. `--pre-migration-dump`는 백업을 실행한 PC에 저장하지만, 그 PC에서
+데이터베이스에 접속할 수 있을 때만 동작합니다.
 
 ### CLI로 업데이트 (`fdai-hub update-console`)
 

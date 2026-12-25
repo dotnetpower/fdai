@@ -742,6 +742,16 @@ trap 'cleanup_resources $?' EXIT
 trap 'cleanup_resources 130' INT
 trap 'cleanup_resources 143' TERM
 
+# Azure copies published images server-side, so only an image that this machine pushes needs the
+# registry. Without a release version, a rerun also reads the installed one from the registry's tags.
+acr_ops_need_data_plane() {
+  [[ "${BUILD_FROM_SOURCE:-0}" -eq 1 || "${PUBLISH_RELEASE_HUB:-0}" -eq 1 ]] && return 0
+  [[ -n "${SOURCE_ACR:-}${SOURCE_REGISTRY:-}" ]] && return 1
+  [[ -z "${RELEASE_HUB_URL:-}" ]] && return 0
+  [[ -z "${RELEASE_VERSION:-}" && "${IMAGE_TAG_EXPLICIT:-0}" -eq 0 && "${_ACR_EXISTED_BEFORE:-0}" -eq 1 ]]
+}
+
+# Pass "push" when an image must be pushed from this machine.
 temporarily_allow_acr_public_for_ops() {
   [[ -n "${ACR_RG:-}" && -n "${ACR_NAME:-}" ]] || return 0
   # Probe ACR data-plane first (with stdin closed so 403 never prompts for Username:).
@@ -763,7 +773,12 @@ temporarily_allow_acr_public_for_ops() {
   local cur_pub
   cur_pub="$(az acr show -g "$ACR_RG" -n "$ACR_NAME" --query publicNetworkAccess -o tsv </dev/null 2>/dev/null || echo Enabled)"
   if [[ "${cur_pub,,}" == "disabled" ]]; then
-    echo "[deploy-console-azure] Private ACR '${ACR_NAME}' data-plane is not directly reachable; attempting temporary public access for tag checks (will re-lock automatically)..."
+    if [[ "${1:-}" != "push" ]] && ! acr_ops_need_data_plane; then
+      ACR_DATA_PLANE_UNREACHABLE=1
+      echo "[deploy-console-azure] Private ACR '${ACR_NAME}' stays closed: Azure copies the release images into it server-side."
+      return 0
+    fi
+    echo "[deploy-console-azure] Private ACR '${ACR_NAME}' data-plane is not directly reachable; attempting temporary public access (will re-lock automatically)..."
     local _pub_err="" _pub_rc=0
     set +e
     # Azure sets the firewall to Deny when it turns public access off, so both settings must change.
@@ -2910,6 +2925,7 @@ if [[ -n "$EGRESS_MODE" ]]; then
     fdai_net_prepare_spoke "$RG" "$RESOLVED_VNET_NAME" "$REGION" "$VNET_CIDR" "$SUBNET_ACA" "$VNET_ACA_PREFIX" "$SUBNET_PE" "$VNET_PE_PREFIX" "$_net_nsg"
   fi
   if [[ "$PREPARE_NETWORK" == "1" ]]; then
+    echo "FDAI_NETWORK_VNET_CIDR=${VNET_CIDR}"
     fdai_net_probe "$RG" "$RESOLVED_VNET_NAME" "$REGION" "$VNET_CIDR" "$RUNTIME" "${RELEASE_HUB_URL:-}" || exit $?
     echo "[deploy-console-azure] NETWORK READY (${RESOLVED_VNET_NAME}); no workload was created. Rerun without --prepare-network to deploy."
     exit 0
@@ -2987,6 +3003,8 @@ if [[ "$_RG_FRESHLY_CREATED" -eq 0 ]]; then
               STAGE_DRIFT_REASON="missing image fdai-pgvector:pg16 in ACR"
             fi
           fi
+        elif [[ "${ACR_DATA_PLANE_UNREACHABLE:-0}" == "1" ]]; then
+          STAGE_DRIFT_REASON="the image tags of a closed registry cannot be read from here, so the images are copied again"
         else
           STAGE_DRIFT_REASON="one or more core/operator/console images missing for tag '${IMAGE_TAG}'"
         fi
@@ -3044,6 +3062,10 @@ if [[ "$_ACR_STAGE_SKIPPED" -eq 0 ]]; then
       fi
     fi
     az acr update -g "$ACR_RG" -n "$ACR_NAME" --admin-enabled false -o none 2>/dev/null || true
+    if [[ "$NETWORK_MODE" != "public" ]]; then
+      # A registry without public access takes the server-side image copy only from trusted Azure services.
+      az acr update -g "$ACR_RG" -n "$ACR_NAME" --allow-trusted-services true -o none 2>/dev/null || true
+    fi
   fi
   if [[ "$ACR_SKU" == "Premium" ]]; then
     az acr config retention update -r "$ACR_NAME" --days 30 --status enabled --type UntaggedManifests -o none 2>/dev/null || true
@@ -3658,6 +3680,9 @@ if [[ -n "$SOURCE_REGISTRY" ]]; then
     done
     if [[ "$imported" -ne 1 ]]; then
       echo "ERROR: required prebuilt image '${dst_repo}:${IMAGE_TAG}' not found or not pullable from '${SOURCE_REGISTRY}' (refusing silent source build fallback)" >&2
+      if [[ "$NETWORK_MODE" != "public" ]]; then
+        echo "If the image exists, let trusted Azure services reach the private registry and resume: az acr update -g ${ACR_RG} -n ${ACR_NAME} --allow-trusted-services true" >&2
+      fi
       exit 1
     fi
   done
@@ -3739,6 +3764,7 @@ if [[ -n "$SOURCE_REGISTRY" ]]; then
       done
       if [[ "$PREBUILT_MIGRATOR_AVAILABLE" -eq 0 ]]; then
         echo "[deploy-console-azure] NOTE: no release-matched fdai-pg-migrator${mig_selector} in '${SOURCE_REGISTRY}'; the migrator will be built from this checkout's migrations." >&2
+        [[ "$NETWORK_MODE" == "public" ]] || temporarily_allow_acr_public_for_ops push
       fi
     fi
     import_pgvector_image || true

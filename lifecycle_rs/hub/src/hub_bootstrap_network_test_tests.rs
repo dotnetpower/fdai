@@ -462,6 +462,10 @@ fn progress_follows_the_steps_and_keeps_the_newest_check() {
     assert!(!p.observe("FDAI_NETWORK_STEP=<script>"));
     assert_eq!(p.step.as_deref(), Some("peering"));
     assert!(!p.observe("[network-egress] Creating VNet"));
+    assert!(p.observe("FDAI_NETWORK_VNET_CIDR=172.27.0.0/24"));
+    assert_eq!(p.vnet_cidr.as_deref(), Some("172.27.0.0/24"));
+    assert!(!p.observe("FDAI_NETWORK_VNET_CIDR=<script>"));
+    assert_eq!(p.vnet_cidr, None);
     for status in ["unverified", "pass"] {
         assert!(p.observe(&format!("FDAI_NETWORK_CHECK_JSON={{\"id\":\"next-hop\",\"status\":\"{status}\",\"detail\":\"d\"}}")));
     }
@@ -472,7 +476,7 @@ fn progress_follows_the_steps_and_keeps_the_newest_check() {
 #[tokio::test]
 async fn a_running_test_reports_its_step_and_checks_until_it_ends() {
     let setup = Setup::new(
-        "echo FDAI_NETWORK_STEP=channels\necho 'FDAI_NETWORK_CHECK_JSON={\"id\":\"channel:mcr.microsoft.com\",\"status\":\"pass\",\"detail\":\"ok\"}'\nfor _ in $(seq 1 200); do [[ -e \"$(dirname \"$0\")/go\" ]] && break; sleep 0.05; done",
+        "echo FDAI_NETWORK_VNET_CIDR=172.27.0.0/24\necho FDAI_NETWORK_STEP=channels\necho 'FDAI_NETWORK_CHECK_JSON={\"id\":\"channel:mcr.microsoft.com\",\"status\":\"pass\",\"detail\":\"ok\"}'\nfor _ in $(seq 1 200); do [[ -e \"$(dirname \"$0\")/go\" ]] && break; sleep 0.05; done",
         true,
     );
     let plan = setup.plan(json!({})).await;
@@ -497,5 +501,7 @@ async fn a_running_test_reports_its_step_and_checks_until_it_ends() {
         }
         tokio::time::sleep(std::time::Duration::from_millis(25)).await;
     }
-    assert!(status(&setup)["progress"].is_null());
+    let done = status(&setup);
+    assert!(done["progress"].is_null());
+    assert_eq!(done["result"]["vnet_cidr"], "172.27.0.0/24");
 }

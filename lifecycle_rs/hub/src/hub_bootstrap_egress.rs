@@ -438,6 +438,9 @@ pub struct NetworkTestRecord {
     pub status: String,
     pub checks: Vec<NetworkCheck>,
     pub tested_at: String,
+    /// Address range of the network that the test prepared.
+    #[serde(default)]
+    pub vnet_cidr: Option<String>,
 }
 
 /// Decides whether a Dry Run or live run may use this egress profile.
