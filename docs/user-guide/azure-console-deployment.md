@@ -193,6 +193,10 @@ If you omit `--region`:
    A self-hosted database gets its own certificate, and FDAI connects with `sslmode=verify-full`.
    The certificate lasts about 10 years; running the script again replaces it when fewer than 90 days
    remain. FDAI images older than 0.5.18 can't verify this certificate.
+   As its last step, the script makes a self-hosted database refuse connections without TLS and tests
+   it. If a client still connects without TLS, the script names the client in a `WARNING` and leaves the
+   database as it is. Update that client, then run the script again. The database doesn't restart for
+   this step.
 4. Creates a tenant-bound Entra ID v2 App Registration (`Owner`, `Approver`, `Contributor`, and
    `Reader` roles), assigns `Owner` to the signed-in operator, and generates a 32+ byte
    `FDAI_EASY_AUTH_ASSERTION_KEY` secret.
@@ -568,6 +572,7 @@ question in the Command Deck chat panel.
 | PostgreSQL or VM deployment fails with `SkuNotAvailable` or `NotAvailableForSubscription` | Target region restricts the requested PostgreSQL or VM SKU in your subscription | Omit `--region` in `deploy-console-aca.sh` to auto-select an available PostgreSQL region, or check regional SKU capabilities with `az rest` before provisioning |
 | Storage Account creation fails or blocks Easy Auth Blob TokenStore | Subscription Azure Policy enforces `publicNetworkAccess=Disabled` or `allowSharedKeyAccess=false` | Keep ACA TokenStore disabled with the HS256 assertion bridge, or use App Service Linux with its built-in local filesystem TokenStore |
 | VM custom domain times out on ports 80/443 | A subnet-level NSG blocks inbound `80` and `443` even when the NIC NSG allows them | Check both NIC and subnet NSGs on the VM's virtual network and add explicit inbound `80`/`443` rules |
+| A database client reports `no pg_hba.conf entry ... no encryption` | The self-hosted database refuses connections without TLS | Connect with `sslmode=verify-full` and the CA certificate from the ConfigMap or Container Apps secret `fdai-postgres-ca` |
 | Fresh database shows partial rules or empty capabilities/workflows | `fdai-core-control-plane` has not run startup catalog materialization against the database | Confirm `ca-fdai-core` is connected to the same `FDAI_DATABASE_URL` and check startup logs for catalog materialization, or run `fdai-core-control-plane --materialize-catalogs` once |
 | Chat panel reports unconfigured LLM or `403` | Missing `Cognitive Services OpenAI User` role or missing `AZURE_CLIENT_ID` on UAMI | Grant `Cognitive Services OpenAI User` on the Azure OpenAI resource to the Operator Managed Identity and verify `AZURE_CLIENT_ID`, `AZURE_OPENAI_ENDPOINT`, and `AZURE_OPENAI_DEPLOYMENT_NAME` |
 | `az role assignment create` handoff fails with `AuthorizationFailed` (`Microsoft.Authorization/roleAssignments/write`) | Commands were run with a `Contributor` account or an Entra ID-only admin account (such as `Cloud Application Administrator` with only `Reader` on the subscription) | Sign in as an Azure subscription `Owner` or `User Access Administrator` to run the `az role assignment create` handoff commands, then click **Verify handoff** and **Resume** in `/setup` |

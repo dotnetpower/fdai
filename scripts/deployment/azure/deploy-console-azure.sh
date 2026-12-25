@@ -157,7 +157,8 @@ AKS_NODEPOOL_OVERRIDE=""
 PREVIEW_NAMES=0
 AUTO_APPROVE_NAMES=0
 AKS_CLUSTER=""
-AKS_NODE_COUNT="2"
+# System pods of the add-ons request about 2.5 vCPUs, so two nodes of 2 vCPUs leave no room for the apps.
+AKS_NODE_COUNT="3"
 AKS_VM_SIZE=""
 AKS_SERVICE_TYPE="ClusterIP"
 ALLOW_INSECURE_AKS_LB="${FDAI_ALLOW_INSECURE_AKS_LB:-0}"
@@ -643,6 +644,18 @@ has_migrations_verified_tag() {
 }
 
 ACR_DATA_PLANE_UNREACHABLE=0
+# A registry that was just reopened answers 403 from some of its servers for a while,
+# even after a first request got through. Only then is a registry command repeated.
+acr_retry() {
+  local tries=1 n=1
+  [[ "${RESTORE_ACR_PRIVATE_ON_EXIT:-0}" == "1" ]] && tries="${ACR_RETRY_TRIES:-12}"
+  until "$@"; do
+    [[ "$n" -ge "$tries" ]] && return 1
+    echo "[deploy-console-azure] The registry refused '$1 $2' (${n}/${tries}); trying again..." >&2
+    n=$((n + 1))
+    sleep "${ACR_RETRY_SLEEP:-10}"
+  done
+}
 acr_has_tag() {
   [[ "${ACR_DATA_PLANE_UNREACHABLE:-0}" == "1" ]] && return 1
   local repo="$1" tag="$2"
@@ -732,7 +745,8 @@ temporarily_allow_acr_public_for_ops() {
     echo "[deploy-console-azure] Private ACR '${ACR_NAME}' data-plane is not directly reachable; attempting temporary public access for tag checks (will re-lock automatically)..."
     local _pub_err="" _pub_rc=0
     set +e
-    _pub_err="$(az acr update -g "$ACR_RG" -n "$ACR_NAME" --public-network-enabled true -o none </dev/null 2>&1)"
+    # Azure sets the firewall to Deny when it turns public access off, so both settings must change.
+    _pub_err="$(az acr update -g "$ACR_RG" -n "$ACR_NAME" --public-network-enabled true --default-action Allow -o none </dev/null 2>&1)"
     _pub_rc=$?
     set -e
     if [[ "$_pub_rc" -ne 0 ]]; then
@@ -743,18 +757,21 @@ temporarily_allow_acr_public_for_ops() {
     RESTORE_ACR_PRIVATE_ON_EXIT=1
     RESTORE_ACR_RG="$ACR_RG"
     RESTORE_ACR_NAME="$ACR_NAME"
-    local _acr_wait
-    for _acr_wait in $(seq 1 12); do
-      if az acr repository list -n "$ACR_NAME" -o none </dev/null >/dev/null 2>&1; then
-        ACR_DATA_PLANE_UNREACHABLE=0
-        return 0
-      fi
-      sleep 3
-    done
+  elif [[ "${RESTORE_ACR_PRIVATE_ON_EXIT:-0}" != "1" ]]; then
     ACR_DATA_PLANE_UNREACHABLE=1
-  else
-    ACR_DATA_PLANE_UNREACHABLE=1
+    return 0
   fi
+  # Reached right after opening it, and also when this run opened it earlier: every later change
+  # of a registry setting can bring back refusals for a while.
+  local _acr_wait
+  for _acr_wait in $(seq 1 "${ACR_WAIT_TRIES:-40}"); do
+    if az acr repository list -n "$ACR_NAME" -o none </dev/null >/dev/null 2>&1; then
+      ACR_DATA_PLANE_UNREACHABLE=0
+      return 0
+    fi
+    sleep "${ACR_WAIT_SLEEP:-3}"
+  done
+  ACR_DATA_PLANE_UNREACHABLE=1
 }
 
 validate_entra_client_secret() {
@@ -3308,12 +3325,12 @@ prepare_pg_tls() {
 }
 
 # The apps of expand-enterprise-topology.sh read the same database URL. They need the CA file before the URL
-# asks for it.
+# asks for it, and a new start after the URL was stored (argument "mark"): until then they connect without TLS.
 ENTERPRISE_ACA_WORKLOADS=(containerApps/ca-fdai-executor containerApps/ca-fdai-ingestion containerApps/ca-fdai-doc-worker jobs/caj-fdai-canary jobs/caj-fdai-cost-collector)
 ENTERPRISE_AKS_WORKLOADS=(deployment/fdai-isolated-executor deployment/fdai-document-ingestion-api deployment/fdai-document-processing-worker cronjob/fdai-canary cronjob/fdai-cost-collector)
 
 mount_pg_ca_on_enterprise_aca() {
-  local resource id json secrets rc
+  local mark="${1:-}" resource id json secrets rc
   [[ -n "$PG_CA_PEM" ]] || return 0
   for resource in "${ENTERPRISE_ACA_WORKLOADS[@]}"; do
     id="/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/${resource}"
@@ -3321,13 +3338,16 @@ mount_pg_ca_on_enterprise_aca() {
     json="$(az_read rest --method GET --uri "${ARM_ENDPOINT}${id}?api-version=2025-01-01" -o json)" || rc=$?
     [[ "$rc" -eq 3 ]] && continue
     [[ "$rc" -eq 0 ]] || return 1
-    fdai_pg_tls_aca_has_ca "$PG_CA_PEM" "$json" && continue
+    if fdai_pg_tls_aca_has_ca "$PG_CA_PEM" "$json" && { [[ -z "$mark" ]] || fdai_pg_tls_aca_client_marked "$json"; }; then
+      continue
+    fi
     secrets="$(az_read rest --method POST --uri "${ARM_ENDPOINT}${id}/listSecrets?api-version=2025-01-01" --query value -o json)" || return 1
-    echo "[deploy-console-azure] Giving '${resource##*/}' the CA certificate of the database..."
+    echo "[deploy-console-azure] Giving '${resource##*/}' the ${mark:+TLS URL and the }CA certificate of the database..."
     # The secrets reach jq through a file descriptor, never as an argument.
     jq -c --slurpfile secrets <(fdai_kv_strip_ref_values <<<"$secrets") \
       '{properties:{configuration:{secrets:$secrets[0]}, template:(.properties.template | del(.revisionSuffix))}}' <<<"$json" \
-      | fdai_pg_tls_aca_mount "$PG_CA_PEM" | fdai_aca_send_with_refs PATCH "$id" || return 1
+      | fdai_pg_tls_aca_mount "$PG_CA_PEM" | if [[ -n "$mark" ]]; then fdai_pg_tls_aca_mark_client; else cat; fi \
+      | fdai_aca_send_with_refs PATCH "$id" || return 1
   done
 }
 
@@ -3341,6 +3361,91 @@ mount_pg_ca_on_enterprise_aks() {
     echo "[deploy-console-azure] Giving '${workload}' the CA certificate of the database..."
     fdai_pg_tls_aks_mount "$PG_CA_PEM" <<<"$json" | kubectl -n "$K8S_NAMESPACE" replace -f - >/dev/null || return 1
   done
+}
+
+# refresh_enterprise_aks_pg_clients [<ENV KEY> <value>]... : starts the enterprise workloads again when they may
+# still hold the database URL of an earlier version. The arguments are the values that the vault has now.
+refresh_enterprise_aks_pg_clients() {
+  local workload json class
+  [[ -n "$PG_CA_PEM" ]] || return 0
+  # Their Kubernetes Secrets keep the old values until they are replaced.
+  for class in fdai-kv-executor fdai-kv-ingestion; do
+    fdai_kv_aks_drop_stale_secret "$K8S_NAMESPACE" "$class" "$@" || return 1
+  done
+  for workload in "${ENTERPRISE_AKS_WORKLOADS[@]}"; do
+    json="$(kubectl -n "$K8S_NAMESPACE" get "$workload" --ignore-not-found -o json </dev/null)" || return 1
+    [[ -n "$json" ]] || continue
+    jq -e 'any(.. | objects | .annotations? // empty; .["fdai.io/pg-client"] == "verify-full")' <<<"$json" >/dev/null && continue
+    echo "[deploy-console-azure] Starting '${workload}' again with the TLS URL of the database..."
+    jq -c 'if .kind == "CronJob" then .spec.jobTemplate.spec.template.metadata.annotations["fdai.io/pg-client"] = "verify-full"
+      else .spec.template.metadata.annotations["fdai.io/pg-client"] = "verify-full" end' <<<"$json" \
+      | kubectl -n "$K8S_NAMESPACE" replace -f - >/dev/null || return 1
+    [[ "$workload" == cronjob/* ]] || fdai_kv_aks_rollout "$K8S_NAMESPACE" "$workload" || return 1
+  done
+}
+
+# report_pg_tls_required <output of fdai_pg_tls_require_script>
+report_pg_tls_required() {
+  local result
+  result="$(grep -oE 'FDAI_PG_TLS=(required|waiting.*)' <<<"$1" | tail -n 1)" || true
+  case "$result" in
+    FDAI_PG_TLS=required) echo "[deploy-console-azure] The self-hosted PostgreSQL refuses connections without TLS (verified)." ;;
+    FDAI_PG_TLS=waiting*) echo "[deploy-console-azure] WARNING: the self-hosted PostgreSQL still accepts connections without TLS, because these clients use them: ${result#FDAI_PG_TLS=waiting }. Update them, then run this script again." >&2 ;;
+    *) return 1 ;;
+  esac
+}
+
+# Last step of an installation: every client has the TLS URL now, so the database can refuse the others.
+require_pg_tls_aks() {
+  local out
+  [[ -n "$PG_CA_PEM" ]] || return 0
+  out="$(fdai_pg_tls_require_script | kubectl -n "$K8S_NAMESPACE" exec -i fdai-postgres-0 -c postgres -- env PGUSER="$PG_USER" PGDATABASE="$PG_DB" \
+      /bin/sh -c 'export PGPASSWORD="$POSTGRES_PASSWORD" FDAI_PG_CHECK_HOST="$(hostname -i | cut -d" " -f1)"; exec /bin/sh -s' 2>&1)" || true
+  if ! report_pg_tls_required "$out"; then
+    echo "ERROR: could not make the self-hosted PostgreSQL refuse connections without TLS: $(tail -n 3 <<<"$out"). The apps are running; resume to try again." >&2
+    return 1
+  fi
+}
+
+require_pg_tls_aca() {
+  local id app exec_name status out _
+  [[ -n "$PG_CA_PEM" ]] || return 0
+  id="/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/jobs/${CAJ_MIGRATE_NAME}"
+  echo "[deploy-console-azure] Making ${CA_POSTGRES_NAME} refuse connections without TLS..."
+  app="$(az_read containerapp show -g "$RG" -n "$CA_POSTGRES_NAME" -o json)" || return 1
+  # Same image and registry access as the database itself. The job succeeds only when the database refuses
+  # connections without TLS; the log is needed only to explain anything else.
+  jq -c --argjson secrets "$(fdai_kv_ref_json "$UAMI_CONSOLE_ID" pg-password)" --arg uamiId "$UAMI_CONSOLE_ID" --arg host "$CA_POSTGRES_NAME" \
+    --arg user "$PG_USER" --arg db "$PG_DB" --arg ca "${FDAI_PG_CA_DIR}/ca.crt" --arg cmd "$(fdai_pg_tls_require_script)" \
+    --argjson tags "$(az_tags_json_for_component "db-migrator")" '
+    {location, identity: {type: "UserAssigned", userAssignedIdentities: {($uamiId): {}}},
+     properties: {
+       environmentId: (.properties.environmentId // .properties.managedEnvironmentId),
+       configuration: {triggerType: "Manual", replicaTimeout: 300, replicaRetryLimit: 0,
+         manualTriggerConfig: {replicaCompletionCount: 1, parallelism: 1},
+         registries: (.properties.configuration.registries // []), secrets: $secrets},
+       template: {containers: [{name: "require-tls", image: .properties.template.containers[0].image, command: ["/bin/sh"], args: ["-c", $cmd],
+         resources: {cpu: 0.25, memory: "0.5Gi"},
+         env: [{name: "PGHOST", value: $host}, {name: "FDAI_PG_CHECK_HOST", value: $host}, {name: "PGPORT", value: "5432"},
+           {name: "PGUSER", value: $user}, {name: "PGDATABASE", value: $db}, {name: "PGPASSWORD", secretRef: "pg-password"},
+           {name: "PGSSLMODE", value: "verify-full"}, {name: "PGSSLROOTCERT", value: $ca}]}]}
+     }} + (if ($tags | length) > 0 then {tags: $tags} else {} end)' <<<"$app" \
+    | fdai_pg_tls_aca_mount "$PG_CA_PEM" | fdai_aca_send_with_refs PUT "$id" || return 1
+  exec_name="$(az containerapp job start -g "$RG" -n "$CAJ_MIGRATE_NAME" --query name -o tsv)" || return 1
+  for _ in $(seq 1 80); do
+    status="$(az containerapp job execution show -g "$RG" -n "$CAJ_MIGRATE_NAME" --job-execution-name "$exec_name" --query properties.status -o tsv 2>/dev/null || true)"
+    [[ "$status" == Succeeded || "$status" == Failed ]] && break
+    sleep "${FDAI_PG_TLS_POLL_INTERVAL:-5}"
+  done
+  out="FDAI_PG_TLS=required"
+  if [[ "$status" != Succeeded ]]; then
+    out="$(az containerapp job logs show -g "$RG" -n "$CAJ_MIGRATE_NAME" --execution "$exec_name" --container require-tls --tail 40 --format text 2>/dev/null || true)"
+  fi
+  az containerapp job delete -g "$RG" -n "$CAJ_MIGRATE_NAME" --yes >/dev/null 2>&1 || true
+  if ! report_pg_tls_required "$out"; then
+    echo "ERROR: could not make the self-hosted PostgreSQL refuse connections without TLS (job ${exec_name}: ${status:-unknown}): $(tail -n 3 <<<"$out"). The apps are running; resume to try again." >&2
+    return 1
+  fi
 }
 
 # Read-only check for the stage skip; sets STAGE_DRIFT_REASON when something is missing.
@@ -3374,6 +3479,25 @@ ensure_key_vault_grants() {
 
 # 3. Verify Release Hub catalog (when requested) and either import prebuilt ACR images or build from source.
 PGVECTOR_PINNED_IMAGE="pgvector/pgvector:pg16@sha256:e838cd233b5941791bc946b55c6bfc7daa2eaab344941e33345e734908a940d5"
+
+import_pgvector_image() {
+  local pg_src
+  if acr_has_tag "fdai-pgvector" "pg16"; then
+    echo "[deploy-console-azure] Reusing existing ${ACR_NAME}/fdai-pgvector:pg16 (already imported)."
+    PREBUILT_PGVECTOR_AVAILABLE=1
+    return 0
+  fi
+  for pg_src in "${SOURCE_REGISTRY:+${SOURCE_REGISTRY}/fdai-pgvector:pg16}" "${SOURCE_REGISTRY:+${SOURCE_REGISTRY}/fdai/pgvector:pg16}" "docker.io/pgvector/pgvector@${PGVECTOR_PINNED_IMAGE#*@}"; do
+    [[ -n "$pg_src" ]] || continue
+    if az acr import -n "$ACR_NAME" --source "$pg_src" -t "fdai-pgvector:pg16" --force -o none 2>/dev/null; then
+      echo "[deploy-console-azure] Imported ${pg_src} -> ${ACR_NAME}/fdai-pgvector:pg16"
+      PREBUILT_PGVECTOR_AVAILABLE=1
+      return 0
+    fi
+  done
+  return 1
+}
+
 if [[ "$_ACR_STAGE_SKIPPED" -eq 0 ]]; then
 if [[ -n "$RELEASE_HUB_URL" && -z "$VERIFIED_INSTALL_RELEASE" ]]; then
   echo "[deploy-console-azure] Verifying published catalog from Release Hub (${RELEASE_HUB_URL}/v1/catalog/export)..."
@@ -3586,18 +3710,7 @@ if [[ -n "$SOURCE_REGISTRY" ]]; then
         echo "[deploy-console-azure] NOTE: no release-matched fdai-pg-migrator${mig_selector} in '${SOURCE_REGISTRY}'; the migrator will be built from this checkout's migrations." >&2
       fi
     fi
-    if acr_has_tag "fdai-pgvector" "pg16"; then
-      echo "[deploy-console-azure] Reusing existing ${ACR_NAME}/fdai-pgvector:pg16 (already imported)."
-      PREBUILT_PGVECTOR_AVAILABLE=1
-    else
-      for pg_src in "${SOURCE_REGISTRY}/fdai-pgvector:pg16" "${SOURCE_REGISTRY}/fdai/pgvector:pg16" "docker.io/pgvector/pgvector@${PGVECTOR_PINNED_IMAGE#*@}"; do
-        if az acr import -n "$ACR_NAME" --source "$pg_src" -t "fdai-pgvector:pg16" --force -o none 2>/dev/null; then
-          echo "[deploy-console-azure] Imported ${pg_src} -> ${ACR_NAME}/fdai-pgvector:pg16"
-          PREBUILT_PGVECTOR_AVAILABLE=1
-          break
-        fi
-      done
-    fi
+    import_pgvector_image || true
   fi
   SKIP_BUILD=1
 fi
@@ -3605,6 +3718,10 @@ fi
 if [[ "$SKIP_BUILD" != "1" ]]; then
   if [[ ! -f "$ROOT/Cargo.toml" ]] || ! command -v cargo >/dev/null 2>&1; then
     echo "ERROR: Source build requires a full FDAI repository checkout (Cargo.toml) and the Rust 'cargo' toolchain. Standalone fdai-hub installs must select a Release Hub version with published prebuilt OCI container images." >&2
+    exit 1
+  fi
+  if [[ "${ACR_DATA_PLANE_UNREACHABLE:-0}" == "1" ]]; then
+    echo "ERROR: the images cannot be pushed to '${ACR_NAME}': its network rules do not let this machine in. Run the installer from a machine in the VNet, or install a published release instead of building from source." >&2
     exit 1
   fi
   echo "[deploy-console-azure] Building Pure-Rust release binaries..."
@@ -3653,7 +3770,7 @@ COPY config /app/config
 COPY policies /app/policies
 COPY docs/roadmap /app/docs/roadmap
 ENV FDAI_REPO_ROOT=/app
-USER nonroot:nonroot
+USER 65532:65532
 
 FROM debian:bookworm-slim AS console
 WORKDIR /app
@@ -3708,13 +3825,15 @@ EXPOSE 8014
 ENTRYPOINT ["/app/fdai-core-control-plane", "--host", "0.0.0.0", "--port", "8014"]
 DOCKER_EOF
 
-  az acr login -n "$ACR_NAME" >/dev/null
+  # The images run as an unprivileged user, so a strict umask on this machine must not reach them.
+  chmod -R a+rX "$WORK"/*
+  acr_retry az acr login -n "$ACR_NAME" >/dev/null
   docker build -f "$WORK/Dockerfile.stack" --target console -t "${ACR_LOGIN}/fdai-console-v1:${IMAGE_TAG}" "$WORK"
   docker build -f "$WORK/Dockerfile.stack" --target operator -t "${ACR_LOGIN}/fdai-operator-service:${IMAGE_TAG}" "$WORK"
   docker build -f "$WORK/Dockerfile.stack" --target core -t "${ACR_LOGIN}/fdai-core-control-plane:${IMAGE_TAG}" "$WORK"
-  docker push "${ACR_LOGIN}/fdai-console-v1:${IMAGE_TAG}"
-  docker push "${ACR_LOGIN}/fdai-operator-service:${IMAGE_TAG}"
-  docker push "${ACR_LOGIN}/fdai-core-control-plane:${IMAGE_TAG}"
+  acr_retry docker push "${ACR_LOGIN}/fdai-console-v1:${IMAGE_TAG}"
+  acr_retry docker push "${ACR_LOGIN}/fdai-operator-service:${IMAGE_TAG}"
+  acr_retry docker push "${ACR_LOGIN}/fdai-core-control-plane:${IMAGE_TAG}"
   if [[ "$WITH_LIFECYCLE_AGENT" -eq 1 ]]; then
     mkdir -p "$WORK/agent-state" "$WORK/agent-tmp"
     chmod 0755 "$WORK/agent-state"
@@ -3731,7 +3850,7 @@ USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/fdai-agent", "daemon"]
 AGENT_DOCKER_EOF
     docker build -f "$WORK/Dockerfile.agent" -t "${ACR_LOGIN}/fdai-lifecycle-agent:${IMAGE_TAG}" "$WORK"
-    docker push "${ACR_LOGIN}/fdai-lifecycle-agent:${IMAGE_TAG}"
+    acr_retry docker push "${ACR_LOGIN}/fdai-lifecycle-agent:${IMAGE_TAG}"
   fi
 
   if [[ "$PUBLISH_RELEASE_HUB" -eq 1 ]]; then
@@ -3766,6 +3885,16 @@ if [[ "$_ACR_EXISTED_BEFORE" -eq 1 ]]; then
 else
   emit_stage_done acr_images
 fi
+fi
+
+# A private AKS cluster pulls the database image from this registry only. A source build does not put it there.
+if [[ "$RUNTIME" == "aks" && "$DATABASE_MODE" == "self-hosted" && "$NETWORK_MODE" != "public" && "$PREBUILT_PGVECTOR_AVAILABLE" != "1" ]] \
+  && ! import_pgvector_image; then
+  if [[ "${ACR_DATA_PLANE_UNREACHABLE:-0}" != "1" ]]; then
+    echo "ERROR: could not copy the PostgreSQL image (${PGVECTOR_PINNED_IMAGE}) into '${ACR_NAME}'. Private AKS nodes pull it from there only. Resume to try again." >&2
+    exit 1
+  fi
+  echo "[deploy-console-azure] NOTE: could not copy the PostgreSQL image into '${ACR_NAME}', and its tags cannot be read from here. The database starts only if '${ACR_LOGIN}/fdai-pgvector:pg16' already exists." >&2
 fi
 
 print_azure_rbac_handoff() {
@@ -6038,7 +6167,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
     local exec_name="${1//[^a-zA-Z0-9_-]/}"
     [[ -n "$exec_name" ]] || return 0
     local direct_logs=""
-    direct_logs="$(az containerapp job logs show -g "$RG" -n "$CAJ_MIGRATE_NAME" --job-execution-name "$exec_name" --tail 40 --format text 2>/dev/null || true)"
+    direct_logs="$(az containerapp job logs show -g "$RG" -n "$CAJ_MIGRATE_NAME" --execution "$exec_name" --container "$CAJ_MIGRATE_NAME" --tail 40 --format text 2>/dev/null || true)"
     if [[ -n "$direct_logs" ]]; then
       echo "[deploy-console-azure] Recent migration job logs (${exec_name}):" >&2
       printf '%s\n' "$direct_logs" | tail -n 30 >&2
@@ -6086,6 +6215,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
       build_migration_sql > "$MIG_WORK/migrations.sql"
       fdai_ledger_migrator_script > "$MIG_WORK/run-migrations.sh"
       chmod 0755 "$MIG_WORK/run-migrations.sh"
+      chmod 0644 "$MIG_WORK/migrations.sql"
       cat > "$MIG_WORK/Dockerfile" <<'MIG_DOCKER_EOF'
 FROM pgvector/pgvector:pg16@sha256:e838cd233b5941791bc946b55c6bfc7daa2eaab344941e33345e734908a940d5
 COPY migrations.sql /tmp/fdai-migrations.sql
@@ -6094,9 +6224,9 @@ ENTRYPOINT ["/usr/local/bin/fdai-run-migrations.sh"]
 MIG_DOCKER_EOF
 
       echo "[deploy-console-azure] Building and pushing non-interactive ACA PostgreSQL migrator image..."
-      az acr login -n "$ACR_NAME" >/dev/null
+      acr_retry az acr login -n "$ACR_NAME" >/dev/null
       docker build -f "$MIG_WORK/Dockerfile" -t "${ACR_LOGIN}/fdai-pg-migrator:${IMAGE_TAG}" "$MIG_WORK" >/dev/null
-      docker push "${ACR_LOGIN}/fdai-pg-migrator:${IMAGE_TAG}" >/dev/null
+      acr_retry docker push "${ACR_LOGIN}/fdai-pg-migrator:${IMAGE_TAG}" >/dev/null
       rm -rf "$MIG_WORK"
     fi
 
@@ -6206,15 +6336,16 @@ MIG_DOCKER_EOF
       build_migration_sql > "$MIG_WORK/migrations.sql"
       fdai_ledger_migrator_script > "$MIG_WORK/run-migrations.sh"
       chmod 0755 "$MIG_WORK/run-migrations.sh"
+      chmod 0644 "$MIG_WORK/migrations.sql"
       cat > "$MIG_WORK/Dockerfile" <<'MIG_PRIV_DOCKER_EOF'
 FROM pgvector/pgvector:pg16@sha256:e838cd233b5941791bc946b55c6bfc7daa2eaab344941e33345e734908a940d5
 COPY migrations.sql /tmp/fdai-migrations.sql
 COPY run-migrations.sh /usr/local/bin/fdai-run-migrations.sh
 ENTRYPOINT ["/usr/local/bin/fdai-run-migrations.sh"]
 MIG_PRIV_DOCKER_EOF
-      az acr login -n "$ACR_NAME" >/dev/null
+      acr_retry az acr login -n "$ACR_NAME" >/dev/null
       docker build -f "$MIG_WORK/Dockerfile" -t "${ACR_LOGIN}/fdai-pg-migrator:${IMAGE_TAG}" "$MIG_WORK" >/dev/null
-      docker push "${ACR_LOGIN}/fdai-pg-migrator:${IMAGE_TAG}" >/dev/null
+      acr_retry docker push "${ACR_LOGIN}/fdai-pg-migrator:${IMAGE_TAG}" >/dev/null
       rm -rf "$MIG_WORK"
     fi
     lock_acr_private_endpoint "$VNET_NAME" "$SUBNET_PE"
@@ -6482,6 +6613,8 @@ MIG_PRIV_DOCKER_EOF
           --argjson pes "$_pe_json" \
           --argjson owner_handoff "$_skip_owner_handoff_json" \
           '{console_fqdn:(if $cfqdn=="" then null else $cfqdn end),aca_default_domain:(if $adom=="" then null else $adom end),aca_static_ip:(if $asip=="" then null else $asip end),vnet_cidr:(if $vcidr=="" then null else $vcidr end),subnet_cidrs:(({} + (if $saca!="" then {subnet_aca:$saca} else {} end) + (if $spe!="" then {subnet_pe:$spe} else {} end))),storage_type:$stype,private_endpoints:$pes,owner_role_handoff:$owner_handoff}')"
+        mount_pg_ca_on_enterprise_aca mark
+        require_pg_tls_aca || exit 1
         echo "FDAI_NETWORK_ACTUALS_JSON=${_act_json}"
         emit_stage_skipped workloads_verify
         echo "[deploy-console-azure] READY (ACA, db=${DATABASE_MODE}, network=${NETWORK_MODE}): https://${CUSTOM_DOMAIN:-$CONSOLE_FQDN} (default=https://${CONSOLE_FQDN}, region=${REGION}, rg=${RG}, entra_app_id=${APP_ID})"
@@ -6524,6 +6657,7 @@ MIG_PRIV_DOCKER_EOF
     FDAI_REPO_ROOT=/app FDAI_CORE_CONTROL_PLANE_HOST=0.0.0.0 HOST=0.0.0.0 FDAI_CORE_CONTROL_PLANE_PORT=8014
     FDAI_DATABASE_URL=secretref:fdai-database-url FDAI_STATE_STORE_DSN=secretref:fdai-database-url
     FDAI_OPERATOR_CONTROL_TOKEN=secretref:operator-control-token "FDAI_OPERATOR_URL=${OPERATOR_INTERNAL_TLS_URL}"
+    "FDAI_SETTINGS_KEY_VAULT_URI=${FDAI_KV_URI}"
     "FDAI_ALERT_OPERATOR_URL=${OPERATOR_INTERNAL_TLS_URL}" FDAI_AZURE_INVENTORY_OBSERVER_ENABLED=1
     FDAI_EXTENDED_OBSERVERS_ENABLED=1 FDAI_KUBERNETES_SUBSCRIPTION_DISCOVERY=1
     "AZURE_SUBSCRIPTION_ID=${SUB_ID}" "FDAI_AZURE_SUBSCRIPTION_ID=${SUB_ID}" "FDAI_AZURE_SUBSCRIPTION_IDS=${SUB_ID}"
@@ -6625,6 +6759,7 @@ MIG_PRIV_DOCKER_EOF
   printf '%s' "$OPERATOR_CONTROL_TOKEN" | fdai_kv_put_secret operator-control-token
   printf '%s' "$ASSERT_KEY" | fdai_kv_put_secret easy-auth-assertion-key
   fdai_kv_ensure_settings_secret
+  mount_pg_ca_on_enterprise_aca mark
   _CONSOLE_SECRET_NAMES=(fdai-database-url easy-auth-assertion-key operator-control-token "$FDAI_KV_SETTINGS_SECRET")
   if [[ -n "${EXISTING_ENTRA_AUTH_SECRET:-}" ]]; then
     printf '%s' "$EXISTING_ENTRA_AUTH_SECRET" | fdai_kv_put_secret microsoft-provider-authentication-secret
@@ -7124,6 +7259,7 @@ AUTH_EOF
     --argjson owner_handoff "$_owner_handoff_json" \
     '{console_fqdn:(if $cfqdn=="" then null else $cfqdn end),aca_default_domain:(if $adom=="" then null else $adom end),aca_static_ip:(if $asip=="" then null else $asip end),vnet_cidr:(if $vcidr=="" then null else $vcidr end),subnet_cidrs:(({} + (if $saca!="" then {subnet_aca:$saca} else {} end) + (if $spe!="" then {subnet_pe:$spe} else {} end))),storage_type:$stype,private_endpoints:$pes,owner_role_handoff:$owner_handoff}')"
   echo "FDAI_NETWORK_ACTUALS_JSON=${_act_json}"
+  require_pg_tls_aca || exit 1
   if [[ "$NETWORK_INTERNAL" == "1" && -n "$EGRESS_MODE" ]]; then
     fdai_net_assert_public_ips "$RG" "$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query properties.infrastructureResourceGroup -o tsv 2>/dev/null || true)" || exit 1
   fi
@@ -7297,7 +7433,10 @@ if ! az aks show -g "$RG" -n "$AKS_CLUSTER" >/dev/null 2>&1; then
         break
       fi
     done
-    AKS_VM_SIZE="${AKS_VM_SIZE:-Standard_D2ds_v5}"
+    if [[ -z "$AKS_VM_SIZE" ]]; then
+      AKS_VM_SIZE="Standard_D2ds_v5"
+      echo "[deploy-console-azure] NOTE: none of the usual node sizes could be confirmed for this subscription in ${REGION}. Listing sizes needs Reader on the subscription. Trying ${AKS_VM_SIZE}; if Azure rejects it, rerun with --aks-vm-size and a size that Azure lists as available." >&2
+    fi
   fi
   AKS_SUBNET_ID="$(az network vnet subnet show -g "$RG" --vnet-name "$AKS_VNET_NAME" -n "$AKS_SUBNET_NAME" --query id -o tsv)"
   AKS_SERVICE_CIDR="10.43.0.0/24"
@@ -7891,6 +8030,7 @@ render_and_apply_aks_deployment \
   "fdai-core-sa" \
   fdai-kv-core \
   FDAI_EXECUTION_VENUE=deployed \
+  FDAI_SETTINGS_KEY_VAULT_URI="${FDAI_KV_URI}" \
   FDAI_EXTENDED_OBSERVERS_ENABLED=1 \
   FDAI_KUBERNETES_SUBSCRIPTION_DISCOVERY=1 \
   "${MANDATORY_MONITORING_ENV_ARGS[@]}" \
@@ -8097,6 +8237,8 @@ converge_aks_licensing
 fdai_kv_aks_retire_secret "$K8S_NAMESPACE" fdai-db-secret FDAI_DATABASE_URL "$FDAI_DB_DSN" FDAI_STATE_STORE_DSN "$FDAI_DB_DSN"
 fdai_kv_aks_retire_secret "$K8S_NAMESPACE" fdai-easy-auth-secret FDAI_EASY_AUTH_ASSERTION_KEY "$ASSERT_KEY"
 fdai_kv_aks_retire_secret "$K8S_NAMESPACE" fdai-control-token-secret FDAI_OPERATOR_CONTROL_TOKEN "$OPERATOR_CONTROL_TOKEN"
+refresh_enterprise_aks_pg_clients "${_K8S_CORE_VALUES[@]}"
+require_pg_tls_aks || exit 1
 unset FDAI_DB_DSN ASSERT_KEY OPERATOR_CONTROL_TOKEN _K8S_CORE_VALUES _K8S_AUTH_VALUES
 
 REDIRECT_BASE="${CUSTOM_DOMAIN:+https://${CUSTOM_DOMAIN}}"

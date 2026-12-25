@@ -1,9 +1,10 @@
 //! Loads the values that operators save in the console into this process, and stores secrets.
 //!
-//! Plain values live in `state_kv`. Secrets never enter the database: every service reads them from
-//! one directory. A deployment mounts one Key Vault secret there that holds all entered secrets as
-//! JSON, so each service needs access to that secret only. A developer machine keeps one private file
-//! per secret under `.fdai`. The console writes to Key Vault or to that private directory.
+//! Plain values live in `state_kv`. Secrets never enter the database. A deployment keeps all entered
+//! secrets as JSON in one Key Vault secret, so each service needs access to that secret only. A service
+//! reads that secret itself, because Container Apps can take up to half an hour to renew the mounted
+//! copy; the copy serves when the vault does not answer. A developer machine keeps one private file per
+//! secret under `.fdai`. The console writes to Key Vault or to that private directory.
 
 use fdai_adapter_cloud::key_vault::KeyVaultAddress;
 use fdai_adapter_cloud::KeylessAzureAdapter;
@@ -15,6 +16,7 @@ use fdai_contracts::runtime_settings::{
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 /// How long a change can take to reach a running service.
@@ -76,8 +78,8 @@ pub async fn refresh(config: &PgConnectionConfig) -> Result<usize, &'static str>
         Some((key, value))
     });
     let (mut values, menu) = split_rows(rows);
-    if let Some(dir) = secret_dir() {
-        values.extend(read_secret_files(&dir));
+    if let Some(secrets) = read_secrets().await {
+        values.extend(secrets);
     }
     runtime_settings::install_menu_rows(menu);
     Ok(runtime_settings::install_saved_values(values))
@@ -139,13 +141,50 @@ pub fn secret_dir() -> Option<PathBuf> {
     }
 }
 
-fn read_secret_files(dir: &Path) -> Vec<(String, String)> {
+type Secrets = Vec<(String, String)>;
+
+async fn read_secrets() -> Option<Secrets> {
+    /// The last answer of the vault. The mounted copy can be older than it.
+    static LAST_READ: Mutex<Option<Secrets>> = Mutex::new(None);
+    let from_vault = match SecretStore::from_env() {
+        Ok(SecretStore::KeyVault(vault)) => read_vault_bundle(&vault).await,
+        _ => None,
+    };
+    let mut last = LAST_READ.lock().unwrap_or_else(PoisonError::into_inner);
+    newest_secrets(from_vault, &mut last, || secret_dir().map(|dir| read_secret_files(&dir)))
+}
+
+fn newest_secrets(
+    from_vault: Option<Secrets>,
+    last: &mut Option<Secrets>,
+    mounted: impl FnOnce() -> Option<Secrets>,
+) -> Option<Secrets> {
+    if from_vault.is_some() {
+        *last = from_vault;
+    }
+    last.clone().or_else(mounted)
+}
+
+async fn read_vault_bundle(vault: &KeyVaultAddress) -> Option<Secrets> {
+    // One adapter keeps the sign-in token between reads.
+    static ADAPTER: OnceLock<Option<KeylessAzureAdapter>> = OnceLock::new();
+    let adapter = ADAPTER.get_or_init(|| KeylessAzureAdapter::try_new(None).ok()).as_ref()?;
+    let read = adapter.get_key_vault_secret(vault, SECRET_BUNDLE);
+    let raw = tokio::time::timeout(QUERY_TIMEOUT, read).await.ok()?.ok()??;
+    parse_bundle(&raw).ok().map(registered_secrets)
+}
+
+fn registered_secrets(bundle: BTreeMap<String, String>) -> Secrets {
+    let known = |name: &str| runtime_settings::catalog().get(name).is_some_and(SettingSpec::is_secret);
+    bundle.into_iter().filter(|(name, _)| known(name)).collect()
+}
+
+fn read_secret_files(dir: &Path) -> Secrets {
     let bundle = std::fs::read_to_string(dir.join(SECRET_BUNDLE))
         .ok()
         .and_then(|raw| parse_bundle(&raw).ok())
         .unwrap_or_default();
-    let known = |name: &str| runtime_settings::catalog().get(name).is_some_and(SettingSpec::is_secret);
-    let mut secrets: Vec<_> = bundle.into_iter().filter(|(name, _)| known(name)).collect();
+    let mut secrets = registered_secrets(bundle);
     let files = runtime_settings::catalog()
         .editable()
         .filter(|spec| spec.is_secret())
@@ -219,7 +258,7 @@ impl SecretStore {
         match (vault.trim(), dir) {
             ("", Some(dir)) if !deployed => Ok(Self::LocalDir(dir)),
             ("", _) => Err("secret_store_not_configured"),
-            // Without the mount, no service would ever read the saved secret.
+            // Without the mount, a service that starts while the vault is unreachable has no secrets.
             (_, None) => Err("secret_mount_not_configured"),
             (vault, Some(_)) => KeyVaultAddress::parse(vault)
                 .map(Self::KeyVault)
@@ -364,6 +403,19 @@ mod tests {
         assert_eq!(bundle_with(Some("oops"), "NVD_API_KEY", Some("x")), Err("secret_bundle_invalid"));
         let large = "x".repeat(MAX_BUNDLE_BYTES);
         assert_eq!(bundle_with(None, "NVD_API_KEY", Some(&large)), Err("secret_bundle_full"));
+    }
+
+    #[test]
+    fn a_vault_answer_wins_and_outlives_an_unreachable_vault() {
+        let secret = |value: &str| Some(vec![(String::from("NVD_API_KEY"), String::from(value))]);
+        let mounted = || secret("older-copy");
+        let mut last = None;
+        assert_eq!(newest_secrets(None, &mut last, mounted), secret("older-copy"));
+        assert_eq!(newest_secrets(secret("saved"), &mut last, mounted), secret("saved"));
+        assert_eq!(newest_secrets(None, &mut last, mounted), secret("saved"));
+        // A cleared secret stays cleared, although the mounted copy still has it.
+        assert_eq!(newest_secrets(Some(vec![]), &mut last, mounted), Some(vec![]));
+        assert_eq!(newest_secrets(None, &mut last, mounted), Some(vec![]));
     }
 
     #[cfg(unix)]

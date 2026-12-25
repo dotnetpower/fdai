@@ -116,10 +116,11 @@ KV_NAME_EOF
       fdai_kv_log "Creating Key Vault '${name}' (${access} access, Azure RBAC)..."
       if ! err="$(az keyvault create -g "$RG" -n "$name" -l "$region" --enable-rbac-authorization true \
         --retention-days 7 "${purge[@]}" "${net[@]}" "$@" -o none </dev/null 2>&1)"; then
-        if grep -Eiq 'soft.?delete|deleted state|recover or purge' <<<"$err"; then
+        # Azure's answer for a name in use also mentions deleted vaults, so test for it first.
+        if grep -Eiq 'VaultAlreadyExists|already in use|already exists' <<<"$err"; then
+          echo "ERROR: the Key Vault name '${name}' is already in use in Azure. Names are global, so another installation or a deleted vault may hold it. Choose another name with --key-vault-name <name>." >&2
+        elif grep -Eiq 'soft.?delete|deleted state|recover or purge' <<<"$err"; then
           echo "ERROR: the Key Vault name '${name}' still belongs to a deleted vault. Choose another name with --key-vault-name <name>, or ask an administrator to purge or recover it." >&2
-        elif grep -Eiq 'VaultAlreadyExists|already in use|already exists' <<<"$err"; then
-          echo "ERROR: the Key Vault name '${name}' is already in use in Azure (names are global). Choose another name with --key-vault-name <name>." >&2
         elif grep -Eiq 'RequestDisallowedByPolicy|disallowed by policy' <<<"$err"; then
           echo "ERROR: an Azure Policy blocked Key Vault '${name}' (${access} access): $(grep -iE 'polic' <<<"$err" | head -n 1 | cut -c1-600)" >&2
           if [[ "$access" == "public" ]]; then
@@ -572,11 +573,22 @@ fdai_kv_aks_drop_stale_secret() {
 }
 
 fdai_kv_aks_rollout() {
-  local ns="$1" workload="$2" timeout="${3:-240s}" events
+  local ns="$1" workload="$2" timeout="${3:-240s}" waiting events
   kubectl -n "$ns" rollout status "$workload" --timeout="$timeout" && return 0
+  echo "ERROR: Kubernetes ${workload} did not become ready in ${timeout}." >&2
+  # What the containers wait for now. An event can be old: the mount may have worked after a retry.
+  waiting="$(kubectl -n "$ns" get pods -o json 2>/dev/null \
+    | jq -r --arg name "${workload#*/}-" '[.items[]? | select(.metadata.name | startswith($name))
+        | (((.status.initContainerStatuses // []) + (.status.containerStatuses // []))[] | .state.waiting // empty),
+          ((.status.conditions // [])[] | select(.type == "PodScheduled" and .status == "False"))
+        | select((.reason // "") | IN("", "ContainerCreating", "PodInitializing") | not)
+        | "\(.reason): \(.message // "")"] | unique | .[]' 2>/dev/null | cut -c1-900 || true)"
+  if [[ -n "$waiting" ]]; then
+    echo "The containers cannot start: ${waiting}" >&2
+    return 1
+  fi
   events="$(kubectl -n "$ns" get events --field-selector type=Warning,reason=FailedMount -o json 2>/dev/null \
     | jq -r '[.items[]? | select((.message // "") | test("secrets.store|keyvault|SecretProviderClass"; "i"))] | sort_by(.lastTimestamp // "") | last | .message // empty' 2>/dev/null | cut -c1-900 || true)"
-  echo "ERROR: Kubernetes ${workload} did not become ready in ${timeout}." >&2
   if [[ -n "$events" ]]; then
     echo "The pods could not mount their Key Vault secrets: ${events}" >&2
     echo "Check that the app identity has 'Key Vault Secrets User' on the named secret of '${FDAI_KV_NAME}' and that '${FDAI_KV_URI#https://}' resolves to the Private Endpoint from the AKS subnet. Then resume." >&2

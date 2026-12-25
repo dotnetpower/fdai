@@ -17,6 +17,11 @@
 #
 # al-31 (high-volume compute writes) and ex-12..ex-15 have no native rule: FDAI polling and the
 # scheduled queries cover them.
+#
+# Azure rejects a whole rule when it does not know one of its operation names, so every name here is one
+# that Azure accepts. al-02 has no native rule for that reason: the Activity Log records the read as
+# Microsoft.Web/sites/ListPublishingCredentials, and alert rules refuse that name. FDAI polling and the
+# scheduled queries cover it.
 
 locals {
   mandatory_activity_log_rules = {
@@ -30,16 +35,6 @@ locals {
         "Microsoft.Web/sites/slots/publishxml/action",
       ]
     }
-    "al-02-contextual" = {
-      control_id  = "fdai.mon.al-02"
-      priority    = "high"
-      direct_sms  = false
-      description = "FDAI AL-02 [High]: App Service or slot publishing credentials listed (verify allowed caller)."
-      operations = [
-        "Microsoft.Web/sites/listpublishingcredentials/action",
-        "Microsoft.Web/sites/slots/listpublishingcredentials/action",
-      ]
-    }
     "al-03-standard" = {
       control_id  = "fdai.mon.al-03"
       priority    = "medium"
@@ -48,8 +43,6 @@ locals {
       operations = [
         "Microsoft.Web/sites/config/list/action",
         "Microsoft.Web/sites/slots/config/list/action",
-        "Microsoft.Web/sites/config/appsettings/list/action",
-        "Microsoft.Web/sites/slots/config/appsettings/list/action",
       ]
     }
     "al-04-contextual" = {
@@ -59,9 +52,7 @@ locals {
       description = "FDAI AL-04 [High]: Azure Functions host keys listed."
       operations = [
         "Microsoft.Web/sites/host/listkeys/action",
-        "Microsoft.Web/sites/host/default/listkeys/action",
         "Microsoft.Web/sites/slots/host/listkeys/action",
-        "Microsoft.Web/sites/slots/host/default/listkeys/action",
       ]
     }
     "al-05-standard" = {

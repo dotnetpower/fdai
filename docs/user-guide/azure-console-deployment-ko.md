@@ -2,7 +2,7 @@
 title: Azure에 FDAI 관리 콘솔 배포
 description: Pure-Rust FDAI 관리 콘솔의 5가지 Azure 호스팅 구성을 비교하고, Entra ID 및 Azure PostgreSQL 연동 배포 방법과 구독 환경 제약 대응법을 안내합니다.
 translation_of: azure-console-deployment.md
-translation_source_sha: b1db336b263c6b239f92b02985046dc3a41be45c
+translation_source_sha: 9382dd27b8cf94d275114309223992fd35ef9805
 translation_revised: 2026-12-25
 ---
 
@@ -192,6 +192,10 @@ scripts/deployment/azure/deploy-console-azure.sh \
    `sslmode=verify-full`로 연결합니다. 인증서는 약 10년간 유효하며, 남은 기간이 90일 미만일 때
    스크립트를 다시 실행하면 교체됩니다. 0.5.18보다 오래된 FDAI 이미지는 이 인증서를 검증할 수
    없습니다.
+   스크립트는 마지막 단계에서 자체 호스팅 데이터베이스가 TLS 없는 연결을 거부하게 하고, 실제로
+   거부하는지 시험합니다. 아직 TLS 없이 연결하는 클라이언트가 있으면 `WARNING`에 그 이름을 표시하고
+   데이터베이스 설정을 바꾸지 않습니다. 그 클라이언트를 업데이트한 뒤 스크립트를 다시 실행하세요. 이
+   단계에서는 데이터베이스를 다시 시작하지 않습니다.
 4. 테넌트에 바인딩된 Entra ID v2 앱 등록(`Owner`, `Approver`, `Contributor`, `Reader` 역할)을
    생성하고, 실행 계정에 `Owner` 역할을 할당하며, 32바이트 이상의 `FDAI_EASY_AUTH_ASSERTION_KEY`
    시크릿을 생성합니다. 애플리케이션 비밀은 Azure Key Vault에 저장합니다. 자세한 내용은
@@ -555,6 +559,7 @@ curl -fsS -H "Authorization: Bearer ${TOKEN}" "${CONSOLE_URL}/api/v1/chat/health
 | PostgreSQL 또는 VM 생성 시 `SkuNotAvailable` / `NotAvailableForSubscription` 오류 발생 | 해당 구독에서 대상 리전의 PostgreSQL 또는 VM SKU가 제한됨 | `deploy-console-aca.sh`에서 `--region`을 생략해 가용 PostgreSQL 리전을 자동 선택하거나, 사전 프로비저닝 전에 `az rest`로 리전별 SKU 가용성을 확인하세요 |
 | Storage Account 생성 실패 또는 Easy Auth Blob TokenStore 차단 | 구독 Azure Policy가 `publicNetworkAccess=Disabled` 또는 `allowSharedKeyAccess=false`를 강제함 | ACA에서는 TokenStore를 끈 채 HS256 어설션 브리지를 사용하거나, 내장 로컬 파일시스템 TokenStore를 제공하는 App Service Linux를 선택하세요 |
 | VM 사용자 지정 도메인에서 80/443 포트 시간 초과 발생 | NIC NSG가 허용되어 있어도 서브넷 수준 NSG가 인바운드 `80`, `443`을 차단함 | VM Virtual Network의 NIC NSG와 서브넷 NSG를 모두 점검해 인바운드 `80`/`443` 허용 규칙을 추가하세요 |
+| 데이터베이스 클라이언트가 `no pg_hba.conf entry ... no encryption` 오류를 표시함 | 자체 호스팅 데이터베이스는 TLS 없는 연결을 거부함 | `sslmode=verify-full`과 ConfigMap 또는 Container Apps 시크릿 `fdai-postgres-ca`의 CA 인증서로 연결 |
 | 새 데이터베이스에서 운영 규칙 일부나 기능/워크플로우가 비어 있음 | `fdai-core-control-plane`의 시작 시 카탈로그 적재가 해당 DB에서 실행되지 않음 | `ca-fdai-core`가 동일한 `FDAI_DATABASE_URL`에 연결되어 있는지 확인하고 시작 로그를 점검하거나, `fdai-core-control-plane --materialize-catalogs`를 1회 실행하세요 |
 | 채팅 패널에서 LLM 미구성 또는 `403` 오류 표시 | `Cognitive Services OpenAI User` 역할 누락 또는 UAMI의 `AZURE_CLIENT_ID` 누락 | Operator Managed Identity에 Azure OpenAI 리소스의 `Cognitive Services OpenAI User` 역할을 부여하고 `AZURE_CLIENT_ID`, `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_DEPLOYMENT_NAME`을 확인하세요 |
 | `az role assignment create` 핸드오프 실행 시 `AuthorizationFailed` (`Microsoft.Authorization/roleAssignments/write`) 발생 | `Contributor` 계정 또는 Entra ID 전용 관리자 계정(예: 구독에 `Reader`만 가진 `Cloud Application Administrator`)으로 실행함 | Azure 구독 `Owner` 또는 `User Access Administrator` 계정으로 로그인해 `az role assignment create` 핸드오프 명령을 실행한 뒤 `/setup`에서 **권한 반영 확인** 후 **작업 재개**를 누르세요 |

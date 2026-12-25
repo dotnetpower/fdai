@@ -78,6 +78,7 @@ case "$1 ${2:-}" in
     [[ -f "$MOCK_DIR/k-$3.json" ]] || { echo 'Error from server (NotFound): secrets not found' >&2; exit 1; }
     cat "$MOCK_DIR/k-$3.json" ;;
   "get deployments,"*) cat "$MOCK_DIR/workloads.json" ;;
+  "get pods") cat "$MOCK_DIR/pods.json" 2>/dev/null || echo '{"items":[]}' ;;
   "get events") cat "$MOCK_DIR/events.json" 2>/dev/null || echo '{"items":[]}' ;;
   "delete secret") rm -f "$MOCK_DIR/k-$3.json" ;;
   "delete deployment") ;;
@@ -133,8 +134,8 @@ has "$T/out" "--key-vault-name" "other group"; has "$T/out" "az keyvault purge" 
 hasnt "$MOCK_DIR/log" "keyvault purge" "FDAI must not purge"
 
 # 4. Failures say what to do, and an unreadable vault is never treated as absent.
-reset; echo "(VaultAlreadyExists) name is already in use" > "$MOCK_DIR/create-error"
-eq "$(rc_of fdai_kv_ensure_vault "$V" koreacentral private)" 1 "taken"; has "$T/out" "names are global" "taken"
+reset; echo "(VaultAlreadyExists) name is already in use. The vault will need to be purged; see soft delete." > "$MOCK_DIR/create-error"
+eq "$(rc_of fdai_kv_ensure_vault "$V" koreacentral private)" 1 "taken"; has "$T/out" "Names are global" "taken"
 reset; echo "(RequestDisallowedByPolicy) policy x" > "$MOCK_DIR/create-error"
 eq "$(rc_of fdai_kv_ensure_vault "$V" koreacentral private)" 1 "policy"; has "$T/out" "--key-vault-purge-protection" "policy"
 reset; echo "Connection reset" > "$MOCK_DIR/show-error"
@@ -207,6 +208,11 @@ hasnt "$MOCK_DIR/klog" native "value in arguments"
 touch "$MOCK_DIR/rollout-fails"
 echo '{"items":[{"message":"failed to mount secrets store objects: Forbidden"}]}' > "$MOCK_DIR/events.json"
 eq "$(rc_of fdai_kv_aks_converge fdai deployment/core fdai-kv-core K new)" 1 "mount failure"; has "$T/out" "Forbidden" "mount failure"
+# An old mount event must not hide what the containers wait for now.
+echo '{"items":[{"metadata":{"name":"core-1"},"status":{"containerStatuses":[{"state":{"waiting":{"reason":"ImagePullBackOff","message":"db:pg16 not found"}}}]}},{"metadata":{"name":"core-2"},"status":{"conditions":[{"type":"PodScheduled","status":"False","reason":"Unschedulable","message":"2 Insufficient cpu"}]}},{"metadata":{"name":"other-1"},"status":{"containerStatuses":[{"state":{"waiting":{"reason":"CrashLoopBackOff"}}}]}}]}' > "$MOCK_DIR/pods.json"
+eq "$(rc_of fdai_kv_aks_rollout fdai deployment/core)" 1 "image failure"
+has "$T/out" "ImagePullBackOff: db:pg16 not found" "image failure"; hasnt "$T/out" "Forbidden" "old event"; hasnt "$T/out" "CrashLoopBackOff" "other workload"
+has "$T/out" "Unschedulable: 2 Insufficient cpu" "no room on the nodes"
 
 # 11. The Secret of an older installation goes away only when nothing reads it.
 echo '{"items":[{"spec":{"template":{"spec":{"containers":[{"envFrom":[{"secretRef":{"name":"fdai-db-secret"}}]}]}}}}]}' > "$MOCK_DIR/workloads.json"

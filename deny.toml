@@ -9,3 +9,18 @@ deny = [
     { name = "inline-python" },
     { name = "cpython" },
 ]
+
+# Known advisories that no release fixes yet. All eight come in through typst 0.15.1, the newest release, which
+# console_rs/src/pdf_engine.rs uses to make PDF reports. This list only records why they stay open: the FDAI
+# scanner and the Console keep reporting them. Check it again when typst is updated, and delete what is fixed.
+[advisories]
+ignore = [
+    { id = "RUSTSEC-2026-0194", reason = "quick-xml 0.38.4 through hayagriva and citationberg, whose newest releases need 0.38. It parses only citation styles (CSL). FDAI reports have no bibliography, and the PDF engine offers typst only what FDAI adds to a report, so no XML from outside reaches it." },
+    { id = "RUSTSEC-2026-0195", reason = "Same quick-xml 0.38.4 and the same reason as RUSTSEC-2026-0194." },
+    { id = "RUSTSEC-2025-0141", reason = "bincode 1.3.3 is unmaintained, not vulnerable. syntect reads only the syntax sets compiled into typst with it." },
+    { id = "RUSTSEC-2024-0320", reason = "yaml-rust 0.4.5 is unmaintained, not vulnerable. syntect uses it for syntax files that FDAI does not load." },
+    { id = "RUSTSEC-2024-0449", reason = "unsafe-libyaml 0.2.11 is unmaintained, not vulnerable. hayagriva uses it for bibliography files that FDAI does not load." },
+    { id = "RUSTSEC-2026-0206", reason = "rustybuzz 0.20.1 is unmaintained, not vulnerable. typst shapes text with the fonts that FDAI ships." },
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser 0.25.1 is unmaintained, not vulnerable. typst reads only the fonts that FDAI ships." },
+    { id = "RUSTSEC-2024-0436", reason = "paste 1.0.15 is unmaintained, not vulnerable. A build-time macro of biblatex and of the candle math crates; it is not in the program." },
+]

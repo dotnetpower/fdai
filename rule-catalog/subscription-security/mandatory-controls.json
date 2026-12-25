@@ -37,10 +37,10 @@
       "title_en": "Publishing credentials lookup",
       "title_ko": "게시 자격 증명 조회",
       "azure_operations": [
-        "Microsoft.Web/sites/listpublishingcredentials/action",
-        "Microsoft.Web/sites/slots/listpublishingcredentials/action"
+        "Microsoft.Web/sites/ListPublishingCredentials",
+        "Microsoft.Web/sites/slots/ListPublishingCredentials"
       ],
-      "data_sources": ["AzureActivity", "Azure Monitor Activity Log Alert"],
+      "data_sources": ["AzureActivity"],
       "criteria_ko": "허용 호출자 외",
       "priority": "high",
       "enforcement_tier": "locked_mandatory",
@@ -49,8 +49,8 @@
       "direct_azure_alert_sms": false,
       "existing_det_refs": ["DET-059"],
       "mitre_techniques": ["T1552.001"],
-      "iac_module_ref": "infra/modules/security/mandatory-activity-log-alerts",
-      "iac_module_refs": ["infra/modules/security/mandatory-activity-log-alerts"],
+      "iac_module_ref": "services_rs/core-control-plane/src/mandatory_monitoring_observer",
+      "iac_module_refs": ["services_rs/core-control-plane/src/mandatory_monitoring_observer"],
       "rollout_mode": "shadow"
     },
     {
@@ -62,9 +62,7 @@
       "title_ko": "앱 구성·설정 조회",
       "azure_operations": [
         "Microsoft.Web/sites/config/list/action",
-        "Microsoft.Web/sites/slots/config/list/action",
-        "Microsoft.Web/sites/config/appsettings/list/action",
-        "Microsoft.Web/sites/slots/config/appsettings/list/action"
+        "Microsoft.Web/sites/slots/config/list/action"
       ],
       "data_sources": ["AzureActivity", "Azure Monitor Activity Log Alert"],
       "criteria_ko": "허용 호출자 외, 반복 호출",
@@ -88,9 +86,7 @@
       "title_ko": "Function 호스트 키 조회",
       "azure_operations": [
         "Microsoft.Web/sites/host/listkeys/action",
-        "Microsoft.Web/sites/host/default/listkeys/action",
-        "Microsoft.Web/sites/slots/host/listkeys/action",
-        "Microsoft.Web/sites/slots/host/default/listkeys/action"
+        "Microsoft.Web/sites/slots/host/listkeys/action"
       ],
       "data_sources": ["AzureActivity", "Azure Monitor Activity Log Alert"],
       "criteria_ko": "허용 호출자 외, 새 IP, 10분 내 반복",
@@ -669,7 +665,7 @@
         "Microsoft.Storage/storageAccounts/listKeys/action",
         "Microsoft.CognitiveServices/accounts/listKeys/action",
         "Microsoft.Web/sites/host/listkeys/action",
-        "Microsoft.Web/sites/listpublishingcredentials/action"
+        "Microsoft.Web/sites/ListPublishingCredentials"
       ],
       "data_sources": ["AzureActivity"],
       "criteria_ko": "허용 호출자 외, 새 IP, 10분 내 반복, 직전 역할 할당",

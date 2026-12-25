@@ -891,6 +891,24 @@ fn catalog_declares_data_sources_rollout_mode_channel_and_iac_refs() {
 const GAP_OUTSIDER: &str = "rogue@example.invalid";
 const GAP_CICD: &str = "sp-ci@example.invalid";
 
+/// The shape that Azure really writes: no `/action`, no caller, and no IP address.
+#[test]
+fn publishing_credential_reads_alert_without_a_recorded_caller() {
+    let reads: Vec<MandatoryArmEvent> = (0..5)
+        .map(|n| MandatoryArmEvent {
+            timestamp_ms: 1_000 * n,
+            operation: String::from("Microsoft.Web/sites/ListPublishingCredentials"),
+            status: String::from("Succeeded"),
+            ..MandatoryArmEvent::default()
+        })
+        .collect();
+    assert!(is_mandatory_activity_log_operation(&reads[0].operation));
+    let mut out = Vec::new();
+    evaluate_mandatory_activity_log_rules(&reads, &MandatoryMonitoringPolicy::default(), &mut out);
+    assert_eq!(out.len(), 5, "one AL-02 finding each, and no repeated-calls finding: {out:?}");
+    assert!(out.iter().all(|f| f.control_id == "fdai.mon.al-02"));
+}
+
 /// Findings of one control for one succeeded event, with `GAP_CICD` as the only CI/CD caller.
 fn gap_findings(control: &str, op: &str, caller: &str, edit: impl FnOnce(&mut MandatoryArmEvent)) -> Vec<MandatoryControlFinding> {
     let policy = MandatoryMonitoringPolicy {

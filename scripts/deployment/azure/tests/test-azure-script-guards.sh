@@ -249,6 +249,20 @@ grep -q 'missing image fdai-pg-migrator:${IMAGE_TAG} in ACR' "$SD/deploy-console
   || fail "acr_images skip check must require fdai-pg-migrator before skipping"
 grep -q 'missing image fdai-pgvector:pg16 in ACR' "$SD/deploy-console-azure.sh" \
   || fail "acr_images skip check must require fdai-pgvector:pg16 in self-hosted mode"
+# A source build has no source registry; private AKS nodes still need the database image in the ACR.
+(
+  eval "$(sed -n '/^import_pgvector_image() {/,/^}/p; /^PGVECTOR_PINNED_IMAGE=/p' "$SD/deploy-console-azure.sh")"
+  acr_has_tag() { return 1; }
+  az() { [[ " $* " == *" --source docker.io/pgvector/pgvector@sha256:"* ]]; }
+  ACR_NAME=acr SOURCE_REGISTRY="" PREBUILT_PGVECTOR_AVAILABLE=0
+  import_pgvector_image >/dev/null && [[ "$PREBUILT_PGVECTOR_AVAILABLE" == 1 ]] || exit 1
+  az() { return 1; }
+  ! import_pgvector_image
+) || fail "a source build must copy the pinned PostgreSQL image, and report a failed copy"
+# Kubernetes cannot prove that a user given by name is not root, so the pod never starts.
+! grep -nE '^USER +[^0-9$]' "$SD/deploy-console-azure.sh" "$SD/../../../deploy_rs/Dockerfile.distroless" || fail "container images need a numeric user"
+[[ "$(grep -n 'require_pg_tls_aca || exit 1' "$SD/deploy-console-azure.sh" | tail -1 | cut -d: -f1)" -lt "$(grep -n 'fdai_net_assert_public_ips "$RG" "$(az containerapp' "$SD/deploy-console-azure.sh" | cut -d: -f1)" ]] \
+  || fail "a failed public IP check must not leave PostgreSQL open to connections without TLS"
 [[ "$(grep -c "Prebuilt migrator image 'fdai-pg-migrator:" "$SD/deploy-console-azure.sh")" -ge 2 ]] \
   || fail "both self-hosted and private-managed ACA migrator fallback paths must guard missing local docker"
 grep -q "Local 'psql' client is required for public Managed PostgreSQL migrations" "$SD/deploy-console-azure.sh" \
@@ -298,5 +312,47 @@ fi
 
 echo "[test] a client dry run of namespaced objects names its namespace (kubectl writes 'default' otherwise, and apply refuses it)"
 ! grep -nE 'kubectl create .*--dry-run=client' "$SD"/*.sh "$SD"/lib/*.sh | grep -v 'create namespace' || fail "add -n <namespace> before create"
+
+echo "[test] a reopened registry gets repeated tries, any other registry gets one"
+(
+  eval "$(sed -n '/^acr_retry() {/,/^}/p' "$SD/deploy-console-azure.sh")"
+  calls="$(mktemp)"; trap 'rm -f "$calls"' EXIT
+  ACR_RETRY_SLEEP=0; ACR_RETRY_TRIES=4
+  third_time() { echo x >> "$calls"; [[ "$(wc -l < "$calls")" -ge 3 ]]; }
+  RESTORE_ACR_PRIVATE_ON_EXIT=1
+  acr_retry third_time push 2>/dev/null || exit 1
+  : > "$calls"; never() { echo x >> "$calls"; return 1; }
+  ! acr_retry never push 2>/dev/null && [[ "$(wc -l < "$calls")" -eq 4 ]] || exit 1
+  : > "$calls"; RESTORE_ACR_PRIVATE_ON_EXIT=0
+  ! acr_retry never push 2>/dev/null && [[ "$(wc -l < "$calls")" -eq 1 ]]
+) || fail "acr_retry must repeat only while the registry is temporarily open, and must report the last failure"
+! grep -nE '^ *(az acr login|docker push)' "$SD/deploy-console-azure.sh" || fail "wrap registry logins and pushes in acr_retry"
+
+echo "[test] a registry this run opened is waited for again after a later refusal"
+for owner in deploy-console-azure deploy-lifecycle-hub-azure; do
+  (
+    eval "$(sed -n '/^temporarily_allow_acr_public_for_ops() {/,/^}/p' "$SD/$owner.sh")"
+    log_info() { :; }
+    probes="$(mktemp)"; trap 'rm -f "$probes"' EXIT
+    az() {
+      case "$*" in
+        "acr repository list"*) echo x >> "$probes"; [[ "$(wc -l < "$probes")" -ge 4 ]] ;;
+        "acr show"*) echo Enabled ;;
+        *) return 9 ;;
+      esac
+    }
+    RG=rg ACR_RG=rg ACR_NAME=acr NETWORK_MODE=private-backends ACR_WAIT_SLEEP=0
+    RESTORE_ACR_PRIVATE_ON_EXIT=1
+    temporarily_allow_acr_public_for_ops
+    [[ "$ACR_DATA_PLANE_UNREACHABLE" == 0 ]] || exit 1
+    # A registry that someone else keeps closed is not waited for.
+    : > "$probes"; RESTORE_ACR_PRIVATE_ON_EXIT=0
+    temporarily_allow_acr_public_for_ops
+    [[ "$ACR_DATA_PLANE_UNREACHABLE" == 1 && "$(wc -l < "$probes")" -eq 1 ]]
+  ) || fail "$owner must wait again for a registry it opened, and only for that one"
+done
+
+echo "[test] a strict umask on the build machine does not reach the image files"
+grep -qF 'chmod -R a+rX "$WORK"/*' "$SD/deploy-console-azure.sh" || fail "the unprivileged image user must be able to read and run the copied files"
 
 echo "[test] PASS: all lib/az-common, deploy hardening, verify-azure-context, and infra-down checks passed."

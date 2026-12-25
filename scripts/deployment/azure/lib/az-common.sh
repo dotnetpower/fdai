@@ -1094,3 +1094,106 @@ fdai_pg_tls_aks_mount() {
           + [{name:$name, mountPath:$dir, readOnly:true}]);
     if .kind == "CronJob" then .spec.jobTemplate.spec.template |= mount else .spec.template |= mount end'
 }
+
+# Clients of the self-hosted database carry this mark once they were started after the TLS database URL was
+# stored. A client without it may still hold the URL of an earlier version, which connects without TLS.
+FDAI_PG_CLIENT_MARK=FDAI_PG_CLIENT_TLS
+
+# fdai_pg_tls_aca_mark_client < Container App or job JSON
+fdai_pg_tls_aca_mark_client() {
+  jq -c --arg name "$FDAI_PG_CLIENT_MARK" '.properties.template.containers[0].env |= ((. // [] | map(select(.name != $name))) + [{name:$name, value:"verify-full"}])'
+}
+
+# fdai_pg_tls_aca_client_marked <Container App or job JSON>
+fdai_pg_tls_aca_client_marked() {
+  jq -e --arg name "$FDAI_PG_CLIENT_MARK" '.properties.template.containers[0].env // [] | any(.name == $name and .value == "verify-full")' <<<"$1" >/dev/null 2>&1
+}
+
+# Prints the shell script that makes the self-hosted PostgreSQL refuse connections without TLS.
+# It runs next to psql and connects as the database administrator through the PG* variables: over TLS from
+# Container Apps, over the local socket inside the AKS pod. FDAI_PG_CHECK_HOST is the address for the last test.
+#
+# The rule is a change of pg_hba.conf in the data directory plus a reload, so nothing restarts and a later
+# restart keeps it. The script changes nothing while a client is connected without TLS. The last line is
+#   FDAI_PG_TLS=required          exit 0:  connections without TLS are refused
+#   FDAI_PG_TLS=waiting <clients> exit 10: clients without TLS are connected; run the installer again later
+# and any other end is an error with the earlier rules in place.
+fdai_pg_tls_require_script() {
+  cat <<'FDAI_PG_REQUIRE_EOF'
+set -eu
+W="$(mktemp -d /tmp/fdai-pg-require-tls.XXXXXX)"
+trap 'rm -rf "$W"' EXIT
+cat > "$W/require.sql" <<'SQL'
+\set QUIET on
+\set ON_ERROR_STOP on
+\pset tuples_only on
+\pset format unaligned
+SET log_statement = 'none';
+CREATE FUNCTION pg_temp.open_rules() RETURNS bigint LANGUAGE sql AS $f$
+  SELECT count(*) FROM pg_hba_file_rules WHERE type IN ('host', 'hostnossl') AND error IS NULL
+    AND auth_method <> 'reject' AND coalesce(address, '') NOT IN ('127.0.0.1', '::1')
+$f$;
+CREATE FUNCTION pg_temp.is_usable() RETURNS boolean LANGUAGE sql AS $f$
+  SELECT count(*) FILTER (WHERE error IS NOT NULL) = 0
+    AND count(*) FILTER (WHERE type = 'hostssl' AND 'all' = ANY (database)) > 0 FROM pg_hba_file_rules
+$f$;
+SELECT coalesce(string_agg(DISTINCT format('%s(%s)', coalesce(nullif(a.application_name, ''), 'unnamed'), a.usename), ','), '') AS plain
+  FROM pg_stat_ssl s JOIN pg_stat_activity a USING (pid)
+ WHERE NOT s.ssl AND a.client_addr IS NOT NULL AND NOT a.client_addr <<= '127.0.0.0/8' AND a.client_addr <> '::1' \gset
+SELECT pg_temp.open_rules() = 0 AND pg_temp.is_usable() AS done, :'plain' <> '' AS waiting \gset
+\if :done
+  \echo STATE=required
+\elif :waiting
+  \echo STATE=waiting :plain
+\else
+  SELECT quote_literal(current_setting('hba_file')) AS f \gset
+  SELECT 'cat >/dev/null; f=' || :'f' || '; umask 077; cp -p "$f" "$f.before-tls" && awk ''
+      ($1 == "host" || $1 == "hostnossl") && $4 !~ /^(127\.0\.0\.1(\/32)?|::1(\/128)?)$/ { if ($1 == "hostnossl") next; sub(/host/, "hostssl") }
+      { print }'' "$f" > "$f.new" && mv "$f.new" "$f"' AS change,
+    'cat >/dev/null; f=' || :'f' || '; mv "$f.before-tls" "$f"' AS undo \gset
+  COPY (SELECT 1) TO PROGRAM :'change';
+  SELECT pg_temp.open_rules() = 0 AND pg_temp.is_usable() AS good \gset
+  \if :good
+    SELECT pg_reload_conf() AS reloaded \gset
+    \echo STATE=changed
+  \else
+    COPY (SELECT 1) TO PROGRAM :'undo';
+    \echo STATE=unusable
+  \endif
+\endif
+SQL
+# Pooled connections of clients that were just replaced close within about a minute.
+tries="${FDAI_PG_WAIT_TRIES:-12}"
+while :; do
+  psql -X -f "$W/require.sql" > "$W/out" || { cat "$W/out" >&2; exit 1; }
+  state="$(sed -n 's/^STATE=//p' "$W/out")"
+  tries=$((tries - 1))
+  case "$state" in waiting*) [ "$tries" -gt 0 ] || break; sleep 10 ;; *) break ;; esac
+done
+case "$state" in
+  waiting*) echo "FDAI_PG_TLS=$state"; exit 10 ;;
+  required|changed) ;;
+  *) echo "ERROR: the connection rules of the database could not be changed (${state:-no answer}); the earlier rules stay." >&2; exit 1 ;;
+esac
+# Prove it with new connections: one without TLS must be refused for that reason, one with TLS must work.
+refused=0
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  if PGHOST="$FDAI_PG_CHECK_HOST" PGSSLMODE=disable PGCONNECT_TIMEOUT=5 psql -X -w -tAc 'SELECT 1' >"$W/plain" 2>&1; then
+    sleep 1
+  elif grep -q 'no pg_hba.conf entry .*no encryption' "$W/plain"; then
+    refused=1; break
+  else
+    sleep 1
+  fi
+done
+if [ "$refused" != 1 ]; then
+  echo "ERROR: the database did not refuse a connection without TLS: $(head -n 1 "$W/plain")" >&2
+  exit 1
+fi
+if ! PGHOST="$FDAI_PG_CHECK_HOST" PGSSLMODE="${PGSSLMODE:-require}" PGCONNECT_TIMEOUT=10 psql -X -w -tAc 'SELECT 1' >"$W/tls" 2>&1; then
+  echo "ERROR: the database refused a connection with TLS: $(head -n 1 "$W/tls")" >&2
+  exit 1
+fi
+echo "FDAI_PG_TLS=required"
+FDAI_PG_REQUIRE_EOF
+}

@@ -247,7 +247,7 @@ into `FDAI_MANDATORY_POLICY_JSON` through `mandatory_default_rollout_mode` and
 - **Active:** findings dispatch with the same priority and channel, without the `[shadow]` tag.
 - **Native path:** Azure-native Activity Log Alerts stay the independent pager in both modes.
 
-> **Note:** contextual-high items routed only through FDAI (`al-01`, `al-02`, `al-04`,
+> **Note:** contextual-high items routed only through FDAI (`al-01`, `al-04`,
 > `al-06`, `al-08`, `al-10`, `al-14` writes, `al-15` writes, `al-19`, `al-20` with
 > `mandatory_direct_sms_for_contextual_high = false`) page through the FDAI dispatcher in both
 > modes, so the FDAI core control plane must be running and its outbound webhook configured.
@@ -526,7 +526,7 @@ for tenant-root privilege elevation. Defender Continuous Export uses separate `r
 | `mandatory_policy_enforcement_mode = "Audit"` (vs `"Deny"`) | `al-08`, `al-10`, `al-18`, `ex-04` | Non-compliance is recorded in Azure Policy without blocking resource creation (`Deny` on `GuardWebAppVnetRouteAll` also blocks non-VNet-integrated sites) | Surfaced in Terraform outputs; promote to `"Deny"` after audit soak |
 | `FDAI_DATABASE_URL` / `FDAI_STATE_STORE_DSN` unset, invalid DSN, or both webhook auth paths unset | `al-05`, `pq-01`, `pq-02`, `al-01..20` | ARG snapshots and baselines reset on restart; invalid PG DSN degrades persistence; if neither `FDAI_MANDATORY_WEBHOOK_TOKEN` nor Entra `OperatorAuthenticator` JWT is configured, webhooks fail with HTTP `503` | Live missing webhook auth escalates to a `Blocker` (`overall_status = blocked_by_configuration`) and elevates affected controls in `/readiness` and Console UI; wire `mandatory_monitoring_core_service_config` into `infra/services/core-control-plane` |
 | Subscription Activity Log not readable directly, and not routed to a readable listed workspace | All Activity Log-driven controls | The affected subscriptions abstain (`activity_log_not_routed`, `activity_log_workspace_unreadable`); a truncated Log Analytics result abstains the cycle (`la_result_truncated`) | `/status` coverage counters and the `activity_log_coverage_gap` `Warning` advisory; list the workspace in `mandatory_log_analytics_workspaces`, grant `Log Analytics Reader` and subscription `Reader`/`Monitoring Reader`, or fix routing in the customer landing zone |
-| Azure subscription Activity Log Alert hard quota (100 rules max) | `al-01..32` | Baseline deploys 37 rules covering 114 operations (plus 1 EX-06 autoscale scale-up alert when the cost runbook module is enabled); a subscription with more than 62 other Activity Log Alerts fails `terraform apply` with `QuotaExceeded` (limit cannot be increased), and the DINE policy deploys the same 37 rules into every other subscription in scope. Moving from the earlier 58-rule set can need up to 95 slots at once, so free capacity first when more than 5 other rules exist | Surfaced via `prereq_activity_log_100_rule_quota` in `/readiness` and `mandatory_35_monitoring_readiness_warnings`; verify that at most 62 other rules exist before applying |
+| Azure subscription Activity Log Alert hard quota (100 rules max) | `al-01..32` | Baseline deploys 36 rules covering 108 operations (plus 1 EX-06 autoscale scale-up alert when the cost runbook module is enabled); a subscription with more than 63 other Activity Log Alerts fails `terraform apply` with `QuotaExceeded` (limit cannot be increased), and the DINE policy deploys the same 36 rules into every other subscription in scope. Moving from the earlier 58-rule set can need up to 94 slots at once, so free capacity first when more than 6 other rules exist | Surfaced via `prereq_activity_log_100_rule_quota` in `/readiness` and `mandatory_35_monitoring_readiness_warnings`; verify that at most 63 other rules exist before applying |
 
 ## IaC routing, guardrails, and cost alerts
 
@@ -563,8 +563,15 @@ diagnostic settings ([Multi-workspace coverage](#multi-workspace-coverage)).
 
 ## Known limitations
 
-- **Paths not yet proven on real Azure:** Event Hub delivery, the grouped `anyOf` alert rules, and the
-  KQL for the extended tier. Verify them in a test subscription first.
+- **Paths not yet proven on real Azure:** Event Hub delivery and the results of the extended-tier KQL.
+  Azure accepts every native alert rule and scheduled query of this baseline. Verify the rest in a test
+  subscription first.
+- **AL-02 caller:** Azure records a publishing credential read as
+  `Microsoft.Web/sites/ListPublishingCredentials`, without a caller or an IP address. An alert rule cannot
+  use that name, so only FDAI polling and the scheduled queries report the read. FDAI reports every read,
+  because it cannot match the caller to the approved list.
+- **AL-03 settings reads:** in a live test, Azure wrote no Activity Log record for a direct read of
+  application settings (`config/appsettings/list`), so FDAI cannot report it.
 - **Request bodies:** a rule that needs the body cannot judge a write when Azure omits it. How often each
   resource type omits it is not measured on real Azure.
 - **PQ-02 native slot check:** the native rule cannot tell a new slot from an update. A write by a

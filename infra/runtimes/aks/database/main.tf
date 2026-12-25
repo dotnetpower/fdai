@@ -81,6 +81,21 @@ resource "kubernetes_service_v1" "postgres_headless" {
   }
 }
 
+# Every client connects with sslmode=require, so the server refuses the others. The socket inside the pod is
+# the only way in without TLS; the image uses it to create the database.
+resource "kubernetes_config_map_v1" "postgres_hba" {
+  metadata {
+    name      = "postgres-hba"
+    namespace = kubernetes_namespace_v1.database.metadata[0].name
+  }
+  data = {
+    "pg_hba.conf" = <<-EOT
+      local   all all     trust
+      hostssl all all all scram-sha-256
+    EOT
+  }
+}
+
 resource "kubernetes_stateful_set_v1" "postgres" {
   metadata {
     name      = "postgres"
@@ -128,6 +143,8 @@ resource "kubernetes_stateful_set_v1" "postgres" {
             "ssl_cert_file=/etc/postgresql/tls/tls.crt",
             "-c",
             "ssl_key_file=/etc/postgresql/tls/tls.key",
+            "-c",
+            "hba_file=/etc/postgresql/hba/pg_hba.conf",
           ]
 
           security_context {
@@ -201,8 +218,19 @@ resource "kubernetes_stateful_set_v1" "postgres" {
             mount_path = "/etc/postgresql/tls"
             read_only  = true
           }
+          volume_mount {
+            name       = "hba"
+            mount_path = "/etc/postgresql/hba"
+            read_only  = true
+          }
         }
 
+        volume {
+          name = "hba"
+          config_map {
+            name = kubernetes_config_map_v1.postgres_hba.metadata[0].name
+          }
+        }
         volume {
           name = "tls"
           secret {
