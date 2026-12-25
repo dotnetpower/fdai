@@ -590,6 +590,36 @@ an `observed` flag, because a projection produced by one process cannot see anot
 inputs. An unobserved row reports "not observed here" rather than claiming "not configured", so an
 operator repairs the runtime that actually owns the prerequisite.
 
+### 7.2 Report email goes through Microsoft 365
+
+Azure Communication Services (ACS) Email retires on 2028-09-30, and new use has been limited since
+2026-10-23. Scheduled report email therefore uses a Microsoft 365 mailbox through Microsoft Graph.
+The Core A2/A4 email adapter in the table above still uses ACS.
+
+- **Order**: Microsoft Graph, then an existing ACS resource, then SMTP. Graph settings that are
+  present but not valid fail the delivery instead of moving it to another transport.
+- **ACS**: the Console can connect an existing ACS Email resource. It no longer creates one.
+- **Settings**: Settings > Integrations stores the sender address, the Microsoft 365 tenant ID, and
+  the application ID in `state_kv`. Only an Owner can save or remove them. `FDAI_GRAPH_MAIL_SENDER`,
+  `FDAI_GRAPH_MAIL_TENANT_ID`, and `FDAI_GRAPH_MAIL_CLIENT_ID` apply when nothing is saved.
+- **Same tenant**: leave the tenant and application IDs empty. The Console's managed identity calls
+  Graph itself.
+- **Different tenant**: a managed identity cannot get a token for another tenant. The Console's
+  user-assigned managed identity signs in as a multitenant app that is registered in the Azure tenant
+  with a federated identity credential and added to the Microsoft 365 tenant. No client secret or
+  certificate exists.
+- **Permission**: grant `Application Mail.Send` with Exchange role-based access control (RBAC),
+  scoped to the sender mailbox. Do not also grant `Mail.Send` in Entra ID, because that grant covers
+  every mailbox in the tenant.
+
+**Check connection** signs in and sends nothing. Exchange RBAC grants do not appear in the token, so
+the check reports the mailbox permission as not confirmed. **Send test mail** sends one real message
+through the saved settings and records the result. The card shows "Connected" only while the last test
+mail through the current settings was accepted. Acceptance is not proof of delivery.
+
+A Console that runs on a workstation has no managed identity, so the check fails there and says so.
+Attachments over 3 MB in total are refused before sending.
+
 ## 8. Fallback and Kill-Switch Interaction
 
 - The **global kill-switch** halts every A1 dispatch immediately and re-queues open A1

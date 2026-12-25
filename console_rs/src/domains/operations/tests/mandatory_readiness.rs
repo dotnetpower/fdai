@@ -518,6 +518,7 @@ fn readiness_card_is_wired_and_free_of_a_fixed_count() -> Result<(), String> {
         "operations/scripts/15-mandatory-readiness.js",
         "governance/scripts/02b-mandatory-monitoring.js",
         "settings/scripts/12-azure-alert-intake.js",
+        "settings/scripts/13-graph-mail.js",
     ] {
         let source = repo_file(&format!("console_rs/templates/{file}"))?;
         for banned in ["innerHTML", "insertAdjacentHTML", "35", "style:"] {

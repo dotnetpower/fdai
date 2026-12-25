@@ -190,12 +190,13 @@
               <button type="button" class="cs-btn cs-btn-sm" id="evRepSchedRefreshBtn" data-action-surface="none">새로고침</button>
             </div>
           </div>
-          <div class="ev-sched-acs-banner" id="evRepSchedAcsBanner" role="region" aria-label="ACS 이메일 활성화 안내" hidden>
+          <div class="ev-sched-acs-banner" id="evRepSchedAcsBanner" role="region" aria-label="메일 발송 설정 안내" hidden>
             <div class="ev-sched-acs-copy">
-              <span class="ev-sched-acs-title" id="evRepSchedAcsTitle">Azure Communication Services (ACS) 이메일이 비활성화되어 있습니다.</span>
-              <span class="ev-sched-acs-sub" id="evRepSchedAcsSub">보고서 정기 이메일 발송을 사용하려면 ACS를 활성화하세요. 버튼을 누르면 연결된 Azure 구독에 ACS 이메일 서비스와 관리형 발신 도메인을 자동으로 구성합니다.</span>
+              <span class="ev-sched-acs-title" id="evRepSchedAcsTitle">보고서 메일 발송이 설정되지 않았습니다.</span>
+              <span class="ev-sched-acs-sub" id="evRepSchedAcsSub">설정에서 Microsoft 365 사서함을 연결하면 예약한 보고서를 메일로 보냅니다.</span>
             </div>
-            <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="evRepSchedAcsActivateBtn" data-action-surface="none">ACS 활성화</button>
+            <a class="cs-btn cs-btn-sm cs-btn-accent" id="evRepSchedMailSettingsLink" href="/settings/integrations#slGraphMailCard">메일 연결 설정</a>
+            <button type="button" class="cs-btn cs-btn-sm" id="evRepSchedAcsActivateBtn" data-action-surface="none">기존 ACS 연결</button>
           </div>
           <p class="ops-muted" id="evRepSchedTransportHint" style="margin:6px 0 12px;font-size:13px" hidden>메일 발송 채널 연결 상태를 확인하고 있습니다.</p>
           <div class="ev-pdf-status-bar" id="evRepSchedFeedback" role="status" aria-live="polite" hidden></div>

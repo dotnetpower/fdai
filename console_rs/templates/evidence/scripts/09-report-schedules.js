@@ -11,6 +11,7 @@
       var acsTitle = document.getElementById("evRepSchedAcsTitle");
       var acsSub = document.getElementById("evRepSchedAcsSub");
       var acsActivateBtn = document.getElementById("evRepSchedAcsActivateBtn");
+      var mailSettingsLink = document.getElementById("evRepSchedMailSettingsLink");
       var autoNameValEl = document.getElementById("evRepSchedAutoNameVal");
       var listBody = document.getElementById("evRepSchedTableBody");
       var runsBody = document.getElementById("evRepSchedRunsBody");
@@ -135,7 +136,7 @@
           case "sent":
             return { tone: "tone-live", text: tr("발송 완료", "Sent") };
           case "dry_run_unconfigured":
-            return { tone: "tone-human", text: tr("첨부 검증 완료 (ACS 비활성)", "Verified (ACS Inactive)") };
+            return { tone: "tone-human", text: tr("첨부만 생성 (메일 설정 안 됨)", "Files only (mail not set up)") };
           case "failed":
             return { tone: "tone-sec", text: tr("발송 실패", "Failed") };
           default:
@@ -167,30 +168,34 @@
         transportBadge.className = "cs-badge " + (configured ? "tone-live" : "tone-human");
         transportBadge.textContent = "";
         transportBadge.appendChild(mkEl("span", { className: "cs-dot" }));
+        var broken = active === "graph_mail" && !configured;
         var labelMap = {
-          acs_email: tr("ACS 이메일 활성화됨", "ACS Email Active"),
-          graph_mail: tr("Microsoft Graph Mail 연동됨", "Microsoft Graph Mail Ready"),
-          smtp: tr("SMTP 메일 서버 연동됨", "SMTP Relay Ready"),
-          unconfigured: tr("ACS 이메일 비활성화", "ACS Email Inactive")
+          acs_email: tr("ACS 이메일로 발송 (2028-09-30 종료 예정)", "Sending through ACS Email (retires 2028-09-30)"),
+          graph_mail: broken ? tr("Microsoft 365 메일 설정 오류", "Microsoft 365 mail settings error") : tr("Microsoft 365 메일로 발송", "Sending through Microsoft 365"),
+          smtp: tr("SMTP 메일 서버로 발송", "Sending through an SMTP server"),
+          unconfigured: tr("메일 발송 설정 안 됨", "Mail not set up")
         };
         transportBadge.appendChild(document.createTextNode(labelMap[active] || active));
         if (acsBanner) {
           acsBanner.hidden = configured;
         }
         if (acsTitle) {
-          acsTitle.textContent = tr(
-            "Azure Communication Services (ACS) 이메일이 비활성화되어 있습니다.",
-            "Azure Communication Services (ACS) Email is currently disabled."
-          );
+          acsTitle.textContent = broken
+            ? tr("Microsoft 365 메일 설정에 잘못된 값이 있어 발송할 수 없습니다.", "Mail cannot be sent because the Microsoft 365 mail settings are not valid.")
+            : tr("보고서 메일 발송이 설정되지 않았습니다.", "Report mail is not set up.");
         }
         if (acsSub) {
           acsSub.textContent = tr(
-            "보고서 정기 이메일 발송을 사용하려면 ACS를 활성화하세요. 버튼을 누르면 연결된 Azure 구독에 ACS 이메일 서비스와 관리형 발신 도메인을 자동으로 구성합니다.",
-            "Activate ACS to enable scheduled report emails. Clicking Activate automatically provisions and links an ACS Email service with an Azure-managed sender domain in your active Azure subscription."
+            "설정에서 Microsoft 365 사서함을 연결하면 예약한 보고서를 메일로 보냅니다.",
+            "Connect a Microsoft 365 mailbox in Settings to mail your scheduled reports."
           );
         }
+        if (mailSettingsLink) {
+          mailSettingsLink.textContent = tr("메일 연결 설정", "Set up mail");
+        }
         if (acsActivateBtn && !acsBusy) {
-          acsActivateBtn.textContent = tr("ACS 활성화", "Activate ACS");
+          acsActivateBtn.hidden = broken;
+          acsActivateBtn.textContent = tr("기존 ACS 연결", "Connect existing ACS");
         }
         if (transportHint) {
           transportHint.hidden = !configured;
@@ -211,15 +216,9 @@
         acsBusy = true;
         if (acsActivateBtn) {
           acsActivateBtn.disabled = true;
-          acsActivateBtn.textContent = tr("ACS 활성화 중...", "Activating ACS...");
+          acsActivateBtn.textContent = tr("찾는 중", "Searching");
         }
-        setFeedback(
-          "busy",
-          tr(
-            "연결된 Azure 구독에서 ACS 이메일 서비스와 관리형 발신 도메인을 자동으로 구성·연결하고 있습니다 (약 30~60초 소요)...",
-            "Automatically configuring and linking ACS Email Service and Azure-managed sender domain in your Azure subscription (30–60s)..."
-          )
-        );
+        setFeedback("busy", tr("구독에서 이미 사용 중인 ACS 이메일을 찾고 있습니다.", "Looking for an ACS Email resource that already exists in the subscription."));
         fetch("/api/v1/evidence/reports/schedules/acs-activate", {
           method: "POST",
           credentials: "same-origin",
@@ -235,37 +234,32 @@
             if (!res.ok || !res.body || !res.body.ok) {
               var errCode = (res.body && res.body.error) || "acs_activate_failed";
               var detail = (res.body && res.body.detail) || errCode;
-              var friendly = errCode === "az_not_logged_in"
-                ? tr("Azure CLI 로그인이 필요합니다. 터미널에서 `az login` 후 다시 'ACS 활성화'를 눌러 주세요.", "Azure CLI login is required. Run `az login` and click Activate ACS again.")
-                : tr("ACS 활성화에 실패했습니다: ", "ACS activation failed: ") + detail;
+              var friendly = errCode === "no_existing_acs"
+                ? tr("구독에 사용할 수 있는 ACS 이메일이 없습니다. ACS는 종료 예정이라 새로 만들지 않습니다. 설정에서 Microsoft 365 메일을 연결하세요.", "The subscription has no usable ACS Email. FDAI does not create one because ACS is being retired. Set up Microsoft 365 mail in Settings.")
+                : tr("ACS를 연결하지 못했습니다: ", "Could not connect ACS: ") + detail;
               setFeedback("error", friendly);
             } else {
               var acs = res.body.acs || {};
               if (res.body.mail_transport) {
                 renderTransport(res.body.mail_transport);
               }
-              var msg = res.body.reused_existing
-                ? tr(
-                    "기존 ACS 이메일 서비스(" + (acs.acs_name || "ACS") + " · " + (acs.sender_masked || "-") + ")를 자동 연결해 활성화했습니다.",
-                    "Connected and activated existing ACS Email (" + (acs.acs_name || "ACS") + " · " + (acs.sender_masked || "-") + ")."
-                  )
-                : tr(
-                    "ACS 이메일 활성화가 완료되었습니다 (" + (acs.acs_name || "ACS") + " · " + (acs.sender_masked || "-") + "). 이제 보고서 이메일을 발송할 수 있습니다.",
-                    "ACS Email activated (" + (acs.acs_name || "ACS") + " · " + (acs.sender_masked || "-") + "). Live email delivery is now ready."
-                  );
+              var msg = tr(
+                "기존 ACS 이메일(" + (acs.acs_name || "ACS") + " · " + (acs.sender_masked || "-") + ")을 연결했습니다. ACS 이메일은 2028-09-30에 종료됩니다.",
+                "Connected the existing ACS Email (" + (acs.acs_name || "ACS") + " · " + (acs.sender_masked || "-") + "). ACS Email retires on 2028-09-30."
+              );
               setFeedback("done", msg);
               loadSchedules();
             }
           })
           .catch(function (err) {
             window.__fdaiReportDiag?.("evidence-schedules-acs", err);
-            setFeedback("error", tr("네트워크 오류로 ACS 활성화 요청을 완료하지 못했습니다.", "Network error while activating ACS Email."));
+            setFeedback("error", tr("네트워크 오류로 ACS를 연결하지 못했습니다.", "Network error while connecting ACS Email."));
           })
           .finally(function () {
             acsBusy = false;
             if (acsActivateBtn) {
               acsActivateBtn.disabled = false;
-              acsActivateBtn.textContent = tr("ACS 활성화", "Activate ACS");
+              acsActivateBtn.textContent = tr("기존 ACS 연결", "Connect existing ACS");
             }
           });
       }
@@ -457,11 +451,11 @@
                 ? tr("이메일 첨부 발송이 완료되었습니다 (" + (rec.attachments || []).length + "개 파일).", "Email with " + (rec.attachments || []).length + " attachment(s) sent.")
                 : rec.status === "dry_run_unconfigured"
                   ? tr(
-                      "ACS 이메일이 비활성화되어 있어 첨부 파일(" + (rec.attachments || []).length + "개) 생성 및 SHA-256 무결성 검증만 완료했습니다. 상단의 'ACS 활성화' 버튼을 눌러 실제 발송을 활성화하세요.",
-                      "ACS Email is disabled, so " + (rec.attachments || []).length + " attachment(s) were generated and SHA-256 verified only. Click 'Activate ACS' above to enable delivery."
+                      "메일 발송이 설정되지 않아 첨부 파일 " + (rec.attachments || []).length + "개만 만들고 보내지 않았습니다. 위의 '메일 연결 설정'에서 연결하세요.",
+                      "Mail is not set up, so " + (rec.attachments || []).length + " attachment(s) were generated but not sent. Use 'Set up mail' above."
                     )
-                  : tr("첨부 파일 생성 및 검증 완료: ", "Attachments generated & verified: ") + (rec.detail || rec.status);
-              setFeedback("done", msg);
+                  : tr("메일을 보내지 못했습니다: ", "The mail was not sent: ") + (rec.detail || rec.status);
+              setFeedback(rec.status === "sent" ? "done" : "error", msg);
               loadSchedules();
             }
           })

@@ -121,6 +121,11 @@ use part7_ocr_benchmark::{
     api_settings_integrations_ocr_benchmark, api_settings_integrations_ocr_samples,
 };
 mod part5b_slack_direct_tokens;
+mod part5d_graph_mail;
+use part5d_graph_mail::{
+    api_settings_graph_mail_check, api_settings_graph_mail_get, api_settings_graph_mail_patch,
+    api_settings_graph_mail_test,
+};
 #[allow(unused_imports)]
 use part5b_slack_direct_tokens::{
     api_settings_a1_slack_auto_map_self_post, api_settings_a1_slack_channel_select_post,
