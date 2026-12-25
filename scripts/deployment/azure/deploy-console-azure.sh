@@ -644,6 +644,18 @@ has_migrations_verified_tag() {
 }
 
 ACR_DATA_PLANE_UNREACHABLE=0
+# A registry that was just reopened answers 403 from some of its servers for a while,
+# even after a first request got through. Only then is a registry command repeated.
+acr_retry() {
+  local tries=1 n=1
+  [[ "${RESTORE_ACR_PRIVATE_ON_EXIT:-0}" == "1" ]] && tries="${ACR_RETRY_TRIES:-12}"
+  until "$@"; do
+    [[ "$n" -ge "$tries" ]] && return 1
+    echo "[deploy-console-azure] The registry refused '$1 $2' (${n}/${tries}); trying again..." >&2
+    n=$((n + 1))
+    sleep "${ACR_RETRY_SLEEP:-10}"
+  done
+}
 acr_has_tag() {
   [[ "${ACR_DATA_PLANE_UNREACHABLE:-0}" == "1" ]] && return 1
   local repo="$1" tag="$2"
@@ -3810,13 +3822,15 @@ EXPOSE 8014
 ENTRYPOINT ["/app/fdai-core-control-plane", "--host", "0.0.0.0", "--port", "8014"]
 DOCKER_EOF
 
-  az acr login -n "$ACR_NAME" >/dev/null
+  # The images run as an unprivileged user, so a strict umask on this machine must not reach them.
+  chmod -R a+rX "$WORK"/*
+  acr_retry az acr login -n "$ACR_NAME" >/dev/null
   docker build -f "$WORK/Dockerfile.stack" --target console -t "${ACR_LOGIN}/fdai-console-v1:${IMAGE_TAG}" "$WORK"
   docker build -f "$WORK/Dockerfile.stack" --target operator -t "${ACR_LOGIN}/fdai-operator-service:${IMAGE_TAG}" "$WORK"
   docker build -f "$WORK/Dockerfile.stack" --target core -t "${ACR_LOGIN}/fdai-core-control-plane:${IMAGE_TAG}" "$WORK"
-  docker push "${ACR_LOGIN}/fdai-console-v1:${IMAGE_TAG}"
-  docker push "${ACR_LOGIN}/fdai-operator-service:${IMAGE_TAG}"
-  docker push "${ACR_LOGIN}/fdai-core-control-plane:${IMAGE_TAG}"
+  acr_retry docker push "${ACR_LOGIN}/fdai-console-v1:${IMAGE_TAG}"
+  acr_retry docker push "${ACR_LOGIN}/fdai-operator-service:${IMAGE_TAG}"
+  acr_retry docker push "${ACR_LOGIN}/fdai-core-control-plane:${IMAGE_TAG}"
   if [[ "$WITH_LIFECYCLE_AGENT" -eq 1 ]]; then
     mkdir -p "$WORK/agent-state" "$WORK/agent-tmp"
     chmod 0755 "$WORK/agent-state"
@@ -3833,7 +3847,7 @@ USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/fdai-agent", "daemon"]
 AGENT_DOCKER_EOF
     docker build -f "$WORK/Dockerfile.agent" -t "${ACR_LOGIN}/fdai-lifecycle-agent:${IMAGE_TAG}" "$WORK"
-    docker push "${ACR_LOGIN}/fdai-lifecycle-agent:${IMAGE_TAG}"
+    acr_retry docker push "${ACR_LOGIN}/fdai-lifecycle-agent:${IMAGE_TAG}"
   fi
 
   if [[ "$PUBLISH_RELEASE_HUB" -eq 1 ]]; then
@@ -6198,6 +6212,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
       build_migration_sql > "$MIG_WORK/migrations.sql"
       fdai_ledger_migrator_script > "$MIG_WORK/run-migrations.sh"
       chmod 0755 "$MIG_WORK/run-migrations.sh"
+      chmod 0644 "$MIG_WORK/migrations.sql"
       cat > "$MIG_WORK/Dockerfile" <<'MIG_DOCKER_EOF'
 FROM pgvector/pgvector:pg16@sha256:e838cd233b5941791bc946b55c6bfc7daa2eaab344941e33345e734908a940d5
 COPY migrations.sql /tmp/fdai-migrations.sql
@@ -6206,9 +6221,9 @@ ENTRYPOINT ["/usr/local/bin/fdai-run-migrations.sh"]
 MIG_DOCKER_EOF
 
       echo "[deploy-console-azure] Building and pushing non-interactive ACA PostgreSQL migrator image..."
-      az acr login -n "$ACR_NAME" >/dev/null
+      acr_retry az acr login -n "$ACR_NAME" >/dev/null
       docker build -f "$MIG_WORK/Dockerfile" -t "${ACR_LOGIN}/fdai-pg-migrator:${IMAGE_TAG}" "$MIG_WORK" >/dev/null
-      docker push "${ACR_LOGIN}/fdai-pg-migrator:${IMAGE_TAG}" >/dev/null
+      acr_retry docker push "${ACR_LOGIN}/fdai-pg-migrator:${IMAGE_TAG}" >/dev/null
       rm -rf "$MIG_WORK"
     fi
 
@@ -6318,15 +6333,16 @@ MIG_DOCKER_EOF
       build_migration_sql > "$MIG_WORK/migrations.sql"
       fdai_ledger_migrator_script > "$MIG_WORK/run-migrations.sh"
       chmod 0755 "$MIG_WORK/run-migrations.sh"
+      chmod 0644 "$MIG_WORK/migrations.sql"
       cat > "$MIG_WORK/Dockerfile" <<'MIG_PRIV_DOCKER_EOF'
 FROM pgvector/pgvector:pg16@sha256:e838cd233b5941791bc946b55c6bfc7daa2eaab344941e33345e734908a940d5
 COPY migrations.sql /tmp/fdai-migrations.sql
 COPY run-migrations.sh /usr/local/bin/fdai-run-migrations.sh
 ENTRYPOINT ["/usr/local/bin/fdai-run-migrations.sh"]
 MIG_PRIV_DOCKER_EOF
-      az acr login -n "$ACR_NAME" >/dev/null
+      acr_retry az acr login -n "$ACR_NAME" >/dev/null
       docker build -f "$MIG_WORK/Dockerfile" -t "${ACR_LOGIN}/fdai-pg-migrator:${IMAGE_TAG}" "$MIG_WORK" >/dev/null
-      docker push "${ACR_LOGIN}/fdai-pg-migrator:${IMAGE_TAG}" >/dev/null
+      acr_retry docker push "${ACR_LOGIN}/fdai-pg-migrator:${IMAGE_TAG}" >/dev/null
       rm -rf "$MIG_WORK"
     fi
     lock_acr_private_endpoint "$VNET_NAME" "$SUBNET_PE"

@@ -313,4 +313,22 @@ fi
 echo "[test] a client dry run of namespaced objects names its namespace (kubectl writes 'default' otherwise, and apply refuses it)"
 ! grep -nE 'kubectl create .*--dry-run=client' "$SD"/*.sh "$SD"/lib/*.sh | grep -v 'create namespace' || fail "add -n <namespace> before create"
 
+echo "[test] a reopened registry gets repeated tries, any other registry gets one"
+(
+  eval "$(sed -n '/^acr_retry() {/,/^}/p' "$SD/deploy-console-azure.sh")"
+  calls="$(mktemp)"; trap 'rm -f "$calls"' EXIT
+  ACR_RETRY_SLEEP=0; ACR_RETRY_TRIES=4
+  third_time() { echo x >> "$calls"; [[ "$(wc -l < "$calls")" -ge 3 ]]; }
+  RESTORE_ACR_PRIVATE_ON_EXIT=1
+  acr_retry third_time push 2>/dev/null || exit 1
+  : > "$calls"; never() { echo x >> "$calls"; return 1; }
+  ! acr_retry never push 2>/dev/null && [[ "$(wc -l < "$calls")" -eq 4 ]] || exit 1
+  : > "$calls"; RESTORE_ACR_PRIVATE_ON_EXIT=0
+  ! acr_retry never push 2>/dev/null && [[ "$(wc -l < "$calls")" -eq 1 ]]
+) || fail "acr_retry must repeat only while the registry is temporarily open, and must report the last failure"
+! grep -nE '^ *(az acr login|docker push)' "$SD/deploy-console-azure.sh" || fail "wrap registry logins and pushes in acr_retry"
+
+echo "[test] a strict umask on the build machine does not reach the image files"
+grep -qF 'chmod -R a+rX "$WORK"/*' "$SD/deploy-console-azure.sh" || fail "the unprivileged image user must be able to read and run the copied files"
+
 echo "[test] PASS: all lib/az-common, deploy hardening, verify-azure-context, and infra-down checks passed."
