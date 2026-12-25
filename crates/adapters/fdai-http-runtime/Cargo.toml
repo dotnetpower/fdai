@@ -34,3 +34,6 @@ subtle = { workspace = true }
 tokio = { workspace = true }
 tower-http = { workspace = true }
 zeroize = "1"
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }

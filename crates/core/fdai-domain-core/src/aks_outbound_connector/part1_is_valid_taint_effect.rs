@@ -390,6 +390,32 @@ pub(super) fn build_cluster_metadata_only_rules() -> Vec<Value> {
     ]
 }
 
+/// The Secret that holds the identity and the key from the enrollment, and the CA of a private gateway.
+#[must_use]
+pub fn observer_key_secret_name(observer_name: &str) -> String {
+    format!("{observer_name}-edge-key")
+}
+
+/// What the observer needs to sign and deliver. The Secret is optional, because an operator enrolls
+/// the observer after this workload exists; without it the observer runs and delivers nothing.
+fn observer_delivery_env(spec: &ObserverInstallationSpec) -> Vec<Value> {
+    if spec.cluster_ref.is_empty() {
+        return Vec::new();
+    }
+    let secret = observer_key_secret_name(&spec.name);
+    let from_secret = |name: &str| {
+        json!({ "name": name, "valueFrom": {
+            "secretKeyRef": { "name": secret, "key": name, "optional": true }
+        }})
+    };
+    vec![
+        json!({ "name": "FDAI_OBSERVER_CLUSTER_REF", "value": spec.cluster_ref }),
+        from_secret("FDAI_OBSERVER_PRINCIPAL"),
+        from_secret("FDAI_EDGE_HMAC_KEY"),
+        from_secret("FDAI_GATEWAY_CA_PEM"),
+    ]
+}
+
 pub(super) fn build_pod_spec(spec: &ObserverInstallationSpec) -> (Value, Value) {
     let mut pod_labels = serde_json::Map::new();
     pod_labels.insert(
@@ -592,7 +618,7 @@ pub(super) fn build_pod_spec(spec: &ObserverInstallationSpec) -> (Value, Value) 
         args.push(spec.allowed_namespaces.join(","));
     }
 
-    let mut container_env: Vec<Value> = Vec::new();
+    let mut container_env: Vec<Value> = observer_delivery_env(spec);
     if let Some(ref wi) = spec.entra_workload_identity {
         if spec.auth_profile == AuthProfile::EntraWorkloadIdentity {
             container_env.push(json!({ "name": "AZURE_CLIENT_ID", "value": wi.client_id }));

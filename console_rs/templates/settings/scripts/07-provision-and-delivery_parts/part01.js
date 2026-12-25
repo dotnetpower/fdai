@@ -14,8 +14,8 @@
   function tr(text) {
     if (text == null) return "";
     const s = String(text);
-    if (window.fdaiV1I18n && typeof window.fdaiV1I18n.translate === "function") {
-      return window.fdaiV1I18n.translate(s);
+    if (window.fdaiV1I18n && typeof window.fdaiV1I18n.t === "function") {
+      return window.fdaiV1I18n.t(s);
     }
     return s;
   }
@@ -852,6 +852,124 @@
     renderOnboardingChecklist();
   }
 
+  async function requestObservers(path, body) {
+    const res = await fetch(`/api/v1/operations/private-aks/observers${path}`, {
+      credentials: "same-origin",
+      ...(body && { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+    });
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+    return out;
+  }
+
+  function observerSetupCommands(topology, principal) {
+    const { observer_namespace: ns, observer_name: name } = topology;
+    return [
+      `kubectl -n ${ns} create secret generic ${name}-edge-key --from-literal=FDAI_OBSERVER_PRINCIPAL=${principal} --from-file=FDAI_EDGE_HMAC_KEY=/dev/stdin --dry-run=client -o yaml | kubectl -n ${ns} apply -f -`,
+      `kubectl -n ${ns} rollout restart deployment/${name}`,
+    ].join("\n");
+  }
+
+  // Shows whether this cluster's observer may send to Core, and issues or stops its key.
+  function observerSection(cl, observersPromise, selectedNamespaces) {
+    const topology = cl.topology || {};
+    const box = el("details", "sl-field-stack");
+    box.appendChild(el("summary", "wb-item-sub", "관측기 등록 · 서명 키"));
+    const state = el("div", "toolbar-inline");
+    const notice = el("p", "wb-item-sub", "");
+    notice.setAttribute("role", "status");
+    const label = el("label", "sl-field-stack");
+    label.appendChild(el("span", "wb-item-sub", "관측기 ID (entra:테넌트 ID:클라이언트 ID)"));
+    const principalInput = el("input", "cs-input");
+    principalInput.type = "text";
+    principalInput.spellcheck = false;
+    principalInput.value = `entra:${topology.target_tenant_id || ""}:${topology.observer_uami_client_id || ""}`;
+    label.appendChild(principalInput);
+    const actions = el("div", "toolbar-inline");
+    const [enrollBtn, revokeBtn] = ["관측기 등록", "등록 해제"].map((text) => {
+      const button = el("button", "cs-btn cs-btn-sm", text);
+      button.type = "button";
+      button.disabled = true;
+      button.setAttribute("data-action-risk", "write");
+      actions.appendChild(button);
+      return button;
+    });
+    revokeBtn.hidden = true;
+    const issued = el("div", "sl-field-stack");
+    box.append(state, notice, label, actions, issued);
+
+    let active = null;
+    function show(list) {
+      active = (list.enrollments || []).find(
+        (item) => item.status === "active" && item.enrollment?.cluster_ref === cl.cluster_ref,
+      ) || null;
+      state.replaceChildren(mkBadge(active ? "live" : "neutral", active ? "등록됨" : "등록 안 됨"));
+      if (active) {
+        principalInput.value = active.enrollment.principal_ref;
+        const at = active.stream?.snapshot_observed_at_epoch_s;
+        state.appendChild(el("span", "wb-item-sub", at ? "마지막 수신" : "아직 받은 데이터 없음"));
+        if (at) state.appendChild(el("span", "cell-mono", new Date(at * 1000).toLocaleString()));
+        state.appendChild(el("span", "wb-item-sub", "만료"));
+        state.appendChild(el("span", "cell-mono", new Date(active.enrollment.expires_at_epoch_s * 1000).toLocaleDateString()));
+      }
+      enrollBtn.textContent = active ? "새 키 발급" : "관측기 등록";
+      enrollBtn.disabled = !list.key_configured;
+      principalInput.readOnly = Boolean(active);
+      revokeBtn.hidden = !active;
+      revokeBtn.disabled = !active;
+      notice.textContent = !list.key_configured
+        ? "Core에 관측기 서명 키가 없어 등록할 수 없습니다. 설치 프로그램을 다시 실행해 주세요."
+        : !list.gateway?.origin
+          ? "관측기가 접속할 주소가 없습니다. 설치 프로그램을 --observer-relay on 옵션으로 다시 실행해 주세요."
+          : "";
+    }
+    function fail(err) {
+      notice.textContent = "관측기 등록 상태를 처리하지 못했습니다.";
+      notice.append(" ", el("span", "", err?.message || ""));
+    }
+    observersPromise.then(show, fail);
+
+    async function run(question, work) {
+      const principal = principalInput.value.trim();
+      if (!window.confirm(`${cl.cluster_ref} · ${principal}\n\n${tr(question)}`)) return;
+      enrollBtn.disabled = true;
+      revokeBtn.disabled = true;
+      issued.replaceChildren();
+      try {
+        await work(principal);
+        show(await requestObservers(""));
+      } catch (err) {
+        enrollBtn.disabled = false;
+        revokeBtn.disabled = !active;
+        fail(err);
+      }
+    }
+    enrollBtn.addEventListener("click", () => run(
+      active
+        ? "새 서명 키를 발급합니다. 지금 쓰는 키는 바로 차단되므로 클러스터의 Secret도 바꿔야 합니다."
+        : "이 관측기가 클러스터의 리소스 목록을 Core로 보낼 수 있게 됩니다. 클러스터 변경 권한은 주지 않습니다.",
+      async (principal) => {
+        const out = await requestObservers("", {
+          principal_ref: principal,
+          cluster_ref: cl.cluster_ref,
+          allowed_namespaces: selectedNamespaces(),
+          replace: Boolean(active),
+          auth_profile: principal.startsWith("sha256:") ? "auto_rotated_mtls" : "entra_workload_identity",
+        });
+        issued.appendChild(el("p", "wb-item-sub", "서명 키는 지금 한 번만 표시됩니다. 첫 명령을 실행하고 키를 붙여 넣은 뒤 Ctrl+D를 두 번 누르세요."));
+        for (const [title, text] of [["서명 키", out.observer_key], ["클러스터에서 실행할 명령", observerSetupCommands(topology, principal)]]) {
+          const block = window.FdaiCodeBlock?.createBlock?.(text, "bash", { title: tr(title), copyable: true, wrap: true });
+          issued.append(...(block ? [block] : [el("strong", "", title), el("pre", "cell-mono", text)]));
+        }
+      },
+    ));
+    revokeBtn.addEventListener("click", () => run(
+      "이 관측기의 요청을 모든 Core 인스턴스에서 바로 거부합니다. 다시 받으려면 새로 등록해야 합니다.",
+      (principal) => requestObservers("/revoke", { principal_ref: principal, reason: "Revoked in the Console" }),
+    ));
+    return box;
+  }
+
   async function hydratePrivateAks(signal) {
     const listRoot = document.getElementById("slPrivAksClusterList");
     const statusBadge = document.getElementById("slPrivAksStatusBadge");
@@ -897,6 +1015,7 @@
         return;
       }
 
+      const observers = requestObservers("");
       clusters.forEach((cl, idx) => {
         const card = el("div", "sl-priv-aks-item");
         if (idx > 0) card.classList.add("has-divider");
@@ -1020,6 +1139,9 @@
         actionBar.appendChild(submitBtn);
         actionBar.appendChild(statusMsg);
         card.appendChild(actionBar);
+        card.appendChild(observerSection(cl, observers, () => (
+          rbacSel.value === "cluster_wide_read_only" ? [] : cl.topology?.default_allowed_namespaces || []
+        )));
         listRoot.appendChild(card);
       });
     } catch (err) {

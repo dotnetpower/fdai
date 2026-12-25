@@ -596,6 +596,7 @@ pub(super) fn build_draft_spec(
     };
     ObserverInstallationSpec {
         target_ref: input.target_ref.clone(),
+        cluster_ref: input.cluster_ref.clone(),
         namespace: input.observer_namespace.clone(),
         name: input.observer_name.clone(),
         image: input.observer_image.clone(),

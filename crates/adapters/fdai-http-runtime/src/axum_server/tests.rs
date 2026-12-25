@@ -446,6 +446,54 @@ async fn executor_boundary_rejects_generic_internal_token_and_requires_dedicated
     srv.abort();
 }
 
+/// Only Core lets an observer past the sign-in check, and only on the four `POST` routes whose
+/// handler checks the observer's signature.
+#[tokio::test]
+async fn only_the_signed_observer_routes_of_core_skip_the_sign_in_check() {
+    use axum::routing::any;
+    use fdai_contracts::aks_outbound_connector::OBSERVER_SIGNED_PATHS;
+    use tower::ServiceExt as _;
+
+    let other_paths = [
+        "/v1/connector/enrollments",
+        "/v1/connector/enrollments/revoke",
+        "/v1/connector/status/{cluster_ref}",
+        "/v1/connector/render",
+        "/v1/connector/runtime/configure",
+    ];
+    let app = |service_id: &str| {
+        let routes = OBSERVER_SIGNED_PATHS
+            .iter()
+            .chain(&other_paths)
+            .fold(Router::new(), |router, path| router.route(path, any(|| async { "handler" })));
+        let cfg = ServerRuntimeConfig::from_env_and_args(service_id, 0, false, &[]);
+        let auth = OperatorAuthenticator::from_env_map(&BTreeMap::new(), None).expect("auth");
+        build_axum_router_with_routes(cfg, CompatRouter::new(), auth, routes)
+    };
+    let status = |app: Router, method: Method, path: String| async move {
+        let request = hyper::Request::builder().method(method).uri(path).body(Body::empty());
+        app.oneshot(request.expect("request")).await.expect("response").status()
+    };
+
+    let core = app("core-control-plane");
+    let operator = app("operator-service");
+    for path in OBSERVER_SIGNED_PATHS {
+        assert_eq!(status(core.clone(), Method::POST, path.into()).await, StatusCode::OK, "{path}");
+        let refused = [
+            (core.clone(), Method::GET, path.to_string()),
+            (core.clone(), Method::PUT, path.to_string()),
+            (operator.clone(), Method::POST, path.to_string()),
+        ];
+        for (app, method, path) in refused {
+            assert_eq!(status(app, method, path.clone()).await, StatusCode::UNAUTHORIZED, "{path}");
+        }
+    }
+    for path in other_paths {
+        let path = path.replace("{cluster_ref}", "aks-1");
+        assert_eq!(status(core.clone(), Method::POST, path.clone()).await, StatusCode::UNAUTHORIZED, "{path}");
+    }
+}
+
 #[tokio::test]
 async fn hub_fallback_serves_only_static_spa_and_404s_console_routes() {
     use http_body_util::BodyExt as _;

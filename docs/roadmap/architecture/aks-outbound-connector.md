@@ -258,6 +258,42 @@ Executor work, segmentation, and protected live validation remain separate
 delivery items. A scheduler may invoke the bounded observer cycle; no startup launcher enables it
 implicitly. Local TLS and PostgreSQL tests use synthetic evidence and prove mechanics only.
 
+## Signed delivery to Core
+
+The Rust runtime delivers to the gateway routes in Core. An observer has no Microsoft Entra token for
+Core, so four routes accept the observer's own signature instead of a sign-in: `/v1/connector/probe`,
+`/v1/connector/snapshots`, `/v1/connector/events/cursor`, and `/v1/connector/events`. Every other
+connector route, enrollment included, keeps the operator guard.
+
+**Keys.** Core alone holds the master key `FDAI_CONNECTOR_EDGE_HMAC_KEY`. The installer creates it once
+in Key Vault as `connector-edge-hmac-key` and never replaces it. An enrollment derives a separate key
+for one observer from the master key, the principal, and a version. Core returns that key once and does
+not store it, so one leaked observer key cannot sign for another cluster. Each request signs the time,
+method, path, principal, and body digest. Without a master key, the four routes answer `503`.
+
+**Enrollment.** An operator enrolls an observer in the Console under **Settings** > **Deployment**, on
+the private cluster's card. The record is stored in PostgreSQL together with its audit entry, so it
+survives a restart and applies to every Core replica. One cluster has one active observer. A new key
+raises the version, and the previous key stops at once. Revocation stops the observer on the next
+request. Without a database, enrollment answers `503`.
+
+**Path into Core.** Core has no public address. The Console can relay the four routes to it. The relay
+is off by default and is turned on with the installer option `--observer-relay on`. It passes on only
+the exact body and the signature headers, never a cookie, a bearer token, or an operator credential.
+On Container Apps, the option also opens exactly these four paths without a sign-in. Core still checks
+every signature. An observer that reaches Core over a private network needs no relay.
+
+**Delivery.** The observer lists object metadata only, so no Secret, ConfigMap, annotation, or
+environment value is read into a snapshot. It sends a snapshot at start and then every five minutes,
+and retries a failure after one minute. A partial listing is never sent. The Pod reads its key, its
+principal, and an optional gateway certificate from the Secret `<observer name>-edge-key`. The Pod
+starts without that Secret and delivers nothing until it exists.
+
+**Limits.** A request body may hold 2 MiB, which is about 10,000 objects. A larger cluster gets a clear
+error instead of a partial snapshot. The observer loop does not watch Kubernetes Events yet; `push-once`
+sends one prepared batch. Core stores the snapshot and does not promote its resources into the ontology
+yet.
+
 ## Governed installation
 
 The preview renderer never changes a cluster. A separate command applies the same fixed recipe:

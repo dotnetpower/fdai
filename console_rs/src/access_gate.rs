@@ -96,6 +96,7 @@ fn is_always_public_path(path: &str) -> bool {
     ) || path.starts_with("/assets/")
         || path.starts_with("/brand/")
         || path.starts_with("/.auth/")
+        || crate::domains::aks_observers::is_relayed_path(path)
 }
 
 fn is_internal_loopback_demo_probe(path: &str, headers: &HeaderMap) -> bool {

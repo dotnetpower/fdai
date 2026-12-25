@@ -196,16 +196,28 @@ fdai_kv_put_secret() {
   return 1
 }
 
-# fdai_kv_ensure_settings_secret : creates the empty secret once and never replaces what operators saved.
-fdai_kv_ensure_settings_secret() {
-  local rc=0
-  az_read rest --method get --uri "$(_fdai_kv_arm)${FDAI_KV_ID}/secrets/${FDAI_KV_SETTINGS_SECRET}?api-version=${FDAI_KV_API_VERSION}" \
-    --query name -o tsv >/dev/null || rc=$?
+# fdai_kv_ensure_secret <name> < first value : creates the secret once and never replaces what is stored.
+fdai_kv_ensure_secret() {
+  local name="$1" first rc=0
+  first="$(cat)"
+  az_read rest --method get --uri "$(_fdai_kv_arm)${FDAI_KV_ID}/secrets/${name}?api-version=${FDAI_KV_API_VERSION}" \
+    --query name -o tsv >/dev/null </dev/null || rc=$?
   case "$rc" in
     0) return 0 ;;
-    3) printf '{}' | fdai_kv_put_secret "$FDAI_KV_SETTINGS_SECRET" ;;
-    *) echo "ERROR: could not check Key Vault secret '${FDAI_KV_SETTINGS_SECRET}' in '${FDAI_KV_NAME}'. Resume to try again." >&2; return 1 ;;
+    3) printf '%s' "$first" | fdai_kv_put_secret "$name" ;;
+    *) echo "ERROR: could not check Key Vault secret '${name}' in '${FDAI_KV_NAME}'. Resume to try again." >&2; return 1 ;;
   esac
+}
+
+# Operators save entered secrets here.
+fdai_kv_ensure_settings_secret() {
+  printf '{}' | fdai_kv_ensure_secret "$FDAI_KV_SETTINGS_SECRET"
+}
+
+# Core derives the key of every AKS observer from this one. A new value would stop all enrolled observers.
+FDAI_KV_OBSERVER_KEY_SECRET="connector-edge-hmac-key"
+fdai_kv_ensure_observer_key() {
+  openssl rand -hex 32 | fdai_kv_ensure_secret "$FDAI_KV_OBSERVER_KEY_SECRET"
 }
 
 # fdai_kv_aca_mount_settings < Container App JSON

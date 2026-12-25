@@ -31,6 +31,7 @@ fn validates_executor_jcs_and_multi_method_same_path_router() {
 fn sample_observer_spec() -> ObserverInstallationSpec {
     ObserverInstallationSpec {
         target_ref: String::from("aks://sub-1/rg-prod/aks-private-01"),
+        cluster_ref: String::from("aks-private-01"),
         namespace: String::from("fdai-observer"),
         name: String::from("fdai-observer-prod"),
         image: String::from(

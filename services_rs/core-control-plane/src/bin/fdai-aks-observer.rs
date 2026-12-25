@@ -5,7 +5,7 @@
 //! - Enforces `https://` via `hyper-rustls` TLS for all non-loopback gateways
 //! - Rejects link-local IMDS (`169.254.0.0/16`), embedded credentials (`@`), queries/fragments
 //! - Rejects symlinks/non-regular files and caps input JSON at `2 MiB`, HTTP responses at `1 MiB`
-//! - Enforces a `15s` per-request timeout and supports `x-fdai-edge-attestation`
+//! - Enforces a `15s` per-request timeout and signs every request with the key from the enrollment
 #![deny(clippy::all)]
 
 use fdai_contracts::aks_outbound_connector::{
@@ -14,9 +14,11 @@ use fdai_contracts::aks_outbound_connector::{
     LifecycleEventCursor, ObserverInstallationSpec, RuntimeClusterTopologyInput,
     RuntimeDeploymentSelection,
 };
+use fdai_core_control_plane::aks_observer_snapshot::{build_submission, ClusterApi};
 use fdai_core_control_plane::aks_outbound_connector::{
-    compute_edge_attestation_hex, is_valid_cluster_ref, HEADER_CLIENT_CERT_SHA256,
-    HEADER_EDGE_ATTESTATION, HEADER_EDGE_TIMESTAMP, HEADER_WORKLOAD_PRINCIPAL,
+    compute_edge_attestation_hex, is_valid_cluster_ref, observer_key_version,
+    HEADER_CLIENT_CERT_SHA256, HEADER_EDGE_ATTESTATION, HEADER_EDGE_KEY_VERSION,
+    HEADER_EDGE_TIMESTAMP, HEADER_WORKLOAD_PRINCIPAL, MAX_CONNECTOR_BODY_BYTES,
 };
 use fdai_domain_core::aks_outbound_connector::{
     audit_azure_iam_posture, configure_runtime_deployment, evaluate_node_capacity,
@@ -26,8 +28,7 @@ use fdai_domain_core::aks_outbound_connector::{
 use fdai_http_runtime::axum::body::Body;
 use fdai_http_runtime::http_body_util::{BodyExt, Limited};
 use fdai_http_runtime::hyper::Request;
-use fdai_http_runtime::hyper_rustls::HttpsConnectorBuilder;
-use fdai_http_runtime::serde_json::{self, json};
+use fdai_http_runtime::serde_json::{self, json, Value};
 use std::fs::OpenOptions;
 use std::io::Read;
 use std::path::Path;
@@ -107,26 +108,24 @@ fn auth_header_for_principal(principal: &str) -> Result<(&'static str, &str), St
     }
 }
 
-fn build_attestation_for_request(
-    timestamp_epoch_s: i64,
-    method: &str,
-    path: &str,
-    principal: &str,
-    body: &[u8],
-) -> String {
-    if let Ok(key) = std::env::var("FDAI_EDGE_HMAC_KEY") {
-        if key.len() >= 16 {
-            return compute_edge_attestation_hex(
-                key.as_bytes(),
-                timestamp_epoch_s,
-                method,
-                path,
-                principal,
-                body,
-            );
-        }
-    }
-    std::env::var("FDAI_EDGE_ATTESTATION").unwrap_or_default()
+fn env_text(name: &str) -> Option<String> {
+    std::env::var(name).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
+}
+
+fn now_epoch_s() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0_i64, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
+}
+
+/// The observer key and its version, as the enrollment issued them.
+fn observer_key() -> Result<(String, u32), String> {
+    let key = env_text("FDAI_EDGE_HMAC_KEY")
+        .ok_or_else(|| String::from("FDAI_EDGE_HMAC_KEY is not set; enroll this observer first"))?;
+    let version = observer_key_version(&key).ok_or_else(|| {
+        String::from("FDAI_EDGE_HMAC_KEY is not a key from an enrollment (fdaiobs1.<version>.<key>)")
+    })?;
+    Ok((key, version))
 }
 
 async fn post_gateway_json(
@@ -137,34 +136,34 @@ async fn post_gateway_json(
 ) -> Result<(u16, Vec<u8>), String> {
     validate_gateway_base_url(gateway_base)?;
     let (hdr_name, hdr_val) = auth_header_for_principal(principal)?;
-    let now_ts = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0_i64, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
-    let ts_str = now_ts.to_string();
-    let attestation = build_attestation_for_request(now_ts, "POST", path, principal, &body_bytes);
-
-    let https = HttpsConnectorBuilder::new()
-        .with_webpki_roots()
-        .https_only()
-        .enable_http1()
-        .build();
-    let client = fdai_http_runtime::hyper_util::client::legacy::Client::builder(
-        fdai_http_runtime::hyper_util::rt::TokioExecutor::new(),
+    let (key, key_version) = observer_key()?;
+    let now_ts = now_epoch_s();
+    let attestation = compute_edge_attestation_hex(
+        key.as_bytes(),
+        now_ts,
+        "POST",
+        path,
+        principal,
+        &body_bytes,
+    );
+    // A gateway inside a private network often has a certificate from a private CA.
+    let gateway_ca = env_text("FDAI_GATEWAY_CA_PEM");
+    let client = fdai_http_runtime::build_private_https_client::<Body>(
+        gateway_ca.as_deref().map(str::as_bytes),
+        true,
     )
-    .build::<_, Body>(https);
+    .map_err(|e| format!("FDAI_GATEWAY_CA_PEM: {e}"))?;
 
     let base = gateway_base.trim_end_matches('/');
     let req_timeout = Duration::from_secs(HTTP_REQUEST_TIMEOUT_SECONDS);
-    let mut builder = Request::builder()
+    let req = Request::builder()
         .method("POST")
         .uri(format!("{base}{path}"))
         .header("content-type", "application/json")
         .header(hdr_name, hdr_val)
-        .header(HEADER_EDGE_TIMESTAMP, ts_str.as_str());
-    if !attestation.is_empty() {
-        builder = builder.header(HEADER_EDGE_ATTESTATION, attestation.as_str());
-    }
-    let req = builder
+        .header(HEADER_EDGE_TIMESTAMP, now_ts.to_string())
+        .header(HEADER_EDGE_KEY_VERSION, key_version.to_string())
+        .header(HEADER_EDGE_ATTESTATION, attestation)
         .body(Body::from(body_bytes))
         .map_err(|e| format!("build request to '{path}' failed: {e}"))?;
     let resp = tokio::time::timeout(req_timeout, client.request(req))
@@ -234,13 +233,29 @@ async fn push_snapshot(
         return Err(String::from("invalid cluster_ref"));
     }
     let submission: InventorySnapshotSubmission = read_json_file(snapshot_path)?;
+    send_snapshot(gateway_base, cluster_ref, principal, &submission).await
+}
+
+async fn send_snapshot(
+    gateway_base: &str,
+    cluster_ref: &str,
+    principal: &str,
+    submission: &InventorySnapshotSubmission,
+) -> Result<String, String> {
     if submission.cluster_ref != cluster_ref {
         return Err(String::from(
             "snapshot.cluster_ref does not match CLI cluster-ref",
         ));
     }
-    let body = serde_json::to_vec(&submission)
+    let body = serde_json::to_vec(submission)
         .map_err(|e| format!("serialize snapshot failed: {e}"))?;
+    if body.len() > MAX_CONNECTOR_BODY_BYTES {
+        return Err(format!(
+            "the snapshot of {} objects is {} bytes, and Core accepts {MAX_CONNECTOR_BODY_BYTES}",
+            submission.resources.len(),
+            body.len()
+        ));
+    }
     let (status, bytes) =
         post_gateway_json(gateway_base, "/v1/connector/snapshots", principal, body).await?;
     if !(200..300).contains(&status) {
@@ -372,6 +387,93 @@ fn parse_informer_serve_args(args: &[String]) -> Result<InformerServeConfig, Str
     })
 }
 
+const SNAPSHOT_INTERVAL: Duration = Duration::from_secs(300);
+const RETRY_INTERVAL: Duration = Duration::from_secs(60);
+const CLUSTER_TOKEN_PATH: &str = "/api-identity/token";
+const CLUSTER_CA_PATH: &str = "/api-identity/ca.crt";
+
+/// Who the observer is for Core. The key itself stays in the environment.
+struct Delivery {
+    cluster_ref: String,
+    principal: String,
+}
+
+impl Delivery {
+    /// Fails with the settings that are still missing, so the log names what the operator has to do.
+    fn from_env() -> Result<Self, String> {
+        let settings =
+            ["FDAI_OBSERVER_CLUSTER_REF", "FDAI_OBSERVER_PRINCIPAL", "FDAI_EDGE_HMAC_KEY"];
+        let missing: Vec<&str> =
+            settings.into_iter().filter(|name| env_text(name).is_none()).collect();
+        if !missing.is_empty() {
+            return Err(format!("not enrolled yet; missing {}", missing.join(", ")));
+        }
+        observer_key()?;
+        let delivery = Self {
+            cluster_ref: env_text("FDAI_OBSERVER_CLUSTER_REF").unwrap_or_default(),
+            principal: env_text("FDAI_OBSERVER_PRINCIPAL").unwrap_or_default(),
+        };
+        if !is_valid_cluster_ref(&delivery.cluster_ref) {
+            return Err(String::from("FDAI_OBSERVER_CLUSTER_REF is not valid"));
+        }
+        auth_header_for_principal(&delivery.principal)?;
+        Ok(delivery)
+    }
+
+    /// Collects one complete snapshot and sends it to Core.
+    async fn deliver(&self, cfg: &InformerServeConfig) -> Result<Value, String> {
+        let ca = std::fs::read(env_text("FDAI_CLUSTER_CA_PATH").as_deref().unwrap_or(CLUSTER_CA_PATH))
+            .map_err(|e| format!("cannot read the cluster CA: {e}"))?;
+        let token = env_text("FDAI_CLUSTER_TOKEN_PATH").unwrap_or_else(|| String::from(CLUSTER_TOKEN_PATH));
+        let api = ClusterApi::new(
+            &env_text("KUBERNETES_SERVICE_HOST")
+                .ok_or_else(|| String::from("KUBERNETES_SERVICE_HOST is not set"))?,
+            env_text("KUBERNETES_SERVICE_PORT").as_deref().unwrap_or("443"),
+            &ca,
+            token.into(),
+        )?;
+        let observed_at = now_epoch_s();
+        let whole_cluster = cfg.rbac_profile == "cluster_wide_read_only";
+        let found = api
+            .collect((!whole_cluster).then_some(cfg.allowed_namespaces.as_slice()))
+            .await?;
+        let submission = build_submission(&self.cluster_ref, found.resources, observed_at)?;
+        send_snapshot(&cfg.gateway_origin, &self.cluster_ref, &self.principal, &submission).await?;
+        Ok(json!({
+            "event": "observer_snapshot_delivered",
+            "generation": submission.generation_sequence,
+            "resources": submission.resources.len(),
+            "not_permitted": found.not_permitted,
+            "execution_authority": false
+        }))
+    }
+}
+
+/// Delivers one snapshot, writes the result to the log, and returns when to try again.
+async fn deliver_and_log(delivery: &Result<Delivery, String>, cfg: &InformerServeConfig) -> Duration {
+    let outcome = match delivery {
+        Ok(delivery) => delivery.deliver(cfg).await,
+        Err(reason) => Err(reason.clone()),
+    };
+    match outcome {
+        Ok(line) => {
+            println!("{line}");
+            SNAPSHOT_INTERVAL
+        }
+        Err(reason) => {
+            println!(
+                "{}",
+                json!({
+                    "event": "observer_snapshot_failed",
+                    "reason": reason,
+                    "execution_authority": false
+                })
+            );
+            RETRY_INTERVAL
+        }
+    }
+}
+
 fn write_spool_heartbeat(cfg: &InformerServeConfig, cycle: u64, api_token_present: bool) {
     let spool_dir = Path::new("/spool");
     if !spool_dir.is_dir() {
@@ -395,6 +497,26 @@ fn write_spool_heartbeat(cfg: &InformerServeConfig, cycle: u64, api_token_presen
     });
     if let Ok(bytes) = serde_json::to_vec(&payload) {
         let _ = std::fs::write(spool_dir.join("heartbeat.json"), bytes);
+    }
+}
+
+/// Kubernetes stops a Pod with SIGTERM. A first process that doesn't handle it is killed only after
+/// the whole grace period.
+async fn stop_signal() {
+    #[cfg(unix)]
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut signal) => {
+                signal.recv().await;
+            }
+            Err(_) => std::future::pending().await,
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {}
+        () = terminate => {}
     }
 }
 
@@ -422,18 +544,32 @@ async fn run_informer_serve(args: &[String]) -> Result<String, String> {
     .to_string();
 
     write_spool_heartbeat(&cfg, 1, api_token_present);
+    let delivery = Delivery::from_env();
     if cfg.once {
-        return Ok(startup_line);
+        let Ok(delivery) = &delivery else {
+            return Ok(startup_line);
+        };
+        return Ok(format!("{startup_line}\n{}", delivery.deliver(&cfg).await?));
     }
 
     println!("{startup_line}");
 
+    // Runs next to the heartbeat and the stop signal, so a slow delivery holds up neither.
+    let deliveries = async {
+        loop {
+            tokio::time::sleep(deliver_and_log(&delivery, &cfg).await).await;
+        }
+    };
+    tokio::pin!(deliveries);
+    let stop = stop_signal();
+    tokio::pin!(stop);
     let mut cycle: u64 = 1;
     let mut ticker = tokio::time::interval(Duration::from_secs(30));
     ticker.tick().await;
 
     loop {
         tokio::select! {
+            () = &mut deliveries => {}
             _ = ticker.tick() => {
                 cycle = cycle.saturating_add(1);
                 let token_ok = Path::new("/api-identity/token").is_file();
@@ -449,7 +585,7 @@ async fn run_informer_serve(args: &[String]) -> Result<String, String> {
                     })
                 );
             }
-            _ = tokio::signal::ctrl_c() => {
+            () = &mut stop => {
                 return Ok(json!({
                     "event": "observer_informer_stopped",
                     "reason": "signal",
