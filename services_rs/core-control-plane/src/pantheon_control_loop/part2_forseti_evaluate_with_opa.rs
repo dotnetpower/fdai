@@ -133,6 +133,7 @@ pub(super) async fn forseti_evaluate_with_opa(
 
     let mut rules_by_type: BTreeMap<String, Vec<RuleMeta>> = BTreeMap::new();
     let mut active_rules_count = 0usize;
+    let mut enabled_rules: BTreeSet<String> = BTreeSet::new();
     for row in raw_rego_rules.iter() {
         let mandatory = matches!(
             row.severity.to_ascii_lowercase().as_str(),
@@ -145,6 +146,7 @@ pub(super) async fn forseti_evaluate_with_opa(
                 .unwrap_or(row.origin == "active");
         if enabled {
             active_rules_count += 1;
+            enabled_rules.insert(row.id.clone());
         }
         rules_by_type
             .entry(row.resource_type.clone())
@@ -308,7 +310,6 @@ pub(super) async fn forseti_evaluate_with_opa(
     let mut current_pairs: BTreeSet<(String, String)> = BTreeSet::new();
     let mut newly_opened = 0usize;
     let mut newly_resolved = 0usize;
-    let mut committed_alerts = Vec::new();
 
     for (rule, proj, reason) in &current_open {
         let pair = (rule.rule_id.clone(), proj.resource_ref.clone());
@@ -321,6 +322,7 @@ pub(super) async fn forseti_evaluate_with_opa(
                 "change": "opened",
                 "finding_id": finding_id,
                 "rule_id": rule.rule_id,
+                "rule_title": rule.title,
                 "action_type": rule.remediates,
                 "category": rule.category,
                 "severity": rule.severity,
@@ -384,36 +386,6 @@ pub(super) async fn forseti_evaluate_with_opa(
                 _ => return Err(String::from("finding_insert_receipt_invalid")),
             };
             newly_opened += 1;
-            let alert_sev = crate::operational_alert_dispatcher::AlertSeverity::parse_lossy(&rule.severity);
-            if alert_sev >= crate::operational_alert_dispatcher::AlertSeverity::High {
-                let sub_scope = proj.resource_ref.split('/').next().unwrap_or("scope-opa").to_string();
-                let alert = crate::operational_alert_dispatcher::OperationalAlertEvent {
-                    source: String::from("pantheon_forseti_opa"),
-                    alert_kind: String::from("forseti_opa_violation"),
-                    severity: alert_sev,
-                    subscription_id: sub_scope,
-                    resource_id: proj.resource_ref.clone(),
-                    title: format!("Forseti T0 OPA Violation: {}", rule.title),
-                    summary: observation.clone(),
-                    recommended_guard: Some(rule.rule_id.clone()),
-                    evidence_digest: format!("opa:{}:{}", rule.rule_id, proj.resource_name),
-                    observed_at: now_iso.to_string(),
-                };
-                let alert_id = sha256_hex(format!("forseti-finding:{finding_id}").as_bytes())[..16].to_string();
-                let alert_sql = crate::operational_alert_dispatcher::build_operational_alert_persist_sql(&alert_id, &alert);
-                client
-                    .simple_query(&alert_sql)
-                    .await
-                    .map_err(|_| String::from("finding_console_alert_write_failed"))?;
-                crate::operational_alert_dispatcher::enqueue_finding_deliveries(
-                    &mut client,
-                    &alert_id,
-                    &alert,
-                )
-                .await
-                .map_err(String::from)?;
-                committed_alerts.push((alert_id, alert));
-            }
             finding_changes.push(opened(finding_id));
         }
     }
@@ -427,7 +399,10 @@ pub(super) async fn forseti_evaluate_with_opa(
                 continue;
             }
         }
-        if !current_pairs.contains(pair) && evaluated_compliant_pairs.contains(pair) {
+        let compliant = !current_pairs.contains(pair) && evaluated_compliant_pairs.contains(pair);
+        // Nobody checks a rule that is turned off or removed, so its finding would stay forever.
+        let unchecked = !enabled_rules.contains(&pair.0);
+        if compliant || unchecked {
             let upd_sql = format!(
                 "UPDATE ontology_finding SET state = 'resolved', resolved_at = {}::timestamptz \
                  WHERE id = {}::uuid AND state = 'open' RETURNING id",
@@ -448,7 +423,7 @@ pub(super) async fn forseti_evaluate_with_opa(
                 "rule_id": pair.0,
                 "severity": "low",
                 "resource_ref": pair.1,
-                "reason": "the_policy_check_now_passes",
+                "reason": if compliant { "the_policy_check_now_passes" } else { "the_rule_is_turned_off" },
             }));
         }
     }
@@ -530,9 +505,6 @@ pub(super) async fn forseti_evaluate_with_opa(
         .simple_query("COMMIT")
         .await
         .map_err(|_| String::from("finding_reconciliation_commit_failed"))?;
-    for (alert_id, alert) in committed_alerts {
-        crate::operational_alert_dispatcher::record_committed_finding_alert(alert_id, alert);
-    }
     let duration_ms = started.elapsed().as_millis() as u64;
     let health_val = json!({
         "source_id": "rules",

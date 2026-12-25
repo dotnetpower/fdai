@@ -57,7 +57,7 @@
     [/^변경 불가 운영 이력 ([\d,]+)건이 연속 해시 체인으로 기록되어 사후 변조 없이 검증 가능합니다\.$/, (_, n) => `${count(n, "record")} in the immutable operations history ${num(n) === 1 ? "is" : "are"} linked in a hash chain, so later changes can be detected.`],
     [/^활성 운영 규칙 ([\d,]+)개가 상시 평가 중이며, 위험 관문 평가 ([\d,]+)건이 기록되었습니다\.$/, (_, a, b) => `${count(a, "active rule")} ${num(a) === 1 ? "is" : "are"} always evaluated, and ${count(b, "risk gate evaluation")} ${num(b) === 1 ? "is" : "are"} recorded.`],
     [/^\(상위 ([\d,]+)\)$/, (_, n) => `(top ${n})`],
-    [/^이벤트 버스 없음 · PostgreSQL 쓰기 정상 통과 · 응답 ([\d.]+) ?ms$/, (_, ms) => `No event bus, PostgreSQL write passed, ${ms} ms response`],
+    [/^이벤트 읽기와 쓰기 정상 통과 · 응답 ([\d.]+) ?ms$/, (_, ms) => `Event log read and write passed, ${ms} ms response`],
     [/^최근 (?:감사 원장|운영 이력) ([\d,]+)건의 해시 연결 ([^·]+)$/, (_, n, st) => `Hash links of the last ${count(n, "record")}: ${tr(st).toLowerCase()}`],
     [/^([○●◐✓✕] )?(\d)단계 · (.+)$/, (_, mark, n, what) => (hangul(tr(what)) ? "" : `${mark || ""}Step ${n}: ${tr(what)}`)],
     [/^\+ (.+) → \(값 입력 필요\) \(관찰 전용 검토 초안\)$/, (_, what) => `+ ${tr(what)} → (value required) (shadow-only review draft)`],

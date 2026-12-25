@@ -957,7 +957,7 @@
   "이벤트 버스": "Event bus",
   "이벤트 버스 기반 자율 운영 에이전트": "Event-bus-driven autonomous operations agents",
   "이벤트 버스 페이로드 및 감사 해시 인스펙터": "Event bus payload and audit hash inspector",
-  "이벤트 버스(Redpanda) 왕복 점검": "Event bus (Redpanda) round-trip check",
+  "에이전트 이벤트 저장소 점검": "Agent event store check",
   "이벤트 분류": "Event classification",
   "이상 감지": "Anomaly Detection",
   "이상 징후": "Anomalies",

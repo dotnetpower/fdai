@@ -12,8 +12,7 @@ const facts = window.fdaiSettingsFacts;
 const plain = (v) => JSON.parse(JSON.stringify(v));
 
 test("a probe is named after the check that ran, not after its id", () => {
-  assert.match(facts.probeText("kafka.round-trip", { backend: "kafka" })[0][0], /왕복/);
-  assert.match(facts.probeText("kafka.round-trip", { backend: "pg-outbox" })[0][0], /저장소 쓰기/);
+  assert.match(facts.probeText("agent-events.store", { backend: "postgres" })[0][0], /이벤트 저장소/);
   assert.match(facts.probeText("audit.chain", {})[1][0], /해시 연결은 확인하지 않습니다/);
   assert.match(facts.probeText("audit.chain", { check: "hash_links" })[0][0], /해시 연결/);
   assert.equal(facts.probeText("postgres.state", {}), null);

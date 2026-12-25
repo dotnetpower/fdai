@@ -263,11 +263,52 @@ async fn tell_people(
     tx.publish(follow_up(event, topic::HANDOFF_ESCALATION, key, payload)).await.map(|_| ())
 }
 
+/// Announces a severe new finding once. A finding that is judged again is not news.
+async fn announce_finding(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String> {
+    let severity = AlertSeverity::parse_lossy(event.text("severity"));
+    if event.text("kind") != "resource_verdict"
+        || !event.text("round").is_empty()
+        || severity < AlertSeverity::High
+    {
+        return Ok(());
+    }
+    let (resource, rule) = (event.text("resource_ref"), event.text("rule_id"));
+    let title = match event.text("rule_title") {
+        "" => rule,
+        title => title,
+    };
+    let alert = OperationalAlertEvent {
+        source: match event.text("source_provider") {
+            "" => String::from("pantheon_forseti_opa"),
+            provider => provider.to_string(),
+        },
+        alert_kind: match event.text("alert_kind") {
+            "" => String::from("forseti_opa_violation"),
+            kind => kind.to_string(),
+        },
+        severity,
+        subscription_id: resource.split('/').next().unwrap_or("agents").to_string(),
+        resource_id: resource.to_string(),
+        title: title.to_string(),
+        summary: event.text("observation").to_string(),
+        recommended_guard: Some(rule.to_string()),
+        evidence_digest: format!("finding:{}", event.text("finding_id")),
+        observed_at: event.emitted_at.clone(),
+    };
+    let alert_id = digest(&format!("forseti-finding:{}", event.text("finding_id")))[..16].to_string();
+    tx.sql(&build_operational_alert_persist_sql(&alert_id, &alert)).await?;
+    enqueue_finding_deliveries(tx.client, &alert_id, &alert).await.map_err(String::from)?;
+    crate::operational_alert_dispatcher::record_committed_finding_alert(alert_id, alert);
+    Ok(())
+}
+
 pub(super) async fn bragi(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String> {
     match event.topic.as_str() {
         topic::VERDICT => {
-            // A rule finding already has its own alert. A signal without a safe action has none.
-            let unresolved = event.text("route") == "abstain" && event.text("finding_id").is_empty();
+            if !event.text("finding_id").is_empty() {
+                return announce_finding(tx, event).await;
+            }
+            let unresolved = event.text("route") == "abstain";
             if !unresolved || !matches!(event.text("severity"), "critical" | "high") {
                 return Ok(());
             }

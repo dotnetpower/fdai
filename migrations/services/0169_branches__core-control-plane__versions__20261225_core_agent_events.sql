@@ -59,6 +59,10 @@ CREATE TABLE IF NOT EXISTS agent_runtime (
     last_error_at TIMESTAMPTZ
 );
 
+-- The former message queue between agents. Its events are in the audit log, and Forseti judges
+-- every open finding again, so the rows have no reader.
+DELETE FROM action_outbox WHERE idempotency_key LIKE 'pantheon:%';
+
 DO $$
 BEGIN
     REVOKE ALL PRIVILEGES ON TABLE agent_event, agent_event_delivery, agent_state, agent_runtime

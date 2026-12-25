@@ -370,7 +370,6 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "미측정 (응답 대기)": "Not measured (waiting for an answer)",
   "기록 대기 중": "Waiting for a record",
   "정상 수집 중 · 추가 조치 불필요": "Collecting normally, nothing to do",
-  "Redpanda 이벤트 버스 기동 및 브로커 연결을 확인하세요.": "Check that the Redpanda event bus runs and its broker connection.",
   "수집기 자격 증명 · 환경변수 및 기동 상태를 확인한 뒤 [상태 다시 확인]을 실행하세요.": "Check the collector credentials, environment variables and that it runs, then use [Recheck status].",
   "저장소 · 연결": "Storage and connection",
   "PostgreSQL 원장 연결 점검": "PostgreSQL ledger connection check",

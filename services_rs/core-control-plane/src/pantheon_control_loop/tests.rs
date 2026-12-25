@@ -163,13 +163,6 @@ async fn rule_activation_and_finding_reconciliation_follow_persisted_state()
             false,
             false,
             "high",
-            Some(("fdai_operational_alerts", "finding_console_alert_write_failed")),
-        ),
-        (
-            true,
-            false,
-            false,
-            "high",
             Some(("COMMIT", "finding_reconciliation_commit_failed")),
         ),
     ] {
@@ -205,9 +198,6 @@ async fn rule_activation_and_finding_reconciliation_follow_persisted_state()
                 queries.push(("SELECT 1 FROM ontology_finding", Some(&["1"])));
             } else {
                 queries.push(("INSERT INTO ontology_finding", Some(&inserted)));
-            }
-            if severity == "high" && !cross_producer_open {
-                queries.push(("fdai_operational_alerts", Some(&[])));
             }
             if !cross_producer_open {
                 queries.push(("INSERT INTO agent_state", Some(&[])));

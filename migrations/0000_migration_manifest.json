@@ -2083,11 +2083,11 @@
     },
     {
       "down_revision": "20261224_core_mandatory_monitoring_state",
-      "fnv1a64": "0xef23059b123f5224",
+      "fnv1a64": "0x376568ae77c6a1e0",
       "kind": "service-migrations",
       "owner": "core-control-plane",
       "revision": "20261225_core_agent_events",
-      "sql_blocks": 15
+      "sql_blocks": 16
     }
   ],
   "execution_order_manifest": "0000_execution_order.json",
@@ -2095,6 +2095,6 @@
   "service_migrations_extracted": 169,
   "tables_verified": 273,
   "total_sql_files": 273,
-  "total_sql_statements": 565,
+  "total_sql_statements": 566,
   "workspace_prefix": "fdai"
 }

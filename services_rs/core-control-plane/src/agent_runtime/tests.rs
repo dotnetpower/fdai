@@ -595,6 +595,29 @@ agent_tests! {
         assert_eq!(lab.count(topic::AGENT_HEALTH, "payload->>'state' = 'stopped'").await, 1);
     }
 
+    a_changed_audit_entry_becomes_a_critical_issue(lab) {
+        lab.finding("vm-1", "medium").await;
+        lab.settle().await;
+        assert_eq!(lab.count(topic::ISSUE, "true").await, 0, "an untouched chain is valid");
+        lab.db.query("ALTER TABLE audit_log DISABLE TRIGGER USER").await;
+        lab.db.query("UPDATE audit_log SET entry = jsonb_set(entry, '{severity}', '\"low\"') \
+            WHERE seq = (SELECT min(seq) FROM audit_log \
+              WHERE entry->>'topic' = 'object.verdict')").await;
+        lab.db.query("DELETE FROM agent_state WHERE key = 'chain-checked'").await;
+        lab.settle().await;
+        assert_eq!(lab.count(topic::ISSUE, "payload->>'severity' = 'critical'").await, 1);
+    }
+
+    a_severe_finding_is_announced_once_by_bragi(lab) {
+        lab.finding("vm-1", "high").await;
+        lab.finding("vm-2", "low").await;
+        lab.settle().await;
+        let alerts = lab.db.query("SELECT value->>'resource' FROM state_kv \
+            WHERE key LIKE 'runtime:operational-alert:%'").await;
+        assert_eq!(alerts, [["vm-1"]]);
+        assert_eq!(lab.count(topic::HANDOFF_ESCALATION, "true").await, 0);
+    }
+
     two_replicas_share_the_work_without_doing_it_twice(lab) {
         for n in 0..30 {
             lab.finding(&format!("vm-{n}"), "low").await;

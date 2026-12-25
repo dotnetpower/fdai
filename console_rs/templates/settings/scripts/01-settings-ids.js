@@ -1258,7 +1258,7 @@
         const obsLabel = diagTs && diagTs !== "-" ? diagTs : nowTime();
         const checkGuide = cid === "postgres"
           ? ".fdai/local-runtime.env 및 localhost:5432 연결 상태를 확인하세요."
-          : (cid === "event-bus" ? "이벤트 버스(Redpanda)가 실행 중인지 확인하세요." : "점검 결과를 확인한 뒤 [지금 다시 진단]을 누르세요.");
+          : (cid === "event-bus" ? "PostgreSQL 연결과 쓰기 권한을 확인하세요." : "점검 결과를 확인한 뒤 [지금 다시 진단]을 누르세요.");
         return {
           itemId,
           title: heading,
@@ -1353,7 +1353,7 @@
         const guide = rawId.startsWith("audit.")
           ? "PostgreSQL 연결을 확인하고, 운영 이력 화면에서 끊어진 기록이 있는지 확인하세요."
           : (rawId.startsWith("identity.") ? "로그인 설정 값(테넌트, 앱 ID)이 채워져 있는지 확인하세요."
-            : (rawId.startsWith("kafka.") ? "이벤트 버스(Redpanda)가 실행 중인지 확인하세요."
+            : (rawId.startsWith("agent-events.") ? "PostgreSQL 연결과 쓰기 권한을 확인하세요."
               : "수집기의 로그인 정보와 환경변수를 확인한 뒤 [상태 다시 확인]을 누르세요."));
         return {
           itemId,

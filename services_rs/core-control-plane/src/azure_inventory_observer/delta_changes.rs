@@ -984,10 +984,13 @@ pub(super) async fn persist_cloud_security_posture_findings(
     let Ok(mut client) = PgWireClient::checkout_pooled(pg_cfg).await else {
         return (0, 0);
     };
-    let mut existing_open: BTreeSet<(String, String)> = BTreeSet::new();
+    // `(rule, resource)` to the finding id, and whether Forseti already knows the finding.
+    let mut existing_open: BTreeMap<(String, String), (String, bool)> = BTreeMap::new();
     if let Ok(q) = client
         .simple_query(
-            "SELECT rule_id, resource_ref FROM ontology_finding \
+            "SELECT rule_id, resource_ref, id::text, EXISTS (SELECT 1 FROM agent_state \
+               WHERE agent = 'Forseti' AND key IN ('open:' || ontology_finding.id, \
+                 'judge:' || ontology_finding.id || ':opened'))::text FROM ontology_finding \
              WHERE state = 'open' \
                AND details->>'source_provider' IN ('defender_for_cloud', 'azure_policy') \
                AND (rule_id LIKE 'defender.%' OR rule_id LIKE 'azure-policy.%') \
@@ -999,14 +1002,16 @@ pub(super) async fn persist_cloud_security_posture_findings(
             let r = row.first().and_then(|v| v.as_deref()).unwrap_or("").trim();
             let t = row.get(1).and_then(|v| v.as_deref()).unwrap_or("").trim();
             if !r.is_empty() && !t.is_empty() {
-                existing_open.insert((r.to_string(), t.to_string()));
+                let cell = |index: usize| row.get(index).and_then(|v| v.as_deref()).unwrap_or("");
+                let known = (cell(2).to_string(), cell(3) == "true");
+                existing_open.insert((r.to_string(), t.to_string()), known);
             }
         }
     }
 
     let new_policy_guids: BTreeSet<String> = findings
         .iter()
-        .filter(|f| !existing_open.contains(&(f.rule_id.clone(), f.resource_ref.clone())))
+        .filter(|f| !existing_open.contains_key(&(f.rule_id.clone(), f.resource_ref.clone())))
         .filter_map(|f| azure_policy_rule_guid(&f.rule_id).map(str::to_string))
         .collect();
     let policy_names = load_policy_display_names(&mut client, &new_policy_guids).await;
@@ -1020,7 +1025,36 @@ pub(super) async fn persist_cloud_security_posture_findings(
 
     let mut inserted = 0usize;
     for f in &findings {
-        if existing_open.contains(&(f.rule_id.clone(), f.resource_ref.clone())) {
+        // Forseti judges these findings, and Bragi announces the severe ones.
+        let change = |finding_id: &str| {
+            json!({
+                "change": "opened",
+                "finding_id": finding_id,
+                "rule_id": f.rule_id,
+                "rule_title": f.title,
+                "action_type": "",
+                "category": "security",
+                "severity": f.severity,
+                "resource_ref": f.resource_ref,
+                "source_provider": f.source_provider,
+                "alert_kind": if f.cve_ids.is_empty() {
+                    "cloud_security_posture_drift"
+                } else {
+                    "defender_cve_confirmed"
+                },
+                "reason": "reported_by_the_cloud_provider",
+                "observation": format!("{} on {}", f.rule_id, f.resource_ref),
+            })
+        };
+        if let Some((finding_id, known)) =
+            existing_open.get(&(f.rule_id.clone(), f.resource_ref.clone()))
+        {
+            if !known {
+                let change = change(finding_id);
+                if crate::agent_runtime::remember_findings(&mut client, &[change]).await.is_err() {
+                    eprintln!("azure_posture_finding_judgment_queue_failed");
+                }
+            }
             continue;
         }
         let details = json!({
@@ -1058,37 +1092,28 @@ pub(super) async fn persist_cloud_security_posture_findings(
                 return (inserted, 0);
             }
         };
+        let finding_id = result
+            .rows
+            .first()
+            .and_then(|row| row.first())
+            .and_then(|cell| cell.as_deref())
+            .unwrap_or("")
+            .to_string();
+        if !finding_id.is_empty()
+            && crate::agent_runtime::remember_findings(&mut client, &[change(&finding_id)])
+                .await
+                .is_err()
+        {
+            eprintln!("azure_posture_finding_judgment_queue_failed");
+            return (inserted, 0);
+        }
         if client.simple_query("COMMIT").await.is_err() {
             eprintln!("azure_posture_finding_commit_unconfirmed");
             return (inserted, 0);
         }
-        if !result.rows.is_empty() {
+        if !finding_id.is_empty() {
             inserted += 1;
-            existing_open.insert((f.rule_id.clone(), f.resource_ref.clone()));
-            let alert_sev = crate::operational_alert_dispatcher::AlertSeverity::parse_lossy(&f.severity);
-            if alert_sev >= crate::operational_alert_dispatcher::AlertSeverity::High {
-                let sub_scope = f.resource_ref.split('/').next().unwrap_or("scope-cloud").to_string();
-                let _ = crate::operational_alert_dispatcher::dispatch_operational_alert(
-                    Some(&mut client),
-                    crate::operational_alert_dispatcher::OperationalAlertEvent {
-                        source: String::from(f.source_provider),
-                        alert_kind: if !f.cve_ids.is_empty() {
-                            String::from("defender_cve_confirmed")
-                        } else {
-                            String::from("cloud_security_posture_drift")
-                        },
-                        severity: alert_sev,
-                        subscription_id: sub_scope,
-                        resource_id: f.resource_ref.clone(),
-                        title: f.title.clone(),
-                        summary: format!("{} on {}", f.rule_id, f.resource_ref),
-                        recommended_guard: Some(f.rule_id.clone()),
-                        evidence_digest: format!("posture:{}:{}", f.rule_id, &sha256_hex(f.resource_ref.as_bytes())[..12]),
-                        observed_at: now_iso.to_string(),
-                    },
-                )
-                .await;
-            }
+            existing_open.insert((f.rule_id.clone(), f.resource_ref.clone()), (finding_id, true));
         }
     }
 
@@ -1098,7 +1123,7 @@ pub(super) async fn persist_cloud_security_posture_findings(
             .map(|f| (f.rule_id.clone(), f.resource_ref.clone()))
             .collect();
         let mut resolved_count = 0usize;
-        for (rule_id, resource_ref) in &existing_open {
+        for ((rule_id, resource_ref), (finding_id, _)) in &existing_open {
             if active_keys.contains(&(rule_id.clone(), resource_ref.clone())) {
                 continue;
             }
@@ -1108,13 +1133,31 @@ pub(super) async fn persist_cloud_security_posture_findings(
                 continue;
             }
             let res_sql = format!(
-                "UPDATE ontology_finding SET state = 'resolved' \
+                "UPDATE ontology_finding SET state = 'resolved', resolved_at = clock_timestamp() \
                  WHERE state = 'open' AND rule_id = {} AND resource_ref = {} \
                    AND details->>'source_provider' IN ('defender_for_cloud', 'azure_policy')",
                 pg_quote_literal(rule_id),
                 pg_quote_literal(resource_ref),
             );
-            if client.simple_query(&res_sql).await.is_ok() {
+            let change = json!({
+                "change": "resolved",
+                "finding_id": finding_id,
+                "rule_id": rule_id,
+                "severity": "low",
+                "resource_ref": resource_ref,
+                "reason": "the_cloud_provider_no_longer_reports_it",
+            });
+            let resolved = async {
+                client.simple_query("BEGIN").await?;
+                client.simple_query(&res_sql).await?;
+                crate::agent_runtime::remember_findings(&mut client, &[change]).await?;
+                client.simple_query("COMMIT").await
+            }
+            .await;
+            if resolved.is_err() {
+                eprintln!("azure_posture_finding_resolution_failed");
+                return (inserted, 0);
+            } else {
                 resolved_count += 1;
                 if resolved_count >= 2_000 {
                     break;

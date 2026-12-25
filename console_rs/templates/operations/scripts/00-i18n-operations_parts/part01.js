@@ -1511,7 +1511,7 @@
       "Independent 18ms recovery check & audit seal (#86638)",
     "이 GPU 노드 추세 AI 질문하기 →": "Ask AI about this GPU node →",
     "이 위험 항목 AI 채팅 질의 →": "Ask AI about this risk item →",
-    "이벤트 버스 (Redpanda) 연결": "Event Bus (Redpanda) link",
+    "에이전트 이벤트 저장소 연결": "Agent event store link",
     "이상 감지 신호": "Anomaly signal",
     "이상 지표가 기준을 벗어나면 실행을 즉시 중단하는 안전 한계입니다.":
       "Safety stop condition that halts execution immediately if metrics breach bounds.",

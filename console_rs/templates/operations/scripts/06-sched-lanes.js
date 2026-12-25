@@ -762,7 +762,7 @@
       readiness: [
         { id: "ready-1", label: "Entra ID RS256 인증 검증", tone: "live", badge: "통과" },
         { id: "ready-2", label: "PostgreSQL 격리 역할 (fdai_core)", tone: "live", badge: "통과" },
-        { id: "ready-3", label: "이벤트 버스 (Redpanda) 연결", tone: "live", badge: "통과" },
+        { id: "ready-3", label: "에이전트 이벤트 저장소 연결", tone: "live", badge: "통과" },
         { id: "ready-4", label: "관측 수집기 초기 스냅샷", tone: "sre", badge: "동기화 중" },
       ],
       resources: [
