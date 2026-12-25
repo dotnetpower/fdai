@@ -955,21 +955,6 @@ pub(super) async fn handle_observer_stream(
     )
 }
 
-/// Fail-closed ARM endpoint allowlist (SSRF defense).
-pub fn validate_arm_base_url(
-    base_url: &str,
-    allow_loopback_test: bool,
-) -> Result<String, &'static str> {
-    let trimmed = base_url.trim().trim_end_matches('/');
-    if trimmed.eq_ignore_ascii_case(AZURE_ARM_BASE_URL) {
-        return Ok(String::from(AZURE_ARM_BASE_URL));
-    }
-    if allow_loopback_test && fdai_contracts::loopback::is_loopback_http_url(trimmed) {
-        return Ok(String::from(trimmed));
-    }
-    Err("ARM base URL rejected: only https://management.azure.com is allowed")
-}
-
 pub(super) fn sha256_hex(bytes: &[u8]) -> String {
     fdai_contracts::digest::sha256_hex_raw(bytes)
 }
@@ -1949,20 +1934,6 @@ pub(super) struct ExistingRowMeta {
     pub(super) neutral_type: String,
     pub(super) fingerprint: String,
     pub(super) updated_recently: bool,
-}
-
-pub(super) fn validate_arm_next_link(
-    next_link: &str,
-    allow_loopback_test: bool,
-) -> Result<String, &'static str> {
-    let trimmed = next_link.trim();
-    if trimmed.starts_with("https://management.azure.com/") {
-        return Ok(String::from(trimmed));
-    }
-    if allow_loopback_test && fdai_contracts::loopback::is_loopback_http_url(trimmed) {
-        return Ok(String::from(trimmed));
-    }
-    Err("ARM nextLink rejected: origin is outside https://management.azure.com")
 }
 
 pub(super) async fn list_arm_paginated(
