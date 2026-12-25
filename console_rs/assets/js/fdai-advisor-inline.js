@@ -528,7 +528,7 @@
         <div class="adv-tradeoff-box">
           <div class="adv-tradeoff-head"><strong>비용</strong>${r.total_yearly_savings_usd > 0 ? `<span class="adv-carbon-pill">추정 연 ${fmtUsd(r.total_yearly_savings_usd)} 절감</span>` : costPill(r.cost_implication_tier)}</div>
           <ul class="adv-tradeoff-list">${(r.cost_factors || []).map((f) => `<li>${esc(advPlain(f))}</li>`).join("")}</ul>
-          ${r.total_yearly_carbon_kg_co2e > 0 ? `<div><span class="adv-carbon-pill">탄소 감축: ${r.total_yearly_carbon_kg_co2e} kgCO2e/년</span></div>` : ""}
+          ${r.total_yearly_carbon_kg_co2e > 0 ? `<div><span class="adv-carbon-pill">탄소 감축: ${esc(r.total_yearly_carbon_kg_co2e)} kgCO2e/년</span></div>` : ""}
         </div>
         <div class="adv-tradeoff-box">
           <div class="adv-tradeoff-head"><strong>적용 전에 확인할 점</strong></div>
@@ -643,7 +643,7 @@
       </div>
       <details class="drawer-tech-details" data-drawer-block="evidence">
         <summary><span>추적 참조 ID (${techRows.length}건)</span><span class="drawer-tech-hint">펼쳐서 확인</span></summary>
-        <div class="drawer-tech-list">${techRows.map(([k, v]) => `<div class="drawer-tech-row"><span>${k}</span><code class="cell-mono">${esc(v)}</code></div>`).join("")}</div>
+        <div class="drawer-tech-list">${techRows.map(([k, v]) => `<div class="drawer-tech-row"><span>${esc(k)}</span><code class="cell-mono">${esc(v)}</code></div>`).join("")}</div>
       </details>
     `;
 
