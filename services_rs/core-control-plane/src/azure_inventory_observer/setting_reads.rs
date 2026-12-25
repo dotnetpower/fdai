@@ -113,7 +113,8 @@ impl SettingReadCache {
         })
     }
 
-    fn record(&self, key: ReadKey, answer: Option<Map>) {
+    /// `changed` drops the answer from before the change when Azure gives no new one.
+    fn record(&self, key: ReadKey, answer: Option<Map>, changed: bool) {
         let now = Instant::now();
         self.with(|entries| {
             let entry = entries.entry(key).or_insert(CachedRead {
@@ -123,6 +124,8 @@ impl SettingReadCache {
             entry.tried_at = now;
             if let Some(settings) = answer {
                 entry.answer = Some((now, settings));
+            } else if changed {
+                entry.answer = None;
             }
         });
     }
@@ -387,13 +390,26 @@ fn arm_id(row: &Value) -> Option<&str> {
     row.get("id").and_then(Value::as_str).filter(|id| id.starts_with('/'))
 }
 
-/// Reads the settings that are due and adds everything known to `rows`.
+/// The resources whose change waits for a check of its effect.
+pub(super) async fn changed_resources(dsn: Option<&str>) -> std::collections::HashSet<String> {
+    let Some(Ok(cfg)) = dsn.map(PgConnectionConfig::from_dsn) else {
+        return Default::default();
+    };
+    let sql = "SELECT DISTINCT value->>'resource_ref' FROM agent_state \
+               WHERE agent = 'Heimdall' AND key LIKE 'effect:%'";
+    let rows = PgWireClient::query_once(&cfg, sql).await.map(|answer| answer.rows);
+    rows.unwrap_or_default().into_iter().filter_map(|row| row.into_iter().next()?).collect()
+}
+
+/// Reads the settings that are due and adds everything known to `rows`. The settings of the
+/// `changed` resources, by neutral id, are always due: somebody waits to see the new value.
 pub(super) async fn add_observed_settings(
     cache: &SettingReadCache,
     arm_base: &str,
     token: &str,
     allow_loopback_test: bool,
     subscriptions: &[String],
+    changed: &std::collections::HashSet<String>,
     rows: &mut [Value],
 ) {
     let reader = Reader {
@@ -415,20 +431,21 @@ pub(super) async fn add_observed_settings(
         entries.retain(|key, _| current.contains(key));
     });
 
+    let is_changed = |key: &ReadKey| !changed.is_empty() && changed.contains(&to_neutral_id(&key.0));
     let shared: &[Value] = rows;
     let mut asked = std::collections::HashSet::new();
     let due: Vec<&(usize, ReadKey)> = known
         .iter()
-        .filter(|(_, key)| cache.is_due(key) && asked.insert(key))
+        .filter(|(_, key)| (is_changed(key) || cache.is_due(key)) && asked.insert(key))
         .take(MAX_READS_PER_CYCLE)
         .collect();
     let reads = futures_util::stream::iter(due)
     .for_each_concurrent(MAX_CONCURRENT_READS, |(index, key)| {
-        let (reader, row) = (&reader, &shared[*index]);
+        let (reader, row, is_changed) = (&reader, &shared[*index], &is_changed);
         async move {
             if let Some(id) = target(row, key.1) {
                 let answer = reader.read(id, row, key.1).await;
-                cache.record(key.clone(), answer);
+                cache.record(key.clone(), answer, is_changed(key));
             }
         }
     });

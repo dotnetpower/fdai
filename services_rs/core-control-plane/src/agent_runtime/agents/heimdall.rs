@@ -268,13 +268,23 @@ async fn check_detection(tx: &mut AgentTx<'_>) -> Result<(), String> {
 /// The rule that found the problem decides. Without one, the inventory must show the new value.
 async fn effect_is_visible(tx: &mut AgentTx<'_>, run: &Value) -> Result<Option<bool>, String> {
     let finding = text(run, "finding_id");
+    let resource = text(run, "resource_ref");
+    let planned = change::plan(text(run, "action_type"), resource, &run["parameters"]);
     if !finding.is_empty() {
         let sql = "SELECT state FROM ontology_finding WHERE id::text = ";
         let rows = tx.sql(&format!("{sql}{}", pg_quote_literal(finding))).await?;
-        return Ok(rows.first().map(|row| cell(row, 0) == "resolved"));
+        let Some(resolved) = rows.first().map(|row| cell(row, 0) == "resolved") else {
+            return Ok(None);
+        };
+        if let (false, Ok(Some(change))) = (resolved, planned) {
+            // The finding stays open when the setting could not be read, so it proves nothing.
+            let row = super::cost::inventory_row(tx, resource).await?;
+            if row.is_some_and(|(row, _)| !change.is_in(&row)) {
+                return Ok(None);
+            }
+        }
+        return Ok(Some(resolved));
     }
-    let resource = text(run, "resource_ref");
-    let planned = change::plan(text(run, "action_type"), resource, &run["parameters"]);
     let (Ok(Some(change)), false) = (planned, run["value_after"].is_null()) else {
         return Ok(None);
     };

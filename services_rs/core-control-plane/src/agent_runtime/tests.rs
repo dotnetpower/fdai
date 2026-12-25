@@ -505,6 +505,30 @@ agent_tests! {
             "payload->>'cause_topic' = 'object.issue'").await, 1);
     }
 
+    a_good_change_is_not_undone_when_azure_did_not_show_the_setting(lab) {
+        const ACCOUNT: &str = "scope-1/providers/microsoft.storage/storageaccounts/st1";
+        let action = "remediate.enable-backup-protection";
+        lab.setting(&agents::forseti::mode_key(action), &json!({"mode": "enforce"})).await;
+        for (known, outcome) in [(json!({}), "not_measurable"),
+            (json!({"blob_soft_delete_enabled": false}), "not_observed")] {
+            lab.resource(ACCOUNT).await;
+            lab.db.query(&format!("UPDATE ontology_resource SET properties = jsonb_build_object( \
+                'type', 'compute.vm', 'properties', jsonb_build_object('properties', \
+                jsonb_build_object('fdaiObservedSettings', '{known}'::jsonb))) WHERE id = '{ACCOUNT}'")).await;
+            let finding = lab.db.scalar(&format!("INSERT INTO ontology_finding \
+                (rule_id, resource_ref, severity, state, detected_at) \
+                VALUES ('{RULE}', '{ACCOUNT}', 'high', 'open', now()) RETURNING id::text")).await;
+            let run = json!({"run_id": outcome, "resource_ref": ACCOUNT, "action_type": action,
+                "finding_id": finding, "correlation_id": outcome,
+                "parameters": {"retention_days": 14}, "deadline_s": 0});
+            lab.db.query(&format!("INSERT INTO agent_state (agent, key, value) \
+                VALUES ('Heimdall', 'effect:{outcome}', '{run}')")).await;
+            lab.settle().await;
+            let seen = format!("payload->>'run_id' = '{outcome}' AND payload->>'outcome' = '{outcome}'");
+            assert_eq!(lab.count(topic::RECOVERY_EFFECT_OBSERVATION, &seen).await, 1, "{outcome}");
+        }
+    }
+
     an_executor_outage_delays_a_change_but_does_not_repeat_it(lab) {
         lab.enforce().await;
         lab.finding("vm-1", "medium").await;

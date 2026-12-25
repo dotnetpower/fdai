@@ -349,6 +349,18 @@ impl Change {
             Self::Task { .. } => None,
         }
     }
+
+    /// Whether the inventory has the setting that the rule judges. A setting of a part of a
+    /// resource is read separately, and that read can fail.
+    #[must_use]
+    pub fn is_in(&self, row: &Value) -> bool {
+        match self {
+            Self::Setting { part, .. } if !part.is_empty() => {
+                row["properties"]["fdaiObservedSettings"]["blob_soft_delete_enabled"].is_boolean()
+            }
+            _ => true,
+        }
+    }
 }
 
 /// The value of a tag. Azure compares tag names without case.
