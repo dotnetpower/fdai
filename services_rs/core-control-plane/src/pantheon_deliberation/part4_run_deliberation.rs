@@ -1631,30 +1631,25 @@ pub(super) async fn record_saga_audit_entry(
     mode: &str,
     entry: Value,
 ) -> Result<(), String> {
-    let entry_str = serde_json::to_string(&entry).unwrap_or_else(|_| String::from("{}"));
-    let hash = compute_transcript_sha256(&format!("{correlation_id}|{action_kind}|{entry_str}"));
-    let short_hash = hash.trim_start_matches("sha256:");
-    let sql = format!(
-        "BEGIN; \
-         SELECT pg_advisory_xact_lock({SAGA_AUDIT_ADVISORY_LOCK_KEY}); \
-         INSERT INTO audit_log (event_id, correlation_id, actor, action_kind, mode, entry, previous_hash, entry_hash) \
-         VALUES ( \
-           gen_random_uuid(), {}, 'fdai.pantheon.saga', {}, {}, {}::jsonb, \
-           COALESCE((SELECT entry_hash FROM audit_log ORDER BY seq DESC LIMIT 1), '0000000000000000000000000000000000000000000000000000000000000000'), \
-           {} \
-         ); \
-         COMMIT;",
-        pg_quote_literal(correlation_id),
-        pg_quote_literal(action_kind),
-        pg_quote_literal(mode),
-        pg_quote_literal(&entry_str),
-        pg_quote_literal(short_hash),
-    );
-    if let Err(err) = client.simple_query(&sql).await {
-        let _ = client.simple_query("ROLLBACK;").await;
-        return Err(err);
+    let entry_str = serde_json::to_string(&entry).map_err(|_| String::from("audit_entry_invalid"))?;
+    client.simple_query("BEGIN").await?;
+    let appended = crate::pantheon_control_loop::append_chained_audit_entry(
+        client,
+        &crate::pantheon_control_loop::new_audit_event_id(),
+        correlation_id,
+        "fdai.pantheon.saga",
+        action_kind,
+        mode,
+        &entry_str,
+    )
+    .await;
+    match appended {
+        Ok(_) => client.simple_query("COMMIT").await.map(|_| ()),
+        Err(err) => {
+            let _ = client.simple_query("ROLLBACK").await;
+            Err(err)
+        }
     }
-    Ok(())
 }
 
 pub(super) async fn query_token_usage_local(client: &mut PgWireClient, tz_offset_minutes: i32) -> (u64, u64) {

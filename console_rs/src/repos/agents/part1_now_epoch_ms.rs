@@ -638,7 +638,8 @@ pub fn classify_agent_status_with_recency(
     now_ms: i64,
 ) -> &'static str {
     if total_count <= 0 {
-        "idle"
+        // No record at all is not the same as an agent that is known to be idle.
+        "unobserved"
     } else if last_seen_epoch_ms > 0
         && now_ms.saturating_sub(last_seen_epoch_ms) <= WORKING_WINDOW_MS
     {

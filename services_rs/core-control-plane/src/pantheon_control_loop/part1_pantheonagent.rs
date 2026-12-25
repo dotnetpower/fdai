@@ -11,12 +11,13 @@ pub const TOPIC_OBJECT_VERDICT: &str = "object.verdict";
 pub const TOPIC_OBJECT_AUDIT: &str = "object.audit-entry";
 pub const RULE_ACTIVATIONS_KV_KEY: &str = "operator-state:governance:rule-activations";
 pub const PANTHEON_EVALUATOR_IDENTITY: &str = "fdai.pantheon.forseti.t0_opa";
+/// Room for every transition of one full pass, so Saga never falls behind a normal burst.
+pub(super) const VERDICT_CHANNEL_CAPACITY: usize = 16_384;
 pub(super) const SAGA_AUDIT_ADVISORY_LOCK_KEY: i64 = 7_301_948_102;
 pub(super) const DEFAULT_SCAN_INTERVAL_SECS: u64 = 120;
 pub(super) const MIN_SCAN_INTERVAL_SECS: u64 = 30;
 pub(super) const MAX_SCAN_INTERVAL_SECS: u64 = 600;
 pub(super) const MAX_STATE_KV_FINDINGS: usize = 40;
-pub(super) const MAX_SAGA_VERDICT_AUDITS_PER_SCAN: usize = 24;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PantheonAgent {
@@ -92,7 +93,7 @@ impl PantheonEventBus {
     #[must_use]
     pub fn from_env() -> Self {
         let (change_tx, _) = broadcast::channel(512);
-        let (verdict_tx, _) = broadcast::channel(512);
+        let (verdict_tx, _) = broadcast::channel(VERDICT_CHANNEL_CAPACITY);
         let (audit_tx, _) = broadcast::channel(256);
         let database_url = std::env::var("FDAI_DATABASE_URL")
             .ok()
@@ -307,19 +308,28 @@ pub struct PantheonControlLoopState {
     pub(super) relay_tx: mpsc::Sender<RelayChangeNotification>,
     pub(super) relay_rx: Arc<tokio::sync::Mutex<Option<mpsc::Receiver<RelayChangeNotification>>>>,
     pub(super) snapshot: Arc<RwLock<PantheonControlLoopSnapshot>>,
-    pub(super) cycle_in_flight: Arc<AtomicBool>,
+    pub(super) cycle_lock: Arc<tokio::sync::Mutex<()>>,
     pub(super) hot_calibration: Arc<
         RwLock<BTreeMap<String, fdai_domain_core::higher_order_monitor::HotDomainCalibrationState>>,
     >,
     pub(super) hot_seq: Arc<AtomicU64>,
-    pub(super) roster: pantheon_roster_workers::PantheonRosterRuntime,
 }
 
-pub(super) struct InFlightGuard<'a>(&'a AtomicBool);
-impl Drop for InFlightGuard<'_> {
-    fn drop(&mut self) {
-        self.0.store(false, Ordering::SeqCst);
+/// Appends an audit entry, and retries while the store is unavailable. A verdict is dropped only
+/// after the last attempt, and the caller then keeps it eligible for the next copy.
+async fn saga_append_with_retry(
+    dsn: &str,
+    env: &PantheonEnvelope,
+) -> Result<Option<(i64, String, bool)>, String> {
+    let mut wait = Duration::from_millis(250);
+    for _ in 0..5 {
+        if let Ok(receipt) = saga_append_audit_entry(dsn, env).await {
+            return Ok(receipt);
+        }
+        tokio::time::sleep(wait).await;
+        wait = (wait * 2).min(Duration::from_secs(5));
     }
+    saga_append_audit_entry(dsn, env).await
 }
 
 impl PantheonControlLoopState {
@@ -351,21 +361,15 @@ impl PantheonControlLoopState {
             relay_tx,
             relay_rx: Arc::new(tokio::sync::Mutex::new(Some(relay_rx))),
             snapshot: Arc::new(RwLock::new(snap)),
-            cycle_in_flight: Arc::new(AtomicBool::new(false)),
+            cycle_lock: Arc::new(tokio::sync::Mutex::new(())),
             hot_calibration: Arc::new(RwLock::new(BTreeMap::new())),
             hot_seq: Arc::new(AtomicU64::new(1)),
-            roster: pantheon_roster_workers::PantheonRosterRuntime::new(),
         }
     }
 
     #[must_use]
     pub fn relay_sender(&self) -> mpsc::Sender<RelayChangeNotification> {
         self.relay_tx.clone()
-    }
-
-    #[must_use]
-    pub fn roster_runtime(&self) -> pantheon_roster_workers::PantheonRosterRuntime {
-        self.roster.clone()
     }
 
     /// Spawns the independent Pantheon agent tasks (Huginn, Forseti, Saga) communicating
@@ -381,7 +385,6 @@ impl PantheonControlLoopState {
             crate::operational_alert_dispatcher::spawn_finding_delivery_worker(dsn);
         }
         outbox_bridge::spawn_outbox_relay_and_consumer(self.bus.clone());
-        self.roster.spawn_event_subscribers(&self.bus);
     }
 
     pub(super) fn spawn_saga_agent(&self) {
@@ -390,11 +393,14 @@ impl PantheonControlLoopState {
         let snapshot = Arc::clone(&self.snapshot);
         let mut rx = bus.subscribe_verdicts();
         tokio::spawn(async move {
-            let mut last_verdict_sig: BTreeMap<String, String> = BTreeMap::new();
+            let mut last_verdict_sig: BTreeMap<(String, String), String> = BTreeMap::new();
             loop {
                 let env = match rx.recv().await {
                     Ok(e) => e,
-                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(broadcast::error::RecvError::Lagged(missed)) => {
+                        eprintln!("[pantheon:Saga] {missed} verdicts were dropped before audit");
+                        continue;
+                    }
                     Err(broadcast::error::RecvError::Closed) => break,
                 };
                 let Some(dsn) = cfg.database_url.as_deref() else {
@@ -407,10 +413,14 @@ impl PantheonControlLoopState {
                     .unwrap_or("")
                     .to_string();
                 let verdict_sig = format!(
-                    "{}|{}|{}",
+                    "{}|{}",
                     env.payload.get("tier").and_then(Value::as_str).unwrap_or("t0"),
                     env.payload.get("gate_route").and_then(Value::as_str).unwrap_or("abstain"),
-                    env.payload.get("rule_id").and_then(Value::as_str).unwrap_or("")
+                );
+                // One resource can violate several rules, so each pair has its own last verdict.
+                let verdict_pair = (
+                    resource_ref.clone(),
+                    env.payload.get("rule_id").and_then(Value::as_str).unwrap_or("").to_string(),
                 );
                 let payload_kind = env
                     .payload
@@ -421,15 +431,17 @@ impl PantheonControlLoopState {
                     payload_kind,
                     "cycle_summary" | "incident.open" | "incident.transition"
                 );
-                if !bypass_verdict_dedup && !resource_ref.is_empty() {
-                    if last_verdict_sig.get(&resource_ref) == Some(&verdict_sig) {
-                        continue;
-                    }
-                    last_verdict_sig.insert(resource_ref.clone(), verdict_sig);
+                let dedupes = !bypass_verdict_dedup && !resource_ref.is_empty();
+                if dedupes && last_verdict_sig.get(&verdict_pair) == Some(&verdict_sig) {
+                    continue;
                 }
 
-                match saga_append_audit_entry(dsn, &env).await {
+                match saga_append_with_retry(dsn, &env).await {
                     Ok(Some((seq, entry_hash, appended))) => {
+                        // Only a stored entry may suppress a later copy of the same verdict.
+                        if dedupes {
+                            last_verdict_sig.insert(verdict_pair, verdict_sig);
+                        }
                         {
                             let mut s = snapshot.write().await;
                             s.saga_audit_entries_written += u64::from(appended);
@@ -469,10 +481,15 @@ impl PantheonControlLoopState {
         let state = self.clone();
         let mut rx = self.bus.subscribe_changes();
         tokio::spawn(async move {
+            // Set when changes were lost or a pass failed, so the next pass checks everything.
+            let mut must_reconcile_all = false;
             loop {
                 let env = match rx.recv().await {
                     Ok(e) => e,
-                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(broadcast::error::RecvError::Lagged(_)) => {
+                        must_reconcile_all = true;
+                        continue;
+                    }
                     Err(broadcast::error::RecvError::Closed) => break,
                 };
                 // Batch-drain queued Huginn change envelopes (short coalesce window) so
@@ -507,12 +524,13 @@ impl PantheonControlLoopState {
                         }
                     }
                 }
-                let filter_ids = if is_full_reconcile || changed_ids.is_empty() {
+                let filter_ids = if must_reconcile_all || is_full_reconcile || changed_ids.is_empty() {
                     None
                 } else {
                     Some(changed_ids)
                 };
-                let _ = state.run_forseti_t0_pass(filter_ids, &env.correlation_id).await;
+                let outcome = state.run_forseti_t0_pass(filter_ids, &env.correlation_id).await;
+                must_reconcile_all = outcome.is_err();
             }
         });
     }
@@ -592,14 +610,8 @@ impl PantheonControlLoopState {
         filter_ids: Option<BTreeSet<String>>,
         correlation_id: &str,
     ) -> Result<(), String> {
-        if self
-            .cycle_in_flight
-            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-            .is_err()
-        {
-            return Ok(());
-        }
-        let _guard = InFlightGuard(&self.cycle_in_flight);
+        // Wait for a running pass. Returning early reported success for a pass that never ran.
+        let _guard = self.cycle_lock.lock().await;
         {
             let mut s = self.snapshot.write().await;
             s.running = true;
@@ -627,7 +639,7 @@ impl PantheonControlLoopState {
             Ok(report) => {
                 // Publish typed `object.verdict` envelopes onto PantheonEventBus so Saga
                 // records them in the canonical `audit_log` hash chain.
-                for verdict_ev in report.verdict_events.iter().take(MAX_SAGA_VERDICT_AUDITS_PER_SCAN) {
+                for verdict_ev in &report.verdict_events {
                     let ev_id = deterministic_uuid_v4(&format!(
                         "verdict:{}:{}:{}:{}",
                         verdict_ev.resource_ref,

@@ -891,7 +891,7 @@ fn agents_supplementary_attribution_and_recency_status_are_honest() {
     let now_ms: i64 = 1_795_900_000_000;
     assert_eq!(
         repos::agents::classify_agent_status_with_recency(0, now_ms, now_ms),
-        "idle"
+        "unobserved"
     );
     assert_eq!(
         repos::agents::classify_agent_status_with_recency(5, now_ms - 30 * 60_000, now_ms),

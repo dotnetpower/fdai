@@ -275,7 +275,7 @@ pub async fn fetch_actor_summary(db: &DbHandle) -> Value {
                 name.to_string(),
                 json!({
                     "agent": name,
-                    "observed": true,
+                    "observed": total > 0,
                     "active_7d": agg.count_7d > 0,
                     "recent_24h": recent_24h,
                     "status": status,
@@ -450,7 +450,7 @@ pub async fn fetch_agent_detail(db: &DbHandle, agent_name: &str, limit: Option<u
         "source": "postgres-direct",
         "window_days": 7,
         "agent": agent_name,
-        "observed": true,
+        "observed": event_count > 0,
         "active_7d": event_count_7d > 0,
         "recent_24h": last_seen_epoch_ms > 0 && now_ms.saturating_sub(last_seen_epoch_ms) <= RECENT_ACTIVE_WINDOW_MS,
         "status": classify_agent_status_with_recency(event_count, last_seen_epoch_ms, now_ms),

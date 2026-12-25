@@ -23,6 +23,7 @@ use crate::executor_persistence::is_bounded_readback;
 
 const MAX_RECORDS: usize = 2048;
 const DRY_RUN_TTL_SECS: u64 = 1800;
+const RECORDED_WITHOUT_EFFECT: &str = "recorded_without_provider_effect";
 
 /// Governed security containment ActionTypes eligible for isolated Direct-API dispatch
 /// once Shadow-First promotion, seven safeguards, and A3-E / A3-H authorization pass.
@@ -106,6 +107,8 @@ struct ExecutionRecord {
     affected_resources: u64,
     dry_run_id: String,
     status: String,
+    /// True only after a provider adapter changed the target. No adapter is connected yet.
+    provider_effect_applied: bool,
     effect_verified: bool,
     created_at_s: u64,
     rolled_back_at_s: Option<u64>,
@@ -208,8 +211,9 @@ fn execution_to_json(rec: &ExecutionRecord, replayed: bool) -> Value {
         "affected_resources": rec.affected_resources,
         "dry_run_id": rec.dry_run_id,
         "status": rec.status,
+        "provider_effect_applied": rec.provider_effect_applied,
         "effect_verified": rec.effect_verified,
-        "verification_required": true,
+        "verification_required": rec.provider_effect_applied,
         "dispatch_is_not_effect_success": true,
         "expected_independent_observer": "Heimdall",
         "three_party_identity_separation_required": true,
@@ -505,7 +509,7 @@ fn evaluate_and_record_execute_sync(
     };
 
     let req_digest = fnv1a64_hex(&format!(
-        "{approval_id}|{approver_id}|{executor_id}|{logical_target}|{action_type}|{affected}|{blast_limit}|{dry_run_id}|{dry_run_digest}"
+        "{approval_id}|{approver_id}|{executor_id}|{logical_target}|{action_type}|{affected}|{blast_limit}|{dry_run_digest}"
     ));
     if let Some((existing_digest, existing_exec_id)) = guard.idempotency_index.get(idempotency_key).cloned() {
         if existing_digest != req_digest {
@@ -602,7 +606,7 @@ fn evaluate_and_record_execute_sync(
         logical_target: String::from(logical_target),
         action_type: String::from(action_type),
         actor: String::from(executor_id),
-        outcome: String::from("awaiting_independent_effect_verification"),
+        outcome: String::from(RECORDED_WITHOUT_EFFECT),
         recorded_at_s: now,
     };
     let rec = ExecutionRecord {
@@ -619,20 +623,15 @@ fn evaluate_and_record_execute_sync(
         blast_radius_limit: blast_limit,
         affected_resources: affected,
         dry_run_id: String::from(dry_run_id),
-        status: String::from("awaiting_independent_effect_verification"),
+        status: String::from(RECORDED_WITHOUT_EFFECT),
+        provider_effect_applied: false,
         effect_verified: false,
         created_at_s: now,
         rolled_back_at_s: None,
         audit_phases: vec![phase1, phase2],
     };
 
-    let hold_lock = body
-        .get("hold_target_lock")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    if !hold_lock {
-        guard.active_locks.remove(logical_target);
-    }
+    // The lock stays until the effect is verified or the execution is closed.
     if guard.executions.len() >= MAX_RECORDS {
         if let Some(oldest) = guard.executions.keys().next().cloned() {
             guard.executions.remove(&oldest);
@@ -748,25 +747,35 @@ async fn post_rollback(
                 Json(json!({"error": "execution_not_found", "execution_id": execution_id})),
             );
         };
-        guard.active_locks.remove(&target);
         let Some(rec) = guard.executions.get_mut(execution_id) else {
             return (
                 StatusCode::NOT_FOUND,
                 Json(json!({"error": "execution_not_found", "execution_id": execution_id})),
             );
         };
-        rec.status = String::from("rolled_back");
-        rec.rolled_back_at_s = Some(now);
+        if rec.provider_effect_applied {
+            return (
+                StatusCode::NOT_IMPLEMENTED,
+                Json(json!({
+                    "error": "rollback_adapter_unavailable",
+                    "message": "No provider adapter can restore this target. Restore it manually.",
+                    "execution_id": execution_id,
+                })),
+            );
+        }
+        rec.status = String::from("closed_without_provider_effect");
         rec.audit_phases.push(AuditPhaseRecord {
-            phase: "phase2_rolled_back",
+            phase: "phase2_closed_without_effect",
             execution_id: rec.execution_id.clone(),
             logical_target: rec.logical_target.clone(),
             action_type: rec.action_type.clone(),
             actor: String::from(requester_id),
-            outcome: format!("rolled_back:{reason}"),
+            outcome: format!("nothing_to_roll_back:{reason}"),
             recorded_at_s: now,
         });
-        execution_to_json(rec, false)
+        let closed = execution_to_json(rec, false);
+        guard.active_locks.remove(&target);
+        closed
     };
     let _ = crate::executor_persistence::persist_closure_revision_pg(
         state.pg_cfg.as_ref(),
@@ -827,6 +836,21 @@ async fn post_verify_effect(
                 Json(json!({
                     "error": "approver_observer_separation_violation",
                     "message": "observer_instance_id MUST be distinct from approver_id for 3-party identity separation (Constitution Principle 8)",
+                    "effect_verified": false,
+                })),
+            );
+        }
+        let effect_applied = guard
+            .executions
+            .get(execution_id)
+            .is_some_and(|rec| rec.provider_effect_applied);
+        if !effect_applied {
+            guard.denied_audit_count = guard.denied_audit_count.saturating_add(1);
+            return (
+                StatusCode::CONFLICT,
+                Json(json!({
+                    "error": "no_provider_effect_to_verify",
+                    "message": "This execution was recorded but did not change the target.",
                     "effect_verified": false,
                 })),
             );
@@ -893,15 +917,14 @@ async fn post_verify_effect(
             }
             "failed" => {
                 rec.effect_verified = false;
-                rec.status = String::from("auto_rolled_back");
-                rec.rolled_back_at_s = Some(now);
+                rec.status = String::from("effect_failed_rollback_required");
                 rec.audit_phases.push(AuditPhaseRecord {
-                    phase: "phase2_auto_rollback_on_effect_failure",
+                    phase: "phase2_effect_failed",
                     execution_id: rec.execution_id.clone(),
                     logical_target: rec.logical_target.clone(),
                     action_type: rec.action_type.clone(),
                     actor: String::from(observer_id),
-                    outcome: String::from("effect_failed_auto_rolled_back"),
+                    outcome: String::from("effect_failed_rollback_required"),
                     recorded_at_s: now,
                 });
                 3_i32
@@ -922,7 +945,8 @@ async fn post_verify_effect(
             }
         };
         let payload = execution_to_json(rec, false);
-        if outcome == "verified" || outcome == "failed" {
+        // A failed effect keeps the lock, because the target still needs a rollback.
+        if outcome == "verified" {
             guard.active_locks.remove(&target);
         }
         (rev, payload)
@@ -1005,7 +1029,6 @@ mod tests {
             ("dry_run_id", dry_run["dry_run_id"].clone()),
             ("dry_run_digest", dry_run["dry_run_digest"].clone()),
             ("idempotency_key", json!("example-mutation")),
-            ("hold_target_lock", json!(true)),
             ("entitlement", json!("none")),
         ] {
             action[key] = value;
@@ -1142,8 +1165,7 @@ mod tests {
             "blast_radius_limit": 2,
             "dry_run_id": dry_run_id,
             "dry_run_digest": dry_run_digest,
-            "idempotency_key": "idem-001",
-            "hold_target_lock": true
+            "idempotency_key": "idem-001"
         });
         let (st_ok, Json(exec_body)) = post_execute(State(state.clone()), Json(valid_payload.clone())).await;
         assert_eq!(st_ok, StatusCode::OK);
@@ -1188,7 +1210,8 @@ mod tests {
         )
         .await;
         assert_eq!(st_rb, StatusCode::OK);
-        assert_eq!(rb_body["status"], "rolled_back");
+        assert_eq!(rb_body["status"], "closed_without_provider_effect");
+        assert_eq!(rb_body["rolled_back_at_s"], Value::Null);
         assert_eq!(rb_body["two_phase_audit"].as_array().map(Vec::len), Some(3));
     }
 
@@ -1373,6 +1396,28 @@ mod tests {
         assert_eq!(ex["dispatch_is_not_effect_success"], true);
         assert_eq!(ex["expected_independent_observer"], "Heimdall");
         let exec_id = ex["execution_id"].as_str().expect("exec id");
+
+        // An execution that changed nothing can never be reported as verified.
+        assert_eq!(ex["provider_effect_applied"], false);
+        let (st_none, Json(none_body)) = post_verify_effect(
+            State(state.clone()),
+            Json(json!({
+                "execution_id": exec_id,
+                "observer_instance_id": "heimdall-obs-01",
+                "outcome": "verified"
+            })),
+        )
+        .await;
+        assert_eq!(st_none, StatusCode::CONFLICT);
+        assert_eq!(none_body["error"], "no_provider_effect_to_verify");
+        state
+            .store
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .executions
+            .get_mut(exec_id)
+            .expect("recorded execution")
+            .provider_effect_applied = true;
 
         let (st_appr, Json(appr_body)) = post_verify_effect(
             State(state.clone()),

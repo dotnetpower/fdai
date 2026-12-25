@@ -466,27 +466,6 @@ pub(super) async fn forseti_evaluate_with_opa(
         }
     }
 
-    // If this was a full reconcile with existing open findings and zero transitions, emit up to
-    // 3 representative top-severity T0 OPA verdicts so Saga's live ledger reflects the active
-    // OPA evaluation pass (Saga deduplicates by resource_ref+verdict_sig so repeated cycles
-    // never duplicate rows).
-    if verdict_events.is_empty() && !current_open.is_empty() {
-        for (rule, proj, reason) in current_open.iter().take(3) {
-            verdict_events.push(VerdictEvent {
-                action_kind: String::from("control_loop.t0_evaluate"),
-                tier: String::from("t0"),
-                gate_route: String::from("hil"),
-                rule_id: rule.rule_id.clone(),
-                severity: rule.severity.clone(),
-                resource_ref: proj.resource_ref.clone(),
-                resource_name: proj.resource_name.clone(),
-                resource_type: proj.resource_type.clone(),
-                reason: reason.clone(),
-                observation: format!("{} - {} ({})", rule.title, proj.resource_name, reason),
-            });
-        }
-    }
-
     // 7. Reconcile top bounded findings into `state_kv('runtime:analyzer-finding-current:rule:*')`
     //    and update `observation-campaign:source:rules` health (full reconcile only for cleanup).
     if filter_ids.is_none() {
@@ -531,7 +510,7 @@ pub(super) async fn forseti_evaluate_with_opa(
                 "notification_version": 1,
                 "source": PANTHEON_EVALUATOR_IDENTITY,
             });
-            upsert_state_kv(&mut client, &kv_key, &kv_val)
+            upsert_current_finding(&mut client, &kv_key, &kv_val)
                 .await
                 .map_err(|_| String::from("finding_projection_write_failed"))?;
         }
@@ -606,7 +585,7 @@ pub(super) async fn forseti_evaluate_with_opa(
             "active_rules_loaded": active_rules_count,
             "outcomes_total": outcome_rows.len(),
             "outcomes_stored": outcome_rows.len().min(MAX_STORED_OUTCOMES),
-            "coverage_pct": if candidates.is_empty() { 0.0 } else { 100.0 },
+            "coverage_pct": coverage_pct(total_checks - abstained_checks, total_checks),
             "source": PANTHEON_EVALUATOR_IDENTITY,
         });
         let _ = upsert_state_kv(
@@ -643,6 +622,85 @@ pub(super) async fn forseti_evaluate_with_opa(
         abstained_checks,
         verdict_events,
     })
+}
+
+/// Share of the checks that produced a verdict. An abstained check is not covered.
+pub(super) fn coverage_pct(decided: usize, total: usize) -> f64 {
+    if total == 0 {
+        return 0.0;
+    }
+    (decided as f64 / total as f64 * 1000.0).round() / 10.0
+}
+
+/// Appends one entry to the hash chain inside the caller's transaction. Every `audit_log` writer
+/// uses this function, because the hash covers the previous entry only when all of them agree on it.
+pub(crate) async fn append_chained_audit_entry(
+    client: &mut PgWireClient,
+    event_id: &str,
+    correlation_id: &str,
+    actor: &str,
+    action_kind: &str,
+    mode: &str,
+    entry_json: &str,
+) -> Result<(i64, String), String> {
+    client
+        .simple_query(&format!(
+            "SELECT pg_advisory_xact_lock({SAGA_AUDIT_ADVISORY_LOCK_KEY})"
+        ))
+        .await
+        .map_err(|e| format!("advisory lock failed: {e}"))?;
+    let head = client
+        .simple_query("SELECT entry_hash FROM audit_log ORDER BY seq DESC LIMIT 1")
+        .await
+        .map_err(|e| format!("read head hash failed: {e}"))?;
+    let previous_hash = head
+        .rows
+        .first()
+        .and_then(|row| row.first())
+        .and_then(|cell| cell.as_deref())
+        .filter(|hash| !hash.is_empty())
+        .unwrap_or("0000000000000000000000000000000000000000000000000000000000000000")
+        .to_string();
+    let entry_hash = sha256_hex(
+        format!(
+            "{previous_hash}|{event_id}|{correlation_id}|{actor}|{action_kind}|{mode}|{entry_json}"
+        )
+        .as_bytes(),
+    );
+    let inserted = client
+        .simple_query(&format!(
+            "INSERT INTO audit_log \
+             (event_id, correlation_id, actor, action_kind, mode, entry, previous_hash, entry_hash, created_at) \
+             VALUES ({}::uuid, {}, {}, {}, {}, {}::jsonb, {}, {}, NOW()) RETURNING seq",
+            pg_quote_literal(event_id),
+            pg_quote_literal(correlation_id),
+            pg_quote_literal(actor),
+            pg_quote_literal(action_kind),
+            pg_quote_literal(mode),
+            pg_quote_literal(entry_json),
+            pg_quote_literal(&previous_hash),
+            pg_quote_literal(&entry_hash),
+        ))
+        .await
+        .map_err(|e| format!("audit_log insert failed: {e}"))?;
+    let seq = inserted
+        .rows
+        .first()
+        .and_then(|row| row.first())
+        .and_then(|cell| cell.as_deref())
+        .and_then(|seq| seq.parse::<i64>().ok())
+        .ok_or_else(|| String::from("audit_insert_receipt_invalid"))?;
+    Ok((seq, entry_hash))
+}
+
+/// A unique event id for an audit entry that has no source event.
+pub(crate) fn new_audit_event_id() -> String {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos());
+    let count = NEXT.fetch_add(1, Ordering::Relaxed);
+    deterministic_uuid_v4(&format!("audit:{}:{nanos}:{count}", std::process::id()))
 }
 
 /// Saga single-writer append-only `audit_log` writer preserving cryptographic hash chain integrity.
@@ -732,50 +790,16 @@ pub(super) async fn saga_append_audit_entry(
             }
         }
 
-        let prev_res = client
-            .simple_query("SELECT entry_hash FROM audit_log ORDER BY seq DESC LIMIT 1")
-            .await
-            .map_err(|e| format!("read head hash failed: {e}"))?;
-        let previous_hash = prev_res
-            .rows
-            .first()
-            .and_then(|r| r.first())
-            .and_then(|v| v.as_deref())
-            .filter(|s| !s.is_empty())
-            .unwrap_or("0000000000000000000000000000000000000000000000000000000000000000")
-            .to_string();
-
-        let hash_preimage = format!(
-            "{previous_hash}|{}|{}|{actor}|{action_kind}|{mode}|{entry_json}",
-            env.event_id, env.correlation_id
-        );
-        let entry_hash = sha256_hex(hash_preimage.as_bytes());
-
-        let ins_sql = format!(
-            "INSERT INTO audit_log \
-             (event_id, correlation_id, actor, action_kind, mode, entry, previous_hash, entry_hash, created_at) \
-             VALUES ({}::uuid, {}, {}, {}, {}, {}::jsonb, {}, {}, NOW()) \
-             RETURNING seq",
-            pg_quote_literal(&env.event_id),
-            pg_quote_literal(&env.correlation_id),
-            pg_quote_literal(actor),
-            pg_quote_literal(action_kind),
-            pg_quote_literal(mode),
-            pg_quote_literal(&entry_json),
-            pg_quote_literal(&previous_hash),
-            pg_quote_literal(&entry_hash),
-        );
-        let ins_res = client
-            .simple_query(&ins_sql)
-            .await
-            .map_err(|e| format!("audit_log insert failed: {e}"))?;
-        let seq = ins_res
-            .rows
-            .first()
-            .and_then(|r| r.first())
-            .and_then(|v| v.as_deref())
-            .and_then(|s| s.parse::<i64>().ok())
-            .ok_or_else(|| String::from("audit_insert_receipt_invalid"))?;
+        let (seq, entry_hash) = append_chained_audit_entry(
+            &mut client,
+            &env.event_id,
+            &env.correlation_id,
+            actor,
+            action_kind,
+            mode,
+            &entry_json,
+        )
+        .await?;
         Ok(Some((seq, entry_hash, true)))
     }
     .await;
@@ -792,6 +816,41 @@ pub(super) async fn saga_append_audit_entry(
             Err(err)
         }
     }
+}
+
+/// Writes a current finding without losing its history. An unchanged finding keeps its first-seen
+/// time and revision; a changed observation starts the next revision.
+pub(super) async fn upsert_current_finding(
+    client: &mut PgWireClient,
+    key: &str,
+    value: &Value,
+) -> Result<(), String> {
+    client
+        .simple_query(&current_finding_upsert_sql(key, value))
+        .await
+        .map(|_| ())
+}
+
+pub(super) fn current_finding_upsert_sql(key: &str, value: &Value) -> String {
+    format!(
+        "INSERT INTO state_kv (key, value, updated_at) VALUES ({}, {}::jsonb, NOW()) \
+         ON CONFLICT (key) DO UPDATE SET updated_at = NOW(), value = EXCLUDED.value \
+           || jsonb_build_object( \
+                'first_seen_at', COALESCE(state_kv.value->'first_seen_at', EXCLUDED.value->'first_seen_at'), \
+                'occurred_at', COALESCE(state_kv.value->'occurred_at', EXCLUDED.value->'occurred_at')) \
+           || CASE WHEN state_kv.value->>'observation_digest' = EXCLUDED.value->>'observation_digest' \
+              THEN jsonb_build_object( \
+                'revision', COALESCE(state_kv.value->'revision', '1'::jsonb), \
+                'notification_version', COALESCE(state_kv.value->'notification_version', '1'::jsonb), \
+                'notification_reason', COALESCE(state_kv.value->'notification_reason', '\"opened\"'::jsonb), \
+                'notification_changed_at', COALESCE(state_kv.value->'notification_changed_at', EXCLUDED.value->'notification_changed_at')) \
+              ELSE jsonb_build_object( \
+                'revision', COALESCE((state_kv.value->>'revision')::int, 1) + 1, \
+                'notification_version', COALESCE((state_kv.value->>'notification_version')::int, 1) + 1, \
+                'notification_reason', 'observation_changed') END",
+        pg_quote_literal(key),
+        pg_quote_literal(&value.to_string()),
+    )
 }
 
 pub(super) async fn upsert_state_kv(client: &mut PgWireClient, key: &str, value: &Value) -> Result<(), String> {

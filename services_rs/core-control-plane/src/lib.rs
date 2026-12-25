@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod test_database;
 pub mod aks_outbound_connector;
 pub mod aks_persistence;
 pub mod alert_hil_thor_bridge;
@@ -159,9 +161,8 @@ pub fn build_service_axum_routes_with_deliberation(
             ),
         ))
         .merge({
-            let shared_roster = pantheon_state.roster_runtime();
             pantheon_control_loop::build_pantheon_control_loop_routes(pantheon_state)
-                .merge(pantheon_control_loop::pantheon_roster_workers::build_pantheon_roster_routes(shared_roster))
+                .merge(pantheon_control_loop::pantheon_roster_workers::build_pantheon_roster_routes())
         })
         .merge(pantheon_deliberation::build_deliberation_routes(
             deliberation_state,

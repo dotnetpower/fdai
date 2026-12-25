@@ -375,6 +375,16 @@ async fn enforce_service_route_auth(
         if verify_executor_dispatch_token(req.headers()) {
             return next.run(req).await;
         }
+        // A person approves through the core service, which checks the recorded request. A signed-in
+        // user must not reach the executor directly and name the approver in the body.
+        if !matches!(method, Method::GET | Method::HEAD) {
+            let body = serde_json::json!({"error": {
+                "status": 403,
+                "code": "executor_dispatch_token_required",
+                "message": "Only the core service can dispatch to the executor."
+            }});
+            return json_api_response(StatusCode::FORBIDDEN, &body, None, &[], false);
+        }
     } else if verify_internal_service_token(req.headers()) {
         return next.run(req).await;
     }

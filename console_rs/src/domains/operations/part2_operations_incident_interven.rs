@@ -877,7 +877,13 @@ pub(super) async fn api_operations_hil_decision(
         used_path = fallback_path;
     }
 
-    if up.reachable && (200..300).contains(&up.status) {
+    let upstream_recorded = up
+        .payload
+        .as_ref()
+        .and_then(|payload| payload.get("recorded"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if up.reachable && (200..300).contains(&up.status) && upstream_recorded {
         return json_no_store_response(
             StatusCode::OK,
             json!({
@@ -902,7 +908,12 @@ pub(super) async fn api_operations_hil_decision(
         );
     }
 
-    if !up.reachable && state.db.mutations_allowed() {
+    // Without a stored receipt from the operator service, record the decision here. An explicit
+    // refusal (401, 403, 409, 429, or a server error) is never bypassed.
+    let upstream_did_not_record = !up.reachable
+        || matches!(up.status, 404 | 405 | 501)
+        || (200..300).contains(&up.status);
+    if upstream_did_not_record && state.db.mutations_allowed() {
         let actor = match validated_bearer_actor(&headers, state.db.is_configured(), true).await {
             Ok(a) => a,
             Err((status, code)) => {
@@ -951,7 +962,7 @@ pub(super) async fn api_operations_hil_decision(
         });
         match state
             .db
-            .execute_audited_kv_mutation(
+            .record_first_audited_decision(
                 &kv_key,
                 &stored.to_string(),
                 &actor,
@@ -984,8 +995,13 @@ pub(super) async fn api_operations_hil_decision(
                 );
             }
             Err(code) => {
+                let failure = if code == "decision_already_recorded" {
+                    StatusCode::CONFLICT
+                } else {
+                    StatusCode::SERVICE_UNAVAILABLE
+                };
                 return json_no_store_response(
-                    StatusCode::SERVICE_UNAVAILABLE,
+                    failure,
                     json!({
                         "source": "postgres-direct",
                         "domain": "operations",
