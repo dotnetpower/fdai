@@ -9,11 +9,8 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-BIN="${REPO_ROOT}/tools/fdai-code-analyzer/target/release/fdai-code-analyzer"
-
-if [ ! -x "${BIN}" ]; then
-  cargo build --manifest-path "${REPO_ROOT}/tools/fdai-code-analyzer/Cargo.toml" --release
-fi
+# Builds only when the analyzer inputs changed, so the suite never measures an outdated binary.
+BIN="$(bash "${REPO_ROOT}/scripts/security/build-code-analyzer.sh" --print-path)"
 
 echo "==> [1/4] Built-in 500k Stress & 8-Lang Safe-Twin Parity"
 "${BIN}" bench --nodes 500000

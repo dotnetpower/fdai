@@ -53,8 +53,8 @@ first run. For offline/air-gapped workstations with a warm Cargo cache, run
 ### Selective module builds (skip heavy vulnerability analyzer & unused crates)
 
 The root `Cargo.toml` sets `default-members` to the core runtime and Console v1 so plain
-`cargo build` / `cargo check` / `cargo test` skips heavy optional crates (`fdai-deployment-cli`,
-`benchmarks_rs/*`, `extensions_rs/*`, `lifecycle_rs/*`, and the standalone `tools/fdai-code-analyzer`
+`cargo build` / `cargo check` / `cargo test` skips heavy optional crates (`benchmarks_rs/*`,
+`extensions_rs/*`, `lifecycle_rs/*`, and the standalone `tools/fdai-code-analyzer`
 vulnerability analyzer). Use `--workspace` (or `make check` / `make build-all`) whenever you need
 the full workspace.
 
@@ -75,10 +75,17 @@ make test-modules MODULES="security"
 make build-analyzer-lite                        # skips all 6 C/C++ tree-sitter grammars + image scanner
 make build-analyzer ANALYZER_FEATURES="lang-python,lang-cpp"
 make build-analyzer                             # full analyzer (all 6 grammars + image-scan)
+make build-analyzer PROFILE=release             # the binary Console v1 looks for
 
 # Build and start only selected local fullstack services
 FDAI_MODULES="operator,console" make rust-fullstack-up
 ```
+
+`make build-analyzer` compiles only when the analyzer's sources, `Cargo.lock`, toolchain, compiler
+flags, features, or profile changed. Finished binaries are kept in `~/.cache/fdai-code-analyzer/bin`
+and shared by every worktree, so a new worktree with the same analyzer source reuses the existing
+build. Force a rebuild with `bash scripts/security/build-code-analyzer.sh --force`. Direct
+`cargo build` and `cargo run` calls do not use this cache.
 
 ## 2. VS Code Profile and tasks (recommended)
 
