@@ -15,23 +15,23 @@ run "grouping_stays_far_below_the_quota" {
   command = plan
 
   assert {
-    condition     = output.alert_rule_count == 37 && output.alert_rule_count < 50
-    error_message = "The baseline must stay at 37 rules, below 50 of the 100 rules Azure allows per subscription."
+    condition     = output.alert_rule_count == 36 && output.alert_rule_count < 50
+    error_message = "The baseline must stay at 36 rules, below 50 of the 100 rules Azure allows per subscription."
   }
 
   assert {
     condition = toset([for r in values(output.dine_baseline.rules) : r.control_id]) == toset([
-      for n in concat(range(1, 31), [32]) : format("fdai.mon.al-%02d", n)
+      for n in concat([1], range(3, 31), [32]) : format("fdai.mon.al-%02d", n)
     ])
-    error_message = "Controls al-01..al-30 and al-32 must each have a native rule, and al-31 must have none."
+    error_message = "Every control from al-01 to al-32 must have a native rule, except al-02 and al-31."
   }
 
   assert {
     condition = (
-      length(flatten([for r in values(output.dine_baseline.rules) : r.operations])) == 114 &&
-      length(distinct([for op in flatten([for r in values(output.dine_baseline.rules) : r.operations]) : lower(op)])) == 114
+      length(flatten([for r in values(output.dine_baseline.rules) : r.operations])) == 108 &&
+      length(distinct([for op in flatten([for r in values(output.dine_baseline.rules) : r.operations]) : lower(op)])) == 108
     )
-    error_message = "All 114 operations must be present and no operation may appear in two rules."
+    error_message = "All 108 operations must be present and no operation may appear in two rules."
   }
 
   assert {
@@ -74,6 +74,9 @@ run "extended_operations_land_in_the_expected_rule" {
   assert {
     condition = alltrue([
       for k, ops in {
+        # Azure rejects the whole rule when one operation name is unknown to it. These are the accepted names.
+        "al-03-standard"   = ["microsoft.web/sites/config/list/action", "microsoft.web/sites/slots/config/list/action"]
+        "al-04-contextual" = ["microsoft.web/sites/host/listkeys/action", "microsoft.web/sites/slots/host/listkeys/action"]
         "al-07-immediate" = [
           "microsoft.compute/virtualmachines/runcommand/action", "microsoft.compute/virtualmachines/extensions/write",
           "microsoft.compute/virtualmachinescalesets/virtualmachines/runcommand/action",

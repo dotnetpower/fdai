@@ -7377,7 +7377,10 @@ if ! az aks show -g "$RG" -n "$AKS_CLUSTER" >/dev/null 2>&1; then
         break
       fi
     done
-    AKS_VM_SIZE="${AKS_VM_SIZE:-Standard_D2ds_v5}"
+    if [[ -z "$AKS_VM_SIZE" ]]; then
+      AKS_VM_SIZE="Standard_D2ds_v5"
+      echo "[deploy-console-azure] NOTE: none of the usual node sizes could be confirmed for this subscription in ${REGION}. Listing sizes needs Reader on the subscription. Trying ${AKS_VM_SIZE}; if Azure rejects it, rerun with --aks-vm-size and a size that Azure lists as available." >&2
+    fi
   fi
   AKS_SUBNET_ID="$(az network vnet subnet show -g "$RG" --vnet-name "$AKS_VNET_NAME" -n "$AKS_SUBNET_NAME" --query id -o tsv)"
   AKS_SERVICE_CIDR="10.43.0.0/24"

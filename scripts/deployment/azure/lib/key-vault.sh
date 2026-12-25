@@ -116,10 +116,11 @@ KV_NAME_EOF
       fdai_kv_log "Creating Key Vault '${name}' (${access} access, Azure RBAC)..."
       if ! err="$(az keyvault create -g "$RG" -n "$name" -l "$region" --enable-rbac-authorization true \
         --retention-days 7 "${purge[@]}" "${net[@]}" "$@" -o none </dev/null 2>&1)"; then
-        if grep -Eiq 'soft.?delete|deleted state|recover or purge' <<<"$err"; then
+        # Azure's answer for a name in use also mentions deleted vaults, so test for it first.
+        if grep -Eiq 'VaultAlreadyExists|already in use|already exists' <<<"$err"; then
+          echo "ERROR: the Key Vault name '${name}' is already in use in Azure. Names are global, so another installation or a deleted vault may hold it. Choose another name with --key-vault-name <name>." >&2
+        elif grep -Eiq 'soft.?delete|deleted state|recover or purge' <<<"$err"; then
           echo "ERROR: the Key Vault name '${name}' still belongs to a deleted vault. Choose another name with --key-vault-name <name>, or ask an administrator to purge or recover it." >&2
-        elif grep -Eiq 'VaultAlreadyExists|already in use|already exists' <<<"$err"; then
-          echo "ERROR: the Key Vault name '${name}' is already in use in Azure (names are global). Choose another name with --key-vault-name <name>." >&2
         elif grep -Eiq 'RequestDisallowedByPolicy|disallowed by policy' <<<"$err"; then
           echo "ERROR: an Azure Policy blocked Key Vault '${name}' (${access} access): $(grep -iE 'polic' <<<"$err" | head -n 1 | cut -c1-600)" >&2
           if [[ "$access" == "public" ]]; then

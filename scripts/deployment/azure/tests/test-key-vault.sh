@@ -133,8 +133,8 @@ has "$T/out" "--key-vault-name" "other group"; has "$T/out" "az keyvault purge" 
 hasnt "$MOCK_DIR/log" "keyvault purge" "FDAI must not purge"
 
 # 4. Failures say what to do, and an unreadable vault is never treated as absent.
-reset; echo "(VaultAlreadyExists) name is already in use" > "$MOCK_DIR/create-error"
-eq "$(rc_of fdai_kv_ensure_vault "$V" koreacentral private)" 1 "taken"; has "$T/out" "names are global" "taken"
+reset; echo "(VaultAlreadyExists) name is already in use. The vault will need to be purged; see soft delete." > "$MOCK_DIR/create-error"
+eq "$(rc_of fdai_kv_ensure_vault "$V" koreacentral private)" 1 "taken"; has "$T/out" "Names are global" "taken"
 reset; echo "(RequestDisallowedByPolicy) policy x" > "$MOCK_DIR/create-error"
 eq "$(rc_of fdai_kv_ensure_vault "$V" koreacentral private)" 1 "policy"; has "$T/out" "--key-vault-purge-protection" "policy"
 reset; echo "Connection reset" > "$MOCK_DIR/show-error"

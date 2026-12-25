@@ -93,9 +93,11 @@ fn three_way_ssot_consistency_across_json_catalog_rust_and_terraform() {
         let cid = ctrl["id"].as_str().unwrap();
         let ops = ctrl["azure_operations"].as_array().unwrap();
         assert!(!ops.is_empty(), "{cid} must declare azure_operations");
-        // al-31 is polling-only by design: its writes are too frequent for a native alert rule.
+        // Polling-only by design: Azure refuses the al-02 operation in an alert rule, and al-31 writes
+        // are too frequent for one.
         let native_alert = ctrl["iac_module_ref"] == "infra/modules/security/mandatory-activity-log-alerts";
-        assert_eq!(native_alert, cid != "fdai.mon.al-31", "{cid} native alert reference");
+        let polling_only = ["fdai.mon.al-02", "fdai.mon.al-31"].contains(&cid);
+        assert_eq!(native_alert, !polling_only, "{cid} native alert reference");
         for op_val in ops {
             let op = op_val.as_str().unwrap();
             assert!(

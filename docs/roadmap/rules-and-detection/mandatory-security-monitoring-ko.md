@@ -1,7 +1,7 @@
 ---
 title: 필수 보안 관제 기준
 translation_of: mandatory-security-monitoring.md
-translation_source_sha: 907b9d1f73b506f241edcd2fe67fbbc62a7e8564
+translation_source_sha: f62eac4197e9036593355236d3828315da8d6050
 translation_revised: 2026-12-25
 ---
 # 필수 보안 관제 기준
@@ -227,7 +227,7 @@ KST 심야 `00:00-06:00`, 10분 슬라이딩 반복, `Failed`/`Denied` 반복 �
 - **활성:** 같은 우선순위와 채널로 `[shadow]` 표시 없이 발송합니다.
 - **네이티브 경로:** Azure 네이티브 Activity Log Alert는 두 모드 모두에서 독립 알림 경로로 유지됩니다.
 
-> **참고:** FDAI를 통해서만 라우팅되는 문맥 필터 상 항목(`al-01`, `al-02`, `al-04`, `al-06`,
+> **참고:** FDAI를 통해서만 라우팅되는 문맥 필터 상 항목(`al-01`, `al-04`, `al-06`,
 > `al-08`, `al-10`, `al-14` write, `al-15` write, `al-19`, `al-20`, `mandatory_direct_sms_for_contextual_high =
 > false`인 경우)은 두 모드 모두 FDAI 디스패처로 발송되므로, FDAI core control plane이 실행 중이고
 > 외부 웹훅이 구성되어 있어야 합니다.
@@ -481,7 +481,7 @@ Azure Monitor Action Group 웹훅은 HTTPS `?code=`/`?token=` 또는 Entra `aad_
 | `mandatory_policy_enforcement_mode = "Audit"`(`"Deny"` 미전환) | `al-08`, `al-10`, `al-18`, `ex-04` | Azure Policy가 위반 기록만 남기고 리소스 생성을 차단하지 않음(`GuardWebAppVnetRouteAll`의 `"Deny"` 전환 시 VNet 미통합 사이트 생성도 차단됨) | Terraform 출력에 표시, 안정화 후 `"Deny"` 전환 |
 | `FDAI_DATABASE_URL`/`FDAI_STATE_STORE_DSN` 미설정·잘못된 DSN 또는 양쪽 웹훅 인증 경로 모두 미설정 | `al-05`, `pq-01`, `pq-02`, `al-01..20` | 재시작 시 ARG 스냅샷/기준선 초기화, 잘못된 PG DSN 시 영속성 저하, `FDAI_MANDATORY_WEBHOOK_TOKEN`과 Entra `OperatorAuthenticator` JWT가 모두 미설정이면 웹훅이 HTTP `503`으로 거부됨 | 라이브 옵저버의 웹훅 인증 부재는 `/readiness` 및 Console UI에서 `Blocker`(`overall_status = blocked_by_configuration`)로 승격 표시, `mandatory_monitoring_core_service_config`를 `infra/services/core-control-plane`에 배선 |
 | 구독 Activity Log를 직접 읽을 수 없고, 읽을 수 있는 나열된 워크스페이스로도 전송되지 않음 | Activity Log 기반 전체 통제 | 해당 구독은 판정 보류(`activity_log_not_routed`, `activity_log_workspace_unreadable`), Log Analytics 결과가 잘리면 주기 전체 보류(`la_result_truncated`) | `/status` 커버리지 카운터와 `activity_log_coverage_gap` `Warning` 권고로 표시; 워크스페이스를 `mandatory_log_analytics_workspaces`에 등록하고 `Log Analytics Reader`와 구독 `Reader`/`Monitoring Reader`를 부여하거나 고객 Landing Zone에서 전송 설정 수정 |
-| Azure 구독당 Activity Log Alert 하드 한도(최대 100개) | `al-01..32` | 기본 배포가 114개 오퍼레이션을 37개 규칙(비용 런북 모듈 활성화 시 EX-06 Autoscale 확장 알람 1개 추가)으로 묶으므로 다른 Activity Log Alert가 62개를 넘는 구독에서는 `terraform apply` 시 `QuotaExceeded` 오류 발생(증설 불가), DINE 정책도 범위 내 다른 모든 구독에 동일한 37개를 배포. 이전 58개 구성에서 전환할 때는 한때 최대 95개가 필요할 수 있으므로 다른 규칙이 5개를 넘으면 먼저 여유를 확보 | `/readiness`의 `prereq_activity_log_100_rule_quota` 및 Terraform `mandatory_35_monitoring_readiness_warnings`에 표시; 적용 전 다른 규칙이 62개 이하인지 확인 |
+| Azure 구독당 Activity Log Alert 하드 한도(최대 100개) | `al-01..32` | 기본 배포가 108개 오퍼레이션을 36개 규칙(비용 런북 모듈 활성화 시 EX-06 Autoscale 확장 알람 1개 추가)으로 묶으므로 다른 Activity Log Alert가 63개를 넘는 구독에서는 `terraform apply` 시 `QuotaExceeded` 오류 발생(증설 불가), DINE 정책도 범위 내 다른 모든 구독에 동일한 36개를 배포. 이전 58개 구성에서 전환할 때는 한때 최대 94개가 필요할 수 있으므로 다른 규칙이 6개를 넘으면 먼저 여유를 확보 | `/readiness`의 `prereq_activity_log_100_rule_quota` 및 Terraform `mandatory_35_monitoring_readiness_warnings`에 표시; 적용 전 다른 규칙이 63개 이하인지 확인 |
 
 ## IaC 라우팅, 가드레일, 비용 알람
 
@@ -516,8 +516,13 @@ Alert DINE 정책이 중앙 보안 Log Analytics 워크스페이스와 FDAI Acti
 
 ## 알려진 제약
 
-- **실제 Azure에서 아직 검증하지 않은 경로:** Event Hub 전달, `anyOf`로 묶은 알람 규칙, 확장 등급의
-  KQL입니다. 먼저 테스트 구독에서 확인하세요.
+- **실제 Azure에서 아직 검증하지 않은 경로:** Event Hub 전달과 확장 등급 KQL의 결과입니다. Azure는 이 기준의
+  네이티브 알람 규칙과 예약 쿼리를 모두 받아들입니다. 나머지는 먼저 테스트 구독에서 확인하세요.
+- **AL-02 호출자:** Azure는 게시 자격 증명 조회를 `Microsoft.Web/sites/ListPublishingCredentials`로
+  기록하며 호출자와 IP 주소를 남기지 않습니다. 알람 규칙에는 이 이름을 쓸 수 없으므로 FDAI 폴링과 예약
+  쿼리만 이 조회를 알립니다. 호출자를 승인 목록과 비교할 수 없어 FDAI는 모든 조회를 알립니다.
+- **AL-03 설정 조회:** 실제 시험에서 Azure는 애플리케이션 설정의 직접 조회(`config/appsettings/list`)를
+  Activity Log에 남기지 않았으므로 FDAI가 알릴 수 없습니다.
 - **요청 본문:** 본문이 필요한 규칙은 Azure가 본문을 남기지 않은 쓰기를 판단할 수 없습니다. 리소스 유형별
   누락 빈도는 실제 Azure에서 측정하지 않았습니다.
 - **PQ-02 네이티브 슬롯 점검:** 네이티브 규칙은 새 슬롯과 기존 슬롯 수정을 구분하지 못합니다. 승인 목록에 없는

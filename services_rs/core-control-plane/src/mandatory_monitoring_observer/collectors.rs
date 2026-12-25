@@ -201,6 +201,7 @@ AzureActivity \
 | where ActivityStatusValue !in~ ('Start', 'Started', 'Accept', 'Accepted') \
 | where OperationNameValue in~ (\
 'microsoft.web/sites/publishxml/action', 'microsoft.web/sites/slots/publishxml/action', \
+'microsoft.web/sites/listpublishingcredentials', 'microsoft.web/sites/slots/listpublishingcredentials', \
 'microsoft.web/sites/listpublishingcredentials/action', 'microsoft.web/sites/slots/listpublishingcredentials/action', \
 'microsoft.web/sites/config/list/action', 'microsoft.web/sites/slots/config/list/action', \
 'microsoft.web/sites/config/appsettings/list/action', 'microsoft.web/sites/slots/config/appsettings/list/action', \

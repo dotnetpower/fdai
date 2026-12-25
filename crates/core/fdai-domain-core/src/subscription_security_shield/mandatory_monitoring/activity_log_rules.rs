@@ -48,7 +48,9 @@ pub const MANDATORY_ACTIVITY_LOG_OPERATIONS: &[&str] = &[
     // al-01
     "microsoft.web/sites/publishxml/action",
     "microsoft.web/sites/slots/publishxml/action",
-    // al-02
+    // al-02: Azure writes the read to the Activity Log without `/action`, a caller, or an IP address.
+    "microsoft.web/sites/listpublishingcredentials",
+    "microsoft.web/sites/slots/listpublishingcredentials",
     "microsoft.web/sites/listpublishingcredentials/action",
     "microsoft.web/sites/slots/listpublishingcredentials/action",
     // al-03
@@ -677,8 +679,8 @@ fn is_publishxml_op(op: &str) -> bool {
 }
 
 fn is_list_pub_creds_op(op: &str) -> bool {
-    op.contains("microsoft.web/sites/listpublishingcredentials/action")
-        || op.contains("microsoft.web/sites/slots/listpublishingcredentials/action")
+    op.contains("microsoft.web/sites/listpublishingcredentials")
+        || op.contains("microsoft.web/sites/slots/listpublishingcredentials")
 }
 
 fn is_config_list_op(op: &str) -> bool {
@@ -861,7 +863,8 @@ pub fn evaluate_mandatory_activity_log_rules(
                 .or_default()
                 .push(ev.timestamp_ms);
         }
-        if is_key_enumeration_op(&op) {
+        // Events without a caller are not one actor, so they never count as repeated calls.
+        if is_key_enumeration_op(&op) && !actor_key.is_empty() {
             any_listkeys_ts
                 .entry(actor_key.clone())
                 .or_default()
@@ -952,14 +955,25 @@ pub fn evaluate_mandatory_activity_log_rules(
 
         // AL-02: sites/listpublishingcredentials & slots (non-allowed caller)
         if is_list_pub_creds_op(&op) && !is_allowed_key {
+            let (reason_en, reason_ko) = if actor_key.is_empty() {
+                (
+                    "App Service/slot publishing credentials listed; Azure did not record the caller",
+                    "게시 자격 증명(listpublishingcredentials)이 조회되었습니다. Azure가 호출자를 기록하지 않았습니다.",
+                )
+            } else {
+                (
+                    "App Service/slot publishing credentials listed by non-allowed caller",
+                    "허용 호출자 외 주체가 게시 자격 증명(listpublishingcredentials)을 조회했습니다.",
+                )
+            };
             push_violation(
                 out,
                 "fdai.mon.al-02",
                 MandatoryPriority::High,
                 false,
                 ev,
-                String::from("App Service/slot publishing credentials listed by non-allowed caller"),
-                String::from("허용 호출자 외 주체가 게시 자격 증명(listpublishingcredentials)을 조회했습니다."),
+                String::from(reason_en),
+                String::from(reason_ko),
                 vec![format!("op={}", ev.operation), format!("caller={}", ev.caller)],
             );
         }
