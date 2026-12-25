@@ -31,6 +31,7 @@ mod source_freshness;
 pub use source_freshness::compute_dynamic_source_freshness;
 mod background_tasks;
 pub use background_tasks::fetch_background_tasks;
+pub(crate) use background_tasks::parse_utc_iso_epoch_secs;
 mod baselines;
 mod readable_refs;
 pub use baselines::fetch_baselines;

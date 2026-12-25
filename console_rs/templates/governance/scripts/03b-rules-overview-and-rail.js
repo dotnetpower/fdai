@@ -409,8 +409,8 @@
           ];
           rail.appendChild(makeRailGroup(tr("특수 보기", "Special Views"), true, specialItems));
           rail.appendChild(mkEl("p", { className: "gov-subrail-note" }, tr(
-            "Azure Service Health는 실시간 수집기 미연결 상태로 미측정 표기하며 0 또는 정상으로 대체하지 않습니다.",
-            "Azure Service Health is reported as not-measured while no live collector is connected."
+            "Azure Service Health는 마지막 전체 조회가 최신일 때만 측정됨으로 표시하며 0 또는 정상으로 대체하지 않습니다.",
+            "Azure Service Health is reported as measured only while its last complete read is recent."
           )));
         }
       }

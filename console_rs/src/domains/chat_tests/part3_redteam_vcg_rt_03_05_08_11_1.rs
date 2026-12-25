@@ -1092,6 +1092,68 @@ pub(super) async fn redteam_rt_chat2_24_axes_adversarial_hardening_invariants() 
 }
 
 #[test]
+pub(super) fn service_health_questions_trigger_the_event_section() {
+    for prompt in [
+        "Any Service Health events right now?",
+        "Is there a security advisory for us?",
+        "이번 주 보안 권고 있어?",
+        "Azure 서비스 상태 알려줘",
+        "지금 Azure 장애 있어?",
+    ] {
+        assert!(wants_service_health_tool(prompt), "{prompt}");
+        assert!(
+            !classify_conversational_kind(prompt).skips_db_lookup(),
+            "{prompt} must reach the tool bundle"
+        );
+    }
+    for prompt in ["show resource health summary", "비정상 리소스의 가용성 알려줘"] {
+        assert!(wants_live_arg_health_tool(prompt), "{prompt}");
+        assert!(!wants_service_health_tool(prompt), "{prompt}");
+    }
+    // A question about one of the user's own services is not about Azure Service Health.
+    assert!(!wants_service_health_tool("PostgreSQL 서비스 상태 알려줘"));
+}
+
+#[tokio::test]
+pub(super) async fn an_unreadable_store_adds_an_unknown_service_health_section() {
+    let db = crate::db::DbHandle::from_dsn_opt(Some("postgresql://reader@127.0.0.1:1/none"), false);
+    // Not a Resource Health trigger, so no Azure CLI call is made.
+    let prompt = "이번 주 보안 권고 있어?";
+    assert!(!wants_live_arg_health_tool(prompt));
+    let tools = run_autonomous_readonly_investigation_tools(&db, prompt).await;
+    let section = tools.service_health_summary.expect("section");
+    assert!(section.contains("not-measured"), "{section}");
+    assert!(!section.contains("이벤트가 없습니다"), "{section}");
+}
+
+#[test]
+pub(super) fn an_answer_without_a_model_still_carries_the_service_health_section() {
+    let tools = AutonomousToolBundle {
+        service_health_summary: Some(String::from("### Azure Service Health\n- State: stale")),
+        ..AutonomousToolBundle::default()
+    };
+    let mut upstream = UpstreamStreamResult {
+        reachable: false,
+        status: 0,
+        answer: None,
+        model: None,
+        source: None,
+        usage: None,
+        verification: None,
+        prompt: None,
+        elapsed_ms: 0,
+    };
+    let mut local = String::from("inventory summary");
+    prepend_service_health_section(&tools, &upstream, &mut local);
+    assert!(local.starts_with("### Azure Service Health"), "{local}");
+
+    upstream.answer = Some(String::from("model answer"));
+    let mut answered = String::from("model answer");
+    prepend_service_health_section(&tools, &upstream, &mut answered);
+    assert_eq!(answered, "model answer");
+}
+
+#[test]
 pub(super) fn korean_text_ssot_nfd_guard_and_diagnostic_followup_regression() {
     assert_eq!(
         classify_conversational_kind("그래서 문제가 뭐야?"),

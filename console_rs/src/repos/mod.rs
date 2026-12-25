@@ -15,4 +15,5 @@ pub mod operations;
 pub mod overview;
 pub mod private_aks;
 pub mod private_aks_executor;
+pub mod service_health;
 pub mod settings;

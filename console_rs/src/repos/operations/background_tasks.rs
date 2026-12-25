@@ -56,7 +56,7 @@ pub(super) fn extract_linked_audit_seq(evidence_refs: &Value) -> Option<i64> {
 
 /// Parses an ISO-8601 UTC timestamp (`YYYY-MM-DDTHH:MM:SSZ` or with fractional seconds)
 /// into Unix epoch seconds using Howard Hinnant's civil-to-days formula.
-pub(super) fn parse_utc_iso_epoch_secs(ts: &str) -> Option<i64> {
+pub(crate) fn parse_utc_iso_epoch_secs(ts: &str) -> Option<i64> {
     let trimmed = ts.trim();
     if trimmed.len() < 19 {
         return None;
