@@ -1,7 +1,7 @@
 ---
 title: 에이전트 워크플로우
 translation_of: agent-workflows.md
-translation_source_sha: d772d4fdaf32677a336333bc7d03553e74ce3d42
+translation_source_sha: 2c31c2a137fc4483e161eec44ba5b954539f8ce0
 translation_revised: 2026-12-25
 ---
 
@@ -75,7 +75,7 @@ Azure Container Apps와 AKS에 임시로 설치해 승인된 변경, 되돌리�
 
 | 날짜 | 상태 | 변경 | 근거 | 남은 작업 |
 |------|------|------|------|-----------|
-| 2026-12-25 | implemented | 나머지 작업, 되돌리기, Python 작업을 AKS에서 실행했습니다. 길이 없이 보내던 VM 전원 호출, 사라지던 거부 이유, 확인되지 않던 blob 설정, 2분뿐이던 재시도, 두 번째 Core를 시작하던 예약 작업, 가득 찬 승인 목록에 가려지던 긴급 질문을 고쳤습니다. | `agent_runtime/tests.rs`, `executor_gateway/tests.rs`, 임시 Azure 설치 | 정책이 이미 정해 둔 설정을 써 보고, 승격 게이트의 근거를 모읍니다. |
+| 2026-12-25 | implemented | 나머지 작업, 되돌리기, Python 작업을 AKS에서 실행했습니다. 길이 없이 보내던 VM 전원 호출, 사라지던 거부 이유, 확인되지 않던 blob 설정, 2분뿐이던 재시도, 두 번째 Core를 시작하던 예약 작업, 가득 찬 승인 목록에 가려지던 긴급 질문, 사람이 요청하면 복원되지 않던 드릴을 고쳤습니다. | `agent_runtime/tests.rs`, `executor_gateway/tests.rs`, 임시 Azure 설치 | 정책이 이미 정해 둔 설정을 써 보고, Azure에서 드릴을 끝까지 실행하고, 승격 게이트의 근거를 모읍니다. |
 | 2026-12-25 | implemented | 설정, 용량, 전원, 장애 조치, Python 작업의 실행기와 콘솔 제어 화면을 만들고 흐름 12를 연결했습니다. Azure에서 변경, 관측된 효과, 되돌리기를 확인했습니다. | `agent_runtime/tests.rs`, 임시 Azure 설치의 변경 3건 | 나머지 작업을 Azure에서 실행하고 승격 게이트의 근거를 모읍니다. |
 | 2026-12-25 | implemented | 15개 에이전트를 PostgreSQL 이벤트 로그 위의 Rust 런타임으로 옮기고, 13개 흐름 중 12개를 연결했습니다. 이전 행의 근거는 제거된 Python 런타임입니다. | `agent_runtime/tests.rs` | 배포 환경에서 확인하고, 태그 외 작업의 실행기를 만듭니다. |
 | 2026-10-15 | implemented | 작업 흐름 13개 모두에 대해 메타데이터와 실행 카탈로그 사이의 비일대일 경계를 기록하고 게이트로 고정했습니다. 정확한 ID가 같은 2개 항목만 연결하고 나머지 11개는 메타데이터로 유지하며, 이름만 비슷한 항목으로 대체하거나 같은 ID를 중복 선언하면 안전한 쪽으로 차단합니다. | `current change`; 작업 흐름 판정 구성, 스키마, 검사기; 집중 검사기 테스트 10개 | 승격 대상 작업 흐름의 운영 shadow 기간, KPI 기준선, 정책 위반 탈출 및 추적 근거를 보존합니다. |
