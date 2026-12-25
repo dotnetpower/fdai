@@ -168,10 +168,13 @@
         transportBadge.className = "cs-badge " + (configured ? "tone-live" : "tone-human");
         transportBadge.textContent = "";
         transportBadge.appendChild(mkEl("span", { className: "cs-dot" }));
-        var broken = active === "graph_mail" && !configured;
+        var microsoft365 = active === "graph_mail" || active === "mail_sign_in";
+        var broken = microsoft365 && !configured;
+        var m365Label = broken ? tr("Microsoft 365 메일 설정 오류", "Microsoft 365 mail settings error") : tr("Microsoft 365 메일로 발송", "Sending through Microsoft 365");
         var labelMap = {
           acs_email: tr("ACS 이메일로 발송 (2028-09-30 종료 예정)", "Sending through ACS Email (retires 2028-09-30)"),
-          graph_mail: broken ? tr("Microsoft 365 메일 설정 오류", "Microsoft 365 mail settings error") : tr("Microsoft 365 메일로 발송", "Sending through Microsoft 365"),
+          graph_mail: m365Label,
+          mail_sign_in: m365Label,
           smtp: tr("SMTP 메일 서버로 발송", "Sending through an SMTP server"),
           unconfigured: tr("메일 발송 설정 안 됨", "Mail not set up")
         };

@@ -31,7 +31,7 @@ pub const GRAPH_MAIL_CONFIG_KV_KEY: &str = "settings:integrations:graph-mail:v1"
 const GRAPH_RESOURCE: &str = "https://graph.microsoft.com";
 const MAIL_SEND_ROLE: &str = "Mail.Send";
 /// Graph takes attachments of up to 3 MB in one `sendMail` call; larger ones need an upload session.
-const MAX_ATTACHMENT_BYTES: usize = 3 * 1024 * 1024;
+pub(crate) const MAX_ATTACHMENT_BYTES: usize = 3 * 1024 * 1024;
 const MAX_ERROR_BYTES: usize = 64 * 1024;
 const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -249,7 +249,7 @@ pub struct RuntimeIdentity {
     pub user_assigned: Option<bool>,
 }
 
-fn token_claims(token: &str) -> Value {
+pub(crate) fn token_claims(token: &str) -> Value {
     token
         .split('.')
         .nth(1)
@@ -258,7 +258,7 @@ fn token_claims(token: &str) -> Value {
         .unwrap_or(Value::Null)
 }
 
-fn runtime_identity(claims: &Value) -> RuntimeIdentity {
+pub(crate) fn runtime_identity(claims: &Value) -> RuntimeIdentity {
     let text = |key: &str| claims.get(key).and_then(Value::as_str).map(String::from);
     RuntimeIdentity {
         object_id: text("oid"),

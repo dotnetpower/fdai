@@ -594,27 +594,63 @@ operator repairs the runtime that actually owns the prerequisite.
 
 Azure Communication Services (ACS) Email retires on 2028-09-30, and new use has been limited since
 2026-10-23. Scheduled report email from the Console and operational alert email from Core therefore
-use one Microsoft 365 mailbox through Microsoft Graph.
+use one Microsoft 365 mailbox. An Owner picks one of two ways under Settings > Integrations:
 
-- **Report order**: Microsoft Graph, then an existing ACS resource, then SMTP. Graph settings that are
-  present but not valid fail the delivery instead of moving it to another transport.
+| Way | Set up by | Depends on |
+|-----|-----------|------------|
+| Sign in with the sender account | One sign-in from the mail card, through an Azure Logic App | That account's sign-in |
+| Microsoft Graph app (advanced) | An administrator approval and an Exchange command | The app and its mailbox permission |
+
+Only one way is in use at a time. A confirmed sender account goes before Microsoft Graph, and saving a
+Graph connection ends the use of the sender account. When the way in use fails, the mail fails. FDAI
+does not send it through the other one.
+
+- **Report order**: the way in use, then an existing ACS resource, then SMTP. Settings that are present
+  but not valid fail the delivery instead of moving it to another transport.
 - **ACS**: the Console can connect an existing ACS Email resource. It no longer creates one.
-- **Settings**: Settings > Integrations stores the sender address, the Microsoft 365 tenant ID, and
-  the application ID in `state_kv`. Only an Owner can save or remove them. `FDAI_GRAPH_MAIL_SENDER`,
+- **Graph settings**: Settings > Integrations stores the sender address, the Microsoft 365 tenant ID,
+  and the application ID in `state_kv`. Only an Owner can save or remove them. `FDAI_GRAPH_MAIL_SENDER`,
   `FDAI_GRAPH_MAIL_TENANT_ID`, and `FDAI_GRAPH_MAIL_CLIENT_ID` apply when nothing is saved.
-- **Same tenant**: leave the tenant and application IDs empty. The Console's managed identity calls
+- **Graph in the same tenant**: leave the tenant and application IDs empty. The Console's managed identity calls
   Graph itself.
-- **Different tenant**: a managed identity cannot get a token for another tenant. The Console's
+- **Graph in a different tenant**: a managed identity cannot get a token for another tenant. The Console's
   user-assigned managed identity signs in as a multitenant app that is registered in the Azure tenant
   with a federated identity credential and added to the Microsoft 365 tenant. No client secret or
-  certificate exists. The [setup steps](#set-up-microsoft-365-in-a-different-tenant) are below.
-- **Permission**: grant `Application Mail.Send` with Exchange role-based access control (RBAC),
+  certificate exists. The [setup steps](#set-up-microsoft-graph-in-a-different-tenant) are below.
+- **Graph permission**: grant `Application Mail.Send` with Exchange role-based access control (RBAC),
   scoped to the sender mailbox. Do not also grant `Mail.Send` in Entra ID, because that grant covers
   every mailbox in the tenant.
 
-#### Set up Microsoft 365 in a different tenant
+#### Sign in with the sender account
 
-The mail card shows three steps with their state. The Console never holds an administrator sign-in.
+The installer and the updater create two resources named `logic-fdai-mail` in the resource group: an
+Outlook connection and a Logic App that sends through it.
+
+- **Sign-in**: **Sign in at Microsoft** opens Microsoft's page for the connection. Azure keeps the
+  sign-in, and FDAI never receives it. The sender account needs an Exchange Online mailbox but no
+  administrator role. An Owner then confirms the account that the card shows. Mail through an account
+  that nobody confirmed is not used.
+- **Red warning**: when the sender account belongs to a different organization from Azure, Microsoft
+  shows a red warning before the last step. The card explains it before the sign-in. Allow it only for a
+  sign-in that you started from the card yourself.
+- **Who can call the Logic App**: only the managed identities of the Console and Core. Its shared access
+  key is turned off. The Console can manage that one connection and no other resource
+  (`Logic App Contributor` on the connection). Core has no Azure role for it.
+- **No repeats, no contents**: a send is tried once, and the run history hides the mail contents.
+- **Network**: the Logic App uses the Consumption plan and has a public address under
+  `logic.azure.com`. An installation that limits outbound traffic must allow `*.logic.azure.com`.
+- **Limits**: a changed or blocked account, or a Conditional Access policy, can end the sign-in. The
+  card then asks for a new one. The connection accepts 300 calls in 60 seconds.
+- **Settings**: the Console receives `FDAI_MAIL_LOGIC_APP_URL` and `FDAI_MAIL_CONNECTION_ID`, and Core
+  receives `FDAI_MAIL_LOGIC_APP_URL`. The address contains no key.
+- **Leave it out**: pass `--no-mail-logic-app` to the installer or `--skip-mail-logic-app` to the
+  updater. An update never writes to an existing connection, so the sign-in survives updates.
+
+This way is available only in the public Azure cloud.
+
+#### Set up Microsoft Graph in a different tenant
+
+For the Microsoft Graph app, the mail card shows three steps with their state. The Console never holds an administrator sign-in.
 
 1. **App**: the installer and the updater create the app registration, trust the managed identities of
    the Console and Core, and pass its ID to the Console as `FDAI_GRAPH_MAIL_APP_ID`. The app starts
@@ -646,11 +682,12 @@ Alert email from Core follows these rules:
   through that relay. Remove the variable to move alert email to Microsoft 365.
 - **Recipients**: `FDAI_ALERT_EMAIL_TO`, or else the custom alert email from Settings > Integrations.
   Without a recipient, Core sends no email.
-- **Identity**: Core signs in with its own managed identity. When it differs from the Console's, add a
+- **Same way as the Console**: Core uses the way that is in use on the mail card.
+- **Identity for Graph**: Core signs in with its own managed identity. When it differs from the Console's, add a
   second federated identity credential to the app. In the same-tenant setup, also grant the Exchange
   permission to Core's identity.
 - **Retry**: a queued security alert is sent again only when it never left Core, such as after a
-  temporary sign-in failure, or when Graph answered 429. An unanswered request is recorded as
+  temporary sign-in failure, or when Microsoft answered 429. An unanswered request is recorded as
   ambiguous and is not repeated.
 - **Settings outage**: when the settings store does not answer, Core uses the last settings it read.
 

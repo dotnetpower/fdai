@@ -174,6 +174,16 @@ case "$*" in
   "cognitiveservices account list "*) echo '[]' ;;
   "identity list "*)
     echo '[{"id":"/uami/core","clientId":"cid-fdai-core-control-plane","principalId":"p-core"},{"id":"/uami/ops","clientId":"cid-fdai-operator-service","principalId":"p-ops"},{"id":"/uami/web","clientId":"cid-web","principalId":"p-web"}]' ;;
+  "provider show -n Microsoft.Logic "*|"provider show -n Microsoft.Web "*) echo Registered ;;
+  "rest --method "*"/logic-fdai-mail?api-version="*)
+    if [[ "$*" == *"/workflows/"* ]]; then f="$STATE_DIR/mail-workflow"; else f="$STATE_DIR/mail-connection"; fi
+    if [[ "$3" == "PUT" ]]; then
+      [[ "${MOCK_MAIL_LOGIC:-}" != "denied" ]] || { echo "ERROR: (AuthorizationFailed) no right" >&2; exit 1; }
+      while [[ "$1" != "--body" ]]; do shift; done
+      jq -c '.properties.accessEndpoint = "https://prod-1.koreacentral.logic.azure.com:443/workflows/abc"' <<<"$2" > "$f"
+    fi
+    [[ -e "$f" ]] || { echo "ERROR: Not Found(ResourceNotFound)" >&2; exit 3; }
+    cat "$f" ;;
   "rest --method GET "*"servicePrincipals(appId="*)
     echo '{"id":"graph-sp","appRoles":[{"id":"role-photo","value":"ProfilePhoto.Read.All","allowedMemberTypes":["Application"]}]}' ;;
   "rest --method GET "*"/servicePrincipals/p-web/appRoleAssignments"*)
@@ -277,6 +287,7 @@ case "$*" in
     if [[ "${MOCK_FAIL_APP:-}" == "$app" && "$img" != *"${DG_OLD:-}"* ]]; then
       exit 1
     fi
+    if [[ "${MOCK_FAIL_MAIL_ENV:-0}" == "logic" && "$*" == *"-n ca-custom-web "*"FDAI_MAIL_LOGIC_APP_URL=https"* ]]; then exit 1; fi
     if [[ "${MOCK_FAIL_MAIL_ENV:-0}" == "1" && "$*" == *"FDAI_GRAPH_MAIL_APP_ID=aaaaaaaa"* ]]; then exit 1; fi
     if [[ "${MOCK_FAIL_MONITORING:-0}" == "1" && "$*" == *"FDAI_MANDATORY_SCHEDULER_ENABLED=true"* ]]; then exit 1; fi
     [[ -z "$img" ]] || printf '%s' "$img" > "$STATE_DIR/img_${app}"
@@ -632,6 +643,7 @@ fi
 # Enable explicit unsigned opt-in for synthetic keyless tests below (verified separately)
 export FDAI_ALLOW_UNSIGNED_UPDATE_CATALOG=1
 export FDAI_SKIP_M365_MAIL_APP=1 # only test 49b prepares the mail app
+export FDAI_SKIP_MAIL_LOGIC_APP=1 # only test 49c prepares the mail Logic App
 
 # --- Test 3: Expired catalog rejected ---
 echo "[test] 3. Expired catalog rejected fail-closed"
@@ -1510,6 +1522,33 @@ oai_run 0 "${MAIL_BASE[@]}" --skip-auth-repair --dry-run
 ! grep -q "where the approval returns" "$TMPDIR_TEST/oai.out" || oai_fail "--skip-auth-repair must keep the sign-in settings"
 unset MOCK_AUTH_FILE MOCK_EASY_AUTH MOCK_ENTRA_SECRET
 export FDAI_SKIP_M365_MAIL_APP=1
+
+echo "[test] 49c. The mail Logic App is listed first, prepared after approval, and never blocks the update"
+export FDAI_SKIP_MAIL_LOGIC_APP=0
+LOGIC_URL=https://prod-1.koreacentral.logic.azure.com/workflows/abc/triggers/manual/paths/invoke
+logic_writes() { grep -cE "rest --method PUT .*logic-fdai-mail|FDAI_MAIL_LOGIC_APP_URL=" "$MOCK_LOG" || true; }
+current_images; add_openai "" "" ""; mail_env
+oai_run 0 "${MAIL_BASE[@]}" --dry-run
+oai_has "Mail Logic App   : WILL BE PREPARED"
+oai_has "create the Logic App 'logic-fdai-mail' that only the Console and Core can call"
+oai_has "let the console managed identity p-web manage that connection only"
+oai_has "tell the Console and Core its address"
+[[ "$(logic_writes)" == "0" ]] || oai_fail "a dry run must not write"
+MOCK_MAIL_LOGIC=denied oai_run 0 "${MAIL_BASE[@]}" --yes
+oai_has "the mail Logic App is not complete (ERROR: (AuthorizationFailed) no right)"
+oai_has "READY: updated"
+! grep -q "FDAI_MAIL_LOGIC_APP_URL=" "$MOCK_LOG" || oai_fail "no address may be invented"
+MOCK_FAIL_MAIL_ENV=logic oai_run 0 "${MAIL_BASE[@]}" --yes
+oai_has "ca-custom-web did not become ready with the mail Logic App settings; restoring the previous values"
+rm -f "$STATE_DIR"/mail-{workflow,connection}
+oai_run 0 "${MAIL_BASE[@]}" --yes
+grep -q "containerapp update .*-n ca-custom-web .*--set-env-vars FDAI_MAIL_LOGIC_APP_URL=$LOGIC_URL FDAI_MAIL_CONNECTION_ID=/subscriptions/.*/Microsoft.Web/connections/logic-fdai-mail " "$MOCK_LOG" || oai_fail "the Console must learn the address and the connection"
+grep -q "containerapp update .*-n ca-custom-core .*--set-env-vars FDAI_MAIL_LOGIC_APP_URL=$LOGIC_URL -o" "$MOCK_LOG" || oai_fail "Core must learn the address only"
+oai_has "READY: updated"
+oai_run 0 "${MAIL_BASE[@]}" --skip-mail-logic-app
+oai_has "No changes needed"
+rm -f "$STATE_DIR"/mail-{workflow,connection}
+export FDAI_SKIP_MAIL_LOGIC_APP=1
 
 # --- Tests 50-55: mandatory monitoring and stopped AKS clusters ---
 MM_OFF='[{"name":"FDAI_MANDATORY_MONITORING_ENABLED","value":"false"},{"name":"FDAI_MANDATORY_SCHEDULER_ENABLED","value":"false"}]'

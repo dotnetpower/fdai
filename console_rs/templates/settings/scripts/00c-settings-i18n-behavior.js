@@ -34,7 +34,7 @@
     "내부망 우회 차단 · 비밀값 저장소 보관": "Private network blocked · kept in the secret store",
     "로컬 HTTP 환경이거나 Incoming Webhook URL을 직접 발급한 경우 붙여넣으면 Teams/Slack을 자동 판별해 등록합니다. 주소는 비밀값 저장소에만 보관하고, 같은 종류의 기존 채널 주소를 대신합니다.": "On local HTTP, or if you issued an Incoming Webhook URL yourself, paste it here. FDAI detects Teams or Slack and registers it. The address is kept only in the secret store and replaces the current address of the same kind.",
     "로컬·배포 실행 환경 경계, 수집기 준비 상태 및 설치 버전 이력을 확인하고, 서비스 환경변수를 바꿉니다.": "Check the runtime environment, collector readiness, and installed versions, and change the service environment variables.",
-    "메일은 알림 메일 전달 주소(FDAI_EMAIL_WEBHOOK_URL)가 있어야 발송됩니다.": "Email is sent only if a mail relay address (FDAI_EMAIL_WEBHOOK_URL) is set.",
+    "알림 메일은 메일 연결이나 전달 주소(FDAI_EMAIL_WEBHOOK_URL)가 있어야 발송됩니다.": "Alert email is sent only if a mail connection or a relay address (FDAI_EMAIL_WEBHOOK_URL) is set.",
     "실행 환경에서 저장": "Save it under Runtime environment",
     "새로 업로드하는 런북·PDF 문서의 글자를 읽는 엔진입니다. 외부로 보내는 엔진은 보호 계획 승인 후에만 쓰입니다.": "The engine that reads text in newly uploaded runbooks and PDFs. An engine that sends data outside is used only after its protection plan is approved.",
     "선택은 전환 요청으로만 저장됩니다. 보호 계획을 승인할 때까지 문서는 계속 Rust OCR로 읽습니다.": "Your choice is saved only as a request. Documents are still read with Rust OCR until the protection plan is approved.",

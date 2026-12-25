@@ -40,6 +40,8 @@
       const isOther = () => $("slGraphMailOther").checked;
       const formKey = () => JSON.stringify(formValues()).toLowerCase();
       const shownCheck = () => (check && checkedFor === formKey() ? check : null);
+      /** A signed-in sender account sends the mail instead, so this connection only waits. */
+      const isIdle = () => Boolean(current?.connection) && current.in_use === false;
       const unreadable = () => Boolean(current?.request_failed || current?.settings_readable === false);
       function formValues() {
         const other = isOther();
@@ -99,6 +101,14 @@
           core_unsupported: tr("Core가 이전 버전이라 Microsoft 365로 알림 메일을 보낼 수 없습니다. Core를 업데이트하세요.", "This Core version cannot send alert mail through Microsoft 365. Update Core."),
           core_invalid_response: tr("Core의 점검 결과를 읽지 못했습니다. 잠시 후 다시 시도하세요.", "Could not read the check result from Core. Try again shortly."),
           check_busy: tr("다른 점검이 진행 중입니다. 잠시 후 다시 시도하세요.", "Another check is running. Try again shortly."),
+          mail_connection_changed: tr("다른 곳에서 발송 방법이 바뀌었습니다. 화면을 새로 고친 뒤 다시 시도하세요.", "The way to send was changed elsewhere. Refresh the page and try again."),
+          mail_logic_app_not_prepared: tr("메일용 Azure Logic App이 이 배포에 없습니다. FDAI를 다시 업데이트하세요.", "This deployment has no Azure Logic App for mail. Update FDAI again."),
+          sign_in_needed: tr("발신 계정의 로그인이 없거나 만료되었습니다. 다시 로그인하세요.", "The sender account is not signed in, or its sign-in expired. Sign in again."),
+          signed_in_account_changed: tr("확인한 계정과 지금 로그인된 계정이 다릅니다. 화면에 표시된 계정을 확인하세요.", "The signed-in account is not the one you confirmed. Check the account shown on the screen."),
+          console_address_unknown: tr("이 콘솔의 주소를 확인하지 못해 로그인을 시작할 수 없습니다. 콘솔의 공식 주소로 다시 접속하세요.", "The sign-in cannot start because this address is not known as the console's. Open the console at its official address."),
+          azure_http_403: tr("콘솔의 관리 ID에 Azure 메일 연결을 관리할 권한이 없습니다. FDAI를 다시 업데이트하세요. 방금 업데이트했다면 몇 분 뒤 다시 시도하세요.", "The console's managed identity may not manage the Azure mail connection. Update FDAI again. If you just did, try again in a few minutes."),
+          azure_http_404: tr("Azure에서 메일 연결을 찾을 수 없습니다. FDAI를 다시 업데이트하면 새로 만듭니다.", "The mail connection was not found in Azure. The next FDAI update creates it again."),
+          mail_attachments_over_3mb: tr("첨부 파일이 3 MB를 넘어 보내지 않았습니다.", "Not sent, because the attachments are over 3 MB."),
           request_failed: tr("콘솔 서버에 요청하지 못했습니다.", "The request to the console server failed."),
         };
         if (known[code]) return known[code];
@@ -116,6 +126,21 @@
         if (/^entra_(?:timeout|connection_failed|body_read_failed)$/.test(code)) {
           return tr("Microsoft Entra에 연결하지 못했습니다. 콘솔의 아웃바운드 네트워크를 확인하세요.", "Could not reach Microsoft Entra. Check the console's outbound network.");
         }
+        if (/^mail_logic_app_http_(?:401|403)$/.test(code)) {
+          return tr(`메일용 Logic App이 이 서비스의 관리 ID를 거부했습니다. FDAI를 다시 업데이트하세요. (${code})`, `The mail Logic App refused this service's managed identity. Update FDAI again. (${code})`);
+        }
+        if (/^outlook_refused_(?:401|403)$/.test(code)) {
+          return tr(`Outlook이 발신 계정을 거부했습니다. 다시 로그인하세요. 조직의 조건부 액세스 정책이 막을 수도 있습니다. (${code})`, `Outlook refused the sender account. Sign in again. A Conditional Access policy can also block it. (${code})`);
+        }
+        if (/^outlook_refused_/.test(code)) {
+          return tr(`Outlook이 메일을 거부했습니다. 받는 주소와 발신 계정의 사서함을 확인하세요. (${code})`, `Outlook refused the mail. Check the recipient address and the sender's mailbox. (${code})`);
+        }
+        if (code === "mail_logic_app_unreachable") {
+          return tr("메일용 Logic App에 연결하지 못했습니다. 이 서비스의 아웃바운드 네트워크에서 *.logic.azure.com을 허용했는지 확인하세요.", "Could not reach the mail Logic App. Check that this service's outbound network allows *.logic.azure.com.");
+        }
+        if (/^mail_logic_app_(?:timeout|connection_lost|no_answer)$/.test(code)) {
+          return tr("메일용 Logic App에서 확실한 응답을 받지 못했습니다. 메일이 나갔을 수도 있으니 받은 편지함을 먼저 확인하세요.", "The mail Logic App gave no clear answer. The mail may have gone out, so check the inbox first.");
+        }
         if (/unauthorized|forbidden|auth|role|owner/i.test(code)) {
           return tr(`이 작업을 할 권한이 없습니다. (${code})`, `You are not allowed to do this. (${code})`);
         }
@@ -127,6 +152,7 @@
         if (current.request_failed || current.settings_readable === false) return ["neutral", tr("상태를 알 수 없음", "Status unknown")];
         if (current.settings_error) return ["sec", tr("설정 오류", "Settings error")];
         if (!current.connection) return ["neutral", tr("설정 안 됨", "Not set up")];
+        if (isIdle()) return ["neutral", tr("사용 안 함", "Not in use")];
         if (!current.last_test) return ["sre", tr("시험 메일 필요", "Test mail needed")];
         return current.last_test.accepted ? ["live", tr("연결됨", "Connected")] : ["sec", tr("시험 발송 실패", "Test mail failed")];
       }
@@ -137,6 +163,9 @@
         }
         const out = [];
         if (current.settings_error) out.push(el("p", { text: codeText(current.settings_error) }));
+        if (isIdle()) {
+          out.push(el("p", { cls: "mm-muted", text: tr("지금은 로그인한 발신 계정으로 메일을 보냅니다. 이 연결로 바꾸려면 '연결 변경'을 누른 뒤 '점검하고 저장'을 누르세요.", "Mail is now sent from the signed-in sender account. To use this connection instead, press Change connection, then Check and save.") }));
+        }
         if (current.source === "environment") {
           out.push(el("p", { cls: "mm-muted", text: tr("배포 환경 변수의 설정을 사용 중입니다. 여기서 저장하면 저장한 값이 우선합니다.", "Using the deployment's environment settings. Values saved here take priority.") }));
         }
@@ -170,13 +199,12 @@
       }
       const problemOf = (steps, status) => (steps || []).find((s) => s.status === status);
       /** `{badge: [tone, label], notes: [text]}` for report mail, which the console sends. */
-      function reportOutcome(result) {
+      function reportOutcome(result, last) {
         const steps = result?.steps;
         const failed = problemOf(steps, "failed");
         if (failed) return { badge: ["sec", tr("연결 안 됨", "Not connected")], notes: [codeText(failed.code)] };
         const warning = problemOf(steps, "warning");
         const notes = warning ? [codeText(warning.code)] : [];
-        const last = editing ? null : current?.last_test;
         if (last?.accepted) {
           return {
             badge: ["live", tr("발송 확인됨", "Delivery accepted")],
@@ -192,7 +220,7 @@
         };
       }
       /** The same for alert mail, which Core sends with its own identity. */
-      function alertOutcome(result) {
+      function alertOutcome(result, extraNote) {
         const core = result?.core;
         if (!core) return { badge: ["neutral", tr("점검 안 함", "Not checked")], notes: [tr("'다시 점검'을 누르면 확인합니다.", "Press Check again to check it.")] };
         if (core.availability !== "live") return { badge: ["neutral", tr("확인 못 함", "Not confirmed")], notes: [codeText(core.availability)] };
@@ -211,24 +239,26 @@
         }
         if (failed) badge = ["sec", tr("연결 안 됨", "Not connected")];
         if (failed || warning) notes.push(codeText((failed || warning).code));
-        if (!isOther() && coreIdentity()) {
-          notes.push(tr("Core는 콘솔과 다른 관리 ID를 사용합니다. 시험 메일은 콘솔의 권한만 확인하므로 사서함 권한 단계의 명령을 Core의 관리 ID로도 실행하세요.", "Core uses a different managed identity from the console. A test mail proves only the console's permission, so also run the mailbox permission command for Core's identity."));
-        }
+        if (extraNote) notes.push(extraNote);
         if (!notes.length) notes.push(tr("실제 발송은 첫 알림 메일이 나갈 때 확인됩니다.", "Sending is confirmed when the first alert mail goes out."));
         return { badge, notes };
       }
-      function resultView() {
-        const result = shownCheck();
-        if (!current || unreadable() || (editing && !result)) return [];
-        // A mistyped value is about the form, not about either service.
-        const input = problemOf(result?.steps, "failed");
-        if (input?.id === "settings") return [el("p", { text: codeText(input.code) })];
+      function outcomeList(report, alert) {
         const row = (name, outcome) => el("li", {},
           el("strong", { text: name }),
           el("div", { cls: "gm-outcome" }, mm.badge(...outcome.badge), ...outcome.notes.map((text) => el("p", { cls: "mm-muted", text }))));
-        const list = el("ul", { cls: "mm-list" },
-          row(tr("보고서 메일", "Report mail"), reportOutcome(result)),
-          row(tr("알림 메일", "Alert mail"), alertOutcome(result)));
+        return el("ul", { cls: "mm-list" }, row(tr("보고서 메일", "Report mail"), report), row(tr("알림 메일", "Alert mail"), alert));
+      }
+      function resultView() {
+        const result = shownCheck();
+        if (!current || unreadable() || isIdle() || (editing && !result)) return [];
+        // A mistyped value is about the form, not about either service.
+        const input = problemOf(result?.steps, "failed");
+        if (input?.id === "settings") return [el("p", { text: codeText(input.code) })];
+        const identityNote = !isOther() && coreIdentity()
+          ? tr("Core는 콘솔과 다른 관리 ID를 사용합니다. 시험 메일은 콘솔의 권한만 확인하므로 사서함 권한 단계의 명령을 Core의 관리 ID로도 실행하세요.", "Core uses a different managed identity from the console. A test mail proves only the console's permission, so also run the mailbox permission command for Core's identity.")
+          : "";
+        const list = outcomeList(reportOutcome(result, editing ? null : current.last_test), alertOutcome(result, identityNote));
         if (!result) return [list];
         const coreSteps = result.core?.check?.steps;
         return [list, el("details", {},
@@ -434,15 +464,15 @@
         const showSaved = Boolean(saved) && !editing && !unreadable();
         const failed = shownCheck()?.result === "failed";
         // The steps stay until a test mail was accepted, and return when something they set up breaks.
-        const showSteps = showForm || (showSaved && (failed || shownCheck()?.core?.check?.result === "failed" || !current.last_test?.accepted));
+        const showSteps = showForm || (showSaved && !isIdle() && (failed || shownCheck()?.core?.check?.result === "failed" || !current.last_test?.accepted));
         $("slGraphMailForm").hidden = !showForm && !showSteps;
         $("slGraphMailInputs").hidden = !showForm;
         $("slGraphMailActions").hidden = !showForm;
         $("slGraphMailSummary").hidden = !showSaved;
-        $("slGraphMailTestArea").hidden = !showSaved;
+        $("slGraphMailTestArea").hidden = !showSaved || isIdle();
         $("slGraphMailManual").hidden = !isOther();
         $("slGraphMailConnect").disabled = Boolean(busy) || !field("slGraphMailSender");
-        $("slGraphMailForce").hidden = !failed || readOnly || !isDirty();
+        $("slGraphMailForce").hidden = !failed || readOnly || !(isDirty() || isIdle());
         $("slGraphMailCancel").hidden = !saved;
         $("slGraphMailRemove").hidden = current?.source !== "saved" || readOnly;
         ["Force", "Cancel", "Remove", "Recheck", "Edit", "Test"].forEach((name) => { $(`slGraphMail${name}`).disabled = Boolean(busy); });
@@ -538,11 +568,12 @@
         };
       }
       async function store() {
-        if (isDirty() || current?.source !== "saved") {
+        if (isDirty() || isIdle() || current?.source !== "saved") {
           busy = "save";
           render();
           current = await send("", "PATCH", formValues());
           fillForm();
+          window.dispatchEvent(new CustomEvent("fdai:mail-connection", { detail: "graph" }));
         }
         editing = false;
       }
@@ -631,6 +662,7 @@
         if (!window.confirm(question)) return;
         run("save", async () => {
           current = await send("", "PATCH", { remove: true });
+          window.dispatchEvent(new CustomEvent("fdai:mail-connection", { detail: "graph" }));
           check = null;
           editing = !current.connection;
           fillForm();
@@ -639,7 +671,7 @@
       };
       const recheck = () => run("check", async () => { await requestCheck(); });
       const testMail = () => run("test", async () => {
-        const data = await send("/test-mail", "POST", { recipient: field("slGraphMailRecipient") });
+        const data = await send("/test-mail", "POST", { recipient: field("slGraphMailRecipient"), transport: "graph_mail" });
         current = { ...current, last_test: data.last_test };
       });
 
@@ -658,8 +690,12 @@
         applyApproval();
       }
 
+      // The sign-in part of the same card (14-mail-sign-in.js) reports the same outcomes.
+      window.fdaiGraphMail = { alertOutcome, approvalReturned: Boolean(approval), codeText, outcomeList, reportOutcome };
+
       mm.onReady(() => {
         if (!$("slGraphMailCard")) return;
+        window.addEventListener("fdai:mail-connection", (ev) => { if (ev.detail !== "graph") hydrate(); });
         const visible = () => !$("slGraphMailCard").closest(".panel-view")?.hidden;
         const changed = () => {
           message = null;

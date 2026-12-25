@@ -50,17 +50,23 @@
 .gm-steps > li:only-child::before { content: none; }
 .gm-step-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 #slGraphMailManual .mm-fields, .gm-steps details > .mm-code { margin-top: 8px; }
-.gm-form label:not(.gm-check), #slGraphMailTestArea > label { font-weight: 600; }
+.gm-form label:not(.gm-check), #slGraphMailTestArea > label, #slMailSignInTestArea > label { font-weight: 600; }
 .gm-inputs > .mm-stack > .cs-input { width: 100%; max-width: 374px; }
 .gm-check { display: flex; align-items: center; gap: 8px; min-height: 24px; cursor: pointer; }
 .gm-remove { margin-inline-start: auto; }
+.gm-body, .gm-guide { display: grid; gap: 14px; }
+.gm-guide { gap: 8px; max-width: 760px; }
+.gm-methods { display: grid; gap: 8px; }
+.gm-methods > legend { margin-bottom: 8px; font-weight: 600; }
+.gm-quote { margin: 0; padding: 4px 0 4px 10px; border-inline-start: 3px solid var(--sig-sec-text); color: var(--sig-sec-text); }
+.gm-body[hidden], .gm-guide[hidden], .gm-methods[hidden], .gm-body > .mm-row:not(:has(> :not([hidden]))) { display: none; }
 #slGraphMailCard .cs-btn:disabled { opacity: .5; cursor: not-allowed; }
-#slGraphMailRecipient { flex: 0 1 280px; }
-#slGraphMailResult .mm-list { border-bottom: 1px solid var(--cs-hairline); }
-#slGraphMailResult .mm-list > li { grid-template-columns: 120px minmax(0, 1fr); align-items: start; padding: 10px 0; }
+#slGraphMailRecipient, #slMailSignInRecipient { flex: 0 1 280px; }
+#slGraphMailCard .gm-body .mm-list { border-bottom: 1px solid var(--cs-hairline); }
+#slGraphMailCard .gm-body .mm-list > li { grid-template-columns: 120px minmax(0, 1fr); align-items: start; padding: 10px 0; }
 #slGraphMailCard h4 { font-size: 13px; }
 #slGraphMailResult h4:not(:first-child) { margin-top: 12px; }
-#slGraphMailResult .gm-outcome { display: grid; justify-items: start; gap: 4px; min-width: 0; }
+#slGraphMailCard .gm-outcome { display: grid; justify-items: start; gap: 4px; min-width: 0; }
 /* Definitions pane: the table and filters use the shared rules styles; only the drawer switch is ours. */
 .mm-pane a.cs-btn, .mm-pane td.cell-muted { white-space: nowrap; }
 .mm-live:not(:empty) { margin-bottom: 10px; }
@@ -89,6 +95,6 @@
   .mm-facts { grid-template-columns: minmax(0, 1fr); gap: 4px; }
   .mm-facts dd { padding-bottom: 8px; }
   .mm-root .cs-btn, .mm-root summary { min-height: 44px; }
-  #slGraphMailResult .mm-list > li { grid-template-columns: minmax(0, 1fr); }
+  #slGraphMailCard .gm-body .mm-list > li { grid-template-columns: minmax(0, 1fr); }
   .gm-check { min-height: 44px; }
 }

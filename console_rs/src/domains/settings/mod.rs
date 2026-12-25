@@ -127,6 +127,11 @@ use part7_ocr_benchmark::{
 };
 mod part5b_slack_direct_tokens;
 mod part5d_graph_mail;
+mod part5e_mail_sign_in;
+use part5e_mail_sign_in::{
+    api_settings_mail_sign_in_check, api_settings_mail_sign_in_get, api_settings_mail_sign_in_link,
+    api_settings_mail_sign_in_live, api_settings_mail_sign_in_patch,
+};
 use part5d_graph_mail::{
     api_settings_graph_mail_check, api_settings_graph_mail_get, api_settings_graph_mail_patch,
     api_settings_graph_mail_test, page_graph_mail_approval,
