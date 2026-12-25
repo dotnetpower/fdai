@@ -500,3 +500,48 @@ fn shadow_ai_ap15_detects_malicious_and_runaway_agent_patterns_and_honors_change
     let benign_res = evaluate_subscription_defense(&benign);
     assert!(!benign_res.attack_paths.iter().any(|f| f.signature_id == "AP-15"));
 }
+
+#[test]
+fn unrelated_exposed_resources_do_not_use_up_the_search() {
+    let node = |id: String, kind| SecurityNode::hardened_default(&id, kind, "type", "rg", &id);
+    let route = |from: String, to: String| SecurityEdge {
+        from,
+        to,
+        relation: SecurityRelation::CanRouteTo,
+        detail: String::new(),
+        port: None,
+        privilege_level: String::new(),
+    };
+    let mut snap = SubscriptionSecuritySnapshot::new("sub", 1_750_000_000_000);
+    for i in 0..3_000 {
+        snap.nodes.push(node(format!("ip{i}"), SecurityNodeKind::PublicEndpoint));
+        snap.nodes.push(node(format!("vm{i}"), SecurityNodeKind::ComputeWorkload));
+        snap.edges.push(route(format!("ip{i}"), format!("vm{i}")));
+    }
+    snap.nodes.push(node(String::from("web"), SecurityNodeKind::PublicEndpoint));
+    snap.nodes.push(node(String::from("app"), SecurityNodeKind::ComputeWorkload));
+    snap.nodes.push(node(String::from("kv"), SecurityNodeKind::KeyVault));
+    let mut open_kv = node(String::from("open-kv"), SecurityNodeKind::KeyVault);
+    open_kv.is_internet_exposed = true;
+    snap.nodes.push(open_kv);
+    snap.edges.push(route(String::from("web"), String::from("app")));
+    snap.edges.push(route(String::from("app"), String::from("kv")));
+
+    let hops = |assessment: &SubscriptionDefenseAssessment| {
+        let mut found: Vec<_> = assessment
+            .attack_paths
+            .iter()
+            .filter(|f| f.signature_id == "AP-01")
+            .map(|f| f.hop_node_ids.join(" "))
+            .collect();
+        found.sort();
+        found
+    };
+    assert_eq!(hops(&evaluate_subscription_defense(&snap)), ["open-kv", "web app kv"]);
+
+    // A budget that ends the search says so, and still keeps what is exposed directly.
+    let budget = fdai_contracts::vuln_proof_contract::TraversalBudget::new(6, 1, 100);
+    let (assessment, truncated) = evaluate_subscription_defense_within(&snap, budget);
+    assert_eq!(hops(&assessment), ["open-kv"]);
+    assert!(truncated);
+}

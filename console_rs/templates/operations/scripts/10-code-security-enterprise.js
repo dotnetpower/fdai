@@ -1022,6 +1022,9 @@
                 cal.topology_stale
                   ? domEl("span", { className: "cs-badge tone-sre", text: `${csEntT("토폴로지 경과", "Topology Stale")}: ${cal.topology_freshness_seconds || 0}s` })
                   : null,
+                String(cal.topology_source || "").endsWith("_truncated")
+                  ? domEl("span", { className: "cs-badge tone-sre", text: csEntT("리소스가 많아 일부 경로만 계산", "Partial paths: too many resources") })
+                  : null,
                 dnfList.length > 0
                   ? (() => {
                       const topAttr = Array.isArray(dnfList[0].precondition_attributions) && dnfList[0].precondition_attributions.length > 0

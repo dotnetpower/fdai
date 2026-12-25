@@ -3,9 +3,11 @@
 //! Pins come from the synchronized catalog tables, never from rows written earlier, so the first
 //! cycle on an empty database can already write `contains` links, which the schema accepts only
 //! with a type version. Every cycle compares the observed links with the stored ones, so a missing
-//! or wrongly pinned link is repaired even when no resource changed.
+//! or wrongly pinned link is repaired even when no resource changed. Links that the observed
+//! resources no longer show are found by the same comparison.
 
-use super::{pg_quote_literal, PgWireClient, ProjectedLink};
+use super::mapped_links::{DERIVED_LINK_TYPES, MAPPING_ID_KEY};
+use super::{json, pg_quote_literal, PgWireClient, ProjectedLink};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 pub(super) type LinkKey = (String, String, String);
@@ -75,42 +77,60 @@ fn scope_predicate(column: &str, scope: &str) -> String {
     )
 }
 
-/// Return the observed links that are absent, or stored without the current type version.
+/// What one cycle has to change so that the stored links equal the observed ones.
+pub(super) struct LinkPlan {
+    /// Observed links that are absent, or stored without the current type version.
+    pub(super) write: HashSet<LinkKey>,
+    /// Stored links of [`DERIVED_LINK_TYPES`] that are no longer observed.
+    pub(super) stale: Vec<LinkKey>,
+}
+
+/// Compare the observed links with the stored ones.
 ///
 /// `writable` tells whether both endpoints exist, because a link to an unobserved resource cannot
-/// be stored.
-pub(super) async fn links_needing_write(
+/// be stored. `disproved` tells whether this cycle read enough to prove that a missing link is
+/// gone; its second argument is true for a link that came from a relationship mapping.
+pub(super) async fn plan_links(
     client: &mut PgWireClient,
     scopes: &BTreeSet<String>,
     observed: &BTreeMap<LinkKey, ProjectedLink>,
     pins: &CatalogPins,
     writable: impl Fn(&ProjectedLink) -> bool,
-) -> Result<HashSet<LinkKey>, String> {
-    let types: BTreeSet<&str> = observed.values().map(|l| l.link_type.as_str()).collect();
-    if types.is_empty() {
-        return Ok(HashSet::new());
-    }
+    disproved: impl Fn(&LinkKey, bool) -> bool,
+) -> Result<LinkPlan, String> {
+    let types: BTreeSet<&str> = observed
+        .values()
+        .map(|l| l.link_type.as_str())
+        .chain(DERIVED_LINK_TYPES.iter().copied())
+        .collect();
     let type_list: Vec<String> = types.iter().map(|t| pg_quote_literal(t)).collect();
     let mut stored: HashMap<LinkKey, Option<String>> = HashMap::new();
+    let mut stale = Vec::new();
     for scope in scopes {
         let result = client
             .simple_query(&format!(
-                "SELECT from_id, link_type, to_id, type_version FROM ontology_link \
-                 WHERE link_type IN ({}) AND {}",
+                "SELECT from_id, link_type, to_id, type_version, \
+                        jsonb_exists(properties, '{MAPPING_ID_KEY}') \
+                 FROM ontology_link WHERE link_type IN ({}) AND {}",
                 type_list.join(", "),
                 scope_predicate("from_id", scope)
             ))
             .await?;
         for row in result.rows {
-            if let [Some(from), Some(link_type), Some(to), version] = row.as_slice() {
-                stored.insert(
-                    (from.clone(), link_type.clone(), to.clone()),
-                    version.clone(),
-                );
+            if let [Some(from), Some(link_type), Some(to), version, mapped] = row.as_slice() {
+                let key = (from.clone(), link_type.clone(), to.clone());
+                if DERIVED_LINK_TYPES.contains(&link_type.as_str())
+                    && !observed.contains_key(&key)
+                    && disproved(&key, mapped.as_deref() == Some("t"))
+                {
+                    stale.push(key.clone());
+                }
+                stored.insert(key, version.clone());
             }
         }
     }
-    Ok(select_links_to_write(observed, &stored, pins, writable))
+    let write = select_links_to_write(observed, &stored, pins, writable);
+    Ok(LinkPlan { write, stale })
 }
 
 fn select_links_to_write(
@@ -135,17 +155,21 @@ fn select_links_to_write(
 }
 
 /// Insert one link, or correct the pin of the stored one. Returns whether a row was written.
+///
+/// `mapping_id` names the relationship mapping that the link came from.
 pub(super) async fn write_link(
     client: &mut PgWireClient,
     link: &ProjectedLink,
+    mapping_id: Option<&str>,
     pins: &CatalogPins,
 ) -> Result<bool, String> {
     let (version, digest) = pins.link_sql(&link.link_type);
+    let properties = mapping_id.map_or_else(|| json!({}), |id| json!({ MAPPING_ID_KEY: id }));
     client
         .simple_query(&format!(
             "INSERT INTO ontology_link \
                (link_type, from_id, to_id, properties, type_version, catalog_digest) \
-             VALUES ({}, {}, {}, '{{}}'::jsonb, {version}, {digest}) \
+             VALUES ({}, {}, {}, {}::jsonb, {version}, {digest}) \
              ON CONFLICT (from_id, link_type, to_id) DO UPDATE SET \
                type_version = EXCLUDED.type_version, catalog_digest = EXCLUDED.catalog_digest \
              WHERE EXCLUDED.type_version IS NOT NULL \
@@ -154,9 +178,23 @@ pub(super) async fn write_link(
             pg_quote_literal(&link.link_type),
             pg_quote_literal(&link.from_id),
             pg_quote_literal(&link.to_id),
+            pg_quote_literal(&properties.to_string()),
         ))
         .await
         .map(|result| !result.rows.is_empty())
+}
+
+/// Delete one stored link.
+pub(super) async fn delete_link(client: &mut PgWireClient, key: &LinkKey) -> Result<(), String> {
+    client
+        .simple_query(&format!(
+            "DELETE FROM ontology_link WHERE from_id = {} AND link_type = {} AND to_id = {}",
+            pg_quote_literal(&key.0),
+            pg_quote_literal(&key.1),
+            pg_quote_literal(&key.2),
+        ))
+        .await
+        .map(|_| ())
 }
 
 /// Count Resource rows of the observed scopes that carry no catalog pin although one is known.

@@ -621,6 +621,7 @@
             ${st.detailTab !== "active" ? `<button type="button" class="cs-btn cs-btn-sm" data-adv-disp="reopen" data-ut-title="다시 열기" data-ut-body="선택한 리소스를 조치 필요 목록으로 되돌립니다. 한 번 더 확인해야 합니다.">다시 열기</button>` : ""}
           </div>
         </div>
+        ${r[`${st.detailTab}_count`] > filtered.length ? `<div style="font-size:12px;color:var(--cs-text-soft);">리소스가 많아 ${esc(filtered.length)}개만 표시합니다.</div>` : ""}
         ${st.pendingConfirm ? `
           <div class="adv-inline-confirm" id="advPendingConfirmBox" role="region" aria-label="기록 전 확인">
             <div class="adv-inline-confirm-head">

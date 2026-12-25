@@ -524,8 +524,9 @@ fdai-hub update-console --resource-group <resource-group> --yes
   향후 `--hub-public-key <path-or-b64>` 또는 `FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64`를 제공하면
   Ed25519 서명 검증이 자동으로 활성화됩니다.
 - 다이제스트 고정 이미지(`@sha256:...`)를 크로스 테넌트 익명 pull 호환 `az acr import`로 고객
-  ACR에 가져오며(Private ACR는 `EXIT` 트랩으로 임시 개방 후 반드시 원복), `--direct-pull`로
-  직접 익명 pull도 지원합니다.
+  ACR에 가져오며, `--direct-pull`로 직접 익명 pull도 지원합니다. 이미지는 Azure가 서버 쪽에서
+  복사하므로 공용 네트워크 액세스를 끈 레지스트리는 업데이트 중에도 비공개로 유지됩니다. 이
+  레지스트리는 신뢰할 수 있는 Azure 서비스를 허용해야 하며, 설치 프로그램이 이 값을 설정합니다.
 - 워크로드 교체 전에 릴리스에 포함된 `fdai-pg-migrator` 작업을 선행 실행하며(`--skip-migrations`로
   생략 가능), `--allow-rollback` 없이는 다운그레이드를 차단하고, Lifecycle Agent가 감지되면
   `--override-lifecycle-agent` 없이는 중단하며, readback 또는 `/healthz`·`/readyz` 검증 실패 시

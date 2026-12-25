@@ -3,8 +3,10 @@
 #[allow(unused_imports)]
 use super::*;
 
-/// Read-only 1..2-hop ontology Blast Radius lookup for What-If Twin simulation.
-/// Uses static SQL queries and performs target matching/BFS in Rust memory (zero SQL interpolation).
+/// Read-only 1..2-hop impact lookup for What-If Twin simulation.
+///
+/// The target must match one Resource exactly by ID, name, or last ID segment. The impact itself is
+/// the one that the change impact panel shows, limited to the 16 nearest resources.
 pub async fn fetch_twin_target_blast_radius(
     db: &DbHandle,
     target_query: &str,
@@ -13,121 +15,47 @@ pub async fn fetch_twin_target_blast_radius(
     if needle.is_empty() {
         return None;
     }
-    let (res_q, link_q) = tokio::join!(
-        db.query_single_readonly(
-            "SELECT id, COALESCE(properties->>'resource_type', object_type), \
-             COALESCE(properties->>'name', id), COALESCE(revision, 1) \
-             FROM ontology_resource \
-             WHERE object_type = 'Resource' \
-             ORDER BY revision DESC, id ASC \
-             LIMIT 4000",
-        ),
-        db.query_single_readonly("SELECT from_id, link_type, to_id FROM ontology_link LIMIT 4000",),
+    let exact = fdai_http_runtime::pg_adapter::pg_quote_literal(&needle.to_lowercase());
+    let target_sql = format!(
+        "SELECT id, COALESCE(properties->>'type', properties->>'resource_type', object_type), \
+         COALESCE(properties->>'name', id), \
+         (SELECT COALESCE(max(revision), 1) FROM ontology_resource WHERE object_type = 'Resource') \
+         FROM ontology_resource \
+         WHERE object_type = 'Resource' \
+           AND (lower(id) = {exact} OR lower(properties->>'name') = {exact} \
+                OR right(lower(id), length({exact}) + 1) = '/' || {exact}) \
+         ORDER BY CASE WHEN lower(id) = {exact} THEN 0 \
+                       WHEN lower(properties->>'name') = {exact} THEN 1 ELSE 2 END, id \
+         LIMIT 1"
     );
-    let (Ok(res_rows), Ok(link_rows)) = (res_q, link_q) else {
+    let found = db.query_single_readonly(&target_sql).await.ok()?;
+    let row = found.rows.first()?;
+    let target_id = cell_str(row, 0);
+    let impact =
+        crate::repos::governance::fetch_blast_radius(db, Some(&target_id), Some(2)).await;
+    if impact["measurement_status"] != "measured" || impact["target_id"] != target_id.as_str() {
         return None;
-    };
-
-    let mut meta: std::collections::HashMap<String, (String, String, i64)> =
-        std::collections::HashMap::with_capacity(res_rows.rows.len());
-    let mut max_rev = 1_i64;
-    let mut matched_id: Option<String> = None;
-    let needle_lower = needle.to_ascii_lowercase();
-
-    for r in &res_rows.rows {
-        let id = cell_str(r, 0);
-        let rtype = cell_str(r, 1);
-        let name = short_subject_name(&cell_str(r, 2));
-        let rev = cell_i64(r, 3).unwrap_or(1);
-        if rev > max_rev {
-            max_rev = rev;
-        }
-        if matched_id.is_none()
-            && (id.eq_ignore_ascii_case(needle)
-                || name.eq_ignore_ascii_case(needle)
-                || id
-                    .to_ascii_lowercase()
-                    .ends_with(&format!("/{needle_lower}")))
-        {
-            matched_id = Some(id.clone());
-        }
-        meta.insert(id, (name, rtype, rev));
     }
-
-    let root_id = matched_id?;
-    let (root_label, root_type, _) = meta.get(&root_id).cloned().unwrap_or_else(|| {
-        (
-            short_subject_name(&root_id),
-            String::from("Resource"),
-            max_rev,
-        )
-    });
-
-    let mut adj: std::collections::HashMap<String, Vec<(String, String)>> =
-        std::collections::HashMap::new();
-    for r in &link_rows.rows {
-        let from = cell_str(r, 0);
-        let ltype = cell_str(r, 1);
-        let to = cell_str(r, 2);
-        if from.is_empty() || to.is_empty() {
-            continue;
-        }
-        adj.entry(from.clone())
-            .or_default()
-            .push((to.clone(), ltype.clone()));
-        adj.entry(to).or_default().push((from, ltype));
-    }
-
-    let mut visited: std::collections::HashSet<String> = std::collections::HashSet::new();
-    visited.insert(root_id.clone());
-    let mut queue: std::collections::VecDeque<(String, u8)> = std::collections::VecDeque::new();
-    queue.push_back((root_id.clone(), 0));
-    let mut nodes: Vec<TwinBlastNode> = Vec::new();
-    let mut direct_links = 0_usize;
-
-    while let Some((cur, depth)) = queue.pop_front() {
-        if depth >= 2 {
-            continue;
-        }
-        if let Some(neighbors) = adj.get(&cur) {
-            for (next, ltype) in neighbors {
-                if !visited.insert(next.clone()) {
-                    continue;
-                }
-                let next_hop = depth + 1;
-                if next_hop == 1 {
-                    direct_links += 1;
-                }
-                let (lbl, rtype, _) = meta.get(next).cloned().unwrap_or_else(|| {
-                    (
-                        short_subject_name(next),
-                        String::from("LinkedEntity"),
-                        max_rev,
-                    )
-                });
-                if nodes.len() < 16 {
-                    nodes.push(TwinBlastNode {
-                        id: next.clone(),
-                        label: lbl,
-                        resource_type: rtype,
-                        hop: next_hop,
-                        via_link: ltype.clone(),
-                    });
-                }
-                if next_hop < 2 {
-                    queue.push_back((next.clone(), next_hop));
-                }
-            }
-        }
-    }
-
+    let text = |node: &Value, key: &str| node[key].as_str().unwrap_or_default().to_string();
+    let two_hop_nodes = impact["affected_resources"]
+        .as_array()?
+        .iter()
+        .take(16)
+        .map(|node| TwinBlastNode {
+            id: text(node, "id"),
+            label: text(node, "display_name"),
+            resource_type: text(node, "resource_type"),
+            hop: if node["hop"] == 1 { 1 } else { 2 },
+            via_link: text(node, "link_type"),
+        })
+        .collect();
     Some(TwinTargetBlastRadius {
-        target_id: root_id,
-        target_label: root_label,
-        target_resource_type: root_type,
-        ontology_revision: max_rev,
-        direct_links,
-        two_hop_nodes: nodes,
+        target_label: short_subject_name(&cell_str(row, 2)),
+        target_resource_type: cell_str(row, 1),
+        ontology_revision: cell_i64(row, 3).unwrap_or(1),
+        direct_links: usize::try_from(impact["hop_1"].as_u64().unwrap_or(0)).unwrap_or(0),
+        two_hop_nodes,
+        target_id,
     })
 }
 

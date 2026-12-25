@@ -1172,7 +1172,7 @@
       if (cnt) {
         clearEl(cnt);
         cnt.appendChild(mkStatusInline("live", lastBlastPayload
-          ? `표시 ${shown}개 · ${hop}단계 누적 ${cumCount.toLocaleString("ko-KR")}개`
+          ? `표시 ${shown}개 · ${hop}단계 누적 ${cumCount.toLocaleString("ko-KR")}개${lastBlastPayload?.affected_resources_truncated ? ` · 목록은 중요한 ${lastBlastPayload.affected_resources.length.toLocaleString("ko-KR")}개까지` : ""}`
           : `표시 ${shown}개 리소스`));
       }
     }

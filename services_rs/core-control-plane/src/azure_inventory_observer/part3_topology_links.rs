@@ -45,6 +45,39 @@ fn push_unique_link(
     }
 }
 
+/// The network interfaces and scale sets to which a load balancer or application gateway sends
+/// inbound traffic. Azure names their IP configurations, which are no resources of their own. A
+/// load balancer pool without an inbound rule only serves outbound connections.
+fn backends_with_inbound_traffic(raw_props: &Value, from_type: &str) -> BTreeSet<String> {
+    let listed = |node: &Value, key: &str| node[key].as_array().cloned().unwrap_or_default();
+    let mut ip_configs: Vec<Value> = Vec::new();
+    for pool in listed(raw_props, "backendAddressPools") {
+        let pool = &pool["properties"];
+        let inbound = ["loadBalancingRules", "inboundNatRules"]
+            .iter()
+            .any(|rules| !listed(pool, rules).is_empty());
+        if inbound || from_type == "network.application-gateway" {
+            ip_configs.extend(listed(pool, "backendIPConfigurations"));
+        }
+    }
+    for rule in listed(raw_props, "inboundNatRules") {
+        ip_configs.push(rule["properties"]["backendIPConfiguration"].clone());
+    }
+    ip_configs
+        .iter()
+        .filter_map(|config| {
+            let id = config["id"].as_str()?;
+            let low = id.to_ascii_lowercase();
+            // An instance of a scale set has interfaces that the inventory does not list.
+            let name_at = ["/virtualmachinescalesets/", "/networkinterfaces/"]
+                .iter()
+                .find_map(|marker| Some(low.find(marker)? + marker.len()))?;
+            let end = low[name_at..].find('/').map_or(low.len(), |at| name_at + at);
+            id.get(..end).map(String::from)
+        })
+        .collect()
+}
+
 /// Extract operational topology links (`attached_to`, `depends_on`) from an Azure resource row
 /// (including VNet peerings, NIC/VM/AKS/AppService/PrivateEndpoint/RBAC/ManagedIdentity edges).
 pub(super) fn extract_resource_topology_links(
@@ -291,7 +324,14 @@ pub(super) fn extract_resource_topology_links(
     }
 
     if from_type == "authorization.role-assignment" {
-        if let Some(scope_id) = raw_props.get("scope").and_then(Value::as_str) {
+        // An assignment on a management group or the tenant covers the whole subscription.
+        let subscription = super::inherited_roles::scope_of_inherited(from_id)
+            .and(row.get("subscriptionId").and_then(Value::as_str))
+            .map(|id| format!("/subscriptions/{id}"));
+        let scope_id = subscription
+            .as_deref()
+            .or_else(|| raw_props.get("scope").and_then(Value::as_str));
+        if let Some(scope_id) = scope_id {
             push_unique_link(
                 &mut out,
                 &mut seen,
@@ -379,6 +419,17 @@ pub(super) fn extract_resource_topology_links(
                 }
             }
         }
+    }
+    for backend_id in backends_with_inbound_traffic(raw_props, from_type) {
+        push_unique_link(
+            &mut out,
+            &mut seen,
+            from_id,
+            from_type,
+            "routes_to",
+            &backend_id,
+            "resource",
+        );
     }
     if let Some(fw_pol_id) = raw_props.pointer("/firewallPolicy/id").and_then(Value::as_str) {
         push_unique_link(

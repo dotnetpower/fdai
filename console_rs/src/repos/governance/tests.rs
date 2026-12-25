@@ -228,18 +228,12 @@ fn blast_radius_meta_node_filter_rejects_resource_type_and_classification_links(
         "kubernetes-cluster",
         "depends_on"
     ));
-}
-
-#[test]
-fn blast_radius_edge_propagation_blocks_upward_contains_fanout() {
-    assert!(blast_radius::edge_propagates_blast("contains", true));
-    assert!(!blast_radius::edge_propagates_blast("contains", false));
-    assert!(!blast_radius::edge_propagates_blast("CONTAINS", false));
-    assert!(blast_radius::edge_propagates_blast("attached_to", true));
-    assert!(blast_radius::edge_propagates_blast("attached_to", false));
-    assert!(blast_radius::edge_propagates_blast("depends_on", true));
-    assert!(blast_radius::edge_propagates_blast("depends_on", false));
-    assert!(!blast_radius::edge_propagates_blast("", true));
+    for link_type in ["authorization_targets", "incident_affects_resource", ""] {
+        assert!(
+            blast_radius::is_blast_radius_meta_node("Resource", "api-gateway", link_type),
+            "{link_type}"
+        );
+    }
 }
 
 #[test]

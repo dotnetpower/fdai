@@ -33,57 +33,70 @@ use crate::code_security_hot_ontology::{
 };
 use crate::higher_order_monitor::{clamp01_finite, compute_hot_canonical_digest_hex, round4};
 
+/// Relations that never carry an attack, although some of them contain an attack term.
+const NON_ATTACK_RELATIONS: &[&str] = &[
+    "contains",
+    "contained_in",
+    "in_resource_group",
+    "resource_group_contains",
+    "owned_by",
+    "monitored_by",
+    "tagged_with",
+    "billed_to",
+    "belongs_to_subscription",
+    "environment_contains_resource",
+];
+
+/// A relation can carry an attack when its name contains one of these terms.
+const ATTACK_RELATION_TERMS: &[&str] = &[
+    "deploy",
+    "run",
+    "image",
+    "ident",
+    "role",
+    "rbac",
+    "secret",
+    "keyvault",
+    "access",
+    "read",
+    "write",
+    "delete",
+    "purge",
+    "route",
+    "connect",
+    "call",
+    "depend",
+    "expos",
+    "egress",
+    "ingress",
+    "share",
+    "target",
+    "enable",
+    "cause",
+    "mutate",
+    "bind",
+    "mount",
+    "exec",
+    "assume",
+    "trust",
+    "network",
+];
+
 #[must_use]
 pub fn is_attack_relevant_relation(relation_type: &str) -> bool {
     let low = relation_type.trim().to_ascii_lowercase();
-    if low.is_empty()
-        || matches!(
-            low.as_str(),
-            "contains"
-                | "contained_in"
-                | "in_resource_group"
-                | "resource_group_contains"
-                | "owned_by"
-                | "monitored_by"
-                | "tagged_with"
-                | "billed_to"
-                | "belongs_to_subscription"
-                | "environment_contains_resource"
-        )
-    {
-        return false;
-    }
-    low.contains("deploy")
-        || low.contains("run")
-        || low.contains("image")
-        || low.contains("ident")
-        || low.contains("role")
-        || low.contains("rbac")
-        || low.contains("secret")
-        || low.contains("keyvault")
-        || low.contains("access")
-        || low.contains("read")
-        || low.contains("write")
-        || low.contains("delete")
-        || low.contains("purge")
-        || low.contains("route")
-        || low.contains("connect")
-        || low.contains("call")
-        || low.contains("depend")
-        || low.contains("expos")
-        || low.contains("egress")
-        || low.contains("ingress")
-        || low.contains("share")
-        || low.contains("target")
-        || low.contains("enable")
-        || low.contains("cause")
-        || low.contains("mutate")
-        || low.contains("bind")
-        || low.contains("mount")
-        || low.contains("exec")
-        || low.contains("assume")
-        || low.contains("trust")
-        || low.contains("network")
+    !NON_ATTACK_RELATIONS.contains(&low.as_str())
+        && ATTACK_RELATION_TERMS.iter().any(|term| low.contains(term))
+}
+
+/// `is_attack_relevant_relation` as a PostgreSQL condition on `column`.
+#[must_use]
+pub fn attack_relevant_relation_sql(column: &str) -> String {
+    format!(
+        "(lower(btrim({column})) ~ '{}' AND lower(btrim({column})) NOT IN ('{}'))",
+        ATTACK_RELATION_TERMS.join("|"),
+        NON_ATTACK_RELATIONS.join("', '")
+    )
 }
 
 #[must_use]

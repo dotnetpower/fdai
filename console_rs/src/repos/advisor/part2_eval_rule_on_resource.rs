@@ -3,10 +3,38 @@
 #[allow(unused_imports)]
 use super::*;
 
+/// Resource groups that hold a resource which covers the others in the group.
+#[derive(Default)]
+pub(super) struct CoveredGroups<'a> {
+    with_collection_rule: BTreeSet<&'a str>,
+    with_shutdown_schedule: BTreeSet<&'a str>,
+    with_alert: BTreeSet<&'a str>,
+}
+
+impl<'a> CoveredGroups<'a> {
+    fn of(resources: impl Iterator<Item = &'a LiveResource>) -> Self {
+        let mut groups = Self::default();
+        for res in resources {
+            let covered = match res.resource_type.as_str() {
+                "data-collection-rule" => &mut groups.with_collection_rule,
+                "compute.vm-shutdown-schedule" => &mut groups.with_shutdown_schedule,
+                "anomaly-alert-rule" | "action-group" => &mut groups.with_alert,
+                _ => continue,
+            };
+            covered.insert(res.resource_group.as_str());
+        }
+        groups
+    }
+}
+
+/// Resources and links read for one evaluation. An environment beyond these is evaluated in part.
+const MAX_ADVISOR_RESOURCES: usize = 20_000;
+const MAX_ADVISOR_LINKS: usize = 100_000;
+
 pub(super) fn eval_rule_on_resource(
     rule: &RuleMeta,
     res: &LiveResource,
-    all_resources: &[LiveResource],
+    groups: &CoveredGroups<'_>,
     neighbors_map: &HashMap<String, Vec<Value>>,
     res_index: &HashMap<&str, &LiveResource>,
     cfg: &AdvisorConfigState,
@@ -234,12 +262,7 @@ pub(super) fn eval_rule_on_resource(
             if res.resource_type != "log-workspace" {
                 return None;
             }
-            let dcr_rgs: BTreeSet<&str> = all_resources
-                .iter()
-                .filter(|r| r.resource_type == "data-collection-rule")
-                .map(|r| r.resource_group.as_str())
-                .collect();
-            let has_dcr = dcr_rgs.contains(res.resource_group.as_str());
+            let has_dcr = groups.with_collection_rule.contains(res.resource_group.as_str());
             Some((
                 !has_dcr,
                 0.0,
@@ -278,12 +301,7 @@ pub(super) fn eval_rule_on_resource(
             if res.resource_type != "compute.vm" {
                 return None;
             }
-            let scheduled_rgs: BTreeSet<&str> = all_resources
-                .iter()
-                .filter(|r| r.resource_type == "compute.vm-shutdown-schedule")
-                .map(|r| r.resource_group.as_str())
-                .collect();
-            let has_shutdown = scheduled_rgs.contains(res.resource_group.as_str());
+            let has_shutdown = groups.with_shutdown_schedule.contains(res.resource_group.as_str());
             let low_status = res.status.to_ascii_lowercase();
             let deallocated = low_status.contains("deallocated") || low_status.contains("stopped");
             // Sensitive to low_cpu_threshold_p95: higher threshold flags more dev/CI VMs without shutdown schedules
@@ -676,18 +694,8 @@ pub(super) fn eval_rule_on_resource(
             if res.resource_type != "resource-group" {
                 return None;
             }
-            let alert_rgs: BTreeSet<&str> = all_resources
-                .iter()
-                .filter(|r| {
-                    matches!(
-                        r.resource_type.as_str(),
-                        "anomaly-alert-rule" | "action-group"
-                    )
-                })
-                .map(|r| r.resource_group.as_str())
-                .collect();
-            let covered = alert_rgs.contains(res.name.as_str())
-                || alert_rgs.contains(res.resource_group.as_str());
+            let covered = groups.with_alert.contains(res.name.as_str())
+                || groups.with_alert.contains(res.resource_group.as_str());
             Some((
                 !covered,
                 0.0,
@@ -818,7 +826,8 @@ pub async fn evaluate_live(
     };
     let ri_term = ri_term_override
         .filter(|s| matches!(*s, "P1Y" | "P3Y"))
-        .unwrap_or(cfg.ri_term.as_str());
+        .unwrap_or(cfg.ri_term.as_str())
+        .to_string();
     let ri_lookback = ri_lookback_override
         .filter(|d| matches!(*d, 7 | 14 | 30 | 60))
         .unwrap_or(cfg.lookback_days);
@@ -827,42 +836,16 @@ pub async fn evaluate_live(
         return unmeasured_snapshot("db_unconfigured", cfg);
     }
 
-    let cached_hit = if force_refresh {
+    let cached = if force_refresh {
         None
     } else {
         let guard = db_raw_cache().read().await;
-        guard.as_ref().and_then(|c| {
-            let age = c.fetched_at.elapsed();
-            if age < DB_CACHE_TTL {
-                Some((
-                    c.snapshot_id.clone(),
-                    c.latest_seen.clone(),
-                    c.resources.clone(),
-                    c.rg_counts.clone(),
-                    c.rtype_set.clone(),
-                    c.neighbors_map.clone(),
-                    c.audit_changes.clone(),
-                    age.as_secs(),
-                ))
-            } else {
-                None
-            }
-        })
+        guard.as_ref().filter(|c| c.fetched_at.elapsed() < DB_CACHE_TTL).cloned()
     };
-
-    let (
-        snapshot_id,
-        latest_seen,
-        raw_resources,
-        rg_counts,
-        rtype_set,
-        neighbors_map,
-        audit_changes,
-        cache_age_seconds,
-    ) = if let Some(hit) = cached_hit {
+    let inventory = if let Some(hit) = cached {
         hit
     } else {
-        let onto_inv_sql = "SELECT 'ontology-live:' || COALESCE(revision, 1)::text AS snapshot_id, \
+        let onto_inv_sql = format!("SELECT 'ontology-live:' || COALESCE(revision, 1)::text AS snapshot_id, \
                                 id AS resource_id, \
                                 COALESCE(NULLIF(properties->>'type', ''), NULLIF(properties->'properties'->>'providerType', ''), object_type) AS resource_type, \
                                 COALESCE(to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') AS last_seen_iso, \
@@ -877,37 +860,41 @@ pub async fn evaluate_live(
                                 END::text AS doc_json \
                                 FROM ontology_resource \
                                 WHERE object_type = 'Resource' \
-                                ORDER BY updated_at DESC NULLS LAST \
-                                LIMIT 2500";
-        let snap_inv_sql = "SELECT r.snapshot_id, r.resource_id, r.resource_type, \
+                                ORDER BY updated_at DESC NULLS LAST, id \
+                                LIMIT {MAX_ADVISOR_RESOURCES}");
+        let snap_inv_sql = format!("SELECT r.snapshot_id, r.resource_id, r.resource_type, \
                                 COALESCE(to_char(r.last_seen AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') AS last_seen_iso, \
-                                COALESCE(p.body, r.props::text, '{}') AS doc_json \
+                                COALESCE(p.body, r.props::text, '{{}}') AS doc_json \
                                 FROM ( \
                                   SELECT DISTINCT ON (resource_id) snapshot_id, resource_id, resource_type, props, props_digest, last_seen \
                                   FROM inventory_snapshot_resource_row \
                                   ORDER BY resource_id, last_seen DESC NULLS LAST \
                                 ) r \
                                 LEFT JOIN inventory_snapshot_properties p ON p.digest = r.props_digest \
-                                LIMIT 2500";
+                                LIMIT {MAX_ADVISOR_RESOURCES}");
 
-        let links_sql = "SELECT from_id, link_type, to_id FROM ontology_link LIMIT 4000";
+        // Containment tells no rule anything, so it is what a very large environment loses first.
+        let links_sql = format!(
+            "SELECT from_id, link_type, to_id FROM ontology_link \
+             ORDER BY link_type = 'contains', from_id, link_type, to_id LIMIT {MAX_ADVISOR_LINKS}"
+        );
         let audit_sql = "SELECT seq, action_kind, mode, COALESCE(NULLIF(entry->>'outcome', ''), mode) AS outcome, \
                              COALESCE(to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') AS ts \
                              FROM audit_log ORDER BY seq DESC LIMIT 30";
 
         let (onto_res, links_res, audit_res) = tokio::join!(
-            db.query_readonly(onto_inv_sql),
-            db.query_readonly(links_sql),
+            db.query_readonly(&onto_inv_sql),
+            db.query_readonly(&links_sql),
             db.query_readonly(audit_sql),
         );
 
         let inv_rows = match onto_res {
             Ok(r) if !r.rows.is_empty() => r.rows,
-            Ok(_) => match db.query_readonly(snap_inv_sql).await {
+            Ok(_) => match db.query_readonly(&snap_inv_sql).await {
                 Ok(sr) => sr.rows,
                 Err(_) => Vec::new(),
             },
-            Err(_) => match db.query_readonly(snap_inv_sql).await {
+            Err(_) => match db.query_readonly(&snap_inv_sql).await {
                 Ok(sr) => sr.rows,
                 Err(e) => return unmeasured_snapshot(&e, cfg),
             },
@@ -1022,32 +1009,40 @@ pub async fn evaluate_live(
             });
         }
 
-        {
-            let mut wg = db_raw_cache().write().await;
-            *wg = Some(CachedDbRaw {
-                fetched_at: Instant::now(),
-                snapshot_id: snapshot_id.clone(),
-                latest_seen: latest_seen.clone(),
-                resources: raw_resources.clone(),
-                rg_counts: rg_counts.clone(),
-                rtype_set: rtype_set.clone(),
-                neighbors_map: neighbors_map.clone(),
-                audit_changes: audit_changes.clone(),
-            });
-        }
-
-        (
+        let inventory = Arc::new(CachedDbRaw {
+            fetched_at: Instant::now(),
             snapshot_id,
             latest_seen,
-            raw_resources,
+            resources: raw_resources,
             rg_counts,
             rtype_set,
             neighbors_map,
             audit_changes,
-            0_u64,
-        )
+        });
+        *db_raw_cache().write().await = Some(Arc::clone(&inventory));
+        inventory
     };
 
+    // Many resources take long enough to hold up other requests on this thread.
+    let rg_filter = rg_filter.map(str::to_string);
+    let evaluate = tokio::task::spawn_blocking(move || {
+        evaluate_inventory(&inventory, cfg, &dispositions, rg_filter.as_deref(), &ri_term, ri_lookback)
+    });
+    match evaluate.await {
+        Ok(snapshot) => snapshot,
+        Err(error) => std::panic::resume_unwind(error.into_panic()),
+    }
+}
+
+fn evaluate_inventory(
+    inventory: &CachedDbRaw,
+    cfg: AdvisorConfigState,
+    dispositions: &HashMap<String, DispositionRecord>,
+    rg_filter: Option<&str>,
+    ri_term: &str,
+    ri_lookback: u32,
+) -> EvaluationSnapshot {
+    let neighbors_map = &inventory.neighbors_map;
     let excluded_set: BTreeSet<String> = cfg
         .excluded_resource_groups
         .iter()
@@ -1055,8 +1050,8 @@ pub async fn evaluate_live(
         .collect();
 
     let mut excluded_resources_count = 0_usize;
-    let mut all_resources: Vec<LiveResource> = Vec::with_capacity(raw_resources.len());
-    for res in raw_resources {
+    let mut all_resources: Vec<&LiveResource> = Vec::with_capacity(inventory.resources.len());
+    for res in &inventory.resources {
         if excluded_set.contains(&res.resource_group.to_ascii_lowercase()) {
             excluded_resources_count += 1;
             continue;
@@ -1073,10 +1068,10 @@ pub async fn evaluate_live(
         all_resources.push(res);
     }
 
-    let observed_at = if latest_seen.is_empty() {
+    let observed_at = if inventory.latest_seen.is_empty() {
         now_iso()
     } else {
-        latest_seen
+        inventory.latest_seen.clone()
     };
 
     let mut evaluated_rules: Vec<EvaluatedRuleSummary> = Vec::new();
@@ -1091,8 +1086,9 @@ pub async fn evaluate_live(
     let mut pillar_weighted_compliant: HashMap<&str, f64> = HashMap::new();
     let res_index: HashMap<&str, &LiveResource> = all_resources
         .iter()
-        .map(|r| (r.resource_id.as_str(), r))
+        .map(|r| (r.resource_id.as_str(), *r))
         .collect();
+    let groups = CoveredGroups::of(all_resources.iter().copied());
     let now_utc = now_iso();
 
     for rule in rule_catalog() {
@@ -1109,8 +1105,8 @@ pub async fn evaluate_live(
             let Some((is_violation, savings, carbon, ev)) = eval_rule_on_resource(
                 rule,
                 res,
-                &all_resources,
-                &neighbors_map,
+                &groups,
+                neighbors_map,
                 &res_index,
                 &cfg,
                 ri_term,
@@ -1370,8 +1366,9 @@ pub async fn evaluate_live(
         Some((avg * 10.0).round() / 10.0)
     };
 
-    let resource_groups: Vec<Value> = rg_counts
-        .into_iter()
+    let resource_groups: Vec<Value> = inventory
+        .rg_counts
+        .iter()
         .map(|(rg, count)| {
             let excluded = excluded_set.contains(&rg.to_ascii_lowercase());
             json!({ "name": rg, "resource_count": count, "included": !excluded })
@@ -1381,17 +1378,17 @@ pub async fn evaluate_live(
     EvaluationSnapshot {
         measured: true,
         reason: None,
-        snapshot_id,
+        snapshot_id: inventory.snapshot_id.clone(),
         observed_at,
-        cache_age_seconds,
+        cache_age_seconds: inventory.fetched_at.elapsed().as_secs(),
         total_inventory_resources: all_resources.len(),
         excluded_resources_count,
         resource_groups,
-        resource_types: rtype_set.into_iter().collect(),
+        resource_types: inventory.rtype_set.iter().cloned().collect(),
         rules: evaluated_rules,
         overall_score_pct,
         pillar_scores,
-        audit_changes,
+        audit_changes: inventory.audit_changes.clone(),
         config: cfg,
     }
 }

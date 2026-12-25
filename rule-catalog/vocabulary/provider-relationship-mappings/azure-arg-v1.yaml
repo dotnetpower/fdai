@@ -202,6 +202,20 @@ mappings:
     freshness: *freshness
     completeness: *completeness
 
+  - mapping_id: azure.role-assignment-attached-to-resource-identity
+    provider: azure
+    source_identity: azure-resource-graph-complete-generation
+    source_provider_types: [Microsoft.Authorization/roleAssignments]
+    source_property_path: properties.principalId
+    target_provider_types: ["*"]
+    reference_format: resolved_name
+    link_type: attached_to
+    endpoint_orientation: owner_to_referenced
+    source_schema: *arg_schema
+    evidence_method: deterministic-cross-check
+    freshness: *freshness
+    completeness: *completeness
+
   - mapping_id: azure.container-app-depends-on-managed-environment
     provider: azure
     source_identity: azure-resource-graph

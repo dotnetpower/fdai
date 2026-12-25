@@ -620,12 +620,11 @@ fn embedded_update_script_resolves_and_enforces_safe_update_guards() -> Result<(
             && script.contains("--only")
             && script.contains("--direct-pull")
             && script.contains("rollback_updated_components")
-            && script.contains("RESTORE_ACR_PRIVATE_ON_EXIT")
+            && !script.contains("--public-network-enabled true")
             && script.contains("CONSOLE_INGRESS_EXTERNAL")
-            && script.contains("strict private-only ARM import")
             && script.contains("runAsNonRoot: true")
             && script.contains("fdai_ledger_migrator_cmd"),
-        "update-console-azure.sh must support hub.msfdai.com latest discovery, optional key verify, --only, --direct-pull, private ACR policy fallback, full-private ACA readback, AKS securityContext, and rollback"
+        "update-console-azure.sh must support hub.msfdai.com latest discovery, optional key verify, --only, --direct-pull, a registry that stays private, full-private ACA readback, AKS securityContext, and rollback"
     );
     let resolved = crate::hub_update_exec::resolve_update_script()?;
     assert!(

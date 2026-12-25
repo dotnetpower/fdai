@@ -1214,28 +1214,17 @@ fn apply_os_workload_vm_scope(
         return;
     }
 
-    let use_precomputed = onto_index.canon_masks.len() == onto_index.resources.len();
     let mut excluded_linux_vms = 0usize;
     let mut excluded_windows_vms = 0usize;
     let mut total_matched = 0usize;
     let mut workload_priority_matches: Vec<Value> = Vec::new();
     let mut standard_matches: Vec<Value> = Vec::new();
-    let mut seen_ids: HashSet<String> = HashSet::new();
 
-    for (i, res) in onto_index.resources.iter().enumerate() {
-        let res_mask = if use_precomputed {
-            onto_index.canon_masks[i]
-        } else {
-            compute_resource_canon_mask(&res.resource_type_low)
-        };
-        let is_match = (res_mask & hint_canon_mask) != 0
-            || norm_hints
-                .iter()
-                .any(|h| resource_type_matches_token(&res.resource_type_low, h.as_str()));
-        if !is_match || !seen_ids.insert(res.id.clone()) {
-            continue;
-        }
-
+    let matching = onto_index.of_types(|low, mask| {
+        (mask & hint_canon_mask) != 0
+            || norm_hints.iter().any(|h| resource_type_matches_token(low, h))
+    });
+    for (i, res) in matching {
         if is_compute_vm_resource_type(&res.resource_type_low) {
             let live_props = onto_index.live_props.get(&i);
             let vm_os = detect_vm_observed_os(live_props);
@@ -1396,15 +1385,13 @@ mod tests {
 
     fn sample_ontology(resources: Vec<ObservedOntologyResource>) -> GovernanceOntologyIndex {
         let mut by_id = HashMap::with_capacity(resources.len());
-        let mut canon_masks = Vec::with_capacity(resources.len());
         for (i, r) in resources.iter().enumerate() {
             by_id.insert(r.id.clone(), i);
-            canon_masks.push(compute_resource_canon_mask(&r.resource_type_low));
         }
         GovernanceOntologyIndex {
             resources,
             by_id,
-            canon_masks,
+            type_index: Default::default(),
             live_props: HashMap::new(),
             latest_updated_secs: 1_796_000_000,
             db_measured: true,

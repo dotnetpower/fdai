@@ -111,6 +111,13 @@ pub(super) fn apply_observed_properties(node: &mut SecurityNode, resource_type: 
     if let Some(capped) = daily_log_quota_capped(resource_type, arm) {
         node.daily_log_quota_capped = capped;
     }
+    if let Some(open) = super::public_exposure::open_to_internet(resource_type, arm) {
+        node.public_network_access_enabled = open;
+        // Blobs that may be shared without a sign-in need no further step.
+        node.is_internet_exposed = open
+            && resource_type == "object-storage"
+            && arm["allowBlobPublicAccess"].as_bool() == Some(true);
+    }
 }
 
 /// Whether an inventory link binds a user-assigned identity to a workload. The collector stores
@@ -141,12 +148,12 @@ fn worm_is_locked(arm: &Value) -> Option<bool> {
 }
 
 #[derive(Default)]
-struct Tally {
+pub(super) struct Tally {
     outcome: SubscriptionShieldLiveRuleOutcome,
 }
 
 impl Tally {
-    fn add(&mut self, resource_id: &str, meets_rule: Option<bool>) {
+    pub(super) fn add(&mut self, resource_id: &str, meets_rule: Option<bool>) {
         match meets_rule {
             Some(true) => self.outcome.compliant += 1,
             Some(false) => {
@@ -162,7 +169,7 @@ impl Tally {
     }
 
     /// `None` when no resource was in scope, so the rule has no evidence either way.
-    fn finish(mut self, observed_at_ms: i64) -> Option<SubscriptionShieldLiveRuleOutcome> {
+    pub(super) fn finish(mut self, observed_at_ms: i64) -> Option<SubscriptionShieldLiveRuleOutcome> {
         let decided = self.outcome.violated + self.outcome.compliant;
         self.outcome.total_evaluated = decided + self.outcome.abstained;
         self.outcome.evaluated = self.outcome.total_evaluated > 0;
@@ -245,10 +252,12 @@ pub(super) async fn load_inventory_shield_outcomes(db: &DbHandle) -> ShieldOutco
     let identity_sql = "SELECT l.from_id, COUNT(DISTINCT l.to_id) \
          FROM ontology_link l JOIN ontology_resource t ON t.id = l.to_id \
          WHERE l.link_type = 'depends_on' AND t.properties->>'type' = 'managed-identity' \
-         GROUP BY l.from_id LIMIT 5000";
-    let (index, identity_rows) = tokio::join!(
+         GROUP BY l.from_id";
+    // The attack paths of the security screen decide the rules about paths.
+    let (index, identity_rows, shield) = tokio::join!(
         load_governance_ontology_index(db),
         db.query_single_readonly(identity_sql),
+        crate::domains::governance::load_live_subscription_shield_cached(db),
     );
     if !index.db_measured {
         return ShieldOutcomes::new();
@@ -260,7 +269,9 @@ pub(super) async fn load_inventory_shield_outcomes(db: &DbHandle) -> ShieldOutco
             .map(|row| (cell_str(row, 0), cell_i64(row, 1).unwrap_or(0)))
             .collect::<HashMap<String, i64>>()
     });
-    evaluate_shield_signatures(&index, identity_counts.as_ref())
+    let mut outcomes = evaluate_shield_signatures(&index, identity_counts.as_ref());
+    overlay_shield_outcomes(&mut outcomes, &super::parse_operator_shield_outcomes(&shield));
+    outcomes
 }
 
 /// Puts the outcomes another evaluator reported over `base`. An entry that was not evaluated
@@ -276,8 +287,11 @@ pub(super) fn overlay_shield_outcomes(base: &mut ShieldOutcomes, reported: &Shie
 /// Why a signature has no outcome, in words for the rule list and detail.
 pub(super) fn not_evaluated_reason_ko(signature: &str) -> &'static str {
     match signature {
-        "AP-01" | "AP-03" | "AP-11" => {
-            "노출 지점과 권한 할당을 잇는 관계를 인벤토리가 아직 제공하지 않아 공격 경로를 판정할 수 없습니다."
+        "AP-01" | "AP-03" => {
+            "구독의 공격 경로를 아직 계산하지 못해 판정할 수 없습니다."
+        }
+        "AP-11" => {
+            "보호 설정을 끌 수 있는 권한을 아직 계산하지 않아 판정할 수 없습니다."
         }
         "AP-04" => {
             "구독의 Defender for Cloud 요금제와 Azure Policy 할당을 아직 수집하지 않아 판정할 수 없습니다."

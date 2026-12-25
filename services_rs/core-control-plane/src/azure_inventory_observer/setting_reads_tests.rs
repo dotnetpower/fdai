@@ -240,7 +240,7 @@ async fn assignments_of_one_role_share_one_read_of_its_permissions() {
     let (base, calls) = azure(|path, _| {
         path.ends_with("/pull").then(|| {
             json!({ "properties": { "roleName": "AcrPull", "permissions": [
-                { "actions": ["registries/pull/read"], "dataActions": [] } ] } })
+                { "actions": ["registries/pull/read"], "notActions": ["registries/push/write"], "dataActions": [] } ] } })
         })
     })
     .await;
@@ -250,7 +250,13 @@ async fn assignments_of_one_role_share_one_read_of_its_permissions() {
     };
     let mut rows = vec![assignment("/a", "pull"), assignment("/b", "pull"), assignment("/c", "gone")];
     read(&SettingReadCache::default(), &base, &mut rows).await;
-    let expected = json!({ "role_name": "AcrPull", "role_actions": ["registries/pull/read"], "role_data_actions": [] });
+    let expected = json!({
+        "role_name": "AcrPull",
+        "role_actions": ["registries/pull/read"],
+        "role_not_actions": ["registries/push/write"],
+        "role_data_actions": [],
+        "role_not_data_actions": [],
+    });
     assert_eq!(observed(&rows[0]), &expected);
     assert_eq!(observed(&rows[1]), &expected);
     assert!(observed(&rows[2]).is_null());

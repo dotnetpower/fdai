@@ -203,8 +203,14 @@ pub(super) fn run_ontology_graph_causal_analysis(
             .get("link_type")
             .and_then(Value::as_str)
             .unwrap_or("linked_to");
-        let src = short_ontology_node_label(raw_from);
-        let dst = short_ontology_node_label(raw_to);
+        // A workload links to what it depends on, and trouble there is what reaches the workload.
+        let (cause, effect) = if crate::repos::governance::impact_runs_to_holder(link_type) {
+            (raw_to, raw_from)
+        } else {
+            (raw_from, raw_to)
+        };
+        let src = short_ontology_node_label(cause);
+        let dst = short_ontology_node_label(effect);
         if src.is_empty() || dst.is_empty() || src == dst {
             continue;
         }
@@ -835,14 +841,14 @@ mod tests {
             "edge_count": 2,
             "edges": [
                 {
-                    "from_id": "/subscriptions/sub-1/resourceGroups/rg-app/providers/Microsoft.Network/virtualNetworks/vnet-core",
-                    "to_id": "/subscriptions/sub-1/resourceGroups/rg-app/providers/Microsoft.ContainerService/managedClusters/aks-prod",
+                    "from_id": "/subscriptions/sub-1/resourceGroups/rg-app/providers/Microsoft.ContainerService/managedClusters/aks-prod",
+                    "to_id": "/subscriptions/sub-1/resourceGroups/rg-app/providers/Microsoft.Network/virtualNetworks/vnet-core",
                     "link_type": "routes_to",
                     "hop_depth": 1
                 },
                 {
-                    "from_id": "/subscriptions/sub-1/resourceGroups/rg-app/providers/Microsoft.ContainerService/managedClusters/aks-prod",
-                    "to_id": "/subscriptions/sub-1/resourceGroups/rg-app/providers/Microsoft.DBforPostgreSQL/flexibleServers/psql-orders",
+                    "from_id": "/subscriptions/sub-1/resourceGroups/rg-app/providers/Microsoft.DBforPostgreSQL/flexibleServers/psql-orders",
+                    "to_id": "/subscriptions/sub-1/resourceGroups/rg-app/providers/Microsoft.ContainerService/managedClusters/aks-prod",
                     "link_type": "depends_on",
                     "hop_depth": 2
                 }
@@ -874,8 +880,8 @@ mod tests {
             "node_count": 3,
             "edge_count": 3,
             "edges": [
-                { "from_id": "a/vnet-a", "to_id": "a/aks-b", "link_type": "routes_to", "hop_depth": 1 },
-                { "from_id": "a/aks-b", "to_id": "a/psql-c", "link_type": "depends_on", "hop_depth": 2 },
+                { "from_id": "a/aks-b", "to_id": "a/vnet-a", "link_type": "routes_to", "hop_depth": 1 },
+                { "from_id": "a/psql-c", "to_id": "a/aks-b", "link_type": "depends_on", "hop_depth": 2 },
                 { "from_id": "a/psql-c", "to_id": "a/vnet-a", "link_type": "peered_with", "hop_depth": 3 }
             ]
         });
@@ -908,15 +914,15 @@ mod tests {
             "available": true,
             "edges": [
                 {
-                    "from_id": "scope-1/vnet-a",
-                    "to_id": "scope-1/aks-b",
+                    "from_id": "scope-1/aks-b",
+                    "to_id": "scope-1/vnet-a",
                     "link_type": "depends_on",
                     "granger_r2_gain": 0.62,
                     "unless_inhibitors": ["zero_trust_nsg_guard", "private_endpoint_isolation"]
                 },
                 {
-                    "from_id": "scope-1/aks-b",
-                    "to_id": "scope-1/psql-c",
+                    "from_id": "scope-1/psql-c",
+                    "to_id": "scope-1/aks-b",
                     "link_type": "depends_on",
                     "granger_r2_gain": 0.54
                 }
@@ -945,7 +951,7 @@ mod tests {
         let prior_only = json!({
             "available": true,
             "edges": [
-                { "from_id": "scope-1/vnet-a", "to_id": "scope-1/psql-c", "link_type": "depends_on" }
+                { "from_id": "scope-1/psql-c", "to_id": "scope-1/vnet-a", "link_type": "depends_on" }
             ]
         });
         let prior_res =
@@ -1053,7 +1059,7 @@ mod tests {
         };
         let tools = AutonomousToolBundle::default();
         let ungrounded_graph = json!({
-            "edges": [{"from_id": "scope-1/vm-a", "to_id": "scope-1/db-b", "link_type": "depends_on"}],
+            "edges": [{"from_id": "scope-1/db-b", "to_id": "scope-1/vm-a", "link_type": "depends_on"}],
             "empirical_telemetry_nodes": 0,
             "node_telemetry": {},
             "hot_calibration_brier_ema": 0.27,
@@ -1076,7 +1082,7 @@ mod tests {
         assert!(r_ungrounded.prompt_block.contains("open_preventive_gaps=5"));
 
         let grounded_graph = json!({
-            "edges": [{"from_id": "scope-1/vm-a", "to_id": "scope-1/db-b", "link_type": "depends_on", "granger_r2_gain": 0.65}],
+            "edges": [{"from_id": "scope-1/db-b", "to_id": "scope-1/vm-a", "link_type": "depends_on", "granger_r2_gain": 0.65}],
             "empirical_telemetry_nodes": 2,
             "node_telemetry": {"vm-a": 0.85, "db-b": 0.72},
             "observed_inhibitor_states": {"zero_trust_nsg_guard": true},

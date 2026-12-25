@@ -735,6 +735,13 @@ pub(super) fn build_notifications(
             .get(f.choke_point_node_id.as_str())
             .map_or(f.choke_point_node_id.as_str(), |n| n.name.as_str());
 
+        let route = f
+            .hop_node_ids
+            .iter()
+            .map(|id| nodes_by_id.get(id.as_str()).map_or(id.as_str(), |n| n.name.as_str()))
+            .collect::<Vec<_>>()
+            .join(" -> ");
+
         let title_en = format!(
             "[FDAI {}][{}] {} — Choke Point: {}",
             f.severity.label(),
@@ -764,7 +771,7 @@ pub(super) fn build_notifications(
         let body_en = format!(
             "{} | Path: {} | Recommended HIL Action (shadow mode): `{}` on `{}` | MITRE: {}",
             f.summary_en,
-            f.hop_node_ids.join(" -> "),
+            route,
             f.recommended_action_type,
             choke_name,
             f.mitre_techniques.join(", ")
@@ -772,7 +779,7 @@ pub(super) fn build_notifications(
         let body_ko = format!(
             "{} | 공격 경로: {} | 권장 승인 조치(Shadow 모드, 자동변경 없음): `{}` (`{}`) | MITRE: {}",
             f.summary_ko,
-            f.hop_node_ids.join(" -> "),
+            route,
             f.recommended_action_type,
             choke_name,
             f.mitre_techniques.join(", ")

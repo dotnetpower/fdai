@@ -740,121 +740,59 @@ pub(super) fn recompute_corroborated_priority(
 pub async fn fetch_live_ontology_workloads(db: &DbHandle) -> Vec<OntologyWorkloadRef> {
     let sql = "SELECT id, COALESCE(properties->>'name', id), \
                       COALESCE(properties->>'resource_type', properties->>'type', ''), \
-                      properties::text \
+                      (properties->'properties')::text \
                FROM ontology_resource \
                WHERE object_type = 'Resource' \
-               AND (COALESCE(properties->>'resource_type', properties->>'type', '') ILIKE '%aks%' \
-                    OR COALESCE(properties->>'resource_type', properties->>'type', '') ILIKE '%kubernetes%' \
-                    OR COALESCE(properties->>'resource_type', properties->>'type', '') ILIKE '%container%' \
-                    OR COALESCE(properties->>'resource_type', properties->>'type', '') ILIKE '%web%' \
-                    OR COALESCE(properties->>'resource_type', properties->>'type', '') ILIKE '%vm%' \
-                    OR COALESCE(properties->>'resource_type', properties->>'type', '') ILIKE '%registry%' \
-                    OR COALESCE(properties->>'resource_type', properties->>'type', '') ILIKE '%frontdoor%' \
-                    OR COALESCE(properties->>'resource_type', properties->>'type', '') ILIKE '%waf%' \
-                    OR COALESCE(properties->>'resource_type', properties->>'type', '') ILIKE '%gateway%') \
-               ORDER BY updated_at DESC LIMIT 300";
-    let Ok(res) = db.query_single_readonly(sql).await else {
+               AND COALESCE(properties->>'resource_type', properties->>'type', '') \
+                   ~* 'aks|kubernetes|container|web|function|vm|registry|frontdoor|waf|gateway' \
+               AND lower(COALESCE(properties->>'type', '')) !~ 'extension|run-command|schedule' \
+               ORDER BY updated_at DESC, id LIMIT 5000";
+    let (res, public) = tokio::join!(
+        db.query_single_readonly(sql),
+        crate::repos::governance::public_exposure::load_public_resources(db),
+    );
+    let Ok(res) = res else {
         return Vec::new();
     };
+    let public = public.unwrap_or_default();
 
-    // Detect if subscription/RG has an active Front Door / Application Gateway WAF resource.
-    let mut waf_rgs: BTreeSet<String> = BTreeSet::new();
-    let mut raw_rows: Vec<(String, String, String, Value)> = Vec::with_capacity(res.rows.len());
+    let mut workloads: Vec<OntologyWorkloadRef> = Vec::with_capacity(res.rows.len());
     for row in &res.rows {
         let rid = cell_str(row, 0);
         let name = cell_str(row, 1);
-        let rtype = cell_str(row, 2);
-        let props = parse_json_cell(row, 3);
-        let rtype_low = rtype.to_ascii_lowercase();
-        let name_low = name.to_ascii_lowercase();
-        if rtype_low.contains("waf")
-            || rtype_low.contains("frontdoor")
-            || rtype_low.contains("applicationgateway")
-            || name_low.contains("waf")
-            || name_low.contains("afd")
-        {
-            if let Some(rg) = extract_resource_group(&rid) {
-                waf_rgs.insert(rg);
-            }
-        }
-        raw_rows.push((rid, name, rtype, props));
-    }
-
-    let mut workloads: Vec<OntologyWorkloadRef> = Vec::with_capacity(raw_rows.len());
-    for (rid, name, rtype, props) in raw_rows {
-        let inner = props.get("properties").unwrap_or(&props);
-        let private_cluster = inner
+        let stored = parse_json_cell(row, 3);
+        let arm = &stored["properties"];
+        let private_only = arm
             .pointer("/apiServerAccessProfile/enablePrivateCluster")
             .and_then(Value::as_bool)
-            .unwrap_or(false);
-        let pub_net = inner
-            .get("publicNetworkAccess")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        let private_only = private_cluster || pub_net == "disabled";
-
-        let has_ingress = inner
-            .pointer("/configuration/ingress/external")
-            .and_then(Value::as_bool)
             .unwrap_or(false)
-            || inner
-                .get("fqdn")
-                .and_then(Value::as_str)
-                .is_some_and(|s| !s.is_empty())
-            || inner
-                .get("defaultHostName")
-                .and_then(Value::as_str)
-                .is_some_and(|s| !s.is_empty());
-
-        let internet_exposed = !private_only && (has_ingress || pub_net == "enabled");
-        let rg = extract_resource_group(&rid).unwrap_or_default();
-        let waf_protected = !rg.is_empty() && waf_rgs.contains(&rg);
-        let repo_hint = props
-            .pointer("/tags/repository")
-            .or_else(|| props.pointer("/tags/repo"))
-            .or_else(|| props.pointer("/tags/service"))
-            .or_else(|| props.pointer("/tags/app"))
-            .and_then(Value::as_str)
+            || arm["publicNetworkAccess"].as_str().is_some_and(|v| v.eq_ignore_ascii_case("disabled"));
+        let repo_hint = ["repository", "repo", "service", "app"]
+            .iter()
+            .find_map(|tag| stored["tags"][*tag].as_str())
             .unwrap_or(&name)
             .to_string();
-
-        let image_digest = inner
-            .pointer("/imageDigest")
-            .or_else(|| inner.pointer("/template/containers/0/image"))
-            .or_else(|| inner.pointer("/containers/0/imageID"))
-            .or_else(|| inner.pointer("/containers/0/image"))
-            .or_else(|| props.pointer("/tags/image_digest"))
-            .or_else(|| props.pointer("/tags/image"))
+        let image = arm
+            .pointer("/template/containers/0/image")
+            .or_else(|| arm.pointer("/containers/0/properties/image"))
+            .or_else(|| stored.pointer("/tags/image_digest"))
+            .or_else(|| stored.pointer("/tags/image"))
             .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim()
-            .to_string();
+            .unwrap_or("");
 
         workloads.push(OntologyWorkloadRef {
+            internet_exposed: public.contains(&rid),
+            // A firewall in the same resource group does not prove that traffic passes it.
+            waf_protected: false,
+            private_network_only: private_only,
+            image_digest: image.trim().to_string(),
+            repo_hint,
             resource_id: rid,
             name,
-            resource_type: rtype,
-            repo_hint,
-            image_digest,
-            internet_exposed,
-            waf_protected,
-            private_network_only: private_only,
+            resource_type: cell_str(row, 2),
         });
     }
     workloads
-}
-
-pub(super) fn extract_resource_group(arm_id: &str) -> Option<String> {
-    let parts: Vec<&str> = arm_id.split('/').collect();
-    for pair in parts.windows(2) {
-        if let [k, v] = pair {
-            if k.eq_ignore_ascii_case("resourcegroups") && !v.is_empty() {
-                return Some(v.to_ascii_lowercase());
-            }
-        }
-    }
-    None
 }
 
 /// Reads the active PR Gate & SLA policy row from PostgreSQL (or sensible defaults).
