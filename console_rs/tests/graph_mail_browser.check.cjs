@@ -88,8 +88,12 @@ const said = (p, text) => p.waitForFunction((t) => document.querySelector("#slGr
 async function shot(p, name, selector) {
   if (!SHOTS) return;
   fs.mkdirSync(SHOTS, { recursive: true });
+  const size = p.viewportSize();
+  await p.setViewportSize({ width: size.width, height: 2600 });
+  await p.locator(selector).evaluate((n) => n.scrollIntoView({ block: "center" }));
   await p.waitForTimeout(300);
   await p.locator(selector).screenshot({ path: path.join(SHOTS, `${name}.png`) });
+  await p.setViewportSize(size);
 }
 const fits = (p, selector) => p.evaluate((s) => {
   const n = document.querySelector(s);
@@ -97,41 +101,136 @@ const fits = (p, selector) => p.evaluate((s) => {
 }, selector);
 const URL_CARD = `/settings/integrations${CARD}`;
 
-async function connect(browser, origin) {
+const row = (p, n) => p.locator("#slGraphMailResult .mm-list > li").nth(n).innerText();
+const identity = { object_id: IDENTITY, client_id: APP, tenant_id: TENANT, user_assigned: true };
+const readOnlyText = "이 콘솔은 읽기 전용이라 저장할 수 없습니다";
+
+const M365_APP = "66666666-8888-7777-6666-555555555555";
+const SIGNED_IN_CHECK = { result: "ready_for_test_mail", steps: SIGNED_IN, identity, m365_app: { object_id: M365_APP, tenant_id: TENANT }, core: core() };
+const NOT_APPROVED = { result: "failed", steps: steps(["passed"], ["passed"], ["failed", "graph_m365_sign_in_failed:aadsts_700016"], ["skipped"]), identity, m365_app: null, core: core() };
+const NOT_CONFIGURED = { result: "failed", steps: steps(["failed", "sender_required"], ["passed"], ["skipped"], ["skipped"]), identity, m365_app: null, core: core() };
+const step = (p, n) => p.locator("#slGraphMailSteps > li").nth(n);
+
+/** The normal way: the deployment prepared the app, and the administrator approves it at Microsoft. */
+async function approve(browser, origin) {
   const fx = {
-    GET: [200, EMPTY],
-    PATCH: [200, { ...READY, persisted: true }],
-    "POST /check": [200, { result: "ready_for_test_mail", steps: SIGNED_IN, identity: { object_id: IDENTITY, client_id: APP, tenant_id: TENANT, user_assigned: true }, core: core() }],
+    GET: [200, { ...EMPTY, prepared_app_id: APP }],
+    PATCH: [200, { ...READY, prepared_app_id: APP, persisted: true }],
+    "POST /check": [200, NOT_APPROVED],
     "POST /test-mail": [200, { last_test: { at_utc: "2026-01-01T00:00:00Z", accepted: true, code: null, recipient_masked: "op***@example.com" }, recorded: true }],
   };
   const p = await open(browser, origin, URL_CARD, fx);
   await badge(p, "설정 안 됨");
-  check("another tenant is the first choice", (await p.getAttribute("#slGraphMailOther", "aria-pressed")) === "true");
-  check("nothing to save or send yet", (await p.isDisabled("#slGraphMailSave")) && (await p.isDisabled("#slGraphMailTest")));
+  check("a prepared app needs no command and no typed ID", (await step(p, 0).innerText()).includes("완료") && (await step(p, 0).locator("details").count()) === 0 && (await p.isHidden("#slGraphMailTenant")), await step(p, 0).innerText());
+  check("the approval waits for a sender", await p.isDisabled("#slGraphMailApprove"));
+  await shot(p, "steps-empty", CARD);
   await p.fill("#slGraphMailSender", SAVED.sender);
-  await p.fill("#slGraphMailTenant", TENANT);
-  await p.fill("#slGraphMailClient", APP);
-  check("an unsaved form cannot send mail", await p.isDisabled("#slGraphMailTest"));
-  await p.click("#slGraphMailCheck");
-  await said(p, "콘솔과 Core 모두 로그인까지 정상입니다");
-  const result = await p.innerText("#slGraphMailResult");
-  check("the permission stays unconfirmed after a check", result.includes("확인 필요") && result.includes("시험 메일로 확인"), result);
-  await p.click(`${CARD} summary`);
-  const setup = await p.innerText("#slGraphMailSetupBody");
-  check("setup is filled from the identity and the form", setup.includes(`"subject":"${IDENTITY}"`) && setup.includes(`"name":"fdai-core"`) && setup.includes(`"subject":"${CORE_IDENTITY}"`) && setup.includes("EmailAddresses -eq 'fdai@example.com'") && setup.includes(`az ad sp create --id "${APP}"`), setup);
-  await shot(p, "checked-desktop", CARD);
-  await p.click("#slGraphMailSave");
-  await said(p, "저장했습니다");
-  await badge(p, "시험 메일 필요");
+  await shot(p, "steps-ready", CARD);
+  let asked = "";
+  await p.route("https://login.microsoftonline.com/**", (route) => {
+    asked = route.request().url();
+    const q = new URL(asked).searchParams;
+    return route.fulfill({ status: 302, headers: { location: `${q.get("redirect_uri")}?admin_consent=True&tenant=${TENANT}&state=${q.get("state")}&scope=x` } });
+  });
+  await p.click("#slGraphMailApprove");
+  await said(p, "반영되는지 확인하고 있습니다");
+  const url = new URL(asked);
+  check("the approval goes to the sender's tenant with one harmless permission", url.pathname === "/example.com/v2.0/adminconsent" && url.searchParams.get("client_id") === APP && url.searchParams.get("scope") === "https://graph.microsoft.com/User.Read" && url.searchParams.get("redirect_uri") === `${origin}/settings/integrations`, asked);
+  check("the answer leaves the address", !/admin_consent|state=/.test(p.url()), p.url());
+  check("the sender comes back and the tenant is filled in", (await p.inputValue("#slGraphMailSender")) === SAVED.sender && (await p.inputValue("#slGraphMailTenant")) === TENANT);
+  await p.waitForFunction(() => document.querySelector("#slGraphMailSteps")?.textContent.includes("반영 확인 중"), null, { timeout: 8000 });
+  check("the button is gone while Microsoft applies the approval", (await p.locator("#slGraphMailApprove").count()) === 0);
+  await shot(p, "steps-waiting", CARD);
+  check("nothing is saved by the approval itself", !p.sent.some(([key]) => key === "PATCH"));
+  fx["POST /check"] = [200, SIGNED_IN_CHECK];
+  await p.waitForFunction(() => document.querySelector("#slGraphMailMessage")?.textContent.includes("승인을 확인했습니다"), null, { timeout: 12000 });
+  const command = await step(p, 2).innerText();
+  check("the mailbox command has no placeholder left", (await step(p, 1).innerText()).includes("승인됨") && command.includes(`-ObjectId "${M365_APP}"`) && command.includes(`-AppId "${APP}"`) && command.includes("EmailAddresses -eq 'fdai@example.com'") && !/<[^>]+>/.test(command), command);
+  await shot(p, "steps-approved", CARD);
+  await p.click("#slGraphMailConnect");
+  await said(p, "연결하고 저장했습니다");
+  check("the mailbox step stays until a test mail was accepted", (await p.isHidden("#slGraphMailInputs")) && (await p.isHidden("#slGraphMailActions")) && (await step(p, 2).innerText()).includes(M365_APP));
+  await shot(p, "steps-saved", CARD);
   await p.click("#slGraphMailTest");
   await badge(p, "연결됨");
-  check("requests carry only what the form shows", JSON.stringify(p.sent) === JSON.stringify([["POST /check", SAVED], ["PATCH", SAVED], ["POST /test-mail", { recipient: "" }]]), JSON.stringify(p.sent));
-  await p.fill("#slGraphMailSender", "x$(id)@example.com");
-  check("unusual input never reaches a command", !(await p.innerText("#slGraphMailSetupBody")).includes("$(id)"));
-  await p.click("#slGraphMailSame");
+  check("the steps leave once mail works", await p.isHidden("#slGraphMailForm"));
+  check("no page error", !p.errors.length, p.errors);
+  await p.context().close();
+}
+
+/** Answers that must not be used, and the reason when the administrator refuses. */
+async function refusals(browser, origin) {
+  const fx = { GET: [200, { ...EMPTY, prepared_app_id: APP }], "POST /check": [200, NOT_APPROVED] };
+  const answer = (q) => `/settings/integrations?${q}`;
+  let p = await open(browser, origin, answer(`admin_consent=True&tenant=${TENANT}&state=forged`), fx);
+  await said(p, "이 화면에서 시작한 승인이 아니어서");
+  check("a forged approval fills in nothing", (await p.inputValue("#slGraphMailTenant")) === "" && p.sent.length === 0 && !p.url().includes("forged"));
+  const store = (state) => p.evaluate(([s, app]) => sessionStorage.setItem("fdai-graph-mail-approval", JSON.stringify({ state: s, sender: "fdai@example.com", client_id: app })), [state, APP]);
+  await store("s1");
+  await p.goto(origin + answer("error=access_denied&error_description=x&admin_consent=True&state=s1"));
+  await said(p, "승인되지 않았습니다");
+  check("a refusal keeps the sender and asks again", (await p.inputValue("#slGraphMailSender")) === SAVED.sender && (await p.isEnabled("#slGraphMailApprove")));
+  fx["POST /check"] = [200, { ...NOT_APPROVED, steps: steps(["passed"], ["passed"], ["failed", "graph_m365_sign_in_failed:aadsts_700213"], ["skipped"]) }];
+  await store("s2");
+  await p.goto(origin + answer(`admin_consent=True&tenant=${TENANT}&state=s2`));
+  await said(p, "아직 연결되지 않았습니다");
+  await step(p, 0).locator("summary").click();
+  const fixes = await step(p, 0).innerText();
+  check("a trust problem is shown on step 1 with its repair", fixes.includes("확인 필요") && fixes.includes(`APP_ID="${APP}"`) && fixes.includes(`"subject":"${IDENTITY}"`) && !fixes.includes('"name":"fdai-core"') && fixes.includes('--query "web.redirectUris[]"'), fixes);
+  await p.context().close();
+}
+
+/** Without a prepared app: the commands, the typed IDs, and the same-tenant setup. */
+async function connect(browser, origin) {
+  const fx = {
+    GET: [200, EMPTY],
+    PATCH: [200, { ...READY, persisted: true }],
+    "POST /check": [200, NOT_CONFIGURED],
+    "POST /test-mail": [200, { last_test: { at_utc: "2026-01-01T00:00:00Z", accepted: true, code: null, recipient_masked: "op***@example.com" }, recorded: true }],
+  };
+  const p = await open(browser, origin, URL_CARD, fx);
+  await badge(p, "설정 안 됨");
+  check("another tenant is the first choice", await p.isChecked("#slGraphMailOther"));
+  check("an empty form has nothing to run, and no test mail yet", (await p.isDisabled("#slGraphMailConnect")) && (await p.isHidden("#slGraphMailTestArea")));
+  await step(p, 0).locator("summary").click();
+  await p.waitForFunction((id) => document.querySelector("#slGraphMailSteps")?.textContent.includes(id), CORE_IDENTITY, { timeout: 8000 });
+  const create = await step(p, 0).innerText();
+  check("the command is filled from the identities and stays open", create.includes(`"subject":"${IDENTITY}"`) && create.includes('"name":"fdai-core"') && create.includes(`--web-redirect-uris "${origin}/settings/integrations"`), create);
+  await shot(p, "steps-commands", CARD);
+  await p.fill("#slGraphMailSender", SAVED.sender);
+  await p.click("#slGraphMailManualTitle");
+  await p.fill("#slGraphMailTenant", TENANT);
+  await p.fill("#slGraphMailClient", APP);
+  await step(p, 1).locator("summary").click();
+  check("the approval has a command too", (await step(p, 1).innerText()).includes(`az ad sp create --id "${APP}"`));
+  await p.uncheck("#slGraphMailOther");
   check("same tenant hides the app fields", (await p.isHidden("#slGraphMailTenant")) && (await p.isHidden("#slGraphMailClient")));
-  check("same tenant grants both identities", (await p.innerText("#slGraphMailSetupBody")).split("New-ServicePrincipal ").length === 3);
-  await shot(p, "saved-desktop", CARD);
+  const same = await p.innerText("#slGraphMailSteps");
+  check("same tenant grants both identities", same.split("New-ServicePrincipal ").length === 3 && same.includes(IDENTITY) && same.includes(CORE_IDENTITY), same);
+  await p.fill("#slGraphMailSender", "x$(id)@example.com");
+  check("unusual input never reaches a command", !(await p.innerText("#slGraphMailSteps")).includes("$(id)"));
+  await p.check("#slGraphMailOther");
+  await p.fill("#slGraphMailSender", SAVED.sender);
+  fx["POST /check"] = [200, SIGNED_IN_CHECK];
+  await p.click("#slGraphMailConnect");
+  await said(p, "연결하고 저장했습니다");
+  await badge(p, "시험 메일 필요");
+  check("a saved connection closes the inputs", await p.isHidden("#slGraphMailInputs"));
+  check("the saved sender is shown", (await p.innerText("#slGraphMailSummary")).includes(SAVED.sender));
+  check("focus stays in the card", await p.evaluate(() => document.activeElement?.id === "slGraphMailEdit"));
+  check("the permission stays unconfirmed after a check", (await row(p, 0)).includes("시험 메일 필요") && (await row(p, 1)).includes("로그인 정상"), await row(p, 0));
+  await p.click("#slGraphMailTest");
+  await badge(p, "연결됨");
+  check("an accepted mail is confirmed", (await row(p, 0)).includes("발송 확인됨"), await row(p, 0));
+  await shot(p, "tested-desktop", CARD);
+  const blank = { sender: "", tenant_id: "", client_id: "" };
+  check("requests carry only what the form shows", JSON.stringify(p.sent) === JSON.stringify([["POST /check", blank], ["POST /check", SAVED], ["PATCH", SAVED], ["POST /test-mail", { recipient: "" }]]), JSON.stringify(p.sent));
+  await p.click("#slGraphMailEdit");
+  check("changing opens the saved values", (await p.inputValue("#slGraphMailTenant")) === TENANT && (await p.isHidden("#slGraphMailTestArea")));
+  await p.fill("#slGraphMailSender", "other@example.com");
+  check("an old result is not shown beside new values", (await p.innerText("#slGraphMailResult")) === "" && !(await p.innerText("#slGraphMailSteps")).includes(M365_APP));
+  await p.click("#slGraphMailCancel");
+  check("cancel restores the saved values", (await p.inputValue("#slGraphMailSender")) === SAVED.sender && (await p.isVisible("#slGraphMailSummary")));
   check("no page error", !p.errors.some((e) => /graph|mail/i.test(e)), p.errors);
   await p.context().close();
 }
@@ -140,44 +239,70 @@ async function problems(browser, origin) {
   let p = await open(browser, origin, URL_CARD, {
     GET: [200, READY],
     PATCH: [403, { error: "owner_role_required" }],
-    "POST /check": [200, { result: "failed", steps: steps(["passed"], ["failed", "managed_identity_unavailable"], ["skipped"], ["skipped"]), identity: null, core: { availability: "core_unreachable", check: null } }],
+    "POST /check": [200, { result: "failed", steps: steps(["passed"], ["failed", "managed_identity_unavailable"], ["skipped"], ["skipped"]), identity: null, core: { availability: "core_refused", check: null } }],
     "POST /test-mail": [200, { last_test: { at_utc: "2026-01-01T00:00:00Z", accepted: false, code: "graph_mail_http_status_403:ErrorAccessDenied", recipient_masked: "fd***@example.com" } }],
   });
   await badge(p, "시험 메일 필요");
-  await p.click("#slGraphMailCheck");
-  await said(p, "연결할 수 없습니다");
-  check("a local console explains itself", (await p.innerText("#slGraphMailResult")).includes("로컬에서 실행하는 서비스에는 관리 ID가 없으므로"));
-  check("an unchecked Core is not shown as a result", (await p.innerText("#slGraphMailResult")).includes("Core에 연결하지 못해"));
-  await shot(p, "failed-desktop", CARD);
+  check("nothing is claimed before a check", (await row(p, 1)).includes("점검 안 함"));
   await p.click("#slGraphMailTest");
   await badge(p, "시험 발송 실패");
-  check("a refused mail names the permission", (await p.innerText("#slGraphMailMessage")).includes("Exchange 권한"));
+  check("a refused mail names the permission and keeps the steps", (await row(p, 0)).includes("Exchange 권한") && (await p.isVisible("#slGraphMailSteps")), await row(p, 0));
+  await p.click("#slGraphMailRecheck");
+  await p.waitForFunction(() => document.querySelector("#slGraphMailResult")?.textContent.includes("관리 ID가 없으므로"), null, { timeout: 8000 });
+  check("a Core that refused is not shown as a failure", (await row(p, 1)).includes("확인 못 함") && (await row(p, 1)).includes("같은 버전"), await row(p, 1));
+  await p.click("#slGraphMailEdit");
   await p.fill("#slGraphMailSender", "other@example.com");
-  await p.click("#slGraphMailSave");
+  check("saving without a check is not offered first", await p.isHidden("#slGraphMailForce"));
+  await p.click("#slGraphMailConnect");
+  await said(p, "저장하지 않았습니다");
+  check("a failed check saves nothing", !p.sent.some(([key]) => key === "PATCH"));
+  await shot(p, "failed-desktop", CARD);
+  await p.click("#slGraphMailForce");
   await said(p, "권한이 없습니다");
-  check("a refused save keeps the typed value and the buttons", (await p.inputValue("#slGraphMailSender")) === "other@example.com" && (await p.isEnabled("#slGraphMailSave")));
+  check("a refused save keeps the typed value and the buttons", (await p.inputValue("#slGraphMailSender")) === "other@example.com" && (await p.isEnabled("#slGraphMailConnect")));
   await p.context().close();
 
   p = await open(browser, origin, URL_CARD, {});
   await p.waitForSelector(`${CARD} [role=alert]`);
-  check("an unreadable setting is not shown as unset", !(await p.innerText("#slGraphMailBadge")).includes("설정 안 됨"));
+  check("an unreadable setting is not shown as unset", !(await p.innerText("#slGraphMailBadge")).includes("설정 안 됨") && (await p.isHidden("#slGraphMailForm")));
+  await p.context().close();
+
+  p = await open(browser, origin, URL_CARD, {
+    GET: [200, { ...EMPTY, db_writes_allowed: false }],
+    "POST /check": [200, { result: "failed", steps: steps(["failed", "invalid_tenant_id"], ["passed"], ["skipped"], ["skipped"]), identity, core: core({ result: "failed", steps: steps(["failed", "sender_required"], ["passed"], ["skipped"], ["skipped"]) }) }],
+  });
+  await badge(p, "설정 안 됨");
+  await p.fill("#slGraphMailSender", SAVED.sender);
+  await p.click("#slGraphMailManualTitle");
+  await p.fill("#slGraphMailTenant", "nope");
+  check("a read-only console says so and only checks", (await p.innerText(CARD)).includes(readOnlyText) && (await p.innerText("#slGraphMailConnect")) === "연결 점검");
+  await p.click("#slGraphMailConnect");
+  await said(p, "연결되지 않았습니다");
+  check("a mistyped value names the field once", (await p.innerText("#slGraphMailResult")).trim() === "Microsoft 365 테넌트 ID는 GUID 형식이어야 합니다.", await p.innerText("#slGraphMailResult"));
   await p.context().close();
 
   p = await open(browser, origin, URL_CARD, {
     GET: [200, READY],
-    "POST /check": [200, { result: "ready_for_test_mail", steps: SIGNED_IN, identity: { object_id: IDENTITY, client_id: APP, tenant_id: TENANT }, core: core({ uses_relay: true, has_recipient: false, result: "failed", steps: steps(["passed"], ["passed"], ["failed", "aadsts_700213"], ["skipped"]) }) }],
+    "POST /check": [200, { result: "ready_for_test_mail", steps: SIGNED_IN, identity, core: core({ uses_relay: true, has_recipient: false, result: "failed", steps: steps(["passed"], ["passed"], ["failed", "aadsts_700213"], ["skipped"]) }) }],
     lang: "en",
     dark: true,
   }, { width: 390, height: 844 });
   await badge(p, "Test mail needed");
-  await p.click("#slGraphMailCheck");
-  await said(p, "alert mail (Core) is not confirmed");
-  const coreText = await p.innerText("#slGraphMailResult");
+  await p.click("#slGraphMailRecheck");
+  await p.waitForSelector("#slGraphMailResult details");
+  const coreText = await row(p, 1);
   check("Core names its relay, recipient, and sign-in problem", ["FDAI_EMAIL_WEBHOOK_URL", "No address receives alert mail", "federated credential"].every((t) => coreText.includes(t)), coreText);
-  await p.click(`${CARD} summary`);
-  const en = await p.innerText(CARD);
+  const trust = await step(p, 0).innerText();
+  check("a Core that the app does not trust is shown on step 1", trust.includes("Needs attention") && trust.includes("identity of Core"), trust);
+  await p.click("#slGraphMailResult summary");
+  let en = await p.innerText(CARD);
+  await p.click("#slGraphMailEdit");
+  await p.locator("#slGraphMailSteps summary").first().click();
+  en += await p.innerText(CARD);
   check("English card has no Korean", !HANGUL.test(en), en.match(/.{0,20}[\uAC00-\uD7A3].{0,20}/)?.[0]);
   check("card fits a narrow screen", await fits(p, CARD));
+  await shot(p, "narrow-dark-en-form", CARD);
+  await p.click("#slGraphMailCancel");
   await shot(p, "narrow-dark-en", CARD);
   await p.context().close();
 }
@@ -223,7 +348,7 @@ async function banner(browser, origin) {
     console.error(`needs-infrastructure: ${e.message.split("\n")[0]}`);
     process.exit(2);
   }
-  await Promise.all(Object.entries({ connect, problems, banner }).map(([name, run]) => run(browser, origin)
+  await Promise.all(Object.entries({ approve, refusals, connect, problems, banner }).map(([name, run]) => run(browser, origin)
     .catch((e) => failures.push(`${name} stopped: ${e.message.split("\n").slice(0, 2).join(" ")}`))));
   await browser.close();
   server.close();

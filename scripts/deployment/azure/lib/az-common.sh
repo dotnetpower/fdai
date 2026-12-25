@@ -435,6 +435,111 @@ PHOTO_GRANT_EOF
 }
 
 # ---------------------------------------------------------------------------
+# Microsoft 365 mail app: lets FDAI's managed identities sign in to a Microsoft 365 tenant without a secret.
+# It holds no permission. A Microsoft 365 administrator approves it from the Console mail card.
+# ---------------------------------------------------------------------------
+FDAI_MAIL_APP_AUDIENCE="api://AzureADTokenExchange"
+FDAI_MAIL_APPROVAL_PATH="/settings/integrations" # must match 13-graph-mail.js
+
+# Prints the app ID of an unrecorded app that already trusts one of the identities, or of an unfinished
+# one left under this name. An app that someone else could sign in as is never taken over.
+_fdai_mail_app_find() {
+  local me apps app creds owners
+  me="$(az ad signed-in-user show --query id -o tsv 2>/dev/null || true)"
+  apps="$(az ad app list --filter "startswith(displayName,'fdai-mail')" \
+    --query "[?signInAudience=='AzureADMultipleOrgs' && !passwordCredentials && !keyCredentials].{id:appId,name:displayName}" -o json 2>/dev/null)" || return 1
+  while IFS= read -r app; do
+    [[ -n "$app" ]] || continue
+    creds="$(az ad app federated-credential list --id "${app%% *}" -o json 2>/dev/null)" || return 1
+    owners="$(az ad app owner list --id "${app%% *}" --query "[].id" -o json 2>/dev/null)" || return 1
+    if jq -en --argjson creds "$creds" --argjson owners "$owners" --arg me "$me" --arg issuer "$MAIL_APP_ISSUER" \
+      --arg name "${app#* }" --arg want "$MAIL_APP_NAME" '
+      ($owners - [$me] | length) == 0
+      and all($creds[]; .issuer == $issuer and (.subject | IN($ARGS.positional[])))
+      and (($creds | length) > 0 or $name == $want)' --args "${MAIL_APP_SUBJECTS[@]#*=}" >/dev/null; then
+      echo "${app%% *}"
+      return 0
+    fi
+  done < <(jq -r '.[] | "\(.id) \(.name)"' <<<"$apps")
+}
+
+# fdai_mail_app_inspect <recorded app ID or ""> <name for a new app> <tenant ID> <console principal> <core principal> [console origin...]
+# Read-only. Sets MAIL_APP_ID, MAIL_APP_STATE (missing, incomplete, ready) and MAIL_APP_PLAN.
+# Returns 1 when Microsoft Entra could not be read.
+fdai_mail_app_inspect() {
+  local recorded="$1" app creds item rc=0
+  MAIL_APP_ID="" MAIL_APP_STATE="missing" MAIL_APP_NAME="$2"
+  MAIL_APP_ISSUER="${FDAI_AAD_ENDPOINT:-https://login.microsoftonline.com}/$3/v2.0"
+  MAIL_APP_PLAN=() MAIL_APP_MISSING_SUBJECTS=() MAIL_APP_REDIRECTS=()
+  MAIL_APP_SUBJECTS=("console=$4")
+  [[ -z "$5" || "$5" == "$4" ]] || MAIL_APP_SUBJECTS+=("core=$5")
+  for item in "${@:6}"; do MAIL_APP_REDIRECTS+=("${item}${FDAI_MAIL_APPROVAL_PATH}"); done
+  app='{}' creds='[]'
+  if fdai_is_guid "$recorded"; then
+    app="$(az_read ad app show --id "$recorded" -o json 2>/dev/null)" || rc=$?
+    [[ "$rc" -ne 1 ]] || return 1
+    [[ "$rc" -eq 3 ]] || MAIL_APP_ID="$recorded"
+  fi
+  if [[ -z "$MAIL_APP_ID" ]]; then
+    MAIL_APP_ID="$(_fdai_mail_app_find)" || { MAIL_APP_ID=""; return 1; }
+    [[ -z "$MAIL_APP_ID" ]] || app="$(az_read ad app show --id "$MAIL_APP_ID" -o json 2>/dev/null)" || return 1
+  fi
+  if [[ -n "$MAIL_APP_ID" ]]; then
+    creds="$(az_read ad app federated-credential list --id "$MAIL_APP_ID" -o json 2>/dev/null)" || return 1
+  else
+    app='{}'
+    MAIL_APP_PLAN+=("create the app registration '${MAIL_APP_NAME}' (no permission, no secret)")
+  fi
+  for item in "${MAIL_APP_SUBJECTS[@]}"; do
+    jq -e --arg i "$MAIL_APP_ISSUER" --arg s "${item#*=}" --arg a "$FDAI_MAIL_APP_AUDIENCE" \
+      'any(.[]; .issuer == $i and .subject == $s and (.audiences | index($a)))' <<<"$creds" >/dev/null && continue
+    MAIL_APP_MISSING_SUBJECTS+=("$item")
+    MAIL_APP_PLAN+=("trust the ${item%%=*} managed identity ${item#*=}")
+  done
+  # Redirect URIs are replaced as a whole, so the ones already there are sent again.
+  mapfile -t MAIL_APP_MERGED_REDIRECTS < <(jq -r '(.web.redirectUris // []) + $ARGS.positional | unique[]' --args "${MAIL_APP_REDIRECTS[@]}" <<<"$app")
+  MAIL_APP_REDIRECTS_MISSING="$(jq -r '$ARGS.positional - (.web.redirectUris // []) | length' --args "${MAIL_APP_REDIRECTS[@]}" <<<"$app")"
+  [[ "$MAIL_APP_REDIRECTS_MISSING" == "0" ]] || MAIL_APP_PLAN+=("return from the administrator approval to ${MAIL_APP_REDIRECTS[*]}")
+  [[ -z "$MAIL_APP_ID" ]] || MAIL_APP_STATE="$([[ "${#MAIL_APP_PLAN[@]}" -eq 0 ]] && echo ready || echo incomplete)"
+}
+
+# fdai_mail_app_apply - carries out what fdai_mail_app_inspect found.
+# Returns 1 with the first error line on stderr. MAIL_APP_ID is set as soon as the app exists.
+fdai_mail_app_apply() {
+  local item try err="" redirects=()
+  [[ "${#MAIL_APP_MERGED_REDIRECTS[@]}" -eq 0 ]] || redirects=(--web-redirect-uris "${MAIL_APP_MERGED_REDIRECTS[@]}")
+  if [[ -z "$MAIL_APP_ID" ]]; then
+    if ! err="$(az ad app create --display-name "$MAIL_APP_NAME" --sign-in-audience AzureADMultipleOrgs \
+      "${redirects[@]}" --query appId -o tsv 2>&1)"; then
+      grep -v '^WARNING' <<<"$err" | head -n 1 >&2
+      return 1
+    fi
+    err="$(grep -v '^WARNING' <<<"$err" | tail -n 1 | tr -d '\r')"
+    fdai_is_guid "$err" || { echo "Azure CLI returned no application ID." >&2; return 1; }
+    MAIL_APP_ID="$err"
+  elif [[ "$MAIL_APP_REDIRECTS_MISSING" != "0" ]]; then
+    if ! err="$(az ad app update --id "$MAIL_APP_ID" "${redirects[@]}" -o none 2>&1)"; then
+      grep -v '^WARNING' <<<"$err" | head -n 1 >&2
+      return 1
+    fi
+  fi
+  for item in "${MAIL_APP_MISSING_SUBJECTS[@]}"; do
+    # A new app can take a few seconds to be found everywhere in Microsoft Entra.
+    for try in 1 2 3 4 5; do
+      if err="$(az ad app federated-credential create --id "$MAIL_APP_ID" -o none --parameters "$(jq -cn \
+        --arg n "fdai-${item%%=*}-$(cut -c1-8 <<<"${item#*=}")" --arg i "$MAIL_APP_ISSUER" --arg s "${item#*=}" --arg a "$FDAI_MAIL_APP_AUDIENCE" \
+        '{name:$n, issuer:$i, subject:$s, audiences:[$a]}')" 2>&1)"; then
+        continue 2
+      fi
+      fdai_az_error_is_not_found "$err" && [[ "$try" -lt 5 ]] || break
+      sleep "${FDAI_MAIL_APP_RETRY_SECS:-3}"
+    done
+    grep -v '^WARNING' <<<"$err" | head -n 1 >&2
+    return 1
+  done
+}
+
+# ---------------------------------------------------------------------------
 # Shared Entra ID / Easy Auth verification helpers (zero argv secrets)
 # ---------------------------------------------------------------------------
 # fdai_validate_entra_client_secret <app_id> <tenant_id> <secret_val>

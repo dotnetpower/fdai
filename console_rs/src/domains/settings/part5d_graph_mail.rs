@@ -11,8 +11,8 @@ use super::*;
 use crate::domains::operations::{core_client, core_document, CoreServiceTokens, CoreUnavailable};
 use crate::repos::evidence::graph_mail::{
     check_connection, current_setting, hydrate_graph_mail_config, last_test_document,
-    matching_last_test, send_test_mail, stored_document, GraphMailConfig, GraphMailSetting,
-    GRAPH_MAIL_CONFIG_KV_KEY, GRAPH_MAIL_LAST_TEST_KV_KEY,
+    matching_last_test, prepared_app_id, send_test_mail, stored_document, GraphMailConfig,
+    GraphMailSetting, GRAPH_MAIL_CONFIG_KV_KEY, GRAPH_MAIL_LAST_TEST_KV_KEY,
 };
 use crate::repos::evidence::report_schedules::{format_utc_rfc3339, now_epoch_s};
 
@@ -88,6 +88,7 @@ async fn connection_payload(state: &AppState) -> Value {
         "connection": config,
         "mode": config.map(GraphMailConfig::mode),
         "source": source,
+        "prepared_app_id": prepared_app_id(),
         "settings_error": error,
         "settings_readable": settings_readable,
         "last_test": config.and_then(|c| matching_last_test(record, c)),
@@ -147,15 +148,17 @@ pub(super) async fn api_settings_graph_mail_patch(
 async fn check_core(
     state: &AppState,
     headers: &HeaderMap,
-    config: &GraphMailConfig,
+    config: Option<&GraphMailConfig>,
 ) -> Result<Value, CoreUnavailable> {
     let core = core_client(&state.operator_url).ok_or(CoreUnavailable::NotConfigured)?;
     let auth = headers
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok());
     let tokens = CoreServiceTokens::from_env();
+    // Without usable settings Core still names its identity, which the setup steps need first.
+    let body = config.map_or_else(|| json!({ "sender": "" }), |c| json!(c));
     let outcome = core
-        .post_json_with_headers(CORE_MAIL_CHECK_PATH, json!(config), auth, &tokens.headers())
+        .post_json_with_headers(CORE_MAIL_CHECK_PATH, body, auth, &tokens.headers())
         .await;
     core_document(outcome, "steps")
 }
@@ -189,20 +192,13 @@ pub(super) async fn api_settings_graph_mail_check(
             GraphMailSetting::NotConfigured => Err("not_configured"),
         }
     };
-    let core = async {
-        match &config {
-            Ok(config) => Some(check_core(&state, &headers, config).await),
-            Err(_) => None,
-        }
-    };
     let (mut check, core) = tokio::join!(
         check_connection(config.as_ref().map_err(|code| *code)),
-        core
+        check_core(&state, &headers, config.as_ref().ok())
     );
     check["core"] = match core {
-        None => Value::Null,
-        Some(Ok(result)) => json!({ "availability": "live", "check": result }),
-        Some(Err(reason)) => json!({ "availability": reason.code(), "check": null }),
+        Ok(result) => json!({ "availability": "live", "check": result }),
+        Err(reason) => json!({ "availability": reason.code(), "check": null }),
     };
     check["checked_at_utc"] = json!(format_utc_rfc3339(now_epoch_s()));
     settings_json_response(StatusCode::OK, check)

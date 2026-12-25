@@ -607,12 +607,36 @@ use one Microsoft 365 mailbox through Microsoft Graph.
 - **Different tenant**: a managed identity cannot get a token for another tenant. The Console's
   user-assigned managed identity signs in as a multitenant app that is registered in the Azure tenant
   with a federated identity credential and added to the Microsoft 365 tenant. No client secret or
-  certificate exists.
+  certificate exists. The [setup steps](#set-up-microsoft-365-in-a-different-tenant) are below.
 - **Permission**: grant `Application Mail.Send` with Exchange role-based access control (RBAC),
   scoped to the sender mailbox. Do not also grant `Mail.Send` in Entra ID, because that grant covers
   every mailbox in the tenant.
 
-**Alert email from Core** follows these rules:
+#### Set up Microsoft 365 in a different tenant
+
+The mail card shows three steps with their state. The Console never holds an administrator sign-in.
+
+1. **App**: the installer and the updater create the app registration, trust the managed identities of
+   the Console and Core, and pass its ID to the Console as `FDAI_GRAPH_MAIL_APP_ID`. The app starts
+   without a permission. An update lists this in its plan. When the account may not register apps, the
+   run continues and the card shows the commands. To leave the app out, pass `--no-m365-mail-app` to
+   the installer or `--skip-m365-mail-app` to the updater.
+2. **Administrator approval**: **Get administrator approval** opens Microsoft's admin consent page for
+   the sender's tenant. Microsoft returns to `/settings/integrations` with the tenant ID, and the card
+   accepts it only when the `state` value matches the request from the same browser tab. The page asks
+   for the delegated permission `User.Read`, because Microsoft needs at least one permission to ask
+   for. It gives FDAI no access to mail. The tenant ID only fills in the form. The sign-in check proves
+   the connection.
+3. **Mailbox permission**: after the sign-in works, the card shows an Exchange Online PowerShell
+   command with every ID filled in. An Exchange administrator runs it once. The Microsoft Graph API for
+   Exchange role assignments is in beta, and its documentation does not cover the service principal
+   that Exchange needs first, so FDAI does not use it.
+
+The steps stay visible until a test mail is accepted.
+
+#### Alert email from Core
+
+Alert email from Core follows these rules:
 
 - **Relay first**: when `FDAI_EMAIL_WEBHOOK_URL` is set in the Core deployment, Core keeps sending
   through that relay. Remove the variable to move alert email to Microsoft 365.
@@ -626,11 +650,16 @@ use one Microsoft 365 mailbox through Microsoft Graph.
   ambiguous and is not repeated.
 - **Settings outage**: when the settings store does not answer, Core uses the last settings it read.
 
-**Check connection** runs once in the Console and once in Core, and shows both results. It signs in
-and sends nothing. Exchange RBAC grants do not appear in the token, so
-the check reports the mailbox permission as not confirmed. **Send test mail** sends one real message
-from the Console through the saved settings and records the result. The card shows "Connected" only while the last test
-mail through the current settings was accepted. Acceptance is not proof of delivery.
+#### Check, save, and test
+
+**Check and save** signs in once from the Console and once from Core with the entered values, and sends
+nothing. The connection is saved only when the Console can sign in. A failed check names the cause, and
+an Owner can still save despite it. **Check again** repeats the check for the saved connection. The
+Console checks the operator's role first and then calls Core with the shared control token
+(`FDAI_OPERATOR_CONTROL_TOKEN`). Exchange RBAC grants do not appear in the token, so the check reports
+the mailbox permission as not confirmed. **Send test mail** sends one real message from the
+Console through the saved settings and records the result. The card shows "Connected" only while the
+last test mail through the current settings was accepted. Acceptance is not proof of delivery.
 
 A Console that runs on a workstation has no managed identity, so the check fails there and says so.
 Attachments over 3 MB in total are refused before sending.
