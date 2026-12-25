@@ -48,17 +48,19 @@ run() {
   env MAIL_LOGIC_APP=1 SUB_ID=sub-x RG=rg-x REGION=koreacentral TENANT_ID="$TENANT" UAMI_CONSOLE_PRINCIPAL="$WEB" UAMI_CORE_PRINCIPAL="$CORE" \
     FDAI_ARM_ENDPOINT=https://management.azure.com "$@" \
     bash -c 'set -euo pipefail; source "$1/lib/az-common.sh"; CONSOLE_MAIL_ENV_ARGS=(A=1); source "$2"
-      echo "WEB=${CONSOLE_MAIL_ENV_ARGS[*]}"; echo "CORE=${CORE_MAIL_ENV_ARGS[*]}"' _ "$SD" "$T/step.sh" > "$T/out" 2>&1 || fail "the step must never stop the deployment"
+      echo "WEB=${CONSOLE_MAIL_ENV_ARGS[*]}"; echo "CORE=${CORE_MAIL_ENV_ARGS[*]}"
+      echo "COMPARED=${MAIL_LOGIC_URL}|${MAIL_LOGIC_CONNECTION_ID}"' _ "$SD" "$T/step.sh" > "$T/out" 2>&1 || fail "the step must never stop the deployment"
 }
 
 echo "[test] 1. turned off, or another Azure cloud: no setting and no change"
-fresh; run MAIL_LOGIC_APP=0; grep -qx "WEB=A=1" "$T/out" || fail "setting"; [[ ! -s "$T/az.log" ]] || fail "no Azure call expected"
+fresh; run MAIL_LOGIC_APP=0; grep -qx "WEB=A=1" "$T/out" && grep -qx "COMPARED=|" "$T/out" || fail "setting"; [[ ! -s "$T/az.log" ]] || fail "no Azure call expected"
 run FDAI_ARM_ENDPOINT=https://management.chinacloudapi.cn; grep -qx "CORE=" "$T/out" || fail "setting"; [[ "$(wrote)" == "0" ]] || fail "wrote"
 
 echo "[test] 2. a first run creates everything, open only to the two identities"
 run
 grep -qx "WEB=A=1 FDAI_MAIL_LOGIC_APP_URL=$URL FDAI_MAIL_CONNECTION_ID=$CONN" "$T/out" || fail "console settings"
 grep -qx "CORE=FDAI_MAIL_LOGIC_APP_URL=$URL" "$T/out" || fail "core settings"
+grep -qx "COMPARED=$URL|$CONN" "$T/out" || fail "a rerun must compare what the apps receive"
 jq -e --arg web "$WEB" --arg core "$CORE" --arg iss "https://sts.windows.net/$TENANT/" '.properties.accessControl.triggers
   | .sasAuthenticationPolicy.state == "Disabled"
   and ([.openAuthenticationPolicies.policies[].claims | from_entries? // (map({(.name): .value}) | add) | [.iss, .aud, .oid]] | sort)
@@ -83,6 +85,8 @@ jq -e --arg core "$CORE" '.tags.team == "x" and .properties.state == "Disabled" 
 echo "[test] 5. a missing right is a warning, and the next run completes"
 fresh; run MOCK_READ=denied; has "could not be read" "reason"; grep -qx "CORE=" "$T/out" || fail "no setting may be invented"
 run MOCK_WRITE=denied; has "is not complete (ERROR: (AuthorizationFailed) no right)" "reason"; grep -qx "WEB=A=1" "$T/out" || fail "no setting may be invented"
+touch "$STATE/Microsoft.Logic" "$STATE/Microsoft.Web"; echo '{"tags":{"fdai:component":"mail"},"properties":{}}' > "$STATE/connection"
+run MOCK_WRITE=denied; grep -qx "COMPARED=|" "$T/out" || fail "a connection without a Logic App must not be expected in the apps"; rm "$STATE/connection"
 run MOCK_ROLE=denied; has "no role right" "reason"; has "FDAI_MAIL_CONNECTION_ID=$CONN" "the settings do not depend on the role"
 run; [[ "$(wrote)" == "1" && -e "$STATE/role" ]] || fail "only the role was missing"
 
@@ -93,6 +97,7 @@ run; has "it is left alone" "reason"; [[ "$(wrote)" == "0" ]] || fail "wrote"; g
 echo "[test] 7. wiring"
 [[ "$(grep -c '"${CORE_MAIL_ENV_ARGS\[@\]}"' "$SCRIPT")" -eq 2 ]] || fail "Core on Container Apps and AKS must both receive the setting"
 [[ "$(grep -c 'select(.name == "FDAI_MAIL_LOGIC_APP_URL") | .value\]\[0\] // "") == $logic' "$SCRIPT")" -eq 2 ]] || fail "the skip check must compare both apps"
+[[ "$(grep -cE -- '--arg logic "\$MAIL_LOGIC_URL" (--arg connection "\$MAIL_LOGIC_CONNECTION_ID" )?\\$' "$SCRIPT")" -eq 2 ]] || fail "the skip check must also work without a Logic App"
 if FDAI_MAIL_LOGIC_APP=yes bash "$SCRIPT" --dry-run --resource-group rg-x > "$T/out" 2>&1; then fail "an unknown value must be rejected"; fi
 has "FDAI_MAIL_LOGIC_APP must be 1 or 0" "validation message"
 

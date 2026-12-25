@@ -4679,6 +4679,8 @@ if [[ "$MAIL_LOGIC_APP" == "1" ]]; then
     CONSOLE_MAIL_ENV_ARGS+=("FDAI_MAIL_LOGIC_APP_URL=${MAIL_LOGIC_URL}" "FDAI_MAIL_CONNECTION_ID=${MAIL_LOGIC_CONNECTION_ID}")
     CORE_MAIL_ENV_ARGS=("FDAI_MAIL_LOGIC_APP_URL=${MAIL_LOGIC_URL}")
     echo "[deploy-console-azure] Mail Logic App: ${FDAI_MAIL_LOGIC_NAME} (sends nothing until an Owner signs in on the Console mail card)."
+  else
+    MAIL_LOGIC_URL="" MAIL_LOGIC_CONNECTION_ID="" # one without the other is not used
   fi
 fi
 
@@ -6490,7 +6492,7 @@ MIG_PRIV_DOCKER_EOF
       _T_CORE_IMG="$(application_image core-control-plane)"
       _T_OP_IMG="$(application_image operator-service)"
       _T_CON_IMG="$(application_image console-v1)"
-      if ! jq -e --arg img "$_T_CORE_IMG" --arg net "$NETWORK_MODE" --arg obs "$OBSERVE_SCOPE" --arg aud "api://${APP_ID}" --arg mm "$MANDATORY_MONITORING_FLAG" --arg logic "${CORE_MAIL_ENV_ARGS[0]#*=}" \
+      if ! jq -e --arg img "$_T_CORE_IMG" --arg net "$NETWORK_MODE" --arg obs "$OBSERVE_SCOPE" --arg aud "api://${APP_ID}" --arg mm "$MANDATORY_MONITORING_FLAG" --arg logic "$MAIL_LOGIC_URL" \
         --arg pool "$(printf '%s\n' "${CORE_OBSERVER_ENV_ARGS[@]}" | sed -n 's/^FDAI_ARG_UAMI_CLIENT_IDS=//p')" '
         .properties.provisioningState == "Succeeded"
         and (.properties.latestReadyRevisionName | type == "string" and length > 0)
@@ -6515,7 +6517,7 @@ MIG_PRIV_DOCKER_EOF
       ' <<<"$_OP_APP_JSON" >/dev/null 2>&1; then
         _WL_OK=0
       elif ! jq -e --arg img "$_T_CON_IMG" --arg net "$NETWORK_MODE" --arg lang "$DEFAULT_LANG" --arg aud "api://${APP_ID}" --arg st "${STENCIL_ID_PARSED:-$EDITION}" \
-        --arg logic "${CORE_MAIL_ENV_ARGS[0]#*=}" --arg connection "${CORE_MAIL_ENV_ARGS[0]:+$MAIL_LOGIC_CONNECTION_ID}" \
+        --arg logic "$MAIL_LOGIC_URL" --arg connection "$MAIL_LOGIC_CONNECTION_ID" \
         --arg mail "$MAIL_APP_ID" --arg photo "$ACCOUNT_PHOTO" --arg org "$ACCOUNT_ORG_NAME" --arg orgname "${ACCOUNT_ORG_NAME:+$ORG_DISPLAY_NAME}" '
         .properties.provisioningState == "Succeeded"
         and (.properties.latestReadyRevisionName | type == "string" and length > 0)
@@ -8003,7 +8005,7 @@ if [[ "$M365_MAIL_APP" == "1" && -z "$MAIL_APP_ID" ]]; then
   [[ -z "$MAIL_APP_ID" ]] || CONSOLE_MAIL_ENV_ARGS+=("FDAI_GRAPH_MAIL_APP_ID=${MAIL_APP_ID}")
 fi
 
-K8S_CORE_LLM_ENVS=("${CORE_MAIL_ENV_ARGS[@]}")
+K8S_CORE_LLM_ENVS=()
 K8S_CONSOLE_LLM_ENVS=(
   "AZURE_CLIENT_ID=${UAMI_CONSOLE_CLIENT_ID}"
   "FDAI_AZURE_CLIENT_ID=${UAMI_CONSOLE_CLIENT_ID}"
@@ -8074,6 +8076,7 @@ render_and_apply_aks_deployment \
   "${K8S_LAW_ENVS[@]}" \
   "${K8S_APPI_ENVS[@]}" \
   "${K8S_CORE_LLM_ENVS[@]}" \
+  "${CORE_MAIL_ENV_ARGS[@]}" \
   "${CORE_LICENSING_ENV[@]}" \
   FDAI_OPERATOR_URL="http://fdai-operator-service.${K8S_NAMESPACE}.svc.cluster.local:8010" \
   FDAI_ALERT_OPERATOR_URL="http://fdai-operator-service.${K8S_NAMESPACE}.svc.cluster.local:8010" \
