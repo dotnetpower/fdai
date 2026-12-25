@@ -52,7 +52,66 @@ impl ServiceHealthCollection {
 
 pub const SERVICE_HEALTH_FUNCTION_NAME: &str = "query.subscription_service_health";
 pub const SERVICE_HEALTH_MEASURE_CONCEPTS: &[&str] = &["service_health.active_event"];
-pub const SERVICE_HEALTH_EVENT_TYPES: &[&str] = &["service_issue", "planned_maintenance", "health_advisory"];
+/// The reviewed Azure Service Health event types.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ServiceHealthEventType {
+    ServiceIssue,
+    PlannedMaintenance,
+    HealthAdvisory,
+    SecurityAdvisory,
+}
+
+impl ServiceHealthEventType {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ServiceIssue => "service_issue",
+            Self::PlannedMaintenance => "planned_maintenance",
+            Self::HealthAdvisory => "health_advisory",
+            Self::SecurityAdvisory => "security_advisory",
+        }
+    }
+
+    #[must_use]
+    pub const fn measure_concept(self) -> &'static str {
+        match self {
+            Self::ServiceIssue => "service_health.service_issue",
+            Self::PlannedMaintenance => "service_health.planned_maintenance",
+            Self::HealthAdvisory => "service_health.health_advisory",
+            Self::SecurityAdvisory => "service_health.security_advisory",
+        }
+    }
+
+    /// Maps a provider value such as `SecurityAdvisory`. `None` means the type is not reviewed.
+    #[must_use]
+    pub fn from_provider(raw: &str) -> Option<Self> {
+        let key: String = raw
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .map(|c| c.to_ascii_lowercase())
+            .collect();
+        match key.as_str() {
+            "serviceissue" => Some(Self::ServiceIssue),
+            "plannedmaintenance" => Some(Self::PlannedMaintenance),
+            "healthadvisory" => Some(Self::HealthAdvisory),
+            "securityadvisory" => Some(Self::SecurityAdvisory),
+            _ => None,
+        }
+    }
+}
+
+pub const SERVICE_HEALTH_EVENT_TYPES: &[&str] = &[
+    ServiceHealthEventType::ServiceIssue.as_str(),
+    ServiceHealthEventType::PlannedMaintenance.as_str(),
+    ServiceHealthEventType::HealthAdvisory.as_str(),
+    ServiceHealthEventType::SecurityAdvisory.as_str(),
+];
+pub const SERVICE_HEALTH_EVENT_TYPE_MEASURES: &[&str] = &[
+    ServiceHealthEventType::ServiceIssue.measure_concept(),
+    ServiceHealthEventType::PlannedMaintenance.measure_concept(),
+    ServiceHealthEventType::HealthAdvisory.measure_concept(),
+    ServiceHealthEventType::SecurityAdvisory.measure_concept(),
+];
 pub trait ServiceHealthReader {
     fn read_active(&self) -> String;
 }

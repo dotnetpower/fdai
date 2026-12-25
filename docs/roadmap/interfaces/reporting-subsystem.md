@@ -255,6 +255,33 @@ positive controls, unknowns and evidence gaps, resource rollups, compliance
 mappings, and evidence citations. An unavailable source is rendered as a gap
 and lowers completeness; it never becomes an implicit passing control.
 
+#### Service Health detection
+
+With `FDAI_SERVICE_HEALTH_SIGNALS_ENABLED=1`, Core records `service_health` report signals from the
+Service Health reads that the observation campaign already makes. The switch is off by default
+(Terraform `service_health_signals_enabled`), adds no Azure reader or polling loop, and grants no
+execution authority. While it is off, Core neither queries nor writes `report_signal` for this.
+
+- **Events**: only active events that have started are recorded. `SecurityAdvisory` becomes a
+  `security` signal; `ServiceIssue`, `HealthAdvisory`, and `PlannedMaintenance` become `workload`
+  signals. Provider prose appears only in the title.
+- **Severity**: the provider level decides. An unrecognized level falls back to the more severe
+  per-type default, and a security advisory or outage never drops below `medium`.
+- **Scope and repetition**: a signal names a `scope-<digest>`, never a subscription id. Its id
+  includes the scope and the UTC day, so an active event is re-affirmed once a day.
+- **Incomplete reads**: a failed, truncated, or partly unparseable read marks the recorded events
+  `collection_complete=false`. With no recorded event, it writes one `service-health.source_gap`
+  signal per scope, reason, and day, so an empty feed is never read as a clear subscription.
+- **Unreviewed types**: an active event of another type, such as `Billing`, gets no event signal. It
+  counts as an incomplete collection with the reason `unreviewed_event_type`.
+- **Write failure**: the `service-health` source is marked degraded with a bounded reason that never
+  carries a server message. Alert handling is not affected.
+
+Resolution isn't tracked in the report feed: an event that leaves the active set stops producing
+signals and ages out of the report window. No Operator report reads these signals yet, because the
+Operator role can't read `report_signal` and its only view is limited to chaos results. No live
+Azure receipt exists for this path.
+
 ## Format catalog
 
 | Name | Content-Type | Notes |
@@ -632,6 +659,7 @@ never crash serialization or misorder a chart. Each item is covered in
 | Operator API read routes and Console Reports view | validated | `fdai_operator_service/reporting/incident_rca_projection.py`; `docs/baselines/incident-rca-report-assurance-2026-08-15.json`; focused Operator and Console tests | Authenticated GET-only inventory, registry, audit-backed Incident RCA rendering, and Console presentation passed without mutation authority. |
 | Operator route-family composition boundary | implemented | `fdai_operator_service/composition_routes.py`; focused Operator route-count and family tests | The current route-family count includes service-owned routes outside reporting. Those routes do not create reporting widgets, datasources, report formats, or write authority. |
 | Measured chaos enforce results | implemented | `fdai/delivery/chaos/enforce_report.py`; `fdai_operator_service/reporting/chaos_results_projection.py`; `20260921_operator_chaos_report_read.py`; focused importer, projection, and migration tests | Strict imports retain observational `report_signal` records and the Operator role reads only a filtered security-barrier view. No control-loop authority record is manufactured. |
+| Azure Service Health report signals | implemented | `services_rs/core-control-plane/src/service_health_report_signals.rs` and its tests | Opt-in and off by default. Stored signals have no Operator report reader, and no live Azure receipt exists. |
 | Authoritative datasource bindings and operational freshness | in-progress | Reporting datasource adapters and provenance envelope; `test_models.py` | Adapters and explicit available, partial, unavailable, and unknown source states exist, but each deployment must bind authoritative providers and retain freshness, unavailable, timeout, and partial-widget evidence. |
 | Optional PDF format and RCA dossier delivery | validated | `fdai_operator_service/reporting/pdf_format.py`; Operator operations routes; `console/src/routes/reports.tsx`; `docs/baselines/incident-rca-report-assurance-2026-08-15.json`; focused Operator and Console tests | Authenticated Browser Entra verified catalog and registry agreement, the redacted envelope, and a 38809-byte PDF while preserving gaps and adding no analysis. |
 
@@ -656,9 +684,11 @@ never crash serialization or misorder a chart. Each item is covered in
 | 2026-09-28 | implemented | Restored the measured-result source on the governed path. `scripts/catalog/run-catalog-scenario.py` now writes `enforce-report.json` in the same importable contract the report feed reads, produced by `enforce_report_record` in the module that validates it, and the retired raw sweep driver was removed. Only a run that produced an experiment contributes a record, so a refused, replayed, or errored run adds nothing. The importer, Operator projection, and Console report are unchanged. | `current change` in `services/core-control-plane/src/fdai/delivery/chaos/enforce_report.py`, `services/core-control-plane/src/fdai/delivery/chaos/governed_outcome.py`, `scripts/catalog/run-catalog-scenario.py`, and the linked tests; focused enforce-report, report-feed, catalog-runner, and scenario-lab tests passed, including measured-report presence and absence. | Retain a measured report from an approved live governed run; no governed live run, promotion, or Azure operation was performed. |
 | 2026-09-28 | implemented | Pinned the measured report where a deployment's evidence projection reads it. `run-catalog-scenario.py --measured-report <path>` writes the same importable record to an exact path, and the scenario-lab sweep supplies `$FDAI_ENFORCE_REPORT_ROOT/report.json`, the path its protected workflow already projects and then shreds. Only a measured run creates the file, so a refused sweep leaves the projection with nothing to claim instead of an empty success. | `current change` in `scripts/catalog/run-catalog-scenario.py`, `scripts/deployment/scenario-lab/run-reference-sweep.sh`, and the linked tests; focused catalog-runner and scenario-lab tests passed, including pinned-report presence, refused-run absence, and the workflow's projection and outcome-gate contract. | An `all` sweep cannot yet satisfy the workflow's ten-run outcome gate while `db`, `llm_endpoint`, and `lb` targets lack a canonical identity; no governed live run or Azure operation was performed. |
 | 2026-09-28 | implemented | Widened the set of scenarios that can produce a measured result. The catalog runner now binds the optional MySQL and model substrate the scenario lab already publishes, and the approved target is derived from the injector reference, so the database, model-endpoint, replica-scale and rollout scenarios reach the adapter instead of refusing with `refused_target_type` and contributing nothing. The report schema, importer, Operator projection and Console report are unchanged. | `current change` in `scripts/catalog/run-catalog-scenario.py`, `services/core-control-plane/src/fdai/delivery/chaos/substrate_bindings.py`, `services/core-control-plane/src/fdai/delivery/chaos/mutation_scope.py`; focused chaos, mutation-scope, substrate-binding, catalog-runner and scenario-lab suites passed 487 tests. | A measured report still requires an approved live governed run; none was performed. |
+| 2026-12-25 | implemented | Restored the opt-in Azure Service Health report signals in the Rust Core over the existing observation campaign reads, and added `security_advisory` to the reviewed event types, the report signal kinds, and the inventory query vocabulary. | `current change`; `service_health_report_signals.rs`; focused Core and `fdai-domain-core` tests and the PostgreSQL tests on a disposable server passed. | Retain a live deployed receipt and add an Operator reader; none is claimed. |
 
 ### Remaining work
 
+- [ ] Retain a deployed Service Health signal receipt (`FDAI_SERVICE_HEALTH_SIGNALS_ENABLED=1`) showing event signals, daily re-affirmation, and the `source_gap` posture, and add an Operator report reader for `service_health` signals (issue 3003).
 - [ ] Resume measured chaos enforce results from governed runs. The sweep is ported and writes the
   importable report, so what remains is a run that produces one: a deployment must install the
   `fdai.governed_chaos` provider and a scenario must be promoted, or every run refuses before

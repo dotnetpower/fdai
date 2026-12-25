@@ -267,6 +267,7 @@ async fn apply_against(
         subscription_id: String::from("example-subscription"),
         events,
         gap: None,
+        unparsed_events: 0,
     };
     let client = async {
         let config = fdai_http_runtime::pg_adapter::PgConnectionConfig::from_dsn(&dsn)?;

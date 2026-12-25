@@ -26,6 +26,7 @@ pub enum SignalKind {
     Chaos,
     Irp,
     SecurityAssessment,
+    ServiceHealth,
 }
 
 impl SignalKind {
@@ -37,6 +38,7 @@ impl SignalKind {
             Self::Chaos => "chaos",
             Self::Irp => "irp",
             Self::SecurityAssessment => "security_assessment",
+            Self::ServiceHealth => "service_health",
         }
     }
 }

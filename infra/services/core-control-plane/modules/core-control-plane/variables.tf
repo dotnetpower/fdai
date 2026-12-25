@@ -394,6 +394,12 @@ variable "operating_intent_source" {
   }
 }
 
+variable "service_health_signals_enabled" {
+  description = "Record Azure Service Health report signals from the observation campaign. Off by default; grants no Azure write or execution authority."
+  type        = bool
+  default     = false
+}
+
 variable "mandatory_monitoring" {
   description = "Optional FDAI mandatory security monitoring runtime binding for the HTTP core-control-plane service (P4-04)."
   type = object({
