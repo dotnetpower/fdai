@@ -1,4 +1,9 @@
     let hilSortMode = "ttl";
+    function hilTimeLeft(minutes) {
+      if (minutes <= 1) return "1분 이내 만료";
+      const hours = Math.floor(minutes / 60);
+      return hours ? `약 ${hours}시간 ${minutes % 60}분 남음` : `약 ${minutes}분 남음`;
+    }
     function filteredHil() {
       const q = hilQuery.trim().toLowerCase();
       const list = HIL_ITEMS.filter((it) => {
@@ -121,7 +126,7 @@
         const statusText = dec ? (dec.kind === "approve" ? "승인 기록됨" : "거절 기록됨") : it.status;
         const badgeTone = safeTone(dec ? (dec.kind === "approve" ? "live" : "sec") : it.tone);
         const ttlLabel = typeof it.ttlMin === "number"
-          ? (it.ttlMin <= 1 ? "1분 이내 만료" : (it.ttlMin < 60 ? `약 ${it.ttlMin}분 남음` : `약 ${Math.floor(it.ttlMin / 60)}시간 ${it.ttlMin % 60}분 남음`))
+          ? hilTimeLeft(it.ttlMin)
           : "유효 기한 미확인";
         const ttlNode = !dec && it.pending
           ? domEl("span", {
@@ -249,7 +254,7 @@
         ``,
         `■ 핵심 결정 사항`,
         `${decisionBlufText}`,
-        `- 상태: ${stLabel}${!isClosed && typeof cur.ttlMin === "number" ? ` · 만료 ${cur.ttlMin}분 전 (미응답 시 자동 거부)` : ""}`,
+        `- 상태: ${stLabel}${!isClosed && typeof cur.ttlMin === "number" ? ` · ${hilTimeLeft(cur.ttlMin)} (미응답 시 자동 거부)` : ""}`,
         ``,
         `■ 1. 문제 및 검증된 사실`,
         `- 대상: ${targetLabelClean} (${hSub(cur.sub)})`,
@@ -462,7 +467,7 @@
         domEl(
           "div",
           { className: "cs-bluf-aside" },
-          domEl("span", { className: "cs-bluf-meta-strong", text: !isClosed ? (typeof cur.ttlMin === "number" ? `만료 ${cur.ttlMin}분 전` : "승인 대기 중") : stLabel }),
+          domEl("span", { className: "cs-bluf-meta-strong", text: !isClosed ? (typeof cur.ttlMin === "number" ? hilTimeLeft(cur.ttlMin) : "승인 대기 중") : stLabel }),
           domEl("span", {
             className: "cs-bluf-deadline",
             text: cur.expired

@@ -29,6 +29,7 @@ pub mod realtime_event_ingress;
 pub mod pantheon_deliberation;
 pub mod pg_direct_access_guard;
 pub mod realtime_admin_alert_bridge;
+pub mod scheduled_jobs;
 pub mod startup_readiness;
 pub mod subscription_shield_collector;
 pub mod subscription_shield_gateway;

@@ -91,4 +91,5 @@ The test-context choices endpoint is a read-boundary projection over deployment-
   providers directly, which the independent-service boundary no longer permits.
 
 - [x] Materialize `operator-projection:workflow:promotion-gate.list`, join every ActionType with
-  its durable current mode, and validate the read-only Console projection with focused tests.
+  its durable current mode, and validate the read-only Console projection with focused tests. Superseded on 2026-12-25:
+  the projection only held zeros and is gone. The Console now computes the evidence from the recorded agent runs.

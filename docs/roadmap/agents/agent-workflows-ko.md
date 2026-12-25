@@ -1,7 +1,7 @@
 ---
 title: 에이전트 워크플로우
 translation_of: agent-workflows.md
-translation_source_sha: fb235dc94f944e3d92f5c33dcc68e7684c45ec67
+translation_source_sha: d772d4fdaf32677a336333bc7d03553e74ce3d42
 translation_revised: 2026-12-25
 ---
 
@@ -25,8 +25,8 @@ Wave 8에서 KPI를 측정한 후 워크플로우별로 승격됩니다.
 
 15개 에이전트는 Rust 런타임에서 이 흐름을 기본 shadow로 실행합니다. 테스트는
 [`agent_runtime/tests.rs`](../../../services_rs/core-control-plane/src/agent_runtime/tests.rs)에 있으며 실제 PostgreSQL에서 실행합니다. 2026-12-25에
-임시 Azure 설치에서 승인된 변경 세 가지(누락된 태그, blob 일시 삭제, 흐름 9의 되돌리기 예행 연습)를 실행했습니다. 나머지 흐름은
-아직 Azure에서 실행하지 않았습니다. 아래 각 절에 지금 동작하는 부분과 아직 없는 부분을 적었습니다.
+Azure Container Apps와 AKS에 임시로 설치해 승인된 변경, 되돌리기, 장애 조치, 흐름 12를 실행했습니다. 확인한 내용은
+*Azure의 실제 변경* 표에 있습니다. 아래 각 절에 지금 동작하는 부분과 아직 없는 부분을 적었습니다.
 
 | 흐름 | 상태 | 테스트 |
 |------|------|--------|
@@ -46,15 +46,36 @@ Wave 8에서 KPI를 측정한 후 워크플로우별로 승격됩니다.
 
 | 영역 | 상태 | 참고 |
 |------|------|------|
-| Azure의 실제 변경 | partial | 격리 실행기는 태그, 스토리지 계정·Key Vault·PostgreSQL 서버의 설정, 가상 머신의 전원, 확장 집합과 App Service 요금제의 인스턴스 개수를 바꾸고 복원합니다. 저장된 Python 작업도 실행하지만 이것은 되돌릴 수 없습니다. Azure에서 실행한 것은 태그와 blob 일시 삭제뿐입니다. 나머지 작업은 모두 shadow에 머뭅니다. |
+| Azure의 실제 변경 | partial | 격리 실행기는 태그, 스토리지 계정·Key Vault·PostgreSQL 서버의 설정, 가상 머신의 전원, 확장 집합과 App Service 요금제의 인스턴스 개수를 바꾸고 복원합니다. 저장된 Python 작업도 실행하지만 이것은 되돌릴 수 없습니다. 모든 작업은 shadow로 시작합니다. Azure에서 실행한 작업은 다음 표에 있습니다. |
 | 측정된 승격 게이트 | not-started | 이 문서의 shadow 기간이나 KPI 기준선을 만든 운영 환경이 없습니다. |
 | 승격 판정 | stale | [`workflow-promotion-verdicts.json`](../../../config/workflow-promotion-verdicts.json)은 아직 제거된 Python 런타임의 레지스트리를 설명합니다. |
 | 순서도 | stale | 설계한 메시지를 보여줍니다. 실제 메시지는 [agent-pantheon.md](agent-pantheon-ko.md#61-타입이-지정된-포트)의 토픽 표에 있습니다. |
+
+**2026-12-25에 확인한 Azure의 실제 변경.** *확인*은 Heimdall이 Azure에서 새 값을 다시 읽었다는 뜻입니다. *되돌림*은 Vidar가
+이전 값을 복원했다는 뜻이며, 변경의 효과가 없는 것처럼 꾸며 되돌리기를 실행했습니다.
+
+| 변경 | 확인 | 되돌림 | 실행기에 필요한 역할 |
+|------|------|--------|----------------------|
+| 태그 | 예 | 예 | Tag Contributor |
+| blob 일시 삭제, blob 버전 관리, HTTPS 전용 | 예 | blob 일시 삭제 | Storage Account Contributor |
+| blob 공용 액세스, 공유 키 액세스 | 아니요 | 아니요 | Storage Account Contributor |
+| Azure RBAC를 통한 Key Vault 액세스 | 예 | 아니요 | Key Vault Contributor와 Role Based Access Control Administrator |
+| Key Vault 공용 네트워크 액세스 | 아니요 | 아니요 | Key Vault Contributor |
+| 가상 머신 중지와 시작 | 예 | 중지 | Virtual Machine Contributor |
+| 확장 집합의 인스턴스 개수 | 예 | 예 | Virtual Machine Contributor |
+| App Service 요금제의 인스턴스 개수 | 예 | 아니요 | Web Plan Contributor |
+| PostgreSQL 백업 보존 일수 | 예 | 예 | 서버의 Contributor |
+| PostgreSQL을 다른 영역으로 장애 조치 | 예 | 불가능 | 서버의 Contributor |
+| Linux 가상 머신의 Python 작업 | 종료 코드 0과 3 | 불가능 | Virtual Machine Contributor |
+
+*확인*이 *아니요*인 값은 시험 테넌트의 정책이 이미 설정해 두어 쓰지 못했습니다. Python 작업이 한 일은 Heimdall이 측정할 수 없으므로,
+종료 코드가 0이면 실행이 `unverified`로, 아니면 `failed`로 끝납니다.
 
 ### 구현 이력
 
 | 날짜 | 상태 | 변경 | 근거 | 남은 작업 |
 |------|------|------|------|-----------|
+| 2026-12-25 | implemented | 나머지 작업, 되돌리기, Python 작업을 AKS에서 실행했습니다. 길이 없이 보내던 VM 전원 호출, 사라지던 거부 이유, 확인되지 않던 blob 설정, 2분뿐이던 재시도, 두 번째 Core를 시작하던 예약 작업, 가득 찬 승인 목록에 가려지던 긴급 질문을 고쳤습니다. | `agent_runtime/tests.rs`, `executor_gateway/tests.rs`, 임시 Azure 설치 | 정책이 이미 정해 둔 설정을 써 보고, 승격 게이트의 근거를 모읍니다. |
 | 2026-12-25 | implemented | 설정, 용량, 전원, 장애 조치, Python 작업의 실행기와 콘솔 제어 화면을 만들고 흐름 12를 연결했습니다. Azure에서 변경, 관측된 효과, 되돌리기를 확인했습니다. | `agent_runtime/tests.rs`, 임시 Azure 설치의 변경 3건 | 나머지 작업을 Azure에서 실행하고 승격 게이트의 근거를 모읍니다. |
 | 2026-12-25 | implemented | 15개 에이전트를 PostgreSQL 이벤트 로그 위의 Rust 런타임으로 옮기고, 13개 흐름 중 12개를 연결했습니다. 이전 행의 근거는 제거된 Python 런타임입니다. | `agent_runtime/tests.rs` | 배포 환경에서 확인하고, 태그 외 작업의 실행기를 만듭니다. |
 | 2026-10-15 | implemented | 작업 흐름 13개 모두에 대해 메타데이터와 실행 카탈로그 사이의 비일대일 경계를 기록하고 게이트로 고정했습니다. 정확한 ID가 같은 2개 항목만 연결하고 나머지 11개는 메타데이터로 유지하며, 이름만 비슷한 항목으로 대체하거나 같은 ID를 중복 선언하면 안전한 쪽으로 차단합니다. | `current change`; 작업 흐름 판정 구성, 스키마, 검사기; 집중 검사기 테스트 10개 | 승격 대상 작업 흐름의 운영 shadow 기간, KPI 기준선, 정책 위반 탈출 및 추적 근거를 보존합니다. |
@@ -456,7 +477,7 @@ Thor (승인된 fix의 실행기), Saga (auditor).
 시각을 UTC 기준 5필드 cron 식으로 예약합니다. Huginn이 예약 시각마다 신호 하나를 만들고, 사람이 실행할 때마다 승인하며, 실행기가 작업을 한 번
 시작합니다. 실행기 밖으로는 종료 코드만 나갑니다. 작업이 한 일은 되돌릴 수 없으며, 승인 요청에 그렇게 적습니다.
 
-**아직 없는 부분.** GPU 드라이버처럼 실행 전에 머신을 확인하는 검사와 Bragi를 통한 작성입니다. 실제 가상 머신에서 실행한 작업은 아직 없습니다.
+**아직 없는 부분.** GPU 드라이버처럼 실행 전에 머신을 확인하는 검사와 Bragi를 통한 작성입니다.
 
 ![12. Scheduled 통제된 Python 작업. 주요 단계는 raw operator_request {artifact_ref, target}, canonical Event plus trusted inventory context, validate ActionType, capability, freshness, blast radius, Owner HIL request, approval, tool.run-python-on-vm, stage, rehash cache, preflight, bounded execute, VmTaskRun receipt입니다.](../../diagrams/generated/fdai-agent-workflows-12.ko.svg)
 

@@ -13,7 +13,10 @@ use std::sync::Arc;
 
 /// A chain of events this long means that agents keep triggering each other.
 const MAX_HOPS: i64 = 40;
-const MAX_ATTEMPTS: i64 = 8;
+/// About half an hour, so that a restart of another service needs no person.
+const MAX_ATTEMPTS: i64 = 14;
+/// After about two minutes of failed attempts, people should know.
+pub(crate) const TELL_AFTER_ATTEMPTS: i64 = 8;
 
 /// One claimed delivery. The transaction that claimed it still holds its lock.
 pub(crate) struct Claimed {

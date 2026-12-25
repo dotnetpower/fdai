@@ -282,6 +282,7 @@ else
   echo "  az role assignment create --assignee-object-id ${UAMI_EXEC_PRINCIPAL} --assignee-principal-type ServicePrincipal --role 'Tag Contributor' --scope <target-arm-scope>"
   echo "  'Tag Contributor' covers tag changes. Other changes need a role for their resource type, such as"
   echo "  'Storage Account Contributor' or 'Virtual Machine Contributor'. Grant it only where FDAI may change something."
+  echo "  Turning on Azure RBAC for a key vault also needs 'Role Based Access Control Administrator' on that vault."
 fi
 
 if [[ "$EDITION" == "full-enterprise" ]]; then

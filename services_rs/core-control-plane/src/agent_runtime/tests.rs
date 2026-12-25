@@ -372,7 +372,7 @@ agent_tests! {
                 WHERE state = 'pending'").await;
             if !lab.runtime.run_next().await.expect("run") { break; }
         }
-        assert_eq!(lab.db.scalar(state).await, "dead8");
+        assert_eq!(lab.db.scalar(state).await, "dead14");
         lab.tick_all().await;
         assert_eq!(lab.count(topic::AGENT_HEALTH,
             "payload->>'agent' = 'Mimir' AND payload->>'state' = 'degraded'").await, 1);
@@ -1086,6 +1086,20 @@ agent_tests! {
             ORDER BY 1 DESC").await;
         assert_eq!(alerts, [vec![Some("high"), Some("6")], vec![Some("critical"), None]]
             .map(|row| row.into_iter().map(|v| v.unwrap_or("").to_string()).collect::<Vec<_>>()));
+    }
+
+    a_full_list_of_questions_still_shows_an_urgent_one(lab) {
+        lab.db.query("INSERT INTO agent_state (agent, key, value) SELECT 'Var', 'open:q' || n, \
+            '{\"expires_s\": 99999999999}' FROM generate_series(1, 20) n").await;
+        lab.finding("vm-1", "medium").await;
+        lab.finding("vm-2", "critical").await;
+        lab.settle().await;
+        let asked = "SELECT string_agg(value->'action'->>'target_resource_ref', ',') FROM state_kv \
+            WHERE key LIKE 'hil_park:%'";
+        assert_eq!(lab.db.scalar(asked).await, "vm-2");
+        lab.db.query("DELETE FROM agent_state WHERE key = 'open:q1' OR key = 'open:q2'").await;
+        lab.settle().await;
+        assert_eq!(lab.db.scalar("SELECT count(*) FROM state_kv WHERE key LIKE 'hil_park:%'").await, "2");
     }
 
     an_agent_that_gets_slower_than_usual_is_reported(lab) {

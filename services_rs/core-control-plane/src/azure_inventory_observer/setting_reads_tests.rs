@@ -97,7 +97,7 @@ async fn settings_are_added_once_azure_answered_and_kept_until_they_are_due() {
     read(&cache, &base, &mut rows).await;
 
     let expected = [
-        json!({ "diagnostic_settings": [{ "name": "to-law" }], "blob_soft_delete_enabled": true, "blob_versioning_enabled": false }),
+        json!({ "diagnostic_settings": [{ "name": "to-law" }], "blob_soft_delete_enabled": true, "blob_soft_delete_days": 7, "blob_versioning_enabled": false }),
         json!({ "diagnostic_settings": [], "ssl_enforcement": "disabled" }),
         json!({ "diagnostic_settings": [], "tde_enabled": true, "audit_enabled": true }),
         Value::Null,

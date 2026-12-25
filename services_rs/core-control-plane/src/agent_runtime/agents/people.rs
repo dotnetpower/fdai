@@ -15,9 +15,12 @@ const MAX_OPEN_REQUESTS: usize = 20;
 const REQUEST_LIFETIME_S: i64 = 72 * 3600;
 const LAUNCHPAD: &str = "incident-action-launchpad";
 
-/// Queues one question. Var asks it when there is room, the most severe question first.
+/// Queues one question. Var asks it when there is room, the most severe question first. A question
+/// of rank 0 also finds room when the list is full.
 async fn queue(tx: &mut AgentTx<'_>, id: &str, request: Value) -> Result<(), String> {
-    let rank = severity_rank(text(&request, "severity"));
+    // A person planned the task for this moment, so it does not wait behind the findings.
+    let planned = text(&request, "action_type") == fdai_agents::python_task::ACTION;
+    let rank = if planned { 0 } else { severity_rank(text(&request, "severity")) };
     tx.set_state(&format!("ask:{id}"), &json!({"rank": rank, "request": request})).await
 }
 
@@ -78,11 +81,14 @@ pub(super) async fn var_tick(tx: &mut AgentTx<'_>) -> Result<(), String> {
         still_open -= 1;
     }
     let room = MAX_OPEN_REQUESTS.saturating_sub(still_open);
+    let urgent = (MAX_OPEN_REQUESTS * 2).saturating_sub(still_open);
     let waiting = tx
         .sql(&format!(
-            "SELECT key, (value->'request')::text FROM agent_state \
-             WHERE agent = 'Var' AND starts_with(key, 'ask:') \
-             ORDER BY (value->>'rank')::int, updated_at, key LIMIT {room}"
+            "SELECT key, request FROM (SELECT key, (value->'request')::text AS request, \
+               (value->>'rank')::int AS rank, \
+               row_number() OVER (ORDER BY (value->>'rank')::int, updated_at, key) AS place \
+               FROM agent_state WHERE agent = 'Var' AND starts_with(key, 'ask:')) waiting \
+             WHERE place <= CASE rank WHEN 0 THEN {urgent} ELSE {room} END ORDER BY place"
         ))
         .await?;
     for row in waiting {

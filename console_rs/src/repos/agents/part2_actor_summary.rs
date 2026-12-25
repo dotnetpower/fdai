@@ -3,6 +3,26 @@
 #[allow(unused_imports)]
 use super::*;
 
+/// Events that each agent handled in the last 7 days, with the time of the newest one. Most of them need
+/// no action and leave no audit record, so without this a working agent looks absent.
+async fn fetch_handled_events(db: &DbHandle) -> BTreeMap<String, (i64, i64)> {
+    let sql = "SELECT agent, count(*), \
+               (EXTRACT(EPOCH FROM max(completed_at)) * 1000)::bigint \
+               FROM agent_event_delivery \
+               WHERE state = 'done' AND completed_at >= now() - interval '7 days' \
+               GROUP BY agent";
+    let Ok(res) = db.query_single_readonly(sql).await else {
+        return BTreeMap::new();
+    };
+    res.rows
+        .iter()
+        .map(|row| {
+            let count = cell_i64(row, 1).unwrap_or(0);
+            (cell_str(row, 0), (count, cell_i64(row, 2).unwrap_or(0)))
+        })
+        .collect()
+}
+
 pub async fn fetch_actor_summary(db: &DbHandle) -> Value {
     let totals_sql = "SELECT count(*), \
                       count(*) FILTER (WHERE mode = 'shadow'), \
@@ -28,10 +48,11 @@ pub async fn fetch_actor_summary(db: &DbHandle) -> Value {
                              FROM audit_log \
                              ORDER BY seq DESC LIMIT 40";
 
-    let (totals_q, actors_q, latest_q, (supp_events, _, inv_telemetry)) = tokio::join!(
+    let (totals_q, actors_q, latest_q, handled, (supp_events, _, inv_telemetry)) = tokio::join!(
         db.query_single_readonly(totals_sql),
         db.query_single_readonly(actors_sql),
         db.query_single_readonly(latest_events_sql),
+        fetch_handled_events(db),
         fetch_supplementary_activities(db),
     );
     let (Ok(totals_res), Ok(actors_res)) = (totals_q, actors_q) else {
@@ -256,9 +277,14 @@ pub async fn fetch_actor_summary(db: &DbHandle) -> Value {
     for name in PANTHEON_NAMES {
         if let Some(agg) = pantheon_map.get(name) {
             let total = agg.direct_count.saturating_add(agg.attributed_count);
-            let status = classify_agent_status_with_recency(total, agg.last_seen_epoch_ms, now_ms);
-            let recent_24h = agg.last_seen_epoch_ms > 0
-                && now_ms.saturating_sub(agg.last_seen_epoch_ms) <= RECENT_ACTIVE_WINDOW_MS;
+            let (handled_7d, handled_at_ms) = handled.get(name).copied().unwrap_or((0, 0));
+            let status = status_with_handled_events(
+                classify_agent_status_with_recency(total, agg.last_seen_epoch_ms, now_ms),
+                handled_7d,
+            );
+            let last_active_ms = agg.last_seen_epoch_ms.max(handled_at_ms);
+            let recent_24h = last_active_ms > 0
+                && now_ms.saturating_sub(last_active_ms) <= RECENT_ACTIVE_WINDOW_MS;
             match status {
                 "working" => working_count += 1,
                 "watching" => watching_count += 1,
@@ -275,13 +301,15 @@ pub async fn fetch_actor_summary(db: &DbHandle) -> Value {
                 name.to_string(),
                 json!({
                     "agent": name,
-                    "observed": total > 0,
+                    "observed": total > 0 || handled_7d > 0,
                     "active_7d": agg.count_7d > 0,
                     "recent_24h": recent_24h,
                     "status": status,
                     "activity_label": activity_label_7d(agg.count_7d),
                     "event_count": total,
                     "event_count_7d": agg.count_7d,
+                    "handled_event_count_7d": handled_7d,
+                    "last_handled_epoch_ms": if handled_at_ms > 0 { json!(handled_at_ms) } else { Value::Null },
                     "direct_event_count": agg.direct_count,
                     "attributed_event_count": agg.attributed_count,
                     "last_seen_at": if agg.last_seen_at.is_empty() { Value::Null } else { json!(agg.last_seen_at) },
@@ -444,19 +472,26 @@ pub async fn fetch_agent_detail(db: &DbHandle, agent_name: &str, limit: Option<u
     });
     items.truncate(lim);
     let modes: Vec<String> = modes_set.into_iter().collect();
+    let (handled_7d, handled_at_ms) =
+        fetch_handled_events(db).await.get(agent_name).copied().unwrap_or((0, 0));
+    let last_active_ms = last_seen_epoch_ms.max(handled_at_ms);
 
     json!({
         "measurement_status": "measured",
         "source": "postgres-direct",
         "window_days": 7,
         "agent": agent_name,
-        "observed": event_count > 0,
+        "observed": event_count > 0 || handled_7d > 0,
         "active_7d": event_count_7d > 0,
-        "recent_24h": last_seen_epoch_ms > 0 && now_ms.saturating_sub(last_seen_epoch_ms) <= RECENT_ACTIVE_WINDOW_MS,
-        "status": classify_agent_status_with_recency(event_count, last_seen_epoch_ms, now_ms),
+        "recent_24h": last_active_ms > 0 && now_ms.saturating_sub(last_active_ms) <= RECENT_ACTIVE_WINDOW_MS,
+        "status": status_with_handled_events(
+            classify_agent_status_with_recency(event_count, last_seen_epoch_ms, now_ms),
+            handled_7d,
+        ),
         "activity_label": activity_label_7d(event_count_7d),
         "event_count": event_count,
         "event_count_7d": event_count_7d,
+        "handled_event_count_7d": handled_7d,
         "last_seen_at": if last_seen_at.is_empty() { Value::Null } else { json!(last_seen_at) },
         "last_seen_epoch_ms": if last_seen_epoch_ms > 0 { json!(last_seen_epoch_ms) } else { Value::Null },
         "modes": modes,

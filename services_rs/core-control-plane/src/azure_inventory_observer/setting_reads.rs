@@ -258,6 +258,9 @@ fn blob_protection(answer: &Value, hierarchical_namespace: bool) -> Option<Value
         "blob_soft_delete_enabled":
             properties["deleteRetentionPolicy"]["enabled"].as_bool().unwrap_or(false),
     });
+    if let Some(days) = properties["deleteRetentionPolicy"]["days"].as_i64() {
+        settings["blob_soft_delete_days"] = json!(days);
+    }
     // An account with a hierarchical namespace has no blob versioning to turn on.
     if !hierarchical_namespace {
         settings["blob_versioning_enabled"] =
