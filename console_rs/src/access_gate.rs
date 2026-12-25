@@ -83,6 +83,7 @@ fn is_always_public_path(path: &str) -> bool {
         "/healthz"
             | "/readyz"
             | "/access-required"
+            | "/setup/mail-approval"
             | "/api/v1/auth/self"
             | "/api/v1/auth/access-requests/self"
             | "/api/v4/auth/self"
@@ -1191,6 +1192,28 @@ mod tests {
                 .unwrap();
             assert_eq!(ok_resp.status(), StatusCode::OK, "expected 200 on {pub_path}");
         }
+
+        // The mail approval lands here from Microsoft, possibly without a Console session. It shows
+        // nothing and only forwards the answer to the Settings page, which stays gated.
+        let approval = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/setup/mail-approval?error=access_denied&state=s1")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(approval.status(), StatusCode::SEE_OTHER);
+        let next = approval.headers()[header::LOCATION].to_str().unwrap().to_string();
+        assert_eq!(next, "/settings/integrations?mail_approval=refused&mail_state=s1");
+        let gated = app
+            .clone()
+            .oneshot(Request::builder().uri(&next).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_ne!(gated.status(), StatusCode::OK);
 
         // Internal loopback self-probe for demo login sites passes without external proxy headers
         let loopback_demo = app

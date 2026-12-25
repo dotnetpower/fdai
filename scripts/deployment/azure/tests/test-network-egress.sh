@@ -33,6 +33,23 @@ status_of() { jq -r --arg id "$1" 'select(.id == $id) | .status'; }
 
 fdai_net_overlap 10.72.0.0/16 10.72.0.0/24 || fail "overlap missed"
 fdai_net_overlap 10.73.0.0/24 10.72.0.0/24 && fail "false overlap"
+# Azure refuses subnets in the reserved ranges, so neither a pool nor an option may use them.
+[[ "$(fdai_net_reserved 172.30.0.0/24)" == 172.30.0.0/16 && "$(fdai_net_reserved 172.31.4.0/25)" == 172.31.0.0/16 ]] || fail "reserved range missed"
+fdai_net_reserved 172.29.0.0/24 >/dev/null && fail "172.29.0.0/24 is not reserved"
+pools="$(grep -h -A12 '^VNET_POOL_DEFAULT=' "$SD/deploy-console-azure.sh" "$SD/select-vnet-cidr.sh" | grep -oE '[0-9.]+/24')"
+(( $(wc -l <<<"$pools") >= 15 )) || fail "VNet pools not found"
+while IFS= read -r c; do if fdai_net_reserved "$c" >/dev/null; then fail "pool range ${c} is reserved by Azure"; fi; done <<<"$pools"
+for s in con hub; do
+  "$s" --network-mode private-backends "${UDR[@]}" --vnet-cidr 172.30.0.0/24 >"$T/out" && fail "$s accepts a reserved range"
+  grep -q "overlaps '172.30.0.0/16'" "$T/out" || fail "$s does not explain the reserved range: $(tail -2 "$T/out")"
+  "$s" --network-mode private-backends "${UDR[@]}" --vnet-cidr 172.28.0.0/24 >"$T/out" || fail "$s rejects 172.28.0.0/24"
+done
+NETWORK_MODE=private-backends NETWORK_INTERNAL=1 EGRESS_MODE=nat
+fdai_net_gate 0 false 172.30.0.0/24 >"$T/out" 2>/dev/null && fail "a new installation in a reserved range must stop"
+grep -q '"id":"reserved-range","status":"fail"' "$T/out" || fail "the reserved range check is missing"
+fdai_net_gate 1 true 172.30.0.0/24 >/dev/null 2>&1 || fail "a running environment must keep its range"
+echo "PASS reserved ranges"
+
 fdai_net_is_private_ip 172.32.0.1 && fail "172.32.0.1 is public"
 
 NETWORK_MODE=private-backends NETWORK_INTERNAL=1 EGRESS_MODE=""

@@ -773,6 +773,40 @@ fn an_app_name_cannot_become_an_azure_cli_file_or_option() {
 }
 
 #[tokio::test]
+async fn the_mail_approval_forwards_only_what_the_card_reads(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let app = build_router(offline_state());
+    let tenant = "11111111-2222-3333-4444-555555555555";
+    let card = "/settings/integrations";
+    for (query, expected) in [
+        (
+            // Microsoft adds `scope`, which would replace the scope of a Console sign-in.
+            format!("admin_consent=True&tenant={tenant}&state=s-1&scope=https%3A%2F%2Fgraph.microsoft.com%2FUser.Read"),
+            format!("{card}?mail_approval=done&mail_state=s-1&mail_tenant={tenant}"),
+        ),
+        (
+            "error=access_denied&error_description=x&admin_consent=True&state=s-1".to_string(),
+            format!("{card}?mail_approval=refused&mail_state=s-1"),
+        ),
+        ("admin_consent=True&state=s%26scope%3Dx".to_string(), card.to_string()),
+        (
+            "admin_consent=True&state=s-1&tenant=%2F%2Fevil.example".to_string(),
+            format!("{card}?mail_approval=done&mail_state=s-1"),
+        ),
+        (String::new(), card.to_string()),
+    ] {
+        let req = HttpRequest::builder()
+            .uri(format!("/setup/mail-approval?{query}"))
+            .body(Body::empty())?;
+        let Ok(resp) = app.clone().oneshot(req).await;
+        assert_eq!(resp.status(), StatusCode::SEE_OTHER, "{query}");
+        assert_eq!(resp.headers()["location"].to_str()?, expected, "{query}");
+        assert_eq!(resp.headers()["cache-control"], "no-store");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn graph_mail_connection_refuses_unusable_input_and_never_claims_a_save(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let app = build_router(offline_state());

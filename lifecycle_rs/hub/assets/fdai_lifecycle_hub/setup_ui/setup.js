@@ -198,8 +198,31 @@
     return { drop, add: entries.filter(entry => entry.seq > last) };
   }
 
+  function isValidVnetCidr(raw) {
+    const trimmed = String(raw || "").trim();
+    if (!trimmed) return true;
+    const m = trimmed.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/);
+    if (!m) return false;
+    if (m.slice(1, 6).some(part => /^0\d/.test(part))) return false;
+    const o = m.slice(1, 5).map(Number);
+    const len = Number(m[5]);
+    const priv = o[0] === 10 || (o[0] === 172 && o[1] >= 16 && o[1] <= 31) || (o[0] === 192 && o[1] === 168);
+    const hostMask = len === 0 ? 0xffffffff : (0xffffffff >>> len);
+    const ipInt = ((o[0] << 24) | (o[1] << 16) | (o[2] << 8) | o[3]) >>> 0;
+    return o.every(n => n <= 255) && len >= 16 && len <= 25 && priv && ((ipInt & hostMask) >>> 0) === 0;
+  }
+  // Azure Container Apps and AKS refuse subnets in 172.30.0.0/16 and 172.31.0.0/16.
+  function vnetCidrErrorKey(raw) {
+    if (!isValidVnetCidr(raw)) return "invalidVnetCidr";
+    return /^172\.3[01]\./.test(String(raw || "").trim()) ? "reservedVnetCidr" : "";
+  }
+
   // Localized operator messages for Bootstrap error codes returned by /setup/api/* (EN/KO).
   const BOOTSTRAP_ERROR_MESSAGES = Object.freeze({
+    reserved_vnet_cidr: {
+      en: "Azure reserves 172.30.0.0/16 and 172.31.0.0/16. Enter another VNet range, for example 10.42.0.0/24.",
+      ko: "172.30.0.0/16과 172.31.0.0/16은 Azure 예약 대역입니다. 다른 VNet 대역을 입력하세요. 예: 10.42.0.0/24",
+    },
     deploy_assets_missing: {
       en: "Required deployment assets (AKS manifests or DB migrations) are missing from the deploy script tree. Unset FDAI_BOOTSTRAP_DEPLOY_SCRIPT to use the embedded tree, or point it at a full checkout, then retry.",
       ko: "배포 스크립트 트리에 필요한 배포 자산(AKS 매니페스트 또는 DB 마이그레이션)이 없습니다. FDAI_BOOTSTRAP_DEPLOY_SCRIPT를 해제해 내장 트리를 사용하거나 전체 체크아웃 경로를 지정한 뒤 다시 시도하세요.",
@@ -802,7 +825,7 @@
     invalidPrivateDnsRg: "Enter a valid existing Azure resource group name for Private DNS Zones.",
     invalidAllowedCidrs: "Enter comma-separated public IPv4 CIDRs (e.g. 203.0.113.0/24). Private/VNet CIDRs (10.x, 172.16-31.x, 192.168.x) are not allowed.",
     aksPrivateCidrTooSmall: "AKS Private Endpoint mode requires a VNet CIDR of /24 or larger (e.g. 10.42.0.0/24).",
-    reviewTechSummary: "Technical details & verification digest", railResourceGroup: "Resource group", reviewTargetVnet: "Virtual Network (VNet)", vnetAutoName: "Auto-generated", vnetAutoCidr: "Auto free /24", vnetNameLabel: "Target Virtual Network (VNet)", vnetModeAuto: "Auto-created", vnetModeCustom: "Custom VNet", vnetCidrLabel: "VNet CIDR (optional)", vnetCidrHelp: "Leave empty to auto-select a free /24, or enter a private IPv4 CIDR (/16 to /25).", vnetHelp: "Auto-named from your organization prefix or Microsoft CAF. Edit to override, or set a custom private IPv4 CIDR (/16 to /25).", invalidVnetCidr: "Enter a private IPv4 CIDR from /16 to /25 (e.g. 10.42.0.0/24).", invalidVnetName: "Use letters, digits, - _ . only (max 64).",
+    reviewTechSummary: "Technical details & verification digest", railResourceGroup: "Resource group", reviewTargetVnet: "Virtual Network (VNet)", vnetAutoName: "Auto-generated", vnetAutoCidr: "Auto free /24", vnetNameLabel: "Target Virtual Network (VNet)", vnetModeAuto: "Auto-created", vnetModeCustom: "Custom VNet", vnetCidrLabel: "VNet CIDR (optional)", vnetCidrHelp: "Leave empty to auto-select a free /24, or enter a private IPv4 CIDR (/16 to /25).", vnetHelp: "Auto-named from your organization prefix or Microsoft CAF. Edit to override, or set a custom private IPv4 CIDR (/16 to /25).", invalidVnetCidr: "Enter a private IPv4 CIDR from /16 to /25 (e.g. 10.42.0.0/24).", reservedVnetCidr: "Azure reserves 172.30.0.0/16 and 172.31.0.0/16. Enter another range (e.g. 10.42.0.0/24).", invalidVnetName: "Use letters, digits, - _ . only (max 64).",
     orgPrefixCardTitle: "Organization (Prefix) & Resource Naming", namingBadgeCaf: "CAF Default", namingPresetsAria: "Naming convention presets", namingPresetCaf: "CAF Default", namingPresetOrg: "Org Standard", namingPresetTemplate: "Custom Template", namingEnvLabel: "Environment (optional)", openNamingDetails: "Templates & all resource names ▾", namingExportBtn: "Export JSON", namingImportBtn: "Import JSON", namingSystemShortLabel: "System short (optional)", namingDelimiterLabel: "Delimiter", delimHyphen: "Hyphen (-)", delimUnderscore: "Underscore (_)", delimNone: "None", namingTemplatesTitle: "Custom pattern templates (token order per resource category)", namingTokensLabel: "Insert token:", tplDefaultLabel: "Default resources (RG, VNet, DB, AKS, UAMI, LAW)", tplSubnetLabel: "Subnets (ACA, PE, AKS)", tplContainerAppLabel: "Container Apps & Jobs (max 32 chars)", tplAlphanumericLabel: "Alphanumeric only (ACR, Storage)", namingColLen: "Len",
     namingSectionTitle: "Resource naming convention & pre-creation name preview", namingModeCaf: "Standard CAF (default)", namingModeCustom: "Custom organization pattern", namingResetOverrides: "Reset manual edits", namingPatternHint: "Default enterprise pattern: [org]-[system]-[type]-[role]-[env]-[workload]-[mgmt]-[zone] (empty tokens omitted; hyphens stripped automatically for ACR, Storage Account, and AKS Node Pool).", namingOrgLabel: "Organization / Prefix", namingSystemLabel: "System code", namingWorkloadLabel: "Workload code", namingMgmtLabel: "Management code", namingZoneLabel: "Network zone (optional)", namingPrefixLabel: "Extra prefix (optional)", namingPostfixLabel: "Postfix (optional)", namingTypeCodesTitle: "Customize resource type codes (vnet, snet, cr, psql, st, cae, ca, caj, log, ...)", namingPreviewHeading: "Planned Azure resource names (editable before creation)", namingColResource: "Resource", namingColName: "Planned name", namingColStatus: "Check", namingColSource: "Source", reviewPlannedHeading: "Pre-creation Azure resource name confirmation", reviewPlannedHelp: "Verify every exact Azure resource name below before approving creation. These names are locked into the plan digest.", invalidNamingToken: "Use lowercase letters and digits only (prefix/postfix may include '-').", invalidPlannedNames: "One or more planned resource names violate Azure naming rules.",
     resourceGroupLabel: "Target resource group",
@@ -1334,6 +1357,7 @@
     vnetCidrHelp: "비워 두면 빈 /24를 자동 선택하며, 필요 시 사설 IPv4 CIDR(/16~/25)을 지정합니다.",
     vnetHelp: "조직 Prefix 또는 Microsoft CAF 규칙으로 자동 생성됩니다. 직접 수정하거나 사설 IPv4 CIDR(/16~/25)을 지정할 수 있습니다.",
     invalidVnetCidr: "/16~/25 사설 IPv4 CIDR을 입력하세요 (예: 10.42.0.0/24).",
+    reservedVnetCidr: "172.30.0.0/16과 172.31.0.0/16은 Azure 예약 대역입니다. 다른 대역을 입력하세요 (예: 10.42.0.0/24).",
     invalidVnetName: "영문, 숫자, - _ . 만 사용 (최대 64자).",
     resourceGroupLabel: "설치 리소스 그룹",
     resourceGroupHelp: "기본 이름이 자동 생성되며, 해당 리소스 그룹이 없으면 배포 시 자동으로 생성됩니다. 원하는 이름으로 수정하거나 기존 리소스 그룹 이름을 입력할 수 있습니다.",
@@ -2308,19 +2332,6 @@
     if (!trimmed) return true;
     return /^[A-Za-z0-9]([A-Za-z0-9_.-]{0,62}[A-Za-z0-9])?$/.test(trimmed);
   }
-  function isValidVnetCidr(raw) {
-    const trimmed = String(raw || "").trim();
-    if (!trimmed) return true;
-    const m = trimmed.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/);
-    if (!m) return false;
-    if (m.slice(1, 6).some(part => /^0\d/.test(part))) return false;
-    const o = m.slice(1, 5).map(Number);
-    const len = Number(m[5]);
-    const priv = o[0] === 10 || (o[0] === 172 && o[1] >= 16 && o[1] <= 31) || (o[0] === 192 && o[1] === 168);
-    const hostMask = len === 0 ? 0xffffffff : (0xffffffff >>> len);
-    const ipInt = ((o[0] << 24) | (o[1] << 16) | (o[2] << 8) | o[3]) >>> 0;
-    return o.every(n => n <= 255) && len >= 16 && len <= 25 && priv && ((ipInt & hostMask) >>> 0) === 0;
-  }
   function formatVnetSummary(vnetName, vnetCidr) {
     const n = String(vnetName || "").trim() || text("vnetAutoName");
     const c = String(vnetCidr || "").trim() || text("vnetAutoCidr");
@@ -2359,7 +2370,8 @@
     const nameVal = nameEl ? nameEl.value.trim() : (profile.effective_vnet_name || autoVnet);
     const cidrVal = cidrEl ? cidrEl.value.trim() : (profile.vnet_cidr || "");
     const nameOk = isValidVnetName(nameVal);
-    const cidrOk = isValidVnetCidr(cidrVal);
+    const cidrError = vnetCidrErrorKey(cidrVal);
+    const cidrOk = !cidrError;
     const aksPrivateTooSmall = runtimeVal === "aks" && getSelectedNetworkMode() !== "public" && cidrOk && Boolean(cidrVal) && Number(cidrVal.split("/")[1]) > 24;
     if (nameEl) nameEl.setAttribute("aria-invalid", nameOk ? "false" : "true");
     if (cidrEl) cidrEl.setAttribute("aria-invalid", (cidrOk && !aksPrivateTooSmall) ? "false" : "true");
@@ -2374,7 +2386,7 @@
     if (errEl) {
       if (!cidrOk) {
         errEl.hidden = false;
-        errEl.textContent = text("invalidVnetCidr");
+        errEl.textContent = text(cidrError);
       } else if (aksPrivateTooSmall) {
         errEl.hidden = false;
         errEl.textContent = text("aksPrivateCidrTooSmall");
@@ -5027,7 +5039,7 @@
       const isHub = getSelectedInstallTarget() === "lifecycle-hub";
       const runtimeVal = isHub ? "container-apps" : (qs('input[name="runtime-platform"]:checked')?.value || "container-apps");
       const rgOk = isValidResourceGroup($("resource-group")?.value || "");
-      const vnetOk = isValidVnetName($("vnet-name")?.value || "") && isValidVnetCidr($("vnet-cidr")?.value || "");
+      const vnetOk = isValidVnetName($("vnet-name")?.value || "") && !vnetCidrErrorKey($("vnet-cidr")?.value || "");
       const namingOk = isHub || isNamingValidNow();
       const privateNetOk = isPrivateNetworkValidNow(runtimeVal);
       $("install").disabled = !fresh || !hasAccounts || !rgOk || !vnetOk || !namingOk || !privateNetOk ||
@@ -7529,12 +7541,13 @@
     const vnetNameVal = $("vnet-name") ? $("vnet-name").value.trim() : "";
     const vnetCidrVal = $("vnet-cidr") ? $("vnet-cidr").value.trim() : "";
     const vnetErr = $("vnet-error");
-    const cidrOk = isValidVnetCidr(vnetCidrVal);
+    const cidrError = vnetCidrErrorKey(vnetCidrVal);
+    const cidrOk = !cidrError;
     const nameOk = isValidVnetName(vnetNameVal);
     if (!cidrOk || !nameOk) {
       if (vnetErr) {
         vnetErr.hidden = false;
-        vnetErr.textContent = text(!cidrOk ? "invalidVnetCidr" : "invalidVnetName");
+        vnetErr.textContent = text(cidrError || "invalidVnetName");
       }
       if (!nameOk && $("vnet-name")) focusField("vnet-name");
       else focusField("vnet-cidr");
@@ -8338,7 +8351,7 @@
   mountSetupWizard.helpers = Object.freeze({
     wlCsvEscape, wlTsvEscape, whitelistExportSheets, sheetHtml, buildXlsx, logRowChange, bootstrapErrorMessage, failureCategoryHint,
     describeStopSummary, describeExecutionNotes, orphanDeploymentState, bindExecutionView,
-    egressInputError, observeInputError, shortenResourceName, onlyHubCandidate, oneClickAccounts, privateAccess, networkTestView, networkTestSteps, stageGroups, formatDurationSeconds, formatIsoHms, formatElapsedBetween,
+    egressInputError, observeInputError, shortenResourceName, vnetCidrErrorKey, onlyHubCandidate, oneClickAccounts, privateAccess, networkTestView, networkTestSteps, stageGroups, formatDurationSeconds, formatIsoHms, formatElapsedBetween,
   });
   if (typeof window !== "undefined") {
     window.__fdaiMountSetupWizard = mountSetupWizard;

@@ -154,7 +154,7 @@ eq "$(jq -sr '[.[].properties.roleDefinitionId | split("/")[-1]] | unique | leng
 # --- update-console-azure.sh: the real functions, with rollout verification stubbed -----------------
 UPD="$SD/update-console-azure.sh"
 awk '/^OBSERVER_ACCESS_PENDING=0$/ { on = 1 } on && /^inspect_observer_access$/ { on = 0 } on' "$UPD" > "$T/fn.sh"
-awk '/^set_core_env\(\) \{$/ { on = 1 } on && /^for _i in / { exit } on' "$UPD" >> "$T/fn.sh"
+awk '/^set_app_env\(\) \{$/ { on = 1 } on && /^for _i in / { exit } on' "$UPD" >> "$T/fn.sh"
 bash -n "$T/fn.sh"
 grep -q "apply_observer_access_if_needed()" "$T/fn.sh" || fail "could not extract the update functions"
 verify_workload_readback() { VERIFY_CALLS=$((VERIFY_CALLS + 1)); [[ "$VERIFY_CALLS" -gt "${VERIFY_FAILS:-0}" ]]; }

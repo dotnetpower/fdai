@@ -143,6 +143,16 @@ pub fn effective_setting(saved: Option<&Value>) -> GraphMailSetting {
     )
 }
 
+/// The app registration that the installer or updater prepared for a Microsoft 365 in another tenant.
+/// It only fills in the settings screen; mail uses the saved connection.
+#[must_use]
+pub fn prepared_app_id() -> Option<String> {
+    std::env::var("FDAI_GRAPH_MAIL_APP_ID")
+        .ok()
+        .map(|id| id.trim().to_ascii_lowercase())
+        .filter(|id| is_guid(id))
+}
+
 /// The document kept in `state_kv`. `None` removes the saved connection.
 #[must_use]
 pub fn stored_document(config: Option<&GraphMailConfig>) -> Value {
@@ -330,7 +340,8 @@ fn step(id: &str, status: &str, code: Option<&str>) -> Value {
 }
 
 /// Turns what each step returned into the list on the settings screen. Later steps are `skipped`
-/// after a failure, and the mailbox permission is never reported as confirmed.
+/// after a failure, and the mailbox permission is never reported as confirmed. `m365_app` names the
+/// service principal that signed in, because the Exchange permission is granted to its object ID.
 fn build_check(
     config: Result<&GraphMailConfig, &'static str>,
     identity: Result<&RuntimeIdentity, &GraphMailError>,
@@ -376,6 +387,10 @@ fn build_check(
         "result": if ready { "ready_for_test_mail" } else { "failed" },
         "steps": [settings_step, identity_step, sign_in_step, permission_step],
         "identity": identity.ok(),
+        "m365_app": match graph_claims {
+            Some(Ok(claims)) => json!({ "object_id": claims.get("oid"), "tenant_id": claims.get("tid") }),
+            _ => Value::Null,
+        },
     })
 }
 
@@ -663,11 +678,13 @@ mod tests {
         }))));
         assert_eq!(identity.user_assigned, Some(true));
 
-        let scoped = json!({ "aud": GRAPH_RESOURCE });
+        let scoped = json!({ "aud": GRAPH_RESOURCE, "oid": "app-in-m365", "tid": TENANT });
         let check = build_check(Ok(&config), Ok(&identity), Some(Ok(&scoped)));
         assert_eq!(check["result"], "ready_for_test_mail");
         assert_eq!(check["steps"][3]["status"], "unknown");
         assert_eq!(check["identity"]["object_id"], "o");
+        assert_eq!(check["m365_app"]["object_id"], "app-in-m365");
+        assert_eq!(check["m365_app"]["tenant_id"], TENANT);
 
         let tenant_wide = json!({ "roles": ["Mail.Send"] });
         let check = build_check(Ok(&config), Ok(&identity), Some(Ok(&tenant_wide)));
@@ -701,6 +718,7 @@ mod tests {
             Some(Err(&rejected)),
         );
         assert_eq!(check["steps"][2]["code"], "aadsts_700213");
+        assert!(check["m365_app"].is_null());
         assert_eq!(check["result"], "failed");
     }
 
