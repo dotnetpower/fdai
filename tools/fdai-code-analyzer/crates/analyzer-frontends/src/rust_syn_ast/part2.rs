@@ -4,6 +4,59 @@
 use super::*;
 
 
+/// 1-based source line of `span`, or `None` for a span that carries no location.
+pub(super) fn span_line(span: proc_macro2::Span) -> Option<u32> {
+    u32::try_from(span.start().line).ok().filter(|&line| line > 0)
+}
+
+/// Source line where a reader finds `expr`: the method name for a call chain that spans
+/// several lines, and the first token for everything else.
+pub(super) fn expr_line(expr: &Expr) -> Option<u32> {
+    let span = match expr {
+        Expr::MethodCall(e) => e.method.span(),
+        Expr::Macro(e) => e.mac.path.segments.first()?.ident.span(),
+        Expr::Path(e) => e.path.segments.first()?.ident.span(),
+        Expr::Struct(e) => e.path.segments.first()?.ident.span(),
+        Expr::Lit(e) => e.lit.span(),
+        Expr::Call(e) => return expr_line(&e.func),
+        Expr::Binary(e) => return expr_line(&e.left),
+        Expr::Index(e) => return expr_line(&e.expr),
+        Expr::Field(e) => return expr_line(&e.base),
+        Expr::Cast(e) => return expr_line(&e.expr),
+        Expr::Try(e) => return expr_line(&e.expr),
+        Expr::Await(e) => return expr_line(&e.base),
+        Expr::Assign(e) => return expr_line(&e.left),
+        Expr::Reference(e) => e.and_token.span,
+        Expr::Paren(e) => e.paren_token.span.open(),
+        Expr::Tuple(e) => e.paren_token.span.open(),
+        Expr::Array(e) => e.bracket_token.span.open(),
+        Expr::Repeat(e) => e.bracket_token.span.open(),
+        Expr::Block(e) => e.block.brace_token.span.open(),
+        Expr::Unsafe(e) => e.unsafe_token.span,
+        Expr::If(e) => e.if_token.span,
+        Expr::Match(e) => e.match_token.span,
+        Expr::ForLoop(e) => e.for_token.span,
+        Expr::While(e) => e.while_token.span,
+        Expr::Loop(e) => e.loop_token.span,
+        Expr::Let(e) => e.let_token.span,
+        Expr::Return(e) => e.return_token.span,
+        Expr::Closure(e) => e.or1_token.spans[0],
+        Expr::Async(e) => e.async_token.span,
+        _ => return None,
+    };
+    span_line(span)
+}
+
+/// Source line of the first token of `stmt`.
+pub(super) fn stmt_line(stmt: &Stmt) -> Option<u32> {
+    match stmt {
+        Stmt::Local(local) => span_line(local.let_token.span),
+        Stmt::Expr(expr, _) => expr_line(expr),
+        Stmt::Macro(sm) => span_line(sm.mac.path.segments.first()?.ident.span()),
+        Stmt::Item(_) => None,
+    }
+}
+
 impl<'a> RustAstContext<'a> {
     pub(super) fn span_here(&self, line: u32) -> SourceSpan {
         SourceSpan {
@@ -13,20 +66,6 @@ impl<'a> RustAstContext<'a> {
             end_line: line.max(1),
             end_col: 1,
         }
-    }
-
-    /// Maps a Rust function or call identifier to its real 1-based line number in the source file.
-    pub(super) fn find_line_for_ident(&self, needle: &str, start_from_line: u32) -> u32 {
-        if needle.is_empty() {
-            return start_from_line.max(1);
-        }
-        let start_idx = usize::try_from(start_from_line.saturating_sub(1)).unwrap_or(0);
-        for (offset, line) in self.source_lines.iter().skip(start_idx).enumerate() {
-            if line.contains(needle) {
-                return u32::try_from(start_idx + offset + 1).unwrap_or(1);
-            }
-        }
-        start_from_line.max(1)
     }
 
     pub(super) fn eval_const_int(&self, expr: &Expr) -> Option<i64> {
@@ -145,7 +184,7 @@ impl<'a> RustAstContext<'a> {
             return None;
         }
         self.ast_depth += 1;
-        let out = self.eval_expr_inner(expr, line);
+        let out = self.eval_expr_inner(expr, expr_line(expr).unwrap_or(line));
         self.ast_depth -= 1;
         out
     }
@@ -1121,6 +1160,7 @@ impl<'a> RustAstContext<'a> {
     }
 
     pub(super) fn eval_stmt(&mut self, stmt: &Stmt, line: u32) -> Option<u32> {
+        let line = stmt_line(stmt).unwrap_or(line);
         match stmt {
             Stmt::Local(Local { pat, init, .. }) => {
                 let rhs_id = init.as_ref().and_then(|i| self.eval_expr(&i.expr, line));
@@ -1517,8 +1557,16 @@ impl<'a> RustAstContext<'a> {
             self.span_here(line),
             &fn_sig_str,
         );
+        // Owner key (`Type` or `Type|Trait`): lets call resolution tell `value.get(..)` from
+        // `Registry::get`.
+        let owner = self.current_impl_type.as_ref().map(|ty| match &self.current_impl_trait {
+            Some(tr) => format!("{ty}{OWNER_TRAIT_SEPARATOR}{tr}"),
+            None => ty.clone(),
+        });
+        let owner_sym = self.edb.intern(owner.as_deref().unwrap_or(""));
         if let Some(n) = self.edb.nodes.get_mut(fn_node as usize) {
             n.is_route_entry = is_route;
+            n.field_key = owner_sym;
         }
 
         let prev_fn = self.current_fn_node;

@@ -243,7 +243,7 @@
         return;
       }
       const actorPrincipal = (document.getElementById("slIamSelfPrincipal")?.textContent || "console-owner").trim();
-      const idemKey = `vm-dz-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      const idemKey = `vm-dz-${Date.now()}-${crypto.getRandomValues(new Uint32Array(2)).join("-")}`;
       const resp = await fetch("/api/v1/settings/iam/vm-forensic-danger-zone", {
         method: "PATCH",
         headers: {

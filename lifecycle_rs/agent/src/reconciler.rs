@@ -166,11 +166,7 @@ fn validate_hub_url(raw: &str) -> Result<String, String> {
     if trimmed.is_empty() {
         return Err(String::from("--hub-url is required"));
     }
-    let allowed = trimmed.starts_with("https://")
-        || trimmed.starts_with("http://127.0.0.1")
-        || trimmed.starts_with("http://localhost")
-        || trimmed.starts_with("http://[::1]");
-    if !allowed {
+    if !fdai_contracts::loopback::is_https_or_loopback_http_url(trimmed) {
         return Err(format!("non-loopback --hub-url must use https:// (got: {trimmed})"));
     }
     Ok(trimmed.to_string())
@@ -1335,6 +1331,7 @@ pub async fn fetch_hub_public_key(hub_url: &str) -> Result<(String, String), Str
     let base = validate_hub_url(hub_url)?;
     let url = format!("{base}/v1/hub/public-key");
     let client = build_hub_http_client();
+    // fdai-ignore: fdai-ql/rust-ssrf reason=the operator who runs the agent sets the hub address
     let (status, bytes) = http_request(&client, "GET", &url, None, &[], None).await?;
     if status != 200 {
         return Err(format!("GET {url} returned HTTP {status}"));

@@ -18,6 +18,12 @@
         && !/\/(stream|events|health|ping)/.test(key)
         && !init?.signal
         && !(init && init.cache === "reload");
+      if (key && method !== "GET" && method !== "HEAD") {
+        // A write can change any answer, so the next read must not reuse an older one.
+        const forget = () => { recentOk.clear(); inflight.clear(); window.__fdaiLastApiWriteAt = Date.now(); };
+        forget();
+        return origFetch(input, init).finally(forget);
+      }
       if (!cacheable) return origFetch(input, init);
       const now = Date.now();
       const cached = recentOk.get(key);
@@ -28,7 +34,7 @@
         return inflight.get(key).then((r) => r.clone());
       }
       const p = origFetch(input, init).then((r) => {
-        if (r && r.ok) {
+        if (r && r.ok && inflight.get(key) === p) {
           recentOk.set(key, { ts: Date.now(), resp: r.clone() });
           if (recentOk.size > 64) {
             const k0 = recentOk.keys().next().value;
@@ -37,7 +43,7 @@
         }
         return r;
       }).finally(() => {
-        inflight.delete(key);
+        if (inflight.get(key) === p) inflight.delete(key);
       });
       inflight.set(key, p);
       return p.then((r) => r.clone());
@@ -375,7 +381,7 @@
       if (panelId === "command-deck-chat") return "mockup-chat.html";
       const owner = NAV_DOMAINS.find((d) => d.items.some((it) => it.id === panelId));
       const file = (owner && MOCK_DOMAIN_FILE[owner.id]) || "mockup-overview.html";
-      return `${file}#tab=${panelId}`;
+      return `${file}#tab=${encodeURIComponent(panelId)}`;
     }
     if (!panelId) return "/overview/dashboard";
     if (panelId === "command-deck-chat") return "/chat";
@@ -386,11 +392,11 @@
     if (panelId === "conversation-delivery") return "/settings/integrations?tab=delivery";
     if (panelId === "automation-blueprints") return "/governance/automation-blueprints";
     if (panelId === "scheduled-continuations") return "/operations/workflow-apps";
-    if (LAB_SUBPANELS.has(panelId)) return `/labs/${panelId}`;
-    if (panelId.startsWith("settings-")) return `/settings/${panelId.slice("settings-".length)}`;
+    if (LAB_SUBPANELS.has(panelId)) return `/labs/${encodeURIComponent(panelId)}`;
+    if (panelId.startsWith("settings-")) return `/settings/${encodeURIComponent(panelId.slice("settings-".length))}`;
     const dom = PANEL_DOMAIN_MAP.get(panelId);
-    if (dom) return `/${dom}/${panelId}`;
-    return `/${panelId}`;
+    if (dom) return `/${encodeURIComponent(dom)}/${encodeURIComponent(panelId)}`;
+    return `/${encodeURIComponent(panelId)}`;
   }
 
   // <fdai-resource-url-kit>
@@ -1205,13 +1211,13 @@
     const isActive = isCurrent || (!isChild && it.id === activeParentId);
     const badge = isChild ? "" : resolveMenuBadge(it.id);
     const dot = isCurrent ? `<span class="explorer-active-dot" aria-hidden="true"></span>` : "";
-    const badgeHtml = badge ? `<span class="explorer-badge">${tExp(badge)}</span>` : "";
+    const badgeHtml = badge ? `<span class="explorer-badge">${escapeShellHtml(tExp(badge))}</span>` : "";
     // The exact panel is the current page; a hub whose child panel is open is only marked as its ancestor.
     const ariaCur = isCurrent ? ` aria-current="page"` : (isActive ? ` aria-current="true"` : "");
     const childHtml = isChild
       ? ""
       : navChildPanelsFor(it.id, isStencilPanelEnabled).map((c) => renderExplorerLink({ id: c.id, label: c.label, child: true }, domId)).join("");
-    return `<a class="explorer-link${it.sub ? " is-sub" : ""}${isChild ? " is-child" : ""}${isActive ? " is-active" : ""}" href="${panelUrl(it.id)}"${ariaCur} data-exp-domain="${domId}" data-exp-panel="${it.id}"><span class="explorer-link-label">${dot}${tExp(it.label)}</span>${badgeHtml}</a>${childHtml}`;
+    return `<a class="explorer-link${it.sub ? " is-sub" : ""}${isChild ? " is-child" : ""}${isActive ? " is-active" : ""}" href="${panelUrl(it.id)}"${ariaCur} data-exp-domain="${escapeShellHtml(domId)}" data-exp-panel="${escapeShellHtml(it.id)}"><span class="explorer-link-label">${dot}${escapeShellHtml(tExp(it.label))}</span>${badgeHtml}</a>${childHtml}`;
   }
 
   function renderExplorerContents() {
@@ -1233,7 +1239,7 @@
       : (isLabsOnly ? [labsDomainObj] : isSettingsOnly ? [settingsDomainObj] : NAV_DOMAINS.filter((d) => d.id === explorerDomainId));
     const curDom = isLabsOnly ? labsDomainObj : isSettingsOnly ? settingsDomainObj : (NAV_DOMAINS.find((d) => d.id === explorerDomainId) || NAV_DOMAINS[0] || settingsDomainObj);
     const tExp = (ko) => (window.fdaiV1I18n && typeof window.fdaiV1I18n.t === "function" ? window.fdaiV1I18n.t(ko) : ko);
-    const totalVisibleMenus = NAV_DOMAINS.reduce((acc, d) => acc + (d.items ? d.items.length : 0), 0) + (isStencilPanelEnabled("command-deck-chat") ? 1 : 0);
+    const totalVisibleMenus = Number(NAV_DOMAINS.reduce((acc, d) => acc + (d.items ? d.items.length : 0), 0)) + (isStencilPanelEnabled("command-deck-chat") ? 1 : 0);
     const headTitle = explorerShowAll
       ? tExp(`전체 메뉴 (${totalVisibleMenus})`)
       : `${tExp(curDom.label)} (${curDom.items.length})`;
@@ -1249,11 +1255,11 @@
       const showSub = explorerShowAll || hasActiveSub || !explorerSubCollapsed[d.id];
       const primaryHtml = primary.map((it) => renderExplorerLink(it, d.id)).join("");
       const secondaryHtml = secondary.length
-        ? `<button type="button" class="explorer-more-btn" data-exp-more="${d.id}" aria-expanded="${showSub}"><span>${tExp(`${showSub ? "▾" : "▸"} 세부 메뉴 (${secondary.length})`)}</span></button>${showSub ? secondary.map((it) => renderExplorerLink(it, d.id)).join("") : ""}`
+        ? `<button type="button" class="explorer-more-btn" data-exp-more="${escapeShellHtml(d.id)}" aria-expanded="${showSub}"><span>${tExp(`${showSub ? "▾" : "▸"} 세부 메뉴 (${secondary.length})`)}</span></button>${showSub ? secondary.map((it) => renderExplorerLink(it, d.id)).join("") : ""}`
         : "";
       return `
         <div class="explorer-section">
-          ${explorerShowAll ? `<div class="explorer-group-title">${tExp(d.label)} <span>${d.items.length}</span></div>` : ""}
+          ${explorerShowAll ? `<div class="explorer-group-title">${escapeShellHtml(tExp(d.label))} <span>${d.items.length}</span></div>` : ""}
           ${primaryHtml}
           ${secondaryHtml}
         </div>
@@ -1262,7 +1268,7 @@
 
     explorer.innerHTML = `
       <div class="explorer-head">
-        <span>${headTitle}</span>
+        <span>${escapeShellHtml(headTitle)}</span>
         <div class="chat-head-actions">
           <button type="button" class="icon-btn" id="explorerScopeBtn" aria-label="${tExp("전체 메뉴 보기 전환")}">${tExp(explorerShowAll ? "현재" : "전체")}</button>
           <button type="button" class="icon-btn" id="closeExplorerBtn" aria-label="${tExp("메뉴 닫기")}">${ICONS.close}</button>
@@ -1577,13 +1583,13 @@
 
     return `
       <div class="chat-kpi-strip" aria-label="핵심 지표 요약">
-        ${kpis.map(([k, v]) => `<div class="chat-kpi-cell"><span>${k}</span><strong>${v}</strong></div>`).join("")}
+        ${kpis.map(([k, v]) => `<div class="chat-kpi-cell"><span>${escapeShellHtml(k)}</span><strong>${escapeShellHtml(v)}</strong></div>`).join("")}
       </div>
       <details class="cs-disclosure" style="width:100%">
         <summary><span>5단계 확인 파이프라인 · 282ms</span><span class="disc-meta">출처 4건 · 정책 위반 0건</span></summary>
         <div class="disc-body">1. 의도 해석(T0 · 18ms) → 2. 온톨로지 2-Hop 탐색(42ms) → 3. 관측·감사 대조(64ms) → 4. Forseti 7대 안전장치 판정(38ms) → 5. Bragi 요약 생성(120ms)</div>
       </details>
-      <div class="agent-prose"><p>${opts.prose}</p></div>
+      <div class="agent-prose"><p>${escapeShellHtml(opts.prose)}</p></div>
       <section class="deck-agent-discussion" aria-label="에이전트 협력 분석 기록">
         <div class="deck-discussion-head">
           <span>멀티 에이전트 협력 · 교차 검증 (${discussion.length}개 에이전트)</span>
@@ -1592,17 +1598,17 @@
         <div class="deck-discussion-list">
           ${discussion.map((d) => `
             <div class="deck-discussion-row">
-              <img src="${d.icon}" alt="${d.agent}">
+              <img src="${escapeShellHtml(d.icon)}" alt="${escapeShellHtml(d.agent)}">
               <div>
-                <div class="deck-discussion-meta"><strong>${d.agent}</strong><span>${d.role} · ${d.status}</span><code>${d.ref}</code></div>
-                <div>${d.text}</div>
+                <div class="deck-discussion-meta"><strong>${escapeShellHtml(d.agent)}</strong><span>${escapeShellHtml(d.role)} · ${escapeShellHtml(d.status)}</span><code>${escapeShellHtml(d.ref)}</code></div>
+                <div>${escapeShellHtml(d.text)}</div>
               </div>
             </div>
           `).join("")}
         </div>
       </section>
       <div class="chat-impact-row" aria-label="영향 리소스 바로가기">
-        ${resources.map((r) => `<a class="chat-impact-chip" href="${r.href}"><img src="${r.icon}" alt=""><span>${r.name}</span><span style="color:var(--cs-text-soft);font-weight:500">${r.kind}</span></a>`).join("")}
+        ${resources.map((r) => `<a class="chat-impact-chip" href="${escapeShellHtml(r.href)}"><img src="${escapeShellHtml(r.icon)}" alt=""><span>${escapeShellHtml(r.name)}</span><span style="color:var(--cs-text-soft);font-weight:500">${escapeShellHtml(r.kind)}</span></a>`).join("")}
       </div>
       <div class="chat-evidence-strip" aria-label="감사 자료 및 신선도">
         <span>원장: <code>#86641</code></span>
@@ -1613,7 +1619,7 @@
       </div>
       <div class="chat-proposal">
         <div class="card-head">
-          <strong style="font-size:13.5px">${opts.proposalTitle || "작업 제안 초안 · 승인 요청 #8841"}</strong>
+          <strong style="font-size:13.5px">${escapeShellHtml(opts.proposalTitle || "작업 제안 초안 · 승인 요청 #8841")}</strong>
           <span class="cs-badge tone-human"><span class="cs-dot"></span>조회 전용 · 고위험(A3) 승인 필요</span>
         </div>
         <div style="font-size:13px;color:var(--cs-text-soft)">채팅에서는 직접 리소스 변경을 실행하지 않습니다. 아래 7대 안전장치 검증 후 승인 요청 화면에서 명시적으로 승인할 수 있습니다.</div>
@@ -1627,8 +1633,8 @@
           <span class="cs-badge tone-live">2단계 감사</span>
         </div>
         <div class="toolbar-inline">
-          <a class="cs-btn cs-btn-sm cs-btn-accent" href="${primaryHref}">${primaryLabel}</a>
-          <a class="cs-btn cs-btn-sm" href="${secondaryHref}">${secondaryLabel}</a>
+          <a class="cs-btn cs-btn-sm cs-btn-accent" href="${escapeShellHtml(primaryHref)}">${escapeShellHtml(primaryLabel)}</a>
+          <a class="cs-btn cs-btn-sm" href="${escapeShellHtml(secondaryHref)}">${escapeShellHtml(secondaryLabel)}</a>
         </div>
       </div>
       <div class="chat-reply-actions">
@@ -1637,7 +1643,7 @@
         <button type="button" class="cs-btn cs-btn-sm" data-chat-fb="down">보완 필요</button>
       </div>
       <div class="chat-followups">
-        ${followups.map((q) => `<button type="button" class="signal-chip" data-quick-ask="${q}">${q}</button>`).join("")}
+        ${followups.map((q) => `<button type="button" class="signal-chip" data-quick-ask="${escapeShellHtml(q)}">${escapeShellHtml(q)}</button>`).join("")}
       </div>
     `;
   }
@@ -1715,16 +1721,16 @@
       return;
     }
     const extraTurns = (thread.messages || []).map((m) => `
-      <div class="chat-turn-user"><div class="chat-turn-meta"><span>운영자</span><span>${m.ts}</span></div><div class="chat-bubble-user">${m.user}</div></div>
+      <div class="chat-turn-user"><div class="chat-turn-meta"><span>운영자</span><span>${escapeShellHtml(m.ts)}</span></div><div class="chat-bubble-user">${escapeShellHtml(m.user)}</div></div>
       <div class="chat-turn-agent"><div class="chat-turn-meta"><strong>Bragi · 운영 에이전트</strong><span class="cs-badge tone-live"><span class="cs-dot"></span>출처 확인됨</span></div>${buildRichAgentReplyHtml({ prose: m.agent })}</div>
     `).join("");
     inner.innerHTML = (thread.user ? `
       <div class="chat-turn-user">
         <div class="chat-turn-meta"><span>운영자</span><span>19:40</span></div>
-        <div class="chat-bubble-user">${thread.user}</div>
+        <div class="chat-bubble-user">${escapeShellHtml(thread.user)}</div>
       </div>
       <div class="chat-turn-agent">
-        <div class="chat-turn-meta"><strong>Bragi · 운영 에이전트</strong><span class="cs-badge tone-live"><span class="cs-dot"></span>${chatTier.toUpperCase()} · ${chatMode === "operator" ? "운영자" : "에이전트 토론"}</span></div>
+        <div class="chat-turn-meta"><strong>Bragi · 운영 에이전트</strong><span class="cs-badge tone-live"><span class="cs-dot"></span>${escapeShellHtml(chatTier.toUpperCase())} · ${chatMode === "operator" ? "운영자" : "에이전트 토론"}</span></div>
         ${buildRichAgentReplyHtml({ prose: thread.agent })}
       </div>
     ` : "") + extraTurns;

@@ -189,7 +189,7 @@ pub fn evaluate_web_api_node(
         || lower.contains("169.254.170.2")
         || (lower.contains("metadata.google.internal")
             && !lower.contains("metadata-flavor"));
-    if cloud_meta_imds {
+    if cloud_meta_imds && requests_url(lower) {
         hits.push(WebApiSecurityHit::new(
             "fdai-ql/api-ssrf-cloud-metadata",
             "CWE-918",
@@ -291,7 +291,10 @@ pub fn evaluate_web_api_node(
             "error",
         ));
     }
-    let unsafe_dom_sink = (lower.contains(".outerhtml")
+    let unsafe_dom_sink = (compact_low.match_indices(".outerhtml").any(|(at, m)| {
+        let rest = &compact_low[at + m.len()..];
+        rest.starts_with("=") && !rest.starts_with("==") || rest.starts_with("+=")
+    })
         || lower.contains("insertadjacenthtml(")
         || lower.contains("document.writeln(")
         || lower.contains("v-html="))
@@ -308,6 +311,17 @@ pub fn evaluate_web_api_node(
     }
 
     hits
+}
+
+/// Whether the code sends a request, rather than naming an address in a list, a message or a check.
+fn requests_url(lower: &str) -> bool {
+    [
+        "fetch(", "axios", "request", "curl", "wget", "urlopen", "urllib", "http.get(", "http.post(", ".get(", ".post(",
+        ".put(", ".open(", "openstream(", "openconnection(", "getstringasync(", "file_get_contents(", "httpclient",
+        "resttemplate", "net::http", "invoke-restmethod", "invoke-webrequest", "http_get(", "http_call(", "ureq::",
+    ]
+    .iter()
+    .any(|k| lower.contains(k))
 }
 
 /// Returns the complete list of OWASP API Security Top 10 (2023) categories covered by FDAI (10/10).

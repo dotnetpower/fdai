@@ -24,6 +24,7 @@ export function moveDraftStep(form: FormState, key: number, offset: -1 | 1): For
   const target = index + offset;
   if (index < 0 || target < 0 || target >= next.steps.length) return next;
   const steps = [...next.steps];
+  // fdai-ignore: fdai-ql/hot-causal-zero-shot-proto-pollution reason=both indexes are numbers checked against the array length
   [steps[index], steps[target]] = [steps[target]!, steps[index]!];
   next.steps = steps;
   return next;

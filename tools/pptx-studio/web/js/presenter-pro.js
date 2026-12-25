@@ -124,7 +124,7 @@ function showRehearsalReportModal(dwellBySlide, slides, targetSecPerSlide, total
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
       <div>
         <strong style="font-size:16px;">리허설 페이싱 분석 리포트</strong>
-        <div style="font-size:12px;color:#94A3B8;margin-top:2px;">총 발표 시간 ${Math.floor(totalSec / 60)}분 ${totalSec % 60}초 · 슬라이드 목표 ${targetSecPerSlide}초/장</div>
+        <div style="font-size:12px;color:#94A3B8;margin-top:2px;">총 발표 시간 ${Math.floor(totalSec / 60)}분 ${totalSec % 60}초 · 슬라이드 목표 ${Number(targetSecPerSlide)}초/장</div>
       </div>
       <button type="button" id="psRehReportClose" style="background:#1E293B;color:#F8FAFC;border:1px solid #334155;border-radius:8px;padding:6px 12px;cursor:pointer;">닫기</button>
     </div>
@@ -444,9 +444,8 @@ export function initAudienceWindowMode() {
         const hPx = msg.hPx || 864;
         const scale = Math.min(window.innerWidth / wPx, window.innerHeight / hPx);
         stage.innerHTML = `<div style="position:relative;width:${Math.round(wPx * scale)}px;height:${Math.round(hPx * scale)}px;overflow:hidden;background:#FFFFFF;"></div>`;
-        const tpl = document.createElement("template");
-        tpl.innerHTML = msg.html;
-        const node = sanitizeSlideNode(tpl.content.firstElementChild);
+        const parsed = new DOMParser().parseFromString(msg.html, "text/html");
+        const node = sanitizeSlideNode(parsed.body.firstElementChild);
         if (node) {
           node.style.transform = `scale(${scale})`;
           node.style.transformOrigin = "top left";

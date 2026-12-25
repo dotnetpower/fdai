@@ -354,3 +354,48 @@ async fn a2a_blocks_external_agent_approval_forgery_on_human_approval_task() {
         let _ = app.clone().oneshot(r).await;
     }
 }
+
+#[test]
+fn oauth_url_rejects_local_lookalike_and_disguised_local_hosts() {
+    let safe = |url: &str| verify_external_mcp_tool("t", "d", "{}", None, Some(url))["oauth_url_safe"].clone();
+    assert_eq!(safe("https://login.example.com/authorize"), true);
+    for url in [
+        "https://login.example.com@127.0.0.1/authorize",
+        "https://login.example.com:x@169.254.169.254/authorize",
+        "https://login.example.com\\@127.0.0.1/authorize",
+        "https://2130706433/authorize",
+        "https://0x7f.0.0.1/authorize",
+        "https://[::1]/authorize",
+    ] {
+        assert_eq!(safe(url), false, "{url}");
+    }
+}
+
+#[test]
+fn a_task_is_open_only_to_its_caller_and_to_an_owner() {
+    use crate::access_gate::PrivateDataViewer;
+    let now = now_rfc3339();
+    let task = A2aTaskRecord {
+        id: "task-1".to_string(),
+        session_id: "s".to_string(),
+        skill_id: "ops.status".to_string(),
+        caller_id: "oid-alice".to_string(),
+        correlation_id: "c".to_string(),
+        state: "completed".to_string(),
+        human_approval_only: false,
+        approval_ref: None,
+        input_excerpt: String::new(),
+        message_text: String::new(),
+        artifacts: Vec::new(),
+        history: Vec::new(),
+        created_at: now.clone(),
+        updated_at: now,
+        hop_depth: 0,
+        charter_sha256: String::new(),
+        audit_seq: 1,
+    };
+    assert!(may_use_task(&PrivateDataViewer::signed_in("oid-alice", false), &task));
+    assert!(!may_use_task(&PrivateDataViewer::signed_in("oid-bob", false), &task));
+    assert!(may_use_task(&PrivateDataViewer::signed_in("oid-owner", true), &task));
+    assert!(may_use_task(&PrivateDataViewer::default(), &task));
+}

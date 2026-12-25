@@ -229,6 +229,7 @@ pub fn compile_typst_to_pdf(
         virtual_files,
     };
 
+    // fdai-ignore: fdai-ql/code-injection reason=callers escape every value; the document can only read files held in memory
     let warned = typst::compile::<PagedDocument>(&world);
     let document = warned.output.map_err(|errs| {
         let joined = errs

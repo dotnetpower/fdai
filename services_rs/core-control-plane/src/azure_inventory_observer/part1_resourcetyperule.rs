@@ -40,7 +40,7 @@ pub(super) const RESOURCE_CONTAINERS_KQL: &str = concat!(
 
 pub(super) const RESOURCES_KQL: &str = concat!(
     "Resources ",
-    "| project id, name, type, kind, location, subscriptionId, resourceGroup, properties, tags, sku, identity"
+    "| project id, name, type, kind, location, subscriptionId, resourceGroup, properties, tags, sku, identity, zones"
 );
 
 pub(super) const AUTHORIZATION_RESOURCES_KQL: &str = concat!(
@@ -268,7 +268,7 @@ pub struct ObserverConfig {
 impl ObserverConfig {
     #[must_use]
     pub fn from_env() -> Self {
-        let enabled = std::env::var("FDAI_AZURE_INVENTORY_OBSERVER_ENABLED")
+        let enabled = fdai_contracts::runtime_settings::var("FDAI_AZURE_INVENTORY_OBSERVER_ENABLED")
             .ok()
             .map(|v| {
                 let low = v.trim().to_ascii_lowercase();
@@ -301,13 +301,13 @@ impl ObserverConfig {
             }
         }
 
-        let fast_interval_secs = std::env::var("FDAI_AZURE_FAST_OBSERVE_INTERVAL_SECS")
+        let fast_interval_secs = fdai_contracts::runtime_settings::var("FDAI_AZURE_FAST_OBSERVE_INTERVAL_SECS")
             .ok()
             .and_then(|v| v.trim().parse::<u64>().ok())
             .unwrap_or(DEFAULT_FAST_OBSERVE_INTERVAL_SECS)
             .clamp(MIN_FAST_OBSERVE_INTERVAL_SECS, MAX_FAST_OBSERVE_INTERVAL_SECS);
 
-        let interval_secs = std::env::var("FDAI_AZURE_INVENTORY_SYNC_INTERVAL_SECS")
+        let interval_secs = fdai_contracts::runtime_settings::var("FDAI_AZURE_INVENTORY_SYNC_INTERVAL_SECS")
             .ok()
             .and_then(|v| v.trim().parse::<u64>().ok())
             .unwrap_or(DEFAULT_SYNC_INTERVAL_SECS)
@@ -368,6 +368,7 @@ pub struct AzureInventoryObserverState {
     pub(super) token_cache: Arc<RwLock<Option<CachedArmToken>>>,
     pub(super) last_403_refresh_epoch_secs: Arc<std::sync::atomic::AtomicU64>,
     pub(super) subscriptions_cache: SubscriptionsCache,
+    pub(super) setting_reads: super::setting_reads::SettingReadCache,
     pub(super) events_tx: broadcast::Sender<InventoryStreamEvent>,
 }
 
@@ -401,6 +402,7 @@ impl AzureInventoryObserverState {
             token_cache: Arc::new(RwLock::new(None)),
             last_403_refresh_epoch_secs: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             subscriptions_cache: Arc::new(RwLock::new(None)),
+            setting_reads: super::setting_reads::SettingReadCache::default(),
             events_tx,
         }
     }
@@ -951,23 +953,6 @@ pub(super) async fn handle_observer_stream(
         ],
         Sse::new(sse_stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(15))),
     )
-}
-
-/// Fail-closed ARM endpoint allowlist (SSRF defense).
-pub fn validate_arm_base_url(
-    base_url: &str,
-    allow_loopback_test: bool,
-) -> Result<String, &'static str> {
-    let trimmed = base_url.trim().trim_end_matches('/');
-    if trimmed.eq_ignore_ascii_case(AZURE_ARM_BASE_URL) {
-        return Ok(String::from(AZURE_ARM_BASE_URL));
-    }
-    if allow_loopback_test
-        && (trimmed.starts_with("http://127.0.0.1:") || trimmed.starts_with("http://[::1]:"))
-    {
-        return Ok(String::from(trimmed));
-    }
-    Err("ARM base URL rejected: only https://management.azure.com is allowed")
 }
 
 pub(super) fn sha256_hex(bytes: &[u8]) -> String {
@@ -1620,6 +1605,15 @@ pub fn project_arg_row(row: &Value) -> (Vec<ProjectedResource>, Vec<ProjectedLin
             inner.insert(String::from("identity_type"), Value::String(String::from(id_type)));
         }
     }
+    // The zone rules read `zones`, which ARM keeps outside `properties` and reports as null for a
+    // resource without zones.
+    let zones = matches!(neutral_type.as_str(), "compute.vm-scale-set" | "cache")
+        .then(|| row.get("zones"))
+        .flatten()
+        .map(|z| if z.is_array() { z.clone() } else { json!([]) });
+    if let Some(zones) = &zones {
+        inner.insert(String::from("zones"), zones.clone());
+    }
     if let Some(st) = &observed_state {
         inner.insert(String::from("state"), Value::String(st.clone()));
         inner.insert(String::from("status"), Value::String(st.clone()));
@@ -1631,10 +1625,14 @@ pub fn project_arg_row(row: &Value) -> (Vec<ProjectedResource>, Vec<ProjectedLin
         inner.entry(vk).or_insert(vv);
     }
 
-    let raw_props_sha256 = serde_json::to_vec(&raw_props)
-        .ok()
-        .map(|b| sha256_hex(&b))
-        .unwrap_or_default();
+    // Hash the zones too, so a stored row without them is refreshed.
+    let raw_props_sha256 = match &zones {
+        Some(zones) => serde_json::to_vec(&(&raw_props, zones)),
+        None => serde_json::to_vec(&raw_props),
+    }
+    .ok()
+    .map(|b| sha256_hex(&b))
+    .unwrap_or_default();
     if !raw_props_sha256.is_empty() {
         inner.insert(
             String::from("_raw_props_sha256"),
@@ -1936,22 +1934,6 @@ pub(super) struct ExistingRowMeta {
     pub(super) neutral_type: String,
     pub(super) fingerprint: String,
     pub(super) updated_recently: bool,
-}
-
-pub(super) fn validate_arm_next_link(
-    next_link: &str,
-    allow_loopback_test: bool,
-) -> Result<String, &'static str> {
-    let trimmed = next_link.trim();
-    if trimmed.starts_with("https://management.azure.com/") {
-        return Ok(String::from(trimmed));
-    }
-    if allow_loopback_test
-        && (trimmed.starts_with("http://127.0.0.1:") || trimmed.starts_with("http://[::1]:"))
-    {
-        return Ok(String::from(trimmed));
-    }
-    Err("ARM nextLink rejected: origin is outside https://management.azure.com")
 }
 
 pub(super) async fn list_arm_paginated(

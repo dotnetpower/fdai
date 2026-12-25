@@ -25,6 +25,8 @@ use super::chat_attachment_analyzer::{AttachmentDetectedKind, ChatAttachmentAnal
 use super::{enforce_chat_principal_quota, secure_json_response};
 
 pub(super) const CLI_SUMMARY_SCHEMA_V1: &str = "fdai.log_cli_summary.v1";
+/// A summary holds counts and short lists. Up to 32 of them stay in memory for the Excel export.
+pub(super) const MAX_CLI_SUMMARY_BYTES: usize = 4 * 1024 * 1024;
 const CLI_SUMMARY_XLSX_CACHE_MAX_ENTRIES: usize = 32;
 const CLI_SUMMARY_XLSX_CACHE_TTL_SECS: u64 = 1800;
 

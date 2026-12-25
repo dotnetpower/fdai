@@ -1,4 +1,5 @@
 /** Center Stage: safe DOM slide mounting, Dot/Grid/Clean canvas, Zoom & Pan, Wheel slide nav, Motion preview. */
+import { sanitizeSlideNode } from "./dom-sanitize.js";
 import { playSlideAnimations, stopSlideAnimations } from "./motion-player.js";
 import { syncSlideUrl } from "./router.js";
 import { $, escapeHtml, plainTitle, showToast, state } from "./state.js";
@@ -13,41 +14,13 @@ const STAGE_RATIO_DIMS = {
   "a4-portrait": { w: Math.round(8.268 * PX_PER_IN), h: Math.round(11.693 * PX_PER_IN) },
   "9:16": { w: Math.round(5.625 * PX_PER_IN), h: Math.round(10 * PX_PER_IN) },
 };
-const FORBIDDEN_TAGS = new Set(["SCRIPT", "IFRAME", "OBJECT", "EMBED", "STYLE", "LINK", "META", "BASE", "FORM"]);
 
 export function getStageDimensions() {
   const raw = String(state.ir?.meta?.aspectRatio || "16:9").trim().toLowerCase();
   return STAGE_RATIO_DIMS[raw] ?? STAGE_RATIO_DIMS["16:9"];
 }
 
-/**
- * Sanitize a parsed slide DOM tree before mounting into the editor document.
- * Strips forbidden tags, inline event handlers (on*), and unsafe URLs.
- */
-export function sanitizeSlideNode(node) {
-  const clone = node.cloneNode(true);
-  const walker = document.createTreeWalker(clone, NodeFilter.SHOW_ELEMENT);
-  const toRemove = [];
-  let cur;
-  while ((cur = walker.nextNode())) {
-    if (FORBIDDEN_TAGS.has(cur.tagName)) {
-      toRemove.push(cur);
-      continue;
-    }
-    for (const attr of [...cur.attributes]) {
-      const name = attr.name.toLowerCase();
-      if (name.startsWith("on")) {
-        cur.removeAttribute(attr.name);
-        continue;
-      }
-      if ((name === "src" || name === "href") && !/^data:image\/(png|jpeg|jpg|svg\+xml|webp);base64,/i.test(attr.value)) {
-        cur.removeAttribute(attr.name);
-      }
-    }
-  }
-  for (const el of toRemove) el.remove();
-  return clone;
-}
+export { sanitizeSlideNode };
 
 export function parseSlidesFromPreviewHtml(html) {
   if (!html) return [];

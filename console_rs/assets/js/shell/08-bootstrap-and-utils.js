@@ -960,7 +960,7 @@
       apply(id) {
         const target = readSavedViews().find((x) => x.id === id);
         if (!target) return false;
-        const safeUrl = (typeof target.url === "string" && target.url.startsWith("/") && !target.url.startsWith("//"))
+        const safeUrl = (typeof target.url === "string" && target.url.startsWith("/") && !/^\/[\t\r\n]*[\\/]/.test(target.url))
           ? target.url
           : "/overview/dashboard";
         if (target.density) applyDensity(target.density);

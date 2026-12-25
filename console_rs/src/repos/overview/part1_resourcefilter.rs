@@ -1048,7 +1048,7 @@ pub fn build_resource_where_sql(filter: &ResourceFilter<'_>) -> String {
     if let Some(q) = filter.search.map(str::trim).filter(|s| !s.is_empty()) {
         let mut free_tokens: Vec<&str> = Vec::new();
         for raw_tok in q.split_whitespace().take(MAX_SEARCH_TOKENS) {
-            if let Some(clause) = parse_structured_search_token(raw_tok) {
+            if let Some(clause) = structured_search_clause(raw_tok) {
                 clauses.push(clause);
             } else {
                 free_tokens.push(raw_tok);
@@ -1184,7 +1184,7 @@ pub(crate) fn sanitize_resource_tags(raw: &Value) -> Value {
 
 pub(crate) fn resource_type_clause(rtype: &str) -> String {
     if let Some(key) = resource_category_key(rtype) {
-        return format!("(({}) = '{key}')", resource_category_sql());
+        return format!("(({}) = {})", resource_category_sql(), pg_quote_literal(key));
     }
     let q_exact = pg_quote_literal(rtype.trim());
     let q_like = quote_like_contains(rtype.trim());
@@ -1323,7 +1323,7 @@ pub(crate) fn is_unattributed_subscription_key(key: &str) -> bool {
     subscription_scope_hash(key) == subscription_scope_hash("unknown")
 }
 
-pub(crate) fn parse_structured_search_token(raw_tok: &str) -> Option<String> {
+pub(crate) fn structured_search_clause(raw_tok: &str) -> Option<String> {
     let (prefix, val) = raw_tok.split_once(':')?;
     let val = val.trim();
     if val.is_empty() {

@@ -57,6 +57,44 @@ pub(super) fn read_rule_activation_overrides(
     Ok(bulk)
 }
 
+/// Bounds the stored per-resource outcomes of one full pass.
+const MAX_STORED_OUTCOMES: usize = 20_000;
+
+/// The statements that store one outcome per rule and resource, in bounded batches.
+pub(super) fn outcome_upsert_sqls(
+    rows: &[(String, String, &'static str)],
+    now_iso: &str,
+) -> Vec<String> {
+    rows[..rows.len().min(MAX_STORED_OUTCOMES)]
+        .chunks(150)
+        .map(|chunk| {
+            let values: Vec<String> = chunk
+                .iter()
+                .map(|(rule_id, res_ref, outcome)| {
+                    let kh = &sha256_hex(format!("{rule_id}|{res_ref}").as_bytes())[..16];
+                    let value = json!({
+                        "rule_ref": rule_id,
+                        "resource_ref": res_ref,
+                        "outcome": outcome,
+                        "evaluated_at": now_iso,
+                        "source": PANTHEON_EVALUATOR_IDENTITY,
+                    });
+                    format!(
+                        "({}, {}::jsonb, NOW())",
+                        pg_quote_literal(&format!("baseline-evaluation:outcomes:{kh}")),
+                        pg_quote_literal(&value.to_string()),
+                    )
+                })
+                .collect();
+            format!(
+                "INSERT INTO state_kv (key, value, updated_at) VALUES {} \
+                 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()",
+                values.join(", ")
+            )
+        })
+        .collect()
+}
+
 pub(super) async fn forseti_evaluate_with_opa(
     dsn: &str,
     opa_bin_opt: Option<&Path>,
@@ -145,6 +183,7 @@ pub(super) async fn forseti_evaluate_with_opa(
         .map_err(|e| format!("load ontology_resource failed: {e}"))?;
 
     let mut candidates: Vec<ProjectedRegoInput> = Vec::new();
+    let mut role_subjects: Vec<(usize, RoleSubject)> = Vec::new();
     for row in &res_rows.rows {
         let id = row.first().and_then(|v| v.as_deref()).unwrap_or("").trim();
         let raw_props = row.get(1).and_then(|v| v.as_deref()).unwrap_or("{}");
@@ -166,7 +205,16 @@ pub(super) async fn forseti_evaluate_with_opa(
             .get(&proj.resource_type)
             .is_some_and(|rs| rs.iter().any(|r| r.enabled))
         {
+            if let Some(subject) = RoleSubject::from_envelope(&envelope) {
+                role_subjects.push((candidates.len(), subject));
+            }
             candidates.push(proj);
+        }
+    }
+    if !role_subjects.is_empty() {
+        let roles = RoleAssignmentEvidence::load(&mut client).await?;
+        for (index, subject) in &role_subjects {
+            roles.apply(subject, &mut candidates[*index]);
         }
     }
 
@@ -556,6 +604,8 @@ pub(super) async fn forseti_evaluate_with_opa(
             "compliant_count": compliant_checks,
             "abstained_count": abstained_checks,
             "active_rules_loaded": active_rules_count,
+            "outcomes_total": outcome_rows.len(),
+            "outcomes_stored": outcome_rows.len().min(MAX_STORED_OUTCOMES),
             "coverage_pct": if candidates.is_empty() { 0.0 } else { 100.0 },
             "source": PANTHEON_EVALUATOR_IDENTITY,
         });
@@ -566,33 +616,19 @@ pub(super) async fn forseti_evaluate_with_opa(
         )
         .await;
         if !outcome_rows.is_empty() {
-            let mut outcome_values: Vec<String> = Vec::with_capacity(outcome_rows.len().min(600));
-            for (rule_id, res_ref, outcome) in outcome_rows.iter().take(600) {
-                let kh = &sha256_hex(format!("{rule_id}|{res_ref}").as_bytes())[..16];
-                let kv_key = format!("baseline-evaluation:outcomes:{kh}");
-                let kv_val = json!({
-                    "rule_ref": rule_id,
-                    "resource_ref": res_ref,
-                    "outcome": outcome,
-                    "evaluated_at": now_iso,
-                    "source": PANTHEON_EVALUATOR_IDENTITY,
-                });
-                outcome_values.push(format!(
-                    "({}, {}::jsonb, NOW())",
-                    pg_quote_literal(&kv_key),
-                    pg_quote_literal(&kv_val.to_string()),
-                ));
+            let mut stored = true;
+            for sql in outcome_upsert_sqls(&outcome_rows, now_iso) {
+                stored &= client.simple_query(&sql).await.is_ok();
             }
-            let _ = client
-                .simple_query("DELETE FROM state_kv WHERE key LIKE 'baseline-evaluation:outcomes:%'")
-                .await;
-            for chunk in outcome_values.chunks(150) {
-                let sql = format!(
-                    "INSERT INTO state_kv (key, value, updated_at) VALUES {} \
-                     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()",
-                    chunk.join(", ")
-                );
-                let _ = client.simple_query(&sql).await;
+            // Drop the rows of earlier passes last, so a reader never finds the results missing.
+            if stored {
+                let _ = client
+                    .simple_query(&format!(
+                        "DELETE FROM state_kv WHERE key LIKE 'baseline-evaluation:outcomes:%' \
+                         AND value->>'evaluated_at' IS DISTINCT FROM {}",
+                        pg_quote_literal(now_iso)
+                    ))
+                    .await;
             }
         }
     }

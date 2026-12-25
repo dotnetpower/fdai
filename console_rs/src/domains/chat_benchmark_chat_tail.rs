@@ -150,6 +150,15 @@ pub(super) async fn api_chat_benchmark_openai_compat(
     if let Err(code) = validate_same_origin_write_request(&headers) {
         return secure_json_response(StatusCode::FORBIDDEN, json!({ "error": code, "execution_authority": false }));
     }
+    if let Err((status, code)) = crate::mutation_auth::verify_mutation_auth(
+        &headers,
+        state.db.is_configured(),
+        crate::mutation_auth::MutationAuthPolicy::operator_write(),
+    )
+    .await
+    {
+        return secure_json_response(status, json!({ "error": code, "execution_authority": false }));
+    }
     invoke_openai_compatible_chat(&state, payload, true).await
 }
 
@@ -160,6 +169,15 @@ pub(super) async fn api_chat_benchmark_judge_openai_compat(
 ) -> Response {
     if let Err(code) = validate_same_origin_write_request(&headers) {
         return secure_json_response(StatusCode::FORBIDDEN, json!({ "error": code, "execution_authority": false }));
+    }
+    if let Err((status, code)) = crate::mutation_auth::verify_mutation_auth(
+        &headers,
+        state.db.is_configured(),
+        crate::mutation_auth::MutationAuthPolicy::operator_write(),
+    )
+    .await
+    {
+        return secure_json_response(status, json!({ "error": code, "execution_authority": false }));
     }
     invoke_openai_compatible_chat(&state, payload, false).await
 }

@@ -206,6 +206,7 @@ fn write_private_regular_file(path: &Path, content: &[u8]) -> Result<(), String>
     }
     #[cfg(not(unix))]
     {
+        // fdai-ignore: fdai-ql/rust-toctou-race reason=the file is in a folder that belongs to the user who runs this
         std::fs::write(path, content)
             .map_err(|e| format!("failed to write '{}': {e}", path.display()))?;
     }

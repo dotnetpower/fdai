@@ -103,7 +103,7 @@ impl PgDirectAccessPolicy {
     #[must_use]
     pub fn from_env() -> Self {
         let mut policy = Self::default();
-        if let Ok(raw) = std::env::var("FDAI_PG_ALLOWED_PRINCIPALS") {
+        if let Ok(raw) = fdai_contracts::runtime_settings::var("FDAI_PG_ALLOWED_PRINCIPALS") {
             let parsed: Vec<String> = raw
                 .split(',')
                 .map(|s| s.trim().to_string())
@@ -113,14 +113,14 @@ impl PgDirectAccessPolicy {
                 policy.allowed_principals = parsed;
             }
         }
-        if let Ok(raw) = std::env::var("FDAI_PG_ALLOWED_CIDRS") {
+        if let Ok(raw) = fdai_contracts::runtime_settings::var("FDAI_PG_ALLOWED_CIDRS") {
             policy.allowed_cidrs = raw
                 .split(',')
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
                 .collect();
         }
-        if let Ok(raw) = std::env::var("FDAI_PG_ALERT_DEDUPE_SECS") {
+        if let Ok(raw) = fdai_contracts::runtime_settings::var("FDAI_PG_ALERT_DEDUPE_SECS") {
             if let Ok(secs) = raw.trim().parse::<u64>() {
                 policy.dedupe_window_secs = secs.clamp(30, 86_400);
             }

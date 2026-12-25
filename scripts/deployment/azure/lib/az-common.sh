@@ -10,7 +10,7 @@
 # Provides:
 #   fdai_require_bash4                 - abort on bash < 4 (macOS /bin/bash 3.2)
 #   fdai_is_guid / fdai_lower          - GUID validation and lowercase helper
-#   fdai_sha256 / fdai_sha1            - portable digests (sha256sum | shasum -a 256 | openssl)
+#   fdai_sha256                        - portable digest (sha256sum | shasum -a 256 | openssl)
 #   fdai_install_az_subscription_wrapper <sub>  - scope every ARM `az` call to <sub>
 #   az_retry <az args...>              - retry on 429/5xx/Conflict/AnotherOperationInProgress
 #   az_read <az args...>               - rc 0 found, rc 3 not found, rc 1 read failure
@@ -23,6 +23,7 @@
 #   fdai_require_pg_dump_compatible <server_major> - pg_dump major >= server major
 #   fdai_ledger_migrator_script / fdai_ledger_migrator_cmd [bundle] - apply each migration file
 #                                      once, recorded in public.fdai_schema_migrations, with role/grant verification
+#   fdai_pg_tls_*                      - certificate of the self-hosted PostgreSQL and the CA mount of its clients
 #
 # This file must stay parseable by bash 3.2 up to (and including) the version guard.
 
@@ -79,16 +80,6 @@ fdai_sha256() {
   else
     echo "ERROR: no SHA-256 tool available (sha256sum, shasum, or openssl)." >&2
     return 1
-  fi
-}
-
-fdai_sha1() {
-  if command -v sha1sum >/dev/null 2>&1; then
-    command sha1sum "$@" | awk '{print $1}'
-  elif command -v shasum >/dev/null 2>&1; then
-    command shasum -a 1 "$@" | awk '{print $1}'
-  else
-    openssl dgst -sha1 -r "$@" | awk '{print $1}'
   fi
 }
 
@@ -948,4 +939,127 @@ fdai_ledger_migrator_cmd() {
   local sql="${1:-/tmp/fdai-migrations.sql}" b64
   b64="$(fdai_ledger_migrator_script | base64 | tr -d '\n')"
   printf '_fdai_m="$(mktemp /tmp/fdai-ledger-migrate-XXXXXX)"; printf %%s %s | base64 -d > "$_fdai_m"; exec /bin/sh "$_fdai_m" %s' "$b64" "$sql"
+}
+
+# ---------------------------------------------------------------------------
+# TLS of the self-hosted PostgreSQL (runs next to the apps in Container Apps or AKS)
+# ---------------------------------------------------------------------------
+# Each installation has its own CA. One PEM text (the "bundle") holds the server key, the server certificate,
+# and the CA certificate; the CA key is never kept. Only the server reads the bundle. Clients get the CA
+# certificate, which is public, as a file. A new bundle is safe at any time as long as the clients get its CA.
+FDAI_PG_CA_DIR=/etc/fdai/pg-ca
+FDAI_PG_CA_NAME=fdai-postgres-ca
+
+# fdai_pg_tls_dsn <user> <password> <host> <database>
+fdai_pg_tls_dsn() {
+  printf 'postgresql://%s:%s@%s:5432/%s?sslmode=verify-full&sslrootcert=%s/ca.crt' "$1" "$2" "$3" "$4" "$FDAI_PG_CA_DIR"
+}
+
+# fdai_pg_tls_generate <host> : prints a new bundle. The body runs in a subshell, so its trap stays local.
+fdai_pg_tls_generate() (
+  set -e
+  umask 077
+  d="$(mktemp -d "${TMPDIR:-/tmp}/.fdai-pg-tls-XXXXXX")"
+  trap 'rm -rf "$d"' EXIT
+  cat > "$d/openssl.cnf" <<EOF
+[req]
+distinguished_name = dn
+prompt = no
+[dn]
+CN = FDAI PostgreSQL
+[ca]
+basicConstraints = critical,CA:TRUE,pathlen:0
+keyUsage = critical,keyCertSign,cRLSign
+subjectKeyIdentifier = hash
+[server]
+basicConstraints = critical,CA:FALSE
+keyUsage = critical,digitalSignature
+extendedKeyUsage = serverAuth
+subjectAltName = DNS:$1
+EOF
+  for name in ca server; do
+    openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$d/$name.key" 2>/dev/null
+  done
+  openssl req -new -x509 -sha256 -days 3650 -config "$d/openssl.cnf" -extensions ca \
+    -subj "/CN=FDAI PostgreSQL CA" -set_serial "0x01$(openssl rand -hex 15)" -key "$d/ca.key" -out "$d/ca.crt"
+  openssl req -new -sha256 -config "$d/openssl.cnf" -subj "/CN=FDAI PostgreSQL server" -key "$d/server.key" -out "$d/server.csr"
+  openssl x509 -req -sha256 -days 3649 -in "$d/server.csr" -CA "$d/ca.crt" -CAkey "$d/ca.key" \
+    -set_serial "0x01$(openssl rand -hex 15)" -extfile "$d/openssl.cnf" -extensions server -out "$d/server.crt" 2>/dev/null
+  cat "$d/server.key" "$d/server.crt" "$d/ca.crt"
+)
+
+# fdai_pg_tls_ca <bundle> : prints the CA certificate (the last certificate of the bundle)
+fdai_pg_tls_ca() {
+  awk '/-----BEGIN CERTIFICATE-----/ { pem = ""; on = 1 } on { pem = pem $0 "\n" } /-----END CERTIFICATE-----/ { on = 0 }
+    END { printf "%s", pem }' <<<"$1"
+}
+
+# fdai_pg_tls_usable <bundle> <host> : the key, both certificates, and the host belong together, and the
+# certificates are valid for at least 90 more days.
+fdai_pg_tls_usable() (
+  [[ "$(grep -c -- '-----BEGIN CERTIFICATE-----' <<<"$1")" -eq 2 ]] || exit 1
+  umask 077
+  d="$(mktemp -d "${TMPDIR:-/tmp}/.fdai-pg-tls-XXXXXX")" || exit 1
+  trap 'rm -rf "$d"' EXIT
+  fdai_pg_tls_ca "$1" > "$d/ca.crt"
+  printf '%s\n' "$1" > "$d/server.pem"
+  openssl verify -CAfile "$d/ca.crt" "$d/server.pem" >/dev/null 2>&1 \
+    && openssl x509 -in "$d/server.pem" -noout -checkend 7776000 >/dev/null 2>&1 \
+    && openssl x509 -in "$d/ca.crt" -noout -checkend 7776000 >/dev/null 2>&1 \
+    && [[ "$(openssl x509 -in "$d/server.pem" -noout -text | grep -o 'DNS:[^, ]*')" == "DNS:$2" ]] \
+    && [[ "$(openssl x509 -in "$d/server.pem" -noout -pubkey)" == "$(openssl pkey -in "$d/server.pem" -pubout 2>/dev/null)" ]]
+)
+
+# Prints the shell code that a database container runs before PostgreSQL starts. PostgreSQL reads the key
+# only from a file that it owns, so the code moves the bundle out of the environment into one and sets
+# pg_tls_file to its path. The first command removes the file of an earlier start of the same container.
+fdai_pg_tls_server_setup() {
+  printf '%s' 'rm -rf /tmp/fdai-pg-tls.*; pg_tls_dir="$(mktemp -d /tmp/fdai-pg-tls.XXXXXX)" && pg_tls_file="$pg_tls_dir/server.pem" && (umask 077 && printf "%s\n" "$FDAI_PG_SERVER_TLS" > "$pg_tls_file") && { [ "$(id -u)" != 0 ] || chown -R postgres "$pg_tls_dir"; } || exit 1; unset FDAI_PG_SERVER_TLS; '
+}
+
+# fdai_pg_tls_aca_mount <CA certificate> < Container App or job JSON
+# Gives the first container the CA file. An empty argument (managed database) leaves the JSON unchanged.
+# The digest variable makes a new revision when the CA changes.
+fdai_pg_tls_aca_mount() {
+  [[ -n "$1" ]] || { cat; return; }
+  jq -c --arg ca "$1" --arg sha "$(fdai_sha256 <<<"$1")" --arg name "$FDAI_PG_CA_NAME" --arg dir "$FDAI_PG_CA_DIR" '
+    .properties.configuration.secrets = ((.properties.configuration.secrets // [] | map(select(.name != $name))) + [{name:$name, value:$ca}])
+    | .properties.template.volumes = ((.properties.template.volumes // [] | map(select(.name != $name)))
+        + [{name:$name, storageType:"Secret", secrets:[{secretRef:$name, path:"ca.crt"}]}])
+    | .properties.template.containers[0] |= (
+        .volumeMounts = ((.volumeMounts // [] | map(select(.volumeName != $name))) + [{volumeName:$name, mountPath:$dir}])
+        | .env = ((.env // [] | map(select(.name != "FDAI_PG_CA_SHA256"))) + [{name:"FDAI_PG_CA_SHA256", value:$sha}]))'
+}
+
+# fdai_pg_tls_aca_has_ca <CA certificate> <Container App or job JSON>
+fdai_pg_tls_aca_has_ca() {
+  [[ -n "$1" ]] || return 0
+  jq -e --arg sha "$(fdai_sha256 <<<"$1")" \
+    '.properties.template.containers[0].env // [] | any(.name == "FDAI_PG_CA_SHA256" and .value == $sha)' <<<"$2" >/dev/null 2>&1
+}
+
+# fdai_pg_tls_aks_apply_ca <namespace> <CA certificate>
+fdai_pg_tls_aks_apply_ca() {
+  jq -cn --arg ca "$2" --arg name "$FDAI_PG_CA_NAME" '{apiVersion:"v1", kind:"ConfigMap",
+    metadata:{name:$name, labels:{"app.kubernetes.io/part-of":"fdai"}}, data:{"ca.crt":$ca}}' \
+    | kubectl -n "$1" apply -f - >/dev/null
+}
+
+# fdai_pg_tls_aks_ca <namespace> : prints the CA certificate; empty for a managed database, rc 1 when unreadable
+fdai_pg_tls_aks_ca() {
+  local json
+  json="$(kubectl -n "$1" get configmap "$FDAI_PG_CA_NAME" --ignore-not-found -o json </dev/null)" || return 1
+  [[ -z "$json" ]] || jq -r '.data["ca.crt"] // empty' <<<"$json"
+}
+
+# fdai_pg_tls_aks_mount <CA certificate> < Deployment, Job, or CronJob JSON
+fdai_pg_tls_aks_mount() {
+  [[ -n "$1" ]] || { cat; return; }
+  jq -c --arg sha "$(fdai_sha256 <<<"$1")" --arg name "$FDAI_PG_CA_NAME" --arg dir "$FDAI_PG_CA_DIR" '
+    def mount:
+      .metadata.annotations["fdai.io/pg-ca-sha256"] = $sha
+      | .spec.volumes = ((.spec.volumes // [] | map(select(.name != $name))) + [{name:$name, configMap:{name:$name}}])
+      | .spec.containers[0].volumeMounts = ((.spec.containers[0].volumeMounts // [] | map(select(.name != $name)))
+          + [{name:$name, mountPath:$dir, readOnly:true}]);
+    if .kind == "CronJob" then .spec.jobTemplate.spec.template |= mount else .spec.template |= mount end'
 }

@@ -32,18 +32,21 @@ use crate::compliance::{
     find_matching_suppression, lookup_cwe_meta, parse_audited_inline_suppression,
     InlineSuppressionDirective, SuppressedFindingRecord,
 };
+use crate::hot_causal_generalizer::UniversalSinkPillar;
+use crate::interproc_sink_summary::rust_sink_is_inert;
 use crate::hot_monitor::{
     apply_causal_bipolar_hot_binding, apply_tot_resweep_outcome, evaluate_finding_hot_meta,
     summarize_report_hot, FindingHotMeta, ReportHotSummary,
 };
 use crate::mad_loader::MadCatalog;
+use crate::matched_literal::{acts_on, is_only_literal, without_matched_literals};
 use crate::smt_veto::{is_node_chain_feasible, SmtVerdict};
 
 mod part1_flowrulespec;
 #[allow(unused_imports)]
 pub use part1_flowrulespec::{FlowRuleSpec, FindingStep, AnalyzerFinding, VetoedFindingRecord, AnalysisReport, apply_audited_suppressions, default_flow_rules, analyze_edb_with_rules};
 #[allow(unused_imports)]
-use part1_flowrulespec::{enrich_finding_compliance_with_edb, collect_sources_slice, collect_sources, collect_all_sinks_slice, collect_all_sinks_single_pass, has_redos_nested_quantifier, resolve_incoming_const_strings, is_secret_literal_rule, has_full_length_secret_token, is_placeholder_secret_token_value, all_quoted_literals_are_short_prefixes, is_verified_secret_redactor_op, push_structural_finding, node_to_step};
+use part1_flowrulespec::{enrich_finding_compliance_with_edb, collect_sources_slice, collect_sources, collect_all_sinks_slice, collect_all_sinks_single_pass, has_redos_nested_quantifier, resolve_incoming_const_strings, is_secret_literal_rule, is_placeholder_secret_token_value, all_quoted_literals_are_short_prefixes, is_verified_secret_redactor_op, push_structural_finding, finding_location, node_to_step};
 mod part2_analyze_edb_with_rules_and_f;
 #[allow(unused_imports)]
 pub use part2_analyze_edb_with_rules_and_f::{analyze_edb_with_rules_and_fdql};

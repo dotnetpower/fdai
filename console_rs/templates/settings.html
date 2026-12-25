@@ -98,7 +98,7 @@
               </div>
               <div class="settings-nav-section-lbl" data-sl-nav-group="core">기본 환경</div>
               <button type="button" class="settings-nav-btn is-active" aria-current="page" data-sl-nav="settings-general" data-sl-nav-group="core" data-sl-keywords="일반 언어 테마 타임존 브리핑 모션 general locale theme timezone"><span>일반</span><span class="sl-nav-dirty-dot" data-sl-nav-dirty="settings-general" hidden aria-hidden="true"></span></button>
-              <button type="button" class="settings-nav-btn" data-sl-nav="settings-environment" data-sl-nav-group="core" data-sl-keywords="실행 환경 수집기 구독 프로브 릴리스 environment collector subscription probe"><span>실행 환경 · 수집기</span><span class="sl-nav-ro">조회</span></button>
+              <button type="button" class="settings-nav-btn" data-sl-nav="settings-environment" data-sl-nav-group="core" data-sl-keywords="실행 환경 변수 환경변수 비밀값 key vault 수집기 구독 프로브 릴리스 environment variable secret collector subscription probe"><span>실행 환경 · 수집기</span></button>
               <button type="button" class="settings-nav-btn" data-sl-nav="settings-provision" data-sl-nav-group="core" data-sl-keywords="배포 초기 설정 클러스터 프로비저닝 provision hub offline aks"><span>배포 · 초기 설정</span><span class="sl-nav-ro">조회</span></button>
               <button type="button" class="settings-nav-btn" data-sl-nav="settings-scope" data-sl-nav-group="core" data-sl-keywords="관제 범위 모니터링 구독 리소스 그룹 초기 설정 온보딩 scope azure subscription resource group onboarding"><span>관제 범위</span></button>
               <div class="settings-nav-section-lbl" data-sl-nav-group="ai">AI 운영</div>
@@ -200,6 +200,7 @@
   <script>
 /* @include: settings/scripts/00-settings-i18n.js */
 /* @include: settings/scripts/00b-settings-i18n-rules.js */
+/* @include: settings/scripts/00c-settings-i18n-behavior.js */
 /* @include: settings/scripts/00c-settings-display-facts.js */
   </script>
   <script>
@@ -234,6 +235,9 @@
 /* @include: components/mandatory-monitoring.js */
 /* @include: settings/scripts/12-azure-alert-intake.js */
 /* @include: settings/scripts/13-graph-mail.js */
+  </script>
+  <script>
+/* @include: settings/scripts/13-environment-settings.js */
   </script>
 </body>
 </html>

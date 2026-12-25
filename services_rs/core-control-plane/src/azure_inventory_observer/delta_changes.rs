@@ -127,7 +127,7 @@ fn inspect_arg_change_diff(changes: Option<&Value>) -> (Vec<String>, Option<bool
 
 #[must_use]
 pub(super) fn resolve_arg_delta_max_rows() -> usize {
-    std::env::var("FDAI_ARG_DELTA_MAX_ROWS")
+    fdai_contracts::runtime_settings::var("FDAI_ARG_DELTA_MAX_ROWS")
         .ok()
         .and_then(|v| v.trim().parse::<usize>().ok())
         .map_or(DEFAULT_ARG_DELTA_MAX_ROWS, |n| {

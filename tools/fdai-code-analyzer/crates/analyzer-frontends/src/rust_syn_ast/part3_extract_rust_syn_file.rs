@@ -20,7 +20,7 @@ impl<'ast, 'a> Visit<'ast> for RustAstContext<'a> {
         }
         let path_str = use_tree_to_string(&node.tree);
         let snip = format!("use {path_str};");
-        let line = self.find_line_for_ident(&format!("use {}", path_str.split("::").next().unwrap_or("")), 1);
+        let line = span_line(node.use_token.span).unwrap_or(1);
         let _ = self.edb.add_node(
             NodeKind::Expr,
             Language::Rust,
@@ -38,7 +38,7 @@ impl<'ast, 'a> Visit<'ast> for RustAstContext<'a> {
             return;
         }
         let name = node.ident.to_string();
-        let line = self.find_line_for_ident(&format!("const {name}"), 1);
+        let line = span_line(node.ident.span()).unwrap_or(1);
         let rhs = expr_to_compact_str(&node.expr);
         let snip = format!("const {name} = {rhs}");
         let c_node = self.edb.add_node(
@@ -60,12 +60,7 @@ impl<'ast, 'a> Visit<'ast> for RustAstContext<'a> {
         }
         let name = node.ident.to_string();
         let is_mut = matches!(node.mutability, syn::StaticMutability::Mut(_));
-        let needle = if is_mut {
-            format!("static mut {name}")
-        } else {
-            format!("static {name}")
-        };
-        let line = self.find_line_for_ident(&needle, 1);
+        let line = span_line(node.ident.span()).unwrap_or(1);
         let rhs = expr_to_compact_str(&node.expr);
         let snip = if is_mut {
             format!("static mut {name} = {rhs}")
@@ -87,12 +82,19 @@ impl<'ast, 'a> Visit<'ast> for RustAstContext<'a> {
 
     fn visit_item_fn(&mut self, node: &'ast ItemFn) {
         let name = node.sig.ident.to_string();
-        let real_line = self.find_line_for_ident(&format!("fn {name}"), 1);
+        let real_line = span_line(node.sig.ident.span()).unwrap_or(1);
         self.ingest_fn(&name, &node.attrs, &node.sig, &node.block, real_line);
     }
 
     fn visit_item_impl(&mut self, node: &'ast syn::ItemImpl) {
         let prev_ty = self.current_impl_type.clone();
+        let prev_trait = std::mem::replace(
+            &mut self.current_impl_trait,
+            node.trait_
+                .as_ref()
+                .and_then(|(_, path, _)| path.segments.last())
+                .map(|seg| seg.ident.to_string()),
+        );
         if let syn::Type::Path(tp) = node.self_ty.as_ref() {
             if let Some(seg) = tp.path.segments.last() {
                 self.current_impl_type = Some(seg.ident.to_string());
@@ -100,11 +102,12 @@ impl<'ast, 'a> Visit<'ast> for RustAstContext<'a> {
         }
         visit::visit_item_impl(self, node);
         self.current_impl_type = prev_ty;
+        self.current_impl_trait = prev_trait;
     }
 
     fn visit_impl_item_fn(&mut self, node: &'ast ImplItemFn) {
         let name = node.sig.ident.to_string();
-        let real_line = self.find_line_for_ident(&format!("fn {name}"), 1);
+        let real_line = span_line(node.sig.ident.span()).unwrap_or(1);
         self.ingest_fn(&name, &node.attrs, &node.sig, &node.block, real_line);
     }
 }
@@ -123,6 +126,9 @@ pub fn extract_rust_syn_file(
     fn_by_qual: &mut BTreeMap<String, usize>,
     next_call_site_id: &mut u32,
 ) -> bool {
+    // Spans live in a per-thread source map. Only the current file is ever looked up, so drop
+    // the earlier ones instead of holding every scanned file in memory.
+    proc_macro2::extra::invalidate_current_thread_spans();
     let Ok(parsed) = syn::parse_file(content) else {
         edb.add_coverage_limit(
             "frontend.rust_syn_parse_error",
@@ -130,12 +136,10 @@ pub fn extract_rust_syn_file(
         );
         return false;
     };
-    let source_lines: Vec<String> = content.lines().map(ToOwned::to_owned).collect();
     let mut ctx = RustAstContext {
         edb,
         file_id,
         file_path: path.to_owned(),
-        source_lines,
         file_node,
         current_fn_node: file_node,
         current_fn_idx: None,
@@ -154,6 +158,7 @@ pub fn extract_rust_syn_file(
         ast_depth: 0,
         depth_exceeded: false,
         current_impl_type: None,
+        current_impl_trait: None,
     };
     ctx.visit_file(&parsed);
 

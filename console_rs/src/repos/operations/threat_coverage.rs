@@ -248,7 +248,7 @@ pub async fn fetch_live_threat_coverage_matrix(
     upstream: &UpstreamClient,
     auth_header: Option<&str>,
 ) -> Value {
-    let default_sub = std::env::var("FDAI_PRIMARY_SUBSCRIPTION_ID")
+    let default_sub = fdai_contracts::runtime_settings::var("FDAI_PRIMARY_SUBSCRIPTION_ID")
         .ok()
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| String::from("unassigned_subscription"));

@@ -158,14 +158,14 @@ export function renderDesignTokenStudio(activeTheme, callbacks) {
         <span class="mini-tag">실시간</span>
       </div>
       <div class="rp-dual-preview">
-        <div class="rp-mini-slide" style="background:#${coverBg};color:#${coverInk};">
-          <span class="rp-mini-slide-bar" style="background:#${accent};"></span>
+        <div class="rp-mini-slide" style="background:#${escapeHtml(coverBg)};color:#${escapeHtml(coverInk)};">
+          <span class="rp-mini-slide-bar" style="background:#${escapeHtml(accent)};"></span>
           <div class="rp-mini-slide-title">표지 타이틀</div>
           <span style="font-size:9px;opacity:0.7;">COVER</span>
         </div>
-        <div class="rp-mini-slide" style="background:#${bg};color:#${text};">
+        <div class="rp-mini-slide" style="background:#${escapeHtml(bg)};color:#${escapeHtml(text)};">
           <div class="rp-mini-slide-title">본문 핵심 요약</div>
-          <div style="background:#${surface};border:1px solid #cbd5e1;border-radius:3px;padding:3px;font-size:8.5px;">KPI 카드 · <strong style="color:#${accent};">99.9%</strong></div>
+          <div style="background:#${escapeHtml(surface)};border:1px solid #cbd5e1;border-radius:3px;padding:3px;font-size:8.5px;">KPI 카드 · <strong style="color:#${escapeHtml(accent)};">99.9%</strong></div>
         </div>
       </div>
     </div>
@@ -179,10 +179,10 @@ export function renderDesignTokenStudio(activeTheme, callbacks) {
         ${COLOR_TOKENS.map((t) => {
           const hex = readThemeColor(activeTheme, t.key, t.fallback);
           return `<div class="rp-token-cell">
-            <input type="color" data-token-color="${t.key}" value="#${hex}" aria-label="${t.label} 색상"/>
+            <input type="color" data-token-color="${t.key}" value="#${escapeHtml(hex)}" aria-label="${t.label} 색상"/>
             <div class="rp-token-meta">
               <span class="rp-token-label">${t.label}</span>
-              <input class="rp-token-hex" type="text" data-token-hex="${t.key}" value="#${hex}" maxlength="7" aria-label="${t.label} HEX"/>
+              <input class="rp-token-hex" type="text" data-token-hex="${t.key}" value="#${escapeHtml(hex)}" maxlength="7" aria-label="${t.label} HEX"/>
             </div>
           </div>`;
         }).join("")}
@@ -193,10 +193,10 @@ export function renderDesignTokenStudio(activeTheme, callbacks) {
             const ratio = wcagContrastRatio(p.fg, p.bg);
             const g = contrastGrade(ratio);
             return `<div class="rp-wcag-row">
-              <span><span class="rp-dot ${g.status}"></span> ${p.name}</span>
-              <span><strong>${ratio}:1</strong> (${g.label}) ${
+              <span><span class="rp-dot ${escapeHtml(g.status)}"></span> ${escapeHtml(p.name)}</span>
+              <span><strong>${escapeHtml(ratio)}:1</strong> (${escapeHtml(g.label)}) ${
                 g.status !== "ok"
-                  ? `<button class="mini-pill-btn" type="button" data-wcag-fix="${p.fixKey}:${p.bg}">자동 보정</button>`
+                  ? `<button class="mini-pill-btn" type="button" data-wcag-fix="${escapeHtml(p.fixKey)}:${escapeHtml(p.bg)}">자동 보정</button>`
                   : ""
               }</span>
             </div>`;

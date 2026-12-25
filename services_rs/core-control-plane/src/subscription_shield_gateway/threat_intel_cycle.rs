@@ -296,11 +296,11 @@ pub(super) async fn handle_run_threat_intel_cycle(
 /// `FDAI_THREAT_INTEL_FEED_URLS` are explicitly configured; default off so tests and air-gapped
 /// environments never initiate unsolicited external network traffic.
 pub fn spawn_threat_intel_scheduler_if_enabled(state: SubscriptionShieldGatewayState) {
-    let poll_secs = std::env::var("FDAI_THREAT_INTEL_POLL_SECS")
+    let poll_secs = fdai_contracts::runtime_settings::var("FDAI_THREAT_INTEL_POLL_SECS")
         .ok()
         .and_then(|v| v.trim().parse::<u64>().ok())
         .filter(|&s| s >= 300);
-    let urls: Vec<ThreatFeedEndpointSpec> = std::env::var("FDAI_THREAT_INTEL_FEED_URLS")
+    let urls: Vec<ThreatFeedEndpointSpec> = fdai_contracts::runtime_settings::var("FDAI_THREAT_INTEL_FEED_URLS")
         .ok()
         .map(|raw| {
             raw.split(',')

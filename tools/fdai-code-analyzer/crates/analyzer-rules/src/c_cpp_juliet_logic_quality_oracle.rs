@@ -124,7 +124,7 @@ pub fn evaluate_c_cpp_logic_quality_oracle_for_file(
                 if left_ok && right_ok {
                     return true;
                 }
-                pos = abs + 1;
+                pos = abs + ident.chars().next().map_or(1, char::len_utf8);
             }
             false
         };

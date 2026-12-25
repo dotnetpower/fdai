@@ -33,7 +33,7 @@
     const SVG_NS = "http://www.w3.org/2000/svg";
 
     function safeAssetSrc(src, fallback) {
-      if (typeof src === "string" && src.startsWith("/") && !src.startsWith("//")) {
+      if (typeof src === "string" && src.startsWith("/") && !/^\/[\t\r\n]*[\\/]/.test(src)) {
         return src;
       }
       return fallback || "/azure-icons/monitor.svg";
@@ -142,7 +142,7 @@
       if (typeof href !== "string") return "";
       const s = href.trim();
       if (!s) return "";
-      if (s.startsWith("/") && !s.startsWith("//")) return s;
+      if (s.startsWith("/") && !/^\/[\t\r\n]*[\\/]/.test(s)) return s;
       try {
         const u = new URL(s);
         if (u.protocol === "http:" || u.protocol === "https:") return u.href;

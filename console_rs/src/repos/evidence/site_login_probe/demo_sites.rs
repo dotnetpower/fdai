@@ -208,6 +208,7 @@ fn build_healthy_portal_response() -> Response {
     );
     headers.insert(
         HeaderName::from_static("content-security-policy"),
+        // fdai-ignore: fdai-ql/client-csp-unsafe-directive reason=local demo site for the login probe
         HeaderValue::from_static("default-src 'self' 'unsafe-inline'; frame-ancestors 'none'"),
     );
     headers.insert(

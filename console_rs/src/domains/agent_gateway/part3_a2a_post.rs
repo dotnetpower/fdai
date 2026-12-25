@@ -15,7 +15,7 @@ pub(super) async fn handle_a2a_post(
         .unwrap_or("")
         .trim();
     let params = req.get("params").cloned().unwrap_or_else(|| json!({}));
-    let caller = sanitize_caller_id(&headers, None);
+    let (caller, viewer) = verified_caller(&state, &headers).await;
     let correlation_id = resolve_correlation_id(&headers, method);
     let hop_depth = parse_hop_depth(&headers, Some(&params));
 
@@ -326,7 +326,7 @@ pub(super) async fn handle_a2a_post(
         "tasks/get" => {
             let tid = params.get("id").and_then(Value::as_str).unwrap_or("");
             let gs = gateway_state().read().await;
-            if let Some(task) = gs.tasks.iter().rev().find(|t| t.id == tid) {
+            if let Some(task) = gs.tasks.iter().rev().find(|t| t.id == tid && may_use_task(&viewer, t)) {
                 json_gateway_response(
                     StatusCode::OK,
                     jsonrpc_ok(id, task_record_to_a2a_json(task)),
@@ -342,7 +342,7 @@ pub(super) async fn handle_a2a_post(
             let tid = params.get("id").and_then(Value::as_str).unwrap_or("");
             let mut gs = gateway_state().write().await;
             let now = now_rfc3339();
-            if let Some(pos) = gs.tasks.iter().rposition(|t| t.id == tid) {
+            if let Some(pos) = gs.tasks.iter().rposition(|t| t.id == tid && may_use_task(&viewer, t)) {
                 let mut updated = gs.tasks[pos].clone();
                 updated.state = "canceled".to_string();
                 updated.updated_at = now.clone();
@@ -420,6 +420,7 @@ pub(super) async fn api_labs_agent_gateway_summary(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Response {
+    let (_, viewer) = verified_caller(&state, &headers).await;
     let gs = gateway_state().read().await.clone();
     let base_url = super::part2_execute_mcp_tool::resolve_gateway_base_url(&headers);
 
@@ -507,6 +508,7 @@ pub(super) async fn api_labs_agent_gateway_summary(
         .tasks
         .iter()
         .rev()
+        .filter(|task| may_use_task(&viewer, task))
         .take(20)
         .map(task_record_to_a2a_json)
         .collect();

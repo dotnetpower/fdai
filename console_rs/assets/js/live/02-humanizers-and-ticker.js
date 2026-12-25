@@ -495,7 +495,7 @@
       if (!url || typeof url !== "string") return "";
       const t = url.trim();
       // A message about a panel this edition turned off stays readable but carries no link.
-      if (t.startsWith("/") && !t.startsWith("//") && !window.fdaiIsHrefDisabled?.(t)) return t;
+      if (t.startsWith("/") && !/^\/[\t\r\n]*[\\/]/.test(t) && !window.fdaiIsHrefDisabled?.(t)) return t;
       return "";
     }
 
@@ -1396,7 +1396,7 @@
     // 6. Internal Console Route Navigation (<a> only with real app path)
     if (tag === "a") {
       const href = (el.getAttribute("href") || "").trim();
-      if (href.startsWith("/") && !href.startsWith("//") && href !== "#") {
+      if (href.startsWith("/") && !/^\/[\t\r\n]*[\\/]/.test(href) && href !== "#") {
         return "navigate";
       }
     }

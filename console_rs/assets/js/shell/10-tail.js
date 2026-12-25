@@ -365,7 +365,7 @@
       const tAc = (ko, en) => (isEnAc() ? en : ko);
       const safeAcIconSrc = (raw, rawType, name) => {
         const s = String(raw || "").trim();
-        if (s.startsWith("/") && !s.startsWith("//") && !s.includes("\\")) return s;
+        if (s.startsWith("/") && !/^\/[\t\r\n]*[\\/]/.test(s) && !s.includes("\\")) return s;
         return window.fdaiResolveAzureIcon(rawType, name);
       };
 
@@ -831,7 +831,7 @@
       if (loc && loc !== "global") subParts.push(loc);
       if (r.sub && r.sub !== rg) subParts.push(String(r.sub));
       const rawIcon = String(r.icon || "").trim();
-      const safeIcon = (rawIcon.startsWith("/") && !rawIcon.startsWith("//") && !rawIcon.includes("\\"))
+      const safeIcon = (rawIcon.startsWith("/") && !/^\/[\t\r\n]*[\\/]/.test(rawIcon) && !rawIcon.includes("\\"))
         ? rawIcon
         : window.fdaiResolveAzureIcon(rawType, name);
       const typeLabel = window.fdaiHumanizeAzureType(rawType);

@@ -170,6 +170,7 @@ Common local environment variables for Console Web, Release Hub, and the full st
 | Variable | Default | Purpose |
 |----------|---------|---------|
 | `FDAI_CONSOLE_V1_HOST` / `FDAI_CONSOLE_V1_PORT` | `127.0.0.1` / `5290` | Bind address and port for `fdai-console-v1` (`FDAI_CONSOLE_PORT` in `start-fullstack-rust.sh`). |
+| `FDAI_LOOPBACK_ALLOWED_HOSTS` | unset | Extra host names, separated by commas, that a service bound to loopback answers to. Loopback names always work; any other `Host` gets `421` so that a web page can't reach a local service through DNS rebinding. Set it when a local reverse proxy forwards its own host name. |
 | `FDAI_OPERATOR_URL` | `http://127.0.0.1:8010` | Upstream Operator API URL proxied by `fdai-console-v1`. |
 | `FDAI_DATABASE_URL` | unset (or loopback `.fdai/local-runtime.env`) | Loopback PostgreSQL DSN for live Console v1 DB queries. Never point local services at Azure PostgreSQL. |
 | `FDAI_CONSOLE_V1_ALLOW_DB_WRITES` | `0` | Opt-in flag (`1`) for local loopback write endpoints in Console v1. |

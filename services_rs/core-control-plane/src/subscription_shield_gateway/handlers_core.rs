@@ -527,6 +527,7 @@ pub(super) async fn handle_promote_rule_candidate(
         StatusCode::OK,
         json!({
             "status": "promoted",
+            "approved_by_source": super::dynamic_rules_routes::ACTOR_SOURCE_CLAIMED,
             "record": updated
         }),
     )

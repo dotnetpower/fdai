@@ -97,7 +97,11 @@ pub fn is_bash_fn_barrier_safe(fn_code: &str, cwe_id: &str) -> bool {
 
 
 pub fn check_bash_fn_barrier_safe(fn_code: &str, cwe_id: &str) -> bool {
-    let fl = strip_bash_comments_preserving_strings(fn_code).to_ascii_lowercase();
+    has_barrier(&strip_bash_comments_preserving_strings(fn_code).to_ascii_lowercase(), cwe_id)
+}
+
+/// `fl` is the function in lower case and without comments.
+fn has_barrier(fl: &str, cwe_id: &str) -> bool {
     let has_checksum_verify = fl.contains("sha256sum ")
         && (fl.contains("expected_checksum") || fl.contains("checksum mismatch") || fl.contains("!= \"${expected"));
     let has_printf_q = fl.contains("printf '%q'") || fl.contains("printf \"%q\"");
@@ -166,6 +170,34 @@ pub fn classify_bash_realworld_line(
     prev_ctx: &str,
     fn_code: &str,
 ) -> Option<(&'static str, &'static str, &'static str)> {
+    classify_line_in(line, prev_ctx, &BashScope::new(fn_code))
+}
+
+/// What the line rules ask about the function around a line, worked out once per function.
+struct BashScope {
+    low: String,
+    safe_for: [(&'static str, bool); 5],
+}
+
+impl BashScope {
+    fn new(fn_code: &str) -> Self {
+        let code_low = strip_bash_comments_preserving_strings(fn_code).to_ascii_lowercase();
+        Self {
+            low: fn_code.to_ascii_lowercase(),
+            safe_for: ["CWE-94", "CWE-89", "CWE-78", "CWE-22", "CWE-918"].map(|cwe| (cwe, has_barrier(&code_low, cwe))),
+        }
+    }
+
+    fn is_safe_for(&self, cwe_id: &str) -> bool {
+        self.safe_for.iter().any(|&(cwe, safe)| safe && cwe == cwe_id)
+    }
+}
+
+fn classify_line_in(
+    line: &str,
+    prev_ctx: &str,
+    scope: &BashScope,
+) -> Option<(&'static str, &'static str, &'static str)> {
     let stripped_line = strip_bash_comments_preserving_strings(line);
     let trimmed = stripped_line.trim();
     if trimmed.is_empty() {
@@ -173,7 +205,7 @@ pub fn classify_bash_realworld_line(
     }
     let sl = trimmed.to_ascii_lowercase();
     let pl = prev_ctx.to_ascii_lowercase();
-    let fl = fn_code.to_ascii_lowercase();
+    let fl = scope.low.as_str();
 
     // 1. Hardcoded credentials in `declare -g` (CWE-798)
     if sl.starts_with("declare ")
@@ -196,8 +228,8 @@ pub fn classify_bash_realworld_line(
     }
 
     // 3. Multiline & direct Shell SQLi (CWE-89)
-    if !check_bash_fn_barrier_safe(fn_code, "CWE-89") {
-        let is_sql_cmd = sql_stmt_interpolates_var(&sl, &fl)
+    if !scope.is_safe_for("CWE-89") {
+        let is_sql_cmd = sql_stmt_interpolates_var(&sl, fl)
             || ((sl.starts_with("values (") || sl.starts_with("where "))
                 && sl.contains("${")
                 && (fl.contains("sqlite3 ") || fl.contains("db_execute ") || fl.contains("db_query ") || fl.contains("mysql ")))
@@ -211,7 +243,7 @@ pub fn classify_bash_realworld_line(
     }
 
     // 4. Shell SSRF (CWE-918) including multiline `curl` continuations
-    if !check_bash_fn_barrier_safe(fn_code, "CWE-918") {
+    if !scope.is_safe_for("CWE-918") {
         let is_curl_url = (sl.contains("curl ") && (sl.contains("\"$backup_upload_url\"") || sl.contains("\"${remote_url}\"") || sl.contains("\"$webhook_url\"")))
             || ((sl.starts_with("\"${ci_endpoint}\"")
                 || sl.starts_with("\"$webhook_url\"")
@@ -231,7 +263,7 @@ pub fn classify_bash_realworld_line(
     if is_unescaped_json_curl {
         return Some(("fdai-ql/shell-code-injection", "CWE-94", "Unescaped variable interpolated into JSON curl payload"));
     }
-    if !check_bash_fn_barrier_safe(fn_code, "CWE-94")
+    if !scope.is_safe_for("CWE-94")
         && sl.starts_with("source ")
         && sl.contains('$')
         && !sl.starts_with("source \"$script_dir/")
@@ -249,7 +281,7 @@ pub fn classify_bash_realworld_line(
     }
 
     // 7. Shell Path Traversal (CWE-22)
-    if !check_bash_fn_barrier_safe(fn_code, "CWE-22") {
+    if !scope.is_safe_for("CWE-22") {
         let is_fs_sink = (sl.starts_with("cp ") && sl.contains("\"${source_file}\""))
             || (sl.starts_with("cp -r ") && sl.contains("\"$backup_path\""))
             || (sl.starts_with("rm -rf ") && sl.contains("\"$deploy_path\""))
@@ -260,7 +292,7 @@ pub fn classify_bash_realworld_line(
     }
 
     // 8. Shell CMDi, unquoted expansions, env/IFS hijacking, unsafe `read` without `-r` (CWE-78)
-    if !check_bash_fn_barrier_safe(fn_code, "CWE-78") {
+    if !scope.is_safe_for("CWE-78") {
         let is_unquoted_sink = (sl.starts_with("cp ") && sl.contains(" ${") && !sl.contains("\"${"))
             || (sl.starts_with("mkdir -p ") && sl.contains(" ${") && !sl.contains("\"${"))
             || (sl.starts_with("rm -f ") && sl.contains(" ${") && !sl.contains("\"${"))
@@ -398,10 +430,11 @@ pub fn evaluate_bash_realworld_patterns(
         }
         for (st, _en, body) in extract_bash_scopes(src) {
             let blines: Vec<&str> = body.lines().collect();
+            let scope = BashScope::new(&body);
             for (off, &raw_line) in blines.iter().enumerate() {
                 let prev_start = off.saturating_sub(5);
                 let prev_ctx = blines[prev_start..off].join("\n");
-                if let Some((rid, cwe, title)) = classify_bash_realworld_line(raw_line, &prev_ctx, &body) {
+                if let Some((rid, cwe, title)) = classify_line_in(raw_line, &prev_ctx, &scope) {
                     let sev = if matches!(cwe, "CWE-78" | "CWE-89" | "CWE-94" | "CWE-22" | "CWE-918" | "CWE-798") {
                         "error"
                     } else {

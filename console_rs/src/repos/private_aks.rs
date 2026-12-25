@@ -26,6 +26,7 @@ use crate::repos::private_aks_executor::{
     is_placeholder_observer_image, job_to_value, PrivateAksJobRegistry, PrivateAksJobSpec,
     EXECUTOR_IDENTITY,
 };
+use fdai_adapter_postgres::pg_quote_literal;
 
 const DEFAULT_OBSERVER_IMAGE_DIGEST: &str =
     "acrfdai.azurecr.io/fdai/aks-observer@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -689,8 +690,8 @@ pub async fn fetch_private_aks_job_status(
     }
     let key = format!("observer-deployment:execution:v1:{safe_ref}");
     let sql = format!(
-        "SELECT value::text FROM state_kv WHERE key = '{}' LIMIT 1",
-        key.replace('\'', "''")
+        "SELECT value::text FROM state_kv WHERE key = {} LIMIT 1",
+        pg_quote_literal(&key)
     );
     if let Ok(res) = db.query_single_readonly(&sql).await {
         if let Some(row) = res.rows.first() {

@@ -57,7 +57,7 @@ fn authorization(headers: &HeaderMap) -> Option<&str> {
         .and_then(|v| v.to_str().ok())
 }
 
-async fn issuer(st: &ReleaseHubState, headers: &HeaderMap) -> RegistryResult<String> {
+async fn issuer_sql(st: &ReleaseHubState, headers: &HeaderMap) -> RegistryResult<String> {
     let identity = st
         .authenticator
         .authenticate_hub_principal(authorization(headers), &[])
@@ -85,7 +85,7 @@ async fn issuer(st: &ReleaseHubState, headers: &HeaderMap) -> RegistryResult<Str
             "Customer serial issuer authorization failed.",
         ));
     }
-    uuid(&identity.subject_id)
+    uuid_sql(&identity.subject_id)
 }
 
 async fn query(cfg: &PgConnectionConfig, sql: &str) -> RegistryResult<Option<Value>> {
@@ -167,7 +167,7 @@ fn serial_digest(value: &str) -> RegistryResult<String> {
     Ok(quote(&sha256_hex(serial.as_bytes())))
 }
 
-fn credential(headers: &HeaderMap) -> RegistryResult<String> {
+fn credential_sql(headers: &HeaderMap) -> RegistryResult<String> {
     let value = authorization(headers)
         .and_then(|v| v.strip_prefix("Bearer "))
         .filter(|value| is_hex_len(value, 64))
@@ -187,7 +187,7 @@ fn text(value: &str) -> RegistryResult<String> {
     Ok(quote(value))
 }
 
-fn uuid(value: &str) -> RegistryResult<String> {
+fn uuid_sql(value: &str) -> RegistryResult<String> {
     if !is_valid_uuid(value) || value == "00000000-0000-0000-0000-000000000000" {
         return Err(CatalogError::unprocessable(
             "A nonzero lowercase UUID is required.",
@@ -225,7 +225,7 @@ async fn issue(State(st): State<Arc<ReleaseHubState>>, request: Request) -> Resp
     let result = async {
         let cfg = registry(&st)?;
         check_same_origin_mutation(request.headers())?;
-        let actor = issuer(&st, request.headers()).await?;
+        let actor = issuer_sql(&st, request.headers()).await?;
         let body = input::<Issue>(request).await?;
         let name = text(&body.customer_name)?;
         let label = text(&body.label)?;
@@ -270,7 +270,7 @@ async fn list(
 ) -> Response {
     let result = async {
         let cfg = registry(&st)?;
-        issuer(&st, &headers).await?;
+        issuer_sql(&st, &headers).await?;
         let offset = page.offset;
         if offset > 10_000 {
             return Err(CatalogError::bad_request("Installation page offset is out of range."));
@@ -301,8 +301,8 @@ async fn revoke(
     let result = async {
         let cfg = registry(&st)?;
         check_same_origin_mutation(&headers)?;
-        let actor = issuer(&st, &headers).await?;
-        let id = installation_id(&id)?;
+        let actor = issuer_sql(&st, &headers).await?;
+        let id = installation_id_sql(&id)?;
         query(cfg, &format!(
             "UPDATE fdai_release_installation_serials
              SET revoked_at = COALESCE(revoked_at, statement_timestamp()), revoked_by = COALESCE(revoked_by, {actor})
@@ -320,8 +320,8 @@ async fn history(
 ) -> Response {
     let result = async {
         let cfg = registry(&st)?;
-        issuer(&st, &headers).await?;
-        let id = installation_id(&id)?;
+        issuer_sql(&st, &headers).await?;
+        let id = installation_id_sql(&id)?;
         let offset = page.offset;
         if offset > 10_000 {
             return Err(CatalogError::bad_request(
@@ -345,7 +345,7 @@ async fn history(
     respond(result, StatusCode::OK)
 }
 
-fn installation_id(id: &str) -> RegistryResult<String> {
+fn installation_id_sql(id: &str) -> RegistryResult<String> {
     if !id
         .strip_prefix("ins-")
         .is_some_and(|value| is_hex_len(value, 32))
@@ -369,11 +369,11 @@ async fn claim(State(st): State<Arc<ReleaseHubState>>, request: Request) -> Resp
     let result = async {
         let cfg = registry(&st)?;
         check_same_origin_mutation(request.headers())?;
-        let credential = credential(request.headers())?;
+        let credential = credential_sql(request.headers())?;
         let body = input::<Claim>(request).await?;
         let serial = serial_digest(&body.serial)?;
-        let tenant = uuid(&body.tenant_id)?;
-        let subscription = uuid(&body.subscription_id)?;
+        let tenant = uuid_sql(&body.tenant_id)?;
+        let subscription = uuid_sql(&body.subscription_id)?;
         // The shared budget and binding are atomic across server replicas.
         let result = record(query(cfg, &format!(
             "WITH budget AS (
@@ -428,11 +428,11 @@ async fn observe(State(st): State<Arc<ReleaseHubState>>, request: Request) -> Re
     let result = async {
         let cfg = registry(&st)?;
         check_same_origin_mutation(request.headers())?;
-        let credential = credential(request.headers())?;
+        let credential = credential_sql(request.headers())?;
         let body = input::<Observation>(request).await?;
-        let id = installation_id(&body.installation_id)?;
-        let tenant = uuid(&body.tenant_id)?;
-        let subscription = uuid(&body.subscription_id)?;
+        let id = installation_id_sql(&body.installation_id)?;
+        let tenant = uuid_sql(&body.tenant_id)?;
+        let subscription = uuid_sql(&body.subscription_id)?;
         let (version, digest) = release_observation(&body.release_version, &body.image_digest)?;
         let now = crate::hub_state::now_unix_secs();
         let timestamp = body.observed_unix_seconds;

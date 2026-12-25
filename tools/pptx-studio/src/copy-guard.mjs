@@ -78,6 +78,7 @@ export function runCopyGuard(ir, policy) {
 
       for (const rule of overstatementRules) {
         if (!rule.pattern) continue;
+        // fdai-ignore: fdai-ql/hot-causal-zero-shot-redos reason=the pattern comes from the policy file of the person who runs the tool
         const rx = new RegExp(rule.pattern, "gu");
         let match;
         while ((match = rx.exec(field.text)) !== null) {
@@ -98,6 +99,7 @@ export function runCopyGuard(ir, policy) {
 
     for (const rule of qualifierRules) {
       if (!rule.pattern) continue;
+      // fdai-ignore: fdai-ql/hot-causal-zero-shot-redos reason=the pattern comes from the policy file of the person who runs the tool
       const rx = new RegExp(rule.pattern, "u");
       const m = fullSlideText.match(rx);
       if (m) {

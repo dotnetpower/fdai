@@ -112,6 +112,7 @@ fn build_attestation_for_request(
     method: &str,
     path: &str,
     principal: &str,
+    body: &[u8],
 ) -> String {
     if let Ok(key) = std::env::var("FDAI_EDGE_HMAC_KEY") {
         if key.len() >= 16 {
@@ -121,6 +122,7 @@ fn build_attestation_for_request(
                 method,
                 path,
                 principal,
+                body,
             );
         }
     }
@@ -139,7 +141,7 @@ async fn post_gateway_json(
         .duration_since(UNIX_EPOCH)
         .map_or(0_i64, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
     let ts_str = now_ts.to_string();
-    let attestation = build_attestation_for_request(now_ts, "POST", path, principal);
+    let attestation = build_attestation_for_request(now_ts, "POST", path, principal, &body_bytes);
 
     let https = HttpsConnectorBuilder::new()
         .with_webpki_roots()

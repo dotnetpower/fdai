@@ -477,7 +477,7 @@ impl LiveAzureTelemetrySource {
             .filter(|s| s.starts_with("https://") && !s.chars().any(char::is_whitespace))
             .unwrap_or_else(|| String::from(ARM_SCOPE));
         let la_group_size = super::collectors::clamp_la_group_size(
-            std::env::var("FDAI_MANDATORY_LA_GROUP_SIZE").ok().as_deref(),
+            fdai_contracts::runtime_settings::var("FDAI_MANDATORY_LA_GROUP_SIZE").ok().as_deref(),
         );
         Self {
             kudu_scope,

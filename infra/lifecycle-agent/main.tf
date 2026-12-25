@@ -118,6 +118,7 @@ resource "kubernetes_service_account_v1" "agent" {
       "azure.workload.identity/client-id" = azurerm_user_assigned_identity.agent.client_id
     }
   }
+  # fdai-ignore: fdai-ql/k8s-default-serviceaccount-automount reason=the agent changes its namespace through the Kubernetes API
   automount_service_account_token = true
   lifecycle {
     prevent_destroy = true
@@ -373,6 +374,7 @@ resource "kubernetes_deployment_v1" "agent" {
       }
       spec {
         service_account_name            = kubernetes_service_account_v1.agent.metadata[0].name
+        # fdai-ignore: fdai-ql/k8s-default-serviceaccount-automount reason=the agent changes its namespace through the Kubernetes API
         automount_service_account_token = true
         security_context {
           run_as_non_root        = true

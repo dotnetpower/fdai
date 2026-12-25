@@ -383,6 +383,12 @@ pub struct ActivityAlertCandidate<'a> {
     pub user_agent: &'a str,
 }
 
+/// The runtime policy screen can switch off alerts about Azure Resource Health outages.
+fn outage_alerts_enabled() -> bool {
+    use fdai_contracts::runtime_settings::{menu_value, MENU_RUNTIME_KEY};
+    menu_value(MENU_RUNTIME_KEY, "/changes/availability_policy/enabled") != Some(Value::Bool(false))
+}
+
 /// Converts high-risk Azure Activity Log events (threat-signature hits, Resource Health outages,
 /// and privileged RBAC/NSG/KeyVault/DB/Storage/AOAI/GPU/Policy/Diagnostics mutations)
 /// into real-time `AdminAlertSignal` entries (`execution_authority = false`).
@@ -468,6 +474,9 @@ pub fn build_admin_alerts_from_activity_candidates(
         let is_delete_op = op_low.ends_with("/delete") || op_low.contains("/delete/");
 
         if is_health_outage && is_critical_or_error {
+            if !outage_alerts_enabled() {
+                continue;
+            }
             signals.push(crate::realtime_admin_alert_bridge::AdminAlertSignal {
                 dedup_key: format!("activity-outage:{}:{}", ev.scope_ref, ev.resource_id),
                 source: String::from("azure_log_observer"),

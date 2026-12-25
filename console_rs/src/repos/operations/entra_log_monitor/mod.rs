@@ -251,7 +251,7 @@ fn read_cached_snapshot() -> Option<Value> {
 
 #[must_use]
 pub fn configured_poll_interval_secs() -> u64 {
-    std::env::var("FDAI_ENTRA_LOG_POLL_INTERVAL_SECS")
+    fdai_contracts::runtime_settings::var("FDAI_ENTRA_LOG_POLL_INTERVAL_SECS")
         .ok()
         .and_then(|raw| raw.trim().parse::<u64>().ok())
         .map(|v| v.max(MIN_ENTRA_POLL_INTERVAL_SECS))
@@ -259,7 +259,7 @@ pub fn configured_poll_interval_secs() -> u64 {
 }
 
 fn is_poll_disabled_from_env() -> bool {
-    std::env::var("FDAI_ENTRA_LOG_POLL_DISABLED")
+    fdai_contracts::runtime_settings::var("FDAI_ENTRA_LOG_POLL_DISABLED")
         .ok()
         .is_some_and(|raw| {
             matches!(
@@ -1400,7 +1400,7 @@ fn build_remediation_checklist(counts: &AnalysisCounts) -> Vec<Value> {
 async fn collect_and_persist_entra_snapshot(db: &DbHandle, window: &str) -> Value {
     let win = normalize_window(window);
     let now_ms = unix_ms_now();
-    let workspace_id = std::env::var("FDAI_MONITOR_WORKSPACE_ID")
+    let workspace_id = fdai_contracts::runtime_settings::var("FDAI_MONITOR_WORKSPACE_ID")
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| is_safe_workspace_id(s));
@@ -1652,7 +1652,7 @@ pub async fn fetch_entra_log_analysis(
         return apply_filters_to_snapshot(persisted, norm_win, norm_mode, plane, severity);
     }
 
-    let la_status = if std::env::var("FDAI_MONITOR_WORKSPACE_ID")
+    let la_status = if fdai_contracts::runtime_settings::var("FDAI_MONITOR_WORKSPACE_ID")
         .ok()
         .is_some_and(|v| is_safe_workspace_id(&v))
     {

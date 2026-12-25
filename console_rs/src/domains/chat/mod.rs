@@ -38,6 +38,7 @@ use fdai_domain_core::self_knowledge_distiller::{
 };
 
 use crate::{
+    access_gate::{private_data_viewer, PrivateDataViewer},
     repos::chat::{
         build_audit_event_sentence, build_db_lineage_value, clean_parens,
         delete_persisted_chat_session, display_name_for_entity,
@@ -101,10 +102,10 @@ use part1_answerverificationmetrics::TEMPLATE;
 #[allow(unused_imports)]
 use part1_answerverificationmetrics::{
     aggregate_turn_telemetry_from_trajectory, api_chat_memory_get, api_chat_memory_merge,
-    api_chat_reports_list, api_chat_reports_save, apply_security_headers,
+    api_chat_reports_list, api_chat_reports_save, apply_security_headers, require_chat_action_role,
     extract_ascii_ident_tokens, list_stored_session_values, load_session_history_context,
     make_session_title, merge_upstream_usage, normalize_report_verification_status, now_utc_iso,
-    persist_chat_turn, redact_live_report_entry, redact_memory_payload,
+    persist_chat_turn, persisted_session_owner, redact_live_report_entry, redact_memory_payload,
     sanitize_memory_learning_text, secure_json_response, serialize_stored_session,
     shared_http_client, snapshot_answer_verification_metrics, try_acquire_chat_write_lease,
     validate_same_origin_write_request, AnswerVerificationMetrics, ChatMemoryStore,

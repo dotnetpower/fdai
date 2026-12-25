@@ -399,20 +399,28 @@ fn parse_output_format(raw: &str) -> Result<bool, String> {
 }
 
 fn write_spec_json(spec: &WorkbookSpec, path: &Path, force: bool) -> Result<(), String> {
-    if path.exists() && !force {
-        return Err(format!(
-            "spec output path '{}' already exists (pass --force to overwrite)",
-            path.display()
-        ));
-    }
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent)
             .map_err(|err| format!("failed to create directory '{}': {err}", parent.display()))?;
     }
     let pretty = serde_json::to_string_pretty(spec)
         .map_err(|err| format!("failed to serialize WorkbookSpec JSON: {err}"))?;
-    fs::write(path, pretty)
-        .map_err(|err| format!("failed to write WorkbookSpec JSON '{}': {err}", path.display()))
+    let failed =
+        |err: std::io::Error| format!("failed to write WorkbookSpec JSON '{}': {err}", path.display());
+    if force {
+        return fs::write(path, pretty).map_err(failed);
+    }
+    // One step, so a file that appears in the meantime is not overwritten.
+    let mut file = match fs::OpenOptions::new().write(true).create_new(true).open(path) {
+        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+            return Err(format!(
+                "spec output path '{}' already exists (pass --force to overwrite)",
+                path.display()
+            ));
+        }
+        opened => opened.map_err(failed)?,
+    };
+    std::io::Write::write_all(&mut file, pretty.as_bytes()).map_err(failed)
 }
 
 fn format_receipt(

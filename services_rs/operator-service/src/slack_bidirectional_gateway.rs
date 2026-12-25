@@ -41,7 +41,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 
 const MAX_SLACK_BODY_BYTES: usize = 512 * 1024;
-const SLACK_REPLAY_WINDOW_SECS: i64 = 300;
+const SLACK_REPLAY_WINDOW_SECS: u64 = 300;
 const MAX_SEEN_EVENT_IDS: usize = 256;
 const MAX_AUDIT_DECISIONS: usize = 128;
 const SECURITY_ALERT_COOLDOWN_SECS: i64 = 300;
@@ -141,7 +141,7 @@ impl SlackRuntimeConfig {
         let edge_env = fdai_dir.join("local-channel-edge.env");
 
         let lookup = |key: &str| -> Option<String> {
-            if let Ok(v) = std::env::var(key) {
+            if let Ok(v) = fdai_contracts::runtime_settings::var(key) {
                 let t = v.trim();
                 if !t.is_empty() {
                     return Some(t.to_string());
@@ -334,6 +334,12 @@ impl SlackBidirectionalState {
         }
     }
 
+    /// Chat answers contain operational data, so only a Slack user in
+    /// `FDAI_SLACK_PRINCIPAL_MAP_JSON` may ask, as for approvals.
+    pub(crate) fn may_ask(&self, slack_user_id: &str) -> bool {
+        self.config.principal_map.contains_key(slack_user_id.trim())
+    }
+
     fn record_chat_turn(&self, record: Value) {
         if let Ok(mut guard) = self.ledger.write() {
             if guard.recent_chat_turns.len() >= MAX_AUDIT_DECISIONS {
@@ -508,7 +514,7 @@ pub fn verify_slack_signature(
     let Ok(ts) = timestamp_hdr.trim().parse::<i64>() else {
         return false;
     };
-    if (now_secs - ts).abs() > SLACK_REPLAY_WINDOW_SECS {
+    if now_secs.abs_diff(ts) > SLACK_REPLAY_WINDOW_SECS {
         return false;
     }
     let Some(sig_hex) = signature_hdr.trim().strip_prefix("v0=") else {
@@ -778,6 +784,8 @@ async fn post_slack_oauth_v2_access(
         .map_err(|_| String::from("slack oauth invalid json"))
 }
 
+const UNMAPPED_CHAT_REPLY: &str = "FDAI에 연결되지 않은 Slack 계정이라 답변할 수 없습니다. 관리자에게 `FDAI_SLACK_PRINCIPAL_MAP_JSON` 등록을 요청하세요.";
+
 async fn query_fdai_console_chat(
     chat_url: &str,
     question: &str,
@@ -916,6 +924,27 @@ pub(crate) async fn process_slack_event_payload(
     let question = strip_slack_mention(raw_text);
     if channel_id.is_empty() || question.is_empty() {
         return json!({ "ok": true, "ignored_empty": true });
+    }
+    if !state.may_ask(user_id) {
+        state.record_chat_turn(json!({
+            "event_id": event_id,
+            "event_kind": ev_kind,
+            "channel_id": channel_id,
+            "slack_user_id": user_id,
+            "decision": "denied_unmapped_principal",
+            "recorded_at_unix": now_unix_secs(),
+            "boundary": "a3_chat_command"
+        }));
+        if let Some(bot_tok) = state.config.bot_token.clone() {
+            let mut msg = json!({ "channel": channel_id, "text": UNMAPPED_CHAT_REPLY });
+            if !thread_ts.is_empty() {
+                msg["thread_ts"] = json!(thread_ts);
+            }
+            tokio::spawn(async move {
+                let _ = post_slack_json(&bot_tok, "chat.postMessage", &msg).await;
+            });
+        }
+        return json!({ "ok": true, "denied": "unmapped_slack_principal" });
     }
     if ev_kind == "app_mention" && !thread_ts.is_empty() {
         state.mark_thread_active(channel_id, thread_ts);
@@ -1284,6 +1313,13 @@ async fn handle_slack_commands(
         .map(String::as_str)
         .unwrap_or("")
         .trim();
+    if !state.may_ask(form.get("user_id").map(String::as_str).unwrap_or("")) {
+        return (
+            StatusCode::OK,
+            Json(json!({ "response_type": "ephemeral", "text": UNMAPPED_CHAT_REPLY })),
+        )
+            .into_response();
+    }
     let sess_id = format!("slack-cmd-{channel_id}");
     let raw_reply =
         query_fdai_console_chat(&state.config.console_chat_url, text, channel_id, &sess_id).await;
@@ -1360,12 +1396,21 @@ async fn require_slack_admin_operator(
         })
 }
 
+async fn store_slack_alert_address(url: &str) -> Result<&'static str, &'static str> {
+    use fdai_contracts::runtime_settings::{catalog, normalize_value};
+    let spec = catalog().get("FDAI_SLACK_OPS_WEBHOOK_URL").ok_or("unknown_setting")?;
+    let url = normalize_value(spec, url).map_err(|_| "slack_returned_no_valid_address")?;
+    let store = fdai_http_runtime::runtime_settings_store::SecretStore::from_env()?;
+    store.save(spec, Some(&url)).await?;
+    Ok(store.label())
+}
+
 async fn handle_slack_oauth_exchange(
     State(state): State<SlackBidirectionalState>,
     headers: HeaderMap,
     Json(req): Json<Value>,
 ) -> Response {
-    const OAUTH_ROLES: &[OperatorRole] = &[OperatorRole::Approver, OperatorRole::Owner];
+    const OAUTH_ROLES: &[OperatorRole] = &[OperatorRole::Owner];
     if let Err(resp) = require_slack_admin_operator(&headers, OAUTH_ROLES).await {
         return resp;
     }
@@ -1414,15 +1459,22 @@ async fn handle_slack_oauth_exchange(
                 .pointer("/incoming_webhook/url")
                 .and_then(Value::as_str)
                 .unwrap_or("");
-            let url_masked = if raw_url.is_empty() {
-                String::from("https://hooks.slack.com/services/****")
-            } else {
-                mask_webhook_url_safe(raw_url)
+            // Slack returns the address only once, so report success only after it is stored.
+            let secret_store = match store_slack_alert_address(raw_url).await {
+                Ok(label) => label,
+                Err(error) => {
+                    return fdai_http_runtime::json_no_store(
+                        StatusCode::BAD_GATEWAY,
+                        json!({"ok": false, "error": error, "secrets_exposed": false}),
+                    );
+                }
             };
+            let url_masked = mask_webhook_url_safe(raw_url);
             fdai_http_runtime::json_no_store(
                 StatusCode::OK,
                 json!({
                     "ok": true,
+                    "secret_store": secret_store,
                     "team_name": team_name,
                     "channel": channel,
                     "channel_id": channel_id,

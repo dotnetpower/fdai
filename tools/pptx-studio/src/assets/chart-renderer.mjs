@@ -14,7 +14,7 @@ function esc(v) {
 
 function cleanHex(hex, fallback) {
   const raw = String(hex ?? "").replace(/^#/, "").trim();
-  return /^[0-9a-fA-F]{6}$/.test(raw) ? `#${raw.toUpperCase()}` : fallback;
+  return /^[0-9a-fA-F]{6}$/.test(raw) ? `#${esc(raw.toUpperCase())}` : fallback;
 }
 
 function resolvePalette(theme, dark = false) {

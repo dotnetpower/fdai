@@ -22,7 +22,7 @@ RUN --mount=type=cache,id=fdai-cargo-registry,target=/usr/local/cargo/registry \
     && install -d /out \
     && cp /src/target/release/fdai-aks-observer /out/fdai-aks-observer
 
-FROM gcr.io/distroless/cc-debian12:nonroot
+FROM gcr.io/distroless/cc-debian13:nonroot
 COPY --from=builder /out/fdai-aks-observer /usr/local/bin/fdai-aks-observer
 USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/fdai-aks-observer"]

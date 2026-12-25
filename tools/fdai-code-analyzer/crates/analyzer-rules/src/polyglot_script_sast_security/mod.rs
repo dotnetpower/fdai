@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use analyzer_edb::{CodeEdb, Language, SymId};
+use analyzer_edb::{CodeEdb, CoverageLimit, Language, SymId};
 
 pub type ScriptSecurityHit = (u32, &'static str, &'static str, &'static str, &'static str);
 

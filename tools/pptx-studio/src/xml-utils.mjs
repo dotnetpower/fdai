@@ -40,12 +40,24 @@ export function escXml(value) {
     .replaceAll("'", "&apos;");
 }
 
+/** Six hex digits, never anything else: deck colors are untrusted and callers put the result in markup. */
 export function normHex(hex) {
   const clean = String(hex ?? "000000").replace(/^#/, "").trim().toUpperCase();
-  if (clean.length === 3) {
-    return clean.split("").map((c) => c + c).join("");
-  }
-  return clean.slice(0, 6);
+  const full = clean.length === 3 ? clean.split("").map((c) => c + c).join("") : clean.slice(0, 6);
+  return /^[0-9A-F]{6}$/.test(full) ? full : "000000";
+}
+
+/** Write an attribute map as `name="value"` pairs. Attributes set to undefined are left out. */
+export function attributesMarkup(attrs = {}) {
+  return Object.entries(attrs)
+    .filter(([, value]) => value !== undefined)
+    .map(([name, value]) => `${escXml(name)}="${escXml(value)}"`)
+    .join(" ");
+}
+
+/** A single CSS keyword such as `center`. Characters that could start another declaration are dropped. */
+export function cssKeyword(value) {
+  return String(value ?? "").replace(/[^a-zA-Z-]/g, "");
 }
 
 /**

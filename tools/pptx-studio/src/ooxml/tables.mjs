@@ -88,7 +88,7 @@ export function emitNativeTableXml(prim, ctx, theme) {
     const cells = Array.isArray(row) ? row : (row.cells ?? []);
     const rowH = row?.heightIn ? inToEmu(row.heightIn) : defaultRowH;
     const isZebra = prim.zebra !== false && ri % 2 === 1;
-    const rowBg = row?.fill ?? (isZebra ? zebraBg : baseBg);
+    const rowBg = (Array.isArray(row) ? undefined : row?.fill) ?? (isZebra ? zebraBg : baseBg);
     const cellsXml = [];
     for (let ci = 0; ci < colCount; ci += 1) {
       const rawCell = cells[ci];

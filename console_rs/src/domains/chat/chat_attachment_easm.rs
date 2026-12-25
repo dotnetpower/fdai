@@ -31,6 +31,7 @@ use fdai_xlsx_export::XLSX_CONTENT_TYPE;
 use serde::Deserialize;
 use serde_json::json;
 
+use crate::domains::evidence::wef_vector_pdf::typst_esc;
 use crate::pdf_engine::{compile_typst_to_pdf, VirtualAsset};
 
 use super::chat_attachment_analyzer::{AttachmentDetectedKind, ChatAttachmentAnalysis};
@@ -227,17 +228,6 @@ fn escape_html(raw: &str) -> String {
         }
     }
     out
-}
-
-fn escape_typst(raw: &str) -> String {
-    raw.replace('\\', "\\\\")
-        .replace('#', "\\#")
-        .replace('[', "\\[")
-        .replace(']', "\\]")
-        .replace('$', "\\$")
-        .replace('@', "\\@")
-        .replace('\n', " ")
-        .replace('\r', " ")
 }
 
 #[must_use]
@@ -705,10 +695,10 @@ pub fn build_easm_typst_report_source(report: &EasmTriageReport, english: bool) 
         src.push_str(&format!(
             "  [{}], [{}], [{}], [{}], [{}],\n",
             item.attacker_roi_score,
-            escape_typst(&item.severity),
-            escape_typst(target),
-            escape_typst(dom),
-            escape_typst(reason)
+            typst_esc(&item.severity),
+            typst_esc(target),
+            typst_esc(dom),
+            typst_esc(reason)
         ));
     }
     src.push_str(")\n");
@@ -782,9 +772,9 @@ pub fn build_easm_typst_report_with_visual_assets(
         let no_ellipsis = |raw: &str| raw.replace('\u{2026}', " ").replace("...", " ");
         src.push_str(&format!(
             "  [{}], [{}], [{}], [#image(\"{vpath}\", width: 100%)],\n",
-            escape_typst(&no_ellipsis(&cap.phase_label)),
-            escape_typst(&no_ellipsis(&t0_fact)),
-            escape_typst(&no_ellipsis(t2_note)),
+            typst_esc(&no_ellipsis(&cap.phase_label)),
+            typst_esc(&no_ellipsis(&t0_fact)),
+            typst_esc(&no_ellipsis(t2_note)),
         ));
     }
     src.push_str(")\n");
@@ -832,5 +822,51 @@ mod tests {
         let typst = build_easm_typst_report_source(&easm.report, false);
         assert!(!typst.contains('\u{2026}'));
         assert!(!typst.contains("..."));
+    }
+
+    #[test]
+    fn text_from_a_scanned_server_cannot_break_or_hide_the_pdf_report() {
+        let hostile = [
+            "`",
+            "```",
+            "a // b",
+            "///",
+            "/* a",
+            "a */",
+            "*b",
+            "_i",
+            "<l>",
+            "@r",
+            "$m",
+            "\\",
+            "#panic()",
+            "]",
+            "https://x.example/a_b`c",
+        ];
+        for text in hostile {
+            let capture = EasmVisualCaptureAttachment {
+                capture_id: String::from("c1"),
+                target_url: text.to_owned(),
+                phase_label: text.to_owned(),
+                http_status: Some(200),
+                dhash64_hex: String::from("00"),
+                containment_verified: None,
+                t2_visual_precheck_note: Some(text.to_owned()),
+                png_bytes: include_bytes!("../../../assets/brand/fdai-logo.png").to_vec(),
+            };
+            let (src, assets) = build_easm_typst_report_with_visual_assets(
+                &EasmTriageReport::default(),
+                &[capture],
+                true,
+            );
+            assert!(!assets.is_empty());
+            let unescaped = src.replace("\\/", "");
+            assert!(
+                !unescaped.contains("//") && !unescaped.contains("/*"),
+                "{text} starts a comment"
+            );
+            let pdf = compile_typst_to_pdf(&src, &assets);
+            assert!(pdf.is_ok(), "{text}: {:?}", pdf.err());
+        }
     }
 }

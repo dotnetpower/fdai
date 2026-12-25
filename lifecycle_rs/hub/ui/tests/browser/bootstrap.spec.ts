@@ -2175,7 +2175,6 @@ test("the running stage and its log stay on screen while the installation works"
   await expect(rows.nth(1)).toHaveAttribute("data-first", "true");
   await expect(rows.nth(2)).toHaveAttribute("data-first", "false");
   await expect(box.locator(".live-console-tail .dots6 i")).toHaveCount(6);
-  await expect(box.locator(".live-cursor")).toBeVisible();
   // Exactly one stage is marked as running, and the summary names it.
   await expect(page.locator(".provision-stage--active")).toHaveCount(1);
   await expect(page.locator(".provision-stage--active .dots6")).toBeVisible();
@@ -2200,7 +2199,7 @@ test("the running stage and its log stay on screen while the installation works"
   await page.locator("#log-level-filter").selectOption("warn");
   await expect(rows).toHaveCount(1);
   await page.emulateMedia({ reducedMotion: "reduce" });
-  expect(await box.locator(".live-cursor").evaluate(el => getComputedStyle(el).animationName)).toBe("none");
+  expect(await box.locator(".live-console-tail .dots6 i").first().evaluate(el => getComputedStyle(el).animationName)).toBe("none");
 
   // The hub reports the running stage in English; the Korean wizard shows its Korean name.
   await page.locator("#locale").selectOption("ko");

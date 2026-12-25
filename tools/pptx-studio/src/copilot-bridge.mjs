@@ -809,12 +809,29 @@ async function resolveSafeChatPath(deckId) {
   return target;
 }
 
+/** Chat messages can come from the browser or an older file, so their markup is checked again before use. */
+export function normalizeChatMessages(messages) {
+  return (Array.isArray(messages) ? messages : [])
+    .filter((m) => m && typeof m === "object" && (m.role === "user" || m.role === "assistant"))
+    .slice(-40)
+    .map((m) => {
+      const next = { ...m, content: String(m.content ?? "").slice(0, 20000) };
+      const suggestion = m.elementSuggestion;
+      if (suggestion && typeof suggestion === "object" && suggestion.svg !== undefined) {
+        const { svg, ...rest } = suggestion;
+        const clean = sanitizeSvg(svg);
+        next.elementSuggestion = clean ? { ...rest, svg: clean } : rest;
+      }
+      return next;
+    });
+}
+
 export async function loadDeckChatHistory(deckId) {
   try {
     const filePath = await resolveSafeChatPath(deckId);
     const raw = await readFile(filePath, "utf8");
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed?.messages) ? parsed.messages.slice(-40) : [];
+    return normalizeChatMessages(parsed?.messages);
   } catch {
     return [];
   }
@@ -822,7 +839,7 @@ export async function loadDeckChatHistory(deckId) {
 
 export async function saveDeckChatHistory(deckId, messages) {
   const filePath = await resolveSafeChatPath(deckId);
-  const safeMsgs = (Array.isArray(messages) ? messages : []).slice(-40);
+  const safeMsgs = normalizeChatMessages(messages);
   const tmpPath = `${filePath}.${randomUUID()}.tmp`;
   await writeFile(tmpPath, JSON.stringify({ deckId, updatedAt: new Date().toISOString(), messages: safeMsgs }, null, 2), "utf8");
   await rename(tmpPath, filePath);

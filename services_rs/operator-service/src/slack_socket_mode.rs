@@ -3,7 +3,7 @@
 use super::{
     post_slack_json, process_slack_event_payload, process_slack_interaction_payload,
     query_fdai_console_chat, SlackBidirectionalState, SlackRuntimeConfig, MAX_SLACK_BODY_BYTES,
-    SLACK_API_TIMEOUT,
+    SLACK_API_TIMEOUT, UNMAPPED_CHAT_REPLY,
 };
 use fdai_http_runtime::axum::{body::Bytes, http::StatusCode};
 use fdai_http_runtime::base64::{engine::general_purpose::STANDARD as B64_STD, Engine as _};
@@ -215,6 +215,9 @@ async fn run_socket_mode_session(
                                 .get("channel_id")
                                 .and_then(Value::as_str)
                                 .unwrap_or("");
+                            let user_id =
+                                inner.get("user_id").and_then(Value::as_str).unwrap_or("");
+                            let may_ask = state.may_ask(user_id);
                             let txt = inner.get("text").and_then(Value::as_str).unwrap_or("");
                             if let (Some(bot_tok), false) =
                                 (state.config.bot_token.clone(), ch.is_empty())
@@ -224,6 +227,17 @@ async fn run_socket_mode_session(
                                 let console_is_local = state.config.console_url_is_local;
                                 let ch_owned = ch.to_string();
                                 let q_owned = txt.to_string();
+                                if !may_ask {
+                                    tokio::spawn(async move {
+                                        let msg = json!({
+                                            "channel": ch_owned,
+                                            "text": UNMAPPED_CHAT_REPLY
+                                        });
+                                        let _ = post_slack_json(&bot_tok, "chat.postMessage", &msg)
+                                            .await;
+                                    });
+                                    continue;
+                                }
                                 tokio::spawn(async move {
                                     let sess_id = format!("slack-cmd-{ch_owned}");
                                     let raw_reply = query_fdai_console_chat(

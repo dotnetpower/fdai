@@ -56,7 +56,7 @@ fn parse_bench_max_concurrency(raw: Option<&str>) -> usize {
 
 fn bench_upstream_semaphore() -> &'static std::sync::Arc<tokio::sync::Semaphore> {
     BENCH_UPSTREAM_SEM.get_or_init(|| {
-        let env_val = std::env::var("FDAI_BENCH_MAX_CONCURRENCY").ok();
+        let env_val = fdai_contracts::runtime_settings::var("FDAI_BENCH_MAX_CONCURRENCY").ok();
         let cap = parse_bench_max_concurrency(env_val.as_deref());
         BENCH_MAX_CONCURRENCY.store(cap as u64, Ordering::Relaxed);
         std::sync::Arc::new(tokio::sync::Semaphore::new(cap))
@@ -388,7 +388,7 @@ struct ResolvedMiniTarget {
 }
 
 fn active_bench_model_lock() -> String {
-    std::env::var("FDAI_BENCH_MODEL_LOCK")
+    fdai_contracts::runtime_settings::var("FDAI_BENCH_MODEL_LOCK")
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
@@ -1606,6 +1606,15 @@ pub(super) async fn api_chat_benchmark(
 ) -> Response {
     if let Err(code) = validate_same_origin_write_request(&headers) {
         return secure_json_response(StatusCode::FORBIDDEN, json!({ "error": code, "execution_authority": false }));
+    }
+    if let Err((status, code)) = crate::mutation_auth::verify_mutation_auth(
+        &headers,
+        state.db.is_configured(),
+        crate::mutation_auth::MutationAuthPolicy::operator_write(),
+    )
+    .await
+    {
+        return secure_json_response(status, json!({ "error": code, "execution_authority": false }));
     }
     let started = Instant::now();
     let benchmark_id = strip_control_chars(&req.benchmark_id, 64);

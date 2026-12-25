@@ -738,7 +738,7 @@ fn multi_subscription_filter_bridges_uuid_and_neutralized_scope_hash() {
     assert!(sql.contains("properties->'properties'->>'subscriptionId'"), "{sql}");
     assert!(sql.contains("scope-ddcc51d93c16973d"), "{sql}");
 
-    let tok_sql = overview_repo::parse_structured_search_token(&format!("sub:{sub_uuid}"))
+    let tok_sql = overview_repo::structured_search_clause(&format!("sub:{sub_uuid}"))
         .unwrap_or_default();
     assert!(tok_sql.contains("scope-ddcc51d93c16973d"), "{tok_sql}");
     assert!(tok_sql.contains("properties->>'subscription_id'"), "{tok_sql}");

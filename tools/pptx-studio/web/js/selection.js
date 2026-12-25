@@ -1,5 +1,5 @@
 /** PPT-style direct element selection overlay & IR field path binding. */
-import { $, markupToTitleRuns, state, titleRunsToMarkup } from "./state.js";
+import { $, markupToTitleRuns, state, titleRunsToMarkdown } from "./state.js";
 
 function readLogicalBox(el) {
   return {
@@ -112,14 +112,14 @@ function parsePathSegments(path) {
 
 export function getIrFieldValue(slide, irField) {
   if (!slide || !irField || irField === "readonly" || irField === "media") return null;
-  if (irField === "title") return titleRunsToMarkup(slide.title ?? "");
+  if (irField === "title") return titleRunsToMarkdown(slide.title ?? "");
   const segs = parsePathSegments(irField);
   let cur = slide;
   for (const seg of segs) {
     if (cur == null) return undefined;
     cur = cur[seg];
   }
-  if (Array.isArray(cur)) return titleRunsToMarkup(cur);
+  if (Array.isArray(cur)) return titleRunsToMarkdown(cur);
   return cur;
 }
 

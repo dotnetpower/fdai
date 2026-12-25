@@ -29,6 +29,13 @@ fn slack_signature_verifies_hmac_and_rejects_replay() {
     assert!(!verify_slack_signature(secret, &ts, &sig, body, now + 600));
     assert!(!verify_slack_signature("wrong-secret", &ts, &sig, body, now));
     assert!(!verify_slack_signature(secret, &ts, "v0=deadbeef", body, now));
+
+    // A timestamp half the i64 range away must not wrap into the replay window.
+    for far in [now.wrapping_add(i64::MIN), i64::MIN, i64::MAX] {
+        let ts = far.to_string();
+        let sig = compute_test_sig(secret, &ts, body);
+        assert!(!verify_slack_signature(secret, &ts, &sig, body, now));
+    }
 }
 
 #[tokio::test]
@@ -86,8 +93,47 @@ async fn slack_a1_interaction_denies_unmapped_and_records_mapped_principal() {
 }
 
 #[tokio::test]
+async fn slack_chat_answers_only_mapped_users() {
+    let state = SlackBidirectionalState::new(SlackRuntimeConfig {
+        signing_secret: Some(String::from("test-secret")),
+        principal_map: BTreeMap::from([(String::from("U0MAPPED01"), String::from("oid-1"))]),
+        ..SlackRuntimeConfig::default()
+    });
+    for (user, event_id, key) in [
+        ("U0STRANGER", "Ev1", "denied"),
+        ("", "Ev2", "denied"),
+        ("U0MAPPED01", "Ev3", "accepted"),
+    ] {
+        let dm = json!({
+            "type": "event_callback",
+            "event_id": event_id,
+            "event": {
+                "type": "message", "channel_type": "im", "user": user,
+                "channel": "D01", "ts": event_id, "text": "status"
+            }
+        });
+        let out = process_slack_event_payload(&state, &dm).await;
+        assert!(out.get(key).is_some(), "{user}: {out}");
+    }
+
+    let body = "text=status&channel_id=C1&user_id=U0STRANGER";
+    let ts = now_unix_secs().to_string();
+    let mut headers = HeaderMap::new();
+    let sig = compute_test_sig("test-secret", &ts, body.as_bytes());
+    headers.insert("x-slack-request-timestamp", ts.parse().unwrap());
+    headers.insert("x-slack-signature", sig.parse().unwrap());
+    let resp = handle_slack_commands(State(state), headers, Bytes::from(body)).await;
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    let reply: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(reply["text"], UNMAPPED_CHAT_REPLY);
+}
+
+#[tokio::test]
 async fn slack_events_handles_url_verification_and_deduplicates_event_id() {
-    let state = SlackBidirectionalState::new(SlackRuntimeConfig::default());
+    let state = SlackBidirectionalState::new(SlackRuntimeConfig {
+        principal_map: BTreeMap::from([(String::from("U01"), String::from("oid-1"))]),
+        ..SlackRuntimeConfig::default()
+    });
     let challenge = json!({ "type": "url_verification", "challenge": "chal_xyz" });
     let out = process_slack_event_payload(&state, &challenge).await;
     assert_eq!(out.get("challenge").and_then(Value::as_str), Some("chal_xyz"));

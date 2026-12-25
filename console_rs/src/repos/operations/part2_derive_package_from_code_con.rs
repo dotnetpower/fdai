@@ -927,7 +927,7 @@ pub async fn fetch_pg_direct_access_live(db: &DbHandle) -> Value {
         }
     }
 
-    let explicit_allowed_principals: Vec<String> = std::env::var("FDAI_PG_ALLOWED_PRINCIPALS")
+    let explicit_allowed_principals: Vec<String> = fdai_contracts::runtime_settings::var("FDAI_PG_ALLOWED_PRINCIPALS")
         .ok()
         .map(|raw| {
             raw.split(',')

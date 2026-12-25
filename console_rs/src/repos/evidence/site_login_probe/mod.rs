@@ -286,7 +286,7 @@ fn is_rfc1918_172_host(host: &str) -> bool {
 }
 
 fn is_host_in_private_domain_allowlist(host: &str) -> bool {
-    let Ok(raw) = std::env::var("FDAI_PRIVATE_ALLOWED_DOMAINS") else {
+    let Ok(raw) = fdai_contracts::runtime_settings::var("FDAI_PRIVATE_ALLOWED_DOMAINS") else {
         return false;
     };
     raw.split(',').any(|entry| {
@@ -300,6 +300,16 @@ fn is_host_in_private_domain_allowlist(host: &str) -> bool {
             host == pat || host.ends_with(&format!(".{pat}"))
         }
     })
+}
+
+/// True for a local or private address written as IPv6 or as a non-standard IPv4 number, such as
+/// `[::1]`, `2130706433`, or `0x7f.0.0.1`. Plain dotted IPv4 and names have their own checks.
+pub(crate) fn is_disguised_local_ip(host: &str) -> bool {
+    let is_number = host.starts_with('[')
+        || host.split('.').all(|part| part.starts_with("0x") || part.bytes().all(|b| b.is_ascii_digit()));
+    is_number
+        && host.parse::<std::net::Ipv4Addr>().is_err()
+        && fdai_domain_core::azure_resource_hot_causal_shield::is_obfuscated_private_or_metadata_ip(host)
 }
 
 pub fn is_allowed_probe_url(url: &str, self_base_url: &str) -> bool {
@@ -316,13 +326,18 @@ pub fn is_allowed_probe_url(url: &str, self_base_url: &str) -> bool {
         return false;
     }
     let without_scheme = &trimmed["https://".len()..];
-    let host_port = without_scheme.split('/').next().unwrap_or_default();
-    let host = host_port
-        .split(':')
-        .next()
-        .unwrap_or_default()
-        .trim_end_matches('.')
-        .to_ascii_lowercase();
+    let authority = without_scheme.split(['/', '?', '#']).next().unwrap_or_default();
+    // User information hides the real host: `https://portal.example.com@127.0.0.1/`.
+    if authority.contains(['@', '\\']) {
+        return false;
+    }
+    let host = if authority.starts_with('[') {
+        authority.split_inclusive(']').next().unwrap_or_default()
+    } else {
+        authority.split(':').next().unwrap_or_default()
+    }
+    .trim_end_matches('.')
+    .to_ascii_lowercase();
     // Always block cloud metadata (IMDS), Azure Wireserver, loopback, and unspecified addresses.
     if host.is_empty()
         || host == "localhost"
@@ -331,8 +346,7 @@ pub fn is_allowed_probe_url(url: &str, self_base_url: &str) -> bool {
         || host.starts_with("169.254.")
         || host.starts_with("168.63.129.")
         || host == "0.0.0.0"
-        || host == "::1"
-        || host == "[::1]"
+        || is_disguised_local_ip(&host)
     {
         return false;
     }
@@ -1019,12 +1033,16 @@ pub async fn load_captured_site_png_bytes(
     }
 
     if let Some(key) = png_kv_key(site_id) {
-        let sql = format!("SELECT value::text FROM state_kv WHERE key = '{key}' LIMIT 1");
+        let sql = format!(
+            "SELECT value::text FROM state_kv WHERE key = {} LIMIT 1",
+            fdai_adapter_postgres::pg_quote_literal(&key)
+        );
         if let Ok(qr) = db.query_single_readonly(&sql).await {
             if let Some(row) = qr.rows.first() {
                 let raw = cell_str(row, 0);
                 if let Some((bytes, _sha)) = decode_persisted_png_record(&raw) {
                     if tokio::fs::create_dir_all(capture_dir).await.is_ok() {
+                        // fdai-ignore: fdai-ql/rust-unrestricted-upload reason=is_safe_site_id limits the name; only a size-limited PNG is stored
                         let _ = tokio::fs::write(&local_path, &bytes).await;
                     }
                     return Some(bytes);
@@ -1252,6 +1270,24 @@ pub async fn load_captured_site_pngs(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn probe_url_rejects_local_lookalike_and_disguised_local_hosts() {
+        let base = "http://127.0.0.1:5290";
+        for url in [
+            "https://portal.example.com@127.0.0.1/login",
+            "https://portal.example.com:x@169.254.169.254/metadata/instance",
+            "https://portal.example.com\\@127.0.0.1/login",
+            "https://[::1]/login",
+            "https://[::ffff:169.254.169.254]/login",
+            "https://2130706433/login",
+            "https://0x7f.0.0.1/login",
+            "https://127.1/login",
+        ] {
+            assert!(!is_allowed_probe_url(url, base), "{url}");
+        }
+        assert!(is_allowed_probe_url("https://portal.example.com?next=/a@b", base));
+    }
 
     #[test]
     fn ssrf_guard_allows_only_self_demo_or_public_https() {

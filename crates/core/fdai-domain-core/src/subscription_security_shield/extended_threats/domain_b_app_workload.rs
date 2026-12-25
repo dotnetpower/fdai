@@ -164,7 +164,7 @@ fn detect_det_021_redirect_uri_hijack(b: &ExtendedTelemetryBundle, out: &mut Vec
     for ev in &b.runtime_events {
         if ev.event_type == "app_redirect_uri_updated" && !attr_bool(&ev.attributes, "owned_domain") {
             let uri = attr(&ev.attributes, "added_redirect_uri");
-            if !uri.is_empty() && !uri.starts_with("http://localhost") && !uri.starts_with("https://localhost") {
+            if !uri.is_empty() && fdai_contracts::loopback::loopback_url_host(uri) != Some("localhost") {
                 out.push(make_finding("DET-021", DOM, AttackPathSeverity::Critical, &["T1528"], &ev.actor, &ev.target_resource, &ev.subscription_id, ev.timestamp_ms, None, false, "External unowned Redirect URI added to App Registration", "앱 등록 Redirect URI에 비소유 외부 콜백 주소가 삽입되었습니다.", vec![format!("uri={uri}")]));
             }
         }
@@ -222,5 +222,20 @@ mod tests {
         for n in 12..=22 {
             assert!(ids.contains(&format!("DET-{n:03}")), "missing DET-{n:03}");
         }
+    }
+
+    #[test]
+    fn redirect_uri_on_a_local_lookalike_host_is_reported() {
+        let count = |uri: &str| {
+            let b = ExtendedTelemetryBundle {
+                runtime_events: vec![ev("app_redirect_uri_updated", "app-21", 1, &[("added_redirect_uri", uri)])],
+                ..Default::default()
+            };
+            evaluate_domain_b(&b).iter().filter(|f| f.detector_id == "DET-021").count()
+        };
+        assert_eq!(count("http://localhost:8400/cb"), 0);
+        assert_eq!(count("https://localhost/cb"), 0);
+        assert_eq!(count("https://localhost.attacker.invalid/cb"), 1);
+        assert_eq!(count("http://localhost:x@attacker.invalid/cb"), 1);
     }
 }

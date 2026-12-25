@@ -451,6 +451,14 @@
         const cov = run.coverage_receipt || {};
         const miss = Array.isArray(cov.missing_scanners) ? cov.missing_scanners : [];
         const osvSt = cov.osv_db?.status || "";
+        const src = cov.source_scan;
+        const srcCount = (gap) => Number(src?.[gap]?.count ?? 0);
+        const srcTxt = src
+          ? csEntT(
+              `${src.files_scanned ?? 0}개 검사 · 사유가 있는 예외 ${srcCount("accepted_findings")}건 · 못 본 파일 ${srcCount("too_large_files") + srcCount("unreadable_paths")}개 · 일부만 본 파일 ${srcCount("cut_short_files")}개${src.files_limit_reached ? " · 한도에서 중단" : ""}`,
+              `${src.files_scanned ?? 0} scanned · ${srcCount("accepted_findings")} accepted with a reason · ${srcCount("too_large_files") + srcCount("unreadable_paths")} not read · ${srcCount("cut_short_files")} partly read${src.files_limit_reached ? " · stopped at limit" : ""}`
+            )
+          : "-";
         const diffTxt = `+${diff.new_count ?? 0} / -${diff.fixed_count ?? 0} / =${diff.persisting_count ?? 0}`;
         const covBadge = domEl("span", {
           className: `cs-badge tone-${run.coverage_complete ? "live" : "sre"}`,
@@ -475,6 +483,7 @@
             ],
             kvPairs: [
               [csEntT("이전부터 남아 있는 문제", "Still open from before"), csEntT(`${diff.persisting_count ?? 0}건`, String(diff.persisting_count ?? 0))],
+              [csEntT("검사한 소스 파일", "Source files checked"), srcTxt],
               [csEntT("확인한 패키지", "Packages checked"), csEntT(`${run.sbom_count ?? 0}개`, String(run.sbom_count ?? 0))],
               miss.length ? [csEntT("설치되지 않은 검사 도구", "Scanners not installed"), miss.join(", ")] : null,
               Number(run.duration_ms) > 0 ? [csEntT("걸린 시간", "Time taken"), run.duration_ms >= 1000 ? csEntT(`${(run.duration_ms / 1000).toFixed(1)}초`, `${(run.duration_ms / 1000).toFixed(1)} s`) : `${run.duration_ms} ms`] : null,

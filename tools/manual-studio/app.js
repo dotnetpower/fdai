@@ -458,6 +458,7 @@ function coverArtwork(manual) {
     </div>`;
 }
 
+// fdai-ignore: fdai.js.inner-html reason=manual markup is authored in this repository
 function bookCoverMarkup(manual, reflection = false) {
   const stage = catalog.journey.stages.find((candidate) => candidate.id === manual.stageId);
   const kind = manual.kind === "core" ? t("common.coreDeck") : t("common.deepDive");
@@ -491,6 +492,7 @@ function albumCard(manual) {
   const accessibleLabel = statusLabel
     ? t("common.openSlidesWithStatus", { title: manualTitle, status: statusLabel })
     : t("common.openSlides", { title: manualTitle });
+  // fdai-ignore: fdai.js.inner-html reason=manual markup is authored in this repository
   article.innerHTML = `
     <button type="button" aria-label="${accessibleLabel}">
       ${coverArtwork(manual)}
@@ -549,6 +551,7 @@ function renderSlides(manual) {
     const section = document.createElement("section");
     section.className = `manual-slide slide-${slide.layout}`;
     section.dataset.index = String(index);
+    // fdai-ignore: fdai.js.inner-html reason=manual markup is authored in this repository
     section.innerHTML = `
       <header>
         <span class="slide-brand">${slide.brandLogo ? `<img src="${slide.brandLogo}" alt="Microsoft">` : "FDAI"}</span>
@@ -761,6 +764,7 @@ function setupLibrary() {
     const button = document.createElement("button");
     button.type = "button";
     button.dataset.stageId = stage.id;
+    // fdai-ignore: fdai.js.inner-html reason=manual markup is authored in this repository
     button.innerHTML = `
       <span>${String(stage.number).padStart(2, "0")}</span>
       <strong>${localizedStageField(stage, "title")}</strong>`;
@@ -829,6 +833,7 @@ function renderCoverflow() {
       item.type = "button";
       item.className = "coverflow-item";
       item.dataset.index = String(index);
+      // fdai-ignore: fdai.js.inner-html reason=manual markup is authored in this repository
       item.innerHTML = `${bookCoverMarkup(manual)}${bookCoverMarkup(manual, true)}`;
       item.addEventListener("click", () => {
         if (suppressCoverflowClick) {

@@ -100,7 +100,7 @@ impl AzureInventoryObserverState {
             ));
         }
 
-        let max_concurrency = std::env::var("FDAI_ARM_FAST_CONCURRENCY")
+        let max_concurrency = fdai_contracts::runtime_settings::var("FDAI_ARM_FAST_CONCURRENCY")
             .ok()
             .and_then(|v| v.trim().parse::<usize>().ok())
             .unwrap_or(8)
@@ -424,7 +424,16 @@ impl AzureInventoryObserverState {
         all_rows.extend(containers.rows);
         all_rows.extend(resources.rows);
         all_rows.extend(role_assignments.rows);
-        let all_rows = super::filter_rows_by_scope_specs(all_rows, &saved_specs);
+        let mut all_rows = super::filter_rows_by_scope_specs(all_rows, &saved_specs);
+        super::setting_reads::add_observed_settings(
+            &self.setting_reads,
+            &arm_base,
+            token,
+            self.config.allow_loopback_test,
+            &subscriptions,
+            &mut all_rows,
+        )
+        .await;
 
         let mut report = persist_observed_rows(
             &self.config,

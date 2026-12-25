@@ -818,7 +818,6 @@
       "slModelsCatalogBody",
       "slModelAddFeedback",
       "slRuntimeRevBadge",
-      "slJsonStatus",
       "slIamBadge",
       "slIamSelfPrincipal",
       "slIamHumanAccess",
@@ -1095,14 +1094,6 @@
     function renderRuntimeUnmeasured(reason) {
       const msg = reason || "정책 저장소 미연결";
       setBadgeElement(document.getElementById("slRuntimeRevBadge"), "neutral", `Live · 미측정 (${msg})`);
-      if (!isFormPanelDirty("settings-runtime")) {
-        setControlInitial(document.getElementById("slRuntimeJson"), "{}");
-      }
-      const st = document.getElementById("slJsonStatus");
-      if (st) {
-        st.classList.remove("sl-hint-err");
-        st.textContent = `미측정 · ${msg} (예제 정책 JSON을 표시하지 않습니다)`;
-      }
     }
 
     function renderIamUnmeasured(reason) {
@@ -1275,11 +1266,6 @@
       setControlInitial(document.getElementById("slAnswerDetail"), d.answer_detail);
       setControlInitial(document.getElementById("slAnswerFormat"), d.answer_format);
       setControlInitial(document.getElementById("slTzInput"), d.timezone);
-      if (typeof d.briefing_hour === "number") {
-        setControlInitial(document.getElementById("slBriefingHour"), d.briefing_hour);
-      }
-      setSwitchInitial(document.getElementById("slOpeningBriefingSwitch"), d.opening_briefing);
-      setSwitchInitial(document.getElementById("slShareLearnerSwitch"), d.share_with_learner);
       if (d.browser_preferences) {
         if (typeof localPrefs.reducedMotion !== "boolean") setSwitchInitial(document.getElementById("slReducedMotionSwitch"), d.browser_preferences.reduced_motion);
         if (typeof localPrefs.collapseChatTrace !== "boolean") setSwitchInitial(document.getElementById("slCollapseTraceSwitch"), d.browser_preferences.collapse_chat_trace);

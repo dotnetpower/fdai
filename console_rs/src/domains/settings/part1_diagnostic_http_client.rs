@@ -236,6 +236,11 @@ pub fn router() -> Router<AppState> {
             get(api_settings_environment),
         )
         .route(
+            "/api/v1/settings/environment/variables",
+            get(api_settings_environment_variables)
+                .patch(api_settings_environment_variables_patch),
+        )
+        .route(
             "/api/v1/settings/models",
             get(api_settings_models).patch(api_settings_models_patch),
         )
@@ -811,7 +816,7 @@ pub(super) fn is_safe_webhook_url(raw: &str) -> bool {
         || lower.ends_with(".corp")
         || lower.ends_with(".intranet");
     if is_private_suffix {
-        return std::env::var("FDAI_PRIVATE_ALLOWED_DOMAINS")
+        return fdai_contracts::runtime_settings::var("FDAI_PRIVATE_ALLOWED_DOMAINS")
             .ok()
             .is_some_and(|raw| {
                 raw.split(',').any(|entry| {
@@ -1073,17 +1078,18 @@ pub(super) async fn api_settings_general_get(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Response {
+    let viewer = crate::access_gate::private_data_viewer(&state, &headers).await;
+    let fact_owner = viewer.restriction().map(|(id, _)| id);
     let auth = extract_auth(&headers);
     let scopes = json!({
         "browser": ["theme", "locale", "reduced_motion", "collapse_chat_trace", "show_token_usage", "capture_model_trace"],
-        "account": ["answer_detail", "answer_format", "timezone", "opening_briefing", "briefing_hour", "share_with_learner"]
+        "account": ["answer_detail", "answer_format", "timezone"]
     });
     let validation_rules = json!({
         "locales": ALLOWED_LOCALES,
         "answer_details": ALLOWED_ANSWER_DETAILS,
         "answer_formats": ALLOWED_ANSWER_FORMATS,
-        "timezone_standard": "IANA",
-        "briefing_hour_range": [0, 23]
+        "timezone_standard": "IANA"
     });
     let up = state.upstream.get_json("/me/context", auth).await;
     if up.reachable && up.status == 200 {
@@ -1092,7 +1098,9 @@ pub(super) async fn api_settings_general_get(
             let mut db_connected = false;
             let mut db_enriched = false;
             if db_configured {
-                if let Some(db_data) = repos::settings::fetch_settings_general(&state.db).await {
+                if let Some(db_data) =
+                    repos::settings::fetch_settings_general(&state.db, fact_owner).await
+                {
                     db_connected = true;
                     db_enriched = enrich_json_value(&mut payload, &db_data);
                     // User-persisted console preferences (`settings:general:v1`) take precedence
@@ -1110,9 +1118,6 @@ pub(super) async fn api_settings_general_get(
                                 "answer_detail",
                                 "answer_format",
                                 "timezone",
-                                "briefing_hour",
-                                "opening_briefing",
-                                "share_with_learner",
                                 "browser_preferences",
                                 "persisted_in_kv",
                                 "has_persisted_preference",
@@ -1154,7 +1159,8 @@ pub(super) async fn api_settings_general_get(
     }
 
     if state.db.is_configured() {
-        if let Some(db_data) = repos::settings::fetch_settings_general(&state.db).await {
+        if let Some(db_data) = repos::settings::fetch_settings_general(&state.db, fact_owner).await
+        {
             return settings_json_response(
                 StatusCode::OK,
                 json!({
@@ -1192,9 +1198,6 @@ pub(super) struct GeneralPatchRequest {
     pub(super) answer_detail: Option<String>,
     pub(super) answer_format: Option<String>,
     pub(super) timezone: Option<String>,
-    pub(super) briefing_hour: Option<i64>,
-    pub(super) opening_briefing: Option<bool>,
-    pub(super) share_with_learner: Option<bool>,
     pub(super) reduced_motion: Option<bool>,
     pub(super) collapse_chat_trace: Option<bool>,
     pub(super) show_token_usage: Option<bool>,
@@ -1215,9 +1218,6 @@ pub(super) async fn api_settings_general_patch(
         || req.answer_detail.is_some()
         || req.answer_format.is_some()
         || req.timezone.is_some()
-        || req.briefing_hour.is_some()
-        || req.opening_briefing.is_some()
-        || req.share_with_learner.is_some()
         || req.reduced_motion.is_some()
         || req.collapse_chat_trace.is_some()
         || req.show_token_usage.is_some()
@@ -1276,26 +1276,11 @@ pub(super) async fn api_settings_general_patch(
             );
         }
     }
-    if let Some(hour) = req.briefing_hour {
-        if !(0..=23).contains(&hour) {
-            return settings_json_response(
-                StatusCode::BAD_REQUEST,
-                json!({
-                    "error": "invalid_briefing_hour",
-                    "message": "briefing_hour must be within 0..=23"
-                }),
-            );
-        }
-    }
-
     let normalized = json!({
         "locale": req.locale,
         "answer_detail": req.answer_detail,
         "answer_format": req.answer_format,
         "timezone": req.timezone.as_deref().map(str::trim),
-        "briefing_hour": req.briefing_hour,
-        "opening_briefing": req.opening_briefing,
-        "share_with_learner": req.share_with_learner,
         "browser_preferences": {
             "reduced_motion": req.reduced_motion,
             "collapse_chat_trace": req.collapse_chat_trace,
@@ -1570,7 +1555,6 @@ pub(super) async fn api_settings_models(
 #[derive(Debug, Deserialize)]
 pub(super) struct ModelsPatchRequest {
     pub(super) narrator_deployment: Option<String>,
-    pub(super) deterministic_first: Option<bool>,
     pub(super) t2_primary: Option<String>,
     pub(super) t2_secondary: Option<String>,
 }
@@ -1580,11 +1564,10 @@ pub(super) async fn api_settings_models_patch(
     headers: HeaderMap,
     Json(req): Json<ModelsPatchRequest>,
 ) -> Response {
-    if let Err((status, code)) =
-        verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await
-    {
-        return settings_auth_error_response("models", status, code);
-    }
+    let actor = match verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await {
+        Ok(actor) => actor,
+        Err((status, code)) => return settings_auth_error_response("models", status, code),
+    };
     let mut changes = Map::new();
 
     if let Some(ref nar) = req.narrator_deployment {
@@ -1599,10 +1582,6 @@ pub(super) async fn api_settings_models_patch(
             );
         }
         changes.insert("narrator_deployment".to_string(), json!(trimmed));
-    }
-
-    if let Some(det) = req.deterministic_first {
-        changes.insert("deterministic_first".to_string(), json!(det));
     }
 
     if req.t2_primary.is_some() || req.t2_secondary.is_some() {
@@ -1651,6 +1630,16 @@ pub(super) async fn api_settings_models_patch(
     let payload = Value::Object(changes);
     if state.db.settings_mutations_allowed() {
         let idem = extract_idempotency_key(&headers, "settings-models-prefs");
+        // Chat reads its model from the registered settings, so the choice must reach them.
+        if let Some(choice) = payload.get("narrator_deployment").and_then(Value::as_str) {
+            for (name, value) in fdai_http_runtime::runtime_settings_store::chat_model_settings(choice) {
+                if let Err(response) =
+                    save_environment_setting(&state, &name, Some(&value), &actor, &idem).await
+                {
+                    return *response;
+                }
+            }
+        }
         match state
             .db
             .execute_audited_kv_mutation(

@@ -121,7 +121,7 @@ export function renderHomeDecks(callbacks) {
         .map((hex) => `<span class="mini-swatch-dot" style="background:#${escapeHtml(hex)}"></span>`)
         .join("");
       return `<article class="deck-card" data-deck-id="${escapeHtml(deck.id)}">
-        <div class="deck-cover" style="background:${colors.bg};color:${colors.fg};">
+        <div class="deck-cover" style="background:${escapeHtml(colors.bg)};color:${escapeHtml(colors.fg)};">
           <div class="deck-cover-live ps-thumb-stage"></div>
           <div class="deck-cover-fallback">
             <div class="deck-cover-title">${escapeHtml(deck.coverTitle || deck.title)}</div>
@@ -129,7 +129,7 @@ export function renderHomeDecks(callbacks) {
           </div>
           <div class="deck-cover-top">
             <span class="deck-pill">${escapeHtml(badge)}</span>
-            <span class="deck-pill">${deck.slideCount}장</span>
+            <span class="deck-pill">${escapeHtml(deck.slideCount)}장</span>
           </div>
         </div>
         <div class="deck-card-body">

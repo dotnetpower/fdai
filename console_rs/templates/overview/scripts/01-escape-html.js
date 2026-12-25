@@ -15,7 +15,7 @@
         const fb = fallback || "/overview";
         const s = String(raw == null ? "" : raw).trim();
         if (!s) return fb;
-        if (s.startsWith("#") || (s.startsWith("/") && !s.startsWith("//"))) {
+        if (s.startsWith("#") || (s.startsWith("/") && !/^\/[\t\r\n]*[\\/]/.test(s))) {
           return s;
         }
         return fb;

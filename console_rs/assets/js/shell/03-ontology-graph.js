@@ -282,15 +282,15 @@
           if (bodyEl) bodyEl.textContent = detail;
           if (badge) {
             badge.className = `cs-badge tone-${btn.getAttribute("data-wb-tone") || "live"}`;
-            badge.innerHTML = `<span class="cs-dot"></span>${btn.getAttribute("data-wb-status") || ""}`;
+            badge.innerHTML = `<span class="cs-dot"></span>${escapeShellHtml(btn.getAttribute("data-wb-status") || "")}`;
           }
           if (aiSum) aiSum.textContent = btn.getAttribute("data-wb-ai") || "";
           if (kvTarget) kvTarget.textContent = name;
           if (kvTime) kvTime.textContent = ts;
           if (diffDel) diffDel.textContent = `- 대상: ${name} (현재 운영 기준)`;
           if (diffAdd) diffAdd.textContent = `+ 제안: ${detail}`;
-          if (tlEl) tlEl.innerHTML = `<div class="insp-kv"><span>${ts} · Heimdall</span><strong>${name} 이상 신호 감지 및 근거 수집</strong></div><div class="insp-kv"><span>${ts} · Forseti</span><strong>${detail}</strong></div>`;
-          if (trEl) trEl.innerHTML = `<div class="chat-turn-user"><div class="chat-bubble-user">${name} 관련 상세 근거와 처리 상태를 알려줘.</div></div><div class="chat-turn-agent" style="margin-top:8px"><div class="agent-prose"><p><mark>${name}</mark> 분석 결과: ${detail}. 운영 이력 대조 및 정책 위반 0건 확인 완료.</p></div></div>`;
+          if (tlEl) tlEl.innerHTML = `<div class="insp-kv"><span>${escapeShellHtml(ts)} · Heimdall</span><strong>${escapeShellHtml(name)} 이상 신호 감지 및 근거 수집</strong></div><div class="insp-kv"><span>${escapeShellHtml(ts)} · Forseti</span><strong>${escapeShellHtml(detail)}</strong></div>`;
+          if (trEl) trEl.innerHTML = `<div class="chat-turn-user"><div class="chat-bubble-user">${escapeShellHtml(name)} 관련 상세 근거와 처리 상태를 알려줘.</div></div><div class="chat-turn-agent" style="margin-top:8px"><div class="agent-prose"><p><mark>${escapeShellHtml(name)}</mark> 분석 결과: ${escapeShellHtml(detail)}. 운영 이력 대조 및 정책 위반 0건 확인 완료.</p></div></div>`;
         });
         btn.addEventListener("keydown", (e) => {
           if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
@@ -878,7 +878,7 @@
           const out = e.source === n.id;
           const otherId = out ? e.target : e.source;
           const other = nodeById.get(otherId);
-          return `<button type="button" class="insp-action-item" data-kg-jump="${otherId}"><span>${out ? "→" : "←"} <strong>${e.label}</strong> · ${other ? other.label : otherId}</span><span>이동</span></button>`;
+          return `<button type="button" class="insp-action-item" data-kg-jump="${escapeShellHtml(otherId)}"><span>${out ? "→" : "←"} <strong>${escapeShellHtml(e.label)}</strong> · ${escapeShellHtml(other ? other.label : otherId)}</span><span>이동</span></button>`;
         }).join("") || `<div class="wb-item-sub">표시된 관계 필터에 해당하는 연결이 없습니다.</div>`;
         relList.querySelectorAll("[data-kg-jump]").forEach((btn) => {
           btn.addEventListener("click", () => focusNode(btn.getAttribute("data-kg-jump")));
@@ -1250,7 +1250,13 @@
 
     // Wire toolbar controls
     const dl = document.getElementById("fdaiOntologyKgDatalist");
-    if (dl) dl.innerHTML = nodes.map((n) => `<option value="${n.label}"></option>`).join("");
+    if (dl) {
+      dl.replaceChildren(...nodes.map((n) => {
+        const option = document.createElement("option");
+        option.value = n.label;
+        return option;
+      }));
+    }
     const searchInp = document.getElementById("fdaiOntologyKgSearch");
     const runFind = () => {
       const q = (searchInp?.value || "").trim().toLowerCase();

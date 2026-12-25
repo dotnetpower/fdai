@@ -86,7 +86,7 @@ pub(super) async fn name_azure_policies(db: &DbHandle, items: &mut [Value]) {
         // Every id passed `is_guid`, so the list holds only hex digits and dashes.
         let in_list = missing
             .iter()
-            .map(|id| format!("'{id}'"))
+            .map(|id| fdai_adapter_postgres::pg_quote_literal(id))
             .collect::<Vec<_>>()
             .join(", ");
         let sql = format!(

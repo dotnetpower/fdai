@@ -1423,7 +1423,8 @@ pub(super) async fn generate_agent_turn(
             &cfg.deployment,
             &immutable_session_brief,
         );
-        let timeout_secs = if requested_tier == "tier3_reasoner" { 35 } else { 22 };
+        let timeout_secs = saved_turn_budget_secs()
+            .unwrap_or(if requested_tier == "tier3_reasoner" { 35 } else { 22 });
         let delib_profile = if cadence == "situational" {
             fdai_domain_core::llm_guardrails::LlmWorkloadProfile::IncidentRcaP0
         } else {

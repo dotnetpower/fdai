@@ -81,11 +81,11 @@ pub(super) async fn load_mail_settings() -> MailSettings {
 }
 
 pub(super) fn relay_configured() -> bool {
-    std::env::var("FDAI_EMAIL_WEBHOOK_URL").is_ok_and(|url| !url.trim().is_empty())
+    fdai_contracts::runtime_settings::var("FDAI_EMAIL_WEBHOOK_URL").is_ok_and(|url| !url.trim().is_empty())
 }
 
 pub(super) fn recipients_from_env() -> Vec<String> {
-    std::env::var("FDAI_ALERT_EMAIL_TO")
+    fdai_contracts::runtime_settings::var("FDAI_ALERT_EMAIL_TO")
         .unwrap_or_default()
         .split([',', ';'])
         .map(|s| s.trim().to_string())

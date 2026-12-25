@@ -228,6 +228,19 @@ impl DbHandle {
         self.cfg.is_some()
     }
 
+    /// Loads the values saved in the settings menu into this process and keeps them fresh.
+    pub async fn load_and_watch_saved_settings(&self) {
+        if let Some(cfg) = self.cfg.clone() {
+            fdai_http_runtime::runtime_settings_store::load_and_watch(cfg).await;
+        }
+    }
+
+    /// Makes a change that was just saved take effect in this process now.
+    pub async fn reload_saved_settings(&self) -> Result<(), &'static str> {
+        let cfg = self.cfg.as_ref().ok_or("database_not_configured")?;
+        fdai_http_runtime::runtime_settings_store::refresh(cfg).await.map(|_| ())
+    }
+
     /// Returns a credential-free `host:port` endpoint string for diagnostics UI.
     #[must_use]
     pub fn redacted_endpoint(&self) -> Option<String> {

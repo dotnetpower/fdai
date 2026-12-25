@@ -16,14 +16,13 @@ install_runner() {
     return
   fi
   install -d -o "$RUNNER_USER" -g "$RUNNER_USER" "$runner_home"
-  local runner_version
-  runner_version="$(
-    curl -fsSL https://api.github.com/repos/actions/runner/releases/latest \
-      | jq -r .tag_name \
-      | sed 's/^v//'
-  )"
-  curl -fsSL -o "$runner_home/runner.tar.gz" \
-    "https://github.com/actions/runner/releases/download/v${runner_version}/actions-runner-linux-x64-${runner_version}.tar.gz"
+  # Same pin as infra/ci-runner/variables.tf. The runner updates itself after registration.
+  local runner_version=2.338.2
+  local runner_sha256=baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40
+  curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 --max-time 180 \
+    "https://github.com/actions/runner/releases/download/v${runner_version}/actions-runner-linux-x64-${runner_version}.tar.gz" \
+    --output "$runner_home/runner.tar.gz"
+  printf '%s  %s\n' "$runner_sha256" "$runner_home/runner.tar.gz" | sha256sum --check --strict
   tar -xzf "$runner_home/runner.tar.gz" -C "$runner_home"
   rm -f "$runner_home/runner.tar.gz"
   chown -R "$RUNNER_USER":"$RUNNER_USER" "$runner_home"

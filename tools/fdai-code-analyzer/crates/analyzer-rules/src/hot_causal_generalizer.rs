@@ -178,6 +178,30 @@ fn is_benign_non_sink_name(bare_low: &str) -> bool {
         )
 }
 
+/// `evalExpr`, `run_user_eval`, `evaluate_template`: evaluating code is what the name says. Words are
+/// compared whole, so `evaluate_subscription` holds no script and `eval_decoded` no code.
+fn names_code_evaluation(name: &str) -> bool {
+    let mut words: Vec<String> = vec![String::new()];
+    let mut lower_before = false;
+    for c in name.chars() {
+        if c == '_' || (c.is_ascii_uppercase() && lower_before) {
+            words.push(String::new());
+        }
+        if let (true, Some(w)) = (c.is_ascii_alphanumeric(), words.last_mut()) {
+            w.push(c.to_ascii_lowercase());
+        }
+        lower_before = c.is_ascii_lowercase() || c.is_ascii_digit();
+    }
+    let is_code = |w: &str| {
+        matches!(w, "expr" | "expression" | "code" | "script" | "dynamic" | "user" | "js" | "python" | "snippet" | "source" | "formula")
+    };
+    let last = words.last().map_or("", String::as_str);
+    let joined = words.iter().any(|w| w.strip_prefix("eval").is_some_and(is_code));
+    joined
+        || (words.iter().any(|w| w == "eval" || w == "evaluator") && words.iter().any(|w| is_code(w)))
+        || (words.iter().any(|w| w == "evaluate") && is_code(last))
+}
+
 /// Classifies an unseen/custom framework callee by semantic sink morphology into a canonical
 /// `UniversalSinkPillar` without relying on hardcoded benchmark or library names.
 #[must_use]
@@ -207,7 +231,7 @@ pub fn classify_unseen_sink(name: &str, qual_name: &str, snippet: &str) -> Optio
     }
 
     // 3. Dynamic Code / Template Evaluation wrappers (`eval_expr`, `eval_code`, `compile_template`, `render_raw_template`)
-    if (bare.contains("eval") && (bare.contains("expr") || bare.contains("code") || bare.contains("script") || bare.contains("dynamic") || bare.contains("user")))
+    if names_code_evaluation(name.rsplit(['.', ':', '/']).next().unwrap_or(name))
         || (bare.contains("template") && (bare.contains("compile") || bare.contains("render_raw") || bare.contains("eval")))
     {
         return Some(UniversalSinkPillar::CodeEval);
@@ -554,6 +578,16 @@ pub fn run_real_tot_reverse_sweep(
     sink_id: u32,
     cwe_id: &str,
 ) -> HotCausalSweepOutcome {
+    reverse_sweep_through(edb, sink_id, cwe_id, None)
+}
+
+/// `run_real_tot_reverse_sweep` that enters the sink only through `sink_args`, when given.
+fn reverse_sweep_through(
+    edb: &CodeEdb,
+    sink_id: u32,
+    cwe_id: &str,
+    sink_args: Option<&[&str]>,
+) -> HotCausalSweepOutcome {
     let mut out = HotCausalSweepOutcome {
         sink_node_id: sink_id,
         verdict: "correlated_unverified",
@@ -644,6 +678,13 @@ pub fn run_real_tot_reverse_sweep(
             let Some(prev_node) = edb.nodes.get(prev_id as usize) else {
                 continue;
             };
+            if cur == sink_id
+                && sink_args.is_some_and(|a| {
+                    !crate::interproc_sink_summary::node_feeds_arguments(edb, prev_node, a)
+                })
+            {
+                continue;
+            }
             if cur_enclosing_fn != 0 && prev_node.enclosing_fn != 0 && prev_node.enclosing_fn != cur_enclosing_fn {
                 out.interproc_edges_seen += 1;
             }
@@ -760,21 +801,12 @@ pub fn discover_hot_causal_unseen_findings(
     let mut seen_sinks: BTreeSet<(String, u32, &'static str)> = BTreeSet::new();
     let (fn_summaries, summary_by_bare) =
         crate::interproc_sink_summary::compute_interproc_sink_summaries(edb);
-    let mut summary_detail_by_bare: BTreeMap<String, crate::interproc_sink_summary::FunctionSinkSummary> =
-        BTreeMap::new();
-    for fm in &edb.functions {
-        if let Some(&sum) = fn_summaries.get(&fm.fn_node_id) {
-            let b = edb.sym(fm.bare_name);
-            if !b.is_empty() {
-                summary_detail_by_bare.entry(b.to_owned()).or_insert(sum);
-            }
-        }
-    }
     const MAX_GENERALIZER_SINKS: usize = 250_000;
+    let rust_facts = crate::rust_value_text::RustFacts::new(edb);
     let nodes_by_fn = crate::hot_causal_promoter::build_nodes_by_enclosing_fn(edb);
     let nodes_by_file = crate::hot_causal_state_bridge::build_nodes_by_file(edb);
 
-    for node in edb.nodes.iter().take(MAX_GENERALIZER_SINKS) {
+    for node in &edb.nodes {
         let mut matched_wrapper: Option<crate::interproc_sink_summary::FunctionSinkSummary> = None;
         let pillar = if node.kind == NodeKind::CallSite {
             let name = edb.sym(node.name);
@@ -786,8 +818,11 @@ pub fn discover_hot_causal_unseen_findings(
             if is_internal_fn {
                 // Bottom-up interprocedural sink summary: propagate ONLY when the internal wrapper
                 // was proven to forward a parameter into a real sink without a dominating barrier.
-                matched_wrapper = summary_detail_by_bare.get(bare_raw).copied();
-                summary_by_bare.get(bare_raw).copied()
+                if summary_by_bare.contains_key(bare_raw) {
+                    matched_wrapper =
+                        crate::interproc_sink_summary::resolve_call_summary(edb, node, &fn_summaries);
+                }
+                matched_wrapper.map(|w| w.pillar)
             } else {
                 let qual = edb.sym(node.qual_name);
                 let snip = edb.sym(node.code_snippet);
@@ -808,11 +843,18 @@ pub fn discover_hot_causal_unseen_findings(
         if existing_locs.contains(&(file.clone(), line, cwe.to_owned())) {
             continue;
         }
+        if seen_sinks.len() >= MAX_GENERALIZER_SINKS {
+            break;
+        }
         if !seen_sinks.insert((file, line, cwe)) {
             continue;
         }
 
-        let mut sweep = run_real_tot_reverse_sweep(edb, node.id, cwe);
+        // Only the arguments the wrapper forwards into its sink can carry the attack.
+        let sink_args = matched_wrapper
+            .as_ref()
+            .and_then(|w| crate::interproc_sink_summary::sink_arguments(edb, node, w));
+        let mut sweep = reverse_sweep_through(edb, node.id, cwe, sink_args.as_deref());
         if (sweep.verdict != "verified_causal" || sweep.causal_pn < 0.99 || sweep.witness_path.len() < 2)
             && !sweep.all_paths_blocked_by_barrier
             && !sweep.constant_only_confounded
@@ -903,6 +945,17 @@ pub fn discover_hot_causal_unseen_findings(
         if sweep.verdict != "verified_causal" || clean_pn < 0.99 || sweep.witness_path.len() < 2 {
             continue;
         }
+        if let Some(args) = sink_args.as_deref() {
+            let carried = sweep.witness_path.iter().any(|&nid| {
+                nid != node.id
+                    && edb.nodes.get(nid as usize).is_some_and(|n| {
+                        crate::interproc_sink_summary::node_feeds_arguments(edb, n, args)
+                    })
+            });
+            if !carried {
+                continue;
+            }
+        }
         // Cross-file 3-Hop+ witness synthesis when an internal wrapper summary links caller -> wrapper -> sink
         if let Some(ws) = matched_wrapper {
             if let Some(extended) = crate::hot_causal_crossfile::synthesize_cross_file_witness(
@@ -943,14 +996,20 @@ pub fn discover_hot_causal_unseen_findings(
             }
         }
         if steps.len() >= 2 {
+            if crate::interproc_sink_summary::rust_sink_is_inert(edb, &rust_facts, node, pillar, sink_args.as_deref())
+                || (matched_wrapper.is_none() && crate::interproc_sink_summary::rust_name_is_own_code(edb, &rust_facts, node, pillar))
+            {
+                continue;
+            }
             // Suppress Rust zero-shot SQLi on provably parameterized SQL builders (`= ?` + `bindings.push`/`.bind`)
             if node.language == analyzer_edb::Language::Rust && pillar == UniversalSinkPillar::SqlQuery {
                 let fn_id = node.enclosing_fn;
                 if fn_id != 0 {
                     let mut min_l = u32::MAX;
                     let mut max_l = 0u32;
-                    for n in &edb.nodes {
-                        if n.enclosing_fn == fn_id && n.span.file_id == node.span.file_id {
+                    let body = nodes_by_fn.get(&fn_id).map_or(&[][..], Vec::as_slice);
+                    for n in body.iter().filter_map(|&id| edb.nodes.get(id as usize)) {
+                        if n.span.file_id == node.span.file_id {
                             min_l = min_l.min(n.span.start_line);
                             max_l = max_l.max(n.span.end_line);
                         }
@@ -1052,6 +1111,17 @@ pub fn is_comment_only_snippet(snippet: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn evaluating_a_rule_is_not_evaluating_code() {
+        for name in ["eval_expr", "evalUserScript", "evaluate_expression", "dynamic_eval", "expression_evaluator"] {
+            assert!(names_code_evaluation(name), "{name}");
+        }
+        for name in ["decodeAlertQualityEvaluation", "evaluate_per_subscription_gaps", "retrieval", "evaluate_source_health"] {
+            assert!(!names_code_evaluation(name), "{name}");
+        }
+    }
+
     use analyzer_edb::{EdgeKind, Language, SemanticTier, SourceSpan};
 
     fn dummy_span(edb: &mut CodeEdb, file: &str, line: u32) -> SourceSpan {

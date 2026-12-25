@@ -229,6 +229,7 @@ resource "kubernetes_deployment_v1" "code_security_worker" {
 
       spec {
         service_account_name             = kubernetes_service_account_v1.identity["workload-code-security-worker"].metadata[0].name
+        # fdai-ignore: fdai-ql/k8s-default-serviceaccount-automount reason=the worker starts scanner jobs through the Kubernetes API
         automount_service_account_token  = true
         termination_grace_period_seconds = 30
         node_selector                    = { "fdai.io/pool" = "runtime" }

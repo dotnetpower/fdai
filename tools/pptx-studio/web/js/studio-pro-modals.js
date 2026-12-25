@@ -27,6 +27,7 @@ function createModalShell(id, title, bodyHtml) {
   const backdrop = document.createElement("div");
   backdrop.id = id;
   backdrop.style.cssText = "position:fixed;inset:0;z-index:9620;background:rgba(2,6,23,0.68);display:flex;align-items:center;justify-content:center;padding:20px;";
+  // fdai-ignore: fdai.js.inner-html reason=bodyHtml is a fixed template in this file
   backdrop.innerHTML = `<div style="width:min(680px,95vw);max-height:86vh;overflow:auto;background:#0F172A;color:#F8FAFC;border:1px solid #334155;border-radius:14px;padding:20px;box-shadow:0 24px 64px rgba(0,0,0,0.45);font-family:Pretendard,sans-serif;">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
       <strong style="font-size:16px;">${escapeHtml(title)}</strong>

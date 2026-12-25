@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use analyzer_edb::{CodeEdb, EdgeKind, Language, NodeKind, SymId};
+use analyzer_edb::{CodeEdb, CoverageLimit, EdgeKind, Language, NodeKind, SymId};
 
 /// `(node_id, rule_id, cwe_id, title, severity)` hit produced by the Rust semantic pass.
 pub type RustSecurityHit = (u32, &'static str, &'static str, &'static str, &'static str);

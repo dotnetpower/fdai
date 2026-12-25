@@ -3,12 +3,10 @@
 #[allow(unused_imports)]
 use super::*;
 
-pub(super) const MAX_SCAN_FILES: usize = 1500;
-pub(super) const MAX_FILE_BYTES: u64 = 256 * 1024;
 pub(super) const MAX_SBOM_COMPONENTS: usize = 300;
 pub(super) const MAX_SCAN_ISSUES: usize = 350;
 pub(super) const MAX_SARIF_IMPORT_BYTES: usize = 2 * 1024 * 1024;
-pub(super) const MAX_ANALYZER_OUTPUT_BYTES: usize = 5 * 1024 * 1024;
+pub(super) const MAX_ANALYZER_OUTPUT_BYTES: usize = 32 * 1024 * 1024;
 pub(super) const MAX_CONCURRENT_CODE_SCANS: usize = 2;
 
 pub(super) static CODE_SCAN_SEM: OnceLock<Semaphore> = OnceLock::new();
@@ -604,7 +602,7 @@ pub(super) fn detect_installed_scanners_uncached(repo_root: &Path) -> Vec<Value>
             } else {
                 find_binary(id, paths)
             };
-            let trivy_opt_in = std::env::var("FDAI_ENABLE_EXTERNAL_TRIVY")
+            let trivy_opt_in = fdai_contracts::runtime_settings::var("FDAI_ENABLE_EXTERNAL_TRIVY")
                 .is_ok_and(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "yes"));
             let status_str = if *id == "trivy" && found.is_some() && !trivy_opt_in {
                 "optional_disabled"

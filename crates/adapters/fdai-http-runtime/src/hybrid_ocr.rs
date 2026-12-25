@@ -652,7 +652,7 @@ pub fn run_ocr_benchmark(
     }
 
     if run_azure {
-        let endpoint = std::env::var("FDAI_AZURE_DOC_INTEL_ENDPOINT")
+        let endpoint = fdai_contracts::runtime_settings::var("FDAI_AZURE_DOC_INTEL_ENDPOINT")
             .ok()
             .map(|v| v.trim().to_string())
             .filter(|v| !v.is_empty());

@@ -59,6 +59,7 @@ use rule_guidance_en::{
     build_rule_guidance_en, insert_missing_guidance_en, rule_guidance_en, RuleGuidanceEnInput,
 };
 mod finding_facts;
+mod shield_live_evaluator;
 mod framework_property_check;
 pub use finding_facts::{apply_observe_only_modes, observe_only_activation_filter};
 #[allow(unused_imports)]

@@ -520,6 +520,25 @@ async fn settings_slack_tenant_manifest_oauth_and_webhook_registration_contracts
     assert!(written.contains("FDAI_SLACK_APP_TOKEN=\"xapp-1-newtoken-1234567890abcd\""));
     assert!(written.contains("FDAI_SLACK_BOT_TOKEN=\"xoxb-1-newbot-1234567890wxyz\""));
     assert!(!written.contains("xapp-old-"));
+    // The file is sourced by a shell, so a value must not be able to end its quotes and run text.
+    for unsafe_value in ["a\nB=1", "$(id)", "`id`", r#"{"U1":"a;id"}"#, r#"{"U1":"a b"}"#, "a\\"] {
+        assert!(
+            upsert_local_channel_edge_env_vars(
+                &tmp_root,
+                &[("FDAI_SLACK_PRINCIPAL_MAP_JSON", unsafe_value)]
+            )
+            .is_err(),
+            "{unsafe_value}"
+        );
+    }
+    let map = r#"{"U1":"alice@example.invalid","U2":"oid-2"}"#;
+    assert!(upsert_local_channel_edge_env_vars(
+        &tmp_root,
+        &[("FDAI_SLACK_PRINCIPAL_MAP_JSON", map)]
+    )
+    .is_ok());
+    let written = std::fs::read_to_string(&env_file).unwrap_or_default();
+    assert!(written.contains(map) && !written.contains("$(id)"));
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -702,6 +721,7 @@ async fn settings_iam_revoke_endpoints_and_multi_panel_db_degraded_contract() {
         "templates/settings/iam-requests.css",
         "templates/settings/scripts/00-settings-i18n.js",
         "templates/settings/scripts/00b-settings-i18n-rules.js",
+        "templates/settings/scripts/00c-settings-i18n-behavior.js",
         "templates/settings/scripts/02-normalize-settings-item-id.js",
         "templates/settings/scripts/02a-settings-filters-and-iam-helpers.js",
         "templates/settings/scripts/04-hydrate-models-panel.js",
@@ -718,6 +738,38 @@ async fn settings_iam_revoke_endpoints_and_multi_panel_db_degraded_contract() {
             );
         }
     }
+}
+
+#[test]
+fn only_an_owner_receives_iam_records_about_other_people() {
+    let full = json!({
+        "pending_requests": [{"requester": "alice"}],
+        "access_requests": [{"requester": "alice"}],
+        "recorded_decisions": [{"requester": "bob"}],
+        "managed_users": [{"name": "carol"}],
+        "managed_users_count": 1,
+        "revoked_users": ["dave"],
+        "revoked_assignments": [{"user": "dave"}],
+        "roles": ["Reader"],
+    });
+    let mut owner = full.clone();
+    super::part3_settings_iam_azure_groups_ge::restrict_iam_data(&mut owner, true);
+    assert_eq!(owner, full);
+    let mut reader = full;
+    super::part3_settings_iam_azure_groups_ge::restrict_iam_data(&mut reader, false);
+    assert_eq!(
+        reader,
+        json!({ "roles": ["Reader"], "owner_only_hidden": true })
+    );
+}
+
+#[test]
+fn an_app_name_cannot_become_an_azure_cli_file_or_option() {
+    use super::part5_slack_oauth_and_webhooks::sanitize_manifest_app_name;
+    assert_eq!(sanitize_manifest_app_name(Some("@/etc/passwd")), "/etc/passwd");
+    assert_eq!(sanitize_manifest_app_name(Some(" - @--debug")), "debug");
+    assert_eq!(sanitize_manifest_app_name(Some("@")), "FDAI Alerts");
+    assert_eq!(sanitize_manifest_app_name(Some("FDAI-Bot @ops")), "FDAI-Bot @ops");
 }
 
 #[tokio::test]

@@ -572,3 +572,13 @@ fn canonical_incident_plan_correlates_ranks_caps_and_never_fabricates() {
     assert_eq!(res_env.payload["to_state"], "resolved");
     assert_eq!(res_env.payload["outcome"], "resolved");
 }
+
+#[test]
+fn every_outcome_of_a_pass_is_stored() {
+    let rows: Vec<(String, String, &'static str)> = (0..1_234)
+        .map(|n| (String::from("rule.a"), format!("scope/r{n}"), "abstained"))
+        .collect();
+    let sqls = part2_forseti_evaluate_with_opa::outcome_upsert_sqls(&rows, "2026-12-25T00:00:00Z");
+    let stored: usize = sqls.iter().map(|sql| sql.matches("\"rule_ref\"").count()).sum();
+    assert_eq!(stored, rows.len());
+}

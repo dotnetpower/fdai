@@ -1186,15 +1186,16 @@ pub fn build_rule_outcomes_payload(
 
     let mut outcomes_by_signature = fdai_http_runtime::serde_json::Map::new();
     for (sig_id, (violated, samples)) in violated_by_sig {
-        let compliant = fresh_resources.saturating_sub(violated);
         outcomes_by_signature.insert(
             sig_id,
             json!({
                 "evaluated": true,
                 "violated": violated,
-                "compliant": compliant,
-                "abstained": abstained_resources,
-                "total_evaluated": total_resources,
+                // An assessment names what breaks a rule, not which resources the rule looked at,
+                // so the rest of the subscription is not counted as compliant.
+                "compliant": 0,
+                "abstained": 0,
+                "total_evaluated": violated,
                 "sample_violated_resources": samples,
                 "observed_at_ms": latest_observed_at_ms
             }),

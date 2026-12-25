@@ -978,6 +978,7 @@ mod tests {
             include_visuals: true,
             focus_context: None,
             prior_user_prompt: None,
+            viewer: PrivateDataViewer::default(),
         };
         let empty = json!({ "available": false, "edges": [], "node_count": 0, "edge_count": 0 });
         let tools = AutonomousToolBundle::default();
@@ -1048,6 +1049,7 @@ mod tests {
             include_visuals: true,
             focus_context: None,
             prior_user_prompt: None,
+            viewer: PrivateDataViewer::default(),
         };
         let tools = AutonomousToolBundle::default();
         let ungrounded_graph = json!({

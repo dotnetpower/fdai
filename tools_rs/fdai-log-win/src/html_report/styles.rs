@@ -6,6 +6,10 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
+/// The report is one file that loads nothing, so its own style and script are inline.
+// fdai-ignore: fdai-ql/client-csp-unsafe-directive reason=self-contained file whose inserted values are escaped
+pub const REPORT_CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;";
+
 pub const REPORT_CSS: &str = r#"
 :root {
   --canvas: #f5f7fb;

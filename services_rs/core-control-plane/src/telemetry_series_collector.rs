@@ -142,13 +142,13 @@ fn pg_config_from_env() -> Result<PgConnectionConfig, String> {
 pub fn compaction_config_from_env() -> HotColdCompactionConfig {
     let def = StorageTierPolicy::default();
     let parse_u32 = |key: &str, fallback: u32| -> u32 {
-        std::env::var(key)
+        fdai_contracts::runtime_settings::var(key)
             .ok()
             .and_then(|v| v.trim().parse::<u32>().ok())
             .unwrap_or(fallback)
     };
     let parse_u64 = |key: &str, fallback: u64| -> u64 {
-        std::env::var(key)
+        fdai_contracts::runtime_settings::var(key)
             .ok()
             .and_then(|v| v.trim().parse::<u64>().ok())
             .unwrap_or(fallback)
@@ -239,7 +239,7 @@ pub async fn sweep_operator_retention_from_env(
 }
 
 pub fn spawn_background_compaction_loop() {
-    let interval_secs = std::env::var("FDAI_ONTOLOGY_COMPACT_INTERVAL_SECS")
+    let interval_secs = fdai_contracts::runtime_settings::var("FDAI_ONTOLOGY_COMPACT_INTERVAL_SECS")
         .ok()
         .and_then(|v| v.trim().parse::<u64>().ok())
         .unwrap_or(DEFAULT_COMPACT_INTERVAL_SECS)

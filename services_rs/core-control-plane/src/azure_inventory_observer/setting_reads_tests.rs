@@ -1,0 +1,234 @@
+use super::*;
+use fdai_http_runtime::axum;
+use std::sync::atomic::AtomicUsize;
+
+const SUB: &str = "/subscriptions/sub-1";
+const GROUP: &str = "/subscriptions/sub-1/resourceGroups/rg-1/providers";
+
+/// Loopback Azure that answers by path and counts the calls it gets.
+async fn azure(
+    reply: impl Fn(&str, &str) -> Option<Value> + Clone + Send + Sync + 'static,
+) -> (String, Arc<AtomicUsize>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let base = format!("http://{}", listener.local_addr().expect("address"));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&calls);
+    let app = axum::Router::new().fallback(move |uri: axum::http::Uri, body: String| {
+        counter.fetch_add(1, Ordering::SeqCst);
+        let answer = reply(uri.path(), &body);
+        async move {
+            match answer {
+                Some(answer) => (StatusCode::OK, answer.to_string()).into_response(),
+                None => (StatusCode::NOT_FOUND, "{}").into_response(),
+            }
+        }
+    });
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    (base, calls)
+}
+
+fn row(id: &str, resource_type: &str) -> Value {
+    json!({ "id": id, "type": resource_type, "properties": { "kept": 1 } })
+}
+
+async fn read(cache: &SettingReadCache, base: &str, rows: &mut [Value]) {
+    add_observed_settings(cache, base, "t", true, &[String::from("sub-1")], rows).await;
+}
+
+fn observed(row: &Value) -> &Value {
+    &row["properties"][OBSERVED_SETTINGS_KEY]
+}
+
+#[tokio::test]
+async fn settings_are_added_once_azure_answered_and_kept_until_they_are_due() {
+    let (base, calls) = azure(|path, body| {
+        let enabled = json!({ "properties": { "state": "Enabled" } });
+        let disabled = json!({ "properties": { "state": "Disabled" } });
+        Some(match path {
+            p if p.ends_with("/st1/blobServices/default/providers/Microsoft.Insights/diagnosticSettings") => json!({ "value": [
+                { "name": "to-law", "properties": { "workspaceId": "/w", "logs": [{ "enabled": true }] } },
+                { "name": "off", "properties": { "workspaceId": "/w", "logs": [{ "enabled": false }] } },
+                { "name": "metrics-only", "properties": { "workspaceId": "/w", "metrics": [{ "enabled": true }] } },
+                { "name": "to-storage", "properties": { "storageAccountId": "/s", "logs": [{ "enabled": true }] } },
+            ] }),
+            p if p.ends_with("diagnosticSettings") => json!({ "value": [] }),
+            p if p.ends_with("/st1/blobServices/default") => json!({ "properties": {
+                "deleteRetentionPolicy": { "enabled": true, "days": 7 } } }),
+            p if p.ends_with("/configurations/require_secure_transport") => {
+                json!({ "properties": { "value": "OFF" } })
+            }
+            p if p.ends_with("/transparentDataEncryption/current") => enabled,
+            p if p.ends_with("/databases/db1/auditingSettings/default") => disabled,
+            p if p.ends_with("/servers/sql1/auditingSettings/default") => enabled,
+            p if p.contains("Microsoft.ResourceGraph") && body.contains("RecoveryServicesResources") => {
+                json!({ "data": [
+                    { "id": "b1", "source": format!("{GROUP}/microsoft.compute/virtualmachines/vm1").to_lowercase(), "state": "Protected" },
+                    { "id": "b2", "source": format!("{GROUP}/microsoft.compute/disks/stopped").to_lowercase(), "state": "ProtectionStopped" },
+                ] })
+            }
+            p if p.contains("Microsoft.ResourceGraph") => json!({ "data": [
+                { "id": format!("{GROUP}/Microsoft.Compute/disks/os1"), "managedBy": format!("{GROUP}/Microsoft.Compute/virtualMachines/vm1") },
+                { "id": format!("{GROUP}/Microsoft.Compute/disks/stopped"), "managedBy": "" },
+                { "id": format!("{GROUP}/Microsoft.Compute/disks/node"), "managedBy": format!("{GROUP}/Microsoft.Compute/virtualMachineScaleSets/np/virtualMachines/0") },
+            ] }),
+            // The vault listing and everything else fail.
+            _ => return None,
+        })
+    })
+    .await;
+    let mut rows = vec![
+        row(&format!("{GROUP}/Microsoft.Storage/storageAccounts/st1"), "microsoft.storage/storageaccounts"),
+        row(&format!("{GROUP}/Microsoft.DBforPostgreSQL/flexibleServers/pg1"), "microsoft.dbforpostgresql/flexibleservers"),
+        row(&format!("{GROUP}/Microsoft.Sql/servers/sql1/databases/db1"), "microsoft.sql/servers/databases"),
+        row(&format!("{GROUP}/Microsoft.Sql/servers/sql1/databases/master"), "microsoft.sql/servers/databases"),
+        row(&format!("{GROUP}/Microsoft.KeyVault/vaults/kv1"), "microsoft.keyvault/vaults"),
+        row(&format!("{GROUP}/Microsoft.Compute/disks/os1"), "microsoft.compute/disks"),
+        row(&format!("{GROUP}/Microsoft.Compute/disks/stopped"), "microsoft.compute/disks"),
+        row(&format!("{GROUP}/Microsoft.Compute/disks/node"), "microsoft.compute/disks"),
+    ];
+    let collected = rows.clone();
+    let cache = SettingReadCache::default();
+    read(&cache, &base, &mut rows).await;
+
+    let expected = [
+        json!({ "diagnostic_settings": [{ "name": "to-law" }], "blob_soft_delete_enabled": true, "blob_versioning_enabled": false }),
+        json!({ "diagnostic_settings": [], "ssl_enforcement": "disabled" }),
+        json!({ "diagnostic_settings": [], "tde_enabled": true, "audit_enabled": true }),
+        Value::Null,
+        // The secrets were not listed, so their age stays unknown.
+        json!({ "diagnostic_settings": [] }),
+        json!({ "snapshot_policy_present": true }),
+        json!({ "snapshot_policy_present": false }),
+        Value::Null,
+    ];
+    for (row, expected) in rows.iter().zip(&expected) {
+        assert_eq!(observed(row), expected, "{}", row["id"]);
+        assert_eq!(row["properties"]["kept"], 1);
+    }
+
+    // The next cycle reads no setting again: only the two disk queries repeat.
+    let before = calls.load(Ordering::SeqCst);
+    let mut again = collected;
+    read(&cache, &base, &mut again).await;
+    assert_eq!(calls.load(Ordering::SeqCst) - before, 2);
+    assert_eq!(again, rows);
+}
+
+#[tokio::test]
+async fn an_incomplete_listing_never_becomes_evidence() {
+    let (base, _) = azure(|path, _| {
+        // Azure answers the disk queries but cuts the list of backups.
+        path.contains("Microsoft.ResourceGraph")
+            .then(|| json!({ "data": [], "resultTruncated": "true" }))
+            .or_else(|| Some(json!({ "value": "not a list", "properties": "not an object" })))
+    })
+    .await;
+    let mut rows = vec![
+        row(&format!("{GROUP}/Microsoft.Storage/storageAccounts/st1"), "microsoft.storage/storageaccounts"),
+        row(&format!("{GROUP}/Microsoft.KeyVault/vaults/kv1"), "microsoft.keyvault/vaults"),
+        row(&format!("{GROUP}/Microsoft.Sql/servers/sql1/databases/db1"), "microsoft.sql/servers/databases"),
+        row(&format!("{GROUP}/Microsoft.Compute/disks/os1"), "microsoft.compute/disks"),
+        row(SUB, "microsoft.resources/subscriptions"),
+        json!({ "id": "https://elsewhere.invalid/", "type": "microsoft.keyvault/vaults" }),
+    ];
+    let collected = rows.clone();
+    read(&SettingReadCache::default(), &base, &mut rows).await;
+    assert_eq!(rows, collected);
+}
+
+#[test]
+fn a_failed_refresh_keeps_the_last_answer() {
+    let cache = SettingReadCache::default();
+    let key = (String::from("/id"), SettingRead::SecretAge);
+    assert!(cache.is_due(&key));
+    let answer = json!({ "age_days": 3 }).as_object().cloned();
+    cache.record(key.clone(), answer.clone());
+    cache.record(key.clone(), None);
+    assert_eq!(cache.settings(&key), answer);
+    assert!(!cache.is_due(&key));
+}
+
+#[test]
+fn secret_age_counts_the_oldest_enabled_secret() {
+    let day = |n: i64| n * 86_400;
+    let secret = |created: i64, enabled: bool| {
+        json!({ "properties": { "attributes": { "created": created, "enabled": enabled } } })
+    };
+    let age = |rows: &[Value]| secret_age(rows, MILLIS_PER_DAY * 100);
+    assert_eq!(age(&[]), Some(json!({ "age_days": 0 })));
+    assert_eq!(
+        age(&[secret(day(95), true), secret(day(5), true), secret(day(1), false)]),
+        Some(json!({ "age_days": 95 }))
+    );
+    // A secret without a creation time could be the oldest one.
+    assert_eq!(age(&[secret(day(95), true), json!({ "properties": {} })]), None);
+}
+
+#[test]
+fn blob_versioning_stays_unknown_where_it_cannot_be_turned_on() {
+    let answer = json!({ "properties": {} });
+    assert_eq!(
+        blob_protection(&answer, true),
+        Some(json!({ "blob_soft_delete_enabled": false }))
+    );
+    assert_eq!(blob_protection(&json!({ "error": {} }), false), None);
+}
+
+#[test]
+fn role_grants_keep_no_personal_data() {
+    let grant = |kind: &str, assignment: &str, end: Value, principal: Value| {
+        json!({ "properties": {
+            "principalType": kind, "assignmentType": assignment, "endDateTime": end,
+            "expandedProperties": {
+                "principal": principal, "roleDefinition": { "displayName": "Owner" } } } })
+    };
+    let person = |name: &str| json!({ "userPrincipalName": name, "displayName": "Private Person" });
+    let grants = role_grants(&[
+        grant("User", "Assigned", Value::Null, person("a@example.com")),
+        grant("User", "Activated", Value::Null, person("b_example.org#EXT#@example.com")),
+        grant("User", "Assigned", json!("2027-01-01T00:00:00Z"), json!({})),
+        grant("Group", "Assigned", Value::Null, json!({})),
+        grant("ServicePrincipal", "Assigned", Value::Null, json!({})),
+    ])
+    .expect("grants");
+    let one = |holder: &str, standing: bool| {
+        json!({ "role_name": "Owner", "principal_type": holder, "standing": standing })
+    };
+    assert_eq!(
+        grants["role_assignments"],
+        json!([one("User", true), one("Guest", false), one("UnknownUser", false), one("Group", true)])
+    );
+    assert!(role_grants(&[json!({ "properties": { "principalType": "User" } })]).is_none());
+}
+
+#[tokio::test]
+async fn assignments_of_one_role_share_one_read_of_its_permissions() {
+    let (base, calls) = azure(|path, _| {
+        path.ends_with("/pull").then(|| {
+            json!({ "properties": { "roleName": "AcrPull", "permissions": [
+                { "actions": ["registries/pull/read"], "dataActions": [] } ] } })
+        })
+    })
+    .await;
+    let assignment = |id: &str, role: &str| {
+        json!({ "id": id, "type": "microsoft.authorization/roleassignments", "properties": {
+            "roleDefinitionId": format!("/providers/Microsoft.Authorization/RoleDefinitions/{role}") } })
+    };
+    let mut rows = vec![assignment("/a", "pull"), assignment("/b", "pull"), assignment("/c", "gone")];
+    read(&SettingReadCache::default(), &base, &mut rows).await;
+    let expected = json!({ "role_name": "AcrPull", "role_actions": ["registries/pull/read"], "role_data_actions": [] });
+    assert_eq!(observed(&rows[0]), &expected);
+    assert_eq!(observed(&rows[1]), &expected);
+    assert!(observed(&rows[2]).is_null());
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn storage_logs_are_read_where_azure_configures_them() {
+    let source = |kind: &str| {
+        log_source(&json!({ "type": "Microsoft.Storage/storageAccounts", "kind": kind }))
+    };
+    assert_eq!(source("StorageV2"), "/blobServices/default");
+    assert_eq!(source("FileStorage"), "/fileServices/default");
+    assert_eq!(log_source(&json!({ "type": "microsoft.keyvault/vaults", "kind": "" })), "");
+}

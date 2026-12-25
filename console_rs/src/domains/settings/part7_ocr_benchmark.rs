@@ -3,7 +3,12 @@
 //! Strictly non-persistent (`persisted: false`) and read-only (`execution_authority: false`),
 //! enforcing bounded payload size (<= 16 MiB), RAII temp cleanup, and zero document-text logging.
 
-use axum::{http::StatusCode, response::Response, Json};
+use axum::{
+    extract::State,
+    http::{HeaderMap, StatusCode},
+    response::Response,
+    Json,
+};
 use fdai_http_runtime::base64::Engine as _;
 use fdai_http_runtime::hybrid_ocr::{run_ocr_benchmark, HybridExtractOptions};
 use fdai_http_runtime::local_ocr::{probe_local_rust_ocr_cached, LocalOcrConfig};
@@ -11,6 +16,8 @@ use serde::Deserialize;
 use serde_json::json;
 
 use super::part1_diagnostic_http_client::settings_json_response;
+use crate::mutation_auth::{verify_mutation_auth, MutationAuthPolicy};
+use crate::AppState;
 
 const MAX_BENCHMARK_UPLOAD_BYTES: usize = 16 * 1024 * 1024;
 
@@ -44,7 +51,7 @@ pub(super) async fn api_settings_integrations_ocr_samples() -> Response {
         .await
         .unwrap_or_default();
     let table_vision = fdai_http_runtime::fdai_table_vision::probe_table_vision_readiness();
-    let azure_configured = std::env::var("FDAI_AZURE_DOC_INTEL_ENDPOINT")
+    let azure_configured = fdai_contracts::runtime_settings::var("FDAI_AZURE_DOC_INTEL_ENDPOINT")
         .ok()
         .is_some_and(|v| !v.trim().is_empty());
 
@@ -68,8 +75,23 @@ pub(super) async fn api_settings_integrations_ocr_samples() -> Response {
 }
 
 pub(super) async fn api_settings_integrations_ocr_benchmark(
+    State(state): State<AppState>,
+    headers: HeaderMap,
     Json(req): Json<OcrBenchmarkRequest>,
 ) -> Response {
+    // Rasterizing and recognizing a 16 MiB document is expensive, so a read-only role cannot start it.
+    if let Err((status, code)) = verify_mutation_auth(
+        &headers,
+        state.db.is_configured(),
+        MutationAuthPolicy::operator_write(),
+    )
+    .await
+    {
+        return settings_json_response(
+            status,
+            json!({ "error": code, "execution_authority": false, "persisted": false }),
+        );
+    }
     let (filename, media_type, bytes) = if let Some(sid) = req
         .sample_id
         .as_deref()

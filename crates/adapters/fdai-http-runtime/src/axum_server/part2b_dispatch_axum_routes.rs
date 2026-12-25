@@ -3,6 +3,47 @@
 #[allow(unused_imports)]
 use super::*;
 
+/// Role an incident intervention needs. The request may ask for a stricter role than the action
+/// implies, but it can never lower the floor.
+fn intervention_role_floor(action_kind: &str, requested: Option<&str>) -> OperatorRole {
+    let floor = if action_kind.contains("approve") || action_kind.contains("enforce") {
+        OperatorRole::Approver
+    } else {
+        OperatorRole::Contributor
+    };
+    requested
+        .and_then(OperatorRole::parse_str)
+        .filter(|role| role.rank() > floor.rank())
+        .unwrap_or(floor)
+}
+
+#[cfg(test)]
+mod intervention_role_tests {
+    use super::*;
+
+    #[test]
+    fn a_request_cannot_lower_the_role_floor() {
+        for lower in ["reader", "contributor", "break_glass", "unknown"] {
+            assert_eq!(
+                intervention_role_floor("incident.approve", Some(lower)),
+                OperatorRole::Approver
+            );
+        }
+        assert_eq!(
+            intervention_role_floor("incident.note", Some("reader")),
+            OperatorRole::Contributor
+        );
+        assert_eq!(
+            intervention_role_floor("incident.note", Some("owner")),
+            OperatorRole::Owner
+        );
+        assert_eq!(
+            intervention_role_floor("incident.enforce", None),
+            OperatorRole::Approver
+        );
+    }
+}
+
 pub(super) fn parse_dynamical_causal_edges(
     parsed: &serde_json::Value,
 ) -> Result<Vec<crate::causal_ontology::DynamicalCausalEdge>, &'static str> {
@@ -1152,17 +1193,10 @@ pub(super) async fn dispatch_axum_request_tail(
                 .or_else(|| parsed.get("action"))
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or("incident.intervene");
-            let required_floor = match parsed
-                .get("required_role")
-                .and_then(serde_json::Value::as_str)
-                .and_then(OperatorRole::parse_str)
-            {
-                Some(r) => r,
-                None if action_kind.contains("approve") || action_kind.contains("enforce") => {
-                    OperatorRole::Approver
-                }
-                None => OperatorRole::Contributor,
-            };
+            let required_floor = intervention_role_floor(
+                action_kind,
+                parsed.get("required_role").and_then(serde_json::Value::as_str),
+            );
             if let Err(err) = OperatorAuthenticator::enforce_min_rank(&identity, required_floor) {
                 return auth_error_response(&err);
             }

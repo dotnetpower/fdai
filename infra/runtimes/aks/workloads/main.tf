@@ -83,6 +83,13 @@ locals {
   )
   # A Hub-managed namespace is changed only by the Lifecycle Agent.
   executor_kubernetes_effect_enabled = local.executor_direct_api_enabled && !var.hub_managed
+  # Only identities with a Kubernetes role binding get an API token. Workload identity
+  # projects its own token, so the other workloads do not need one.
+  kubernetes_api_identities = concat(
+    local.inventory_job_enabled ? ["job-inventory"] : [],
+    local.executor_direct_api_enabled ? ["workload-isolated-executor"] : [],
+    local.canary_observer_enabled ? ["workload-core-control-plane"] : [],
+  )
 }
 
 resource "kubernetes_namespace_v1" "runtime" {
@@ -468,7 +475,7 @@ resource "kubernetes_deployment_v1" "workload" {
 
       spec {
         service_account_name             = kubernetes_service_account_v1.identity["workload-${each.key}"].metadata[0].name
-        automount_service_account_token  = true
+        automount_service_account_token  = contains(local.kubernetes_api_identities, "workload-${each.key}")
         termination_grace_period_seconds = 30
         node_selector                    = { "fdai.io/pool" = "runtime" }
 
@@ -873,7 +880,7 @@ resource "kubernetes_cron_job_v1" "job" {
           }
           spec {
             service_account_name            = kubernetes_service_account_v1.identity["job-${each.key}"].metadata[0].name
-            automount_service_account_token = true
+            automount_service_account_token = contains(local.kubernetes_api_identities, "job-${each.key}")
             restart_policy                  = "Never"
             node_selector                   = { "fdai.io/pool" = "runtime" }
 

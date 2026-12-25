@@ -1,10 +1,10 @@
 /** HTML & SVG 1:1 parity renderers for native OOXML table, 12-type chart (SVG), and vectorPath primitives. */
-import { escXml, inToPx, normHex } from "../xml-utils.mjs";
+import { attributesMarkup, cssKeyword, escXml, inToPx, normHex } from "../xml-utils.mjs";
 
 function hexCss(col, fallback = "#0F172A") {
   if (!col) return fallback;
-  if (typeof col === "object" && col.color) return `#${normHex(col.color)}`;
-  return `#${normHex(col)}`;
+  const hex = typeof col === "object" ? col.color ?? col.hex : col;
+  return `#${escXml(normHex(hex))}`;
 }
 
 function fmtNum(v, valueFormat = null) {
@@ -43,14 +43,14 @@ function buildLinearTrendlineSvg(values, xs, padT, plotH, minV, span, color) {
   const y1Val = intercept + slope * (n - 1);
   const y0 = Math.max(padT, Math.min(padT + plotH, padT + plotH - ((y0Val - minV) / span) * plotH));
   const y1 = Math.max(padT, Math.min(padT + plotH, padT + plotH - ((y1Val - minV) / span) * plotH));
-  return `<line data-trendline="linear" x1="${xs[0].toFixed(1)}" y1="${y0.toFixed(1)}" x2="${xs[n - 1].toFixed(1)}" y2="${y1.toFixed(1)}" stroke="${color}" stroke-width="2" stroke-dasharray="6 4" stroke-opacity="0.85"/>`;
+  return `<line data-trendline="linear" x1="${xs[0].toFixed(1)}" y1="${y0.toFixed(1)}" x2="${xs[n - 1].toFixed(1)}" y2="${y1.toFixed(1)}" stroke="${escXml(color)}" stroke-width="2" stroke-dasharray="6 4" stroke-opacity="0.85"/>`;
 }
 
-export function renderTableHtml(prim, metaAttrs, theme) {
-  const left = inToPx(prim.x ?? 0.72);
-  const top = inToPx(prim.y ?? 1.6);
-  const width = inToPx(prim.w ?? 11.89);
-  const height = inToPx(prim.h ?? 4.8);
+export function renderTableHtml(prim, meta, theme) {
+  const left = Number(inToPx(prim.x ?? 0.72));
+  const top = Number(inToPx(prim.y ?? 1.6));
+  const width = Number(inToPx(prim.w ?? 11.89));
+  const height = Number(inToPx(prim.h ?? 4.8));
   const dark = prim.dark === true;
   const borderCol = hexCss(prim.borderColor ?? (dark ? "334155" : "CBD5E1"));
   const headerBg = hexCss(prim.headerFill ?? (dark ? "1E293B" : "0F172A"));
@@ -67,13 +67,14 @@ export function renderTableHtml(prim, metaAttrs, theme) {
     ? `<thead><tr>${columns.map((c) => {
       const label = typeof c === "string" ? c : (c.label ?? c.title ?? "");
       const align = typeof c === "object" ? (c.align ?? "left") : "left";
-      return `<th style="background:${headerBg};color:${headerCol};text-align:${align};padding:8px 10px;border:1px solid ${borderCol};font-weight:700;font-size:15px;">${escXml(label)}</th>`;
+      return `<th style="background:${headerBg};color:${headerCol};text-align:${escXml(cssKeyword(align))};padding:8px 10px;border:1px solid ${borderCol};font-weight:700;font-size:15px;">${escXml(label)}</th>`;
     }).join("")}</tr></thead>`
     : "";
 
   const tbody = `<tbody>${rows.map((row, ri) => {
     const cells = Array.isArray(row) ? row : (row.cells ?? []);
-    const bg = row?.fill ? hexCss(row.fill) : (prim.zebra !== false && ri % 2 === 1 ? zebraBg : baseBg);
+    // A plain array row has no fill of its own; `row.fill` would be Array.prototype.fill.
+    const bg = !Array.isArray(row) && row?.fill ? hexCss(row.fill) : (prim.zebra !== false && ri % 2 === 1 ? zebraBg : baseBg);
     const tds = cells.map((raw, ci) => {
       const c = typeof raw === "object" && raw !== null ? raw : { text: String(raw ?? "") };
       if (c.hMerge || c.vMerge) return "";
@@ -84,19 +85,21 @@ export function renderTableHtml(prim, metaAttrs, theme) {
       const colAlign = typeof columns[ci] === "object" ? columns[ci]?.align : undefined;
       const align = c.align ?? colAlign ?? "left";
       const fw = c.bold ? 700 : 400;
-      return `<td${cs}${rs} style="background:${cellBg};color:${cellCol};text-align:${align};font-weight:${fw};padding:7px 10px;border:1px solid ${borderCol};font-size:14px;">${escXml(c.text ?? c.label ?? "")}</td>`;
+      return `<td${cs}${rs} style="background:${cellBg};color:${cellCol};text-align:${escXml(cssKeyword(align))};font-weight:${fw};padding:7px 10px;border:1px solid ${borderCol};font-size:14px;">${escXml(c.text ?? c.label ?? "")}</td>`;
     }).join("");
     return `<tr>${tds}</tr>`;
   }).join("")}</tbody>`;
 
   const ff = theme?.fonts?.sansBody ?? "Pretendard";
-  return `<div class="ps-el ps-table" ${metaAttrs} style="left:${left}px;top:${top}px;width:${width}px;height:${height}px;overflow:hidden;border-radius:8px;">
+  return `<div class="ps-el ps-table" ${attributesMarkup(meta)} style="left:${left}px;top:${top}px;width:${width}px;height:${height}px;overflow:hidden;border-radius:8px;">
     <table style="width:100%;height:100%;border-collapse:collapse;font-family:${escXml(ff)},sans-serif;">${thead}${tbody}</table>
   </div>`;
 }
 
 /** Shared pure-SVG 12-type chart generator used by both HTML Canvas and 4K SVG Scene Exporter. */
-export function renderChartSvgMarkup(prim, width, height, theme) {
+export function renderChartSvgMarkup(prim, widthPx, heightPx, theme) {
+  const width = Number(widthPx);
+  const height = Number(heightPx);
   const type = String(prim.chartType ?? "bar").toLowerCase();
   const categories = Array.isArray(prim.categories) && prim.categories.length > 0 ? prim.categories : ["Q1", "Q2", "Q3", "Q4"];
   const series = Array.isArray(prim.series) && prim.series.length > 0 ? prim.series : [{ name: "Value", values: [25, 40, 58, 72] }];
@@ -175,7 +178,7 @@ export function renderChartSvgMarkup(prim, width, height, theme) {
     const r = Math.min(plotW, plotH) * 0.4;
     const n = Math.max(3, categories.length);
     const rings = [0.25, 0.5, 0.75, 1.0].map((frac) => {
-      const pts = Array.from({ length: n }, (_, i) => {
+      const pts = [...Array(n).keys()].map((i) => {
         const a = -Math.PI / 2 + (i * Math.PI * 2) / n;
         return `${(cx + r * frac * Math.cos(a)).toFixed(1)},${(cy + r * frac * Math.sin(a)).toFixed(1)}`;
       }).join(" ");
@@ -190,7 +193,7 @@ export function renderChartSvgMarkup(prim, width, height, theme) {
     gridSvg = `${rings}${spokes}`;
     bodySvg = series.map((s, si) => {
       const col = hexCss(s.color ?? palette[si % palette.length]);
-      const pts = Array.from({ length: n }, (_, i) => {
+      const pts = [...Array(n).keys()].map((i) => {
         const v = Math.max(0, Number(s.values?.[i] ?? 0));
         const a = -Math.PI / 2 + (i * Math.PI * 2) / n;
         const rad = (v / rawMax) * r;
@@ -375,32 +378,32 @@ export function renderChartSvgMarkup(prim, width, height, theme) {
     const ly = height - 14;
     legendSvg = items.map((it, idx) => {
       const ix = startX + idx * itemW;
-      return `<rect x="${ix.toFixed(1)}" y="${(ly - 8).toFixed(1)}" width="10" height="10" rx="2" fill="${it.color}"/><text x="${(ix + 14).toFixed(1)}" y="${ly}" fill="${muted}" font-size="11" font-family="${ff},sans-serif">${escXml(it.name.slice(0, 14))}</text>`;
+      return `<rect x="${ix.toFixed(1)}" y="${(ly - 8).toFixed(1)}" width="10" height="10" rx="2" fill="${escXml(it.color)}"/><text x="${(ix + 14).toFixed(1)}" y="${ly}" fill="${muted}" font-size="11" font-family="${ff},sans-serif">${escXml(it.name.slice(0, 14))}</text>`;
     }).join("");
   }
 
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" data-chart-type="${escXml(type)}">${titleSvg}${gridSvg}${bodySvg}${axisSvg}${legendSvg}</svg>`;
 }
 
-export function renderChartHtml(prim, metaAttrs, theme) {
-  const left = inToPx(prim.x ?? 0.72);
-  const top = inToPx(prim.y ?? 1.6);
+export function renderChartHtml(prim, meta, theme) {
+  const left = Number(inToPx(prim.x ?? 0.72));
+  const top = Number(inToPx(prim.y ?? 1.6));
   const width = Math.max(120, Math.round(inToPx(prim.w ?? 11.89)));
   const height = Math.max(90, Math.round(inToPx(prim.h ?? 4.8)));
   const svg = renderChartSvgMarkup(prim, width, height, theme);
-  return `<div class="ps-el ps-chart" ${metaAttrs} style="left:${left}px;top:${top}px;width:${width}px;height:${height}px;">${svg}</div>`;
+  return `<div class="ps-el ps-chart" ${attributesMarkup(meta)} style="left:${left}px;top:${top}px;width:${width}px;height:${height}px;">${svg}</div>`;
 }
 
-export function renderVectorPathHtml(prim, metaAttrs) {
-  const left = inToPx(prim.x ?? 1);
-  const top = inToPx(prim.y ?? 1);
+export function renderVectorPathHtml(prim, meta) {
+  const left = Number(inToPx(prim.x ?? 1));
+  const top = Number(inToPx(prim.y ?? 1));
   const width = Math.max(16, Math.round(inToPx(prim.w ?? 2)));
   const height = Math.max(16, Math.round(inToPx(prim.h ?? 2)));
   const fill = prim.fill && prim.fill !== "none" ? hexCss(prim.fill) : "none";
   const stroke = prim.stroke ? hexCss(prim.stroke.color ?? prim.stroke) : "none";
-  const sw = prim.stroke?.widthPt ?? 1.5;
+  const sw = Number(prim.stroke?.widthPt ?? 1.5);
   const vb = prim.viewBox ?? `0 0 ${width} ${height}`;
-  return `<div class="ps-el ps-vector" ${metaAttrs} style="left:${left}px;top:${top}px;width:${width}px;height:${height}px;">
+  return `<div class="ps-el ps-vector" ${attributesMarkup(meta)} style="left:${left}px;top:${top}px;width:${width}px;height:${height}px;">
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="${escXml(vb)}" width="${width}" height="${height}">
       <path d="${escXml(prim.pathData ?? "")}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round"/>
     </svg>

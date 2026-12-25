@@ -426,7 +426,7 @@ pub fn extract_ingestion_lag_events_from_activity(
 }
 
 fn parse_csv_env(var_name: &str) -> Vec<String> {
-    std::env::var(var_name)
+    fdai_contracts::runtime_settings::var(var_name)
         .ok()
         .map(|raw| {
             raw.split(',')

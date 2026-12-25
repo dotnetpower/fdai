@@ -10,7 +10,7 @@ function loadPlaywright() {
   return req("playwright");
 }
 
-function escSvgText(text) {
+function escapeXml(text) {
   return String(text ?? "")
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
@@ -24,8 +24,8 @@ function escSvgText(text) {
  * @param {string} [routePath]
  */
 export function buildFallbackConsoleSvg(label = "Autonomous Cloud Operations Overview", routePath = "/overview/dashboard") {
-  const safeLabel = escSvgText(label);
-  const safeRoute = escSvgText(routePath);
+  const safeLabel = escapeXml(label);
+  const safeRoute = escapeXml(routePath);
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 800" width="1280" height="800">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">

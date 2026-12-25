@@ -44,7 +44,7 @@ func GoodHandler(w http.ResponseWriter, r *http.Request) {
         assert!(summaries.get("queryuserunsafe").is_some_and(|s| s.sql_sink), "summaries={summaries:?}");
         assert!(!summaries.get("queryusersafe").is_some_and(|s| s.sql_sink), "summaries={summaries:?}");
 
-        let hits = evaluate_go_sast_security(&edb);
+        let hits = evaluate_go_sast_security(&edb, &mut Vec::new());
         let bad_sqli = hits.iter().any(|(nid, _, cwe, _, _)| {
             *cwe == "CWE-89" && edb.sym(edb.nodes[*nid as usize].span.file_id) == "bad.go"
         });
@@ -103,7 +103,7 @@ func RoleEsc(w http.ResponseWriter, r *http.Request) {
             SourceUnit { path: "role.go".to_owned(), content: role_esc.to_owned(), language: Language::Go },
         ];
         let edb = extract_units_to_edb(&units);
-        let hits = evaluate_go_sast_security(&edb);
+        let hits = evaluate_go_sast_security(&edb, &mut Vec::new());
         let has = |file: &str, cwe: &str| {
             hits.iter().any(|(nid, _, c, _, _)| {
                 *c == cwe && edb.sym(edb.nodes[*nid as usize].span.file_id) == file

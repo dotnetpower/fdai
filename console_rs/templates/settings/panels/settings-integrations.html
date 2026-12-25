@@ -393,7 +393,7 @@
                     <div class="sl-venue-strip" id="slSlackOauthStatusStrip" role="status" aria-live="polite">
                       <div class="sl-venue-item"><span>연결 방식</span><strong id="slSlackOauthRedirectState">아웃바운드 즉시 연결 (콜백 불필요)</strong></div>
                       <div class="sl-venue-item" id="slSlackOauthAppItem" hidden><span>테넌트 Slack App</span><strong id="slSlackOauthAppState">미구성</strong></div>
-                      <div class="sl-venue-item" id="slSlackOauthSecretItem" hidden><span>클라이언트 시크릿 (환경변수)</span><strong id="slSlackOauthSecretState">미설정</strong></div>
+                      <div class="sl-venue-item" id="slSlackOauthSecretItem" hidden><span>클라이언트 시크릿</span><strong id="slSlackOauthSecretState">미설정</strong></div>
                       <div class="sl-venue-item"><span>요청 권한 경계</span><strong>단방향 알림 발송 전용</strong></div>
                     </div>
                     <div class="toolbar-inline">
@@ -420,7 +420,7 @@
                         </div>
                         <div class="toolbar-inline">
                           <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slSlackOauthSaveBtn" data-action-risk="write">Client ID 저장</button>
-                          <button type="button" class="cs-btn cs-btn-sm fdai-copy-chip" id="slSlackCopySecretEnvBtn" data-action-surface="copy">시크릿 환경변수 템플릿 복사</button>
+                          <a class="cs-btn cs-btn-sm" href="/settings/environment">Client Secret 저장하러 가기</a>
                         </div>
                       </div>
                     </details>
@@ -428,9 +428,9 @@
                     </div>
                   </details>
                   <details class="cs-disclosure" id="slWebhookProbeBox">
-                    <summary><span>단방향 웹훅 즉시 등록 · 안전성 점검 (로컬 환경 지원 · 주소 마스킹)</span><span class="disc-meta">내부망 우회 차단 · 비밀값 미저장</span></summary>
+                    <summary><span>단방향 웹훅 즉시 등록 · 안전성 점검 (로컬 환경 지원 · 주소 마스킹)</span><span class="disc-meta">내부망 우회 차단 · 비밀값 저장소 보관</span></summary>
                     <div class="disc-body" style="display:grid;gap:8px">
-                      <div class="wb-item-sub">로컬 HTTP 환경이거나 Incoming Webhook URL을 직접 발급한 경우 붙여넣으면 Teams/Slack을 자동 판별해 마스킹 메타데이터를 등록하고 환경변수 1줄을 복사할 수 있습니다.</div>
+                      <div class="wb-item-sub">로컬 HTTP 환경이거나 Incoming Webhook URL을 직접 발급한 경우 붙여넣으면 Teams/Slack을 자동 판별해 등록합니다. 주소는 비밀값 저장소에만 보관하고, 같은 종류의 기존 채널 주소를 대신합니다.</div>
                       <div class="toolbar-inline" style="width:100%">
                         <input type="text" class="cs-input" id="slWebhookChannelInput" maxlength="64" style="flex:0 1 170px" placeholder="채널명 예: #ops-alerts" aria-label="알림 채널 이름 (선택)">
                         <input type="url" class="cs-input" id="slWebhookProbeInput" maxlength="200" style="flex:1 1 260px" placeholder="https://hooks.slack.com/services/..." aria-label="점검 또는 등록할 웹훅 URL">
@@ -439,7 +439,6 @@
                       <div class="toolbar-inline">
                         <button type="button" class="cs-btn cs-btn-sm" id="slWebhookProbeBtn" data-action-surface="none">경계 검증</button>
                         <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slWebhookRegisterBtn" data-action-risk="write">채널 등록 (마스킹)</button>
-                        <button type="button" class="cs-btn cs-btn-sm fdai-copy-chip" id="slWebhookCopyEnvBtn" data-action-surface="copy">환경변수 1줄 복사</button>
                       </div>
                     </div>
                   </details>
@@ -457,6 +456,7 @@
                         <label class="sl-radio-card"><input type="radio" name="slEmailMode" value="custom" data-sl-control data-initial-checked="false"><div><strong>직접 지정</strong><div class="wb-item-sub">전용 온콜 메일함</div></div></label>
                       </div>
                     </fieldset>
+                    <div class="wb-item-sub">메일은 알림 메일 전달 주소(FDAI_EMAIL_WEBHOOK_URL)가 있어야 발송됩니다. <a href="/settings/environment">실행 환경에서 저장</a></div>
                     <div id="slCustomEmailWrap" style="display:grid;gap:4px" hidden>
                       <input type="email" class="cs-input" id="slCustomEmailInput" maxlength="200" style="width:100%" value="sre-oncall@org.example" placeholder="예: oncall@company.com" aria-label="직접 지정 수신 이메일" aria-describedby="slCustomEmailHint" aria-invalid="false" data-sl-control data-initial-value="sre-oncall@org.example">
                       <div class="wb-item-sub" id="slCustomEmailHint">수신할 이메일 주소를 입력하면 저장 버튼 없이 자동으로 저장 및 미리보기에 반영됩니다.</div>
@@ -489,11 +489,11 @@ Action boundary: Notification only (approval required in Console)</pre>
                         <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slOcrBenchToggleBtn" aria-haspopup="dialog" aria-controls="slOcrBenchModal" data-action-surface="modal">성능 테스트</button>
                       </div>
                     </div>
-                    <p class="card-desc">변경 시 새로 업로드하는 런북·PDF 문서의 텍스트 추출 엔진과 외부 전송 여부가 결정됩니다.</p>
+                    <p class="card-desc">새로 업로드하는 런북·PDF 문서의 글자를 읽는 엔진입니다. 외부로 보내는 엔진은 보호 계획 승인 후에만 쓰입니다.</p>
                     <fieldset class="sl-fieldset">
                       <legend class="sl-sr-only">문서 OCR 공급자 선택</legend>
                       <label class="sl-radio-card is-selected"><input type="radio" name="slOcrProvider" value="local_rust" checked data-sl-control data-initial-checked="true"><div><strong>Rust OCR (기본 · 외부 전송 없음)</strong><div class="wb-item-sub" id="slOcrLocalSub">한국어+영어 인식 준비 완료 · Pure-Rust + Tesseract</div></div></label>
-                      <label class="sl-radio-card"><input type="radio" name="slOcrProvider" value="azure_doc_intel" data-sl-control data-initial-checked="false"><div><strong>Azure Document Intelligence</strong><div class="wb-item-sub" id="slOcrAzureSub">리소스 상태: 미생성 · 전환 시 보호 계획 승인이 필요합니다.</div></div></label>
+                      <label class="sl-radio-card"><input type="radio" name="slOcrProvider" value="azure_doc_intel" data-sl-control data-initial-checked="false"><div><strong>Azure Document Intelligence</strong><div class="wb-item-sub" id="slOcrAzureSub">선택은 전환 요청으로만 저장됩니다. 보호 계획을 승인할 때까지 문서는 계속 Rust OCR로 읽습니다.</div></div></label>
                     </fieldset>
                   </div>
                 </div>

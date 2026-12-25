@@ -147,17 +147,17 @@ impl MandatoryCollectionConfig {
     #[must_use]
     pub fn from_env() -> Self {
         let subscriptions = crate::azure_log_observer_telemetry::parse_all_configured_subscriptions();
-        let workspace_ids = resolve_workspace_ids(|k| std::env::var(k).ok());
+        let workspace_ids = resolve_workspace_ids(|k| fdai_contracts::runtime_settings::var(k).ok());
         let kudu_interval_secs =
-            clamp_kudu_interval_secs(std::env::var("FDAI_MANDATORY_KUDU_INTERVAL_SECS").ok().as_deref());
+            clamp_kudu_interval_secs(fdai_contracts::runtime_settings::var("FDAI_MANDATORY_KUDU_INTERVAL_SECS").ok().as_deref());
         let la_group_size =
-            clamp_la_group_size(std::env::var("FDAI_MANDATORY_LA_GROUP_SIZE").ok().as_deref());
+            clamp_la_group_size(fdai_contracts::runtime_settings::var("FDAI_MANDATORY_LA_GROUP_SIZE").ok().as_deref());
         Self {
             subscriptions,
             workspace_ids,
             la_group_size,
             kudu_interval_secs,
-            activity_log_direct: !std::env::var("FDAI_MANDATORY_ACTIVITY_LOG_DIRECT").is_ok_and(|v| {
+            activity_log_direct: !fdai_contracts::runtime_settings::var("FDAI_MANDATORY_ACTIVITY_LOG_DIRECT").is_ok_and(|v| {
                 matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no")
             }),
             ..Self::default()

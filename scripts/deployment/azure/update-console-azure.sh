@@ -2214,6 +2214,17 @@ run_aca_migration_job() {
     id_cfg="$(jq -cn --arg i "$ACA_UAMI_MIGRATE" '{type:"UserAssigned", userAssignedIdentities:{($i):{}}}')"
   fi
 
+  # The database URL of a self-hosted PostgreSQL names a CA file, so the job needs that file too.
+  local pg_ca=""
+  if [[ "$db_url" == *"sslrootcert=${FDAI_PG_CA_DIR}/"* ]]; then
+    pg_ca="$(az_read containerapp secret show -g "$RG" -n "${APP_NAMES[core-control-plane]:-${APP_NAMES[operator-service]:-${APP_NAMES[console-v1]:-}}}" \
+      --secret-name "$FDAI_PG_CA_NAME" -o json | jq -r '.value // empty')" || pg_ca=""
+    if [[ -z "$pg_ca" ]]; then
+      echo "ERROR: could not read the CA certificate of the database ('${FDAI_PG_CA_NAME}'); aborting before workload rollout. Run deploy-console-azure.sh again to restore it." >&2
+      exit 1
+    fi
+  fi
+
   local mig_cmd
   mig_cmd="set -eu; $(fdai_ledger_migrator_cmd)"
 
@@ -2250,7 +2261,7 @@ run_aca_migration_job() {
           }]
         }
       }
-    }' | az rest --method PUT \
+    }' | fdai_pg_tls_aca_mount "$pg_ca" | az rest --method PUT \
     --uri "${ARM}/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/jobs/${job_name}?api-version=2024-03-01" \
     --headers "Content-Type=application/json" --body @/dev/stdin -o none
   unset db_url
@@ -2301,7 +2312,7 @@ print_key_vault_note() {
     jq -e 'any(.[]?; any(.properties.configuration.secrets[]?; .name == "fdai-database-url" and (.keyVaultUrl // "") == ""))' \
       <<<"${ACA_APPS_JSON:-[]}" >/dev/null 2>&1 && uses=0
   else
-    [[ "$(aks_db_secret_name)" == "fdai-db-secret" ]] && uses=0
+    [[ "$(aks_db_secret_name)" == "fdai-db-secret" ]] && uses=0 # fdai-ignore: fdai-ql/shell-auth-weak-eq reason=compares the name of a Kubernetes Secret, not a credential
   fi
   [[ "$uses" -eq 1 ]] && return 0
   echo "[update-console-azure] NOTE: this installation keeps its application secrets outside Azure Key Vault. Run deploy-console-azure.sh again with the same options to move them to a Key Vault."
@@ -2323,8 +2334,17 @@ run_aks_migration_job() {
   # JSON string literal == valid YAML flow scalar.
   local AKS_MIG_CMD_JSON
   AKS_MIG_CMD_JSON="$(jq -cn --arg c "set -eu; $(fdai_ledger_migrator_cmd)" '$c')"
-  local db_secret
+  local db_secret pg_ca pg_ca_mount="" pg_ca_volume=""
   db_secret="$(aks_db_secret_name)"
+  if ! pg_ca="$(fdai_pg_tls_aks_ca "$K8S_NAMESPACE")"; then
+    echo "ERROR: could not read ConfigMap '${FDAI_PG_CA_NAME}'; aborting before workload rollout." >&2
+    exit 1
+  fi
+  # The database URL of a self-hosted PostgreSQL names a CA file, so the job needs that file too.
+  if [[ -n "$pg_ca" ]]; then
+    pg_ca_mount="          volumeMounts: [{ name: ${FDAI_PG_CA_NAME}, mountPath: ${FDAI_PG_CA_DIR}, readOnly: true }]"
+    pg_ca_volume="      volumes: [{ name: ${FDAI_PG_CA_NAME}, configMap: { name: ${FDAI_PG_CA_NAME} } }]"
+  fi
   kubectl -n "$K8S_NAMESPACE" apply -f - >/dev/null <<EOF
 apiVersion: batch/v1
 kind: Job
@@ -2365,6 +2385,8 @@ spec:
                 secretKeyRef:
                   name: ${db_secret}
                   key: FDAI_DATABASE_URL
+${pg_ca_mount}
+${pg_ca_volume}
 EOF
   local deadline=$(( SECONDS + ${FDAI_MIGRATION_TIMEOUT_SECS:-1800} )) succeeded=0 failed=0
   active=1

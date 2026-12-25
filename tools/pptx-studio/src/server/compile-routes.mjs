@@ -22,6 +22,7 @@ import {
   loadUserSettings,
 } from "../reference-library.mjs";
 import { listThemes, registerCustomTheme, resolveTheme } from "../themes.mjs";
+import { validateCaptureTargetUrl } from "./capture-routes.mjs";
 import { readJsonBody, sendJson } from "./http-utils.mjs";
 
 export async function handleCompileRoutes(req, res, pathname, { samplesRoot }) {
@@ -78,6 +79,7 @@ export async function handleCompileRoutes(req, res, pathname, { samplesRoot }) {
     const compiled = await compileDeckInMemory({
       ir,
       irDir: samplesRoot,
+      confineAssets: true,
       factsDoc: null,
       policyDoc: null,
       themeOverride: themeSpec,
@@ -172,6 +174,13 @@ export async function handleCompileRoutes(req, res, pathname, { samplesRoot }) {
       sendJson(res, 400, { ok: false, error: "Request must include ir.slides array." });
       return true;
     }
+    if (body.captureConsoleUrl) {
+      const check = await validateCaptureTargetUrl(body.captureConsoleUrl);
+      if (!check.ok) {
+        sendJson(res, 400, { ok: false, error: "captureConsoleUrl must target a local loopback address." });
+        return true;
+      }
+    }
     const factsDoc = body.facts ?? null;
     const policyDoc = body.policy ?? (await loadDefaultPolicy(DEFAULT_POLICY_PATH));
     if (body.customTheme?.id) {
@@ -189,6 +198,7 @@ export async function handleCompileRoutes(req, res, pathname, { samplesRoot }) {
     const compiled = await compileDeckInMemory({
       ir,
       irDir: samplesRoot,
+      confineAssets: true,
       factsDoc: body.skipFactGate ? null : factsDoc,
       policyDoc: body.skipCopyGate ? null : policyDoc,
       themeOverride,

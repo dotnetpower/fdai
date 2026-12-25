@@ -88,11 +88,13 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.local/fdai-ci-tools
-          key: ci-tools-v1-${{ runner.os }}-mold-3.0.0-nextest-0.9.154-sccache-0.23.0
+          key: ci-tools-v1-${{ runner.os }}-mold-3.0.0-nextest-0.9.154-sccache-0.23.0-opa-1.23.3
 
       - name: Ensure Rust toolchain and fast linker are available
         id: rust
         env:
+          OPA_VERSION: "1.23.3"
+          OPA_SHA256: "eb9f15fa31dcef64b0becae753dbd3e27ec6fe7641748614d4ea7903af50bd1c"
           MOLD_VERSION: "3.0.0"
           MOLD_SHA256: "6c90d4a474c7c0409dfb575be03a5345878ac14fdba18de8b40fa58c60121189"
           NEXTEST_VERSION: "0.9.154"
@@ -105,7 +107,14 @@ jobs:
           mkdir -p "$tools_dir/bin"
           export PATH="$tools_dir/bin:$HOME/.cargo/bin:$PATH"
           if ! command -v cargo >/dev/null 2>&1; then
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+            rustup_init="$(mktemp)"
+            curl --proto '=https' --tlsv1.2 -fsSL \
+              "https://static.rust-lang.org/rustup/archive/1.29.4/x86_64-unknown-linux-gnu/rustup-init" \
+              -o "$rustup_init"
+            echo "dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13  ${rustup_init}" | sha256sum --check --strict
+            chmod 0700 "$rustup_init"
+            "$rustup_init" -y --profile minimal --default-toolchain stable
+            rm -f "$rustup_init"
           fi
           echo "$tools_dir/bin" >> "$GITHUB_PATH"
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
@@ -113,6 +122,18 @@ jobs:
           cargo --version
           rustc_hash="$(rustc -vV | sha256sum | cut -c1-12)"
           echo "rustc_hash=${rustc_hash}" >> "$GITHUB_OUTPUT"
+
+          # The policy proof test evaluates every Rego rule and needs the binary the images ship.
+          if ! echo "${OPA_SHA256}  $tools_dir/bin/opa" | sha256sum --check --status 2>/dev/null; then
+            opa_bin="$(mktemp)"
+            curl --proto '=https' --tlsv1.2 -fsSL \
+              "https://github.com/open-policy-agent/opa/releases/download/v${OPA_VERSION}/opa_linux_amd64_static" \
+              -o "$opa_bin"
+            echo "${OPA_SHA256}  ${opa_bin}" | sha256sum --check --strict
+            install -m 0755 "$opa_bin" "$tools_dir/bin/opa"
+            rm -f "$opa_bin"
+          fi
+          echo "FDAI_OPA_BIN=$tools_dir/bin/opa" >> "$GITHUB_ENV"
 
           if [ ! -x "$tools_dir/bin/mold" ]; then
             archive="$(mktemp)"

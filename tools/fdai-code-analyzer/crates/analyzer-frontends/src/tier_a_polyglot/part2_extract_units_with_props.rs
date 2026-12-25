@@ -1203,6 +1203,13 @@ fn dir_of_path(path: &str) -> &str {
         })
         .collect();
 
+    // Qualified names grouped by their last `::` segment, so a call looks only at names it can end.
+    let mut quals_by_last_segment: BTreeMap<&str, Vec<(&String, &usize)>> = BTreeMap::new();
+    for (qual, idx) in &fn_by_qual {
+        let last_segment = qual.rsplit("::").next().unwrap_or("");
+        quals_by_last_segment.entry(last_segment).or_default().push((qual, idx));
+    }
+
     for pc in pending_calls {
         let bare = pc
             .callee_name
@@ -1229,8 +1236,11 @@ fn dir_of_path(path: &str) -> &str {
             Vec::new()
         } else if pc.callee_name.contains("::") {
             let suffix = format!("::{}", pc.callee_name);
-            let mut qual_hits: Vec<usize> = fn_by_qual
-                .iter()
+            let last_segment = pc.callee_name.rsplit("::").next().unwrap_or("");
+            let mut qual_hits: Vec<usize> = quals_by_last_segment
+                .get(last_segment)
+                .into_iter()
+                .flatten()
                 .filter(|(k, _)| k.as_str() == pc.callee_name.as_str() || k.ends_with(&suffix))
                 .map(|(_, &idx)| idx)
                 .collect();
@@ -1347,6 +1357,15 @@ fn dir_of_path(path: &str) -> &str {
                 .get(fi)
                 .is_some_and(|fm| fm.fn_node_id != pc.enclosing_fn || pc.callee_name == bare)
         });
+
+        if let Some(call) = edb.nodes.get(pc.call_node_id as usize) {
+            let only_candidate = fn_by_bare.get(&bare).is_some_and(|l| l.len() == 1);
+            matched_indices.retain(|&fi| {
+                edb.functions
+                    .get(fi)
+                    .is_some_and(|fm| rust_method_call_may_bind(&edb, call, caller_src, fm, only_candidate))
+            });
+        }
 
         if matched_indices.is_empty() {
             // Builtin / external / framework call or sink: connect arguments directly into `call_node`!

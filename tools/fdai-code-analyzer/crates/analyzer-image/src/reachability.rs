@@ -350,7 +350,7 @@ fn contains_symbol_boundary(haystack: &str, symbol: &str) -> bool {
         if before_ok && after_ok {
             return true;
         }
-        start = abs + 1;
+        start = abs + sym.chars().next().map_or(1, char::len_utf8);
     }
     false
 }
