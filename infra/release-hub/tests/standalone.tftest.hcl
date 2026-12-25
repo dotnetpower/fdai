@@ -400,7 +400,7 @@ run "catalog_roles_reject_a_snapshot_that_expires_before_the_timestamp" {
   expect_failures = [var.catalog_roles]
 }
 
-run "serverless_embedded_sqlite_omits_postgresql_and_mounts_volume" {
+run "file_state_omits_postgresql_and_mounts_volume" {
   command = plan
   module {
     source = "../modules/hub-service"
@@ -423,9 +423,26 @@ run "serverless_embedded_sqlite_omits_postgresql_and_mounts_volume" {
       length(azurerm_storage_account.state) == 1 &&
       length(azurerm_container_app_environment_storage.state) == 1 &&
       output.deployment.database_host == null &&
-      output.deployment.database_name == "sqlite:////var/lib/fdai-hub/release-hub.sqlite"
+      output.deployment.database_name == null &&
+      output.deployment.state_file == "/var/lib/fdai-hub/release-hub-state.json"
     )
-    error_message = "Serverless mode must omit PostgreSQL resources and mount the Azure Files SQLite volume."
+    error_message = "File state mode must omit PostgreSQL resources and keep the state file on the Azure Files volume."
+  }
+  assert {
+    condition = (
+      one([
+        for item in azurerm_container_app.hub["release"].template[0].container[0].env : item.value
+        if item.name == "FDAI_RELEASE_HUB_STATE_PATH"
+      ]) == "${azurerm_container_app.hub["release"].template[0].container[0].volume_mounts[0].path}/release-hub-state.json" &&
+      length([
+        for item in concat(
+          tolist(azurerm_container_app.hub["release"].template[0].container[0].env),
+          tolist(azurerm_container_app_job.migrate["release"].template[0].container[0].env),
+        ) : item
+        if endswith(item.name, "_DATABASE_URL")
+      ]) == 0
+    )
+    error_message = "File state mode must keep the state file on the mounted share and set no database address."
   }
   assert {
     condition = (
@@ -440,7 +457,7 @@ run "serverless_embedded_sqlite_omits_postgresql_and_mounts_volume" {
       length(azurerm_private_endpoint.state) == 1 &&
       azurerm_private_dns_zone.state["release"].name == "privatelink.file.core.windows.net"
     )
-    error_message = "SQLite state must use private, encrypted, retained, geo-replicated Azure Files storage with bounded SAS lifetime."
+    error_message = "File state must use private, encrypted, retained, geo-replicated Azure Files storage with bounded SAS lifetime."
   }
 }
 
@@ -455,36 +472,6 @@ run "serverless_mode_rejects_multi_replica_scaling" {
     replicas = { min = 1, max = 2 }
   }
   expect_failures = [var.database]
-}
-
-run "serverless_operation_job_mounts_sqlite_volume" {
-  command = plan
-  module {
-    source = "../modules/hub-service"
-  }
-  variables {
-    kind           = "release"
-    database       = null
-    database_admin = null
-    replicas       = { min = 1, max = 1 }
-    operation_job = {
-      operation              = "publish-release"
-      actor                  = "example-operator"
-      request_secret_version = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
-    }
-    secret_versions = {
-      signing_key = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-    }
-  }
-  assert {
-    condition = (
-      length(azurerm_storage_account.state["release"].name) <= 24 &&
-      output.deployment.operation_job == "caj-examplehub-release-operation" &&
-      azurerm_container_app_job.operation["release"].template[0].volume[0].name == "hub-state" &&
-      azurerm_container_app_job.operation["release"].template[0].container[0].volume_mounts[0].path == "/var/lib/fdai-hub"
-    )
-    error_message = "Serverless operation job must mount the Azure Files volume and bound storage account name."
-  }
 }
 
 run "postgresql_mode_requires_database_subnet_and_admin" {
@@ -504,62 +491,28 @@ run "postgresql_mode_requires_database_subnet_and_admin" {
   expect_failures = [var.network, var.database_admin]
 }
 
-
-
-run "root_installation_is_a_release_operation" {
+run "jobs_start_the_hub_binary_in_the_image" {
   command = plan
   module {
     source = "../modules/hub-service"
   }
   variables {
-    kind          = "release"
-    catalog_roles = {}
+    kind                  = "release"
+    enable_bootstrap_job  = true
+    enable_migration_jobs = true
     secret_versions = {
-      database              = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-      signing_key           = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-      catalog_snapshot_key  = "cccccccccccccccccccccccccccccccc"
-      catalog_timestamp_key = "dddddddddddddddddddddddddddddddd"
-    }
-    operation_job = {
-      operation              = "install-catalog-root"
-      request_secret_version = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
-      actor                  = "example-operator"
+      database = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     }
   }
   assert {
-    condition     = length(azurerm_container_app_job.operation) == 1
-    error_message = "The offline-signed root is installed through the product-owned operation Job."
+    condition = alltrue([
+      for item in [
+        { job = azurerm_container_app_job.bootstrap[0], verb = "bootstrap" },
+        { job = azurerm_container_app_job.migrate["release"], verb = "migrate" },
+      ] :
+      length(coalesce(item.job.template[0].container[0].command, [])) == 0 &&
+      tolist(item.job.template[0].container[0].args) == tolist([item.verb])
+    ])
+    error_message = "Hub images hold one binary and no Python, so a Job must only pass arguments to it."
   }
-}
-
-run "root_installation_is_rejected_for_the_lifecycle_hub" {
-  command = plan
-  module {
-    source = "../modules/hub-service"
-  }
-  variables {
-    kind = "target"
-    operation_job = {
-      operation              = "install-catalog-root"
-      request_secret_version = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
-      actor                  = "example-operator"
-    }
-  }
-  expect_failures = [var.operation_job]
-}
-
-run "release_hub_rejects_binding_operations" {
-  command = plan
-  module {
-    source = "../modules/hub-service"
-  }
-  variables {
-    kind = "release"
-    operation_job = {
-      operation = "rebind-catalog"
-      actor     = "example-operator"
-      reason    = "Not a Release Hub operation"
-    }
-  }
-  expect_failures = [var.operation_job]
 }

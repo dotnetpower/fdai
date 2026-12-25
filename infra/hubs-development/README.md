@@ -98,11 +98,10 @@ Do not execute these stages under code-delivery authorization alone.
    own managed identity, with no developer/CLI credential fallback.
 5. **Migrate explicitly.** Set the actual secret version IDs, then enable only
    `enable_migration_jobs`. Review/apply the exact change. Each manual-only ACA Job runs
-   `python -m fdai_lifecycle_hub.remote migrate` with its own identity and private DB secret.
+   its image's Hub binary with the `migrate` argument, its own identity and private DB secret.
    Creating the Job does not execute it: request and run exactly one approved execution per Hub.
-   Require success and schema revision 1 before enabling apps. Migrations take a PostgreSQL
-   advisory transaction lock and reject unknown revisions; they do not reset existing data.
-   An older Target Hub layout needs a separate explicit data migration, not `create_all` repair.
+   Require success before enabling apps. The command only creates missing tables, so it can run
+   again and doesn't reset existing data. It doesn't read tables from the earlier Python Hub.
 6. **Enable applications.** Review/apply `enable_apps=true` only after migration evidence.
    Images run as UID 10001 with the bundled UI; no writable local state is authoritative.
    `/healthz` is liveness; `/readyz` checks database schema readiness. Both expose no business

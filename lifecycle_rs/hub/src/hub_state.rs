@@ -221,7 +221,7 @@ impl LifecycleHubState {
         dev_channel_enabled: bool,
     ) -> Result<Arc<Self>, String> {
         let remote_mode = remote_policy.is_remote_mode() || pg_ledger.is_some();
-        let env_key = std::env::var(crate::hub_store::ENV_SIGNING_KEY_PKCS8_B64).ok();
+        let env_key = crate::hub_store::signing_key_from_env();
         let (keypair, pkcs8) = crate::hub_store::load_signing_key(
             key_path.as_deref(),
             env_key.as_deref(),

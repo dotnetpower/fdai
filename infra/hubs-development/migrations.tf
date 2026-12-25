@@ -25,12 +25,12 @@ resource "azurerm_container_app_job" "migrate" {
   }
   template {
     container {
-      name    = "migrate"
-      image   = var.images[each.key]
-      cpu     = 0.5
-      memory  = "1Gi"
-      command = ["python", "-m", "fdai_lifecycle_hub.remote"]
-      args    = ["migrate"]
+      name   = "migrate"
+      image  = var.images[each.key]
+      cpu    = 0.5
+      memory = "1Gi"
+      # No command: the image starts its own Hub binary, which takes these arguments.
+      args = ["migrate"]
       env {
         name  = "FDAI_HUB_REMOTE_CONFIG"
         value = jsonencode(local.configs[each.key])

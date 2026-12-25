@@ -1,11 +1,11 @@
 # Release Hub deployment
 
 Deploy the vendor's Release Hub as its own bundled UI/API and either a private PostgreSQL
-Flexible Server or an opt-in serverless embedded SQLite volume (`database = null` with
-`replicas = { min = 1, max = 1 }`) backed by an Azure Files share mounted into the Container App.
+Flexible Server or an opt-in state file (`database = null` with `replicas = { min = 1, max = 1 }`) on an Azure
+Files share mounted into the Container App.
 This root doesn't deploy Lifecycle Hub or FDAI, and takes no customer Hub input.
 
-The opt-in SQLite share uses a private file endpoint, GZRS replication, infrastructure encryption,
+The opt-in state share uses a private file endpoint, GZRS replication, infrastructure encryption,
 and seven-day soft-delete retention. Public access and local users are disabled. The Container
 Apps Azure Files mount requires an account key; its explicit, resource-scoped scanner exception
 does not enable public access or trusted-service bypass. SAS lifetimes are capped at one hour.
@@ -118,16 +118,13 @@ supports managed PostgreSQL. Run from the signed release's exact source checkout
 migrations. The serial isn't a source of public-key trust.
 See [Customer installation serial design](../../docs/roadmap/deployment/hub-managed-lifecycle-entitlement.md#customer-installation-serial).
 
-## Install the signed root
+## Signed catalog roles
 
-Signed roles need an offline-signed root. Run the ceremony outside this repository with
-`fdai-release-hub root keygen`, `build`, `sign` and `verify`
-([procedure](../../docs/runbooks/hub-lifecycle-operator-guide.md#c1-use-signed-catalog-roles-opt-in)).
-Then set `operation_job.operation = "install-catalog-root"`, with the signed root's Key Vault
-version as `request_secret_version`. The Job checks the chain and that the root authorizes this
-Hub's own snapshot, timestamp and export keys, then stores only the public record. Until it runs,
-`GET /v1/catalog/metadata` returns `503`. The role tables are optional, are created by the Job,
-and don't move the schema revision.
+The current Release Hub signs its catalog with the development signing key. It doesn't include the
+`root` ceremony commands or a way to install a signed root, and it doesn't read the snapshot and
+timestamp keys. Leave `catalog_roles` unset.
+[Signed catalog roles](../../docs/roadmap/deployment/lifecycle-releases-and-channels.md#signed-catalog-roles-in-the-hubs)
+describes the design.
 
 ## Existing installations
 

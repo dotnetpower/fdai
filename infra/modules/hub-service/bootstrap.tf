@@ -57,11 +57,12 @@ resource "azurerm_container_app_job" "bootstrap" {
   }
   template {
     container {
-      name    = "bootstrap"
-      image   = var.image
-      cpu     = 0.5
-      memory  = "1Gi"
-      command = ["python", "-m", "fdai_lifecycle_hub.bootstrap"]
+      name   = "bootstrap"
+      image  = var.image
+      cpu    = 0.5
+      memory = "1Gi"
+      # No command: the image starts its own Hub binary, which takes these arguments.
+      args = ["bootstrap"]
       env {
         name = "FDAI_HUB_BOOTSTRAP_CONFIG"
         value = jsonencode({

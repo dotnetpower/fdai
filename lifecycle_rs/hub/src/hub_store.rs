@@ -25,6 +25,8 @@ use crate::hub_state::{
 };
 
 pub const ENV_SIGNING_KEY_PKCS8_B64: &str = "FDAI_LIFECYCLE_HUB_SIGNING_KEY_PKCS8_B64";
+/// The key name that the Terraform Hub roots set for both Hubs. Its value is a PKCS#8 PEM.
+pub const ENV_DEVELOPMENT_SIGNING_KEY: &str = "FDAI_HUB_DEVELOPMENT_SIGNING_KEY";
 pub const ENV_ALLOW_KEY_GENERATION: &str = "FDAI_LIFECYCLE_HUB_ALLOW_KEY_GENERATION";
 pub const ENV_ALLOW_FRESH_STATE: &str = "FDAI_LIFECYCLE_HUB_ALLOW_FRESH_STATE";
 const CANDIDATE_BLOB_KEY: &str = "pending_candidate_export";
@@ -199,21 +201,43 @@ where
         .map_err(|_| String::from("pg_io_worker_failed"))?
 }
 
+/// Returns the first non-empty signing key setting. The Lifecycle Hub's own name wins.
+#[must_use]
+pub fn signing_key_from_env() -> Option<String> {
+    [ENV_SIGNING_KEY_PKCS8_B64, ENV_DEVELOPMENT_SIGNING_KEY]
+        .into_iter()
+        .filter_map(|name| std::env::var(name).ok())
+        .find(|raw| !raw.trim().is_empty())
+}
+
+/// Returns the base64 body of a PEM document, or of bare base64. Escaped line breaks are accepted.
+fn pem_or_base64_body(raw: &str) -> String {
+    raw.replace("\\n", "\n")
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.starts_with("-----"))
+        .flat_map(str::chars)
+        .filter(|c| !c.is_whitespace())
+        .collect()
+}
+
 /// Loads the Hub Ed25519 signing key. Precedence: env PKCS#8 (Key Vault secretref) > key file >
 /// generation. In remote/PG mode a missing persisted key fails closed unless generation is allowed.
 pub fn load_signing_key(
     path: Option<&Path>,
-    env_pkcs8_b64: Option<&str>,
+    env_pkcs8: Option<&str>,
     remote_mode: bool,
     allow_generation: bool,
 ) -> Result<(Ed25519KeyPair, Vec<u8>), String> {
-    if let Some(raw) = env_pkcs8_b64.map(str::trim).filter(|s| !s.is_empty()) {
-        let compact: String = raw.chars().filter(|c| !c.is_whitespace()).collect();
+    if let Some(raw) = env_pkcs8.map(str::trim).filter(|s| !s.is_empty()) {
+        let names = format!("{ENV_SIGNING_KEY_PKCS8_B64} or {ENV_DEVELOPMENT_SIGNING_KEY}");
         let bytes = B64
-            .decode(compact.as_bytes())
-            .map_err(|_| format!("{ENV_SIGNING_KEY_PKCS8_B64} is not valid base64"))?;
+            .decode(pem_or_base64_body(raw).as_bytes())
+            .map_err(|_| format!("the signing key in {names} is not valid base64 or PEM"))?;
+        // OpenSSL writes PKCS#8 v1, which carries no public key and needs the second parser.
         let kp = Ed25519KeyPair::from_pkcs8(&bytes)
-            .map_err(|_| format!("{ENV_SIGNING_KEY_PKCS8_B64} is not a valid Ed25519 PKCS#8 document"))?;
+            .or_else(|_| Ed25519KeyPair::from_pkcs8_maybe_unchecked(&bytes))
+            .map_err(|_| format!("the signing key in {names} is not a valid Ed25519 PKCS#8 document"))?;
         return Ok((kp, bytes));
     }
     if let Some(p) = path {
@@ -226,7 +250,7 @@ pub fn load_signing_key(
         }
         if remote_mode && !allow_generation {
             return Err(format!(
-                "Hub signing key is missing in remote mode: neither {ENV_SIGNING_KEY_PKCS8_B64} nor key file '{}' is present. \
+                "Hub signing key is missing in remote mode: none of {ENV_SIGNING_KEY_PKCS8_B64}, {ENV_DEVELOPMENT_SIGNING_KEY} and key file '{}' is present. \
                  Provide the Key Vault secret (or set {ENV_ALLOW_KEY_GENERATION}=1 to deliberately mint a new key; every Agent must then re-pin it).",
                 p.display()
             ));

@@ -447,6 +447,10 @@ URL을 가져와 고정된 `FDAI_CATALOG_FRESHNESS_ROOT_KEY_IDS`(임계값은
 
 ### Hub의 서명된 카탈로그 역할
 
+**현재 상태.** 이 설계의 Release Hub 쪽은 Python Hub가 구현했습니다. Rust Release Hub에는 `root`
+명령, `install-catalog-root`, 별도의 온라인 키가 없으며, 두 Hub 모두 작업 Job이 없습니다.
+`bind-catalog`와 `rebind-catalog`는 이제 Lifecycle Hub API의 원본 승인입니다.
+
 Hub는 이 역할을 개발용 키 하나를 대체하는 선택적 모드로 구현합니다. Lifecycle Hub는
 `catalog.trust`가 `mode: "tuf"`일 때 이 모드로 들어갑니다. 설정하지 않으면 단일 키 서명 내보내기와
 서명되지 않은 pin 흐름은 이전과 똑같이 동작합니다. Release Hub는 고객을 호출하지 않고, Lifecycle
@@ -493,8 +497,8 @@ SHA-256이므로 id가 다른 키를 가리킬 수 없습니다. root는 공개 
 **아직 구현하지 않은 것.** 보관 영수증을 남기는 프로덕션 root 설정 의식은 운영자 절차로 남습니다.
 설치 최신성 설정을 AKS 워크로드에 연결하는 일(Container Apps Core 루트는 이미
 `catalog_freshness`를 받습니다)과 그 버전 하한을 영속화하는 일도 남아 있습니다.
-독립 Release Hub 루트는 이미 작업 Job으로
-root를 설치하므로 기존 두 Hub 검증 구성은 그대로 둡니다. 데이터베이스 검사는 선택 역할 테이블이
+Rust Release Hub에는 root 설정 의식, root 설치,
+온라인 역할 키도 필요합니다. 데이터베이스 검사는 선택 역할 테이블이
 존재하면 그 지문을 계산합니다.
 
 ## 스키마 호환성

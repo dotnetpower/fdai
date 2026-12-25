@@ -456,6 +456,11 @@ variable, which requires an `https` URL and unique ed25519 root key ids.
 
 ### Signed catalog roles in the Hubs
 
+**Current status.** The Python Hubs implemented the Release Hub side of this design. The Rust
+Release Hub doesn't include the `root` commands, `install-catalog-root` or the separate online
+keys, and neither Hub has an operation Job. `bind-catalog` and `rebind-catalog` are now source
+approval in the Lifecycle Hub API.
+
 The Hubs implement these roles as an opt-in mode that replaces the single development key. The
 Lifecycle Hub enters the mode when `catalog.trust` has `mode: "tuf"`. Without it, the single-key
 signed export and the unsigned pin flow behave exactly as before. Release Hub never calls a
@@ -503,9 +508,8 @@ operator choice that this design does not enforce.
 
 **Not yet implemented.** A production root ceremony with retained custody receipts, which stays
 an operator procedure. Wiring the installation freshness settings into the AKS workloads (the
-Container Apps Core root already takes `catalog_freshness`), and durable version floors for it. The standalone Release Hub
-root already installs the root through its operation Job, so the legacy paired fixture stays
-unchanged. Database inspection fingerprints the optional role tables when they exist.
+Container Apps Core root already takes `catalog_freshness`), and durable version floors for it. The Rust
+Release Hub also needs the root ceremony, root installation and online role keys. Database inspection fingerprints the optional role tables when they exist.
 
 ## Schema compatibility
 

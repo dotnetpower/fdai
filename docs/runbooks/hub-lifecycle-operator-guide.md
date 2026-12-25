@@ -203,6 +203,10 @@ differs. Use **Catalog import** below only after confirming the independent sour
 
 ### C1. Use signed catalog roles (opt-in)
 
+> **Not available in the current Release Hub.** The Rust Release Hub doesn't include the `root`
+> commands or root installation, and the Hubs have no operation Job. Keep the single-key flow
+> above. The procedure below describes the earlier Python Hubs.
+
 Signed catalog roles replace the single development key with a threshold of offline root keys and
 separate online snapshot and timestamp keys. They are opt-in on both Hubs, and the single-key
 flow above stays the default. This section is the vendor and customer procedure. It does not
