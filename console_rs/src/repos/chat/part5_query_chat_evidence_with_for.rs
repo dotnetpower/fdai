@@ -360,6 +360,8 @@ pub async fn query_chat_evidence_with_form(
          ORDER BY {primary_rank_sql}, updated_at DESC \
          LIMIT {match_limit}"
     );
+    // A group with leftover children but no entity of its own is retired, and two subscriptions can
+    // hold groups of the same name, so the list follows the group entities by scope and name.
     let rg_inventory_sql = "WITH rg_entities AS ( \
                                 SELECT \
                                     id, \
@@ -378,24 +380,22 @@ pub async fn query_chat_evidence_with_form(
                             ), \
                             rg_member_counts AS ( \
                                 SELECT \
+                                    split_part(id, '/', 1) AS scope_id, \
                                     lower(split_part(id, '/', 3)) AS rg_key, \
                                     count(*) FILTER (WHERE COALESCE(properties->>'type', '') <> 'resource-group') AS child_resources \
                                 FROM ontology_resource \
                                 WHERE object_type = 'Resource' \
                                   AND split_part(id, '/', 2) = 'resource-group' \
                                   AND split_part(id, '/', 3) <> '' \
-                                GROUP BY 1 \
+                                GROUP BY 1, 2 \
                             ) \
                             SELECT \
-                                COALESCE(e.id, 'rg:' || m.rg_key), \
-                                COALESCE(e.rg_name, m.rg_key), \
-                                COALESCE(e.location, ''), \
-                                COALESCE(e.scope_id, ''), \
+                                e.id, e.rg_name, e.location, e.scope_id, \
                                 COALESCE(m.child_resources, 0), \
                                 COALESCE(e.updated_at, ''), \
                                 COALESCE(e.rg_state, '') \
                             FROM rg_entities e \
-                            FULL OUTER JOIN rg_member_counts m ON e.rg_key = m.rg_key \
+                            LEFT JOIN rg_member_counts m ON e.scope_id = m.scope_id AND e.rg_key = m.rg_key \
                             ORDER BY 5 DESC, 2 ASC \
                             LIMIT 200";
     let type_loc_sql = "SELECT 'type' AS kind, COALESCE(NULLIF(trim(properties->>'type'), ''), object_type) AS label, count(*) AS cnt \
@@ -570,15 +570,24 @@ pub async fn query_chat_evidence_with_form(
                                   COALESCE(from_state, ''), COALESCE(to_state, ''), \
                                   to_char(recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                                   FROM operational_state_transition ORDER BY recorded_at DESC LIMIT 10";
+    // Open and most severe first, so the capped list holds what an operator has to look at. The
+    // latest closed ones keep places of their own, because a question can ask for them.
     let inc_sql = concat!(
-        "SELECT correlation_id, ",
+        "SELECT correlation_id, st, projected_vertical, projected_severity, num, doc, title, opened \
+         FROM (SELECT i.*, row_number() OVER (PARTITION BY closed ORDER BY \
+                 CASE WHEN closed THEN 0 ELSE CASE lower(projected_severity) WHEN 'critical' THEN 0 \
+                 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END END, last_seq DESC) AS rn \
+           FROM (SELECT correlation_id, projected_vertical, projected_severity, last_seq, st, \
+                   st IN ('resolved', 'closed') AS closed, num, doc, title, opened \
+             FROM (SELECT correlation_id, projected_vertical, projected_severity, last_seq, ",
         crate::repos::overview::incident_state_sql!(),
-        ", projected_vertical, projected_severity, \
-                   COALESCE(canonical_incident_number, correlation_id), \
-                   COALESCE(search_document, '') \
+        " AS st, COALESCE(canonical_incident_number, correlation_id) AS num, \
+                   COALESCE(search_document, '') AS doc, \
+                   COALESCE(history->0->'entry'->>'title', '') AS title, \
+                   COALESCE(canonical_opened_at, '') AS opened \
                    FROM operator_incident_projection \
-                   WHERE valid_to_seq IS NULL AND has_canonical_incident \
-                   ORDER BY last_seq DESC LIMIT 25"
+                   WHERE valid_to_seq IS NULL AND has_canonical_incident) p) i) r \
+         WHERE rn <= CASE WHEN closed THEN 5 ELSE 20 END ORDER BY closed, rn"
     );
 
     let rules_sql = "SELECT id, \
@@ -667,11 +676,12 @@ pub async fn query_chat_evidence_with_form(
     let rag_unified_sql = build_rag_unified_sql(&kc_hybrid_order, true);
     let rag_unified_fallback_sql = build_rag_unified_sql(&kc_fallback_order, false);
 
-    let (match_q, counts_q, inc_q, inc_cnt_q, initial_rag_q_raw) = tokio::join!(
+    let (match_q, counts_q, inc_q, inc_cnt_q, census, initial_rag_q_raw) = tokio::join!(
         db.query_single_readonly(&match_res_sql),
         db.query_single_readonly(counts_and_freshness_sql),
         db.query_single_readonly(inc_sql),
         db.query_single_readonly(crate::repos::overview::INCIDENT_COUNTS_SQL),
+        query_ledger_census(db, prompt),
         async {
             if prompt.trim().is_empty() {
                 None
@@ -788,8 +798,10 @@ pub async fn query_chat_evidence_with_form(
                             ORDER BY CASE link_type WHEN 'attached_to' THEN 0 WHEN 'depends_on' THEN 1 \
                                      WHEN 'peered_with' THEN 2 WHEN 'routes_to' THEN 3 \
                                      WHEN 'contains' THEN 9 ELSE 5 END ASC, created_at DESC LIMIT 5";
-    let rule_findings_sql = "SELECT rule_id, COALESCE(NULLIF(trim(severity), ''), 'medium'), count(*) \
-                             FROM ontology_finding \
+    // The totals are window sums over every group, because the groups themselves are capped.
+    let rule_findings_sql = "SELECT rule_id, COALESCE(NULLIF(trim(severity), ''), 'medium'), count(*), \
+                             sum(count(*)) OVER () \
+                             FROM ontology_finding WHERE state = 'open' \
                              GROUP BY 1, 2 \
                              ORDER BY 3 DESC, 1 ASC \
                              LIMIT 50";
@@ -1063,8 +1075,13 @@ pub async fn query_chat_evidence_with_form(
             })
             .unwrap_or_default();
 
-        let rule_finding_counts: Vec<(String, String, i64)> = rule_findings_q
-            .ok()
+        let rule_findings_rows = rule_findings_q.ok();
+        let rule_findings_total: i64 = rule_findings_rows
+            .as_ref()
+            .and_then(|r| r.rows.first())
+            .and_then(|row| cell_i64(row, 3))
+            .unwrap_or(0);
+        let rule_finding_counts: Vec<(String, String, i64)> = rule_findings_rows
             .map(|r| {
                 r.rows
                     .iter()
@@ -1081,7 +1098,6 @@ pub async fn query_chat_evidence_with_form(
                     .collect()
             })
             .unwrap_or_default();
-        let rule_findings_total: i64 = rule_finding_counts.iter().map(|(_, _, c)| *c).sum();
 
         let built = CachedChatSnapshot {
             fingerprint: snap_fingerprint,
@@ -1425,6 +1441,8 @@ pub async fn query_chat_evidence_with_form(
                         severity: cell_str(row, 3),
                         incident_number: cell_str(row, 4),
                         target_resource: extract_incident_target_resource(&doc),
+                        title: cell_str(row, 6),
+                        opened_at: cell_str(row, 7),
                     }
                 })
                 .collect()

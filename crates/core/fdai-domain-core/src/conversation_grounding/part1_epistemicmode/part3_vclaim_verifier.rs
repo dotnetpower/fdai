@@ -137,7 +137,7 @@ pub fn verify_answer_claims_full(input: &VClaimInput, answer_text: &str) -> VCla
     // V3: Authoritative multi-metric numeric verification (tables AND inline prose, W-13; covers auth_total == 0)
     if let Some(auth_total) = input.authoritative_total_resources {
         if let Some(claimed_total) = extract_claimed_total_resources(trimmed) {
-            if claimed_total != auth_total {
+            if claimed_total != auth_total && !states_number(trimmed, auth_total) {
                 violations.push(format!(
                     "numeric_total_mismatch:claimed={claimed_total},authoritative={auth_total}"
                 ));
@@ -161,7 +161,7 @@ pub fn verify_answer_claims_full(input: &VClaimInput, answer_text: &str) -> VCla
         let claimed_rgs = extract_markdown_table_metric(trimmed, rg_labels)
             .or_else(|| extract_prose_metric(trimmed, rg_labels));
         if let Some(claimed_rgs) = claimed_rgs {
-            if claimed_rgs != auth_rgs {
+            if claimed_rgs != auth_rgs && !states_number(trimmed, auth_rgs) {
                 violations.push(format!(
                     "numeric_rg_mismatch:claimed={claimed_rgs},authoritative={auth_rgs}"
                 ));
@@ -169,11 +169,20 @@ pub fn verify_answer_claims_full(input: &VClaimInput, answer_text: &str) -> VCla
         }
     }
     if let Some(auth_inc) = input.authoritative_incidents {
-        let inc_labels = &["활성 인시던트", "진행 인시던트", "active incidents"];
+        let inc_labels = &[
+            "활성 인시던트",
+            "진행 인시던트",
+            "진행 중인 인시던트",
+            "미해결 인시던트",
+            "열린 인시던트",
+            "active incidents",
+            "open incidents",
+        ];
         let claimed_inc = extract_markdown_table_metric(trimmed, inc_labels)
             .or_else(|| extract_prose_metric(trimmed, inc_labels));
         if let Some(claimed_inc) = claimed_inc {
-            if claimed_inc != auth_inc {
+            // A subset ("critical 활성 인시던트 1건") is fine once the answer also states the total.
+            if claimed_inc != auth_inc && !states_number(trimmed, auth_inc) {
                 violations.push(format!(
                     "numeric_incident_mismatch:claimed={claimed_inc},authoritative={auth_inc}"
                 ));

@@ -331,6 +331,33 @@ changes that reading. The samples are small, provider latency was uncontrolled, 
 identical prompts favor every variant equally. No latency distribution, SLO qualification, or
 monetary saving is claimed.
 
+### Released Console chat evidence check (2026-12-26)
+
+The released Console chat (`console_rs`) reads PostgreSQL evidence first, asks the narrator model
+once, and checks the answer against that evidence. A question that needs the model question form
+waits at most 2.5 s in total for it, then continues with the evidence alone.
+
+Counts reach the model as complete ledger totals, never as the length of a capped list. A capped
+list states how many rows it shows of the total. A failed read is unmeasured, not zero.
+"Resources" means Azure resources, not every ontology node. Incidents that are open and those that
+were ever recorded are separate counts. A target named in the question keeps its incidents and
+change history after it leaves the inventory. Each inference states high, medium, or low
+confidence, and the level follows from the kind of evidence it rests on.
+
+The three starter questions and 38 other Korean and English questions ran on one local Console
+against live data, up to four at a time:
+
+| Measure | p50 | p95 | Longest |
+|---------|----:|----:|--------:|
+| First text | 1.1 s | 2.6 s | 3.4 s |
+| Complete answer | 2.5 s | 5.5 s | 7.5 s |
+
+No answer was held back or generated twice. The complete answer stayed inside the
+`chatops-latency-v1` ceilings. The first text narrowly missed its 1.0 s p50 and 2.5 s p95 ceilings:
+the model's own first token takes about 0.8 to 1.4 s, and a question that needs the form adds 1.5 to
+2.3 s before it. Earlier runs the same day gave a first-text p50 of up to 1.3 s and p95 of up to 3.2 s,
+so provider latency moves these values. The sample is too small and local to qualify either stage.
+
 ## Synthetic chat and prompt inspection
 
 The [Command deck](../../../mocks/ui/deck.html) mock keeps conclusions, evidence gaps, and

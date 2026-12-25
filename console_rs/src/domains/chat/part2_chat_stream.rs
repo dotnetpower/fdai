@@ -233,6 +233,14 @@ pub(super) async fn api_chat_stream(
                 conv_kind = ConversationalKind::Operational;
             }
         }
+        // Without a form nothing says that this is small talk. The ledgers cost a fraction of a
+        // second, and an answer without them can only say that nothing was measured.
+        if catalog_snap.is_some()
+            && semantic_form.is_none()
+            && conv_kind == ConversationalKind::GeneralOpenEnded
+        {
+            conv_kind = ConversationalKind::Operational;
+        }
         let is_operational_followup = history_turns > 0
             && !conv_kind.skips_db_lookup()
             && semantic_form.as_ref().map_or(true, |f| f.is_operational);
@@ -336,10 +344,6 @@ pub(super) async fn api_chat_stream(
             }
             let t_db = Instant::now();
             let need_handover_ledger = is_handover_prompt(effective_query_prompt);
-            let need_alerts_ledger = is_operational_alert_prompt(effective_query_prompt)
-                || effective_query_prompt.contains("인시던트")
-                || effective_query_prompt.contains("장애")
-                || effective_query_prompt.to_ascii_lowercase().contains("incident");
             let (ev, tb, focus_ev, handover_val, alerts_pair) = tokio::select! {
                 _ = tx.closed() => return,
                 res = async {
@@ -354,17 +358,7 @@ pub(super) async fn api_chat_stream(
                                 None
                             }
                         },
-                        async {
-                            if need_alerts_ledger {
-                                let (aq, dlv) = tokio::join!(
-                                    crate::repos::operations::fetch_alert_quality(&state_bg.db),
-                                    crate::repos::operations::fetch_conversation_delivery(&state_bg.db),
-                                );
-                                Some((aq, dlv))
-                            } else {
-                                None
-                            }
-                        },
+                        super::ledger_census_context::fetch_alert_ledgers_if_asked(&state_bg.db, effective_query_prompt),
                     )
                 } => res,
             };
@@ -470,37 +464,13 @@ pub(super) async fn api_chat_stream(
                         tool_prefix.push_str("\n\n");
                     }
                     if let Some((ref aq, ref dlv)) = alerts_ledger_pair {
-                        let ack = aq.get("ack_summary").unwrap_or(&Value::Null);
-                        let open_c = ack.get("open").and_then(Value::as_u64).unwrap_or(0);
-                        let ack_c = ack.get("acknowledged").and_then(Value::as_u64).unwrap_or(0);
-                        let res_c = ack.get("resolved").and_then(Value::as_u64).unwrap_or(0);
-                        let tot_c = ack.get("total").and_then(Value::as_u64).unwrap_or(0);
-                        let dlv_cnt = dlv.get("count").and_then(Value::as_u64).unwrap_or(0);
-                        let mut al_lines = vec![
-                            String::from("[LIVE OPERATIONAL ALERTS & CHANNEL BREAKER LEDGER (PostgreSQL measured · /operations/alert-quality, /settings/integrations?tab=delivery)]"),
-                            format!("- Operational alerts total: {tot_c} (open={open_c}, acknowledged={ack_c}, resolved={res_c}) | Outbound delivery receipts: {dlv_cnt}"),
-                        ];
-                        if let Some(brks) = dlv.get("breakers").and_then(Value::as_array) {
-                            for b in brks.iter().take(4) {
-                                let ch = b.get("channel_kind").and_then(Value::as_str).unwrap_or("");
-                                let mode = b.get("mode").and_then(Value::as_str).unwrap_or("");
-                                let reason = b.get("reason").and_then(Value::as_str).unwrap_or("");
-                                if !ch.is_empty() {
-                                    al_lines.push(format!("  - Channel breaker [{ch}]: mode={mode}, reason={reason}"));
-                                }
-                            }
-                        }
-                        if let Some(op_list) = aq.get("operational_alerts").and_then(Value::as_array) {
-                            for a in op_list.iter().filter(|x| x.get("state").and_then(Value::as_str) == Some("open")).take(6) {
-                                let sev = a.get("severity").and_then(Value::as_str).unwrap_or("high");
-                                let cat = a.get("category").and_then(Value::as_str).unwrap_or("");
-                                let title = a.get("title").and_then(Value::as_str).unwrap_or("");
-                                al_lines.push(format!("  - Open alert [{sev}] {cat}: {title}"));
-                            }
-                        }
-                        al_lines.push(String::from("- NEVER claim operational alert counts are unmeasured; cite the exact measured alert and channel breaker numbers above."));
-                        tool_prefix.push_str(&al_lines.join("\n"));
+                        tool_prefix.push_str(&super::ledger_census_context::operational_alert_lines(aq, dlv).join("\n"));
                         tool_prefix.push_str("\n\n");
+                        merge_causal_ids_into_vclaim(
+                            &mut v_in,
+                            &mut v_ctx,
+                            &super::ledger_census_context::operational_alert_identifiers(aq),
+                        );
                     }
                     if let Some(ref k8s) = tool_bundle.k8s_report {
                         let k8s_blk = k8s.to_evidence_block(&req.prompt);
@@ -681,8 +651,8 @@ pub(super) async fn api_chat_stream(
                         "status": "done",
                         "duration_ms": pre_pol_ms,
                         "summary": format!(
-                            "활성 규칙 {}개 · 정책 {}개 · 인시던트 {}건 · 운영 이력 {}건 대조",
-                            ev.rules_total, ev.policies_total, ev.incidents_total, ev.audits_total
+                            "활성 규칙 {}개 · 정책 {}개 · 미해결 인시던트 {}건 · 운영 이력 {}건 대조",
+                            ev.rules_total, ev.policies_total, ev.incidents_open_total, ev.audits_total
                         ),
                         "queries": pol_queries
                     }),
@@ -710,8 +680,8 @@ pub(super) async fn api_chat_stream(
                     }
                 }
                 let ready_label = format!(
-                    "실측 자료 확보 (리소스 {}건 · 인시던트 {}건 · 감사 {}건) · Bragi 답변 작성 중…",
-                    ev.resources_total, ev.incidents_total, ev.audits_total
+                    "실측 자료 확보 (Azure 리소스 {}건 · 미해결 인시던트 {}건 · 감사 {}건) · Bragi 답변 작성 중…",
+                    ev.azure_resources_total, ev.incidents_open_total, ev.audits_total
                 );
                 let active_inc_line = ev
                     .incidents
@@ -736,7 +706,7 @@ pub(super) async fn api_chat_stream(
                         "resources": ev.resources_total,
                         "azure_resources": ev.azure_resources_total,
                         "links": ev.links_total,
-                        "incidents": ev.incidents_total,
+                        "incidents": ev.incidents_open_total,
                         "audits": ev.audits_total,
                         "active_incident": active_inc_line,
                         "observed_at_kst": format_iso_utc_to_kst(&ev.latest_audit_at),
@@ -1379,6 +1349,12 @@ pub(super) async fn api_chat_messages(
             conv_kind = ConversationalKind::Operational;
         }
     }
+    if catalog_snap.is_some()
+        && semantic_form.is_none()
+        && conv_kind == ConversationalKind::GeneralOpenEnded
+    {
+        conv_kind = ConversationalKind::Operational;
+    }
     let is_operational_followup = history_turns > 0
         && !conv_kind.skips_db_lookup()
         && semantic_form.as_ref().map_or(true, |f| f.is_operational);
@@ -1405,9 +1381,9 @@ pub(super) async fn api_chat_messages(
                     || semantic_form.as_ref().map_or(true, |f| f.is_operational))));
     let intent_ms = u64::try_from(t_intent.elapsed().as_millis()).unwrap_or(0);
 
-    let (db_evidence, tool_bundle, focus_ledger_ev, db_query_ms) = if should_query_db {
+    let (db_evidence, tool_bundle, focus_ledger_ev, alerts_ledger_pair, db_query_ms) = if should_query_db {
         let t_db = Instant::now();
-        let (ev, tb, focus_ev) = tokio::join!(
+        let (ev, tb, focus_ev, alerts_pair) = tokio::join!(
             query_chat_evidence_with_form(
                 &state.db,
                 effective_query_prompt,
@@ -1420,11 +1396,12 @@ pub(super) async fn api_chat_messages(
                 effective_query_prompt,
                 req.focus_context.as_ref(),
             ),
+            super::ledger_census_context::fetch_alert_ledgers_if_asked(&state.db, effective_query_prompt),
         );
         let ms = u64::try_from(t_db.elapsed().as_millis()).unwrap_or(0);
-        (ev, tb, Some(focus_ev), Some(ms))
+        (ev, tb, Some(focus_ev), alerts_pair, Some(ms))
     } else {
-        (None, AutonomousToolBundle::default(), None, None)
+        (None, AutonomousToolBundle::default(), None, None, None)
     };
 
     let inject_db_context = db_evidence.as_ref().is_some_and(|ev| {
@@ -1460,6 +1437,17 @@ pub(super) async fn api_chat_messages(
                         focus_ledger_ev.as_ref(),
                     );
                 let mut tool_prefix = String::new();
+                if let Some((ref aq, ref dlv)) = alerts_ledger_pair {
+                    tool_prefix.push_str(
+                        &super::ledger_census_context::operational_alert_lines(aq, dlv).join("\n"),
+                    );
+                    tool_prefix.push_str("\n\n");
+                    merge_causal_ids_into_vclaim(
+                        &mut v_in,
+                        &mut v_ctx,
+                        &super::ledger_census_context::operational_alert_identifiers(aq),
+                    );
+                }
                 if let Some(ref k8s) = tool_bundle.k8s_report {
                     let k8s_blk = k8s.to_evidence_block(&req.prompt);
                     if !k8s_blk.is_empty() {

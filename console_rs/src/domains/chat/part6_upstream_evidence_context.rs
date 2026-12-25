@@ -1,5 +1,8 @@
 //! SRP submodule `part6_upstream_evidence_context` split from `chat`.
 
+use super::ledger_census_context::{
+    incident_list_lines, ledger_census_lines, named_target_evidence_lines,
+};
 #[allow(unused_imports)]
 use super::*;
 
@@ -122,6 +125,7 @@ pub(super) fn build_upstream_evidence_context(
         let sf = q_state_filter.unwrap_or("");
         let mut seen_fc: std::collections::HashSet<&str> = std::collections::HashSet::new();
         let mut matching_names: Vec<String> = Vec::new();
+        let mut state_unmeasured: Vec<String> = Vec::new();
         let mut exact_cnt: usize = 0;
         for r in ev
             .state_anomalies
@@ -131,7 +135,9 @@ pub(super) fn build_upstream_evidence_context(
             if !seen_fc.insert(r.id.as_str()) {
                 continue;
             }
-            if !state_matches_filter(&r.state, sf) {
+            let state_matches = state_matches_filter(&r.state, sf);
+            let only_provisioned = sf == "running" && is_provisioning_success(&r.state);
+            if !state_matches && !only_provisioned {
                 continue;
             }
             if !q_rg_filters.is_empty()
@@ -149,6 +155,10 @@ pub(super) fn build_upstream_evidence_context(
             if !q_excl_hints.is_empty()
                 && resource_matches_type_hints(&r.resource_type, &r.id, &r.name, &q_excl_hints)
             {
+                continue;
+            }
+            if only_provisioned {
+                state_unmeasured.push(format!("{} [{}]", r.name, r.resource_type));
                 continue;
             }
             exact_cnt += 1;
@@ -176,10 +186,17 @@ pub(super) fn build_upstream_evidence_context(
                 matching_names.join(", ")
             ));
         }
+        if !state_unmeasured.is_empty() {
+            lines.push(format!(
+                "[RUNTIME STATE UNMEASURED] {} more matching resource(s) report only that provisioning succeeded, which does not say whether they run. Do not add them to the running count; name them separately: [{}]",
+                state_unmeasured.len(),
+                state_unmeasured.iter().take(12).cloned().collect::<Vec<_>>().join(", ")
+            ));
+        }
     }
 
     lines.push(format!(
-        "Ledger Totals: azure_subscriptions={}, azure_arm_resources={} (azure_connected={}, azure_isolated={}, azure_resource_groups={}, distinct_azure_types={}), total_ontology_nodes={} (includes non-Azure/history/catalog ontology nodes), connected_nodes={}, isolated_nodes={} (isolated_by_type=[{}]), broken_links={}, failed_resources={}, stopped_or_deallocated={}{}, hil_pending={}, governance_docs=(uploaded={}, chunks={}, catalog={}), framework_controls={}, ontology_links={}, active_rules={}, policies={}, audit_log={} (latest_seq={}), incidents={}, outbound_deliveries={}, llm_invocations={}",
+        "Ledger Totals: azure_subscriptions={}, azure_arm_resources={} (azure_connected={}, azure_isolated={}, azure_resource_groups={}, distinct_azure_types={}), total_ontology_nodes={} (includes non-Azure/history/catalog ontology nodes), connected_nodes={}, isolated_nodes={} (isolated_by_type=[{}]), broken_links={}, failed_resources={}, stopped_or_deallocated={}{}, hil_pending={}, governance_docs=(uploaded={}, chunks={}, catalog={}), framework_controls={}, ontology_links={}, active_rules={}, policies={}, audit_log={} (latest_seq={}), outbound_deliveries={}, llm_invocations={}",
         distinct_subscriptions,
         ev.azure_resources_total,
         azure_connected_nodes,
@@ -204,10 +221,11 @@ pub(super) fn build_upstream_evidence_context(
         ev.policies_total,
         ev.audits_total,
         latest_audit_seq_label,
-        ev.incidents_total,
         ev.deliveries_total,
         ev.llm_invocations_total
     ));
+    lines.extend(ledger_census_lines(ev, &fmt_kst));
+    lines.extend(named_target_evidence_lines(ev, &fmt_kst));
     if ev.azure_resources_total > 0 && azure_isolated_nodes == 0 && isolated_nodes > 0 {
         lines.push(format!(
             "Ontology Isolation Breakdown Note: All {} active Azure ARM resources are connected (azure_isolated=0). The {} isolated ontology nodes are non-Azure metadata/historical records ([{}]: e.g., Change/CostObservation history of retired resources whose links were pruned to keep broken_links=0, or unbound static ActionType/SignalType catalog entries). Never say Azure resources are isolated; distinguish active Azure resources from non-Resource ontology nodes.",
@@ -272,7 +290,7 @@ pub(super) fn build_upstream_evidence_context(
         }
         if !rb.display_name_available {
             lines.push(String::from(
-                "IMPORTANT (IAM/RBAC Epistemic Boundary): The local ontology snapshot records Azure RBAC `principalId` (Object ID), `principalType`, `roleDefinitionId`, and `scope`, NOT Microsoft Entra ID UPNs/display names (e.g. which Object ID maps to 'admin') and NOT directory users without RBAC role assignments. Lead with this explicit boundary first, present the observed User principals table strictly by Object ID and roles, clearly separate any inference (e.g., an Owner-privileged principal may correspond to the admin account) as an inference rather than a confirmed fact, and suggest verifying exact UPNs via `az role assignment list --all --query \"[?principalType=='User']\"` or Microsoft Graph."
+                "IMPORTANT (IAM/RBAC Epistemic Boundary): The snapshot records RBAC `principalId` (Object ID), `principalType`, `roleDefinitionId` and `scope`, NOT Microsoft Entra ID UPNs/display names and NOT directory users without role assignments. Lead with this explicit boundary first, present the observed User principals table strictly by Object ID and roles, label any guess about who a principal is as inference, not fact, and suggest verifying exact UPNs via `az role assignment list --all --query \"[?principalType=='User']\"` or Microsoft Graph."
             ));
         }
     }
@@ -410,9 +428,9 @@ pub(super) fn build_upstream_evidence_context(
         }
         if ev.rule_findings_total > 0 && !ev.rule_finding_counts.is_empty() {
             lines.push(format!(
-                "Measured Rule Violations (ontology_finding, total_findings={}, distinct_violated_rules={}):",
+                "Open Rule Violations (complete total={}; rules below shown={} by violation count, most first):",
                 ev.rule_findings_total,
-                ev.rule_finding_counts.len()
+                ev.rule_finding_counts.len().min(25)
             ));
             for (rid, sev, cnt) in ev.rule_finding_counts.iter().take(25) {
                 lines.push(format!("- {rid} (severity={sev}, violated_count={cnt})"));
@@ -468,8 +486,9 @@ pub(super) fn build_upstream_evidence_context(
             lines.push(entry);
         }
         lines.push(format!(
-            "IMPORTANT (Rules): All {} operational rules are grounded above; never fabricate nonexistent rule IDs. Cite /governance/rules for full evaluation details.",
-            ev.observed_rules.len()
+            "IMPORTANT (Rules): {} of {} active rules were read for this answer; never invent rule IDs. Details: /governance/rules.",
+            ev.observed_rules.len(),
+            rules_total_usize
         ));
     }
 
@@ -672,7 +691,7 @@ pub(super) fn build_upstream_evidence_context(
             let listed = rg_lines.len();
             let total = ev.resource_groups_total.max(listed as i64);
             lines.push(format!(
-                "\nObserved Azure Resource Groups (measured_total={total}, listed={listed}{scope_hdr}):"
+                "\nObserved Azure Resource Groups (measured_total={total}, listed={listed}{scope_hdr}; largest first):"
             ));
             lines.push(format!(
                 "By Region: {} | Azure-managed auto-created: MC_* (AKS)={mc_count}, ME_* (Container Apps Env)={me_count}",
@@ -681,12 +700,15 @@ pub(super) fn build_upstream_evidence_context(
             lines.extend(rg_lines);
             if (listed as i64) < total {
                 lines.push(format!(
-                    "... ({} additional measured resource group(s) omitted to fit context budget; exact measured total is {total})",
-                    total - listed as i64
+                    "... ({} more group(s) omitted, each with at most {} resources, so the ranking above is complete for the groups it lists; exact total is {total})",
+                    total - listed as i64,
+                    ev.observed_resource_groups
+                        .get(listed)
+                        .map_or(0, |rg| rg.resource_count)
                 ));
             }
             lines.push(format!(
-                "IMPORTANT: The measured total is {total} Azure resource groups in ontology_resource. Group or summarize clearly by region with exact counts, provisioning state, and Azure-managed MC_*/ME_* distinction; never report a smaller total."
+                "IMPORTANT: The exact total is {total} Azure resource groups; never report a smaller one. Summarize by region with counts, state and the Azure-managed MC_*/ME_* distinction."
             ));
             let sel = req.selected_node.trim();
             if !sel.is_empty()
@@ -755,19 +777,6 @@ pub(super) fn build_upstream_evidence_context(
     }
 
     if state_prompt && !scoped_rg_active {
-        let summarize_by_type = |rows: &[&crate::repos::chat::ChatResourceStateRow]| -> String {
-            let mut by_type: std::collections::BTreeMap<&str, usize> =
-                std::collections::BTreeMap::new();
-            for r in rows {
-                *by_type.entry(r.resource_type.as_str()).or_insert(0) += 1;
-            }
-            by_type
-                .into_iter()
-                .map(|(t, c)| format!("{t}={c}"))
-                .collect::<Vec<_>>()
-                .join(", ")
-        };
-
         let failed_rows: Vec<&crate::repos::chat::ChatResourceStateRow> = ev
             .state_anomalies
             .iter()
@@ -1014,7 +1023,7 @@ pub(super) fn build_upstream_evidence_context(
             }
         }
         lines.push(String::from(
-            "IMPORTANT: Answer directly from the exact measured rows above (every name, resource group, location, and state). Note which related types had 0 instances (e.g., if only postgresql-server exists among DB types, state 0 MySQL/SQL DB/Cosmos DB). Always include the observation timestamp from Observation Freshness."
+            "IMPORTANT: Answer directly from the rows above (name, resource group, location, state). Say which related types had 0 instances (e.g. only postgresql-server exists, 0 MySQL/SQL DB/Cosmos DB). Include the time from Observation Freshness."
         ));
     } else if !ev.state_anomalies.is_empty() && !rg_prompt {
         let failed_rows: Vec<&crate::repos::chat::ChatResourceStateRow> = ev
@@ -1030,8 +1039,9 @@ pub(super) fn build_upstream_evidence_context(
             .collect();
         if !failed_rows.is_empty() {
             lines.push(format!(
-                "\nObserved Failed / Degraded Resources (measured_count={}):",
-                failed_rows.len()
+                "\nObserved Failed / Degraded Resources (measured_count={}, by_type=[{}]):",
+                failed_rows.len(),
+                summarize_by_type(&failed_rows)
             ));
             for r in failed_rows.iter().take(12) {
                 lines.push(format!(
@@ -1095,7 +1105,7 @@ pub(super) fn build_upstream_evidence_context(
             }
         }
         lines.push(String::from(
-            "IMPORTANT: Report the exact 24h ontology update counts, audit_log 24h count, state transition history, and exact observation timestamps (KST/UTC). Explicitly state the coverage boundary: local ontology DB records inventory observation updates, state transitions, and FDAI audit_log, whereas live Azure Activity Log caller/write events require the Azure Activity Log connector."
+            "IMPORTANT: Report the exact counts and observation times (KST/UTC) above and state what they cover: inventory updates, state transitions and the FDAI audit_log. Live Azure Activity Log caller/write events need the Azure Activity Log connector."
         ));
     }
 
@@ -1192,7 +1202,10 @@ pub(super) fn build_upstream_evidence_context(
     }
 
     if !ev.matched_links.is_empty() && !focused_inventory {
-        lines.push(String::from("\nOntology Lineage Links:"));
+        lines.push(format!(
+            "\nOntology Lineage Links (a sample of {} shown, not a total):",
+            ev.matched_links.len().min(6)
+        ));
         for l in ev.matched_links.iter().take(6) {
             lines.push(format!(
                 "- {} -[{}]-> {}",
@@ -1208,20 +1221,7 @@ pub(super) fn build_upstream_evidence_context(
         .iter()
         .filter(|i| incident_relevant_to_query(req, ev, i))
         .collect();
-    if !relevant_incidents.is_empty() {
-        lines.push(String::from("\nRelevant Active Incidents:"));
-        for i in relevant_incidents.iter().take(4) {
-            lines.push(format!(
-                "- {} target={} vertical={} severity={} state={}",
-                i.incident_number, i.target_resource, i.vertical, i.severity, i.state
-            ));
-        }
-    } else if !ev.incidents.is_empty() {
-        lines.push(format!(
-            "\nNote: {} unrelated incident(s) exist in other scopes (do not conflate with the user's target).",
-            ev.incidents.len()
-        ));
-    }
+    lines.extend(incident_list_lines(ev, &relevant_incidents, &fmt_kst));
 
     if !ev.audit_actor_summary_24h.is_empty() {
         let actor_parts: Vec<String> = ev
@@ -1740,4 +1740,16 @@ pub(super) fn disambiguate_resource_label(id: &str, name: &str, is_dup: bool) ->
         .rev()
         .collect();
     format!("{name} ({short_tail})")
+}
+
+fn summarize_by_type(rows: &[&crate::repos::chat::ChatResourceStateRow]) -> String {
+    let mut by_type: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
+    for r in rows {
+        *by_type.entry(r.resource_type.as_str()).or_insert(0) += 1;
+    }
+    by_type
+        .into_iter()
+        .map(|(t, c)| format!("{t}={c}"))
+        .collect::<Vec<_>>()
+        .join(", ")
 }

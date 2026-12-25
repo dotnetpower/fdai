@@ -765,3 +765,69 @@ fn utc_z_followed_by_korean_text_does_not_panic() {
     assert!(!has_utc_z_labeled_as_kst("2026-12-04T02:00:00Z (한국 시간 11시)"));
     assert!(has_utc_z_labeled_as_kst("2026-12-04T02:00:00Z (KST)에 재시작되었습니다."));
 }
+
+#[test]
+fn a_narrower_noun_is_not_read_as_the_inventory_total() {
+    for text in [
+        "총 47개의 리소스 그룹이 있습니다.",
+        "총 10대의 중지된 리소스가 있습니다.",
+        "총 12개 리소스 유형입니다.",
+        "| 전체 리소스 그룹 | 47개 |",
+        "실패 상태로 관측된 리소스는 9개입니다.",
+        "a total of 63 incidents, and 9 failed resources",
+        "a total of 47 resource groups",
+    ] {
+        assert_eq!(extract_claimed_total_resources(text), None, "{text}");
+    }
+    for text in [
+        "총 855개의 리소스를 관측했습니다.",
+        "총 **855**개 Azure 리소스입니다.",
+        "| 전체 리소스 | 855 |",
+        "현재 관측된 리소스는 855개입니다.",
+        "a total of 855 observed Azure resources",
+    ] {
+        assert_eq!(extract_claimed_total_resources(&text.to_lowercase()), Some(855), "{text}");
+    }
+}
+
+#[test]
+fn a_wrong_open_incident_count_is_rejected_and_a_subset_with_the_total_passes() {
+    let input = VClaimInput {
+        authoritative_incidents: Some(61),
+        ..VClaimInput::default()
+    };
+    let mismatch = |text: &str| {
+        verify_answer_claims_full(&input, text)
+            .violations
+            .iter()
+            .any(|v| v.starts_with("numeric_incident_mismatch"))
+    };
+    assert!(mismatch("현재 미해결 인시던트 3건이 있습니다."));
+    assert!(mismatch("There are open incidents: 3."));
+    assert!(!mismatch("현재 미해결 인시던트 61건이 있습니다."));
+    assert!(!mismatch("전체 61건 중 critical 활성 인시던트 1건을 먼저 확인하세요."));
+}
+
+#[test]
+fn states_number_reads_separators_and_whole_numbers_only() {
+    assert!(states_number("알림 1,378건", 1378));
+    assert!(!states_number("알림 13780건", 1378));
+}
+
+#[test]
+fn a_date_after_a_metric_label_is_not_a_count() {
+    let input = VClaimInput {
+        epistemic_mode: String::from("observed_fact"),
+        authoritative_failed_resources: Some(9),
+        ..Default::default()
+    };
+    let mismatches = |answer: &str| {
+        verify_answer_claims_full(&input, answer)
+            .violations
+            .iter()
+            .any(|v| v.starts_with("numeric_failed_mismatch"))
+    };
+    assert!(!mismatches("There are nine failed resources as of 2026-12-26 03:11:08 KST."));
+    assert!(!mismatches("실패 리소스는 2026년 12월 26일 기준으로 확인했습니다."));
+    assert!(mismatches("There are failed resources: 12."));
+}

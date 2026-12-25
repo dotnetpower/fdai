@@ -129,6 +129,8 @@ pub struct ChatIncidentRow {
     pub severity: String,
     pub incident_number: String,
     pub target_resource: String,
+    pub title: String,
+    pub opened_at: String,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -222,6 +224,8 @@ pub struct ChatDbEvidence {
     /// Current incidents, in any state, and the unresolved ones among them.
     pub incidents_total: i64,
     pub incidents_open_total: i64,
+    /// Complete ledger counts and the exact lookup of targets that the question names.
+    pub census: ChatLedgerCensus,
     pub hil_pending_total: i64,
     pub deliveries_total: i64,
     pub llm_invocations_total: i64,
@@ -1679,6 +1683,15 @@ pub(super) fn extract_bilingual_rag_terms(prompt: &str) -> Vec<String> {
 pub(super) fn extract_query_keywords(prompt: &str, selected_node: &str) -> Vec<String> {
     let nfc_prompt = fdai_domain_core::korean_text::normalize_hangul_nfc(prompt);
     let prompt = nfc_prompt.as_str();
+    // A function word names no resource, so finding none called "are" proves nothing.
+    const FUNCTION_WORDS: &[&str] = &[
+        "am", "an", "any", "are", "as", "at", "be", "been", "being", "but", "by", "can", "could",
+        "did", "do", "does", "had", "has", "have", "he", "her", "his", "if", "in", "into", "is",
+        "it", "its", "may", "me", "might", "must", "my", "no", "not", "of", "on", "or", "our",
+        "ours", "she", "should", "so", "some", "such", "their", "them", "then", "these", "they",
+        "those", "to", "us", "was", "we", "were", "when", "where", "which", "who", "whose", "will",
+        "would", "yes", "you", "your",
+    ];
     const STOPWORDS: &[&str] = &[
         "the",
         "and",
@@ -1709,6 +1722,10 @@ pub(super) fn extract_query_keywords(prompt: &str, selected_node: &str) -> Vec<S
         "about",
         "current",
         "currently",
+        "right",
+        "now",
+        "today",
+        "open",
         "many",
         "total",
         "count",
@@ -1746,7 +1763,10 @@ pub(super) fn extract_query_keywords(prompt: &str, selected_node: &str) -> Vec<S
     let mut out: Vec<String> = Vec::new();
     let mut push_unique = |tok: String| {
         let low = tok.trim().to_ascii_lowercase();
-        if low.len() < 2 || STOPWORDS.contains(&low.as_str()) {
+        if low.len() < 2
+            || STOPWORDS.contains(&low.as_str())
+            || FUNCTION_WORDS.contains(&low.as_str())
+        {
             return;
         }
         if !out.iter().any(|existing| existing == &low) && out.len() < 10 {

@@ -30,6 +30,7 @@ use part2_is_concrete_instance_identif::{
     extract_claimed_total_resources, extract_leading_iso_year, extract_markdown_table_metric,
     extract_prose_metric, find_implausible_future_iso_year, has_utc_z_labeled_as_kst,
     is_concrete_instance_identifier, is_plain_cloud_alnum_instance, parse_leading_int,
+    states_number,
 };
 
 #[cfg(test)]

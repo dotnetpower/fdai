@@ -59,6 +59,7 @@ pub(super) fn live_monitor_screen_ask_never_misroutes_to_focus_cost_and_grounds_
             vertical: String::from("resilience"),
             severity: String::from("high"),
             target_resource: String::from("gpu-validation"),
+            ..Default::default()
         }],
         ..ChatDbEvidence::default()
     };

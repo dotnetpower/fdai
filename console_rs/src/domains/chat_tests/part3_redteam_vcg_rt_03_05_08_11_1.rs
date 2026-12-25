@@ -346,6 +346,7 @@ pub(super) fn chat_w01_to_w30_regression_invariants() {
         vertical: String::from("resilience"),
         severity: String::from("high"),
         target_resource: String::new(),
+        ..Default::default()
     };
     assert!(!incident_relevant_to_query(
         &req_cost, &ev_empty, &empty_inc

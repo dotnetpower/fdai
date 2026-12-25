@@ -939,14 +939,18 @@ pub(super) fn state_matches_filter(state: &str, filter: &str) -> bool {
                 || st.contains("pause")
         }
         "failed" => st.contains("fail") || st.contains("error") || st.contains("unhealthy"),
+        // `Succeeded` says that provisioning finished, not that the resource runs.
         "running" => {
             st.contains("run")
-                || st.contains("ready")
-                || st.contains("succeed")
-                || st.contains("active")
+                || matches!(st.trim(), "ready" | "active" | "online" | "available" | "started")
         }
         _ => true,
     }
+}
+
+/// Provisioning finished and no runtime state was collected, so whether it runs is unmeasured.
+pub(super) fn is_provisioning_success(state: &str) -> bool {
+    state.trim().eq_ignore_ascii_case("succeeded")
 }
 
 /// Select topology graph seed IDs strictly aligned with the user's question intent, resource family,
