@@ -589,6 +589,77 @@ async fn stencil_policy_enforces_fail_closed_routes_apis_redirects_and_html_inje
 }
 
 #[tokio::test]
+async fn every_builtin_edition_opens_alert_links_and_the_apis_its_panels_read(
+) -> Result<(), Box<dyn std::error::Error>> {
+    for edition in [
+        "lite-observe-alert",
+        "standard-sre",
+        "full-enterprise",
+        "role-sre-agent",
+        "role-change-management",
+        "role-security-watch",
+        "role-finops-cost",
+    ] {
+        let policy = stencil::StencilPolicy::from_layers(
+            stencil::StencilLayerInput::default(),
+            stencil::StencilLayerInput {
+                edition: Some(edition),
+                enforce: Some("1"),
+                ..stencil::StencilLayerInput::default()
+            },
+        )?;
+        let has_risk = policy.is_panel_enabled("vulnerability-risk");
+        let app = build_router(test_state().with_stencil(policy));
+        // Every route `build_console_alert_deep_link` can produce.
+        for route in [
+            "/operations/vulnerability-risk",
+            "/overview/cost-governance",
+            "/governance/rules",
+            "/operations/live",
+        ] {
+            let mut uri = format!("{route}?alert=alt-01");
+            for _ in 0..2 {
+                let resp = app
+                    .clone()
+                    .oneshot(Request::builder().uri(&uri).body(Body::empty())?)
+                    .await?;
+                if resp.status() == StatusCode::OK {
+                    uri.clear();
+                    break;
+                }
+                assert_eq!(resp.status(), StatusCode::TEMPORARY_REDIRECT, "{edition}: {uri}");
+                uri = resp.headers()[header::LOCATION].to_str()?.to_string();
+                assert!(uri.ends_with("?alert=alt-01"), "{edition}: {uri}");
+            }
+            assert!(uri.is_empty(), "{edition}: {route} never opens a page");
+        }
+        for (path, readable) in [
+            ("/api/v1/governance/scope", true),
+            ("/api/v1/operations/security", has_risk),
+        ] {
+            let resp = app
+                .clone()
+                .oneshot(Request::builder().uri(path).body(Body::empty())?)
+                .await?;
+            assert_eq!(
+                !resp.headers().contains_key("x-fdai-stencil-blocked"),
+                readable,
+                "{edition}: {path}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn alert_link_id_accepts_only_dispatcher_ids() {
+    assert_eq!(alert_link_id(Some("x=1&alert=alt_01-A")), Some("alt_01-A"));
+    for bad in [None, Some("x=1"), Some("alert="), Some("alert=a%0d%0ab"), Some("alert=//evil.example")] {
+        assert_eq!(alert_link_id(bad), None);
+    }
+}
+
+#[tokio::test]
 async fn every_builtin_edition_serves_the_full_users_and_permissions_surface(
 ) -> Result<(), Box<dyn std::error::Error>> {
     for edition in [
