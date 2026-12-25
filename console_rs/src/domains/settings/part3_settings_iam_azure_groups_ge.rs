@@ -2,6 +2,8 @@
 
 #[allow(unused_imports)]
 use super::*;
+use super::part5f_alert_mail::merged_integrations;
+use fdai_adapter_cloud::alert_mail::MailLevels;
 
 pub(super) async fn api_settings_iam_azure_groups_get(State(state): State<AppState>) -> Response {
     let saved_profile = if state.db.is_configured() {
@@ -1428,6 +1430,9 @@ pub(super) struct IntegrationsPatchRequest {
     pub(super) custom_email: Option<String>,
     /// Language of the alert mail, `ko` or `en`.
     pub(super) email_lang: Option<String>,
+    /// How alerts of each severity leave by mail: `now`, `digest`, or `off`.
+    pub(super) email_levels: Option<Value>,
+    pub(super) email_digest_hours: Option<u64>,
     pub(super) ocr_provider: Option<String>,
 }
 
@@ -1445,7 +1450,13 @@ pub(super) async fn api_settings_integrations_patch(
         };
     let email_mode = req.email_mode.as_deref().map(str::trim);
     let ocr_provider = req.ocr_provider.as_deref().map(str::trim);
-    if email_mode.is_none() && ocr_provider.is_none() && req.custom_email.is_none() {
+    if email_mode.is_none()
+        && ocr_provider.is_none()
+        && req.custom_email.is_none()
+        && req.email_lang.is_none()
+        && req.email_levels.is_none()
+        && req.email_digest_hours.is_none()
+    {
         return settings_json_response(
             StatusCode::BAD_REQUEST,
             json!({
@@ -1486,6 +1497,15 @@ pub(super) async fn api_settings_integrations_patch(
             }),
         );
     }
+    if !MailLevels::accepts(req.email_levels.as_ref(), req.email_digest_hours) {
+        return settings_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "invalid_email_levels",
+                "message": "email_levels must map critical, high, medium, or low to 'now', 'digest', or 'off', and email_digest_hours must be 1, 4, or 24"
+            }),
+        );
+    }
     let normalized_ocr = if let Some(ocr) = ocr_provider {
         match ocr {
             "local_rust" | "local_python" => Some("local_rust"),
@@ -1504,20 +1524,19 @@ pub(super) async fn api_settings_integrations_patch(
         None
     };
 
-    let normalized = json!({
-        "email_mode": email_mode.unwrap_or("login"),
-        "custom_email": if email_mode == Some("custom") {
-            req.custom_email.as_deref().map(str::trim)
-        } else {
-            None
-        },
-        "email_lang": req.email_lang.as_deref().unwrap_or("ko"),
-        // Core has no other way to know which address opens this Console.
-        "console_origin": console_origin(&headers),
-        "ocr_provider": normalized_ocr.unwrap_or("local_rust"),
-        "secrets_exposed": false,
-        "execution_authority": false
-    });
+    // A screen that could not read the saved values must not replace them with its defaults.
+    let saved = if state.db.is_configured() {
+        match repos::settings::fetch_kv_exact(&state.db, "settings:integrations:v1").await {
+            Ok(saved) => saved.map(|(value, _)| value).unwrap_or_default(),
+            Err(_) => {
+                return settings_persistence_failure("settings-integrations", "database_unavailable");
+            }
+        }
+    } else {
+        Value::Null
+    };
+    let normalized =
+        merged_integrations(&saved, &req, normalized_ocr, console_origin(&headers).into());
 
     if state.db.settings_mutations_allowed() {
         let idem = extract_idempotency_key(&headers, "settings-integrations-patch");

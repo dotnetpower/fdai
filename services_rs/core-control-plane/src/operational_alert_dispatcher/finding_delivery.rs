@@ -503,6 +503,7 @@ pub(crate) fn spawn_finding_delivery_worker(dsn: &str) {
     if STARTED.swap(true, Ordering::AcqRel) {
         return;
     }
+    tokio::spawn(super::alert_digest::run_worker(cfg.clone()));
     tokio::spawn(async move {
         let mut ticks = tokio::time::interval(Duration::from_secs(3));
         ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);

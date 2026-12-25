@@ -1787,7 +1787,9 @@
       actions.appendChild(closeBtn);
 
       banner.append(msgWrap, actions);
-      const firstGroup = body.querySelector(".settings-group, .sl-env-stack, .sl-diag-sections");
+      let firstGroup = body.querySelector(".settings-group, .sl-env-stack, .sl-diag-sections");
+      // Some panels wrap their groups, and only a direct child can take the banner before it.
+      while (firstGroup && firstGroup.parentElement !== body) firstGroup = firstGroup.parentElement;
       if (firstGroup) body.insertBefore(banner, firstGroup);
       else body.prepend(banner);
     }

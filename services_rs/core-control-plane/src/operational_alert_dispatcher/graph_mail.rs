@@ -5,11 +5,11 @@
 //! because someone connected Microsoft 365 for reports.
 
 use super::{
-    build_email_relay_payload, extract_console_custom_email_from_json, post_webhook_bounded,
-    AlertTarget, OperationalAlertEvent, WebhookDispatchOutcome, WEBHOOK_TIMEOUT_SECS,
+    email_payload, extract_console_custom_email_from_json, post_webhook_bounded, AlertTarget,
+    WebhookDispatchOutcome, WEBHOOK_TIMEOUT_SECS,
 };
 use crate::effect_observation_gateway::require_internal_control_operator;
-use fdai_adapter_cloud::alert_mail::MailLang;
+use fdai_adapter_cloud::alert_mail::{MailLang, MailLevels, RenderedMail};
 use fdai_adapter_cloud::graph_mail::{
     check_connection, effective_setting, is_mail_address, sign_in, GraphBody, GraphMail,
     GraphMailConfig, GraphMailError, GraphMailSetting, GRAPH_MAIL_CONFIG_KV_KEY,
@@ -40,6 +40,8 @@ const LOGIC_APP_TIMEOUT_SECS: u64 = 15;
 /// Longer than the adapter's own 10 s limit, so the adapter names the failure.
 const SEND_TIMEOUT_SECS: u64 = 11;
 const SETTINGS_TIMEOUT: Duration = Duration::from_secs(2);
+/// Many alerts arrive together, and each one needs the settings.
+const SETTINGS_FRESH: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Default)]
 pub(super) struct MailSettings {
@@ -47,12 +49,13 @@ pub(super) struct MailSettings {
     /// The address of the Console that saved the recipient.
     pub(super) console_origin: Option<String>,
     pub(super) lang: MailLang,
+    pub(super) levels: MailLevels,
     connection: Option<Value>,
     sign_in: Option<Value>,
 }
 
 /// The last settings read, so a short database outage does not silence alert mail.
-static LAST_SETTINGS: OnceLock<RwLock<MailSettings>> = OnceLock::new();
+static LAST_SETTINGS: OnceLock<RwLock<(Option<Instant>, MailSettings)>> = OnceLock::new();
 
 async fn read_mail_settings() -> Option<MailSettings> {
     let dsn = std::env::var("FDAI_DATABASE_URL")
@@ -81,6 +84,7 @@ async fn read_mail_settings() -> Option<MailSettings> {
             let saved: Value = serde_json::from_str(raw).unwrap_or_default();
             settings.console_origin = saved["console_origin"].as_str().map(String::from);
             settings.lang = MailLang::parse(saved["email_lang"].as_str().unwrap_or_default());
+            settings.levels = MailLevels::from_settings(&saved);
         }
     }
     Some(settings)
@@ -91,11 +95,23 @@ pub(super) async fn load_mail_settings() -> MailSettings {
     match tokio::time::timeout(SETTINGS_TIMEOUT, read_mail_settings()).await {
         Ok(Some(settings)) => {
             if let Ok(mut guard) = last.write() {
-                guard.clone_from(&settings);
+                *guard = (Some(Instant::now()), settings.clone());
             }
             settings
         }
-        _ => last.read().map(|guard| guard.clone()).unwrap_or_default(),
+        _ => last.read().map(|guard| guard.1.clone()).unwrap_or_default(),
+    }
+}
+
+/// The settings for sending one alert, at most a few seconds old.
+pub(super) async fn recent_mail_settings() -> MailSettings {
+    let recent = LAST_SETTINGS.get_or_init(RwLock::default).read().ok().and_then(|guard| {
+        let fresh = guard.0.is_some_and(|read| read.elapsed() < SETTINGS_FRESH);
+        fresh.then(|| guard.1.clone())
+    });
+    match recent {
+        Some(settings) => settings,
+        None => load_mail_settings().await,
     }
 }
 
@@ -177,19 +193,29 @@ fn build_target(
     )))
 }
 
-pub(super) fn target(
+/// Where a finished mail goes: the operator's relay if there is one, or else Microsoft 365. `None` when
+/// no way to send is set up.
+pub(super) fn email_target(
     alert_id: &str,
-    event: &OperationalAlertEvent,
+    severity: &str,
+    mail: &RenderedMail,
     console_url: &str,
-    settings: MailSettings,
-) -> Option<AlertTarget> {
-    let route = route(&settings);
-    let recipients = usable_recipients(recipients_from_env(), settings.custom_email);
-    let mail = build_email_relay_payload(alert_id, event, console_url, &recipients, settings.lang);
-    build_target(route, &recipients, &mail).unwrap_or_else(|code| {
-        eprintln!("[operational-alert-dispatcher] channel=email alert={alert_id} code={code}");
-        None
-    })
+    settings: &MailSettings,
+) -> Result<Option<AlertTarget>, &'static str> {
+    let payload = |to: &[String]| email_payload(alert_id, severity, mail, console_url, to);
+    // An operator who set up a relay keeps it.
+    let relay_url = fdai_contracts::runtime_settings::var("FDAI_EMAIL_WEBHOOK_URL")
+        .map(|url| url.trim().to_string())
+        .unwrap_or_default();
+    if !relay_url.is_empty() {
+        let mut recipients = recipients_from_env();
+        if recipients.is_empty() {
+            recipients.extend(settings.custom_email.clone());
+        }
+        return Ok(Some(("email", "default", relay_url, payload(&recipients))));
+    }
+    let recipients = usable_recipients(recipients_from_env(), settings.custom_email.clone());
+    build_target(route(settings), &recipients, &payload(&recipients))
 }
 
 pub(super) fn send_timeout(url: &str) -> Duration {
