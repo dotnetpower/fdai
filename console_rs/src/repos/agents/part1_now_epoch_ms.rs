@@ -580,10 +580,11 @@ pub(super) async fn fetch_correlation_enrichment_for(
         "SELECT COALESCE(correlation_id, ''), \
          COALESCE(canonical_incident_number, canonical_incident_id, ''), \
          COALESCE(projected_severity, ''), \
-         COALESCE(projected_state, '') \
+         COALESCE({}, '') \
          FROM operator_incident_projection \
          WHERE correlation_id IN ({in_list}) \
-         ORDER BY last_seq DESC LIMIT 40"
+         ORDER BY last_seq DESC LIMIT 40",
+        crate::repos::overview::INCIDENT_STATE_SQL
     );
 
     let (hil_opt, inc_opt) = tokio::join!(

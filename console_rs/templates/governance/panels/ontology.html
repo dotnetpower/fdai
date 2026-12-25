@@ -67,18 +67,17 @@
         </div>
         <aside class="wb-col-inspector" id="ontoKgDetailInspector" data-kg-inspector="1" data-float-scrim="none" aria-label="선택 온톨로지 노드 상세 패널">
           <div class="insp-card">
-            <div class="insp-title">선택 노드 상세</div>
-            <div class="insp-kv"><span>식별자</span><strong id="ontoKgInspName">클라우드 리소스</strong></div>
-            <div class="insp-kv"><span>유형</span><strong id="ontoKgInspKind">대상 유형</strong></div>
-            <div class="insp-kv"><span>영역</span><strong id="ontoKgInspComm">클라우드 인프라</strong></div>
-            <div class="insp-kv"><span>연결 수</span><strong id="ontoKgInspDeg">11개 연결</strong></div>
+            <div class="insp-title">기본 정보</div>
+            <div class="insp-kv insp-kv-wrap"><span>분류</span><strong id="ontoKgInspKind">-</strong></div>
+            <div class="insp-kv insp-kv-wrap"><span>정의 버전</span><strong id="ontoKgInspComm">-</strong></div>
+            <div class="insp-kv insp-kv-wrap"><span>연결된 개념</span><strong id="ontoKgInspDeg">-</strong></div>
           </div>
           <div class="insp-card">
-            <div class="insp-title">연결된 관계 (클릭 시 중심으로 이동)</div>
+            <div class="insp-title">연결된 개념 (누르면 그 개념으로 이동)</div>
             <div class="onto-kg-neighbors" id="ontoKgInspRels"></div>
           </div>
           <div class="insp-card">
-            <div class="insp-title">관련 화면 이동</div>
+            <div class="insp-title">관련 화면</div>
             <a class="insp-action-item" href="/governance/architecture" data-action-surface="navigate"><span>시스템 구성도에서 보기</span></a>
             <a class="insp-action-item" href="/governance/blast-radius" data-action-surface="navigate"><span>변경 영향 분석 시뮬레이션</span></a>
             <button type="button" class="insp-action-item" data-open-chat-context data-action-surface="chat"><span>이 노드 AI 채팅에 묻기</span></button>
@@ -515,11 +514,10 @@
       </div>
       <aside class="wb-col-inspector" id="ontoDetailInspector" data-onto-inspector="1" data-float-scrim="none" aria-label="선택 노드 및 데이터 계통 상세 패널">
         <div class="insp-card">
-          <div class="insp-title">선택 항목 상세</div>
-          <div class="insp-kv"><span>식별자</span><strong data-ginsp-name>선택된 항목 없음</strong></div>
-          <div class="insp-kv"><span>유형</span><strong data-ginsp-type>온톨로지 개념 · 인스턴스 대기</strong></div>
-          <div class="insp-kv"><span>상태</span><strong data-ginsp-status>동기화 대기</strong></div>
-          <div class="insp-kv"><span>관계 요약</span><strong data-ginsp-lineage>항목을 선택하면 관계 요약이 표시됩니다</strong></div>
+          <div class="insp-title">기본 정보</div>
+          <div class="insp-kv insp-kv-wrap"><span id="ontoInspTypeKey">리소스 유형</span><strong data-ginsp-type>-</strong></div>
+          <div class="insp-kv insp-kv-wrap"><span id="ontoInspStatusKey">위치</span><strong data-ginsp-status>-</strong></div>
+          <div class="insp-kv insp-kv-wrap"><span id="ontoInspLineageKey">리소스 그룹</span><strong data-ginsp-lineage>-</strong></div>
         </div>
         <div class="insp-card onto-insp-tabs-card">
           <div class="onto-insp-tabs" role="tablist" aria-label="온톨로지 5대 관점 상세 탭">
@@ -543,7 +541,7 @@
           </div>
         </div>
         <div class="insp-card">
-          <div class="insp-title">핵심 액션</div>
+          <div class="insp-title">관련 화면</div>
           <button type="button" class="insp-action-item" data-open-chat-context data-action-surface="chat"><span>이 자산 AI 채팅에 묻기</span></button>
           <a class="insp-action-item" href="/governance/architecture" data-action-surface="navigate"><span>시스템 구성도에서 열기</span></a>
           <a class="insp-action-item" href="/governance/blast-radius" data-action-surface="navigate"><span>변경 영향 분석 시뮬레이션</span></a>

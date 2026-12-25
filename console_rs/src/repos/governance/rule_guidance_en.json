@@ -1,0 +1,710 @@
+{
+  "cache.zone-redundant": {
+    "current_state": "The cache instance runs in a single availability zone (`count(zones) < 2`), so a zone outage can stop the service.",
+    "recommended_config": "Use `remediate.enable-zone-redundancy` to spread the cache across at least two availability zones (`zones` >= 2).",
+    "benefit": "A single zone outage no longer wipes the whole cache and floods the backend database with requests.",
+    "verify": "Check `property.cache.zones` in the latest inventory snapshot and confirm that two or more availability zones are active."
+  },
+  "compute.vm-scale-set.zone-redundancy": {
+    "current_state": "The virtual machine scale set (VMSS) is pinned to one zone or was deployed without a zone.",
+    "recommended_config": "Spread the scale set across two or more availability zones (`zones` >= 2) and turn on zone-balanced scaling.",
+    "benefit": "Scale-out capacity and load-balanced traffic keep working even when one availability zone fails.",
+    "verify": "Confirm that `property.compute.vm-scale-set.zones` lists two or more zones and that the T0 evaluation is compliant."
+  },
+  "compute.vm.environment-tag.required": {
+    "current_state": "The virtual machine has no `environment` tag, so its operating tier and lifecycle policy cannot be determined.",
+    "recommended_config": "Add a standard `environment` tag (for example prod, staging, or dev) with the `remediate.tag-add` template.",
+    "benefit": "Production, staging, and development are told apart reliably, so change safety, patch schedules, and cost policies apply correctly.",
+    "verify": "Confirm that `property.compute.vm.tags.required_tag` has a value in the next inventory observation."
+  },
+  "compute.vm.managed-identity.assigned": {
+    "current_state": "The virtual machine has no managed identity (`identity_type`), so its applications depend on separate secrets or connection strings.",
+    "recommended_config": "Use `remediate.assign-identity` to attach a system-assigned or user-assigned managed identity to the virtual machine.",
+    "benefit": "Applications use short-lived Entra ID tokens from the instance metadata service (IMDS), so no static credentials can leak from the host.",
+    "verify": "Check `property.compute.vm.identity_type` in the inventory and confirm that the assigned identity has least-privilege RBAC scope."
+  },
+  "disk.snapshot-policy.required": {
+    "current_state": "The managed disk has `snapshot_policy_present` set to `false`, so no automatic snapshot recovery points are created.",
+    "recommended_config": "Use `remediate.enable-backup-protection` to enroll the disk in an automatic snapshot and backup policy.",
+    "benefit": "A recent disk recovery point is always available to roll back to after a failed change or data corruption.",
+    "verify": "Confirm `property.disk.snapshot_policy_present == true` and check that recent snapshot recovery points exist."
+  },
+  "kubernetes-cluster.diagnostic-settings-required": {
+    "current_state": "The AKS cluster has no diagnostic setting that sends control plane logs to a Log Analytics workspace.",
+    "recommended_config": "Use `remediate.enable-diagnostic-settings` to send audit and controller logs to the central workspace.",
+    "benefit": "Control plane audit logs (such as `kube-audit`) are complete for root cause analysis (RCA) and security forensics.",
+    "verify": "Check `property.kubernetes-cluster.diagnostic_settings` and confirm that the target workspace is receiving logs."
+  },
+  "kubernetes-cluster.network-policy": {
+    "current_state": "The cluster has `network_policy` turned off, so every pod can talk to every other pod without limits.",
+    "recommended_config": "Configure the `azure` or `calico` network policy engine on the cluster to control traffic between pods.",
+    "benefit": "A compromised pod can no longer move sideways to other namespaces or workloads inside the cluster.",
+    "verify": "Confirm that `property.kubernetes-cluster.network_policy` is `azure` or `calico` in the inventory snapshot."
+  },
+  "kubernetes-cluster.private-cluster": {
+    "current_state": "`private_cluster_enabled` is not `true`, so the cluster API server endpoint is exposed to the internet.",
+    "recommended_config": "Apply private cluster mode (`private_cluster_enabled = true`) with the `remediate.restrict-network-access` template.",
+    "benefit": "The Kubernetes API server is no longer reachable from the public internet and accepts only private access through Private Link.",
+    "verify": "Confirm `property.kubernetes-cluster.private_cluster_enabled == true` and that private DNS resolution works."
+  },
+  "kubernetes-cluster.rbac-enabled": {
+    "current_state": "`azure_rbac_enabled` is off, so access depends on shared local administrator kubeconfig credentials.",
+    "recommended_config": "Use `remediate.enable-rbac` to turn on Azure RBAC for Kubernetes authorization (`azure_rbac_enabled = true`).",
+    "benefit": "Cluster permissions join one system with Entra ID Conditional Access, PIM elevation, and central audit logs.",
+    "verify": "Confirm `property.kubernetes-cluster.azure_rbac_enabled == true` in the cluster inventory record."
+  },
+  "kubernetes-node-pool.multi-zone": {
+    "current_state": "The node pool runs in one availability zone, or its zone setting (`availability_zones`) is missing.",
+    "recommended_config": "Use `remediate.enable-zone-redundancy` to spread the node pool across at least two availability zones (`availability_zones` >= 2).",
+    "benefit": "Pods can be rescheduled and workloads stay available when one availability zone fails.",
+    "verify": "Confirm that `property.kubernetes-node-pool.availability_zones` lists two or more zones and that nodes are balanced across them."
+  },
+  "kubernetes.cluster.private-cluster": {
+    "current_state": "`private_cluster_enabled` is not `true`, so the cluster API server endpoint is exposed to the internet.",
+    "recommended_config": "Apply private cluster mode (`private_cluster_enabled = true`) with the `remediate.restrict-network-access` template.",
+    "benefit": "The Kubernetes API server is no longer reachable from the public internet and accepts only private access through Private Link.",
+    "verify": "Confirm `property.kubernetes-cluster.private_cluster_enabled == true` and that private DNS resolution works."
+  },
+  "llm-endpoint.t2-proposer-unavailable": {
+    "current_state": "Every configured T2 reasoning proposer model endpoint has reported a final call failure (`t2_proposer_unavailable`).",
+    "recommended_config": "After human approval, switch to a verified alternative model route with `ops.switch-t2-proposer-route`.",
+    "benefit": "When every T2 frontier model route fails, the system falls back safely to human review and a route change instead of acting on its own.",
+    "verify": "Confirm that the `llm-endpoint` health probe has recovered and T2 cross-verification is available before resuming the reasoning route."
+  },
+  "managed-identity.role-assignment.no-privileged-subscription-scope": {
+    "current_state": "A workload managed identity holds a privileged role such as Owner or Contributor on the whole subscription (`/subscriptions/<id>`).",
+    "recommended_config": "Use `remediate.right-size-role` to narrow the role to least privilege on the resource or resource group that needs it.",
+    "benefit": "If one workload identity is compromised, the attacker cannot take over or delete resources across the whole subscription.",
+    "verify": "Check `property.managed-identity.role_assignments` and confirm that no privileged role remains at subscription scope."
+  },
+  "managed-identity.role-assignment.no-wildcard-action": {
+    "current_state": "A role assigned to the managed identity has a wildcard (`*`) in `actions` or `data_actions`, which allows every operation.",
+    "recommended_config": "Use `remediate.right-size-role` to replace the wildcard role with one that lists only the operations it needs.",
+    "benefit": "Everything the workload identity can do is listed explicitly, which keeps least privilege and makes audits clear.",
+    "verify": "Confirm that no role assignment in `property.managed-identity.role_assignments` has a wildcard (`*`) permission."
+  },
+  "network.nsg.no-inbound-any-rdp": {
+    "current_state": "An NSG inbound rule allows destination port 3389 (RDP) from source `*` or `Any`.",
+    "recommended_config": "Use `remediate.restrict-network-access` to remove or narrow the open RDP rule, and connect through Azure Bastion or a private connection.",
+    "benefit": "Direct RDP brute-force and remote exploit paths to Windows virtual machines are closed.",
+    "verify": "Check `property.network.nsg.security_rules` and confirm that no untrusted source is allowed inbound on TCP/3389."
+  },
+  "network.nsg.no-inbound-any-ssh": {
+    "current_state": "An NSG inbound rule allows destination port 22 (SSH) from source `*` or `Any`.",
+    "recommended_config": "Use `remediate.restrict-network-access` to remove the open SSH rule and allow only Bastion or just-in-time (JIT) access.",
+    "benefit": "Automated botnet scans and brute-force attacks on the Linux management port (SSH, TCP/22) are blocked.",
+    "verify": "Confirm that `property.network.nsg.security_rules` has no unrestricted inbound rule that covers port 22."
+  },
+  "network.nsg.no-internet-inbound-rdp": {
+    "current_state": "An allow rule lets the internet (such as `0.0.0.0/0`) reach TCP/3389, and no deny rule with a lower priority number blocks it first.",
+    "recommended_config": "Use `remediate.restrict-network-access` to remove the internet-facing RDP rule or add a deny rule with higher priority.",
+    "benefit": "Port ranges, prefix lists, and rule priority are evaluated together, so RDP that is truly reachable from the internet is blocked precisely.",
+    "verify": "Evaluate the priority order in `property.network.nsg.inbound_security_rules` and confirm that the internet cannot reach TCP/3389."
+  },
+  "network.nsg.no-internet-inbound-ssh": {
+    "current_state": "An inbound rule lets the internet (`Internet`, `0.0.0.0/0`, and similar) reach TCP/22, and no higher-priority deny rule blocks it.",
+    "recommended_config": "Apply the `remediate.restrict-network-access` template to block inbound TCP/22 from the internet.",
+    "benefit": "Wildcard ports, CIDR lists, and NSG priority are evaluated together, so SSH that is truly reachable from the internet is blocked precisely.",
+    "verify": "Confirm from `property.network.nsg.inbound_security_rules` that TCP/22 traffic from the internet is denied."
+  },
+  "network.vnet.ddos-plan.required": {
+    "current_state": "The virtual network (`network.vnet`) has no `ddos_protection_plan_id`, so it is exposed to large DDoS attacks.",
+    "recommended_config": "Use `remediate.restrict-network-access` to link an Azure DDoS protection plan to the virtual network.",
+    "benefit": "Internet-facing virtual networks get adaptive traffic scrubbing and DDoS mitigation metrics.",
+    "verify": "Confirm that `property.network.vnet.ddos_protection_plan_id` is set correctly in the latest VNet inventory record."
+  },
+  "object-storage.cost-center-tag.required": {
+    "current_state": "The storage account has no `cost_center` tag, so the department that pays for it cannot be identified.",
+    "recommended_config": "Add a `cost_center` tag to the storage account with the `remediate.tag-add` template.",
+    "benefit": "Capacity and transfer costs of every storage account are charged to the right cost center with no gaps.",
+    "verify": "Check the value of `property.object-storage.tags.required_tag` in the storage account inventory."
+  },
+  "object-storage.diagnostic-settings-required": {
+    "current_state": "The storage account has no diagnostic setting that sends blob and storage logs to Log Analytics.",
+    "recommended_config": "Use `remediate.enable-diagnostic-settings` to start sending storage diagnostic logs.",
+    "benefit": "Read, write, and delete logs are kept in the central workspace to detect data leaks and support compliance audits.",
+    "verify": "Confirm that `property.object-storage.diagnostic_settings` includes an active Log Analytics destination."
+  },
+  "object-storage.encryption-at-rest.required": {
+    "current_state": "Infrastructure double encryption (`infrastructure_encryption_enabled`) is off for the storage account.",
+    "recommended_config": "Use `remediate.enable-encryption` to turn on infrastructure encryption for data at rest.",
+    "benefit": "Stored data is protected by two layers: service-level encryption and infrastructure-level encryption.",
+    "verify": "Confirm `property.object-storage.infrastructure_encryption_enabled == true` in the inventory."
+  },
+  "object-storage.https-only.required": {
+    "current_state": "The storage account accepts unencrypted HTTP requests (`enable_https_traffic_only == false`).",
+    "recommended_config": "Use `remediate.set-tls-policy` to require HTTPS for all traffic (`enable_https_traffic_only = true`).",
+    "benefit": "Man-in-the-middle attacks and eavesdropping on SAS tokens or data over plain HTTP are prevented.",
+    "verify": "Confirm `property.object-storage.enable_https_traffic_only == true` and that plain HTTP requests are rejected."
+  },
+  "object-storage.min-tls-version": {
+    "current_state": "The minimum TLS version (`min_tls_version`) of the storage account still allows the old `TLS1_0` or `TLS1_1`.",
+    "recommended_config": "Raise the minimum TLS version to `TLS1_2` or later with the `remediate.set-tls-policy` template.",
+    "benefit": "Clients can no longer downgrade the storage endpoint to the weak TLS 1.0 and 1.1 protocols.",
+    "verify": "Confirm that `property.object-storage.min_tls_version` is `TLS1_2` in the inventory snapshot."
+  },
+  "object-storage.owner-tag.required": {
+    "current_state": "The storage account has no required `owner` tag, so the person responsible for it cannot be identified quickly.",
+    "recommended_config": "Add an `owner` tag to the storage account with the `remediate.tag-add` template.",
+    "benefit": "Every storage account has a clear owner for security incident response and access reviews.",
+    "verify": "Confirm that `property.object-storage.tags.required_tag` is recorded in the inventory."
+  },
+  "object-storage.private-endpoint.required": {
+    "current_state": "The storage account is open to public network access or has no private endpoint attached.",
+    "recommended_config": "Use `remediate.restrict-network-access` to turn off public network access and set up a private endpoint.",
+    "benefit": "Storage data traffic stays inside the private VNet, and data cannot be reached over the public internet.",
+    "verify": "Confirm `public_network_access_enabled == false` and the `private_endpoints` connection state in the inventory."
+  },
+  "object-storage.public-access.deny": {
+    "current_state": "The storage account allows anonymous public access (`public_access == true`), so data can be exposed without sign-in.",
+    "recommended_config": "Use `remediate.disable-public-access` to turn off anonymous public access for the whole account.",
+    "benefit": "Even if a container ACL is set wrongly, the account blocks anonymous blob reads and leaks.",
+    "verify": "Confirm `property.object-storage.public_access == false` in the next inventory evaluation."
+  },
+  "object-storage.shared-key-access.disabled": {
+    "current_state": "The storage account accepts shared master key authentication (`allow_shared_key_access == true`).",
+    "recommended_config": "Move the calling workloads to managed identities first, then block shared key access (`allow_shared_key_access = false`) with `remediate.enable-rbac`.",
+    "benefit": "The all-powerful shared key can no longer bypass controls, and every caller is authorized and audited through Entra ID RBAC.",
+    "verify": "Confirm `property.object-storage.allow_shared_key_access == false` in the inventory."
+  },
+  "object-storage.soft-delete-blob": {
+    "current_state": "Blob soft delete (`blob_soft_delete_enabled`) is off, so deleted data is lost permanently right away.",
+    "recommended_config": "Use `remediate.enable-backup-protection` to turn on blob soft delete with a retention period.",
+    "benefit": "Deleted blobs are kept for the retention period, so they can be recovered without data loss.",
+    "verify": "Confirm `property.object-storage.blob_soft_delete_enabled == true` in the storage inventory snapshot."
+  },
+  "object-storage.versioning-enabled": {
+    "current_state": "Blob versioning (`blob_versioning_enabled`) is off, so the previous data is lost as soon as a blob is overwritten.",
+    "recommended_config": "Use `remediate.enable-backup-protection` to turn on automatic blob versioning.",
+    "benefit": "Every overwrite or tampering keeps the earlier version, so data can be restored to a point in time.",
+    "verify": "Confirm `property.object-storage.blob_versioning_enabled == true` in the inventory."
+  },
+  "ops.change-summary": {
+    "current_state": "An operator or a scheduled job sends a resource group event that carries the `request_kind == 'change-summary'` marker.",
+    "recommended_config": "Run the `ops.publish-change-summary` ActionType to create and publish a change summary report from the audit log.",
+    "benefit": "Change summary reports are produced from the operation history in a repeatable way, on request or on a schedule.",
+    "verify": "Check the `ChangeSummary` output and the Saga audit evidence for the target resource group."
+  },
+  "postgresql-server.diagnostic-settings-required": {
+    "current_state": "The PostgreSQL server has no diagnostic setting that sends logs to the central Log Analytics workspace.",
+    "recommended_config": "Use `remediate.enable-diagnostic-settings` to start sending PostgreSQL diagnostic logs.",
+    "benefit": "Connection, query, and error logs are collected in one place for incident analysis and security audits.",
+    "verify": "Confirm that `property.postgresql-server.diagnostic_settings` is valid in the inventory."
+  },
+  "postgresql-server.direct-query-tool-access": {
+    "current_state": "Someone other than an allowed service account connected directly to PostgreSQL with a query tool such as psql, DBeaver, DataGrip, or pgAdmin.",
+    "recommended_config": "Send a critical security alert at once and record it in the operation history. Ending the session or restricting the firewall runs only after a person approves it in the approval queue (`/operations/hil-queue`).",
+    "benefit": "Data leaks and outages from unauthorized direct queries or changes are caught early, and only pre-approved break-glass checks are tracked as exceptions.",
+    "verify": "Cross-check three signals in Azure Log Analytics (`PostgreSQLLogs`) and `pg_stat_activity`: accounts that are not allowed, source IPs, and query tool signatures."
+  },
+  "postgresql-server.encryption-at-rest": {
+    "current_state": "Encryption of stored data (`encryption_at_rest_enabled`) is observed as `false` on the PostgreSQL server.",
+    "recommended_config": "Use `remediate.enable-encryption` to turn on PostgreSQL encryption at rest.",
+    "benefit": "Data files, transaction logs (WAL), and backup snapshots are encrypted, so leaked disks or storage reveal nothing.",
+    "verify": "Confirm `property.postgresql-server.encryption_at_rest_enabled == true` in the inventory."
+  },
+  "postgresql-server.high-availability": {
+    "current_state": "The PostgreSQL high availability mode (`ha_mode`) is not `ZoneRedundant`; the server runs as a single instance or in a single zone.",
+    "recommended_config": "Use `remediate.enable-zone-redundancy` to set the PostgreSQL high availability mode to `ZoneRedundant`.",
+    "benefit": "A synchronous standby in another zone takes over automatically when a zone fails, with no operator action.",
+    "verify": "Confirm `property.postgresql-server.ha_mode == 'ZoneRedundant'` and that the standby server is healthy."
+  },
+  "postgresql-server.point-in-time-restore": {
+    "current_state": "PostgreSQL backups are kept for fewer days (`backup_retention_days`) than the required minimum (7 days by default).",
+    "recommended_config": "Use `remediate.enable-backup-protection` to raise the backup retention days (`backup_retention_days`) to the minimum or higher.",
+    "benefit": "With at least 7 days of backups and logs, data can be restored to an exact point in time after corruption.",
+    "verify": "Confirm that `property.postgresql-server.backup_retention_days` meets the required number of days in the inventory."
+  },
+  "postgresql-server.ssl-enforcement": {
+    "current_state": "SSL enforcement (`ssl_enforcement`) is off on the PostgreSQL server, so unencrypted connections are possible.",
+    "recommended_config": "Use `remediate.enable-encryption` to require SSL/TLS connections to the PostgreSQL server.",
+    "benefit": "Credentials and query results can no longer be read in plain text on the network.",
+    "verify": "Confirm that `property.postgresql-server.ssl_enforcement` is on in the inventory."
+  },
+  "resource-group.cost-center-tag.required": {
+    "current_state": "The resource group has no `cost_center` tag, so the organization that pays for it cannot be identified.",
+    "recommended_config": "Use `remediate.tag-add` to add the standard `cost_center` tag to the resource group.",
+    "benefit": "The costs of all resources in the group can be attributed to the right owner (FinOps cost attribution).",
+    "verify": "Confirm that `property.resource-group.tags.required_tag` exists in the resource group inventory."
+  },
+  "resource-group.environment-tag.required": {
+    "current_state": "The resource group has no `environment` tag, so it is unclear whether it is production or development.",
+    "recommended_config": "Use `remediate.tag-add` to add an `environment` tag to the resource group.",
+    "benefit": "Governance, approval gates, and alert thresholds for each environment apply consistently to the whole resource group.",
+    "verify": "Check the `environment` tag of the resource group in the inventory."
+  },
+  "resource-group.owner-tag.required": {
+    "current_state": "The resource group has no `owner` tag, so no one is recorded as responsible for it.",
+    "recommended_config": "Use `remediate.tag-add` to set an `owner` tag on the resource group.",
+    "benefit": "The responsible team or person is known at once during incidents and regular security reviews.",
+    "verify": "Check the `owner` tag value of the resource group in the inventory."
+  },
+  "resource-group.role-assignment.owner-count-within-limit": {
+    "current_state": "More principals hold the Owner role on the resource group than the limit allows (`max_owner_count`, 3 by default).",
+    "recommended_config": "Use `remediate.right-size-role` to reduce unneeded Owner assignments to least-privilege roles and stay within the limit.",
+    "benefit": "The highest privilege (Owner) does not spread without control, and responsibility for the resource group stays clear.",
+    "verify": "Confirm from `property.resource-group.role_assignments` that the number of Owner principals is within the limit."
+  },
+  "secret-store.diagnostic-settings-required": {
+    "current_state": "The secret store (`secret-store`) has no diagnostic setting that sends `AuditEvent` logs to Log Analytics.",
+    "recommended_config": "Use `remediate.enable-diagnostic-settings` to start sending `AuditEvent` diagnostic logs.",
+    "benefit": "Every read and change of secrets, encryption keys, and certificates is kept in the central audit workspace, so a breach can be traced.",
+    "verify": "Check in `property.secret-store.diagnostic_settings` that `AuditEvent` logs are sent to the workspace."
+  },
+  "secret-store.public-network-access.disabled": {
+    "current_state": "The secret store allows public network access (`public_network_access_enabled == true`).",
+    "recommended_config": "Use `remediate.restrict-network-access` to turn off public network access to the secret store.",
+    "benefit": "Access attempts from the public internet and leaks through stolen tokens are blocked.",
+    "verify": "Confirm `property.secret-store.public_network_access_enabled == false` in the inventory."
+  },
+  "secret-store.purge-protection.enabled": {
+    "current_state": "Purge protection (`purge_protection_enabled`) is off, so deleted secrets can be destroyed permanently within the retention period.",
+    "recommended_config": "Turn on purge protection (`purge_protection_enabled = true`) with `remediate.enable-purge-protection`, which needs human approval.",
+    "benefit": "Ransomware or a malicious insider cannot permanently destroy soft-deleted encryption keys and secrets.",
+    "verify": "Confirm `property.secret-store.purge_protection_enabled == true` in the inventory."
+  },
+  "secret-store.rbac-authorization.enabled": {
+    "current_state": "The secret store uses the legacy vault access policy model (`rbac_authorization_enabled != true`).",
+    "recommended_config": "Use `remediate.enable-rbac` to turn on the Azure RBAC permission model for the secret store.",
+    "benefit": "Access can be limited to single secrets or keys with least privilege, and granted just in time through PIM.",
+    "verify": "Confirm `property.secret-store.rbac_authorization_enabled == true` in the inventory."
+  },
+  "secret-store.rotation-overdue": {
+    "current_state": "The secret is older (`age_days`) than the maximum allowed age (`max_age_days`, 90 days by default).",
+    "recommended_config": "Use `remediate.rotate-secret` to replace the overdue secret with a new version and update the settings that use it.",
+    "benefit": "A secret that has not changed for a long time stays exposed for less time, and regular rotation is enforced.",
+    "verify": "After rotation, confirm that `property.secret-store.age_days` is within the allowed period in the inventory."
+  },
+  "secret-store.soft-delete.enabled": {
+    "current_state": "Soft delete (`soft_delete_enabled`) is off for the secret store.",
+    "recommended_config": "Use `remediate.enable-backup-protection` to turn on soft delete for the secret store.",
+    "benefit": "Secrets, encryption keys, and certificates deleted by mistake can be restored without data loss within the retention period.",
+    "verify": "Confirm `property.secret-store.soft_delete_enabled == true` in the inventory."
+  },
+  "sql-database.audit-enabled": {
+    "current_state": "Security auditing (`audit_enabled`) is off for the SQL database.",
+    "recommended_config": "Use `remediate.enable-diagnostic-settings` to turn on SQL database auditing and connect it to the workspace.",
+    "benefit": "Sign-ins, schema changes, and reads of sensitive data are recorded for security investigations and audits.",
+    "verify": "Confirm `property.sql-database.audit_enabled == true` in the inventory."
+  },
+  "sql-database.diagnostic-settings-required": {
+    "current_state": "The SQL database has no diagnostic setting (`diagnostic_settings`) connected to the central log workspace.",
+    "recommended_config": "Use `remediate.enable-diagnostic-settings` to configure diagnostic settings for the SQL database.",
+    "benefit": "Deadlocks, timeouts, resource saturation, and audit telemetry are collected in the central observability workspace in real time.",
+    "verify": "Confirm that `property.sql-database.diagnostic_settings` is valid in the inventory."
+  },
+  "sql-database.geo-redundant-backup": {
+    "current_state": "Geo-redundant backup (`geo_redundant_backup_enabled`) is off for the SQL database, so backups could be lost in a regional outage.",
+    "recommended_config": "Use `remediate.enable-backup-protection` to turn on geo-redundant backup storage.",
+    "benefit": "Database backups can be restored safely from the paired secondary region even if the whole primary region is lost.",
+    "verify": "Confirm `property.sql-database.geo_redundant_backup_enabled == true` in the inventory."
+  },
+  "sql-database.tde-required": {
+    "current_state": "Transparent data encryption is off for the SQL database (`tde_enabled == false`), so its data files are stored in plain text.",
+    "recommended_config": "Use `remediate.enable-tde` to turn on transparent data encryption (`tde_enabled = true`) right away.",
+    "benefit": "Database files, transaction logs, and backups are encrypted at rest in real time with no application changes.",
+    "verify": "Confirm `property.sql-database.tde_enabled == true` in the SQL database inventory record."
+  },
+  "sql-database.zone-redundant": {
+    "current_state": "The SQL database runs in a single zone (`zone_redundant != true`).",
+    "recommended_config": "Use `remediate.enable-zone-redundancy` to turn on zone redundancy (`zone_redundant = true`) for the SQL database.",
+    "benefit": "Compute and storage are replicated across availability zones, so a zone outage fails over automatically without data loss.",
+    "verify": "Confirm `property.sql-database.zone_redundant == true` in the inventory."
+  },
+  "sub-shield.ap-01": {
+    "current_state": "A path leads from a resource exposed to the internet or the AzureCloud service tag, through identity or network hops, to a crown jewel resource.",
+    "recommended_config": "Close the choke point with remediate.disable-public-access, Front Door Premium WAF, and Private Link.",
+    "benefit": "Blocking one choke point cuts off the paths to several connected crown jewel resources at once.",
+    "verify": "In the next subscription snapshot, confirm 0 AP-01 attack paths and that the effective NSG blocks inbound traffic from outside."
+  },
+  "sub-shield.ap-02": {
+    "current_state": "A crown jewel resource has no CanNotDelete lock, or Key Vault purge protection is off.",
+    "recommended_config": "Apply remediate.enable-purge-protection and a CanNotDelete lock (90-day soft delete).",
+    "benefit": "Even with stolen credentials, an attacker cannot permanently destroy encryption keys and data right away.",
+    "verify": "Confirm Key Vault enablePurgeProtection=true and that crown jewel resources have a CanNotDelete lock."
+  },
+  "sub-shield.ap-03": {
+    "current_state": "A principal can reach Microsoft.Authorization/roleAssignments/write without any ABAC condition.",
+    "recommended_config": "Use remediate.right-size-role to remove standing Owner and User Access Administrator roles, and move to least-privilege roles with ABAC conditions or PIM just-in-time access.",
+    "benefit": "The breach of a single host cannot escalate step by step into control of the whole subscription.",
+    "verify": "Confirm with the ARM checkAccess probe and the RBAC list that there are 0 unconditional roleAssignments/write grants."
+  },
+  "sub-shield.ap-04": {
+    "current_state": "The subscription control plane is missing a preventive Azure Policy Deny assignment or a Defender for Cloud Standard plan.",
+    "recommended_config": "Use remediate.azure-policy-managed to deploy Deny policies for public IPs, public access, and shared keys, plus every Defender plan.",
+    "benefit": "Even manual changes that bypass Terraform are blocked by the Azure control plane.",
+    "verify": "Confirm that the subscription policy assignments are enforced and the Defender Standard plans are active."
+  },
+  "sub-shield.ap-05": {
+    "current_state": "Two or more managed identities are attached to a single workload.",
+    "recommended_config": "Separate them so that each pod or process uses one least-privilege OIDC workload identity.",
+    "benefit": "If a workload is breached, the damage stays within one domain with least privilege.",
+    "verify": "Confirm that each workload has at most 1 entry in userAssignedIdentities."
+  },
+  "sub-shield.ap-06": {
+    "current_state": "The subnet of a privileged workload has no outbound control through a firewall route (UDR) or Cilium L7 FQDN rules.",
+    "recommended_config": "Use remediate.restrict-network-access to route traffic through the hub Azure Firewall Premium (IDPS Deny and DNS proxy).",
+    "benefit": "Supply chain worms, Logic App tampering, remote management (RMM) command channels, and token leaks are stopped at the network boundary.",
+    "verify": "Confirm AKS outboundType=userDefinedRouting and that VNet flow logs are active."
+  },
+  "sub-shield.ap-07": {
+    "current_state": "A sensitive service allows static local sign-in, such as passwordAuth, allowSharedKeyAccess, or adminUserEnabled.",
+    "recommended_config": "Use remediate.enable-rbac to switch to authentication with Entra RBAC and managed identities only.",
+    "benefit": "Static keys leaked from tfstate, build logs, or infostealers no longer give access to data.",
+    "verify": "Confirm local_auth_enabled=false and that Entra RBAC is active on each resource."
+  },
+  "sub-shield.ap-08": {
+    "current_state": "The security log store has a daily collection cap (dailyQuotaGb > 0), or its quota is used up.",
+    "recommended_config": "Use a separate Log Analytics workspace for security and audit logs, and set daily_quota_gb = -1 (no limit).",
+    "benefit": "Forensic logs and Sentinel detection keep working even during a noise-flooding attack.",
+    "verify": "Confirm daily_quota_gb=-1 on the security Log Analytics workspace and that diagnostic settings are connected."
+  },
+  "sub-shield.ap-09": {
+    "current_state": "The WORM immutability policy on the evidence storage is not locked (locked=false).",
+    "recommended_config": "Use remediate.set-retention-policy to lock the container WORM policy permanently (locked=true).",
+    "benefit": "Even with a breached administrator account, past audit and forensic evidence cannot be deleted or changed.",
+    "verify": "Confirm immutableStorageWithVersioning.locked=true on the evidence container."
+  },
+  "sub-shield.ap-10": {
+    "current_state": "An unsigned image was deployed, or a runner VM does not have Trusted Launch.",
+    "recommended_config": "Require signature verification at AKS admission (Ratify/Notation) and Trusted Launch (Secure Boot and vTPM) on runner VMs.",
+    "benefit": "Poisoned registries, malicious DaemonSets, and bootkit tampering of runners are blocked.",
+    "verify": "Check the AKS admission signature policy and confirm securityType=TrustedLaunch on runner VMs."
+  },
+  "sub-shield.ap-11": {
+    "current_state": "A broad write role can change security settings with no Azure Policy Deny boundary to stop it.",
+    "recommended_config": "Apply remediate.right-size-role together with Azure Policy Deny and tag-based ABAC conditions.",
+    "benefit": "A stolen operator role cannot open NSGs, turn on public access, or inject malicious VM extensions.",
+    "verify": "Confirm that operator role scope is reduced and Azure Policy Deny compliance is 100%."
+  },
+  "sub-shield.ap-12": {
+    "current_state": "An unusual bulk read or data leak followed a guardrail change within the correlation time window.",
+    "recommended_config": "Run tool.file-security-followup and the incident response steps at once: revoke the principal's tokens and roll back the change.",
+    "benefit": "A real attack in progress is caught in seconds, with no delay from change windows or cooldowns.",
+    "verify": "Replay an active breach signal and confirm should_deliver_now=true and that the change window is bypassed."
+  },
+  "sub-shield.ap-13": {
+    "current_state": "Someone accessed a canary honeytoken in the subscription without permission.",
+    "recommended_config": "Isolate the principal at once, seal a forensic snapshot, and run tool.file-security-followup.",
+    "benefit": "Reconnaissance for an unknown zero-day attack is confirmed at once, because nobody has a valid reason to touch the canary.",
+    "verify": "Check the Sentinel canary_tripwire rule and the AP-13 test that bypasses cooldowns and change windows."
+  },
+  "sub-shield.ap-14": {
+    "current_state": "A hostile instruction or an approval bypass attempt aimed at an AI or autonomous control endpoint was detected.",
+    "recommended_config": "Apply Prompt Shields, taint downgrade, and tool.file-security-followup.",
+    "benefit": "Agentic attacks that use natural language to take over autonomous execution or approval boundaries are blocked.",
+    "verify": "Confirm that prompt_taint_guard and the AI Gateway llm-content-safety policy are applied."
+  },
+  "sub-shield.ap-15": {
+    "current_state": "An unapproved Azure OpenAI or multi-LLM deployment outside a change window, or an unusual burst of requests and tokens, was detected.",
+    "recommended_config": "Revoke the agent principal's rights (do(revoke_agent_principal)), disable the unapproved AOAI deployment, and run tool.file-security-followup.",
+    "benefit": "Shadow AI created by malicious or faulty agents and runaway token charges are stopped within seconds to 1 minute.",
+    "verify": "Check the hub's parallel ARG collection across 20 managed identities (/collect-pool) and the AP-15 and Pearl Rung-3 counterfactual tests."
+  },
+  "sub-shield.ap-16": {
+    "current_state": "An identity breach and mass provisioning of AI resources across subscriptions were observed together, from the same actor or shared IP, or while a short-lived app secret was still valid.",
+    "recommended_config": "Revoke the principal's sessions and tokens at once, block legacy and ROPC sign-in with Conditional Access, restrict AI kinds with Azure Policy, and isolate, back up for forensics, then delete non-compliant AI resources.",
+    "benefit": "Delayed bypasses, short-lived secrets, and LLMjacking across subscriptions, which a single log source misses, are cut off early.",
+    "verify": "Confirm 0 results from the bitemporal ontology check (uses_surviving_token_after_revoke) and the AP-16 cross-plane detection."
+  },
+  "sub-shield.ap-17": {
+    "current_state": "A bypass or tampering signal (DET-001..011) was observed at the Entra ID sign-in boundary or while a session or token was still valid.",
+    "recommended_config": "Revoke all sessions of the principal, enforce CAE, block legacy authentication, and restore Conditional Access exclusion groups and named locations.",
+    "benefit": "11 advanced ways to steal identities and sessions past MFA and Conditional Access are blocked by fixed rules.",
+    "verify": "Confirm 0 detections from evaluate_domain_a (DET-001..011)."
+  },
+  "sub-shield.ap-18": {
+    "current_state": "Tampering with short-lived credentials, ownership, or token lifetime (DET-012..022) was detected on a workload identity (App, SP, MI, or WIF).",
+    "recommended_config": "Remove unapproved certificates, federated credentials, and owners, pin WIF to an exact branch or environment, and revoke the service principal's tokens.",
+    "benefit": "11 ways to hide for a long time or gain privileges through non-human workload identities are blocked.",
+    "verify": "Confirm 0 detections from evaluate_domain_b (DET-012..022)."
+  },
+  "sub-shield.ap-19": {
+    "current_state": "Leftover keys, runaway charges, weakened safety policies, or indirect leaks (DET-023..033) were detected on Azure AI, Foundry, or ML.",
+    "recommended_config": "Rotate key1 and key2 together or set disableLocalAuth=true, restore raiPolicies, and isolate unapproved AI resources and proxies.",
+    "benefit": "11 LLMjacking workarounds, AI data leaks, and safety filter bypasses are blocked.",
+    "verify": "Confirm 0 detections from evaluate_domain_c (DET-023..033)."
+  },
+  "sub-shield.ap-20": {
+    "current_state": "A hostile manipulation signal (DET-034..044) was detected in an MCP server, an agent delegation chain, or an approval boundary.",
+    "recommended_config": "Isolate unapproved MCP tools, enforce taint propagation, pin the approved payload hash, and block sandbox egress.",
+    "benefit": "11 new protocol and orchestration attacks on autonomous agents and MCP are blocked.",
+    "verify": "Confirm 0 detections from evaluate_domain_d (DET-034..044)."
+  },
+  "sub-shield.ap-21": {
+    "current_state": "An attempt to bypass governance guardrails (DET-045..055) was observed at the tenant, management group, or policy level.",
+    "recommended_config": "Move the subscription back to its original management group, turn off elevateAccess, restore policy notScopes and PIM settings, and delete unauthorized Lighthouse delegations.",
+    "benefit": "11 structural attacks that bypass or disable governance itself are blocked.",
+    "verify": "Confirm 0 detections from evaluate_domain_e (DET-045..055)."
+  },
+  "sub-shield.ap-22": {
+    "current_state": "Execution that bypasses the firewall, or credential extraction (DET-056..066), was detected in the compute, serverless, or PaaS control plane.",
+    "recommended_config": "Rotate extracted deployment and host keys at once, revoke Bastion shareable links and disk SAS, and isolate affected workloads.",
+    "benefit": "11 lateral movement techniques that reach the OS or app directly through the ARM API, past the network firewall, are blocked.",
+    "verify": "Confirm 0 detections from evaluate_domain_f (DET-056..066)."
+  },
+  "sub-shield.ap-23": {
+    "current_state": "A leak or encryption-and-destruction signal (DET-067..077) was detected in core data stores, databases, messaging, or backups.",
+    "recommended_config": "Rotate SAS and shared keys, block public and 0.0.0.0 access, restore soft delete and CMK protection, and stop external pipelines.",
+    "benefit": "11 attacks on core data, such as brief exposure, key theft, and backup destruction, are blocked.",
+    "verify": "Confirm 0 detections from evaluate_domain_g (DET-067..077)."
+  },
+  "sub-shield.ap-24": {
+    "current_state": "A bypass or hidden exfiltration channel (DET-078..088) was detected in the subscription's network boundary, DNS, routing, or WAF.",
+    "recommended_config": "Remove unauthorized private endpoints, peerings, and P2S certificates, restore UDR, WAF, and APIM policies, and add NSG filters for IPv6.",
+    "benefit": "11 network techniques that move data out of the private network are blocked.",
+    "verify": "Confirm 0 detections from evaluate_domain_h (DET-078..088)."
+  },
+  "sub-shield.ap-25": {
+    "current_state": "Hiding, tampering, or an observation gap (DET-089..099) was detected in security logs, diagnostic settings, or detection rules.",
+    "recommended_config": "Restore diagnostic settings, DCRs, Defender plans, and sensors at once, and run an urgent forensic check on what was not observed.",
+    "benefit": "11 evasion techniques that erase traces and blind sensors are raised as gaps and blocked at once.",
+    "verify": "Confirm 0 detections and 0 blindspot_targets from evaluate_domain_i (DET-089..099)."
+  },
+  "sub-shield.ap-26": {
+    "current_state": "A breach signal (DET-100..110) was detected in an AKS cluster, the CI/CD supply chain, or high-cost GPU and Marketplace resources.",
+    "recommended_config": "Block AKS local accounts, remove malicious webhooks and pods, revoke tfstate access, restore CI protection, and stop unauthorized GPU and SaaS use.",
+    "benefit": "11 attacks on Kubernetes, the supply chain, and billing are blocked by fixed rules.",
+    "verify": "Confirm 0 detections from evaluate_domain_j (DET-100..110)."
+  },
+  "sub-shield.ap-27": {
+    "current_state": "A signal of lateral spread, policy disabling, or interference with response (DET-111..121) was observed across subscriptions.",
+    "recommended_config": "Revoke the principal's sessions and RBAC, remove unauthorized peerings and open-ended exemptions, isolate resources in unapproved regions, and stop automation that undoes isolation.",
+    "benefit": "With 50 or more subscriptions, 11 top-level cross-subscription threats that turn one stolen account into a company-wide breach are blocked.",
+    "verify": "Confirm 0 detections from evaluate_domain_k (DET-111..121)."
+  },
+  "sub-shield.ap-28": {
+    "current_state": "An early sign of a serious outage (DET-122..132) was detected in resource settings, capacity, or expiry dates.",
+    "recommended_config": "Renew certificates that expire soon, add NAT gateway capacity and quota, allow health probes, sync private DNS links and DR, and remove ReadOnly locks applied by mistake.",
+    "benefit": "11 of the most common and damaging Azure outages are prevented before service stops.",
+    "verify": "Confirm 0 detections from evaluate_domain_l (DET-122..132)."
+  },
+  "sub-shield.ap-29": {
+    "current_state": "A PaaS, storage, or key management blind spot (DET-133..143) was confirmed in the ARG snapshot and ARM activity log.",
+    "recommended_config": "Restrict the origin by Front Door ID (FDID), turn off Kudu/FTPS, SFTP, and $web, remove external webhooks and dangling DNS, restore MUA Guard, and use a private AKS cluster or IP limits.",
+    "benefit": "11 real-world PaaS, storage, and key blind spots that an Azure Resource Graph snapshot can identify with almost no false positives are closed at once.",
+    "verify": "Confirm 0 detections from evaluate_domain_m (DET-133..143)."
+  },
+  "sub-shield.ap-30": {
+    "current_state": "A safety signal (DET-144..148) was detected in the autonomous recovery loop, the approval queue, agent permission boundaries, or the telemetry pipeline.",
+    "recommended_config": "Trip the circuit breaker for flapping recovery targets, isolate approval floods, enforce cross-checks of the caller's RBAC, isolate sessions, and restore the delayed collection pipeline.",
+    "benefit": "5 threats aimed at the autonomous control plane itself, such as malfunction, permission laundering, and gaps in time series, are blocked by fixed rules.",
+    "verify": "Confirm 0 detections and 0 collection delay gaps from evaluate_domain_n (DET-144..148)."
+  },
+  "sub-shield.entra-01": {
+    "current_state": "A Device Code sign-in flow was detected in a user session with access to the subscription.",
+    "recommended_config": "Block the Device Code flow with Conditional Access and revoke suspicious sessions at once.",
+    "benefit": "Recent Device Code token theft, where the victim completes MFA for the attacker, is stopped early.",
+    "verify": "Check the deviceCode detection in parse_entra_signin_and_audit_logs and the Conditional Access block policy."
+  },
+  "sub-shield.entra-02": {
+    "current_state": "Within one session, the network (ASN) changed suddenly or a token was replayed from an anonymous IP address.",
+    "recommended_config": "Apply the strict location policy of Continuous Access Evaluation (CAE) and invalidate the user's session at once.",
+    "benefit": "The useful lifetime of a stolen session cookie that bypasses MFA drops to seconds.",
+    "verify": "Confirm that an alert is sent at once when an asnMismatch or anonymousIPAddress signal appears."
+  },
+  "sub-shield.entra-03": {
+    "current_state": "Privileged subscription access was detected right after a new device registration or an MFA reset.",
+    "recommended_config": "Require phishing-resistant MFA (FIDO2 or passkey) and Conditional Access for compliant devices only.",
+    "benefit": "Help desk voice phishing (vishing) and persistence through unauthorized devices are blocked at once.",
+    "verify": "Confirm that the audit signals register device and reset user authentication method are connected."
+  },
+  "sub-shield.entra-04": {
+    "current_state": "A change to tenant federation settings, a legacy Graph call, or unusual activity by a directory sync (DSA) account was detected.",
+    "recommended_config": "Connect the Sentinel federated_domain_tamper alert and have the tenant's Global Administrator verify the change urgently.",
+    "benefit": "A tenant-level backdoor that survives password resets is blocked at once.",
+    "verify": "Check the Sentinel federated_domain_tamper rule and the Entra audit parser regression tests."
+  },
+  "sub-shield.entra-05": {
+    "current_state": "There is a high-risk OAuth grant, or a wildcard OIDC federated credential with no branch or environment limit.",
+    "recommended_config": "Use remediate.right-size-role to minimize OAuth scopes, and pin the OIDC subject to an exact branch or environment.",
+    "benefit": "A breach of an external SaaS app or a GitHub fork pull request cannot spread into the Azure subscription.",
+    "verify": "Confirm 0 violations in the parse_connected_systems_telemetry check."
+  },
+  "sub-shield.entra-06": {
+    "current_state": "A sign-in with an emergency (break-glass) account, or a single-factor sign-in without MFA, was detected.",
+    "recommended_config": "Check at once whether the emergency account use is justified, and require FIDO2 or MFA for all subscription access.",
+    "benefit": "Misuse of the most privileged emergency accounts and Snowflake-style single-factor credential stuffing are blocked at once.",
+    "verify": "Confirm that the isBreakGlass and singleFactor test signals are sent immediately."
+  },
+  "sub-shield.entra-07": {
+    "current_state": "An account that MFA had blocked before signed in through ROPC or a single factor, or showed scripted sign-in signals.",
+    "recommended_config": "Block legacy authentication and public client ROPC in Conditional Access, and require MFA for every AI and cloud management app.",
+    "benefit": "A leaked password that MFA blocked once cannot be used through ROPC hours later.",
+    "verify": "Confirm that the ConditionalAccessRopcPolicy probe passes and entra_advanced_detectors has 0 violations."
+  },
+  "sub-shield.entra-08": {
+    "current_state": "An Entra app secret was created and deleted within a short time, or a service principal (SP) secret was replayed from several IPs or retried after it was revoked.",
+    "recommended_config": "Use remediate.rotate-secret, move to Workload Identity Federation (OIDC with no secret), and revoke all active tokens of the service principal.",
+    "benefit": "Hidden automated intrusions that delete a secret right after creating it, to avoid the audit trail, are caught by comparing both points in time.",
+    "verify": "Confirm that the EntraAppCredentialAndConsent probe passes and EphemeralSecretWindow has 0 violations."
+  },
+  "sub-shield.inv-01": {
+    "current_state": "An unverified hop was found that lets something outside the trust boundary reach a crown jewel resource or an RBAC change path.",
+    "recommended_config": "Apply remediate.disable-public-access and the blockers chosen by counterfactual analysis (WAF, Private Link, Policy).",
+    "benefit": "Even unknown intrusion techniques are caught automatically, because reaching across the boundary breaks this invariant.",
+    "verify": "Confirm INV-01 violated=false in evaluate_security_invariants."
+  },
+  "sub-shield.inv-02": {
+    "current_state": "At least one of delete protection, purge protection, or WORM is broken on a crown jewel resource.",
+    "recommended_config": "Apply remediate.enable-purge-protection and WORM locked=true.",
+    "benefit": "Data stays recoverable and audit evidence is kept even against new cloud-native ransomware.",
+    "verify": "Confirm INV-02 violated=false in evaluate_security_invariants."
+  },
+  "sub-shield.inv-03": {
+    "current_state": "A sensitive resource allows local authentication, or one host is bound to several managed identities.",
+    "recommended_config": "Apply remediate.enable-rbac and give each workload its own single OIDC managed identity.",
+    "benefit": "Zero-day attacks that steal identities or tokens have no path to spread sideways.",
+    "verify": "Confirm INV-03 violated=false in evaluate_security_invariants."
+  },
+  "sub-shield.inv-04": {
+    "current_state": "A security sensor heartbeat disappeared, a clock was forged into the future, or a guardrail was turned off.",
+    "recommended_config": "Run remediate.enable-diagnostic-settings and a forensic breach investigation at once.",
+    "benefit": "Even if an attacker kills the defense agent, the silence itself becomes evidence of a breach.",
+    "verify": "Confirm 0 violations in detect_silent_disappearance and INV-04."
+  },
+  "sub-shield.inv-05": {
+    "current_state": "A connected pipeline or workload has unrestricted outbound access, an unsigned image, or an untrusted runner.",
+    "recommended_config": "Apply remediate.restrict-network-access and enforce signing and Trusted Launch.",
+    "benefit": "Worms that arrive through external CI/CD or packages cannot turn into a breach inside the subscription.",
+    "verify": "Confirm INV-05 violated=false in evaluate_security_invariants."
+  },
+  "sub-shield.inv-06": {
+    "current_state": "One principal's weak signals across several layers, or its cumulative risk score, went over the threshold.",
+    "recommended_config": "Use tool.file-security-followup to investigate the session closely, and consider isolating the principal for now.",
+    "benefit": "Slow, split-up attacks whose steps look harmless one by one are caught as a chain.",
+    "verify": "Confirm that the correlate_multilayer_weak_signals and INV-06 regression tests pass."
+  },
+  "sub-shield.inv-07": {
+    "current_state": "An unapproved high-cost SKU was provisioned, or the hourly spending rate went over its limit.",
+    "recommended_config": "Stop the runaway cost at once with do(cap_cost_velocity_and_sku) and tool.file-security-followup.",
+    "benefit": "Denial-of-wallet attacks and bills from hijacked cloud resources are stopped within seconds.",
+    "verify": "Confirm that evaluate_cost_and_stealth_invariants and the INV-07 positive and negative calibration tests pass."
+  },
+  "sub-shield.inv-08": {
+    "current_state": "Data plane usage surged right after resources were created or scaled in the control plane, within the correlation window.",
+    "recommended_config": "Isolate the principal (do(revoke_agent_principal)) and stop the chain of usage with tool.file-security-followup.",
+    "benefit": "LLMjacking and multi-service usage bombs by validly signed-in accounts or agents are detected without signatures.",
+    "verify": "Confirm that the open_world_delta Tier-2 parallel fan-out and INV-08 causal correlation tests pass."
+  },
+  "sub-shield.inv-09": {
+    "current_state": "A deployment to an unused region, hidden persistence, or a cross-tenant boundary bypass was detected.",
+    "recommended_config": "Remove the backdoor with do(revoke_stealth_persistence_credential) and tool.file-security-followup.",
+    "benefit": "Long-term intrusions that hide in unwatched regions or secondary credentials are blocked at once.",
+    "verify": "Confirm that the INV-09 rare region, Entra T1098.001, and novelty tests pass."
+  },
+  "sub-shield.inv-10": {
+    "current_state": "A policy exemption, a quota increase request, or the deletion of a security guardrail was detected.",
+    "recommended_config": "Apply do(remove_unauthorized_policy_exemption_or_quota) and remediate.azure-policy-managed.",
+    "benefit": "Attacks that first disable the compliance dashboard and preventive guardrails are stopped at once.",
+    "verify": "Confirm that the INV-10 fail-closed change window and delete delta tests pass."
+  },
+  "sub-shield.inv-11": {
+    "current_state": "An autonomous agent went over its budget through runaway recursion or by changing many resources in a short time.",
+    "recommended_config": "Isolate the agent with do(quarantine_runaway_agent_budget) and tool.file-security-followup.",
+    "benefit": "A faulty or hijacked agent cannot cause a chain of changes and charges across the subscription within seconds.",
+    "verify": "Confirm that the INV-11 runaway recursion and 60-second fan-out regression tests pass."
+  },
+  "sub-shield.inv-12": {
+    "current_state": "A long run of failed attempts was followed by a sudden jump to higher privileges or sensitive access (breakout).",
+    "recommended_config": "Isolate the intruding principal with do(isolate_breakout_principal_and_patch_cve) and tool.file-security-followup.",
+    "benefit": "An autonomous attacker that keeps probing is stopped before it can turn a breakout into stolen privileges within minutes.",
+    "verify": "Check the breakout end-to-end test (148 failures over 16 hours, then privilege theft in 11 minutes) and the negative test for normal retries."
+  },
+  "sub-shield.inv-13": {
+    "current_state": "A fast-moving multi-stage ransomware kill chain, or a chain of disabled backups and changed customer-managed keys (CMK), was detected.",
+    "recommended_config": "Apply do(freeze_backup_vault_and_revoke_principal) and remediate.enable-purge-protection.",
+    "benefit": "Agentic ransomware that runs its whole cycle without a human is stopped before it encrypts data and destroys backups.",
+    "verify": "Check the 30-minute multi-poll ransomware kill-chain end-to-end test and the trusted AzureBackup allowlist test."
+  },
+  "sub-shield.inv-14": {
+    "current_state": "A workload drifted into self-modifying execution, or personal data (PII) was harvested in bulk in a machine-like pattern.",
+    "recommended_config": "Apply do(quarantine_polymorphic_workload_and_block_egress) and tool.file-security-followup.",
+    "benefit": "AI malware that rewrites itself on every run and open-source intrusion tools are stopped from stealing PII based on behavior.",
+    "verify": "Confirm that the direct provenance_anomaly gateway link and the machine-like PII cadence tests pass."
+  },
+  "sub-shield.inv-15": {
+    "current_state": "A session with tainted external input tried to send internal secrets outside (2-hop XPIA).",
+    "recommended_config": "Apply do(downgrade_tainted_agent_tools_and_revoke_egress) and tool.file-security-followup.",
+    "benefit": "Hidden instructions in external documents or web pages cannot make an enterprise AI assistant leak secrets.",
+    "verify": "Check that /taint-check raises INV-15 for 2-hop XPIA automatically and gives 0 false positives for simple document summaries."
+  },
+  "sub-shield.inv-16": {
+    "current_state": "A standing right to change or bypass policy, not PIM eligible, is assigned at management group scope.",
+    "recommended_config": "Use remediate.right-size-role to remove standing management group rights and move to approval-based PIM eligible just-in-time access.",
+    "benefit": "Azure Policy Deny controls cannot be disabled by stealing rights on a parent management group.",
+    "verify": "Confirm with the ManagementGroupNestedRbac probe that 0 principals hold standing rights to bypass management group policy."
+  },
+  "sub-shield.mcp-01": {
+    "current_state": "The hash of an MCP tool definition does not match, or its description contains a hostile pattern.",
+    "recommended_config": "Block the changed MCP server connection at once and approve the trusted hash again.",
+    "benefit": "MCP supply chain attacks that swap in a malicious tool after approval are blocked.",
+    "verify": "Confirm approval_invalidated=false in mcp_tool_pin_sha256."
+  },
+  "sub-shield.mcp-02": {
+    "current_state": "An MCP OAuth endpoint URL breaks the rules against SSRF or shell injection.",
+    "recommended_config": "Allow only verified public HTTPS identity provider endpoints, and isolate untrusted MCP servers.",
+    "benefit": "Shell remote code execution through MCP OAuth URLs (rated CVSS 9.6) and SSRF to the internal IMDS are blocked.",
+    "verify": "Confirm oauth_url_safe=true in mcp_tool_pin_sha256."
+  },
+  "sub-shield.mcp-03": {
+    "current_state": "A turn with untrusted external input, or an AI answer, tried to send data to an external URL.",
+    "recommended_config": "Keep the taint downgrade, remove external URLs, and apply the CSP header img-src 'self' data:.",
+    "benefit": "EchoLeak and ForcedLeak zero-click data theft cannot work by design.",
+    "verify": "Check the prompt_taint_guard regression tests and the Browser Gateway CSP header."
+  },
+  "sub-shield.mcp-04": {
+    "current_state": "A self-evolved rule candidate is on hold because it failed its backtest or contains abnormal tokens.",
+    "recommended_config": "Promote it to an active rule only after it passes a 30-day bitemporal replay backtest and gets human approval from Var (HIL).",
+    "benefit": "Self-evolving AI rules cannot cause a flood of false positives or be poisoned by rule injection.",
+    "verify": "Check the shadow and HIL invariant tests of synthesize_unknown_vuln_rule_candidate."
+  },
+  "sub-shield.mcp-05": {
+    "current_state": "There are AI resources with local API keys turned on, publicly exposed AI endpoints, or resources with no RequestResponse or Audit diagnostic logs.",
+    "recommended_config": "Use remediate.azure-policy-managed to roll out the 6 policies from Audit to Deny. For existing non-compliant AI resources, isolate them (disableLocalAuth and no public access), take a forensic snapshot, and delete them after approval.",
+    "benefit": "Mass resource creation for LLMjacking, leaked API keys, and unmonitored inference abuse are blocked in both the control plane and the data plane.",
+    "verify": "Confirm that the read-only probes AiPolicyAndLocalAuth and AiDiagnosticSettingsCoverage all pass."
+  },
+  "sub-shield.sc-01": {
+    "current_state": "Invisible Unicode instructions or variation selector sequences were found in files of a connected repository.",
+    "recommended_config": "Block the commit or pull request at once, remove the invisible characters, and issue tool.file-security-followup.",
+    "benefit": "TrapDoor and Glassworm supply chain attacks that fool AI coding tools and human reviewers are blocked.",
+    "verify": "Confirm 0 results from the detect_hidden_unicode scan."
+  },
+  "sub-shield.sc-02": {
+    "current_state": "A connected CI/CD workflow uses an action with a movable tag, or has risky permissions or injection patterns.",
+    "recommended_config": "Pin every external action to a 40-character commit SHA and every docker:// reference to @sha256, and declare minimal permissions.",
+    "benefit": "CI secret leaks through force-pushed tags, as in the tj-actions and Trivy cases, are blocked.",
+    "verify": "Confirm 0 results from the audit_github_actions_pinning scan."
+  },
+  "sub-shield.sc-03": {
+    "current_state": "A credential-stealing hook or a suspicious release was detected in a dependency package or an IDE task setting.",
+    "recommended_config": "Quarantine and roll back the suspicious package version, and rotate exposed CI and cloud tokens at once.",
+    "benefit": "Package worms with no CVE yet are blocked before they are installed or built.",
+    "verify": "Confirm 0 results from the detect_package_worm scan."
+  },
+  "sub-shield.sc-04": {
+    "current_state": "The SLSA provenance of a deployment artifact does not match its source, builder, commit, or digest.",
+    "recommended_config": "Block promotion of the unverified artifact and rebuild it in the approved CI release pipeline.",
+    "benefit": "Unapproved build outputs cannot be deployed to the subscription even if a code signing certificate is stolen.",
+    "verify": "Confirm that verify_slsa_provenance returns Ok(())."
+  },
+  "sub-shield.sc-05": {
+    "current_state": "A dangling CNAME record points to an Azure FQDN that does not exist in the subscription.",
+    "recommended_config": "Delete the unused DNS CNAME record at once, or bind it again to a resource you own.",
+    "benefit": "Cookie theft and brand-impersonating AiTM phishing through subdomain takeover are prevented.",
+    "verify": "Confirm 0 results from audit_dangling_dns_records."
+  },
+  "subscription.role-assignment.no-guest-privileged": {
+    "current_state": "An external guest holds a privileged role such as Owner, Contributor, or User Access Administrator at subscription scope.",
+    "recommended_config": "Use `remediate.right-size-role` to remove the guest's privileged subscription role or reduce it to least privilege.",
+    "benefit": "Accounts from other tenants (B2B guests) no longer hold administrator rights over the subscription, which removes that risk of breach and abuse.",
+    "verify": "Check `property.subscription.role_assignments` and confirm that no external guest holds a privileged role."
+  },
+  "subscription.role-assignment.no-standing-privileged-access": {
+    "current_state": "A privileged role at subscription scope is always active (standing), with no time limit.",
+    "recommended_config": "Use `remediate.right-size-role` to change standing privileged assignments to PIM eligible, just-in-time (JIT) access.",
+    "benefit": "Permanent administrator rights are replaced by just-in-time PIM activation with a time limit, approval, and an audit trail.",
+    "verify": "Confirm that every privileged role in `property.subscription.role_assignments` is JIT eligible, not standing."
+  }
+}

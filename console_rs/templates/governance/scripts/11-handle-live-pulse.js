@@ -474,6 +474,13 @@
       else asideEl.replaceChildren(...items);
     }
 
+    // The head of an inspector names the open item once something was selected in it.
+    function govInspectorTitleOf(asideId) {
+      const aside = asideId ? document.getElementById(asideId) : null;
+      const text = aside?.querySelector(".cs-float-inline-title")?.textContent?.trim() || "";
+      return text && text !== aside.getAttribute("aria-label") ? text : "";
+    }
+
     function buildGovernanceChatContextSummary() {
       const pid = activeGovernancePanelId();
       const mandatory = pid === "rules" && activeRail === "mandatory-monitoring";
@@ -486,14 +493,15 @@
       else if (pid === "rules") selectedTitle = document.getElementById("inspRuleTitle")?.textContent?.trim() || "";
       else if (pid === "documents") selectedTitle = document.getElementById("docPrevTitle")?.textContent?.trim() || "";
       else if (pid === "promotion-gates") selectedTitle = document.getElementById("promoDetailName")?.textContent?.trim() || "";
-      else if (pid === "blast-radius") selectedTitle = (document.getElementById("blastDetailInspector") || panel)?.querySelector("[data-ginsp-name]")?.textContent?.trim() || "";
-      else if (pid === "architecture") selectedTitle = (document.getElementById("archDetailInspector") || panel)?.querySelector("[data-ginsp-name]")?.textContent?.trim() || "";
+      else if (pid === "blast-radius") selectedTitle = govInspectorTitleOf("blastDetailInspector");
+      else if (pid === "architecture") selectedTitle = govInspectorTitleOf("archDetailInspector");
+      else if (pid === "workflow-builder") selectedTitle = govInspectorTitleOf("wfStepInspector");
       else if (pid === "ontology") {
         const activeOntoAside = document.querySelector('body > aside.wb-col-inspector.is-float-open')
           || document.getElementById("ontoDetailInspector")
           || document.getElementById("ontoKgDetailInspector")
           || panel;
-        selectedTitle = activeOntoAside?.querySelector("[data-ginsp-name], #ontoKgInspName")?.textContent?.trim() || "";
+        selectedTitle = govInspectorTitleOf(activeOntoAside?.id);
       }
       else selectedTitle = panel?.querySelector("[data-ginsp-name]")?.textContent?.trim() || "";
       const subVal = document.querySelector("select[data-sub-filter]")?.value || "all";

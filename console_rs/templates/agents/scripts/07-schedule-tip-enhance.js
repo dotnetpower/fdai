@@ -1356,6 +1356,7 @@
           a.liveRecentActions = [];
           a.since = "-";
           a.incident = "-";
+          a.workHeadline = "";
           a.work = "수집된 실측 활동 데이터가 없습니다 (미측정)";
           return;
         }
@@ -1388,6 +1389,7 @@
             ? `${copy.targetDisplay}${copy.sevKo ? ` · ${copy.sevKo}` : ""}`
             : (copy.ruleKo || copy.actionKo);
           a.incident = a.incidentLabel;
+          a.workHeadline = copy.targetDisplay || copy.ruleKo || copy.remedKo ? copy.headline : copy.actionKo;
           a.liveDirectCount = Number(rec.direct_event_count || 0);
           a.liveAttributedCount = Number(rec.attributed_event_count || 0);
           const modeLabel = a.liveModes.length ? a.liveModes.map((mv) => H.modeShort(mv)).join(" · ") : "기록 없음";
@@ -1402,6 +1404,7 @@
           a.incident = "활동 없음 · 대기";
           a.liveDirectCount = 0;
           a.liveAttributedCount = 0;
+          a.workHeadline = "";
           a.work = "최근 관측된 활동이 없어 대기 중입니다.";
         }
       });

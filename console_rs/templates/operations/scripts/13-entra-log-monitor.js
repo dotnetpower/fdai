@@ -4,12 +4,12 @@
         password_spray: ["패스워드 스프레이", "Password Spray"],
         impossible_travel: ["불가능한 이동", "Impossible Travel"],
         mfa_fatigue: ["MFA 피로 공격", "MFA Fatigue"],
-        revoked_sp_secret: ["폐기·만료 SP 시크릿", "Revoked/Expired SP Secret"],
+        revoked_sp_secret: ["만료·폐기된 앱 암호 사용", "Expired or revoked app secret"],
         legacy_auth: ["레거시 인증 프로토콜", "Legacy Auth Protocol"],
         ca_block_burst: ["조건부 액세스 차단 급증", "CA Block Burst"],
         high_risk_signin: ["고위험 로그인", "High-Risk Sign-In"],
-        privileged_role_change: ["특권 역할 변경", "Privileged Role Change"],
-        app_credential_change: ["앱·SP 자격 증명 변경", "App/SP Credential Change"],
+        privileged_role_change: ["관리자 역할 변경", "Administrator role change"],
+        app_credential_change: ["앱 암호·인증서 변경", "App secret or certificate change"],
         ca_policy_change: ["조건부 액세스 정책 변경", "CA Policy Change"],
         consent_grant_change: ["OAuth 앱 동의 부여", "OAuth Consent Grant"],
         mfa_auth_method_change: ["MFA·인증 수단 변경", "MFA/Auth Method Change"],
@@ -43,7 +43,7 @@
       };
 
       function tr(ko, en) {
-        return typeof tUi === "function" ? tUi(ko, en) : ko;
+        return opsTx(ko, en);
       }
 
       function isEnLocale() {
@@ -293,18 +293,22 @@
             );
             openEntraDrawer(
               {
-                title: `${tr("Entra 일자별 이상 요약", "Entra Daily Anomaly Summary")} · ${dayStr}`,
-                subtitle: tr("Microsoft Graph · Log Analytics 읽기 전용 일별 집계", "Read-only daily aggregation (Graph & Log Analytics)"),
-                badgeText: isSpike ? tr("급증 감지", "Spike Detected") : highRisk > 0 ? tr("위험 신호 있음", "Risk Signals") : tr("정상 범위", "Normal"),
+                title: tr(`${dayStr} 로그인 · 감사 요약`, `Sign-in and audit summary for ${dayStr}`),
+                subtitle: tr("Entra ID 하루 집계", "Entra ID daily total"),
+                badgeText: isSpike ? tr("평소보다 급증", "Spike") : highRisk > 0 ? tr("위험 로그인 있음", "Risky sign-ins") : tr("정상 범위", "Normal"),
                 badgeTone: isSpike ? "sec" : highRisk > 0 ? "human" : "live",
-                body: `${dayStr} ${tr("기준 전체", "total")} ${total}${tr("건의 로그인·감사 이벤트 중 고위험", " events evaluated; high-risk")} ${highRisk}${tr("건, 디렉터리 감사 변경", ", directory audit changes")} ${auditChg}${tr("건이 관측되었습니다.", " observed.")}${daySignals.length ? ` ${tr("해당 일자 세부 이상 신호", "Matched detailed signals")}: ${daySignals.length}${tr("건", "")}.` : ""}`,
+                body: [
+                  highRisk > 0
+                    ? tr(`위험한 로그인 ${highRisk}건을 확인했습니다.`, `${highRisk} risky ${highRisk === 1 ? "sign-in was" : "sign-ins were"} found.`)
+                    : tr("위험한 로그인은 없습니다.", "No risky sign-ins were found."),
+                  isSpike ? tr("이날은 기록이 평소보다 크게 늘었습니다.", "Activity was much higher than usual on this day.") : "",
+                ].filter(Boolean).join(" "),
                 facts: [
-                  [tr("집계 일자", "Date"), dayStr],
-                  [tr("전체 이벤트", "Total Events"), `${total}${tr("건", "")}`],
-                  [tr("고위험 로그인", "High-Risk Events"), `${highRisk}${tr("건", "")}`],
-                  [tr("디렉터리 감사 변경", "Audit Changes"), `${auditChg}${tr("건", "")}`],
-                  [tr("급증 플래그", "Spike Flag"), isSpike ? tr("급증 (Spike)", "Spike") : tr("정상", "Normal")],
-                ],
+                  [tr("전체 기록", "All events"), tr(`${total}건`, String(total))],
+                  [tr("위험한 로그인", "Risky sign-ins"), tr(`${highRisk}건`, String(highRisk))],
+                  [tr("디렉터리 설정 변경", "Directory changes"), tr(`${auditChg}건`, String(auditChg))],
+                  daySignals.length ? [tr("목록에 있는 신호", "Signals in the list"), tr(`${daySignals.length}건`, String(daySignals.length))] : null,
+                ].filter(Boolean),
                 askChatPrompt: `${dayStr} Entra ID 로그인·감사 이벤트(전체 ${total}건, 위험 ${highRisk}건, 감사 ${auditChg}건${isSpike ? ", 급증" : ""})의 원인과 점검 우선순위를 분석해 줘.`,
               },
               el
@@ -456,28 +460,23 @@
               r.setAttribute("aria-selected", String(on));
             });
             const facts = [
-              [tr("탐지 시각 (KST)", "Detected (KST)"), tsDisplay],
-              [tr("로그 평면", "Plane"), planeLabel(sig.plane)],
-              [tr("심각도", "Severity"), sev.label],
-              [tr("탐지 카테고리", "Category"), catText],
-              [tr("가명화 액터", "Pseudonymized Actor"), actorFull],
-            ];
-            if (hasIp) facts.push([tr("소스 IP (HMAC)", "Source IP (HMAC)"), ipFull]);
-            if (sig._dupCount > 1) facts.push([tr("동일 시각 중복", "Duplicate Count"), `${sig._dupCount}${tr("건 병합됨", " merged")}`]);
-            if (actionTxt) facts.push([tr("권장 조치", "Recommended Action"), actionTxt]);
+              actionTxt ? [tr("지금 할 일", "What to do now"), actionTxt] : null,
+              [tr("확인한 시각", "Detected at"), tsDisplay],
+              [tr("기록 종류", "Log type"), planeLabel(sig.plane)],
+              sig._dupCount > 1 ? [tr("같은 신호", "Same signal"), tr(`${sig._dupCount}건을 하나로 표시`, `${sig._dupCount} shown as one`)] : null,
+            ].filter(Boolean);
             openEntraDrawer(
               {
-                title: catText,
+                title: categoryLabel(sig.category),
                 subtitle: `${planeLabel(sig.plane)} · ${tsDisplay}`,
                 badgeText: sev.label,
                 badgeTone: sev.tone,
                 body: summaryTxt || tr("상세 분석 요약이 기록되지 않았습니다.", "No analysis summary recorded."),
                 facts,
                 techFacts: [
-                  ["MITRE ATT&CK", sig.mitre_technique || "-"],
-                  [tr("원시 UTC 시각", "Raw UTC"), sig.timestamp_utc || "-"],
-                  [tr("액터 HMAC", "Actor HMAC"), actorFull],
-                  hasIp ? [tr("IP HMAC", "IP HMAC"), ipFull] : null,
+                  sig.mitre_technique ? [tr("공격 기법 (MITRE ATT&CK)", "Attack technique (MITRE ATT&CK)"), sig.mitre_technique] : null,
+                  [tr("사용자 (가명 처리)", "User (pseudonym)"), actorFull],
+                  hasIp ? [tr("접속 IP (가명 처리)", "Source IP (pseudonym)"), ipFull] : null,
                 ].filter(Boolean),
                 askChatPrompt: `[Entra ID · ${catText}] ${tsDisplay}에 탐지된 ${planeLabel(sig.plane)} 이상 신호(${summaryTxt})의 보안 영향과 권장 대응 절차를 설명해 줘.`,
               },
@@ -560,18 +559,19 @@
               const relSigs = (Array.isArray(data.recent_signals) ? data.recent_signals : []).filter((s) => s.actor_hmac === actorId);
               openEntraDrawer(
                 {
-                  title: `${tr("가명화 액터 상세", "Pseudonymized Actor Detail")} · ${shortHmacToken(actorId)}`,
-                  subtitle: tr("Zero-PII HMAC-SHA256 경계 (원본 사용자 PII 미보관)", "Zero-PII HMAC-SHA256 boundary"),
-                  badgeText: `${Number(a.hit_count || 0)} ${tr("건", "hits")}`,
+                  title: tr(`이상 신호가 있는 사용자 ${shortHmacToken(actorId)}`, `User ${shortHmacToken(actorId)} with unusual activity`),
+                  subtitle: tr("개인정보 보호를 위해 이름 대신 가명으로 표시합니다", "Shown under a pseudonym to protect personal data"),
+                  badgeText: tr(`신호 ${Number(a.hit_count || 0)}건`, `${Number(a.hit_count || 0)} ${Number(a.hit_count) === 1 ? "signal" : "signals"}`),
                   badgeTone: Number(a.hit_count || 0) >= 3 ? "sec" : "human",
-                  body: `${actorId} ${tr("액터에서", "recorded")} ${Number(a.hit_count || 0)}${tr("건의 이상 신호가 탐지되었습니다. 주요 유형은", " anomaly hits. Primary category:")} '${categoryLabel(a.top_category)}'${tr("이며 관측 평면은", " across")} ${planes}${tr("입니다.", ".")}`,
+                  body: tr(
+                    `이 사용자에게서 이상 신호 ${Number(a.hit_count || 0)}건을 확인했습니다. 가장 많은 유형은 '${categoryLabel(a.top_category)}'입니다.`,
+                    `${Number(a.hit_count || 0)} unusual ${Number(a.hit_count) === 1 ? "signal was" : "signals were"} found for this user. The most common type is "${categoryLabel(a.top_category)}".`
+                  ),
                   facts: [
-                    [tr("가명화 액터 (HMAC)", "Actor HMAC"), actorId],
-                    [tr("탐지 건수", "Hit Count"), `${Number(a.hit_count || 0)}${tr("건", "")}`],
-                    [tr("주요 탐지 유형", "Top Category"), categoryLabel(a.top_category)],
-                    [tr("관측 평면", "Observed Planes"), planes],
-                    [tr("연관 최근 신호", "Related Recent Signals"), `${relSigs.length}${tr("건", "")}`],
+                    [tr("기록 종류", "Log type"), planes],
+                    [tr("목록에 있는 신호", "Signals in the list"), tr(`${relSigs.length}건`, String(relSigs.length))],
                   ],
+                  techFacts: [[tr("사용자 (가명 처리)", "User (pseudonym)"), actorId]],
                   askChatPrompt: `Entra ID 가명화 액터 ${actorId} (${planes}, 주요 유형: ${categoryLabel(a.top_category)}, ${Number(a.hit_count || 0)}건)의 이상 행위 패턴과 점검 방법을 알려 줘.`,
                 },
                 el
@@ -624,18 +624,19 @@
             const openSpDetail = (el) => {
               openEntraDrawer(
                 {
-                  title: `${tr("SP 자격 증명 추적", "SP Credential Tracking")} · ${sp.app_pseudonym || "-"}`,
-                  subtitle: `${sp.event_type || "-"}${errSuffix}`,
-                  badgeText: `${sev.label} · ${Number(sp.count || 0)}`,
+                  title: tr(`앱 ${sp.app_pseudonym || "-"}의 암호 · 인증서 신호`, `Secret or certificate signal for app ${sp.app_pseudonym || "-"}`),
+                  subtitle: tr("Entra ID 앱 자격 증명", "Entra ID app credentials"),
+                  badgeText: sev.label,
                   badgeTone: sev.tone,
-                  body: recTxt || tr("서비스 주체 시크릿 및 자격 증명 만료·변경 이력을 확인하세요.", "Review service principal secret rotation and expiration records."),
+                  body: tr(
+                    `이 앱의 암호나 인증서와 관련된 기록이 ${Number(sp.count || 0)}건 있습니다.`,
+                    `There ${Number(sp.count) === 1 ? "is 1 record" : `are ${Number(sp.count || 0)} records`} about the secret or certificate of this app.`
+                  ),
                   facts: [
-                    [tr("앱 가명화 ID", "App Pseudonym"), String(sp.app_pseudonym || "-")],
-                    [tr("이벤트 유형", "Event Type"), String(sp.event_type || "-")],
-                    [tr("오류 코드", "Error Code"), sp.error_code != null ? String(sp.error_code) : "-"],
-                    [tr("발생 횟수", "Count"), `${Number(sp.count || 0)}${tr("건", "")}`],
-                    [tr("심각도", "Severity"), sev.label],
-                  ],
+                    [tr("지금 할 일", "What to do now"), recTxt || tr("암호와 인증서의 만료일과 최근 변경을 확인하세요.", "Check when the secret and certificate expire and what changed recently.")],
+                    [tr("기록된 이벤트", "Recorded event"), String(sp.event_type || "-")],
+                    sp.error_code != null ? [tr("오류 코드", "Error code"), String(sp.error_code)] : null,
+                  ].filter(Boolean),
                   askChatPrompt: `서비스 주체(${sp.app_pseudonym || "-"})의 ${sp.event_type || "-"}${errSuffix} 이벤트(${Number(sp.count || 0)}건) 원인과 시크릿 로테이션 대응 절차를 안내해 줘.`,
                 },
                 el

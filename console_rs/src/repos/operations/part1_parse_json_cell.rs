@@ -2,6 +2,7 @@
 
 #[allow(unused_imports)]
 use super::*;
+use crate::repos::overview::INCIDENT_STATE_SQL;
 
 pub(super) fn parse_json_cell(row: &[Option<String>], idx: usize) -> Value {
     let raw = cell_str(row, idx);
@@ -39,17 +40,8 @@ pub(super) fn num_field(val: &Value, path: &[&str]) -> Option<f64> {
 }
 
 pub async fn fetch_summary(db: &DbHandle) -> Value {
-    let inc_sql = "SELECT count(*), \
-                   SUM(CASE WHEN projected_state NOT IN ('resolved', 'closed') THEN 1 ELSE 0 END) \
-                   FROM operator_incident_projection \
-                   WHERE valid_to_seq IS NULL AND has_canonical_incident";
-    let hil_sql = "SELECT count(*) FROM state_kv kv \
-                   WHERE kv.key LIKE 'hil_park:%' \
-                     AND COALESCE(lower(kv.value->>'status'), 'pending') NOT IN ('approved', 'approve', 'approved_ready_to_execute', 'rejected', 'reject', 'expired', 'resolved', 'completed', 'cancelled', 'closed') \
-                     AND NOT EXISTS ( \
-                       SELECT 1 FROM state_kv dec \
-                       WHERE dec.key = 'console_v1:operations:hil_decision:' || COALESCE(NULLIF(kv.value->>'approval_id', ''), substring(kv.key from 10)) \
-                     )";
+    let inc_sql = crate::repos::overview::INCIDENT_COUNTS_SQL;
+    let hil_sql = crate::repos::overview::HIL_PARK_PENDING_COUNT_SQL;
     let find_sql =
         "SELECT count(*) FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:%'";
     let cov_sql = "SELECT count(*), SUM(CASE WHEN complete THEN 1 ELSE 0 END) \
@@ -61,13 +53,6 @@ pub async fn fetch_summary(db: &DbHandle) -> Value {
                          (SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource'), \
                          (SELECT count(*) FROM ontology_link), \
                          COALESCE((SELECT to_char(max(updated_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM ontology_resource WHERE object_type = 'Resource'), '')";
-    let cs_sql = "SELECT value::text FROM state_kv \
-                  WHERE key LIKE 'runtime:code-security-issues:%' AND key NOT LIKE '%:artifacts%' \
-                  ORDER BY updated_at DESC LIMIT 10";
-    let cs_runs_sql = "SELECT DISTINCT ON (repo_id) COALESCE(issues_json::text, '[]') \
-                       FROM code_security_scan_run \
-                       WHERE status IN ('completed', 'succeeded', 'measured') \
-                       ORDER BY repo_id, completed_at DESC NULLS LAST, started_at DESC LIMIT 10";
     let scope_sql = "SELECT value::text FROM state_kv WHERE key = 'operator-projection:operations:scope.effective' LIMIT 1";
     let (
         Ok(inc),
@@ -76,8 +61,7 @@ pub async fn fetch_summary(db: &DbHandle) -> Value {
         Ok(cov),
         Ok(snap),
         live_onto_res,
-        cs_res,
-        cs_runs_res,
+        code_issue_counts,
         scope_res,
     ) = tokio::join!(
         db.query_single_readonly(inc_sql),
@@ -86,8 +70,7 @@ pub async fn fetch_summary(db: &DbHandle) -> Value {
         db.query_single_readonly(cov_sql),
         db.query_single_readonly(snap_sql),
         db.query_single_readonly(live_onto_sql),
-        db.query_single_readonly(cs_sql),
-        db.query_single_readonly(cs_runs_sql),
+        super::fetch_code_issue_counts(db),
         db.query_single_readonly(scope_sql),
     )
     else {
@@ -104,40 +87,7 @@ pub async fn fetch_summary(db: &DbHandle) -> Value {
     let active_findings = find.rows.first().and_then(|r| cell_i64(r, 0)).unwrap_or(0);
     let cov_total = cov.rows.first().and_then(|r| cell_i64(r, 0)).unwrap_or(0);
     let cov_complete = cov.rows.first().and_then(|r| cell_i64(r, 1)).unwrap_or(0);
-    let mut cs_total: i64 = 0;
-    let mut cs_crit_high: i64 = 0;
-    let mut seen_cs_ids: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-    let mut count_cs_item = |item: &Value| {
-        let iid = str_field(item, &["issue_id"]);
-        if !iid.is_empty() && !seen_cs_ids.insert(iid) {
-            return;
-        }
-        cs_total += 1;
-        let sev = str_field(item, &["severity"]).to_ascii_lowercase();
-        if sev == "critical" || sev == "high" {
-            cs_crit_high += 1;
-        }
-    };
-    if let Ok(cs) = cs_res {
-        for row in &cs.rows {
-            let parsed = parse_json_cell(row, 0);
-            if let Some(arr) = parsed.get("issues").and_then(Value::as_array) {
-                for item in arr {
-                    count_cs_item(item);
-                }
-            }
-        }
-    }
-    if let Ok(runs) = cs_runs_res {
-        for row in &runs.rows {
-            let parsed = parse_json_cell(row, 0);
-            if let Some(arr) = parsed.as_array() {
-                for item in arr {
-                    count_cs_item(item);
-                }
-            }
-        }
-    }
+    let code_issues = code_issue_counts.unwrap_or_default();
     let effective_scope = merge_saved_azure_scope_into_effective(
         db,
         scope_res
@@ -189,8 +139,8 @@ pub async fn fetch_summary(db: &DbHandle) -> Value {
             "pending_total": hil_total
         },
         "code_security": {
-            "total": cs_total,
-            "critical_high": cs_crit_high
+            "total": code_issues.total,
+            "critical_high": code_issues.critical_high
         },
         "findings": {
             "active_count": active_findings
@@ -227,8 +177,10 @@ pub async fn fetch_live_inventory(db: &DbHandle) -> Value {
     let dlv_sql = "SELECT delivery_id, channel_kind, state, attempt_count, \
                    to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                    FROM conversation_outbound_delivery ORDER BY created_at DESC LIMIT 30";
-    let inc_sql =
-        "SELECT correlation_id, projected_state, projected_vertical, projected_severity, \
+    let inc_sql = concat!(
+        "SELECT correlation_id, ",
+        crate::repos::overview::incident_state_sql!(),
+        ", projected_vertical, projected_severity, \
                    COALESCE(canonical_incident_number, canonical_incident_id, correlation_id), \
                    COALESCE(canonical_opened_at, ''), \
                    COALESCE(history->0->'entry'->>'title', ''), \
@@ -237,24 +189,17 @@ pub async fn fetch_live_inventory(db: &DbHandle) -> Value {
                             history->0->'entry'->>'resource_ref', '') \
                    FROM operator_incident_projection \
                    WHERE valid_to_seq IS NULL AND has_canonical_incident \
-                   ORDER BY last_seq DESC LIMIT 12";
-    let hil_cnt_sql = "SELECT count(*) FROM state_kv kv \
-                       WHERE kv.key LIKE 'hil_park:%' \
-                         AND COALESCE(lower(kv.value->>'status'), 'pending') NOT IN ('approved', 'approve', 'approved_ready_to_execute', 'rejected', 'reject', 'expired', 'resolved', 'completed', 'cancelled', 'closed') \
-                         AND NOT EXISTS ( \
-                           SELECT 1 FROM state_kv dec \
-                           WHERE dec.key = 'console_v1:operations:hil_decision:' || COALESCE(NULLIF(kv.value->>'approval_id', ''), substring(kv.key from 10)) \
-                         )";
-    let hil_top_sql = "SELECT kv.key, kv.value::text, \
+                   ORDER BY last_seq DESC LIMIT 12"
+    );
+    let hil_cnt_sql = crate::repos::overview::HIL_PARK_PENDING_COUNT_SQL;
+    let hil_top_sql = concat!(
+        "SELECT kv.key, kv.value::text, \
                        to_char(kv.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                        FROM state_kv kv \
-                       WHERE kv.key LIKE 'hil_park:%' \
-                         AND COALESCE(lower(kv.value->>'status'), 'pending') NOT IN ('approved', 'approve', 'approved_ready_to_execute', 'rejected', 'reject', 'expired', 'resolved', 'completed', 'cancelled', 'closed') \
-                         AND NOT EXISTS ( \
-                           SELECT 1 FROM state_kv dec \
-                           WHERE dec.key = 'console_v1:operations:hil_decision:' || COALESCE(NULLIF(kv.value->>'approval_id', ''), substring(kv.key from 10)) \
-                         ) \
-                       ORDER BY kv.updated_at DESC LIMIT 8";
+                       WHERE ",
+        crate::repos::overview::hil_park_pending_predicate_sql!(),
+        " ORDER BY kv.updated_at DESC LIMIT 8"
+    );
     let src_sql = "SELECT key, value::text, \
                    to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
                    GREATEST(0, EXTRACT(EPOCH FROM (NOW() - COALESCE( \
@@ -671,8 +616,10 @@ pub async fn fetch_live_stream_snapshot(db: &DbHandle) -> Value {
                     ORDER BY resource_id, observed_at DESC \
                   ) deduped \
                   ORDER BY observed_at DESC LIMIT 10";
-    let inc_sql =
-        "SELECT correlation_id, projected_state, projected_vertical, projected_severity, \
+    let inc_sql = concat!(
+        "SELECT correlation_id, ",
+        crate::repos::overview::incident_state_sql!(),
+        ", projected_vertical, projected_severity, \
                    COALESCE(canonical_incident_number, canonical_incident_id, correlation_id), \
                    COALESCE(canonical_opened_at, ''), \
                    COALESCE(history->0->'entry'->>'title', ''), \
@@ -681,24 +628,17 @@ pub async fn fetch_live_stream_snapshot(db: &DbHandle) -> Value {
                             history->0->'entry'->>'resource_ref', '') \
                    FROM operator_incident_projection \
                    WHERE valid_to_seq IS NULL AND has_canonical_incident \
-                   ORDER BY last_seq DESC LIMIT 10";
-    let hil_cnt_sql = "SELECT count(*) FROM state_kv kv \
-                       WHERE kv.key LIKE 'hil_park:%' \
-                         AND COALESCE(lower(kv.value->>'status'), 'pending') NOT IN ('approved', 'approve', 'approved_ready_to_execute', 'rejected', 'reject', 'expired', 'resolved', 'completed', 'cancelled', 'closed') \
-                         AND NOT EXISTS ( \
-                           SELECT 1 FROM state_kv dec \
-                           WHERE dec.key = 'console_v1:operations:hil_decision:' || COALESCE(NULLIF(kv.value->>'approval_id', ''), substring(kv.key from 10)) \
-                         )";
-    let hil_sql = "SELECT kv.key, kv.value::text, \
+                   ORDER BY last_seq DESC LIMIT 10"
+    );
+    let hil_cnt_sql = crate::repos::overview::HIL_PARK_PENDING_COUNT_SQL;
+    let hil_sql = concat!(
+        "SELECT kv.key, kv.value::text, \
                    to_char(kv.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                    FROM state_kv kv \
-                   WHERE kv.key LIKE 'hil_park:%' \
-                     AND COALESCE(lower(kv.value->>'status'), 'pending') NOT IN ('approved', 'approve', 'approved_ready_to_execute', 'rejected', 'reject', 'expired', 'resolved', 'completed', 'cancelled', 'closed') \
-                     AND NOT EXISTS ( \
-                       SELECT 1 FROM state_kv dec \
-                       WHERE dec.key = 'console_v1:operations:hil_decision:' || COALESCE(NULLIF(kv.value->>'approval_id', ''), substring(kv.key from 10)) \
-                     ) \
-                   ORDER BY kv.updated_at DESC LIMIT 16";
+                   WHERE ",
+        crate::repos::overview::hil_park_pending_predicate_sql!(),
+        " ORDER BY kv.updated_at DESC LIMIT 16"
+    );
     let snap_sql = "SELECT \
                     COALESCE(NULLIF((SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource'), 0), COALESCE((SELECT resource_count FROM inventory_snapshot WHERE status = 'active' ORDER BY started_at DESC LIMIT 1), 0)), \
                     COALESCE(NULLIF((SELECT count(*) FROM ontology_link), 0), COALESCE((SELECT link_count FROM inventory_snapshot WHERE status = 'active' ORDER BY started_at DESC LIMIT 1), 0)), \
@@ -1501,7 +1441,8 @@ pub async fn fetch_incidents_filtered_scoped(
     search: Option<&str>,
     subscription: Option<&str>,
 ) -> Value {
-    let lim = clamp_limit(limit, 50, 100);
+    // The other screens count every incident, so the list must not stop at one short page.
+    let lim = clamp_limit(limit, 200, 500);
     let sub_clean = subscription
         .map(str::trim)
         .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all"));
@@ -1533,10 +1474,10 @@ pub async fn fetch_incidents_filtered_scoped(
         format!("WHERE {}", clauses.join(" AND "))
     };
     let sql = format!(
-        "SELECT correlation_id, last_seq, projected_state, projected_vertical, \
+        "SELECT correlation_id, last_seq, {INCIDENT_STATE_SQL}, projected_vertical, \
          projected_severity, group_history_count, COALESCE(canonical_incident_id, ''), \
          COALESCE(canonical_incident_number, ''), COALESCE(canonical_opened_at, ''), \
-         COALESCE(history::text, '[]') \
+         COALESCE(history::text, '[]'), count(*) OVER () \
          FROM operator_incident_projection {where_clause} ORDER BY last_seq DESC LIMIT {lim}"
     );
     let local_inc_sql = "SELECT key, value::text, \
@@ -1564,6 +1505,11 @@ pub async fn fetch_incidents_filtered_scoped(
             "postgres_unreachable",
         );
     };
+    let left_out = res
+        .rows
+        .first()
+        .and_then(|row| cell_str(row, 10).parse::<usize>().ok())
+        .map_or(0, |total| total.saturating_sub(res.rows.len()));
     let effective_scope = merge_saved_azure_scope_into_effective(
         db,
         scope_res
@@ -1674,10 +1620,6 @@ pub async fn fetch_incidents_filtered_scoped(
                 .iter()
                 .find_map(|iv| iv.get("owner").and_then(Value::as_str).filter(|s| !s.is_empty()))
                 .map(ToString::to_string);
-            let latest_triage_status = extra_interventions
-                .iter()
-                .find_map(|iv| iv.get("target_status").and_then(Value::as_str).filter(|s| !s.is_empty()))
-                .map(ToString::to_string);
             let latest_linked_hil = extra_interventions
                 .iter()
                 .find_map(|iv| iv.get("linked_hil_id").and_then(Value::as_str).filter(|s| !s.is_empty()))
@@ -1691,19 +1633,10 @@ pub async fn fetch_incidents_filtered_scoped(
                     "recorded_at": iv.get("recorded_at").cloned().unwrap_or(Value::Null),
                     "actor": iv.get("actor").cloned().unwrap_or(Value::Null)
                 }));
-            let effective_state = latest_triage_status
-                .as_deref()
-                .unwrap_or_else(|| "");
-            let db_state = cell_str(row, 2);
-            let final_state = if !effective_state.is_empty() {
-                effective_state.to_string()
-            } else {
-                db_state
-            };
             json!({
                 "correlation_id": corr,
                 "last_seq": cell_i64(row, 1),
-                "state": final_state,
+                "state": cell_str(row, 2),
                 "vertical": cell_str(row, 3),
                 "severity": cell_str(row, 4),
                 "history_count": cell_i64(row, 5),
@@ -1811,6 +1744,7 @@ pub async fn fetch_incidents_filtered_scoped(
         "effective_scope": effective_scope,
         "scope_subscriptions": scope_to_sub,
         "count": items.len(),
+        "total_count": items.len() + left_out,
         "items": items
     })
 }

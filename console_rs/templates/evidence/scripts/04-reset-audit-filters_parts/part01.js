@@ -1531,7 +1531,7 @@
       var inspSumEl = document.getElementById("evRcaInspectorSummary");
       if (inspSumEl) {
         inspSumEl.replaceChildren(
-          mk("div", { className: "insp-title", text: "선택 사건 · 가설 요약" }),
+          mk("div", { className: "insp-title", text: "요약" }),
           mk("div", { className: "cell-muted", style: { fontSize: "12.5px" }, text: subText || "표시할 원인 분석 사건이 없습니다." })
         );
       }
@@ -1575,12 +1575,14 @@
       }
       document.getElementById("evRcaExcludedGrid").replaceChildren();
       document.getElementById("evRcaCitations").replaceChildren(
-        mk("div", { className: "ev-empty-box" }, [mk("span", { text: "근거 인용 항목이 없습니다." })])
+        mk("div", { className: "ev-empty-box" }, [mk("span", { text: "선택된 사건이 없습니다." })])
       );
-      document.getElementById("evRcaActionNote").textContent = "실측 사건이 기록되면 읽기 전용 근거와 후속 연계가 표시됩니다.";
+      document.getElementById("evRcaActionNote").textContent = "사건이 기록되면 확인할 화면이 여기에 표시됩니다.";
       document.getElementById("evRcaActions").replaceChildren();
+      evNameInspector(document.getElementById("evRcaInspector"), "원인 분석 상세");
+      document.getElementById("evRcaTracking").replaceChildren();
       document.getElementById("evRcaAbstained").replaceChildren(
-        mk("strong", { text: "근거 부족 보류 원칙" }),
+        mk("strong", { text: "추측하지 않습니다" }),
         mk("span", { text: "수집된 사건이 없거나 근거가 부족할 때 원인을 추측하지 않습니다." })
       );
     }

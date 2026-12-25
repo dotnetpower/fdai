@@ -199,38 +199,70 @@ pub async fn fetch_security(db: &DbHandle) -> Value {
     fetch_security_with_root(db, std::path::Path::new(".")).await
 }
 
-pub async fn fetch_security_with_root(db: &DbHandle, workspace_root: &std::path::Path) -> Value {
-    let cs_sql = "SELECT key, value::text, \
-                  to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                  FROM state_kv WHERE key LIKE 'runtime:code-security-issues:%' \
-                  AND key NOT LIKE '%:artifacts%' ORDER BY updated_at DESC LIMIT 10";
-    let art_sql = "SELECT key, value::jsonb->>'sarif', \
-                   to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                   FROM state_kv WHERE key LIKE 'runtime:code-security-issues:%:artifacts%' \
-                   ORDER BY updated_at DESC LIMIT 10";
-    let find_sql = "SELECT key, value::text, \
-                    to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                    FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:%' \
-                    ORDER BY updated_at DESC LIMIT 200";
-    let bl_sql = "SELECT value::text, \
-                  to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                  FROM state_kv WHERE key = 'baseline-evaluation:latest:coverage' LIMIT 1";
-    let (Ok(cs), art_res, Ok(find), Ok(bl)) = tokio::join!(
-        db.query_single_readonly(cs_sql),
-        db.query_single_readonly(art_sql),
-        db.query_single_readonly(find_sql),
-        db.query_single_readonly(bl_sql),
-    ) else {
-        return db.not_measured(
-            "operations",
-            "/api/v1/operations/security",
-            "postgres_unreachable",
-        );
-    };
+/// Newest code scans that are kept as state entries. A long issue list is cut there.
+const CODE_ISSUES_SQL: &str = "SELECT key, value::text, \
+     to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+     FROM state_kv WHERE key LIKE 'runtime:code-security-issues:%' \
+     AND key NOT LIKE '%:artifacts%' ORDER BY updated_at DESC LIMIT 10";
 
+/// SARIF reports of the same scans, which hold the issues that the state entry leaves out.
+const CODE_ISSUE_ARTIFACTS_SQL: &str = "SELECT key, value::jsonb->>'sarif', \
+     to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+     FROM state_kv WHERE key LIKE 'runtime:code-security-issues:%:artifacts%' \
+     ORDER BY updated_at DESC LIMIT 10";
+
+/// Number of code issues that the code security screen lists.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct CodeIssueCounts {
+    /// At least one scan result exists, so a total of 0 means "no issue found".
+    pub scanned: bool,
+    pub total: i64,
+    pub critical_high: i64,
+}
+
+impl CodeIssueCounts {
+    fn of(issues: &[Value], scanned: bool) -> Self {
+        let severe = |issue: &&Value| {
+            matches!(
+                issue.get("severity").and_then(Value::as_str),
+                Some("critical" | "high")
+            )
+        };
+        Self {
+            scanned,
+            total: issues.len() as i64,
+            critical_high: issues.iter().filter(severe).count() as i64,
+        }
+    }
+}
+
+/// Counts code issues with the merge that builds the code security list, so that a summary on
+/// another screen shows the same number. `None` when the scans could not be read.
+pub(crate) async fn fetch_code_issue_counts(db: &DbHandle) -> Option<CodeIssueCounts> {
+    let (cs, art, runs) = tokio::join!(
+        db.query_single_readonly(CODE_ISSUES_SQL),
+        db.query_single_readonly(CODE_ISSUE_ARTIFACTS_SQL),
+        db.query_single_readonly(crate::repos::code_security_enterprise::SCAN_RUNS_SQL),
+    );
+    let (cs, runs) = (cs.ok()?.rows, runs.ok()?.rows);
+    let scanned = !cs.is_empty() || !runs.is_empty();
+    let mut issues = collect_state_code_issues(&cs, art.ok().map(|r| r.rows).as_deref());
+    crate::repos::code_security_enterprise::merge_latest_scan_run_issues(
+        &mut issues,
+        &runs,
+        &[],
+    );
+    Some(CodeIssueCounts::of(&issues, scanned))
+}
+
+/// Merges the state entries with their SARIF reports into one list without duplicate issue IDs.
+pub(super) fn collect_state_code_issues(
+    cs_rows: &[Vec<Option<String>>],
+    artifact_rows: Option<&[Vec<Option<String>>]>,
+) -> Vec<Value> {
     let mut summary_by_id: BTreeMap<String, (String, String, String, Map<String, Value>)> =
         BTreeMap::new();
-    for row in &cs.rows {
+    for row in cs_rows {
         let key = cell_str(row, 0);
         let parsed = parse_json_cell(row, 1);
         let updated_at = cell_str(row, 2);
@@ -263,8 +295,8 @@ pub async fn fetch_security_with_root(db: &DbHandle, workspace_root: &std::path:
     let mut seen_ids: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     let mut code_issues: Vec<Value> = Vec::new();
 
-    if let Ok(art) = art_res {
-        for row in &art.rows {
+    if let Some(rows) = artifact_rows {
+        for row in rows {
             let key = cell_str(row, 0);
             let sarif_raw = cell_str(row, 1);
             let updated_at = cell_str(row, 2);
@@ -497,6 +529,32 @@ pub async fn fetch_security_with_root(db: &DbHandle, workspace_root: &std::path:
         obj.insert("language".to_string(), json!("Container/Deps"));
         code_issues.push(Value::Object(obj));
     }
+    code_issues
+}
+
+pub async fn fetch_security_with_root(db: &DbHandle, workspace_root: &std::path::Path) -> Value {
+    let find_sql = "SELECT key, value::text, \
+                    to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+                    FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:%' \
+                    ORDER BY updated_at DESC LIMIT 200";
+    let bl_sql = "SELECT value::text, \
+                  to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+                  FROM state_kv WHERE key = 'baseline-evaluation:latest:coverage' LIMIT 1";
+    let (Ok(cs), art_res, Ok(find), Ok(bl)) = tokio::join!(
+        db.query_single_readonly(CODE_ISSUES_SQL),
+        db.query_single_readonly(CODE_ISSUE_ARTIFACTS_SQL),
+        db.query_single_readonly(find_sql),
+        db.query_single_readonly(bl_sql),
+    ) else {
+        return db.not_measured(
+            "operations",
+            "/api/v1/operations/security",
+            "postgres_unreachable",
+        );
+    };
+
+    let mut code_issues =
+        collect_state_code_issues(&cs.rows, art_res.ok().map(|r| r.rows).as_deref());
 
     code_issues.sort_by(|a, b| {
         let sa = a.get("severity").and_then(Value::as_str).unwrap_or("");
@@ -538,14 +596,23 @@ pub async fn fetch_security_with_root(db: &DbHandle, workspace_root: &std::path:
         .map(|r| parse_json_cell(r, 0))
         .unwrap_or(Value::Null);
 
-    let latest_observed_at = cs.rows.first().map(|r| cell_str(r, 2)).unwrap_or_default();
-
     let enterprise = crate::repos::code_security_enterprise::enrich_and_build_enterprise_posture(
         db,
         workspace_root,
         &mut code_issues,
     )
     .await;
+    // A local scan run can be newer than the newest state entry, also when it found nothing.
+    let latest_observed_at = enterprise
+        .get("scan_runs")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|run| run.get("started_at").and_then(Value::as_str))
+        .map(ToOwned::to_owned)
+        .chain(cs.rows.iter().map(|r| cell_str(r, 2)))
+        .max()
+        .unwrap_or_default();
 
     for issue in &mut code_issues {
         let mut rule = issue

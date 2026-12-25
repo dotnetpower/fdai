@@ -769,7 +769,7 @@ fn dashboard_v2_search_list_hex_and_inspector_regressions_are_sealed() {
         "ovInspSub must display resource group rather than subscription ID"
     );
     assert!(
-        TEMPLATE.contains("확인 결과 및 다음 행동"),
+        TEMPLATE.contains("<div class=\"insp-title\">지금 할 일</div>"),
         "resources inspector must use plain Korean heading"
     );
     assert!(

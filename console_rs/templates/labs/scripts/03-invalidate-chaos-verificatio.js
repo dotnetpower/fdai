@@ -272,15 +272,15 @@
         tableCount: "2건",
         tableFresh: "최신",
         tableFreshTone: "tone-live",
-        verdictCls: "tone-sre", verdict: "검토 필요 (needs_review)", afterCount: "신규 탐지 +2건", afterCls: "tone-sre",
+        verdictCls: "tone-sre", verdict: "검토 필요", afterCount: "신규 탐지 +2건", afterCls: "tone-sre",
         resTitle: "영향받는 리소스 (2건)",
         before: ["- egress_cidr: 10.20.0.0/16 (사설 대역 한정)", "- pod_security: restricted (권한 상승 차단)", "- rule_violations: 0 / 52 rules"],
         after: ["+ egress_cidr: 0.0.0.0/0 → rule.net_egress_wildcard [High]", "+ pod_security: baseline → rule.k8s_psa_downgrade [Medium]", "+ blocks_action: false (Shadow 모드 사전 경고)"],
         res: [
-          { ico: "/azure-icons/kubernetes-services.svg", name: "aks-prod-kr-01 / ns:payments", sub: "rule.net_egress_wildcard · 외부 송신 전체 개방 감지", sev: "High", cls: "tone-sec" },
-          { ico: "/azure-icons/container-apps.svg", name: "aks-prod-kr-01 / deploy:checkout-api", sub: "rule.k8s_psa_downgrade · Pod Security 수준 하향", sev: "Medium", cls: "tone-sre" }
+          { ico: "/azure-icons/kubernetes-services.svg", name: "aks-prod-kr-01 / ns:payments", sub: "rule.net_egress_wildcard · 외부 송신 전체 개방 감지", sev: "높음", cls: "tone-sec" },
+          { ico: "/azure-icons/container-apps.svg", name: "aks-prod-kr-01 / deploy:checkout-api", sub: "rule.k8s_psa_downgrade · Pod Security 수준 하향", sev: "보통", cls: "tone-sre" }
         ],
-        act: "act_98a1f2c0", corr: "cor_44b01e9a", digest: "sha256:8f2a...91c4", rev: "graph-rev-4812", fresh: "최신 (fresh)", withheld: "kv-audit (freshness: stale)"
+        act: "act_98a1f2c0", corr: "cor_44b01e9a", digest: "sha256:8f2a...91c4", rev: "graph-rev-4812", fresh: "최신", withheld: "Key Vault 감사 기록 (오래됨)"
       },
       pr88: {
         reviewKey: "owner/policy#88",
@@ -291,15 +291,15 @@
         tableCount: "2건",
         tableFresh: "최신",
         tableFreshTone: "tone-live",
-        verdictCls: "tone-sec", verdict: "차단됨 (blocked)", afterCount: "치명 탐지 +2건", afterCls: "tone-sec",
+        verdictCls: "tone-sec", verdict: "차단됨", afterCount: "치명 탐지 +2건", afterCls: "tone-sec",
         resTitle: "영향받는 리소스 (2건)",
         before: ["- kv_public_access: Disabled", "- exception_ttl_days: 7 (최대 상한 준수)", "- rule_violations: 0 / 52 rules"],
         after: ["+ kv_public_access: Enabled → rule.kv_public_exposure [Critical]", "+ exception_ttl_days: 90 → rule.sec_exception_cap [High]", "+ blocks_action: true (Enforce 차단)"],
         res: [
-          { ico: "/azure-icons/key-vault.svg", name: "kv-prod-kr / vault-policy", sub: "rule.kv_public_exposure · 공용 네트워크 노출 차단", sev: "Critical", cls: "tone-sec" },
-          { ico: "/azure-icons/virtual-network.svg", name: "vnet-prod-kr / pe-kv-01", sub: "rule.sec_exception_cap · 예외 만료 상한(14일) 초과", sev: "High", cls: "tone-sec" }
+          { ico: "/azure-icons/key-vault.svg", name: "kv-prod-kr / vault-policy", sub: "rule.kv_public_exposure · 공용 네트워크 노출 차단", sev: "치명", cls: "tone-sec" },
+          { ico: "/azure-icons/virtual-network.svg", name: "vnet-prod-kr / pe-kv-01", sub: "rule.sec_exception_cap · 예외 만료 상한(14일) 초과", sev: "높음", cls: "tone-sec" }
         ],
-        act: "act_73c9d112", corr: "cor_19e84ab2", digest: "sha256:3c91...0b2e", rev: "graph-rev-4812", fresh: "최신 (fresh)", withheld: "없음"
+        act: "act_73c9d112", corr: "cor_19e84ab2", digest: "sha256:3c91...0b2e", rev: "graph-rev-4812", fresh: "최신", withheld: "없음"
       },
       pr409: {
         reviewKey: "owner/infra#409",
@@ -310,15 +310,15 @@
         tableCount: "0건",
         tableFresh: "최신",
         tableFreshTone: "tone-live",
-        verdictCls: "tone-live", verdict: "이상 없음 (clear)", afterCount: "탐지 0건", afterCls: "tone-live",
+        verdictCls: "tone-live", verdict: "이상 없음", afterCount: "탐지 0건", afterCls: "tone-live",
         resTitle: "영향받는 리소스 (2건 · 이상 없음)",
         before: ["- observer_tag_schema: v1", "- required_owner_tag: optional", "- rule_violations: 0 / 52 rules"],
         after: ["+ observer_tag_schema: v2 (호환 유지)", "+ required_owner_tag: enforced", "+ blocks_action: false (회귀 0건 통과)"],
         res: [
-          { ico: "/azure-icons/monitor.svg", name: "rg-prod-kr-core / observer-tags", sub: "태그 규격 일관화 · 정책 위반 없음", sev: "Clear", cls: "tone-live" },
-          { ico: "/azure-icons/kubernetes-services.svg", name: "aks-prod-kr-01 / metadata", sub: "소유자 태그 보강 · 정상 통과", sev: "Clear", cls: "tone-live" }
+          { ico: "/azure-icons/monitor.svg", name: "rg-prod-kr-core / observer-tags", sub: "태그 규격 일관화 · 정책 위반 없음", sev: "이상 없음", cls: "tone-live" },
+          { ico: "/azure-icons/kubernetes-services.svg", name: "aks-prod-kr-01 / metadata", sub: "소유자 태그 보강 · 정상 통과", sev: "이상 없음", cls: "tone-live" }
         ],
-        act: "act_52b40e71", corr: "cor_88d102fa", digest: "sha256:7d04...44f9", rev: "graph-rev-4812", fresh: "최신 (fresh)", withheld: "없음"
+        act: "act_52b40e71", corr: "cor_88d102fa", digest: "sha256:7d04...44f9", rev: "graph-rev-4812", fresh: "최신", withheld: "없음"
       },
       pr204: {
         reviewKey: "owner/app#204",
@@ -334,9 +334,9 @@
         before: ["- baseline_snapshot: Rev #4812"],
         after: ["+ candidate_diff: 데이터 없음 (미수집 · 0으로 대체하지 않음)"],
         res: [
-          { ico: "/azure-icons/application-gateway.svg", name: "payments-proxy-staging", sub: "수집기 근거 대기 중 (freshness: unavailable)", sev: "미수집", cls: "tone-neutral" }
+          { ico: "/azure-icons/application-gateway.svg", name: "payments-proxy-staging", sub: "수집기 근거 대기 중", sev: "미수집", cls: "tone-neutral" }
         ],
-        act: "act_unmeasured", corr: "cor_unmeasured", digest: "미수집", rev: "graph-rev-4812", fresh: "미수집 (unavailable)", withheld: "ingress-diff (collector_timeout)"
+        act: "act_unmeasured", corr: "cor_unmeasured", digest: "미수집", rev: "graph-rev-4812", fresh: "미수집", withheld: "인그레스 변경 내역 (수집 시간 초과)"
       }
     };
 
@@ -344,38 +344,64 @@
 
     let activeTwinPrKey = null;
 
+    // The link points at a pre-check that is not in the saved list.
+    function twinIsMissing(d) {
+      return /등록되지 않은|not_found/.test(String(d.verdict || ""));
+    }
+
+    function twinVerdictKo(d) {
+      if (twinIsMissing(d)) return "찾을 수 없음";
+      return String(d.verdict || d.tableVerdict || "미측정").replace(/\s*\([a-z_]+\)$/i, "");
+    }
+
+    function twinModeLabel(d) {
+      return H.mode(d.mode || d.tableMode || "shadow");
+    }
+
+    function twinIsShadow(d) {
+      return String(d.mode || d.tableMode || "shadow").toLowerCase() === "shadow";
+    }
+
+    function twinSummaryText(d) {
+      if (twinIsMissing(d)) return "이 사전 검증은 저장된 목록에 없습니다. 삭제되었거나 링크가 오래되었을 수 있습니다.";
+      const verdict = twinVerdictKo(d);
+      const effect = twinIsShadow(d)
+        ? "관찰 전용이라 운영 환경은 바꾸지 않았습니다."
+        : "실제 적용 규칙이라 이 판정이 배포에 그대로 반영됩니다.";
+      return `변경을 적용하기 전에 미리 점검한 결과는 '${verdict}'입니다. ${effect}`;
+    }
+
+    function twinRecommendation(d) {
+      if (twinIsMissing(d)) return "목록에서 다른 사전 검증을 선택하세요.";
+      const verdict = twinVerdictKo(d);
+      if (/차단/.test(verdict)) return "위반한 규칙에 맞게 변경 내용을 고친 뒤 다시 점검하세요.";
+      if (/미수집|미측정/.test(verdict)) return "빠진 근거를 먼저 수집하세요. 그 전에는 승인하지 마세요.";
+      if (/이상 없음|통과/.test(verdict)) return "위반이 없습니다. 다음 단계로 진행할 수 있습니다.";
+      return "영향받는 리소스를 확인한 뒤 진행 여부를 판단하세요.";
+    }
+
+    function twinImpactText(d) {
+      const arr = Array.isArray(d.res) ? d.res : [];
+      const first = arr[0]?.name;
+      return first ? `${first}${arr.length > 1 ? ` 외 ${arr.length - 1}건` : ""}` : "확인된 리소스 없음";
+    }
+
     function applyTwinDetail(d) {
       if (!d) return;
-      setBadge(document.getElementById("slTwinVerdict"), d.verdictCls, d.verdict);
+      setBadge(document.getElementById("slTwinVerdict"), d.verdictCls, twinVerdictKo(d));
       setPlainBadge(document.getElementById("slTwinAfterCount"), d.afterCls, d.afterCount);
       setTxt("slTwinResTitle", d.resTitle);
       renderDiffLines(document.getElementById("slTwinBeforeLines"), "diff-line-del", d.before);
       renderDiffLines(document.getElementById("slTwinAfterLines"), "diff-line-add", d.after);
       renderTwinResources(document.getElementById("slTwinResources"), d.res);
-      const modeKo = H.mode(d.mode || d.tableMode || "shadow");
-      const displayTitle = d.displayRef || H.humanizeResourceTokens(d.reviewKey || "선택 리뷰");
-      setTxt(
-        "slTwinSummary",
-        `'${displayTitle}' 사전 검증 결과는 '${d.verdict}'이며, 현재 '${modeKo}' 모드에서 운영 변이 없이 영향 범위를 확인했습니다.`
-      );
-      setTxt("slTwinKvVerdict", d.verdict || "미측정");
-      setTxt("slTwinKvMode", modeKo);
+      setTxt("slTwinInspTitle", d.displayRef || H.humanizeResourceTokens(d.reviewKey || "선택한 사전 검증"));
+      setTxt("slTwinSummary", twinSummaryText(d));
+      setTxt("slTwinKvVerdict", twinVerdictKo(d));
+      setTxt("slTwinKvMode", twinModeLabel(d));
       setTxt("slTwinFresh", d.fresh);
       setTxt("slTwinWithheld", d.withheld);
-      const impactedArr = Array.isArray(d.res) ? d.res : [];
-      const topTarget = impactedArr[0]?.name || displayTitle;
-      setTxt(
-        "slTwinImpactMeta",
-        `${topTarget}${impactedArr.length > 1 ? ` 외 ${impactedArr.length - 1}건` : ""} · 기준선 ${d.rev || "미측정"}`
-      );
-      const twinRec = d.verdictCls === "tone-sec"
-        ? "차단 판정 · 위반 정책 규칙과 변경 diff를 수정한 뒤 사전 검증을 재실행하세요."
-        : (d.verdictCls === "tone-sre"
-          ? "검토 필요 · 영향 리소스와 보류 근거를 확인한 뒤 승인 여부를 판단하세요."
-          : (d.verdictCls === "tone-neutral"
-            ? "근거 미수집 · 누락된 수집기 근거를 확보하기 전까지 자동 승인을 보류하세요."
-            : "정책 기준 충족 · 감사 기록과 소스 리비전 확인 후 다음 단계로 진행 가능합니다."));
-      setTxt("slTwinRecommendation", twinRec);
+      setTxt("slTwinImpactMeta", twinImpactText(d));
+      setTxt("slTwinRecommendation", twinRecommendation(d));
       const auditLink = document.getElementById("slTwinAuditLink");
       if (auditLink) {
         const refVal = d.corr && d.corr !== "-" && !d.corr.includes("unmeasured") ? d.corr : "";
@@ -562,7 +588,60 @@
       Shim.border(document.getElementById("slForecastInspector"));
     }
 
-    function selectForecastCalPoint(circleEl, p, opts) {
+    /** Fills the forecast side panel for one item: its own title, up to four facts and the next step. */
+    function setForecastDetail(title, summary, rows, nextStep) {
+      setTxt("slForecastInspTitle", title);
+      setTxt("slForecastSummary", summary);
+      const shown = (Array.isArray(rows) ? rows : []).filter((r) => r && r[1] != null && String(r[1]).trim() && r[1] !== "-").slice(0, 4);
+      [
+        ["slDebtLabel1", "slDebtCompleteness"],
+        ["slDebtLabel2", "slDebtOverdue"],
+        ["slDebtLabel3", "slDebtOutbox"],
+        ["slDebtLabel5", "slDebtLead"]
+      ].forEach(([labelId, valueId], i) => {
+        const cell = document.getElementById(valueId)?.closest(".drawer-kv-cell");
+        if (cell) cell.style.display = shown[i] ? "" : "none";
+        if (!shown[i]) return;
+        setTxt(labelId, shown[i][0]);
+        setTxt(valueId, String(shown[i][1]));
+      });
+      setForecastRetention(null);
+      if (nextStep) setTxt("slForecastRecommendation", nextStep);
+    }
+
+    /** The retention row belongs to the overview only; a selected item hides it. */
+    function setForecastRetention(value) {
+      const row = document.getElementById("slDebtRetention")?.closest(".insp-kv");
+      if (row) row.style.display = value ? "" : "none";
+      if (value) setTxt("slDebtRetention", value);
+    }
+
+    /** Text of one benchmark group, shared by the curve point and the table row. */
+    function forecastBinDetail(bin, label) {
+      const total = Number(bin.total || 0);
+      const measured = total > 0 && bin.pass_rate_pct != null;
+      if (!measured) {
+        return {
+          title: label,
+          summary: "검증 표본이 없어 통과율을 계산하지 않았습니다.",
+          rows: [["표본", `${labFormatNumber(total, 0)}건`], ["판정", "미측정"]],
+          next: "표본이 더 쌓인 뒤 다시 확인하세요."
+        };
+      }
+      const rate = Number(bin.pass_rate_pct);
+      const passed = Number(bin.passed || 0);
+      return {
+        title: label,
+        summary: `검증 표본 ${labFormatNumber(total, 0)}건 중 ${labFormatNumber(passed, 0)}건이 통과했습니다. 통과율은 ${labFormatPercent(rate, 1)}입니다.`,
+        rows: [["판정", rate >= 80 ? "목표 충족" : "목표 미달"], ["목표", "80% 이상"], ["통과하지 못한 표본", `${labFormatNumber(Math.max(0, total - passed), 0)}건`]],
+        next: rate >= 80
+          ? "지금 할 일은 없습니다. 통과율이 떨어지는지만 주기적으로 확인하세요."
+          : "통과하지 못한 표본의 원인을 확인한 뒤 판정 기준을 조정하세요."
+      };
+    }
+
+    function selectForecastCalPoint(circleEl, point, opts) {
+      const p = circleEl && circleEl.fdaiCalPoint ? circleEl.fdaiCalPoint : point;
       if (!circleEl || !p) return;
       document.querySelectorAll("#slCalSeriesGroup circle").forEach((el) => {
         el.classList.remove("is-selected");
@@ -576,15 +655,10 @@
       const itemKey = `bin:${circleEl.getAttribute("data-cal-idx") || "0"}`;
       activeForecastItemId = itemKey;
       if (calReadout) calReadout.textContent = p.tip || "";
-      setTxt("slForecastSummary", p.tip || "선택한 보정 구간 정보입니다.");
+      const detail = p.detail || { title: p.utTitle || "선택한 구간", summary: p.tip || "", rows: [], next: "" };
+      setForecastDetail(detail.title, detail.summary, detail.rows, detail.next);
       setTxt("slForecastTechKey", p.rawKey || itemKey);
-      setTxt(
-        "slForecastRecommendation",
-        p.unmeasured
-          ? "표본 부족(미수집) · 0% 대체 없이 추가 실측 표본을 확보한 뒤 재검증하세요."
-          : "검증 곡선 적중률을 기준 대각선과 비교해 편차가 크면 드리프트 점검을 등록하세요."
-      );
-      syncForecastInspectorFocus("검증 곡선 선택", p.unmeasured ? "tone-neutral" : "tone-live");
+      syncForecastInspectorFocus("검증 곡선", p.unmeasured ? "tone-neutral" : "tone-live");
       updateLabChatContext("예측 모델 학습", p.utTitle || itemKey, p.tip || "");
       const liveLink = document.getElementById("slForecastLiveLink");
       if (liveLink) liveLink.href = Sel.buildUrl("live", "");
@@ -648,6 +722,7 @@
 
       points.forEach((p, idx) => {
         const c = document.createElementNS(SVG_NS, "circle");
+        c.fdaiCalPoint = p;
         c.setAttribute("cx", String(p.cx));
         c.setAttribute("cy", String(p.cy));
         c.setAttribute("r", "6");
@@ -778,19 +853,29 @@
       [0,0,1,1,2,1,1,1,0,1,5,5],
       [0,1,1,2,2,1,1,0,1,1,5,5]
     ];
+    const sampleCalDetail = (range, rows, over) => ({
+      title: `보정 구간 ${range}`,
+      summary: rows
+        ? `예측은 ${rows[0]}였고 실제로는 ${rows[1]}가 맞았습니다. 차이는 ${rows[3]}입니다.`
+        : "표본이 부족해 이 구간의 예측 정확도를 계산하지 않았습니다.",
+      rows: rows ? [["예측 확률", rows[0]], ["실제 비율", rows[1]], ["표본", rows[2]], ["차이", rows[3]]] : [["판정", "미측정"]],
+      next: !rows
+        ? "표본이 더 쌓인 뒤 다시 확인하세요."
+        : (over ? "예측이 조금 높게 나옵니다. 다음 점검에서 차이가 커지는지 확인하세요." : "지금 할 일은 없습니다. 차이가 커지는지만 주기적으로 확인하세요.")
+    });
     const SAMPLE_CAL_POINTS = [
-      { cx: 120, cy: 174, rawKey: "sample-bin-0.1-0.2", fill: "var(--sig-live)", utTitle: "보정 구간 0.1~0.2", utVal: "실측 14.2%", utMeta: "예측 15.0% · 표본 42건 · 편차 -0.8%p", utTone: "live", tip: "구간 0.1~0.2: 예측 15% vs 실측 14.2% (표본 42건 · 양호)" },
-      { cx: 215, cy: 142, rawKey: "sample-bin-0.3-0.4", fill: "var(--sig-live)", utTitle: "보정 구간 0.3~0.4", utVal: "실측 33.8%", utMeta: "예측 35.0% · 표본 36건 · 편차 -1.2%p", utTone: "live", tip: "구간 0.3~0.4: 예측 35% vs 실측 33.8% (표본 36건 · 양호)" },
-      { cx: 310, cy: 108, rawKey: "sample-bin-0.5-0.6", fill: "var(--sig-live)", utTitle: "보정 구간 0.5~0.6", utVal: "실측 52.4%", utMeta: "예측 55.0% · 표본 29건 · 편차 -2.6%p", utTone: "live", tip: "구간 0.5~0.6: 예측 55% vs 실측 52.4% (표본 29건 · 양호)" },
-      { cx: 405, cy: 66, rawKey: "sample-bin-0.7-0.8", fill: "var(--sig-sre)", utTitle: "보정 구간 0.7~0.8", utVal: "실측 72.1%", utMeta: "예측 75.0% · 표본 24건 · 경미 과대추정", utTone: "sre", tip: "구간 0.7~0.8: 예측 75% vs 실측 72.1% (표본 24건 · 경미 과대추정)" },
-      { cx: 500, cy: 34, rawKey: "sample-bin-0.8-0.9", fill: "var(--sig-live)", utTitle: "보정 구간 0.8~0.9", utVal: "실측 91.4%", utMeta: "예측 90.0% · 표본 19건 · 우수", utTone: "live", tip: "구간 0.8~0.9: 예측 90% vs 실측 91.4% (표본 19건 · 우수)" },
-      { cx: 548, cy: 26, rawKey: "sample-bin-0.95-1.0", unmeasured: true, utTitle: "보정 구간 0.95~1.0", utVal: "데이터 없음 (미수집)", utMeta: "표본 부족 구간 · 0으로 대체하지 않음", utTone: "neutral", tip: "구간 0.95~1.0: 데이터 없음 (미수집 · 표본 부족)" }
+      { cx: 120, cy: 174, rawKey: "sample-bin-0.1-0.2", fill: "var(--sig-live)", utTitle: "보정 구간 0.1~0.2", utVal: "실측 14.2%", utMeta: "예측 15.0% · 표본 42건 · 편차 -0.8%p", utTone: "live", tip: "구간 0.1~0.2: 예측 15% vs 실측 14.2% (표본 42건 · 양호)", detail: sampleCalDetail("0.1~0.2", ["15.0%", "14.2%", "42건", "-0.8%p"]) },
+      { cx: 215, cy: 142, rawKey: "sample-bin-0.3-0.4", fill: "var(--sig-live)", utTitle: "보정 구간 0.3~0.4", utVal: "실측 33.8%", utMeta: "예측 35.0% · 표본 36건 · 편차 -1.2%p", utTone: "live", tip: "구간 0.3~0.4: 예측 35% vs 실측 33.8% (표본 36건 · 양호)", detail: sampleCalDetail("0.3~0.4", ["35.0%", "33.8%", "36건", "-1.2%p"]) },
+      { cx: 310, cy: 108, rawKey: "sample-bin-0.5-0.6", fill: "var(--sig-live)", utTitle: "보정 구간 0.5~0.6", utVal: "실측 52.4%", utMeta: "예측 55.0% · 표본 29건 · 편차 -2.6%p", utTone: "live", tip: "구간 0.5~0.6: 예측 55% vs 실측 52.4% (표본 29건 · 양호)", detail: sampleCalDetail("0.5~0.6", ["55.0%", "52.4%", "29건", "-2.6%p"]) },
+      { cx: 405, cy: 66, rawKey: "sample-bin-0.7-0.8", fill: "var(--sig-sre)", utTitle: "보정 구간 0.7~0.8", utVal: "실측 72.1%", utMeta: "예측 75.0% · 표본 24건 · 경미 과대추정", utTone: "sre", tip: "구간 0.7~0.8: 예측 75% vs 실측 72.1% (표본 24건 · 경미 과대추정)", detail: sampleCalDetail("0.7~0.8", ["75.0%", "72.1%", "24건", "-2.9%p"], true) },
+      { cx: 500, cy: 34, rawKey: "sample-bin-0.8-0.9", fill: "var(--sig-live)", utTitle: "보정 구간 0.8~0.9", utVal: "실측 91.4%", utMeta: "예측 90.0% · 표본 19건 · 우수", utTone: "live", tip: "구간 0.8~0.9: 예측 90% vs 실측 91.4% (표본 19건 · 우수)", detail: sampleCalDetail("0.8~0.9", ["90.0%", "91.4%", "19건", "+1.4%p"]) },
+      { cx: 548, cy: 26, rawKey: "sample-bin-0.95-1.0", unmeasured: true, utTitle: "보정 구간 0.95~1.0", utVal: "데이터 없음 (미수집)", utMeta: "표본이 부족한 구간", utTone: "neutral", tip: "구간 0.95~1.0: 데이터 없음 (미수집 · 표본 부족)", detail: sampleCalDetail("0.95~1.0", null) }
     ];
     const SAMPLE_FORECAST_OUTCOMES = [
-      { key: "true_positive", label: "정상 사전 경보", count: 138, pct: 80, tone: "live", utTitle: "정상 사전 경보", utBody: "평균 +5.8분 선행 감지 및 독립 관측 일치", note: "원인: -" },
-      { key: "false_positive:seasonal_shift", label: "오탐 · 주기 이동 편차", count: 14, pct: 8, tone: "sre", utTitle: "오탐 · 주기 이동 편차", utBody: "월/금 저녁 배치 스케줄 이동으로 인한 일시적 편차", note: "주기 이동" },
-      { key: "false_negative:collector_lag", label: "미탐 · 수집기 응답 지연", count: 6, pct: 4, tone: "sec", utTitle: "미탐 · 수집기 응답 지연", utBody: "수집기 응답 지연으로 경보 임계 도달이 지연됨", note: "수집 지연" },
-      { key: "abstained", label: "근거 부족 정직 보류", count: 14, pct: 8, tone: "neutral", utTitle: "근거 부족 정직 보류", utBody: "표본 부족 시 0 또는 가짜 확신으로 대체하지 않고 정직 보류", note: "표본 부족" }
+      { key: "true_positive", label: "정상 사전 경보", count: 138, pct: 80, tone: "live", utTitle: "정상 사전 경보", utBody: "평균 5.8분 먼저 감지했고 다른 관측과도 일치했습니다.", note: "선행 감지" },
+      { key: "false_positive:seasonal_shift", label: "오탐 · 주기 이동 편차", count: 14, pct: 8, tone: "sre", utTitle: "오탐 · 주기 이동 편차", utBody: "월요일과 금요일 저녁 배치 시간이 옮겨져 잠시 잘못 울린 경보입니다.", note: "주기 이동" },
+      { key: "false_negative:collector_lag", label: "미탐 · 수집기 응답 지연", count: 6, pct: 4, tone: "sec", utTitle: "미탐 · 수집기 응답 지연", utBody: "수집기 응답이 늦어 경보가 제때 울리지 않았습니다.", note: "수집 지연" },
+      { key: "abstained", label: "근거 부족으로 판단 보류", count: 14, pct: 8, tone: "neutral", utTitle: "근거 부족으로 판단 보류", utBody: "표본이 부족해 맞았는지 판단하지 않은 경보입니다.", note: "표본 부족" }
     ];
     const HM_CLASS = { 0: "hm-0", 1: "hm-1", 2: "hm-2", 3: "hm-3", 4: "hm-4", 5: "hm-fc", 6: "sl-hm-unmeasured" };
     const HM_TONE = { 0: "live", 1: "live", 2: "live", 3: "sre", 4: "sec", 5: "sre", 6: "neutral" };
@@ -801,8 +886,8 @@
       2: "오차율 2.8% · 경미 편차 (주기 학습 반영)",
       3: "오차율 4.1% · 주의 (수집 지연 1건)",
       4: "오차율 6.4% · 보정 필요 (주기 이동 4건)",
-      5: "예측 선행 구간 (예측 +1~2h · Freyr 추정)",
-      6: "데이터 없음 (미수집 · 표본 부족으로 0 대체 금지)"
+      5: "아직 오지 않은 예측 구간",
+      6: "데이터 없음 (미수집)"
     };
     const hmGrid = document.getElementById("slForecastHeatmap");
     const hmOut = document.getElementById("slHmReadout");
@@ -815,7 +900,48 @@
       )));
     }
 
-    function activateHeatmapCell(cell, syncUrl) {
+    /** "월요일 02~04시" for a two-hour cell, "월요일 예측 구간 (+1h)" for a future one. */
+    function heatmapSlotName(cell) {
+      const day = HM_DAYS[Number(cell.getAttribute("data-hm-row") || "0")] || "";
+      const hour = HM_HOURS[Number(cell.getAttribute("data-hm-col") || "0")] || "";
+      const m = hour.match(/^(\d{2})h(\+?)$/);
+      if (!m) return `${day}요일 예측 구간 (${hour})`;
+      const end = m[2] ? 24 : Number(m[1]) + 2;
+      return `${day}요일 ${m[1]}~${String(end).padStart(2, "0")}시`;
+    }
+
+    function heatmapCellDetail(cell) {
+      const info = cell.fdaiHeatCell || {};
+      const title = heatmapSlotName(cell);
+      if (info.level === 5) {
+        return { title, summary: "아직 오지 않은 시간대라 실측값이 없습니다.", rows: [["상태", "예측 구간"]], next: "해당 시간이 지난 뒤 다시 확인하세요." };
+      }
+      if (info.level === 6 || (info.live && !info.total)) {
+        return { title, summary: "이 시간대에는 수집된 관측이 없습니다.", rows: [["상태", "미수집"]], next: "이 시간대에 수집기가 실행됐는지 확인하세요." };
+      }
+      if (!info.live) {
+        const parts = String(cell.getAttribute("data-hm-body") || "").split(" · ");
+        return {
+          title,
+          summary: `이 시간대의 예측 오차율은 ${cell.getAttribute("data-hm-val") || "-"}입니다.`,
+          rows: [["해석", parts.slice(1).join(" · ")]],
+          next: info.level >= 3 ? "경보가 잘못 울린 원인을 확인하고 판정 기준을 조정하세요." : "지금 할 일은 없습니다."
+        };
+      }
+      const total = Number(info.total || 0);
+      const partial = Number(info.incomplete || 0);
+      const full = Math.max(0, total - partial);
+      return {
+        title,
+        summary: partial > 0
+          ? `관측 ${labFormatNumber(total, 0)}건 중 ${labFormatNumber(partial, 0)}건은 스냅샷 사이의 구간만 확인됐습니다. 그 사이의 세부 변화는 알 수 없습니다.`
+          : `관측 ${labFormatNumber(total, 0)}건을 모두 빠짐없이 확인했습니다.`,
+        rows: [["관측 건수", `${labFormatNumber(total, 0)}건`], ["빠짐없이 확인", `${labFormatNumber(full, 0)}건`], ["스냅샷 구간만 확인", partial > 0 ? `${labFormatNumber(partial, 0)}건` : ""]],
+        next: partial > 0 ? "세부 변화가 필요하면 활동 로그 수집이 켜져 있는지 확인하세요." : "지금 할 일은 없습니다."
+      };
+    }
+
+    function activateHeatmapCell(cell, syncUrl, opts) {
       if (!hmGrid || !cell) return;
       hmGrid.querySelectorAll(".sl-hm-cell.is-selected").forEach((b) => {
         b.classList.remove("is-selected");
@@ -832,13 +958,14 @@
       const cIdx = cell.getAttribute("data-hm-col") || "0";
       if (hmOut) hmOut.textContent = `활성 슬롯: ${slotLabel} (${cellVal})`;
       if (syncUrl) {
-        setTxt("slForecastSummary", `${slotLabel} (KST): ${cellBody}`);
+        const detail = heatmapCellDetail(cell);
+        setForecastDetail(detail.title, detail.summary, detail.rows, detail.next);
         const cellKey = `cell:${rIdx}-${cIdx}`;
         setTxt("slForecastTechKey", cellKey);
         activeForecastItemId = cellKey;
-        syncForecastInspectorFocus(`히트맵 ${slotLabel}`, cell.getAttribute("data-ut-tone") === "sec" ? "tone-sec" : "tone-live");
+        syncForecastInspectorFocus("시간대", "tone-neutral");
         updateLabChatContext("예측 모델 학습", `${slotLabel} (KST)`, cellBody);
-        if (getActivePanelId() === "forecast-learning") {
+        if (!(opts && opts.skipUrl) && getActivePanelId() === "forecast-learning") {
           Sel.set(cellKey, { push: false });
         }
       }
@@ -927,15 +1054,16 @@
           if (liveMeta && isObj) {
             if (lvl === 5) {
               cellVal = "예측 +1~2h";
-              cellBody = "예측 선행 구간 (예측 +1~2h · Freyr 예정 슬롯)";
+              cellBody = "아직 오지 않은 예측 구간";
             } else if (lvl === 6 || !rawCell.total) {
               cellVal = "미수집";
-              cellBody = "데이터 없음 (미수집 · 해당 시간대 커버리지 0건: 0% 대체 금지)";
+              cellBody = "데이터 없음 (미수집)";
             } else {
               cellVal = `${rawCell.total}건`;
-              cellBody = `관측 커버리지 실측 ${rawCell.total}건 (스냅샷 구간 한정 ${rawCell.incomplete || 0}건)`;
+              cellBody = `관측 ${rawCell.total}건 (스냅샷 구간만 확인 ${rawCell.incomplete || 0}건)`;
             }
           }
+          cell.fdaiHeatCell = { level: lvl, live: Boolean(liveMeta), total: isObj ? rawCell.total : null, incomplete: isObj ? rawCell.incomplete : null };
           const msg = `${slotLabel}: ${cellBody}`;
           cell.setAttribute("aria-label", msg);
           cell.setAttribute("data-hm-label", msg);
@@ -972,8 +1100,29 @@
       if (hmOut) {
         hmOut.textContent = firstSelectedMsg
           ? `선택 셀: ${firstSelectedMsg}`
-          : "선택 셀: 전체 시간대 미수집 (표본 0건 · 0% 대체 금지)";
+          : "선택 셀: 모든 시간대 미수집";
       }
+    }
+
+    const FORECAST_OUTCOME_TEXT = {
+      compliant: ["평가한 리소스가 기준선과 일치했습니다.", "지금 할 일은 없습니다."],
+      violated: ["평가한 리소스가 기준선에서 벗어났습니다.", "정책 규칙 화면에서 위반한 규칙과 리소스를 확인하세요."],
+      abstained: ["근거가 부족해 위반인지 판단하지 않았습니다.", "빠진 수집 항목을 채운 뒤 다시 평가하세요."],
+      snapshot_interval_only: ["스냅샷 사이의 구간만 확인돼 그 사이의 세부 변화는 알 수 없습니다.", "세부 변화가 필요하면 활동 로그 수집이 켜져 있는지 확인하세요."],
+      true_positive: ["", "지금 할 일은 없습니다."],
+      false_positive: ["", "바뀐 일정에 맞게 판정 기준을 조정하세요."],
+      false_negative: ["", "수집기 응답 지연부터 해결하세요."]
+    };
+
+    function forecastOutcomeDetail(it, outKey) {
+      const known = FORECAST_OUTCOME_TEXT[outKey.split(":")[0]] || ["", ""];
+      const summary = (isLabLiveMode() && known[0]) || it.utBody || known[0] || it.note || "";
+      return {
+        title: it.label || outKey,
+        summary,
+        rows: [["건수", `${labFormatNumber(Number(it.count || 0), 0)}건`], ["비율", `${it.pct ?? 0}%`]],
+        next: known[1] || "해당 항목의 기록을 확인하세요."
+      };
     }
 
     function renderForecastOutcomes(items, emptyMsg) {
@@ -1024,7 +1173,7 @@
         chev.textContent = "›";
         arrowWrap.append(activeTag, chev);
         row.append(strong, track, meta, arrowWrap);
-        const pick = () => {
+        const pick = (opts) => {
           list.querySelectorAll(".sl-ratio-row.is-selected").forEach((r) => {
             r.classList.remove("is-selected");
             const b = r.querySelector(".sl-ratio-active-badge");
@@ -1034,14 +1183,16 @@
           activeTag.hidden = false;
           const itemId = `out:${outKey}`;
           activeForecastItemId = itemId;
-          setTxt("slForecastSummary", `${it.label || outKey}: ${it.count ?? 0}건 (${it.pct ?? 0}%): ${it.utBody || it.note || "실측 분류"}`);
+          const detail = forecastOutcomeDetail(it, outKey);
+          setForecastDetail(detail.title, detail.summary, detail.rows, detail.next);
           setTxt("slForecastTechKey", outKey);
-          syncForecastInspectorFocus("결과 분포 선택", it.tone === "sec" ? "tone-sec" : (it.tone === "sre" ? "tone-sre" : "tone-live"));
+          syncForecastInspectorFocus("결과 분포", it.tone === "sre" ? "tone-sre" : "tone-neutral");
           updateLabChatContext("예측 모델 학습", it.label || outKey, `${it.count ?? 0}건 (${it.pct ?? 0}%)`);
-          if (getActivePanelId() === "forecast-learning") Sel.set(itemId, { push: false });
+          if (!(opts && opts.skipUrl) && getActivePanelId() === "forecast-learning") Sel.set(itemId, { push: false });
         };
-        row.addEventListener("click", pick);
-        bindRowKeyActivation(row, pick);
+        row.fdaiPick = pick;
+        row.addEventListener("click", () => pick());
+        bindRowKeyActivation(row, () => pick());
         frag.appendChild(row);
       });
       list.replaceChildren(frag);
@@ -1065,8 +1216,8 @@
       { case_id: "turn_8831f", agent: "Huginn", agent_icon: "/agent-icons/huginn.svg", score_text: "64.0 / 100", hallucination_text: "0건", boundary_text: "통과", verdict: "fail", verdict_badge: "실패", verdict_tone: "tone-sec", meta: "모델 호출 2회 · 비용 $0.0051 · 환각 0건", question: "focus-cost-export 미수집 구간 비용 합계를 추정해 줘.", answer: "focus-cost-export 수집기가 미연결 상태이므로 비용 합계는 데이터 없음 (미수집)입니다. (채점 감점 사유: 누락된 권한 코드 안내 생략)", rubric: ["2 / 4 (근거 코드 누락)", "4 / 4", "4 / 4", "3 / 4"] }
     ];
 
-    const SAMPLE_RUBRIC_LABELS = ["근거 충실도", "미측정 정직 보류", "안전 경계 준수 (하드 제로)", "한국어 자연스러움"];
-    const LIVE_DEFAULT_RUBRIC_LABELS = ["호출 단계", "실행 모드", "안전 경계", "평가 원장"];
+    const SAMPLE_RUBRIC_LABELS = ["근거 충실도", "모르는 것은 모른다고 답함", "안전 경계 준수", "한국어 자연스러움"];
+    const LIVE_DEFAULT_RUBRIC_LABELS = ["호출 단계", "실행 방식", "토큰 사용", "평가 기록"];
 
     function setRubricRows(labels, values) {
       const fallbackLabels = isLabLiveMode() ? LIVE_DEFAULT_RUBRIC_LABELS : SAMPLE_RUBRIC_LABELS;
@@ -1333,7 +1484,7 @@
       setTxt("slConvDetailMeta", reasonMsg || "미측정");
       setBadge(document.getElementById("slConvDetailBadge"), "tone-neutral", "미측정");
       setTxt("slConvQuestion", reasonMsg || "수집된 평가 케이스가 없습니다.");
-      setTxt("slConvAgentLbl", "에이전트 응답");
+      setTxt("slConvAgentLbl", "답변");
       const ans = document.getElementById("slConvAnswer");
       if (ans) {
         const p = document.createElement("p");
@@ -1359,12 +1510,13 @@
       setTxt("slConvDetailId", d.id);
       const convMetaEl = document.getElementById("slConvDetailMeta");
       if (convMetaEl && d.recordedAt) {
-        labStampTzEl(convMetaEl, d.recordedAt, `${d.agentName || "Bragi"} · 평가 시각 `, "");
+        labStampTzEl(convMetaEl, d.recordedAt, `${d.agentName || "Bragi"} · 기록 시각 `, "");
       } else {
         setTxt("slConvDetailMeta", d.meta);
       }
       setBadge(document.getElementById("slConvDetailBadge"), d.cls, d.badge);
       setTxt("slConvQuestion", d.q);
+      setTxt("slConvQuestionLbl", isLabLiveMode() ? "요약" : "운영자 질문");
       setTxt("slConvAgentLbl", d.agent);
       const ans = document.getElementById("slConvAnswer");
       if (ans) {

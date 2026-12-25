@@ -1749,14 +1749,14 @@
         });
 
         var spanSec = buildEvDrawerSection(
-          "선택 사건 단계별 소요 · 담당 에이전트",
+          "단계별 소요 시간",
           spans.length > 0 ? (fmtNum(spans.length) + "개 단계 · " + (curTrace.duration || "-")) : "로드된 단계 없음"
         );
         if (spans.length === 0) {
           spanSec.appendChild(mk("div", { className: "cell-muted", style: { fontSize: "12px" }, text: "현재 선택된 실행 추적 단계가 없습니다." }));
         } else {
           spans.slice(0, 8).forEach(function (sp, idx) {
-            var durTxt = typeof sp.durationMs === "number" ? safeFormatDurationMs(sp.durationMs) : (sp.dur || sp.offset || "-");
+            var durTxt = typeof sp.durationMs === "number" ? safeFormatDurationMs(sp.durationMs) : "미측정";
             var isBn = idx === bnIdx && maxMs > 0 && spans.length > 1;
             var rowBtn = mk("button", {
               type: "button",
@@ -1770,28 +1770,30 @@
               }
             }, [
               mk("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px" } }, [
-                mk("strong", { style: { fontSize: "12.5px" }, text: (idx + 1) + ". " + (sp.name || "실행 단계") + (isBn ? " [병목]" : "") }),
+                mk("strong", { style: { fontSize: "12.5px" }, text: (sp.name || ((idx + 1) + ". 실행 단계")) + (isBn ? " (가장 오래 걸림)" : "") }),
                 mk("span", { className: "ev-num-tabular", style: { fontSize: "12px", color: "var(--cs-text-soft)" }, text: durTxt })
               ]),
-              mk("span", { className: "cell-muted", style: { fontSize: "12px" }, text: (sp.actor || "시스템") + " · " + (sp.status || "기록됨") + (sp.tier ? (" · " + sp.tier) : "") })
+              mk("span", { className: "cell-muted", style: { fontSize: "12px" }, text: (sp.stepLabel ? (sp.stepLabel + " · ") : "") + (sp.actor || "시스템") })
             ]);
             spanSec.appendChild(rowBtn);
           });
         }
-        rich.appendChild(spanSec);
+        var isTraceCountPill = /추적 사건/.test(drawerTitle);
+        var isTraceDurationPill = /소요 시간/.test(drawerTitle);
+        if (isTraceDurationPill) rich.appendChild(spanSec);
 
         var availList = Array.isArray(window.__evLiveTraceCorrelations) && window.__evLiveTraceCorrelations.length > 0
           ? window.__evLiveTraceCorrelations
           : Array.prototype.map.call((document.getElementById("evTraceSelector") || { options: [] }).options || [], function (opt) {
               return { correlation_id: opt.value, label: opt.textContent || opt.value, span_count: null };
             }).filter(function (x) { return !!x.correlation_id; });
-        if (availList.length > 0) {
-          var corrSec = buildEvDrawerSection("최근 추적 사건 목록 (클릭 시 전환)", fmtNum(availList.length) + "건");
+        if (isTraceCountPill && availList.length > 0) {
+          var corrSec = buildEvDrawerSection("최근 추적 사건", "최근 " + fmtNum(Math.min(6, availList.length)) + "건");
           availList.slice(0, 6).forEach(function (item) {
             var itemCid = String(item.correlation_id || "");
             var isCur = itemCid === curCid;
-            var lbl = item.label || item.target_label_ko || itemCid;
-            var metaRight = typeof item.span_count === "number" ? (item.span_count + "단계") : (isCur ? "선택됨" : "보기");
+            var lbl = item.target_label_ko || item.label || itemCid;
+            var metaRight = (item.started_at ? (safeFormatTimezone(item.started_at, "human") + " · ") : "") + (typeof item.span_count === "number" ? ("단계 " + item.span_count + "개") : (isCur ? "선택됨" : "보기"));
             corrSec.appendChild(mk("button", {
               type: "button",
               className: "insp-action-item",
@@ -1810,14 +1812,14 @@
                 closeSharedEvidenceDrawer();
               }
             }, [
-              mk("span", { style: { fontSize: "12px", fontWeight: isCur ? "600" : "400" }, text: (isCur ? "● " : "") + lbl }),
+              mk("span", { style: { fontSize: "12px", fontWeight: isCur ? "600" : "400" } }, [isCur ? mk("span", { text: "● " }) : null, mk("span", { text: lbl })]),
               mk("span", { className: "ev-num-tabular", style: { fontSize: "12px", color: "var(--cs-text-soft)", flexShrink: "0" }, text: metaRight })
             ]));
           });
           rich.appendChild(corrSec);
         }
 
-        var actSec = buildEvDrawerSection("즉시 후속 액션", "");
+        var actSec = buildEvDrawerSection("지금 할 일", "");
         actSec.appendChild(mk("div", { style: { display: "flex", flexWrap: "wrap", gap: "6px" } }, [
           mk("button", {
             type: "button",
@@ -1832,7 +1834,7 @@
                 jumpFromRcaToAudit(curCid, null);
               }
             },
-            text: "운영 이력에서 상세 확인"
+            text: "운영 이력에서 이 사건 보기"
           }),
           window.fdaiIsPanelDisabled?.("rca") ? null : mk("button", {
             type: "button",
@@ -1842,7 +1844,7 @@
               closeSharedEvidenceDrawer();
               openRcaForCorr(curCid);
             },
-            text: "원인 분석(RCA) 보기"
+            text: "원인 분석 보기"
           })
         ]));
         rich.appendChild(actSec);
@@ -1861,19 +1863,20 @@
           else abstainedList.push({ key: k, item: cObj });
         });
 
+        var isRcaRatePill = /근거 충족률/.test(drawerTitle);
+        var isRcaTimePill = /분석 시간/.test(drawerTitle);
+        var shownKeys = isRcaRatePill ? groundedList.map(function (g) { return g.key; }) : rcaKeys;
         var listSec = buildEvDrawerSection(
-          "실제 원인 분석 사건 목록 (클릭 시 선택)",
-          "전체 " + fmtNum(rcaKeys.length) + "건 · 근거 확인 " + fmtNum(groundedList.length) + " · 판단 보류 " + fmtNum(abstainedList.length)
+          isRcaRatePill ? "근거가 확인된 사건" : "원인 분석 사건",
+          shownKeys.length > 8 ? (fmtNum(shownKeys.length) + "건 중 8건") : (fmtNum(shownKeys.length) + "건")
         );
-        if (rcaKeys.length === 0) {
-          listSec.appendChild(mk("div", { className: "cell-muted", style: { fontSize: "12px" }, text: "현재 로드된 원인 분석 사건이 없습니다." }));
+        if (shownKeys.length === 0) {
+          listSec.appendChild(mk("div", { className: "cell-muted", style: { fontSize: "12px" }, text: isRcaRatePill ? "직접 근거가 확인된 사건이 아직 없습니다." : "현재 로드된 원인 분석 사건이 없습니다." }));
         } else {
-          rcaKeys.slice(0, 8).forEach(function (k) {
+          shownKeys.slice(0, 8).forEach(function (k) {
             var cObj = RCA_CASES[k];
             var isCur = k === rcaState.caseId;
             var isGnd = cObj.statusRaw === "grounded" || cObj.badgeTone === "live";
-            var brTarget = (cObj.blastRadius && cObj.blastRadius.targetLabel) || (cObj.nodes && cObj.nodes[0] && cObj.nodes[0].title) || "대상 확인 중";
-            var topHyp = (Array.isArray(cObj.competingHypotheses) && cObj.competingHypotheses[0] && cObj.competingHypotheses[0].title) || cObj.sub || "";
             listSec.appendChild(mk("button", {
               type: "button",
               className: "insp-action-item",
@@ -1890,17 +1893,17 @@
               }
             }, [
               mk("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px" } }, [
-                mk("strong", { style: { fontSize: "12.5px" }, text: (isCur ? "● " : "") + (cObj.title || k) }),
+                mk("strong", { style: { fontSize: "12.5px" } }, [isCur ? mk("span", { text: "● " }) : null, mk("span", { text: cObj.name || cObj.title || k })]),
                 mk("span", { style: { fontSize: "12px", color: isGnd ? "var(--sig-live-text)" : "var(--sig-human-text)", flexShrink: "0" }, text: isGnd ? "근거 확인" : "판단 보류" })
               ]),
-              mk("span", { className: "cell-muted", style: { fontSize: "12px" }, text: "영향 대상: " + brTarget + (topHyp ? (" · 핵심 가설: " + topHyp) : "") })
+              mk("span", { className: "cell-muted", style: { fontSize: "12px" }, text: k + (cObj.targetName ? (" · " + cObj.targetName) : "") })
             ]));
           });
         }
-        rich.appendChild(listSec);
+        if (!isRcaTimePill) rich.appendChild(listSec);
 
         var curCase = RCA_CASES[rcaState.caseId] || (rcaKeys[0] ? RCA_CASES[rcaKeys[0]] : null);
-        var rcaActSec = buildEvDrawerSection("즉시 후속 액션", "");
+        var rcaActSec = buildEvDrawerSection("지금 할 일", "");
         rcaActSec.appendChild(mk("div", { style: { display: "flex", flexWrap: "wrap", gap: "6px" } }, [
           mk("button", {
             type: "button",
@@ -1910,7 +1913,7 @@
               closeSharedEvidenceDrawer();
               jumpFromRcaToAudit(curCase ? curCase.corr : "", null);
             },
-            text: "연관 운영 이력 보기"
+            text: "선택한 사건의 운영 이력 보기"
           }),
           mk("button", {
             type: "button",
@@ -1922,7 +1925,7 @@
               jumpToTab("trace", cid ? { itemId: "trace:" + cid } : {});
               if (cid && isEvidenceLiveMode()) hydrateEvidencePanel("trace", cid);
             },
-            text: "실행 추적(Trace) 열기"
+            text: "실행 추적 열기"
           })
         ]));
         rich.appendChild(rcaActSec);
@@ -1931,9 +1934,9 @@
           askBtn.dataset.askPrompt = "[감사·이력 · 원인 분석(RCA)] 전체 " + fmtNum(rcaKeys.length) + "건(근거 확인 " + fmtNum(groundedList.length) + "건, 판단 보류 " + fmtNum(abstainedList.length) + "건) 중 현재 사건('" + (curCase ? curCase.title : drawerTitle) + "')의 핵심 가설과 추가 확인 포인트를 정리해 줘.";
         }
       } else if (panelId === "browser-evidence") {
-        var beSec = buildEvDrawerSection("수집된 웹 아티팩트 목록", fmtNum(ARTIFACTS.length) + "건");
+        var beSec = buildEvDrawerSection("보관된 수집 자료", fmtNum(ARTIFACTS.length) + "건");
         if (ARTIFACTS.length === 0) {
-          beSec.appendChild(mk("div", { className: "cell-muted", style: { fontSize: "12px" }, text: "현재 보관된 격리 브라우저 아티팩트가 없습니다. 웹 수집이 실행되면 호스트 리다이렉트·3종 지문·인젝션 차단 이력이 여기에 표시됩니다." }));
+          beSec.appendChild(mk("div", { className: "cell-muted", style: { fontSize: "12px" }, text: "보관된 수집 자료가 없습니다. 웹 수집이 실행되면 접속한 주소와 검증 결과가 여기에 표시됩니다." }));
         } else {
           ARTIFACTS.slice(0, 6).forEach(function (art) {
             beSec.appendChild(mk("button", {
@@ -1952,9 +1955,9 @@
             ]));
           });
         }
-        rich.appendChild(beSec);
+        if (/보관 수집 자료/.test(drawerTitle)) rich.appendChild(beSec);
 
-        var beActSec = buildEvDrawerSection("즉시 후속 액션", "");
+        var beActSec = buildEvDrawerSection("지금 할 일", "");
         beActSec.appendChild(mk("div", { style: { display: "flex", flexWrap: "wrap", gap: "6px" } }, [
           mk("button", {
             type: "button",
@@ -1971,7 +1974,8 @@
       }
 
       if (rich.childNodes.length > 0) {
-        factsHost.appendChild(rich);
+        // Raw reference IDs stay last, below the readable sections.
+        factsHost.insertBefore(rich, factsHost.querySelector(":scope > details.drawer-tech-details"));
       }
     }
 

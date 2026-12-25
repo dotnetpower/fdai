@@ -445,7 +445,8 @@ pub async fn query_chat_evidence_with_form(
                                          'compute.vm-scale-set', 'object-storage', 'secret-store', 'container-registry', 'network.firewall', 'api-gateway' \
                                      ) \
                                    ORDER BY prio ASC, rtype ASC, rname ASC LIMIT 220";
-    let counts_and_freshness_sql = "WITH res_stats AS ( \
+    let counts_and_freshness_sql = concat!(
+        "WITH res_stats AS ( \
                              SELECT \
                                  count(*) AS total_all, \
                                  count(*) FILTER (WHERE object_type = 'Resource' AND id NOT LIKE 'doc:%') AS azure_res, \
@@ -509,8 +510,10 @@ pub async fn query_chat_evidence_with_form(
                              (SELECT count(*) FROM catalog_search_generation_document), \
                              r.fw_ctrl_cnt, \
                              (SELECT count(*) FROM ontology_link), \
-                             (SELECT count(*) FROM state_kv WHERE key LIKE 'hil_park:%') \
-                         FROM res_stats r CROSS JOIN audit_stats a";
+                             (SELECT count(*) FROM state_kv kv WHERE ",
+        crate::repos::overview::hil_park_pending_predicate_sql!(),
+        ") FROM res_stats r CROSS JOIN audit_stats a"
+    );
     let window_sql_interval: &'static str = match semantic_form
         .and_then(|f| f.time_window.as_deref())
         .map(str::trim)
@@ -567,13 +570,16 @@ pub async fn query_chat_evidence_with_form(
                                   COALESCE(from_state, ''), COALESCE(to_state, ''), \
                                   to_char(recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                                   FROM operational_state_transition ORDER BY recorded_at DESC LIMIT 10";
-    let inc_sql =
-        "SELECT correlation_id, projected_state, projected_vertical, projected_severity, \
+    let inc_sql = concat!(
+        "SELECT correlation_id, ",
+        crate::repos::overview::incident_state_sql!(),
+        ", projected_vertical, projected_severity, \
                    COALESCE(canonical_incident_number, correlation_id), \
                    COALESCE(search_document, '') \
                    FROM operator_incident_projection \
                    WHERE valid_to_seq IS NULL AND has_canonical_incident \
-                   ORDER BY last_seq DESC LIMIT 25";
+                   ORDER BY last_seq DESC LIMIT 25"
+    );
 
     let rules_sql = "SELECT id, \
                      COALESCE(properties->>'resource_type', properties->>'target_type', ''), \

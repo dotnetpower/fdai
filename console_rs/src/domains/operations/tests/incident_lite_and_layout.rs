@@ -69,7 +69,7 @@ fn incidents_lite_mode_hides_stored_approval_controls() {
             .count(),
         3
     );
-    assert!(TEMPLATE.contains("if (linkedApproval) {"));
+    assert!(TEMPLATE.contains("const approvalBtn = linkedApproval\n        ?"));
     for ungated in ["\"data-jump-hil\": cur.linkedHil", "if (cur.linkedHil) {"] {
         assert!(
             !TEMPLATE.contains(ungated),

@@ -122,10 +122,14 @@
         var emptyInspSum = document.getElementById("evRcaInspectorSummary");
         if (emptyInspSum) {
           emptyInspSum.replaceChildren(
-            mk("div", { className: "insp-title", text: "선택 사건 · 가설 요약" }),
+            mk("div", { className: "insp-title", text: "요약" }),
             mk("div", { className: "cell-muted", style: { fontSize: "12.5px" }, text: "필터 조건에 맞는 사건이 없습니다." })
           );
         }
+        evNameInspector(document.getElementById("evRcaInspector"), "원인 분석 상세");
+        ["evRcaAbstained", "evRcaCitations", "evRcaLinkedHil", "evRcaActions", "evRcaTracking"].forEach(function (id) {
+          document.getElementById(id).replaceChildren();
+        });
         return;
       }
 

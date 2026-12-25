@@ -65,6 +65,9 @@ pub(super) async fn fetch_connected_scopes(db: &DbHandle) -> (i64, Vec<Value>) {
                 continue;
             }
             total_resources = total_resources.saturating_add(cnt);
+            if crate::repos::overview::is_unattributed_subscription_key(&sid) {
+                continue;
+            }
             let short_sid = if !disp_name.is_empty() && disp_name != sid {
                 disp_name.clone()
             } else {

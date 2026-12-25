@@ -665,6 +665,90 @@ jobs:
           fi
           bash "$runner"
 
+  console-web:
+    needs: ci-admission
+    name: Console web script tests & browser checks
+    if: github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    runs-on: >-
+      ${{ vars.FDAI_CI_POOLS_ENABLED == 'true' && fromJSON('["self-hosted","Linux","X64","fdai-ci-general"]') || fromJSON('["ubuntu-24.04"]') }}
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+          persist-credentials: false
+
+      - name: Verify manual CI revision matches this run
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          REQUESTED_SHA: ${{ inputs.commit_sha }}
+          RUN_SHA: ${{ github.sha }}
+        run: |
+          test "$REQUESTED_SHA" = "$RUN_SHA" || {
+            echo "::error::Manual CI must select the exact commit of this workflow run."
+            exit 1
+          }
+
+      - name: Classify console web change scope
+        id: scope
+        env:
+          CI_EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [ "$CI_EVENT_NAME" != "pull_request" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # package-lock.json pins the Playwright version of the browser checks.
+          changed="$(git diff --name-only HEAD^1 HEAD)"
+          if printf '%s\n' "$changed" | grep -Eq '^(console_rs/|console/package-lock\.json$|\.github/workflows/ci\.yml$)'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "No console web inputs changed; console web gate intentionally skipped."
+          fi
+
+      - name: Set up Node.js
+        if: steps.scope.outputs.run == 'true'
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: console/package-lock.json
+
+      - name: Run console web script tests
+        if: steps.scope.outputs.run == 'true'
+        run: node --test console_rs/tests/*.test.cjs
+
+      # A runner without a usable Chromium skips the browser checks with a visible warning,
+      # because that says nothing about the console. A failed check always fails the job.
+      - name: Install the browser for the console web checks
+        id: browser
+        if: steps.scope.outputs.run == 'true'
+        run: |
+          set -euo pipefail
+          if npm --prefix console ci --prefer-offline --no-audit --no-fund \
+            && (cd console && npx --no-install playwright install chromium) \
+            && (cd console && node -e 'require("playwright").chromium.launch().then((b) => b.close()).catch((e) => { console.error(String(e)); process.exit(1); })'); then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Chromium cannot run on this runner; the console web browser checks were skipped."
+          fi
+
+      - name: Run console web browser checks
+        if: steps.scope.outputs.run == 'true' && steps.browser.outputs.ready == 'true'
+        run: |
+          set -euo pipefail
+          failed=0
+          for check in console_rs/tests/*.check.cjs; do
+            echo "::group::${check}"
+            node "$check" || { echo "::error file=${check}::console web browser check failed"; failed=1; }
+            echo "::endgroup::"
+          done
+          exit "$failed"
+
   docs-site:
     needs: ci-admission
     name: Docs site diagrams, tests & built-site validation
@@ -764,6 +848,7 @@ jobs:
       - rust-workspace-gates
       - lifecycle-hub-ui
       - azure-deployment-scripts
+      - console-web
       - docs-site
     runs-on: >-
       ${{ vars.FDAI_CI_POOLS_ENABLED == 'true' && fromJSON('["self-hosted","Linux","X64","fdai-ci-control"]') || fromJSON('["ubuntu-24.04"]') }}

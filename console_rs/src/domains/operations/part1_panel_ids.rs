@@ -937,15 +937,22 @@ pub(super) fn enrich_incident_items_from_db(
                         }
                     }
                 }
-                if let Some(ivs) = db_map.get("interventions").and_then(Value::as_array) {
-                    if let Some(triage_st) = ivs.iter().find_map(|iv| {
-                        iv.get("target_status")
-                            .and_then(Value::as_str)
-                            .filter(|s| !s.is_empty())
-                    }) {
-                        up_obj.insert("state".to_string(), Value::String(triage_st.to_string()));
-                        up_obj.insert("lifecycle_state".to_string(), Value::String(triage_st.to_string()));
-                        up_obj.insert("status".to_string(), Value::String(triage_st.to_string()));
+                // The operator service does not know the states recorded on this screen. The database
+                // row carries the one that applies.
+                let has_recorded_state = db_map
+                    .get("interventions")
+                    .and_then(Value::as_array)
+                    .is_some_and(|ivs| {
+                        ivs.iter().any(|iv| {
+                            iv.get("target_status")
+                                .and_then(Value::as_str)
+                                .is_some_and(|s| !s.is_empty())
+                        })
+                    });
+                let db_state = db_map.get("state").and_then(Value::as_str).unwrap_or("");
+                if has_recorded_state && !db_state.is_empty() {
+                    for state_k in ["state", "lifecycle_state", "status"] {
+                        up_obj.insert(state_k.to_string(), json!(db_state));
                     }
                 }
             }

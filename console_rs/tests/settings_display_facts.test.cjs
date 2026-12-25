@@ -66,3 +66,26 @@ test("the storage summary reads the fields that the shell's storage doctor retur
   assert.match(shell, /local: loc/);
   assert.match(shell, /clearTransientCaches\(\) \{/);
 });
+
+test("a failed delivery states only the cause that the record shows", () => {
+  const failed = { state: "failed", channel_kind: "teams", conversation_id: "alert:abc", last_error_code: "http_403" };
+  const off = facts.deliveryText({ ...failed, error_detail: "WorkflowTriggerIsNotEnabled" });
+  assert.equal(off.title, "Teams 경보 알림 · 전달 실패");
+  assert.match(off.summary[0], /워크플로가 꺼져/);
+  assert.match(off.next[0], /Power Automate/);
+
+  const unknown = facts.deliveryText({ ...failed, last_error_code: "circuit_open" });
+  assert.match(unknown.summary[0], /기록된 오류/);
+  assert.doesNotMatch(unknown.summary[0] + unknown.next[0], /circuit|워크플로/);
+  assert.match(facts.deliveryText({ state: "failed" }).summary[0], /기록되지 않았습니다/);
+
+  const done = facts.deliveryText({ state: "delivered", channel_kind: "slack" });
+  assert.equal(done.title, "Slack 알림 · 전달 완료");
+  assert.equal(done.next, null);
+});
+
+test("a storage size of 1024 MB or more is shown in GB", () => {
+  assert.equal(facts.sizeText("1848 MB"), "1.8 GB");
+  assert.equal(facts.sizeText("364.5 MB"), "364.5 MB");
+  assert.equal(facts.sizeText(null), "");
+});

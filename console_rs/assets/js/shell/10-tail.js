@@ -270,6 +270,8 @@
       if (s.includes("cosmos")) return "Cosmos DB";
       if (s.includes("sql")) return pick("SQL 데이터베이스", "SQL Database");
       if (s.includes("redis")) return pick("Redis 캐시", "Redis Cache");
+      if (s.includes("recoveryservices") || s.includes("recovery-vault")) return pick("복구 서비스 볼트", "Recovery Services Vault");
+      if (s.includes("backup-vault") || s.includes("backupvault")) return pick("백업 볼트", "Backup Vault");
       if (s.includes("keyvault") || s.includes("vault")) return "Key Vault";
       if (s.includes("containerapp")) return pick("컨테이너 앱", "Container App");
       if (s.includes("containerinstance")) return pick("컨테이너 인스턴스", "Container Instance");
@@ -280,7 +282,6 @@
       if (s.includes("functionapp") || s.includes("sites/functions")) return "Azure Functions";
       if (s.includes("webapp") || s.includes("appservice") || s.includes("serverfarms")) return pick("App Service · 웹 앱", "App Service");
       if (s.includes("logic")) return "Logic Apps";
-      if (s.includes("recoveryservices")) return pick("복구 서비스 볼트", "Recovery Services Vault");
       if (s.includes("automation")) return pick("자동화 계정", "Automation Account");
       if (s.includes("machinelearning")) return "Azure ML";
       if (s.includes("networksecuritygroup") || s === "nsg") return pick("네트워크 보안 그룹", "Network Security Group");
@@ -299,6 +300,7 @@
       if (s.includes("storageaccount") || s === "storage") return pick("스토리지 계정", "Storage Account");
       if (s.includes("disk")) return pick("관리 디스크", "Managed Disk");
       if (s.includes("openai") || s.includes("cognitive")) return "Azure OpenAI";
+      if (s.includes("llm-endpoint")) return pick("AI 모델 엔드포인트", "AI model endpoint");
       if (s.includes("apimanagement") || s === "apim") return "API Management";
       if (s.includes("servicebus")) return "Service Bus";
       if (s.includes("eventhub")) return "Event Hubs";

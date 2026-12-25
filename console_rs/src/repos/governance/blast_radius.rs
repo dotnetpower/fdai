@@ -396,7 +396,10 @@ pub async fn fetch_blast_radius(db: &DbHandle, target: Option<&str>, hop: Option
         let dname = resolve_ontology_display_name(&nid, &ot, &props);
         let sub_scope = extract_subscription_scope_from_id(&nid, &props);
         let icon = crate::repos::overview::resource_icon_for(&rtype, &ptype, &ot);
-        if !sub_scope.is_empty() && sub_scope != "default-subscription" {
+        if !sub_scope.is_empty()
+            && sub_scope != "default-subscription"
+            && !crate::repos::overview::is_unattributed_subscription_key(&sub_scope)
+        {
             *sub_counts.entry(sub_scope.clone()).or_insert(0) += 1;
         }
         edges.push(json!({
@@ -420,10 +423,12 @@ pub async fn fetch_blast_radius(db: &DbHandle, target: Option<&str>, hop: Option
             "subscription_id": sub_scope,
         }));
     }
+    let target_has_subscription = target_sub != "default-subscription"
+        && !crate::repos::overview::is_unattributed_subscription_key(&target_sub);
     let affected_subscriptions: Vec<String> = sub_counts.keys().cloned().collect();
     let cross_subscription_impact = affected_subscriptions
         .iter()
-        .any(|s| s != &target_sub && target_sub != "default-subscription")
+        .any(|s| s != &target_sub && target_has_subscription)
         || affected_subscriptions.len() > 1;
     let affected_subscription_breakdown: Vec<Value> = sub_counts
         .into_iter()

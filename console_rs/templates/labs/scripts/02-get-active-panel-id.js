@@ -390,7 +390,7 @@
             enhanceLabCode(activeSection);
             if (pid === getActivePanelId() && !(opts && opts.skipDeepLink)) {
               restoreLabDeepLink(pid, {
-                fallbackItem: preservedItem,
+                fallbackItem: (pid === "assurance-twin" && activeTwinPrKey) || preservedItem,
                 fromPulse: Boolean(opts && opts.fromPulse),
                 skipFocus: Boolean(opts && opts.fromPulse),
                 skipAutoOpen: Boolean(opts && opts.fromPulse)
@@ -648,7 +648,8 @@
       if (!scope && !subscription && sub) parts.push(`subscription=${encodeURIComponent(sub)}`);
       if (pid === "assurance-twin") {
         const review = labUrlParam("review") || requestedLabItem(pid);
-        if (review) parts.push(`review=${encodeURIComponent(review)}`);
+        const reviewKey = activeTwinPrMap[review]?.reviewKey || review;
+        if (reviewKey) parts.push(`review=${encodeURIComponent(reviewKey)}`);
       }
       if (pid === "forecast-learning") {
         const period = document.getElementById("slForecastPeriodFilter")?.value || labUrlParam("period");
@@ -758,7 +759,7 @@
         setBadge(badge, "tone-neutral", "실시간 관측 미측정");
         setTxt(
           "slLivePulseText",
-          "실시간 관측 미측정 · 로컬 관측 기록 연결 대기 중 · 읽기 전용 격리 유지 (0 대체 금지)"
+          "실시간 관측 미측정 · 로컬 관측 기록 연결 대기 중"
         );
         setTxt("slLivePulseMeta", "읽기 전용 격리 · 운영 변경 없음");
         syncStreamingIndicators(false);
@@ -1024,10 +1025,10 @@
     }
 
     const SAMPLE_NODE_DRAWER_INFO = {
-      gateway: { title: "Storefront GW (Application Gateway)", meta: "Sample 시연 · 격리 범위: lab-sandbox · 인그레스 진입점", facts: [["계층", "Edge Ingress"], ["프로토콜", "HTTPS / TLS 1.3"], ["WAF 정책", "Prevention (Shadow 검증)"]], body: "외부 샘플 트래픽을 Orders API 및 Catalog API로 라우팅하는 격리 게이트웨이입니다." },
-      orders: { title: "Orders API (AKS Workload)", meta: "Sample 시연 · 격리 범위: lab-sandbox · 네임스페이스 commerce-lab", facts: [["레플리카", "3 / 3 Ready"], ["런타임", "Pure-Rust Axum"], ["HPA 상한", "8 Pods"]], body: "주문 생성·결제 오케스트레이션 서비스입니다. 카오스 리허설 시 Pod OOMKill 및 의존성 지연 대상으로 사용됩니다." },
-      postgres: { title: "Orders PostgreSQL (Durable)", meta: "Sample 시연 · 격리 범위: lab-sandbox · 연결 풀 모니터링", facts: [["최대 연결", "100"], ["기준선 사용률", "41%"], ["운영 구독 연결", "차단됨"]], body: "샘플 주문 원장 데이터베이스입니다. 프로덕션 데이터베이스와 네트워크·권한이 완전 격리됩니다." },
-      redis: { title: "Session Redis (Cache)", meta: "Sample 시연 · 격리 범위: lab-sandbox · 인메모리 캐시", facts: [["적중률", "98.4%"], ["평균 지연", "3 ms"], ["복제 구성", "Single Sandbox"]], body: "카탈로그 및 세션 조회를 가속하는 격리 캐시 노드입니다." }
+      gateway: { title: "Storefront GW (Application Gateway)", meta: "예시 데이터 · 외부 요청 진입점", facts: [["역할", "외부 요청 받기"], ["프로토콜", "HTTPS / TLS 1.3"], ["웹 방화벽", "차단 정책 (관찰 전용)"]], body: "외부에서 들어온 요청을 Orders API와 Catalog API로 나눠 보내는 게이트웨이입니다." },
+      orders: { title: "Orders API (AKS Workload)", meta: "예시 데이터 · 네임스페이스 commerce-lab", facts: [["실행 중인 파드", "3개 중 3개"], ["자동 확장 상한", "파드 8개"]], body: "주문을 만들고 결제를 진행하는 서비스입니다. 장애 모의훈련에서 메모리 부족과 응답 지연을 시험하는 대상입니다." },
+      postgres: { title: "Orders PostgreSQL (Durable)", meta: "예시 데이터 · 주문 데이터베이스", facts: [["최대 연결", "100개"], ["평소 사용률", "41%"], ["운영 구독 연결", "차단됨"]], body: "주문을 저장하는 예시 데이터베이스입니다. 운영 데이터베이스와 네트워크·권한이 분리되어 있습니다." },
+      redis: { title: "Session Redis (Cache)", meta: "예시 데이터 · 메모리 캐시", facts: [["적중률", "98.4%"], ["평균 지연", "3 ms"], ["복제본", "없음"]], body: "카탈로그와 세션을 빠르게 읽기 위한 캐시입니다." }
     };
     let LIVE_NODE_DRAWER_INFO = {};
 
@@ -1035,21 +1036,21 @@
       let info = null;
       if (isLabLiveMode()) {
         info = LIVE_NODE_DRAWER_INFO[nodeKey] || {
-          title: `${nodeKey} (미측정)`,
+          title: document.querySelector(`[data-topo-node="${nodeKey}"] strong`)?.textContent?.trim() || nodeKey,
           badge: "미측정",
           tone: "tone-neutral",
-          meta: "Live 모드 · 격리 범위: lab-sandbox",
-          facts: [["측정 상태", "미측정 (not-measured)"], ["격리 범위", "lab-sandbox (운영 변이 0건)"]],
+          meta: "실험 환경 관측",
+          facts: [],
           techFacts: [["노드 키", nodeKey], ["서비스 시나리오", activeAksService]],
-          body: "현재 Live 모드에서 이 토폴로지 노드의 실측 관측 데이터가 수집되지 않았습니다 (예제 데이터 미노출)."
+          body: "이 구성요소의 실측 데이터가 아직 수집되지 않았습니다."
         };
       } else {
         const sample = SAMPLE_NODE_DRAWER_INFO[nodeKey];
         if (sample) {
           info = Object.assign({}, sample, {
-            badge: "Sample 시연",
+            badge: "예시 데이터",
             tone: "tone-human",
-            techFacts: [["노드 키", nodeKey], ["서비스 시나리오", activeAksService], ["격리 범위", "lab-sandbox"]]
+            techFacts: [["노드 키", nodeKey], ["서비스 시나리오", activeAksService]]
           });
         }
       }
@@ -1057,6 +1058,11 @@
       const nodeFactsTxt = Array.isArray(info.facts)
         ? info.facts.slice(0, 2).map(([k, v]) => `${k}: ${v}`).join(" · ")
         : (info.badge || "관측됨");
+      const nodeAction = info.tone === "tone-sre" || info.tone === "tone-sec"
+        ? "상태 이상이 있습니다. 연관 신호와 상태 전환 기록을 먼저 확인하세요."
+        : (info.tone === "tone-neutral"
+          ? "실측 값이 없습니다. 수집기가 연결되어 있는지 확인하세요."
+          : "아키텍처 맵에서 앞뒤로 연결된 구성요소를 함께 확인하세요.");
       syncAksInspectorSelection({
         key: `node:${nodeKey}`,
         title: info.title,
@@ -1064,11 +1070,9 @@
         tone: info.tone || "tone-live",
         summary: info.body,
         metric: nodeFactsTxt || "미측정",
-        evidence: info.meta || `토폴로지 계층 (${nodeKey}) · lab-sandbox`,
-        action: info.tone === "tone-sre" || info.tone === "tone-sec"
-          ? "격리 상태 이상 감지 · 연관 신호와 상태 전환 기록을 우선 확인하세요."
-          : "정상 기준선 유지 중 · 아키텍처 맵에서 상·하위 의존 경로를 교차 확인하세요.",
-        meta: info.meta || `노드 키: ${nodeKey}`
+        evidence: info.meta || "실험 환경 관측",
+        action: nodeAction,
+        meta: ""
       });
       openUpgradedDrawer({
         title: info.title,
@@ -1077,6 +1081,8 @@
         meta: info.meta,
         summary: info.body,
         primaryFacts: info.facts,
+        techFacts: info.techFacts,
+        nextStep: nodeAction,
         itemId: nodeKey,
         skipUrl: !!(opts && opts.skipUrl),
         href: Sel.buildUrl("architecture", nodeKey),
@@ -1096,7 +1102,9 @@
       setTxt("slAksSelectedMetric", sel.metric || sel.badge || "미측정");
       setTxt("slAksSelectedEvidence", sel.evidence || sel.meta || "실측 관측 출처 확인");
       setTxt("slAksSelectedAction", sel.action || "근거 원장과 연관 리소스 상태를 함께 확인하세요.");
-      setTxt("slAksSelectedMeta", sel.meta || "-");
+      setTxt("slAksSelectedMeta", sel.meta || "");
+      const metaLine = document.getElementById("slAksSelectedMeta");
+      if (metaLine) metaLine.hidden = !sel.meta;
       const insp = document.getElementById("slAksInspector");
       if (insp) {
         insp.dataset.selectedItem = String(sel.key || sel.title || "");
@@ -1114,7 +1122,7 @@
       const metric = sel?.metric || document.getElementById("slAksSelectedMetric")?.textContent?.trim() || "미측정";
       const evidence = sel?.evidence || document.getElementById("slAksSelectedEvidence")?.textContent?.trim() || "";
       const summary = sel?.summary || document.getElementById("slAksSelectedSummary")?.textContent?.trim() || "";
-      const prompt = `[실험실 · AKS 데모 환경] '${title}' [실측 지표: ${metric}${evidence ? ` · 근거: ${evidence}` : ""}] · ${summary} 원장 근거와 권장 조치를 분석해 줘. (lab-sandbox 읽기 전용)`;
+      const prompt = `[실험실 · AKS 데모 환경] '${title}' [실측 지표: ${metric}${evidence ? ` · 근거: ${evidence}` : ""}] · ${summary} 원장 근거와 권장 조치를 분석해 줘. (실험 환경 읽기 전용)`;
       window.fdaiOpenChatWithPrompt(prompt, {
         autoSend: true,
         focusContext: {
@@ -1146,7 +1154,7 @@
         slo1: ["tone-sre", "주의", "목표 99.9% · 실측 98.4% · 잔여 24%"],
         slo2: ["tone-sre", "주의", "목표 300 ms · 실측 480 ms · 잔여 31%"],
         signals: { pool: "58.4 %", p95: "480 ms", err: "6.20 %" },
-        action: "aks.restart_and_raise_memory_limit (Shadow 제안)"
+        action: "파드를 다시 시작하고 메모리 한도를 올립니다 (제안만 함)"
       },
       pg: {
         label: "PostgreSQL 연결 풀 포화 (96%)",
@@ -1157,7 +1165,7 @@
         slo1: ["tone-sre", "주의", "목표 99.9% · 실측 99.1% · 잔여 41%"],
         slo2: ["tone-sec", "위반 위험", "목표 300 ms · 실측 820 ms · 잔여 14%"],
         signals: { pool: "96.2 %", p95: "820 ms", err: "0.90 %" },
-        action: "aks.scale_connection_pool (Shadow 제안)"
+        action: "데이터베이스 연결 풀을 늘립니다 (제안만 함)"
       },
       latency: {
         label: "네트워크 지연 +400ms 주입",
@@ -1168,7 +1176,7 @@
         slo1: ["tone-live", "충족", "목표 99.9% · 실측 99.91% · 잔여 78%"],
         slo2: ["tone-sre", "주의", "목표 300 ms · 실측 548 ms · 잔여 22%"],
         signals: { pool: "44.1 %", p95: "548 ms", err: "0.09 %" },
-        action: "aks.enable_circuit_breaker_retry (Shadow 제안)"
+        action: "실패한 호출을 차단하고 다시 시도합니다 (제안만 함)"
       }
     };
 
@@ -1219,35 +1227,41 @@
       const label = sig.display_name || H.signalName(sig.name);
       const srcLabel = sig.display_source || H.sourceLabel(sig.source);
       const itemId = `sig:${sig.name}`;
+      // Live rows carry a related count or a note in this field; only a bare value is a baseline.
+      const refTxt = String(sig.baseline || "").trim();
+      const isBaseline = /^[\d<>≤≥~.+-]/.test(refTxt);
+      const refLabel = isBaseline ? "직전 기준선" : "참고";
+      const curTxt = sig.current || "미측정";
+      const sigSummary = isGap
+        ? `'${label}' 수집기가 응답하지 않아 값을 알 수 없습니다. 0이라는 뜻이 아닙니다.`
+        : (isBaseline
+          ? `'${label}' 현재 값은 ${curTxt}, 직전 기준선은 ${refTxt}입니다.`
+          : `'${label}' 현재 값은 ${curTxt}입니다.`);
+      const sigAction = isGap
+        ? "수집기 연결을 복구한 뒤 다시 측정하세요."
+        : "실시간 모니터링에서 값이 어떻게 변하는지 확인하세요.";
       syncAksInspectorSelection({
         key: itemId,
         title: label,
         badge: isGap ? "미수집" : (sig.current || "관측됨"),
         tone: isGap ? "tone-neutral" : "tone-live",
-        summary: isGap
-          ? `'${label}' 수집기가 응답하지 않아 0으로 대체하지 않고 미수집으로 표시합니다.`
-          : `'${label}' 지표의 현재 값은 ${sig.current || "미측정"}이며 기준선은 ${sig.baseline || "미측정"}입니다.`,
-        metric: `현재 ${sig.current || "미측정"} / 기준선 ${sig.baseline || "미측정"}`,
-        evidence: `출처 ${srcLabel} · 지표 키 ${sig.name || "-"}`,
-        action: isGap
-          ? "수집기 미응답 상태 · 0 대체 없이 수집 경로 복구 후 재측정을 권장합니다."
-          : "실측값과 직전 기준선 편차를 실시간 관측 화면에서 연속 추적하세요.",
-        meta: `기준선: ${sig.baseline || "미측정"} · 출처: ${srcLabel} · 키: ${sig.name || "-"}`
+        summary: sigSummary,
+        metric: isGap ? "미수집" : `현재 ${curTxt}${refTxt ? ` / ${refLabel} ${refTxt}` : ""}`,
+        evidence: `출처 ${srcLabel}`,
+        action: sigAction,
+        meta: ""
       });
       openUpgradedDrawer({
-        title: `${label} · 관측 신호`,
+        title: label,
         badge: isGap ? "미수집" : "관측됨",
         tone: isGap ? "tone-neutral" : "tone-live",
-        meta: `출처: ${srcLabel} · 격리 범위: lab-sandbox`,
-        summary: isGap
-          ? `'${label}' 수집기가 응답하지 않아 0으로 대체하지 않고 미수집으로 표시합니다.`
-          : `'${label}' 지표의 현재 값은 ${sig.current}이며 기준선은 ${sig.baseline}입니다.`,
-        primaryFacts: [
-          ["관측 지표", label],
-          ["현재 값", sig.current || "미측정"],
-          ["직전 기준선", sig.baseline || "미측정"],
-          ["수집 출처", srcLabel]
-        ],
+        meta: "실험 환경 관측 신호",
+        summary: sigSummary,
+        primaryFacts: isGap
+          ? [["수집 출처", srcLabel]]
+          : [["현재 값", curTxt], [refLabel, refTxt], ["수집 출처", srcLabel]],
+        techFacts: [["지표 키", sig.name || ""]],
+        nextStep: sigAction,
         itemId,
         skipUrl: !!(opts && opts.skipUrl),
         href: Sel.buildUrl("live", ""),
@@ -1266,33 +1280,42 @@
         ? "tone-live"
         : (trItem.to_state === "degraded" || trItem.to_state === "stopped" ? "tone-sre" : "tone-neutral");
       const compTxt = Number.isFinite(trItem.completeness_pct) ? `${trItem.completeness_pct.toFixed(1)}%` : "미측정";
+      const subject = trItem.subject || "관측 대상";
+      const recordedAt = H.timestamp(trItem.recorded_at);
+      const trSummary = fromKo === toKo
+        ? `'${subject}'의 ${stKo}가 '${toKo}'에서 바뀌지 않은 것을 확인했습니다.`
+        : `'${subject}'의 ${stKo}가 '${fromKo}'에서 '${toKo}' 상태로 바뀌었습니다.`;
+      const trAction = tone === "tone-sre"
+        ? "운영 이력에서 원인을 확인하고, 지금은 복구됐는지 실시간 모니터링에서 확인하세요."
+        : (tone === "tone-live"
+          ? "조치할 일은 없습니다. 정상 상태가 유지되는지만 확인하세요."
+          : "상태를 읽지 못한 것일 수 있습니다. 리소스가 실제로 동작하는지 먼저 확인하세요.");
       syncAksInspectorSelection({
         key: `tr:${tid}`,
-        title: `${trItem.subject || "관측 대상"} · ${stKo}`,
+        title: `${subject} · ${stKo}`,
         badge: `${fromKo} → ${toKo}`,
         tone,
-        summary: `'${trItem.subject || "관측 대상"}'의 ${stKo}가 '${fromKo}'에서 '${toKo}'로 전환되었으며 근거 완전성은 ${compTxt}입니다.`,
-        metric: `${fromKo} → ${toKo} (완전성 ${compTxt})`,
-        evidence: `${stKo} · 기록 ${H.timestamp(trItem.recorded_at)}`,
-        action: tone === "tone-sre"
-          ? "성능 저하·중단 전환 감지 · 독립 관측(Vidar)으로 복구 여부를 검증하세요."
-          : (tone === "tone-live"
-            ? "정상 가용 전환 확인 · 감사 기록과 기준선 SLO 유지를 점검하세요."
-            : "상태 전환 근거 완전성을 확인하고 누락 수집 여부를 점검하세요."),
-        meta: `완전성: ${compTxt} · 기록: ${H.timestamp(trItem.recorded_at)} · ID: ${tid}`
+        summary: trSummary,
+        metric: `근거 완전성 ${compTxt}`,
+        evidence: `기록 시각 ${recordedAt}`,
+        action: trAction,
+        meta: ""
       });
       openUpgradedDrawer({
-        title: `${trItem.subject || "관측 대상"} · ${stKo}`,
+        title: `${subject} · ${stKo}`,
         badge: `${fromKo} → ${toKo}`,
         tone,
-        meta: `기록 시각: ${H.timestamp(trItem.recorded_at)} · 격리 범위: lab-sandbox`,
-        summary: `'${trItem.subject || "관측 대상"}'의 ${stKo}가 '${fromKo}'에서 '${toKo}'로 전환되었으며 근거 완전성은 ${Number.isFinite(trItem.completeness_pct) ? `${trItem.completeness_pct.toFixed(1)}%` : "미측정"}입니다.`,
+        meta: "실험 환경 상태 전환",
+        summary: trSummary,
         primaryFacts: [
-          ["대상 리소스", trItem.subject || "-"],
-          ["상태 항목", stKo],
-          ["상태 변화", `${fromKo} → ${toKo}`],
-          ["근거 완전성", Number.isFinite(trItem.completeness_pct) ? `${trItem.completeness_pct.toFixed(1)}%` : "미측정"]
+          ["기록 시각", recordedAt],
+          ["근거 완전성", compTxt]
         ],
+        techFacts: [
+          ["전환 ID", trItem.raw_transition_id || tid],
+          ["상태 유형 키", trItem.state_type || ""]
+        ],
+        nextStep: trAction,
         itemId: `tr:${tid}`,
         skipUrl: !!(opts && opts.skipUrl),
         href: Sel.buildUrl("audit", ""),
@@ -1487,7 +1510,7 @@
         gapEl.replaceChildren(
           strong,
           code,
-          document.createTextNode(": 재고 복제 수집기 응답 지연으로 미수집 표기 유지 (0 대체 차단)")
+          document.createTextNode(": 재고 복제 수집기가 응답하지 않아 값을 알 수 없습니다")
         );
       }
       setBadge(document.getElementById("slAksEffectBadge"), "tone-live", "기준선 정상");
