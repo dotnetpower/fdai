@@ -1,8 +1,8 @@
 ---
 title: 에이전트 판테온
 translation_of: agent-pantheon.md
-translation_source_sha: d90690af3f09e34fa497a81bc20fda06792c1e1c
-translation_revised: 2026-11-30
+translation_source_sha: c9462dd4c697281b09b756e69d8ecfa594f55519
+translation_revised: 2026-12-25
 ---
 # 에이전트 판테온
 
@@ -10,7 +10,7 @@ FDAI의 고정된 15개 명명 에이전트 조직이 cloud-operations 런타임
 
 > **범위:** 판테온은 고객-무관이다. 아래에 언급된 모든 에이전트 이름, 객체 타입, 액션 은 범용 이다. 고객별 바인딩은 포크 에서 관리 ([generic-scope.instructions.md](../../../.github/instructions/generic-scope.instructions.md)).
 >
-> **구현 초점:** Azure 가 유일한 구현 타깃이다; 판테온은 [app-shape.instructions.md](../../../.github/instructions/app-shape.instructions.md) 에 이미 선언된 Kafka wire (Event Hubs `:9093`) 를 사용한다 ([FDAI 핵심 원칙](../../../.github/copilot-instructions.md#fdai-core-principles-must)).
+> **구현 초점:** Azure 가 유일한 구현 타깃이다; 에이전트는 [에이전트 실행 방식](#에이전트-실행-방식)에 설명한 대로 PostgreSQL을 통해 이벤트를 주고받는다 ([FDAI 핵심 원칙](../../../.github/copilot-instructions.md#fdai-core-principles-must)).
 
 이 문서의 소비자:
 
@@ -18,6 +18,34 @@ FDAI의 고정된 15개 명명 에이전트 조직이 cloud-operations 런타임
 - 오퍼레이터 콘솔 ([operator-console.md](../interfaces/operator-console-ko.md)) 은 §6.3 과 §6.5 를 읽고 자연어 질문을 per-user 맥락 로 기본 에이전트 에 라우팅한다.
 - 룰-카탈로그와 실행기 ([action-ontology.md](../decisioning/action-ontology-ko.md), [execution-model.md](../decisioning/execution-model-ko.md)) 는 §7 을 읽고 각 ActionType 을 initiator / 판정자 / 승인자 / 실행기 / auditor 에 바인딩한다.
 - 포크는 §10 을 읽고 어느 경계 이 열려 있고 (토픽 구독, 구성 재정의) 어느 것이 잠겨 있는지 (에이전트 추가 금지, 이름 변경 금지) 확인한다.
+
+## 에이전트 실행 방식
+
+15개 에이전트는 Core 서비스 안에서 실행됩니다. 서비스와 함께 시작하며, 사람의 요청이나 서비스 밖의 일정
+없이 이벤트에 따라 움직입니다.
+
+- **먼저 저장합니다.** 에이전트는 자신의 상태와 같은 트랜잭션에서 FDAI 데이터베이스의 `agent_event`에
+  행을 추가해 이벤트를 발행합니다. 구독하는 에이전트마다 `agent_event_delivery` 행이 하나씩 생깁니다.
+- **프로세스 안에서 전달합니다.** Core가 구독자를 직접 깨웁니다. 에이전트는 Event Hubs 같은 메시지
+  브로커를 쓰지 않습니다. Event Grid 이벤트나 Azure Monitor 경고처럼 밖에서 오는 신호만 외부 서비스를
+  거치며, Huginn이 받습니다.
+- **일을 마친 뒤 완료합니다.** 전달은 처리기가 커밋해야 끝납니다. 중단되면 다른 복제본이 이어받습니다.
+  실패한 전달은 간격을 늘려 다시 시도한 뒤 따로 보관하며, 운영자가 다시 보낼 수 있습니다.
+- **순서를 지킵니다.** 한 리소스의 이벤트는 한 에이전트에 순서대로 도착합니다. 다른 리소스는 기다리지
+  않습니다.
+- **발행자는 하나입니다.** 에이전트가 소유하지 않은 토픽의 이벤트는 Core가 저장하지 않습니다.
+- **shadow로 시작합니다.** 모든 작업 유형은 Azure를 바꾸지 않는 shadow로 시작합니다. 승인된 shadow
+  실행은 `recorded`로 끝납니다. shadow 결과가 충분히 쌓이면 사람이 작업 유형별로 실제 변경을 켭니다.
+
+레지스트리는 [`fdai-agents`](../../../crates/core/fdai-agents/src/spec.rs)의 `SPECS`이고, 런타임은
+[`agent_runtime`](../../../services_rs/core-control-plane/src/agent_runtime/mod.rs)입니다. 테스트는 실제
+PostgreSQL에서 에이전트를 실행합니다. 처음부터 끝까지 동작하는 범위는
+[에이전트 워크플로우](agent-workflows-ko.md#구현-상태)에 있습니다.
+
+> **이 문서의 나머지를 읽을 때.** 아래의 역할, 소유권, 안전 규칙, 토픽 표는 Rust 런타임에 적용됩니다.
+> `EventBus` 어댑터, mixin, `StateStore` 저널, `.py` 파일 같은 세부 동작은 제거된 Python 런타임을 기준으로
+> 쓴 내용이 많습니다. 이 절과 다르면 이 절이 맞습니다.
+
 Heimdall의 관측 복구는 변경되지 않은 모든 대상을 전역 스냅샷에 반복 복사하지 않고
 대상별 기록과 순서가 있는 활성 멤버 매니페스트를 저장합니다. 정확히 같은 반복 기록은
 다른 작성자가 변경했는지 확인한 뒤 이미 확인된 영속 상태를 재사용합니다. 기존 스냅샷
@@ -256,15 +284,10 @@ Saga는 이제 종료된 각 shadow 감사 항목에 안정적인 관측 ID와 �
 Norns는 ID로 보존된 표본의 검토 상태를 갱신합니다. 재생과 반복 검토는 표본 수를 늘리지
 않으며, 검토 경로는 최초 정책 위반 탈출 사실을 변경할 수 없습니다.
 ## 4. 에이전트 카탈로그
-> **머신 판독용 원본 (single 정본)**: `PANTHEON_SPECS`
-> ([`services/core-control-plane/src/fdai/agents/_framework/pantheon.py`](https://github.com/dotnetpower/fdai/blob/92f450e5a9aa276093335c798f5a5079013e84ec/services/core-control-plane/src/fdai/agents/_framework/pantheon.py)).
-> 아래 표는 그 `AgentSpec` 항목들을 사람이 읽기 좋게 재구성한 것이다.
-> 표와 코드가 다르면 **코드가 이긴다**.
-> [`services/core-control-plane/tests/agents/test_pantheon_doc_parity.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/agents/test_pantheon_doc_parity.py)
-> 는 영어/한국어 문서의 15개 이름, 카탈로그 계층, 소유권, 주요 동작, LLM 플래그,
-> 수명 주기 상태, 토픽 구독을 `PANTHEON_SPECS`와
-> exact 비교하여 CI에서 표류를 감지합니다.
-> 소유 객체 타입은 canonical machine token이므로 두 언어 표에서 번역하지 않습니다.
+> **머신 판독용 원본**: [`crates/core/fdai-agents/src/spec.rs`](../../../crates/core/fdai-agents/src/spec.rs)의
+> `SPECS`입니다. 아래 표는 그 항목을 사람이 읽기 좋게 설명합니다.
+> [`documents.rs`](../../../crates/core/fdai-agents/tests/documents.rs) 테스트가 두 언어 문서의 이름, 계층,
+> 소유 객체 타입, 토픽을 레지스트리와 비교합니다.
 
 계층: `1` = 도메인 전문가, `2` = 파이프라인 (sensing / judgment /
 operations / 인터페이스), `3` = 거버넌스 staff.
@@ -275,7 +298,7 @@ operations / 인터페이스), `3` = 거버넌스 staff.
 | Thor | 응답자 | 2 | ActionRun | 통제된 작업마다 하나의 `ActionRun`을 전달하고 수명 주기 상태를 기록합니다. ActionType을 직접 소유하지 않습니다 - §7.1 참조 | no |
 | Forseti | Judge | 2 | Verdict, SecurityEvent, ArbitrationRequest, ProspectiveLineage | 판정과 정확한 실행 전 prospective lineage를 생성합니다. 근거가 있는 RCA는 별도 bus topic이 아니라 core causal-hypothesis projection으로 유지됩니다. 실행기 역할은 없습니다. | yes (T2 abstain 시만) |
 | Huginn | Event Collector / 실시간 Resource 발견 | 2 | Event, Change | ingest_event, normalize_change; 서명된 operator-request 증적을 검증하고 off-path에서 비활성 schema-cluster 근거를 게시합니다 | no |
-| Heimdall | Observer | 2 | Anomaly, Drift, Forecast, ForecastOutcome, RetrievalValidation, EvidenceConflict, RecoveryEffectObservation | detect_anomaly, detect_drift, 예측, close_forecast_outcome, publish_evidence_conflict_revision, observe_terminal_action_effect, relay_recovery_effect_observation, validate_retrieval_failure, validate_rule_generation, notify_admin_privilege_violation | no |
+| Heimdall | Observer | 2 | Anomaly, Drift, Forecast, ForecastOutcome, RetrievalValidation, EvidenceConflict, RecoveryEffectObservation, AgentHealth | detect_anomaly, detect_drift, 예측, close_forecast_outcome, publish_evidence_conflict_revision, observe_terminal_action_effect, relay_recovery_effect_observation, validate_retrieval_failure, validate_rule_generation, notify_admin_privilege_violation | no |
 | Vidar | 복구 | 2 | Rollback | perform_rollback; DR failover 계약을 수락하거나 보류하고 rollback rehearsal 증적을 기록합니다 | no |
 | Var | Approver | 2 | Approval | approve_action, reject_action; 서명된 전역 kill-switch 명령을 검증하고 공유 자율성 상한을 낮춥니다 | no |
 | Bragi | Narrator | 2 | Conversation, Turn, UserPreference, HandoffEscalation, PostTurnReview | translate_intent; shadow 전용 intent-training 근거를 기록하며 활성화에는 별도 검토가 필요합니다 | yes (translator 만) |
@@ -512,10 +535,10 @@ Thor는 명시된 대상 선언이 비어 있으면 다른 리소스로 대신 �
 |---------------|------|-----------------|
 | **Saga** | 감사 불가 | **HARD FAIL**: 새 변경 허용 안 됨; 전체 시스템 shadow 로 강등 |
 | **Vidar** | 롤백 불가 | Thor 가 새 auto 실행 거부; 모든 새 액션 shadow 로 강등 |
-| **Forseti** | 판단 정지 | Huginn / Heimdall 은 계속 publish (Kafka retain); 판정 대체 경로 없음 (판사 없이 판단 불가); 운영자 경보 |
+| **Forseti** | 판단 정지 | Huginn / Heimdall 은 계속 publish (이벤트 로그가 보관); 판정 대체 경로 없음 (판사 없이 판단 불가); 운영자 경보 |
 | **Odin** | cross-vertical 중재 누락 | Forseti가 Odin의 출시된 성능 저하 정책을 적용하고 자신이 제기한 중재를 ActionType도 개시자도 승리 영역도 조치 권한도 없는 종결 HIL 판정으로 닫으므로, 소유자 없는 중재가 열린 채로 남지 않고 두 번째 arbiter도 세우지 않습니다. Forseti가 중재 요청을 게시할 수 없으면 대체 판정은 원래 요청을 담아 Saga가 감사할 수 있게 하며, Thor는 `arbitration_owner_unavailable`을 비작업으로 처리합니다. |
 | **Thor** | 실행 정지 | 판정 큐잉; 판정 TTL 만료 시 stale 폐기 (republish 시 재판단) |
-| **Huginn** | 인제스트 정지 | Kafka 보존 이 이벤트 보존; Huginn 복구 시 체크포인트 부터 재개 (멱등적) |
+| **Huginn** | 인제스트 정지 | 웹훅은 오류로 응답하므로 보낸 쪽이 신호를 다시 보냄; 수집기는 마지막 저장 위치부터 다시 읽음 (멱등적) |
 | **Heimdall** | 감지/효과 관측 정지 | 읽기, 거부, shadow judgment는 계속; Heimdall 관측이 필요한 새 상태 변경은 차단되고 기존 결과는 pending, RBAC 거부는 감사 |
 | **Var** | HIL 차단 | HIL 큐 보존; 시간 초과 자동 확장; admin 경보; 승인 없이 이미 A1/A2 조건을 충족한인 액션만 계속하며 HIL과 A3-E는 실행 불가 |
 | **Bragi** | 대화 차단 | 운영자 는 콘솔 읽기 전용 화면 + 직접 감사 조회 로 대체 경로 |
@@ -589,7 +612,7 @@ properties:
 
 ## 6. 통신 계약
 
-판테온은 Event Hubs `:9093`의 Kafka 또는 프로세스 내 로컬 어댑터인 기존 `EventBus` wire를 사용합니다. Heimdall은 한 준비 상태 검사의 여섯 차원이 모두 도착한 뒤 Drift를 게시하며 Muninn은 엄격히 더 새로운 스냅샷만 수락합니다. [알림 과다 수신 관리](../operations/alert-noise-governance-ko.md)는 Huginn에서 중복 제거 전에 요청을 인증합니다. 인스턴스별 framework mixin은 Heimdall/Forseti의 `object.event`/`object.drift`와 Thor의 `object.action-run` 콜백을 보존하며 역할, 토픽, 독립 증명 및 권한 경계를 바꾸지 않습니다.
+에이전트는 PostgreSQL의 이벤트 로그로 이벤트를 주고받습니다([에이전트 실행 방식](#에이전트-실행-방식)). Heimdall은 한 준비 상태 검사의 여섯 차원이 모두 도착한 뒤 Drift를 게시하며 Muninn은 엄격히 더 새로운 스냅샷만 수락합니다. [알림 과다 수신 관리](../operations/alert-noise-governance-ko.md)는 Huginn에서 중복 제거 전에 요청을 인증합니다. 인스턴스별 framework mixin은 Heimdall/Forseti의 `object.event`/`object.drift`와 Thor의 `object.action-run` 콜백을 보존하며 역할, 토픽, 독립 증명 및 권한 경계를 바꾸지 않습니다.
 Huginn은 자체 표준 시간대 UTC 시계로 수집 시각을 기록하며 이 경계에 생산자 시각을 신뢰하지 않습니다. 반복 Event 에피소드에서는 비어 있지 않은 각 Event `idempotency_key`를 한 번만 계산하고 신뢰하는 수집 시각보다 늦지 않은 유효한 출처 Event 시각이 있으면 이를 사용합니다. 따라서 at-least-once 전달, 지연된 재생 또는 미래 시각으로 Heimdall 임계값을 조작할 수 없습니다. 중복 Event는 횟수를 늘리지 않으면서 완료되지 않은 게시나 수명 주기 인계를 다시 시도할 수 있습니다. 각 anomaly 게시는 에피소드와 심각도별로 범위가 제한된 키 하나를 사용하므로 downstream 재시도도 멱등성을 유지합니다. 수락된 에피소드는 조용한 반복 구간이 지난 뒤에만 같은 심각도의 후보를 다시 만들며, 다음 에피소드에는 별도의 불투명 신원을 부여하므로 종료된 Incident가 재발을 흡수하지 않습니다.
 최선 노력 `AgentHandlerObserver`는 전달, judgment, 실행을 변경하지 않고 핸들러 수명 주기를 보고합니다. 로컬 조립은 SSE로, deployed 조립은 shared 단계 토픽으로 게시해 Operator API가 중계합니다. 관측 대상은 등록된 15개 에이전트뿐이며, 같은 브리지로 구독하는 내부 프레임워크 principal은 에이전트 활동을 투영하지 않고 전달도 영향을 받지 않습니다. `recovery-effect-observer`가 그런 principal 중 하나로, 버전이 지정된 `workflow.recovery.effect_observed.v1` 관측을 Workflow 복구 수집 지점으로 전달하는 전용 소비자 그룹입니다. 이 주체는 어떤 객체 타입도 소유하지 않고 아무것도 발행하지 않습니다. 외부 관측은 스스로 도달하지 못합니다. Huginn이 원시 신호를 `object.event`로 정규화하면, 최종 효과 관측자인 Heimdall이 Huginn이 생산했음을 입증하고 선언된 필드만 범위를 제한해 자신이 소유한 `object.recovery-effect-observation` 토픽으로 중계하며, 이 소비자 그룹은 그 토픽만 읽습니다. 이 중계는 유일한 특권 실행기가 결코 발행할 수 없는 관측자 소유 경로에 근거를 붙잡아 두고, 수집 지점은 영구 저장 전에 버스가 찍은 `producer_principal`을 다시 인증합니다. Heimdall의 중계는 출처와 형태만 입증하며, 효과를 검증하지 않고 어떤 권한도 부여하지 않습니다.
 ### 6.1 타입이 지정된 포트
@@ -684,52 +707,51 @@ Dead-letter 쓰기는 제한된 재시도 대기 후 소비자를 재시작합�
 [이벤트 버스 불변식](agent-pantheon-implementation-ko.md#이벤트-버스-불변식)을 따르며, 시작 복구와
 Loki 제안 근거 검사는 같은 구현 계획의 런타임 메커니즘입니다.
 
-| 토픽 | 발행기 | 기본 subscribers |
-|-------|-----------|---------------------|
-| object.event | Huginn | Heimdall(감지 및 효과 근거), Forseti(판정 입력), Saga(인시던트 안내 감사), Muninn(보존 틱과 운영 사례), Var/Mimir(테스트 맥락 명령), Njord/Freyr/Loki(범위가 제한된 전문가 신호), Vidar(독립적으로 수용한 타입 읽기 회수) |
-| object.change | Huginn | Muninn (변경할 수 없는 변경 개정 번호), Forseti (계획된 변경 영향과 관찰 모드 ARB 결합) |
-| object.anomaly, object.forecast | Heimdall | Forseti |
-| object.drift | Heimdall | Forseti; Muninn은 감지 준비도 표류만 읽음 |
-| object.forecast-outcome | Heimdall | Saga, Muninn |
-| object.retrieval-validation | Heimdall | Saga, Muninn, Mimir는 정확한 Rule 세대 근거만 읽음 |
-| object.rule-generation-build-request | Mimir | Mimir(자체의 범위가 제한된 빌드 작업기) |
-| object.rule-generation-build-result | Mimir | Heimdall(범위가 제한된 빌드 결과 검증) |
-| object.security-event | Forseti | Heimdall (상관관계), Saga |
-| object.verdict | Forseti | Thor(액션 디스패치), Saga, Odin(포트폴리오 결과), Bragi(진행 상황 표시) |
-| object.arbitration-request | Forseti | Odin |
+| 토픽 | 발행자 | 구독자 |
+|-------|-----------|-------------|
 | object.arbitration-decision | Odin | Forseti, Saga |
-| object.action-run | Thor | Heimdall(최종 효과 관측), Vidar, Var, Saga, Loki(안전한 제안 예약 종결 전용), Bragi(진행 상황 표시) |
-| object.approval | Var | Thor(액션 승인만), Saga, Mimir(테스트 맥락 검토), Norns(학습 검토) |
-| object.rollback | Vidar | Thor (ActionRun 변환 결과), Saga, Forseti (보류된 의도 복구) |
-| object.audit-entry | Saga | Norns, Muninn (문서 인덱스 게이트), Var (문서 HIL), Vidar (감사된 의도 복구) |
-| object.issue | Saga | Saga(이슈 발행 감사), Norns, Mimir(열린 기능 공백 인덱스) |
-| object.rule-candidate | Norns | Mimir |
-| object.pattern | Norns | Muninn (비활성 기록 보존 및 조회 시 현재 사례 검증) |
-| object.rule | Mimir | Forseti(Rule 캐시 갱신), Saga(Rule 감사) |
-| object.policy | Mimir | Saga(Policy 감사) |
-| object.policy-activation-request | Mimir | Var(정책 활성화 정족수 전용) |
-| operator.kill-switch.requests | Operator API | Var(서명된 Owner 또는 BreakGlass 안전 명령 전용, 조건부 비객체 구독) |
-| object.context-index | Muninn | Norns(봉인된 case-history intake), Heimdall(온톨로지 인덱스 검증), Saga(인덱스 감사), Forseti(보류된 의도 검토) |
-| object.state-snapshot | Muninn | Saga (스냅샷 감사) |
-| object.conversation | Bragi | Muninn(다이제스트만 담은 세션 인덱스) |
-| object.turn | Bragi | Muninn(다이제스트만 담은 턴 변환 결과) |
-| object.post-turn-review | Bragi | Norns(동의가 확인된 off-path 검토만) |
-| object.user-preference | Bragi | Muninn(다이제스트만 담은 선호 변환 결과) |
-| object.handoff-escalation | Bragi | Saga(이슈 인계) |
-| object.cost-anomaly | Njord | Forseti, Freyr(용량 졸업 판단용 비용 근거) |
-| object.resilience-score | Loki | Forseti |
-| object.capacity-forecast | Freyr | Forseti |
-| object.capacity-graduation-recommendation | Freyr | Forseti |
-| object.evidence-conflict | Heimdall | Muninn, Saga |
-| object.recovery-effect-observation | Heimdall | `recovery-effect-observer`(독립적인 복구 사후 효과 관측 수신구), Thor(정확히 검증된 ActionRun 종결) |
-| object.prospective-lineage | Forseti | Muninn, Saga |
-| object.chaos-experiment | Loki | Heimdall |
-Partitioning:
+| object.action-run | Thor | Heimdall, Vidar, Var, Saga, Loki |
+| object.verdict | Forseti | Odin, Thor, Bragi, Saga |
+| object.security-event | Forseti | Heimdall, Saga |
+| object.arbitration-request | Forseti | Odin, Saga |
+| object.prospective-lineage | Forseti | Saga |
+| object.event | Huginn | Forseti, Heimdall, Saga, Njord, Freyr, Loki |
+| object.change | Huginn | Forseti, Heimdall |
+| object.anomaly | Heimdall | Forseti, Saga |
+| object.drift | Heimdall | Forseti, Saga |
+| object.forecast | Heimdall | Forseti, Saga |
+| object.forecast-outcome | Heimdall | Saga |
+| object.retrieval-validation | Heimdall | Saga, Mimir |
+| object.evidence-conflict | Heimdall | Forseti, Saga |
+| object.recovery-effect-observation | Heimdall | Thor, Saga |
+| object.agent-health | Heimdall | Odin, Bragi, Saga |
+| object.rollback | Vidar | Thor, Forseti, Saga |
+| object.approval | Var | Thor, Saga, Mimir, Norns |
+| object.conversation | Bragi | Muninn |
+| object.turn | Bragi | Muninn |
+| object.user-preference | Bragi | Muninn |
+| object.handoff-escalation | Bragi | Saga |
+| object.post-turn-review | Bragi | Norns |
+| object.audit-entry | Saga | Muninn, Norns |
+| object.issue | Saga | Bragi, Saga, Mimir |
+| object.rule | Mimir | Forseti, Bragi, Saga |
+| object.policy | Mimir | Saga |
+| object.policy-activation-request | Mimir | Var, Saga |
+| object.rule-generation-build-request | Mimir | Mimir |
+| object.rule-generation-build-result | Mimir | Heimdall |
+| object.state-snapshot | Muninn | Saga |
+| object.context-index | Muninn | Forseti, Saga, Norns |
+| object.rule-candidate | Norns | Saga, Mimir |
+| object.pattern | Norns | Saga |
+| object.cost-anomaly | Njord | Forseti, Saga, Freyr |
+| object.capacity-forecast | Freyr | Forseti, Saga |
+| object.capacity-graduation-recommendation | Freyr | Forseti, Saga |
+| object.chaos-experiment | Loki | Forseti, Saga |
+| object.resilience-score | Loki | Forseti, Saga |
 
-- 변경 토픽 (`object.action-run`, `object.rollback`) 은 `resource_id`
-  로 파티션 되어 같은 리소스에 대한 동시 쓰기 가 serialize.
-- Judgment 와 감사 토픽 은 `correlation_id` 로 파티션 되어 단일
-  인시던트 가 한 소비자 에 머묾.
+순서: `correlation_id`가 같거나 리소스가 같은 이벤트는 발행한 순서대로 에이전트에 도착합니다. 긴급 정지
+스위치는 토픽이 아니며, Core가 변경할 때마다 먼저 읽습니다.
+
 ### 6.2 Conversational 포트
 
 Bragi를 포함한 15개 에이전트 모두 정본 이름 또는 도메인 라우팅으로 도달할 수 있습니다.
@@ -873,7 +895,7 @@ auditor: Saga
 rollback_owner: Vidar
 ```
 
-`PANTHEON_SPECS`, 토픽 소유권, 런타임 생성기 검사가 모든 작업의 역할을 강제합니다. ActionType은 역할을 다시 선언하지 못하며 알 수 없는 역할 필드는 스키마 검증에 실패합니다.
+`SPECS`, 토픽 소유권, 런타임 생성기 검사가 모든 작업의 역할을 강제합니다. ActionType은 역할을 다시 선언하지 못하며 알 수 없는 역할 필드는 스키마 검증에 실패합니다.
 시작 주체의 적격성은 `trigger_kind`, 시나리오 제한과 AgentSpec 기능 또는 서버 소유 운영자 유입을 함께 평가합니다. 역할은 하나의 정본을 유지하며 ActionType은 연산, 안전성, 실행 경로 의미를 소유합니다.
 
 ### 7.2 수명 주기 상태 머신

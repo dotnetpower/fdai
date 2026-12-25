@@ -1,8 +1,8 @@
 ---
 title: 에이전트 워크플로우
 translation_of: agent-workflows.md
-translation_source_sha: 5ac18af9d90d768d55f8aab6c8f3a58ceff34d54
-translation_revised: 2026-10-22
+translation_source_sha: cff5f89ab6533cea86e1695066f1f8564bcbdfe8
+translation_revised: 2026-12-25
 ---
 
 # 에이전트 워크플로우
@@ -23,20 +23,38 @@ Wave 8에서 KPI를 측정한 후 워크플로우별로 승격됩니다.
 
 ### 구현 범위
 
-| 영역 | 상태 | 근거 | 참고 |
-|------|------|------|------|
-| 13개 작업 흐름 메타데이터 레지스트리 | implemented | `services/core-control-plane/src/fdai/agents/_framework/workflows.py`; `services/core-control-plane/tests/agents/test_wave7_workflows.py` | 등록된 모든 작업 흐름은 `shadow`가 기본값입니다. 레지스트리는 메타데이터이므로 그 자체로 배포된 종단 간 작업 흐름을 증명하지 않습니다. |
-| 실행 가능한 shadow 추적 참조 | implemented | `services/core-control-plane/tests/agents/test_wave7_workflows.py`; `services/core-control-plane/tests/composition/test_readiness_service.py`; `services/core-control-plane/tests/core/test_control_loop_operator_request.py`; `services/core-control-plane/tests/agents/test_detection_readiness.py` | 집중 테스트가 등록된 추적 경로를 다룹니다. 이는 구현 근거이며 보존된 운영 추적은 아닙니다. |
-| 게시된 작업 흐름 순서도 | validated | `docs/diagrams/fdai-agent-workflows-*.diagram.yaml`, `tools/architecture-diagrams/test/agent-workflows.test.ts`, 정확한 SHA의 CI 및 Pages 실행, 실제 이중 언어 geometry 검사 | 게시된 다이어그램 12개는 중앙에 배치된 이중 언어 카드에서 완전한 송신자와 수신자 이름 및 타입이 지정된 메시지를 표시합니다. 이 표현은 직접 호출, 작업 흐름 상태, 권한 또는 승격 근거를 추가하지 않습니다. |
-| 메타데이터와 실행 카탈로그의 경계 | implemented | `config/workflow-promotion-verdicts.json`; `scripts/quality/architecture/check-workflow-promotion-verdicts.py`; 집중 검사기 테스트 | 정확한 작업 흐름 ID를 기준으로 메타데이터 작업 흐름 2개를 실행 카탈로그 항목에 연결하고 11개는 메타데이터로만 유지합니다. 그 밖의 실행 가능한 YAML 작업 흐름 14개는 모두 프로세스 카탈로그 전용으로 명시합니다. 정규 YAML 다이제스트는 트리거, 단계, 기본 모드, 승격 게이트를 비롯한 모든 선언 필드를 결속합니다. 비슷한 이름은 연결을 만들지 않으며 인벤토리는 모드나 권한을 부여하지 않습니다. |
-| 측정된 승격 게이트 | not-started | 이 문서와 `services/core-control-plane/src/fdai/agents/_framework/workflows.py`의 승격 임계값 | 필요한 shadow 기간, KPI 기준선, 작업 흐름별 게이트 결과를 증명하는 보존 근거가 없습니다. |
-| 작업 흐름별 승격 판정 인벤토리 | implemented | `config/workflow-promotion-verdicts.json`; `scripts/quality/architecture/check-workflow-promotion-verdicts.py`; 집중 검사기 테스트 | 메타데이터 작업 흐름 13개 모두 정확한 정의에 연결된 판정을 갖습니다. 12개는 이름이 명시된 운영 근거의 부재로 보류되며, 회고적 가정 분석은 영구적으로 shadow에 남습니다. 인벤토리는 운영 근거를 기록하지 않으며 모드나 권한을 변경하지 않습니다. |
-| 적용 모드 승격 | not-started | `services/core-control-plane/src/fdai/agents/_framework/workflows.py`의 `default_mode="shadow"` | 승격은 작업 흐름별로 독립적입니다. 회고적 가정 분석은 본질적으로 shadow이며 적용 대상이 아닙니다. |
+15개 에이전트는 Rust 런타임에서 이 흐름을 기본 shadow로 실행합니다. 테스트는
+[`agent_runtime/tests.rs`](../../../services_rs/core-control-plane/src/agent_runtime/tests.rs)에 있으며 실제 PostgreSQL에서 실행합니다. 배포된 설치에서
+확인한 흐름은 아직 없습니다. 아래 각 절에 지금 동작하는 부분과 아직 없는 부분을 적었습니다.
+
+| 흐름 | 상태 | 테스트 |
+|------|------|--------|
+| 1. Cost-aware fix | partial | `a_scale_out_during_a_cost_peak_needs_a_person_and_shows_why` |
+| 2. Predictive scale | partial | `freyr_warns_before_a_disk_is_full_and_heimdall_settles_forecasts` |
+| 3. DR drill orchestration | partial | `loki_proposes_one_drill_a_week_and_a_person_decides` |
+| 4. Override -> Discovery | implemented | `refusals_teach_the_agents_and_an_activated_rule_changes_the_next_judgment` |
+| 5. Security escalation | partial | `security_events_reach_a_person_and_a_burst_becomes_one_critical_anomaly` |
+| 6. Handoff -> Capability | partial | `a_problem_that_returns_after_a_fix_needs_a_person` |
+| 7. Agent health degradation | partial | `a_stopped_agent_is_reported_once_and_the_roster_shows_it` |
+| 8. Judgment coherence audit | partial | `forseti_repeats_its_judgments_and_reports_a_difference` |
+| 9. Rollback rehearsal | partial | `a_shadow_change_rehearses_its_own_rollback` |
+| 10. Retrospective what-if | partial | `refusals_teach_the_agents_and_an_activated_rule_changes_the_next_judgment` |
+| 11. Operational readiness handoff | partial | `a_handover_is_reviewed_with_the_open_findings_of_its_scope` |
+| 12. Scheduled governed Python task | not-started | - |
+| 13. Detection readiness assurance | partial | `without_a_working_resource_check_every_change_needs_a_person_and_people_are_told` |
+
+| 영역 | 상태 | 참고 |
+|------|------|------|
+| Azure의 실제 변경 | partial | 격리 실행기는 리소스 태그를 추가하거나 바꾸고 되돌릴 수 있습니다. 나머지 작업은 모두 shadow에 머뭅니다. |
+| 측정된 승격 게이트 | not-started | 이 문서의 shadow 기간이나 KPI 기준선을 만든 운영 환경이 없습니다. |
+| 승격 판정 | stale | [`workflow-promotion-verdicts.json`](../../../config/workflow-promotion-verdicts.json)은 아직 제거된 Python 런타임의 레지스트리를 설명합니다. |
+| 순서도 | stale | 설계한 메시지를 보여줍니다. 실제 메시지는 [agent-pantheon.md](agent-pantheon-ko.md#61-타입이-지정된-포트)의 토픽 표에 있습니다. |
 
 ### 구현 이력
 
 | 날짜 | 상태 | 변경 | 근거 | 남은 작업 |
 |------|------|------|------|-----------|
+| 2026-12-25 | implemented | 15개 에이전트를 PostgreSQL 이벤트 로그 위의 Rust 런타임으로 옮기고, 13개 흐름 중 12개를 연결했습니다. 이전 행의 근거는 제거된 Python 런타임입니다. | `agent_runtime/tests.rs` | 배포 환경에서 확인하고, 태그 외 작업의 실행기를 만듭니다. |
 | 2026-10-15 | implemented | 작업 흐름 13개 모두에 대해 메타데이터와 실행 카탈로그 사이의 비일대일 경계를 기록하고 게이트로 고정했습니다. 정확한 ID가 같은 2개 항목만 연결하고 나머지 11개는 메타데이터로 유지하며, 이름만 비슷한 항목으로 대체하거나 같은 ID를 중복 선언하면 안전한 쪽으로 차단합니다. | `current change`; 작업 흐름 판정 구성, 스키마, 검사기; 집중 검사기 테스트 10개 | 승격 대상 작업 흐름의 운영 shadow 기간, KPI 기준선, 정책 위반 탈출 및 추적 근거를 보존합니다. |
 | 2026-10-15 | implemented | 실행 가능한 YAML 작업 흐름 16개 전체로 경계를 확장했습니다. 독립 프로세스 카탈로그 항목 14개를 명시하고, 트리거, 단계, 기본 모드, 승격 게이트 또는 그 밖의 선언 필드가 바뀌면 정규 정의 다이제스트가 인벤토리를 무효화합니다. | `current change`; 작업 흐름 판정 구성, 스키마, 검사기; 집중 검사기 테스트 15개 | 승격 대상 작업 흐름의 운영 shadow 기간, KPI 기준선, 정책 위반 탈출 및 추적 근거를 보존합니다. |
 | 2026-10-01 | implemented | I12 일괄 작업에서 구현된 작업 흐름 단계를 작업 흐름 레지스트리, 추적 assertion, 계획된 에이전트 종료 조건, 문서 parity 테스트에 기록했으며 작업 흐름 모드는 변경하지 않았습니다. | `current change`; `services/core-control-plane/src/fdai/agents/_framework/workflows.py`; `services/core-control-plane/tests/agents/test_wave7_workflows.py`; `docs/roadmap/agents/agent-workflows.md`; `docs/roadmap/agents/agent-workflows-ko.md`; focused Wave 7, Pantheon doc parity, localization, roadmap, link, punctuation, readable-Hangul, core-import 검사 | 어떤 적용 모드 변경 전에도 운영 shadow 기간, KPI 기준선, 정책 위반 탈출, 승격 근거를 보존합니다. |
@@ -80,24 +98,16 @@ Wave 8에서 KPI를 측정한 후 워크플로우별로 승격됩니다.
 **에이전트.** Heimdall (initiator), Njord (비용 advisor), Forseti (판정자),
 Thor (실행기), Saga (auditor).
 
-**현재 실행 가능한 추적 에이전트.** Njord, Forseti, Thor, Saga.
-**계획된 워크플로우 에이전트.** Heimdall.
+**지금 동작하는 부분.** Njord, Forseti, Var, Thor, Saga. 모든 판정에 비용 방향(`increase`, `decrease`, `none`,
+`unknown`)을 담은 `cost_impact`가 붙습니다. 최근 7일 안에 Njord가 같은 범위에서 비용 급증을 찾았다면, 비용을 늘리는 변경은 사람이 승인해야 합니다.
+
+**아직 없는 부분.** 금액입니다. `cost_impact.amount`는 항상 `not_measured`입니다.
 
 ![1. Cost-aware 교정. 주요 단계는 object.drift {resource, delta}, typed query {proposed_action, target_resource}, cost_estimate {monthly_delta_usd, confidence}, verdict = auto|hil|deny + cost_annotation, object.verdict {risk_verdict, cost_annotation}, dispatch by risk_verdict, object.action-run {outcome, execution_audit_receipt}, attribution event (async)입니다.](../../diagrams/generated/fdai-agent-workflows-01.ko.svg)
 
 **Exit criteria.**
 
-- 현재 추적 assertion `cost_advisory_measured`: Njord가 제안된 액션에
-  대해 측정된 서명 추정값을 반환합니다.
-- 현재 추적 assertion `cost_ceiling_blocks_auto`: 집중 추적은 비용 영향이
-  ceiling을 넘으면 HIL로 보내는 ceiling 규칙을 검증합니다.
-- 현재 추적 assertion `cost_annotation_attached_to_verdict`: Forseti가
-  범위가 제한된 Njord 비용 근거를 `object.verdict` payload에 첨부합니다.
-- 현재 추적 assertion `terminal_action_run_audited`: 수락된 auto 판정이
-  Thor에 도달하고 Saga가 terminal `object.action-run`을 기록합니다.
-- 계획된 종료 조건: 워크플로우가 개시자 경로를 다룬다고 주장하려면 Heimdall이
-  `object.drift` 또는 `object.anomaly`를 워크플로우 시작 이벤트로
-  현재 Njord -> Forseti -> Thor -> Saga 추적에 공급해야 합니다.
+- 런타임 테스트 `a_scale_out_during_a_cost_peak_needs_a_person_and_shows_why`가 통과합니다.
 
 **승격 게이트.** 14일 shadow; 이 워크플로우 감사 샘플에서 Njord
 비용 예측 MAPE < 20%; 교정에서 cost_annotation 누락 zero.
@@ -117,26 +127,16 @@ Freyr 예측이 임계값을 넘기 전에 선제적으로 확장합니다.
 **에이전트.** Freyr (initiator), Heimdall (early-signal 교차 검증), Njord
 (비용 검사), Odin (비용이 규모 블록 시 중재), Forseti, Thor.
 
-**현재 실행 가능한 추적 에이전트.** Freyr, Heimdall, Njord, Odin, Forseti.
-**계획된 워크플로우 에이전트.** Thor.
+**지금 동작하는 부분.** Freyr, Forseti, Odin, Var, Thor, Saga. Freyr가 리소스가 부족해지는 시점을 예측하면 Forseti가
+`ops.scale-out` 제안으로 바꾸고, 한 리소스에 서로 반대되는 제안이 있으면 Odin이 결정합니다.
+
+**아직 없는 부분.** 실제 확장입니다. 격리 실행기는 태그만 바꾸므로 확장은 shadow 기록으로 남습니다.
 
 ![2. Predictive 규모. 주요 단계는 proposed_action {scale_out, target, size}, typed query {resource, recent_signals}, signal_confirm {leading_indicators, confidence}, cost_impact query, cost_estimate, arbitration_request {sre_intent, cost_block}, arbitration_response, verdict {scale_out, size}, dispatch (auto if under ceiling)입니다.](../../diagrams/generated/fdai-agent-workflows-02.ko.svg)
 
 **Exit criteria.**
 
-- 현재 추적 assertion `forecast_leads_reactive_baseline`: 용량 예측이
-  paired 반응적 기준선보다 30분 이상 먼저 scale 임계값을 넘습니다.
-- 현재 추적 assertion `false_positive_baseline_checked`: paired
-  below-threshold 계열은 scale-up을 권장하지 않습니다.
-- 현재 추적 assertion `arbitration_request_on_cost_conflict`: 같은
-  리소스에 대한 Njord 비용 차단 신호는 capacity/cost 충돌에 대해 정확히
-  하나의 Forseti 중재 요청을 만듭니다.
-- 현재 추적 assertion `recurring_sample_maps_to_shadow_scale_verdict`:
-  Freyr recurring sampling이 capacity forecast를 발행하면 Forseti가
-  이를 `ops.scale-out` 또는 `ops.scale-in` shadow/HIL 판정으로 매핑합니다.
-- 계획된 종료 조건: 워크플로우가 실행 가능한 크기 조정 경로를 다룬다고 주장하려면
-  Thor가 통제된 크기 조정 ActionType을 전달하고 독립적인 효과 관측을
-  보존해야 합니다.
+- 런타임 테스트 `freyr_warns_before_a_disk_is_full_and_heimdall_settles_forecasts`가 통과합니다.
 
 **승격 게이트.** 30일 shadow; 이 워크플로우 샘플에서 Freyr 예측
 MAPE < 15%; false-positive 규모 비율 < 5%.
@@ -155,28 +155,16 @@ Vidar의 롤백 경로, DR 장애 조치 메커니즘, 관측성이 모두
 **에이전트.** Loki (플래너), Forseti (판정자), Var (승인자), Vidar (실행),
 Heimdall (관측), Norns (learning), Saga.
 
-**현재 실행 가능한 추적 에이전트.** Loki, Thor, Vidar, Saga.
-**계획된 워크플로우 에이전트.** Forseti, Var, Heimdall, Norns.
+**지금 동작하는 부분.** Loki, Forseti, Var, Thor, Saga. Loki가 일주일에 한 번 복원력 점수가 가장 낮은 리소스의 훈련을 제안하고, 모든 훈련은
+사람이 결정합니다.
+
+**아직 없는 부분.** 훈련 실행입니다. 카오스와 장애 조치 작업에는 실행기가 없으므로 승인된 훈련은 shadow 기록으로 남습니다.
 
 ![3. DR 훈련 orchestration. 주요 단계는 proposed_action {dr_drill, scope, blast_radius}, verdict = hil (drills are always HIL), approval, verdict {execute_drill}, execute rollback / failover in shadow env, observe_request, observations, object.rollback {result, observations, recovery_time}, audit signal, compare to baseline, emit drift signal if MTTR degraded입니다.](../../diagrams/generated/fdai-agent-workflows-03.ko.svg)
 
 **Exit criteria.**
 
-- 현재 추적 assertion `blast_radius_capped`: Loki가 요청된 실험을 설정된
-  blast radius로 제한하고 사람 승인이 필요하다고 표시합니다.
-- 현재 추적 assertion `recurring_scheduler_publishes_hil_drill_window`:
-  Loki의 결정론적 scheduler가 due window마다 complete always-HIL drill
-  proposal 하나를 발행합니다.
-- 현재 추적 assertion `proposal_audited`: Saga가 Loki
-  `object.chaos-experiment` 제안의 감사 기록을 남깁니다.
-- 현재 추적 assertion `vidar_dr_contract_gates_failover_recovery_time`:
-  Vidar가 타입이 지정된 DR 장애 조치 계약을 수락하고, Thor가 executor I/O
-  전에 그 계약을 기다리며, Vidar가 recovery time이 포함된 DR outcome을
-  발행합니다.
-- 계획된 종료 조건: Forseti와 Var는 훈련을 통제된 판정 및 사람 승인으로
-  라우팅해야 하고, Heimdall은 독립적인 관측을 발행해야 하며, Norns는
-  이전 훈련 기준선과 비교하고 20%를 넘는 MTTR 성능 저하에 대해 후보 하나를
-  발생시켜야 합니다.
+- 런타임 테스트 `loki_proposes_one_drill_a_week_and_a_person_decides`가 통과합니다.
 
 **승격 게이트.** Shadow에서 훈련을 3회 성공하고, 훈련 소요 시간이 선언된 예산보다
 짧으며, 계획하지 않은 프로덕션 부작용이 0건이어야 합니다. 부작용은 Heimdall의
@@ -198,17 +186,16 @@ Heimdall (관측), Norns (learning), Saga.
 **에이전트.** Var (initiator), Saga (aggregator), Norns (learner), Mimir
 (룰 담당자).
 
-**현재 실행 가능한 추적 에이전트.** Var, Saga, Norns, Mimir.
-**계획된 워크플로우 에이전트.** 없음.
+**지금 동작하는 부분.** Var, Saga, Norns, Mimir, Forseti. 같은 규칙과 작업을 다섯 번 거절하면 패턴이 됩니다. Mimir가 사람에게 활성화를
+요청하고, 활성화되면 다음 판정부터 반영됩니다.
+
+**아직 없는 부분.** 없습니다.
 
 ![4. 재정의 -> 발견. 주요 단계는 object.approval {rule_id, override_signal}, signal (batched), rolling count per rule_id, threshold check, object.rule-candidate {rule_id, pattern, proposed_revision}, shadow evaluation on override cases입니다.](../../diagrams/generated/fdai-agent-workflows-04.ko.svg)
 
 **Exit criteria.**
 
-- 현재 추적 assertion `approval_override_source`: Norns는 override 신호를
-  포함하는 Var 소유 `object.approval` 거부에서 학습합니다.
-- 현재 추적 assertion `deduped_rule_candidate`: 같은 액션에 대한 반복
-  결정은 정확히 하나의 inert `RuleCandidate`를 생성합니다.
+- 런타임 테스트 `refusals_teach_the_agents_and_an_activated_rule_changes_the_next_judgment`가 통과합니다.
 
 **승격 게이트.** 60일 shadow; override-to-candidate 전환율이 예상
 패턴과 일치 (즉, 모든 재정의가 후보가 되지는 않음); false-candidate
@@ -230,24 +217,18 @@ Heimdall (관측), Norns (learning), Saga.
 **에이전트.** Forseti (initiator), Heimdall (correlator), Odin (critical
 심각도 경로), Var (ChatOps를 통한 admin 알림 배송), Saga.
 
-**현재 실행 가능한 추적 에이전트.** Forseti, Heimdall, Var.
-**계획된 워크플로우 에이전트.** Odin, Saga.
+**지금 동작하는 부분.** Huginn, Forseti, Heimdall, Bragi, Saga. 보안 이벤트가 사람에게 전달되고, 짧은 시간에 몰리면 critical 이상
+하나로 합쳐집니다.
+
+**아직 없는 부분.** 같은 사용자의 반복 경고를 횟수가 있는 카드 하나로 합치는 기능과 사용자별 시간당 한도입니다.
 
 ![5. Security 에스컬레이션. 주요 단계는 object.security-event {initiator, action, severity_hint}, audit, correlate with recent events (rolling window), classify severity: low|medium|high|critical, propose notify_admin_privilege_violation, verdict = auto (governance notification), audit (card sent), escalate {evidence}, page on-call security channel입니다.](../../diagrams/generated/fdai-agent-workflows-05.ko.svg)
 
 **Exit criteria.**
 
+- 런타임 테스트 `security_events_reach_a_person_and_a_burst_becomes_one_critical_anomaly`가 통과합니다.
 - 모든 RBAC 거부가 정확히 하나의 `SecurityEvent`를 생성합니다.
 - 심각도는 카운터와 표만으로 결정론적으로 분류합니다.
-- 현재 추적 assertion `duplicate_same_user_action_upserts_one_card`:
-  같은 사용자의 같은 액션에 대한 경보는 카운터가 증가하는 카드 하나로 합칩니다.
-- 현재 추적 assertion `per_user_rate_limit_blocks_sixth_card`: rolling
-  hour에서 같은 사용자에 대한 여섯 번째 high-severity 카드는 보류됩니다.
-- 현재 추적 assertion `critical_pattern_pages_admin`: critical
-  multi-action 패턴은 admin 카드를 발행합니다.
-- 계획된 종료 조건: 미탐 0건 게이트를 평가하기 전에 Odin은 critical
-  에스컬레이션 경로를 게시하고 Saga는 재현 가능한 감사
-  근거를 보존해야 합니다.
 
 **승격 게이트.** 30일 shadow를 거치고, 주입된 critical 패턴의 미탐이
 0건이며, high에서 오탐 비율이 5% 미만이어야 합니다.
@@ -267,27 +248,17 @@ pantheon § 9.5 참고).
 **에이전트.** Saga (initiator), Norns (aggregator), Mimir (룰 담당자),
 Bragi (기능 전달 시 업데이트).
 
-**현재 실행 가능한 추적 에이전트.** Saga, Norns, Mimir.
-**계획된 워크플로우 에이전트.** Bragi.
+**지금 동작하는 부분.** Forseti, Bragi, Saga, Norns, Mimir. 안전한 작업이 없는 신호는 사람에게 전달됩니다. 다섯 번 쌓이면 Norns가 새 규칙을
+제안하고 Mimir가 근거와 함께 초안을 만듭니다. 고친 뒤 다시 생긴 문제는 사람이 결정합니다.
+
+**아직 없는 부분.** 새 규칙의 검사와 작업은 사람이 작성합니다. 규칙이 활성화된 뒤 관련 이슈를 닫는 기능도 없습니다.
 
 ![6. 인계 -> 기능. 주요 단계는 object.issue (open), aggregate by fingerprint (rolling), object.rule-candidate {source: handoff, evidence}, shadow evaluation, rule promoted, close_issue signal, comment on GitHub issue + close, capability update (visible in operator briefing)입니다.](../../diagrams/generated/fdai-agent-workflows-06.ko.svg)
 
 **Exit criteria.**
 
+- 런타임 테스트 `a_problem_that_returns_after_a_fix_needs_a_person`가 통과합니다.
 - 인계 지문 발생 개수를 단조적으로 추적한다.
-- 현재 추적 assertion `candidate_deduped`: 임계값 초과 시
-  RuleCandidate를 발행합니다 (dedup: rolling 구간 당
-  지문 당 하나의 후보).
-- 현재 추적 assertion `failed_promotion_keeps_issue_open`: Mimir 승격이
-  거부되면 Saga 이슈가 열린 상태로 남습니다.
-- 현재 추적 assertion `norns_quiet_window_signal_is_inert`: Norns는 조용한
-  구간이 지난 뒤에만 비활성 이슈 종료 자격 신호를 발행하며 Saga 이슈를
-  절대 변경하지 않습니다.
-- 현재 추적 assertion `promotion_evidence_closes_after_clean_window`: Mimir
-  승격 근거와 회귀 없는 24시간 구간이 있으면 Saga가 승격 PR
-  참조를 포함해 이슈를 닫습니다.
-- 계획된 종료 조건: Saga가 이슈를 닫은 뒤 Bragi가 운영자 브리핑에
-  완료된 기능을 전달해야 워크플로우가 표시됩니다.
 
 **승격 게이트.** 90일 shadow; 전환율 (인계 -> promoted 룰)
 기준선 캡처; false-close 비율 < 2%.
@@ -308,20 +279,16 @@ Bragi (기능 전달 시 업데이트).
 **에이전트.** Heimdall (detector), Odin (portfolio re-planner), Bragi
 (운영자 briefing), Saga.
 
-**현재 실행 가능한 추적 에이전트.** Heimdall, Odin.
-**계획된 워크플로우 에이전트.** Bragi, Saga.
+**지금 동작하는 부분.** Heimdall, Odin, Bragi, Saga. Heimdall이 멈춘 에이전트를 보고하면 Odin이 포트폴리오를 갱신하고 Bragi가 사람에게
+알립니다. 필수 에이전트가 멈춘 동안에는 변경도 멈춥니다.
+
+**아직 없는 부분.** 에이전트 KPI를 기준선과 비교하는 기능입니다.
 
 ![7. 에이전트 상태 성능 저하. 주요 단계는 probe each agent (heartbeat + KPI), audit event, agent_health_signal {agent, severity, evidence}, apply degradation policy per pantheon 11, briefing_update {impact, mitigation_active}, proactive card to admins입니다.](../../diagrams/generated/fdai-agent-workflows-07.ko.svg)
 
 **Exit criteria.**
 
-- 현재 추적 assertion `odin_arbitrates_degradation_priority`: Odin은 상태
-  성능 저하 우선순위 충돌을 결정론적으로 중재할 수 있습니다.
-- 계획된 종료 조건: Bragi는 60초 안에 운영자 브리핑을 전달하고
-  Saga는 성능 저하 감사 기록을 보존해야 합니다. Heimdall은 선언된 빈도로 모든
-  에이전트를 탐색하고 성능 저하 정책은
-  [pantheon anti-patterns 테이블](agent-pantheon-ko.md#11-anti-patterns)
-  과 일치해야 합니다.
+- 런타임 테스트 `a_stopped_agent_is_reported_once_and_the_roster_shows_it`가 통과합니다.
 
 **승격 게이트.** 30일 shadow; 선언된 모든 성능 저하 정책이 주입된
 실패로 최소 한 번 테스트; briefing 지연 시간 p99 < 60s.
@@ -341,20 +308,16 @@ Bragi (기능 전달 시 업데이트).
 **에이전트.** Forseti (self-tester), Muninn (감사 샘플), Norns (표류 analyzer),
 Mimir (표류가 룰 변경으로 인한 것인 경우 리뷰), Saga.
 
-**현재 실행 가능한 추적 에이전트.** Forseti, Saga, Norns.
-**계획된 워크플로우 에이전트.** Mimir.
+**지금 동작하는 부분.** Forseti, Bragi, Saga. Forseti가 하루에 한 번 지난 하루의 판정을 기록된 근거로 다시 판단합니다(최대 500건). 결과가 다르면
+사람에게 알립니다.
+
+**아직 없는 부분.** 원인 분류와 Mimir의 검토입니다.
 
 ![8. Judgment coherence 감사. 주요 단계는 fetch recent audit sample (N=1000), re-run judgment on same inputs, coherence_report {mismatches}, classify: rule_change | model_drift | non_determinism, confirm rule delta explains mismatch, object.rule-candidate {type: coherence_alert}, audit alert입니다.](../../diagrams/generated/fdai-agent-workflows-08.ko.svg)
 
 **Exit criteria.**
 
-- 현재 추적 assertion `audit_sample_replayed`: Saga가 비교에 사용할 replay
-  감사 샘플을 제공합니다.
-- 현재 추적 assertion `forced_mismatch_creates_one_candidate`: 강제로 만든
-  불일치는 집중 추적 실행 장치에서 정확히 하나의 후보와 하나의 경보
-  레코드로 분류됩니다.
-- 계획된 종료 조건: 15분 예산과 false-drift-alert 승격 메트릭을 평가하기
-  전에 일일 작업, Muninn의 표본 조회, Mimir의 규칙 변경 검토가 존재해야 합니다.
+- 런타임 테스트 `forseti_repeats_its_judgments_and_reports_a_difference`가 통과합니다.
 
 **승격 게이트.** 60일 shadow; mismatch 비율 기준선 캡처;
 false-drift-alert 비율 < 5%.
@@ -374,23 +337,16 @@ false-drift-alert 비율 < 5%.
 **에이전트.** Loki (플래너), Forseti (판정자), Var (승인자), Vidar (rehearser),
 Heimdall (관찰기), Saga.
 
-**현재 실행 가능한 추적 에이전트.** Loki, Vidar, Saga.
-**계획된 워크플로우 에이전트.** Forseti, Var, Heimdall.
+**지금 동작하는 부분.** Thor, Vidar, Saga. shadow 변경의 모의 실행이 현재 값을 읽고, Vidar가 되돌릴 때 복원할 값을 `rehearsed` 롤백으로
+기록합니다. 아무것도 바꾸지 않습니다.
+
+**아직 없는 부분.** 월간 일정과 시험 범위에서 실제로 되돌려 보는 기능입니다.
 
 ![9. Rollback 예행 연습. 주요 단계는 proposed_action {rehearse_rollback, action_type_id}, verdict = hil (all rehearsals HIL), approval, verdict {execute}, apply mutation in shadow env, invoke rollback per rollback_contract, observe post-rollback state, state matches pre-mutation baseline?, audit {rehearsal_result, deviation}입니다.](../../diagrams/generated/fdai-agent-workflows-09.ko.svg)
 
 **Exit criteria.**
 
-- 현재 추적 assertion `blast_radius_full_blocks_overlap`: Loki는 예행 연습
-  blast-radius reservation이 가득 찬 경우 두 번째 제안을 거부합니다.
-- 현재 추적 assertion `proposal_audited`: Saga가 수락된 Loki 예행 연습
-  제안의 감사 기록을 남깁니다.
-- 현재 추적 assertion `vidar_records_non_mutating_rehearsal_receipt`:
-  Vidar는 바인딩된 rollback contract에 대해 범위가 제한된 non-mutating
-  rehearsal receipt를 기록합니다.
-- 계획된 종료 조건: Forseti와 Var는 예행 연습을 통제된 판정 및 사람 승인으로
-  라우팅해야 하고, Heimdall은 롤백 후 상태를 변경 전 기준선과
-  비교하여 차이가 있으면 후보를 생성해야 합니다.
+- 런타임 테스트 `a_shadow_change_rehearses_its_own_rollback`가 통과합니다.
 
 **승격 게이트.** 각 ActionType 별 3회 성공적 예행 연습 후 shadow
 밖에서 강제 적용 모드 자격. 예행 연습 cadence는 Loki 스케줄로 강제된다.
@@ -410,23 +366,17 @@ Heimdall (관찰기), Saga.
 **에이전트.** Saga (데이터 출처), Forseti (re-judge), Norns (delta
 분석), Mimir (룰 평가), Bragi (리포트).
 
-**현재 실행 가능한 추적 에이전트.** Saga, Forseti.
-**계획된 워크플로우 에이전트.** Bragi, Norns, Mimir.
+**지금 동작하는 부분.** Norns, Mimir, Var, Saga. 사람이 학습된 변경을 활성화하기 전에 Mimir가 이전 판정을 최대 200건까지 다시 판단해, 사람 없이
+실행될 건수, 사람이 필요한 건수, 제안되지 않을 건수를 보여줍니다.
+
+**아직 없는 부분.** 운영자가 Bragi에게 직접 묻는 가정 분석과, 학습된 변경이 아닌 규칙의 가정 분석입니다.
 
 ![10. 회고적 가정 분석. 주요 단계는 if rule X existed on 2026-07-01, what would have happened?, fetch audit slice, fetch rule X (shadow overlay), replay with overlay, what-if verdicts, delta analysis, diff summary, report입니다.](../../diagrams/generated/fdai-agent-workflows-10.ko.svg)
 
 **Exit criteria.**
 
+- 런타임 테스트 `refusals_teach_the_agents_and_an_activated_rule_changes_the_next_judgment`가 통과합니다.
 - 재생은 판단만 하며 액션을 다시 실행하지 않습니다.
-- 현재 추적 assertion `overlay_rejudgment_reproducible`: 같은 감사 slice를
-  같은 scoped judgment overlay 아래 재생하면 같은 what-if 판정을 생성합니다.
-- 현재 추적 assertion `no_action_run_published`: 재생은
-  `object.action-run`을 발행하지 않습니다.
-- 현재 추적 assertion `versioned_what_if_disagreement_evidence_inert`:
-  Forseti는 범위가 제한된 disagreement reason과 `shadow_only` ceiling이 있는
-  versioned retrospective what-if evidence를 발행합니다.
-- 계획된 종료 조건: Bragi report 생성, Norns delta 분석, Mimir rule 평가가
-  재생 결과를 consume해야 judge-only what-if 추적을 넘어섭니다.
 
 **승격 게이트.** 적용 안 됨 (이 워크플로우는 본질적으로 shadow - 절대
 변경을 실행하지 않음).
@@ -451,19 +401,16 @@ Owner 역할이 있는 게스트, 백업 누락처럼 변경별 검토가 놓치
 ReadinessReport), Var (차단된 인계 + 제안된 fix에 대한 HIL 승인자),
 Thor (승인된 fix의 실행기), Saga (auditor).
 
-**현재 실행 가능한 추적 에이전트.** Forseti, Var, Thor, Saga.
-**계획된 워크플로우 에이전트.** Huginn, Mimir.
+**지금 동작하는 부분.** Huginn, Forseti, Bragi, Saga. 종류가 `ownership_transfer`로 끝나는 신호가 오면 Forseti가 그 범위의 열린
+발견 사항을 셉니다. 결과는 `clear`, `needs_review`, `blocked` 중 하나이며, `clear`가 아니면 사람에게 알립니다.
+
+**아직 없는 부분.** 인계 전용 RBAC 및 백업 검사와, PR 라벨이나 태그에서 `ownership_transfer` 신호를 만드는 기능입니다.
 
 ![11. Operational 준비 상태 인계. 주요 단계는 object.ownership-transfer {scope, submitter, environment}, applicable rules for scope, rule set (+ profile mode), run assurance-twin + deploy-preflight over scope, compose ReadinessReport (clear|needs_review|blocked), audit {verdict, blocks_handoff}, request approval + shadow remediation-PR proposals, approved fixes, object.action-run {result}입니다.](../../diagrams/generated/fdai-agent-workflows-11.ko.svg)
 
 **Exit criteria.**
 
-- 현재 추적 assertion `composition_handoff_blocks_on_critical_finding`: 구성
-  readiness 서비스는 critical 발견 사항에서 인계를 차단하고 승인된 fix를
-  통제된 경로로 라우팅합니다.
-- 계획된 종료 조건: 워크플로우가 transfer 신호당 하나의
-  `ReadinessReport`를 주장하기 전에 Huginn 소유 `ownership_transfer`
-  ingress와 Mimir 소유 적용 룰 선택이 Pantheon 추적에 공급되어야 합니다.
+- 런타임 테스트 `a_handover_is_reviewed_with_the_open_findings_of_its_scope`가 통과합니다.
 
 **승격 게이트.** 환경 당 30일 shadow; 주입된 critical 아이덴티티
 패턴에 대해 false 부정 zero; 차단 발견 사항의 false-positive 비율
@@ -489,18 +436,15 @@ Thor (승인된 fix의 실행기), Saga (auditor).
 risk 게이트, HIL 재개 조정기, 도구 실행기에 매핑합니다. 선택적 Pantheon
 소비자는 shadow 관찰기로 유지되며 제안을 실행하지 않습니다.
 
-**현재 실행 가능한 추적 에이전트.** Forseti, Var, Thor, Saga.
-**계획된 워크플로우 에이전트.** Bragi.
+**지금 동작하는 부분.** 없습니다. 이 작업을 실행하던 Python 런타임은 제거되었습니다.
+
+**아직 없는 부분.** 흐름 전체입니다. 격리 실행기에는 Python 작업을 실행하는 기능이 없습니다.
 
 ![12. Scheduled 통제된 Python 작업. 주요 단계는 raw operator_request {artifact_ref, target}, canonical Event plus trusted inventory context, validate ActionType, capability, freshness, blast radius, Owner HIL request, approval, tool.run-python-on-vm, stage, rehash cache, preflight, bounded execute, VmTaskRun receipt입니다.](../../diagrams/generated/fdai-agent-workflows-12.ko.svg)
 
-**Exit criteria.** 현재 추적 assertion
-`control_loop_owner_approval_reaches_runner`: 원시 컨트롤 루프 제안은 Owner
-승인 후 VM 실행기에 도달합니다. 계획된 종료 조건: Bragi는 작성 내용을
-번역해 예약 제안으로 라우팅해야 합니다. 스케줄러가 소유하는 cron 구체화,
-모든 게스트 호출의 산출물 재검사, 활성 `compute.vm` 대상 바인딩,
-GPU 기능 검사, 재시도 멱등성, 원격 취소 경로, 최종 감사가 모두
-존재해야 예약 워크플로우 게이트를 평가할 수 있습니다.
+**Exit criteria.**
+
+- 흐름을 만들 때 정합니다.
 
 **승격 게이트.** 14일 및 shadow 계획 30개, accuracy >= 99%, 정책 escape zero,
 `FDAI_VM_TASK_ENFORCE=1` 전에 명시적 Owner 검토가 필요합니다.
@@ -532,17 +476,14 @@ state-snapshot 전환의 감사 기록을 남깁니다. Forseti는 자신의 dri
 강등합니다. Bragi는 운영자 표시를 담당하도록 계획되어 있으며, 현재 런타임은
 아직 탐지 준비 상태 트래픽을 Bragi로 라우팅하지 않습니다.
 
-**현재 실행 가능한 추적 에이전트.** Huginn, Heimdall, Muninn, Forseti, Saga.
-**계획된 워크플로우 에이전트.** Bragi.
+**지금 동작하는 부분.** Heimdall, Forseti, Bragi, Saga. Heimdall이 리소스 점검의 상태를 `ready`, `stale`, `unknown`으로
+보고합니다. `ready`가 아니면 모든 변경에 사람이 필요하고, 점검이 멈추면 사람에게 알립니다.
 
-**Exit criteria.** 현재 추적 assertion `readiness_reduced_in_shadow`:
-완전한 원시 검사를 하나의 shadow 준비 상태 drift로 종합합니다. 집중
-탐지 준비 상태 테스트 모음은 잘못된 형식의 관측, Huginn의 재생 중복 제거,
-시간이 겹치는 부분 검사, Muninn의 오래된 스냅샷 거부, Saga 감사와 더불어,
-기록된 준비 상태 판단이 필요한 상한 미만일 때 Forseti의 강등도 검증합니다.
-계획된 종료 조건: 워크플로우가 운영자 표시 경로를 다룬다고 주장하기 전에
-Bragi가 탐지 준비 상태 표시를 운영자 브리핑으로
-라우팅해야 합니다.
+**아직 없는 부분.** 리소스별, 여섯 차원별 판단입니다. 지금은 설치 전체에 상태가 하나입니다.
+
+**Exit criteria.**
+
+- 런타임 테스트 `without_a_working_resource_check_every_change_needs_a_person_and_people_are_told`가 통과합니다.
 
 **승격 게이트.** 대상별 30일 shadow; false-ready 스냅샷 zero; stale 탐지
 p99 < 15분.

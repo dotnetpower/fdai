@@ -165,4 +165,17 @@ run --runtime aks
 [[ "$RC" -eq 0 && ! -f "$MOCK_DIR/grants" ]] || fail "exit $RC"
 grep -q 'secretRef: { name: fdai-db-secret }' "$MOCK_DIR/applied" && ! grep -q secretProviderClass "$MOCK_DIR/applied" || fail "shared Secrets"
 
+echo "[test] 6. A later Core deployment keeps the executor address and the token"
+(
+  source "$SCRIPTS_DIR/lib/az-common.sh"; source "$SCRIPTS_DIR/lib/key-vault.sh"
+  kept="$(jq -cn '{properties:{template:{containers:[{env:[
+    {name:"HOST", value:"0.0.0.0"}, {name:"FDAI_EXECUTOR_URL", value:"https://exec"},
+    {name:"FDAI_EXECUTOR_DISPATCH_TOKEN", secretRef:"executor-dispatch-token"}]}]}}}' | fdai_aca_topology_env)"
+  [[ "$kept" == $'FDAI_EXECUTOR_URL=https://exec\nFDAI_EXECUTOR_DISPATCH_TOKEN=secretref:executor-dispatch-token' ]] || exit 1
+  [[ -z "$(fdai_aca_topology_env <<<null)" ]] || exit 1
+  MOCK_TOKEN=1 fdai_aca_keep_executor_token /x/ca-core <<<'[{"name":"a"}]' \
+    | jq -e '. == [{name:"a"}, {name:"executor-dispatch-token", value:"dispatch-top"}]' >/dev/null
+) || fail "the executor connection is lost"
+[[ "$(grep -c '_TOPOLOGY_ENV_ARGS\[@\]' "$SCRIPTS_DIR/deploy-console-azure.sh")" -eq 2 ]] || fail "Core and Operator keep it"
+
 echo "[test] PASS: all mocked enterprise topology checks passed."

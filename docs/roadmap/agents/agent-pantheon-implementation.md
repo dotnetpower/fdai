@@ -15,6 +15,23 @@ cross-agent workflow has an independent rollout record in
 > role bindings, or bypass shadow promotion.
 
 ## Implementation status
+
+> **Current state (2026-12-25).** The agents run in Rust, as
+> [How the agents run](agent-pantheon.md#how-the-agents-run) describes, and
+> [Agent workflows](agent-workflows.md#implementation-status) lists what works. The rest of this document records the
+> Python runtime that FDAI removed. A row that says `implemented` with a `.py` file or a Python test isn't evidence for
+> the Rust runtime.
+
+| Area of the Rust runtime | State | Evidence |
+|--------------------------|-------|----------|
+| Registry, topics, and pure decisions | implemented | [`fdai-agents`](../../../crates/core/fdai-agents/src/spec.rs) and its tests |
+| Durable event log, retry, order, and two replicas | implemented | [`agent_runtime/store.rs`](../../../services_rs/core-control-plane/src/agent_runtime/store.rs) and the PostgreSQL tests |
+| Finding -> verdict -> approval -> run -> observed effect -> case | implemented | [`agent_runtime/tests.rs`](../../../services_rs/core-control-plane/src/agent_runtime/tests.rs) |
+| Learning from decisions, activated by a person | implemented | the same tests |
+| Real change in Azure | partial | The [isolated executor](../../../services_rs/isolated-executor/src/executor_gateway.rs) changes tags only and hasn't run against Azure yet |
+| Console controls for the kill switch and for turning on real changes | not-started | Core has the API; the console has no screen |
+| Check in a deployed installation | not-started | - |
+
 Standard Core bootstrap now supplies its existing service-owned StateStore to ordered poison
 halt persistence and the receipt-gated clear handler. Halt recovery cannot deliberately fall
 back to process-only state. The StateStore issue adapter globally binds each operation id to
@@ -135,7 +152,7 @@ not authorize scaling. Local routed-provider, sampling and bootstrap checks: 56 
 | Phase-2 specialist sampling and scenario generation | implemented | `agents/{freyr.py,loki.py}`; `_framework/{capacity_utilization,loki_scheduling,loki_adversarial}.py`; `test_sensing_specialist_contracts.py`; `test_loki_recurring_scheduler.py`; `test_loki_adversarial_generation.py` | Freyr samples through an injected read-only sampler and emits capacity forecasts or shadow/HIL scale proposals. Loki schedules always-HIL proposals or holds and can generate inert adversarial scenario candidates through an unbound-by-default off-path port. |
 | Phase-2 replay, cost, and backlog controls | implemented | `agents/{forseti.py,odin.py,muninn.py,thor.py}`; `_framework/{forseti_what_if,thor_persistence}.py`; `test_forseti_retrospective_what_if.py`; `test_wave7_workflows.py`; `muninn.py` compaction regressions | Cost annotations stay explicit across Forseti, Odin, and Thor; retrospective what-if replay is inert; Muninn publication outbox compaction and provider replay evidence bound retained state. Durable poison-halt storage remains opt-in. |
 | Reviewed Forseti historical replay source | implemented | `delivery/forseti_historical_replay.py`; `runtime/bootstrap_forseti_replay.py`; source, what-if, bootstrap and layout checks: 64 passed | One exact-digest, exact-source-revision archive can supply a reviewed complete finite window without falling back to the recent 512-record projection. Actual reviewed archive input and deployed provider acceptance remain external. |
-| Saga no-rule-match audit aggregation | implemented | [`saga_verdict_aggregation.py`](../../../services_rs/core-control-plane/src/migrated/fdai/agents/framework/saga_verdict_aggregation.rs); [`test_saga_verdict_aggregation.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/agents/test_saga_verdict_aggregation.py); PostgreSQL pair-audit integration test | Bounded durable staging, atomic audit sealing, per-subject revision fencing, inbox recovery, and completeness health are covered by focused local tests. Agent roles, topic ownership, and action authority are unchanged. |
+| Saga no-rule-match audit aggregation | implemented | [`saga_verdict_aggregation.py`](https://github.com/dotnetpower/fdai/blob/d2b02db2cfb70d57aacb9e581b66dc0c1533930a/services_rs/core-control-plane/src/migrated/fdai/agents/framework/saga_verdict_aggregation.rs); [`test_saga_verdict_aggregation.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/agents/test_saga_verdict_aggregation.py); PostgreSQL pair-audit integration test | Bounded durable staging, atomic audit sealing, per-subject revision fencing, inbox recovery, and completeness health are covered by focused local tests. Agent roles, topic ownership, and action authority are unchanged. |
 
 ### Implementation history
 

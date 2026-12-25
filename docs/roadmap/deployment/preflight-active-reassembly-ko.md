@@ -209,7 +209,7 @@ Preflight 조립은 범위가 제한된 발견 사항 id, category, 근거 출�
 | `remediate.apply-preflight-toggle` ActionType | [rule-catalog/action-types/](../../../rule-catalog/action-types/remediate.apply-preflight-toggle.yaml) | 완료 |
 | overrides -> 액션 제안 (토글당 하나) | [core/deploy_preflight/reassembly_proposals.py](../../../crates/core/fdai-domain-core/src/migrated/deploy_preflight/reassembly_proposals.rs) | 완료 |
 | 게시 전 재검증 | [core/deploy_preflight/pre_publication_gate.py](../../../crates/core/fdai-domain-core/src/migrated/deploy_preflight/pre_publication_gate.rs) | 완료 |
-| 반복 수동 차단 요인 -> inert 후보 | [agents/norns.py](../../../services_rs/core-control-plane/src/migrated/fdai/agents/norns.rs) | 완료 (caller-supplied 관측) |
+| 반복 수동 차단 요인 -> inert 후보 | [agents/norns.py](https://github.com/dotnetpower/fdai/blob/d2b02db2cfb70d57aacb9e581b66dc0c1533930a/services_rs/core-control-plane/src/migrated/fdai/agents/norns.rs) | 완료 (caller-supplied 관측) |
 | 참조 소비자 배선 (토글 하나) | [infra/modules/preflight-toggles/reference-disk-consumer/](../../../infra/modules/preflight-toggles/reference-disk-consumer/README.md) | 완료 (포크가 복사) |
 | **조립 배선: `ProposalSink` + 라이브 트리거** | 조립 루트 + `delivery/azure/preflight/` | **남음** |
 

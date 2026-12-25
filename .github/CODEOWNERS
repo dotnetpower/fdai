@@ -23,7 +23,8 @@
 /services/core-control-plane/src/fdai/composition/           @dotnetpower/fdai-owners
 /services/core-control-plane/src/fdai/shared/providers/      @dotnetpower/fdai-owners
 /services/core-control-plane/src/fdai/shared/contracts/      @dotnetpower/fdai-owners
-/services/core-control-plane/src/fdai/agents/                @dotnetpower/fdai-owners
+/crates/core/fdai-agents/                                   @dotnetpower/fdai-owners
+/services_rs/core-control-plane/src/agent_runtime/          @dotnetpower/fdai-owners
 /services/core-control-plane/src/fdai/runtime/licensing.py   @dotnetpower/fdai-owners
 /services/core-control-plane/src/fdai/runtime/licensing_trial_activation.py   @dotnetpower/fdai-owners
 /services/core-control-plane/src/fdai/delivery/persistence/postgres_licensing_trial.py   @dotnetpower/fdai-owners

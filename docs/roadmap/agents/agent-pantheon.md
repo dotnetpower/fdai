@@ -6,7 +6,7 @@ FDAI's fixed organization of 15 named agents owns the cloud-operations runtime. 
 
 > **Scope:** the pantheon is customer-agnostic. Every agent name, object type, and action referenced below is generic. Per-customer bindings live in a fork ([generic-scope.instructions.md](../../../.github/instructions/generic-scope.instructions.md)).
 >
-> **Implementation focus:** Azure is the only implemented target; the pantheon talks to the Kafka wire (Event Hubs on `:9093`) already declared in [app-shape.instructions.md](../../../.github/instructions/app-shape.instructions.md) ([FDAI Core Principles](../../../.github/copilot-instructions.md#fdai-core-principles-must)).
+> **Implementation focus:** Azure is the only implemented target; the agents exchange events through PostgreSQL, as [How the agents run](#how-the-agents-run) describes ([FDAI Core Principles](../../../.github/copilot-instructions.md#fdai-core-principles-must)).
 
 Consumers of this document:
 
@@ -15,6 +15,32 @@ Consumers of this document:
 - The rule-catalog and executor ([action-ontology.md](../decisioning/action-ontology.md), [execution-model.md](../decisioning/execution-model.md)) read §7 to bind each ActionType to its initiator, judge, approver, executor, and auditor.
 - Forks read §10 to see which seams are open (topic subscriptions, config
   overrides) and which are locked (no new agents, no rename).
+
+## How the agents run
+
+The 15 agents run inside the Core service. They start with the service and work on events, without a
+request from a person or a schedule outside the service.
+
+- **Store first.** An agent publishes by adding a row to `agent_event` in the FDAI database, in the same
+  transaction as its own state. One `agent_event_delivery` row exists for each agent that subscribes.
+- **Deliver in the process.** Core wakes the subscribers itself. The agents don't use a message broker such as
+  Event Hubs. Only signals from outside, such as Event Grid events and Azure Monitor alerts, use external
+  services, and they enter through Huginn.
+- **Finish after the work.** A delivery is done only when the handler commits. After a crash, another replica
+  continues. A failing delivery is retried with growing delays and then set aside, and an operator can send it again.
+- **Keep the order.** Events of one resource reach one agent in order. Other resources don't wait.
+- **One writer.** Core refuses to store an event when the agent doesn't own the topic.
+- **Shadow first.** Every action type starts in shadow, where nothing changes in Azure. An approved shadow run
+  ends as `recorded`. A person turns on real changes for one action type after enough shadow results.
+
+The registry is `SPECS` in [`fdai-agents`](../../../crates/core/fdai-agents/src/spec.rs), the runtime is
+[`agent_runtime`](../../../services_rs/core-control-plane/src/agent_runtime/mod.rs), and its tests run the agents
+against a real PostgreSQL. [Agent workflows](agent-workflows.md#implementation-status) lists what works end to end.
+
+> **Reading the rest of this document.** The roles, ownership, safety rules, and topic tables below apply to the
+> Rust runtime. Many mechanics below, such as `EventBus` adapters, mixins, `StateStore` journals, and `.py` files,
+> were written for the Python runtime that FDAI removed. Where they differ from this section, this section is right.
+
 Heimdall sensing recovery persists subject records and an ordered active-membership manifest instead of copying every unchanged subject into each global snapshot.
 Repeated exactly equal records reuse acknowledged durable state after checking for another writer; legacy snapshot recovery remains available.
 This storage optimization changes no AgentSpec, topic ownership, authority, approval, event identity, detection threshold, or required audit behavior.
@@ -233,15 +259,11 @@ change the original policy-escape fact.
 
 ## 4. Agent catalog
 
-> **Machine-readable source of truth**: `PANTHEON_SPECS` in
-> [`services/core-control-plane/src/fdai/agents/_framework/pantheon.py`](https://github.com/dotnetpower/fdai/blob/92f450e5a9aa276093335c798f5a5079013e84ec/services/core-control-plane/src/fdai/agents/_framework/pantheon.py).
-> The table below paraphrases those `AgentSpec` entries for humans. If
-> they disagree, the code wins - and
-> [`services/core-control-plane/tests/agents/test_pantheon_doc_parity.py`](https://github.com/dotnetpower/fdai/blob/68d2b06b9568f35a92428a00fd1daf81e3261053/_archive/python/services/core-control-plane/tests/agents/test_pantheon_doc_parity.py)
-> pins all 15 names plus catalog layer, ownership, primary behavior, LLM flags,
-> lifecycle states, and topic subscriptions against `PANTHEON_SPECS`
-> in both English and Korean so drift is caught in CI.
-> Ownership object types are canonical machine tokens and remain untranslated in both locale tables.
+> **Machine-readable source of truth**: `SPECS` in
+> [`crates/core/fdai-agents/src/spec.rs`](../../../crates/core/fdai-agents/src/spec.rs).
+> The table below describes those entries for people. The test
+> [`documents.rs`](../../../crates/core/fdai-agents/tests/documents.rs) compares the names, layers, owned
+> object types, and topics in both languages with the registry.
 
 Layer: `1` = domain specialist, `2` = pipeline (sensing / judgment /
 operations / interface), `3` = governance staff.
@@ -252,7 +274,7 @@ operations / interface), `3` = governance staff.
 | Thor | Responder | 2 | ActionRun | dispatches one `ActionRun` per governed action, records lifecycle state, and owns no ActionType directly - see §7.1 | no |
 | Forseti | Judge | 2 | Verdict, SecurityEvent, ArbitrationRequest, ProspectiveLineage | produces verdicts and exact pre-execution prospective lineage; grounded RCA remains a core causal-hypothesis projection, not another bus topic; no executor role | yes (T2 abstain only) |
 | Huginn | Event Collector / Real-time Resource Discovery | 2 | Event, Change | ingest_event, normalize_change; verifies signed operator-request receipts and publishes inert schema-cluster evidence off path | no |
-| Heimdall | Observer | 2 | Anomaly, Drift, Forecast, ForecastOutcome, RetrievalValidation, EvidenceConflict, RecoveryEffectObservation | detect_anomaly, detect_drift, forecast, close_forecast_outcome, publish_evidence_conflict_revision, observe_terminal_action_effect, relay_recovery_effect_observation, validate_retrieval_failure, validate_rule_generation, notify_admin_privilege_violation | no |
+| Heimdall | Observer | 2 | Anomaly, Drift, Forecast, ForecastOutcome, RetrievalValidation, EvidenceConflict, RecoveryEffectObservation, AgentHealth | detect_anomaly, detect_drift, forecast, close_forecast_outcome, publish_evidence_conflict_revision, observe_terminal_action_effect, relay_recovery_effect_observation, validate_retrieval_failure, validate_rule_generation, notify_admin_privilege_violation | no |
 | Vidar | Recovery | 2 | Rollback | perform_rollback; accepts or holds DR failover contracts and records rollback rehearsal receipts | no |
 | Var | Approver | 2 | Approval | approve_action, reject_action; verify signed global kill-switch commands and lower the shared autonomy ceiling | no |
 | Bragi | Narrator | 2 | Conversation, Turn, UserPreference, HandoffEscalation, PostTurnReview | translate_intent; records shadow-only intent-training evidence with reviewed activation required | yes (translator only) |
@@ -493,10 +515,10 @@ not block the event loop with repeated minimum selection or list removal.
 |--------------|--------|------------------|
 | **Saga** | audit unavailable | **HARD FAIL**: no new mutation permitted; whole system demoted to shadow |
 | **Vidar** | rollback unavailable | Thor refuses new auto executions; all new actions demoted to shadow |
-| **Forseti** | judgment stopped | Huginn / Heimdall keep publishing (Kafka retains); no verdict fallback (judgment cannot proceed without judge); operator alert |
+| **Forseti** | judgment stopped | Huginn / Heimdall keep publishing (the event log keeps the events); no verdict fallback (judgment cannot proceed without judge); operator alert |
 | **Odin** | cross-vertical arbitration missing | Forseti applies Odin's shipped degradation policy and closes the arbitration it raised as a terminal HIL verdict with no ActionType, no initiator, no winning domain, and no action authority, so an unowned arbitration never hangs open and no second arbiter is appointed (human arbitrates). If Forseti cannot publish the arbitration request, the fallback verdict still carries the original request for Saga audit, and Thor treats `arbitration_owner_unavailable` as non-action. |
 | **Thor** | execution stopped | verdicts queued; verdict TTL expiry drops stale ones (re-judge on republish) |
-| **Huginn** | ingestion stopped | Kafka retention preserves events; Huginn resumes from checkpoint on recovery (idempotent) |
+| **Huginn** | ingestion stopped | Webhooks answer with an error, so the sender repeats the signal; collectors read again from the last stored position (idempotent) |
 | **Heimdall** | detection/effect observation stopped | reads, deny, and shadow judgment continue; new state changes needing Heimdall observation are blocked, existing outcomes remain pending, RBAC deny stays audited |
 | **Var** | HIL blocked | HIL queue preserved; timeout auto-extended; admin alert; only actions already eligible as A1/A2 without approval continue; HIL and A3-E cannot execute |
 | **Bragi** | conversation blocked | operator falls back to console read-only view + direct audit query |
@@ -569,7 +591,7 @@ A type may belong to either, both, or neither registry; absent `lifecycle` adds 
 
 ## 6. Communication contract
 
-The pantheon uses the existing `EventBus` wire: Kafka on Event Hubs `:9093`, or the in-process local adapter. Heimdall emits Drift only after one readiness pass has all six dimensions; Muninn accepts only a strictly newer snapshot. [Alert noise governance](../operations/alert-noise-governance.md) authenticates requests in Huginn before deduplication. Instance-local framework mixins retain Heimdall/Forseti callbacks on `object.event`/`object.drift` and Thor `object.action-run`; roles, topics, independent proof and authority boundaries do not change.
+The agents exchange events through the event log in PostgreSQL ([How the agents run](#how-the-agents-run)). Heimdall emits Drift only after one readiness pass has all six dimensions; Muninn accepts only a strictly newer snapshot. [Alert noise governance](../operations/alert-noise-governance.md) authenticates requests in Huginn before deduplication. Instance-local framework mixins retain Heimdall/Forseti callbacks on `object.event`/`object.drift` and Thor `object.action-run`; roles, topics, independent proof and authority boundaries do not change.
 Huginn stamps ingestion time from its own timezone-aware UTC clock and never trusts a producer timestamp for that boundary. A repeated-event episode counts each non-empty Event `idempotency_key` at most once and uses a validated source event time no later than trusted ingestion when present, so at-least-once delivery, delayed replay, or a future timestamp cannot manipulate Heimdall's threshold. A duplicate may retry a threshold whose publication or lifecycle handoff has not completed, without adding another count. Each anomaly publication has one bounded key per episode and severity, so that retry remains idempotent downstream. One accepted episode emits no same-severity candidate until a quiet repeat window resets it; the next episode receives a distinct opaque identity so a closed Incident does not absorb a recurrence.
 A best-effort `AgentHandlerObserver` reports handler lifecycle without changing delivery, judgment, or execution. Local composition publishes to SSE; deployed composition publishes `started`, `completed`, and `failed` onto the shared stage topic for Operator API relay. Observation covers only the 15 registered agents; internal framework principals that subscribe through the same bridge project no agent activity and their delivery is unaffected. One such principal is `recovery-effect-observer`, a dedicated consumer group that carries the versioned `workflow.recovery.effect_observed.v1` observation to the workflow recovery intake. It owns no object type and publishes nothing. An external observation is not self-delivering: Huginn normalizes the raw signal onto `object.event`, and Heimdall - the terminal effect observer - proves Huginn produced it, relays the bounded declared fields onto the `object.recovery-effect-observation` topic it owns, and lets this consumer group read only that topic. The relay keeps the evidence on an observer-owned path the sole privileged executor can never publish to, and the intake re-authenticates the `producer_principal` the bus stamped before persisting anything. Heimdall's relay proves provenance and shape only; it verifies no effect and grants no authority.
 ### 6.1 Typed port
@@ -663,52 +685,51 @@ Consumer modes, multi-handler consumer groups, and shutdown follow the
 [event-bus invariants](agent-pantheon-implementation.md#event-bus-invariants); startup recovery and
 Loki proposal evidence checks are runtime mechanics in the same implementation plan.
 
-| Topic | Publisher | Primary subscribers |
-|-------|-----------|---------------------|
-| object.event | Huginn | Heimdall (detection and effect evidence), Forseti (judgment input), Saga (incident guidance audit), Muninn (retention ticks and operational cases), Var/Mimir (test-context commands), Njord/Freyr/Loki (bounded specialist signals), Vidar (independently admitted typed-read revocation) |
-| object.change | Huginn | Muninn (immutable change revisions), Forseti (planned-change impact and observation-mode ARB join) |
-| object.anomaly, object.forecast | Heimdall | Forseti |
-| object.drift | Heimdall | Forseti; Muninn reads detection-readiness drift only |
-| object.forecast-outcome | Heimdall | Saga, Muninn |
-| object.retrieval-validation | Heimdall | Saga, Muninn; Mimir reads exact Rule generation evidence only |
-| object.rule-generation-build-request | Mimir | Mimir (own bounded build worker) |
-| object.rule-generation-build-result | Mimir | Heimdall (bounded build-result validation) |
-| object.security-event | Forseti | Heimdall (correlation), Saga |
-| object.verdict | Forseti | Thor (action dispatch), Saga, Odin (portfolio outcomes), Bragi (progress rendering) |
-| object.arbitration-request | Forseti | Odin |
+| Topic | Publisher | Subscribers |
+|-------|-----------|-------------|
 | object.arbitration-decision | Odin | Forseti, Saga |
-| object.action-run | Thor | Heimdall (terminal effect observation), Vidar, Var, Saga, Loki (safe proposal-reservation closure only), Bragi (progress rendering) |
-| object.approval | Var | Thor (action approvals only), Saga, Mimir (test-context reviews), Norns (learning reviews) |
-| object.rollback | Vidar | Thor (ActionRun projection), Saga, Forseti (held intent recovery) |
-| object.audit-entry | Saga | Norns, Muninn (document index gate), Var (document HIL), Vidar (audited intent recovery) |
-| object.issue | Saga | Saga (issue publication audit), Norns, Mimir (open capability-gap index) |
-| object.rule-candidate | Norns | Mimir |
-| object.pattern | Norns | Muninn (inert retention and current-case read validation) |
-| object.rule | Mimir | Forseti (Rule cache reload), Saga (Rule audit) |
-| object.policy | Mimir | Saga (Policy audit) |
-| object.policy-activation-request | Mimir | Var (policy activation quorum only) |
-| operator.kill-switch.requests | Operator API | Var (signed Owner or BreakGlass safety command only; conditional non-object subscription) |
-| object.context-index | Muninn | Norns (sealed case-history intake), Heimdall (ontology index validation), Saga (index audit), Forseti (held intent review) |
-| object.state-snapshot | Muninn | Saga (snapshot audit) |
-| object.conversation | Bragi | Muninn (digest-only session index) |
-| object.turn | Bragi | Muninn (digest-only turn projection) |
-| object.post-turn-review | Bragi | Norns (consent-filtered off-path review only) |
-| object.user-preference | Bragi | Muninn (digest-only preference projection) |
-| object.handoff-escalation | Bragi | Saga (issue handoff) |
-| object.cost-anomaly | Njord | Forseti, Freyr (cost evidence for capacity graduation) |
-| object.resilience-score | Loki | Forseti |
-| object.capacity-forecast | Freyr | Forseti |
-| object.capacity-graduation-recommendation | Freyr | Forseti |
-| object.evidence-conflict | Heimdall | Muninn, Saga |
-| object.recovery-effect-observation | Heimdall | `recovery-effect-observer` (independent recovery post-effect observation intake), Thor (exact verified ActionRun terminalization) |
-| object.prospective-lineage | Forseti | Muninn, Saga |
-| object.chaos-experiment | Loki | Heimdall |
-Partitioning:
+| object.action-run | Thor | Heimdall, Vidar, Var, Saga, Loki |
+| object.verdict | Forseti | Odin, Thor, Bragi, Saga |
+| object.security-event | Forseti | Heimdall, Saga |
+| object.arbitration-request | Forseti | Odin, Saga |
+| object.prospective-lineage | Forseti | Saga |
+| object.event | Huginn | Forseti, Heimdall, Saga, Njord, Freyr, Loki |
+| object.change | Huginn | Forseti, Heimdall |
+| object.anomaly | Heimdall | Forseti, Saga |
+| object.drift | Heimdall | Forseti, Saga |
+| object.forecast | Heimdall | Forseti, Saga |
+| object.forecast-outcome | Heimdall | Saga |
+| object.retrieval-validation | Heimdall | Saga, Mimir |
+| object.evidence-conflict | Heimdall | Forseti, Saga |
+| object.recovery-effect-observation | Heimdall | Thor, Saga |
+| object.agent-health | Heimdall | Odin, Bragi, Saga |
+| object.rollback | Vidar | Thor, Forseti, Saga |
+| object.approval | Var | Thor, Saga, Mimir, Norns |
+| object.conversation | Bragi | Muninn |
+| object.turn | Bragi | Muninn |
+| object.user-preference | Bragi | Muninn |
+| object.handoff-escalation | Bragi | Saga |
+| object.post-turn-review | Bragi | Norns |
+| object.audit-entry | Saga | Muninn, Norns |
+| object.issue | Saga | Bragi, Saga, Mimir |
+| object.rule | Mimir | Forseti, Bragi, Saga |
+| object.policy | Mimir | Saga |
+| object.policy-activation-request | Mimir | Var, Saga |
+| object.rule-generation-build-request | Mimir | Mimir |
+| object.rule-generation-build-result | Mimir | Heimdall |
+| object.state-snapshot | Muninn | Saga |
+| object.context-index | Muninn | Forseti, Saga, Norns |
+| object.rule-candidate | Norns | Saga, Mimir |
+| object.pattern | Norns | Saga |
+| object.cost-anomaly | Njord | Forseti, Saga, Freyr |
+| object.capacity-forecast | Freyr | Forseti, Saga |
+| object.capacity-graduation-recommendation | Freyr | Forseti, Saga |
+| object.chaos-experiment | Loki | Forseti, Saga |
+| object.resilience-score | Loki | Forseti, Saga |
 
-- Mutation topics (`object.action-run`, `object.rollback`) partition by
-  `resource_id` so concurrent writes to the same resource serialize.
-- Judgment and audit topics partition by `correlation_id` so a single
-  incident stays on one consumer.
+Order: events with the same `correlation_id` or the same resource reach an agent in the order in which they were
+published. The kill switch isn't a topic. Core reads it before every change.
+
 ### 6.2 Conversational port
 
 All 15 agents, including Bragi, expose a request-response interface by canonical name or domain
@@ -855,7 +876,7 @@ auditor: Saga
 rollback_owner: Vidar
 ```
 
-`PANTHEON_SPECS`, topic ownership, and runtime producer checks enforce every action's roles; ActionTypes cannot redeclare them, and unknown role fields fail schema validation.
+`SPECS`, topic ownership, and runtime producer checks enforce every action's roles; ActionTypes cannot redeclare them, and unknown role fields fail schema validation.
 Initiator eligibility combines `trigger_kind` and scenario restrictions with AgentSpec capabilities or server-owned operator ingress. Roles keep one source of truth; ActionType owns operation, safety, and execution-path semantics.
 
 ### 7.2 Lifecycle state machine
