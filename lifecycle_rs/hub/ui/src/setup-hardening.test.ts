@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
@@ -445,6 +445,44 @@ describe("private network setup", () => {
     expect(networkTestView(result("pass", false), true)).toMatchObject({ blocked: true, checks: [], labelKey: "networkTestStale" });
     expect(networkTestView({ ...result("pass"), job: { status: "running" } }).blocked).toBe(true);
     expect(networkTestView({ ...base, required: false }).blocked).toBe(false);
+  });
+
+  it("has a Korean text for every status message of the Hub", () => {
+    const dir = resolve(REPO_ROOT, "lifecycle_rs/hub/src");
+    const missing: string[] = [];
+    for (const name of readdirSync(dir).filter(n => /^hub_bootstrap.*\.rs$/.test(n) && !n.endsWith("_tests.rs"))) {
+      const rust = readFileSync(resolve(dir, name), "utf8");
+      for (const [, body] of rust.matchAll(/\.message = String::from\(\s*("(?:[^"\\]|\\.)*"),?\s*\);/g)) {
+        const message = JSON.parse(body!) as string;
+        const start = message.split(/(?<=\.)\s/)[0]!.slice(0, 40);
+        if (message && !SETUP_JS.includes(start)) missing.push(`${name}: ${message}`);
+      }
+    }
+    expect(missing).toEqual([]);
+  });
+
+  it("shows the handoff check in the language of the wizard", () => {
+    expect(SETUP_JS).toContain("if (handoff?.summary_ko && value === handoff.summary) return handoff.summary_ko;");
+  });
+
+  it("has a title in both languages for every log source", () => {
+    const dir = resolve(REPO_ROOT, "lifecycle_rs/hub/src");
+    const sources = new Set(["install"]);
+    for (const name of readdirSync(dir).filter(n => n.endsWith(".rs") && !n.endsWith("_tests.rs"))) {
+      const rust = readFileSync(resolve(dir, name), "utf8");
+      for (const [, source] of rust.matchAll(/push_log\(\s*"[a-z]+",\s*"([a-z_]+)"/g)) sources.add(source!);
+    }
+    const maps = [...SETUP_JS.matchAll(/logSource: \{([^}]*)\}/g)].map(m => m[1]!);
+    expect(maps).toHaveLength(2);
+    expect(sources.size).toBeGreaterThan(10);
+    for (const source of sources) for (const map of maps) expect(map, source).toMatch(new RegExp(`\\b${source}: "`));
+  });
+
+  it("lets a generated resource group name follow the naming rules", () => {
+    expect(SETUP_JS).toContain("profile.resource_group_generated === true) return \"\";");
+    expect(SETUP_JS.match(/= serverCustomResourceGroup\(\)/g)).toHaveLength(4);
+    expect(SETUP_JS).toContain('const isCustomRg = rgRow.source === "override";');
+    expect(SETUP_JS).toContain('rgMode === "custom" && profile.resource_group_generated !== true');
   });
 
   it("explains every network error code in English and Korean", () => {

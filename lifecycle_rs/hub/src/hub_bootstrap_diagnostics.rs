@@ -148,7 +148,7 @@ pub(super) async fn handle_setup_api_preflight(
             &guard.database_placement,
             &guard.network_access_mode,
         );
-    let rg_is_custom = rg_mode == "custom" || guard.naming.is_custom_active();
+    let rg_is_custom = rg_mode == "custom";
     let vnet_cidr_en = guard.vnet_cidr.as_deref().unwrap_or("auto-select free /24");
     let vnet_cidr_ko = guard.vnet_cidr.as_deref().unwrap_or("빈 /24 자동 선택");
     let mut checks = vec![
@@ -1480,6 +1480,9 @@ pub(super) fn render_status_payload_impl(s: &BootstrapSessionState, st: &Lifecyc
         "trust_configured": true,
         "same_region_colocation": true
     });
+    // False only when the operator entered the name, so the wizard knows what may follow the naming rules.
+    guided_profile["resource_group_generated"] =
+        json!(s.resource_group.as_deref().is_none_or(|v| v.trim().is_empty()));
     s.egress.insert_into(&mut guided_profile);
     s.observe.insert_into(&mut guided_profile);
     let supported_matrix = json!({

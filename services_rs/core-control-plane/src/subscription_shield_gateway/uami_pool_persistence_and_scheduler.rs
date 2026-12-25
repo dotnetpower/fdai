@@ -103,10 +103,12 @@ pub fn build_arg_unnest_upsert_sql(
     let rids_arr = quote_arr(&batch.resource_ids);
     let rtypes_arr = quote_arr(&batch.resource_types);
     let ctypes_arr = quote_arr(&batch.change_types);
+    // One resource can change twice in a batch, and an upsert that repeats a key loses the whole batch.
     Ok(format!(
         "INSERT INTO shield_arg_resource_changes \
             (subscription_id, resource_id, resource_type, change_type, observed_at_ms) \
-         SELECT sub_id, res_id, res_type, chg_type, {observed_at_ms}::bigint \
+         SELECT DISTINCT ON (sub_id, res_id, chg_type) \
+            sub_id, res_id, res_type, chg_type, {observed_at_ms}::bigint \
          FROM UNNEST({subs_arr}, {rids_arr}, {rtypes_arr}, {ctypes_arr}) \
             AS t(sub_id, res_id, res_type, chg_type) \
          ON CONFLICT (subscription_id, resource_id, change_type, observed_at_ms) \
@@ -521,6 +523,7 @@ mod tests {
         let sql = build_arg_unnest_upsert_sql(&batch, 1_760_000_000_000)
             .expect("valid batch should build UNNEST SQL");
         assert!(sql.contains("INSERT INTO shield_arg_resource_changes"));
+        assert!(sql.contains("SELECT DISTINCT ON (sub_id, res_id, chg_type) sub_id,"), "{sql}");
         assert!(sql.contains("FROM UNNEST("));
         assert!(sql.contains("aoai''1"), "single quote must be SQL-escaped: {sql}");
         assert!(sql.contains("ON CONFLICT (subscription_id, resource_id, change_type, observed_at_ms)"));

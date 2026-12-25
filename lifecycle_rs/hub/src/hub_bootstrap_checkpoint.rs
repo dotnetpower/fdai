@@ -365,6 +365,38 @@ pub(super) fn prune_corrupt_quarantine(path: &Path, keep: usize) {
     }
 }
 
+/// The plan stores final names. A name that the naming rules generate must not come back as an
+/// operator override, or it stays the same when the operator changes the rules for a new install.
+fn drop_generated_name_overrides(s: &mut BootstrapSessionState, subscription_id: Option<&str>) {
+    if !s.naming.is_custom_active() {
+        return;
+    }
+    let sel = BootstrapMatrixSelection {
+        runtime_platform: s.runtime_platform.clone(),
+        database_placement: s.database_placement.clone(),
+        deployment_mode: s.deployment_mode.clone(),
+        region: s.region.clone(),
+    };
+    let generated = resolve_planned_resources_with_network(
+        &sel,
+        subscription_id,
+        None,
+        None,
+        s.vnet_cidr.as_deref(),
+        &s.network_access_mode,
+        &s.naming,
+    );
+    let is_generated = |key: &str, name: Option<&str>| {
+        name.is_some_and(|n| generated.iter().any(|r| r.key == key && r.name == n))
+    };
+    if is_generated("resource_group", s.resource_group.as_deref()) {
+        s.resource_group = None;
+    }
+    if is_generated("vnet", s.vnet_name.as_deref()) {
+        s.vnet_name = None;
+    }
+}
+
 pub(super) fn hydrate_from_disk_if_present(s: &mut BootstrapSessionState, path: Option<&Path>) {
     let Some(path) = path else {
         return;
@@ -518,6 +550,7 @@ pub(super) fn hydrate_from_disk_if_present(s: &mut BootstrapSessionState, path: 
         .clone()
         .or_else(|| plan.console_owner_id.clone());
     s.naming = plan.naming.clone();
+    drop_generated_name_overrides(s, plan.subscription_id.as_deref());
     if !plan.release_hub_url.is_empty() {
         s.release_hub_url = plan.release_hub_url.clone();
     }
@@ -609,6 +642,28 @@ mod tests {
     use fdai_http_runtime::hyper_util::rt::TokioExecutor;
     use fdai_http_runtime::HubRemotePolicy;
     use std::os::unix::fs::PermissionsExt as _;
+
+    #[test]
+    fn generated_names_do_not_return_as_operator_overrides() {
+        let mut s = new_bootstrap_session(BootstrapDefaults::from_env());
+        s.runtime_platform = String::from("container-apps");
+        s.database_placement = String::from("postgres-aca");
+        s.region = String::from("koreacentral");
+        s.network_access_mode = String::from("private-backends");
+        s.naming.mode = String::from("custom");
+        s.naming.org_code = String::from("acme1");
+        s.naming.env_code = String::from("prd");
+        s.resource_group = Some(String::from("acme1-fdai-rg-prd"));
+        s.vnet_name = Some(String::from("acme1-fdai-vnet-prd"));
+        drop_generated_name_overrides(&mut s, None);
+        assert_eq!((s.resource_group.as_deref(), s.vnet_name.as_deref()), (None, None));
+
+        s.resource_group = Some(String::from("rg-shared"));
+        s.vnet_name = Some(String::from("vnet-shared"));
+        drop_generated_name_overrides(&mut s, None);
+        assert_eq!(s.resource_group.as_deref(), Some("rg-shared"));
+        assert_eq!(s.vnet_name.as_deref(), Some("vnet-shared"));
+    }
 
     fn open_state_backed_hub(dir: &Path) -> Arc<LifecycleHubState> {
         LifecycleHubState::open_with_config(
