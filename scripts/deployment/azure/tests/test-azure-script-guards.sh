@@ -249,6 +249,18 @@ grep -q 'missing image fdai-pg-migrator:${IMAGE_TAG} in ACR' "$SD/deploy-console
   || fail "acr_images skip check must require fdai-pg-migrator before skipping"
 grep -q 'missing image fdai-pgvector:pg16 in ACR' "$SD/deploy-console-azure.sh" \
   || fail "acr_images skip check must require fdai-pgvector:pg16 in self-hosted mode"
+# A source build has no source registry; private AKS nodes still need the database image in the ACR.
+(
+  eval "$(sed -n '/^import_pgvector_image() {/,/^}/p; /^PGVECTOR_PINNED_IMAGE=/p' "$SD/deploy-console-azure.sh")"
+  acr_has_tag() { return 1; }
+  az() { [[ " $* " == *" --source docker.io/pgvector/pgvector@sha256:"* ]]; }
+  ACR_NAME=acr SOURCE_REGISTRY="" PREBUILT_PGVECTOR_AVAILABLE=0
+  import_pgvector_image >/dev/null && [[ "$PREBUILT_PGVECTOR_AVAILABLE" == 1 ]] || exit 1
+  az() { return 1; }
+  ! import_pgvector_image
+) || fail "a source build must copy the pinned PostgreSQL image, and report a failed copy"
+[[ "$(grep -n 'require_pg_tls_aca || exit 1' "$SD/deploy-console-azure.sh" | tail -1 | cut -d: -f1)" -lt "$(grep -n 'fdai_net_assert_public_ips "$RG" "$(az containerapp' "$SD/deploy-console-azure.sh" | cut -d: -f1)" ]] \
+  || fail "a failed public IP check must not leave PostgreSQL open to connections without TLS"
 [[ "$(grep -c "Prebuilt migrator image 'fdai-pg-migrator:" "$SD/deploy-console-azure.sh")" -ge 2 ]] \
   || fail "both self-hosted and private-managed ACA migrator fallback paths must guard missing local docker"
 grep -q "Local 'psql' client is required for public Managed PostgreSQL migrations" "$SD/deploy-console-azure.sh" \

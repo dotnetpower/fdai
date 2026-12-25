@@ -1,5 +1,5 @@
-//! Writes console-entered secrets to Azure Key Vault. Services never read secrets through this path:
-//! they read the file that the platform mounts. The console reads only to change one entry.
+//! Writes console-entered secrets to Azure Key Vault and reads them back. Services read through this
+//! path because the platform renews the mounted copy late; see `runtime_settings_store`.
 
 use crate::KeylessAzureAdapter;
 use http_body_util::{BodyExt, Full, Limited};

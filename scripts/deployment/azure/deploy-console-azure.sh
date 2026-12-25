@@ -3462,6 +3462,25 @@ ensure_key_vault_grants() {
 
 # 3. Verify Release Hub catalog (when requested) and either import prebuilt ACR images or build from source.
 PGVECTOR_PINNED_IMAGE="pgvector/pgvector:pg16@sha256:e838cd233b5941791bc946b55c6bfc7daa2eaab344941e33345e734908a940d5"
+
+import_pgvector_image() {
+  local pg_src
+  if acr_has_tag "fdai-pgvector" "pg16"; then
+    echo "[deploy-console-azure] Reusing existing ${ACR_NAME}/fdai-pgvector:pg16 (already imported)."
+    PREBUILT_PGVECTOR_AVAILABLE=1
+    return 0
+  fi
+  for pg_src in "${SOURCE_REGISTRY:+${SOURCE_REGISTRY}/fdai-pgvector:pg16}" "${SOURCE_REGISTRY:+${SOURCE_REGISTRY}/fdai/pgvector:pg16}" "docker.io/pgvector/pgvector@${PGVECTOR_PINNED_IMAGE#*@}"; do
+    [[ -n "$pg_src" ]] || continue
+    if az acr import -n "$ACR_NAME" --source "$pg_src" -t "fdai-pgvector:pg16" --force -o none 2>/dev/null; then
+      echo "[deploy-console-azure] Imported ${pg_src} -> ${ACR_NAME}/fdai-pgvector:pg16"
+      PREBUILT_PGVECTOR_AVAILABLE=1
+      return 0
+    fi
+  done
+  return 1
+}
+
 if [[ "$_ACR_STAGE_SKIPPED" -eq 0 ]]; then
 if [[ -n "$RELEASE_HUB_URL" && -z "$VERIFIED_INSTALL_RELEASE" ]]; then
   echo "[deploy-console-azure] Verifying published catalog from Release Hub (${RELEASE_HUB_URL}/v1/catalog/export)..."
@@ -3674,18 +3693,7 @@ if [[ -n "$SOURCE_REGISTRY" ]]; then
         echo "[deploy-console-azure] NOTE: no release-matched fdai-pg-migrator${mig_selector} in '${SOURCE_REGISTRY}'; the migrator will be built from this checkout's migrations." >&2
       fi
     fi
-    if acr_has_tag "fdai-pgvector" "pg16"; then
-      echo "[deploy-console-azure] Reusing existing ${ACR_NAME}/fdai-pgvector:pg16 (already imported)."
-      PREBUILT_PGVECTOR_AVAILABLE=1
-    else
-      for pg_src in "${SOURCE_REGISTRY}/fdai-pgvector:pg16" "${SOURCE_REGISTRY}/fdai/pgvector:pg16" "docker.io/pgvector/pgvector@${PGVECTOR_PINNED_IMAGE#*@}"; do
-        if az acr import -n "$ACR_NAME" --source "$pg_src" -t "fdai-pgvector:pg16" --force -o none 2>/dev/null; then
-          echo "[deploy-console-azure] Imported ${pg_src} -> ${ACR_NAME}/fdai-pgvector:pg16"
-          PREBUILT_PGVECTOR_AVAILABLE=1
-          break
-        fi
-      done
-    fi
+    import_pgvector_image || true
   fi
   SKIP_BUILD=1
 fi
@@ -3854,6 +3862,16 @@ if [[ "$_ACR_EXISTED_BEFORE" -eq 1 ]]; then
 else
   emit_stage_done acr_images
 fi
+fi
+
+# A private AKS cluster pulls the database image from this registry only. A source build does not put it there.
+if [[ "$RUNTIME" == "aks" && "$DATABASE_MODE" == "self-hosted" && "$NETWORK_MODE" != "public" && "$PREBUILT_PGVECTOR_AVAILABLE" != "1" ]] \
+  && ! import_pgvector_image; then
+  if [[ "${ACR_DATA_PLANE_UNREACHABLE:-0}" != "1" ]]; then
+    echo "ERROR: could not copy the PostgreSQL image (${PGVECTOR_PINNED_IMAGE}) into '${ACR_NAME}'. Private AKS nodes pull it from there only. Resume to try again." >&2
+    exit 1
+  fi
+  echo "[deploy-console-azure] NOTE: could not copy the PostgreSQL image into '${ACR_NAME}', and its tags cannot be read from here. The database starts only if '${ACR_LOGIN}/fdai-pgvector:pg16' already exists." >&2
 fi
 
 print_azure_rbac_handoff() {
@@ -6614,6 +6632,7 @@ MIG_PRIV_DOCKER_EOF
     FDAI_REPO_ROOT=/app FDAI_CORE_CONTROL_PLANE_HOST=0.0.0.0 HOST=0.0.0.0 FDAI_CORE_CONTROL_PLANE_PORT=8014
     FDAI_DATABASE_URL=secretref:fdai-database-url FDAI_STATE_STORE_DSN=secretref:fdai-database-url
     FDAI_OPERATOR_CONTROL_TOKEN=secretref:operator-control-token "FDAI_OPERATOR_URL=${OPERATOR_INTERNAL_TLS_URL}"
+    "FDAI_SETTINGS_KEY_VAULT_URI=${FDAI_KV_URI}"
     "FDAI_ALERT_OPERATOR_URL=${OPERATOR_INTERNAL_TLS_URL}" FDAI_AZURE_INVENTORY_OBSERVER_ENABLED=1
     FDAI_EXTENDED_OBSERVERS_ENABLED=1 FDAI_KUBERNETES_SUBSCRIPTION_DISCOVERY=1
     "AZURE_SUBSCRIPTION_ID=${SUB_ID}" "FDAI_AZURE_SUBSCRIPTION_ID=${SUB_ID}" "FDAI_AZURE_SUBSCRIPTION_IDS=${SUB_ID}"
@@ -7203,10 +7222,10 @@ AUTH_EOF
     --argjson owner_handoff "$_owner_handoff_json" \
     '{console_fqdn:(if $cfqdn=="" then null else $cfqdn end),aca_default_domain:(if $adom=="" then null else $adom end),aca_static_ip:(if $asip=="" then null else $asip end),vnet_cidr:(if $vcidr=="" then null else $vcidr end),subnet_cidrs:(({} + (if $saca!="" then {subnet_aca:$saca} else {} end) + (if $spe!="" then {subnet_pe:$spe} else {} end))),storage_type:$stype,private_endpoints:$pes,owner_role_handoff:$owner_handoff}')"
   echo "FDAI_NETWORK_ACTUALS_JSON=${_act_json}"
+  require_pg_tls_aca || exit 1
   if [[ "$NETWORK_INTERNAL" == "1" && -n "$EGRESS_MODE" ]]; then
     fdai_net_assert_public_ips "$RG" "$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query properties.infrastructureResourceGroup -o tsv 2>/dev/null || true)" || exit 1
   fi
-  require_pg_tls_aca || exit 1
   if [[ "$_ACA_WORKLOADS_EXISTED_BEFORE" -eq 1 ]]; then
     emit_stage_repaired workloads_verify
   else
@@ -7974,6 +7993,7 @@ render_and_apply_aks_deployment \
   "fdai-core-sa" \
   fdai-kv-core \
   FDAI_EXECUTION_VENUE=deployed \
+  FDAI_SETTINGS_KEY_VAULT_URI="${FDAI_KV_URI}" \
   FDAI_EXTENDED_OBSERVERS_ENABLED=1 \
   FDAI_KUBERNETES_SUBSCRIPTION_DISCOVERY=1 \
   "${MANDATORY_MONITORING_ENV_ARGS[@]}" \
