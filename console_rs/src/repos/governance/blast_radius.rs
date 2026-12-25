@@ -5,7 +5,85 @@ use super::*;
 
 const BLAST_NON_RESOURCE_OBJECT_TYPES_SQL: &str = "'ResourceType','ResourceClass','Property','Change','CausalHypothesis','CostObservation','BenchmarkValidation','DiagnosticMechanism','FrameworkControl','PolicyArtifact','Rule','Framework','ControlObjective','RuleObjectiveBinding','SignalType','ActionType','ReviewCase','ReviewCheck','EvidenceArtifact','AuditEvent','Conversation','ConversationTurn'";
 
-const BLAST_EXCLUDED_LINK_TYPES_SQL: &str = "'resource_classified_as','change_targets_resource','evidence_refutes_hypothesis','evidence_supports_hypothesis','hypothesis_explains_finding','hypothesis_claims_change','hypothesis_claims_experiment','cost_observation_targets_resource','diagnostic_finding_affects_resource','drift_finding_affects_resource'";
+/// Links whose `from` end refers to, runs on, or sends to the `to` end. A change of the `to` end
+/// affects the `from` end, and not the reverse: a workload does not affect the registry it uses.
+const IMPACT_TO_HOLDER: &[&str] = &[
+    "attached_to",
+    "calls_llm",
+    "depends_on",
+    "emits_to",
+    "kubernetes_backed_by",
+    "kubernetes_hosted_on",
+    "kubernetes_owned_by",
+    "kubernetes_scheduled_on",
+    "routes_to",
+    "runtime_calls",
+    "workload_depends_on",
+    "workload_runs_on",
+];
+
+/// Links whose two ends affect each other.
+const IMPACT_BOTH_WAYS: &[&str] = &[
+    "kubernetes_exposes_endpoint_slice",
+    "kubernetes_exposes_endpoints",
+    "kubernetes_selects",
+    "peered_with",
+];
+
+/// Resources through which others are reached, so their change also affects what they route to.
+const TRAFFIC_FRONT_TYPES: &[&str] = &[
+    "kubernetes.endpoint-slice",
+    "kubernetes.ingress",
+    "network.application-gateway",
+    "network.load-balancer",
+];
+
+/// `WITH` items that end in `directed_edges(src_id, dst_id, link_type)`: a change of `src_id`
+/// directly affects `dst_id`.
+///
+/// `contains` leads from the container to its content only, because a change must not climb to a
+/// scope and fan out into unrelated siblings. Link types that carry evidence, classification, or
+/// authorization scope are left out: they say nothing about what a change breaks.
+fn impact_edges_sql() -> String {
+    let list = |names: &[&str]| format!("'{}'", names.join("','"));
+    let (to_holder, both) = (list(IMPACT_TO_HOLDER), list(IMPACT_BOTH_WAYS));
+    let fronts = list(TRAFFIC_FRONT_TYPES);
+    let node_type = |alias: &str| {
+        format!(
+            "lower(COALESCE({alias}.properties->>'type', {alias}.properties->>'resource_type', {alias}.object_type))"
+        )
+    };
+    let (from_type, to_type) = (node_type("rf"), node_type("rt"));
+    // A role assignment carries the permissions of the identity it is attached to.
+    let grants = "link_type = 'attached_to' AND from_type = 'authorization.role-assignment'";
+    format!(
+        "valid_links AS ( \
+            SELECT l.from_id, l.to_id, lower(l.link_type) AS link_type, \
+                   {from_type} AS from_type, {to_type} AS to_type \
+            FROM ontology_link l \
+            JOIN ontology_resource rf ON rf.id = l.from_id \
+            JOIN ontology_resource rt ON rt.id = l.to_id \
+            WHERE lower(l.link_type) IN ('contains', {to_holder}, {both}) \
+              AND rf.object_type NOT IN ({BLAST_NON_RESOURCE_OBJECT_TYPES_SQL}) \
+              AND rt.object_type NOT IN ({BLAST_NON_RESOURCE_OBJECT_TYPES_SQL}) \
+              AND COALESCE(rf.properties->>'type', rf.object_type) NOT IN ({BLAST_NON_RESOURCE_OBJECT_TYPES_SQL}) \
+              AND COALESCE(rt.properties->>'type', rt.object_type) NOT IN ({BLAST_NON_RESOURCE_OBJECT_TYPES_SQL}) \
+         ), \
+         directed_edges AS ( \
+            SELECT from_id AS src_id, to_id AS dst_id, link_type \
+            FROM valid_links \
+            WHERE link_type IN ('contains', {both}) \
+               OR ({grants}) \
+               OR (link_type = 'routes_to' AND from_type IN ({fronts})) \
+               OR (link_type = 'attached_to' AND from_type = 'network.private-endpoint' \
+                   AND to_type NOT LIKE 'network.%') \
+            UNION ALL \
+            SELECT to_id AS src_id, from_id AS dst_id, link_type \
+            FROM valid_links \
+            WHERE link_type IN ({to_holder}, {both}) AND NOT ({grants}) \
+         )"
+    )
+}
 
 pub(super) fn is_blast_radius_meta_node(
     object_type: &str,
@@ -41,47 +119,17 @@ pub(super) fn is_blast_radius_meta_node(
     ]
     .iter()
     .any(|k| ot.eq_ignore_ascii_case(k) || rt.eq_ignore_ascii_case(k));
-    let is_excluded_lt = [
-        "resource_classified_as",
-        "change_targets_resource",
-        "evidence_refutes_hypothesis",
-        "evidence_supports_hypothesis",
-        "hypothesis_explains_finding",
-        "hypothesis_claims_change",
-        "hypothesis_claims_experiment",
-        "cost_observation_targets_resource",
-        "diagnostic_finding_affects_resource",
-        "drift_finding_affects_resource",
-    ]
-    .iter()
-    .any(|k| lt.eq_ignore_ascii_case(k));
-    is_non_res_ot || is_excluded_lt
-}
-
-/// Returns whether an ontology link propagates blast-radius impact along the
-/// given traversal direction.
-///
-/// `contains` links are strictly hierarchical (`container -> contained`, e.g.,
-/// `subscription -> resource-group -> vm` or `vnet -> subnet`): modifying a
-/// child resource must never traverse upward into its administrative container
-/// and fan out into unrelated sibling resources. Operational/topology links
-/// (`attached_to`, `depends_on`, `routes_to`, `peered_with`, etc.) propagate
-/// bidirectionally.
-#[cfg(test)]
-pub(super) fn edge_propagates_blast(link_type: &str, is_forward: bool) -> bool {
-    let lt = link_type.trim();
-    if lt.is_empty() {
-        return false;
-    }
-    if lt.eq_ignore_ascii_case("contains") {
-        is_forward
-    } else {
-        true
-    }
+    let carries_impact = lt.eq_ignore_ascii_case("contains")
+        || IMPACT_TO_HOLDER
+            .iter()
+            .chain(IMPACT_BOTH_WAYS)
+            .any(|k| lt.eq_ignore_ascii_case(k));
+    is_non_res_ot || !carries_impact
 }
 
 pub async fn fetch_blast_radius(db: &DbHandle, target: Option<&str>, hop: Option<usize>) -> Value {
     let max_hop = hop.unwrap_or(3).clamp(1, 3);
+    let impact_edges = impact_edges_sql();
 
     let target_sql = match clean_opt(target) {
         Some(t) => {
@@ -101,39 +149,31 @@ pub async fn fetch_blast_radius(db: &DbHandle, target: Option<&str>, hop: Option
             )
         }
         None => format!(
-            "SELECT r.id, COALESCE(r.properties->>'name', r.id), COALESCE(r.properties->>'type', r.object_type), \
+            "WITH {impact_edges} \
+             SELECT r.id, COALESCE(r.properties->>'name', r.id), COALESCE(r.properties->>'type', r.object_type), \
              COALESCE(r.properties->>'location', ''), \
              COALESCE(r.properties->>'azure_type', r.properties->>'provider_type', ''), \
              COALESCE(r.object_type, 'Resource') \
              FROM ontology_resource r \
-             JOIN ontology_link l ON ((l.from_id = r.id) OR (l.to_id = r.id AND lower(l.link_type) <> 'contains')) \
-               AND l.link_type NOT IN ({BLAST_EXCLUDED_LINK_TYPES_SQL}) \
-             JOIN ontology_resource r2 ON r2.id = CASE WHEN l.from_id = r.id THEN l.to_id ELSE l.from_id END \
+             JOIN directed_edges e ON e.src_id = r.id AND e.dst_id <> r.id \
              WHERE r.object_type = 'Resource' \
-               AND COALESCE(r.properties->>'type', r.object_type) NOT IN ({BLAST_NON_RESOURCE_OBJECT_TYPES_SQL}) \
-               AND r2.object_type = 'Resource' \
-               AND COALESCE(r2.properties->>'type', r2.object_type) NOT IN ({BLAST_NON_RESOURCE_OBJECT_TYPES_SQL}) \
              GROUP BY r.id, r.properties, r.object_type \
-             ORDER BY count(DISTINCT r2.id) DESC \
+             ORDER BY count(DISTINCT e.dst_id) DESC, r.id \
              LIMIT 1"
         ),
     };
 
     let cand_sql = format!(
-        "SELECT r.id, COALESCE(r.properties->>'name', r.id), \
-         COALESCE(r.properties->>'type', r.object_type), count(DISTINCT r2.id) AS deg, \
+        "WITH {impact_edges} \
+         SELECT r.id, COALESCE(r.properties->>'name', r.id), \
+         COALESCE(r.properties->>'type', r.object_type), count(DISTINCT e.dst_id) AS deg, \
          COALESCE(r.properties->>'azure_type', r.properties->>'provider_type', ''), \
          COALESCE(r.object_type, 'Resource') \
          FROM ontology_resource r \
-         JOIN ontology_link l ON ((l.from_id = r.id) OR (l.to_id = r.id AND lower(l.link_type) <> 'contains')) \
-           AND l.link_type NOT IN ({BLAST_EXCLUDED_LINK_TYPES_SQL}) \
-         JOIN ontology_resource r2 ON r2.id = CASE WHEN l.from_id = r.id THEN l.to_id ELSE l.from_id END \
+         JOIN directed_edges e ON e.src_id = r.id AND e.dst_id <> r.id \
          WHERE r.object_type = 'Resource' \
-           AND COALESCE(r.properties->>'type', r.object_type) NOT IN ({BLAST_NON_RESOURCE_OBJECT_TYPES_SQL}) \
-           AND r2.object_type = 'Resource' \
-           AND COALESCE(r2.properties->>'type', r2.object_type) NOT IN ({BLAST_NON_RESOURCE_OBJECT_TYPES_SQL}) \
          GROUP BY r.id, r.properties, r.object_type \
-         ORDER BY deg DESC LIMIT 12"
+         ORDER BY deg DESC, r.id LIMIT 12"
     );
 
     let (t_res, c_res) = tokio::join!(
@@ -204,25 +244,7 @@ pub async fn fetch_blast_radius(db: &DbHandle, target: Option<&str>, hop: Option
 
     let cte_sql = format!(
         "WITH \
-         valid_links AS ( \
-            SELECT l.from_id, l.to_id, l.link_type \
-            FROM ontology_link l \
-            JOIN ontology_resource rf ON rf.id = l.from_id \
-            JOIN ontology_resource rt ON rt.id = l.to_id \
-            WHERE l.link_type NOT IN ({BLAST_EXCLUDED_LINK_TYPES_SQL}) \
-              AND rf.object_type NOT IN ({BLAST_NON_RESOURCE_OBJECT_TYPES_SQL}) \
-              AND rt.object_type NOT IN ({BLAST_NON_RESOURCE_OBJECT_TYPES_SQL}) \
-              AND COALESCE(rf.properties->>'type', rf.object_type) NOT IN ({BLAST_NON_RESOURCE_OBJECT_TYPES_SQL}) \
-              AND COALESCE(rt.properties->>'type', rt.object_type) NOT IN ({BLAST_NON_RESOURCE_OBJECT_TYPES_SQL}) \
-         ), \
-         directed_edges AS ( \
-            SELECT from_id AS src_id, to_id AS dst_id, link_type \
-            FROM valid_links \
-            UNION ALL \
-            SELECT to_id AS src_id, from_id AS dst_id, link_type \
-            FROM valid_links \
-            WHERE lower(link_type) <> 'contains' \
-         ), \
+         {impact_edges}, \
          h1 AS ( \
             SELECT DISTINCT ON (e.dst_id) \
                    e.dst_id AS node_id, \
@@ -486,3 +508,7 @@ pub async fn fetch_blast_radius(db: &DbHandle, target: Option<&str>, hop: Option
         "candidates": candidates
     })
 }
+
+#[cfg(test)]
+#[path = "blast_radius_pg_tests.rs"]
+mod pg_tests;

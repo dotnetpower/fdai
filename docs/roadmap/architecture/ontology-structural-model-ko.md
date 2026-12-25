@@ -1,7 +1,7 @@
 ---
 title: 온톨로지 구조 모델
 translation_of: ontology-structural-model.md
-translation_source_sha: 7bf87751d75e3d322f16c0bb8ade7b59c382b5f9
+translation_source_sha: b832926ef0af2d8fb9c48eb5f2644034f6af842f
 translation_revised: 2026-12-25
 ---
 # 온톨로지 구조 모델
@@ -700,6 +700,24 @@ deep 주기는 리소스가 더 이상 보여 주지 않는 `attached_to`, `auth
   링크를 추가하지도 삭제하지도 않습니다.
 
 따라서 보이지 않게 된 리소스의 링크는 인벤토리가 그 리소스를 삭제할 때까지 남습니다.
+
+### 변경 영향의 방향
+
+콘솔의 변경 영향 분석 패널과 Assurance Twin은 변경이 무엇을 망가뜨릴 수 있는지 답합니다. 저장된 링크를
+장애가 퍼지는 방향으로만 따라갑니다.
+
+| 링크 | 변경 대상 | 영향을 받는 쪽 |
+|------|-----------|----------------|
+| `contains` | 컨테이너 | 그 안의 리소스. 반대로는 퍼지지 않습니다. |
+| `depends_on`, `attached_to`, `routes_to`, `emits_to`, `runtime_calls`, 워크로드 호스팅 | `to` 쪽 | 그것을 사용하는 `from` 쪽 |
+| `peered_with`, Kubernetes Service의 선택과 엔드포인트 | 어느 쪽이든 | 반대쪽 |
+| 부하 분산 장치, 애플리케이션 게이트웨이, 인그레스의 `routes_to` | `from` 쪽도 포함 | 트래픽을 받는 목적지 |
+| 프라이빗 엔드포인트의 `attached_to` | 엔드포인트도 포함 | 뒤에 있는 서비스. 서브넷은 제외합니다. |
+| 역할 할당의 `attached_to` | 역할 할당 | ID. 반대로는 퍼지지 않습니다. |
+
+따라서 공유 레지스트리, 작업 영역, 서브넷이 그것을 함께 쓰는 무관한 리소스를 서로 연결하지 않습니다.
+근거, 분류, 권한 범위를 나타내는 링크는 영향을 퍼뜨리지 않습니다. 규칙은
+[blast_radius.rs](../../../console_rs/src/repos/governance/blast_radius.rs)에 있습니다.
 
 ## 인과 메커니즘 카탈로그
 

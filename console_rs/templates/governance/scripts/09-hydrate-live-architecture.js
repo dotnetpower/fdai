@@ -291,8 +291,8 @@
             const rtKo = hResourceType(rtRaw);
             const rgHint = String(c.resource_group || (rawId.match(/\/(?:resource-group|resourcegroups)\/([^/]+)/i) || [])[1] || "");
             const isSel = rawId === window.__govBlastLastTargetId || nm === window.__govBlastLastTargetName;
-            const subHint = `${rtKo}${c.degree != null ? ` · 연결 ${c.degree}` : (rgHint ? ` · ${rgHint}` : "")}`;
-            const fullTip = [nm, rtKo, rgHint, c.degree != null ? `연결 ${c.degree}건` : "", rawId].filter(Boolean).join(" · ");
+            const subHint = `${rtKo}${c.degree != null ? ` · 직접 영향 ${c.degree}` : (rgHint ? ` · ${rgHint}` : "")}`;
+            const fullTip = [nm, rtKo, rgHint, c.degree != null ? `직접 영향 ${c.degree}건` : "", rawId].filter(Boolean).join(" · ");
             const btn = mkEl("button", {
               type: "button",
               className: `tree-node-btn${isSel ? " is-active" : ""}`,
@@ -301,7 +301,7 @@
               "data-blast-target-id": rawId,
               "data-gnode-name": displayNm,
               "data-gnode-type": rtKo,
-              "data-gnode-status": c.degree != null ? `연결 ${c.degree}건` : "확인된 리소스",
+              "data-gnode-status": c.degree != null ? `직접 영향 ${c.degree}건` : "확인된 리소스",
               "data-gnode-lineage": `${displayNm} 중심 1~3단계 탐색`,
               "data-gnode-note": `${displayNm} (${rtKo}) 중심 변경 영향 시뮬레이션`
             });
@@ -355,7 +355,7 @@
           const rtRaw = String(c.rawType || c.resource_type || c.object_type || "Resource");
           const rg = String(c.resourceGroup || c.resource_group || c.rg || (rawId.match(/\/(?:resource-group|resourcegroups)\/([^/]+)/i) || [])[1] || "");
           const subRaw = String(c.subHint || c.subscription || (rawId.match(/^(scope-[^/]+)/i) || [])[1] || (rawId.match(/\/subscriptions\/([^/]+)/i) || [])[1] || "");
-          const subHint = [subRaw && subRaw !== "global" ? hShortSub(subRaw) : "", c.degree != null ? `연결 ${c.degree}` : ""].filter(Boolean).join(" · ");
+          const subHint = [subRaw && subRaw !== "global" ? hShortSub(subRaw) : "", c.degree != null ? `직접 영향 ${c.degree}` : ""].filter(Boolean).join(" · ");
           return {
             id: rawId,
             name: nm,

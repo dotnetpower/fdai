@@ -693,6 +693,24 @@ A deep cycle also removes `attached_to`, `authorization_targets`, `depends_on`, 
 
 A resource that is out of sight therefore keeps its links until inventory deletes the resource.
 
+### Direction of change impact
+
+The change impact panel and the Assurance Twin of the console answer what a change can break. They
+follow a stored link only in the direction in which a failure spreads:
+
+| Link | A change of | Affects |
+|------|-------------|---------|
+| `contains` | the container | its content, never the reverse |
+| `depends_on`, `attached_to`, `routes_to`, `emits_to`, `runtime_calls`, workload hosting | the `to` end | the `from` end, which uses it |
+| `peered_with`, Kubernetes Service selection and endpoints | either end | the other end |
+| `routes_to` of a load balancer, application gateway, or ingress | the `from` end as well | the destination it serves |
+| `attached_to` of a private endpoint | the endpoint as well | the service behind it, not its subnet |
+| `attached_to` of a role assignment | the assignment | the identity, not the reverse |
+
+A shared registry, workspace, or subnet therefore doesn't connect the unrelated resources that use
+it. Links that carry evidence, classification, or authorization scope don't spread impact. The rules
+are in [blast_radius.rs](../../../console_rs/src/repos/governance/blast_radius.rs).
+
 ## Causal mechanism catalog
 
 The reviewed catalog at `rule-catalog/vocabulary/causal-mechanisms.yaml` declares eight mechanisms: deployment, identity change, network rule change, quota exhaustion, scale-in, setting drift, TLS certificate expiry, and upstream dependency saturation. Each requires repeated samples, a reverse-direction check, and a confounder check, and names at least two refutation reads. A mechanism grades above association only when every named read is run or reported missing and none refutes it. Declaring a mechanism adds no ObjectType, no LinkType, and no authority.

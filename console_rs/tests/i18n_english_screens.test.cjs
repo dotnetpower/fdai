@@ -73,6 +73,8 @@ const CASES = {
   governance: [
     ["위험 높음 (A3) · 총 306개 영향 · 조회 전용", "Risk: high (A3), 306 resources affected, read-only"],
     ["1단계 이내 표시 · 누적 70개", "Within 1 step, 70 in total"],
+    ["직접 영향 1건", "1 direct effect"],
+    ["컨테이너 앱 · 직접 영향 3", "Container App, 3 direct effects"],
     ["표시 25개 · 2단계 누적 1,070개", "Showing 25 of 1,070 within 2 steps"],
     ["결정론 99.8%", "Rules 99.8%"],
     ["내 환경 1건", "1 in my environment"],
