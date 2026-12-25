@@ -1107,7 +1107,7 @@ fn resolve_targets_from_lookup<F: Fn(&str) -> Option<String>>(lookup: F) -> Vec<
 }
 
 fn resolve_targets_from_env() -> Vec<AdminAlertTarget> {
-    resolve_targets_from_lookup(|k| std::env::var(k).ok())
+    resolve_targets_from_lookup(|k| fdai_contracts::runtime_settings::var(k).ok())
 }
 
 fn validate_slack_api_response_body(body_bytes: &[u8]) -> Result<(), String> {

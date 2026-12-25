@@ -264,6 +264,8 @@ pub(super) async fn api_settings_memory(
     }
 
     let auth = extract_auth(&headers);
+    let viewer = crate::access_gate::private_data_viewer(&state, &headers).await;
+    let fact_owner = viewer.restriction().map(|(id, _)| id);
     let search_lower = search_q.to_ascii_lowercase();
 
     let up = state.upstream.get_json("/me/context", auth).await;
@@ -294,8 +296,13 @@ pub(super) async fn api_settings_memory(
         let mut db_enriched = false;
         let mut extra_db: Option<Value> = None;
         if state.db.is_configured() {
-            if let Some(db_data) =
-                repos::settings::fetch_settings_memory(&state.db, scope_filter, search_q).await
+            if let Some(db_data) = repos::settings::fetch_settings_memory(
+                &state.db,
+                fact_owner,
+                scope_filter,
+                search_q,
+            )
+            .await
             {
                 if items.is_empty() {
                     if let Some(db_items) = db_data.get("items").and_then(Value::as_array) {
@@ -455,7 +462,8 @@ pub(super) async fn api_settings_memory(
 
     if state.db.is_configured() {
         if let Some(db_data) =
-            repos::settings::fetch_settings_memory(&state.db, scope_filter, search_q).await
+            repos::settings::fetch_settings_memory(&state.db, fact_owner, scope_filter, search_q)
+                .await
         {
             let items = db_data.get("items").cloned().unwrap_or_else(|| json!([]));
             let count = db_data.get("count").and_then(Value::as_u64).unwrap_or(0);

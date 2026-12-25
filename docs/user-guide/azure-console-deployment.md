@@ -190,6 +190,9 @@ If you omit `--region`:
    (`--runtime aca --database self-hosted`), or the AKS `StatefulSet` in
    [`deploy_rs/k8s-postgres-statefulset.yaml`](../../deploy_rs/k8s-postgres-statefulset.yaml)
    (`--runtime aks --database self-hosted`), then applies all repository SQL migrations.
+   A self-hosted database gets its own certificate, and FDAI connects with `sslmode=verify-full`.
+   The certificate lasts about 10 years; running the script again replaces it when fewer than 90 days
+   remain. FDAI images older than 0.5.18 can't verify this certificate.
 4. Creates a tenant-bound Entra ID v2 App Registration (`Owner`, `Approver`, `Contributor`, and
    `Reader` roles), assigns `Owner` to the signed-in operator, and generates a 32+ byte
    `FDAI_EASY_AUTH_ASSERTION_KEY` secret.
@@ -212,6 +215,9 @@ installation credential. The apps keep only a reference:
 - **Least privilege:** each identity gets `Key Vault Secrets User` on the individual secrets that it
   needs, not on the vault. If your account cannot grant roles, the script stops and prints the
   commands for an administrator. Run it again afterwards.
+- **Secrets entered in Settings:** one more secret, `fdai-settings-secrets`, holds them. The Console and
+  the Operator API get `Key Vault Secrets Officer` on that one secret, so they can change it but no
+  other secret. A rerun of the script never replaces what operators saved.
 - **Private modes:** public access to the vault is disabled, and the apps use a Private Endpoint. With
   `--private-dns-mode existing`, the central DNS resource group also needs the zone
   `privatelink.vaultcore.azure.net`.
@@ -234,6 +240,27 @@ installation that you do not plan to recreate, or when your Azure Policy require
 **Installations without Key Vault** keep working, and an update leaves them as they are. To move the
 secrets, run `deploy-console-azure.sh` again with the same options. The script removes the old
 Kubernetes Secrets only after the apps run with the values from the vault.
+
+### Change environment variables in Settings
+
+An operator with the `Owner` role changes most service environment variables in **Settings** >
+**Runtime environment**, without a deployment. The list shows each variable and the source of its
+current value.
+
+- **Order:** a value saved in the console wins over the deployment value. **Clear saved value** returns
+  to the deployment value.
+- **When it applies:** each row says whether a value applies within 30 seconds or after the service
+  restarts.
+- **Secrets:** you can enter a secret, but the console never shows it again. It goes to Key Vault, not
+  to the database.
+- **Lock a variable:** list its name in `FDAI_SETTINGS_LOCKED` (comma-separated) in the deployment. The
+  console then shows the row but does not change it.
+- **Local runs:** a saved value cannot turn on external sending or AI calls. It can turn them off.
+
+Values that belong to the deployment itself, such as the database address and the sign-in settings,
+stay read-only on this screen. The installer sets `FDAI_SETTINGS_KEY_VAULT_URI` and
+`FDAI_SETTINGS_SECRET_DIR`. Without them the console refuses to save a secret. To add them to an older
+installation, run `deploy-console-azure.sh` again with the same options.
 
 ### Observe every subscription
 

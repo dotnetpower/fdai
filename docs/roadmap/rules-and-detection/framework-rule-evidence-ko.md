@@ -43,7 +43,7 @@ Well-Architected Reliability Assessment(WARA) 권고로 확장합니다.
 | MCSB | v1 컨트롤 86개 중 13개가 규칙 25개를 인용하며 모두 `partial` 매핑입니다. v2-preview에는 매핑이 없습니다. | 부분 매핑으로는 컨트롤 충족을 결정할 수 없습니다. |
 | WARA | 자동화 가능한 권고 143개가 차단되어 있고, 검토된 쿼리 평가기는 3개입니다. | WARA에는 규칙 기반 평가 경로가 없습니다. |
 | 수집된 Azure Policy 규칙 | 규칙 3,628개가 `azure-policy://` 표현식 참조만 가집니다. | T0가 실행할 수 없으며 먼저 검토된 Rego가 필요합니다. |
-| 인벤토리 속성 | 2026-10-08 기준 로컬 개발 인벤토리의 object-storage, network.nsg, secret-store, postgresql-server, kubernetes-cluster 리소스는 Azure Resource Manager 원본 `properties`만 가졌습니다. 인용된 규칙이 평가하는 `diagnostic_settings`, `private_endpoints`, `security_rules` 같은 정규화 속성은 하나도 없었습니다. | 정책은 없는 속성을 거부할 수 없으므로 이 쌍들이 준수로 보였습니다. 이제 `property_unobserved`로 판단 보류되며, 인벤토리 수집이 정규화 속성을 제공하기 전까지 WAF 규칙 요구 사항은 `unknown`으로 남습니다. |
+| 인벤토리 속성 | 2026-10-08 기준 로컬 개발 인벤토리의 object-storage, network.nsg, secret-store, postgresql-server, kubernetes-cluster 리소스는 Azure Resource Manager 원본 `properties`만 가졌습니다. 인용된 규칙이 평가하는 `diagnostic_settings`, `private_endpoints`, `security_rules` 같은 정규화 속성은 하나도 없었습니다. | 정책은 없는 속성을 거부할 수 없으므로 이 쌍들이 준수로 보였습니다. 이제 `property_unobserved`로 판단 보류되며, 인벤토리 수집이 정규화 속성을 제공하기 전까지 WAF 규칙 요구 사항은 `unknown`으로 남습니다. 2026-12-25부터 Core 인벤토리 관측기가 진단 설정, Blob 보호, PostgreSQL TLS, SQL 암호화와 감사, 비밀 사용 기간, 디스크 백업, 구독 역할 부여 방식을 읽으며, Azure가 답하지 않으면 판단을 보류합니다. |
 
 ## 소유권과 이벤트 경계
 

@@ -127,6 +127,11 @@ run "workload_security_baseline" {
     )
     error_message = "A public Service port may differ from its immutable container target port."
   }
+
+  assert {
+    condition     = !kubernetes_deployment_v1.workload["example"].spec[0].template[0].spec[0].automount_service_account_token
+    error_message = "A workload without Kubernetes roles must not receive an API token."
+  }
 }
 
 run "identity_bridge_compatibility" {
@@ -243,6 +248,11 @@ run "external_scale_exact_name_and_thor_subject" {
       kubernetes_role_binding_v1.executor_external_scale["example-shop"].subject[0].namespace == var.namespace
     )
     error_message = "Only Thor's existing runtime ServiceAccount may receive the external Role."
+  }
+
+  assert {
+    condition     = kubernetes_deployment_v1.workload["isolated-executor"].spec[0].template[0].spec[0].automount_service_account_token
+    error_message = "An Executor with Kubernetes roles must receive an API token."
   }
 }
 
@@ -499,6 +509,11 @@ run "scheduled_job_identity_bridge_mount" {
       kubernetes_cron_job_v1.job["analyzer"].spec[0].job_template[0].spec[0].template[0].spec[0].volume[0].config_map[0].name == "fdai-identity-bridge"
     )
     error_message = "A scheduled job that runs through the identity bridge must mount the bridge ConfigMap read-only."
+  }
+
+  assert {
+    condition     = !kubernetes_cron_job_v1.job["analyzer"].spec[0].job_template[0].spec[0].template[0].spec[0].automount_service_account_token
+    error_message = "A scheduled job without Kubernetes roles must not receive an API token."
   }
 }
 

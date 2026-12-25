@@ -8,6 +8,7 @@
 //! 4. **Alerting**: live `runtime:operational-alert:*` feed
 
 use crate::db::{cell_i64, cell_str, DbHandle};
+use fdai_adapter_postgres::pg_quote_literal;
 use serde_json::{json, Value};
 
 use super::part1_parse_json_cell::parse_json_cell;
@@ -228,8 +229,8 @@ pub async fn acknowledge_operational_alert(
     }
     let kv_key = format!("runtime:operational-alert:{clean}");
     let read_sql = format!(
-        "SELECT value::text FROM state_kv WHERE key = '{}' LIMIT 1",
-        kv_key.replace('\'', "''")
+        "SELECT value::text FROM state_kv WHERE key = {} LIMIT 1",
+        pg_quote_literal(&kv_key)
     );
     let mut payload = match db.query_single_readonly(&read_sql).await {
         Ok(qr) => match qr.rows.first() {

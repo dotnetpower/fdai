@@ -102,7 +102,21 @@ spec:
         - name: postgres
           image: pgvector/pgvector:pg16@sha256:e838cd233b5941791bc946b55c6bfc7daa2eaab344941e33345e734908a940d5
           imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -c
+            # PostgreSQL reads the TLS key only from a file that it owns (fdai_pg_tls_server_setup in
+            # scripts/deployment/azure/lib/az-common.sh does the same for Container Apps).
+            - |
+              rm -rf /tmp/fdai-pg-tls.*
+              pg_tls_dir="$(mktemp -d /tmp/fdai-pg-tls.XXXXXX)" || exit 1
+              (umask 077 && printf '%s\n' "$FDAI_PG_SERVER_TLS" > "$pg_tls_dir/server.pem") || exit 1
+              unset FDAI_PG_SERVER_TLS
+              exec docker-entrypoint.sh postgres "$@" -c ssl_cert_file="$pg_tls_dir/server.pem" -c ssl_key_file="$pg_tls_dir/server.pem"
+            - postgres
           args:
+            - -c
+            - ssl=on
             - -c
             - log_connections=on
             - -c
@@ -118,6 +132,11 @@ spec:
                 secretKeyRef:
                   name: fdai-kv-postgres
                   key: POSTGRES_PASSWORD
+            - name: FDAI_PG_SERVER_TLS
+              valueFrom:
+                secretKeyRef:
+                  name: fdai-kv-postgres-tls
+                  key: FDAI_PG_SERVER_TLS
             - name: POSTGRES_DB
               value: fdai
             - name: PGDATA
@@ -131,6 +150,9 @@ spec:
               mountPath: /tmp
             - name: fdai-kv-postgres
               mountPath: /mnt/fdai-kv-postgres
+              readOnly: true
+            - name: fdai-kv-postgres-tls
+              mountPath: /mnt/fdai-kv-postgres-tls
               readOnly: true
           readinessProbe:
             exec:
@@ -173,6 +195,12 @@ spec:
             readOnly: true
             volumeAttributes:
               secretProviderClass: fdai-kv-postgres
+        - name: fdai-kv-postgres-tls
+          csi:
+            driver: secrets-store.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: fdai-kv-postgres-tls
   volumeClaimTemplates:
     - metadata:
         name: postgres-data

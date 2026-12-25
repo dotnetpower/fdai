@@ -7,17 +7,17 @@
       "multi-operator-shadow": {
         tone: "live",
         badge: "표준 안전 (시범 관찰)",
-        desc: "신규 자동화는 제안만 기록하며 실제 변경 전 다중 운영자 승인과 7대 안전장치를 강제합니다.",
+        desc: "신규 자동화는 제안만 기록하며, 실제 변경은 승인자 한 명의 승인과 7대 안전장치를 거쳐야 실행합니다.",
       },
       "single-operator-prod": {
         tone: "sre",
         badge: "고영향 · 단일 운영자 승인",
-        desc: "단일 지정 운영자가 승인 요건을 충족할 수 있으나 A4 비승인 차단, 승인자≠실행자 분리, 7대 안전장치는 그대로 유지됩니다.",
+        desc: "승인 절차는 다중 운영자 프로필과 같습니다. A4 비승인 차단, 승인자≠실행자 분리, 7대 안전장치도 그대로 유지됩니다.",
       },
       "strict-readonly": {
         tone: "neutral",
         badge: "엄격 조회 전용",
-        desc: "모든 인프라 변경 실행이 차단되며 관측·분석·제안 기능만 동작합니다.",
+        desc: "승인한 조치도 실행하지 않습니다. 관측·분석·제안 기능만 동작합니다.",
       },
     };
     function syncRuntimeRiskChecklist() {
@@ -56,7 +56,6 @@
         show_token_usage: document.getElementById("slShowTokenSwitch")?.getAttribute("aria-checked") === "true",
         capture_model_trace: document.getElementById("slCaptureTraceSwitch")?.getAttribute("aria-checked") === "true",
         timezone: (document.getElementById("slTzInput")?.value || "Asia/Seoul").trim(),
-        briefing_hour: Number(document.getElementById("slBriefingHour")?.value ?? 9),
         copied_at: new Date().toISOString(),
       };
       safeCopyJson(payload, "현재 표시 환경설정 JSON을 클립보드에 복사했습니다.");
@@ -251,8 +250,8 @@
     document.getElementById("slRuntimeCopyMdBtn")?.addEventListener("click", () => {
       const profile = document.getElementById("slAutonomyProfile")?.value || "multi-operator-shadow";
       const expiry = document.getElementById("slApprovalExpiry")?.value || "15";
-      const turnBudget = document.getElementById("slTurnBudget")?.value || "60";
-      const batchConc = document.getElementById("slBatchConcurrency")?.value || "2";
+      const turnBudget = document.getElementById("slTurnBudget")?.value || "35";
+      const batchConc = document.getElementById("slBatchConcurrency")?.value || "1";
       const rev = document.getElementById("slRuntimeRevBadge")?.textContent?.trim() || "rev";
       const md = [
         `# FDAI 운영 정책 요약 (${rev})`,

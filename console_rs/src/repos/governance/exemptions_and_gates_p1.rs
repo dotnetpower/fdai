@@ -570,8 +570,8 @@ pub async fn promote_candidate_rule(
     let existing_candidate = if db.is_configured() {
         let kv_key = format!("operator-state:governance:rule-candidate:{cid}");
         let sql = format!(
-            "SELECT value::text FROM state_kv WHERE key = '{}' LIMIT 1",
-            kv_key.replace('\'', "''")
+            "SELECT value::text FROM state_kv WHERE key = {} LIMIT 1",
+            pg_quote_literal(&kv_key)
         );
         db.query_single_readonly(&sql)
             .await

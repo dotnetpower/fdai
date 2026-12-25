@@ -17,7 +17,7 @@ pub(super) fn contains_whole_word(haystack: &str, needle: &str) -> bool {
         if left_ok && right_ok {
             return true;
         }
-        start = abs + 1;
+        start = abs + needle.chars().next().map_or(1, char::len_utf8);
     }
     false
 }

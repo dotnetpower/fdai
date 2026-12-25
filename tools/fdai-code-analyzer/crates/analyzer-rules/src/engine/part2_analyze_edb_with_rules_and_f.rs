@@ -1,6 +1,38 @@
 #![allow(unused_imports)]
 use super::*;
 
+/// Holds the passes after the flow rules to the time budget. A pass that has started runs to its end;
+/// the ones that would start late are skipped and named in the report.
+struct PassClock {
+    started: Instant,
+    limit_ms: u64,
+    late_at_ms: u64,
+    skipped: Vec<&'static str>,
+}
+
+impl PassClock {
+    fn allows(&mut self, pass: &'static str) -> bool {
+        if self.skipped.is_empty() {
+            let elapsed_ms = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX);
+            if elapsed_ms <= self.limit_ms {
+                return true;
+            }
+            self.late_at_ms = elapsed_ms;
+        }
+        self.skipped.push(pass);
+        false
+    }
+
+    fn coverage_limit(&self) -> Option<CoverageLimit> {
+        let mut limit = (!self.skipped.is_empty()).then(|| {
+            analyzer_edb::BudgetViolation::TimeoutMs { elapsed_ms: self.late_at_ms, limit: self.limit_ms }.to_coverage_limit()
+        })?;
+        limit.detail.push_str("; skipped passes: ");
+        limit.detail.push_str(&self.skipped.join(", "));
+        Some(limit)
+    }
+}
+
 /// Runs the full Mega-Leap 2.0 pipeline (IFDS + WCOJ Datalog Relational Engine + DPLL(T) SMT v2
 /// + Generic Resource/Lock/AuthZ Typestate FSM + 44 SRP Engines + Compiled Declarative FDQL/YAML Rules).
 pub fn analyze_edb_with_rules_and_fdql(
@@ -13,6 +45,7 @@ pub fn analyze_edb_with_rules_and_fdql(
 ) -> AnalysisReport {
     let t0 = Instant::now();
     let mut guard = BudgetGuard::new(budget);
+    let mut clock = PassClock { started: t0, limit_ms: budget.timeout_ms, late_at_ms: 0, skipped: Vec::new() };
     let mut findings = Vec::new();
     let mut seen_ids: BTreeSet<String> = BTreeSet::new();
     let mut coverage_limits = edb.coverage_limits.clone();
@@ -57,6 +90,7 @@ pub fn analyze_edb_with_rules_and_fdql(
     // Execute IFDS flow rules sequentially against the shared `summary_cache` so function summaries
     // computed by the first rule are reused at ~100% cache hit rate by subsequent rules without
     // 14x redundant summary computation or memory-bandwidth contention!
+    let rust_facts = crate::rust_value_text::RustFacts::new(edb);
     for rule in rules {
         let Some(sinks) = sinks_by_kind.get(rule.mad_sink_kind.as_str()) else {
             continue;
@@ -110,6 +144,11 @@ pub fn analyze_edb_with_rules_and_fdql(
             let Some(sink_n) = edb.nodes.get(path.sink_node as usize) else {
                 continue;
             };
+            if rule.mad_sink_kind == "sql-injection"
+                && rust_sink_is_inert(edb, &rust_facts, sink_n, UniversalSinkPillar::SqlQuery, None)
+            {
+                continue;
+            }
             let steps: Vec<FindingStep> = path
                 .steps
                 .iter()
@@ -405,7 +444,8 @@ pub fn analyze_edb_with_rules_and_fdql(
     }
 
     // 6. Generic Finite-State Typestate Automaton (Resource Leak CWE-775, Unreleased Lock CWE-667, Admin AuthZ CWE-862)
-    for tv in evaluate_generic_typestate(edb) {
+    let typestate_hits = if clock.allows("typestate") { evaluate_generic_typestate(edb) } else { Vec::new() };
+    for tv in typestate_hits {
         if let Some(target_node) = edb.nodes.get(tv.alloc_node_id as usize) {
             push_structural_finding(
                 edb,
@@ -421,7 +461,12 @@ pub fn analyze_edb_with_rules_and_fdql(
     }
 
     // 6b. Interval & Octagon Relational Abstract Interpretation (C/C++ Buffer OOB, memcpy Overflow, Signed i32 Overflow)
-    for af in crate::abstract_interp::evaluate_interval_octagon_proofs(edb) {
+    let interval_hits = if clock.allows("interval-analysis") {
+        crate::abstract_interp::evaluate_interval_octagon_proofs(edb)
+    } else {
+        Vec::new()
+    };
+    for af in interval_hits {
         if let Some(target_node) = edb.nodes.get(af.node_id as usize) {
             push_structural_finding(
                 edb,
@@ -437,7 +482,7 @@ pub fn analyze_edb_with_rules_and_fdql(
     }
 
     // 7. Compiled Declarative FDQL / Semgrep-Compatible YAML Rules (external `--rules` + built-in)
-    if !extra_fdql_rules.is_empty() {
+    if !extra_fdql_rules.is_empty() && clock.allows("declarative-rules") {
         let (fdql_hits, fdql_limits) = evaluate_fdql_ruleset_with_limits(edb, extra_fdql_rules);
         for fl in fdql_limits {
             if !coverage_limits.contains(&fl) {
@@ -480,7 +525,7 @@ pub fn analyze_edb_with_rules_and_fdql(
             })
         })
         .collect();
-    if !new_lang_sources.is_empty() {
+    if !new_lang_sources.is_empty() && clock.allows("relational-cross-check") {
         for rule in rules {
             if let Some(sinks) = sinks_by_kind.get(rule.mad_sink_kind.as_str()) {
                 let new_lang_sinks: Vec<u32> = sinks
@@ -564,7 +609,7 @@ pub fn analyze_edb_with_rules_and_fdql(
     }
 
     // Whole-EDB Cross-Step ARGUS CI/CD Staged Taint Pass (0ms when no IaCWorkflow nodes exist)
-    if has_script {
+    if has_script && clock.allows("workflow-taint") {
         for (nid, hit) in crate::research_live_dispatch::evaluate_live_research_whole_edb(edb) {
             if let Some(node) = edb.nodes.get(nid as usize) {
                 push_structural_finding(
@@ -582,9 +627,9 @@ pub fn analyze_edb_with_rules_and_fdql(
     }
 
     // Pure-Rust generic semantic & interprocedural 25-CWE security pass
-    if has_rust {
+    if has_rust && clock.allows("rust") {
         for (nid, rule_id, cwe_id, title, severity) in
-            crate::rust_sast_security::evaluate_rust_sast_security(edb)
+            crate::rust_sast_security::evaluate_rust_sast_security(edb, &mut coverage_limits)
         {
             if let Some(node) = edb.nodes.get(nid as usize) {
                 push_structural_finding(
@@ -641,8 +686,8 @@ pub fn analyze_edb_with_rules_and_fdql(
     }
 
     // Pure-Rust generic Go 25-CWE semantic & dataflow security pass
-    if has_go {
-        let go_hits = crate::go_sast_security::evaluate_go_sast_security(edb);
+    if has_go && clock.allows("go") {
+        let go_hits = crate::go_sast_security::evaluate_go_sast_security(edb, &mut coverage_limits);
         let mut filtered_go_hits = Vec::with_capacity(go_hits.len());
         for (nid, rule_id, cwe_id, title, severity) in go_hits {
             if let Some(node) = edb.nodes.get(nid as usize) {
@@ -710,9 +755,11 @@ pub fn analyze_edb_with_rules_and_fdql(
     }
 
     // Pure-Rust generic Bash/Shell, PHP & Ruby semantic security pass
-    if has_script {
+    if has_script && clock.allows("scripts") {
+        let mut scripts: std::collections::BTreeMap<analyzer_edb::SymId, crate::shell_source_judge::ShellText<'_>> =
+            std::collections::BTreeMap::new();
         for (nid, rule_id, cwe_id, title, severity) in
-            crate::polyglot_script_sast_security::evaluate_polyglot_script_security(edb)
+            crate::polyglot_script_sast_security::evaluate_polyglot_script_security(edb, &mut coverage_limits)
         {
             if let Some(node) = edb.nodes.get(nid as usize) {
                 if node.language == Language::IaCWorkflow
@@ -724,6 +771,16 @@ pub fn analyze_edb_with_rules_and_fdql(
                     )
                 {
                     continue;
+                }
+                if rule_id.starts_with("fdai-ql/shell-") {
+                    if let Some(src) = edb.file_sources.get(&node.span.file_id) {
+                        let script = scripts
+                            .entry(node.span.file_id)
+                            .or_insert_with(|| crate::shell_source_judge::ShellText::new(src));
+                        if !script.is_confirmed(rule_id, node.span.start_line) {
+                            continue;
+                        }
+                    }
                 }
                 push_structural_finding(
                     edb,
@@ -741,6 +798,12 @@ pub fn analyze_edb_with_rules_and_fdql(
         for (fid, line_no, rule_id, cwe_id, title, severity) in
             crate::bash_realworld_oracle::evaluate_bash_realworld_patterns(edb)
         {
+            if let Some(src) = edb.file_sources.get(&fid) {
+                let script = scripts.entry(fid).or_insert_with(|| crate::shell_source_judge::ShellText::new(src));
+                if !script.is_confirmed(rule_id, line_no) {
+                    continue;
+                }
+            }
             let synthetic_node = analyzer_edb::EdbNode {
                 id: 0xA000_0000u32 ^ fid.0.wrapping_mul(2654435761) ^ line_no,
                 kind: NodeKind::Expr,
@@ -795,7 +858,7 @@ pub fn analyze_edb_with_rules_and_fdql(
     }
 
     // Pure-Rust generic C/C++ function-scoped security pass
-    if has_ccpp {
+    if has_ccpp && clock.allows("c-cpp") {
         for (nid, rule_id, cwe_id, title, severity) in
             crate::c_cpp_sast_security::evaluate_c_cpp_sast_security(edb)
         {
@@ -869,7 +932,7 @@ pub fn analyze_edb_with_rules_and_fdql(
     }
 
     // Pure-Rust generic Library-Boundary Real-World CVE pass (Java Zip Slip / EL RCE, JS Prototype Pollution / Zip Slip / Library CMDi)
-    if has_java_or_js {
+    if has_java_or_js && clock.allows("library-cve") {
         for (nid, rule_id, cwe_id, title, severity) in
             crate::library_cve_security::evaluate_library_cve_security(edb)
         {
@@ -890,7 +953,18 @@ pub fn analyze_edb_with_rules_and_fdql(
 
     // 8b. Active HOT × Pearl Causality Zero-Shot Discovery Pass (covers unseen frameworks & custom wrappers
     //     where first-order rule catalogs have no entry, strictly gated by PN == 1.0 & zero dominating barrier!)
-    crate::hot_causal_generalizer::append_hot_causal_unseen_findings(edb, &mut seen_ids, &mut findings);
+    if clock.allows("zero-shot") {
+        crate::hot_causal_generalizer::append_hot_causal_unseen_findings(edb, &mut seen_ids, &mut findings);
+    }
+    // The pattern rules see one node; the block around it can show that the finding is not one.
+    if !findings.is_empty() {
+        let contexts = crate::finding_context_judge::Contexts::new(
+            edb.file_sources.iter().map(|(fid, src)| (edb.sym(*fid), src.as_str())),
+        );
+        findings.retain(|f| !contexts.refutes(&f.rule_id, &f.file, f.line));
+        contexts.settle(&mut findings);
+    }
+    coverage_limits.extend(clock.coverage_limit());
 
     // 9. Project Logos Core 6.0: HOT × Structural Causality (`Code-SCM` + Bipolar `1/sqrt(k)` + Counterfactual Veto + Global Chokepoints)
     let mut loc_hit_counts: std::collections::BTreeMap<(String, u32), usize> =

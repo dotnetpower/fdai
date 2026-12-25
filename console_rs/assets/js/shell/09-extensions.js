@@ -147,7 +147,7 @@
         meta.className = "fdai-activity-meta";
         meta.textContent = formatRelTimeKo(n.updatedAt) || n.updatedAt.slice(11, 19);
         row.append(body, meta);
-        if (n.href && n.href.startsWith("/") && !n.href.startsWith("//")) {
+        if (n.href && n.href.startsWith("/") && !/^\/[\t\r\n]*[\\/]/.test(n.href)) {
           row.style.cursor = "pointer";
           row.addEventListener("click", () => {
             n.unread = false;
@@ -165,7 +165,7 @@
         const title = String(obj.title || "").trim();
         if (!title) return null;
         const body = String(obj.body || "");
-        const href = typeof obj.href === "string" && obj.href.startsWith("/") && !obj.href.startsWith("//")
+        const href = typeof obj.href === "string" && obj.href.startsWith("/") && !/^\/[\t\r\n]*[\\/]/.test(obj.href)
           && !obj.href.includes("\\") && !/[\u0000-\u001f\u007f]/.test(obj.href) ? obj.href : "";
         const reviewKey = typeof obj.reviewKey === "string" ? obj.reviewKey : "";
         const openReview = typeof obj.openReview === "function" ? obj.openReview : null;
@@ -584,7 +584,7 @@
           }
           if (Array.isArray(parsed.saved_views)) {
             const safeViews = parsed.saved_views
-              .filter((v) => v && typeof v.id === "string" && typeof v.name === "string" && typeof v.url === "string" && v.url.startsWith("/") && !v.url.startsWith("//"))
+              .filter((v) => v && typeof v.id === "string" && typeof v.name === "string" && typeof v.url === "string" && v.url.startsWith("/") && !/^\/[\t\r\n]*[\\/]/.test(v.url))
               .slice(0, 16)
               .map((v) => ({ id: v.id.slice(0, 32), name: v.name.slice(0, 64), url: v.url.slice(0, 512), panel: String(v.panel || "").slice(0, 64), density: v.density === "compact" ? "compact" : "comfortable", savedAt: String(v.savedAt || "") }));
             localStorage.setItem("fdai_saved_views_v1", JSON.stringify(safeViews));
@@ -1071,7 +1071,7 @@
       add(title, href) {
         const clean = String(title || "").trim().slice(0, 160);
         if (!clean) return null;
-        const safeHref = typeof href === "string" && href.startsWith("/") && !href.startsWith("//") ? href : (location.pathname + location.search);
+        const safeHref = typeof href === "string" && href.startsWith("/") && !/^\/[\t\r\n]*[\\/]/.test(href) ? href : (location.pathname + location.search);
         const entry = { id: "chk-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), title: clean, href: safeHref, done: false, createdAt: new Date().toISOString() };
         const next = [entry, ...readChecklist()].slice(0, 40);
         writeChecklist(next);
@@ -1298,7 +1298,7 @@
               const safeChk = p.runbook_checklist
                 .filter((x) => x && typeof x.id === "string" && typeof x.title === "string")
                 .slice(0, 40)
-                .map((x) => ({ id: x.id.slice(0, 32), title: x.title.slice(0, 160), href: typeof x.href === "string" && x.href.startsWith("/") && !x.href.startsWith("//") ? x.href : "/", done: Boolean(x.done), createdAt: String(x.createdAt || "") }));
+                .map((x) => ({ id: x.id.slice(0, 32), title: x.title.slice(0, 160), href: typeof x.href === "string" && x.href.startsWith("/") && !/^\/[\t\r\n]*[\\/]/.test(x.href) ? x.href : "/", done: Boolean(x.done), createdAt: String(x.createdAt || "") }));
               writeChecklist(safeChk);
             }
           } catch (_e) {}
@@ -1640,13 +1640,13 @@
       const readRecentPanels = () => {
         try {
           const raw = JSON.parse(localStorage.getItem(RECENT_PANELS_KEY) || "[]");
-          return Array.isArray(raw) ? raw.filter((x) => x && typeof x.path === "string" && x.path.startsWith("/") && !x.path.startsWith("//")).slice(0, 8) : [];
+          return Array.isArray(raw) ? raw.filter((x) => x && typeof x.path === "string" && x.path.startsWith("/") && !/^\/[\t\r\n]*[\\/]/.test(x.path)).slice(0, 8) : [];
         } catch (_e) { return []; }
       };
       const recordCurrentPanelVisit = () => {
         try {
           const path = location.pathname;
-          if (!path || !path.startsWith("/") || path.startsWith("//")) return;
+          if (!path || !path.startsWith("/") || /^\/[\t\r\n]*[\\/]/.test(path)) return;
           const title = (document.querySelector(".page-title, h1")?.textContent || document.title || path).trim().slice(0, 80);
           const list = readRecentPanels().filter((x) => x.path !== path);
           list.unshift({ path, title, visitedAt: new Date().toISOString() });

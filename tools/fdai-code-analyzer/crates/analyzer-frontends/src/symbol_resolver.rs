@@ -60,11 +60,49 @@ fn normalize_multiline_imports(content: &str) -> Vec<String> {
     logical
 }
 
+/// The `names` that this source declares itself (`R4-04` + `R5-02`), with any modifier prefix:
+/// `export default class RegExp`, `declare class RegExp`, `function RegExp`, `const RegExp = ...`.
+fn declared_names<'n>(content: &str, names: &[&'n str]) -> Vec<&'n str> {
+    let mut found: Vec<&'n str> = Vec::new();
+    for line in content.lines() {
+        let code = line.split("//").next().unwrap_or(line);
+        if !names.iter().any(|name| code.contains(name)) {
+            continue;
+        }
+        let words: Vec<&str> = code
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .filter(|w| !w.is_empty())
+            .collect();
+        for pair in words.windows(2) {
+            let declares = matches!(
+                pair[0],
+                "class" | "function" | "const" | "let" | "var" | "type" | "interface"
+            );
+            if let Some(name) = names.iter().find(|name| declares && **name == pair[1]) {
+                if !found.contains(name) {
+                    found.push(name);
+                }
+            }
+        }
+    }
+    found
+}
+
 fn parse_unit_aliases_and_types(
     unit: &SourceUnit,
     aliases: &mut BTreeMap<String, String>,
     recv_types: &mut BTreeMap<String, String>,
 ) {
+    // One pass per file: the answer is the same for every line of it.
+    let shadowed = if unit.language == Language::TypeScript {
+        declared_names(&unit.content, &["RegExp", "Map", "Set", "Hono", "Router"])
+    } else {
+        Vec::new()
+    };
+    let regexp_shadowed = shadowed.contains(&"RegExp");
+    let map_shadowed = shadowed.contains(&"Map");
+    let set_shadowed = shadowed.contains(&"Set");
+    let router_shadowed = shadowed.contains(&"Hono") || shadowed.contains(&"Router");
     for raw in normalize_multiline_imports(&unit.content) {
         let line = raw.trim();
         if line.is_empty() || line.starts_with('#') || line.starts_with("//") {
@@ -136,32 +174,6 @@ fn parse_unit_aliases_and_types(
                 }
             }
             Language::TypeScript => {
-                // Tokenized declaration-pair shadowing detector (`R4-04` + `R5-02`): catches ANY
-                // modifier prefix (`export default class RegExp`, `export abstract class RegExp`,
-                // `declare class RegExp`, `function RegExp`, `const RegExp = ...`).
-                let src_shadows = |name: &str| -> bool {
-                    unit.content.lines().any(|ln| {
-                        let code = ln.split("//").next().unwrap_or(ln);
-                        if !code.contains(name) {
-                            return false;
-                        }
-                        let words: Vec<&str> = code
-                            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-                            .filter(|w| !w.is_empty())
-                            .collect();
-                        words.windows(2).any(|w| {
-                            matches!(
-                                w[0],
-                                "class" | "function" | "const" | "let" | "var" | "type" | "interface"
-                            ) && w[1] == name
-                        })
-                    })
-                };
-                let regexp_shadowed = src_shadows("RegExp");
-                let map_shadowed = src_shadows("Map");
-                let set_shadowed = src_shadows("Set");
-                let router_shadowed = src_shadows("Hono") || src_shadows("Router");
-
                 // Local TS/JS receiver & parameter type inference (`new Map`, `RegExp`, `Hono`, `Express`, `Prisma`)
                 if let Some((lhs, rhs)) = line.split_once('=') {
                     if !rhs.starts_with('=') {

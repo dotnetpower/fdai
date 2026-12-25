@@ -13,6 +13,7 @@ Keynote-grade OOXML `.pptx` compiler, Gamma-style multi-theme Style Pack engine,
   - **5 built-in Style Packs** (`copilot-luminous`, `foundry-azure-pro`, `foundry-iq-violet`, `control-plane-slate`, `executive-navy-emerald`) for instant presets when no reference `.pptx` is selected.
 - **Local PPTX Studio SPA (`src/server.mjs` + `web/`)**:
   - Interactive browser workspace on `http://127.0.0.1:5298` with direct `.pptx`/`.potx`/`.thmx` file open/drag-and-drop (browser `File.slice()` zero-upload-limit analyzer), local reference folder scanner with thumbnails/swatches/RMS-COM extraction button (cached under `~/.fdai/pptx-studio/`), Design DNA inspector & instant tweaks, live 16:9 Canvas preview, Copy-Guard & Fact-Check panel, and Mode A / Mode B `.pptx` export.
+  - The server answers only `localhost`, IP addresses, and `PPTX_STUDIO_HOST`. To reach it under another name, list the names in `PPTX_STUDIO_ALLOWED_HOSTS`, separated by commas.
 - **Deterministic quality gates**:
   - Editorial Copy-Guard (`src/copy-guard.mjs` + `config/editorial-policy.json`) blocks exaggerated superlatives and non-canonical terms and exports a prompt policy block for LLM drafting.
   - Numeric Fact-Check (`src/fact-check.mjs`) rejects ungrounded slide metrics against a source facts JSON.

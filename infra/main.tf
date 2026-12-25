@@ -2164,7 +2164,8 @@ resource "azurerm_function_app_flex_consumption" "dev_gateway" {
   storage_authentication_type                    = "UserAssignedIdentity"
   storage_user_assigned_identity_id              = module.dev_gateway_reader_identity[0].resource_id
   virtual_network_subnet_id                      = module.network[0].functions_subnet_id
-  public_network_access_enabled                  = true
+  # fdai-ignore: fdai-ql/iac-azure-public-or-unprotected-data reason=development-only gateway, callers authenticate with Entra
+  public_network_access_enabled                  = true # fdai-ignore: fdai.iac.tf.public-network-access reason=development-only gateway, callers authenticate with Entra
   https_only                                     = true
   maximum_instance_count                         = 2
   instance_memory_in_mb                          = 2048

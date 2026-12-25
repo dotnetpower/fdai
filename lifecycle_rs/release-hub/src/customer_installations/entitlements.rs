@@ -1,6 +1,6 @@
 use super::{
-    credential, input, installation_id, issuer, query, record, registry, respond, uuid,
-    RegistryResult,
+    credential_sql, input, installation_id_sql, issuer_sql, query, record, registry, respond,
+    uuid_sql, RegistryResult,
 };
 use crate::hub_routes::{check_same_origin_mutation, read_strict_json_body};
 use crate::hub_state::{is_hex_len, sha256_hex, CatalogError, ReleaseHubState};
@@ -61,11 +61,11 @@ async fn register(State(st): State<Arc<ReleaseHubState>>, request: Request) -> R
     let result = async {
         let cfg = registry(&st)?;
         check_same_origin_mutation(request.headers())?;
-        let credential = credential(request.headers())?;
+        let credential = credential_sql(request.headers())?;
         let body = input::<RecipientInput>(request).await?;
-        let id = installation_id(&body.installation_id)?;
-        let tenant = uuid(&body.tenant_id)?;
-        let subscription = uuid(&body.subscription_id)?;
+        let id = installation_id_sql(&body.installation_id)?;
+        let tenant = uuid_sql(&body.tenant_id)?;
+        let subscription = uuid_sql(&body.subscription_id)?;
         let installation = binding(&body.installation_binding)?;
         let deployment = binding(&body.deployment_binding)?;
         let fingerprint = quote(&fingerprint(&body.public_key)?);
@@ -105,8 +105,8 @@ async fn recipient(
 ) -> Response {
     let result = async {
         let cfg = registry(&st)?;
-        issuer(&st, &headers).await?;
-        let id = installation_id(&id)?;
+        issuer_sql(&st, &headers).await?;
+        let id = installation_id_sql(&id)?;
         query(cfg, &format!(
             "SELECT jsonb_build_object('installation_binding', r.installation_binding,
                      'deployment_binding', r.deployment_binding, 'recipient_fingerprint', r.fingerprint,
@@ -152,8 +152,8 @@ async fn stage(
     let result = async {
         let cfg = registry(&st)?;
         check_same_origin_mutation(request.headers())?;
-        let actor = issuer(&st, request.headers()).await?;
-        let id = installation_id(&id)?;
+        let actor = issuer_sql(&st, request.headers()).await?;
+        let id = installation_id_sql(&id)?;
         let (_, document) = read_strict_json_body(request, 24_576).await?;
         let body: StageInput = serde_json::from_value(Value::Object(document))
             .map_err(|_| CatalogError::unprocessable("Invalid entitlement carrier input."))?;
@@ -196,7 +196,7 @@ async fn stage(
 async fn delivery(State(st): State<Arc<ReleaseHubState>>, headers: HeaderMap) -> Response {
     let result = async {
         let cfg = registry(&st)?;
-        let credential = credential(&headers)?;
+        let credential = credential_sql(&headers)?;
         query(
             cfg,
             &format!(
@@ -216,7 +216,7 @@ async fn delivery(State(st): State<Arc<ReleaseHubState>>, headers: HeaderMap) ->
 async fn installation(State(st): State<Arc<ReleaseHubState>>, headers: HeaderMap) -> Response {
     let result = async {
         let cfg = registry(&st)?;
-        let credential = credential(&headers)?;
+        let credential = credential_sql(&headers)?;
         let binding = query(cfg, &format!(
             "SELECT jsonb_build_object('installation_id', installation_id, 'tenant_id', tenant_id,
                 'subscription_id', subscription_id)::text
@@ -237,7 +237,7 @@ async fn reserve(State(st): State<Arc<ReleaseHubState>>, request: Request) -> Re
     let result = async {
         let cfg = registry(&st)?;
         check_same_origin_mutation(request.headers())?;
-        let credential = credential(request.headers())?;
+        let credential = credential_sql(request.headers())?;
         let digest = binding(&input::<ReservationInput>(request).await?.carrier_digest)?;
         let outcome = record(query(cfg, &format!(
             "WITH registered AS (

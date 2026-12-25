@@ -66,7 +66,7 @@ pub(super) fn scan_sast_line(
     line_no: i64,
     trimmed: &str,
     low: &str,
-    lookahead_low: &str,
+    facts: &LineFacts,
 ) -> Option<RuleFinding> {
     let norm = compact_assign_ws(low);
     match lang {
@@ -261,12 +261,7 @@ pub(super) fn scan_sast_line(
                     truncate_snippet(trimmed),
                 ));
             }
-            if (norm.contains(".innerhtml=") || norm.contains(".outerhtml="))
-                && !norm.contains(".innerhtml=\"\"")
-                && !norm.contains(".innerhtml=''")
-                && !norm.contains(".outerhtml=\"\"")
-                && !norm.contains(".outerhtml=''")
-            {
+            if let Some(value) = &facts.unsafe_html {
                 return Some(make_finding(
                     "CS-SAST",
                     repo_id,
@@ -276,7 +271,7 @@ pub(super) fn scan_sast_line(
                     "fdai.js.inner-html",
                     "cross_site_scripting",
                     &["CWE-79"],
-                    format!("{lang} unsanitized innerHTML/outerHTML assignment (CWE-79) ({rel_path}:{line_no})"),
+                    format!("{lang} unescaped value in innerHTML/outerHTML: `{value}` (CWE-79) ({rel_path}:{line_no})"),
                     "medium",
                     lang,
                     "sast",
@@ -284,7 +279,10 @@ pub(super) fn scan_sast_line(
                     truncate_snippet(trimmed),
                 ));
             }
-            if low.contains("dangerouslysetinnerhtml") || low.contains("document.write(") {
+            if norm.contains("dangerouslysetinnerhtml=")
+                || norm.contains("dangerouslysetinnerhtml:")
+                || low.contains("document.write(")
+            {
                 return Some(make_finding(
                     "CS-SAST",
                     repo_id,
@@ -343,9 +341,7 @@ pub(super) fn scan_sast_line(
             }
         }
         "Rust" => {
-            if low.contains("danger_accept_invalid_certs(true)")
-                || low.contains("danger_accept_invalid_hostnames(true)")
-            {
+            if facts.tls_bypass {
                 return Some(make_finding(
                     "CS-SAST",
                     repo_id,
@@ -363,11 +359,7 @@ pub(super) fn scan_sast_line(
                     truncate_snippet(trimmed),
                 ));
             }
-            if low.contains("command::new(\"sh\")")
-                || low.contains("command::new(\"bash\")")
-                || low.contains("command::new(\"/bin/sh\")")
-                || low.contains("command::new(\"/bin/bash\")")
-            {
+            if facts.dynamic_shell {
                 return Some(make_finding(
                     "CS-SAST",
                     repo_id,
@@ -377,7 +369,7 @@ pub(super) fn scan_sast_line(
                     "fdai.rust.shell-command-spawn",
                     "command_injection",
                     &["CWE-78"],
-                    format!("Rust direct shell process (sh/bash) invocation review (CWE-78) ({rel_path}:{line_no})"),
+                    format!("Rust shell command built at run time (sh -c) (CWE-78) ({rel_path}:{line_no})"),
                     "medium",
                     lang,
                     "sast",
@@ -385,16 +377,7 @@ pub(super) fn scan_sast_line(
                     truncate_snippet(trimmed),
                 ));
             }
-            if low.contains("format!(")
-                && (low.contains("\"select ")
-                    || low.contains("\"insert into ")
-                    || low.contains("\"update ")
-                    || low.contains("\"delete from "))
-                && !low.contains("pg_quote_literal")
-                && !low.contains("$1")
-                && !lookahead_low.contains("pg_quote_literal")
-                && !lookahead_low.contains("$1")
-            {
+            if let Some(value) = &facts.unquoted_sql {
                 return Some(make_finding(
                     "CS-SAST",
                     repo_id,
@@ -404,7 +387,7 @@ pub(super) fn scan_sast_line(
                     "fdai.rust.sql-format-string",
                     "sql_injection",
                     &["CWE-89"],
-                    format!("Rust dynamic SQL format! query construction review (CWE-89) ({rel_path}:{line_no})"),
+                    format!("Rust SQL text built from an unquoted value: `{value}` (CWE-89) ({rel_path}:{line_no})"),
                     "medium",
                     lang,
                     "sast",
@@ -679,7 +662,7 @@ pub(super) fn scan_sast_line_all(
     line_no: i64,
     trimmed: &str,
     low: &str,
-    lookahead_low: &str,
+    facts: &LineFacts,
 ) -> Vec<RuleFinding> {
     let mut out: Vec<RuleFinding> = Vec::new();
     let mut seen_rules: BTreeSet<String> = BTreeSet::new();
@@ -691,7 +674,7 @@ pub(super) fn scan_sast_line_all(
         line_no,
         trimmed,
         low,
-        lookahead_low,
+        facts,
     ) {
         seen_rules.insert(primary.rule_id.clone());
         out.push(primary);
@@ -815,13 +798,7 @@ pub(super) fn scan_sast_line_all(
                     truncate_snippet(trimmed),
                 ));
             }
-            let norm_js = compact_assign_ws(low);
-            if (norm_js.contains(".innerhtml=") || norm_js.contains(".outerhtml="))
-                && !norm_js.contains(".innerhtml=\"\"")
-                && !norm_js.contains(".innerhtml=''")
-                && !norm_js.contains(".outerhtml=\"\"")
-                && !norm_js.contains(".outerhtml=''")
-            {
+            if let Some(value) = &facts.unsafe_html {
                 push_unique(make_finding(
                     "CS-SAST",
                     repo_id,
@@ -831,7 +808,7 @@ pub(super) fn scan_sast_line_all(
                     "fdai.js.inner-html",
                     "cross_site_scripting",
                     &["CWE-79"],
-                    format!("{lang} unsanitized innerHTML/outerHTML assignment (CWE-79) ({rel_path}:{line_no})"),
+                    format!("{lang} unescaped value in innerHTML/outerHTML: `{value}` (CWE-79) ({rel_path}:{line_no})"),
                     "medium",
                     lang,
                     "sast",
@@ -897,18 +874,32 @@ pub fn scan_file_deterministic(
     rel_path: &str,
     content: &str,
 ) -> Vec<RuleFinding> {
+    scan_file_with_outcome(repo_id, commit_sha, rel_path, content).findings
+}
+
+/// Scans one file and also reports accepted findings and whether the per-file limit was reached.
+#[must_use]
+pub fn scan_file_with_outcome(
+    repo_id: &str,
+    commit_sha: &str,
+    rel_path: &str,
+    content: &str,
+) -> FileScanOutcome {
     if is_skippable_scan_path(rel_path) {
-        return Vec::new();
+        return FileScanOutcome::default();
     }
     let lang = detect_language(rel_path);
     let mut findings: Vec<RuleFinding> = Vec::new();
 
     let lines: Vec<&str> = content.lines().collect();
+    let flow = FileFlow::new(lang, content);
+    let mut truncated = false;
     let mut in_cfg_test_pending = false;
     let mut cfg_test_brace_depth: usize = 0;
 
     for (idx, raw_line) in lines.iter().enumerate() {
         if findings.len() >= MAX_FINDINGS_PER_FILE {
+            truncated = true;
             break;
         }
         let line_no = (idx + 1) as i64;
@@ -965,6 +956,7 @@ pub fn scan_file_deterministic(
         let low = trimmed.to_ascii_lowercase();
 
         if let Some(sec) = scan_secrets_line(repo_id, commit_sha, rel_path, line_no, trimmed, &low)
+            .filter(|f| f.rule_id != "fdai.secret.private-key-pem" || has_pem_body(trimmed, &lines[idx + 1..]))
         {
             findings.push(sec);
         }
@@ -973,14 +965,8 @@ pub fn scan_file_deterministic(
                 findings.push(iac);
             }
         }
-        let lookahead_end = (idx + 10).min(lines.len());
-        let lookahead_low = if idx + 1 < lookahead_end {
-            lines[idx + 1..lookahead_end]
-                .join("\n")
-                .to_ascii_lowercase()
-        } else {
-            String::new()
-        };
+        let line_start = raw_line.as_ptr() as usize - content.as_ptr() as usize;
+        let facts = flow.facts((line_start, line_start + raw_line.len()));
         for sast in scan_sast_line_all(
             repo_id,
             commit_sha,
@@ -989,7 +975,7 @@ pub fn scan_file_deterministic(
             line_no,
             trimmed,
             &low,
-            &lookahead_low,
+            &facts,
         ) {
             if findings.len() < MAX_FINDINGS_PER_FILE {
                 findings.push(sast);
@@ -997,7 +983,8 @@ pub fn scan_file_deterministic(
         }
     }
 
-    findings
+    let (suppressed, findings) = findings.into_iter().partition(|f| is_accepted(f, &lines));
+    FileScanOutcome { findings, suppressed, truncated }
 }
 
 pub(super) fn sanitize_sarif_uri(raw: &str) -> Result<String, &'static str> {

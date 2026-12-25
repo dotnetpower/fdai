@@ -3,7 +3,8 @@
 //! Zero `unsafe`, zero panics. Hardened against header spoofing, unauthenticated exposure,
 //! revocation resurrection, lease bypass, and memory-exhaustion DoS:
 //! - HMAC-SHA256 constant-time edge attestation (`x-fdai-edge-attestation`) required for
-//!   observer identity headers (`x-fdai-workload-principal` / `x-fdai-client-cert-sha256`).
+//!   observer identity headers (`x-fdai-workload-principal` / `x-fdai-client-cert-sha256`),
+//!   covering the method, path, and body of the request.
 //! - Constant-time operator control authentication required on preflight/render/audit/status routes.
 //! - Strict HTTP body limit (`2 MiB`) and bounded in-memory ledger caps (`MAX_ENROLLMENTS`,
 //!   ring-capped `MAX_COVERAGE_GAPS_PER_CLUSTER`).
@@ -22,6 +23,7 @@ use fdai_domain_core::aks_outbound_connector::{
     render_observer_bundle, verify_configured_deployment_plan,
 };
 use fdai_http_runtime::axum::{
+    body::Bytes,
     extract::{DefaultBodyLimit, Path, State},
     http::{HeaderMap, StatusCode},
     response::IntoResponse,
@@ -39,7 +41,7 @@ pub const HEADER_CLIENT_CERT_SHA256: &str = "x-fdai-client-cert-sha256";
 pub const HEADER_EDGE_ATTESTATION: &str = "x-fdai-edge-attestation";
 pub const HEADER_EDGE_TIMESTAMP: &str = "x-fdai-edge-timestamp";
 pub const HEADER_OPERATOR_TOKEN: &str = "x-fdai-operator-token";
-pub const EDGE_ATTESTATION_MAX_SKEW_SECONDS: i64 = 60;
+pub const EDGE_ATTESTATION_MAX_SKEW_SECONDS: u64 = 60;
 pub const DEFAULT_LEASE_DURATION_SECONDS: i64 = 60;
 pub const MAX_CONNECTOR_BODY_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_ENROLLMENTS: usize = 1_024;
@@ -118,7 +120,11 @@ pub fn reject_compressed_content_encoding(
     Ok(())
 }
 
-/// Compute lowercase hex HMAC-SHA256 edge attestation tag binding `(timestamp_epoch_s, method, path, principal_ref)`.
+/// Compute lowercase hex HMAC-SHA256 edge attestation tag binding
+/// `(timestamp_epoch_s, method, path, principal_ref, sha256(body))`.
+///
+/// The body digest keeps a captured tag from carrying a different body inside the replay window.
+/// `v2` separates it from the older tag, which did not cover the body and is no longer accepted.
 #[must_use]
 pub fn compute_edge_attestation_hex(
     key: &[u8],
@@ -126,9 +132,11 @@ pub fn compute_edge_attestation_hex(
     method: &str,
     path: &str,
     principal_ref: &str,
+    body: &[u8],
 ) -> String {
     let signing_key = hmac::Key::new(hmac::HMAC_SHA256, key);
-    let payload = format!("{timestamp_epoch_s}:{method}:{path}:{principal_ref}");
+    let body_digest = fdai_contracts::aks_outbound_connector::sha256_hex(body);
+    let payload = format!("v2:{timestamp_epoch_s}:{method}:{path}:{body_digest}:{principal_ref}");
     let tag = hmac::sign(&signing_key, payload.as_bytes());
     let mut out = String::with_capacity(64);
     for b in tag.as_ref() {
@@ -138,12 +146,14 @@ pub fn compute_edge_attestation_hex(
     out
 }
 
-/// Extract authenticated connector principal and verify timestamped method/path HMAC-SHA256 edge attestation.
+/// Extract authenticated connector principal and verify the timestamped HMAC-SHA256 edge attestation
+/// over the method, path, and exact request body.
 pub fn extract_authenticated_principal(
     headers: &HeaderMap,
     edge_key: Option<&[u8]>,
     method: &str,
     path: &str,
+    body: &[u8],
     now_epoch_s: i64,
 ) -> Result<AuthenticatedConnectorPrincipal, (StatusCode, &'static str)> {
     let Some(key) = edge_key.filter(|k| k.len() >= 16) else {
@@ -164,7 +174,7 @@ pub fn extract_authenticated_principal(
             "missing or invalid x-fdai-edge-timestamp header",
         ));
     };
-    if (now_epoch_s - timestamp_epoch_s).abs() > EDGE_ATTESTATION_MAX_SKEW_SECONDS {
+    if now_epoch_s.abs_diff(timestamp_epoch_s) > EDGE_ATTESTATION_MAX_SKEW_SECONDS {
         return Err((
             StatusCode::UNAUTHORIZED,
             "edge attestation timestamp outside +-60s replay window",
@@ -227,15 +237,44 @@ pub fn extract_authenticated_principal(
         .map(str::trim)
         .unwrap_or("");
     let expected_tag =
-        compute_edge_attestation_hex(key, timestamp_epoch_s, method, path, &principal.principal_ref);
+        compute_edge_attestation_hex(key, timestamp_epoch_s, method, path, &principal.principal_ref, body);
     if !constant_time_eq_str(provided_tag, &expected_tag) {
         return Err((
             StatusCode::UNAUTHORIZED,
-            "missing or invalid HMAC edge attestation signature",
+            "missing or invalid HMAC edge attestation signature (observer and Core must run the same release)",
         ));
     }
 
     Ok(principal)
+}
+
+type ErrorReply = (StatusCode, Json<Value>);
+
+fn error_reply(code: StatusCode, msg: &str) -> ErrorReply {
+    (code, Json(json!({ "error": msg, "execution_authority": false })))
+}
+
+/// Authenticates an observer request on its raw bytes, and only then decodes the body.
+fn authenticated_body<T: serde::de::DeserializeOwned>(
+    state: &ConnectorGatewayState,
+    headers: &HeaderMap,
+    path: &str,
+    body: &[u8],
+    now_epoch_s: i64,
+) -> Result<(AuthenticatedConnectorPrincipal, T), ErrorReply> {
+    reject_compressed_content_encoding(headers).map_err(|(code, msg)| error_reply(code, msg))?;
+    let principal = extract_authenticated_principal(
+        headers,
+        state.edge_attestation_key.as_deref(),
+        "POST",
+        path,
+        body,
+        now_epoch_s,
+    )
+    .map_err(|(code, msg)| error_reply(code, msg))?;
+    let payload = fdai_http_runtime::serde_json::from_slice(body)
+        .map_err(|_| error_reply(StatusCode::BAD_REQUEST, "request body is not valid JSON for this route"))?;
+    Ok((principal, payload))
 }
 
 /// Fail-closed constant-time operator authentication gate for control-plane & status routes.
@@ -783,26 +822,18 @@ async fn handle_audit_iam(
 async fn handle_acquire_cursor(
     State(state): State<ConnectorGatewayState>,
     headers: HeaderMap,
-    Json(payload): Json<Value>,
+    body: Bytes,
 ) -> impl IntoResponse {
-    if let Err((code, msg)) = reject_compressed_content_encoding(&headers) {
-        return (code, Json(json!({ "error": msg, "execution_authority": false })));
-    }
     let now = current_unix_epoch_s();
-    let principal = match extract_authenticated_principal(
+    let (principal, payload) = match authenticated_body::<Value>(
+        &state,
         &headers,
-        state.edge_attestation_key.as_deref(),
-        "POST",
         "/v1/connector/events/cursor",
+        &body,
         now,
     ) {
-        Ok(p) => p,
-        Err((code, msg)) => {
-            return (
-                code,
-                Json(json!({ "error": msg, "execution_authority": false })),
-            );
-        }
+        Ok(request) => request,
+        Err(reply) => return reply,
     };
     let Some(cluster_ref) = payload.get("cluster_ref").and_then(Value::as_str) else {
         return (
@@ -822,26 +853,18 @@ async fn handle_acquire_cursor(
 async fn handle_submit_events(
     State(state): State<ConnectorGatewayState>,
     headers: HeaderMap,
-    Json(batch): Json<LifecycleEventBatch>,
+    body: Bytes,
 ) -> impl IntoResponse {
-    if let Err((code, msg)) = reject_compressed_content_encoding(&headers) {
-        return (code, Json(json!({ "error": msg, "execution_authority": false })));
-    }
     let now = current_unix_epoch_s();
-    let principal = match extract_authenticated_principal(
+    let (principal, batch) = match authenticated_body::<LifecycleEventBatch>(
+        &state,
         &headers,
-        state.edge_attestation_key.as_deref(),
-        "POST",
         "/v1/connector/events",
+        &body,
         now,
     ) {
-        Ok(p) => p,
-        Err((code, msg)) => {
-            return (
-                code,
-                Json(json!({ "error": msg, "execution_authority": false })),
-            );
-        }
+        Ok(request) => request,
+        Err(reply) => return reply,
     };
     match state.submit_event_batch(&principal, &batch, now) {
         Ok(receipt) => {
@@ -885,26 +908,18 @@ async fn handle_submit_events(
 async fn handle_submit_snapshot(
     State(state): State<ConnectorGatewayState>,
     headers: HeaderMap,
-    Json(submission): Json<InventorySnapshotSubmission>,
+    body: Bytes,
 ) -> impl IntoResponse {
-    if let Err((code, msg)) = reject_compressed_content_encoding(&headers) {
-        return (code, Json(json!({ "error": msg, "execution_authority": false })));
-    }
     let now = current_unix_epoch_s();
-    let principal = match extract_authenticated_principal(
+    let (principal, submission) = match authenticated_body::<InventorySnapshotSubmission>(
+        &state,
         &headers,
-        state.edge_attestation_key.as_deref(),
-        "POST",
         "/v1/connector/snapshots",
+        &body,
         now,
     ) {
-        Ok(p) => p,
-        Err((code, msg)) => {
-            return (
-                code,
-                Json(json!({ "error": msg, "execution_authority": false })),
-            );
-        }
+        Ok(request) => request,
+        Err(reply) => return reply,
     };
     match state.submit_inventory_snapshot(&principal, &submission, now) {
         Ok(receipt) => {
@@ -925,26 +940,18 @@ async fn handle_submit_snapshot(
 async fn handle_gateway_probe(
     State(state): State<ConnectorGatewayState>,
     headers: HeaderMap,
-    Json(payload): Json<Value>,
+    body: Bytes,
 ) -> impl IntoResponse {
-    if let Err((code, msg)) = reject_compressed_content_encoding(&headers) {
-        return (code, Json(json!({ "error": msg, "execution_authority": false })));
-    }
     let now = current_unix_epoch_s();
-    let principal = match extract_authenticated_principal(
+    let (principal, payload) = match authenticated_body::<Value>(
+        &state,
         &headers,
-        state.edge_attestation_key.as_deref(),
-        "POST",
         "/v1/connector/probe",
+        &body,
         now,
     ) {
-        Ok(p) => p,
-        Err((code, msg)) => {
-            return (
-                code,
-                Json(json!({ "error": msg, "execution_authority": false })),
-            );
-        }
+        Ok(request) => request,
+        Err(reply) => return reply,
     };
     let Some(cluster_ref) = payload.get("cluster_ref").and_then(Value::as_str) else {
         return (
@@ -1214,6 +1221,7 @@ mod tests {
             Some(TEST_EDGE_KEY),
             "POST",
             "/v1/connector/events",
+            b"{}",
             1_000
         )
         .is_err());
@@ -1226,6 +1234,7 @@ mod tests {
             "POST",
             "/v1/connector/events",
             "entra:tenant-001:client-002",
+            b"{}",
         );
         let mut stale_headers = spoofed_headers.clone();
         stale_headers.insert(HEADER_EDGE_TIMESTAMP, HeaderValue::from_static("900"));
@@ -1238,9 +1247,41 @@ mod tests {
             Some(TEST_EDGE_KEY),
             "POST",
             "/v1/connector/events",
+            b"{}",
             1_000
         )
         .is_err());
+
+        // A signed timestamp half the i64 range away must not wrap into the replay window.
+        for far in [1_000_i64.wrapping_add(i64::MIN), i64::MIN, i64::MAX] {
+            let tag = compute_edge_attestation_hex(
+                TEST_EDGE_KEY,
+                far,
+                "POST",
+                "/v1/connector/events",
+                "entra:tenant-001:client-002",
+                b"{}",
+            );
+            let mut far_headers = spoofed_headers.clone();
+            for (name, value) in [
+                (HEADER_EDGE_TIMESTAMP, far.to_string()),
+                (HEADER_EDGE_ATTESTATION, tag),
+            ] {
+                far_headers.insert(
+                    name,
+                    HeaderValue::from_str(&value).map_err(|e| e.to_string())?,
+                );
+            }
+            assert!(extract_authenticated_principal(
+                &far_headers,
+                Some(TEST_EDGE_KEY),
+                "POST",
+                "/v1/connector/events",
+                b"{}",
+                1_000
+            )
+            .is_err());
+        }
 
         // Cross-endpoint HMAC replay (cursor tag replayed to events) MUST be rejected (RT-46)
         let cursor_tag = compute_edge_attestation_hex(
@@ -1249,6 +1290,7 @@ mod tests {
             "POST",
             "/v1/connector/events/cursor",
             "entra:tenant-001:client-002",
+            b"{}",
         );
         let mut cross_headers = spoofed_headers.clone();
         cross_headers.insert(HEADER_EDGE_TIMESTAMP, HeaderValue::from_static("1000"));
@@ -1261,6 +1303,7 @@ mod tests {
             Some(TEST_EDGE_KEY),
             "POST",
             "/v1/connector/events",
+            b"{}",
             1_000
         )
         .is_err());
@@ -1272,6 +1315,7 @@ mod tests {
             "POST",
             "/v1/connector/events",
             "entra:tenant-001:client-002",
+            b"{}",
         );
         let tag_hv = HeaderValue::from_str(&tag).map_err(|e| e.to_string())?;
         spoofed_headers.insert(HEADER_EDGE_TIMESTAMP, HeaderValue::from_static("1000"));
@@ -1281,6 +1325,7 @@ mod tests {
             Some(TEST_EDGE_KEY),
             "POST",
             "/v1/connector/events",
+            b"{}",
             1_000,
         )
         .map_err(|(_, m)| String::from(m))?;
@@ -1466,6 +1511,7 @@ mod tests {
             "POST",
             "/v1/connector/events/cursor",
             "entra:tenant-001:client-002",
+            br#"{"cluster_ref":"aks-private-01"}"#,
         );
         let auth_req = Request::builder()
             .method("POST")
@@ -1479,6 +1525,21 @@ mod tests {
         let auth_resp = client.request(auth_req).await.map_err(|e| e.to_string())?;
         assert_eq!(auth_resp.status(), StatusCode::OK);
 
+        // The same signed headers on another body MUST be rejected, before the body is decoded.
+        for tampered in [r#"{"cluster_ref":"aks-private-02"}"#, "not json"] {
+            let req = Request::builder()
+                .method("POST")
+                .uri(format!("http://{addr}/v1/connector/events/cursor"))
+                .header("content-type", "application/json")
+                .header(HEADER_WORKLOAD_PRINCIPAL, "entra:tenant-001:client-002")
+                .header(HEADER_EDGE_TIMESTAMP, now_ts_str.as_str())
+                .header(HEADER_EDGE_ATTESTATION, cursor_tag.as_str())
+                .body(axum::body::Body::from(tampered))
+                .map_err(|e| e.to_string())?;
+            let resp = client.request(req).await.map_err(|e| e.to_string())?;
+            assert_eq!(resp.status(), StatusCode::UNAUTHORIZED, "{tampered}");
+        }
+
         // 4a. Non-persisting gateway preflight probe (/v1/connector/probe) (RT-50)
         let probe_tag = compute_edge_attestation_hex(
             TEST_EDGE_KEY,
@@ -1486,6 +1547,7 @@ mod tests {
             "POST",
             "/v1/connector/probe",
             "entra:tenant-001:client-002",
+            br#"{"cluster_ref":"aks-private-01","nonce":"n-42"}"#,
         );
         let probe_req = Request::builder()
             .method("POST")
@@ -1523,12 +1585,14 @@ mod tests {
             resources: snap_resources,
             content_digest: snap_digest,
         };
+        let snap_body = serde_json::to_vec(&snap_sub).map_err(|e| e.to_string())?;
         let snap_tag = compute_edge_attestation_hex(
             TEST_EDGE_KEY,
             now_ts,
             "POST",
             "/v1/connector/snapshots",
             "entra:tenant-001:client-002",
+            &snap_body,
         );
         let snap_req = Request::builder()
             .method("POST")
@@ -1537,9 +1601,7 @@ mod tests {
             .header(HEADER_WORKLOAD_PRINCIPAL, "entra:tenant-001:client-002")
             .header(HEADER_EDGE_TIMESTAMP, now_ts_str.as_str())
             .header(HEADER_EDGE_ATTESTATION, snap_tag.as_str())
-            .body(axum::body::Body::from(
-                serde_json::to_vec(&snap_sub).map_err(|e| e.to_string())?,
-            ))
+            .body(axum::body::Body::from(snap_body))
             .map_err(|e| e.to_string())?;
         let snap_resp = client.request(snap_req).await.map_err(|e| e.to_string())?;
         assert_eq!(snap_resp.status(), StatusCode::CREATED);

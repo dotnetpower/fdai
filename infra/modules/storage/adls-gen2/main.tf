@@ -25,6 +25,7 @@ resource "azurerm_storage_account" "documents" {
   cross_tenant_replication_enabled  = false
 
   blob_properties {
+    # fdai-ignore: fdai-ql/cloud-s3-gcs-blob-versioning-disabled reason=not offered with a hierarchical namespace, soft delete covers recovery
     versioning_enabled = false
 
     delete_retention_policy {

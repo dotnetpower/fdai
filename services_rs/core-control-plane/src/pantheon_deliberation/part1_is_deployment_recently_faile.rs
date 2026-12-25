@@ -697,10 +697,10 @@ impl ModelTierRouter {
             list.push(make_cfg(clean, api_ver));
         };
 
-        if let Ok(env_f) = std::env::var("FDAI_DELIBERATION_FRONTIER_DEPLOYMENT") {
+        if let Ok(env_f) = fdai_contracts::runtime_settings::var("FDAI_DELIBERATION_FRONTIER_DEPLOYMENT") {
             push_unique(&mut tier2, &env_f, None);
         }
-        if let Ok(env_r) = std::env::var("FDAI_DELIBERATION_REASONER_DEPLOYMENT") {
+        if let Ok(env_r) = fdai_contracts::runtime_settings::var("FDAI_DELIBERATION_REASONER_DEPLOYMENT") {
             push_unique(&mut tier3, &env_r, None);
         }
 

@@ -11,9 +11,12 @@ use crate::repos::evidence::site_login_probe::{
     default_capture_dir, demo_sites, is_safe_site_id, load_captured_site_png_bytes,
     load_latest_site_login_captures, run_site_login_capture_scan,
 };
+use crate::mutation_auth::{verify_mutation_auth, MutationAuthPolicy};
 use axum::extract::Path;
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::IntoResponse;
+
+static SCAN_SINGLE_FLIGHT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn resolve_loopback_base_url(headers: &HeaderMap) -> String {
     if let Some(host) = headers
@@ -56,6 +59,29 @@ pub(super) async fn api_evidence_site_login_captures_scan(
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> Response {
+    if let Err((status, code)) = verify_mutation_auth(
+        &headers,
+        state.db.is_configured(),
+        MutationAuthPolicy::operator_write(),
+    )
+    .await
+    {
+        return json_api_response(
+            status,
+            json!({ "schema_version": SCHEMA_VERSION, "error": code, "items": [] }),
+        );
+    }
+    // Every scan starts headless browsers, so a second one waits until the first has finished.
+    let Ok(_single_flight) = SCAN_SINGLE_FLIGHT.try_lock() else {
+        return json_api_response(
+            StatusCode::TOO_MANY_REQUESTS,
+            json!({
+                "schema_version": SCHEMA_VERSION,
+                "error": "site_login_scan_already_running",
+                "items": []
+            }),
+        );
+    };
     let include_demo = if body.is_empty() {
         false
     } else {

@@ -390,7 +390,7 @@ impl SubscriptionShieldGatewayState {
 /// collector/sensor disappearance (`FDAI_SHIELD_SILENCE_WATCHDOG_SECS`, clamped 30..=3600s).
 /// Default off when unset so unit tests and air-gapped runs emit zero unsolicited alerts.
 pub fn spawn_sensor_silence_watchdog_if_enabled(state: SubscriptionShieldGatewayState) {
-    let Some(interval_secs) = std::env::var("FDAI_SHIELD_SILENCE_WATCHDOG_SECS")
+    let Some(interval_secs) = fdai_contracts::runtime_settings::var("FDAI_SHIELD_SILENCE_WATCHDOG_SECS")
         .ok()
         .and_then(|v| v.trim().parse::<u64>().ok())
         .filter(|&s| s > 0)

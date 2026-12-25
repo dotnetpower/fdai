@@ -54,6 +54,7 @@ import {
   isSemanticDirectResponseSource,
   queueNextRequestId,
 } from "./backend-normalizers";
+import { randomId } from "../random-id";
 
 function waitForVisualRevealFrame(): Promise<void> {
   return new Promise((resolve) => {
@@ -155,7 +156,7 @@ function shortTime(): string {
 }
 
 function newId(): string {
-  return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  return `${Date.now()}-${randomId()}`;
 }
 
 function currentPathname(): string {

@@ -25,7 +25,9 @@ pub(super) fn evaluate_structural_node_slice(
         // Project Aegis Core 8.0 (`WB-03`): CVE-2021-42574 BiDi / Zero-Width Trojan Source check
         // runs BEFORE any ASCII pre-filter so non-ASCII stealth attacks can NEVER bypass!
         if !raw_snip.is_ascii() {
-            if let Some(ts) = crate::deobfuscate_normalize::detect_trojan_source(raw_snip) {
+            let hidden = crate::deobfuscate_normalize::detect_trojan_source(raw_snip)
+                .filter(|_| source_hides_characters(edb, node));
+            if let Some(ts) = hidden {
                 push_structural_finding(
                     edb,
                     node,
@@ -513,6 +515,11 @@ pub(super) fn evaluate_structural_node_slice(
                 || lower.contains("danger_accept_invalid_certs(true)")
                 || lower.contains("insecureskipverify: true")
                 || lower.contains("rejectunauthorized: false"))
+            && acts_on(
+                snip,
+                node.language,
+                &["verify=false", "danger_accept_invalid_certs(true)", "insecureskipverify: true", "rejectunauthorized: false"],
+            )
         {
             if let SmtVerdict::Unsat { .. } = is_node_chain_feasible(edb, &[node.id]) {
                 vetoed_by_smt_count = vetoed_by_smt_count.saturating_add(1);
@@ -655,7 +662,7 @@ pub(super) fn evaluate_structural_node_slice(
             // Weak Cipher (CWE-327)
             if lower.contains("cipher.getinstance")
                 || lower.contains("des.new")
-                || lower.contains("rc4")
+                || calls_rc4(&lower)
             {
                 let is_weak_cipher = comb_lower.contains("\"des\"")
                     || comb_lower.contains("des/")
@@ -710,7 +717,10 @@ pub(super) fn evaluate_structural_node_slice(
                     || comb_lower.contains("sha512")
                     || comb_lower.contains("sha3")
                     || comb_lower.contains("blake2");
-                if is_weak_hash && !is_strong_hash {
+                if is_weak_hash
+                    && !is_strong_hash
+                    && acts_on(snip, node.language, &["getinstance", "hashlib.", "createhash(", "digestutils."])
+                {
                     if let SmtVerdict::Unsat { .. } = is_node_chain_feasible(edb, &[node.id]) {
                         vetoed_by_smt_count = vetoed_by_smt_count.saturating_add(1);
                     } else {
@@ -735,7 +745,7 @@ pub(super) fn evaluate_structural_node_slice(
                 && !callee_lower.contains("systemrandom")
                 && !lower.contains("systemrandom");
             let is_weak_rand = (is_py_weak_rand
-                || callee_lower == "random"
+                || (callee_lower == "random" && !defines_random(edb, node))
                 || callee_lower.ends_with(".random")
                 || callee_lower.ends_with(".randint"))
                 && !callee_lower.contains("securerandom")
@@ -1481,8 +1491,8 @@ pub(super) fn evaluate_structural_node_slice(
         }
 
         // Wave-11 + Project Aegis Core 9.0 (`R2A-05` + `R3-05`): Native Hardcoded Secret Literals
-        // When `has_full_length_secret_token(eff_snip)` is true, NEVER suppress via `.test(` or `ghp_|`!
-        let has_concrete_secret = has_full_length_secret_token(eff_snip);
+        // A prefix or a PEM header alone names the format (detectors, validators), so the secret part
+        // must follow it.
         let has_hardcoded_secret_prefix = (eff_snip.contains("sk-ant-api03-")
             || eff_snip.contains("sk-proj-")
             || eff_snip.contains("AKIA")
@@ -1492,11 +1502,7 @@ pub(super) fn evaluate_structural_node_slice(
             || eff_snip.contains("BEGIN RSA PRIVATE KEY")
             || eff_snip.contains("BEGIN PRIVATE KEY"))
             && !is_placeholder_secret_token_value(eff_snip)
-            && (has_concrete_secret
-                || (!lower.contains(".test(")
-                    && !lower.contains("ghp_|")
-                    && !lower.contains("contains(")
-                    && eff_snip.len() >= 20));
+            && crate::credential_literal::holds_credential(eff_snip);
         if has_hardcoded_secret_prefix {
             push_structural_finding(
                 edb,
@@ -1529,6 +1535,7 @@ pub(super) fn evaluate_structural_node_slice(
             && !compact_node_low.contains("isequal")
             && !compact_node_low.contains("queryselector")
             && !compact_node_low.contains("codesources")
+            && compares_mac(edb, node, &compact_node_low)
         {
             push_structural_finding(
                 edb,
@@ -1560,8 +1567,10 @@ pub(super) fn evaluate_structural_node_slice(
         }
 
         // Wave-8: Hardcoded TLS verification bypass via environment override (CWE-295)
-        if compact_node_low.contains("node_tls_reject_unauthorized=\"0\"")
-            || compact_node_low.contains("node_tls_reject_unauthorized='0'")
+        if (compact_node_low.contains("node_tls_reject_unauthorized=\"0\"")
+            || compact_node_low.contains("node_tls_reject_unauthorized='0'"))
+            && !is_only_literal(snip, node.language)
+            && acts_on(snip, node.language, &["node_tls_reject_unauthorized"])
         {
             push_structural_finding(
                 edb,
@@ -1579,22 +1588,168 @@ pub(super) fn evaluate_structural_node_slice(
         // Single-pass 0-alloc 64-bit 44-Domain Aho-Corasick dispatch (`Apex Core 5.0` + `Aegis Core 9.0` dual normalized)
         let srp_mask = srp_ac.scan_mask_dual_with_normalized(raw_snip, &deobf.normalized);
         if srp_mask != 0 {
-            dispatch_wave12_srp_engines(
-                srp_mask,
-                edb,
-                ctx,
-                node,
-                &lower,
-                &compact_node_low,
-                raw_snip,
-                &deobf.normalized,
-                snip,
-                fn_has_build_rs_ctx,
-                fn_has_safe_spel_ctx,
-                &mut seen_ids,
-                &mut findings,
-            );
+            let run = |lower: &str, compact: &str, snip: &str, seen: &mut BTreeSet<String>, out: &mut Vec<AnalyzerFinding>| {
+                dispatch_wave12_srp_engines(
+                    srp_mask,
+                    edb,
+                    ctx,
+                    node,
+                    lower,
+                    compact,
+                    raw_snip,
+                    &deobf.normalized,
+                    snip,
+                    fn_has_build_rs_ctx,
+                    fn_has_safe_spel_ctx,
+                    seen,
+                    out,
+                );
+            };
+            // These engines ask whether a dangerous string is present. A string that the code only
+            // searches for counts as absent, except for credentials, which leak either way.
+            let Some(acted) = without_matched_literals(snip, node.language) else {
+                run(&lower, &compact_node_low, snip, &mut seen_ids, &mut findings);
+                continue;
+            };
+            let mut leads = Vec::new();
+            run(&lower, &compact_node_low, snip, &mut BTreeSet::new(), &mut leads);
+            if leads.is_empty() {
+                continue;
+            }
+            let acted_low = acted.to_ascii_lowercase();
+            let mut kept = Vec::new();
+            run(&acted_low, &acted_low.replace(' ', ""), &acted, &mut BTreeSet::new(), &mut kept);
+            for lead in leads {
+                if (lead.cwe_id == "CWE-798" || kept.iter().any(|k| k.rule_id == lead.rule_id))
+                    && seen_ids.insert(finding_location(&lead.rule_id, node))
+                    && seen_ids.insert(lead.finding_id.clone())
+                {
+                    findings.push(lead);
+                }
+            }
         }
     }
     (findings, vetoed_by_smt_count)
+}
+
+/// Whether the source lines of `node` hold a hidden character. The Rust frontend decodes escapes, so
+/// `"\u{200b}"` in a sanitizer reaches the snippet as the character itself.
+fn source_hides_characters(edb: &CodeEdb, node: &analyzer_edb::EdbNode) -> bool {
+    let Some(src) = edb.file_sources.get(&node.span.file_id) else {
+        return true;
+    };
+    let (from, to) = (node.span.start_line.max(1) as usize, node.span.end_line.max(node.span.start_line) as usize);
+    src.lines()
+        .skip(from - 1)
+        .take(to + 1 - from.min(to))
+        .any(|l| !l.is_ascii() && crate::deobfuscate_normalize::detect_trojan_source(l).is_some())
+}
+
+/// Whether the file declares its own `random()`, which then decides how strong the value is.
+fn defines_random(edb: &CodeEdb, node: &analyzer_edb::EdbNode) -> bool {
+    node.language == Language::Rust
+        && edb.file_sources.get(&node.span.file_id).is_some_and(|src| {
+            ["fn random(", "fn random<"].iter().any(|d| src.contains(d))
+                && ["getrandom", "OsRng", "SystemRandom", "fill_bytes"].iter().any(|k| src.contains(k))
+        })
+}
+
+/// Whether `lower` runs the RC4 cipher, as opposed to naming it in a longer identifier or a message.
+fn calls_rc4(lower: &str) -> bool {
+    let ciphers = lower.contains("cipher") || lower.contains("crypt");
+    lower.match_indices("rc4").any(|(at, m)| {
+        let before = lower[..at].trim_end_matches("evp_").trim_end_matches('a');
+        let after = &lower[at + m.len()..];
+        let own_name = !before.ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_');
+        let called = ["(", ".new", "::new", "_set_key", "_crypt", "_encrypt", "_decrypt", "_init", "_cipher"]
+            .iter()
+            .any(|c| after.starts_with(c));
+        own_name && (called || (ciphers && before.ends_with(['"', '\'', '/'])))
+            || (own_name && lower.contains("encrypt") && ["with ", "using "].iter().any(|w| before.ends_with(w)))
+    })
+}
+
+/// Operand of a comparison that ends (or starts) at the end of `s`: names, calls and what they enclose.
+fn operand(s: &str, leading: bool) -> &str {
+    let b = s.as_bytes();
+    let mut depth = 0_i32;
+    let mut n = 0_usize;
+    while n < b.len() {
+        let c = if leading { b[n] } else { b[b.len() - 1 - n] };
+        let (opens, closes) = if leading { (b"([", b")]") } else { (b")]", b"([") };
+        if opens.contains(&c) {
+            depth += 1;
+        } else if closes.contains(&c) {
+            if depth == 0 {
+                break;
+            }
+            depth -= 1;
+        } else if depth == 0 && !(c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b':' | b'$' | b'{' | b'}' | b'"' | b'\'')) {
+            break;
+        }
+        n += 1;
+    }
+    let text = if leading { s.get(..n) } else { s.get(s.len() - n..) };
+    text.unwrap_or("")
+}
+
+/// `NAME` of the shell word `"${NAME}"`; any other operand as it is.
+fn shell_variable(operand: &str) -> &str {
+    operand.trim_matches('"').strip_prefix('$').map_or(operand, |v| v.trim_matches(['{', '}']))
+}
+
+/// Whether a computed or received MAC is an operand of `==`. A signature that is no more than a change
+/// marker (`select.dataset.options !== signature`) needs no constant-time comparison.
+fn compares_mac(edb: &CodeEdb, node: &analyzer_edb::EdbNode, compact: &str) -> bool {
+    let mut only_named_signature = false;
+    for (at, m) in compact.match_indices("==") {
+        let left = operand(compact[..at].trim_end_matches(['=', '!']), false);
+        let right = operand(compact[at + m.len()..].trim_start_matches('='), true);
+        let (left, right) = (shell_variable(left), shell_variable(right));
+        // A test for presence or for a fixed value is not the check of a signature.
+        let is_fixed = |o: &str| {
+            o.is_empty()
+                || o.starts_with(['"', '\''])
+                || o.ends_with(['"', '\''])
+                || matches!(o, "null" | "undefined" | "none" | "nil" | "true" | "false")
+        };
+        if [left, right].iter().any(|o| is_fixed(o)) {
+            continue;
+        }
+        let names = |o: &str, k: &str| o.contains(k) && !["_id", ".id", "id()", "len()", "length", "_type"].iter().any(|e| o.ends_with(e));
+        if [left, right].iter().any(|o| names(o, "hmac") || names(o, "expected_sig") || names(o, "api_secret")) {
+            return true;
+        }
+        only_named_signature |= names(left, "signature") || names(right, "signature");
+    }
+    only_named_signature
+        && edb.file_sources.get(&node.span.file_id).is_none_or(|src| {
+            let low = src.to_ascii_lowercase();
+            ["hmac", "sha256", "sha1", "signing_secret", "webhook", "verify_sig", "verifysig", "jwt"].iter().any(|k| low.contains(k))
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rc4_in_a_name_or_message_is_not_a_cipher() {
+        for safe in ["self.rc4_spns_by_actor.get(actor)", "string::from(\"4769 (rc4 0x17)\")", "is_kerberos_rc4_anomaly(ev)"] {
+            assert!(!calls_rc4(safe), "{safe}");
+        }
+        for vulnerable in [
+            "\"encrypted {} bytes with rc4-like xor\"", "arc4.new(key)", "rc4(key, data)", "evp_rc4()", "rc4_encrypt(key)", "createcipheriv('rc4', key, '')",
+            "rc4.newcipher(key)", "let mut cipher = rc4::new(key)",
+        ] {
+            assert!(calls_rc4(vulnerable), "{vulnerable}");
+        }
+    }
+
+    #[test]
+    fn operands_keep_their_calls() {
+        assert_eq!(operand("if hmac.new(k,m).hexdigest()", false), "hmac.new(k,m).hexdigest()");
+        assert_eq!(operand("signature&&x", true), "signature");
+        assert_eq!(operand("sig){return", true), "sig");
+    }
 }

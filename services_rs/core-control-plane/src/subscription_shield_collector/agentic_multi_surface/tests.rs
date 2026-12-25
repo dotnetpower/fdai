@@ -91,6 +91,13 @@ fn iso8601_parser_url_2pass_decoder_and_obfuscated_imds_defeat_evasion() {
 }
 
 #[test]
+fn collector_base_urls_reject_local_lookalike_hosts_in_test_mode() {
+    let url = "http://127.0.0.1:80@evil.example";
+    assert!(validate_graph_base_url(url, true).is_err());
+    assert!(validate_log_analytics_base_url(url, true).is_err());
+}
+
+#[test]
 fn ssrf_allowlists_reject_non_canonical_endpoints_and_allow_canonical_or_test_loopback() {
     assert!(validate_graph_base_url("https://graph.microsoft.com", false).is_ok());
     assert!(validate_graph_base_url("http://169.254.169.254", true).is_err());

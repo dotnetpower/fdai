@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildScenesFromIr } from "../archetypes/renderers.mjs";
-import { renderHtmlPreview } from "../html/canvas-renderer.mjs";
+import { renderPreviewHtml } from "../html/canvas-renderer.mjs";
 import { resolveSlideDimensions } from "../ooxml/aspect-ratios.mjs";
 import { resolveTheme } from "../themes.mjs";
 import { buildZip } from "../zip-writer.mjs";
@@ -48,7 +48,7 @@ function collectInlineMediaRegistry(ir) {
 
 function buildPrintableDeckHtml(ir, theme, scenes, dims) {
   const mediaRegistry = collectInlineMediaRegistry(ir);
-  const rawHtml = renderHtmlPreview({
+  const rawHtml = renderPreviewHtml({
     meta: { ...(ir?.meta ?? {}), aspectRatio: dims.id },
     theme,
     scenes,
@@ -58,7 +58,7 @@ function buildPrintableDeckHtml(ir, theme, scenes, dims) {
   const hPx = Math.round(dims.heightIn * 115.2);
   const printCss = `
     <style id="ps-pdf-print-override">
-      @page { size: ${dims.widthIn}in ${dims.heightIn}in; margin: 0; }
+      @page { size: ${Number(dims.widthIn)}in ${Number(dims.heightIn)}in; margin: 0; }
       html, body { margin: 0 !important; padding: 0 !important; background: transparent !important; }
       .ps-toolbar, .ps-toc, .ps-header, .ps-meta-bar, header, nav { display: none !important; }
       .ps-deck, .ps-stage, main { display: block !important; margin: 0 !important; padding: 0 !important; gap: 0 !important; }

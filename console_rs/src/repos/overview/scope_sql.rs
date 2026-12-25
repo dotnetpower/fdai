@@ -50,6 +50,7 @@ pub(super) const RESOURCE_GROUP_EXPR_SQL: &str = "COALESCE(\
 
 /// Resource counts per group. Names are grouped without regard to case, as Azure treats them.
 pub(super) fn resource_group_counts_sql(where_sql: &str) -> String {
+    // fdai-ignore: fdai.rust.sql-format-string reason=where_sql is a predicate built by the helpers below
     format!(
         "SELECT max(rg), count(*) FROM (SELECT {RESOURCE_GROUP_EXPR_SQL} AS rg \
          FROM ontology_resource {where_sql}) g WHERE rg <> '' \

@@ -72,6 +72,7 @@ pub(super) async fn api_chat_stream(
     let turn_started = Instant::now();
     let t_intent = Instant::now();
     let mut req = parse_stream_request(&parsed_json);
+    req.viewer = private_data_viewer(&state, &headers).await;
     let auth = extract_safe_auth_headers(&headers);
     let req_id_hdr = req.request_id.clone();
 
@@ -93,7 +94,13 @@ pub(super) async fn api_chat_stream(
         if tx.send(make_sse_event("meta", &early_meta)).await.is_err() {
             return;
         }
-        let hist_ctx = load_session_history_context(&store_bg, &state_bg.db, &req.session_id).await;
+        let hist_ctx = load_session_history_context(
+            &store_bg,
+            &state_bg.db,
+            &req.session_id,
+            &req.viewer,
+        )
+        .await;
         let history_turns = hist_ctx.turn_count;
         req.prior_user_prompt = hist_ctx
             .messages
@@ -1257,8 +1264,9 @@ pub(super) async fn api_chat_messages(
     let turn_started = Instant::now();
     let t_intent = Instant::now();
     let mut req = parse_stream_request(&parsed_json);
+    req.viewer = private_data_viewer(&state, &headers).await;
     let auth = extract_safe_auth_headers(&headers);
-    let hist_ctx = load_session_history_context(&store, &state.db, &req.session_id).await;
+    let hist_ctx = load_session_history_context(&store, &state.db, &req.session_id, &req.viewer).await;
     let history_turns = hist_ctx.turn_count;
     req.prior_user_prompt = hist_ctx
         .messages

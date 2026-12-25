@@ -346,7 +346,7 @@ pub(super) fn is_private_or_metadata_host(host: &str) -> bool {
                 .and_then(|oct| oct.parse::<u8>().ok())
                 .is_some_and(|v| (16..=31).contains(&v)));
     if is_private {
-        let allowed_domain = std::env::var("FDAI_PRIVATE_ALLOWED_DOMAINS")
+        let allowed_domain = fdai_contracts::runtime_settings::var("FDAI_PRIVATE_ALLOWED_DOMAINS")
             .ok()
             .is_some_and(|raw| {
                 raw.split(',').any(|entry| {
@@ -459,12 +459,19 @@ pub(super) fn verify_external_mcp_tool(
             if has_shell || !low.starts_with("https://") {
                 false
             } else {
-                let host = low
-                    .trim_start_matches("https://")
-                    .split(['/', '?', '#', ':'])
+                let authority = low["https://".len()..]
+                    .split(['/', '?', '#'])
                     .next()
                     .unwrap_or_default();
-                !is_private_or_metadata_host(host)
+                let host = if authority.starts_with('[') {
+                    authority.split_inclusive(']').next().unwrap_or_default()
+                } else {
+                    authority.split(':').next().unwrap_or_default()
+                };
+                // User information hides the real host: `https://login.example.com@127.0.0.1/`.
+                !authority.contains(['@', '\\'])
+                    && !crate::repos::evidence::site_login_probe::is_disguised_local_ip(host)
+                    && !is_private_or_metadata_host(host)
             }
         }
     };
@@ -485,6 +492,29 @@ pub(super) fn verify_external_mcp_tool(
         "oauth_url_safe": oauth_url_safe,
         "verdict": verdict
     })
+}
+
+/// Who is calling the gateway. On a console with sign-in this is the verified person or service, so
+/// a request can't pick the name that the audit chain records or the allowlist checks. A local
+/// console has no sign-in, so there the caller names itself.
+pub(super) async fn verified_caller(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> (String, crate::access_gate::PrivateDataViewer) {
+    let viewer = crate::access_gate::private_data_viewer(state, headers).await;
+    let caller = match viewer.restriction() {
+        Some((id, _)) => id.to_string(),
+        None => sanitize_caller_id(headers, None),
+    };
+    (caller, viewer)
+}
+
+/// A task is open to the caller that sent it and to an Owner.
+pub(super) fn may_use_task(
+    viewer: &crate::access_gate::PrivateDataViewer,
+    task: &A2aTaskRecord,
+) -> bool {
+    viewer.is_owner_role() || viewer.may_access(&task.caller_id)
 }
 
 pub(super) fn sanitize_caller_id(headers: &HeaderMap, explicit: Option<&str>) -> String {

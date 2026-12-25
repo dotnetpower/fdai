@@ -396,8 +396,9 @@ pub fn evaluate_generic_typestate(edb: &CodeEdb) -> Vec<TypestateViolation> {
             }
 
             // Typestate 2: Manual mutex acquire vs release
+            // In Rust `acquire()` returns a permit that is released when it goes out of scope.
             if (low.contains("pthread_mutex_lock(")
-                || low.contains(".acquire(")
+                || (low.contains(".acquire(") && fn_node.language != Language::Rust)
                 || low.contains("mu.lock()"))
                 && !low.contains("with ")
                 && !low.contains("defer ")
@@ -464,7 +465,8 @@ pub fn evaluate_generic_typestate(edb: &CodeEdb) -> Vec<TypestateViolation> {
             let early_return_before_cleanup = unlock_line.is_some_and(|ul| {
                 return_lines.iter().any(|&rl| rl > lock_ln && rl < ul)
             });
-            if !has_unlock_or_guard || early_return_before_cleanup {
+            let released_in_finally = has_unlock_or_guard && releases_in_finally(edb, fn_node);
+            if (!has_unlock_or_guard || early_return_before_cleanup) && !released_in_finally {
                 out.push(TypestateViolation {
                     rule_id: String::from("fdai-ql/typestate-unreleased-mutex-lock"),
                     cwe_id: String::from("CWE-667"),
@@ -495,6 +497,19 @@ pub fn evaluate_generic_typestate(edb: &CodeEdb) -> Vec<TypestateViolation> {
     }
 
     out
+}
+
+/// `try { return work() } finally { lock.release() }` releases on every path, also on a `return` that
+/// is written before the release.
+fn releases_in_finally(edb: &CodeEdb, fn_node: &analyzer_edb::EdbNode) -> bool {
+    let span = &fn_node.span;
+    edb.file_sources.get(&span.file_id).is_some_and(|src| {
+        let body = src.lines().skip(span.start_line.saturating_sub(1) as usize);
+        let body: Vec<&str> = body.take((span.end_line.saturating_sub(span.start_line) + 1) as usize).collect();
+        body.join("\n").to_ascii_lowercase().split_once("finally").is_some_and(|(_, f)| {
+            f.contains("release(") || f.contains("unlock(")
+        })
+    })
 }
 
 #[cfg(test)]

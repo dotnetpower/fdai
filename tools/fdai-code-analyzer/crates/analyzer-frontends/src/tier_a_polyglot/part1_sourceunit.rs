@@ -962,7 +962,7 @@ pub(super) fn extract_workflow_yaml(unit: &SourceUnit, file_id: SymId, edb: &mut
             }
         } else if trimmed.contains("privileged: true")
             || trimmed.contains("allowPrivilegeEscalation: true")
-            || trimmed.contains("0.0.0.0/0")
+            || opens_to_any_address(trimmed)
         {
             let _ = edb.add_node(
                 NodeKind::IacResource,
@@ -976,6 +976,32 @@ pub(super) fn extract_workflow_yaml(unit: &SourceUnit, file_id: SymId, edb: &mut
             );
         }
     }
+}
+
+/// Whether a line of configuration gives a rule the source `0.0.0.0/0`. A script that rejects the
+/// value, a message or a description that mentions it, and the destination of a default route do not.
+pub(super) fn opens_to_any_address(line: &str) -> bool {
+    const ANY: &str = "0.0.0.0/0";
+    let low = line.to_ascii_lowercase();
+    let is_text = low.starts_with(['#', '/']) || ["echo ", "die ", "printf ", "log "].iter().any(|k| low.starts_with(k));
+    let is_route = ["next_hop", "next-hop", "nexthop", "route"].iter().any(|k| low.contains(k));
+    if is_text || is_route || low.contains("==") || low.contains("!=") {
+        return false;
+    }
+    low.match_indices(ANY).any(|(at, _)| {
+        let before = low[..at].trim_end_matches(['"', '\'', '[', ' ', '(', '\\']);
+        let after = &low[at + ANY.len()..];
+        // The address is a whole value, not a word of a sentence.
+        let ends = after.is_empty() || after.starts_with(['"', '\'', ',', ']', ' ', '\\', ')', '}']);
+        let prose = after.trim_start_matches(['"', '\'', ' ']).starts_with(|c: char| c.is_alphabetic());
+        let listed_item = before == "-" || before.is_empty();
+        let assigned = before.ends_with([':', '=']) || before.ends_with(',');
+        let flag = before.rsplit(' ').next().is_some_and(|w| w.starts_with("--"));
+        let key = low.split([':', '=']).next().unwrap_or("");
+        let described = low.contains("\"any\"")
+            || ["description", "display_name", "message", "summary", "title"].iter().any(|k| key.contains(k));
+        ends && !described && (flag || (!prose && (listed_item || assigned)))
+    })
 }
 
 /// Extracts all source units across 8 ecosystems into one unified, finalized `CodeEdb`.
@@ -1211,4 +1237,30 @@ pub(super) fn merge_isolated_unit_into_edb(
     }
 
     *next_call_site_id = base_cs.saturating_add(max_local_cs).saturating_add(1);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::opens_to_any_address;
+
+    #[test]
+    fn only_a_rule_value_opens_to_any_address() {
+        for line in [
+            "cidr_blocks = [\"0.0.0.0/0\"]",
+            "- 0.0.0.0/0",
+            "az network nsg rule create --source-address-prefixes 0.0.0.0/0",
+            "source_ranges: [\"0.0.0.0/0\"]",
+        ] {
+            assert!(opens_to_any_address(line), "{line}");
+        }
+        for line in [
+            "# never use 0.0.0.0/0 here",
+            "if [[ \"$cidr\" == \"0.0.0.0/0\" ]]; then",
+            "die \"0.0.0.0/0 is not allowed\"",
+            "description = \"Set to 0.0.0.0/0 to allow everyone\"",
+            "route { address_prefix = \"0.0.0.0/0\" }",
+        ] {
+            assert!(!opens_to_any_address(line), "{line}");
+        }
+    }
 }

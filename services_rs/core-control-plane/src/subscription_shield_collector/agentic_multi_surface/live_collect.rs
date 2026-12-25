@@ -336,7 +336,7 @@ pub async fn collect_multi_surface_telemetry_live_detailed(
         .take(4)
         .collect();
     if resolved_workspaces.is_empty() {
-        if let Ok(env_ws) = std::env::var("FDAI_LOG_ANALYTICS_WORKSPACE_ID") {
+        if let Ok(env_ws) = fdai_contracts::runtime_settings::var("FDAI_LOG_ANALYTICS_WORKSPACE_ID") {
             if is_valid_log_analytics_workspace_id(&env_ws) {
                 resolved_workspaces.push(env_ws.trim().to_string());
             }
@@ -357,7 +357,7 @@ pub async fn collect_multi_surface_telemetry_live_detailed(
     };
 
     let entra_enabled = graph_base_override.is_some()
-        || !std::env::var("FDAI_ENABLE_ENTRA_LIVE_COLLECT")
+        || !fdai_contracts::runtime_settings::var("FDAI_ENABLE_ENTRA_LIVE_COLLECT")
             .unwrap_or_default()
             .eq_ignore_ascii_case("false");
     let graph_base_raw = graph_base_override

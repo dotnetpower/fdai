@@ -1799,6 +1799,9 @@ pub async fn evaluate_live_hot_ontology_security(db: &DbHandle) -> HotOntologySe
     evaluate_live_hot_ontology_security_cached(db).await.0
 }
 
+const MAX_REQUEST_ATTACK_PATHS: usize = 200;
+const MAX_REQUEST_CHAIN_ITEMS: usize = 16;
+
 /// Evaluates Pearl Rung-2/3 counterfactual Min-Cut remediation ranking + Greedy K-Cut bundles
 /// either from live DB attack paths or caller-supplied `attack_paths` JSON payload.
 pub async fn evaluate_counterfactual_remediation_json(
@@ -1811,8 +1814,24 @@ pub async fn evaluate_counterfactual_remediation_json(
     {
         let parsed: Vec<fdai_contracts::code_security_hot::ChainedAttackPathContract> = arr
             .iter()
+            .take(MAX_REQUEST_ATTACK_PATHS + 1)
             .filter_map(|v| serde_json::from_value(v.clone()).ok())
             .collect();
+        // The planner evaluates every node against every path.
+        if arr.len() > MAX_REQUEST_ATTACK_PATHS
+            || parsed.iter().any(|p| {
+                p.node_chain.len() > MAX_REQUEST_CHAIN_ITEMS
+                    || p.uncertain_controls.len() > MAX_REQUEST_CHAIN_ITEMS
+            })
+        {
+            return json!({
+                "source": "request_payload",
+                "error": "attack_paths_too_large",
+                "max_attack_paths": MAX_REQUEST_ATTACK_PATHS,
+                "max_items_per_path": MAX_REQUEST_CHAIN_ITEMS,
+                "execution_authority": false
+            });
+        }
         let plan = compute_counterfactual_remediation_plan(&parsed);
         let bundles = compute_greedy_k_cut_bundles(&parsed, 3);
         return json!({

@@ -353,6 +353,7 @@ export function CodeBlock({
       </figcaption>
       <div class="cs-deck-code-scroll">
         <pre class="cs-deck-code-block">
+          {/* fdai-ignore: fdai-ql/spa-react-dangerously-set-innerhtml-unsanitized reason=highlight.js escapes the code before it adds markup */}
           {html === null ? (
             <code class="cs-deck-code-text">
               {code}
@@ -360,6 +361,7 @@ export function CodeBlock({
             </code>
           ) : (
             // hljs escapes the input; its output HTML is safe to inject.
+            // fdai-ignore: fdai.js.unsafe-dom-sink reason=highlight.js escapes its input
             <code class="hljs cs-deck-code-text" dangerouslySetInnerHTML={{ __html: html }} />
           )}
         </pre>

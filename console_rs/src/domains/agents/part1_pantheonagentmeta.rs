@@ -1122,18 +1122,28 @@ pub(super) async fn api_agents_handover_steward_upsert(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Response {
+    // The steward decides who answers for an agent, so the audited actor is the verified caller.
+    let actor = match crate::mutation_auth::verify_mutation_auth(
+        &headers,
+        state.db.is_configured(),
+        crate::mutation_auth::MutationAuthPolicy::approver_write(),
+    )
+    .await
+    {
+        Ok(actor) => actor,
+        Err((status, code)) => {
+            return json_no_store(
+                status,
+                json!({ "ok": false, "error": code, "execution_authority": false }),
+            );
+        }
+    };
     let agent = body.get("agent").and_then(Value::as_str).unwrap_or("");
     let primary = body.get("primary").and_then(Value::as_str).unwrap_or("");
     let backup = body.get("backup").and_then(Value::as_str).unwrap_or("");
     let sla = body.get("sla").and_then(Value::as_str).unwrap_or("");
-    let actor = headers
-        .get("x-fdai-operator")
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("console-operator");
     let (code, payload) = repos::agents::upsert_handover_steward_assignment(
-        &state.db, agent, primary, backup, sla, actor,
+        &state.db, agent, primary, backup, sla, &actor,
     )
     .await;
     let st = StatusCode::from_u16(code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);

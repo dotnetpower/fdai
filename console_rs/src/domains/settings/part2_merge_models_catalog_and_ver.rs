@@ -1403,11 +1403,10 @@ pub(super) async fn api_settings_runtime_patch(
     headers: HeaderMap,
     Json(req): Json<RuntimePatchRequest>,
 ) -> Response {
-    if let Err((status, code)) =
-        verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await
-    {
-        return settings_auth_error_response("runtime", status, code);
-    }
+    let actor = match verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await {
+        Ok(actor) => actor,
+        Err((status, code)) => return settings_auth_error_response("runtime", status, code),
+    };
     // Constitutional invariants cannot be disabled.
     if req.shadow_default == Some(false)
         || req.no_zero_for_unmeasured == Some(false)
@@ -1459,24 +1458,28 @@ pub(super) async fn api_settings_runtime_patch(
     }
 
     if let Some(conc) = req.batch_concurrency {
-        if !(1..=16).contains(&conc) {
+        if !(1..=4).contains(&conc) {
             return settings_json_response(
                 StatusCode::BAD_REQUEST,
                 json!({
                     "error": "invalid_batch_concurrency",
-                    "message": "batch_concurrency must be within 1..=16"
+                    "message": "batch_concurrency must be within 1..=4"
                 }),
             );
         }
     }
 
     if let Some(ref policy) = req.availability_policy {
-        if let Err(msg) = validate_policy_object(policy) {
+        // Any other key would be saved without an effect.
+        let only_enabled = policy
+            .as_object()
+            .is_some_and(|p| p.len() == 1 && p.get("enabled").is_some_and(Value::is_boolean));
+        if !only_enabled {
             return settings_json_response(
                 StatusCode::BAD_REQUEST,
                 json!({
                     "error": "invalid_availability_policy",
-                    "message": msg
+                    "message": "availability_policy accepts only {\"enabled\": true} or {\"enabled\": false}"
                 }),
             );
         }
@@ -1514,7 +1517,9 @@ pub(super) async fn api_settings_runtime_patch(
         .as_deref()
         .is_some_and(|p| p != "multi-operator-shadow" && p != "standard-shadow");
     let high_impact_expiry = req.approval_expiry_min.is_some_and(|m| m != 15);
-    let high_impact = high_impact_profile || high_impact_expiry;
+    let hides_outages =
+        req.availability_policy.as_ref().is_some_and(|p| p.get("enabled") == Some(&Value::Bool(false)));
+    let high_impact = high_impact_profile || high_impact_expiry || hides_outages;
 
     if high_impact && req.risk_acknowledged != Some(true) {
         return settings_json_response(
@@ -1526,35 +1531,26 @@ pub(super) async fn api_settings_runtime_patch(
         );
     }
 
-    let upstream_body = json!({
+    // Keep the values that this request does not name. Losing the read-only profile here would allow
+    // changes again.
+    if state.db.is_configured() {
+        match repos::settings::fetch_kv_exact(&state.db, "settings:runtime:v1").await {
+            Ok(Some((saved, _))) => {
+                for (key, value) in saved.get("changes").and_then(Value::as_object).into_iter().flatten() {
+                    changes.entry(key.clone()).or_insert_with(|| value.clone());
+                }
+            }
+            Ok(None) => {}
+            Err(_) => {
+                return settings_persistence_failure("settings-runtime", "saved_policy_unavailable");
+            }
+        }
+    }
+    let saved_policy = json!({
         "revision": req.revision,
         "changes": changes,
         "risk_acknowledged": req.risk_acknowledged.unwrap_or(false)
     });
-
-    let auth = extract_auth(&headers);
-    let up = state
-        .upstream
-        .patch_json("/runtime/settings", upstream_body.clone(), auth)
-        .await;
-    if up.reachable && (200..300).contains(&up.status) {
-        return settings_json_response(
-            StatusCode::OK,
-            json!({
-                "source": "operator-service",
-                "domain": "settings",
-                "panel": "settings-runtime",
-                "measurement_status": "measured",
-                "measurement_state": "measured",
-                "validated": true,
-                "high_impact": high_impact,
-                "seven_safeguards_required": true,
-                "persisted": true,
-                "persisted_upstream": true,
-                "data": up.payload.unwrap_or(upstream_body)
-            }),
-        );
-    }
 
     if state.db.settings_mutations_allowed() {
         let idem = extract_idempotency_key(&headers, "settings-runtime-patch");
@@ -1562,14 +1558,15 @@ pub(super) async fn api_settings_runtime_patch(
             .db
             .execute_audited_kv_mutation(
                 "settings:runtime:v1",
-                &upstream_body.to_string(),
-                "console-v1-operator",
+                &saved_policy.to_string(),
+                &actor,
                 "settings.runtime.patch",
                 &idem,
             )
             .await
         {
             Ok(receipt) => {
+                let _ = state.db.reload_saved_settings().await;
                 return settings_json_response(
                     StatusCode::OK,
                     json!({
@@ -1584,7 +1581,7 @@ pub(super) async fn api_settings_runtime_patch(
                         "persisted": true,
                         "persisted_upstream": false,
                         "db_receipt": receipt,
-                        "data": upstream_body
+                        "data": saved_policy
                     }),
                 );
             }
@@ -1617,13 +1614,12 @@ pub(super) async fn api_settings_runtime_patch(
             "seven_safeguards_required": true,
             "persisted": false,
             "persisted_upstream": false,
-            "upstream_status": if up.reachable { Value::from(up.status) } else { Value::Null },
             "reason": if state.db.is_configured() {
                 "db_writes_disabled_readonly_mode"
             } else {
-                "operator-service offline, unauthenticated, or runtime PATCH route unavailable"
+                "database_not_configured"
             },
-            "normalized": upstream_body
+            "normalized": saved_policy
         }),
     )
 }

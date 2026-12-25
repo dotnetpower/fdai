@@ -1,5 +1,6 @@
 // @ts-check
 import { defineConfig } from "astro/config";
+import { unified } from "@astrojs/markdown-remark";
 import starlight from "@astrojs/starlight";
 import remarkCjkFriendly from "remark-cjk-friendly";
 import { remarkStripFirstH1 } from "./src/plugins/strip-first-h1.mjs";
@@ -58,16 +59,18 @@ export default defineConfig({
   // `fdai-steps` class so it renders as a numbered step sequence; it keeps
   // the list a real ordered list (class only), so its links stay rewritten.
   markdown: {
-    remarkPlugins: [
-      remarkCjkFriendly,
-      remarkDisplayTerminology,
-      remarkStripFirstH1,
-      remarkFdaiDiagrams,
-      remarkRewriteLinks,
-      remarkCards,
-      remarkSteps,
-      remarkTabs,
-    ],
+    processor: unified({
+      remarkPlugins: [
+        remarkCjkFriendly,
+        remarkDisplayTerminology,
+        remarkStripFirstH1,
+        remarkFdaiDiagrams,
+        remarkRewriteLinks,
+        remarkCards,
+        remarkSteps,
+        remarkTabs,
+      ],
+    }),
   },
   integrations: [
     starlight({

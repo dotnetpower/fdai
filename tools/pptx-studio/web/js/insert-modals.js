@@ -3,6 +3,7 @@
  * Browser Screen Captures (Playwright), and Callout/Badge Overlays.
  */
 import { api } from "./api.js";
+import { mountSvg } from "./dom-sanitize.js";
 import { $, escapeHtml, showToast, state } from "./state.js";
 import { pushUndoSnapshot } from "./undo.js";
 
@@ -234,7 +235,7 @@ Q4, 58, 125, *</textarea>
     try {
       const res = await api.renderChart({ spec: currentSpec, themeId: state.ir?.theme ?? "copilot-luminous" });
       currentSpec = res.spec;
-      if ($("chartPreviewFrame")) $("chartPreviewFrame").innerHTML = res.svg;
+      mountSvg($("chartPreviewFrame"), res.svg);
     } catch (err) {
       if ($("chartPreviewFrame")) $("chartPreviewFrame").textContent = err.message;
     }
@@ -274,7 +275,7 @@ Q4, 58, 125, *</textarea>
       });
       currentSpec = res.spec;
       syncFormFromSpec(currentSpec);
-      if ($("chartPreviewFrame")) $("chartPreviewFrame").innerHTML = res.svg;
+      mountSvg($("chartPreviewFrame"), res.svg);
       showToast(res.reply || "AI 차트가 생성되었습니다.");
     } catch (err) {
       showToast(`AI 차트 생성 실패: ${err.message}`);
@@ -360,7 +361,7 @@ export function openSvgInsertModal(callbacks, { initialPrompt = "" } = {}) {
     try {
       const res = await api.sanitizeSvg(raw);
       currentSvg = res.svg;
-      if ($("svgPreviewFrame")) $("svgPreviewFrame").innerHTML = res.svg;
+      mountSvg($("svgPreviewFrame"), res.svg);
     } catch (err) {
       if ($("svgPreviewFrame")) $("svgPreviewFrame").textContent = err.message;
     }
@@ -406,7 +407,7 @@ export function openSvgInsertModal(callbacks, { initialPrompt = "" } = {}) {
       currentName = res.name || "AI 벡터 그래픽";
       $("svgNameInput").value = currentName;
       $("svgCodeInput").value = currentSvg;
-      if ($("svgPreviewFrame")) $("svgPreviewFrame").innerHTML = currentSvg;
+      mountSvg($("svgPreviewFrame"), currentSvg);
       showToast(res.reply || "벡터 그래픽이 생성되었습니다.");
     } catch (err) {
       showToast(`AI 그래픽 생성 실패: ${err.message}`);
@@ -553,7 +554,7 @@ export function openCaptureInsertModal(callbacks, { initialUrl = "", initialProm
       });
       captured = res;
       if ($("capPreviewFrame")) {
-        $("capPreviewFrame").innerHTML = `<img src="${res.dataUrl}" alt="${escapeHtml(res.label)}"/>`;
+        $("capPreviewFrame").innerHTML = `<img src="${escapeHtml(res.dataUrl)}" alt="${escapeHtml(res.label)}"/>`;
       }
       if ($("confirmCaptureInsertBtn")) $("confirmCaptureInsertBtn").disabled = false;
       showToast("화면 캡처 완료!");

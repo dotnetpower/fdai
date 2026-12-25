@@ -112,9 +112,7 @@ pub fn validate_threat_feed_url(
     if trimmed.is_empty() || trimmed.len() > 1024 || trimmed.chars().any(char::is_control) {
         return Err("invalid_feed_url");
     }
-    if allow_loopback_test
-        && (trimmed.starts_with("http://127.0.0.1:") || trimmed.starts_with("http://[::1]:"))
-    {
+    if allow_loopback_test && fdai_contracts::loopback::is_loopback_http_url(trimmed) {
         return Ok((
             String::from(trimmed),
             String::from("127.0.0.1"),
@@ -475,6 +473,12 @@ pub fn extract_fast_path_hot_cves(
 mod tests {
     use super::*;
     use fdai_http_runtime::axum::{http::StatusCode, response::IntoResponse, routing::get, Router};
+
+    #[test]
+    fn feed_url_rejects_local_lookalike_hosts_in_test_mode() {
+        assert!(validate_threat_feed_url("http://127.0.0.1:9999/rss", true).is_ok());
+        assert!(validate_threat_feed_url("http://127.0.0.1:80@evil.example/rss", true).is_err());
+    }
 
     #[test]
     fn ssrf_allowlist_xpia_quarantine_echo_chamber_blocking_and_fast_path_hot_cve_work() {

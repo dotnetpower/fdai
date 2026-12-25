@@ -377,7 +377,7 @@
         } else if (env.auth_required === true) {
           ovAuthBlocked = true;
           if (env.upstream_status === 403 || env.code === "no_fdai_app_role") {
-            if (typeof env.access_request_url === "string" && env.access_request_url.startsWith("/")) {
+            if (typeof env.access_request_url === "string" && env.access_request_url.startsWith("/") && !/^\/[\t\r\n]*[\\/]/.test(env.access_request_url)) {
               window.location.replace(env.access_request_url);
               return;
             }

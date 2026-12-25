@@ -207,6 +207,9 @@ pub fn evaluate_identity_iam_node(
         || compact_low.contains("client_secret:\"")
         || compact_low.contains("client_secret:'"))
         && raw_snip.len() >= 34
+        && ["client_secret=\"", "client_secret='", "client_secret:\"", "client_secret:'"]
+            .iter()
+            .any(|k| crate::credential_literal::holds_value(compact_low, k, 10))
         && !lower.contains("example")
         && !lower.contains("placeholder")
         && !lower.contains("redacted")

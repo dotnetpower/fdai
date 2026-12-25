@@ -5,6 +5,7 @@ import { localized, type AgentId, type Locale, type Scenario } from "../model";
 import { t } from "./i18n";
 import { agentColor } from "../agents";
 import { setAttribute, setStyle, setText } from "./dom-state";
+import { escapeHtml } from "./escape-html";
 
 /** Independent lanes and overlapping broadcasts are explicitly synthetic, even over real source paths. */
 export class FlowPanel {
@@ -37,7 +38,7 @@ export class FlowPanel {
       button.className = "workload-lane";
       button.dataset.workloadAgent = work.agent;
       button.style.setProperty("--agent-color", agentColor(work.agent));
-      button.innerHTML = `<span>${work.agent}</span><span class="lane-state"></span><i aria-hidden="true"></i>`;
+      button.innerHTML = `<span>${escapeHtml(work.agent)}</span><span class="lane-state"></span><i aria-hidden="true"></i>`;
       button.addEventListener("click", () => onFunction(work.functionId));
       this.lanes.set(work.agent, button);
       group.append(button);

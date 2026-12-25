@@ -14,7 +14,7 @@
         });
       }
       if (idemPrefix) {
-        headers["Idempotency-Key"] = `${idemPrefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        headers["Idempotency-Key"] = `${idemPrefix}-${Date.now()}-${crypto.getRandomValues(new Uint32Array(2)).join("-")}`;
       }
       return fetch(url, {
         method: "POST",
@@ -33,7 +33,7 @@
         });
       }
       if (idemPrefix) {
-        headers["Idempotency-Key"] = `${idemPrefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        headers["Idempotency-Key"] = `${idemPrefix}-${Date.now()}-${crypto.getRandomValues(new Uint32Array(2)).join("-")}`;
       }
       return fetch(url, {
         method: "DELETE",

@@ -69,7 +69,13 @@ for (const locale of ["en", "ko"] as const) {
           }
         }
       }
-      return { positions, scrim: getComputedStyle(document.documentElement).getPropertyValue("--home-hero-scrim"), gradient: pseudo.backgroundImage };
+      // Resolve the custom property to rgba(): the CSS minifier may rewrite it as hex.
+      const probe = document.createElement("i");
+      probe.style.color = "var(--home-hero-scrim)";
+      document.body.append(probe);
+      const scrim = getComputedStyle(probe).color;
+      probe.remove();
+      return { positions, scrim, gradient: pseudo.backgroundImage };
     });
     const luminance = (c: number[]) => c.map(v => v / 255).map(v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4).reduce((sum, v, i) => sum + v * [.2126, .7152, .0722][i], 0);
     for (const enlarged of [false, true]) {

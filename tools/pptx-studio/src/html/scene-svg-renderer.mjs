@@ -7,9 +7,9 @@ function svgHex(col, fallback = "#0F172A") {
   if (!col) return fallback;
   if (typeof col === "object") {
     const h = col.hex ?? col.color;
-    return h ? `#${normHex(h)}` : fallback;
+    return h ? `#${escXml(normHex(h))}` : fallback;
   }
-  return `#${normHex(col)}`;
+  return `#${escXml(normHex(col))}`;
 }
 
 function svgAlpha(col, fallback = 1) {
@@ -109,11 +109,11 @@ function extractTextSpec(prim, theme) {
   };
 }
 
-function renderFillToSvg(fill, defs, prefix) {
+function resolveSvgFill(fill, defs, prefix) {
   if (!fill || fill === "none") return { fillAttr: "none", opacityAttr: "" };
   if (typeof fill === "string") return { fillAttr: svgHex(fill), opacityAttr: "" };
   if (fill.type === "linear" && Array.isArray(fill.stops) && fill.stops.length > 0) {
-    const id = `${prefix}-lg-${defs.length}`;
+    const id = `${escXml(prefix)}-lg-${defs.length}`;
     const angle = Number(fill.angle ?? 135) % 360;
     const rad = (angle * Math.PI) / 180;
     const x2 = (50 + Math.cos(rad) * 50).toFixed(1);
@@ -125,7 +125,7 @@ function renderFillToSvg(fill, defs, prefix) {
     return { fillAttr: `url(#${id})`, opacityAttr: "" };
   }
   if (fill.type === "radial" && Array.isArray(fill.stops) && fill.stops.length > 0) {
-    const id = `${prefix}-rg-${defs.length}`;
+    const id = `${escXml(prefix)}-rg-${defs.length}`;
     const stops = fill.stops
       .map((s) => `<stop offset="${Math.round(Number(s.pos ?? s.offset ?? 0) * (Number(s.pos ?? s.offset ?? 0) <= 1 ? 100 : 1))}%" stop-color="${svgHex(s.color ?? s.hex)}" stop-opacity="${svgAlpha(s, 1)}"/>`)
       .join("");
@@ -174,7 +174,7 @@ function renderTableSvg(prim, theme) {
   rows.forEach((row, ri) => {
     const cells = Array.isArray(row) ? row : (row.cells ?? []);
     const ry = y + (ri + rowOffset) * rowH;
-    const rowBg = row?.fill ? svgHex(row.fill) : (prim.zebra !== false && ri % 2 === 1 ? zebraBg : baseBg);
+    const rowBg = !Array.isArray(row) && row?.fill ? svgHex(row.fill) : (prim.zebra !== false && ri % 2 === 1 ? zebraBg : baseBg);
     cells.forEach((raw, ci) => {
       const cell = typeof raw === "object" && raw !== null ? raw : { text: String(raw ?? "") };
       if (cell.hMerge || cell.vMerge) return;
@@ -214,7 +214,7 @@ function renderTextSvg(prim, theme, clipBox) {
   const tspans = lines
     .map((line, li) => `<tspan x="${tx.toFixed(1)}" y="${(startY + li * lineH).toFixed(1)}">${escXml(line)}</tspan>`)
     .join("");
-  return `<text text-anchor="${anchor}" fill="${spec.color}" font-size="${fontPx.toFixed(1)}" font-weight="${spec.bold ? 700 : 400}" font-family="${ff},sans-serif">${tspans}</text>`;
+  return `<text text-anchor="${anchor}" fill="${escXml(spec.color)}" font-size="${fontPx.toFixed(1)}" font-weight="${spec.bold ? 700 : 400}" font-family="${ff},sans-serif">${tspans}</text>`;
 }
 
 function renderPrimitiveSvg(prim, theme, defs, prefix, mediaDataUrls) {
@@ -239,7 +239,7 @@ function renderPrimitiveSvg(prim, theme, defs, prefix, mediaDataUrls) {
     const h = Math.max(16, Math.round(inToPx(prim.h ?? 2)));
     const fill = prim.fill && prim.fill !== "none" ? svgHex(prim.fill) : "none";
     const stroke = prim.stroke ? svgHex(prim.stroke.color ?? prim.stroke) : "none";
-    const sw = prim.stroke?.widthPt ?? 1.5;
+    const sw = Number(prim.stroke?.widthPt ?? 1.5);
     const vb = prim.viewBox ?? `0 0 ${w} ${h}`;
     return `<g data-kind="vectorPath" transform="translate(${x.toFixed(1)},${y.toFixed(1)})"><svg viewBox="${escXml(vb)}" width="${w}" height="${h}"><path d="${escXml(prim.pathData ?? "")}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round"/></svg></g>`;
   }
@@ -250,7 +250,7 @@ function renderPrimitiveSvg(prim, theme, defs, prefix, mediaDataUrls) {
     const y2 = inToPx(prim.y2 ?? ((prim.y ?? 0) + (prim.h ?? 0)));
     const col = svgHex(prim.stroke?.color ?? prim.color ?? "64748B");
     const sw = Math.max(1, ptToPx(prim.stroke?.widthPt ?? 1.5));
-    const marker = prim.endArrow ? ` marker-end="url(#${prefix}-arrow)"` : "";
+    const marker = prim.endArrow ? ` marker-end="url(#${escXml(prefix)}-arrow)"` : "";
     return `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${col}" stroke-width="${sw.toFixed(1)}"${marker}/>`;
   }
   if (prim.kind === "image" || prim.kind === "svg") {
@@ -272,7 +272,7 @@ function renderPrimitiveSvg(prim, theme, defs, prefix, mediaDataUrls) {
   const y = inToPx(prim.y ?? 0);
   const w = Math.max(1, inToPx(prim.w ?? 1));
   const h = Math.max(1, inToPx(prim.h ?? 1));
-  const { fillAttr, opacityAttr } = renderFillToSvg(prim.fill, defs, prefix);
+  const paint = resolveSvgFill(prim.fill, defs, prefix);
   const strokeCol = prim.stroke ? svgHex(prim.stroke.color ?? prim.stroke) : "none";
   const strokeW = prim.stroke ? Math.max(0.75, ptToPx(prim.stroke.widthPt ?? 1)) : 0;
   const strokeAttr = strokeCol !== "none" ? ` stroke="${strokeCol}" stroke-width="${strokeW.toFixed(1)}"` : "";
@@ -280,18 +280,18 @@ function renderPrimitiveSvg(prim, theme, defs, prefix, mediaDataUrls) {
 
   let geomXml = "";
   if (shape === "ellipse") {
-    geomXml = `<ellipse cx="${(x + w / 2).toFixed(1)}" cy="${(y + h / 2).toFixed(1)}" rx="${(w / 2).toFixed(1)}" ry="${(h / 2).toFixed(1)}" fill="${fillAttr}"${opacityAttr}${strokeAttr}/>`;
+    geomXml = `<ellipse cx="${(x + w / 2).toFixed(1)}" cy="${(y + h / 2).toFixed(1)}" rx="${(w / 2).toFixed(1)}" ry="${(h / 2).toFixed(1)}" fill="${paint.fillAttr}"${paint.opacityAttr}${strokeAttr}/>`;
   } else if (shape === "diamond") {
     const pts = `${(x + w / 2).toFixed(1)},${y.toFixed(1)} ${(x + w).toFixed(1)},${(y + h / 2).toFixed(1)} ${(x + w / 2).toFixed(1)},${(y + h).toFixed(1)} ${x.toFixed(1)},${(y + h / 2).toFixed(1)}`;
-    geomXml = `<polygon points="${pts}" fill="${fillAttr}"${opacityAttr}${strokeAttr}/>`;
+    geomXml = `<polygon points="${pts}" fill="${paint.fillAttr}"${paint.opacityAttr}${strokeAttr}/>`;
   } else if (shape === "chevron") {
     const tip = Math.min(w * 0.22, h * 0.45);
     const pts = `${x.toFixed(1)},${y.toFixed(1)} ${(x + w - tip).toFixed(1)},${y.toFixed(1)} ${(x + w).toFixed(1)},${(y + h / 2).toFixed(1)} ${(x + w - tip).toFixed(1)},${(y + h).toFixed(1)} ${x.toFixed(1)},${(y + h).toFixed(1)} ${(x + tip).toFixed(1)},${(y + h / 2).toFixed(1)}`;
-    geomXml = `<polygon points="${pts}" fill="${fillAttr}"${opacityAttr}${strokeAttr}/>`;
+    geomXml = `<polygon points="${pts}" fill="${paint.fillAttr}"${paint.opacityAttr}${strokeAttr}/>`;
   } else {
     const rx = shape === "pill" ? Math.min(w, h) / 2 : (shape === "roundRect" ? Math.min(18, Number(prim.radiusPx ?? 10)) : 0);
     const rxAttr = rx > 0 ? ` rx="${rx.toFixed(1)}"` : "";
-    geomXml = `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}"${rxAttr} fill="${fillAttr}"${opacityAttr}${strokeAttr}/>`;
+    geomXml = `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}"${rxAttr} fill="${paint.fillAttr}"${paint.opacityAttr}${strokeAttr}/>`;
   }
 
   const innerText = (prim.text || prim.runs || prim.paragraphs) ? renderTextSvg(prim, theme, { x, y, w, h }) : "";
@@ -303,13 +303,13 @@ export function renderSceneToSvg(scene, theme, options = {}) {
   const dims = resolveSlideDimensions(options.aspectRatio ?? scene?.aspectRatio ?? "16:9");
   const baseW = Math.round(inToPx(dims.widthIn));
   const baseH = Math.round(inToPx(dims.heightIn));
-  const targetW = options.resolution === "4k" ? 3840 : (options.width ?? 1920);
-  const targetH = options.height ?? Math.round((targetW * baseH) / Math.max(1, baseW));
-  const prefix = `sc${String(options.slideIndex ?? 0)}`;
+  const targetW = options.resolution === "4k" ? 3840 : Number(options.width ?? 1920);
+  const targetH = Number(options.height ?? Math.round((targetW * baseH) / Math.max(1, baseW)));
+  const prefix = `sc${Number(options.slideIndex ?? 0)}`;
   const defs = [
-    `<marker id="${prefix}-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#64748B"/></marker>`,
+    `<marker id="${escXml(prefix)}-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#64748B"/></marker>`,
   ];
-  const bg = renderFillToSvg(scene?.background ?? "#FFFFFF", defs, prefix);
+  const bg = resolveSvgFill(scene?.background ?? "#FFFFFF", defs, prefix);
   const body = (scene?.primitives ?? [])
     .map((p) => renderPrimitiveSvg(p, theme, defs, prefix, options.mediaDataUrls ?? null))
     .join("");

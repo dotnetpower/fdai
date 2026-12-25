@@ -25,8 +25,20 @@ fn detect_repo_root() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// Some screens join several large queries in one request. The 2 MiB default overflowed there, and a
+/// stack overflow ends the whole process, not just the request. Unused stack costs no memory.
+const WORKER_STACK_BYTES: usize = 16 * 1024 * 1024;
+
+fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .thread_stack_size(WORKER_STACK_BYTES)
+        .build()?
+        // Spawned so that startup code also runs on a worker with the larger stack.
+        .block_on(async { tokio::spawn(run()).await })?
+}
+
+async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut host = fdai_console_v1::env_var_console("FDAI_CONSOLE_V1_HOST")
         .unwrap_or_else(|| "127.0.0.1".to_string());
     let mut port: u16 = fdai_console_v1::env_var_console("FDAI_CONSOLE_V1_PORT")
@@ -84,7 +96,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
+    // Workers read their configuration when they start, so load the saved settings first.
+    state.db.load_and_watch_saved_settings().await;
+
     let addr: SocketAddr = format!("{host}:{port}").parse()?;
+    if !addr.ip().is_loopback() && !fdai_console_v1::access_gate::is_console_access_gate_enforced(&state) {
+        eprintln!(
+            "WARNING: fdai-console-v1 listens on {addr} without a sign-in check, so anyone who can reach the address can read its data. Set FDAI_ENTRA_TENANT_ID and FDAI_API_AUDIENCE, or bind to 127.0.0.1."
+        );
+    }
     let db_configured = state.db.is_configured();
     let settings_writes_allowed = state.db.settings_mutations_allowed();
     if db_configured {
@@ -108,7 +128,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     fdai_console_v1::repos::evidence::report_schedules::spawn_report_schedule_worker(
         state.db.clone(),
     );
-    let app = build_router(state);
+    let app = if addr.ip().is_loopback() {
+        // A page can re-point its own DNS name at 127.0.0.1; only the Host header reveals it.
+        build_router(state).layer(axum::middleware::from_fn(
+            fdai_http_runtime::host_guard::enforce_loopback_host,
+        ))
+    } else {
+        build_router(state)
+    };
     let listener = tokio::net::TcpListener::bind(addr).await?;
     println!("fdai-console-v1 listening on http://{addr} (db_configured={db_configured} settings_writes_allowed={settings_writes_allowed} operator_url={operator_url})");
     axum::serve(listener, app)

@@ -1351,10 +1351,7 @@ fn run_az_cli(args: &[&str]) -> Result<String, String> {
 
 pub fn validate_jwks_uri_scheme(jwks_uri: &str) -> Result<(), AuthError> {
     let lower = jwks_uri.trim().to_ascii_lowercase();
-    let is_loopback_http = lower.starts_with("http://127.0.0.1:")
-        || lower.starts_with("http://[::1]:")
-        || lower.starts_with("http://localhost:");
-    if lower.starts_with("https://") || is_loopback_http {
+    if fdai_contracts::loopback::is_https_or_loopback_http_url(&lower) {
         Ok(())
     } else {
         Err(AuthError::Unauthenticated(String::from(
@@ -1709,6 +1706,14 @@ pub fn verify_easy_auth_assertion_jwt_for_secret(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn jwks_uri_rejects_local_lookalike_hosts() {
+        assert!(validate_jwks_uri_scheme("http://127.0.0.1:9000/keys").is_ok());
+        assert!(validate_jwks_uri_scheme("https://login.microsoftonline.com/common/keys").is_ok());
+        assert!(validate_jwks_uri_scheme("http://localhost:x@evil.example/keys").is_err());
+        assert!(validate_jwks_uri_scheme("http://127.0.0.1:80@evil.example/keys").is_err());
+    }
 
     #[test]
     fn fail_closed_by_default_and_local_cli_enforces_token_and_loopback() {

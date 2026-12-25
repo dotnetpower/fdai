@@ -28,7 +28,12 @@
         if (panelBody && !fromPulse) panelBody.setAttribute("aria-busy", "true");
         try {
           if (pid === "settings-general") await hydrateGeneralPanel();
-          else if (pid === "settings-environment") await hydrateEnvironmentPanel({ fromPulse });
+          else if (pid === "settings-environment") {
+            await Promise.allSettled([
+              hydrateEnvironmentPanel({ fromPulse }),
+              window.fdaiSettingsEnvironmentVariables?.hydrate({ signal: ctrl.signal, fromPulse })
+            ]);
+          }
           else if (pid === "settings-provision") {
             if (window.fdaiSettingsProvision?.hydrate) {
               await window.fdaiSettingsProvision.hydrate({ signal: ctrl.signal, fromPulse });

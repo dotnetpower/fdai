@@ -834,7 +834,7 @@ pub fn run_affected_crates_range(
 ) -> Result<AffectedScope, String> {
     for r in [base_ref, head_ref] {
         let verify = Command::new("git")
-            .args(["rev-parse", "--verify", "--quiet", r])
+            .args(["rev-parse", "--verify", "--quiet", "--end-of-options", r])
             .current_dir(workspace_root)
             .output();
         let Ok(verify_out) = verify else {
@@ -846,7 +846,7 @@ pub fn run_affected_crates_range(
     }
 
     let diff = Command::new("git")
-        .args(["diff", "--name-only", base_ref, head_ref])
+        .args(["diff", "--name-only", "--end-of-options", base_ref, head_ref, "--"])
         .current_dir(workspace_root)
         .output()
         .map_err(|e| format!("git diff failed: {e}"))?;

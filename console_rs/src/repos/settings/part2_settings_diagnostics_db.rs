@@ -238,8 +238,11 @@ pub async fn fetch_settings_diagnostics_db(db: &DbHandle) -> Option<Value> {
     }))
 }
 
+/// `fact_owner` limits personal memory facts to that person. `None` is a local console, where one
+/// person owns everything.
 pub async fn fetch_settings_memory(
     db: &DbHandle,
+    fact_owner: Option<&str>,
     scope_filter: &str,
     search_q: &str,
 ) -> Option<Value> {
@@ -248,12 +251,14 @@ pub async fn fetch_settings_memory(
                       to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                       FROM operator_memory WHERE superseded_by IS NULL \
                       ORDER BY created_at DESC LIMIT 60";
-    let user_fact_sql = "SELECT memory_id, category, body, \
+    let owner = fact_owner.map_or_else(|| String::from("NULL"), pg_quote_literal);
+    let user_fact_sql = format!("SELECT memory_id, category, body, \
                          to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
                          coalesce(to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), ''), \
                          CASE WHEN expires_at IS NOT NULL THEN GREATEST(0, CEIL(EXTRACT(EPOCH FROM (expires_at - now())) / 86400.0))::bigint ELSE NULL END \
                          FROM user_memory_fact WHERE superseded_by IS NULL \
-                         ORDER BY created_at DESC LIMIT 60";
+                         AND principal_id = COALESCE({owner}, principal_id) \
+                         ORDER BY created_at DESC LIMIT 60");
     let comp_sql = "SELECT candidate_id, scope_kind, scope_ref, category, state, \
                     to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                     FROM memory_compaction_candidate \
@@ -281,7 +286,7 @@ pub async fn fetch_settings_memory(
     ) = tokio::join!(
         fetch_retention_policies(db),
         db.query_single_readonly(op_mem_sql),
-        db.query_single_readonly(user_fact_sql),
+        db.query_single_readonly(&user_fact_sql),
         db.query_single_readonly(comp_sql),
         db.query_single_readonly(onto_scopes_sql),
         db.query_single_readonly(onto_cnt_sql),

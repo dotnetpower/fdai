@@ -7,7 +7,7 @@
         <div class="chat-head-left">
           <button type="button" class="icon-btn" id="chatHistoryToggle" data-tip="대화 이력" aria-label="대화 이력 열기/닫기" aria-expanded="false">${ICONS.history}</button>
           <h3 class="chat-head-title">AI 어시스턴트</h3>
-          <span class="chat-ctx-pill" id="chatCtxBadge">${activeDomainLabel}</span>
+          <span class="chat-ctx-pill" id="chatCtxBadge">${escapeShellHtml(activeDomainLabel)}</span>
           <span class="cs-badge tone-neutral" id="chatLiveStatusPill"><span class="cs-dot"></span><span>확인 중</span></span>
         </div>
         <div class="chat-head-actions">
@@ -77,7 +77,7 @@
         <aside class="chat-inspector-pane" aria-label="대화 정보 및 AI 요약">
           <div class="insp-card">
             <div class="insp-title">대화 정보</div>
-            <div class="insp-kv"><span>대상 화면</span><strong id="chatInspContext">${activeDomainLabel}</strong></div>
+            <div class="insp-kv"><span>대상 화면</span><strong id="chatInspContext">${escapeShellHtml(activeDomainLabel)}</strong></div>
             <div class="insp-kv"><span>권한 경계</span><strong>조회 전용 · 실측 기준</strong></div>
           </div>
         </aside>
@@ -236,7 +236,7 @@
       renderHistoryItems();
       const inner = document.getElementById("chatTranscriptInner");
       if (inner) {
-        inner.innerHTML = `<div class="chat-turn-agent" data-chat-welcome="1"><div class="chat-turn-meta"><strong>Bragi</strong><span>새 대화 · ${currentPanelTitle}</span></div><div class="agent-prose"><p><strong>${currentPanelTitle}</strong> 컨텍스트로 새 대화를 시작했습니다. 아래 추천 질문을 누르거나 직접 입력하세요.</p></div><div class="chat-followups"><button type="button" class="signal-chip" data-starter-prompt="${currentPanelTitle}에서 가장 시급한 리스크 3건을 요약해 줘">시급한 리스크 3건 요약</button><button type="button" class="signal-chip" data-starter-prompt="승인 대기 중인 고위험(A3) 항목의 롤백 검증 상태를 알려줘">승인 대기 롤백 검증 확인</button><button type="button" class="signal-chip" data-starter-prompt="미수집·지연 수집기 원인과 연결 방법을 안내해 줘">미수집 지표 연결 안내</button></div></div>`;
+        inner.innerHTML = `<div class="chat-turn-agent" data-chat-welcome="1"><div class="chat-turn-meta"><strong>Bragi</strong><span>새 대화 · ${escapeShellHtml(currentPanelTitle)}</span></div><div class="agent-prose"><p><strong>${escapeShellHtml(currentPanelTitle)}</strong> 컨텍스트로 새 대화를 시작했습니다. 아래 추천 질문을 누르거나 직접 입력하세요.</p></div><div class="chat-followups"><button type="button" class="signal-chip" data-starter-prompt="${escapeShellHtml(currentPanelTitle)}에서 가장 시급한 리스크 3건을 요약해 줘">시급한 리스크 3건 요약</button><button type="button" class="signal-chip" data-starter-prompt="승인 대기 중인 고위험(A3) 항목의 롤백 검증 상태를 알려줘">승인 대기 롤백 검증 확인</button><button type="button" class="signal-chip" data-starter-prompt="미수집·지연 수집기 원인과 연결 방법을 안내해 줘">미수집 지표 연결 안내</button></div></div>`;
         inner.querySelectorAll("[data-starter-prompt]").forEach((b) => {
           b.addEventListener("click", () => appendUserAndAgentTurn(b.getAttribute("data-starter-prompt") || ""));
         });
@@ -657,7 +657,7 @@
         renderHistoryItems();
       }
       grounding.innerHTML = `
-        <div class="chat-turn-meta"><strong>Bragi · 운영 에이전트</strong><span class="cs-badge tone-live"><span class="cs-dot"></span>${chatTier.toUpperCase()} · ${chatMode === "operator" ? "운영자" : "에이전트 토론"}</span></div>
+        <div class="chat-turn-meta"><strong>Bragi · 운영 에이전트</strong><span class="cs-badge tone-live"><span class="cs-dot"></span>${escapeShellHtml(chatTier.toUpperCase())} · ${chatMode === "operator" ? "운영자" : "에이전트 토론"}</span></div>
         ${buildRichAgentReplyHtml({
           prose: replyText,
           proposalTitle: `작업 제안 초안 · ${currentPanelTitle} 후속 점검`,
@@ -790,7 +790,7 @@
       ];
       const safeCmdIconSrc = (raw) => {
         const s = String(raw || "").trim();
-        return (s.startsWith("/") && !s.startsWith("//") && !s.includes("\\")) ? s : "";
+        return (s.startsWith("/") && !/^\/[\t\r\n]*[\\/]/.test(s) && !s.includes("\\")) ? s : "";
       };
       const appendCmdHighlighted = (parent, text, query) => {
         const s = String(text || "");

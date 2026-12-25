@@ -1046,15 +1046,17 @@
             label = `운영 보류 ${bo.abstained}건`;
           }
         }
+        baseBadge.title = bo?.not_evaluated_reason_ko || "";
         baseBadge.className = `cs-badge tone-${tone}`;
         const dot = document.createElement("span");
         dot.className = "cs-dot";
         baseBadge.replaceChildren(dot, document.createTextNode(label));
       }
+      const notEvaluated = bo && !bo.evaluated && bo.not_evaluated_reason_ko ? `미평가: ${bo.not_evaluated_reason_ko}` : "";
       setRich("inspRuleCurrentState", govRuleTextFor(
-        rule.currentStateKo || `${rule.resLabel} 리소스가 '${rule.titleKo || rule.title}' 기준을 충족하지 못할 때 위반으로 탐지됩니다.`,
-        `A resource counts as a violation when it does not meet '${rule.titleEn || rule.id}'.`,
-        rule.currentStateEn
+        notEvaluated || rule.currentStateKo || `${rule.resLabel} 리소스가 '${rule.titleKo || rule.title}' 기준을 충족하지 못할 때 위반으로 탐지됩니다.`,
+        notEvaluated ? "FDAI does not evaluate this rule yet." : `A resource counts as a violation when it does not meet '${rule.titleEn || rule.id}'.`,
+        notEvaluated ? "" : rule.currentStateEn
       ));
       setRich("inspRuleRecommended", govRuleTextFor(
         govNamedRemediations(rule.recommendedConfigKo || rule.beforeAfter),
@@ -1277,7 +1279,7 @@
       const srcLink = document.getElementById("inspRuleSourceLink");
       const safeUrl = safeExternalHttpsUrl(ctrl.sourceUrl);
       const rawOps = cveDet && typeof cveDet.operations_link === "string" ? cveDet.operations_link : "";
-      const safeOpsLink = rawOps.length > 1 && rawOps.charAt(0) === "/" && rawOps.charAt(1) !== "/" ? rawOps : "";
+      const safeOpsLink = rawOps.length > 1 && rawOps.charAt(0) === "/" && !/^\/[\t\r\n]*[\\/]/.test(rawOps) ? rawOps : "";
       const targetHref = safeUrl || (cveDet?.runtime_detected ? safeOpsLink : "");
       if (srcRow && srcLink) {
         srcRow.hidden = !targetHref;
@@ -1832,6 +1834,9 @@
           } else {
             subId.appendChild(mkEl("span", { style: "color:var(--sig-sre-text);font-weight:600" }, `보류 ${bo.abstained}`));
           }
+        } else if (bo && bo.not_evaluated_reason_ko) {
+          subId.appendChild(document.createTextNode(" · "));
+          subId.appendChild(mkEl("span", { style: "color:var(--sig-sre-text);font-weight:600", title: bo.not_evaluated_reason_ko }, "미평가"));
         } else if (oe && oe.summary && Number(oe.summary.matched_total || 0) > 0) {
           subId.appendChild(document.createTextNode(" · "));
           subId.appendChild(mkEl("span", { style: "color:var(--sig-sre-text);font-weight:600" }, `확인 리소스 ${oe.summary.matched_total}개`));

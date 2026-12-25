@@ -45,7 +45,7 @@ for (const locale of ["en", "ko"] as const) {
 
   test(`${locale} mobile menu and diagram controls have honest state and touch targets`, async ({ page, isMobile }) => {
     await page.goto(`${prefix}get-started/`);
-    const menu = page.locator("starlight-menu-button button");
+    const menu = page.locator("button[popovertarget=starlight__sidebar]");
     if (await menu.isVisible()) {
       for (const control of [menu, page.locator("site-search button[data-open-modal]")]) {
         const box = await control.boundingBox();
@@ -53,12 +53,13 @@ for (const locale of ["en", "ko"] as const) {
         expect(box!.height).toBeGreaterThanOrEqual(44);
       }
       await menu.press("Enter");
-      await expect(menu).toHaveAttribute("aria-expanded", "true");
       const sidebar = page.locator("#starlight__sidebar");
+      // The browser derives the button's expanded state from the popover it controls.
       await expect(sidebar).toBeVisible();
+      expect(await sidebar.evaluate(el => el.matches(":popover-open"))).toBe(true);
       await sidebar.locator("a").first().focus();
       await page.keyboard.press("Escape");
-      await expect(menu).toHaveAttribute("aria-expanded", "false");
+      await expect(sidebar).toBeHidden();
       await expect(menu).toBeFocused();
     }
     if (isMobile) {

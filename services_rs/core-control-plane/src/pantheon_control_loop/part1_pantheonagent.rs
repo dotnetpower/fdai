@@ -207,9 +207,9 @@ pub struct PantheonLoopConfig {
 impl PantheonLoopConfig {
     #[must_use]
     pub fn from_env() -> Self {
-        let enabled = std::env::var("FDAI_PANTHEON_LOOP_ENABLED")
+        let enabled = fdai_contracts::runtime_settings::var("FDAI_PANTHEON_LOOP_ENABLED")
             .ok()
-            .or_else(|| std::env::var("FDAI_RULE_EVALUATOR_ENABLED").ok())
+            .or_else(|| fdai_contracts::runtime_settings::var("FDAI_RULE_EVALUATOR_ENABLED").ok())
             .map(|v| {
                 let low = v.trim().to_ascii_lowercase();
                 !matches!(low.as_str(), "0" | "false" | "off" | "no" | "disabled")
@@ -238,7 +238,7 @@ impl PantheonLoopConfig {
 
         let opa_bin = resolve_opa_binary();
 
-        let scan_interval_secs = std::env::var("FDAI_PANTHEON_SCAN_INTERVAL_SECS")
+        let scan_interval_secs = fdai_contracts::runtime_settings::var("FDAI_PANTHEON_SCAN_INTERVAL_SECS")
             .ok()
             .and_then(|v| v.trim().parse::<u64>().ok())
             .unwrap_or(DEFAULT_SCAN_INTERVAL_SECS)
@@ -1057,10 +1057,184 @@ pub(super) fn required_observed_prop_for_rule(rule_id: &str) -> Option<&'static 
         "sql-database.geo-redundant-backup" => Some("geo_redundant_backup_enabled"),
         "disk.snapshot-policy.required" => Some("snapshot_policy_present"),
         r if r.ends_with(".diagnostic-settings-required") => Some("diagnostic_settings"),
+        "managed-identity.role-assignment.no-wildcard-action" => Some("role_assignment_actions"),
+        "subscription.role-assignment.no-guest-privileged" => Some("guest_role_assignments"),
         r if r.contains("role-assignment") => Some("role_assignments"),
         "llm-endpoint.t2-proposer-unavailable" => Some("event_type"),
         "ops.change-summary" => Some("request_kind"),
+        // Judges live database sessions, which the inventory does not hold.
+        "postgresql-server.direct-query-tool-access" => Some("session"),
         _ => None,
+    }
+}
+
+/// Every NSG rule field the policies read, with the name they read it by.
+const NSG_RULE_FIELDS: &[(&str, &str)] = &[
+    ("protocol", "protocol"),
+    ("priority", "priority"),
+    ("source_address_prefix", "sourceAddressPrefix"),
+    ("source_address_prefixes", "sourceAddressPrefixes"),
+    ("source_port_range", "sourcePortRange"),
+    ("source_port_ranges", "sourcePortRanges"),
+    ("destination_address_prefix", "destinationAddressPrefix"),
+    ("destination_address_prefixes", "destinationAddressPrefixes"),
+    ("destination_port_range", "destinationPortRange"),
+    ("destination_port_ranges", "destinationPortRanges"),
+    (
+        "destination_application_security_groups",
+        "destinationApplicationSecurityGroups",
+    ),
+];
+
+/// Renames one ARM security rule for the policies. A field ARM left out, or sent as an empty
+/// list, stays absent: the policies test some of these fields only for presence.
+fn project_nsg_rule(rule: &Value) -> Value {
+    let arm = rule.get("properties").unwrap_or(rule);
+    let text = |key: &str| arm.get(key).and_then(Value::as_str).unwrap_or("");
+    let mut out = Map::new();
+    out.insert(String::from("direction"), json!(text("direction")));
+    out.insert(String::from("access"), json!(text("access")));
+    for (policy_name, arm_name) in NSG_RULE_FIELDS {
+        if let Some(value) = arm.get(*arm_name).filter(|v| {
+            !v.is_null() && !v.as_array().is_some_and(Vec::is_empty)
+        }) {
+            out.insert(String::from(*policy_name), value.clone());
+        }
+    }
+    Value::Object(out)
+}
+
+/// Projects backup, encryption, DDoS, and availability zone settings. Where ARM leaves a setting
+/// out to mean "not configured", the absence counts only when the collected record holds the
+/// other ARM properties, so a record cut to its size limit still abstains.
+fn project_backup_encryption_and_zones(
+    rt: &str,
+    inner: &Value,
+    arm: &Value,
+    props: &mut Map<String, Value>,
+    observed: &mut BTreeSet<String>,
+) {
+    let mut observe = |key: &str, value: Option<Value>| {
+        if let Some(value) = value {
+            props.insert(String::from(key), value);
+            observed.insert(String::from(key));
+        }
+    };
+    let collected = arm.as_object().is_some_and(|m| !m.is_empty());
+    match rt {
+        "object-storage" => {
+            // Azure accepts shared keys until the account turns them off.
+            if collected && arm.get("allowSharedKeyAccess").is_none_or(Value::is_null) {
+                observe("allow_shared_key_access", Some(json!(true)));
+            }
+            observe(
+                "infrastructure_encryption_enabled",
+                arm.get("encryption").filter(|e| e.is_object()).map(|e| {
+                    json!(e["requireInfrastructureEncryption"].as_bool().unwrap_or(false))
+                }),
+            );
+        }
+        "network.vnet" => observe(
+            "ddos_protection_plan_id",
+            collected.then(|| {
+                json!(arm
+                    .pointer("/ddosProtectionPlan/id")
+                    .and_then(Value::as_str)
+                    .unwrap_or(""))
+            }),
+        ),
+        "postgresql-server" => {
+            observe(
+                "backup_retention_days",
+                arm.pointer("/backup/backupRetentionDays")
+                    .filter(|v| v.is_number())
+                    .cloned(),
+            );
+            // Flexible servers always encrypt storage; ARM reports with whose key.
+            observe(
+                "encryption_at_rest_enabled",
+                arm.pointer("/dataEncryption/type")
+                    .and_then(Value::as_str)
+                    .map(|v| json!(!v.is_empty())),
+            );
+        }
+        "sql-database" => {
+            observe(
+                "zone_redundant",
+                arm.get("zoneRedundant").filter(|v| v.is_boolean()).cloned(),
+            );
+            observe(
+                "geo_redundant_backup_enabled",
+                arm.get("currentBackupStorageRedundancy")
+                    .or_else(|| arm.get("requestedBackupStorageRedundancy"))
+                    .and_then(Value::as_str)
+                    .map(|v| json!(v.to_ascii_lowercase().starts_with("geo"))),
+            );
+        }
+        "kubernetes-node-pool" => observe(
+            "availability_zones",
+            arm.get("availabilityZones")
+                .filter(|v| v.is_array())
+                .cloned()
+                .or_else(|| collected.then(|| json!([]))),
+        ),
+        "compute.vm-scale-set" | "cache" => {
+            observe("zones", inner.get("zones").filter(|v| v.is_array()).cloned());
+        }
+        _ => {}
+    }
+}
+
+/// Projects the settings the inventory read apart from the resource. A setting Azure did not answer
+/// for is absent here, so its rule abstains.
+fn project_observed_settings(
+    rt: &str,
+    arm: &Value,
+    props: &mut Map<String, Value>,
+    observed: &mut BTreeSet<String>,
+) {
+    let keys: &[&str] = match rt {
+        "object-storage" => &[
+            "diagnostic_settings",
+            "blob_soft_delete_enabled",
+            "blob_versioning_enabled",
+        ],
+        "secret-store" => &["diagnostic_settings", "age_days"],
+        "kubernetes-cluster" => &["diagnostic_settings"],
+        "postgresql-server" => &["diagnostic_settings", "ssl_enforcement"],
+        "sql-database" => &["diagnostic_settings", "tde_enabled", "audit_enabled"],
+        "disk" => &["snapshot_policy_present"],
+        "subscription" => &["role_assignments"],
+        _ => return,
+    };
+    let settings = &arm[crate::azure_inventory_observer::setting_reads::OBSERVED_SETTINGS_KEY];
+    for key in keys {
+        if let Some(value) = settings.get(*key).filter(|v| !v.is_null()) {
+            props.insert(String::from(*key), value.clone());
+            observed.insert(String::from(*key));
+        }
+    }
+    // A group can hold guests that this inventory does not list, so it hides the answer unless a
+    // guest is already known.
+    if let Some(grants) = settings["role_assignments"].as_array().filter(|_| rt == "subscription") {
+        let privileged = |grant: &&Value| {
+            matches!(
+                grant["role_name"].as_str(),
+                Some(
+                    "Owner"
+                        | "Contributor"
+                        | "User Access Administrator"
+                        | "Role Based Access Control Administrator"
+                )
+            )
+        };
+        let mut holders = grants
+            .iter()
+            .filter(privileged)
+            .map(|grant| grant["principal_type"].as_str().unwrap_or(""));
+        if holders.clone().any(|h| h == "Guest") || holders.all(|h| h == "User") {
+            observed.insert(String::from("guest_role_assignments"));
+        }
     }
 }
 
@@ -1083,14 +1257,12 @@ pub(super) fn project_resource_for_rego(id: &str, envelope: &Value) -> Option<Pr
     let mut props = Map::new();
     let mut observed = BTreeSet::new();
 
-    // Tags are always observed for ARM resources (an absent tag map means no tags on the resource).
-    let tags_val = inner
-        .get("tags")
-        .filter(|v| v.is_object())
-        .cloned()
-        .unwrap_or_else(|| json!({}));
-    props.insert(String::from("tags"), tags_val);
-    observed.insert(String::from("tags"));
+    // An absent tag map means the resource has no tags, unless the record was cut to its size limit.
+    let tags = inner.get("tags").filter(|v| v.is_object()).cloned();
+    if tags.is_some() || inner.get("_truncated").is_none() {
+        observed.insert(String::from("tags"));
+    }
+    props.insert(String::from("tags"), tags.unwrap_or_else(|| json!({})));
 
     // Identity type on VMs
     if rt == "compute.vm" {
@@ -1199,29 +1371,19 @@ pub(super) fn project_resource_for_rego(id: &str, envelope: &Value) -> Option<Pr
         observed.insert(String::from("ssl_enforcement"));
     }
 
+    project_backup_encryption_and_zones(&rt, inner, arm, &mut props, &mut observed);
+    project_observed_settings(&rt, arm, &mut props, &mut observed);
+
     // Network NSG security rules
     if let Some(rules) = arm.get("securityRules").and_then(Value::as_array) {
-        let mut norm_all = Vec::new();
-        let mut norm_in = Vec::new();
-        for r in rules {
-            let rp = r.get("properties").unwrap_or(r);
-            let dir = rp.get("direction").and_then(Value::as_str).unwrap_or("");
-            let acc = rp.get("access").and_then(Value::as_str).unwrap_or("");
-            let src = rp.get("sourceAddressPrefix").and_then(Value::as_str).unwrap_or("");
-            let port = rp.get("destinationPortRange").and_then(Value::as_str).unwrap_or("");
-            let item = json!({
-                "direction": dir,
-                "access": acc,
-                "source_address_prefix": src,
-                "destination_port_range": port,
-            });
-            norm_all.push(item.clone());
-            if dir.eq_ignore_ascii_case("Inbound") {
-                norm_in.push(item);
-            }
-        }
-        props.insert(String::from("security_rules"), Value::Array(norm_all));
-        props.insert(String::from("inbound_security_rules"), Value::Array(norm_in));
+        let all: Vec<Value> = rules.iter().map(project_nsg_rule).collect();
+        let inbound: Vec<Value> = all
+            .iter()
+            .filter(|r| r["direction"].as_str().is_some_and(|d| d.eq_ignore_ascii_case("Inbound")))
+            .cloned()
+            .collect();
+        props.insert(String::from("security_rules"), Value::Array(all));
+        props.insert(String::from("inbound_security_rules"), Value::Array(inbound));
         observed.insert(String::from("security_rules"));
         observed.insert(String::from("inbound_security_rules"));
     }

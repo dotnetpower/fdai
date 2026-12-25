@@ -199,12 +199,12 @@ pub(super) async fn api_operations_incident_intervention(
             .map(ToString::to_string)
             .unwrap_or_else(|| format!("inc-int-{corr_id}-{ts}"));
         let kv_key = format!("console_v1:operations:intervention:{corr_id}:{ts}");
-        let webhook_configured = std::env::var("FDAI_SLACK_OPS_WEBHOOK_URL")
+        let webhook_configured = fdai_contracts::runtime_settings::var("FDAI_SLACK_OPS_WEBHOOK_URL")
             .ok()
-            .or_else(|| std::env::var("FDAI_SLACK_WEBHOOK_URL").ok())
-            .or_else(|| std::env::var("FDAI_TEAMS_OPS_ENDPOINT").ok())
-            .or_else(|| std::env::var("FDAI_TEAMS_WEBHOOK_URL").ok())
-            .or_else(|| std::env::var("FDAI_ALERT_WEBHOOK_URL").ok())
+            .or_else(|| fdai_contracts::runtime_settings::var("FDAI_SLACK_WEBHOOK_URL").ok())
+            .or_else(|| fdai_contracts::runtime_settings::var("FDAI_TEAMS_OPS_ENDPOINT").ok())
+            .or_else(|| fdai_contracts::runtime_settings::var("FDAI_TEAMS_WEBHOOK_URL").ok())
+            .or_else(|| fdai_contracts::runtime_settings::var("FDAI_ALERT_WEBHOOK_URL").ok())
             .is_some_and(|v| !v.trim().is_empty());
         let target_status = req
             .target_status
@@ -1259,6 +1259,7 @@ pub(super) async fn api_code_security_source_context(
     match result {
         Ok(context) => json_no_store_response(StatusCode::OK, json!({"data": context})),
         Err(reason) => {
+            // fdai-ignore: fdai-ql/rust-log-injection reason=reason is one of the fixed codes of this module
             eprintln!("code_security_source_unavailable reason={reason}");
             unavailable(StatusCode::UNPROCESSABLE_ENTITY, &reason)
         }

@@ -187,8 +187,8 @@ export function renderGeometryControls(slide, sel, callbacks) {
       ]
         .map(
           (f) => `<div class="rp-scrub-field">
-            <span class="rp-scrub-label" data-scrub-key="${f.key}" title="좌우 드래그로 값 조절">${f.label}</span>
-            <input class="rp-scrub-input" id="rpGeom_${f.key}" data-geom-key="${f.key}" type="number" step="0.05" value="${f.val.toFixed(2)}" aria-label="${f.label} 좌표(인치)"/>
+            <span class="rp-scrub-label" data-scrub-key="${escapeHtml(f.key)}" title="좌우 드래그로 값 조절">${escapeHtml(f.label)}</span>
+            <input class="rp-scrub-input" id="rpGeom_${escapeHtml(f.key)}" data-geom-key="${escapeHtml(f.key)}" type="number" step="0.05" value="${escapeHtml(f.val.toFixed(2))}" aria-label="${escapeHtml(f.label)} 좌표(인치)"/>
           </div>`,
         )
         .join("")}

@@ -702,7 +702,7 @@ pub(super) async fn handle_mcp_post(
         .unwrap_or("")
         .trim();
     let params = req.get("params").cloned().unwrap_or_else(|| json!({}));
-    let caller = sanitize_caller_id(&headers, None);
+    let (caller, _) = verified_caller(&state, &headers).await;
     let correlation_id = resolve_correlation_id(&headers, method);
 
     {

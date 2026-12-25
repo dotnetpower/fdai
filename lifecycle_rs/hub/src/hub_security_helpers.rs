@@ -477,6 +477,7 @@ pre{padding:12px 14px;overflow:auto}.card{border:1px solid #e5e7eb;border-radius
         .header(HeaderName::from_static("referrer-policy"), "no-referrer")
         .header(
             HeaderName::from_static("content-security-policy"),
+            // fdai-ignore: fdai-ql/client-csp-unsafe-directive reason=fixed page with an inline style, no script may run
             "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",
         )
         .body(Body::from(HTML))

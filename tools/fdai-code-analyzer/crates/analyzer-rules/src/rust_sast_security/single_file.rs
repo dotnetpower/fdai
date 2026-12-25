@@ -1,12 +1,19 @@
 #![allow(unused_imports)]
 use super::*;
+use crate::rust_value_text::{named_function, FnText, RustFacts};
+use crate::rust_source_judge::{is_confirmed, Finding};
+use std::cell::{OnceCell, RefCell};
+use std::rc::Rc;
 
-pub(super) fn eval_rust_single_file(
-    edb: &CodeEdb,
+pub(super) fn eval_rust_single_file<'e>(
+    edb: &'e CodeEdb,
+    facts: &'e RustFacts<'e>,
     file_nodes: &[u32],
     adj: &BTreeMap<u32, Vec<u32>>,
+    source_has_harness: Option<bool>,
     hits: &mut Vec<RustSecurityHit>,
 ) {
+    let first_hit = hits.len();
     {
         let const_return_fns = compute_const_return_fns(edb, file_nodes);
         let scope_is_harness = file_nodes.iter().any(|&nid| {
@@ -324,14 +331,12 @@ pub(super) fn eval_rust_single_file(
             crate::rust_realworld_oracle::is_rust_ssrf_allowlist_guarded(&file_code_buf);
         let rw_sql_param_builder =
             crate::rust_realworld_oracle::is_rust_parameterized_sql_builder(&file_code_buf);
-        let file_has_harness = raw_file_src
-            .unwrap_or(&file_code_buf)
-            .to_ascii_lowercase()
-            .contains("benchmarkrequest")
-            || raw_file_src
-                .unwrap_or(&file_code_buf)
-                .to_ascii_lowercase()
-                .contains("fn handle(");
+        let file_code_low = file_code_buf.to_ascii_lowercase();
+        let file_has_harness = match (raw_file_src, source_has_harness) {
+            (Some(_), Some(known)) => known,
+            (Some(src), None) => is_harness_source(&src.to_ascii_lowercase()),
+            (None, _) => is_harness_source(&file_code_low),
+        };
         // Line-exact real-world pattern scan over each function block mapped to nearest EDB node
         if !file_has_harness {
             if let Some(src) = raw_file_src {
@@ -380,19 +385,29 @@ pub(super) fn eval_rust_single_file(
             }
         }
 
-        let tainted_sql = compute_tainted_for_file(edb, &active_nodes, adj, "sql", &const_return_fns);
-        let tainted_xss = compute_tainted_for_file(edb, &active_nodes, adj, "xss", &const_return_fns);
-        let tainted_cmd = compute_tainted_for_file(edb, &active_nodes, adj, "cmd", &const_return_fns);
-        let tainted_path = compute_tainted_for_file(edb, &active_nodes, adj, "path", &const_return_fns);
-        let tainted_ssrf = compute_tainted_for_file(edb, &active_nodes, adj, "ssrf", &const_return_fns);
-        let tainted_redirect = compute_tainted_for_file(edb, &active_nodes, adj, "redirect", &const_return_fns);
-        let tainted_ldap = compute_tainted_for_file(edb, &active_nodes, adj, "ldap", &const_return_fns);
-        let tainted_nosql = compute_tainted_for_file(edb, &active_nodes, adj, "nosql", &const_return_fns);
-        let tainted_log = compute_tainted_for_file(edb, &active_nodes, adj, "log", &const_return_fns);
-        let tainted_deser = compute_tainted_for_file(edb, &active_nodes, adj, "deser", &const_return_fns);
-        let tainted_int = compute_tainted_for_file(edb, &active_nodes, adj, "intoverflow", &const_return_fns);
-        let tainted_idx = compute_tainted_for_file(edb, &active_nodes, adj, "inputval", &const_return_fns);
-        let tainted_upload = compute_tainted_for_file(edb, &active_nodes, adj, "fileupload", &const_return_fns);
+        // Anything a caller passes may be wrong for a query or a shell line; for the other sinks only
+        // data that arrives with a request is untrusted.
+        let (service, text, request) = if scope_is_harness {
+            (TaintOrigin::Harness, TaintOrigin::Harness, TaintOrigin::Harness)
+        } else {
+            (TaintOrigin::ServiceParam, TaintOrigin::TextParam, TaintOrigin::Request)
+        };
+        let taint = |domain: &str, origin: TaintOrigin| {
+            compute_tainted_for_file(edb, &active_nodes, adj, domain, &const_return_fns, origin)
+        };
+        let tainted_sql = taint("sql", service);
+        let tainted_xss = taint("xss", service);
+        let tainted_cmd = taint("cmd", service);
+        let tainted_path = taint("path", text);
+        let tainted_ssrf = taint("ssrf", service);
+        let tainted_redirect = taint("redirect", service);
+        let tainted_ldap = taint("ldap", service);
+        let tainted_nosql = taint("nosql", service);
+        let tainted_log = taint("log", request);
+        let tainted_deser = taint("deser", service);
+        let tainted_int = taint("intoverflow", request);
+        let tainted_idx = taint("inputval", service);
+        let tainted_upload = taint("fileupload", service);
 
         let rguards = compute_rust_domain_guards(edb, &active_nodes);
         let guard_redirect = rguards.redirect;
@@ -410,6 +425,18 @@ pub(super) fn eval_rust_single_file(
         let guard_deser = rguards.deser;
         let guard_nosql = rguards.nosql;
 
+        // Function text is read once per function and only when a query is being judged.
+        let fn_texts: RefCell<BTreeMap<u32, Option<Rc<FnText<'_>>>>> = RefCell::new(BTreeMap::new());
+        let fn_text = |fn_id: u32| -> Option<Rc<FnText<'_>>> {
+            fn_texts
+                .borrow_mut()
+                .entry(fn_id)
+                .or_insert_with(|| {
+                    let f = named_function(edb, fn_id)?;
+                    Some(Rc::new(FnText::at_line(facts, raw_file_src?, f.span.start_line)))
+                })
+                .clone()
+        };
         let mut saw_read_dir = false;
         let mut saw_path_exists_or_meta = false;
         let mut saw_state_mutation_call: Option<u32> = None;
@@ -421,6 +448,16 @@ pub(super) fn eval_rust_single_file(
         let mut first_handle_nid: Option<u32> = None;
         let mut has_x_role_header = false;
         let mut has_unvalidated_param_save: Option<u32> = None;
+
+        let has_silent_index_default: OnceCell<bool> = OnceCell::new();
+        let silent_index_default = || {
+            file_nodes.iter().any(|&nid| {
+                edb.nodes.get(nid as usize).is_some_and(|n| {
+                    let s = edb.sym(n.code_snippet).to_ascii_lowercase();
+                    s.contains("parse().unwrap_or(0)") && (s.contains("idx") || s.contains("index"))
+                })
+            })
+        };
 
         for &nid in &active_nodes {
             let Some(n) = edb.nodes.get(nid as usize) else {
@@ -459,10 +496,22 @@ pub(super) fn eval_rust_single_file(
                     || sl.contains("updates.push(format!(")
                     || (sl.contains("format!(")
                         && (sl.contains(" and ") || sl.contains(" order by ") || sl.contains(" like '%{}%'"))
-                        && (file_code_buf.to_ascii_lowercase().contains("select ")
-                            || file_code_buf.to_ascii_lowercase().contains("update ")))
+                        && (file_code_low.contains("select ")
+                            || file_code_low.contains("update ")))
                     || (ql.contains("sqlx::query") && sl.contains("sqlx::query(sql)") && !sl.contains("bind(")));
-            let is_dynamic_sql_sink = looks_like_sql_format(&sl)
+            // Outside the harness the statement text is at hand: the literal has to be SQL and at least
+            // one value in it has to be neither a number, a constant, nor quoted.
+            let judged_format = !file_has_harness && sl.contains("format!") && raw_file_src.is_some();
+            let formats_unquoted_sql = judged_format
+                && FnText::formats_sql(sn)
+                && fn_text(n.enclosing_fn).is_none_or(|t| t.formats_unquoted_sql(sn));
+            let is_dynamic_sql_builder_push = if judged_format {
+                is_dynamic_sql_builder_push && formats_unquoted_sql
+            } else {
+                is_dynamic_sql_builder_push
+            };
+            let is_dynamic_sql_sink = (!judged_format && looks_like_sql_format(&sl))
+                || (judged_format && sl.starts_with("format!") && formats_unquoted_sql)
                 || is_dynamic_sql_builder_push
                 || ((ql.contains("sqlx::query")
                     || ql.contains("sql_query")
@@ -471,7 +520,15 @@ pub(super) fn eval_rust_single_file(
                     || ql.contains(".query_map"))
                     && !sl.contains("bind(")
                     && !sl.contains("params![")
-                    && (sl.contains("format!(") || sl.contains("&query") || sl.contains("&sql") || sl.contains("(sql)")));
+                    && (sl.contains("format!(") || sl.contains("&query") || sl.contains("&sql") || sl.contains("(sql)"))
+                    && (!judged_format || formats_unquoted_sql));
+            // `db.execute(&sql)`: judged by what `sql` was built from in this function.
+            let passes_inert_sql = !file_has_harness
+                && !judged_format
+                && raw_file_src.is_some()
+                && n.kind == NodeKind::CallSite
+                && fn_text(n.enclosing_fn).is_some_and(|t| t.passes_inert_statement(sn));
+            let is_dynamic_sql_sink = is_dynamic_sql_sink && !passes_inert_sql;
             if !guard_sql && is_dynamic_sql_sink && (tainted_sql.contains(&nid) || is_dynamic_sql_builder_push) {
                 hits.push((
                     nid,
@@ -847,15 +904,9 @@ pub(super) fn eval_rust_single_file(
             }
 
             // 14. Improper Input Validation (CWE-20) — unchecked slice/vec indexing, silent parse().unwrap_or(0) index coercion, or unvalidated business record input
-            let has_silent_index_default = file_nodes.iter().any(|&fnid| {
-                edb.nodes.get(fnid as usize).is_some_and(|fn_n| {
-                    let s = edb.sym(fn_n.code_snippet).to_ascii_lowercase();
-                    s.contains("parse().unwrap_or(0)") && (s.contains("idx") || s.contains("index"))
-                })
-            });
             if ty == "IndexExpr"
-                && ((!guard_idx && !has_valid_input_check) || has_silent_index_default)
                 && tainted_idx.contains(&nid)
+                && ((!guard_idx && !has_valid_input_check) || *has_silent_index_default.get_or_init(silent_index_default))
             {
                 hits.push((
                     nid,
@@ -1371,6 +1422,68 @@ pub(super) fn eval_rust_single_file(
                 ));
             }
         }
+
+        // The number checks above look for a test anywhere in the file; a value parsed from a request
+        // needs one in its own function.
+        if !file_has_harness {
+            let reported: BTreeSet<u32> = hits[first_hit..].iter().filter(|h| h.1.ends_with("rust-integer-overflow")).map(|h| h.0).collect();
+            for &nid in &active_nodes {
+                let Some(n) = edb.nodes.get(nid as usize) else {
+                    continue;
+                };
+                if edb.sym(n.type_name) != "Binary" || reported.contains(&nid) {
+                    continue;
+                }
+                let code = edb.sym(n.code_snippet);
+                if fn_text(n.enclosing_fn).is_some_and(|f| f.overflows_on_request_number(code)) {
+                    hits.push((
+                        nid,
+                        "fdai-ql/rust-integer-overflow",
+                        "CWE-190",
+                        "Arithmetic on a number parsed from a request can overflow",
+                        "warning",
+                    ));
+                }
+            }
+        }
+
+        // Outside the single-file harness a name match is only a lead; the source decides.
+        if !file_has_harness {
+            let mut from_request: BTreeMap<&str, BTreeSet<u32>> = BTreeMap::new();
+            let mut random_reported: BTreeSet<u32> = BTreeSet::new();
+            let mut kept = first_hit;
+            for i in first_hit..hits.len() {
+                let hit = hits[i];
+                let Some(n) = edb.nodes.get(hit.0 as usize) else {
+                    continue;
+                };
+                let name = edb.sym(n.name);
+                let domain = [("path-traversal", "path"), ("command-injection", "cmd"), ("ssrf", "ssrf"), ("unrestricted-upload", "fileupload")]
+                    .iter()
+                    .find_map(|(rule, domain)| hit.1.ends_with(rule).then_some(*domain));
+                let finding = Finding {
+                    rule: hit.1,
+                    code: edb.sym(n.code_snippet),
+                    name: name.rsplit("::").next().unwrap_or(name),
+                    from_request: domain.is_some_and(|d| {
+                        from_request.entry(d).or_insert_with(|| taint(d, TaintOrigin::Request)).contains(&hit.0)
+                    }),
+                };
+                let scope = fn_text(n.enclosing_fn);
+                if !is_confirmed(&finding, scope.as_deref()) {
+                    continue;
+                }
+                // One clock expression is several nested calls; one of them names the problem.
+                if hit.1.ends_with("rust-weak-random") {
+                    let f = named_function(edb, n.enclosing_fn).map_or(hit.0, |f| f.id);
+                    if !random_reported.insert(f) {
+                        continue;
+                    }
+                }
+                hits[kept] = hit;
+                kept += 1;
+            }
+            hits.truncate(kept);
+        }
     }
 }
-

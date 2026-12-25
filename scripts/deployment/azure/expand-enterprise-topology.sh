@@ -318,6 +318,17 @@ elif [[ "$_kv_rc" -ne 3 ]]; then
   exit 1
 fi
 
+# CA certificate of a self-hosted database; empty for a managed one.
+if [[ "$RUNTIME" == "aca" ]]; then
+  PG_CA_PEM=""
+  if jq -e --arg n "$FDAI_PG_CA_NAME" --arg core "$CA_CORE_NAME" \
+    'any(.[]? | select(.name == $core) | .properties.configuration.secrets[]?; .name == $n)' <<<"$APPS_JSON" >/dev/null; then
+    PG_CA_PEM="$(az_read containerapp secret show -g "$RG" -n "$CA_CORE_NAME" --secret-name "$FDAI_PG_CA_NAME" -o json | jq -r '.value // empty')"
+  fi
+else
+  PG_CA_PEM="$(fdai_pg_tls_aks_ca "$K8S_NAMESPACE")"
+fi
+
 # Helper: resolve internal HTTPS ACA URL using environment default domain
 aca_internal_https_url() {
   local app="$1"
@@ -390,7 +401,7 @@ upsert_aca_internal_app() {
           }] + $sidecars)
         }
       }
-    }' | put_aca_definition "containerApps/${app_name}"
+    }' | fdai_pg_tls_aca_mount "$PG_CA_PEM" | put_aca_definition "containerApps/${app_name}"
 }
 
 upsert_aca_cron_job() {
@@ -432,7 +443,7 @@ upsert_aca_cron_job() {
           }]
         }
       }
-    }' | put_aca_definition "jobs/${job_name}"
+    }' | fdai_pg_tls_aca_mount "$PG_CA_PEM" | put_aca_definition "jobs/${job_name}"
 }
 
 # 2. Deploy incremental workloads + CronJobs + internal wiring
@@ -516,7 +527,7 @@ else
     while IFS= read -r doc; do
       if jq -e '.kind == "Deployment" or .kind == "CronJob"' <<<"$doc" >/dev/null; then
         jq -c 'walk(if type == "object" and has("envFrom") then del(.envFrom) else . end)' <<<"$doc" \
-          | fdai_kv_aks_attach "$class" "${_TOPOLOGY_KEYS[@]}"
+          | fdai_kv_aks_attach "$class" "${_TOPOLOGY_KEYS[@]}" | fdai_pg_tls_aks_mount "$PG_CA_PEM"
       else
         printf '%s\n' "$doc"
       fi
@@ -541,6 +552,7 @@ metadata:
   name: fdai-executor-sa
   annotations:
     azure.workload.identity/client-id: "${UAMI_EXEC_CLIENT}"
+automountServiceAccountToken: false
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -696,6 +708,7 @@ metadata:
   name: fdai-ingestion-sa
   annotations:
     azure.workload.identity/client-id: "${UAMI_ING_CLIENT}"
+automountServiceAccountToken: false
 ---
 apiVersion: apps/v1
 kind: Deployment

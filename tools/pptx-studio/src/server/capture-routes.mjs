@@ -87,7 +87,7 @@ export async function validateCaptureTargetUrl(rawUrl, { allowExternal = false }
   return { ok: true, url: parsed.toString(), isLoopback: false };
 }
 
-async function runPlaywrightCapture({ url, viewportWidth, viewportHeight, selector, waitMs }) {
+async function runPlaywrightCapture({ url, isLoopback, viewportWidth, viewportHeight, selector, waitMs }) {
   const { chromium } = loadPlaywright();
   const browser = await chromium.launch({
     headless: true,
@@ -98,11 +98,27 @@ async function runPlaywrightCapture({ url, viewportWidth, viewportHeight, select
       viewport: { width: viewportWidth, height: viewportHeight },
       deviceScaleFactor: 2,
     });
+    const isAllowed = async (target) => {
+      const check = await validateCaptureTargetUrl(target, { allowExternal: true });
+      return check.ok && !check.isLoopback;
+    };
+    if (!isLoopback) {
+      // An approved external page must not pull this machine's or the private network's pages into the picture.
+      await page.route("**/*", async (route) => {
+        const target = route.request().url();
+        if (/^(?:data|blob):/i.test(target) || (await isAllowed(target))) await route.continue();
+        else await route.abort("blockedbyclient");
+      });
+    }
     const resp = await page.goto(url, { waitUntil: "domcontentloaded", timeout: 20000 });
     if (!resp || resp.status() >= 400) {
       throw new Error(`페이지 응답 오류 (HTTP ${resp?.status() ?? "timeout"})`);
     }
     await page.waitForTimeout(waitMs);
+    // Redirects are not intercepted by page.route, so check where the page ended up.
+    if (!isLoopback && !(await isAllowed(page.url()))) {
+      throw new Error("외부 페이지가 사설망 또는 로컬 주소로 이동해 캡처를 중단했습니다.");
+    }
     const title = await page.title().catch(() => "");
     let pngBuffer;
     if (selector) {
@@ -156,6 +172,7 @@ export async function handleCaptureRoutes(req, res, pathname) {
 
     const { pngBuffer, title } = await runPlaywrightCapture({
       url: check.url,
+      isLoopback: check.isLoopback,
       viewportWidth,
       viewportHeight,
       selector,

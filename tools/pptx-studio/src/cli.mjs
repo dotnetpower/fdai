@@ -1,6 +1,6 @@
 /** CLI and shared deck-build pipeline for @fdai/pptx-studio: Slide IR v2 -> Keynote OOXML .pptx + HTML preview + gates. */
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { basename, dirname, resolve } from "node:path";
+import { basename, dirname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { registerCustomTheme, resolveTheme } from "./themes.mjs";
 import { runFactCheck } from "./fact-check.mjs";
@@ -26,6 +26,7 @@ import { collectIconRefsFromScenes } from "./assets/icon-registry.mjs";
 import { renderMathSvg, renderQrSvg } from "./assets/qr-and-math.mjs";
 import { normalizeSvgForPowerPoint, sanitizeSvg } from "./assets/svg-sanitizer.mjs";
 import { buildFallbackConsoleSvg, rasterizeAssets } from "./assets/svg-rasterizer.mjs";
+import { escXml } from "./xml-utils.mjs";
 
 const STUDIO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const REPO_ROOT = resolve(STUDIO_ROOT, "../..");
@@ -51,11 +52,17 @@ function parseArgs(argv) {
   return args;
 }
 
-export function resolveAssetPath(assetPath, irDir) {
-  if (assetPath.startsWith("@repo/")) {
-    return resolve(REPO_ROOT, assetPath.slice(6));
+/**
+ * @param {string} assetPath
+ * @param {string} irDir
+ * @param {{ confine?: boolean }} [opts] confine: the IR came over HTTP, so it may only name images in this repository
+ */
+export function resolveAssetPath(assetPath, irDir, { confine = false } = {}) {
+  const target = assetPath.startsWith("@repo/") ? resolve(REPO_ROOT, assetPath.slice(6)) : resolve(irDir, assetPath);
+  if (confine && (!target.startsWith(REPO_ROOT + sep) || !/\.(?:svg|png|jpe?g|webp|gif)$/i.test(target))) {
+    throw new Error("Asset path must be an image inside the repository.");
   }
-  return resolve(irDir, assetPath);
+  return target;
 }
 
 export async function loadDefaultPolicy(policyPath = DEFAULT_POLICY_PATH) {
@@ -78,6 +85,7 @@ function decodeImageDataUrl(dataUrl) {
 export async function compileDeckInMemory({
   ir,
   irDir = resolve(STUDIO_ROOT, "samples"),
+  confineAssets = false,
   factsDoc = null,
   policyDoc = null,
   themeOverride = null,
@@ -148,7 +156,7 @@ export async function compileDeckInMemory({
         mediaRegistry.set(`slide-bg-${slide.id}`, decoded);
       }
     } else if (slide.backgroundImage?.path) {
-      const absBg = resolveAssetPath(slide.backgroundImage.path, irDir);
+      const absBg = resolveAssetPath(slide.backgroundImage.path, irDir, { confine: confineAssets });
       const data = await readFile(absBg);
       const rawExt = (absBg.match(/\.([a-z0-9]+)$/i)?.[1] ?? "jpeg").toLowerCase();
       mediaRegistry.set(`slide-bg-${slide.id}`, {
@@ -178,7 +186,7 @@ export async function compileDeckInMemory({
           const hits = searchIcons(String(el.iconId ?? el.query ?? "azure"));
           const hit = hits[0];
           if (hit?.path) {
-            rawSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="${el.color || "#0F172A"}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${hit.path}"/></svg>`;
+            rawSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="${escXml(el.color || "#0F172A")}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${hit.path}"/></svg>`;
           }
         }
         const safeSvg = rawSvg ? sanitizeSvg(rawSvg) : "";
@@ -216,7 +224,7 @@ export async function compileDeckInMemory({
       }
       continue;
     }
-    const absFile = resolveAssetPath(asset.path, irDir);
+    const absFile = resolveAssetPath(asset.path, irDir, { confine: confineAssets });
     if (asset.kind === "svg") {
       const rawSvg = await readFile(absFile, "utf8");
       const svgText = normalizeSvgForPowerPoint(rawSvg);
@@ -489,6 +497,7 @@ async function main() {
     }
     const ir = JSON.parse(await readFile(resolve(irPath), "utf8"));
     const policy = await loadDefaultPolicy(typeof args.policy === "string" ? args.policy : DEFAULT_POLICY_PATH);
+    // fdai-ignore: fdai-ql/hot-causal-zero-shot-redos reason=the pattern comes from the policy file of the person who runs the tool
     const report = runCopyGuard(ir, policy);
     console.log(JSON.stringify(report, null, 2));
     if (!report.passed) {

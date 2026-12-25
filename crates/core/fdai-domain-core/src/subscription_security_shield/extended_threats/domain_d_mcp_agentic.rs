@@ -85,8 +85,10 @@ fn check_det_039(ev: &ExtendedRuntimeEvent, out: &mut Vec<ExtendedThreatFinding>
 fn check_det_040(ev: &ExtendedRuntimeEvent, out: &mut Vec<ExtendedThreatFinding>) {
     let origin = attr(&ev.attributes, "origin").to_ascii_lowercase();
     let host = attr(&ev.attributes, "host").to_ascii_lowercase();
-    let bad_o = !origin.is_empty() && !origin.starts_with("http://127.0.0.1") && !origin.starts_with("http://localhost");
-    let bad_h = !host.is_empty() && !host.starts_with("127.0.0.1") && !host.starts_with("localhost");
+    let is_local = |host: Option<&str>| matches!(host, Some("127.0.0.1" | "localhost"));
+    let bad_o = !origin.is_empty()
+        && !(origin.starts_with("http://") && is_local(fdai_contracts::loopback::loopback_url_host(&origin)));
+    let bad_h = !host.is_empty() && !is_local(fdai_contracts::loopback::loopback_authority_host(&host));
     if bad_o || bad_h {
         out.push(make_finding("DET-040", DOM, AttackPathSeverity::Critical, &["T1189"], &ev.actor, &ev.target_resource, &ev.subscription_id, ev.timestamp_ms, None, false, "Local MCP HTTP endpoint received cross-origin DNS Rebinding/CSRF call", "로컬 MCP SSE/HTTP 서버에 외부 Origin/Host 기반 DNS Rebinding/CSRF가 시도되었습니다.", vec![format!("origin={origin}"), format!("host={host}")]));
     }
@@ -158,5 +160,19 @@ mod tests {
         for n in 34..=44 {
             assert!(ids.contains(&format!("DET-{n:03}")), "missing DET-{n:03}");
         }
+    }
+
+    #[test]
+    fn mcp_request_from_a_local_lookalike_host_is_reported() {
+        let count = |origin: &str, host: &str| {
+            let b = ExtendedTelemetryBundle {
+                runtime_events: vec![ev("mcp_local_http_request", &[("origin", origin), ("host", host)])],
+                ..Default::default()
+            };
+            evaluate_domain_d(&b).iter().filter(|f| f.detector_id == "DET-040").count()
+        };
+        assert_eq!(count("http://localhost:3000", "127.0.0.1:8787"), 0);
+        assert_eq!(count("http://localhost.attacker.invalid", "127.0.0.1:8787"), 1);
+        assert_eq!(count("http://127.0.0.1:3000", "127.0.0.1.attacker.invalid:8787"), 1);
     }
 }

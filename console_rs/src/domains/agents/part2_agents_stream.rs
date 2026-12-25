@@ -444,20 +444,10 @@ pub(super) fn core_delib_http_client() -> &'static HyperClient<ServiceHttpConnec
     })
 }
 
-pub(super) fn is_loopback_origin(raw: &str) -> bool {
-    let low = raw.trim().to_ascii_lowercase();
-    low.starts_with("http://127.0.0.1")
-        || low.starts_with("http://localhost")
-        || low.starts_with("http://[::1]")
-        || low.starts_with("https://127.0.0.1")
-        || low.starts_with("https://localhost")
-}
-
 pub(super) async fn require_deliberation_write_guard(
     headers: &HeaderMap,
     state: &AppState,
 ) -> Result<String, Response> {
-    let _ = is_loopback_origin("http://127.0.0.1");
     let require_remote_cred = !crate::upstream::is_loopback_base_url(&state.operator_url);
     let policy = crate::mutation_auth::MutationAuthPolicy {
         allow_contributor: true,

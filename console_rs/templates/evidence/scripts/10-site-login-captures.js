@@ -279,7 +279,12 @@
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({})
     })
-      .then(function (r) { return r.json(); })
+      .then(function (r) {
+        return r.json().then(function (data) {
+          if (!r.ok) { throw new Error((data && data.error) || ("HTTP " + r.status)); }
+          return data;
+        });
+      })
       .then(function (data) {
         renderSnapshot(data);
         setStatusBar(bar, tSite(

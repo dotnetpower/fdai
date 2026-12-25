@@ -20,6 +20,7 @@ SUB=11111111-2222-3333-4444-555555555555
 if [[ "${MOCK_KV:-0}" == 1 ]]; then
   secrets='[{"name":"fdai-database-url","keyVaultUrl":"https://kv-top.vault.azure.net/secrets/fdai-database-url","identity":"/ids/core"},{"name":"operator-control-token","keyVaultUrl":"https://kv-top.vault.azure.net/secrets/operator-control-token","identity":"/ids/core"}]'
 else secrets='[{"name":"fdai-database-url"},{"name":"operator-control-token"}]'; fi
+[[ "${MOCK_CA:-0}" == 1 ]] && secrets="$(jq -c '. + [{name:"fdai-postgres-ca"}]' <<<"$secrets")"
 case "$*" in
   "account show"*) echo "$SUB" ;;
   "cloud show"*) echo '{}' ;;
@@ -32,6 +33,7 @@ case "$*" in
   "containerapp job list"*) echo '[]' ;;
   "containerapp revision list"*) echo rev-1 ;;
   "containerapp list"*) jq -cn --argjson s "$secrets" '[{name:"ca-core", properties:{configuration:{secrets:$s}, template:{containers:[{image:"acr/fdai-core-control-plane:1"}]}}},{name:"ca-ops", properties:{template:{containers:[{image:"acr/fdai-operator-service:1"}]}}}]' ;;
+  "containerapp secret show"*"fdai-postgres-ca"*) echo '{"name":"fdai-postgres-ca","value":"ca-line-1\nca-line-2\n"}' ;;
   "containerapp update"*|"identity create"*|"role assignment create"*|"aks get-credentials"*|"identity federated-credential create"*) : ;;
   "identity show"*) n="$(arg -n "$@")"; case "$(arg --query "$@")" in id) echo "/ids/$n" ;; principalId) echo "principal-$n" ;; *) echo "client-$n" ;; esac ;;
   "aks show"*) echo https://issuer.example.invalid/ ;;
@@ -57,6 +59,7 @@ case "$*" in
     if [[ "${MOCK_KV:-0}" == 1 ]]; then echo '{"items":[{"metadata":{"name":"fdai-kv-core"},"spec":{"parameters":{"keyvaultName":"kv-top","tenantId":"tenant-top"}}}]}'
     else echo "error: the server doesn't have a resource type \"secretproviderclass\"" >&2; exit 1; fi ;;
   *"get secret fdai-kv-"*) jq -cn '{data:{FDAI_DATABASE_URL:("dsn-top"|@base64), FDAI_STATE_STORE_DSN:("dsn-top"|@base64), FDAI_OPERATOR_CONTROL_TOKEN:("token-top"|@base64)}}' ;;
+  *"get configmap fdai-postgres-ca"*) [[ "${MOCK_CA:-0}" != 1 ]] || echo '{"data":{"ca.crt":"ca-line-1\nca-line-2\n"}}' ;;
   *"create --dry-run=client -f - -o json")
     # Enough of the manifest for the script: kind, name, and a container that still has envFrom.
     # Like kubectl, a client dry run writes the namespace into every object.
@@ -93,6 +96,16 @@ for pair in ca-fdai-executor:executor caj-fdai-canary:executor ca-fdai-ingestion
 done
 [[ "$(sort -u "$MOCK_DIR/grants" | wc -l)" -eq 4 ]] || fail "each identity gets two secrets"
 
+echo "[test] 1b. ACA with a self-hosted database: every new app and job gets the CA file"
+MOCK_CA=1 MOCK_KV=1 run --runtime aca
+[[ "$RC" -eq 0 ]] || fail "exit $RC"
+for n in ca-fdai-executor caj-fdai-canary ca-fdai-ingestion ca-fdai-doc-worker caj-fdai-cost-collector; do
+  jq -e '(.properties.configuration.secrets | length == 3 and any(.name == "fdai-postgres-ca" and .value == "ca-line-1\nca-line-2"))
+    and .properties.template.volumes[0].storageType == "Secret"
+    and .properties.template.containers[0].volumeMounts == [{volumeName:"fdai-postgres-ca", mountPath:"/etc/fdai/pg-ca"}]' \
+    "$MOCK_DIR/put-${n}.json" >/dev/null || fail "${n} has no CA file"
+done
+
 echo "[test] 2. ACA without Key Vault: values are copied as before, and nobody gets a vault role"
 run --runtime aca
 [[ "$RC" -eq 0 && ! -f "$MOCK_DIR/grants" ]] || fail "exit $RC"
@@ -114,6 +127,14 @@ grep -v '^---' "$MOCK_DIR/applied" | jq -es '
       == ["fdai-kv-executor=client-uami-fdai-executor=tenant-top", "fdai-kv-ingestion=client-uami-fdai-ingestion=tenant-top"]
     and classes("Deployment") == {"fdai-isolated-executor":["fdai-kv-executor"], "fdai-document-ingestion-api":["fdai-kv-ingestion"], "fdai-document-processing-worker":["fdai-kv-ingestion"]}
     and classes("CronJob") == {"fdai-canary":["fdai-kv-executor"], "fdai-cost-collector":["fdai-kv-ingestion"]}' >/dev/null || fail "AKS manifests"
+
+echo "[test] 4b. AKS with a self-hosted database: every workload mounts the CA file"
+MOCK_CA=1 MOCK_KV=1 run --runtime aks
+[[ "$RC" -eq 0 ]] || fail "exit $RC"
+grep -v '^---' "$MOCK_DIR/applied" | jq -es '
+  [.[] | if .kind == "List" then .items[] else . end | select(.kind == "Deployment" or .kind == "CronJob")]
+  | length == 5 and all(.[]; ([.. | objects | select(.mountPath? == "/etc/fdai/pg-ca")] | length == 1)
+      and ([.. | objects | .configMap?.name // empty] == ["fdai-postgres-ca"]))' >/dev/null || fail "CA mount"
 
 echo "[test] 5. AKS without Key Vault: workloads keep the shared Secrets"
 run --runtime aks

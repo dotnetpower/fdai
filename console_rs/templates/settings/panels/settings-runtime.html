@@ -26,10 +26,10 @@
                 <div class="settings-group">
                   <div class="insp-title">조정 가능한 실행 · 위험 한도 정책</div>
                   <div class="settings-row" data-sl-item-id="policy:autonomy-profile" data-fdai-nav-row="1" tabindex="0">
-                    <div><strong>자율성 프로필 (고영향 변경)</strong><div class="wb-item-sub">변경 시 조치를 제안만 할지, 단일·다중 승인 후 실행할지 전체 제어 방식이 바뀝니다.</div></div>
+                    <div><strong>자율성 프로필 (고영향 변경)</strong><div class="wb-item-sub">엄격 조회 전용을 고르면 승인한 조치도 실행하지 않습니다. 나머지 두 프로필은 모두 승인자 한 명의 승인을 받아야 실행합니다.</div></div>
                     <select class="cs-select" id="slAutonomyProfile" aria-label="자율성 프로필" data-sl-control data-high-impact="true" data-initial-value="multi-operator-shadow">
                       <option value="multi-operator-shadow" selected>다중 운영자 · 시범 관찰 기본</option>
-                      <option value="single-operator-prod">단일 운영자 운영 모드 (비승인 차단 유지)</option>
+                      <option value="single-operator-prod">단일 운영자 (승인 절차는 다중 운영자와 같음)</option>
                       <option value="strict-readonly">엄격 조회 전용 (모든 변경 차단)</option>
                     </select>
                   </div>
@@ -60,23 +60,17 @@
                     </select>
                   </div>
                   <div class="settings-row" data-sl-item-id="policy:turn-budget">
-                    <div><strong>조사 에이전트 단일 턴 최대 예산 (초)</strong><div class="wb-item-sub" id="slTurnBudgetHint">환경 기본값: 30초 · 허용 범위 10~300초</div></div>
-                    <input type="number" class="cs-input" id="slTurnBudget" maxlength="3" min="10" max="300" value="60" style="min-width:100px;width:100px" aria-label="조사 턴 예산 초" aria-describedby="slTurnBudgetHint" aria-invalid="false" data-sl-control data-initial-value="60">
+                    <div><strong>에이전트 토론 한 차례의 최대 시간 (초)</strong><div class="wb-item-sub" id="slTurnBudgetHint">저장하지 않으면 일반 모델 22초, 심층 추론 모델 35초 · 허용 범위 10~300초</div></div>
+                    <input type="number" class="cs-input" id="slTurnBudget" maxlength="3" min="10" max="300" value="35" style="min-width:100px;width:100px" aria-label="에이전트 토론 한 차례의 최대 시간 (초)" aria-describedby="slTurnBudgetHint" aria-invalid="false" data-sl-control data-initial-value="35">
                   </div>
                   <div class="settings-row" data-sl-item-id="policy:batch-concurrency">
-                    <div><strong>배치 동시 실행 상한</strong><div class="wb-item-sub" id="slBatchConcHint">환경 기본값: 2 · 폭주 방지를 위한 동시성 제한 (1~4)</div></div>
-                    <input type="number" class="cs-input" id="slBatchConcurrency" maxlength="2" min="1" max="4" value="2" style="min-width:100px;width:100px" aria-label="배치 동시 실행 상한" aria-describedby="slBatchConcHint" aria-invalid="false" data-sl-control data-initial-value="2">
+                    <div><strong>에이전트 토론 동시 실행 상한</strong><div class="wb-item-sub" id="slBatchConcHint">저장하지 않으면 1 · 한도를 넘는 토론은 시작하지 않습니다 (1~4)</div></div>
+                    <input type="number" class="cs-input" id="slBatchConcurrency" maxlength="2" min="1" max="4" value="1" style="min-width:100px;width:100px" aria-label="에이전트 토론 동시 실행 상한" aria-describedby="slBatchConcHint" aria-invalid="false" data-sl-control data-initial-value="1">
                   </div>
-                  <details class="cs-disclosure" id="slRuntimeJsonDisclosure" data-sl-item-id="policy:availability-policy" style="margin-top:4px">
-                    <summary><span>고급 · 리소스 가용성 탐지 정책 (JSON)</span><span class="disc-meta" id="slJsonStatus">JSON 구문 유효 · 정적 안전 규칙 검증 통과</span></summary>
-                    <div class="disc-body" style="display:grid;gap:8px;padding-top:10px">
-                      <div class="toolbar-inline" style="justify-content:flex-end">
-                        <button type="button" class="cs-btn cs-btn-sm" id="slFormatJsonBtn" data-action-surface="none">JSON 정렬</button>
-                      </div>
-                      <textarea class="sl-textarea" id="slRuntimeJson" aria-label="리소스 가용성 탐지 정책 JSON" aria-describedby="slJsonStatus" data-sl-control data-initial-value='{"enabled": true, "window_sec": 120, "max_blast_radius": 3}'>{"enabled": true, "window_sec": 120, "max_blast_radius": 3}</textarea>
-                      <div id="slRuntimeJsonPreview" aria-label="정책 JSON 읽기 전용 미리보기"></div>
-                    </div>
-                  </details>
+                  <div class="settings-row" data-sl-item-id="policy:availability-policy">
+                    <div><strong>리소스 장애 알림 (고영향 변경)</strong><div class="wb-item-sub">Azure Resource Health가 장애를 보고하면 긴급 알림을 보냅니다. 끄면 이 장애 알림을 받지 못합니다.</div></div>
+                    <button type="button" class="cs-switch" role="switch" aria-checked="true" aria-label="리소스 장애 알림" id="slOutageAlertSwitch" data-sl-switch data-initial-checked="true"><span class="cs-switch-thumb" aria-hidden="true"></span></button>
+                  </div>
                 </div>
                 <div class="sl-risk-box" id="slRuntimeRiskBox" role="alert" hidden>
                   <div class="card-head">

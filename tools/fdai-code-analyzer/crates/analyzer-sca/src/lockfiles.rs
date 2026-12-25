@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use analyzer_edb::{read_text_no_follow, LinkedWorktrees};
 use serde_json::Value;
 
 use crate::version::{normalize_package_name, Ecosystem};
@@ -94,7 +95,7 @@ fn extract_direct_cargo_deps(dir: &Path) -> BTreeSet<String> {
     if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > MAX_LOCKFILE_BYTES {
         return direct;
     }
-    let Ok(raw) = fs::read_to_string(&manifest) else {
+    let Ok(raw) = read_text_no_follow(&manifest, MAX_LOCKFILE_BYTES) else {
         return direct;
     };
     let mut in_deps = false;
@@ -474,7 +475,7 @@ fn extract_direct_python_deps(dir: &Path) -> BTreeSet<String> {
     if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > 2 * 1024 * 1024 {
         return out;
     }
-    let Ok(raw) = fs::read_to_string(&pyproj) else {
+    let Ok(raw) = read_text_no_follow(&pyproj, MAX_LOCKFILE_BYTES) else {
         return out;
     };
     let mut in_deps = false;
@@ -1368,6 +1369,7 @@ pub fn collect_lockfiles(root: &Path) -> LockfileCollection {
         return result;
     }
 
+    let worktrees = LinkedWorktrees::of(root);
     let mut queue: VecDeque<PathBuf> = VecDeque::from([root.to_path_buf()]);
     let mut seen_key: BTreeSet<(Ecosystem, String, String, String)> = BTreeSet::new();
 
@@ -1397,7 +1399,7 @@ pub fn collect_lockfiles(root: &Path) -> LockfileCollection {
                 .map(|n| n.to_string_lossy().to_string())
                 .unwrap_or_default();
             if meta.is_dir() {
-                if fname.starts_with('.') || IGNORED_DIRS.contains(&fname.as_str()) {
+                if fname.starts_with('.') || IGNORED_DIRS.contains(&fname.as_str()) || worktrees.contains(&path) {
                     continue;
                 }
                 if queue.len() < 1024 {
@@ -1443,7 +1445,7 @@ pub fn collect_lockfiles(root: &Path) -> LockfileCollection {
                 result.skipped_files += 1;
                 continue;
             }
-            let Ok(content) = fs::read_to_string(&path) else {
+            let Ok(content) = read_text_no_follow(&path, MAX_LOCKFILE_BYTES) else {
                 result.skipped_files += 1;
                 continue;
             };

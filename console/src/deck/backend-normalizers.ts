@@ -27,6 +27,7 @@ import type {
   SemanticProjectionReceipt,
 } from "./backend-types";
 import { PANTHEON_NAME_SET } from "../pantheon-names";
+import { randomId } from "../random-id";
 export { parseRouter } from "./backend-router-normalizer";
 
 const MAX_AGENT_NAME_CHARS = 64;
@@ -851,7 +852,7 @@ export function newRequestId(): string {
     return requestId;
   }
   const cryptoLike = globalThis.crypto as { randomUUID?: () => string } | undefined;
-  return cryptoLike?.randomUUID?.() ?? `chat-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  return cryptoLike?.randomUUID?.() ?? `chat-${randomId()}`;
 }
 
 export function parseVerificationStatus(raw: unknown): AnswerVerificationStatus | null {

@@ -30,11 +30,14 @@ fn is_valid_schedule_id(raw: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
+/// A schedule mails operational and security reports to the recipients it names, so it needs an
+/// approver. Activating the mail service creates Azure resources, so it needs an owner.
 async fn verify_schedule_write_actor(
     headers: &HeaderMap,
     db_configured: bool,
+    policy: MutationAuthPolicy,
 ) -> Result<String, Box<Response>> {
-    match verify_mutation_auth(headers, db_configured, MutationAuthPolicy::operator_write()).await {
+    match verify_mutation_auth(headers, db_configured, policy).await {
         Ok(actor) => Ok(actor),
         Err((status, code)) => Err(Box::new(json_api_response(
             status,
@@ -61,7 +64,12 @@ pub(super) async fn api_evidence_report_schedules_create(
     headers: HeaderMap,
     Json(body): Json<CreateReportScheduleInput>,
 ) -> Response {
-    let actor = match verify_schedule_write_actor(&headers, state.db.is_configured()).await {
+    let actor = match verify_schedule_write_actor(
+        &headers,
+        state.db.is_configured(),
+        MutationAuthPolicy::approver_write(),
+    )
+    .await {
         Ok(a) => a,
         Err(resp) => return *resp,
     };
@@ -143,7 +151,12 @@ pub(super) async fn api_evidence_report_schedules_patch(
     if !is_valid_schedule_id(&schedule_id) {
         return bad_request_response("invalid_schedule_id", "Invalid report schedule identifier");
     }
-    let actor = match verify_schedule_write_actor(&headers, state.db.is_configured()).await {
+    let actor = match verify_schedule_write_actor(
+        &headers,
+        state.db.is_configured(),
+        MutationAuthPolicy::approver_write(),
+    )
+    .await {
         Ok(a) => a,
         Err(resp) => return *resp,
     };
@@ -222,7 +235,12 @@ pub(super) async fn api_evidence_report_schedules_delete(
     if !is_valid_schedule_id(&schedule_id) {
         return bad_request_response("invalid_schedule_id", "Invalid report schedule identifier");
     }
-    let actor = match verify_schedule_write_actor(&headers, state.db.is_configured()).await {
+    let actor = match verify_schedule_write_actor(
+        &headers,
+        state.db.is_configured(),
+        MutationAuthPolicy::approver_write(),
+    )
+    .await {
         Ok(a) => a,
         Err(resp) => return *resp,
     };
@@ -287,7 +305,12 @@ pub(super) async fn api_evidence_report_schedules_run_now(
     if !is_valid_schedule_id(&schedule_id) {
         return bad_request_response("invalid_schedule_id", "Invalid report schedule identifier");
     }
-    let actor = match verify_schedule_write_actor(&headers, state.db.is_configured()).await {
+    let actor = match verify_schedule_write_actor(
+        &headers,
+        state.db.is_configured(),
+        MutationAuthPolicy::approver_write(),
+    )
+    .await {
         Ok(a) => a,
         Err(resp) => return *resp,
     };
@@ -369,7 +392,12 @@ pub(super) async fn api_evidence_report_schedules_acs_activate(
     headers: HeaderMap,
     body: Option<Json<AcsActivateRequest>>,
 ) -> Response {
-    let actor = match verify_schedule_write_actor(&headers, state.db.is_configured()).await {
+    let actor = match verify_schedule_write_actor(
+        &headers,
+        state.db.is_configured(),
+        MutationAuthPolicy::owner_write(),
+    )
+    .await {
         Ok(a) => a,
         Err(resp) => return *resp,
     };

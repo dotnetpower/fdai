@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { chmod, readFile, stat, writeFile } from "node:fs/promises";
+import { chmod, open, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium } from "@playwright/test";
 
@@ -15,11 +15,17 @@ function argument(name, fallback = undefined) {
 }
 
 async function privateJson(path) {
-  const metadata = await stat(path);
-  if (!metadata.isFile() || (metadata.mode & 0o077) !== 0 || metadata.size > MAX_PRIVATE_BYTES) {
-    throw new Error("private input is unavailable");
+  // Check and read the same open file, so the path cannot be swapped in between.
+  const handle = await open(path, "r");
+  try {
+    const metadata = await handle.stat();
+    if (!metadata.isFile() || (metadata.mode & 0o077) !== 0 || metadata.size > MAX_PRIVATE_BYTES) {
+      throw new Error("private input is unavailable");
+    }
+    return JSON.parse(await handle.readFile("utf8"));
+  } finally {
+    await handle.close();
   }
-  return JSON.parse(await readFile(path, "utf8"));
 }
 
 function canonicalValue(value) {

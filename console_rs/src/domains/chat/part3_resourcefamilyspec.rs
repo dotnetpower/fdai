@@ -1050,6 +1050,7 @@ pub(super) fn parse_stream_request(val: &Value) -> ParsedStreamRequest {
         include_visuals,
         focus_context,
         prior_user_prompt: None,
+        viewer: PrivateDataViewer::default(),
     }
 }
 

@@ -204,7 +204,18 @@ pub fn evaluate_library_cve_security(edb: &CodeEdb) -> Vec<LibraryCveHit> {
             }
         }
 
-        let mut emitted_proto_in_file = false;
+        // 1. JS/TS Prototype Pollution (CWE-1321): a computed key selects the object that is written.
+        if has_key_loop_or_split && !has_proto_guard {
+            hits.extend(prototype_write_node(edb, file_nodes).map(|nid| {
+                (
+                    nid,
+                    "fdai-ql/js-library-prototype-pollution",
+                    "CWE-1321",
+                    "Dynamic property assignment in recursive merge/path-setter without __proto__/constructor guard",
+                    "error",
+                )
+            }));
+        }
         for &nid in file_nodes {
             let Some(n) = edb.nodes.get(nid as usize) else {
                 continue;
@@ -213,30 +224,6 @@ pub fn evaluate_library_cve_security(edb: &CodeEdb) -> Vec<LibraryCveHit> {
             let sl = sn.to_ascii_lowercase();
             let ql = edb.sym(n.qual_name).to_ascii_lowercase();
             let ty = edb.sym(n.type_name);
-
-            // 1. JS/TS Prototype Pollution (CWE-1321): dynamic bracket merge/path-set without __proto__ guard
-            if !emitted_proto_in_file
-                && !has_proto_guard
-                && has_key_loop_or_split
-                && (sl.contains("[key] =")
-                    || sl.contains("[k] =")
-                    || sl.contains("[prop] =")
-                    || sl.contains("[part] =")
-                    || sl.contains("[segment] =")
-                    || sl.contains("[p] =")
-                    || (sl.contains("][") && sl.contains(" = ")))
-                && !sl.contains("==")
-                && !sl.contains("===")
-            {
-                emitted_proto_in_file = true;
-                hits.push((
-                    nid,
-                    "fdai-ql/js-library-prototype-pollution",
-                    "CWE-1321",
-                    "Dynamic property assignment in recursive merge/path-setter without __proto__/constructor guard",
-                    "error",
-                ));
-            }
 
             // 2. JS/TS Archive Zip Slip (CWE-22)
             if has_js_archive_entry
@@ -297,4 +284,22 @@ pub fn evaluate_library_cve_security(edb: &CodeEdb) -> Vec<LibraryCveHit> {
     }
 
     hits
+}
+
+/// The innermost node on the first line of the file that writes through a computed member.
+fn prototype_write_node(edb: &CodeEdb, file_nodes: &[u32]) -> Option<u32> {
+    let nodes = || file_nodes.iter().filter_map(|id| edb.nodes.get(*id as usize));
+    let file_id = nodes().next()?.span.file_id;
+    let Some(src) = edb.file_sources.get(&file_id) else {
+        return nodes()
+            .filter(|n| !crate::js_source_judge::inherited_member_writes(edb.sym(n.code_snippet)).is_empty())
+            .min_by_key(|n| edb.sym(n.code_snippet).len())
+            .map(|n| n.id);
+    };
+    crate::js_source_judge::inherited_member_writes(src).into_iter().find_map(|line| {
+        nodes()
+            .filter(|n| n.span.start_line <= line && line <= n.span.end_line)
+            .min_by_key(|n| (n.span.end_line - n.span.start_line, line - n.span.start_line, edb.sym(n.code_snippet).len()))
+            .map(|n| n.id)
+    })
 }

@@ -265,13 +265,13 @@ function renderElementMotionSection(slide, sel, callbacks) {
     <div class="motion-sliders">
       <div class="slider-row">
         <span class="slider-label">지연 (Delay)</span>
-        <input id="elAnimDelayRange" type="range" min="0" max="1500" step="20" value="${motion.delayMs}" ${motion.preset === "none" ? "disabled" : ""}/>
-        <span class="slider-val" id="elAnimDelayVal">${motion.delayMs}ms</span>
+        <input id="elAnimDelayRange" type="range" min="0" max="1500" step="20" value="${escapeHtml(motion.delayMs)}" ${motion.preset === "none" ? "disabled" : ""}/>
+        <span class="slider-val" id="elAnimDelayVal">${escapeHtml(motion.delayMs)}ms</span>
       </div>
       <div class="slider-row">
         <span class="slider-label">길이 (Dur)</span>
-        <input id="elAnimDurRange" type="range" min="180" max="1200" step="20" value="${motion.durMs}" ${motion.preset === "none" ? "disabled" : ""}/>
-        <span class="slider-val" id="elAnimDurVal">${motion.durMs}ms</span>
+        <input id="elAnimDurRange" type="range" min="180" max="1200" step="20" value="${escapeHtml(motion.durMs)}" ${motion.preset === "none" ? "disabled" : ""}/>
+        <span class="slider-val" id="elAnimDurVal">${escapeHtml(motion.durMs)}ms</span>
       </div>
     </div>
     <button class="btn sm full" id="elPlayMotionBtn" type="button">▶ 이 슬라이드 PPTX 모션 재생</button>`;

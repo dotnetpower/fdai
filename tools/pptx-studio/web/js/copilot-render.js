@@ -3,6 +3,7 @@
  * Escapes all untrusted text before lightweight formatting (bold, italic, inline code, lists, headings).
  */
 import { getArchetypeInfo, renderArchetypeSvg } from "./archetype-meta.js";
+import { mountSvg } from "./dom-sanitize.js";
 import { escapeHtml, state } from "./state.js";
 
 function formatInlineMarkdown(escapedLine) {
@@ -16,7 +17,7 @@ function formatInlineMarkdown(escapedLine) {
  * Convert plain Korean/English Markdown prose into XSS-safe HTML.
  * @param {string} raw
  */
-export function renderMarkdownSafe(raw) {
+export function renderMarkdownHtml(raw) {
   const src = String(raw ?? "").replace(/\r\n/g, "\n").trim();
   if (!src) return "";
 
@@ -88,10 +89,10 @@ export function buildOutlineCard(msg, handlers) {
       ${msg.outline
         .map((o, i) => {
           const info = getArchetypeInfo(o.archetype);
-          const title = typeof o.slide?.title === "string" ? o.slide.title : `슬라이드 ${i + 1}`;
+          const title = typeof o.slide?.title === "string" ? o.slide.title : `슬라이드 ${escapeHtml(i + 1)}`;
           return `<div class="copilot-outline-row">
-            <input type="checkbox" data-outline-check="${i}" checked aria-label="슬라이드 ${i + 1} 포함"/>
-            <span class="copilot-outline-num">${i + 1}</span>
+            <input type="checkbox" data-outline-check="${escapeHtml(i)}" checked aria-label="슬라이드 ${escapeHtml(i + 1)} 포함"/>
+            <span class="copilot-outline-num">${escapeHtml(i + 1)}</span>
             <div class="copilot-outline-body">
               <div class="copilot-outline-top">
                 <span class="copilot-outline-title">${escapeHtml(title)}</span>
@@ -99,7 +100,7 @@ export function buildOutlineCard(msg, handlers) {
               </div>
               <div class="copilot-outline-reason">${escapeHtml(o.reason || o.summary || "")}</div>
             </div>
-            ${isEditor ? `<button class="btn xs subtle copilot-row-insert" type="button" data-insert-single="${i}" title="이 장표만 현재 슬라이드 뒤에 삽입">+ 삽입</button>` : ""}
+            ${isEditor ? `<button class="btn xs subtle copilot-row-insert" type="button" data-insert-single="${escapeHtml(i)}" title="이 장표만 현재 슬라이드 뒤에 삽입">+ 삽입</button>` : ""}
           </div>`;
         })
         .join("")}
@@ -178,11 +179,12 @@ export function buildElementSuggestionCard(es, handlers) {
     card.innerHTML = `<div class="copilot-proposal-head">
         <span class="copilot-proposal-title">생성된 차트 · ${escapeHtml(es.name || "차트")}</span>
       </div>
-      <div class="copilot-svg-preview">${es.svg}</div>
+      <div class="copilot-svg-preview"></div>
       <div class="copilot-proposal-actions">
         <button class="btn primary sm" type="button" data-insert-es="chart">현재 슬라이드에 삽입</button>
         <button class="btn sm" type="button" data-edit-es="chart">세부 편집</button>
       </div>`;
+    mountSvg(card.querySelector(".copilot-svg-preview"), es.svg);
     card.querySelector("[data-insert-es]")?.addEventListener("click", () => handlers.onInsertChart(es));
     card.querySelector("[data-edit-es]")?.addEventListener("click", () => handlers.onOpenModal("chart", es.prompt || es.name || ""));
     return card;
@@ -192,10 +194,11 @@ export function buildElementSuggestionCard(es, handlers) {
     card.innerHTML = `<div class="copilot-proposal-head">
         <span class="copilot-proposal-title">생성된 그래픽 · ${escapeHtml(es.name || "벡터 도식")}</span>
       </div>
-      <div class="copilot-svg-preview">${es.svg}</div>
+      <div class="copilot-svg-preview"></div>
       <div class="copilot-proposal-actions">
         <button class="btn primary sm" type="button" data-insert-es="svg">현재 슬라이드에 삽입</button>
       </div>`;
+    mountSvg(card.querySelector(".copilot-svg-preview"), es.svg);
     card.querySelector("[data-insert-es]")?.addEventListener("click", () => handlers.onInsertSvg(es));
     return card;
   }

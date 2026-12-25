@@ -167,6 +167,7 @@ pub fn build_insert_independent_effect_observation_sql(
     let executor = pg_quote_literal(rec.executor_instance_id.trim());
     let source = pg_quote_literal(rec.source_instance_id.trim());
     let receipt = pg_quote_literal(rec.receipt_json.trim());
+    let sequence: i32 = rec.sequence;
     Ok(format!(
         "INSERT INTO independent_effect_observation (\
             evidence_identity_digest, sequence, observation_id, receipt_digest, \
@@ -174,10 +175,9 @@ pub fn build_insert_independent_effect_observation_sql(
             effect_verified, observer_instance_id, executor_instance_id, \
             source_instance_id, receipt\
         ) VALUES (\
-            {eid}, {}, {obs_id}, {rcpt_dig}, {prior_sql}, {sg_dig}, {outcome}, \
+            {eid}, {sequence}, {obs_id}, {rcpt_dig}, {prior_sql}, {sg_dig}, {outcome}, \
             {disp}, {verified}, {observer}, {executor}, {source}, {receipt}::jsonb\
-        )",
-        rec.sequence
+        )"
     ))
 }
 

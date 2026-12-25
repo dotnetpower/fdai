@@ -1,3 +1,5 @@
+import { randomId } from "../random-id";
+
 export interface ActionSubmitResult {
   readonly submitted: boolean;
   readonly status: number;
@@ -14,7 +16,7 @@ export interface ActionSubmitResult {
 function newIdempotencyKey(): string {
   const cryptoLike = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
   if (cryptoLike?.randomUUID) return `act-${cryptoLike.randomUUID()}`;
-  return `act-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  return `act-${randomId()}`;
 }
 
 export function createActionSubmitter(

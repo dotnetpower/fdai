@@ -212,8 +212,8 @@ pub fn evaluate_mobile_serverless_node(
         && !lower.contains("redacted")
         && !lower.contains("placeholder")
         && !lower.contains("contains(");
-    let has_azure_sas_or_key = (lower.contains("accountkey=") && raw_snip.len() >= 32)
-        || (lower.contains("sig=") && lower.contains("se=") && lower.contains("sp=") && raw_snip.len() >= 36);
+    let has_azure_sas_or_key = crate::credential_literal::holds_value(lower, "accountkey=", 20)
+        || (crate::credential_literal::holds_value(lower, "sig=", 12) && lower.contains("se=") && lower.contains("sp="));
     if has_azure_sas_or_key && not_meta {
         hits.push(MobileServerlessHit::new(
             "fdai-ql/secret-azure-storage-or-sas",
@@ -229,7 +229,7 @@ pub fn evaluate_mobile_serverless_node(
         || raw_snip.contains("xoxp-")
         || raw_snip.contains("hf_")
         || raw_snip.contains("AIzaSy"))
-        && raw_snip.len() >= 24;
+        && crate::credential_literal::holds_credential(raw_snip);
     if has_slack_or_hf_or_gcp && not_meta {
         hits.push(MobileServerlessHit::new(
             "fdai-ql/secret-saas-ai-token-literal",

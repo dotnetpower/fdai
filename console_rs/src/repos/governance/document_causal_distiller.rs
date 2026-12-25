@@ -1,6 +1,9 @@
 //! Submodule `document_causal_distiller` split from `repos::governance` for SRP compliance.
 
 #[allow(unused_imports)]
+use super::shield_live_evaluator::{
+    apply_observed_properties, is_evidence_store_name, is_identity_binding, is_runner_name,
+};
 use super::*;
 
 pub(super) async fn load_operational_documents_map(db: &DbHandle) -> Map<String, Value> {
@@ -1465,7 +1468,6 @@ pub(super) fn map_ontology_resource_to_security_node(
     use fdai_contracts::subscription_security::{SecurityNode, SecurityNodeKind};
 
     let rt_low = res_type.to_ascii_lowercase();
-    let nm_low = name.to_ascii_lowercase();
     let id_low = id.to_ascii_lowercase();
 
     let kind = if rt_low.contains("keyvault")
@@ -1510,10 +1512,7 @@ pub(super) fn map_ontology_resource_to_security_node(
         SecurityNodeKind::ManagedIdentity
     } else if rt_low.contains("roleassignment") || rt_low.contains("role-assignment") {
         SecurityNodeKind::RoleAssignment
-    } else if nm_low.contains("runner")
-        || nm_low.contains("ci-worker")
-        || id_low.contains("ci-worker")
-    {
+    } else if is_runner_name(name) || id_low.contains("ci-worker") {
         SecurityNodeKind::RunnerHost
     } else {
         SecurityNodeKind::ComputeWorkload
@@ -1529,10 +1528,7 @@ pub(super) fn map_ontology_resource_to_security_node(
             | SecurityNodeKind::AiEndpoint
     );
     node.is_evidence_store = kind == SecurityNodeKind::StorageAccount
-        && (nm_low.contains("audit")
-            || nm_low.contains("log")
-            || nm_low.contains("evidence")
-            || nm_low.contains("tfstate"));
+        && is_evidence_store_name(name);
 
     let prop_bool = |keys: &[&str]| -> Option<bool> {
         for &k in keys {
@@ -1591,6 +1587,7 @@ pub(super) fn map_ontology_resource_to_security_node(
     if let Some(tl) = prop_bool(&["trusted_launch_enabled"]) {
         node.trusted_launch_enabled = tl;
     }
+    apply_observed_properties(&mut node, &rt_low, props);
     node
 }
 
@@ -1623,7 +1620,7 @@ pub(super) const MAX_ONTOLOGY_PROJECTION_FRESHNESS_SECS: u64 = 86_400 * 30;
 /// Honestly returns `not-measured` whenever PostgreSQL is unconfigured, unreachable, or has 0 resources.
 pub async fn fetch_live_subscription_shield_projection(db: &DbHandle) -> Value {
     use fdai_contracts::subscription_security::{
-        AttackPathSeverity, SecurityEdge, SubscriptionSecuritySnapshot,
+        AttackPathSeverity, SecurityEdge, SecurityRelation, SubscriptionSecuritySnapshot,
     };
     use fdai_domain_core::subscription_security_shield::{
         evaluate_subscription_defense, SHADOW_AUTONOMY_MODE,
@@ -1760,11 +1757,19 @@ pub async fn fetch_live_subscription_shield_projection(db: &DbHandle) -> Value {
                     link_type: link_type.clone(),
                 });
                 if sub_a == sub_b {
+                    let type_of = |id: &str| {
+                        graph_nodes.get(id).map_or("", |n| n.resource_type.as_str())
+                    };
+                    let relation = if is_identity_binding(&link_type, type_of(&from_id), type_of(&to_id)) {
+                        SecurityRelation::HasIdentity
+                    } else {
+                        map_ontology_link_to_security_relation(&link_type)
+                    };
                     if let Some(snap) = by_sub.get_mut(sub_a) {
                         snap.edges.push(SecurityEdge {
                             from: from_id,
                             to: to_id,
-                            relation: map_ontology_link_to_security_relation(&link_type),
+                            relation,
                             detail: link_type,
                             port: None,
                             privilege_level: String::new(),
@@ -1901,11 +1906,13 @@ pub async fn fetch_governance_interview_queue(db: &DbHandle) -> Value {
             "execution_authority": false
         });
     }
+    // Each of these futures holds hundreds of KiB of state. Joined inline they overflow the 2 MiB
+    // tokio worker stack and abort the whole process, so each one lives on the heap.
     let (mcsb_val, caf_val, cve_val, unknown_val) = tokio::join!(
-        fetch_frameworks(db, Some("mcsb"), None, Some(60), Some(0)),
-        fetch_frameworks(db, Some("caf"), None, Some(60), Some(0)),
-        fetch_security_cves(db, None, Some("high"), None, None, false, Some(30), Some(0)),
-        fetch_security_unknown_vulns(db),
+        Box::pin(fetch_frameworks(db, Some("mcsb"), None, Some(60), Some(0))),
+        Box::pin(fetch_frameworks(db, Some("caf"), None, Some(60), Some(0))),
+        Box::pin(fetch_security_cves(db, None, Some("high"), None, None, false, Some(30), Some(0))),
+        Box::pin(fetch_security_unknown_vulns(db)),
     );
     let mut items: Vec<Value> = Vec::new();
     for fw_val in [&mcsb_val, &caf_val] {

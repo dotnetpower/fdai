@@ -48,6 +48,15 @@ pub(super) async fn api_chat_distill_rule_create(
             json!({ "error": code, "execution_authority": false }),
         );
     }
+    if let Err(refused) = require_chat_action_role(
+        &state,
+        &headers,
+        crate::mutation_auth::MutationAuthPolicy::operator_write(),
+    )
+    .await
+    {
+        return *refused;
+    }
     let Some(_write_lease) = try_acquire_chat_write_lease() else {
         return secure_json_response(
             StatusCode::TOO_MANY_REQUESTS,
@@ -851,13 +860,27 @@ pub(super) async fn api_chat_support_draft(
 
 /// HIL-Gated Azure Support Request (SR) Submission Endpoint (`POST /api/v1/chat/support-tickets/submit`).
 /// Enforces:
+/// 0) The Approver role, because an armed submission opens a real ticket,
 /// 1) Explicit human approval confirmation (`confirm_human_approval == true`),
 /// 2) Extra Severity-A cost/impact confirmation (`confirm_severity_a == true` when `severity == "critical"`),
 /// 3) Server-side 4-step mandatory field validation & secret redaction,
 /// 4) Safe default dry-run (`checkNameAvailability`) unless `FDAI_ALLOW_AZURE_SUPPORT_SUBMIT=1` is explicitly armed.
-pub(super) async fn api_chat_support_submit(headers: HeaderMap, body: Body) -> Response {
+pub(super) async fn api_chat_support_submit(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
     if let Err(code) = validate_same_origin_write_request(&headers) {
         return secure_json_response(StatusCode::FORBIDDEN, json!({ "ok": false, "error": code }));
+    }
+    if let Err(refused) = require_chat_action_role(
+        &state,
+        &headers,
+        crate::mutation_auth::MutationAuthPolicy::approver_write(),
+    )
+    .await
+    {
+        return *refused;
     }
     let Some(_lease) = try_acquire_chat_write_lease() else {
         return secure_json_response(

@@ -36,7 +36,7 @@ pub fn handle(req: &Req) -> Resp {
             SourceUnit { path: "vuln_redos.rs".to_owned(), content: vuln_redos.to_owned(), language: Language::Rust },
         ];
         let edb = extract_units_to_edb(&units);
-        let hits = evaluate_rust_sast_security(&edb);
+        let hits = evaluate_rust_sast_security(&edb, &mut Vec::new());
         let has = |file: &str, cwe: &str| {
             hits.iter().any(|(nid, _, c, _, _)| {
                 *c == cwe && edb.sym(edb.nodes[*nid as usize].span.file_id) == file

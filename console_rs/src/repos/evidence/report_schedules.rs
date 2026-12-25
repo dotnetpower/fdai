@@ -1173,7 +1173,7 @@ pub async fn run_due_schedules_once(db: &DbHandle) -> usize {
 
 /// Spawns the periodic background worker that dispatches due scheduled report emails.
 pub fn spawn_report_schedule_worker(db: DbHandle) {
-    let disabled = std::env::var("FDAI_REPORT_SCHEDULER_DISABLED")
+    let disabled = fdai_contracts::runtime_settings::var("FDAI_REPORT_SCHEDULER_DISABLED")
         .ok()
         .is_some_and(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "yes" | "YES"));
     if disabled {

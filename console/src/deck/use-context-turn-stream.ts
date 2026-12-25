@@ -1,5 +1,6 @@
 import { useCallback } from "preact/hooks";
 import type { Turn } from "./command-deck-presenters";
+import { randomId } from "../random-id";
 
 export const contextStreamPacer = { intervalMs: 16 };
 
@@ -20,7 +21,7 @@ function shortTime(): string {
 }
 
 function newId(): string {
-  return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  return `${Date.now()}-${randomId()}`;
 }
 
 export function contextChunks(text: string): string[] {

@@ -166,9 +166,7 @@ pub fn validate_cve_feed_url(raw_url: &str, allow_loopback_test: bool) -> Result
     if trimmed.is_empty() || trimmed.len() > 2048 || trimmed.chars().any(char::is_control) {
         return Err(String::from("invalid_cve_feed_url"));
     }
-    if allow_loopback_test
-        && (trimmed.starts_with("http://127.0.0.1:") || trimmed.starts_with("http://[::1]:"))
-    {
+    if allow_loopback_test && fdai_contracts::loopback::is_loopback_http_url(trimmed) {
         return Ok(trimmed.to_string());
     }
     let Some(rest) = trimmed.strip_prefix("https://") else {
@@ -1518,20 +1516,20 @@ pub fn spawn_live_cve_feed_sync_worker(workspace_root: PathBuf, db: DbHandle) {
         None
     };
 
-    let disabled = std::env::var("FDAI_LIVE_CVE_FEED_SYNC")
+    let disabled = fdai_contracts::runtime_settings::var("FDAI_LIVE_CVE_FEED_SYNC")
         .ok()
         .is_some_and(|v| v.trim() == "0" || v.trim().eq_ignore_ascii_case("false"))
-        || std::env::var("FDAI_AIRGAPPED_MODE")
+        || fdai_contracts::runtime_settings::var("FDAI_AIRGAPPED_MODE")
             .ok()
             .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
-        || std::env::var("FDAI_DISABLE_PUBLIC_THREAT_FEEDS")
+        || fdai_contracts::runtime_settings::var("FDAI_DISABLE_PUBLIC_THREAT_FEEDS")
             .ok()
             .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"));
     if disabled || tokio::runtime::Handle::try_current().is_err() {
         return;
     }
 
-    let poll_secs = std::env::var("FDAI_LIVE_CVE_FEED_POLL_SECS")
+    let poll_secs = fdai_contracts::runtime_settings::var("FDAI_LIVE_CVE_FEED_POLL_SECS")
         .ok()
         .and_then(|v| v.trim().parse::<u64>().ok())
         .map(|s| s.max(MIN_POLL_INTERVAL_SECS))
@@ -1568,6 +1566,11 @@ mod tests {
         assert!(validate_cve_feed_url("https://user@www.cisa.gov/feed.json", false).is_err());
         assert!(validate_cve_feed_url("http://127.0.0.1:9999/kev.json", false).is_err());
         assert!(validate_cve_feed_url("http://127.0.0.1:9999/kev.json", true).is_ok());
+    }
+
+    #[test]
+    fn cve_feed_url_rejects_local_lookalike_hosts_in_test_mode() {
+        assert!(validate_cve_feed_url("http://127.0.0.1:80@evil.example/kev.json", true).is_err());
     }
 
     #[test]

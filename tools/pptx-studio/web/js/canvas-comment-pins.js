@@ -46,7 +46,7 @@ function openPinThreadPopover(comment, idx, anchorEvent) {
   ).join("");
 
   pop.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-    <strong>#${idx + 1} · ${escapeHtml(comment.author || "Reviewer")}</strong>
+    <strong>#${escapeHtml(idx + 1)} · ${escapeHtml(comment.author || "Reviewer")}</strong>
     <button type="button" id="psCmtClose" style="background:transparent;border:0;color:#94A3B8;cursor:pointer;font-size:14px;">✕</button>
   </div>
   <div style="color:#F8FAFC;line-height:1.5;margin-bottom:8px;white-space:pre-wrap;">${escapeHtml(comment.text || "")}</div>

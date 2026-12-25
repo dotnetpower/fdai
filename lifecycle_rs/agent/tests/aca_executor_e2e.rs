@@ -788,3 +788,20 @@ async fn aca_upgrade_fails_closed_with_zero_mutations_when_cross_acr_import_fail
         "failed cross-ACR import must mutate zero ACA apps"
     );
 }
+
+#[test]
+fn aca_config_rejects_local_lookalike_hosts() {
+    let config = |console_url: &str, arm_url: &str| {
+        let mut cfg = AcaTargetConfig::default_console_stack(
+            TEST_SUB.to_string(),
+            TEST_RG.to_string(),
+            Some(console_url.to_string()),
+        );
+        cfg.arm_base_url = arm_url.to_string();
+        cfg.validate()
+    };
+    let (console, arm) = ("http://127.0.0.1:5290", "http://localhost:8080");
+    assert_eq!(config(console, arm), Ok(()));
+    assert!(config(console, "http://127.0.0.1.evil.example").is_err());
+    assert!(config("http://localhost.evil.example", arm).is_err());
+}

@@ -23,17 +23,24 @@
     "astro": "astro"
   },
   "dependencies": {
-    "@astrojs/starlight": "^0.36.0",
-    "astro": "^5.14.0",
+    "@astrojs/markdown-remark": "^7.3.0",
+    "@astrojs/starlight": "^0.43.4",
+    "astro": "^7.5.3",
     "remark-cjk-friendly": "2.3.1",
-    "sharp": "^0.34.0"
+    "sharp": "^0.35.6"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.11.0",
     "@playwright/test": "1.58.2",
     "@types/node": "22.20.0",
-    "parse5": "^7.3.0",
+    "parse5": "^8.1.1",
     "playwright-core": "1.58.2",
     "typescript": "^5.9.0"
+  },
+  "overrides": {
+    "svgo": {
+      "css-select": "^7.0.0",
+      "css-what": "^8.0.0"
+    }
   }
 }

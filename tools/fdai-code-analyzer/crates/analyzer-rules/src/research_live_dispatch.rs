@@ -48,7 +48,7 @@ pub fn evaluate_live_research_node(
     {
         let uses_action = raw_snippet
             .lines()
-            .find_map(|l| l.trim().strip_prefix("uses:").map(|s| s.trim().to_owned()));
+            .find_map(|l| l.trim().strip_prefix("uses:").map(action_reference));
         let step = WorkflowStepSpec {
             step_id: format!("n{}", node.id),
             env_bindings: BTreeMap::new(),
@@ -230,9 +230,23 @@ pub fn evaluate_live_research_whole_edb(edb: &CodeEdb) -> Vec<(u32, LiveResearch
     out
 }
 
+/// The action of a `uses:` line, without quotes and without a comment such as `# v4.1.0`.
+fn action_reference(value: &str) -> String {
+    let value = value.split(" #").next().unwrap_or(value);
+    value.trim().trim_matches(['"', '\'']).to_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_version_comment_does_not_hide_the_pinned_commit() {
+        let pinned = "actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11";
+        assert_eq!(action_reference(&format!(" {pinned} # v4.1.0")), pinned);
+        assert_eq!(action_reference(&format!(" \"{pinned}\"")), pinned);
+        assert_eq!(action_reference(" a/b@main # b4ffde6"), "a/b@main");
+    }
     use analyzer_edb::{SourceSpan, SymId};
 
     fn dummy_node(id: u32, language: Language, kind: NodeKind) -> EdbNode {

@@ -93,13 +93,13 @@ export async function openDesignIntelModal() {
 
     const slideBadges = (report.slideReports ?? []).map((sr) => {
       const col = sr.score >= 85 ? "#10B981" : (sr.score >= 70 ? "#38BDF8" : "#F59E0B");
-      return `<span style="padding:4px 8px;border-radius:6px;background:#1E293B;border:1px solid #334155;font-size:11px;">#${sr.slideNumber} <strong style="color:${col};">${sr.score}</strong> (${sr.estimatedSeconds}s)</span>`;
+      return `<span style="padding:4px 8px;border-radius:6px;background:#1E293B;border:1px solid #334155;font-size:11px;">#${escapeHtml(sr.slideNumber)} <strong style="color:${col};">${escapeHtml(sr.score)}</strong> (${escapeHtml(sr.estimatedSeconds)}s)</span>`;
     }).join("");
 
     bodyEl.innerHTML = `<div style="display:grid;grid-template-columns:160px 1fr;gap:18px;align-items:center;margin-bottom:16px;padding:14px;background:#1E293B;border-radius:12px;">
       <div style="text-align:center;">
-        <div style="font-size:40px;font-weight:800;color:#38BDF8;line-height:1;">${report.overallScore}</div>
-        <div style="font-size:12px;color:#94A3B8;margin-top:4px;">등급 <strong style="color:#F8FAFC;">${escapeHtml(report.grade)}</strong> · 예상 ${report.totalEstimatedMinutes}분</div>
+        <div style="font-size:40px;font-weight:800;color:#38BDF8;line-height:1;">${escapeHtml(report.overallScore)}</div>
+        <div style="font-size:12px;color:#94A3B8;margin-top:4px;">등급 <strong style="color:#F8FAFC;">${escapeHtml(report.grade)}</strong> · 예상 ${escapeHtml(report.totalEstimatedMinutes)}분</div>
       </div>
       <div>${bars}</div>
     </div>
@@ -133,7 +133,7 @@ export async function openDesignIntelModal() {
           : "<li>이미 모든 안전 자동 교정 기준을 충족하고 있습니다.</li>";
         resBox.innerHTML = `<div style="padding:12px;background:#1E293B;border:1px solid #38BDF8;border-radius:10px;">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-            <strong>점수 변화: ${res.beforeScore} → <span style="color:#6EE7B7;">${res.afterScore}</span> (${deltaStr}) · ${res.changes.length}건 교정</strong>
+            <strong>점수 변화: ${escapeHtml(res.beforeScore)} → <span style="color:#6EE7B7;">${escapeHtml(res.afterScore)}</span> (${escapeHtml(deltaStr)}) · ${res.changes.length}건 교정</strong>
             <button type="button" id="psApplyAutoPolishBtn" style="padding:6px 12px;border-radius:8px;border:0;background:#059669;color:#FFFFFF;cursor:pointer;font-weight:700;">적용 (Undo 지원)</button>
           </div>
           <ul style="margin:0;padding-left:18px;font-size:12px;color:#E2E8F0;">${listHtml}</ul>
@@ -222,9 +222,9 @@ export async function openVersionHistoryModal() {
       const firstChanged = diff.slideDiffs.find((d) => d.status !== "unchanged")?.slideIndex ?? 0;
 
       compareEl.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
-        <strong style="font-size:14px;">비교 대상: ${escapeHtml(diff.version?.label ?? versionId)} · 추가 ${s.added} · 삭제 ${s.removed} · 수정 ${s.modified} · 동일 ${s.unchanged}</strong>
+        <strong style="font-size:14px;">비교 대상: ${escapeHtml(diff.version?.label ?? versionId)} · 추가 ${escapeHtml(s.added)} · 삭제 ${escapeHtml(s.removed)} · 수정 ${escapeHtml(s.modified)} · 동일 ${escapeHtml(s.unchanged)}</strong>
         <select id="psVdSlideSelect" style="padding:6px 10px;border-radius:8px;border:1px solid #334155;background:#1E293B;color:#F8FAFC;font-size:12px;">
-          ${diff.slideDiffs.map((d) => `<option value="${d.slideIndex}" ${d.slideIndex === firstChanged ? "selected" : ""}>#${d.slideIndex + 1} [${d.status}] ${escapeHtml(d.afterTitle || d.beforeTitle || "")}</option>`).join("")}
+          ${diff.slideDiffs.map((d) => `<option value="${escapeHtml(d.slideIndex)}" ${d.slideIndex === firstChanged ? "selected" : ""}>#${escapeHtml(d.slideIndex + 1)} [${escapeHtml(d.status)}] ${escapeHtml(d.afterTitle || d.beforeTitle || "")}</option>`).join("")}
         </select>
       </div>
       <div id="psVdDeltaFields" style="font-size:12px;color:#93C5FD;margin-bottom:10px;"></div>
@@ -269,7 +269,7 @@ export async function openVersionHistoryModal() {
       listEl.innerHTML = versions.map((v) => `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 12px;background:#1E293B;border:1px solid #334155;border-radius:10px;">
         <div>
           <strong style="font-size:13px;">${escapeHtml(v.label)}</strong>
-          <div style="font-size:11px;color:#94A3B8;">${escapeHtml(v.createdAt || "")} · ${v.slideCount}장 · 디자인 점수 ${v.designScore}/100</div>
+          <div style="font-size:11px;color:#94A3B8;">${escapeHtml(v.createdAt || "")} · ${escapeHtml(v.slideCount)}장 · 디자인 점수 ${escapeHtml(v.designScore)}/100</div>
         </div>
         <div style="display:flex;gap:6px;">
           <button type="button" data-diff-vid="${escapeHtml(v.id)}" style="padding:6px 10px;border-radius:6px;border:1px solid #38BDF8;background:#0C4A6E;color:#E0F2FE;cursor:pointer;font-size:11.5px;font-weight:600;">비주얼 Diff</button>

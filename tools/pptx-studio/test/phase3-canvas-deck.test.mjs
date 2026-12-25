@@ -115,6 +115,13 @@ test("Phase 3 (Area 4): sections, hide slide, live archetype switch, find/replac
   const { ir: repIr, replacedCount } = replaceInDeck(ir, "Cloud", "Azure");
   assert.equal(replacedCount, 2);
   assert.equal(repIr.slides[0].title, "Hello Azure");
+  assert.equal(replaceInDeck(ir, "Clo(ud)", "$1", { regex: true }).ir.slides[0].title, "Hello $1");
+  assert.equal(findInDeck(ir, "cloud", { caseSensitive: true }).length, 0);
+
+  const slow = { slides: [{ id: "s1", archetype: "cover", title: `${"a".repeat(60)}!` }] };
+  assert.throws(() => findInDeck(slow, "(a+)+$", { regex: true }), /takes too long/);
+  assert.throws(() => replaceInDeck(slow, "(a+)+$", "x", { regex: true }), /takes too long/);
+  assert.throws(() => findInDeck(ir, "(", { regex: true }), /not valid/);
 
   const sorted = filterAndSortDecks([
     { title: "B Deck", folder: "Sales", tags: ["q1"], pinned: false, updatedAt: "2026-01-01" },

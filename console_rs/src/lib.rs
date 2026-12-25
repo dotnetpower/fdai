@@ -19,6 +19,7 @@ pub mod mutation_auth;
 pub mod pdf_engine;
 pub mod perf_http;
 pub mod repos;
+pub mod request_guard;
 pub mod resource_index;
 pub mod shell;
 pub mod stencil;
@@ -358,24 +359,34 @@ async fn apply_security_headers(
     resp
 }
 
-fn build_cors_layer() -> CorsLayer {
-    let mut allowed: Vec<HeaderValue> = vec![
-        HeaderValue::from_static("http://127.0.0.1:5290"),
-        HeaderValue::from_static("http://localhost:5290"),
-        HeaderValue::from_static("http://127.0.0.1:5273"),
-        HeaderValue::from_static("http://localhost:5273"),
-        HeaderValue::from_static("http://127.0.0.1:8010"),
-    ];
+/// Origins besides the console itself whose pages may call the console API.
+fn allowed_browser_origins() -> Vec<String> {
+    let mut allowed: Vec<String> = [
+        "http://127.0.0.1:5290",
+        "http://localhost:5290",
+        "http://127.0.0.1:5273",
+        "http://localhost:5273",
+        "http://127.0.0.1:8010",
+    ]
+    .map(String::from)
+    .to_vec();
     if let Some(extra) = env_var_console("FDAI_CONSOLE_V1_CORS_ORIGINS") {
-        for raw in extra.split(',') {
-            let trimmed = raw.trim();
-            if !trimmed.is_empty() && trimmed != "*" {
-                if let Ok(val) = HeaderValue::from_str(trimmed) {
-                    allowed.push(val);
-                }
-            }
-        }
+        allowed.extend(
+            extra
+                .split(',')
+                .map(str::trim)
+                .filter(|o| !o.is_empty() && *o != "*")
+                .map(String::from),
+        );
     }
+    allowed
+}
+
+fn build_cors_layer(origins: &[String]) -> CorsLayer {
+    let allowed: Vec<HeaderValue> = origins
+        .iter()
+        .filter_map(|o| HeaderValue::from_str(o).ok())
+        .collect();
     CorsLayer::new()
         .allow_origin(AllowOrigin::list(allowed))
         .allow_methods([
@@ -725,7 +736,8 @@ async fn bridge_easy_auth_bearer(
 }
 
 pub fn build_router(state: AppState) -> Router {
-    let cors = build_cors_layer();
+    let write_origins = Arc::new(allowed_browser_origins());
+    let cors = build_cors_layer(&write_origins);
     let gate_state = state.clone();
     let access_state = state.clone();
     let auth_state = state.clone();
@@ -837,8 +849,13 @@ pub fn build_router(state: AppState) -> Router {
             gate_state,
             enforce_stencil_menu_gate,
         ))
+        .layer(middleware::from_fn(request_guard::apply_page_script_policy))
         .layer(middleware::from_fn(compress_gzip_response))
         .layer(DefaultBodyLimit::max(GLOBAL_MAX_REQUEST_BODY_BYTES))
+        .layer(middleware::from_fn_with_state(
+            write_origins,
+            request_guard::refuse_cross_site_writes,
+        ))
         .layer(middleware::from_fn(apply_security_headers))
         .layer(cors)
 }

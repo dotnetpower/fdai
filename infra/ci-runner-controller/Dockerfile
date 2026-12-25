@@ -1,5 +1,5 @@
 # Pure-Rust CI runner controller image (uses fdai-deployment-cli runner-pool-policy).
-ARG RUST_BASE_IMAGE=gcr.io/distroless/cc-debian12:nonroot
+ARG RUST_BASE_IMAGE=gcr.io/distroless/cc-debian13:nonroot
 FROM ${RUST_BASE_IMAGE}
 
 WORKDIR /app

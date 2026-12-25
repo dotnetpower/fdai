@@ -829,6 +829,74 @@ pub(super) fn firewall_question_with_zero_matches_does_not_substitute_unrelated_
     );
 }
 
+async fn say(store: &SharedChatStore, session_id: &str, viewer: &PrivateDataViewer) -> String {
+    let mut req = parse_stream_request(&json!({
+        "session_id": session_id,
+        "message": "최근 변경된 리소스 알려줘"
+    }));
+    req.viewer = viewer.clone();
+    persist_chat_turn(
+        store,
+        None,
+        &req,
+        "답변",
+        "measured",
+        "operator-service",
+        "read_only_enforced",
+        None,
+        1,
+        &[],
+        &[],
+        &None,
+        &[],
+        None,
+        None,
+        Vec::new(),
+    )
+    .await
+    .0
+}
+
+#[tokio::test]
+pub(super) async fn a_conversation_is_open_only_to_the_person_who_started_it() {
+    let store: SharedChatStore = Arc::new(RwLock::new(ChatMemoryStore::default()));
+    let db = crate::AppState::from_repo_root(
+        std::path::PathBuf::from("."),
+        String::from("http://127.0.0.1:9"),
+    )
+    .db;
+    let alice = PrivateDataViewer::signed_in("oid-alice", false);
+    let bob = PrivateDataViewer::signed_in("oid-bob", false);
+    let owner_role = PrivateDataViewer::signed_in("oid-owner", true);
+    let local = PrivateDataViewer::default();
+
+    assert_eq!(say(&store, "conv-alice", &alice).await, "conv-alice");
+    for (viewer, expected) in [(&alice, 1), (&local, 1), (&bob, 0), (&owner_role, 0)] {
+        let listed = list_stored_session_values(&store, "all", "", viewer).await;
+        assert_eq!(listed.len(), expected, "{viewer:?}");
+        for id in ["conv-alice", "active"] {
+            let history = load_session_history_context(&store, &db, id, viewer).await;
+            assert_eq!(history.turn_count, expected, "{viewer:?} {id}");
+        }
+    }
+
+    // Writing to Alice's conversation starts Bob's own and leaves hers unchanged.
+    let bobs = say(&store, "conv-alice", &bob).await;
+    assert_ne!(bobs, "conv-alice");
+    let history = load_session_history_context(&store, &db, "conv-alice", &alice).await;
+    assert_eq!(history.turn_count, 1);
+
+    // A conversation from before ownership existed opens only for an Owner, who then holds it.
+    say(&store, "conv-old", &local).await;
+    assert!(!alice.may_access(""));
+    assert_eq!(say(&store, "conv-old", &owner_role).await, "conv-old");
+    let history = load_session_history_context(&store, &db, "conv-old", &owner_role).await;
+    assert_eq!(history.turn_count, 2);
+    let other_owner = PrivateDataViewer::signed_in("oid-owner-2", true);
+    let history = load_session_history_context(&store, &db, "conv-old", &other_owner).await;
+    assert_eq!(history.turn_count, 0);
+}
+
 #[tokio::test]
 pub(super) async fn multiturn_history_session_url_and_actor_classification_invariants() {
     // 1. System vs Human audit actor classification
@@ -891,7 +959,13 @@ pub(super) async fn multiturn_history_session_url_and_actor_classification_invar
         std::path::PathBuf::from("."),
         String::from("http://127.0.0.1:9"),
     );
-    let hist = load_session_history_context(&store, &state.db, "conv-mt-unit-1").await;
+    let hist = load_session_history_context(
+        &store,
+        &state.db,
+        "conv-mt-unit-1",
+        &PrivateDataViewer::default(),
+    )
+    .await;
     assert_eq!(hist.turn_count, 2);
     assert_eq!(hist.messages.len(), 4);
     assert!(

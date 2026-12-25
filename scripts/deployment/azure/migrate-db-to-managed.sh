@@ -29,7 +29,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/az-common.sh
 source "${FDAI_AZ_COMMON_LIB:-${SCRIPT_DIR}/lib/az-common.sh}"
 # shellcheck source=lib/key-vault.sh
-source "$(dirname "${FDAI_AZ_COMMON_LIB:-${SCRIPT_DIR}/lib/az-common.sh}")/key-vault.sh"
+source "$(dirname "${FDAI_AZ_COMMON_LIB:-${SCRIPT_DIR}/lib/az-common.sh}")/key-vault.sh" # fdai-ignore: fdai-ql/shell-code-injection reason=the path is this script's own lib folder; only the person who runs the script can override it
 
 RUNTIME="aca"
 RG=""

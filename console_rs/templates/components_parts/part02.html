@@ -1009,13 +1009,14 @@ az network nic show --name nic-prod-vm-01 \
         aDiv.className = "chat-msg";
         aDiv.innerHTML = `
           <div class="chat-bubble">
-            <strong>근거 기반 응답</strong>: ${replyText}
+            <strong>근거 기반 응답</strong>: <span data-reply-text></span>
             <div class="pill-row" style="margin-top:10px;">
               <span class="status-pill pill-live">감사 Verified</span>
               <span class="status-pill pill-neutral">${tier}</span>
             </div>
           </div>
           <div class="chat-meta"><span>Bragi</span><span>${now}</span></div>`;
+        aDiv.querySelector("[data-reply-text]").textContent = replyText;
         deckThread.appendChild(aDiv);
         deckThread.scrollTop = deckThread.scrollHeight;
       }
@@ -1317,7 +1318,7 @@ az network nic show --name nic-prod-vm-01 \
         tip.setAttribute("role", "tooltip");
         tip.setAttribute("aria-hidden", "true");
         document.body.appendChild(tip);
-        const escT = (s) => String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        const escT = (s) => String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
         let shown = false, tw = 220, th = 44;
         const pos = (x, y) => {
           const pad = 10, off = 14;

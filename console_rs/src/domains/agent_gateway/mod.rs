@@ -45,7 +45,7 @@ use part1_mcptoolspec::{
     fetch_db_resources, gateway_state, is_invisible_char, is_private_or_metadata_host,
     json_gateway_response, lab_isolation_boundary, mcp_prompt_catalog, mcp_resource_catalog,
     mcp_tool_catalog, now_rfc3339, now_unix_secs, parse_hop_depth, resolve_correlation_id,
-    sanitize_base_url, sanitize_caller_id, schema_blast_radius, schema_bragi_query,
+    may_use_task, sanitize_base_url, sanitize_caller_id, verified_caller, schema_blast_radius, schema_bragi_query,
     schema_change_eval, schema_doc_search, schema_draft_proposal, schema_empty_obj,
     schema_incident_id, schema_mcp_audit, schema_scope_filter, schema_taint_check, tool_sha256_pin,
     verify_external_mcp_tool, A2aSkillSpec, A2aTaskRecord, A2aTaskTransition, GatewayAuditEvent,

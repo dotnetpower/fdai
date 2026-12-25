@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use analyzer_edb::{
-    sha256_hex, CodeEdb, EdgeKind, FunctionMeta, Language, NodeKind, SemanticTier, SourceSpan,
+    rust_method_call_may_bind, sha256_hex, CodeEdb, EdgeKind, FunctionMeta, Language, NodeKind, SemanticTier, SourceSpan,
     SymId,
 };
 

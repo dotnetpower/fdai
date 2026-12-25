@@ -4,7 +4,54 @@
 use super::*;
 
 
+/// Highest number of deliberations that the runtime policy screen allows at the same time.
+const MAX_CONCURRENT_RUNS: usize = 4;
+
+/// Time limit of one agent turn, if an operator saved one in the runtime policy screen.
+pub(super) fn saved_turn_budget_secs() -> Option<u64> {
+    runtime_policy_number("/changes/turn_budget_sec").filter(|secs| (10..=300).contains(secs))
+}
+
+fn runtime_policy_number(pointer: &str) -> Option<u64> {
+    use fdai_contracts::runtime_settings::{menu_value, MENU_RUNTIME_KEY};
+    menu_value(MENU_RUNTIME_KEY, pointer)?.as_u64()
+}
+
+/// Takes a run slot unless `limit` runs are active. Two starts at the same moment can both be
+/// refused, but they can never exceed the limit.
+fn try_take_slot(
+    slots: &Arc<Semaphore>,
+    limit: usize,
+) -> Option<tokio::sync::OwnedSemaphorePermit> {
+    let permit = slots.clone().try_acquire_owned().ok()?;
+    (MAX_CONCURRENT_RUNS - slots.available_permits() <= limit).then_some(permit)
+}
+
+#[cfg(test)]
+mod run_slot_tests {
+    use super::*;
+
+    #[test]
+    fn the_saved_limit_bounds_concurrent_runs() {
+        let slots = Arc::new(Semaphore::new(MAX_CONCURRENT_RUNS));
+        let first = try_take_slot(&slots, 1).expect("first run");
+        assert!(try_take_slot(&slots, 1).is_none());
+        let second = try_take_slot(&slots, 2).expect("a higher limit allows a second run");
+        drop((first, second));
+        assert_eq!(slots.available_permits(), MAX_CONCURRENT_RUNS);
+    }
+}
+
 impl PantheonDeliberationState {
+    /// Starts a run if the runtime policy allows another one. One run at a time is the default.
+    pub(super) fn try_start_run(&self) -> Option<tokio::sync::OwnedSemaphorePermit> {
+        let limit = runtime_policy_number("/changes/batch_concurrency")
+            .and_then(|runs| usize::try_from(runs).ok())
+            .unwrap_or(1)
+            .clamp(1, MAX_CONCURRENT_RUNS);
+        try_take_slot(&self.run_semaphore, limit)
+    }
+
     #[must_use]
     pub fn from_env() -> Self {
         let database_url = std::env::var("FDAI_DATABASE_URL")
@@ -17,7 +64,7 @@ impl PantheonDeliberationState {
             database_url,
             policy: Arc::new(RwLock::new(DeliberationPolicy::default())),
             calibration: Arc::new(RwLock::new(None)),
-            run_semaphore: Arc::new(Semaphore::new(1)),
+            run_semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_RUNS)),
             calibration_last_at: Arc::new(Mutex::new(None)),
             schema_bootstrapped: Arc::new(AtomicBool::new(false)),
             sse_subscribers: Arc::new(AtomicUsize::new(0)),
@@ -241,7 +288,7 @@ impl PantheonDeliberationState {
         &self,
         req: RunDeliberationRequest,
     ) -> Result<DeliberationSession, String> {
-        let Ok(_permit) = self.run_semaphore.clone().try_acquire_owned() else {
+        let Some(_permit) = self.try_start_run() else {
             return Err(String::from("another deliberation session is already running"));
         };
         let started = Instant::now();

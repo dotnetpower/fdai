@@ -87,11 +87,10 @@
     const chipT1 = document.getElementById("slModelsChipT1");
     const chipT2 = document.getElementById("slModelsChipT2");
     if (chipT0) {
-      const detOn = document.getElementById("slDeterministicFirstSwitch")?.getAttribute("aria-checked") !== "false";
-      chipT0.className = `cs-badge ${detOn ? "tone-live" : "tone-sre"}`;
+      chipT0.className = "cs-badge tone-live";
       chipT0.replaceChildren(
         Object.assign(document.createElement("span"), { className: "cs-dot" }),
-        document.createTextNode(detOn ? t("T0 규칙 우선 활성", "T0 Deterministic Active") : t("T0 규칙 우선 해제", "T0 Deterministic Off"))
+        document.createTextNode(t("T0 규칙 우선 활성", "T0 Deterministic Active"))
       );
     }
     const activeT1 = window.fdaiSettingsFacts.activeT1Model(payload).deployment;
@@ -1206,9 +1205,6 @@
       showToast(t(`운영 체크리스트에 모델 점검 항목 ${added}건을 추가했습니다.`, `Added ${added} model check item(s) to runbook checklist.`));
     });
 
-    document.getElementById("slDeterministicFirstSwitch")?.addEventListener("click", () => {
-      window.setTimeout(() => syncModelsRoutingChips(lastT1ProbeData), 20);
-    });
     document.getElementById("slNarratorSelect")?.addEventListener("change", () => syncModelsRoutingChips(lastT1ProbeData));
     document.getElementById("slT2Primary")?.addEventListener("change", () => syncModelsRoutingChips(lastT1ProbeData));
     document.getElementById("slT2Secondary")?.addEventListener("change", () => syncModelsRoutingChips(lastT1ProbeData));

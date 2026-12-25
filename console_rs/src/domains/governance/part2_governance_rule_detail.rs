@@ -1045,7 +1045,7 @@ pub(super) async fn api_governance_ontology_instances(
         || sub_param.is_some()
         || params.get("search").is_some_and(|s| {
             s.split_whitespace()
-                .any(|t| crate::repos::overview::parse_structured_search_token(t).is_some())
+                .any(|t| crate::repos::overview::structured_search_clause(t).is_some())
         });
     let has_filter = params.contains_key("search")
         || params.contains_key("resource_type")

@@ -12,7 +12,14 @@ use fdai_http_runtime::axum::{
 use fdai_http_runtime::serde::Deserialize;
 use fdai_http_runtime::serde_json::{json, Value};
 
-use super::{json_no_store, SubscriptionShieldGatewayState};
+use super::{
+    is_safe_governance_token, is_valid_var_approval_id, json_no_store,
+    SubscriptionShieldGatewayState,
+};
+
+/// Core authenticates these routes with one shared control token, so it cannot tell which person
+/// called. Every name a caller sends is reported with this source and never as a verified identity.
+pub(super) const ACTOR_SOURCE_CLAIMED: &str = "claimed_by_operator_token_holder";
 
 #[derive(Clone, Debug, Deserialize)]
 pub(super) struct DynamicRulePromoteHttpRequest {
@@ -54,6 +61,7 @@ pub(super) fn build_dynamic_rules_projection_payload(
                 "active_hits": r.active_hits,
                 "operator_false_positives": r.operator_false_positives,
                 "approved_by": r.approved_by,
+                "approved_by_source": r.approved_by.as_ref().map(|_| ACTOR_SOURCE_CLAIMED),
                 "var_approval_id": r.var_approval_id,
                 "deliberation": r.deliberation,
                 "provenance_sources": r.ast.provenance_sources,
@@ -293,6 +301,7 @@ pub(super) async fn handle_list_dynamic_rules(
                 "active_hits": r.active_hits,
                 "operator_false_positives": r.operator_false_positives,
                 "approved_by": r.approved_by,
+                "approved_by_source": r.approved_by.as_ref().map(|_| ACTOR_SOURCE_CLAIMED),
                 "var_approval_id": r.var_approval_id,
                 "deliberation": r.deliberation,
                 "provenance_sources": r.ast.provenance_sources,
@@ -318,6 +327,13 @@ pub(super) async fn handle_promote_dynamic_rule(
     if let Err((status, msg)) = state.verify_operator_token(&headers) {
         return json_no_store(status, json!({ "error": msg }));
     }
+    if !is_safe_governance_token(&req.approved_by) || !is_valid_var_approval_id(&req.var_approval_id)
+    {
+        return json_no_store(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "approved_by and VAR-/APR- var_approval_id are required safe tokens" }),
+        );
+    }
     let result = {
         let Ok(mut guard) = state.ledger.write() else {
             return json_no_store(
@@ -335,7 +351,12 @@ pub(super) async fn handle_promote_dynamic_rule(
             let _ = sync_threat_intel_to_operator_if_configured(&state).await;
             json_no_store(
                 StatusCode::OK,
-                json!({ "pattern_id": pattern_id, "status": "active", "approved_by": req.approved_by }),
+                json!({
+                    "pattern_id": pattern_id,
+                    "status": "active",
+                    "approved_by": req.approved_by,
+                    "approved_by_source": ACTOR_SOURCE_CLAIMED,
+                }),
             )
         }
         Err(msg) => json_no_store(StatusCode::CONFLICT, json!({ "error": msg })),
@@ -380,6 +401,7 @@ pub(super) async fn handle_revoke_dynamic_rule(
                     "pattern_id": pattern_id,
                     "status": "rejected",
                     "revoked_by": req.revoked_by,
+                    "revoked_by_source": ACTOR_SOURCE_CLAIMED,
                     "reason": req.reason
                 }),
             )
@@ -567,7 +589,24 @@ mod tests {
         let resp_cve = client.request(req_cve).await.expect("resp");
         assert_eq!(resp_cve.status(), StatusCode::OK);
 
-        // 2. Promote Shadow -> Active via Var HIL
+        // 2. Promote Shadow -> Active via Var HIL. An unsafe name or a made-up approval id is refused.
+        for (approver, approval) in [
+            ("", "VAR-2026-991"),
+            ("var admin\n<b>", "VAR-2026-991"),
+            ("var-admin@corp", "yes"),
+        ] {
+            let req = Request::builder()
+                .method(Method::POST)
+                .uri(format!("http://{addr}/api/v1/security/subscription-shield/threat-intel/dynamic-rules/ti-http-01/promote"))
+                .header(HEADER_OPERATOR_TOKEN, "tok-dyn-http")
+                .header("content-type", "application/json")
+                .body(Full::new(Bytes::from(
+                    json!({ "approved_by": approver, "var_approval_id": approval }).to_string(),
+                )))
+                .expect("req");
+            let resp = client.request(req).await.expect("resp");
+            assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "{approver:?} {approval}");
+        }
         let req_prom = Request::builder()
             .method(Method::POST)
             .uri(format!("http://{addr}/api/v1/security/subscription-shield/threat-intel/dynamic-rules/ti-http-01/promote"))
@@ -593,6 +632,7 @@ mod tests {
         let body: Value = fdai_http_runtime::serde_json::from_slice(&bytes).expect("json");
         assert_eq!(body["count"], 1);
         assert_eq!(body["rules"][0]["status"], "active");
+        assert_eq!(body["rules"][0]["approved_by_source"], super::ACTOR_SOURCE_CLAIMED);
         assert!(body["active_hot_cves"].get("CVE-2026-44101").is_some());
 
         // 4. Emergency Kill-Switch (/revoke) rejects empty actor/reason (400) and immediately stops rule (200)

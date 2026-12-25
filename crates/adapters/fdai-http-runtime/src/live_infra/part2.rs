@@ -741,7 +741,7 @@ impl LiveInfraHandle {
         }))
     }
 
-    pub(super) async fn load_ontology_resource_rows(
+    async fn load_ontology_resource_rows(
         &self,
         where_sql: &str,
         limit: usize,

@@ -964,6 +964,7 @@ pub fn distill_norns_t0_rego_shadow_rule(
     let safe_kind = escape_rego_lit(&kind_clean);
     let safe_cond = escape_rego_lit(&cond_clean);
 
+    // fdai-ignore: fdai-ql/opa-rego-default-allow-true reason=shadow rule that only raises an alert and has no authority to act
     let rego_source = format!(
         "# METADATA\n\
          # title: {safe_title}\n\

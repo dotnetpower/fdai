@@ -1,3 +1,5 @@
+import { randomId } from "./random-id";
+
 /** Browser login identity only; the server independently enforces every handover budget. */
 const SESSION_KEY = "fdai.handover.login-session.v1";
 
@@ -6,7 +8,7 @@ export function handoverLoginSessionId(storage: Storage | null): string {
   if (existing) return existing;
   const generated = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
     ? crypto.randomUUID()
-    : `handover-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    : `handover-${randomId()}`;
   storage?.setItem(SESSION_KEY, generated);
   return generated;
 }

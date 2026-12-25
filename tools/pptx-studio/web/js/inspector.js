@@ -19,7 +19,7 @@ import {
 import { renderRightPanelBreadcrumb } from "./right-panel-shell.js";
 import { clearSelection } from "./selection.js";
 import { applyZoomLayout, playStageMotion } from "./stage.js";
-import { $, escapeHtml, markupToTitleRuns, showToast, state, titleRunsToMarkup } from "./state.js";
+import { $, escapeHtml, markupToTitleRuns, showToast, state, titleRunsToMarkdown } from "./state.js";
 import { pushTypingSnapshot, pushUndoSnapshot, resetTypingUndoGroup } from "./undo.js";
 
 let inspectorCallbacks = null;
@@ -162,7 +162,7 @@ export function syncSlideInspectorFields(callbacks, { forceSync = false } = {}) 
   $("slideSpeedRow")?.classList.toggle("hidden", trans.type === "none");
 
   setInputValueSafe($("fieldEyebrow"), slide.eyebrow ?? "", forceSync);
-  setInputValueSafe($("fieldTitle"), titleRunsToMarkup(slide.title ?? ""), forceSync);
+  setInputValueSafe($("fieldTitle"), titleRunsToMarkdown(slide.title ?? ""), forceSync);
   setInputValueSafe($("fieldBrandSubtitle"), slide.brandSubtitle ?? "", forceSync);
   setInputValueSafe($("fieldSubtitle"), slide.subtitle ?? "", forceSync);
   setInputValueSafe($("fieldCoverNote"), slide.coverNote ?? "", forceSync);
@@ -176,7 +176,7 @@ export function syncSlideInspectorFields(callbacks, { forceSync = false } = {}) 
 
   const overflowHost = $("slideTitleOverflowHost");
   if (overflowHost) {
-    const titleStr = titleRunsToMarkup(slide.title ?? "");
+    const titleStr = titleRunsToMarkdown(slide.title ?? "");
     overflowHost.innerHTML = renderCjkOverflowMeterHtml(titleStr, 11.4, 1.15, 28);
   }
   renderStructuredSlideEditors(slide, callbacks);

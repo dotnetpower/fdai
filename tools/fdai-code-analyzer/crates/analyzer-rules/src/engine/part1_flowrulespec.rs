@@ -609,6 +609,7 @@ pub(super) fn collect_all_sinks_slice<'a>(
                 }
                 if short_name == "update"
                     && (node.language == Language::Python
+                        || node.language == Language::Rust
                         || node.language == Language::TypeScript
                         || rtype == "python.dict"
                         || qual_low.contains("context.")
@@ -634,6 +635,16 @@ pub(super) fn collect_all_sinks_slice<'a>(
                         || qual_low.contains("url.query")
                         || qual_low.contains("document.query"))
                 {
+                    return;
+                }
+            }
+            // `page.evaluate(() => ..)` of a browser driver runs a script; only documents hold XPath.
+            if kind == "xpath-injection" && node.language == Language::TypeScript {
+                let reads_xml = [qual, snip].iter().any(|t| {
+                    let t = t.to_ascii_lowercase();
+                    t.contains("xpath") || t.contains("document.evaluate") || t.contains("xmldoc") || t.contains("doc.evaluate")
+                });
+                if !reads_xml {
                     return;
                 }
             }
@@ -1088,6 +1099,12 @@ pub(super) fn is_verified_secret_redactor_op(edb: &CodeEdb, node: &analyzer_edb:
         && all_quoted_literals_are_short_prefixes(eff)
 }
 
+/// Key under which one rule reports a place in the source once.
+pub(super) fn finding_location(rule_id: &str, node: &analyzer_edb::EdbNode) -> String {
+    let (line, col) = (node.span.start_line.max(1), node.span.start_col.max(1));
+    format!("loc:{rule_id}|{}|{line}|{col}", node.span.file_id.0)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn push_structural_finding(
     edb: &CodeEdb,
@@ -1104,11 +1121,9 @@ pub(super) fn push_structural_finding(
         return;
     }
     let line_no = node.span.start_line.max(1);
-    let col_no = node.span.start_col.max(1);
     // Include column span (`R2A-15`) so distinct vulnerabilities on the same line or minified JS
     // (`k1 = "AKIA..."; k2 = "ghp_..."`) are NEVER silently collapsed!
-    let loc_key = format!("loc:{rule_id}|{}|{line_no}|{col_no}", node.span.file_id.0);
-    if !seen_ids.insert(loc_key) {
+    if !seen_ids.insert(finding_location(rule_id, node)) {
         return;
     }
     let path_id = format!(

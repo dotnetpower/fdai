@@ -500,3 +500,12 @@ async fn command_pull_can_be_disabled() -> Result<(), String> {
     assert!(matches!(outcome, ReconcileOutcome::Applied { .. }), "{outcome:?}");
     Ok(())
 }
+
+#[test]
+fn hub_url_rejects_local_lookalike_hosts() {
+    assert!(validate_hub_url("http://127.0.0.1:8021/").is_ok());
+    assert!(validate_hub_url("https://hub.example.com").is_ok());
+    for url in ["http://127.0.0.1.evil.example", "http://localhost@evil.example", "http://[::1].evil.example"] {
+        assert!(validate_hub_url(url).is_err(), "{url}");
+    }
+}

@@ -79,6 +79,7 @@ async function buildDeckCoverPreview(deck, samplesRoot) {
   const compiled = await compileDeckInMemory({
     ir: singleIr,
     irDir: samplesRoot,
+    confineAssets: true,
     factsDoc: null,
     policyDoc: null,
     themeOverride: themeSpec,

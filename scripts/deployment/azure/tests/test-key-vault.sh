@@ -53,6 +53,11 @@ case "$1 ${2:-}" in
       put*/vaults/*/secrets/*)
         if [[ -f "$MOCK_DIR/secret-error" ]]; then cat "$MOCK_DIR/secret-error" >&2; cat >/dev/null; exit 1; fi
         n="${uri##*/secrets/}"; cat > "$MOCK_DIR/secret-${n%%\?*}.json" ;;
+      get*/vaults/*/secrets/*)
+        [[ -f "$MOCK_DIR/secret-read-error" ]] && { echo "Connection reset" >&2; exit 1; }
+        n="${uri##*/secrets/}"
+        [[ -f "$MOCK_DIR/secret-${n%%\?*}.json" ]] || { echo "(SecretNotFound) was not found" >&2; exit 3; }
+        echo "${n%%\?*}" ;;
       *Microsoft.App/*)
         cp "${body#@}" "$MOCK_DIR/app-body.json"
         [[ "$*" == *--verbose* ]] && echo "INFO:     'Azure-AsyncOperation': 'https://management.azure.com/operations/op1?t=secret-token'" >&2
@@ -210,5 +215,26 @@ fdai_kv_aks_retire_secret fdai fdai-db-secret K new
 eq "$(jq -r .stringData.K "$MOCK_DIR/applied.json")" new "Secret in use gets the current value"
 echo '{"items":[]}' > "$MOCK_DIR/workloads.json"; fdai_kv_aks_retire_secret fdai fdai-db-secret K new >/dev/null
 [[ ! -f "$MOCK_DIR/k-fdai-db-secret.json" ]] || fail "an unused Secret stays"
+
+# 12. Settings secrets: created once, never replaced, writable only through this one secret.
+reset; fdai_kv_ensure_vault "$V" koreacentral private >/dev/null
+S="$FDAI_KV_SETTINGS_SECRET"
+fdai_kv_ensure_settings_secret; eq "$(jq -r .properties.value "$MOCK_DIR/secret-$S.json")" '{}' "empty settings secret"
+echo '{"properties":{"value":"saved"}}' > "$MOCK_DIR/secret-$S.json"
+fdai_kv_ensure_settings_secret; eq "$(jq -r .properties.value "$MOCK_DIR/secret-$S.json")" saved "saved settings stay"
+touch "$MOCK_DIR/secret-read-error"; rm "$MOCK_DIR/secret-$S.json"
+eq "$(rc_of fdai_kv_ensure_settings_secret)" 1 "unreadable settings secret"
+[[ ! -f "$MOCK_DIR/secret-$S.json" ]] || fail "an unreadable settings secret was replaced"
+jq -cn --arg s "$VID/secrets/$S" '[{p:"P1",s:$s,r:"/x/4633458b-17de-408a-b874-0445c86b69e6"}]' > "$MOCK_DIR/roles.json"
+eq "$(fdai_kv_missing_grants "p1|$S" "p1|$S|write")" "p1|$S|write" "read access does not allow changes"
+fdai_kv_print_grant_commands "p1|$S|write" > "$T/out"
+has "$T/out" "--role \"b86a8fe4-44ce-4948-aee5-eccb2c155cd7\" --scope \"$VID/secrets/$S\"" "write command"
+app="$(jq -cn --argjson s "$(fdai_kv_ref_json /ids/core "$S")" '{properties:{configuration:{secrets:$s},template:{containers:[{name:"a"}]}}}')"
+once="$(fdai_kv_aca_mount_settings <<<"$app")"
+eq "$(jq -c '.properties.template | [.volumes[0].secrets[0].secretRef, .containers[0].volumeMounts[0].mountPath, .containers[0].env[0].value]' <<<"$once")" "[\"$S\",\"/mnt/$S\",\"/mnt/$S\"]" "settings mount"
+eq "$(fdai_kv_aca_mount_settings <<<"$once")" "$once" "settings mount twice"
+other='{"properties":{"configuration":{"secrets":[]},"template":{"containers":[{"name":"a"}]}}}'
+eq "$(fdai_kv_aca_mount_settings <<<"$other")" "$other" "an app without the secret stays unchanged"
+eq "$(fdai_kv_spc_json fdai fdai-kv-settings-core cid tid "$S=" | jq -c '.spec | [has("secretObjects"), (.parameters.objects | contains("objectName: '"$S"'"))]')" '[false,true]' "file only, no Kubernetes copy"
 
 echo "PASS: key vault library"

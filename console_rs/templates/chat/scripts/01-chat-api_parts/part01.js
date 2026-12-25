@@ -22,7 +22,7 @@
       const lower = trimmed.toLowerCase();
       if (
         trimmed.startsWith("/") &&
-        !trimmed.startsWith("//") &&
+        !/^\/[\t\r\n]*[\\/]/.test(trimmed) &&
         !/[\\\u0000-\u001f\u007f]/.test(trimmed) &&
         !lower.includes("javascript:") &&
         !lower.includes("data:") &&
