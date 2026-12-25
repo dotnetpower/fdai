@@ -59,6 +59,7 @@ use rule_guidance_en::{
     build_rule_guidance_en, insert_missing_guidance_en, rule_guidance_en, RuleGuidanceEnInput,
 };
 mod finding_facts;
+mod shield_attack_steps;
 mod shield_live_evaluator;
 mod framework_property_check;
 pub use finding_facts::{apply_observe_only_modes, observe_only_activation_filter};
@@ -244,7 +245,7 @@ pub use document_causal_distiller::{
 use document_causal_distiller::{
     extract_resource_group_from_id, extract_subscription_scope_from_id,
     format_user_doc_for_console, is_valid_sha256_hex, is_valid_user_doc_id,
-    load_operational_documents_map, map_ontology_link_to_security_relation,
+    load_operational_documents_map,
     map_ontology_resource_to_security_node, persist_operational_documents_map, sanitize_doc_blocks,
     sanitize_doc_collection, sanitize_optional_ref_id, save_operational_document_with_upload_meta,
     MAX_CAUSAL_DFS_VISITS, MAX_CAUSAL_INFER_EDGES, MAX_CAUSAL_INFER_NODES,

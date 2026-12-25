@@ -81,6 +81,58 @@ fn an_identity_is_linked_to_its_role_assignment() {
     );
 }
 
+#[test]
+fn a_role_assignment_is_linked_to_the_resource_whose_own_identity_holds_it() {
+    let mut vm = row("Microsoft.Compute/virtualMachines", "vm1", json!({}));
+    vm["identity"] = json!({ "type": "SystemAssigned", "principalId": "3333" });
+    let rows = [
+        vm,
+        row(
+            "Microsoft.Authorization/roleAssignments",
+            "ra1",
+            json!({ "principalId": "3333", "scope": arm("Microsoft.KeyVault/vaults", "kv1") }),
+        ),
+    ];
+    assert_eq!(
+        project(&rows),
+        BTreeMap::from([(
+            String::from("ra1 -attached_to-> vm1"),
+            "azure.role-assignment-attached-to-resource-identity"
+        )])
+    );
+}
+
+#[test]
+fn a_load_balancer_is_linked_to_the_backends_it_sends_traffic_to() {
+    let nic = |name: &str| {
+        let id = arm("Microsoft.Network/networkInterfaces", name);
+        json!({ "id": format!("{id}/ipConfigurations/ipconfig1") })
+    };
+    let instance = arm("Microsoft.Compute/virtualMachineScaleSets", "pool1")
+        + "/virtualMachines/0/networkInterfaces/nic0/ipConfigurations/ip0";
+    let pool = |rules: &str, configs: Value| {
+        json!({ "properties": { (rules): [{ "id": "rule" }], "backendIPConfigurations": configs } })
+    };
+    let links = |provider: &str, pools: Value| -> Vec<String> {
+        let properties = json!({
+            "backendAddressPools": pools,
+            "inboundNatRules": [{ "properties": { "backendIPConfiguration": nic("nat") } }],
+        });
+        let links = project_arg_row(&row(provider, "front", properties)).1;
+        let targets = links.iter().filter(|l| l.link_type == "routes_to");
+        targets.filter_map(|l| l.to_id.rsplit('/').next().map(String::from)).collect()
+    };
+    let pools = json!([
+        pool("loadBalancingRules", json!([nic("web"), { "id": instance }])),
+        pool("outboundRules", json!([nic("outbound-only")])),
+    ]);
+    assert_eq!(links("Microsoft.Network/loadBalancers", pools.clone()), ["pool1", "nat", "web"]);
+    assert_eq!(
+        links("Microsoft.Network/applicationGateways", pools),
+        ["pool1", "nat", "outbound-only", "web"]
+    );
+}
+
 fn container_app(env: &[&str]) -> Value {
     let env: Vec<Value> = env.iter().map(|v| json!({ "name": "X", "value": v })).collect();
     row(

@@ -673,10 +673,11 @@ Two producers read the Azure properties of the deep inventory cycle. The fast cy
 properties, so it writes only `contains` links.
 
 - **Built-in extractor:** network, disk, identity, and hosting references that rule evaluation
-  relies on. It owns every pair of resources that it links.
+  relies on, and the backends to which a load balancer or application gateway sends inbound traffic.
+  It owns every pair of resources that it links.
 - **Reviewed mappings:** `rule-catalog/vocabulary/provider-relationship-mappings/azure-arg-v1.yaml`
   adds the pairs that the extractor doesn't read, such as a role assignment and the managed
-  identity that holds it, a container app and its registry, or an environment variable that names a
+  identity or the resource with its own identity that holds it, a container app and its registry, or an environment variable that names a
   Key Vault. `contains` and Kubernetes mappings aren't read here.
 
 A mapping can resolve a name, such as a sign-in server or a principal ID, instead of a resource ID.
@@ -710,6 +711,28 @@ follow a stored link only in the direction in which a failure spreads:
 A shared registry, workspace, or subnet therefore doesn't connect the unrelated resources that use
 it. Links that carry evidence, classification, or authorization scope don't spread impact. The rules
 are in [blast_radius.rs](../../../console_rs/src/repos/governance/blast_radius.rs).
+
+### Direction of attack paths
+
+The subscription security view answers what an attacker can reach inside a subscription. It follows a
+stored link only in the direction that gives access:
+
+| Link | Attack step |
+|------|-------------|
+| `attached_to` a public IP | from the IP to the resource. A NAT gateway gives no step, because it only sends. A load balancer or application gateway with a public address is an entry point itself; one with private addresses only is none |
+| a VM and its network interface | from the interface to the VM |
+| `routes_to` from a load balancer | to its backend |
+| a workload and its managed identity | from the workload to the identity, only when the workload runs code. A gateway or a storage account uses its identity for its own service only |
+| `attached_to` of a role assignment | from the identity, or the resource with its own identity, to the assignment |
+| a role assignment and its scope | to each sensitive resource in the scope whose data or keys its permissions open. The right to assign roles leads to the scope itself |
+| a subnet, or `contains` from a resource group or subscription | none, because sharing one gives no access |
+| any other link | from the resource that holds the reference to the resource it names |
+
+A network security group that lets no internet address in ends the path before the interface. Without
+its rules, or without a group, the path stays open. A role assignment whose permissions the inventory
+hasn't read opens nothing, and an assignment that opens more than 10 resources names only 10 of them.
+The view shows how many assignments each case has. Assignments on a management group aren't followed. The rules are in
+[shield_attack_steps.rs](../../../console_rs/src/repos/governance/shield_attack_steps.rs).
 
 ## Causal mechanism catalog
 

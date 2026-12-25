@@ -32,6 +32,8 @@ const RESOURCE_GROUP_TYPE: &str = "microsoft.resources/resourcegroups";
 
 /// Properties by which other resources refer to a resource of the given ARM type.
 const ALIAS_PATHS: &[(&str, &[&str])] = &[
+    // Any resource can carry an identity of its own.
+    ("*", &["identity.principalId"]),
     ("microsoft.apimanagement/service", &["properties.gatewayUrl"]),
     (
         "microsoft.app/containerapps",
@@ -271,8 +273,8 @@ fn build_aliases(rows: &[Value]) -> HashMap<String, Option<&str>> {
     for row in rows {
         let arm_type = row_type(row);
         let Some(id) = row_id(row) else { continue };
-        let paths = ALIAS_PATHS.iter().find(|(t, _)| *t == arm_type).map_or(&[][..], |(_, p)| *p);
-        for path in paths {
+        let paths = ALIAS_PATHS.iter().filter(|(t, _)| *t == "*" || *t == arm_type);
+        for path in paths.flat_map(|(_, paths)| *paths) {
             for (_, value) in values_at(row, path) {
                 for key in alias_keys(value) {
                     aliases

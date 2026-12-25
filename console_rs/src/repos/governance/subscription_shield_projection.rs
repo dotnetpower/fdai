@@ -1,9 +1,9 @@
 //! Attack paths and posture of every observed subscription, from the stored ontology graph.
 
-use super::shield_live_evaluator::is_identity_binding;
+use super::shield_attack_steps::AttackFacts;
 use super::*;
 use fdai_contracts::subscription_security::{
-    AttackPathSeverity, SecurityEdge, SecurityRelation, SubscriptionSecuritySnapshot,
+    AttackPathSeverity, SecurityEdge, SubscriptionSecuritySnapshot,
 };
 use fdai_contracts::vuln_proof_contract::TraversalBudget;
 use fdai_domain_core::subscription_security_shield::{
@@ -98,6 +98,7 @@ fn project_shield(
         HashMap::with_capacity(res_rows.rows.len());
     let mut sub_display_names: HashMap<String, String> = HashMap::new();
     let mut unattributed_resources: usize = 0;
+    let mut facts = AttackFacts::default();
 
     for row in &res_rows.rows {
         let id = cell_str(row, 0);
@@ -125,7 +126,8 @@ fn project_shield(
             sub_display_names.insert(sub_id.clone(), name.clone());
         }
         let rg = extract_resource_group_from_id(&id, &props);
-        let node = map_ontology_resource_to_security_node(&id, &name, &res_type, &rg, &props);
+        let mut node = map_ontology_resource_to_security_node(&id, &name, &res_type, &rg, &props);
+        facts.observe(&mut node, &props);
         let obs_ms = (updated_secs as i64).saturating_mul(1000);
         let snap = by_sub.entry(sub_id.clone()).or_insert_with(|| {
             let mut s = SubscriptionSecuritySnapshot::new(sub_id.clone(), obs_ms);
@@ -152,34 +154,30 @@ fn project_shield(
         if from_id.is_empty() || to_id.is_empty() || from_id == to_id {
             continue;
         }
-        if let (Some(sub_a), Some(sub_b)) = (node_to_sub.get(&from_id), node_to_sub.get(&to_id))
-        {
+        if node_to_sub.contains_key(&from_id) && node_to_sub.contains_key(&to_id) {
             total_links_used += 1;
             all_edges.push(super::cross_subscription_graph::CrossSubEdge {
-                from_id: from_id.clone(),
-                to_id: to_id.clone(),
-                link_type: link_type.clone(),
+                from_id,
+                to_id,
+                link_type,
             });
-            if sub_a == sub_b {
-                let type_of = |id: &str| {
-                    graph_nodes.get(id).map_or("", |n| n.resource_type.as_str())
-                };
-                let relation = if is_identity_binding(&link_type, type_of(&from_id), type_of(&to_id)) {
-                    SecurityRelation::HasIdentity
-                } else {
-                    map_ontology_link_to_security_relation(&link_type)
-                };
-                if let Some(snap) = by_sub.get_mut(sub_a) {
-                    snap.edges.push(SecurityEdge {
-                        from: from_id,
-                        to: to_id,
-                        relation,
-                        detail: link_type,
-                        port: None,
-                        privilege_level: String::new(),
-                    });
-                }
-            }
+        }
+    }
+    let attack = facts.steps(&all_edges);
+    for step in attack.steps {
+        let sub_id = node_to_sub.get(&step.from);
+        if sub_id != node_to_sub.get(&step.to) {
+            continue;
+        }
+        if let Some(snap) = sub_id.and_then(|id| by_sub.get_mut(id)) {
+            snap.edges.push(SecurityEdge {
+                from: step.from,
+                to: step.to,
+                relation: step.relation,
+                detail: step.detail,
+                port: None,
+                privilege_level: String::new(),
+            });
         }
     }
     let cross_report = super::cross_subscription_graph::evaluate_cross_subscription_attack_graph(
@@ -277,6 +275,8 @@ fn project_shield(
         "unattributed_resource_count": unattributed_resources,
         "total_links": total_links_used,
         "truncated": graph_truncated || any_paths_truncated,
+        "unread_role_count": attack.unread_roles,
+        "shortened_role_count": attack.shortened_roles,
         "subscription_count": subscriptions_out.len(),
         "subscriptions": subscriptions_out,
         "cross_subscription_link_count": cross_report.total_links,
@@ -299,6 +299,36 @@ fn project_shield(
 mod pg_tests {
     use super::*;
     use crate::repos::test_graph::TestGraph;
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+    async fn a_public_vm_whose_identity_reads_a_store_is_an_attack_path() {
+        let graph = TestGraph::create(
+            "shield_vm",
+            &["ip network.public-ip", "nic network.interface", "vm compute.vm", "id managed-identity",
+              "0001 authorization.role-assignment", "0002 authorization.role-assignment", "st object-storage"],
+            &["nic attached_to ip", "vm attached_to nic", "vm depends_on id", "0001 attached_to id", "0002 attached_to id"],
+        )
+        .await;
+        // The stored form of a role assignment. The permissions of the second one are not read yet.
+        graph
+            .run(
+                "UPDATE ontology_resource SET properties = properties || jsonb_build_object('properties', \
+                   jsonb_build_object('properties', jsonb_build_object('scope', '/subscriptions/s', \
+                     'fdaiObservedSettings', CASE WHEN id = 'scope-1/0001' THEN jsonb_build_object( \
+                       'role_name', 'Storage Blob Data Reader', 'role_actions', '[]'::jsonb, 'role_data_actions', \
+                       '[\"Microsoft.Storage/storageAccounts/blobServices/containers/blobs/read\"]'::jsonb) END))) \
+                 WHERE properties->>'type' = 'authorization.role-assignment'",
+            )
+            .await;
+        let shield = fetch_live_subscription_shield_projection(&graph.db).await;
+        graph.remove().await;
+
+        assert_eq!(shield["unread_role_count"], json!(1));
+        let alerts = shield["alerts"].to_string();
+        assert!(alerts.contains("ip -> nic -> vm -> id -> Storage Blob Data Reader -> st"), "{alerts}");
+        assert_eq!(shield["choke_points"][0]["choke_point"]["resource_name"], json!("nic"));
+    }
 
     #[tokio::test(flavor = "multi_thread")]
     #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]

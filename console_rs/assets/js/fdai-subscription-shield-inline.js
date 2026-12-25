@@ -47,6 +47,23 @@
     return Number(ovData.cross_subscription_path_count ?? listed);
   }
 
+  /** What the attack path search could not see, one sentence per cause. */
+  function coverageNotes(ovData) {
+    const notes = [];
+    if (ovData.truncated === true) {
+      notes.push(tShield("환경이 커서 일부 리소스나 경로를 계산하지 못했습니다. 표시된 수보다 공격 경로가 더 있을 수 있습니다.", "This environment is too large to evaluate completely. There can be more attack paths than shown."));
+    }
+    const unread = Number(ovData.unread_role_count || 0);
+    if (unread > 0) {
+      notes.push(tShield(`역할 할당 ${unread}개는 권한 내용을 아직 읽지 못해 공격 경로 계산에서 빠졌습니다.`, `The permissions of ${unread} role assignments are not read yet, so the attack paths leave them out.`));
+    }
+    const shortened = Number(ovData.shortened_role_count || 0);
+    if (shortened > 0) {
+      notes.push(tShield(`역할 할당 ${shortened}개는 접근할 수 있는 리소스가 많아 10개씩만 경로로 표시했습니다.`, `${shortened} role assignments can open many resources, so the paths name only 10 for each.`));
+    }
+    return notes;
+  }
+
   const TARGET_PANELS = new Set([
     "vulnerability-risk",
     "hil-queue",
@@ -280,7 +297,8 @@
     const cps = Array.isArray(cpData.choke_points) ? cpData.choke_points : [];
     const crossCps = Array.isArray(ovData.cross_subscription_choke_points) ? ovData.cross_subscription_choke_points : [];
     const crossPaths = crossPathCount(ovData);
-    const truncated = ovData.truncated === true;
+    const notes = coverageNotes(ovData);
+    const truncated = notes.length > 0;
     const crossLinkCount = Number(ovData.cross_subscription_link_count || 0);
     const subFreshness = Array.isArray(ovData.subscription_freshness) ? ovData.subscription_freshness : [];
     const staleSubCount = Number(ovData.stale_subscription_count || 0);
@@ -363,7 +381,7 @@
               <strong>${esc(tShield(`멀티 구독 경계 (${subs.length}개 관측)`, `Multi-Subscription Boundary (${subs.length} observed)`))}</strong>
               <span class="cs-badge ${crossPaths > 0 ? "tone-sec" : (staleSubCount > 0 || missingSubCount > 0 || truncated) ? "tone-human" : "tone-live"}"><span class="cs-dot"></span>${esc(tShield(`교차 링크 ${crossLinkCount} · 다중홉 경로 ${crossPaths} · 초크포인트 ${crossCps.length}`, `Cross links ${crossLinkCount} · Paths ${crossPaths} · Choke points ${crossCps.length}`))}</span>
             </div>
-            ${truncated ? `<p class="fdai-shield-sub">${esc(tShield("환경이 커서 일부 리소스나 경로를 계산하지 못했습니다. 표시된 수보다 공격 경로가 더 있을 수 있습니다.", "This environment is too large to evaluate completely. There can be more attack paths than shown."))}</p>` : ""}
+            ${notes.map((note) => `<p class="fdai-shield-sub">${esc(note)}</p>`).join("")}
             ${freshnessBadges ? `<div class="fdai-shield-row" style="flex-wrap:wrap;gap:6px;margin-top:6px;">${freshnessBadges}</div>` : ""}
           </article>`
         : "";
@@ -642,10 +660,10 @@
         subtitle: tShield("Resource Graph · RBAC · NSG · Activity Log 스냅샷 신선도 및 교차 경로", "Snapshot freshness & cross-subscription paths"),
         badgeText: crossPathCount(ovData) > 0
           ? tShield("공격 경로 있음", "Attack paths found")
-          : ovData.truncated === true
+          : coverageNotes(ovData).length > 0
             ? tShield("일부만 계산", "Partly evaluated")
             : staleCnt > 0 || missingCnt > 0 ? tShield("일부 수집 지연", "Partial lag") : tShield("기준 충족", "Baseline met"),
-        badgeTone: crossPathCount(ovData) > 0 ? "sec" : ovData.truncated === true || staleCnt > 0 || missingCnt > 0 ? "human" : "live",
+        badgeTone: crossPathCount(ovData) > 0 ? "sec" : coverageNotes(ovData).length > 0 || staleCnt > 0 || missingCnt > 0 ? "human" : "live",
         body: tShield(
           `관측 대상 ${subs.length}개 구독에서 교차 링크 ${Number(ovData.cross_subscription_link_count || 0)}건, 다중-홉 경로 ${crossPathCount(ovData)}건, 핵심 차단점 ${cps.length}건이 평가되었습니다. 수집이 지연된 구독은 동기화 완료 후 자동으로 재평가됩니다.`,
           `Evaluated ${subs.length} subscriptions with ${Number(ovData.cross_subscription_link_count || 0)} cross links, ${crossPathCount(ovData)} multi-hop paths, and ${cps.length} choke points.`

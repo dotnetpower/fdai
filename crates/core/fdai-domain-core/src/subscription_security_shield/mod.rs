@@ -462,16 +462,11 @@ fn discover_multi_hop_exposure_paths(
     }
 
     let leads_to_target = nodes_leading_to_target(snapshot, nodes_by_id);
-    // A second path to a node finds nothing new, unless it reaches an RBAC edge that the first
-    // path could not use because it had already passed the node at the far end.
-    let expand_once = !snapshot
-        .edges
-        .iter()
-        .any(|e| e.relation == SecurityRelation::CanMutateRbac);
     for entry in &snapshot.nodes {
         if !is_untrusted_entry(entry) || !leads_to_target.contains(entry.node_id.as_str()) {
             continue;
         }
+        // A second path to a node finds nothing new.
         let mut expanded: BTreeSet<&str> = BTreeSet::from([entry.node_id.as_str()]);
         // Bounded BFS multi-hop traversal to sensitive crown jewels or RBAC mutation edges
         let mut queue: VecDeque<(Vec<String>, Vec<SecurityRelation>)> = VecDeque::new();
@@ -535,7 +530,10 @@ fn discover_multi_hop_exposure_paths(
                 if !is_traversal_edge(edge.relation) {
                     continue;
                 }
-                if path.iter().any(|visited| visited == &edge.to) {
+                // Rights over a resource that the path already passed are still an escalation.
+                if edge.relation != SecurityRelation::CanMutateRbac
+                    && path.iter().any(|visited| visited == &edge.to)
+                {
                     continue;
                 }
                 let Some(next_node) = nodes_by_id.get(edge.to.as_str()) else {
@@ -597,6 +595,14 @@ fn discover_multi_hop_exposure_paths(
                     );
                     if seen_pair_sigs.insert(key) {
                         let choke = choose_choke_point(&next_path, &next_rels, nodes_by_id);
+                        // Closing network access does not help at an identity or a role.
+                        let action = match nodes_by_id.get(choke.as_str()).map(|n| n.kind) {
+                            Some(
+                                SecurityNodeKind::ManagedIdentity
+                                | SecurityNodeKind::RoleAssignment,
+                            ) => "remediate.right-size-role",
+                            _ => default_action_for_signature("AP-01", Some(next_node.kind)),
+                        };
                         let blast = (75_u16 + (next_rels.len() as u16).saturating_mul(5)).min(95);
                         out.push(build_finding(
                             snapshot,
@@ -611,10 +617,7 @@ fn discover_multi_hop_exposure_paths(
                                 mitre_techniques: &["T1190", "T1552.005", "T1530"],
                                 blast_radius_score: blast,
                                 choke_point_node_id: choke,
-                                recommended_action_type: default_action_for_signature(
-                                    "AP-01",
-                                    Some(next_node.kind),
-                                ),
+                                recommended_action_type: action,
                                 summary_en: format!(
                                     "Multi-hop attack path ({} hops) connects exposed `{}` to crown jewel `{}` ({}).",
                                     next_rels.len(),
@@ -636,7 +639,7 @@ fn discover_multi_hop_exposure_paths(
                 }
 
                 if leads_to_target.contains(edge.to.as_str())
-                    && (!expand_once || expanded.insert(edge.to.as_str()))
+                    && expanded.insert(edge.to.as_str())
                 {
                     queue.push_back((next_path, next_rels));
                 }

@@ -1,9 +1,10 @@
 //! Submodule `document_causal_distiller` split from `repos::governance` for SRP compliance.
 
-#[allow(unused_imports)]
+use super::shield_attack_steps::{has_only_private_frontends, runs_code};
 use super::shield_live_evaluator::{
     apply_observed_properties, is_evidence_store_name, is_runner_name,
 };
+#[allow(unused_imports)]
 use super::*;
 
 pub(super) async fn load_operational_documents_map(db: &DbHandle) -> Map<String, Value> {
@@ -1504,7 +1505,11 @@ pub(super) fn map_ontology_resource_to_security_node(
         || rt_low.contains("frontdoor")
         || rt_low.contains("api-gateway")
     {
-        SecurityNodeKind::PublicEndpoint
+        if has_only_private_frontends(props) == Some(true) {
+            SecurityNodeKind::ComputeWorkload
+        } else {
+            SecurityNodeKind::PublicEndpoint
+        }
     } else if rt_low.contains("managedidentit")
         || rt_low.contains("managed-identity")
         || rt_low.contains("userassigned")
@@ -1512,7 +1517,9 @@ pub(super) fn map_ontology_resource_to_security_node(
         SecurityNodeKind::ManagedIdentity
     } else if rt_low.contains("roleassignment") || rt_low.contains("role-assignment") {
         SecurityNodeKind::RoleAssignment
-    } else if is_runner_name(name) || id_low.contains("ci-worker") {
+    } else if (is_runner_name(name) || id_low.contains("ci-worker"))
+        && (runs_code(&rt_low) || rt_low.contains("virtualmachine"))
+    {
         SecurityNodeKind::RunnerHost
     } else {
         SecurityNodeKind::ComputeWorkload

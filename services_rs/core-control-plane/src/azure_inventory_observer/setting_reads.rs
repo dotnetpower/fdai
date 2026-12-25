@@ -333,7 +333,9 @@ fn role_permissions(answer: &Value) -> Option<Value> {
     Some(json!({
         "role_name": role["roleName"].as_str()?,
         "role_actions": all("actions"),
+        "role_not_actions": all("notActions"),
         "role_data_actions": all("dataActions"),
+        "role_not_data_actions": all("notDataActions"),
     }))
 }
 

@@ -276,8 +276,11 @@ pub(super) fn overlay_shield_outcomes(base: &mut ShieldOutcomes, reported: &Shie
 /// Why a signature has no outcome, in words for the rule list and detail.
 pub(super) fn not_evaluated_reason_ko(signature: &str) -> &'static str {
     match signature {
-        "AP-01" | "AP-03" | "AP-11" => {
-            "노출 지점과 권한 할당을 잇는 관계를 인벤토리가 아직 제공하지 않아 공격 경로를 판정할 수 없습니다."
+        "AP-01" | "AP-03" => {
+            "구독 보안 화면이 공격 경로를 계산하지만, 그 결과가 아직 이 규칙으로 전달되지 않았습니다."
+        }
+        "AP-11" => {
+            "보호 설정을 끌 수 있는 권한을 아직 계산하지 않아 판정할 수 없습니다."
         }
         "AP-04" => {
             "구독의 Defender for Cloud 요금제와 Azure Policy 할당을 아직 수집하지 않아 판정할 수 없습니다."
