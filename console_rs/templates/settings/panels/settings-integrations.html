@@ -479,6 +479,80 @@
                     </fieldset>
                   </div>
                 </div>
+                <section class="settings-group ml-card" id="slMailLevelsCard" aria-labelledby="slMailLevelsTitle" data-i18n-skip>
+                  <div class="card-head">
+                    <div>
+                      <h3 class="insp-title" id="slMailLevelsTitle"></h3>
+                      <p class="card-desc" id="slMailLevelsDesc"></p>
+                    </div>
+                    <span class="sl-scope-meta" id="slMailLevelsState" data-sl-autosave-status aria-live="polite"></span>
+                  </div>
+                  <p class="ml-warn" id="slMailLevelsWarn" role="status" hidden></p>
+                  <fieldset class="sl-fieldset" id="slMailLevels" disabled>
+                    <legend class="sl-sr-only" id="slMailLevelsLegend"></legend>
+                    <div class="ml-rows">
+                      <div class="ml-row" data-mail-level="critical" role="radiogroup" aria-labelledby="slMailLevelName-critical">
+                        <div class="ml-what">
+                          <strong id="slMailLevelName-critical"></strong>
+                          <span class="wb-item-sub"></span>
+                        </div>
+                        <span class="ml-count"></span>
+                        <div class="ml-seg">
+                          <label><input type="radio" name="slMailLevel-critical" value="now" checked data-sl-control data-initial-checked="true"><span data-mail-timing="now"></span></label>
+                          <label><input type="radio" name="slMailLevel-critical" value="digest" data-sl-control data-initial-checked="false"><span data-mail-timing="digest"></span></label>
+                          <label><input type="radio" name="slMailLevel-critical" value="off" data-sl-control data-initial-checked="false"><span data-mail-timing="off"></span></label>
+                        </div>
+                      </div>
+                      <div class="ml-row" data-mail-level="high" role="radiogroup" aria-labelledby="slMailLevelName-high">
+                        <div class="ml-what">
+                          <strong id="slMailLevelName-high"></strong>
+                          <span class="wb-item-sub"></span>
+                        </div>
+                        <span class="ml-count"></span>
+                        <div class="ml-seg">
+                          <label><input type="radio" name="slMailLevel-high" value="now" data-sl-control data-initial-checked="false"><span data-mail-timing="now"></span></label>
+                          <label><input type="radio" name="slMailLevel-high" value="digest" checked data-sl-control data-initial-checked="true"><span data-mail-timing="digest"></span></label>
+                          <label><input type="radio" name="slMailLevel-high" value="off" data-sl-control data-initial-checked="false"><span data-mail-timing="off"></span></label>
+                        </div>
+                      </div>
+                      <div class="ml-row" data-mail-level="medium" role="radiogroup" aria-labelledby="slMailLevelName-medium">
+                        <div class="ml-what">
+                          <strong id="slMailLevelName-medium"></strong>
+                          <span class="wb-item-sub"></span>
+                        </div>
+                        <span class="ml-count"></span>
+                        <div class="ml-seg">
+                          <label><input type="radio" name="slMailLevel-medium" value="now" data-sl-control data-initial-checked="false"><span data-mail-timing="now"></span></label>
+                          <label><input type="radio" name="slMailLevel-medium" value="digest" data-sl-control data-initial-checked="false"><span data-mail-timing="digest"></span></label>
+                          <label><input type="radio" name="slMailLevel-medium" value="off" checked data-sl-control data-initial-checked="true"><span data-mail-timing="off"></span></label>
+                        </div>
+                      </div>
+                      <div class="ml-row" data-mail-level="low" role="radiogroup" aria-labelledby="slMailLevelName-low">
+                        <div class="ml-what">
+                          <strong id="slMailLevelName-low"></strong>
+                          <span class="wb-item-sub"></span>
+                        </div>
+                        <span class="ml-count"></span>
+                        <div class="ml-seg">
+                          <label><input type="radio" name="slMailLevel-low" value="now" data-sl-control data-initial-checked="false"><span data-mail-timing="now"></span></label>
+                          <label><input type="radio" name="slMailLevel-low" value="digest" data-sl-control data-initial-checked="false"><span data-mail-timing="digest"></span></label>
+                          <label><input type="radio" name="slMailLevel-low" value="off" checked data-sl-control data-initial-checked="true"><span data-mail-timing="off"></span></label>
+                        </div>
+                      </div>
+                    </div>
+                    <div class="ml-foot">
+                      <p id="slMailLevelsSummary" role="status"></p>
+                      <div class="ml-period" id="slMailDigestPeriod">
+                        <label id="slMailDigestLabel" for="slMailDigestHours"></label>
+                        <select class="cs-select" id="slMailDigestHours" data-sl-control data-initial-value="1">
+                          <option value="1" selected></option>
+                          <option value="4"></option>
+                          <option value="24"></option>
+                        </select>
+                      </div>
+                    </div>
+                  </fieldset>
+                </section>
                 <section class="settings-group am-preview" id="slAlertMailCard" aria-labelledby="slEmailPreviewTitle" data-i18n-skip>
                   <div class="card-head">
                     <h3 class="insp-title" id="slEmailPreviewTitle"></h3>
@@ -493,6 +567,10 @@
                         <button type="button" role="tab" class="seg-btn" id="slEmailPreviewTextTab" aria-selected="false" data-email-preview-mode="text"></button>
                       </div>
                     </div>
+                  </div>
+                  <div class="seg-group am-kinds" role="group" aria-labelledby="slEmailPreviewTitle">
+                    <button type="button" class="seg-btn is-active" aria-pressed="true" data-mail-kind="alert"></button>
+                    <button type="button" class="seg-btn" aria-pressed="false" data-mail-kind="digest"></button>
                   </div>
                   <p class="wb-item-sub" id="slEmailPreviewNote" role="status"></p>
                   <div class="am-origin" id="slEmailOrigin" hidden>

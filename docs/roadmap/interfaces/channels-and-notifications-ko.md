@@ -1,8 +1,8 @@
 ---
 title: 채널과 알림(Channels and Notifications)
 translation_of: channels-and-notifications.md
-translation_source_sha: 3805b9dd7c169dd6ae21a532afaeaebbd8c44a10
-translation_revised: 2026-12-25
+translation_source_sha: 47040630bc2961c72a5672481b692c370b169499
+translation_revised: 2026-12-26
 ---
 
 # 채널과 알림(Channels and Notifications)
@@ -671,6 +671,13 @@ Core의 알림 이메일은 다음 규칙을 따릅니다.
   주소로 보냅니다. 알림 이메일을 Microsoft 365로 옮기려면 이 변수를 제거합니다.
 - **받는 사람**: `FDAI_ALERT_EMAIL_TO`를 사용하고, 없으면 Settings > Integrations의 사용자 지정 알림
   이메일을 사용합니다. 받는 사람이 없으면 Core는 이메일을 보내지 않습니다.
+- **심각도별 설정**: 운영자는 Settings > Integrations에서 심각도마다 알림을 바로 보낼지, 모아서 보낼지, 보내지
+  않을지 고릅니다. 고르기 전에는 심각 알림을 바로 보내고, 높음 알림을 1시간마다 모아서 보냅니다. 중간과 낮음
+  알림은 Console에서만 보입니다. 이 설정은 이메일에만 적용됩니다.
+- **모음 메일**: 지난 모음 메일 뒤에 발견한 열린 알림을 1시간, 4시간 또는 하루마다 한 통으로 보냅니다. 여러
+  리소스에서 발견한 같은 문제는 한 항목으로 묶습니다. 알림이 계속 발견되면 하루 뒤에 다시 넣고, 심각도가
+  바뀌면 그 전에도 넣습니다. 새 알림이 없으면 보내지 않습니다. Core 복제본이 여러 개여도 한 통만 보내며,
+  Core를 떠나지 못한 모음 메일은 다시 보냅니다.
 - **Console과 같은 방법**: Core는 메일 카드에서 사용 중인 방법을 그대로 사용합니다.
 - **Graph의 관리 ID**: Core는 자체 관리 ID로 로그인합니다. Console의 관리 ID와 다르면 앱에 두 번째 페더레이션
   ID 자격 증명을 추가합니다. 같은 테넌트 구성에서는 Core의 관리 ID에도 Exchange 권한을 부여합니다.

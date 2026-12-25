@@ -1141,13 +1141,28 @@
         }
         if (panelKey === "settings-integrations") {
           const emailMode = document.querySelector('input[name="slEmailMode"]:checked')?.value || "login";
-          const ocrProvider = document.querySelector('input[name="slOcrProvider"]:checked')?.value || "local_rust";
-          const payload = {
-            email_mode: emailMode,
-            custom_email: emailMode === "custom" ? (document.getElementById("slCustomEmailInput")?.value || "").trim() : undefined,
-            email_lang: document.getElementById("slEmailLang")?.value || "ko",
-            ocr_provider: ocrProvider
+          // Only what was changed here is sent, and the server keeps the rest: this page may show older values.
+          const changedRadio = (name) => {
+            const picked = document.querySelector(`input[name="${name}"]:checked`);
+            return picked && picked.getAttribute("data-initial-checked") !== "true" ? picked.value : undefined;
           };
+          const changedValue = (id) => {
+            const el = document.getElementById(id);
+            return el && String(el.value) !== String(el.getAttribute("data-initial-value") ?? "") ? el.value.trim() : undefined;
+          };
+          const payload = { email_lang: changedValue("slEmailLang"), ocr_provider: changedRadio("slOcrProvider") };
+          if (changedRadio("slEmailMode") || (emailMode === "custom" && changedValue("slCustomEmailInput") !== undefined)) {
+            payload.email_mode = emailMode;
+            if (emailMode === "custom") payload.custom_email = (document.getElementById("slCustomEmailInput")?.value || "").trim();
+          }
+          const levels = ["critical", "high", "medium", "low"]
+            .map((level) => [level, changedRadio(`slMailLevel-${level}`)])
+            .filter(([, timing]) => timing);
+          if (levels.length) payload.email_levels = Object.fromEntries(levels);
+          const digestHours = changedValue("slMailDigestHours");
+          if (digestHours) payload.email_digest_hours = Number(digestHours);
+          // Saving the address of this Console changes no field, but the server needs one.
+          if (!Object.values(payload).some((value) => value !== undefined)) payload.email_lang = document.getElementById("slEmailLang")?.value || "ko";
           const res = await callSettingsApi("/api/v1/settings/integrations", "PATCH", payload);
           if (isLiveMode() !== modeAtStart || meta.seq !== saveSeq) return;
           if (!res.ok) {
@@ -1160,7 +1175,7 @@
           if (res.data?.persisted) {
             const ts = nowTime();
             panel.dataset.lastSavedAt = ts;
-            panel.dataset.lastSavedEmail = emailMode === "custom" ? (payload.custom_email || "") : "";
+            panel.dataset.lastSavedEmail = emailMode === "custom" ? (document.getElementById("slCustomEmailInput")?.value || "").trim() : "";
             commitPanelInitials(panel, sentSnapshot);
             setPanelAutoSaveStatus(panel, "saved", `✓ 저장됨 · ${ts}`);
             window.dispatchEvent(new CustomEvent("fdai:integrations-saved"));

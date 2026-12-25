@@ -7,6 +7,12 @@
 #![deny(clippy::all)]
 
 use fdai_domain_core::anti_hallucination::parse_rfc3339_epoch_secs;
+use serde_json::Value;
+
+mod digest;
+mod levels;
+pub use digest::{example_digest_alerts, render_digest_mail, DigestMail};
+pub use levels::{MailLevels, MailTiming, DIGEST_HOURS, RECENT_COUNTS_SQL, SEVERITIES};
 
 const MAX_SUBJECT_CHARS: usize = 180;
 const FONT: &str = "'Segoe UI','Malgun Gothic','Apple SD Gothic Neo',Helvetica,Arial,sans-serif";
@@ -61,7 +67,28 @@ pub struct AlertMail<'a> {
     pub console_url: &'a str,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+impl<'a> AlertMail<'a> {
+    /// Reads an alert as Core stores it for the Console.
+    #[must_use]
+    pub fn from_record(record: &'a Value, lang: MailLang, console_url: &'a str) -> Self {
+        let text = |key: &str| record[key].as_str().unwrap_or_default();
+        Self {
+            lang,
+            alert_id: text("alert_id"),
+            severity: text("severity"),
+            kind: text("category"),
+            source: text("source_table"),
+            title: text("vector"),
+            summary: text("observation"),
+            resource_id: text("resource"),
+            rule: record["recommended_guard"].as_str(),
+            observed_at: text("detected_at"),
+            console_url,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RenderedMail {
     pub subject: String,
     pub text: String,
@@ -79,7 +106,7 @@ fn tone(severity: &str, lang: MailLang) -> Tone {
     let (label, badge, solid) = match severity.trim().to_ascii_lowercase().as_str() {
         "critical" => (lang.pick("심각", "Critical"), lang.pick("심각도: 심각", "Critical severity"), "#b42318"),
         "high" => (lang.pick("높음", "High"), lang.pick("심각도: 높음", "High severity"), "#b54708"),
-        "medium" => (lang.pick("보통", "Medium"), lang.pick("심각도: 보통", "Medium severity"), "#175cd3"),
+        "medium" => (lang.pick("중간", "Medium"), lang.pick("심각도: 중간", "Medium severity"), "#175cd3"),
         _ => (lang.pick("낮음", "Low"), lang.pick("심각도: 낮음", "Low severity"), "#475467"),
     };
     Tone { label, badge, solid }
@@ -136,7 +163,8 @@ fn type_label(raw: &str, lang: MailLang) -> &str {
         "managedclusters" => lang.pick("AKS 클러스터", "AKS cluster"),
         "containerapps" => lang.pick("컨테이너 앱", "Container app"),
         "flexibleservers" => lang.pick("데이터베이스 서버", "Database server"),
-        "vaults" => lang.pick("키 자격 증명 모음", "Key vault"),
+        // Key Vault and Recovery Services share this type name.
+        "vaults" => lang.pick("자격 증명 모음", "Vault"),
         _ => raw,
     }
 }
@@ -172,6 +200,10 @@ fn time_text(raw: &str, lang: MailLang) -> String {
     let Some(epoch) = parse_rfc3339_epoch_secs(raw) else {
         return raw.trim().to_string();
     };
+    epoch_text(epoch, lang)
+}
+
+fn epoch_text(epoch: i64, lang: MailLang) -> String {
     let (secs, zone) = match lang {
         MailLang::Ko => (epoch + KST_OFFSET_SECS, "KST"),
         MailLang::En => (epoch, "UTC"),
@@ -241,35 +273,54 @@ struct Button<'a> {
     label: &'a str,
     url: &'a str,
     /// Says where the button leads.
-    note: &'a str,
+    note: String,
+}
+
+fn link_button<'a>(url: Option<&'a str>, label: &'a str, lang: MailLang) -> Option<Button<'a>> {
+    url.map(|url| Button {
+        label,
+        url,
+        note: match lang {
+            MailLang::Ko => format!("연결 주소: {}", host(url)),
+            MailLang::En => format!("Opens {}", host(url)),
+        },
+    })
 }
 
 struct Frame<'a> {
     lang: MailLang,
     /// Right side of the header.
     topic: &'a str,
-    badge: &'a str,
-    badge_color: &'a str,
+    /// Words and their background color.
+    badge: Option<(&'a str, &'a str)>,
     title: &'a str,
     lead: &'a str,
+    /// Finished table rows after the lead. Everything else in a frame is escaped here.
+    extra: &'a str,
     panel: Option<Panel<'a>>,
     rows: &'a [(&'a str, String)],
-    button: Option<Button<'a>>,
+    button: Option<&'a Button<'a>>,
     notes: &'a [String],
 }
 
 const TABLE: &str = "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\"";
 
+fn cell(style: &str, inner: &str) -> String {
+    format!("<tr><td style=\"padding:0 32px;font-family:{FONT};{style}\">{inner}</td></tr>")
+}
+
 fn frame(f: &Frame<'_>) -> String {
-    let cell = |style: &str, inner: &str| {
-        format!("<tr><td style=\"padding:0 32px;font-family:{FONT};{style}\">{inner}</td></tr>")
-    };
-    let mut body = cell(
-        "padding-top:28px;font-size:12px;line-height:18px",
-        &format!(
-            "<span style=\"display:inline-block;padding:3px 10px;background-color:{};color:#ffffff;font-weight:700\">{}</span>",
-            f.badge_color, escape(f.badge)
-        ),
+    let mut body = f.badge.map_or_else(
+        || cell("padding-top:12px;font-size:0;line-height:0", "&nbsp;"),
+        |(words, color)| {
+            cell(
+                "padding-top:28px;font-size:12px;line-height:18px",
+                &format!(
+                    "<span style=\"display:inline-block;padding:3px 10px;background-color:{color};color:#ffffff;font-weight:700\">{}</span>",
+                    escape(words)
+                ),
+            )
+        },
     );
     body.push_str(&cell(
         "padding-top:14px;font-size:22px;line-height:31px;font-weight:700;color:#0b1f3a;word-break:keep-all;overflow-wrap:anywhere",
@@ -281,6 +332,7 @@ fn frame(f: &Frame<'_>) -> String {
             &escape(f.lead),
         ));
     }
+    body.push_str(f.extra);
     if let Some(panel) = &f.panel {
         let detail = if panel.detail.is_empty() {
             String::new()
@@ -319,7 +371,7 @@ fn frame(f: &Frame<'_>) -> String {
             .collect();
         body.push_str(&cell("padding-top:10px", &format!("{TABLE}>{rows}</table>")));
     }
-    if let Some(button) = &f.button {
+    if let Some(button) = f.button {
         body.push_str(&cell(
             "padding-top:20px",
             &format!(
@@ -328,7 +380,7 @@ fn frame(f: &Frame<'_>) -> String {
                  <div style=\"padding-top:9px;font-size:12px;line-height:18px;color:#5b6b80;word-break:break-word\">{}</div>",
                 escape(button.url),
                 escape(button.label),
-                escape(button.note)
+                escape(&button.note)
             ),
         ));
     }
@@ -369,19 +421,25 @@ fn frame(f: &Frame<'_>) -> String {
     )
 }
 
+/// The title to show and the check behind it.
+fn headline<'a>(alert: &AlertMail<'a>) -> (String, &'a str) {
+    let full = match one_line(alert.title) {
+        title if title.is_empty() => one_line(alert.kind),
+        title => title,
+    };
+    // Azure Policy titles start with their verdict, which the first sentence says in plain words.
+    match full.strip_prefix("Azure Policy NonCompliant: ") {
+        Some(policy) => (policy.to_string(), "azure_policy"),
+        None => (full, alert.source.trim()),
+    }
+}
+
 /// Renders one alert. The same alert always gives the same mail.
 #[must_use]
 pub fn render_alert_mail(alert: &AlertMail<'_>) -> RenderedMail {
     let lang = alert.lang;
     let tone = tone(alert.severity, lang);
-    let full_title = match one_line(alert.title) {
-        title if title.is_empty() => one_line(alert.kind),
-        title => title,
-    };
-    // Azure Policy titles start with their verdict, which the first sentence says in plain words.
-    let policy_name = full_title.strip_prefix("Azure Policy NonCompliant: ");
-    let title = policy_name.unwrap_or(&full_title);
-    let source = if policy_name.is_some() { "azure_policy" } else { alert.source.trim() };
+    let (title, source) = headline(alert);
     let summary = alert.summary.trim();
     let repeats = summary.is_empty()
         || summary == alert.title.trim()
@@ -432,10 +490,6 @@ pub fn render_alert_mail(alert: &AlertMail<'_>) -> RenderedMail {
     .collect();
     let link = is_link(alert.console_url).then_some(alert.console_url);
     let button = lang.pick("콘솔에서 확인하기", "Open in the Console");
-    let link_note = link.map(|url| match lang {
-        MailLang::Ko => format!("연결 주소: {}", host(url)),
-        MailLang::En => format!("Opens {}", host(url)),
-    });
     let notes = [
         lang.pick(
             "이 FDAI의 알림 수신자로 등록된 주소로 보낸 메일입니다.",
@@ -452,21 +506,17 @@ pub fn render_alert_mail(alert: &AlertMail<'_>) -> RenderedMail {
     let html = frame(&Frame {
         lang,
         topic: &topic,
-        badge: tone.badge,
-        badge_color: tone.solid,
-        title,
+        badge: Some((tone.badge, tone.solid)),
+        title: &title,
         lead,
+        extra: "",
         panel: (!target.name.is_empty()).then_some(Panel {
             caption: lang.pick("대상 리소스", "Resource"),
             name: target.name,
             detail: &detail,
         }),
         rows: &rows,
-        button: link.map(|url| Button {
-            label: button,
-            url,
-            note: link_note.as_deref().unwrap_or_default(),
-        }),
+        button: link_button(link, button, lang).as_ref(),
         notes: &notes,
     });
     // The same finding on two resources must not look like one mail sent twice.
@@ -505,10 +555,10 @@ pub fn render_test_mail() -> RenderedMail {
         html: frame(&Frame {
             lang: MailLang::Ko,
             topic: "시험 메일 / Test mail",
-            badge: "정상 / OK",
-            badge_color: "#067647",
+            badge: Some(("정상 / OK", "#067647")),
             title: "메일 연결 시험 / Mail connection test",
             lead: &format!("{ko}\n{en}"),
+            extra: "",
             panel: None,
             rows: &[],
             button: None,

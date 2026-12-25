@@ -88,10 +88,10 @@ async function open(browser, origin, url, fx, viewport = { width: 1440, height: 
       const [status, body] = fx[key] || [503, {}];
       return send(status, body);
     }
-    if (pathname.endsWith("/integrations/alert-mail-preview") && fx.preview) return send(200, fx.preview(new URL(req.url()).searchParams.get("lang")));
+    if (pathname.endsWith("/integrations/alert-mail-preview") && fx.preview) return send(200, fx.preview(new URL(req.url()).searchParams.get("lang"), new URL(req.url()).searchParams.get("kind")));
     if (pathname.endsWith("/settings/integrations") && fx.integrations) {
       if (req.method() === "PATCH") p.sent.push(["PATCH integrations", req.postDataJSON()]);
-      return fx.settingsAnswer.then(() => send(200, fx.integrations(req.method(), req.method() === "PATCH" ? req.postDataJSON() : null)));
+      return Promise.resolve(fx.settingsAnswer).then(() => send(200, fx.integrations(req.method(), req.method() === "PATCH" ? req.postDataJSON() : null)));
     }
     if (pathname.endsWith("/reports/schedules") && fx.schedules) return send(200, fx.schedules);
     return send(503, {});
@@ -440,11 +440,12 @@ async function alertMail(browser, origin) {
   const saved = { email_mode: "custom", custom_email: "ops@example.com", email_lang: "ko" };
   const fx = {
     settingsAnswer,
-    preview: (lang) => ({
-      source: "newest_alert", lang, link_base: base,
-      subject: lang === "en" ? "[FDAI High] Example" : "[FDAI 높음] 예시",
+    preview: (lang, kind) => ({
+      kind, source: kind === "digest" ? "recent_alerts" : "newest_alert", lang, link_base: base,
+      recent_counts: { critical: 2, high: 302, low: 9 }, recipient_from_env: false,
+      subject: kind === "digest" ? "[FDAI 모음] 새 알림 302건" : lang === "en" ? "[FDAI High] Example" : "[FDAI 높음] 예시",
       text: "plain <b>text</b>",
-      html: file ? fs.readFileSync(`${file}.${lang}.html`, "utf8") : `<!doctype html><html><body style="margin:0"><div style="height:700px">${lang}<script>parent.hacked = 1</script></div></body></html>`,
+      html: file ? fs.readFileSync(`${file}.${kind === "digest" ? "digest." : ""}${lang}.html`, "utf8") : `<!doctype html><html><body style="margin:0"><div style="height:700px">${lang}<script>parent.hacked = 1</script></div></body></html>`,
     }),
     integrations: (method, body) => {
       if (method !== "PATCH") return { measurement_status: "measured", db_writes_allowed: true, data: { preferences: { values: saved } } };
@@ -467,12 +468,12 @@ async function alertMail(browser, origin) {
   await p.click("#slEmailOriginSave");
   await p.waitForFunction(() => document.querySelector("#slEmailOrigin").hidden, null, { timeout: 8000 });
   const kept = p.sent.find(([key]) => key === "PATCH integrations")?.[1];
-  check("saving the address keeps the recipient", kept?.custom_email === "ops@example.com" && kept.email_lang === "ko", JSON.stringify(kept));
+  check("saving the address leaves the recipient alone", JSON.stringify(kept) === '{"email_lang":"ko"}', JSON.stringify(kept));
   await shot(p, "alert-mail", BOX);
   await p.selectOption("#slEmailLang", "en");
   await subject(p, "High");
   for (let i = 0; i < 40 && p.sent.at(-1)[1].email_lang !== "en"; i += 1) await p.waitForTimeout(100);
-  check("the language is saved by itself", p.sent.at(-1)[1].email_lang === "en" && p.sent.at(-1)[1].custom_email === "ops@example.com", JSON.stringify(p.sent.at(-1)));
+  check("the language is saved by itself", JSON.stringify(p.sent.at(-1)[1]) === '{"email_lang":"en"}', JSON.stringify(p.sent.at(-1)));
   await p.click('[data-email-preview-mode="text"]');
   check("plain text is shown as text", (await p.innerText("#slEmailPreviewPlain")) === "plain <b>text</b>" && (await p.isHidden("#slEmailPreviewFrame")));
   check("no page error", !p.errors.length, p.errors);
@@ -489,6 +490,87 @@ async function alertMail(browser, origin) {
   p = await open(browser, origin, "/settings/integrations", {});
   await p.waitForFunction(() => document.querySelector("#slEmailPreviewNote")?.textContent.includes("불러오지 못했습니다"), null, { timeout: 8000 });
   check("a failed preview shows no mail", await p.isHidden("#slEmailPreviewBox"));
+  await p.context().close();
+}
+
+/** Which alerts leave by mail, chosen per severity. */
+async function mailLevels(browser, origin) {
+  const file = process.env.FDAI_ALERT_MAIL_HTML;
+  const BOX = "#slMailLevelsCard";
+  const make = (values, more = {}) => {
+    let saved = values;
+    return {
+      preview: (lang, kind) => ({
+        kind, source: "example", lang, link_base: origin, recent_counts: { critical: 2, high: 302, low: 9 }, recipient_from_env: false,
+        subject: `mail ${kind}`, text: "", html: file ? fs.readFileSync(`${file}.${kind === "digest" ? "digest." : ""}${lang}.html`, "utf8") : "<p>mail</p>", ...more,
+      }),
+      integrations: (method, body) => {
+        if (method !== "PATCH") return { measurement_status: "measured", db_writes_allowed: true, data: { preferences: { values: saved } } };
+        saved = { ...saved, ...body, email_levels: { ...saved.email_levels, ...body.email_levels } };
+        return { persisted: true, data: saved };
+      },
+    };
+  };
+  const ready = (p) => p.waitForFunction(() => !document.querySelector("#slMailLevels").disabled && document.querySelector("#slMailLevelsSummary").textContent, null, { timeout: 8000 });
+  const pick = (p, level, timing) => p.click(`[data-mail-level="${level}"] input[value="${timing}"]`);
+  const chosen = (p) => p.evaluate(() => [...document.querySelectorAll("#slMailLevels input:checked")].map((r) => r.value).join());
+  const lastSave = async (p, test) => {
+    for (let i = 0; i < 40; i += 1) {
+      const body = p.sent.filter(([key]) => key === "PATCH integrations").at(-1)?.[1];
+      if (body && test(body)) return body;
+      await p.waitForTimeout(100);
+    }
+    return p.sent.at(-1)?.[1];
+  };
+
+  const mine = { email_mode: "custom", custom_email: "ops@example.com", email_lang: "ko" };
+  let p = await open(browser, origin, "/settings/integrations", make(mine));
+  await ready(p);
+  check("levels: the defaults are shown", (await chosen(p)) === "now,digest,off,off", await chosen(p));
+  const text = await p.innerText(BOX);
+  check("levels: the cost of a choice is shown", text.includes("최근 24시간 302건") && text.includes("바로 보내는 메일 약 2통, 모음 메일 최대 24통"), text);
+  check("levels: no warning with a recipient", await p.isHidden("#slMailLevelsWarn"));
+  await shot(p, "mail-levels", BOX);
+  await pick(p, "high", "now");
+  let body = await lastSave(p, (b) => b.email_levels?.high === "now");
+  check("levels: a choice is saved by itself and nothing else with it", JSON.stringify(body) === '{"email_levels":{"high":"now"}}', JSON.stringify(body));
+  check("levels: the period hides without a digest", await p.isHidden("#slMailDigestPeriod"));
+  await p.focus('[data-mail-level="low"] input:checked');
+  await p.keyboard.press("ArrowLeft");
+  check("levels: the keyboard changes a choice", (await chosen(p)) === "now,now,off,digest", await chosen(p));
+  await p.selectOption("#slMailDigestHours", "4");
+  body = await lastSave(p, (b) => b.email_digest_hours === 4);
+  check("levels: the period is saved", body?.email_digest_hours === 4 && !("custom_email" in body), JSON.stringify(body));
+  check("levels: the summary follows", (await p.innerText("#slMailLevelsSummary")).includes("약 304통, 모음 메일 최대 6통"), await p.innerText("#slMailLevelsSummary"));
+  await pick(p, "low", "off");
+  await pick(p, "high", "off");
+  await pick(p, "critical", "off");
+  check("levels: no mail at all is said plainly", (await p.innerText("#slMailLevelsSummary")).includes("보내지 않습니다"));
+  await p.click('[data-mail-kind="digest"]');
+  await p.waitForFunction(() => document.querySelector("#slEmailPreviewSubject").textContent === "mail digest", null, { timeout: 8000 });
+  await p.waitForTimeout(300);
+  await shot(p, "mail-digest-preview", "#slAlertMailCard");
+  check("levels: no page error", !p.errors.length, p.errors);
+  await p.context().close();
+
+  const kept = { email_mode: "login", email_lang: "ko", email_levels: { critical: "digest", high: "off", medium: "off", low: "now" }, email_digest_hours: 24 };
+  p = await open(browser, origin, "/settings/integrations", { ...make(kept), dark: true, lang: "en" }, { width: 390, height: 844 });
+  await ready(p);
+  check("levels: saved choices are shown", (await chosen(p)) === "digest,off,off,now" && (await p.inputValue("#slMailDigestHours")) === "24", await chosen(p));
+  const en = await p.innerText(BOX);
+  check("levels: English has no Korean", !HANGUL.test(en), en);
+  check("levels: a missing recipient is explained", (await p.innerText("#slMailLevelsWarn")).includes("No alert mail is sent yet"));
+  check("levels: the card fits a narrow screen", await fits(p, BOX));
+  await shot(p, "mail-levels-narrow-dark-en", BOX);
+  await p.context().close();
+
+  p = await open(browser, origin, "/settings/integrations", make({ email_mode: "login" }, { recipient_from_env: true }));
+  await ready(p);
+  check("levels: a recipient of the deployment is enough", await p.isHidden("#slMailLevelsWarn"));
+  await p.route("**/api/v1/settings/integrations", (route) => route.fulfill({ status: 503, contentType: "application/json", body: "{}" }));
+  await pick(p, "low", "now");
+  await p.waitForSelector(".sl-recovery-banner", { timeout: 8000 });
+  check("levels: a failed save offers another try", (await p.innerText(".sl-recovery-banner")).includes("다시 시도") && !p.errors.length, p.errors);
   await p.context().close();
 }
 
@@ -533,7 +615,7 @@ async function banner(browser, origin) {
     console.error(`needs-infrastructure: ${e.message.split("\n")[0]}`);
     process.exit(2);
   }
-  await Promise.all(Object.entries({ approve, refusals, connect, problems, signIn, signInProblems, alertMail, banner }).map(([name, run]) => run(browser, origin)
+  await Promise.all(Object.entries({ approve, refusals, connect, problems, signIn, signInProblems, alertMail, mailLevels, banner }).map(([name, run]) => run(browser, origin)
     .catch((e) => failures.push(`${name} stopped: ${e.message.split("\n").slice(0, 2).join(" ")}`))));
   await browser.close();
   server.close();
