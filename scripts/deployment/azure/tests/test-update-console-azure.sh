@@ -277,6 +277,7 @@ case "$*" in
     if [[ "${MOCK_FAIL_APP:-}" == "$app" && "$img" != *"${DG_OLD:-}"* ]]; then
       exit 1
     fi
+    if [[ "${MOCK_FAIL_MAIL_ENV:-0}" == "1" && "$*" == *"FDAI_GRAPH_MAIL_APP_ID=aaaaaaaa"* ]]; then exit 1; fi
     if [[ "${MOCK_FAIL_MONITORING:-0}" == "1" && "$*" == *"FDAI_MANDATORY_SCHEDULER_ENABLED=true"* ]]; then exit 1; fi
     [[ -z "$img" ]] || printf '%s' "$img" > "$STATE_DIR/img_${app}"
     ;;
@@ -327,13 +328,22 @@ case "$*" in
       echo ""
     fi
     ;;
+  "ad app list "*) if [[ "${MOCK_MAIL_APP:-}" == "unreadable" ]]; then exit 1; fi; echo '[]' ;;
+  "ad app federated-credential list "*)
+    jq -cn --arg i "https://login.microsoftonline.com/11111111-2222-3333-4444-555555555555/v2.0" \
+      '[("p-web", "p-core") | {issuer:$i, subject:., audiences:["api://AzureADTokenExchange"]}]' ;;
+  "ad app create "*)
+    if [[ "${MOCK_MAIL_APP:-}" == "denied" ]]; then echo "ERROR: Insufficient privileges" >&2; exit 1; fi
+    echo "aaaaaaaa-0000-0000-0000-000000000001" ;;
   "ad app credential reset "*)
     echo "WARNING: The output includes credentials that you must protect." >&2
     printf '%s\n' "clean-rotated-secret-001"
     exit 0
     ;;
   "rest --method GET "*"/authConfigs/current"*)
-    if [[ "${MOCK_EASY_AUTH:-0}" == "1" ]]; then
+    if [[ -s "${MOCK_AUTH_FILE:-}" ]]; then
+      cat "$MOCK_AUTH_FILE"
+    elif [[ "${MOCK_EASY_AUTH:-0}" == "1" ]]; then
       jq -cn '{
         properties: {
           platform: { enabled: true },
@@ -353,6 +363,8 @@ case "$*" in
       exit 1
     fi
     ;;
+  "rest --method PUT "*"/authConfigs/current"*)
+    body="$*"; body="${body#*--body }"; printf '%s\n' "${body% -o none}" > "$MOCK_AUTH_FILE" ;;
   "rest --method GET "*"/appRoleAssignedTo"*)
     echo "${MOCK_OWNER_ASSIGNED_COUNT:-1}"
     ;;
@@ -619,6 +631,7 @@ if bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --d
 fi
 # Enable explicit unsigned opt-in for synthetic keyless tests below (verified separately)
 export FDAI_ALLOW_UNSIGNED_UPDATE_CATALOG=1
+export FDAI_SKIP_M365_MAIL_APP=1 # only test 49b prepares the mail app
 
 # --- Test 3: Expired catalog rejected ---
 echo "[test] 3. Expired catalog rejected fail-closed"
@@ -1439,6 +1452,64 @@ printf '%s' "custacr123.azurecr.io/fdai-console-v1:1.2.0" > "$STATE_DIR/k8s_fdai
 MOCK_MODE=aks MOCK_ROLE_HELD="p-core" oai_run 0 --yes
 [[ "$(created)" == "p-ops" ]] || oai_fail "granted: $(created)"
 oai_has "console-v1: could not determine which managed identity it uses"
+
+echo "[test] 49b. The Microsoft 365 mail app is listed first, prepared after approval, and never blocks the update"
+export FDAI_SKIP_M365_MAIL_APP=0
+MAIL_BASE=(--skip-openai-access --skip-observer-access)
+MAIL_ID=aaaaaaaa-0000-0000-0000-000000000001
+mail_writes() { grep -cE "ad app (create|update|federated-credential create)|FDAI_GRAPH_MAIL_APP_ID" "$MOCK_LOG" || true; }
+mail_recorded() {
+  jq --arg id "$MAIL_ID" 'map(if .name == "ca-custom-web" then .properties.template.containers[0].env += [{name:"FDAI_GRAPH_MAIL_APP_ID", value:$id}] else . end)' "$MOCK_ACA_LIST" > "$MOCK_ACA_LIST.tmp"
+  mv "$MOCK_ACA_LIST.tmp" "$MOCK_ACA_LIST"
+}
+mail_env() {
+  jq 'map(if .name == "ca-custom-core" then .properties.template.containers[0].env = [{name:"AZURE_CLIENT_ID", value:"cid-fdai-core-control-plane"}] else . end)' "$MOCK_ACA_LIST" > "$MOCK_ACA_LIST.tmp"
+  mv "$MOCK_ACA_LIST.tmp" "$MOCK_ACA_LIST"
+}
+current_images; add_openai "" "" ""
+oai_run 0 "${MAIL_BASE[@]}" --dry-run
+oai_has "NOT included: Core's managed identity was not found"
+mail_env
+oai_run 0 "${MAIL_BASE[@]}" --dry-run
+oai_has "M365 Mail App    : WILL BE PREPARED"
+oai_has "create the app registration 'fdai-mail-rg-fdai-mock' (no permission, no secret)"
+oai_has "trust the core managed identity p-core"
+[[ "$(mail_writes)" == "0" ]] || oai_fail "a dry run must not write"
+oai_run 0 "${MAIL_BASE[@]}" --yes
+[[ "$(grep -c "ad app federated-credential create" "$MOCK_LOG")" == "2" ]] || oai_fail "both identities must be trusted"
+grep -q "containerapp update .*-n ca-custom-web .*--set-env-vars FDAI_GRAPH_MAIL_APP_ID=$MAIL_ID" "$MOCK_LOG" || oai_fail "the Console must learn the app ID"
+oai_has "READY: updated"
+MOCK_MAIL_APP=denied oai_run 0 "${MAIL_BASE[@]}" --yes
+oai_has "the Microsoft 365 mail app is not complete (ERROR: Insufficient privileges)"
+oai_has "READY: updated"
+! grep -q "FDAI_GRAPH_MAIL_APP_ID" "$MOCK_LOG" || oai_fail "no app ID may be invented"
+MOCK_FAIL_MAIL_ENV=1 oai_run 0 "${MAIL_BASE[@]}" --yes
+oai_has "restoring the previous value"
+MOCK_MAIL_APP=unreadable oai_run 0 "${MAIL_BASE[@]}"
+oai_has "M365 Mail App    : not checked"
+oai_has "No changes needed"
+oai_run 0 "${MAIL_BASE[@]}" --skip-m365-mail-app
+oai_has "No changes needed"
+mail_recorded
+MOCK_EASY_AUTH=0 oai_run 0 "${MAIL_BASE[@]}" --dry-run
+oai_has "return from the administrator approval to https://"
+! grep -q "create the app registration" "$TMPDIR_TEST/oai.out" || oai_fail "the recorded app must be used"
+export MOCK_AUTH_FILE="$STATE_DIR/auth-config.json" MOCK_EASY_AUTH=1 MOCK_ENTRA_SECRET="valid-entra-secret"
+rm -f "$MOCK_AUTH_FILE"
+oai_run 0 "${MAIL_BASE[@]}" --dry-run
+oai_has "let /setup/mail-approval, where the approval returns, open without a Console sign-in"
+[[ ! -e "$MOCK_AUTH_FILE" ]] || oai_fail "a dry run must not write the sign-in settings"
+oai_run 0 "${MAIL_BASE[@]}" --yes
+oai_has "Verified: the sign-in settings of ca-custom-web now let /setup/mail-approval through"
+oai_has "READY: updated"
+jq -e '.properties.globalValidation.excludedPaths == ["/setup/mail-approval"] and .properties.platform.enabled' "$MOCK_AUTH_FILE" >/dev/null || oai_fail "wrong sign-in settings"
+oai_run 0 "${MAIL_BASE[@]}" --dry-run
+! grep -q "where the approval returns" "$TMPDIR_TEST/oai.out" || oai_fail "the exception must be added once"
+rm -f "$MOCK_AUTH_FILE"
+oai_run 0 "${MAIL_BASE[@]}" --skip-auth-repair --dry-run
+! grep -q "where the approval returns" "$TMPDIR_TEST/oai.out" || oai_fail "--skip-auth-repair must keep the sign-in settings"
+unset MOCK_AUTH_FILE MOCK_EASY_AUTH MOCK_ENTRA_SECRET
+export FDAI_SKIP_M365_MAIL_APP=1
 
 # --- Tests 50-55: mandatory monitoring and stopped AKS clusters ---
 MM_OFF='[{"name":"FDAI_MANDATORY_MONITORING_ENABLED","value":"false"},{"name":"FDAI_MANDATORY_SCHEDULER_ENABLED","value":"false"}]'

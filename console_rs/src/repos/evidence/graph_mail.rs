@@ -5,7 +5,8 @@ use super::email_attachment_sender::{is_valid_email_addr, mask_sender_address, E
 use crate::db::DbHandle;
 use crate::repos::settings::fetch_kv_exact;
 pub use fdai_adapter_cloud::graph_mail::{
-    check_connection, stored_document, GraphMailConfig, GraphMailSetting, GRAPH_MAIL_CONFIG_KV_KEY,
+    check_connection, prepared_app_id, stored_document, GraphMailConfig, GraphMailSetting,
+    GRAPH_MAIL_CONFIG_KV_KEY,
 };
 use fdai_adapter_cloud::graph_mail::{
     effective_setting, sign_in, GraphAttachment, GraphBody, GraphMail,
