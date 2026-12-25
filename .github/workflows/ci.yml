@@ -564,10 +564,12 @@ jobs:
           export CARGO_BUILD_JOBS="$(nproc 2>/dev/null || echo 4)"
           log="${RUNNER_TEMP}/postgres-integration.log"
           cargo test --locked -p fdai-core-control-plane --lib pg_tests:: -- --ignored 2>&1 | tee "$log"
+          cargo test --locked -p fdai-http-runtime --lib hub_jobs::tests:: -- --ignored 2>&1 | tee -a "$log"
           # A renamed module would otherwise drop out of the filter and still pass.
           for module in \
             mandatory_monitoring_observer::persistence::pg_tests:: \
-            azure_inventory_observer::cycle_lock::pg_tests::; do
+            azure_inventory_observer::cycle_lock::pg_tests:: \
+            hub_jobs::tests::bootstrap_then_migrate_on_postgresql; do
             grep -Eq "^test ${module}.* ok$" "$log" || {
               echo "::error::No PostgreSQL integration test ran for ${module}"
               exit 1
