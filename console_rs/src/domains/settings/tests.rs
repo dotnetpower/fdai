@@ -563,6 +563,7 @@ async fn settings_integrations_patch_and_readonly_writes_return_safe_persisted_f
             json!({
                 "email_mode": "custom",
                 "custom_email": "sre-oncall@org.example",
+                "email_lang": "en",
                 "ocr_provider": "local_rust"
             })
             .to_string(),
@@ -926,12 +927,6 @@ async fn settings_critique_hardening_ssrf_t2_iam_and_honest_not_measured() {
             webhooks,
             Some(0),
             "offline integrations must not fabricate webhook URLs"
-        );
-        assert!(
-            body.as_ref()
-                .and_then(|v| v.pointer("/email_preview/subject"))
-                .is_some_and(Value::is_null),
-            "offline email_preview.subject must be null"
         );
     }
 

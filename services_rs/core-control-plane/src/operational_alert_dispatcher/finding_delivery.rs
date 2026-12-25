@@ -47,8 +47,10 @@ struct Delivery {
     admitted: bool,
 }
 
+/// Names where a delivery goes, not how it reads: a new wording, language, or Console address must not
+/// drop an alert that is already queued.
 fn target_digest(target: &AlertTarget) -> String {
-    sha256_hex(&json!([target.2, target.3]).to_string())
+    sha256_hex(&json!([target.2, target.3["to"], target.3["connection"]]).to_string())
 }
 
 fn prepare_delivery(
@@ -563,10 +565,17 @@ mod tests {
         let other_recipient = (
             "email",
             "default",
-            target.2,
+            String::from("https://example.com/fixture-url"),
             json!({"to": ["different@example.com"]}),
         );
         assert_ne!(delivery.target_digest, target_digest(&other_recipient));
+        let other_wording = (
+            "email",
+            "default",
+            other_recipient.2,
+            json!({"to": ["fixture@example.com"], "body_html": "new"}),
+        );
+        assert_eq!(delivery.target_digest, target_digest(&other_wording));
     }
 
     #[test]

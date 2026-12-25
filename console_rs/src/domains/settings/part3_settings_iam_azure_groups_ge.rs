@@ -1238,14 +1238,6 @@ pub(super) async fn api_settings_integrations_get(
         state.upstream.get_json("/iam/self", auth),
     );
     let signed_in = signed_in_account(&iam_up);
-    let email_preview = json!({
-        "scripts_blocked": true,
-        "boundary": "notification_only",
-        "execution_authority": false,
-        "measurement_status": "not-measured",
-        "subject": Value::Null,
-        "text": Value::Null
-    });
     let env_webhooks = merge_configured_webhooks(None, None);
     let base_channels_boundary = json!({
         "a1_approval": {
@@ -1263,7 +1255,6 @@ pub(super) async fn api_settings_integrations_get(
             "runtime_settings": rt_up.payload.unwrap_or(Value::Null),
             "notifications_inbox": if inbox_up.reachable && inbox_up.status == 200 { inbox_up.payload.unwrap_or(Value::Null) } else { Value::Null }
         });
-        let mut resolved_email_preview = email_preview.clone();
         let mut slack_oauth = build_slack_oauth_summary(&headers, None);
         let mut a1_bidirectional =
             build_a1_bidirectional_summary(&headers, None, Some(&state.workspace_root));
@@ -1286,20 +1277,6 @@ pub(super) async fn api_settings_integrations_get(
                     db_data.get("a1_bidirectional_saved"),
                     Some(&state.workspace_root),
                 );
-                if let Some(lp) = db_data.get("live_preview") {
-                    if lp.get("subject").and_then(Value::as_str).is_some() {
-                        resolved_email_preview = json!({
-                            "scripts_blocked": true,
-                            "boundary": "notification_only",
-                            "execution_authority": false,
-                            "measurement_status": "measured",
-                            "subject": lp.get("subject").cloned().unwrap_or(Value::Null),
-                            "scope": lp.get("scope").cloned().unwrap_or(Value::Null),
-                            "evidence": lp.get("evidence").cloned().unwrap_or(Value::Null),
-                            "text": lp.get("text").cloned().unwrap_or(Value::Null)
-                        });
-                    }
-                }
                 db_enriched = enrich_json_value(&mut data, &db_data);
             }
         }
@@ -1333,7 +1310,6 @@ pub(super) async fn api_settings_integrations_get(
             "channels_boundary": channels_boundary,
             "slack_oauth": slack_oauth,
             "a1_bidirectional": a1_bidirectional,
-            "email_preview": resolved_email_preview,
             "easm_connectors": repos::operations::easm_live_poller::build_easm_integrations_summary(),
             "data": data
         });
@@ -1399,19 +1375,6 @@ pub(super) async fn api_settings_integrations_get(
                 },
                 "a2_a4_notifications": configured_webhooks
             });
-            let db_email_preview = match db_data.get("live_preview") {
-                Some(lp) if lp.get("subject").and_then(Value::as_str).is_some() => json!({
-                    "scripts_blocked": true,
-                    "boundary": "notification_only",
-                    "execution_authority": false,
-                    "measurement_status": "measured",
-                    "subject": lp.get("subject").cloned().unwrap_or(Value::Null),
-                    "scope": lp.get("scope").cloned().unwrap_or(Value::Null),
-                    "evidence": lp.get("evidence").cloned().unwrap_or(Value::Null),
-                    "text": lp.get("text").cloned().unwrap_or(Value::Null)
-                }),
-                _ => email_preview.clone(),
-            };
             return settings_json_response(
                 StatusCode::OK,
                 json!({
@@ -1425,7 +1388,6 @@ pub(super) async fn api_settings_integrations_get(
                     "channels_boundary": db_channels_boundary,
                     "slack_oauth": slack_oauth,
                     "a1_bidirectional": a1_bidirectional,
-                    "email_preview": db_email_preview,
                     "easm_connectors": repos::operations::easm_live_poller::build_easm_integrations_summary(),
                     "db_writes_allowed": state.db.settings_mutations_allowed(),
                     "data": db_data
@@ -1452,7 +1414,6 @@ pub(super) async fn api_settings_integrations_get(
             "a1_bidirectional".to_string(),
             build_a1_bidirectional_summary(&headers, None, None),
         );
-        obj.insert("email_preview".to_string(), email_preview);
         obj.insert(
             "easm_connectors".to_string(),
             repos::operations::easm_live_poller::build_easm_integrations_summary(),
@@ -1465,6 +1426,8 @@ pub(super) async fn api_settings_integrations_get(
 pub(super) struct IntegrationsPatchRequest {
     pub(super) email_mode: Option<String>,
     pub(super) custom_email: Option<String>,
+    /// Language of the alert mail, `ko` or `en`.
+    pub(super) email_lang: Option<String>,
     pub(super) ocr_provider: Option<String>,
 }
 
@@ -1514,6 +1477,15 @@ pub(super) async fn api_settings_integrations_patch(
             }
         }
     }
+    if req.email_lang.as_deref().is_some_and(|lang| lang != "ko" && lang != "en") {
+        return settings_json_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "invalid_email_lang",
+                "message": "email_lang must be 'ko' or 'en'"
+            }),
+        );
+    }
     let normalized_ocr = if let Some(ocr) = ocr_provider {
         match ocr {
             "local_rust" | "local_python" => Some("local_rust"),
@@ -1539,6 +1511,9 @@ pub(super) async fn api_settings_integrations_patch(
         } else {
             None
         },
+        "email_lang": req.email_lang.as_deref().unwrap_or("ko"),
+        // Core has no other way to know which address opens this Console.
+        "console_origin": console_origin(&headers),
         "ocr_provider": normalized_ocr.unwrap_or("local_rust"),
         "secrets_exposed": false,
         "execution_authority": false

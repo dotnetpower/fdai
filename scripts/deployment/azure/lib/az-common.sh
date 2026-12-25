@@ -623,6 +623,7 @@ _fdai_mail_logic_url() {
 fdai_mail_logic_inspect() {
   local sub="$1" region="$3" ns state item rc roles logic='null' connection='null'
   local arm="${FDAI_ARM_ENDPOINT:-https://management.azure.com}" group="/subscriptions/$1/resourceGroups/$2/providers"
+  region="${region// /}" region="${region,,}" # Container Apps reports "Korea Central", the connection "koreacentral"
   MAIL_LOGIC_STATE="missing" MAIL_LOGIC_URL="" MAIL_LOGIC_CONNECTION_ID="" MAIL_LOGIC_PRINCIPAL="$5"
   MAIL_LOGIC_PLAN=() MAIL_LOGIC_PROVIDERS=() MAIL_LOGIC_CONNECTION_BODY="" MAIL_LOGIC_BODY="" MAIL_LOGIC_NEEDS_ROLE=0
   if [[ "$arm" != "https://management.azure.com" ]]; then MAIL_LOGIC_STATE="unsupported"; return 0; fi

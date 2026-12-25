@@ -84,7 +84,7 @@ pub(super) async fn api_settings_mail_sign_in_live() -> Response {
 }
 
 /// The address the browser is on, only when it is this Console's own.
-fn console_origin(headers: &HeaderMap) -> Option<String> {
+pub(super) fn console_origin(headers: &HeaderMap) -> Option<String> {
     let text = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
     let origin = text("origin")?.trim().to_ascii_lowercase();
     let host_of = |raw: &str| raw.split(',').next().unwrap_or("").trim().to_ascii_lowercase();

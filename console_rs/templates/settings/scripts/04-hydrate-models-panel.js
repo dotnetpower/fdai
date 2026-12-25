@@ -627,7 +627,6 @@
         }
       }
 
-      const lp = d.live_preview || {};
       const signedInAccount = typeof res.data.signed_in_account === "string" ? res.data.signed_in_account.trim() : "";
       const loginSub = document.getElementById("slEmailLoginSub");
       if (loginSub) loginSub.textContent = signedInAccount || "로그인 계정 미확인";
@@ -636,66 +635,6 @@
         selfSlackEmail.value = signedInAccount;
       }
       syncEmailRecipientPreview();
-
-      const prevHtml = document.getElementById("slEmailPreviewHtml");
-      if (prevHtml) {
-        const frag = document.createDocumentFragment();
-        if (lp.subject) {
-          const subjRow = document.createElement("div");
-          const subjLbl = document.createElement("strong");
-          subjLbl.textContent = "제목: ";
-          subjRow.appendChild(subjLbl);
-          subjRow.appendChild(document.createTextNode(String(lp.subject)));
-          const evRow = document.createElement("div");
-          evRow.className = "wb-item-sub";
-          evRow.textContent = `근거: ${String(lp.evidence || "실측 데이터")}`;
-          const scopeRow = document.createElement("div");
-          scopeRow.className = "wb-item-sub";
-          scopeRow.textContent = `관측 범위: ${String(lp.scope || "구독 전체")}`;
-          const badgeRow = document.createElement("div");
-          badgeRow.className = "toolbar-inline";
-          const b1 = document.createElement("span");
-          b1.className = "cs-status-inline tone-live";
-          const b1Dot = document.createElement("span");
-          b1Dot.className = "cs-dot";
-          b1.appendChild(b1Dot);
-          b1.appendChild(document.createTextNode("운영 데이터 연결"));
-          const b2 = document.createElement("span");
-          b2.className = "sl-scope-meta";
-          b2.textContent = "조회 전용 알림";
-          badgeRow.appendChild(b1);
-          badgeRow.appendChild(b2);
-          frag.appendChild(subjRow);
-          frag.appendChild(evRow);
-          frag.appendChild(scopeRow);
-          frag.appendChild(badgeRow);
-        } else {
-          const emptySub = document.createElement("div");
-          emptySub.className = "wb-item-sub";
-          emptySub.textContent = "수집된 온톨로지 리소스가 없어 알림 미리보기를 생성하지 않았습니다 (미측정).";
-          frag.appendChild(emptySub);
-        }
-        prevHtml.replaceChildren(frag);
-      }
-
-      const prevText = document.getElementById("slEmailPreviewText");
-      if (prevText) {
-        const codeApi = window.FdaiCodeBlock || window.fdaiCodeHighlight;
-        const title = window.fdaiV1I18n?.t ? window.fdaiV1I18n.t("알림 이메일 · 일반텍스트") : "알림 이메일 · 일반텍스트";
-        const body = lp.text
-          ? String(lp.text)
-          : "수집된 관측 리소스 없음 (미측정 · 예제 미리보기를 표시하지 않습니다)";
-        if (codeApi?.highlightElement) {
-          codeApi.highlightElement(prevText, "email", { text: body, title, copyable: true });
-        } else {
-          const pre = document.createElement("pre");
-          pre.setAttribute("data-code-lang", "email");
-          pre.setAttribute("data-code-title", "알림 이메일 · 일반텍스트");
-          pre.textContent = body;
-          prevText.replaceChildren(pre);
-          enhanceSettingsCode(prevText);
-        }
-      }
 
       const ocr = d.document_ocr;
       const ocrLocalSub = document.getElementById("slOcrLocalSub");
@@ -740,7 +679,7 @@
           : null;
         const verifiedTs = latestTest?.recorded_at
           ? slHumanize.ts(latestTest.recorded_at)
-          : (lp.observed_at ? slHumanize.ts(lp.observed_at) : nowTime());
+          : "기록 없음";
         if (asideUpdated) asideUpdated.textContent = `마지막 검증: ${verifiedTs}`;
 
         const slLiveState = String(sl?.gateway_status?.live_connection_state || "");
@@ -980,6 +919,7 @@
       const prefs = d.preferences?.values;
       if (!isFormPanelDirty("settings-integrations")) {
         setControlInitial(document.getElementById("slCustomEmailInput"), prefs?.custom_email || "");
+        setControlInitial(document.getElementById("slEmailLang"), prefs?.email_lang || "ko");
         const resolvedEmailMode = prefs?.email_mode === "custom" ? "custom" : "login";
         document.querySelectorAll('input[name="slEmailMode"]').forEach((r) => {
           const on = r.value === resolvedEmailMode;
@@ -1005,6 +945,7 @@
         const panel = document.querySelector('[data-sl-form-panel="settings-integrations"]');
         if (panel) evaluateFormPanel(panel);
       }
+      window.dispatchEvent(new CustomEvent("fdai:integrations-loaded"));
       if (pendingDeepLinkItemId) applyDeepLinkSelection(pendingDeepLinkItemId, { fromPulse: false });
       return res.data;
     }
