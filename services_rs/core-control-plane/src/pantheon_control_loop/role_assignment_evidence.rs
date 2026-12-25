@@ -3,7 +3,8 @@
 //! record of an identity or a group never carries the roles it holds.
 //!
 //! Subscription rules stay out: they ask whether a principal is a guest and whether an assignment
-//! is permanent, and an Azure role assignment states neither.
+//! is permanent, and an Azure role assignment states neither. The inventory reads both apart from
+//! the assignment, in `azure_inventory_observer::setting_reads`.
 
 use super::*;
 use fdai_domain_core::subscription_security_shield::mandatory_monitoring::activity_log_rules::{

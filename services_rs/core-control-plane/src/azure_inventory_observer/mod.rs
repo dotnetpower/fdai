@@ -56,6 +56,7 @@ mod outcome;
 mod part3_topology_links;
 mod scope_proxy;
 mod scope_spec;
+pub(crate) mod setting_reads;
 mod tombstone_guard;
 #[allow(unused_imports)]
 pub use scope_spec::{

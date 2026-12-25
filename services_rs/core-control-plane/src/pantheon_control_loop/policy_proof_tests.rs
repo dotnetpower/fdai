@@ -2,6 +2,7 @@
 //! fed a collected inventory record, not a hand-written policy input.
 
 use super::*;
+use crate::azure_inventory_observer::setting_reads::OBSERVED_SETTINGS_KEY;
 
 /// How a rule proves itself.
 enum Proof {
@@ -121,14 +122,46 @@ fn required_tag(resource_type: &'static str, tag: &str) -> Proof {
     )
 }
 
+/// A record with settings the inventory read apart from the resource.
+fn settings(settings: Value) -> Value {
+    arm(json!({ OBSERVED_SETTINGS_KEY: settings }))
+}
+
+fn setting(resource_type: &'static str, key: &str) -> Proof {
+    records(
+        resource_type,
+        vec![settings(json!({ key: false }))],
+        vec![settings(json!({ key: true }))],
+    )
+}
+
 fn diagnostic_settings(resource_type: &'static str) -> Proof {
-    let with =
-        |settings: Value| json!({ "tags": {}, "diagnostic_settings": settings, "properties": {} });
+    let with = |value: Value| settings(json!({ "diagnostic_settings": value }));
     records(
         resource_type,
         vec![with(json!([]))],
         vec![with(json!([{ "name": "to-law" }]))],
     )
+}
+
+/// `(role, holder, standing)` of each role held on the subscription.
+fn grants(grants: &[(&str, &str, bool)]) -> Value {
+    let grants: Vec<Value> = grants
+        .iter()
+        .map(|(role, holder, standing)| {
+            json!({ "role_name": role, "principal_type": holder, "standing": standing })
+        })
+        .collect();
+    settings(json!({ "role_assignments": grants }))
+}
+
+#[test]
+fn guest_rule_abstains_when_a_privileged_holder_may_hide_a_guest() {
+    for holder in ["Group", "UnknownUser"] {
+        let input = project("subscription", &grants(&[("Owner", holder, true)]));
+        assert!(input.observed_props.contains("role_assignments"));
+        assert!(!input.observed_props.contains("guest_role_assignments"), "{holder}");
+    }
 }
 
 const SUB: &str = "/subscriptions/Sub-1";
@@ -321,11 +354,10 @@ fn proof_for(rule_id: &str) -> Option<Proof> {
                 json!({ "dataEncryption": { "type": "SystemManaged" } }),
             )],
         ),
-        "postgresql-server.ssl-enforcement" => flag(
+        "postgresql-server.ssl-enforcement" => records(
             "postgresql-server",
-            "sslEnforcement",
-            json!("Disabled"),
-            json!("Enabled"),
+            vec![settings(json!({ "ssl_enforcement": "disabled" }))],
+            vec![settings(json!({ "ssl_enforcement": "enabled" }))],
         ),
         "resource-group.cost-center-tag.required" => required_tag("resource-group", "cost_center"),
         "resource-group.environment-tag.required" => required_tag("resource-group", "environment"),
@@ -363,15 +395,17 @@ fn proof_for(rule_id: &str) -> Option<Proof> {
         "sql-database.zone-redundant" => {
             flag("sql-database", "zoneRedundant", json!(false), json!(true))
         }
-        // Needs a separate Azure read, a role assignment join, or an event feed.
-        "disk.snapshot-policy.required" => not_collected("disk"),
-        "object-storage.soft-delete-blob" | "object-storage.versioning-enabled" => {
-            not_collected("object-storage")
-        }
-        "secret-store.rotation-overdue" => not_collected("secret-store"),
-        "sql-database.audit-enabled"
-        | "sql-database.tde-required"
-        | "sql-database.diagnostic-settings-required" => not_collected("sql-database"),
+        "disk.snapshot-policy.required" => setting("disk", "snapshot_policy_present"),
+        "object-storage.soft-delete-blob" => setting("object-storage", "blob_soft_delete_enabled"),
+        "object-storage.versioning-enabled" => setting("object-storage", "blob_versioning_enabled"),
+        "secret-store.rotation-overdue" => records(
+            "secret-store",
+            vec![settings(json!({ "age_days": 91 }))],
+            vec![settings(json!({ "age_days": 90 })), settings(json!({ "age_days": 0 }))],
+        ),
+        "sql-database.audit-enabled" => setting("sql-database", "audit_enabled"),
+        "sql-database.tde-required" => setting("sql-database", "tde_enabled"),
+        "sql-database.diagnostic-settings-required" => diagnostic_settings("sql-database"),
         "managed-identity.role-assignment.no-privileged-subscription-scope" => Proof::Roles {
             resource_type: "managed-identity",
             violating: vec![
@@ -407,10 +441,30 @@ fn proof_for(rule_id: &str) -> Option<Proof> {
             ],
         },
         "ops.change-summary" => not_collected("resource-group"),
-        "subscription.role-assignment.no-guest-privileged"
-        | "subscription.role-assignment.no-standing-privileged-access" => {
-            not_collected("subscription")
-        }
+        "subscription.role-assignment.no-guest-privileged" => records(
+            "subscription",
+            vec![
+                grants(&[("Owner", "Guest", false)]),
+                // One known guest decides even when a group hides its members.
+                grants(&[("Owner", "Group", true), ("Contributor", "Guest", true)]),
+            ],
+            vec![
+                grants(&[]),
+                grants(&[("Owner", "User", true)]),
+                grants(&[("Reader", "Guest", true), ("Reader", "Group", true)]),
+            ],
+        ),
+        "subscription.role-assignment.no-standing-privileged-access" => records(
+            "subscription",
+            vec![
+                grants(&[("Owner", "User", true)]),
+                grants(&[("Contributor", "Group", true)]),
+            ],
+            vec![
+                grants(&[]),
+                grants(&[("Owner", "User", false), ("Reader", "User", true)]),
+            ],
+        ),
         "llm-endpoint.t2-proposer-unavailable" => not_collected("llm-endpoint"),
         "postgresql-server.direct-query-tool-access" => not_collected("postgresql-server"),
         _ => return None,

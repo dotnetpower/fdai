@@ -1058,6 +1058,7 @@ pub(super) fn required_observed_prop_for_rule(rule_id: &str) -> Option<&'static 
         "disk.snapshot-policy.required" => Some("snapshot_policy_present"),
         r if r.ends_with(".diagnostic-settings-required") => Some("diagnostic_settings"),
         "managed-identity.role-assignment.no-wildcard-action" => Some("role_assignment_actions"),
+        "subscription.role-assignment.no-guest-privileged" => Some("guest_role_assignments"),
         r if r.contains("role-assignment") => Some("role_assignments"),
         "llm-endpoint.t2-proposer-unavailable" => Some("event_type"),
         "ops.change-summary" => Some("request_kind"),
@@ -1181,6 +1182,59 @@ fn project_backup_encryption_and_zones(
             observe("zones", inner.get("zones").filter(|v| v.is_array()).cloned());
         }
         _ => {}
+    }
+}
+
+/// Projects the settings the inventory read apart from the resource. A setting Azure did not answer
+/// for is absent here, so its rule abstains.
+fn project_observed_settings(
+    rt: &str,
+    arm: &Value,
+    props: &mut Map<String, Value>,
+    observed: &mut BTreeSet<String>,
+) {
+    let keys: &[&str] = match rt {
+        "object-storage" => &[
+            "diagnostic_settings",
+            "blob_soft_delete_enabled",
+            "blob_versioning_enabled",
+        ],
+        "secret-store" => &["diagnostic_settings", "age_days"],
+        "kubernetes-cluster" => &["diagnostic_settings"],
+        "postgresql-server" => &["diagnostic_settings", "ssl_enforcement"],
+        "sql-database" => &["diagnostic_settings", "tde_enabled", "audit_enabled"],
+        "disk" => &["snapshot_policy_present"],
+        "subscription" => &["role_assignments"],
+        _ => return,
+    };
+    let settings = &arm[crate::azure_inventory_observer::setting_reads::OBSERVED_SETTINGS_KEY];
+    for key in keys {
+        if let Some(value) = settings.get(*key).filter(|v| !v.is_null()) {
+            props.insert(String::from(*key), value.clone());
+            observed.insert(String::from(*key));
+        }
+    }
+    // A group can hold guests that this inventory does not list, so it hides the answer unless a
+    // guest is already known.
+    if let Some(grants) = settings["role_assignments"].as_array().filter(|_| rt == "subscription") {
+        let privileged = |grant: &&Value| {
+            matches!(
+                grant["role_name"].as_str(),
+                Some(
+                    "Owner"
+                        | "Contributor"
+                        | "User Access Administrator"
+                        | "Role Based Access Control Administrator"
+                )
+            )
+        };
+        let mut holders = grants
+            .iter()
+            .filter(privileged)
+            .map(|grant| grant["principal_type"].as_str().unwrap_or(""));
+        if holders.clone().any(|h| h == "Guest") || holders.all(|h| h == "User") {
+            observed.insert(String::from("guest_role_assignments"));
+        }
     }
 }
 
@@ -1318,6 +1372,7 @@ pub(super) fn project_resource_for_rego(id: &str, envelope: &Value) -> Option<Pr
     }
 
     project_backup_encryption_and_zones(&rt, inner, arm, &mut props, &mut observed);
+    project_observed_settings(&rt, arm, &mut props, &mut observed);
 
     // Network NSG security rules
     if let Some(rules) = arm.get("securityRules").and_then(Value::as_array) {

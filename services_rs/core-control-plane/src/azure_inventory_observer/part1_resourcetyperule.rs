@@ -362,6 +362,7 @@ pub struct AzureInventoryObserverState {
     pub(super) token_cache: Arc<RwLock<Option<CachedArmToken>>>,
     pub(super) last_403_refresh_epoch_secs: Arc<std::sync::atomic::AtomicU64>,
     pub(super) subscriptions_cache: SubscriptionsCache,
+    pub(super) setting_reads: super::setting_reads::SettingReadCache,
     pub(super) events_tx: broadcast::Sender<InventoryStreamEvent>,
 }
 
@@ -395,6 +396,7 @@ impl AzureInventoryObserverState {
             token_cache: Arc::new(RwLock::new(None)),
             last_403_refresh_epoch_secs: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             subscriptions_cache: Arc::new(RwLock::new(None)),
+            setting_reads: super::setting_reads::SettingReadCache::default(),
             events_tx,
         }
     }
