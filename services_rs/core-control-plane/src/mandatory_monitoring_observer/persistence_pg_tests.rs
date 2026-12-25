@@ -38,24 +38,6 @@ async fn query(cfg: &PgConnectionConfig, sql: &str) -> Vec<Vec<String>> {
         .unwrap_or_else(|e| panic!("query failed: {e}\nSQL: {sql}"))
 }
 
-/// Runs only the `CREATE ROLE fdai_core` block of the role migration; its table grants need
-/// tables that a temporary database does not have.
-async fn ensure_runtime_role(admin: &PgConnectionConfig) {
-    let start = ROLE_MIGRATION.find("DO $role$").expect("role block start");
-    let end = ROLE_MIGRATION[start..]
-        .find("$role$;")
-        .expect("role block end");
-    let block = &ROLE_MIGRATION[start..start + end + "$role$;".len()];
-    // Roles are cluster-wide, so a parallel test may win the creation race.
-    if let Err(error) = try_query(admin, block).await {
-        let found = query(admin, "SELECT 1 FROM pg_roles WHERE rolname = 'fdai_core';").await;
-        assert!(
-            !found.is_empty(),
-            "could not create role fdai_core: {error}"
-        );
-    }
-}
-
 #[derive(Clone)]
 struct TempDb {
     admin: PgConnectionConfig,
@@ -64,7 +46,6 @@ struct TempDb {
 
 impl TempDb {
     async fn apply_migration(&self) {
-        ensure_runtime_role(&self.admin).await;
         query(&self.admin, STATE_MIGRATION).await;
     }
 
@@ -104,6 +85,7 @@ where
         &format!("CREATE DATABASE {name} TEMPLATE template0;"),
     )
     .await;
+    crate::test_database::create_role(&server, ROLE_MIGRATION).await;
 
     let mut admin = server.clone();
     admin.database = name.clone();
@@ -335,7 +317,6 @@ async fn baselines_upsert_and_hydrate_day_bucket_series() {
 #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
 async fn missing_tables_are_reported_instead_of_read_as_empty() {
     with_temp_database(|db| async move {
-        ensure_runtime_role(&db.admin).await;
         let store = db.store();
         let snapshot = ArgSecuritySnapshot {
             subscription_id: String::from("example-subscription"),

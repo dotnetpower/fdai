@@ -1,7 +1,7 @@
 //! PostgreSQL integration tests for the cross-process inventory cycle lock (issue 3002).
 //!
-//! Advisory locks are per database, so each test creates its own temporary database, applies the
-//! shipped migrations, and drops the database even when it fails.
+//! Advisory locks are per database, so each test creates its own temporary database with the
+//! shipped schema, and drops the database even when it fails.
 #![allow(clippy::expect_used, clippy::panic)]
 
 use std::future::Future;
@@ -10,7 +10,6 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use fdai_http_runtime::pg_adapter::{PgConnectionConfig, PgWireClient};
-use fdai_http_runtime::serde_json;
 
 use super::super::tests::{loopback_observer, mock_arm, TestResult};
 use super::super::AzureInventoryObserverState;
@@ -38,33 +37,6 @@ pub(in super::super) struct TempDb {
 }
 
 impl TempDb {
-    async fn apply_migrations(&self) {
-        // Roles are cluster-wide, so two migration chains must not run at once.
-        static MIGRATING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-        let _serial = MIGRATING.lock().await;
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../migrations");
-        let order = std::fs::read_to_string(root.join("0000_execution_order.json"))
-            .expect("migration order");
-        let order: serde_json::Value = serde_json::from_str(&order).expect("migration order JSON");
-        let mut config = self.config.clone();
-        config.options = Some(String::from(
-            "-c statement_timeout=120000 -c lock_timeout=30000",
-        ));
-        let mut client = PgWireClient::connect(&config).await.expect("connect");
-        for file in order["files"].as_array().expect("migration files") {
-            let file = file.as_str().expect("migration file name");
-            let sql = std::fs::read_to_string(root.join(file)).expect("migration file");
-            // One file is one query, which PostgreSQL treats as a transaction. An empty test
-            // database gets the same indexes without the concurrent build.
-            client
-                .simple_query(&sql.replace("INDEX CONCURRENTLY", "INDEX"))
-                .await
-                .unwrap_or_else(|e| panic!("migration {file} failed: {e}"));
-            client.simple_query("RESET ALL").await.expect("reset session");
-        }
-        let _ = client.terminate().await;
-    }
-
     /// Everything a cycle persists that these tests care about, campaign receipts included.
     async fn persisted(&self) -> Vec<Vec<String>> {
         query(
@@ -121,9 +93,10 @@ where
         std::process::id(),
         SEQUENCE.fetch_add(1, Ordering::Relaxed)
     );
+    let template = crate::test_database::ensure_template(&server).await;
     query(
         &server,
-        &format!("CREATE DATABASE {name} TEMPLATE template0;"),
+        &format!("CREATE DATABASE {name} TEMPLATE {template};"),
     )
     .await;
 
@@ -139,7 +112,6 @@ where
     let outcome = tokio::task::LocalSet::new()
         .run_until(async move {
             tokio::task::spawn_local(async move {
-                database.apply_migrations().await;
                 body(database).await.map_err(|e| e.to_string())
             })
             .await
