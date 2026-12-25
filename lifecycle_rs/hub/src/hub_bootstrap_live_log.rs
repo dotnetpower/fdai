@@ -1,0 +1,83 @@
+//! Shows the deploy script's own progress lines in the `/setup` live log while a job runs.
+//!
+//! Only lines with the script tag (`[deploy-console-azure] ...`) or a plain `WARN:`/`ERROR:` start
+//! are shown. Stage markers, command output and handoff blocks stay in the retained output tail.
+
+use super::*;
+use crate::hub_bootstrap_exec::{redact_log_secrets, LineObserver};
+
+const MAX_LIVE_LINE_CHARS: usize = 400;
+
+/// Splits one raw output line into its log level and message, or returns `None` when it is not
+/// a progress line of the script.
+pub(super) fn parse_script_line(raw: &str) -> Option<(&'static str, String)> {
+    let clean = redact_log_secrets(raw);
+    let line = clean.trim();
+    let tagged = line.strip_prefix('[').and_then(|rest| rest.split_once("] ")).filter(|(tag, _)| {
+        tag.starts_with(|c: char| c.is_ascii_lowercase()) && tag.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    });
+    let message = tagged.map_or(line, |(_, rest)| rest).trim();
+    let level = [("ERROR:", "error"), ("WARN:", "warn"), ("WARNING:", "warn")]
+        .into_iter()
+        .find_map(|(mark, level)| message.strip_prefix(mark).map(|rest| (level, rest.trim())));
+    let (level, message) = match (level, tagged) {
+        (Some(found), _) => found,
+        (None, Some(_)) => ("info", message.strip_prefix("NOTE:").map_or(message, str::trim)),
+        (None, None) => return None,
+    };
+    if message.is_empty() || message.contains("FDAI_STAGE_") || message.contains("FDAI_NETWORK_") {
+        return None;
+    }
+    let mut short: String = message.chars().take(MAX_LIVE_LINE_CHARS).collect();
+    if short.len() < message.len() {
+        short.push_str("...");
+    }
+    Some((level, short))
+}
+
+impl BootstrapSessionState {
+    /// Adds one script line of the running job. A line that repeats the newest entry is skipped.
+    pub(super) fn push_script_line(&mut self, job_id: &str, serial: Option<&str>, raw: &str) {
+        let masked = match serial.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(s) => raw.replace(s, "[REDACTED]").replace(&s.to_ascii_lowercase(), "[REDACTED]"),
+            None => raw.to_string(),
+        };
+        let Some((level, message)) = parse_script_line(&masked) else { return };
+        let running = |job: &Option<BootstrapExecutionRecord>| {
+            job.as_ref().filter(|j| j.job_id == job_id && j.status == "running").cloned()
+        };
+        let stage = if let Some(exec) = running(&self.execution) {
+            exec.current_stage.unwrap_or_else(|| String::from("execute"))
+        } else if running(&self.network_test.job).is_some() {
+            String::from(network_test::NETWORK_TEST_JOB_KIND)
+        } else {
+            return;
+        };
+        if self.logs.last().is_some_and(|e| e.stage == stage && e.level == level && e.message == message) {
+            return;
+        }
+        self.push_log(level, &stage, &message);
+    }
+}
+
+/// Observer that sends each progress line of `job_id` to the live log.
+pub(super) fn script_line_observer(
+    ctx: &Arc<BootstrapContext>,
+    job_id: &str,
+    serial: Option<String>,
+) -> LineObserver {
+    let (ctx, job_id) = (Arc::clone(ctx), job_id.to_string());
+    Arc::new(move |raw: &str| {
+        if parse_script_line(raw).is_none() {
+            return;
+        }
+        if let Ok(mut s) = ctx.session.write() {
+            s.push_script_line(&job_id, serial.as_deref(), raw);
+        }
+    })
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
+#[path = "hub_bootstrap_live_log_tests.rs"]
+mod tests;
