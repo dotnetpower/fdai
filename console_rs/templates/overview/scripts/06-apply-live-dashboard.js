@@ -1336,6 +1336,7 @@
                 : humanizeLiveRuleName(r);
               return {
                 label: shortLbl.length > 16 ? `${shortLbl.slice(0, 15)}…` : shortLbl,
+                full: shortLbl,
                 detected: Number(r.evaluated || r.detected || 0),
                 alerts: Number(r.violated || 0),
               };
@@ -1386,9 +1387,9 @@
               rx: 3,
               fill: "var(--sig-auto)",
               "fill-opacity": i === peakDetIdx ? "0.55" : "0.38",
-              "data-ut-title": `${pt.label} · 규칙 자동 점검`,
+              "data-ut-title": `${pt.full || pt.label} · 규칙 자동 점검`,
               "data-ut-val": `${det.toLocaleString()}건`,
-              "data-ut-body": `담당자 승인 요청 ${alt.toLocaleString()}건 선별`,
+              "data-ut-body": `점검 ${det.toLocaleString()}건 중 ${alt.toLocaleString()}건이 확인·승인 대상입니다.`,
               "data-ut-tone": "live",
             }));
             if (i === peakDetIdx && peakDetVal > 0) {
@@ -1396,7 +1397,7 @@
               pk.textContent = `최고 ${peakDetVal.toLocaleString()}`;
               frag.appendChild(pk);
             }
-            pts.push({ x: xs[i], y: 158 - (alt / maxY) * 130, alt, det, label: pt.label });
+            pts.push({ x: xs[i], y: 158 - (alt / maxY) * 130, alt, det, label: pt.label, full: pt.full || pt.label });
           });
           if (pts.length > 1) {
             const dStr = pts.map((c, i) => `${i === 0 ? "M" : "L"}${c.x.toFixed(1)} ${c.y.toFixed(1)}`).join(" ");
@@ -1422,9 +1423,9 @@
               fill: "var(--sig-human)",
               stroke: "var(--cs-card)",
               "stroke-width": "1.6",
-              "data-ut-title": `${c.label} · 담당자 승인 요청`,
+              "data-ut-title": `${c.full} · 확인·승인 필요`,
               "data-ut-val": `${c.alt.toLocaleString()}건`,
-              "data-ut-body": `전체 점검 ${c.det.toLocaleString()}건 중 핵심 승인 선별`,
+              "data-ut-body": `점검 ${c.det.toLocaleString()}건 중 ${c.alt.toLocaleString()}건이 확인·승인 대상입니다.`,
               "data-ut-tone": "human",
             }));
             if (i === 0 || isLast || i % outTickStep === 0) {

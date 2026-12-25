@@ -14,6 +14,27 @@
   }
 
   const AGENTS_RULES = [
+    // Side panels
+    [/^([A-Z][a-z]+) · ([^()]+) \((.+)\)$/, (_, a, role, who) => `${a} · ${tr(role)} (${tr(who)})`],
+    [/^([\d,]+)(?:건|개)? \(전체 기록의 ([\d.]+)%\)$/, (_, n, p) => `${n} (${p}% of all records)`],
+    [/^허용 에이전트 \((\d+)\) · 누르면 목록을 걸러 봅니다$/, (_, n) => `Allowed agents (${n}) · select one to filter the list`],
+    [/^참여 에이전트 \((\d+)\) · 관련 도구$/, (_, n) => `Participating agents (${n}) · related tools`],
+    [/^포함 실행 작업 \((\d+)\)$/, (_, n) => `Included actions (${n})`],
+    [/^연계 워크플로 \((\d+)\)$/, (_, n) => `Linked workflows (${n})`],
+    [/^최근 7일 ([\d,]+)건$/, (_, n) => `${n} in the last 7 days`],
+    [/^누적 ([\d,]+)건$/, (_, n) => `${n} in total`],
+    [/^누적 기록 ([\d,]+)건 · (.+)$/, (_, n, rest) => `${n} records in total · ${tr(rest)}`],
+    [/^([\d,]+)건 확인 필요$/, (_, n) => `${n} to check`],
+    [/^([^\s]+) 점검에서 규칙 위반을 찾았습니다\. 어긴 규칙: (.+)\.$/, (_, t, r) => `The check of ${tr(t)} found a rule violation. Rule broken: ${tr(r)}.`],
+    [/^(.+) 에이전트가 (.+) 대상으로 '(.+)' 작업을 처리했습니다 \((.+)\)\.$/, (_, a, t, act, res) => `${a} handled "${tr(act)}" on ${tr(t)} (${tr(res)}).`],
+    [/^감사 해시: (.+)$/, (_, h) => `Audit hash: ${h}`],
+    [/^([A-Za-z]+)\((.+?)\) · (.+) 소속\. (.+)$/, (_, a, role, br, desc) => `${a} (${tr(role)}) · ${tr(br)}. ${tr(desc)}`],
+    [/^(.+) → (.+) → 플랫폼 관리자 \((.+)\)$/, (_, a, b, sla) => `${tr(a)} → ${tr(b)} → Platform admin (${tr(sla)})`],
+    [/^· (.+)$/, (_, rest) => `· ${tr(rest)}`],
+    [/^(\d+)\. ([A-Za-z]+) 주 · 백업 담당자 배정 확인$/, (_, n, a) => `${n}. Check the main and backup owners of ${a}`],
+    [/^([A-Za-z]+) 담당 체계 양호$/, (_, a) => `${a} ownership is in good order`],
+    [/^([A-Za-z]+) 담당 체계 보완 권장 \((\d+)건\)$/, (_, a, n) => `${a} ownership needs work (${n})`],
+
     // Rust API (src/repos/agents.rs & src/domains/agents.rs)
     [/^최근 7일 활동 (\d[\d,]*)건$/, (_, n) => `${n} events in last 7d`],
     [/^Azure 인벤토리 고속 동기화 완료 \(([^,]+), 관측 (\d[\d,]*)건 \/ 누적 (\d[\d,]*)건\)$/,

@@ -19,7 +19,7 @@
         }
         const sentence = String(finding?.statement || "").trim();
         if (sentence) return opsPostureTitleKo(sentence) || sentence;
-        return ruleId ? `${ovHumanize.ruleId(ruleId)} 미준수` : "";
+        return ruleId ? opsUnmetPolicyKo(ovHumanize.ruleId(ruleId)) : "";
       }
 
       /** Where it is wrong, or "" when no target was recorded. */

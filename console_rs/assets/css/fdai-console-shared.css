@@ -1599,6 +1599,8 @@ a:hover > :is(code, .cs-inline-code, .chat-inline-code, .inline-code) {
 .drawer-title { margin: 0; font-size: 16px; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; }
 .drawer-meta { margin: 6px 0 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; color: var(--cs-text-soft); font-size: 12.5px; overflow-wrap: anywhere; }
 .drawer-body { padding: 16px 20px; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; display: grid; align-content: start; gap: 14px; font-size: 13.5px; line-height: 1.6; }
+/* The activation notice floats over the bottom right corner; leave room to scroll the last rows clear of it. */
+body:has(.fdai-licensing-watermark:not([data-notice="none"])) :is(.drawer-body, .is-float-open) { padding-bottom: 76px; }
 .drawer-summary-card {
   margin: 0;
   padding: 12px 14px;
@@ -16835,6 +16837,16 @@ tr.fdai-row-focused {
     flex: 1 1 140px;
     justify-content: center;
   }
+  /* The activation notice sits 52px above the bottom edge: keep the footer to one row under it.
+     The 44px close button in the head already closes the panel. */
+  .drawer-panel > .drawer-foot,
+  .cs-float-drawer > .cs-float-drawer-foot { padding: 6px 16px 2px; }
+  .cs-float-drawer-foot > .toolbar-inline { flex: 1 1 100%; }
+  .drawer-panel > .drawer-foot .cs-btn { flex-basis: 100px; min-width: 0; padding-inline: 8px; white-space: normal; }
+  .drawer-panel > .drawer-foot #fdaiDrawerCopyLink { flex: 0 0 auto; }
+  .drawer-panel > .drawer-foot #fdaiDrawerDismiss,
+  .cs-float-drawer-foot #fdaiFloatDrawerDismiss { display: none; }
+  body:has(.fdai-licensing-watermark:not([data-notice="none"])) .drawer-panel > .drawer-foot.is-approval { padding-bottom: 112px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .drawer-panel,
@@ -17105,7 +17117,8 @@ tr.fdai-row-focused {
   gap: 8px;
   margin-top: auto;
 }
-[data-float-inspector="panel"].is-float-open .insp-kv-wrap {
+/* Rows only: a value cell, title or path with this class only wraps its text. */
+[data-float-inspector="panel"].is-float-open .insp-kv-wrap:is(.insp-kv, div:has(> span)) {
   display: flex;
   flex-direction: column;
   gap: 3px;
@@ -17238,6 +17251,7 @@ tr.fdai-row-focused {
   background: var(--cs-card);
   min-width: 0;
 }
+.drawer-facts > .drawer-next-actions { padding-inline: 0; }
 .drawer-next-actions[hidden] { display: none !important; }
 .drawer-block-title { margin: 0; color: var(--cs-text-soft); font-size: 12px; font-weight: 600; line-height: 1.5; }
 .drawer-next-list { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
@@ -18242,6 +18256,11 @@ a.ov-dr-item {
 }
 .ov-dr-item-sub.has-tail {
   display: flex;
+}
+@media (max-width: 640px) {
+  .ov-dr-item-sub:not(.has-tail) {
+    white-space: normal;
+  }
 }
 .ov-dr-item-sub-tail {
   flex-shrink: 0;

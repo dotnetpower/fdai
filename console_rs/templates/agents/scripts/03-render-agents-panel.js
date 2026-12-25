@@ -882,6 +882,7 @@
         createEl("div", { className: "ag-insp-action-bar" }, primaryActBtn, secHoBtn, secChatBtn)
       );
 
+      nameInspector(document.getElementById("agOrgInspector"), `${a.name} · ${a.shortRole}`);
       setInspectorContent(document.getElementById("agOrgInspector"), [cardHead, ...richBlocks, domainScopeCard, cardFooter]);
       renderOrgSummaryCard(a.name);
     }

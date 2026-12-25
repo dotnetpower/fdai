@@ -1,5 +1,7 @@
   (function () {
     "use strict";
+/* @include: shared/rule-text.js */
+/* @include: evidence/scripts/01-item-names.js */
 
     function evTr(text) {
       var s = String(text == null ? "" : text);

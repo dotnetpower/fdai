@@ -1308,6 +1308,7 @@
             span.style.background = seg.color || "var(--sig-live)";
             bar.appendChild(span);
           }
+          if (!seg.label) return; // the remainder segment has nothing to explain
           const li = createEl("span", "ov-dr-legend-item");
           const dot = createEl("span", "cs-dot");
           dot.style.background = seg.color || "var(--sig-live)";

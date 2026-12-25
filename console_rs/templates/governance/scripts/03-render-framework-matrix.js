@@ -917,23 +917,23 @@
       const cnt = document.getElementById("scopeDraftCount");
       const cp = document.getElementById("scopeDraftCopyBtn");
       const listEl = document.getElementById("scopeDraftPreviewList");
-      if (pre) renderGovCodeHost(pre, payload, "json", "PR 제출용 관리 범위 초안");
+      if (pre) renderGovCodeHost(pre, payload, "json", "제출용 관리 범위 초안");
       if (cnt) cnt.textContent = String(scopeEntries.length);
       if (cp) cp.setAttribute("data-copy-text", payload);
       if (listEl) {
         clearEl(listEl);
         if (!scopeEntries.length) {
           const li = mkEl("li", { className: "gov-timeline-item" });
-          li.appendChild(mkEl("strong", null, "추가된 관리 범위 초안 없음"));
-          li.appendChild(mkEl("span", { className: "cell-muted" }, "위에서 적용 축과 구독·리소스 그룹을 선택해 초안을 추가하세요."));
+          li.appendChild(mkEl("strong", null, "아직 추가한 항목이 없습니다"));
+          li.appendChild(mkEl("span", { className: "cell-muted" }, "위에서 권한과 구독, 리소스 그룹을 고른 뒤 초안에 추가하세요."));
           listEl.appendChild(li);
         } else {
           scopeEntries.forEach((it) => {
-            const axisKo = it.axis === "monitoring" ? "관측 축" : "조치 축";
-            const stateKo = it.state === "excluded" ? "제외 (차단)" : "포함 (허용)";
+            const axisKo = it.axis === "monitoring" ? "관측 (읽기)" : "조치 (변경)";
+            const stateKo = it.state === "excluded" ? "제외" : "허용";
             const li = mkEl("li", { className: "gov-timeline-item" });
             li.appendChild(mkEl("strong", null, `${axisKo} · ${stateKo}`));
-            li.appendChild(mkEl("span", { className: "cell-muted" }, `${it.subscription || "구독 미지정"}${it.resource_group ? ` / ${it.resource_group}` : " (구독 전체)"}`));
+            li.appendChild(mkEl("span", { className: "cell-muted" }, `${window.fdaiV1Humanize?.shortSubscription?.(it.subscription) || it.subscription || "구독 미지정"}${it.resource_group ? ` / ${it.resource_group}` : " (구독 전체)"}`));
             listEl.appendChild(li);
           });
         }
@@ -967,7 +967,7 @@
       }
       scopeEntries.push({ axis, state, subscription: sub, ...(rg ? { resource_group: rg } : {}) });
       renderScopeJson();
-      setScopeFeedback(`초안에 추가되었습니다 (현재 ${scopeEntries.length}건 · PR 제출 전용).`, false);
+      setScopeFeedback(`초안에 추가했습니다. 지금 ${scopeEntries.length}건입니다.`, false);
     });
     document.getElementById("scopeDraftClearBtn")?.addEventListener("click", async (ev) => {
       const epoch = governanceDataEpoch;
@@ -1044,7 +1044,7 @@
       }
       if (srcId === dstId) {
         const n = archNodesById.get(srcId);
-        setPathBadge("live", "동일 리소스 (0-Hop)");
+        setPathBadge("live", "같은 리소스 (0단계)");
         if (box) {
           clearEl(box);
           box.appendChild(mkLineageStep(`${n.display_name || n.name} · ${hResourceType(n.resource_type)}`, n.resource_group || n.location || "관측됨"));
@@ -1098,7 +1098,7 @@
       }
       chain.unshift({ nodeId: srcId, via: null, dir: null });
       const hops = chain.length - 1;
-      setPathBadge("live", `실측 연결 경로 확인 (${hops}-Hop)`);
+      setPathBadge("live", `실측 연결 경로 확인 (${hops}단계)`);
       if (box) {
         clearEl(box);
         chain.forEach((step, idx) => {
@@ -1175,13 +1175,6 @@
           ? `표시 ${shown}개 · ${hop}단계 누적 ${cumCount.toLocaleString("ko-KR")}개`
           : `표시 ${shown}개 리소스`));
       }
-      const blastInspScope = document.getElementById("blastDetailInspector")
-        || document.querySelector('body > aside.wb-col-inspector[data-blast-inspector="1"]')
-        || panel;
-      const statusEl = blastInspScope.querySelector("[data-ginsp-status]");
-      if (statusEl && lastBlastPayload) {
-        statusEl.textContent = `선택 ${hop}단계 (누적 ${cumCount.toLocaleString("ko-KR")}개) · 1단계 ${h1} · 2단계 ${h2} · 3단계 ${h3}`;
-      }
     }
     document.querySelector(".panel-view[data-panel-id='blast-radius']")?.addEventListener("click", (e) => {
       if (!(e.target instanceof Element)) return;
@@ -1235,7 +1228,7 @@
             instance: "인스턴스 관계 그래프 활성 · 실시간 관측 리소스 기준",
             knowledge: "온톨로지 지식 그래프 활성 · 대상 유형 / 관계 유형 탐색",
             lineage: "Foundry+ 5단계 포렌식 데이터 계통 활성 · 원천 → 스냅샷 → 운영 이력",
-            schema: "1-Hop 스키마 뷰 활성 · 대상 유형 ↔ 관계 유형 관계 정의",
+            schema: "1단계 스키마 뷰 활성 · 대상 유형 ↔ 관계 유형 관계 정의",
             semantic: "시맨틱 맵 활성 · 4계층 운영 개념 및 허용 관계 분포"
           };
           foot.textContent = labelMap[v] || labelMap.instance;
@@ -1319,11 +1312,6 @@
       }
       if (paneKey === "netpath") {
         updateArchPath(false);
-        const nEl = panel.querySelector("[data-ginsp-name]");
-        const sEl = panel.querySelector("[data-ginsp-status]");
-        const badgeTxt = document.getElementById("archPathBadge")?.textContent?.trim() || "경로 추적 활성";
-        if (nEl) nEl.textContent = "네트워크 경로 추적 (Source → Target)";
-        if (sEl) sEl.textContent = badgeTxt;
       } else if (selectedArchNodeId && archNodesById.has(selectedArchNodeId)) {
         selectArchNode(selectedArchNodeId, { updateUrl: false });
       }
@@ -1396,9 +1384,12 @@
       const n = document.getElementById("promoDetailName");
       const b = document.getElementById("promoDetailBadge");
       const ul = document.getElementById("promoChecklist");
-      const note = document.getElementById("promoRecallNote");
       const fb = document.getElementById("promoActionFeedback");
-      if (n) n.textContent = p.name;
+      const name = String(p.name || "").replace(/ · 4대 증거 체크리스트$/, "");
+      if (n) n.textContent = name;
+      const aside = n?.closest("aside");
+      setGovInspectorTitle(aside, name);
+      setGovInspectorSummary(aside, p.summary || p.recallNote);
       setBadgeEl(b, p.tone, p.badge, true);
       if (ul) {
         clearEl(ul);
@@ -1409,10 +1400,14 @@
           ul.appendChild(li);
         });
       }
-      if (note) note.textContent = p.recallNote;
       if (fb) fb.hidden = true;
       const promoCard = document.getElementById("promoChecklist")?.closest(".insp-card");
       renderInspectorTechDetails(promoCard, [["조치 유형 ID", pid]], "promoTechDetails");
+    }
+    function openPromoInspector(trigger) {
+      const aside = document.getElementById("promoDetailName")?.closest("aside");
+      if (aside && typeof window.fdaiOpenInlineInspector === "function") window.fdaiOpenInlineInspector(aside, trigger);
+      renderPromoDetail(activePromoId);
     }
     document.getElementById("govPromotionWorkbench")?.addEventListener("click", (e) => {
       if (!(e.target instanceof Element)) return;
@@ -1421,6 +1416,7 @@
         document.querySelectorAll("#govPromoList [data-promo-id]").forEach((b) => b.classList.toggle("is-active", b === cardBtn));
         const pid = cardBtn.getAttribute("data-promo-id") || "";
         renderPromoDetail(pid);
+        openPromoInspector(cardBtn);
         if (pid && activeGovernancePanelId() === "promotion-gates") selSetItem(pid);
         return;
       }

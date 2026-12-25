@@ -342,6 +342,28 @@ pub(super) fn fmt_ko_num(n: i64) -> String {
     out
 }
 
+/// Names the resource a rule applies to from the first part of its id, so a rule about resource
+/// groups is never described as a storage rule. Returns `None` for types without a known name.
+fn rule_target_ko(low: &str) -> Option<&'static str> {
+    match low.split('.').next().unwrap_or("") {
+        "object-storage" | "storage-account" => Some("스토리지"),
+        "resource-group" => Some("리소스 그룹"),
+        "compute" => Some("가상 머신"),
+        "postgresql-server" => Some("PostgreSQL 서버"),
+        "secret-store" => Some("Key Vault"),
+        "kubernetes" => Some("AKS 클러스터"),
+        "container-registry" => Some("컨테이너 레지스트리"),
+        _ => None,
+    }
+}
+
+fn rule_label_for_target_ko(low: &str, requirement: &str) -> String {
+    rule_target_ko(low).map_or_else(
+        || requirement.to_string(),
+        |target| format!("{target} {requirement}"),
+    )
+}
+
 #[must_use]
 pub fn humanize_rule_id_ko(raw: &str) -> String {
     let trimmed = raw.trim();
@@ -360,23 +382,22 @@ pub fn humanize_rule_id_ko(raw: &str) -> String {
         String::from("AKS 아웃바운드 커넥터 비공개 클러스터 관측기")
     } else if low == "kubernetes.cluster.private-cluster" || low.contains("private-cluster") {
         String::from("AKS 비공개 클러스터 구성 기준")
-    } else if low == "object-storage.private-endpoint.required" || low.contains("private-endpoint")
-    {
-        String::from("스토리지 프라이빗 엔드포인트 필수 기준")
+    } else if low.contains("private-endpoint") {
+        rule_label_for_target_ko(&low, "프라이빗 엔드포인트 필수 기준")
     } else if low == "postgresql-server.high-availability"
         || (low.contains("postgresql") && low.contains("high-availability"))
     {
         String::from("PostgreSQL 고가용성 구성 기준")
     } else if low == "secret-store.purge-protection.enabled" || low.contains("purge-protection") {
         String::from("Key Vault 영구 삭제 보호 필수 기준")
-    } else if low == "object-storage.cost-center-tag.required" || low.contains("cost-center-tag") {
-        String::from("스토리지 cost-center 태그 필수 기준")
-    } else if low == "object-storage.owner-tag.required" || low.contains("owner-tag") {
-        String::from("스토리지 owner 태그 필수 기준")
+    } else if low.contains("cost-center-tag") {
+        rule_label_for_target_ko(&low, "cost-center 태그 필수 기준")
+    } else if low.contains("owner-tag") {
+        rule_label_for_target_ko(&low, "owner 태그 필수 기준")
     } else if low.contains("managed-identity") {
         String::from("가상 머신 관리 ID 할당 기준")
     } else if low.contains("environment-tag") {
-        String::from("필수 environment 태그 기준")
+        rule_label_for_target_ko(&low, "필수 environment 태그 기준")
     } else if low.contains("snapshot") {
         String::from("디스크 스냅샷 정책 기준")
     } else if low.contains("zone-redundancy") {

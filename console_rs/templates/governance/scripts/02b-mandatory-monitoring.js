@@ -471,7 +471,7 @@
       }
 
       /** The rules tabs share one drawer. Its other content comes back when this view is left. */
-      function setDrawerView(on) {
+      function setDrawerView(on, itemTitle) {
         const aside = $("govRuleInspector");
         if (!aside) return;
         if (!on) {
@@ -487,7 +487,7 @@
           shellTitle.after(title);
         }
         if (!title) return;
-        title.textContent = tr("필수 관제 상세 정보", "Mandatory monitoring definition");
+        title.textContent = itemTitle || tr("필수 관제 상세 정보", "Mandatory monitoring definition");
         aside.setAttribute("aria-labelledby", title.id);
       }
       /** The chosen control, or the first visible one, like the first row of the other tabs. */
@@ -499,25 +499,19 @@
         const c = currentControl();
         rows.forEach((row, id) => row.classList.toggle("is-selected", id === c?.id));
         if (activeRail !== "mandatory-monitoring") return;
-        setDrawerView(true);
+        setDrawerView(true, c ? pick(c, "title") : "");
         const host = $("govMandatoryInspector");
         if (!c) {
           host.replaceChildren(el("p", { cls: "mm-muted", text: tr("표시할 정의가 없습니다.", "No definition to show.") }));
           return;
         }
-        const otherTitle = mm.isEn() ? "" : c.title_en;
         const prerequisites = liveControl(c.id)?.[mm.isEn() ? "external_prerequisites_en" : "external_prerequisites_ko"] || [];
         host.replaceChildren(
           el(
             "div",
             { cls: "card-head" },
-            el(
-              "div",
-              null,
-              el("span", { cls: "gov-rule-id", text: mm.shortId(c.id) }),
-              el("h3", { cls: "card-title", id: "govMandatoryInspTitle", text: pick(c, "title") }),
-              otherTitle ? el("div", { cls: "cell-muted mm-subtitle", text: otherTitle }) : null
-            ),
+            // The drawer head already names the control.
+            el("div", null, el("span", { cls: "gov-rule-id", text: mm.shortId(c.id) })),
             el("div", { cls: "toolbar-inline" }, mm.copyButton(c.id, tr("ID 복사", "Copy ID")))
           ),
           el(
@@ -529,9 +523,8 @@
               text: [`${mm.tierLabel(c.tier)} ${tr("통제", "control")}`, sectionLabel(c.section), `${tr("우선순위", "Priority")} ${priorityLabel(c.priority)}`].join(" · "),
             })
           ),
-          card(tr("1. 지금 상태와 필요한 조치", "1. Current state and next step"), ...stateNodes(c)),
           card(
-            tr("2. 이럴 때 알려 드립니다", "2. When it alerts"),
+            tr("요약 · 이럴 때 알려 드립니다", "Summary: when it alerts"),
             el("p", { cls: "insp-summary", text: pick(c, "criteria") }),
             el("p", {
               cls: "mm-muted",
@@ -540,8 +533,9 @@
                 : tr(`기본값은 ${rolloutLabel(c.rollout_mode)} 모드입니다.`, `Mode: ${rolloutLabel(c.rollout_mode)}`),
             })
           ),
+          card(tr("지금 상태와 필요한 조치", "Current state and next step"), ...stateNodes(c)),
           card(
-            tr("3. 이런 정보를 살펴봅니다", "3. What it watches"),
+            tr("이런 정보를 살펴봅니다", "What it watches"),
             c.azure_operations.length
               ? wideFact(tr(`살펴보는 Azure 작업 (${c.azure_operations.length}개)`, `Azure operations: ${c.azure_operations.length}`), valueList(c.azure_operations, true))
               : el("p", { cls: "insp-summary", text: tr("특정 Azure 작업 하나만 보지 않고, 아래 로그와 측정값의 내용을 살펴봅니다.", "It judges by the content of the logs and metrics below, not by a specific Azure operation.") }),
@@ -549,12 +543,12 @@
             prerequisites.length ? wideFact(tr("미리 준비할 사항", "What must be in place"), valueList(prerequisites)) : null
           ),
           card(
-            tr("4. 함께 보면 좋은 규칙과 공격 기법", "4. Linked rules and attack techniques"),
+            tr("함께 보면 좋은 규칙과 공격 기법", "Linked rules and attack techniques"),
             wideFact(tr("탐지 규칙", "Detection rules"), detectionLinks(c)),
             wideFact("MITRE ATT&CK", mitreLinks(c.mitre_techniques))
           ),
           card(
-            tr("5. 더 알아보기", "5. Next actions"),
+            tr("관련 화면", "Related screens"),
             el(
               "div",
               { cls: "mm-stack" },

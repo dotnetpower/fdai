@@ -184,6 +184,7 @@
           ...first,
           id: `rule:${key}`,
           isRuleGroup: true,
+          members,
           humanTitle: name,
           ruleLabel: name,
           resourceLeaf: `평가한 리소스 ${members.length}개`,
@@ -315,3 +316,5 @@
       if (typeof window.fdaiV1I18n?.registerRules === "function") window.fdaiV1I18n.registerRules(rules);
       else (window.__FDAI_I18N_DOMAIN_RULES__ = window.__FDAI_I18N_DOMAIN_RULES__ || []).push(rules);
     })();
+
+/* @include: operations/scripts/17-detail-panels.js */

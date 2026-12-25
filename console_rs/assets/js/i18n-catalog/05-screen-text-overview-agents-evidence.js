@@ -160,7 +160,6 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "Service Health Activity Log 알림은 무료": "Service Health activity log alerts are free",
   "알림 노이즈 방지를 위해 alert-quality SNR 기준과 함께 구성": "Set it up together with the alert-quality SNR limit to avoid alert noise",
   "무비용·무중단 운영 필수 조치": "Required action with no cost and no downtime",
-  "불필요한 컴퓨트 과금 제거 및 연간 탄소 배출량(kgCO2e) 동시 감축": "Removes unneeded compute cost and lowers yearly carbon emissions (kgCO2e)",
   "비운영 VM에 자동 종료 스케줄(compute.vm-shutdown-schedule)을 연결하거나 상위 프로비저너 SKU를 적정 크기로 조정하세요.":
     "Attach an auto-shutdown schedule (compute.vm-shutdown-schedule) to non-production VMs, or right-size the SKU in the parent provisioner.",
   "Freyr 용량 예측 확인: 피크 트래픽 스파이크 없는 비운영/유휴 VM 대상: SLO 영향 낮음":
@@ -169,9 +168,7 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
     "Passed the Njord savings and Freyr headroom checks. Apply to dev and lab environments first.",
   "네트워크 지연 대폭 감소 및 처리량(최대 30Gbps+) 향상(추가 비용 없음)":
     "Much lower network latency and higher throughput (up to 30 Gbps or more) at no extra cost",
-  "지원 VM SKU의 NIC에서 enableAcceleratedNetworking=true를 활성화하세요.": "Set enableAcceleratedNetworking=true on the NIC of supported VM SKUs.",
   "Accelerated Networking 활성화에 따른 추가 Azure 비용 없음": "Accelerated Networking adds no Azure cost",
-  "기존 실행 VM 적용 시 일시 중지/재시작 필요": "A running VM must be stopped or restarted to apply it",
   "무비용 성능 향상: 다음 유지보수 창(ChangeWindow)에 일괄 반영 권고":
     "Better performance at no cost. Apply it to all in the next change window.",
   "수집률 99.9%": "Collected 99.9%",

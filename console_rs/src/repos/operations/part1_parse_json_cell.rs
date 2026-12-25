@@ -43,13 +43,7 @@ pub async fn fetch_summary(db: &DbHandle) -> Value {
                    SUM(CASE WHEN projected_state NOT IN ('resolved', 'closed') THEN 1 ELSE 0 END) \
                    FROM operator_incident_projection \
                    WHERE valid_to_seq IS NULL AND has_canonical_incident";
-    let hil_sql = "SELECT count(*) FROM state_kv kv \
-                   WHERE kv.key LIKE 'hil_park:%' \
-                     AND COALESCE(lower(kv.value->>'status'), 'pending') NOT IN ('approved', 'approve', 'approved_ready_to_execute', 'rejected', 'reject', 'expired', 'resolved', 'completed', 'cancelled', 'closed') \
-                     AND NOT EXISTS ( \
-                       SELECT 1 FROM state_kv dec \
-                       WHERE dec.key = 'console_v1:operations:hil_decision:' || COALESCE(NULLIF(kv.value->>'approval_id', ''), substring(kv.key from 10)) \
-                     )";
+    let hil_sql = crate::repos::overview::HIL_PARK_PENDING_COUNT_SQL;
     let find_sql =
         "SELECT count(*) FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:%'";
     let cov_sql = "SELECT count(*), SUM(CASE WHEN complete THEN 1 ELSE 0 END) \
@@ -238,23 +232,15 @@ pub async fn fetch_live_inventory(db: &DbHandle) -> Value {
                    FROM operator_incident_projection \
                    WHERE valid_to_seq IS NULL AND has_canonical_incident \
                    ORDER BY last_seq DESC LIMIT 12";
-    let hil_cnt_sql = "SELECT count(*) FROM state_kv kv \
-                       WHERE kv.key LIKE 'hil_park:%' \
-                         AND COALESCE(lower(kv.value->>'status'), 'pending') NOT IN ('approved', 'approve', 'approved_ready_to_execute', 'rejected', 'reject', 'expired', 'resolved', 'completed', 'cancelled', 'closed') \
-                         AND NOT EXISTS ( \
-                           SELECT 1 FROM state_kv dec \
-                           WHERE dec.key = 'console_v1:operations:hil_decision:' || COALESCE(NULLIF(kv.value->>'approval_id', ''), substring(kv.key from 10)) \
-                         )";
-    let hil_top_sql = "SELECT kv.key, kv.value::text, \
+    let hil_cnt_sql = crate::repos::overview::HIL_PARK_PENDING_COUNT_SQL;
+    let hil_top_sql = concat!(
+        "SELECT kv.key, kv.value::text, \
                        to_char(kv.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                        FROM state_kv kv \
-                       WHERE kv.key LIKE 'hil_park:%' \
-                         AND COALESCE(lower(kv.value->>'status'), 'pending') NOT IN ('approved', 'approve', 'approved_ready_to_execute', 'rejected', 'reject', 'expired', 'resolved', 'completed', 'cancelled', 'closed') \
-                         AND NOT EXISTS ( \
-                           SELECT 1 FROM state_kv dec \
-                           WHERE dec.key = 'console_v1:operations:hil_decision:' || COALESCE(NULLIF(kv.value->>'approval_id', ''), substring(kv.key from 10)) \
-                         ) \
-                       ORDER BY kv.updated_at DESC LIMIT 8";
+                       WHERE ",
+        crate::repos::overview::hil_park_pending_predicate_sql!(),
+        " ORDER BY kv.updated_at DESC LIMIT 8"
+    );
     let src_sql = "SELECT key, value::text, \
                    to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
                    GREATEST(0, EXTRACT(EPOCH FROM (NOW() - COALESCE( \
@@ -682,23 +668,15 @@ pub async fn fetch_live_stream_snapshot(db: &DbHandle) -> Value {
                    FROM operator_incident_projection \
                    WHERE valid_to_seq IS NULL AND has_canonical_incident \
                    ORDER BY last_seq DESC LIMIT 10";
-    let hil_cnt_sql = "SELECT count(*) FROM state_kv kv \
-                       WHERE kv.key LIKE 'hil_park:%' \
-                         AND COALESCE(lower(kv.value->>'status'), 'pending') NOT IN ('approved', 'approve', 'approved_ready_to_execute', 'rejected', 'reject', 'expired', 'resolved', 'completed', 'cancelled', 'closed') \
-                         AND NOT EXISTS ( \
-                           SELECT 1 FROM state_kv dec \
-                           WHERE dec.key = 'console_v1:operations:hil_decision:' || COALESCE(NULLIF(kv.value->>'approval_id', ''), substring(kv.key from 10)) \
-                         )";
-    let hil_sql = "SELECT kv.key, kv.value::text, \
+    let hil_cnt_sql = crate::repos::overview::HIL_PARK_PENDING_COUNT_SQL;
+    let hil_sql = concat!(
+        "SELECT kv.key, kv.value::text, \
                    to_char(kv.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                    FROM state_kv kv \
-                   WHERE kv.key LIKE 'hil_park:%' \
-                     AND COALESCE(lower(kv.value->>'status'), 'pending') NOT IN ('approved', 'approve', 'approved_ready_to_execute', 'rejected', 'reject', 'expired', 'resolved', 'completed', 'cancelled', 'closed') \
-                     AND NOT EXISTS ( \
-                       SELECT 1 FROM state_kv dec \
-                       WHERE dec.key = 'console_v1:operations:hil_decision:' || COALESCE(NULLIF(kv.value->>'approval_id', ''), substring(kv.key from 10)) \
-                     ) \
-                   ORDER BY kv.updated_at DESC LIMIT 16";
+                   WHERE ",
+        crate::repos::overview::hil_park_pending_predicate_sql!(),
+        " ORDER BY kv.updated_at DESC LIMIT 16"
+    );
     let snap_sql = "SELECT \
                     COALESCE(NULLIF((SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource'), 0), COALESCE((SELECT resource_count FROM inventory_snapshot WHERE status = 'active' ORDER BY started_at DESC LIMIT 1), 0)), \
                     COALESCE(NULLIF((SELECT count(*) FROM ontology_link), 0), COALESCE((SELECT link_count FROM inventory_snapshot WHERE status = 'active' ORDER BY started_at DESC LIMIT 1), 0)), \

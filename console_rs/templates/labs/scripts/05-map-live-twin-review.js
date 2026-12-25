@@ -1,3 +1,19 @@
+/* @include: shared/rule-text.js */
+    /* The threat map is a separate asset and names the same rules. */
+    window.fdaiLabsRuleText = {
+      name: opsRuleNameKo,
+      reason: opsReasonKo,
+      policy: (id) => AZURE_POLICY_DEF_KO[String(id || "").toLowerCase()] || "",
+    };
+
+    /** Name of a reviewed rule. Several findings can share one rule, so the finding number stays. */
+    function twinReviewTitleKo(rev) {
+      const rule = opsRuleNameKo(rev.raw_resource_type);
+      if (!rule) return "";
+      const no = String(rev.display_ref || "").match(/#(\d+)$/);
+      return no ? `${rule} · 탐지 #${no[1]}` : rule;
+    }
+
     function humanizeTwinPolicyTitleKo(raw) {
       const s = String(raw || "");
       return s
@@ -7,14 +23,23 @@
         .replace(/key vault purge protection required/gi, "Key Vault 영구 삭제 보호 필수 정책");
     }
 
+    /** The API repeats the rule id as the resource name; show the rule name in its place. */
+    function twinResourceNameKo(raw, rev, ruleTitle) {
+      const name = String(raw || "-");
+      const plain = String(rev.display_ref || "").replace(/\s*#\d+$/, "");
+      if (ruleTitle && plain && name.startsWith(plain)) return `${ruleTitle}${name.slice(plain.length)}`;
+      return H.localizeIsoTimestamps(H.humanizeResourceTokens(name));
+    }
+
     function mapLiveTwinReview(rev, idx) {
       const fCount = typeof rev.finding_count === "number" ? rev.finding_count : null;
       const rawKey = rev.review_key || rev.id || `rev-${idx}`;
-      const displayRef = humanizeTwinPolicyTitleKo(rev.display_ref || H.humanizeResourceTokens(H.ruleId(rawKey) || rawKey));
+      const ruleTitle = opsRuleNameKo(rev.raw_resource_type);
+      const displayRef = twinReviewTitleKo(rev) || humanizeTwinPolicyTitleKo(rev.display_ref || H.humanizeResourceTokens(H.ruleId(rawKey) || rawKey));
       const rawResList = Array.isArray(rev.resources) ? rev.resources : [];
       const humanResList = rawResList.map((r) => ({
         ico: r.ico,
-        name: H.localizeIsoTimestamps(H.humanizeResourceTokens(r.name || "-")),
+        name: twinResourceNameKo(r.name, rev, ruleTitle),
         sub: H.localizeIsoTimestamps(H.humanizeResourceTokens(r.sub || "")),
         sev: H.severity(r.sev) || r.sev || "미측정",
         cls: r.cls || "tone-neutral"
@@ -69,10 +94,11 @@
       if (opts && opts.skipRebuild) {
         if (data.detail && typeof data.detail === "object") {
           const mappedDetail = mapLiveTwinReview(data.detail, 0);
-          const targetKey = activeTwinPrKey
-            || Object.keys(activeTwinPrMap).find((k) =>
-              k === mappedDetail.reviewKey || activeTwinPrMap[k]?.reviewKey === mappedDetail.reviewKey
-            );
+          const targetKey = Object.keys(activeTwinPrMap).find((k) =>
+            k === mappedDetail.reviewKey || activeTwinPrMap[k]?.reviewKey === mappedDetail.reviewKey
+          );
+          // A late answer for a row that is no longer selected must not replace the open detail.
+          if (activeTwinPrKey && targetKey !== activeTwinPrKey) return;
           if (targetKey && activeTwinPrMap[targetKey]) {
             activeTwinPrMap[targetKey] = { ...activeTwinPrMap[targetKey], ...mappedDetail };
             applyTwinDetail(activeTwinPrMap[targetKey]);
@@ -84,12 +110,22 @@
       }
 
       const reviews = Array.isArray(data.reviews) ? data.reviews.slice() : [];
+      // Each evaluation records its findings under new ids. When the selected one was replaced,
+      // continue with the latest finding of the same rule.
+      const prevKey = activeTwinPrKey;
+      const prevTwin = prevKey ? activeTwinPrMap[prevKey] : null;
+      let followReview = prevTwin?.reviewKey || "";
+      if (followReview && !reviews.some((review, idx) => mapLiveTwinReview(review, idx).reviewKey === followReview)) {
+        const next = reviews.find((review) => review.raw_resource_type && review.raw_resource_type === prevTwin.rawResourceType);
+        if (next) followReview = mapLiveTwinReview(next, 0).reviewKey;
+      }
+      const replaced = Boolean(prevTwin) && followReview !== prevTwin.reviewKey;
       if (data.detail && typeof data.detail === "object") {
         const detail = data.detail;
         const detailKey = mapLiveTwinReview(detail, 0).reviewKey;
         const index = reviews.findIndex((review, idx) => mapLiveTwinReview(review, idx).reviewKey === detailKey);
         if (index >= 0) reviews[index] = { ...reviews[index], ...detail };
-        else if (detailKey) reviews.push(detail);
+        else if (detailKey && !(replaced && detailKey === prevTwin.reviewKey)) reviews.push(detail);
       }
       if (reviews.length === 0) {
         activeTwinPrMap = {};
@@ -170,8 +206,10 @@
       if (sel) sel.replaceChildren(optFrag);
       if (tbody) tbody.replaceChildren(rowFrag);
       filterTwinRows();
-      const firstKey = Object.keys(nextMap)[0];
-      if (firstKey) selectTwinPr(firstKey, true, { skipUrl: true });
+      // Row ids are positions, so follow the selected review to its new row by its own key.
+      const keptKey = followReview ? Object.keys(nextMap).find((k) => nextMap[k].reviewKey === followReview) : null;
+      const nextKey = keptKey || Object.keys(nextMap)[0];
+      if (nextKey) selectTwinPr(nextKey, true, { skipUrl: !keptKey || keptKey === prevKey || labUrlParam("item") !== prevKey });
     };
 
     let lastForecastBins = [];
@@ -214,27 +252,13 @@
         r.classList.toggle("sl-row-selected", on);
         r.setAttribute("aria-selected", String(on));
       });
-      const period = document.getElementById("slForecastPeriodFilter")?.value || "14d";
       const itemKey = `metric:${entry.key}`;
       activeForecastItemId = itemKey;
-      const sampleTxt = entry.total > 0 ? `${labFormatNumber(entry.total, 0)}건` : "미측정";
-      const passedTxt = entry.hasSample && entry.passed !== null ? `${labFormatNumber(entry.passed, 0)}건` : "미측정";
-      const summaryTxt = entry.hasSample
-        ? `${entry.label} (${entry.key}): 표본 ${sampleTxt} 중 통과 ${passedTxt} · 적중률 ${entry.rateTxt} (${entry.statusTxt} · 조회 기간 ${period})`
-        : `${entry.label} (${entry.key}): 표본 부족으로 적중률을 0%로 대체하지 않고 미측정으로 분리합니다 (조회 기간 ${period}).`;
-      setTxt("slForecastSummary", summaryTxt);
+      const detail = forecastBinDetail(entry.bin, entry.label);
+      const summaryTxt = detail.summary;
+      setForecastDetail(detail.title, detail.summary, detail.rows, detail.next);
       setTxt("slForecastTechKey", entry.key);
-      setTxt("slDebtCompleteness", entry.rateTxt);
-      setTxt("slDebtOverdue", sampleTxt);
-      setTxt("slDebtOutbox", passedTxt);
-      setTxt("slDebtLead", entry.statusTxt);
-      const fcRec = !entry.hasSample
-        ? "표본 부족(미수집) · 0% 대체 없이 추가 실측 표본 수집 후 재평가를 권장합니다."
-        : (Number(entry.bin.pass_rate_pct) >= 80
-          ? "목표 정확도(80%+) 충족 · 현행 기준선을 유지하며 주기적 드리프트를 점검하세요."
-          : "적중률 80% 미만 · 임계치 재보정 및 드리프트 점검 등록을 권장합니다.");
-      setTxt("slForecastRecommendation", fcRec);
-      syncForecastInspectorFocus(entry.label, entry.tone);
+      syncForecastInspectorFocus(entry.statusTxt, entry.tone);
       const insp = document.getElementById("slForecastInspector");
       if (insp) insp.dataset.selectedItem = itemKey;
       updateLabChatContext("예측 모델 학습", entry.label, summaryTxt);
@@ -337,17 +361,18 @@
         return;
       }
       const sourceLbl = document.getElementById("slForecastActiveSource")?.textContent?.trim() || "예측 모델 학습";
+      const itemTitle = document.getElementById("slForecastInspTitle")?.textContent?.trim() || sourceLbl;
       const techKey = document.getElementById("slForecastTechKey")?.textContent?.trim() || "-";
       const summary = document.getElementById("slForecastSummary")?.textContent?.trim() || "";
       const rec = document.getElementById("slForecastRecommendation")?.textContent?.trim() || "";
-      const prompt = `[실험실 · 예측 모델 학습] '${sourceLbl}' (키: ${techKey}) · ${summary} ${rec ? `[권장 조치: ${rec}] ` : ""}실측 정확도 근거와 보정 방안을 분석해 줘. (읽기 전용)`;
+      const prompt = `[실험실 · 예측 모델 학습] '${itemTitle}' (키: ${techKey}) · ${summary} ${rec ? `[권장 조치: ${rec}] ` : ""}실측 정확도 근거와 보정 방안을 분석해 줘. (읽기 전용)`;
       window.fdaiOpenChatWithPrompt(prompt, {
         autoSend: true,
         focusContext: {
           source_domain: "labs",
           source_panel: "forecast-learning",
           entity_id: activeForecastItemId || techKey,
-          display_title: sourceLbl,
+          display_title: itemTitle,
           raw_reason: techKey
         }
       });
@@ -470,9 +495,10 @@
             cy,
             rawKey: bin.mechanism || `bin:${idx}`,
             fill: tone === "live" ? "var(--sig-live)" : "var(--sig-sre)",
-            utTitle: `벤치마크 보정 · ${mechLabel}`,
+            utTitle: `검증 통과율 · ${mechLabel}`,
             utVal: `${pct}%`,
-            utMeta: `표본 ${bin.total ?? 0}건 · 통과 ${bin.passed ?? 0}건 · 키: ${bin.mechanism || "-"}`,
+            utMeta: `표본 ${bin.total ?? 0}건 · 통과 ${bin.passed ?? 0}건`,
+            detail: forecastBinDetail(bin, mechLabel),
             utTone: tone,
             tip: `${mechLabel}: 통과 ${bin.passed ?? 0}/${bin.total ?? 0} (${pct}%)`
           };
@@ -488,16 +514,16 @@
           const worstLbl = worst.display_label || H.mechanism(worst.mechanism || "");
           setTxt(
             "slForecastSummary",
-            `보정 ${measuredBins.length}개 구간(표본 ${totalSamples.toLocaleString()}건) · 최고 ${bestLbl} ${Number(best.pass_rate_pct).toFixed(1)}% / 최저 ${worstLbl} ${Number(worst.pass_rate_pct).toFixed(1)}%`
+            `검증 항목 ${measuredBins.length}개를 표본 ${totalSamples.toLocaleString()}건으로 확인했습니다. 통과율은 '${bestLbl}' ${Number(best.pass_rate_pct).toFixed(1)}%로 가장 높고 '${worstLbl}' ${Number(worst.pass_rate_pct).toFixed(1)}%로 가장 낮습니다.`
           );
           setTxt(
             "slForecastRecommendation",
             Number(worst.pass_rate_pct) < 80
-              ? `최저 정확도 구간 '${worstLbl}'(${Number(worst.pass_rate_pct).toFixed(1)}%)의 임계치 재보정 및 추가 표본 수집을 권장합니다.`
-              : "모든 보정 구간이 목표 정확도(80%+)를 충족합니다. 실시간 관측에서 드리프트를 주기 점검하세요."
+              ? `'${worstLbl}'부터 통과하지 못한 표본의 원인을 확인하세요.`
+              : "모든 항목이 목표(80% 이상)를 충족합니다. 지금 할 일은 없습니다."
           );
         } else {
-          setTxt("slForecastSummary", `보정 ${bins.length}개 구간이 등록되었으나 실측 표본이 부족합니다 (미측정).`);
+          setTxt("slForecastSummary", `검증 항목 ${bins.length}개가 등록됐지만 아직 표본이 없습니다.`);
         }
         renderForecastMetricsTable(bins);
       } else {
@@ -506,31 +532,15 @@
         renderForecastMetricsTable([]);
       }
 
-      setTxt("slDebtLabel1", "전환 완전성");
-      setTxt("slDebtLabel2", "커버리지 총계");
-      setTxt("slDebtLabel3", "초기 상태 한정");
-      setTxt("slDebtLabel4", "보관 만료 부채");
-      setTxt("slDebtLabel5", "벤치마크 검증");
-      if (data.debt_inspector && typeof data.debt_inspector === "object") {
-        setTxt("slDebtStore", data.debt_inspector.durable_store || "로컬 영구 저장소");
-        setTxt("slDebtCompleteness", data.debt_inspector.completeness_text || "미측정");
-        setTxt("slDebtOverdue", data.debt_inspector.coverage_text || "미측정");
-        setTxt(
-          "slDebtOutbox",
-          String(data.debt_inspector.initial_only_text || "미측정").replace(/\s*\(초기 상태 한정\)\s*/g, "")
-        );
-        setTxt("slDebtRetention", data.debt_inspector.retention_text || "미측정");
-        setTxt("slDebtLead", data.debt_inspector.benchmark_text || "미측정");
-        setTxt("slDebtUnmeasured", data.debt_inspector.unmeasured_policy || "데이터 없음 (미수집)");
-      } else {
-        setTxt("slDebtStore", "미측정");
-        setTxt("slDebtCompleteness", "미측정");
-        setTxt("slDebtOverdue", "미측정");
-        setTxt("slDebtOutbox", "미측정");
-        setTxt("slDebtRetention", "미측정");
-        setTxt("slDebtLead", "미측정");
-        setTxt("slDebtUnmeasured", "데이터 없음 (미수집)");
-      }
+      const debt = data.debt_inspector && typeof data.debt_inspector === "object" ? data.debt_inspector : {};
+      setForecastDetail("예측 정확도 요약", document.getElementById("slForecastSummary")?.textContent || "", [
+        ["상태 전환 수집률", debt.completeness_text || "미측정"],
+        ["관측 건수", debt.coverage_text || "미측정"],
+        ["처음 상태만 기록", String(debt.initial_only_text || "미측정").replace(/\s*\(초기 상태 한정\)\s*/g, "")],
+        ["검증 결과", debt.benchmark_text || "미측정"]
+      ]);
+      setForecastRetention(debt.retention_text || "미측정");
+      syncForecastInspectorFocus("전체 요약", "tone-neutral");
 
       setTxt("slForecastHmTitle", "요일 × 시간대별 관측 커버리지 히트맵 (KST)");
       setTxt("slForecastHmDesc", "셀에 마우스를 올리거나 클릭하면 해당 시간대(KST)의 실측 관측 밀도와 미수집 구간을 확인할 수 있습니다.");
@@ -877,13 +887,7 @@
             const cell = Array.from(document.querySelectorAll("#slForecastHeatmap .sl-hm-cell"))
               .find((element) => element.getAttribute("data-hm-row") === parts[0] && element.getAttribute("data-hm-col") === parts[1]);
             if (!cell) return false;
-            activateHeatmapCell(cell, false);
-            const msg = cell.getAttribute("data-hm-label") || "";
-            if (hmOut && msg) hmOut.textContent = `선택 셀: ${msg}`;
-            setTxt("slForecastSummary", msg ? `시간대 ${msg}` : "선택한 히트맵 시간대입니다.");
-            setTxt("slForecastTechKey", clean);
-            activeForecastItemId = clean;
-            syncForecastInspectorFocus("히트맵 선택", "tone-neutral");
+            activateHeatmapCell(cell, true, { skipUrl: true });
             if (doFocus) Sel.focus(cell);
             return true;
           }
@@ -893,17 +897,7 @@
           const rows = Array.from(document.querySelectorAll("#slForecastOutcomeList .sl-ratio-row[data-outcome-key]"));
           const row = rows.find((r) => r.getAttribute("data-outcome-key") === key);
           if (!row) return false;
-          rows.forEach((r) => {
-            const on = r === row;
-            r.classList.toggle("is-selected", on);
-            r.setAttribute("aria-selected", String(on));
-            const b = r.querySelector(".sl-ratio-active-badge");
-            if (b) b.hidden = !on;
-          });
-          activeForecastItemId = clean;
-          setTxt("slForecastSummary", `${row.getAttribute("data-ut-title") || key}: ${row.getAttribute("data-ut-val") || ""}: ${row.getAttribute("data-ut-body") || ""}`);
-          setTxt("slForecastTechKey", key);
-          syncForecastInspectorFocus("관측 결과 선택", "tone-neutral");
+          if (typeof row.fdaiPick === "function") row.fdaiPick({ skipUrl: true });
           if (doFocus) Sel.focus(row);
           return true;
         }

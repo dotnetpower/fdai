@@ -4,19 +4,11 @@
 use super::*;
 
 pub async fn fetch_hil_queue(db: &DbHandle) -> Value {
-    let cnt_sql = "SELECT count(*), \
-                   COUNT(*) FILTER ( \
-                     WHERE COALESCE(lower(kv.value->>'status'), 'pending') NOT IN ('approved', 'approve', 'approved_ready_to_execute', 'rejected', 'reject', 'expired', 'resolved', 'completed', 'cancelled', 'closed') \
-                       AND NOT ( \
-                         COALESCE(kv.value->'approval_context'->>'expires_at', '') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T' \
-                         AND (kv.value->'approval_context'->>'expires_at')::timestamptz <= NOW() \
-                       ) \
-                       AND NOT EXISTS ( \
-                         SELECT 1 FROM state_kv dec \
-                         WHERE dec.key = 'console_v1:operations:hil_decision:' || COALESCE(NULLIF(kv.value->>'approval_id', ''), substring(kv.key from 10)) \
-                       ) \
-                   ) \
-                   FROM state_kv kv WHERE kv.key LIKE 'hil_park:%'";
+    let cnt_sql = concat!(
+        "SELECT count(*), COUNT(*) FILTER (WHERE ",
+        crate::repos::overview::hil_park_pending_predicate_sql!(),
+        ") FROM state_kv kv WHERE kv.key LIKE 'hil_park:%'"
+    );
     let sql = "SELECT key, value::text, \
                to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
                CASE \

@@ -213,12 +213,14 @@
     const b = document.getElementById("fdaiFloatDrawerBadge");
     const bodyEl = document.getElementById("fdaiFloatDrawerBody");
     const footEl = document.getElementById("fdaiFloatDrawerFoot");
-    if (t) t.textContent = opts.title || "상세 정보";
-    if (s) s.textContent = opts.subtitle || opts.meta || "";
+    const floatTitle = detailProse(opts.title || "상세 정보");
+    const floatSub = detailProse(opts.subtitle || opts.meta || "");
+    if (t) t.textContent = floatTitle;
+    if (s) s.textContent = floatSub === floatTitle ? "" : floatSub;
     if (b) {
       if (opts.badgeText) {
         b.className = `cs-badge tone-${opts.badgeTone || "live"}`;
-        b.innerHTML = `<span class="cs-dot"></span>${escapeShellHtml(opts.badgeText)}`;
+        b.innerHTML = `<span class="cs-dot"></span>${escapeShellHtml(detailCodeLabel(opts.badgeText, false))}`;
         b.hidden = false;
       } else b.hidden = true;
     }
@@ -227,16 +229,18 @@
         bodyEl.innerHTML = opts.bodyHtml;
       } else {
         const escD = escapeShellHtml;
-        const proseHtml = opts.body ? `<div class="drawer-summary-card">${escD(opts.body)}</div>` : "";
-        const factsHtml = Array.isArray(opts.facts) && opts.facts.length
-          ? `<div class="drawer-kv-grid">${opts.facts.map(([k, v]) => `<div class="drawer-kv-cell"><dt>${escD(k)}</dt><dd>${escD(v)}</dd></div>`).join("")}</div>`
+        const prose = detailProse(opts.body || "");
+        const proseHtml = prose && prose !== floatTitle ? `<div class="drawer-summary-card">${escD(prose)}</div>` : "";
+        const plan = planDetailFacts(opts.facts, {
+          title: floatTitle,
+          isEn: (document.documentElement.lang || "").toLowerCase().startsWith("en"),
+        });
+        const factsHtml = plan.facts.length
+          ? `<div class="drawer-kv-grid">${plan.facts.map(([k, v]) => `<div class="drawer-kv-cell${v.length >= 26 ? " is-full" : ""}"><dt>${escD(k)}</dt><dd>${escD(v)}</dd></div>`).join("")}</div>`
           : "";
-        const validTechFacts = Array.isArray(opts.techFacts)
-          ? opts.techFacts.filter(([k, v]) => {
-              const sv = String(v ?? "").trim();
-              return Boolean(String(k || "").trim()) && Boolean(sv) && sv !== "-" && sv !== "null" && sv !== "undefined" && sv !== "N/A";
-            })
-          : [];
+        const validTechFacts = (Array.isArray(opts.techFacts) ? opts.techFacts : [])
+          .filter(([k, v]) => Boolean(String(k || "").trim()) && !detailIsEmpty(v))
+          .concat(plan.tech);
         const techHtml = validTechFacts.length
           ? `<details class="drawer-tech-details"><summary><span>추적 참조 ID (${validTechFacts.length}건)</span><span class="drawer-tech-hint">펼쳐서 확인</span></summary><div class="drawer-tech-list">${validTechFacts.map(([k, v]) => `<div class="drawer-tech-row"><span>${escD(k)}</span><code class="cell-mono">${escD(v)}</code></div>`).join("")}</div></details>`
           : "";
@@ -637,9 +641,9 @@
       if ((fd && !fd.hidden) || activeInlineInspector) { closeFloatingDrawer(false, { viaUi: true }); e.preventDefault(); return; }
       const bd = document.getElementById("fdaiDrawerBackdrop");
       if (bd && !bd.hidden) { closeDrawer({ viaUi: true }); e.preventDefault(); return; }
-      if (chatOpen && !chatFullscreen && dockHistoryOpen) { dockHistoryOpen = false; syncChatVisibility(); return; }
-      if (chatFullscreen) { setChatFullscreen(false); return; }
-      if (chatOpen) toggleChatSidebar(false);
+      if (chatOpen && !chatFullscreen && dockHistoryOpen) { dockHistoryOpen = false; syncChatVisibility(); e.preventDefault(); return; }
+      if (chatFullscreen) { setChatFullscreen(false); e.preventDefault(); return; }
+      if (chatOpen) { toggleChatSidebar(false); e.preventDefault(); }
     }
   });
 

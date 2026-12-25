@@ -31,7 +31,7 @@
                   </div>
                   <div class="toolbar-inline">
                     <span class="cell-muted ag-meta-chip" id="slForecastLatencyChip">처리 지연: 미측정</span>
-                    <span class="cell-muted" id="slForecastFilterStatus" style="font-size:12px">미측정 구간은 0으로 대체하지 않고 미측정으로 표기합니다.</span>
+                    <span class="cell-muted" id="slForecastFilterStatus" style="font-size:12px">측정하지 못한 구간은 미측정으로 표시합니다.</span>
                   </div>
                 </div>
                 <div class="sl-legend-row" style="margin-bottom:6px">
@@ -82,18 +82,18 @@
               </div>
               <aside class="insp-card cs-sticky-aside" id="slForecastInspector" data-no-float-open="true">
                 <div class="card-head">
-                  <div class="insp-title">예측 분석 · 에피소드 및 커버리지 요약</div>
+                  <div class="insp-title" id="slForecastInspTitle">예측 정확도 요약</div>
                   <span class="cs-status-inline tone-neutral" id="slForecastActiveSource"><span class="cs-dot"></span>전체 요약</span>
                 </div>
                 <p class="drawer-summary-card" id="slForecastSummary">보정 곡선의 점이나 아래 히트맵 시간대를 클릭하면 해당 구간의 예측 정확도와 커버리지 해석을 표시합니다.</p>
                 <dl class="drawer-kv-grid">
-                  <div class="drawer-kv-cell"><dt id="slDebtLabel1">전환 완전성</dt><dd id="slDebtCompleteness">미측정</dd></div>
-                  <div class="drawer-kv-cell"><dt id="slDebtLabel2">커버리지 총계</dt><dd id="slDebtOverdue">미측정</dd></div>
-                  <div class="drawer-kv-cell"><dt id="slDebtLabel3">초기 상태 한정</dt><dd id="slDebtOutbox">미측정</dd></div>
-                  <div class="drawer-kv-cell"><dt id="slDebtLabel5">벤치마크 검증</dt><dd id="slDebtLead">미측정</dd></div>
+                  <div class="drawer-kv-cell"><dt id="slDebtLabel1">상태 전환 수집률</dt><dd id="slDebtCompleteness">미측정</dd></div>
+                  <div class="drawer-kv-cell"><dt id="slDebtLabel2">관측 건수</dt><dd id="slDebtOverdue">미측정</dd></div>
+                  <div class="drawer-kv-cell"><dt id="slDebtLabel3">처음 상태만 기록</dt><dd id="slDebtOutbox">미측정</dd></div>
+                  <div class="drawer-kv-cell"><dt id="slDebtLabel5">검증 결과</dt><dd id="slDebtLead">미측정</dd></div>
                 </dl>
-                <div class="insp-kv insp-kv-wrap"><span id="slDebtLabel4">보관 만료 · 미수집</span><strong id="slDebtRetention">미측정</strong></div>
-                <div class="insp-kv insp-kv-wrap"><span>권장 조치</span><strong id="slForecastRecommendation">구간을 선택하면 보정·수집 권장 조치를 표시합니다.</strong></div>
+                <div class="insp-kv insp-kv-wrap"><span id="slDebtLabel4">보관 기한이 지난 예측</span><strong id="slDebtRetention">미측정</strong></div>
+                <div class="insp-kv insp-kv-wrap"><span>지금 할 일</span><strong id="slForecastRecommendation">구간을 선택하면 할 일을 표시합니다.</strong></div>
                 <div class="sl-insp-actions">
                   <button type="button" class="cs-btn cs-btn-sm" id="slForecastAskChatBtn" data-action-surface="chat">이 항목 채팅으로 질문</button>
                   <a class="cs-btn cs-btn-sm" id="slForecastOntLink" href="/governance/ontology" data-action-surface="navigate">온톨로지 보기 →</a>
@@ -126,7 +126,7 @@
               <div class="card-head">
                 <div>
                   <h3 class="card-title" id="slForecastOutcomeTitle">기준선 · 커버리지 결과 분포</h3>
-                  <p class="card-desc">근거가 부족한 구간은 오탐을 강제하지 않고 정직 보류로 분류합니다.</p>
+                  <p class="card-desc">근거가 부족한 구간은 추정하지 않고 판단 보류로 분류합니다.</p>
                 </div>
                 <span class="cs-status-inline tone-neutral"><span class="cs-dot"></span>원인 분해</span>
               </div>

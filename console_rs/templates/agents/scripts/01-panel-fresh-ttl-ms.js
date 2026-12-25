@@ -1,5 +1,6 @@
   (function () {
     "use strict";
+    /* @include: shared/rule-text.js */
 
     // Hoisted shared state & abort/observer handles (zero TDZ across all 6 panels, R099)
     const PANEL_FRESH_TTL_MS = 6000;
@@ -1242,21 +1243,9 @@
       ruleId(raw) {
         const s = String(raw || "").trim();
         if (!s) return "";
-        const RULE_KO = {
-          "kubernetes-cluster.private-cluster": "AKS 프라이빗 클러스터 기준",
-          "object-storage.private-endpoint.required": "스토리지 프라이빗 엔드포인트 필수",
-          "object-storage.owner-tag.required": "스토리지 소유자(owner) 태그 필수",
-          "object-storage.cost-center-tag.required": "스토리지 비용센터 태그 필수",
-          "compute.vm.environment-tag.required": "가상 머신 환경(environment) 태그 필수",
-          "compute.vm.managed-identity.assigned": "가상 머신 관리 ID 할당 필수",
-          "secret-store.purge-protection.enabled": "Key Vault 영구 삭제 보호 활성화",
-          "postgresql-server.high-availability": "PostgreSQL 고가용성 구성 필수",
-          "resource-group.cost-center-tag.required": "리소스 그룹 비용센터 태그 필수",
-          "resource-group.environment-tag.required": "리소스 그룹 환경 태그 필수",
-          "resource-group.owner-tag.required": "리소스 그룹 소유자 태그 필수"
-        };
-        const low = s.toLowerCase();
-        if (RULE_KO[low]) return RULE_KO[low];
+        // Same rule names as the other screens.
+        const shared = opsRuleNameKo(s);
+        if (shared) return shared;
         const h = this.humanize();
         if (h && typeof h.ruleId === "function") {
           const ko = h.ruleId(s);

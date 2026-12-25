@@ -119,26 +119,13 @@
         );
         return;
       }
-      const hopStageLabels = ["1단계 · 진입 / 조건", "2단계 · 주요 지점", "3단계 · 예상 영향", "4단계 · 확산 자산"];
-      const tierCategoryLabel = cur.tier === "confirmed"
-        ? "확인된 취약점 (CVE · 스캔 실측)"
-        : cur.tier === "latent"
-        ? "노출 · 연계 위험 (구성·권한 경로)"
-        : "사전 점검 신호 (조기 주의 · 취약점 미합산)";
       const vrTargetLabel = (() => {
         const raw = String(cur.resource || "").trim();
         if (!raw) return "대상 미지정";
-        if (raw.includes(" · ") || raw.includes("/")) return raw;
-        return hRes(raw);
+        return raw;
       })();
-      const verifyRows = Array.isArray(cur.verificationChecks) && cur.verificationChecks.length
-        ? cur.verificationChecks
-        : [
-            ["탐지 출처", cur.confLabel || cur.conf || "점검 기록"],
-            ["노출 · 경계", `${cur.expLabel} (${vrTargetLabel})`],
-            ["확인 수준", cur.tier === "confirmed" ? "확인된 취약점 · 패치 우선 검토" : (cur.tier === "latent" ? "노출 · 구성 연계 위험 · 선제 완화 권고" : "사전 점검 신호 · 읽기 전용 조사 및 검토 대상")],
-          ];
-      const stepList = Array.isArray(cur.recommendedSteps) && cur.recommendedSteps.length
+      const reading = cur.finding ? opsReadCodeFinding(cur.finding) : null;
+      const stepList = reading ? reading.steps.map(opsPair) : Array.isArray(cur.recommendedSteps) && cur.recommendedSteps.length
         ? cur.recommendedSteps
         : (cur.tier === "confirmed"
           ? [
@@ -157,118 +144,91 @@
               "단순 상관 신호인지 실제 노출·영향 경로인지 심층 조사로 판별하세요.",
               "필요 시 감시 전용 검토를 거쳐 승인 절차로 완화 정책을 반영하세요.",
             ]);
-      const techPairs = [
-        ["CVE / 규칙 ID", cur.rawSignal || cur.id],
-        (cur.rawTargetId || cur.resource) ? ["대상 리소스 ID", cur.rawTargetId || cur.resource] : null,
-      ].filter(Boolean).slice(0, 2);
-
+      const checks = new Map(Array.isArray(cur.verificationChecks) ? cur.verificationChecks : []);
+      const use = OPS_PACKAGE_USE_TEXT[cur.finding?.reach];
+      const title = cur.humanTitle || cur.title;
+      const hops = reading ? [] : (cur.hops || []);
       replaceInspectorBody(
         insp,
-        domEl(
-          "div",
-          { className: "insp-card" },
-          domEl("div", { className: "ops-tile-head" }, mkBadge(cur.tone, cur.tierLabel, true), mkCopyLinkBtn("vulnerability-risk", cur.id)),
-          domEl("strong", { style: "font-size:14px;line-height:1.4", text: cur.humanTitle || cur.title }),
-          domEl("span", { className: "ops-muted insp-kv-wrap", attrs: { "data-ut-tip": cur.rawTargetId || cur.resource }, text: `영향 대상: ${vrTargetLabel} · ${cur.expLabel}` })
-        ),
-        domEl(
-          "div",
-          { className: "insp-card" },
-          domEl("div", { className: "insp-title", text: "1. 핵심 위험 요약" }),
-          mkSummaryCard(cur.evidence)
-        ),
+        opsDetailHead(cur.icon, title, mkBadge(cur.tone, cur.tierLabel, true)),
+        opsSummarySection(...(reading ? reading.summary.map(opsPair) : [cur.evidence, cur.limitation])),
         mkKvGrid([
-          ["위험 계층", tierCategoryLabel],
-          ["영향 대상", vrTargetLabel, cur.rawTargetId || cur.resource],
+          [opsTx("영향 대상", "Affected"), cur.typeLabel ? `${vrTargetLabel} · ${opsTx(cur.typeLabel, opsEnOf(cur.typeLabel))}` : vrTargetLabel, cur.rawTargetId || cur.resource],
           ["노출 상태", cur.expLabel],
-          ["확인 신뢰도", cur.confLabel],
-          ["담당 에이전트", (cur.agents || []).map(hActor).join(", ")],
-        ]),
-        domEl(
-          "div",
-          { className: "insp-card" },
-          domEl(
-            "div",
-            { className: "ops-tile-head" },
-            domEl("div", { className: "insp-title", style: "margin:0", text: "2. 영향 경로 및 확산 단계" }),
-            domEl("button", {
-              type: "button",
-              className: "cs-btn cs-btn-sm",
-              text: "영향 경로 복사",
-              attrs: { "data-no-float-open": "true", "data-action-surface": "copy" },
-              on: {
-                click: (ev) => opsCopyJson({
-                  id: cur.id,
-                  tier: cur.tier,
-                  tier_label: cur.tierLabel,
-                  title: cur.humanTitle || cur.title,
-                  resource: cur.resource,
-                  exposure: cur.exposure,
-                  confidence: cur.conf,
-                  hops: cur.hops || [],
-                  evidence: cur.evidence,
-                  recommended_steps: stepList,
-                  limitation: cur.limitation,
-                  time: cur.time,
-                }, "영향 경로 요약", ev.currentTarget),
-              },
-            })
-          ),
-          ...(cur.hops || []).map((h, i) => mkKv(hopStageLabels[i] || `${i + 1}단계`, h, { wrap: true }))
+          use ? [opsTx("패키지 사용", "Package use"), opsPair(use)] : null,
+          cur.finding?.fixed ? [opsTx("고친 버전", "Fixed version"), cur.finding.fixed] : null,
+          ["탐지 출처", checks.get("탐지 출처") || cur.confLabel],
+          [opsTx("확인 수준", "Confidence"), checks.get("확인 수준") || cur.confLabel],
+        ].filter(Boolean)),
+        hops.length
+          ? opsSection(
+              opsTx("연결된 리소스", "Linked resources"),
+              domEl("ul", { className: "ov-dr-steps" }, ...hops.map((h) => domEl("li", { text: h })))
+            )
+          : null,
+        opsNextSection(
+          stepList,
+          domEl("a", {
+            className: "cs-btn cs-btn-accent",
+            href: buildPanelItemUrl(cur.nextAction || "code-security", cur.rawTargetId || cur.id),
+            attrs: { "data-action-surface": "navigate" },
+            text: String(cur.nextLabel || "상세 화면 열기").replace(/\s*→\s*$/, ""),
+          }),
+          domEl("button", {
+            type: "button",
+            className: "cs-btn",
+            attrs: { "data-action-surface": "chat" },
+            text: opsTx("AI에게 물어보기", "Ask AI"),
+            on: {
+              click: () => openChatWithPrompt(
+                `${cur.id} · ${title} 위험 항목의 근거와 안전한 대응 초안을 검토해 줘.`,
+                { source_domain: "operations", source_panel: "vulnerability-risk", entity_id: cur.id, display_title: title }
+              ),
+            },
+          })
         ),
-        domEl(
-          "div",
-          { className: "insp-card" },
-          domEl("div", { className: "insp-title", text: "3. 확인 수준 및 경계" }),
-          ...verifyRows.map(([k, v]) => mkKv(k, v, { wrap: true }))
+        opsToolRow(
+          domEl("button", {
+            type: "button",
+            className: "cs-btn cs-btn-sm",
+            text: "요약 데이터 복사",
+            attrs: { "data-no-float-open": "true", "data-action-surface": "copy" },
+            on: {
+              click: (ev) => opsCopyJson({
+                id: cur.id,
+                tier: cur.tier,
+                tier_label: cur.tierLabel,
+                title,
+                resource: cur.resource,
+                exposure: cur.exposure,
+                confidence: cur.conf,
+                hops: cur.hops || [],
+                evidence: cur.evidence,
+                recommended_steps: stepList,
+                limitation: cur.limitation,
+                time: cur.time,
+              }, "영향 경로 요약", ev.currentTarget),
+            },
+          }),
+          domEl("button", {
+            type: "button",
+            className: "cs-btn cs-btn-sm",
+            text: "체크리스트 추가",
+            attrs: { "data-no-float-open": "true", "data-action-surface": "none" },
+            on: {
+              click: (ev) => opsAddChecklist(
+                `[취약점 ${cur.id}] ${title} (${cur.resource})`,
+                { panel: "vulnerability-risk", entityId: cur.id, tier: cur.tier },
+                ev.currentTarget
+              ),
+            },
+          }),
+          mkCopyLinkBtn("vulnerability-risk", cur.id)
         ),
-        domEl(
-          "div",
-          { className: "insp-card" },
-          domEl("div", { className: "insp-title", text: "4. 지금 운영자가 할 일 (권장 조치)" }),
-          domEl(
-            "ol",
-            { style: "margin:0 0 8px 18px;padding:0;display:grid;gap:4px;font-size:12.5px;line-height:1.5;color:var(--cs-text)" },
-            ...stepList.map((st) => domEl("li", { text: st }))
-          ),
-          domEl("p", { className: "ops-muted", style: "margin:0 0 8px;font-size:12px", text: `판단 한계: ${cur.limitation}` }),
-          domEl(
-            "div",
-            { className: "toolbar-inline", style: "flex-wrap:wrap;gap:6px" },
-            domEl("a", {
-              className: "cs-btn cs-btn-accent",
-              href: buildPanelItemUrl(cur.nextAction || "code-security", cur.rawTargetId || cur.id),
-              attrs: { "data-action-surface": "navigate" },
-              text: String(cur.nextLabel || "상세 화면 열기").replace(/\s*→\s*$/, ""),
-            }),
-            domEl("button", {
-              type: "button",
-              className: "cs-btn cs-btn-sm",
-              attrs: { "data-action-surface": "chat" },
-              text: "이 위험 항목 AI 채팅 질의",
-              on: {
-                click: () => openChatWithPrompt(
-                  `${cur.id} · ${cur.humanTitle || cur.title} 위험 항목의 근거와 안전한 대응 초안을 검토해 줘.`,
-                  { source_domain: "operations", source_panel: "vulnerability-risk", entity_id: cur.id, display_title: cur.humanTitle || cur.title }
-                ),
-              },
-            }),
-            domEl("button", {
-              type: "button",
-              className: "cs-btn cs-btn-sm",
-              text: "체크리스트 추가",
-              attrs: { "data-no-float-open": "true", "data-action-surface": "none" },
-              on: {
-                click: (ev) => opsAddChecklist(
-                  `[취약점 ${cur.id}] ${cur.humanTitle || cur.title} (${cur.resource})`,
-                  { panel: "vulnerability-risk", entityId: cur.id, tier: cur.tier },
-                  ev.currentTarget
-                ),
-              },
-            })
-          )
-        ),
-        mkTechDetails(techPairs)
+        mkTechDetails([
+          ["CVE / 규칙 ID", cur.rawSignal || cur.id],
+          (cur.rawTargetId || cur.resource) ? ["대상 리소스 ID", cur.rawTargetId || cur.resource] : null,
+        ].filter(Boolean))
       );
     }
     let vrPage = 1;
@@ -759,28 +719,12 @@
           ),
         },
       });
-      replaceInspectorBody(
-        insp,
-        domEl(
-          "div",
-          { className: "insp-card" },
-          domEl("div", { className: "ops-tile-head" }, domEl("span", { className: "ops-inline-flex" }, mkIcon(cur.icon, "ops-ico-sm", "/azure-icons/key-vault.svg"), domEl("strong", { text: cur.humanTitle || cur.id, attrs: { title: cur.humanTitle || cur.id, "data-ut-tip": cur.humanTitle || cur.id } })), domEl("div", { className: "toolbar-inline" }, mkBadge(cur.tone, cur.label, false), copyDiffBtn, copyBaselineJsonBtn, chkBaselineBtn, cur.isRuleGroup ? null : mkCopyLinkBtn("configuration-baselines", cur.id)))
-        ),
-        mkSummaryCard(cur.note),
-        mkKvGrid([
-          ["평가 판정", cur.label],
-          [cur.isRuleGroup ? "평가 결과" : "변경 건수", cur.count],
-          ["기준 버전", cur.ver],
-          ["확인 시각", opsFormatTime(cur.time)],
-          cur.valuesCollected === false && !cur.isRuleGroup ? ["설정 값 비교", "설정 값 미수집 (비교 불가)"] : null,
-        ].filter(Boolean)),
-        domEl("div", { className: "insp-card" }, createOpsCodeBlock(cur.before, "yaml", beforeTitle, { prose: true })),
-        domEl("div", { className: "insp-card" }, createOpsCodeBlock(cur.after, "yaml", afterTitle, { prose: true })),
-        mkTechDetails([
-          cur.rawRuleRef ? ["규칙 ID", cur.rawRuleRef] : null,
-          cur.rawResourceRef ? ["대상 리소스 ID", cur.rawResourceRef] : null,
-        ].filter(Boolean).slice(0, 2))
-      );
+      replaceInspectorBody(insp, ...opsBaselineBody(cur, [
+        copyDiffBtn,
+        copyBaselineJsonBtn,
+        chkBaselineBtn,
+        cur.isRuleGroup ? null : mkCopyLinkBtn("configuration-baselines", cur.id),
+      ]));
     }
     let blPage = 1;
     let blQuery = "";
@@ -1216,61 +1160,7 @@
       body.replaceChildren(frag);
       const cur = DET_ROWS[detSel.row] || DET_ROWS[0];
       if (!cur) return;
-      const hasCurPct = typeof cur.pct === "number" && Number.isFinite(cur.pct);
-      const curPct = hasCurPct ? Math.max(0, Math.min(100, cur.pct)) : null;
-      const badgeTone = !hasCurPct ? (cur.stateTone || "neutral") : (curPct === 100 ? "live" : curPct >= 80 ? "sre" : "sec");
-      const badgeLabel = !hasCurPct ? (cur.stateLabel || cur.pctLabel || "미측정") : (curPct === 100 ? "준비됨" : "공백 확인");
-      const signalSummary = (cur.cells || [])
-        .map(([lbl], ci) => `${DET_COLS[ci] || `신호 ${ci + 1}`}: ${lbl}`)
-        .join(" · ");
-      replaceInspectorBody(
-        pane,
-        domEl(
-          "div",
-          { className: "card-head" },
-          domEl("div", null, domEl("h3", { className: "card-title", text: `${cur.type} · ${detSel.col}` }), domEl("p", { className: "card-desc", text: hasCurPct ? `평가율 ${curPct}% (${cur.count})` : `상태: ${cur.count || "미측정"}` })),
-          domEl("div", { className: "toolbar-inline" }, mkBadge(badgeTone, badgeLabel, true), mkCopyLinkBtn("detection-readiness", cur.rawId || cur.type))
-        ),
-        mkSummaryCard(cur.detail || `${cur.type} 대상의 ${detSel.col} 항목을 실측 기준으로 점검합니다.`),
-        mkKvGrid([
-          ["선택 항목", detSel.col || DET_COLS[0]],
-          ["평가율 · 커버리지", hasCurPct ? `${curPct}% (${cur.count})` : (cur.pctLabel || cur.count || "미측정")],
-          ["항목별 실측 값", signalSummary || "미측정"],
-          ["복구 · 점검 포인트", cur.rawLimitation ? `${cur.limitationLabel || cur.rawLimitation} · 수집 권한·규칙 연결 점검 필요` : "보고된 제한 없음"],
-        ]),
-        domEl(
-          "div",
-          { className: "toolbar-inline", style: "flex-wrap:wrap;gap:6px" },
-          domEl("button", {
-            type: "button",
-            className: "cs-btn cs-btn-sm cs-btn-accent",
-            attrs: { "data-action-surface": "chat" },
-            text: "탐지 공백 원인 AI 질문",
-            on: {
-              click: () => openChatWithPrompt(
-                `탐지 커버리지 '${cur.type}' (${detSel.col}) 항목의 공백(${hasCurPct ? `${curPct}%` : (cur.count || "미측정")}) 원인과 보완할 대응 규칙을 설명해 줘.`,
-                { source_domain: "operations", source_panel: "detection-readiness", entity_id: cur.rawId || cur.type }
-              ),
-            },
-          }),
-          domEl("a", {
-            className: "cs-btn cs-btn-sm",
-            href: cur.rawId
-              ? `/settings/scope?item=${encodeURIComponent(String(cur.rawId))}`
-              : "/settings/scope",
-            attrs: { "data-action-surface": "navigate" },
-            text: "수집 권한 확인",
-          }),
-          domEl("a", {
-            className: "cs-btn cs-btn-sm",
-            href: cur.rawId
-              ? `/governance/rules?q=${encodeURIComponent(String(cur.rawId))}`
-              : "/governance/rules",
-            attrs: { "data-action-surface": "navigate" },
-            text: "대응 규칙 보기",
-          })
-        )
-      );
+      replaceInspectorBody(pane, ...opsDetectionBody(cur));
     }
     /* 15-trend Fleet Threat Coverage Matrix hydrated in 12-threat-coverage-matrix.js (SRP split) */
     const detSearch = document.getElementById("detSearchInput");
@@ -1462,19 +1352,23 @@
               clearDeepLinkNotFound("workflow-apps");
               openDetailDrawer(
                 displayTitle,
-                `${c.col} · ${c.meta}`,
+                c.col,
                 [
-                  ["실행 단계", c.col],
-                  ["운영 모드", c.mode === "enforce" ? "실제 적용 (Enforce)" : "감시 전용 (Shadow)"],
-                  ["출처 · 범위", c.meta],
-                ],
-                c.desc,
+                  [opsTx("운영 모드", "Mode"), c.mode === "enforce" ? opsTx("실제 적용", "Applies changes") : opsTx("감시 전용", "Observe only")],
+                  [opsTx("출처", "Origin"), c.meta],
+                  c.version ? [opsTx("버전", "Version"), c.version] : null,
+                  c.createdMs ? [opsTx("등록 시각", "Registered at"), formatEventClockWithDate(c.createdMs)] : null,
+                  c.runs ? [opsTx("최근 실행", "Recent runs"), c.runs.length ? opsTx(`${c.runs.length}건`, String(c.runs.length)) : opsTx("실행 기록 없음", "No run recorded")] : null,
+                ].filter(Boolean),
+                opsWorkflowText(c),
                 {
                   itemId: wfId,
-                  badgeText: hCleanParens(c.status),
+                  badgeText: c.mode === "enforce" ? "실제 적용" : "감시 전용",
                   badgeTone: c.tone,
                   techFacts: [["워크플로 ID", wfId]],
-                  footerLinks: [{ label: "실행 중인 작업 보기 →", href: buildPanelItemUrl("processes", wfId) }],
+                  footerLinks: c.runs?.length
+                    ? [{ label: opsTx("실행 기록 보기 →", "Open runs →"), href: buildPanelItemUrl("processes", c.runs[0].process_id) }]
+                    : [],
                 }
               );
             },
@@ -1873,24 +1767,7 @@
         ),
         domEl("div", { className: "diff-box" }, domEl("strong", { text: "계획 단계 (후보 비교)" }), ...candRows)
       );
-      replaceInspectorBody(
-        meta,
-        domEl("div", { className: "card-head" }, domEl("div", null, domEl("h3", { className: "card-title", text: p.humanTitle || p.title })), domEl("div", { className: "toolbar-inline" }, mkBadge(p.tone, p.status, true), mkCopyLinkBtn("processes", selectedProcId))),
-        mkSummaryCard(
-          selStep
-            ? `[${selectedProcStepIdx + 1}/${steps.length}단계 · ${selStep[0]}] 현재 '${selStep[1]}' 상태입니다. (${hRes(p.target)})`
-            : `${hRes(p.target)} 대상으로 자동화 프로세스가 '${p.status}' 상태에 있습니다.`
-        ),
-        mkKvGrid([
-          ["대상 리소스", hRes(p.target)],
-          ["현재 상태", p.status],
-          ["조사 · 단계", `${p.rounds} · ${p.queries}`],
-          ["워크플로", p.workflow],
-        ]),
-        domEl("a", { className: "insp-action-item", href: buildPanelItemUrl("trace", p.correlationId || selectedProcId), attrs: { "data-action-surface": "navigate" } }, domEl("span", { text: "실행 추적 보기" })),
-        domEl(
-          "div",
-          { className: "toolbar-inline", style: "flex-wrap:wrap;gap:6px" },
+      const tools = [
           domEl("button", {
             type: "button",
             className: "cs-btn cs-btn-sm",
@@ -1924,24 +1801,11 @@
               ),
             },
           }),
-          domEl("button", {
-            type: "button",
-            className: "cs-btn cs-btn-sm cs-btn-accent",
-            attrs: { "data-action-surface": "chat" },
-            text: "실행 지연·실패 원인 AI 질문",
-            on: {
-              click: () => openChatWithPrompt(
-                `프로세스 '${selectedProcId}' (${hRes(p.target)}, 상태: ${p.status})의 실행 단계별 병목·실패 원인과 안전한 조치 방향을 설명해 줘.`,
-                { source_domain: "operations", source_panel: "processes", entity_id: selectedProcId }
-              ),
-            },
-          })
-        ),
-        mkTechDetails([
-          ["프로세스 ID", selectedProcId],
-          p.correlationId ? ["상관 ID", p.correlationId] : (p.target ? ["대상 리소스 ID", p.target] : null),
-        ].filter(Boolean).slice(0, 2))
-      );
+      ];
+      const stepText = selStep
+        ? `${selectedProcStepIdx + 1}/${steps.length} · ${opsTx(selStep[0], opsEnOf(selStep[0]))} · ${opsTx(selStep[1], opsEnOf(selStep[1]))}`
+        : "";
+      replaceInspectorBody(meta, ...opsProcessBody({ ...p, tools }, selectedProcId, selStep, stepText));
     }
     const procSearch = document.getElementById("procSearchInput");
     const procClear = document.getElementById("procSearchClear");

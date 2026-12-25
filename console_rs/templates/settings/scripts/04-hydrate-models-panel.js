@@ -234,42 +234,38 @@
             const ep = findEndpointForCap(cap, famStr);
             const probe = findProbeCand(ep?.deployment || cap.deployment_name, famStr);
             const resolvedDep = String(ep?.deployment || cap.deployment_name || famStr);
-            const epParts = [resolvedDep];
-            if (d.region) epParts.push(`리전 ${d.region}`);
-            if (ep?.api_version) epParts.push(`API ${ep.api_version}`);
-            const invMode = cap.selection_mode === "pinned" ? "고정 바인딩" : "자동 라우팅";
+            const invMode = cap.selection_mode === "pinned" ? "고정" : "자동 선택";
             const invWhen = cap.invocation === "always"
-              ? "상시 사용"
-              : (cap.invocation === "on_novel_case" ? "복합 모호 사례 시" : "정책 조건 호출");
-            const quotaParts = [cap.sku || "기본 할당"];
-            if (tpmTxt) quotaParts.push(tpmTxt);
-            quotaParts.push(`${invMode} · ${invWhen}`);
-            const tokenPart = u
-              ? ` · 입력 ${Number(u.prompt_tokens ?? 0).toLocaleString()} / 출력 ${Number(u.completion_tokens ?? 0).toLocaleString()} 토큰`
-              : "";
+              ? "항상"
+              : (cap.invocation === "on_novel_case" ? "처음 보는 사례일 때" : "정책 조건에 맞을 때");
             const probeTxt = probe
               ? (probe.total_p50_ms != null
-                ? `p50 ${Math.round(probe.total_p50_ms)}ms${probe.ttft_p50_ms != null ? ` · TTFT ${Math.round(probe.ttft_p50_ms)}ms` : ""} (표본 ${probe.total_samples || 0}회)`
-                : "배포 정상 · 속도 점검 대기")
+                ? `${Math.round(probe.total_p50_ms)}ms${probe.ttft_p50_ms != null ? ` (첫 응답 ${Math.round(probe.ttft_p50_ms)}ms)` : ""} · ${probe.total_samples || 0}회 측정`
+                : "아직 측정하지 않음")
               : null;
-            const verPart = cap.version ? ` v${cap.version}` : "";
             const modelFacts = [
-              ["역할 · 계층", `${tierKo} · ${roleKo}`],
-              ["엔드포인트 · 배포명", epParts.join(" · ")],
-              ["모델 · 할당량", `${famStr}${verPart} · ${quotaParts.join(" · ")}`],
-              ["최근 호출 · 토큰", `${usageTxt}${tokenPart}`]
+              ["배포 이름", resolvedDep === famStr ? "" : resolvedDep],
+              ["모델 버전", cap.version ? String(cap.version) : ""],
+              ["리전", d.region ? String(d.region) : ""],
+              ["요금 등급", cap.sku ? String(cap.sku) : ""],
+              ["분당 토큰 한도", cap.capacity_tpm ? Number(cap.capacity_tpm).toLocaleString() : ""],
+              ["사용하는 때", invWhen],
+              ["모델 선택", invMode],
+              ["호출 횟수", u ? `${Number(u.calls).toLocaleString()}회` : "호출 이력 없음"],
+              ["사용 비용", u ? `$${u.total_cost_usd}` : ""],
+              ["입력 / 출력 토큰", u ? `${Number(u.prompt_tokens ?? 0).toLocaleString()} / ${Number(u.completion_tokens ?? 0).toLocaleString()}` : ""]
             ];
-            if (probeTxt) modelFacts.push(["속도 점검 상태", probeTxt]);
-            modelFacts.push(["최근 사용 시각", u?.last_used ? slHumanize.ts(u.last_used) : "호출 이력 없음"]);
+            if (probeTxt) modelFacts.push(["응답 속도", probeTxt]);
+            if (u?.last_used) modelFacts.push(["마지막 사용", slHumanize.ts(u.last_used)]);
             slItemRegistry.set(itemId, {
               itemId,
-              title: `${roleKo} (${famStr})`,
+              title: `${roleKo} · ${famStr}`,
               subtitle: `AI 모델 · ${cap.publisher || "Azure OpenAI"} · ${tierKo}`,
               badgeText: statusText,
               badgeTone: active ? "live" : "neutral",
               body: slHumanize.capabilityDesc(capKey),
               facts: modelFacts,
-              techFacts: [],
+              techFacts: [["역할 ID", capKey], ["API 버전", ep?.api_version]],
               footerLinks: [
                 { href: "/settings/models#slT1ProbeGroup", label: "연결 · 속도 점검 →" },
                 { href: buildCrossPanelUrl("llm-cost", capKey), label: "AI 비용 · 토큰 분석 →" },
@@ -582,13 +578,13 @@
               subtitle: `외부 연동 · ${String(wh.provider || "Webhook")} 단방향 알림`,
               badgeText: "단방향 알림",
               badgeTone: "neutral",
-              body: "장애 경보 및 운영 요약 발송 전용 웹훅입니다. URL 시크릿은 마스킹 상태로만 노출됩니다.",
+              body: "장애 경보와 운영 요약을 보내기만 하는 웹훅입니다. 주소의 비밀 값은 가려서 보여줍니다.",
               facts: [
-                ["등록 출처 · 바인딩 키", `${srcText} · ${String(wh.env_var_name || "FDAI_SLACK_OPS_WEBHOOK_URL")}`],
-                ["마스킹 URL", maskedUrl],
+                ["등록한 곳", srcText],
+                ["받는 주소 (일부 가림)", maskedUrl],
                 ["최근 점검", latestTestText ? latestTestText.replace(/^최근 웹훅 점검(?: 기록)?:\s*/, "") : "점검 기록 없음"]
               ],
-              techFacts: [],
+              techFacts: [["환경변수 이름", String(wh.env_var_name || "FDAI_SLACK_OPS_WEBHOOK_URL")]],
               footerLinks: [
                 { href: "/settings/integrations?tab=delivery", label: "알림 전송 이력 · 브레이커 →" },
                 { href: "/settings/diagnostics", label: "시스템 상태 진단 →" }
@@ -1137,21 +1133,27 @@
             });
             frag.appendChild(tr);
 
-            const hotDur = formatDurationKo(p.hot_retention_seconds);
-            const warmDur = formatDurationKo(p.warm_retention_seconds);
+            const hotDur = Number(p.hot_retention_seconds) > 0 ? formatDurationKo(p.hot_retention_seconds) : "";
+            const warmDur = Number(p.warm_retention_seconds) > 0 ? formatDurationKo(p.warm_retention_seconds) : "";
+            const keepsAll = String(p.deletion_method || "") === "retain";
             slItemRegistry.set(itemId, {
               itemId,
               title: polNameKo,
               subtitle: "저장된 운영 메모 · 보존 정책",
               badgeText: archKo,
               badgeTone: "neutral",
-              body: `'${famKo}' 패밀리를 '${purpKo}' 목적으로 보존하며 만료 시 '${delKo}' 방식으로 정리합니다.`,
+              body: keepsAll
+                ? "이 종류의 기록은 자동으로 삭제하지 않고 계속 보관합니다."
+                : (hotDur || warmDur ? "이 종류의 기록은 보관 기간이 끝나면 삭제합니다." : "이 종류의 기록은 삭제 대상이지만 보관 기간은 정해지지 않았습니다."),
               facts: [
-                ["핫 / 웜 보존 기간", `${hotDur} / ${warmDur}`],
-                ["아카이브 · 삭제 방식", `${archKo} · ${delKo}`],
-                ["기록 시각", slHumanize.ts(p.recorded_at)]
+                ["보관하는 기록", famKo],
+                ["보관하는 이유", purpKo],
+                ["빠른 저장소 보관 기간", hotDur],
+                ["중간 저장소 보관 기간", warmDur],
+                ["삭제 방식", keepsAll ? "" : delKo],
+                ["정책 등록 시각", slHumanize.ts(p.recorded_at)]
               ],
-              techFacts: [],
+              techFacts: [["정책 ID", polId]],
               footerLinks: [
                 { href: "/settings/environment", label: "실행 환경 · 수집기 →" },
                 { href: buildCrossPanelUrl("ontology", null), label: "온톨로지 탐색기 →" }
@@ -1252,11 +1254,11 @@
               badgeTone: "neutral",
               body: String(it.body || "운영 참조 메모입니다."),
               facts: [
-                ["적용 범위 · 만료", `${scopeKo} · ${expiryLabel}`],
-                ["생성 시각", slHumanize.ts(it.created_at)],
-                ["관리 안내", "만료 임박 시 [+14일 연장], 불필요 시 2단계 확인 후 삭제하세요."]
+                ["적용 범위", scopeKo],
+                ["등록 시각", slHumanize.ts(it.created_at)],
+                ["관리 안내", "계속 필요하면 [+14일 연장]을, 필요 없으면 삭제를 누르세요."]
               ],
-              techFacts: [],
+              techFacts: [["메모 ID", memId]],
               footerLinks: [
                 { href: buildCrossPanelUrl("ontology", it.scope_ref || null), label: "온톨로지 탐색기 →" },
                 { href: "/settings/scope", label: "관제 범위 설정 →" }
@@ -1287,7 +1289,9 @@
             refSec.appendChild(refHead);
             ontoScopes.forEach((sc, idx) => {
               const rawResName = String(sc.resource_name || sc.resource_id || `scope-${idx + 1}`);
-              const resNameKo = slHumanize.scopeLabel(rawResName);
+              // A role assignment is named by a GUID, which must not read as a subscription.
+              const roleOn = /(?:^|\/)([^/]+)\/providers\/microsoft\.authorization\/roleassignments\/[^/]+$/i.exec(String(sc.resource_id || ""));
+              const resNameKo = roleOn ? `역할 할당 · ${rawResName.slice(0, 8)}` : slHumanize.scopeLabel(rawResName);
               const rgKo = slHumanize.scopeLabel(sc.resource_group || "관측 범위");
               const displayHeading = rgKo === resNameKo ? resNameKo : `${rgKo} · ${resNameKo}`;
               const itemId = `memory-scope:${rawResName}`;
@@ -1319,15 +1323,17 @@
               slItemRegistry.set(itemId, {
                 itemId,
                 title: resNameKo,
-                subtitle: "저장된 운영 메모 · 온톨로지 참조 범위",
+                subtitle: "저장된 운영 메모 · 관측된 리소스",
                 badgeText: "메모 0건",
                 badgeTone: "neutral",
-                body: `'${resNameKo}' 범위에 등록된 운영 메모가 아직 없습니다. 상단 등록 폼에서 운영 주의사항을 추가할 수 있습니다.`,
+                body: "이 리소스에 등록된 운영 메모가 아직 없습니다.",
+                nextStep: "기억해 둘 주의사항이 있으면 위쪽 등록 양식에서 추가하세요.",
                 facts: [
-                  ["리소스 그룹 · 유형", `${rgKo} · ${String(sc.object_type || "Resource")} (리비전 ${sc.revision ?? 0})`],
-                  ["최근 갱신 시각", updatedKo]
+                  ["역할이 적용되는 리소스", roleOn ? slHumanize.scopeLabel(roleOn[1]) : ""],
+                  ["리소스 그룹", roleOn && roleOn[1] === rgKo ? "" : rgKo],
+                  ["리소스 정보 갱신", updatedKo]
                 ],
-                techFacts: [],
+                techFacts: [["리소스 ID", sc.resource_id], ["기록 버전", sc.revision]],
                 footerLinks: [
                   { href: buildCrossPanelUrl("ontology", sc.resource_id || rawResName), label: "온톨로지 상세 보기 →" },
                   { href: "/settings/scope", label: "관제 범위 설정 →" }

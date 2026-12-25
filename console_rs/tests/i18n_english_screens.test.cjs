@@ -43,7 +43,7 @@ const CASES = {
   ],
   operations: [
     ["12/18 금 01:00–01:30 (KST) · 총 24건 (자동 점검 22 · 승인 2 · 차단 0)", "Fri 12/18 01:00-01:30 (KST), 24 items (22 automatic, 2 for approval, 0 blocked)"],
-    ["workers (서브넷)에서 'Secure transfer 미준수' 항목이 탐지되었습니다. (영향 대상 13건 · Azure Policy 정책 점검 (e71308d3…))", "Found on workers (subnet): 'Not met: Secure transfer' (13 affected targets, Azure Policy check (e71308d3…))"],
+    ["workers (서브넷)에서 'Secure transfer 미준수' 항목이 탐지되었습니다. (영향 대상 13건 · Azure Policy 정책 점검 (e71308d3…))", "Found on workers (subnet): 'Secure transfer not met' (13 affected targets, Azure Policy check (e71308d3…))"],
     ["+ 컨테이너 반복 재시작 급증 기준 → 5 (관찰 전용 검토 초안)", /^\+ .+ → 5 \(draft to review, observe only\)$/],
     ["사유: 기록 없음", "Reason: No records"],
     ["kv-a(키 자격 증명 모음 (Key Vault))의 'Key Vault baseline' 설정 기준 평가 결과는 '보안 기준 이탈'입니다 (사유: 기록 없음). 조회 전용이며 자동 덮어쓰기를 수행하지 않습니다.", /^kv-a \(Key Vault\): the baseline .+ Read-only, nothing is overwritten\.$/],

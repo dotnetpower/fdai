@@ -607,11 +607,11 @@
     [/^알림 품질 실측 · 전달 ([0-9,]+)건 \/ 에피소드 ([0-9,]+)건$/, (_, d, e) => `Live alert quality · ${d} deliveries / ${e} episodes`],
     [/^(.+?) 규칙의 실측 알림 전달 및 에피소드 집계입니다\.$/, (_, r) => `Measured alert deliveries and episodes for rule ${tr(r)}.`],
     [/^(.+?) · ■ 알림 전달$/, (_, r) => `${tr(r)} · ■ Alert deliveries`],
-    [/^(.+?) · ◆ 원천 에피소드$/, (_, r) => `${tr(r)} · ◆ Source episodes`],
+    [/^(.+?) · ◆ 원인 사건$/, (_, r) => `${tr(r)} · ◆ Source incidents`],
     [/^(.+?) 관측 전달 ([0-9,]+)건$/, (_, r, n) => `${tr(r)} observed deliveries: ${n}`],
-    [/^(.+?) 원천 에피소드 ([0-9,]+)건$/, (_, r, n) => `${tr(r)} source episodes: ${n}`],
-    [/^원천 에피소드 ([0-9,]+)건 · 사유 (.+?) · 클릭하여 하단 표·드로어 연동$/, (_, e, rs) => `Source episodes ${e} · Reason: ${tr(rs)} · Click to sync table & drawer`],
-    [/^관측 전달 ([0-9,]+)건 · (.+?) · 클릭하여 하단 표·드로어 연동$/, (_, d, rs) => `Observed deliveries ${d} · ${tr(rs)} · Click to sync table & drawer`],
+    [/^(.+?) 원인 사건 ([0-9,]+)건$/, (_, r, n) => `${tr(r)}: ${n} source incidents`],
+    [/^원인 사건 ([0-9,]+)건 · (.+?)$/, (_, e, rs) => `Source incidents ${e} · ${tr(rs)}`],
+    [/^보낸 알림 ([0-9,]+)건 · (.+?)$/, (_, d, rs) => `Alerts sent ${d} · ${tr(rs)}`],
     [/^평가 리포트 시계열은 미수집 상태입니다 \(활성 분석기 신호 ([0-9,]+)건은 하단 표 참조\)\.$/, (_, n) => `Evaluation report time series is not collected (${n} active analyzer signals shown in table below).`],
 
     // Dynamic numbers, durations, costs, rounds, queries, units, SLA, paging

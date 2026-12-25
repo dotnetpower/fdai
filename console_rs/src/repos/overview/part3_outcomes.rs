@@ -784,9 +784,11 @@ pub async fn fetch_control_assurance(db: &DbHandle) -> Value {
             "SELECT count(*) FROM operational_state_transition_coverage"
         ),
         db.query_single_readonly(
-            "SELECT count(*), \
-             count(*) FILTER (WHERE LOWER(COALESCE(value->>'status', 'pending')) IN ('pending', 'awaiting_approval', 'open', '')) \
-             FROM state_kv WHERE key LIKE 'hil_park:%'"
+            concat!(
+                "SELECT count(*), COUNT(*) FILTER (WHERE ",
+                hil_park_pending_predicate_sql!(),
+                ") FROM state_kv kv WHERE kv.key LIKE 'hil_park:%'"
+            )
         ),
     );
 

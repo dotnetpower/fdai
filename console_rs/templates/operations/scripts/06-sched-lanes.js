@@ -116,10 +116,6 @@
       const durText = opsFormatDurationMs(s.durationMs ?? s.ms);
       const runTimeIso = String(s.rawTime || s.startedAt || "");
       const runTimeText = opsFormatTime(runTimeIso || s.t);
-      const runTimeNode = domEl("time", {
-        attrs: runTimeIso ? { "data-fdai-reltime": runTimeIso, datetime: runTimeIso } : undefined,
-        text: runTimeText,
-      });
       const cveTriggerKo = (tr) => (
         tr === "startup_auto" ? "서버 기동 자동 동기화"
           : tr === "manual_api" ? "운영자 수동 동기화"
@@ -131,46 +127,46 @@
         ? (cd.delta_cves > 0 ? `+${cd.delta_cves.toLocaleString("ko-KR")}건` : (cd.delta_cves === 0 ? "0건 (변동 없음)" : `${cd.delta_cves.toLocaleString("ko-KR")}건`))
         : "최초 기록";
       let kvRows;
-      let summaryText;
+      let readSummary;
+      let readSteps;
       let techRows;
       if (cd) {
-        const completedText = cd.completed_at ? opsFormatTime(cd.completed_at) : "-";
         const errList = Array.isArray(cd.errors) ? cd.errors : [];
         const msrcErrs = errList.filter((e) => e.startsWith("msrc"));
         const kevErrs = errList.filter((e) => e.startsWith("cisa_kev"));
         const nvErrs = errList.filter((e) => e.startsWith("nvd_nvidia"));
-        const feedStatusText = `MSRC: ${msrcErrs.length ? `오류 (${msrcErrs.join(", ")})` : "정상"} · CISA KEV: ${kevErrs.length ? `오류 (${kevErrs.join(", ")})` : "정상"} · NVIDIA GPU: ${nvErrs.length ? `오류 (${nvErrs.join(", ")})` : "정상"}`;
-        kvRows = [
-          ["실행 시각", runTimeText],
-          ["완료 시각", completedText],
-          ["소요 시간", durText],
-          ["통합 CVE 총수", `${Number(cd.merged_total_cves || 0).toLocaleString("ko-KR")}건 (직전 대비 ${deltaLabel})`],
-          ["실행 트리거", cveTriggerKo(cd.trigger)],
-          ["MSRC Delta 추가", `+${Number(cd.msrc_delta_count || 0).toLocaleString("ko-KR")}건`],
-          [
-            "CISA KEV 카탈로그",
-            `${Number(cd.cisa_kev_count || 0).toLocaleString("ko-KR")}건${cd.cisa_kev_catalog_version ? ` (v${cd.cisa_kev_catalog_version})` : ""}`,
-          ],
-          ["NVIDIA GPU 드라이버", `${Number(cd.nvidia_gpu_count || 0).toLocaleString("ko-KR")}건 (NVD CPE)`],
-          ["기준 동기화 일자", (window.fdaiFormatRevisionDate && cd.source_revision) ? window.fdaiFormatRevisionDate(cd.source_revision) : (cd.source_revision || "-")],
-          ["피드별 상태", feedStatusText],
-          ["동기화 소스 · 저장소", "MSRC SUG v2.0 + CISA KEV + NVD NVIDIA GPU · 로컬 캐시 + PostgreSQL"],
+        const total = Number(cd.merged_total_cves || 0).toLocaleString("ko-KR");
+        const delta = cd.delta_cves;
+        const feedBad = [msrcErrs.length ? "MSRC" : "", kevErrs.length ? "CISA KEV" : "", nvErrs.length ? "NVIDIA GPU" : ""].filter(Boolean);
+        readSteps = errList.length
+          ? [opsTx("실패한 피드에 연결할 수 있는지 확인한 뒤 다시 동기화하세요.", "Check the connection to the failed feed, then sync again.")]
+          : [];
+        readSummary = [
+          errList.length
+            ? opsTx(`보안 취약점(CVE) 목록을 일부만 갱신했습니다. 문제가 있는 피드: ${feedBad.join(", ") || "미확인"}.`, `The vulnerability (CVE) list was only partly updated. Feeds with a problem: ${feedBad.join(", ") || "unknown"}.`)
+            : opsTx(`보안 취약점(CVE) 목록을 최신으로 갱신했습니다. 모두 ${total}건입니다.`, `The vulnerability (CVE) list is up to date with ${total} entries.`),
+          typeof delta === "number"
+            ? (delta === 0 ? opsTx("직전 동기화 뒤 새로 늘어난 항목은 없습니다.", "Nothing was added since the previous sync.") : opsTx(`직전 동기화보다 ${Math.abs(delta).toLocaleString("ko-KR")}건 ${delta > 0 ? "늘었습니다" : "줄었습니다"}.`, `${Math.abs(delta).toLocaleString("en-US")} ${delta > 0 ? "more" : "fewer"} than in the previous sync.`))
+            : "",
         ];
-        if (errList.length) {
-          kvRows.push(["오류 상세", errList.join(" | ")]);
-        }
-        summaryText = `${selTaskKo} 실행(${s.st}) 기록입니다. 통합 ${Number(cd.merged_total_cves || 0).toLocaleString("ko-KR")}건(직전 대비 ${deltaLabel}), 소요 ${durText}.`;
+        kvRows = [
+          [opsTx("시작 시각", "Started at"), opsWhen(Date.parse(cd.started_at) || 0, cd.started_at)],
+          [opsTx("걸린 시간", "Time taken"), durText],
+          [opsTx("시작한 방식", "Started by"), opsTx(cveTriggerKo(cd.trigger), opsEnOf(cveTriggerKo(cd.trigger)))],
+          [opsTx("Microsoft 보안 업데이트 (MSRC)", "Microsoft security updates (MSRC)"), msrcErrs.length ? opsTx("오류", "Error") : opsTx(`${Number(cd.msrc_delta_count || 0).toLocaleString("ko-KR")}건 받음`, `${Number(cd.msrc_delta_count || 0).toLocaleString("en-US")} received`)],
+          [opsTx("실제 악용된 취약점 (CISA KEV)", "Exploited vulnerabilities (CISA KEV)"), kevErrs.length ? opsTx("오류", "Error") : opsTx(`${Number(cd.cisa_kev_count || 0).toLocaleString("ko-KR")}건`, Number(cd.cisa_kev_count || 0).toLocaleString("en-US"))],
+          [opsTx("NVIDIA GPU 드라이버", "NVIDIA GPU drivers"), nvErrs.length ? opsTx("오류", "Error") : opsTx(`${Number(cd.nvidia_gpu_count || 0).toLocaleString("ko-KR")}건`, Number(cd.nvidia_gpu_count || 0).toLocaleString("en-US"))],
+        ];
+        if (errList.length) kvRows.push([opsTx("오류 상세", "Error details"), errList.join(" | ")]);
         techRows = [
           ["실행 ID", s.rawId || s.id],
           cd.source_revision ? ["통합 리비전", cd.source_revision] : null,
         ].filter(Boolean).slice(0, 2);
       } else {
-        kvRows = [
-          ["실행 시각", runTimeText],
-          ["완료 소요 / 규모", durText],
-          ["오류 상태", s.err === "-" ? "오류 없음" : s.err],
-        ];
-        summaryText = `${selTaskKo} 정기 작업 실행(${s.st}) 기록입니다. 소요: ${durText}.`;
+        const reading = opsReadScheduledRun(selectedSched.task, s);
+        kvRows = reading.rows;
+        readSummary = reading.summary;
+        readSteps = reading.steps;
         techRows = [
           ["실행 ID", s.rawId || s.id],
         ];
@@ -179,9 +175,6 @@
       const allHistorySlots = cd && activeLane && Array.isArray(activeLane.allSlots) && activeLane.allSlots.length > 1
         ? activeLane.allSlots
         : null;
-      const aiBtnLabel = isProblem
-        ? "실행 실패·지연 원인 AI 질문"
-        : (cd ? "신규 CVE 영향 AI 분석" : "실행 결과 AI 요약");
       const aiPrompt = isProblem
         ? `정기 작업 '${selTaskKo}' (${runTimeText} 실행, 상태: ${s.st}, 오류: ${s.err})의 실패·지연 원인과 안전한 대응 방안을 분석해 줘.`
         : (cd
@@ -189,9 +182,10 @@
           : `정기 작업 '${selTaskKo}' (${runTimeText} 실행, 상태: ${s.st}, 소요: ${durText})의 실행 결과와 점검 포인트를 요약해 줘.`);
       replaceInspectorBody(
         insp,
-        domEl("div", { className: "card-head" }, domEl("div", null, domEl("h3", { className: "card-title", text: selTaskKo }), domEl("p", { className: "card-desc" }, "실행 시각 ", runTimeNode, ` · 상태 ${s.st}`)), domEl("div", { className: "toolbar-inline" }, mkBadge(s.tone, s.st, true), mkCopyLinkBtn("scheduler-runs", s.id))),
-        mkSummaryCard(summaryText),
+        opsDetailHead("/azure-icons/monitor.svg", opsTx(selTaskKo, opsEnOf(selTaskKo)), [mkBadge(s.tone, s.st, true), mkCopyLinkBtn("scheduler-runs", s.id)]),
+        opsSummarySection(...readSummary),
         mkKvGrid(kvRows),
+        opsNextSection(readSteps),
         domEl(
           "div",
           { className: "toolbar-inline", style: "flex-wrap:wrap;gap:6px" },
@@ -290,7 +284,7 @@
             type: "button",
             className: "cs-btn cs-btn-sm cs-btn-accent",
             attrs: { "data-action-surface": "chat" },
-            text: aiBtnLabel,
+            text: opsTx("AI에게 물어보기", "Ask AI"),
             on: {
               click: () => openChatWithPrompt(
                 aiPrompt,
@@ -430,9 +424,9 @@
             if (t.latestSnapshot && t.latestSnapshot.id) {
               const rc = t.latestSnapshot.resource_count;
               const lc = t.latestSnapshot.link_count;
-              const doneClock = t.latestSnapshot.completed_at ? ` · 완료 ${shortClock(t.latestSnapshot.completed_at)}` : "";
+              const doneClock = t.latestSnapshot.completed_at ? opsTx(` · 완료 ${shortClock(t.latestSnapshot.completed_at)}`, `, finished ${shortClock(t.latestSnapshot.completed_at)}`) : "";
               const snapSummary = (rc != null && lc != null)
-                ? `리소스 ${rc}개 · 연결 ${lc}개 (${hMode(t.latestSnapshot.status || "active")})${doneClock}`
+                ? `${opsTx(`리소스 ${rc}개 · 연결 ${lc}개`, `${rc} resources, ${lc} links`)}${doneClock}`
                 : `${hMode(t.latestSnapshot.status || "active")}${doneClock}`;
               const snapLabel = t.snapshotMatchKind === "time_window"
                 ? "동기화 시각대 매칭 스냅샷 (±1시간)"
@@ -454,9 +448,9 @@
             }
             if (t.nearbyInventoryAudit && Number(t.nearbyInventoryAudit.seq) > 0) {
               const na = t.nearbyInventoryAudit;
-              const deltaTxt = Number.isFinite(Number(na.delta_seconds)) ? `${na.delta_seconds}초 차이` : "동일 시각대";
-              const cntTxt = Number(na.window_match_count) > 1 ? ` · ±5분 내 ${na.window_match_count}건` : "";
-              facts.push(["동일 시각대 인벤토리 관측 (참고)", `#${na.seq} (${deltaTxt}${cntTxt} · 직접 연결 아님)`]);
+              const deltaTxt = Number.isFinite(Number(na.delta_seconds)) ? opsTx(`${na.delta_seconds}초 차이`, `${na.delta_seconds}s apart`) : opsTx("동일 시각대", "same time window");
+              const cntTxt = Number(na.window_match_count) > 1 ? opsTx(` · ±5분 내 ${na.window_match_count}건`, `, ${na.window_match_count} within 5 min`) : "";
+              facts.push(["동일 시각대 인벤토리 관측 (참고)", `#${na.seq} (${deltaTxt}${cntTxt}${opsTx(" · 직접 연결 아님", ", not directly linked")})`]);
               if (techFacts.length < 2) techFacts.push(["근접 관측 시퀀스", `audit:${na.seq}`]);
             }
             if (Array.isArray(t.events) && t.events.length) {
@@ -489,11 +483,12 @@
             footerLinks.push(buildSafeAuditLink(t.id, t.id));
           }
           const drawerBody = isInv
-            ? `${hActor(t.agent)}가 수행한 인벤토리 자동 수집 진행 기록입니다. 인벤토리 진행 원장에 저장되며 정책·승인 감사 로그와 분리 관리됩니다.${t.nearbyInventoryAudit && Number(t.nearbyInventoryAudit.seq) > 0 ? " 동일 시각대(±5분) 관측 기록은 시간 근접 참고이며 직접 연결이 아닙니다." : ""}`
-            : `${hActor(t.agent)}가 수행한 비동기 심층 조사 결과입니다.`;
+            ? opsTx("리소스 목록을 자동으로 수집한 기록입니다.", "A record of an automatic resource inventory sync.")
+              + (t.nearbyInventoryAudit && Number(t.nearbyInventoryAudit.seq) > 0 ? opsTx(" 같은 시각대의 관측 기록은 참고용이며 이 작업과 직접 연결되지 않습니다.", " The observation from the same time window is for reference and is not directly linked to this job.") : "")
+            : opsTx("담당 에이전트가 따로 실행한 심층 조사 결과입니다.", "The result of an in-depth investigation the assigned agent ran separately.");
           openDetailDrawer(
             t.summary,
-            `담당 ${hActor(t.agent)} · 갱신 ${t.time}`,
+            opsTx(`담당 ${hActor(t.agent)} · 갱신 ${t.time}`, `Owner ${window.fdaiV1I18n ? window.fdaiV1I18n.translate(hActor(t.agent)) : hActor(t.agent)}, updated ${t.time}`),
             facts,
             drawerBody,
             {

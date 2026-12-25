@@ -149,3 +149,51 @@ test("a control that needs setup is not counted as stopped", () => {
   const states = new Map([["a", "needs_policy_configuration"], ["b", "degraded_telemetry_silence"], ["c", "active"]]);
   assert.deepEqual(plain(causeCounts(["a", "b", "c"], states)), { setup: 1, stopped: 1 });
 });
+
+const detailSource = fs.readFileSync(path.join(__dirname, "../templates/operations/scripts/17-detail-panels.js"), "utf8");
+const detail = vm.runInNewContext(`(() => {${block("fdai-ops-detail-text", detailSource)}\nreturn { opsAlertTarget, opsReadAlert, opsReadCodeFinding };})()`);
+const texts = (value) => JSON.stringify(plain(value));
+
+test("an alert names the affected resource, not its full path", () => {
+  const rg = `/subscriptions/${SUB}/resourceGroups/rg-a`;
+  assert.deepEqual(plain(detail.opsAlertTarget(`${rg}/providers/Microsoft.KeyVault/vaults/kv-a`)), ["kv-a", "kv-a"]);
+  assert.deepEqual(plain(detail.opsAlertTarget(rg)), ["리소스 그룹 rg-a", "Resource group rg-a"]);
+  assert.equal(detail.opsAlertTarget(`/subscriptions/${SUB}`)[0], "구독 11111111");
+  assert.equal(detail.opsAlertTarget(`/subscriptions/${SUB}/providers/Microsoft.KeyVault/locations/koreacentral/deletedVaults/kv-a`)[0], "kv-a");
+  assert.equal(detail.opsAlertTarget(""), null);
+});
+
+test("an alert summary keeps recorded values out of its sentences and does not repeat its title", () => {
+  const resource = `/subscriptions/${SUB}/resourceGroups/rg-a/providers/Microsoft.Network/publicIPAddresses/pip-a`;
+  const read = detail.opsReadAlert({ category: "fdai.mon.pq-02", title: "[SHADOW] Public IP created", observation: "created", resource });
+  assert.equal(read.title[0], "공용 IP 신규 생성");
+  assert.equal(read.summary[0], "공용 IP가 새로 만들어졌습니다. 대상은 pip-a입니다.");
+  assert.ok(read.next[1].length > 0);
+  assert.equal(texts([read.title, read.summary, read.next, read.facts]).includes(SUB), false);
+});
+
+test("an alert about an unknown target says so and still has a next step", () => {
+  const read = detail.opsReadAlert({ category: "something_new", title: "Unmapped alert", observation: "" });
+  assert.equal(read.title, null);
+  assert.equal(read.target, null);
+  assert.ok(read.next[0].length > 0 && read.next[1].length > 0);
+});
+
+test("a code finding never invents a fixed version, and points at the code where it is shown", () => {
+  const base = { kind: "dependency", repo: "shop", pkg: "vite", version: "8.1.5", cvss: 9.8 };
+  assert.match(detail.opsReadCodeFinding({ ...base, fixed: "8.1.6" }).steps[0][0], /8\.1\.6 이상/);
+  const unknown = detail.opsReadCodeFinding(base);
+  assert.match(unknown.summary[0][0], /shop 저장소의 vite 8\.1\.5 패키지에 알려진 취약점이 있습니다 \(CVSS 9\.8\)/);
+  assert.match(unknown.steps[0][0], /수집되지 않았습니다/);
+  assert.equal(unknown.summary.length, 1);
+  assert.equal(detail.opsReadCodeFinding({ ...base, exploited: true }).summary.length, 2);
+  const code = { kind: "sast", repo: "shop", place: "a.js:3", weakness: ["명령 주입", "Command injection"] };
+  assert.match(detail.opsReadCodeFinding(code).steps[0][0], /코드 보안 화면/);
+  assert.match(detail.opsReadCodeFinding({ ...code, here: true }).steps[0][0], /아래 코드/);
+});
+
+test("a service health notice that asks for a change is not called an outage", () => {
+  const read = (event) => detail.opsReadAlert({ category: "service_health_outage", title: `Azure Service Health Active Outage: ${event}`, observation: "" });
+  assert.equal(read("Action required: Move to managed identity by 2027").title[0], "Azure 조치 요청: Move to managed identity by 2027");
+  assert.equal(read("Allocation failures in West US 2").title[0], "Azure 서비스 장애: Allocation failures in West US 2");
+});

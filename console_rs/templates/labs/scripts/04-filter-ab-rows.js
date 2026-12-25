@@ -374,21 +374,19 @@
       if (!run) return;
       const targetMod = LAB_IDS.has(run.module_id) ? run.module_id : "labs";
       const tone = run.status_tone === "live" ? "tone-live" : (run.status_tone === "sre" ? "tone-sre" : "tone-neutral");
-      const rawScope = run.sandbox_scope || "lab-sandbox";
-      const scopeLabel = rawScope === "lab-sandbox" ? "읽기 전용 격리" : rawScope;
       const sideCnt = Number(run.side_effects ?? 0);
       openUpgradedDrawer({
         title: run.display_title || run.module_label || "격리 실험 실행",
         badge: run.status_label || "실측",
         tone,
-        meta: `${run.module_label || targetMod} · 실행 환경: ${scopeLabel}`,
-        summary: run.summary || "읽기 전용 격리 환경에서 확인된 실험 기록입니다.",
+        meta: run.module_label || targetMod,
+        summary: run.summary || "실험 환경에서 확인된 기록입니다.",
         primaryFacts: [
-          ["실험 모듈", run.module_label || targetMod],
-          ["측정 상태", run.status_label || "실측"],
-          ["다음 권장 확인", `${run.module_label || targetMod} 상세 결과 대조`],
-          ["운영 영향", sideCnt === 0 ? "없음 (0건)" : `${sideCnt.toLocaleString()}건`]
+          ["실행 환경", (run.sandbox_scope || "lab-sandbox") === "lab-sandbox" ? "운영과 분리된 실험 환경" : run.sandbox_scope],
+          ["운영 영향", sideCnt === 0 ? "없음" : `${sideCnt.toLocaleString()}건`],
+          ["기록 시각", run.recorded_at ? H.timestamp(run.recorded_at) : ""]
         ],
+        techFacts: [["실행 ID", run.run_id || ""]],
         itemId: run.run_id || "",
         skipUrl: !!(opts && opts.skipUrl),
         href: Sel.buildUrl(targetMod, ""),
@@ -576,18 +574,9 @@
       setTxt("slCalReadout", `${note} · 표본 부족 구간은 미측정으로 표시됩니다.`);
       setTxt("slForecastSummary", `${note} · 보정 점이나 히트맵 시간대를 선택하면 요약이 표시됩니다.`);
       setTxt("slForecastTechKey", "-");
-      setTxt("slDebtStore", "미측정");
-      setTxt("slDebtLabel1", "전환 완전성");
-      setTxt("slDebtLabel2", "커버리지 총계");
-      setTxt("slDebtLabel3", "초기 상태 한정");
-      setTxt("slDebtLabel4", "보관 만료 부채");
-      setTxt("slDebtLabel5", "벤치마크 검증");
-      setTxt("slDebtCompleteness", "미측정");
-      setTxt("slDebtOverdue", "미측정");
-      setTxt("slDebtOutbox", "미측정");
-      setTxt("slDebtRetention", "미측정");
-      setTxt("slDebtLead", "미측정");
-      setTxt("slDebtUnmeasured", "데이터 없음 (미수집)");
+      setForecastDetail("예측 정확도 요약", document.getElementById("slForecastSummary")?.textContent || "", [
+        ["상태 전환 수집률", "미측정"], ["관측 건수", "미측정"], ["처음 상태만 기록", "미측정"], ["검증 결과", "미측정"]
+      ], "수집기 연결을 확인하세요.");
       setTxt("slForecastHmTitle", "요일 × 시간대별 관측 커버리지 히트맵 (KST)");
       setTxt("slForecastHmDesc", "셀에 마우스를 올리거나 클릭하면 해당 시간대(KST)의 실측 관측 밀도와 미수집 구간을 확인할 수 있습니다.");
       setTxt("slHmLegend1", "<250건 관측");
@@ -726,7 +715,7 @@
           ? H.localizeIsoTimestamps(rawMeta)
           : (c.recorded_at ? `${rawMeta ? `${rawMeta} · ` : ""}${labFormatTimestamp(c.recorded_at)}` : (rawMeta || "-"));
         nextCases[cid] = {
-          id: `${displayLbl} · ${c.agent || "Bragi"}`,
+          id: displayLbl,
           displayLabel: displayLbl,
           agentName: c.agent || "Bragi",
           meta: localizedMeta,
@@ -734,7 +723,7 @@
           badge: c.verdict_badge || "실측",
           cls: c.verdict_tone || "tone-live",
           q: c.question || "-",
-          agent: `${c.agent || "Bragi"} 응답 내용`,
+          agent: isLabLiveMode() ? "평가" : "에이전트 답변",
           a: c.answer || "-",
           rubricLabels: Array.isArray(c.rubric_labels) && c.rubric_labels.length >= 4
             ? c.rubric_labels
@@ -978,7 +967,6 @@
       const k = key || activeTwinPrKey;
       const d = k ? activeTwinPrMap[k] : null;
       if (!d) return;
-      const modeKo = H.mode(d.mode || d.tableMode || "shadow");
       const title = d.displayRef || H.humanizeResourceTokens(d.reviewKey || k);
       openUpgradedDrawer({
         triggerEl,
@@ -986,14 +974,16 @@
         title,
         badge: d.verdict || "미측정",
         tone: d.verdictCls || "tone-neutral",
-        meta: `${modeKo} · ${d.fresh || "미측정"}`,
-        summary: `'${title}' 사전 검증 결과는 '${d.verdict || "미측정"}'이며, 현재 '${modeKo}' 모드에서 운영 변이 없이 영향 범위를 확인했습니다.`,
+        meta: `변경 사전 검증 · ${twinModeLabel(d)}`,
+        summary: twinSummaryText(d, k),
         primaryFacts: [
-          ["판정 · 탐지", `${d.verdict || "미측정"} (${d.afterCount || "-"})`],
-          ["영향 대상", (Array.isArray(d.res) && d.res[0]?.name) || title],
-          ["기준선 · 신선도", `${d.rev || "-"} · ${d.fresh || "미측정"}`],
-          ["보류된 근거", d.withheld || "-"]
+          ["탐지 내용", d.afterCount || ""],
+          ["영향 대상", (Array.isArray(d.res) && d.res[0]?.name) || ""],
+          ["평가 시점", d.fresh || ""],
+          ["보류된 근거", d.withheld || ""]
         ],
+        techFacts: [["검증 ID", d.reviewKey || k], ["기준 스냅샷", d.rev || ""]],
+        nextStep: twinRecommendation(d),
         href: Sel.buildUrl("rules", d.reviewKey || k),
         hrefLabel: "정책 규칙 보기 →"
       });
@@ -1005,7 +995,7 @@
       if (!d) return;
       const rLabels = Array.isArray(d.rubricLabels) && d.rubricLabels.length >= 4
         ? d.rubricLabels
-        : ["호출 단계", "실행 모드", "안전 경계", "평가 원장"];
+        : ["호출 단계", "실행 방식", "토큰 사용", "평가 기록"];
       const rVals = Array.isArray(d.r) && d.r.length >= 4 ? d.r : ["-", "-", "-", "-"];
       openUpgradedDrawer({
         triggerEl,
@@ -1013,8 +1003,9 @@
         title: d.displayLabel || d.id || id,
         badge: d.badge || "미측정",
         tone: d.cls || "tone-neutral",
-        meta: d.meta || "-",
+        meta: [d.agentName, d.meta].filter(Boolean).join(" · "),
         summary: `${d.q || ""}\n\n${d.a || ""}`.trim(),
+        techFacts: d.techDetails,
         primaryFacts: [
           [rLabels[0], rVals[0]],
           [rLabels[1], rVals[1]],
@@ -1037,13 +1028,15 @@
         badge: d.badge || "미측정",
         tone: d.cls || "tone-neutral",
         meta: `${d.baseDisplayName || d.baseName} → ${d.candDisplayName || d.candName}`,
-        summary: d.savedSrc || d.title || "",
+        summary: `'${d.baseDisplayName || d.baseName}', '${d.candDisplayName || d.candName}' 두 방식을 같은 기준으로 비교한 기록입니다.`,
         primaryFacts: [
-          ["정확도 · 호출 변화", d.accDelta || "미측정"],
-          ["토큰 절감 · 변화", d.tokDelta || "미측정"],
-          ["근거 겹침률", d.overlap || "-"],
-          ["누락 항목", d.omissions || "-"]
+          ["정확도 · 호출", d.accDelta || ""],
+          ["토큰 사용", d.tokDelta || ""],
+          ["사용한 근거", d.overlap || ""],
+          ["누락 항목", d.omissions || ""],
+          ["집계 출처", d.savedSrc || ""]
         ],
+        techFacts: [["비교 ID", id], ["원본 정책 쌍", d.rawPolicyPair || ""]],
         href: Sel.buildUrl("llm-cost", id),
         hrefLabel: "AI 비용 분석 보기 →"
       });
@@ -1078,7 +1071,7 @@
       const fresh = document.getElementById("slTwinFresh")?.textContent?.trim() || "미측정";
       const withheld = document.getElementById("slTwinWithheld")?.textContent?.trim() || "-";
       const rec = document.getElementById("slTwinRecommendation")?.textContent?.trim() || "";
-      const prompt = `[실험실 · 변경 영향 시뮬레이션] '${title}' [판정: ${verdict} · 신선도: ${fresh} · 보류 근거: ${withheld}] · ${rec} 실측 원장 근거와 정책 규칙 위반 여부를 분석해 줘. (운영 변이 없음 · 읽기 전용)`;
+      const prompt = `[실험실 · 변경 영향 시뮬레이션] '${title}' [판정: ${verdict} · 신선도: ${fresh} · 보류 근거: ${withheld}] · ${rec} 실측 원장 근거와 정책 규칙 위반 여부를 분석해 줘. (읽기 전용)`;
       window.fdaiOpenChatWithPrompt(prompt, {
         autoSend: true,
         focusContext: {
@@ -1113,18 +1106,11 @@
       setTxt("slCalReadout", "곡선 점에 마우스를 올리거나 클릭하면 구간별 예측과 실측 차이를 표시합니다.");
       setTxt("slForecastSummary", "14일 주기 예측 기준 평균 오차 0.031로 양호합니다. 곡선 점이나 시간대 셀을 클릭하면 상세가 고정됩니다.");
       setTxt("slForecastTechKey", "sample-ewma-14d");
-      setTxt("slDebtStore", "로컬 영구 저장소");
-      setTxt("slDebtLabel1", "종료 완료율");
-      setTxt("slDebtLabel2", "기한 초과 건수");
-      setTxt("slDebtLabel3", "발행 대기 건수");
-      setTxt("slDebtLabel4", "보관 만료 부채");
-      setTxt("slDebtLabel5", "평균 선행 경보");
-      setTxt("slDebtCompleteness", "94.2% (162 / 172)");
-      setTxt("slDebtOverdue", "2건 (보류 4건)");
-      setTxt("slDebtOutbox", "3건 (데드레터 0건)");
-      setTxt("slDebtRetention", "0건");
-      setTxt("slDebtLead", "+5.8분");
-      setTxt("slDebtUnmeasured", "데이터 없음 (미수집)");
+      setForecastDetail("예측 정확도 요약", document.getElementById("slForecastSummary")?.textContent || "", [
+        ["끝난 예측", "94.2% (162 / 172)"], ["기한 초과", "2건 (보류 4건)"], ["발행 대기", "3건"], ["평균 선행 경보", "5.8분 먼저"]
+      ], "기한이 지난 예측 2건의 결과를 먼저 확인하세요.");
+      setForecastRetention("0건");
+      syncForecastInspectorFocus("전체 요약", "tone-neutral");
       setTxt("slForecastHmTitle", "요일 × 시간대별 예측 오차 히트맵 (KST · Sample)");
       setTxt("slForecastHmDesc", "셀에 마우스를 올리거나 클릭하면 해당 시간대(KST)의 오차율과 주요 오탐·미탐 원인을 확인할 수 있습니다.");
       setTxt("slHmLegend1", "<2% 양호");
@@ -1389,7 +1375,7 @@
       if (typeof data.transition_count === "number" && typeof data.transition_batch_count === "number") {
         setTxt(
           "slAksRollbackStat",
-          `실측 전환 ${labFormatNumber(data.transition_count, 0)}건 · 배치 ${labFormatNumber(data.transition_batch_count, 0)}건 (격리 ${labFormatPercent(100, 0)})`
+          `실측 전환 ${labFormatNumber(data.transition_count, 0)}건 · 배치 ${labFormatNumber(data.transition_batch_count, 0)}건`
         );
       } else {
         setTxt("slAksRollbackStat", "미측정");
@@ -1422,15 +1408,16 @@
             title: cfg.title || key,
             badge: statusLabel,
             tone,
-            meta: `로컬 실측 관측 · 격리 범위: lab-sandbox`,
-            facts: Array.isArray(cfg.facts) ? cfg.facts : [["상태", statusLabel]],
+            meta: "실험 환경 관측",
+            // A revision or a restated environment is not something to read first.
+            facts: (Array.isArray(cfg.facts) ? cfg.facts : []).filter(([k]) => !["기준 저장소 리비전", "실행 환경", "서비스 시나리오"].includes(k)),
             techFacts: [
               ["노드 키", key],
               ["서비스 시나리오", sid],
               ["데모 리비전", data.demo_repo_revision || "-"],
               ["원본 소스", data.source || "postgres-direct"]
             ],
-            body: `실제 로컬 온톨로지 및 상태 전환 원장에서 조회된 '${cfg.title || key}' 계층 관측 요약입니다. 운영 구독과 완전히 격리되어 있습니다.`
+            body: `실험 환경에서 관측한 '${cfg.title || key}'의 현재 상태입니다. 운영 환경과 분리되어 있습니다.`
           };
         } else {
           setBadge(nodeEl.querySelector("[data-node-badge]"), "tone-neutral", "미측정");

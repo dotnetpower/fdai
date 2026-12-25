@@ -363,6 +363,7 @@
         rawReason: ev.reason || "",
         eventType: ev.event_type || ev.action_kind || "",
         isPolicyBundle,
+        raw: ev,
         rawBadge: ev.action_kind || "event",
         rawTitle: ev.target || ev.resource_type || ev.action_kind || "-",
         eventMs: Date.parse(String(ev.created_at || "")) || 0,

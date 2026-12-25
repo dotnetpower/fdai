@@ -35,7 +35,7 @@
                   </div>
                   <div class="kpi-main">
                     <span class="kpi-val" data-tm-kpi-blocked>조회 중</span>
-                    <span class="cs-status-inline tone-live"><span class="cs-dot"></span><span data-tm-kpi-t0-badge>Shadow 평가</span></span>
+                    <span class="cs-status-inline tone-live"><span class="cs-dot"></span><span data-tm-kpi-t0-badge>관찰 전용</span></span>
                   </div>
                   <div class="kpi-foot"><span data-tm-kpi-t0-foot>실측 연결 대기</span><span>T0 규칙 · Heimdall</span></div>
                 </button>
@@ -46,13 +46,13 @@
                   </div>
                   <div class="kpi-main">
                     <span class="kpi-val" data-tm-kpi-highrisk>조회 중</span>
-                    <span class="cs-status-inline tone-sre"><span class="cs-dot"></span>T1 격리 초안</span>
+                    <span class="cs-status-inline tone-sre"><span class="cs-dot"></span>T1 격리 검토</span>
                   </div>
                   <div class="kpi-foot"><span data-tm-kpi-hr-foot>치명·높음 보안 탐지</span><span>Vidar 분석</span></div>
                 </button>
                 <button type="button" class="kpi-card" data-tm-kpi-btn="approval" data-no-float-open="true" aria-label="담당자 승인 대기 상세 사이드바 열기">
                   <div class="kpi-head">
-                    <span class="kpi-label">담당자 승인 대기 (A3)</span>
+                    <span class="kpi-label">담당자 승인 대기</span>
                     <svg class="kpi-arrow-svg" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h8M8 4l3 3-3 3"/></svg>
                   </div>
                   <div class="kpi-main">
@@ -205,8 +205,8 @@
                       <div data-tm-tier-b2 style="width:0%;background:var(--sig-human)"></div>
                     </div>
                     <div class="tm-tier-legend">
-                      <button type="button" class="tm-tier-stat" data-tm-kpi-btn="blocked" data-no-float-open="true"><div class="tm-tier-k"><span class="cs-dot" style="background:var(--sig-live)"></span>T0 자동 차단</div><div class="tm-tier-v" data-tm-tier-p0>-</div></button>
-                      <button type="button" class="tm-tier-stat" data-tm-kpi-btn="highrisk" data-no-float-open="true"><div class="tm-tier-k"><span class="cs-dot" style="background:var(--sig-sre)"></span>T1 격리 초안</div><div class="tm-tier-v" data-tm-tier-p1>-</div></button>
+                      <button type="button" class="tm-tier-stat" data-tm-kpi-btn="blocked" data-no-float-open="true"><div class="tm-tier-k"><span class="cs-dot" style="background:var(--sig-live)"></span>T0 규칙 평가</div><div class="tm-tier-v" data-tm-tier-p0>-</div></button>
+                      <button type="button" class="tm-tier-stat" data-tm-kpi-btn="highrisk" data-no-float-open="true"><div class="tm-tier-k"><span class="cs-dot" style="background:var(--sig-sre)"></span>T1 격리 검토</div><div class="tm-tier-v" data-tm-tier-p1>-</div></button>
                       <button type="button" class="tm-tier-stat" data-tm-kpi-btn="approval" data-no-float-open="true"><div class="tm-tier-k"><span class="cs-dot" style="background:var(--sig-human)"></span>T2 승인 대기</div><div class="tm-tier-v" data-tm-tier-p2>-</div></button>
                     </div>
                   </section>
@@ -222,7 +222,7 @@
                   <table class="cs-table" aria-label="최근 차단 및 격리 운영 이력">
                     <thead>
                       <tr>
-                        <th>시각 (UTC)</th>
+                        <th>시각</th>
                         <th>유형</th>
                         <th>공격 기법 (MITRE)</th>
                         <th>출발지</th>
