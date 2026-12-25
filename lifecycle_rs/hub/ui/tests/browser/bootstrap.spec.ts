@@ -44,6 +44,7 @@ async function fixture(
   let state = initial;
   let hubNetworks: Record<string, unknown> = { state: "empty", truncated: false, hub_vnets: [] };
   let ownerLookup: Record<string, unknown> = { state: "unknown" };
+  let logs: Record<string, unknown>[] = [];
   let statusFails = false;
   let actionFails = false;
   let rejection = "";
@@ -84,7 +85,8 @@ async function fixture(
     }
     if (url.pathname === "/setup/api/logs") {
       if (statusFails) return route.abort("connectionfailed");
-      return route.fulfill({ json: { entries: [] } });
+      const level = url.searchParams.get("level") ?? "all";
+      return route.fulfill({ json: { entries: logs.filter(entry => level === "all" || entry.level === level) } });
     }
     const file = url.pathname === "/setup" || url.pathname === "/setup/" ? "index.html" : url.pathname.split("/").pop();
     // The product page policy allows images, so the browser also asks for the logo.
@@ -98,6 +100,7 @@ async function fixture(
   });
   return {
     posts, requests, set: (value: Record<string, unknown>) => { state = value; },
+    setLogs: (value: Record<string, unknown>[]) => { logs = value; },
     setHubNetworks: (value: Record<string, unknown>) => { hubNetworks = value; },
     setOwnerLookup: (value: Record<string, unknown>) => { ownerLookup = value; },
     failStatus: () => { statusFails = true; }, failAction: () => { actionFails = true; },
@@ -1906,7 +1909,9 @@ test("operator selects another subscription before planning and a retained plan 
   await app.open();
   const picker = page.getByLabel("Target subscription", { exact: true });
   await expect(picker).toHaveValue(account.id);
-  await expect(picker.locator("option")).toHaveText([`${account.name} (${account.id})`, `${second.name} (${second.id})`]);
+  await expect(picker.locator("option")).toHaveText([`${account.name} (${account.id}) · az login default`, `${second.name} (${second.id})`]);
+  await expect(picker).toBeEnabled();
+  await expect(page.locator("#target-subscription-help")).toContainText("selected at az login is preselected");
 
   // The server resolves names and checks from the choice, so it is sent before planning.
   const selected = {
@@ -1942,6 +1947,7 @@ test("operator selects another subscription before planning and a retained plan 
   await expect(picker).toHaveValue(account.id);
   await page.locator("#locale").selectOption("ko");
   await expect(page.locator('label[for="target-subscription"]')).toHaveText("대상 구독");
+  await expect(page.locator("#target-subscription option")).toHaveText([`${account.name} (${account.id}) · az login 기본 구독`]);
 });
 
 test("network test creates resources only after confirmation and gates the Dry Run", async ({ page }) => {
@@ -1975,6 +1981,9 @@ test("network test creates resources only after confirmation and gates the Dry R
   await expect(page.locator("#network-test-steps li")).toHaveCount(9);
   await expect(page.locator('#network-test-steps li[data-state="done"]')).toHaveCount(7);
   await expect(page.locator('#network-test-steps li[aria-current="step"]')).toHaveText("Reach every required address from inside");
+  // The live log sits beside the running step while the test works.
+  await expect(page.locator("#network-log-slot #live-console")).toBeVisible();
+  await expect(page.locator("#live-console-now")).toContainText("Reach every required address from inside");
   await expect(page.locator("#network-test-list li")).toHaveText([/ghcr\.io · Pass/]);
   await expect(page.locator("#network-test-confirm-row")).toBeHidden();
 
@@ -2087,4 +2096,124 @@ test("proceeding from the Dry Run confirms the live plan inside the same card", 
   await page.locator("#approve").click();
   await expect.poll(() => app.posts.length).toBe(2);
   expect(app.posts[1].body).toMatchObject({ approved: true, review_id: "review-live", execute_live: true });
+});
+
+test("estimated times come from measured stages only and count down while a stage runs", async ({ page }) => {
+  const stageIds = ["providers_rg", "acr_images", "identities_rbac", "database", "entra_app", "runtime_infra", "db_migrations", "workloads_verify"];
+  const time = (secondsAgo: number) => new Date(Date.now() - secondsAgo * 1000).toISOString();
+  const working = (spent: number, over: Record<string, unknown> = {}) => ({
+    ...idle(), phase: "working", action: "install", request_id: "req-est", message: "Working",
+    execution: {
+      job_id: "job-est", status: "running", dry_run: false, runtime_platform: "container-apps", database_placement: "postgres-aca",
+      started_at: time(spent + 500), current_stage: "runtime_infra", completed_stages: stageIds.slice(0, 5),
+      stage_timings: stageIds.map((id, i) => ({
+        id, index: i + 1, title: id, title_ko: id, status: i < 5 ? "completed" : i === 5 ? "active" : "pending",
+        started_at: i < 5 ? time(spent + 500) : i === 5 ? time(spent) : null, finished_at: i < 5 ? time(spent) : null,
+      })), ...over,
+    },
+  });
+  const app = await fixture(page, working(462));
+  await app.open();
+  const left = page.locator("#fact-remaining");
+  const running = page.locator(".provision-stage--active");
+  // 600 s of the running stage, 296 s and 188 s of the two pending stages.
+  await expect(left).toHaveText("about 18 min left");
+  await expect(running.locator(".stage-est")).toHaveText("/ about 18 min");
+  await expect(page.locator(".provision-stage--pending .stage-est")).toHaveText(["about 5 min", "about 3 min"]);
+  await expect(page.locator(".provision-stage--completed .stage-est")).toHaveCount(0);
+
+  // The border moves only when motion is allowed.
+  const ring = () => running.evaluate(el => getComputedStyle(el).animationName);
+  expect(await ring()).toBe("setupRing");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  expect(await ring()).toBe("none");
+
+  app.set(working(1500));
+  await app.refresh();
+  await expect(running.locator(".stage-est")).toContainText("longer than estimated");
+  await expect(left).toHaveText("about 8 min left");
+
+  // No duration was measured for these AKS stages, so none is claimed.
+  app.set(working(100, { runtime_platform: "aks", database_placement: "postgres-flex" }));
+  await app.refresh();
+  await expect(left).toBeHidden();
+  await expect(page.locator(".stage-est")).toHaveCount(0);
+  app.set(working(100, { dry_run: true }));
+  await app.refresh();
+  await expect(left).toBeHidden();
+});
+
+test("the running stage and its log stay on screen while the installation works", async ({ page }) => {
+  const stageIds = ["providers_rg", "acr_images", "runtime_infra", "workloads_verify"];
+  const time = (secondsAgo: number) => new Date(Date.now() - secondsAgo * 1000).toISOString();
+  const entry = (seq: number, stage: string, message: string, level = "info") =>
+    ({ seq, timestamp: time(200 - seq), level, stage, message });
+  const working = (logSeq: number) => ({
+    ...idle(), phase: "working", action: "install", request_id: "req-live", message: "[2/4] ACR & Container Images (job-live)", log_seq: logSeq, log_count: logSeq,
+    telemetry: { deploy_stages: stageIds.map(id => ({ id, title: id, title_ko: id, desc: `${id} details`, desc_ko: id })) },
+    execution: {
+      job_id: "job-live", status: "running", dry_run: false, runtime_platform: "container-apps", started_at: time(200),
+      current_stage: "acr_images", completed_stages: ["providers_rg"],
+      stage_timings: stageIds.map((id, i) => ({
+        id, index: i + 1, title: id, title_ko: id, status: i === 0 ? "completed" : i === 1 ? "active" : "pending",
+        started_at: i < 2 ? time(200 - i * 100) : null, finished_at: i === 0 ? time(100) : null,
+      })),
+    },
+  });
+  const app = await fixture(page, working(3));
+  const lines = [entry(1, "providers_rg", "Providers ready"), entry(2, "acr_images", "Importing images"), entry(3, "acr_images", "Waiting for RBAC", "warn")];
+  app.setLogs(lines);
+  await app.open();
+  const box = page.locator("#live-console");
+  const rows = box.locator(".log-row");
+  await expect(box).toBeVisible();
+  await expect(box).toHaveAttribute("data-live", "true");
+  await expect(page.locator("#live-console-state")).toHaveText("Live");
+  await expect(rows).toHaveCount(3);
+  await expect(rows.nth(2)).toContainText("WARN Waiting for RBAC");
+  // The stage name is shown above the first of its lines only.
+  await expect(rows.nth(1)).toHaveAttribute("data-first", "true");
+  await expect(rows.nth(2)).toHaveAttribute("data-first", "false");
+  await expect(box.locator(".live-console-tail .dots6 i")).toHaveCount(6);
+  await expect(box.locator(".live-cursor")).toBeVisible();
+  // Exactly one stage is marked as running, and the summary names it.
+  await expect(page.locator(".provision-stage--active")).toHaveCount(1);
+  await expect(page.locator(".provision-stage--active .dots6")).toBeVisible();
+  await expect(page.locator("#stage-progress-step")).toContainText("stage 2 of 4");
+
+  // Reading older lines is not interrupted; a button leads back to the newest line.
+  app.setLogs([...lines, ...Array.from({ length: 60 }, (_, i) => entry(i + 4, "acr_images", `Layer ${i + 1} copied`))]);
+  app.set(working(63));
+  await expect(rows).toHaveCount(63, { timeout: 15_000 });
+  const fromEnd = () => page.locator("#live-console-body").evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight);
+  await expect.poll(fromEnd).toBeLessThan(2);
+  await page.locator("#live-console-body").evaluate(el => { el.scrollTop = 0; });
+  await expect.poll(fromEnd).toBeGreaterThan(100);
+  app.setLogs([...lines, ...Array.from({ length: 61 }, (_, i) => entry(i + 4, "acr_images", `Layer ${i + 1} copied`))]);
+  app.set(working(64));
+  await expect(page.locator("#live-console-follow")).toBeVisible({ timeout: 15_000 });
+  expect(await page.locator("#live-console-body").evaluate(el => el.scrollTop)).toBe(0);
+  await page.locator("#live-console-follow").click();
+  await expect.poll(fromEnd).toBeLessThan(2);
+  await expect(page.locator("#live-console-follow")).toBeHidden();
+
+  await page.locator("#log-level-filter").selectOption("warn");
+  await expect(rows).toHaveCount(1);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  expect(await box.locator(".live-cursor").evaluate(el => getComputedStyle(el).animationName)).toBe("none");
+
+  // The hub reports the running stage in English; the Korean wizard shows its Korean name.
+  await page.locator("#locale").selectOption("ko");
+  await expect(page.locator("#message")).toHaveText("[2/4] ACR 및 컨테이너 이미지 준비 (job-live)");
+  for (const [message, shown] of [
+    ["Bootstrap execution failed (exit_code=1, category=azure_quota at stage 'Network & Runtime Infrastructure'): Raise the quota.",
+      "설치가 실패했습니다 (단계 '네트워크 및 런타임 인프라' · 원인 azure_quota · 종료 코드 1). 아래 조치 안내를 확인하세요."],
+    ["Bootstrap execution failed (exit_code=1). Inspect execution log tail before resuming.",
+      "설치가 실패했습니다 (종료 코드 1). 다시 시작하기 전에 실행 로그의 마지막 부분을 확인하세요."],
+    ["Admin handoff required (entra_app_permission_denied at stage 'Entra ID Authentication'): Ask an administrator.",
+      "관리자 작업이 필요합니다 (단계 'Entra ID 인증 앱 구성' · 원인 entra_app_permission_denied). 아래 조치 안내를 확인하세요."],
+  ]) {
+    app.set({ ...working(64), message });
+    await expect(page.locator("#message")).toHaveText(shown, { timeout: 15_000 });
+  }
 });

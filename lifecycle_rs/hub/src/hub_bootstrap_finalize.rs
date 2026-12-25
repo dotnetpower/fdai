@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::hub_bootstrap_exec::{
-    detect_deploy_completion, run_exec_spec_streaming_with, DeployCompletion, ExecCommandSpec,
+    detect_deploy_completion, run_exec_spec_observed, DeployCompletion, ExecCommandSpec,
     ExecTimeouts, FailureClassification,
 };
 
@@ -141,7 +141,8 @@ pub(super) async fn run_execution_job(ctx: Arc<BootstrapContext>, inp: JobInputs
     let ctx_spawn = Arc::clone(&ctx);
     let job_stage = job_id.clone();
     let job_spawn = job_id.clone();
-    let (code, log_tail, err_code) = run_exec_spec_streaming_with(
+    let on_line = live_log::script_line_observer(&ctx, &job_id, serial.clone());
+    let (code, log_tail, err_code) = run_exec_spec_observed(
         &spec,
         ExecTimeouts::from_env(),
         serial,
@@ -168,6 +169,7 @@ pub(super) async fn run_execution_job(ctx: Arc<BootstrapContext>, inp: JobInputs
             };
             checkpoint::spawn_persist_checkpoint(snap, Arc::clone(&ctx_spawn.checkpoint_io_lock));
         },
+        Some(on_line),
     )
     .await;
     drop(stencil_guard);

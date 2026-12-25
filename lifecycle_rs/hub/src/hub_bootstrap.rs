@@ -1785,6 +1785,8 @@ mod hub_discovery;
 mod network;
 #[path = "hub_bootstrap_network_test.rs"]
 mod network_test;
+#[path = "hub_bootstrap_live_log.rs"]
+mod live_log;
 #[path = "hub_bootstrap_checkpoint.rs"]
 mod checkpoint;
 #[path = "hub_bootstrap_resume.rs"]

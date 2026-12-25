@@ -22,7 +22,7 @@ fn make_ctx(checkpoint_path: Option<std::path::PathBuf>) -> Arc<BootstrapContext
     })
 }
 
-fn sample_exec(status: &str, completed: &[&str]) -> BootstrapExecutionRecord {
+pub(super) fn sample_exec(status: &str, completed: &[&str]) -> BootstrapExecutionRecord {
     let done: Vec<String> = completed.iter().map(|s| (*s).to_string()).collect();
     BootstrapExecutionRecord {
         job_id: String::from("job-test"),
