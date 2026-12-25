@@ -106,11 +106,11 @@ pub(super) struct CachedDbRaw {
     pub(super) audit_changes: Vec<Value>,
 }
 
-pub(super) static DB_RAW_CACHE: OnceLock<tokio::sync::RwLock<Option<CachedDbRaw>>> =
+pub(super) static DB_RAW_CACHE: OnceLock<tokio::sync::RwLock<Option<Arc<CachedDbRaw>>>> =
     OnceLock::new();
 pub(super) const DB_CACHE_TTL: Duration = Duration::from_secs(20);
 
-pub(super) fn db_raw_cache() -> &'static tokio::sync::RwLock<Option<CachedDbRaw>> {
+pub(super) fn db_raw_cache() -> &'static tokio::sync::RwLock<Option<Arc<CachedDbRaw>>> {
     DB_RAW_CACHE.get_or_init(|| tokio::sync::RwLock::new(None))
 }
 

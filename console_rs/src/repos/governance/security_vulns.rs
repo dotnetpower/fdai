@@ -401,7 +401,10 @@ pub async fn fetch_lineage_graph(db: &DbHandle, mode: &str) -> Value {
         ORDER BY object_type ASC, id ASC \
         LIMIT 5000";
     let link_sql = "SELECT from_id, to_id, COALESCE(NULLIF(link_type, ''), 'related_to') \
-        FROM ontology_link LIMIT 15000";
+        FROM ontology_link \
+        WHERE from_id IN (SELECT id FROM ontology_resource ORDER BY object_type ASC, id ASC LIMIT 5000) \
+          AND to_id IN (SELECT id FROM ontology_resource ORDER BY object_type ASC, id ASC LIMIT 5000) \
+        ORDER BY link_type = 'contains', from_id, link_type, to_id LIMIT 15000";
     let audit_sql = "SELECT COALESCE(NULLIF(action_kind, ''), 'audit.event'), count(*) \
         FROM audit_log GROUP BY 1 ORDER BY 2 DESC LIMIT 24";
 

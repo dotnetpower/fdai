@@ -41,7 +41,8 @@ use crate::higher_order_monitor::{
 use crate::GateVerdict;
 
 pub(super) const MAX_ATTACK_PATH_HOPS: usize = 6;
-pub(super) const MAX_GRAPH_NODES: usize = 2048;
+/// Resources that a path search accepts. More are ignored.
+pub const MAX_GRAPH_NODES: usize = 20_000;
 pub(super) const MAX_PATHS_PER_FINDING: usize = 8;
 pub(super) const MAX_TOTAL_ATTACK_PATHS: usize = 256;
 

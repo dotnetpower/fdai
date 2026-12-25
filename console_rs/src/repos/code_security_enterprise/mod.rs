@@ -26,12 +26,12 @@ use fdai_domain_core::code_security_hot_ontology::{
     compute_greedy_k_cut_bundles, create_security_prereg_ticket, diff_hot_attack_paths,
     discover_chained_attack_paths_with_calibration, settle_security_prereg_ticket,
     AdjudicationOutcomeSignal, HotOntologySecurityReport, OntologySecurityEdge,
-    OntologySecurityNode, SecurityFindingSignal,
+    OntologySecurityNode, SecurityFindingSignal, MAX_GRAPH_NODES,
 };
 use fdai_domain_core::code_security_ontology_bridge::{
     compute_crown_jewel_dnf_risk, compute_joint_counterfactual_bundles_rung3,
     distill_unified_security_ontology_entities, evaluate_code_security_policy_gate_with_hot,
-    is_attack_relevant_relation, is_non_workload_scope_type,
+    attack_relevant_relation_sql, is_attack_relevant_relation, is_non_workload_scope_type,
     plan_readonly_probes_for_uncertain_code_paths,
     run_ontology_causality_hot_ground_truth_benchmark,
 };
@@ -51,7 +51,7 @@ mod part1_invalidate_hot_ontology_cach;
 #[allow(unused_imports)]
 use part1_invalidate_hot_ontology_cach::{
     apply_code_reachability_priority, code_scan_semaphore, dedupe_json_string_array, default_true,
-    detect_installed_scanners_uncached, extract_resource_group, find_binary, now_epoch_ms,
+    detect_installed_scanners_uncached, find_binary, now_epoch_ms,
     now_epoch_s, osv_refresh_semaphore, parse_json_cell, recompute_corroborated_priority,
     resolve_fdai_code_analyzer_binary, resolve_offline_osv_db_dir, sanitize_local_repo_path,
     short_digest_id, strip_yaml_inline_comment, CODE_SCAN_SEM, HOT_ONTOLOGY_CACHE,

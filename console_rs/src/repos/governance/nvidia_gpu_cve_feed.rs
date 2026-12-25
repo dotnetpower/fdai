@@ -895,19 +895,13 @@ pub(super) fn apply_nvidia_gpu_workload_vm_scope(
     let mut total_matched = 0usize;
     let mut non_nvidia_vm_count = 0usize;
     let mut os_mismatch_nvidia_count = 0usize;
-    let mut seen_ids: HashSet<String> = HashSet::new();
+    let is_vm_type = |low: &str| is_compute_vm_resource_type(low) || is_vmss_resource_type(low);
+    let hosts = onto_index.of_types(|low, _| {
+        is_vm_type(low) || low.contains("managedclusters") || low.contains("kubernetes")
+    });
 
-    for (i, res) in onto_index.resources.iter().enumerate() {
-        let is_vm = is_compute_vm_resource_type(&res.resource_type_low)
-            || is_vmss_resource_type(&res.resource_type_low);
-        let is_aks = res.resource_type_low.contains("managedclusters")
-            || res.resource_type_low.contains("kubernetes");
-        if !is_vm && !is_aks {
-            continue;
-        }
-        if !seen_ids.insert(res.id.clone()) {
-            continue;
-        }
+    for (i, res) in hosts {
+        let is_vm = is_vm_type(&res.resource_type_low);
 
         let live_props = onto_index.live_props.get(&i);
         let workloads = detect_azure_nvidia_gpu_workloads_all(res, live_props);
@@ -1383,7 +1377,7 @@ mod tests {
         let onto_mixed = GovernanceOntologyIndex {
             resources: vec![make_vm("vm-cpu-1", "vm-cpu-1"), make_vm("vm-gpu-a100", "vm-gpu-a100")],
             by_id: HashMap::new(),
-            canon_masks: vec![],
+            type_index: Default::default(),
             live_props,
             latest_updated_secs: 0,
             db_measured: true,
@@ -1429,7 +1423,7 @@ mod tests {
         let onto_cpu = GovernanceOntologyIndex {
             resources: vec![make_vm("vm-cpu-only", "vm-cpu-only")],
             by_id: HashMap::new(),
-            canon_masks: vec![],
+            type_index: Default::default(),
             live_props: cpu_only_props,
             latest_updated_secs: 0,
             db_measured: true,
@@ -1646,7 +1640,7 @@ mod tests {
         let onto = GovernanceOntologyIndex {
             resources: vec![vmss, aks_multi],
             by_id: HashMap::new(),
-            canon_masks: vec![],
+            type_index: Default::default(),
             live_props,
             latest_updated_secs: 1_796_000_000,
             db_measured: true,

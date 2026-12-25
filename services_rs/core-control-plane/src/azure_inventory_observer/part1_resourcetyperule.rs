@@ -1455,7 +1455,7 @@ pub(super) fn truncate_inner_props(mut inner: serde_json::Map<String, Value>) ->
     let mut compact = serde_json::Map::new();
     compact.insert(String::from("_truncated"), Value::Bool(true));
     compact.insert(String::from("resource_id_hint"), name);
-    for preserve_key in ["sku", "kind", "identity_type", "_raw_props_sha256", "tags"] {
+    for preserve_key in ["sku", "kind", "identity_type", "identity_principal_id", "_raw_props_sha256", "tags"] {
         if let Some(v) = inner.get(preserve_key) {
             compact.insert(String::from(preserve_key), v.clone());
         }
@@ -1614,10 +1614,9 @@ pub fn project_arg_row(row: &Value) -> (Vec<ProjectedResource>, Vec<ProjectedLin
     if let Some(sku) = row.get("sku").filter(|v| !v.is_null()) {
         inner.insert(String::from("sku"), sku.clone());
     }
-    if let Some(identity) = row.get("identity").filter(|v| v.is_object()) {
-        if let Some(id_type) = identity.get("type").and_then(Value::as_str) {
-            inner.insert(String::from("identity_type"), Value::String(String::from(id_type)));
-        }
+    let principal = row.pointer("/identity/principalId").and_then(Value::as_str);
+    for (key, value) in [("identity_type", row.pointer("/identity/type").and_then(Value::as_str)), ("identity_principal_id", principal)] {
+        inner.extend(value.map(|v| (String::from(key), json!(v))));
     }
     // The zone rules read `zones`, which ARM keeps outside `properties` and reports as null for a
     // resource without zones.
@@ -1639,10 +1638,11 @@ pub fn project_arg_row(row: &Value) -> (Vec<ProjectedResource>, Vec<ProjectedLin
         inner.entry(vk).or_insert(vv);
     }
 
-    // Hash the zones too, so a stored row without them is refreshed.
-    let raw_props_sha256 = match &zones {
-        Some(zones) => serde_json::to_vec(&(&raw_props, zones)),
-        None => serde_json::to_vec(&raw_props),
+    // Hash the zones and the principal too, so a stored row without them is refreshed.
+    let raw_props_sha256 = match (&zones, principal) {
+        (None, None) => serde_json::to_vec(&raw_props),
+        (Some(zones), None) => serde_json::to_vec(&(&raw_props, zones)),
+        _ => serde_json::to_vec(&(&raw_props, &zones, principal)),
     }
     .ok()
     .map(|b| sha256_hex(&b))

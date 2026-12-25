@@ -211,7 +211,8 @@ requests, and scan requests aren't ontology objects, so they never enter ontolog
 
 A direct link represents one binary semantic fact whose stable identity is `(from_id, link_type, to_id)`. It is appropriate when the relationship has no independent domain identity or lifecycle.
 
-Direct link properties are limited to an empty mapping or the standardized evidence envelope.
+Direct link properties are limited to an empty mapping, the `mapping_id` of the reviewed mapping
+that produced the link, or the standardized evidence envelope.
 Observation time, mapping identity, verification receipts, completeness, conflicts, and evidence
 references describe support for the link. They are not domain attributes of the relationship.
 
@@ -665,6 +666,95 @@ Observed Resources and links are pinned to the synchronized release: the version
 compares observed links with stored ones and adds missing links or corrects a wrong LinkType version,
 even when no resource changed. A failed link write marks the cycle `partial` with the reason
 `inventory_links_incomplete`.
+
+### Links between Azure resources
+
+Two producers read the Azure properties of the deep inventory cycle. The fast cycle carries no
+properties, so it writes only `contains` links.
+
+- **Built-in extractor:** network, disk, identity, and hosting references that rule evaluation
+  relies on, and the backends to which a load balancer or application gateway sends inbound traffic.
+  It owns every pair of resources that it links.
+- **Reviewed mappings:** `rule-catalog/vocabulary/provider-relationship-mappings/azure-arg-v1.yaml`
+  adds the pairs that the extractor doesn't read, such as a role assignment and the managed
+  identity or the resource with its own identity that holds it, a container app and its registry, or an environment variable that names a
+  Key Vault. `contains` and Kubernetes mappings aren't read here.
+
+A mapping can resolve a name, such as a sign-in server or a principal ID, instead of a resource ID.
+It does so only within one complete generation and only when exactly one resource carries that
+name. Environment values are compared in memory and never stored. A mapped link keeps the
+`mapping_id` in its properties. It carries no verification receipt.
+
+A deep cycle also removes `attached_to`, `authorization_targets`, `depends_on`, `emits_to`,
+`peered_with`, and `routes_to` links that the resources no longer show, and closes their history:
+
+- **Complete generation:** the properties of both resources were read and neither shows the link.
+- **Any deep cycle:** a changed resource removes its own extractor links. In an incomplete
+  generation, mapped links are neither added nor removed.
+
+A resource that is out of sight therefore keeps its links until inventory deletes the resource.
+
+### Direction of change impact
+
+The change impact panel and the Assurance Twin of the console answer what a change can break. They
+follow a stored link only in the direction in which a failure spreads:
+
+| Link | A change of | Affects |
+|------|-------------|---------|
+| `contains` | the container | its content, never the reverse |
+| `depends_on`, `attached_to`, `routes_to`, `emits_to`, `runtime_calls`, workload hosting | the `to` end | the `from` end, which uses it |
+| `peered_with`, Kubernetes Service selection and endpoints | either end | the other end |
+| `routes_to` of a load balancer, application gateway, or ingress | the `from` end as well | the destination it serves |
+| `attached_to` of a private endpoint | the endpoint as well | the service behind it, not its subnet |
+| `attached_to` of a role assignment | the assignment | the identity, not the reverse |
+
+A shared registry, workspace, or subnet therefore doesn't connect the unrelated resources that use
+it. Links that carry evidence, classification, or authorization scope don't spread impact. The rules
+are in [blast_radius.rs](../../../console_rs/src/repos/governance/blast_radius.rs).
+
+### Direction of attack paths
+
+The subscription security view answers what an attacker can reach inside a subscription, and from one
+subscription in another. It follows a stored link only in the direction that gives access:
+
+| Link | Attack step |
+|------|-------------|
+| `attached_to` a public IP | from the IP to the resource. A NAT gateway gives no step, because it only sends. A load balancer or application gateway with a public address is an entry point itself; one with private addresses only is none |
+| a VM and its network interface | from the interface to the VM |
+| `routes_to` from a load balancer | to its backend |
+| a workload and its managed identity | from the workload to the identity, only when the workload runs code. A gateway or a storage account uses its identity for its own service only |
+| `attached_to` of a role assignment | from the identity, or the resource with its own identity, to the assignment |
+| a role assignment and its scope | to each sensitive resource in the scope whose data or keys its permissions open. The right to assign roles leads to the scope itself |
+| a key vault without role-based access | from each identity that an access policy lets read secrets or use keys, to the vault. Roles on the data of such a vault open nothing |
+| a subnet, or `contains` from a resource group or subscription | none, because sharing one gives no access |
+| any other link | from the resource that holds the reference to the resource it names |
+
+A network security group that lets no internet address in ends the path before the interface. When its
+rules aren't known, the path stays open. When neither the interface nor its subnet has a group, a Basic
+address leaves the path open and a Standard address closes it, because Azure does the same. A role assignment whose permissions the inventory
+hasn't read opens nothing, and an assignment that opens more than 10 resources names only 10 of them.
+The view shows how many assignments each case has. An assignment on a management group or the tenant is
+stored once in each subscription that inherits it, and covers that whole subscription. The rules are in
+[shield_attack_steps.rs](../../../console_rs/src/repos/governance/shield_attack_steps.rs).
+
+A path can also start at a service that accepts connections from any internet address. The stored
+settings decide this for storage accounts, key vaults, AI services, container registries, Cosmos DB, AKS,
+container apps, web apps, and function apps. A service counts as closed when it turns public network
+access off, denies by default, or allows only listed addresses. A web app with a private endpoint is closed
+too, unless it turns public access on itself. Open network access to a store is a high
+finding, because a caller still has to sign in. Storage that also allows anonymous blobs is critical. The rules are in
+[public_exposure.rs](../../../console_rs/src/repos/governance/public_exposure.rs).
+
+A path into another subscription breaks the attack path rules in both. The right to assign roles in a scope
+counts as access to every store in it.
+
+The view can't tell these cases, because the inventory doesn't have the settings:
+
+- The firewall rules of a database server are separate resources that aren't collected, so an enabled
+  server is no entry point.
+- Azure Resource Graph leaves out the access rules of web apps, so a limited app looks open.
+- A resource whose settings exceed 64 KiB is stored without them, so a very large security group counts
+  as unknown.
 
 ## Causal mechanism catalog
 

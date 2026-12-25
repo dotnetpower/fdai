@@ -206,15 +206,23 @@ pub(super) async fn enrich_multihop_graph_with_empirical_evidence(
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string();
+        let link_type = edge.get("link_type").and_then(Value::as_str).unwrap_or("");
+        // The evidence names the cause first, and a link names the holder of the reference first.
+        let (cause, effect) = if crate::repos::governance::impact_runs_to_holder(link_type) {
+            (to_id.clone(), from_id.clone())
+        } else {
+            (from_id.clone(), to_id.clone())
+        };
+        let fk = short_label(&cause).to_ascii_lowercase();
+        let tk = short_label(&effect).to_ascii_lowercase();
         if let Some(obj) = edge.as_object_mut() {
-            if let Some((w, inh)) = bitemp_map.get(&(from_id.clone(), to_id.clone())) {
+            let weighed = bitemp_map.get(&(cause, effect)).or_else(|| bitemp_map.get(&(from_id, to_id)));
+            if let Some((w, inh)) = weighed {
                 obj.insert(String::from("causal_weight"), json!(w));
                 if !inh.is_empty() {
                     obj.insert(String::from("unless_inhibitors"), json!(inh));
                 }
             }
-            let fk = short_label(&from_id).to_ascii_lowercase();
-            let tk = short_label(&to_id).to_ascii_lowercase();
             if let Some((grade, r2, lag, conf)) = causal_map.get(&(fk, tk)) {
                 obj.insert(String::from("evidence_grade"), json!(grade));
                 obj.insert(String::from("granger_r2_gain"), json!(r2));

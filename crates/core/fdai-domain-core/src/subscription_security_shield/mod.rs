@@ -165,7 +165,9 @@ pub(super) fn is_traversal_edge(rel: SecurityRelation) -> bool {
     )
 }
 
-pub(super) fn is_untrusted_entry(node: &SecurityNode) -> bool {
+/// Whether anyone on the internet, or a build machine, can start from this resource.
+#[must_use]
+pub fn is_untrusted_entry(node: &SecurityNode) -> bool {
     node.is_internet_exposed
         || node.is_azure_cloud_exposed
         || node.public_network_access_enabled
@@ -177,7 +179,9 @@ pub(super) fn is_untrusted_entry(node: &SecurityNode) -> bool {
         )
 }
 
-pub(super) fn is_sensitive_target(node: &SecurityNode) -> bool {
+/// Whether reaching this resource is worth reporting as an attack path.
+#[must_use]
+pub fn is_sensitive_target(node: &SecurityNode) -> bool {
     node.is_crown_jewel
         || node.is_evidence_store
         || matches!(
@@ -360,6 +364,37 @@ pub(super) fn build_finding(
     }
 }
 
+/// Nodes with an outgoing path of any length to a sensitive target or an RBAC mutation edge.
+/// Other nodes cannot add a finding, so following them would only use up the budget.
+fn nodes_leading_to_target<'a>(
+    snapshot: &'a SubscriptionSecuritySnapshot,
+    nodes_by_id: &BTreeMap<&str, &SecurityNode>,
+) -> BTreeSet<&'a str> {
+    let mut sources: BTreeMap<&str, Vec<&'a str>> = BTreeMap::new();
+    let mut found: BTreeSet<&'a str> = BTreeSet::new();
+    let mut open: Vec<&'a str> = Vec::new();
+    for edge in snapshot.edges.iter().filter(|e| is_traversal_edge(e.relation)) {
+        let Some(to) = nodes_by_id.get(edge.to.as_str()) else {
+            continue;
+        };
+        if edge.relation == SecurityRelation::CanMutateRbac || is_sensitive_target(to) {
+            if found.insert(&edge.from) {
+                open.push(&edge.from);
+            }
+        } else {
+            sources.entry(&edge.to).or_default().push(&edge.from);
+        }
+    }
+    while let Some(node) = open.pop() {
+        for &from in sources.get(node).into_iter().flatten() {
+            if found.insert(from) {
+                open.push(from);
+            }
+        }
+    }
+    found
+}
+
 fn discover_multi_hop_exposure_paths(
     snapshot: &SubscriptionSecuritySnapshot,
     nodes_by_id: &BTreeMap<&str, &SecurityNode>,
@@ -381,11 +416,8 @@ fn discover_multi_hop_exposure_paths(
         );
     }
 
-    for entry in &snapshot.nodes {
-        if !is_untrusted_entry(entry) {
-            continue;
-        }
-        // Direct exposed crown jewel (0-hop exposure)
+    // Report every directly exposed crown jewel before the budget can run out (0-hop exposure).
+    for entry in snapshot.nodes.iter().filter(|n| is_untrusted_entry(n)) {
         if is_sensitive_target(entry) && entry.kind != SecurityNodeKind::Internet {
             let key = (
                 String::from("AP-01"),
@@ -393,6 +425,10 @@ fn discover_multi_hop_exposure_paths(
                 entry.node_id.clone(),
             );
             if seen_pair_sigs.insert(key) {
+                // An open network alone still asks for a sign-in.
+                let only_network = !entry.is_azure_cloud_exposed
+                    && !entry.is_internet_exposed
+                    && entry.kind != SecurityNodeKind::PublicEndpoint;
                 let exposure_label = if entry.is_azure_cloud_exposed {
                     "AzureCloud service tag"
                 } else {
@@ -402,7 +438,11 @@ fn discover_multi_hop_exposure_paths(
                     snapshot,
                     FindingSpec {
                         signature_id: "AP-01",
-                        severity: AttackPathSeverity::Critical,
+                        severity: if only_network {
+                            AttackPathSeverity::High
+                        } else {
+                            AttackPathSeverity::Critical
+                        },
                         confidence_bps: 9600,
                         is_active_attack_chain: false,
                         is_canary_tripwire: false,
@@ -413,25 +453,47 @@ fn discover_multi_hop_exposure_paths(
                             SecurityRelation::ExposesToInternet
                         }],
                         mitre_techniques: &["T1190", "T1530"],
-                        blast_radius_score: 90,
+                        blast_radius_score: if only_network { 60 } else { 90 },
                         choke_point_node_id: entry.node_id.clone(),
                         recommended_action_type: default_action_for_signature(
                             "AP-01",
                             Some(entry.kind),
                         ),
-                        summary_en: format!(
-                            "Crown-jewel resource `{}` ({}) is directly exposed to {}.",
-                            entry.name, entry.resource_type, exposure_label
-                        ),
-                        summary_ko: format!(
-                            "핵심 자산 `{}`({})이(가) {}에 직접 노출되어 즉시 침투 경로가 열려 있습니다.",
-                            entry.name, entry.resource_type, exposure_label
-                        ),
+                        summary_en: if only_network {
+                            format!(
+                                "Crown-jewel resource `{}` ({}) accepts connections from every network, so only its sign-in protects it.",
+                                entry.name, entry.resource_type
+                            )
+                        } else {
+                            format!(
+                                "Crown-jewel resource `{}` ({}) is directly exposed to {}.",
+                                entry.name, entry.resource_type, exposure_label
+                            )
+                        },
+                        summary_ko: if only_network {
+                            format!(
+                                "핵심 자산 `{}`({})이(가) 모든 네트워크의 접속을 받아 로그인만으로 보호됩니다.",
+                                entry.name, entry.resource_type
+                            )
+                        } else {
+                            format!(
+                                "핵심 자산 `{}`({})이(가) {}에 직접 노출되어 즉시 침투 경로가 열려 있습니다.",
+                                entry.name, entry.resource_type, exposure_label
+                            )
+                        },
                     },
                 ));
             }
         }
+    }
 
+    let leads_to_target = nodes_leading_to_target(snapshot, nodes_by_id);
+    for entry in &snapshot.nodes {
+        if !is_untrusted_entry(entry) || !leads_to_target.contains(entry.node_id.as_str()) {
+            continue;
+        }
+        // A second path to a node finds nothing new.
+        let mut expanded: BTreeSet<&str> = BTreeSet::from([entry.node_id.as_str()]);
         // Bounded BFS multi-hop traversal to sensitive crown jewels or RBAC mutation edges
         let mut queue: VecDeque<(Vec<String>, Vec<SecurityRelation>)> = VecDeque::new();
         queue.push_back((vec![entry.node_id.clone()], Vec::new()));
@@ -469,6 +531,11 @@ fn discover_multi_hop_exposure_paths(
                             .filter(|e| {
                                 is_traversal_edge(e.relation)
                                     && !path.iter().any(|v| v == &e.to)
+                                    && (leads_to_target.contains(e.to.as_str())
+                                        || e.relation == SecurityRelation::CanMutateRbac
+                                        || nodes_by_id
+                                            .get(e.to.as_str())
+                                            .is_some_and(|n| is_sensitive_target(n)))
                             })
                             .count();
                         if extra > 0 {
@@ -489,7 +556,10 @@ fn discover_multi_hop_exposure_paths(
                 if !is_traversal_edge(edge.relation) {
                     continue;
                 }
-                if path.iter().any(|visited| visited == &edge.to) {
+                // Rights over a resource that the path already passed are still an escalation.
+                if edge.relation != SecurityRelation::CanMutateRbac
+                    && path.iter().any(|visited| visited == &edge.to)
+                {
                     continue;
                 }
                 let Some(next_node) = nodes_by_id.get(edge.to.as_str()) else {
@@ -551,6 +621,14 @@ fn discover_multi_hop_exposure_paths(
                     );
                     if seen_pair_sigs.insert(key) {
                         let choke = choose_choke_point(&next_path, &next_rels, nodes_by_id);
+                        // Closing network access does not help at an identity or a role.
+                        let action = match nodes_by_id.get(choke.as_str()).map(|n| n.kind) {
+                            Some(
+                                SecurityNodeKind::ManagedIdentity
+                                | SecurityNodeKind::RoleAssignment,
+                            ) => "remediate.right-size-role",
+                            _ => default_action_for_signature("AP-01", Some(next_node.kind)),
+                        };
                         let blast = (75_u16 + (next_rels.len() as u16).saturating_mul(5)).min(95);
                         out.push(build_finding(
                             snapshot,
@@ -565,10 +643,7 @@ fn discover_multi_hop_exposure_paths(
                                 mitre_techniques: &["T1190", "T1552.005", "T1530"],
                                 blast_radius_score: blast,
                                 choke_point_node_id: choke,
-                                recommended_action_type: default_action_for_signature(
-                                    "AP-01",
-                                    Some(next_node.kind),
-                                ),
+                                recommended_action_type: action,
                                 summary_en: format!(
                                     "Multi-hop attack path ({} hops) connects exposed `{}` to crown jewel `{}` ({}).",
                                     next_rels.len(),
@@ -589,7 +664,11 @@ fn discover_multi_hop_exposure_paths(
                     continue;
                 }
 
-                queue.push_back((next_path, next_rels));
+                if leads_to_target.contains(edge.to.as_str())
+                    && expanded.insert(edge.to.as_str())
+                {
+                    queue.push_back((next_path, next_rels));
+                }
             }
         }
     }
@@ -611,10 +690,25 @@ use temporal_and_alerting::{build_notifications, compute_choke_points};
 pub fn evaluate_subscription_defense(
     snapshot: &SubscriptionSecuritySnapshot,
 ) -> SubscriptionDefenseAssessment {
+    let budget = fdai_contracts::vuln_proof_contract::TraversalBudget::new(
+        MAX_GRAPH_HOPS,
+        fdai_contracts::vuln_proof_contract::DEFAULT_MAX_NODES,
+        MAX_TRAVERSED_PATHS,
+    );
+    evaluate_subscription_defense_within(snapshot, budget).0
+}
+
+/// `evaluate_subscription_defense` with the caller's budget. The flag is true when that budget
+/// ended the search early, so the assessment can lack attack paths.
+#[must_use]
+pub fn evaluate_subscription_defense_within(
+    snapshot: &SubscriptionSecuritySnapshot,
+    budget: fdai_contracts::vuln_proof_contract::TraversalBudget,
+) -> (SubscriptionDefenseAssessment, bool) {
     // Evidence-governed abstention gate (FDAI Principle 6): never claim a subscription is safe
     // when schema_version is unsupported, inventory is empty, or freshness violates its bound.
     if snapshot.schema_version != SUBSCRIPTION_SECURITY_SCHEMA_VERSION {
-        return SubscriptionDefenseAssessment {
+        let abstained = SubscriptionDefenseAssessment {
             schema_version: String::from(SUBSCRIPTION_SECURITY_SCHEMA_VERSION),
             subscription_id: snapshot.subscription_id.clone(),
             observed_at_ms: snapshot.observed_at_ms,
@@ -632,10 +726,11 @@ pub fn evaluate_subscription_defense(
                 snapshot.schema_version, SUBSCRIPTION_SECURITY_SCHEMA_VERSION
             )),
         };
+        return (abstained, false);
     }
 
     if snapshot.nodes.is_empty() {
-        return SubscriptionDefenseAssessment {
+        let abstained = SubscriptionDefenseAssessment {
             schema_version: String::from(SUBSCRIPTION_SECURITY_SCHEMA_VERSION),
             subscription_id: snapshot.subscription_id.clone(),
             observed_at_ms: snapshot.observed_at_ms,
@@ -652,10 +747,11 @@ pub fn evaluate_subscription_defense(
                 "incomplete_evidence: subscription ontology snapshot contains zero resources",
             )),
         };
+        return (abstained, false);
     }
 
     if snapshot.freshness_seconds > snapshot.max_freshness_seconds {
-        return SubscriptionDefenseAssessment {
+        let abstained = SubscriptionDefenseAssessment {
             schema_version: String::from(SUBSCRIPTION_SECURITY_SCHEMA_VERSION),
             subscription_id: snapshot.subscription_id.clone(),
             observed_at_ms: snapshot.observed_at_ms,
@@ -673,6 +769,7 @@ pub fn evaluate_subscription_defense(
                 snapshot.freshness_seconds, snapshot.max_freshness_seconds
             )),
         };
+        return (abstained, false);
     }
 
     let nodes_by_id: BTreeMap<&str, &SecurityNode> = snapshot
@@ -689,17 +786,15 @@ pub fn evaluate_subscription_defense(
     }
 
     let mut findings = Vec::new();
-    let _budget_receipt = discover_multi_hop_exposure_paths(
+    let receipt = discover_multi_hop_exposure_paths(
         snapshot,
         &nodes_by_id,
         &adjacency,
-        fdai_contracts::vuln_proof_contract::TraversalBudget::new(
-            MAX_GRAPH_HOPS,
-            fdai_contracts::vuln_proof_contract::DEFAULT_MAX_NODES,
-            MAX_TRAVERSED_PATHS,
-        ),
+        budget,
         &mut findings,
     );
+    let truncated =
+        receipt.observed_nodes > budget.max_nodes || receipt.observed_paths >= budget.max_paths;
     evaluate_structural_and_temporal_signatures(snapshot, &nodes_by_id, &adjacency, &mut findings);
 
     // Deterministic ordering: Canary/Active first -> Severity -> Blast Radius -> Finding ID
@@ -742,7 +837,7 @@ pub fn evaluate_subscription_defense(
         "CRITICAL_EXPOSURE"
     };
 
-    SubscriptionDefenseAssessment {
+    let assessment = SubscriptionDefenseAssessment {
         schema_version: String::from(SUBSCRIPTION_SECURITY_SCHEMA_VERSION),
         subscription_id: snapshot.subscription_id.clone(),
         observed_at_ms: snapshot.observed_at_ms,
@@ -756,7 +851,8 @@ pub fn evaluate_subscription_defense(
         posture_grade: String::from(posture_grade),
         stale_evidence_abstained: false,
         abstention_reason: None,
-    }
+    };
+    (assessment, truncated)
 }
 
 

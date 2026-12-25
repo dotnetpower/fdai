@@ -59,6 +59,7 @@
     [/^\(상위 ([\d,]+)\)$/, (_, n) => `(top ${n})`],
     [/^이벤트 읽기와 쓰기 정상 통과 · 응답 ([\d.]+) ?ms$/, (_, ms) => `Event log read and write passed, ${ms} ms response`],
     [/^최근 (?:감사 원장|운영 이력) ([\d,]+)건의 해시 연결 ([^·]+)$/, (_, n, st) => `Hash links of the last ${count(n, "record")}: ${tr(st).toLowerCase()}`],
+    [/^(?:(.+) · )?직접 영향 ([\d,]+)건?$/, (_, what, n) => (what && hangul(tr(what)) ? "" : `${what ? `${tr(what)}, ` : ""}${num(n) === 1 ? "1 direct effect" : `${n} direct effects`}`)],
     [/^([○●◐✓✕] )?(\d)단계 · (.+)$/, (_, mark, n, what) => (hangul(tr(what)) ? "" : `${mark || ""}Step ${n}: ${tr(what)}`)],
     [/^\+ (.+) → \(값 입력 필요\) \(관찰 전용 검토 초안\)$/, (_, what) => `+ ${tr(what)} → (value required) (shadow-only review draft)`],
     [/^현재 활성 T1 모델: ([^·]+?) · (.+) · 배포된 후보 ([\d,]+)개$/, (_, m, why, n) => `Active T1 model: ${m} · ${tr(why)} · ${count(n, "deployed candidate")}`],

@@ -2,13 +2,15 @@
 //!
 //! Every construct is either parsed exactly or rejected with its line number, so a catalog value is
 //! never dropped or truncated silently. Supported: block mappings and sequences, literal and folded
-//! block scalars, plain and quoted scalars that wrap over several lines, flow collections, and
-//! comments. Anchors, aliases, tags, and multiple documents are rejected.
+//! block scalars, plain and quoted scalars that wrap over several lines, flow collections,
+//! comments, and an anchor or alias that is the whole value of a block key or item. Merge keys,
+//! tags, and multiple documents are rejected.
 //!
 //! Two deliberate differences from YAML: block scalars never keep their final line break, because
 //! catalog text is compared and displayed as trimmed text, and dates stay strings.
 
 use fdai_http_runtime::serde_json::{Map, Number, Value};
+use std::collections::HashMap;
 
 const MAX_DEPTH: usize = 64;
 
@@ -22,6 +24,7 @@ pub fn parse(text: &str) -> Result<Value, String> {
             .collect(),
         idx: 0,
         depth: 0,
+        anchors: HashMap::new(),
     };
     parser.skip_blank();
     if parser.current().is_some_and(|line| line.trim_end() == "---") {
@@ -43,6 +46,7 @@ struct Parser {
     lines: Vec<String>,
     idx: usize,
     depth: usize,
+    anchors: HashMap<String, Value>,
 }
 
 impl Parser {
@@ -144,6 +148,9 @@ impl Parser {
             let Some((key, offset)) = split_key(body).map_err(|e| self.error(&e))? else {
                 return Err(self.error("expected `key: value`"));
             };
+            if key == "<<" || body.starts_with(['&', '*', '!']) {
+                return Err(self.error("merge keys and anchored or tagged keys are not supported"));
+            }
             let value = if is_blank_or_comment(&body[offset..]) {
                 self.idx += 1;
                 self.skip_blank();
@@ -185,11 +192,39 @@ impl Parser {
                 self.idx += 1;
                 Ok(value)
             }
-            Some(b'&' | b'*' | b'!' | b'%' | b'@' | b'`') => {
-                Err(self.error("anchors, aliases, tags, and reserved indicators are not supported"))
+            Some(b'&') => self.anchored(start, min_indent),
+            Some(b'*') => {
+                let name = strip_plain_comment(&line[start + 1..]).trim();
+                let Some(value) = self.anchors.get(name).cloned() else {
+                    return Err(self.error("alias of an unknown anchor"));
+                };
+                self.idx += 1;
+                Ok(value)
+            }
+            Some(b'!' | b'%' | b'@' | b'`') => {
+                Err(self.error("tags and reserved indicators are not supported"))
             }
             _ => self.plain(min_indent),
         }
+    }
+
+    /// Parse the value behind `&name` and remember it for later aliases.
+    fn anchored(&mut self, start: usize, min_indent: usize) -> Result<Value, String> {
+        let after = &self.current().unwrap_or("")[start + 1..];
+        let end = after.find(char::is_whitespace).unwrap_or(after.len());
+        let name = after[..end].to_string();
+        if name.is_empty() {
+            return Err(self.error("anchor without a name"));
+        }
+        let value = if is_blank_or_comment(&after[end..]) {
+            self.idx += 1;
+            self.node(min_indent)?
+        } else {
+            self.blank_before(start + 1 + end);
+            self.inline(min_indent)?
+        };
+        self.anchors.insert(name, value.clone());
+        Ok(value)
     }
 
     fn plain(&mut self, min_indent: usize) -> Result<Value, String> {
@@ -548,6 +583,7 @@ fn split_key(body: &str) -> Result<Option<(String, usize)>, String> {
             lines: vec![body.to_string()],
             idx: 0,
             depth: 0,
+            anchors: HashMap::new(),
         };
         let mut flow = Flow {
             parser: &mut single,
@@ -717,9 +753,30 @@ mod tests {
     }
 
     #[test]
+    fn an_alias_repeats_the_anchored_value() {
+        let doc = parse(concat!(
+            "- map: &m # shared\n    k: 1\n    l: [a]\n  text: &t plain words\n",
+            "- map: *m # same\n  text: *t\n- &item\n  k: 2\n- *item\n",
+        ))
+        .expect("parse");
+        assert_eq!(
+            doc,
+            json!([
+                {"map": {"k": 1, "l": ["a"]}, "text": "plain words"},
+                {"map": {"k": 1, "l": ["a"]}, "text": "plain words"},
+                {"k": 2},
+                {"k": 2},
+            ])
+        );
+    }
+
+    #[test]
     fn unsupported_or_malformed_input_is_rejected_with_its_line() {
         for (text, line) in [
-            ("a: 1\nb: &anchor x\n", 2),
+            ("a: 1\nb: *unknown\n", 2),
+            ("a: &x\n  k: 1\nb:\n  <<: *x\n", 4),
+            ("- &x k: 1\n", 1),
+            ("a: [&x 1]\n", 1),
             ("a: 1\njust text\n", 2),
             ("a: 1\n  b: 2\n", 2),
             ("a: b: c\n", 1),
@@ -763,6 +820,7 @@ mod tests {
             "vocabulary/interface-types",
             "vocabulary/link-types",
             "vocabulary/object-types",
+            "vocabulary/provider-relationship-mappings",
             "workflows",
         ] {
             walk(&root.join("rule-catalog").join(dir), &mut files);

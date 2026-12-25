@@ -358,3 +358,45 @@ fn wave9_inverted_anchor_index_greedy_kcut_and_brier_settlement() {
     assert!(!drift_improved.security_posture_regressed);
     assert_eq!(drift_improved.remediated_paths.len(), 1);
 }
+
+#[test]
+fn links_that_lead_to_no_crown_jewel_do_not_slow_down_the_path_search() {
+    let node = |id: String, kind: &str| OntologySecurityNode {
+        name: id.clone(),
+        resource_id: id,
+        resource_type: kind.into(),
+        ..Default::default()
+    };
+    let edge = |src: String, dst: String| OntologySecurityEdge {
+        src_id: src,
+        dst_id: dst,
+        relation_type: "depends_on".into(),
+        inhibitor_key: None,
+    };
+    // Five layers of 40 services, all linked: 40^5 dead ends from the workload.
+    let mut nodes = vec![node("web".into(), "compute.vm"), node("kv".into(), "secret-store")];
+    let mut edges = Vec::new();
+    for layer in 0..5 {
+        for i in 0..40 {
+            nodes.push(node(format!("l{layer}-{i}"), "compute.vm"));
+            for j in 0..40 {
+                let from = if layer == 0 { "web".into() } else { format!("l{}-{j}", layer - 1) };
+                edges.push(edge(from, format!("l{layer}-{i}")));
+            }
+        }
+    }
+    // The only path has the greatest length, and a longer one is out of reach.
+    for (src, dst) in [("web", "p1"), ("p1", "p2"), ("p2", "p3"), ("p3", "p4"), ("p4", "kv"), ("p4", "p5"), ("p5", "kv")] {
+        edges.push(edge(src.into(), dst.into()));
+    }
+    nodes.extend((1..=5).map(|i| node(format!("p{i}"), "compute.vm")));
+    let finding = SecurityFindingSignal {
+        finding_id: "f1".into(),
+        severity: "high".into(),
+        deployed_workloads: vec!["web".into()],
+        ..Default::default()
+    };
+    let report = discover_chained_attack_paths(&[finding], &nodes, &edges, 0.14);
+    let chains: Vec<_> = report.attack_paths.iter().map(|p| p.node_chain.join(" ")).collect();
+    assert_eq!(chains, ["web p1 p2 p3 p4 kv"]);
+}
