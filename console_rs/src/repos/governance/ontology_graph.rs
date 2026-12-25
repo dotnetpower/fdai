@@ -797,6 +797,8 @@ const ONTO_PRIO_TIER0_PAT_CSV: &str = "virtualmachines,managedclusters,storageac
 const ONTO_PRIO_TIER1_CSV: &str = "network.vnet,network.subnet,network.nsg,network.firewall-policy,network.nat-gateway,network.bastion-host,network.private-endpoint,network.route-table,network.dns-zone,network.private-dns-zone,network.registered-domain,log-workspace,application-insights,anomaly-alert-rule,action-group,data-collection-rule,observability.network-monitor";
 const ONTO_PRIO_TIER1_PAT_CSV: &str = "virtualnetworks,subnets,networksecuritygroups,firewallpolicies,natgateways,bastionhosts,privateendpoints,routetables,dnszones,privatednszones,operationalinsights,insights/components,metricalerts,actiongroups,datacollectionrules";
 
+/// Rust mirror of [`sql_ontology_resource_priority_case`]; tests use it to check the tier tables.
+#[cfg(test)]
 pub(super) fn ontology_resource_priority_rank(rt: &str, center_is_subscription: bool) -> u8 {
     let low = rt.trim().to_ascii_lowercase();
     if ONTO_PRIO_TIER4_CSV.split(',').any(|x| x == low)
@@ -840,6 +842,7 @@ pub(super) fn sql_ontology_resource_priority_case(
             .collect::<Vec<_>>()
             .join(", ")
     };
+    let sql_pat = |csv: &str| -> String { csv.replace('.', "\\.").replace(',', "|") };
     let expr = format!("lower(COALESCE({type_expr}, ''))");
     let sub_rg_clause = if center_is_subscription {
         format!("WHEN {expr} IN ('resource-group', 'resourcegroup') OR {expr} LIKE '%/resourcegroups' THEN 0 ")
@@ -850,13 +853,16 @@ pub(super) fn sql_ontology_resource_priority_case(
     let t3 = sql_in(ONTO_PRIO_TIER3_CSV);
     let t0 = sql_in(ONTO_PRIO_TIER0_CSV);
     let t1 = sql_in(ONTO_PRIO_TIER1_CSV);
+    let p3 = sql_pat(ONTO_PRIO_TIER3_PAT_CSV);
+    let p0 = sql_pat(ONTO_PRIO_TIER0_PAT_CSV);
+    let p1 = sql_pat(ONTO_PRIO_TIER1_PAT_CSV);
     format!(
         "CASE \
          WHEN {expr} IN ({t4}) OR {expr} LIKE 'arm.resourcechange.%' OR {expr} LIKE '%role-assignment%' OR {expr} LIKE '%roleassignment%' THEN 4 \
-         WHEN {expr} IN ({t3}) OR {expr} ~ '(microsoft\\.compute/disks|networkinterfaces|publicipaddresses|virtualnetworklinks|privatednszonegroups|virtualmachines/extensions)' THEN 3 \
+         WHEN {expr} IN ({t3}) OR {expr} ~ '({p3})' THEN 3 \
          {sub_rg_clause}\
-         WHEN {expr} IN ({t0}) OR {expr} ~ '(virtualmachines|managedclusters|storageaccounts|keyvault|dbforpostgresql|sql|cosmos|redis|applicationgateways|apimanagement|frontdoor)' THEN 0 \
-         WHEN {expr} IN ({t1}) OR {expr} ~ '(virtualnetworks|subnets|networksecuritygroups|firewallpolicies|natgateways|bastionhosts|privateendpoints|routetables|dnszones|privatednszones|operationalinsights|insights/components|metricalerts|actiongroups|datacollectionrules)' THEN 1 \
+         WHEN {expr} IN ({t0}) OR {expr} ~ '({p0})' THEN 0 \
+         WHEN {expr} IN ({t1}) OR {expr} ~ '({p1})' THEN 1 \
          WHEN {expr} IN ('resource-group', 'resourcegroup', 'subscription', 'managed-identity', 'managed-certificate') OR {expr} ~ '(userassignedidentities|managedidentities|resourcegroups|subscriptions)' THEN 2 \
          ELSE 2 END"
     )

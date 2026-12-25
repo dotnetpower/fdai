@@ -12,7 +12,7 @@ use fdai_domain_core::gpu_driver_verification::{
     GpuDriverObservation, LOG_ANALYTICS_NVIDIA_DRIVER_KQL,
 };
 use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgConnectionConfig, PgWireClient};
-use fdai_http_runtime::serde_json::{self, json, Value};
+use fdai_http_runtime::serde_json::{json, Value};
 
 /// Builds deterministic `state_kv` key/payload pairs for passive GPU driver observations.
 #[must_use]
@@ -132,6 +132,7 @@ pub async fn extract_and_persist_log_analytics_gpu_drivers(
 mod tests {
     use super::*;
     use fdai_domain_core::gpu_driver_verification::GpuDriverSourceTier;
+    use fdai_http_runtime::serde_json;
 
     #[test]
     fn defender_rows_produce_zero_touch_state_kv_records() {

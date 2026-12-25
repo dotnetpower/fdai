@@ -469,6 +469,9 @@ fn ontology_resource_priority_orders_workloads_network_ancillary_and_rbac() {
     assert!(sql_default.contains("'authorization.role-assignment'"));
     assert!(sql_default.contains("'inventory.delta'"));
     assert!(sql_default.contains("arm.resourcechange.%"));
+    assert!(sql_default.contains("~ '(microsoft\\.compute/disks|networkinterfaces|publicipaddresses|virtualnetworklinks|privatednszonegroups|virtualmachines/extensions)' THEN 3"));
+    assert!(sql_default.contains("~ '(virtualmachines|managedclusters|storageaccounts|keyvault|dbforpostgresql|sql|cosmos|redis|applicationgateways|apimanagement|frontdoor)' THEN 0"));
+    assert!(sql_default.contains("~ '(virtualnetworks|subnets|networksecuritygroups|firewallpolicies|natgateways|bastionhosts|privateendpoints|routetables|dnszones|privatednszones|operationalinsights|insights/components|metricalerts|actiongroups|datacollectionrules)' THEN 1"));
     assert!(!sql_default.contains("WHEN lower(COALESCE(r.rtype, '')) IN ('resource-group', 'resourcegroup') OR lower(COALESCE(r.rtype, '')) LIKE '%/resourcegroups' THEN 0"));
 
     let sql_sub = ontology_graph::sql_ontology_resource_priority_case("r.rtype", true);
