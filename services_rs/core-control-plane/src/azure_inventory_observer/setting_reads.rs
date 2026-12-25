@@ -1,6 +1,7 @@
 //! Reads the settings the rules judge but Azure Resource Graph does not return with a resource:
 //! diagnostic settings, blob protection, PostgreSQL TLS, SQL encryption and auditing, the age of
-//! Key Vault secrets, disk backup, and how privileged subscription roles are granted.
+//! Key Vault secrets, disk backup, how privileged subscription roles are granted, and what each
+//! assigned role permits. Resource Graph lists the definitions of custom roles only.
 //!
 //! Every read is a GET or a Resource Graph query that the `Reader` role allows. A key vault listing
 //! goes through ARM, which returns secret attributes and never a secret value.
@@ -51,6 +52,7 @@ pub(super) enum SettingRead {
     SqlAuditing,
     SecretAge,
     PrivilegedRoleGrants,
+    RolePermissions,
 }
 
 /// The settings to read for one Resource Graph row.
@@ -69,8 +71,18 @@ fn reads_for(row: &Value) -> Vec<SettingRead> {
             vec![DiagnosticSettings, SqlEncryption, SqlAuditing]
         }
         "microsoft.resources/subscriptions" => vec![PrivilegedRoleGrants],
+        "microsoft.authorization/roleassignments" => vec![RolePermissions],
         _ => Vec::new(),
     }
+}
+
+/// The resource a read asks Azure about. Assignments of one role share a single read.
+fn target(row: &Value, read: SettingRead) -> Option<&str> {
+    let id = match read {
+        SettingRead::RolePermissions => row.pointer("/properties/roleDefinitionId"),
+        _ => row.get("id"),
+    };
+    id.and_then(Value::as_str).filter(|id| id.starts_with('/'))
 }
 
 #[derive(Debug)]
@@ -197,6 +209,7 @@ impl Reader<'_> {
                     ))
                     .await?,
             )?,
+            SettingRead::RolePermissions => role_permissions(&self.get(id, "2022-04-01").await?)?,
         };
         match settings {
             Value::Object(settings) => Some(settings),
@@ -306,6 +319,24 @@ fn role_grants(rows: &[Value]) -> Option<Value> {
     Some(json!({ "role_assignments": grants }))
 }
 
+fn role_permissions(answer: &Value) -> Option<Value> {
+    let role = &answer["properties"];
+    let permissions = role["permissions"].as_array()?;
+    let all = |key: &str| -> Vec<Value> {
+        permissions
+            .iter()
+            .filter_map(|p| p[key].as_array())
+            .flatten()
+            .cloned()
+            .collect()
+    };
+    Some(json!({
+        "role_name": role["roleName"].as_str()?,
+        "role_actions": all("actions"),
+        "role_data_actions": all("dataActions"),
+    }))
+}
+
 /// Whether each disk has a backup, by lower-case disk id. A disk that belongs to a scale set
 /// instance is left out: its instance is replaced, not restored.
 fn disk_backup(backups: &[Value], disks: &[Value]) -> BTreeMap<String, bool> {
@@ -373,9 +404,10 @@ pub(super) async fn add_observed_settings(
     let known: Vec<(usize, ReadKey)> = rows
         .iter()
         .enumerate()
-        .filter_map(|(index, row)| Some((index, arm_id(row)?.to_ascii_lowercase(), row)))
-        .flat_map(|(index, id, row)| {
-            reads_for(row).into_iter().map(move |read| (index, (id.clone(), read)))
+        .flat_map(|(index, row)| {
+            reads_for(row)
+                .into_iter()
+                .filter_map(move |read| Some((index, (target(row, read)?.to_ascii_lowercase(), read))))
         })
         .collect();
     cache.with(|entries| {
@@ -384,13 +416,17 @@ pub(super) async fn add_observed_settings(
     });
 
     let shared: &[Value] = rows;
-    let reads = futures_util::stream::iter(
-        known.iter().filter(|(_, key)| cache.is_due(key)).take(MAX_READS_PER_CYCLE),
-    )
+    let mut asked = std::collections::HashSet::new();
+    let due: Vec<&(usize, ReadKey)> = known
+        .iter()
+        .filter(|(_, key)| cache.is_due(key) && asked.insert(key))
+        .take(MAX_READS_PER_CYCLE)
+        .collect();
+    let reads = futures_util::stream::iter(due)
     .for_each_concurrent(MAX_CONCURRENT_READS, |(index, key)| {
         let (reader, row) = (&reader, &shared[*index]);
         async move {
-            if let Some(id) = arm_id(row) {
+            if let Some(id) = target(row, key.1) {
                 let answer = reader.read(id, row, key.1).await;
                 cache.record(key.clone(), answer);
             }

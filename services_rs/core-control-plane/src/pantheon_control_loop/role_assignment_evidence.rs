@@ -7,6 +7,7 @@
 //! the assignment, in `azure_inventory_observer::setting_reads`.
 
 use super::*;
+use crate::azure_inventory_observer::setting_reads::OBSERVED_SETTINGS_KEY;
 use fdai_domain_core::subscription_security_shield::mandatory_monitoring::activity_log_rules::{
     CONTRIBUTOR_ROLE_DEF_GUID, OWNER_ROLE_DEF_GUID, RBAC_ADMIN_ROLE_DEF_GUID,
     USER_ACCESS_ADMIN_ROLE_DEF_GUID,
@@ -193,7 +194,21 @@ impl RoleAssignmentEvidence {
             ) else {
                 continue;
             };
-            let role = role_definition(&last_segment(definition_id), &collected);
+            let mut role = role_definition(&last_segment(definition_id), &collected);
+            // Resource Graph lists custom roles only, so the inventory reads the other definitions
+            // apart and keeps what they permit on the assignment.
+            let read = &arm[OBSERVED_SETTINGS_KEY];
+            if let (None, Some(name), Some(actions), Some(data_actions)) = (
+                &role.actions,
+                read["role_name"].as_str(),
+                read["role_actions"].as_array(),
+                read["role_data_actions"].as_array(),
+            ) {
+                role = RoleDefinition {
+                    name: name.to_string(),
+                    actions: Some((actions.clone(), data_actions.clone())),
+                };
+            }
             let reach = reach(scope);
             let mut assignment = json!({
                 "role_name": role.name,

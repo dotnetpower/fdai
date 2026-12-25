@@ -209,6 +209,13 @@ fn role_rules_abstain_until_the_roles_are_known() {
     let unknown = [observer, role("p-1", "unknown", RG)];
     assert!(observed(&unknown, "role_assignments"));
     assert!(!observed(&unknown, "role_assignment_actions"));
+    // The inventory reads the definition of a built-in role apart and keeps it on the assignment.
+    let mut built_in = role("p-1", "unknown", RG);
+    built_in[OBSERVED_SETTINGS_KEY] =
+        json!({ "role_name": "AcrPull", "role_actions": ["pull/read"], "role_data_actions": [] });
+    let input = with_roles("managed-identity", &[unknown[0].clone(), built_in]);
+    assert!(input.observed_props.contains("role_assignment_actions"));
+    assert!(input.rego_input.to_string().contains("AcrPull"));
 }
 
 /// The proof for one catalog rule. A rule missing here fails the test below, so a new policy

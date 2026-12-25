@@ -201,6 +201,28 @@ fn role_grants_keep_no_personal_data() {
     assert!(role_grants(&[json!({ "properties": { "principalType": "User" } })]).is_none());
 }
 
+#[tokio::test]
+async fn assignments_of_one_role_share_one_read_of_its_permissions() {
+    let (base, calls) = azure(|path, _| {
+        path.ends_with("/pull").then(|| {
+            json!({ "properties": { "roleName": "AcrPull", "permissions": [
+                { "actions": ["registries/pull/read"], "dataActions": [] } ] } })
+        })
+    })
+    .await;
+    let assignment = |id: &str, role: &str| {
+        json!({ "id": id, "type": "microsoft.authorization/roleassignments", "properties": {
+            "roleDefinitionId": format!("/providers/Microsoft.Authorization/RoleDefinitions/{role}") } })
+    };
+    let mut rows = vec![assignment("/a", "pull"), assignment("/b", "pull"), assignment("/c", "gone")];
+    read(&SettingReadCache::default(), &base, &mut rows).await;
+    let expected = json!({ "role_name": "AcrPull", "role_actions": ["registries/pull/read"], "role_data_actions": [] });
+    assert_eq!(observed(&rows[0]), &expected);
+    assert_eq!(observed(&rows[1]), &expected);
+    assert!(observed(&rows[2]).is_null());
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+}
+
 #[test]
 fn storage_logs_are_read_where_azure_configures_them() {
     let source = |kind: &str| {
