@@ -3,11 +3,13 @@
 //! An execution is reserved before the provider is called and every later step is one more audit
 //! revision. After a restart, the same request finds its execution again and never repeats it.
 
-use fdai_contracts::digest::sha256_prefixed_hex;
+use fdai_agents::python_task::PythonTask;
+use fdai_contracts::digest::{sha256_hex_raw, sha256_prefixed_hex};
 use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgConnectionConfig, PgWireClient};
 use fdai_http_runtime::serde_json::{self, Value};
 
-const PREFIX: &str = "runtime:isolated-executor";
+/// The executor's role may write only keys with this start.
+const PREFIX: &str = "isolated-executor";
 /// Decisions older than this no longer allow a change.
 const EVIDENCE_LIFETIME: &str = "24 hours";
 
@@ -260,6 +262,32 @@ impl Store {
     }
 
     /// The subscription of a resource in the current inventory.
+    /// The stored Python task, only when its content still has the hash in its reference.
+    pub(crate) async fn python_task(&self, reference: &str) -> Result<Option<PythonTask>, String> {
+        let manifest = match self {
+            #[cfg(test)]
+            Self::Memory(memory) => {
+                let memory = memory.lock().unwrap_or_else(|e| e.into_inner());
+                memory.values.get(&format!("task:{reference}")).map(Value::to_string)
+            }
+            _ => self
+                .rows(&format!(
+                    "SELECT manifest::text FROM python_task_artifact WHERE artifact_ref = {}",
+                    pg_quote_literal(reference)
+                ))
+                .await?
+                .into_iter()
+                .next()
+                .and_then(|row| row.into_iter().next())
+                .flatten(),
+        };
+        let task = manifest.and_then(|text| serde_json::from_str::<PythonTask>(&text).ok());
+        Ok(task.filter(|task| {
+            let hash = sha256_hex_raw(task.canonical().as_bytes());
+            task.check().is_ok() && task.reference(&hash) == reference
+        }))
+    }
+
     pub(crate) async fn subscription_of(&self, target: &str) -> Result<Option<String>, String> {
         #[cfg(test)]
         if let Self::Memory(memory) = self {

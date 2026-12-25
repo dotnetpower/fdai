@@ -275,6 +275,7 @@
     "services/0167_branches__core-control-plane__versions__20261201_core_telemetry_wave23.sql",
     "services/0168_branches__core-control-plane__versions__20261224_core_mandatory_monitoring_state.sql",
     "services/0169_branches__core-control-plane__versions__20261225_core_agent_events.sql",
-    "0012_service_health_ontology_types.sql"
+    "0012_service_health_ontology_types.sql",
+    "services/0170_branches__isolated-executor__versions__20261225_executor_agent_evidence.sql"
   ]
 }

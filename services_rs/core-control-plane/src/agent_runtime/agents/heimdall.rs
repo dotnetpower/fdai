@@ -297,6 +297,10 @@ async fn check_effects(tx: &mut AgentTx<'_>) -> Result<(), String> {
             let drill = tx.state(&format!("experiment:{}", text(&run, "resource_ref"))).await?;
             anomalies = json!(drill.map_or(0, |drill| drill["anomalies"].as_i64().unwrap_or(0)));
         }
+        let planned =
+            change::plan(text(&run, "action_type"), text(&run, "resource_ref"), &run["parameters"]);
+        // The inventory never shows what a program did, so waiting for it proves nothing.
+        let late = late || matches!(planned, Ok(Some(change)) if !change.leaves_a_trace());
         let outcome = match (effect_is_visible(tx, &run).await?, late) {
             (Some(true), _) => "verified",
             // An old inventory proves nothing, so a good change is not undone because of it.

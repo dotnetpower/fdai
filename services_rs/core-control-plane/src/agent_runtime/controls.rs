@@ -20,10 +20,10 @@ use fdai_http_runtime::json_no_store;
 use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgWireClient};
 use fdai_http_runtime::serde_json::{self, json, Value};
 
-type Runtime = State<Option<AgentRuntime>>;
+pub(super) type Runtime = State<Option<AgentRuntime>>;
 
 /// A refusal has a stable code and a sentence that tells the operator what to do.
-type Refusal = (StatusCode, &'static str, String);
+pub(super) type Refusal = (StatusCode, &'static str, String);
 
 pub(super) fn routes(runtime: Option<AgentRuntime>) -> Router {
     Router::new()
@@ -33,10 +33,11 @@ pub(super) fn routes(runtime: Option<AgentRuntime>) -> Router {
         .route("/internal/agents/redrive", post(post_redrive))
         .route("/internal/agents/kill-switch", post(post_kill_switch))
         .route("/internal/agents/action-mode", post(post_action_mode))
+        .merge(super::tasks::routes())
         .with_state(runtime)
 }
 
-fn respond(result: Result<Value, Refusal>) -> Response {
+pub(super) fn respond(result: Result<Value, Refusal>) -> Response {
     match result {
         Ok(body) => json_no_store(StatusCode::OK, body),
         Err((status, code, message)) => {
@@ -45,17 +46,17 @@ fn respond(result: Result<Value, Refusal>) -> Response {
     }
 }
 
-fn unavailable<E>(_: E) -> Refusal {
+pub(super) fn unavailable<E>(_: E) -> Refusal {
     let message = String::from("The agents' database is not available. Try again.");
     (StatusCode::SERVICE_UNAVAILABLE, "agent_runtime_unavailable", message)
 }
 
-fn invalid(message: &str) -> Refusal {
+pub(super) fn invalid(message: &str) -> Refusal {
     (StatusCode::BAD_REQUEST, "invalid_request", message.to_string())
 }
 
 /// Who asks, and why. Both go to the audit chain.
-fn requester(body: &Value) -> Result<(String, String), Refusal> {
+pub(super) fn requester(body: &Value) -> Result<(String, String), Refusal> {
     let field = |name: &str| body[name].as_str().map(str::trim).unwrap_or("").to_string();
     let (actor, reason) = (field("actor"), field("reason"));
     if actor.is_empty() || reason.is_empty() || actor.len() > 200 || reason.len() > 1000 {
@@ -64,12 +65,13 @@ fn requester(body: &Value) -> Result<(String, String), Refusal> {
     Ok((actor, reason))
 }
 
-use crate::effect_observation_gateway::{
-    require_internal_control_operator as operator, require_internal_control_owner as owner,
+pub(super) use crate::effect_observation_gateway::{
+    require_internal_control_operator as operator_request,
+    require_internal_control_owner as owner_request,
 };
 
 async fn get_controls(State(runtime): Runtime, headers: HeaderMap) -> Response {
-    if let Err(response) = operator(&headers).await {
+    if let Err(response) = operator_request(&headers).await {
         return response;
     }
     respond(match runtime {
@@ -79,7 +81,7 @@ async fn get_controls(State(runtime): Runtime, headers: HeaderMap) -> Response {
 }
 
 async fn post_redrive(State(runtime): Runtime, headers: HeaderMap) -> Response {
-    if let Err(response) = operator(&headers).await {
+    if let Err(response) = operator_request(&headers).await {
         return response;
     }
     let redriven = async {
@@ -94,7 +96,7 @@ async fn post_redrive(State(runtime): Runtime, headers: HeaderMap) -> Response {
 }
 
 async fn post_what_if(State(runtime): Runtime, headers: HeaderMap, Json(body): Json<Value>) -> Response {
-    if let Err(response) = operator(&headers).await {
+    if let Err(response) = operator_request(&headers).await {
         return response;
     }
     respond(match runtime {
@@ -104,7 +106,7 @@ async fn post_what_if(State(runtime): Runtime, headers: HeaderMap, Json(body): J
 }
 
 async fn post_kill_switch(State(runtime): Runtime, headers: HeaderMap, Json(body): Json<Value>) -> Response {
-    if let Err(response) = owner(&headers).await {
+    if let Err(response) = owner_request(&headers).await {
         return response;
     }
     respond(match runtime {
@@ -114,7 +116,7 @@ async fn post_kill_switch(State(runtime): Runtime, headers: HeaderMap, Json(body
 }
 
 async fn post_action_mode(State(runtime): Runtime, headers: HeaderMap, Json(body): Json<Value>) -> Response {
-    if let Err(response) = owner(&headers).await {
+    if let Err(response) = owner_request(&headers).await {
         return response;
     }
     respond(match runtime {
@@ -124,7 +126,7 @@ async fn post_action_mode(State(runtime): Runtime, headers: HeaderMap, Json(body
 }
 
 async fn post_rule_draft(State(runtime): Runtime, headers: HeaderMap, Json(body): Json<Value>) -> Response {
-    if let Err(response) = owner(&headers).await {
+    if let Err(response) = owner_request(&headers).await {
         return response;
     }
     respond(match runtime {
@@ -185,14 +187,15 @@ impl AgentRuntime {
             .map(|row| {
                 let evidence = Evidence::of(row, 2);
                 let name = cell(row, 0);
+                let executable = EXECUTABLE_ACTIONS.contains(&name);
                 json!({
                     "action_type": name, "description": cell(row, 1),
                     "mode": if cell(row, 6) == "enforce" { "enforce" } else { "shadow" },
-                    "executable": EXECUTABLE_ACTIONS.contains(&name),
+                    "executable": executable,
                     "decided": evidence.decided, "agreed": evidence.agreed,
                     "accuracy": evidence.accuracy(),
                     "min_shadow_samples": evidence.min_samples,
-                    "min_accuracy": evidence.min_accuracy, "ready": evidence.is_enough(),
+                    "min_accuracy": evidence.min_accuracy, "ready": executable && evidence.is_enough(),
                     "changed_by": cell(row, 7), "reason": cell(row, 8), "changed_at": row.get(9),
                 })
             })
@@ -414,6 +417,19 @@ impl AgentRuntime {
         .map_err(unavailable)?
         .rows;
         rows.first().map(|row| Evidence::of(row, 0)).ok_or_else(unknown_action)
+    }
+
+    /// Runs one statement that returns a row for each change, and records who asked for it.
+    pub(super) async fn store_with_event(
+        &self,
+        sql: &str,
+        about: &str,
+        payload: Value,
+    ) -> Result<bool, Refusal> {
+        self.store_control(Control {
+            key: about, setting: None, payload, rule: None, sql: sql.to_string(), judge_again: None,
+        })
+        .await
     }
 
     async fn store_setting(

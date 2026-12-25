@@ -3,7 +3,10 @@
 //! Every action here is reversible: the value before the change is read first, and a rollback
 //! restores it only while the resource still holds the value that this executor wrote.
 
-use fdai_agents::change::{find_tag, zones, Change, Write, DRILL_ALLOWED, DRILL_TAG};
+use fdai_agents::change::{
+    find_tag, zones, Change, Write, DRILL_ALLOWED, DRILL_TAG, TASK_FAILED, TASK_SUCCEEDED,
+};
+use fdai_agents::python_task::machine_is_ready;
 use fdai_contracts::digest::sha256_hex_raw;
 use fdai_http_runtime::{model_provisioning::AzureAuthMode, KeylessAzureAdapter};
 use fdai_http_runtime::http_body_util::{BodyExt as _, Full, Limited};
@@ -17,6 +20,7 @@ const TAGS: &str = "/providers/Microsoft.Resources/tags/default?api-version=2021
 const VM_API: &str = "2024-07-01";
 const POSTGRES_API: &str = "2024-08-01";
 const CALL_TIMEOUT: Duration = Duration::from_secs(6);
+const MAX_REPORT_CHARS: usize = 2000;
 const MAX_ANSWER_BYTES: usize = 1024 * 1024;
 /// Without a managed identity, wait before asking for a token again.
 const TOKEN_RETRY: Duration = Duration::from_secs(60);
@@ -35,6 +39,23 @@ pub(crate) struct Seen {
     pub(crate) value: Value,
     /// False while Azure still works on an earlier request.
     pub(crate) settled: bool,
+    /// What a finished task left behind.
+    pub(crate) report: Value,
+}
+
+impl Seen {
+    fn new(value: Value, settled: bool) -> Self {
+        Self { value, settled, report: Value::Null }
+    }
+}
+
+/// The end of a text, cut at a character.
+fn tail(text: &str) -> String {
+    text.chars().skip(text.chars().count().saturating_sub(MAX_REPORT_CHARS)).collect()
+}
+
+fn task_path(scope: &str, run: &str) -> String {
+    format!("{scope}/runCommands/fdai-{run}?api-version={VM_API}")
 }
 
 /// Sets one value inside a document and creates the objects on the way to it.
@@ -195,16 +216,16 @@ impl Azure {
         };
         Ok(match change {
             Change::Tag { name, .. } => {
-                Seen { value: self.tag(scope, name).await?, settled: true }
+                Seen::new(self.tag(scope, name).await?, true)
             }
             Change::Setting { part, api, pointer, absent, .. } => {
                 let answer = self.get(&format!("{scope}{part}?api-version={api}")).await?;
                 let known = answer.pointer(pointer).filter(|value| !value.is_null());
-                Seen { value: known.unwrap_or(absent).clone(), settled: settled(&answer) }
+                Seen::new(known.unwrap_or(absent).clone(), settled(&answer))
             }
             Change::Capacity { api, .. } => {
                 let answer = self.get(&format!("{scope}?api-version={api}")).await?;
-                Seen { value: answer["sku"]["capacity"].clone(), settled: settled(&answer) }
+                Seen::new(answer["sku"]["capacity"].clone(), settled(&answer))
             }
             Change::Power { .. } => {
                 let path = format!("{scope}/instanceView?api-version={VM_API}");
@@ -212,11 +233,38 @@ impl Azure {
                 let state = answer["statuses"].as_array().into_iter().flatten().find_map(|status| {
                     status["code"].as_str().and_then(|code| code.strip_prefix("PowerState/"))
                 });
-                Seen { value: json!(state), settled: true }
+                Seen::new(json!(state), true)
             }
             Change::Failover => {
                 let answer = self.get(&format!("{scope}?api-version={POSTGRES_API}")).await?;
-                Seen { value: json!(zones(&answer["properties"])), settled: true }
+                Seen::new(json!(zones(&answer["properties"])), true)
+            }
+            Change::Task { run, .. } => {
+                let path = format!("{}&$expand=instanceView", task_path(scope, run));
+                let answer = match self.get(&path).await {
+                    Err(ProviderError::Refused(reason)) if reason.starts_with("azure_404") => {
+                        return Ok(Seen::new(Value::Null, true))
+                    }
+                    answer => answer?,
+                };
+                let view = &answer["properties"]["instanceView"];
+                let (value, settled) = match view["executionState"].as_str().unwrap_or("") {
+                    "Succeeded" if view["exitCode"].as_i64().unwrap_or(0) == 0 => {
+                        (TASK_SUCCEEDED, true)
+                    }
+                    "Succeeded" | "Failed" | "TimedOut" | "Canceled" => (TASK_FAILED, true),
+                    // Azure could not even start it.
+                    _ if answer["properties"]["provisioningState"] == "Failed" => {
+                        (TASK_FAILED, true)
+                    }
+                    _ => ("running", false),
+                };
+                let text = |name: &str| tail(view[name].as_str().unwrap_or(""));
+                let report = json!({
+                    "exit_code": view["exitCode"], "state": view["executionState"],
+                    "output": text("output"), "error": text("error"),
+                });
+                Seen { value: json!(value), settled, report }
             }
         })
     }
@@ -262,8 +310,42 @@ impl Azure {
                 let body = json!({"restartWithFailover": true, "failoverMode": "PlannedFailover"});
                 (Method::POST, format!("{scope}/restart?api-version={POSTGRES_API}"), body)
             }
+            // [`Self::start_task`] does this, because it needs the stored task.
+            Change::Task { .. } => {
+                return Err(ProviderError::Refused(String::from("a_task_has_no_value_to_write")))
+            }
         };
         self.call(method, &path, &body).await.map(|_| ())
+    }
+
+    /// Whether the machine can run a task now. Returns its location.
+    pub(crate) async fn task_machine(&self, scope: &str) -> Result<Value, ProviderError> {
+        let path = format!("{scope}?api-version={VM_API}&$expand=instanceView");
+        let machine = self.get(&path).await?;
+        machine_is_ready(&machine).map_err(|code| ProviderError::Refused(String::from(code)))?;
+        Ok(machine["location"].clone())
+    }
+
+    /// Starts a script on the machine and returns before it ends.
+    pub(crate) async fn start_task(
+        &self,
+        scope: &str,
+        run: &str,
+        script: &str,
+        timeout_s: u64,
+    ) -> Result<(), ProviderError> {
+        let location = self.task_machine(scope).await?;
+        let body = json!({"location": location, "properties": {
+            "source": {"script": script}, "asyncExecution": true,
+            // A minute more than the script's own limit, so the script can clean up.
+            "timeoutInSeconds": timeout_s + 60,
+        }});
+        self.call(Method::PUT, &task_path(scope, run), &body).await.map(|_| ())
+    }
+
+    /// Removes the finished command, because Azure keeps only a few for each machine.
+    pub(crate) async fn forget_task(&self, scope: &str, run: &str) -> Result<(), ProviderError> {
+        self.call(Method::DELETE, &task_path(scope, run), &Value::Null).await.map(|_| ())
     }
 
     async fn document(&self, path: &str, write: Write) -> Result<(Method, Value), ProviderError> {

@@ -100,7 +100,7 @@ async fn on_verdict(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), Stri
     for field in [
         "finding_id", "rule_id", "resource_ref", "resource_type", "resource_name", "severity",
         "category", "goal", "action_type", "mode", "rollback_contract", "reason", "tier",
-        "parameters", "drill", "cost_impact", "change",
+        "parameters", "drill", "cost_impact", "change", "schedule_id",
     ] {
         run[field] = event.payload[field].clone();
     }
@@ -115,6 +115,19 @@ async fn on_verdict(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), Stri
             }
         }
         tx.set_state(&finding, &json!({"run_id": run_id})).await?;
+    }
+    let schedule = event.text("schedule_id");
+    if !schedule.is_empty() {
+        // Nobody answered about the last time, so only the newest time still waits.
+        let key = format!("schedule:{schedule}");
+        if let Some(earlier) = tx.state(&key).await? {
+            if let Some(mut earlier) = load(tx, text(&earlier, "run_id")).await? {
+                if waits_for_start(&earlier) {
+                    save(tx, &mut earlier, "superseded").await?;
+                }
+            }
+        }
+        tx.set_state(&key, &json!({"run_id": run_id})).await?;
     }
     save(tx, &mut run, "planned").await
 }
@@ -316,7 +329,13 @@ async fn execute(tx: &mut AgentTx<'_>, mut run: Value) -> Result<(), String> {
             _ => return save(tx, &mut run, "executing").await,
         };
     run["execution_id"] = answer["execution_id"].clone();
+    // The output can hold anything, so only the exit code leaves the executor.
+    run["exit_code"] = answer["report"]["exit_code"].clone();
     match status {
+        200 if answer["status"] == "task_failed" => {
+            run["reason"] = json!("the_task_failed");
+            save(tx, &mut run, "failed").await
+        }
         200 if answer["provider_effect_applied"] == true => {
             run["value_before"] = answer["value_before"].clone();
             run["value_after"] = answer["value_after"].clone();

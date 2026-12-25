@@ -85,7 +85,7 @@ impl Size {
 #[must_use]
 pub fn monthly_change(change: &Change, from: &Value, to: &Value, hourly: Option<f64>) -> Option<f64> {
     let instances = match change {
-        Change::Tag { .. } | Change::Failover => return Some(0.0),
+        Change::Tag { .. } | Change::Failover | Change::Task { .. } => return Some(0.0),
         // Kept versions and deleted data need storage, and the amount depends on the data.
         Change::Setting { pointer, .. } => {
             let keeps_data = ["Versioning", "etention"].iter().any(|word| pointer.contains(word));

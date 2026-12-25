@@ -3,6 +3,7 @@
 //! The isolated executor applies and undoes a [`Change`]. Heimdall looks for the same value in the
 //! inventory, which another identity reads, so the executor never confirms its own work.
 
+use crate::python_task;
 use serde_json::{json, Value};
 
 /// Only a resource with this tag may take part in a drill.
@@ -10,6 +11,9 @@ pub const DRILL_TAG: &str = "fdai-drill";
 pub const DRILL_ALLOWED: &str = "allowed";
 /// The undo rehearsal writes this harmless tag and removes it again.
 pub const REHEARSAL_TAG: &str = "fdai-undo-rehearsal";
+
+pub const TASK_SUCCEEDED: &str = "succeeded";
+pub const TASK_FAILED: &str = "failed";
 
 const STORAGE: &str = "microsoft.storage/storageaccounts";
 const VAULT: &str = "microsoft.keyvault/vaults";
@@ -46,6 +50,8 @@ pub enum Change {
     Power { on: bool },
     /// Moves the primary of a zone-redundant PostgreSQL server to its standby.
     Failover,
+    /// Runs a stored Python task once. `run` names this one time.
+    Task { artifact: String, run: String },
 }
 
 /// Every action type that [`plan`] knows for at least one resource type.
@@ -62,6 +68,7 @@ pub const EXECUTABLE_ACTIONS: &[&str] = &[
     "ops.scale-in",
     "ops.failover-primary",
     "tool.run-chaos-experiment",
+    python_task::ACTION,
 ];
 
 /// The provider type in a resource path, such as `microsoft.compute/virtualmachines`.
@@ -150,8 +157,24 @@ pub fn plan(action: &str, resource: &str, parameters: &Value) -> Result<Option<C
             return Ok(capacity(&kind, -1))
         }
         ("ops.failover-primary" | "tool.run-chaos-experiment", POSTGRES) => Change::Failover,
+        (python_task::ACTION, VM) => task(resource, parameters)?,
         _ => return Ok(None),
     }))
+}
+
+fn task(resource: &str, parameters: &Value) -> Result<Change, &'static str> {
+    let field = |name: &str| parameters[name].as_str().unwrap_or("");
+    let (artifact, run) = (field("artifact_ref"), field("run_id"));
+    if python_task::name_of(artifact).is_none() {
+        return Err("artifact_ref_missing_or_invalid");
+    }
+    if field("target_resource_ref") != resource {
+        return Err("the_task_names_another_resource");
+    }
+    if !(8..=64).contains(&run.len()) || !run.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return Err("run_id_missing_or_invalid");
+    }
+    Ok(Change::Task { artifact: artifact.to_string(), run: run.to_string() })
 }
 
 fn capacity(kind: &str, step: i64) -> Option<Change> {
@@ -233,6 +256,7 @@ impl Change {
                 }
                 Some(json!({"primary": standby, "standby": primary}))
             }
+            Self::Task { .. } => current.is_null().then(|| json!(TASK_SUCCEEDED)),
         })
     }
 
@@ -252,14 +276,26 @@ impl Change {
     /// Whether a second request could do harm after the first one was accepted.
     #[must_use]
     pub fn must_not_repeat(&self) -> bool {
-        matches!(self, Self::Failover)
+        matches!(self, Self::Failover | Self::Task { .. })
+    }
+
+    /// Whether another identity can see the result in the inventory.
+    #[must_use]
+    pub fn leaves_a_trace(&self) -> bool {
+        !matches!(self, Self::Task { .. })
+    }
+
+    /// Whether Azure finished the work without reaching the goal.
+    #[must_use]
+    pub fn has_failed(&self, current: &Value) -> bool {
+        matches!(self, Self::Task { .. }) && current == TASK_FAILED
     }
 
     /// Whether the resource goes from one value to the next without a state in between.
     /// Another value then comes from somebody else.
     #[must_use]
     pub fn changes_at_once(&self) -> bool {
-        !matches!(self, Self::Power { .. } | Self::Failover)
+        !matches!(self, Self::Power { .. } | Self::Failover | Self::Task { .. })
     }
 
     /// Whether the resource shows exactly this value.
@@ -282,6 +318,9 @@ impl Change {
             Self::Capacity { .. } => String::from("instance count"),
             Self::Power { .. } => String::from("power state"),
             Self::Failover => String::from("zones"),
+            Self::Task { artifact, .. } => {
+                format!("Python task {}", python_task::name_of(artifact).unwrap_or(""))
+            }
         }
     }
 
@@ -307,6 +346,7 @@ impl Change {
                 Some(json!(code.trim_start_matches("PowerState/")))
             }
             Self::Failover => zones(raw),
+            Self::Task { .. } => None,
         }
     }
 }
@@ -358,7 +398,14 @@ mod tests {
             "tag_name": "owner", "tag_value": "team", "min_tls_version": "TLS1_2",
             "retention_days": 14, "min_retention_days": 7,
         });
-        for action in EXECUTABLE_ACTIONS {
+        let artifact = format!("python-task:check@1#{}", "a".repeat(64));
+        let task = json!({
+            "artifact_ref": artifact, "run_id": "run-12345678", "target_resource_ref": path(VM),
+        });
+        assert!(matches!(plan(python_task::ACTION, &path(VM), &task), Ok(Some(Change::Task { .. }))));
+        assert!(plan(python_task::ACTION, "another", &task).is_ok_and(|change| change.is_none()));
+        assert!(plan(python_task::ACTION, &path(VM), &json!({})).is_err());
+        for action in EXECUTABLE_ACTIONS.iter().filter(|action| **action != python_task::ACTION) {
             let known = [STORAGE, VAULT, POSTGRES, VM, SCALE_SET, APP_PLAN]
                 .iter()
                 .any(|kind| matches!(plan(action, &path(kind), &parameters), Ok(Some(_))));

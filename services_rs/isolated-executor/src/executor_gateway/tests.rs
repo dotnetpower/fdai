@@ -21,6 +21,8 @@ struct FakeAzure {
     lose_answer: AtomicU64,
     refuse: AtomicU64,
     changes: AtomicU64,
+    /// A command on the machine, as Azure stores it.
+    command: Mutex<Option<Value>>,
 }
 
 async fn tags_answer(State(azure): State<Arc<FakeAzure>>, body: String) -> Answer {
@@ -68,6 +70,26 @@ async fn azure_answer(
     assert!(uri.query().is_some_and(|query| query.starts_with("api-version=20")), "{uri}");
     if uri.path().ends_with("/tags/default") {
         return tags_answer(State(azure), body).await;
+    }
+    if uri.path().contains("/runCommands/") {
+        let mut command = azure.command.lock().expect("command");
+        return match method.as_str() {
+            "PUT" => {
+                azure.changes.fetch_add(1, Ordering::SeqCst);
+                let mut started: Value = fdai_http_runtime::serde_json::from_str(&body).expect("body");
+                started["properties"]["instanceView"] = json!({"executionState": "Running"});
+                *command = Some(started);
+                (StatusCode::CREATED, Json(Value::Null))
+            }
+            "DELETE" => {
+                *command = None;
+                (StatusCode::ACCEPTED, Json(Value::Null))
+            }
+            _ => match &*command {
+                Some(known) => (StatusCode::OK, Json(known.clone())),
+                None => (StatusCode::NOT_FOUND, Json(json!({"error": {"code": "ResourceNotFound"}}))),
+            },
+        };
     }
     let mut stored = azure.resource.lock().expect("resource");
     if method == "GET" {
@@ -326,6 +348,82 @@ async fn an_approved_change_is_applied_once_and_can_be_undone() {
     changes_and_restores(Lab::new().await).await;
 }
 
+fn python_task() -> (String, Value) {
+    let task = json!({"task_id": "gpu.check", "version": "1.0.0", "entrypoint": "main.py",
+        "files": {"main.py": "print('hi')"}, "timeout_seconds": 60});
+    let parsed: PythonTask = fdai_http_runtime::serde_json::from_value(task.clone()).expect("task");
+    (parsed.reference(&sha256_hex_raw(parsed.canonical().as_bytes())), task)
+}
+
+#[tokio::test]
+async fn a_stored_task_runs_once_and_its_result_ends_the_execution() {
+    let ready = json!({"location": "koreacentral", "properties": {
+        "storageProfile": {"osDisk": {"osType": "Linux"}}, "instanceView": {
+            "statuses": [{"code": "PowerState/running"}],
+            "vmAgent": {"statuses": [{"code": "ProvisioningState/succeeded"}]}}}});
+    let (reference, task) = python_task();
+    let run = json!({"artifact_ref": reference, "target_resource_ref": target(),
+        "run_id": "run-12345678", "reason": "nightly check of the driver"});
+    let store = |lab: &Lab, task: &Value| match &*lab.state.store {
+        Store::Memory(memory) => {
+            let key = format!("task:{reference}");
+            memory.lock().expect("memory").values.insert(key, task.clone());
+        }
+        _ => panic!("memory store"),
+    };
+    for (exit_code, status) in [(0, AWAITING_VERIFICATION), (3, "task_failed")] {
+        let lab = Lab::new().await;
+        store(&lab, &task);
+        let mut request =
+            lab.approved("tool.run-python-on-vm", VM, run.clone(), ready.clone()).await;
+        request["rollback_tested"] = json!(false);
+        let (refused, answer) = lab.call("execute", request.clone()).await;
+        assert_eq!((refused, &answer["error"]), (403, &json!("untested_rollback_plan")));
+        // Only the catalog's own contract for this action needs no undo.
+        let mut plan = request.clone();
+        plan["rollback_plan"] = json!("state_forward_only");
+        let (_, dry_run) = lab.call("dry-run", plan.clone()).await;
+        plan["dry_run_id"] = dry_run["dry_run_id"].clone();
+        plan["dry_run_digest"] = dry_run["dry_run_digest"].clone();
+        for _ in 0..2 {
+            assert_eq!(lab.call("execute", plan.clone()).await.0, 202, "the task still runs");
+        }
+        assert_eq!(lab.azure.changes.load(Ordering::SeqCst), 1, "started once");
+        {
+            let mut command = lab.azure.command.lock().expect("command");
+            let command = command.as_mut().expect("command");
+            assert_eq!(command["properties"]["timeoutInSeconds"], 120);
+            let script = command["properties"]["source"]["script"].as_str().expect("script");
+            assert!(script.contains("cHJpbnQoJ2hpJyk=") && !script.contains("print("));
+            command["properties"]["instanceView"] =
+                json!({"executionState": "Succeeded", "exitCode": exit_code, "output": "done"});
+        }
+        let (code, done) = lab.call("execute", plan).await;
+        assert_eq!((code, &done["status"]), (200, &json!(status)));
+        assert_eq!(done["report"]["exit_code"], exit_code);
+        assert!(lab.azure.command.lock().expect("command").is_none(), "nothing stays behind");
+        let locked = exit_code == 0;
+        let other = lab.prepared("aks.pod.restart", &target(), "other").await;
+        assert_eq!(lab.call("execute", other).await.0, if locked { 409 } else { 200 });
+    }
+
+    // A changed content no longer has the approved hash.
+    let lab = Lab::new().await;
+    let mut changed = task.clone();
+    changed["files"]["main.py"] = json!("import os");
+    store(&lab, &changed);
+    *lab.azure.resource.lock().expect("resource") = ready;
+    let request = json!({"logical_target": target(), "action_type": "tool.run-python-on-vm",
+        "stop_condition": "x", "rollback_plan": "state_forward_only", "affected_resources": 1,
+        "blast_radius_limit": 1, "parameters": run});
+    let (status, answer) = lab.call("dry-run", request.clone()).await;
+    assert_eq!((status, &answer["error"]), (403, &json!("task_not_stored_or_changed")));
+    store(&lab, &task);
+    lab.azure.resource.lock().expect("resource")["properties"]["storageProfile"] = Value::Null;
+    let (status, answer) = lab.call("dry-run", request).await;
+    assert_eq!((status, &answer["message"]), (403, &json!("the_machine_is_not_linux")));
+}
+
 #[tokio::test]
 #[ignore = "needs FDAI_VALIDATION_DATABASE_URL"]
 async fn the_same_holds_with_the_real_database() {
@@ -336,11 +434,27 @@ async fn the_same_holds_with_the_real_database() {
             target()
         ))
         .await;
+        let (reference, task) = python_task();
+        db.query(&format!(
+            "INSERT INTO python_task_artifact (artifact_ref, task_id, version, artifact_hash, \
+             manifest, created_by) VALUES ('{reference}', 'gpu.check', '1.0.0', '{}', {}::jsonb, 'x')",
+            &reference[reference.len() - 64..],
+            fdai_http_runtime::pg_adapter::pg_quote_literal(&task.to_string())
+        ))
+        .await;
+        // Every new connection has only the rights of the executor's role. The test itself also
+        // publishes events, like the agents do.
+        let name = &db.cfg.database;
+        db.query("GRANT INSERT ON agent_event TO fdai_executor").await;
+        db.query("GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO fdai_executor").await;
+        db.query(&format!("ALTER DATABASE {name} SET role = 'fdai_executor'")).await;
+        let store = Store::Database(db.cfg.clone());
+        assert!(store.python_task(&reference).await.expect("readable").is_some());
         changes_and_restores(Lab::with(Store::Database(db.cfg.clone())).await).await;
         let steps = db.scalar("SELECT count(*) FROM executor_audit_closure").await;
         assert_eq!(steps, "5", "value read, applied, undo started, undone, and the other execution");
         assert_eq!(db.scalar("SELECT count(*) FROM executor_audit_intent").await, "2");
-        let locks = "SELECT count(*) FROM state_kv WHERE key LIKE 'runtime:isolated-executor:lock:%'";
+        let locks = "SELECT count(*) FROM state_kv WHERE key LIKE 'isolated-executor:lock:%'";
         assert_eq!(db.scalar(locks).await, "0");
     })
     .await;
@@ -601,7 +715,7 @@ async fn a_failover_whose_answer_was_lost_is_never_sent_again() {
     // After the time limit, the independent observer decides.
     let Store::Memory(memory) = &*lab.state.store else { panic!("memory store") };
     let id = first["execution_id"].as_str().expect("id");
-    memory.lock().expect("memory").values.get_mut(&format!("runtime:isolated-executor:exec:{id}"))
+    memory.lock().expect("memory").values.get_mut(&format!("isolated-executor:exec:{id}"))
         .expect("record")["dispatched_at_s"] = json!(1);
     let (status, handed_over) = lab.call("execute", request).await;
     assert_eq!((status, &handed_over["status"]), (200, &json!(AWAITING_VERIFICATION)));

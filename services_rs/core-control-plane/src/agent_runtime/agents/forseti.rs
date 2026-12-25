@@ -487,6 +487,11 @@ pub(super) async fn on_event(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result
         topic::EVENT if event.text("kind") == "signal.handover" => {
             return review_handover(tx, event).await
         }
+        topic::EVENT if event.text("kind") == "signal.schedule" => (
+            format!("schedule.{}", event.text("schedule_id")),
+            fdai_agents::python_task::ACTION,
+            "reliability",
+        ),
         // Heimdall and the specialists turn symptoms and samples into findings.
         topic::EVENT => return Ok(()),
         topic::ANOMALY => {
@@ -557,6 +562,10 @@ pub(super) async fn on_event(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result
         problem["drill"] = json!(true);
         problem["parameters"] = event.payload["parameters"].clone();
         problem["shadow_only"] = json!(!event.flag("allowed_by_owner"));
+    }
+    if event.text("kind") == "signal.schedule" {
+        problem["schedule_id"] = event.payload["schedule_id"].clone();
+        problem["parameters"] = event.payload["parameters"].clone();
     }
     let key = format!("verdict:{}:{}", event.topic, event.idempotency_key);
     decide(tx, &event.correlation_id, &key, problem).await

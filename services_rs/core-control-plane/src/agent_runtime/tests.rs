@@ -105,6 +105,7 @@ impl Lab {
                 action("ops.start-vm", "snapshot_restore"),
                 action("remediate.right-size", "restore_size"),
                 action("tool.run-chaos-experiment", "stop_experiment"),
+                action("tool.run-python-on-vm", "state_forward_only"),
             ]}),
         )
         .await;
@@ -931,6 +932,79 @@ agent_tests! {
         assert_eq!(lab.run_state("vm-2").await, "awaiting_approval");
     }
 
+    a_schedule_runs_a_stored_task_after_a_person_approves_each_run(lab) {
+        lab.vm(VM, "running", json!({})).await;
+        let who = json!({"actor": "owner", "reason": "checks the driver every night"});
+        let mut request = who.clone();
+        request["task"] = json!({"task_id": "gpu.check", "version": "1.0.0", "entrypoint": "main.py",
+            "files": {"main.py": "print('hi')"}, "timeout_seconds": 60});
+        let stored = lab.runtime.store_python_task(&request).await.expect("stored");
+        assert_eq!(lab.runtime.store_python_task(&request).await.expect("same again"), stored);
+        request["task"]["files"]["main.py"] = json!("print('other')");
+        assert_eq!(lab.runtime.store_python_task(&request).await.expect_err("changed").1,
+            "task_version_exists");
+        request["task"]["entrypoint"] = json!("../main.py");
+        assert_eq!(lab.runtime.store_python_task(&request).await.expect_err("path").1, "invalid_request");
+
+        let mut plan = who.clone();
+        for (name, value) in [("schedule_id", json!("gpu-check")), ("cron", json!("* * * * *")),
+            ("artifact_ref", stored["artifact_ref"].clone()), ("resource_ref", json!("vm-9"))] {
+            plan[name] = value;
+        }
+        assert_eq!(lab.runtime.plan_python_task(&plan).await.expect_err("target").1, "unknown_machine");
+        plan["resource_ref"] = json!(VM);
+        lab.runtime.plan_python_task(&plan).await.expect("planned");
+        lab.settle().await;
+        assert_eq!(lab.count(topic::EVENT, "payload->>'kind' = 'signal.schedule'").await, 0,
+            "a new schedule does not run at once");
+        // Plans the task for a minute that has just passed.
+        let db = &lab.db;
+        let due = |minutes: u32| {
+            let sql = format!("UPDATE scheduled_task SET last_run = clock_timestamp() - interval '9 minutes', \
+                cron_expression = to_char((clock_timestamp() - interval '{minutes} minutes') \
+                  AT TIME ZONE 'UTC', 'FMMI') || ' * * * *'");
+            async move { db.query(&sql).await }
+        };
+        due(5).await;
+        lab.settle().await;
+        assert_eq!(lab.count(topic::EVENT, "payload->>'kind' = 'signal.schedule'").await, 1,
+            "missed times count once");
+        assert_eq!(lab.run_state(VM).await, "awaiting_approval");
+        let summary = lab.db.scalar("SELECT value->'approval_context'->>'summary' FROM state_kv \
+            WHERE key LIKE 'hil_park:%'").await;
+        assert!(summary.contains("Runs Python task gpu.check@1.0.0 once"), "{summary}");
+
+        // The next time replaces the question that nobody answered.
+        lab.setting(&agents::forseti::mode_key("tool.run-python-on-vm"), &json!({"mode": "enforce"})).await;
+        due(4).await;
+        lab.settle().await;
+        let open = "SELECT count(*) FROM state_kv WHERE key LIKE 'hil_park:%' AND value->>'status' = 'pending'";
+        assert_eq!(lab.db.scalar(open).await, "1");
+        lab.answer(202, json!({"status": "dispatching"}));
+        lab.decide_all("approve").await;
+        let states = lab.db.query("SELECT DISTINCT payload->>'state' FROM agent_event \
+            WHERE topic = 'object.action-run' AND payload->>'mode' = 'enforce' ORDER BY 1").await;
+        assert_eq!(states.concat(), ["awaiting_approval", "executed", "executing", "planned", "unverified"],
+            "no inventory shows what a program did");
+        let listed = lab.runtime.python_tasks().await.expect("list");
+        assert_eq!((&listed["tasks"][0]["artifact_ref"], &listed["schedules"][0]["resource_ref"]),
+            (&stored["artifact_ref"], &json!(VM)));
+
+        // A stopped schedule stays quiet, and a failed task ends as failed.
+        lab.answer(200, json!({"status": "task_failed", "provider_effect_applied": false,
+            "report": {"exit_code": 3}}));
+        due(2).await;
+        lab.settle().await;
+        lab.decide_all("approve").await;
+        assert_eq!(lab.run_state(VM).await, "failed");
+        plan["enabled"] = json!(false);
+        lab.runtime.plan_python_task(&plan).await.expect("stopped");
+        let before = lab.count(topic::EVENT, "payload->>'kind' = 'signal.schedule'").await;
+        due(1).await;
+        lab.settle().await;
+        assert_eq!(lab.count(topic::EVENT, "payload->>'kind' = 'signal.schedule'").await, before);
+    }
+
     security_events_of_one_person_become_one_message_with_a_counter(lab) {
         for n in 0..6 {
             let mut signal = lab.signal(&format!("vm-{n}"), "access_denied", &format!("d{n}"));
@@ -969,7 +1043,7 @@ agent_tests! {
         lab.settle().await;
         let controls = lab.runtime.controls().await.expect("controls");
         assert_eq!(controls["kill_switch"]["stopped"], false);
-        assert_eq!(controls["actions"].as_array().map(Vec::len), Some(5));
+        assert_eq!(controls["actions"].as_array().map(Vec::len), Some(6));
         let draft = &controls["drafts"][0];
         assert_eq!((&draft["rule_id"], &draft["evidence"]),
             (&json!("signal.security.defender_threat"), &json!(5)));

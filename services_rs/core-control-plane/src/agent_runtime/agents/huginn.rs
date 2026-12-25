@@ -1,6 +1,7 @@
 //! Huginn turns outside signals into events, once each.
 
 use super::*;
+use fdai_agents::python_task::Cron;
 use fdai_agents::spec::topic;
 use fdai_http_runtime::serde_json::{self, json};
 
@@ -83,6 +84,7 @@ pub(super) async fn on_tick(tx: &mut AgentTx<'_>) -> Result<u64, String> {
     let metrics = publish_metric_samples(tx).await?;
     publish_cost_samples(tx).await?;
     publish_handovers(tx).await?;
+    publish_schedules(tx).await?;
     Ok(if metrics == SERIES_PER_TICK { 0 } else { 60 })
 }
 
@@ -118,6 +120,34 @@ async fn publish_handovers(tx: &mut AgentTx<'_>) -> Result<(), String> {
         for event in normalize(&signal, tx.now_s) {
             tx.publish(event).await?;
         }
+    }
+    Ok(())
+}
+
+/// Turns each due time of a Python schedule into one signal.
+async fn publish_schedules(tx: &mut AgentTx<'_>) -> Result<(), String> {
+    let rows = tx
+        .sql(&format!(
+            "SELECT task_id, cron_expression, resource_ref, event_payload::text, \
+               extract(epoch FROM COALESCE(last_run, created_at))::bigint FROM scheduled_task \
+             WHERE enabled AND event_type = '{}' AND resource_ref IS NOT NULL \
+             ORDER BY last_run NULLS FIRST LIMIT 200 FOR UPDATE SKIP LOCKED",
+            super::super::tasks::EVENT_TYPE
+        ))
+        .await?;
+    for row in &rows {
+        let since = cell(row, 4).parse().unwrap_or(tx.now_s);
+        let due = Cron::parse(cell(row, 1)).and_then(|cron| cron.due(since, tx.now_s));
+        let Some(due) = due else {
+            continue;
+        };
+        let plan: Value = serde_json::from_str(cell(row, 3)).unwrap_or(Value::Null);
+        tx.publish(super::super::tasks::due_event(cell(row, 0), cell(row, 2), &plan, due)).await?;
+        tx.sql(&format!(
+            "UPDATE scheduled_task SET last_run = to_timestamp({due}) WHERE task_id = {}",
+            pg_quote_literal(cell(row, 0))
+        ))
+        .await?;
     }
     Ok(())
 }

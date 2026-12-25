@@ -6,6 +6,7 @@
 
 pub(crate) mod agents;
 mod controls;
+mod tasks;
 pub(crate) mod store;
 
 #[cfg(test)]

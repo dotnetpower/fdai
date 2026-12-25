@@ -42,6 +42,9 @@ pub(super) async fn preview(
     let Ok(Some(change)) = change::plan(action, resource, parameters) else {
         return Ok(Value::Null);
     };
+    if matches!(change, Change::Task { .. }) {
+        return Ok(json!({"runs": change.subject()}));
+    }
     let (row, location) = inventory_row(tx, resource).await?.unwrap_or_default();
     let mut preview = json!({"subject": change.subject()});
     let Some(from) = change.observed(&row) else {
@@ -64,6 +67,10 @@ pub(super) async fn preview(
 
 /// One sentence about the change and one about its cost.
 pub(super) fn describe(preview: &Value) -> String {
+    let runs = text(preview, "runs");
+    if !runs.is_empty() {
+        return format!(" Runs {runs} once. Nothing can undo what a task did.");
+    }
     let subject = text(preview, "subject");
     if subject.is_empty() {
         return String::new();

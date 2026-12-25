@@ -9,6 +9,8 @@
 #![deny(clippy::all)]
 
 use fdai_agents::change::{self, Change, EXECUTABLE_ACTIONS};
+use fdai_agents::python_task::{self, PythonTask};
+use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use fdai_contracts::digest::{now_unix_secs, sha256_hex_raw};
 use fdai_http_runtime::axum::{
     extract::{Path, State},
@@ -33,6 +35,7 @@ const RESTORING: &str = "restoring";
 const RECORDED_WITHOUT_EFFECT: &str = "recorded_without_provider_effect";
 const AWAITING_VERIFICATION: &str = "effect_awaiting_verification";
 const REFUSED: &str = "refused_by_provider";
+const TASK_FAILED: &str = "task_failed";
 
 /// Governed security containment ActionTypes eligible for isolated Direct-API dispatch
 /// once Shadow-First promotion, seven safeguards, and A3-E / A3-H authorization pass.
@@ -281,8 +284,18 @@ impl<'a> Plan<'a> {
                 "Set the tag fdai-drill to allowed on a resource that may take part in drills.",
             ));
         }
+        if let Change::Task { artifact, .. } = &change {
+            stored_task(state, artifact).await?;
+            state.azure.task_machine(&scope).await.map_err(provider_failed)?;
+        }
         Ok(Some(Target { scope, change }))
     }
+}
+
+async fn stored_task(state: &IsolatedExecutorState, artifact: &str) -> Result<PythonTask, Denied> {
+    state.store.python_task(artifact).await.map_err(store_failed)?.ok_or_else(|| {
+        forbidden("task_not_stored_or_changed", "No stored task has this content.")
+    })
 }
 
 /// One change on one Azure resource.
@@ -437,7 +450,9 @@ async fn execute(state: &IsolatedExecutorState, body: &Value) -> Result<Value, D
     if field(body, "autonomy_class").is_some_and(|class| class.eq_ignore_ascii_case("autonomy.a3_e")) {
         check_standing_authorization(body, plan.action)?;
     }
-    if body["rollback_tested"] != true {
+    // Nobody can undo a program that ran. Its catalog entry says so, and a person approves each run.
+    let forward_only = plan.action == python_task::ACTION && body["rollback_plan"] == "state_forward_only";
+    if body["rollback_tested"] != true && !forward_only {
         return Err(forbidden("untested_rollback_plan", "rollback_tested MUST be true"));
     }
     let dry_run_id = need("dry_run_id")?;
@@ -627,6 +642,17 @@ async fn dispatch(
             return keep(state, record).await;
         }
     }
+    if let Change::Task { run, .. } = &change {
+        if seen.settled && !seen.value.is_null() {
+            record["report"] = seen.report.clone();
+            if change.has_failed(&seen.value) {
+                step(&mut record, TASK_FAILED, &executor, "the_task_failed");
+                state.store.save(&mut record, true).await.map_err(store_failed)?;
+                forget_task(state, &scope, run).await;
+                return Ok(record);
+            }
+        }
+    }
     let done = seen.settled && Change::shows(&seen.value, &record["value_after"]);
     let started = record["dispatched_at_s"].as_u64().unwrap_or(0);
     let outcome = if done {
@@ -640,7 +666,17 @@ async fn dispatch(
     step(&mut record, AWAITING_VERIFICATION, &executor, outcome);
     // The target stays locked until the effect is verified or undone.
     state.store.save(&mut record, false).await.map_err(store_failed)?;
+    if let (true, Change::Task { run, .. }) = (done, &change) {
+        forget_task(state, &scope, run).await;
+    }
     Ok(record)
+}
+
+/// The result is stored, so a command that stays behind does no harm.
+async fn forget_task(state: &IsolatedExecutorState, scope: &str, run: &str) {
+    if let Err(error) = state.azure.forget_task(scope, run).await {
+        eprintln!("[executor] a finished command stays on its machine: {error:?}");
+    }
 }
 
 /// Asks Azure for a value. The inner error is a final refusal.
@@ -651,7 +687,15 @@ async fn write(
     value: &Value,
     now: &Value,
 ) -> Result<Result<(), String>, Denied> {
-    match state.azure.write(scope, change, value, now).await {
+    let sent = match change {
+        Change::Task { artifact, run } => {
+            let task = stored_task(state, artifact).await?;
+            let script = task.script(|content| BASE64.encode(content));
+            state.azure.start_task(scope, run, &script, task.timeout_seconds).await
+        }
+        _ => state.azure.write(scope, change, value, now).await,
+    };
+    match sent {
         Ok(()) => Ok(Ok(())),
         Err(ProviderError::Refused(reason)) => Ok(Err(reason)),
         Err(unknown) => Err(provider_failed(unknown)),
