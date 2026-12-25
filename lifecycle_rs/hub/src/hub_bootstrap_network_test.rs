@@ -60,8 +60,10 @@ impl NetworkTestProgress {
 /// Shows the output of the running job on the status page. Lines of an older job are ignored.
 fn progress_observer(ctx: &Arc<BootstrapContext>, job_id: &str) -> LineObserver {
     let (ctx, job_id) = (Arc::clone(ctx), job_id.to_string());
+    let on_script_line = live_log::script_line_observer(&ctx, &job_id, None);
     Arc::new(move |raw: &str| {
         if !raw.contains("FDAI_NETWORK_") {
+            on_script_line(raw);
             return;
         }
         let line = redact_log_secrets(raw);

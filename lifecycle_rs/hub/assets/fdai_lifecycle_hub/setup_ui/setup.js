@@ -187,20 +187,15 @@
       ...sheets.map((sheet, i) => [`xl/worksheets/sheet${i + 1}.xml`, worksheet(sheet)]),
     ]);
   }
-  // Append only new log lines so the role="log" live region announces additions, not the
-  // whole log on every poll. A non-append change (window rotation) replaces the content once.
-  function renderLogStream(stream, previousText, nextText, emptyText) {
-    if (!nextText) {
-      if (stream.textContent !== emptyText) stream.textContent = emptyText;
-      return "";
-    }
-    if (nextText === previousText) return previousText;
-    if (previousText && nextText.startsWith(previousText + "\n")) {
-      stream.appendChild((stream.ownerDocument || document).createTextNode(nextText.slice(previousText.length)));
-    } else {
-      stream.textContent = nextText;
-    }
-    return nextText;
+  // Compares the log rows on screen (their sequence numbers) with the newest entries. Rows are only
+  // dropped from the top and added at the end, so a screen reader announces just the new lines.
+  function logRowChange(shown, entries) {
+    const all = { drop: shown.length, add: entries };
+    if (!shown.length || !entries.length) return all;
+    const drop = shown.findIndex(seq => seq >= entries[0].seq);
+    const last = shown[shown.length - 1];
+    if (drop < 0 || shown[drop] !== entries[0].seq || last > entries[entries.length - 1].seq) return all;
+    return { drop, add: entries.filter(entry => entry.seq > last) };
   }
 
   // Localized operator messages for Bootstrap error codes returned by /setup/api/* (EN/KO).
@@ -672,7 +667,9 @@
     hubBindEntraBtn: "Bind Entra Operator Auth",
     openLifecycleHub: "Open Always-on Lifecycle Hub", copyLifecycleHubUrl: "Copy Hub URL",
     targetSubscriptionHelp: "FDAI is installed in this subscription. Changing it clears the pending plan and its checks.",
-    targetSubscriptionSingle: "This account has no other enabled subscription in this tenant.",
+    targetSubscriptionDefault: "The subscription selected at az login is preselected. Choose another one to install FDAI there; that clears the pending plan and its checks.",
+    targetSubscriptionCli: "az login default",
+    targetSubscriptionSingle: "This is the only enabled subscription of this account in this tenant. To use another one, get access to it and sign in again.",
     targetSubscriptionLocked: "The retained plan keeps its subscription. Reset setup to choose another one.",
     region: "Azure region",
     regionHelp: "Enter the supported Azure location name for your target, using lowercase letters and digits.",
@@ -899,7 +896,26 @@
     supportLogCopyFailed: "Copy failed — select text manually",
     supportLogLoading: "Loading masked install logs...",
     supportLogUnavailable: "Unable to load diagnostic logs right now. Refresh status and try again.",
-    noDiagnosticLogs: "(no diagnostic logs yet)",
+    noDiagnosticLogs: "No log lines yet.",
+    groupTarget: "What to deploy", groupTargetHelp: "The subscription, runtime and database.",
+    groupNaming: "Names and region", groupNamingHelp: "Where the resources go and how they are named.",
+    groupNetwork: "Network", groupNetworkHelp: "Who can reach the Console and how outbound traffic leaves.",
+    groupAccess: "Edition and access", groupAccessHelp: "What the Console offers, what it can read, and who owns it.",
+    groupDetails: "Details", groupDetailsHelp: "Defaults work as they are. Open a row only when you need it.",
+    liveLogTitle: "Live log", liveLogOn: "Live", liveLogOff: "Ended", liveLogFollow: "Jump to the newest line ↓",
+    liveLogLast: ago => `last line ${ago} ago`, stageNow: "In progress", stageStopped: "Stopped", stageDone: "Finished",
+    reviewTargetTime: "Estimated time",
+    estAbout: n => n < 1 ? "under 1 min" : `about ${n} min`, estAtLeast: n => `at least ${n} min`,
+    estLeft: n => n < 1 ? "under 1 min left" : `about ${n} min left`, estLeftAtLeast: n => `at least ${n} min left`,
+    estOver: "longer than estimated", estNone: "No measured time yet for this configuration.",
+    estBasis: "Measured in one real installation. Your network and the Azure load change it.",
+    estOpen: names => `No measured time yet for: ${names}.`,
+    stageOf: (n, total) => `stage ${n} of ${total}`, startedAt: time => `started ${time}`,
+    logSource: {
+      execute: "Installation", stage: "Installation", resume: "Resume", abort: "Stop", cancel: "Stop", kill_orphan: "Stop",
+      prepare_network: "Network test", network: "Network", login: "Azure sign-in", accounts: "Azure account", providers: "Resource providers",
+      configure: "Settings", plan: "Plan", decision: "Approval", inspect: "Check", reset: "Reset", bind_hub_entra: "Entra setup",
+    },
     supportLogMaskNote: "Secrets are redacted and customer identifiers (subscription/tenant IDs, emails, IPs, resource names) are pseudonymized per session (e.g. sub#a1b2) so you can safely review and copy this log for troubleshooting.",
     rollbackGuide: "Rollback checklist", abortRun: "Safe abort",
     rollbackPlanTitle: "Non-destructive rollback checklist", failureDiagTitle: "Failure root-cause diagnosis",
@@ -990,7 +1006,7 @@
     readyNewInstall: "Install Another Environment",
     nextEnrollAgent: "Connect AKS Agent (/deploy)", nextInstallations: "View Installations",
     guidedSummaryToggle: "View fixed target defaults & limits",
-    advancedDiagToggle: "Preflight checks, live logs & scope details",
+    advancedDiagToggle: "Preflight checks, stop & scope details",
     setupStepsAria: "Setup steps", reviewTargetBlueprintAria: "Deployment target blueprint",
     toolchainAria: "Local CLI toolchain", logLevelFilterAria: "Log level filter", wizardNavAria: "Wizard step navigation", modalSafeCloseNote: "Closing this window never cancels an active Azure deployment.",
   };
@@ -1048,7 +1064,26 @@
     supportLogCopyFailed: "복사 실패 — 본문을 직접 선택해 복사하세요",
     supportLogLoading: "마스킹된 설치 로그를 불러오는 중입니다...",
     supportLogUnavailable: "지금 진단 로그를 불러올 수 없습니다. 상태를 새로 고친 뒤 다시 시도해 주세요.",
-    noDiagnosticLogs: "(아직 진단 로그가 없습니다)",
+    noDiagnosticLogs: "아직 기록된 로그가 없습니다.",
+    groupTarget: "배포 대상", groupTargetHelp: "설치할 구독과 런타임, 데이터베이스를 고릅니다.",
+    groupNaming: "이름과 위치", groupNamingHelp: "리소스를 만들 지역과 이름 규칙입니다.",
+    groupNetwork: "네트워크", groupNetworkHelp: "콘솔에 접속할 수 있는 범위와 아웃바운드 경로입니다.",
+    groupAccess: "에디션과 권한", groupAccessHelp: "콘솔 기능, 읽을 수 있는 범위, 첫 관리자를 정합니다.",
+    groupDetails: "세부 설정", groupDetailsHelp: "기본값 그대로 설치할 수 있습니다. 필요한 항목만 펼쳐서 바꾸세요.",
+    liveLogTitle: "실시간 로그", liveLogOn: "실시간", liveLogOff: "종료됨", liveLogFollow: "최신 로그로 이동 ↓",
+    liveLogLast: ago => `마지막 기록 ${ago} 전`, stageNow: "지금 진행 중", stageStopped: "멈춘 단계", stageDone: "완료",
+    reviewTargetTime: "예상 시간",
+    estAbout: n => n < 1 ? "1분 이내" : `약 ${n}분`, estAtLeast: n => `${n}분 이상`,
+    estLeft: n => n < 1 ? "1분 이내 남음" : `약 ${n}분 남음`, estLeftAtLeast: n => `${n}분 이상 남음`,
+    estOver: "예상보다 오래 걸리는 중", estNone: "이 구성은 아직 측정한 시간이 없습니다.",
+    estBasis: "실제 설치 1회에서 잰 시간입니다. 네트워크와 Azure 상황에 따라 달라집니다.",
+    estOpen: names => `아직 측정한 시간이 없는 단계: ${names}`,
+    stageOf: (n, total) => `${total}단계 중 ${n}단계`, startedAt: time => `${time} 시작`,
+    logSource: {
+      execute: "설치", stage: "설치", resume: "이어서 설치", abort: "중단", cancel: "중단", kill_orphan: "중단",
+      prepare_network: "네트워크 테스트", network: "네트워크", login: "Azure 로그인", accounts: "Azure 계정", providers: "리소스 공급자",
+      configure: "설정", plan: "계획", decision: "승인", inspect: "상태 확인", reset: "초기화", bind_hub_entra: "Entra 설정",
+    },
     supportLogMaskNote: "시크릿은 제거되고 고객 식별자(구독·테넌트 ID, 이메일, IP, 리소스명)는 세션별 가명(예: sub#a1b2)으로 자동 치환됩니다. 내용을 직접 확인한 뒤 안심하고 복사해 전달할 수 있습니다.",
     rollbackGuide: "롤백 체크리스트", abortRun: "안전 중단",
     rollbackPlanTitle: "무파괴 롤백 · 점검 체크리스트", failureDiagTitle: "실패 원인 진단 및 복구 가이드",
@@ -1112,7 +1147,9 @@
     hubBindEntraBtn: "Entra 운영자 인증 연결",
     openLifecycleHub: "상시 Lifecycle Hub 열기", copyLifecycleHubUrl: "Hub URL 복사",
     targetSubscriptionHelp: "FDAI를 이 구독에 설치합니다. 구독을 바꾸면 대기 중인 계획과 점검 결과가 지워집니다.",
-    targetSubscriptionSingle: "이 계정에는 이 테넌트에서 사용할 수 있는 다른 구독이 없습니다.",
+    targetSubscriptionDefault: "az login에서 선택된 구독을 기본으로 골라 두었습니다. 다른 구독을 고르면 그곳에 설치하며, 대기 중인 계획과 점검 결과는 지워집니다.",
+    targetSubscriptionCli: "az login 기본 구독",
+    targetSubscriptionSingle: "이 테넌트에서 이 계정이 쓸 수 있는 구독은 이것뿐입니다. 다른 구독을 쓰려면 권한을 받은 뒤 다시 로그인하세요.",
     targetSubscriptionLocked: "저장된 계획은 기존 구독을 유지합니다. 다른 구독을 선택하려면 설정을 초기화하세요.",
     region: "Azure 지역", regionHelp: "대상에서 지원하는 Azure 위치 이름을 영문 소문자와 숫자로 입력하세요.",
     regionSelectHelp: "컴퓨트, VNet, ACR, PostgreSQL이 함께 배포되는 Azure 리전입니다. 구독에 SKU 또는 네트워크 쿼터가 부족하면 다른 리전을 선택하세요.",
@@ -1422,7 +1459,7 @@
     readyNewInstall: "다른 환경 새로 설치",
     nextEnrollAgent: "AKS 에이전트 연결 (/deploy)", nextInstallations: "설치 현황 보기",
     guidedSummaryToggle: "고정 배포 세부 설정 · 비용 한도 보기",
-    advancedDiagToggle: "사전 점검 · 실시간 로그 · 상세 안내",
+    advancedDiagToggle: "사전 점검 · 설치 중단 · 상세 안내",
     setupStepsAria: "설치 단계", reviewTargetBlueprintAria: "배포 대상 요약",
     toolchainAria: "로컬 CLI 도구", logLevelFilterAria: "로그 수준 필터", wizardNavAria: "설치 마법사 단계 이동", modalSafeCloseNote: "창을 닫아도 진행 중인 Azure 배포는 유지됩니다.",
   };
@@ -1706,6 +1743,8 @@
     const working = connected && status?.phase === "working";
     const orphanRunning = connected && status?.execution?.status === "still_running";
     const liveTicking = working || orphanRunning;
+    renderNetworkTestNow();
+    renderLiveTail();
     const hb = $("live-heartbeat");
     if (hb) {
       hb.hidden = !working;
@@ -1739,10 +1778,53 @@
           }
         }
       }
+      updateEstimates();
     }
   }
+  const networkTestRunning = () => status?.network_test?.job?.status === "running";
+  // The console sits next to the stages, or inside the network test card while that test runs.
+  function placeLiveConsole() {
+    const box = $("live-console");
+    if (!box) return;
+    const phase = status?.phase;
+    const inTest = phase === "review" && networkTestRunning();
+    const stopped = Boolean(status?.execution) && ["failed", "blocked", "interrupted"].includes(phase);
+    box.hidden = !inTest && (!(phase === "working" || stopped) || $("stages-section").hidden);
+    const home = $(inTest ? "network-log-slot" : "run-board");
+    if (box.parentElement !== home) {
+      home.append(box);
+      $("live-console-body").scrollTop = $("live-console-body").scrollHeight;
+    }
+    renderLiveTail();
+  }
+  function renderLiveTail() {
+    const box = $("live-console");
+    if (!box || box.hidden) return;
+    const inTest = networkTestRunning() && status?.phase === "review";
+    const live = connected && (inTest || status?.phase === "working" || status?.execution?.status === "still_running");
+    box.dataset.live = String(live);
+    setText("live-console-state", text(live ? "liveLogOn" : "liveLogOff"));
+    $("live-console-tail").hidden = !live;
+    const newest = lastLogs[lastLogs.length - 1];
+    const ago = live && newest ? formatElapsedBetween(newest.timestamp, null) : "";
+    setText("live-console-age", ago ? text("liveLogLast")(ago) : "");
+    if (!live) return;
+    let title = "", since = "";
+    if (inTest) {
+      const active = networkTestSteps(status.network_test.progress).find(step => step.state === "active");
+      title = text("networkTestStep")[active?.id] || active?.id || "";
+      since = status.network_test.job.started_at;
+    } else {
+      const prog = resolveStageProgress();
+      const stage = prog.catalog[Math.max(0, prog.currentIdx)];
+      title = (locale === "ko" ? stage?.koTitle : stage?.enTitle) || "";
+      since = prog.timings?.[prog.currentIdx]?.live_started_at || status?.execution?.started_at;
+    }
+    const elapsed = formatElapsedBetween(since, null);
+    setText("live-console-now", `${title}${elapsed ? ` · ${elapsed}` : ""}`);
+  }
   function syncLiveTicker() {
-    const shouldRun = !destroyed && connected && (status?.phase === "working" || status?.execution?.status === "still_running") && !isDocumentHidden();
+    const shouldRun = !destroyed && connected && (status?.phase === "working" || status?.execution?.status === "still_running" || networkTestRunning()) && !isDocumentHidden();
     if (shouldRun && !liveTickerTimer) {
       liveTickerTimer = setInterval(updateLiveIndicators, 1000);
     } else if (!shouldRun && liveTickerTimer) {
@@ -1944,6 +2026,20 @@
     if (dcMatch) {
       return `디바이스 코드 로그인: 브라우저에서 ${dcMatch[1]} 를 열고 코드 [${dcMatch[2]}] 를 입력해 인증을 완료하세요.`;
     }
+    const stageRun = value.match(/^\[(\d+\/\d+)\] (.+) \(([^()]+)\)$/);
+    const koStage = (title) => [...CONSOLE_STAGE_CATALOG, ...LIFECYCLE_HUB_STAGE_CATALOG].find((stage) => stage.enTitle === title)?.koTitle || title;
+    if (stageRun && koStage(stageRun[2]) !== stageRun[2]) return `[${stageRun[1]}] ${koStage(stageRun[2])} (${stageRun[3]})`;
+    // The diagnosis card below this line shows the Korean remedy, so the sentence names only the stage and the cause.
+    const failedRun = value.match(/^Bootstrap execution failed \(exit_code=(-?\d+)(?:, category=([^)\s]+))?(?: at stage '([^']+)')?\)([.:])/);
+    if (failedRun) {
+      const facts = [failedRun[3] && `단계 '${koStage(failedRun[3])}'`, failedRun[2] && `원인 ${failedRun[2]}`, `종료 코드 ${failedRun[1]}`].filter(Boolean).join(" · ");
+      return `설치가 실패했습니다 (${facts}). ${failedRun[4] === ":" ? "아래 조치 안내를 확인하세요." : "다시 시작하기 전에 실행 로그의 마지막 부분을 확인하세요."}`;
+    }
+    const handoffRun = value.match(/^Admin handoff required \(([^)\s]+)(?: at stage '([^']+)')?\):/);
+    if (handoffRun) return `관리자 작업이 필요합니다 (${handoffRun[2] ? `단계 '${koStage(handoffRun[2])}' · ` : ""}원인 ${handoffRun[1]}). 아래 조치 안내를 확인하세요.`;
+    if (value.startsWith("Dry-run detected an Azure Policy conflict (0 Azure changes):")) {
+      return "드라이런에서 Azure Policy 충돌을 찾았습니다. Azure는 변경되지 않았습니다. 아래 조치 안내를 확인하세요.";
+    }
     if (value.startsWith("[") && value.includes("] ")) {
       const koSubPhases = {
         "Application identity": "애플리케이션 Entra ID 구성",
@@ -2012,6 +2108,73 @@
     }
     const target = status?.guided_profile?.install_target || getSelectedInstallTarget();
     return target === "lifecycle-hub" ? LIFECYCLE_HUB_STAGE_CATALOG : CONSOLE_STAGE_CATALOG;
+  }
+  // Seconds per stage, measured in one live console installation (2026-12-25: ACA, self-hosted
+  // PostgreSQL, private backends with UDR). A stage that another choice changes has no estimate.
+  const MEASURED_STAGE_SECONDS = {
+    providers_rg: 24, acr_images: 181, identities_rbac: 177, database: 46,
+    entra_app: 19, runtime_infra: 1062, db_migrations: 296, workloads_verify: 188,
+  };
+  function stageEstimateSeconds(stageId, { target, runtime, database }) {
+    if (target === "lifecycle-hub") return null;
+    if (runtime === "aks" && ["runtime_infra", "db_migrations", "workloads_verify"].includes(stageId)) return null;
+    if (database === "postgres-flex" && stageId === "database") return null;
+    return MEASURED_STAGE_SECONDS[stageId] ?? null;
+  }
+  function runEstimateScope(source) {
+    const profile = status?.guided_profile || {};
+    const runtime = source?.runtime_platform || profile.runtime_platform || "container-apps";
+    return {
+      target: source?.install_target || profile.install_target || "console",
+      runtime,
+      database: source?.database_placement || profile.database_placement || (runtime === "aks" ? "postgres-flex" : "postgres-aca"),
+    };
+  }
+  const roundMinutes = seconds => Math.round(seconds / 60);
+  function formatTotalEstimate(source) {
+    const scope = runEstimateScope(source);
+    const stages = (scope.target === "lifecycle-hub" ? LIFECYCLE_HUB_STAGE_CATALOG : CONSOLE_STAGE_CATALOG)
+      .map(stage => ({ stage, seconds: stageEstimateSeconds(stage.id, scope) }));
+    const open = stages.filter(item => item.seconds === null);
+    if (open.length === stages.length) return { value: "-", note: text("estNone") };
+    const minutes = roundMinutes(stages.reduce((sum, item) => sum + (item.seconds || 0), 0));
+    return open.length > 0
+      ? { value: text("estAtLeast")(minutes), note: text("estOpen")(open.map(({ stage }) => locale === "ko" ? stage.koTitle : stage.enTitle).join(", ")) }
+      : { value: text("estAbout")(minutes), note: text("estBasis") };
+  }
+  const secondsSince = iso => {
+    const ms = Date.parse(iso || "");
+    return Number.isFinite(ms) ? Math.max(0, (Date.now() - ms) / 1000) : 0;
+  };
+  // Time left of a live installation: the rest of the running stage, then every pending stage.
+  function remainingEstimateText() {
+    const exec = status?.execution;
+    if (!connected || status?.phase !== "working" || !exec || exec.dry_run !== false) return "";
+    const prog = resolveStageProgress();
+    const scope = runEstimateScope(exec);
+    let seconds = 0, known = 0, open = 0, over = false;
+    prog.catalog.forEach((stage, idx) => {
+      if (!["active", "waiting", "pending"].includes(prog.states[idx])) return;
+      const estimate = stageEstimateSeconds(stage.id, scope);
+      if (estimate === null) { open += 1; return; }
+      known += 1;
+      const spent = secondsSince(prog.timings?.[idx]?.live_started_at);
+      if (spent > estimate) over = true;
+      seconds += Math.max(0, estimate - spent);
+    });
+    if (known === 0) return "";
+    if (over && seconds === 0) return open > 0 ? "" : text("estOver");
+    const minutes = roundMinutes(seconds);
+    return open > 0 ? (minutes < 1 ? "" : text("estLeftAtLeast")(minutes)) : text("estLeft")(minutes);
+  }
+  function updateEstimates() {
+    setText("fact-remaining", remainingEstimateText());
+    const running = $("provision-stages")?.querySelector(".stage-est[data-started-at]");
+    if (!running) return;
+    const over = secondsSince(running.dataset.startedAt) > Number(running.dataset.seconds);
+    const about = text("estAbout")(roundMinutes(Number(running.dataset.seconds)));
+    const next = over ? `/ ${about} · ${text("estOver")}` : `/ ${about}`;
+    if (running.textContent !== next) running.textContent = next;
   }
   function resolveStageProgress() {
     const phase = status?.phase || "idle";
@@ -2270,12 +2433,15 @@
     const target = targetSubscription();
     const options = subscriptionOptions();
     if (target && !options.includes(target)) options.push(target);
-    const key = JSON.stringify(options.map(item => [item.id, item.name]));
+    // The first account is the subscription that the Azure CLI has selected.
+    const cliId = String(status?.accounts?.[0]?.id || "").toLowerCase();
+    const isCli = item => Boolean(cliId) && item?.id.toLowerCase() === cliId;
+    const key = JSON.stringify([locale, cliId, options.map(item => [item.id, item.name])]);
     if (select.dataset.options !== key) {
       select.replaceChildren(...options.map(item => {
         const option = document.createElement("option");
         option.value = item.id;
-        option.textContent = formatSubscription(item);
+        option.textContent = isCli(item) ? `${formatSubscription(item)} · ${text("targetSubscriptionCli")}` : formatSubscription(item);
         return option;
       }));
       select.dataset.options = key;
@@ -2283,7 +2449,7 @@
     select.value = switchingSubscription || target?.id || "";
     const locked = status?.subscription_locked === true;
     select.disabled = locked || options.length < 2 || Boolean(switchingSubscription);
-    const helpKey = locked ? "targetSubscriptionLocked" : options.length === 1 ? "targetSubscriptionSingle" : "targetSubscriptionHelp";
+    const helpKey = locked ? "targetSubscriptionLocked" : options.length === 1 ? "targetSubscriptionSingle" : isCli(target) ? "targetSubscriptionDefault" : "targetSubscriptionHelp";
     $("target-subscription-help").dataset.i18n = helpKey;
     setText("target-subscription-help", text(helpKey));
   }
@@ -2573,14 +2739,22 @@
   }
   // A passed test asks for the confirmation again only after "Test again" for the same review.
   let networkRetestFor = "";
+  function renderNetworkTestNow() {
+    if (!networkTestRunning()) return;
+    const test = status.network_test;
+    const steps = networkTestSteps(test.progress);
+    const at = steps.findIndex(step => step.state === "active");
+    if (at < 0) return;
+    const elapsed = formatElapsedBetween(test.job.started_at, null);
+    setText("network-test-now", `${at + 1}/${steps.length} · ${text("networkTestStep")[steps[at].id] || steps[at].id}${elapsed ? ` · ${elapsed}` : ""}`);
+  }
   function renderNetworkTestSteps(test) {
     $("network-test-live").hidden = !test;
     if (!test) return;
     const steps = networkTestSteps(test.progress);
     const at = steps.findIndex(step => step.state === "active");
     const names = text("networkTestStep");
-    const elapsed = formatElapsedBetween(test.job?.started_at, null);
-    setText("network-test-now", `${at + 1}/${steps.length} · ${names[steps[at].id] || steps[at].id}${elapsed ? ` · ${elapsed}` : ""}`);
+    renderNetworkTestNow();
     const key = `${locale}:${steps[at].id}`;
     const list = $("network-test-steps");
     if (list.dataset.key === key && list.childElementCount) return;
@@ -2590,6 +2764,7 @@
       li.dataset.state = step.state;
       if (step.state === "active") li.setAttribute("aria-current", "step");
       li.textContent = names[step.id] || step.id;
+      if (step.state === "active") li.prepend(activityDots());
       return li;
     }));
   }
@@ -4527,6 +4702,14 @@
     }
   }
   let stageRenderKey = "";
+  // Six dots in two columns, lit one after another. The same mark means "running now" everywhere.
+  function activityDots() {
+    const dots = document.createElement("span");
+    dots.className = "dots6";
+    dots.setAttribute("aria-hidden", "true");
+    dots.append(...Array.from({ length: 6 }, () => document.createElement("i")));
+    return dots;
+  }
   function renderProvisionStages() {
     const prog = resolveStageProgress();
     const catalog = prog.catalog || STAGE_CATALOG;
@@ -4564,6 +4747,7 @@
       status?.execution?.resource_group,
       effectiveRuntime,
       status?.target_subscription_id,
+      runEstimateScope(status?.execution),
       runStartIso,
       runEndIso,
       status?.last_failure_diagnosis?.is_handoff,
@@ -4579,9 +4763,9 @@
         const curStage = catalog[Math.max(0, prog.currentIdx)] || catalog[0];
         const curTitle = locale === "ko" ? curStage.koTitle : curStage.enTitle;
         const pct = total > 0 ? Math.min(100, Math.round((prog.completedCount / total) * 1000) / 10) : 0;
-        setText("stage-progress-label", locale === "ko"
-          ? `전체 ${total}단계 중 ${curNum}단계 (${curTitle})`
-          : `Stage ${curNum} of ${total} (${curTitle})`);
+        const stepKey = status?.phase === "working" ? "stageNow" : prog.failedCount > 0 ? "stageStopped" : pct >= 100 ? "stageDone" : "";
+        setText("stage-progress-step", [stepKey && text(stepKey), text("stageOf")(curNum, total)].filter(Boolean).join(" · "));
+        setText("stage-progress-label", curTitle);
         setText("stage-progress-percent", `${pct.toFixed(1)}%`);
         if ($("deploy-sub-meta")) {
           const runtimeLabel = effectiveRuntime === "aks" ? "AKS" : "ACA";
@@ -4601,18 +4785,15 @@
         if (meter) {
           const isHandoffMeter = Boolean(status?.last_failure_diagnosis?.is_handoff || ["rbac_role_assignment_denied", "entra_app_permission_denied", "azure_provider_registration_denied", "azure_rg_creation_denied"].includes(status?.last_failure_diagnosis?.category));
           meter.className = `provision-meter${isWorkingMeter ? " is-working" : ""}${isHandoffMeter ? " is-handoff" : (["failed", "blocked"].includes(status?.phase) ? " is-failed" : "")}${status?.phase === "ready" && status?.deployment_ready ? " is-done" : ""}`;
+          meter.style.setProperty("--stages", String(total));
+          meter.style.setProperty("--current", String(Math.min(total - 1, prog.completedCount)));
           meter.setAttribute("aria-valuenow", String(pct));
         }
         if ($("stage-live-spinner")) $("stage-live-spinner").hidden = !isWorkingMeter;
         const fill = $("stage-progress-fill");
         if (fill) {
           fill.dataset.completed = String(total > 0 ? Math.round((prog.completedCount / total) * 15) : 0);
-          const visualPct = total > 0
-            ? (isWorkingMeter && prog.activeCount > 0
-                ? Math.min(97, Math.max(6, ((prog.completedCount + 0.35) / total) * 100))
-                : Math.min(100, Math.max(pct > 0 ? 4 : 0, pct)))
-            : 4;
-          fill.style.width = `${visualPct.toFixed(1)}%`;
+          fill.style.width = `${pct}%`;
         }
         $("fact-complete").replaceChildren();
         const cStrong = document.createElement("strong"); cStrong.textContent = String(prog.completedCount);
@@ -4655,9 +4836,12 @@
     const list = $("provision-stages");
     if (!list) return;
     const labels = stageStateLabels[locale === "ko" ? "ko" : "en"];
+    const liveInstall = status?.execution?.dry_run === false;
+    const estimateScope = runEstimateScope(status?.execution);
     const rows = catalog.map((stage, idx) => {
       const st = prog.states[idx];
       const timing = timings[idx] || null;
+      const estimate = liveInstall && ["active", "pending"].includes(st) ? stageEstimateSeconds(stage.id, estimateScope) : null;
       const li = document.createElement("li");
       li.className = `provision-stage provision-stage--${st}`;
       if (idx === prog.currentIdx) li.setAttribute("aria-current", "step");
@@ -4685,7 +4869,7 @@
         } else if (timing.end_time) {
           tSpan.textContent = timing.end_time;
         } else {
-          tSpan.textContent = `${timing.start_time} ~ ${st === "active" ? (locale === "ko" ? "진행 중" : "running") : "--:--:--"}`;
+          tSpan.textContent = st === "active" ? text("startedAt")(timing.start_time) : `${timing.start_time} ~ --:--:--`;
         }
         right.append(tSpan);
       }
@@ -4698,9 +4882,20 @@
         }
         right.append(dSpan);
       }
+      if (estimate !== null) {
+        const eSpan = document.createElement("span");
+        eSpan.className = "stage-est";
+        eSpan.textContent = text("estAbout")(roundMinutes(estimate));
+        if (st === "active" && timing?.live_started_at) {
+          eSpan.dataset.startedAt = timing.live_started_at;
+          eSpan.dataset.seconds = String(estimate);
+        }
+        right.append(eSpan);
+      }
       const pill = document.createElement("span");
       pill.className = "provision-stage-state";
       pill.textContent = labels[st] || st;
+      if (st === "active" && status?.phase === "working") pill.prepend(activityDots());
       right.append(pill);
       li.append(num, body, right);
       return li;
@@ -4728,6 +4923,7 @@
       box.append(head, stages);
       return box;
     }));
+    updateEstimates();
   }
   function setText(id, value) {
     const el = $(id);
@@ -5045,6 +5241,9 @@
       $("review-observe-row").hidden = !target.observe_scope;
       setText("review-target-observe", target.observe_scope ? formatObserveScope(target) : "-");
     }
+    const estimate = formatTotalEstimate(target);
+    setText("review-target-time", estimate.value);
+    setText("review-target-time-note", estimate.note);
     setText("review-target-edition", `${formatEditionShort(editionVal, locale)} · ${verSummary}`);
     const resourceItems = runtimeVal === "container-apps"
       ? (dbVal === "postgres-flex"
@@ -5337,7 +5536,7 @@
     if ($("status-section")) $("status-section").dataset.phase = visualPhase;
     syncLiveTicker();
     setText("message", localizeMessage(status.message) || text(phase === "review" ? "reviewPhase" : phase));
-    $("request-meta").hidden = !status.request_id && !status.error_code;
+    $("request-meta").hidden = phase === "working" || (!status.request_id && !status.error_code);
     $("request-id").textContent = status.request_id || "-";
     $("action-name").textContent = status.action || "-";
     $("error-row").hidden = !status.error_code;
@@ -5402,6 +5601,7 @@
       syncExecutionModeUi();
     }
     renderNetworkTest(review);
+    placeLiveConsole();
     reviewKey = nextKey;
     const recovery = ["failed", "blocked", "interrupted"].includes(phase) || (phase === "unverified" && !isDryRunResult);
     const ready = connected && phase === "ready" && status.deployment_ready === true;
@@ -6080,14 +6280,19 @@
   let lastLogs = [];
   let lastPfLogQueryKey = "";
   let lastPfRenderKey = "";
-  let lastLogRenderText = "";
+  let logViewKey = "";
+  let logFollowed = true, logResizeObserver = null;
+  let shownLogSeqs = [];
+  let lastLogQueryKey = "";
+  let logRequestSeq = 0;
   let preflightRequestSeq = 0;
 
   async function refreshPreflightAndLogs(force = false) {
     if (destroyed || !connected) return;
-    const lvl = $("log-level-filter")?.value || "all";
+    refreshLogs(force);
     const queryKey = JSON.stringify([
-      status?.phase, status?.log_count, status?.accounts?.length || 0,
+      // A running job adds log lines all the time. They do not change the checks.
+      status?.phase, status?.phase === "working" || networkTestRunning() ? "" : status?.log_count, status?.accounts?.length || 0,
       status?.guided_profile?.region, status?.guided_profile?.runtime_platform,
       status?.guided_profile?.database_placement, status?.guided_profile?.edition,
       status?.guided_profile?.resource_group, status?.guided_profile?.effective_vnet_name,
@@ -6097,7 +6302,7 @@
       status?.guided_profile?.hub_vnet_id, status?.guided_profile?.egress_next_hop_ip,
       status?.guided_profile?.observe_scope, status?.guided_profile?.observe_management_group,
       status?.guided_profile?.observe_resource_groups,
-      lvl, locale,
+      locale,
     ]);
     if (!force && queryKey === lastPfLogQueryKey) return;
     lastPfLogQueryKey = queryKey;
@@ -6352,19 +6557,67 @@
       }
       renderDryRunPreflightAlerts();
     } catch { /* ignore transient preflight errors */ }
-    if (destroyed || reqSeq !== preflightRequestSeq) return;
+  }
+
+  async function refreshLogs(force = false) {
+    const lvl = $("log-level-filter")?.value || "all";
+    const queryKey = JSON.stringify([status?.phase, status?.log_seq ?? status?.log_count, lvl, locale]);
+    if (!force && queryKey === lastLogQueryKey) return;
+    lastLogQueryKey = queryKey;
+    const reqSeq = ++logRequestSeq;
     try {
       const data = await request(`logs?level=${encodeURIComponent(lvl)}`);
-      if (destroyed || reqSeq !== preflightRequestSeq) return;
-      lastLogs = Array.isArray(data.entries) ? data.entries : [];
-      const nextText = lastLogs
-        .map(e => `[${formatIsoHms(e.timestamp) || e.timestamp}] [${String(e.level || "info").toUpperCase()}] [${e.stage}] ${e.message}`)
-        .join("\n");
-      const stream = $("bootstrap-log-stream");
-      if (stream) {
-        lastLogRenderText = renderLogStream(stream, lastLogRenderText, nextText, text("noDiagnosticLogs"));
-      }
+      if (destroyed || reqSeq !== logRequestSeq) return;
+      lastLogs = (Array.isArray(data.entries) ? data.entries : []).map((e, i) => (Number.isFinite(e.seq) ? e : { ...e, seq: i + 1 }));
+      renderLogRows(`${lvl}:${locale}`);
     } catch { /* ignore transient log errors */ }
+  }
+  function renderLogRows(viewKey) {
+    const stream = $("bootstrap-log-stream");
+    if (!stream) return;
+    if (viewKey !== logViewKey) {
+      logViewKey = viewKey;
+      shownLogSeqs = [];
+      stream.replaceChildren();
+    }
+    const { drop, add } = logRowChange(shownLogSeqs, lastLogs);
+    const titles = {
+      ...text("logSource"),
+      ...Object.fromEntries(getCanonicalStageCatalog().map(st => [st.id, locale === "ko" ? st.koTitle : st.enTitle])),
+    };
+    let previousStage = drop < shownLogSeqs.length ? stream.lastChild?.dataset.stage : "";
+    for (let i = 0; i < drop; i += 1) stream.firstChild?.remove();
+    stream.append(...add.map(e => {
+      const row = document.createElement("div");
+      row.className = "log-row";
+      row.dataset.level = e.level || "info";
+      row.dataset.stage = e.stage;
+      // The stage name shows once, above the first of its lines.
+      row.dataset.first = String(e.stage !== previousStage);
+      previousStage = e.stage;
+      const part = (tag, name, value) => {
+        const el = document.createElement(tag);
+        el.className = name;
+        el.textContent = value;
+        return el;
+      };
+      const time = part("time", "log-time", formatIsoHms(e.timestamp) || e.timestamp);
+      time.dateTime = e.timestamp;
+      const message = part("span", "log-message", e.message);
+      if (e.level === "warn" || e.level === "error") message.prepend(part("b", "log-level", e.level.toUpperCase()), " ");
+      row.append(time, " ", part("span", "log-stage", titles[e.stage] || e.stage), " ", message);
+      return row;
+    }));
+    shownLogSeqs = [...shownLogSeqs.slice(drop), ...add.map(e => e.seq)];
+    $("live-console-empty").hidden = lastLogs.length > 0;
+    if (!logFollowed && add.length) $("live-console-follow").hidden = false;
+    renderLiveTail();
+    keepLogEndInView();
+  }
+  // New lines scroll into view only while the reader is at the end of the log.
+  function keepLogEndInView() {
+    const body = $("live-console-body");
+    if (body && logFollowed) body.scrollTop = body.scrollHeight;
   }
 
   function dryRunCheckRow(chk) {
@@ -6629,7 +6882,24 @@
     });
   }
   if ($("refresh-preflight")) $("refresh-preflight").addEventListener("click", () => refreshPreflightAndLogs(true));
-  if ($("log-level-filter")) $("log-level-filter").addEventListener("change", () => refreshPreflightAndLogs(true));
+  if ($("log-level-filter")) $("log-level-filter").addEventListener("change", () => refreshLogs(true));
+  if ($("live-console-body")) {
+    $("live-console-body").addEventListener("scroll", () => {
+      const body = $("live-console-body");
+      logFollowed = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
+      if (logFollowed) $("live-console-follow").hidden = true;
+    }, { passive: true });
+    if (typeof ResizeObserver === "function") {
+      logResizeObserver = new ResizeObserver(keepLogEndInView);
+      logResizeObserver.observe($("live-console-body"));
+    }
+    $("live-console-follow").addEventListener("click", () => {
+      logFollowed = true;
+      keepLogEndInView();
+      $("live-console-follow").hidden = true;
+      $("live-console-body").focus({ preventScroll: true });
+    });
+  }
   if ($("copy-diagnostics")) {
     $("copy-diagnostics").addEventListener("click", async () => {
       try {
@@ -8042,6 +8312,7 @@
     destroy() {
       destroyed = true;
       clearTimeout(timer);
+      logResizeObserver?.disconnect();
       if (liveTickerTimer) { clearInterval(liveTickerTimer); liveTickerTimer = null; }
       clearTimeout(serverPreviewTimer);
       if (abortCtrl) abortCtrl.abort();
@@ -8065,7 +8336,7 @@
   };
   }
   mountSetupWizard.helpers = Object.freeze({
-    wlCsvEscape, wlTsvEscape, whitelistExportSheets, sheetHtml, buildXlsx, renderLogStream, bootstrapErrorMessage, failureCategoryHint,
+    wlCsvEscape, wlTsvEscape, whitelistExportSheets, sheetHtml, buildXlsx, logRowChange, bootstrapErrorMessage, failureCategoryHint,
     describeStopSummary, describeExecutionNotes, orphanDeploymentState, bindExecutionView,
     egressInputError, observeInputError, shortenResourceName, onlyHubCandidate, oneClickAccounts, privateAccess, networkTestView, networkTestSteps, stageGroups, formatDurationSeconds, formatIsoHms, formatElapsedBetween,
   });

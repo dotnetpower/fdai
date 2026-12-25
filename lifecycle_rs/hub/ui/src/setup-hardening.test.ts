@@ -30,7 +30,7 @@ interface SetupHelpers {
   whitelistExportSheets(wl: unknown, isKo: boolean): Sheet[];
   sheetHtml(sheet: unknown): string;
   buildXlsx(sheets: unknown[]): Uint8Array;
-  renderLogStream(stream: FakeStream, previousText: string, nextText: string, emptyText: string): string;
+  logRowChange(shown: number[], entries: { seq: number }[]): { drop: number; add: { seq: number }[] };
   bootstrapErrorMessage(code: unknown, lang: string): string | null;
   failureCategoryHint(category: unknown, lang: string): string | null;
   describeStopSummary(summary: unknown, lang: string): {
@@ -54,13 +54,6 @@ interface SetupHelpers {
   formatElapsedBetween(startedIso: unknown, finishedIso: unknown, nowMs?: number): string;
 }
 
-interface FakeStream {
-  textContent: string;
-  appended: string[];
-  ownerDocument: { createTextNode(text: string): { text: string } };
-  appendChild(node: { text: string }): void;
-}
-
 /** Evaluate the real setup.js bundle (no DOM) and return its pure helpers. */
 function loadSetupHelpers(): SetupHelpers {
   const sandbox: { window: { __fdaiMountSetupWizard?: { helpers: SetupHelpers } }; TextEncoder: typeof TextEncoder } = { window: {}, TextEncoder };
@@ -68,19 +61,6 @@ function loadSetupHelpers(): SetupHelpers {
   const helpers = sandbox.window.__fdaiMountSetupWizard?.helpers;
   if (!helpers) throw new Error("setup.js did not register its helpers");
   return helpers;
-}
-
-function fakeStream(): FakeStream {
-  const stream: FakeStream = {
-    textContent: "",
-    appended: [],
-    ownerDocument: { createTextNode: (text: string) => ({ text }) },
-    appendChild(node) {
-      stream.appended.push(node.text);
-      stream.textContent += node.text;
-    },
-  };
-  return stream;
 }
 
 describe("Network whitelist export", () => {
@@ -162,21 +142,20 @@ describe("Setup wizard behaviour (real setup.js helpers)", () => {
   });
 
   it("appends only new log lines so the live region announces additions", () => {
-    const stream = fakeStream();
-    let rendered = helpers.renderLogStream(stream, "", "", "(none)");
-    expect(stream.textContent).toBe("(none)");
-    rendered = helpers.renderLogStream(stream, rendered, "line 1", "(none)");
-    expect(stream.textContent).toBe("line 1");
-    rendered = helpers.renderLogStream(stream, rendered, "line 1\nline 2", "(none)");
-    expect(stream.appended).toEqual(["\nline 2"]);
-    expect(stream.textContent).toBe("line 1\nline 2");
-    // Unchanged text causes no DOM write.
-    helpers.renderLogStream(stream, rendered, "line 1\nline 2", "(none)");
-    expect(stream.appended).toHaveLength(1);
-    // A rotated window replaces the content once.
-    rendered = helpers.renderLogStream(stream, rendered, "line 2\nline 3", "(none)");
-    expect(stream.textContent).toBe("line 2\nline 3");
-    expect(stream.appended).toHaveLength(1);
+    const seqs = (...list: number[]) => list.map(seq => ({ seq }));
+    const change = (shown: number[], ...next: number[]) => {
+      const { drop, add } = helpers.logRowChange(shown, seqs(...next));
+      return { drop, add: Array.from(add, entry => entry.seq) };
+    };
+    expect(change([], 1, 2)).toEqual({ drop: 0, add: [1, 2] });
+    expect(change([1, 2], 1, 2, 3)).toEqual({ drop: 0, add: [3] });
+    expect(change([1, 2], 1, 2)).toEqual({ drop: 0, add: [] });
+    // The window moved on: old rows leave at the top, new rows join at the end.
+    expect(change([1, 2, 3], 2, 3, 4)).toEqual({ drop: 1, add: [4] });
+    // Another log (new session, cleared log) replaces every row.
+    expect(change([5, 6], 1, 2)).toEqual({ drop: 2, add: [1, 2] });
+    expect(change([1, 2], 7, 8)).toEqual({ drop: 2, add: [7, 8] });
+    expect(change([1, 2])).toEqual({ drop: 2, add: [] });
   });
 
   it("localizes new Bootstrap error codes and the transient_in_progress category (EN/KO)", () => {

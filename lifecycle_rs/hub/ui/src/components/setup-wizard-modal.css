@@ -377,6 +377,17 @@ dialog.lc-setup-modal[open] .lc-setup-modal-host {
   }
 }
 
+@media (max-width: 560px) {
+  .lc-setup-modal-header {
+    flex-wrap: wrap;
+    gap: 6px 12px;
+  }
+
+  .lc-setup-modal-title-group {
+    flex: 1 1 100%;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   dialog.lc-setup-modal[open],
   dialog.lc-setup-modal.is-closing,

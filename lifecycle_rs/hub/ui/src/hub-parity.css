@@ -795,6 +795,38 @@
   }
 }
 
+/* Phone: the brand takes one short row, the destinations wrap as one run, and the workspace bar
+ * does not repeat the product name, so the page content starts higher on the screen. */
+@media (max-width: 760px) {
+  .app.lc-unified-shell .side {
+    gap: 0 8px;
+    padding: 6px 12px 4px;
+  }
+  .app.lc-unified-shell .side .brand {
+    padding: 0 4px;
+    margin-bottom: 0;
+    border-bottom: 0;
+  }
+  .app.lc-unified-shell .side .brand small,
+  .app.lc-unified-shell .side-section-label,
+  .workspace-title {
+    display: none;
+  }
+  .side-nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 4px;
+  }
+  /* Groups dissolve into one run, so every destination stays visible without sideways scrolling. */
+  .side-group,
+  .side-list {
+    display: contents;
+  }
+  .app.lc-unified-shell .side .it {
+    min-height: 44px;
+  }
+}
+
 @media (max-width: 720px) {
   .lc-boundary-strip,
   .lc-auth-compare {
