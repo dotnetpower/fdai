@@ -7,10 +7,10 @@ body.lc-setup-modal-open {
 }
 
 dialog.lc-setup-modal {
-  width: min(1140px, calc(100vw - 40px));
+  width: min(1280px, calc(100vw - 32px));
   max-width: none;
-  height: min(88vh, 920px);
-  max-height: calc(100dvh - 32px);
+  height: min(93vh, 1040px);
+  max-height: calc(100dvh - 24px);
   margin: auto;
   padding: 0;
   border: 1px solid var(--lc-border, #e4e7ec);

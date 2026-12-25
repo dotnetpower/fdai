@@ -376,7 +376,65 @@ pub(super) async fn lookup_subscription_tenant(subscription_id: &str) -> Option<
     Some(tenant)
 }
 
-/// `accounts` (read-only refresh) and `login` (interactive / device-code) actions.
+/// Enabled subscriptions of exactly this user in exactly this tenant, active one first.
+fn rows_of_identity(rows: Vec<Value>, principal: &str, tenant_id: &str) -> Vec<Value> {
+    rows.into_iter()
+        .filter(|r| {
+            row_text(r, &["/user"]).eq_ignore_ascii_case(principal)
+                && row_text(r, &["/tenant_id"]).eq_ignore_ascii_case(tenant_id)
+                && (row_text(r, &["/state"]).is_empty() || row_text(r, &["/state"]).eq_ignore_ascii_case("enabled"))
+        })
+        .collect()
+}
+
+/// One-click sign-in: connects an account that Azure CLI already holds on this workstation.
+///
+/// It reads the CLI profile only, so it answers without a browser or an Azure call. The permission
+/// probe is cleared here and the next preflight request runs it for the new identity.
+fn connect_workstation_account(ctx: &Arc<BootstrapContext>, requested: &Value) -> Response {
+    let principal = row_text(requested, &["/principal"]);
+    let tenant_id = row_text(requested, &["/tenant_id"]);
+    if principal.is_empty() || principal.len() > 256 || tenant_id.is_empty()
+        || validate_optional_uuid(tenant_id, "invalid_workstation_account").is_err() {
+        return json_resp(StatusCode::BAD_REQUEST, &json!({"error": "invalid_workstation_account"}));
+    }
+    let detected = crate::hub_security_helpers::detect_workstation_accounts();
+    let known = detected.iter().any(|a| {
+        row_text(a, &["/principal"]).eq_ignore_ascii_case(principal)
+            && row_text(a, &["/tenant_id"]).eq_ignore_ascii_case(tenant_id)
+    });
+    let rows = if known {
+        rows_of_identity(probe_workstation_azure_accounts(Some(principal), Some(tenant_id)), principal, tenant_id)
+    } else {
+        Vec::new()
+    };
+    connect_account_rows(ctx, rows)
+}
+
+fn connect_account_rows(ctx: &Arc<BootstrapContext>, rows: Vec<Value>) -> Response {
+    let Some(first) = rows.first().cloned() else {
+        return json_resp(StatusCode::NOT_FOUND, &json!({"error": "workstation_account_not_found"}));
+    };
+    let subscriptions = selectable_subscriptions(&rows, &rows);
+    let Ok(mut guard) = ctx.session.write() else {
+        return json_resp(StatusCode::SERVICE_UNAVAILABLE, &json!({"error": "bootstrap_state_unavailable"}));
+    };
+    if guard.is_busy() {
+        return json_resp(StatusCode::CONFLICT, &json!({"error": "execution_already_running"}));
+    }
+    guard.clear_completed_session_if_ready();
+    guard.bump_generation();
+    sync_hub_entra_from_account(&ctx.hub, &first);
+    apply_accounts(&mut guard, vec![first], subscriptions);
+    guard.permissions_probe = None;
+    guard.action = Some(String::from("login"));
+    guard.error_code = None;
+    guard.message = String::from("Signed in. Review the active subscription and choose AKS or ACA.");
+    guard.push_log("info", "login", "Connected an account from the local Azure CLI profile.");
+    json_resp(StatusCode::OK, &render_status_payload(&guard, &ctx.hub))
+}
+
+/// `accounts` (read-only refresh) and `login` (one-click, interactive or device-code) actions.
 pub(super) async fn handle_accounts_or_login_action(
     ctx: &Arc<BootstrapContext>,
     action: &str,
@@ -408,6 +466,9 @@ pub(super) async fn handle_accounts_or_login_action(
     }
     if action == "login" && use_mi {
         return diagnostics::handle_managed_identity_login_action(ctx, mi_id, req_tenant).await;
+    }
+    if let Some(requested) = payload.get("workstation_account").filter(|_| action == "login") {
+        return connect_workstation_account(ctx, requested);
     }
     let active_entra = ctx.hub.entra_session.read().ok().and_then(|g| g.clone());
     let pref_user = if action == "accounts" { None } else { active_entra.as_ref().map(|e| e.principal.as_str()) };
@@ -731,5 +792,48 @@ mod tests {
         let log = support_log::build_bootstrap_support_log(&s, &hub, "all").to_string();
         assert!(log.contains("instead of"), "{log}");
         assert!(!log.contains(SUB_A) && !log.contains(SUB_B), "{log}");
+    }
+
+    #[tokio::test]
+    async fn one_click_sign_in_connects_only_the_exact_identity_and_defers_the_probe() {
+        let mut other_user = account(SUB_C, "Someone");
+        other_user["user"] = json!("other@example.com");
+        let mut other_tenant = account("44444444-4444-4444-4444-444444444444", "Elsewhere");
+        other_tenant["tenant_id"] = json!("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
+        let mut disabled = account("55555555-5555-5555-5555-555555555555", "Off");
+        disabled["state"] = json!("Disabled");
+        let rows = rows_of_identity(
+            vec![account(SUB_A, "Hub"), other_user, other_tenant, disabled, account(SUB_B, "Spoke")],
+            "OPS@example.com",
+            TENANT,
+        );
+        let ids: Vec<_> = rows.iter().filter_map(|r| r["id"].as_str()).collect();
+        assert_eq!(ids, [SUB_A, SUB_B]);
+
+        let ctx = Arc::new(BootstrapContext {
+            hub: LifecycleHubState::open_ephemeral("http://127.0.0.1:8022"),
+            session: std::sync::RwLock::new(new_bootstrap_session(BootstrapDefaults::from_env())),
+            active_task_seq: std::sync::atomic::AtomicU64::new(0),
+            active_task: Mutex::new(None),
+            checkpoint_path: None,
+            checkpoint_io_lock: Arc::new(Mutex::new(())),
+            test_script_override: None,
+        });
+        assert_eq!(connect_account_rows(&ctx, Vec::new()).status(), StatusCode::NOT_FOUND);
+        assert_eq!(connect_account_rows(&ctx, rows.clone()).status(), StatusCode::OK);
+        {
+            let mut s = ctx.session.write().unwrap();
+            assert_eq!(s.accounts.len(), 1);
+            assert_eq!(s.subscriptions.len(), 2);
+            assert_eq!(s.target_subscription().0.as_deref(), Some(SUB_A));
+            assert!(s.permissions_probe.is_none());
+            s.phase = String::from("working");
+        }
+        assert_eq!(ctx.hub.entra_session.read().unwrap().as_ref().unwrap().principal, "ops@example.com");
+        assert_eq!(connect_account_rows(&ctx, rows).status(), StatusCode::CONFLICT);
+
+        for bad in [json!({}), json!({"principal": "ops@example.com", "tenant_id": "not-a-tenant"})] {
+            assert_eq!(connect_workstation_account(&ctx, &bad).status(), StatusCode::BAD_REQUEST);
+        }
     }
 }

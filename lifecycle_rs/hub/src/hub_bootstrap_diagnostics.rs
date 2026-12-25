@@ -396,8 +396,10 @@ pub(super) async fn handle_setup_api_preflight(
             .unwrap_or("fdai-app-console");
         let mut entra_check = json!({
             "id": "entra-app-registration",
-            "label": "Microsoft Entra ID Easy Auth app registration",
-            "label_ko": "Microsoft Entra ID Easy Auth 앱 등록 권한",
+            "label": "Entra app for Console sign-in",
+            "label_ko": "콘솔 로그인용 Entra 앱 등록",
+            // The installation starts without it and pauses once for an Entra administrator.
+            "reference": true,
             "status": if pre_app_configured || probe.entra_directory == "verified" {
                 "pass"
             } else {
@@ -410,7 +412,7 @@ pub(super) async fn handle_setup_api_preflight(
             } else if active_is_mi {
                 String::from("VM Managed Identity typically lacks Microsoft Graph app permissions. Have an Entra Admin pre-create the Entra App ID below (paste into Step 2) and provide its client secret via FDAI_ENTRA_CLIENT_SECRET_FILE or grant Graph Application.ReadWrite.OwnedBy.")
             } else if probe.entra_directory == "handoff_required" {
-                String::from("Tenant restricts regular users from creating Entra apps: copy the pre-provision CLI below for an Entra Cloud Application Administrator and paste the App ID into Step 2.")
+                String::from("You can start the installation now. This tenant does not let regular users register apps, so the installation pauses once and shows the command for an Entra administrator. To avoid the pause, ask an Entra Cloud Application Administrator to run the commands below and enter the App ID in Step 2.")
             } else {
                 String::from("Entra directory policy could not be read; app creation will be attempted during deployment, or an Entra Admin can pre-provision the App ID below and paste it into Step 2.")
             },
@@ -421,7 +423,7 @@ pub(super) async fn handle_setup_api_preflight(
             } else if active_is_mi {
                 String::from("VM Managed Identity는 기본적으로 Microsoft Graph 앱 등록 권한이 없습니다. 아래 명령으로 Entra 관리자가 앱을 사전 생성(2단계에 App ID 입력)하고 클라이언트 시크릿 파일(FDAI_ENTRA_CLIENT_SECRET_FILE)을 전달하거나, Managed Identity에 Graph Application.ReadWrite.OwnedBy 권한을 부여하세요.")
             } else if probe.entra_directory == "handoff_required" {
-                String::from("테넌트 정책상 일반 사용자의 Entra 앱 생성이 제한되어 있습니다. 아래 명령을 Entra 앱 관리자가 실행한 뒤 출력된 App ID를 2단계에 입력하세요.")
+                String::from("지금 설치를 시작할 수 있습니다. 이 테넌트에서는 일반 사용자가 앱을 등록할 수 없어, 설치 중 한 번 멈추고 Entra 관리자가 실행할 명령을 안내합니다. 멈추지 않게 하려면 Entra 관리자(Cloud Application Administrator)가 아래 명령을 미리 실행하고, 출력된 App ID를 2단계에 입력하세요.")
             } else {
                 String::from("Entra 디렉터리 정책을 조회할 수 없어 배포 단계에서 앱 생성 권한을 확인합니다. 필요 시 아래 명령으로 Entra 관리자가 사전 생성한 App ID를 2단계에 미리 입력할 수 있습니다.")
             },
@@ -1519,6 +1521,7 @@ pub(super) fn render_status_payload_impl(s: &BootstrapSessionState, st: &Lifecyc
         "message": s.message,
         "deployment_ready": s.deployment_ready,
         "accounts": s.accounts,
+        "detected_accounts": if s.is_busy() { Vec::new() } else { crate::hub_security_helpers::detect_workstation_accounts() },
         "entra_session": active_entra,
         "telemetry": telemetry,
         "hub_key_id": st.hub_key_id,

@@ -454,3 +454,48 @@ async fn selected_subscription_reaches_every_plan_value_and_voids_the_previous_c
     }
     assert_eq!(setup.ctx.session.read().unwrap().target_subscription().0.as_deref(), Some(TARGET));
 }
+
+#[test]
+fn progress_follows_the_steps_and_keeps_the_newest_check() {
+    let mut p = NetworkTestProgress::default();
+    assert!(p.observe("FDAI_NETWORK_STEP=peering"));
+    assert!(!p.observe("FDAI_NETWORK_STEP=<script>"));
+    assert_eq!(p.step.as_deref(), Some("peering"));
+    assert!(!p.observe("[network-egress] Creating VNet"));
+    for status in ["unverified", "pass"] {
+        assert!(p.observe(&format!("FDAI_NETWORK_CHECK_JSON={{\"id\":\"next-hop\",\"status\":\"{status}\",\"detail\":\"d\"}}")));
+    }
+    assert_eq!(p.checks.len(), 1);
+    assert_eq!(p.checks[0].status, "pass");
+}
+
+#[tokio::test]
+async fn a_running_test_reports_its_step_and_checks_until_it_ends() {
+    let setup = Setup::new(
+        "echo FDAI_NETWORK_STEP=channels\necho 'FDAI_NETWORK_CHECK_JSON={\"id\":\"channel:mcr.microsoft.com\",\"status\":\"pass\",\"detail\":\"ok\"}'\nfor _ in $(seq 1 200); do [[ -e \"$(dirname \"$0\")/go\" ]] && break; sleep 0.05; done",
+        true,
+    );
+    let plan = setup.plan(json!({})).await;
+    let (code, _) = setup.action("prepare_network", confirmed(&plan)).await;
+    assert_eq!(code, StatusCode::OK);
+    let status = |s: &Setup| render_status_payload(&s.ctx.session.read().unwrap(), &s.ctx.hub)["network_test"].clone();
+    let mut seen = Value::Null;
+    for _ in 0..200 {
+        seen = status(&setup);
+        if seen["progress"]["checks"].as_array().is_some_and(|c| !c.is_empty()) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    assert_eq!(seen["progress"]["step"], "channels", "{seen}");
+    assert_eq!(seen["progress"]["checks"][0]["id"], "network:channel:mcr.microsoft.com");
+    assert!(seen["result"].is_null(), "progress is not a result: {seen}");
+    std::fs::write(setup.dir.join("go"), "").unwrap();
+    for _ in 0..200 {
+        if !setup.ctx.session.read().unwrap().network_test.is_running() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    assert!(status(&setup)["progress"].is_null());
+}

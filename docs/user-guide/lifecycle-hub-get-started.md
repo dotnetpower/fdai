@@ -454,8 +454,8 @@ Open **`http://127.0.0.1:8021/setup`** on your PC.
 3. Select the **Hub VNet** and the **Next hop**. The wizard searches the subscriptions of your account and preselects a value when only one fits. If your hub is missing, get `Reader` access to it and select **Search again**, or select **Enter manually**.
 4. Select **Check hub connection**. It reads the hub, peering, address ranges and next hop, and creates nothing. Fix every failed row before you continue.
 5. In Step 3, give the firewall address list to your network team.
-6. Select **Prepare and test network**. It creates the resource group, VNet, peering and route table, then connects to every required address from a temporary container inside the VNet. The deployment reuses this network.
-7. When every channel passes, run the **Dry-run verification**, then **Deploy to Azure now**.
+6. Select **Prepare and test network**. It creates the resource group, VNet, peering and route table, then connects to every required address from a temporary container inside the VNet. The card shows the current step and each address as soon as its result is known. The deployment reuses this network.
+7. When every channel passes, run the **Dry-run verification**, then select **Proceed to live Azure deploy** in the result card and confirm there.
 
 With `udr`, the dry run stays locked until the network test passes for the same inputs. With `nat`, the test is optional.
 
@@ -500,7 +500,7 @@ When you manage multiple FDAI installations over time (signed channel upgrades, 
 
 ## Walkthrough: 4-step Setup Wizard (`/setup`)
 
-1. **Step 1 - Connect Azure:** Click **Refresh active subscription** (or **Sign in to Azure**) to connect your Azure CLI account.
+1. **Step 1 - Connect Azure:** Click **Refresh active subscription** (or **Sign in to Azure**) to connect your Azure CLI account. If this computer already has a signed-in account, select it to connect without a new sign-in.
 2. **Step 2 - Choose target & naming convention:**
    - Choose the **Target subscription**. The active Azure CLI subscription is the default.
    - Choose what to deploy: **FDAI Management Console** (ACA or AKS) or **Always-on Lifecycle Hub (ACA)**.
@@ -508,7 +508,8 @@ When you manage multiple FDAI installations over time (signed channel upgrades, 
    - Select the network isolation mode. A private mode also needs an outbound path; see [Install on a private network without a public IP](#install-on-a-private-network-without-a-public-ip).
    - Select the **Scope to grant read access**: a management group (default: root), the installation subscription only, or selected resource groups. This is the most that FDAI can read. You choose what it monitors later, in the Console under **Settings** > **Monitoring Scope**. If your account cannot grant a role, the installation continues and shows the commands for an administrator.
    - For Console deployments, pick **CAF Default**, **Org Standard**, or **Custom Template** in the **Organization (Prefix) & Resource Naming** card and verify every planned Azure resource name before creation. For Always-on Lifecycle Hub deployments, optionally expand **Always-on Hub options** to customize the Container App name, container image, or inline Entra ID operator auth.
-3. **Step 3 - Review & apply:** Inspect the locked resource-name manifest and plan digest. Run a **Dry-run verification** first (0 Azure changes) - if Azure Policy conflicts (required tags, allowed tag values, allowed regions, or Public Network Access restrictions) are detected, adjust them inline and re-run dry-run without resetting. Then switch to **Deploy to Azure now** when `FDAI_BOOTSTRAP_EXECUTE=1` is enabled.
+   - Other settings, such as the VNet name and address range or resource tags, have working defaults. Open **Optional settings** only to change them.
+3. **Step 3 - Review & apply:** Inspect the locked resource-name manifest and plan digest. Run a **Dry-run verification** first (0 Azure changes) - if Azure Policy conflicts (required tags, allowed tag values, allowed regions, or Public Network Access restrictions) are detected, adjust them inline and re-run dry-run without resetting. Then switch to **Deploy to Azure now** when `FDAI_BOOTSTRAP_EXECUTE=1` is enabled. A **For reference** row, such as the Entra app for Console sign-in, does not block the start: if your account cannot register the app, the installation pauses once and shows the command for an Entra administrator.
 4. **Step 4 - Ready:** Copy or open the verified HTTPS destination (FDAI Console or Always-on Lifecycle Hub). For an Always-on Lifecycle Hub deployed without inline Entra auth, complete **Phase 2: Entra Operator Auth Handoff** directly from this screen.
 
 > **Important (Console allowlist):** New private installations have no public ingress and do not use an allowlist. For a Console with public ingress, leave **Console HTTPS allowlist CIDRs** empty in Step 2 unless strict IP allowlisting is required (Console is already protected by Microsoft Entra ID Easy Auth). If you enter CIDRs, supply your **operator browser / corporate NAT public IP** (e.g. `203.0.113.10/32`) - never enter the Azure Jumpbox VM IP or a private VNet CIDR (`10.x`, `172.16-31.x`, `192.168.x`), or browsers outside that allowlist will see HTTP 403 `RBAC: access denied`.

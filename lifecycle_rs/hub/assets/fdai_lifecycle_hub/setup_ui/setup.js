@@ -237,6 +237,14 @@
       en: "The Lifecycle Hub restarted during execution. Inspect the retained checkpoint, then Resume.",
       ko: "실행 중 Lifecycle Hub가 재시작되었습니다. 저장된 체크포인트를 점검한 뒤 재개하세요.",
     },
+    workstation_account_not_found: {
+      en: "This account is no longer signed in with Azure CLI on this workstation. Use the Azure sign-in button.",
+      ko: "이 계정은 더 이상 이 컴퓨터의 Azure CLI에 로그인되어 있지 않습니다. Azure 로그인 버튼을 사용하세요.",
+    },
+    invalid_workstation_account: {
+      en: "The selected account is not valid. Refresh the page and select it again.",
+      ko: "선택한 계정이 유효하지 않습니다. 화면을 새로 고친 뒤 다시 선택하세요.",
+    },
     execution_already_running: {
       en: "A deployment is already running. Wait for it to finish.",
       ko: "배포가 이미 실행 중입니다. 완료될 때까지 기다리세요.",
@@ -425,6 +433,13 @@
     const tail = `${hyphens ? "-" : ""}${sha256Hex(name).slice(0, 6)}`;
     return short.slice(0, maxLen - tail.length).replace(/[-_.]+$/, "") + tail;
   }
+  // Accounts that Azure CLI already holds, without the one that is connected now.
+  function oneClickAccounts(detected, active) {
+    const same = (a, b) => String(a || "").toLowerCase() === String(b || "").toLowerCase();
+    return (Array.isArray(detected) ? detected : []).filter(row =>
+      row && typeof row.principal === "string" && row.principal && typeof row.tenant_id === "string" && row.tenant_id &&
+      !(active && same(active.user, row.principal) && same(active.tenant_id, row.tenant_id)));
+  }
   // View of the `network_test` status object. The server enforces the same gate.
   function networkTestView(test, acknowledged) {
     const t = test && typeof test === "object" ? test : {};
@@ -440,10 +455,32 @@
       : t.job?.status === "cancelled" ? ["networkTestCancelled", "interrupted"]
       : ["networkTestNone", "idle"];
     return {
-      visible: t.applies === true, running, canRun: t.can_run === true, required: t.required === true, canAck, labelKey, phase,
+      visible: t.applies === true, running, passed: !running && outcome === "pass", canRun: t.can_run === true, required: t.required === true, canAck, labelKey, phase,
       blocked: running || (t.required === true && outcome !== "pass" && !(canAck && acknowledged === true)),
       checks: result && Array.isArray(result.checks) ? result.checks : [],
     };
+  }
+  // Steps of a running network test. The deploy script signs in and creates the resource group first.
+  function networkTestSteps(progress) {
+    const ids = ["prepare", ...(Array.isArray(progress?.steps) ? progress.steps : [])];
+    const at = Math.max(0, ids.indexOf(progress?.step || "prepare"));
+    return ids.map((id, i) => ({ id, state: i < at ? "done" : i === at ? "active" : "pending" }));
+  }
+  // Every phase with its stages. The installation shows them as one list.
+  function stageGroups(total, states) {
+    const names = total === 6
+      ? [["RG & Image", "리소스 그룹 · 이미지", 0, 1], ["ACA & State", "ACA 환경 · 저장소", 2, 3], ["Hub Deploy", "Hub 앱 배포", 4, 4], ["Readiness", "정상 동작 확인", 5, 5]]
+      : [["Providers & ACR", "공급자 · ACR 이미지", 0, 1], ["Identity, DB & Entra", "권한 · DB · Entra", 2, 4], ["Infra & Migrations", "인프라 · 마이그레이션", 5, 6], ["Workloads & Verify", "앱 배포 · 검증", 7, Math.max(7, total - 1)]];
+    const isDone = s => ["completed", "skipped", "repaired"].includes(s);
+    return names.map(([en, ko, from, to]) => {
+      const slice = states.slice(from, to + 1);
+      const done = slice.filter(isDone).length;
+      const state = slice.some(s => s === "failed" || s === "blocked") ? "failed"
+        : slice.includes("waiting") ? "waiting"
+        : slice.includes("active") ? "active"
+        : slice.length > 0 && done === slice.length ? "completed" : "pending";
+      return { en, ko, from, to, state, done, count: slice.length };
+    });
   }
   function bootstrapErrorMessage(code, lang) {
     const entry = typeof code === "string" && Object.prototype.hasOwnProperty.call(BOOTSTRAP_ERROR_MESSAGES, code)
@@ -595,6 +632,10 @@
     navReturnProgress: "Return to live progress",
     permStagesPassedHeading: "✓ Identity & Entra stages completed",
     loginHelp: "Microsoft browser sign-in opens on this machine. You can choose the target subscription in Step 2.",
+    loginHelpOneClick: "Connect an account that is already signed in with one click. No browser opens. You can choose the target subscription in Step 2.",
+    optionalFieldsTitle: "Optional settings", optionalFieldsHelp: "Tags, release version, VNet and Entra app. Every value has a default, so you can leave this section closed.",
+    optionalFieldsDefault: "Default values", optionalFieldsCheck: "Check needed",
+    workstationAccounts: "Accounts already signed in on this workstation", oneClickLogin: "1-click connect",
     loginHelpConnected: "Signed in with your Azure CLI account. Choose the target subscription in Step 2, or switch to another account or tenant.",
     signInOptions: "Sign-in options",
     tenant: "Azure tenant ID or domain (optional)",
@@ -736,6 +777,11 @@
     networkTestNeedsLive: "This server cannot create resources, so the network cannot be tested here. Restart it with FDAI_BOOTSTRAP_EXECUTE=1 to run the test.",
     networkTestRun: "Prepare and test network",
     networkTestAgain: "Test again",
+    networkTestPassedText: "The network is ready. Continue below.",
+    networkTestResults: "Test results", networkTestResultsLive: "Results so far",
+    networkTestStep: { prepare: "Check sign-in and the resource group", hub: "Check the hub, peering permission and next hop", vnet: "Create the VNet", peering: "Connect the VNet to the hub", route: "Set the outbound route", subnets: "Create the subnets", probe: "Start a temporary container inside the VNet", channels: "Reach every required address from inside", cleanup: "Remove the temporary container" },
+    referenceTitle: "For reference: not needed to start", referenceMark: "For reference",
+    dryRunLiveHeading: "Start the live deployment", dryRunLivePreparing: "Preparing the live plan…",
     networkTestStop: "Stop the test",
     networkTestNone: "Not tested", networkTestStale: "Test again: inputs changed", networkTestRunning: "Testing", networkTestPassed: "Passed",
     networkTestFailed: "Failed", networkTestUnverified: "Not verified", networkTestCancelled: "Stopped",
@@ -901,15 +947,15 @@
     notConnected: "Not connected", signInFirst: "Sign in first", signedImages: "Signed images", unavailable: "Unavailable",
     permRequired: "Required Azure permissions", permConnected: "Azure account connected", permVerified: "✓ Account & required permissions verified",
     permSplitBadge: "Split-privilege mode (handoff supported)",
-    permSummaryDefault: "Subscription provisioning (Contributor/Owner), UAMI RBAC delegation (1-time handoff if Contributor), Entra Easy Auth app, and required Azure Resource Providers are checked before deployment.",
+    permSummaryDefault: "Subscription provisioning (Contributor/Owner), UAMI RBAC delegation, and required Azure Resource Providers are checked before deployment.",
     showPermDetails: "Permission details", hidePermDetails: "Hide details",
     showRailSummary: "Show summary details", hideRailSummary: "Hide summary details",
     permSubTitle: "Subscription provisioning",
     permSubDesc: "Create/use target resource group, VNet, ACR, ACA/AKS, PostgreSQL, Storage, and Managed Identities (Subscription or RG-scoped Contributor/Owner)",
     permUamiTitle: "Managed Identity RBAC delegation",
     permUamiDesc: "Assign AcrPull, Reader, and optional observability/OpenAI roles (Owner or User Access Admin; 1-time CLI handoff supported for Contributor)",
-    permEntraTitle: "Microsoft Entra ID Easy Auth app",
-    permEntraDesc: "Create or reuse the Console Entra App Registration with Owner/Approver/Contributor/Reader App Roles (Entra handoff or pre-provisioned App ID supported)",
+    permEntraTitle: "For reference: Entra app for Console sign-in",
+    permEntraDesc: "You can start without this permission. If your account cannot register the app, the installation pauses once and shows the command for an Entra administrator.",
     permRpTitle: "Azure Policy & Resource Providers",
     permRpDesc: "No blocking Deny assignments; target-matrix Azure Resource Providers registered (auto-register button or 1-time Subscription Admin CLI supported)",
     permStateReady: "Checked on preflight", permStateVerified: "✓ Verified", permStateHandoff: "1-time admin handoff", permStateMissing: "Missing permission",
@@ -933,9 +979,9 @@
     nextDirectUpdate: "Update This Environment (/deploy)",
     readyNewInstall: "Install Another Environment",
     nextEnrollAgent: "Connect AKS Agent (/deploy)", nextInstallations: "View Installations",
-    guidedSummaryToggle: "View fixed target defaults & limits", detailedStagesToggle: "View all detailed stages",
+    guidedSummaryToggle: "View fixed target defaults & limits",
     advancedDiagToggle: "Preflight checks, live logs & scope details",
-    setupStepsAria: "Setup steps", reviewTargetBlueprintAria: "Deployment target blueprint", phaseOverviewAria: "4-phase setup overview",
+    setupStepsAria: "Setup steps", reviewTargetBlueprintAria: "Deployment target blueprint",
     toolchainAria: "Local CLI toolchain", logLevelFilterAria: "Log level filter", wizardNavAria: "Wizard step navigation", modalSafeCloseNote: "Closing this window never cancels an active Azure deployment.",
   };
   const ko = {
@@ -1025,6 +1071,10 @@
     initializing: "인증된 로컬 설정 세션을 여는 중입니다...", request: "요청", action: "작업",
     errorCode: "오류 코드", account: "Azure 연결", accountConnectedBadge: "연결됨", switchAccount: "다른 계정으로 로그인",
     loginHelp: "이 컴퓨터에서 Microsoft 로그인 창이 열립니다. 배포할 구독은 2단계에서 선택할 수 있습니다.",
+    loginHelpOneClick: "이미 로그인된 계정은 브라우저 없이 한 번의 클릭으로 연결됩니다. 배포할 구독은 2단계에서 선택할 수 있습니다.",
+    optionalFieldsTitle: "선택 항목", optionalFieldsHelp: "VNet, 태그, 릴리스 버전, Entra 앱을 바꿀 때만 여세요. 모두 기본값이 있어 닫아 두어도 설치할 수 있습니다.",
+    optionalFieldsDefault: "기본값 사용", optionalFieldsCheck: "확인 필요",
+    workstationAccounts: "이 컴퓨터에 이미 로그인된 계정", oneClickLogin: "원클릭 연결",
     loginHelpConnected: "현재 Azure CLI 계정이 연결되었습니다. 아래 2단계에서 대상 구독과 런타임을 선택해 배포하거나, 필요 시 다른 계정으로 전환하세요.",
     signInOptions: "로그인 옵션", tenant: "Azure 테넌트 ID 또는 도메인 (선택 사항)",
     tenantHelp: "비워 두면 현재 활성화된 Azure CLI 테넌트를 사용하며, 다른 테넌트로 로그인하려면 테넌트 ID 또는 도메인을 입력하세요.",
@@ -1162,6 +1212,11 @@
     networkTestNeedsLive: "이 서버는 리소스를 만들 수 없어 여기서 네트워크를 테스트할 수 없습니다. 테스트하려면 FDAI_BOOTSTRAP_EXECUTE=1로 다시 시작하세요.",
     networkTestRun: "네트워크 준비 및 테스트",
     networkTestAgain: "다시 테스트",
+    networkTestPassedText: "네트워크 준비가 끝났습니다. 아래에서 계속 진행하세요.",
+    networkTestResults: "테스트 결과", networkTestResultsLive: "지금까지의 결과",
+    networkTestStep: { prepare: "로그인과 리소스 그룹 확인", hub: "허브, 피어링 권한, 다음 홉 확인", vnet: "VNet 만들기", peering: "VNet을 허브에 연결", route: "아웃바운드 경로 설정", subnets: "서브넷 만들기", probe: "VNet 안에 임시 컨테이너 시작", channels: "VNet 안에서 필요한 모든 주소에 접속", cleanup: "임시 컨테이너 삭제" },
+    referenceTitle: "참고사항: 지금 하지 않아도 설치를 시작할 수 있습니다", referenceMark: "참고사항",
+    dryRunLiveHeading: "실제 배포 시작", dryRunLivePreparing: "실제 배포 계획 준비 중…",
     networkTestStop: "테스트 중지",
     networkTestNone: "테스트 전", networkTestStale: "입력 변경됨: 다시 테스트 필요", networkTestRunning: "테스트 중", networkTestPassed: "통과",
     networkTestFailed: "실패", networkTestUnverified: "미검증", networkTestCancelled: "중지됨",
@@ -1322,15 +1377,15 @@
     notConnected: "연결되지 않음", signInFirst: "먼저 로그인하세요", signedImages: "서명 이미지", unavailable: "사용할 수 없음",
     permRequired: "필요한 Azure 권한 안내", permConnected: "Azure 계정 연결됨", permVerified: "✓ 로그인 계정 및 필요 권한 검증 완료",
     permSplitBadge: "분리 권한(협업 설치) 모드",
-    permSummaryDefault: "구독 리소스 배포(Contributor/Owner) · UAMI RBAC 위임(Contributor 시 1회 핸드오프) · Entra Easy Auth 앱 · 필수 리소스 공급자를 배포 전 사전 점검에서 확인합니다.",
+    permSummaryDefault: "구독 리소스 배포(Contributor/Owner) · UAMI RBAC 위임 · 필수 리소스 공급자를 배포 전 사전 점검에서 확인합니다.",
     showPermDetails: "권한 상세 보기", hidePermDetails: "상세 접기",
     showRailSummary: "요약 상세 보기", hideRailSummary: "요약 상세 접기",
     permSubTitle: "구독 리소스 프로비저닝 권한",
     permSubDesc: "대상 리소스 그룹, VNet, ACR, ACA/AKS, PostgreSQL, 스토리지, 관리 ID 생성 (구독 또는 RG 범위 Contributor/Owner)",
     permUamiTitle: "Managed Identity RBAC 위임 권한",
     permUamiDesc: "워크로드 UAMI에 AcrPull, Reader 및 선택 관측·OpenAI 권한 할당 (Owner 또는 User Access Admin · Contributor는 1회 CLI 핸드오프 지원)",
-    permEntraTitle: "Microsoft Entra ID Easy Auth 앱",
-    permEntraDesc: "Console Entra 앱 등록 및 Owner·Approver·Contributor·Reader App Role 구성 (Entra 핸드오프 또는 사전 등록 App ID 입력 지원)",
+    permEntraTitle: "참고사항: 콘솔 로그인용 Entra 앱",
+    permEntraDesc: "이 권한이 없어도 설치를 시작할 수 있습니다. 계정으로 앱을 등록할 수 없으면 설치 중 한 번 멈추고 Entra 관리자가 실행할 명령을 안내합니다.",
     permRpTitle: "Azure Policy 및 필수 리소스 공급자",
     permRpDesc: "차단 Deny 정책 없음 · 선택한 런타임/DB 매트릭스 필수 리소스 공급자 등록 (UI 1클릭 등록 또는 구독 관리자 1회 CLI 지원)",
     permStateReady: "사전 점검 예정", permStateVerified: "✓ 검증 완료", permStateHandoff: "관리자 1회 핸드오프", permStateMissing: "권한/등록 필요",
@@ -1354,9 +1409,9 @@
     nextDirectUpdate: "이 환경 버전 업데이트 (/deploy)",
     readyNewInstall: "다른 환경 새로 설치",
     nextEnrollAgent: "AKS 에이전트 연결 (/deploy)", nextInstallations: "설치 현황 보기",
-    guidedSummaryToggle: "고정 배포 세부 설정 · 비용 한도 보기", detailedStagesToggle: "모든 세부 단계 보기",
+    guidedSummaryToggle: "고정 배포 세부 설정 · 비용 한도 보기",
     advancedDiagToggle: "사전 점검 · 실시간 로그 · 상세 안내",
-    setupStepsAria: "설치 단계", reviewTargetBlueprintAria: "배포 대상 요약", phaseOverviewAria: "4단계 설치 개요",
+    setupStepsAria: "설치 단계", reviewTargetBlueprintAria: "배포 대상 요약",
     toolchainAria: "로컬 CLI 도구", logLevelFilterAria: "로그 수준 필터", wizardNavAria: "설치 마법사 단계 이동", modalSafeCloseNote: "창을 닫아도 진행 중인 Azure 배포는 유지됩니다.",
   };
   const $ = id => (root === document ? document.getElementById(id) : root.querySelector(`[id="${id}"]`));
@@ -2504,6 +2559,28 @@
       : [];
     renderNetworkChecks($("network-check-list"), rows);
   }
+  // A passed test asks for the confirmation again only after "Test again" for the same review.
+  let networkRetestFor = "";
+  function renderNetworkTestSteps(test) {
+    $("network-test-live").hidden = !test;
+    if (!test) return;
+    const steps = networkTestSteps(test.progress);
+    const at = steps.findIndex(step => step.state === "active");
+    const names = text("networkTestStep");
+    const elapsed = formatElapsedBetween(test.job?.started_at, null);
+    setText("network-test-now", `${at + 1}/${steps.length} · ${names[steps[at].id] || steps[at].id}${elapsed ? ` · ${elapsed}` : ""}`);
+    const key = `${locale}:${steps[at].id}`;
+    const list = $("network-test-steps");
+    if (list.dataset.key === key && list.childElementCount) return;
+    list.dataset.key = key;
+    list.replaceChildren(...steps.map(step => {
+      const li = document.createElement("li");
+      li.dataset.state = step.state;
+      if (step.state === "active") li.setAttribute("aria-current", "step");
+      li.textContent = names[step.id] || step.id;
+      return li;
+    }));
+  }
   function renderNetworkTest(review) {
     const card = $("network-test-card");
     if (!card) return;
@@ -2514,7 +2591,28 @@
     $("network-test-badge").dataset.phase = view.phase;
     setText("network-test-badge", text(view.labelKey));
     setText("network-test-help", text(!view.canRun ? "networkTestNeedsLive" : view.required ? "networkTestHelpRequired" : "networkTestHelpOptional"));
-    renderNetworkChecks($("network-test-list"), view.checks);
+    $("network-test-help").hidden = view.running || view.passed;
+    if (!view.passed || networkRetestFor !== review.id) networkRetestFor = "";
+    const checks = view.running ? (Array.isArray(test.progress?.checks) ? test.progress.checks : []) : view.checks;
+    renderNetworkTestSteps(view.running ? test : null);
+    const viewKey = JSON.stringify([locale, view.labelKey, checks]);
+    if ($("network-test-list").dataset.key !== viewKey) {
+      $("network-test-list").dataset.key = viewKey;
+      renderNetworkChecks($("network-test-list"), checks);
+    }
+    const count = status => checks.filter(chk => chk.status === status).length;
+    const tally = [["pass", "checkPass"], ["warn", "checkWarn"], ["fail", "checkFail"], ["unverified", "checkUnverified"]]
+      .filter(([status]) => count(status) > 0).map(([status, key]) => `${text(key)} ${count(status)}`).join(" · ");
+    const results = $("network-test-results");
+    results.hidden = checks.length === 0;
+    // A pass needs no reading, so its rows start closed. The operator's own choice stays until the state changes.
+    if (results.dataset.state !== view.labelKey) {
+      results.dataset.state = view.labelKey;
+      results.open = !view.passed;
+    }
+    setText("network-test-results-summary", `${text(view.running ? "networkTestResultsLive" : "networkTestResults")} (${tally})`);
+    $("network-test-passed").hidden = !view.passed;
+    setText("network-test-passed", text("networkTestPassedText"));
     const diag = view.running ? null : test.diagnosis;
     const diagText = diag ? ((locale === "ko" && diag.remediation_ko) || diag.remediation || "") : "";
     const commands = typeof diag?.handoff_commands === "string" ? diag.handoff_commands.trim() : "";
@@ -2523,13 +2621,16 @@
     $("network-test-handoff").hidden = !commands;
     setText("network-test-handoff-role", (locale === "ko" && diag?.handoff_role_ko) || diag?.handoff_role || text("failureHandoffTitle"));
     setText("network-test-handoff-code", commands);
-    $("network-test-confirm-row").hidden = !view.canRun || view.running;
+    const idlePass = view.passed && !networkRetestFor;
+    $("network-test-confirm-row").hidden = !view.canRun || view.running || idlePass;
     const rg = review.target?.resource_group || "-";
     const sub = review.target?.subscription_name || review.target?.subscription_id || "-";
     setText("network-test-confirm-text", locale === "ko"
       ? `구독 ${sub}의 리소스 그룹 ${rg}에 네트워크 리소스와 임시 컨테이너를 만들고 비용이 발생할 수 있음을 확인했습니다. 네트워크는 배포에서 다시 사용합니다.`
       : `I confirm that this creates network resources and a temporary container in ${rg} under ${sub}, which can incur cost. The deployment reuses the network.`);
     $("network-test-run").hidden = !view.canRun || view.running;
+    $("network-test-run").classList.toggle("quiet", idlePass);
+    $("network-test-run").classList.toggle("secondary", !idlePass);
     const runKey = test.result || test.job ? "networkTestAgain" : "networkTestRun";
     $("network-test-run").dataset.i18n = runKey;
     setText("network-test-run", text(runKey));
@@ -4314,7 +4415,6 @@
         (
           perms.subscription_role === "verified" &&
           perms.rbac_delegation === "verified" &&
-          perms.entra_directory === "verified" &&
           perms.policy_and_providers === "verified"
         )
       )
@@ -4329,10 +4429,10 @@
     }
     if ($("perm-heading")) {
       $("perm-heading").dataset.verified = String(allPermissionsVerified || entraPhaseCompleted);
-      const headingKey = allPermissionsVerified
-        ? "permVerified"
-        : (entraPhaseCompleted
-          ? "permStagesPassedHeading"
+      const headingKey = entraPhaseCompleted && !perms?.verified
+        ? "permStagesPassedHeading"
+        : (allPermissionsVerified
+          ? "permVerified"
           : (isSplitMode ? "permSplitBadge" : (accountConnected ? "permConnected" : "permRequired")));
       $("perm-heading").dataset.i18n = headingKey;
       setText("perm-heading", text(headingKey));
@@ -4354,7 +4454,8 @@
         : (perms?.verified ? "verified" : (perms?.entra_directory === "handoff_required" ? "handoff" : (perms?.entra_directory || "ready"))),
       entraPhaseCompleted
         ? (locale === "ko" ? "✓ 단계 완료" : "✓ Stage done")
-        : (preEntraAppConfigured ? (locale === "ko" ? "✓ 사전 App ID 지정됨" : "✓ Pre-provisioned App ID") : null),
+        : preEntraAppConfigured ? (locale === "ko" ? "✓ 사전 App ID 지정됨" : "✓ Pre-provisioned App ID")
+          : (!perms?.verified && perms?.entra_directory === "handoff_required" ? (locale === "ko" ? "설치 중 안내" : "Guided during setup") : null),
     );
     const totalRp = perms?.total_providers || 12;
     const regRp = perms?.registered_providers || 0;
@@ -4383,9 +4484,10 @@
               ? `${connectedUser} · 권한·DB·Entra 단계가 완료되어 ${curStageLabel ? `'${curStageLabel}' 단계를` : "후속 단계를"} 진행 중입니다`
               : `${connectedUser} · Identity, DB & Entra stages completed; running ${curStageLabel || "remaining deployment stages"}`));
       } else if (allPermissionsVerified && connectedUser) {
+        const entraOk = preEntraAppConfigured || perms?.verified || perms?.entra_directory === "verified";
         setText("perm-summary-text", locale === "ko"
-          ? `${connectedUser} · 구독 RBAC · UAMI 위임 · Entra ID 앱 · ${regRp}/${totalRp} RP 확인 완료`
-          : `${connectedUser} · Subscription RBAC · UAMI delegation · Entra ID app · ${regRp}/${totalRp} RPs verified`);
+          ? `${connectedUser} · 구독 RBAC · UAMI 위임${entraOk ? " · Entra ID 앱" : ""} · ${regRp}/${totalRp} RP 확인 완료`
+          : `${connectedUser} · Subscription RBAC · UAMI delegation${entraOk ? " · Entra ID app" : ""} · ${regRp}/${totalRp} RPs verified`);
       } else if (perms?.probed && connectedUser) {
         const probeDetail = (locale === "ko" && perms.detail_ko) ? perms.detail_ko : (perms.detail || "");
         setText("perm-summary-text", probeDetail ? `${connectedUser} · ${probeDetail}` : connectedUser);
@@ -4536,109 +4638,10 @@
             ? `전체 ${total}단계 중 ${prog.completedCount}단계 완료 · ${prog.queuedCount}단계 남음`
             : `${prog.completedCount} of ${total} stages completed · ${prog.queuedCount} remaining`);
     setText("stages-summary", summaryText);
-    const detailToggle = $("detailed-stages-toggle");
-    if (detailToggle && total > 0) {
-      detailToggle.textContent = locale === "ko"
-        ? `${total}개 세부 단계 모두 보기`
-        : `View all ${total} detailed stages`;
-    }
-    const phaseOverview = $("phase-overview");
-    if (phaseOverview) {
-      const groups = total === 6
-        ? [
-            { num: "1", en: "RG & Image", ko: "리소스 그룹 · 이미지", range: [0, 1] },
-            { num: "2", en: "ACA & State", ko: "ACA 환경 · 저장소", range: [2, 3] },
-            { num: "3", en: "Hub Deploy", ko: "Hub 앱 배포", range: [4, 4] },
-            { num: "4", en: "Readiness", ko: "정상 동작 확인", range: [5, 5] },
-          ]
-        : [
-            { num: "1", en: "Providers & ACR", ko: "공급자 · ACR 이미지", range: [0, 1] },
-            { num: "2", en: "Identity, DB & Entra", ko: "권한 · DB · Entra", range: [2, 4] },
-            { num: "3", en: "Infra & Migrations", ko: "인프라 · 마이그레이션", range: [5, 6] },
-            { num: "4", en: "Workloads & Verify", ko: "앱 배포 · 검증", range: [7, Math.max(7, total - 1)] },
-          ];
-      const labels = stageStateLabels[locale === "ko" ? "ko" : "en"];
-      phaseOverview.replaceChildren(...groups.map(group => {
-        const slice = prog.states.slice(group.range[0], group.range[1] + 1);
-        let groupState = "pending";
-        if (slice.some(s => s === "failed" || s === "blocked")) groupState = "failed";
-        else if (slice.some(s => s === "waiting")) groupState = "waiting";
-        else if (slice.some(s => s === "active")) groupState = "active";
-        else if (slice.length > 0 && slice.every(s => s === "completed" || s === "skipped" || s === "repaired")) groupState = "completed";
-        const doneInGroup = slice.filter(s => s === "completed" || s === "skipped" || s === "repaired").length;
-        const li = document.createElement("li");
-        li.className = `phase-overview-item phase-overview-item--${groupState}`;
-        const badge = document.createElement("span");
-        badge.className = "phase-overview-num";
-        badge.textContent = group.num;
-        const body = document.createElement("div");
-        body.className = "phase-overview-body";
-        const titleRow = document.createElement("div");
-        titleRow.className = "phase-overview-title-row";
-        const title = document.createElement("strong");
-        title.textContent = locale === "ko" ? group.ko : group.en;
-        const meta = document.createElement("span");
-        meta.className = "phase-overview-meta";
-        meta.textContent = `${doneInGroup}/${slice.length}`;
-        titleRow.append(title, meta);
-        body.append(titleRow);
-        const groupStages = catalog.slice(group.range[0], group.range[1] + 1);
-        if (groupState === "active" || groupState === "failed") {
-          const targetRelIdx = slice.findIndex(s => groupState === "failed" ? (s === "failed" || s === "blocked") : s === "active");
-          const targetAbsIdx = targetRelIdx >= 0 ? group.range[0] + targetRelIdx : prog.currentIdx;
-          const targetStage = catalog[targetAbsIdx];
-          if (targetStage) {
-            const sub = document.createElement("span");
-            sub.className = "phase-overview-current";
-            const stageName = locale === "ko" ? targetStage.koTitle : targetStage.enTitle;
-            if (groupState === "failed") {
-              sub.textContent = locale === "ko"
-                ? `${status?.phase === "blocked" ? "조치 필요" : "실패"}: ${stageName}`
-                : `${status?.phase === "blocked" ? "Blocked" : "Failed"}: ${stageName}`;
-            } else {
-              sub.textContent = locale === "ko" ? `실행 중: ${stageName}` : `Running: ${stageName}`;
-            }
-            body.append(sub);
-            const stageDesc = locale === "ko" ? targetStage.koDesc : targetStage.enDesc;
-            if (stageDesc) {
-              const descLine = document.createElement("span");
-              descLine.className = "phase-overview-sub";
-              descLine.textContent = stageDesc;
-              body.append(descLine);
-            }
-          }
-        } else if (groupStages.length > 0) {
-          const subList = document.createElement("span");
-          subList.className = "phase-overview-sub";
-          subList.textContent = groupStages.map((st, relIdx) => {
-            const stState = slice[relIdx] || "pending";
-            const stTitle = locale === "ko" ? st.koTitle : st.enTitle;
-            const mark = (stState === "completed" || stState === "skipped" || stState === "repaired")
-              ? "✓ "
-              : (stState === "waiting" ? "⋯ " : "");
-            return `${mark}${stTitle}`;
-          }).join(" · ");
-          body.append(subList);
-        }
-        const statePill = document.createElement("span");
-        statePill.className = "provision-stage-state";
-        statePill.textContent = labels[groupState] || groupState;
-        li.append(badge, body, statePill);
-        li.addEventListener("click", () => {
-          const detailsEl = $("stages-details");
-          if (detailsEl && !detailsEl.open) detailsEl.open = true;
-          const targetRow = $("provision-stages")?.children?.[group.range[0]];
-          if (targetRow && typeof targetRow.scrollIntoView === "function") {
-            targetRow.scrollIntoView({ behavior: "smooth", block: "nearest" });
-          }
-        });
-        return li;
-      }));
-    }
     const list = $("provision-stages");
     if (!list) return;
     const labels = stageStateLabels[locale === "ko" ? "ko" : "en"];
-    list.replaceChildren(...catalog.map((stage, idx) => {
+    const rows = catalog.map((stage, idx) => {
       const st = prog.states[idx];
       const timing = timings[idx] || null;
       const li = document.createElement("li");
@@ -4687,6 +4690,29 @@
       right.append(pill);
       li.append(num, body, right);
       return li;
+    });
+    list.replaceChildren(...stageGroups(total, prog.states).map((group, i) => {
+      const box = document.createElement("div");
+      box.className = `stage-group stage-group--${group.state}`;
+      const head = document.createElement("div");
+      head.className = "stage-group-head";
+      const badge = document.createElement("span");
+      badge.className = "stage-group-num";
+      badge.setAttribute("aria-hidden", "true");
+      badge.textContent = group.state === "completed" ? "✓" : String(i + 1);
+      const title = document.createElement("strong");
+      title.id = `stage-group-${i + 1}`;
+      title.textContent = locale === "ko" ? group.ko : group.en;
+      const meta = document.createElement("span");
+      meta.className = "stage-group-meta";
+      meta.textContent = `${group.done}/${group.count}`;
+      head.append(badge, title, meta);
+      const stages = document.createElement("ol");
+      stages.className = "stage-group-list";
+      stages.setAttribute("aria-labelledby", title.id);
+      stages.append(...rows.slice(group.from, group.to + 1));
+      box.append(head, stages);
+      return box;
     }));
   }
   function setText(id, value) {
@@ -4769,12 +4795,15 @@
           : subName;
       }
     }
+    const oneClick = useMiSelected ? [] : oneClickAccounts(status?.detected_accounts, activeAccount);
     if ($("account-help")) {
-      $("account-help").textContent = text(hasAccounts ? "loginHelpConnected" : "loginHelp");
+      $("account-help").textContent = text(hasAccounts ? "loginHelpConnected" : (oneClick.length > 0 ? "loginHelpOneClick" : "loginHelp"));
     }
-    $("login").classList.toggle("secondary", hasAccounts);
-    $("login").textContent = text(hasAccounts ? "switchAccount" : (useMiSelected ? "loginUami" : "login"));
+    $("login").classList.toggle("secondary", hasAccounts || oneClick.length > 0);
+    $("login").textContent = text(useMiSelected && !hasAccounts ? "loginUami" : (hasAccounts || oneClick.length > 0 ? "switchAccount" : "login"));
     $("login").disabled = !fresh && !(available && recovery);
+    renderWorkstationAccounts(oneClick, $("login").disabled);
+    syncOptionalFields();
     if (authUserRadio) authUserRadio.disabled = $("login").disabled;
     if (authUamiRadio) authUamiRadio.disabled = $("login").disabled;
     $("tenant").disabled = $("login").disabled || Boolean($("managed-identity")?.checked);
@@ -4800,7 +4829,8 @@
       (isLiveModeSelected() && !Boolean($("live-confirm-check")?.checked));
     $("decline").disabled = !available || !reviewCurrent() || netTest.running;
     if ($("network-test-run")) {
-      $("network-test-run").disabled = !available || !reviewCurrent() || netTest.running || !$("network-test-confirm").checked;
+      $("network-test-run").disabled = !available || !reviewCurrent() || netTest.running ||
+        (!$("network-test-confirm").checked && !(netTest.passed && !networkRetestFor));
       $("network-test-stop").disabled = !available;
     }
     syncNetworkCheckUi();
@@ -4815,7 +4845,10 @@
       $("kill-orphan-confirm-submit").disabled = !available || !orphan.canKill ||
         ($("kill-orphan-confirm-input")?.value.trim() || "") !== "STOP";
     }
-    if ($("dryrun-proceed-live")) $("dryrun-proceed-live").disabled = !available || active;
+    if ($("dryrun-proceed-live")) {
+      $("dryrun-proceed-live").disabled = !available || active;
+      setText("dryrun-proceed-live", text(liveInDryRunCard && pending ? "dryRunLivePreparing" : "dryRunProceedLive"));
+    }
     if ($("abort-bootstrap")) $("abort-bootstrap").disabled = !available || !abortable;
   }
   let lastStopSummary = null;
@@ -4823,6 +4856,16 @@
   let userNavStep = null;
   let pendingBackTarget = null;
   let pendingLiveIntent = false;
+  // True from "Proceed to live" until the deployment starts. The Dry Run result stays on screen and
+  // the confirmation of the new plan opens inside it, so the page does not change under the operator.
+  let liveInDryRunCard = false;
+  function placeDecisionForm(inDryRunCard) {
+    const form = $("decision-form"), slot = $("dryrun-live-slot"), anchor = $("review-tech-details");
+    if (!form || !slot || !anchor) return;
+    if (inDryRunCard && form.parentNode !== slot) slot.append(form);
+    else if (!inDryRunCard && form.parentNode === slot) anchor.before(form);
+    slot.hidden = !inDryRunCard;
+  }
   let afterResetNotice = "";
   let lastRenderedPhase = "";
   function isDryRunSuccess(st) {
@@ -4996,6 +5039,14 @@
       : (dbVal === "postgres-flex"
         ? (locale === "ko" ? ["리소스 그룹", "AKS 클러스터", "ACR", "관리 ID 2종", "PostgreSQL Flexible Server", "워크로드 배포"] : ["Resource group", "AKS Cluster", "ACR", "2 UAMIs", "PostgreSQL Flexible Server", "Workloads"])
         : (locale === "ko" ? ["리소스 그룹", "AKS 클러스터", "ACR", "관리 ID 2종", "PostgreSQL StatefulSet(PVC)", "워크로드 배포"] : ["Resource group", "AKS Cluster", "ACR", "2 UAMIs", "PostgreSQL StatefulSet (PVC)", "Workloads"]));
+    const consoleTarget = (target.install_target || profile.install_target) !== "lifecycle-hub";
+    if (consoleTarget) resourceItems.push("Key Vault");
+    if (consoleTarget && reviewNetMode !== "public") {
+      const egressMode = target.egress_mode || profile.egress_mode;
+      resourceItems.push("VNet", locale === "ko" ? "프라이빗 엔드포인트" : "Private Endpoints");
+      if (egressMode === "udr") resourceItems.push(locale === "ko" ? "경로 테이블(UDR)" : "Route table (UDR)");
+      if (egressMode === "nat") resourceItems.push(locale === "ko" ? "NAT 게이트웨이" : "NAT gateway");
+    }
     const resEl = $("review-target-resources");
     if (resEl) { resEl.replaceChildren(...resourceItems.map(item => { const chip = document.createElement("span"); chip.className = "resource-chip"; chip.textContent = item; return chip; })); }
     const planned = Array.isArray(review?.planned_resources) ? review.planned_resources : [];
@@ -5298,7 +5349,13 @@
       accountKey = accounts;
     }
     const review = phase === "review" ? status.review : null;
-    $("review-section").hidden = !review;
+    if (phase !== "review" && !isDryRunResult) liveInDryRunCard = false;
+    const reviewInCard = Boolean(review) && liveInDryRunCard && status?.telemetry?.execute_live_enabled === true &&
+      Boolean(reviewCurrent()) && !networkTestView(status.network_test, false).blocked;
+    if (review && !reviewInCard) liveInDryRunCard = false;
+    placeDecisionForm(reviewInCard);
+    if (reviewInCard && $("wizard-layout")) $("wizard-layout").dataset.dryRun = "true";
+    $("review-section").hidden = !review || reviewInCard;
     const nextKey = review ? JSON.stringify([status.request_id, review, locale]) : "";
     if (review && reviewKey !== nextKey) {
       $("review-title").textContent = localizeReviewTitle(review.title);
@@ -5317,7 +5374,13 @@
           $("exec-mode-live").checked = true;
         }
         pendingLiveIntent = false;
-        $("review-heading").focus();
+        if (reviewInCard) {
+          syncExecutionModeUi();
+          $("live-confirm-check").focus({ preventScroll: true });
+          $("dryrun-live-slot").scrollIntoView({ behavior: "smooth", block: "nearest" });
+        } else {
+          $("review-heading").focus();
+        }
       }
     }
     if (review) {
@@ -5332,7 +5395,8 @@
     $("next-section").hidden = Boolean(review) || recovery || isDryRunResult || ready;
     const url = ready ? safeConsole(status.console_url) : null;
     if ($("dry-run-section")) {
-      $("dry-run-section").hidden = !isDryRunResult;
+      $("dry-run-section").hidden = !isDryRunResult && !reviewInCard;
+      if (reviewInCard) $("dryrun-proceed-live").hidden = true;
       if (isDryRunResult) {
         const exec = status.execution || {};
         const acc = targetSubscription();
@@ -5967,6 +6031,7 @@
     catch (error) {
       pendingBackTarget = null;
       pendingLiveIntent = false;
+      if (path === "actions") liveInDryRunCard = false;
       const isTimeout = error instanceof TypeError || error.name === "TimeoutError";
       if (isReadOnlyRefresh && isTimeout) {
         timedOutReadOnly = true;
@@ -6070,7 +6135,7 @@
         if (list && Array.isArray(pf.checks)) {
           const pill = $("preflight-summary-pill");
           if (pill) {
-            const warns = pf.checks.filter(chk => chk && chk.status !== "pass").length;
+            const warns = pf.checks.filter(chk => chk && chk.status !== "pass" && chk.reference !== true).length;
             pill.dataset.status = warns > 0 ? "warn" : "pass";
             pill.textContent = warns > 0
               ? (locale === "ko" ? `확인 필요 ${warns}건` : `${warns} to review`)
@@ -6081,11 +6146,12 @@
             li.className = "preflight-item";
             const dot = document.createElement("span");
             dot.className = "pf-dot";
-            dot.dataset.status = chk.status || "warn";
+            dot.dataset.status = chk.reference === true ? "optional" : (chk.status || "warn");
             dot.setAttribute("aria-hidden", "true");
             const body = document.createElement("div");
             const title = document.createElement("strong");
             title.textContent = (locale === "ko" && chk.label_ko) ? chk.label_ko : (chk.label || chk.id);
+            if (chk.reference === true) title.textContent = `${text("referenceMark")}: ${title.textContent}`;
             if (chk.status === "unverified") title.textContent += ` · ${text("checkUnverified")}`;
             const detail = document.createElement("div");
             detail.className = "muted";
@@ -6206,7 +6272,7 @@
                     if (inp) {
                       tagsManuallyEdited = true;
                       inp.value = mergeTagKeysIntoTemplate(inp.value, detectedPolicyRequiredTags);
-                      inp.focus();
+                      focusField("resource-tags");
                     }
                   });
                   polRow.append(tagBtn);
@@ -6282,16 +6348,81 @@
     } catch { /* ignore transient log errors */ }
   }
 
+  function dryRunCheckRow(chk) {
+    const li = document.createElement("li");
+    li.className = "preflight-item";
+    const dot = document.createElement("span");
+    dot.className = "pf-dot";
+    dot.dataset.status = chk.reference === true ? "optional" : (chk.status || "warn");
+    dot.setAttribute("aria-hidden", "true");
+    const body = document.createElement("div");
+    const title = document.createElement("strong");
+    title.textContent = (locale === "ko" && chk.label_ko) ? chk.label_ko : (chk.label || chk.id);
+    const detail = document.createElement("div");
+    detail.className = "muted";
+    detail.textContent = (locale === "ko" && chk.detail_ko) ? chk.detail_ko : (chk.detail || "");
+    body.append(title, detail);
+    if (chk.id === "entra-app-registration") {
+      const navRow = document.createElement("div");
+      navRow.className = "pf-action-row";
+      const navBtn = document.createElement("button");
+      navBtn.type = "button";
+      navBtn.className = "quiet pf-action-btn";
+      navBtn.textContent = locale === "ko"
+        ? "2단계에서 사전 Entra App ID 입력"
+        : "Enter pre-provisioned Entra App ID in Step 2";
+      navBtn.addEventListener("click", () => {
+        navigateToStep(2);
+        focusField("console-entra-app-id");
+      });
+      navRow.append(navBtn);
+      body.append(navRow);
+    }
+    if (typeof chk.action_commands === "string" && chk.action_commands.trim()) {
+      const cmdWrap = document.createElement("div");
+      cmdWrap.className = "pf-cmd-box";
+      const cmdHead = document.createElement("div");
+      cmdHead.className = "pf-cmd-head";
+      const cmdLbl = document.createElement("span");
+      cmdLbl.className = "muted";
+      cmdLbl.textContent = locale === "ko" ? "권한 관리자용 1회 CLI 명령" : "1-time Admin CLI commands";
+      const copyBtn = document.createElement("button");
+      copyBtn.type = "button";
+      copyBtn.className = "quiet pf-action-btn";
+      copyBtn.textContent = locale === "ko" ? "CLI 복사" : "Copy CLI";
+      copyBtn.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(chk.action_commands);
+          copyBtn.textContent = locale === "ko" ? "복사됨 ✓" : "Copied ✓";
+          setTimeout(() => { copyBtn.textContent = locale === "ko" ? "CLI 복사" : "Copy CLI"; }, 1800);
+        } catch { /* ignore clipboard errors */ }
+      });
+      const pre = document.createElement("pre");
+      pre.className = "pf-cmd-pre";
+      pre.textContent = chk.action_commands;
+      cmdHead.append(cmdLbl, copyBtn);
+      cmdWrap.append(cmdHead, pre);
+      body.append(cmdWrap);
+    }
+    li.append(dot, body);
+    return li;
+  }
   function renderDryRunPreflightAlerts() {
     const box = $("dryrun-preflight-alerts");
     const list = $("dryrun-preflight-list");
     if (!box || !list) return;
     const checks = Array.isArray(lastPreflight?.checks) ? lastPreflight.checks : [];
+    const references = checks.filter(chk => chk && chk.status !== "pass" && chk.reference === true);
+    if ($("dryrun-reference")) {
+      $("dryrun-reference").hidden = references.length === 0;
+      setText("dryrun-reference-count", locale === "ko" ? `${references.length}건` : String(references.length));
+      $("dryrun-reference-list").replaceChildren(...references.map(dryRunCheckRow));
+    }
     const actionable = checks.filter(chk => (
-      chk && chk.status !== "pass" && (
+      chk && chk.status !== "pass" && chk.reference !== true && (
         chk.status === "fail"
         || (typeof chk.action_commands === "string" && chk.action_commands.trim().length > 0)
-        || ["entra-app-registration", "azure-rbac-delegation", "azure-resource-providers", "azure-readonly-policy-inspection"].includes(chk.id)
+        || ["azure-rbac-delegation", "azure-resource-providers", "azure-readonly-policy-inspection"].includes(chk.id)
       )
     ));
     if (actionable.length === 0) {
@@ -6317,73 +6448,10 @@
     setText(
       "dryrun-preflight-note",
       locale === "ko"
-        ? "드라이런은 Azure 변경 없이 통과했습니다. 아래 항목(예: Entra ID 앱 등록, RBAC, 미등록 RP)은 실제 배포 중 권한 관리자 1회 실행이 필요하므로, 지금 미리 실행한 뒤 2단계에 반영하고 배포를 시작할 수 있습니다."
-        : "Dry-run passed with 0 Azure changes. The items below (such as Entra ID app registration, RBAC, or unregistered RPs) are expected to require 1-time admin action during live deploy — you can pre-provision them now and update Step 2 before proceeding.",
+        ? "드라이런은 Azure 변경 없이 통과했습니다. 아래 항목(예: RBAC, 미등록 RP)은 실제 배포 중 권한 관리자 1회 실행이 필요하므로, 지금 미리 실행한 뒤 2단계에 반영하고 배포를 시작할 수 있습니다."
+        : "Dry-run passed with 0 Azure changes. The items below (such as RBAC or unregistered RPs) are expected to require 1-time admin action during live deploy — you can pre-provision them now and update Step 2 before proceeding.",
     );
-    list.replaceChildren(...actionable.map(chk => {
-      const li = document.createElement("li");
-      li.className = "preflight-item";
-      const dot = document.createElement("span");
-      dot.className = "pf-dot";
-      dot.dataset.status = chk.status || "warn";
-      dot.setAttribute("aria-hidden", "true");
-      const body = document.createElement("div");
-      const title = document.createElement("strong");
-      title.textContent = (locale === "ko" && chk.label_ko) ? chk.label_ko : (chk.label || chk.id);
-      const detail = document.createElement("div");
-      detail.className = "muted";
-      detail.textContent = (locale === "ko" && chk.detail_ko) ? chk.detail_ko : (chk.detail || "");
-      body.append(title, detail);
-      if (chk.id === "entra-app-registration") {
-        const navRow = document.createElement("div");
-        navRow.className = "pf-action-row";
-        const navBtn = document.createElement("button");
-        navBtn.type = "button";
-        navBtn.className = "quiet pf-action-btn";
-        navBtn.textContent = locale === "ko"
-          ? "2단계에서 사전 Entra App ID 입력"
-          : "Enter pre-provisioned Entra App ID in Step 2";
-        navBtn.addEventListener("click", () => {
-          navigateToStep(2);
-          const inp = $("console-entra-app-id");
-          if (inp) {
-            const det = inp.closest("details");
-            if (det) det.open = true;
-            inp.focus();
-          }
-        });
-        navRow.append(navBtn);
-        body.append(navRow);
-      }
-      if (typeof chk.action_commands === "string" && chk.action_commands.trim()) {
-        const cmdWrap = document.createElement("div");
-        cmdWrap.className = "pf-cmd-box";
-        const cmdHead = document.createElement("div");
-        cmdHead.className = "pf-cmd-head";
-        const cmdLbl = document.createElement("span");
-        cmdLbl.className = "muted";
-        cmdLbl.textContent = locale === "ko" ? "권한 관리자용 1회 CLI 명령" : "1-time Admin CLI commands";
-        const copyBtn = document.createElement("button");
-        copyBtn.type = "button";
-        copyBtn.className = "quiet pf-action-btn";
-        copyBtn.textContent = locale === "ko" ? "CLI 복사" : "Copy CLI";
-        copyBtn.addEventListener("click", async () => {
-          try {
-            await navigator.clipboard.writeText(chk.action_commands);
-            copyBtn.textContent = locale === "ko" ? "복사됨 ✓" : "Copied ✓";
-            setTimeout(() => { copyBtn.textContent = locale === "ko" ? "CLI 복사" : "Copy CLI"; }, 1800);
-          } catch { /* ignore clipboard errors */ }
-        });
-        const pre = document.createElement("pre");
-        pre.className = "pf-cmd-pre";
-        pre.textContent = chk.action_commands;
-        cmdHead.append(cmdLbl, copyBtn);
-        cmdWrap.append(cmdHead, pre);
-        body.append(cmdWrap);
-      }
-      li.append(dot, body);
-      return li;
-    }));
+    list.replaceChildren(...actionable.map(dryRunCheckRow));
   }
 
   function updateEditionHint() {
@@ -6889,7 +6957,16 @@
   if ($("network-test-run")) {
     for (const id of ["network-test-confirm", "network-ack"]) $(id).addEventListener("change", controls, listenerOpts);
     $("network-test-run").addEventListener("click", () => {
-      if (!reviewCurrent() || !$("network-test-confirm").checked) return;
+      if (!reviewCurrent()) return;
+      if (networkTestView(status.network_test).passed && !networkRetestFor) {
+        networkRetestFor = status.review.id;
+        renderNetworkTest(status.review);
+        controls();
+        $("network-test-confirm").focus();
+        return;
+      }
+      if (!$("network-test-confirm").checked) return;
+      networkRetestFor = "";
       $("network-test-confirm").checked = false;
       $("network-ack").checked = false;
       action("prepare_network", { review_id: status.review.id, confirm_create_resources: true });
@@ -7103,8 +7180,34 @@
     }, listenerOpts);
   }
 
+  // A collapsed section can hold the field, and a hidden field cannot take the focus.
+  function focusField(id) {
+    const field = $(id);
+    for (let box = field?.closest("details"); box; box = box.parentElement?.closest("details")) box.open = true;
+    field?.focus();
+  }
+  // Optional settings stay closed. They open once when a value inside becomes invalid or a policy needs tags.
+  function syncOptionalFields() {
+    const box = $("optional-fields-disclosure");
+    if (!box) return;
+    const shown = el => el && !el.closest("[hidden]");
+    const attention = [...box.querySelectorAll('[aria-invalid="true"], .field-error')].some(shown) ||
+      shown($("resource-tags-policy-hint"));
+    if (attention && box.dataset.attention !== "true") box.open = true;
+    box.dataset.attention = String(Boolean(attention));
+    const custom = [
+      $("vnet-mode-badge")?.dataset.mode === "custom" ? "vnet-name-field" : "",
+      userPickedReleaseVersion && $("release-version-select")?.value ? "release-version-field" : "",
+      $("resource-tags") && $("resource-tags").value.trim() !== $("resource-tags").defaultValue.trim() ? "resource-tags-field" : "",
+      $("console-entra-app-id")?.value.trim() ? "console-entra-app-id-field" : "",
+    ].filter(id => id && !$(id)?.hidden).length;
+    setText("optional-fields-pill", attention ? text("optionalFieldsCheck")
+      : custom === 0 ? text("optionalFieldsDefault")
+      : locale === "ko" ? `${custom}개 변경됨` : `${custom} changed`);
+    $("optional-fields-pill").dataset.status = attention ? "warn" : "";
+  }
   async function submitTargetPlan() {
-    const abortSubmit = () => { pendingLiveIntent = false; };
+    const abortSubmit = () => { pendingLiveIntent = liveInDryRunCard = false; };
     const installTarget = getSelectedInstallTarget();
     const isHubTarget = installTarget === "lifecycle-hub";
     const runtimePlatform = isHubTarget ? "container-apps" : (qs('input[name="runtime-platform"]:checked')?.value || "container-apps");
@@ -7119,7 +7222,7 @@
         $("rg-error").hidden = false;
         $("rg-error").textContent = text("invalidResourceGroup");
       }
-      if ($("resource-group")) $("resource-group").focus();
+      focusField("resource-group");
       abortSubmit();
       return;
     }
@@ -7129,7 +7232,7 @@
         $("resource-tags-error").hidden = false;
         $("resource-tags-error").textContent = text("invalidResourceTags");
       }
-      if ($("resource-tags")) $("resource-tags").focus();
+      focusField("resource-tags");
       abortSubmit();
       return;
     }
@@ -7144,8 +7247,8 @@
         vnetErr.hidden = false;
         vnetErr.textContent = text(!cidrOk ? "invalidVnetCidr" : "invalidVnetName");
       }
-      if (!nameOk && $("vnet-name")) $("vnet-name").focus();
-      else if ($("vnet-cidr")) $("vnet-cidr").focus();
+      if (!nameOk && $("vnet-name")) focusField("vnet-name");
+      else focusField("vnet-cidr");
       abortSubmit();
       return;
     }
@@ -7162,14 +7265,14 @@
         const prefixLen = Number(vnetCidrVal.split("/")[1]);
         if (prefixLen > 24) {
           if (privateNetErr) { privateNetErr.hidden = false; privateNetErr.textContent = text("aksPrivateCidrTooSmall"); }
-          if ($("vnet-cidr")) $("vnet-cidr").focus();
+          focusField("vnet-cidr");
           abortSubmit();
           return;
         }
       }
       if (privateDnsMode === "existing" && !isValidResourceGroup(privateDnsRg)) {
         if (privateNetErr) { privateNetErr.hidden = false; privateNetErr.textContent = text("invalidPrivateDnsRg"); }
-        if ($("private-dns-rg")) $("private-dns-rg").focus();
+        focusField("private-dns-rg");
         abortSubmit();
         return;
       }
@@ -7178,13 +7281,13 @@
         if (privateNetErr) { privateNetErr.hidden = false; privateNetErr.textContent = text(egressErr); }
         const [input, picker] = /HubVnet/.test(egressErr) ? ["hub-vnet-id", "hub-vnet-picker"]
           : /NextHop/.test(egressErr) ? ["egress-next-hop-ip", "next-hop-picker"] : ["egress-mode", "egress-mode"];
-        ($(input)?.closest("[hidden]") ? $(picker) : $(input))?.focus();
+        focusField($(input)?.closest("[hidden]") ? picker : input);
         abortSubmit();
         return;
       }
       if (acceptsAllowedCidrs() && consoleAllowedCidrs && !isValidCidrListClient(consoleAllowedCidrs)) {
         if (privateNetErr) { privateNetErr.hidden = false; privateNetErr.textContent = text("invalidAllowedCidrs"); }
-        if ($("console-allowed-cidrs")) $("console-allowed-cidrs").focus();
+        focusField("console-allowed-cidrs");
         abortSubmit();
         return;
       }
@@ -7238,13 +7341,13 @@
         $("naming-error").hidden = false;
         $("naming-error").textContent = text("invalidPlannedNames");
       }
-      if ($("naming-disclosure")) $("naming-disclosure").open = true;
+      focusField("naming-disclosure");
       abortSubmit();
       return;
     }
     const observeErr = syncObserveUi();
     if (observeErr) {
-      $(/resource_groups/.test(observeErr) ? "observe-resource-groups" : "observe-management-group").focus();
+      focusField(/resource_groups/.test(observeErr) ? "observe-resource-groups" : "observe-management-group");
       abortSubmit();
       return;
     }
@@ -7255,14 +7358,14 @@
         consoleEntraErr.textContent = text("invalidConsoleEntraAppId");
         consoleEntraErr.hidden = false;
       }
-      $("console-entra-app-id")?.focus();
+      focusField("console-entra-app-id");
       abortSubmit();
       return;
     }
     if (consoleEntraErr) consoleEntraErr.hidden = true;
     const consoleOwnerId = consoleOwnerValue();
     if (consoleOwnerId && !(await checkConsoleOwner())) {
-      $("console-owner-id").focus();
+      focusField("console-owner-id");
       syncConsoleOwner();
       abortSubmit();
       return;
@@ -7566,7 +7669,7 @@
   if ($("dryrun-proceed-live")) {
     $("dryrun-proceed-live").addEventListener("click", () => {
       hydrateControlsFromVerifiedDryRun();
-      pendingLiveIntent = true;
+      pendingLiveIntent = liveInDryRunCard = true;
       submitTargetPlan();
     });
   }
@@ -7602,6 +7705,42 @@
       }
       controls();
     });
+  }
+  function renderWorkstationAccounts(rows, disabled) {
+    const list = $("workstation-accounts-list");
+    if (!list) return;
+    $("workstation-accounts").hidden = rows.length === 0;
+    // controls() runs on every poll, so a button that did not change keeps its focus.
+    const primary = !status?.accounts?.length;
+    const key = JSON.stringify([locale, primary, rows]);
+    if (list.dataset.key !== key) {
+      list.dataset.key = key;
+      list.replaceChildren(...rows.map((row, index) => {
+        const li = document.createElement("li");
+        li.className = "workstation-account";
+        const body = document.createElement("div");
+        const name = document.createElement("strong");
+        name.textContent = row.principal;
+        const tenant = document.createElement("span");
+        tenant.className = "muted";
+        tenant.textContent = `${row.tenant_label || ""} (${row.tenant_id.slice(0, 8)}…)`.trim();
+        body.append(name, tenant);
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = index === 0 && primary ? "" : "secondary";
+        button.textContent = text("oneClickLogin");
+        button.setAttribute("aria-label", `${text("oneClickLogin")}: ${row.principal}, ${row.tenant_label || row.tenant_id}`);
+        button.addEventListener("click", () => {
+          if (status?.phase === "ready" || status?.deployment_ready === true) {
+            resetClientFormState({ clearAllowedCidrs: true, clearTargetInputs: true });
+          }
+          action("login", { workstation_account: { principal: row.principal, tenant_id: row.tenant_id } });
+        });
+        li.append(body, button);
+        return li;
+      }));
+    }
+    list.querySelectorAll("button").forEach(button => { button.disabled = disabled; });
   }
   $("login").addEventListener("click", () => {
     const tenant = $("tenant").value.trim();
@@ -7909,7 +8048,7 @@
   mountSetupWizard.helpers = Object.freeze({
     wlCsvEscape, wlTsvEscape, whitelistExportSheets, sheetHtml, buildXlsx, renderLogStream, bootstrapErrorMessage, failureCategoryHint,
     describeStopSummary, describeExecutionNotes, orphanDeploymentState, bindExecutionView,
-    egressInputError, observeInputError, shortenResourceName, onlyHubCandidate, networkTestView, formatDurationSeconds, formatIsoHms, formatElapsedBetween,
+    egressInputError, observeInputError, shortenResourceName, onlyHubCandidate, oneClickAccounts, networkTestView, networkTestSteps, stageGroups, formatDurationSeconds, formatIsoHms, formatElapsedBetween,
   });
   if (typeof window !== "undefined") {
     window.__fdaiMountSetupWizard = mountSetupWizard;

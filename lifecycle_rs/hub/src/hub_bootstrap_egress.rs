@@ -289,6 +289,9 @@ pub(crate) fn is_private_ipv4(raw: &str) -> bool {
     raw.parse::<std::net::Ipv4Addr>().is_ok_and(|ip| ip.is_private())
 }
 
+#[path = "hub_bootstrap_egress_ko.rs"]
+mod ko;
+
 /// One result line of the network check or the live probe. Only `pass` is proof.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NetworkCheck {
@@ -313,7 +316,7 @@ impl NetworkCheck {
             "label_ko": label_ko,
             "status": self.status,
             "detail": self.detail,
-            "detail_ko": self.detail,
+            "detail_ko": ko::detail_ko(&self.detail),
         })
     }
 }
