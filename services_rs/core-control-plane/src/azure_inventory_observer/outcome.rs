@@ -6,6 +6,8 @@
 use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgWireClient};
 use fdai_http_runtime::serde_json::{self, json, Value};
 
+use super::cycle_lock::CYCLE_LOCK_LOST_REASON;
+
 /// Marks errors raised by Azure Resource Graph requests.
 pub(super) const RESOURCE_GRAPH_ERROR_PREFIX: &str = "resource_graph: ";
 pub(super) const IDENTITY_ERROR_PREFIX: &str = "identity: ";
@@ -53,6 +55,7 @@ pub(super) enum FailureKind {
     NextLinkRejected,
     NoSubscriptions,
     Unavailable,
+    LockLost,
     Unclassified,
 }
 
@@ -74,6 +77,7 @@ impl FailureKind {
             Self::NextLinkRejected => "next_link_rejected",
             Self::NoSubscriptions => "no_subscriptions",
             Self::Unavailable => "unavailable",
+            Self::LockLost => "lock_lost",
             Self::Unclassified => "unclassified",
         }
     }
@@ -97,8 +101,13 @@ impl ObserverFailure {
 
     /// Classify an internal error string. The input is inspected and then discarded.
     pub(super) fn classify(error: &str) -> Self {
-        if error.starts_with(STATE_STORE_ERROR_PREFIX) {
-            return Self::new(FailureSource::StateStore, FailureKind::Unavailable);
+        if let Some(rest) = error.strip_prefix(STATE_STORE_ERROR_PREFIX) {
+            let kind = if rest == CYCLE_LOCK_LOST_REASON {
+                FailureKind::LockLost
+            } else {
+                FailureKind::Unavailable
+            };
+            return Self::new(FailureSource::StateStore, kind);
         }
         if let Some(rest) = error.strip_prefix(IDENTITY_ERROR_PREFIX) {
             let kind = if rest.contains("timed out") {
