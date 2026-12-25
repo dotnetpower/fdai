@@ -787,7 +787,7 @@ pub(super) fn build_upstream_evidence_context(
         let count_label = |total: i64, listed: usize| {
             let listed = i64::try_from(listed).unwrap_or(i64::MAX);
             if total > listed {
-                format!("{total}, by_type covers only the first {listed}")
+                format!("{total}, by_type: first {listed}")
             } else {
                 listed.to_string()
             }
@@ -808,7 +808,9 @@ pub(super) fn build_upstream_evidence_context(
             count_label(ev.failed_resources_total, failed_rows.len()),
             summarize_by_type(&failed_rows)
         ));
-        if failed_rows.is_empty() {
+        if failed_rows.is_empty() && ev.failed_resources_total > 0 {
+            lines.push(String::from("- the names could not be listed"));
+        } else if failed_rows.is_empty() {
             lines.push(String::from(
                 "- none (0 failed/degraded resources observed in ontology_resource)",
             ));
@@ -842,7 +844,9 @@ pub(super) fn build_upstream_evidence_context(
             count_label(ev.stopped_or_deallocated_total, stopped_rows.len()),
             summarize_by_type(&stopped_rows)
         ));
-        if stopped_rows.is_empty() {
+        if stopped_rows.is_empty() && ev.stopped_or_deallocated_total > 0 {
+            lines.push(String::from("- the names could not be listed"));
+        } else if stopped_rows.is_empty() {
             lines.push(String::from(
                 "- none (0 stopped/deallocated resources observed)",
             ));
