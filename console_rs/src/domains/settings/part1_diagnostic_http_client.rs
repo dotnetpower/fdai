@@ -431,6 +431,22 @@ pub fn router() -> Router<AppState> {
             post(api_settings_graph_mail_test),
         )
         .route(
+            "/api/v1/settings/integrations/mail-sign-in",
+            get(api_settings_mail_sign_in_get).patch(api_settings_mail_sign_in_patch),
+        )
+        .route(
+            "/api/v1/settings/integrations/mail-sign-in/live",
+            get(api_settings_mail_sign_in_live),
+        )
+        .route(
+            "/api/v1/settings/integrations/mail-sign-in/link",
+            post(api_settings_mail_sign_in_link),
+        )
+        .route(
+            "/api/v1/settings/integrations/mail-sign-in/check",
+            post(api_settings_mail_sign_in_check),
+        )
+        .route(
             "/api/v1/settings/integrations/webhooks",
             post(api_settings_integrations_webhook_register),
         )

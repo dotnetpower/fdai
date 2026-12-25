@@ -2,7 +2,7 @@
 title: Azure에 FDAI 관리 콘솔 배포
 description: Pure-Rust FDAI 관리 콘솔의 5가지 Azure 호스팅 구성을 비교하고, Entra ID 및 Azure PostgreSQL 연동 배포 방법과 구독 환경 제약 대응법을 안내합니다.
 translation_of: azure-console-deployment.md
-translation_source_sha: 792176c53392dc11b33f4b76b45f1a703b4b8b54
+translation_source_sha: 0a25706de5207767c9a13573245f93d8a82cadbd
 translation_revised: 2026-12-25
 ---
 
@@ -285,10 +285,21 @@ FDAI가 읽을 수 있는 최대 범위입니다. 실제로 관제할 대상은 
 
 ### Microsoft 365 메일 발송 준비
 
-설치 스크립트는 `fdai-mail-<리소스 그룹>`이라는 Microsoft Entra 앱 등록을 하나 만듭니다. FDAI는
+FDAI가 메일을 보내는 방법은 두 가지이며, 설치한 뒤 **설정** > **외부 연동**에서 하나를 고릅니다. 설치
+스크립트가 둘 다 준비하지만, 설정을 마치기 전에는 아무 메일도 보내지 않습니다.
+
+**발신 계정으로 로그인**은 간단한 방법입니다. 설치 스크립트가 리소스 그룹에 `logic-fdai-mail`이라는 이름의
+Outlook 연결과 Logic App을 만듭니다. 그다음 Owner가 메일 카드에서 발신 계정으로 한 번 로그인합니다. Logic
+App은 메일 건수에 따라 요금이 청구되며 Console과 Core만 호출할 수 있습니다. 아웃바운드 트래픽을 제한한다면
+`*.logic.azure.com`을 허용하세요. 만들지 않으려면 설치 스크립트에 `--no-mail-logic-app`을, 업데이트
+스크립트에 `--skip-mail-logic-app`을 지정하세요. 연결에 역할을 할당하려면 리소스 그룹의 Owner 역할이
+필요합니다. 이 역할이 없어도 설치는 계속되며, 나중에 Owner가 업데이트를 실행하면 준비가 끝납니다.
+
+**Microsoft Graph 앱**은 사람의 로그인에 의존하지 않지만 Microsoft 365 관리자의 승인이 필요합니다. 설치
+스크립트는 `fdai-mail-<리소스 그룹>`이라는 Microsoft Entra 앱 등록을 하나 만듭니다. FDAI는
 Microsoft 365가 Azure와 다른 테넌트에 있을 때 이 앱으로 메일을 보냅니다. Microsoft 365 관리자가
 **설정** > **외부 연동**에서 승인하기 전까지 이 앱에는 권한도 시크릿도 없습니다. 이전에 설치한 환경에는
-업데이트가 앱을 추가하며, 계획의 `M365 Mail App` 항목에 표시합니다. Container Apps에서는 승인 결과가
+업데이트가 둘 다 추가하며, 계획의 `M365 Mail App`과 `Mail Logic App` 항목에 표시합니다. Container Apps에서는 승인 결과가
 돌아올 수 있도록 `/setup/mail-approval` 주소 하나만 로그인 없이 열립니다. 이 주소는 데이터를 표시하지
 않으며, 나머지 화면에는 모두 로그인이 필요합니다.
 

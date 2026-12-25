@@ -1,5 +1,6 @@
 pub mod cross_tenant_auth;
 pub mod graph_mail;
+pub mod mail_logic_app;
 pub mod key_vault;
 pub mod llm_governor;
 pub mod migrated;

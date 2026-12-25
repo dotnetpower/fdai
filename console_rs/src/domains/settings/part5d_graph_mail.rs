@@ -1,4 +1,5 @@
-//! SRP submodule `part5d_graph_mail`: the Microsoft 365 mail connection (Microsoft Graph).
+//! SRP submodule `part5d_graph_mail`: the Microsoft 365 mail connection (Microsoft Graph), and the
+//! test mail for whichever connection is in effect.
 //!
 //! - Saving or removing the connection needs an Owner: it decides which mailbox, in which tenant,
 //!   FDAI reports leave through.
@@ -12,15 +13,16 @@ use axum::response::Redirect;
 
 use crate::domains::operations::{core_client, core_document, CoreServiceTokens, CoreUnavailable};
 use crate::repos::evidence::graph_mail::{
-    check_connection, current_setting, hydrate_graph_mail_config, last_test_document,
-    matching_last_test, prepared_app_id, send_test_mail, stored_document, GraphMailConfig,
-    GraphMailSetting, GRAPH_MAIL_CONFIG_KV_KEY, GRAPH_MAIL_LAST_TEST_KV_KEY,
+    active_mail, check_connection, current_setting, current_sign_in, hydrate_graph_mail_config,
+    last_test_document, matching_last_test, prepared_app_id, send_test_mail, sign_in_document,
+    stored_document, ActiveMail, GraphMailConfig, GraphMailSetting, MailSignInSetting,
+    GRAPH_MAIL_CONFIG_KV_KEY, GRAPH_MAIL_LAST_TEST_KV_KEY, GRAPH_TRANSPORT, MAIL_SIGN_IN_KV_KEY,
 };
 use crate::repos::evidence::report_schedules::{format_utc_rfc3339, now_epoch_s};
 
 /// Core sends the alert mail and can run as another managed identity, so it checks for itself.
 const CORE_MAIL_CHECK_PATH: &str = "/internal/alerts/mail-check";
-const PANEL: &str = "settings-integrations";
+pub(super) const PANEL: &str = "settings-integrations";
 const MAX_FIELD_LEN: usize = 320;
 
 #[derive(Debug, Default, Deserialize)]
@@ -42,6 +44,9 @@ pub(super) struct GraphMailRequest {
 pub(super) struct GraphMailTestRequest {
     #[serde(default)]
     pub(super) recipient: Option<String>,
+    /// The connection the operator sees, so a mail never leaves through another one.
+    #[serde(default)]
+    pub(super) transport: Option<String>,
 }
 
 fn parse_request(req: &GraphMailRequest) -> Result<GraphMailConfig, &'static str> {
@@ -60,7 +65,7 @@ fn parse_request(req: &GraphMailRequest) -> Result<GraphMailConfig, &'static str
     )
 }
 
-fn error_response(status: StatusCode, code: &str) -> Response {
+pub(super) fn error_response(status: StatusCode, code: &str) -> Response {
     settings_json_response(
         status,
         json!({ "domain": "settings", "panel": PANEL, "error": code, "persisted": false }),
@@ -111,6 +116,33 @@ fn is_plain_id(value: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
+/// The stored record of the last test mail, whichever connection it went through.
+pub(super) async fn last_test_record(state: &AppState) -> Option<Value> {
+    if !state.db.is_configured() {
+        return None;
+    }
+    repos::settings::fetch_kv_exact(&state.db, GRAPH_MAIL_LAST_TEST_KV_KEY)
+        .await
+        .ok()
+        .flatten()
+        .map(|(value, _)| value)
+}
+
+pub(super) async fn save_mail_document(
+    state: &AppState,
+    key: &str,
+    document: &Value,
+    actor: &str,
+    action: &str,
+    idempotency_key: &str,
+) -> Result<(), String> {
+    state
+        .db
+        .execute_audited_kv_mutation(key, &document.to_string(), actor, action, idempotency_key)
+        .await
+        .map(|_| ())
+}
+
 async fn connection_payload(state: &AppState) -> Value {
     let settings_readable = hydrate_graph_mail_config(&state.db).await.is_ok();
     let setting = current_setting();
@@ -119,15 +151,7 @@ async fn connection_payload(state: &AppState) -> Value {
         GraphMailSetting::Ready(config, source) => (Some(config), Some(*source), None),
         GraphMailSetting::Invalid(code, source) => (None, Some(*source), Some(*code)),
     };
-    let record = if state.db.is_configured() {
-        repos::settings::fetch_kv_exact(&state.db, GRAPH_MAIL_LAST_TEST_KV_KEY)
-            .await
-            .ok()
-            .flatten()
-            .map(|(value, _)| value)
-    } else {
-        None
-    };
+    let record = last_test_record(state).await;
     json!({
         "domain": "settings",
         "panel": PANEL,
@@ -137,7 +161,9 @@ async fn connection_payload(state: &AppState) -> Value {
         "prepared_app_id": prepared_app_id(),
         "settings_error": error,
         "settings_readable": settings_readable,
-        "last_test": config.and_then(|c| matching_last_test(record, c)),
+        "last_test": config.and_then(|c| matching_last_test(record, &ActiveMail::Graph(c.clone()))),
+        // False while a signed-in sender account sends the mail instead.
+        "in_use": active_mail().transport() == Some(GRAPH_TRANSPORT),
         "db_writes_allowed": state.db.settings_mutations_allowed(),
         "secrets_exposed": false,
     })
@@ -169,40 +195,63 @@ pub(super) async fn api_settings_graph_mail_patch(
         return error_response(StatusCode::CONFLICT, "settings_read_only");
     }
     let idem = extract_idempotency_key(&headers, "settings-graph-mail");
-    if let Err(err) = state
-        .db
-        .execute_audited_kv_mutation(
-            GRAPH_MAIL_CONFIG_KV_KEY,
-            &stored_document(config.as_ref()).to_string(),
-            &actor,
-            if req.remove {
-                "settings.integrations.graph_mail.remove"
-            } else {
-                "settings.integrations.graph_mail.save"
-            },
-            &idem,
-        )
-        .await
+    let document = stored_document(config.as_ref());
+    let action = if req.remove {
+        "settings.integrations.graph_mail.remove"
+    } else {
+        "settings.integrations.graph_mail.save"
+    };
+    if let Err(err) = save_mail_document(
+        &state,
+        GRAPH_MAIL_CONFIG_KV_KEY,
+        &document,
+        &actor,
+        action,
+        &idem,
+    )
+    .await
     {
         return settings_persistence_failure(PANEL, &err);
+    }
+    // One connection sends at a time. The new one is stored first, so mail always has a path.
+    let _ = hydrate_graph_mail_config(&state.db).await;
+    if !req.remove && current_sign_in() != MailSignInSetting::NotConfigured {
+        if let Err(err) = save_mail_document(
+            &state,
+            MAIL_SIGN_IN_KV_KEY,
+            &sign_in_document(None),
+            &actor,
+            "settings.integrations.mail_sign_in.remove",
+            &format!("{idem}-sign-in"),
+        )
+        .await
+        {
+            return settings_persistence_failure(PANEL, &err);
+        }
     }
     let mut payload = connection_payload(&state).await;
     payload["persisted"] = json!(true);
     settings_json_response(StatusCode::OK, payload)
 }
 
-async fn check_core(
+/// Core's own check of the same connection, or why there is none.
+pub(super) async fn check_core(state: &AppState, headers: &HeaderMap, body: Value) -> Value {
+    match ask_core(state, headers, body).await {
+        Ok(result) => json!({ "availability": "live", "check": result }),
+        Err(reason) => json!({ "availability": reason.code(), "check": null }),
+    }
+}
+
+async fn ask_core(
     state: &AppState,
     headers: &HeaderMap,
-    config: Option<&GraphMailConfig>,
+    body: Value,
 ) -> Result<Value, CoreUnavailable> {
     let core = core_client(&state.operator_url).ok_or(CoreUnavailable::NotConfigured)?;
     let auth = headers
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok());
     let tokens = CoreServiceTokens::from_env();
-    // Without usable settings Core still names its identity, which the setup steps need first.
-    let body = config.map_or_else(|| json!({ "sender": "" }), |c| json!(c));
     let outcome = core
         .post_json_with_headers(CORE_MAIL_CHECK_PATH, body, auth, &tokens.headers())
         .await;
@@ -238,14 +287,15 @@ pub(super) async fn api_settings_graph_mail_check(
             GraphMailSetting::NotConfigured => Err("not_configured"),
         }
     };
+    // Without usable settings Core still names its identity, which the setup steps need first.
+    let core_body = config
+        .as_ref()
+        .map_or_else(|_| json!({ "sender": "" }), |c| json!(c));
     let (mut check, core) = tokio::join!(
         check_connection(config.as_ref().map_err(|code| *code)),
-        check_core(&state, &headers, config.as_ref().ok())
+        check_core(&state, &headers, core_body)
     );
-    check["core"] = match core {
-        Ok(result) => json!({ "availability": "live", "check": result }),
-        Err(reason) => json!({ "availability": reason.code(), "check": null }),
-    };
+    check["core"] = core;
     check["checked_at_utc"] = json!(format_utc_rfc3339(now_epoch_s()));
     settings_json_response(StatusCode::OK, check)
 }
@@ -265,12 +315,14 @@ pub(super) async fn api_settings_graph_mail_test(
     if hydrate_graph_mail_config(&state.db).await.is_err() {
         return error_response(StatusCode::SERVICE_UNAVAILABLE, "settings_unreadable");
     }
-    let config = match current_setting() {
-        GraphMailSetting::Ready(config, _) => config,
-        GraphMailSetting::Invalid(code, _) => return error_response(StatusCode::CONFLICT, code),
-        GraphMailSetting::NotConfigured => {
-            return error_response(StatusCode::CONFLICT, "not_configured")
-        }
+    let active = active_mail();
+    if req.transport.is_some() && req.transport.as_deref() != active.transport() {
+        return error_response(StatusCode::CONFLICT, "mail_connection_changed");
+    }
+    let sender = match (&active, active.sender()) {
+        (_, Some(sender)) => sender,
+        (ActiveMail::Invalid { code, .. }, _) => return error_response(StatusCode::CONFLICT, code),
+        _ => return error_response(StatusCode::CONFLICT, "not_configured"),
     };
     let Ok(_permit) = diagnostic_semaphore().try_acquire() else {
         return error_response(StatusCode::TOO_MANY_REQUESTS, "check_busy");
@@ -280,8 +332,8 @@ pub(super) async fn api_settings_graph_mail_test(
         .as_deref()
         .map(str::trim)
         .filter(|r| !r.is_empty())
-        .unwrap_or(&config.sender);
-    let outcome = send_test_mail(&config, recipient).await;
+        .unwrap_or(sender);
+    let outcome = send_test_mail(&active, recipient).await;
     if outcome
         .as_ref()
         .is_err_and(|code| code == "invalid_recipient")
@@ -289,7 +341,7 @@ pub(super) async fn api_settings_graph_mail_test(
         return error_response(StatusCode::BAD_REQUEST, "invalid_recipient");
     }
     let record = last_test_document(
-        &config,
+        &active,
         recipient,
         &format_utc_rfc3339(now_epoch_s()),
         &outcome,
@@ -311,7 +363,7 @@ pub(super) async fn api_settings_graph_mail_test(
         json!({
             "domain": "settings",
             "panel": PANEL,
-            "last_test": matching_last_test(Some(record), &config),
+            "last_test": matching_last_test(Some(record), &active),
             "recorded": recorded,
         }),
     )

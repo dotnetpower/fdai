@@ -1,7 +1,7 @@
 ---
 title: 채널과 알림(Channels and Notifications)
 translation_of: channels-and-notifications.md
-translation_source_sha: c37836cddcf9f822cf7ffff080aade31e0ac4f7e
+translation_source_sha: 8e8dfd37e1894be2034027ff090e8fb8f761eb09
 translation_revised: 2026-12-25
 ---
 
@@ -585,28 +585,63 @@ Teams에는 소유자가 다른 네 가지 계약이 있습니다. A1 계약은 
 ### 7.2 보고서와 알림 이메일은 Microsoft 365로 발송합니다
 
 Azure Communication Services(ACS) 이메일은 2028-09-30에 종료되며 2026-10-23부터 신규 사용이
-제한되었습니다. 따라서 Console의 예약된 보고서 이메일과 Core의 운영 알림 이메일은 Microsoft Graph를
-통해 하나의 Microsoft 365 사서함으로 발송합니다.
+제한되었습니다. 따라서 Console의 예약된 보고서 이메일과 Core의 운영 알림 이메일은 하나의 Microsoft 365
+사서함으로 발송합니다. Owner가 Settings > Integrations에서 두 방법 중 하나를 고릅니다.
 
-- **보고서 순서**: Microsoft Graph, 기존 ACS 리소스, SMTP 순입니다. Graph 설정이 있지만 올바르지 않으면
+| 방법 | 설정 | 의존하는 것 |
+|------|------|-------------|
+| 발신 계정으로 로그인 | 메일 카드에서 한 번 로그인. Azure Logic App으로 발송 | 그 계정의 로그인 |
+| Microsoft Graph 앱(고급) | 관리자 승인과 Exchange 명령 | 앱과 사서함 권한 |
+
+한 번에 한 방법만 사용합니다. 확인한 발신 계정이 Microsoft Graph보다 우선하며, Graph 연결을 저장하면
+발신 계정 사용이 끝납니다. 사용 중인 방법이 실패하면 메일 발송도 실패하며, FDAI가 다른 방법으로 대신
+보내지 않습니다.
+
+- **보고서 순서**: 사용 중인 방법, 기존 ACS 리소스, SMTP 순입니다. 설정이 있지만 올바르지 않으면
   다른 전송 경로로 넘기지 않고 발송을 실패로 처리합니다.
 - **ACS**: Console은 기존 ACS 이메일 리소스를 연결할 수 있지만 더 이상 새로 만들지 않습니다.
-- **설정**: Settings > Integrations는 발신 주소, Microsoft 365 테넌트 ID, 애플리케이션 ID를
+- **Graph 설정**: Settings > Integrations는 발신 주소, Microsoft 365 테넌트 ID, 애플리케이션 ID를
   `state_kv`에 저장합니다. Owner만 저장하거나 삭제할 수 있습니다. 저장된 값이 없으면
   `FDAI_GRAPH_MAIL_SENDER`, `FDAI_GRAPH_MAIL_TENANT_ID`, `FDAI_GRAPH_MAIL_CLIENT_ID`를 사용합니다.
-- **같은 테넌트**: 테넌트 ID와 애플리케이션 ID를 비워 둡니다. Console의 관리 ID가 Graph를 직접
+- **같은 테넌트의 Graph**: 테넌트 ID와 애플리케이션 ID를 비워 둡니다. Console의 관리 ID가 Graph를 직접
   호출합니다.
-- **다른 테넌트**: 관리 ID는 다른 테넌트의 토큰을 받을 수 없습니다. Console의 사용자 할당 관리 ID가
+- **다른 테넌트의 Graph**: 관리 ID는 다른 테넌트의 토큰을 받을 수 없습니다. Console의 사용자 할당 관리 ID가
   다중 테넌트 앱으로 로그인합니다. 이 앱은 페더레이션 ID 자격 증명과 함께 Azure 테넌트에 등록하고
   Microsoft 365 테넌트에 추가합니다. 클라이언트 시크릿이나 인증서는 없습니다. 아래
-  [설정 단계](#다른-테넌트의-microsoft-365-설정)를 따르세요.
-- **권한**: Exchange 역할 기반 액세스 제어(RBAC)로 `Application Mail.Send`를 부여하고 범위를 발신
+  [설정 단계](#다른-테넌트의-microsoft-graph-설정)를 따르세요.
+- **Graph 권한**: Exchange 역할 기반 액세스 제어(RBAC)로 `Application Mail.Send`를 부여하고 범위를 발신
   사서함으로 제한합니다. Entra ID에서 `Mail.Send`를 함께 부여하지 마세요. 그 권한은 테넌트의 모든
   사서함에 적용됩니다.
 
-#### 다른 테넌트의 Microsoft 365 설정
+#### 발신 계정으로 로그인
 
-메일 카드는 세 단계와 각 단계의 상태를 표시합니다. Console은 관리자 로그인 정보를 보관하지 않습니다.
+설치 스크립트와 업데이트 스크립트가 리소스 그룹에 `logic-fdai-mail`이라는 리소스 두 개를 만듭니다.
+Outlook 연결과, 그 연결로 메일을 보내는 Logic App입니다.
+
+- **로그인**: **Microsoft에서 로그인**은 이 연결에 로그인하는 Microsoft 화면을 엽니다. 로그인 정보는
+  Azure가 보관하고 FDAI에는 전달되지 않습니다. 발신 계정에는 Exchange Online 사서함이 필요하지만
+  관리자 역할은 필요 없습니다. 로그인한 뒤 Owner가 카드에 표시된 계정을 확인합니다. 아무도 확인하지 않은
+  계정은 사용하지 않습니다.
+- **빨간 경고**: 발신 계정이 Azure와 다른 조직에 있으면 Microsoft가 마지막 단계 전에 빨간 경고를
+  표시합니다. 카드가 로그인 전에 이 경고를 설명합니다. 카드에서 직접 시작한 로그인일 때만 허용하세요.
+- **Logic App을 호출할 수 있는 대상**: Console과 Core의 관리 ID뿐입니다. 공유 액세스 키는 꺼져 있습니다.
+  Console은 이 연결 하나만 관리할 수 있고(연결 범위의 `Logic App Contributor`), Core에는 관련 Azure
+  역할이 없습니다.
+- **반복 없음, 내용 숨김**: 발송은 한 번만 시도하며 실행 기록에서 메일 내용을 숨깁니다.
+- **네트워크**: Logic App은 소비 플랜을 사용하고 `logic.azure.com` 아래의 공용 주소를 가집니다. 아웃바운드
+  트래픽을 제한하는 환경에서는 `*.logic.azure.com`을 허용해야 합니다.
+- **제한**: 계정이 변경되거나 차단된 경우, 또는 조건부 액세스 정책에 따라 로그인이 끝날 수 있습니다.
+  그러면 카드가 다시 로그인하라고 알려 줍니다. 연결은 60초에 300번까지 호출할 수 있습니다.
+- **설정**: Console은 `FDAI_MAIL_LOGIC_APP_URL`과 `FDAI_MAIL_CONNECTION_ID`를, Core는
+  `FDAI_MAIL_LOGIC_APP_URL`을 받습니다. 이 주소에는 키가 없습니다.
+- **만들지 않으려면**: 설치 스크립트에 `--no-mail-logic-app`을, 업데이트 스크립트에
+  `--skip-mail-logic-app`을 지정합니다. 업데이트는 기존 연결을 다시 쓰지 않으므로 로그인이 유지됩니다.
+
+이 방법은 공용 Azure 클라우드에서만 사용할 수 있습니다.
+
+#### 다른 테넌트의 Microsoft Graph 설정
+
+Microsoft Graph 앱을 고르면 메일 카드는 세 단계와 각 단계의 상태를 표시합니다. Console은 관리자 로그인 정보를 보관하지 않습니다.
 
 1. **앱**: 설치 스크립트와 업데이트 스크립트가 앱 등록을 만들고, Console과 Core의 관리 ID를 신뢰하도록
    설정한 뒤 앱 ID를 `FDAI_GRAPH_MAIL_APP_ID`로 Console에 전달합니다. 앱은 권한 없이 시작합니다.
@@ -636,9 +671,10 @@ Core의 알림 이메일은 다음 규칙을 따릅니다.
   주소로 보냅니다. 알림 이메일을 Microsoft 365로 옮기려면 이 변수를 제거합니다.
 - **받는 사람**: `FDAI_ALERT_EMAIL_TO`를 사용하고, 없으면 Settings > Integrations의 사용자 지정 알림
   이메일을 사용합니다. 받는 사람이 없으면 Core는 이메일을 보내지 않습니다.
-- **관리 ID**: Core는 자체 관리 ID로 로그인합니다. Console의 관리 ID와 다르면 앱에 두 번째 페더레이션
+- **Console과 같은 방법**: Core는 메일 카드에서 사용 중인 방법을 그대로 사용합니다.
+- **Graph의 관리 ID**: Core는 자체 관리 ID로 로그인합니다. Console의 관리 ID와 다르면 앱에 두 번째 페더레이션
   ID 자격 증명을 추가합니다. 같은 테넌트 구성에서는 Core의 관리 ID에도 Exchange 권한을 부여합니다.
-- **재시도**: 대기열의 보안 알림은 일시적인 로그인 실패처럼 Core를 떠나지 않은 경우나 Graph가 429로
+- **재시도**: 대기열의 보안 알림은 일시적인 로그인 실패처럼 Core를 떠나지 않은 경우나 Microsoft가 429로
   응답한 경우에만 다시 보냅니다. 응답을 받지 못한 요청은 모호한 상태로 기록하고 반복하지 않습니다.
 - **설정 저장소 장애**: 설정 저장소가 응답하지 않으면 Core는 마지막으로 읽은 설정을 사용합니다.
 

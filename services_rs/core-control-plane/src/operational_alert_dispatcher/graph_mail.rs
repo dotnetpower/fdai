@@ -1,4 +1,5 @@
-//! Operational alert mail through Microsoft 365, with the connection saved in Settings > Integrations.
+//! Operational alert mail through Microsoft 365, with the connection saved in Settings > Integrations:
+//! a sender account signed in to the deployment's Logic App, or Microsoft Graph.
 //!
 //! `FDAI_EMAIL_WEBHOOK_URL` keeps priority: a deployment that has a relay does not change transport
 //! because someone connected Microsoft 365 for reports.
@@ -11,6 +12,10 @@ use crate::effect_observation_gateway::require_internal_control_operator;
 use fdai_adapter_cloud::graph_mail::{
     check_connection, effective_setting, is_mail_address, sign_in, GraphBody, GraphMail,
     GraphMailConfig, GraphMailError, GraphMailSetting, GRAPH_MAIL_CONFIG_KV_KEY,
+};
+use fdai_adapter_cloud::mail_logic_app::{
+    check_mail_sign_in, sign_in_setting, MailLogicApp, MailLogicAppError, MailSignInSetting,
+    MAIL_SIGN_IN_KV_KEY,
 };
 use fdai_http_runtime::axum::{
     http::{HeaderMap, StatusCode},
@@ -26,7 +31,11 @@ use tokio::sync::Semaphore;
 
 /// Stands in for a webhook URL in an `AlertTarget`; it can never be a valid outbound URL.
 const GRAPH_TARGET: &str = "graph-mail";
+/// The same for the Logic App that holds the sender account's sign-in.
+const SIGN_IN_TARGET: &str = "mail-sign-in";
 const SIGN_IN_TIMEOUT_SECS: u64 = 10;
+/// The Logic App answers only after Outlook did.
+const LOGIC_APP_TIMEOUT_SECS: u64 = 15;
 /// Longer than the adapter's own 10 s limit, so the adapter names the failure.
 const SEND_TIMEOUT_SECS: u64 = 11;
 const SETTINGS_TIMEOUT: Duration = Duration::from_secs(2);
@@ -35,6 +44,7 @@ const SETTINGS_TIMEOUT: Duration = Duration::from_secs(2);
 pub(super) struct MailSettings {
     pub(super) custom_email: Option<String>,
     connection: Option<Value>,
+    sign_in: Option<Value>,
 }
 
 /// The last settings read, so a short database outage does not silence alert mail.
@@ -48,7 +58,7 @@ async fn read_mail_settings() -> Option<MailSettings> {
     let mut pg = PgWireClient::connect(&cfg).await.ok()?;
     let sql = format!(
         "SELECT key, value::text FROM state_kv \
-         WHERE key IN ('settings:integrations:v1', '{GRAPH_MAIL_CONFIG_KV_KEY}')"
+         WHERE key IN ('settings:integrations:v1', '{GRAPH_MAIL_CONFIG_KV_KEY}', '{MAIL_SIGN_IN_KV_KEY}')"
     );
     let result = pg.simple_query(&sql).await.ok();
     let _ = pg.terminate().await;
@@ -60,6 +70,8 @@ async fn read_mail_settings() -> Option<MailSettings> {
         if key == GRAPH_MAIL_CONFIG_KV_KEY {
             // An unreadable document stays present, so it is reported and not taken as unset.
             settings.connection = Some(serde_json::from_str(raw).unwrap_or(Value::Null));
+        } else if key == MAIL_SIGN_IN_KV_KEY {
+            settings.sign_in = Some(serde_json::from_str(raw).unwrap_or(Value::Null));
         } else {
             settings.custom_email = extract_console_custom_email_from_json(raw);
         }
@@ -103,15 +115,43 @@ fn usable_recipients(from_env: Vec<String>, custom_email: Option<String>) -> Vec
     recipients
 }
 
+/// The Microsoft 365 connection in effect. A confirmed sign-in goes before Microsoft Graph, and an
+/// unusable one is reported instead of moving to the other path.
+#[derive(Debug, PartialEq, Eq)]
+enum MailRoute {
+    None,
+    SignIn,
+    Graph(GraphMailConfig),
+    Invalid(&'static str, &'static str),
+}
+
+fn choose_route(sign_in: MailSignInSetting, graph: GraphMailSetting) -> MailRoute {
+    match (sign_in, graph) {
+        (MailSignInSetting::Ready(_), _) => MailRoute::SignIn,
+        (MailSignInSetting::Invalid(code), _) => MailRoute::Invalid("mail_sign_in", code),
+        (_, GraphMailSetting::Ready(config, _)) => MailRoute::Graph(config),
+        (_, GraphMailSetting::Invalid(code, _)) => MailRoute::Invalid("graph_mail", code),
+        (_, GraphMailSetting::NotConfigured) => MailRoute::None,
+    }
+}
+
+fn route(settings: &MailSettings) -> MailRoute {
+    choose_route(
+        sign_in_setting(settings.sign_in.as_ref(), MailLogicApp::from_env().is_some()),
+        effective_setting(settings.connection.as_ref()),
+    )
+}
+
 fn build_target(
-    setting: GraphMailSetting,
+    route: MailRoute,
     recipients: &[String],
     mail: &Value,
 ) -> Result<Option<AlertTarget>, &'static str> {
-    let config = match setting {
-        GraphMailSetting::NotConfigured => return Ok(None),
-        GraphMailSetting::Invalid(code, _) => return Err(code),
-        GraphMailSetting::Ready(config, _) => config,
+    let (marker, config) = match route {
+        MailRoute::None => return Ok(None),
+        MailRoute::Invalid(_, code) => return Err(code),
+        MailRoute::SignIn => (SIGN_IN_TARGET, None),
+        MailRoute::Graph(config) => (GRAPH_TARGET, Some(config)),
     };
     if recipients.is_empty() {
         return Err("no_alert_recipient");
@@ -125,7 +165,7 @@ fn build_target(
     Ok(Some((
         "email",
         "default",
-        GRAPH_TARGET.to_string(),
+        marker.to_string(),
         payload,
     )))
 }
@@ -136,29 +176,68 @@ pub(super) async fn target(
     console_url: &str,
 ) -> Option<AlertTarget> {
     let settings = load_mail_settings().await;
+    let route = route(&settings);
     let recipients = usable_recipients(recipients_from_env(), settings.custom_email);
     let mail = build_email_relay_payload(alert_id, event, console_url, &recipients);
-    let setting = effective_setting(settings.connection.as_ref());
-    build_target(setting, &recipients, &mail).unwrap_or_else(|code| {
+    build_target(route, &recipients, &mail).unwrap_or_else(|code| {
         eprintln!("[operational-alert-dispatcher] channel=email alert={alert_id} code={code}");
         None
     })
 }
 
 pub(super) fn send_timeout(url: &str) -> Duration {
-    Duration::from_secs(if url == GRAPH_TARGET {
-        SIGN_IN_TIMEOUT_SECS + SEND_TIMEOUT_SECS + 1
-    } else {
-        WEBHOOK_TIMEOUT_SECS + 1
+    Duration::from_secs(match url {
+        GRAPH_TARGET => SIGN_IN_TIMEOUT_SECS + SEND_TIMEOUT_SECS + 1,
+        SIGN_IN_TARGET => SIGN_IN_TIMEOUT_SECS + LOGIC_APP_TIMEOUT_SECS + 1,
+        _ => WEBHOOK_TIMEOUT_SECS + 1,
     })
 }
 
 pub(super) async fn send_to_target(url: &str, payload: &Value) -> WebhookDispatchOutcome {
-    if url != GRAPH_TARGET {
-        return post_webhook_bounded(url, payload).await;
-    }
     let started = Instant::now();
-    outcome(&send(payload).await, started.elapsed().as_millis() as u64)
+    match url {
+        GRAPH_TARGET => outcome(&send(payload).await, started.elapsed().as_millis() as u64),
+        SIGN_IN_TARGET => {
+            let result = send_through_logic_app(payload).await;
+            logic_app_outcome(&result, started.elapsed().as_millis() as u64)
+        }
+        _ => post_webhook_bounded(url, payload).await,
+    }
+}
+
+async fn send_through_logic_app(payload: &Value) -> Result<(), MailLogicAppError> {
+    let text = |key: &str| payload[key].as_str().unwrap_or_default();
+    let to: Vec<String> = serde_json::from_value(payload["to"].clone()).unwrap_or_default();
+    let app = MailLogicApp::from_env().ok_or(MailLogicAppError::NotPrepared)?;
+    let session = tokio::time::timeout(Duration::from_secs(SIGN_IN_TIMEOUT_SECS), app.connect())
+        .await
+        .map_err(|_| MailLogicAppError::NoIdentity)??;
+    let mail = GraphMail {
+        to: &to,
+        subject: text("subject"),
+        body: GraphBody::Text(text("body_text")),
+        attachments: Vec::new(),
+    };
+    session
+        .send(&mail, Duration::from_secs(LOGIC_APP_TIMEOUT_SECS))
+        .await
+}
+
+fn logic_app_outcome(
+    result: &Result<(), MailLogicAppError>,
+    latency_ms: u64,
+) -> WebhookDispatchOutcome {
+    let failure = result.as_ref().err();
+    let code = failure.map(ToString::to_string);
+    WebhookDispatchOutcome {
+        ok: failure.is_none(),
+        http_status: failure.map_or(Some(202), MailLogicAppError::http_status),
+        error_code: code.clone(),
+        error_detail: code,
+        latency_ms,
+        permanent_client_error: failure.is_some_and(MailLogicAppError::permanent),
+        not_sent: failure.is_some_and(MailLogicAppError::not_sent),
+    }
 }
 
 async fn send(payload: &Value) -> Result<(), GraphMailError> {
@@ -219,22 +298,24 @@ fn outcome(result: &Result<(), GraphMailError>, latency_ms: u64) -> WebhookDispa
 }
 
 pub(super) struct MailStatus {
-    /// `relay`, `graph_mail`, or `none`.
+    /// `relay`, `mail_sign_in`, `graph_mail`, or `none`.
     pub(super) transport: &'static str,
     pub(super) ready: bool,
     pub(super) settings_error: Option<&'static str>,
 }
 
-fn graph_status(setting: &GraphMailSetting, has_recipient: bool) -> MailStatus {
-    let (transport, settings_error) = match setting {
-        GraphMailSetting::NotConfigured => ("none", None),
-        GraphMailSetting::Invalid(code, _) => ("graph_mail", Some(*code)),
-        GraphMailSetting::Ready(..) if !has_recipient => ("graph_mail", Some("no_alert_recipient")),
-        GraphMailSetting::Ready(..) => ("graph_mail", None),
+fn route_status(route: &MailRoute, has_recipient: bool) -> MailStatus {
+    let (transport, settings_error) = match route {
+        MailRoute::None => ("none", None),
+        MailRoute::Invalid(transport, code) => (*transport, Some(*code)),
+        MailRoute::SignIn => ("mail_sign_in", None),
+        MailRoute::Graph(_) => ("graph_mail", None),
     };
+    let settings_error = settings_error
+        .or((transport != "none" && !has_recipient).then_some("no_alert_recipient"));
     MailStatus {
         transport,
-        ready: transport == "graph_mail" && settings_error.is_none(),
+        ready: transport != "none" && settings_error.is_none(),
         settings_error,
     }
 }
@@ -248,16 +329,18 @@ pub(super) async fn status() -> MailStatus {
         };
     }
     let settings = load_mail_settings().await;
+    let route = route(&settings);
     let recipients = usable_recipients(recipients_from_env(), settings.custom_email);
-    graph_status(
-        &effective_setting(settings.connection.as_ref()),
-        !recipients.is_empty(),
-    )
+    route_status(&route, !recipients.is_empty())
 }
 
 #[derive(Deserialize)]
 #[serde(crate = "fdai_http_runtime::serde", deny_unknown_fields)]
 pub(super) struct MailCheckRequest {
+    /// `sign_in` checks the Logic App; without it the Microsoft Graph values are checked.
+    #[serde(default)]
+    method: Option<String>,
+    #[serde(default)]
     sender: String,
     tenant_id: Option<String>,
     client_id: Option<String>,
@@ -276,12 +359,17 @@ pub(super) async fn check_route(headers: HeaderMap, Json(req): Json<MailCheckReq
         let busy = json!({ "error": "check_busy", "execution_authority": false });
         return (StatusCode::TOO_MANY_REQUESTS, Json(busy)).into_response();
     };
-    let config = GraphMailConfig::parse(
-        &req.sender,
-        req.tenant_id.as_deref(),
-        req.client_id.as_deref(),
-    );
-    let mut check = check_connection(config.as_ref().map_err(|code| *code)).await;
+    let mut check = if req.method.as_deref() == Some("sign_in") {
+        // Core has no right to read the sign-in itself; the Console checks that part.
+        check_mail_sign_in(None).await
+    } else {
+        let config = GraphMailConfig::parse(
+            &req.sender,
+            req.tenant_id.as_deref(),
+            req.client_id.as_deref(),
+        );
+        check_connection(config.as_ref().map_err(|code| *code)).await
+    };
     let has_recipient = !usable_recipients(
         recipients_from_env(),
         load_mail_settings().await.custom_email,
@@ -308,7 +396,7 @@ mod tests {
 
     #[test]
     fn alert_mail_needs_a_usable_connection_and_recipient() {
-        let ready = || GraphMailSetting::Ready(connection(), "saved");
+        let ready = || MailRoute::Graph(connection());
         let mail = json!({ "subject": "s", "body_text": "b" });
         let to = usable_recipients(
             vec![String::from("ops@example.com"), String::from("bad @x.com")],
@@ -328,26 +416,52 @@ mod tests {
                     && payload["connection"]["sender"] == "fdai@example.com"
         ));
         assert_eq!(
-            build_target(GraphMailSetting::NotConfigured, &to, &mail),
+            build_target(MailRoute::None, &to, &mail),
             Ok(None)
         );
         assert_eq!(build_target(ready(), &[], &mail), Err("no_alert_recipient"));
         assert_eq!(
-            build_target(GraphMailSetting::Invalid("bad", "saved"), &to, &mail),
+            build_target(MailRoute::Invalid("graph_mail", "bad"), &to, &mail),
             Err("bad")
         );
-        // The marker must never be posted to as a webhook.
-        assert!(super::super::validate_outbound_webhook_url(GRAPH_TARGET).is_err());
+        let signed_in = build_target(MailRoute::SignIn, &to, &mail);
+        assert!(matches!(&signed_in, Ok(Some((_, _, url, _))) if url == SIGN_IN_TARGET));
+        // A marker must never be posted to as a webhook.
+        for marker in [GRAPH_TARGET, SIGN_IN_TARGET] {
+            assert!(super::super::validate_outbound_webhook_url(marker).is_err());
+        }
+    }
+
+    #[test]
+    fn a_confirmed_sign_in_goes_before_graph() {
+        let account = fdai_adapter_cloud::mail_logic_app::MailSignIn {
+            sender: String::from("fdai@example.com"),
+            tenant_id: None,
+        };
+        let graph = || GraphMailSetting::Ready(connection(), "saved");
+        assert_eq!(
+            choose_route(MailSignInSetting::Ready(account), graph()),
+            MailRoute::SignIn
+        );
+        assert_eq!(
+            choose_route(MailSignInSetting::Invalid("bad"), graph()),
+            MailRoute::Invalid("mail_sign_in", "bad")
+        );
+        assert_eq!(
+            choose_route(MailSignInSetting::NotConfigured, graph()),
+            MailRoute::Graph(connection())
+        );
     }
 
     #[test]
     fn status_is_ready_only_when_an_alert_would_be_sent() {
-        let ready = GraphMailSetting::Ready(connection(), "saved");
-        assert!(graph_status(&ready, true).ready);
-        let no_recipient = graph_status(&ready, false);
+        let ready = MailRoute::Graph(connection());
+        assert!(route_status(&ready, true).ready);
+        assert!(route_status(&MailRoute::SignIn, true).ready);
+        let no_recipient = route_status(&ready, false);
         assert!(!no_recipient.ready);
         assert_eq!(no_recipient.settings_error, Some("no_alert_recipient"));
-        let unset = graph_status(&GraphMailSetting::NotConfigured, true);
+        let unset = route_status(&MailRoute::None, true);
         assert_eq!((unset.transport, unset.ready), ("none", false));
     }
 
@@ -382,11 +496,19 @@ mod tests {
         assert!(refused.permanent_client_error && !refused.not_sent);
         assert_eq!(refused.http_status, Some(403));
         assert!(!outcome(&Err(GraphMailError::Unconfirmed("timeout")), 1).not_sent);
+
+        let through_app = |failure| logic_app_outcome(&Err(failure), 1);
+        assert!(logic_app_outcome(&Ok(()), 1).ok);
+        let denied = through_app(MailLogicAppError::NotStarted(401));
+        assert!(denied.not_sent && denied.permanent_client_error);
+        let unclear = through_app(MailLogicAppError::Unconfirmed("timeout"));
+        assert!(!unclear.not_sent && !unclear.permanent_client_error);
     }
 
     #[tokio::test]
     async fn the_check_refuses_a_caller_without_an_operator_role() {
         let req = MailCheckRequest {
+            method: None,
             sender: String::from("fdai@example.com"),
             tenant_id: None,
             client_id: None,
@@ -406,6 +528,7 @@ mod tests {
             headers.insert("authorization", HeaderValue::from_static("Bearer a.b.c"));
             // No usable sender, so the check never leaves this process for Microsoft 365.
             let req = MailCheckRequest {
+                method: None,
                 sender: String::new(),
                 tenant_id: None,
                 client_id: None,
@@ -419,7 +542,9 @@ mod tests {
     #[test]
     fn the_worker_lease_outlasts_a_graph_send() {
         // The worker holds a 30 s lease and spends up to 3 s on finding the target.
-        assert!(send_timeout(GRAPH_TARGET).as_secs() + 3 < 30);
+        for target in [GRAPH_TARGET, SIGN_IN_TARGET] {
+            assert!(send_timeout(target).as_secs() + 3 < 30);
+        }
         assert_eq!(
             send_timeout("https://example.com/hook").as_secs(),
             WEBHOOK_TIMEOUT_SECS + 1

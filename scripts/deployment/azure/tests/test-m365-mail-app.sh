@@ -63,7 +63,7 @@ EOF_AZ
 chmod +x "$T/bin/az"
 export PATH="$T/bin:$PATH" AZ_LOG="$T/az.log" APPS="$T/apps.json" AUTH="$T/auth.json" NEW FDAI_MAIL_APP_RETRY_SECS=0
 
-sed -n '/^# 4d\. Microsoft 365 mail app/,/^# Helper: emit ordered migration/p' "$SCRIPT" | sed '$d' > "$T/step.sh"
+sed -n '/^# 4d\. Microsoft 365 mail app/,/^# 4e\. Mail Logic App/p' "$SCRIPT" | sed '$d' > "$T/step.sh"
 [[ "$(wc -l < "$T/step.sh")" -gt 20 ]] || fail "the mail app step was not found in the deploy script"
 
 cred() { jq -cn --arg s "$1" --arg i "${2:-$ISS}" '{name:"c", issuer:$i, subject:$s, audiences:["api://AzureADTokenExchange"]}'; }

@@ -855,3 +855,67 @@ async fn graph_mail_connection_refuses_unusable_input_and_never_claims_a_save(
     assert!(body["connection"].is_null() && body["last_test"].is_null());
     Ok(())
 }
+
+#[tokio::test]
+async fn mail_sign_in_needs_a_prepared_logic_app_and_never_claims_a_save(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let app = build_router(offline_state());
+    let base = "/api/v1/settings/integrations/mail-sign-in";
+    for (method, path, body, status, error) in [
+        ("PATCH", "", json!({}), StatusCode::BAD_REQUEST, "invalid_sender"),
+        (
+            "PATCH",
+            "",
+            json!({ "account": "fdai@example.com" }),
+            StatusCode::CONFLICT,
+            "settings_read_only",
+        ),
+        (
+            "POST",
+            "/link",
+            json!({}),
+            StatusCode::CONFLICT,
+            "mail_logic_app_not_prepared",
+        ),
+        (
+            "POST",
+            "/test-mail",
+            json!({ "transport": "mail_sign_in" }),
+            StatusCode::CONFLICT,
+            "mail_connection_changed",
+        ),
+    ] {
+        // The test mail is shared with the Microsoft Graph connection.
+        let uri = if path == "/test-mail" {
+            base.replace("mail-sign-in", "graph-mail/test-mail")
+        } else {
+            format!("{base}{path}")
+        };
+        let req = HttpRequest::builder()
+            .method(method)
+            .uri(uri)
+            .header("content-type", "application/json")
+            .header("origin", "http://localhost:5290")
+            .header("host", "localhost:5290")
+            .body(Body::from(body.to_string()))?;
+        let Ok(resp) = app.clone().oneshot(req).await;
+        assert_eq!(resp.status(), status, "{method} {path} {error}");
+        let body = read_json(resp).await.ok_or("missing JSON body")?;
+        assert_eq!(body["error"], error);
+    }
+    let live = format!("{base}/live");
+    for (uri, key, expected) in [
+        (base, "prepared", json!(false)),
+        (base, "in_use", json!(false)),
+        (live.as_str(), "live_error", json!("mail_logic_app_not_prepared")),
+    ] {
+        let Ok(resp) = app
+            .clone()
+            .oneshot(HttpRequest::builder().uri(uri).body(Body::empty())?)
+            .await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = read_json(resp).await.ok_or("missing JSON body")?;
+        assert_eq!(body[key], expected);
+    }
+    Ok(())
+}
