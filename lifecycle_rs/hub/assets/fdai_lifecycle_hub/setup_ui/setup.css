@@ -597,6 +597,9 @@ body[data-theme="dark"] .setup-wizard-root button:not(.secondary):not(.quiet):no
 .warning { color: var(--setup-warning); }
 .button-link { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
 #console-origin-text { margin-top: 10px; overflow-wrap: anywhere; }
+.private-dns-note { margin: 8px 0 4px; }
+.private-dns-note p { margin: 0 0 4px; }
+.private-dns-note code { font-family: var(--setup-mono); font-size: 12.5px; overflow-wrap: anywhere; }
 @media (forced-colors: active) {
   .provision-meter, .step-item, .badge, .provision-stage-state, .seg-card { border: 1px solid CanvasText; }
   .provision-meter-fill { background: Highlight; }

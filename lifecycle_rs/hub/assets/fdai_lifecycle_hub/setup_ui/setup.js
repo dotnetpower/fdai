@@ -434,6 +434,14 @@
     return short.slice(0, maxLen - tail.length).replace(/[-_.]+$/, "") + tail;
   }
   // Accounts that Azure CLI already holds, without the one that is connected now.
+  // The server adds this sentence to the completion message only when the installation has no public
+  // ingress, so it also covers an existing installation that kept its public address.
+  const PRIVATE_ACCESS_MARK = "It has no public address: ";
+  function privateAccess(message, url) {
+    const isPrivate = String(message || "").includes(PRIVATE_ACCESS_MARK);
+    const zone = isPrivate ? /^https:\/\/[^./]+\.([a-z0-9.-]+\.azurecontainerapps\.io)(?:[:/]|$)/i.exec(String(url || "")) : null;
+    return { isPrivate, zone: zone ? zone[1] : "" };
+  }
   function oneClickAccounts(detected, active) {
     const same = (a, b) => String(a || "").toLowerCase() === String(b || "").toLowerCase();
     return (Array.isArray(detected) ? detected : []).filter(row =>
@@ -703,8 +711,8 @@
     netModePrivateBackendsDesc: "Private Endpoints for ACR, PostgreSQL and Storage, and an internal-only Console. An AKS API server stays public.",
     netModeFullPrivateTitle: "Full Private (Closed Network)",
     netModeFullPrivateDesc: "Private Backends plus a private AKS API server. Requires VPN, Bastion or a peered VNet.",
-    privateNetBackendsNotice: "Uses ACR Premium and Private Endpoints, and runs DB migrations inside the VNet. The Console has no public address, so browsers need a VPN, Bastion or a peered VNet that resolves its private DNS zone.",
-    privateNetFullNotice: "Full Private mode deploys Console inside the VNet (ACA internal-only or AKS private cluster). Browser access requires VPN, Bastion, or VNet peering with Private DNS resolution.",
+    privateNetBackendsNotice: "Uses ACR Premium and Private Endpoints, and runs DB migrations inside the VNet. The Console has no public address, so open it from an internal network (VPN, ExpressRoute or a peered VNet) that resolves its private DNS zone.",
+    privateNetFullNotice: "Full Private mode deploys Console inside the VNet (ACA internal-only or AKS private cluster). Open it from an internal network (VPN, ExpressRoute or a peered VNet) that resolves its private DNS zone.",
     privateDnsModeLabel: "Private DNS Zones",
     privateDnsAuto: "Auto-create in target resource group",
     privateDnsExisting: "Reuse existing central Private DNS RG",
@@ -821,6 +829,8 @@
     recoveryHelp: "The job is not verified ready. Inspect retained state and explicitly resume after resolving the blocker. To change the target or region, reset setup, stop Bootstrap, and restart with reviewed launcher options. Requests are never automatically replayed.",
     inspect: "Inspect retained state", resume: "Resume explicitly", reset: "Reset setup", readyTitle: "Installation verified ready",
     readyHelp: "Your FDAI Console is now running 24x7 in Azure. You can safely close this local Hub window and turn off your local PC. Open FDAI Console anytime via the verified HTTPS destination below.",
+    readyHelpPrivate: "Your FDAI Console is now running 24x7 in Azure. You can safely close this local Hub window and turn off your local PC. The address below opens only from your internal network.",
+    privateDnsBadge: "Private DNS zone", privateDnsHelp: "Public DNS does not resolve this address. Open it from an internal network that is connected to this VNet and can resolve this zone.",
     openConsole: "Open FDAI Console",
     copyConsoleUrl: "Copy Console URL", copiedConsoleUrl: "Copied!",
     hideCompletedStages: "Hide completed", showCompletedStages: "Show all",
@@ -1138,8 +1148,8 @@
     netModePrivateBackendsDesc: "ACR·PostgreSQL·스토리지를 Private Endpoint로 연결하고 콘솔은 내부 전용으로 배포합니다. AKS API 서버는 공개로 유지됩니다.",
     netModeFullPrivateTitle: "완전 폐쇄망 (Full Private)",
     netModeFullPrivateDesc: "백엔드 Private Endpoint 구성에 더해 AKS API 서버도 비공개로 만듭니다. VPN·Bastion·VNet 피어링 접속이 필요합니다.",
-    privateNetBackendsNotice: "ACR Premium과 Private Endpoint를 사용하고 DB 마이그레이션은 VNet 안에서 실행합니다. 콘솔에는 공인 주소가 없으므로 VPN, Bastion 또는 Private DNS 영역을 조회할 수 있는 피어링된 VNet에서 접속해야 합니다.",
-    privateNetFullNotice: "완전 폐쇄망 모드는 콘솔까지 VNet 내부 전용으로 배포합니다. 배포 후 브라우저 접속에는 VPN, Bastion 또는 VNet 피어링 및 Private DNS 연동이 필요합니다.",
+    privateNetBackendsNotice: "ACR Premium과 Private Endpoint를 사용하고 DB 마이그레이션은 VNet 안에서 실행합니다. 콘솔에는 공인 주소가 없으므로 프라이빗 DNS 영역을 조회할 수 있는 사내망(VPN, ExpressRoute, 피어링된 VNet)에서 접속해야 합니다.",
+    privateNetFullNotice: "완전 폐쇄망 모드는 콘솔까지 VNet 내부 전용으로 배포합니다. 배포 후에는 프라이빗 DNS 영역을 조회할 수 있는 사내망(VPN, ExpressRoute, 피어링된 VNet)에서 접속해야 합니다.",
     privateDnsModeLabel: "Private DNS 영역 정책",
     privateDnsAuto: "대상 리소스 그룹에 자동 생성",
     privateDnsExisting: "기존 중앙 Private DNS 리소스 그룹 재사용",
@@ -1331,6 +1341,8 @@
     recoveryHelp: "작업이 중단되었거나 준비 완료가 검증되지 않았습니다. 차단 원인을 해결한 뒤 저장된 상태를 점검하고 명시적으로 재개하세요. 대상이나 리전을 바꾸려면 설정을 초기화하고 Bootstrap을 중지한 다음 검토된 시작 옵션으로 다시 실행하세요.",
     inspect: "저장된 상태 점검", resume: "작업 재개", reset: "설정 초기화 (다시 선택)", readyTitle: "설치 준비 완료 검증됨",
     readyHelp: "FDAI Console이 Azure에서 24시간 상시 실행 중입니다. 이제 이 로컬 창을 닫거나 PC를 꺼도 정상 동작하며, 아래의 검증된 HTTPS 주소로 언제든 Console에 접속하세요.",
+    readyHelpPrivate: "FDAI Console이 Azure에서 24시간 상시 실행 중입니다. 이제 이 로컬 창을 닫거나 PC를 꺼도 정상 동작합니다. 아래 주소는 사내망에서만 열립니다.",
+    privateDnsBadge: "프라이빗 DNS 영역", privateDnsHelp: "공인 DNS에서는 조회되지 않는 주소입니다. 이 VNet에 연결되고 이 영역을 조회할 수 있는 사내망에서 접속하세요.",
     openConsole: "FDAI Console 열기", copyConsoleUrl: "콘솔 주소 복사", copiedConsoleUrl: "복사됨!",
     hideCompletedStages: "완료 단계 접기", showCompletedStages: "전체 단계 보기",
     consoleUnavailable: "안전한 HTTPS Console 주소가 없습니다. 진행하기 전에 배포 상태를 점검하세요.",
@@ -1863,9 +1875,9 @@
   function localizeMessage(value) {
     if (!value || locale !== "ko") return value;
     if (koMessages[value]) return koMessages[value];
-    const accessNote = " It has no public address: ";
+    const accessNote = ` ${PRIVATE_ACCESS_MARK}`;
     if (value.includes(accessNote)) {
-      return `${localizeMessage(value.slice(0, value.indexOf(accessNote)))} 공인 주소가 없으므로 허브 VPN처럼 이 VNet으로 연결되는 네트워크에서 접속하고, Private DNS 영역을 조회할 수 있는 DNS를 사용하세요.`;
+      return `${localizeMessage(value.slice(0, value.indexOf(accessNote)))} 공인 주소가 없으므로, 이 VNet에 연결되고 프라이빗 DNS 영역을 조회할 수 있는 사내망에서 접속하세요.`;
     }
     const networkRun = value.match(/^Preparing and testing the network in (.+) \((job-[0-9a-f]+)\)\.$/);
     if (networkRun) return `리소스 그룹 ${networkRun[1]}에서 네트워크를 준비하고 테스트하는 중입니다 (${networkRun[2]}).`;
@@ -4476,7 +4488,9 @@
         const curStageObj = progNow.catalog[Math.max(0, progNow.currentIdx)] || progNow.catalog[0];
         const curStageLabel = curStageObj ? (locale === "ko" ? curStageObj.koTitle : curStageObj.enTitle) : "";
         const isStopped = ["failed", "blocked", "interrupted"].includes(status?.phase);
-        setText("perm-summary-text", isStopped
+        setText("perm-summary-text", status?.phase === "ready"
+          ? (locale === "ko" ? `${connectedUser} · 모든 설치 단계 완료` : `${connectedUser} · All installation stages completed`)
+          : isStopped
           ? (locale === "ko"
               ? `${connectedUser} · 권한·DB·Entra 단계는 완료됨${curStageLabel ? ` ('${curStageLabel}' 단계에서 중단)` : ""}`
               : `${connectedUser} · Identity, DB & Entra stages completed${curStageLabel ? ` (stopped at '${curStageLabel}')` : ""}`)
@@ -5451,6 +5465,11 @@
       $("console-origin-text").hidden = !url;
       $("console-origin-text").textContent = url || "";
     }
+    const access = privateAccess(ready ? status.message : "", url);
+    setText("ready-help", text(access.isPrivate ? "readyHelpPrivate" : "readyHelp"));
+    $("console-private-dns").hidden = !url || !access.isPrivate;
+    setText("console-private-zone", access.zone);
+    $("console-private-zone").hidden = !access.zone;
     if ($("copy-console-url")) $("copy-console-url").hidden = !url;
     if (url) $("console-link").href = url;
     const isHubReady = status?.guided_profile?.install_target === "lifecycle-hub";
@@ -8048,7 +8067,7 @@
   mountSetupWizard.helpers = Object.freeze({
     wlCsvEscape, wlTsvEscape, whitelistExportSheets, sheetHtml, buildXlsx, renderLogStream, bootstrapErrorMessage, failureCategoryHint,
     describeStopSummary, describeExecutionNotes, orphanDeploymentState, bindExecutionView,
-    egressInputError, observeInputError, shortenResourceName, onlyHubCandidate, oneClickAccounts, networkTestView, networkTestSteps, stageGroups, formatDurationSeconds, formatIsoHms, formatElapsedBetween,
+    egressInputError, observeInputError, shortenResourceName, onlyHubCandidate, oneClickAccounts, privateAccess, networkTestView, networkTestSteps, stageGroups, formatDurationSeconds, formatIsoHms, formatElapsedBetween,
   });
   if (typeof window !== "undefined") {
     window.__fdaiMountSetupWizard = mountSetupWizard;

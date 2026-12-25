@@ -490,7 +490,7 @@ pub fn egress_channels(
 }
 
 /// Added to the completion message of an installation without public ingress.
-pub const INTERNAL_ACCESS_NOTE: &str = "It has no public address: connect through the hub VPN or another network that routes to this VNet, and use DNS that resolves its private zone.";
+pub const INTERNAL_ACCESS_NOTE: &str = "It has no public address: open it from an internal network that is connected to this VNet and can resolve its private DNS zone.";
 
 /// Outbound path for the architecture diagram. A public installation uses the Azure default path.
 #[must_use]

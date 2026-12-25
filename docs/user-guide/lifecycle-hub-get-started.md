@@ -472,7 +472,7 @@ done
 
 With `udr`, no row belongs to the FDAI resource group or to its managed group, whose name usually starts with `ME_` (ACA) or `MC_` (AKS). With `nat`, one row belongs to the FDAI resource group.
 
-Keep the VPN connected and open the Console address from Step 4 of the wizard. Reconnect the VPN once after the installation, because a client receives the route to the new VNet only when it connects.
+Open the Console address from Step 4 of the wizard on your internal network, for example over the VPN or ExpressRoute. Step 4 also shows the **Private DNS zone** of the address; public DNS does not resolve it. If you use a VPN, reconnect it once after the installation, because a client receives the route to the new VNet only when it connects.
 
 > **AKS:** The Console service gets an internal load balancer address. Publish it through your own internal HTTPS ingress with Entra ID sign-in before users open it in a browser.
 

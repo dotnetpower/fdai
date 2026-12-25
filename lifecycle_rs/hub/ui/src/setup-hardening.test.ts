@@ -46,6 +46,7 @@ interface SetupHelpers {
   networkTestView(test: unknown, acknowledged?: boolean): {
     visible: boolean; running: boolean; canRun: boolean; canAck: boolean; blocked: boolean; labelKey: string; phase: string; checks: unknown[];
   };
+  privateAccess(message: unknown, url: unknown): { isPrivate: boolean; zone: string };
   networkTestSteps(progress: unknown): { id: string; state: string }[];
   stageGroups(total: number, states: string[]): { count: number; state: string }[];
   formatDurationSeconds(totalSecs: number): string;
@@ -408,6 +409,19 @@ describe("private network setup", () => {
     expect(onlyHubCandidate([first, second], "10.8.0.5", false)).toBe(second);
     expect(onlyHubCandidate([first], "10.7.0.4", false)).toBeNull();
     expect(onlyHubCandidate([plain, first], "", true)).toBeNull();
+  });
+
+  it("shows the private DNS zone only for an installation without a public address", () => {
+    const { privateAccess } = loadSetupHelpers();
+    const done = "Deployment verified ready (container-apps + postgres-aca in koreacentral).";
+    const note = " It has no public address: open it from an internal network.";
+    const url = "https://acme1-web.example-env.koreacentral.azurecontainerapps.io/";
+    expect(privateAccess(done + note, url)).toEqual({ isPrivate: true, zone: "example-env.koreacentral.azurecontainerapps.io" });
+    expect(privateAccess(done, url)).toEqual({ isPrivate: false, zone: "" });
+    expect(privateAccess(done + note, "https://10.9.0.7/")).toEqual({ isPrivate: true, zone: "" });
+    expect(privateAccess(undefined, null)).toEqual({ isPrivate: false, zone: "" });
+    // The wizard finds the note by this text, so the server must keep it.
+    expect(readFileSync(new URL("../../src/hub_bootstrap_egress.rs", import.meta.url), "utf8")).toContain('INTERNAL_ACCESS_NOTE: &str = "It has no public address: ');
   });
 
   it("orders the live network steps and starts with the sign-in step", () => {

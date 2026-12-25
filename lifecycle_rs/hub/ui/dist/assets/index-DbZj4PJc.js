@@ -1070,13 +1070,17 @@ const e=`<!doctype html>
           <div id="step-panel-4" class="step-panel" data-panel-step="4" hidden>
             <section id="ready-section" aria-labelledby="ready-heading" hidden>
               <h2 id="ready-heading" data-i18n="readyTitle">Installation verified ready</h2>
-              <p data-i18n="readyHelp">The backend reports deployment readiness. Open Console only through the verified HTTPS destination below.</p>
+              <p id="ready-help" data-i18n="readyHelp">The backend reports deployment readiness. Open Console only through the verified HTTPS destination below.</p>
               <p id="ready-deploy-meta" class="muted" hidden></p>
               <div id="execution-notes-box" class="resume-checkpoint-box" role="note" hidden>
                 <strong data-i18n="executionNotesTitle">Completion notes</strong>
                 <ul id="execution-notes-list" class="review-details"></ul>
               </div>
               <p id="console-origin-text" class="exact-value" hidden></p>
+              <div id="console-private-dns" class="private-dns-note" hidden>
+                <p><span class="badge" data-i18n="privateDnsBadge">Private DNS zone</span> <code id="console-private-zone"></code></p>
+                <p class="muted" data-i18n="privateDnsHelp">Public DNS does not resolve this address. Open it from an internal network that is connected to this VNet and can resolve this zone.</p>
+              </div>
               <div class="button-row">
                 <a id="console-link" class="button-link" target="_blank" rel="noopener noreferrer" hidden data-i18n="openConsole">Open FDAI Console</a>
                 <button id="copy-console-url" type="button" class="secondary" hidden data-i18n="copyConsoleUrl">Copy Console URL</button>

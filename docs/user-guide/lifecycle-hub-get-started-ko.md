@@ -2,7 +2,7 @@
 title: Lifecycle Hub 시작하기
 description: 로컬 PC, SSH/Bastion 터널을 통한 Azure Linux VM, 또는 Azure 상시 서비스로 FDAI Lifecycle Hub를 설치하고 실행합니다.
 translation_of: lifecycle-hub-get-started.md
-translation_source_sha: 6d935a57b9100203bdb7e1a32eee282ccf440f1d
+translation_source_sha: 40432521c3dff102627bb2b48096eacee92c0144
 translation_revised: 2026-12-25
 ---
 
@@ -475,7 +475,7 @@ done
 
 `udr`에서는 FDAI 리소스 그룹과 관리형 그룹(이름이 보통 ACA는 `ME_`, AKS는 `MC_`로 시작)에 속한 행이 없어야 합니다. `nat`에서는 FDAI 리소스 그룹에 속한 행이 1개입니다.
 
-VPN을 연결한 상태에서 마법사 4단계에 표시된 Console 주소를 엽니다. VPN 클라이언트는 연결할 때만 새 VNet의 경로를 받으므로, 설치가 끝나면 VPN을 한 번 다시 연결하세요.
+VPN이나 ExpressRoute로 연결된 사내망에서 마법사 4단계에 표시된 Console 주소를 엽니다. 4단계에는 주소의 **프라이빗 DNS 영역**도 표시되며, 공인 DNS에서는 이 주소가 조회되지 않습니다. VPN을 사용한다면, VPN 클라이언트는 연결할 때만 새 VNet의 경로를 받으므로, 설치가 끝나면 VPN을 한 번 다시 연결하세요.
 
 > **AKS:** Console 서비스에는 내부 로드 밸런서 주소가 할당됩니다. 사용자가 브라우저로 접속하기 전에 Entra ID 로그인을 적용한 사내 HTTPS 인그레스로 게시하세요.
 
