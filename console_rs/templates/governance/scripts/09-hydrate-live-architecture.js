@@ -178,22 +178,23 @@
       const h2Names = affList.filter((a) => Number(a.hop || 1) === 2).slice(0, 3).map((a) => a.name || a.display_name || shortRefName(a.id)).filter(Boolean).join(" · ") || "없음";
       const blastOntoHref = payload.target_id ? selBuildUrl("ontology", payload.target_id) : "/governance/ontology";
       const blastArchHref = payload.target_id ? selBuildUrl("architecture", payload.target_id) : "/governance/architecture";
+      const riskLabel = govRiskKo(rc);
       const riskReqTxt = (rc === "A3" || rc === "A4") ? "담당자 명시 승인 + 7대 안전장치 필수" : "사전 검증(Dry-Run) 및 변경 정책 확인";
 
       setPanelStatPillMeta(
         "blast-radius", 0,
         truncateAsciiEllipsis(targetName, 26),
-        "변경 영향 분석 · 1~3홉 의존성 시뮬레이션",
-        `시뮬레이션 대상|${targetName};리소스 유형|${targetTypeKo};전체 파급 합계|${total.toLocaleString("ko-KR")}개 (1홉 ${h1} · 2홉 ${h2} · 3홉 ${h3});예상 위험 등급|${rc};주요 직접 연결|${h1Names}`,
-        `'${targetName}'(${targetTypeKo}) 변경 시 온톨로지 의존 그래프 기준 1~3홉 범위에서 총 ${total.toLocaleString("ko-KR")}개 리소스에 영향이 도달할 수 있습니다. 조회 전용 시뮬레이션으로 실제 변경은 수행되지 않습니다.`,
+        "변경 영향 분석 · 1~3단계 의존성 시뮬레이션",
+        `시뮬레이션 대상|${targetName};리소스 유형|${targetTypeKo};전체 파급 합계|${total.toLocaleString("ko-KR")}개 (1단계 ${h1} · 2단계 ${h2} · 3단계 ${h3});예상 위험 등급|${riskLabel};주요 직접 연결|${h1Names}`,
+        `'${targetName}'(${targetTypeKo}) 변경 시 연결 관계 기준 1~3단계 안에서 ${total.toLocaleString("ko-KR")}개 리소스가 영향을 받을 수 있습니다. 조회 전용 분석이라 실제로 변경하지 않습니다.`,
         `대상 리소스 ID|${payload.target_id || targetName}`,
-        { href: blastOntoHref, hrefLabel: "대상 리소스 온톨로지 열기", badge: rc, tone: rc === "A3" || rc === "A4" ? "sec" : "sre" }
+        { href: blastOntoHref, hrefLabel: "대상 리소스 온톨로지 열기", badge: `위험 ${riskLabel}`, tone: rc === "A3" || rc === "A4" ? "sec" : "sre" }
       );
       setPanelStatPillMeta(
         "blast-radius", 1,
         `${h1.toLocaleString("ko-KR")}개`,
-        "변경 영향 분석 · 1-Hop 직접 영향",
-        `직접 영향 (1홉)|${h1.toLocaleString("ko-KR")}개;대상 리소스|${targetName};주요 직접 영향 리소스|${h1Names};예상 위험 등급|${rc};권장 선행 조치|변경 전 대상 서비스 헬스 체크 및 롤백 준비`,
+        "변경 영향 분석 · 1단계 직접 영향",
+        `직접 영향 (1단계)|${h1.toLocaleString("ko-KR")}개;대상 리소스|${targetName};주요 직접 영향 리소스|${h1Names};예상 위험 등급|${riskLabel};권장 선행 조치|변경 전 대상 서비스 헬스 체크 및 롤백 준비`,
         `'${targetName}'과 직접 연결된 ${h1.toLocaleString("ko-KR")}개 리소스입니다. 변경 시 가장 먼저 장애나 지연이 전파되므로 중지 조건과 롤백 절차를 우선 확인하세요.`,
         null,
         { href: blastArchHref, hrefLabel: "시스템 구성도에서 확인", badge: h1 > 0 ? "즉시 영향" : "영향 없음", tone: h1 > 0 ? "sre" : "live" }
@@ -201,19 +202,18 @@
       setPanelStatPillMeta(
         "blast-radius", 2,
         `${h2.toLocaleString("ko-KR")}개`,
-        "변경 영향 분석 · 2-Hop 간접 영향",
-        `간접 영향 (2홉)|${h2.toLocaleString("ko-KR")}개;3홉 추가 영향|${h3.toLocaleString("ko-KR")}개;누적 파급 합계|${total.toLocaleString("ko-KR")}개;주요 간접 영향 리소스|${h2Names}`,
-        `1홉 리소스를 거쳐 2차로 연결된 ${h2.toLocaleString("ko-KR")}개 리소스(3홉 포함 총 ${total.toLocaleString("ko-KR")}개)입니다. 작업 중 연쇄 지연·알림 폭주 여부를 함께 관찰하세요.`,
+        "변경 영향 분석 · 2단계 간접 영향",
+        `간접 영향 (2단계)|${h2.toLocaleString("ko-KR")}개;3단계 추가 영향|${h3.toLocaleString("ko-KR")}개;누적 파급 합계|${total.toLocaleString("ko-KR")}개;주요 간접 영향 리소스|${h2Names}`,
+        `1단계 리소스를 거쳐 2차로 연결된 ${h2.toLocaleString("ko-KR")}개 리소스(3단계 포함 총 ${total.toLocaleString("ko-KR")}개)입니다. 작업 중 연쇄 지연·알림 폭주 여부를 함께 관찰하세요.`,
         null,
         { href: "/governance/change-policies", hrefLabel: "변경 승인 정책 확인", badge: `누적 ${total}개`, tone: "human" }
       );
-      const riskKo = (rc === "A3" || rc === "A4") ? "높음" : (rc === "A2" ? "주의" : "낮음");
       setPanelStatPillMeta(
         "blast-radius", 3,
-        `${rc} (${riskKo})`,
+        riskLabel,
         "변경 영향 분석 · 위험 등급 · 안전장치",
-        `예상 위험 등급|${rc} (${riskKo});승인 요건|${riskReqTxt};총 영향 리소스|${total.toLocaleString("ko-KR")}개 (1단계 ${h1} · 2단계 ${h2} · 3단계 ${h3});필수 안전장치|중지 조건 · 롤백 · 사전 점검 · 잠금 · 멱등키`,
-        `파급 반경(${total.toLocaleString("ko-KR")}개)과 연결 중요도를 바탕으로 산출된 위험 등급(${rc})입니다. 실제 변경 시 7대 안전장치와 승인 절차를 반드시 통과해야 합니다.`,
+        `예상 위험 등급|${riskLabel};승인 요건|${riskReqTxt};총 영향 리소스|${total.toLocaleString("ko-KR")}개 (1단계 ${h1} · 2단계 ${h2} · 3단계 ${h3});필수 안전장치|중지 조건 · 롤백 · 사전 점검 · 잠금 · 멱등키`,
+        `파급 반경(${total.toLocaleString("ko-KR")}개)과 연결 중요도를 바탕으로 산출된 위험 등급입니다. 실제 변경 시 7대 안전장치와 승인 절차를 반드시 통과해야 합니다.`,
         null,
         { href: "/operations/hil-queue", hrefLabel: "승인 대기열 열기", badge: rc === "A3" || rc === "A4" ? "승인 필수" : "사전 점검", tone: rc === "A3" || rc === "A4" ? "sec" : "sre" }
       );
@@ -221,7 +221,7 @@
       const panel = document.querySelector('.panel-view[data-panel-id="blast-radius"]');
       if (!panel) return;
       panel.setAttribute("data-active-target", targetName);
-      setBadgeEl(document.getElementById("blastToolbarBadge"), rc === "A3" || rc === "A4" ? "human" : "sre", `${rc} (${riskKo}) · 총 ${total.toLocaleString("ko-KR")}개 영향 · 조회 전용`, true);
+      setBadgeEl(document.getElementById("blastToolbarBadge"), rc === "A3" || rc === "A4" ? "human" : "sre", `위험 ${riskLabel} · 총 ${total.toLocaleString("ko-KR")}개 영향 · 조회 전용`, true);
       const footEl = document.getElementById("blastCanvasFoot");
       if (footEl) footEl.textContent = "7대 안전장치: 중지 조건 · 검증된 롤백 · 영향 반경 한도 · 사전 점검 · 잠금 · 멱등키 · 2단계 운영 기록";
 
@@ -477,23 +477,25 @@
         const raw = String(idStr || "");
         const rg = (raw.match(/\/(?:resource-group|resourcegroups)\/([^/]+)/i) || [])[1] || "";
         const subRaw = (raw.match(/^(scope-[^/]+)/i) || [])[1] || (raw.match(/\/subscriptions\/([^/]+)/i) || [])[1] || "";
-        const sub = subRaw ? hShortSub(subRaw) : "";
+        const known = (Array.isArray(payload.candidates) ? payload.candidates : []).find((c) => String(c?.id || "").toLowerCase() === subRaw.toLowerCase());
+        const sub = known?.name ? String(known.name) : (/^scope-|^[0-9a-f]{8}-/i.test(subRaw) ? "" : subRaw);
+        const isRgItself = /\/(?:resource-group|resourcegroups)\/[^/]+$/i.test(raw);
         const parts = [];
-        if (rg) parts.push(rg);
+        if (rg && !isRgItself) parts.push(rg);
         if (sub) parts.push(sub);
         if (!parts.length && fallbackLoc) parts.push(String(fallbackLoc));
-        return parts.length ? parts.join(" · ") : "실측 온톨로지 범위";
+        return parts.join(" · ");
       };
 
       const rawBreakdown = Array.isArray(payload.type_breakdown) ? payload.type_breakdown : [];
       const SAFEGUARD_ITEMS = [
-        "1. 중지 조건 · 이상 지표 임계 초과 시 자동 중단",
-        "2. 검증된 롤백 · 사전 테스트된 원복 절차 확인",
-        "3. 영향 반경 한도 · 1~3단계 파급 상한 검증",
-        "4. 사전 점검 · 실행 전 안전성 확인 필수",
-        "5. 논리적 대상 잠금 · 동시 변경 충돌 차단",
-        "6. 안정적 멱등키 · 중복 실행 방지 보장",
-        "7. 2단계 운영 기록 · 조회 전용 사전 분석(실행 권한 없음)"
+        "중지 조건 · 이상 지표 임계 초과 시 자동 중단",
+        "검증된 롤백 · 사전 테스트된 원복 절차 확인",
+        "영향 반경 한도 · 1~3단계 파급 상한 검증",
+        "사전 점검 · 실행 전 안전성 확인 필수",
+        "논리적 대상 잠금 · 동시 변경 충돌 차단",
+        "안정적 멱등키 · 중복 실행 방지 보장",
+        "2단계 운영 기록 · 조회 전용 사전 분석(실행 권한 없음)"
       ];
 
       const setBlastInspectorFields = (info) => {
@@ -510,13 +512,32 @@
         };
         const scopeText = info.scopeLabel || parseBlastScopeFromId(info.resId || payload.target_id, payload.target_location);
         const fullDetailTip = [info.name, info.type, scopeText, info.resId || payload.target_id].filter(Boolean).join(" · ");
-        setF("[data-ginsp-name]", info.name, fullDetailTip);
+        const isTarget = !info.resimTargetId;
+        const affAll = Array.isArray(window.__govBlastAffectedAll) && window.__govBlastTargetName === targetName ? window.__govBlastAffectedAll : affList;
+        const selfRow = affAll.find((a) => String(a.id || "") === String(info.resId || ""));
+        const children = isTarget ? [] : affAll.filter((a) => a.parent_id && String(a.parent_id) === String(info.resId || ""));
+        const hopLabel = isTarget ? "변경 대상" : `${Number(info.hop || 1)}단계${info.status ? ` · ${info.status}` : ""}`;
+        setGovInspectorTitle(getBlastInspectorAside(), info.name);
+        setGovInspectorSummary(getBlastInspectorAside(), govBlastSummaryKo({
+          isTarget,
+          hop: info.hop,
+          total,
+          direct: h1,
+          parent: selfRow?.parent_name || "",
+          children: children.length,
+          needsApproval: rc === "A3" || rc === "A4"
+        }));
         setF("[data-ginsp-type]", info.type, fullDetailTip);
-        setF("[data-ginsp-status]", info.status, fullDetailTip);
+        setF("#blastInspStatusKey", isTarget ? "역할" : "연결 단계");
+        setF("[data-ginsp-status]", hopLabel, fullDetailTip);
+        setF("#blastInspRisk", riskLabel);
         setF("[data-ginsp-lineage]", info.lineage, fullDetailTip);
         setF("[data-ginsp-note]", info.note);
         setF("#blastInspScope", scopeText, fullDetailTip);
-        setF("#blastInspObsState", info.obsState || "실측 확인됨 · 조회 전용 시뮬레이션");
+        const pathRow = inspScope.querySelector("#blastInspPathRow");
+        if (pathRow) pathRow.style.display = isTarget ? "none" : "";
+        const scopeRow = inspScope.querySelector("#blastInspScopeRow");
+        if (scopeRow) scopeRow.style.display = scopeText && scopeText !== info.name ? "" : "none";
 
         const hopBox = inspScope.querySelector("#blastInspHopBadges") || document.getElementById("blastInspHopBadges");
         if (hopBox) {
@@ -589,8 +610,9 @@
           const curAff = Array.isArray(window.__govBlastAffectedAll) ? window.__govBlastAffectedAll : [];
           const focusHop = Number(info.hop || 1);
           const selfId = String(info.resId || "");
-          const sameHop = curAff.filter((a) => Number(a.hop || 1) === focusHop && String(a.id || "") !== selfId);
-          const relPool = sameHop.length ? sameHop : curAff.filter((a) => String(a.id || "") !== selfId);
+          const sameHop = curAff.filter((a) => Number(a.hop || 1) === (isTarget ? 1 : focusHop) && String(a.id || "") !== selfId);
+          const relPool = children.length ? children : (sameHop.length ? sameHop : curAff.filter((a) => String(a.id || "") !== selfId));
+          setF("#blastInspRelatedTitle", children.length ? "이 리소스를 거쳐 영향받는 리소스" : (isTarget ? "바로 연결된 리소스" : "같은 단계의 다른 리소스"));
           const relLimit = 5;
           if (!relPool.length) {
             relBox.appendChild(mkEl("span", { className: "cell-muted", style: "font-size:12px" }, "연관 실측 리소스가 없습니다."));
@@ -604,7 +626,7 @@
               const rRtKo = hResourceType(rRtRaw);
               const rLtKo = hLinkType(rel.link_type || "linked");
               const rScope = parseBlastScopeFromId(rId, payload.target_location);
-              const rTip = [rNm, rRtKo, `${rHp}-Hop (${rLtKo})`, rScope, rId].filter(Boolean).join(" · ");
+              const rTip = [rNm, rRtKo, `${rHp}단계 (${rLtKo})`, rScope, rId].filter(Boolean).join(" · ");
               const rBtn = mkEl("button", { type: "button", className: "blast-insp-rel-btn", title: rTip, "data-ut-tip": rTip });
               const rLeft = mkEl("span", { className: "blast-tree-item-row" });
               rLeft.appendChild(mkEl("img", { className: "blast-insp-chip-ico", src: resolveBlastIcon(rRtRaw, rNm, rel.icon), width: "16", height: "16", alt: "" }));
@@ -620,11 +642,10 @@
                   resimTargetId: rId,
                   hop: rHp,
                   name: rNm,
-                  type: `${rHp}단계 파급 · ${rRtKo}`,
-                  status: `${rHp}단계 · ${rc} · ${rLtKo}`,
+                  type: rRtKo,
+                  status: rLtKo,
                   lineage: `${targetName} → ${rNm}`,
                   scopeLabel: rScope,
-                  obsState: "실측 확인됨 · 조회 전용 시뮬레이션",
                   note: "",
                   techRows: [["원본 리소스 ID", rId]]
                 });
@@ -667,7 +688,7 @@
           if (askBtn.__blastAskHandler) askBtn.removeEventListener("click", askBtn.__blastAskHandler);
           askBtn.__blastAskHandler = (ev) => {
             ev.stopPropagation();
-            const prompt = `[거버넌스 · 변경 영향 분석] '${info.name}' (${info.type}, ${info.status}, 경로: ${info.lineage}) 변경 시 실제 파급 리소스(1-Hop ${h1}건, 2-Hop ${h2}건, 3-Hop ${h3}건)와 7대 안전장치 사전 점검 항목을 분석해 주세요.`;
+            const prompt = `[거버넌스 · 변경 영향 분석] '${info.name}' (${info.type}, ${hopLabel}, 위험 등급 ${riskLabel}, 경로: ${info.lineage}) 변경 시 실제 파급 리소스(1단계 ${h1}건, 2단계 ${h2}건, 3단계 ${h3}건)와 7대 안전장치 사전 점검 항목을 분석해 주세요.`;
             const focusContext = {
               domain: "governance",
               panel: "blast-radius",
@@ -1035,7 +1056,7 @@
             "pointer-events": "none",
             "data-hop-ring": String(hp),
             "data-edge-src": parentName || targetName,
-            "data-edge-dst": `${nm} (${hp}-Hop)`,
+            "data-edge-dst": `${nm} (${hp}단계)`,
             "data-edge-link": String(aff.link_type || "")
           });
           if (hp === 1 || parentPl) {
@@ -1072,8 +1093,8 @@
             tabindex: "0",
             role: "button",
             style: "cursor:pointer",
-            "aria-label": `${nm} · ${hp}-Hop 파급`,
-            "data-ut-tip": `${nm} · ${rtKo} · ${hp}-Hop (${ltKo}) · 경로: ${lineagePath} · ${resId}`,
+            "aria-label": `${nm} · ${hp}단계 파급`,
+            "data-ut-tip": `${nm} · ${rtKo} · ${hp}단계 (${ltKo}) · 경로: ${lineagePath} · ${resId}`,
             "data-resource-id": resId,
             "data-hop-ring": String(hp),
             "data-gnode-name": nm,
@@ -1082,7 +1103,7 @@
             "data-gnode-lineage": lineagePath,
             "data-gnode-note": `조회 전용 시뮬레이션입니다. '${lineagePath}' 경로의 '${ltKo}' 관계를 통해 ${hp}단계 범위에서 영향을 받는 ${rtKo} 리소스이며, 7대 안전장치 및 사전 승인 검증 대상입니다.`
           });
-          ng.appendChild(mkSvgEl("title", null, `${nm} · ${rtKo} · ${hp}-Hop (${ltKo}) · ${lineagePath}`));
+          ng.appendChild(mkSvgEl("title", null, `${nm} · ${rtKo} · ${hp}단계 (${ltKo}) · ${lineagePath}`));
           ng.appendChild(mkSvgEl("rect", { class: "node-hit-area", x: String(sl.x), y: String(sl.y), width: "172", height: "48", rx: "6", fill: "transparent", "pointer-events": "all" }));
           ng.appendChild(mkSvgEl("rect", { x: String(sl.x), y: String(sl.y), width: "172", height: "48", rx: "6", fill: "var(--cs-surface, var(--cs-card))", stroke: isSelected ? "var(--sig-live)" : "var(--cs-hairline)", "stroke-width": isSelected ? "2" : "1" }));
           ng.appendChild(mkSvgEl("circle", { cx: String(sl.x + 160), cy: String(sl.y + 11), r: "3", fill: edgeStroke }));
@@ -1107,13 +1128,12 @@
               resimTargetId: resId,
               hop: hp,
               name: nm,
-              type: `${hp}단계 파급 · ${rtKo}`,
-              status: `${hp}-Hop · ${rc} · ${ltKo}`,
+              type: rtKo,
+              status: ltKo,
               lineage: lineagePath,
               scopeLabel: parseBlastScopeFromId(resId, payload.target_location),
-              obsState: "실측 확인됨 · 조회 전용 시뮬레이션",
               note: "",
-              techRows: [["원본 리소스 ID", resId], ["경유 부모 리소스", parentName || targetName]]
+              techRows: [["원본 리소스 ID", resId]]
             });
             openBlastInspector(ng);
             if (activeGovernancePanelId() === "blast-radius") selSetItem(affKey);
@@ -1148,7 +1168,7 @@
             role: "button",
             style: "cursor:pointer",
             "data-hop-ring": String(rcItem.hop),
-            "aria-label": `${rcItem.hop}-Hop 잔여 영향 리소스 ${rcItem.rem}개 목록으로 이동`
+            "aria-label": `${rcItem.hop}단계 잔여 영향 리소스 ${rcItem.rem}개 목록으로 이동`
           });
           pg.appendChild(mkSvgEl("rect", {
             x: String(px), y: String(py), width: String(pillW), height: "26", rx: "13",
@@ -1184,12 +1204,12 @@
           role: "button",
           style: "cursor:pointer",
           "aria-label": `${targetName} · ${targetTypeKo}`,
-          "data-ut-tip": `${targetName} · ${targetTypeKo} · ${rc} (1-Hop ${h1} · 2-Hop ${h2} · 3-Hop ${h3})`,
+          "data-ut-tip": `${targetName} · ${targetTypeKo} · ${rc} (1단계 ${h1} · 2단계 ${h2} · 3단계 ${h3})`,
           "data-resource-id": String(payload.target_id || targetName),
           "data-gnode-name": targetName,
           "data-gnode-type": `변경 중심 대상 (${targetTypeKo})`,
-          "data-gnode-status": `1-Hop ${h1} · 2-Hop ${h2} · 3-Hop ${h3} · ${rc}`,
-          "data-gnode-lineage": `${targetName} 기준 1~3홉 실측 (${total.toLocaleString("ko-KR")}개)`,
+          "data-gnode-status": `1단계 ${h1} · 2단계 ${h2} · 3단계 ${h3} · ${rc}`,
+          "data-gnode-lineage": `${targetName} 기준 1~3단계 실측 (${total.toLocaleString("ko-KR")}개)`,
           "data-gnode-note": `조회 전용 시뮬레이션입니다. ${targetTypeKo} '${targetName}' 변경 전 7대 안전장치(중지 조건·검증된 롤백·영향 반경 한도·드라이런·잠금·멱등키·2단계 감사) 및 담당자 승인 검증이 필수입니다.`
         });
         cg.appendChild(mkSvgEl("title", null, `${targetName} · ${targetTypeKo} (${rc})`));
@@ -1207,11 +1227,10 @@
             resimTargetId: null,
             hop: curHop,
             name: targetName,
-            type: `${rc} · ${targetTypeKo}`,
-            status: `선택 ${curHop}-Hop · ${rc} · 1-Hop ${h1} · 2-Hop ${h2} · 3-Hop ${h3}`,
-            lineage: `${targetName} 기준 총 ${total.toLocaleString("ko-KR")}개 실제 리소스 연결`,
+            type: targetTypeKo,
+            status: "",
+            lineage: targetName,
             scopeLabel: parseBlastScopeFromId(payload.target_id, payload.target_location),
-            obsState: "변경 중심 대상 · 조회 전용 시뮬레이션",
             note: "",
             techRows: [["원본 대상 ID", payload.target_id || targetName]]
           });
@@ -1336,13 +1355,12 @@
                 resimTargetId: String(aff.id || ""),
                 hop: hp,
                 name: nm,
-                type: `${hp}단계 파급 · ${rtKo}`,
-                status: `${hp}단계 · ${rc} · ${ltKo}`,
+                type: rtKo,
+                status: ltKo,
                 lineage: rowLineage,
                 scopeLabel: parseBlastScopeFromId(aff.id, payload.target_location),
-                obsState: "실측 확인됨 · 조회 전용 시뮬레이션",
                 note: "",
-                techRows: [["원본 리소스 ID", aff.id || "-"], ...(viaParentName ? [["경유 부모 리소스", viaParentName]] : [])]
+                techRows: [["원본 리소스 ID", aff.id || ""]]
               });
               if (activeGovernancePanelId() === "blast-radius") selSetItem(affKey);
               openBlastInspector(tr);
@@ -1444,7 +1462,7 @@
           const curHop = Number(panel.getAttribute("data-active-hop") || 1);
           const inHopCnt = allAff.filter((a) => Number(a.hop || 1) <= curHop).length;
           govAddChecklistItem(
-            `[고영향 변경 검토] ${window.__govBlastTargetName || "대상"} · ${curHop}-Hop 파급 ${govFormatNumber(inHopCnt)}건 사전 승인 및 롤백 점검`,
+            `[고영향 변경 검토] ${window.__govBlastTargetName || "대상"} · ${curHop}단계 파급 ${govFormatNumber(inHopCnt)}건 사전 승인 및 롤백 점검`,
             { target: window.__govBlastTargetName || "", hop: curHop, affected_count: inHopCnt },
             ev.currentTarget
           );
@@ -1492,7 +1510,7 @@
           panel: "blast-radius",
           severity: rc === "A4" ? "critical" : "high",
           title: `고위험 변경 영향 감지 · ${targetName}`,
-          message: `${rc} 등급 · 1~3홉 연결 리소스 ${total.toLocaleString("ko-KR")}건 감지 (담당자 승인 및 7대 안전장치 필수)`,
+          message: `${rc} 등급 · 1~3단계 연결 리소스 ${total.toLocaleString("ko-KR")}건 감지 (담당자 승인 및 7대 안전장치 필수)`,
           href: selBuildUrl("blast-radius", payload.target_id || targetName)
         });
       }
@@ -1507,11 +1525,10 @@
         resimTargetId: null,
         hop: activeHop,
         name: targetName,
-        type: `${rc} · ${targetTypeKo}`,
-        status: `선택 ${activeHop}-Hop · ${rc} · 1-Hop ${h1} · 2-Hop ${h2} · 3-Hop ${h3}`,
-        lineage: `${targetName} 기준 총 ${total.toLocaleString("ko-KR")}개 실제 리소스 연결`,
+        type: targetTypeKo,
+        status: "",
+        lineage: targetName,
         scopeLabel: parseBlastScopeFromId(payload.target_id, payload.target_location),
-        obsState: "변경 중심 대상 · 조회 전용 시뮬레이션",
         note: "",
         techRows: [["원본 대상 ID", payload.target_id || targetName]]
       });
@@ -1530,10 +1547,11 @@
       const escCnt = rows.reduce((acc, r) => acc + Number(r.policy_escapes || 0), 0);
       const recallCnt = typeof payload.recall_count === "number" ? payload.recall_count : null;
 
-      const winDaysVal = Number(payload.window_days || 14);
-      const readyNames = rows.filter((r) => r.ready).slice(0, 3).map((r) => hPromoTitle(hAction(r.action_type_name || ""))).filter(Boolean).join(" · ") || "없음";
+      const dayRange = govPromoDayRange(rows);
+      const dayText = dayRange ? `조치마다 최소 ${dayRange}일` : "미측정";
+      const readyNames = rows.filter((r) => r.ready).slice(0, 3).map((r) => hPromoTitle(hAction(r.action_type_name || ""))).filter(Boolean).map((n) => String(n).replace(/^거버넌스 조치 · /, "")).join(" · ") || "없음";
       const blockedRows = rows.filter((r) => !r.ready);
-      const blockedNames = blockedRows.slice(0, 3).map((r) => hPromoTitle(hAction(r.action_type_name || ""))).filter(Boolean).join(" · ") || "없음";
+      const blockedNames = blockedRows.slice(0, 3).map((r) => hPromoTitle(hAction(r.action_type_name || ""))).filter(Boolean).map((n) => String(n).replace(/^거버넌스 조치 · /, "")).join(" · ") || "없음";
       const gapFreq = {};
       blockedRows.forEach((r) => (Array.isArray(r.gaps) ? r.gaps : []).forEach((g) => {
         const k = hGap(g);
@@ -1544,40 +1562,46 @@
       setPanelStatPillMeta(
         "promotion-gates", 0,
         rows.length ? `${readyCnt} / ${rows.length}` : "0 / 0",
-        `승격 심사 · ${winDaysVal}일 관찰 기준`,
-        `승격 준비 완료|${readyCnt} / ${rows.length}건;준비 완료 항목|${readyNames};관찰 기준 기간|${winDaysVal}일;정책 위반 합계|${escCnt}건;다음 단계|승격 PR 초안 제출 및 운영자 최종 승인`,
-        `전체 ${rows.length}개 자동화 조치 중 ${readyCnt}건이 표본·관찰 기간·검증·정책 위반 0건 기준을 모두 충족해 자동 적용 전환 심사가 가능합니다.`,
+        "실제 적용 심사",
+        `심사할 수 있는 조치|${rows.length}건 중 ${readyCnt}건;해당 조치|${readyNames};필요한 관찰 기간|${dayText};정책 위반|${escCnt}건`,
+        readyCnt > 0
+          ? `${readyCnt}건이 관찰 기간, 검토 표본, 정책 위반 0건 조건을 모두 채워 실제 적용 심사를 받을 수 있습니다.`
+          : `전체 ${rows.length}건 가운데 실제 적용 심사를 받을 수 있는 조치가 아직 없습니다.`,
         null,
-        { href: "/governance/workflow-builder", hrefLabel: "자동화 워크플로 보기", badge: readyCnt > 0 ? "심사 가능" : "대기 중", tone: readyCnt > 0 ? "live" : "neutral" }
+        { href: "/governance/workflow-builder", hrefLabel: "자동화 편집기에서 보기", badge: readyCnt > 0 ? "심사 가능" : "대기 중", tone: readyCnt > 0 ? "live" : "neutral" }
       );
       setPanelStatPillMeta(
         "promotion-gates", 1,
         `${blockedCnt}건`,
-        "승격 심사 · 관찰 전용 유지",
-        `차단된 게이트|${blockedCnt} / ${rows.length}건;주요 보류 항목|${blockedNames};최다 미충족 사유|${topGapTxt};현재 실행 모드|관찰 전용 유지`,
-        `승격 요건을 아직 채우지 못한 ${blockedCnt}개 조치는 자동 실행을 차단한 채 관찰 전용 모드로 유지 중입니다. 좌측 목록에서 항목별 남은 표본과 관찰 일수를 확인하세요.`,
+        "실제 적용 심사",
+        `조건이 부족한 조치|${rows.length}건 중 ${blockedCnt}건;예시|${blockedNames};많이 부족한 조건|${topGapTxt};현재 실행 방식|관찰 전용`,
+        blockedCnt > 0
+          ? `${blockedCnt}건은 조건이 부족해 실제로 실행하지 않고 관찰만 합니다. 목록에서 항목을 누르면 남은 관찰 기간과 표본을 볼 수 있습니다.`
+          : "조건이 부족한 조치가 없습니다.",
         null,
-        { href: "/governance/automation-blueprints", hrefLabel: "자동화 블루프린트 보기", badge: blockedCnt > 0 ? "조건 미달" : "차단 0건", tone: blockedCnt > 0 ? "sre" : "live" }
+        { href: "/operations/hil-queue", hrefLabel: "승인 대기열에서 표본 검토", badge: blockedCnt > 0 ? "조건 부족" : "없음", tone: blockedCnt > 0 ? "sre" : "live" }
       );
       setPanelStatPillMeta(
         "promotion-gates", 2,
         `${escCnt}건`,
-        "승격 심사 · 정책 위반 엄격 차단",
-        `관측된 정책 위반|${escCnt}건;허용 상한|0건 (엄격 차단);심사 대상 전체|${rows.length}개 조치;위반 시 동작|승격 즉시 차단 및 관찰 모드 자동 강등`,
-        `전체 ${rows.length}개 승격 심사 대상에서 관측된 정책 위반은 ${escCnt}건입니다. 단 1건이라도 정책 위반이 발생하면 자동 적용 승격이 즉시 차단됩니다.`,
+        "실제 적용 심사",
+        `관측된 정책 위반|${escCnt}건;심사 대상|${rows.length}건;위반이 생기면|실제 적용을 막고 관찰 전용으로 유지`,
+        escCnt > 0
+          ? `심사 대상에서 정책 위반이 ${escCnt}건 있었습니다. 위반이 있는 조치는 실제로 적용할 수 없습니다.`
+          : "심사 대상에서 정책 위반이 없었습니다. 한 건이라도 생기면 그 조치는 실제로 적용할 수 없습니다.",
         null,
-        { href: "/governance/rules", hrefLabel: "운영 규칙 카탈로그 열기", badge: escCnt === 0 ? "0건 유지" : `위반 ${escCnt}건`, tone: escCnt === 0 ? "live" : "sec" }
+        { href: "/governance/rules", hrefLabel: "운영 규칙 보기", badge: escCnt === 0 ? "위반 없음" : `위반 ${escCnt}건`, tone: escCnt === 0 ? "live" : "sec" }
       );
       setPanelStatPillMeta(
         "promotion-gates", 3,
         recallCnt != null ? `${recallCnt}건` : "미측정",
-        "승격 심사 · 긴급 회수 우선 규칙",
-        `즉시 회수(Recall) 활성|${recallCnt != null ? `${recallCnt}건` : "미측정"};우선순위 원칙|예외 승인(Override)보다 회수 항상 우선;심사 대상 전체|${rows.length}개 조치;관찰 기준 기간|${winDaysVal}일`,
+        "실제 적용 심사",
+        `중단된 조치|${recallCnt != null ? `${recallCnt}건` : "미측정"};심사 대상|${rows.length}건;우선순위|예외 승인보다 중단이 먼저 적용됨`,
         recallCnt != null
-          ? `현재 활성 상태인 즉시 회수(Recall) 강등은 ${recallCnt}건입니다. 회수 조치는 운영자 예외 승인보다 항상 우선 적용됩니다.`
-          : "즉시 회수(Recall) 전용 집계 연동 전까지 미측정으로 표시합니다. 회수 규칙이 발동되면 예외 승인보다 우선해 자동 실행을 중단합니다.",
+          ? `문제가 생겨 관찰 전용으로 되돌린 조치가 ${recallCnt}건입니다.`
+          : "중단된 조치 수는 아직 수집되지 않습니다. 중단이 발동되면 예외 승인이 있어도 자동 실행을 멈춥니다.",
         null,
-        { href: "/operations/hil-queue", hrefLabel: "승인 대기열 확인", badge: "회수 우선", tone: recallCnt ? "sec" : "neutral" }
+        { href: "/operations/hil-queue", hrefLabel: "승인 대기열 보기", badge: recallCnt == null ? "미측정" : recallCnt ? `중단 ${recallCnt}건` : "중단 없음", tone: recallCnt ? "sec" : "neutral" }
       );
 
       const allFilterBtn = document.querySelector('[data-promo-filter="all"]');
@@ -1620,24 +1644,25 @@
               : `관찰 ${days}/${rowWinDays}일 · 검토 ${samples == null ? "미측정" : `${samples}건`}`);
           const accLabel = (samples == null || samples === 0 || acc == null) ? "동의율 미측정" : `동의율 ${acc}%`;
           const escLabel = esc == null ? "미측정" : `${esc}건 · ${esc === 0 ? "통과" : "차단"}`;
-          const remSamples = samples == null ? null : Math.max(0, 20 - samples);
-          const remDays = daysNum == null ? null : Math.max(0, Number((rowWinDays - daysNum).toFixed(1)));
+          const notStarted = isUnmeasuredRow;
+          const needs = govPromoNeeds(gaps);
+          const num = (v) => Number(v).toLocaleString("ko-KR");
+          const otherGaps = gaps.filter((g) => !/shadow_days_elapsed|sample_count|no_reviewed_verdicts|policy_escape/i.test(String(g))).map((g) => hGap(g));
           PROMOS[pid] = {
-            name: `${pidKo} · 4대 증거 체크리스트`,
+            name: pidKo,
+            summary: govPromoSummaryKo({ ready, escapes: esc, days: daysNum, samples, needDays: needs.days, needSamples: needs.samples }),
             badge: badgeText,
             tone,
             checks: [
-              ["1. 정책 위반 0건 (불변 규칙)", escLabel, esc == null ? "neutral" : (esc === 0 ? "live" : "sec")],
-              ["2. 운영자 동의율 · 리뷰 표본", `${accLabel} (${samples == null ? "미측정" : `${samples}/20건${remSamples > 0 ? ` · ${remSamples}건 부족` : ""}`})`, (samples || 0) >= 20 ? "live" : "sre"],
-              ["3. 관찰 전용 기간", daysNum == null ? `미측정 / 최소 ${rowWinDays}일` : `${days}/${rowWinDays}일${remDays > 0 ? ` · ${remDays}일 남음` : ""}`, (daysNum || 0) >= rowWinDays ? "live" : "sre"],
-              ["4. 차단 사유", gapsKo.length ? gapsKo.slice(0, 2).join(", ") : "없음 · 승격 가능", gapsKo.length ? "sre" : "live"]
+              ["관찰 기간", daysNum == null ? "미측정" : `${days}일${needs.days ? ` / 최소 ${num(needs.days)}일` : ""}`, needs.days && !ready ? "sre" : "live"],
+              ["검토 표본", samples == null ? "미측정" : `${num(samples)}건${needs.samples ? ` / 최소 ${num(needs.samples)}건` : ""}`, needs.samples && !ready ? "sre" : "live"],
+              ["운영자 동의율", !samples || acc == null ? "아직 검토 없음" : `${acc}%`, !samples ? "neutral" : "live"],
+              ["정책 위반", esc == null ? "미측정" : notStarted && !esc ? "관찰 시작 전" : `${esc}건`, esc ? "sec" : notStarted || esc == null ? "neutral" : "live"],
+              ...otherGaps.map((g) => ["다른 조건", g, "sre"])
             ],
-            recallNote: ready
-              ? "4대 요건을 모두 충족해 승격 검토 PR을 제출할 수 있습니다."
-              : `차단 사유: ${gapsKo.join(", ") || "관찰 표본 부족"} (관찰 전용 유지).`,
             techRows: [["조치 유형 ID", pid]]
           };
-          return { pid, pidKo, ready, stateKey, badgeText, tone, gapsKo, samples: samples || 0, samplesRaw: samples, days, daysRaw: daysNum, progLabel, accLabel, pctProg, acc, esc: esc || 0, isUnmeasuredRow };
+          return { pid, pidKo, ready, stateKey, badgeText, tone, gapsKo, samples: samples || 0, samplesRaw: samples, days, daysRaw: daysNum, progLabel, accLabel, pctProg, acc, esc: esc || 0, isUnmeasuredRow, rowWinDays };
         });
 
         const verdictBar = document.getElementById("govPromoVerdictBar");
@@ -1691,7 +1716,7 @@
             emptyBox.appendChild(mkEl("div", { className: "cs-empty-state-title" }, rows.length ? "조건에 일치하는 승격 심사 대상이 없습니다" : "수집된 승격 심사 대상이 없습니다"));
             emptyBox.appendChild(mkEl("p", { className: "cs-empty-state-desc" }, rows.length
               ? "상태 필터나 검색어를 초기화하면 전체 관찰 대상 목록을 다시 볼 수 있습니다."
-              : "새로운 자동화 규칙이 관찰 전용으로 등록되면 14일 관찰·표본 집계가 이곳에 표시됩니다."));
+              : "새 자동화 조치가 관찰 전용으로 등록되면 관찰 기간과 표본 수가 이곳에 표시됩니다."));
             const actBar = mkEl("div", { className: "cs-empty-state-actions" });
             if (rows.length) {
               const resetBtn = mkEl("button", { type: "button", className: "cs-btn cs-btn-sm cs-btn-accent" }, "필터 초기화");
@@ -1751,7 +1776,7 @@
 
             const prog = mkEl("span", {
               className: "gov-promo-prog",
-              "data-ut-tip": `관찰 ${r.days}일 / 최소 ${winDays}일 · 검토 표본 ${r.samples}건 · 정책 위반 ${r.esc}건`
+              "data-ut-tip": `관찰 ${r.days}일 / 최소 ${r.rowWinDays}일 · 검토 표본 ${r.samples}건 · 정책 위반 ${r.esc}건`
             });
             prog.appendChild(mkEl("span", null, r.progLabel));
             const isUnmeasuredProg = r.pctProg === 0 && r.samples === 0;
@@ -1821,7 +1846,7 @@
                 name: p.name || k,
                 state: p.state || "",
                 badge: p.badge || "",
-                recall_note: p.recallNote || ""
+                summary: p.summary || p.recallNote || ""
               };
             });
             govExportJsonlSafe(recs, "governance-promotion-gates.jsonl", ev.currentTarget);
@@ -1830,8 +1855,8 @@
             const title = document.getElementById("promoDetailName")?.textContent || "승격 심사";
             const status = document.getElementById("promoDetailBadge")?.textContent || "-";
             const checks = Array.from(document.querySelectorAll("#promoChecklist li")).map((li) => `- ${(li.textContent || "").trim()}`);
-            const recallNote = document.getElementById("promoRecallNote")?.textContent || "";
-            const md = [`## ${title}`, `- 상태: ${status}`, ...checks, recallNote ? `- 회수 정책: ${recallNote}` : ""].filter(Boolean).join("\n");
+            const summary = PROMOS[activePromoId]?.summary || "";
+            const md = [`## ${title}`, `- 상태: ${status}`, ...checks, summary ? `- 요약: ${summary}` : ""].filter(Boolean).join("\n");
             govCopyMarkdownSafe(md, "게이트 심사 마크다운 요약", ev.currentTarget);
           });
           document.getElementById("promoCopySummaryBtn")?.addEventListener("click", (ev) => {
@@ -1843,7 +1868,7 @@
               title: document.getElementById("promoDetailName")?.textContent || "",
               status: document.getElementById("promoDetailBadge")?.textContent || "",
               checklist: checks,
-              recall_policy: document.getElementById("promoRecallNote")?.textContent || ""
+              summary: PROMOS[activePromoId]?.summary || ""
             }, "게이트 심사 요약 JSON", ev.currentTarget);
           });
           document.getElementById("promoChecklistBtn")?.addEventListener("click", (ev) => {
@@ -1878,8 +1903,8 @@
           });
         } else {
           const li = mkEl("li", { className: "gov-timeline-item" });
-          li.appendChild(mkEl("strong", null, "기록된 승격 · 강등 감사 이력 없음"));
-          li.appendChild(mkEl("span", { className: "cell-muted" }, "승격·회수·강등 이벤트가 기록되면 이 타임라인에 자동으로 표시됩니다."));
+          li.appendChild(mkEl("strong", null, "아직 바뀐 기록이 없습니다"));
+          li.appendChild(mkEl("span", { className: "cell-muted" }, "실제 적용으로 바꾸거나 중단하면 여기에 기록됩니다."));
           histEl.appendChild(li);
         }
       }
@@ -2001,8 +2026,10 @@
         "knowledge", 0,
         `${connectedCnt} / 4`,
         "지식 관리 · 연동 지식 소스 현황",
-        `활성 지식 원본|${connectedCnt} / 4종;운영 문서|${docStatusKo};GitHub|${ghStatusKo};GitLab|${connStateKo(glConnected)};Azure DevOps|${connStateKo(adoConnected)};권한 모델|전체 읽기 전용`,
-        `4대 지식 소스 중 ${connectedCnt}종이 현재 연결되어 동기화 중입니다. 미연결 외부 저장소는 외부 연동 설정에서 읽기 전용으로 등록할 수 있습니다.`,
+        `운영 문서|${docStatusKo};GitHub|${ghStatusKo};GitLab|${connStateKo(glConnected)};Azure DevOps|${connStateKo(adoConnected)}`,
+        connectedCnt >= 4
+          ? "지식을 가져올 수 있는 4곳이 모두 연결되어 있습니다."
+          : `지식을 가져올 수 있는 4곳 중 ${connectedCnt}곳이 연결되어 있습니다. 나머지는 외부 연동 설정에서 읽기 전용으로 연결할 수 있습니다.`,
         null,
         { href: "/settings/integrations", hrefLabel: "외부 연동 설정 열기", badge: `${connectedCnt} / 4 활성`, tone: connectedCnt > 0 ? "live" : "neutral" }
       );
@@ -2010,10 +2037,10 @@
         "knowledge", 1,
         docCnt != null ? `${Number(docCnt).toLocaleString("ko-KR")}건` : "미측정",
         "지식 관리 · 검색 색인 문서 집계",
-        `색인 문서|${docCnt != null ? `${Number(docCnt).toLocaleString("ko-KR")}건` : "미측정"};프레임워크 기준|${fwCnt != null ? `${fwCnt}종` : "미측정"};색인 단위|${chunkCnt != null && chunkCnt > 0 ? `${Number(chunkCnt).toLocaleString("ko-KR")}개` : "집계 대기"};활성 소스|운영 문서 ${docStatusKo} · GitHub ${ghStatusKo}`,
+        `색인 문서|${docCnt != null ? `${Number(docCnt).toLocaleString("ko-KR")}건` : "미측정"};프레임워크 기준|${fwCnt != null ? `${fwCnt}종` : "미측정"}${chunkCnt != null ? `;직접 올린 자료 단락|${Number(chunkCnt).toLocaleString("ko-KR")}개` : ""}`,
         docCnt != null
-          ? `총 ${Number(docCnt).toLocaleString("ko-KR")}건의 운영 문서·런북과 ${fwCnt != null ? `${fwCnt}종 프레임워크 기준` : "기준 카탈로그"}이 근거 검색 색인에 반영되어 있습니다.`
-          : "색인 문서 수가 아직 집계되지 않아 미측정 상태로 표시합니다.",
+          ? `운영 문서 ${Number(docCnt).toLocaleString("ko-KR")}건을 검색할 수 있습니다. 질문에 답할 때 이 문서들을 근거로 씁니다.`
+          : "검색할 수 있는 문서 수가 아직 집계되지 않았습니다.",
         null,
         { href: "/governance/documents", hrefLabel: "운영 문서 라이브러리 열기", badge: docCnt != null ? "색인 활성" : "미측정", tone: docCnt != null ? "live" : "neutral" }
       );
@@ -2021,8 +2048,8 @@
         "knowledge", 2,
         "미측정",
         "지식 관리 · 24h 답변 인용 집계",
-        `24h 근거 인용|미측정 (인용 추적 수집 대기);색인 카탈로그 문서|${docCnt != null ? `${Number(docCnt).toLocaleString("ko-KR")}건` : "미측정"};프레임워크 기준|${fwCnt != null ? `${fwCnt}종` : "미측정"};출처 추적 원칙|인용 시 원본 문서·커밋·페이지 함께 보존`,
-        "최근 24시간 답변 인용 횟수는 인용 추적 메트릭이 수집되기 전까지 미측정으로 표시합니다. 색인된 문서는 운영 문서 라이브러리에서 바로 열람할 수 있습니다.",
+        `최근 24시간 인용|미측정;검색 가능한 문서|${docCnt != null ? `${Number(docCnt).toLocaleString("ko-KR")}건` : "미측정"}`,
+        "최근 24시간 동안 답변에 인용된 횟수는 아직 수집되지 않습니다. 검색할 수 있는 문서는 운영 문서 화면에서 볼 수 있습니다.",
         null,
         { href: "/governance/documents", hrefLabel: "운영 문서 확인", badge: "집계 대기", tone: "neutral" }
       );
@@ -2030,8 +2057,8 @@
         "knowledge", 3,
         "미측정",
         "지식 관리 · 90일 미갱신 신선도 점검",
-        `오래된 문서 경보|미측정 (신선도 스캔 대기);색인 문서 수|${docCnt != null ? `${Number(docCnt).toLocaleString("ko-KR")}건` : "미측정"};점검 기준|90일 이상 미갱신 런북·문서 자동 식별;권장 조치|운영 문서에서 최신 개정일 확인`,
-        "90일 이상 갱신되지 않은 문서 경보 집계가 연결되기 전까지 미측정으로 표시합니다. 운영 문서 화면에서 문서별 최신 개정 상태를 확인할 수 있습니다.",
+        `오래된 문서|미측정;점검 기준|90일 넘게 고치지 않은 문서;전체 문서|${docCnt != null ? `${Number(docCnt).toLocaleString("ko-KR")}건` : "미측정"}`,
+        "90일 넘게 고치지 않은 문서 수는 아직 수집되지 않습니다. 문서별 상태는 운영 문서 화면에서 확인하세요.",
         null,
         { href: "/governance/documents", hrefLabel: "문서 최신성 확인", badge: "점검 대기", tone: "neutral" }
       );
@@ -2109,12 +2136,9 @@
                   : (rawTitleTxt || ruleKo || "-");
                 const kindKo = it.document_kind === "rule" ? "운영 기준 문서" : (it.document_kind || "지식 문서");
                 const itemKey = String(it.id || `knowledge:${it.rule_id || it.ordinal || titleTxt}`);
-                const drawerMeta = `지식 관리 · ${kindKo} · ${rtypeKo}`;
-                const drawerFacts = `문서 유형|${kindKo};컬렉션|${it.collection_label || hCollection(it.collection)};대상 리소스|${rtypeKo};심각도|${hSeverity(it.severity || "medium")};색인 상태|색인 완료`;
-                const drawerBody = it.excerpt
-                  ? `${titleTxt}\n\n${hInlineMachineText(it.excerpt).slice(0, 320)}`
-                  : `'${titleTxt}'은 ${rtypeKo} 관련 ${kindKo}로 지식 검색 색인에 반영되어 있습니다.`;
-                const drawerTech = `문서 ID|${itemKey}${it.rule_id ? `;규칙 ID|${it.rule_id}` : ""}`;
+                const parts = it.document_kind === "rule" ? govDocParts(it.excerpt) : null;
+                const actionKo = parts?.action ? hAction(parts.action) : "";
+                const openDocHref = selBuildUrl("documents", itemKey);
                 const tr = mkEl("tr", {
                   className: "gov-rule-row",
                   tabindex: "0",
@@ -2145,10 +2169,26 @@
                   if (typeof window.fdaiOpenFloatingDrawer === "function") {
                     window.fdaiOpenFloatingDrawer({
                       title: titleTxt,
-                      meta: drawerMeta,
-                      facts: drawerFacts,
-                      body: drawerBody,
-                      tech: drawerTech
+                      subtitle: kindKo,
+                      badgeText: "색인 완료",
+                      badgeTone: "live",
+                      itemId: itemKey,
+                      body: govDocSummaryKo({ resource: rtypeKo, action: actionKo }).join(" "),
+                      facts: [
+                        ["대상 리소스", rtypeKo],
+                        ["관련 조치", actionKo],
+                        // The list carries a shortened text: show the requirement only when it is complete.
+                        ["규칙 원문", parts?.action ? parts.rule.replace(/`/g, "") : ""],
+                        ["분류", it.category ? hCategory(it.category) : ""],
+                        ["심각도", it.severity ? hSeverity(it.severity) : ""],
+                        ["문서 묶음", it.collection_label || hCollection(it.collection)]
+                      ].filter(([, v]) => v),
+                      techFacts: [
+                        ["문서 ID", itemKey],
+                        ["규칙 ID", it.rule_id],
+                        ["조치 ID", parts?.action]
+                      ].filter(([, v]) => v),
+                      footerLinks: [{ label: "문서 전체 보기", href: openDocHref }]
                     });
                   }
                 };
@@ -2425,7 +2465,6 @@
             status: isActive ? "활성" : "비활성",
             tone: isActive ? "live" : "neutral",
             hash: d.content_hash ? `sha256:${String(d.content_hash).slice(0, 16)}` : "",
-            extract: `블록/Markdown 증류 (${chunks}개 단락 · 인과 ${dist.causal_edge_count || 0}건)`,
             onto: refs.length ? refs : ["운영 문서"],
             rawOnto: refs,
             chunks: Array.isArray(d.chunks) && d.chunks.length
@@ -2441,7 +2480,7 @@
           origin: "catalog",
           editable: false,
           active: true,
-          name: hInlineMachineText(d.title || hRuleKey(ruleRaw) || `document-${idx}`),
+          name: (isGovEnglishLocale() && String(d.raw_title || "").trim()) || hInlineMachineText(d.title || hRuleKey(ruleRaw) || `document-${idx}`),
           version: `${kindKo} · ${hCategory(d.category)}`,
           collection: col,
           chunksCount: chunks,
@@ -2450,7 +2489,9 @@
           status: "색인 완료",
           tone: "live",
           hash: d.content_hash ? `sha256:${String(d.content_hash).slice(0, 16)}` : "",
-          extract: `카탈로그 문서 검색 색인 (${chunks}개 단락)`,
+          rawExcerpt: String(d.excerpt || ""),
+          categoryLabel: hCategory(d.category),
+          severityLabel: hSeverity(d.severity || "medium"),
           onto: [hResourceType(rtypeRaw), ruleRaw ? hRuleKey(ruleRaw) : "운영 규칙"],
           rawOnto: [rtypeRaw, ruleRaw].filter(Boolean),
           chunks: [
@@ -2477,38 +2518,40 @@
       setPanelStatPillMeta(
         "documents", 0,
         `${totalDocs.toLocaleString("ko-KR")}건`,
-        "운영 문서 · 보관 카탈로그 집계",
-        `보관 문서 합계|${totalDocs.toLocaleString("ko-KR")}건;사용자 등록 문서|${userDocsCnt.toLocaleString("ko-KR")}건;카테고리 분포|런북 ${colCounts["sre-runbooks"]} · 아키텍처 ${colCounts["arch-guides"]} · 인수인계 ${colCounts.handover};대표 문서|${topDocTitles}`,
-        `총 ${totalDocs.toLocaleString("ko-KR")}건(사용자 업로드 ${userDocsCnt.toLocaleString("ko-KR")}건 포함)의 운영 문서가 안전 검사와 색인을 거쳐 보관 중입니다.`,
+        "보관 문서",
+        `전체 문서|${totalDocs.toLocaleString("ko-KR")}건;직접 올린 문서|${userDocsCnt.toLocaleString("ko-KR")}건;문서 종류|런북 ${colCounts["sre-runbooks"]} · 아키텍처 ${colCounts["arch-guides"]} · 인수인계 ${colCounts.handover};대표 문서|${topDocTitles}`,
+        `운영 문서 ${totalDocs.toLocaleString("ko-KR")}건을 보관 중입니다. 이 중 직접 올린 문서는 ${userDocsCnt.toLocaleString("ko-KR")}건입니다.`,
         null,
-        { href: "/governance/knowledge", hrefLabel: "지식 관리 현황 보기", badge: "색인됨", tone: "live" }
+        { href: "/governance/knowledge", hrefLabel: "지식 관리 보기", badge: "색인됨", tone: "live" }
       );
       setPanelStatPillMeta(
         "documents", 1,
         `${totalChunks.toLocaleString("ko-KR")}개`,
-        "운영 문서 · 문서 단락 색인",
-        `문서 단락 합계|${totalChunks.toLocaleString("ko-KR")}개;문서당 평균 단락|${avgChunks}개;보관 문서 수|${totalDocs.toLocaleString("ko-KR")}건;활용 방식|답변 출처 섹션·페이지 위치 연결`,
-        `보관된 ${totalDocs.toLocaleString("ko-KR")}건의 문서에서 ${totalChunks.toLocaleString("ko-KR")}개 문서 단락을 추출해 답변 검증과 검색에 활용하고 있습니다.`,
+        "검색용 문서 단락",
+        `전체 단락|${totalChunks.toLocaleString("ko-KR")}개;문서당 평균|${avgChunks}개;보관 문서 수|${totalDocs.toLocaleString("ko-KR")}건`,
+        totalChunks > totalDocs
+          ? `문서 ${totalDocs.toLocaleString("ko-KR")}건을 단락 ${totalChunks.toLocaleString("ko-KR")}개로 나눠 검색과 답변 근거로 씁니다.`
+          : `문서 ${totalDocs.toLocaleString("ko-KR")}건을 나누지 않고 한 건씩 그대로 검색과 답변 근거로 씁니다.`,
         null,
-        { href: "/governance/knowledge", hrefLabel: "통합 지식 검색 보기", badge: `평균 ${avgChunks}단락`, tone: "live" }
+        { href: "/governance/knowledge", hrefLabel: "지식 관리 보기", badge: `평균 ${avgChunks}단락`, tone: "live" }
       );
       setPanelStatPillMeta(
         "documents", 2,
         activeEdges != null ? `${Number(activeEdges).toLocaleString("ko-KR")}건` : "미측정",
-        "운영 문서 · 활성 문서 인과 증류",
-        `증류 인과 엣지|${activeEdges != null ? `${Number(activeEdges).toLocaleString("ko-KR")}건` : "미측정"};증류 엔티티|${activeEnts != null ? `${Number(activeEnts).toLocaleString("ko-KR")}개` : "미측정"};대상 문서|${totalDocs.toLocaleString("ko-KR")}건;권한 경계|의미·인과 검증 전용 (실행 권한 없음)`,
-        "활성 운영 문서에서 추출된 운영 개념과 인과 관계 수입니다. 증류 결과는 원인 분석과 참조 용도로만 사용되며 실행 권한을 부여하지 않습니다.",
+        "문서에서 찾은 인과 관계",
+        `인과 관계|${activeEdges != null ? `${Number(activeEdges).toLocaleString("ko-KR")}건` : "미측정"};운영 개념|${activeEnts != null ? `${Number(activeEnts).toLocaleString("ko-KR")}개` : "미측정"};대상 문서|${totalDocs.toLocaleString("ko-KR")}건`,
+        "운영 문서에서 찾아낸 원인과 결과의 관계입니다. 원인 분석에 참고만 하며, 이것만으로 조치를 실행하지 않습니다.",
         null,
-        { href: "/governance/ontology", hrefLabel: "온톨로지 그래프 보기", badge: activeEdges != null ? "증류 완료" : "미측정", tone: activeEdges != null ? "human" : "neutral" }
+        { href: "/governance/ontology", hrefLabel: "온톨로지 보기", badge: activeEdges != null ? "분석 완료" : "미측정", tone: activeEdges != null ? "human" : "neutral" }
       );
       setPanelStatPillMeta(
         "documents", 3,
         "미측정",
-        "운영 문서 · 업로드 악성코드 격리",
-        `격리된 파일|미측정 (격리 집계 수집 대기);보관 문서 수|${totalDocs.toLocaleString("ko-KR")}건;보안 검사 원칙|악성코드 검사 통과 파일만 색인 반영`,
-        "업로드 파일 악성코드 격리 카운터는 별도 수집이 연결되기 전까지 미측정으로 표시합니다. 검사 통과 파일만 보관 및 색인됩니다.",
+        "악성코드로 격리된 파일",
+        `격리된 파일|미측정;보관 문서 수|${totalDocs.toLocaleString("ko-KR")}건`,
+        "격리된 파일 수를 아직 수집하지 않아 알 수 없습니다. 0건이라는 뜻이 아닙니다.",
         null,
-        { href: "/governance/rules", hrefLabel: "보안 운영 규칙 보기", badge: "집계 대기", tone: "neutral" }
+        { href: "/governance/rules", hrefLabel: "운영 규칙 보기", badge: "집계 대기", tone: "neutral" }
       );
 
       document.querySelectorAll("#govDocWorkbench [data-doc-col]").forEach((btn) => {

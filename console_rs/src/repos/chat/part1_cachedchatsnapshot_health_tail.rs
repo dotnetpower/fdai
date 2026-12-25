@@ -1,7 +1,8 @@
 // Included by part1_cachedchatsnapshot.rs to keep the parent source below the 2,000-line SRP ceiling.
 pub async fn fetch_chat_health(db: &DbHandle) -> Value {
     // Single consolidated read-only aggregate query (7 PostgreSQL round-trips -> 1)
-    let consolidated_sql = "SELECT \
+    let consolidated_sql = concat!(
+        "SELECT \
         (SELECT count(*) FROM ontology_resource), \
         (SELECT max(to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) FROM ontology_resource), \
         (SELECT count(*) FROM ontology_link), \
@@ -11,9 +12,14 @@ pub async fn fetch_chat_health(db: &DbHandle) -> Value {
         (SELECT count(*) FROM operator_incident_projection WHERE valid_to_seq IS NULL AND has_canonical_incident), \
         (SELECT count(*) FROM conversation_outbound_delivery), \
         (SELECT count(*) FROM llm_invocation), \
-        (SELECT count(*) FROM state_kv WHERE key LIKE 'hil_park:%'), \
+        (SELECT count(*) FROM state_kv kv WHERE ",
+        crate::repos::overview::hil_park_pending_predicate_sql!(),
+        "), \
         (SELECT count(*) FROM operator_incident_projection WHERE valid_to_seq IS NULL AND has_canonical_incident \
-           AND projected_state NOT IN ('resolved', 'closed'))";
+           AND ",
+        crate::repos::overview::incident_state_sql!(),
+        " NOT IN ('resolved', 'closed'))"
+    );
 
     match db.query_single_readonly(consolidated_sql).await {
         Ok(res) => {
@@ -288,17 +294,30 @@ pub fn human_remediation_ko(raw: &str) -> String {
 
 /// Extract the affected resource short name from `operator_incident_projection.search_document`
 /// (e.g. `"... resource:compute/vm/gpu-validation"` -> `"gpu-validation"`).
+///
+/// Collected incidents record a provider path instead of the `resource:` form. A bare
+/// `scope-<hash>` is a whole subscription, so it yields no resource name.
 #[must_use]
 pub fn extract_incident_target_resource(search_doc: &str) -> String {
-    for token in search_doc.split_whitespace() {
-        if let Some(rest) = token.strip_prefix("resource:") {
-            let last = rest.rsplit('/').next().unwrap_or(rest).trim();
-            if !last.is_empty() {
-                return last.to_string();
-            }
-        }
-    }
-    String::new()
+    let last_segment = |path: &str| -> Option<String> {
+        let last = path.trim_end_matches('/').rsplit('/').next()?.trim();
+        (!last.is_empty()).then(|| last.to_string())
+    };
+    let is_provider_path = |token: &&str| {
+        let low = token.to_ascii_lowercase();
+        (low.starts_with("scope-") || low.starts_with("/subscriptions/"))
+            && low.contains("/providers/")
+    };
+    search_doc
+        .split_whitespace()
+        .find_map(|token| token.strip_prefix("resource:").and_then(last_segment))
+        .or_else(|| {
+            search_doc
+                .split_whitespace()
+                .find(is_provider_path)
+                .and_then(last_segment)
+        })
+        .unwrap_or_default()
 }
 
 pub(super) fn is_leap_year(year: u32) -> bool {

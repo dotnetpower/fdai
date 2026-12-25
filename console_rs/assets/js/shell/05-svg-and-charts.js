@@ -713,7 +713,8 @@
         if (dataRects.length >= 4 && (aria.includes("막대") || aria.includes("스택") || aria.includes("알림 노이즈") || svg.id === "ovLlmTrendSvg")) {
           const chartTitle = aria || "막대 차트";
           dataRects.forEach((r) => {
-            if (r.hasAttribute("data-ut-title")) return;
+            // A bar inside a measured group already has its real numbers on that group.
+            if (r.hasAttribute("data-ut-title") || r.closest("g[data-ut-title]")) return;
             r.classList.add("cs-ut-chart-bar");
             const rx = parseFloat(r.getAttribute("x") || "0") + parseFloat(r.getAttribute("width") || "0") / 2;
             const ry = parseFloat(r.getAttribute("y") || "0");
@@ -1526,6 +1527,8 @@
 
     const drilldownForContext = (svgOrEl, titleText) => {
       const id = svgOrEl?.id || "";
+      // A Labs chart shows an experiment, so a screen guessed from its words would be unrelated.
+      if (/^\/labs(\/|$)/.test(location.pathname)) return { href: "", label: "" };
       const txt = (titleText || "").toLowerCase();
       if (id === "ovLlmTrendSvg" || txt.includes("토큰") || txt.includes("t1") || txt.includes("t2")) {
         return { href: panelUrl("settings-models"), label: "AI 모델 바인딩 설정 →" };
@@ -1551,12 +1554,21 @@
       return { href: panelUrl("live"), label: tUi("실시간 모니터링 열기 →", "Open Live Monitoring →") };
     };
 
+    /* The chart name is said once: as the source of the value, not again as subtitle and criteria. */
+    const chartFacts = (val, chartName, meta) => {
+      const facts = [];
+      if (val) facts.push(["측정값", val]);
+      if (chartName) facts.push(["차트", chartName]);
+      if (meta && meta !== chartName && meta !== "실시간 관측 차트" && meta !== "시계열 차트") facts.push(["상세 기준", meta]);
+      return facts;
+    };
+
     document.addEventListener("click", (e) => {
       if (!(e.target instanceof Element)) return;
       if (e.target.closest("a, [data-drawer-title], [data-jump-panel], [data-gnode-name], [data-ag-node], [data-org-node], .ev-rca-node, .cs-zoom-badge")) return;
 
       // 1. Direct clickable SVG chart points/bars/segments (scatter, stacked bar, LLM stack, alert quality, calibration)
-      const shape = e.target.closest("svg circle[data-ut-title], svg circle[data-tip-text], svg circle[data-cal-tip], svg rect[data-ut-title], svg g.ov-llm-bar");
+      const shape = e.target.closest("svg g.ov-llm-bar") || e.target.closest("svg circle[data-ut-title], svg circle[data-tip-text], svg circle[data-cal-tip], svg rect[data-ut-title], svg g.ov-llm-bar");
       if (shape) {
         const svg = shape.closest("svg");
         const title = shape.getAttribute("data-ut-title")
@@ -1570,17 +1582,14 @@
           || shape.getAttribute("data-tip-text")
           || shape.getAttribute("data-cal-tip")
           || shape.getAttribute("data-llm-msg")
-          || "선택한 차트 지점의 측정 근거와 드릴다운 경로입니다.";
+          || "";
         const meta = shape.getAttribute("data-ut-meta") || svg?.getAttribute("aria-label") || "실시간 관측 차트";
         const dd = drilldownForContext(svg, `${title} ${body} ${meta}`);
-        const facts = [["차트", svg?.getAttribute("aria-label") || "운영 차트"], ["선택 항목", title]];
-        if (val) facts.push(["측정값", val]);
-        if (meta) facts.push(["상세 기준", meta]);
         openFloatingDrawer({
           title,
-          meta,
+          meta: "",
           body,
-          facts,
+          facts: chartFacts(val, svg?.getAttribute("aria-label") || "", meta),
           href: dd.href,
           hrefLabel: dd.label
         }, shape);
@@ -1609,10 +1618,7 @@
           const body = nearest.getAttribute("data-ut-body") || nearest.getAttribute("data-cal-tip") || nearest.getAttribute("data-ut-meta") || "선택한 시계열 지점의 실측·예측 상세 정보입니다.";
           const meta = nearest.getAttribute("data-ut-meta") || lineSvg.getAttribute("aria-label") || "시계열 차트";
           const dd = drilldownForContext(lineSvg, `${title} ${body} ${meta}`);
-          const facts = [["차트", lineSvg.getAttribute("aria-label") || "시계열 추이"], ["선택 지점", title]];
-          if (val) facts.push(["측정값", val]);
-          if (meta) facts.push(["기준 비교", meta]);
-          openFloatingDrawer({ title, meta, body, facts, href: dd.href, hrefLabel: dd.label }, lineSvg);
+          openFloatingDrawer({ title, meta: "", body, facts: chartFacts(val, lineSvg.getAttribute("aria-label") || "", meta), href: dd.href, hrefLabel: dd.label }, lineSvg);
           return;
         }
       }
@@ -1625,7 +1631,7 @@
         const body = htmlChart.getAttribute("data-ut-body") || (htmlChart.textContent || "").replace(/\s+/g, " ").trim();
         const meta = htmlChart.getAttribute("data-ut-meta") || "운영 분포 · 비율 지표";
         const dd = drilldownForContext(htmlChart, `${title} ${body}`);
-        const facts = [["항목", title]];
+        const facts = [];
         if (val) facts.push(["값/비율", val]);
         if (meta) facts.push(["근거", meta]);
         openFloatingDrawer({ title, meta, body, facts, href: dd.href, hrefLabel: dd.label }, htmlChart);

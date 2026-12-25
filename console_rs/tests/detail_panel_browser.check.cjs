@@ -81,7 +81,7 @@ function startServer({ runtimeAssets = false } = {}) {
         return res.end();
       }
       res.writeHead(200, { "content-type": pathname.endsWith(".css") ? "text/css" : "application/javascript" });
-      return res.end(runtimeAssets && pathname.endsWith(".js")
+      return res.end(pathname.endsWith(".js")
         ? assemble(`js/${path.basename(pathname)}`, 0, "assets")
         : fs.readFileSync(file));
     }

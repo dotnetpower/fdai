@@ -423,6 +423,14 @@
   };
 
   const RULES = [
+    [/^구독 ([0-9a-f]{8})$/, (_, id) => `Subscription ${id}`],
+    [/^리소스 그룹 ([\w.()-]+)$/, (_, name) => `Resource group ${name}`],
+    [/^([\w.-]+) (\()?([가-힣][가-힣 ]* \([A-Za-z]+\))(\))?$/, (full, name, open, type, close) => {
+      const en = tr(type);
+      return /[가-힣]/.test(en) || Boolean(open) !== Boolean(close) ? full : `${name} (${en})`;
+    }],
+    [/^(.+) · (.+) 취약 패키지$/, (_, id, pkg) => `${id} · Vulnerable package ${pkg}`],
+    [/^GitHub Actions 원격 스크립트 파이프 실행 \((.+)\)$/, (_, at) => `GitHub Actions runs a remote script through a pipe (${at})`],
     [/^구독 범위 \((\w+)\)$/, (_, id) => `Subscription scope (${id})`],
     [/^([0-9,]+)개 대상 \((.+)\)$/, (_, n, target) => `${n} targets (${tr(target)})`],
     [/^단일 대상 \((.+)\)$/, (_, target) => `Single target (${tr(target)})`],
@@ -494,6 +502,7 @@
     [/^15분 내 만료 \(([0-9,]+)\)$/, (_, n) => `Expiring <15m (${n})`],
     [/^처리 완료 \(([0-9,]+)\)$/, (_, n) => `Completed (${n})`],
     [/^전체 ([0-9,]+)$/, (_, n) => `All ${n}`],
+    [/^최근 ([0-9,]+)$/, (_, n) => `Latest ${n}`],
     [/^대응 ([0-9,]+)$/, (_, n) => `Active ${n}`],
     [/^해결 ([0-9,]+)$/, (_, n) => `Resolved ${n}`],
     [/^승인 ([0-9,]+)$/, (_, n) => `Approval ${n}`],
@@ -607,11 +616,11 @@
     [/^알림 품질 실측 · 전달 ([0-9,]+)건 \/ 에피소드 ([0-9,]+)건$/, (_, d, e) => `Live alert quality · ${d} deliveries / ${e} episodes`],
     [/^(.+?) 규칙의 실측 알림 전달 및 에피소드 집계입니다\.$/, (_, r) => `Measured alert deliveries and episodes for rule ${tr(r)}.`],
     [/^(.+?) · ■ 알림 전달$/, (_, r) => `${tr(r)} · ■ Alert deliveries`],
-    [/^(.+?) · ◆ 원천 에피소드$/, (_, r) => `${tr(r)} · ◆ Source episodes`],
+    [/^(.+?) · ◆ 원인 사건$/, (_, r) => `${tr(r)} · ◆ Source incidents`],
     [/^(.+?) 관측 전달 ([0-9,]+)건$/, (_, r, n) => `${tr(r)} observed deliveries: ${n}`],
-    [/^(.+?) 원천 에피소드 ([0-9,]+)건$/, (_, r, n) => `${tr(r)} source episodes: ${n}`],
-    [/^원천 에피소드 ([0-9,]+)건 · 사유 (.+?) · 클릭하여 하단 표·드로어 연동$/, (_, e, rs) => `Source episodes ${e} · Reason: ${tr(rs)} · Click to sync table & drawer`],
-    [/^관측 전달 ([0-9,]+)건 · (.+?) · 클릭하여 하단 표·드로어 연동$/, (_, d, rs) => `Observed deliveries ${d} · ${tr(rs)} · Click to sync table & drawer`],
+    [/^(.+?) 원인 사건 ([0-9,]+)건$/, (_, r, n) => `${tr(r)}: ${n} source incidents`],
+    [/^원인 사건 ([0-9,]+)건 · (.+?)$/, (_, e, rs) => `Source incidents ${e} · ${tr(rs)}`],
+    [/^보낸 알림 ([0-9,]+)건 · (.+?)$/, (_, d, rs) => `Alerts sent ${d} · ${tr(rs)}`],
     [/^평가 리포트 시계열은 미수집 상태입니다 \(활성 분석기 신호 ([0-9,]+)건은 하단 표 참조\)\.$/, (_, n) => `Evaluation report time series is not collected (${n} active analyzer signals shown in table below).`],
 
     // Dynamic numbers, durations, costs, rounds, queries, units, SLA, paging

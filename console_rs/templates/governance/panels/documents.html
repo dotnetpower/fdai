@@ -153,22 +153,21 @@
     </div>
 
     <!-- Right: 4-Tab Document Inspector (Preview · Versions/Diff · Distilled Ontology · Pearl Rung 1-3 Causal Inference) -->
-    <aside class="gov-inspector" aria-label="운영 문서 상세 · 버전 · 온톨로지 증류 · 인과 분석 패널">
+    <aside class="gov-inspector" aria-label="운영 문서 상세">
       <div class="card-head" style="margin:0">
         <div style="min-width:0">
-          <span class="gov-rule-id" id="docPrevMeta">PDF · v4 · 2026-11-24 · ClamAV 통과</span>
-          <h3 class="card-title" id="docPrevTitle" style="margin-top:2px">azure-landing-zone-v4.pdf</h3>
+          <span class="gov-rule-id" id="docPrevMeta">-</span>
+          <h3 class="card-title" id="docPrevTitle" style="margin-top:2px">문서를 선택하세요</h3>
         </div>
         <div class="toolbar-inline" style="gap:6px">
           <button type="button" class="cs-btn cs-btn-sm" id="docPrevEditBtn" data-action-surface="modal">편집</button>
-          <button type="button" class="cs-btn cs-btn-sm" id="docPrevCopyBtn" data-copy-text="sha256:7c2e9f4a10b8" data-action-surface="copy">해시 복사</button>
         </div>
       </div>
 
       <!-- 2-step inline confirmation for Active/Inactive Toggle, Revert & Permanent Delete -->
       <div class="toolbar-inline" style="gap:6px;flex-wrap:wrap" id="docPrevQuickActions">
         <button type="button" class="cs-btn cs-btn-sm" id="docPrevToggleActiveBtn" data-action-surface="modal" data-action-risk="write">비활성화</button>
-        <button type="button" class="cs-btn cs-btn-sm" id="docPrevDistillBtn" data-action-surface="none">온톨로지 재증류</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="docPrevDistillBtn" data-action-surface="none">개념 관계 다시 추출</button>
         <button type="button" class="cs-btn cs-btn-sm" id="docPrevDeleteBtn" data-action-surface="modal" data-action-risk="write" hidden>영구 삭제</button>
         <button type="button" class="cs-btn cs-btn-sm" id="docPrevForkBtn" data-action-surface="modal" data-action-risk="write" hidden>복제해 편집</button>
       </div>
@@ -176,38 +175,38 @@
 
       <!-- 4 Inspector Tabs -->
       <div class="seg-group" role="tablist" aria-label="문서 상세 탭" id="docInspTabs" style="width:100%">
-        <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-doc-insp-tab="preview">미리보기</button>
-        <button type="button" role="tab" class="seg-btn" aria-selected="false" data-doc-insp-tab="versions">버전·Diff</button>
-        <button type="button" role="tab" class="seg-btn" aria-selected="false" data-doc-insp-tab="ontology">증류 온톨로지</button>
-        <button type="button" role="tab" class="seg-btn" aria-selected="false" data-doc-insp-tab="causal">인과 추론</button>
+        <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-doc-insp-tab="preview">요약 · 원문</button>
+        <button type="button" role="tab" class="seg-btn" aria-selected="false" data-doc-insp-tab="versions">버전 비교</button>
+        <button type="button" role="tab" class="seg-btn" aria-selected="false" data-doc-insp-tab="ontology">개념 관계</button>
+        <button type="button" role="tab" class="seg-btn" aria-selected="false" data-doc-insp-tab="causal">원인 분석</button>
       </div>
 
       <!-- Tab 1: Preview & Chunks -->
       <div data-doc-insp-pane="preview" style="display:grid;gap:10px">
-        <div class="gov-chip-wrap" id="docPrevOntoBadges"></div>
+        <div class="drawer-summary-card" id="docPrevSummary"></div>
         <div class="insp-card">
-          <div class="insp-title">실시간 Markdown · 문서 단락 미리보기</div>
-          <div style="display:grid;gap:8px" id="docPrevChunks"></div>
+          <div class="insp-title">기본 정보</div>
+          <div id="docPrevFacts"></div>
         </div>
         <div class="insp-card">
-          <div class="insp-title">문서 색인 · 활용</div>
-          <div class="insp-kv"><span>24시간 답변 인용</span><strong id="docPrevCiteCount">11회</strong></div>
-          <div class="insp-kv"><span>추출 방식</span><strong id="docPrevExtract">텍스트 추출 · 구조화 파싱 (88개 단락)</strong></div>
-          <div style="display:grid;gap:6px;margin-top:8px">
-            <button type="button" class="insp-action-item" data-open-chat-context data-action-surface="chat"><span>이 문서 근거로 AI에게 묻기</span></button>
-            <a class="insp-action-item" href="/governance/ontology" data-action-surface="navigate"><span>연결된 온톨로지 리소스 열기</span></a>
-          </div>
+          <div class="insp-title">문서 원문</div>
+          <div style="display:grid;gap:8px" id="docPrevChunks"></div>
+        </div>
+        <div class="insp-card" id="docPrevActions">
+          <div class="insp-title">관련 화면</div>
+          <button type="button" class="insp-action-item" data-open-chat-context data-action-surface="chat"><span>이 문서를 근거로 질문하기</span></button>
+          <a class="insp-action-item" href="/governance/ontology" data-action-surface="navigate"><span>연결된 리소스 보기</span></a>
         </div>
       </div>
 
       <!-- Tab 2: GitHub-style Version History, Diff & Revert -->
       <div data-doc-insp-pane="versions" hidden style="display:grid;gap:10px">
         <div class="insp-card">
-          <div class="insp-title">버전 커밋 이력 · 계통 (GitHub식 불변 스냅샷)</div>
+          <div class="insp-title">버전 기록</div>
           <div id="docVersionList" style="display:grid;gap:8px"></div>
         </div>
         <div class="insp-card">
-          <div class="insp-title">버전 간 변경 비교 (Diff)</div>
+          <div class="insp-title">두 버전 비교</div>
           <div style="display:flex;gap:6px;margin-bottom:8px;flex-wrap:wrap">
             <select class="cs-select" id="docDiffBaseSel" aria-label="비교 기준 버전" style="height:30px;min-height:30px;font-size:12px;flex:1"></select>
             <select class="cs-select" id="docDiffHeadSel" aria-label="비교 대상 버전" style="height:30px;min-height:30px;font-size:12px;flex:1"></select>
@@ -219,12 +218,12 @@
       <!-- Tab 3: Distilled Causal Ontology Graph (SVG DAG + Entities + Evidence Quotes) -->
       <div data-doc-insp-pane="ontology" hidden style="display:grid;gap:10px">
         <div class="insp-card">
-          <div class="insp-title">문서 증류 온톨로지 DAG (실행 권한 없음)</div>
+          <div class="insp-title">문서에서 찾은 관계</div>
           <div id="docOntoDistillSummary" class="cell-muted" style="font-size:12px;margin-bottom:6px"></div>
           <div class="gov-doc-dag-wrap" id="docOntoDagWrap"></div>
         </div>
         <div class="insp-card">
-          <div class="insp-title">증류된 온톨로지 엔티티 · 인과 엣지 근거</div>
+          <div class="insp-title">찾은 개념과 근거 문장</div>
           <div id="docOntoEntityChips" class="gov-chip-wrap" style="margin-bottom:8px"></div>
           <div id="docOntoEdgeList" style="display:grid;gap:6px"></div>
         </div>
@@ -233,34 +232,34 @@
       <!-- Tab 4: Pearl Rung 1-3 Causal Inference Simulator -->
       <div data-doc-insp-pane="causal" hidden style="display:grid;gap:10px">
         <div class="insp-card">
-          <div class="insp-title">Pearl Rung 1–3 인과 추론 (do(X) 개입 · 반사실)</div>
+          <div class="insp-title">원인을 바꾸면 결과가 어떻게 달라지는지 계산</div>
           <div style="display:grid;gap:8px">
             <label class="gov-form-field">
-              <span>추론 온톨로지 범위</span>
+              <span>분석할 문서</span>
               <select class="cs-select" id="docCausalScopeSel" aria-label="인과 추론 범위" style="height:32px;min-height:32px;font-size:12.5px">
-                <option value="doc">선택한 문서 증류 온톨로지</option>
-                <option value="all_active">활성 운영 문서 전체 통합 온톨로지</option>
+                <option value="doc">선택한 문서만</option>
+                <option value="all_active">활성 문서 전체</option>
               </select>
             </label>
             <label class="gov-form-field">
-              <span>원인 / 개입 대상 (Treatment X)</span>
+              <span>원인</span>
               <select class="cs-select" id="docCausalTreatmentSel" aria-label="원인 노드 선택" style="height:32px;min-height:32px;font-size:12.5px"></select>
             </label>
             <label class="gov-form-field">
-              <span>결과 지표 (Outcome Y)</span>
+              <span>결과</span>
               <select class="cs-select" id="docCausalOutcomeSel" aria-label="결과 노드 선택" style="height:32px;min-height:32px;font-size:12.5px"></select>
             </label>
             <label class="gov-form-field">
-              <span>개입 강도 do(X) = <strong id="docCausalDoValLabel">1.0</strong></span>
+              <span>원인을 바꾸는 정도 <strong id="docCausalDoValLabel">1.0</strong></span>
               <input type="range" id="docCausalDoSlider" min="-1" max="2" step="0.25" value="1" aria-label="개입 강도">
             </label>
             <div id="docCausalInhibitorsBox" style="display:grid;gap:4px"></div>
-            <button type="button" class="cs-btn cs-btn-accent cs-btn-sm" id="docCausalRunBtn">Pearl Rung 1–3 인과 추론 실행</button>
+            <button type="button" class="cs-btn cs-btn-accent cs-btn-sm" id="docCausalRunBtn">분석 실행</button>
           </div>
         </div>
         <div class="insp-card" id="docCausalResultCard">
-          <div class="insp-title">추론 영수증 (경로 · 백도어 · 반사실 ITE)</div>
-          <div id="docCausalResultBody" class="cell-muted" style="font-size:12px">원인(X)과 결과(Y)를 선택하고 인과 추론을 실행하면 그래프 수술(do(X))과 반사실 효과를 계산합니다.</div>
+          <div class="insp-title">분석 결과</div>
+          <div id="docCausalResultBody" class="cell-muted" style="font-size:12px">원인과 결과를 고르고 분석을 실행하면 예상 변화가 여기에 표시됩니다.</div>
         </div>
       </div>
     </aside>

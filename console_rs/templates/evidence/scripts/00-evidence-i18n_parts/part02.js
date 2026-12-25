@@ -308,8 +308,60 @@
     return mName + " " + Number(day) + (time ? (" " + time) : "");
   }
 
+  /* A resource name stays as it is; the subscription reads as a noun inside a sentence. */
+  function targetEn(target) {
+    return subTr(target).replace(/^Connected Azure subscription/, "the connected Azure subscription");
+  }
+
   /* Dynamic pattern rules: never hardcode individual counts/IDs/variables */
   var RULES = [
+    // Cause analysis page body
+    [/^((?:INC|HYP)-\d+) · (.+) \((근거 확인|보류)\)$/, function (_m, id, title, st) { return id + " · " + subTr(title) + " (" + subTr(st) + ")"; }],
+    [/^활성 스냅샷 기준 연결 관계 (\d[\d,]*)건 대조(?: 대상)?$/, function (_m, n) { return n + " links in the active snapshot were compared"; }],
+    [/^연관 전이 (\d[\d,]*)건 · RCA 가설 (\d[\d,]*)건 · 감사 기록 (\d[\d,]*)건$/, function (_m, a, b, c) { return a + " related state changes · " + b + " cause hypotheses · " + c + " audit records"; }],
+    [/^동시 관측 무관 전이 (\d[\d,]*)건 원인에서 분리$/, function (_m, n) { return n + " unrelated state changes at the same time were ruled out"; }],
+    [/^(\d[\d,]*)개 자산 · 관계 (\d[\d,]*)건$/, function (_m, a, b) { return a + " assets · " + b + " links"; }],
+    [/^관계 (\d[\d,]*)건$/, function (_m, n) { return n + " links"; }],
+    [/^(.+ 기준) 위반 식별$/, function (_m, rule) { return "Rule broken: " + subTr(rule); }],
+    [/^추적 ID: (.+)$/, function (_m, id) { return "Tracking ID: " + id; }],
+    // Side panels and drawers
+    [/^규칙 평가에서 이 문제가 확인됐습니다\.(?: (.+))?$/, function (_m, rest) {
+      return "Rule evaluation found this problem." + (rest ? " " + subTr(rest) : "");
+    }],
+    [/^(\S+(?: 외 \d+개)?|연결된 Azure 구독(?: 외 \d+개)?|전체 정책 규칙|리소스 \d+개)에서 이 문제가 확인됐습니다\.(?: (.+))?$/, function (_m, target, rest) {
+      return "This problem was found on " + targetEn(target) + "." + (rest ? " " + subTr(rest) : "");
+    }],
+    [/^규칙 평가에서 확인된 문제: (.+?)\.(?: ((?:직접|규칙) .+))?$/, function (_m, why, rest) {
+      return "Problem found by rule evaluation: " + subTr(why) + "." + (rest ? " " + subTr(rest) : "");
+    }],
+    [/^(\S+(?: 외 \d+개)?|연결된 Azure 구독(?: 외 \d+개)?|전체 정책 규칙|리소스 \d+개)에서 확인된 문제: (.+?)\.(?: ((?:직접|규칙) .+))?$/, function (_m, target, why, rest) {
+      return "Problem found on " + targetEn(target) + ": " + subTr(why) + "." + (rest ? " " + subTr(rest) : "");
+    }],
+    [/^필수 태그 (.+) 없음$/, function (_m, tag) { return "Required tag " + subTr(tag) + " is missing"; }],
+    [/^(.+) 점검을 마쳤습니다\. 적용한 규칙: (.+)\.$/, function (_m, target, rule) {
+      return "The check of " + subTr(target) + " finished. Rule applied: " + subTr(rule) + ".";
+    }],
+    [/^(.+ 기준) 점검$/, function (_m, rule) { return "Checked: " + subTr(rule); }],
+    [/^(.+) 외 (\d+)개$/, function (_m, first, n) { return subTr(first) + " and " + n + " more"; }],
+    [/^리소스 (\d+)개$/, function (_m, n) { return n + (n === "1" ? " resource" : " resources"); }],
+    [/^(\d[\d,]*)개 리소스$/, function (_m, n) { return n + (n === "1" ? " resource" : " resources"); }],
+    [/^(.+)에서 위반을 찾지 못했습니다\.$/, function (_m, target) { return "No violation was found on " + subTr(target) + "."; }],
+    [/^(.+)에 대한 정보가 부족해 판단을 보류했습니다\.$/, function (_m, target) { return "There was not enough information to judge " + subTr(target) + "."; }],
+    [/^최근 상태 변경 기록 (\d+)건 중 이 사건과 직접 연결되지 않은 변경은 원인에서 제외했습니다\.$/, function (_m, n) {
+      return "Of the " + n + " latest state changes, those not directly linked to this case were ruled out.";
+    }],
+    [/^최근 상태 변경 기록 (\d+)건에서 이 사건과 직접 연결된 변경을 찾지 못했습니다\.$/, function (_m, n) {
+      return "None of the " + n + " latest state changes is directly linked to this case.";
+    }],
+    [/^(\d.+(?:KST|UTC)?)에 관측$/, function (_m, at) { return "Observed at " + at; }],
+    [/^사건 기록 (\d+)건$/, function (_m, n) { return n + (n === "1" ? " case record" : " case records"); }],
+    [/^(.+?) 상태 변경 \((.+)\)$/, function (_m, target, change) {
+      return "State change of " + subTr(target) + " (" + subTr(change) + ")";
+    }],
+    [/^(.+) \(가장 오래 걸림\)$/, function (_m, step) { return subTr(step) + " (longest)"; }],
+    [/^단계 (\d+)개$/, function (_m, n) { return n + (n === "1" ? " step" : " steps"); }],
+    [/^최근 (\d+)건$/, function (_m, n) { return "Latest " + n; }],
+    [/^(\d[\d,]*)건 중 (\d+)건$/, function (_m, total, n) { return n + " of " + total; }],
     /* Audit paging, export scope and integrity window */
     [/^최신 (\d[\d,]*)건 결손 0건$/, function (_m, n) { return "Newest " + n + " · 0 gaps"; }],
     [/^최신 (\d[\d,]*)건 검증됨 · 결손 0건$/, function (_m, n) { return "Newest " + n + " verified · 0 gaps"; }],

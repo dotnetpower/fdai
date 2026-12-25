@@ -490,6 +490,10 @@
       cursor: pointer;
     }
     .gov-chip-btn:hover { background: var(--cs-shade); }
+    #inspRuleBadges, #inspRuleBadges > * { min-width: 0; max-width: 100%; white-space: normal; }
+    #govRuleInspector #inspQuickToggleBtn { max-width: 100%; height: auto; white-space: normal; }
+    #linInspBody .gov-chip-btn { font-family: inherit; text-align: left; }
+    body[data-domain="governance"] .lin-tab-btn { overflow-wrap: normal; word-break: keep-all; padding-inline: 8px; }
     .gov-chip-btn:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--cs-focus-ring); }
     .gov-sec-kpi-grid {
       display: grid;
@@ -3216,8 +3220,14 @@
       overflow-wrap: anywhere;
       word-break: break-word;
     }
+    body[data-domain="governance"] .onto-insp-row > .cell-muted {
+      flex-shrink: 0;
+    }
     body[data-domain="governance"] .onto-insp-row > .cs-status-inline {
-      flex: 0 0 auto;
+      flex: 0 1 auto;
+      min-width: 0;
+      white-space: normal;
+      overflow-wrap: anywhere;
       font-weight: 600;
     }
     body[data-domain="governance"] .onto-insp-gov-strip {

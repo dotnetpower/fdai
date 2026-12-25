@@ -422,46 +422,65 @@ test("repeated boilerplate is gone and lazy sections load as accessible skeleton
   assert.ok((OV_09.match(/createEl\("div", "ov-dr-loading", "/g) || []).length >= 3);
 });
 
-function loadFocusRestore(trigger, candidates, backdrop) {
-  const code = functionSource(SHELL, "function restoreDrawerTriggerFocus(itemId)");
+// A page of rows, enough for the focus rules: attributes, text, visibility and closest().
+function focusPage(rows) {
+  class Row {
+    constructor(o) {
+      Object.assign(this, { tagName: "TR", isConnected: o.connected !== false, textContent: o.text || "", focused: 0, o });
+      this.attributes = [["data-drawer-item-id", o.item], ["data-row", o.row]].filter((a) => a[1]).map(([name, value]) => ({ name, value }));
+    }
+    getClientRects() { return this.o.visible === false ? [] : [{}]; }
+    getAttribute(name) { return this.attributes.find((a) => a.name === name)?.value ?? null; }
+    closest(sel) { return sel.startsWith("#fdaiDrawerBackdrop") ? (this.o.inPanel ? this : null) : this; }
+    matches() { return true; }
+    focus() { this.focused += 1; document.activeElement = this; }
+  }
+  const screen = { attrs: {}, focused: 0, setAttribute(n, v) { this.attrs[n] = v; }, focus() { this.focused += 1; document.activeElement = null; } };
   const document = {
-    getElementById: (id) => (id === "fdaiDrawerBackdrop" ? backdrop : null),
-    querySelectorAll: (sel) => (sel === "[data-drawer-item-id]" ? candidates : []),
+    body: {}, activeElement: null, rows: [],
+    querySelectorAll: () => document.rows,
+    querySelector: (sel) => (sel.startsWith(".panel-view") ? screen : null),
   };
-  return vm.runInNewContext(`let lastDrawerTrigger = trigger;\n${code}\n;restoreDrawerTriggerFocus`, { document, trigger });
+  document.activeElement = document.body;
+  const code = `${between(SHELL, "// <fdai-focus-return>", "// </fdai-focus-return>")}\n${functionSource(SHELL, "function restoreDrawerTriggerFocus(itemId)")}`;
+  const kit = vm.runInNewContext(`let lastDrawerTrigger = null;\n${code}
+    ;({ remember: rememberGestureFocusReturn, open: (el) => { lastDrawerTrigger = captureFocusReturn(el || null); }, close: restoreDrawerTriggerFocus })`,
+  { document, Element: Row, Date, window: { setTimeout: (fn) => fn() } });
+  document.rows = rows.map((o) => new Row(o));
+  return { ...kit, document, screen, redraw: (next) => { document.rows.forEach((r) => { r.isConnected = false; }); document.rows = next.map((o) => new Row(o)); return document.rows; } };
 }
 
-function focusProbe(opts) {
-  const el = {
-    isConnected: opts.connected !== false,
-    focused: 0,
-    getClientRects: () => (opts.visible === false ? [] : [{}]),
-    getAttribute: (name) => (name === "data-drawer-item-id" ? opts.item || null : null),
-    focus() { el.focused += 1; },
-  };
-  return el;
-}
+test("closing returns focus to the opener, or to the same row after a redraw", () => {
+  const live = focusPage([{ item: "a" }, { item: "b" }]);
+  live.open(live.document.rows[1]);
+  live.close("b");
+  assert.deepEqual(live.document.rows.map((r) => r.focused > 0), [false, true], "a row that is still there gets focus back");
 
-test("closing returns focus to the trigger, or to the re-rendered element of the same item", () => {
-  const live = focusProbe({ item: "a" });
-  loadFocusRestore(live, [], null)("a");
-  assert.equal(live.focused, 1, "a connected, visible trigger gets focus back");
+  const page = focusPage([{ item: "a", text: "vm-a 3 min" }, { item: "b", text: "vm-b 3 min" }]);
+  page.open(page.document.rows[1]);
+  const next = page.redraw([{ item: "b", visible: false }, { item: "b", inPanel: true }, { item: "a", text: "vm-a 4 min" }, { item: "b", text: "vm-b 4 min" }]);
+  page.close("b");
+  assert.deepEqual(next.map((r) => r.focused > 0), [false, false, false, true], "never a hidden row, one inside the panel, or another item");
+});
 
-  const detached = focusProbe({ item: "a", connected: false });
-  const hidden = focusProbe({ item: "a", visible: false });
-  const inPanel = focusProbe({ item: "a" });
-  const other = focusProbe({ item: "b" });
-  const rerendered = focusProbe({ item: "a" });
-  const backdrop = { contains: (el) => el === inPanel };
-  loadFocusRestore(detached, [hidden, inPanel, other, rerendered], backdrop)("a");
-  assert.deepEqual([detached, hidden, inPanel, other, rerendered].map((el) => el.focused), [0, 0, 0, 0, 1]);
+test("a row that is redrawn by its own click is still found, and twins are told apart by position", () => {
+  const page = focusPage([{ text: "same" }, { text: "same" }, { text: "same" }]);
+  page.remember(page.document.rows[2]);
+  page.redraw([{ text: "same" }, { text: "same" }, { text: "same" }]);
+  page.open(null);
+  const last = page.redraw([{ text: "same" }, { text: "same" }, { text: "same" }]);
+  page.close("");
+  assert.deepEqual(last.map((r) => r.focused > 0), [false, false, true]);
+});
 
-  // No item id, nothing usable, or a null trigger: never throws and never focuses another item.
-  loadFocusRestore(detached, [other], backdrop)("");
-  loadFocusRestore(null, [other], backdrop)("a");
-  loadFocusRestore(hidden, [], null)(null);
-  assert.equal(other.focused, 0);
-  assert.equal(hidden.focused, 0);
+test("without any matching opener, focus goes to the screen and never to another item", () => {
+  const page = focusPage([{ item: "a", text: "one" }]);
+  page.open(page.document.rows[0]);
+  const next = page.redraw([{ item: "b", text: "two" }]);
+  page.close("a");
+  assert.equal(next[0].focused, 0);
+  assert.ok(page.screen.focused > 0);
+  assert.equal(page.screen.attrs.tabindex, "-1");
 });
 
 test("one focus owner for the shared drawer and keyboard opens count as user opens", () => {
@@ -545,8 +564,9 @@ test("close labels use one term and the dashboard incident status is stated once
   for (const ko of ["상세 패널 닫기", "설정 화면으로 이동", "다음 행동", "현재 항목 링크 복사", "이 항목 채팅으로 질문"]) {
     assert.ok(I18N.includes(`["${ko}", "`), `English pair for ${ko}`);
   }
-  assert.ok(OV_09.includes('drSection("인시던트 핵심 정보", matchedObs.incident_number || "")'));
-  assert.ok(OV_09.includes('["진행 상태", matchedObs.status || "관측 중"]'), "the status fact itself is kept");
+  const OV_FINDING = read("templates/overview/scripts/10-finding-drawer.js");
+  assert.equal(OV_FINDING.split("badge: ovIncidentBadgeKo(item),").length - 1, 2, "the badge states the status: once in the head, once in a list row");
+  assert.ok(!OV_FINDING.includes('"진행 상태"'), "the body does not repeat the status");
 });
 
 test("subtab-only panels are discoverable from the explorer and the command palette", () => {

@@ -1599,6 +1599,9 @@ fi`,
       return [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, "0")).join(":");
     }
 
+    // The server sent only the newest incidents, so the counts are not of all of them.
+    let incidentListIsPartial = false;
+
     function syncIncidentCounts() {
       const liteOps = isLiteOpsMode();
       const scoped = INCIDENTS.filter((it) => matchesSub(it.sub));
@@ -1614,7 +1617,7 @@ fi`,
         ? `조치 검토 ${counts.sre}`
         : (reviewCnt > 0 ? `검토·대응 ${counts.sre}` : `대응 ${counts.sre}`);
       const labels = {
-        all: `전체 ${counts.all}`,
+        all: `${incidentListIsPartial ? "최근" : "전체"} ${counts.all}`,
         unresolved: `미해결 ${counts.unresolved}`,
         human: `승인 ${counts.human}`,
         sre: sreLabel,
@@ -2946,23 +2949,28 @@ fi`,
         btn.addEventListener("click", () => {
           const ev = tlItems[Number(btn.getAttribute("data-tl-open"))];
           if (!ev) return;
+          const place = leafResourceName(String(cur.rawResource || "").replace(/^resource:/i, ""));
+          const text = (ko) => opsTx(ko, opsEnOf(ko));
           openDetailDrawer(
-            `${cur.id} · ${ev.title}`,
-            `${ev.time} (${ev.delta || "+00:00"}) · ${ev.actor} · ${ev.catLabel || "타임라인"}`,
+            text(ev.title),
+            [ev.time, ev.actor].filter(Boolean).join(" · "),
             [
-              ["장애 ID", cur.id],
-              ["대상 리소스", cur.resource || cur.sub],
-              ["행위자", ev.actor],
-              ["이벤트 분류", ev.catLabel || "기록"],
-              ["관련 기록", ev.artifact || "추가 기록 없음"],
-            ],
-            ev.detail,
+              [opsTx("장애", "Incident"), text(cur.title)],
+              place && !/^(?:inc-corr-|corr-|scope-)/i.test(place) ? [opsTx("대상 리소스", "Target resource"), place] : null,
+              [opsTx("기록 종류", "Kind of record"), text(ev.catLabel || "기록")],
+            ].filter(Boolean),
+            ev.detail && ev.detail !== ev.title ? text(ev.detail) : "",
             {
               badgeText: ev.catLabel || "타임라인 기록",
               badgeTone: ev.tone || "live",
+              itemId: cur.id,
+              techFacts: [
+                [opsTx("장애 번호", "Incident number"), cur.id],
+                ev.artifact ? [opsTx("관련 기록", "Related record"), String(ev.artifact).replace(/^(?:correlation_id|key)=/, "")] : null,
+              ].filter(Boolean),
               footerLinks: [
-                { label: "실행 추적 보기 →", href: "/evidence/trace" },
-                { label: "운영 이력 보기 →", href: "/evidence/audit" },
+                { label: opsTx("실행 추적", "Execution trace"), href: buildPanelItemUrl("trace", cur.correlationId || cur.id) },
+                { label: opsTx("원인 분석", "Root cause analysis"), href: buildPanelItemUrl("rca", cur.correlationId || cur.id) },
               ],
             }
           );
@@ -3061,131 +3069,68 @@ fi`,
       const incTraceUrl = buildPanelItemUrl("trace", cur.correlationId || cur.id);
       const incRcaUrl = buildPanelItemUrl("rca", cur.correlationId || cur.id);
       const incAuditUrl = buildSafeAuditHref(cur.lastSeq ? `audit-${cur.lastSeq}` : (cur.correlationId || cur.id), cur.rawResource || cur.id);
-      const incTechRows = [
-        cur.correlationId ? ["상관 ID", cur.correlationId] : (cur.canonicalId ? ["인시던트 ID", cur.canonicalId] : null),
-        cur.rawResource ? ["대상 리소스 ID", cur.rawResource] : (cur.lastSeq ? ["감사 시퀀스", `#${cur.lastSeq}`] : null),
-      ].filter(Boolean).slice(0, 2);
-
-      const incActionChildren = [
-        domEl("div", { className: "insp-title", text: "권장 조치 · 즉시 연계" }),
-        domEl("p", { className: "insp-summary", text: guide.recommendedAction || "근거 타임라인을 확인하고 필요 시 승인 요청으로 진행합니다." }),
-      ];
-      if (linkedApproval) {
-        incActionChildren.push(
-          domEl(
-            "button",
-            {
-              type: "button",
-              className: "insp-action-item",
-              on: {
-                click: () => {
-                  const dstId = linkedApproval;
-                  selectedHilId = dstId;
-                  if (window.fdaiNavigatePanel) window.fdaiNavigatePanel("hil-queue");
-                  else location.hash = "tab=hil-queue";
-                  window.setTimeout(() => {
-                    reflectSelectedItemUrl(dstId);
-                    applyDeepLinkSelection("hil-queue", dstId);
-                  }, 40);
-                },
+      const approvalBtn = linkedApproval
+        ? domEl("button", {
+            type: "button",
+            className: "cs-btn cs-btn-accent",
+            text: opsTx("연결된 승인 요청 열기", "Open the linked approval request"),
+            on: {
+              click: () => {
+                const dstId = linkedApproval;
+                selectedHilId = dstId;
+                if (window.fdaiNavigatePanel) window.fdaiNavigatePanel("hil-queue");
+                else location.hash = "tab=hil-queue";
+                window.setTimeout(() => {
+                  reflectSelectedItemUrl(dstId);
+                  applyDeepLinkSelection("hil-queue", dstId);
+                }, 40);
               },
-            },
-            domEl("span", { text: "연결 승인 요청 열기" }),
-            domEl("span", { text: "→" })
-          )
-        );
-      }
-      incActionChildren.push(
-        domEl("a", { className: "insp-action-item", href: incTraceUrl, attrs: { "data-action-surface": "navigate" } }, domEl("span", { text: "실행 추적 열기" })),
-        domEl("a", { className: "insp-action-item", href: cur.linkedHil ? incAuditUrl : incRcaUrl, attrs: { "data-action-surface": "navigate" } }, domEl("span", { text: cur.linkedHil ? "운영 이력 열기" : "원인 분석 열기" })),
-        domEl(
-          "div",
-          { className: "toolbar-inline", style: "flex-wrap:wrap;gap:6px;margin-top:4px" },
-          domEl("button", {
-            type: "button",
-            className: "cs-btn cs-btn-sm",
-            text: "요약 데이터 복사",
-            attrs: { "data-no-float-open": "true", "data-action-surface": "copy" },
-            on: {
-              click: (ev) => opsCopyJson({
-                id: cur.id,
-                canonical_id: cur.canonicalId || null,
-                correlation_id: cur.correlationId || null,
-                title: cur.title,
-                severity: cur.severity,
-                status: cur.status,
-                subscription: cur.sub,
-                resource: cur.rawResource || cur.resource || null,
-                agents: cur.agents || [],
-                summary: cur.aiSummary || "",
-                recommended_action: guide.recommendedAction || "",
-                trace_url: incTraceUrl,
-              }, "장애 요약 데이터", ev.currentTarget),
-            },
-          }),
-          domEl("button", {
-            type: "button",
-            className: "cs-btn cs-btn-sm",
-            text: "체크리스트 추가",
-            attrs: { "data-no-float-open": "true" },
-            on: {
-              click: (ev) => opsAddChecklist(
-                `[${cur.id}] ${cur.title}`,
-                { panel: "incidents", entityId: cur.id, severity: cur.severity || "" },
-                ev.currentTarget
-              ),
             },
           })
-        )
-      );
-
-      replaceInspectorBody(
-        inspEl,
-        mkSummaryCard(hCleanParens(cur.aiSummary)),
-        domEl(
-          "div",
-          { className: "insp-card" },
-          domEl("div", { className: "insp-title", text: "참여 에이전트 · AI 지원" }),
-          domEl("p", { className: "insp-summary", text: `담당: ${(cur.agents || []).map(hActor).join(", ")}` }),
-          domEl(
-            "div",
-            { className: "toolbar-inline", style: "flex-wrap:wrap" },
-            domEl("button", {
-              type: "button",
-              className: "cs-btn cs-btn-sm cs-btn-accent",
-              attrs: { "data-action-surface": "chat" },
-              text: "AI 채팅으로 이어서 질문",
-              on: {
-                click: () => openChatWithPrompt(
-                  `${cur.id} (${cur.title}) 장애의 원인 근거와 권장 대응 절차를 요약해 줘.`,
-                  {
-                    source_domain: "operations",
-                    source_panel: "incidents",
-                    entity_kind: "incident",
-                    entity_id: String(cur.correlationId || cur.id || ""),
-                    display_title: `${cur.id} · ${cur.title}`,
-                  }
-                ),
-              },
-            }),
-            domEl("button", {
-              type: "button",
-              className: "cs-btn cs-btn-sm",
-              attrs: { "data-action-surface": "copy" },
-              text: "링크 복사",
-              on: {
-                click: () => {
-                  reflectSelectedItemUrl(cur.id);
-                  if (navigator.clipboard?.writeText) navigator.clipboard.writeText(incShareUrl).catch((_e) => { window.__fdaiReportDiag?.("operations", _e); });
-                  showToast("현재 장애 항목의 고유 URL을 복사했습니다.");
-                },
-              },
-            })
-          )
-        ),
-        domEl("div", { className: "insp-card" }, ...incActionChildren),
-        incTechRows.length ? mkTechDetails(incTechRows) : null
-      );
+        : null;
+      const incToolBtn = (text, surface, click) => domEl("button", {
+        type: "button",
+        className: "cs-btn cs-btn-sm",
+        text,
+        attrs: { "data-no-float-open": "true", ...(surface ? { "data-action-surface": surface } : {}) },
+        on: { click },
+      });
+      replaceInspectorBody(inspEl, ...opsIncidentBody(cur, {
+        plan: incPlan,
+        approvalBtn,
+        links: [
+          opsNavLink(opsTx("원인 분석", "Root cause analysis"), incRcaUrl),
+          opsNavLink(opsTx("실행 추적", "Execution trace"), incTraceUrl),
+          opsNavLink(opsTx("운영 이력", "Audit history"), incAuditUrl),
+        ],
+        tools: [
+          opsAskAiButton(`${cur.id} (${cur.title}) 장애의 원인 근거와 권장 대응 절차를 요약해 줘.`, "incidents", cur.correlationId || cur.id),
+          incToolBtn(opsTx("링크 복사", "Copy link"), "copy", () => {
+            reflectSelectedItemUrl(cur.id);
+            if (navigator.clipboard?.writeText) navigator.clipboard.writeText(incShareUrl).catch((_e) => { window.__fdaiReportDiag?.("operations", _e); });
+            showToast("현재 장애 항목의 고유 URL을 복사했습니다.");
+          }),
+          incToolBtn(opsTx("요약 데이터 복사", "Copy summary data"), "copy", (ev) => opsCopyJson({
+            id: cur.id,
+            canonical_id: cur.canonicalId || null,
+            correlation_id: cur.correlationId || null,
+            title: cur.title,
+            severity: cur.severity,
+            status: cur.status,
+            subscription: cur.sub,
+            resource: cur.rawResource || cur.resource || null,
+            agents: cur.agents || [],
+            summary: cur.aiSummary || "",
+            recommended_action: guide.recommendedAction || "",
+            trace_url: incTraceUrl,
+          }, "장애 요약 데이터", ev.currentTarget)),
+          incToolBtn(opsTx("체크리스트 추가", "Add to checklist"), "", (ev) => opsAddChecklist(
+            `[${cur.id}] ${cur.title}`,
+            { panel: "incidents", entityId: cur.id, severity: cur.severity || "" },
+            ev.currentTarget
+          )),
+        ],
+      }));
       window.fdaiTip?.enhance?.(centerEl);
     }
 

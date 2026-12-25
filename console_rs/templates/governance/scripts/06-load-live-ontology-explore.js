@@ -843,46 +843,13 @@
               if (kgAside && typeof window.fdaiOpenInlineInspector === "function") window.fdaiOpenInlineInspector(kgAside, g);
               else if (kgAside) { kgAside.classList.add("is-float-open"); kgAside.hidden = false; }
             };
-            const updateKgFields = (titleTxt, kindTxt, commTxt, degTxt, techExtra) => {
-              const kgAside = getKgAside() || document;
-              const setId = (elId, val) => {
-                const el = kgAside.querySelector(`#${elId}`) || document.getElementById(elId);
-                if (el) el.textContent = String(val);
-              };
-              setId("ontoKgInspName", titleTxt);
-              setId("ontoKgInspKind", kindTxt);
-              setId("ontoKgInspComm", commTxt);
-              setId("ontoKgInspDeg", degTxt);
-              const kgCard = (kgAside.querySelector("#ontoKgInspName") || document.getElementById("ontoKgInspName"))?.closest(".insp-card");
-              renderInspectorTechDetails(kgCard, techExtra, "ontoKgTechDetails");
-            };
             if (isCenter) {
-              updateKgFields(
-                `${koName} · 중심 개념`,
-                cl.label,
-                `중심 포커스 · 유입 ${egoIn.length}건 · 유출 ${egoOut.length}건`,
-                `직접 연결 ${deg}개 (유입 ${egoIn.length} · 유출 ${egoOut.length})`,
-                [["원본 ObjectType", nid]]
-              );
               openKgAside();
               return;
             }
-            const relKo = hLinkType(relTxt);
             liveKgSelectedId = nid;
             if (activeGovernancePanelId() === "ontology") selSetItem(`kg:${nid}`);
             renderLiveOntologyKnowledgeGraph(graphData);
-            updateKgFields(
-              `${koName} (${relKo})`,
-              `${cl.label} · ${relKo}`,
-              `선택 경로: ${relKo} → ${koName}`,
-              `${deg}개 연결 · '${relKo}' 관계 탐색`,
-              [
-                ["원본 ObjectType", nid],
-                ["선택 관계", `${relKo} (${relTxt})`],
-                ["클러스터 도메인", cl.label],
-                ["설명", String((pos.get(nid)?.node || {}).description || "표준 운영 온톨로지 객체 정의")]
-              ]
-            );
             openKgAside();
           };
           g.addEventListener("click", onEgoPick);
@@ -996,16 +963,24 @@
       const selId = String(sel.id || liveKgSelectedId || "-");
       const selCl = classifySchemaCluster(selId);
       const setT = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = String(v); };
-      setT("ontoKgInspName", humanizeSchemaTypeKo(selId));
+      const kgInspAside = document.getElementById("ontoKgDetailInspector");
+      const kgLinks = adjMap.get(liveKgSelectedId) || [];
+      const kgName = humanizeSchemaTypeKo(selId);
+      setGovInspectorTitle(kgInspAside, kgName);
+      setGovInspectorSummary(kgInspAside, govConceptSummaryKo({
+        name: kgName,
+        incoming: (graphData.edges || []).filter((e) => edgeDst(e) === selId).length,
+        outgoing: (graphData.edges || []).filter((e) => edgeSrc(e) === selId).length
+      }));
       setT("ontoKgInspKind", selCl.label);
-      setT("ontoKgInspComm", `표준 스키마 · ${graphData.object_type_count ?? rawNodes.length}개 개념 유형`);
-      setT("ontoKgInspDeg", `${degMap.get(liveKgSelectedId) || 0}개 연결`);
-      const kgCard = document.getElementById("ontoKgInspName")?.closest(".insp-card");
-      renderInspectorTechDetails(kgCard, [["원본 ObjectType", selId]], "ontoKgTechDetails");
+      setT("ontoKgInspComm", `v${sel.version || "1.0.0"}`);
+      setT("ontoKgInspDeg", `${new Set(kgLinks.map((r) => r.other)).size}개`);
+      const kgCard = document.getElementById("ontoKgInspKind")?.closest(".insp-card");
+      renderInspectorTechDetails(kgCard, [["표준 이름", selId], ["원문 정의", sel.description]], "ontoKgTechDetails");
       const relBox = document.getElementById("ontoKgInspRels");
       if (relBox) {
         clearEl(relBox);
-        const jumpSchemaBtn = mkEl("button", { type: "button", className: "cs-btn cs-btn-sm cs-btn-accent", style: "margin-bottom:6px;width:100%" }, "이 타입의 1-Hop 스키마 보기 →");
+        const jumpSchemaBtn = mkEl("button", { type: "button", className: "cs-btn cs-btn-sm cs-btn-accent", style: "margin-bottom:6px;width:100%" }, "직접 관계 그림 보기 →");
         jumpSchemaBtn.addEventListener("click", () => {
           liveSchemaCenterId = selId;
           document.querySelector('.panel-view[data-panel-id="ontology"] [data-graph-view-btn="schema"]')?.click();
@@ -1154,17 +1129,12 @@
         const outCnt = outByNode.get(typeId)?.length || 0;
         if (typeof syncOntologyInspectorSummary === "function") {
           syncOntologyInspectorSummary({
-            name: `${tKo} (${typeId})`,
+            name: tKo,
+            note: govConceptSummaryKo({ name: tKo, incoming: inCnt, outgoing: outCnt }),
             type: tCl.label,
-            status: `버전 v${tNode.version || "1.0.0"} · 유입 ${inCnt} / 유출 ${outCnt}`,
-            lineage: relLabel ? `${hLinkType(relLabel)} → ${tKo} (${typeId})` : `${tKo} (${typeId}) 중심 1단계 관계`,
-            note: String(tNode.description || `${tKo} (${typeId}) 표준 온톨로지 개념 유형입니다. 유입 ${inCnt}건 · 유출 ${outCnt}건의 허용 관계가 정의되어 있습니다.`),
-            kvRows: [
-              ["개념 유형", tKo],
-              ["표준 식별자", typeId],
-              ["소속 도메인", tCl.label],
-              ["직접 관계", `유입 ${inCnt}건 · 유출 ${outCnt}건`]
-            ]
+            status: `v${tNode.version || "1.0.0"}`,
+            lineage: `들어옴 ${inCnt} · 나감 ${outCnt}`,
+            techRows: [["표준 이름", typeId], ["원문 정의", tNode.description]]
           });
         }
       };
@@ -1337,7 +1307,8 @@
         const el = ev?.detail?.element;
         if (!(el instanceof Element)) return;
         const nm = el.getAttribute("data-gnode-name");
-        if (!nm || typeof syncOntologyInspectorSummary !== "function") return;
+        // A resource card fills the inspector itself, with its state, rules and history.
+        if (!nm || el.hasAttribute("data-resource-id") || typeof syncOntologyInspectorSummary !== "function") return;
         const aside = typeof getOntologyInspectorAside === "function" ? getOntologyInspectorAside() : null;
         if (!aside || ontoWb.contains(aside)) return;
         syncOntologyInspectorSummary({
@@ -1425,16 +1396,12 @@
             renderLiveOntologySchemaSvg(graphData);
             if (typeof syncOntologyInspectorSummary === "function") {
               syncOntologyInspectorSummary({
-                name: `${sKo} (${sId}) · ${rKo} → ${tKo}`,
-                type: `시맨틱 관계 · ${rKo}`,
-                status: `${sKo} → ${tKo}`,
-                lineage: `${sKo} (${sId}) → ${rKo} → ${tKo} (${tId})`,
-                note: String(e?.description || `${sKo} (${sId}) 개념이 '${rKo}' 관계를 통해 ${tKo} (${tId}) 개념과 연결됩니다.`),
-                kvRows: [
-                  ["주어 개념", `${sKo} (${sId})`],
-                  ["관계 유형", `${rKo} (${rId})`],
-                  ["목적어 개념", `${tKo} (${tId})`]
-                ]
+                name: tripleTitle,
+                note: govTripleSummaryKo({ source: sKo, relation: rKo, target: tKo, count: e?.instance_edge_count }),
+                typeKey: "주어 개념", type: sKo,
+                statusKey: "관계", status: rKo,
+                lineageKey: "대상 개념", lineage: tKo,
+                techRows: [["표준 이름", `${sId} → ${rId} → ${tId}`], ["원문 정의", e?.description]]
               });
             }
             const aside = (typeof getOntologyInspectorAside === "function" ? getOntologyInspectorAside() : null)
@@ -1505,7 +1472,15 @@
     function renderLineageInspectorTab() {
       const body = document.getElementById("linInspBody");
       if (!body) return;
+      const nodeSelected = !!linGraphState.nodes[linGraphState.selectedIdx];
+      if (nodeSelected && liveLineageActiveTab === "transform") {
+        selectLineageGraphNode(linGraphState.selectedIdx, { updateUrl: false, keepCamera: true });
+        return;
+      }
       clearEl(body);
+      if (nodeSelected && !liveLineageTargetDetail) {
+        body.appendChild(mkEl("p", { className: "insp-summary" }, "선택한 항목이 아니라 전체 데이터의 최근 기록입니다."));
+      }
       const data = liveLineageTargetDetail || liveLineagePayload;
       if (!data) {
         body.appendChild(mkEl("p", { className: "insp-summary" }, "수집된 계통 데이터가 없습니다."));
@@ -1516,8 +1491,8 @@
       const auds = Array.isArray(data.audit_events) ? data.audit_events : [];
 
       if (liveLineageActiveTab === "transform") {
-        const sumCard = mkEl("div", { className: "drawer-summary-card", style: "margin-bottom:8px" });
-        sumCard.textContent = `실측 관측 ${Number(data.observation_count || obs.length).toLocaleString("ko-KR")}건 · 스냅샷 ${Number(data.snapshot_count || snaps.length)}건 · 감사 기록 ${Number(data.audit_event_total || auds.length).toLocaleString("ko-KR")}건이 원장에서 검증되었습니다.`;
+        const num = (v) => Number(v).toLocaleString("ko-KR");
+        const sumCard = mkGovSummaryCard(`리소스 상태를 읽은 기록 ${num(data.observation_count || obs.length)}건과 운영 이력 ${num(data.audit_event_total || auds.length)}건이 쌓여 있습니다. 그림에서 항목을 누르면 어디서 들어와 어디로 이어지는지 볼 수 있습니다.`);
         body.appendChild(sumCard);
         if (!snaps.length && !obs.length) {
           body.appendChild(mkEl("p", { className: "insp-summary" }, "표시할 스냅샷/변환 기록이 없습니다."));
@@ -1525,13 +1500,13 @@
           snaps.slice(0, 4).forEach((s) => {
             const it = mkEl("div", { className: "lin-tl-item" });
             const hd = mkEl("div", { className: "lin-tl-head" });
-            hd.appendChild(mkEl("span", { className: "cs-badge tone-live" }, hMode(s.status || "active")));
+            hd.appendChild(mkEl("span", { className: "cs-badge tone-live" }, /^active$/i.test(s.status || "active") ? "사용 중" : hMode(s.status)));
             hd.appendChild(mkEl("span", { className: "cell-muted" }, hTimestamp(s.completed_at)));
             it.appendChild(hd);
-            it.appendChild(mkEl("strong", null, `인벤토리 스냅샷 (리소스 ${s.resource_count ?? "-"} · 링크 ${s.link_count ?? "-"})`));
-            it.appendChild(mkEl("span", { className: "cell-mono", style: "font-size:12px;color:var(--cs-text-soft)" }, `${String(s.source || "arg")} · ${String(s.id || "-")}`));
+            it.appendChild(mkEl("strong", null, `리소스 ${s.resource_count ?? "-"}개와 연결 ${s.link_count ?? "-"}건을 담은 스냅샷`));
             body.appendChild(it);
           });
+          renderInspectorTechDetails(body, snaps.slice(0, 4).flatMap((s) => [["스냅샷 ID", s.id], ["수집 원천", s.source]]), "linSnapshotTechDetails");
         }
       } else if (liveLineageActiveTab === "history") {
         if (!obs.length) {
@@ -1544,7 +1519,7 @@
             hd.appendChild(mkEl("span", { className: "cell-muted" }, hTimestamp(o.observed_at)));
             it.appendChild(hd);
             it.appendChild(mkEl("strong", null, `${shortRefName(o.subject_ref)} (${hResourceType(o.subject_type || "Resource")})`));
-            it.appendChild(mkEl("span", { style: "color:var(--cs-text-soft)" }, `${hActor(o.source_identity || "fdai.delivery.inventory_delta")} · #${o.watermark ?? "-"}`));
+            it.appendChild(mkEl("span", { style: "color:var(--cs-text-soft)" }, `${hActor(o.source_identity || "fdai.delivery.inventory_delta")}`));
             body.appendChild(it);
           });
         }
@@ -1555,13 +1530,13 @@
           obs.slice(0, 8).forEach((o) => {
             const it = mkEl("div", { className: "lin-tl-item" });
             it.appendChild(mkEl("strong", null, `${hMode(o.mutation_kind || "upsert")} · ${shortRefName(o.subject_ref)}`));
-            it.appendChild(mkEl("span", { style: "color:var(--cs-text-soft)" }, `${hResourceType(o.subject_type)} · ${hTimestamp(o.observed_at)} · #${o.watermark ?? "-"}`));
+            it.appendChild(mkEl("span", { style: "color:var(--cs-text-soft)" }, `${hResourceType(o.subject_type)} · ${hTimestamp(o.observed_at)}`));
             body.appendChild(it);
           });
         }
       } else {
         if (!auds.length) {
-          body.appendChild(mkEl("p", { className: "insp-summary" }, "기록된 Saga 운영 이력 레코드가 없습니다."));
+          body.appendChild(mkEl("p", { className: "insp-summary" }, "기록된 운영 이력이 없습니다."));
         } else {
           auds.slice(0, 10).forEach((a) => {
             const it = mkEl("div", { className: "lin-tl-item" });
@@ -1920,7 +1895,7 @@
         if (rid === "__all__") {
           liveLineageTargetDetail = null;
           const tot = isGovernanceLiveMode() ? liveOntologyTotalRes : 2213;
-          if (lt) lt.textContent = `전체 ${tot != null ? Number(tot).toLocaleString("ko-KR") : "-"}개 온톨로지 통합 계통`;
+          if (lt) lt.textContent = `전체 ${tot != null ? Number(tot).toLocaleString("ko-KR") : "-"}개 리소스 데이터 계통`;
           if (ls) ls.textContent = isGovernanceLiveMode() ? "실시간 통합 관측 계통" : "표본 통합 계통";
           setBadgeEl(lb, "live", isGovernanceLiveMode() ? "실제 운영 DB" : "Sample", true);
           setBadgeEl(activeBadge, "live", `전체 ${tot != null ? Number(tot).toLocaleString("ko-KR") : "-"}개 리소스`, true);
@@ -1974,7 +1949,13 @@
             b.setAttribute("aria-selected", String(on));
           });
           if (!applyingGovernanceUrlState && window.FdaiUrlState && activeGovernancePanelId() === "ontology") {
-            window.FdaiUrlState.set({ lin_tab: liveLineageActiveTab === "transform" ? null : liveLineageActiveTab });
+            // Without the guard the URL change selects the item again, which closes this sidebar.
+            applyingGovernanceUrlState = true;
+            try {
+              window.FdaiUrlState.set({ lin_tab: liveLineageActiveTab === "transform" ? null : liveLineageActiveTab });
+            } finally {
+              applyingGovernanceUrlState = false;
+            }
           }
           renderLineageInspectorTab();
         });

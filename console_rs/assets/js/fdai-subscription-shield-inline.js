@@ -586,7 +586,7 @@
         body: a.body_ko || a.body_en || "",
         facts: [
           [tShield("심각도", "Severity"), severityLabelKo(a.severity)],
-          [tShield("구독", "Subscription"), String(a.subscription_id || "-")],
+          ...(a.subscription_id ? [[tShield("구독", "Subscription"), String(a.subscription_id)]] : []),
           [tShield("실행 모드", "Mode"), tShield("읽기 전용 탐지 · 자동 변경 없음", "Read-only detection · Zero autonomous mutation")],
         ],
         askChatPrompt: `구독 보안 경보 '${a.title_ko || a.title_en}'의 침투 경로와 우선 차단 조치를 설명해 줘.`,

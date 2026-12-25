@@ -12,7 +12,7 @@ const CLOSE_LABEL = "상세 패널 닫기";
 const SURFACES = [
   { name: "audit", route: "/evidence/audit", root: "evAuditDrawer", dialog: "evAuditDrawer", close: "evAuditDrawerClose", extra: ["evAuditBackdrop"], opener: "evLiveBridgeBadge", openClass: "is-open", label: CLOSE_LABEL },
   { name: "deliberation", route: "/agents/deliberations", root: "delibDrawerBackdrop", dialog: "delibDrawerPanel", close: "delibDrawerCloseBtn", extra: [], opener: "delibPolicyToggleBtn", label: CLOSE_LABEL },
-  { name: "incident", route: "/operations/incidents", root: "incCreateModal", dialog: null, close: "incCreateCloseBtn", extra: [], opener: "incCreateOpenBtn", label: "인시던트 생성 창 닫기" },
+  { name: "incident", route: "/operations/incidents", root: "incCreateModal", dialog: null, close: "incCreateCloseBtn", extra: [], opener: "incCreateOpenBtn", label: "장애 등록 창 닫기" },
 ];
 const VIEWPORTS = [{ width: 1440, height: 900 }, { width: 390, height: 844 }];
 const THEMES = ["light", "dark"];

@@ -11,12 +11,35 @@ use fdai_adapter_postgres::pg_quote_literal;
 pub(crate) const CURRENT_INCIDENT_PREDICATE_SQL: &str =
     "valid_to_seq IS NULL AND has_canonical_incident";
 
+/// State of a row of `operator_incident_projection` as an operator sees it: the state that a person
+/// recorded on the incident screen, unless the incident was opened or moved again after that.
+/// Every list and count MUST use it, so one incident is not open on one screen and resolved on
+/// another.
+macro_rules! incident_state_sql {
+    () => {
+        "COALESCE((SELECT iv.value->>'target_status' FROM state_kv iv \
+         WHERE iv.key LIKE 'console\\_v1:operations:intervention:%' \
+         AND iv.value->>'correlation_id' IN (correlation_id, canonical_incident_id, canonical_incident_number) \
+         AND COALESCE(iv.value->>'target_status', '') <> '' \
+         AND iv.updated_at >= COALESCE((SELECT max((h->>'created_at')::timestamptz) \
+         FROM jsonb_array_elements(history) h WHERE h->>'action_kind' LIKE 'incident.%' \
+         AND h->>'created_at' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T'), '-infinity') \
+         ORDER BY iv.updated_at DESC LIMIT 1), projected_state)"
+    };
+}
+pub(crate) use incident_state_sql;
+
+/// [`incident_state_sql`] for queries that are built with `format!`.
+pub(crate) const INCIDENT_STATE_SQL: &str = incident_state_sql!();
+
 /// Total and open incident counts under [`CURRENT_INCIDENT_PREDICATE_SQL`]. The live pulse and the
 /// overview summary share it.
-pub(crate) const INCIDENT_COUNTS_SQL: &str = "SELECT count(*), \
-     count(*) FILTER (WHERE projected_state NOT IN ('resolved', 'closed')) \
-     FROM operator_incident_projection \
-     WHERE valid_to_seq IS NULL AND has_canonical_incident";
+pub(crate) const INCIDENT_COUNTS_SQL: &str = concat!(
+    "SELECT count(*), count(*) FILTER (WHERE ",
+    incident_state_sql!(),
+    " NOT IN ('resolved', 'closed')) FROM operator_incident_projection \
+     WHERE valid_to_seq IS NULL AND has_canonical_incident"
+);
 
 /// Resource group of an `ontology_resource` row. Role assignments and the group itself carry it
 /// only in the id path.
@@ -202,6 +225,13 @@ mod tests {
     #[test]
     fn incident_counts_use_the_current_canonical_incident_condition() {
         assert!(INCIDENT_COUNTS_SQL.ends_with(CURRENT_INCIDENT_PREDICATE_SQL));
+    }
+
+    #[test]
+    fn incident_state_ignores_a_manual_state_that_is_older_than_the_last_transition() {
+        assert!(INCIDENT_COUNTS_SQL.contains(INCIDENT_STATE_SQL));
+        assert!(INCIDENT_STATE_SQL.contains("iv.updated_at >= COALESCE((SELECT max("));
+        assert!(INCIDENT_STATE_SQL.ends_with("projected_state)"));
     }
 
     #[test]

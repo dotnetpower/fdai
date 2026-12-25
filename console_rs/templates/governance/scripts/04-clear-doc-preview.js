@@ -2,11 +2,8 @@
       const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
       set("docPrevMeta", metaText || "-");
       set("docPrevTitle", titleText || "선택된 문서 없음");
-      const cp = document.getElementById("docPrevCopyBtn");
-      if (cp) { cp.setAttribute("data-copy-text", ""); cp.hidden = true; }
-      set("docPrevCiteCount", "미측정");
-      set("docPrevExtract", "-");
-      clearEl(document.getElementById("docPrevOntoBadges"));
+      clearEl(document.getElementById("docPrevSummary"));
+      clearEl(document.getElementById("docPrevFacts"));
       const chunksEl = document.getElementById("docPrevChunks");
       if (chunksEl) {
         clearEl(chunksEl);
@@ -20,32 +17,62 @@
       }
       selectedDocId = doc.id;
       const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
-      const scanLbl = doc.scanLabel || "ClamAV 통과";
-      set("docPrevMeta", `${hCollection(doc.collection)} · ${doc.version} · ${scanLbl}`);
+      const isUserDoc = doc.origin === "user";
+      set("docPrevMeta", isUserDoc ? `${hCollection(doc.collection)} · ${doc.version}` : hCollection(doc.collection));
       set("docPrevTitle", doc.name);
-      const cp = document.getElementById("docPrevCopyBtn");
-      if (cp) {
-        cp.setAttribute("data-copy-text", doc.hash || "");
-        cp.hidden = !doc.hash;
+      const inspAside = document.getElementById("docPrevTitle")?.closest("aside");
+      if (inspAside) setGovInspectorTitle(inspAside, doc.name);
+      const parts = isUserDoc ? null : govDocParts(doc.rawExcerpt);
+      const actionKo = parts && parts.action ? hAction(parts.action) : "";
+      const sumEl = document.getElementById("docPrevSummary");
+      if (sumEl) {
+        fillGovSummary(sumEl, govDocSummaryKo({
+          user: isUserDoc,
+          version: doc.currentVersion,
+          active: doc.active,
+          resource: isUserDoc ? "" : hResourceType(doc.rawOnto?.[0]),
+          action: actionKo
+        }).join(" "));
       }
-      set("docPrevCiteCount", doc.cites24h == null ? "미측정" : `${doc.cites24h}회`);
-      set("docPrevExtract", doc.extract || "-");
-      const ontoEl = document.getElementById("docPrevOntoBadges");
-      if (ontoEl) {
-        clearEl(ontoEl);
-        (doc.onto || []).forEach((o) => {
-          ontoEl.appendChild(mkEl("span", { className: "cs-badge tone-neutral" }, hResourceType(o)));
+      const factsEl = document.getElementById("docPrevFacts");
+      if (factsEl) {
+        clearEl(factsEl);
+        const facts = isUserDoc
+          ? [
+            ["상태", doc.status],
+            ["문서 단락", `${doc.chunksCount}개`],
+            ["원본 파일", doc.originalFilename]
+          ]
+          : [
+            ["대상 리소스", hResourceType(doc.rawOnto?.[0])],
+            ["관련 조치", actionKo],
+            ["분류", doc.categoryLabel],
+            ["심각도", doc.severityLabel],
+            ["문서 단락", `${doc.chunksCount}개`]
+          ];
+        facts.push(["24시간 답변 인용", doc.cites24h == null ? "미측정" : `${doc.cites24h}회`]);
+        facts.filter(([, v]) => v).forEach(([k, v]) => {
+          const row = mkEl("div", { className: "insp-kv" });
+          row.appendChild(mkEl("span", null, k));
+          row.appendChild(mkEl("strong", null, v));
+          factsEl.appendChild(row);
         });
       }
       const chunksEl = document.getElementById("docPrevChunks");
       if (chunksEl) {
         clearEl(chunksEl);
-        (doc.chunks || []).forEach((c) => {
+        const shownChunks = parts && (parts.rule || parts.actionText)
+          ? [
+            parts.rule ? { loc: "규칙 내용", text: parts.rule } : null,
+            parts.actionText ? { loc: "조치 설명", text: parts.actionText } : null
+          ].filter(Boolean)
+          : (doc.chunks || []);
+        shownChunks.forEach((c) => {
           const box = mkEl("div", { className: "gov-chunk-box" });
           box.appendChild(mkEl("span", { className: "gov-chunk-loc" }, c.loc));
           const rawTxt = String(c.text || "").trim();
           const codeApi = window.FdaiCodeBlock || window.fdaiCodeHighlight;
-          const looksRich = /(?:```|~~~|^#{1,4}\s|\*\*[^*\n]+\*\*|`[^`\n]+`|^\s*[-*]\s+)/m.test(rawTxt);
+          const looksRich = /(?:```|~~~|^#{1,4}\s|\*\*[^*\n]+\*\*|^\s*[-*]\s+)/m.test(rawTxt);
           if (looksRich && codeApi && typeof codeApi.renderRichContent === "function") {
             const richNode = codeApi.renderRichContent(rawTxt, { compact: true, codeMaxHeight: "260px" });
             if (richNode) {
@@ -54,7 +81,7 @@
               box.appendChild(mkEl("p", { className: "gov-chunk-para" }, rawTxt));
             }
           } else {
-            const paras = rawTxt.split(/\n{2,}|(?<=[.!?다요]\s)(?=.{80,})/).map((p) => p.trim()).filter(Boolean);
+            const paras = rawTxt.replace(/`([^`\n]+)`/g, "$1").split(/\n{2,}|(?<=[.!?다요]\s)(?=.{80,})/).map((p) => p.trim()).filter(Boolean);
             if (paras.length) {
               paras.forEach((p) => box.appendChild(mkEl("p", { className: "gov-chunk-para" }, p)));
             } else {
@@ -64,8 +91,13 @@
           chunksEl.appendChild(box);
         });
       }
-      const docMetaCard = document.getElementById("docPrevCiteCount")?.closest(".insp-card");
-      renderInspectorTechDetails(docMetaCard, [["문서 ID", doc.id]], "docTechDetails");
+      renderInspectorTechDetails(document.getElementById("docPrevActions"), [
+        ["문서 ID", doc.id],
+        ["규칙 ID", isUserDoc ? "" : doc.rawOnto?.[1]],
+        ["조치 ID", parts?.action],
+        ["점검 속성 ID", parts?.signals.join(" · ")],
+        ["본문 해시", doc.hash]
+      ], "docTechDetails");
       const docPanel = document.querySelector('.panel-view[data-panel-id="documents"]');
       const docOntoLink = docPanel?.querySelector('a[href*="/governance/ontology"]');
       if (docOntoLink && doc.onto && doc.onto[0]) {
@@ -391,6 +423,48 @@
         if (opts.tone) pill.setAttribute("data-drawer-tone", String(opts.tone));
         else if (opts.tone === "") pill.removeAttribute("data-drawer-tone");
       }
+      // A measured value replaces the waiting badge that setNeutralStatPills left on the pill.
+      if (!opts?.badge && /^(?:불러오는 중|연결 대기)$/.test(pill.getAttribute("data-drawer-badge") || "")) {
+        pill.removeAttribute("data-drawer-badge");
+        pill.removeAttribute("data-drawer-tone");
+      }
+    }
+
+    // The head of an inline inspector is written once from its aria-label. Name the open item instead.
+    function setGovInspectorTitle(aside, title) {
+      const text = String(title || "").trim();
+      const head = aside?.querySelector(".cs-float-inline-title");
+      if (head && text) head.textContent = text;
+    }
+
+    // First card of an inline inspector: what the open item is, in one or two sentences.
+    function setGovInspectorSummary(aside, text) {
+      if (!aside) return;
+      let card = aside.querySelector(":scope > .drawer-summary-card[data-gov-summary]");
+      if (!card) {
+        card = mkGovSummaryCard("");
+        card.setAttribute("data-gov-summary", "1");
+        const head = aside.querySelector(":scope > .cs-float-inline-head");
+        if (head) head.after(card);
+        else aside.prepend(card);
+      }
+      fillGovSummary(card, text);
+      card.hidden = !card.textContent;
+    }
+
+    // One element per sentence, so the English catalog translates each sentence on its own.
+    function fillGovSummary(card, text) {
+      clearEl(card);
+      String(text || "").split(/(?<=[.])\s+/).filter(Boolean).forEach((sentence, idx) => {
+        if (idx) card.appendChild(document.createTextNode(" "));
+        card.appendChild(mkEl("span", null, sentence));
+      });
+    }
+
+    function mkGovSummaryCard(text) {
+      const card = mkEl("div", { className: "drawer-summary-card" });
+      fillGovSummary(card, text);
+      return card;
     }
 
     function renderLiveBadgeWithPulse(panelId, state, source) {
@@ -556,6 +630,8 @@
     }
     function hydrateLiveRulesFromApi(payload, appendMode) {
       if (!isGovernanceLiveMode()) return;
+      // A link straight to a rule skips the overview, which otherwise fills the monitoring tab name and count.
+      window.__govMandatoryMonitoring?.loadCount();
       const list = Array.isArray(payload?.rules) ? payload.rules : (Array.isArray(payload?.items) ? payload.items : []);
       rulesSourceMode = "live";
       rulesLiveStatusText = "";
@@ -581,6 +657,7 @@
           titleEn,
           aliases: [raw.rule_id, raw.name, ...(Array.isArray(raw.aliases) ? raw.aliases : [])].filter((v) => typeof v === "string"),
           descriptionKo: descKo,
+          descriptionEn: String(raw.description_en || ""),
           origin: enabled ? "active" : "collected",
           catalogOrigin: String(raw.catalog_origin || raw.raw_origin || raw.origin || (enabled ? "active" : "collected")).toLowerCase(),
           enabled,
@@ -607,6 +684,10 @@
           recommendedConfigKo: String(raw.recommended_config_ko || ""),
           benefitKo: String(raw.benefit_ko || ""),
           verifyKo: String(raw.verify_ko || ""),
+          currentStateEn: String(raw.current_state_en || ""),
+          recommendedConfigEn: String(raw.recommended_config_en || ""),
+          benefitEn: String(raw.benefit_en || ""),
+          verifyEn: String(raw.verify_en || ""),
           baselineOutcomes: bo,
           observationEvidence: raw.observation_evidence || null,
           summary: descKo,
@@ -872,10 +953,15 @@
       const patch = {
         descriptionKo: String(raw.description_ko || raw.summary || rule.descriptionKo || ""),
         summary: String(raw.description_ko || raw.summary || rule.summary || ""),
+        descriptionEn: String(raw.description_en || rule.descriptionEn || ""),
         currentStateKo: String(raw.current_state_ko || ""),
         recommendedConfigKo: String(raw.recommended_config_ko || ""),
         benefitKo: String(raw.benefit_ko || ""),
         verifyKo: String(raw.verify_ko || ""),
+        currentStateEn: String(raw.current_state_en || ""),
+        recommendedConfigEn: String(raw.recommended_config_en || ""),
+        benefitEn: String(raw.benefit_en || ""),
+        verifyEn: String(raw.verify_en || ""),
         remediationTemplateRef: String(raw.remediation_template_ref || ""),
         evaluatedProperties: String(raw.evaluated_properties || ""),
         triggerSignals: String(raw.trigger_signals || ""),

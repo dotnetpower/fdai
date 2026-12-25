@@ -1,0 +1,257 @@
+    /* ---------------- RULE, REASON AND POSTURE NAMES SHARED BY THE OPERATIONS AND OVERVIEW SCREENS ---------------- */
+    // <fdai-rule-text>
+    /** `[ko, en]`. English is registered with the i18n engine below. */
+    const OPS_RULE_TEXT = {
+      "cache.zone-redundant": ["캐시 가용성 영역 이중화 기준", "Cache zone redundancy"],
+      "compute.vm-scale-set.zone-redundancy": ["가상 머신 확장 집합(VMSS) 가용성 영역 이중화 기준", "VM scale set zone redundancy"],
+      "compute.vm.environment-tag.required": ["가상 머신 필수 environment 태그 기준", "VM required environment tag"],
+      "compute.vm.managed-identity.assigned": ["가상 머신 관리 ID 할당 기준", "VM managed identity"],
+      "disk.snapshot-policy.required": ["디스크 스냅샷 정책 필수 기준", "Disk snapshot policy"],
+      "kubernetes-cluster.diagnostic-settings-required": ["AKS 진단 설정 필수 기준", "AKS diagnostic settings"],
+      "kubernetes-cluster.network-policy": ["AKS 네트워크 정책 기준", "AKS network policy"],
+      "kubernetes-cluster.private-cluster": ["AKS 비공개 클러스터 구성 기준", "AKS private cluster"],
+      "kubernetes-cluster.rbac-enabled": ["AKS RBAC 활성화 기준", "AKS RBAC enabled"],
+      "kubernetes-node-pool.multi-zone": ["AKS 노드 풀 다중 영역 기준", "AKS node pool multi-zone"],
+      "llm-endpoint.t2-proposer-unavailable": ["AI 모델 엔드포인트 가용성 기준", "AI model endpoint availability"],
+      "managed-identity.role-assignment.no-privileged-subscription-scope": ["관리 ID 구독 단위 고권한 금지 기준", "No privileged subscription role for managed identities"],
+      "managed-identity.role-assignment.no-wildcard-action": ["관리 ID 와일드카드 권한 금지 기준", "No wildcard actions for managed identities"],
+      "network.nsg.no-inbound-any-rdp": ["NSG RDP 포트 전체 개방 금지 기준", "NSG: no RDP open to any source"],
+      "network.nsg.no-inbound-any-ssh": ["NSG SSH 포트 전체 개방 금지 기준", "NSG: no SSH open to any source"],
+      "network.nsg.no-internet-inbound-rdp": ["NSG 인터넷 RDP 접속 차단 기준", "NSG: no RDP from the internet"],
+      "network.nsg.no-internet-inbound-ssh": ["NSG 인터넷 SSH 접속 차단 기준", "NSG: no SSH from the internet"],
+      "network.vnet.ddos-plan.required": ["가상 네트워크 DDoS 보호 플랜 기준", "Virtual network DDoS plan"],
+      "object-storage.cost-center-tag.required": ["스토리지 필수 비용부서(cost_center) 태그 기준", "Storage required cost_center tag"],
+      "object-storage.diagnostic-settings-required": ["스토리지 진단 설정 필수 기준", "Storage diagnostic settings"],
+      "object-storage.encryption-at-rest.required": ["스토리지 저장 데이터 암호화 기준", "Storage encryption at rest"],
+      "object-storage.https-only.required": ["스토리지 HTTPS 전용 전송 기준", "Storage HTTPS-only transfer"],
+      "object-storage.min-tls-version": ["스토리지 최소 TLS 버전 기준", "Storage minimum TLS version"],
+      "object-storage.owner-tag.required": ["스토리지 필수 소유자(owner) 태그 기준", "Storage required owner tag"],
+      "object-storage.private-endpoint.required": ["스토리지 프라이빗 엔드포인트 필수 기준", "Storage private endpoint"],
+      "object-storage.public-access.deny": ["스토리지 공용 접근 차단 기준", "Storage public access denied"],
+      "object-storage.shared-key-access.disabled": ["스토리지 공유 키 접근 차단 기준", "Storage shared key access disabled"],
+      "object-storage.soft-delete-blob": ["스토리지 Blob 소프트 삭제 기준", "Storage blob soft delete"],
+      "object-storage.versioning-enabled": ["스토리지 Blob 버전 관리 기준", "Storage blob versioning"],
+      "ops.change-summary": ["운영 변경 요약 기준", "Operations change summary"],
+      "postgresql-server.diagnostic-settings-required": ["PostgreSQL 진단 설정 필수 기준", "PostgreSQL diagnostic settings"],
+      "postgresql-server.direct-query-tool-access": ["PostgreSQL 쿼리 도구 직접 접속 기준", "PostgreSQL direct query tool access"],
+      "postgresql-server.encryption-at-rest": ["PostgreSQL 저장 데이터 암호화 기준", "PostgreSQL encryption at rest"],
+      "postgresql-server.high-availability": ["PostgreSQL 고가용성(HA) 기준", "PostgreSQL high availability"],
+      "postgresql-server.point-in-time-restore": ["PostgreSQL 특정 시점 복원 기준", "PostgreSQL point-in-time restore"],
+      "postgresql-server.ssl-enforcement": ["PostgreSQL SSL 연결 강제 기준", "PostgreSQL SSL enforcement"],
+      "resource-group.cost-center-tag.required": ["리소스 그룹 필수 비용부서(cost_center) 태그 기준", "Resource group required cost_center tag"],
+      "resource-group.environment-tag.required": ["리소스 그룹 필수 environment 태그 기준", "Resource group required environment tag"],
+      "resource-group.owner-tag.required": ["리소스 그룹 필수 소유자(owner) 태그 기준", "Resource group required owner tag"],
+      "resource-group.role-assignment.owner-count-within-limit": ["리소스 그룹 소유자 수 제한 기준", "Resource group owner count limit"],
+      "secret-store.diagnostic-settings-required": ["Key Vault 진단 설정 기준", "Key Vault diagnostic settings"],
+      "secret-store.public-network-access.disabled": ["Key Vault 공용 네트워크 접근 차단 기준", "Key Vault public network access disabled"],
+      "secret-store.purge-protection.enabled": ["Key Vault 영구 삭제 보호 기준", "Key Vault purge protection"],
+      "secret-store.rbac-authorization.enabled": ["Key Vault RBAC 권한 부여 기준", "Key Vault RBAC authorization"],
+      "secret-store.rotation-overdue": ["Key Vault 비밀 교체 주기 기준", "Key Vault secret rotation"],
+      "secret-store.soft-delete.enabled": ["Key Vault 소프트 삭제 기준", "Key Vault soft delete"],
+      "sql-database.audit-enabled": ["SQL 데이터베이스 감사 활성화 기준", "SQL database auditing"],
+      "sql-database.diagnostic-settings-required": ["SQL 데이터베이스 진단 설정 필수 기준", "SQL database diagnostic settings"],
+      "sql-database.geo-redundant-backup": ["SQL 데이터베이스 지역 중복 백업 기준", "SQL database geo-redundant backup"],
+      "sql-database.tde-required": ["SQL 데이터베이스 투명한 데이터 암호화(TDE) 기준", "SQL database transparent data encryption"],
+      "sql-database.zone-redundant": ["SQL 데이터베이스 영역 이중화 기준", "SQL database zone redundancy"],
+      "subscription.role-assignment.no-guest-privileged": ["구독 게스트 고권한 금지 기준", "No privileged subscription role for guests"],
+      "subscription.role-assignment.no-standing-privileged-access": ["구독 상시 고권한 금지 기준", "No standing privileged subscription access"],
+    };
+    const OPS_REASON_TEXT = {
+      no_diagnostic_settings: ["진단 설정 없음", "No diagnostic settings"],
+      no_private_endpoint: ["프라이빗 엔드포인트 없음", "No private endpoint"],
+      https_only_disabled: ["HTTPS 전용 전송이 꺼져 있음", "HTTPS-only transfer is off"],
+      public_access_enabled: ["공용 접근 허용됨", "Public access is allowed"],
+      public_network_access_enabled: ["공용 네트워크 접근 허용됨", "Public network access is allowed"],
+      shared_key_access_enabled: ["공유 키 접근 허용됨", "Shared key access is allowed"],
+      purge_protection_disabled: ["영구 삭제 보호가 꺼져 있음", "Purge protection is off"],
+      soft_delete_disabled: ["소프트 삭제가 꺼져 있음", "Soft delete is off"],
+      blob_soft_delete_disabled: ["Blob 소프트 삭제가 꺼져 있음", "Blob soft delete is off"],
+      blob_versioning_disabled: ["Blob 버전 관리가 꺼져 있음", "Blob versioning is off"],
+      azure_rbac_disabled: ["Azure RBAC 권한 부여가 꺼져 있음", "Azure RBAC authorization is off"],
+      rbac_authorization_disabled: ["RBAC 권한 부여가 꺼져 있음", "RBAC authorization is off"],
+      ha_not_zone_redundant: ["영역 이중화 고가용성이 아님", "High availability is not zone-redundant"],
+      cache_single_zone: ["단일 영역 캐시", "Cache is in a single zone"],
+      single_zone_scale_set: ["단일 영역 확장 집합", "Scale set is in a single zone"],
+      single_zone_node_pool: ["단일 영역 노드 풀", "Node pool is in a single zone"],
+      sql_not_zone_redundant: ["영역 이중화가 아님", "Not zone-redundant"],
+      geo_redundant_backup_disabled: ["지역 중복 백업이 꺼져 있음", "Geo-redundant backup is off"],
+      backup_retention_below_min: ["백업 보존 기간이 최소 기준보다 짧음", "Backup retention is below the minimum"],
+      encryption_at_rest_disabled: ["저장 데이터 암호화가 꺼져 있음", "Encryption at rest is off"],
+      infrastructure_encryption_disabled: ["인프라 암호화가 꺼져 있음", "Infrastructure encryption is off"],
+      tde_disabled: ["투명한 데이터 암호화(TDE)가 꺼져 있음", "Transparent data encryption is off"],
+      ssl_enforcement_disabled: ["SSL 연결 강제가 꺼져 있음", "SSL enforcement is off"],
+      postgresql_ha_disabled: ["PostgreSQL 고가용성(HA)이 꺼져 있음", "PostgreSQL high availability is off"],
+      audit_disabled: ["감사가 꺼져 있음", "Auditing is off"],
+      api_server_public: ["API 서버가 공용으로 열려 있음", "API server is public"],
+      no_network_policy: ["네트워크 정책 없음", "No network policy"],
+      no_managed_identity: ["관리 ID 없음", "No managed identity"],
+      no_snapshot_policy: ["스냅샷 정책 없음", "No snapshot policy"],
+      no_ddos_plan: ["DDoS 보호 플랜 없음", "No DDoS protection plan"],
+      inbound_rdp_any: ["모든 출발지에 RDP 포트가 열려 있음", "RDP is open to any source"],
+      inbound_ssh_any: ["모든 출발지에 SSH 포트가 열려 있음", "SSH is open to any source"],
+      inbound_rdp_internet: ["인터넷에 RDP 포트가 열려 있음", "RDP is open to the internet"],
+      inbound_ssh_internet: ["인터넷에 SSH 포트가 열려 있음", "SSH is open to the internet"],
+      secret_age_over_threshold: ["비밀 교체 주기를 넘김", "Secret is past its rotation period"],
+      standing_privileged_subscription_access: ["구독에 상시 고권한이 있음", "Standing privileged subscription access"],
+      guest_principal_privileged_at_subscription_scope: ["게스트가 구독 고권한을 가짐", "A guest has a privileged subscription role"],
+      resource_group_owner_count_exceeds_limit: ["소유자 수가 제한을 넘김", "Owner count exceeds the limit"],
+      workload_identity_role_grants_wildcard_action: ["관리 ID에 와일드카드 권한이 있음", "The managed identity has wildcard actions"],
+      workload_identity_privileged_at_subscription_scope: ["관리 ID가 구독 고권한을 가짐", "The managed identity is privileged at subscription scope"],
+    };
+    const AZURE_POLICY_DEF_KO = {
+      "404c3081-a854-4457-ae30-26a93ef643f9": "스토리지 계정 보안 전송(HTTPS) 필수",
+      "b2982f36-99f2-4db5-8eff-283140c09693": "스토리지 계정 공용 네트워크 접근 차단",
+      "fc9b3da7-8347-4380-8e70-0a0361d8dedd": "Linux VM 컴퓨팅 보안 기준선 준수",
+      "fc4d8e41-e223-45ea-9bf5-eada37891d87": "VM·VMSS 호스트 기반 암호화(EncryptionAtHost)",
+      "fc5e4038-4584-4632-8c85-c0448d374b2c": "Azure Firewall 보호 구성",
+      "013e242c-8828-4970-87b3-ab247555486d": "VM Azure Backup 백업 활성화",
+      "090c7b07-b4ed-4561-ad20-e9075f3ccaff": "컨테이너 레지스트리(ACR) 취약점 평가",
+      "13a6c84f-49a5-410a-b5df-5b880c3fe009": "Linux VM 신뢰할 수 있는 부팅(Trusted Boot)",
+      "3ac7c827-eea2-4bde-acc7-9568cd320efa": "서버 시크릿 노출 점검",
+      "501541f7-f7e7-4cd6-868c-4190fdad3ac9": "서버 취약점 평가 적용",
+      "630c64f9-8b6b-4c64-b511-6544ceff6fd6": "Linux VM SSH 키 인증 강제",
+      "6ba6d016-e7c3-4842-b8f2-4992ebc0d72d": "VM 내 SQL Server 취약점 평가 조치",
+      "ae89ebca-1c92-4898-ac2c-9f63decb045c": "VM 게스트 구성(Guest Config) 확장 설치",
+      "ca88aadc-6e2b-416c-9de2-5a0f01d1693f": "Linux 디스크 암호화 구성",
+      "22730e10-96f6-4aac-ad84-9383d35b5917": "VM 관리 포트 차단",
+      "672fe5a1-2fcd-42d7-b85d-902b6e28c6ff": "Linux VM 게스트 증명 확장 설치",
+      "d0793b48-0edc-4296-a390-4c75d1bdfd71": "컨테이너 레지스트리(ACR) 네트워크 접근 제한",
+      "e71308d3-144b-4262-b144-efdc3cc90517": "서브넷 NSG 연결",
+      "e8eef0a8-67cf-4eb4-9386-14b0e78733d4": "컨테이너 레지스트리(ACR) Private Link 사용",
+      "f85bf3e0-d513-442e-89c3-1784ad63382b": "VM 시스템 보안 업데이트 적용",
+    };
+    /** Recorded English sentence of a posture finding -> Korean headline. The first match wins. */
+    const DEFENDER_TITLE_KO = [
+      [/^Elevated container restart rate on monitored workload$/i, "모니터링 대상 워크로드에서 컨테이너 반복 재시작 급증 감지"],
+      [/^Configuration baseline drift reconciled after inventory sync$/i, "리소스 동기화 후 설정 기준선 이탈 자동 복구 완료"],
+      [/^Authentication should be enabled on Azure Container Apps/i, "Container Apps 인증 비활성화"],
+      [/^Azure Container Apps should not be exposed to the public internet/i, "Container Apps 인터넷 공개 노출 감지"],
+      [/^Machines should be configured to periodically check for missing system updates/i, "VM 시스템 업데이트 주기 점검 미설정"],
+      [/^Microsoft Defender for Storage plan should be enabled with Malware Scanning and Sensitive Data Threat Detection/i, "스토리지용 Defender 플랜(악성코드 검사·민감 데이터 위협 탐지) 비활성화"],
+      [/^Microsoft Defender for Storage(?: plan)? should be enabled/i, "스토리지용 Microsoft Defender 보호 플랜 비활성화"],
+      [/^Microsoft Defender for servers should be enabled/i, "서버용 Microsoft Defender 보호 플랜 비활성화"],
+      [/^Microsoft Defender for open-source relational databases should be enabled/i, "오픈소스 관계형 DB용 Defender 보호 플랜 비활성화"],
+      [/^Microsoft Defender for Key Vault should be enabled/i, "Key Vault용 Microsoft Defender 보호 플랜 비활성화"],
+      [/^Microsoft Defender for Containers should be enabled/i, "컨테이너용 Microsoft Defender 보호 플랜 비활성화"],
+      [/^Microsoft Defender for App Service should be enabled/i, "App Service용 Microsoft Defender 보호 플랜 비활성화"],
+      [/^Microsoft Defender for Resource Manager should be enabled/i, "Resource Manager용 Microsoft Defender 보호 플랜 비활성화"],
+      [/^Microsoft Defender CSPM should be enabled/i, "Microsoft Defender CSPM(클라우드 보안 태세 관리) 비활성화"],
+      [/^Microsoft Defender for SQL should be enabled for unprotected PostgreSQL flexible servers/i, "PostgreSQL 유연한 서버용 SQL Defender 미적용"],
+      [/^Microsoft Defender for SQL should be enabled/i, "SQL용 Microsoft Defender 보호 플랜 비활성화"],
+      [/^Secure transfer to storage accounts should be enabled/i, "스토리지 계정 보안 전송(HTTPS) 비활성화"],
+      [/^Key Vault secrets should have an expiration date/i, "Key Vault 비밀 만료일 미설정"],
+      [/^Managed identity should be enabled on web apps/i, "웹 앱 관리 ID(Managed Identity) 비활성화"],
+      [/^Linux virtual machines should enable Azure Disk Encryption or EncryptionAtHost\.?/i, "Linux VM 디스크 암호화(ADE·호스트 암호화) 미적용"],
+      [/^Private endpoint should be configured for Azure Database for PostgreSQL/i, "PostgreSQL 서버 프라이빗 엔드포인트 미구성"],
+      [/^Private endpoint should be configured for Key Vault/i, "Key Vault 프라이빗 엔드포인트 미구성"],
+      [/^All network ports should be restricted/i, "VM 네트워크 포트 제한 없음"],
+      [/^Authentication to Linux machines should require SSH keys/i, "Linux VM SSH 키 인증 미사용"],
+      [/^Azure Backup should be enabled for Virtual Machines/i, "VM Azure Backup 백업 비활성화"],
+      [/^Azure Policy Add-on for Kubernetes service/i, "AKS Azure Policy 추가 기능 미설치"],
+      [/^Azure registry container images should have vulnerabilities resolved/i, "컨테이너 레지스트리 이미지 취약점 미조치"],
+      [/^Container registries should not allow unrestricted network access/i, "컨테이너 레지스트리 네트워크 접근 제한 없음"],
+      [/^Container registries should use private link/i, "컨테이너 레지스트리 Private Link 미사용"],
+      [/^IP Forwarding on your virtual machine should be disabled/i, "VM IP 전달이 켜져 있음"],
+      [/^Key vaults should have deletion protection enabled/i, "Key Vault 삭제 보호 비활성화"],
+      [/^Linux machines should meet requirements for the Azure compute security baseline/i, "Linux VM 컴퓨팅 보안 기준선 미준수"],
+      [/^Machines should have secret findings resolved/i, "서버에서 발견된 비밀 정보 미조치"],
+      [/^Management ports of virtual machines should be protected with just-in-time/i, "VM 관리 포트 JIT(적시) 접근 제어 미적용"],
+      [/^Management ports should be closed/i, "VM 관리 포트가 열려 있음"],
+      [/^Resource logs in Azure Kubernetes Service should be enabled/i, "AKS 리소스 로그 비활성화"],
+      [/^SQL servers on machines should have vulnerability findings resolved/i, "VM 내 SQL Server 취약점 미조치"],
+      [/^Storage accounts should restrict network access/i, "스토리지 계정 네트워크 접근 제한 없음"],
+      [/^Subnets should be associated with a Network Security Group/i, "서브넷 NSG 미연결"],
+      [/^System updates should be installed/i, "VM 시스템 업데이트 미적용"],
+      [/^Virtual machines and virtual machine scale sets should have encryption at host/i, "VM·VMSS 호스트 기반 암호화 비활성화"],
+      [/^(?:\[Preview\]:\s*)?All Internet traffic should be routed via your deployed Azure Firewall/i, "인터넷 트래픽이 Azure Firewall을 거치지 않음"],
+      [/^(?:\[Preview\]:\s*)?Azure PostgreSQL flexible server should have Microsoft Entra Only/i, "PostgreSQL 유연한 서버 Entra 전용 인증 미사용"],
+      [/^(?:\[Preview\]:\s*)?Guest Attestation extension should be installed/i, "VM 게스트 증명 확장 미설치"],
+      [/^(?:\[Preview\]:\s*)?Linux virtual machines should use only signed/i, "Linux VM 신뢰할 수 있는 부팅 미적용"],
+      [/^postgresql-server\.high-availability\s*[\u2014-]\s*/i, "PostgreSQL 서버 고가용성(HA) 비활성화"],
+      [/^secret-store\.diagnostic-settings-required\s*[\u2014-]\s*/i, "Key Vault 진단 로그 설정 누락"],
+      [/^object-storage\.private-endpoint\.required\s*[\u2014-]\s*/i, "스토리지 계정 프라이빗 엔드포인트 미구성"],
+      [/^object-storage\.https-only\.required\s*[\u2014-]\s*/i, "스토리지 계정 HTTPS 전용 전송 비활성화"],
+    ];
+
+    const opsKo = (table, key) => (Object.prototype.hasOwnProperty.call(table, key) ? table[key][0] : "");
+
+    /** Name of a catalog rule, or "" when the id is not a known rule. */
+    function opsRuleNameKo(raw) {
+      const id = String(raw || "").trim().toLowerCase().replace(/^(?:rule:|analyzer:)/, "");
+      return opsKo(OPS_RULE_TEXT, id);
+    }
+
+    /** What the check found, or "" when the stored code is unknown. */
+    function opsReasonKo(raw) {
+      const code = String(raw || "").trim();
+      const tag = code.match(/^missing_required_tag:\s*(.+)$/i);
+      if (tag) return `필수 태그 ${tag[1]} 없음`;
+      const tls = code.match(/^min_tls_below:\s*(.+)$/i);
+      if (tls) return `최소 TLS 버전이 ${tls[1]}보다 낮음`;
+      return opsKo(OPS_REASON_TEXT, code.toLowerCase());
+    }
+
+    /** Headline of a breached policy: "... 준수 미준수" would say both. */
+    function opsUnmetPolicyKo(name) {
+      return `${String(name || "").replace(/\s*준수$/, "")} 미준수`;
+    }
+
+    /** Korean headline of a recorded posture sentence, or "" when the sentence is unknown. */
+    function opsPostureTitleKo(raw) {
+      const s = String(raw || "").trim().replace(/^Azure Policy NonCompliant:\s*/i, "");
+      const known = DEFENDER_TITLE_KO.find(([rx]) => rx.test(s));
+      if (known) return known[1];
+      const plan = s.match(/^Microsoft Defender for ([^|(]+?)(?:\s+plan)?\s+should be enabled/i);
+      return plan ? `${plan[1].trim()}용 Microsoft Defender 보호 플랜 비활성화` : "";
+    }
+    // </fdai-rule-text>
+
+    (() => {
+      const catalog = {
+        "VM 관리 포트 차단": "VM management ports closed",
+        "Linux VM 게스트 증명 확장 설치": "Linux VM Guest Attestation extension installed",
+        "컨테이너 레지스트리(ACR) 네트워크 접근 제한": "Container registry (ACR) network access restricted",
+        "서브넷 NSG 연결": "Subnet associated with an NSG",
+        "컨테이너 레지스트리(ACR) Private Link 사용": "Container registry (ACR) uses Private Link",
+        "Container Apps 인증 비활성화": "Authentication is off for Container Apps",
+        "Container Apps 인터넷 공개 노출 감지": "Container Apps is exposed to the public internet",
+        "VM 시스템 업데이트 주기 점검 미설정": "Periodic system update checks are not set for the VM",
+        "PostgreSQL 서버 프라이빗 엔드포인트 미구성": "Private endpoint is not set for the PostgreSQL server",
+        "Key Vault 프라이빗 엔드포인트 미구성": "Private endpoint is not set for Key Vault",
+        "VM 네트워크 포트 제한 없음": "VM network ports are not restricted",
+        "Linux VM SSH 키 인증 미사용": "Linux VM does not require SSH keys",
+        "VM Azure Backup 백업 비활성화": "Azure Backup is off for the VM",
+        "AKS Azure Policy 추가 기능 미설치": "Azure Policy add-on is not installed on AKS",
+        "컨테이너 레지스트리 이미지 취약점 미조치": "Container registry images have open vulnerabilities",
+        "컨테이너 레지스트리 네트워크 접근 제한 없음": "Container registry network access is not restricted",
+        "컨테이너 레지스트리 Private Link 미사용": "Container registry does not use Private Link",
+        "VM IP 전달이 켜져 있음": "IP forwarding is on for the VM",
+        "Key Vault 삭제 보호 비활성화": "Deletion protection is off for Key Vault",
+        "Linux VM 컴퓨팅 보안 기준선 미준수": "Linux VM does not meet the compute security baseline",
+        "서버에서 발견된 비밀 정보 미조치": "Secrets found on the server are not resolved",
+        "VM 관리 포트 JIT(적시) 접근 제어 미적용": "VM management ports have no just-in-time access control",
+        "VM 관리 포트가 열려 있음": "VM management ports are open",
+        "AKS 리소스 로그 비활성화": "AKS resource logs are off",
+        "VM 내 SQL Server 취약점 미조치": "SQL Server on the VM has open vulnerabilities",
+        "스토리지 계정 네트워크 접근 제한 없음": "Storage account network access is not restricted",
+        "서브넷 NSG 미연결": "Subnet has no network security group",
+        "VM 시스템 업데이트 미적용": "System updates are not installed on the VM",
+        "VM·VMSS 호스트 기반 암호화 비활성화": "Encryption at host is off for the VM or scale set",
+        "인터넷 트래픽이 Azure Firewall을 거치지 않음": "Internet traffic does not go through Azure Firewall",
+        "PostgreSQL 유연한 서버 Entra 전용 인증 미사용": "PostgreSQL flexible server does not use Entra-only authentication",
+        "VM 게스트 증명 확장 미설치": "Guest Attestation extension is not installed on the VM",
+        "Linux VM 신뢰할 수 있는 부팅 미적용": "Linux VM does not use only trusted boot components",
+      };
+      [OPS_RULE_TEXT, OPS_REASON_TEXT].forEach((table) => {
+        Object.values(table).forEach(([ko, en]) => { catalog[ko] = en; });
+      });
+      Object.values(OPS_RULE_TEXT).forEach(([ko, en]) => { catalog[`${ko} 미준수`] = `${en} not met`; });
+      const rules = [
+        [/^필수 태그 (.+) 없음$/, (_, tag) => `Required tag ${tag} is missing`],
+        [/^최소 TLS 버전이 (.+)보다 낮음$/, (_, ver) => `Minimum TLS version is below ${ver}`],
+      ];
+      if (typeof window.fdaiV1I18n?.registerCatalog === "function") window.fdaiV1I18n.registerCatalog(catalog);
+      else (window.__FDAI_I18N_DOMAIN_CATALOGS__ = window.__FDAI_I18N_DOMAIN_CATALOGS__ || []).push(catalog);
+      if (typeof window.fdaiV1I18n?.registerRules === "function") window.fdaiV1I18n.registerRules(rules);
+      else (window.__FDAI_I18N_DOMAIN_RULES__ = window.__FDAI_I18N_DOMAIN_RULES__ || []).push(rules);
+    })();
